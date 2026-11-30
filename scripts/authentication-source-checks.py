@@ -136,4 +136,23 @@ for source in (root/'src').rglob('*.cs'):
     assert 'IPasskeyReauthentication' not in text or '/Sem.Authentication/' in str(source), source  # 固定結果の実装はtests内だけ
 assert 'dotnet run --project tests/Sem.PasskeyRecovery.Checks -c Release' in workflow
 assert (root/'docs/auth/PASSKEY-RECOVERY.ja.md').exists()
+# 本人が復旧を完了する側（WP05 PR②：メール確認と新しいキーの登録）。これも実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
+assert pipeline.index('/api/recovery/{action}') > pipeline.index('MapSemNativeAuthentication') and 'RequireRateLimiting(RecoveryPolicy)' in pipeline and '"sem-recovery"' in pipeline
+assert 'AddScoped<PasskeyRecoveryCompletionService>' in pipeline and 'PasskeyRecoveryCompletion' not in program and '/api/recovery' not in program  # 製品Program.csは配線を持たない
+completion_endpoints=(root/'src/Sem.Authentication/PasskeyRecoveryCompletionEndpoints.cs').read_text()
+completion_service=(root/'src/Sem.Authentication/PasskeyRecoveryCompletionService.cs').read_text()
+assert 'AddCookie(PasskeyRecoveryCompletionEndpoints.RecoveryScheme' in pipeline and 'o.DefaultScheme = IdentityConstants.ApplicationScheme' in pipeline and 'DefaultScheme = PasskeyRecovery' not in pipeline  # 限定Cookieは既定スキームではない
+assert 'SignInWithClaimsAsync' not in completion_endpoints and 'SignInManager' not in completion_endpoints and 'IdentityConstants' not in completion_endpoints and 'SignInAsync(RecoveryScheme' in completion_endpoints and 'SignOutAsync(RecoveryScheme)' in completion_endpoints  # 完了でログインCookieを発行しない
+assert 'Request.Host' not in completion_endpoints and 'Request.Host' not in completion_service and 'JsonPostBoundary.ReadAsync' in completion_endpoints and 'EnrollmentScheme' in completion_endpoints  # Hostを使わない・境界は共通・登録用Cookieは対象外
+assert 'IPasskeyEnrollment' in completion_endpoints and 'IsUserVerified' in completion_endpoints and 'UserEntity?.Id != claims.UserId' in completion_endpoints and 'VerifyAsync' not in completion_service  # 暗号検証は標準Identityの境界・UV必須・本人のUserEntity
+assert 'BeginTransaction(deferred: false)' in completion_service and 'passkey-recovery-grant:' in completion_service and 'PasskeyRecoveryService.TokenPurpose' in completion_service  # 完了は1つのIMMEDIATEトランザクション・トークンは用途付きハッシュ
+assert 'RecoveryEmailConfirmed' in completion_service and 'RecoveryCompleted' in completion_service and 'PasskeyRecoveryAudits.Add' in completion_service and 'PasskeyRecoveryMails' not in completion_service and 'db.Audits' not in completion_service  # 監査は復旧専用テーブル・直接送信
+assert 'o.RecoveryMode == "Administrator"' in completion_service and 'op.RecoveryMode != "Administrator"' in completion_service and '"HostPrepared"' not in completion_service  # ホスト運用者起点の行はPR③まで扱わない
+assert completion_service.count('x.Enabled, true') == 1 and 'UpdateUser' not in completion_service  # 再有効化は完了の条件付きUPDATE1か所だけ
+assert 'settings' not in completion_service.split('PasskeyRecoveryCompletionService(')[1].split(')')[0]  # 完了通知にリンク（設定済みOrigin）を入れない
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'IPasskeyEnrollment' not in text or '/Sem.Authentication/' in str(source), source  # 固定結果の実装はtests内だけ
+    assert 'PasskeyRecoveryCompletion' not in text or '/Sem.Authentication/' in str(source), source
+assert 'dotnet run --project tests/Sem.PasskeyRecovery.Complete.Checks -c Release' in workflow
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
