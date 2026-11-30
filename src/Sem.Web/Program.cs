@@ -5,6 +5,7 @@ using System.Net;
 using Sem.Web.Runtime;
 using Sem.Hosting;
 using Sem.Authentication;
+using Sem.Authentication.Mail;
 using Sem.Web.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,6 +27,7 @@ if (product is not null) {
     builder.Logging.ClearProviders();
     builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(product.Database)));
     builder.Services.AddSemNativeAuthentication(product.Authentication);
+    builder.Services.AddSemMail(product.Mail);
     builder.Services.AddSemEventReads();
 }
 var app = builder.Build();

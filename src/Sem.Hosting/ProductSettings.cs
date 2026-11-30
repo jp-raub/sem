@@ -1,16 +1,17 @@
 using System.Net;
 using Sem.Authentication;
+using Sem.Authentication.Mail;
 namespace Sem.Hosting;
 
 // 既定は独立した画面デモ。実認証は全配置値を明示した場合だけ起動する。
-public sealed record ProductSettings(string Database, string BackupDirectory, AuthenticationSettings Authentication)
+public sealed record ProductSettings(string Database, string BackupDirectory, AuthenticationSettings Authentication, MailSettings? Mail = null)
 {
     public static ProductSettings? Load(Func<string, string?> env)
     {
         var mode = env("SEM_APPLICATION_MODE");
         string[] names = ["SEM_AUTH_ORIGIN", "SEM_AUTH_DATABASE", "SEM_AUTH_KEYS_DIRECTORY", "SEM_AUTH_BACKUP_DIRECTORY", "SEM_AUTH_TRUSTED_PROXIES"];
         if (mode is null or "demo") {
-            if (names.Any(n => env(n) is not null)) throw new InvalidOperationException("SEM_PRODUCT_MIXED_CONFIGURATION");
+            if (names.Any(n => env(n) is not null) || MailSettings.AnyPresent(env)) throw new InvalidOperationException("SEM_PRODUCT_MIXED_CONFIGURATION");
             return null;
         }
         if (mode != "authenticated") throw new InvalidOperationException("SEM_PRODUCT_INVALID_MODE");
@@ -31,7 +32,7 @@ public sealed record ProductSettings(string Database, string BackupDirectory, Au
             bool Within(string a, string b) => a == b || a.StartsWith(b.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
             if (data == Path.GetPathRoot(data) || keys == Path.GetPathRoot(keys) || backup == Path.GetPathRoot(backup) ||
                 Within(backup, data) || Within(data, backup) || Within(backup, keys) || Within(keys, backup) || Within(db, keys)) throw new ArgumentException();
-            return new(db, backup, auth);
+            return new(db, backup, auth, MailSettings.Load(env));
         } catch (Exception e) when (e is ArgumentException or FormatException or NotSupportedException or OverflowException) {
             throw new InvalidOperationException("SEM_PRODUCT_INVALID_CONFIGURATION");
         }
