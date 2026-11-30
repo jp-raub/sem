@@ -142,7 +142,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 本人プロフィール編集の入力UI
 
-[プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。未送信入力と取消だけを扱い、確定保存・画像操作・QRは未接続と明示する。他人の編集・模擬保存・localStorage共有データは追加しない。
+[プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**QR発行・再発行は未接続のまま**（無効表示と未接続の明記を維持）。他人の編集・模擬保存・localStorage共有データは追加しない。
 
 ## 招待管理の本人参照と入力
 
