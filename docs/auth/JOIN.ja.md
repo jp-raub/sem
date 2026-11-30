@@ -67,4 +67,4 @@
 - **PR②**：ProductUIの招待登録画面（mock接続）、確認ボタン、パスキー登録の`navigator.credentials.create`、CDP仮想認証器による実暗号のブラウザー検査、製品ホストでのend-to-end。
 - 実SMTP・実メール到達の確認はユーザー作業（本PRは記録用送信器のみ）。
 - 通知メール間隔・レート制限はプロセス内で保持する。複数replica構成にする場合は共有ストアが別途必要。
-- `ApplicationLoginEndpoints`とjoinの境界検査コードは重複している（ログインを変更しない方針のため）。統合は別途。
+- 招待登録とアカウントのパスキー操作のPOST境界は `JsonPostBoundary` に共通化した（WP03 PR①）。`ApplicationLoginEndpoints` の境界検査コードはログインを変更しない方針のため重複したまま。統合は別途。
