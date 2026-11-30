@@ -87,7 +87,7 @@ Check(ed.Code == 200, "編集用取得 200");
 var edj = ed.Json();
 Check(edj.GetProperty("id").GetString() == alice.Id && edj.GetProperty("textVersion").GetInt64() == 1 && edj.GetProperty("reading").GetString() == "ごうせい" && edj.GetProperty("icon").GetString() == "🎸", "本人の保存値と版を返す");
 Check(edj.GetProperty("answers").GetArrayLength() == 3 && !ed.Body.Contains("q-off") && !ed.Body.Contains("OLD_DISABLED") && !ed.Body.Contains("停止中の設問"), "有効な設問だけ（停止中の設問・回答は出さない）");
-Check(!ed.Body.Contains("registrations") && !ed.Body.Contains("imageVersion") && !ed.Body.Contains("hasImage"), "公開用の登録一覧・画像の項目を含めない（画像はPR②）");
+Check(!ed.Body.Contains("registrations") && !ed.Body.Contains("hasImage") && edj.GetProperty("imageVersion").GetInt64() == 0, "公開用の登録一覧・画像有無を含めず、画像の版（imageVersion、画像が無ければ0）だけを持つ（画像APIはPR②）");
 Check((await a.Send(HttpMethod.Get, Editor + "?x=1", sendOrigin: false, csrfHeader: false)).Code == 400, "クエリ文字列は400");
 Check(ed.Body.Contains("\"answers\"") && edj.GetProperty("answers")[1].GetProperty("value").ValueKind == JsonValueKind.Null, "未回答はnull");
 Check((await a.Send(HttpMethod.Get, Edit, sendOrigin: false, csrfHeader: false)).Code == 405, "保存の経路はGETで405");

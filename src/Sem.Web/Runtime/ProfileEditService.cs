@@ -7,8 +7,8 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-/// <summary>本人専用の編集用取得。読取DTOと同じ項目（公開用の登録一覧・画像有無は除く）に、文面の版を加える。他人向けの読取DTOには版を出さない。</summary>
-public sealed record ProfileEditorView(string Id, string DisplayName, string Reading, string CallName, string Icon, PublicSocial[] Social, PublicProfileAnswer[] Answers, long TextVersion);
+/// <summary>本人専用の編集用取得。読取DTOと同じ項目（公開用の登録一覧・画像有無は除く）に、文面の版と画像の版（<c>ProfileImages.RowVersion</c>、無ければ0）を加える。他人向けの読取DTOには版を出さない。</summary>
+public sealed record ProfileEditorView(string Id, string DisplayName, string Reading, string CallName, string Icon, PublicSocial[] Social, PublicProfileAnswer[] Answers, long TextVersion, long ImageVersion);
 public sealed record ProfileSaved(long Version, string DisplayName, string Reading, string CallName, string Icon, PublicSocial[] Social, string[] SkippedQuestions);
 public enum ProfileEditStatus { Ok, Unauthorized, Conflict, Invalid, Failed }
 public sealed record ProfileEditorResult(ProfileEditStatus Status, ProfileEditorView? View = null);
@@ -50,7 +50,8 @@ public sealed class ProfileEditService(ApplicationDbContext db, TimeProvider clo
             var values = await db.ProfileAnswers.AsNoTracking().Where(a => a.UserId == s.UserId && db.ProfileQuestions.Any(q => q.Id == a.QuestionId && q.Enabled)).ToDictionaryAsync(a => a.QuestionId, a => a.Value, ct);
             if (questions.Any(q => q.Type is not ("Text" or "YesNo") || q.Type == "YesNo" && values.TryGetValue(q.Id, out var v) && v is not ("YES" or "NO" or ""))) return new(ProfileEditStatus.Invalid);
             var view = new ProfileEditorView(s.UserId, name, profile?.Reading ?? "", profile?.CallName ?? "", profile?.Icon ?? "", social,
-                questions.Select(q => new PublicProfileAnswer(q.Id, q.Text, q.Type, values.GetValueOrDefault(q.Id))).ToArray(), profile?.RowVersion ?? 0);
+                questions.Select(q => new PublicProfileAnswer(q.Id, q.Text, q.Type, values.GetValueOrDefault(q.Id))).ToArray(), profile?.RowVersion ?? 0,
+                await db.ProfileImages.AsNoTracking().Where(i => i.UserId == s.UserId).Select(i => i.RowVersion).SingleOrDefaultAsync(ct));
             await snapshot.CommitAsync(ct);
             return new(ProfileEditStatus.Ok, view);
         }
