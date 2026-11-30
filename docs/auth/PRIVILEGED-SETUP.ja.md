@@ -129,6 +129,6 @@
 ## 未実装・限界
 
 - 緊急復旧（`HostEmergency`／`HostPrepared`）：PR③bで実装（[PASSKEY-RECOVERY.ja.md](PASSKEY-RECOVERY.ja.md)）。管理者起点の復旧（PR①②）は `Bootstrap=1` を対象外にしている。
-- 画面（`#/account/setup`）・ProductUI：PR④。確認リンクを開く画面が無い間は、ブラウザーの開発者ツール等でAPIを直接呼ぶ必要がある。
-- 実メール・実SMTP・実ブラウザー・実機の確認：未実施（ユーザー作業）。
-- 実暗号検証・パスキーでの実ログイン：PR④の仮想認証器の検査で確認する。
+- 画面（`#/account/setup` の確認リンクを開く画面・ProductUI）：**PR④cで接続した**（[PRIVILEGED-SETUP-CONNECTION](../ui/PRIVILEGED-SETUP-CONNECTION.ja.md)）。固定mockに専用画面は無いため、認証復旧・招待登録と同じ既存DOMだけで構成し、確認ボタン・最初のパスキー登録・完了後のログイン画面への誘導までを接続した。**初期設定の開始（作成・発行）は画面になく、運用者コマンドだけ。** 全UIの完成を意味しない。
+- 仮想認証器（CDP）のブラウザー検査（`scripts/privileged-setup-browser.cjs`）で確認できたこと：標準Identityによる**実際のattestation検証**（署名・challenge・Origin・RP・UV。UVなし・UV不要へ書き換えた資格情報の拒否を含む）、完了後に**新しいパスキーで実際にログインできる（assertionの署名検証）**こと、ログインCookieが発行されないこと、全体管理者・`Bootstrap=1`・`Initialized=1` になること、完了前に通常利用できないこと、一回限り（完了後の同じリンク・2回目のcomplete・2人目の作成の拒否）、他用途・期限切れ・再発行後の旧リンクの同一拒否。
+- 確認できていないこと：**運用者コマンド本体**（`--host-operator setup-privileged`。アプリ停止・StorageLease・保全スナップショット・SMTPが要るためブラウザー検査からは呼べず、検査は内部の `PrivilegedSetupOperator.IssueAsync` を合成認証ホストの検査専用操作から直接呼んでいる。コマンド本体の確認は `Sem.PrivilegedSetup.Checks` の範囲）、実メール・実SMTPからの到達、実機（実際の端末・生体認証・OS標準のパスキーUI・同期パスキー）、人の受入（ユーザー作業）。
