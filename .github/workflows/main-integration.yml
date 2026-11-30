@@ -43,6 +43,7 @@ jobs:
             dotnet run --project tests/Sem.Authentication.Checks -c Release
             dotnet run --project tests/Sem.Hosting.Checks -c Release
             dotnet run --project tests/Sem.Mail.Checks -c Release
+            dotnet run --project tests/Sem.Join.Checks -c Release
             dotnet run --project tests/Sem.EventList.Checks -c Release
             dotnet run --project tests/Sem.EventDetail.Checks -c Release
             dotnet run --project tests/Sem.Profile.Checks -c Release
