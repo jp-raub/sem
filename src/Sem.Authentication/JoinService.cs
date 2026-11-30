@@ -202,7 +202,7 @@ public sealed class JoinService(
         return result;
     }
 
-    static bool ValidEmail(string email) =>
+    internal static bool ValidEmail(string email) =>
         email.Length <= MaxEmailLength && email.Length > 0 && !email.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) &&
         new EmailAddressAttribute().IsValid(email) && MailAddress.TryCreate(email, out var a) && a.Address == email &&
         a.Host.Contains('.'); // ドットの無いホスト名（社内向け表記）は公開メールとして扱わない

@@ -104,13 +104,13 @@ public sealed class AccountPasskeyService(
     async Task<List<UserPasskeyInfo>> KeysAsync(string userId, CancellationToken ct) =>
         (await PasskeyStore.GetPasskeysAsync(new ApplicationUser { Id = userId }, ct)).OrderBy(k => k.CreatedAt).ThenBy(k => Encode(k.CredentialId), StringComparer.Ordinal).ToList();
 
-    static string ChallengeOf(string optionsJson)
+    internal static string ChallengeOf(string optionsJson)
     {
         using var parsed = JsonDocument.Parse(optionsJson);
         return parsed.RootElement.GetProperty("challenge").GetString() ?? throw new JsonException();
     }
 
-    static bool TryReadChallenge(string credential, out string challenge)
+    internal static bool TryReadChallenge(string credential, out string challenge)
     {
         try { challenge = EnrollmentAttemptStore.ReadChallenge(credential); return challenge.Length > 0; }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)

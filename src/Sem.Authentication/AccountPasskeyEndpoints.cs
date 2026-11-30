@@ -195,7 +195,7 @@ public static class AccountPasskeyEndpoints
     }
 
     /// <summary>通常セッション（Application）の確認。毎回DBで、有効・メール確認済み・stamp一致・失効していないことを見る。</summary>
-    static async Task<AccountPasskeySession?> SessionAsync(HttpContext context)
+    internal static async Task<AccountPasskeySession?> SessionAsync(HttpContext context)
     {
         var principal = context.User;
         // 既定スキーム（Application）のCookie由来だけを受け付ける。登録用Cookie・他のスキームは対象外。

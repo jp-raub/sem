@@ -22,6 +22,7 @@ public static class AuthenticationPipeline
     public const string LoginPolicy = "sem-native-login";
     public const string JoinPolicy = "sem-join";
     public const string AccountPasskeyPolicy = "sem-account-passkey";
+    public const string AccountEmailPolicy = "sem-account-email";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
@@ -39,6 +40,9 @@ public static class AuthenticationPipeline
         services.AddSingleton<AccountPasskeyUserLimiter>();
         services.AddScoped<AccountPasskeyService>();
         services.AddScoped<IPasskeyReauthentication, IdentityPasskeyReauthentication>();
+        // メールアドレス変更。assertionはIPasskeyReauthenticationの既定（標準Identity）を再利用する。調整値はPasskeyAdditionOptionsと共有しない。
+        services.AddOptions<EmailChangeOptions>();
+        services.AddScoped<EmailChangeService>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -114,6 +118,14 @@ public static class AuthenticationPipeline
                     PermitLimit = passkeys.IpPermitLimit, Window = passkeys.Window, QueueLimit = 0
                 });
             });
+            // メールアドレス変更もIP別（ユーザー別は認証後にEmailChangeEndpoints内で数える）。
+            o.AddPolicy(AccountEmailPolicy, c => {
+                var email = c.RequestServices.GetRequiredService<IOptions<EmailChangeOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(ip + "|account-email", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = email.IpPermitLimit, Window = email.Window, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -167,6 +179,14 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(AccountPasskeyPolicy);
+        endpoints.Map("/api/account/email/{action}", async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await EmailChangeEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(AccountEmailPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();

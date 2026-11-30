@@ -45,6 +45,7 @@ jobs:
             dotnet run --project tests/Sem.Mail.Checks -c Release
             dotnet run --project tests/Sem.Join.Checks -c Release
             dotnet run --project tests/Sem.AccountPasskey.Checks -c Release
+            dotnet run --project tests/Sem.EmailChange.Checks -c Release
             dotnet run --project tests/Sem.EventList.Checks -c Release
             dotnet run --project tests/Sem.EventDetail.Checks -c Release
             dotnet run --project tests/Sem.Profile.Checks -c Release
