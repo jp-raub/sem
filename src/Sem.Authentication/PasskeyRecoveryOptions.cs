@@ -26,4 +26,15 @@ public sealed class PasskeyRecoveryOptions
     /// <summary>ユーザー別（管理者別）の上限（暫定: 1分あたり20回）。認証後に処理内で数える。</summary>
     public int UserPermitLimit { get; set; } = 20;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+    // ---- 本人が復旧を完了する側（WP05 PR②）。管理者側の値とは別に持つ。いずれも正本で未確定の暫定値 ----
+    /// <summary>メール確認後の「新しいキー登録」の猶予（暫定: 確認から5分）。実際の期限は復旧リンクの全体期限との<b>早い方</b>。延長しない。</summary>
+    public TimeSpan GrantLifetime { get; set; } = TimeSpan.FromMinutes(5);
+    /// <summary>本人側の失敗の上限回数（暫定: 窓の中で5回）。到達で復旧操作をExpiredにする（アカウントは無効のまま。管理者が再開始する）。</summary>
+    public int MaxUserFailures { get; set; } = 5;
+    /// <summary>本人側の失敗を数える窓（暫定: 15分）。</summary>
+    public TimeSpan UserFailureWindow { get; set; } = TimeSpan.FromMinutes(15);
+    /// <summary>本人側API（<c>/api/recovery/*</c>）のIP別上限（暫定: 1分あたり30回）。レート制限ポリシー<c>sem-recovery</c>。</summary>
+    public int SelfIpPermitLimit { get; set; } = 30;
+    /// <summary>本人側APIの復旧操作別の上限（暫定: 1分あたり20回）。限定Cookieの確認後に処理内で数える。</summary>
+    public int SelfUserPermitLimit { get; set; } = 20;
 }

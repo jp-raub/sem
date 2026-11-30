@@ -24,6 +24,7 @@ public static class AuthenticationPipeline
     public const string AccountPasskeyPolicy = "sem-account-passkey";
     public const string AccountEmailPolicy = "sem-account-email";
     public const string AdminRecoveryPolicy = "sem-admin-recovery";
+    public const string RecoveryPolicy = "sem-recovery";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
@@ -47,6 +48,8 @@ public static class AuthenticationPipeline
         // 管理者が始めるパスキー復旧（WP05 PR①）。assertionはIPasskeyReauthenticationの既定（標準Identity）を再利用する。調整値は他フローと共有しない。
         services.AddOptions<PasskeyRecoveryOptions>();
         services.AddScoped<PasskeyRecoveryService>();
+        // 本人が復旧を完了する側（WP05 PR②）。作成の暗号検証は上のIPasskeyEnrollment（既定は標準Identity）を再利用する。
+        services.AddScoped<PasskeyRecoveryCompletionService>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -63,6 +66,10 @@ public static class AuthenticationPipeline
         services.AddAuthentication().AddCookie(ApplicationJoinEndpoints.EnrollmentScheme, _ => { });
         services.AddOptions<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(ApplicationJoinEndpoints.EnrollmentScheme)
             .Configure<IOptions<JoinOptions>>((o, join) => ApplicationJoinEndpoints.ConfigureEnrollmentCookie(o, join.Value));
+        // 復旧用の限定セッション（メール確認後の短時間だけ）。これも既定スキームではなく、業務API・/api/auth/sessionには現れない。
+        services.AddAuthentication().AddCookie(PasskeyRecoveryCompletionEndpoints.RecoveryScheme, _ => { });
+        services.AddOptions<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(PasskeyRecoveryCompletionEndpoints.RecoveryScheme)
+            .Configure<IOptions<PasskeyRecoveryOptions>>((o, recovery) => PasskeyRecoveryCompletionEndpoints.ConfigureRecoveryCookie(o, recovery.Value));
         services.AddIdentityCore<ApplicationUser>(o => {
             o.SignIn.RequireConfirmedAccount = true;
             o.User.RequireUniqueEmail = true;
@@ -138,6 +145,14 @@ public static class AuthenticationPipeline
                     PermitLimit = recovery.IpPermitLimit, Window = recovery.Window, QueueLimit = 0
                 });
             });
+            // 本人側の復旧API。IP別（復旧操作別は限定Cookieの確認後にPasskeyRecoveryCompletionEndpoints内で数える）。
+            o.AddPolicy(RecoveryPolicy, c => {
+                var recovery = c.RequestServices.GetRequiredService<IOptions<PasskeyRecoveryOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(ip + "|recovery", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = recovery.SelfIpPermitLimit, Window = recovery.Window, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -207,6 +222,15 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(AdminRecoveryPolicy);
+        // 本人が復旧を完了する側（WP05 PR②）。限定Cookie（SEM.Recovery）だけを見る。ログインCookieは発行しない。
+        endpoints.Map("/api/recovery/{action}", async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await PasskeyRecoveryCompletionEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(RecoveryPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();

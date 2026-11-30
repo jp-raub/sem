@@ -1,4 +1,4 @@
-# パスキー復旧（WP05 PR①：管理者が始める復旧のサーバー側API＋合成検査）
+# パスキー復旧（WP05 PR①：管理者が始める復旧／PR②：本人が完了するサーバー側API＋合成検査）
 
 要件の正本はNotionの要件・整合性・テスト観点。ここには実装の契約・暫定値・未実装範囲・仮判断だけを置く。旧実装（保全版 `812b2784…` の `PasskeyRecoveryService`／`PasskeyRecoveryEndpoints`）はコードを戻さず設計だけ参考にした。
 
@@ -6,7 +6,7 @@
 
 - 含む：管理者が対象利用者の復旧を**始める**・リンクを**再送**する・**取り消す**・状況を**読む**サーバー側API（`Sem.Authentication`）と、合成検査（`tests/Sem.PasskeyRecovery.Checks`）。
 - 含まない（後続PR）：
-  - **PR②** 本人側の完了API（メール確認・新しいキーの登録・アカウントの再有効化）。復旧リンクのトークンを受け取って使う側はまだ無い。
+  - ~~PR② 本人側の完了API~~ ＝ **実装済み**（下の「PR②：本人が復旧を完了する」）。
   - **PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。
   - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。
 - `MapSemNativeAuthentication()`（実認証モードだけで呼ばれる）から登録される。**demoには存在しない。** 製品の `Program.cs`・`Sem.Hosting` は変更していない。
@@ -102,3 +102,63 @@
 - **メール**：直接送信（送信workerなし）。`PasskeyRecoveryMails` は使わない。
 - **取消の監査**：行を書かない（上記）。
 - **進行中の復旧への開始**：入れ替えず拒否。再開始は取消・期限切れ・無効化後の同じ行だけ。
+
+---
+
+# PR②：本人が復旧を完了する（メール確認と新しいキーの登録）
+
+## このPRの範囲
+
+- 含む：本人が復旧リンクのトークンを**一回限り**確認し（`confirm`）、短期の限定セッションで新しいキーを登録して（`passkey-options`→`complete`）アカウントを再有効化するサーバー側API（`Sem.Authentication`）と、合成検査（`tests/Sem.PasskeyRecovery.Complete.Checks`）。
+- 含まない（後続PR）：**PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。**HostPrepared 状態の行・`RecoveryMode=HostEmergency` の行はこのPRでは拒否する**（PR③で扱う）。**PR④** 画面（復旧リンクを開く画面・`#/admin/users`）とProductUI。
+- `MapSemNativeAuthentication()`（実認証モードだけ）から登録される。**demoには存在しない。** `Program.cs`・`Sem.Hosting`・`Sem.Storage`（モデル・DbContext・migration）・`wwwroot/` は変更していない。既存の `PasskeyRecoveryOperations`・`PasskeyRecoveryRateStates`・`PasskeyRecoveryAudits`・`AspNetUsers`・`AspNetUserPasskeys` だけを使う。
+
+## エンドポイント
+
+すべて `/api/recovery/{action}`。境界検査は共通の `JsonPostBoundary`（POST限定・クエリ禁止・Content-Type・圧縮拒否・本文上限・UTF-8/JSON厳格・余分/重複項目拒否・Origin完全一致・`X-CSRF-TOKEN`＋Antiforgery。`status` だけGET）。IP別のレート制限ポリシー `sem-recovery` に加え、復旧操作別の上限を限定Cookieの確認後に数える。
+
+| 操作 | 入力 | 出力 | 内容 |
+|---|---|---|---|
+| `POST confirm` | `{token}`（4KiB） | `{message,displayName,stage,expiresAt}` ＋限定Cookie | 復旧リンクのトークンを**条件付きUPDATEで一回限り**消費し、`Pending`→`EmailConfirmed`。**利用者のボタン操作でだけ呼ぶ**（リンクを開いただけ・`status` では消費しない）。 |
+| `GET status` | なし | `{displayName,stage,expiresAt}` | 限定Cookie必須。トークン・ハッシュ・メール・IDは返さない。Cookieが無い・失効は匿名と区別できない同一の401。 |
+| `POST passkey-options` | `{}` | 作成options（UV必須・除外credentialなし） | グラントが有効なときだけ。`CreationChallengeHash` を保存（最新の1件だけ有効）し、`EnrollmentAttemptStore`（一回限り・5分）の登録試行Cookieも発行。 |
+| `POST complete` | `{credential}`（64KiB） | `{message}` | 標準Identity（`IPasskeyEnrollment`）で検証（UV・UserEntity.Id一致）→1つのIMMEDIATEトランザクションで確定。**ログインCookieは発行しない。** |
+
+### 限定セッション（`SEM.Recovery`）
+
+- 別スキームのCookie `__Host-SEM-Recovery`（Strict・Secure・HttpOnly・非永続・延長なし）。claim＝userId・操作Id・nonce・stamp。**既定スキーム（Application）ではない**ため、業務API・`/api/auth/session`・パスキー追加・メール変更・招待登録・管理者の復旧APIには入れない（検査で固定）。実際の有効期限は操作行（`GrantExpiresAt`）が決め、毎回DBで確認する（Cookieの期限とは独立）。
+- **通常セッション中の利用者・登録用Cookie（`SEM.Enrollment`）を持つ要求は、復旧APIを使えない（403。トークンは消費しない）。**
+
+### 状態遷移
+
+`Pending`（PR①：管理者が開始）→ `confirm` → `EmailConfirmed` → `complete` → `Completed`。`Pending`／`EmailConfirmed` は、期限切れ・本人側の失敗の上限・管理者の取消・再開始で `Expired`／`Cancelled`／`Invalidated` になりうる。`HostPrepared` は拒否（PR③）。
+
+- **confirm**（1トランザクション）：`TokenHash` 一致・`Pending`・期限内・`DisabledForRecovery=1`・`RecoveryMode=Administrator` の行を条件付きUPDATE。同じトランザクションで、現在のユーザーが**停止中・メール確認済み・非Bootstrap・SecurityStampが開始時の記録と一致・保存済みメール（`EmailHash`）が開始時と同じ**であることを再照合する（メール変更・stamp更新があれば拒否）。`TokenHash` を消し、`GrantHash`（`passkey-recovery-grant:`＋nonce）・`GrantExpiresAt`・`EmailVerifiedAt` を保存。監査 `RecoveryEmailConfirmed` を同じトランザクションで。
+- **complete**（1つの `BEGIN IMMEDIATE`。どれか1つでも0行・衝突なら全体を巻き戻す）：①challenge（`CreationChallengeHash`）とグラントの条件付き一回限りの消費と操作の `Completed` 化（トークン・グラント・challengeのハッシュを消去、`DisabledForRecovery=0`）②既存のCredential IDとの衝突・旧キーの残存は拒否（他人のキーを付け替えない）③ `Enabled=1`（`Enabled=0 AND EmailConfirmed AND SecurityStamp=…` の条件付きUPDATE、新しいstamp。メールは保存済みのまま）④新しいキーを標準ストア経由で保存（名前は固定の「復旧後のパスキー」）⑤本人側の失敗記録の消去⑥監査 `RecoveryCompleted`。成功後（コミット後）に完了通知を**直接送信**（下記）。
+- 成功時は限定Cookieを削除するだけで、**ログインCookieは発行しない**（利用者は新しいキーで通常どおりログインする）。ID・役割・表示名・メール・業務データは保持され、旧キーは使えない。
+
+### 拒否の同一化
+
+`confirm` の失敗（誤り・期限切れ・使用済み・再送で無効になった旧リンク・別操作・他フロー（招待登録・パスキー追加・メール変更）のトークン・ホスト運用者起点・取消済み・メール変更・stamp更新）は、**状態コードも本文も同一の固定文**（400）で、アカウントの存在・状態を漏らさない。トークンは用途接頭辞付きSHA-256で他フローと取り違えない。
+
+## 暫定値（正本で未確定。`PasskeyRecoveryOptions` に集約。他フローと共有しない）
+
+| 項目 | 暫定値 |
+|---|---|
+| グラント（確認後の新しいキー登録の猶予） | **確認から5分と、復旧リンクの全体期限（開始から15分）の早い方**。延長しない |
+| 本人側の失敗の上限 | 窓15分で5回（`Purpose=RecoveryUser`。confirm段階は `EmailFailures`・complete段階は `ProofFailures`）。到達で操作を `Expired`（トークン・グラント・challengeを消去）。**アカウントは無効のまま**で、管理者が再開始する。確認に成功した時点で本人側の失敗記録を消す |
+| IP別／復旧操作別の操作回数 | 1分30回／1分20回（`sem-recovery`、操作別は `AccountPasskeyUserLimiter`） |
+| 作成challenge | 5分・一回限り（`EnrollmentAttemptStore`）かつ DB の `CreationChallengeHash` |
+
+## 完了通知
+
+- コミット後に、保存済みアドレス**だけ**へ「復旧が完了しキーが変更された」通知を直接送信する（リンク無し。管理者の名前・理由・ID・stampは本文に出さない）。Message-IDは `SemMessageId.For("passkey-recovery-completed", 操作Id)`。配送失敗・例外でも確定は取り消さず、結果の種別だけをログに記録する（宛先・本文・トークンは出さない）。送信workerは無い。
+- 別のメールアドレスで完了することはできない（復旧は保存済みの同一メールの再確認だけ。`confirm`・`complete` は余分な項目として受け付けない）。メール変更APIが復旧トークンで使えないままであることも変わらない。
+
+## 限界・仮判断（PR②）
+
+- **監査のActor**：`PasskeyRecoveryAudits` のCHECKが「管理者」か「ホスト運用者」だけを許すため、本人の `RecoveryEmailConfirmed`／`RecoveryCompleted` は**この復旧を始めた管理者（`AdminId`）の操作の続き**として記録し、対象（`TargetUserId`）が本人。migrationを作らない方針のためで、利用者自身をActorにするには後続で新migrationが必要。
+- **トークンの総当たり**：トークンが誤っているだけ（操作を特定できない）の失敗は永続して数えない（IP別のレート制限だけ）。256bit乱数の総当たりは現実的でない。トークンで操作を特定できた失敗（メール変更・stamp更新・complete段階の失敗）は操作別に数えて上限でExpiredにする。
+- **登録試行Cookie**：`__Host-SEM-EnrollmentAttempt`・`EnrollmentAttemptStore`（メモリ上）は招待登録と共用する（プロセス再起動で消える。上限は緩和側だけ）。一回限りの正はDBの条件付きUPDATE（`CreationChallengeHash`・`GrantHash`）。
+- **暗号検証**：`IPasskeyEnrollment`（既定は標準Identity）に委ねる。**検査は固定結果の差し替え境界で代替しており、実暗号検証（署名・challenge・Origin・RP）は後続の仮想認証器（CDP）のブラウザー検査で確認する。** 実キーでのログインも同様。
+- 未実施：画面（復旧リンクを開く画面・管理画面）・ProductUI（PR④）、特権初期設定・緊急復旧・HostPrepared（PR③）、実ブラウザー・実メール・実機の確認。
