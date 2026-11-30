@@ -7,7 +7,7 @@
 - 含む：管理者が対象利用者の復旧を**始める**・リンクを**再送**する・**取り消す**・状況を**読む**サーバー側API（`Sem.Authentication`）と、合成検査（`tests/Sem.PasskeyRecovery.Checks`）。
 - 含まない（後続PR）：
   - ~~PR② 本人側の完了API~~ ＝ **実装済み**（下の「PR②：本人が復旧を完了する」）。
-  - **PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。
+  - **PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。特権初期設定は **PR③a として実装済み**（[PRIVILEGED-SETUP.ja.md](PRIVILEGED-SETUP.ja.md)）。緊急復旧は PR③b。
   - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。
 - `MapSemNativeAuthentication()`（実認証モードだけで呼ばれる）から登録される。**demoには存在しない。** 製品の `Program.cs`・`Sem.Hosting` は変更していない。
 - 新しいmigrationは作らない。既存テーブル `PasskeyRecoveryOperations`・`PasskeyRecoveryAdminChallenges`・`PasskeyRecoveryRateStates`・`PasskeyRecoveryAudits`・`PasskeyAdditions`・`PasskeyDeletionProofs`・`EmailChangeOperations`・`PushDevices`・`AspNetUserPasskeys`・`AspNetUsers` だけを使う（`Sem.Storage` のモデル・DbContextは変更していない）。`PasskeyRecoveryMails`（送信worker用）は使わず、コミット後に**直接送信**する。汎用の `Audits` にも書かない（`PasskeyRecoveryAudits` を使う）。

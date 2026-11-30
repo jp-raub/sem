@@ -12,6 +12,10 @@ using Microsoft.EntityFrameworkCore;
 if (args.Length == 1 && args[0] == "--build-info") {
     Console.WriteLine(JsonSerializer.Serialize(RuntimeBuildInfo.Current.Payload(null))); return;
 }
+if (args.Length > 0 && args[0] == "--host-operator") {
+    // ホスト運用者のコマンド。Webホストへは進まず、固定の結果コードで終わる。
+    Environment.ExitCode = await HostOperator.RunAsync(args[1..], Environment.GetEnvironmentVariable, Console.Out, Console.Error); return;
+}
 ProductSettings? product;
 ProductStorage? storage;
 try {

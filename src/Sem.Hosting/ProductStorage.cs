@@ -13,7 +13,9 @@ namespace Sem.Hosting;
 public sealed class ProductStorage : IDisposable
 {
     private readonly StorageLease lease;
-    private ProductStorage(StorageLease lease) => this.lease = lease;
+    private ProductStorage(StorageLease lease, string snapshotId) { this.lease = lease; SnapshotId = snapshotId; }
+    /// <summary>この起動で作った検証済み保全スナップショットのID（ディレクトリ名だけ。パスではない）。運用者コマンドの出力用。</summary>
+    public string SnapshotId { get; }
     public static string ConnectionString(string path, SqliteOpenMode mode = SqliteOpenMode.ReadWrite) =>
         new SqliteConnectionStringBuilder { DataSource = path, Mode = mode, ForeignKeys = true, DefaultTimeout = 5, Pooling = false }.ToString();
     public static async Task<ProductStorage> OpenAsync(ProductSettings settings, CancellationToken ct = default)
@@ -82,7 +84,7 @@ public sealed class ProductStorage : IDisposable
             var marker = Path.Combine(snapshot, "verified.json");
             await using (var output = new FileStream(marker, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
                 await JsonSerializer.SerializeAsync(output, new { schema = 1, files = manifest }, cancellationToken: ct);
-            return new(held);
+            return new(held, Path.GetFileName(snapshot));
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException or System.Xml.XmlException or CryptographicException or FormatException or ArgumentException) {
             held?.Dispose();
             // 失敗したコピーは削除しない。verified.jsonのない領域は復旧成功の証拠にしない。
