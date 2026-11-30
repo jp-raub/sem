@@ -21,6 +21,7 @@ public static class AuthenticationPipeline
     public const string ProtectionApplicationName = "SEM.ExternalTest";
     public const string LoginPolicy = "sem-native-login";
     public const string JoinPolicy = "sem-join";
+    public const string AccountPasskeyPolicy = "sem-account-passkey";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
@@ -32,6 +33,12 @@ public static class AuthenticationPipeline
         services.AddSingleton<JoinNoticeThrottle>();
         services.AddScoped<JoinService>();
         services.AddScoped<IPasskeyEnrollment, IdentityPasskeyEnrollment>();
+        // アカウントのパスキー追加・削除。作成は上のIPasskeyEnrollment、assertionはIPasskeyReauthenticationの既定（標準Identity）を使う。
+        services.AddOptions<PasskeyAdditionOptions>();
+        services.AddSingleton<PasskeyAdditionResendThrottle>();
+        services.AddSingleton<AccountPasskeyUserLimiter>();
+        services.AddScoped<AccountPasskeyService>();
+        services.AddScoped<IPasskeyReauthentication, IdentityPasskeyReauthentication>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -99,6 +106,14 @@ public static class AuthenticationPipeline
                     Window = start ? join.StartWindow : join.ActionWindow, QueueLimit = 0
                 });
             });
+            // アカウントのパスキー操作はIP別（ユーザー別は認証後にAccountPasskeyEndpoints内で数える。ミドルウェアは認証より前に評価されるため）。
+            o.AddPolicy(AccountPasskeyPolicy, c => {
+                var passkeys = c.RequestServices.GetRequiredService<IOptions<PasskeyAdditionOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(ip + "|account-passkey", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = passkeys.IpPermitLimit, Window = passkeys.Window, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -144,6 +159,14 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(JoinPolicy);
+        endpoints.Map("/api/account/passkeys/{action}", async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await AccountPasskeyEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(AccountPasskeyPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();

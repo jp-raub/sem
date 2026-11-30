@@ -37,7 +37,10 @@ join=(root/'src/Sem.Authentication/JoinService.cs').read_text()
 assert 'BeginTransaction(deferred: false)' in join and 'join-email:' in join and 'join-enroll:' in join
 assert 'Request.Host' not in join and 'Request.Host' not in (root/'src/Sem.Authentication/ApplicationJoinEndpoints.cs').read_text()  # 確認リンクは設定済みOriginだけ
 endpoints=(root/'src/Sem.Authentication/ApplicationJoinEndpoints.cs').read_text()
-assert '__Host-SEM-Enrollment' in endpoints and 'SameSiteMode.Strict' in endpoints and 'PublicOrigin' in endpoints and 'antiforgery.ValidateRequestAsync' in endpoints
+# POST境界（Origin完全一致・CSRF・本文上限・厳格JSON）は招待登録とアカウントのパスキー操作で共有する JsonPostBoundary にある。
+boundary=(root/'src/Sem.Authentication/JsonPostBoundary.cs').read_text()
+assert '__Host-SEM-Enrollment' in endpoints and 'SameSiteMode.Strict' in endpoints and 'JsonPostBoundary.ReadAsync' in endpoints
+assert 'PublicOrigin' in boundary and 'antiforgery.ValidateRequestAsync' in boundary and 'X-CSRF-TOKEN' in boundary and 'StrictUtf8' in boundary and 'HttpMethods.IsPost' in boundary
 assert 'dotnet run --project tests/Sem.Join.Checks -c Release' in workflow
 # 招待登録画面（WP02 PR②）。模擬の成功・保存・パスコード欄を持たず、標準のWebAuthn APIで作る。製品配布は許可リストだけ。
 registration=(web/'ProductUI/registration-view.js').read_text()
@@ -52,4 +55,23 @@ for source in (root/'src').rglob('*.cs'):
 fixture_host=(root/'tests/Sem.Authentication.Fixture/Program.cs').read_text()
 assert '/fixture/join-mail' in fixture_host and 'SEM_JOIN_FIXTURE' in fixture_host
 assert 'SEM_FOCUSED_JOIN: ' in workflow and './join-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
+# アカウントのパスキー追加・削除（WP03 PR①）。実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
+assert '/api/account/passkeys/{action}' in pipeline and 'RequireRateLimiting(AccountPasskeyPolicy)' in pipeline and '"sem-account-passkey"' in pipeline
+assert 'IPasskeyReauthentication, IdentityPasskeyReauthentication' in pipeline  # assertion検証の既定は標準Identity
+assert 'passkeys' not in program and 'Passkey' not in program  # 製品Program.csはパスキー操作固有の配線を持たない
+account=(root/'src/Sem.Authentication/AccountPasskeyEndpoints.cs').read_text()
+service=(root/'src/Sem.Authentication/AccountPasskeyService.cs').read_text()
+assert 'AuthenticationSession.ValidAsync' in account and 'JsonPostBoundary.ReadAsync' in account and 'EnrollmentScheme' not in account  # 通常セッションだけ・登録用Cookieは受け付けない
+assert 'Request.Host' not in service and 'Request.Host' not in account and 'settings.PublicOrigin' in service  # リンクは設定済みOriginだけ
+assert 'BeginTransaction(deferred: false)' in service and 'passkey-add-email:' in service and 'passkey-ref:' in service
+assert 'PerformPasskeyAssertionAsync' in (root/'src/Sem.Authentication/PasskeyReauthentication.cs').read_text()
+assert 'PasskeySignInAsync' not in (root/'src/Sem.Authentication/PasskeyReauthentication.cs').read_text().replace('<c>PasskeySignInAsync</c>','')  # セッションを発行するAPIは使わない
+assert 'db.Audits' not in service and 'Audits.Add' not in service  # 監査はWP14の後続
+assert 'AspNetUserPasskeys' in service and 'SELECT COUNT(*)' in service  # 最後の鍵の削除拒否は件数確認と削除を1文で行う
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'class FixedReauth' not in text, source  # 固定結果実装を製品へ置かない
+    assert 'IPasskeyReauthentication' not in text or '/Sem.Authentication/' in str(source), source  # 境界はSem.Authenticationだけ
+assert 'dotnet run --project tests/Sem.AccountPasskey.Checks -c Release' in workflow
+assert (root/'docs/auth/ACCOUNT-PASSKEYS.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
