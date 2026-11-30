@@ -110,7 +110,7 @@
 ## このPRの範囲
 
 - 含む：本人が復旧リンクのトークンを**一回限り**確認し（`confirm`）、短期の限定セッションで新しいキーを登録して（`passkey-options`→`complete`）アカウントを再有効化するサーバー側API（`Sem.Authentication`）と、合成検査（`tests/Sem.PasskeyRecovery.Complete.Checks`）。
-- 含まない（後続PR）：**PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。**HostPrepared 状態の行・`RecoveryMode=HostEmergency` の行はこのPRでは拒否する**（PR③で扱う）。**PR④** 画面（復旧リンクを開く画面・`#/admin/users`）とProductUI。
+- 含まない（後続PR）：**PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。**HostPrepared 状態の行・`RecoveryMode=HostEmergency` の行はこのPRでは拒否した**（PR③bで扱う。末尾の節）。**PR④** 画面（復旧リンクを開く画面・`#/admin/users`）とProductUI。
 - `MapSemNativeAuthentication()`（実認証モードだけ）から登録される。**demoには存在しない。** `Program.cs`・`Sem.Hosting`・`Sem.Storage`（モデル・DbContext・migration）・`wwwroot/` は変更していない。既存の `PasskeyRecoveryOperations`・`PasskeyRecoveryRateStates`・`PasskeyRecoveryAudits`・`AspNetUsers`・`AspNetUserPasskeys` だけを使う。
 
 ## エンドポイント
@@ -131,7 +131,7 @@
 
 ### 状態遷移
 
-`Pending`（PR①：管理者が開始）→ `confirm` → `EmailConfirmed` → `complete` → `Completed`。`Pending`／`EmailConfirmed` は、期限切れ・本人側の失敗の上限・管理者の取消・再開始で `Expired`／`Cancelled`／`Invalidated` になりうる。`HostPrepared` は拒否（PR③）。
+`Pending`（PR①：管理者が開始）→ `confirm` → `EmailConfirmed` → `complete` → `Completed`。`Pending`／`EmailConfirmed` は、期限切れ・本人側の失敗の上限・管理者の取消・再開始で `Expired`／`Cancelled`／`Invalidated` になりうる。`HostPrepared`（ホスト運用者起点）は PR③b で扱う（末尾の節）。
 
 - **confirm**（1トランザクション）：`TokenHash` 一致・`Pending`・期限内・`DisabledForRecovery=1`・`RecoveryMode=Administrator` の行を条件付きUPDATE。同じトランザクションで、現在のユーザーが**停止中・メール確認済み・非Bootstrap・SecurityStampが開始時の記録と一致・保存済みメール（`EmailHash`）が開始時と同じ**であることを再照合する（メール変更・stamp更新があれば拒否）。`TokenHash` を消し、`GrantHash`（`passkey-recovery-grant:`＋nonce）・`GrantExpiresAt`・`EmailVerifiedAt` を保存。監査 `RecoveryEmailConfirmed` を同じトランザクションで。
 - **complete**（1つの `BEGIN IMMEDIATE`。どれか1つでも0行・衝突なら全体を巻き戻す）：①challenge（`CreationChallengeHash`）とグラントの条件付き一回限りの消費と操作の `Completed` 化（トークン・グラント・challengeのハッシュを消去、`DisabledForRecovery=0`）②既存のCredential IDとの衝突・旧キーの残存は拒否（他人のキーを付け替えない）③ `Enabled=1`（`Enabled=0 AND EmailConfirmed AND SecurityStamp=…` の条件付きUPDATE、新しいstamp。メールは保存済みのまま）④新しいキーを標準ストア経由で保存（名前は固定の「復旧後のパスキー」）⑤本人側の失敗記録の消去⑥監査 `RecoveryCompleted`。成功後（コミット後）に完了通知を**直接送信**（下記）。
@@ -162,3 +162,86 @@
 - **登録試行Cookie**：`__Host-SEM-EnrollmentAttempt`・`EnrollmentAttemptStore`（メモリ上）は招待登録と共用する（プロセス再起動で消える。上限は緩和側だけ）。一回限りの正はDBの条件付きUPDATE（`CreationChallengeHash`・`GrantHash`）。
 - **暗号検証**：`IPasskeyEnrollment`（既定は標準Identity）に委ねる。**検査は固定結果の差し替え境界で代替しており、実暗号検証（署名・challenge・Origin・RP）は後続の仮想認証器（CDP）のブラウザー検査で確認する。** 実キーでのログインも同様。
 - 未実施：画面（復旧リンクを開く画面・管理画面）・ProductUI（PR④）、特権初期設定・緊急復旧・HostPrepared（PR③）、実ブラウザー・実メール・実機の確認。
+
+---
+
+# PR③b：ホスト運用者限定の緊急復旧（運用者コマンド＋本人完了APIの HostPrepared 対応）
+
+要件の正本はNotion。ここには契約・暫定値・仮判断・未実装範囲だけを置く。旧実装の2段階方式（準備→本人確認で実行）を設計の参考にし、コードは戻していない。
+
+## このPRの範囲
+
+- 含む：
+  - **運用者コマンド** `--host-operator emergency-recovery --target-user-id <id> --reason <理由> --confirm-target <id> [--reissue]`（`Sem.Hosting`：`HostOperator.Emergency.cs`・`HostEmergencyOperator.cs`）。`PasskeyRecoveryOperations` に `HostEmergency`／`HostPrepared` の行と監査 `RecoveryHostPrepared` を作り、保存済みアドレスへ復旧リンクを送る。**HTTPの経路ではない。** `Program.cs` は変更していない（PR③aの `--host-operator` 分岐のまま）。
+  - **本人完了API（PR②）の HostPrepared 対応**（`PasskeyRecoveryCompletionService`）：`confirm` が運用者の発行したトークンを一回限り消費し、**同じトランザクションで**失効を行う。以降の `status`／`passkey-options`／`complete` は管理者起点と同じ。公開APIに準備・発行の操作は無い（未知の操作は404）。
+  - 合成検査 `tests/Sem.HostEmergency.Checks`。
+- 含まない：画面・ProductUI（PR④。`wwwroot/` は変更しない）。新しいmigrationは作らず、`Sem.Storage` のモデル・DbContext・適用済みmigrationも変更していない。
+- 変更した既存コード：`PasskeyRecoveryCompletionService.cs`（ホスト起点の分岐の追加。管理者起点の条件・挙動は変えない）、`AuthenticationPipeline.cs`（`HostEmergencyRecoveryOptions` の登録）、`ProductStorage.cs`（保全スナップショットの識別子 `BackupId` の追加）、`HostOperator.cs`（コマンド名の追加と分岐）。新規：`HostEmergencyRecovery.cs`（定数・純関数・暫定値だけ）。
+
+## 運用者の手順
+
+1. アプリを停止する（`StorageLease` が取れないと `reason=storage-not-ready`）。
+2. 本番と同じ環境変数（実認証モード・DB・鍵・保全先・公開Origin・メール送信設定）で実行する。
+
+   ```
+   dotnet Sem.Web.dll --host-operator emergency-recovery --target-user-id <id> --reason "<理由>" --confirm-target <id>
+   ```
+
+   対象IDは**二度**入力する（取り違え防止）。入力検査を通ったときだけ**検証済み保全スナップショット**（`verified.json`）を作り、その**SHA-256（64桁）を `BackupId`** として復旧行・監査に記録する。
+3. 対象の保存済みアドレスへ復旧リンク（`<設定済みOrigin>/#/account/recovery?token=…`。要求のHostは使わない。**有効1時間**）が届く。送信に失敗したときは終了コード2（`next=reissue`）で、`--reissue` で届け直す。
+4. アプリを起動し、受信者がリンクを開く→（PR④の画面で）確認ボタン→新しいパスキーを登録する。
+
+### 確認の時点で初めてアカウントが失効する理由
+
+運用者が実行しただけでは、アカウントに**何も起きない**（旧キー・`Enabled`・stamp・セッション・パスキー追加・メール変更・Pushはそのまま）。メールを受け取れる本人が確認ボタンを押した時点で、`confirm` が1つのBEGIN IMMEDIATEトランザクションで次を行う：トークンの一回限り消費／現在のstamp・保存済みメールの再照合／旧キー全削除／`Enabled=0`＋新stamp（メール確認済みは保持）／パスキー追加の取消・削除証明の消費・メール変更のInvalidated／Push削除／`DisabledForRecovery=1`・`EmailConfirmed`状態・グラント（確認+10分と全体期限の早い方）／監査 `RecoveryHostReset`・`RecoveryEmailConfirmed`（`ActorType=HostOperator`・`BackupId`）。**1つでも失敗すれば全体を巻き戻す**（旧キー・`Enabled`・stampは元のまま、トークンも未消費）。これにより、受信者がリンクを開けない・誤操作・メール乗っ取りの前にアカウントを止めてしまう事故を避ける。`IsAdmin`・`Bootstrap`・役割・ID・業務データは変更しない（復旧はキーの再登録だけ）。
+
+### 結果コード・拒否コード
+
+出力・例外・ログにメール・トークン・パス・理由を出さない（検査で固定）。終了コードはPR③aと同じ（0=成功／2=準備済みだが送信失敗／1=拒否・失敗）。成功は `SEM_HOST_OPERATOR_OK command=emergency-recovery result=prepared｜reissued mail=sent userId=… operation=… snapshot=… backup=…`。
+
+| `reason=` | 条件 |
+|---|---|
+| `usage` | 引数の誤り（未知・重複・値の欠落・対象／理由なし） |
+| `configuration`／`demo` | 配置値の不正／デモ配置（デモでは動かない） |
+| `confirm-required`／`confirm-mismatch` | `--confirm-target` が無い／対象IDと一致しない |
+| `invalid-input` | 理由がtrim後3〜500文字でない・制御文字を含む／対象IDが1〜128文字でない |
+| `mail-not-configured` | メール送信設定が無い |
+| `storage-not-ready` | DB・鍵・保全先の不備、未適用migration、保全数上限、アプリ起動中（lease） |
+| `target-not-found` | 対象が存在しない |
+| `target-not-eligible` | 対象の資格を満たさない（下記） |
+| `pending-exists` | 進行中の緊急復旧がある（期限切れ・停止中・Expiredを含む。`--reissue` を要求） |
+| `no-pending` | `--reissue` だが進行中の緊急復旧が無い |
+| `admin-recovery-in-progress` | 管理者起点の復旧が進行中（`--reissue` でも置き換えない） |
+
+## 対象の資格（仮判断）
+
+緊急復旧の対象は**有効でメール確認済みの保存済みメールを持つ全体管理者のうち、特権アカウント（`Bootstrap=1`）、または「使える全体管理者（`IsAdmin`・`Enabled`・メール確認済み）が1人だけ」のときのその管理者**。複数の使える全体管理者がいるとき、特権アカウントでない管理者は対象外（他の管理者が通常の復旧を使う）。一般ユーザー・無効・メール未確認・存在しない対象は拒否。確認後に停止したまま完了していない対象（`--reissue` での再開）は、特権アカウントか、他に使える全体管理者がいないときだけ続けられる。
+
+## 再実行・再発行・既存の復旧（仮判断）
+
+- 利用者ごとに復旧行は1行。進行中（HostPrepared・EmailConfirmed・Expired等、完了していないホスト起点の行）の再実行は拒否し、`--reissue` の明示でだけ**同じ行を更新**する（OperationIdを保つ。旧トークンは無効・期限・`BackupId`・理由を更新・監査 `RecoveryHostPrepared` を1件追加）。完了済み・取消済みの行は `--reissue` なしで新しい準備に使える。
+- 管理者起点の復旧が進行中（Pending・EmailConfirmed）の対象は、`--reissue` でも置き換えない（安全側。先に取消・完了・期限切れにする）。
+- 本人側の失敗が上限（5回）に達すると復旧行は `Expired`・アカウントは停止のまま。運用者が `--reissue` で再開する。
+- 管理者の復旧API（PR①）は特権アカウントを対象にできず、`HostPrepared` を持つ対象は進行中として拒否する（変更なし）。
+
+## 暫定値（正本で未確定。`HostEmergencyRecoveryOptions` に集約。他フローと共有しない）
+
+| 項目 | 暫定値 |
+|---|---|
+| 復旧リンクの有効期間（`ExpiresAt`） | 1時間 |
+| グラント（確認後の新しいキー登録の猶予） | 確認から10分と全体期限の早い方。延長しない |
+| 本人側の失敗の上限・公開APIのレート制限 | PR②と同じ（`PasskeyRecoveryOptions`） |
+
+## 検査
+
+`dotnet run --project tests/Sem.HostEmergency.Checks -c Release`（CIの `main-integration` に追加）。合成データ・一時ディレクトリの合成DB／鍵・loopback・偽の時計。運用者コマンドは実際の `HostOperator.RunAsync` を通し、メール送信器だけ記録用に差し替える。運用者側の巻き戻し検査は、トリガー付きDBが保全コピーのschema照合で拒否されるため `HostEmergencyOperator` を直接呼ぶ。`confirm` のトリガー注入（途中失敗で全体を巻き戻す）・同時confirm／completeの複数ラウンド・Administrator行の既存挙動（`Sem.PasskeyRecovery.Checks`／`Complete.Checks` が無変更で成功）も含む。静的検査は `scripts/authentication-source-checks.py`（HostPrepared行の作成は運用者コマンドだけ、公開サービスは復旧行を作らない、`Request.Host` 不使用 等）。
+
+**実暗号検証（署名・challenge・Origin・RP）とパスキーでの実ログインは、PR④の仮想認証器のブラウザー検査で確認する。** ここでは固定結果の境界（`IPasskeyEnrollment`）で代替している。
+
+## 未実装・限界
+
+- 画面（リンクを開く画面・確認ボタン・キー登録）・ProductUI：PR④。それまではブラウザーの開発者ツール等でAPIを直接呼ぶ必要がある。
+- 運用者の認可は「アプリ停止＋volume権限」だけ（PR③aと同じ）。コマンド出力が運用者の記録で、DBの監査（`PasskeyRecoveryAudits`）が準備・失効・完了の記録。
+- 確認時には「対象がまだ唯一の管理者か」を再判定しない（運用者が準備時に判断し、`BackupId` と理由が残る）。
+- 運用者起点の完了通知（本人宛・リンクなし）はPR②と同じ。管理者宛の通知は無い。
+- 実メール・実SMTP・実ブラウザー・実機の確認：未実施（ユーザー作業）。

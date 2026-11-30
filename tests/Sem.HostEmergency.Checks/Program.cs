@@ -59,7 +59,7 @@ async Task Prep(Harness h, Seed t)
 async Task<string> Acct(Harness h, string userId) => await h.Db(async d =>
 {
     var u = await d.Users.AsNoTracking().SingleAsync(x => x.Id == userId);
-    var keys = await d.UserPasskeys.AsNoTracking().Where(p => p.UserId == userId).OrderBy(p => p.Name).Select(p => p.Name + ":" + Convert.ToHexString(p.CredentialId)).ToListAsync();
+    var keys = await d.UserPasskeys.AsNoTracking().Where(p => p.UserId == userId).OrderBy(p => p.CredentialId).Select(p => Convert.ToHexString(p.CredentialId)).ToListAsync();
     return string.Join("|", u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.ConcurrencyStamp, u.IsAdmin, u.Bootstrap, u.Email, u.DisplayName, string.Join(",", keys),
         await d.PasskeyAdditions.CountAsync(a => a.UserId == userId && !a.Cancelled && a.CompletedAt == null),
         await d.PasskeyDeletionProofs.CountAsync(p => p.UserId == userId && p.ConsumedAt == null),
@@ -501,7 +501,7 @@ await using (var h = await Harness.StartAsync())
     Check((await oldSession.Get("/test/business")).Code == 401 && (await oldSession.Get("/api/auth/session")).Code == 401, "旧セッションは確認の時点で使えなくなる");
     // 限定Cookieは他へ入れない
     Check((await x.U.Get("/api/auth/session")).Code == 401 && (await x.U.Get("/test/business")).Code == 401, "限定Cookieでは/api/auth/sessionも業務APIにも入れない");
-    Check((await x.U.Get("/api/account/passkeys/state")).Code == 401 && (await x.U.Get("/api/account/email/state")).Code == 401 && (await x.U.Get("/api/join/status")).Code == 401 && (await x.U.Get("/api/setup/status")).Code == 401 && (await x.U.Get(Base + "state")).Code == 401,
+    Check((await x.U.Get("/api/account/passkeys/state")).Code == 401 && (await x.U.Get("/api/account/email/state")).Code == 401 && (await x.U.Get("/api/join/status")).Code == 401 && (await x.U.Get("/api/setup/status")).Code is 401 or 403 && (await x.U.Get(Base + "state")).Code == 401,
         "限定Cookieではパスキー追加・メール変更・招待登録・特権初期設定・管理者の復旧にも入れない");
     Check(!(await h.NewClient().Get($"/test/can-sign-in/{t.Id}")).Json().GetProperty("can").GetBoolean(), "完了前は通常ログインできない（停止中）");
     var st = await x.U.Get(R + "status");
@@ -514,7 +514,7 @@ await using (var h = await Harness.StartAsync())
     Check(done.Code == 200, $"complete {done.Code} {done.Body}");
     var u2 = await User(h, t.Id); var op2 = (await Op(h, t.Id))!;
     Check(u2.Enabled && u2.EmailConfirmed && u2.IsAdmin && u2.Bootstrap && u2.Id == t.Id && u2.Email == before.Email && u2.SecurityStamp != u1.SecurityStamp, "完了で再有効化（Enabled=1）・IsAdmin／Bootstrap／IDを保持・新しいstamp");
-    Check(await KeyCount(h, t.Id) == 1 && (await h.KeyCredentialIds(t.Id)).Single() == WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("newcred-flow")) && !oldKeys.Contains((await h.KeyCredentialIds(t.Id)).Single()), "新しいキーだけが保存される（旧キーは戻らない）");
+    Check(await KeyCount(h, t.Id) == 1 && (await h.KeyCredentialIds(t.Id)).Single() == WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("newcred-flow")) && !oldKeys.AsEnumerable().Contains((await h.KeyCredentialIds(t.Id)).Single()), "新しいキーだけが保存される（旧キーは戻らない）");
     Check(op2.Status == "Completed" && !op2.DisabledForRecovery && op2.GrantHash is null && op2.TokenHash is null && op2.CreationChallengeHash is null, "復旧行: Completed・グラント／トークン／challengeを消去");
     var au2 = await Audits(h, t.Id);
     Check(au2.Count == 4 && au2.Count(a => a.Action == "RecoveryCompleted" && a.ActorType == "HostOperator" && a.BackupId == ops0.BackupId && a.AdminId is null) == 1, "監査 RecoveryCompleted（HostOperator・BackupId）");

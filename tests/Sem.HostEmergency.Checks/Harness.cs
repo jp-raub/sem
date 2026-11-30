@@ -66,7 +66,7 @@ sealed class FixedReauth(Harness h) : IPasskeyReauthentication
 sealed class FixedEnrollment : IPasskeyEnrollment
 {
     readonly ConcurrentDictionary<string, PasskeyUserEntity> issued = new();
-    public bool Reject, NotUserVerified, WrongUser;
+    public bool Reject = false, NotUserVerified, WrongUser;
     public Task<string> CreateOptionsAsync(PasskeyUserEntity user)
     {
         var challenge = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
