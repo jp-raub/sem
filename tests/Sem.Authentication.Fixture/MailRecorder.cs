@@ -9,6 +9,7 @@ public sealed class MailRecorder : ISemEmailSender
     // 本文中の確認リンク。通知メールのようにリンクの無い送信は、リンクを探す側が無視する。
     public static readonly Regex Enrollment = new(@"https?://\S+/#/account/enrollment\?token=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     public static readonly Regex Addition = new(@"https?://\S+/#/account/passkeys\?addition=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
+    public static readonly Regex Recovery = new(@"https?://\S+/#/account/recovery\?token=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     public static readonly Regex Change = new(@"https?://\S+/#/account/email\?change=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     readonly ConcurrentQueue<(string To, string Subject, string Body)> sent = new();
 

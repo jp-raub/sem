@@ -8,7 +8,7 @@
 - 含まない（後続PR）：
   - ~~PR② 本人側の完了API~~ ＝ **実装済み**（下の「PR②：本人が復旧を完了する」）。
   - **PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。特権初期設定は **PR③a として実装済み**（[PRIVILEGED-SETUP.ja.md](PRIVILEGED-SETUP.ja.md)）。緊急復旧は PR③b。
-  - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。
+  - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。本人側の復旧画面は **PR④a として接続済み**（末尾の「PR④a」）。管理者の復旧開始画面は④b、特権初期設定の画面は④c（未接続）。
 - `MapSemNativeAuthentication()`（実認証モードだけで呼ばれる）から登録される。**demoには存在しない。** 製品の `Program.cs`・`Sem.Hosting` は変更していない。
 - 新しいmigrationは作らない。既存テーブル `PasskeyRecoveryOperations`・`PasskeyRecoveryAdminChallenges`・`PasskeyRecoveryRateStates`・`PasskeyRecoveryAudits`・`PasskeyAdditions`・`PasskeyDeletionProofs`・`EmailChangeOperations`・`PushDevices`・`AspNetUserPasskeys`・`AspNetUsers` だけを使う（`Sem.Storage` のモデル・DbContextは変更していない）。`PasskeyRecoveryMails`（送信worker用）は使わず、コミット後に**直接送信**する。汎用の `Audits` にも書かない（`PasskeyRecoveryAudits` を使う）。
 - 通常セッション（Application）だけが入口。`AuthenticationSession.ValidAsync` で**毎回**、有効・メール確認済み・SecurityStamp一致・失効していないことをDBで確認する（`AccountPasskeyEndpoints.SessionAsync` を共有）。招待登録用Cookie・将来の復旧スキームでは入れない。
@@ -91,7 +91,7 @@
 
 ## 検査について
 
-`tests/Sem.PasskeyRecovery.Checks` は合成データ（`example.invalid`）・一時SQLite・loopbackだけで、偽の時計（`TimeProvider`）を使う。**パスキーの暗号検証（署名・challenge・Origin・RP）は固定結果の差し替え境界（`IPasskeyReauthentication`）で代替しており、実暗号検証は後続の仮想認証器（CDP）のブラウザー検査で確認する。** 標準Identityを呼ぶ実装が既定であること、製品assemblyに固定実装が無いことだけを検査している。
+`tests/Sem.PasskeyRecovery.Checks` は合成データ（`example.invalid`）・一時SQLite・loopbackだけで、偽の時計（`TimeProvider`）を使う。**パスキーの暗号検証（署名・challenge・Origin・RP）は固定結果の差し替え境界（`IPasskeyReauthentication`）で代替している。** 管理者の再認証（assertion）の実暗号検証は、PR④aのブラウザー検査（仮想認証器・CDP）で `begin`→`start` を実際に呼んで確認した（末尾の「PR④a」）。 標準Identityを呼ぶ実装が既定であること、製品assemblyに固定実装が無いことだけを検査している。
 
 ## 仮判断の記録（正本で未確定。後続PRで確定・見直す）
 
@@ -160,8 +160,8 @@
 - **監査のActor**：`PasskeyRecoveryAudits` のCHECKが「管理者」か「ホスト運用者」だけを許すため、本人の `RecoveryEmailConfirmed`／`RecoveryCompleted` は**この復旧を始めた管理者（`AdminId`）の操作の続き**として記録し、対象（`TargetUserId`）が本人。migrationを作らない方針のためで、利用者自身をActorにするには後続で新migrationが必要。
 - **トークンの総当たり**：トークンが誤っているだけ（操作を特定できない）の失敗は永続して数えない（IP別のレート制限だけ）。256bit乱数の総当たりは現実的でない。トークンで操作を特定できた失敗（メール変更・stamp更新・complete段階の失敗）は操作別に数えて上限でExpiredにする。
 - **登録試行Cookie**：`__Host-SEM-EnrollmentAttempt`・`EnrollmentAttemptStore`（メモリ上）は招待登録と共用する（プロセス再起動で消える。上限は緩和側だけ）。一回限りの正はDBの条件付きUPDATE（`CreationChallengeHash`・`GrantHash`）。
-- **暗号検証**：`IPasskeyEnrollment`（既定は標準Identity）に委ねる。**検査は固定結果の差し替え境界で代替しており、実暗号検証（署名・challenge・Origin・RP）は後続の仮想認証器（CDP）のブラウザー検査で確認する。** 実キーでのログインも同様。
-- 未実施：画面（復旧リンクを開く画面・管理画面）・ProductUI（PR④）、特権初期設定・緊急復旧・HostPrepared（PR③）、実ブラウザー・実メール・実機の確認。
+- **暗号検証**：`IPasskeyEnrollment`（既定は標準Identity）に委ねる。**検査は固定結果の差し替え境界で代替している。** 実暗号検証（署名・challenge・Origin・RP）と実キーでのログインは、PR④aの仮想認証器（CDP）のブラウザー検査で確認した（末尾の「PR④a」）。
+- 未実施（このPR時点）：画面（復旧リンクを開く画面・管理画面）・ProductUI（PR④）、特権初期設定・緊急復旧・HostPrepared（PR③）、実ブラウザー・実メール・実機の確認。本人側の画面は④aで接続済み。
 
 ---
 
@@ -236,12 +236,38 @@
 
 `dotnet run --project tests/Sem.HostEmergency.Checks -c Release`（CIの `main-integration` に追加）。合成データ・一時ディレクトリの合成DB／鍵・loopback・偽の時計。運用者コマンドは実際の `HostOperator.RunAsync` を通し、メール送信器だけ記録用に差し替える。運用者側の巻き戻し検査は、トリガー付きDBが保全コピーのschema照合で拒否されるため `HostEmergencyOperator` を直接呼ぶ。`confirm` のトリガー注入（途中失敗で全体を巻き戻す）・同時confirm／completeの複数ラウンド・Administrator行の既存挙動（`Sem.PasskeyRecovery.Checks`／`Complete.Checks` が無変更で成功）も含む。静的検査は `scripts/authentication-source-checks.py`（HostPrepared行の作成は運用者コマンドだけ、公開サービスは復旧行を作らない、`Request.Host` 不使用 等）。
 
-**実暗号検証（署名・challenge・Origin・RP）とパスキーでの実ログインは、PR④の仮想認証器のブラウザー検査で確認する。** ここでは固定結果の境界（`IPasskeyEnrollment`）で代替している。
+このPRの検査は固定結果の境界（`IPasskeyEnrollment`）で代替している。**実暗号検証（署名・challenge・Origin・RP）とパスキーでの実ログインは、PR④aの仮想認証器のブラウザー検査で確認した**（末尾の「PR④a」）。
 
 ## 未実装・限界
 
-- 画面（リンクを開く画面・確認ボタン・キー登録）・ProductUI：PR④。それまではブラウザーの開発者ツール等でAPIを直接呼ぶ必要がある。
+- 画面（リンクを開く画面・確認ボタン・キー登録）・ProductUI：**PR④aで接続済み**（[ACCOUNT-RECOVERY-CONNECTION](../ui/ACCOUNT-RECOVERY-CONNECTION.ja.md)）。
 - 運用者の認可は「アプリ停止＋volume権限」だけ（PR③aと同じ）。コマンド出力が運用者の記録で、DBの監査（`PasskeyRecoveryAudits`）が準備・失効・完了の記録。
 - 確認時には「対象がまだ唯一の管理者か」を再判定しない（運用者が準備時に判断し、`BackupId` と理由が残る）。
 - 運用者起点の完了通知（本人宛・リンクなし）はPR②と同じ。管理者宛の通知は無い。
 - 実メール・実SMTP・実ブラウザー・実機の確認：未実施（ユーザー作業）。
+
+---
+
+# PR④a：本人側の復旧画面と仮想認証器による実暗号検証
+
+## このPRの範囲
+
+- 含む：固定mockの `#/account/recovery` へ本人側の完了API（PR②・PR③bの `HostPrepared` 対応）を接続する `ProductUI/recovery-view.js`、合成認証ホストの復旧用の合成利用者・検査専用操作、ブラウザー検査 `scripts/account-recovery-browser.cjs`。画面の接続範囲・状態・mockとの差分は [ACCOUNT-RECOVERY-CONNECTION](../ui/ACCOUNT-RECOVERY-CONNECTION.ja.md)。
+- 含まない：管理者が復旧を開始する画面（④b）、特権初期設定の画面（④c）。`Sem.Authentication`・`Sem.Hosting`・`Sem.Storage`・migration・`wwwroot/` は変更していない（サーバー側の振る舞いは変えていない）。
+
+## 仮想認証器（CDP）のブラウザー検査で確認できたこと
+
+Chromiumの仮想認証器（ctap2/internal、UV可）で、標準Identityの実暗号検証を通して次を確認した（合成認証ホスト・合成データ・記録用メール送信器。実SMTP・実メール・実鍵は使わない）。
+
+- **管理者の再認証（assertion）**：管理者として実際にログインし、`/api/admin/recovery/begin`→`start` を実際に呼んで復旧を開始できる（管理者本人の鍵・UV必須のassertionをIdentityが検証）。
+- **新しいキーの登録（attestation）**：`passkey-options`→`navigator.credentials.create`→`complete` で、署名・challenge・Origin・RP・UVを標準Identityが検証して保存する。UVなしの認証器では作成できず、optionsをUV不要へ書き換えて作ったUVなしの資格情報も `complete` が拒否する（状態は変わらない）。
+- **復旧後の実ログイン**：`complete` はログインCookieを発行せず、新しいパスキーでの通常ログイン（assertionの署名検証）が成功する。同じ利用者ID・役割（全体管理者・特権アカウントを含む）・表示名・メール・業務データ（招待）を保持している。旧キーのassertionはサーバーが拒否する。
+- **管理者起点**：開始で旧キー全削除・アカウント停止・旧セッション失効、確認前（リンクを開いただけ）はトークンを消費しない。**ホスト緊急復旧**：準備だけではアカウント・旧キー・既存セッションに何も起きず、確認ボタンで初めて旧キー全削除・無効化・既存セッション失効。
+- 拒否の同一化（誤り・期限切れ・使用済み・他用途のトークン・メール変更・stamp更新・再発行された旧リンクで画面の表示が同一）、グラント切れ、別のメールアドレスを添えた完了の拒否、復旧中の利用者が通常画面・業務API・管理者API・他フローに入れないこと。
+
+## 確認できていないこと
+
+- **ホスト緊急復旧の開始の再現**：運用者コマンド（`--host-operator emergency-recovery`）はアプリ停止・StorageLease・保全スナップショット・SMTPを要し、ブラウザー検査から呼べない。検査では、コマンドが内部で呼ぶ `HostEmergencyOperator.IssueAsync` を合成ホスト（`tests/Sem.Authentication.Fixture`。検査専用）の操作から直接呼び、リンクを記録用送信器へ送った（`BackupId` は合成の固定値）。コマンド本体の出力・保全・SMTP送信は `Sem.HostEmergency.Checks` の範囲で、ブラウザーでは未確認。
+- 実SMTPからの到達・実メールの受信、実機（実際の端末の認証器・OSのパスキーUI・同期パスキー）、人の受入。
+- 全UIの完成ではない（管理者の復旧開始画面・特権初期設定の画面は未接続）。
+
