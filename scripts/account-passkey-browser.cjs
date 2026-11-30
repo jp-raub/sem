@@ -190,7 +190,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    const me = await a.page.evaluate(async () => (await (await fetch('/api/auth/session', { cache: 'no-store' })).json()));
    await openList(a);
    check(JSON.stringify(await a.page.locator('#app tbody tr td:first-child').allTextContents()) === JSON.stringify(['最初の鍵']) && await a.page.locator('#account-delete-0').isDisabled(), '一覧は /api/account/passkeys/state のキー（名前・登録日時）から描画し、最後の1本は削除不可');
-   check((await a.page.locator('#account-scope').textContent()).includes('管理者が復旧を始める画面はまだ接続しておらず'), '管理者の復旧開始画面が未接続であることを画面に示す（メール変更は接続済み）');
+   check((await a.page.locator('#account-scope').textContent()).includes('管理者が復旧を始める操作は全体管理者のサービス管理から行い'), '管理者の復旧開始はサービス管理（全体管理者）で行うと画面に示す（メール変更は接続済み）');
    // ⑧ 一覧（account hub・旧入口）とmock
    for (const hash of ['#/account/manage', '#/account/passkeys']) {
     await openList(a, hash);

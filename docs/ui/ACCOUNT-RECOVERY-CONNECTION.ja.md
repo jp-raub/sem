@@ -32,7 +32,7 @@
 
 ## 未接続・確認できていないこと
 
-- **管理者が復旧を開始する画面（`#/admin/users` の復旧モーダル・状況表示。WP05 PR④b）は未接続のまま**。PR①のAPIは検査でだけ直接呼んでいる。
+- 管理者が復旧を開始する画面（`#/admin/users` の復旧モーダル・状況表示）は WP05 PR④b として接続した（[ADMIN-USERS-CONNECTION](ADMIN-USERS-CONNECTION.ja.md)）。この④aの検査（`account-recovery-browser.cjs`）は引き続き、PR①のAPIを直接呼んで復旧を始めている。
 - **特権初期設定（`/api/setup/*`）の画面（PR④c）は未接続のまま**。
 - ホスト緊急復旧の**準備**（運用者コマンド `--host-operator emergency-recovery`）は画面ではなくコマンドで、ブラウザー検査からは呼べない。検査は、コマンドが内部で呼ぶ `HostEmergencyOperator.IssueAsync` を合成認証ホストの検査専用操作から直接呼んで `HostPrepared` の行を作り、リンクを記録用送信器へ送っている。コマンド本体（保全スナップショット・StorageLease・SMTP・出力）の確認は `tests/Sem.HostEmergency.Checks` の範囲で、ブラウザー検査では確認していない。
 - **実SMTPからの到達、実メールの受信、実機（実際の端末・生体認証・OS標準のパスキーUI・同期パスキー）、人の受入は未確認。** 合成の検査は記録用メール送信器と仮想認証器だけを使う。

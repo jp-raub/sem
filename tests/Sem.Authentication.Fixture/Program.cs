@@ -33,6 +33,9 @@ var accountPasskey=Environment.GetEnvironmentVariable("SEM_ACCOUNT_PASSKEY_FIXTU
 var accountEmail=Environment.GetEnvironmentVariable("SEM_ACCOUNT_EMAIL_FIXTURE")=="1";
 // 本人側の復旧（WP05 PR④a）の検査モード。同じ配布物・記録用送信器を使い、合成利用者（管理者・対象・特権アカウント）と検査用の操作を足す。
 var recovery=Environment.GetEnvironmentVariable("SEM_RECOVERY_FIXTURE")=="1";
+// サービス管理のアカウント表（WP05 PR④b）の検査モード。復旧の検査モード（記録用メール送信器・検査専用の操作）を含み、合成利用者と製品の読み取り投影（Runtime/AdminUsersReader.cs。同じソースをコンパイルして使う）を足す。
+var adminUsers=Environment.GetEnvironmentVariable("SEM_ADMIN_USERS_FIXTURE")=="1";
+recovery|=adminUsers;
 var builder=WebApplication.CreateBuilder(args);
 if(join||accountPasskey||accountEmail||recovery){
  if(Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE_MAIL")=="disabled")builder.Services.AddSingleton<ISemEmailSender,DisabledEmailSender>();
@@ -60,7 +63,8 @@ using(var scope=app.Services.CreateScope()){
  if(join)await JoinFixture.Seed(db);
  if(accountPasskey)await AccountPasskeyFixture.Seed(users);
  if(accountEmail)await AccountEmailFixture.Seed(users);
- if(recovery)await RecoveryFixture.Seed(users,db);
+ if(recovery&&!adminUsers)await RecoveryFixture.Seed(users,db);
+ if(adminUsers)await AdminUsersFixture.Seed(users,db);
  if(Environment.GetEnvironmentVariable("SEM_EVENT_LIST_FIXTURE")=="1"){var user=(await users.FindByIdAsync("synthetic-user"))!;user.IsAdmin=false;await users.UpdateAsync(user);await EventListFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_EVENT_DETAIL_FIXTURE")=="1")await EventDetailFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_PROFILE_FIXTURE")=="1")await ProfileFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_MESSAGE_FIXTURE")=="1")await MessageFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_INVITATION_FIXTURE")=="1")await InvitationFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_NOTIFICATION_FIXTURE")=="1")await NotificationFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_PUBLIC_ANSWER_FIXTURE")=="1")await PublicAnswerFixture.Seed(db);}
  }else if((await users.FindByIdAsync("synthetic-user"))?.Email!="synthetic@example.invalid")throw new InvalidOperationException("合成人物が一致しません");
 }
@@ -72,7 +76,7 @@ else{
  var wwwroot=Path.Combine(ui,"wwwroot");var productUi=Path.Combine(ui,"ProductUI");
  if(!File.Exists(Path.Combine(wwwroot,"index.html"))||!Directory.Exists(productUi))throw new InvalidOperationException("製品UIの配布物が見つかりません");
  // 製品Program.csのIndex()と同じ変換（demo scriptとdemo-barを除き、ProductUIのscriptを足す）。同一性はブラウザー検査が製品ホストの出力と比べる。
- string[] scripts=["invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","authentication"];
+ string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","authentication"];
  string Index(){
   var html=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(wwwroot,"index.html")),"<script\\b[^>]*>.*?</script>","",System.Text.RegularExpressions.RegexOptions.Singleline|System.Text.RegularExpressions.RegexOptions.IgnoreCase);
   html=System.Text.RegularExpressions.Regex.Replace(html,"<div class=\"demo-bar\">.*?</div>","",System.Text.RegularExpressions.RegexOptions.Singleline);
@@ -97,7 +101,7 @@ else{
    return Results.Json(new{actorId=user.Id,email=user.Email,siteName="合成の検査ホスト",passkeys=(await users.GetPasskeysAsync(user)).OrderBy(k=>k.CreatedAt).Select(k=>new{name=k.Name??"",createdAt=(DateTimeOffset?)k.CreatedAt})});
   });
   // 検査用の最初の鍵。標準Identityの作成options／attestation検証で、仮想認証器の鍵を合成利用者へ保存する（名前は固定の合成名）。
-  static bool KnownUser(string user)=>AccountPasskeyFixture.Known(user)||AccountEmailFixture.Known(user)||RecoveryFixture.Known(user);
+  static bool KnownUser(string user)=>AccountPasskeyFixture.Known(user)||AccountEmailFixture.Known(user)||RecoveryFixture.Known(user)||AdminUsersFixture.Known(user);
   app.MapPost("/fixture/account-passkey/create-options",async(string user,HttpContext c,IAntiforgery csrf,SignInManager<ApplicationUser> signin,UserManager<ApplicationUser> users)=>{
    await csrf.ValidateRequestAsync(c);
    if(!KnownUser(user))return Results.NotFound();
@@ -112,6 +116,18 @@ else{
    result.Passkey.Name="最初の鍵";
    var added=await users.AddOrUpdatePasskeyAsync((await users.FindByIdAsync(user))!,result.Passkey);
    return added.Succeeded?Results.Ok():Results.BadRequest();
+  });
+ }
+ if(adminUsers){
+  // 製品の読み取り投影（全体管理者だけ。毎回DBで現在権限を確認）。製品の Runtime/AdminUsersReader.cs と同じソースで、検査用の差し替えはしない。
+  app.MapGet("/api/ui/admin/users",(HttpContext c,ApplicationDbContext db,Microsoft.Extensions.Options.IOptions<IdentityOptions> i)=>Sem.Web.Runtime.AdminUsersReader.Respond(c,db,i,0));
+  app.MapGet("/api/ui/admin/users/page/{page:int}",(HttpContext c,ApplicationDbContext db,Microsoft.Extensions.Options.IOptions<IdentityOptions> i,int page)=>Sem.Web.Runtime.AdminUsersReader.Respond(c,db,i,page));
+  // 招待台帳の合成スタブ（製品の招待管理者の読み取りは Sem.InvitationAdministration.Checks と実製品ホストの検査で別に確認する。ここでは台帳が同じ画面に並ぶことだけを成立させる）。
+  app.MapGet("/api/ui/administration/invitations",async(HttpContext c,UserManager<ApplicationUser> users)=>{
+   if(c.User.Identity?.IsAuthenticated!=true)return Results.Unauthorized();
+   var user=await users.FindByIdAsync(c.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+   if(user is null)return Results.Unauthorized();
+   return user.IsAdmin?Results.Json(new{actorId=user.Id,siteName="合成の検査ホスト",page=0,moreRequests=false,moreLinks=false,requests=Array.Empty<object>(),links=Array.Empty<object>()}):Results.StatusCode(403);
   });
  }
  if(accountEmail){
@@ -140,18 +156,18 @@ else{
    return Results.Json(new{count=all.Subjects.Length,link=m.Link,subjects=all.Subjects});
   });
   app.MapPost("/fixture/recovery-expire",async(string user,string what,ApplicationDbContext db)=>{
-   if(!RecoveryFixture.Known(user)||what is not("link" or "grant"))return Results.NotFound();
+   if(!RecoveryFixture.Known(user)&&!AdminUsersFixture.Known(user)||what is not("link" or "grant"))return Results.NotFound();
    await RecoveryFixture.Expire(db,user,what);return Results.Ok();
   });
   app.MapPost("/fixture/recovery-tamper",async(string user,string what,ApplicationDbContext db)=>{
-   if(!RecoveryFixture.Known(user)||what is not("email" or "stamp"))return Results.NotFound();
+   if(!RecoveryFixture.Known(user)&&!AdminUsersFixture.Known(user)||what is not("email" or "stamp"))return Results.NotFound();
    await RecoveryFixture.Tamper(db,user,what);return Results.Ok();
   });
   // ホスト緊急復旧の準備。運用者コマンドが内部で呼ぶ HostEmergencyOperator.IssueAsync を直接呼ぶ（コマンド本体はブラウザー検査から呼べないため）。
   app.MapPost("/fixture/recovery-host-prepare",async(string user,bool? reissue,HttpContext c,ApplicationDbContext db,ISemEmailSender mail)=>
    RecoveryFixture.Known(user)&&user!=RecoveryFixture.AdminId?Results.Json(await RecoveryFixture.Prepare(db,mail,$"https://localhost:{port}",user,reissue==true,c.RequestAborted)):Results.NotFound());
   app.MapGet("/fixture/recovery-state",async(string user,ApplicationDbContext db,UserManager<ApplicationUser> users)=>
-   RecoveryFixture.Known(user)?Results.Json(await RecoveryFixture.State(db,users,user)):Results.NotFound());
+   RecoveryFixture.Known(user)||AdminUsersFixture.Known(user)?Results.Json(await RecoveryFixture.State(db,users,user)):Results.NotFound());
  }
  if(accountPasskey){
   // 最後の確認リンク（Last）と、宛先ごとの全件名（通知メールの記録）。

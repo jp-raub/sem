@@ -8,7 +8,7 @@
 - 含まない（後続PR）：
   - ~~PR② 本人側の完了API~~ ＝ **実装済み**（下の「PR②：本人が復旧を完了する」）。
   - **PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。特権初期設定は **PR③a として実装済み**（[PRIVILEGED-SETUP.ja.md](PRIVILEGED-SETUP.ja.md)）。緊急復旧は PR③b。
-  - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。本人側の復旧画面は **PR④a として接続済み**（末尾の「PR④a」）。管理者の復旧開始画面は④b、特権初期設定の画面は④c（未接続）。
+  - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。本人側の復旧画面は **PR④a として接続済み**（末尾の「PR④a」）。管理者の復旧開始画面は **PR④b として接続済み**（末尾の「PR④b」）、特権初期設定の画面は④c（未接続）。
 - `MapSemNativeAuthentication()`（実認証モードだけで呼ばれる）から登録される。**demoには存在しない。** 製品の `Program.cs`・`Sem.Hosting` は変更していない。
 - 新しいmigrationは作らない。既存テーブル `PasskeyRecoveryOperations`・`PasskeyRecoveryAdminChallenges`・`PasskeyRecoveryRateStates`・`PasskeyRecoveryAudits`・`PasskeyAdditions`・`PasskeyDeletionProofs`・`EmailChangeOperations`・`PushDevices`・`AspNetUserPasskeys`・`AspNetUsers` だけを使う（`Sem.Storage` のモデル・DbContextは変更していない）。`PasskeyRecoveryMails`（送信worker用）は使わず、コミット後に**直接送信**する。汎用の `Audits` にも書かない（`PasskeyRecoveryAudits` を使う）。
 - 通常セッション（Application）だけが入口。`AuthenticationSession.ValidAsync` で**毎回**、有効・メール確認済み・SecurityStamp一致・失効していないことをDBで確認する（`AccountPasskeyEndpoints.SessionAsync` を共有）。招待登録用Cookie・将来の復旧スキームでは入れない。
@@ -269,5 +269,25 @@ Chromiumの仮想認証器（ctap2/internal、UV可）で、標準Identityの実
 
 - **ホスト緊急復旧の開始の再現**：運用者コマンド（`--host-operator emergency-recovery`）はアプリ停止・StorageLease・保全スナップショット・SMTPを要し、ブラウザー検査から呼べない。検査では、コマンドが内部で呼ぶ `HostEmergencyOperator.IssueAsync` を合成ホスト（`tests/Sem.Authentication.Fixture`。検査専用）の操作から直接呼び、リンクを記録用送信器へ送った（`BackupId` は合成の固定値）。コマンド本体の出力・保全・SMTP送信は `Sem.HostEmergency.Checks` の範囲で、ブラウザーでは未確認。
 - 実SMTPからの到達・実メールの受信、実機（実際の端末の認証器・OSのパスキーUI・同期パスキー）、人の受入。
-- 全UIの完成ではない（管理者の復旧開始画面・特権初期設定の画面は未接続）。
+- 全UIの完成ではない（特権初期設定の画面は未接続。管理者の復旧開始画面は次の「PR④b」で接続した）。
 
+---
+
+# PR④b：サービス管理のアカウント表と、管理者が復旧を始める画面
+
+## このPRの範囲
+
+- 含む：固定mockの `#/admin/users`「ユーザーアカウント」表（閲覧専用）と閲覧モーダル（プロフィール／権限／認証のリセット）へ、管理者が復旧を始める本章のAPI（`begin`→管理者の再認証→`start`、`state`、`resend-begin`→`resend`、`cancel`）を接続する `ProductUI/admin-users-view.js`、全体管理者だけが読める読み取り投影 `GET /api/ui/admin/users`（`src/Sem.Web/Runtime/AdminUsersReader.cs`）、合成認証ホストの合成利用者、`tests/Sem.AdminUsers.Checks`、ブラウザー検査 `scripts/admin-users-browser.cjs`。画面・投影・検証の詳細は [ADMIN-USERS-CONNECTION](../ui/ADMIN-USERS-CONNECTION.ja.md)。
+- 含まない：プロフィールの編集（提供しない）・権限の変更（WP22）・アカウントの削除・サービス設定全般、特権初期設定の画面（④c）。復旧のサーバー側API（`Sem.Authentication`・`Sem.Hosting`）・`Sem.Storage`・migration・`wwwroot/` は変更していない（振る舞いは変えていない）。
+- 復旧は下書き・保存／取消に触れない即時操作として画面に出す（取消・再読込で取り消さず、他の未保存設定を確定しない）。取り消しても旧キーは戻らずアカウントは停止のままであることを画面で明示する。
+- 特権アカウント（`Bootstrap=1`）・自分自身・停止中（この復旧が停止した行の再開始を除く）・メール未確認の利用者は、画面で復旧の入口を無効にする。実際の可否は引き続きAPIがその時点で再確認し、満たさない場合は理由を区別しない同一の400を返す。
+
+## 画面の仮判断
+
+- **最終ログイン**：認証成功を記録する列がDBに無いため、読み取り投影は常に「不明」（`lastLoginAt=null`）を返す。記録列と記録処理は別途（新しいmigrationが必要）。
+- 一覧の `canRecover` と状態は表示のための写しで、APIの判断を置き換えない。
+- 取消の監査行は書かない仮判断（上記）は変えていない。画面は取消後の状態（`Cancelled`）を一覧と状態表示で示す。
+
+## 検証
+
+仮想認証器（CDP）で、管理者の再認証（assertion）を画面から実際に行い、開始→旧キー全削除・旧セッション失効→記録メール→状態→再送（期限が延びない）→取消→再開始、および本人側の画面（④a）での完了と新しいパスキーでのログインまでを確認した。**実SMTPからの到達、実機（端末の認証器・OSのパスキーUI・同期パスキー）、人の受入、運用者コマンド経由の特権アカウントの緊急復旧は未確認。全UIの完成ではない。**

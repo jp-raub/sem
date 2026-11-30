@@ -58,6 +58,7 @@ jobs:
             dotnet run --project tests/Sem.Appearance.Checks -c Release
             dotnet run --project tests/Sem.Message.Checks -c Release
             dotnet run --project tests/Sem.InvitationAdministration.Checks -c Release
+            dotnet run --project tests/Sem.AdminUsers.Checks -c Release
             dotnet run --project tests/Sem.EventOverview.Checks -c Release
           fi
           python3 scripts/cd/release_gate_checks.py
@@ -172,6 +173,14 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECOVERY: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: サービス管理のアカウント表と復旧の開始UIを合成ホスト・仮想認証器の実暗号検証で確認（実メール・実機は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 2
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_ADMIN_USERS: '1'
         run: node scripts/product-authentication-browser.cjs
       - name: ローカル検証ホストを終了
         if: always()

@@ -218,4 +218,25 @@ for source in (root/'src').rglob('*.cs'):
 assert '/fixture/recovery-mail' in fixture_host and 'SEM_RECOVERY_FIXTURE' in fixture_host and 'HostEmergencyOperator' in (root/'tests/Sem.Authentication.Fixture/RecoveryFixture.cs').read_text()
 assert 'SEM_FOCUSED_RECOVERY: ' in workflow and './account-recovery-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 assert (root/'docs/ui/ACCOUNT-RECOVERY-CONNECTION.ja.md').exists()
+# サービス管理のアカウント表と復旧の開始の画面接続（WP05 PR④b）。読み取り投影（Runtime/AdminUsersReader.cs）と専用ビュー（admin-users-view.js）。製品Program.csは配布の許可リストと登録だけで、復旧固有の配線を持たない。
+admin_view=(web/'ProductUI/admin-users-view.js').read_text()
+assert 'navigator.credentials.get' in admin_view and 'PublicKeyCredential.parseRequestOptionsFromJSON' in admin_view and 'toJSON()' in admin_view and "'/api/admin/recovery/'" in admin_view and '/api/ui/admin/users' in admin_view
+plain_admin=admin_view.replace('localStorage／sessionStorage','')
+assert 'localStorage' not in plain_admin and 'sessionStorage' not in plain_admin and 'console.' not in plain_admin  # トークン・credentialを保存領域・consoleへ出さない
+assert 'type="password"' not in admin_view and '（デモ）' not in admin_view and 'Reauthenticated' not in admin_view  # mockの模擬の再認証チェック・デモ表記は移植しない
+assert '/assets/admin-users-view.js' in program and '"admin-users-view.js"' in program and 'MapSemAdminUsers' in program and 'admin-users' not in program.split('if (product is not null)')[0]  # demoでは配らず、登録もしない
+assert '/api/admin/recovery' not in program and 'PasskeyRecovery' not in program
+reader=(web/'Runtime/AdminUsersReader.cs').read_text()
+assert 'AuthenticationSession.ValidAsync' in reader and 'u.IsAdmin' in reader and 'MapGet' not in reader  # 毎回DBで現在権限を確認。登録は別ファイル
+for forbidden in ('TokenHash','PasswordHash','ProtectedToken','GrantHash','EmailHash','AspNetUserPasskeys','GetPasskeys','Reason,'):
+    assert forbidden not in reader, forbidden  # 秘密値・鍵情報・理由を読み取り投影へ出さない
+endpoints=(web/'Runtime/AdminUsersEndpoints.cs').read_text()
+assert 'MapGet' in endpoints and 'MapPost' not in endpoints and 'RequireRateLimiting' in endpoints  # GETのみ
+fixture_project=(root/'tests/Sem.Authentication.Fixture/Sem.Authentication.Fixture.csproj').read_text()
+assert 'src/Sem.Web/Runtime/AdminUsersReader.cs' in fixture_project and 'Sem.Web/Sem.Web.csproj' not in fixture_project  # 合成ホストは読み取り投影の同じソースだけを使い、製品ホストは参照しない
+for source in (root/'src').rglob('*.cs'):
+    assert 'AdminUsersFixture' not in source.read_text(), source  # 合成利用者は検査projectだけ
+assert '/api/ui/admin/users' in fixture_host and 'SEM_ADMIN_USERS_FIXTURE' in fixture_host
+assert 'SEM_FOCUSED_ADMIN_USERS: ' in workflow and './admin-users-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and 'dotnet run --project tests/Sem.AdminUsers.Checks -c Release' in workflow
+assert (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
