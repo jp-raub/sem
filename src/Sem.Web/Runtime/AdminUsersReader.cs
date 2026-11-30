@@ -35,7 +35,7 @@ public static class AdminUsersReader {
    var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
    var list=shown.Select(u=>{
     operations.TryGetValue(u.Id,out var op);
-    // 復旧APIの対象資格（PasskeyRecoveryService.LoadTargetAsync）と同じ条件。表示のための写しで、実際の可否はAPIがその時点で再確認する。
+    // 復旧API（管理者起点の復旧）の対象資格（対象の読み込み処理）と同じ条件。表示のための写しで、実際の可否はAPIがその時点で再確認する。
     var inProgress=op is not null&&(op.Status is "HostPrepared" or "EmailConfirmed"||op.Status=="Pending"&&op.ExpiresAt>now);
     var restartable=op is {DisabledForRecovery:true,RecoveryMode:"Administrator"}&&(op.Status is "Cancelled" or "Expired" or "Invalidated"||op.Status=="Pending");
     var self=u.Id==id;

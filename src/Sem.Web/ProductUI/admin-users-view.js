@@ -1,8 +1,8 @@
 'use strict';
 // サービス管理（#/admin/users）のアカウント表（閲覧専用）と、管理者が復旧（認証リセット）を始める操作を、
 // 読み取り投影 /api/ui/admin/users と復旧API /api/admin/recovery/*（WP05 PR①）へ接続する（WP05 PR④b）。
-// 固定mockの account-management.js のDOM（表・role-tags・account-name・モーダルの fieldset／認証リセットの追加確認）を使い、模擬の保存・localStorageは移植しない。
-// プロフィール編集・権限変更・アカウント削除は未接続（無効）と明示する。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・consoleへ出さず、
+// 固定mockの account-management.js のDOM（表・role-tags・account-name・モーダルの fieldset／認証リセットの追加確認）を使い、模擬の保存・ブラウザー保存領域の利用は移植しない。
+// プロフィール編集・権限変更・アカウント削除は未接続（無効）と明示する。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・コンソールへ出さず、
 // 復旧の操作は下書き・保存／取消の状態に触れない即時操作として扱う（他の未保存設定を確定せず、取消・再読込で取り消さない）。
 window.SemAdminUsers=(()=>{
  const $=s=>document.querySelector(s),dialog=()=>$('#dialog');
@@ -136,8 +136,8 @@ window.SemAdminUsers=(()=>{
   const reason=row.privileged?'特権アカウントの復旧は、サーバーの運用者がホスト上の手順（緊急復旧）で行います。この画面からは始められません。':row.self?'自分自身は復旧の対象にできません。パスキーを失った場合は、他の全体管理者またはサーバーの運用者に依頼してください。':!row.emailConfirmed?'メールアドレスが未確認のため、復旧リンクを送れません。':active||rec&&['EmailConfirmed','HostPrepared'].includes(rec.status)?'進行中の復旧があります。':!row.enabled&&!row.canRecover?'停止中のアカウントで、この画面の復旧の再開始の対象ではありません（別の理由で停止している場合は復旧できません）。':!row.canRecover?'現在の状態では復旧の対象にできません。':'';
   const unsupported=!supported();
   return `<fieldset><legend>プロフィール（閲覧専用）</legend><h3>${esc(row.displayName||'（表示名なし）')}</h3><p class="tiny muted">読み方・メール・SNS・設問への回答はこの画面では取得しません。本人以外のプロフィールを管理者が編集する機能は提供しません。</p><button type="button" id="admin-profile-page">プロフィールページを開く</button></fieldset>`
-   +`<fieldset><legend>権限</legend><div class="role-tags">${tags(row,esc)}</div>${label('全体管理者',false,`<input name="IsAdmin" type="checkbox" ${row.isAdmin?'checked':''} disabled>`,'inline')}<p class="tiny muted" id="admin-users-unconnected">プロフィールの編集・権限の変更・アカウントの削除はまだ接続していません（権限の変更は後続のWPで接続します）。${row.privileged?'特権アカウントは全体管理権限の解除・アカウント削除ができません。':''}</p><p class="tiny muted">イベント限定権限は各イベントの設定で変更します。</p></fieldset>`
-   +`<fieldset><legend>認証のリセット（復旧モード）</legend><p id="admin-users-recovery-state">状態：${esc(stateText(row,rec))}</p><div class="actions"><button type="button" id="account-start-recovery" ${row.canRecover&&!unsupported?'':'disabled'}>認証をリセットする</button>${active?'<button type="button" id="account-recovery-resend">復旧リンクを再送する</button><button type="button" id="account-recovery-cancel" class="danger">復旧を取り消す</button>':''}</div>${reason?`<p class="tiny muted" id="admin-users-recovery-reason">${esc(reason)}</p>`:''}${unsupported&&row.canRecover?`<p class="tiny muted" role="alert">${esc(E.unsupported)}</p>`:''}<p class="tiny muted">追加確認と管理者本人のパスキー再認証の後、直ちに実行します。通常の編集の保存・取消とは独立した即時操作で、取り消しても元に戻りません。未保存の権限・他のサービス設定は確定しません。</p><p id="admin-users-dialog-status" class="tiny muted" role="status">${esc(note||'')}</p></fieldset>`;
+   +`<fieldset><legend>権限</legend><div class="role-tags">${tags(row,esc)}</div><label class="inline" data-field-extra="" data-explicit-required="false"><span class="compact-caption">全体管理者<span class="field-status" hidden>任意</span></span><input name="IsAdmin" type="checkbox" ${row.isAdmin?'checked':''} disabled></label><p class="tiny muted" id="admin-users-unconnected">プロフィールの編集・権限の変更・アカウントの削除はまだ接続していません（権限の変更は後続のWPで接続します）。${row.privileged?'特権アカウントは全体管理権限の解除・アカウント削除ができません。':''}</p><p class="tiny muted">イベント限定権限は各イベントの設定で変更します。</p></fieldset>`
+   +`<fieldset><legend>認証のリセット（復旧モード）</legend><p id="admin-users-recovery-state">状態：${esc(stateText(row,rec))}</p><button type="button" id="account-start-recovery" ${row.canRecover&&!unsupported?'':'disabled'}>認証をリセットする</button>${active?' <button type="button" id="account-recovery-resend">復旧リンクを再送する</button> <button type="button" id="account-recovery-cancel" class="danger">復旧を取り消す</button>':''}${reason?`<p class="tiny muted" id="admin-users-recovery-reason">${esc(reason)}</p>`:''}${unsupported&&row.canRecover?`<p class="tiny muted" role="alert">${esc(E.unsupported)}</p>`:''}<p class="tiny muted">追加確認と管理者本人のパスキー再認証の後、直ちに実行します。通常の編集の保存・取消とは独立した即時操作で、取り消しても元に戻りません。未保存の権限・他のサービス設定は確定しません。</p><p id="admin-users-dialog-status" class="tiny muted" role="status">${esc(note||'')}</p></fieldset>`;
  }
  function bindView(f){
   $('#admin-profile-page').onclick=()=>{const target=f.row.id;dialog().close();location.hash='#/profiles/'+encodeURIComponent(target);};
