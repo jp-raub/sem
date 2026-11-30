@@ -1,0 +1,104 @@
+# パスキー復旧（WP05 PR①：管理者が始める復旧のサーバー側API＋合成検査）
+
+要件の正本はNotionの要件・整合性・テスト観点。ここには実装の契約・暫定値・未実装範囲・仮判断だけを置く。旧実装（保全版 `812b2784…` の `PasskeyRecoveryService`／`PasskeyRecoveryEndpoints`）はコードを戻さず設計だけ参考にした。
+
+## このPRの範囲
+
+- 含む：管理者が対象利用者の復旧を**始める**・リンクを**再送**する・**取り消す**・状況を**読む**サーバー側API（`Sem.Authentication`）と、合成検査（`tests/Sem.PasskeyRecovery.Checks`）。
+- 含まない（後続PR）：
+  - **PR②** 本人側の完了API（メール確認・新しいキーの登録・アカウントの再有効化）。復旧リンクのトークンを受け取って使う側はまだ無い。
+  - **PR③** ホスト運用者限定の特権初期設定（Bootstrap）と緊急復旧（`HostEmergency`）。
+  - **PR④** 画面（`#/admin/users`）とProductUI。固定mock（`wwwroot/`）は変更しない。
+- `MapSemNativeAuthentication()`（実認証モードだけで呼ばれる）から登録される。**demoには存在しない。** 製品の `Program.cs`・`Sem.Hosting` は変更していない。
+- 新しいmigrationは作らない。既存テーブル `PasskeyRecoveryOperations`・`PasskeyRecoveryAdminChallenges`・`PasskeyRecoveryRateStates`・`PasskeyRecoveryAudits`・`PasskeyAdditions`・`PasskeyDeletionProofs`・`EmailChangeOperations`・`PushDevices`・`AspNetUserPasskeys`・`AspNetUsers` だけを使う（`Sem.Storage` のモデル・DbContextは変更していない）。`PasskeyRecoveryMails`（送信worker用）は使わず、コミット後に**直接送信**する。汎用の `Audits` にも書かない（`PasskeyRecoveryAudits` を使う）。
+- 通常セッション（Application）だけが入口。`AuthenticationSession.ValidAsync` で**毎回**、有効・メール確認済み・SecurityStamp一致・失効していないことをDBで確認する（`AccountPasskeyEndpoints.SessionAsync` を共有）。招待登録用Cookie・将来の復旧スキームでは入れない。
+
+## 認可
+
+- 呼び出し者は毎回DBで **`IsAdmin`（全体管理者）かつ有効・メール確認済み・stamp一致** を確認する。イベント限定の管理者（`EventAdmins` のみ）・一般利用者は**403**、未認証・失効セッションは**401**。
+- 復旧の対象は次を**すべて**満たす場合だけ。満たさなければ**理由を区別しない同一の拒否（400・同一本文）**で、対象の存否・資格を漏らさない。
+  - 存在する／**自分自身ではない**／**`Bootstrap=0`**（特権アカウントは運用者の手順だけで復旧する＝PR③）／メール確認済み。
+  - 進行中の復旧（`Pending` で期限内・`HostPrepared`・`EmailConfirmed`）が無い。
+  - 有効（`Enabled=1`）であること。**または**、この復旧が停止した管理者起点の行（`DisabledForRecovery=1`・`RecoveryMode=Administrator`）が取消・期限切れ・無効化で終わっていること（再開始。後述）。管理者などが別の理由で停止した利用者（`DisabledForRecovery=0`）やホスト運用者起点の行は対象外。
+
+## エンドポイント
+
+すべて `/api/admin/recovery/{action}`。境界検査は他フローと共通の `JsonPostBoundary`（POST限定・クエリ禁止・Content-Type・圧縮拒否・本文上限・UTF-8/JSON厳格・余分/重複項目拒否・Origin完全一致・`X-CSRF-TOKEN`＋Antiforgery）。IP別のレート制限ポリシー `sem-admin-recovery` に加え、ユーザー別の上限を認証後に数える。
+
+| 操作 | 入力 | 出力 | 内容 |
+|---|---|---|---|
+| `GET state` | なし | `{operations:[{id,targetId,mode,status,createdAt,expiresAt,emailConfirmed}]}` | 最小投影（最新100件）。トークン・ハッシュ・メール・理由は返さない。期限切れの `Pending` は `Expired` と表示。 |
+| `POST begin` | `{targetId,reason}`（4KiB） | `{challengeId,options,expiresAt}` | 理由はtrim後3〜500文字（CHECK制約と一致、コードポイント数）。管理者**本人のキーだけ**を許可したassertion options（UV必須）を返し、challengeを `PasskeyRecoveryAdminChallenges` に保存（セッション・コンテキスト＝対象と理由・challengeのハッシュ、期限5分）。メール送信が使えない配置（`DisabledEmailSender`・`MailSettings`未登録）なら**503**でDB不変。 |
+| `POST start` | `{challengeId,targetId,reason,credential,confirm:true}`（64KiB） | `{operation,mailAccepted}` | challengeを条件付きUPDATEで一回限り消費→assertion検証（本人一致・UV）→**1つのBEGIN IMMEDIATEトランザクション**で下記の失効と復旧行・監査を確定→コミット後に復旧リンクを直接送信。`confirm` は真偽値の `true` だけ。 |
+| `POST resend-begin` | `{operationId}` | `{challengeId,options,expiresAt}` | 再送用の再認証の開始。復旧中の対象は有効でなく `begin` を使えないため、操作Idに束縛した別のchallengeを発行する（`Pending`・期限内・管理者起点だけ）。 |
+| `POST resend` | `{operationId,challengeId,credential}`（64KiB） | `{operation,mailAccepted}` | 管理者の再認証をやり直したうえで、**トークンだけ**を入れ替える（旧リンクは無効）。**期限は延ばさない。** 送信回数・最短間隔の上限。監査 `RecoveryMailResent`。 |
+| `POST cancel` | `{operationId}` | `{message}` | 全体管理者が `Pending` の管理者起点の復旧を取り消す。 |
+
+> `start`／`resend-begin` は設計メモの `begin/start/resend/cancel/state` に対して、**`start` が `targetId`・`reason` を再送する**（コンテキストの取り違えを検査するため）点と、**`resend-begin` を追加した**点が違う。
+
+エラー応答は固定文だけで、入力値・トークン・宛先・credential・対象の有無・例外本文を含めない。診断ヘッダー `X-SEM-PasskeyRecovery-Diagnostic` と診断ログ（`SEM_PASSKEY_RECOVERY_BOUNDARY`／`SEM_PASSKEY_RECOVERY_MAIL`）は段階と理由の固定語だけを記録する。
+
+## 開始（start）で失効・変更するもの
+
+すべて1つのIMMEDIATEトランザクション。1つでも条件（行数）に合わなければ全体を巻き戻し、メールも送らない。
+
+1. `AspNetUsers`：`Enabled=0`、新しい `SecurityStamp`／`ConcurrencyStamp`（読んだstampの一致を条件に更新）。**`EmailConfirmed=1` のまま**（保存済みメールを保持）。ID・役割（`IsAdmin` 等）・表示名・メール・業務データ（プロフィール等）は保持する。
+2. `AspNetUserPasskeys`：対象者の鍵を**すべて削除**（鍵を無効にする列が無く、残すと完了後に旧キーが再び使えるため）。
+3. `PasskeyAdditions` の進行中を取消（トークン・challengeを消去）、`PasskeyDeletionProofs` の未消費を消費済み、`EmailChangeOperations` の `Pending` を `Invalidated`（保護済みアドレス・トークン・challengeを消去）。`EmailChangeService` と同じ流儀。
+4. `PushDevices`：対象者の分を削除（旧ユーザーへのPush紐付けの失効）。
+5. `PasskeyRecoveryOperations`：利用者ごとに1行。`Pending`、`DisabledForRecovery=1`、`EmailHash`（`passkey-recovery-original:`＋正規化メールのSHA-256）、`TokenHash`（`passkey-recovery-email:`＋32バイト乱数base64urlのSHA-256）、期限＝今＋15分、`ActorType=Administrator`、理由、管理者ID。
+6. `PasskeyRecoveryRateStates`：対象ごとの送信回数（`Purpose=Recovery`）。
+7. `PasskeyRecoveryAudits`：`RecoveryStarted`（操作者＝管理者、`AdminId`＝`ActorId`、`BackupId` なし）。トークン・資格情報・stampは記録しない。
+
+### 既存セッションの扱い（`RevokedAuthSessions` は使わない）
+
+`RevokedAuthSessions` はセッション単位（Cookieのセッション値のハッシュ）で、サーバーは対象者の全セッションのハッシュを持たない。そのため、対象のセッションの失効は **stamp更新と `Enabled=0` に任せる**（`ValidAsync` が毎回 `Enabled`・stampを確認するため、旧Cookieは次の要求で401になる）。検査では旧セッションのCookieが通常API・パスキー・メール変更で401になることを確かめている。
+
+### 復旧中のアカウントが入れない場所
+
+`Enabled=0` により、ログイン（`ActiveUserConfirmation`）・通常API（`ValidAsync`）・パスキー追加・メール変更・復旧API・招待登録（登録途中ユーザーの再利用は「無効・メール未確認・鍵なし」だけで、復旧中はメール確認済みのため何も作らない）のどれにも入れない。復旧中は旧キーが無い。
+
+## 開始の同時実行・再開始・進行中
+
+- 利用者ごとに1行の一意索引と `BEGIN IMMEDIATE` の直列化で、**同じ対象への同時開始の成功は1件だけ**（最初のトランザクションが対象を停止するため、後続は対象の資格を満たさず拒否される）。
+- **進行中（`Pending` で期限内など）の復旧がある対象は拒否する（既存の `Pending` を入れ替えない）。** 管理者は `resend`／`cancel` を使う。
+- **再開始**：取消・期限切れ・無効化で終わった管理者起点の行だけ、同じ行を更新して再開始できる（行の `Id` を保ち、既存の監査の参照を壊さない。新しいトークン・新しい期限・`RowVersion` 加算）。対象は停止したままなので、この経路が無いと永久に停止のまま詰む。再開始でも送信上限（対象ごと3回/時）を超えられない。
+
+## 取消（cancel）の意味
+
+取り消しても**失効済みの旧キーは戻らず、アカウントは停止のまま**（`Enabled=0`）。取消は `Cancelled` ＋トークン消去だけで、アカウントを再有効化しない。再有効化は**本人の復旧完了（PR②）だけ**。取消後も管理者は再開始できる。
+
+> 取消の**監査行は書かない**。`PasskeyRecoveryAudits.Action` のCHECKが6種類（`RecoveryStarted`／`RecoveryMailResent`／`RecoveryEmailConfirmed`／`RecoveryCompleted`／`RecoveryHostPrepared`／`RecoveryHostReset`）で取消を含まず、このPRではmigrationを作らないため。取消の事実は復旧行の状態（`Cancelled`・`RowVersion`）が残す。取消の監査が必要なら、後続で新migrationにより `RecoveryCancelled` を足す。
+
+## 暫定値（正本で未確定。`PasskeyRecoveryOptions` に集約）
+
+| 項目 | 暫定値 |
+|---|---|
+| 管理者の再認証challenge | 5分・一回限り |
+| 復旧リンクの期限 | 開始から15分（再送で延びない） |
+| 管理者の再認証失敗 | 窓15分で5回。到達で窓の間、その管理者の復旧操作を止める（管理者別。`PasskeyRecoveryRateStates` の `Purpose=AdminProof`） |
+| 送信（開始・再送） | 対象ごとに1時間3回、最短間隔60秒（`Purpose=Recovery`） |
+| IP別／ユーザー別の操作回数 | 1分30回／1分20回 |
+
+他フロー（`EmailChangeOptions`・`PasskeyAdditionOptions`・`JoinOptions`）とは意図的に共有しない。確定時は `PasskeyRecoveryOptions` だけを変える。
+
+## 通知の限界
+
+- 復旧リンクのメールは保存済みアドレスへ**直接送信**（コミット後）。配送失敗でも確定は取り消さず、`mailAccepted=false` を返し、管理者が `resend` で届け直す。送信worker・再送の自動化は無い。
+- 「復旧が開始された」通知は復旧リンクのメール自体で兼ねる（文面に開始した事実を含める）。**管理者の名前・理由・ID・stampは本文に出さない。** 別アドレスへの通知・旧アドレスへの通知は無い。
+- リンクは設定済みOrigin（`AuthenticationSettings.PublicOrigin`）から `<Origin>/#/account/recovery?token=…` を作る。要求のHostヘッダー・転送ヘッダーは使わない。Message-IDは `SemMessageId.For("passkey-recovery", 操作Id:RowVersion)`（再開始で変わる）。
+- メール送信が使えない配置では復旧を始めない（503・DB不変）。
+
+## 検査について
+
+`tests/Sem.PasskeyRecovery.Checks` は合成データ（`example.invalid`）・一時SQLite・loopbackだけで、偽の時計（`TimeProvider`）を使う。**パスキーの暗号検証（署名・challenge・Origin・RP）は固定結果の差し替え境界（`IPasskeyReauthentication`）で代替しており、実暗号検証は後続の仮想認証器（CDP）のブラウザー検査で確認する。** 標準Identityを呼ぶ実装が既定であること、製品assemblyに固定実装が無いことだけを検査している。
+
+## 仮判断の記録（正本で未確定。後続PRで確定・見直す）
+
+- **運用者の認可**：ホスト運用者の操作（PR③）の認可は「アプリ停止＋volume権限」だけとする（アプリの認証を伴わない運用者の手順）。
+- **特権初期設定の監査**：コマンド出力（運用者の端末）とする。アプリのDBの監査行は作らない。
+- **緊急復旧の対象**：特権アカウント（`Bootstrap=1`）と、残り1人の全体管理者。本PRの管理者起点の復旧はこれらを対象外にする。
+- **`#/admin/users`**：閲覧専用の表と復旧モーダルだけ（PR④）。
+- **メール**：直接送信（送信workerなし）。`PasskeyRecoveryMails` は使わない。
+- **取消の監査**：行を書かない（上記）。
+- **進行中の復旧への開始**：入れ替えず拒否。再開始は取消・期限切れ・無効化後の同じ行だけ。
