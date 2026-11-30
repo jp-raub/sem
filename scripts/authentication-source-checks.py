@@ -88,4 +88,21 @@ for source in (root/'src').rglob('*.cs'):
 assert '/fixture/account-passkey-mail' in fixture_host and 'SEM_ACCOUNT_PASSKEY_FIXTURE' in fixture_host
 assert 'SEM_FOCUSED_ACCOUNT_PASSKEY: ' in workflow and './account-passkey-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 assert (root/'docs/auth/ACCOUNT-PASSKEYS.ja.md').exists()
+# メールアドレス変更（WP04 PR①：サーバー側API＋合成検査）。実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
+assert '/api/account/email/{action}' in pipeline and 'RequireRateLimiting(AccountEmailPolicy)' in pipeline and '"sem-account-email"' in pipeline
+assert 'AddScoped<EmailChangeService>' in pipeline and 'EmailChange' not in program and '/api/account/email' not in program  # 製品Program.csはメール変更固有の配線を持たない
+email_endpoints=(root/'src/Sem.Authentication/EmailChangeEndpoints.cs').read_text()
+email_service=(root/'src/Sem.Authentication/EmailChangeService.cs').read_text()
+assert 'AuthenticationSession.ValidAsync' in account and 'AccountPasskeyEndpoints.SessionAsync' in email_endpoints and 'JsonPostBoundary.ReadAsync' in email_endpoints and 'EnrollmentScheme' not in email_endpoints  # 通常セッションだけ・登録用Cookieは受け付けない
+assert 'Request.Host' not in email_service and 'Request.Host' not in email_endpoints and 'settings.PublicOrigin' in email_service  # リンクは設定済みOriginだけ
+assert 'BeginTransaction(deferred: false)' in email_service and 'email-change-token:' in email_service and 'email-change-target:' in email_service and 'SEM.EmailChange.Target.v1' in email_service
+assert 'db.Audits' not in email_service and 'Audits.Add' not in email_service and 'EmailChangeMails' not in email_service  # 監査はWP14の後続・アウトボックスは使わない
+assert 'IPasskeyReauthentication' in email_service and 'PasskeySignInAsync' not in email_service  # 暗号検証は標準Identityの境界へ委ねる
+assert 'RevokedAuthSessions' in email_service and 'PasskeyAdditions' in email_service and 'PasskeyDeletionProofs' in email_service and 'ExecuteUpdateAsync' in email_service  # 確定時にセッション失効・追加/削除証明の無効化を同一トランザクションで行う
+assert 'PasskeyAdditionOptions' not in (root/'src/Sem.Authentication/EmailChangeOptions.cs').read_text().replace('<see cref="PasskeyAdditionOptions"/>','')  # 調整値はパスキー追加と共有しない
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'EmailChangeService' not in text or '/Sem.Authentication/' in str(source), source  # メール変更のドメイン処理はSem.Authenticationだけ
+assert 'dotnet run --project tests/Sem.EmailChange.Checks -c Release' in workflow
+assert (root/'docs/auth/EMAIL-CHANGE.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
