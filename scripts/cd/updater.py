@@ -563,6 +563,10 @@ def main():
         raise CDException('Run using the installed root-owned command')
     config = load_config(args.config)
     with locked(config['state_directory']):
+        # The config may have been switched after the first read, before the lock.
+        # Never operate on stale configuration while holding the wrong state lock.
+        if load_config(args.config) != config:
+            raise CDException('Local configuration changed; retry command')
         updater = Updater(config, config['state_directory'])
         state = updater.state()
         if args.action == 'tick':

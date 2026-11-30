@@ -429,4 +429,38 @@ if [ -f "$CD_SMOKE_STATE" ]; then expected=32002; fi
             self.assertIn('host port changed on restart; refreshed',result.stdout)
 
 
+class ConfigSwitchChecks(unittest.TestCase):
+    def test_changed_config_after_lock_fails_without_touching_state(self):
+        import contextlib
+        import updater
+        old = {'state_directory': '/old', 'data_source': 'before'}
+        new = {'state_directory': '/new', 'data_source': 'after'}
+        with patch.object(sys, 'argv', ['sem-cd', 'pause']), \
+             patch.object(updater.os, 'geteuid', return_value=0), \
+             patch.object(updater, 'load_config', side_effect=[old, new]) as load, \
+             patch.object(updater, 'locked', return_value=contextlib.nullcontext()) as lock, \
+             patch.object(updater, 'Updater') as controller:
+            with self.assertRaisesRegex(CDException, 'configuration changed'):
+                updater.main()
+            lock.assert_called_once_with('/old')
+            self.assertEqual(load.call_count, 2)
+            controller.assert_not_called()
+
+    def test_unchanged_config_allows_control(self):
+        import contextlib
+        import updater
+        config = {'state_directory': '/state', 'data_source': 'same'}
+        state = {'paused': True, 'blocked': False, 'phase': 'configured'}
+        with patch.object(sys, 'argv', ['sem-cd', 'pause']), \
+             patch.object(updater.os, 'geteuid', return_value=0), \
+             patch.object(updater, 'load_config', side_effect=[config, dict(config)]) as load, \
+             patch.object(updater, 'locked', return_value=contextlib.nullcontext()), \
+             patch.object(updater, 'Updater') as controller, \
+             patch('builtins.print'):
+            controller.return_value.state.return_value = state
+            updater.main()
+            self.assertEqual(load.call_count, 2)
+            controller.return_value.save.assert_called_once_with(state, paused=True)
+
+
 if __name__=='__main__': unittest.main()
