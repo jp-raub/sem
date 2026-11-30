@@ -32,6 +32,7 @@ public static class ProfileEditEndpoints
     public static IServiceCollection AddSemProfileEdit(this IServiceCollection services)
     {
         services.AddOptions<ProfileEditOptions>();
+        services.AddSemProfileImage();
         services.AddScoped<ProfileEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -59,7 +60,7 @@ public static class ProfileEditEndpoints
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 
     /// <summary>通常セッション以外は拒否する。登録用・復旧用・初期設定用の限定Cookieだけを持つ場合は403、何も無い・失効済みは401。</summary>
-    static async Task<AccountPasskeySession?> Session(HttpContext c)
+    internal static async Task<AccountPasskeySession?> Session(HttpContext c)
     {
         var session = await AccountPasskeyEndpoints.SessionAsync(c);
         if (session is not null) return session;

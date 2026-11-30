@@ -269,10 +269,31 @@ assert 'BeginTransaction(deferred: false)' in edit_service and 'RowVersion == in
 assert 'ConcurrencyStamp' not in edit_service and 'ConcurrencyStamp' not in edit_endpoints and 'ConcurrencyStamp' not in edit_rules  # 版にConcurrencyStampを使わない
 for source in (edit_service, edit_endpoints, edit_rules):
     assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'Console.' not in source  # 監査・ログへ入力値を書かない
-    assert 'ProfileImages' not in source and 'Magick' not in source  # 画像はPR②
+    assert 'Magick' not in source and 'ProfileImage.' not in source  # 画像の保存・変換は別ファイル（ProfileImage*）。文面側へ混ぜない
+assert edit_service.count('db.ProfileImages')==1 and 'db.ProfileImages.AsNoTracking()' in edit_service  # 文面側の画像参照は編集用取得のimageVersion（読み取り専用）の1か所だけ
 auth_project=(root/'src/Sem.Authentication/Sem.Authentication.csproj').read_text()
 assert 'InternalsVisibleTo Include="Sem.Web"' in auth_project and 'Sem.Web/' not in ''.join(__import__('re').findall(r'<ProjectReference[^>]*>',auth_project))  # Sem.AuthenticationはSem.Webへ依存しない（InternalsVisibleToは依存ではない）
 assert 'dotnet run --project tests/Sem.ProfileEdit.Checks -c Release' in workflow and (root/'docs/ui/PROFILE-SAVE-CONNECTION.ja.md').exists()
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.ProfileEdit' not in source.read_text(), source
+# プロフィール画像の保存・削除API（WP06 PR②）。実認証モードだけ・本人の行だけ・IDを受け取らない・Auditsとログへ書かない・画像の版はProfileImages.RowVersion（文面と独立）。
+image_service=(web/'Runtime/ProfileImageService.cs').read_text()
+image_endpoints=(web/'Runtime/ProfileImageEndpoints.cs').read_text()
+image_processor=(web/'Runtime/ProfileImageProcessor.cs').read_text()
+assert 'MapSemProfileImage' in (web/'Runtime/ProfileEndpoints.cs').read_text() and 'AddSemProfileImage' in edit_endpoints and 'ProfileImage' not in program  # 画像APIは実認証モードの登録（MapSemProfiles／AddSemProfileEdit）の中だけ。製品Program.csは変更しない
+assert 'Image' not in program.split('if (product is not null)')[0].replace('ProfileImage','')  # demoの登録に画像APIを含めない
+assert 'MapPost(Route' in image_endpoints and 'MapDelete(Route' in image_endpoints and 'Route = "/api/ui/profile/image"' in image_endpoints and 'RequireRateLimiting(Policy)' in image_endpoints
+assert '{id' not in image_endpoints and 'RouteValues' not in image_endpoints and 'Request.Query[' not in image_endpoints and 'Request.Query.' not in image_endpoints and 'Request.Form' not in image_endpoints and 'ReadFormAsync' not in image_endpoints and 'IFormFile' not in image_endpoints  # 対象IDを受け取らない・multipartを使わない
+assert 'ProfileEditEndpoints.Session' in image_endpoints and 'MaxInputBytes' in image_endpoints and 'settings.PublicOrigin' in image_endpoints and 'X-CSRF-TOKEN' in image_endpoints and 'ValidateRequestAsync' in image_endpoints  # 通常セッション＋Origin・CSRF・Antiforgery
+assert 'BeginTransaction(deferred: false)' in image_service and 'RowVersion == expected' in image_service and 'ExecuteUpdateAsync' in image_service and 'SessionValidAsync' in image_service and 'db.UserProfiles' not in image_service  # BEGIN IMMEDIATE＋条件付き更新＋セッション再確認。文面の版へ触れない
+assert 'ConcurrencyStamp' not in image_service and 'ConcurrencyStamp' not in image_endpoints
+for source in (image_service, image_endpoints, image_processor):
+    assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # 監査・ログへ画像・ファイル名を書かない
+    assert 'FileName' not in source and 'Content-Disposition' not in source and 'ContentDisposition' not in source  # ファイル名を扱わない
+assert 'Magick' not in image_service and 'Magick' not in image_endpoints  # 画像ライブラリの利用は変換器（ProfileImageProcessor）だけ
+assert 'rights="none" pattern="*"' in image_processor and 'Strip()' in image_processor and 'AutoOrient()' in image_processor and 'ResourceLimits.Area' in image_processor and 'FrameCount = 1' in image_processor  # ポリシーで形式を限定・メタデータ除去・EXIF回転・リソース制限・先頭フレームのみ
+assert 'tests/Sem.ProfileImage' not in ''.join(p.read_text() for p in (root/'src').rglob('*.cs'))
+sem_web_project=(web/'Sem.Web.csproj').read_text()
+assert 'Magick.NET-Q8-AnyCPU' in sem_web_project and all('Magick' not in (root/'src'/n/f'{n}.csproj').read_text() for n in ('Sem.Authentication','Sem.Storage','Sem.Hosting'))  # 画像ライブラリはSem.Webだけ
+assert 'dotnet run --project tests/Sem.ProfileImage.Checks -c Release' in workflow
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
