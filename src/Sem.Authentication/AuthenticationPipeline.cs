@@ -23,6 +23,7 @@ public static class AuthenticationPipeline
     public const string JoinPolicy = "sem-join";
     public const string AccountPasskeyPolicy = "sem-account-passkey";
     public const string AccountEmailPolicy = "sem-account-email";
+    public const string AdminRecoveryPolicy = "sem-admin-recovery";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
@@ -43,6 +44,9 @@ public static class AuthenticationPipeline
         // メールアドレス変更。assertionはIPasskeyReauthenticationの既定（標準Identity）を再利用する。調整値はPasskeyAdditionOptionsと共有しない。
         services.AddOptions<EmailChangeOptions>();
         services.AddScoped<EmailChangeService>();
+        // 管理者が始めるパスキー復旧（WP05 PR①）。assertionはIPasskeyReauthenticationの既定（標準Identity）を再利用する。調整値は他フローと共有しない。
+        services.AddOptions<PasskeyRecoveryOptions>();
+        services.AddScoped<PasskeyRecoveryService>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -126,6 +130,14 @@ public static class AuthenticationPipeline
                     PermitLimit = email.IpPermitLimit, Window = email.Window, QueueLimit = 0
                 });
             });
+            // 管理者の復旧操作もIP別（ユーザー別は認証後にPasskeyRecoveryEndpoints内で数える）。
+            o.AddPolicy(AdminRecoveryPolicy, c => {
+                var recovery = c.RequestServices.GetRequiredService<IOptions<PasskeyRecoveryOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(ip + "|admin-recovery", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = recovery.IpPermitLimit, Window = recovery.Window, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -187,6 +199,14 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(AccountEmailPolicy);
+        endpoints.Map("/api/admin/recovery/{action}", async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await PasskeyRecoveryEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(AdminRecoveryPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();

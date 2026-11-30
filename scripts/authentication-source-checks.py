@@ -115,4 +115,25 @@ for source in (root/'src').rglob('*.cs'):
 assert '/fixture/email-change-mail' in fixture_host and 'SEM_ACCOUNT_EMAIL_FIXTURE' in fixture_host
 assert 'SEM_FOCUSED_ACCOUNT_EMAIL: ' in workflow and './account-email-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 assert (root/'docs/ui/ACCOUNT-EMAIL-CONNECTION.ja.md').exists()
+# 管理者が始めるパスキー復旧（WP05 PR①：サーバー側API＋合成検査）。実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
+assert '/api/admin/recovery/{action}' in pipeline and 'RequireRateLimiting(AdminRecoveryPolicy)' in pipeline and '"sem-admin-recovery"' in pipeline
+assert 'AddScoped<PasskeyRecoveryService>' in pipeline and 'PasskeyRecovery' not in program and '/api/admin/recovery' not in program  # 製品Program.csは復旧固有の配線を持たない
+recovery_endpoints=(root/'src/Sem.Authentication/PasskeyRecoveryEndpoints.cs').read_text()
+recovery_service=(root/'src/Sem.Authentication/PasskeyRecoveryService.cs').read_text()
+assert 'AccountPasskeyEndpoints.SessionAsync' in recovery_endpoints and 'JsonPostBoundary.ReadAsync' in recovery_endpoints and 'EnrollmentScheme' not in recovery_endpoints  # 通常セッションだけ・登録用Cookieは受け付けない
+assert 'Request.Host' not in recovery_service and 'Request.Host' not in recovery_endpoints and 'settings.PublicOrigin' in recovery_service  # リンクは設定済みOriginだけ
+assert 'BeginTransaction(deferred: false)' in recovery_service and 'passkey-recovery-email:' in recovery_service and 'passkey-recovery-original:' in recovery_service  # 開始は1つのIMMEDIATEトランザクション・トークンは用途付きハッシュ
+assert 'u.IsAdmin' in recovery_service and '!u.Bootstrap' in recovery_service and 'x.Bootstrap' in recovery_service and 'targetId == adminId' in recovery_service  # 呼び出し者は全体管理者・対象は特権アカウント（Bootstrap）と自分自身を除く
+assert 'PasskeyRecoveryMails' not in recovery_service and 'db.Audits' not in recovery_service and 'Audits.Add' not in recovery_service.replace('PasskeyRecoveryAudits.Add','')  # 送信workerは使わず直接送信・汎用Auditsには書かない
+assert 'PasskeyRecoveryAudits.Add' in recovery_service and 'RecoveryStarted' in recovery_service and 'RecoveryMailResent' in recovery_service  # 監査は復旧専用テーブルへ同じトランザクションで
+assert 'IPasskeyReauthentication' in recovery_service and 'PasskeySignInAsync' not in recovery_service and 'UserVerified' in recovery_service  # 暗号検証は標準Identityの境界・UV必須
+assert 'UserPasskeys' in recovery_service and 'PasskeyAdditions' in recovery_service and 'PasskeyDeletionProofs' in recovery_service and 'EmailChangeOperations' in recovery_service and 'PushDevices' in recovery_service  # 開始時の失効
+assert 'Enabled, true' not in recovery_service and 'x.Enabled, false' in recovery_service and 'Enabled = true' not in recovery_service  # 復旧の開始でも取消でもアカウントを再有効化しない
+assert 'PasskeyRecoveryOptions' not in (root/'src/Sem.Authentication/EmailChangeOptions.cs').read_text() and 'EmailChangeOptions' not in (root/'src/Sem.Authentication/PasskeyRecoveryOptions.cs').read_text().replace('<see cref="EmailChangeOptions"/>','')  # 調整値は他フローと共有しない
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'PasskeyRecoveryService' not in text or '/Sem.Authentication/' in str(source), source  # 復旧のドメイン処理はSem.Authenticationだけ
+    assert 'IPasskeyReauthentication' not in text or '/Sem.Authentication/' in str(source), source  # 固定結果の実装はtests内だけ
+assert 'dotnet run --project tests/Sem.PasskeyRecovery.Checks -c Release' in workflow
+assert (root/'docs/auth/PASSKEY-RECOVERY.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
