@@ -26,9 +26,11 @@ var san=new SubjectAlternativeNameBuilder();san.AddDnsName("localhost");san.AddI
 using var certificate=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddHours(2));
 // 招待登録の検査モード。合成招待・記録用送信器・製品UI配布物の静的配信だけを足す（実SMTP・実メールには接続しない）。
 var join=Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE")=="1";
-var joinMail=new JoinMailRecorder();
+var joinMail=new MailRecorder();
+// アカウントのパスキー追加・削除の検査モード。招待登録と同じ配布物・記録用送信器を使い、合成利用者と検査用の操作を足す。
+var accountPasskey=Environment.GetEnvironmentVariable("SEM_ACCOUNT_PASSKEY_FIXTURE")=="1";
 var builder=WebApplication.CreateBuilder(args);
-if(join){
+if(join||accountPasskey){
  if(Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE_MAIL")=="disabled")builder.Services.AddSingleton<ISemEmailSender,DisabledEmailSender>();
  else builder.Services.AddSingleton<ISemEmailSender>(joinMail);
 }
@@ -36,6 +38,8 @@ builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(k=>{k.Listen(IPAddress.Loopback,port,l=>l.UseHttps(certificate));k.Listen(IPAddress.Loopback,port+1);});
 builder.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlite("Data Source="+Path.Combine(directory,"synthetic.db")));
 builder.Services.AddSemNativeAuthentication(new AuthenticationSettings($"https://localhost:{port}",Path.Combine(directory,"keys"),Environment.GetEnvironmentVariable("SEM_AUTH_FIXTURE_TRUST_LOOPBACK")=="1"?[IPAddress.Loopback]:[]));
+// 検査用に再送の最短間隔とユーザー別上限だけを緩める（暫定値そのものの検査は tests/Sem.AccountPasskey.Checks）。
+if(accountPasskey)builder.Services.Configure<PasskeyAdditionOptions>(o=>{o.ResendInterval=TimeSpan.FromSeconds(1);o.UserPermitLimit=500;o.IpPermitLimit=1000;});
 // stamp再生成を毎要求で発生させ、session claimの継承を回帰する。
 builder.Services.Configure<SecurityStampValidatorOptions>(o=>o.ValidationInterval=TimeSpan.Zero);
 var app=builder.Build();
@@ -46,12 +50,13 @@ using(var scope=app.Services.CreateScope()){
  var created=await users.CreateAsync(new ApplicationUser{Id="synthetic-user",UserName="synthetic@example.invalid",Email="synthetic@example.invalid",EmailConfirmed=true,Enabled=true,IsAdmin=true,DisplayName="合成管理者"});
  if(!created.Succeeded)throw new InvalidOperationException("合成ユーザー作成失敗");
  if(join)await JoinFixture.Seed(db);
+ if(accountPasskey)await AccountPasskeyFixture.Seed(users);
  if(Environment.GetEnvironmentVariable("SEM_EVENT_LIST_FIXTURE")=="1"){var user=(await users.FindByIdAsync("synthetic-user"))!;user.IsAdmin=false;await users.UpdateAsync(user);await EventListFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_EVENT_DETAIL_FIXTURE")=="1")await EventDetailFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_PROFILE_FIXTURE")=="1")await ProfileFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_MESSAGE_FIXTURE")=="1")await MessageFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_INVITATION_FIXTURE")=="1")await InvitationFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_NOTIFICATION_FIXTURE")=="1")await NotificationFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_PUBLIC_ANSWER_FIXTURE")=="1")await PublicAnswerFixture.Seed(db);}
  }else if((await users.FindByIdAsync("synthetic-user"))?.Email!="synthetic@example.invalid")throw new InvalidOperationException("合成人物が一致しません");
 }
 app.UseSemNativeAuthentication();
 app.MapSemNativeAuthentication();
-if(!join)app.MapGet("/",()=>Results.Content("<!doctype html><html lang=ja><title>隔離認証検証</title><body>合成認証器の検証専用ホスト</body></html>","text/html"));
+if(!join&&!accountPasskey)app.MapGet("/",()=>Results.Content("<!doctype html><html lang=ja><title>隔離認証検証</title><body>合成認証器の検証専用ホスト</body></html>","text/html"));
 else{
  var ui=Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE_UI")??throw new InvalidOperationException("製品UIの配布物を指定してください");
  var wwwroot=Path.Combine(ui,"wwwroot");var productUi=Path.Combine(ui,"ProductUI");
@@ -72,7 +77,44 @@ else{
  app.MapGet("/api/ui/appearance",(HttpContext c)=>c.User.Identity?.IsAuthenticated==true?Results.Json(new{actorId=c.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value,colors=(object?)null,eventId=(string?)null,mode="system",palette="green"}):Results.Unauthorized());
  app.MapGet("/api/ui/messages/unread",(HttpContext c)=>c.User.Identity?.IsAuthenticated==true?Results.Json(new{actorId=c.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value,count=0}):Results.Unauthorized());
  app.UseStaticFiles(new StaticFileOptions{FileProvider=new PhysicalFileProvider(wwwroot)});
- app.MapGet("/fixture/join-mail",()=>{var m=joinMail.Last();return Results.Json(new{count=m.Count,link=m.Link,to=m.To});});
+ app.MapGet("/fixture/join-mail",()=>{var m=joinMail.Last(MailRecorder.Enrollment);return Results.Json(new{count=m.Count,link=m.Link,to=m.To});});
+ if(accountPasskey){
+  // 本人アカウントの参照（製品のAccountReaderの代わりの合成スタブ）。画面の鍵一覧は /api/account/passkeys/state から描く。
+  app.MapGet("/api/ui/account",async(HttpContext c,UserManager<ApplicationUser> users)=>{
+   if(c.User.Identity?.IsAuthenticated!=true)return Results.Unauthorized();
+   var user=await users.FindByIdAsync(c.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+   if(user is null)return Results.Unauthorized();
+   return Results.Json(new{actorId=user.Id,email=user.Email,siteName="合成の検査ホスト",passkeys=(await users.GetPasskeysAsync(user)).OrderBy(k=>k.CreatedAt).Select(k=>new{name=k.Name??"",createdAt=(DateTimeOffset?)k.CreatedAt})});
+  });
+  // 最後の確認リンク（Last）と、宛先ごとの全件名（通知メールの記録）。
+  app.MapGet("/fixture/account-passkey-mail",(string user)=>{
+   if(!AccountPasskeyFixture.Known(user))return Results.NotFound();
+   var m=joinMail.Last(MailRecorder.Addition,AccountPasskeyFixture.EmailOfId(user));var all=joinMail.For(AccountPasskeyFixture.EmailOfId(user));
+   return Results.Json(new{count=all.Subjects.Length,link=m.Link,to=m.To,subjects=all.Subjects});
+  });
+  app.MapPost("/fixture/account-passkey-expire",async(string user,string what,ApplicationDbContext db)=>{
+   if(!AccountPasskeyFixture.Known(user)||what is not("link" or "registration"))return Results.NotFound();
+   await AccountPasskeyFixture.Expire(db,user,what);return Results.Ok();
+  });
+  app.MapGet("/fixture/account-passkey-state",async(string user,ApplicationDbContext db,UserManager<ApplicationUser> users)=>
+   AccountPasskeyFixture.Known(user)?Results.Json(await AccountPasskeyFixture.State(db,users,user)):Results.NotFound());
+  // 検査用の最初の鍵。標準Identityの作成options／attestation検証で、仮想認証器の鍵を合成利用者へ保存する（名前は固定の合成名）。
+  app.MapPost("/fixture/account-passkey/create-options",async(string user,HttpContext c,IAntiforgery csrf,SignInManager<ApplicationUser> signin,UserManager<ApplicationUser> users)=>{
+   await csrf.ValidateRequestAsync(c);
+   if(!AccountPasskeyFixture.Known(user))return Results.NotFound();
+   return Results.Text(await signin.MakePasskeyCreationOptionsAsync(new(){Id=user,Name=AccountPasskeyFixture.EmailOfId(user),DisplayName="合成 追加者"}),"application/json");
+  });
+  app.MapPost("/fixture/account-passkey/create",async(string user,HttpContext c,IAntiforgery csrf,SignInManager<ApplicationUser> signin,UserManager<ApplicationUser> users)=>{
+   await csrf.ValidateRequestAsync(c);
+   if(!AccountPasskeyFixture.Known(user))return Results.NotFound();
+   using var reader=new StreamReader(c.Request.Body);var json=await reader.ReadToEndAsync();
+   var result=await signin.PerformPasskeyAttestationAsync(json);
+   if(!result.Succeeded)return Results.BadRequest();
+   result.Passkey.Name="最初の鍵";
+   var added=await users.AddOrUpdatePasskeyAsync((await users.FindByIdAsync(user))!,result.Passkey);
+   return added.Succeeded?Results.Ok():Results.BadRequest();
+  });
+ }
  app.MapPost("/fixture/join-expire",async(string email,ApplicationDbContext db)=>{await JoinFixture.ExpireTickets(db,email);return Results.Ok();});
  app.MapGet("/fixture/join-state",async(string email,string? invite,ApplicationDbContext db,UserManager<ApplicationUser> users)=>{
   var user=await users.FindByEmailAsync(email);

@@ -73,5 +73,19 @@ for source in (root/'src').rglob('*.cs'):
     assert 'class FixedReauth' not in text, source  # 固定結果実装を製品へ置かない
     assert 'IPasskeyReauthentication' not in text or '/Sem.Authentication/' in str(source), source  # 境界はSem.Authenticationだけ
 assert 'dotnet run --project tests/Sem.AccountPasskey.Checks -c Release' in workflow
+# パスキー追加・削除の画面接続（WP03 PR②）。既存の account-view.js／authentication.js を接続するだけで、新しいJSファイル・製品Program.csの変更は無い。
+account_view=(web/'ProductUI/account-view.js').read_text()
+assert '/api/account/passkeys/' in account_view and 'navigator.credentials.create' in account_view and 'navigator.credentials.get' in account_view
+assert 'parseCreationOptionsFromJSON' in account_view and 'parseRequestOptionsFromJSON' in account_view and 'toJSON()' in account_view
+assert 'history.replaceState' in account_view and "post('add-confirm'" in account_view and "'/api/auth/csrf'" in account_view  # トークンはURLから消し、ボタン操作でだけ確認。CSRFは毎回取り直す
+plain=account_view.replace('localStorage／sessionStorage','')
+assert 'localStorage' not in plain and 'sessionStorage' not in plain and 'console.' not in plain
+assert 'flow-expired' not in account_view and 'type="password"' not in account_view  # デモの期限切れ表示・段階送りは移植しない
+assert 'account-view' in program  # 配布は既存の許可リスト
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'class MailRecorder' not in text and 'AccountPasskeyFixture' not in text, source  # 記録用送信器・合成利用者は検査projectだけ
+assert '/fixture/account-passkey-mail' in fixture_host and 'SEM_ACCOUNT_PASSKEY_FIXTURE' in fixture_host
+assert 'SEM_FOCUSED_ACCOUNT_PASSKEY: ' in workflow and './account-passkey-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 assert (root/'docs/auth/ACCOUNT-PASSKEYS.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

@@ -6,32 +6,6 @@ using Sem.Authentication.Mail;
 using Sem.Web.Data;
 using Sem.Web.Runtime;
 
-// 招待登録（WP02 PR②）のブラウザー検査用。合成招待とメモリ上の記録用送信器だけで、実SMTP・実メールには接続しない。
-// この型は検査専用projectにだけ置き、製品assemblyへは含めない。
-public sealed class JoinMailRecorder : ISemEmailSender
-{
-    static readonly Regex Link = new(@"https?://\S+/#/account/enrollment\?token=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
-    readonly ConcurrentQueue<(string To, string Subject, string Body)> sent = new();
-
-    public Task<EmailSendOutcome> SendAsync(OutgoingEmail mail, CancellationToken cancellationToken)
-    {
-        sent.Enqueue((mail.Recipient, mail.Subject, mail.TextBody));
-        return Task.FromResult(EmailSendOutcome.Accepted);
-    }
-
-    // 最後に送られた確認リンク（通知メールのようにリンクの無い送信は無視する）。無ければnull。
-    public (int Count, string? Link, string? To) Last()
-    {
-        var all = sent.ToArray();
-        for (var i = all.Length - 1; i >= 0; i--)
-        {
-            var m = Link.Match(all[i].Body);
-            if (m.Success) return (all.Length, m.Value, all[i].To);
-        }
-        return (all.Length, null, null);
-    }
-}
-
 public static class JoinFixture
 {
     // 平文の招待コードは検査だけが知る合成値。DBにはログインと同じSHA-256ハッシュだけを置く。
