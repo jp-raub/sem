@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable GitHub-hosted CI VM only. Never run on a DXP or existing CD host.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'rc=$?; echo "::error::wake-systemd-check failed at line $LINENO (exit $rc)"; sudo systemctl status sem-cd-wake.service sem-cd-wake.path --no-pager -l || true; sudo journalctl -u sem-cd-wake.service -n 20 --no-pager || true; exit "$rc"' ERR
 [ "${CI:-}" = true ] && [ "${GITHUB_ACTIONS:-}" = true ] || { echo 'CI VM only' >&2; exit 1; }
 for path in /opt/sem-cd /etc/sem-cd /etc/systemd/system/sem-cd.service /etc/systemd/system/sem-cd-wake.service /etc/systemd/system/sem-cd-wake.path /var/lib/sem-cd-wake /run/sem-cd-wake /run/sem-cd-wake-test-proof; do
   [ ! -e "$path" ] && [ ! -L "$path" ] || { echo 'Unexpected pre-existing CD path' >&2; exit 1; }
