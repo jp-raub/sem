@@ -41,6 +41,13 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('--connect-timeout 1 --max-time 2', self.job)
         self.assertIn('exit 1', self.job)
 
+    def test_focused_profile_save_stage_bounded(self):
+        # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
+        stage = self.job.split("      - name: プロフィールの文面保存", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_PROFILE_SAVE: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: [1-5]\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job)
         self.assertIn('kill "$(cat /tmp/sem-browser-host.pid)"', self.job)
