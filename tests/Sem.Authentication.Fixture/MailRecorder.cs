@@ -10,6 +10,7 @@ public sealed class MailRecorder : ISemEmailSender
     public static readonly Regex Enrollment = new(@"https?://\S+/#/account/enrollment\?token=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     public static readonly Regex Addition = new(@"https?://\S+/#/account/passkeys\?addition=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     public static readonly Regex Recovery = new(@"https?://\S+/#/account/recovery\?token=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
+    public static readonly Regex Setup = new(@"https?://\S+/#/account/setup\?token=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     public static readonly Regex Change = new(@"https?://\S+/#/account/email\?change=[A-Za-z0-9_\-]+", RegexOptions.Compiled);
     readonly ConcurrentQueue<(string To, string Subject, string Body)> sent = new();
 

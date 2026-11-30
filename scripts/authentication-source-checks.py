@@ -239,4 +239,21 @@ for source in (root/'src').rglob('*.cs'):
 assert '/api/ui/admin/users' in fixture_host and 'SEM_ADMIN_USERS_FIXTURE' in fixture_host
 assert 'SEM_FOCUSED_ADMIN_USERS: ' in workflow and './admin-users-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and 'dotnet run --project tests/Sem.AdminUsers.Checks -c Release' in workflow
 assert (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').exists()
+# 特権初期設定の確認リンクを開く画面の接続（WP05 PR④c）。専用ビュー（setup-view.js）は /api/setup/* の確認・状態・options・完了だけを呼ぶ。初期設定の開始（作成・発行）は画面にもHTTPにも無い（運用者コマンドだけ）。
+setup_view=(web/'ProductUI/setup-view.js').read_text()
+assert 'navigator.credentials.create' in setup_view and 'PublicKeyCredential.parseCreationOptionsFromJSON' in setup_view and 'toJSON()' in setup_view
+plain_setup=setup_view.replace('localStorage／sessionStorage','')
+assert 'localStorage' not in plain_setup and 'sessionStorage' not in plain_setup and 'console.' not in plain_setup  # トークン・credentialを保存領域・consoleへ出さない
+assert 'type="password"' not in setup_view and "type='password'" not in setup_view and 'flow-expired' not in setup_view and 'flow-next' not in setup_view and '（デモ）' not in setup_view  # mockの模擬の段階送り・期限切れ表示・デモ表記は移植しない
+assert 'history.replaceState' in setup_view and "post('confirm'" in setup_view and "'/api/setup/'" in setup_view and "post('passkey-options'" in setup_view and "post('complete'" in setup_view  # トークンはURLから消し、確認はボタン操作でだけ
+for forbidden in ("post('create'", "post('issue'", "post('start'", "post('begin'", 'Bootstrap', '<input', '<form'):
+    assert forbidden not in setup_view, forbidden  # 画面から初期設定（特権アカウントの作成・発行）を開始できない
+assert '/assets/setup-view.js' in program and '"setup-view.js"' in program and 'setup' not in program.split('if (product is not null)')[0]  # demoでは配らない
+assert 'SemSetupView' in adapter and 'SemRecoveryView' in adapter  # 初期設定用のCookieでも通常画面に入れない（セッション確認の前に振り分ける）
+for source in (root/'src').rglob('*.cs'):
+    assert 'SetupFixture' not in source.read_text(), source  # 合成の未初期設定環境・検査専用操作は検査projectだけ
+setup_fixture=(root/'tests/Sem.Authentication.Fixture/SetupFixture.cs').read_text()
+assert '/fixture/setup-issue' in fixture_host and 'SEM_SETUP_FIXTURE' in fixture_host and 'PrivilegedSetupOperator' in setup_fixture  # 運用者の発行は運用者コマンドが呼ぶ処理を検査専用操作から直接呼ぶ
+assert 'SEM_FOCUSED_SETUP: ' in workflow and './privileged-setup-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
+assert (root/'docs/ui/PRIVILEGED-SETUP-CONNECTION.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

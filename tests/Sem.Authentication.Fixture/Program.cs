@@ -36,6 +36,9 @@ var recovery=Environment.GetEnvironmentVariable("SEM_RECOVERY_FIXTURE")=="1";
 // サービス管理のアカウント表（WP05 PR④b）の検査モード。復旧の検査モード（記録用メール送信器・検査専用の操作）を含み、合成利用者と製品の読み取り投影（Runtime/AdminUsersReader.cs。同じソースをコンパイルして使う）を足す。
 var adminUsers=Environment.GetEnvironmentVariable("SEM_ADMIN_USERS_FIXTURE")=="1";
 recovery|=adminUsers;
+// 特権初期設定の確認リンクを開く画面（WP05 PR④c）の検査モード。まだ初期設定されていない環境（利用者0人・SiteStatesの行なし）から始め、記録用送信器・復旧と同じ配布物・検査専用の操作（運用者の発行はPrivilegedSetupOperatorを直接呼ぶ）を足す。
+var setup=Environment.GetEnvironmentVariable("SEM_SETUP_FIXTURE")=="1";
+recovery|=setup;
 var builder=WebApplication.CreateBuilder(args);
 if(join||accountPasskey||accountEmail||recovery){
  if(Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE_MAIL")=="disabled")builder.Services.AddSingleton<ISemEmailSender,DisabledEmailSender>();
@@ -51,22 +54,26 @@ if(accountPasskey)builder.Services.Configure<PasskeyAdditionOptions>(o=>{o.Resen
 if(accountEmail)builder.Services.Configure<EmailChangeOptions>(o=>{o.SendInterval=TimeSpan.FromSeconds(1);o.MaxSends=20;o.UserPermitLimit=500;o.IpPermitLimit=1000;});
 // 復旧も、検査用に送信の最短間隔・上限と操作回数の上限だけを緩める（暫定値そのものの検査は tests/Sem.PasskeyRecovery.Checks・Complete.Checks）。リンク・グラントの期限、本人側の失敗上限は暫定値のまま。
 if(recovery)builder.Services.Configure<PasskeyRecoveryOptions>(o=>{o.SendInterval=TimeSpan.FromSeconds(1);o.MaxSends=50;o.UserPermitLimit=500;o.IpPermitLimit=1000;o.SelfUserPermitLimit=500;o.SelfIpPermitLimit=1000;});
+// 特権初期設定は、検査用に操作回数の上限だけを緩める（リンク・グラントの期限は暫定値のまま）。
+if(setup)builder.Services.Configure<PrivilegedSetupOptions>(o=>{o.UserPermitLimit=500;o.IpPermitLimit=1000;});
 // stamp再生成を毎要求で発生させ、session claimの継承を回帰する。
 builder.Services.Configure<SecurityStampValidatorOptions>(o=>o.ValidationInterval=TimeSpan.Zero);
 var app=builder.Build();
 using(var scope=app.Services.CreateScope()){
  var db=scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();await SqliteStorageInitializer.InitializeAsync(db);
  var users=scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
- if(!resume){
+  if(!resume){
+ if(!setup){
  var created=await users.CreateAsync(new ApplicationUser{Id="synthetic-user",UserName="synthetic@example.invalid",Email="synthetic@example.invalid",EmailConfirmed=true,Enabled=true,IsAdmin=true,DisplayName="合成管理者"});
  if(!created.Succeeded)throw new InvalidOperationException("合成ユーザー作成失敗");
+ }
  if(join)await JoinFixture.Seed(db);
  if(accountPasskey)await AccountPasskeyFixture.Seed(users);
  if(accountEmail)await AccountEmailFixture.Seed(users);
- if(recovery&&!adminUsers)await RecoveryFixture.Seed(users,db);
+ if(recovery&&!adminUsers&&!setup)await RecoveryFixture.Seed(users,db);
  if(adminUsers)await AdminUsersFixture.Seed(users,db);
  if(Environment.GetEnvironmentVariable("SEM_EVENT_LIST_FIXTURE")=="1"){var user=(await users.FindByIdAsync("synthetic-user"))!;user.IsAdmin=false;await users.UpdateAsync(user);await EventListFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_EVENT_DETAIL_FIXTURE")=="1")await EventDetailFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_PROFILE_FIXTURE")=="1")await ProfileFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_MESSAGE_FIXTURE")=="1")await MessageFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_INVITATION_FIXTURE")=="1")await InvitationFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_NOTIFICATION_FIXTURE")=="1")await NotificationFixture.Seed(db);if(Environment.GetEnvironmentVariable("SEM_PUBLIC_ANSWER_FIXTURE")=="1")await PublicAnswerFixture.Seed(db);}
- }else if((await users.FindByIdAsync("synthetic-user"))?.Email!="synthetic@example.invalid")throw new InvalidOperationException("合成人物が一致しません");
+ }else if(!setup&&(await users.FindByIdAsync("synthetic-user"))?.Email!="synthetic@example.invalid")throw new InvalidOperationException("合成人物が一致しません");
 }
 app.UseSemNativeAuthentication();
 app.MapSemNativeAuthentication();
@@ -76,7 +83,7 @@ else{
  var wwwroot=Path.Combine(ui,"wwwroot");var productUi=Path.Combine(ui,"ProductUI");
  if(!File.Exists(Path.Combine(wwwroot,"index.html"))||!Directory.Exists(productUi))throw new InvalidOperationException("製品UIの配布物が見つかりません");
  // 製品Program.csのIndex()と同じ変換（demo scriptとdemo-barを除き、ProductUIのscriptを足す）。同一性はブラウザー検査が製品ホストの出力と比べる。
- string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","authentication"];
+ string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","setup-view","authentication"];
  string Index(){
   var html=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(wwwroot,"index.html")),"<script\\b[^>]*>.*?</script>","",System.Text.RegularExpressions.RegexOptions.Singleline|System.Text.RegularExpressions.RegexOptions.IgnoreCase);
   html=System.Text.RegularExpressions.Regex.Replace(html,"<div class=\"demo-bar\">.*?</div>","",System.Text.RegularExpressions.RegexOptions.Singleline);
@@ -118,7 +125,7 @@ else{
    return added.Succeeded?Results.Ok():Results.BadRequest();
   });
  }
- if(adminUsers){
+ if(adminUsers||setup){
   // 製品の読み取り投影（全体管理者だけ。毎回DBで現在権限を確認）。製品の Runtime/AdminUsersReader.cs と同じソースで、検査用の差し替えはしない。
   app.MapGet("/api/ui/admin/users",(HttpContext c,ApplicationDbContext db,Microsoft.Extensions.Options.IOptions<IdentityOptions> i)=>Sem.Web.Runtime.AdminUsersReader.Respond(c,db,i,0));
   app.MapGet("/api/ui/admin/users/page/{page:int}",(HttpContext c,ApplicationDbContext db,Microsoft.Extensions.Options.IOptions<IdentityOptions> i,int page)=>Sem.Web.Runtime.AdminUsersReader.Respond(c,db,i,page));
@@ -168,6 +175,21 @@ else{
    RecoveryFixture.Known(user)&&user!=RecoveryFixture.AdminId?Results.Json(await RecoveryFixture.Prepare(db,mail,$"https://localhost:{port}",user,reissue==true,c.RequestAborted)):Results.NotFound());
   app.MapGet("/fixture/recovery-state",async(string user,ApplicationDbContext db,UserManager<ApplicationUser> users)=>
    RecoveryFixture.Known(user)||AdminUsersFixture.Known(user)?Results.Json(await RecoveryFixture.State(db,users,user)):Results.NotFound());
+ }
+ if(setup){
+  // 運用者の発行は、運用者コマンドが内部で呼ぶ PrivilegedSetupOperator.IssueAsync を直接呼ぶ（コマンド本体はブラウザー検査から呼べないため）。公開APIにはこの経路が無い。
+  app.MapPost("/fixture/setup-issue",async(string email,string? name,bool? reissue,HttpContext c,ApplicationDbContext db,ISemEmailSender mail)=>
+   Results.Json(await SetupFixture.Issue(db,mail,$"https://localhost:{port}",email,name??"合成 特権管理者",reissue==true,c.RequestAborted)));
+  app.MapGet("/fixture/setup-mail",(string to)=>{
+   var m=joinMail.Last(MailRecorder.Setup,to);var all=joinMail.For(to);
+   return Results.Json(new{count=all.Subjects.Length,link=m.Link});
+  });
+  app.MapPost("/fixture/setup-expire",async(ApplicationDbContext db)=>{await SetupFixture.Expire(db);return Results.Ok();});
+  app.MapPost("/fixture/setup-foreign-token",async(string purpose,ApplicationDbContext db)=>{
+   var raw=await SetupFixture.ForeignToken(db,purpose);return raw is null?Results.NotFound():Results.Json(new{token=raw});
+  });
+  app.MapPost("/fixture/setup-seed-user",async(string key,UserManager<ApplicationUser> users)=>{await SetupFixture.SeedUser(users,key);return Results.Ok();});
+  app.MapGet("/fixture/setup-state",async(ApplicationDbContext db,UserManager<ApplicationUser> users)=>Results.Json(await SetupFixture.State(db,users)));
  }
  if(accountPasskey){
   // 最後の確認リンク（Last）と、宛先ごとの全件名（通知メールの記録）。
