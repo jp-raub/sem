@@ -1,7 +1,7 @@
 [Unit]
 Description=SEM authenticated wake listener (unprivileged)
-After=network-online.target
-Wants=network-online.target
+After=docker.service network-online.target
+Wants=docker.service network-online.target
 
 [Service]
 Type=simple
