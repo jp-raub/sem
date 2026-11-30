@@ -6,7 +6,10 @@
 
 - 送信抽象 `ISemEmailSender`（`src/Sem.Authentication/Mail/`）。結果は `Accepted`／`NotConfigured`／`TransientFailure`／`PermanentFailure`。`Accepted` は送信側サーバーの受理だけで、受信・閲覧・exactly-onceは保証しない。
 - 設定 `MailSettings`。環境変数で受け取り、値は診断・ログ・例外へ出さない。
-- **SMTP実装は未接続**。それまでは設定の有無にかかわらず `NotConfigured` を返し、成功を偽装しない。
+- SMTP実装（`SmtpEmailSender`、MailKit 4.18.2）。設定があれば登録し、無ければ `DisabledEmailSender`（常に `NotConfigured`）。タイムアウトは15秒。
+- 失敗の分類：4xx・通信断・タイムアウト・接続拒否は `TransientFailure`、5xx・認証失敗・証明書検証失敗・宛先不正は `PermanentFailure`、パスワードファイルが読めない・空は接続せず `NotConfigured`。呼び出し側のキャンセルだけは例外として伝播する。
+- 証明書は既定の検証を使う。STARTTLSまたは暗黙TLSのみで、環境変数から平文は指定できない。
+- ログは出さない。宛先・件名・本文・認証情報・ホストは結果コードにも含めない。
 - 実配置（`SEM_APPLICATION_MODE=authenticated`）だけで登録する。demoに `SEM_MAIL_*` が混在する場合は起動を拒否する（`SEM_PRODUCT_MIXED_CONFIGURATION`）。
 
 ## 設定キー
@@ -22,6 +25,8 @@
 
 一部だけの指定・不正な値は起動を拒否する（`SEM_PRODUCT_INVALID_CONFIGURATION`）。全て未指定なら送信しない。
 
-## 後続
+## 未確認・後続
 
-SMTP実装（MailKit）、再試行規則、各WPでの用途別アウトボックス利用（既存の `EmailChangeMails` 等）は別PRで扱う。
+- 検査はloopbackの偽SMTPで行い、**TLS経路・実SMTP・実メールの到達は未確認**（ユーザー作業）。
+- パスワードファイルは所有者のみ読み取り可（0600）にすることを推奨する（実行時の強制はしていない）。
+- 再試行規則と、各WPでの用途別アウトボックス利用（既存の `EmailChangeMails` 等）は各WPで扱う。
