@@ -105,4 +105,14 @@ for source in (root/'src').rglob('*.cs'):
     assert 'EmailChangeService' not in text or '/Sem.Authentication/' in str(source), source  # メール変更のドメイン処理はSem.Authenticationだけ
 assert 'dotnet run --project tests/Sem.EmailChange.Checks -c Release' in workflow
 assert (root/'docs/auth/EMAIL-CHANGE.ja.md').exists()
+# メールアドレス変更の画面接続（WP04 PR②）。既存の account-view.js／authentication.js を接続するだけで、新しいJSファイル・製品Program.csの変更は無い。
+assert '/api/account/' in account_view and "post('confirm'" in account_view and "post('begin'" in account_view and "post('reauth'" in account_view and 'EMAIL_LINK' in account_view  # メール変更APIへ接続（確定はボタン操作でだけ）
+assert 'history.replaceState' in account_view and 'password' not in account_view.lower().replace('パスワード','')  # トークンはURLから消す
+assert '（未接続）' not in account_view and 'enabled:false' not in account_view  # メール変更の確定ボタンを無効のままにしない
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'AccountEmailFixture' not in text, source  # 合成利用者はtests内だけ
+assert '/fixture/email-change-mail' in fixture_host and 'SEM_ACCOUNT_EMAIL_FIXTURE' in fixture_host
+assert 'SEM_FOCUSED_ACCOUNT_EMAIL: ' in workflow and './account-email-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
+assert (root/'docs/ui/ACCOUNT-EMAIL-CONNECTION.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

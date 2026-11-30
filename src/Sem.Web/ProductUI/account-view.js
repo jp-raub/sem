@@ -1,16 +1,21 @@
 'use strict';
 // 採用mockの最終account管理hub・旧入口・パスキー追加3段階・削除確認のDOMを使い、本人のパスキー追加・削除を
-// /api/account/passkeys/*（WP03 PR①）へ接続する。メール変更（WP04）は未接続のまま、実際の動作に見せない。
+// /api/account/passkeys/*（WP03 PR①）へ、メールアドレス変更を /api/account/email/*（WP04 PR①）へ接続する。復旧は未接続のまま、実際の動作に見せない。
 // mockの模擬段階送り・デモ用の期限切れ表示ボタン・既定名・localStorage／sessionStorageは使わない。
 // メールのトークン・assertion／attestation（credential）はこのクロージャのメモリだけで扱い、DOM・URL・console・保存領域へ残さない。
 (()=>{
- const TOKEN=/^[A-Za-z0-9_-]{1,128}$/,REF=/^[A-Za-z0-9_-]{1,128}$/,LINK=/^#\/account\/passkeys\?addition=(.*)$/,PLAIN=/^#\/account\/(?:manage|passkeys|email)$/;
+ const TOKEN=/^[A-Za-z0-9_-]{1,128}$/,REF=/^[A-Za-z0-9_-]{1,128}$/,LINK=/^#\/account\/passkeys\?addition=(.*)$/,EMAIL_LINK=/^#\/account\/email\?change=(.*)$/,PLAIN=/^#\/account\/(?:manage|passkeys|email)$/;
  const FAIL='通信できませんでした。接続を確認して、もう一度お試しください。',THROTTLED='操作が多すぎます。しばらく待ってからお試しください。';
  const UNSUPPORTED='この環境ではパスキーを使えません。対応するブラウザー・端末（HTTPS）で開き直してください。';
  const CANCELLED='本人確認を中断しました。端末の確認を完了してから、もう一度お試しください。';
  const MAIL_OFF='メール送信が未設定のため、パスキーを追加できません。管理者へ連絡してください。';
  const INVALID='この追加手続きは無効、期限切れ、使用済み、または追加を始めたログインとは別のログインで開かれています。パスキーの追加を最初からやり直してください。';
  const NAME_BAD=/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/u;
+ const MAIL_OFF_EMAIL='メール送信が未設定のため、メールアドレスを変更できません。管理者へ連絡してください。';
+ const BAD_ADDRESS='このメールアドレスには変更できません。形式と、現在のアドレスと異なることを確認してください。';
+ const EMAIL_INVALID='このメール変更の手続きは無効、期限切れ、使用済み、または変更を始めたログインとは別のログインで開かれています（理由はここでは区別できません）。メールアドレスの変更を最初からやり直してください。';
+ const EMAIL_DONE='メールアドレスを変更しました。すべてのログインが失効しました。新しいアドレスでログインし直してください（ログインには新しいアドレスを入力します）。';
+ const EMAIL_SENT='確認メールの送信を依頼しました。メールの到達はこの画面では確認できません。届かない場合は、入力したアドレス・迷惑メールフォルダーを確認し、再送するか最初からやり直してください。';
  const NOTIFY='登録済みのメールアドレスへ通知メールを送る設定です。到達はこの画面では確認できません。';
 
  // ---- 検証（取得した値は信用せず、形・件数・型を固定する） ----
@@ -26,14 +31,27 @@
  const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function'&&typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function';
 
  // ---- 状態（メモリだけ） ----
- let actor=null,routeKey=null,emailDraft='',flow=null,notice=null,hooks=null,gen=0,controller=null,pendingDelete=null,deleteGen=0,stale=false;
- function reset(){gen++;controller?.abort();controller=null;deleteGen++;pendingDelete?.controller?.abort();pendingDelete=null;stale=false;actor=null;routeKey=null;emailDraft='';flow=null;notice=null;}
+ let actor=null,routeKey=null,emailDraft='',flow=null,emailFlow=null,pendingEmail=null,notice=null,hooks=null,gen=0,controller=null,pendingDelete=null,deleteGen=0,stale=false;
+ function reset(){gen++;controller?.abort();controller=null;deleteGen++;pendingDelete?.controller?.abort();pendingDelete=null;pendingEmail?.controller?.abort();pendingEmail=null;stale=false;actor=null;routeKey=null;emailDraft='';flow=null;emailFlow=null;notice=null;}
  window.addEventListener('hashchange',reset);window.addEventListener('pagehide',reset);
  const newFlow=stage=>({stage,id:null,expiresAt:null,registrationUntil:null,token:null,name:'',status:null,busy:false,mailAccepted:null});
+ const newEmailFlow=stage=>({stage,id:null,expiresAt:null,token:null,target:'',status:null,busy:false,focus:null});
+ const changeOk=c=>!!c&&Object.keys(c).sort().join(',')==='expiresAt,id,stage'&&typeof c.id==='string'&&c.id.length>0&&c.id.length<=64&&['reauthentication','email'].includes(c.stage)&&typeof c.expiresAt==='string'&&Number.isFinite(Date.parse(c.expiresAt));
+ const cur=()=>flow||emailFlow;
 
  // ---- ルート。メールのリンク（?addition=）は passkeys 画面として扱い、トークンは accept で取り込んでURLから消す ----
- function route(hash){if(PLAIN.test(hash))return hash;return LINK.test(hash)?'#/account/passkeys':null;}
+ function route(hash){if(PLAIN.test(hash))return hash;if(EMAIL_LINK.test(hash))return '#/account/email';return LINK.test(hash)?'#/account/passkeys':null;}
  function accept(hash,actorId){
+  const em=EMAIL_LINK.exec(hash);
+  if(em){
+   // メール変更の確認リンク：受け取ったらすぐURLから消し、ここでは消費しない（ボタン操作でだけ confirm を呼ぶ）。
+   try{history.replaceState(history.state,'',location.pathname+location.search+'#/account/email');}catch{/* 消せない環境でもトークンは表示しない */}
+   reset();actor=actorId;routeKey='#/account/email';
+   const t=TOKEN.test(em[1])?em[1]:null;
+   emailFlow=newEmailFlow(t?'confirm':'invalid');emailFlow.token=t;
+   if(!t)emailFlow.status={kind:'error',text:'確認リンクが正しくありません。メールのリンクを開き直すか、メールアドレスの変更を最初からやり直してください。'};
+   return;
+  }
   const m=LINK.exec(hash);if(!m)return;
   // 受け取ったらすぐURLから消す（履歴・共有・Referer・再読込への残存を避ける）。ここでは消費しない。
   try{history.replaceState(history.state,'',location.pathname+location.search+'#/account/passkeys');}catch{/* 消せない環境でもトークンは表示しない */}
@@ -42,14 +60,14 @@
   flow=newFlow(token?'confirm':'invalid');flow.token=token;
   if(!token)flow.status={kind:'error',text:'確認リンクが正しくありません。メールのリンクを開き直すか、パスキーの追加を最初からやり直してください。'};
  }
- const active=()=>flow!==null||pendingDelete?.busy===true;
+ const active=()=>flow!==null||emailFlow!==null||pendingDelete?.busy===true||pendingEmail?.busy===true;
 
  // ---- API（CSRFはログイン後に毎回取り直す） ----
- async function post(action,value,signal){
+ async function post(action,value,signal,area='passkeys'){
   const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});
   if(!r.ok)throw Error('csrf');
   const csrf=await r.json();if(typeof csrf.token!=='string')throw Error('csrf');
-  return fetch('/api/account/passkeys/'+action,{method:'POST',cache:'no-store',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf.token},body:JSON.stringify(value)});
+  return fetch('/api/account/'+area+'/'+action,{method:'POST',cache:'no-store',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf.token},body:JSON.stringify(value)});
  }
  async function readJson(response,limit=65536){const text=await response.text();if(text.length>limit)throw Error('size');return JSON.parse(text);}
 
@@ -81,11 +99,11 @@
   return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / パスキー追加</div><section class="panel"><h1>パスキー追加</h1><ol class="flow-steps">${labels.map((l,i)=>`<li${i===step?' class="active"':''}>${l}</li>`).join('')}</ol><p>対象：${esc(displayName||'本人')} / ${esc(v.email)}</p><p id="flow-message">${esc(text)}</p>${extra}${action}<button id="cancel-account-flow">アカウント管理へ戻る</button><p id="account-flow-status" class="${s?.kind==='error'||warn?'error':'tiny muted'}" role="${s?.kind==='error'||warn?'alert':'status'}" aria-live="polite" data-state="${esc(s?.kind||(warn?'error':''))}" ${s||warn?'':'hidden'}>${esc(s?.text||warn)}</p><p class="tiny muted">${note}</p></section></div>`;
  }
  function status(kind,text){
-  if(flow)flow.status=text?{kind,text}:null;
+  const f=cur();if(f)f.status=text?{kind,text}:null;
   const p=document.querySelector('#account-flow-status');if(!p)return;
   p.className=kind==='error'?'error':'tiny muted';p.setAttribute('role',kind==='error'?'alert':'status');p.dataset.state=text?kind:'';p.textContent=text;p.hidden=!text;
  }
- function busy(on){if(flow)flow.busy=on;document.querySelectorAll('#app [data-flow-action]').forEach(b=>{b.disabled=on||b.id==='flow-next'&&!supported();});}
+ function busy(on){const f=cur();if(f)f.busy=on;document.querySelectorAll('#app [data-flow-action]').forEach(b=>{b.disabled=on||b.id==='flow-next'&&!supported();});}
  function paint(ctx,focusId){ctx.repaint(ctx.v);if(focusId)document.getElementById(focusId)?.focus({preventScroll:true});}
  // 失敗の区別。401はセッション終了として呼び出し側へ戻す。stageを無効に倒すのは手続き自体が続けられないとき。
  function failure(response,kind,ctx){
@@ -102,12 +120,12 @@
  const errorText=e=>cancelled(e)?CANCELLED:e&&e.name==='InvalidStateError'?DUPLICATE:FAIL;
 
  // ---- 追加の各操作 ----
- async function guarded(ctx,work){
-  const f=flow;if(!f||f.busy)return;
+ async function guarded(ctx,work,which){
+  const f=which==='email'?emailFlow:flow;if(!f||f.busy)return;
   const g=gen,c=new AbortController();controller=c;busy(true);
   try{await work(f,g,c);}
   catch(e){if(g===gen)status('error',errorText(e));}
-  finally{if(g===gen){controller=null;if(flow===f)busy(false);}}
+  finally{if(g===gen){controller=null;if(cur()===f)busy(false);}}
  }
  // 失敗の表示。手続き自体が続けられないときは「最初からやり直す」へ倒す。status() は flow に保持するため、再描画しても残る。
  function reject(ctx,response,kind){
@@ -182,25 +200,104 @@
   document.getElementById('add-passkey')?.focus({preventScroll:true});
  }
 
+ // ---- メールアドレス変更（再認証は確認ダイアログ内、確認待ち・確認・無効は画面内） ----
+ const emailLabels=['既存パスキー再認証','新アドレス確認','変更完了'];
+ function emailPage(v,{esc,dateText,displayName}){
+  const f=emailFlow;let text='',extra='',action='';
+  if(f.stage==='waiting'){
+   text=EMAIL_SENT+'届いたメールのリンクを開き、表示されるボタンを押して変更を確定してください（リンクを開いただけでは確定しません）。';
+   action=`<button id="email-resend" data-flow-action ${f.busy?'disabled':''}>確認メールを再送</button><button id="email-cancel" data-flow-action ${f.busy?'disabled':''}>変更を取り消す</button>`;
+   extra=`<p>変更先：${esc(f.target)}</p><p class="tiny muted" id="email-expires">この手続きの期限：${esc(dateText(f.expiresAt))}。再送しても期限は延びません。</p>`;
+  }else if(f.stage==='confirm'){
+   text='確認リンクから開きました。下のボタンを押すと、メールアドレスの変更を確定します。ボタンを押すまで確定は行いません。';
+   action=`<button id="email-confirm" class="primary" data-flow-action ${f.busy?'disabled':''}>メールアドレスの変更を確定する</button><button id="email-back" data-flow-action ${f.busy?'disabled':''}>変更しないで戻る</button>`;
+   extra='<p class="tiny muted">確定すると、このアカウントのすべてのログインが失効します。確定後は新しいアドレスでログインし直してください。</p>';
+  }else{
+   text='このメール変更の手続きは続けられません。';
+   action='<button id="email-restart" class="primary">最初からやり直す</button>';
+  }
+  const s=f.status;
+  const note=f.stage==='waiting'?'確認メールの宛先は新しいアドレスです。変更の確定後に、旧アドレスへ通知メールを送る設定です（到達はこの画面では確認できません）。':'メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認が両方そろうまで確定しません。';
+  return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / メールアドレス変更</div><section class="panel"><h1>メールアドレス変更</h1><ol class="flow-steps">${emailLabels.map((l,i)=>`<li${i===1?' class="active"':''}>${l}</li>`).join('')}</ol><p>対象：${esc(displayName||'本人')} / ${esc(v.email)}</p><p id="email-flow-message">${esc(text)}</p>${extra}${action}<p id="account-flow-status" class="${s?.kind==='error'?'error':'tiny muted'}" role="${s?.kind==='error'?'alert':'status'}" aria-live="polite" data-state="${esc(s?.kind||'')}" ${s?'':'hidden'}>${esc(s?.text||'')}</p><p class="tiny muted">${note}</p></section></div>`;
+ }
+ function emailFailure(response,kind,ctx){
+  if(response.status===401){ctx.expired();return null;}
+  if(response.status===503)return MAIL_OFF_EMAIL;
+  if(response.status===429)return kind==='resend'?'再送の回数または間隔の上限です。しばらく待つか、最初からやり直してください。':THROTTLED;
+  if(response.status===400||response.status===404){if(emailFlow){emailFlow.stage='invalid';emailFlow.token=null;}return EMAIL_INVALID;}
+  return '操作を完了できませんでした。時間をおいてお試しください。';
+ }
+ function emailReject(ctx,response,kind){
+  const text=emailFailure(response,kind,ctx);if(text===null)return;
+  status('error',text);
+  if(emailFlow?.stage==='invalid')paint(ctx,'email-restart');
+ }
+ const emailResend=ctx=>guarded(ctx,async(f,g,c)=>{
+  status('info','再送を依頼しています。');
+  const r=await post('resend',{id:f.id},c.signal,'email');if(g!==gen)return;
+  if(!r.ok){emailReject(ctx,r,'resend');return;}
+  const done=await readJson(r);if(g!==gen)return;
+  // mailAccepted は検証するだけで、表示は分けない（使用中のアドレスかどうかを表示から推測させない）。
+  if(!done||!changeOk(done.change)||typeof done.mailAccepted!=='boolean')throw Error('shape');
+  f.expiresAt=done.change.expiresAt;
+  const e=document.querySelector('#email-expires');if(e)e.textContent='この手続きの期限：'+ctx.dateText(f.expiresAt)+'。再送しても期限は延びません。';
+  status('info','確認メールの再送を依頼しました。古いリンクは使えなくなります。期限は延びません。到達はこの画面では確認できません。');
+ },'email');
+ // リンクを開いただけでは確定しない。利用者のボタン操作でだけ confirm を呼ぶ。
+ const emailConfirm=ctx=>guarded(ctx,async(f,g,c)=>{
+  if(!f.token){f.stage='invalid';paint(ctx,'email-restart');return;}
+  status('info','変更を確定しています。');
+  const r=await post('confirm',{token:f.token},c.signal,'email');if(g!==gen)return;
+  if(!r.ok){emailReject(ctx,r,'confirm');return;}
+  // 確定でこのアカウントの全セッションが失効した。画面の状態を捨ててログイン画面へ（新しいアドレスでログインし直す）。
+  f.token=null;reset();ctx.ended(EMAIL_DONE);
+ },'email');
+ function emailBack(ctx){
+  const f=emailFlow;gen++;controller?.abort();controller=null;
+  if(f?.stage==='waiting'&&f.id)return emailCancel(ctx,f);
+  emailFlow=null;notice=null;ctx.repaint(ctx.v);document.getElementById('new-email')?.focus({preventScroll:true});
+ }
+ // 取消：サーバーが取り消したと確認できたときだけ「取り消しました」と表示する（失敗時は期限まで確認リンクが有効なことを伝える）。
+ async function emailCancel(ctx,f){
+  const g=++gen,c=new AbortController();controller=c;busy(true);status('info','取り消しています。');
+  try{
+   const r=await post('cancel',{id:f.id},c.signal,'email');if(g!==gen)return;
+   if(r.status===401){ctx.expired();return;}
+   if(r.ok||r.status===404){emailFlow=null;notice={kind:'info',text:r.ok?'メールアドレスの変更を取り消しました。':'この手続きはすでに終了しています。'};ctx.repaint(ctx.v);document.getElementById('new-email')?.focus({preventScroll:true});return;}
+   status('error','取り消しできませんでした。期限まで確認リンクは有効です。時間をおいてもう一度お試しください。');
+  }catch(e){if(g===gen)status('error',cancelled(e)?CANCELLED:FAIL+'取り消しできていない可能性があります。');}
+  finally{if(g===gen){controller=null;if(emailFlow===f)busy(false);}}
+ }
+
  // ---- 一覧・メール変更入口 ----
  function content(v,{esc,dateText,displayName},routeHash){
   if(actor!==v.actorId||routeKey!==routeHash){reset();actor=v.actorId;routeKey=routeHash;}
   if(flow)return additionPage(v,{esc,dateText,displayName});
+  if(emailFlow&&routeHash==='#/account/email')return emailPage(v,{esc,dateText,displayName});
   const hub=routeHash==='#/account/manage',email=routeHash==='#/account/email',title=email?'メールアドレス変更':hub?'アカウント管理':'パスキー管理';
-  const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メール変更の確定操作はまだ接続していません。メール送信や認証情報の変更は行いません。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除は、既存パスキーでの本人確認を経て保存します（追加はメール確認も必要で、メールを送信できる配置でだけ使えます）。メール変更はまだ接続しておらず、ここでは何も変更しません。</div>';
+  const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認を経て確定します（メールを送信できる配置でだけ使えます）。復旧はまだ接続していません。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除・メールアドレスの変更は、既存パスキーでの本人確認を経て保存します（追加・メール変更はメール確認も必要で、メールを送信できる配置でだけ使えます）。復旧はまだ接続しておらず、ここでは何も変更しません。</div>';
   const mail=hub?`<section class="account-email-summary"><h2>メールアドレス</h2><p id="account-email">${esc(v.email)}</p><a id="manage-email" href="#/account/email">メールアドレスを変更</a><h2>パスキー</h2></section>`:'';
   const note=notice?`<p id="account-notice" class="tiny muted" role="status" aria-live="polite">${esc(notice.text)}</p>`:'';
   const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td><button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加・削除では既存パスキーでの本人確認が求められ、完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<details><summary>運用者の緊急復旧</summary><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></details>`;
-  const change='<p>既存パスキーの再認証→新アドレス確認→変更完了。旧アドレスにも通知します。復旧とは別の操作です。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">新しいメールアドレス<span class="field-status">任意</span></span><input id="new-email" type="email" maxlength="254" autocomplete="off" placeholder="新しいメールアドレス"></label><button id="email-preview" aria-describedby="account-scope">変更フローを確認（変更なし）</button><p class="tiny muted">入力はこのページのメモリ内だけです。画面移動・再読み込み・ログアウトでは破棄します。</p>';
+  const change=note+'<p>既存パスキーの再認証→新アドレス確認→変更完了。旧アドレスにも通知します。復旧とは別の操作です。変更を確定すると、このアカウントのすべてのログインが失効するため、新しいアドレスでログインし直してください。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">新しいメールアドレス<span class="field-status">任意</span></span><input id="new-email" type="email" maxlength="254" autocomplete="off" placeholder="新しいメールアドレス"></label><button id="email-preview" aria-describedby="account-scope">メール変更を始める</button><p class="tiny muted">入力はこのページのメモリ内だけです。画面移動・再読み込み・ログアウトでは破棄します。</p>';
   return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / ${title}</div><section class="panel${hub?' account-management-hub':''}">${scope}<h1>${title}</h1>${mail}${email?change:keys}</section></div>`;
  }
  function bind(v,ctx){
   hooks=ctx;const c={...ctx,v};
   const input=document.querySelector('#new-email');
-  if(input){input.value=emailDraft;input.oninput=()=>{emailDraft=input.value;input.setCustomValidity('');};document.querySelector('#email-preview').onclick=()=>{if(!input.value.trim()){input.setCustomValidity('新しいメールアドレスを入力してください。');input.reportValidity();return;}if(!input.reportValidity())return;ctx.open('email',{email:input.value.trim()});};}
+  if(input){input.value=emailDraft;input.oninput=()=>{emailDraft=input.value;input.setCustomValidity('');};document.querySelector('#email-preview').onclick=()=>{const value=input.value.trim();if(!value){input.setCustomValidity('新しいメールアドレスを入力してください。');input.reportValidity();return;}if(!input.reportValidity())return;if(value.toLowerCase()===String(v.email).toLowerCase()){input.setCustomValidity('現在のメールアドレスと同じです。別のアドレスを入力してください。');input.reportValidity();return;}ctx.open('email',{email:value});};}
   document.querySelector('#add-passkey')?.addEventListener('click',()=>ctx.open('add',{}));
   document.querySelectorAll('[data-key-delete]').forEach(b=>b.onclick=()=>ctx.open('delete',{index:Number(b.dataset.keyDelete),fingerprint:JSON.stringify(v.passkeys)}));
   document.querySelector('#cancel-account-flow')?.addEventListener('click',()=>cancelFlow(c));
+  if(emailFlow){
+   const q=id=>document.getElementById(id);
+   if(q('email-resend'))q('email-resend').onclick=()=>emailResend(c);
+   if(q('email-cancel'))q('email-cancel').onclick=()=>emailBack(c);
+   if(q('email-confirm'))q('email-confirm').onclick=()=>emailConfirm(c);
+   if(q('email-back'))q('email-back').onclick=()=>emailBack(c);
+   if(q('email-restart'))q('email-restart').onclick=()=>{emailFlow=null;ctx.repaint(v);document.getElementById('new-email')?.focus({preventScroll:true});};
+   if(emailFlow.focus){document.getElementById(emailFlow.focus)?.focus({preventScroll:true});emailFlow.focus=null;}
+  }
   if(!flow)return;
   const name=document.querySelector('#passkey-name');if(name)name.oninput=()=>{flow.name=name.value;};
   const next=document.querySelector('#flow-next');if(next)next.onclick=()=>flow.stage==='create'?create(c):begin(c);
@@ -218,11 +315,49 @@
    const warn=supported()?'':'<p class="error" role="alert">'+UNSUPPORTED+'</p>';
    return {title:'パスキーを削除',body:'<p>直近のパスキー再認証を経て、この認証情報を削除します。</p><p>対象：'+esc(key.name||'名前未設定')+'</p><p class="tiny muted">本人確認は、登録済みのどのパスキーでも行えます（紛失した鍵も削除できます）。最後の有効なパスキーは削除できません。削除が完了すると、'+NOTIFY+'</p>'+warn+'<p id="account-dialog-status" class="tiny muted" role="status" aria-live="polite" hidden></p>',submit:'本人確認して削除',origin:'account-delete-'+value.index,enabled:supported()};
   }
-  if(kind!=='email'||typeof value.email!=='string'||value.email.length>254)throw Error('input');
-  return {title:'メール変更の再認証',body:'<p>次に'+esc(value.email)+'のメール確認へ進みます。</p><p>既存パスキーの再認証と新アドレス確認後に変更を確定し、旧アドレスへ通知します。</p><p class="tiny muted">再認証・確認メール送信・アドレス変更は未接続です。まだ本人確認済み／メール確認済みではありません。</p>',submit:'パスキーで本人確認（未接続）',origin:'email-preview',enabled:false};
+  if(kind!=='email'||typeof value.email!=='string'||!value.email||value.email.length>254)throw Error('input');
+  pendingEmail={email:value.email,busy:false,controller:null,done:false};
+  const warn=supported()?'':'<p class="error" role="alert">'+UNSUPPORTED+'</p>';
+  return {title:'メール変更の再認証',body:'<p>次に'+esc(value.email)+'のメール確認へ進みます。</p><p>既存パスキーで本人確認をすると、このアドレスへ確認メールの送信を依頼します。確認後に変更を確定し、旧アドレスへ通知します。確定するとすべてのログインが失効します。</p><p class="tiny muted">本人確認が完了するまで、確認メールは送りません。メールの到達はこの画面では確認できません。</p>'+warn+'<p id="account-dialog-status" class="tiny muted" role="status" aria-live="polite" hidden></p>',submit:'パスキーで本人確認',origin:'email-preview',enabled:supported()};
  }
  function dialogStatus(kind,text){const p=document.querySelector('#account-dialog-status');if(!p)return;p.className=kind==='error'?'error':'tiny muted';p.setAttribute('role',kind==='error'?'alert':'status');p.textContent=text;p.hidden=!text;}
+ async function submitEmail(ctx){
+  const d=pendingEmail,button=document.querySelector('#modal-submit');
+  if(!d||d.busy||d.done||!button||button.disabled)return;
+  if(!supported()){dialogStatus('error',UNSUPPORTED);return;}
+  const g=++deleteGen,c=new AbortController();d.controller=c;d.busy=true;button.disabled=true;dialogStatus('info','端末で本人確認を行ってください。');
+  const live=()=>g===deleteGen&&pendingEmail===d;
+  try{
+   const b=await post('begin',{email:d.email},c.signal,'email');if(!live())return;
+   if(!b.ok){
+    if(b.status===401){ctx.expired();return;}
+    dialogStatus('error',b.status===503?MAIL_OFF_EMAIL:b.status===429?THROTTLED:b.status===400?BAD_ADDRESS:'本人確認を開始できませんでした。時間をおいてお試しください。');button.disabled=false;return;
+   }
+   const begun=await readJson(b);if(!live())return;
+   if(!begun||typeof begun.id!=='string'||!begun.id||begun.id.length>64||!begun.options||typeof begun.options!=='object')throw Error('shape');
+   let credential;
+   try{credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(begun.options),signal:c.signal});}
+   catch(e){if(!live())return;dialogStatus('error',errorText(e));button.disabled=false;return;}
+   if(!live())return;
+   if(!credential){dialogStatus('error','本人確認を完了できませんでした。');button.disabled=false;return;}
+   const r=await post('reauth',{id:begun.id,credential:JSON.stringify(credential.toJSON())},c.signal,'email');if(!live())return;
+   if(!r.ok){
+    if(r.status===401){ctx.expired();return;}
+    if(r.status===429){dialogStatus('error',THROTTLED);button.disabled=false;return;}
+    if(r.status===503){dialogStatus('error',MAIL_OFF_EMAIL);button.disabled=false;return;}
+    dialogStatus('error','本人確認を完了できませんでした。閉じて、もう一度「メール変更を始める」から始めてください。');d.done=true;return;
+   }
+   const done=await readJson(r);if(!live())return;
+   // mailAccepted は検証するだけで、表示は分けない（使用中のアドレスかどうかを表示から推測させない）。
+   if(!done||!changeOk(done.change)||done.change.stage!=='email'||typeof done.mailAccepted!=='boolean')throw Error('shape');
+   const f=newEmailFlow('waiting');f.id=done.change.id;f.expiresAt=done.change.expiresAt;f.target=d.email;f.focus='email-resend';
+   f.status={kind:'info',text:EMAIL_SENT};
+   emailFlow=f;d.done=true;stale=true;ctx.close();
+  }catch(e){if(live()){dialogStatus('error',errorText(e));button.disabled=false;}}
+  finally{if(live())d.busy=false;}
+ }
  async function submit(ctx){
+  if(pendingEmail)return submitEmail(ctx);
   const d=pendingDelete,button=document.querySelector('#modal-submit');
   if(!d||d.busy||d.done||!button||button.disabled)return;
   if(!supported()){dialogStatus('error',UNSUPPORTED);return;}
@@ -253,7 +388,7 @@
  }
  function closeEditor(){
   const d=document.querySelector('#dialog');if(d.dataset.accountEditor!=='true')return;
-  deleteGen++;pendingDelete?.controller?.abort();pendingDelete=null;
+  deleteGen++;pendingDelete?.controller?.abort();pendingDelete=null;pendingEmail?.controller?.abort();pendingEmail=null;
   document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').onclick=null;document.getElementById(d.dataset.accountOrigin||'')?.focus();delete d.dataset.accountEditor;delete d.dataset.accountOrigin;
  }
  document.querySelector('#dialog').addEventListener('close',()=>{if(stale){stale=false;hooks?.reload();}});
