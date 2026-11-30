@@ -25,6 +25,7 @@ public static class AuthenticationPipeline
     public const string AccountEmailPolicy = "sem-account-email";
     public const string AdminRecoveryPolicy = "sem-admin-recovery";
     public const string RecoveryPolicy = "sem-recovery";
+    public const string SetupPolicy = "sem-setup";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
@@ -50,6 +51,9 @@ public static class AuthenticationPipeline
         services.AddScoped<PasskeyRecoveryService>();
         // 本人が復旧を完了する側（WP05 PR②）。作成の暗号検証は上のIPasskeyEnrollment（既定は標準Identity）を再利用する。
         services.AddScoped<PasskeyRecoveryCompletionService>();
+        // ホスト運用者が発行した確認トークンを消費するだけの特権初期設定（WP05 PR③a）。作成・発行は運用者コマンド（Sem.Hosting）だけで、ここには無い。
+        services.AddOptions<PrivilegedSetupOptions>();
+        services.AddScoped<PrivilegedSetupService>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -70,6 +74,10 @@ public static class AuthenticationPipeline
         services.AddAuthentication().AddCookie(PasskeyRecoveryCompletionEndpoints.RecoveryScheme, _ => { });
         services.AddOptions<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(PasskeyRecoveryCompletionEndpoints.RecoveryScheme)
             .Configure<IOptions<PasskeyRecoveryOptions>>((o, recovery) => PasskeyRecoveryCompletionEndpoints.ConfigureRecoveryCookie(o, recovery.Value));
+        // 特権初期設定の限定セッション（確認後の短時間だけ）。これも既定スキームではない。
+        services.AddAuthentication().AddCookie(PrivilegedSetupEndpoints.SetupScheme, _ => { });
+        services.AddOptions<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(PrivilegedSetupEndpoints.SetupScheme)
+            .Configure<IOptions<PrivilegedSetupOptions>>((o, setup) => PrivilegedSetupEndpoints.ConfigureSetupCookie(o, setup.Value));
         services.AddIdentityCore<ApplicationUser>(o => {
             o.SignIn.RequireConfirmedAccount = true;
             o.User.RequireUniqueEmail = true;
@@ -153,6 +161,14 @@ public static class AuthenticationPipeline
                     PermitLimit = recovery.SelfIpPermitLimit, Window = recovery.Window, QueueLimit = 0
                 });
             });
+            // 特権初期設定の公開API。IP別（特権アカウント別は限定Cookieの確認後にPrivilegedSetupEndpoints内で数える）。
+            o.AddPolicy(SetupPolicy, c => {
+                var setup = c.RequestServices.GetRequiredService<IOptions<PrivilegedSetupOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(ip + "|setup", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = setup.IpPermitLimit, Window = setup.Window, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -231,6 +247,15 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(RecoveryPolicy);
+        // ホスト運用者が発行した確認トークンを消費するだけの特権初期設定（WP05 PR③a）。status・confirm・passkey-options・completeだけ。作成・発行の経路ではない。
+        endpoints.Map("/api/setup/{action}", async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await PrivilegedSetupEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(SetupPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();

@@ -155,4 +155,32 @@ for source in (root/'src').rglob('*.cs'):
     assert 'IPasskeyEnrollment' not in text or '/Sem.Authentication/' in str(source), source  # 固定結果の実装はtests内だけ
     assert 'PasskeyRecoveryCompletion' not in text or '/Sem.Authentication/' in str(source), source
 assert 'dotnet run --project tests/Sem.PasskeyRecovery.Complete.Checks -c Release' in workflow
+# ホスト運用者限定の特権初期設定（WP05 PR③a：運用者コマンド＋発行済みトークンを消費するだけの公開API）。公開APIは実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
+assert pipeline.index('/api/setup/{action}') > pipeline.index('MapSemNativeAuthentication') and 'RequireRateLimiting(SetupPolicy)' in pipeline and '"sem-setup"' in pipeline
+assert 'AddScoped<PrivilegedSetupService>' in pipeline and 'PrivilegedSetup' not in program and '/api/setup' not in program and 'Bootstrap' not in program  # 製品Program.csは公開APIの配線を持たない
+assert 'AddCookie(PrivilegedSetupEndpoints.SetupScheme' in pipeline and 'DefaultScheme = PrivilegedSetup' not in pipeline and 'o.DefaultScheme = IdentityConstants.ApplicationScheme' in pipeline  # 限定Cookieは既定スキームではない
+setup_endpoints=(root/'src/Sem.Authentication/PrivilegedSetupEndpoints.cs').read_text()
+setup_service=(root/'src/Sem.Authentication/PrivilegedSetupService.cs').read_text()
+hostop=(root/'src/Sem.Hosting/HostOperator.cs').read_text()
+setup_operator=(root/'src/Sem.Hosting/PrivilegedSetupOperator.cs').read_text()
+assert 'SignInWithClaimsAsync' not in setup_endpoints and 'SignInManager' not in setup_endpoints and 'IdentityConstants' not in setup_endpoints and 'SignInAsync(SetupScheme' in setup_endpoints and 'SignOutAsync(SetupScheme)' in setup_endpoints  # 完了でログインCookieを発行しない
+assert 'Request.Host' not in setup_endpoints and 'Request.Host' not in setup_service and 'Request.Host' not in hostop and 'Request.Host' not in setup_operator and 'PublicOrigin' in hostop  # リンクは設定済みOriginだけ
+assert 'JsonPostBoundary.ReadAsync' in setup_endpoints and 'EnrollmentScheme' in setup_endpoints and 'RecoveryScheme' in setup_endpoints  # 境界は共通・他の限定Cookieを持つ要求は対象外
+assert 'IPasskeyEnrollment' in setup_endpoints and 'IsUserVerified' in setup_endpoints and 'UserEntity?.Id != claims.UserId' in setup_endpoints and 'VerifyAsync' not in setup_service  # 暗号検証は標準Identityの境界・UV必須・本人のUserEntity
+assert 'BeginTransaction(deferred: false)' in setup_service and 'BeginTransaction(deferred: false)' in setup_operator and 'privileged-setup-email:' in setup_service and 'privileged-setup-grant:' in setup_service  # 1つのIMMEDIATEトランザクション・用途付きハッシュ
+assert 'Initialized, true' in setup_service and 'IsAdmin, true' in setup_service and 'Enabled, true' in setup_service and 'EmailConfirmed, true' in setup_service and setup_service.count('x.Enabled, true') == 1  # 完了の条件付きUPDATE（有効化は完了1か所だけ）
+assert 'Bootstrap = true' not in setup_service and 'Users.Add' not in setup_service and 'EmailTickets.Add(new EmailTicket { UserId = userId, Hash = Hash(GrantPurpose' in setup_service  # 公開APIは利用者を作らず、トークンを発行せず、グラントだけを作る
+assert 'ProductStorage.OpenAsync' in hostop and 'ProductSettings.Load' in hostop and 'Rejected("demo")' in hostop and 'confirm-required' in hostop  # 運用者コマンドは検証済み保全・デモ拒否・--confirm必須
+for forbidden in ('Migrate', 'EnsureCreated', 'ReadWriteCreate', 'SqliteStorageInitializer', 'Database.ExecuteSql'):
+    assert forbidden not in hostop and forbidden not in setup_operator, forbidden  # DBを新規作成・schema更新しない（初期化済みのDBだけを対象にする）
+assert 'HttpContext' not in hostop and 'HttpContext' not in setup_operator and 'Microsoft.AspNetCore.Http' not in hostop and 'Microsoft.AspNetCore.Http' not in setup_operator  # 運用者コマンドはHTTPのコードではない
+assert 'Sem.Hosting' not in (root/'src/Sem.Authentication/Sem.Authentication.csproj').read_text() and 'using Sem.Hosting' not in ''.join(p.read_text() for p in (root/'src/Sem.Authentication').glob('*.cs'))  # HTTPの境界を持つ側は運用者コマンドを参照できない
+assert 'RunAsync(args[1..], Environment.GetEnvironmentVariable' in program and program.index('--host-operator') < program.index('ProductSettings.Load') < program.index('WebApplication.CreateBuilder') and program.index('--host-operator') > program.index('--build-info')  # Webへ進む前に分岐し、終了コードで終わる
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text(); path=str(source)
+    assert ('HostOperator.RunAsync' not in text and 'PrivilegedSetupOperator' not in text and 'HostOperatorEnvironment' not in text) or '/Sem.Hosting/' in path or path.endswith('/Sem.Web/Program.cs'), source  # 運用者コマンドはSem.Hostingと起動の分岐だけ
+    assert 'Bootstrap = true' not in text or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 特権アカウントの作成は運用者コマンドだけ
+    assert 'PrivilegedSetupService' not in text or '/Sem.Authentication/' in path or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 運用者はトークンのハッシュ関数だけを共有する
+assert 'dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release' in workflow
+assert (root/'docs/auth/PRIVILEGED-SETUP.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
