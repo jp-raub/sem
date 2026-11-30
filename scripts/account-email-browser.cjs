@@ -239,7 +239,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(before.id === 'ae-main' && before.email === email('main') && before.passkeys === 1 && before.operations.length === 0, '開始前：旧アドレス・鍵1本・手続きなし');
    await openEmail(a);
    const scope = await a.page.locator('#account-scope').textContent();
-   check(scope.includes('管理者が復旧を始める画面はまだ接続していません') && !scope.includes('確定操作はまだ接続していません') && await a.page.locator('#email-preview').isEnabled(), '画面はメール変更が接続済み・管理者の復旧開始画面は未接続と示し、入口を押せる');
+   check(scope.includes('管理者が復旧を始める操作は、全体管理者のサービス管理から行います') && !scope.includes('確定操作はまだ接続していません') && await a.page.locator('#email-preview').isEnabled(), '画面はメール変更が接続済み・管理者の復旧開始はサービス管理で行うと示し、入口を押せる');
    // ⑩ 入口ページとmock
    await mockEmail(me, 'main');
    await compare(a.page, 'メール変更の入口', ['.preview-page', '#app .panel', '#app h1', 'label[data-field-extra]', '#new-email', '#email-preview'], ['#email-preview']);
