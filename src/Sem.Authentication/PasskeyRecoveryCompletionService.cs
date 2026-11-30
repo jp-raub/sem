@@ -19,7 +19,9 @@ public sealed record RecoveryConfirmation(RecoveryClaims Claims, DateTimeOffset 
 /// <summary>
 /// 本人が復旧を完了するドメイン処理（WP05 PR②）。メール確認（トークンの一回限り消費）→限定セッション→新しいキーの登録で再有効化、の順。
 /// 暗号検証（WebAuthnの署名・challenge・Origin・RP）は<see cref="IPasskeyEnrollment"/>（既定は標準Identity）に委ね、独自実装を持たない。
-/// 確認は<b>保存済みの同一メール</b>の再確認だけで、別のメールアドレスは受け付けない。ホスト運用者起点（HostPrepared・HostEmergency）の行はこのPRでは扱わず拒否する。
+/// 確認は<b>保存済みの同一メール</b>の再確認だけで、別のメールアドレスは受け付けない。
+/// ホスト運用者起点（<c>HostEmergency</c>／<c>HostPrepared</c>。WP05 PR③b）の行は、運用者コマンドが発行したトークンの消費だけをここで扱う（行の作成は運用者コマンドだけ）。
+/// 緊急復旧は<b>本人が確認した時点</b>で初めて、旧キー全削除・停止・各種失効を<b>同じトランザクション</b>で行う（運用者が実行しただけではアカウントに何も起きない）。
 /// 完了は<b>1つのBEGIN IMMEDIATEトランザクション</b>で、challenge・グラントの一回限りの消費／再有効化／新しいキーの保存／操作の完了／監査を行い、
 /// 1つでも条件（行数）に合わなければ全体を巻き戻す。完了してもログインCookieは発行しない（利用者は新しいキーで通常どおりログインする）。
 /// 監査は<c>PasskeyRecoveryAudits</c>だけに書く（汎用の<c>Audits</c>は使わない）。
@@ -29,6 +31,7 @@ public sealed class PasskeyRecoveryCompletionService(
     IUserStore<ApplicationUser> userStore,
     TimeProvider clock,
     IOptions<PasskeyRecoveryOptions> options,
+    IOptions<HostEmergencyRecoveryOptions> hostOptions,
     ILogger<PasskeyRecoveryCompletionService> logger,
     ISemEmailSender? mail = null)
 {
@@ -49,14 +52,21 @@ public sealed class PasskeyRecoveryCompletionService(
 
     /// <summary>
     /// 操作行とユーザーの整合を確認する（confirm・status・options・completeで共通）。外れたらnull（理由は区別しない）。
-    /// 管理者起点・停止中・メール確認済み・特権でない・stampが操作の記録と一致・<b>保存済みメールが開始時と同じ</b>、であること。HostPrepared等は対象外。
+    /// 管理者起点（またはホスト運用者起点）・停止中・メール確認済み・stampが操作の記録と一致・<b>保存済みメールが開始時と同じ</b>、であること。
+    /// 管理者起点は特権アカウント（Bootstrap）でないこと。ホスト運用者起点の<b>確認前（HostPrepared）</b>はアカウントを何も変えていないため、
+    /// 「有効＝この復旧がまだ停止していない」（初回）か「停止中＝この復旧が前回の確認で停止した」（再発行）のどちらかだけを許す。
     /// </summary>
     async Task<Snapshot?> LoadAsync(PasskeyRecoveryOperation? op, long now, string expectedStatus, CancellationToken ct)
     {
-        if (op is null || op.RecoveryMode != "Administrator" || !op.DisabledForRecovery || op.Status != expectedStatus || op.ExpiresAt <= now) return null;
+        var host = op is { RecoveryMode: HostEmergencyRecovery.Mode, ActorType: HostEmergencyRecovery.ActorType };
+        if (op is null || (op.RecoveryMode != "Administrator" && !host) || op.Status != expectedStatus || op.ExpiresAt <= now) return null;
+        // ホスト運用者起点はHostPrepared→EmailConfirmedだけ。管理者起点にHostPreparedは無い（行の状態が食い違っていれば拒否）。
+        if (host ? expectedStatus is not (HostEmergencyRecovery.PreparedStatus or "EmailConfirmed") : expectedStatus == HostEmergencyRecovery.PreparedStatus) return null;
+        var preparing = host && expectedStatus == HostEmergencyRecovery.PreparedStatus;
+        if (!preparing && !op.DisabledForRecovery) return null;
         var u = await db.Users.AsNoTracking().Where(x => x.Id == op.UserId)
             .Select(x => new { x.UserName, x.DisplayName, x.Email, x.NormalizedEmail, x.Enabled, x.EmailConfirmed, x.Bootstrap, x.SecurityStamp }).SingleOrDefaultAsync(ct);
-        if (u is null || u.Enabled || !u.EmailConfirmed || u.Bootstrap || string.IsNullOrEmpty(u.Email) || string.IsNullOrEmpty(u.NormalizedEmail) || u.UserName is null ||
+        if (u is null || (preparing ? u.Enabled == op.DisabledForRecovery : u.Enabled) || !u.EmailConfirmed || (u.Bootstrap && !host) || string.IsNullOrEmpty(u.Email) || string.IsNullOrEmpty(u.NormalizedEmail) || u.UserName is null ||
             string.IsNullOrEmpty(u.SecurityStamp) || u.SecurityStamp != op.SecurityStamp ||
             Hash(PasskeyRecoveryService.OriginalPurpose, u.NormalizedEmail) != op.EmailHash) return null;
         return new Snapshot(op, u.UserName, u.DisplayName, u.Email);
@@ -83,6 +93,7 @@ public sealed class PasskeyRecoveryCompletionService(
                 var now = Now;
                 var op = await db.PasskeyRecoveryOperations.AsNoTracking().SingleOrDefaultAsync(o => o.TokenHash == tokenHash, ct);
                 if (op is null) return (null, false);
+                if (op.Status == HostEmergencyRecovery.PreparedStatus && op.RecoveryMode == HostEmergencyRecovery.Mode) return await ConfirmHostPreparedAsync(op, tokenHash, now, ct);
                 if (op.Status == "Pending" && op.RecoveryMode == "Administrator") { failedOperation = op.Id; failedUser = op.UserId; } // 失敗なら数える（成功なら下で外す）
                 var snap = await LoadAsync(op, now, "Pending", ct);
                 if (snap is null || op.AdminId is null) return (null, false);
@@ -98,12 +109,8 @@ public sealed class PasskeyRecoveryCompletionService(
                         .SetProperty(o => o.RowVersion, op.RowVersion + 1), ct);
                 if (changed != 1) return (null, false);
                 // ② 監査（同じトランザクション。トークン・nonce・stampは記録しない）。
-                // 監査のActorのCHECKが「管理者」か「ホスト運用者」だけのため、この復旧を始めた管理者の操作の続きとして記録する（移行を作らない方針）。
-                db.PasskeyRecoveryAudits.Add(new PasskeyRecoveryAudit
-                {
-                    OperationId = op.Id, AdminId = op.AdminId, ActorType = "Administrator", ActorId = op.AdminId, BackupId = null, TargetUserId = op.UserId,
-                    Action = "RecoveryEmailConfirmed", Reason = op.Reason, At = now
-                });
+                // 監査のActorのCHECKが「管理者」か「ホスト運用者」だけのため、管理者起点はこの復旧を始めた管理者の操作の続きとして記録する（移行を作らない方針）。
+                db.PasskeyRecoveryAudits.Add(Audit(op, "RecoveryEmailConfirmed", now));
                 // 確認に成功した時点で新しい試行を始める（再開始前の本人側の失敗を持ち越さない）。
                 var rate = await db.PasskeyRecoveryRateStates.SingleOrDefaultAsync(r => r.UserId == op.UserId && r.Purpose == SelfPurpose, ct);
                 if (rate is not null) { rate.ProofFailures = "[]"; rate.EmailFailures = "[]"; rate.RowVersion = checked(rate.RowVersion + 1); }
@@ -116,6 +123,63 @@ public sealed class PasskeyRecoveryCompletionService(
         if (confirmation is null && failedOperation is not null) await RecordFailureAsync(failedOperation, failedUser!, email: true, ct);
         return confirmation;
     }
+
+    /// <summary>
+    /// ホスト運用者起点（<c>HostPrepared</c>）のトークンを<b>一回限り</b>で消費し、<b>同じトランザクション</b>でアカウントを失効させる。
+    /// 旧キーの全削除・停止（<c>Enabled=0</c>・新しいstamp。現在のstampの一致を条件にする）・パスキー追加／削除証明／メール変更の失効・Push紐付けの削除・
+    /// 監査（<c>RecoveryHostReset</c>・<c>RecoveryEmailConfirmed</c>）・グラント発行。メール（保存済みの同一アドレス）が変わっている・stampが更新されている場合は何も変えず拒否する。
+    /// <c>IsAdmin</c>・<c>Bootstrap</c>・役割・業務データには触れない。途中で1つでも失敗すれば呼び出し元が全体を巻き戻す。
+    /// </summary>
+    async Task<(RecoveryConfirmation?, bool)> ConfirmHostPreparedAsync(PasskeyRecoveryOperation op, string tokenHash, long now, CancellationToken ct)
+    {
+        var snap = await LoadAsync(op, now, HostEmergencyRecovery.PreparedStatus, ct);
+        if (snap is null || op.BackupId is null) return (null, false);
+        var nonce = NewToken();
+        var newStamp = Guid.NewGuid().ToString("N");
+        var grantExpires = Math.Min(op.ExpiresAt, now + (long)hostOptions.Value.GrantLifetime.TotalSeconds);
+        // ① トークンの一回限りの消費（条件付きUPDATE）。以降は停止中の復旧として扱う（DisabledForRecovery）。
+        var changed = await db.PasskeyRecoveryOperations.Where(o => o.Id == op.Id && o.TokenHash == tokenHash && o.Status == HostEmergencyRecovery.PreparedStatus && o.ExpiresAt > now &&
+                o.RecoveryMode == HostEmergencyRecovery.Mode && o.RowVersion == op.RowVersion)
+            .ExecuteUpdateAsync(u => u.SetProperty(o => o.Status, "EmailConfirmed").SetProperty(o => o.TokenHash, (string?)null)
+                .SetProperty(o => o.GrantHash, (string?)Hash(GrantPurpose, nonce)).SetProperty(o => o.CreationChallengeHash, (string?)null)
+                .SetProperty(o => o.EmailVerifiedAt, (long?)now).SetProperty(o => o.GrantExpiresAt, (long?)grantExpires)
+                .SetProperty(o => o.DisabledForRecovery, true).SetProperty(o => o.SecurityStamp, newStamp)
+                .SetProperty(o => o.RowVersion, op.RowVersion + 1), ct);
+        if (changed != 1) return (null, false);
+        // ② 停止。現在のstampの一致（準備後の変更を検知）とメール確認済みを条件に、新しいstampで既存セッション・限定Cookieを失効する。
+        var wasEnabled = !op.DisabledForRecovery;
+        var disabled = await db.Users.Where(u => u.Id == op.UserId && u.SecurityStamp == op.SecurityStamp && u.EmailConfirmed && u.Enabled == wasEnabled)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Enabled, false).SetProperty(x => x.SecurityStamp, newStamp)
+                .SetProperty(x => x.ConcurrencyStamp, Guid.NewGuid().ToString("N")), ct);
+        if (disabled != 1) return (null, false);
+        // ③ 旧キーをすべて削除（無効化する列が無く、残すと完了後に旧キーが再び使えるため）。
+        await db.UserPasskeys.Where(p => p.UserId == op.UserId).ExecuteDeleteAsync(ct);
+        // ④ 進行中の他フローの失効（パスキー追加・削除証明・メール変更）。PasskeyRecoveryService（管理者起点の開始）と同じ内容。
+        await db.PasskeyAdditions.Where(a => a.UserId == op.UserId && !a.Cancelled && a.CompletedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(a => a.Cancelled, true).SetProperty(a => a.EmailTokenHash, (string?)null)
+                .SetProperty(a => a.CreationChallengeHash, (string?)null).SetProperty(a => a.ReauthenticationChallengeHash, (string?)null), ct);
+        await db.PasskeyDeletionProofs.Where(p => p.UserId == op.UserId && p.ConsumedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.ConsumedAt, (long?)now).SetProperty(p => p.ChallengeHash, (string?)null), ct);
+        await db.EmailChangeOperations.Where(o => o.UserId == op.UserId && o.Status == "Pending")
+            .ExecuteUpdateAsync(u => u.SetProperty(o => o.Status, "Invalidated").SetProperty(o => o.TokenHash, (string?)null).SetProperty(o => o.ChallengeHash, (string?)null)
+                .SetProperty(o => o.TargetEmailHash, (string?)null).SetProperty(o => o.ProtectedTargetEmail, "").SetProperty(o => o.RowVersion, o => o.RowVersion + 1), ct);
+        // ⑤ 旧ユーザーへのPush紐付けの失効。
+        await db.PushDevices.Where(d => d.UserId == op.UserId).ExecuteDeleteAsync(ct);
+        // ⑥ 監査（同じトランザクション。トークン・nonce・stampは記録しない）。
+        db.PasskeyRecoveryAudits.Add(Audit(op, "RecoveryHostReset", now));
+        db.PasskeyRecoveryAudits.Add(Audit(op, "RecoveryEmailConfirmed", now));
+        // 確認に成功した時点で新しい試行を始める（準備前の本人側の失敗を持ち越さない）。
+        var rate = await db.PasskeyRecoveryRateStates.SingleOrDefaultAsync(r => r.UserId == op.UserId && r.Purpose == SelfPurpose, ct);
+        if (rate is not null) { rate.ProofFailures = "[]"; rate.EmailFailures = "[]"; rate.RowVersion = checked(rate.RowVersion + 1); }
+        await db.SaveChangesAsync(ct);
+        return (new RecoveryConfirmation(new RecoveryClaims(op.UserId, op.Id, nonce, newStamp), At(grantExpires)), true);
+    }
+
+    /// <summary>監査行。管理者起点は始めた管理者の操作の続き、ホスト運用者起点は運用者（<c>BackupId</c>＝運用者コマンドが作った保全スナップショット）として記録する。</summary>
+    static PasskeyRecoveryAudit Audit(PasskeyRecoveryOperation op, string action, long now) =>
+        op.RecoveryMode == HostEmergencyRecovery.Mode
+            ? new PasskeyRecoveryAudit { OperationId = op.Id, AdminId = null, ActorType = HostEmergencyRecovery.ActorType, ActorId = op.ActorId, BackupId = op.BackupId, TargetUserId = op.UserId, Action = action, Reason = op.Reason, At = now }
+            : new PasskeyRecoveryAudit { OperationId = op.Id, AdminId = op.AdminId, ActorType = "Administrator", ActorId = op.AdminId ?? "", BackupId = null, TargetUserId = op.UserId, Action = action, Reason = op.Reason, At = now };
 
     // ---- 2. 限定セッションの検証（status・options・complete 共通）----------------------------------
 
@@ -140,7 +204,7 @@ public sealed class PasskeyRecoveryCompletionService(
     {
         var now = Now; var grant = Hash(GrantPurpose, c.Nonce); var hash = CreationHash(challenge);
         return await db.PasskeyRecoveryOperations.Where(o => o.Id == c.OperationId && o.UserId == c.UserId && o.Status == "EmailConfirmed" && o.GrantHash == grant &&
-                o.GrantExpiresAt > now && o.ExpiresAt > now && o.DisabledForRecovery && o.RecoveryMode == "Administrator")
+                o.GrantExpiresAt > now && o.ExpiresAt > now && o.DisabledForRecovery && (o.RecoveryMode == "Administrator" || o.RecoveryMode == HostEmergencyRecovery.Mode))
             .ExecuteUpdateAsync(u => u.SetProperty(o => o.CreationChallengeHash, (string?)hash).SetProperty(o => o.RowVersion, o => o.RowVersion + 1), ct) == 1;
     }
 
@@ -161,11 +225,12 @@ public sealed class PasskeyRecoveryCompletionService(
                 var op = await db.PasskeyRecoveryOperations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == c.OperationId && o.UserId == c.UserId, ct);
                 if (op is null || op.GrantHash != Hash(GrantPurpose, c.Nonce) || op.CreationChallengeHash != CreationHash(challenge)) return (false, false);
                 var snap = await LoadAsync(op, now, "EmailConfirmed", ct); // 確認後のメール変更・stamp更新を検知
-                if (snap is null || snap.Op.SecurityStamp != c.Stamp || op.AdminId is null) return (false, false);
+                var host = op.RecoveryMode == HostEmergencyRecovery.Mode;
+                if (snap is null || snap.Op.SecurityStamp != c.Stamp || (!host && op.AdminId is null)) return (false, false);
                 // ① challengeとグラントの一回限りの消費、操作の完了、トークン・グラント・challengeのハッシュの消去（条件付きUPDATE）。
                 var done = await db.PasskeyRecoveryOperations.Where(o => o.Id == op.Id && o.UserId == c.UserId && o.Status == "EmailConfirmed" && o.GrantHash == op.GrantHash &&
                         o.GrantExpiresAt > now && o.ExpiresAt > now && o.CreationChallengeHash == op.CreationChallengeHash && o.DisabledForRecovery &&
-                        o.RecoveryMode == "Administrator" && o.RowVersion == op.RowVersion)
+                        (o.RecoveryMode == "Administrator" || o.RecoveryMode == HostEmergencyRecovery.Mode) && o.RowVersion == op.RowVersion)
                     .ExecuteUpdateAsync(u => u.SetProperty(o => o.Status, "Completed").SetProperty(o => o.DisabledForRecovery, false)
                         .SetProperty(o => o.TokenHash, (string?)null).SetProperty(o => o.GrantHash, (string?)null).SetProperty(o => o.CreationChallengeHash, (string?)null)
                         .SetProperty(o => o.RowVersion, op.RowVersion + 1), ct);
@@ -176,7 +241,7 @@ public sealed class PasskeyRecoveryCompletionService(
                 if (userStore is not IUserPasskeyStore<ApplicationUser> passkeys) return (false, false);
                 // ③ 再有効化。新しいstampで、残る限定Cookie・旧セッションを無効にする。メールは保存済みのまま（EmailConfirmed=1）。
                 var newStamp = Guid.NewGuid().ToString("N");
-                if (await db.Users.Where(u => u.Id == c.UserId && !u.Enabled && u.EmailConfirmed && !u.Bootstrap && u.SecurityStamp == c.Stamp)
+                if (await db.Users.Where(u => u.Id == c.UserId && !u.Enabled && u.EmailConfirmed && (host || !u.Bootstrap) && u.SecurityStamp == c.Stamp)
                         .ExecuteUpdateAsync(u => u.SetProperty(x => x.Enabled, true).SetProperty(x => x.SecurityStamp, newStamp)
                             .SetProperty(x => x.ConcurrencyStamp, Guid.NewGuid().ToString("N")), ct) != 1) return (false, false);
                 // ④ 新しいキーを標準ストア経由で保存。
@@ -186,11 +251,7 @@ public sealed class PasskeyRecoveryCompletionService(
                 var rate = await db.PasskeyRecoveryRateStates.SingleOrDefaultAsync(r => r.UserId == c.UserId && r.Purpose == SelfPurpose, ct);
                 if (rate is not null) { rate.ProofFailures = "[]"; rate.EmailFailures = "[]"; rate.RowVersion = checked(rate.RowVersion + 1); }
                 // ⑥ 監査（同じトランザクション。トークン・資格情報・stampは記録しない）。
-                db.PasskeyRecoveryAudits.Add(new PasskeyRecoveryAudit
-                {
-                    OperationId = op.Id, AdminId = op.AdminId, ActorType = "Administrator", ActorId = op.AdminId, BackupId = null, TargetUserId = c.UserId,
-                    Action = "RecoveryCompleted", Reason = op.Reason, At = now
-                });
+                db.PasskeyRecoveryAudits.Add(Audit(op, "RecoveryCompleted", now));
                 await db.SaveChangesAsync(ct);
                 address = snap.Email;
                 return (true, true);

@@ -50,6 +50,8 @@ public static class AuthenticationPipeline
         services.AddOptions<PasskeyRecoveryOptions>();
         services.AddScoped<PasskeyRecoveryService>();
         // 本人が復旧を完了する側（WP05 PR②）。作成の暗号検証は上のIPasskeyEnrollment（既定は標準Identity）を再利用する。
+        // ホスト運用者起点の緊急復旧（WP05 PR③b）の本人完了。復旧行の作成（HostPrepared）は運用者コマンド（Sem.Hosting）だけで、ここは発行済みトークンの消費だけ。
+        services.AddOptions<HostEmergencyRecoveryOptions>();
         services.AddScoped<PasskeyRecoveryCompletionService>();
         // ホスト運用者が発行した確認トークンを消費するだけの特権初期設定（WP05 PR③a）。作成・発行は運用者コマンド（Sem.Hosting）だけで、ここには無い。
         services.AddOptions<PrivilegedSetupOptions>();

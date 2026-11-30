@@ -9,7 +9,7 @@
   - **公開API** `/api/setup/{status,confirm,passkey-options,complete}`（`Sem.Authentication`）：運用者が発行した確認トークンを**消費するだけ**。作成・発行の経路ではない。
   - 合成検査 `tests/Sem.PrivilegedSetup.Checks`。
 - 含まない（後続PR）：
-  - **PR③b** 緊急復旧（`HostEmergency`／`HostPrepared`）。
+  - **PR③b** 緊急復旧（`HostEmergency`／`HostPrepared`）。実装済み：[PASSKEY-RECOVERY.ja.md](PASSKEY-RECOVERY.ja.md) の末尾の節。
   - **PR④** 画面（`#/account/setup` の確認ボタン・キー登録）とProductUI。`wwwroot/` は変更しない。
 - 新しいmigrationは作らない。`Sem.Storage` のモデル・DbContextも変更していない。既存の `SiteStates`・`EmailTickets`・`AspNetUsers`・`AspNetUserPasskeys` だけを使う。
 - 変更した既存コード：`src/Sem.Web/Program.cs`（`--host-operator` の分岐1つだけ）、`src/Sem.Hosting/ProductStorage.cs`（保全スナップショットIDを返す `SnapshotId` を追加）、`src/Sem.Authentication/JoinService.cs`（`ValidEmail` を `public`）、`AuthenticationPipeline.cs`（公開APIの登録）。
@@ -128,7 +128,7 @@
 
 ## 未実装・限界
 
-- 緊急復旧（`HostEmergency`／`HostPrepared`）：PR③b。管理者起点の復旧（PR①②）は `Bootstrap=1` を対象外にしている。
+- 緊急復旧（`HostEmergency`／`HostPrepared`）：PR③bで実装（[PASSKEY-RECOVERY.ja.md](PASSKEY-RECOVERY.ja.md)）。管理者起点の復旧（PR①②）は `Bootstrap=1` を対象外にしている。
 - 画面（`#/account/setup`）・ProductUI：PR④。確認リンクを開く画面が無い間は、ブラウザーの開発者ツール等でAPIを直接呼ぶ必要がある。
 - 実メール・実SMTP・実ブラウザー・実機の確認：未実施（ユーザー作業）。
 - 実暗号検証・パスキーでの実ログイン：PR④の仮想認証器の検査で確認する。

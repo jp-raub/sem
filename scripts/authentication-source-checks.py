@@ -147,7 +147,7 @@ assert 'Request.Host' not in completion_endpoints and 'Request.Host' not in comp
 assert 'IPasskeyEnrollment' in completion_endpoints and 'IsUserVerified' in completion_endpoints and 'UserEntity?.Id != claims.UserId' in completion_endpoints and 'VerifyAsync' not in completion_service  # 暗号検証は標準Identityの境界・UV必須・本人のUserEntity
 assert 'BeginTransaction(deferred: false)' in completion_service and 'passkey-recovery-grant:' in completion_service and 'PasskeyRecoveryService.TokenPurpose' in completion_service  # 完了は1つのIMMEDIATEトランザクション・トークンは用途付きハッシュ
 assert 'RecoveryEmailConfirmed' in completion_service and 'RecoveryCompleted' in completion_service and 'PasskeyRecoveryAudits.Add' in completion_service and 'PasskeyRecoveryMails' not in completion_service and 'db.Audits' not in completion_service  # 監査は復旧専用テーブル・直接送信
-assert 'o.RecoveryMode == "Administrator"' in completion_service and 'op.RecoveryMode != "Administrator"' in completion_service and '"HostPrepared"' not in completion_service  # ホスト運用者起点の行はPR③まで扱わない
+assert 'o.RecoveryMode == "Administrator"' in completion_service and 'op.RecoveryMode != "Administrator"' in completion_service and '"HostPrepared"' not in completion_service  # 管理者起点の条件は残し、ホスト運用者起点は定数（HostEmergencyRecovery）経由でだけ扱う
 assert completion_service.count('x.Enabled, true') == 1 and 'UpdateUser' not in completion_service  # 再有効化は完了の条件付きUPDATE1か所だけ
 assert 'settings' not in completion_service.split('PasskeyRecoveryCompletionService(')[1].split(')')[0]  # 完了通知にリンク（設定済みOrigin）を入れない
 for source in (root/'src').rglob('*.cs'):
@@ -182,5 +182,24 @@ for source in (root/'src').rglob('*.cs'):
     assert 'Bootstrap = true' not in text or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 特権アカウントの作成は運用者コマンドだけ
     assert 'PrivilegedSetupService' not in text or '/Sem.Authentication/' in path or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 運用者はトークンのハッシュ関数だけを共有する
 assert 'dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release' in workflow
+# ホスト運用者限定の緊急復旧（WP05 PR③b）。HostPrepared行の作成は運用者コマンド（Sem.Hosting）だけ。公開APIは発行済みトークンの消費だけ。
+emergency_operator=(root/'src/Sem.Hosting/HostEmergencyOperator.cs').read_text()
+emergency_command=(root/'src/Sem.Hosting/HostOperator.Emergency.cs').read_text()
+emergency_shared=(root/'src/Sem.Authentication/HostEmergencyRecovery.cs').read_text()
+assert 'BeginTransaction(deferred: false)' in emergency_operator and 'RecoveryHostPrepared' in emergency_operator and 'PasskeyRecoveryAudits.Add' in emergency_operator  # 準備は1つのIMMEDIATEトランザクション・監査付き
+assert 'ExecuteDeleteAsync' not in emergency_operator and 'UserPasskeys' not in emergency_operator and 'PushDevices' not in emergency_operator and 'db.Users.Where' not in emergency_operator and 'db.Users.Add' not in emergency_operator  # 準備ではアカウントを失効・変更しない（失効は本人の確認時）
+assert 'HttpContext' not in emergency_operator and 'HttpContext' not in emergency_command and 'Request.Host' not in emergency_operator and 'Request.Host' not in emergency_command and 'PublicOrigin' in emergency_command  # HTTPではない・リンクは設定済みOriginだけ
+assert 'ProductStorage.OpenAsync' in emergency_command and 'storage.BackupId' in emergency_command and 'confirm-mismatch' in emergency_command and 'confirm-required' in emergency_command  # 検証済み保全・BackupId・対象の二重入力
+assert 'Migrate' not in emergency_command and 'EnsureCreated' not in emergency_command and 'ReadWriteCreate' not in emergency_command and 'SqliteStorageInitializer' not in emergency_command  # DBを新規作成・schema更新しない
+assert 'RecoveryMode, HostEmergencyRecovery.Mode' in emergency_operator and 'HostPrepared' not in completion_endpoints and 'HostEmergency' not in completion_endpoints  # 作成は運用者だけ・公開APIの境界はモードを扱わない
+assert 'ConfirmHostPreparedAsync' in completion_service and 'RecoveryHostReset' in completion_service and 'Status, HostEmergencyRecovery.PreparedStatus' not in completion_service  # 本人の確認時に同じトランザクションで失効・公開側はHostPreparedを作らない
+assert 'PasskeyRecoveryOperations.Add' not in completion_service and 'PasskeyRecoveryOperation {' not in completion_service  # 公開側のサービスは復旧行を作らない
+assert 'Request.Host' not in emergency_shared and 'EnrollmentScheme' not in emergency_shared
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text(); path=str(source)
+    assert 'HostEmergencyOperator' not in text or '/Sem.Hosting/' in path, source  # 準備の処理はSem.Hostingだけ
+    assert 'Status = HostEmergencyRecovery.PreparedStatus' not in text or path.endswith('/Sem.Hosting/HostEmergencyOperator.cs'), source  # HostPrepared行の作成は運用者コマンドだけ
+    assert '"RecoveryHostPrepared"' not in text or path.endswith('/Sem.Hosting/HostEmergencyOperator.cs'), source
+assert 'dotnet run --project tests/Sem.HostEmergency.Checks -c Release' in workflow
 assert (root/'docs/auth/PRIVILEGED-SETUP.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
