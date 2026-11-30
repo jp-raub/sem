@@ -35,7 +35,18 @@ sudo systemd-analyze verify /etc/systemd/system/sem-cd-wake.service /etc/systemd
 sudo systemctl start sem-cd-wake.service
 sudo systemctl start sem-cd-wake.path
 python3 - <<'PY'
-import http.client, sys
+import http.client, socket, sys, time
+# Type=simple only guarantees that the process has been started, not that it
+# has bound the socket. Wait for readiness, but fail if it never becomes ready.
+deadline = time.monotonic() + 10
+while True:
+    try:
+        with socket.create_connection(('127.0.0.1', 47659), timeout=1):
+            break
+    except (ConnectionRefusedError, TimeoutError):
+        if time.monotonic() >= deadline:
+            raise RuntimeError('listener did not become ready within 10 seconds')
+        time.sleep(0.1)
 sys.path.insert(0, 'scripts/cd')
 from wake_protocol import make_message
 body, sig = make_message('0' * 64)
