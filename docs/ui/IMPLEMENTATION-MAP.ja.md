@@ -154,4 +154,8 @@ node scripts/ui-inventory-browser.cjs
 
 ## 招待登録の接続
 
-[招待登録の接続範囲と検証](REGISTRATION-CONNECTION.ja.md)。固定mockの `#/register?invite=…` と `#/account/enrollment` のDOMへ、招待登録API（[JOIN](../auth/JOIN.ja.md)）を接続した。招待・表示名・読み・メールの送信、メール内リンクからのボタン操作による確認、パスキー登録（`navigator.credentials.create`）、通常セッションへの移行までを製品の動作として扱う。メール送信は設定された配置だけで動作する。**全UIの完成、実SMTPからの到達、実機のパスキー、人の受入を意味しない。** 復旧・メール変更・パスキー追加は未接続のまま。
+[招待登録の接続範囲と検証](REGISTRATION-CONNECTION.ja.md)。固定mockの `#/register?invite=…` と `#/account/enrollment` のDOMへ、招待登録API（[JOIN](../auth/JOIN.ja.md)）を接続した。招待・表示名・読み・メールの送信、メール内リンクからのボタン操作による確認、パスキー登録（`navigator.credentials.create`）、通常セッションへの移行までを製品の動作として扱う。メール送信は設定された配置だけで動作する。**全UIの完成、実SMTPからの到達、実機のパスキー、人の受入を意味しない。** 復旧・メール変更は未接続のまま（パスキー追加・削除は下の節）。
+
+## パスキー追加・削除の接続
+
+[パスキー追加・削除の接続範囲と検証](ACCOUNT-PASSKEY-CONNECTION.ja.md)。固定mockの既存DOM（追加3段階・削除確認）へ、アカウントのパスキーAPI（[ACCOUNT-PASSKEYS](../auth/ACCOUNT-PASSKEYS.ja.md)）を接続した。既存パスキーでの再認証、メール確認（リンクを開いただけでは確認せずボタン操作で確認）、名前付きの作成、本人の任意の鍵での削除、最後の1本の削除拒否を製品の動作として扱う。メール送信が使える配置だけで追加できる。追加・削除の通知メールの到達は画面で保証しない。**メール変更・復旧は未接続のまま。全UIの完成、実SMTPからの到達、実機のパスキー、人の受入を意味しない。**

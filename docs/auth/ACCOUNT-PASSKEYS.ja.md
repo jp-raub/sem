@@ -85,7 +85,7 @@
 - 再送の回数・間隔、ユーザー別のレート制限はプロセス内で保持する。複数replica構成にする場合は共有ストアが別途必要。
 - 期限切れ・取消済みの `PasskeyAdditions` 行の掃除は未実装（`PasskeyDeletionProofs` は同じユーザーの `delete-begin` 時に期限切れ行を削除する）。
 
-## PR②でやること
+## PR②でやること（実施済み：[画面接続と検証](../ui/ACCOUNT-PASSKEY-CONNECTION.ja.md)）
 
 - ProductUIのアカウント画面（パスキー一覧・追加3段階・削除確認）をmockへ接続し、模擬の成功・localStorageを使わない。`state` の `ref` を削除に使う。メールのリンク（`#/account/passkeys?addition=…`）は開いただけでは確認せず、**ボタン操作で `add-confirm`** を呼ぶ。
 - 標準のWebAuthn API（`navigator.credentials.get`／`create`）とCDP仮想認証器による実暗号のブラウザー検査、製品ホストでのend-to-end。
