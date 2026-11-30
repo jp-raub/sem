@@ -135,6 +135,14 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
         run: node scripts/product-authentication-browser.cjs
+      - name: 招待登録UIを合成ホスト・仮想認証器の実暗号検証で確認（実メール・実機は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 2
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_JOIN: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: ローカル検証ホストを終了
         if: always()
         run: |

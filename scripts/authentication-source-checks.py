@@ -39,4 +39,17 @@ assert 'Request.Host' not in join and 'Request.Host' not in (root/'src/Sem.Authe
 endpoints=(root/'src/Sem.Authentication/ApplicationJoinEndpoints.cs').read_text()
 assert '__Host-SEM-Enrollment' in endpoints and 'SameSiteMode.Strict' in endpoints and 'PublicOrigin' in endpoints and 'antiforgery.ValidateRequestAsync' in endpoints
 assert 'dotnet run --project tests/Sem.Join.Checks -c Release' in workflow
+# 招待登録画面（WP02 PR②）。模擬の成功・保存・パスコード欄を持たず、標準のWebAuthn APIで作る。製品配布は許可リストだけ。
+registration=(web/'ProductUI/registration-view.js').read_text()
+assert 'navigator.credentials.create' in registration and 'PublicKeyCredential.parseCreationOptionsFromJSON' in registration and 'toJSON()' in registration
+assert 'localStorage' not in registration.replace('localStorage／sessionStorage','') and 'sessionStorage' not in registration.replace('localStorage／sessionStorage','')
+assert 'type="password"' not in registration and "type='password'" not in registration and 'console.' not in registration
+assert 'history.replaceState' in registration and "post('confirm'" in registration
+assert '/assets/registration-view.js' in program and '"registration-view.js"' in program
+assert 'MapSemNativeAuthentication' in program and 'registration' not in program.split('if (product is not null)')[0]  # demoでは配らない
+for source in (root/'src').rglob('*.cs'):
+    assert 'JoinMailRecorder' not in source.read_text(), source  # 記録用送信器・fixture endpointは検査projectだけ
+fixture_host=(root/'tests/Sem.Authentication.Fixture/Program.cs').read_text()
+assert '/fixture/join-mail' in fixture_host and 'SEM_JOIN_FIXTURE' in fixture_host
+assert 'SEM_FOCUSED_JOIN: ' in workflow and './join-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
