@@ -33,6 +33,7 @@ if (product is not null) {
     builder.Services.AddSemNativeAuthentication(product.Authentication);
     builder.Services.AddSemMail(product.Mail);
     builder.Services.AddSemEventReads();
+    builder.Services.AddSemProfileEdit();
 }
 var app = builder.Build();
 if (product is not null) {

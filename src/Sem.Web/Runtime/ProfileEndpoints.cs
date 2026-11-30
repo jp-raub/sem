@@ -11,5 +11,7 @@ public static class ProfileEndpoints {
   }
   app.MapGet("/api/ui/profiles/{id}",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t,string id)=>Read(c,db,i,t,id,false)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/profiles/{id}/image",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t,string id)=>Read(c,db,i,t,id,true)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
+  // 本人専用の文面編集API（実認証モードだけ。ここは製品のProgram.csからMapSemProfilesが呼ばれるときだけ登録される）。
+  app.MapSemProfileEdit();
  }
 }

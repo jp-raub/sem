@@ -53,6 +53,7 @@ jobs:
             dotnet run --project tests/Sem.EventList.Checks -c Release
             dotnet run --project tests/Sem.EventDetail.Checks -c Release
             dotnet run --project tests/Sem.Profile.Checks -c Release
+            dotnet run --project tests/Sem.ProfileEdit.Checks -c Release
             dotnet run --project tests/Sem.Account.Checks -c Release
             dotnet run --project tests/Sem.PublicAnswer.Checks -c Release
             dotnet run --project tests/Sem.Appearance.Checks -c Release

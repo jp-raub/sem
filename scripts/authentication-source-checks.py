@@ -256,4 +256,23 @@ setup_fixture=(root/'tests/Sem.Authentication.Fixture/SetupFixture.cs').read_tex
 assert '/fixture/setup-issue' in fixture_host and 'SEM_SETUP_FIXTURE' in fixture_host and 'PrivilegedSetupOperator' in setup_fixture  # 運用者の発行は運用者コマンドが呼ぶ処理を検査専用操作から直接呼ぶ
 assert 'SEM_FOCUSED_SETUP: ' in workflow and './privileged-setup-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 assert (root/'docs/ui/PRIVILEGED-SETUP-CONNECTION.ja.md').exists()
+# プロフィール文面の保存API（WP06 PR①）。本人の行だけ・IDを受け取らない・版はUserProfiles.RowVersion・Auditsとログへ書かない。画像・画面は含めない。
+edit_service=(web/'Runtime/ProfileEditService.cs').read_text()
+edit_endpoints=(web/'Runtime/ProfileEditEndpoints.cs').read_text()
+edit_rules=(web/'Runtime/ProfileTextRules.cs').read_text()
+assert 'MapSemProfileEdit' in (web/'Runtime/ProfileEndpoints.cs').read_text() and 'MapSemProfiles' in program and 'MapSemProfiles' not in program.split('if (product is not null)')[0]  # 保存APIは実認証モードの登録の中だけ。demoには存在しない
+assert 'AddSemProfileEdit' in program and 'AddSemProfileEdit' not in program.split('if (product is not null)')[0] and 'ProfileEdit' not in program.replace('AddSemProfileEdit','')  # 製品Program.csは登録の1行だけ
+assert '/api/ui/profile/editor' in edit_endpoints and '/api/ui/profile/text' in edit_endpoints and 'MapGet' in edit_endpoints and 'MapPost' in edit_endpoints and 'RequireRateLimiting(Policy)' in edit_endpoints
+assert '{id' not in edit_endpoints and 'RouteValues' not in edit_endpoints and 'Request.Query[' not in edit_endpoints and 'Request.Query.' not in edit_endpoints  # 対象IDを受け取らない（本人のセッションだけ）
+assert 'AccountPasskeyEndpoints.SessionAsync' in edit_endpoints and 'JsonPostBoundary.ReadAsync' in edit_endpoints and 'BodyLimit = 64 * 1024' in edit_endpoints  # 通常セッション＋共通のPOST境界（64KiB）
+assert 'BeginTransaction(deferred: false)' in edit_service and 'RowVersion == input.ExpectedVersion' in edit_service and 'ExecuteUpdateAsync' in edit_service and 'SessionValidAsync' in edit_service  # BEGIN IMMEDIATE＋条件付きUPDATE＋セッション再確認
+assert 'ConcurrencyStamp' not in edit_service and 'ConcurrencyStamp' not in edit_endpoints and 'ConcurrencyStamp' not in edit_rules  # 版にConcurrencyStampを使わない
+for source in (edit_service, edit_endpoints, edit_rules):
+    assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'Console.' not in source  # 監査・ログへ入力値を書かない
+    assert 'ProfileImages' not in source and 'Magick' not in source  # 画像はPR②
+auth_project=(root/'src/Sem.Authentication/Sem.Authentication.csproj').read_text()
+assert 'InternalsVisibleTo Include="Sem.Web"' in auth_project and 'Sem.Web/' not in ''.join(__import__('re').findall(r'<ProjectReference[^>]*>',auth_project))  # Sem.AuthenticationはSem.Webへ依存しない（InternalsVisibleToは依存ではない）
+assert 'dotnet run --project tests/Sem.ProfileEdit.Checks -c Release' in workflow and (root/'docs/ui/PROFILE-SAVE-CONNECTION.ja.md').exists()
+for source in (root/'src').rglob('*.cs'):
+    assert 'tests/Sem.ProfileEdit' not in source.read_text(), source
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
