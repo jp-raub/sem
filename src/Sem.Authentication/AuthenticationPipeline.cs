@@ -20,11 +20,18 @@ public static class AuthenticationPipeline
 {
     public const string ProtectionApplicationName = "SEM.ExternalTest";
     public const string LoginPolicy = "sem-native-login";
+    public const string JoinPolicy = "sem-join";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<LoginAttemptStore>();
+        // 招待登録。暗号検証は標準Identity（IdentityPasskeyEnrollment）が既定。検査用の固定実装は製品へ登録しない。
+        services.AddOptions<JoinOptions>();
+        services.AddSingleton<EnrollmentAttemptStore>();
+        services.AddSingleton<JoinNoticeThrottle>();
+        services.AddScoped<JoinService>();
+        services.AddScoped<IPasskeyEnrollment, IdentityPasskeyEnrollment>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -37,6 +44,10 @@ public static class AuthenticationPipeline
             o.DefaultScheme = IdentityConstants.ApplicationScheme;
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         }).AddIdentityCookies();
+        // 登録用の限定セッション。既定スキーム（Application）ではないため、業務APIの認証には現れない。
+        services.AddAuthentication().AddCookie(ApplicationJoinEndpoints.EnrollmentScheme, _ => { });
+        services.AddOptions<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(ApplicationJoinEndpoints.EnrollmentScheme)
+            .Configure<IOptions<JoinOptions>>((o, join) => ApplicationJoinEndpoints.ConfigureEnrollmentCookie(o, join.Value));
         services.AddIdentityCore<ApplicationUser>(o => {
             o.SignIn.RequireConfirmedAccount = true;
             o.User.RequireUniqueEmail = true;
@@ -78,6 +89,16 @@ public static class AuthenticationPipeline
             o.AddPolicy(LoginPolicy, c => RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions {
                 PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
             }));
+            // 招待登録はIP別。startだけ厳しく（メール送信を伴う）、他は通常の操作回数。
+            o.AddPolicy(JoinPolicy, c => {
+                var join = c.RequestServices.GetRequiredService<IOptions<JoinOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var start = c.Request.Path.Value?.EndsWith("/start", StringComparison.Ordinal) == true;
+                return RateLimitPartition.GetFixedWindowLimiter(ip + (start ? "|join-start" : "|join"), _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = start ? join.StartPermitLimit : join.ActionPermitLimit,
+                    Window = start ? join.StartWindow : join.ActionWindow, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -115,6 +136,14 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error="ログインできませんでした。ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(LoginPolicy);
+        endpoints.Map("/api/join/{action}", async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await ApplicationJoinEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(JoinPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();
