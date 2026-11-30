@@ -26,7 +26,8 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_required_checks_preserved(self):
         self.assertIn('  integration-checks:\n', self.workflow)
-        self.assertIn('    timeout-minutes: 8\n', self.job)
+        # 実測6分38秒（#169）に対し、後続の画面接続の検査step追加で8分を超える見込みのため12分。上限は維持する。
+        self.assertIn('    timeout-minutes: 12\n', self.job)
         self.assertEqual(self.job.count('run: node scripts/runtime-browser.cjs'), 1)
         self.assertEqual(self.job.count('run: node scripts/ui-inventory-browser.cjs'), 1)
         self.assertNotIn('continue-on-error', self.job)
