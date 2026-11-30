@@ -1,0 +1,29 @@
+name: CD wake checks
+on:
+  pull_request:
+    paths:
+      - 'scripts/cd/wake_*.py'
+      - 'scripts/cd/wake-systemd-check.sh'
+      - 'scripts/cd/sem-cd-wake.*'
+      - '.github/workflows/cd-wake*.yml'
+      - 'deploy/CD-WAKE*'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/cd/wake_*.py'
+      - 'scripts/cd/wake-systemd-check.sh'
+      - 'scripts/cd/sem-cd-wake.*'
+      - '.github/workflows/cd-wake*.yml'
+      - 'deploy/CD-WAKE*'
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/cd/wake_checks.py
+      - name: Verify listener and path on a disposable systemd VM
+        run: bash scripts/cd/wake-systemd-check.sh

@@ -1,0 +1,27 @@
+[Unit]
+Description=SEM authenticated wake listener (unprivileged)
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=simple
+User=sem-cd-wake
+Group=sem-cd-wake
+UMask=0077
+RuntimeDirectory=sem-cd-wake
+RuntimeDirectoryMode=0700
+StateDirectory=sem-cd-wake
+StateDirectoryMode=0700
+LoadCredential=wake-key:/etc/sem-cd/wake-key
+EnvironmentFile=/etc/sem-cd/wake-listen.conf
+ExecStart=/usr/bin/python3 -I -c 'import sys; sys.path.insert(0, "/opt/sem-cd"); from wake_listener import main; main()' --listen ${SEM_WAKE_LISTEN} --port ${SEM_WAKE_PORT}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/sem-cd-wake /var/lib/sem-cd-wake
+
+[Install]
+WantedBy=multi-user.target

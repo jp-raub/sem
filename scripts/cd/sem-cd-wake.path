@@ -1,0 +1,11 @@
+[Unit]
+Description=Wake SEM update service on an authenticated request
+Requires=sem-cd-wake.service
+After=sem-cd-wake.service
+
+[Path]
+PathChanged=/run/sem-cd-wake/notify
+Unit=sem-cd.service
+
+[Install]
+WantedBy=multi-user.target
