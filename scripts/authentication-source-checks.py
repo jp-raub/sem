@@ -202,4 +202,20 @@ for source in (root/'src').rglob('*.cs'):
     assert '"RecoveryHostPrepared"' not in text or path.endswith('/Sem.Hosting/HostEmergencyOperator.cs'), source
 assert 'dotnet run --project tests/Sem.HostEmergency.Checks -c Release' in workflow
 assert (root/'docs/auth/PRIVILEGED-SETUP.ja.md').exists()
+# 本人側の復旧の画面接続（WP05 PR④a）。復旧用の別ビュー（recovery-view.js）が /api/recovery/* へ接続する。製品Program.csは配布の許可リストだけで、復旧固有の配線を持たない。
+recovery_view=(web/'ProductUI/recovery-view.js').read_text()
+assert 'navigator.credentials.create' in recovery_view and 'PublicKeyCredential.parseCreationOptionsFromJSON' in recovery_view and 'toJSON()' in recovery_view
+plain_recovery=recovery_view.replace('localStorage／sessionStorage','')
+assert 'localStorage' not in plain_recovery and 'sessionStorage' not in plain_recovery and 'console.' not in plain_recovery  # トークン・credentialを保存領域・consoleへ出さない
+assert 'type="password"' not in recovery_view and "type='password'" not in recovery_view and 'flow-expired' not in recovery_view and 'flow-next' not in recovery_view and '（デモ）' not in recovery_view  # mockの模擬の段階送り・期限切れ表示・デモ表記は移植しない
+assert 'history.replaceState' in recovery_view and "post('confirm'" in recovery_view and "'/api/recovery/'" in recovery_view  # トークンはURLから消し、確認はボタン操作でだけ
+assert '/assets/recovery-view.js' in program and '"recovery-view.js"' in program and 'recovery' not in program.split('if (product is not null)')[0]  # demoでは配らない
+assert '/api/admin/recovery' not in recovery_view and '/api/setup' not in recovery_view  # 管理者の復旧開始・特権初期設定の画面は未接続
+assert 'SemRecoveryView' in adapter and 'loginNotice' in adapter  # 登録途中・復旧用のCookieでは通常画面に入れない（セッション確認の前に振り分ける）
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text()
+    assert 'RecoveryFixture' not in text, source  # 合成利用者・検査専用操作は検査projectだけ
+assert '/fixture/recovery-mail' in fixture_host and 'SEM_RECOVERY_FIXTURE' in fixture_host and 'HostEmergencyOperator' in (root/'tests/Sem.Authentication.Fixture/RecoveryFixture.cs').read_text()
+assert 'SEM_FOCUSED_RECOVERY: ' in workflow and './account-recovery-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
+assert (root/'docs/ui/ACCOUNT-RECOVERY-CONNECTION.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

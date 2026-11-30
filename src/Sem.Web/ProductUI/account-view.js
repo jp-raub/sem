@@ -1,6 +1,6 @@
 'use strict';
 // 採用mockの最終account管理hub・旧入口・パスキー追加3段階・削除確認のDOMを使い、本人のパスキー追加・削除を
-// /api/account/passkeys/*（WP03 PR①）へ、メールアドレス変更を /api/account/email/*（WP04 PR①）へ接続する。復旧は未接続のまま、実際の動作に見せない。
+// /api/account/passkeys/*（WP03 PR①）へ、メールアドレス変更を /api/account/email/*（WP04 PR①）へ接続する。復旧の本人側の完了は ProductUI/recovery-view.js が接続する。管理者が復旧を始める画面は未接続のまま、実際の動作に見せない。
 // mockの模擬段階送り・デモ用の期限切れ表示ボタン・既定名・localStorage／sessionStorageは使わない。
 // メールのトークン・assertion／attestation（credential）はこのクロージャのメモリだけで扱い、DOM・URL・console・保存領域へ残さない。
 (()=>{
@@ -275,7 +275,7 @@
   if(flow)return additionPage(v,{esc,dateText,displayName});
   if(emailFlow&&routeHash==='#/account/email')return emailPage(v,{esc,dateText,displayName});
   const hub=routeHash==='#/account/manage',email=routeHash==='#/account/email',title=email?'メールアドレス変更':hub?'アカウント管理':'パスキー管理';
-  const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認を経て確定します（メールを送信できる配置でだけ使えます）。復旧はまだ接続していません。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除・メールアドレスの変更は、既存パスキーでの本人確認を経て保存します（追加・メール変更はメール確認も必要で、メールを送信できる配置でだけ使えます）。復旧はまだ接続しておらず、ここでは何も変更しません。</div>';
+  const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認を経て確定します（メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める画面はまだ接続していません。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除・メールアドレスの変更は、既存パスキーでの本人確認を経て保存します（追加・メール変更はメール確認も必要で、メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める画面はまだ接続しておらず、ここでは何も変更しません。</div>';
   const mail=hub?`<section class="account-email-summary"><h2>メールアドレス</h2><p id="account-email">${esc(v.email)}</p><a id="manage-email" href="#/account/email">メールアドレスを変更</a><h2>パスキー</h2></section>`:'';
   const note=notice?`<p id="account-notice" class="tiny muted" role="status" aria-live="polite">${esc(notice.text)}</p>`:'';
   const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td><button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加・削除では既存パスキーでの本人確認が求められ、完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<details><summary>運用者の緊急復旧</summary><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></details>`;
