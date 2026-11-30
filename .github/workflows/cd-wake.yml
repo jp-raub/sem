@@ -1,0 +1,27 @@
+name: CD wake development updater
+on:
+  workflow_run:
+    workflows: [CD verified image]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  notify:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Notify DXP; its updater verifies the candidate independently
+        env:
+          SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}
+          SEM_WAKE_KEY: ${{ secrets.SEM_WAKE_KEY }}
+        run: python3 scripts/cd/wake_notify.py

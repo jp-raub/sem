@@ -1,0 +1,57 @@
+name: CD wake checks
+on:
+  pull_request:
+    paths:
+      - 'scripts/cd/wake_*.py'
+      - 'scripts/cd/sem-cd-wake.*'
+      - '.github/workflows/cd-wake*.yml'
+      - 'deploy/CD-WAKE*'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/cd/wake_*.py'
+      - 'scripts/cd/sem-cd-wake.*'
+      - '.github/workflows/cd-wake*.yml'
+      - 'deploy/CD-WAKE*'
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/cd/wake_checks.py
+      - name: Verify isolated systemd path activation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(ps -p 1 -o comm=)" = systemd
+          sudo mkdir -p /run/sem-cd-wake-check
+          cleanup() {
+            sudo systemctl stop sem-cd-wake-check.path sem-cd-wake-check.service || true
+            sudo rm -f /etc/systemd/system/sem-cd-wake-check.path /etc/systemd/system/sem-cd-wake-check.service
+            sudo rm -rf /run/sem-cd-wake-check
+            sudo systemctl daemon-reload
+          }
+          trap cleanup EXIT
+          sudo tee /etc/systemd/system/sem-cd-wake-check.service >/dev/null <<'UNIT'
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/touch /run/sem-cd-wake-check/activated
+          UNIT
+          sudo tee /etc/systemd/system/sem-cd-wake-check.path >/dev/null <<'UNIT'
+          [Path]
+          PathChanged=/run/sem-cd-wake-check/notify
+          Unit=sem-cd-wake-check.service
+          UNIT
+          sudo systemctl daemon-reload
+          sudo systemctl start sem-cd-wake-check.path
+          echo wake | sudo tee /run/sem-cd-wake-check/notify >/dev/null
+          for i in {1..30}; do
+            test -e /run/sem-cd-wake-check/activated && exit 0
+            sleep 1
+          done
+          echo 'Isolated path activation failed' >&2
+          exit 1
