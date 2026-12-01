@@ -98,7 +98,7 @@
 ## 検証経路
 
 - `tests/Sem.EventAdmin.Checks`（CIの `integration-checks-dotnet`。PR②の検査も同じprojectへ追加する）：未認証401・限定Cookie403・失効・SecurityStamp・停止中の全体管理者は401／権限が外れた後・一般利用者・担当管理者は403／正常系（作成→既存の一覧・詳細・概要の読取に現れる。Phases・パート定義・Auditの内容と全表の行数）／検証400（各項目・境界値・重複パート・不明preset・日時範囲）／presetVersion不一致409／冪等（再送200・内容違い409・同時の二重送信で1件）／同時作成（複数ラウンドで別ID・一意索引違反なし）／途中失敗のロールバック（トリガー注入）／CSRF・Origin・クエリ・本文上限・Content-Type・余分な項目／流量制限429／IDをクライアントが指定できない／応答・ログ・監査に入力値なし／ヘッダー画像・EventAdmins・テーマ行を作らない。
-- `scripts/event-admin-browser.cjs`（CIの `acceptance-browser-focused` の専用step。`SEM_FOCUSED_EVENT_ADMIN=1`）：担当管理者に入口なし→全体管理者で入口有効→モーダルで入力・パート追加／OFF→二重クリックで1件→詳細へ移動・一覧に現れる／クライアント・サーバーの項目別エラーとDB不変／応答喪失後の同じoperationIdでの確認再送（二重に作らない）／プリセット更新409／送信中に閉じられない／失効後の送信は401案内／demoに新API・製品UIなし／2幅で固定mockの作成モーダルと採用スタイルが一致／URL・DOM・console・Web Storageに入力値・operationIdなし。
+- `scripts/event-admin-browser.cjs`（CIの `acceptance-browser-events` の専用step。`SEM_FOCUSED_EVENT_ADMIN=1`）：担当管理者に入口なし→全体管理者で入口有効→モーダルで入力・パート追加／OFF→二重クリックで1件→詳細へ移動・一覧に現れる／クライアント・サーバーの項目別エラーとDB不変／応答喪失後の同じoperationIdでの確認再送（二重に作らない）／プリセット更新409／送信中に閉じられない／失効後の送信は401案内／demoに新API・製品UIなし／2幅で固定mockの作成モーダルと採用スタイルが一致／URL・DOM・console・Web Storageに入力値・operationIdなし。
 - `scripts/authentication-source-checks.py`：実認証モードだけで登録・IDをクライアントから受けない・`IsAdmin` をDBで再確認・Auditsへ題名等を書かない・状態行を作らない。
 
 ## 未確認
