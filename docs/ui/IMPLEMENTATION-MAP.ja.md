@@ -146,7 +146,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 担当管理者によるイベント概要の保存と版競合（WP09 PR②）
 
-[概要保存の接続](EVENT-OVERVIEW-SAVE-CONNECTION.ja.md)。既存の概要編集モーダルの「下書きに反映」（メモリ上の下書き）と編集barの「変更を保存」を、`POST /api/ui/events/{id}/overview` へ接続する。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で保存でき、非担当・不明は同じ404。概要（`SessionEvents`）と配色（`EventThemePreferences`）を両方の版（編集用読取DTOへ追加した `version`・`themeVersion`）で照合して一括保存し、競合は409（下書きを保ったまま開き直して確認）、同じ内容の再送は200。`Audits` に `EventOverviewSaved`（内容は書かない）。migrationなし。**ヘッダー画像（保留）・参加登録・設問・担当管理者の保存は未接続のまま（フェーズはWP10 PR②、タイムテーブルはWP12 PR③で同じ編集barへ接続した）。** 検査は `tests/Sem.EventAdmin.Checks`（`OverviewChecks.cs`）・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
+[概要保存の接続](EVENT-OVERVIEW-SAVE-CONNECTION.ja.md)。既存の概要編集モーダルの「下書きに反映」（メモリ上の下書き）と編集barの「変更を保存」を、`POST /api/ui/events/{id}/overview` へ接続する。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で保存でき、非担当・不明は同じ404。概要（`SessionEvents`）と配色（`EventThemePreferences`）を両方の版（編集用読取DTOへ追加した `version`・`themeVersion`）で照合して一括保存し、競合は409（下書きを保ったまま開き直して確認）、同じ内容の再送は200。`Audits` に `EventOverviewSaved`（内容は書かない）。migrationなし。**ヘッダー画像（保留）・参加登録・担当管理者の保存は未接続のまま（設問はWP13 PR②で接続済み。フェーズはWP10 PR②、タイムテーブルはWP12 PR③で同じ編集barへ接続した）。** 検査は `tests/Sem.EventAdmin.Checks`（`OverviewChecks.cs`）・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
 ## 担当管理者によるフェーズ管理（WP10 PR①：サーバーAPI、PR②：UI接続）
 
@@ -162,9 +162,11 @@ node scripts/ui-inventory-browser.cjs
 
 [タイムテーブル編集の接続](EVENT-TIMETABLE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/timetable/editor`・`POST /api/ui/events/{id}/timetable` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。曲行・進行行の追加／編集／削除／並べ替え、曲ごとのパートON/OFF、基本設定（終了予定・既定の準備時間・時刻／所要時間の表示・分への繰り上げ・既定の曲アイコン）を、全件置換の1要求（`operationId`・`timetableVersion` の版照合）で原子的に確定する。連鎖計算は既存の `TimetableCalculator.Calculate` をそのまま使い、保存するのは入力値だけ（準備nullは既定を継承、0は準備なし）。**PR①は ProductUI・固定mock171資産・保存モデル（migration）を変更していない。PR③でUI接続した**：編集modeにフェーズ設定の次のタイムテーブル編集区画（曲・進行行の追加／編集／削除・パートON/OFF・ドラッグと↑↓の並べ替え・基本設定モーダル。開場行は読取専用。インポート・登録／解除・実績／見積／短縮は未接続）を出し、編集barの「変更を保存」で概要→フェーズ→タイムテーブルの順に別の要求で確定する（開始日時と終了予定の前後関係による例外だけタイムテーブルが先）。下書きの時刻表示はJS移植版（表示専用）で、保存済みの表示と保存後はサーバー計算済みの行。途中失敗は保存済み／未保存を明示し、409は最新を取得して下書きを重ねる、結果不明は同じ `operationId` で再送して確認する。編集中は自動再取得を止める。検査は `scripts/event-timetable-browser.cjs`（`SEM_FOCUSED_EVENT_TIMETABLE=1`。CIは `acceptance-browser-events` の専用step）。詳細・仮判断は [タイムテーブル編集のUI接続](EVENT-TIMETABLE-CONNECTION.ja.md)。
 
-## 担当管理者によるイベント設問の管理（WP13 PR①：サーバーAPI）
+## 担当管理者によるイベント設問の管理（WP13 PR①：サーバーAPI／PR②：UI接続）
 
-[イベント設問管理の接続](EVENT-QUESTION-CONNECTION.ja.md)。`GET /api/ui/events/{id}/questions/editor`・`POST /api/ui/events/{id}/questions` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。設問の追加・改名・必須・使用停止・集計の公開・本文の公開・並び替え・論理削除を、全件置換の1要求（`operationId`・`questionVersion` の版照合）で原子的に確定する。**回答の値は返さず、回答のある設問の削除は409 `questionAnswered`、停止・改名・公開設定の変更では回答に一切書かない**（停止すると既存の公開集計から隠れる）。削除は `deleted` に明示し、新規の設問は集計も本文も非公開で始める。**PR①は ProductUI・固定mock171資産・保存モデル（migration）を変更していない。UI接続・回答入力（WP17）・担当管理者の割当（WP14）・プロフィール設問は未接続。**
+[イベント設問管理の接続](EVENT-QUESTION-CONNECTION.ja.md)。`GET /api/ui/events/{id}/questions/editor`・`POST /api/ui/events/{id}/questions` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。設問の追加・改名・必須・使用停止・集計の公開・本文の公開・並び替え・論理削除を、全件置換の1要求（`operationId`・`questionVersion` の版照合）で原子的に確定する。**回答の値は返さず、回答のある設問の削除は409 `questionAnswered`、停止・改名・公開設定の変更では回答に一切書かない**（停止すると既存の公開集計から隠れる）。削除は `deleted` に明示し、新規の設問は集計も本文も非公開で始める。**PR①は ProductUI・固定mock171資産・保存モデル（migration）を変更していない。**
+
+**WP13 PR②でUIへ接続した**（[UI接続](EVENT-QUESTION-CONNECTION.ja.md)）。担当管理者または全体管理者の編集modeに、採用mockの最終DOMの「イベント設問」区画（追加・編集モーダル・使用停止／再開・↑↓・削除・回答一覧の枠）を出し、操作はすべてメモリ上の下書きにして、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問の順（設問は常に最後）に別の要求で確定する。回答形式は作成後に変更できず、回答がある設問は削除できない（使用停止を使う）。**回答一覧（管理者のみ）・回答の入力（WP17）・担当管理者の割当（WP14）・プロフィール設問は未接続。**
 
 ## 本人プロフィール編集の入力UI
 

@@ -441,9 +441,18 @@ for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockR
 assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in tt_ui and 'esc(r.title+' in tt_ui  # 曲名・アーティスト・パート名は文字として表示する
 assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
 assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
-assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
+assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
 assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
+# イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
+qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" const overviewKeys=",1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert "'/questions/editor'" in qs_ui and "'questions',cache" in qs_ui and 'createUuid()' in qs_ui and 'overviewSend(' in qs_ui  # 保存・取得は製品APIだけ。operationIdはクライアントで生成し、CSRFは概要・フェーズ・タイムテーブルと同じ経路
+for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','db.Questions','innerText','insertAdjacentHTML','document.write','eval(','new Function','hasAnswers:q.value','answers'):
+    assert forbidden not in qs_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わず、回答の値・回答者を扱わない
+assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run:c=>qsStep(q,c)" in view and ",'設問'].filter(n=>all[n])" in view  # 質問文は文字として表示・新規はid:null（クライアントはIDを作らない）・設問は保存順の最後
+assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問は最後・モーダルは専用の配線
+assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor' in view  # 編集modeの終了・失効で下書きを破棄し、区画は編集modeだけ
+assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
 # 担当管理者によるイベント設問管理API（WP13 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・設問IDの突き合わせ（消し忘れ＝削除にしない）・回答（EventQuestionAnswers）に書かない・値を読まない・SessionEvent.RowVersionを更新しない・物理削除しない・Auditsへ内容を書かない。
 q_service=(web/'Runtime/EventQuestionEditService.cs').read_text()
 q_endpoints=(web/'Runtime/EventQuestionEditEndpoints.cs').read_text()

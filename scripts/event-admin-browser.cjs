@@ -12,6 +12,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 module.exports = async function ({ page, context, reference, base, check, appearanceReady, database, readLimits, errors, demoBase }) {
  console.log('イベント作成UI: 全体管理者の作成入口・モーダル・保存結果（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
+ // 設問の編集用取得（WP13 PR②）は event-question-browser.cjs が実サーバーで確認する。この検査は読取制限（IP共通の固定窓180回/分）の余裕がなく、編集modeへ入るたびの設問の読取1回で制限に届くため、空の固定応答を返してサーバーへ送らない（設問の内容・保存はこの検査の対象外。概要・フェーズ・作成・プリセットの検査は従来どおり実サーバー）。
+ await page.route('**/api/ui/events/*/questions/editor', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify({ questionVersion: '0'.repeat(64), questions: [] }) }));
  // 固定mockとの色比較の前に、マウスを退避し、CSS transition／animation の完了を条件待ちする（固定時間のsleepに頼らない。遅い環境で遷移の途中値を測らない）。
  const settle = async (...ps) => { for (const p of ps) { await p.mouse.move(0, 0); await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending')); } };
  const report = check; check = (value, label) => { if (process.env.SEM_EVENT_ADMIN_VERBOSE === '1') console.log('  ' + (value ? 'ok' : 'NG') + ': ' + label); report(value, label); };
@@ -236,7 +238,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await ovEnter(OVEVT);
  check(await page.locator('#commit-edit').isDisabled() && (await page.locator('#dirty-label').textContent()).includes('変更はありません'), '編集modeに入った直後は変更なし・「変更を保存」は無効');
- check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブルを保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
+ check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問を保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
  const ov0 = JSON.stringify(ovRow(OVEVT)), ovTheme0 = ovTheme(OVEVT), guard0 = ovGuard(OVEVT), auditCount0 = count('Audits');
  await ovOpen();
  check(await page.locator('#modal-submit').isEnabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '概要モーダルの「下書きに反映」は有効');
@@ -467,7 +469,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
  check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
  check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
- check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブルを保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
+ check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問を保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
  check(await page.locator('#commit-edit').isDisabled() && (await phDirtyText()).includes('変更はありません'), 'フェーズに変更が無ければ「変更を保存」は無効');
  const phG0 = phGuard(PHEVT);
 
