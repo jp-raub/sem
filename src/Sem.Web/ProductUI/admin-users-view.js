@@ -256,13 +256,13 @@ window.SemAdminUsers=(()=>{
   const m=pmodal;if(!m)return;
   if(!site?.editing||locked()){dialog().close();return;}
   if(m.stage==='delete'){
-   const i=site.draft.findIndex(x=>x.key===m.key);if(i>=0)site.draft.splice(i,1);site.note=null;m.done='#add-part-definition';dialog().close();return;
+   const i=site.draft.findIndex(x=>x.key===m.key);if(i>=0)site.draft.splice(i,1);site.note=null;m.done='#add-part-definition';dialog().close();closePreset();return;
   }
   const body=$('#dialog-body'),name=body.querySelector('[name=name]').value,category=body.querySelector('[name=category]').value;
   const error=itemError(name,category,m.key);if(error){$('#modal-error').textContent=error;return;}
   if(m.key){const x=site.draft.find(y=>y.key===m.key);if(x){x.name=name.trim();x.category=category;}m.done=`[data-order-id="${attr(m.key)}"] .preset-name-edit`;}
   else{const key='new:'+(++site.seq);site.draft.push({key,id:null,name:name.trim(),category,orig:null});m.done=`[data-order-id="${key}"] .preset-name-edit`;}
-  site.note=null;dialog().close();
+  site.note=null;dialog().close();closePreset(); // close イベントを待たず、描き直しまで同期で終える
  }
  // ダイアログが閉じたとき（反映・キャンセル・×・Escape・背景）。反映済みなら描き直して、行へ focus を戻す。
  function closePreset(){
