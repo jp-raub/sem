@@ -377,4 +377,22 @@ create_ui=view.split('全体管理者によるイベント作成',1)[1]
 assert "fetch('/api/ui/events'" in create_ui and "fetch('/api/auth/csrf'" in create_ui and 'localStorage' not in create_ui and 'sessionStorage' not in create_ui and 'randomUUID' in create_ui  # 保存は製品APIだけ。Web Storageを使わず、operationIdはクライアントで生成
 assert "'/api/ui/event-creation/editor'" in (web/'ProductUI/authentication.js').read_text() and 'person.isAdmin' in (web/'ProductUI/authentication.js').read_text()
 assert 'event-view' not in (web/'wwwroot/index.html').read_text() and not (web/'wwwroot/event-view.js').exists()  # 製品UIはdemoの配布物へ含めない
+# 担当管理者によるイベント概要の保存API（WP09 PR②）。実認証モード（MapSemEventOverview）だけ・担当／全体管理者をDBで毎回確認・非担当は404・版照合の条件付き更新・内容を監査へ書かない・画像／担当／フェーズは触らない・migrationなし。
+overview_service=(web/'Runtime/EventOverviewEditService.cs').read_text()
+overview_endpoints=(web/'Runtime/EventOverviewEditEndpoints.cs').read_text()
+overview_reader=(web/'Runtime/EventOverviewReader.cs').read_text()
+assert 'MapSemEventOverviewEdit' in overview_reader and 'MapSemEventOverviewEdit' not in program and 'EventOverviewEdit' not in program and 'AddScoped<EventOverviewEditService>' in create_endpoints  # 概要の保存は既存の概要読取の登録の中（実認証モードだけ）。demoと製品Program.csには現れない
+assert overview_endpoints.count('MapPost')==1 and '/api/ui/events/{id}/overview"' in overview_endpoints and 'MapGet' not in overview_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in overview_endpoints
+assert 'ProfileEditEndpoints.Session' in overview_endpoints and 'JsonPostBoundary.ReadAsync' in overview_endpoints and 'TryEnter("event-overview-save:"' in overview_endpoints and 'AuthorizeAsync' in overview_endpoints and 'StatusCodes.Status404NotFound' in overview_endpoints  # 通常セッション＋共通のPOST境界＋ユーザー別の流量制限＋入力検査より先の権限確認（非担当は404）
+assert 'u.IsAdmin' in overview_service and 'x.Admins' in overview_service and 'u.Enabled' in overview_service and 'u.EmailConfirmed' in overview_service and 'u.SecurityStamp == s.Stamp' in overview_service and 'RevokedAuthSessions' in overview_service and 'ClaimTypes' not in overview_service and 'IsInRole' not in overview_service  # 担当／全体管理者はDBで毎回確認（claim・ロールを信用しない）
+assert 'BeginTransaction(deferred: false)' in overview_service and 'RollbackAsync' in overview_service and 'ExecuteUpdateAsync' in overview_service and 'RowVersion == input.ExpectedVersion' in overview_service and 'rows != 1' in overview_service  # BEGIN IMMEDIATE＋版照合の条件付き更新（1行確認）＋全体Rollback
+overview_code=''.join(l for l in overview_service.splitlines(True) if not l.strip().startswith('//'))
+assert 'new Audit {' in overview_code and not any(w in overview_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Title','Description','Location','Announcement'))  # Auditsへ内容を書かない
+for forbidden in ('.EventHeaderImages','.EventAdmins','db.Phases','ManualPhaseOverride','PhaseKind','ExecuteDeleteAsync','EventPartDefinitions.Add','EventSpectators.Add','SongParts.Add','.Remove('):
+    assert forbidden not in overview_code, forbidden  # 画像・担当・フェーズ・参加者・パート・手動切替を書かない・消さない
+for source in (overview_service, overview_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+assert 'dotnet run --project tests/Sem.EventAdmin.Checks -c Release' in workflow and (root/'docs/ui/EVENT-OVERVIEW-SAVE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/OverviewChecks.cs').exists()
+overview_ui=view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0]
+assert "'/api/auth/csrf'" in overview_ui and "'/overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
