@@ -138,6 +138,8 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const d = g.getImageData(Math.floor(canvas.width * 0.75), Math.floor(canvas.height / 2), 1, 1).data;
   return { r: d[0], g: d[1], b: d[2], w: img.naturalWidth, h: img.naturalHeight };
  }, selector);
+ // 条件が満たされるまで繰り返し取得する（固定時間の待ちにしない）。上限までに満たされなければ最後の値を返し、呼び出し側の check が失敗する。
+ const poll = async (read, ok, limit = 15000) => { const end = Date.now() + limit; let value = await read(); while (!ok(value) && Date.now() < end) { await sleep(100); value = await read(); } return value; };
  const near = (p, rgb, tolerance = 14) => !!p && Math.abs(p.r - rgb[0]) <= tolerance && Math.abs(p.g - rgb[1]) <= tolerance && Math.abs(p.b - rgb[2]) <= tolerance;
  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
  const setFile = (name, mimeType, buffer) => page.locator('#profile-icon-file').setInputFiles({ name, mimeType, buffer });
@@ -684,7 +686,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const requests = count('POST', '/api/ui/profile/image');
   await setFile(name, type, buffer);
   await waitNote('画像を保存しました');
-  const pixel = await (async () => { await page.waitForSelector('#icon-preview img'); await sleep(150); return centerPixel('#icon-preview img'); })();
+  const pixel = await (async () => { await page.waitForSelector('#icon-preview img'); return poll(() => centerPixel('#icon-preview img'), p => near(p, hex(color))); })();
   const stored = await storedImage();
   const info = stored.body && parsePng(stored.body);
   check(count('POST', '/api/ui/profile/image') === requests + 1, label + '：選択の時点で画像を1回だけ送信');
@@ -779,8 +781,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await setFile('s.png', 'image/png', smallPng);
  await waitNote('他の画面や操作で更新');
  await page.waitForSelector('#icon-preview img');
- await sleep(150);
- check(near(await centerPixel('#icon-preview img'), [170, 34, 170], 20), '画像409：最新の画像（読取API）を表示し、選択した画像で上書きしない');
+ check(near(await poll(() => centerPixel('#icon-preview img'), p => near(p, [170, 34, 170], 20)), [170, 34, 170], 20), '画像409：最新の画像（読取API）を表示し、選択した画像で上書きしない');
  // 画像の削除（既定アイコンへ）：即時に削除し、絵文字（文面）は保存しない
  const beforeDelete = (await editorRead()).json, versionBeforeDelete = beforeDelete.imageVersion;
  await paceImage(1);
