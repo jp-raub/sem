@@ -208,7 +208,9 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.waitForSelector(`[data-account-row="${ADMIN}"]`);
    check(await admin.page.locator('#admin-users tbody tr').count() === 100, '前のページへ戻れる');
    // 既存の招待台帳（同じ画面）を壊さない。
-   check(await admin.page.locator('.invitation-admin-ledger').count() === 1 && await admin.page.locator('#unconnected-scope').textContent().then(t => t.includes('アカウント表の閲覧') && t.includes('まだ接続していません')), '同じ画面の招待台帳と未接続範囲の案内が残る');
+   check(await admin.page.locator('.invitation-admin-ledger').count() === 1 && await admin.page.locator('#unconnected-scope').textContent().then(t => t.includes('アカウント表の閲覧') && t.includes('演奏パートのプリセットの管理は接続済み') && t.includes('まだ接続していません')), '同じ画面の招待台帳と未接続範囲の案内が残る（プリセットは接続済みの表記）');
+   // 合成認証ホストにはプリセットのAPIが無いため、プリセット区画は0件ではなく読込失敗として示し、編集入口を出さない（実製品ホストでの動作は event-admin-browser.cjs で確認）。
+   check(await admin.page.locator('#admin-presets #retry-admin-presets').count() === 1 && (await admin.page.locator('#admin-presets [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#begin-site').count() === 0, 'プリセット区画は取得失敗を0件と偽らず、編集入口を出さない（合成ホストにAPIなし）');
   }
 
   // ---- 3. 復旧が不可能な対象の入口は無効（特権・自分自身・停止中・メール未確認） ----
@@ -458,6 +460,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
      for (const p of [reference, admin.page]) await p.setViewportSize({ width, height: 900 });
      await appearanceReady(reference, scheme); await appearanceReady(admin.page, scheme); await admin.page.mouse.move(1, 1); await reference.mouse.move(1, 1); await admin.page.waitForTimeout(stage === 'table' ? 50 : 400);
+     for (const p of [admin.page, reference]) await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending')); // 色遷移の完了を条件待ち
      await compare(stage, label, width, scheme);
     }
     if (stage !== 'table') { await closeModal(admin); await reference.evaluate(() => document.querySelector('#dialog').close()); }

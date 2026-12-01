@@ -239,6 +239,9 @@ for source in (root/'src').rglob('*.cs'):
 assert '/api/ui/admin/users' in fixture_host and 'SEM_ADMIN_USERS_FIXTURE' in fixture_host
 assert 'SEM_FOCUSED_ADMIN_USERS: ' in workflow and './admin-users-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and 'dotnet run --project tests/Sem.AdminUsers.Checks -c Release' in workflow
 assert (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').exists()
+# 演奏パートのプリセット編集（WP11 PR②）：読取は既存の編集用GET、確定は全件置換の1要求（POST /api/ui/part-presets）。新しいJSファイルは作らず、下書きはメモリだけ。
+assert "'/api/ui/event-creation/editor'" in admin_view and "'/api/ui/part-presets'" in admin_view and 'operationId' in admin_view and 'SemEventView.createValid' in admin_view
+assert "SemAdminUsers.editing()" in (web/'ProductUI/authentication.js').read_text()  # 編集中は自動再取得・フォーカス復帰で下書きを上書きしない
 # 特権初期設定の確認リンクを開く画面の接続（WP05 PR④c）。専用ビュー（setup-view.js）は /api/setup/* の確認・状態・options・完了だけを呼ぶ。初期設定の開始（作成・発行）は画面にもHTTPにも無い（運用者コマンドだけ）。
 setup_view=(web/'ProductUI/setup-view.js').read_text()
 assert 'navigator.credentials.create' in setup_view and 'PublicKeyCredential.parseCreationOptionsFromJSON' in setup_view and 'toJSON()' in setup_view
