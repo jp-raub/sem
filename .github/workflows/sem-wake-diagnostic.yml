@@ -1,0 +1,68 @@
+name: Temporary SEM wake diagnostics
+on:
+  push:
+    branches: [diagnostics/sem-wake-20261201]
+    paths: [.github/workflows/sem-wake-diagnostic.yml]
+permissions: {}
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check configuration and authenticated delivery without revealing secrets
+        env:
+          SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}
+          SEM_WAKE_KEY: ${{ secrets.SEM_WAKE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import hmac
+          import json
+          import os
+          import re
+          import secrets
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          url = os.environ.get('SEM_WAKE_URL', '')
+          key = os.environ.get('SEM_WAKE_KEY', '')
+          expected = 'https://sem-cd-wake.raub.jp/wake'
+          url_ok = url == expected
+          key_ok = bool(re.fullmatch(r'[0-9a-f]{64}', key))
+          print('URL matches expected:', url_ok)
+          print('Key has required format:', key_ok)
+          if not url_ok:
+              print('URL matches after whitespace trim:', url.strip() == expected)
+          if not key_ok:
+              print('Key has required format after whitespace trim:', bool(re.fullmatch(r'[0-9a-f]{64}', key.strip())))
+          if not url_ok or not key_ok:
+              print('Diagnostic result: configuration invalid; request not sent')
+              sys.exit(1)
+
+          body = json.dumps({'timestamp': int(time.time()), 'nonce': secrets.token_hex(16)}, separators=(',', ':')).encode('ascii')
+          signature = hmac.new(bytes.fromhex(key), body, hashlib.sha256).hexdigest()
+          request = urllib.request.Request(expected, data=body, method='POST', headers={'Content-Type': 'application/json', 'X-SEM-Signature': signature})
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          try:
+              with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
+                  status = response.status
+              print('HTTPS status:', status)
+              if status != 202:
+                  sys.exit(1)
+              print('Diagnostic result: notification accepted; deployment requires separate verification')
+          except urllib.error.HTTPError as error:
+              print('HTTPS status:', error.code)
+              sys.exit(1)
+          except urllib.error.URLError as error:
+              print('Connection error category:', type(error.reason).__name__)
+              sys.exit(1)
+          except Exception as error:
+              print('Error category:', type(error).__name__)
+              sys.exit(1)
+          PY
