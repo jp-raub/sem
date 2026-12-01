@@ -129,19 +129,36 @@ def observe(c, fetch=fresh_json, clock=time.monotonic, wait=time.sleep, budget=7
     return {'state': 'unconfirmed', 'samples': consecutive, 'reason': last}
 
 
+def validate_trigger(event):
+    """Validate the trusted event context independently of the candidate identity."""
+    if not isinstance(event, dict) or not isinstance(event.get('workflow_run'), dict):
+        raise ObservationError('INVALID_TRIGGER')
+    run = event['workflow_run']
+    repository = run.get('repository')
+    head_repository = run.get('head_repository')
+    if (not isinstance(repository, dict) or not isinstance(head_repository, dict)
+        or repository.get('full_name') != 'jp-raub/sem'
+        or head_repository.get('full_name') != 'jp-raub/sem'
+        or run.get('event') != 'workflow_run' or run.get('head_branch') != 'main'
+        or run.get('status') != 'completed' or run.get('conclusion') != 'success'
+        or type(run.get('id')) is not int or run['id'] < 1
+        or type(run.get('run_attempt')) is not int or run['run_attempt'] < 1
+        or not isinstance(run.get('head_sha'), str)
+        or not re.fullmatch(r'[0-9a-f]{40}', run['head_sha'])):
+        raise ObservationError('INVALID_TRIGGER')
+    return run
+
+
 def eligible(github, event):
+    # Wake still requires exact event identity; runtime observation may use the
+    # current candidate independently after validating its event context.
+    run = validate_trigger(event) if event is not None else None
     c = github.latest() # Same formal eligibility / current-main / release / run checks as updater.
     if c is None:
         raise ObservationError('NO_ELIGIBLE_CURRENT_CANDIDATE')
-    if event is not None:
-        run = event.get('workflow_run', {})
-        if (run.get('repository', {}).get('full_name') != 'jp-raub/sem'
-            or run.get('head_repository', {}).get('full_name') != 'jp-raub/sem'
-            or run.get('event') != 'workflow_run' or run.get('head_branch') != 'main'
-            or run.get('status') != 'completed' or run.get('conclusion') != 'success'
-            or run.get('id') != c['publication_run'] or run.get('run_attempt') != c['publication_attempt']
-            or run.get('head_sha') != c['commit']):
-            raise ObservationError('TRIGGER_NOT_CURRENT_CANDIDATE')
+    if run is not None and (run['id'] != c['publication_run']
+        or run['run_attempt'] != c['publication_attempt'] or run['head_sha'] != c['commit']):
+        raise ObservationError('TRIGGER_NOT_CURRENT_CANDIDATE')
     return c
 
 
@@ -203,16 +220,18 @@ def main():
         if event_name not in {'workflow_run', 'workflow_dispatch'}:
             raise ObservationError('WRONG_EVENT')
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()) if event_name == 'workflow_run' else None
+        if event is not None:
+            validate_trigger(event)
         origin = configured_origin() # 設定なしで別の既定ホストへ送信しない。
         gh = GitHub(os.environ.get('GH_TOKEN'))
         stage = 'initial_candidate'
-        c = eligible(gh, event)
+        c = eligible(gh, None)
         report.update(expected=expected_identity(c), image=c['image'])
         print('Image publication verified; waiting for public runtime (up to 12 minutes).')
         stage = 'runtime_observation'
         report.update(observe(c, fetch=lambda path, probe: fresh_json(path, probe, origin=origin)))
         stage = 'final_candidate'
-        if report['state'] == 'runtime-match' and eligible(gh, event) != c:
+        if report['state'] == 'runtime-match' and eligible(gh, None) != c:
             raise ObservationError('CANDIDATE_CHANGED_DURING_OBSERVATION')
     except ObservationError as error:
         report.update(state='unconfirmed', reason=str(error))

@@ -73,6 +73,102 @@ class Checks(unittest.TestCase):
         for key,val in [('id',9),('run_attempt',4),('head_sha','c'*40),('conclusion','failure'),('event','pull_request')]:
             event=self.event();event['workflow_run'][key]=val
             with self.assertRaises(observe.ObservationError):observe.eligible(GH(),event)
+    def test_invalid_trigger_is_not_a_superseded_candidate(self):
+        class GH:
+            def latest(self):
+                self.fail('invalid event must fail before candidate request')
+        for key, value in [('id', True), ('run_attempt', 0), ('head_sha', 'bad'),
+                           ('head_repository', None), ('conclusion', 'failure')]:
+            event = self.event()
+            event['workflow_run'][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(observe.ObservationError, '^INVALID_TRIGGER$'):
+                observe.eligible(GH(), event)
+
+    def test_stale_trigger_observes_current_candidate_without_weakening_final_check(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before = os.getcwd()
+            try:
+                os.chdir(folder)
+                event = self.event()
+                event['workflow_run']['id'] = 9  # valid old run, not current publication
+                Path('event.json').write_text(json.dumps(event))
+                env = {'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_run',
+                       'GITHUB_EVENT_PATH':str(Path(folder)/'event.json'), 'SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                with patch.dict(os.environ, env, clear=True), patch('observe.GitHub'), \
+                     patch('observe.eligible', side_effect=[C, C]) as eligible, \
+                     patch('observe.observe', return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(observe.main(), 0)
+                    self.assertEqual(eligible.call_count, 2)
+                    self.assertTrue(all(call.args[1] is None for call in eligible.call_args_list))
+                self.assertEqual(json.loads(Path('verification/runtime-observation.json').read_text())['state'], 'runtime-match')
+            finally:
+                os.chdir(before)
+
+    def test_stale_trigger_with_real_candidate_logic_and_three_fresh_samples(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before = os.getcwd()
+            try:
+                os.chdir(folder)
+                event = self.event()
+                event['workflow_run']['id'] = 9
+                Path('event.json').write_text(json.dumps(event))
+                env = {'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_run',
+                       'GITHUB_EVENT_PATH':str(Path(folder)/'event.json'), 'SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                tick = [0]
+                real_observe = observe.observe
+                def simulate(c, fetch):
+                    return real_observe(c, fetch, clock=lambda:tick[0],
+                                        wait=lambda seconds:tick.__setitem__(0,tick[0]+seconds), budget=100)
+                with patch.dict(os.environ,env,clear=True), patch('observe.GitHub') as gh, \
+                     patch('observe.fresh_json', side_effect=lambda path,nonce,origin:self.good(path,nonce)), \
+                     patch('observe.observe', side_effect=simulate), contextlib.redirect_stdout(io.StringIO()):
+                    gh.return_value.latest.return_value = C
+                    self.assertEqual(observe.main(),0)
+                    self.assertEqual(gh.return_value.latest.call_count,2)
+                report = json.loads(Path('verification/runtime-observation.json').read_text())
+                self.assertEqual((report['state'],report['samples']), ('runtime-match',3))
+            finally:
+                os.chdir(before)
+
+    def test_final_current_candidate_change_is_unconfirmed(self):
+        changed = dict(C, commit='c'*40)
+        with tempfile.TemporaryDirectory() as folder:
+            before = os.getcwd()
+            try:
+                os.chdir(folder)
+                env = {'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch',
+                       'SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                with patch.dict(os.environ, env, clear=True), patch('observe.GitHub'), \
+                     patch('observe.eligible', side_effect=[C, changed]), \
+                     patch('observe.observe', return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(observe.main(), 1)
+                result = json.loads(Path('verification/runtime-observation.json').read_text())
+                self.assertEqual(result['state'], 'unconfirmed')
+                self.assertEqual(result['reason'], 'CANDIDATE_CHANGED_DURING_OBSERVATION')
+            finally:
+                os.chdir(before)
+
+    def test_bad_trigger_cannot_observe_an_unrelated_event(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before = os.getcwd()
+            try:
+                os.chdir(folder)
+                event = self.event()
+                event['workflow_run']['head_repository']['full_name'] = 'someone/else'
+                Path('event.json').write_text(json.dumps(event))
+                env = {'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_run',
+                       'GITHUB_EVENT_PATH':str(Path(folder)/'event.json'), 'SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                with patch.dict(os.environ, env, clear=True), patch('observe.GitHub') as gh, \
+                     patch('observe.observe') as runtime, contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(observe.main(), 1)
+                    gh.assert_not_called()
+                    runtime.assert_not_called()
+                self.assertEqual(json.loads(Path('verification/runtime-observation.json').read_text())['reason'], 'INVALID_TRIGGER')
+            finally:
+                os.chdir(before)
+
     def test_no_eligible_candidate(self):
         class GH:
             def latest(self):return None
@@ -251,7 +347,7 @@ class Checks(unittest.TestCase):
         self.assertIn('SEM_PUBLIC_ORIGIN: ${{ secrets.SEM_PUBLIC_ORIGIN }}',observer)
         self.assertLess(observer.index('run: python3 scripts/cd/wake_candidate.py'), observer.index('run: python3 scripts/cd/wake_notify.py'))
         self.assertLess(observer.index('run: python3 scripts/cd/wake_notify.py'), observer.index('run: python3 scripts/cd/observe.py'))
-        self.assertIn("if: github.event_name == 'workflow_run' && steps.candidate.outcome == 'success'",observer)
+        self.assertIn("if: github.event_name == 'workflow_run' && steps.candidate.outcome == 'success' && steps.candidate.outputs.decision == 'notify'",observer)
         self.assertIn('continue-on-error: true',observer)
         self.assertIn("if: ${{ always() && (steps.candidate.outcome == 'failure' || steps.notify.outcome == 'failure') }}",observer)
         self.assertIn('SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}',observer)

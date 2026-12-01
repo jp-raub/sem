@@ -15,8 +15,19 @@ def main():
                 or not os.environ.get('GH_TOKEN')):
             raise ObservationError('INVALID_CONTEXT')
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-        eligible(GitHub(os.environ['GH_TOKEN']), event)
-        print('正式な配布候補を確認しました。通知へ進みます。')
+        try:
+            eligible(GitHub(os.environ['GH_TOKEN']), event)
+            decision = 'notify'
+        except ObservationError as error:
+            if str(error) != 'TRIGGER_NOT_CURRENT_CANDIDATE':
+                raise
+            # Valid but different publication identity: never send a wake. The
+            # independent observer will verify the current candidate and runtime.
+            decision = 'not_current'
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+            out.write('decision=' + decision + '\n')
+        print('正式な配布候補を確認しました。通知へ進みます。' if decision == 'notify'
+              else '起動元は現在の配布候補ではないため通知を省略します。最新候補の反映を確認します。')
         return 0
     except (ObservationError, CDException, KeyError, TypeError, ValueError, OSError):
         # 失敗時に入力・URL・トークンや例外メッセージを出力しない。

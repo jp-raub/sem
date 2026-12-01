@@ -38,7 +38,7 @@ jobs:
       # 通知失敗時もフォールバックtimerによる反映を確認し、最後に失敗として報告する。
       - name: DXPへ更新確認を通知
         id: notify
-        if: github.event_name == 'workflow_run' && steps.candidate.outcome == 'success'
+        if: github.event_name == 'workflow_run' && steps.candidate.outcome == 'success' && steps.candidate.outputs.decision == 'notify'
         continue-on-error: true
         env:
           SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}
