@@ -199,7 +199,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.setViewportSize({ width: 1280, height: 900 });
 
  // ---- 10. demoには製品APIも製品UIも存在しない ----
- check([404, 405].includes((await context.request.get(demoBase + '/api/ui/event-creation/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events', { data: {} })).status()), 'demoに作成API・編集用読取は存在しない');
+ check([404, 405].includes((await context.request.get(demoBase + '/api/ui/event-creation/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events', { data: {} })).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/part-presets', { data: {} })).status()), 'demoに作成API・編集用読取・プリセット保存は存在しない');
  check(await reference.locator('script[src*="event-view"],script[src*="authentication"]').count() === 0, 'demoは製品UI（event-view／authentication）を読み込まない');
 
  // ---- 11. 画面・URL・console・保存領域に不要な情報を残さない ----
