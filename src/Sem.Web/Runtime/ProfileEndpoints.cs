@@ -15,5 +15,7 @@ public static class ProfileEndpoints {
   app.MapSemProfileEdit();
   // 本人専用の画像API（同じく実認証モードだけ）。
   app.MapSemProfileImage();
+ // 本人専用のプロフィールQR（発行・状態）と未ログイン向けの公開解決（同じく実認証モードだけ）。
+ app.MapSemProfileQr();
  }
 }

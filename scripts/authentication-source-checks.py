@@ -296,4 +296,28 @@ assert 'tests/Sem.ProfileImage' not in ''.join(p.read_text() for p in (root/'src
 sem_web_project=(web/'Sem.Web.csproj').read_text()
 assert 'Magick.NET-Q8-AnyCPU' in sem_web_project and all('Magick' not in (root/'src'/n/f'{n}.csproj').read_text() for n in ('Sem.Authentication','Sem.Storage','Sem.Hosting'))  # 画像ライブラリはSem.Webだけ
 assert 'dotnet run --project tests/Sem.ProfileImage.Checks -c Release' in workflow
+# プロフィールQR（WP07 PR①）。実認証モードだけ・本人の行だけ・平文トークンを保存／記録しない・resolveは読み取り専用・QRライブラリは ProfileQr*.cs だけ。受付QR（WP19）とは共用しない。
+qr_service=(web/'Runtime/ProfileQrService.cs').read_text()
+qr_endpoints=(web/'Runtime/ProfileQrEndpoints.cs').read_text()
+qr_svg=(web/'Runtime/ProfileQrSvg.cs').read_text()
+assert 'MapSemProfileQr' in (web/'Runtime/ProfileEndpoints.cs').read_text() and 'AddSemProfileQr' in edit_endpoints and 'ProfileQr' not in program  # QR APIは実認証モードの登録（MapSemProfiles／AddSemProfileEdit）の中だけ。製品Program.csは変更しない
+assert 'Qr' not in program.split('if (product is not null)')[0]  # demoの登録にQR APIを含めない
+assert 'Route = "/api/ui/profile/qr"' in qr_endpoints and 'ResolveRoute = "/api/ui/profile-qr/resolve"' in qr_endpoints and 'MapGet(Route' in qr_endpoints and qr_endpoints.count('MapPost(')==2 and qr_endpoints.count('RequireRateLimiting(')==3
+assert '{id' not in qr_endpoints and 'RouteValues' not in qr_endpoints and 'Request.Query[' not in qr_endpoints and 'Request.Query.' not in qr_endpoints and 'ProfileEditEndpoints.Session' in qr_endpoints and qr_endpoints.count('JsonPostBoundary.ReadAsync')==2  # 本人側は対象IDを受け取らない・通常セッション・共通のPOST境界
+assert 'Request.Host' not in qr_endpoints and 'Request.Host' not in qr_service and 'settings.PublicOrigin' in qr_endpoints  # 公開オリジンは設定済みの値だけ
+assert 'BeginTransaction(deferred: false)' in qr_service and 'RowVersion == expected' in qr_service and 'ExecuteUpdateAsync' in qr_service and 'SessionValidAsync' in qr_service and 'ProfileQRLinkIssued' in qr_service and 'ConcurrencyStamp' not in qr_service  # BEGIN IMMEDIATE＋条件付きUPDATE＋セッション再確認＋同じトランザクションの監査
+assert 'Prefix = "profile-qr:"' in qr_service and 'RandomNumberGenerator.GetBytes(32)' in qr_service and 'WebEncoders.Base64UrlEncode' in qr_service and 'HashOf(token)' in qr_service  # 接頭辞付きハッシュだけを保存。受付QR（EventParticipantQr）の表・接頭辞を使わない
+assert 'EventParticipantQr' not in qr_service and 'EventQrRead' not in qr_service and 'event-qr' not in qr_service
+resolve_body=qr_service.split('public async Task<ProfileQrPublicView?> ResolveAsync')[1]
+assert 'SaveChanges' not in resolve_body and 'ExecuteUpdate' not in resolve_body and 'ExecuteDelete' not in resolve_body and 'Audits' not in resolve_body and 'BeginTransaction(deferred: true)' in resolve_body  # 公開解決は読み取り専用（期限を延長しない）
+assert qr_service.count('db.Audits.Add(')==1 and 'Token' not in qr_service.split('db.Audits.Add(')[1].split(';')[0] and 'hash' not in qr_service.split('db.Audits.Add(')[1].split(';')[0]  # 監査へトークン・ハッシュを渡さない
+for source in (qr_service, qr_endpoints, qr_svg):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへトークンを出さない
+    assert 'FromQuery' not in source and 'Cookie' not in source  # トークンはURL・Cookieに置かない
+assert 'qrSvg = ProfileQrSvg.Create' in qr_endpoints and 'QrCode.EncodeText' in qr_svg and 'QrCode.Ecc.Quartile' in qr_svg and '<script' not in qr_svg and 'href' not in qr_svg  # QRはサーバー側のSVG（誤り訂正はM以上・固定構造）
+for source in (root/'src').rglob('*.cs'):
+    if '/obj/' in str(source) or source.name.startswith('ProfileQr'): continue
+    assert 'Net.Codecrete' not in source.read_text(), source  # QRライブラリの利用は ProfileQr*.cs だけ
+assert 'Net.Codecrete.QrCodeGenerator' in sem_web_project and all('Codecrete' not in (root/'src'/n/f'{n}.csproj').read_text() for n in ('Sem.Authentication','Sem.Storage','Sem.Hosting'))  # QRライブラリはSem.Webだけ
+assert (root/'docs/ui/PROFILE-QR-CONNECTION.ja.md').exists() and 'tests/Sem.ProfileEdit' not in ''.join(p.read_text() for p in (root/'src').rglob('*.cs') if '/obj/' not in str(p))
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
