@@ -444,6 +444,24 @@ assert "['タイムテーブル','概要','フェーズ']:['概要','フェー�
 assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
 assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
+# 担当管理者によるイベント設問管理API（WP13 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・設問IDの突き合わせ（消し忘れ＝削除にしない）・回答（EventQuestionAnswers）に書かない・値を読まない・SessionEvent.RowVersionを更新しない・物理削除しない・Auditsへ内容を書かない。
+q_service=(web/'Runtime/EventQuestionEditService.cs').read_text()
+q_endpoints=(web/'Runtime/EventQuestionEditEndpoints.cs').read_text()
+q_code=''.join(l for l in q_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemEventQuestions' in overview_reader and 'MapSemEventQuestions' not in program and 'EventQuestion' not in program and 'AddScoped<EventQuestionEditService>' in create_endpoints  # 設問管理は既存の概要読取の登録（実認証モードだけ）に載り、demoと製品Program.csには現れない
+assert q_endpoints.count('MapPost')==1 and q_endpoints.count('MapGet')==1 and '/api/ui/events/{id}/questions"' in q_endpoints and '/api/ui/events/{id}/questions/editor"' in q_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in q_endpoints and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in q_endpoints
+assert 'ProfileEditEndpoints.Session' in q_endpoints and 'JsonPostBoundary.ReadAsync' in q_endpoints and 'TryEnter("event-question-save:"' in q_endpoints and 'AuthorizeAsync' in q_endpoints and 'StatusCodes.Status404NotFound' in q_endpoints and 'BodyLimit = 32 * 1024' in q_endpoints and 'QuestionSaveUserPermitLimit' in create_endpoints
+assert 'u.IsAdmin' in q_service and 'x.Admins' in q_service and 'u.Enabled' in q_service and 'u.EmailConfirmed' in q_service and 'u.SecurityStamp == s.Stamp' in q_service and 'RevokedAuthSessions' in q_service  # 権限は毎回DB
+assert 'BeginTransaction(deferred: false)' in q_service and 'RollbackAsync' in q_service and 'ExecuteUpdateAsync' in q_service and 'count != 1' in q_service  # BEGIN IMMEDIATE・行数確認・巻き戻し
+assert '"questionId"' in q_service and 'live.Keys.Any(id => !deletedSet.Contains(id)' in q_service and '"questionAnswered"' in q_service and 'EventId == eventId' in q_service  # 設問Idの突き合わせ（消し忘れ＝削除にしない）・回答のある設問は409・イベント内に限る
+assert 'EventQuestionAnswers.Any(a => a.QuestionId == id)' in q_service  # 削除の更新条件にも「回答の行が無い」を含める（二重の防御）
+assert 'Guid.NewGuid()' in q_code and 'input.Id' not in q_code and 'EventId' not in ''.join(__import__('re').findall(r'record EventQuestionSaveInput[^;]*;',q_service))  # 新設問のIDはサーバー生成。入力にイベントIDを持たない
+for forbidden in ('Remove(','RemoveRange','ExecuteDeleteAsync','DELETE','EventQuestionAnswers.Add','EventQuestionAnswers.Remove','EventQuestionAnswers.Update','a.Value','.Value ','RowVersion','db.Phases','db.Songs','SongParts','EventPartDefinitions','db.EventAdmins','.EventAdmins.Add','EventThemePreferences','ExecuteUpdateAsync(u => u.SetProperty(x => x.'):
+    assert forbidden not in q_code, forbidden  # 物理削除しない・回答に書かない／値を読まない・SessionEvent.RowVersion・フェーズ・曲・担当管理者に触れない
+assert 'new Audit {' in q_code and not any(w in q_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Text','Name','Title','Value'))  # Auditsへ質問文などの内容を書かない
+for source in (q_service, q_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+assert (root/'docs/ui/EVENT-QUESTION-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/QuestionChecks.cs').exists()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()
