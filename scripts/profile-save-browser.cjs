@@ -148,6 +148,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  // ---- プロフィールQR（WP07 PR②）：本人の発行・再発行と、QRから開く未ログイン閲覧 ----
  // 発行は実サーバーで3回だけ（ユーザー別の流量制限 5回／10分に収める）。失敗系の応答は route.fulfill／abort で作り、実サーバーへは届かない。
  // 期限切れ・停止中・メール未確認は、合成DBを node:sqlite で書き換えて再現する（製品コード・合成認証ホストに検査専用の経路は足さない）。
+ const qrPageReset = async () => { await gotoProfile(); };
  async function qrSection() {
   const { DatabaseSync } = require('node:sqlite');
   const crypto = require('node:crypto');
@@ -862,6 +863,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await qrSection();
 
  // ---- 失効後の保存は401（再ログイン案内）。入力・旧画面を残さない ----
+ if (process.env.SEM_REPRO401 === '1') { await qrPageReset(); await page.route('**/api/auth/session', async r => { await sleep(3500); await r.continue().catch(() => {}); }); await page.waitForRequest(r => new URL(r.url()).pathname === '/api/auth/session', { timeout: 30000 }); }
  await openCached();
  await page.locator('[name=display]').fill('失効後の入力');
  const cookies = await context.cookies();
