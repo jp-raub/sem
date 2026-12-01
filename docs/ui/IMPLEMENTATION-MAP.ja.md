@@ -148,6 +148,10 @@ node scripts/ui-inventory-browser.cjs
 
 [概要保存の接続](EVENT-OVERVIEW-SAVE-CONNECTION.ja.md)。既存の概要編集モーダルの「下書きに反映」（メモリ上の下書き）と編集barの「変更を保存」を、`POST /api/ui/events/{id}/overview` へ接続する。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で保存でき、非担当・不明は同じ404。概要（`SessionEvents`）と配色（`EventThemePreferences`）を両方の版（編集用読取DTOへ追加した `version`・`themeVersion`）で照合して一括保存し、競合は409（下書きを保ったまま開き直して確認）、同じ内容の再送は200。`Audits` に `EventOverviewSaved`（内容は書かない）。migrationなし。**ヘッダー画像（保留）・フェーズ・パート・タイムテーブル・設問・担当管理者の保存は未接続のまま。** 検査は `tests/Sem.EventAdmin.Checks`（`OverviewChecks.cs`）・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
+## 担当管理者によるフェーズ管理（WP10 PR①：サーバーAPI）
+
+[フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/phases/editor`・`POST /api/ui/events/{id}/phases` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。手動切替・自動判定へ戻す・カスタムの作成／編集／論理削除を、フェーズ専用の内容版（`phaseVersion`。`SessionEvent.RowVersion` は動かさない）で照合して一括保存し、有効行は常に1つ、有効中の行の削除は409。判定は既存の `EventListReader.Effective` を再利用し、境界（有効化＝有効・無効化＝無効・開始＝閲覧）を合成検査で確認した。冪等性は `Audits.Id`（migrationなし）。Auditsへ変更内容を書かない（N04は未充足・WP14で判断）。**PR②（採用mockのフェーズ編集UIの接続）・通知予約との連動は未接続。**
+
 ## 本人プロフィール編集の入力UI
 
 [プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧は WP07 PR②で接続した**（[プロフィールQR接続](PROFILE-QR-CONNECTION.ja.md)。`GET`／`POST /api/ui/profile/qr`、`POST /api/ui/profile-qr/resolve`、`#/profile-qr`）。未接続として残るQRは受付QR（WP19）だけ。他人の編集・模擬保存・localStorage共有データは追加しない。

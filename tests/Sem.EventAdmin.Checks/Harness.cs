@@ -62,7 +62,7 @@ sealed class Harness : IAsyncDisposable
     public string CertHash = "";
     public string DbPath => Path.Combine(Dir, "event-admin.db");
 
-    public static async Task<Harness> StartAsync(Action<EventAdminOptions>? options = null)
+    public static async Task<Harness> StartAsync(Action<EventAdminOptions>? options = null, bool productReadLimit = false)
     {
         var h = new Harness { Dir = Path.Combine(Path.GetTempPath(), "sem-event-admin-checks-" + Guid.NewGuid().ToString("N")) };
         Directory.CreateDirectory(h.Dir);
@@ -81,9 +81,13 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite("Data Source=" + h.DbPath));
         builder.Services.AddSemNativeAuthentication(new AuthenticationSettings(h.Origin, Path.Combine(h.Dir, "keys")));
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
-        builder.Services.AddSemEventReads();
+        // 読取用の流量制限（製品は固定窓180/分・AddSemEventReads）。多数の読取を行う検査のため既定では同じ政策名の緩い制限に置き換え、productReadLimit のときだけ製品の制限を使う。
+        if (productReadLimit) builder.Services.AddSemEventReads();
+        else builder.Services.AddRateLimiter(o => o.AddPolicy(EventDetailEndpoints.ReadPolicy, c =>
+            System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 1_000_000, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
-        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; options?.Invoke(o); });
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
