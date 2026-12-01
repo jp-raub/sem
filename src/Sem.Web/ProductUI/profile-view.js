@@ -1,22 +1,23 @@
 'use strict';
-// 採用mockの本人／メンバー／コンパクトDOM。文面の保存・画像の即時保存／削除（WP06 PR③）は下の編集モーダル部。QRは未接続。
+// 採用mockの本人／メンバー／コンパクトDOM。文面の保存・画像の即時保存／削除（WP06 PR③）は下の編集モーダル部。
+// プロフィールQRの発行・再発行（本人の aside.profile-qr）とQRからの未ログイン閲覧（#/profile-qr）はWP07 PR②（下の「プロフィールQR」部）。
 window.SemProfileView=(()=>{
  const valid=v=>v&&['id','siteName','displayName','reading','callName','icon'].every(k=>typeof v[k]==='string')&&typeof v.own==='boolean'&&typeof v.hasImage==='boolean'&&Array.isArray(v.social)&&v.social.every(s=>typeof s.service==='string'&&typeof s.url==='string')&&Array.isArray(v.answers)&&v.answers.every(a=>typeof a.id==='string'&&typeof a.text==='string'&&['Text','YesNo'].includes(a.type)&&(a.value===null||typeof a.value==='string'))&&Array.isArray(v.registrations)&&v.registrations.every(e=>['id','title','phaseName','scheduledDate'].every(k=>typeof e[k]==='string')&&Number.isFinite(Date.parse(e.scheduledDate))&&typeof e.spectator==='boolean'&&Array.isArray(e.songs)&&e.songs.every(s=>['id','title','artist'].every(k=>typeof s[k]==='string')&&Array.isArray(s.parts)&&s.parts.every(p=>typeof p==='string')));
  function content(v,{esc,dateText,ownPage=false},compact=false){
-  const own=ownPage&&v.own;
+  const own=ownPage&&v.own;qr.fmt=dateText;
   const avatar=`<div class="profile-avatar${compact?' compact-avatar':''}">${v.hasImage?`<img src="/api/ui/profiles/${esc(encodeURIComponent(v.id))}/image" alt="プロフィールアイコン">`:esc(v.icon||'♬')}</div>`;
   const social=v.social.map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.service)}${compact?'':' ↗'}</a>`).join('');
   const answers=v.answers.map(a=>`${compact?'':'<div class="profile-answer">'}<h3>${esc(a.text)}</h3><p>${esc(a.value||'未回答').replace(/\n/g,'<br>')}</p>${compact?'':'</div>'}`).join('');
   if(compact)return `<section class="profile-card">${avatar}<h2>${esc(v.displayName)}</h2><p>${esc(v.reading)}</p><p>対面での呼び方：${esc(v.callName||v.displayName)}</p><div class="profile-socials">${social}</div>${answers}</section><div class="actions"><button type="button" id="profile-detail" data-profile-id="${esc(v.id)}" class="primary">詳細プロフィールへ</button></div>`;
   const card=`<section class="panel profile-card">${own?'':avatar}<p class="eyebrow">PLAYER PROFILE</p>${own?avatar:''}<p class="muted">${esc(v.reading||(own?'読み方未設定':''))}</p><h1>${esc(v.displayName)}</h1>${own?`<p>対面では <strong>${esc(v.callName||v.displayName)}</strong> と呼んでください</p><button id="edit-profile" class="primary">プロフィールを編集</button>`:`<p>対面での呼び方：${esc(v.callName||v.displayName)}</p>`}<h2>SNSアカウント</h2><div class="profile-socials">${social||(own?'<p class="tiny muted">SNSは未登録です。編集からサービスを選んで追加できます。</p>':'')}</div><h2>自己紹介</h2>${answers}${own?`<p><a id="member-profile-link" href="#/profiles/${esc(encodeURIComponent(v.id))}">公開時の表示を確認</a></p>`:''}</section>`;
   const history=`<section class="panel" id="profile-history"><h2>参加登録したイベント・曲・パート</h2><p class="tiny muted">演奏参加と観覧のみの申込みをまとめて表示しています。実際の出席・演奏を証明する履歴ではありません。閲覧できないイベントは表示しません。</p>${v.registrations.map(e=>`<article class="profile-event"><h3><a href="#/events/${esc(encodeURIComponent(e.id))}">${esc(e.title)}</a></h3><p class="tiny muted">${dateText(e.scheduledDate)} · ${esc(e.phaseName)}</p>${e.spectator?'<p><span class="badge">観覧のみ</span></p>':e.songs.map(s=>`<div class="profile-song"><strong>${esc(s.title)}</strong><span class="muted">${esc(s.artist)}</span><span>${s.parts.map(p=>`<span class="badge">${esc(p)}</span>`).join(' ')}</span></div>`).join('')}</article>`).join('')||'<p class="muted">表示できる参加登録履歴はありません。</p>'}</section>`;
-  const intro=`<div class="breadcrumb"><a href="#/">イベント一覧</a> / ${own?'自分のプロフィール':'メンバープロフィール'}</div><div class="notice tiny">ログインユーザー向けのプロフィール参照です。メール・認証情報は表示しません。本人画面では「プロフィールを編集」から文面の保存と画像の更新ができます。QR共有はまだ接続していません。</div>`;
-  return intro+(own?`<div class="profile-layout"><div>${card}${history}</div><aside class="panel profile-qr"><h2>プロフィールQR</h2><p class="tiny muted">発行・再発行・未ログイン共有はまだ接続していません。</p><button disabled>QR専用リンクを発行</button></aside></div>`:card+history)+`<p id="profile-scope" class="tiny muted">現在の登録候補を開催日時順で最大100件選び、閲覧権を確認して表示します。全履歴や出席実績の証明ではありません。参照だけで保存データは変更しません。</p><p id="auth-status" role="alert" hidden></p>`;
+  const intro=`<div class="breadcrumb"><a href="#/">イベント一覧</a> / ${own?'自分のプロフィール':'メンバープロフィール'}</div><div class="notice tiny">ログインユーザー向けのプロフィール参照です。メール・認証情報は表示しません。本人画面では「プロフィールを編集」から文面の保存と画像の更新ができます。プロフィールQR（24時間有効の専用リンク）は右（狭い画面では上）の欄から発行・再発行できます。</div>`;
+  return intro+(own?`<div class="profile-layout"><div>${card}${history}</div><aside class="panel profile-qr"><h2>プロフィールQR</h2><p class="tiny muted" role="status">QRの状態を確認しています。</p></aside></div>`:card+history)+`<p id="profile-scope" class="tiny muted">現在の登録候補を開催日時順で最大100件選び、閲覧権を確認して表示します。全履歴や出席実績の証明ではありません。参照だけで保存データは変更しません。</p><p id="auth-status" role="alert" hidden></p>`;
  }
- function bind(root,edit){if(edit&&root.querySelector('#edit-profile')){const b=root.querySelector('#edit-profile');b.onclick=edit;if(working>0){b.disabled=true;b.title='保存中です。完了後に開けます。';}}root.querySelectorAll('.profile-avatar img').forEach(i=>i.onerror=()=>{i.removeAttribute('src');i.alt='画像を表示できません';});}
+ function bind(root,edit){qrBind(root);if(edit&&root.querySelector('#edit-profile')){const b=root.querySelector('#edit-profile');b.onclick=edit;if(working>0){b.disabled=true;b.title='保存中です。完了後に開けます。';}}root.querySelectorAll('.profile-avatar img').forEach(i=>i.onerror=()=>{i.removeAttribute('src');i.alt='画像を表示できません';});}
  // ---- 編集モーダル（WP06 PR③）----
  // 文面は「プロフィールを保存」でだけ送信する。画像は選択・削除の時点で即時に保存し、文面の保存／取消とは独立。
- // 送信はモーダルを閉じても中断せず、結果は画面（#auth-status）で通知する。QR発行は未接続のまま。
+ // 送信はモーダルを閉じても中断せず、結果は画面（#auth-status）で通知する。
  const q=s=>document.querySelector(s),dlg=()=>q('#dialog');
  const services=['X','Facebook','Instagram','TikTok','YouTube','その他'];
  const IMAGE_LIMIT=10*1024*1024;
@@ -47,9 +48,9 @@ window.SemProfileView=(()=>{
   if(e.key!=='Tab')return;
   const controls=[...d.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length>0),index=controls.indexOf(document.activeElement);if(!controls.length){e.preventDefault();return;}if(index<0||!e.shiftKey&&index===controls.length-1||e.shiftKey&&index===0){e.preventDefault();controls[e.shiftKey?controls.length-1:0].focus();}
  });
- window.addEventListener('hashchange',()=>{notice=null;});
+ window.addEventListener('hashchange',()=>{notice=null;if(location.hash!=='#/profile')qrReset();});
 
- const EDITOR_NOTE='文面は「プロフィールを保存」を押したときだけ保存されます。キャンセル・閉じる・Escape・背景操作では文面の入力を破棄します。画像の選択・削除は選んだ時点で即時に保存され、文面の保存／取消とは別です。QR発行は未接続です。';
+ const EDITOR_NOTE='文面は「プロフィールを保存」を押したときだけ保存されます。キャンセル・閉じる・Escape・背景操作では文面の入力を破棄します。画像の選択・削除は選んだ時点で即時に保存され、文面の保存／取消とは別です。QRの発行・再発行はプロフィール画面のQR欄から行い、この保存とは別です。';
  const ICON_NOTE='JPEG・PNG・GIF・WebP、10MiBまで。選択するとすぐに保存し、中央を正方形に切り出して512px以下に縮小します。「既定アイコンに戻す」は保存済みの画像を即時に削除します。絵文字は文面と一緒に保存されます。';
  function editorContent(v,esc){const label=(text,field,key,required=false,extra='')=>`<label data-field-extra="" data-explicit-required="false"><span class="compact-caption">${esc(text)}<span class="field-status${required?' required':''}">${required?'必須':'任意'}</span></span>${key?`<span class="field-help" data-help-key="${key}"${extra?` data-extra-text="${esc(extra)}"`:''}><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span>`:''}${field}</label>`;
  return `<fieldset class="icon-editor"><legend>プロフィールアイコン</legend><div id="icon-preview" class="profile-avatar">${esc(v.icon||'♬')}</div>${label('画像を選択','<input id="profile-icon-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp">')}${label('または絵文字',`<input id="profile-icon-emoji" maxlength="8" value="${esc(v.icon)}">`)}<button type="button" id="reset-profile-icon">既定アイコンに戻す</button><p id="profile-icon-note" class="tiny muted" role="status">${esc(ICON_NOTE)}</p></fieldset>`+label('表示名',`<input name="display" maxlength="60" required value="${esc(v.displayName)}">`,'profile.display',true)+label('表示名の読み',`<input name="reading" maxlength="80" value="${esc(v.reading)}">`,'profile.reading',false,'ひらがなで指定します。カタカナは保存時にひらがなへ変換します。')+label('対面での呼び',`<input name="call" maxlength="60" value="${esc(v.callName)}">`,'profile.call',false,'ひらがな・カタカナで指定できます。')+'<fieldset><legend>SNSアカウント</legend><div id="profile-social-editor"></div><button type="button" id="add-profile-social">＋ SNSを追加</button></fieldset><div id="profile-service-questions">'+v.answers.map(a=>label(a.text,a.type==='YesNo'?`<select name="profile-${esc(a.id)}"><option value="">未回答</option><option value="YES" ${a.value==='YES'?'selected':''}>YES</option><option value="NO" ${a.value==='NO'?'selected':''}>NO</option></select>`:`<textarea name="profile-${esc(a.id)}" maxlength="1000">${esc(a.value??'')}</textarea>`)).join('')+`</div><p id="profile-editor-note" class="tiny muted" role="status">${esc(EDITOR_NOTE)}</p>`;}
@@ -248,5 +249,207 @@ window.SemProfileView=(()=>{
  root.querySelectorAll('input,textarea,select').forEach(x=>x.addEventListener('input',()=>x.removeAttribute('aria-invalid')));
  root.querySelectorAll('.field-help').forEach(help);bind(root);if(s.hasImage===false)paint(s);else purge(s.actor).then(()=>paint(s));q('#modal-submit').disabled=false;root.querySelector('[name=display]').focus();}
 
- return Object.freeze({valid,content,bind,editorValid,editorContent,bindEditor,closeEditor,submit,attach,takeNotice,busy:()=>working>0});
+ // ---- プロフィールQR（WP07 PR②）----
+ // 本人の発行・再発行（aside.profile-qr）：GET/POST /api/ui/profile/qr。QR画像とURLはサーバーが発行直後の応答で1回だけ返す。
+ // 平文URL・QR画像はこのクロージャのメモリだけに置く（DOM属性・URL・console・保存領域へ残さない）。再読込・ページ移動・失効・ログアウトで捨てる。
+ // 画像は data:image/svg+xml の <img> として表示する（SVGを文書へ埋め込まない。CSPの img-src data: に収まる）。
+ const QR_URL=/^https?:\/\/[^\s#]+\/#\/profile-qr\?token=([A-Za-z0-9_-]{43})$/;
+ const mk=(tag,props={},text)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);if(text!=null)e.textContent=text;return e;};
+ let qr={actor:null,epoch:0,loaded:false,loading:false,state:null,secret:null,busy:false,error:'',at:0,timer:0,fmt:null};
+ function qrReset(){clearTimeout(qr.timer);const epoch=qr.epoch+1,fmt=qr.fmt;qr={actor:null,epoch,loaded:false,loading:false,state:null,secret:null,busy:false,error:'',at:0,timer:0,fmt};}
+ const qrExpired=s=>!!s&&s.issued&&(s.expired||Date.parse(s.expiresAt)<=Date.now());
+ const qrStateValid=s=>!!s&&typeof s==='object'&&Object.keys(s).sort().join(',')==='expired,expiresAt,issued,issuedAt,version'&&typeof s.issued==='boolean'&&typeof s.expired==='boolean'&&isVersion(s.version)&&(s.issued?typeof s.issuedAt==='string'&&typeof s.expiresAt==='string'&&Number.isFinite(Date.parse(s.expiresAt)):s.issuedAt===null&&s.expiresAt===null);
+ // サーバーのSVG（固定構造）を再検査してから data URI にする。異常なら画像を出さない（URLの表示は続ける）。
+ function qrImage(svg){
+  if(typeof svg!=='string'||svg.length>262144||!svg.startsWith('<svg ')||/<script|<foreignObject|<image|<use|<style|\son[a-z]+\s*=|href|javascript:|data:|&#/i.test(svg))return null;
+  return'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+ }
+ function qrArm(){
+  clearTimeout(qr.timer);const s=qr.state;if(!qrStateValid(s)||!s.issued||qrExpired(s))return;
+  const epoch=qr.epoch,wait=Math.min(Date.parse(s.expiresAt)-Date.now()+50,2147483000);
+  qr.timer=setTimeout(()=>{if(epoch!==qr.epoch)return;if(Date.parse(s.expiresAt)>Date.now()){qrArm();return;}qr.state={...s,expired:true};qr.secret=null;qrPaint();},Math.max(wait,0));
+ }
+ function qrPaint(){
+  const aside=q('aside.profile-qr');if(!aside||location.hash!=='#/profile'||qr.actor!==ctx.actor())return;
+  const focus=document.activeElement?.id,selection=focus==='profile-qr-url'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
+  const nodes=[mk('h2',{},'プロフィールQR')],s=qr.state,fmt=qr.fmt||(x=>x);
+  if(!qr.loaded){
+   nodes.push(qr.error?mk('p',{class:'tiny muted',role:'alert'},qr.error):mk('p',{class:'tiny muted',role:'status'},'QRの状態を確認しています。'));
+   const issue=mk('button',{id:'issue-profile-qr',disabled:''},'QR専用リンクを発行');nodes.push(issue);
+  }else{
+   const expired=qrExpired(s),secret=!expired&&qr.secret?qr.secret:null;
+   if(secret?.img){const img=mk('img',{class:'dummy-qr',alt:'プロフィールQR（発行直後のみ表示）'});img.src=secret.img;nodes.push(img);}
+   nodes.push(mk('strong',{},secret?'発行直後の表示です':!s.issued?'未発行':expired?'失効済み':'発行済み（QRは再表示できません）'));
+   const enlarge=mk('button',{id:'enlarge-profile-qr',type:'button'},'QRを拡大する');if(!secret?.img||qr.busy){enlarge.disabled=true;}nodes.push(enlarge);
+   nodes.push(mk('p',{class:'tiny muted'},!s.issued?'QR専用リンクを発行すると、24時間だけ、ログインしていない人にも表示名・読み・対面での呼び方・SNS・自己紹介の回答だけを見せられます（メール・登録履歴・画像は含みません）。'
+    :secret?'このQRとURLは今だけ表示します。画面を閉じると再表示できません。閲覧しても期限は延長されません。'
+    :expired?'専用リンクの期限が切れています。新しいQRが必要な場合は再発行してください。'
+    :'QRとURLは発行直後だけ表示します。表示するには再発行してください（旧リンクは失効します）。'));
+   const issue=mk('button',{id:'issue-profile-qr',type:'button'},qr.busy?'発行しています…':s.issued?'QR専用リンクを再発行':'QR専用リンクを発行');if(qr.busy)issue.disabled=true;nodes.push(issue);
+   if(s.issued)nodes.push(mk('p',{class:'tiny'},'有効期限：'+fmt(s.expiresAt)+(expired?'（失効済み）':'')));
+   if(secret){
+    const label=mk('label',{},'QR専用URL'),input=mk('input',{id:'profile-qr-url',readonly:'',type:'text',autocomplete:'off',spellcheck:'false'});input.value=secret.url;label.append(input);nodes.push(label);
+    const open=mk('a',{id:'try-profile-qr',href:'#/profile-qr'},'専用リンクで表示を確認');nodes.push(open);
+   }
+  }
+  aside.replaceChildren(...nodes);
+  const issue=aside.querySelector('#issue-profile-qr'),enlarge=aside.querySelector('#enlarge-profile-qr'),open=aside.querySelector('#try-profile-qr'),input=aside.querySelector('#profile-qr-url');
+  if(issue)issue.onclick=()=>qrAsk();
+  if(enlarge)enlarge.onclick=qrEnlarge;
+  if(open)open.onclick=e=>{e.preventDefault();if(qr.secret){const t=QR_URL.exec(qr.secret.url);if(t)guestOpen(t[1]);}};
+  if(input)input.onfocus=()=>input.select();
+  if(focus&&focus!=='issue-profile-qr'){const target=aside.querySelector('#'+focus);if(target&&!target.disabled){target.focus();if(selection&&target.setSelectionRange&&selection[0]!==selection[1])target.setSelectionRange(selection[0],selection[1]);}}
+  else if(focus==='issue-profile-qr'&&issue&&!issue.disabled)issue.focus();
+ }
+ function qrBind(root){
+  const aside=root.querySelector?.('aside.profile-qr');if(!aside)return;
+  const actor=ctx.actor();if(!actor)return;
+  if(qr.actor!==actor){qrReset();qr.actor=actor;}
+  qrPaint();
+  if(!qr.loaded&&!qr.loading||qr.loaded&&!qr.busy&&Date.now()-qr.at>30000&&!qr.loading)qrLoad();
+ }
+ async function qrRead(){
+  try{
+   const r=await fetch('/api/ui/profile/qr',{cache:'no-store',credentials:'same-origin'});
+   if(r.status===401)return{status:401};if(!r.ok)return{status:r.status};
+   const t=await r.text();if(t.length>4096)return{status:0};const s=JSON.parse(t);
+   return qrStateValid(s)?{status:200,state:s}:{status:0};
+  }catch{return{status:0};}
+ }
+ async function qrLoad(){
+  const actor=qr.actor,epoch=qr.epoch;if(!actor||qr.loading)return;qr.loading=true;
+  const r=await qrRead();
+  if(epoch!==qr.epoch||ctx.actor()!==actor)return;
+  qr.loading=false;
+  if(r.status===401){qrReset();ctx.expired();return;}
+  if(r.state){
+   qr.state=r.state;qr.loaded=true;qr.error='';qr.at=Date.now();
+   if(qr.secret&&qr.secret.version!==r.state.version)qr.secret=null; // 他の画面で再発行された
+   qrArm();
+  }else if(!qr.loaded)qr.error=r.status===429?'QRの状態を取得する回数が多すぎます。しばらく待つと自動で再取得します。':'QRの状態を取得できませんでした。通信状態を確認してください（自動で再取得します）。';
+  qrPaint();
+ }
+ // 再発行は旧QR・旧リンクを失効させるので、既存のdialogで確認する。未発行・失効済みは確認なしで発行する。
+ function qrAsk(){
+  if(qr.busy||!qr.loaded||qr.actor!==ctx.actor()||dlg().open)return;
+  if(!qr.state.issued||qrExpired(qr.state)){qrIssue();return;}
+  ctx.dialogNotice('プロフィールQRを再発行','再発行すると、いまのQRと専用リンクは（期限内でも）すぐに使えなくなります。新しいQRとURLは発行直後の画面にだけ表示され、後から再表示できません。再発行しますか？');
+  dlg().dataset.profileQr='confirm';q('#cancel').hidden=false;q('#cancel').onclick=()=>dlg().close();q('#modal-submit').textContent='再発行する';q('#modal-submit').disabled=false;q('#modal-submit').focus();
+ }
+ q('#dialog').addEventListener('close',()=>{if(dlg().dataset.profileQr){delete dlg().dataset.profileQr;q('#cancel').onclick=null;q('#cancel').hidden=true;q('#modal-submit').disabled=false;q('#issue-profile-qr')?.focus();}});
+ function qrSubmit(){if(dlg().dataset.profileQr!=='confirm'||qr.busy)return;q('#modal-submit').disabled=true;dlg().close();qrIssue();}
+ function qrEnlarge(){
+  if(!qr.secret?.img||dlg().open)return;
+  ctx.dialogNotice('プロフィールQR','');
+  const wrap=mk('div',{class:'profile-qr-large'}),img=mk('img',{class:'dummy-qr',alt:'プロフィールQR（拡大）'});img.src=qr.secret.img;
+  wrap.append(img,mk('p',{},'有効期限 '+(qr.fmt||(x=>x))(qr.secret.expiresAt)),mk('p',{class:'tiny muted'},'このQRは今だけ表示します。閲覧しても期限は延長されません。'));
+  q('#dialog-body').replaceChildren(wrap);dlg().dataset.profileQr='large';
+ }
+ const QR_FAIL={403:'このログイン状態ではQRを発行できません。ログインし直してください。',429:'操作が多すぎます。しばらく待ってからもう一度お試しください。QRは発行されていません。',500:'QRを発行できませんでした。時間をおいてもう一度お試しください。'};
+ async function qrIssue(){
+  const actor=ctx.actor(),epoch=qr.epoch;if(!actor||qr.busy||!qr.loaded||qr.actor!==actor)return;
+  const expected=qr.state.version,reissue=qr.state.issued;
+  qr.busy=true;qrPaint(); // 送信中は押せない（二重クリックでも要求は1回）
+  try{
+   let r;
+   try{r=await send('POST','/api/ui/profile/qr',{'Content-Type':'application/json'},JSON.stringify({expectedVersion:expected}));}
+   catch(e){if(epoch!==qr.epoch)return;if(e.prep){announce(actor,'通信できませんでした。QRは発行していません。通信状態を確認してもう一度お試しください。');return;}qr.secret=null;await qrVerify(actor,epoch,expected);return;}
+   if(epoch!==qr.epoch||ctx.actor()!==actor)return;
+   const b=r.body;
+   if(r.status===200&&b&&isVersion(b.version)&&typeof b.issuedAt==='string'&&typeof b.expiresAt==='string'&&Number.isFinite(Date.parse(b.expiresAt))&&typeof b.url==='string'&&QR_URL.test(b.url)&&typeof b.qrSvg==='string'){
+    const img=qrImage(b.qrSvg);
+    qr.state={issued:true,issuedAt:b.issuedAt,expiresAt:b.expiresAt,expired:false,version:b.version};qr.at=Date.now();
+    qr.secret={url:b.url,img,expiresAt:b.expiresAt,version:b.version};qrArm();
+    announce(actor,(reissue?'QR専用リンクを再発行しました。旧QR・旧リンクは使えなくなりました。':'QR専用リンクを発行しました。')+'24時間有効で、この表示は今だけです。'+(img?'':'（QR画像を表示できなかったため、URLだけ表示しています。）'));
+    return;
+   }
+   if(r.status===401){qrReset();ctx.expired();return;}
+   if(r.status===409){qr.secret=null;announce(actor,'プロフィールQRが他の画面や操作で更新されています。QRは発行していません。最新の状態を取得したので、確認してからもう一度操作してください。');qr.loading=false;await qrLoad();return;}
+   if(QR_FAIL[r.status]){announce(actor,QR_FAIL[r.status]);return;}
+   qr.secret=null;await qrVerify(actor,epoch,expected);
+  }finally{if(epoch===qr.epoch){qr.busy=false;qrPaint();}}
+ }
+ // 結果不明（通信失敗・想定外の応答）：状態を取得し直し、版が進んでいれば「発行された可能性」を伝える（新しいURLは再表示できない）。
+ async function qrVerify(actor,epoch,expected){
+  const r=await qrRead();
+  if(epoch!==qr.epoch||ctx.actor()!==actor)return;
+  if(r.status===401){qrReset();ctx.expired();return;}
+  if(!r.state){announce(actor,'QRが発行されたかどうか確認できませんでした。通信状態を確認し、ページを開き直して状態を確認してください。');return;}
+  qr.state=r.state;qr.loaded=true;qr.at=Date.now();qrArm();
+  announce(actor,r.state.version===expected?'通信が途切れ、QRは発行されていません。もう一度お試しください。':'通信が途切れましたが、QRが発行された可能性があります。新しいURLは表示できないため、必要な場合は再発行してください（旧リンクは失効します）。');
+ }
+
+ // QRからの未ログイン閲覧（#/profile-qr）：フラグメントのtokenを読んで即座にURLから消し、メモリだけに保持して1回だけ解決する。
+ // 再読込・フォーカス復帰・自動更新では解決を繰り返さない（結果はメモリに保持し、再読込後はtokenを復元しない）。
+ const GUEST_ROUTE=/^#\/profile-qr(?:\?|$)/,TOKEN_FORM=/^[A-Za-z0-9_-]{43}$/;
+ const GUEST_DENIED='未ログイン閲覧には有効なQR専用リンクが必要です。リンクが不正または期限切れの場合は、再発行を依頼してください。';
+ let guest={gen:0,phase:'none',data:null,pending:null,timer:0,controller:null};
+ function guestReset(){clearTimeout(guest.timer);guest.controller?.abort();guest={gen:guest.gen+1,phase:'none',data:null,pending:null,timer:0,controller:null};}
+ // 本人画面の「専用リンクで表示を確認」：トークンはメモリで渡し、URLには置かない。
+ function guestOpen(token){if(!TOKEN_FORM.test(token))return;guest.pending=token;if(location.hash==='#/profile-qr')window.dispatchEvent(new HashChangeEvent('hashchange'));else location.hash='#/profile-qr';}
+ const guestDtoValid=v=>!!v&&typeof v==='object'&&['displayName','reading','callName','expiresAt'].every(k=>typeof v[k]==='string')&&Number.isFinite(Date.parse(v.expiresAt))&&Array.isArray(v.social)&&v.social.length<=64&&v.social.every(s=>!!s&&typeof s.service==='string'&&typeof s.url==='string')&&Array.isArray(v.answers)&&v.answers.length<=256&&v.answers.every(a=>!!a&&typeof a.text==='string'&&(a.value===null||typeof a.value==='string'));
+ const safeHref=u=>{try{const x=new URL(u);return(x.protocol==='https:'||x.protocol==='http:')&&!x.username&&!x.password?x.href:'';}catch{return'';}};
+ async function guestStart(token,app){
+  clearTimeout(guest.timer);guest.controller?.abort();const gen=++guest.gen,controller=new AbortController();guest.controller=controller;guest.data=null;
+  if(typeof token!=='string'||!TOKEN_FORM.test(token)){guest.phase='denied';return;}
+  guest.phase='loading';
+  let r;
+  try{
+   const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal:controller.signal});
+   if(!c.ok)throw 0;const j=await c.json();if(typeof j?.token!=='string')throw 0;
+   const res=await fetch('/api/ui/profile-qr/resolve',{method:'POST',cache:'no-store',credentials:'same-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':j.token},body:JSON.stringify({token})});
+   let body=null;if(res.status===200){const t=await res.text();if(t.length<=262144)body=JSON.parse(t);}
+   r={status:res.status,body};
+  }catch{r={status:0,body:null};}
+  token=null;
+  if(gen!==guest.gen)return;
+  if(r.status===200&&guestDtoValid(r.body)){guest.phase='ok';guest.data=r.body;const wait=Date.parse(r.body.expiresAt)-Date.now();if(wait<=0)guest.phase='denied';else guest.timer=setTimeout(()=>{if(gen!==guest.gen)return;guest.phase='denied';guest.data=null;guestPaint();},Math.min(wait+50,2147483000));}
+  else if(r.status===404)guest.phase='denied';
+  else if(r.status===429)guest.phase='throttled';
+  else guest.phase='error';
+  guestPaint();
+ }
+ function guestPaint(){
+  const app=q('#app');if(!app||!GUEST_ROUTE.test(location.hash))return;
+  const section=mk('section',{class:'panel guest-profile'}),h1=mk('h1',{},'QRからのプロフィール閲覧');section.append(h1);
+  const login=()=>mk('a',{href:'#/login'},'ログインする');
+  const note=(text,role)=>mk('p',{class:'notice qr-denied',role},text);
+  const phase=guest.phase;
+  if(phase==='loading')section.append(mk('p',{class:'tiny muted',role:'status'},'読み込んでいます。'));
+  else if(phase==='denied')section.append(note(GUEST_DENIED,'alert'),login());
+  else if(phase==='throttled')section.append(note('アクセスが多すぎます。しばらく待ってから、もう一度QRのリンクを開いてください。','alert'),login());
+  else if(phase==='error')section.append(note('通信できず、プロフィールを表示できませんでした。通信状態を確認して、もう一度QRのリンクを開いてください。','alert'),login());
+  else if(phase==='ok'){
+   const v=guest.data,fmt=guest.fmt||(x=>x);
+   section.append(mk('p',{class:'tiny muted'},'有効期限 '+fmt(v.expiresAt)+'。閲覧で期限は延長されません。'));
+   const card=mk('section',{class:'profile-card'});
+   card.append(mk('p',{class:'muted'},v.reading),mk('h2',{},v.displayName),mk('p',{},'対面での呼び方：'+(v.callName||v.displayName)),mk('h3',{},'SNSアカウント'));
+   const socials=mk('div',{class:'profile-socials'});
+   for(const s of v.social){const href=safeHref(s.url);if(!href)continue;const a=mk('a',{href,target:'_blank',rel:'noopener noreferrer'},s.service+' ↗');socials.append(a);}
+   if(!socials.childElementCount)socials.append(mk('span',{class:'muted'},'未登録'));
+   card.append(socials,mk('h3',{},'自己紹介'));
+   for(const a of v.answers){
+    const box=mk('div',{class:'profile-answer'}),p=mk('p');
+    (a.value||'未回答').split('\n').forEach((line,i)=>{if(i)p.append(document.createElement('br'));p.append(document.createTextNode(line));});
+    box.append(mk('strong',{},a.text),p);card.append(box);
+   }
+   card.append(mk('p',{class:'notice tiny'},'QR専用リンクによる表示です。イベントの登録履歴はログイン後、閲覧権限の範囲で表示します。'));
+   section.append(card,login());
+  }else section.append(mk('p',{class:'notice qr-denied',role:'status'},'QRのリンクを開くと、ここにプロフィールが表示されます。このページを再読み込みしたときは、リンクを開き直してください（リンクの情報はこのページに残しません）。'),login());
+  app.replaceChildren(section);
+ }
+ // 画面の入口（認証前に呼ぶ）。tokenはここでURLから消す。
+ function guestRender(app,hash,c){
+  guest.fmt=c?.dateText;
+  const at=hash.indexOf('?');
+  if(at>=0){
+   const supplied=new URLSearchParams(hash.slice(at+1)).get('token');
+   try{history.replaceState(history.state,'',location.pathname+location.search+'#/profile-qr');}catch{/* 消せない環境でもtokenは表示しない */}
+   guest.pending=null;guestStart(supplied,app);
+  }else if(guest.pending){const t=guest.pending;guest.pending=null;guestStart(t,app);}
+  else if(guest.phase==='none')guest.phase='notoken';
+  guestPaint();
+ }
+
+ return Object.freeze({valid,content,bind,editorValid,editorContent,bindEditor,closeEditor,submit,attach,takeNotice,busy:()=>working>0,reset:qrReset,qrSubmit,guestRoute:h=>GUEST_ROUTE.test(h),guestRender,guestReset});
 })();

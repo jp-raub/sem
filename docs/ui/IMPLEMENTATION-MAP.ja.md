@@ -5,7 +5,7 @@
 - 要件の正本はNotion「要件・整合性・テスト観点」。この資料は**実装用の画面・接続対応表**で、要件を追加・変更しない。
 - UI基準：`9cf8b031258fa1c9afe9668f54e61f002c4bce17` の `mock/`。`wwwroot` の171資産と読み込み順を保持する。
 - 機能の参照元：保全済み旧main `812b2784212e9015ecbbce31280e48cb0bc65e84`。**旧Razor画面・CSS・描画は戻さない**。旧コードの存在は新mainへの移植完了を意味しない。
-- 既定公開配置はUIデモ。明示実認証モードでは既存パスキー認証とDBの一覧・イベント詳細・プロフィール・本人アカウント・保存済み配色の参照を接続済み。メール、保存、参加登録、QR、通知は実接続前。`/about`、`/api/version` と公開版照合だけは実装済み。
+- 既定公開配置はUIデモ。明示実認証モードでは既存パスキー認証とDBの一覧・イベント詳細・プロフィール・本人アカウント・保存済み配色の参照を接続済み。メール、参加登録、通知、受付QRは実接続前（プロフィールの保存・プロフィールQRの発行・閲覧は接続済み）。`/about`、`/api/version` と公開版照合だけは実装済み。
 - `app.js` 単体で判断しない。`management-navigation.js` → `invitation-approval.js` → `invitation-administration.js` を含む、`index.html` の全ラッパー適用後を基準にする。
 
 ## 招待管理者の参照・入力接続
@@ -110,7 +110,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## プロフィールの参照接続
 
-[プロフィール接続の範囲と公開境界](PROFILE-READ-CONNECTION.ja.md)。固定mockの本人／メンバー／コンパクト表示と、閲覧権内の現在登録へ最小DTOを接続した。画像にも現認証・対象有効性を再確認する。プロフィール編集・画像更新・QR・未ログイン共有は未接続のままで、通常の個別承認依頼は作らない。既定公開配置はdemo、実volume未接触。
+[プロフィール接続の範囲と公開境界](PROFILE-READ-CONNECTION.ja.md)。固定mockの本人／メンバー／コンパクト表示と、閲覧権内の現在登録へ最小DTOを接続した。画像にも現認証・対象有効性を再確認する。この参照接続の時点では編集・画像更新・QR・未ログイン共有は未接続だった（編集・画像は下のWP06、プロフィールQRと未ログイン閲覧はWP07 PR②で接続済み）。通常の個別承認依頼は作らない。既定公開配置はdemo、実volume未接触。
 
 ## イベント概要の管理者入力UI
 
@@ -142,7 +142,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 本人プロフィール編集の入力UI
 
-[プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**QR発行・再発行は未接続のまま**（無効表示と未接続の明記を維持）。他人の編集・模擬保存・localStorage共有データは追加しない。
+[プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧は WP07 PR②で接続した**（[プロフィールQR接続](PROFILE-QR-CONNECTION.ja.md)。`GET`／`POST /api/ui/profile/qr`、`POST /api/ui/profile-qr/resolve`、`#/profile-qr`）。未接続として残るQRは受付QR（WP19）だけ。他人の編集・模擬保存・localStorage共有データは追加しない。
 
 ## 招待管理の本人参照と入力
 
