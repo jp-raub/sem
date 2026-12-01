@@ -432,6 +432,18 @@ assert 'KeyPrefix = "evt:"' in tt_service and 'ProfileQrService.Format' in tt_se
 for source in (tt_service, tt_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-TIMETABLE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/TimetableChecks.cs').exists() and 'TimetableChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text()
+# タイムテーブル編集UI（WP12 PR③）。製品API（GET .../timetable/editor・POST .../timetable）だけを使い、Web Storage・mockの模擬保存・デモ時計を使わない・曲名等はescして文字として表示する・
+# 連鎖計算のJS移植は表示専用（サーバーが最終判断）・保存順は概要→フェーズ→タイムテーブル（例外だけタイムテーブルが先）・編集中は自動再取得とフォーカス復帰の再取得を止める・新しいJSファイルを作らない。
+tt_ui=''.join(l for l in view.split('タイムテーブル編集（WP12 PR③）',1)[1].split(" const overviewKeys=",1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert "'/timetable/editor'" in tt_ui and "'timetable',cache" in tt_ui and 'createUuid()' in tt_ui and 'overviewSend(' in tt_ui  # 保存・取得は製品APIだけ。operationIdはクライアントで生成し、CSRFは概要・フェーズと同じ経路
+for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','innerText','insertAdjacentHTML','document.write','eval(','new Function'):
+    assert forbidden not in tt_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わない
+assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in tt_ui and 'esc(r.title+' in tt_ui  # 曲名・アーティスト・パート名は文字として表示する
+assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
+assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
+assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
+assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）
+assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()
@@ -453,7 +465,7 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventCreationService.cs': continue
     assert not _re.search(r'EventPartDefinitions\s*\.\s*(Add|AddRange|Remove|RemoveRange|Update|ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)\b', source_file.read_text()), source_file  # EventPartDefinitions を書く経路は作成API（EventCreationService）だけ
 assert (root/'docs/ui/PART-PRESET-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PresetChecks.cs').exists()
-overview_ui=view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0]
+overview_ui=''.join(l for l in view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0].splitlines(True) if not l.strip().startswith('//'))
 assert "'/api/auth/csrf'" in overview_ui and "path='overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
 # フェーズ設定のUI接続（WP10 PR②）。編集用取得と保存は製品APIだけ・phaseVersionとoperationIdを送る・名前はHTMLとして実行しない（escを通す）・デモ時計（日時で再評価）を使わない・並べ替えを作らない。
 phase_ui=''.join(l for l in view.split('フェーズ設定（WP10 PR②）',1)[1].split('const overviewKeys',1)[0].splitlines(True) if not l.strip().startswith('//'))

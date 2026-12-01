@@ -236,7 +236,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await ovEnter(OVEVT);
  check(await page.locator('#commit-edit').isDisabled() && (await page.locator('#dirty-label').textContent()).includes('変更はありません'), '編集modeに入った直後は変更なし・「変更を保存」は無効');
- check((await ovStatus()).includes('概要・配色・フェーズを保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
+ check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブルを保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
  const ov0 = JSON.stringify(ovRow(OVEVT)), ovTheme0 = ovTheme(OVEVT), guard0 = ovGuard(OVEVT), auditCount0 = count('Audits');
  await ovOpen();
  check(await page.locator('#modal-submit').isEnabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '概要モーダルの「下書きに反映」は有効');
@@ -467,7 +467,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
  check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
  check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
- check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズを保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
+ check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブルを保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
  check(await page.locator('#commit-edit').isDisabled() && (await phDirtyText()).includes('変更はありません'), 'フェーズに変更が無ければ「変更を保存」は無効');
  const phG0 = phGuard(PHEVT);
 
