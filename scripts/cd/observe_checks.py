@@ -150,6 +150,83 @@ class Checks(unittest.TestCase):
                     self.assertNotIn(TEST_ORIGIN,text)
                     self.assertNotIn('runtime.example.invalid',text)
             finally:os.chdir(before)
+    def test_candidate_failure_diagnostics_are_safe_and_fail_closed(self):
+        # A matched runtime is not success until the final candidate check succeeds.
+        cases = [
+            (observe.CDException('GitHub request failed; application unchanged'), 'GITHUB_REQUEST_FAILED'),
+            (observe.CDException('Candidate download failed'), 'CANDIDATE_DOWNLOAD_FAILED'),
+            (observe.CDException('private-secret-url'), 'OTHER_CD_ERROR'),
+            (KeyError('private-secret-url'), 'MISSING_REQUIRED_FIELD'),
+            (ValueError('private-secret-url'), 'INVALID_DATA'),
+            (OSError('private-secret-url'), 'SYSTEM_IO_ERROR'),
+        ]
+        for error, category in cases:
+            with self.subTest(category=category), tempfile.TemporaryDirectory() as folder:
+                before=os.getcwd()
+                try:
+                    os.chdir(folder)
+                    env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch',
+                         'SEM_PUBLIC_ORIGIN':TEST_ORIGIN,'GITHUB_STEP_SUMMARY':str(Path(folder)/'summary.md')}
+                    output=io.StringIO()
+                    with patch.dict(os.environ,env,clear=True), patch('observe.eligible',side_effect=[C,error]) as eligible, patch('observe.observe',return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), contextlib.redirect_stdout(output):
+                        self.assertEqual(observe.main(),1)
+                        self.assertEqual(eligible.call_count,2)
+                    artifact=Path('verification/runtime-observation.json').read_text()
+                    report=json.loads(artifact)
+                    self.assertEqual(report['state'],'unconfirmed')
+                    self.assertEqual(report['samples'],3)
+                    self.assertEqual(report['reason'],'CANDIDATE_VERIFICATION_UNAVAILABLE')
+                    self.assertEqual(report['verification_stage'],'final_candidate')
+                    self.assertEqual(report['verification_error'],category)
+                    for text in (output.getvalue(),Path(env['GITHUB_STEP_SUMMARY']).read_text(),artifact):
+                        self.assertNotIn('private-secret-url',text)
+                        self.assertNotIn(TEST_ORIGIN,text)
+                    self.assertIn('3回一致',output.getvalue())
+                finally:os.chdir(before)
+    def test_github_error_context_is_safely_classified(self):
+        # Exercise the real updater wrapper; suppressed context must not leak URL or body.
+        for code, category in [(401,'GITHUB_HTTP_401'),(403,'GITHUB_HTTP_403'),
+                               (404,'GITHUB_HTTP_404'),(429,'GITHUB_HTTP_429'),
+                               (502,'GITHUB_HTTP_5XX'),(418,'GITHUB_HTTP_OTHER_4XX')]:
+            with self.subTest(code=code), patch('updater.urllib.request.build_opener') as opener:
+                opener.return_value.open.side_effect=urllib.error.HTTPError('https://secret.invalid',code,'private-secret',{},None)
+                try:
+                    observe.GitHub().get('/repos/jp-raub/sem/test')
+                    self.fail('expected CDException')
+                except observe.CDException as error:
+                    self.assertEqual(observe.verification_error(error),category)
+        with patch('updater.urllib.request.build_opener') as opener:
+            opener.return_value.open.side_effect=urllib.error.URLError('private-secret')
+            try:
+                observe.GitHub().get('/repos/jp-raub/sem/test')
+                self.fail('expected CDException')
+            except observe.CDException as error:
+                self.assertEqual(observe.verification_error(error),'GITHUB_CONNECTION_ERROR')
+
+    def test_initial_candidate_failure_has_correct_stage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch','SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                with patch.dict(os.environ,env,clear=True), patch('observe.eligible',side_effect=KeyError('private-secret-url')), patch('observe.observe') as runtime, contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(observe.main(),1)
+                    runtime.assert_not_called()
+                report=json.loads(Path('verification/runtime-observation.json').read_text())
+                self.assertEqual(report['verification_stage'],'initial_candidate')
+                self.assertEqual(report['verification_error'],'MISSING_REQUIRED_FIELD')
+            finally:os.chdir(before)
+    def test_success_still_requires_final_candidate_revalidation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch','SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                with patch.dict(os.environ,env,clear=True), patch('observe.eligible',side_effect=[C,C]) as eligible, patch('observe.observe',return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(observe.main(),0)
+                    self.assertEqual(eligible.call_count,2)
+            finally:os.chdir(before)
+
     def test_mock_boundary_and_footer_are_explicit(self):
         root=Path(__file__).resolve().parents[2]
         source=(root/'src/Sem.Web/Program.cs').read_text()

@@ -145,8 +145,57 @@ def eligible(github, event):
     return c
 
 
+# Only fixed categories may appear in reports; never print an exception or response.
+def verification_error(error):
+    if isinstance(error, CDException):
+        # updater suppresses exception output but preserves its context for local classification.
+        # HTTPError is a URLError subclass; inspect its status first, never its text or URL.
+        prefix = {'GitHub request failed; application unchanged': 'GITHUB',
+                  'Candidate download failed': 'CANDIDATE_DOWNLOAD'}.get(str(error))
+        cause = error.__context__
+        if prefix and isinstance(cause, urllib.error.HTTPError):
+            if cause.code in (401, 403, 404, 429):
+                return prefix + '_HTTP_' + str(cause.code)
+            if isinstance(cause.code, int) and 500 <= cause.code <= 599:
+                return prefix + '_HTTP_5XX'
+            if isinstance(cause.code, int) and 400 <= cause.code <= 499:
+                return prefix + '_HTTP_OTHER_4XX'
+            return prefix + '_HTTP_OTHER'
+        if prefix and isinstance(cause, urllib.error.URLError):
+            return prefix + '_CONNECTION_ERROR'
+        if prefix and isinstance(cause, ValueError):
+            return prefix + '_INVALID_RESPONSE'
+        return {
+            'GitHub request failed; application unchanged': 'GITHUB_REQUEST_FAILED',
+            'Candidate download failed': 'CANDIDATE_DOWNLOAD_FAILED',
+            'API response limit exceeded': 'API_RESPONSE_LIMIT',
+            'Truncated jobs': 'TRUNCATED_JOBS',
+            'Invalid candidate keys': 'INVALID_CANDIDATE',
+            'Invalid candidate identity': 'INVALID_CANDIDATE',
+            'Invalid candidate run identity': 'INVALID_CANDIDATE',
+            'Candidate release identity mismatch': 'RELEASE_IDENTITY_MISMATCH',
+            'Integration identity mismatch': 'INTEGRATION_IDENTITY_MISMATCH',
+            'Integration is not eligible': 'INTEGRATION_NOT_ELIGIBLE',
+            'Publication is not successful': 'PUBLICATION_NOT_SUCCESSFUL',
+            'Candidate tag does not identify source commit': 'CANDIDATE_TAG_MISMATCH',
+            'Missing or invalid candidate asset': 'INVALID_CANDIDATE_ASSET',
+            'Candidate source mismatch': 'CANDIDATE_SOURCE_MISMATCH',
+            'Unexpected HTTP redirect': 'UNEXPECTED_REDIRECT',
+            'Unexpected API path': 'UNEXPECTED_API_PATH',
+            'Invalid release asset URL': 'INVALID_CANDIDATE_ASSET_URL',
+            'Unexpected asset host': 'UNEXPECTED_ASSET_HOST',
+            'Candidate exceeds limit': 'CANDIDATE_SIZE_LIMIT',
+        }.get(str(error), 'OTHER_CD_ERROR')
+    if isinstance(error, KeyError):
+        return 'MISSING_REQUIRED_FIELD'
+    if isinstance(error, (TypeError, ValueError)):
+        return 'INVALID_DATA'
+    return 'SYSTEM_IO_ERROR'
+
+
 def main():
     report = dict(state='unconfirmed', samples=0, reason='NOT_STARTED')
+    stage = 'setup'
     try:
         if os.environ.get('GITHUB_REPOSITORY') != 'jp-raub/sem':
             raise ObservationError('WRONG_REPOSITORY')
@@ -156,22 +205,30 @@ def main():
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()) if event_name == 'workflow_run' else None
         origin = configured_origin() # 設定なしで別の既定ホストへ送信しない。
         gh = GitHub(os.environ.get('GH_TOKEN'))
+        stage = 'initial_candidate'
         c = eligible(gh, event)
         report.update(expected=expected_identity(c), image=c['image'])
         print('Image publication verified; waiting for public runtime (up to 12 minutes).')
+        stage = 'runtime_observation'
         report.update(observe(c, fetch=lambda path, probe: fresh_json(path, probe, origin=origin)))
+        stage = 'final_candidate'
         if report['state'] == 'runtime-match' and eligible(gh, event) != c:
             raise ObservationError('CANDIDATE_CHANGED_DURING_OBSERVATION')
     except ObservationError as error:
         report.update(state='unconfirmed', reason=str(error))
-    except (CDException, KeyError, TypeError, ValueError, OSError):
-        report.update(state='unconfirmed', reason='CANDIDATE_VERIFICATION_UNAVAILABLE')
+    except (CDException, KeyError, TypeError, ValueError, OSError) as error:
+        report.update(state='unconfirmed', reason='CANDIDATE_VERIFICATION_UNAVAILABLE',
+            verification_stage=stage, verification_error=verification_error(error))
     Path('verification').mkdir(exist_ok=True)
     Path('verification/runtime-observation.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     matched = report['state'] == 'runtime-match'
     text = ('公開URLで稼働ビルドとreadinessが3回連続で一致しました。' if matched else
         '公開URLでの反映は未確認です。一時停止・更新待ち・通信経路等を含み、配備破損とは断定しません。')
+    if report.get('verification_stage') == 'final_candidate' and report['samples'] == 3:
+        text = '公開URLの稼働ビルドとreadinessは3回一致しましたが、配布候補の最終再確認に失敗したため、配備の最終確認は未完了です。'
     summary = '## SEM 公開URLの稼働確認\n\n' + text + '\n\n状態: `' + report['state'] + '` / 分類: `' + report['reason'] + '`\n\n'
+    if 'verification_stage' in report:
+        summary += '確認段階: `' + report['verification_stage'] + '` / エラー分類: `' + report['verification_error'] + '`\n\n'
     if 'expected' in report:
         summary += '対象コミット: `' + report['expected']['commit'] + '`\n\nビルドID: `' + report['expected']['buildId'] + '`\n\n'
     summary += '対象は設定済み環境の稼働版ページ（/about）です。接続先URLはログ・成果物へ記録しません。全レプリカ・業務受入・image digestの外部証明ではありません。\n'
@@ -179,6 +236,8 @@ def main():
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as handle:
             handle.write(summary)
     print(text + ' [' + report['reason'] + ']')
+    if 'verification_stage' in report:
+        print('Verification stage: ' + report['verification_stage'] + '; error category: ' + report['verification_error'])
     return 0 if matched else 1
 
 if __name__ == '__main__':
