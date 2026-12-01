@@ -1,0 +1,220 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Sem.Web.Core;
+using Sem.Web.Data;
+using Sem.Web.Runtime;
+
+// WP08-A：個人の配色（テーマ・明暗）の保存API。合成データ・一時SQLite・loopback HTTPS・偽の時計。実HTTP経路（境界→通常セッション→保存→既存の読取API）を通す。
+var checks = 0;
+void Check(bool value, string label) { if (!value) throw new Exception("検査失敗: " + label); checks++; }
+const string Save = "/api/ui/appearance/personal", Editor = "/api/ui/appearance/editor", Resolved = "/api/ui/appearance";
+const string Sentinel = "SENTINEL-APPEARANCE-EDIT-5c1e";
+
+await using var h = await Harness.StartAsync();
+
+Dictionary<string, object?> Body(long expected, string? themeId, string? mode, Action<Dictionary<string, object?>>? change = null)
+{
+    var body = new Dictionary<string, object?> { ["expectedVersion"] = expected, ["themeId"] = themeId, ["mode"] = mode };
+    change?.Invoke(body);
+    return body;
+}
+async Task<(string? Theme, int? Mode, long Ver)?> Row(string id) => await h.Db(async d =>
+{
+    var p = await d.UserThemePreferences.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == id);
+    return p is null ? ((string? Theme, int? Mode, long Ver)?)null : (p.ThemeId, p.Mode, p.RowVersion);
+});
+async Task<string> Snapshot(string id) => JsonSerializer.Serialize(await Row(id));
+string Code(Resp r) => r.Json().TryGetProperty("code", out var c) ? c.GetString()! : "";
+async Task<long> Version(Client c) => (await c.Get(Editor)).Json().GetProperty("version").GetInt64();
+
+// ---- 認証：未認証・限定Cookie・失効 ------------------------------------------------------------
+var alice = await h.SeedUser("alice");
+var bob = await h.SeedUser("bob");
+var anon = h.NewClient();
+Check((await anon.Get(Editor)).Code == 401, "未認証の編集用読取は401");
+Check((await anon.Post(Save, Body(0, "rose", "dark"))).Code == 401, "未認証の保存は401");
+foreach (var kind in new[] { "enrollment", "recovery", "setup" })
+{
+    var limited = h.NewClient();
+    Check((await limited.Get($"/test/limited-cookie/{kind}/{alice.Id}")).Code == 200, "限定Cookie準備 " + kind);
+    limited.ResetCsrf();
+    Check((await limited.Post(Save, Body(0, "rose", "dark"))).Code == 403, "限定Cookie(" + kind + ")の保存は403");
+}
+Check(await Row(alice.Id) is null, "（前提）拒否された保存で行は作られない");
+var carolSeed = await h.SeedUser("carol");
+var (carol, carolSession) = await h.Login(carolSeed);
+Check((await carol.Get(Editor)).Code == 200, "通常セッションは編集用読取できる");
+await h.Db(async d => { d.RevokedAuthSessions.Add(new RevokedAuthSession { TokenHash = Sem.Authentication.AuthenticationSession.Hash(carolSession), UserId = carolSeed.Id, RevokedAt = "2026-10-26T00:00:00Z" }); await d.SaveChangesAsync(); });
+Check((await carol.Post(Save, Body(0, "rose", "dark"))).Code == 401 && await Row(carolSeed.Id) is null, "失効後の保存は401で何も書かない");
+var dave = await h.SeedUser("dave"); var (daveClient, _) = await h.Login(dave);
+await h.Db(async d => { var u = await d.Users.SingleAsync(x => x.Id == dave.Id); u.SecurityStamp = "changed"; await d.SaveChangesAsync(); });
+Check((await daveClient.Post(Save, Body(0, "rose", "dark"))).Code == 401 && await Row(dave.Id) is null, "SecurityStamp変更後は保存を拒否し何も書かない");
+var erin = await h.SeedUser("erin"); var (erinClient, _) = await h.Login(erin);
+await h.Db(async d => { var u = await d.Users.SingleAsync(x => x.Id == erin.Id); u.Enabled = false; await d.SaveChangesAsync(); });
+Check((await erinClient.Post(Save, Body(0, "rose", "dark"))).Code == 401 && await Row(erin.Id) is null, "無効化された利用者は拒否");
+
+// ---- 正常系：保存→既存の読取APIの合成結果へ反映 ----------------------------------------------------------
+var (a, _) = await h.Login(alice);
+var (b, _) = await h.Login(bob);
+var ed0 = (await a.Get(Editor)).Json();
+Check(ed0.GetProperty("version").GetInt64() == 0 && ed0.GetProperty("color").ValueKind == JsonValueKind.Null && ed0.GetProperty("mode").ValueKind == JsonValueKind.Null, "初期は行なし＝版0・色もモードも未選択（継承）");
+var first = await a.Post(Save, Body(0, "rose", "dark"));
+Check(first.Code == 200 && first.Json().GetProperty("version").GetInt64() == 1 && first.Json().GetProperty("themeId").GetString() == "rose" && first.Json().GetProperty("mode").GetString() == "dark", "初回保存は200・版1・保存値を返す");
+Check(first.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["mode", "themeId", "version"]), "保存応答は版・テーマ・モードだけ");
+Check(await Row(alice.Id) is ("rose", 2, 1), "DBへテーマ・モード(2＝dark)・版1");
+var ed1 = (await a.Get(Editor)).Json();
+Check(ed1.GetProperty("version").GetInt64() == 1 && ed1.GetProperty("color").GetString() == "rose" && ed1.GetProperty("mode").GetString() == "dark", "編集用読取は保存後の値と版");
+var r1 = (await a.Get(Resolved)).Json();
+Check(r1.GetProperty("mode").GetString() == "dark" && r1.GetProperty("palette").GetString() == "green" && r1.GetProperty("colors").GetProperty("accent").GetString() == "#A14365", "既存の読取APIの合成結果へ反映（rose・dark）");
+Check(r1.GetProperty("actorId").GetString() == alice.Id, "合成結果は本人");
+var second = await a.Post(Save, Body(1, "blue", "light"));
+var r2 = (await a.Get(Resolved)).Json();
+Check(second.Code == 200 && second.Json().GetProperty("version").GetInt64() == 2 && r2.GetProperty("palette").GetString() == "blue" && r2.GetProperty("mode").GetString() == "light" && r2.GetProperty("colors").ValueKind == JsonValueKind.Null, "更新は版+1で、固定mockの基本色blue・lightとして解決");
+var modeOnly = await a.Post(Save, Body(2, null, "system"));
+var r3 = (await a.Get(Resolved)).Json();
+Check(modeOnly.Code == 200 && modeOnly.Json().GetProperty("themeId").ValueKind == JsonValueKind.Null && r3.GetProperty("palette").GetString() == "green" && r3.GetProperty("mode").GetString() == "system", "色とモードは独立（モードだけ明示、色は既定へ）");
+foreach (var id in new[] { "green", "blue", "purple", "amber", "rose", "teal", "slate", "navy", "coral", "mono" })
+{
+    var ver = await Version(a);
+    Check((await a.Post(Save, Body(ver, id, "dark"))).Code == 200 && (await a.Get(Resolved)).Code == 200, "標準テーマ " + id + " を保存して読取できる");
+}
+
+// ---- 継承：個人が未設定ならサイトの層へ従う／取消で既定（サイト）へ戻る -------------------------------------------------
+await h.Db(async d => { d.SiteThemePreferences.Add(new SiteThemePreference { Id = 1, ThemeId = "teal", Mode = 2 }); await d.SaveChangesAsync(); });
+var vBeforeCancel = await Version(a);
+var cancelled = await a.Post(Save, Body(vBeforeCancel, null, null));
+var rc = (await a.Get(Resolved)).Json();
+Check(cancelled.Code == 200 && cancelled.Json().GetProperty("version").GetInt64() == vBeforeCancel + 1 && cancelled.Json().GetProperty("themeId").ValueKind == JsonValueKind.Null && cancelled.Json().GetProperty("mode").ValueKind == JsonValueKind.Null, "取消（null,null）は200で版を進める");
+Check(rc.GetProperty("mode").GetString() == "dark" && rc.GetProperty("colors").GetProperty("accent").ValueKind == JsonValueKind.String, "取消後はサイトの層（teal・dark）へ戻る");
+var cancelledRow = await Row(alice.Id);
+var cv = cancelledRow?.Ver ?? -1;
+Check(cancelledRow is (null, null, _) && cv == vBeforeCancel + 1, "取消は行を残して両方NULL・版は戻さない");
+var edc = (await a.Get(Editor)).Json();
+Check(edc.GetProperty("color").ValueKind == JsonValueKind.Null && edc.GetProperty("mode").ValueKind == JsonValueKind.Null && edc.GetProperty("version").GetInt64() == cv, "取消後の編集用読取は未選択・版を保持");
+Check((await a.Post(Save, Body(vBeforeCancel, "rose", "light"))).Code == 409, "取消前の古い版での保存は409（版が戻らず、ABAで上書きされない）");
+Check((await a.Post(Save, Body(cv, null, null))).Code == 200, "取消済みからの再取消も版を進めて200");
+await h.Db(async d => { d.SiteThemePreferences.RemoveRange(d.SiteThemePreferences); await d.SaveChangesAsync(); });
+
+// ---- 入力検査 ----------------------------------------------------------------------------------
+var av = await Version(a); var aSnap = await Snapshot(alice.Id);
+var unknown = await a.Post(Save, Body(av, "no-such-theme", "dark"));
+Check(unknown.Code == 400 && Code(unknown) == "themeId" && !unknown.Body.Contains("no-such-theme"), "存在しないthemeIdは400（入力値は返さない）");
+foreach (var bad in new[] { "", "Rose", "ro se", "-rose", "rose-", "ro--se", new string('a', 65), "日本語", "rose\n", "../etc", "<img src=x>" })
+{
+    var r = await a.Post(Save, Body(av, bad, "dark"));
+    Check(r.Code == 400 && Code(r) == "themeId", "不正なthemeId「" + bad.Replace("\n", "\\n") + "」は400");
+}
+foreach (var bad in new object?[] { "auto", "Dark", "", 0, 1, 2, true, new[] { "dark" } })
+    Check((await a.Post(Save, Body(av, "rose", null, x => x["mode"] = bad))).Code == 400, "範囲外・型違いのmode " + JsonSerializer.Serialize(bad) + " は400");
+Check((await a.Post(Save, Body(av, "rose", null, x => x["themeId"] = 5))).Code == 400, "数値のthemeIdは400");
+Check((await a.Post(Save, Body(av, "rose", null, x => x["themeId"] = new[] { "rose" }))).Code == 400, "配列のthemeIdは400");
+foreach (var (label, value) in new (string, object?)[] { ("負の版", -1), ("小数の版", 1.5), ("文字列の版", "1"), ("nullの版", null), ("巨大な版", long.MaxValue) })
+    Check((await a.Post(Save, Body(av, "rose", "dark", x => x["expectedVersion"] = value))).Code == 400, label + "は400");
+Check(aSnap == await Snapshot(alice.Id), "拒否された入力では何も書かない");
+foreach (var mode in new[] { "system", "light", "dark" })
+{
+    var v = await Version(a);
+    Check((await a.Post(Save, Body(v, "rose", mode))).Code == 200 && (await a.Get(Resolved)).Json().GetProperty("mode").GetString() == mode, "mode " + mode + " は保存でき読取APIへ反映");
+}
+Check((await a.Post(Save, Body(await Version(a), null, "dark"))).Code == 200 && (await a.Post(Save, Body(await Version(a), "rose", null))).Code == 200, "色だけ・モードだけの保存も可");
+
+// ---- 版競合・再送・同時保存 ----------------------------------------------------------------------
+var gina = await h.SeedUser("gina"); var (g, _) = await h.Login(gina);
+Check((await g.Post(Save, Body(0, "purple", "light"))).Code == 200, "（前提）版0から保存");
+var conflict = await g.Post(Save, Body(0, "teal", "dark"));
+Check(conflict.Code == 409 && conflict.Json().GetProperty("currentVersion").GetInt64() == 1 && await Row(gina.Id) is ("purple", 1, 1), "古い版は409でcurrentVersionを返し、保存値は不変");
+Check((await g.Post(Save, Body(5, "teal", "dark"))).Code == 409, "先の版（行より進んだ値）も409");
+Check((await g.Post(Save, Body(1, "teal", "dark"))).Code == 200 && await Row(gina.Id) is ("teal", 2, 2), "（前提）版1から保存して版2");
+var replay = await g.Post(Save, Body(1, "teal", "dark"));
+Check(replay.Code == 200 && replay.Json().GetProperty("version").GetInt64() == 2 && await Row(gina.Id) is ("teal", 2, 2), "同じ内容の再送は200で版を進めない");
+Check((await g.Post(Save, Body(1, "teal", "light"))).Code == 409 && (await g.Post(Save, Body(1, null, "dark"))).Code == 409, "内容が違う再送は409");
+Check((await g.Post(Save, Body(0, "teal", "dark"))).Code == 409, "期待値が2以上古い再送は409");
+var hana = await h.SeedUser("hana"); var (hc, _) = await h.Login(hana);
+await hc.Csrf();
+long hv = 0;
+for (var round = 0; round < 5; round++)
+{
+    var themes = new[] { "rose", "teal", "slate", "navy" };
+    var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(i => hc.Post(Save, Body(hv, themes[i], "dark"))));
+    var ok = results.Where(r => r.Code == 200).ToArray(); var conflicts = results.Where(r => r.Code == 409).ToArray();
+    Check(ok.Length == 1 && conflicts.Length == 3, $"同時保存（{round + 1}回目）は成功1件・他は409（成功{ok.Length}／409 {conflicts.Length}）");
+    Check(conflicts.All(c => c.Json().GetProperty("currentVersion").GetInt64() == hv + 1), "409はcurrentVersionを返す");
+    hv++;
+    Check(await Row(hana.Id) is (var t, 2, var v2) && v2 == hv && t == ok[0].Json().GetProperty("themeId").GetString(), "勝った保存だけが反映され版は1だけ進む");
+}
+
+// ---- IDOR・他人への影響なし -----------------------------------------------------------------------
+var bobBefore = await Snapshot(bob.Id);
+var bobResolvedBefore = (await b.Get(Resolved)).Body;
+var bv = await Version(a);
+var idor = await a.Post(Save, Body(bv, "coral", "light", x => x["userId"] = bob.Id));
+Check(idor.Code == 400 && Code(idor) == "body", "リクエストにuserIdを含めると400");
+Check((await a.Post(Save, Body(bv, "coral", "light", x => x["id"] = bob.Id))).Code == 400, "リクエストにidを含めると400");
+Check((await a.Post(Save, Body(bv, "coral", "light", x => x["actorId"] = bob.Id))).Code == 400, "リクエストにactorIdを含めると400");
+Check((await a.Send(HttpMethod.Post, Save + "/" + bob.Id, JsonSerializer.Serialize(Body(bv, "coral", "light")))).Code is 404 or 405, "対象IDを経路へ置く入口は無い");
+Check((await a.Post(Save, Body(bv, "coral", "light"))).Code == 200 && bobBefore == await Snapshot(bob.Id) && bobResolvedBefore == (await b.Get(Resolved)).Body, "保存は本人の行だけに作用し、他人の行・他人の読取は不変");
+Check((await b.Post(Save, Body(0, "mono", "light"))).Code == 200 && (await a.Get(Resolved)).Json().GetProperty("palette").GetString() == "green" && (await Row(alice.Id)) is ("coral", 1, _), "他人の保存は自分の設定・読取に影響しない");
+Check((await b.Get(Editor)).Json().GetProperty("actorId").GetString() == bob.Id && !(await b.Get(Editor)).Body.Contains(alice.Id), "編集用読取に他人のIDを含めない");
+
+// ---- ロールバック（トリガー注入） -----------------------------------------------------------------------
+var ivy = await h.SeedUser("ivy"); var (ic, _) = await h.Login(ivy);
+Check((await ic.Post(Save, Body(0, "rose", "dark"))).Code == 200, "（前提）元の値を保存");
+var ivyBefore = await Snapshot(ivy.Id);
+await h.Db(d => d.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_theme_update BEFORE UPDATE ON UserThemePreferences BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
+var failed = await ic.Post(Save, Body(1, "teal", "light"));
+Check(failed.Code == 500 && ivyBefore == await Snapshot(ivy.Id), "更新の失敗は500で保存値・版を変えない");
+Check(!failed.Body.Contains("synthetic-failure") && !failed.Body.Contains("teal"), "失敗の応答に例外本文・入力値を出さない");
+await h.Db(d => d.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_theme_update;"));
+Check((await ic.Post(Save, Body(1, "teal", "light"))).Code == 200 && await Row(ivy.Id) is ("teal", 1, 2), "失敗後も同じ期待値で保存できる");
+
+// ---- 境界：CSRF・Origin・クエリ・本文上限・Content-Type・余分な項目 -----------------------------------------
+var ver0 = await Version(a); var snap = await Snapshot(alice.Id);
+string Json(long v) => JsonSerializer.Serialize(Body(v, "slate", "dark"));
+Check((await a.Send(HttpMethod.Post, Save, Json(ver0), csrfHeader: false)).Code == 400, "CSRFヘッダー無しは400");
+Check((await a.Send(HttpMethod.Post, Save, Json(ver0), csrfOverride: "bad-token")).Code == 400, "不正なCSRFトークンは400");
+Check((await a.Send(HttpMethod.Post, Save, Json(ver0), origin: "https://evil.invalid")).Code == 403, "別Originは403");
+Check((await a.Send(HttpMethod.Post, Save, Json(ver0), sendOrigin: false)).Code == 403, "Origin無しは403");
+Check((await a.Send(HttpMethod.Post, Save + "?x=1", Json(ver0))).Code == 400, "クエリ文字列は400");
+Check((await a.Send(HttpMethod.Post, Save, Json(ver0), contentType: "text/plain")).Code == 415, "Content-Typeがjsonでなければ415");
+Check((await a.Send(HttpMethod.Post, Save, new string('x', 4 * 1024 + 1))).Code == 413, "本文4KiB超は413");
+Check((await a.Send(HttpMethod.Post, Save, "{")).Code == 400, "不正JSONは400");
+Check((await a.Send(HttpMethod.Post, Save, "[]")).Code == 400, "配列ルートは400");
+Check((await a.Send(HttpMethod.Post, Save, Json(ver0).Replace("\"mode\"", "\"themeId\":\"dup\",\"mode\""))).Code == 400, "重複項目は400");
+Check((await a.Send(HttpMethod.Post, Save, JsonSerializer.Serialize(Body(ver0, "slate", "dark", x => x.Remove("mode"))))).Code == 400, "欠落した項目は400");
+Check((await a.Send(HttpMethod.Post, Save, JsonSerializer.Serialize(Body(ver0, "slate", "dark", x => x["extra"] = 1)))).Code == 400, "余分な項目は400");
+Check((await a.Send(HttpMethod.Get, Save, sendOrigin: false, csrfHeader: false)).Code == 405, "保存の経路はGETで405");
+Check(snap == await Snapshot(alice.Id), "境界で拒否された要求は何も書かない");
+Check((await a.Send(HttpMethod.Get, Editor + "?x=1", sendOrigin: false, csrfHeader: false)).Code == 400 && (await a.Post(Editor, new { })).Code == 405, "編集用読取のクエリ拒否・POST拒否（既存契約）");
+var noStore = await a.Http.PostAsync(Save, null);
+Check(noStore.Headers.CacheControl?.NoStore == true, "保存応答はno-store（拒否応答も）");
+var okResp = await a.Send(HttpMethod.Post, Save, Json(ver0));
+Check(okResp.Code == 200, "（前提）境界検査後も通常の経路は生きている");
+
+// ---- 流量制限（ユーザー別） -------------------------------------------------------------------------
+await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 3))
+{
+    var (lc, _) = await limited.Login(await limited.SeedUser("limit"));
+    var codes = new List<int>();
+    for (var i = 0; i < 5; i++) codes.Add((await lc.Post(Save, Body(i, "rose", "dark"))).Code);
+    Check(codes.Take(3).All(c => c == 200) && codes.Skip(3).All(c => c == 429), "ユーザー別の流量制限（4回目から429）");
+}
+await using (var limited = await Harness.StartAsync(o => o.IpPermitLimit = 2))
+{
+    var (lc, _) = await limited.Login(await limited.SeedUser("iplimit"));
+    var codes = new List<int>();
+    for (var i = 0; i < 4; i++) codes.Add((await lc.Post(Save, Body(i, "rose", "dark"))).Code);
+    Check(codes.Take(2).All(c => c == 200) && codes.Skip(2).All(c => c == 429), "IP別の流量制限（3回目から429）");
+}
+
+// ---- ログ・応答に入力値を出さない／Auditsへ書かない ---------------------------------------------------------
+var sentinelUser = await h.SeedUser("sentinel"); var (sc, _) = await h.Login(sentinelUser);
+var rejected = await sc.Post(Save, Body(0, Sentinel.ToLowerInvariant(), "dark"));
+var rejectedMode = await sc.Post(Save, Body(0, "rose", Sentinel));
+Check((await sc.Post(Save, Body(0, "rose", "dark"))).Code == 200, "（前提）保存");
+var conflictResp = await sc.Post(Save, Body(0, "teal", "dark"));
+Check(rejected.Code == 400 && rejectedMode.Code == 400 && !rejected.Body.Contains(Sentinel.ToLowerInvariant()) && !rejectedMode.Body.Contains(Sentinel) && !conflictResp.Body.Contains("teal"), "拒否・競合の応答に入力値を出さない");
+Check(!h.Logs.Text.Contains(Sentinel) && !h.Logs.Text.Contains(Sentinel.ToLowerInvariant()), "ログへ拒否された入力値を出さない");
+Check(await h.Db(d => d.Audits.CountAsync()) == 0, "監査（Audits）へは書かない");
+Check(!(await sc.Get(Editor)).Body.Contains("@example.invalid") && !(await sc.Get(Resolved)).Body.Contains("@example.invalid"), "読取にもメール等を出さない");
+
+Console.WriteLine($"個人の配色保存API {checks}検査: 成功（合成データ・一時SQLiteのみ）");

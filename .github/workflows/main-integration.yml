@@ -58,6 +58,7 @@ jobs:
             dotnet run --project tests/Sem.Account.Checks -c Release
             dotnet run --project tests/Sem.PublicAnswer.Checks -c Release
             dotnet run --project tests/Sem.Appearance.Checks -c Release
+            dotnet run --project tests/Sem.AppearanceEdit.Checks -c Release
             dotnet run --project tests/Sem.Message.Checks -c Release
             dotnet run --project tests/Sem.InvitationAdministration.Checks -c Release
             dotnet run --project tests/Sem.AdminUsers.Checks -c Release

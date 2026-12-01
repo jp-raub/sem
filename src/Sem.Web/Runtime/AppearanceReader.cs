@@ -10,7 +10,7 @@ namespace Sem.Web.Runtime;
 public sealed record AppearanceColors(string Accent,string Background,string Surface,string Text);
 public sealed record AppearanceView(string ActorId,string? EventId,string Palette,string Mode,AppearanceColors? Colors);
 public sealed record AppearanceChoice(string Id,string Name,string Palette,AppearanceColors? Colors);
-public sealed record AppearanceEditor(string ActorId,string? EventId,string? Color,string? Mode,AppearanceChoice[] Choices,AppearanceView Current,AppearanceView Inherited);
+public sealed record AppearanceEditor(string ActorId,string? EventId,string? Color,string? Mode,AppearanceChoice[] Choices,AppearanceView Current,AppearanceView Inherited,long Version);
 public sealed record AppearanceResult(string State,AppearanceView? View=null,AppearanceEditor? Editor=null);
 public static class AppearanceReader {
  static readonly Dictionary<string,string> NativeAccents=new(StringComparer.Ordinal){["green"]="#1E6557",["blue"]="#285F91",["purple"]="#775087",["amber"]="#906322"};
@@ -23,6 +23,8 @@ public static class AppearanceReader {
    var userId=AuthenticationSession.SingleClaim(principal,identity.ClaimsIdentity.UserIdClaimType)!;
    if(eventId is not null){var actorAdmin=await db.Users.AsNoTracking().Where(u=>u.Id==userId).Select(u=>u.IsAdmin).SingleAsync(ct);var e=await db.SessionEvents.AsNoTracking().Include(e=>e.Admins).Include(e=>e.Phases).SingleOrDefaultAsync(e=>e.Id==eventId,ct);var phase=e is null?null:EventListReader.Effective(e,now);if(e is null||phase is null||EventListReader.Instant(e.ScheduledDate) is null||phase.Kind=="Hidden"&&!(actorAdmin||e.Admins.Any(a=>a.UserId==userId)))return new("not-found");}
    var personal=await db.UserThemePreferences.AsNoTracking().Where(p=>p.UserId==userId).Select(p=>new{p.ThemeId,p.Mode}).SingleOrDefaultAsync(ct);
+   // 版は編集用だけ。同じsnapshotの個人の層と対で返し、保存の版照合へ使う（行なし＝0）。
+   var version=editor?await db.UserThemePreferences.AsNoTracking().Where(p=>p.UserId==userId).Select(p=>p.RowVersion).SingleOrDefaultAsync(ct):0;
    var eventLayer=eventId is null?null:await db.EventThemePreferences.AsNoTracking().Where(p=>p.EventId==eventId).Select(p=>new{p.ThemeId,p.Mode}).SingleOrDefaultAsync(ct);
    var site=await db.SiteThemePreferences.AsNoTracking().Where(p=>p.Id==1).Select(p=>new{p.ThemeId,p.Mode}).SingleOrDefaultAsync(ct);
    var layers=new[]{personal,eventLayer,site};if(layers.Any(l=>l?.Mode is not null&&l.Mode is not(0 or 1 or 2)))return new("invalid");
@@ -37,13 +39,15 @@ public static class AppearanceReader {
    AppearanceView View(string id,int mode){var c=Choice(id);return new(userId,eventId,c.Palette,mode==0?"system":mode==1?"light":"dark",c.Colors);}
    var view=View(selected,layers.Select(l=>l?.Mode).FirstOrDefault(m=>m.HasValue)??0);
    var inherited=View(inheritedId,new[]{eventLayer,site}.Select(l=>l?.Mode).FirstOrDefault(m=>m.HasValue)??0);
-   var settings=editor?new AppearanceEditor(userId,eventId,personal?.ThemeId,personal?.Mode is null?null:personal.Mode==0?"system":personal.Mode==1?"light":"dark",entries.OrderBy(t=>Array.IndexOf(new[]{"green","blue","purple","amber","rose","teal","slate","navy","coral","mono"},t.Id) is var rank&&rank>=0?rank:10).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>Choice(t.Id)).ToArray(),view,inherited):null;
+   var settings=editor?new AppearanceEditor(userId,eventId,personal?.ThemeId,personal?.Mode is null?null:personal.Mode==0?"system":personal.Mode==1?"light":"dark",entries.OrderBy(t=>Array.IndexOf(new[]{"green","blue","purple","amber","rose","teal","slate","navy","coral","mono"},t.Id) is var rank&&rank>=0?rank:10).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>Choice(t.Id)).ToArray(),view,inherited,version):null;
    await snapshot.CommitAsync(ct);return new("ok",view,settings);
   }finally{await db.Database.CloseConnectionAsync();}
  }
 }
 public static class AppearanceEndpoints {
  public static void MapSemAppearance(this WebApplication app){
+  // 本人の配色の保存API（実認証モードだけ。MapSemAppearanceは製品のProgram.csからのみ呼ばれる）。
+  app.MapSemAppearanceEdit();
   app.MapGet("/api/ui/appearance/editor",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t)=>Read(c,db,i,t,null,true)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/events/{id}/appearance/editor",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t,string id)=>Read(c,db,i,t,id,true)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/appearance",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t)=>Read(c,db,i,t,null)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
