@@ -232,7 +232,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await ovEnter(OVEVT);
  check(await page.locator('#commit-edit').isDisabled() && (await page.locator('#dirty-label').textContent()).includes('変更はありません'), '編集modeに入った直後は変更なし・「変更を保存」は無効');
- check((await ovStatus()).includes('概要と配色だけを保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), '「変更を保存」は概要と配色だけで、他の管理領域は未接続と明記');
+ check((await ovStatus()).includes('概要・配色・フェーズを保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
  const ov0 = JSON.stringify(ovRow(OVEVT)), ovTheme0 = ovTheme(OVEVT), guard0 = ovGuard(OVEVT), auditCount0 = count('Audits');
  await ovOpen();
  check(await page.locator('#modal-submit').isEnabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '概要モーダルの「下書きに反映」は有効');
@@ -419,6 +419,308 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(!ovBodies.some(b => /operationId/.test(b)) && ovBodies.every(b => ['expectedVersion', 'expectedThemeVersion', 'title', 'scheduledDate', 'opensAt', 'location', 'locationUrl', 'icon', 'capacity', 'descriptionFormat', 'description', 'announcementMessage', 'themeId', 'mode'].every(k => k in JSON.parse(b))), '送信本文は概要の項目と版だけ（操作番号なし）');
  check(!urls.some(u => u.includes(encodeURIComponent(OV)) || u.includes(OV) || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes(OV) || l.includes('ローカル')) && !ovHtml.includes('ローカル下書き'), 'URL・console・DOMへ入力値を出さない');
  check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes('ローカル')), '概要の下書きをWeb Storageへ保存しない');
+
+ // ---- 11c. フェーズ管理（WP10 PR②）：担当管理者・全体管理者のフェーズ設定の下書き・保存・競合 ----
+ console.log('フェーズ管理UI: 担当管理者・全体管理者のフェーズ設定（実製品ホスト・合成DB）');
+ const PH = 'SENTフェーズ', PHEVT = 'managed';
+ const phRows = id => rows('SELECT Id, Kind, Name, MaxPicks, ActivateAt, DeactivateAt, IsActive, SortOrder, DeletedAt FROM Phases WHERE EventId = ? ORDER BY SortOrder, Id', id);
+ const phEvt = id => get('SELECT RowVersion, ManualPhaseOverride, PhaseKind, Title, ScheduledDate FROM SessionEvents WHERE Id = ?', id);
+ const phActive = id => rows('SELECT Id, Kind, Name FROM Phases WHERE EventId = ? AND IsActive = 1 AND DeletedAt IS NULL', id);
+ const phAuditActions = () => rows("SELECT Action, EntityId FROM Audits WHERE Action LIKE 'Phase%' ORDER BY rowid");
+ const phGuard = id => JSON.stringify([phRows(id), phEvt(id), count('Audits')]);
+ const phPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/phases$/.test(w)).length;
+ const phBodies = [];
+ context.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/events\/[^/]+\/phases$/.test(new URL(r.url()).pathname)) phBodies.push(r.postData()); });
+ const phEnterNoPhase = async id => { await page.goto(base + '/#/events/' + id); await page.reload(); await ovEnter(id); };
+ const phEnter = async id => { await phEnterNoPhase(id); await page.waitForSelector('#phase-settings #new-phase'); };
+ const phNames = () => page.locator('#phase-settings tbody tr td:nth-child(2)').allTextContents();
+ const phChecked = () => page.locator('#phase-settings input[name=active-phase-radio]:checked').evaluateAll(es => es.map(e => e.getAttribute('aria-label')));
+ const phRadio = name => page.locator('#phase-settings input[aria-label="' + name + 'を有効にする"]');
+ const phOpenNew = async () => { await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); };
+ const phOpenEdit = async name => { await page.locator('#phase-settings [data-phase-name]', { hasText: name }).click(); await page.waitForSelector('#dialog-body [name=Name]'); };
+ const phClosed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
+ const phApply = async () => { await page.locator('#modal-submit').click(); await phClosed(); };
+ const phNew = async (map) => { await phOpenNew(); await ovFill(map); await phApply(); };
+ const phDone = text => page.waitForFunction(t => document.querySelector('#edit-status').textContent.includes(t) && !document.querySelector('#dirty-label').textContent.includes('保存しています'), text);
+ const phSaved = async badge => { await page.waitForFunction(t => document.querySelector('#edit-status').textContent.includes('フェーズを保存しました') && document.querySelector('#commit-edit').disabled && document.querySelector('.hero .badge')?.textContent === t, badge); await page.waitForSelector('#phase-settings tbody'); };
+ const phDirtyText = () => page.locator('#dirty-label').textContent();
+ const phStatus = () => page.locator('#edit-status').textContent();
+ const phForgetLimit = () => { for (let i = readLimits.length - 1; i >= 0; i--) if (/\/api\/ui\/events\/[^/]+\/phases$/.test(readLimits[i])) readLimits.splice(i, 1); };
+ const phRoute = handler => page.route('**/api/ui/events/*/phases', route => route.request().method() === 'POST' ? handler(route) : route.fallback());
+ const phUnroute = () => page.unroute('**/api/ui/events/*/phases');
+
+ // ログイン系の共通流量制限（60回/分・IP別）は /api/auth/csrf も数える。保存を多数繰り返すこの検査は、取得済みのCSRFトークン（同じCookie・同じ利用者で有効）を再利用して制限に触れないようにする。
+ let phCsrf = null;
+ await page.route('**/api/auth/csrf', async route => { if (phCsrf) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: phCsrf }); const r = await route.fetch(); phCsrf = await r.text(); await route.fulfill({ response: r, body: phCsrf }); });
+ // 担当管理者（全体管理者ではない）として操作する。
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ const phAuditBefore = count('Audits');
+ await phEnter(PHEVT);
+
+ // 1) フェーズ設定の区画（固定mockの最終DOMの形）。編集用取得の値で描画し、未接続を成功表示しない
+ check(urls.some(u => u.endsWith('/api/ui/events/' + PHEVT + '/phases/editor')), '編集modeでフェーズの編集用取得（GET .../phases/editor）を使う');
+ check(await page.locator('.event-layout > div > section').first().evaluate(s => s.id === 'phase-settings' && s.querySelector('h2').textContent === 'フェーズ設定'), 'フェーズ設定の区画が編集modeで最初に出る');
+ check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
+ check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
+ check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
+ check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズを保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
+ check(await page.locator('#commit-edit').isDisabled() && (await phDirtyText()).includes('変更はありません'), 'フェーズに変更が無ければ「変更を保存」は無効');
+ const phG0 = phGuard(PHEVT);
+
+ // 2) カスタムの作成は下書き（保存しない）
+ await phOpenNew();
+ check(await page.locator('#dialog-title').textContent() === 'カスタムフェーズ作成' && await page.locator('#modal-submit').textContent() === '下書きに反映' && await page.locator('#dialog-body label').count() === 4 && await page.locator('#dialog-body [name=MaxPicks]').inputValue() === '2' && await page.locator('#delete-phase-in-modal').count() === 0, '作成モーダル：フェーズ名・最大登録数・有効化／無効化日時（mockの項目と既定値）');
+ await ovFill({ Name: PH, MaxPicks: '3', ActivateAt: '2031/02/01 10:00', DeactivateAt: '2031/02/01 12:00' }); await phApply();
+ check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中,' + PH && (await phDirtyText()).includes('フェーズに未保存の変更があります') && await page.locator('#commit-edit').isEnabled() && phPosts() === 0 && phGuard(PHEVT) === phG0, '作成は下書きに反映するだけ（末尾に追加・POSTなし・DB不変）');
+ check((await page.locator('#phase-settings tbody tr:last-child td:nth-child(4)').textContent()).includes('2031/02/01 10:00') && await page.locator('#phase-settings tbody tr:last-child td:nth-child(3)').textContent() === '3', '最大登録数と有効期間（Asia/Tokyo）を表示');
+
+ // 3) 不正入力はクライアントで項目別に拒否（送信しない・入力値を出さない）
+ const phBad = async (map, text, label, secret) => {
+  await phOpenNew(); await ovFill(map); await page.locator('#modal-submit').click();
+  const message = await page.locator('#modal-error').textContent();
+  check(message.includes(text) && !(secret && message.includes(secret)) && await page.locator('#dialog').evaluate(d => d.open) && phPosts() === 0 && phGuard(PHEVT) === phG0, label);
+  await page.keyboard.press('Escape'); await phClosed();
+ };
+ await phBad({ Name: '   ' }, 'フェーズ名は1〜100文字', 'フェーズ名が空（空白だけ）は拒否');
+ await phBad({ Name: 'あ'.repeat(101) }, 'フェーズ名は1〜100文字', '101字のフェーズ名は拒否（入力値を出さない）', 'ああああ');
+ await phBad({ Name: 'x', MaxPicks: '1000' }, '最大登録数は -1（無制限）または0〜999', '最大登録数の範囲外は拒否');
+ await phBad({ Name: 'x', ActivateAt: '2031/13/40 25:00' }, '有効化日時は yyyy/MM/dd HH:mm', '存在しない有効化日時は拒否');
+ await phBad({ Name: 'x', DeactivateAt: '1999/01/01 00:00' }, '無効化日時は yyyy/MM/dd HH:mm', '範囲外の年の無効化日時は拒否');
+ await phBad({ Name: 'x', ActivateAt: '2031/02/01 12:00', DeactivateAt: '2031/02/01 12:00' }, '無効化日時は有効化日時より後', '無効化日時が有効化日時以前なら拒否');
+ check((await phNames()).length === 4 && await page.locator('#dialog').evaluate(d => !d.open), '拒否後も既存の下書きは残る');
+
+ // 4) ラジオで有効フェーズを選ぶ（手動上書きの下書き）
+ await phRadio(PH).click();
+ check((await phChecked()).join(',') === PH + 'を有効にする' && await page.locator('#phase-settings tbody tr:last-child td:last-child').textContent() === '有効中' && (await page.locator('#phase-note').textContent()).includes('手動で有効フェーズを選んでいます'), 'ラジオで新しい行を有効に選べる（手動の下書き・有効中表示）');
+
+ // 5) サーバーの400（クライアント検査をすり抜けた入力）も項目別に表示し、下書きを保つ
+ for (const [mutate, text, label] of [[b => { b.custom[b.custom.length - 1].name = ''; }, 'フェーズ名は1〜100文字', 'customName'], [b => { const c = b.custom[b.custom.length - 1]; c.deactivateAt = c.activateAt; }, '無効化日時は有効化日時より後', 'customPeriod']]) {
+  await phRoute(async route => { const body = JSON.parse(route.request().postData()); mutate(body); await route.continue({ postData: JSON.stringify(body) }); });
+  const p = phPosts();
+  await page.locator('#commit-edit').click();
+  await page.waitForFunction(t => document.querySelector('#edit-status').textContent.includes(t), text);
+  check(phPosts() === p + 1 && phGuard(PHEVT) === phG0 && (await phDirtyText()).includes('フェーズに未保存') && await page.locator('#commit-edit').isEnabled() && await page.locator('#edit-status').getAttribute('role') === 'alert', 'サーバーの400（' + label + '）を項目別に表示し、下書きを保ち、DBは不変');
+  await phUnroute();
+ }
+
+ // 6) 保存：二重クリックでも1回。手動で選んだ新しいカスタムが有効になり、概要の版は動かない
+ const phE0 = phEvt(PHEVT), phP0 = phPosts();
+ await page.locator('#commit-edit').dblclick();
+ await phSaved(PH);
+ const phSaved1 = phRows(PHEVT), phNewRow = phSaved1.find(p => p.Name === PH);
+ check(phPosts() === phP0 + 1, '二重クリックでも送信は1回');
+ check(phSaved1.length === 4 && phNewRow && phNewRow.Kind === 'Custom' && phNewRow.MaxPicks === 3 && phNewRow.ActivateAt === '2031-02-01T01:00:00.000Z' && phNewRow.DeactivateAt === '2031-02-01T03:00:00.000Z' && phNewRow.SortOrder > Math.max(...phSaved1.filter(p => p !== phNewRow).map(p => p.SortOrder)), '新しいカスタムを末尾（サーバーが決めた順）に作成し、日時は固定幅のUTCで保存');
+ check(phActive(PHEVT).length === 1 && phActive(PHEVT)[0].Id === phNewRow.Id && phEvt(PHEVT).ManualPhaseOverride === 1 && phEvt(PHEVT).RowVersion === phE0.RowVersion && phEvt(PHEVT).Title === phE0.Title, '手動上書き・有効行は1つ・概要の版（SessionEvent.RowVersion）は変わらない');
+ const phAudit1 = phAuditActions();
+ check(count('Audits') === phAuditBefore + 2 && phAudit1.some(a => a.Action === 'PhaseEdited' && a.EntityId === phNewRow.Id) && phAudit1.some(a => a.Action === 'PhaseActivated' && a.EntityId === phNewRow.Id) && !JSON.stringify(rows('SELECT * FROM Audits')).includes(PH), '監査は種類とフェーズIDだけ（内容を書かない）');
+ check(await page.locator('.hero .badge').textContent() === PH && (await phChecked()).join(',') === PH + 'を有効にする' && await page.locator('#commit-edit').isDisabled() && (await phStatus()).includes('フェーズを保存しました'), '保存後は詳細と編集用取得を再取得し、バッジ・一覧・未保存表示を新しい状態へ');
+ await home();
+ check(await page.locator('tbody tr', { hasText: phE0.Title }).locator('.badge').textContent() === PH, '一覧のバッジも新しいフェーズへ変わる');
+
+ // 7) 「自動判定に戻す」：保存後にサーバー時刻で判定（有効期間内のカスタムがあればそれ）
+ await phEnter(PHEVT);
+ await page.locator('#evaluate-phases').click();
+ check((await phChecked()).length === 0 && (await page.locator('#phase-note').textContent()).includes('保存後にサーバー時刻で判定') && await page.locator('#commit-edit').isEnabled(), '自動判定の下書き中はどのラジオも選ばず「保存後にサーバー時刻で判定」と表示');
+ await page.locator('#commit-edit').click(); await phSaved('参加登録中');
+ check(phEvt(PHEVT).ManualPhaseOverride === 0 && phActive(PHEVT).length === 1 && phActive(PHEVT)[0].Name === '参加登録中' && phEvt(PHEVT).RowVersion === phE0.RowVersion && phAuditActions().some(a => a.Action === 'PhaseAutoEvaluated' && a.EntityId === PHEVT), '自動判定へ戻すと手動上書きが外れ、判定結果（有効期間内のカスタム）が有効行になる');
+ check((await phChecked()).join(',') === '参加登録中を有効にする' && (await page.locator('#phase-note').textContent()).includes('自動判定中です'), '自動判定中は現在の判定結果を表示');
+
+ // 8) 有効中の削除は無効（mockの説明文）。サーバーの409（active-phase）も専用に表示
+ await phOpenEdit('参加登録中');
+ check(await page.locator('#dialog-title').textContent() === 'カスタムフェーズ編集' && await page.locator('#delete-phase-in-modal').isDisabled() && (await page.locator('.row-delete-area p').textContent()) === '有効なフェーズは削除できません。先に別のフェーズを有効にしてください。', '有効中のカスタムは削除ボタンが無効で、mockの説明文を出す');
+ await page.keyboard.press('Escape'); await phClosed();
+ await phOpenEdit(PH);
+ check(await page.locator('#delete-phase-in-modal').isEnabled() && (await page.locator('.row-delete-area p').textContent()).includes('既存の参加登録は保持します'), '有効でないカスタムは削除できる（既存の参加登録は保持と説明）');
+ await ovFill({ Name: 'SENT改名', MaxPicks: '4' }); await phApply();
+ check((await phNames()).includes('SENT改名') && !(await phNames()).includes(PH) && (await phDirtyText()).includes('フェーズに未保存'), '編集モーダルの内容も下書きに反映');
+ const phG8 = phGuard(PHEVT);
+ await phRoute(async route => { const body = JSON.parse(route.request().postData()); body.custom = body.custom.filter(c => c.id !== 'managed-custom'); body.deleted = ['managed-custom']; await route.continue({ postData: JSON.stringify(body) }); });
+ const phP8 = phPosts();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('有効なフェーズは削除できません'));
+ check(phPosts() === phP8 + 1 && phGuard(PHEVT) === phG8 && (await phDirtyText()).includes('フェーズに未保存') && await page.locator('#commit-edit').isEnabled(), '有効中の行の削除はサーバーが409（active-phase）で拒否し、専用の説明を出して下書きを保つ（DB不変）');
+ await phUnroute();
+
+ // 9) 削除は論理削除。保存すると一覧から消える
+ await phOpenEdit('SENT改名'); await page.locator('#delete-phase-in-modal').click(); await phClosed();
+ check(!(await phNames()).includes('SENT改名') && (await phDirtyText()).includes('フェーズに未保存'), 'モーダル内の削除は下書き（行が消える）');
+ await page.locator('#commit-edit').click(); await phSaved('参加登録中');
+ const deleted = phRows(PHEVT).find(p => p.Id === phNewRow.Id);
+ check(deleted && deleted.DeletedAt !== null && deleted.IsActive === 0 && phActive(PHEVT).length === 1 && phAuditActions().some(a => a.Action === 'PhaseDeleted' && a.EntityId === phNewRow.Id) && !(await phNames()).includes('SENT改名'), '削除は論理削除（行は残り、有効行は1つのまま）で、監査はIDだけ');
+
+ // 10) 別画面で版が進んだ場合の409：下書きを保ち、自動で上書きしない。明示操作で最新を取得して下書きを重ねる
+ await phNew({ Name: 'SENT競合', MaxPicks: '5' });
+ sql.prepare("UPDATE Phases SET MaxPicks = 7 WHERE Id = 'managed-custom'").run();
+ const phP10 = phPosts();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('フェーズが他の操作で更新されています'));
+ check(phPosts() === phP10 + 1 && !phRows(PHEVT).some(p => p.Name === 'SENT競合') && (await phDirtyText()).includes('フェーズに未保存') && (await phNames()).includes('SENT競合') && await page.locator('#phase-reload').isVisible(), '版が進んでいれば409：下書きは保たれ、他の更新を上書きしない（最新取得の入口を出す）');
+ await page.locator('#commit-edit').click();
+ for (let n = 0; phPosts() !== phP10 + 2 && n < 100; n++) await page.waitForTimeout(50);
+ await page.waitForTimeout(150);
+ check(!phRows(PHEVT).some(p => p.Name === 'SENT競合'), '同じ古い版での再保存も自動では上書きしない');
+ await page.locator('#phase-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('最新のフェーズ設定を取得し、下書きを重ねました'));
+ check((await page.locator('#phase-settings tbody tr', { hasText: '参加登録中' }).locator('td:nth-child(3)').textContent()) === '7' && (await phNames()).includes('SENT競合') && await page.locator('#phase-reload').count() === 0, '最新を取得すると他の更新が見え、下書き（SENT競合）は重ねて残る');
+ await page.locator('#commit-edit').click(); await phSaved('参加登録中');
+ check(phRows(PHEVT).some(p => p.Name === 'SENT競合' && p.DeletedAt === null), '確認して保存し直すと成功');
+
+ // 11) 概要だけ成功・フェーズが失敗した場合は明示する。結果不明は同じoperationId・同じ内容で再送して確認する
+ const phO0 = ovPosts(), phB0 = phBodies.length, phEv0 = phEvt(PHEVT);
+ await ovOpen(); await ovFill({ Title: 'フェーズ併用A' }); await ovApply();
+ await phNew({ Name: 'SENT併用', MaxPicks: '1' });
+ await phRoute(route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"x"}' }));
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要は保存済みです'));
+ check(phEvt(PHEVT).Title === 'フェーズ併用A' && phEvt(PHEVT).RowVersion === phEv0.RowVersion + 1 && !phRows(PHEVT).some(p => p.Name === 'SENT併用') && (await phStatus()).includes('フェーズは未保存です') && (await phDirtyText()).includes('フェーズに未保存') && !(await phDirtyText()).includes('概要') && await page.locator('#commit-edit').textContent() === '保存結果を確認する', '概要は保存済み・フェーズは未保存と明示し、成功を装わない（未保存側の下書きだけ残る）');
+ await page.waitForFunction(() => document.querySelector('.hero h1')?.textContent.includes('フェーズ併用A'));
+ check((await phNames()).includes('SENT併用'), '概要の再取得後もフェーズの下書きを保つ');
+ await phUnroute();
+ let phLost = true;
+ await phRoute(async route => { if (phLost) { phLost = false; await route.fetch(); await route.abort('failed'); return; } await route.continue(); });
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('フェーズを保存できたかどうかを確認できませんでした'));
+ check(phRows(PHEVT).filter(p => p.Name === 'SENT併用').length === 1 && await page.locator('#commit-edit').textContent() === '保存結果を確認する' && !(await phStatus()).includes('フェーズを保存しました') && (await phDirtyText()).includes('フェーズに未保存'), '（前提）応答だけ失われてもサーバーでは保存済み。結果不明は成功と断定せず確認操作へ');
+ await phUnroute();
+ await page.locator('#commit-edit').click(); await phSaved('参加登録中');
+ const phPair = phBodies.slice(phB0).map(b => JSON.parse(b));
+ check(ovPosts() === phO0 + 1 && phPair.length === 3 && phPair.every(b => JSON.stringify(b) === JSON.stringify(phPair[0])) && UUID.test(phPair[0].operationId) && phRows(PHEVT).filter(p => p.Name === 'SENT併用').length === 1, '再送は同じoperationId・同じ内容で、概要は再送せず、二重に保存しない');
+ phForgetLimit();
+
+ // 12) 状態別の表示：400／403／404／409／422／429。いずれも下書きを保ち、DBは不変
+ await phNew({ Name: 'SENT状態', MaxPicks: '1' });
+ const phG12 = phGuard(PHEVT);
+ for (const [status, body, text, label] of [[400, { error: 'x', code: 'deleted' }, '削除するフェーズを確認してください', '400'], [403, { error: 'x' }, 'このログイン状態では使用できません', '403'], [404, { error: 'x' }, '権限がなくなりました', '404'], [409, { error: 'x', code: 'phaseVersion', currentVersion: 'a'.repeat(64) }, 'フェーズが他の操作で更新されています', '409'], [422, { error: 'x' }, '保存済みのイベントを確認できないため', '422'], [429, { error: 'x' }, '操作が多すぎます', '429']]) {
+  await phRoute(route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }));
+  await page.locator('#commit-edit').click();
+  await page.waitForFunction(t => document.querySelector('#edit-status').textContent.includes(t), text);
+  check((await phDirtyText()).includes('フェーズに未保存') && await page.locator('#commit-edit').isEnabled() && await page.locator('#commit-edit').textContent() === '変更を保存' && phGuard(PHEVT) === phG12, label + ' は区別して表示し、下書きを保つ（DB不変）');
+  await phUnroute();
+ }
+ phForgetLimit();
+ await page.locator('#cancel-edit').click();
+ check(await page.locator('.edit-bar,#phase-settings').count() === 0 && phGuard(PHEVT) === phG12, '編集barのキャンセルでフェーズの下書きも破棄し、DBは不変');
+
+ // 13) 概要とフェーズを同時に保存：二重クリックでも各1回で、概要が先
+ await phEnter(PHEVT);
+ await ovOpen(); await ovFill({ Title: 'フェーズ併用B' }); await ovApply();
+ await phNew({ Name: 'SENT二重', MaxPicks: '1' });
+ check((await phDirtyText()).includes('概要とフェーズに未保存の変更があります'), '概要とフェーズの両方の未保存を表示');
+ const phW0 = writes.length, phO1 = ovPosts(), phP13 = phPosts();
+ await page.locator('#commit-edit').dblclick();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#edit-status').textContent.includes('フェーズを保存しました') && document.querySelector('#commit-edit').disabled);
+ const phSeq = writes.slice(phW0).filter(w => /\/(overview|phases)$/.test(w));
+ check(ovPosts() === phO1 + 1 && phPosts() === phP13 + 1 && /overview$/.test(phSeq[0]) && /phases$/.test(phSeq[1]) && phEvt(PHEVT).Title === 'フェーズ併用B' && phRows(PHEVT).some(p => p.Name === 'SENT二重'), '二重クリックでも概要・フェーズは各1回で、概要を先に送る');
+
+ // 14) 送信中は操作できない（送信は中断しない）
+ await phNew({ Name: 'SENT送信中', MaxPicks: '1' });
+ let phHeld;
+ await phRoute(route => { phHeld = route; });
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#dirty-label').textContent.includes('保存しています'));
+ check(await page.locator('#new-phase').isDisabled() && await page.locator('#evaluate-phases').isDisabled() && await page.locator('#phase-settings input[type=radio]').evaluateAll(rs => rs.every(r => r.disabled)) && await page.locator('#cancel-edit').isDisabled() && await page.locator('#commit-edit').isDisabled(), '送信中はフェーズの操作・保存・キャンセルが無効');
+ for (let n = 0; !phHeld && n < 100; n++) await page.waitForTimeout(50);
+ await phHeld.continue(); await phSaved('参加登録中'); await phUnroute();
+ check(phRows(PHEVT).some(p => p.Name === 'SENT送信中') && await page.locator('#new-phase').isEnabled(), '完了後に反映され、操作が戻る');
+
+ // 15) 編集用取得に失敗してもフェーズの状態を偽らない（概要の編集は続けられる）。再読込で復帰できる
+ await page.route('**/api/ui/events/*/phases/editor', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"x"}' }));
+ await phEnterNoPhase(PHEVT);
+ await page.waitForSelector('#phase-retry');
+ check(await page.locator('#phase-settings [role=alert]').textContent().then(t => t.includes('読み込めませんでした')) && await page.locator('#phase-settings tbody').count() === 0 && await page.locator('#overview').isEnabled() && await page.locator('#commit-edit').isDisabled(), '取得失敗は区画に表示し、フェーズは未確認のまま（概要の入口は使える）');
+ await page.unroute('**/api/ui/events/*/phases/editor');
+ await page.locator('#phase-retry').click(); await page.waitForSelector('#phase-settings tbody');
+ check((await phNames()).includes('参加登録中'), '再読み込みでフェーズ設定を表示できる');
+ phForgetLimit();
+
+ // 16) 失効（401）：再ログインを案内し、私有表示と下書きを残さない
+ await phNew({ Name: 'ローカルフェーズ失効', MaxPicks: '1' });
+ const phG16 = phGuard(PHEVT);
+ await phRoute(route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"x"}' }));
+ await page.locator('#commit-edit').click();
+ await page.waitForSelector('#login-form');
+ check(await page.locator('.edit-bar,#phase-settings,.hero').count() === 0 && !(await page.content()).includes('ローカルフェーズ失効') && phGuard(PHEVT) === phG16, '401は再ログインを案内し、下書き・私有表示を残さない（DB不変）');
+ await phUnroute();
+ await home();
+
+ // 17) 権限：担当でも全体管理者でもなければ編集入口が無く、APIは存在しない対象と同じ404
+ const phAdmin = get('SELECT * FROM EventAdmins WHERE EventId = ? AND UserId = ?', PHEVT, ME);
+ check(!!phAdmin, '（前提）担当管理者の割当がある');
+ const phApiBody = { operationId: crypto.randomUUID(), expectedVersion: '0'.repeat(64), mode: 'auto', activePhaseId: null, activePhaseKey: null, custom: [], deleted: [] };
+ const phApi = async (id, body) => context.request.post(base + '/api/ui/events/' + id + '/phases', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
+ sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?').run(PHEVT, ME);
+ await page.goto(base + '/#/events/' + PHEVT); await page.reload(); await page.waitForSelector('.hero');
+ const phG17 = JSON.stringify([count('Phases'), count('Audits'), phRows(PHEVT), phRows('public'), phEvt(PHEVT)]);
+ const phA = await context.request.get(base + '/api/ui/events/' + PHEVT + '/phases/editor'), phB = await context.request.get(base + '/api/ui/events/no-such-event/phases/editor'), phC = await context.request.get(base + '/api/ui/events/public/phases/editor');
+ const phD = await phApi(PHEVT, phApiBody), phE = await phApi('no-such-event', phApiBody), phF = await phApi(PHEVT, { ...phApiBody, mode: 'x' });
+ check(await page.locator('#edit-event,#overview,.edit-bar,#phase-settings').count() === 0 && [phA, phB, phC, phD, phE, phF].every(r => r.status() === 404) && await phA.text() === await phB.text() && await phD.text() === await phE.text() && JSON.stringify([count('Phases'), count('Audits'), phRows(PHEVT), phRows('public'), phEvt(PHEVT)]) === phG17, '担当を外れた管理者・一般利用者に編集入口がなく、APIは不明な対象と同じ404（検査結果も返さず、何も書かない）');
+ sql.prepare('INSERT INTO EventAdmins (' + Object.keys(phAdmin).map(k => '"' + k + '"').join(',') + ') VALUES (' + Object.keys(phAdmin).map(() => '?').join(',') + ')').run(...Object.values(phAdmin));
+ await page.goto(base + '/#/events/public'); await page.reload(); await page.waitForSelector('.hero');
+ check(await page.locator('#edit-event,#overview,.edit-bar,#phase-settings').count() === 0, '別イベントの担当管理者は、担当でないイベントに編集入口がない');
+
+ // 18) 全体管理者は担当でなくても編集できる。自動判定の結果は開始日時の前後で非公開／閲覧
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ await phEnter(createdId);
+ check((await phNames()).join(',') === '非表示,閲覧' && (await phChecked()).join(',') === '非表示を有効にする' && get('SELECT COUNT(*) AS c FROM EventAdmins WHERE EventId = ?', createdId).c === 0, '全体管理者は担当でなくても編集でき、開始前の自動判定は非表示');
+ const phC0 = phEvt(createdId);
+ await phRadio('閲覧').click();
+ check((await phChecked()).join(',') === '閲覧を有効にする' && await page.locator('#commit-edit').isEnabled(), '固定フェーズ（閲覧）も有効に選べる');
+ await page.locator('#commit-edit').click(); await phSaved('閲覧');
+ check(phEvt(createdId).ManualPhaseOverride === 1 && phEvt(createdId).PhaseKind === 'View' && phActive(createdId).length === 1 && phActive(createdId)[0].Kind === 'View' && phEvt(createdId).RowVersion === phC0.RowVersion, '固定フェーズを手動で選ぶと手動上書き・有効行は閲覧1つ・概要の版は不変');
+ await page.locator('#evaluate-phases').click(); await page.locator('#commit-edit').click(); await phSaved('非公開');
+ check(phEvt(createdId).ManualPhaseOverride === 0 && phEvt(createdId).PhaseKind === 'Hidden' && phActive(createdId)[0].Kind === 'Hidden', '開始前は自動判定の結果が非表示');
+ await phRadio('非表示').click(); await page.locator('#commit-edit').click(); await phSaved('非公開');
+ sql.prepare("UPDATE SessionEvents SET ScheduledDate = '2001-01-01T00:00:00.000Z', OpensAt = NULL WHERE Id = ?").run(createdId);
+ await phEnter(createdId);
+ check(phEvt(createdId).ManualPhaseOverride === 1 && (await phChecked()).join(',') === '非表示を有効にする', '（前提）開始日時を過去にしても手動の選択は変わらない');
+ await page.locator('#evaluate-phases').click(); await page.locator('#commit-edit').click(); await phSaved('閲覧');
+ check(phEvt(createdId).ManualPhaseOverride === 0 && phEvt(createdId).PhaseKind === 'View' && phActive(createdId)[0].Kind === 'View' && phEvt(createdId).RowVersion === phC0.RowVersion, '開始後は自動判定の結果が閲覧');
+
+ // 19) 固定mockとフェーズ区画・作成モーダルの骨格・採用スタイルが一致（4幅のうち2幅）
+ await phEnter(createdId); await phNew({ Name: '比較用', MaxPicks: '1' }); // 配色の無いイベント（イベント層の配色は固定mockの既定と異なるため）
+ await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
+ await reference.evaluate(() => { current = 'u3'; location.hash = '#/events/e1'; render(); });
+ await reference.waitForSelector('#edit-table'); await reference.locator('#edit-table').click(); await reference.waitForSelector('#new-phase');
+ const phStyle = p => p.evaluate(() => {
+  const sec = [...document.querySelectorAll('.event-layout > div > section')].find(s => s.querySelector('h2')?.textContent === 'フェーズ設定');
+  const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
+  const q = s => sec.querySelector(s), box = el => Math.round(el.getBoundingClientRect().width);
+  return { shape: [...sec.children].map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === document.querySelector('.event-layout > div > section'),
+   style: [sec, q('h2'), q('.toolbar'), q('#new-phase'), q('p.tiny'), q('.actions'), q('#evaluate-phases'), q('.table-wrap'), q('table'), q('thead th'), q('tbody tr td:nth-child(2)'), q('.preset-name-edit'), q('tbody .muted.tiny')].map(pick), widths: [sec, q('.table-wrap'), q('#new-phase')].map(box) };
+ });
+ const phModal = p => p.evaluate(() => {
+  const pick = s => { const el = document.querySelector(s); if (!el) return null; const c = getComputedStyle(el), r = el.getBoundingClientRect(); return [c.fontFamily, c.fontSize, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, Math.round(r.width), Math.round(r.height)]; };
+  return { captions: [...document.querySelectorAll('#dialog-body > label .compact-caption')].map(c => c.firstChild.textContent + ':' + c.lastElementChild.textContent).join(','), title: document.querySelector('#dialog-title').textContent, style: ['#dialog', '#dialog-title', '#dialog-body > label:nth-of-type(1)', '#dialog-body > label:nth-of-type(1) input', '#dialog-body > label:nth-of-type(1) .compact-caption', '#dialog-body > label:nth-of-type(1) .help-button', '#dialog-body > label:nth-of-type(2) input', '.dialog-footer', '#cancel'].map(pick) };
+ });
+ for (const width of [390, 1440]) {
+  await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
+  await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
+  await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
+  const a = await phStyle(reference), b = await phStyle(page);
+  a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); if (a.shape !== b.shape || a.widths.join() !== b.widths.join()) console.log('  差分', width, a.shape, b.shape, a.widths, b.widths);
+  check(JSON.stringify(a) === JSON.stringify(b) && a.style.every(Boolean) && a.first, `フェーズ設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `フェーズ設定(${width}px)で横はみ出しなし`);
+  await reference.locator('#new-phase').click(); await reference.waitForSelector('#dialog-body [name=Name]');
+  await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); await page.waitForTimeout(450);
+  const c = await phModal(reference), d = await phModal(page);
+  c.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(d.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(d.style[i])); });
+  check(JSON.stringify(c) === JSON.stringify(d) && c.style.every(Boolean), `カスタムフェーズの作成モーダル(${width}px)の項目・字体・配色・寸法が固定mockと一致`);
+  await reference.locator('#dialog-close').click(); await page.locator('#dialog-close').click(); await phClosed();
+ }
+ await page.setViewportSize({ width: 1280, height: 900 });
+ await page.locator('#cancel-edit').click();
+
+ // 20) demoには保存APIも製品UIも無い・入力値を画面外へ漏らさない
+ check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/managed/phases/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/phases', { data: {} })).status()), 'demoにフェーズの編集用取得・保存APIは存在しない');
+ const phHtml = await page.content();
+ const phKeys = ['operationId', 'expectedVersion', 'mode', 'activePhaseId', 'activePhaseKey', 'custom', 'deleted'];
+ check(phBodies.length > 0 && phBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === JSON.stringify(phKeys) && UUID.test(JSON.parse(b).operationId)) && !phBodies.some(b => /eventId|userId|actorId/i.test(b)), '送信本文は固定の項目だけ（operationIdはUUID・イベントIDや利用者IDを含まない）');
+ const phOps = phBodies.map(b => JSON.parse(b).operationId);
+ check(!phOps.some(id => phHtml.includes(id) || urls.some(u => u.includes(id))) && !urls.some(u => u.includes(encodeURIComponent(PH)) || u.includes('SENT') || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes('SENT') || l.includes('ローカル') || phOps.some(id => l.includes(id))), 'URL・console・DOMへ入力値・operationIdを出さない');
+ check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'フェーズの下書きをWeb Storageへ保存しない');
+ check(readLimits.length === 0, 'フェーズ操作で製品の読取制限（429）に当たらない');
+ await page.unroute('**/api/auth/csrf');
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
 
  // ---- 12. 失効後の送信は401で再ログインを案内し、書き込まない ----
  await home(); await openCreate(); await fillBasics(NAME + '-失効');
