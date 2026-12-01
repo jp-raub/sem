@@ -16,6 +16,8 @@ public sealed class EventAdminOptions
     public int OverviewSaveUserPermitLimit { get; set; } = 30;
     /// <summary>フェーズ保存（WP10 PR①）のユーザー別上限（暫定値）。</summary>
     public int PhaseSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>パートのプリセット保存（WP11 PR①）のユーザー別上限（暫定値）。</summary>
+    public int PartPresetSaveUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -41,6 +43,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventCreationService>();
         services.AddScoped<EventOverviewEditService>();
         services.AddScoped<EventPhaseEditService>();
+        services.AddScoped<PartPresetEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
@@ -62,6 +65,8 @@ public static class EventCreationEndpoints
             try { await Create(c, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // パートのプリセット管理（WP11 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        app.MapSemPartPresets();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

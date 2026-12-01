@@ -152,6 +152,10 @@ node scripts/ui-inventory-browser.cjs
 
 [フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/phases/editor`・`POST /api/ui/events/{id}/phases` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。手動切替・自動判定へ戻す・カスタムの作成／編集／論理削除を、フェーズ専用の内容版（`phaseVersion`。`SessionEvent.RowVersion` は動かさない）で照合して一括保存し、有効行は常に1つ、有効中の行の削除は409。判定は既存の `EventListReader.Effective` を再利用し、境界（有効化＝有効・無効化＝無効・開始＝閲覧）を合成検査で確認した。冪等性は `Audits.Id`（migrationなし）。Auditsへ変更内容を書かない（N04は未充足・WP14で判断）。**WP10 PR②で、採用mockのフェーズ設定区画（有効ラジオ・カスタム作成／編集モーダル）を編集modeへ接続した**（`ProductUI/event-view.js`。操作はすべてメモリ上の下書きで、編集barの「変更を保存」が概要→フェーズの順に最大2回送る。「日時で再評価」はデモ時計なので「自動判定に戻す」へ置き換え、片方だけ成功したときは「概要は保存済み／フェーズは未保存」と明示する。詳細は [フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md) の「UI接続（WP10 PR②）」）。**並べ替え（mockに無い）・通知予約との連動は未接続。** 検査は `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
+## 全体管理者によるパートのプリセット管理（WP11 PR①：サーバーAPI）
+
+[プリセット管理の接続](PART-PRESET-CONNECTION.ja.md)。`POST /api/ui/part-presets`（追加・改名・分類変更・論理削除・並び替えの一括保存）を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。読取は既存の `GET /api/ui/event-creation/editor` を再利用する。全体管理者だけが毎回DB確認で使え、版は `PartPresetState.RowVersion`（変更があった時だけ+1）、名前の入替えは一時名を経由して部分一意索引を破らない。イベント内の定義（`EventPartDefinitions`）・曲・枠・イベント本体には書かず、作成後の定義を書き換えるAPIは作らない（最終mockに画面が無い）。冪等性は `Audits.Id`（migrationなし）。**UI接続（サービス管理のプリセット編集画面）はPR②、曲のパートON/OFFはWP12、兼務判定はWP15で、未接続のまま。** 検査は `tests/Sem.EventAdmin.Checks`（`PresetChecks.cs`）。
+
 ## 本人プロフィール編集の入力UI
 
 [プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧は WP07 PR②で接続した**（[プロフィールQR接続](PROFILE-QR-CONNECTION.ja.md)。`GET`／`POST /api/ui/profile/qr`、`POST /api/ui/profile-qr/resolve`、`#/profile-qr`）。未接続として残るQRは受付QR（WP19）だけ。他人の編集・模擬保存・localStorage共有データは追加しない。

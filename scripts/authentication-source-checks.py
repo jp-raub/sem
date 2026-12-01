@@ -410,6 +410,27 @@ assert 'new Audit {' in phase_code and not any(w in phase_code.split('new Audit 
 for source in (phase_service, phase_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PhaseChecks.cs').exists()
+# パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
+preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
+preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()
+preset_code=''.join(l for l in preset_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemPartPresets' in create_endpoints and 'MapSemPartPresets' not in program and 'PartPreset' not in program and 'AddScoped<PartPresetEditService>' in create_endpoints  # 明示認証モードの登録（MapSemEventList→MapSemEventCreation）だけに載り、demoには存在しない
+assert preset_endpoints.count('MapPost')==1 and 'MapGet' not in preset_endpoints and '/api/ui/part-presets"' in preset_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in preset_endpoints and 'BodyLimit = 32 * 1024' in preset_endpoints
+assert 'ProfileEditEndpoints.Session' in preset_endpoints and 'JsonPostBoundary.ReadAsync' in preset_endpoints and 'TryEnter("part-preset-save:"' in preset_endpoints and 'AuthorizeAsync' in preset_endpoints and 'StatusCodes.Status403Forbidden' in preset_endpoints and 'StatusCodes.Status404NotFound' not in preset_endpoints  # 通常セッション＋共通のPOST境界＋ユーザー別の流量制限＋入力検査より先の権限確認（資源が無いので403）
+assert 'u.IsAdmin' in preset_service and 'u.Enabled' in preset_service and 'u.EmailConfirmed' in preset_service and 'u.SecurityStamp == s.Stamp' in preset_service and 'RevokedAuthSessions' in preset_service and 'ClaimTypes' not in preset_service and 'IsInRole' not in preset_service  # 全体管理者はDBで毎回確認（claim・ロールを信用しない）
+assert 'BeginTransaction(deferred: false)' in preset_service and 'RollbackAsync' in preset_service and 'ExecuteUpdateAsync' in preset_service and 'rows != 1' in preset_service and 'RowVersion == input.Version' in preset_service  # BEGIN IMMEDIATE・行数確認・版の条件付き更新・全体Rollback
+assert '"~tmp:"' in preset_code and '"evs:"' in preset_code and 'DeletedAt' in preset_code  # 一意索引の一時違反を避ける一時名・冪等キー・論理削除
+assert preset_code.index('SetProperty(x => x.DeletedAt')<preset_code.index('"~tmp:"')<preset_code.index('SetProperty(x => x.Name, p.Name)')<preset_code.index('db.PartPresets.Add(')  # 反映順：①削除 ②一時名 ③最終値 ④新規
+for forbidden in ('SessionEvents','EventPartDefinitions','SongParts','db.Songs','db.Phases','EventAdmins','ExecuteDeleteAsync','.Remove(','RemoveRange','DELETE'):
+    assert forbidden not in preset_code, forbidden  # イベント本体・イベント内の定義・曲・枠・フェーズ・担当に書かない。物理削除しない
+assert 'new Audit {' in preset_code and not any(w in preset_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Name','p.Name','Category'))  # Auditsへ名前・分類を書かない
+for source in (preset_service, preset_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+import re as _re
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventCreationService.cs': continue
+    assert not _re.search(r'EventPartDefinitions\s*\.\s*(Add|AddRange|Remove|RemoveRange|Update|ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)\b', source_file.read_text()), source_file  # EventPartDefinitions を書く経路は作成API（EventCreationService）だけ
+assert (root/'docs/ui/PART-PRESET-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PresetChecks.cs').exists()
 overview_ui=view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0]
 assert "'/api/auth/csrf'" in overview_ui and "path='overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
 # フェーズ設定のUI接続（WP10 PR②）。編集用取得と保存は製品APIだけ・phaseVersionとoperationIdを送る・名前はHTMLとして実行しない（escを通す）・デモ時計（日時で再評価）を使わない・並べ替えを作らない。
