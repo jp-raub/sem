@@ -3,7 +3,8 @@
 // SEM_FOCUSED_PROFILE_SAVE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（PR①②の /api/ui/profile/* と同じ実装）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（停止設問の用意）は、合成DBへ node:sqlite で直接行う（製品コード・合成認証ホストには検査専用の経路を足さない）。
-// 未接続（QR発行）は未接続のまま。確認できること／できないことは docs/ui/PROFILE-SAVE-CONNECTION.ja.md に記す。
+// プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧（WP07 PR②）も同じ実製品ホストで確認する（本ファイル末尾近くの qrSection）。
+// 確認できること／できないことは docs/ui/PROFILE-SAVE-CONNECTION.ja.md・PROFILE-QR-CONNECTION.ja.md に記す。
 const fs = require('node:fs');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -137,10 +138,311 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const d = g.getImageData(Math.floor(canvas.width * 0.75), Math.floor(canvas.height / 2), 1, 1).data;
   return { r: d[0], g: d[1], b: d[2], w: img.naturalWidth, h: img.naturalHeight };
  }, selector);
+ // 条件が満たされるまで繰り返し取得する（固定時間の待ちにしない）。上限までに満たされなければ最後の値を返し、呼び出し側の check が失敗する。
+ const poll = async (read, ok, limit = 15000) => { const end = Date.now() + limit; let value = await read(); while (!ok(value) && Date.now() < end) { await sleep(100); value = await read(); } return value; };
  const near = (p, rgb, tolerance = 14) => !!p && Math.abs(p.r - rgb[0]) <= tolerance && Math.abs(p.g - rgb[1]) <= tolerance && Math.abs(p.b - rgb[2]) <= tolerance;
  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
  const setFile = (name, mimeType, buffer) => page.locator('#profile-icon-file').setInputFiles({ name, mimeType, buffer });
  const waitNote = async text => { try { await page.waitForFunction(t => document.querySelector('#profile-icon-note')?.textContent.includes(t), text); } catch (e) { console.error('画像の通知が出ません 期待=' + text + ' 実際=' + (await page.locator('#profile-icon-note').textContent()).slice(0, 80)); throw e; } };
+
+ // ---- プロフィールQR（WP07 PR②）：本人の発行・再発行と、QRから開く未ログイン閲覧 ----
+ // 発行は実サーバーで3回だけ（ユーザー別の流量制限 5回／10分に収める）。失敗系の応答は route.fulfill／abort で作り、実サーバーへは届かない。
+ // 期限切れ・停止中・メール未確認は、合成DBを node:sqlite で書き換えて再現する（製品コード・合成認証ホストに検査専用の経路は足さない）。
+ async function qrSection() {
+  const { DatabaseSync } = require('node:sqlite');
+  const crypto = require('node:crypto');
+  const qdb = new DatabaseSync(database);
+  qdb.exec('PRAGMA busy_timeout=5000');
+  const FIXED = 'このQRは使用できません。';
+  const DENIED = '未ログイン閲覧には有効なQR専用リンクが必要です。リンクが不正または期限切れの場合は、再発行を依頼してください。';
+  const PAST = '2000-01-01T00:00:00.000Z';
+  const hashOf = t => crypto.createHash('sha256').update('profile-qr:' + t).digest('hex').toUpperCase();
+  const tokenOf = url => { const m = /^https:\/\/localhost:19876\/#\/profile-qr\?token=([A-Za-z0-9_-]{43})$/.exec(url); return m ? m[1] : null; };
+  // 実サーバーへ届いたQR発行（POST）の数。fulfill／abortで作った応答は数えない。
+  const serverPosts = [];
+  context.on('response', async r => { try { if (r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/ui/profile/qr' && await r.serverAddr()) serverPosts.push(r.status()); } catch { /* 数えない */ } });
+  const issuedBodies = []; // 発行応答（qrSvgの検査用）
+  context.on('response', async r => { try { if (r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/ui/profile/qr' && r.status() === 200) issuedBodies.push(await r.json()); } catch { /* 取れない応答は記録しない */ } });
+  const issuedTokens = [];
+  const qrPage = async () => { await page.goto(base + '/#/profile'); await page.reload(); await page.waitForSelector('#edit-profile'); await page.waitForFunction(() => document.querySelector('#issue-profile-qr') && !document.querySelector('#issue-profile-qr').disabled); };
+  const aside = () => page.locator('aside.profile-qr').textContent();
+  const status = () => page.locator('#auth-status').textContent();
+
+  // 未ログインの別context（Cookieなし）。外部通信は遮断し、要求URL・console・保存領域を記録する。
+  const guestCtx = await context.browser().newContext({ ignoreHTTPSErrors: true });
+  const g = { urls: [], logs: [], resolves: [], external: [] };
+  await guestCtx.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { g.external.push(u.hostname); return route.abort(); } return route.continue(); });
+  guestCtx.on('request', r => { g.urls.push(r.url()); if (new URL(r.url()).pathname === '/api/ui/profile-qr/resolve') g.resolves.push(r.method() + ' ' + r.url()); });
+  const settled = '.guest-profile .profile-card, .guest-profile .qr-denied';
+  const openGuest = async hash => {
+   const p = await guestCtx.newPage();
+   p.on('console', m => g.logs.push(m.text())); p.on('pageerror', e => g.logs.push('pageerror ' + e.message));
+   await p.goto(base + '/' + hash); await p.waitForSelector(settled);
+   return p;
+  };
+  const guestCsrf = async () => (await (await guestCtx.request.get(base + '/api/auth/csrf')).json()).token;
+  const resolveApi = async token => { const r = await guestCtx.request.post(base + '/api/ui/profile-qr/resolve', { headers: { Origin: base, 'X-CSRF-TOKEN': await guestCsrf() }, data: { token } }); return { status: r.status(), text: await r.text() }; };
+  const notFoundBodies = [];
+
+  // ---- 準備：公開される文面を検査用の値へ（HTMLを含む表示名・回答・SNS）。終わりに元へ戻す ----
+  const original = (await editorRead()).json;
+  const HTML_NAME = '<img src=x onerror=alert(1)>表示名';
+  check(await apiText(original, { displayName: HTML_NAME, social: [{ service: '合成SNS', url: 'https://example.invalid/member?x=1&y=2' }, { service: '<b>危険</b>', url: 'https://example.invalid/<b>' }], answers: [{ id: 'profile-text', value: '<img src=x> 音楽\n一緒に演奏' }, { id: 'profile-no', value: 'NO' }, { id: 'profile-empty', value: '' }] }) === 200, 'QR検査の準備：HTMLを含む表示名・SNS・回答を保存');
+  const prepared = (await editorRead()).json;
+
+  // ---- 未発行：発行ボタンだけ。画像・URL欄・拡大は出さない ----
+  await qrPage();
+  const stateApi = await (await context.request.get(base + '/api/ui/profile/qr')).json();
+  check(stateApi.issued === false && stateApi.version === 0 && !JSON.stringify(stateApi).includes('token') && !JSON.stringify(stateApi).includes('hash'), 'QR状態：未発行（版0）で、トークン・ハッシュを返さない');
+  check((await page.locator('#issue-profile-qr').textContent()) === 'QR専用リンクを発行' && (await page.locator('.profile-qr strong').textContent()) === '未発行', '未発行：「QR専用リンクを発行」と未発行表示');
+  check(await page.locator('.profile-qr img, .profile-qr svg, #profile-qr-url, #try-profile-qr').count() === 0 && await page.locator('#enlarge-profile-qr').isDisabled(), '未発行：ダミーQR・URL欄・確認リンクを出さず、拡大は無効');
+  check(!(await aside()).includes('まだ接続していません') && !(await aside()).includes('ダミー'), '未発行：未接続・ダミーの表示を残さない');
+
+  // ---- 発行（1回目）：URL欄とQR画像（data:image/svg+xml の<img>） ----
+  const before = serverPosts.length;
+  await page.locator('#issue-profile-qr').click();
+  await page.waitForSelector('#profile-qr-url');
+  const url1 = await page.locator('#profile-qr-url').inputValue(), t1 = tokenOf(url1);
+  check(!!t1 && serverPosts.length === before + 1, '発行：実サーバーへ1回だけ送り、URLはフラグメントにトークンを持つ（#/profile-qr?token=…）');
+  issuedTokens.push(t1);
+  check(await page.locator('#profile-qr-url').getAttribute('readonly') !== null && (await page.locator('#profile-qr-url').evaluate(e => e.hasAttribute('value'))) === false, 'URL欄は読み取り専用で、トークンを属性（value属性）に出さない');
+  const imgInfo = await page.locator('.profile-qr img.dummy-qr').evaluate(async img => { if (!img.complete) await new Promise(r => { img.onload = r; img.onerror = r; }); return { src: img.src.slice(0, 40), w: img.naturalWidth, count: document.querySelectorAll('.profile-qr img').length, inline: document.querySelectorAll('.profile-qr svg, .profile-qr script, .profile-qr object, .profile-qr embed, .profile-qr iframe').length, svgText: decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)) }; });
+  check(imgInfo.src.startsWith('data:image/svg+xml') && imgInfo.count === 1 && imgInfo.inline === 0 && imgInfo.w > 0, 'QR画像：data:image/svg+xml の<img>1つ（インラインSVG・script等なし）で実際に描画される');
+  check(imgInfo.svgText === issuedBodies.at(-1).qrSvg && !/<script|onload|onerror|href|<foreignObject/i.test(imgInfo.svgText) && !imgInfo.svgText.includes(t1), '表示するQR画像はサーバーのqrSvgそのもので、script・リンク属性・トークンの文字列を含まない');
+  check((await page.locator('.profile-qr strong').textContent()) === '発行直後の表示です' && (await page.locator('#issue-profile-qr').textContent()) === 'QR専用リンクを再発行' && (await aside()).includes('有効期限：') && (await status()).includes('QR専用リンクを発行しました'), '発行直後：期限（時刻表示）と再発行ボタン、成功の通知');
+  check(await page.locator('#enlarge-profile-qr').isEnabled() && await page.locator('#try-profile-qr').getAttribute('href') === '#/profile-qr', '発行直後：拡大が有効で、確認リンクのhrefにトークンを持たない');
+  await page.locator('#enlarge-profile-qr').click();
+  await page.waitForSelector('#dialog-body .profile-qr-large img');
+  check(await page.locator('#dialog-body .profile-qr-large img').getAttribute('src') === await page.locator('.profile-qr img.dummy-qr').getAttribute('src') && await page.locator('#dialog-body .profile-qr-large img').count() === 1, '拡大モーダル：同じQR画像（<img>）と期限を表示');
+  await page.locator('#modal-submit').click();
+  await page.waitForFunction(() => !document.querySelector('#dialog').open);
+
+  // ---- トークンを属性・URL・console・保存領域・要求URLへ出さない（発行直後・本人画面） ----
+  const own1 = await page.evaluate(() => {
+   const attrs = []; for (const el of document.querySelectorAll('*')) for (const a of el.attributes) attrs.push(a.value);
+   return { html: document.documentElement.outerHTML, attrs: attrs.join('\n'), href: location.href, storage: JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }) };
+  });
+  check(!own1.attrs.includes(t1) && !own1.html.includes(t1) && !own1.href.includes(t1) && !own1.storage.includes(t1) && !urls.some(u => u.includes(t1)) && !logs.some(l => l.includes(t1)) && own1.storage === '{"l":{},"s":{}}', '本人画面：トークンをDOM属性・本文・URL・要求URL・console・localStorage／sessionStorageへ残さない');
+
+  // ---- 別の未ログインcontext：発行URLを開く ----
+  const g1 = await openGuest('#/profile-qr?token=' + t1);
+  check(!g1.url().includes(t1) && g1.url() === base + '/#/profile-qr', '未ログイン閲覧：tokenをすぐURLから消す（location.href）');
+  const cdp = await guestCtx.newCDPSession(g1);
+  const hist = await cdp.send('Page.getNavigationHistory');
+  check(!hist.entries.some(e => e.url.includes(t1)), '未ログイン閲覧：履歴の各エントリにもtokenがない');
+  check((await g1.locator('.guest-profile h1').textContent()) === 'QRからのプロフィール閲覧' && (await g1.locator('.guest-profile').textContent()).includes('閲覧で期限は延長されません') && await g1.locator('.guest-profile a[href="#/login"]').count() === 1, '未ログイン閲覧：mockの見出し・期限の注記・ログイン導線');
+  check((await g1.locator('.guest-profile .profile-card h2').textContent()) === HTML_NAME && await g1.locator('.guest-profile img, .guest-profile script, .guest-profile [onerror], .guest-profile b').count() === 0, '表示名のHTMLは文字として表示し、実行しない');
+  const answersText = await g1.locator('.guest-profile .profile-answer').allTextContents();
+  check(answersText.some(t => t.includes('好きな曲 <script>') && t.includes('<img src=x> 音楽') && t.includes('一緒に演奏')) && answersText.some(t => t.includes('経験あり') && t.includes('NO')) && answersText.some(t => t.includes('任意の自己紹介') && t.includes('未回答')) && await g1.locator('.guest-profile .profile-answer br').count() === 1, '設問・回答（HTMLを含む）を文字で表示し、改行だけを<br>にする');
+  const links = await g1.locator('.guest-profile .profile-socials a').evaluateAll(a => a.map(x => ({ text: x.textContent, href: x.href, rel: x.rel, target: x.target })));
+  check(links.length === 2 && links[0].text === '合成SNS ↗' && links[0].href === 'https://example.invalid/member?x=1&y=2' && links.every(l => l.rel === 'noopener noreferrer' && l.target === '_blank' && /^https?:/.test(l.href)), 'SNSリンクは安全なURLだけで rel="noopener noreferrer"・別タブ');
+  const guestText = await g1.locator('#app').textContent(), guestHtml = await g1.content();
+  check(![EMAIL, ME, 'PRIVATE_', '参加登録', '招待', '版'].some(w => guestText.includes(w)) && !guestHtml.includes(EMAIL) && !guestHtml.includes(ME) && await g1.locator('#app img, #app .profile-avatar, #app .profile-event, #app input, #app form, #app textarea').count() === 0, '最小公開だけ：メール・ID・画像・登録履歴・停止中設問・入力欄を出さない');
+  check(g.resolves.length === 1 && g.resolves[0].startsWith('POST ') && !g.resolves[0].includes('?') && !g.urls.some(u => u.includes(t1)), '解決は本文POST 1回で、要求URLにクエリ・tokenを持たない');
+  await g1.evaluate(() => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new PageTransitionEvent('pageshow')); });
+  await g1.waitForTimeout(400);
+  check(g.resolves.length === 1 && (await g1.locator('.guest-profile .profile-card h2').textContent()) === HTML_NAME, 'フォーカス復帰・再描画では解決を繰り返さず、メモリの結果を保つ');
+  const gStore = await g1.evaluate(() => JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }));
+  check(gStore === '{"l":{},"s":{}}' && !g.logs.some(l => l.includes(t1)) && !guestHtml.includes(t1), '未ログイン閲覧：tokenを保存領域・console・DOMへ残さない');
+  await g1.reload(); await g1.waitForSelector(settled);
+  check(g.resolves.length === 1 && await g1.locator('.guest-profile .profile-card').count() === 0 && (await g1.locator('.guest-profile').textContent()).includes('リンクを開き直してください') && await g1.locator('#app input, #app form, #app button').count() === 0, '再読込でtokenを復元しない：説明だけを表示（入力欄・フォームなし）して解決しない');
+  // 4幅のうち2幅×明暗：固定mockの未ログイン閲覧と骨格・寸法・配色が一致（同じ合成値）
+  const g2 = await openGuest('#/profile-qr?token=' + t1);
+  const shown = (await (await context.request.get(base + '/api/ui/profile/editor')).json());
+  await reference.goto('http://localhost:19878/?qrProfile=ref#/profiles/' + ME);
+  await reference.waitForSelector('#app');
+  await reference.evaluate(v => {
+   db.users = [{ Id: v.id, DisplayName: v.displayName, Email: 'synthetic@example.invalid', IsAdmin: false, Profile: { Reading: v.reading, CallName: v.callName, Icon: { Type: 'emoji', Value: v.icon }, Social: v.social.map(s => ({ Service: s.service, Url: s.url })), Answers: Object.fromEntries(v.answers.map(a => [a.id, a.value ?? ''])) } }];
+   db.ProfileQuestions = v.answers.map((a, i) => ({ Id: a.id, Text: a.text, Type: a.type, Disabled: false, SortOrder: i }));
+   db.QRProfileLinks = { [v.id]: { Token: 'ref', CreatedAt: new Date().toISOString(), ExpiresAt: new Date(Date.now() + 864e5).toISOString() } };
+   current = null; localStorage.removeItem('session-room-appearance-v2'); render();
+  }, shown);
+  await reference.waitForSelector('.guest-profile .profile-card');
+  const guestShape = p => p.evaluate(() => {
+   const style = s => { const e = document.querySelector(s), c = getComputedStyle(e), r = e.getBoundingClientRect(); return [s, c.fontFamily, c.fontSize, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, Math.round(r.width)]; };
+   return ['.guest-profile', '.guest-profile h1', '.guest-profile .profile-card', '.guest-profile .profile-card h2', '.guest-profile .profile-card h3', '.guest-profile .profile-socials', '.guest-profile .profile-answer', '.guest-profile .notice.tiny', '.guest-profile a[href="#/login"]'].map(style).concat([[...document.querySelectorAll('.guest-profile h1, .guest-profile h2, .guest-profile h3, .guest-profile .profile-answer strong')].map(e => e.tagName + ':' + e.textContent)]);
+  });
+  for (const width of [390, 1440]) for (const mode of ['light', 'dark']) {
+   for (const p of [g2, reference]) { await p.setViewportSize({ width, height: 900 }); await appearanceReady(p, mode); }
+   await g2.waitForTimeout(50);
+   const a = await guestShape(g2), b = await guestShape(reference);
+   if (JSON.stringify(a) !== JSON.stringify(b)) console.error('未ログイン閲覧の形状差 ' + JSON.stringify({ width, mode, a, b }));
+   check(JSON.stringify(a) === JSON.stringify(b) && await g2.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `未ログイン閲覧：最終mockと骨格・字体・余白・色が一致し横はみ出しなし ${width}px ${mode}`);
+  }
+  await g2.close(); await g1.close();
+
+  // ---- 本人の確認リンク（#try-profile-qr）：同じブラウザーで閲覧画面を開く（tokenはURLへ置かない） ----
+  await page.locator('#try-profile-qr').click();
+  await page.waitForSelector('.guest-profile .profile-card');
+  check(page.url() === base + '/#/profile-qr' && (await page.locator('.guest-profile .profile-card h2').textContent()) === HTML_NAME && !(await page.content()).includes(t1), '専用リンクの確認：同じブラウザーで閲覧画面を開き、URL・DOMにtokenを置かない');
+  check(await page.locator('#signed-in-person').count() === 0, 'ログイン済みで開いても同じ閲覧画面（ヘッダーは未ログイン表示。通常画面を混ぜない）');
+  await page.goBack(); await page.waitForSelector('#edit-profile');
+  await page.waitForFunction(() => document.querySelector('#issue-profile-qr') && !document.querySelector('#issue-profile-qr').disabled);
+  check(await page.locator('#profile-qr-url').count() === 0 && await page.locator('.profile-qr img').count() === 0, 'ページを離れて戻ると平文のURL・QR画像を持たない');
+
+  // ---- 再読込：平文を持たず「再発行で表示」 ----
+  await qrPage();
+  const info = await aside();
+  check(await page.locator('#profile-qr-url').count() === 0 && await page.locator('.profile-qr img').count() === 0 && info.includes('表示するには再発行してください（旧リンクは失効します）') && info.includes('有効期限：') && (await page.locator('.profile-qr strong').textContent()) === '発行済み（QRは再表示できません）' && await page.locator('#enlarge-profile-qr').isDisabled() && (await page.locator('#issue-profile-qr').textContent()) === 'QR専用リンクを再発行', '再読込後：平文URL・画像を持たず、期限と「表示するには再発行（旧リンクは失効）」だけ');
+
+  // ---- 再発行の確認：キャンセル（ボタン・Escape）では旧リンクが有効のまま、POSTも送らない ----
+  const base2 = serverPosts.length;
+  await page.locator('#issue-profile-qr').click();
+  await page.waitForSelector('#dialog[open]');
+  check((await page.locator('#dialog-title').textContent()) === 'プロフィールQRを再発行' && (await page.locator('#dialog-body').textContent()).includes('使えなくなります') && (await page.locator('#modal-submit').textContent()) === '再発行する' && await page.locator('#cancel').isVisible(), '再発行の確認：旧QR・旧リンクが使えなくなる旨を既存dialogで確認');
+  await page.locator('#cancel').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
+  await page.locator('#issue-profile-qr').click(); await page.waitForSelector('#dialog[open]');
+  await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#dialog').open);
+  const stillOld = await resolveApi(t1);
+  check(serverPosts.length === base2 && stillOld.status === 200 && (await page.locator('#issue-profile-qr').textContent()) === 'QR専用リンクを再発行' && await page.locator('#issue-profile-qr').isEnabled(), '再発行の確認でキャンセル：POSTを送らず、旧リンクは有効のまま');
+
+  // ---- 再発行（2回目）：確認ボタンの二重クリックでもPOSTは1回。旧リンクは同じ404、新リンクは有効 ----
+  await page.locator('#issue-profile-qr').click(); await page.waitForSelector('#dialog[open]');
+  await page.locator('#modal-submit').dblclick({ delay: 10 });
+  await page.waitForSelector('#profile-qr-url');
+  await page.waitForFunction(() => !document.querySelector('#dialog').open);
+  const url2 = await page.locator('#profile-qr-url').inputValue(), t2 = tokenOf(url2);
+  issuedTokens.push(t2);
+  check(!!t2 && t2 !== t1 && serverPosts.length === base2 + 1 && (await status()).includes('旧QR・旧リンクは使えなくなりました'), '再発行：二重クリックでもPOSTは1回で、新しいURLを表示（旧リンクの失効を通知）');
+  const gOld = await openGuest('#/profile-qr?token=' + t1);
+  const oldText = await gOld.locator('.guest-profile').textContent();
+  check(oldText.includes(DENIED) && await gOld.locator('.profile-card').count() === 0 && !oldText.includes(HTML_NAME), '旧リンク：再発行後は同じ固定文言（無効・期限切れの区別なし）で何も表示しない');
+  await gOld.close();
+  const gNew = await openGuest('#/profile-qr?token=' + t2);
+  check((await gNew.locator('.guest-profile .profile-card h2').textContent()) === HTML_NAME && !gNew.url().includes(t2), '新リンク：有効で、tokenをURLから消す');
+  await gNew.close();
+  for (const t of [t1, 'A'.repeat(43), 'abc']) { const r = await resolveApi(t); notFoundBodies.push(r.status + r.text); }
+
+  // ---- 期限切れ：DBのExpiresAtを過去へ → 失効済み表示。再発行は確認なし（旧リンクは既に使えない） ----
+  qdb.prepare('UPDATE ProfileQrCredentials SET IssuedAt=?, ExpiresAt=? WHERE UserId=?').run('1999-12-31T00:00:00.000Z', PAST, ME);
+  await qrPage();
+  check((await page.locator('.profile-qr strong').textContent()) === '失効済み' && (await aside()).includes('（失効済み）') && await page.locator('#profile-qr-url').count() === 0 && (await page.locator('#issue-profile-qr').textContent()) === 'QR専用リンクを再発行', '期限切れ：「失効済み」表示でURL・画像を出さない');
+  const gExpired = await openGuest('#/profile-qr?token=' + t2);
+  check((await gExpired.locator('.guest-profile').textContent()).includes(DENIED) && await gExpired.locator('.profile-card').count() === 0, '期限切れリンク：同じ固定文言で何も表示しない');
+  await gExpired.close();
+  notFoundBodies.push(...[await resolveApi(t2)].map(r => r.status + r.text));
+  const base3 = serverPosts.length;
+  await page.locator('#issue-profile-qr').click();
+  await page.waitForSelector('#profile-qr-url');
+  check(serverPosts.length === base3 + 1 && await page.locator('#dialog[open]').count() === 0, '失効済みからの再発行は確認なしで1回だけ送る');
+  const url3 = await page.locator('#profile-qr-url').inputValue(), t3 = tokenOf(url3);
+  issuedTokens.push(t3);
+  check(!!t3 && (await resolveApi(t3)).status === 200, '失効後に再発行した新リンクは有効');
+
+  // ---- 発行直後の見た目：固定mockと同じ骨格（同じ合成値、2幅×明暗） ----
+  await reference.goto('http://localhost:19878/#/profile');
+  await reference.waitForSelector('#app');
+  await reference.evaluate(({ v, url }) => {
+   db.users = [{ Id: v.id, DisplayName: v.displayName, Email: 'synthetic@example.invalid', IsAdmin: false, Profile: { Reading: v.reading, CallName: v.callName, Icon: { Type: 'emoji', Value: v.icon }, Social: v.social.map(s => ({ Service: s.service, Url: s.url })), Answers: Object.fromEntries(v.answers.map(a => [a.id, a.value ?? ''])) } }];
+   db.ProfileQuestions = v.answers.map((a, i) => ({ Id: a.id, Text: a.text, Type: a.type, Disabled: false, SortOrder: i }));
+   db.QRProfileLinks = { [v.id]: { Token: url, CreatedAt: new Date().toISOString(), ExpiresAt: new Date(Date.now() + 864e5).toISOString() } };
+   current = v.id; localStorage.removeItem('session-room-appearance-v2'); location.hash = '#/profile'; render();
+  }, { v: shown, url: 'x'.repeat(43) });
+  await reference.waitForSelector('#issue-profile-qr');
+  const qrShape = p => p.evaluate(() => {
+   const style = s => { const e = document.querySelector(s), c = getComputedStyle(e), r = e.getBoundingClientRect(); const textual = ['.profile-layout', '.profile-qr', '.profile-qr p.tiny.muted'].includes(s); // 文面の長さで変わる高さは比べない
+    return [s, c.fontFamily, c.fontSize, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, Math.round(r.width), textual ? 0 : Math.round(r.height)]; };
+   return ['.profile-layout', '.profile-qr', '.profile-qr h2', '.profile-qr .dummy-qr', '.profile-qr strong', '#enlarge-profile-qr', '.profile-qr p.tiny.muted', '#issue-profile-qr', '#profile-qr-url', '#try-profile-qr'].map(style).concat([[...document.querySelector('.profile-qr').children].map(e => (e.matches('img, svg') ? 'QR画像' : e.tagName) + (e.id ? '#' + e.id : ''))]);
+  });
+  for (const width of [390, 1440]) for (const mode of ['light', 'dark']) {
+   for (const p of [page, reference]) { await p.setViewportSize({ width, height: 900 }); await appearanceReady(p, mode); }
+   await page.waitForTimeout(50);
+   const a = await qrShape(page), b = await qrShape(reference);
+   if (JSON.stringify(a) !== JSON.stringify(b)) console.error('QR欄の形状差 ' + JSON.stringify({ width, mode, a, b }));
+   check(JSON.stringify(a) === JSON.stringify(b) && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `QR欄：最終mockと骨格・字体・余白・色・要素の並びが一致し横はみ出しなし ${width}px ${mode}`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 }); await appearanceReady(page, 'light');
+
+  // ---- 期限が来たら再描画：時計を進めた状態で再描画すると、URL・画像を消して「失効済み」にする ----
+  await page.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 25 * 3600 * 1000; window.dispatchEvent(new Event('focus')); });
+  await page.waitForFunction(() => (document.querySelector('.profile-qr strong')?.textContent || '') === '失効済み');
+  check(await page.locator('#profile-qr-url').count() === 0 && await page.locator('.profile-qr img').count() === 0 && (await aside()).includes('（失効済み）'), '期限が来ると再描画：URL・QR画像を消して「失効済み」を表示（カウントダウンはしない）');
+
+  // ---- 失敗系：409（他で更新）・403・429・500・通信失敗（結果不明）・401（実サーバーへは届かない） ----
+  await qrPage();
+  const attempt = async (handler) => {
+   await page.route('**/api/ui/profile/qr', route => route.request().method() === 'POST' ? handler(route) : route.fallback());
+   await page.locator('#issue-profile-qr').click(); await page.waitForSelector('#dialog[open]');
+   await page.locator('#modal-submit').click();
+  };
+  const settle = async text => { await page.waitForFunction(t => document.querySelector('#auth-status') && !document.querySelector('#auth-status').hidden && document.querySelector('#auth-status').textContent.includes(t), text); await page.unroute('**/api/ui/profile/qr'); };
+  const keepsState = async () => { await page.waitForFunction(() => document.querySelector('#issue-profile-qr') && !document.querySelector('#issue-profile-qr').disabled); return await page.locator('#profile-qr-url').count() === 0; };
+  const posts = serverPosts.length;
+  await attempt(r => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'x', currentVersion: 99 }) }));
+  await settle('他の画面や操作で更新されています');
+  check((await status()).includes('QRは発行していません') && !(await status()).includes('発行しました') && await keepsState(), '409：他で更新されたと案内し、成功と断定せず、最新の状態を取得し直す');
+  await attempt(r => r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"x"}' }));
+  await settle('ログインし直してください');
+  check((await status()).includes('QRを発行できません') && await keepsState(), '403：再ログインを案内し、成功と表示しない');
+  fake429++; // 作った429は、読取429の監視（readLimits）から除く
+  await attempt(r => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"x"}' }));
+  await settle('操作が多すぎます');
+  check((await status()).includes('QRは発行されていません') && await keepsState(), '429：流量制限として区別して表示');
+  await attempt(r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
+  await settle('QRを発行できませんでした');
+  check(await keepsState(), '500：発行できなかったと表示');
+  await attempt(r => r.abort('failed'));
+  await settle('QRは発行されていません');
+  check((await status()).includes('通信が途切れ') && await keepsState(), '通信失敗（結果不明）：状態を再取得して確認し、発行されていないことを伝える');
+  await attempt(r => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"x"}' }));
+  await page.waitForFunction(() => document.querySelector('#login-form') && document.querySelector('#auth-status')?.textContent.includes('もう一度ログイン')); await page.unroute('**/api/ui/profile/qr');
+  check(await page.locator('.profile-qr, #profile-qr-url, .profile-card').count() === 0 && serverPosts.length === posts && (await page.locator('#auth-status').textContent()).includes('もう一度ログイン'), '401：再ログインを案内し、QR・URLの表示を残さない（失敗系はいずれも実サーバーへ送らない）');
+
+  // ---- 停止中・メール未確認の利用者のQRは同じ404 ----
+  await qrPage();
+  const MEMBER = 'synthetic-member', tm = 'M'.repeat(43);
+  qdb.prepare('DELETE FROM ProfileQrCredentials WHERE UserId=?').run(MEMBER);
+  qdb.prepare('INSERT INTO ProfileQrCredentials (UserId,TokenHash,IssuedAt,ExpiresAt,RowVersion) VALUES (?,?,?,?,1)').run(MEMBER, hashOf(tm), '2000-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z');
+  const okMember = await resolveApi(tm);
+  qdb.prepare('UPDATE AspNetUsers SET Enabled=0 WHERE Id=?').run(MEMBER);
+  const gDisabled = await openGuest('#/profile-qr?token=' + tm);
+  const disabledText = await gDisabled.locator('.guest-profile').textContent();
+  notFoundBodies.push(...[await resolveApi(tm)].map(r => r.status + r.text));
+  qdb.prepare('UPDATE AspNetUsers SET Enabled=1, EmailConfirmed=0 WHERE Id=?').run(MEMBER);
+  const gUnconfirmed = await openGuest('#/profile-qr?token=' + tm);
+  const unconfirmedText = await gUnconfirmed.locator('.guest-profile').textContent();
+  notFoundBodies.push(...[await resolveApi(tm)].map(r => r.status + r.text));
+  qdb.prepare('UPDATE AspNetUsers SET EmailConfirmed=1 WHERE Id=?').run(MEMBER);
+  qdb.prepare('DELETE FROM ProfileQrCredentials WHERE UserId=?').run(MEMBER);
+  await gDisabled.close(); await gUnconfirmed.close();
+  check(okMember.status === 200 && disabledText.includes(DENIED) && unconfirmedText.includes(DENIED) && !disabledText.includes('合成参加者') && !unconfirmedText.includes('合成参加者'), '停止中・メール未確認の利用者のQRは、有効な間は閲覧でき、停止／未確認で同じ固定文言（何も表示しない）');
+  check(notFoundBodies.length >= 6 && new Set(notFoundBodies).size === 1 && notFoundBodies[0] === '404{"error":"' + FIXED + '"}', '無効・旧・期限切れ・形式不正・停止中・未確認の404応答は完全に同じ本文');
+
+  // ---- tokenなし・形式不正 ----
+  const gNone = await openGuest('#/profile-qr');
+  check((await gNone.locator('.guest-profile').textContent()).includes('リンクを開き直してください') && await gNone.locator('#app input, #app form, #app textarea, #app button').count() === 0 && g.resolves.filter(r => r).length >= 1, 'tokenなしで開くと説明だけ（入力欄・フォームなし）');
+  await gNone.close();
+  const resolvesBefore = g.resolves.length;
+  const gBad = await openGuest('#/profile-qr?token=abc');
+  check((await gBad.locator('.guest-profile').textContent()).includes(DENIED) && g.resolves.length === resolvesBefore && gBad.url() === base + '/#/profile-qr', '形式不正のtokenは通信せず同じ固定文言、URLからも消す');
+  await gBad.close();
+
+  // ---- 他人のプロフィール・メンバー表示にQRの入口は出ない ----
+  await page.goto(base + '/#/profiles/synthetic-member'); await page.waitForSelector('#profile-scope');
+  check(await page.locator('.profile-qr, #issue-profile-qr, #profile-qr-url, #enlarge-profile-qr, #try-profile-qr').count() === 0, '他人のプロフィールにQRの発行入口を出さない');
+  await page.goto(base + '/#/profiles/' + ME); await page.waitForSelector('#profile-scope');
+  check(await page.locator('.profile-qr, #issue-profile-qr').count() === 0, '本人IDのメンバー表示（公開時の表示）にもQRの発行入口を出さない');
+
+  // ---- demoには新ルート・APIがない ----
+  const demoQr = await reference.evaluate(async () => {
+   const probe = async (path, method) => { try { const r = await fetch(path, { method, body: method === 'GET' ? undefined : '{}', headers: { 'Content-Type': 'application/json' } }); return { status: r.status, type: r.headers.get('content-type') || '' }; } catch { return { status: 0, type: '' }; } };
+   return { state: await probe('/api/ui/profile/qr', 'GET'), issue: await probe('/api/ui/profile/qr', 'POST'), resolve: await probe('/api/ui/profile-qr/resolve', 'POST') };
+  });
+  const gone = r => r.status === 404 || r.status === 405 || (r.status === 200 && r.type.includes('text/html'));
+  check(gone(demoQr.state) && gone(demoQr.issue) && gone(demoQr.resolve), 'demoにはプロフィールQRのAPIが存在しない');
+
+  // ---- 秘密：発行した全トークンを、本人・未ログインの両方のURL・console・保存領域・要求URLへ残していない ----
+  await qrPage();
+  const finalDom = await page.evaluate(() => { const attrs = []; for (const el of document.querySelectorAll('*')) for (const a of el.attributes) attrs.push(a.value); return { attrs: attrs.join('\n'), html: document.documentElement.outerHTML, href: location.href, storage: JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }) }; });
+  const all = [...issuedTokens, tm];
+  check(all.every(t => !finalDom.attrs.includes(t) && !finalDom.html.includes(t) && !finalDom.href.includes(t) && !finalDom.storage.includes(t) && !urls.some(u => u.includes(t)) && !logs.some(l => l.includes(t)) && !g.urls.some(u => u.includes(t)) && !g.logs.some(l => l.includes(t))), '全トークンをURL・要求URL・DOM・console・localStorage／sessionStorageへ残さない（本人・未ログイン両方）');
+  check(!g.logs.some(l => /Content Security Policy|Refused/.test(l)) && !logs.some(l => /Content Security Policy|Refused/.test(l)) && g.external.length === 0, 'CSP違反・外部通信なし（data:の<img>はimg-srcの範囲）');
+  check(g.logs.filter(l => !l.startsWith('Failed to load resource')).length === 0, '未ログイン閲覧はconsoleに何も出さない（ブラウザー自身の404通知を除く）');
+  check(serverPosts.length === 3 && serverPosts.every(s => s === 200), '実サーバーへのQR発行は3回（成功）だけ');
+  // 元の文面へ戻す
+  check(await apiText(prepared, { displayName: original.displayName, social: original.social, answers: original.answers.map(a => ({ id: a.id, value: a.value ?? '' })) }) === 200, 'QR検査の準備を元の文面へ戻す');
+  await guestCtx.close(); qdb.close();
+ }
 
  await gotoProfile();
  const start = await editorRead();
@@ -156,15 +458,16 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(absent(demo.editor) && absent(demo.text) && absent(demo.image) && absent(demo.imageDelete) && (demo.script.status !== 200 || demo.script.type.includes('text/html')), 'demoには新しい保存API・ProductUI scriptが存在しない');
  check(demo.tags === 0, 'demoのHTMLは製品のprofile-view.jsを読み込まない');
 
- // ---- 開く：編集用取得の値を入力へ、保存と画像選択は有効、QRは未接続 ----
+ // ---- 開く：編集用取得の値を入力へ、保存と画像選択は有効（QRの発行・再発行は別欄） ----
  await open();
  check(await page.locator('[name=display]').inputValue() === start.json.displayName && await page.locator('[name=reading]').inputValue() === start.json.reading && await page.locator('[name=call]').inputValue() === start.json.callName && await page.locator('#profile-icon-emoji').inputValue() === start.json.icon, '編集用取得（GET /api/ui/profile/editor）の値を初期入力にする');
  check(await page.locator('#modal-submit').isEnabled() && await page.locator('#profile-icon-file').isEnabled() && await page.locator('#reset-profile-icon').isEnabled(), '保存ボタンと画像の選択・削除を有効化');
  check(!(await page.locator('#dialog-body').textContent()).includes('保存は未接続') && (await page.locator('#profile-editor-note').textContent()).includes('「プロフィールを保存」を押したときだけ'), '「保存は未接続」を外し、保存の境界を説明');
- check((await page.locator('#profile-editor-note').textContent()).includes('QR発行は未接続'), 'QR発行が未接続であることを維持');
+ check((await page.locator('#profile-editor-note').textContent()).includes('QRの発行・再発行はプロフィール画面のQR欄から行い、この保存とは別です') && !(await page.locator('#profile-editor-note').textContent()).includes('未接続'), 'QRの発行・再発行は別欄で、この保存とは別と案内（未接続とは書かない）');
  check(await page.locator('#profile-icon-file').getAttribute('accept') === 'image/png,image/jpeg,image/gif,image/webp', '許可形式（JPEG・PNG・GIF・WebP）だけを選択対象にする');
  await close();
- check(await page.locator('.profile-qr button').isDisabled() && (await page.locator('.profile-qr').textContent()).includes('まだ接続していません'), 'プロフィール画面のQR発行は未接続のまま無効');
+ await page.waitForFunction(() => document.querySelector('#issue-profile-qr') && !document.querySelector('#issue-profile-qr').disabled);
+ check(await page.locator('#issue-profile-qr').isEnabled() && !(await page.locator('.profile-qr').textContent()).includes('まだ接続していません'), 'プロフィール画面のQR発行は接続済み（有効）で、未接続表示を残さない');
 
  // ---- 全項目を編集して保存 → 画面・読取API・再読込で一致 ----
  await open();
@@ -383,7 +686,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const requests = count('POST', '/api/ui/profile/image');
   await setFile(name, type, buffer);
   await waitNote('画像を保存しました');
-  const pixel = await (async () => { await page.waitForSelector('#icon-preview img'); await sleep(150); return centerPixel('#icon-preview img'); })();
+  const pixel = await (async () => { await page.waitForSelector('#icon-preview img'); return poll(() => centerPixel('#icon-preview img'), p => near(p, hex(color))); })();
   const stored = await storedImage();
   const info = stored.body && parsePng(stored.body);
   check(count('POST', '/api/ui/profile/image') === requests + 1, label + '：選択の時点で画像を1回だけ送信');
@@ -478,8 +781,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await setFile('s.png', 'image/png', smallPng);
  await waitNote('他の画面や操作で更新');
  await page.waitForSelector('#icon-preview img');
- await sleep(150);
- check(near(await centerPixel('#icon-preview img'), [170, 34, 170], 20), '画像409：最新の画像（読取API）を表示し、選択した画像で上書きしない');
+ check(near(await poll(() => centerPixel('#icon-preview img'), p => near(p, [170, 34, 170], 20)), [170, 34, 170], 20), '画像409：最新の画像（読取API）を表示し、選択した画像で上書きしない');
  // 画像の削除（既定アイコンへ）：即時に削除し、絵文字（文面）は保存しない
  const beforeDelete = (await editorRead()).json, versionBeforeDelete = beforeDelete.imageVersion;
  await paceImage(1);
@@ -557,14 +859,20 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(logs.filter(l => !l.startsWith('Failed to load resource')).length === 0, 'アプリはconsoleに何も出さない（ブラウザー自身の404通知を除く）');
  await close();
 
+ await qrSection();
+
  // ---- 失効後の保存は401（再ログイン案内）。入力・旧画面を残さない ----
  await openCached();
  await page.locator('[name=display]').fill('失効後の入力');
  const cookies = await context.cookies();
  await context.request.post(base + '/api/auth/logout', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf(), 'Content-Type': 'application/json' }, data: {} });
  await context.addCookies(cookies); // 失効済みのセッションCookieを送る
- await paceEdit(1); await saveClick();
- await page.waitForSelector('#login-form');
+ await paceEdit(1);
+ // 定期読取が先に失効を検知してdialogを閉じた場合は、保存を押せない（その場合も終わりの状態は下で同じ条件で確認する）。
+ const dialogOpen = () => page.locator('#dialog').evaluate(d => d.open);
+ if (await dialogOpen()) { try { await saveClick(); } catch (e) { if (await dialogOpen()) throw e; } }
+ // #login-form だけを待たない：定期読取（soft refresh）の401が先に着くと、保存の401処理（dialogを閉じ・案内を出す）より前にログイン画面が出る。終わりの状態を条件で待つ。
+ await page.waitForFunction(() => document.querySelector('#login-form') && !document.querySelector('#dialog').open && document.querySelectorAll('#dialog-body input').length === 0 && document.querySelector('#auth-status')?.textContent.includes('もう一度ログイン'));
  check(await page.locator('#dialog').evaluate(d => !d.open) && await page.locator('#dialog-body input').count() === 0 && (await page.locator('#auth-status').textContent()).includes('もう一度ログイン'), '失効後の保存は401：再ログインを案内し、入力と旧画面を残さない');
  check((await publicRead().catch(() => null))?.displayName !== '失効後の入力', '失効後の保存は反映されない');
  // 未ログインでの画像・文面の送信も401（API）
