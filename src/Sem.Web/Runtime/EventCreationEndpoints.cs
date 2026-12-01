@@ -1,0 +1,144 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Extensions.Options;
+using Sem.Authentication;
+namespace Sem.Web.Runtime;
+
+/// <summary>イベント管理（作成）の調整値（暫定値）。IP別は固定窓のレート制限、ユーザー別は認証後に数える。</summary>
+public sealed class EventAdminOptions
+{
+    public int IpPermitLimit { get; set; } = 60;
+    public int CreateUserPermitLimit { get; set; } = 10;
+    public int EditorUserPermitLimit { get; set; } = 30;
+    public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+}
+
+/// <summary>
+/// 全体管理者のイベント作成API（WP09 PR①）。実認証モード（<c>MapSemEventList</c> 経由）だけに登録され、demoには存在しない。
+/// 作成者は通常セッションの全体管理者だけ（用途限定セッションは403）。イベントIDはサーバーが生成し、クライアントから受けない。
+/// </summary>
+public static class EventCreationEndpoints
+{
+    public const string Policy = "sem-event-admin";
+    public const int BodyLimit = 32 * 1024;
+    const string Unauthenticated = "ログインしてください。";
+    const string Forbidden = "この操作はこのログイン状態では使用できません。";
+    const string NotAdmin = "イベントを作成できるのは全体管理者だけです。";
+    const string Throttled = "時間をおいてお試しください。";
+    const string Failed = "作成できませんでした。時間をおいて再度お試しください。";
+    const string PresetConflict = "パートのプリセットが更新されています。開き直して最新の内容を確認してください。";
+    const string OperationConflict = "この操作番号は別の内容で使用済みです。イベント一覧を確認してから開き直してください。";
+
+    public static IServiceCollection AddSemEventAdmin(this IServiceCollection services)
+    {
+        services.AddOptions<EventAdminOptions>();
+        services.AddScoped<EventCreationService>();
+        services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
+        {
+            var limits = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+            return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|event-admin",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limits.IpPermitLimit, Window = limits.Window, QueueLimit = 0 });
+        }));
+        return services;
+    }
+
+    public static void MapSemEventCreation(this WebApplication app)
+    {
+        app.MapGet("/api/ui/event-creation/editor", async (HttpContext c, EventCreationService service) =>
+        {
+            try { await Editor(c, service); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        app.MapPost("/api/ui/events", async (HttpContext c, EventCreationService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await Create(c, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+    }
+
+    static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
+
+    static bool UserAllowed(HttpContext c, AccountPasskeySession s, string kind, int limit)
+    {
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        return c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("event-admin-" + kind + ":" + s.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), limit, o.Window);
+    }
+
+    static async Task<bool> Reject(HttpContext c, EventAdminStatus status)
+    {
+        switch (status)
+        {
+            case EventAdminStatus.Ok: return false;
+            case EventAdminStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); return true;
+            case EventAdminStatus.Forbidden: await Error(c, StatusCodes.Status403Forbidden, NotAdmin); return true;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); return true;
+        }
+    }
+
+    static async Task Editor(HttpContext c, EventCreationService service)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        if (!UserAllowed(c, session, "editor", o.EditorUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        var r = await service.EditorAsync(session, c.RequestAborted);
+        if (await Reject(c, r.Status)) return;
+        await c.Response.WriteAsJsonAsync(new
+        {
+            version = r.Editor!.Version,
+            presets = r.Editor.Presets.Select(p => new { id = p.Id, name = p.Name, category = p.Category })
+        }, c.RequestAborted);
+    }
+
+    static async Task Create(HttpContext c, EventCreationService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        JsonDocument? document;
+        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, BodyLimit, static (_, _) => { }); }
+        catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException)
+        {
+            await WriteInvalid(c, "body");
+            return;
+        }
+        if (document is null) return;
+        using (document)
+        {
+            var session = await ProfileEditEndpoints.Session(c);
+            if (session is null) return;
+            var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+            if (!UserAllowed(c, session, "create", o.CreateUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+            // 入力の検査より先に権限を確認する（非管理者へ項目の検査結果を返さない）。書込みでは同じトランザクション内で再確認する。
+            if (await Reject(c, await service.AuthorizeAsync(session, c.RequestAborted))) return;
+            EventCreationInput input;
+            try { input = EventCreationRules.Parse(document.RootElement); }
+            catch (EventCreationInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; } // 変換できない文字列（孤立サロゲート等）
+            var r = await service.CreateAsync(session, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventAdminStatus.Ok: await c.Response.WriteAsJsonAsync(new { id = r.EventId }, c.RequestAborted); break;
+                case EventAdminStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
+                case EventAdminStatus.Forbidden: await Error(c, StatusCodes.Status403Forbidden, NotAdmin); break;
+                case EventAdminStatus.Conflict:
+                    c.Response.StatusCode = StatusCodes.Status409Conflict;
+                    await c.Response.WriteAsJsonAsync(new { error = r.Code == "operationId" ? OperationConflict : PresetConflict, code = r.Code }, c.RequestAborted);
+                    break;
+                case EventAdminStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
+                default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
+            }
+        }
+    }
+
+    /// <summary>項目別の固定コードだけを返す。入力値・例外本文は含めない。</summary>
+    static async Task WriteInvalid(HttpContext c, string code)
+    {
+        c.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await c.Response.WriteAsJsonAsync(new { error = JsonPostBoundary.InvalidInput, code }, c.RequestAborted);
+    }
+}

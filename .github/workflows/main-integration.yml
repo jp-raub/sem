@@ -86,6 +86,7 @@ jobs:
             dotnet run --project tests/Sem.PublicAnswer.Checks -c Release
             dotnet run --project tests/Sem.Appearance.Checks -c Release
             dotnet run --project tests/Sem.AppearanceEdit.Checks -c Release
+            dotnet run --project tests/Sem.EventAdmin.Checks -c Release
             dotnet run --project tests/Sem.Message.Checks -c Release
             dotnet run --project tests/Sem.MessageRead.Checks -c Release
             dotnet run --project tests/Sem.InvitationAdministration.Checks -c Release
@@ -276,4 +277,12 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_PROFILE_SAVE: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: イベント作成UI（全体管理者）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_ADMIN: '1'
         run: node scripts/product-authentication-browser.cjs

@@ -12,5 +12,7 @@ public static class EventListEndpoints
             var value = await EventListReader.ReadAsync(db, context.User, identity.Value, clock.GetUtcNow(), context.RequestAborted);
             return value is null ? Results.Unauthorized() : Results.Json(value);
         }).RequireRateLimiting(AuthenticationPipeline.LoginPolicy);
+        // 全体管理者によるイベント作成（同じパスのPOSTと作成用の編集読取）。実認証モードだけに登録される。
+        app.MapSemEventCreation();
     }
 }

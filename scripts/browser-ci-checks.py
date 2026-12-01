@@ -31,7 +31,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('upload-artifact', head)
         runs = re.findall(r'dotnet run --project (tests/Sem\.[A-Za-z.]+\.Checks) -c Release', head)
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 25)
+        self.assertEqual(len(runs), 26)
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 if 'dotnet run --project' in stage:
@@ -83,9 +83,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は2ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 8)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 9)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -100,6 +100,14 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("SEM_FOCUSED_PROFILE_SAVE: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: [1-5]\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+
+    def test_focused_event_admin_stage_bounded(self):
+        # イベント作成UI（WP09 PR①）は専用stepで実行し、個別の上限（3分）を持つ。新しいジョブは増やさない。
+        stage = self.job_focused.split("      - name: イベント作成UI", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_EVENT_ADMIN: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertEqual(self.workflow.count('  acceptance-browser-focused:\n'), 1)
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)

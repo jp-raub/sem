@@ -55,7 +55,7 @@
 |---|---|---|
 |共通|メニュー開閉、役割別項目、ヘルプ、必須／任意、狭幅、ライト／ダーク、サイト→イベント→個人テーマ|`site-ui.js`, `management-navigation.js`, `settings-refinement.js`|
 |認証|利用可能／非対応／中断／失敗、招待不正・期限・人数・失効、メール確認待ち・再送・期限切れ、初回登録、復旧限定状態|`account-notifications.js`, `account-management.js`|
-|一覧|募集中／閲覧／非公開、空一覧、題名／開催日時ソート、新規作成、プリセット選択|`app.js`, `definitions.js`, `event-opening.js`|
+|一覧|募集中／閲覧／非公開、空一覧、題名／開催日時ソート、新規作成、プリセット選択（新規作成の製品接続はWP09 PR①：[EVENT-CREATE-CONNECTION](EVENT-CREATE-CONNECTION.ja.md)）|`app.js`, `definitions.js`, `event-opening.js`|
 |イベント|タイムテーブル、占有枠の本人表示、空枠選択、兼務、上限、統合申込み、観覧、取消、部分成功・競合|`entry-refinement.js`, `attendance.js`, `event-rules.js`, `event-features.js`|
 |編集|概要、曲／進行、秒単位、準備継承、並べ替え、フェーズ、パート、設問、管理者、下書き反映、欄だけ取消、全体保存／取消、理由必須削除|`event-refinement.js`, `settings-refinement.js`, `phase-refinement.js`, `preset-refinement.js`, `modal-overview.js`|
 |進行|現在・次曲、開始／停止・補正、予実時刻、余裕時間、遅れ、操作取消、一般／管理者の表示差|`progress-refinement.js`, `progress-audience.js`, `time-comparison.js`, `live-buffer-proposal.js`|
@@ -139,6 +139,10 @@ node scripts/ui-inventory-browser.cjs
 ## 本人メッセージの参照接続
 
 [本人メッセージ参照の契約](MESSAGE-READ-CONNECTION.ja.md)。常設未読入口・採用ボックス・本人限定の本文モーダルへ保存済みMessageを接続する。一覧と未読数に本文を含めず、本人・失効を各入口で再確認。100件単位で古い記録へ到達し、不明な時刻／遷移先を推測しない。本人の既読保存はWP08-Bで接続した（[既読保存の接続](MESSAGE-READ-SAVE-CONNECTION.ja.md)。本文を表示できた後に `POST /api/ui/messages/{id}/read`）。一覧・未読数・本文の取得自体は状態を変えない。送信・一括既読・実Pushは未接続。
+
+## 全体管理者によるイベント作成（WP09 PR①）
+
+[イベント作成の接続](EVENT-CREATE-CONNECTION.ja.md)。一覧の「＋ 新規イベント作成」（全体管理者だけ）と採用mockの作成モーダルを、`GET /api/ui/event-creation/editor`・`POST /api/ui/events` へ接続する。権限は毎回DBの `IsAdmin` で確認し、イベントIDはサーバーが生成する。1コミットで `SessionEvents`・`Phases`（非表示／閲覧）・`EventPartDefinitions`・`Audits` を作り、冪等性は `Audits.Id`（migrationなし）で担保する。採用mockの作成モーダルに場所の入力欄が無いため場所は空で作成する。**概要の保存（PR②）・担当管理者の割当（WP14）・ヘッダー画像（保留）は未接続のまま。** 検査は `tests/Sem.EventAdmin.Checks`・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
 ## 本人プロフィール編集の入力UI
 
