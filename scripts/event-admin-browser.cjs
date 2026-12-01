@@ -12,6 +12,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 module.exports = async function ({ page, context, reference, base, check, appearanceReady, database, readLimits, errors, demoBase }) {
  console.log('イベント作成UI: 全体管理者の作成入口・モーダル・保存結果（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
+ // 固定mockとの色比較の前に、マウスを退避し、CSS transition／animation の完了を条件待ちする（固定時間のsleepに頼らない。遅い環境で遷移の途中値を測らない）。
+ const settle = async (...ps) => { for (const p of ps) { await p.mouse.move(0, 0); await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending')); } };
  const report = check; check = (value, label) => { if (process.env.SEM_EVENT_ADMIN_VERBOSE === '1') console.log('  ' + (value ? 'ok' : 'NG') + ': ' + label); report(value, label); };
 
  const { DatabaseSync } = require('node:sqlite');
@@ -190,6 +192,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
   await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450); // hover・focusの色遷移が終わってから測る
+  await settle(reference, page);
   { const a = await modalStyle(reference), b = await modalStyle(page); a.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b[i])); }); }
   check(JSON.stringify(await modalStyle(reference)) === JSON.stringify(await modalStyle(page)) && (await modalStyle(page)).every(Boolean), `作成モーダル(${width}px)の寸法・字体・配色・骨格が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `作成モーダル(${width}px)で横はみ出しなし`);
@@ -697,12 +700,14 @@ module.exports = async function ({ page, context, reference, base, check, appear
   await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
   await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
+  await settle(reference, page);
   const a = await phStyle(reference), b = await phStyle(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); if (a.shape !== b.shape || a.widths.join() !== b.widths.join()) console.log('  差分', width, a.shape, b.shape, a.widths, b.widths);
   check(JSON.stringify(a) === JSON.stringify(b) && a.style.every(Boolean) && a.first, `フェーズ設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `フェーズ設定(${width}px)で横はみ出しなし`);
   await reference.locator('#new-phase').click(); await reference.waitForSelector('#dialog-body [name=Name]');
   await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); await page.waitForTimeout(450);
+  await settle(reference, page);
   const c = await phModal(reference), d = await phModal(page);
   c.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(d.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(d.style[i])); });
   check(JSON.stringify(c) === JSON.stringify(d) && c.style.every(Boolean), `カスタムフェーズの作成モーダル(${width}px)の項目・字体・配色・寸法が固定mockと一致`);
@@ -906,6 +911,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
   for (const mode of ['閲覧', '編集']) {
    if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#add-part-definition'); await prEnter(); await page.waitForTimeout(450); }
+   await settle(reference, page);
    const a = await prStyle(reference), b = await prStyle(page);
    a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); if (a.shape !== b.shape || a.row !== b.row || a.widths.join() !== b.widths.join() || a.index !== b.index) console.log('  差分', width, mode, JSON.stringify(a), JSON.stringify(b));
    check(JSON.stringify(a) === JSON.stringify(b) && a.style.filter(Boolean).length >= 7, `プリセット区画(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
@@ -915,6 +921,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
    await reference.locator('#add-part-definition').click(); await reference.waitForSelector('#dialog-body [name=name]');
    await page.locator('#add-part-definition').click(); await page.waitForSelector('#dialog-body [name=name]'); await page.waitForTimeout(450);
    const mod = p => p.evaluate(() => ({ title: document.querySelector('#dialog-title').textContent, captions: [...document.querySelectorAll('#dialog-body > label .compact-caption')].map(c => c.firstChild.textContent + ':' + c.lastElementChild.textContent).join(','), helps: document.querySelectorAll('#dialog-body .field-help').length, submit: document.querySelector('#modal-submit').textContent, style: ['#dialog', '#dialog-title', '#dialog-body > label:nth-of-type(1)', '#dialog-body [name=name]', '#dialog-body [name=category]', '#modal-submit'].map(s => { const el = document.querySelector(s), c = getComputedStyle(el), r = el.getBoundingClientRect(); return [c.fontFamily, c.fontSize, c.padding, c.borderRadius, c.backgroundColor, c.color, Math.round(r.width), Math.round(r.height)]; }) }));
+   await settle(reference, page);
    check(JSON.stringify(await mod(reference)) === JSON.stringify(await mod(page)), '演奏パートの追加モーダル(1440px)の項目・字体・配色・寸法が固定mockと一致');
    await reference.locator('#dialog-close').click(); await page.locator('#dialog-close').click(); await prClosed();
   }

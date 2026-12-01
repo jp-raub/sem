@@ -460,6 +460,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
      for (const p of [reference, admin.page]) await p.setViewportSize({ width, height: 900 });
      await appearanceReady(reference, scheme); await appearanceReady(admin.page, scheme); await admin.page.mouse.move(1, 1); await reference.mouse.move(1, 1); await admin.page.waitForTimeout(stage === 'table' ? 50 : 400);
+     for (const p of [admin.page, reference]) await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending')); // 色遷移の完了を条件待ち
      await compare(stage, label, width, scheme);
     }
     if (stage !== 'table') { await closeModal(admin); await reference.evaluate(() => document.querySelector('#dialog').close()); }
