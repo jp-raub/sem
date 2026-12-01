@@ -211,6 +211,215 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(!logs.some(l => l.includes(NAME) || operationIds.some(id => l.includes(id))), 'consoleへ入力値・operationIdを出さない');
  check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '作成の入力・IDをWeb Storageへ保存しない');
 
+
+ // ---- 11b. 概要の保存（WP09 PR②）：担当管理者（または全体管理者）による概要・配色の下書き→保存→版競合 ----
+ console.log('イベント概要の保存UI: 担当管理者の下書き・保存・版競合（実製品ホスト・合成DB）');
+ const OV = 'SENT概要保存', OVEVT = 'managed';
+ const ovRow = id => get('SELECT Title, ScheduledDate, OpensAt, Location, LocationUrl, Icon, Capacity, DescriptionFormat, Description, AnnouncementMessage, RowVersion, ManualPhaseOverride, PhaseKind FROM SessionEvents WHERE Id = ?', id);
+ const ovTheme = id => get('SELECT ThemeId, Mode, RowVersion FROM EventThemePreferences WHERE EventId = ?', id);
+ const ovGuard = id => JSON.stringify([rows('SELECT * FROM Phases WHERE EventId = ? ORDER BY Id', id), rows('SELECT * FROM EventAdmins WHERE EventId = ? ORDER BY UserId', id), count('EventHeaderImages'), count('EventSpectators'), count('SongParts'), count('EventPartDefinitions')]);
+ const ovPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/overview$/.test(w)).length;
+ const ovBodies = [];
+ context.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/events\/[^/]+\/overview$/.test(new URL(r.url()).pathname)) ovBodies.push(r.postData()); });
+ const ovStatus = () => page.locator('#edit-status').textContent();
+ const ovEnter = async id => { await page.goto(base + '/#/events/' + id); await page.waitForFunction(() => document.querySelector('#edit-event,#overview')); if (await page.locator('#edit-event').count()) await page.locator('#edit-event').click(); await page.waitForSelector('#overview'); };
+ const ovOpen = async () => { await page.locator('#overview').click(); await page.waitForSelector('.overview-layout'); };
+ const ovApply = async () => { await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
+ const ovDirty = async () => (await page.locator('#dirty-label').textContent()).includes('未保存の変更があります');
+ const ovFill = async (map) => { for (const [name, value] of Object.entries(map)) { const el = page.locator('#dialog-body [name=' + name + ']'); if (name === 'EventColor' || name === 'EventMode' || name === 'DescriptionFormat') await el.selectOption(value); else await el.fill(value); } };
+
+ // 担当管理者（全体管理者ではない）として操作する。
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ await ovEnter(OVEVT);
+ check(await page.locator('#commit-edit').isDisabled() && (await page.locator('#dirty-label').textContent()).includes('変更はありません'), '編集modeに入った直後は変更なし・「変更を保存」は無効');
+ check((await ovStatus()).includes('概要と配色だけを保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), '「変更を保存」は概要と配色だけで、他の管理領域は未接続と明記');
+ const ov0 = JSON.stringify(ovRow(OVEVT)), ovTheme0 = ovTheme(OVEVT), guard0 = ovGuard(OVEVT), auditCount0 = count('Audits');
+ await ovOpen();
+ check(await page.locator('#modal-submit').isEnabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '概要モーダルの「下書きに反映」は有効');
+ check(await page.locator('#header-upload').isDisabled() && await page.locator('#remove-image').isDisabled(), 'ヘッダー画像の操作は未接続のまま');
+
+ // 1) 下書きへ反映（まだ保存されない）
+ await ovFill({ Title: OV, Location: '保存会場', LocationUrl: 'https://example.invalid/venue', EventIcon: '🎸', DescriptionFormat: 'markdown', Description: '# 見出し\n本文', AnnouncementMessage: 'お知らせ保存', EventColor: 'rose', EventMode: 'dark' });
+ await ovApply();
+ check(await ovDirty() && await page.locator('#commit-edit').isEnabled() && JSON.stringify(ovRow(OVEVT)) === ov0 && ovPosts() === 0, '下書きへ反映しても保存されない（DB不変・POSTなし）で、編集barに未保存を表示');
+ await ovOpen();
+ check(await page.locator('#dialog-body [name=Title]').inputValue() === OV && await page.locator('#dialog-body [name=EventColor]').inputValue() === 'rose', '開き直すと下書きの内容を表示（メモリ内）');
+ await page.keyboard.press('Escape');
+ await page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
+ check(await ovDirty(), 'モーダルを破棄しても反映済みの下書きは残る');
+
+ // 2) キャンセルで未保存（下書きを捨てる）
+ await page.locator('#cancel-edit').click();
+ check(await page.locator('.edit-bar').count() === 0 && JSON.stringify(ovRow(OVEVT)) === ov0 && ovPosts() === 0, '編集barのキャンセルで下書きを破棄し、DBは不変');
+ await page.locator('#edit-event').click(); await page.waitForSelector('#overview');
+ check(!(await ovDirty()) && await page.locator('#commit-edit').isDisabled(), '再び編集modeに入っても下書きは残らない');
+
+ // 3) 不正入力はクライアントで項目別に拒否（送信しない・入力値を出さない）
+ await ovOpen();
+ const ovBad = async (name, value, text, label) => {
+  const original = await page.locator('#dialog-body [name=' + name + ']').inputValue();
+  await page.locator('#dialog-body [name=' + name + ']').fill(value); await page.locator('#modal-submit').click();
+  const message = await page.locator('#modal-error').textContent();
+  check(message.includes(text) && !message.includes(value) && await page.locator('#dialog').evaluate(d => d.open) && await page.locator('#commit-edit').isDisabled() && ovPosts() === 0, label);
+  await page.locator('#dialog-body [name=' + name + ']').fill(original);
+ };
+ await ovBad('Title', 'x'.repeat(201), 'イベント名は1〜200文字', '201字の題名は拒否（項目別の文言）');
+ await ovBad('ScheduledDate', '2031/13/40 25:00', '開始日時は yyyy/MM/dd HH:mm', '存在しない開始日時は拒否');
+ await ovBad('OpensAt', '2031/01/02 14:00', '開場日時は、開始日時以前', '開始より後の開場日時は拒否');
+ await ovBad('LocationUrl', 'javascript:alert(1)', '場所URL', 'javascript: のURLは拒否');
+ check(await page.locator('#dialog-body [name=EventIcon]').getAttribute('maxlength') === '20', 'アイコン入力は20字まで（入力欄の上限）');
+ await ovBad('Capacity', '1000001', '参加人数上限', '100万を超える人数上限は拒否（負数・小数は入力欄のネイティブ検査が先に止める）');
+ check(JSON.stringify(ovRow(OVEVT)) === ov0 && ovGuard(OVEVT) === guard0, '不正入力ではDBは不変');
+ await page.keyboard.press('Escape');
+
+ // 4) サーバー側の400（クライアント検査をすり抜けた入力）も項目別に表示し、下書きを保つ
+ await page.locator('#overview').click(); await page.waitForSelector('.overview-layout');
+ await ovFill({ Title: OV, Location: '保存会場', LocationUrl: 'https://example.invalid/venue', EventIcon: '🎸', DescriptionFormat: 'markdown', Description: '# 見出し\n本文', AnnouncementMessage: 'お知らせ保存', EventColor: 'rose', EventMode: 'dark' });
+ await ovApply();
+ await page.route('**/api/ui/events/*/overview', async route => {
+  if (route.request().method() !== 'POST') return route.fallback();
+  const body = JSON.parse(route.request().postData()); body.title = '';
+  await route.continue({ postData: JSON.stringify(body) });
+ });
+ const sv0 = ovPosts();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('イベント名は1〜200文字'));
+ check(ovPosts() === sv0 + 1 && JSON.stringify(ovRow(OVEVT)) === ov0 && await ovDirty() && await page.locator('#commit-edit').isEnabled() && await page.locator('#edit-status').getAttribute('role') === 'alert', 'サーバーの400（title）を項目別に表示し、下書きを保ち、DBは不変');
+ await page.unroute('**/api/ui/events/*/overview');
+
+ // 5) 保存：二重クリックでも1回だけ。概要と配色を一括保存し、詳細を再取得して反映する
+ const sv1 = ovPosts();
+ await page.locator('#commit-edit').dblclick();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました'));
+ check(ovPosts() === sv1 + 1, '二重クリックでも送信は1回');
+ const saved = ovRow(OVEVT);
+ check(saved.Title === OV && saved.Location === '保存会場' && saved.LocationUrl === 'https://example.invalid/venue' && saved.Icon === '🎸' && saved.DescriptionFormat === 'markdown' && saved.Description === '# 見出し\n本文' && saved.AnnouncementMessage === 'お知らせ保存' && saved.RowVersion === 1, '概要の各列を保存し、概要の版は+1');
+ check(saved.ScheduledDate === '2031-01-02T13:00:00+09:00' && saved.OpensAt === JSON.parse(ov0).OpensAt && saved.ManualPhaseOverride === 1 && saved.PhaseKind === JSON.parse(ov0).PhaseKind, '触れていない日時は保存済みの原文のまま・手動切替・フェーズ種別は不変');
+ const th = ovTheme(OVEVT);
+ check(!ovTheme0 && th && th.ThemeId === 'rose' && th.Mode === 2 && th.RowVersion === 1, '配色（イベント層）を同じ保存で作成（版1）');
+ check(ovGuard(OVEVT) === guard0, 'フェーズ・担当管理者・画像・観覧者・パートは不変');
+ const ovAudit = rows("SELECT * FROM Audits WHERE EntityId = ? AND Action = 'EventOverviewSaved'", OVEVT);
+ check(count('Audits') === auditCount0 + 1 && ovAudit.length === 1 && ovAudit[0].ActorId === ME && !JSON.stringify(ovAudit).includes(OV), '監査は保存者・保存の事実だけ（内容を書かない）');
+ await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t), OV);
+ check(!(await ovDirty()) && await page.locator('#commit-edit').isDisabled(), '保存後は詳細を再取得して反映（題名が更新）し、未保存の表示と保存ボタンを戻す');
+ await page.reload(); await page.waitForSelector('#edit-event');
+ check(await page.locator('.hero h1').textContent().then(t => t.includes(OV)) && await page.locator('.edit-bar').count() === 0, '再読込後も保存内容を保持（編集modeは戻る）');
+ await page.locator('#edit-event').click(); await ovOpen();
+ check(await page.locator('#dialog-body [name=Title]').inputValue() === OV && await page.locator('#dialog-body [name=EventColor]').inputValue() === 'rose' && await page.locator('#dialog-body [name=EventMode]').inputValue() === 'dark' &&
+  await page.locator('#dialog-body [name=Description]').inputValue() === '# 見出し\n本文' && await page.locator('#dialog-body [name=ScheduledDate]').inputValue() === '2031/01/02 13:00', '編集用読取にも保存値が反映（日時はAsia/Tokyo）');
+
+ // 6) 日時を変えると固定幅のUTCで保存。配色を変えなければ配色の版は動かない
+ await ovFill({ ScheduledDate: '2031/01/03 20:00', OpensAt: '2031/01/03 19:00' }); await ovApply();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
+ const dated = ovRow(OVEVT);
+ check(dated.ScheduledDate === '2031-01-03T11:00:00.000Z' && dated.OpensAt === '2031-01-03T10:00:00.000Z' && dated.RowVersion === 2 && ovTheme(OVEVT).RowVersion === 1, '変更した日時は固定幅のUTCで保存・概要の版は+1・配色を変えない保存では配色の版が動かない');
+
+ // 7) 別画面で版が進んだ場合の409：下書きを保ち、自動で上書きしない。開き直して確認し、保存し直せる
+ await ovOpen(); await ovFill({ Title: 'ローカル下書き' }); await ovApply();
+ sql.prepare("UPDATE SessionEvents SET RowVersion = RowVersion + 1, Title = '他の画面で更新', Location = '他の画面の会場' WHERE Id = ?").run(OVEVT);
+ const sv2 = ovPosts();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('他の操作で更新されています'));
+ const conflicted = ovRow(OVEVT);
+ check(ovPosts() === sv2 + 1 && conflicted.Title === '他の画面で更新' && conflicted.RowVersion === 3 && await ovDirty() && await page.locator('#commit-edit').isEnabled(), '版が進んでいれば409：下書きは保たれ、他の更新を上書きしない');
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('他の操作で更新されています'));
+ check(ovRow(OVEVT).Title === '他の画面で更新', '同じ古い版での再保存も自動では上書きしない');
+ await ovOpen();
+ check(await page.locator('#dialog-body [name=Title]').inputValue() === 'ローカル下書き' && await page.locator('#dialog-body [name=Location]').inputValue() === '他の画面の会場', '開き直すと最新の内容に下書きを重ねて表示（下書きの項目だけ上書き）');
+ await ovApply(); await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
+ check(ovRow(OVEVT).Title === 'ローカル下書き' && ovRow(OVEVT).Location === '他の画面の会場' && ovRow(OVEVT).RowVersion === 4, '確認して反映し直した保存は成功（最新の版を基準・他の更新の項目は保たれる）');
+
+ // 8) 結果不明（応答だけ失われる）：成功と断定せず、同じ内容を再送して確認する（二重に保存しない）
+ await ovOpen(); await ovFill({ Title: 'ローカル不明確認' }); await ovApply();
+ let lost = true;
+ await page.route('**/api/ui/events/*/overview', async route => {
+  if (route.request().method() !== 'POST') return route.fallback();
+  if (lost) { lost = false; await route.fetch(); await route.abort('failed'); return; } // サーバーは保存済みだが応答が届かない
+  await route.continue();
+ });
+ const sv3 = ovPosts();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('保存できたかどうかを確認できませんでした'));
+ check(ovRow(OVEVT).Title === 'ローカル不明確認' && ovRow(OVEVT).RowVersion === 5, '（前提）応答が届かなくてもサーバーでは保存済み');
+ check(await page.locator('#commit-edit').textContent() === '保存結果を確認する' && await ovDirty() && !(await ovStatus()).includes('概要を保存しました'), '結果不明は成功と断定せず、下書きを保ち確認操作へ切り替える');
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました'));
+ const pair = ovBodies.slice(-2).map(b => JSON.parse(b));
+ check(ovPosts() === sv3 + 2 && JSON.stringify(pair[0]) === JSON.stringify(pair[1]) && ovRow(OVEVT).RowVersion === 5, '再送は同じ内容・同じ版で、保存済みなら200（二重に保存せず版も進まない）');
+ await page.unroute('**/api/ui/events/*/overview');
+
+ // 9) 状態別の表示：403／404／422／429／5xx。いずれも下書きを保ち、DBは不変
+ const ovRowBefore = JSON.stringify(ovRow(OVEVT));
+ await ovOpen(); await ovFill({ Title: 'ローカル状態確認' }); await ovApply();
+ for (const [status, text, label] of [[403, 'このログイン状態では使用できません', '403'], [404, '権限がなくなりました', '404'], [422, '保存済みのイベントを確認できないため', '422'], [429, '操作が多すぎます', '429'], [503, '保存できたかどうかを確認できませんでした', '5xx（結果不明）']]) {
+  await page.route('**/api/ui/events/*/overview', route => route.request().method() === 'POST' ? route.fulfill({ status, contentType: 'application/json', body: '{"error":"x"}' }) : route.fallback());
+  await page.locator('#commit-edit').click();
+  await page.waitForFunction(t => document.querySelector('#edit-status').textContent.includes(t), text);
+  check(await ovDirty() && await page.locator('#commit-edit').isEnabled() && JSON.stringify(ovRow(OVEVT)) === ovRowBefore, label + ' は区別して表示し、下書きを保つ（DB不変）');
+  await page.unroute('**/api/ui/events/*/overview');
+ }
+
+ // 上の429は検査が差し込んだ模擬応答（実サーバーの流量制限ではない）。読取制限の監視へ混ぜない。
+ for (let i = readLimits.length - 1; i >= 0; i--) if (readLimits[i] === '/api/ui/events/' + OVEVT + '/overview') readLimits.splice(i, 1);
+
+ // 10) 送信中は二重に送らず、モーダルを開けない・編集barのキャンセルもできない（送信は中断しない）
+ let ovHeld;
+ await page.route('**/api/ui/events/*/overview', route => { if (route.request().method() !== 'POST') return route.fallback(); ovHeld = route; });
+ const sv4 = ovPosts();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#dirty-label').textContent.includes('保存しています'));
+ check(await page.locator('#commit-edit').isDisabled() && await page.locator('#cancel-edit').isDisabled() && await page.locator('#overview').isDisabled(), '送信中は保存・キャンセル・概要入口が無効');
+ for (let n = 0; !ovHeld && n < 100; n++) await page.waitForTimeout(50);
+ await ovHeld.continue();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
+ check(ovPosts() === sv4 + 1 && ovRow(OVEVT).Title === 'ローカル状態確認', '送信は1回で、完了後に反映');
+ await page.unroute('**/api/ui/events/*/overview');
+
+ // 11) 移動で下書きと編集modeを破棄する
+ await ovOpen(); await ovFill({ Title: 'ローカル破棄確認' }); await ovApply();
+ check(await ovDirty(), '（前提）下書きあり');
+ await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
+ await page.goto(base + '/#/events/' + OVEVT); await page.waitForSelector('#edit-event');
+ check(await page.locator('#overview,.edit-bar').count() === 0 && ovRow(OVEVT).Title === 'ローカル状態確認', '移動すると下書きと編集modeを破棄し、DBは不変');
+
+ // 12) 失効（401）：再ログインを案内し、私有表示と下書きを残さない
+ await page.locator('#edit-event').click(); await page.waitForSelector('#overview'); await ovOpen(); await ovFill({ Title: 'ローカル失効確認' }); await ovApply();
+ await page.route('**/api/ui/events/*/overview', route => route.request().method() === 'POST' ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"x"}' }) : route.fallback());
+ await page.locator('#commit-edit').click();
+ await page.waitForSelector('#login-form');
+ check(await page.locator('.edit-bar,#overview,.hero').count() === 0 && !(await page.content()).includes('ローカル失効確認') && ovRow(OVEVT).Title === 'ローカル状態確認', '401は再ログインを案内し、下書き・私有表示を残さない（DB不変）');
+ await page.unroute('**/api/ui/events/*/overview');
+ await home();
+ await page.goto(base + '/#/events/' + OVEVT); await page.waitForSelector('#edit-event');
+ check(await page.locator('.edit-bar').count() === 0, '（再読込後）下書きは復活しない');
+
+ // 13) 権限：担当でも全体管理者でもなければ編集入口が無く、APIは存在しない対象と同じ404
+ const forbiddenBody = { expectedVersion: 0, expectedThemeVersion: 0, title: 'x', scheduledDate: '2031-01-02T13:00:00+09:00', opensAt: null, location: '', locationUrl: '', icon: '', capacity: null, descriptionFormat: 'text', description: '', announcementMessage: '', themeId: null, mode: null };
+ const ovApiPost = async (id, body) => context.request.post(base + '/api/ui/events/' + id + '/overview', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
+ await page.goto(base + '/#/events/public'); await page.waitForSelector('.hero');
+ const guardAll = () => JSON.stringify([count('SessionEvents'), count('Audits'), count('EventThemePreferences'), ovRow('hidden'), ovRow('public')]);
+ const g0 = guardAll();
+ const nA = await ovApiPost('hidden', forbiddenBody), nB = await ovApiPost('no-such-event', forbiddenBody), nC = await ovApiPost('public', { ...forbiddenBody, title: '' });
+ check(await page.locator('#edit-event,#overview,.edit-bar').count() === 0 && nA.status() === 404 && nB.status() === 404 && nC.status() === 404 && await nA.text() === await nB.text() && guardAll() === g0, '担当でない利用者に編集入口がなく、APIは不明な対象と同じ404（検査結果も返さず、何も書かない）');
+ // 全体管理者は担当でなくても編集できる（作成直後のイベントは担当なし）
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ await ovEnter(createdId);
+ const createdBefore = ovRow(createdId).RowVersion;
+ await ovOpen(); await ovFill({ Title: NAME + '-全体管理者', Location: '全体管理者の会場' }); await ovApply(); await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
+ check(ovRow(createdId).Title === NAME + '-全体管理者' && ovRow(createdId).RowVersion === createdBefore + 1 && get('SELECT COUNT(*) AS c FROM EventAdmins WHERE EventId = ?', createdId).c === 0, '全体管理者は担当でなくても概要を保存できる（担当管理者は増えない）');
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+
+ // 14) demoには保存APIも製品UIも無い・入力値を画面外へ漏らさない
+ check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/overview', { data: {} })).status()), 'demoに概要の保存APIは存在しない');
+ const ovHtml = await page.content();
+ check(!ovBodies.some(b => /operationId/.test(b)) && ovBodies.every(b => ['expectedVersion', 'expectedThemeVersion', 'title', 'scheduledDate', 'opensAt', 'location', 'locationUrl', 'icon', 'capacity', 'descriptionFormat', 'description', 'announcementMessage', 'themeId', 'mode'].every(k => k in JSON.parse(b))), '送信本文は概要の項目と版だけ（操作番号なし）');
+ check(!urls.some(u => u.includes(encodeURIComponent(OV)) || u.includes(OV) || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes(OV) || l.includes('ローカル')) && !ovHtml.includes('ローカル下書き'), 'URL・console・DOMへ入力値を出さない');
+ check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes('ローカル')), '概要の下書きをWeb Storageへ保存しない');
+
  // ---- 12. 失効後の送信は401で再ログインを案内し、書き込まない ----
  await home(); await openCreate(); await fillBasics(NAME + '-失効');
  const s12 = snapshot();

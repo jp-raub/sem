@@ -83,7 +83,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
         builder.Services.AddSemEventReads();
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
-        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; options?.Invoke(o); });
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());

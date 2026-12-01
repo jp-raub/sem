@@ -114,7 +114,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## イベント概要の管理者入力UI
 
-[概要編集の読取・入力・取消契約](EVENT-OVERVIEW-INPUT.ja.md)。採用した編集mode入口とhero内の概要フォームを接続する。現在管理者だけへ保存済み原文と形式・イベント層の配色を渡し、公開HTMLを原文へ逆変換しない。8行の最終レイアウト・入力・取消だけを扱い、下書き反映／保存・画像操作・入力中のHTML／配色プレビュー・他の管理機能は未接続と明示する。
+[概要編集の読取・入力・取消契約](EVENT-OVERVIEW-INPUT.ja.md)。採用した編集mode入口とhero内の概要フォームを接続する。現在管理者だけへ保存済み原文と形式・イベント層の配色を渡し、公開HTMLを原文へ逆変換しない。8行の最終レイアウト・入力・取消を扱う（保存はWP09 PR②で接続：[EVENT-OVERVIEW-SAVE-CONNECTION](EVENT-OVERVIEW-SAVE-CONNECTION.ja.md)）。画像操作・入力中のHTML／配色プレビュー・他の管理機能は未接続と明示する。
 
 ## 本人アカウント入力の接続追補
 
@@ -142,7 +142,11 @@ node scripts/ui-inventory-browser.cjs
 
 ## 全体管理者によるイベント作成（WP09 PR①）
 
-[イベント作成の接続](EVENT-CREATE-CONNECTION.ja.md)。一覧の「＋ 新規イベント作成」（全体管理者だけ）と採用mockの作成モーダルを、`GET /api/ui/event-creation/editor`・`POST /api/ui/events` へ接続する。権限は毎回DBの `IsAdmin` で確認し、イベントIDはサーバーが生成する。1コミットで `SessionEvents`・`Phases`（非表示／閲覧）・`EventPartDefinitions`・`Audits` を作り、冪等性は `Audits.Id`（migrationなし）で担保する。採用mockの作成モーダルに場所の入力欄が無いため場所は空で作成する。**概要の保存（PR②）・担当管理者の割当（WP14）・ヘッダー画像（保留）は未接続のまま。** 検査は `tests/Sem.EventAdmin.Checks`・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
+[イベント作成の接続](EVENT-CREATE-CONNECTION.ja.md)。一覧の「＋ 新規イベント作成」（全体管理者だけ）と採用mockの作成モーダルを、`GET /api/ui/event-creation/editor`・`POST /api/ui/events` へ接続する。権限は毎回DBの `IsAdmin` で確認し、イベントIDはサーバーが生成する。1コミットで `SessionEvents`・`Phases`（非表示／閲覧）・`EventPartDefinitions`・`Audits` を作り、冪等性は `Audits.Id`（migrationなし）で担保する。採用mockの作成モーダルに場所の入力欄が無いため場所は空で作成する。**概要の保存はPR②で接続した（下記）。担当管理者の割当（WP14）・ヘッダー画像（保留）は未接続のまま。** 検査は `tests/Sem.EventAdmin.Checks`・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
+
+## 担当管理者によるイベント概要の保存と版競合（WP09 PR②）
+
+[概要保存の接続](EVENT-OVERVIEW-SAVE-CONNECTION.ja.md)。既存の概要編集モーダルの「下書きに反映」（メモリ上の下書き）と編集barの「変更を保存」を、`POST /api/ui/events/{id}/overview` へ接続する。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で保存でき、非担当・不明は同じ404。概要（`SessionEvents`）と配色（`EventThemePreferences`）を両方の版（編集用読取DTOへ追加した `version`・`themeVersion`）で照合して一括保存し、競合は409（下書きを保ったまま開き直して確認）、同じ内容の再送は200。`Audits` に `EventOverviewSaved`（内容は書かない）。migrationなし。**ヘッダー画像（保留）・フェーズ・パート・タイムテーブル・設問・担当管理者の保存は未接続のまま。** 検査は `tests/Sem.EventAdmin.Checks`（`OverviewChecks.cs`）・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
 ## 本人プロフィール編集の入力UI
 
