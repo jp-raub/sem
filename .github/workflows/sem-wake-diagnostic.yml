@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Check configuration and authenticated delivery without revealing secrets
+      - name: Classify authenticated response without revealing secrets
         env:
           SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}
           SEM_WAKE_KEY: ${{ secrets.SEM_WAKE_KEY }}
@@ -29,18 +29,9 @@ jobs:
           url = os.environ.get('SEM_WAKE_URL', '')
           key = os.environ.get('SEM_WAKE_KEY', '')
           expected = 'https://sem-cd-wake.raub.jp/wake'
-          url_ok = url == expected
-          key_ok = bool(re.fullmatch(r'[0-9a-f]{64}', key))
-          print('URL matches expected:', url_ok)
-          print('Key has required format:', key_ok)
-          if not url_ok:
-              print('URL matches after whitespace trim:', url.strip() == expected)
-          if not key_ok:
-              print('Key has required format after whitespace trim:', bool(re.fullmatch(r'[0-9a-f]{64}', key.strip())))
-          if not url_ok or not key_ok:
-              print('Diagnostic result: configuration invalid; request not sent')
+          if url != expected or not re.fullmatch(r'[0-9a-f]{64}', key):
+              print('Configuration invalid; request not sent')
               sys.exit(1)
-
           body = json.dumps({'timestamp': int(time.time()), 'nonce': secrets.token_hex(16)}, separators=(',', ':')).encode('ascii')
           signature = hmac.new(bytes.fromhex(key), body, hashlib.sha256).hexdigest()
           request = urllib.request.Request(expected, data=body, method='POST', headers={'Content-Type': 'application/json', 'X-SEM-Signature': signature})
@@ -49,15 +40,25 @@ jobs:
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   return None
 
+          def report(status, headers, payload):
+              print('HTTPS status:', status)
+              print('Cloudflare Ray header present:', bool(headers.get('CF-Ray')))
+              print('Cloudflare challenge header:', headers.get('cf-mitigated', '').lower() == 'challenge')
+              server = headers.get('Server', '').lower()
+              print('Server header category:', 'cloudflare' if server == 'cloudflare' else ('other' if server else 'absent'))
+              text = payload.decode('utf-8', errors='replace')
+              code = re.search(r'(?i)error\s+code\s*:?\s*(10\d{2})\b', text)
+              print('Cloudflare error code:', code.group(1) if code else 'not identified')
+
           try:
               with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
                   status = response.status
-              print('HTTPS status:', status)
+                  report(status, response.headers, response.read(65536))
               if status != 202:
                   sys.exit(1)
-              print('Diagnostic result: notification accepted; deployment requires separate verification')
+              print('Notification accepted; deployment requires separate verification')
           except urllib.error.HTTPError as error:
-              print('HTTPS status:', error.code)
+              report(error.code, error.headers, error.read(65536))
               sys.exit(1)
           except urllib.error.URLError as error:
               print('Connection error category:', type(error.reason).__name__)
