@@ -413,6 +413,25 @@ assert 'new Audit {' in phase_code and not any(w in phase_code.split('new Audit 
 for source in (phase_service, phase_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PhaseChecks.cs').exists()
+# 担当管理者によるタイムテーブル編集API（WP12 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・TimetableCalculatorを再利用・計算結果を保存しない・SessionEvent.RowVersionを更新しない・SongPartsの削除は未登録の枠だけ・論理削除・Auditsへ内容を書かない。
+tt_service=(web/'Runtime/EventTimetableEditService.cs').read_text()
+tt_endpoints=(web/'Runtime/EventTimetableEditEndpoints.cs').read_text()
+tt_code=''.join(l for l in tt_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemEventTimetable' in overview_reader and 'MapSemEventTimetable' not in program and 'EventTimetable' not in program and 'AddScoped<EventTimetableEditService>' in create_endpoints  # タイムテーブル編集は既存の概要読取の登録（実認証モードだけ）。demoと製品Program.csには現れない
+assert tt_endpoints.count('MapPost')==1 and tt_endpoints.count('MapGet')==1 and '/api/ui/events/{id}/timetable"' in tt_endpoints and '/api/ui/events/{id}/timetable/editor"' in tt_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in tt_endpoints and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in tt_endpoints
+assert 'ProfileEditEndpoints.Session' in tt_endpoints and 'JsonPostBoundary.ReadAsync' in tt_endpoints and 'TryEnter("event-timetable-save:"' in tt_endpoints and 'AuthorizeAsync' in tt_endpoints and 'StatusCodes.Status404NotFound' in tt_endpoints and 'BodyLimit = 256 * 1024' in tt_endpoints
+assert 'u.IsAdmin' in tt_service and 'x.Admins' in tt_service and 'u.Enabled' in tt_service and 'u.EmailConfirmed' in tt_service and 'u.SecurityStamp == s.Stamp' in tt_service and 'RevokedAuthSessions' in tt_service  # 権限は毎回DB
+assert 'BeginTransaction(deferred: false)' in tt_service and 'RollbackAsync' in tt_service and 'ExecuteUpdateAsync' in tt_service and '!= 1)' in tt_service  # BEGIN IMMEDIATE・行数確認・巻き戻し
+assert 'TimetableCalculator.Calculate(' in tt_code and 'static CalculatedTimetable' not in tt_code and 'CeilMinute' not in tt_code and 'AddSeconds' not in tt_code  # 連鎖計算は既存の TimetableCalculator.Calculate を再利用（複製しない）
+assert 'RowVersion' not in tt_code and 'SessionEvents.Add' not in tt_code  # SessionEvent.RowVersion（概要の版）・SongPart.RowVersionを読まない・更新しない（内容版は別）
+assert 'AssignedUserId' in tt_code and tt_code.count('ExecuteDeleteAsync')==1 and 'x.AssignedUserId == null).ExecuteDeleteAsync' in tt_code and 'DELETE' not in tt_code and 'Remove(' not in tt_code and 'RemoveRange' not in tt_code  # SongPartsの削除は AssignedUserId IS NULL 条件付きの1箇所だけ。他の物理削除なし
+assert 'DeletedAt' in tt_code and 'db.TimeParts.Where' in tt_code and 'db.Songs.Where' in tt_code and 'x.DeletedAt, deletedAt' in tt_code  # TimeParts／Songsは DeletedAt の論理削除
+assert 'Guid.NewGuid()' in tt_code and 'input.Id' not in tt_code and 'EventId' not in ''.join(__import__('re').findall(r'record EventTimetableSaveInput[^;]*;',tt_service))  # 新しい行のIDはサーバー生成。入力にイベントIDを持たない
+assert 'new Audit {' in tt_code and not any(w in tt_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Title','Artist','Seconds','Parts','Name'))  # Auditsへ内容を書かない
+assert 'KeyPrefix = "evt:"' in tt_service and 'ProfileQrService.Format' in tt_service  # 冪等キーの接頭辞・ミリ秒固定幅UTCの保存
+for source in (tt_service, tt_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+assert (root/'docs/ui/EVENT-TIMETABLE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/TimetableChecks.cs').exists() and 'TimetableChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()
