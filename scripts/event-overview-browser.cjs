@@ -7,7 +7,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const writes=[];const watch=r=>{if(new URL(r.url()).origin===base&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.url());};context.on('request',watch);
  async function enter(){await page.goto(base+'/#/events/managed');await page.waitForFunction(()=>document.querySelector('#edit-event,#overview'));if(await page.locator('#edit-event').count())await page.locator('#edit-event').click();await page.waitForSelector('#overview');}
  async function open(){await page.locator('#overview').click();await page.waitForSelector('.overview-layout');}
- await enter();check(await page.locator('.edit-bar').count()===1&&await page.locator('#commit-edit').isDisabled()&&await page.locator('#comment-only').isDisabled(),'採用編集bar・保存未接続・編集中の投稿なし');await open();
+ await enter();check(await page.locator('.edit-bar').count()===1&&await page.locator('#commit-edit').isDisabled()&&await page.locator('#comment-only').isDisabled(),'採用編集bar・変更前は保存無効・編集中の投稿なし');await open();
  check(await page.locator('[name=Description]').inputValue()===real.description&&await page.locator('[name=DescriptionFormat]').inputValue()===real.descriptionFormat,'安全化済みHTMLを逆変換せず原文・形式を表示');check(await page.locator('[name=ScheduledDate]').inputValue()==='2031/01/02 13:00','保存済みUTCをJSTの入力値へ変換');
  check(await page.locator('#header-upload').isDisabled()&&await page.locator('#remove-image').isDisabled()&&await page.locator('#modal-submit').isEnabled(),'画像操作は未接続・下書き反映は接続済み（保存は編集barの別操作）');
  await reference.evaluate(()=>{localStorage.clear();sessionStorage.clear();});await reference.reload();await reference.waitForSelector('#login-form');

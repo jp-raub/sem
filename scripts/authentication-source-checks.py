@@ -411,5 +411,11 @@ for source in (phase_service, phase_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PhaseChecks.cs').exists()
 overview_ui=view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0]
-assert "'/api/auth/csrf'" in overview_ui and "'/overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
+assert "'/api/auth/csrf'" in overview_ui and "path='overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
+# フェーズ設定のUI接続（WP10 PR②）。編集用取得と保存は製品APIだけ・phaseVersionとoperationIdを送る・名前はHTMLとして実行しない（escを通す）・デモ時計（日時で再評価）を使わない・並べ替えを作らない。
+phase_ui=''.join(l for l in view.split('フェーズ設定（WP10 PR②）',1)[1].split('const overviewKeys',1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert "'/phases/editor'" in phase_ui and "'phases'" in phase_ui and 'phaseVersion' in phase_ui and 'operationId' in phase_ui and 'createUuid()' in phase_ui and 'expectedVersion:s.base.phaseVersion' in phase_ui  # 製品API・内容版・冪等キー
+assert 'localStorage' not in phase_ui and 'sessionStorage' not in phase_ui and 'phase-clock' not in phase_ui and '日時で再評価' not in phase_ui and 'evaluate-phases' in phase_ui and '自動判定に戻す' in phase_ui  # Web Storage・デモ時計を使わず「自動判定に戻す」へ置き換え
+assert '${esc(p.name)}' in phase_ui and '${esc(s.error)}' in phase_ui and 'eval(' not in phase_ui and 'insertAdjacentHTML' not in phase_ui  # 名前・フェーズ名は文字として表示する
+assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').read_text().count('UI接続')>=1  # UI接続の節（仮判断・片方成功時の表示）を文書へ記す
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
