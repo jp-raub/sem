@@ -23,6 +23,8 @@ window.SemAdminUsers=(()=>{
  };
  const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function';
  let env=null,gen=0,controller=null,flow=null,notice='';
+ // 演奏パートのプリセットの状態（編集モードの下書き・保存の状態）と、その編集モーダル。
+ let site=null,pmodal=null,presetNotice='',suppressUntil=0,helpCatalogue=null,helpTip=null;
 
  // ---- 読み取り投影 ----
  function valid(v){
@@ -54,15 +56,280 @@ window.SemAdminUsers=(()=>{
   return `<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。プロフィールの編集・権限の変更・アカウントの削除はまだ接続していません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
  }
  function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
- // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表の失敗で招待台帳を消さない。
- function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized}){
-  env={esc,dateText,actor,page,setPage,reload,unauthorized};
+ // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
+ // presets は {presets,version}（読取失敗は presetsFailed）。編集モード中は読み直さず（presets を渡さず）、下書きを保つ。
+ function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,presets,presetsFailed}){
+  env={app,esc,dateText,actor,page,setPage,reload,unauthorized};
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
   anchor.insertAdjacentHTML('afterend',failed||!v?failedPanel():panel(v));notice='';
   app.querySelector('#retry-admin-users')?.addEventListener('click',()=>reload());
   app.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});
   const prev=app.querySelector('#admin-users-prev'),next=app.querySelector('#admin-users-next');
   if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
+  mountPresets(app,presets,presetsFailed);
+ }
+
+ // ---- 演奏パートのプリセット（WP11 PR②） ----
+ const CAT={Sing:'声パート',Play:'楽器パート'},PRESET_MAX=50;
+ // 項目別の固定文言（サーバーの検証コード name・duplicate・category・count・presetId・body と対応。入力値は含めない）。
+ const PF={
+  name:'パート名は1〜40字で入力してください（< > & " \' | と改行・制御文字は使えません）。',
+  duplicate:'パート名が重複しています（大文字・小文字の違いは同じ名前として扱います）。',
+  category:'分類は「声パート」「楽器パート」から選んでください。',
+  count:'プリセットは50件までです。',
+  presetId:'削除された、または存在しないプリセットが含まれています。「最新を読み込む」で確認してください。',
+  body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',version:'入力内容を確認してください。'
+ };
+ const LONE=/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+ const nameOk=t=>t.length>=1&&t.length<=40&&!/[<>&"'|\r\n]/.test(t)&&!/[\u0000-\u001f\u007f-\u009f]/.test(t)&&!LONE.test(t);
+ const attr=k=>String(k).replace(/["\\]/g,'\\$&');
+ const norm=t=>t.trim().toUpperCase();
+ const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?r:(r&3|8)).toString(16);});
+ const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null});
+ const toDraft=list=>list.map(p=>({key:p.id,id:p.id,name:p.name,category:p.category,orig:{name:p.name,category:p.category}}));
+ const wire=d=>d.map(x=>({id:x.id,name:x.name.trim(),category:x.category}));
+ const baseWire=b=>b.presets.map(x=>({id:x.id,name:x.name,category:x.category}));
+ const dirty=()=>!!site?.draft&&JSON.stringify(wire(site.draft))!==JSON.stringify(baseWire(site.base));
+ const locked=()=>!!site&&(site.busy||site.unknown);
+ // 保存前の事前検査（サーバーが最終判断）。問題が無ければ空文字。
+ function listError(d){
+  if(d.length>PRESET_MAX)return 'count';
+  if(!d.every(x=>nameOk(x.name.trim())))return 'name';
+  if(!d.every(x=>x.category==='Sing'||x.category==='Play'))return 'category';
+  return new Set(d.map(x=>norm(x.name))).size===d.length?'':'duplicate';
+ }
+ async function readPresets(signal){
+  const r=await fetch('/api/ui/event-creation/editor',{cache:'no-store',credentials:'same-origin',signal});
+  if(r.status===401){const e=Error('unauthorized');e.unauthorized=true;throw e;}
+  if(!r.ok)throw Error('presets');
+  const t=await r.text();if(t.length>1048576)throw Error('presets');
+  const v=JSON.parse(t);if(!window.SemEventView.createValid(v))throw Error('presets');
+  return {presets:v.presets.map(p=>({id:p.id,name:p.name,category:p.category})),version:v.version};
+ }
+ function presetRows(list,editing,lock){
+  const {esc}=env;
+  return list.map((p,i)=>{
+   if(!editing)return `<tr><td>${esc(p.name)}</td><td>${CAT[p.category]}</td></tr>`;
+   const move=(d,t,off)=>`<button type="button" data-definition-move="${i},${d}" class="compact" ${off||lock?'disabled':''}>${t}</button>`;
+   return `<tr data-order-id="${esc(p.key)}"><td><button type="button" class="order-grip" title="ドラッグで並び替え。上下ボタンも利用できます" aria-label="ドラッグして並び替え" ${lock?'disabled':'draggable="true"'}>⠿</button><span class="preset-name-edit" ${lock?'aria-disabled="true"':'tabindex="0" role="button"'}>${esc(p.name)}</span></td><td>${CAT[p.category]}</td><td><div class="actions">${move(-1,'↑',i===0)}${move(1,'↓',i===list.length-1)}</div></td></tr>`;
+  }).join('');
+ }
+ // 固定mock（definitions.js・preset-refinement.js・management.js）の最終DOMと同じ骨格。通知・競合時の「最新を読み込む」・0件の案内だけを製品側で足す。
+ function presetPanel(){
+  const {esc}=env,s=site,editing=s.editing,lock=locked(),list=editing?s.draft:s.base.presets;
+  return `<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2><p class="tiny muted">イベント作成時にコピーされます。変更しても既存イベントの定義は変わりません。</p>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${esc(presetNotice)}</p>`:''}${editing&&s.conflict?`<div class="actions"><button type="button" id="preset-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-part-definition" class="primary" type="button" ${lock?'disabled':''}>＋ 演奏パートを追加</button>`:''}<div class="table-wrap"><table><thead><tr><th>パート名</th><th>分類</th>${editing?'<th>操作</th>':''}</tr></thead><tbody>${presetRows(list,editing,lock)}</tbody></table></div>${list.length===0?'<p class="tiny muted" id="admin-presets-empty">プリセットはありません（イベントは追加パートだけでも作成できます）。</p>':''}</section>`;
+ }
+ const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
+ function mountPresets(app,presets,presetsFailed){
+  if(!site)site=fresh();
+  if(!site.editing){site.base=presets||null;site.failed=presetsFailed===true||!presets;site.draft=null;}
+  const users=app.querySelector('#admin-users');if(!users)return;
+  users.insertAdjacentHTML('afterend',site.failed?presetFailedPanel():presetPanel());
+  presetNotice='';
+  app.querySelector('#retry-admin-presets')?.addEventListener('click',()=>env.reload());
+  bindPresets();
+  const heading=app.querySelector('.heading');
+  if(site.editing){mountBar();lockOthers();paintBar();}
+  else if(!site.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定を編集</button>');$('#begin-site').onclick=enter;}
+ }
+ function bindPresets(){
+  const root=$('#admin-presets');if(!root||!site?.editing)return;
+  $('#add-part-definition').onclick=()=>openPreset(null);
+  const reload=$('#preset-reload');if(reload)reload.onclick=reloadLatest;
+  const rows=[...root.querySelectorAll('tbody tr[data-order-id]')];
+  rows.forEach(tr=>{
+   const key=tr.dataset.orderId,name=tr.querySelector('.preset-name-edit'),grip=tr.querySelector('.order-grip');
+   tr.addEventListener('dragstart',()=>{suppressUntil=Date.now()+800;});tr.addEventListener('dragend',()=>{suppressUntil=Date.now()+300;});
+   if(locked())return;
+   name.onclick=()=>{if(Date.now()<suppressUntil)return;openPreset(key,name);};
+   name.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();name.onclick();}};
+   let touch=false;
+   grip.ondragstart=ev=>{ev.dataTransfer.setData('application/sem-order',JSON.stringify({kind:'preset',id:key}));ev.dataTransfer.effectAllowed='move';};
+   tr.ondragover=ev=>{ev.preventDefault();tr.classList.add('order-target');};
+   tr.ondragleave=()=>tr.classList.remove('order-target');
+   tr.ondrop=ev=>{ev.preventDefault();tr.classList.remove('order-target');try{const data=JSON.parse(ev.dataTransfer.getData('application/sem-order'));if(data.kind==='preset')moveTo(data.id,key);}catch{/* 別の種類のドラッグは無視する */}};
+   grip.onpointerdown=ev=>{if(ev.pointerType!=='touch')return;touch=true;grip.setPointerCapture(ev.pointerId);};
+   grip.onpointerup=ev=>{if(!touch)return;touch=false;const target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('[data-order-id]');if(target&&rows.includes(target))moveTo(key,target.dataset.orderId);};
+  });
+  root.querySelectorAll('[data-definition-move]').forEach(b=>{b.onclick=()=>{const [i,n]=b.dataset.definitionMove.split(',').map(Number);const key=site.draft[i]?.key;if(key)moveBy(key,n);};});
+ }
+ // 下書きの変更後に、区画と編集barを描き直す。focus は描き直し後に戻す先のセレクター。
+ function sync(focus){
+  if(!site?.editing)return;
+  const old=$('#admin-presets');if(!old)return;
+  const t=document.createElement('template');t.innerHTML=presetPanel();old.replaceWith(t.content.firstElementChild);
+  bindPresets();paintBar();
+  if(focus)document.querySelector(focus)?.focus({preventScroll:true});
+ }
+ const IDLE='プリセットの追加・改名・分類変更・削除・並び替えは下書きです。「変更を保存」で確定します。サイト名・プロフィール設問・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。';
+ function mountBar(){
+  if(document.querySelector('.edit-bar'))return;
+  const bar=document.createElement('div');bar.className='edit-bar';
+  bar.innerHTML='<div><strong>✎ 編集モード</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';
+  env.app.prepend(bar);$('#cancel-edit').onclick=cancelEdit;$('#commit-edit').onclick=commit;
+ }
+ function paintBar(){
+  const s=site,label=$('#dirty-label'),commit=$('#commit-edit'),cancel=$('#cancel-edit'),status=$('#edit-status');
+  if(!s?.editing||!label||!commit)return;
+  label.textContent=s.busy?'保存しています':s.unknown?'保存結果を確認できていません':dirty()?'プリセットに未保存の変更があります':'変更はありません';
+  commit.disabled=!(dirty()||s.unknown)||s.busy;commit.textContent=s.unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
+  status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
+ }
+ // 編集モード中は、プリセット以外の操作（アカウントの閲覧・復旧、招待台帳）を無効にし、未接続の範囲を明示する。
+ function lockOthers(){
+  const root=env.app;
+  root.querySelectorAll('#admin-users button,.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
+  const scope=root.querySelector('#unconnected-scope');
+  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、プリセットだけを下書きにできます。アカウントの閲覧・復旧と招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。サイト名・プロフィール設問・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。</p>');
+ }
+ function enter(){
+  if(!site||site.editing||site.failed||!site.base||dialog().open)return;
+  Object.assign(site,{editing:true,draft:toDraft(site.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';
+  $('#begin-site')?.remove();mountBar();lockOthers();sync('#add-part-definition');
+ }
+ // 編集モードを終える。下書きを捨て、最新の保存済みの内容を読み直す（reload が全体を描き直す）。
+ function leave(){
+  if(!site)return;site.editing=false;site.draft=null;site.pending=null;site.unknown=false;site.conflict=false;site.note=null;
+  document.querySelector('.edit-bar')?.remove();
+  const old=$('#admin-presets');if(old&&site.base){const t=document.createElement('template');t.innerHTML=presetPanel();old.replaceWith(t.content.firstElementChild);}
+  env?.reload();
+ }
+ function cancelEdit(){
+  if(!site?.editing||site.busy)return;
+  if(site.unknown)presetNotice='キャンセルしました。直前の保存の結果は確認できていません。表示は最新の保存済みの内容です。';
+  leave();
+ }
+
+ // ---- 下書きの操作 ----
+ function moveBy(key,n){
+  const d=site.draft,i=d.findIndex(x=>x.key===key),j=i+n;if(i<0||j<0||j>=d.length||locked())return;
+  [d[i],d[j]]=[d[j],d[i]];site.note=null;
+  const row=`[data-order-id="${attr(key)}"]`,q=`${row} [data-definition-move$=",${n}"]`,other=`${row} [data-definition-move]`;
+  sync(null);(document.querySelector(q+':not([disabled])')||document.querySelector(other))?.focus({preventScroll:true});
+ }
+ function moveTo(from,target){
+  const d=site?.draft;if(!d||locked())return;const a=d.findIndex(x=>x.key===from),b=d.findIndex(x=>x.key===target);if(a<0||b<0||a===b)return;
+  const [row]=d.splice(a,1);d.splice(b,0,row);site.note=null;sync(null);
+ }
+ function itemError(name,category,self){
+  const t=name.trim(),d=site.draft;
+  if(!nameOk(t))return PF.name;
+  if(category!=='Sing'&&category!=='Play')return PF.category;
+  if(d.some(x=>x.key!==self&&norm(x.name)===norm(t)))return PF.duplicate;
+  if(!self&&d.length>=PRESET_MAX)return PF.count;
+  return '';
+ }
+ // 入力説明は固定の外部日本語JSON（part.name・part.category）。
+ function bindHelp(root){
+  helpCatalogue??=fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():{}).catch(()=>({}));
+  const m=pmodal;
+  for(const hint of root.querySelectorAll('.field-help')){
+   helpCatalogue.then(c=>{if(pmodal!==m||!hint.isConnected)return;const t=c[hint.dataset.helpKey];hint.querySelector('.help-text').textContent=typeof t==='string'?t:'';});
+   const b=hint.querySelector('button'),hide=()=>{helpTip?.remove();helpTip=null;b.removeAttribute('aria-describedby');};
+   const show=()=>{hide();const text=hint.querySelector('.help-text').textContent;if(!text)return;helpTip=document.createElement('div');helpTip.className='help-float';helpTip.id='preset-field-help';helpTip.setAttribute('role','tooltip');helpTip.textContent=text;dialog().append(helpTip);const r=b.getBoundingClientRect(),t=helpTip.getBoundingClientRect();helpTip.style.left=Math.max(8,Math.min(r.left,innerWidth-t.width-8))+'px';helpTip.style.top=Math.max(8,Math.min(r.bottom+8,innerHeight-t.height-8))+'px';b.setAttribute('aria-describedby','preset-field-help');};
+   b.onclick=e=>{e.preventDefault();show();};b.onfocus=show;b.onmouseenter=show;b.onblur=hide;b.onmouseleave=hide;
+  }
+ }
+ function presetForm(item){
+  const {esc}=env,cat=item?.category||'Sing';
+  const field=(name,required,key,html)=>`<label data-field-extra="" data-explicit-required="false"><span class="compact-caption">${name}<span class="field-status${required?' required':''}">${required?'必須':'任意'}</span></span><span class="field-help" data-help-key="${key}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span>${html}</label>`;
+  return field('パート名',true,'part.name',`<input name="name" maxlength="40" required value="${esc(item?.name||'')}">`)
+   +field('分類',false,'part.category',`<select name="category"><option value="Sing" ${cat==='Sing'?'selected':''}>${CAT.Sing}</option><option value="Play" ${cat==='Play'?'selected':''}>${CAT.Play}</option></select>`)
+   +'<p class="tiny muted">プリセットの変更は、これから作成するイベントにだけ反映します。既存イベントのパート定義は変更しません。最後の「変更を保存」で確定します。</p>';
+ }
+ function openPreset(key,origin){
+  const d=dialog();if(!site?.editing||locked()||d.open||flow||pmodal)return;
+  const item=key?site.draft.find(x=>x.key===key):null;if(key&&!item)return;
+  pmodal={key,stage:'edit',origin:origin||$('#add-part-definition'),done:null};
+  d.dataset.adminUsersEditor='true';
+  chrome(item?'演奏パートを編集':'演奏パートを追加',presetForm(item),'下書きに反映',true);
+  if(item)$('#dialog-body').insertAdjacentHTML('beforeend','<div class="row-delete-area"><button type="button" id="delete-preset-in-modal" class="danger">このプリセットを削除</button><p class="tiny muted">変更は新規イベント用です。既存イベントのパート定義は変更しません。最後の保存で確定します。</p></div>');
+  bindHelp($('#dialog-body'));
+  const del=$('#delete-preset-in-modal');if(del)del.onclick=()=>toDelete(item);
+  d.showModal();$('#dialog-body [name=name]').focus();
+ }
+ function toDelete(item){
+  if(!pmodal)return;pmodal.stage='delete';helpTip?.remove();helpTip=null;
+  chrome('演奏パートを削除',`<p>${env.esc(item.name)}を定義から削除しますか？</p>`,'下書きで削除',true);
+ }
+ function presetSubmit(){
+  const m=pmodal;if(!m)return;
+  if(!site?.editing||locked()){dialog().close();return;}
+  if(m.stage==='delete'){
+   const i=site.draft.findIndex(x=>x.key===m.key);if(i>=0)site.draft.splice(i,1);site.note=null;m.done='#add-part-definition';dialog().close();return;
+  }
+  const body=$('#dialog-body'),name=body.querySelector('[name=name]').value,category=body.querySelector('[name=category]').value;
+  const error=itemError(name,category,m.key);if(error){$('#modal-error').textContent=error;return;}
+  if(m.key){const x=site.draft.find(y=>y.key===m.key);if(x){x.name=name.trim();x.category=category;}m.done=`[data-order-id="${attr(m.key)}"] .preset-name-edit`;}
+  else{const key='new:'+(++site.seq);site.draft.push({key,id:null,name:name.trim(),category,orig:null});m.done=`[data-order-id="${key}"] .preset-name-edit`;}
+  site.note=null;dialog().close();
+ }
+ // ダイアログが閉じたとき（反映・キャンセル・×・Escape・背景）。反映済みなら描き直して、行へ focus を戻す。
+ function closePreset(){
+  const m=pmodal;if(!m)return;pmodal=null;helpTip?.remove();helpTip=null;
+  if(site?.editing){sync(m.done||null);if(!m.done&&m.origin?.isConnected)m.origin.focus({preventScroll:true});}
+ }
+
+ // ---- 保存（全件置換の1要求） ----
+ async function postPresets(body){
+  const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});
+  if(c.status===401)return {status:401};
+  if(!c.ok)return {status:0};
+  const token=(await c.json()).token;if(typeof token!=='string')return {status:0};
+  const r=await fetch('/api/ui/part-presets',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body});
+  let json=null;try{const t=await r.text();if(t.length<=1048576)json=JSON.parse(t);}catch{json=null;}
+  return {status:r.status,json};
+ }
+ const UNKNOWN='保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。';
+ async function commit(){
+  const s=site;if(!s?.editing||s.busy||!(dirty()||s.unknown))return;
+  if(!s.unknown||!s.pending){
+   const code=listError(s.draft);if(code){s.note={text:PF[code]+' 下書きは保持しています。',error:true};paintBar();return;}
+   const operationId=uuid();s.pending=JSON.stringify({operationId,version:s.base.version,presets:wire(s.draft)});
+  }
+  s.busy=true;s.note=null;sync(null);
+  let r;try{r=await postPresets(s.pending);}catch{r={status:0};}
+  if(site!==s||!s.editing)return; // 送信中に破棄された（失効・移動）。結果は表示しない。
+  s.busy=false;
+  const fail=(text,extra)=>{s.unknown=false;s.pending=null;s.note={text:text+' 下書きは保持しています。',error:true};Object.assign(s,extra||{});sync(null);};
+  if(r.status===401){env.unauthorized();return;}
+  if(r.status===200&&r.json&&Object.keys(r.json).sort().join(',')==='presets,version'&&window.SemEventView.createValid(r.json)&&r.json.version>=s.base.version){
+   const saved=r.json.presets.map(p=>({id:p.id,name:p.name,category:p.category}));
+   presetNotice=`プリセットを保存しました（${saved.length}件）。開いたままのイベント作成画面は、開き直すと最新のプリセットになります。`;
+   Object.assign(s,{base:{presets:saved,version:r.json.version},editing:false,draft:null,pending:null,unknown:false,conflict:false,note:null});
+   document.querySelector('.edit-bar')?.remove();
+   const old=$('#admin-presets');if(old){const t=document.createElement('template');t.innerHTML=presetPanel();old.replaceWith(t.content.firstElementChild);}
+   env.reload();return;
+  }
+  if(r.status===400)return fail(PF[r.json?.code]||PF.body);
+  if(r.status===403)return fail('この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。');
+  if(r.status===409&&r.json?.code==='presetVersion')return fail('パートのプリセットは他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。',{conflict:true});
+  if(r.status===409)return fail('この操作番号は別の内容で使用済みです。内容を確認して、もう一度保存してください。');
+  if(r.status===429)return fail('操作が多すぎます。しばらく待ってからもう一度お試しください。');
+  // 通信失敗・5xx・不正な成功応答＝結果不明。保存済みの可能性があるため成功と断定せず、同じoperationId・同じ内容で確認する。編集は確認が済むまで止める。
+  s.unknown=true;s.note={text:UNKNOWN,error:true};sync(null);
+ }
+ // 他の画面・操作で版が進んだとき、明示的に最新を読み込み、下書きを重ねる（自動では上書きしない）。
+ async function reloadLatest(){
+  const s=site;if(!s?.editing||locked())return;
+  s.busy=true;sync(null);let latest;
+  try{latest=await readPresets();}catch(e){
+   if(site!==s||!s.editing)return;s.busy=false;
+   if(e.unauthorized){env.unauthorized();return;}
+   s.note={text:'最新のプリセットを読み込めませんでした。下書きは保持しています。時間をおいてもう一度お試しください。',error:true};sync(null);return;
+  }
+  if(site!==s||!s.editing)return;
+  const old=new Map(s.base.presets.map(p=>[p.id,p])),lat=new Map(latest.presets.map(p=>[p.id,p])),have=new Set(s.draft.filter(x=>x.id).map(x=>x.id));
+  const next=s.draft.map(x=>{
+   if(!x.id)return x;
+   const l=lat.get(x.id);
+   if(!l)return {...x,key:'new:'+(++s.seq),id:null,orig:null}; // 他の操作で削除された項目は、下書きの内容を新規として残す
+   const untouched=x.orig&&x.name===x.orig.name&&x.category===x.orig.category;
+   return {...x,name:untouched?l.name:x.name,category:untouched?l.category:x.category,orig:{name:l.name,category:l.category}};
+  });
+  for(const p of latest.presets)if(!have.has(p.id)&&!old.has(p.id))next.push(toDraft([p])[0]); // 他の操作で追加された項目
+  Object.assign(s,{draft:next,base:latest,busy:false,conflict:false,pending:null,note:{text:'最新のプリセットを読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
+  sync('#add-part-definition');
  }
 
  // ---- 復旧API ----
@@ -207,7 +474,7 @@ window.SemAdminUsers=(()=>{
  }
 
  async function open(userId,origin){
-  const d=dialog();if(!env||d.open||flow)return;
+  const d=dialog();if(!env||d.open||flow||site?.editing)return;
   const g=++gen;controller=new AbortController();const f=flow={id:userId,row:null,stage:'loading',busy:false,committing:false,changed:false,origin};
   d.dataset.adminUsersEditor='true';chrome('ユーザーアカウントの管理','<p role="status">管理者の現在権限と対象の状態を確認しています。</p>','閉じる',false);d.showModal();
   try{
@@ -218,15 +485,19 @@ window.SemAdminUsers=(()=>{
   }catch(e){if(g!==gen)return;if(e.unauthorized){env.unauthorized();return;}f.stage='error';chrome('ユーザーアカウントの管理','<p role="alert">現在権限・対象の状態を確認できません。閉じて再読み込みしてください。</p>','閉じる',false);}
  }
  function submit(){
+  if(pmodal){presetSubmit();return;}
   const f=flow;if(!f||f.busy)return;
   if(f.stage==='reset')doReset(f);else if(f.stage==='cancel')doCancel(f);else dialog().close();
  }
  // ダイアログが閉じたとき（×・Escape・背景・キャンセル・閉じる）。未送信の入力は破棄する。確定要求の送信後なら中断せず結果を待つ。
  function closeEditor(){
+  closePreset();
   const f=flow;if(!f)return;gen++;if(!f.committing)controller?.abort();controller=null;flow=null;
   if(f.changed)env?.reload();
   if(f.origin?.isConnected)f.origin.focus({preventScroll:true});
  }
- function reset(){gen++;controller?.abort();controller=null;flow=null;env=null;notice='';}
- return Object.freeze({valid,read,mount,submit,closeEditor,reset,active:()=>!!flow});
+ function reset(){gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';helpTip?.remove();helpTip=null;}
+ // サービス管理を離れたとき（別の経路への移動）。編集中の下書きと保存の状態を捨てる。
+ function discard(){if(site){site=null;presetNotice='';}pmodal=null;}
+ return Object.freeze({valid,read,readPresets,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
 })();
