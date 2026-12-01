@@ -113,16 +113,55 @@ class CandidateChecks(unittest.TestCase):
         import wake_candidate
         with tempfile.TemporaryDirectory() as folder:
             event = Path(folder) / 'event.json'
+            output = Path(folder) / 'output'
             event.write_text('{"workflow_run": {"id": 123}}')
             env = {'GITHUB_REPOSITORY': 'jp-raub/sem', 'GITHUB_EVENT_NAME': 'workflow_run',
-                   'GITHUB_EVENT_PATH': str(event), 'GH_TOKEN': 'fixture-token'}
+                   'GITHUB_EVENT_PATH': str(event), 'GH_TOKEN': 'fixture-token', 'GITHUB_OUTPUT':str(output)}
             with mock.patch.dict(os.environ, env, clear=True), \
                  mock.patch.object(wake_candidate, 'GitHub') as gh, \
                  mock.patch.object(wake_candidate, 'eligible') as eligible:
                 self.assertEqual(wake_candidate.main(), 0)
                 eligible.assert_called_once_with(gh.return_value, {'workflow_run': {'id': 123}})
+                self.assertEqual(output.read_text(), 'decision=notify\n')
+                output.write_text('')
                 eligible.side_effect = wake_candidate.ObservationError('TRIGGER_NOT_CURRENT_CANDIDATE')
+                self.assertEqual(wake_candidate.main(), 0)
+                self.assertEqual(output.read_text(), 'decision=not_current\n')
+                output.write_text('')
+                eligible.side_effect = wake_candidate.ObservationError('INVALID_TRIGGER')
                 self.assertEqual(wake_candidate.main(), 1)
+                self.assertEqual(output.read_text(), '')
+                eligible.side_effect = wake_candidate.ObservationError('NO_ELIGIBLE_CURRENT_CANDIDATE')
+                self.assertEqual(wake_candidate.main(), 1)
+                self.assertEqual(output.read_text(), '')
+
+    def test_real_validation_skips_old_event_but_rejects_invalid_and_api_errors(self):
+        import wake_candidate
+        current = {'publication_run': 2, 'publication_attempt': 3, 'commit': 'a'*40}
+        event = {'workflow_run': {'repository': {'full_name':'jp-raub/sem'},
+                 'head_repository': {'full_name':'jp-raub/sem'}, 'event':'workflow_run',
+                 'head_branch':'main', 'status':'completed', 'conclusion':'success',
+                 'id':9, 'run_attempt':3, 'head_sha':'b'*40}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'event.json'
+            output = Path(folder)/'output'
+            path.write_text(json.dumps(event))
+            env = {'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_run',
+                   'GITHUB_EVENT_PATH':str(path),'GH_TOKEN':'fixture','GITHUB_OUTPUT':str(output)}
+            with mock.patch.dict(os.environ,env,clear=True), mock.patch.object(wake_candidate,'GitHub') as gh:
+                gh.return_value.latest.return_value = current
+                self.assertEqual(wake_candidate.main(), 0)
+                self.assertEqual(output.read_text(), 'decision=not_current\n')
+                output.write_text('')
+                event['workflow_run']['head_repository']['full_name'] = 'other/repo'
+                path.write_text(json.dumps(event))
+                self.assertEqual(wake_candidate.main(), 1)
+                self.assertEqual(output.read_text(), '')
+                event['workflow_run']['head_repository']['full_name'] = 'jp-raub/sem'
+                path.write_text(json.dumps(event))
+                gh.return_value.latest.side_effect = wake_candidate.CDException('synthetic secret')
+                self.assertEqual(wake_candidate.main(), 1)
+                self.assertEqual(output.read_text(), '')
 
     def test_wrong_context_invalid_event_and_api_failure_reject(self):
         import wake_candidate
