@@ -36,6 +36,7 @@ public static class ProfileEditEndpoints
         services.AddSemProfileQr();
         services.AddScoped<ProfileEditService>();
         services.AddSemAppearanceEdit();
+        services.AddSemMessageReadEdit();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<ProfileEditOptions>>().Value;

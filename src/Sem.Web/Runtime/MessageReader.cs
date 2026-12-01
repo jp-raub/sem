@@ -31,6 +31,7 @@ public static class MessageEndpoints {
   app.MapGet("/api/ui/messages/unread",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i)=>Read(c,db,i,unread:true)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/messages/page/{page:int}",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,int page)=>Read(c,db,i,page)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/messages/{id}",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,string id)=>Read(c,db,i,id:id)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
+ app.MapSemMessageReadEdit();
  }
  static async Task<IResult> Read(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,int page=0,string? id=null,bool unread=false){
   if(c.Request.QueryString.HasValue||c.Request.ContentLength is >0||c.Request.Headers.ContainsKey("Transfer-Encoding")||id is not null&&id.Length is <1 or >128)return Results.BadRequest();

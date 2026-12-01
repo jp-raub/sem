@@ -1,0 +1,215 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Sem.Web.Core;
+using Sem.Web.Data;
+using Sem.Web.Runtime;
+
+// WP08-B：本人宛メッセージの既読保存API。合成データ・一時SQLite・loopback HTTPS・偽の時計。実HTTP経路（境界→通常セッション→保存→既存の読取API）を通す。
+var checks = 0;
+void Check(bool value, string label) { if (!value) throw new Exception("検査失敗: " + label); checks++; }
+const string Unread = "/api/ui/messages/unread", List = "/api/ui/messages";
+const string TitleSentinel = "SENTINEL-TITLE-MSGREAD-7d2a", BodySentinel = "SENTINEL-BODY-MSGREAD-7d2a";
+string Read(string id) => $"/api/ui/messages/{Uri.EscapeDataString(id)}/read";
+
+await using var h = await Harness.StartAsync();
+var t0 = h.Clock.Now.ToUnixTimeSeconds();
+
+async Task AddMessages(string userId, string prefix, int count, long? readAt = null) => await h.Db(async d =>
+{
+    for (var n = 1; n <= count; n++)
+        d.Messages.Add(new Message { Id = $"{prefix}{n}", UserId = userId, Title = $"{TitleSentinel}-{prefix}{n}", Body = $"{BodySentinel}-{prefix}{n}", Created = 1_900_000_000 + n, ReadAt = readAt });
+    await d.SaveChangesAsync();
+});
+async Task<long?> ReadAt(string id) => await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == id).Select(m => m.ReadAt).SingleAsync());
+async Task<int> UnreadCount(Client c) => (await c.Get(Unread)).Json().GetProperty("count").GetInt32();
+// Messages 以外の全表の内容ハッシュ（表ごと）。既読保存が他の表を変えないことを確認する。
+async Task<Dictionary<string, string>> TableHashes(bool includeMessages) => await h.Db(async d =>
+{
+    var result = new Dictionary<string, string>();
+    var connection = (SqliteConnection)d.Database.GetDbConnection();
+    await connection.OpenAsync();
+    try
+    {
+        var tables = new List<string>();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+            using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync()) tables.Add(r.GetString(0));
+        }
+        foreach (var t in tables.Where(t => includeMessages || t != "Messages"))
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = $"SELECT * FROM \"{t}\"";
+            using var r = await cmd.ExecuteReaderAsync();
+            var sb = new StringBuilder();
+            while (await r.ReadAsync()) { for (var i = 0; i < r.FieldCount; i++) sb.Append(r.IsDBNull(i) ? "∅" : r.GetValue(i) is byte[] b ? Convert.ToHexString(b) : r.GetValue(i)).Append('\u001f'); sb.Append('\n'); }
+            result[t] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+        }
+    }
+    finally { await connection.CloseAsync(); }
+    return result;
+});
+async Task<string> MessagesDump() => await h.Db(async d => JsonSerializer.Serialize(await d.Messages.AsNoTracking().OrderBy(m => m.Id).ToListAsync()));
+
+// ---- 認証：未認証・限定Cookie・失効 ------------------------------------------------------------
+var alice = await h.SeedUser("alice");
+var bob = await h.SeedUser("bob");
+await AddMessages(alice.Id, "a", 5);
+await AddMessages(bob.Id, "b", 3);
+await h.Db(async d => { d.Messages.Add(new Message { Id = "a-done", UserId = alice.Id, Title = "既読済み", Body = "既読済み本文", Created = 1_900_000_100, ReadAt = 1234 }); await d.SaveChangesAsync(); });
+var initial = await MessagesDump();
+var anon = h.NewClient();
+Check((await anon.Post(Read("a1"), new { })).Code == 401, "未認証の既読保存は401");
+foreach (var kind in new[] { "enrollment", "recovery", "setup" })
+{
+    var limited = h.NewClient();
+    Check((await limited.Get($"/test/limited-cookie/{kind}/{alice.Id}")).Code == 200, "限定Cookie準備 " + kind);
+    limited.ResetCsrf();
+    Check((await limited.Post(Read("a1"), new { })).Code == 403, "限定Cookie(" + kind + ")の既読保存は403");
+}
+var carolSeed = await h.SeedUser("carol");
+await AddMessages(carolSeed.Id, "c", 1);
+var (carol, carolSession) = await h.Login(carolSeed);
+Check((await carol.Get(Unread)).Code == 200, "通常セッションは未読数を読める");
+await h.Db(async d => { d.RevokedAuthSessions.Add(new RevokedAuthSession { TokenHash = Sem.Authentication.AuthenticationSession.Hash(carolSession), UserId = carolSeed.Id, RevokedAt = "2026-10-26T00:00:00Z" }); await d.SaveChangesAsync(); });
+Check((await carol.Post(Read("c1"), new { })).Code == 401 && await ReadAt("c1") is null, "失効後の既読保存は401で何も書かない");
+var dave = await h.SeedUser("dave"); await AddMessages(dave.Id, "d", 1); var (daveClient, _) = await h.Login(dave);
+await h.Db(async d => { var u = await d.Users.SingleAsync(x => x.Id == dave.Id); u.SecurityStamp = "changed"; await d.SaveChangesAsync(); });
+Check((await daveClient.Post(Read("d1"), new { })).Code == 401 && await ReadAt("d1") is null, "SecurityStamp変更後は拒否し何も書かない");
+var erin = await h.SeedUser("erin"); await AddMessages(erin.Id, "e", 1); var (erinClient, _) = await h.Login(erin);
+await h.Db(async d => { var u = await d.Users.SingleAsync(x => x.Id == erin.Id); u.Enabled = false; await d.SaveChangesAsync(); });
+Check((await erinClient.Post(Read("e1"), new { })).Code == 401 && await ReadAt("e1") is null, "無効化された利用者は拒否");
+Check(await ReadAt("a1") is null && await ReadAt("b1") is null, "（前提）拒否された要求で既読は付かない");
+
+// ---- 正常系：未読→既読、既存の読取APIへ反映、他の表は不変 ------------------------------------------------
+var (a, _) = await h.Login(alice);
+var (b, _) = await h.Login(bob);
+Check(await UnreadCount(a) == 5 && await UnreadCount(b) == 3, "（前提）未読数 本人5・他人3");
+var others = await TableHashes(false);
+var beforeMsgs = await MessagesDump();
+var ok = await a.Post(Read("a1"), new { });
+Check(ok.Code == 200 && ok.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["read", "unread"]) && ok.Json().GetProperty("read").GetBoolean() && ok.Json().GetProperty("unread").GetInt32() == 4, "初回は200・{read:true, unread:4}だけ");
+Check(await ReadAt("a1") == t0, "ReadAtは偽の時計の現在時刻（Unix秒＝Createdと同じ単位）");
+Check(await UnreadCount(a) == 4, "既存の未読数APIへ反映（5→4）");
+var listed = (await a.Get(List)).Json().GetProperty("messages").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString()!, m => m.GetProperty("isRead").GetBoolean());
+Check(listed["a1"] && !listed["a2"] && listed["a-done"], "一覧DTOの既読表示へ反映（a1既読・a2未読）");
+Check((await a.Get(List + "/a1")).Json().GetProperty("isRead").GetBoolean() && !(await a.Get(List + "/a2")).Json().GetProperty("isRead").GetBoolean(), "本文DTOの既読表示へ反映");
+Check(others.SequenceEqual(await TableHashes(false)), "Messages以外の全表（Audits含む）は不変");
+var afterMsgs = JsonSerializer.Deserialize<JsonElement>(await MessagesDump()).EnumerateArray().ToArray();
+var beforeArr = JsonSerializer.Deserialize<JsonElement>(beforeMsgs).EnumerateArray().ToArray();
+Check(afterMsgs.Zip(beforeArr).Count(p => p.First.GetRawText() != p.Second.GetRawText()) == 1 && afterMsgs.Single(m => m.GetProperty("Id").GetString() == "a1").GetProperty("Title").GetString() == $"{TitleSentinel}-a1", "変わった行は対象の1件だけで、件名・本文・作成時刻は不変");
+Check(await h.Db(d => d.Audits.CountAsync()) == 0, "監査（Audits）へは書かない");
+Check((await a.Http.PostAsync(Read("a2"), null)).Headers.CacheControl?.NoStore == true, "応答はno-store（拒否応答も）");
+
+// ---- 冪等：再送・既読済み・最初の既読時刻を保持 ----------------------------------------------------------
+h.Clock.Advance(TimeSpan.FromHours(1));
+var again = await a.Post(Read("a1"), new { });
+Check(again.Code == 200 && again.Json().GetProperty("unread").GetInt32() == 4 && await ReadAt("a1") == t0, "再送は200で、最初の既読時刻を上書きしない");
+var preRead = await a.Post(Read("a-done"), new { });
+Check(preRead.Code == 200 && await ReadAt("a-done") == 1234 && preRead.Json().GetProperty("unread").GetInt32() == 4, "既読済みのメッセージも200・時刻不変");
+
+// ---- IDOR・存在しないID・不正ID ------------------------------------------------------------------
+var bobBefore = await MessagesDump();
+var idor = await a.Post(Read("b1"), new { });
+var missing = await a.Post(Read("no-such-message"), new { });
+Check(idor.Code == 404 && missing.Code == 404 && idor.Body == missing.Body, "他人宛のIDは存在しないIDと同じ404（本文も同一）");
+Check(await ReadAt("b1") is null && await UnreadCount(b) == 3, "他人のReadAt・未読数は変わらない");
+foreach (var bad in new[] { new string('x', 129), "A1", "a1 ", "..x", "a1/../b1", "%00", "b1" })
+{
+    var r = await a.Post(Read(bad), new { });
+    Check(r.Code == 404 && r.Body == missing.Body, "不正・別人・大小違いのID「" + (bad.Length > 20 ? "長いID" : bad) + "」は同じ404");
+}
+var rawDot = await a.Http.PostAsync("/api/ui/messages//read", null);
+Check((int)rawDot.StatusCode is 404 or 400 or 405 or 415, "空IDの経路は成立しない");
+Check((await b.Post(Read("a3"), new { })).Code == 404 && await ReadAt("a3") is null, "逆方向（他人がa3）も404で不変");
+Check(bobBefore == await MessagesDump(), "IDOR試行で他人を含む全メッセージは不変");
+var ownBody = (await b.Post(Read("b1"), new { })).Json();
+Check(await ReadAt("b1") == t0 + 3600 && ownBody.GetProperty("unread").GetInt32() == 2, "他人の保存は自分の分だけ（bの時刻は保存時の時計）");
+Check(await UnreadCount(a) == 4, "他人の既読は本人の未読数に影響しない");
+
+// ---- 同時リクエスト：最初の1件の時刻が保持される ---------------------------------------------------------
+var hana = await h.SeedUser("hana"); await AddMessages(hana.Id, "h", 5);
+var (hc, _) = await h.Login(hana);
+await hc.Csrf();
+for (var round = 1; round <= 5; round++)
+{
+    var id = "h" + round;
+    var stamp = h.Clock.Now.ToUnixTimeSeconds();
+    var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => hc.Post(Read(id), new { })));
+    Check(results.All(r => r.Code == 200) && await ReadAt(id) == stamp, $"同時8件（{round}回目）は全て200で、既読時刻は1つ");
+    h.Clock.Advance(TimeSpan.FromMinutes(5));
+    Check((await hc.Post(Read(id), new { })).Code == 200 && await ReadAt(id) == stamp, "時計が進んだ後の再送でも最初の時刻を保持");
+    Check(await UnreadCount(hc) == 5 - round, "同時要求の後も未読数は1つ分だけ減る（" + (5 - round) + "）");
+}
+
+// ---- 未読へ戻す・一括既読の入口が無い --------------------------------------------------------------------
+var snap = await MessagesDump();
+foreach (var method in new[] { HttpMethod.Put, HttpMethod.Delete, HttpMethod.Patch })
+    Check((int)(await a.Send(method, Read("a1"), "{}")).Code is 404 or 405, method + " は未対応（未読へ戻せない）");
+foreach (var path in new[] { "/api/ui/messages/a2/unread", "/api/ui/messages/a2/read/undo", "/api/ui/messages/read-all", "/api/ui/messages/read", "/api/ui/messages", "/api/ui/messages/unread", "/api/ui/messages/a2" })
+    Check((int)(await a.Send(HttpMethod.Post, path, "{}")).Code is 404 or 405, "別の書込パスは無い " + path);
+Check(snap == await MessagesDump(), "未対応の入口で何も変わらない");
+
+// ---- 境界：CSRF・Origin・クエリ・本文・Content-Type ---------------------------------------------------
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{}", csrfHeader: false)).Code == 400, "CSRFヘッダー無しは400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{}", csrfOverride: "bad-token")).Code == 400, "不正なCSRFトークンは400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{}", origin: "https://evil.invalid")).Code == 403, "別Originは403");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{}", sendOrigin: false)).Code == 403, "Origin無しは403");
+Check((await a.Send(HttpMethod.Post, Read("a2") + "?x=1", "{}")).Code == 400, "クエリ文字列は400");
+Check((await a.Send(HttpMethod.Post, Read("a2") + "?userId=" + bob.Id, "{}")).Code == 400, "別ユーザー指定のクエリは400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{}", contentType: "text/plain")).Code == 415, "Content-Typeがjsonでなければ415");
+Check((await a.Send(HttpMethod.Post, Read("a2"), new string('x', 1025))).Code == 413, "本文1KiB超は413");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{")).Code == 400, "不正JSONは400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "")).Code == 400, "空の本文は400（クライアントは{}を送る）");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "[]")).Code == 400, "配列ルートは400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{\"userId\":\"" + bob.Id + "\"}")).Code == 400, "本文にuserIdを含めると400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{\"readAt\":1}")).Code == 400, "本文にreadAtを含めると400");
+Check((await a.Send(HttpMethod.Post, Read("a2"), "{\"read\":false}")).Code == 400, "本文に未読化の指示を含めると400");
+Check((await a.Send(HttpMethod.Get, Read("a2"), sendOrigin: false, csrfHeader: false)).Code == 405, "既読の経路はGETで405");
+Check(await ReadAt("a2") is null && snap == await MessagesDump(), "境界で拒否された要求は何も書かない");
+var finalOk = await a.Post(Read("a2"), new { });
+Check(finalOk.Code == 200 && await ReadAt("a2") == h.Clock.Now.ToUnixTimeSeconds(), "（前提）境界検査後も通常の経路は生きている");
+
+// ---- ロールバック（トリガー注入） -----------------------------------------------------------------------
+await h.Db(d => d.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_message_read BEFORE UPDATE ON Messages BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
+var failBefore = await MessagesDump();
+var failed = await a.Post(Read("a3"), new { });
+Check(failed.Code == 500 && failBefore == await MessagesDump() && await ReadAt("a3") is null, "更新の失敗は500で既読を変えない");
+Check(!failed.Body.Contains("synthetic-failure") && !failed.Body.Contains(TitleSentinel) && !failed.Body.Contains("SQLite"), "失敗の応答に例外本文・件名を出さない");
+await h.Db(d => d.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_message_read;"));
+Check((await a.Post(Read("a3"), new { })).Code == 200 && await ReadAt("a3") is not null, "失敗後も同じ要求で既読にできる");
+
+// ---- 応答・ログに件名・本文・他人の情報を出さない ------------------------------------------------------------
+var leak = await a.Post(Read("a4"), new { });
+Check(leak.Code == 200 && !leak.Body.Contains(TitleSentinel) && !leak.Body.Contains(BodySentinel) && !leak.Body.Contains(bob.Id) && !leak.Body.Contains("@example.invalid") && !leak.Body.Contains("a4"), "成功応答に件名・本文・ID・他人の情報を含めない");
+Check(!idor.Body.Contains(TitleSentinel) && !idor.Body.Contains("b1") && !idor.Body.Contains(bob.Id), "404応答にも他人の件名・IDを含めない");
+var logs = string.Join("\n", h.Logs.Lines.Where(l => !l.Contains("CREATE TRIGGER"))); // 検査自身の注入DDLは除く
+Check(!logs.Contains(TitleSentinel) && !logs.Contains(BodySentinel) && !logs.Contains("synthetic-failure"), "ログへ件名・本文・失敗の詳細を出さない");
+Check(await h.Db(d => d.Audits.CountAsync()) == 0, "最後まで監査（Audits）へ書かない");
+
+// ---- 流量制限（ユーザー別・IP別） -----------------------------------------------------------------------
+await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 3))
+{
+    var user = await limited.SeedUser("limit");
+    await limited.Db(async d => { for (var n = 1; n <= 6; n++) d.Messages.Add(new Message { Id = "l" + n, UserId = user.Id, Title = "t", Body = "b", Created = 1_900_000_000 + n }); await d.SaveChangesAsync(); });
+    var (lc, _) = await limited.Login(user);
+    var codes = new List<int>();
+    for (var i = 1; i <= 5; i++) codes.Add((await lc.Post($"/api/ui/messages/l{i}/read", new { })).Code);
+    Check(codes.Take(3).All(c => c == 200) && codes.Skip(3).All(c => c == 429), "ユーザー別の流量制限（4回目から429）");
+    Check(await limited.Db(d => d.Messages.CountAsync(m => m.ReadAt != null)) == 3, "429の要求は何も書かない");
+}
+await using (var limited = await Harness.StartAsync(o => o.IpPermitLimit = 2))
+{
+    var user = await limited.SeedUser("iplimit");
+    await limited.Db(async d => { for (var n = 1; n <= 4; n++) d.Messages.Add(new Message { Id = "i" + n, UserId = user.Id, Title = "t", Body = "b", Created = 1_900_000_000 + n }); await d.SaveChangesAsync(); });
+    var (lc, _) = await limited.Login(user);
+    var codes = new List<int>();
+    for (var i = 1; i <= 4; i++) codes.Add((await lc.Post($"/api/ui/messages/i{i}/read", new { })).Code);
+    Check(codes.Take(2).All(c => c == 200) && codes.Skip(2).All(c => c == 429), "IP別の流量制限（3回目から429）");
+}
+
+Console.WriteLine($"メッセージ既読保存API {checks}検査: 成功（合成データ・一時SQLiteのみ）");
