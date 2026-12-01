@@ -34,7 +34,7 @@ jobs:
               sys.exit(1)
           body = json.dumps({'timestamp': int(time.time()), 'nonce': secrets.token_hex(16)}, separators=(',', ':')).encode('ascii')
           signature = hmac.new(bytes.fromhex(key), body, hashlib.sha256).hexdigest()
-          request = urllib.request.Request(expected, data=body, method='POST', headers={'Content-Type': 'application/json', 'X-SEM-Signature': signature})
+          request = urllib.request.Request(expected, data=body, method='POST', headers={'Content-Type': 'application/json', 'X-SEM-Signature': signature, 'User-Agent': 'sem-cd-wake/1.0'})
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
