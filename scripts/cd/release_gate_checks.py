@@ -182,7 +182,7 @@ class ConsistencyChecks(unittest.TestCase):
         self.assertFalse(self.verify()[1]); self.assertEqual(self.waits,[5])
 
     def test_truncated_jobs_not_retried(self):
-        first=self.snapshot(); first['total_count']=3; self.snapshots=[first]
+        first=self.snapshot(); first['total_count']=len(REQUIRED)+1; self.snapshots=[first]
         with self.assertRaisesRegex(GateError, 'TRUNCATED_JOBS'): self.verify()
         self.assertEqual(self.waits,[])
 

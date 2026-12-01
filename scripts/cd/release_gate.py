@@ -9,7 +9,7 @@ import urllib.request
 
 REPOSITORY = 'jp-raub/sem'
 WORKFLOW = '.github/workflows/main-integration.yml'
-REQUIRED = {'integration-checks', 'acceptance-browser'}
+REQUIRED = {'integration-checks', 'acceptance-browser', 'acceptance-browser-focused'}
 
 
 def validate_identity(run, workflow):
