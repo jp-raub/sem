@@ -48,6 +48,33 @@ jobs:
             dotnet run --project tests/Sem.EmailChange.Checks -c Release
             dotnet run --project tests/Sem.PasskeyRecovery.Checks -c Release
             dotnet run --project tests/Sem.PasskeyRecovery.Complete.Checks -c Release
+          fi
+          python3 scripts/cd/release_gate_checks.py
+          python3 scripts/cd/updater_checks.py
+          python3 scripts/cd/observe_checks.py
+          dotnet publish src/Sem.Web -c Release -o /tmp/sem -p:SemCommit="$GITHUB_SHA" -p:SemPublicationRun="$GITHUB_RUN_ID" -p:SemPublicationAttempt="$GITHUB_RUN_ATTEMPT"
+          (cd /tmp/sem; dotnet Sem.Web.dll --urls http://127.0.0.1:8765 > /tmp/sem.log 2>&1) &
+          for n in $(seq 1 40); do curl -fsS http://127.0.0.1:8765/health/live && break; sleep 1; done
+          python3 scripts/runtime-checks.py http://127.0.0.1:8765 "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+  # 保存基盤の集中回帰のうち後半を並列に実行する（所要の均等化）。integration-checks と同じ判定・同じ実行コマンド。
+  integration-checks-dotnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: 変更範囲を判定（判定不能は全検査）
+        id: scope
+        run: python3 scripts/test-scope.py
+      - name: 保存基盤の集中回帰（後半）
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
             dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release
             dotnet run --project tests/Sem.HostEmergency.Checks -c Release
             dotnet run --project tests/Sem.EventList.Checks -c Release
@@ -65,13 +92,6 @@ jobs:
             dotnet run --project tests/Sem.AdminUsers.Checks -c Release
             dotnet run --project tests/Sem.EventOverview.Checks -c Release
           fi
-          python3 scripts/cd/release_gate_checks.py
-          python3 scripts/cd/updater_checks.py
-          python3 scripts/cd/observe_checks.py
-          dotnet publish src/Sem.Web -c Release -o /tmp/sem -p:SemCommit="$GITHUB_SHA" -p:SemPublicationRun="$GITHUB_RUN_ID" -p:SemPublicationAttempt="$GITHUB_RUN_ATTEMPT"
-          (cd /tmp/sem; dotnet Sem.Web.dll --urls http://127.0.0.1:8765 > /tmp/sem.log 2>&1) &
-          for n in $(seq 1 40); do curl -fsS http://127.0.0.1:8765/health/live && break; sleep 1; done
-          python3 scripts/runtime-checks.py http://127.0.0.1:8765 "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
   acceptance-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
