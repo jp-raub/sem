@@ -148,7 +148,6 @@ module.exports = async function ({ page, context, reference, base, check, appear
  // ---- プロフィールQR（WP07 PR②）：本人の発行・再発行と、QRから開く未ログイン閲覧 ----
  // 発行は実サーバーで3回だけ（ユーザー別の流量制限 5回／10分に収める）。失敗系の応答は route.fulfill／abort で作り、実サーバーへは届かない。
  // 期限切れ・停止中・メール未確認は、合成DBを node:sqlite で書き換えて再現する（製品コード・合成認証ホストに検査専用の経路は足さない）。
- const qrPageReset = async () => { await gotoProfile(); };
  async function qrSection() {
   const { DatabaseSync } = require('node:sqlite');
   const crypto = require('node:crypto');
@@ -386,7 +385,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   await settle('QRは発行されていません');
   check((await status()).includes('通信が途切れ') && await keepsState(), '通信失敗（結果不明）：状態を再取得して確認し、発行されていないことを伝える');
   await attempt(r => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"x"}' }));
-  await page.waitForSelector('#login-form'); await page.unroute('**/api/ui/profile/qr');
+  await page.waitForFunction(() => document.querySelector('#login-form') && document.querySelector('#auth-status')?.textContent.includes('もう一度ログイン')); await page.unroute('**/api/ui/profile/qr');
   check(await page.locator('.profile-qr, #profile-qr-url, .profile-card').count() === 0 && serverPosts.length === posts && (await page.locator('#auth-status').textContent()).includes('もう一度ログイン'), '401：再ログインを案内し、QR・URLの表示を残さない（失敗系はいずれも実サーバーへ送らない）');
 
   // ---- 停止中・メール未確認の利用者のQRは同じ404 ----
@@ -863,14 +862,17 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await qrSection();
 
  // ---- 失効後の保存は401（再ログイン案内）。入力・旧画面を残さない ----
- if (process.env.SEM_REPRO401 === '1') { await qrPageReset(); await page.route('**/api/auth/session', async r => { await sleep(3500); await r.continue().catch(() => {}); }); await page.waitForRequest(r => new URL(r.url()).pathname === '/api/auth/session', { timeout: 30000 }); }
  await openCached();
  await page.locator('[name=display]').fill('失効後の入力');
  const cookies = await context.cookies();
  await context.request.post(base + '/api/auth/logout', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf(), 'Content-Type': 'application/json' }, data: {} });
  await context.addCookies(cookies); // 失効済みのセッションCookieを送る
- await paceEdit(1); await saveClick();
- await page.waitForSelector('#login-form');
+ await paceEdit(1);
+ // 定期読取が先に失効を検知してdialogを閉じた場合は、保存を押せない（その場合も終わりの状態は下で同じ条件で確認する）。
+ const dialogOpen = () => page.locator('#dialog').evaluate(d => d.open);
+ if (await dialogOpen()) { try { await saveClick(); } catch (e) { if (await dialogOpen()) throw e; } }
+ // #login-form だけを待たない：定期読取（soft refresh）の401が先に着くと、保存の401処理（dialogを閉じ・案内を出す）より前にログイン画面が出る。終わりの状態を条件で待つ。
+ await page.waitForFunction(() => document.querySelector('#login-form') && !document.querySelector('#dialog').open && document.querySelectorAll('#dialog-body input').length === 0 && document.querySelector('#auth-status')?.textContent.includes('もう一度ログイン'));
  check(await page.locator('#dialog').evaluate(d => !d.open) && await page.locator('#dialog-body input').count() === 0 && (await page.locator('#auth-status').textContent()).includes('もう一度ログイン'), '失効後の保存は401：再ログインを案内し、入力と旧画面を残さない');
  check((await publicRead().catch(() => null))?.displayName !== '失効後の入力', '失効後の保存は反映されない');
  // 未ログインでの画像・文面の送信も401（API）
