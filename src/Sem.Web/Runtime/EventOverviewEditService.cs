@@ -1,0 +1,291 @@
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Sem.Authentication;
+using Sem.Web.Core;
+using Sem.Web.Data;
+namespace Sem.Web.Runtime;
+
+public enum EventOverviewSaveStatus { Ok, Unauthorized, Forbidden, NotFound, Unprocessable, Conflict, Invalid, Failed }
+
+/// <summary>検証済みの概要保存入力。日時は検証済みの時刻（保存時に原文を保つかどうかをサービスが決める）、文字列はtrim済み（概要・お知らせは原文のまま）。</summary>
+public sealed record EventOverviewSaveInput(long ExpectedVersion, long ExpectedThemeVersion, string Title, DateTimeOffset ScheduledDate, DateTimeOffset? OpensAt,
+    string Location, string LocationUrl, string Icon, int? Capacity, string DescriptionFormat, string Description, string AnnouncementMessage, string? ThemeId, int? Mode);
+
+/// <summary>保存後（再送の場合は保存済み）の値。日時は読取DTOと同じ明示UTC、modeは編集DTOと同じ文字列（nullは継承）。</summary>
+public sealed record EventOverviewSaved(long Version, long ThemeVersion, string Title, string ScheduledDate, string? OpensAt, string Location, string LocationUrl,
+    string Icon, int? Capacity, string DescriptionFormat, string Description, string AnnouncementMessage, string? ThemeId, string? Mode);
+
+public sealed record EventOverviewSaveResult(EventOverviewSaveStatus Status, EventOverviewSaved? Saved = null, long CurrentVersion = 0, long CurrentThemeVersion = 0, string? Code = null);
+
+public sealed class EventOverviewInputException(string code) : Exception(code) { public string Code { get; } = code; }
+
+/// <summary>
+/// イベント概要保存の入力検査（WP09 PR②）。余分・重複・欠落・型違いの項目は固定語で拒否し、入力値は応答・ログへ含めない。
+/// 文字数の上限（題名・場所200字、アイコン20字、概要10万字、お知らせ2000字）は暫定値。
+/// </summary>
+public static class EventOverviewEditRules
+{
+    public const int TitleMax = 200, LocationMax = 200, IconMax = 20, DescriptionMax = 100_000, AnnouncementMax = 2000, CapacityMax = 1_000_000;
+    static readonly string[] Fields = ["expectedVersion", "expectedThemeVersion", "title", "scheduledDate", "opensAt", "location", "locationUrl", "icon", "capacity",
+        "descriptionFormat", "description", "announcementMessage", "themeId", "mode"];
+    static readonly DateTimeOffset Earliest = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero), Latest = new(2101, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    // ThemeCatalogEntries.Id のCHECK制約と同じ形（AppearanceEditRules と同じ）。
+    static readonly Regex ThemeIdPattern = new("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>孤立サロゲート・制御文字を拒否する。<paramref name="multiline"/> のときだけ改行（CR・LF）とタブを許す。</summary>
+    static bool Clean(string s, bool multiline)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (char.IsControl(c) && !(multiline && c is '\n' or '\r' or '\t')) return false;
+            if (char.IsHighSurrogate(c)) { if (i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1])) return false; i++; }
+            else if (char.IsLowSurrogate(c)) return false;
+        }
+        return true;
+    }
+
+    static string Text(JsonElement e, string code, int min, int max, bool trim = true, bool multiline = false)
+    {
+        if (e.ValueKind != JsonValueKind.String) throw new EventOverviewInputException(code);
+        var s = e.GetString()!; if (trim) s = s.Trim();
+        if (s.Length < min || s.Length > max || !Clean(s, multiline)) throw new EventOverviewInputException(code);
+        return s;
+    }
+
+    static DateTimeOffset Instant(JsonElement e, string code)
+    {
+        if (e.ValueKind != JsonValueKind.String) throw new EventOverviewInputException(code);
+        // 明示offset付きだけを受ける（EventListReader.Instant と同じ形式）。2000〜2100年（UTC）に限る。
+        var t = EventListReader.Instant(e.GetString());
+        if (t is not { } v || v < Earliest || v >= Latest) throw new EventOverviewInputException(code);
+        return v;
+    }
+
+    static long Version(JsonElement e, string code)
+    {
+        if (e.ValueKind != JsonValueKind.Number || !e.TryGetInt64(out var v) || v is < 0 or > (1L << 53)) throw new EventOverviewInputException(code);
+        return v;
+    }
+
+    public static string? ModeName(int? mode) => mode switch { null => null, 0 => "system", 1 => "light", 2 => "dark", _ => throw new InvalidOperationException() };
+
+    public static EventOverviewSaveInput Parse(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new EventOverviewInputException("body");
+        var properties = root.EnumerateObject().ToArray();
+        if (properties.Length != Fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Length ||
+            !Fields.All(f => properties.Any(p => p.Name == f))) throw new EventOverviewInputException("body");
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+
+        var expected = Version(P("expectedVersion"), "expectedVersion");
+        var expectedTheme = Version(P("expectedThemeVersion"), "expectedThemeVersion");
+        var title = Text(P("title"), "title", 1, TitleMax);
+        var scheduled = Instant(P("scheduledDate"), "scheduledDate");
+        DateTimeOffset? opens = P("opensAt").ValueKind == JsonValueKind.Null ? null : Instant(P("opensAt"), "opensAt");
+        if (opens is { } o && o > scheduled) throw new EventOverviewInputException("opensAt");
+        var location = Text(P("location"), "location", 0, LocationMax);
+        var urlElement = P("locationUrl");
+        if (urlElement.ValueKind != JsonValueKind.String) throw new EventOverviewInputException("locationUrl");
+        string locationUrl;
+        try
+        {
+            var raw = urlElement.GetString()!;
+            // 検証後に trim 済みの値を保存する（EventLocationLink.Validate が制御文字を拒否し、空は許す）。
+            locationUrl = EventLocationLink.Validate(raw);
+            if (!Clean(locationUrl, false)) throw new EventOverviewInputException("locationUrl");
+        }
+        catch (ValidationException) { throw new EventOverviewInputException("locationUrl"); }
+        var icon = Text(P("icon"), "icon", 0, IconMax);
+        int? capacity = null;
+        var cap = P("capacity");
+        if (cap.ValueKind == JsonValueKind.Number)
+        {
+            if (!cap.TryGetInt32(out var n) || n < 0 || n > CapacityMax) throw new EventOverviewInputException("capacity");
+            capacity = n;
+        }
+        else if (cap.ValueKind != JsonValueKind.Null) throw new EventOverviewInputException("capacity");
+        var format = P("descriptionFormat");
+        if (format.ValueKind != JsonValueKind.String || format.GetString() is not ("text" or "markdown" or "html")) throw new EventOverviewInputException("descriptionFormat");
+        var description = Text(P("description"), "description", 0, DescriptionMax, trim: false, multiline: true);
+        var announcement = Text(P("announcementMessage"), "announcementMessage", 0, AnnouncementMax, trim: false, multiline: true);
+
+        string? themeId = null;
+        var theme = P("themeId");
+        if (theme.ValueKind == JsonValueKind.String)
+        {
+            themeId = theme.GetString();
+            if (themeId is null || themeId.Length is < 1 or > 64 || !ThemeIdPattern.IsMatch(themeId)) throw new EventOverviewInputException("themeId");
+        }
+        else if (theme.ValueKind != JsonValueKind.Null) throw new EventOverviewInputException("themeId");
+        int? mode = null;
+        var m = P("mode");
+        if (m.ValueKind == JsonValueKind.String)
+            mode = m.GetString() switch { "system" => 0, "light" => 1, "dark" => 2, _ => throw new EventOverviewInputException("mode") };
+        else if (m.ValueKind != JsonValueKind.Null) throw new EventOverviewInputException("mode");
+
+        return new EventOverviewSaveInput(expected, expectedTheme, title, scheduled, opens, location, locationUrl, icon, capacity, format.GetString()!, description, announcement, themeId, mode);
+    }
+}
+
+/// <summary>
+/// 担当管理者（または全体管理者）によるイベント概要の保存（WP09 PR②）。権限は毎回DBで確認し、claimを信用しない。
+/// BEGIN IMMEDIATE の1トランザクション：セッション再確認 → 担当／全体管理者の再確認（非担当・不明は区別しない）→ テーマ存在確認 →
+/// 再送の照合 → 版照合（概要・配色の両方）→ 現在の状態の検査（PlannedEndAt・参加人数）→ 条件付きUPDATE（1行確認）→ 配色の追加／更新 → Audits。
+/// 変えるのは <c>SessionEvents</c> の概要の列（RowVersionは毎回+1）と <c>EventThemePreferences</c>（値が変わるときだけ）、<c>Audits</c>（内容は書かない）だけで、
+/// ヘッダー画像・担当管理者・フェーズ・参加者・パート、<c>ManualPhaseOverride</c>・<c>PhaseKind</c>は変えない。途中失敗は全体を巻き戻す。
+/// </summary>
+public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvider clock)
+{
+    public const string AuditAction = "EventOverviewSaved";
+
+    sealed class Abort(EventOverviewSaveResult result) : Exception { public EventOverviewSaveResult Result { get; } = result; }
+
+    static string Utc(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    // 通常セッションの再確認と、対象イベントへの権限（全体管理者または担当管理者）。非担当・不明は同じNotFound。
+    async Task<(EventOverviewSaveStatus Status, SessionEvent? Event)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
+            .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
+        if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return (EventOverviewSaveStatus.Unauthorized, null);
+        var e = await db.SessionEvents.AsNoTracking().Where(x => x.Id == eventId).Include(x => x.Phases).Include(x => x.Admins).SingleOrDefaultAsync(ct);
+        if (e is null || !user.IsAdmin && !e.Admins.Any(a => a.UserId == s.UserId)) return (EventOverviewSaveStatus.NotFound, null);
+        // 保存済みのフェーズ・開始日時が読取側で表示できない状態は保存を進めない（読取側は422）。
+        if (EventListReader.Effective(e, clock.GetUtcNow()) is null || EventListReader.Instant(e.ScheduledDate) is null) return (EventOverviewSaveStatus.Unprocessable, null);
+        return (EventOverviewSaveStatus.Ok, e);
+    }
+
+    /// <summary>入力検査の前に呼ぶ権限確認（401／403／404の優先のため）。書込みでは再度トランザクション内で確認する。</summary>
+    public async Task<EventOverviewSaveStatus> AuthorizeAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var (status, _) = await AuthorizeCoreAsync(s, eventId, ct);
+            await snapshot.CommitAsync(ct);
+            return status;
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return EventOverviewSaveStatus.Failed; }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    public async Task<EventOverviewSaveResult> SaveAsync(AccountPasskeySession s, string eventId, EventOverviewSaveInput input, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            // deferred:false = BEGIN IMMEDIATE。書込み側を直列化し、版の照合と更新の間に他の保存が割り込まない。
+            using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
+            try
+            {
+                var result = await SaveCoreAsync(s, eventId, input, ct);
+                await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch (Abort abort) { await transaction.RollbackAsync(ct); return abort.Result; }
+            catch (Exception e) when (e is DbUpdateException or SqliteException or InvalidOperationException)
+            {
+                // 失敗の詳細（SQL・値）は返さず記録もしない。全体を巻き戻す。
+                await transaction.RollbackAsync(ct);
+                return new(EventOverviewSaveStatus.Failed);
+            }
+        }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    // 日時は、保存済みの原文が同じ時刻を表すならそのまま残す（秒・ミリ秒・offset表記の喪失を防ぐ）。違うときだけ固定幅のUTCで保存する。
+    static string KeepOrFormat(string? stored, DateTimeOffset value) =>
+        stored is not null && EventListReader.Instant(stored) is { } t && t == value ? stored : ProfileQrService.Format(value);
+
+    static bool SameInstant(string? stored, DateTimeOffset? value) =>
+        stored is null ? value is null : value is { } v && (EventListReader.Instant(stored) == v || stored == ProfileQrService.Format(v));
+
+    static bool SameContent(SessionEvent e, EventOverviewSaveInput i) =>
+        e.Title == i.Title && e.Location == i.Location && e.LocationUrl == i.LocationUrl && e.Icon == i.Icon && e.Capacity == i.Capacity &&
+        e.DescriptionFormat == i.DescriptionFormat && e.Description == i.Description && e.AnnouncementMessage == i.AnnouncementMessage &&
+        SameInstant(e.ScheduledDate, i.ScheduledDate) && SameInstant(e.OpensAt, i.OpensAt);
+
+    static EventOverviewSaved Saved(SessionEvent e, long version, long themeVersion, string? themeId, int? mode) =>
+        new(version, themeVersion, e.Title, Utc(EventListReader.Instant(e.ScheduledDate)!.Value), e.OpensAt is null ? null : Utc(EventListReader.Instant(e.OpensAt)!.Value),
+            e.Location, e.LocationUrl, e.Icon, e.Capacity, e.DescriptionFormat, e.Description, e.AnnouncementMessage, themeId, EventOverviewEditRules.ModeName(mode));
+
+    // 参加人数の下限：現在の演奏参加者（有効な曲・パート定義の担当）と観覧者のユニーク人数。EventOverviewReader と同じ数え方。
+    Task<int> ParticipantCountAsync(string id, CancellationToken ct) =>
+        db.SongParts.AsNoTracking().Where(p => p.EventId == id && p.AssignedUserId != null && db.Songs.Any(s => s.Id == p.SongId && s.EventId == id && s.DeletedAt == null) &&
+            db.EventPartDefinitions.Any(d => d.Id == p.PartDefinitionId && d.EventId == id && d.DeletedAt == null)).Select(p => p.AssignedUserId!)
+            .Union(db.EventSpectators.AsNoTracking().Where(p => p.EventId == id).Select(p => p.UserId)).CountAsync(ct);
+
+    async Task<EventOverviewSaveResult> SaveCoreAsync(AccountPasskeySession s, string eventId, EventOverviewSaveInput input, CancellationToken ct)
+    {
+        var (status, e) = await AuthorizeCoreAsync(s, eventId, ct);
+        if (status != EventOverviewSaveStatus.Ok) throw new Abort(new(status));
+        if (input.ThemeId is not null && !await db.ThemeCatalogEntries.AsNoTracking().AnyAsync(t => t.Id == input.ThemeId, ct))
+            throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "themeId"));
+        var theme = await db.EventThemePreferences.AsNoTracking().SingleOrDefaultAsync(t => t.EventId == eventId, ct);
+        var themeVersion = theme?.RowVersion ?? 0;
+        var next = input.ExpectedVersion + 1;
+
+        if (e!.RowVersion != input.ExpectedVersion || themeVersion != input.ExpectedThemeVersion)
+        {
+            // 再送：概要の版が期待値+1で内容が一致し、配色も（変更なしの据え置き、または+1済みで）一致するときだけ、書かずに同じ結果を返す。
+            var themeSame = theme is null ? input.ThemeId is null && input.Mode is null : theme.ThemeId == input.ThemeId && theme.Mode == input.Mode;
+            var themeVersionOk = themeVersion == input.ExpectedThemeVersion || themeVersion == input.ExpectedThemeVersion + 1;
+            if (e.RowVersion == next && SameContent(e, input) && themeSame && themeVersionOk)
+                return new(EventOverviewSaveStatus.Ok, Saved(e, e.RowVersion, themeVersion, theme?.ThemeId, theme?.Mode));
+            throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
+        }
+
+        // 現在の状態に依存する検査（版が一致したときだけ）。
+        if (e.PlannedEndAt is not null && EventListReader.Instant(e.PlannedEndAt) is { } plannedEnd && input.ScheduledDate > plannedEnd)
+            throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "scheduledDate"));
+        if (input.Capacity is { } capacity && capacity < await ParticipantCountAsync(eventId, ct))
+            throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "capacity"));
+
+        var scheduled = KeepOrFormat(e.ScheduledDate, input.ScheduledDate);
+        var opens = input.OpensAt is { } o ? KeepOrFormat(e.OpensAt, o) : null;
+        var rows = await db.SessionEvents.Where(x => x.Id == eventId && x.RowVersion == input.ExpectedVersion).ExecuteUpdateAsync(u => u
+            .SetProperty(x => x.Title, input.Title).SetProperty(x => x.ScheduledDate, scheduled).SetProperty(x => x.OpensAt, opens)
+            .SetProperty(x => x.Location, input.Location).SetProperty(x => x.LocationUrl, input.LocationUrl).SetProperty(x => x.Icon, input.Icon)
+            .SetProperty(x => x.Capacity, input.Capacity).SetProperty(x => x.DescriptionFormat, input.DescriptionFormat)
+            .SetProperty(x => x.Description, input.Description).SetProperty(x => x.AnnouncementMessage, input.AnnouncementMessage)
+            .SetProperty(x => x.RowVersion, next), ct);
+        if (rows != 1) throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
+
+        // 配色（イベント層）：行が無く値も継承（null,null）なら作らない。値が変わるときだけ追加（版1）または条件付き更新（版+1）。
+        var newThemeVersion = themeVersion;
+        if (theme is null)
+        {
+            if (input.ThemeId is not null || input.Mode is not null)
+            {
+                db.EventThemePreferences.Add(new EventThemePreference { EventId = eventId, ThemeId = input.ThemeId, Mode = input.Mode, RowVersion = 1 });
+                if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventOverviewSaveStatus.Failed));
+                db.ChangeTracker.Clear();
+                newThemeVersion = 1;
+            }
+        }
+        else if (theme.ThemeId != input.ThemeId || theme.Mode != input.Mode)
+        {
+            newThemeVersion = themeVersion + 1;
+            var themeRows = await db.EventThemePreferences.Where(t => t.EventId == eventId && t.RowVersion == input.ExpectedThemeVersion)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.ThemeId, input.ThemeId).SetProperty(t => t.Mode, input.Mode).SetProperty(t => t.RowVersion, newThemeVersion), ct);
+            if (themeRows != 1) throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
+        }
+
+        // 監査：保存したという事実だけ（題名・本文・場所などの内容は書かない）。同じコミット。
+        db.Audits.Add(new Audit { ActorId = s.UserId, Action = AuditAction, EntityId = eventId, At = clock.GetUtcNow().ToUnixTimeSeconds() });
+        if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventOverviewSaveStatus.Failed));
+        db.ChangeTracker.Clear();
+
+        e.Title = input.Title; e.ScheduledDate = scheduled; e.OpensAt = opens; e.Location = input.Location; e.LocationUrl = input.LocationUrl; e.Icon = input.Icon;
+        e.Capacity = input.Capacity; e.DescriptionFormat = input.DescriptionFormat; e.Description = input.Description; e.AnnouncementMessage = input.AnnouncementMessage;
+        return new(EventOverviewSaveStatus.Ok, Saved(e, next, newThemeVersion, input.ThemeId, input.Mode));
+    }
+}
