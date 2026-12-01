@@ -10,14 +10,22 @@ class BrowserCiChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.workflow = WORKFLOW.read_text()
-        cls.job = cls.workflow.split('  acceptance-browser:\n', 1)[1]
+        # ブラウザー検査は所要時間のため並列2ジョブに分割している。契約は2ジョブの合算（と各ジョブ）に対して保つ。
+        after = cls.workflow.split('  acceptance-browser:\n', 1)[1]
+        cls.job_main, cls.job_focused = after.split('  acceptance-browser-focused:\n', 1)
+        cls.jobs = (cls.job_main, cls.job_focused)
+        cls.job = cls.job_main + cls.job_focused
 
     def test_pinned_matching_browser(self):
-        image = re.search(r'image: mcr\.microsoft\.com/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}', self.job)
-        self.assertIsNotNone(image)
-        self.assertIn('playwright@' + image.group(1), self.job)
-        self.assertIn("PLAYWRIGHT_BROWSERS_PATH: /ms-playwright", self.job)
-        self.assertIn('chromium.executablePath()', self.job)
+        images = set()
+        for job in self.jobs:
+            image = re.search(r'image: mcr\.microsoft\.com/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}', job)
+            self.assertIsNotNone(image)
+            images.add(image.group(0))
+            self.assertIn('playwright@' + image.group(1), job)
+            self.assertIn("PLAYWRIGHT_BROWSERS_PATH: /ms-playwright", job)
+            self.assertIn('chromium.executablePath()', job)
+        self.assertEqual(len(images), 1)
 
     def test_no_runtime_os_install(self):
         for forbidden in ('--with-deps', 'apt-get', 'playwright install '):
@@ -27,19 +35,37 @@ class BrowserCiChecks(unittest.TestCase):
     def test_required_checks_preserved(self):
         self.assertIn('  integration-checks:\n', self.workflow)
         # 実測6分38秒（#169）に対し、後続の画面接続の検査step追加で8分を超える見込みのため12分。上限は維持する。
-        self.assertIn('    timeout-minutes: 12\n', self.job)
+        for job in self.jobs:
+            self.assertIn('    timeout-minutes: 12\n', job)
+            self.assertNotIn('needs:', job)
         self.assertEqual(self.job.count('run: node scripts/runtime-browser.cjs'), 1)
         self.assertEqual(self.job.count('run: node scripts/ui-inventory-browser.cjs'), 1)
         self.assertNotIn('continue-on-error', self.job)
 
     def test_bounded_separate_stages(self):
-        stages = self.job.split('      - name: ')[1:6]
+        stages = self.job_main.split('      - name: ')[1:6]
         self.assertEqual(len(stages), 5)
         for stage in stages:
             self.assertRegex(stage, r'\n        timeout-minutes: [12]\n')
         self.assertIn('--fetch-retries=1 --fetch-timeout=30000', self.job)
         self.assertIn('--connect-timeout 1 --max-time 2', self.job)
-        self.assertIn('exit 1', self.job)
+        self.assertIn('exit 1', self.job_main)
+        # 並列ジョブも同じ準備stepを持つ（共有artifactは使わない）。
+        self.assertIn('--fetch-retries=1 --fetch-timeout=30000', self.job_focused)
+        self.assertNotIn('download-artifact', self.job)
+
+    def test_split_jobs_cover_all_focused_stages(self):
+        # 集中検査は2ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE'):
+            self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 8)
+        self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
+        # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
+        for job in self.jobs:
+            for stage in job.split('      - name: ')[1:]:
+                if 'node scripts/' in stage or 'dotnet publish' in stage:
+                    self.assertRegex(stage, r'\n        timeout-minutes: \d+\n')
+        self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', self.job_focused)
 
     def test_focused_profile_save_stage_bounded(self):
         # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
@@ -49,9 +75,10 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
 
     def test_cleanup_diagnostics_no_secret(self):
-        self.assertIn('if: always()', self.job)
+        self.assertIn('if: always()', self.job_main)
         self.assertIn('kill "$(cat /tmp/sem-browser-host.pid)"', self.job)
         self.assertIn('if: failure()', self.job)
+        self.assertIn('name: acceptance-browser-host-log\n', self.job_main)
         self.assertIn('path: /tmp/sem-browser-host.log', self.job)
         self.assertIn('retention-days: 3', self.job)
         self.assertNotIn('secrets.', self.job)
