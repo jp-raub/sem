@@ -6,6 +6,7 @@ on:
       - 'scripts/cd/wake-systemd-check.sh'
       - 'scripts/cd/sem-cd-wake.*'
       - '.github/workflows/cd-wake*.yml'
+      - '.github/workflows/cd-observe.yml'
       - 'deploy/CD-WAKE*'
   push:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - 'scripts/cd/wake-systemd-check.sh'
       - 'scripts/cd/sem-cd-wake.*'
       - '.github/workflows/cd-wake*.yml'
+      - '.github/workflows/cd-observe.yml'
       - 'deploy/CD-WAKE*'
 permissions:
   contents: read

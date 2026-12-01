@@ -27,6 +27,15 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      # 通知失敗時もフォールバックtimerによる反映を確認し、最後に失敗として報告する。
+      - name: DXPへ更新確認を通知
+        id: notify
+        if: github.event_name == 'workflow_run'
+        continue-on-error: true
+        env:
+          SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}
+          SEM_WAKE_KEY: ${{ secrets.SEM_WAKE_KEY }}
+        run: python3 scripts/cd/wake_notify.py
       - name: Verify eligible publication then observe public build and readiness
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,3 +47,8 @@ jobs:
           name: public-runtime-observation
           path: verification/runtime-observation.json
           retention-days: 7
+      - name: 通知失敗を報告（反映確認は実施済み）
+        if: ${{ always() && steps.notify.outcome == 'failure' }}
+        run: |
+          echo '通知に失敗しました。timerによる反映確認の結果は上のstepを参照してください。' >&2
+          exit 1
