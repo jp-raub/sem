@@ -200,7 +200,7 @@ jobs:
   acceptance-browser-focused:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    # 集中検査のうち所要の大きいものを並列に実行する（acceptance-browserと同じ手順・同じ固定版）。
+    # 集中検査のうち認証・アカウント系を並列に実行する（acceptance-browserと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
@@ -270,6 +270,47 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_ADMIN_USERS: '1'
         run: node scripts/product-authentication-browser.cjs
+  acceptance-browser-events:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    # 集中検査のうちイベント系・プロフィール保存系を第3の並列ジョブで実行する（acceptance-browser-focusedと同じ手順・同じ固定版）。
+    # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --ipc=host
+    defaults:
+      run:
+        shell: bash
+    env:
+      NODE_PATH: /tmp/sem-browser/node_modules
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: auth-scope
+        run: python3 scripts/test-scope.py
+      - name: Playwrightパッケージを準備（ブラウザー・OS依存はイメージ同梱）
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/sem-browser --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 playwright@1.56.1
+          node -e 'const fs=require("node:fs"); const {chromium}=require("playwright"); if(!fs.existsSync(chromium.executablePath())) throw Error("同梱Chromiumが見つかりません"); console.log("同梱Chromiumを確認しました");'
+      - name: 検証用アプリをビルド
+        timeout-minutes: 2
+        run: dotnet publish src/Sem.Web -c Release -o /tmp/sem
+      - name: 合成認証ホストをビルド（製品へfixtureを混入しない）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 2
+        run: dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
       - name: プロフィールの文面保存・画像の即時保存／削除UIを実製品ホスト・合成DB・仮想認証器で確認（実機・実メール・QR発行は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 4
