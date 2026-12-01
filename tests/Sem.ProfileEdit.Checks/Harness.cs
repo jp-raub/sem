@@ -62,7 +62,7 @@ sealed class Harness : IAsyncDisposable
     public string CertHash = "";
     public string DbPath => Path.Combine(Dir, "profile-edit.db");
 
-    public static async Task<Harness> StartAsync(Action<ProfileEditOptions>? options = null)
+    public static async Task<Harness> StartAsync(Action<ProfileEditOptions>? options = null, Action<ProfileQrOptions>? qr = null)
     {
         var h = new Harness { Dir = Path.Combine(Path.GetTempPath(), "sem-profile-edit-checks-" + Guid.NewGuid().ToString("N")) };
         Directory.CreateDirectory(h.Dir);
@@ -84,6 +84,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddSemEventReads();
         builder.Services.AddSemProfileEdit();
         builder.Services.Configure<ProfileEditOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<ProfileQrOptions>(o => { o.IssueIpPermitLimit = 100000; o.IssueUserPermitLimit = 100000; o.ReadIpPermitLimit = 100000; o.ResolveIpPermitLimit = 100000; qr?.Invoke(o); });
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());

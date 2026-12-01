@@ -33,6 +33,7 @@ public static class ProfileEditEndpoints
     {
         services.AddOptions<ProfileEditOptions>();
         services.AddSemProfileImage();
+        services.AddSemProfileQr();
         services.AddScoped<ProfileEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {

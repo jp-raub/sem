@@ -345,4 +345,7 @@ Check(!rejectedSentinel.Body.Contains(Sentinel) && !conflictSentinel.Body.Contai
 Check(!h.Logs.Text.Contains(Sentinel) && !h.Logs.Text.Contains("山田") && !h.Logs.Text.Contains("やまだ"), "ログへ表示名・読み・SNS・回答を出さない");
 Check(await h.Db(d => d.Audits.CountAsync()) == 0, "監査（Audits）へは書かない");
 
-Console.WriteLine($"プロフィール文面の保存API {checks}検査: 成功（合成データ・一時SQLiteのみ）");
+// ---- WP07 PR①：プロフィールQR（別ファイル QrChecks.cs） ------------------------------------------------
+await QrChecks.RunAsync(Check);
+
+Console.WriteLine($"プロフィール文面・プロフィールQRのAPI {checks}検査: 成功（合成データ・一時SQLiteのみ）");
