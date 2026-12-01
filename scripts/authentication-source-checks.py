@@ -393,6 +393,23 @@ for forbidden in ('.EventHeaderImages','.EventAdmins','db.Phases','ManualPhaseOv
 for source in (overview_service, overview_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert 'dotnet run --project tests/Sem.EventAdmin.Checks -c Release' in workflow and (root/'docs/ui/EVENT-OVERVIEW-SAVE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/OverviewChecks.cs').exists()
+# 担当管理者によるフェーズ管理API（WP10 PR①）。実認証モード（MapSemEventOverview経由）だけ・担当／全体管理者をDBで毎回確認・非担当は404・Effectiveを再利用・IDをクライアントから受けない・概要の版を動かさない・Auditsへ内容を書かない。
+phase_service=(web/'Runtime/EventPhaseEditService.cs').read_text()
+phase_endpoints=(web/'Runtime/EventPhaseEditEndpoints.cs').read_text()
+phase_code=''.join(l for l in phase_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemEventPhases' in overview_reader and 'MapSemEventPhases' not in program and 'EventPhase' not in program and 'AddScoped<EventPhaseEditService>' in create_endpoints  # フェーズ管理は既存の概要読取の登録（実認証モードだけ）に載る
+assert phase_endpoints.count('MapPost')==1 and phase_endpoints.count('MapGet')==1 and '/api/ui/events/{id}/phases"' in phase_endpoints and '/api/ui/events/{id}/phases/editor"' in phase_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in phase_endpoints and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in phase_endpoints
+assert 'ProfileEditEndpoints.Session' in phase_endpoints and 'JsonPostBoundary.ReadAsync' in phase_endpoints and 'TryEnter("event-phase-save:"' in phase_endpoints and 'AuthorizeAsync' in phase_endpoints and 'StatusCodes.Status404NotFound' in phase_endpoints and 'BodyLimit = 64 * 1024' in phase_endpoints
+assert 'u.IsAdmin' in phase_service and 'x.Admins' in phase_service and 'u.Enabled' in phase_service and 'u.EmailConfirmed' in phase_service and 'u.SecurityStamp == s.Stamp' in phase_service and 'RevokedAuthSessions' in phase_service  # 権限は毎回DB
+assert 'BeginTransaction(deferred: false)' in phase_service and 'RollbackAsync' in phase_service and 'ExecuteUpdateAsync' in phase_service and 'rows != 1' in phase_service  # BEGIN IMMEDIATE・行数確認・巻き戻し
+assert 'EventListReader.Effective(' in phase_service and 'IsActive' in phase_service and 'DeletedAt' in phase_service and '"active-phase"' in phase_service  # 判定は既存のEffectiveを再利用・論理削除・有効中の削除は409
+assert 'Remove(' not in phase_code and 'RemoveRange' not in phase_code and 'ExecuteDeleteAsync' not in phase_code and 'DELETE' not in phase_code  # 物理削除しない
+assert 'RowVersion' not in phase_code  # SessionEvent.RowVersion（概要の版）を更新しない・読まない
+assert 'Guid.NewGuid()' in phase_code and 'input.Id' not in phase_code and 'EventId' not in ''.join(__import__('re').findall(r'record EventPhaseSaveInput[^;]*;',phase_service))  # 新フェーズのIDはサーバー生成。入力にイベントIDを持たない
+assert 'new Audit {' in phase_code and not any(w in phase_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Name','Title','ActivateAt','DeactivateAt','MaxPicks'))  # Auditsへ内容を書かない
+for source in (phase_service, phase_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PhaseChecks.cs').exists()
 overview_ui=view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0]
 assert "'/api/auth/csrf'" in overview_ui and "'/overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

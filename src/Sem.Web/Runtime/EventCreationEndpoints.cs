@@ -14,6 +14,8 @@ public sealed class EventAdminOptions
     public int EditorUserPermitLimit { get; set; } = 30;
     /// <summary>概要保存（WP09 PR②）のユーザー別上限（暫定値）。</summary>
     public int OverviewSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>フェーズ保存（WP10 PR①）のユーザー別上限（暫定値）。</summary>
+    public int PhaseSaveUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -38,6 +40,7 @@ public static class EventCreationEndpoints
         services.AddOptions<EventAdminOptions>();
         services.AddScoped<EventCreationService>();
         services.AddScoped<EventOverviewEditService>();
+        services.AddScoped<EventPhaseEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
