@@ -276,6 +276,23 @@ assert 'InternalsVisibleTo Include="Sem.Web"' in auth_project and 'Sem.Web/' not
 assert 'dotnet run --project tests/Sem.ProfileEdit.Checks -c Release' in workflow and (root/'docs/ui/PROFILE-SAVE-CONNECTION.ja.md').exists()
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.ProfileEdit' not in source.read_text(), source
+# 個人の配色保存API（WP08-A）。実認証モードだけ・本人の行だけ・IDを受け取らない・版はUserThemePreferences.RowVersion・Auditsとログへ書かない。サイト・イベントの層は含めない。
+appearance_service=(web/'Runtime/AppearanceEditService.cs').read_text()
+appearance_endpoints=(web/'Runtime/AppearanceEditEndpoints.cs').read_text()
+appearance_reader=(web/'Runtime/AppearanceReader.cs').read_text()
+assert 'MapSemAppearanceEdit' in appearance_reader and 'MapSemAppearance' in program and 'MapSemAppearance' not in program.split('if (product is not null)')[0] and 'AppearanceEdit' not in program  # 保存APIは実認証モードの登録（MapSemAppearance／AddSemProfileEdit）の中だけ。demoには存在せず、製品Program.csは変更しない
+assert 'AddSemAppearanceEdit' in edit_endpoints and '/api/ui/appearance/personal' in appearance_endpoints and 'MapPost' in appearance_endpoints and 'MapGet' not in appearance_endpoints and 'RequireRateLimiting(Policy)' in appearance_endpoints
+assert '{id' not in appearance_endpoints and 'RouteValues' not in appearance_endpoints and 'Request.Query[' not in appearance_endpoints and 'Request.Query.' not in appearance_endpoints  # 対象IDを受け取らない（本人のセッションだけ）
+assert 'ProfileEditEndpoints.Session' in appearance_endpoints and 'JsonPostBoundary.ReadAsync' in appearance_endpoints and 'BodyLimit = 4 * 1024' in appearance_endpoints and 'TryEnter("appearance-edit:"' in appearance_endpoints  # 通常セッション＋共通のPOST境界＋ユーザー別の流量制限
+assert 'BeginTransaction(deferred: false)' in appearance_service and 'RowVersion == input.ExpectedVersion' in appearance_service and 'ExecuteUpdateAsync' in appearance_service and 'SessionValidAsync' in appearance_service  # BEGIN IMMEDIATE＋条件付きUPDATE＋セッション再確認
+assert 'ExecuteDeleteAsync' not in appearance_service and 'Remove(' not in appearance_service  # 取消は行を消さない（版を戻さない）
+assert 'EventThemePreferences' not in appearance_service and 'SiteThemePreferences' not in appearance_service and 'ThemeCatalogEntries.Add' not in appearance_service  # 個人の層だけ。サイト・イベント・カタログは書かない
+for source in (appearance_service, appearance_endpoints):
+    assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'Console.' not in source  # 監査・ログへ書かない
+assert 'dotnet run --project tests/Sem.AppearanceEdit.Checks -c Release' in workflow and (root/'docs/ui/APPEARANCE-SAVE-CONNECTION.ja.md').exists()
+for source in (root/'src').rglob('*.cs'):
+    assert 'tests/Sem.AppearanceEdit' not in source.read_text(), source
+assert "fetch('/api/ui/appearance/personal'" in (web/'ProductUI/appearance-view.js').read_text() and 'localStorage' not in (web/'ProductUI/appearance-view.js').read_text() and 'sessionStorage' not in (web/'ProductUI/appearance-view.js').read_text()  # 保存は製品APIだけ。Web Storageを使わない
 # プロフィール画像の保存・削除API（WP06 PR②）。実認証モードだけ・本人の行だけ・IDを受け取らない・Auditsとログへ書かない・画像の版はProfileImages.RowVersion（文面と独立）。
 image_service=(web/'Runtime/ProfileImageService.cs').read_text()
 image_endpoints=(web/'Runtime/ProfileImageEndpoints.cs').read_text()
