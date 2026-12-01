@@ -2,13 +2,14 @@
 
 ## 区分
 
+この一覧はPR #185の統合後を前提とする。独立した `cd-wake.yml` は通知の重複を避けるためPR #185で廃止する。
+
 | 区分 | 現行workflow | 実行対象・目的 |
 | --- | --- | --- |
 | 共通CI | `main-integration.yml` | main向けPR、mainへのpush、手動実行。全体に共通する検証を実施し、変更範囲に応じて一部検査を選ぶ。 |
 | 機能別CI | `cd-wake-checks.yml` | 通知機能や関連workflowの変更時に、通知コード・systemd連携を検証する。 |
 | CD | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
-| CD | `cd-observe.yml` | 公開完了後または手動実行で、正式候補と公開URLの稼働版・readinessを照合する。更新通知の統合は別PRで実施する。 |
-| CD | `cd-wake.yml` | イメージ公開完了後にDXPへ認証付き通知を送る。公開後照合への統合後は重複通知を避けて廃止する。 |
+| CD | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。 |
 | 運用 | `claude.yml` | コメント等での明示的な `@claude` 指示に応じて起動する。 |
 | 運用 | `claude-code-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。 |
 
