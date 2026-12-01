@@ -352,4 +352,29 @@ for source in (root/'src').rglob('*.cs'):
     assert 'Net.Codecrete' not in source.read_text(), source  # QRライブラリの利用は ProfileQr*.cs だけ
 assert 'Net.Codecrete.QrCodeGenerator' in sem_web_project and all('Codecrete' not in (root/'src'/n/f'{n}.csproj').read_text() for n in ('Sem.Authentication','Sem.Storage','Sem.Hosting'))  # QRライブラリはSem.Webだけ
 assert (root/'docs/ui/PROFILE-QR-CONNECTION.ja.md').exists() and 'tests/Sem.ProfileEdit' not in ''.join(p.read_text() for p in (root/'src').rglob('*.cs') if '/obj/' not in str(p))
+
+# 全体管理者によるイベント作成API（WP09 PR①）。実認証モード（MapSemEventList／AddSemProfileEdit）だけ・IDをクライアントから受けない・IsAdminを毎回DBで確認・Auditsへ題名等を書かない・migrationなし。
+create_service=(web/'Runtime/EventCreationService.cs').read_text()
+create_endpoints=(web/'Runtime/EventCreationEndpoints.cs').read_text()
+list_endpoints=(web/'Runtime/EventListEndpoints.cs').read_text()
+assert 'MapSemEventCreation' in list_endpoints and 'MapSemEventList' in program and 'MapSemEventList' not in program.split('if (product is not null)')[0] and 'EventCreation' not in program and 'EventAdmin' not in program  # 作成APIは実認証モードの登録（MapSemEventList／AddSemProfileEdit）の中だけ。demoには存在せず、製品Program.csは変更しない
+assert 'AddSemEventAdmin' in edit_endpoints and '/api/ui/events"' in create_endpoints and '/api/ui/event-creation/editor' in create_endpoints and create_endpoints.count('MapPost')==1 and create_endpoints.count('RequireRateLimiting(Policy)')==2
+assert 'RouteValues' not in create_endpoints and 'Request.Query[' not in create_endpoints and 'Request.Query.' not in create_endpoints and '{id' not in create_endpoints  # 対象・イベントIDをクライアントから受け取らない
+assert 'ProfileEditEndpoints.Session' in create_endpoints and 'JsonPostBoundary.ReadAsync' in create_endpoints and 'TryEnter("event-admin-"' in create_endpoints and 'AuthorizeAsync' in create_endpoints  # 通常セッション＋共通のPOST境界＋ユーザー別の流量制限＋入力検査より先の権限確認
+assert 'Guid.NewGuid().ToString()' in create_service and 'Id = eventId' in create_service and 'input.Id' not in create_service and 'EventId' not in ''.join(__import__('re').findall(r'record EventCreationInput[^;]*;',create_service))  # イベントIDはサーバー生成。入力のレコードにIDを持たない
+assert 'IsAdmin' in create_service and 'u.Enabled' in create_service and 'u.EmailConfirmed' in create_service and 'u.SecurityStamp == s.Stamp' in create_service and 'RevokedAuthSessions' in create_service and 'ClaimTypes' not in create_service and 'IsInRole' not in create_service  # 全体管理者はDBで毎回確認（claim・ロールを信用しない）
+assert 'BeginTransaction(deferred: false)' in create_service and 'RollbackAsync' in create_service and 'AuthorizeCoreAsync(s, ct)' in create_service  # BEGIN IMMEDIATE＋トランザクション内の権限再確認＋全体Rollback
+assert 'new Audit {' in create_service and 'Title' not in create_service.split('new Audit {',1)[1].split('};',1)[0] and 'Location' not in create_service.split('new Audit {',1)[1].split('};',1)[0] and 'evc:' in create_service  # Auditsへ題名・場所を書かない。冪等キーはAudit.Id（migrationなし）
+for forbidden in ('EventAdmins','EventThemePreferences','EventHeaderImages','EventReceptionStates','EventProgressStates','NotificationScheduleStates','ExecuteDeleteAsync','ExecuteUpdateAsync'):
+    assert forbidden not in create_service, forbidden  # 担当管理者・テーマ・ヘッダー画像・各種状態行は作らず、既存行を更新・削除しない
+for source in (create_service, create_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+assert 'dotnet run --project tests/Sem.EventAdmin.Checks -c Release' in workflow and (root/'docs/ui/EVENT-CREATE-CONNECTION.ja.md').exists() and "SEM_FOCUSED_EVENT_ADMIN: '1'" in workflow
+for source in (root/'src').rglob('*.cs'):
+    assert 'tests/Sem.EventAdmin' not in source.read_text(), source
+view=(web/'ProductUI/event-view.js').read_text()
+create_ui=view.split('全体管理者によるイベント作成',1)[1]
+assert "fetch('/api/ui/events'" in create_ui and "fetch('/api/auth/csrf'" in create_ui and 'localStorage' not in create_ui and 'sessionStorage' not in create_ui and 'randomUUID' in create_ui  # 保存は製品APIだけ。Web Storageを使わず、operationIdはクライアントで生成
+assert "'/api/ui/event-creation/editor'" in (web/'ProductUI/authentication.js').read_text() and 'person.isAdmin' in (web/'ProductUI/authentication.js').read_text()
+assert 'event-view' not in (web/'wwwroot/index.html').read_text() and not (web/'wwwroot/event-view.js').exists()  # 製品UIはdemoの配布物へ含めない
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

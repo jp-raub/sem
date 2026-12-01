@@ -81,5 +81,79 @@ window.SemEventView=(()=>{
  }
  document.querySelector('#dialog').addEventListener('keydown',e=>{if(e.key!=='Tab'||e.currentTarget.dataset.overviewEditor!=='true')return;const controls=[...e.currentTarget.querySelectorAll('button,input,textarea,select,a[href]')].filter(b=>!b.disabled&&b.tabIndex>=0&&b.getClientRects().length),index=controls.indexOf(document.activeElement);if(controls.length&&(index<0||e.shiftKey&&index===0||!e.shiftKey&&index===controls.length-1)){e.preventDefault();controls[e.shiftKey?controls.length-1:0].focus();}});
 
- return Object.freeze({overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+
+ // ---- 全体管理者によるイベント作成（WP09 PR①）。採用mockの作成モーダル（イベント名・開始日時・演奏パート・開場日時）のDOMだけを使う。 ----
+ // 採用mockの作成モーダルに場所の入力欄は無い（概要編集で後から入力する）ため、場所は空で作成する。カレンダーピッカーは未接続（テキスト入力のみ。概要編集と同じ）。
+ // 送信はサーバーAPIだけ（mockの端末内保存・模擬作成は使わない）。入力値はDOM以外へ保存せず、メッセージ・ログへ出さない。
+ // operationId は最初の送信で決め、結果不明のときは同じ内容・同じoperationIdで再送して確認する（新しいIDで再実行しない）。
+ let create=null,createEpoch=0;
+ const createSafeName=n=>n.length>0&&n.length<=40&&!/[<>&"'|\r\n\u0000-\u001f\u007f]/.test(n);
+ const createFixed={title:'イベント名は1〜200文字で入力してください（改行・制御文字は使えません）。',
+  date:'開始日時は yyyy/MM/dd HH:mm の形式で、2000〜2100年の存在する日時（Asia/Tokyo）を入力してください。',opens:'開場日時は、開始日時以前の存在する日時（yyyy/MM/dd HH:mm・Asia/Tokyo）を入力するか、空欄にしてください。',
+  part:'パート名は1〜40文字で、< > & 引用符 | 改行は使用できません。',duplicate:'同じ名前のパートが既にあります。',parts:'パートは合計50件までです。'};
+ const serverFixed={title:createFixed.title,scheduledDate:createFixed.date,opensAt:createFixed.opens,location:'入力内容を確認してください。',addedParts:'追加したパートの名前・分類・重複を確認してください（合計50件まで）。',
+  presetIds:'選択したパートが現在のプリセットにありません。キャンセルして開き直してください。',body:'入力内容を確認してください。',operationId:'入力内容を確認してください。'};
+ const createUuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?r:(r&3|8)).toString(16);});
+ function createValid(v){return !!v&&Object.keys(v).sort().join(',')==='presets,version'&&Number.isSafeInteger(v.version)&&v.version>=0&&Array.isArray(v.presets)&&v.presets.length<=50&&
+  v.presets.every(p=>p&&Object.keys(p).sort().join(',')==='category,id,name'&&typeof p.id==='string'&&p.id.length>=1&&p.id.length<=64&&typeof p.name==='string'&&createSafeName(p.name)&&['Sing','Play'].includes(p.category))&&
+  new Set(v.presets.map(p=>p.id)).size===v.presets.length&&new Set(v.presets.map(p=>p.name.toUpperCase())).size===v.presets.length;}
+ // 採用mockの最終DOM（compact-caption・field-status・field-help）。入力説明は固定の外部日本語JSON（event.title／event.date）と、項目固有の補足を表示する。
+ function createLabel(text,required,key,extra,field,cls=''){const help=key||extra?`<span class="field-help" data-help-key="${key}" data-extra-text="${extra}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span>`:'';
+  return `<label${cls?` class="${cls}"`:''}><span class="compact-caption">${text}<span class="field-status${required?' required':''}">${required?'必須':'任意'}</span></span>${help}${field}</label>`;}
+ function createContent(){const dateInput=(name,req)=>`<input name="${name}" type="text"${req?' required':''} data-datetime="true" placeholder="yyyy/MM/dd HH:mm" pattern="[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}" maxlength="16" autocomplete="off">`;
+  return createLabel('イベント名',true,'event.title','','<input name="title" required maxlength="200" autocomplete="off">')+createLabel('開始日時',true,'event.date','必須・先頭パートの準備開始',dateInput('date',true))+
+  '<fieldset><legend>イベントの演奏パート</legend><p class="tiny muted">プリセットから不要なパートをOFFにし、不足するパートを追加できます。</p><div id="creation-parts"></div><div class="form-grid">'+createLabel('追加するパート名',false,'','','<input id="creation-part-name" maxlength="40" autocomplete="off">')+createLabel('分類',false,'','','<select id="creation-part-category"><option value="Sing">声パート</option><option value="Play">楽器パート</option></select>')+'</div><button type="button" id="creation-part-add">このイベントへパート追加</button></fieldset>'+
+  createLabel('開場日時',false,'','任意。開場・受付開始の時刻です。空欄なら開場パートを表示しません。開始日時より前を指定してください。',dateInput('OpensAt',false))+
+  '<p class="tiny muted">未入力なら開場・受付パートを表示しません。先頭が曲の場合、開始日時から準備を始め、その後に演奏開始となります。</p>';}
+ function createParts(){const box=document.querySelector('#creation-parts');if(!box||!create)return;box.replaceChildren();create.parts.forEach(part=>{const label=document.createElement('label');label.className='inline';const caption=document.createElement('span');caption.className='compact-caption';caption.textContent=part.name;const status=document.createElement('span');status.className='field-status';status.textContent='任意';caption.append(status);
+  const help=document.createElement('span');help.className='field-help';help.dataset.extraText=part.category;const hb=document.createElement('button');hb.type='button';hb.className='help-button';hb.setAttribute('aria-label','入力説明を表示');hb.textContent='?';const ht=document.createElement('span');ht.className='help-text';ht.setAttribute('role','tooltip');help.append(hb,ht);
+  const input=document.createElement('input');input.type='checkbox';input.dataset.creationPart=part.key;input.checked=part.on;input.disabled=create.locked||create.busy;input.onchange=()=>{part.on=input.checked;};label.append(caption,help,input);box.append(label);});createHelp(box);}
+ // 入力説明のツールチップ（概要編集と同じ表示）。説明文は固定の外部JSONから読み、失敗しても入力は妨げない。
+ function createHelp(root){const epoch=create?.epoch;for(const hint of root.querySelectorAll('.field-help')){if(hint.dataset.bound)continue;hint.dataset.bound='1';overviewCatalogue.then(c=>{if(!create||epoch!==create.epoch||!hint.isConnected)return;hint.querySelector('.help-text').textContent=[c[hint.dataset.helpKey],hint.dataset.extraText].filter(t=>typeof t==='string'&&t).join('\n');});
+  const b=hint.querySelector('button');const hide=()=>{overviewTip?.remove();overviewTip=null;b.removeAttribute('aria-describedby');};const show=()=>{overviewTip?.remove();overviewTip=document.createElement('div');overviewTip.className='help-float';overviewTip.id='overview-field-help';overviewTip.setAttribute('role','tooltip');overviewTip.textContent=hint.querySelector('.help-text').textContent||hint.dataset.extraText||'';document.querySelector('#dialog').append(overviewTip);const r=b.getBoundingClientRect(),t=overviewTip.getBoundingClientRect();overviewTip.style.left=Math.max(8,Math.min(r.left,innerWidth-t.width-8))+'px';overviewTip.style.top=Math.max(8,Math.min(r.bottom+8,innerHeight-t.height-8))+'px';b.setAttribute('aria-describedby','overview-field-help');};
+  b.onclick=e=>{e.preventDefault();show();};b.onfocus=show;b.onmouseenter=show;b.onblur=hide;b.onmouseleave=hide;}}
+ function createLock(locked){if(!create)return;create.locked=locked;for(const e of document.querySelectorAll('#dialog-body input,#dialog-body select,#dialog-body button:not(.help-button)'))e.disabled=locked||create.busy;}
+ function createBusy(on){if(!create)return;create.busy=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));document.querySelector('#modal-submit').disabled=on||create.dead;for(const e of document.querySelectorAll('#dialog-body input,#dialog-body select,#dialog-body button:not(.help-button)'))e.disabled=on||create.locked;document.querySelector('#cancel').disabled=on;}
+ function createError(text){const e=document.querySelector('#modal-error');if(e)e.textContent=text;}
+ function createBind(root,editor){create={epoch:++createEpoch,editor,parts:editor.presets.map(p=>({key:'preset:'+p.id,id:p.id,name:p.name,category:p.category,source:'preset',on:true})),busy:false,locked:false,dead:false,pending:null,controller:null,added:0};
+  createParts();createHelp(root);for(const field of root.querySelectorAll('[data-datetime]')){field.oninput=()=>field.setCustomValidity('');field.oninvalid=()=>field.setCustomValidity('yyyy/MM/dd HH:mm の形式で入力してください');}
+  const name=root.querySelector('#creation-part-name');
+  const add=()=>{if(!create||create.busy||create.locked)return;try{const text=name.value.trim(),category=root.querySelector('#creation-part-category').value;
+   if(!createSafeName(text))throw Error(createFixed.part);if(!['Sing','Play'].includes(category))throw Error(createFixed.part);
+   if(create.parts.some(p=>p.name.toLocaleLowerCase()===text.toLocaleLowerCase()))throw Error(createFixed.duplicate);if(create.parts.length>=50)throw Error(createFixed.parts);
+   create.parts.push({key:'added:'+(++create.added),name:text,category,source:'added',on:true});createParts();name.value='';createError('');}catch(err){createError(err.message);}};
+  root.querySelector('#creation-part-add').onclick=add;name.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add();}};
+  document.querySelector('#modal-submit').disabled=false;root.querySelector('[name=title]').focus();}
+ // yyyy/MM/dd HH:mm（Asia/Tokyo）→ {iso, ms}。存在しない日時・2000〜2100年（UTC）の範囲外は null。
+ function createInstant(text){const m=/^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2})$/.exec(text);if(!m)return null;const [y,mo,d,h,mi]=m.slice(1).map(Number),utc=Date.UTC(y,mo-1,d,h,mi),check=new Date(utc);
+  if(check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==d||h>23||mi>59)return null;const real=utc-9*3600000;if(real<Date.UTC(2000,0,1)||real>=Date.UTC(2101,0,1))return null;return{iso:`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`,ms:real};}
+ // 入力を検査して送信本文を作る。不正なら固定文言を投げる（入力値は含めない）。
+ function createBody(){const f=name=>document.querySelector('#dialog-body [name='+name+']').value.trim();
+  const title=f('title'),start=createInstant(f('date')),rawOpens=f('OpensAt'),opens=rawOpens===''?null:createInstant(rawOpens);
+  if(title.length<1||title.length>200||/[\u0000-\u001f\u007f]/.test(title))throw Error(createFixed.title);if(!start)throw Error(createFixed.date);if(rawOpens!==''&&(!opens||opens.ms>start.ms))throw Error(createFixed.opens);
+  const on=create.parts.filter(p=>p.on);if(on.length>50)throw Error(createFixed.parts);
+  return JSON.stringify({operationId:createUuid(),title,scheduledDate:start.iso,opensAt:opens?opens.iso:null,location:'',presetVersion:create.editor.version,presetIds:on.filter(p=>p.source==='preset').map(p=>p.id),addedParts:on.filter(p=>p.source==='added').map(p=>({name:p.name,category:p.category}))});}
+ async function createSend(body,signal){const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(r.status===401)return{status:401};if(!r.ok)return{status:0};const j=await r.json();if(typeof j?.token!=='string')return{status:0};
+  const response=await fetch('/api/ui/events',{method:'POST',cache:'no-store',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':j.token},body});let parsed=null;try{const text=await response.text();parsed=text.length<=4096?JSON.parse(text):null;}catch{parsed=null;}return{status:response.status,body:parsed};}
+ async function createSubmit({unauthorized,done}){const current=create,dialog=document.querySelector('#dialog');if(!current||current.busy||current.dead||!dialog.open||dialog.dataset.eventCreate!=='true')return;const epoch=current.epoch;createError('');
+  if(!current.pending){let body;try{body=createBody();}catch(err){createError(err.message);return;}current.pending={body};}
+  current.controller=new AbortController();createBusy(true);let result;try{result=await createSend(current.pending.body,current.controller.signal);}catch{result={status:0};}
+  if(create!==current||epoch!==current.epoch)return;createBusy(false);current.controller=null;const status=result.status,body=result.body;
+  if(status===200&&body&&Object.keys(body).join(',')==='id'&&typeof body.id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.id)){current.dead=true;dialog.close();done(body.id);return;}
+  // 何も書かれなかったと確実に言える応答（400・401・403・409のプリセット・429）だけ、次の送信で新しいoperationIdを使う。それ以外は結果不明として同じ内容で再送する。
+  const definite=[400,401,403,429].includes(status)||status===409&&body?.code==='presetVersion';
+  if(status===401){current.pending=null;unauthorized();return;}
+  if(definite){current.pending=null;}
+  if(status===400){createError(serverFixed[body?.code]||serverFixed.body);return;}
+  if(status===403){current.dead=true;createLock(true);document.querySelector('#modal-submit').disabled=true;createError('イベントを作成できるのは全体管理者だけです。権限が変更された可能性があります。キャンセルして開き直してください。');return;}
+  if(status===429){createError('操作が多すぎます。しばらく待ってからもう一度お試しください。');return;}
+  if(status===409&&body?.code==='presetVersion'){current.dead=true;createLock(true);document.querySelector('#modal-submit').disabled=true;createError('パートのプリセットが更新されました。キャンセルして開き直し、最新の内容を確認してください。');return;}
+  if(status===409){current.dead=true;createLock(true);document.querySelector('#modal-submit').disabled=true;createError('この操作は別の内容で記録されています。イベント一覧で作成済みか確認してから、開き直してください。');return;}
+  // 結果不明（通信失敗・5xx・不正な成功応答）。作成済みの可能性があるため、入力を固定して同じoperationIdで再送し確認する。
+  createLock(true);document.querySelector('#modal-submit').textContent='結果を確認する';
+  createError(status===0?'通信に失敗しました。作成されたかどうかを確認できません。「結果を確認する」を押すと同じ操作として再送し、作成済みか確認します。キャンセルする場合は、先にイベント一覧を確認してください。':'結果を確認できませんでした。作成済みの可能性があります。「結果を確認する」を押すと同じ操作として再送し、作成済みか確認します。キャンセルする場合は、先にイベント一覧を確認してください。');}
+ function createBusyNow(){return !!create?.busy;}
+ function closeCreate(){if(!create)return;createEpoch++;const current=create;create=null;current.controller?.abort();overviewTip?.remove();overviewTip=null;const d=document.querySelector('#dialog');if(d)delete d.dataset.eventCreate;document.querySelector('#modal-form')?.removeAttribute('aria-busy');const c=document.querySelector('#cancel');if(c){c.disabled=false;c.onclick=null;}const s=document.querySelector('#modal-submit');if(s)s.disabled=false;document.querySelector('#new-event')?.focus();}
+ window.addEventListener('pagehide',closeCreate);
+ return Object.freeze({createValid,createContent,createBind,createSubmit,createBusy:createBusyNow,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();

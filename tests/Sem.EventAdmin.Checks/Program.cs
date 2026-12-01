@@ -1,0 +1,7 @@
+// WP09：全体管理者によるイベント作成（PR①）。合成データ・一時SQLite・loopback HTTPS・偽の時計。
+// 実HTTP経路（境界→通常セッション→権限→作成→既存の一覧／詳細／概要の読取API）を通す。
+// PR②（概要保存）の検査は同じprojectへ別ファイルとして追加する。
+await using var h = await Harness.StartAsync();
+await CreateChecks.RunAsync(h);
+await CreateChecks.RunLimitsAsync();
+Console.WriteLine($"イベント管理API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");
