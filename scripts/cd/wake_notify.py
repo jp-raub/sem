@@ -25,6 +25,7 @@ def main():
         body, signature = make_message(key)
         request = urllib.request.Request(url, data=body, method='POST', headers={
             'Content-Type': 'application/json', 'X-SEM-Signature': signature,
+            'User-Agent': 'sem-cd-wake/1.0',
         })
         with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
             if response.status != 202:
