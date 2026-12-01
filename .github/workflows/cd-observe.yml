@@ -27,10 +27,18 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      # 公開されていない実行や古い候補から通知しない。判定不能でも照合は続ける。
+      - name: 通知対象の配布候補を確認
+        id: candidate
+        if: github.event_name == 'workflow_run'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/cd/wake_candidate.py
       # 通知失敗時もフォールバックtimerによる反映を確認し、最後に失敗として報告する。
       - name: DXPへ更新確認を通知
         id: notify
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' && steps.candidate.outcome == 'success'
         continue-on-error: true
         env:
           SEM_WAKE_URL: ${{ secrets.SEM_WAKE_URL }}
@@ -47,8 +55,8 @@ jobs:
           name: public-runtime-observation
           path: verification/runtime-observation.json
           retention-days: 7
-      - name: 通知失敗を報告（反映確認は実施済み）
-        if: ${{ always() && steps.notify.outcome == 'failure' }}
+      - name: 候補確認・通知の失敗を報告（反映確認は実施済み）
+        if: ${{ always() && (steps.candidate.outcome == 'failure' || steps.notify.outcome == 'failure') }}
         run: |
-          echo '通知に失敗しました。timerによる反映確認の結果は上のstepを参照してください。' >&2
+          echo '候補確認または通知に失敗しました。反映確認の結果は上のstepを参照してください。' >&2
           exit 1
