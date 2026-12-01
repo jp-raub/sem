@@ -108,5 +108,39 @@ class WakeChecks(unittest.TestCase):
             verify(KEY, b'{}', '')
 
 
+class CandidateChecks(unittest.TestCase):
+    def test_notification_requires_verified_current_publication(self):
+        import wake_candidate
+        with tempfile.TemporaryDirectory() as folder:
+            event = Path(folder) / 'event.json'
+            event.write_text('{"workflow_run": {"id": 123}}')
+            env = {'GITHUB_REPOSITORY': 'jp-raub/sem', 'GITHUB_EVENT_NAME': 'workflow_run',
+                   'GITHUB_EVENT_PATH': str(event), 'GH_TOKEN': 'fixture-token'}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch.object(wake_candidate, 'GitHub') as gh, \
+                 mock.patch.object(wake_candidate, 'eligible') as eligible:
+                self.assertEqual(wake_candidate.main(), 0)
+                eligible.assert_called_once_with(gh.return_value, {'workflow_run': {'id': 123}})
+                eligible.side_effect = wake_candidate.ObservationError('TRIGGER_NOT_CURRENT_CANDIDATE')
+                self.assertEqual(wake_candidate.main(), 1)
+
+    def test_wrong_context_invalid_event_and_api_failure_reject(self):
+        import wake_candidate
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(wake_candidate, 'GitHub') as gh:
+            self.assertEqual(wake_candidate.main(), 1)
+            gh.assert_not_called()
+        with tempfile.TemporaryDirectory() as folder:
+            event = Path(folder) / 'event.json'
+            event.write_text('not json')
+            env = {'GITHUB_REPOSITORY': 'jp-raub/sem', 'GITHUB_EVENT_NAME': 'workflow_run',
+                   'GITHUB_EVENT_PATH': str(event), 'GH_TOKEN': 'fixture-token'}
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(wake_candidate, 'eligible') as eligible:
+                self.assertEqual(wake_candidate.main(), 1)
+                eligible.assert_not_called()
+                event.write_text('{}')
+                eligible.side_effect = wake_candidate.CDException('synthetic secret must not be printed')
+                self.assertEqual(wake_candidate.main(), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
