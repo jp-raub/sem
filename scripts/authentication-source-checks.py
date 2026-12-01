@@ -293,6 +293,21 @@ assert 'dotnet run --project tests/Sem.AppearanceEdit.Checks -c Release' in work
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.AppearanceEdit' not in source.read_text(), source
 assert "fetch('/api/ui/appearance/personal'" in (web/'ProductUI/appearance-view.js').read_text() and 'localStorage' not in (web/'ProductUI/appearance-view.js').read_text() and 'sessionStorage' not in (web/'ProductUI/appearance-view.js').read_text()  # 保存は製品APIだけ。Web Storageを使わない
+# 本人宛メッセージの既読保存API（WP08-B）。実認証モード（MapSemMessages／AddSemProfileEdit）だけ・UserIdを条件に含める・未読へ戻さない・一括既読なし・Auditsとログへ書かない。
+read_service=(web/'Runtime/MessageReadEditService.cs').read_text()
+read_endpoints=(web/'Runtime/MessageReadEditEndpoints.cs').read_text()
+message_reader=(web/'Runtime/MessageReader.cs').read_text()
+assert 'MapSemMessageReadEdit' in message_reader and 'MapSemMessages' in program and 'MapSemMessages' not in program.split('if (product is not null)')[0] and 'MessageRead' not in program  # 既読保存は実認証モードの登録の中だけ。demoには存在せず、製品Program.csは変更しない
+assert 'AddSemMessageReadEdit' in edit_endpoints and '"/api/ui/messages/{id}/read"' in read_endpoints and 'MapPost' in read_endpoints and 'MapGet' not in read_endpoints and 'MapPut' not in read_endpoints and 'MapDelete' not in read_endpoints and 'MapMethods' not in read_endpoints and 'RequireRateLimiting(Policy)' in read_endpoints
+assert 'ProfileEditEndpoints.Session' in read_endpoints and 'JsonPostBoundary.ReadAsync' in read_endpoints and 'TryEnter("message-read:"' in read_endpoints and 'QueryString.HasValue' in read_endpoints and 'no-store' in read_endpoints  # 通常セッション＋共通のPOST境界＋クエリ拒否＋no-store＋ユーザー別の流量制限
+assert 'BeginTransaction(deferred: false)' in read_service and 'SessionValidAsync' in read_service and 'ExecuteUpdateAsync' in read_service and 'm.UserId == s.UserId' in read_service and 'm.ReadAt == null' in read_service  # BEGIN IMMEDIATE＋セッション再確認＋本人宛かつ未読の行だけの条件付きUPDATE
+assert 'ReadAt, (long?)now' in read_service and 'SetProperty(m => m.ReadAt, (long?)null' not in read_service and 'ExecuteDeleteAsync' not in read_service and 'Remove(' not in read_service and 'Title' not in read_service and 'Body' not in read_service  # 既読時刻の設定だけ（未読へ戻さない・削除しない・件名／本文に触れない）
+for source in (read_service, read_endpoints):
+    assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'Console.' not in source and 'ReadAll' not in source and 'read-all' not in source  # 監査・ログへ書かない・一括既読なし
+assert 'dotnet run --project tests/Sem.MessageRead.Checks -c Release' in workflow and (root/'docs/ui/MESSAGE-READ-SAVE-CONNECTION.ja.md').exists()
+for source in (root/'src').rglob('*.cs'):
+    assert 'tests/Sem.MessageRead' not in source.read_text(), source
+assert "'/read'" in adapter and 'sessionStorage' not in adapter and 'localStorage' not in (web/'ProductUI/message-view.js').read_text()  # 既読保存は製品APIだけ。Web Storageを使わない
 # プロフィール画像の保存・削除API（WP06 PR②）。実認証モードだけ・本人の行だけ・IDを受け取らない・Auditsとログへ書かない・画像の版はProfileImages.RowVersion（文面と独立）。
 image_service=(web/'Runtime/ProfileImageService.cs').read_text()
 image_endpoints=(web/'Runtime/ProfileImageEndpoints.cs').read_text()
