@@ -16,6 +16,32 @@ class BrowserCiChecks(unittest.TestCase):
         cls.jobs = (cls.job_main, cls.job_focused)
         cls.job = cls.job_main + cls.job_focused
 
+    def test_integration_split_covers_all_checks(self):
+        # 統合検査は所要時間のため並列2ジョブに分割している。検査は2ジョブのどちらかで必ず1回だけ実行し、条件は同じ判定を保つ。
+        head = self.workflow.split('  acceptance-browser:\n', 1)[0]
+        main, dotnet = head.split('  integration-checks-dotnet:\n', 1)
+        for job in (main, dotnet):
+            self.assertIn('    timeout-minutes: 12\n', job)
+            self.assertNotIn('needs:', job)
+            self.assertNotIn('continue-on-error', job)
+            self.assertIn('id: scope\n', job)
+            self.assertIn('python3 scripts/test-scope.py', job)
+            self.assertIn('fetch-depth: 2', job)
+            self.assertNotIn('download-artifact', job)
+        self.assertNotIn('upload-artifact', head)
+        runs = re.findall(r'dotnet run --project (tests/Sem\.[A-Za-z.]+\.Checks) -c Release', head)
+        self.assertEqual(len(runs), len(set(runs)))
+        self.assertEqual(len(runs), 25)
+        for job in (main, dotnet):
+            for stage in job.split('      - name: ')[1:]:
+                if 'dotnet run --project' in stage:
+                    self.assertIn('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', stage)
+                    before, after = stage.split('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', 1)
+                    self.assertNotIn('dotnet run --project', before)
+                    self.assertIn('\n          fi\n', after)
+                    # fi の後ろ（常時実行の領域）に dotnet run を置かない。
+                    self.assertNotIn('dotnet run --project', after.split('\n          fi\n', 1)[1])
+
     def test_pinned_matching_browser(self):
         images = set()
         for job in self.jobs:
@@ -34,6 +60,7 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_required_checks_preserved(self):
         self.assertIn('  integration-checks:\n', self.workflow)
+        self.assertIn('  integration-checks-dotnet:\n', self.workflow)
         # 実測6分38秒（#169）に対し、後続の画面接続の検査step追加で8分を超える見込みのため12分。上限は維持する。
         for job in self.jobs:
             self.assertIn('    timeout-minutes: 12\n', job)

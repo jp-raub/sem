@@ -348,7 +348,7 @@ class ApiChecks(unittest.TestCase):
         self.responses={
           self.base+'/actions/runs/11':self.integration,
           self.base+'/actions/runs/22':self.publication,
-          self.base+'/actions/runs/11/attempts/1/jobs?per_page=100':dict(total_count=3,jobs=[dict(name=n,status='completed',conclusion='success') for n in ['integration-checks','acceptance-browser','acceptance-browser-focused']]),
+          self.base+'/actions/runs/11/attempts/1/jobs?per_page=100':dict(total_count=4,jobs=[dict(name=n,status='completed',conclusion='success') for n in ['integration-checks','integration-checks-dotnet','acceptance-browser','acceptance-browser-focused']]),
           self.base+'/actions/workflows/main-integration.yml':dict(id=8,path='.github/workflows/main-integration.yml'),
           self.base+'/actions/workflows/cd-image.yml':dict(id=9,path='.github/workflows/cd-image.yml'),
           self.base+'/git/ref/heads/main':dict(object=dict(sha=self.c['commit'])),
