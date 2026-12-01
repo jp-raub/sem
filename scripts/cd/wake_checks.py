@@ -86,6 +86,21 @@ class WakeChecks(unittest.TestCase):
             with mock.patch.dict(os.environ, {'SEM_WAKE_URL': url, 'SEM_WAKE_KEY': KEY}, clear=True):
                 self.assertEqual(wake_notify.main(), 1)
 
+    def test_sender_uses_descriptive_user_agent_and_signed_message(self):
+        import wake_notify
+        response = mock.MagicMock()
+        response.__enter__.return_value.status = 202
+        opener = mock.MagicMock()
+        opener.open.return_value = response
+        with mock.patch.dict(os.environ, {'SEM_WAKE_URL': 'https://example.test/wake', 'SEM_WAKE_KEY': KEY}, clear=True), \
+             mock.patch.object(wake_notify.urllib.request, 'build_opener', return_value=opener):
+            self.assertEqual(wake_notify.main(), 0)
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_header('User-agent'), 'sem-cd-wake/1.0')
+        self.assertEqual(request.get_method(), 'POST')
+        self.assertTrue(verify(KEY, request.data, request.get_header('X-sem-signature')))
+        self.assertEqual(opener.open.call_args.kwargs['timeout'], 10)
+
     def test_invalid_key(self):
         with self.assertRaises(ValueError):
             make_message('invalid')
