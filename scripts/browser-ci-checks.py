@@ -10,11 +10,14 @@ class BrowserCiChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.workflow = WORKFLOW.read_text()
-        # ブラウザー検査は所要時間のため並列2ジョブに分割している。契約は2ジョブの合算（と各ジョブ）に対して保つ。
+        # ブラウザー検査は所要時間のため並列3ジョブに分割している。契約は3ジョブの合算（と各ジョブ）に対して保つ。
+        # 割当の方針：イベント系（event-admin・今後のtimetable・設問・担当管理者など）とプロフィール保存系は
+        # acceptance-browser-events へ、認証・アカウント系の集中検査は acceptance-browser-focused へ置く。
         after = cls.workflow.split('  acceptance-browser:\n', 1)[1]
-        cls.job_main, cls.job_focused = after.split('  acceptance-browser-focused:\n', 1)
-        cls.jobs = (cls.job_main, cls.job_focused)
-        cls.job = cls.job_main + cls.job_focused
+        cls.job_main, rest = after.split('  acceptance-browser-focused:\n', 1)
+        cls.job_focused, cls.job_events = rest.split('  acceptance-browser-events:\n', 1)
+        cls.jobs = (cls.job_main, cls.job_focused, cls.job_events)
+        cls.job = cls.job_main + cls.job_focused + cls.job_events
 
     def test_integration_split_covers_all_checks(self):
         # 統合検査は所要時間のため並列2ジョブに分割している。検査は2ジョブのどちらかで必ず1回だけ実行し、条件は同じ判定を保つ。
@@ -78,11 +81,16 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('--connect-timeout 1 --max-time 2', self.job)
         self.assertIn('exit 1', self.job_main)
         # 並列ジョブも同じ準備stepを持つ（共有artifactは使わない）。
-        self.assertIn('--fetch-retries=1 --fetch-timeout=30000', self.job_focused)
+        for job in (self.job_focused, self.job_events):
+            self.assertIn('--fetch-retries=1 --fetch-timeout=30000', job)
+            self.assertIn('id: auth-scope\n', job)
+            self.assertIn('python3 scripts/test-scope.py', job)
+            self.assertIn('fetch-depth: 2', job)
+            self.assertIn('dotnet publish src/Sem.Web -c Release -o /tmp/sem', job)
         self.assertNotIn('download-artifact', self.job)
 
     def test_split_jobs_cover_all_focused_stages(self):
-        # 集中検査は2ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
+        # 集中検査は3ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
         for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
         self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 9)
@@ -92,22 +100,27 @@ class BrowserCiChecks(unittest.TestCase):
             for stage in job.split('      - name: ')[1:]:
                 if 'node scripts/' in stage or 'dotnet publish' in stage:
                     self.assertRegex(stage, r'\n        timeout-minutes: \d+\n')
-        self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', self.job_focused)
+        for job in (self.job_focused, self.job_events):
+            self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', job)
+        for key in ('PROFILE_SAVE', 'EVENT_ADMIN'):
+            self.assertIn("SEM_FOCUSED_%s: '1'" % key, self.job_events, key)
+            self.assertNotIn("SEM_FOCUSED_%s: '1'" % key, self.job_focused, key)
 
     def test_focused_profile_save_stage_bounded(self):
         # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
-        stage = self.job.split("      - name: プロフィールの文面保存", 1)[1].split('      - name: ', 1)[0]
+        stage = self.job_events.split("      - name: プロフィールの文面保存", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_PROFILE_SAVE: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: [1-5]\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
 
     def test_focused_event_admin_stage_bounded(self):
-        # イベント作成UI（WP09 PR①）は専用stepで実行し、個別の上限（3分）を持つ。新しいジョブは増やさない。
-        stage = self.job_focused.split("      - name: イベント作成UI", 1)[1].split('      - name: ', 1)[0]
+        # イベント作成UI（WP09 PR①）は専用stepで実行し、個別の上限（3分）を持つ。イベント系はacceptance-browser-eventsへ置く。
+        stage = self.job_events.split("      - name: イベント作成UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_EVENT_ADMIN: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
-        self.assertEqual(self.workflow.count('  acceptance-browser-focused:\n'), 1)
+        for name in ('acceptance-browser', 'acceptance-browser-focused', 'acceptance-browser-events'):
+            self.assertEqual(self.workflow.count('  %s:\n' % name), 1, name)
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)
