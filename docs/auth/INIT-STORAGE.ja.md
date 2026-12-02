@@ -82,3 +82,5 @@ dotnet Sem.Web.dll --host-operator init-storage --confirm   # 初期化
 - 所有者UID・グループの照合は作らない（既存の仮判断に従う）。
 - ディレクトリのfsyncは行わない（ファイルは `Flush(true)`）。配置後の事後検証で読み戻しを確認する。
 - 中断残骸の自動清掃はしない（誤って他のデータを消さないため、手動手順を用意する）。
+
+配備先（コンテナ）での実行手順の案は [INIT-STORAGE-DEPLOY](INIT-STORAGE-DEPLOY.ja.md)。
