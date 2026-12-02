@@ -166,11 +166,13 @@ node scripts/ui-inventory-browser.cjs
 
 [イベント設問管理の接続](EVENT-QUESTION-CONNECTION.ja.md)。`GET /api/ui/events/{id}/questions/editor`・`POST /api/ui/events/{id}/questions` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。設問の追加・改名・必須・使用停止・集計の公開・本文の公開・並び替え・論理削除を、全件置換の1要求（`operationId`・`questionVersion` の版照合）で原子的に確定する。**回答の値は返さず、回答のある設問の削除は409 `questionAnswered`、停止・改名・公開設定の変更では回答に一切書かない**（停止すると既存の公開集計から隠れる）。削除は `deleted` に明示し、新規の設問は集計も本文も非公開で始める。**PR①は ProductUI・固定mock171資産・保存モデル（migration）を変更していない。**
 
-**WP13 PR②でUIへ接続した**（[UI接続](EVENT-QUESTION-CONNECTION.ja.md)）。担当管理者または全体管理者の編集modeに、採用mockの最終DOMの「イベント設問」区画（追加・編集モーダル・使用停止／再開・↑↓・削除・回答一覧の枠）を出し、操作はすべてメモリ上の下書きにして、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問の順（設問は常に最後）に別の要求で確定する。回答形式は作成後に変更できず、回答がある設問は削除できない（使用停止を使う）。**回答一覧（管理者のみ）・回答の入力（WP17）・担当管理者の割当（WP14）・プロフィール設問は未接続。**
+**WP13 PR②でUIへ接続した**（[UI接続](EVENT-QUESTION-CONNECTION.ja.md)）。担当管理者または全体管理者の編集modeに、採用mockの最終DOMの「イベント設問」区画（追加・編集モーダル・使用停止／再開・↑↓・削除・回答一覧の枠）を出し、操作はすべてメモリ上の下書きにして、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問の順（設問は常に最後）に別の要求で確定する。回答形式は作成後に変更できず、回答がある設問は削除できない（使用停止を使う）。**回答一覧（管理者のみ）・回答の入力（WP17）・プロフィール設問は未接続**（担当管理者の割当はWP14 PR②で接続）。
 
-## 担当管理者によるイベントの担当管理者の割当（WP14 PR①：サーバーAPI）
+## 担当管理者によるイベントの担当管理者の割当（WP14 PR①：サーバーAPI／PR②：UI接続）
 
-[担当管理者の割当の接続](EVENT-ADMIN-ASSIGN-CONNECTION.ja.md)。`GET /api/ui/events/{id}/admins/editor`・`POST /api/ui/events/{id}/admins`（全件置換）・`POST /api/ui/events/{id}/admins/candidates`（候補検索）を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。追加できるのは有効かつメール確認済みの利用者だけで、自己解除・0人を許可する（全体管理者は常に管理できる）。**メールアドレスは応答にも監査にも出さない**（候補は `userId` と表示名だけ。メールは正規化後の完全一致でのみ検索）。監査は `EventAdminGranted`／`EventAdminRevoked`（EntityId＝`<イベントID>/<利用者ID>`）。ProductUI・固定mock・保存モデルは変更していない。**UI接続はPR②、監査の閲覧はPR③、要件N04（変更前後の内容の記録）は別承認で、いずれも未接続。**
+[担当管理者の割当の接続](EVENT-ADMIN-ASSIGN-CONNECTION.ja.md)。`GET /api/ui/events/{id}/admins/editor`・`POST /api/ui/events/{id}/admins`（全件置換）・`POST /api/ui/events/{id}/admins/candidates`（候補検索）を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。追加できるのは有効かつメール確認済みの利用者だけで、自己解除・0人を許可する（全体管理者は常に管理できる）。**メールアドレスは応答にも監査にも出さない**（候補は `userId` と表示名だけ。メールは正規化後の完全一致でのみ検索）。監査は `EventAdminGranted`／`EventAdminRevoked`（EntityId＝`<イベントID>/<利用者ID>`）。PR①はProductUI・固定mock・保存モデルを変更していない。
+
+**WP14 PR②でUIへ接続した**（[UI接続](EVENT-ADMIN-ASSIGN-CONNECTION.ja.md#UI接続wp14-pr②)）。編集modeに、採用mockの最終DOMの「イベント限定管理者設定」区画（検索欄・追加・解除）を、イベント設問の次（監査ログの前）に出す。追加・解除はメモリ上の下書きで、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問→担当管理者の順（担当管理者は常に最後。自己解除で権限を失う前に他を保存する）に別の要求で確定する。候補は表示名だけを出し（メールは出さない）、自分の解除は確認を取る。自己解除の保存後は編集modeを閉じ、閲覧表示へ戻して理由を示す。**監査ログの閲覧（PR③）・要件N04（変更前後の内容の記録。別承認）は未接続。**
 
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
