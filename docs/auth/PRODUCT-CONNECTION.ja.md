@@ -16,9 +16,9 @@
 |---|---|
 |`SEM_APPLICATION_MODE`|未指定または `demo` はDB非接触の画面デモ。`authenticated` だけが実認証。未知値やmodeなしでの実配置値混在は起動拒否|
 |`SEM_AUTH_ORIGIN`|明示HTTPS Origin。既定のホスト名は持たず、診断へ値を出さない|
-|`SEM_AUTH_DATABASE`|既存SQLiteファイルの絶対パス。存在しないDBを自動作成しない|
-|`SEM_AUTH_KEYS_DIRECTORY`|既存Data Protection鍵の絶対directory。空・不正XML・外部実体参照・リンクを拒否|
-|`SEM_AUTH_BACKUP_DIRECTORY`|事前作成した別保全directoryの絶対パス。DB／鍵との包含・重複やリンクを拒否|
+|`SEM_AUTH_DATABASE`|既存SQLiteファイルの絶対パス。存在しないDBを自動作成しない。新規作成は運用者の `init-storage` だけ（[INIT-STORAGE.ja.md](INIT-STORAGE.ja.md)）。起動時は自動作成しない|
+|`SEM_AUTH_KEYS_DIRECTORY`|既存Data Protection鍵の絶対directory。空・不正XML・外部実体参照・リンクを拒否。新規作成は運用者の `init-storage` だけ。起動時は自動作成しない|
+|`SEM_AUTH_BACKUP_DIRECTORY`|事前作成した別保全directoryの絶対パス。DB／鍵との包含・重複やリンクを拒否。新規インストールでは運用者の `init-storage` が用意する。起動時は自動作成しない|
 |`SEM_AUTH_TRUSTED_PROXIES`|任意。カンマ区切りIP。未指定は転送を一切信頼せず直接TLSだけ。明示IPだけ1段のHTTPS転送を信頼|
 
 配置値の自動設定・既存volumeの自動探索・旧データの初期化・本番用アカウント生成は行わない。Linuxの協調単一writerを前提とする。旧アプリ／worker／保守処理は停止し、同じ `sem.runtime.lock` を使用する必要がある。非協調プロセスの停止や全replicaの排他を、このleaseが証明するわけではない。

@@ -182,6 +182,23 @@ for source in (root/'src').rglob('*.cs'):
     assert 'Bootstrap = true' not in text or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 特権アカウントの作成は運用者コマンドだけ
     assert 'PrivilegedSetupService' not in text or '/Sem.Authentication/' in path or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 運用者はトークンのハッシュ関数だけを共有する
 assert 'dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release' in workflow
+# 新規インストールの初期化（init-storage）。DB・鍵を新規に作る処理は ProductStorageInitializer.cs だけ。
+init_storage=(root/'src/Sem.Hosting/ProductStorageInitializer.cs').read_text()
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text(); path=str(source)
+    if '/Sem.Hosting/' in path:
+        assert ('ReadWriteCreate' not in text and 'SqliteStorageInitializer' not in text) or path.endswith(('/Sem.Hosting/ProductStorageInitializer.cs','/Sem.Hosting/ProductStorage.cs')), source  # DB作成・migration適用は初期化器と保全コピー検証だけ
+        assert 'ReadWriteCreate' not in text or path.endswith('/Sem.Hosting/ProductStorageInitializer.cs'), source
+        assert 'SqliteOpenMode.ReadWriteCreate' not in text, source  # 空ファイルを先に作ってから開く（作成モードで開かない）
+    assert 'CreateNewKey' not in text or path.endswith('/Sem.Hosting/ProductStorageInitializer.cs'), source  # 鍵の新規作成は初期化器だけ（製品ホストは自動生成禁止）
+    assert 'StorageInitHooks' not in text or '/Sem.Hosting/' in path, source  # 失敗注入の口はSem.Hostingの外へ出さない
+    assert 'ProductStorageInitializer' not in text or '/Sem.Hosting/' in path, source
+for required in ('StorageLease.Acquire','RejectLinks','ProtectionApplicationName','DisableAutomaticKeyGeneration','ProductStorage.OpenAsync','overwrite: false','SqliteStorageInitializer.InitializeAsync','CreateNewKey'):
+    assert required in init_storage, required  # 排他・リンク拒否・製品と同じ受入検査・上書き禁止・正規APIでの鍵作成
+for forbidden in ('Console.','File.Delete(settings.','Directory.Delete(settings.','SqliteOpenMode.ReadWriteCreate'):
+    assert forbidden not in init_storage, forbidden  # 出力は運用者コマンド側だけ・配置値のパスを直接消さない
+assert 'InitStorageCommand' in hostop and 'InitStorageAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('InitStorageAsync') < hostop.index('product.Mail is null')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
+assert 'init-storage' in (root/'docs/auth/INIT-STORAGE.ja.md').read_text()
 # ホスト運用者限定の緊急復旧（WP05 PR③b）。HostPrepared行の作成は運用者コマンド（Sem.Hosting）だけ。公開APIは発行済みトークンの消費だけ。
 emergency_operator=(root/'src/Sem.Hosting/HostEmergencyOperator.cs').read_text()
 emergency_command=(root/'src/Sem.Hosting/HostOperator.Emergency.cs').read_text()

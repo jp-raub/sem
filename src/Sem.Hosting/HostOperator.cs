@@ -6,21 +6,23 @@ using Sem.Authentication.Mail;
 using Sem.Web.Data;
 namespace Sem.Hosting;
 
-/// <summary>検査用の差し込み口（時計・メール送信器）。製品の<c>Program.cs</c>は渡さない（既定は実時計と実SMTP）。</summary>
-public sealed record HostOperatorEnvironment(TimeProvider? Clock = null, Func<MailSettings, ISemEmailSender>? MailFactory = null);
+/// <summary>検査用の差し込み口（時計・メール送信器・初期化の失敗注入）。製品の<c>Program.cs</c>は渡さない（既定は実時計と実SMTP）。</summary>
+public sealed record HostOperatorEnvironment(TimeProvider? Clock = null, Func<MailSettings, ISemEmailSender>? MailFactory = null, StorageInitHooks? InitStorage = null);
 
 /// <summary>
 /// ホスト運用者のコマンド（<c>--host-operator &lt;command&gt; …</c>。WP05 PR③a）。<b>Webホストへは決して進まない</b>（<c>Program.cs</c>は結果の終了コードで終わる）。
 /// 認可は「アプリ停止＋DB・鍵のvolumeを操作できる権限」だけ（仮判断）：<see cref="ProductStorage.OpenAsync"/>は起動中のアプリが持つ<see cref="StorageLease"/>が取れないと失敗するため、
-/// 運用者はまずアプリを止める。DBが無い・未適用migrationがある配置は拒否し、<b>DBを新規作成する経路は持たない</b>。デモ配置（<see cref="ProductSettings.Load"/>がnull）では拒否。
+/// 運用者はまずアプリを止める。DBが無い・未適用migrationがある配置は拒否し、<b>このファイルはDBを新規作成する経路を持たない</b>。デモ配置（<see cref="ProductSettings.Load"/>がnull）では拒否。
 /// 出力は固定のコード・ID・保全スナップショットのIDだけで、メール・トークン・パス・例外本文を出さない。
-/// コマンドは<c>setup-privileged</c>（特権アカウントの初期設定。PR③a）と<c>emergency-recovery</c>（緊急復旧の準備。PR③b。<c>HostOperator.Emergency.cs</c>）。
+/// コマンドは<c>setup-privileged</c>（特権アカウントの初期設定。PR③a）、<c>emergency-recovery</c>（緊急復旧の準備。PR③b。<c>HostOperator.Emergency.cs</c>）、<c>init-storage</c>（新規インストールの初期化。<c>HostOperator.InitStorage.cs</c>）。
+/// DBを新規作成するのは<c>init-storage</c>だけ（空の配置のみ。処理は<see cref="ProductStorageInitializer"/>）で、他のコマンドはDB無しを拒否する。
 /// 終了コード：0=成功、1=拒否・失敗（何も確定していない）、2=作成済みだが確認メールの送信に失敗（<c>--reissue</c>で再発行する）。
 /// </summary>
 public static partial class HostOperator
 {
     public const string SetupCommand = "setup-privileged";
     public const string EmergencyCommand = "emergency-recovery";
+    public const string InitStorageCommand = "init-storage";
 
     public static async Task<int> RunAsync(string[] args, Func<string, string?> env, TextWriter output, TextWriter error,
         HostOperatorEnvironment? hooks = null, CancellationToken ct = default)
@@ -28,11 +30,12 @@ public static partial class HostOperator
         int Rejected(string reason) { error.WriteLine("SEM_HOST_OPERATOR_REJECTED reason=" + reason); return 1; }
         try
         {
-            if (args.Length == 0 || args[0] is not (SetupCommand or EmergencyCommand)) return Rejected("usage");
+            if (args.Length == 0 || args[0] is not (SetupCommand or EmergencyCommand or InitStorageCommand)) return Rejected("usage");
             ProductSettings? product;
             try { product = ProductSettings.Load(env); }
             catch (InvalidOperationException) { return Rejected("configuration"); }
             if (product is null) return Rejected("demo"); // デモ配置では動かない
+            if (args[0] == InitStorageCommand) return await InitStorageAsync(product, args[1..], output, error, hooks, ct); // 新規インストールの初期化（メール設定は要らない）
             if (args[0] == EmergencyCommand) return await EmergencyAsync(product, args[1..], output, error, hooks, ct); // ホスト運用者限定の緊急復旧（PR③b）
             if (!TryParse(args[1..], out var email, out var name, out var confirm, out var reissue)) return Rejected("usage");
             if (!confirm) return Rejected("confirm-required");
