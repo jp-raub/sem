@@ -1,4 +1,4 @@
-name: CD wake checks
+name: 機能別CI / CD通知の安全性検証
 on:
   pull_request:
     paths:

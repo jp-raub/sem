@@ -1,4 +1,4 @@
-name: 運用 / Claude Code Review
+name: 運用 / ClaudeによるPRレビュー
 
 # 自動実行しない（pushごとの多エージェントレビューは利用枠を大きく消費する）。
 # 認証・権限・保存など影響の大きいPRにだけ、ラベル ai-review を付けたときに実行する。

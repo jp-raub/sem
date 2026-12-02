@@ -4,16 +4,22 @@
 
 この一覧はPR #185の統合後を前提とする。独立した `cd-wake.yml` は通知の重複を避けるためPR #185で廃止する。
 
-| 区分 | 現行workflow | 実行対象・目的 |
-| --- | --- | --- |
-| 共通CI | `main-integration.yml` | main向けPR、mainへのpush、手動実行。全体に共通する検証を実施し、変更範囲に応じて一部検査を選ぶ。 |
-| 機能別CI | `cd-wake-checks.yml` | 通知機能や関連workflowの変更時に、通知コード・systemd連携を検証する。 |
-| CD | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
-| CD | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。 |
-| 運用 | `claude.yml` | コメント等での明示的な `@claude` 指示に応じて起動する。 |
-| 運用 | `claude-code-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。 |
+| 区分 | Actionsでの表示名 | workflowファイル | 実行対象・目的 |
+| --- | --- | --- | --- |
+| 共通CI | `Main integration verification` | `main-integration.yml` | main向けPR、mainへのpush、手動実行。全体に共通する検証を実施し、変更範囲に応じて一部検査を選ぶ。 |
+| 機能別CI | `機能別CI / CD通知の安全性検証` | `cd-wake-checks.yml` | 通知機能や関連workflowの変更時に、通知コード・systemd連携を検証する。 |
+| CD | `CD verified image` | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
+| CD | `CD / 公開版の通知・稼働確認` | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。 |
+| 運用 | `運用 / Claudeへの作業依頼` | `claude.yml` | コメント等での明示的な `@claude` 指示に応じて起動する。 |
+| 運用 | `運用 / ClaudeによるPRレビュー` | `claude-code-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。 |
 
 各機能の実装検証の多くは共通CIの変更範囲に応じたジョブ・stepに入っている。workflowが存在することと、すべてのPRで全stepが実行されたことは別である。実行条件と結果は各workflowの定義とActionsの実行結果で確認する。
+
+## テスト用workflowの運用
+
+- 共通CIとCD通知の安全性検証は継続的な回帰防止に必要なため、テストが成功しても削除しない。後者は関連ファイルの変更時だけ実行する。
+- 一時的な調査・検証用workflowは目的、終了条件、所有者をPRなどに残す。役目を終えたら、参照先・必須チェック・外部連携を確認し、不要なものは削除する。過去の実行履歴の保存期間はGitHubの設定・仕様に従う。
+- 一時検証で得た知見が継続的な回帰防止に必要なら、検査を現行CIに移してから一時workflowを削除する。
 
 ## 旧方式
 
