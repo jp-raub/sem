@@ -13,6 +13,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  console.log('イベント作成UI: 全体管理者の作成入口・モーダル・保存結果（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
  // 設問の編集用取得（WP13 PR②）は event-question-browser.cjs が実サーバーで確認する。この検査は読取制限（IP共通の固定窓180回/分）の余裕がなく、編集modeへ入るたびの設問の読取1回で制限に届くため、空の固定応答を返してサーバーへ送らない（設問の内容・保存はこの検査の対象外。概要・フェーズ・作成・プリセットの検査は従来どおり実サーバー）。
+ await page.route('**/api/ui/events/*/admins/editor', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify({ adminVersion: '0'.repeat(64), admins: [], canManage: true }) })); // 担当管理者の編集用取得も同じ理由で模擬する（実サーバーでの確認は専用の節）
  await page.route('**/api/ui/events/*/questions/editor', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify({ questionVersion: '0'.repeat(64), questions: [] }) }));
  // 固定mockとの色比較の前に、マウスを退避し、CSS transition／animation の完了を条件待ちする（固定時間のsleepに頼らない。遅い環境で遷移の途中値を測らない）。
  const settle = async (...ps) => { for (const p of ps) { await p.mouse.move(0, 0); await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending')); } };
@@ -35,6 +36,8 @@ module.exports = async function ({ page, context, reference, base, check, appear
   if (r.method() === 'POST' && u.pathname === '/api/ui/events') bodies.push(r.postData());
  });
  page.on('console', m => logs.push(m.text()));
+ // 製品の読取制限（IP共通の固定窓180回/分）に届かないよう、ページが送った /api/ui/ の読取の時刻を覚える（担当管理者の節が、直前までの使用量を見て待つ）。
+ const readStamps = []; context.on('request', r => { if (r.method() === 'GET' && new URL(r.url()).pathname.startsWith('/api/ui/')) readStamps.push(Date.now()); });
  const posts = () => writes.filter(w => w === 'POST /api/ui/events').length;
  const csrf = async () => (await (await context.request.get(base + '/api/auth/csrf')).json()).token;
  const apiPost = async body => context.request.post(base + '/api/ui/events', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
@@ -238,7 +241,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await ovEnter(OVEVT);
  check(await page.locator('#commit-edit').isDisabled() && (await page.locator('#dirty-label').textContent()).includes('変更はありません'), '編集modeに入った直後は変更なし・「変更を保存」は無効');
- check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問を保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
+ check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・担当管理者を保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
  const ov0 = JSON.stringify(ovRow(OVEVT)), ovTheme0 = ovTheme(OVEVT), guard0 = ovGuard(OVEVT), auditCount0 = count('Audits');
  await ovOpen();
  check(await page.locator('#modal-submit').isEnabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '概要モーダルの「下書きに反映」は有効');
@@ -469,7 +472,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
  check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
  check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
- check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問を保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
+ check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・担当管理者を保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
  check(await page.locator('#commit-edit').isDisabled() && (await phDirtyText()).includes('変更はありません'), 'フェーズに変更が無ければ「変更を保存」は無効');
  const phG0 = phGuard(PHEVT);
 
@@ -729,6 +732,251 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(readLimits.length === 0, 'フェーズ操作で製品の読取制限（429）に当たらない');
  await page.unroute('**/api/auth/csrf');
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+
+ // ---- 11b'. イベント限定管理者の割当（WP14 PR②）：全体管理者・担当管理者による下書き→保存・自己解除・競合・結果不明・固定mockとの一致 ----
+ console.log('イベント限定管理者の割当UI（実製品ホスト・合成DB・仮想認証器）');
+ const ADEVT = 'view', ADOTHER = 'public';
+ const adRows = id => rows('SELECT UserId FROM EventAdmins WHERE EventId = ? ORDER BY UserId', id).map(r => r.UserId);
+ const adAudits = () => rows("SELECT Action, EntityId, ActorId FROM Audits WHERE Action LIKE 'EventAdmin%' ORDER BY rowid");
+ const adGuard = id => JSON.stringify([ovRow(id), rows('SELECT * FROM Phases WHERE EventId = ? ORDER BY Id', id), count('Phases'), count('SessionEvents')]);
+ const adPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/admins$/.test(w)).length;
+ const adCandPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/admins\/candidates$/.test(w)).length;
+ const adBodies = [], adCandBodies = [], adCandResponses = [];
+ context.on('request', r => { const p = new URL(r.url()).pathname; if (r.method() === 'POST' && /^\/api\/ui\/events\/[^/]+\/admins$/.test(p)) adBodies.push(r.postData()); if (r.method() === 'POST' && /^\/api\/ui\/events\/[^/]+\/admins\/candidates$/.test(p)) adCandBodies.push(r.postData()); });
+ context.on('response', async r => { if (r.request().method() === 'POST' && /\/admins\/candidates$/.test(new URL(r.url()).pathname)) adCandResponses.push(await r.text().catch(() => '')); });
+ const adDialogs = []; let adAccept = true;
+ const adDialogHandler = d => { adDialogs.push(d.message()); return adAccept ? d.accept() : d.dismiss(); };
+ page.on('dialog', adDialogHandler);
+ await page.unroute('**/api/ui/events/*/admins/editor'); // 先頭の模擬（他の検査の読取制限を避ける）をやめ、実サーバーの編集用取得を使う
+ // 合成の利用者（検査専用の状態操作。製品コードへ検査用経路を足さない）
+ const adMe = get('SELECT * FROM AspNetUsers WHERE Id = ?', ME);
+ const adAddUser = (id, name, email, over = {}) => { const row = { ...adMe, Id: id, UserName: email, NormalizedUserName: email.toUpperCase(), Email: email, NormalizedEmail: email.toUpperCase(), DisplayName: name, IsAdmin: 0, Enabled: 1, EmailConfirmed: 1, SecurityStamp: crypto.randomUUID(), ConcurrencyStamp: crypto.randomUUID(), ...over }; const keys = Object.keys(row); sql.prepare('INSERT INTO AspNetUsers (' + keys.map(k => '"' + k + '"').join(',') + ') VALUES (' + keys.map(() => '?').join(',') + ')').run(...Object.values(row)); };
+ adAddUser('ad-user-a', '合成候補甲', 'ad-a@example.invalid');
+ adAddUser('ad-user-b', '合成候補乙', 'ad-b@example.invalid');
+ adAddUser('ad-user-c', '合成別名丙', 'ad-exact-c@example.invalid');
+ adAddUser('ad-user-d', '合成候補丁', 'ad-d@example.invalid', { Enabled: 0 });
+ adAddUser('ad-user-e', '合成候補戊', 'ad-e@example.invalid', { EmailConfirmed: 0 });
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ // ログイン系の共通流量制限（60回/分・IP別）を避けるため、取得済みのCSRFトークン（同じCookie・同じ利用者で有効）を再利用する。再ログインでは取り直す。
+ let adCsrfText = null;
+ await page.route('**/api/auth/csrf', async route => { if (adCsrfText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: adCsrfText }); const r = await route.fetch(); adCsrfText = await r.text(); await route.fulfill({ response: r, body: adCsrfText }); });
+ const adBudget = async (n = 16) => { for (;;) { const now = Date.now(), recent = readStamps.filter(t => now - t < 61000); if (recent.length + n <= 150) return; await page.waitForTimeout(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
+ const adEnter = async id => { await adBudget(); await page.goto(base + '/#/events/' + id); await page.reload(); await ovEnter(id); await page.waitForSelector('#admin-section #event-admin-email'); };
+ const adList = () => page.locator('#admin-section > p').evaluateAll(ps => ps.map(p => p.classList.contains('muted') ? p.textContent : p.firstChild.textContent.trim()));
+ const adStatus = () => page.locator('#edit-status').textContent();
+ const adSearch = async text => { await page.evaluate(() => document.querySelector('#event-admin-candidates').replaceChildren()); const before = adCandResponses.length; await page.locator('#event-admin-email').fill(text); await page.waitForFunction(() => document.querySelector('#event-admin-candidates').children.length > 0); for (let i = 0; i < 100 && adCandResponses.length <= before; i++) await page.waitForTimeout(50); return before; };
+ const adCandidates = () => page.locator('#event-admin-candidates button').allTextContents();
+ const adPick = async (name, id) => { await adSearch(name); await page.locator('#event-admin-candidates button[data-admin-candidate="' + id + '"]').click(); await page.locator('#add-admin').click(); await page.waitForFunction(n => [...document.querySelectorAll('#admin-section > p')].some(p => p.firstChild.textContent.trim() === n), name); };
+ const adSaved = () => page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('担当管理者を保存しました') && !document.querySelector('#dirty-label').textContent.includes('保存しています'));
+ // 保存の成功後は、詳細の再取得（バッジ・一覧の更新）で画面が描き直される。入力を始める前に、その再取得が終わるのを待つ。
+ const adDetailGets = () => urls.filter(u => /\/api\/ui\/events\/[^/]+$/.test(new URL(u).pathname)).length;
+ const adCommit = async () => { const n0 = adDetailGets(); await page.locator('#commit-edit').click(); await adSaved(); for (let i = 0; i < 200 && adDetailGets() <= n0; i++) await page.waitForTimeout(50); await page.waitForLoadState('networkidle'); };
+ const adDirtyText = () => page.locator('#dirty-label').textContent();
+ const adRoute = handler => page.route('**/api/ui/events/*/admins', route => route.request().method() === 'POST' ? handler(route) : route.fallback());
+ const adUnroute = () => page.unroute('**/api/ui/events/*/admins');
+ const adForgetLimit = () => { for (let i = readLimits.length - 1; i >= 0; i--) if (/\/api\/ui\/events\/[^/]+\/admins(\/candidates)?$/.test(readLimits[i])) readLimits.splice(i, 1); };
+ const adG0 = adGuard(ADEVT), adAuditBefore = count('Audits');
+
+ // 直前までの検査で読取制限（IP共通の固定窓180回/分）の途中まで使っていることがあるため、一度使い切って窓が明けてから始める（以降は adBudget で直近の読取量を見て待つ）。
+ const adRl0 = readLimits.length;
+ for (let n = 0; n < 400; n++) if ((await context.request.get(base + '/api/ui/messages/unread')).status() === 429) break;
+ for (let n = 0; n < 130; n++) { if ((await context.request.get(base + '/api/ui/messages/unread')).status() !== 429) break; await page.waitForTimeout(500); }
+ readLimits.length = adRl0; readStamps.length = 0; // 窓を使い切るための意図した429は数えない
+
+ // 1) 読取の失敗は区画だけ失敗表示（他の区画は使える）。再読み込みで復帰する
+ await page.route('**/api/ui/events/*/admins/editor', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+ await adBudget(); await page.goto(base + '/#/events/' + ADEVT); await page.reload(); await ovEnter(ADEVT); await page.waitForSelector('#admin-retry'); await page.waitForSelector('#phase-settings #new-phase'); await page.waitForSelector('#add-question');
+ check((await page.locator('#admin-status').textContent()).includes('読み込めませんでした') && await page.locator('#admin-status').getAttribute('role') === 'alert' && await page.locator('#admin-retry').count() === 1 && await page.locator('#phase-settings #new-phase').count() === 1 && await page.locator('#add-question').count() === 1 && await page.locator('#commit-edit').isDisabled(), '担当管理者の読取失敗は区画だけ失敗表示（他の編集区画は使え、保存は無効）');
+ await page.unroute('**/api/ui/events/*/admins/editor');
+ await page.locator('#admin-retry').click(); await page.waitForSelector('#add-admin');
+ check(await page.locator('#admin-status').count() === 0, '再読み込みで区画が復帰する');
+
+ // 2) 区画の形（固定mockの最終DOM）・並び・0人・未接続の明記
+ check(urls.some(u => u.endsWith('/api/ui/events/' + ADEVT + '/admins/editor')), '編集modeで担当管理者の編集用取得（GET .../admins/editor）を使う');
+ check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.slice(-2).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定', '区画の並びは イベント設問 → イベント限定管理者設定（監査ログは別PR）');
+ check(await page.locator('#admin-section').evaluate(s => [...s.children].map(c => c.tagName + '.' + c.className).join('|')) === 'H2.|DIV.admin-search-area|P.muted tiny' && (await adList()).join() === 'イベント限定管理者は未登録です。', '0人は mock と同じ骨格・文言（イベント限定管理者は未登録です。）');
+ check(await page.locator('#admin-section h2').count() === 1 && await page.locator('.event-layout h2', { hasText: '監査ログ' }).count() === 0 && (await adStatus()).includes('監査ログの閲覧') && (await adStatus()).includes('ヘッダー画像は未接続') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・担当管理者を保存'), '監査ログ区画は作らず、未接続（監査ログの閲覧）を明記し、担当管理者は保存対象と明記');
+ check(await page.locator('#event-admin-email').getAttribute('type') === 'search' && await page.locator('#event-admin-email').getAttribute('placeholder') === '表示名またはメールアドレスで検索' && await page.locator('#add-admin').isDisabled() && await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません'), '検索欄は mock と同じ文言・追加は選ぶまで無効・変更なしなら保存は無効');
+ check(await page.locator('#detail-scope').textContent().then(t => t.includes('担当管理者') && t.includes('監査ログの閲覧') && t.includes('未接続') && !t.includes('担当管理者の割当')), '未接続の範囲に監査ログの閲覧を明記し、担当管理者の割当は接続済みと明記');
+
+ // 3) 候補検索：1文字は検索しない・2文字以上で表示名の部分一致・メールは完全一致だけ・メールを返さず画面にも出さない
+ const adCand0 = adCandPosts();
+ await page.locator('#event-admin-email').fill('合');
+ await page.waitForFunction(() => document.querySelector('#event-admin-candidates').textContent.includes('2文字以上'));
+ check(adCandPosts() === adCand0, '1文字では検索しない（候補APIを呼ばない）');
+ await adSearch('合成候補');
+ check((await adCandidates()).sort().join() === ['合成候補乙', '合成候補甲'].sort().join() && !(await page.locator('#event-admin-candidates').textContent()).includes('@'), '表示名の部分一致（無効・メール未確認の利用者は出ず）で、候補は表示名だけ（メールを出さない）');
+ const adResp = adCandResponses.at(-1);
+ check(!/@|example\.invalid/.test(adResp) && JSON.stringify(Object.keys(JSON.parse(adResp))) === '["candidates"]' && JSON.parse(adResp).candidates.every(c => Object.keys(c).join() === 'userId,displayName'), '候補の応答はメールを含まず、項目は userId・displayName だけ');
+ await adSearch('ad-exact');
+ await page.waitForFunction(() => document.querySelector('#event-admin-candidates').textContent.includes('候補はありません'));
+ check((await adCandidates()).length === 0, 'メールの部分一致では見つからない');
+ await adSearch('ad-exact-c@example.invalid');
+ check((await adCandidates()).join() === '合成別名丙' && !(await page.locator('#event-admin-candidates').textContent()).includes('@'), 'メールの完全一致で見つかっても、画面には表示名だけ（メールを出さない）');
+ check(/example\.invalid/.test(adCandBodies.at(-1)) && !/example\.invalid/.test(adCandResponses.at(-1)), 'メールで見つかったかどうかを応答から区別できない（応答にメールなし）');
+ await page.locator('#event-admin-candidates button').click();
+ check(await page.locator('#event-admin-email').inputValue() === '合成別名丙' && await page.locator('#add-admin').isEnabled() && !(await page.locator('#admin-section').innerHTML()).includes('ad-exact-c@') && await page.locator('#event-admin-candidates').evaluate(e => e.children.length === 0), '候補を選ぶと入力欄は表示名になり、追加が有効（候補は閉じ、メールを残さない）');
+ // 入力し直すと選択は解除され、追加は無効へ戻る
+ await page.locator('#event-admin-email').fill('合成候補'); await page.waitForFunction(() => document.querySelector('#event-admin-candidates').children.length > 0);
+ check(await page.locator('#add-admin').isDisabled(), '入力し直すと選択は解除され追加は無効');
+
+ // 4) 追加・解除は下書き（保存しない）。自分以外の解除は確認なし。追加済みは候補から消える
+ await adPick('合成候補甲', 'ad-user-a');
+ check((await adList()).join() === '合成候補甲' && (await adDirtyText()).includes('担当管理者に未保存の変更があります') && await page.locator('#commit-edit').isEnabled() && adRows(ADEVT).length === 0 && adPosts() === 0 && count('Audits') === adAuditBefore, '追加は下書きだけ（DB・監査・POSTなし）で、編集barに未保存を表示');
+ await adSearch('合成候補');
+ check((await adCandidates()).join() === '合成候補乙', '下書きで追加した人は候補から除く');
+ await page.locator('#event-admin-candidates button').click(); await page.locator('#add-admin').click(); await page.waitForFunction(() => document.querySelectorAll('[data-admin-remove]').length === 2);
+ await page.locator('[data-admin-remove="ad-user-b"]').click();
+ check((await adList()).join() === '合成候補甲' && adDialogs.length === 0, '自分以外の解除は確認なしで下書きから外す');
+ await adPick('合成管理者', ME);
+ check((await adList()).join() === '合成候補甲,合成管理者' && adRows(ADEVT).length === 0, '自分も追加できる（下書き）');
+ // 編集中は定期更新・フォーカス更新で下書きを消さない（SemEventView.editing()）
+ const adGets0 = adDetailGets();
+ await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
+ await page.evaluate(() => new Promise(r => setTimeout(r, 400)));
+ check(adDetailGets() === adGets0 && (await adList()).join() === '合成候補甲,合成管理者', '編集中はフォーカス更新で再取得せず、下書きを保つ');
+
+ // 5) 保存：担当管理者は最後・全件置換・メールなし・変更の無い他区画は送らない
+ const adOvPosts0 = ovPosts();
+ await adCommit();
+ check(JSON.stringify(adRows(ADEVT)) === JSON.stringify(['ad-user-a', ME].sort()) && adBodies.length === 1 && JSON.stringify(Object.keys(JSON.parse(adBodies[0]))) === '["operationId","expectedVersion","userIds"]' && UUID.test(JSON.parse(adBodies[0]).operationId) && /^[0-9a-f]{64}$/.test(JSON.parse(adBodies[0]).expectedVersion) && JSON.parse(adBodies[0]).userIds.join() === ['ad-user-a', ME].sort().join() && ovPosts() === adOvPosts0, '保存はDBへ反映され、送信本文は固定の項目だけ（変更の無い概要などは送らない）');
+ check(JSON.stringify(adAudits().map(a => a.Action + ' ' + a.EntityId + ' ' + a.ActorId).sort()) === JSON.stringify(['EventAdminGranted ' + ADEVT + '/ad-user-a ' + ME, 'EventAdminGranted ' + ADEVT + '/' + ME + ' ' + ME].sort()) && adGuard(ADEVT) === adG0, '監査は操作の事実だけ（イベントID/利用者ID）・概要・フェーズは不変');
+ check(await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません') && (await adList()).join() === '合成候補甲,合成管理者' && !(await page.locator('#admin-section').innerHTML()).includes('@example.invalid'), '保存後は変更なしに戻り、一覧は保存済みの内容（メールを出さない）');
+
+ // 6) 別セッション：追加された担当（全体管理者ではない）でログインすると同イベントを編集でき、他イベントは編集できない
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ await context.clearCookies(); adCsrfText = null;
+ await page.goto(base + '/#/login'); await page.reload(); await page.waitForSelector('#login-form');
+ await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person');
+ adCsrfText = null; // ログイン前に取得されたトークンはログイン後のセッションでは使えないので、取り直す
+ await adEnter(ADEVT);
+ check((await adList()).join() === '合成候補甲,合成管理者' && await page.locator('#commit-edit').isDisabled(), '追加された担当管理者でログインし直すと、同じイベントを編集できる（担当管理者の一覧を取得できる）');
+ await page.goto(base + '/#/events/' + ADOTHER); await page.reload(); await page.waitForSelector('.hero');
+ const adP = async (id, tail, data) => context.request.post(base + '/api/ui/events/' + id + tail, { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data });
+ const adBody = { operationId: crypto.randomUUID(), expectedVersion: '0'.repeat(64), userIds: [] };
+ const adOtherA = await context.request.get(base + '/api/ui/events/' + ADOTHER + '/admins/editor'), adOtherB = await context.request.get(base + '/api/ui/events/no-such-event/admins/editor');
+ const adOtherC = await adP(ADOTHER, '/admins', adBody), adOtherD = await adP('no-such-event', '/admins', adBody), adOtherE = await adP(ADOTHER, '/admins/candidates', { query: '合成' });
+ check(await page.locator('#edit-event,#overview,.edit-bar,#admin-section').count() === 0 && [adOtherA, adOtherB, adOtherC, adOtherD, adOtherE].every(r => r.status() === 404) && await adOtherA.text() === await adOtherB.text() && await adOtherC.text() === await adOtherD.text(), '担当でないイベントには編集入口が無く、編集用取得・保存・候補はすべて存在しない対象と同じ404');
+ await adEnter(ADEVT);
+
+ // 7) 自己解除：確認（取り消せる）→下書き→保存→編集modeを閉じ閲覧へ戻る。以後はこのイベントの管理APIが404
+ adAccept = false; adDialogs.length = 0;
+ await page.locator('[data-admin-remove="' + ME + '"]').click();
+ check(adDialogs.length === 1 && adDialogs[0].includes('自分自身を担当管理者から外します') && (await adList()).join() === '合成候補甲,合成管理者' && await page.locator('#commit-edit').isDisabled(), '自分の解除は確認を取り、取り消すと下書きは変わらない');
+ adAccept = true;
+ await page.locator('[data-admin-remove="' + ME + '"]').click();
+ check(adDialogs.length === 2 && (await adList()).join() === '合成候補甲' && (await adDirtyText()).includes('担当管理者に未保存の変更があります') && adRows(ADEVT).includes(ME), '確認すると下書きから外す（保存するまでDBは不変）');
+ await page.locator('#commit-edit').click();
+ await page.waitForSelector('#admin-lost-notice');
+ await page.waitForFunction(() => !document.querySelector('#commit-edit') && document.querySelector('.hero'));
+ check(await page.locator('#admin-lost-notice').textContent() === '担当管理者から外れたため、このイベントは閲覧のみになります。' && await page.locator('.edit-bar,#overview,#edit-event,#admin-section,#phase-settings').count() === 0 && await page.locator('.hero').count() === 1 && JSON.stringify(adRows(ADEVT)) === JSON.stringify(['ad-user-a']), '自己解除の保存後は編集modeを閉じ、閲覧表示へ戻して理由を表示する（編集入口なし）');
+ check(JSON.stringify(adAudits().slice(-1).map(a => a.Action + ' ' + a.EntityId + ' ' + a.ActorId)) === JSON.stringify(['EventAdminRevoked ' + ADEVT + '/' + ME + ' ' + ME]), '監査は解除の事実だけ（EventAdminRevoked・イベントID/利用者ID）');
+ const adGone = [await context.request.get(base + '/api/ui/events/' + ADEVT + '/admins/editor'), await adP(ADEVT, '/admins', { ...adBody, userIds: [ME] }), await adP(ADEVT, '/admins/candidates', { query: '合成' })];
+ check(adGone.every(r => r.status() === 404) && adRows(ADEVT).join() === 'ad-user-a', '外れた後は、このイベントの編集用取得・保存・候補が404で、DBは不変');
+ await page.reload(); await page.waitForSelector('.hero');
+ check(await page.locator('#edit-event,#overview,.edit-bar').count() === 0 && await page.locator('#admin-lost-notice').count() === 0, '再読み込みすると通知は消え、閲覧のみ（編集入口なし）');
+
+ // 8) 全体管理者へ戻す（再ログイン不要：権限は毎回DBで確認）。409：下書きを保ち、最新を読み込むと重ね掛け
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ await adEnter(ADEVT);
+ check((await adList()).join() === '合成候補甲', '全体管理者は担当でなくても編集でき、現在の担当管理者を取得する');
+ await adPick('合成候補乙', 'ad-user-b');
+ const adNow = new Date().toISOString();
+ sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?').run(ADEVT, 'ad-user-a');
+ sql.prepare('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?, ?, ?)').run(ADEVT, 'ad-user-c', adNow);
+ const adAudit8 = count('Audits'), adB8 = adBodies.length;
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('他の操作で更新されています'));
+ check(await page.locator('#admin-reload').isVisible() && (await adList()).join() === '合成候補甲,合成候補乙' && await adDirtyText().then(t => t.includes('担当管理者に未保存')) && await page.locator('#commit-edit').isEnabled() && adRows(ADEVT).join() === 'ad-user-c' && count('Audits') === adAudit8, '409は下書きを保ち（自動で上書きしない）「最新の担当管理者を取得して下書きを重ねる」を出す（DB不変）');
+ await page.locator('#admin-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('最新の担当管理者を取得し、下書きを重ねました'));
+ check((await adList()).sort().join() === ['合成別名丙', '合成候補乙'].sort().join() && await page.locator('#admin-reload').count() === 0 && (await adDirtyText()).includes('担当管理者に未保存'), '最新を読み込むと、他の操作の結果（丙）に自分の下書き（乙の追加）を重ねる');
+ await adCommit();
+ check(adRows(ADEVT).join() === ['ad-user-b', 'ad-user-c'].sort().join() && adBodies.length === adB8 + 2 && JSON.parse(adBodies.at(-1)).expectedVersion !== JSON.parse(adBodies.at(-2)).expectedVersion, '重ねた下書きは最新の版で保存できる');
+
+ // 9) 結果不明：応答だけ失われても、同じoperationId・同じ内容で再送して確認する（二重に保存しない・自動再送なし）
+ await adPick('合成候補甲', 'ad-user-a');
+ const adG9 = adAudits().length, adPosts9 = adPosts();
+ let adAborted = false;
+ await adRoute(async route => { if (adAborted) return route.fallback(); adAborted = true; await route.fetch(); await route.abort('failed'); });
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('保存できたかどうかを確認できませんでした'));
+ check(adRows(ADEVT).includes('ad-user-a') && adAudits().length === adG9 + 1 && await page.locator('#commit-edit').textContent() === '保存結果を確認する' && (await adList()).includes('合成候補甲') && adPosts() === adPosts9 + 1, '結果不明は成功と断定せず、下書きを保ち「保存結果を確認する」を出す（保存済みの可能性・自動再送なし）');
+ await adUnroute();
+ await adCommit();
+ const adOp = adBodies.slice(-2).map(b => JSON.parse(b).operationId);
+ check(adOp[0] === adOp[1] && adAudits().length === adG9 + 1 && adRows(ADEVT).join() === ['ad-user-a', 'ad-user-b', 'ad-user-c'].join() && await page.locator('#commit-edit').textContent() === '変更を保存', '再送は同じoperationId・同じ内容で、二重に保存せず（監査も増えない）、成功を確認できる');
+
+ // 10) サーバーの400（追加できない利用者）・状態別の表示（403／404／409(operationId)／422／429／5xx）。いずれも下書きを保ち、DBは不変
+ adAddUser('ad-user-f', '合成候補己', 'ad-f@example.invalid');
+ await adPick('合成候補己', 'ad-user-f');
+ sql.prepare('UPDATE AspNetUsers SET Enabled = 0 WHERE Id = ?').run('ad-user-f');
+ const adG10 = adGuard(ADEVT), adA10 = adAudits().length, adR10 = adRows(ADEVT).join();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('追加できないユーザーが含まれています'));
+ check((await adList()).includes('合成候補己') && await adDirtyText().then(t => t.includes('担当管理者に未保存')) && adRows(ADEVT).join() === adR10 && adAudits().length === adA10 && adGuard(ADEVT) === adG10 && await page.locator('#edit-status').getAttribute('role') === 'alert', '400（userId）は追加できないユーザーが含まれると固定文言で示し、下書きを保つ（DB不変・理由は区別しない）');
+ for (const [status, body, text, label] of [[403, { error: 'x' }, 'このログイン状態では使用できません', '403'], [404, { error: 'x' }, '権限がなくなりました', '404'], [409, { error: 'x', code: 'operationId', currentVersion: null }, '保存の要求が競合しました', '409(operationId)'], [422, { error: 'x' }, '保存済みのイベントを確認できないため', '422'], [429, { error: 'x' }, '操作が多すぎます', '429'], [503, { error: 'x' }, '保存できたかどうかを確認できませんでした', '5xx（結果不明）']]) {
+  await adRoute(route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }));
+  await page.locator('#commit-edit').click();
+  await page.waitForFunction(t => document.querySelector('#edit-status').textContent.includes(t), text);
+  check((await adDirtyText()).includes('担当管理者に未保存') && await page.locator('#commit-edit').isEnabled() && adRows(ADEVT).join() === adR10 && adGuard(ADEVT) === adG10, label + ' は区別して表示し、下書きを保つ（DB不変）');
+  await adUnroute();
+ }
+ adForgetLimit();
+ await page.locator('[data-admin-remove="ad-user-f"]').click();
+ check(await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません'), '追加した人を下書きから外して元に戻ると、変更なしで保存は無効（変更が無ければ送らない）');
+ // 候補検索の状態別：429・失効
+ await page.route('**/api/ui/events/*/admins/candidates', route => route.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"x"}' }));
+ await page.locator('#event-admin-email').fill('合成検索');
+ await page.waitForFunction(() => document.querySelector('#event-admin-candidates').textContent.includes('検索が多すぎます'));
+ check(await page.locator('#add-admin').isDisabled() && (await adList()).sort().join() === ['合成候補甲', '合成候補乙', '合成別名丙'].sort().join(), '候補検索の429は固定文言で示し、下書きの一覧は変えない');
+ await page.unroute('**/api/ui/events/*/admins/candidates'); adForgetLimit();
+
+ // 11) 固定mockと区画の骨格・採用スタイルが一致（4幅のうち2幅）。配色の無いイベントで、候補の表示（ドロップダウン）も比較する
+ await adEnter(createdId);
+ check(get('SELECT COUNT(*) AS c FROM EventAdmins WHERE EventId = ?', createdId).c === 0 && (await adList()).join() === 'イベント限定管理者は未登録です。', '（前提）比較用イベントは0人');
+ await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
+ await reference.evaluate(() => { current = 'u3'; db.events.find(e => e.Id === 'e1').admins = []; db.users.push({ Id: 'cmp-a', DisplayName: '合成候補甲', Email: 'a@x.invalid', IsAdmin: false, Profile: {} }, { Id: 'cmp-b', DisplayName: '合成候補乙', Email: 'b@x.invalid', IsAdmin: false, Profile: {} }); location.hash = '#/events/e1'; render(); });
+ await reference.waitForSelector('#edit-table'); await reference.locator('#edit-table').click(); await reference.waitForSelector('#event-admin-email');
+ const adStyle = p => p.evaluate(() => {
+  const sec = [...document.querySelectorAll('.event-layout > div > section')].find(s => s.querySelector('h2')?.textContent === 'イベント限定管理者設定');
+  const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.position, c.borderTopWidth, c.maxWidth, c.maxHeight, c.overflowY]; };
+  const rect = el => { if (!el) return null; const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+  const q = s => sec.querySelector(s), els = [sec, q('h2'), q('.admin-search-area'), q('.actions'), q('#event-admin-email'), q('#add-admin'), q('#event-admin-candidates'), q('#event-admin-candidates button'), q('p.muted.tiny')];
+  return { shape: [...sec.children].map(c => c.tagName + '.' + c.className).join('|') + '/' + [...q('.actions').children].map(c => c.tagName + '#' + c.id).join('|'), text: sec.querySelector('h2').textContent + '/' + (q('p.muted.tiny') || sec).textContent.slice(-20), style: els.map(pick), sizes: els.map(rect) };
+ });
+ for (const width of [390, 1440]) {
+  await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
+  await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
+  for (const p of [reference, page]) { await p.locator('#event-admin-email').fill(''); await p.evaluate(() => document.querySelector('#event-admin-candidates').replaceChildren()); }
+  await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
+  await settle(reference, page);
+  const a0 = await adStyle(reference), b0 = await adStyle(page);
+  a0.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b0.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b0.style[i])); }); if (a0.shape !== b0.shape || JSON.stringify(a0.sizes) !== JSON.stringify(b0.sizes)) console.log('  差分', width, a0.shape, b0.shape, JSON.stringify(a0.sizes), JSON.stringify(b0.sizes));
+  check(a0.shape === b0.shape && a0.text === b0.text && JSON.stringify(a0.style) === JSON.stringify(b0.style) && JSON.stringify(a0.sizes) === JSON.stringify(b0.sizes) && a0.style.slice(0, 6).every(Boolean), `イベント限定管理者設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `イベント限定管理者設定(${width}px)で横はみ出しなし`);
+  for (const p of [reference, page]) { await p.locator('#event-admin-email').fill('合成候補'); await p.waitForFunction(() => document.querySelectorAll('#event-admin-candidates button').length === 2); }
+  await settle(reference, page);
+  const a1 = await adStyle(reference), b1 = await adStyle(page);
+  a1.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b1.style[i])) console.log('  差分(候補)', width, i, JSON.stringify(x), JSON.stringify(b1.style[i])); }); if (JSON.stringify(a1.sizes) !== JSON.stringify(b1.sizes)) console.log('  差分(候補)', width, JSON.stringify(a1.sizes), JSON.stringify(b1.sizes));
+  check(JSON.stringify(a1.style) === JSON.stringify(b1.style) && JSON.stringify(a1.sizes) === JSON.stringify(b1.sizes) && a1.style[7] !== null, `候補の表示(${width}px)の字体・配色・寸法・位置が固定mockと一致（文言は表示名だけ）`);
+ }
+ await page.setViewportSize({ width: 1280, height: 900 });
+ await page.locator('#cancel-edit').click();
+
+ // 12) demoには管理APIも製品UIも無い・入力値や識別子を画面外へ漏らさない・Web Storageを使わない
+ check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/' + ADEVT + '/admins/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/' + ADEVT + '/admins', { data: {} })).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/' + ADEVT + '/admins/candidates', { data: {} })).status()), 'demoに担当管理者の編集用取得・保存・候補APIは存在しない');
+ const adHtml = await page.content(), adOps = adBodies.map(b => JSON.parse(b).operationId);
+ check(adBodies.length >= 4 && adBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === '["operationId","expectedVersion","userIds"]' && UUID.test(JSON.parse(b).operationId)) && adCandBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === '["query"]') && !adBodies.some(b => /eventId|actorId|email|displayName/i.test(b)), '送信本文は固定の項目だけ（操作者・イベントID・メールを含まない）');
+ check(!adOps.some(id => adHtml.includes(id) || urls.some(u => u.includes(id)) || logs.some(l => l.includes(id))) && !urls.some(u => u.includes('ad-user') || u.includes(encodeURIComponent('合成候補'))) && !logs.some(l => l.includes('ad-user') || adOps.some(id => l.includes(id))), 'URL・console・DOMへ operationId・メール・利用者IDを出さない');
+ check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '担当管理者の下書きをWeb Storageへ保存しない');
+ check(readLimits.length === 0, '担当管理者の操作で製品の読取制限（429）に当たらない');
+ // 後始末：検査用の担当・利用者を除く（他の検査へ影響させない）
+ await page.unroute('**/api/auth/csrf'); page.off('dialog', adDialogHandler);
+ sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId LIKE ?').run(ADEVT, 'ad-user-%');
+ sql.prepare('DELETE FROM AspNetUsers WHERE Id LIKE ?').run('ad-user-%');
+ sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ await home();
 
  // ---- 11b. サービス管理のプリセット編集（WP11 PR②）：下書き・保存・競合・結果不明・権限・固定mockとの一致 ----
  console.log('サービス管理のプリセット編集UI（実製品ホスト・合成DB）');

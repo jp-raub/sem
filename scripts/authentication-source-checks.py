@@ -450,12 +450,12 @@ assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in
 assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
-qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" const overviewKeys=",1)[0].splitlines(True) if not l.strip().startswith('//'))
+qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント限定管理者設定（WP14 PR②）",1)[0].splitlines(True) if not l.strip().startswith('//'))
 assert "'/questions/editor'" in qs_ui and "'questions',cache" in qs_ui and 'createUuid()' in qs_ui and 'overviewSend(' in qs_ui  # 保存・取得は製品APIだけ。operationIdはクライアントで生成し、CSRFは概要・フェーズ・タイムテーブルと同じ経路
 for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','db.Questions','innerText','insertAdjacentHTML','document.write','eval(','new Function','hasAnswers:q.value','answers'):
     assert forbidden not in qs_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わず、回答の値・回答者を扱わない
-assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run:c=>qsStep(q,c)" in view and ",'設問'].filter(n=>all[n])" in view  # 質問文は文字として表示・新規はid:null（クライアントはIDを作らない）・設問は保存順の最後
-assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問は最後・モーダルは専用の配線
+assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run:c=>qsStep(q,c)" in view and ",'設問','担当管理者'].filter(n=>all[n])" in view  # 質問文は文字として表示・新規はid:null（クライアントはIDを作らない）・設問は担当管理者の直前（担当管理者が最後）
+assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','担当管理者']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問は最後・モーダルは専用の配線
 assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor' in view  # 編集modeの終了・失効で下書きを破棄し、区画は編集modeだけ
 assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
 # 担当管理者によるイベント設問管理API（WP13 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・設問IDの突き合わせ（消し忘れ＝削除にしない）・回答（EventQuestionAnswers）に書かない・値を読まない・SessionEvent.RowVersionを更新しない・物理削除しない・Auditsへ内容を書かない。
@@ -476,6 +476,14 @@ assert 'new Audit {' in q_code and not any(w in q_code.split('new Audit {',1)[1]
 for source in (q_service, q_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-QUESTION-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/QuestionChecks.cs').exists()
+# 担当管理者の割当の編集UI（WP14 PR②）。製品API（GET .../admins/editor・POST .../admins・POST .../admins/candidates）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、表示名はescして表示する。メールは扱わない。保存は担当管理者が最後（自己解除で権限を失う前に他を保存）・自己解除は確認・ProductUIの新規JSは作らない。
+ad_ui=''.join(l for l in view.split('イベント限定管理者設定（WP14 PR②）',1)[1].split(" const overviewKeys=",1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert "'/admins/editor'" in ad_ui and "'admins',cache" in ad_ui and "'admins/candidates'" in ad_ui and 'createUuid()' in ad_ui and 'overviewSend(' in ad_ui
+for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','db.users','innerText','insertAdjacentHTML','document.write','eval(','new Function','Email','.email','email:'):
+    assert forbidden not in ad_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わず、メールを扱わない
+assert 'esc(a.displayName)' in ad_ui and 'esc(u.displayName)' in ad_ui and "==='displayName,userId'" in ad_ui and "==='adminVersion,admins,canManage'" in ad_ui.replace("adKeys='adminVersion,admins,canManage'","==='adminVersion,admins,canManage'")  # 表示名は文字として表示・応答の形は厳密に照合
+assert "'担当管理者':a&&{run:c=>adStep(a,c)" in view and 'window.confirm(' in ad_ui and 'r.canManage===false' in view and 'adLockout(' in view  # 担当管理者は保存の最後・自分の解除は確認・自己解除後は閲覧へ戻す
+assert 'adReset()' in view and '#admin-section button,#admin-section input' in view and 'adMount(v,options)' in view
 # 担当管理者の割当API（WP14 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・BEGIN IMMEDIATE＋内容版・追加できるのは有効かつメール確認済みだけ・メールを返さない／監査へ書かない・EventAdminsを書く経路はこのサービスだけ。
 aa_service=(web/'Runtime/EventAdminAssignService.cs').read_text()
 aa_endpoints=(web/'Runtime/EventAdminAssignEndpoints.cs').read_text()
