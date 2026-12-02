@@ -1,0 +1,214 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Sem.Web.Core;
+using Sem.Web.Data;
+using Sem.Web.Runtime;
+using static Checks;
+
+/// <summary>イベント監査ログの閲覧API（GET .../audit。WP14 PR③）の検査。実HTTP経路・合成DB。読取専用（何も書かない）。重い検査は置かない（シードは直接投入）。</summary>
+static class AuditChecks
+{
+    const string Sentinel = "SENTINEL-AUDIT-VIEW-5b1c";
+    static string Path(string id) => $"/api/ui/events/{id}/audit";
+    static string[] Keys(JsonElement e) => e.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
+
+    static async Task<Dictionary<string, long>> Counts(Harness h) => await h.Db(async d =>
+    {
+#pragma warning disable EF1002 // 表名は検査用の固定値（利用者入力を含まない）
+        var names = await d.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsHistory' ORDER BY name").ToListAsync();
+        var result = new Dictionary<string, long>();
+        foreach (var n in names) result[n] = await d.Database.SqlQueryRaw<long>($"SELECT COUNT(*) AS Value FROM \"{n}\"").SingleAsync();
+        return result;
+#pragma warning restore EF1002
+    });
+
+    static async Task SeedEvent(Harness h, string id, string title, params Seed[] admins) => await h.Db(async d =>
+    {
+        d.SessionEvents.Add(new SessionEvent
+        {
+            Id = id, Title = title, Location = "合成会場", Icon = "🎵", Description = Sentinel, DescriptionFormat = "text", AnnouncementMessage = "合成のお知らせ",
+            ScheduledDate = "2031-01-02T13:00:30.123+09:00", PhaseKind = "Hidden", ManualPhaseOverride = false, ImportHistoryKnown = true, CreatedAt = "2026-01-01T00:00:00.000Z", RowVersion = 1,
+            Phases = [new EventPhase { Id = id + ":hidden", EventId = id, Kind = "Hidden", Name = "非表示", MaxPicks = 0, IsActive = true, SortOrder = 0 }],
+            Admins = admins.Select(a => new EventAdmin { EventId = id, UserId = a.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }).ToList()
+        });
+        await d.SaveChangesAsync();
+    });
+
+    static async Task Audit(Harness h, string id, string actor, string action, string entity, long at) => await h.Db(async d =>
+    {
+        d.Audits.Add(new Audit { Id = id, ActorId = actor, Action = action, EntityId = entity, At = at });
+        await d.SaveChangesAsync();
+    });
+
+    public static async Task RunAsync(Harness h)
+    {
+        var admin = await h.SeedUser("u-admin", "監査 全体管理", admin: true);
+        var manager = await h.SeedUser("u-manager", "監査 担当");
+        var other = await h.SeedUser("u-other", "監査 他担当");
+        var general = await h.SeedUser("u-general", "監査 一般");
+        var target = await h.SeedUser("u-target", "監査 追加先");
+        const string E1 = "u-e1", E2 = "u-e2";
+        await SeedEvent(h, E1, "監査の合成イベント", manager); await SeedEvent(h, E2, "別の合成イベント", other);
+        var anon = h.NewClient();
+        var (m, _) = await h.Login(manager); var (a, _) = await h.Login(admin); var (o, _) = await h.Login(other); var (g, _) = await h.Login(general);
+
+        // ---- 認証・権限・404統一 -----------------------------------------------------------------------------
+        var before = await Counts(h);
+        Check((await anon.Get(Path(E1))).Code == 401, "未認証の監査ログ閲覧は401");
+        foreach (var kind in new[] { "enrollment", "recovery", "setup" })
+        {
+            var limited = h.NewClient();
+            Check((await limited.Get($"/test/limited-cookie/{kind}/{manager.Id}")).Code == 200, "限定Cookie準備 " + kind);
+            limited.ResetCsrf();
+            Check((await limited.Get(Path(E1))).Code == 403, "限定Cookie(" + kind + ")は監査ログを閲覧できない（403）");
+        }
+        var revoked = await h.SeedUser("u-revoked", admin: true); var (rv, rvSession) = await h.Login(revoked);
+        Check((await rv.Get(Path(E1))).Code == 200, "（前提）通常セッションの全体管理者は閲覧できる");
+        await h.Db(async d => { d.RevokedAuthSessions.Add(new RevokedAuthSession { TokenHash = Sem.Authentication.AuthenticationSession.Hash(rvSession), UserId = revoked.Id, RevokedAt = "2026-10-26T00:00:00Z" }); await d.SaveChangesAsync(); });
+        Check((await rv.Get(Path(E1))).Code == 401, "失効したセッションは401");
+        var stale = await h.SeedUser("u-stale", admin: true); var (sk, _) = await h.Login(stale);
+        await h.Db(async d => { (await d.Users.SingleAsync(u => u.Id == stale.Id)).SecurityStamp = Guid.NewGuid().ToString("N"); await d.SaveChangesAsync(); });
+        Check((await sk.Get(Path(E1))).Code == 401, "SecurityStamp不一致は401");
+        var suspended = await h.SeedUser("u-suspended"); await h.Db(async d => { d.EventAdmins.Add(new EventAdmin { EventId = E1, UserId = suspended.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }); await d.SaveChangesAsync(); });
+        var (sc, _) = await h.Login(suspended);
+        Check((await sc.Get(Path(E1))).Code == 200, "（前提）担当管理者は閲覧できる");
+        await h.Db(async d => { (await d.Users.SingleAsync(x => x.Id == suspended.Id)).Enabled = false; await d.SaveChangesAsync(); });
+        Check((await sc.Get(Path(E1))).Code == 401, "停止中の担当管理者は401");
+        await h.Db(async d => { d.EventAdmins.RemoveRange(d.EventAdmins.Where(x => x.UserId == suspended.Id)); await d.SaveChangesAsync(); });
+
+        var denied = new[] { await o.Get(Path(E1)), await g.Get(Path(E1)), await m.Get(Path("missing-event")), await a.Get(Path("missing-event")), await m.Get(Path(E2)) };
+        Check(denied.All(r => r.Code == 404) && denied.Select(r => r.Body).Distinct().Count() == 1 && denied.Select(r => r.Headers).Distinct().Count() == 1, "他イベントの担当・一般利用者・不明IDは同じ404（本文・ヘッダーも同一）");
+        var qs = await m.Get(Path(E1) + "?x=1");
+        Check(qs.Code == 400 && !qs.Body.Contains("監査の合成イベント"), "クエリ文字列は400");
+        var afterDenied = await Counts(h);
+        Check(afterDenied.Where(kv => kv.Key is not ("AspNetUsers" or "RevokedAuthSessions")).All(kv => before[kv.Key] == kv.Value), "拒否・閲覧では何も書かない（検査用の利用者・失効の準備行を除く）");
+
+        // ---- 空の状態・形 -------------------------------------------------------------------------------------
+        var empty = await m.Get(Path(E1));
+        Check(empty.Code == 200 && empty.Headers.Contains("no-store") && Keys(empty.Json()).SequenceEqual(["rows", "truncated"]) && empty.Json().GetProperty("rows").GetArrayLength() == 0 && !empty.Json().GetProperty("truncated").GetBoolean(), "0件は rows=[]・truncated=false（no-store）");
+
+        // ---- シード：このイベントの各種ID（論理削除済みを含む）と他イベントの行 ------------------------------------
+        await h.Db(async d =>
+        {
+            d.TimeParts.Add(new TimePart { Id = "u-tp1", EventId = E1, Name = "現在のパート名", DurationSeconds = 60 });
+            d.TimeParts.Add(new TimePart { Id = "u-tp-del", EventId = E1, Name = "削除パートの旧名", DurationSeconds = 60, DeletedAt = "2026-02-01T00:00:00.000Z" });
+            d.Songs.Add(new Song { Id = "u-song1", EventId = E1, Title = "現在の曲名", Artist = "合成" });
+            d.EventQuestions.Add(new EventQuestion { Id = "u-q1", EventId = E1, Text = "現在の設問文" });
+            d.EventQuestions.Add(new EventQuestion { Id = "u-q-del", EventId = E1, Text = "削除設問の旧文", DeletedAt = "2026-02-01T00:00:00.000Z" });
+            d.Phases.Add(new EventPhase { Id = "u-ph-del", EventId = E1, Kind = "Custom", Name = "削除フェーズの旧名", MaxPicks = 0, IsActive = false, SortOrder = 1, DeletedAt = "2026-02-01T00:00:00.000Z" });
+            d.TimeParts.Add(new TimePart { Id = "u-tp-e2", EventId = E2, Name = "他イベントのパート", DurationSeconds = 60 });
+            await d.SaveChangesAsync();
+        });
+        long t = 1_800_000_000;
+        await Audit(h, "a1", manager.Id, "EventCreated", E1, t + 1);
+        await Audit(h, "a2", manager.Id, "EventOverviewSaved", E1, t + 2);
+        await Audit(h, "a3", admin.Id, "TimePartEdited", "u-tp1", t + 3);
+        await Audit(h, "a4", admin.Id, "TimePartDeleted", "u-tp-del", t + 4);
+        await Audit(h, "a5", manager.Id, "SongPartsChanged", "u-tp1", t + 5);
+        await Audit(h, "a6", manager.Id, "EventQuestionUpdated", "u-q1", t + 6);
+        await Audit(h, "a7", manager.Id, "EventQuestionDeleted", "u-q-del", t + 7);
+        await Audit(h, "a8", manager.Id, "PhaseDeleted", "u-ph-del", t + 8);
+        await Audit(h, "a9", manager.Id, "EventAdminGranted", E1 + "/" + target.Id, t + 9);
+        await Audit(h, "a10", manager.Id, "SomethingElseNew", E1, t + 10);
+        await Audit(h, "a11", "ghost-user-id", "PhaseEdited", E1 + ":hidden", t + 11);
+        await Audit(h, "a12", manager.Id, "TimePartEdited", "u-song1", t + 12); // 曲のID（曲の種別になる）
+        // 混ざってはならない行：他イベント・イベントと無関係・IDの接頭辞だけが近い行
+        await Audit(h, "x1", other.Id, "EventCreated", E2, t + 20);
+        await Audit(h, "x2", other.Id, "TimePartEdited", "u-tp-e2", t + 21);
+        await Audit(h, "x3", other.Id, "EventAdminGranted", E2 + "/" + target.Id, t + 22);
+        await Audit(h, "x4", manager.Id, "ProfileQRLinkIssued", manager.Id, t + 23); // 利用者ID（イベントのIDではない）
+        await Audit(h, "x5", manager.Id, "EventCreated", E1 + "0", t + 24); // 接頭辞の次の文字
+        await Audit(h, "x6", manager.Id, "EventCreated", E1 + "x", t + 25);
+        await Audit(h, "x7", manager.Id, "EventCreated", "U-E1", t + 26); // 大文字小文字違い
+        await Audit(h, "x8", manager.Id, "EventAdminGranted", "U-E1/" + target.Id, t + 27);
+
+        var r1 = await m.Get(Path(E1)); var j = r1.Json(); var rows = j.GetProperty("rows").EnumerateArray().ToArray();
+        Check(r1.Code == 200 && rows.Length == 12 && !j.GetProperty("truncated").GetBoolean(), "このイベントの12行だけが返る（他イベント・接頭辞違い・大文字小文字違いは混ざらない）");
+        Check(rows.All(x => Keys(x).SequenceEqual(["action", "actorDisplayName", "at", "entityKind", "entityLabel"])), "各行の項目は at・actorDisplayName・entityKind・entityLabel・action だけ");
+        var times = rows.Select(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!)).ToArray();
+        Check(times.SequenceEqual(times.OrderByDescending(x => x)) && times[0] == DateTimeOffset.FromUnixTimeSeconds(t + 12), "新しい順（先頭は最新）");
+        Check((await a.Get(Path(E1))).Json().GetProperty("rows").GetArrayLength() == 12, "全体管理者も同じ行を閲覧できる（担当でなくても）");
+        Check((await o.Get(Path(E2))).Json().GetProperty("rows").GetArrayLength() == 3, "他イベントの担当管理者は自分のイベントの行だけ（3行）");
+
+        string Row(int i, string name) => rows[i].GetProperty(name).GetString()!;
+        // 並びは新しい順：a12,a11,a10,a9,...,a1
+        Check(Row(0, "entityKind") == "曲" && Row(0, "entityLabel") == "現在の曲名" && Row(0, "action") == "タイムパート編集" && Row(0, "actorDisplayName") == "監査 担当", "曲のIDは種別「曲」・現在の曲名");
+        Check(Row(1, "actorDisplayName") == "不明なユーザー" && Row(1, "entityKind") == "フェーズ" && Row(1, "entityLabel") == "非表示" && Row(1, "action") == "フェーズ編集", "存在しない操作者は「不明なユーザー」・フェーズは現在の名称");
+        Check(Row(2, "action") == "その他の操作" && Row(2, "entityKind") == "イベント" && Row(2, "entityLabel") == "監査の合成イベント", "未知の操作は「その他の操作」・イベントは現在のイベント名");
+        Check(Row(3, "entityKind") == "担当管理者" && Row(3, "entityLabel") == "監査 追加先" && Row(3, "action") == "イベント管理者追加", "<eventId>/… は種別「担当管理者」・対象の現在の表示名");
+        Check(Row(4, "entityKind") == "フェーズ" && Row(4, "entityLabel") == "削除済みのフェーズ" && Row(4, "action") == "フェーズ削除", "論理削除済みのフェーズは固定文言");
+        Check(Row(5, "entityKind") == "設問" && Row(5, "entityLabel") == "削除済みの設問" && Row(5, "action") == "イベント設問削除", "論理削除済みの設問は固定文言（旧文を出さない）");
+        Check(Row(6, "entityLabel") == "現在の設問文" && Row(6, "action") == "イベント設問変更", "設問は現在の文面");
+        Check(Row(7, "entityKind") == "タイムパート" && Row(7, "entityLabel") == "現在のパート名" && Row(7, "action") == "曲の演奏パート変更", "SongPartsChanged はタイムパートのID・曲の演奏パート変更");
+        Check(Row(8, "entityLabel") == "削除済みのタイムパート" && Row(8, "action") == "タイムパート削除" && Row(8, "actorDisplayName") == "監査 全体管理", "論理削除済みのタイムパートは固定文言");
+        Check(Row(11, "action") == "イベント作成" && Row(10, "action") == "イベント概要変更", "既知の操作は日本語ラベル（EventCreated・EventOverviewSaved）");
+
+        // ---- 現在の名称・表示名の反映、論理削除済みフェーズ ---------------------------------------------------------
+        await h.Db(async d =>
+        {
+            (await d.Users.SingleAsync(u => u.Id == manager.Id)).DisplayName = "監査 担当（改名）";
+            (await d.TimeParts.SingleAsync(p => p.Id == "u-tp1")).Name = "改名後のパート";
+            (await d.SessionEvents.SingleAsync(x => x.Id == E1)).Title = "改名後のイベント";
+            await d.SaveChangesAsync();
+        });
+        var renamed = (await m.Get(Path(E1))).Json().GetProperty("rows").EnumerateArray().ToArray();
+        Check(renamed[0].GetProperty("actorDisplayName").GetString() == "監査 担当（改名）" && renamed.Any(x => x.GetProperty("entityLabel").GetString() == "改名後のパート") && renamed.Any(x => x.GetProperty("entityLabel").GetString() == "改名後のイベント"), "操作者の表示名・名称は現在の値（保存時の値ではない）");
+
+        // ---- メール・内容・内部IDを返さない ---------------------------------------------------------------------------
+        var body = (await m.Get(Path(E1))).Body;
+        foreach (var needle in new[] { "example.invalid", "@", Sentinel, manager.Id, admin.Id, target.Id, "u-tp1", "u-q1", "u-song1", "ghost-user-id", "u-e1" })
+            Check(!body.Contains(needle, StringComparison.Ordinal), "応答に出さない値：" + (needle.Length > 12 ? needle[..12] : needle));
+        Check(!body.Contains("他イベントのパート") && !body.Contains("別の合成イベント"), "他イベントの名称を出さない");
+
+        // ---- 実際の書込み経路（担当管理者の割当）の行が、期待どおり読める -------------------------------------------------
+        var ed = (await m.Get($"/api/ui/events/{E1}/admins/editor")).Json();
+        var save = await m.Post($"/api/ui/events/{E1}/admins", new Dictionary<string, object?>
+        {
+            ["operationId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = ed.GetProperty("adminVersion").GetString(), ["userIds"] = new[] { manager.Id, target.Id }
+        });
+        Check(save.Code == 200, "（前提）担当管理者の割当を保存");
+        var live = (await m.Get(Path(E1))).Json().GetProperty("rows").EnumerateArray().Single(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!) == h.Clock.Now); // 偽の時計の時刻の行（シードより過去）
+        Check(live.GetProperty("action").GetString() == "イベント管理者追加" && live.GetProperty("entityKind").GetString() == "担当管理者" && live.GetProperty("entityLabel").GetString() == "監査 追加先" && live.GetProperty("actorDisplayName").GetString() == "監査 担当（改名）", "実際の割当の監査行（eventId/userId）が読める");
+
+        // ---- LIKEワイルドカード・大文字小文字・接頭辞の誤一致が無い ----------------------------------------------------
+        var w1 = await h.SeedUser("u-w1"); // _ と % を含むIDのイベントと、ワイルドカードで誤一致し得るID
+        await SeedEvent(h, "w_1", "ワイルド1", w1); await SeedEvent(h, "wX1", "ワイルド2", w1); await SeedEvent(h, "w%", "ワイルド3", w1); await SeedEvent(h, "wzzz", "ワイルド4", w1);
+        await Audit(h, "w1", w1.Id, "EventCreated", "w_1", t + 30); await Audit(h, "w2", w1.Id, "EventAdminGranted", "w_1/" + target.Id, t + 31);
+        await Audit(h, "w3", w1.Id, "EventCreated", "wX1", t + 32); await Audit(h, "w4", w1.Id, "EventAdminGranted", "wX1/" + target.Id, t + 33);
+        await Audit(h, "w5", w1.Id, "EventCreated", "w%", t + 34); await Audit(h, "w6", w1.Id, "EventAdminGranted", "w%/" + target.Id, t + 35);
+        await Audit(h, "w7", w1.Id, "EventCreated", "wzzz", t + 36); await Audit(h, "w8", w1.Id, "EventAdminGranted", "wzzz/" + target.Id, t + 37);
+        var (wc, _) = await h.Login(w1);
+        async Task<string[]> Actions(string id) => (await wc.Get(Path(id))).Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("entityKind").GetString()!).ToArray();
+        Check((await Actions("w_1")).Length == 2 && (await Actions("wX1")).Length == 2, "ID中の _ は任意の1文字として扱われない（w_1 と wX1 が混ざらない）");
+        Check((await Actions("w%")).Length == 2 && (await Actions("wzzz")).Length == 2, "ID中の % は任意の列として扱われない（w% と wzzz が混ざらない）");
+
+        // ---- 書込みなし・ログにメール等を出さない ----------------------------------------------------------------------
+        var snap = await Counts(h); await m.Get(Path(E1)); await a.Get(Path(E1)); await o.Get(Path(E1));
+        Check((await Counts(h)).All(kv => snap[kv.Key] == kv.Value), "閲覧は何も書かない（全表の行数が不変）");
+        foreach (var needle in new[] { "example.invalid", "監査 担当", Sentinel }) Check(!h.Logs.Text.Contains(needle), "ログへメール・表示名・内容を出さない");
+    }
+
+    /// <summary>上限（100件）・truncated・同時刻の並び。別のイベントを使い、投入は1回のSaveChanges。</summary>
+    public static async Task RunLimitAsync(Harness h)
+    {
+        var mgr = await h.SeedUser("ul-mgr", "上限 担当");
+        await SeedEvent(h, "ul-e1", "上限イベント", mgr); await SeedEvent(h, "ul-e2", "上限の別イベント", mgr); await SeedEvent(h, "ul-e3", "同時刻のイベント", mgr);
+        long t = 1_900_000_000;
+        await h.Db(async d =>
+        {
+            for (var i = 0; i < 130; i++) d.Audits.Add(new Audit { Id = $"ul-{i:000}", ActorId = mgr.Id, Action = "EventOverviewSaved", EntityId = "ul-e1", At = t + i });
+            for (var i = 0; i < 100; i++) d.Audits.Add(new Audit { Id = $"um-{i:000}", ActorId = mgr.Id, Action = "EventOverviewSaved", EntityId = "ul-e2", At = t + i });
+            // 同時刻の101行：切り捨てられるのは Id が最小の1行（決定的な並び）
+            for (var i = 0; i < 101; i++) d.Audits.Add(new Audit { Id = $"ut-{i:000}", ActorId = mgr.Id, Action = i == 0 ? "EventCreated" : "EventOverviewSaved", EntityId = "ul-e3", At = t });
+            await d.SaveChangesAsync();
+        });
+        var (c, _) = await h.Login(mgr);
+        var r = (await c.Get("/api/ui/events/ul-e1/audit")).Json(); var rows = r.GetProperty("rows").EnumerateArray().ToArray();
+        var ats = rows.Select(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!).ToUnixTimeSeconds()).ToArray();
+        Check(rows.Length == 100 && r.GetProperty("truncated").GetBoolean() && ats[0] == t + 129 && ats[^1] == t + 30 && ats.SequenceEqual(ats.OrderByDescending(x => x)), "130行は新しい順に100件・truncated=true（最古30件は切り捨て）");
+        var r2 = (await c.Get("/api/ui/events/ul-e2/audit")).Json();
+        Check(r2.GetProperty("rows").GetArrayLength() == 100 && !r2.GetProperty("truncated").GetBoolean(), "ちょうど100行は100件・truncated=false");
+        var r3 = (await c.Get("/api/ui/events/ul-e3/audit")).Json();
+        Check(r3.GetProperty("rows").GetArrayLength() == 100 && r3.GetProperty("truncated").GetBoolean() && r3.GetProperty("rows").EnumerateArray().All(x => x.GetProperty("action").GetString() == "イベント概要変更"), "同時刻の101行は100件・truncated=true・Idが最小の行が切り捨てられる");
+    }
+}

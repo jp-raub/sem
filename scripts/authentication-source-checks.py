@@ -515,6 +515,19 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventAdminAssignService.cs': continue
     assert not _re2.search(r'EventAdmins\s*\.\s*(Add|AddRange|Remove|RemoveRange|Update|ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)\b', source_file.read_text()), source_file  # EventAdmins を書く経路は担当管理者の割当API（EventAdminAssignService）だけ
 assert (root/'docs/ui/EVENT-ADMIN-ASSIGN-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AdminAssignChecks.cs').exists()
+# イベント監査ログの閲覧（WP14 PR③）。読取専用のGET 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・最大100件・新しい順・LIKEを使わない順序比較・メール／EntityId／内容を返さない・書込みと版を持たない。
+au_reader=(web/'Runtime/EventAuditReader.cs').read_text()
+au_code=''.join(l for l in au_reader.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemEventAudit' in overview_reader and 'MapSemEventAudit' not in program and 'EventAudit' not in program  # demoと製品Program.csには現れない（既存の概要読取の登録に載る）
+assert au_code.count('MapGet')==1 and 'MapPost' not in au_code and 'MapPut' not in au_code and 'MapDelete' not in au_code and 'MapPatch' not in au_code and '/api/ui/events/{id}/audit"' in au_code and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in au_code and '"no-store"' in au_code
+assert 'ProfileEditEndpoints.Session' in au_code and 'u.IsAdmin' in au_code and 'x.Admins' in au_code and 'u.Enabled' in au_code and 'u.EmailConfirmed' in au_code and 'u.SecurityStamp == s.Stamp' in au_code and 'RevokedAuthSessions' in au_code and 'StatusCodes.Status404NotFound' in au_code  # 権限は毎回DB
+assert 'Max = 100' in au_code and 'Take(Max + 1)' in au_code and 'OrderByDescending(a => a.At)' in au_code and 'EF.Functions.Like' not in au_code and 'CompareTo(prefix)' in au_code and 'CompareTo(upper)' in au_code  # 最大100件・新しい順・前方一致はLIKEでなく順序比較
+for forbidden in ('SaveChanges','.Add(','.Remove(','ExecuteUpdate','ExecuteDelete','BeginTransaction(deferred: false)','ILogger','LogInformation','LogWarning','LogError','Console.','Email','UserName','PasswordHash','FromSql','SqlQuery'):
+    assert forbidden not in au_code.replace('EmailConfirmed',''), forbidden  # 書込み・ログ・メール・生SQLを持たない
+assert 'EntityId' not in au_code.split('new EventAuditRow(',1)[1].split(')',1)[0] and 'ActorId' not in au_code.split('new EventAuditRow(',1)[1].split(')',1)[0]  # 応答の行へ内部IDを入れない
+au_ui=''.join(l for l in view.split('イベント監査ログの閲覧（WP14 PR③）',1)[1].split(" function adLockout(",1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert "'/audit'" in au_ui and 'esc(r.actorDisplayName)' in au_ui and 'esc(r.entityLabel)' in au_ui and "'rows,truncated'" in au_ui and 'method' not in au_ui and 'localStorage' not in au_ui and 'sessionStorage' not in au_ui and 'innerText' not in au_ui and 'Email' not in au_ui and 'auReset()' in view and 'auMount(v,options)' in view  # 取得はGETだけ・文字として表示・端末ストレージを使わない
+assert (root/'docs/ui/EVENT-AUDIT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AuditChecks.cs').exists()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()

@@ -174,6 +174,10 @@ node scripts/ui-inventory-browser.cjs
 
 **WP14 PR②でUIへ接続した**（[UI接続](EVENT-ADMIN-ASSIGN-CONNECTION.ja.md#UI接続wp14-pr②)）。編集modeに、採用mockの最終DOMの「イベント限定管理者設定」区画（検索欄・追加・解除）を、イベント設問の次（監査ログの前）に出す。追加・解除はメモリ上の下書きで、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問→担当管理者の順（担当管理者は常に最後。自己解除で権限を失う前に他を保存する）に別の要求で確定する。候補は表示名だけを出し（メールは出さない）、自分の解除は確認を取る。自己解除の保存後は編集modeを閉じ、閲覧表示へ戻して理由を示す。**監査ログの閲覧（PR③）・要件N04（変更前後の内容の記録。別承認）は未接続。**
 
+## 担当管理者によるイベント監査ログの閲覧（WP14 PR③：サーバーAPI＋UI接続）
+
+[イベント監査ログ閲覧の接続](EVENT-AUDIT-CONNECTION.ja.md)。`GET /api/ui/events/{id}/audit`（読取専用）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。当該イベントの `Audits` 行（イベント・担当管理者・フェーズ・タイムパート・曲・設問）を新しい順に最大100件、日時・操作者の現在の表示名・種別と現在の名称・操作名だけで返す（メール・内部ID・変更内容は返さない。変更内容の記録（N04）は別承認のmigrationが必要なため未接続）。編集modeの末尾（イベント限定管理者設定の次）に、採用mockの「監査ログ」区画（`.audit-scroll`／`.audit-table`）を出し、取得失敗は区画だけの失敗表示と再試行にして、編集中の下書きには触れない。検査は `tests/Sem.EventAdmin.Checks/AuditChecks.cs` と `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへの追加。
+
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
 [プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。PR③は ProductUI・固定mock171資産・保存モデルを変更していない。
