@@ -107,11 +107,10 @@
 - **注意：** トリガーを足したDBは `SqliteStorageInitializer` の厳密なschema照合（保全コピー上でも）で拒否されるため、運用者側のロールバック検査は同じ1トランザクション（`PrivilegedSetupOperator`）を直接呼んで行う。
 - **注意：** パスキーの暗号検証（署名・challenge・Origin・RP）は固定結果の差し替え境界（`IPasskeyEnrollment`）で代替している。標準Identityを呼ぶ実装が既定であることだけを検査している。**実暗号検証と、パスキーでの実ログインは、PR④の仮想認証器（CDP）のブラウザー検査で確認する。**
 
-## 新規インストールでDBが無い場合（懸念）
+## 新規インストールでDBが無い場合
 
-- `ProductStorage.OpenAsync` は**DBファイル・鍵（1つ以上）・保全先が既にあり、全migrationが適用済み**であることを要求し、**DBを新規作成しない**（`Sem.Hosting.Checks` の「DBなしで新規作成しない」）。`SqliteStorageInitializer` は**保全コピー上でだけ**呼ばれ、原DBへmigrationを適用する経路は製品コードに無い。したがって、アプリも運用者コマンドも、**DB・鍵が無い新規インストールでは起動・実行できない**。
-- 本コマンドは**初期化済みのDB（全migration適用済み・鍵あり）だけを対象にする**。独断でDBや鍵を作る経路は足していない（`storage-not-ready` で拒否）。
-- 結論：新規インストールの手順（DBの作成とmigration適用、`DataProtection` 鍵の生成）は**別の初期化手段が必要**で、現状は製品コードにない。コマンドに初期化を持たせるか（`--host-operator init-storage` のような別コマンド）、デプロイ側（`deploy/`）の責務にするかは**未決定**（正本の方針待ち）。このPRでは決めていない。
+- `ProductStorage.OpenAsync` は**DBファイル・鍵（1つ以上）・保全先が既にあり、全migrationが適用済み**であることを要求し、**DBを新規作成しない**（`Sem.Hosting.Checks` の「DBなしで新規作成しない」）。本コマンドは**初期化済みのDB（全migration適用済み・鍵あり）だけを対象にする**（無ければ `storage-not-ready` で拒否）。
+- **解消：運用者コマンド `--host-operator init-storage`**（DB作成・既存migration適用・鍵1本・保全先の用意だけ。利用者は作らない）で新規インストールを初期化してから、本コマンドへ進む。手順・安全設計・中断時の確認は [INIT-STORAGE.ja.md](INIT-STORAGE.ja.md)。
 - 副作用：コマンドを実行するたびに `startup-*` の保全が1つ増える（上限32で以降は拒否。自動削除はしない）。
 
 ## 仮判断の記録（正本で未確定。後続PRで確定・見直す）

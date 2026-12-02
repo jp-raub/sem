@@ -74,4 +74,5 @@ try {
  var count=Directory.GetFileSystemEntries(backup,"startup-*").Length;
  await Rejected(async()=>{using var runtime=await ProductStorage.OpenAsync(settings);},"保全数上限で停止");Check(Directory.GetFileSystemEntries(backup,"startup-*").Length==count,"保全上限で増加・自動削除なし");
  Console.WriteLine($"製品配置・保全 {checks}検査: 成功（合成DB／鍵のみ）");
+ await InitStorageChecks.RunAsync(); // 運用者コマンド init-storage（新規インストール初期化）
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
