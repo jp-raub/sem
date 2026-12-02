@@ -476,6 +476,37 @@ assert 'new Audit {' in q_code and not any(w in q_code.split('new Audit {',1)[1]
 for source in (q_service, q_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-QUESTION-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/QuestionChecks.cs').exists()
+# 担当管理者の割当API（WP14 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・BEGIN IMMEDIATE＋内容版・追加できるのは有効かつメール確認済みだけ・メールを返さない／監査へ書かない・EventAdminsを書く経路はこのサービスだけ。
+aa_service=(web/'Runtime/EventAdminAssignService.cs').read_text()
+aa_endpoints=(web/'Runtime/EventAdminAssignEndpoints.cs').read_text()
+aa_code=''.join(l for l in aa_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+aa_endpoint_code=''.join(l for l in aa_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemEventAdminAssign' in overview_reader and 'MapSemEventAdminAssign' not in program and 'EventAdminAssign' not in program and 'AddScoped<EventAdminAssignService>' in create_endpoints  # 担当管理者の割当は既存の概要読取の登録（実認証モードだけ）に載り、demoと製品Program.csには現れない
+assert aa_endpoints.count('MapPost')==2 and aa_endpoints.count('MapGet')==1 and '/api/ui/events/{id}/admins"' in aa_endpoints and '/api/ui/events/{id}/admins/editor"' in aa_endpoints and '/api/ui/events/{id}/admins/candidates"' in aa_endpoints and aa_endpoints.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==2 and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in aa_endpoints
+assert 'ProfileEditEndpoints.Session' in aa_endpoints and 'JsonPostBoundary.ReadAsync' in aa_endpoints and '"event-admin-assign"' in aa_endpoints and '"event-admin-candidates"' in aa_endpoints and 'AdminAssignUserPermitLimit' in aa_endpoints and 'AdminCandidateUserPermitLimit' in aa_endpoints and 'AuthorizeAsync' in aa_endpoints and 'StatusCodes.Status404NotFound' in aa_endpoints and 'BodyLimit = 8 * 1024' in aa_endpoints and 'AdminAssignUserPermitLimit' in create_endpoints and 'AdminCandidateUserPermitLimit' in create_endpoints
+assert 'u.IsAdmin' in aa_service and 'x.Admins' in aa_service and 'u.Enabled' in aa_service and 'u.EmailConfirmed' in aa_service and 'u.SecurityStamp == s.Stamp' in aa_service and 'RevokedAuthSessions' in aa_service  # 権限は毎回DB
+assert 'BeginTransaction(deferred: false)' in aa_service and 'RollbackAsync' in aa_service and 'ExecuteDeleteAsync' in aa_service and 'count != 1' in aa_service and 'AdminVersion(rows)' in aa_service  # BEGIN IMMEDIATE・行数確認・巻き戻し・内容版
+assert 'u.Enabled && u.EmailConfirmed' in aa_service and '"userId"' in aa_service and 'EF.Functions.Like' in aa_service and 'LikeEscape' in aa_service and 'CandidateMax = 10' in aa_service and 'NormalizedEmail == normalized' in aa_service  # 追加は有効かつメール確認済みだけ・候補はLIKEをエスケープ・最大10件・メールは正規化後の完全一致
+assert 'KeyPrefix = "eva:"' in aa_service and 'EventAdminGranted' in aa_service and 'EventAdminRevoked' in aa_service and 'eventId + "/" + ' in aa_service  # 冪等prefix・監査のAction・EntityId＝イベントID/利用者ID
+import re as _re2
+assert not _re2.search(r'\.Email\b|\.UserName\b|\bEmail\s*=', aa_code) and 'Email' not in aa_endpoint_code.replace('EmailConfirmed','')  # メールを選択・返却しない（NormalizedEmailの比較だけ）
+assert 'new Audit {' in aa_code and not any(w in aa_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('DisplayName','Email','Name','Text'))  # Auditsへメール・表示名を書かない
+for forbidden in ('EventQuestions','EventQuestionAnswers','db.Phases','db.Songs','SongParts','EventPartDefinitions','EventThemePreferences','RowVersion','Remove(','RemoveRange','DELETE'):
+    assert forbidden not in aa_code, forbidden  # 概要・設問・回答・フェーズ・曲・配色・版には触れない
+for source in (aa_service, aa_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+# 冪等prefixは機能ごとに別（evc/evp/evs/evt/evq/evf/eva）。eva: を使うのはこのサービスだけ。
+_prefixes=[]
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts): continue
+    text=source_file.read_text()
+    if source_file.name!='EventAdminAssignService.cs': assert '"eva:"' not in text, source_file
+    _prefixes+=_re2.findall(r'(?:KeyPrefix\s*=\s*|")(ev[a-z]:)"',text) if source_file.name.endswith('Service.cs') else []
+assert len(set(_prefixes))>=7 and 'eva:' in _prefixes, _prefixes
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventAdminAssignService.cs': continue
+    assert not _re2.search(r'EventAdmins\s*\.\s*(Add|AddRange|Remove|RemoveRange|Update|ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)\b', source_file.read_text()), source_file  # EventAdmins を書く経路は担当管理者の割当API（EventAdminAssignService）だけ
+assert (root/'docs/ui/EVENT-ADMIN-ASSIGN-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AdminAssignChecks.cs').exists()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()

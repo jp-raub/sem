@@ -43,7 +43,7 @@ sealed class CaptureLogs : ILoggerProvider
     }
 }
 
-sealed record Resp(HttpStatusCode Status, string Body)
+sealed record Resp(HttpStatusCode Status, string Body, string Headers = "")
 {
     public int Code => (int)Status;
     public JsonElement Json() => JsonDocument.Parse(Body).RootElement;
@@ -87,7 +87,7 @@ sealed class Harness : IAsyncDisposable
             System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 1_000_000, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
-        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; o.PartPresetSaveUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; o.QuestionSaveUserPermitLimit = 100000; o.ProfileQuestionSaveUserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; o.PartPresetSaveUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; o.QuestionSaveUserPermitLimit = 100000; o.ProfileQuestionSaveUserPermitLimit = 100000; o.AdminAssignUserPermitLimit = 100000; o.AdminCandidateUserPermitLimit = 100000; options?.Invoke(o); });
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
@@ -185,7 +185,10 @@ sealed class Client
         if (csrfHeader) request.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", csrfOverride ?? await Csrf());
         if (body is not null) request.Content = new StringContent(body, new UTF8Encoding(false), contentType);
         var response = await Http.SendAsync(request);
-        return new Resp(response.StatusCode, await response.Content.ReadAsStringAsync());
+        // 応答ヘッダー（Date・Set-Cookie 以外）を並べた文字列。404の同一性（本文・ヘッダー）の検査に使う。
+        var headers = string.Join("\n", response.Headers.Concat(response.Content.Headers).Where(x => x.Key is not ("Date" or "Set-Cookie"))
+            .OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + ":" + string.Join(",", x.Value)));
+        return new Resp(response.StatusCode, await response.Content.ReadAsStringAsync(), headers);
     }
     public Task<Resp> Post(string path, object body) => Send(HttpMethod.Post, path, JsonSerializer.Serialize(body));
     public Task<Resp> Get(string path) => Send(HttpMethod.Get, path, sendOrigin: false, csrfHeader: false);

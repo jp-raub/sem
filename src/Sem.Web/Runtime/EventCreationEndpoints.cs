@@ -24,6 +24,10 @@ public sealed class EventAdminOptions
     public int QuestionSaveUserPermitLimit { get; set; } = 30;
     /// <summary>プロフィール設問の保存（WP13 PR③）のユーザー別上限（暫定値）。</summary>
     public int ProfileQuestionSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>担当管理者の割当の保存（WP14 PR①）のユーザー別上限（暫定値）。</summary>
+    public int AdminAssignUserPermitLimit { get; set; } = 30;
+    /// <summary>担当管理者の候補検索（WP14 PR①）のユーザー別上限（暫定値）。</summary>
+    public int AdminCandidateUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -51,6 +55,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventPhaseEditService>();
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventQuestionEditService>();
+        services.AddScoped<EventAdminAssignService>();
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
