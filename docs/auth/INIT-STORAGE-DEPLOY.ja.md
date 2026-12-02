@@ -1,0 +1,45 @@
+# init-storage の配備先での実行手順（案・要確認つき）
+
+[INIT-STORAGE](INIT-STORAGE.ja.md) のコマンドを、コンテナ配備（DXPのsem-devなど）で実行するための**手順の案**。**実行はユーザー作業**（実volume・実DB・鍵に触れるため。AIは実行しない）。未確認の前提は「要確認」として分ける。秘密値・実メール・実パスはチャット・PR・Notionへ貼らない。
+
+## 配置の考え方
+
+`deploy/Dockerfile` は `USER app`、`/data/keys` を作成して `/data` を `app` の所有にする。自動更新（sem-cd）は「`/data` のマウントがちょうど1つ」を要求し、停止中に `/data` を丸ごとバックアップする。このため、DB・鍵・保全先は**すべて `/data` の中**に置く。
+
+| 環境変数 | 値の案 | 備考 |
+|---|---|---|
+| `SEM_AUTH_DATABASE` | `/data/db/sem.sqlite` | `/data/db` は初回に作られる |
+| `SEM_AUTH_KEYS_DIRECTORY` | `/data/keys` | 既存の空ディレクトリのままでよい |
+| `SEM_AUTH_BACKUP_DIRECTORY` | `/data/backup` | 初回に作られる。DB・鍵ディレクトリの内側・外側のどちらにも置けない制約に合う |
+| `SEM_AUTH_ORIGIN` | 公開Origin | 値は共有しない |
+| `SEM_APPLICATION_MODE` | `authenticated` | init-storage・setup-privileged の実行時に必要 |
+
+DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ出す必要があり、sem-cdの前提（マウント1つ）と合わないため採らない。
+
+## 手順の案
+
+1. **事前確認（読み取りのみ）**：稼働中のイメージdigest、`/data` のマウント、現在の環境変数名（値は不要）を確認する。`sem-cd status` で更新が止まっていないことを見る。
+2. **自動更新を一時停止する**：`sudo sem-cd pause`。`paused=true` を確認する。
+3. **アプリを停止する**：初期化はアプリ稼働中（lease保持）だと `busy` で拒否される。sem-cdが管理するコンテナの停止方法は要確認（開発用の `compose.yaml` で停止・起動しない。別設定のコンテナを作ってしまうため）。
+4. **前提検査**：同じイメージ・同じvolume・`app` ユーザーの単発コンテナで `--check` を実行する。
+   ```
+   docker run --rm --user app -v <volume名>:/data --env-file <一時の環境ファイル> <稼働中と同じdigest> --host-operator init-storage --check
+   ```
+   `ready-to-initialize` なら次へ。拒否の理由コードは [INIT-STORAGE](INIT-STORAGE.ja.md) の表に従う。環境ファイルは実行後に必ず消す（秘密を含めない設定だけにする）。
+5. **初期化**：同じ形で `--confirm` を付けて実行する（`--check` は外す）。成功は `result=initialized migrations=<件数> keys=1`。
+6. **特権初期設定**：続けて `setup-privileged`（メール送信設定が必要）を実行する。手順は [PRIVILEGED-SETUP](PRIVILEGED-SETUP.ja.md)。
+7. **実認証へ切り替えて起動**：sem-cdの固定設定（root管理）に上記の環境変数を反映して起動し、`/health/ready` と起動ログに `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確認する。**固定設定の編集とsem-cdの再開手順は、既存の再設定手順に従う**（installerの再実行はしない）。
+8. 確認後に `sudo sem-cd resume`。`blocked=false`、`observed_running=true` を確認する。
+
+## 要確認（実機で答えが必要）
+
+- sem-cdが管理するコンテナの停止・起動方法と、固定設定（`deployment.private.json`）へ環境変数を渡す方法。
+- 現在の `SEM_APPLICATION_MODE`（demoのはず）と、公開OriginおよびプロキシのIP設定。
+- メール送信（SMTP）設定の有無。`setup-privileged` と、以後のメール確認に必要。
+- volumeの所有UID（`app`。.NETイメージでは通常1654）。bind mountの場合は `lost+found` の有無（あると `data-not-empty` で拒否される）。
+- `/data/backup` を置くと、sem-cdの更新時バックアップに保全スナップショットが含まれ、容量が増える（最大32式）。
+- 旧イメージへ戻すとmigrationが一致せず起動を拒否される。巻き戻しの運用を決める。
+
+## 未実施の区別
+
+この手順は**ローカルの合成検査とCIで検証したコマンド**に基づく案で、実機（DXP）・実volume・公開環境での実行は未実施。パスキーの実機ログインは、ここまでが完了してから別途確認する。
