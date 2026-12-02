@@ -1,4 +1,4 @@
-name: CD public runtime observation
+name: CD / 公開版の通知・稼働確認
 on:
   workflow_run:
     workflows: [CD verified image]

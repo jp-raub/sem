@@ -1,4 +1,4 @@
-name: 運用 / Claude Code
+name: 運用 / Claudeへの作業依頼
 
 on:
   issue_comment:
