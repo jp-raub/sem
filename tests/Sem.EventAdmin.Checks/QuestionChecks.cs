@@ -394,7 +394,7 @@ static class QuestionChecks
             var edNow = await Ed(m, E1); var vr = Ver(edNow); var cr = await Counts(h);
             var reqs = Enumerable.Range(0, 6).Select(i => (i % 2 == 0 ? m : a).Post(Path(E1), Req(vr, With(Ex(edNow), IdOf(edNow, Texts(edNow)[0]), x => x["text"] = $"同時{round}-{i}"))));
             var results = await Task.WhenAll(reqs);
-            Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 409) == 5, $"同時保存（{round + 1}回目）は成功1件・競合5件（最後の保存が黙って勝たない）");
+            Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 409) == 5, $"同時保存（{round + 1}回目）は成功1件・競合5件（最後の保存が黙って勝たない）。実際の応答コード: {string.Join(',', results.Select(r => r.Code).OrderBy(c => c))}");
             Check(Diff(cr, await Counts(h)) == "Audits:+1", "同時保存の監査は成功した1件分だけ");
             Check(Ver(results.Single(r => r.Code == 200).Json()) == Ver(await Ed(m, E1)), "成功応答は保存後の状態");
         }
