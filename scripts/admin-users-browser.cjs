@@ -208,9 +208,11 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.waitForSelector(`[data-account-row="${ADMIN}"]`);
    check(await admin.page.locator('#admin-users tbody tr').count() === 100, '前のページへ戻れる');
    // 既存の招待台帳（同じ画面）を壊さない。
-   check(await admin.page.locator('.invitation-admin-ledger').count() === 1 && await admin.page.locator('#unconnected-scope').textContent().then(t => t.includes('アカウント表の閲覧') && t.includes('演奏パートのプリセットの管理は接続済み') && t.includes('まだ接続していません')), '同じ画面の招待台帳と未接続範囲の案内が残る（プリセットは接続済みの表記）');
+   check(await admin.page.locator('.invitation-admin-ledger').count() === 1 && await admin.page.locator('#unconnected-scope').textContent().then(t => t.includes('アカウント表の閲覧') && t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('まだ接続していません')), '同じ画面の招待台帳と未接続範囲の案内が残る（プリセットは接続済みの表記）');
    // 合成認証ホストにはプリセットのAPIが無いため、プリセット区画は0件ではなく読込失敗として示し、編集入口を出さない（実製品ホストでの動作は event-admin-browser.cjs で確認）。
    check(await admin.page.locator('#admin-presets #retry-admin-presets').count() === 1 && (await admin.page.locator('#admin-presets [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#begin-site').count() === 0, 'プリセット区画は取得失敗を0件と偽らず、編集入口を出さない（合成ホストにAPIなし）');
+   // プロフィールの追加設問も同様（合成認証ホストにAPIが無い）。読取失敗は区画だけの失敗表示で、アカウント表・招待台帳・プリセット区画を消さない。
+   check(await admin.page.locator('#admin-profile-questions #retry-admin-profile-questions').count() === 1 && (await admin.page.locator('#admin-profile-questions [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#admin-profile-questions article,#add-profile-question,#begin-site').count() === 0 && await admin.page.locator('#admin-users table.account-table').count() === 1, 'プロフィールの追加設問区画は取得失敗を0件と偽らず、編集入口を出さず、他の区画を消さない（合成ホストにAPIなし）');
   }
 
   // ---- 3. 復旧が不可能な対象の入口は無効（特権・自分自身・停止中・メール未確認） ----
