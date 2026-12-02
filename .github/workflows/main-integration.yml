@@ -319,9 +319,9 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_PROFILE_SAVE: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: イベント作成UI（全体管理者）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
+      - name: イベント作成UI・サービス管理のプリセット／プロフィールの追加設問UI（全体管理者）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll

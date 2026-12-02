@@ -242,6 +242,11 @@ assert (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').exists()
 # 演奏パートのプリセット編集（WP11 PR②）：読取は既存の編集用GET、確定は全件置換の1要求（POST /api/ui/part-presets）。新しいJSファイルは作らず、下書きはメモリだけ。
 assert "'/api/ui/event-creation/editor'" in admin_view and "'/api/ui/part-presets'" in admin_view and 'operationId' in admin_view and 'SemEventView.createValid' in admin_view
 assert "SemAdminUsers.editing()" in (web/'ProductUI/authentication.js').read_text()  # 編集中は自動再取得・フォーカス復帰で下書きを上書きしない
+# プロフィールの追加設問（WP13 PR④）：読取は専用の編集用GET、確定は全件置換の1要求（POST /api/ui/profile-questions）。保存順はプリセット→設問。下書きはメモリだけ・「必須」は作らない・回答の値は読まない。
+assert "'/api/ui/profile-questions/editor'" in admin_view and "'/api/ui/profile-questions'" in admin_view and 'expectedVersion' in admin_view and 'profileQuestionVersion' in admin_view and 'hasAnswers' in admin_view and 'questionAnswered' in admin_view
+assert admin_view.index("label:'プリセット'")<admin_view.index("label:'プロフィールの追加設問'")  # 保存順：プリセット→プロフィールの追加設問（別の要求）
+assert 'readQuestions' in (web/'ProductUI/authentication.js').read_text() and 'questionsFailed' in (web/'ProductUI/authentication.js').read_text()  # 読取失敗は区画だけの失敗表示
+assert '必須' not in admin_view.split('// ---- プロフィールの追加設問（WP13 PR④） ----',1)[1].split('// ---- 復旧API ----',1)[0]  # 保存先の無い「必須」を作らない
 # 特権初期設定の確認リンクを開く画面の接続（WP05 PR④c）。専用ビュー（setup-view.js）は /api/setup/* の確認・状態・options・完了だけを呼ぶ。初期設定の開始（作成・発行）は画面にもHTTPにも無い（運用者コマンドだけ）。
 setup_view=(web/'ProductUI/setup-view.js').read_text()
 assert 'navigator.credentials.create' in setup_view and 'PublicKeyCredential.parseCreationOptionsFromJSON' in setup_view and 'toJSON()' in setup_view

@@ -2,6 +2,7 @@
 // サービス管理（#/admin/users）のアカウント表（閲覧専用）と、管理者が復旧（認証リセット）を始める操作を、
 // 読み取り投影 /api/ui/admin/users と復旧API /api/admin/recovery/*（WP05 PR①）へ接続する（WP05 PR④b）。
 // 固定mockの account-management.js のDOM（表・role-tags・account-name・モーダルの fieldset／認証リセットの追加確認）を使い、模擬の保存・ブラウザー保存領域の利用は移植しない。
+// 同じ画面の「演奏パートのプリセット」（WP11 PR②）と「プロフィールの追加設問」（WP13 PR④）は、1つの編集モードで下書きにし、プリセット→プロフィール設問の順に別の要求で確定する。
 // プロフィール編集・権限変更・アカウント削除は未接続（無効）と明示する。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・コンソールへ出さず、
 // 復旧の操作は下書き・保存／取消の状態に触れない即時操作として扱う（他の未保存設定を確定せず、取消・再読込で取り消さない）。
 window.SemAdminUsers=(()=>{
@@ -24,7 +25,7 @@ window.SemAdminUsers=(()=>{
  const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function';
  let env=null,gen=0,controller=null,flow=null,notice='';
  // 演奏パートのプリセットの状態（編集モードの下書き・保存の状態）と、その編集モーダル。
- let site=null,pmodal=null,presetNotice='',suppressUntil=0,helpCatalogue=null,helpTip=null;
+ let site=null,pmodal=null,presetNotice='',questionNotice='',suppressUntil=0,helpCatalogue=null,helpTip=null;
 
  // ---- 読み取り投影 ----
  function valid(v){
@@ -57,8 +58,8 @@ window.SemAdminUsers=(()=>{
  }
  function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
  // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
- // presets は {presets,version}（読取失敗は presetsFailed）。編集モード中は読み直さず（presets を渡さず）、下書きを保つ。
- function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,presets,presetsFailed}){
+ // presets は {presets,version}（読取失敗は presetsFailed）、questions は {questions,version}（読取失敗は questionsFailed）。編集モード中は読み直さず（渡さず）、下書きを保つ。
+ function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,presets,presetsFailed,questions,questionsFailed}){
   env={app,esc,dateText,actor,page,setPage,reload,unauthorized};
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
   anchor.insertAdjacentHTML('afterend',failed||!v?failedPanel():panel(v));notice='';
@@ -66,7 +67,7 @@ window.SemAdminUsers=(()=>{
   app.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});
   const prev=app.querySelector('#admin-users-prev'),next=app.querySelector('#admin-users-next');
   if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
-  mountPresets(app,presets,presetsFailed);
+  mountSite(app,presets,presetsFailed,questions,questionsFailed);
  }
 
  // ---- 演奏パートのプリセット（WP11 PR②） ----
@@ -85,12 +86,14 @@ window.SemAdminUsers=(()=>{
  const attr=k=>String(k).replace(/["\\]/g,'\\$&');
  const norm=t=>t.trim().toUpperCase();
  const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?r:(r&3|8)).toString(16);});
- const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null});
+ const qfresh=()=>({base:null,failed:false,draft:null,deleted:[],seq:0,unknown:false,pending:null,conflict:false});
+ const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null,q:qfresh()});
  const toDraft=list=>list.map(p=>({key:p.id,id:p.id,name:p.name,category:p.category,orig:{name:p.name,category:p.category}}));
  const wire=d=>d.map(x=>({id:x.id,name:x.name.trim(),category:x.category}));
  const baseWire=b=>b.presets.map(x=>({id:x.id,name:x.name,category:x.category}));
  const dirty=()=>!!site?.draft&&JSON.stringify(wire(site.draft))!==JSON.stringify(baseWire(site.base));
- const locked=()=>!!site&&(site.busy||site.unknown);
+ const anyUnknown=()=>!!site&&(site.unknown||site.q.unknown);
+ const locked=()=>!!site&&(site.busy||anyUnknown());
  // 保存前の事前検査（サーバーが最終判断）。問題が無ければ空文字。
  function listError(d){
   if(d.length>PRESET_MAX)return 'count';
@@ -120,17 +123,21 @@ window.SemAdminUsers=(()=>{
   return `<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2><p class="tiny muted">イベント作成時にコピーされます。変更しても既存イベントの定義は変わりません。</p>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${esc(presetNotice)}</p>`:''}${editing&&s.conflict?`<div class="actions"><button type="button" id="preset-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-part-definition" class="primary" type="button" ${lock?'disabled':''}>＋ 演奏パートを追加</button>`:''}<div class="table-wrap"><table><thead><tr><th>パート名</th><th>分類</th>${editing?'<th>操作</th>':''}</tr></thead><tbody>${presetRows(list,editing,lock)}</tbody></table></div>${list.length===0?'<p class="tiny muted" id="admin-presets-empty">プリセットはありません（イベントは追加パートだけでも作成できます）。</p>':''}</section>`;
  }
  const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
- function mountPresets(app,presets,presetsFailed){
+ function mountSite(app,presets,presetsFailed,questions,questionsFailed){
   if(!site)site=fresh();
-  if(!site.editing){site.base=presets||null;site.failed=presetsFailed===true||!presets;site.draft=null;}
+  if(!site.editing){
+   site.base=presets||null;site.failed=presetsFailed===true||!presets;site.draft=null;
+   const q=site.q;q.base=questions||null;q.failed=questionsFailed===true||!questions;q.draft=null;q.deleted=[];
+  }
   const users=app.querySelector('#admin-users');if(!users)return;
-  users.insertAdjacentHTML('afterend',site.failed?presetFailedPanel():presetPanel());
-  presetNotice='';
+  users.insertAdjacentHTML('afterend',(site.failed?presetFailedPanel():presetPanel())+(site.q.failed?questionFailedPanel():questionPanel()));
+  presetNotice='';questionNotice='';
   app.querySelector('#retry-admin-presets')?.addEventListener('click',()=>env.reload());
-  bindPresets();
+  app.querySelector('#retry-admin-profile-questions')?.addEventListener('click',()=>env.reload());
+  bindPresets();bindQuestions();
   const heading=app.querySelector('.heading');
   if(site.editing){mountBar();lockOthers();paintBar();}
-  else if(!site.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定を編集</button>');$('#begin-site').onclick=enter;}
+  else if(!site.failed&&!site.q.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定を編集</button>');$('#begin-site').onclick=enter;}
  }
  function bindPresets(){
   const root=$('#admin-presets');if(!root||!site?.editing)return;
@@ -153,15 +160,21 @@ window.SemAdminUsers=(()=>{
   });
   root.querySelectorAll('[data-definition-move]').forEach(b=>{b.onclick=()=>{const [i,n]=b.dataset.definitionMove.split(',').map(Number);const key=site.draft[i]?.key;if(key)moveBy(key,n);};});
  }
+ // 区画（プリセット・プロフィールの追加設問）を、現在の状態で描き直す。
+ function replacePanels(){
+  for(const [sel,html] of [['#admin-presets',presetPanel],['#admin-profile-questions',questionPanel]]){
+   const old=$(sel);if(!old)continue;const t=document.createElement('template');t.innerHTML=html();old.replaceWith(t.content.firstElementChild);
+  }
+  bindPresets();bindQuestions();
+ }
  // 下書きの変更後に、区画と編集barを描き直す。focus は描き直し後に戻す先のセレクター。
  function sync(focus){
   if(!site?.editing)return;
-  const old=$('#admin-presets');if(!old)return;
-  const t=document.createElement('template');t.innerHTML=presetPanel();old.replaceWith(t.content.firstElementChild);
-  bindPresets();paintBar();
+  if(!$('#admin-presets'))return;
+  replacePanels();paintBar();
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
  }
- const IDLE='プリセットの追加・改名・分類変更・削除・並び替えは下書きです。「変更を保存」で確定します。サイト名・プロフィール設問・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。';
+ const IDLE='プリセットとプロフィールの追加設問の追加・改名・使用停止・削除・並び替えは下書きです。「変更を保存」で、プリセット、プロフィールの追加設問の順に確定します。サイト名・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
   const bar=document.createElement('div');bar.className='edit-bar';
@@ -171,32 +184,35 @@ window.SemAdminUsers=(()=>{
  function paintBar(){
   const s=site,label=$('#dirty-label'),commit=$('#commit-edit'),cancel=$('#cancel-edit'),status=$('#edit-status');
   if(!s?.editing||!label||!commit)return;
-  label.textContent=s.busy?'保存しています':s.unknown?'保存結果を確認できていません':dirty()?'プリセットに未保存の変更があります':'変更はありません';
-  commit.disabled=!(dirty()||s.unknown)||s.busy;commit.textContent=s.unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
+  const dirtyParts=[dirty()&&'プリセット',qDirty()&&'プロフィールの追加設問'].filter(Boolean),unknown=anyUnknown();
+  label.textContent=s.busy?'保存しています':unknown?'保存結果を確認できていません':dirtyParts.length?dirtyParts.join('・')+'に未保存の変更があります':'変更はありません';
+  commit.disabled=!(dirtyParts.length||unknown)||s.busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
   status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
  }
- // 編集モード中は、プリセット以外の操作（アカウントの閲覧・復旧、招待台帳）を無効にし、未接続の範囲を明示する。
+ // 編集モード中は、プリセット・プロフィールの追加設問以外の操作（アカウントの閲覧・復旧、招待台帳）を無効にし、未接続の範囲を明示する。
  function lockOthers(){
   const root=env.app;
   root.querySelectorAll('#admin-users button,.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
   const scope=root.querySelector('#unconnected-scope');
-  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、プリセットだけを下書きにできます。アカウントの閲覧・復旧と招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。サイト名・プロフィール設問・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。</p>');
+  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、プリセットとプロフィールの追加設問だけを下書きにできます。アカウントの閲覧・復旧と招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。サイト名・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。</p>');
  }
  function enter(){
-  if(!site||site.editing||site.failed||!site.base||dialog().open)return;
-  Object.assign(site,{editing:true,draft:toDraft(site.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';
+  if(!site||site.editing||site.failed||!site.base||site.q.failed||!site.q.base||dialog().open)return;
+  Object.assign(site,{editing:true,draft:toDraft(site.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';
+  Object.assign(site.q,{draft:toQDraft(site.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
   $('#begin-site')?.remove();mountBar();lockOthers();sync('#add-part-definition');
  }
  // 編集モードを終える。下書きを捨て、最新の保存済みの内容を読み直す（reload が全体を描き直す）。
  function leave(){
   if(!site)return;site.editing=false;site.draft=null;site.pending=null;site.unknown=false;site.conflict=false;site.note=null;
+  Object.assign(site.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});
   document.querySelector('.edit-bar')?.remove();
-  const old=$('#admin-presets');if(old&&site.base){const t=document.createElement('template');t.innerHTML=presetPanel();old.replaceWith(t.content.firstElementChild);}
+  if(site.base&&site.q.base)replacePanels();
   env?.reload();
  }
  function cancelEdit(){
   if(!site?.editing||site.busy)return;
-  if(site.unknown)presetNotice='キャンセルしました。直前の保存の結果は確認できていません。表示は最新の保存済みの内容です。';
+  if(anyUnknown())presetNotice='キャンセルしました。直前の保存の結果は確認できていません。表示は最新の保存済みの内容です。';
   leave();
  }
 
@@ -230,9 +246,9 @@ window.SemAdminUsers=(()=>{
    b.onclick=e=>{e.preventDefault();show();};b.onfocus=show;b.onmouseenter=show;b.onblur=hide;b.onmouseleave=hide;
   }
  }
+ const field=(name,required,key,html)=>`<label data-field-extra="" data-explicit-required="false"><span class="compact-caption">${name}<span class="field-status${required?' required':''}">${required?'必須':'任意'}</span></span><span class="field-help" data-help-key="${key}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span>${html}</label>`;
  function presetForm(item){
   const {esc}=env,cat=item?.category||'Sing';
-  const field=(name,required,key,html)=>`<label data-field-extra="" data-explicit-required="false"><span class="compact-caption">${name}<span class="field-status${required?' required':''}">${required?'必須':'任意'}</span></span><span class="field-help" data-help-key="${key}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span>${html}</label>`;
   return field('パート名',true,'part.name',`<input name="name" maxlength="40" required value="${esc(item?.name||'')}">`)
    +field('分類',false,'part.category',`<select name="category"><option value="Sing" ${cat==='Sing'?'selected':''}>${CAT.Sing}</option><option value="Play" ${cat==='Play'?'selected':''}>${CAT.Play}</option></select>`)
    +'<p class="tiny muted">プリセットの変更は、これから作成するイベントにだけ反映します。既存イベントのパート定義は変更しません。最後の「変更を保存」で確定します。</p>';
@@ -240,7 +256,7 @@ window.SemAdminUsers=(()=>{
  function openPreset(key,origin){
   const d=dialog();if(!site?.editing||locked()||d.open||flow||pmodal)return;
   const item=key?site.draft.find(x=>x.key===key):null;if(key&&!item)return;
-  pmodal={key,stage:'edit',origin:origin||$('#add-part-definition'),done:null};
+  pmodal={kind:'preset',key,stage:'edit',origin:origin||$('#add-part-definition'),done:null};
   d.dataset.adminUsersEditor='true';
   chrome(item?'演奏パートを編集':'演奏パートを追加',presetForm(item),'下書きに反映',true);
   if(item)$('#dialog-body').insertAdjacentHTML('beforeend','<div class="row-delete-area"><button type="button" id="delete-preset-in-modal" class="danger">このプリセットを削除</button><p class="tiny muted">変更は新規イベント用です。既存イベントのパート定義は変更しません。最後の保存で確定します。</p></div>');
@@ -270,44 +286,79 @@ window.SemAdminUsers=(()=>{
   if(site?.editing){sync(m.done||null);if(!m.done&&m.origin?.isConnected)m.origin.focus({preventScroll:true});}
  }
 
- // ---- 保存（全件置換の1要求） ----
- async function postPresets(body){
+ // ---- 保存（プリセット→プロフィールの追加設問。それぞれ全件置換の1要求） ----
+ async function postJson(url,body){
   const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});
   if(c.status===401)return {status:401};
   if(!c.ok)return {status:0};
   const token=(await c.json()).token;if(typeof token!=='string')return {status:0};
-  const r=await fetch('/api/ui/part-presets',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body});
+  const r=await fetch(url,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body});
   let json=null;try{const t=await r.text();if(t.length<=1048576)json=JSON.parse(t);}catch{json=null;}
   return {status:r.status,json};
  }
  const UNKNOWN='保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。';
+ // 保存の対象（保存順）。st＝その対象の保存状態（pending・unknown・conflict）。apply は正しい成功応答のときだけ保存済みの内容へ置き換えて true。
+ function parts(){
+  const s=site,q=s.q;
+  return [
+   {label:'プリセット',st:s,dirty,check:()=>listError(s.draft),messages:PF,
+    build:()=>JSON.stringify({operationId:uuid(),version:s.base.version,presets:wire(s.draft)}),post:b=>postJson('/api/ui/part-presets',b),
+    apply:r=>{
+     if(!(r.status===200&&r.json&&Object.keys(r.json).sort().join(',')==='presets,version'&&window.SemEventView.createValid(r.json)&&r.json.version>=s.base.version))return false;
+     const saved=r.json.presets.map(p=>({id:p.id,name:p.name,category:p.category}));
+     Object.assign(s,{base:{presets:saved,version:r.json.version},draft:toDraft(saved),pending:null,unknown:false,conflict:false});
+     presetNotice=`プリセットを保存しました（${saved.length}件）。開いたままのイベント作成画面は、開き直すと最新のプリセットになります。`;return true;
+    },
+    conflict:r=>r.json?.code==='presetVersion'?'パートのプリセットは他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。':null},
+   {label:'プロフィールの追加設問',st:q,dirty:qDirty,check:()=>qListError(q.draft),messages:QF,
+    build:()=>JSON.stringify({operationId:uuid(),expectedVersion:q.base.version,questions:qWire(q.draft),deleted:[...q.deleted]}),post:b=>postJson('/api/ui/profile-questions',b),
+    apply:r=>{
+     if(!(r.status===200&&qValid(r.json)))return false;
+     const saved=qRead(r.json);
+     Object.assign(q,{base:saved,draft:toQDraft(saved.questions),deleted:[],pending:null,unknown:false,conflict:false});
+     questionNotice=`プロフィールの追加設問を保存しました（${saved.questions.length}件）。本人のプロフィール画面は、開き直すと最新の設問になります。`;return true;
+    },
+    conflict:r=>r.json?.code==='profileQuestionVersion'?'プロフィールの追加設問は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。':r.json?.code==='questionAnswered'?QF.answered+'（他の操作で回答が付いた可能性があります）「最新を読み込む」で回答の状況を確認してください。':null}
+  ];
+ }
  async function commit(){
-  const s=site;if(!s?.editing||s.busy||!(dirty()||s.unknown))return;
-  if(!s.unknown||!s.pending){
-   const code=listError(s.draft);if(code){s.note={text:PF[code]+' 下書きは保持しています。',error:true};paintBar();return;}
-   const operationId=uuid();s.pending=JSON.stringify({operationId,version:s.base.version,presets:wire(s.draft)});
+  const s=site;if(!s?.editing||s.busy||!(dirty()||qDirty()||anyUnknown()))return;
+  const list=parts();
+  // 事前検査（サーバーが最終判断）。結果不明の再送は、検査済みの同じ内容をそのまま送る。
+  for(const p of list){
+   if(p.st.unknown&&p.st.pending||!p.dirty())continue;
+   const code=p.check();if(code){s.note={text:`${p.label}：${p.messages[code]} 下書きは保持しています。`,error:true};paintBar();return;}
   }
   s.busy=true;s.note=null;sync(null);
-  let r;try{r=await postPresets(s.pending);}catch{r={status:0};}
-  if(site!==s||!s.editing)return; // 送信中に破棄された（失効・移動）。結果は表示しない。
-  s.busy=false;
-  const fail=(text,extra)=>{s.unknown=false;s.pending=null;s.note={text:text+' 下書きは保持しています。',error:true};Object.assign(s,extra||{});sync(null);};
-  if(r.status===401){env.unauthorized();return;}
-  if(r.status===200&&r.json&&Object.keys(r.json).sort().join(',')==='presets,version'&&window.SemEventView.createValid(r.json)&&r.json.version>=s.base.version){
-   const saved=r.json.presets.map(p=>({id:p.id,name:p.name,category:p.category}));
-   presetNotice=`プリセットを保存しました（${saved.length}件）。開いたままのイベント作成画面は、開き直すと最新のプリセットになります。`;
-   Object.assign(s,{base:{presets:saved,version:r.json.version},editing:false,draft:null,pending:null,unknown:false,conflict:false,note:null});
-   document.querySelector('.edit-bar')?.remove();
-   const old=$('#admin-presets');if(old){const t=document.createElement('template');t.innerHTML=presetPanel();old.replaceWith(t.content.firstElementChild);}
-   env.reload();return;
+  const saved=[];
+  for(const [i,p] of list.entries()){
+   const st=p.st;
+   if(!st.pending){if(!p.dirty())continue;st.pending=p.build();}
+   let r;try{r=await p.post(st.pending);}catch{r={status:0};}
+   if(site!==s||!s.editing)return; // 送信中に破棄された（失効・移動）。結果は表示しない。
+   if(r.status===401){env.unauthorized();return;}
+   if(p.apply(r)){saved.push(p.label);continue;}
+   // この対象で止まる。保存済みの対象と未送信の対象を明示する。
+   s.busy=false;
+   const rest=list.slice(i+1).filter(x=>x.dirty()).map(x=>x.label);
+   const prefix=(saved.length?`${saved.join('・')}は保存済みです。`:'')+(rest.length?`${rest.join('・')}は送信していません（未保存）。`:'');
+   const fail=(text,extra)=>{st.unknown=false;st.pending=null;Object.assign(st,extra||{});s.note={text:`${p.label}：${text} ${prefix}下書きは保持しています。`.replace(/\s+/g,' '),error:true};sync(null);};
+   if(r.status===400)return fail(p.messages[r.json?.code]||p.messages.body);
+   if(r.status===403)return fail('この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。');
+   if(r.status===409){
+    const text=p.conflict(r);
+    if(text)return fail(text,{conflict:true});
+    return fail('この操作番号は別の内容で使用済みです。内容を確認して、もう一度保存してください。');
+   }
+   if(r.status===429)return fail('操作が多すぎます。しばらく待ってからもう一度お試しください。');
+   // 通信失敗・5xx・不正な成功応答＝結果不明。保存済みの可能性があるため成功と断定せず、同じoperationId・同じ内容で確認する。編集は確認が済むまで止める。
+   st.unknown=true;s.note={text:`${p.label}：${UNKNOWN}${prefix?' '+prefix:''}`,error:true};sync(null);return;
   }
-  if(r.status===400)return fail(PF[r.json?.code]||PF.body);
-  if(r.status===403)return fail('この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。');
-  if(r.status===409&&r.json?.code==='presetVersion')return fail('パートのプリセットは他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。',{conflict:true});
-  if(r.status===409)return fail('この操作番号は別の内容で使用済みです。内容を確認して、もう一度保存してください。');
-  if(r.status===429)return fail('操作が多すぎます。しばらく待ってからもう一度お試しください。');
-  // 通信失敗・5xx・不正な成功応答＝結果不明。保存済みの可能性があるため成功と断定せず、同じoperationId・同じ内容で確認する。編集は確認が済むまで止める。
-  s.unknown=true;s.note={text:UNKNOWN,error:true};sync(null);
+  // すべて保存できた。編集モードを終え、最新の保存済みの内容を読み直す。
+  s.busy=false;Object.assign(s,{editing:false,draft:null,pending:null,unknown:false,conflict:false,note:null});
+  Object.assign(s.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});
+  document.querySelector('.edit-bar')?.remove();replacePanels();
+  env.reload();
  }
  // 他の画面・操作で版が進んだとき、明示的に最新を読み込み、下書きを重ねる（自動では上書きしない）。
  async function reloadLatest(){
@@ -330,6 +381,159 @@ window.SemAdminUsers=(()=>{
   for(const p of latest.presets)if(!have.has(p.id)&&!old.has(p.id))next.push(toDraft([p])[0]); // 他の操作で追加された項目
   Object.assign(s,{draft:next,base:latest,busy:false,conflict:false,pending:null,note:{text:'最新のプリセットを読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
   sync('#add-part-definition');
+ }
+
+ // ---- プロフィールの追加設問（WP13 PR④） ----
+ const QT={Text:'自由記述',YesNo:'YES / NO'},QUESTION_MAX=50;
+ // 項目別の固定文言（サーバーの検証コード text・type・count・questionId・body と対応。入力値は含めない）。
+ const QF={
+  text:'質問文は1〜200字で入力してください（改行・制御文字は使えません）。',
+  type:'回答形式は「自由記述」「YES / NO」から選んでください。形式は作成後に変更できません。',
+  count:'プロフィールの追加設問は50件までです。',
+  questionId:'削除された、または存在しない設問が含まれています。「最新を読み込む」で確認してください。',
+  answered:'回答があるため削除できません。使用停止にしてください。',
+  body:'入力内容を確認してください。',questions:'入力内容を確認してください。',deleted:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',enabled:'入力内容を確認してください。'
+ };
+ const textOk=t=>t.length>=1&&t.length<=200&&!/[\u0000-\u001f\u007f-\u009f]/.test(t)&&!LONE.test(t);
+ const toQDraft=list=>list.map(x=>({key:x.id,id:x.id,text:x.text,type:x.type,enabled:x.enabled,hasAnswers:x.hasAnswers,orig:{text:x.text,enabled:x.enabled}}));
+ const qWire=d=>d.map(x=>({id:x.id,text:x.text.trim(),type:x.type,enabled:x.enabled}));
+ const qBaseWire=b=>b.questions.map(x=>({id:x.id,text:x.text,type:x.type,enabled:x.enabled}));
+ const qDirty=()=>{const q=site?.q;return !!q?.draft&&!!q.base&&(q.deleted.length>0||JSON.stringify(qWire(q.draft))!==JSON.stringify(qBaseWire(q.base)));};
+ function qListError(d){
+  if(d.length>QUESTION_MAX)return 'count';
+  if(!d.every(x=>textOk(x.text.trim())))return 'text';
+  return d.every(x=>x.type==='Text'||x.type==='YesNo')?'':'type';
+ }
+ // 編集用読取（GET /api/ui/profile-questions/editor）の形式検査。回答の値は含まれない（hasAnswers の真偽だけ）。
+ function qValid(v){
+  if(!keys(v,'profileQuestionVersion,questions')||typeof v.profileQuestionVersion!=='string'||!/^[0-9a-f]{64}$/.test(v.profileQuestionVersion)||!Array.isArray(v.questions)||v.questions.length>QUESTION_MAX)return false;
+  const seen=new Set();
+  return v.questions.every(x=>{
+   if(!keys(x,'enabled,hasAnswers,id,text,type')||!id(x.id)||seen.has(x.id)||!text(x.text,200)||x.text.length<1||!['Text','YesNo'].includes(x.type)||typeof x.enabled!=='boolean'||typeof x.hasAnswers!=='boolean')return false;
+   seen.add(x.id);return true;
+  });
+ }
+ const qRead=v=>({questions:v.questions.map(x=>({id:x.id,text:x.text,type:x.type,enabled:x.enabled,hasAnswers:x.hasAnswers})),version:v.profileQuestionVersion});
+ async function readQuestions(signal){
+  const r=await fetch('/api/ui/profile-questions/editor',{cache:'no-store',credentials:'same-origin',signal});
+  if(r.status===401){const e=Error('unauthorized');e.unauthorized=true;throw e;}
+  if(!r.ok)throw Error('profile-questions');
+  const t=await r.text();if(t.length>1048576)throw Error('profile-questions');
+  const v=JSON.parse(t);if(!qValid(v))throw Error('profile-questions');
+  return qRead(v);
+ }
+ function questionItems(list,editing,lock){
+  const {esc}=env;
+  return list.map((x,i)=>{
+   const k=esc(x.key??x.id),info=`${QT[x.type]}・${x.enabled?'使用中':'停止中'}${editing&&!x.id?'・新規（未保存）':''}${editing&&x.hasAnswers?'・回答があるため削除できません。使用停止にしてください。':''}`;
+   if(!editing)return `<article class="profile-question-definition"><strong>${esc(x.text)}</strong><p class="tiny muted">${info}</p></article>`;
+   const move=(d,t,off)=>`<button type="button" class="compact" data-profile-question-move="${i},${d}" ${off||lock?'disabled':''}>${t}</button>`;
+   return `<article class="profile-question-definition" data-order-id="${k}"><button type="button" class="order-grip" title="ドラッグで並び替え。上下ボタンも利用できます" aria-label="ドラッグして並び替え" ${lock?'disabled':'draggable="true"'}>⠿</button><strong>${esc(x.text)}</strong><p class="tiny muted">${info}</p><div class="actions"><button type="button" class="compact" data-profile-question-edit="${k}" ${lock?'disabled':''}>編集</button><button type="button" class="compact" data-profile-question-toggle="${k}" ${lock?'disabled':''}>${x.enabled?'使用停止':'再開'}</button>${move(-1,'↑',i===0)}${move(1,'↓',i===list.length-1)}<button type="button" class="compact danger" data-profile-question-delete="${k}" ${lock||x.hasAnswers?'disabled':''}${x.hasAnswers?` title="${esc(QF.answered)}"`:''}>削除</button></div></article>`;
+  }).join('');
+ }
+ // 固定mock（completion.js・management.js）の最終DOMと同じ骨格。通知・競合時の「最新を読み込む」・0件の案内だけを製品側で足す。
+ function questionPanel(){
+  const {esc}=env,q=site.q,editing=site.editing,lock=locked(),list=editing?q.draft:q.base.questions;
+  return `<section class="panel" id="admin-profile-questions"><h2>プロフィールの追加設問</h2>${questionNotice?`<p id="admin-profile-questions-notice" class="notice" role="status">${esc(questionNotice)}</p>`:''}${editing&&q.conflict?`<div class="actions"><button type="button" id="profile-question-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-profile-question" class="compact" type="button" ${lock?'disabled':''}>＋ 設問を追加</button>`:''}${questionItems(list,editing,lock)}${list.length===0?'<p class="tiny muted" id="admin-profile-questions-empty">プロフィールの追加設問はありません。</p>':''}</section>`;
+ }
+ const questionFailedPanel=()=>`<section class="panel" id="admin-profile-questions"><h2>プロフィールの追加設問</h2>${questionNotice?`<p id="admin-profile-questions-notice" class="notice" role="status">${env.esc(questionNotice)}</p>`:''}<p role="alert">プロフィールの追加設問を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-profile-questions">再読み込み</button></section>`;
+ function bindQuestions(){
+  const root=$('#admin-profile-questions');if(!root||!site?.editing)return;
+  $('#add-profile-question').onclick=()=>openQuestion(null);
+  const reload=$('#profile-question-reload');if(reload)reload.onclick=reloadQuestions;
+  const items=[...root.querySelectorAll('article[data-order-id]')];
+  items.forEach(el=>{
+   const key=el.dataset.orderId,grip=el.querySelector('.order-grip');
+   el.addEventListener('dragstart',()=>{suppressUntil=Date.now()+800;});el.addEventListener('dragend',()=>{suppressUntil=Date.now()+300;});
+   if(locked())return;
+   let touch=false;
+   grip.ondragstart=ev=>{ev.dataTransfer.setData('application/sem-order',JSON.stringify({kind:'profile-question',id:key}));ev.dataTransfer.effectAllowed='move';};
+   el.ondragover=ev=>{ev.preventDefault();el.classList.add('order-target');};
+   el.ondragleave=()=>el.classList.remove('order-target');
+   el.ondrop=ev=>{ev.preventDefault();el.classList.remove('order-target');try{const data=JSON.parse(ev.dataTransfer.getData('application/sem-order'));if(data.kind==='profile-question')qMoveTo(data.id,key);}catch{/* 別の種類のドラッグは無視する */}};
+   grip.onpointerdown=ev=>{if(ev.pointerType!=='touch')return;touch=true;grip.setPointerCapture(ev.pointerId);};
+   grip.onpointerup=ev=>{if(!touch)return;touch=false;const target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('#admin-profile-questions [data-order-id]');if(target&&items.includes(target))qMoveTo(key,target.dataset.orderId);};
+  });
+  root.querySelectorAll('[data-profile-question-edit]').forEach(b=>{b.onclick=()=>{if(Date.now()<suppressUntil)return;openQuestion(b.dataset.profileQuestionEdit,b);};});
+  root.querySelectorAll('[data-profile-question-toggle]').forEach(b=>{b.onclick=()=>qToggle(b.dataset.profileQuestionToggle);});
+  root.querySelectorAll('[data-profile-question-delete]').forEach(b=>{b.onclick=()=>{if(Date.now()<suppressUntil)return;openQuestion(b.dataset.profileQuestionDelete,b,true);};});
+  root.querySelectorAll('[data-profile-question-move]').forEach(b=>{b.onclick=()=>{const [i,n]=b.dataset.profileQuestionMove.split(',').map(Number);const key=site.q.draft[i]?.key;if(key)qMoveBy(key,n);};});
+ }
+ const qSel=(key,part)=>`#admin-profile-questions [data-order-id="${attr(key)}"] ${part}`;
+ function qToggle(key){
+  const q=site?.q;if(!q?.draft||locked())return;const x=q.draft.find(y=>y.key===key);if(!x)return;
+  x.enabled=!x.enabled;site.note=null;sync(qSel(key,'[data-profile-question-toggle]'));
+ }
+ function qMoveBy(key,n){
+  const d=site?.q.draft,i=d?d.findIndex(x=>x.key===key):-1,j=i+n;if(i<0||j<0||j>=d.length||locked())return;
+  [d[i],d[j]]=[d[j],d[i]];site.note=null;
+  sync(null);(document.querySelector(qSel(key,`[data-profile-question-move$=",${n}"]:not([disabled])`))||document.querySelector(qSel(key,'[data-profile-question-move]')))?.focus({preventScroll:true});
+ }
+ function qMoveTo(from,target){
+  const d=site?.q.draft;if(!d||locked())return;const a=d.findIndex(x=>x.key===from),b=d.findIndex(x=>x.key===target);if(a<0||b<0||a===b)return;
+  const [row]=d.splice(a,1);d.splice(b,0,row);site.note=null;sync(null);
+ }
+ function questionForm(item){
+  const {esc}=env;
+  return field('質問文',true,'question.text',`<input name="Text" maxlength="200" required value="${esc(item?.text||'')}">`)
+   +field('形式',false,'question.type',`<select name="Type" ${item?'disabled':''}><option value="Text">自由記述</option><option value="YesNo" ${item?.type==='YesNo'?'selected':''}>YES / NO</option></select>`)
+   +'<p class="tiny muted">ユーザーのプロフィールに表示する設問です。回答形式は作成後に変更できません。</p>';
+ }
+ // 追加・編集・削除の確認（del）。下書きへ反映するだけで、保存は編集barの「変更を保存」。
+ function openQuestion(key,origin,del){
+  const d=dialog();if(!site?.editing||locked()||d.open||flow||pmodal)return;
+  const item=key?site.q.draft.find(x=>x.key===key):null;if(key&&!item||del&&item.hasAnswers)return;
+  pmodal={kind:'question',key,stage:del?'delete':'edit',origin:origin||$('#add-profile-question'),done:null};
+  d.dataset.adminUsersEditor='true';
+  if(del){chrome('プロフィール設問を削除','<p>回答のない設問を削除しますか？</p>','下書きで削除',true);d.showModal();return;}
+  chrome(item?'プロフィール設問を編集':'プロフィール設問を追加',questionForm(item),'下書きに反映',true);
+  bindHelp($('#dialog-body'));
+  d.showModal();$('#dialog-body [name=Text]').focus();
+ }
+ function questionSubmit(){
+  const m=pmodal;if(!m)return;
+  if(!site?.editing||locked()){dialog().close();return;}
+  const q=site.q;
+  if(m.stage==='delete'){
+   const i=q.draft.findIndex(x=>x.key===m.key);
+   if(i>=0&&!q.draft[i].hasAnswers){const [x]=q.draft.splice(i,1);if(x.id)q.deleted.push(x.id);}
+   site.note=null;m.done='#add-profile-question';dialog().close();closePreset();return;
+  }
+  const body=$('#dialog-body'),value=body.querySelector('[name=Text]').value.trim(),type=m.key?q.draft.find(x=>x.key===m.key)?.type:body.querySelector('[name=Type]').value;
+  const error=!textOk(value)?QF.text:type!=='Text'&&type!=='YesNo'?QF.type:!m.key&&q.draft.length>=QUESTION_MAX?QF.count:'';
+  if(error){$('#modal-error').textContent=error;return;}
+  if(m.key){const x=q.draft.find(y=>y.key===m.key);if(x)x.text=value;m.done=qSel(m.key,'[data-profile-question-edit]');}
+  else{const key='pq-new:'+(++q.seq);q.draft.push({key,id:null,text:value,type,enabled:true,hasAnswers:false,orig:null});m.done=qSel(key,'[data-profile-question-edit]');}
+  site.note=null;dialog().close();closePreset();
+ }
+ // 他の画面・操作で版が進んだ、または回答が付いたとき、明示的に最新を読み込み、下書きを重ねる（自動では上書きしない）。
+ async function reloadQuestions(){
+  const s=site,q=s?.q;if(!s?.editing||locked())return;
+  s.busy=true;sync(null);let latest;
+  try{latest=await readQuestions();}catch(e){
+   if(site!==s||!s.editing)return;s.busy=false;
+   if(e.unauthorized){env.unauthorized();return;}
+   s.note={text:'最新のプロフィールの追加設問を読み込めませんでした。下書きは保持しています。時間をおいてもう一度お試しください。',error:true};sync(null);return;
+  }
+  if(site!==s||!s.editing)return;
+  const old=new Set(q.base.questions.map(x=>x.id)),lat=new Map(latest.questions.map(x=>[x.id,x])),have=new Set(q.draft.filter(x=>x.id).map(x=>x.id));
+  const next=q.draft.map(x=>{
+   if(!x.id)return x;
+   const l=lat.get(x.id);
+   if(!l)return {...x,key:'pq-new:'+(++q.seq),id:null,hasAnswers:false,orig:null}; // 他の操作で削除された項目は、下書きの内容を新規として残す
+   const untouched=x.orig&&x.text===x.orig.text&&x.enabled===x.orig.enabled;
+   return {...x,text:untouched?l.text:x.text,enabled:untouched?l.enabled:x.enabled,type:l.type,hasAnswers:l.hasAnswers,orig:{text:l.text,enabled:l.enabled}};
+  });
+  let restored=0;
+  const deleted=q.deleted.filter(id=>{const l=lat.get(id);if(!l)return false; // 他の操作ですでに削除された
+   if(l.hasAnswers){ // 他の操作で回答が付いた設問は削除できない。削除を取り消して下書きへ戻す
+    restored++;const at=latest.questions.findIndex(x=>x.id===id),prev=latest.questions.slice(0,at).reverse().find(x=>next.some(y=>y.id===x.id));
+    const row=toQDraft([l])[0],pos=prev?next.findIndex(y=>y.id===prev.id)+1:0;next.splice(pos,0,row);return false;}
+   return true;});
+  for(const x of latest.questions)if(!have.has(x.id)&&!old.has(x.id)&&!deleted.includes(x.id)&&!next.some(y=>y.id===x.id))next.push(toQDraft([x])[0]); // 他の操作で追加された項目
+  Object.assign(q,{draft:next,deleted,base:latest,conflict:false,pending:null});
+  Object.assign(s,{busy:false,note:{text:'最新のプロフィールの追加設問を読み込み、下書きを重ねました。'+(restored?'回答が付いた設問は削除から外し、使用停止にできます。':'')+'内容を確認して「変更を保存」してください。'}});
+  sync('#add-profile-question');
  }
 
  // ---- 復旧API ----
@@ -485,7 +689,7 @@ window.SemAdminUsers=(()=>{
   }catch(e){if(g!==gen)return;if(e.unauthorized){env.unauthorized();return;}f.stage='error';chrome('ユーザーアカウントの管理','<p role="alert">現在権限・対象の状態を確認できません。閉じて再読み込みしてください。</p>','閉じる',false);}
  }
  function submit(){
-  if(pmodal){presetSubmit();return;}
+  if(pmodal){pmodal.kind==='question'?questionSubmit():presetSubmit();return;}
   const f=flow;if(!f||f.busy)return;
   if(f.stage==='reset')doReset(f);else if(f.stage==='cancel')doCancel(f);else dialog().close();
  }
@@ -496,8 +700,8 @@ window.SemAdminUsers=(()=>{
   if(f.changed)env?.reload();
   if(f.origin?.isConnected)f.origin.focus({preventScroll:true});
  }
- function reset(){gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';helpTip?.remove();helpTip=null;}
+ function reset(){gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';questionNotice='';helpTip?.remove();helpTip=null;}
  // サービス管理を離れたとき（別の経路への移動）。編集中の下書きと保存の状態を捨てる。
- function discard(){if(site){site=null;presetNotice='';}pmodal=null;}
- return Object.freeze({valid,read,readPresets,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
+ function discard(){if(site){site=null;presetNotice='';questionNotice='';}pmodal=null;}
+ return Object.freeze({valid,read,readPresets,readQuestions,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
 })();

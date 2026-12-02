@@ -63,7 +63,7 @@
 |受付|QR発行・再発行・読取、読取と受付の区別、手動受付、本人確認チェック、受付メモ、完了／取消、履歴、無効・別イベントのQR|`event-operations.js`, `checkin-reception.js`|
 |通知・受信箱|端末許可、非対応・拒否、購読・解除、テスト、イベントルール追加／編集／削除・有効化、対象・即時／日時／相対、未読／既読|`account-notifications.js`, `event-operations.js`, `invitation-approval.js`|
 |招待|本人リクエスト、許可／拒否、期限・人数・方式、直接発行、リンク一覧、即時失効、理由・操作者の記録|`invitation-approval.js`, `invitation-administration.js`|
-|サービス|権限変更、特権保護、認証リセット、イベント管理者、パートプリセット、プロフィール設問、テーマ定義の編集・保存／取消|`management.js`, `account-management.js`, `definitions.js`, `preset-refinement.js`|
+|サービス|権限変更、特権保護、認証リセット、イベント管理者、パートプリセット（接続済み）、プロフィール設問（接続済み）、テーマ定義の編集・保存／取消|`management.js`, `account-management.js`, `definitions.js`, `preset-refinement.js`|
 
 ## 機能接続の実施順と旧機能の再利用境界
 
@@ -168,9 +168,11 @@ node scripts/ui-inventory-browser.cjs
 
 **WP13 PR②でUIへ接続した**（[UI接続](EVENT-QUESTION-CONNECTION.ja.md)）。担当管理者または全体管理者の編集modeに、採用mockの最終DOMの「イベント設問」区画（追加・編集モーダル・使用停止／再開・↑↓・削除・回答一覧の枠）を出し、操作はすべてメモリ上の下書きにして、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問の順（設問は常に最後）に別の要求で確定する。回答形式は作成後に変更できず、回答がある設問は削除できない（使用停止を使う）。**回答一覧（管理者のみ）・回答の入力（WP17）・担当管理者の割当（WP14）・プロフィール設問は未接続。**
 
-## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI）
+## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
-[プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。**UI接続はPR④で、本PRは ProductUI・固定mock171資産・保存モデルを変更していない。** 検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。
+[プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。PR③は ProductUI・固定mock171資産・保存モデルを変更していない。
+
+**WP13 PR④でUIへ接続した**（[UI接続](PROFILE-QUESTION-CONNECTION.ja.md#ui接続wp13-pr④)）。`#/admin/users` の全体管理者だけに、プリセット区画の次・招待台帳の前へ「プロフィールの追加設問」区画を出し、既存の「サービス設定を編集」の1つの編集モードで、プリセットと設問をメモリ上の下書きにする。追加（形式を選択。既存の形式は変更不可）・改名・使用停止／再開・並び替え（↑↓・ドラッグ）・削除を扱い、**回答がある設問（`hasAnswers`）は削除を無効にして使用停止を案内し、サーバーの409 `questionAnswered` も固定文言で示す**。「変更を保存」はプリセット→設問の順に別の要求で確定し、一部成功は保存済み／未保存を明示する。409は下書きを保って「最新を読み込む」で重ね、結果不明は同じ `operationId` で確認する（自動再送なし）。使用停止は本人のプロフィール画面から隠れ、再開で回答ごと戻る。**「必須」は保存先が無いので作らない。** 読取失敗は区画だけの失敗表示。検査は `scripts/event-admin-browser.cjs`（既存のstepに統合）。新しいJS・workflow・ジョブは作っていない。
 
 ## 本人プロフィール編集の入力UI
 

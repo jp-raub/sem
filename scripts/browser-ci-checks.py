@@ -114,10 +114,10 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
 
     def test_focused_event_admin_stage_bounded(self):
-        # イベント作成UI（WP09 PR①）は専用stepで実行し、個別の上限（3分）を持つ。イベント系はacceptance-browser-eventsへ置く。
+        # イベント作成UI（WP09 PR①）は専用stepで実行し、個別の上限（5分）を持つ。サービス管理のプリセット（WP11 PR②）・プロフィールの追加設問（WP13 PR④）の検査も同じstepに統合する（実測約2.5分）。イベント系はacceptance-browser-eventsへ置く。
         stage = self.job_events.split("      - name: イベント作成UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_EVENT_ADMIN: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: [3-5]\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         for name in ('acceptance-browser', 'acceptance-browser-focused', 'acceptance-browser-events'):
             self.assertEqual(self.workflow.count('  %s:\n' % name), 1, name)
