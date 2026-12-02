@@ -22,7 +22,7 @@ class Checks(unittest.TestCase):
                      'scripts/authentication-native-browser.cjs','scripts/authentication-source-checks.py',
                      'src/Sem.Hosting/ProductStorage.cs','src/Sem.Web/ProductUI/authentication.js',
                      'scripts/product-authentication-browser.cjs','tests/Sem.Hosting.Checks/Program.cs',
-                     'scripts/test-scope.py','global.json','.github/workflows/claude.yml','unknown']:
+                     'scripts/test-scope.py','global.json','.github/workflows/ops-claude.yml','unknown']:
             self.assertTrue(scope.storage_required(['docs/ui/example.md',path]))
     def test_empty_or_unknown_is_full(self):
         self.assertTrue(scope.storage_required([]));self.assertTrue(scope.storage_required(None))

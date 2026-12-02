@@ -1,11 +1,11 @@
-name: 機能別CI / CD通知の安全性検証
+name: CI / CD通知の安全性検証
 on:
   pull_request:
     paths:
       - 'scripts/cd/wake_*.py'
       - 'scripts/cd/wake-systemd-check.sh'
       - 'scripts/cd/sem-cd-wake.*'
-      - '.github/workflows/cd-wake*.yml'
+      - '.github/workflows/ci-cd-wake.yml'
       - '.github/workflows/cd-observe.yml'
       - 'deploy/CD-WAKE*'
   push:
@@ -14,7 +14,7 @@ on:
       - 'scripts/cd/wake_*.py'
       - 'scripts/cd/wake-systemd-check.sh'
       - 'scripts/cd/sem-cd-wake.*'
-      - '.github/workflows/cd-wake*.yml'
+      - '.github/workflows/ci-cd-wake.yml'
       - '.github/workflows/cd-observe.yml'
       - 'deploy/CD-WAKE*'
 permissions:
