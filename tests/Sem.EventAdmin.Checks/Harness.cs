@@ -87,7 +87,7 @@ sealed class Harness : IAsyncDisposable
             System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 1_000_000, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
-        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; o.PartPresetSaveUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; o.QuestionSaveUserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; o.PartPresetSaveUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; o.QuestionSaveUserPermitLimit = 100000; o.ProfileQuestionSaveUserPermitLimit = 100000; options?.Invoke(o); });
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
@@ -96,6 +96,7 @@ sealed class Harness : IAsyncDisposable
         h.App.MapSemEventList();
         h.App.MapSemEventDetail();
         h.App.MapSemEventOverview();
+        h.App.MapSemProfileEdit(); // 本人の回答保存（POST /api/ui/profile/text）。設問管理が本人の保存と干渉しないことの検査に使う
         h.App.MapGet("/test/csrf", (HttpContext c, IAntiforgery a) => Results.Json(new { token = a.GetAndStoreTokens(c).RequestToken }));
         // 検査専用: 合成ユーザーへ通常セッションを発行する（ログインと同じ SignInWithClaimsAsync・session claim）。
         h.App.MapGet("/test/login/{userId}", async (string userId, UserManager<ApplicationUser> users, SignInManager<ApplicationUser> signin) =>

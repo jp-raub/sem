@@ -168,6 +168,10 @@ node scripts/ui-inventory-browser.cjs
 
 **WP13 PR②でUIへ接続した**（[UI接続](EVENT-QUESTION-CONNECTION.ja.md)）。担当管理者または全体管理者の編集modeに、採用mockの最終DOMの「イベント設問」区画（追加・編集モーダル・使用停止／再開・↑↓・削除・回答一覧の枠）を出し、操作はすべてメモリ上の下書きにして、編集barの「変更を保存」で概要→フェーズ→タイムテーブル→設問の順（設問は常に最後）に別の要求で確定する。回答形式は作成後に変更できず、回答がある設問は削除できない（使用停止を使う）。**回答一覧（管理者のみ）・回答の入力（WP17）・担当管理者の割当（WP14）・プロフィール設問は未接続。**
 
+## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI）
+
+[プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。**UI接続はPR④で、本PRは ProductUI・固定mock171資産・保存モデルを変更していない。** 検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。
+
 ## 本人プロフィール編集の入力UI
 
 [プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧は WP07 PR②で接続した**（[プロフィールQR接続](PROFILE-QR-CONNECTION.ja.md)。`GET`／`POST /api/ui/profile/qr`、`POST /api/ui/profile-qr/resolve`、`#/profile-qr`）。未接続として残るQRは受付QR（WP19）だけ。他人の編集・模擬保存・localStorage共有データは追加しない。

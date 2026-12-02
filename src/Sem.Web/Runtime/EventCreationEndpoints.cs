@@ -22,6 +22,8 @@ public sealed class EventAdminOptions
     public int TimetableSaveUserPermitLimit { get; set; } = 30;
     /// <summary>イベント設問の保存（WP13 PR①）のユーザー別上限（暫定値）。</summary>
     public int QuestionSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>プロフィール設問の保存（WP13 PR③）のユーザー別上限（暫定値）。</summary>
+    public int ProfileQuestionSaveUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -50,6 +52,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventQuestionEditService>();
         services.AddScoped<PartPresetEditService>();
+        services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
@@ -73,6 +76,8 @@ public static class EventCreationEndpoints
         }).RequireRateLimiting(Policy);
         // パートのプリセット管理（WP11 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemPartPresets();
+        // サイト共通のプロフィール設問の管理（WP13 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        app.MapSemProfileQuestions();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

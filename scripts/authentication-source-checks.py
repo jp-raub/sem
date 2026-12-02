@@ -492,6 +492,22 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventCreationService.cs': continue
     assert not _re.search(r'EventPartDefinitions\s*\.\s*(Add|AddRange|Remove|RemoveRange|Update|ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)\b', source_file.read_text()), source_file  # EventPartDefinitions を書く経路は作成API（EventCreationService）だけ
 assert (root/'docs/ui/PART-PRESET-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PresetChecks.cs').exists()
+# サイト共通のプロフィール設問の管理API（WP13 PR③）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・回答（ProfileAnswers）に書かない・値を読まない・回答があれば削除しない（物理削除は回答なしのみ）・Auditsへ内容を書かない。
+pq_service=(web/'Runtime/ProfileQuestionEditService.cs').read_text()
+pq_endpoints=(web/'Runtime/ProfileQuestionEditEndpoints.cs').read_text()
+pq_code=''.join(l for l in pq_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemProfileQuestions' in create_endpoints and 'MapSemProfileQuestions' not in program and 'ProfileQuestion' not in program and 'AddScoped<ProfileQuestionEditService>' in create_endpoints  # 明示認証モードの登録（MapSemEventList→MapSemEventCreation）だけに載り、demoには存在しない
+assert pq_endpoints.count('MapPost')==1 and pq_endpoints.count('MapGet')==1 and '/api/ui/profile-questions"' in pq_endpoints and '/api/ui/profile-questions/editor"' in pq_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in pq_endpoints and 'BodyLimit = 32 * 1024' in pq_endpoints
+assert 'ProfileEditEndpoints.Session' in pq_endpoints and 'JsonPostBoundary.ReadAsync' in pq_endpoints and 'TryEnter("profile-question-save:"' in pq_endpoints and 'AuthorizeAsync' in pq_endpoints and 'StatusCodes.Status403Forbidden' in pq_endpoints and 'StatusCodes.Status404NotFound' not in pq_endpoints  # 通常セッション＋共通のPOST境界＋ユーザー別の流量制限＋入力検査より先の権限確認
+assert 'u.IsAdmin' in pq_service and 'u.Enabled' in pq_service and 'u.EmailConfirmed' in pq_service and 'u.SecurityStamp == s.Stamp' in pq_service and 'RevokedAuthSessions' in pq_service and 'ClaimTypes' not in pq_service and 'IsInRole' not in pq_service  # 全体管理者はDBで毎回確認（claim・ロールを信用しない）
+assert 'BeginTransaction(deferred: false)' in pq_service and 'RollbackAsync' in pq_service  # BEGIN IMMEDIATE・全体Rollback
+assert pq_code.count('count != 1')>=2 and 'ExecuteDeleteAsync' in pq_code and '!db.ProfileAnswers.Any(a => a.QuestionId == id)' in pq_code and 'q.RowVersion == stored.RowVersion' in pq_code and '"evf:"' in pq_code  # 行数確認・削除の更新条件に「回答の行が無い」を含める二重の防御・RowVersionの条件付き更新・冪等キー
+for forbidden in ('ProfileAnswers.Add','ProfileAnswers.Remove','ProfileAnswers.Update','ProfileAnswers.Execute','a.Value','.Value ','db.Users.Where','db.UserProfiles','SessionEvents','EventQuestion','EventPartDefinitions','db.PartPresets'):
+    assert forbidden not in pq_code, forbidden  # 回答・本人のプロフィール・イベント側へ書かない／回答の値を読まない
+assert 'new Audit {' in pq_code and not any(w in pq_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Text','q.Text','next.Text'))  # Auditsへ質問文を書かない
+for source in (pq_service, pq_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+assert (root/'docs/ui/PROFILE-QUESTION-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/ProfileQuestionChecks.cs').exists()
 overview_ui=''.join(l for l in view.split('概要の下書きと保存（WP09 PR②）',1)[1].split('const overviewKeys',1)[0].splitlines(True) if not l.strip().startswith('//'))
 assert "'/api/auth/csrf'" in overview_ui and "path='overview'" in overview_ui and 'localStorage' not in overview_ui and 'sessionStorage' not in overview_ui and 'expectedVersion' in overview_ui and 'expectedThemeVersion' in overview_ui  # 保存は製品APIだけ・版を送る・Web Storageを使わない
 # フェーズ設定のUI接続（WP10 PR②）。編集用取得と保存は製品APIだけ・phaseVersionとoperationIdを送る・名前はHTMLとして実行しない（escを通す）・デモ時計（日時で再評価）を使わない・並べ替えを作らない。
