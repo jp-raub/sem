@@ -1,7 +1,7 @@
-name: CD verified image
+name: CD / 検証済みイメージの公開
 on:
   workflow_run:
-    workflows: [Main integration verification]
+    workflows: [CI / 統合検証]
     types: [completed]
     branches: [main]
   pull_request:

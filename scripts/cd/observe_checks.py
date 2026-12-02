@@ -343,7 +343,7 @@ class Checks(unittest.TestCase):
         publish=(root/'.github/workflows/cd-image.yml').read_text()
         observer=(root/'.github/workflows/cd-observe.yml').read_text()
         self.assertNotIn('observe.py',publish)
-        self.assertIn('workflows: [CD verified image]',observer)
+        self.assertIn('workflows: [CD / 検証済みイメージの公開]',observer)
         self.assertIn('SEM_PUBLIC_ORIGIN: ${{ secrets.SEM_PUBLIC_ORIGIN }}',observer)
         self.assertLess(observer.index('run: python3 scripts/cd/wake_candidate.py'), observer.index('run: python3 scripts/cd/wake_notify.py'))
         self.assertLess(observer.index('run: python3 scripts/cd/wake_notify.py'), observer.index('run: python3 scripts/cd/observe.py'))

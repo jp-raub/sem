@@ -1,7 +1,7 @@
 name: CD / 公開版の通知・稼働確認
 on:
   workflow_run:
-    workflows: [CD verified image]
+    workflows: [CD / 検証済みイメージの公開]
     types: [completed]
     branches: [main]
   workflow_dispatch:
