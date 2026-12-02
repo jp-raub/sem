@@ -41,6 +41,8 @@ public static class EventOverviewEndpoints {
  app.MapSemEventQuestions();
  // 担当管理者（または全体管理者）による担当管理者の割当（WP14 PR①）。実認証モードだけに登録される。
  app.MapSemEventAdminAssign();
+ // 担当管理者（または全体管理者）によるイベント監査ログの閲覧（WP14 PR③。読取専用）。実認証モードだけに登録される。
+ app.MapSemEventAudit();
  app.MapGet("/api/ui/events/{id}/overview/editor",async(HttpContext c,ApplicationDbContext db,Microsoft.Extensions.Options.IOptions<IdentityOptions> i,TimeProvider t,string id)=>{
   if(id.Length is <1 or >128||c.Request.QueryString.HasValue||c.Request.ContentLength is >0||c.Request.Headers.ContainsKey("Transfer-Encoding"))return Results.BadRequest();
   var r=await EventOverviewReader.ReadAsync(db,c.User,i.Value,id,t.GetUtcNow(),c.RequestAborted);

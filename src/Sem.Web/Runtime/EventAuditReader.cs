@@ -1,0 +1,150 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Sem.Authentication;
+using Sem.Web.Data;
+namespace Sem.Web.Runtime;
+
+public sealed record EventAuditRow(string At, string ActorDisplayName, string EntityKind, string EntityLabel, string Action);
+public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditRow[]? Rows = null, bool Truncated = false);
+
+/// <summary>
+/// イベント監査ログの閲覧（WP14 PR③）。読取専用で、書込み・版・冪等性は無い。実認証モード（<c>MapSemEventOverview</c> 経由）だけに登録され、demoには存在しない。
+/// 対象は <c>Audits</c> のうち EntityId が、当該イベントのID・<c>&lt;eventId&gt;/…</c>（担当管理者の割当）・当該イベントのフェーズ／タイムパート／曲／設問のID（論理削除済みを含む）に一致する行。
+/// 前方一致は LIKE を使わず順序比較（BINARY照合の <c>[eventId/, eventId0)</c>）で行う（ワイルドカード・大文字小文字の混入が構造的に無い）。他の値は全てパラメーター／相関副問い合わせで、IDの列挙もしない。
+/// 応答は日時・操作者の現在の表示名・種別・現在の名称・操作名だけ。メールアドレス・EntityId・操作者ID・変更内容は返さない（変更内容は記録していない）。
+/// 権限は毎回DBで確認する（通常セッション・有効・メール確認済み・SecurityStamp一致・失効なし、かつ全体管理者または担当管理者。非担当・不明は区別しない）。
+/// </summary>
+public static class EventAuditReader
+{
+    public const int Max = 100;
+    public const string UnknownUser = "不明なユーザー", DeletedLabel = "削除済み", OtherAction = "その他の操作";
+
+    // コード上に実在する Audits.Action（各 *Service の定数）と日本語ラベル。未知は「その他の操作」。
+    static readonly Dictionary<string, string> ActionLabels = new(StringComparer.Ordinal)
+    {
+        [EventCreationService.AuditAction] = "イベント作成",
+        [EventOverviewEditService.AuditAction] = "イベント概要変更",
+        [EventTimetableEditService.SettingsAction] = "タイムテーブル設定",
+        [EventTimetableEditService.AddedAction] = "タイムパート追加",
+        [EventTimetableEditService.EditedAction] = "タイムパート編集",
+        [EventTimetableEditService.MovedAction] = "タイムパート並び替え",
+        [EventTimetableEditService.DeletedAction] = "タイムパート削除",
+        [EventTimetableEditService.PartsAction] = "曲の演奏パート変更",
+        [EventPhaseEditService.ActivatedAction] = "有効フェーズ変更",
+        [EventPhaseEditService.EditedAction] = "フェーズ編集",
+        [EventPhaseEditService.DeletedAction] = "フェーズ削除",
+        [EventPhaseEditService.AutoAction] = "フェーズ自動判定",
+        [EventQuestionEditService.UpdatedAction] = "イベント設問変更",
+        [EventQuestionEditService.EnabledAction] = "設問使用状態変更",
+        [EventQuestionEditService.MovedAction] = "イベント設問並び替え",
+        [EventQuestionEditService.DeletedAction] = "イベント設問削除",
+        [EventQuestionEditService.VisibilityAction] = "設問集計公開変更",
+        [EventQuestionEditService.BodyVisibilityAction] = "設問本文公開変更",
+        [EventAdminAssignService.GrantedAction] = "イベント管理者追加",
+        [EventAdminAssignService.RevokedAction] = "イベント管理者解除",
+    };
+
+    public static string ActionLabel(string action) => ActionLabels.GetValueOrDefault(action, OtherAction);
+
+    static string At(long seconds)
+    {
+        try { return DateTimeOffset.FromUnixTimeSeconds(seconds).ToUniversalTime().ToString("O"); }
+        catch (ArgumentOutOfRangeException) { return DateTimeOffset.UnixEpoch.ToString("O"); }
+    }
+
+    static string Short(string s) => s.Length <= 40 ? s : s[..40] + "…";
+
+    public static async Task<EventAuditResult> ReadAsync(ApplicationDbContext db, AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
+                .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
+            if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return new(EventAdminAssignStatus.Unauthorized);
+            var e = await db.SessionEvents.AsNoTracking().Where(x => x.Id == eventId).Select(x => new { x.Title, Admin = x.Admins.Any(a => a.UserId == s.UserId) }).SingleOrDefaultAsync(ct);
+            if (e is null || !user.IsAdmin && !e.Admin) return new(EventAdminAssignStatus.NotFound);
+
+            var prefix = eventId + "/"; var upper = eventId + "0"; // '/'(0x2F) の次の文字は '0'(0x30)
+            var found = await db.Audits.AsNoTracking().Where(a =>
+                    a.EntityId == eventId || a.EntityId.CompareTo(prefix) >= 0 && a.EntityId.CompareTo(upper) < 0 ||
+                    db.Phases.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
+                    db.TimeParts.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
+                    db.Songs.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
+                    db.EventQuestions.Any(p => p.EventId == eventId && p.Id == a.EntityId))
+                .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
+                .Take(Max + 1).Select(a => new { a.At, a.ActorId, a.Action, a.EntityId }).ToListAsync(ct);
+            var truncated = found.Count > Max;
+            if (truncated) found.RemoveAt(Max);
+
+            // 種別・名称の解決（このイベントの行だけを、必要なIDで引く）。
+            var ids = found.Select(f => f.EntityId).Distinct(StringComparer.Ordinal).ToArray();
+            var phases = await db.Phases.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, p.Name, p.DeletedAt }).ToListAsync(ct);
+            var parts = await db.TimeParts.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, p.Name, p.DeletedAt }).ToListAsync(ct);
+            var songs = await db.Songs.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, Name = p.Title, p.DeletedAt }).ToListAsync(ct);
+            var questions = await db.EventQuestions.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, Name = p.Text, p.DeletedAt }).ToListAsync(ct);
+            var assigned = found.Where(f => f.EntityId.StartsWith(prefix, StringComparison.Ordinal)).Select(f => f.EntityId[prefix.Length..]).Distinct(StringComparer.Ordinal).ToArray();
+            var actorIds = found.Select(f => f.ActorId).Concat(assigned).Distinct(StringComparer.Ordinal).ToArray();
+            var names = (await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct))
+                .ToDictionary(u => u.Id, u => u.DisplayName, StringComparer.Ordinal);
+            string Person(string id) => names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? Short(n) : UnknownUser;
+
+            (string Kind, string Label) Entity(string entityId)
+            {
+                if (entityId == eventId) return ("イベント", string.IsNullOrWhiteSpace(e.Title) ? "イベント" : Short(e.Title));
+                if (entityId.StartsWith(prefix, StringComparison.Ordinal)) return ("担当管理者", Person(entityId[prefix.Length..]));
+                if (phases.FirstOrDefault(p => p.Id == entityId) is { } ph) return ("フェーズ", ph.DeletedAt is null ? Short(ph.Name) : DeletedLabel + "のフェーズ");
+                if (parts.FirstOrDefault(p => p.Id == entityId) is { } tp) return ("タイムパート", tp.DeletedAt is null ? Short(tp.Name) : DeletedLabel + "のタイムパート");
+                if (songs.FirstOrDefault(p => p.Id == entityId) is { } so) return ("曲", so.DeletedAt is null ? Short(so.Name) : DeletedLabel + "の曲");
+                if (questions.FirstOrDefault(p => p.Id == entityId) is { } q) return ("設問", q.DeletedAt is null ? Short(q.Name) : DeletedLabel + "の設問");
+                return ("その他", DeletedLabel);
+            }
+
+            var rows = found.Select(f => { var (kind, label) = Entity(f.EntityId); return new EventAuditRow(At(f.At), Person(f.ActorId), kind, label, ActionLabel(f.Action)); }).ToArray();
+            await snapshot.CommitAsync(ct);
+            return new(EventAdminAssignStatus.Ok, rows, truncated);
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException) { return new(EventAdminAssignStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+}
+
+/// <summary>イベント監査ログ閲覧のエンドポイント（GET のみ・本文／クエリ不可・no-store）。非担当・不明は区別せず同じ本文の404。</summary>
+public static class EventAuditEndpoints
+{
+    const string Unauthenticated = "ログインしてください。";
+    const string NotFound = "イベントがないか、監査ログを閲覧する権限がありません。";
+    const string Failed = "監査ログを読み込めませんでした。時間をおいて再度お試しください。";
+
+    public static void MapSemEventAudit(this WebApplication app) =>
+        app.MapGet("/api/ui/events/{id}/audit", async (HttpContext c, string id, ApplicationDbContext db) =>
+        {
+            try { await Read(c, id, db); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
+
+    static async Task Read(HttpContext c, string id, ApplicationDbContext db)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var r = await EventAuditReader.ReadAsync(db, session, id, c.RequestAborted);
+        switch (r.Status)
+        {
+            case EventAdminAssignStatus.Ok:
+                await c.Response.WriteAsJsonAsync(new
+                {
+                    rows = r.Rows!.Select(x => new { at = x.At, actorDisplayName = x.ActorDisplayName, entityKind = x.EntityKind, entityLabel = x.EntityLabel, action = x.Action }),
+                    truncated = r.Truncated
+                }, c.RequestAborted);
+                break;
+            case EventAdminAssignStatus.Unauthorized: await JsonPostBoundary.WriteError(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
+            case EventAdminAssignStatus.NotFound: await JsonPostBoundary.WriteError(c, StatusCodes.Status404NotFound, NotFound); break;
+            default: await JsonPostBoundary.WriteError(c, StatusCodes.Status500InternalServerError, Failed); break;
+        }
+    }
+}

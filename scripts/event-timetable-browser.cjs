@@ -42,6 +42,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const budget = async (n = 1) => { for (;;) { const now = Date.now(), tt1 = stamps.filter(t => now - t < 61000), ip = ipStamps.filter(t => now - t < 61000); if (tt1.length + n <= 29 && ip.length + n <= 57) return; const oldest = Math.min(...(tt1.length + n > 29 ? tt1 : ip)); const wait = Math.max(500, 61000 - (now - oldest) + 200); waited += wait; await sleep(wait); } };
  // 共通の流量制限（CSRF取得もIP別に数える）を避けるため、取得済みのCSRFトークン（同じCookie・同じ利用者で有効）を再利用する。
  let tokenText = null;
+ // 監査ログの閲覧（WP14 PR③）は event-admin-browser.cjs が実サーバーで確認する。この検査は読取制限（IP共通の固定窓180回/分）の余裕が小さく、編集modeへ入るたびの読取が1回増えると届くため、空の固定応答を返してサーバーへ送らない。
+ await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"rows":[],"truncated":false}' }));
  await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); await route.fulfill({ response: r, body: tokenText }); });
  const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
  const apiPost = async (path, body) => { ipStamps.push(Date.now()); if (path.endsWith('/timetable')) stamps.push(Date.now()); return context.request.post(base + path, { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body }); };
