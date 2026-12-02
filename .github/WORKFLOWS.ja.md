@@ -8,9 +8,9 @@ workflowは「いつ起動するか」で分ける。ファイル名は `<区分
 
 | 起動のタイミング | 区分 | 表示名 | ファイル | 実行対象・目的 |
 | --- | --- | --- | --- | --- |
-| PR・main push（自動） | CI | `Main integration verification` | `main-integration.yml` | main向けPR、mainへのpush、手動実行。全体に共通する検証を実施し、変更範囲に応じて一部検査を選ぶ。 |
+| PR・main push（自動） | CI | `CI / 統合検証` | `main-integration.yml` | main向けPR、mainへのpush、手動実行。全体に共通する検証を実施し、変更範囲に応じて一部検査を選ぶ。 |
 | PR・main push（関連ファイル変更時のみ） | CI | `CI / CD通知の安全性検証` | `ci-cd-wake.yml` | 通知機能や関連workflowの変更時に、通知コード・systemd連携を検証する。 |
-| mainの統合検証が成功した後（連鎖） | CD | `CD verified image` | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
+| mainの統合検証が成功した後（連鎖） | CD | `CD / 検証済みイメージの公開` | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
 | イメージ公開が成功した後（連鎖・手動） | CD | `CD / 公開版の通知・稼働確認` | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。 |
 | 人の操作（コメント・issue） | 運用 | `運用 / Claudeへの作業依頼` | `ops-claude.yml` | コメント等での明示的な `@claude` 指示に応じて起動する。 |
 | 人の操作（ラベル付け） | 運用 | `運用 / ClaudeによるPRレビュー` | `ops-claude-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。 |
@@ -51,15 +51,21 @@ workflowは「いつ起動するか」で分ける。ファイル名は `<区分
 
 旧実装向けの手動実行スタブ（`旧方式・参考 —`）は削除済み。機能別検証は現在の共通CIまたは上記のCI workflowを参照する。旧workflowの外部参照や手動実行は利用できなくなるが、過去の実行履歴はGitHubの保存期間・仕様に従う。
 
-## 名前を変えてはいけないもの
+## ファイル名と表示名の変更
 
-`main-integration.yml`・`cd-image.yml` のファイル名と、表示名 `Main integration verification`・`CD verified image` は変更しない。次から参照されている。
+### ファイル名（パス）は変えない
 
-- `cd-image.yml`・`cd-observe.yml` の `workflow_run` 条件（表示名）。
-- `scripts/cd/updater.py`・`scripts/cd/release_gate.py` などが呼ぶGitHub APIのworkflowパス。実機（DXP）に導入済みの更新コードも同じパスを固定で参照する。
-- 必須チェック・ブランチ保護・候補検証。
+`main-integration.yml`・`cd-image.yml` のパスは変更しない。`scripts/cd/updater.py`・`scripts/cd/release_gate.py` がGitHub APIでこのパスを指定して統合検証・公開の実行を照合する。実機（DXP）に導入済みの更新コードも同じパスを固定で参照する。そのため `main-integration.yml` だけは `ci-` の接頭辞を持たない例外とする。
 
-そのため `main-integration.yml` だけは `ci-` の接頭辞を持たない例外とする。変更する場合は、参照先・実機の固定コード・ブランチ保護・外部連携を照合し、同じ変更単位で更新・検証する。見た目だけを理由に変更しない。
+### 表示名を変えるとき
+
+表示名（`name:`）は実機の更新コードからは参照されない（パスとworkflow IDで照合する）。ただし次の参照があるため、同じ変更で更新する。
+
+- `cd-image.yml`・`cd-observe.yml` の `workflow_run.workflows`（連鎖の起点の表示名）。
+- `scripts/cd/observe_checks.py` の表示名の検査。
+- このファイルと `deploy/CD-WAKE.ja.md` の記載。
+
+ブランチ保護の必須チェックは変更前にリポジトリ設定で確認する。
 
 ## 公開後の確認
 

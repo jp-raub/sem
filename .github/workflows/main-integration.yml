@@ -1,4 +1,4 @@
-name: Main integration verification
+name: CI / 統合検証
 on:
   pull_request:
     branches: [main]
