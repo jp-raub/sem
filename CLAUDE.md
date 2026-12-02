@@ -17,7 +17,7 @@
 | `src/Sem.Authentication`／`Sem.Storage`／`Sem.Hosting` | 認証、保存モデル・migration、配置設定・起動保全 |
 | `tests/Sem.*.Checks` | コンソール形式の検査（`dotnet run --project … -c Release`）。`Sem.Authentication.Fixture`は合成認証ホスト |
 | `scripts/` | 静的検査（py）とブラウザー検査（cjs）。`scripts/cd/`は公開候補・更新の検査 |
-| `deploy/`・`.github/workflows/` | イメージ・CD。稼働中のworkflowは main-integration／cd-image／cd-observe／claude／claude-code-review |
+| `deploy/`・`.github/workflows/` | イメージ・CD。稼働中のworkflowは main-integration／ci-cd-wake／cd-image／cd-observe／ops-claude／ops-claude-review（命名規則は `.github/WORKFLOWS.ja.md`） |
 
 ## 守ること
 
