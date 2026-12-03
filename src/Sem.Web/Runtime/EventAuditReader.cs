@@ -44,6 +44,7 @@ public static class EventAuditReader
         [EventAdminAssignService.RevokedAction] = "イベント管理者解除",
         [EventReleaseService.ReleasedAction] = "演奏登録の解除",
         [EventReleaseService.RemovedAction] = "観覧申込みの削除",
+        [CheckinQrService.IssuedAction] = "受付QR発行",
         [EventEntryService.RegisteredAction] = "演奏登録",
         [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
         [EventEntryService.AnswersAction] = "設問への回答",
