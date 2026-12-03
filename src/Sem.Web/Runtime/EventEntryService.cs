@@ -26,6 +26,9 @@ public sealed record EventSpectateInput(string OperationId, string PhaseId, Even
 /// <summary>検証済みの回答だけの更新入力（WP17 PR①）。<c>Answers</c> は必須（空配列可・設問IDの順序で整列済み）、<c>Comment</c> はtrim済みで任意。</summary>
 public sealed record EventAnswersInput(string OperationId, string PhaseId, EventEntryAnswer[] Answers, string? Comment = null);
 
+/// <summary>検証済みのコメントのみの投稿入力（WP17 PR③）。<c>Comment</c> はtrim済み（3〜2000コードポイント）。</summary>
+public sealed record EventCommentInput(string OperationId, string Comment);
+
 public sealed record EventEntrySlotResult(string SlotId, string Status);
 
 /// <summary>
@@ -42,7 +45,7 @@ public sealed class EventEntryInputException(string code) : Exception(code) { pu
 public static class EventEntryRules
 {
     public const int SlotMax = 100, IdMax = 128, AnswerMax = 50, AnswerValueMax = 2000, CommentMin = 3, CommentMax = 2000;
-    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"];
+    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
     static bool Clean(string s)
@@ -165,6 +168,15 @@ public static class EventEntryRules
         var input = ParseSpectate(root);
         return new EventAnswersInput(input.OperationId, input.PhaseId, input.Answers, input.Comment);
     }
+
+    /// <summary>コメントのみの投稿（WP17 PR③）。<c>operationId</c>・<c>comment</c> の2項目だけ（どちらも必須）。コメントの規則は演奏登録と共通。</summary>
+    public static EventCommentInput ParseCommentOnly(JsonElement root)
+    {
+        var properties = Shape(root, CommentRequired, []);
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var opId = ParseOperation(P("operationId"));
+        return new EventCommentInput(opId, ParseComment(P("comment")));
+    }
 }
 
 /// <summary>
@@ -179,7 +191,7 @@ public static class EventEntryRules
 public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock)
 {
     public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", SpectatorAction = "SpectatorRegistered";
-    const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
+    const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
 
     sealed class Abort(EventEntryResult result) : Exception { public EventEntryResult Result { get; } = result; }
 
@@ -585,5 +597,50 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null);
+    }
+
+    // コメントのみの投稿のRequestHash（64桁。CommentOperations の CHECK）。種別を含め、本文を束縛する。
+    static string CommentHash(EventCommentInput i) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("post\n" + i.Comment)));
+
+    /// <summary>
+    /// コメントのみの投稿（WP17 PR③）。ログイン済みで閲覧できる本人が、フェーズ・参加の有無を問わず、期限内（日本時間の開催日の終わりまで。管理者は期限なし）に
+    /// <c>EventComments</c> へ1件追加する。BEGIN IMMEDIATE の1トランザクション：本人・イベント・閲覧権限 → 保存データ → 冪等 → 期限 → コメント追加 → 操作記録 → Audits。
+    /// 同じ（本人, イベント, operationId）で本文が一致する再送は、コメントが後で削除されていても作り直さず元の成功を返す。途中失敗は全体を巻き戻す。通知は書かない。
+    /// </summary>
+    public Task<EventEntryResult> CommentOnlyAsync(AccountPasskeySession s, string eventId, EventCommentInput input, CancellationToken ct) =>
+        InTransactionAsync(() => CommentOnlyCoreAsync(s, eventId, input, ct), ct);
+
+    async Task<EventEntryResult> CommentOnlyCoreAsync(AccountPasskeySession s, string eventId, EventCommentInput input, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        // 1・2 本人・イベント・閲覧権限の再確認と保存データの判定（フェーズ・参加は問わない）
+        var (status, e, _, manage) = await AuthorizeCoreAsync(s, eventId, now, ct);
+        if (status != EventEntryStatus.Ok) throw new Abort(new(status));
+        if (!EventDetailReader.StoredEventValid(e!)) throw new Abort(new(EventEntryStatus.Unprocessable));
+        var me = s.UserId;
+
+        // 3 冪等：同じ（本人, イベント, operationId）で本文が一致するときだけ、保存済みの成功を再送として返す（期限は見ない）。
+        var key = CommentKeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
+        var hash = CommentHash(input);
+        var previous = await db.CommentOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
+        if (previous is not null)
+        {
+            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Post") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            return new(EventEntryStatus.Ok, CommentPosted: true);
+        }
+
+        // 4 期限（日本時間の開催日の終わりまで。管理者は例外）
+        if (!EventDetailReader.CommentOpen(manage, EventListReader.Instant(e!.ScheduledDate)!.Value, now)) throw new Abort(new(EventEntryStatus.Conflict, Code: "commentClosed"));
+
+        // 5・6 コメントと操作記録（同じトランザクション）、監査（種類だけ。本文・名前は書かない）
+        var stamp = ProfileQrService.Format(now);
+        var commentId = Guid.NewGuid().ToString();
+        db.EventComments.Add(new EventComment { Id = commentId, EventId = eventId, UserId = me, Body = input.Comment, CreatedAt = stamp });
+        db.CommentOperations.Add(new CommentOperation { Id = key, EventId = eventId, ActorId = me, Kind = "Post", CommentId = commentId, RequestHash = hash, At = stamp });
+        db.Audits.Add(new Audit { Id = key + "#0", ActorId = me, Action = CommentAction, EntityId = eventId, At = now.ToUnixTimeSeconds() });
+        var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
+        if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
+        db.ChangeTracker.Clear();
+        return new(EventEntryStatus.Ok, CommentPosted: true);
     }
 }

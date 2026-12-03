@@ -87,7 +87,7 @@ sealed class Harness : IAsyncDisposable
             System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 1_000_000, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         builder.Services.AddSemEventEntry();
-        builder.Services.Configure<EventEntryOptions>(o => { o.IpPermitLimit = 100000; o.RegisterUserPermitLimit = 100000; o.SpectateUserPermitLimit = 100000; o.AnswersUserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<EventEntryOptions>(o => { o.IpPermitLimit = 100000; o.RegisterUserPermitLimit = 100000; o.SpectateUserPermitLimit = 100000; o.AnswersUserPermitLimit = 100000; o.CommentUserPermitLimit = 100000; options?.Invoke(o); });
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
         builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; });
         h.App = builder.Build();
