@@ -178,6 +178,10 @@ node scripts/ui-inventory-browser.cjs
 
 [イベント監査ログ閲覧の接続](EVENT-AUDIT-CONNECTION.ja.md)。`GET /api/ui/events/{id}/audit`（読取専用）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。当該イベントの `Audits` 行（イベント・担当管理者・フェーズ・タイムパート・曲・設問）を新しい順に最大100件、日時・操作者の現在の表示名・種別と現在の名称・操作名だけで返す（メール・内部ID・変更内容は返さない。変更内容の記録（N04）は別承認のmigrationが必要なため未接続）。編集modeの末尾（イベント限定管理者設定の次）に、採用mockの「監査ログ」区画（`.audit-scroll`／`.audit-table`）を出し、取得失敗は区画だけの失敗表示と再試行にして、編集中の下書きには触れない。検査は `tests/Sem.EventAdmin.Checks/AuditChecks.cs` と `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへの追加。
 
+## 本人による演奏登録（WP15 PR①：サーバーAPI）
+
+[演奏登録の接続](EVENT-ENTRY-CONNECTION.ja.md)。`POST /api/ui/events/{id}/registration`（空き枠の一括登録）を、既存の `MapSemEventDetail` の登録（実認証モードだけ。demoには存在しない）へ追加した。通常セッションの本人だけが毎回DB確認で使え、不明・Hidden非管理者は同じ404。曲数超過・兼務違反・人数上限は全件拒否、他者が先に確保した枠などは項目別の部分成功で、先着はBEGIN IMMEDIATE＋`AssignedUserId IS NULL` の条件付き更新で保証する。操作番号による冪等再送、観覧→演奏の切替、監査（内容なし）を持つ。詳細の読取DTOへ `phaseId`・`selfState` を追加した。**未接続**：回答・コメント・観覧・管理者の代理登録／解除（WP16）・UI（PR③）。本人の自己解除APIは作らない。mockの `register()`（曲数上限を枠別の部分成功にする）との差は接続書に記す。
+
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
 [プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。PR③は ProductUI・固定mock171資産・保存モデルを変更していない。

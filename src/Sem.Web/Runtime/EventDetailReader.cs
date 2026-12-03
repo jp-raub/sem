@@ -16,12 +16,16 @@ public sealed record PublicComment(string Id,string DisplayName,string Body,stri
 public sealed record EventDetailView(string Id,string SiteName,string Title,string Icon,string Location,string? LocationUrl,string ScheduledDate,string? OpensAt,
  string DescriptionHtml,string AnnouncementMessage,string PhaseKind,string PhaseName,int MaxPicks,bool CanManage,int? Capacity,
  bool RoundStarts,string ClockFormat,string DurationFormat,int DefaultPrepSeconds,string? PlannedEndAt,CalculatedTimetable Timetable,
- PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment);
+ PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState);
 public sealed record EventDetailResult(string State,EventDetailView? View=null,byte[]? Image=null);
 public static class EventDetailReader
 {
  // 入力入口の参照ヒント。将来の投稿保存でも現権限と期限をトランザクション内で再確認する。
  public static bool CommentOpen(bool manage,DateTimeOffset scheduled,DateTimeOffset now)=>manage||now.ToOffset(TimeSpan.FromHours(9)).Date<=scheduled.ToOffset(TimeSpan.FromHours(9)).Date;
+ // 保存済みのイベント列を表示・登録に使えるかの判定。詳細の読取と演奏登録（EventEntryService）で同じ基準を使う。
+ public static bool StoredEventValid(SessionEvent e)=>!(e.Description.Length>1048576||e.DefaultPrepSeconds<0||e.Capacity is <0||e.ClockFormat is not("seconds" or "minutes")||e.DurationFormat is not("units" or "colon")||
+      e.OpensAt is not null&&(EventListReader.Instant(e.OpensAt) is not{} opening||opening>EventListReader.Instant(e.ScheduledDate))||
+      e.PlannedEndAt is not null&&(EventListReader.Instant(e.PlannedEndAt) is not{} end||end<EventListReader.Instant(e.ScheduledDate)));
  // 概要／名簿／画像のどの入口でも、失効・現権限・実効フェーズを同一snapshot内で再確認する。
  public static async Task<EventDetailResult> ReadAsync(ApplicationDbContext db,ClaimsPrincipal principal,IdentityOptions identity,string id,DateTimeOffset now,bool image=false,CancellationToken ct=default) {
   await db.Database.OpenConnectionAsync(ct);
@@ -41,9 +45,7 @@ public static class EventDetailReader
     if(bytes.Length is <24 or >1048576||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})||!bytes.AsSpan(12,4).SequenceEqual("IHDR"u8)||stored.Width is <1 or >1600||stored.Height is <1 or >1600||BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16,4))!=stored.Width||BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20,4))!=stored.Height)return new("invalid");
     await snapshot.CommitAsync(ct);return new("ok",Image:bytes);
    }
-   if(e.Description.Length>1048576||e.DefaultPrepSeconds<0||e.Capacity is <0||e.ClockFormat is not("seconds" or "minutes")||e.DurationFormat is not("units" or "colon")||
-      e.OpensAt is not null&&(EventListReader.Instant(e.OpensAt) is not{} opening||opening>EventListReader.Instant(e.ScheduledDate))||
-      e.PlannedEndAt is not null&&(EventListReader.Instant(e.PlannedEndAt) is not{} end||end<EventListReader.Instant(e.ScheduledDate)))return new("invalid");
+   if(!StoredEventValid(e))return new("invalid");
    var songs=await db.Songs.AsNoTracking().Where(x=>x.EventId==id&&x.DeletedAt==null).ToArrayAsync(ct);
    var parts=await db.TimeParts.AsNoTracking().Where(x=>x.EventId==id&&x.DeletedAt==null).ToArrayAsync(ct);
    if(parts.Count(x=>x.Kind=="Song")!=songs.Length||parts.Where(x=>x.Kind=="Song").Select(x=>x.SongId).Distinct().Count()!=songs.Length)return new("invalid");
@@ -64,7 +66,8 @@ public static class EventDetailReader
     phase.Kind,phase.Kind=="Hidden"?"非公開":phase.Kind=="View"?"閲覧":phase.Name,phase.MaxPicks,manage,e.Capacity,e.RoundStarts,e.ClockFormat,e.DurationFormat,e.DefaultPrepSeconds,Utc(e.PlannedEndAt),timetable,definitions.Where(d=>slots.Any(s=>s.PartDefinitionId==d.Id)).ToArray(),
     slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId)).ToArray(),roster,
     comments.OrderByDescending(x=>EventListReader.Instant(x.CreatedAt)).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new PublicComment(x.Id,Name(x.UserId),x.Body,Utc(x.CreatedAt))).ToArray(),
-    slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now));
+    slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now),
+    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none");
    await snapshot.CommitAsync(ct);return new("ok",result);
   }finally{await db.Database.CloseConnectionAsync();}
  }
