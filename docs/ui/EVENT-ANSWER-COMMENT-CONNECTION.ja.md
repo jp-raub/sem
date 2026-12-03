@@ -7,7 +7,7 @@
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/answers` 1本。`EventEntryService.AnswersOnlyAsync`、入力検査 `EventEntryRules.ParseAnswersOnly`、ユーザー別流量 `AnswersUserPermitLimit`。監査の表示名は既存の「設問への回答」「コメント投稿」を使う。
-- **含まない（未接続）**：UI（PR②）／コメントのみの投稿のUI（PR④。サーバーAPIはPR③で追加）／管理者によるコメント削除（PR⑤・⑥）／管理者による他人の回答の代理更新／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：UI（PR②で接続。下の節）／コメントのみの投稿のUI（PR④。サーバーAPIはPR③で追加）／管理者によるコメント削除（PR⑤・⑥）／管理者による他人の回答の代理更新／本人のコメントの編集・削除／通知。
 - 既存の保存モデルだけを使う（**新migrationなし**。`Sem.Storage` は変更しない）：`EventQuestionAnswers`・`EventComments`・`RegistrationOperations`（`Kind='Answers'`。列挙は既存）・`Audits`。
 - 回答・コメントの検査と保存（`CheckAnswersAndCommentAsync`・`SaveAnswerRowsAsync`）は演奏登録・観覧申込みと共通で、重複実装しない。`BEGIN IMMEDIATE` のトランザクション実行も共通の `InTransactionAsync` へ寄せた（登録・観覧の挙動は不変）。回答・コメントを書く経路は引き続き `EventEntryService` だけ。
 - 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
@@ -45,6 +45,52 @@
 ### 仮判断
 
 回答更新にコメントを同一要求・同一トランザクションで含める、流量は20回/分、`answers` は `{}` 可、「回答の記録はあるが参加していない人」と管理者による他人回答の代理更新は対象外（409 `notParticipant`）、通知は書かない。解除された人の古い回答が公開集計に残る点は現状（mock・現行サーバーと同じ）のまま。
+
+
+## UI接続（WP17 PR②：設問回答だけの更新）
+
+`src/Sem.Web/ProductUI/event-view.js`（WP15 PR③b・WP16 PR②の `enButtonState`／`enSubmit`／`enFail`／`enForm` の型）。**固定mock（`wwwroot/`）は変更しない**。サーバー（`Sem.Web/Runtime`・`Sem.Storage`）も変更しない。
+
+### 範囲
+
+- **含む**：既存の登録ボタン（`#submit-entry`）の `answers` モード、回答だけの更新の送信（`POST /api/ui/events/{id}/answers`。共通のPOST部品 `overviewSend` 経由で、登録・観覧と同じ送信関数）、成功後の詳細の取り直しと公開集計の即時再描画、409 `notParticipant` の文言、未接続の一覧（`#entry-scope`・`#detail-scope`）から「設問回答だけの更新」を外す。
+- **含まない（未接続）**：コメントのみの投稿のUI（PR④）／管理者によるコメント削除（PR⑤・⑥）／管理者による代理登録／本人のコメントの編集・削除／通知。
+
+### モード条件
+
+mockの `entry-refinement.js` の `state()`（`answers`＝Customで参加済みかつ設問あり）に合わせる。優先順は「編集mode（無効）→枠を選んだ（`parts`）→未参加（`spectator`）→参加者（`answers`）」。
+
+| 条件 | 主ボタン |
+|---|---|
+| 編集mode | 「編集を保存してから参加登録」（無効・`parts`） |
+| 枠を選んだ | `parts`（従来。観覧者なら「（観覧から変更）」） |
+| 枠なし・Custom・本人が未参加 | `spectator`（WP16） |
+| 枠なし・Custom・本人が演奏者または観覧者・使用中の設問が1件以上 | **`answers`「設問回答を更新」**（コメント3文字以上で「設問回答を更新・コメント投稿」）。`MaxPicks` を問わない |
+| 上記以外（Custom以外・使用中の設問なし） | `parts`（無効） |
+
+`enForm`（設問・コメント欄を描く条件）は、従来の「`MaxPicks!==0` または未参加」に「参加者で設問あり」を加えた。`MaxPicks=0` でも設問・コメント欄は有効、枠の選択は無効のまま。使用停止にした設問は `entryQuestions` に含まれないので数えない。
+
+### 送信
+
+- 本文：`{operationId, phaseId, answers, comment?}`。`answers` は使用中の**全設問**をキー付きで送り、空欄は空文字（サーバーで回答を消す）。`slotIds` は送らない。`comment` はtrim後3文字以上のときだけ。
+- 必須の設問が未入力なら送信前にブロックし（POSTなし・成功を表示しない）、コメント期限切れ（`canComment` が偽）で3文字以上のコメントがあるときも送らない。二重クリックは `busy` で防ぐ。
+- operationId：登録・観覧と同じ規則（`{mode, …本文}` の署名が同じなら同じ operationId、内容を変えたら新しい。確定的な4xxで破棄、結果不明の5xx・通信失敗・形式違いの200では保持して同じ内容を再送）。
+- 成功の判定：`status===200`・`operationId` 一致・`status==='updated'`・`answersSaved` が整数・`commentPosted` が真偽値。形式違いの200は成功にせず、「更新されたかどうかを確認できません」を示して再送を促す。
+- 成功後：結果「設問回答を更新しました（登録パートと登録数は変更していません）」（コメントも投稿されたら「コメントを投稿しました」を追加）、`overviewSaved()` で詳細を取り直し、`publicAnswers` から公開集計のグラフ（YES/NO）・本文別の行を再描画する（ページ再読込なし）。
+
+### 未送信入力の扱い（仮判断）
+
+mockは、回答更新にコメントが付いているとき `postComment` が欄を空にする（`input.value=''`）。製品UIは同じく**コメントが実際に投稿できたとき（`commentPosted===true`）だけ欄を空にする**（演奏登録・観覧と同じ。3文字未満のコメントや、投稿を伴わない回答更新・失敗では欄を残す）。回答の入力値・コメントは、成功・失敗・詳細の取り直しのどれでも保持する（`enSync` は既存のキーを上書きしない）。
+
+### エラー表示
+
+409：`phaseChanged`（何も更新していない旨・取り直し）／`phaseClosed`（現在は更新できない・取り直し）／`notParticipant`（演奏または観覧に参加していないため更新できない・取り直し。画面は未参加の状態へ戻る）／`commentClosed`（コメント欄を空にして再度更新する案内。回答も保存されていない）／`operationId`。400・403・404・422・429・5xx・通信失敗は登録・観覧と同じ型の文言（「何も更新していません」「更新されたか確認できません」）。
+
+### 検査
+
+- 実ブラウザー：`scripts/event-answer-comment-browser.cjs`（`SEM_FOCUSED_EVENT_ANSWER_COMMENT=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-focused` の専用step・上限3分）。モード条件（演奏者・観覧者・未参加・枠選択・`MaxPicks=0`・Custom以外・編集mode・設問なし・使用停止のみ）、必須ブロック（POSTなし）、本文の形、DBの値（回答・操作記録 `Kind=Answers`・登録パート不変）、成功直後の公開集計の変化（YES→NO の移動・空欄で未回答へ・公開テキストの行）、未送信コメントの保持と投稿時だけ空にする、実サーバーの409 `phaseChanged`／`notParticipant`／`commentClosed`、注入した409・400・403・404・422・429・500・通信失敗・形式違いの200、結果不明の再送の operationId、localStorageを使わない、名前・メールが通信に出ない、demoに回答APIがない。
+- 静的：`scripts/authentication-source-checks.py`（送信先は共通のPOST部品1経路・answersモード条件・`MaxPicks` を問わない・成功の検証・`slotIds` を送らない・未接続の一覧から外す）、`scripts/browser-ci-checks.py`（stepと上限）。
+- **確認できないこと**：実機・実volume・公開環境、人の受入。コメントのみの投稿のUI（PR④）・管理者によるコメント削除（PR⑤・⑥）は未接続（PR④・⑥で同じ検査ファイルへ追記する）。
 
 ## PR③：コメントのみの投稿のサーバーAPI（本書の現在の範囲）
 

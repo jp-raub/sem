@@ -242,7 +242,10 @@ node scripts/ui-inventory-browser.cjs
 
 ## 設問回答だけの更新のサーバーAPI（WP17 PR①）
 
-[設問回答だけの更新・コメント投稿・コメント削除](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)。`POST /api/ui/events/{id}/answers`（カスタムフェーズ中に、参加者＝演奏者または観覧者の本人が、枠・参加状態を変えずに設問回答とコメントだけを保存する）を、既存の `MapSemEventEntry` の登録（実認証モードだけ）へ追加した。登録・観覧と同じ境界・権限確認（入力検査より先）・`BEGIN IMMEDIATE`、`MaxPicks` と人数上限は問わない。空文字で送った回答は消し、送らない設問は現状維持。参加者でなければ409 `notParticipant`、Custom以外は管理者も409 `phaseClosed`。冪等は `RegistrationOperations`（`Kind='Answers'`・`"ans:"`、新migrationなし）、監査は種類だけ。保存直後の詳細取得で公開集計が変わる。**未接続**：UI（PR②）、コメントのみの投稿（PR③・④）、管理者によるコメント削除（PR⑤・⑥）。
+[設問回答だけの更新・コメント投稿・コメント削除](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)。`POST /api/ui/events/{id}/answers`（カスタムフェーズ中に、参加者＝演奏者または観覧者の本人が、枠・参加状態を変えずに設問回答とコメントだけを保存する）を、既存の `MapSemEventEntry` の登録（実認証モードだけ）へ追加した。登録・観覧と同じ境界・権限確認（入力検査より先）・`BEGIN IMMEDIATE`、`MaxPicks` と人数上限は問わない。空文字で送った回答は消し、送らない設問は現状維持。参加者でなければ409 `notParticipant`、Custom以外は管理者も409 `phaseClosed`。冪等は `RegistrationOperations`（`Kind='Answers'`・`"ans:"`、新migrationなし）、監査は種類だけ。保存直後の詳細取得で公開集計が変わる。**未接続**：UI（PR②）、コメントのみの投稿のUI（PR④）、管理者によるコメント削除（PR⑤・⑥）。
+
+
+**WP17 PR②でUIへ接続した**（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。イベント詳細の「YOUR ENTRY」で、枠を選んでおらず、本人が演奏者または観覧者で、使用中の設問が1件以上あるとき（Custom・編集modeでない。`MaxPicks` は問わない）、既存の登録ボタンが「設問回答を更新」（`data-entry-mode="answers"`。コメント3文字以上で「・コメント投稿」）になり、`POST /api/ui/events/{id}/answers` へ全設問の回答（空欄は空文字）とコメントを送る。必須は送信前にUIでブロックし、成功は検証済みの200（`status==='updated'`）だけを表示する。成功後に詳細を取り直し、公開集計のグラフ・表を即時に再描画する。未送信の入力は残し、コメントは投稿できたときだけ空にする。409 `notParticipant` を追加で扱う。実ブラウザー検査は `SEM_FOCUSED_EVENT_ANSWER_COMMENT`。**未接続**：コメントのみの投稿のUI（PR④）、管理者によるコメント削除（PR⑤・⑥）、管理者による代理登録。
 
 ## コメントのみの投稿のサーバーAPI（WP17 PR③）
 

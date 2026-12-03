@@ -694,11 +694,21 @@ assert 'entry-scope' in entry_ui and '未接続です' in entry_ui  # 解除・�
 # 観覧は「枠未選択・Custom・本人が未登録・編集modeでない」だけ（MaxPicksは問わない）。満員は無効。成功は検証済みの200（status==='registered'）だけ。
 assert "sp?'spectator':'registration'" in entry_ui and entry_ui.count('overviewSend(')==1 and entry_ui.count('fetch(')==0
 assert "if(!s.selected.size&&s.form&&v.phaseKind==='Custom'&&v.selfState==='none'){" in entry_ui and "mode:'spectator'" in entry_ui and "'観覧のみで申し込む'" in entry_ui and "'参加人数上限に達しています'" in entry_ui and 'function enFull(v)' in entry_ui
-assert "function enForm(v,editing){return !editing&&v.phaseKind==='Custom'&&enValid(v)&&(v.maxPicks!==0||v.selfState==='none');}" in entry_ui  # MaxPicks=0でも観覧のみ受付状態なら設問・コメント欄を描く
+assert "function enForm(v,editing){return !editing&&v.phaseKind==='Custom'&&enValid(v)&&(v.maxPicks!==0||v.selfState==='none'||enAnswerable(v));}" in entry_ui  # MaxPicks=0でも観覧のみ・回答だけの更新を受け付ける状態なら設問・コメント欄を描く
 assert 'data-entry-mode="${btn.mode}"' in entry_ui and "b.status==='registered'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean'" in entry_ui  # 成功表示は検証済みの応答だけ
-assert "code==='performer'" in entry_ui and "code==='already'" in entry_ui and "sp?{phaseId:v.phaseId,answers}:{phaseId:v.phaseId,slotIds:[...s.selected],answers}" in entry_ui and 'JSON.stringify({mode:gate.mode,...body})' in entry_ui  # 観覧に slotIds を送らない・種別を含む署名で operationId を切り替える
+assert "code==='performer'" in entry_ui and "code==='already'" in entry_ui and "sp||am?{phaseId:v.phaseId,answers}:{phaseId:v.phaseId,slotIds:[...s.selected],answers}" in entry_ui and 'JSON.stringify({mode:gate.mode,...body})' in entry_ui  # 観覧に slotIds を送らない・種別を含む署名で operationId を切り替える
 assert '観覧のみの申込みは接続済み' in view and '観覧のみの申込み' not in view[view.index('id="entry-scope"'):view.index('id="entry-scope"')+260]  # 未接続の一覧から観覧を外す
 assert 'SEM_FOCUSED_EVENT_ENTRY' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_ENTRY: '1'" in workflow and (root/'scripts/event-entry-browser.cjs').exists()
+# WP17 PR②：設問回答だけの更新のUI接続。送信先は回答API1本（共通のPOST部品経由・同じ送信関数）・演奏登録／観覧と同じ二重送信防止／operationId規則／必須ブロック／3文字以上のコメント。
+# answersモードは「枠未選択・Custom・本人が演奏者または観覧者・使用中の設問が1件以上・編集modeでない」だけ（MaxPicksは問わない）。本文は {phaseId, answers(全設問), comment?}（slotIdsを送らない）。
+# 成功は検証済みの200（status==='updated'・operationId一致・answersSavedが整数・commentPostedが真偽値）だけ。成功後は詳細を取り直して公開集計を再描画し、未送信のコメントは投稿できたときだけ空にする。
+assert entry_ui.count("am?'answers':sp?'spectator':'registration'")==1 and entry_ui.count('overviewSend(')==1 and entry_ui.count('fetch(')==0  # 送信先は共通のPOST部品経由で、回答APIは1経路
+assert "function enAnswerable(v){return (v.selfState==='performer'||v.selfState==='spectator')&&Array.isArray(v.entryQuestions)&&v.entryQuestions.length>0;}" in entry_ui and 'maxPicks' not in entry_ui[entry_ui.index('function enAnswerable'):entry_ui.index('function enForm')]  # 参加者かつ設問あり。MaxPicksを問わない
+assert "if(!s.selected.size&&s.form&&enAnswerable(v))return{text:'設問回答を更新'+(pending?'・コメント投稿':''),disabled:s.busy,mode:'answers'};" in entry_ui and entry_ui.index("if(s.editing)return")<entry_ui.index("mode:'spectator'")<entry_ui.index("mode:'answers'")  # 編集中は先に無効・未参加は観覧モード・枠を選べばpartsモード
+assert "b.status==='updated'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean'" in entry_ui and 'b.operationId===op' in entry_ui and "'設問回答を更新しました（登録パートと登録数は変更していません）'" in entry_ui  # 形式違いの200は成功にしない
+assert "code==='notParticipant'" in entry_ui and 'JSON.stringify({mode:gate.mode,...body})' in entry_ui  # 参加していない409・署名に種別を含む
+assert '設問回答だけの更新・コメントのみの投稿・管理者による代理登録は未接続' not in view and '設問回答だけの更新（公開集計へ即時反映）も接続済み' in view and '設問回答だけの更新' not in view[view.index('id="entry-scope"'):view.index('id="entry-scope"')+120]  # 未接続の一覧から外す
+assert 'SEM_FOCUSED_EVENT_ANSWER_COMMENT' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'" in workflow and (root/'scripts/event-answer-comment-browser.cjs').exists()
 # 管理者による解除API（WP16 PR③）。POST 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当／不明は同じ404（入力検査より先）・BEGIN IMMEDIATE＋
 # AssignedUserId == 画面の登録者 の条件付き更新と行数確認・観覧の条件付き削除・Auditsへ理由／名前を書かない・ログと通知を持たない・SongParts／EventSpectatorsを書く経路は登録・（観覧・）解除サービスだけ。
 rl_service=(web/'Runtime/EventReleaseService.cs').read_text()
