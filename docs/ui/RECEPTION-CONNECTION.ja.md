@@ -13,10 +13,11 @@
 | ⑤ | 一覧・履歴の読取API（管理者。`GET /api/ui/events/{id}/receptions`） | 完了（#232。サーバーAPIと合成検査まで。UIは未接続） |
 | ⑥ | UI：本人の「自分のチェックインQR」（イベント詳細の参加者側。①のAPIへ接続） | 完了（#236。UIだけ。ローカルの実ブラウザー検査まで） |
 | ⑦ | UI：管理者の「チェックイン」タブ（一覧・検索・読取履歴。**読取専用**。⑤のAPIへ接続） | 完了（#237。UIだけ。ローカルの実ブラウザー検査まで） |
-| ⑧ | UI：管理者のQR読取り→受付対応の確認→受付完了（②③のAPIへ接続。method QR） | **本PR（UIだけ。ローカルの実ブラウザー検査まで）** |
-| ⑨⑩ | UI接続（手動受付／取消） | 未着手 |
+| ⑧ | UI：管理者のQR読取り→受付対応の確認→受付完了（②③のAPIへ接続。method QR） | 完了（#238。UIだけ。ローカルの実ブラウザー検査まで） |
+| ⑨ | UI：管理者の手動受付（③のAPIへ接続。method Manual） | 完了（#239。UIだけ。ローカルの実ブラウザー検査まで） |
+| ⑩ | UI：管理者の受付取消（④のAPIへ接続。取消後の手動の再受付を含む） | **本PR（UIだけ。ローカルの実ブラウザー検査まで）。これでWP19のUI分は完了** |
 
-固定mock（`wwwroot` の `event-operations.js`・`checkin-reception.js`・`checkin-reception.css`）は変更しない。本人の受付QR（PR⑥）・管理者の一覧・読取履歴（PR⑦）・管理者のQR読取り→受付完了（PR⑧）以外のUIは、接続するまで模擬のまま（手動受付・取消は未接続で、成功表示しない）。
+固定mock（`wwwroot` の `event-operations.js`・`checkin-reception.js`・`checkin-reception.css`）は変更しない。本人の受付QR（PR⑥）・管理者の一覧・読取履歴（PR⑦）・管理者のQR読取り→受付完了（PR⑧）・手動受付（PR⑨）・受付の取消（PR⑩）で、受付のUIはすべて製品APIへ接続済み。
 
 ## PR①：受付QRの発行・再発行・本人状態API
 
@@ -397,7 +398,7 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 
 ## UI接続（WP19 PR⑨）：管理者の手動受付
 
-**UIだけの変更**（サーバー・保存モデル・migration・`Program.cs`・`wwwroot`・`scripts/cd`・`tests/Sem.Authentication.Fixture` は変更しない）。実装は `ProductUI/event-view.js` の「管理者の手動受付」部（`mn*`。`ckFill` が行ごとの `mnButton`、`ckPaint` が `mnBind` を呼ぶ）と、`ProductUI/authentication.js` の入口（モーダルの送信・閉じる・破棄）。接続先は PR③ の `POST /api/ui/events/{id}/receptions`（`method:"Manual"`）**だけ**で、QR読取り・取消・発行は呼ばない。受付の取消（PR⑩）は未接続のまま。
+**UIだけの変更**（サーバー・保存モデル・migration・`Program.cs`・`wwwroot`・`scripts/cd`・`tests/Sem.Authentication.Fixture` は変更しない）。実装は `ProductUI/event-view.js` の「管理者の手動受付」部（`mn*`。`ckFill` が行ごとの `mnButton`、`ckPaint` が `mnBind` を呼ぶ）と、`ProductUI/authentication.js` の入口（モーダルの送信・閉じる・破棄）。接続先は PR③ の `POST /api/ui/events/{id}/receptions`（`method:"Manual"`）**だけ**で、QR読取り・取消・発行は呼ばない。受付の取消はPR⑩（次節）で接続した。
 
 ### 流れ
 
@@ -424,9 +425,46 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 
 - `scripts/reception-manual-browser.cjs`（`SEM_FOCUSED_RECEPTION_MANUAL=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-focused` の専用step・timeout 3分。実測約8秒・67検査）。実製品ホスト・合成DB・仮想認証器。参加者・競合の再現は合成DBへ直接作る。確認：入口（受付済みは無効・模擬なし）／モーダルの内容（HTMLを実行しない・`ReceptionDone`必須・メモ500字）／403・429・500・形式違いの200・通信失敗と再送の同一 `operationId`／本文7項目（`method:"Manual"`・`readId:null`）／1件だけ登録・読取りを作らない・トースト・一覧再読込／演奏者の曲表示・二重クリックでPOST1回／メモの長さ・制御文字／`alreadyReceived`・`versionChanged`・`notParticipant`（本物のサーバー応答）／取り直し後の新しい版での登録／送信中の無効化／メモを残さない／編集modeで無効／画面離脱で破棄／権限を失った404／取消・発行・読取りを呼ばない。
 - 静的：`scripts/authentication-source-checks.py` のWP19 PR⑨ブロック（送信は1か所・`method:'Manual'`・`readId:null`・Web Storage／console／Cookie／`innerHTML` を使わない・`identityConfirmed:true`・厳格検証・競合codeの網羅・受付済み／編集modeの無効・破棄の接続）、`scripts/browser-ci-checks.py`（専用stepの存在とtimeout・focused jobだけ）。PR⑦の検査（`RECEPTION_ADMIN`）は手動受付ボタンが有効になった点だけ更新した。
-- 実施範囲：ローカルの実ブラウザー検査（合成データ）。**未実施**：実機・複数端末（別の管理者が同時に受付を操作する場合）・実volume・公開環境・人の受入。受付の取消（PR⑩）は未接続。
+- 実施範囲：ローカルの実ブラウザー検査（合成データ）。**未実施**：実機・複数端末（別の管理者が同時に受付を操作する場合）・実volume・公開環境・人の受入。
 
 ### 暫定値・仮判断（要確認）
 
 1. 手動受付の確認モーダルは、開いた時点の行の版（`reception.version`）で送る。他の操作で版が変わった場合は `versionChanged` として案内し、一覧を取り直す（自動で再送しない）。
-2. 取消済みで現在の受付がない行は、再び手動受付できる（サーバーが新しい行として受け付ける。取消のUIはPR⑩）。
+2. 取消済みで現在の受付がない行は、再び手動受付できる（サーバーが新しい行として受け付ける。取消のUIはPR⑩で接続）。
+
+## UI接続（WP19 PR⑩）：管理者の受付取消
+
+**UIだけの変更**（サーバー・保存モデル・migration・`Program.cs`・`wwwroot`・`scripts/cd`・`tests/Sem.Authentication.Fixture` は変更しない）。実装は `ProductUI/event-view.js` の「管理者の受付取消」部（`cn*`。`ckFill` が行ごとの `cnButton`、`ckPaint` が `cnBind` を呼ぶ）と、`ProductUI/authentication.js` の入口（モーダルの送信・閉じる・破棄）。固定mockは変更できないため、「受付を取消」ボタンは製品JSが `.reception-actions` へ動的に足す。接続先は PR④ の `POST /api/ui/events/{id}/receptions/cancel` **だけ**で、受付完了・読取り・発行は呼ばない（取消後の再受付はPR⑨の手動受付の経路）。**これでWP19のUI分（PR⑥〜⑩）は完了。**
+
+### 流れ
+
+1. 管理者チェックインタブの**受付済みの行**の `.reception-actions` に `[data-cancel-reception]`「受付を取消」（値は参加者のID）を出す。未受付・取消済みの行には出さない。編集mode中は無効（`title`「編集中は使用できません」）。他のモーダル・保存の送信中は開かない。「（模擬）」は付けない。
+2. 既存の `#dialog` に確認モーダル「受付の取消の確認」：参加者名（文字として表示）・読み・受付の時刻／管理者／方法・「この受付を取消します。取消すると未受付に戻り、あらためて受付できます。受付の記録とQR読取りの履歴は消えず、取消済みとして残ります。」・「受付を取消す」。**理由などの入力欄は無い**（理由は保存しない）。
+3. 取消 → `POST …/receptions/cancel {operationId, receptionId, expectedVersion}`（3項目だけ。`receptionId`・`expectedVersion` は一覧の行の `reception.receptionId`・`reception.version`）。応答（`operationId`・`receptionId`・`status`・`version`）を厳格に検証できたときだけ、トースト・モーダルを閉じる・一覧と履歴を再読込み。`status:"cancelled"` は「受付を取消しました」、`status:"already"`（別の管理者が先に取消済み。何も書かない）は中立に「すでに取消されています（変更はありません）」。
+4. 取消後：行は「未受付」に戻り、「受付完了の記録」欄に取消の記録（`<small>取消：時刻 ／ 管理者</small>`。PR⑦の表示）が出る。取消ボタンは消え、**手動受付が再び有効**になる。手動受付（PR⑨）は新しい受付行として登録され、取消済みの行も残る。再受付後は取消ボタンが再び出る。
+
+### 操作ID（冪等）
+
+`operationId` は確認モーダルを開くたびに `crypto.randomUUID()`（GUID）で作る。同じモーダルでの再送（403・429・500・形式違いの200・通信失敗のあと）は**同じ値**を使い、サーバーが冪等に扱う。モーダルを閉じて開き直せば新しい値。二重クリックは送信中フラグで止め、POSTは1回。送信中は送信・キャンセル・×・Escで閉じない。
+
+### エラー表示（日本語・成功と表示しない）
+
+- `receptionChanged`（受付が他の操作で変わった）／`versionChanged`（版違い）：「取消は実行していません」と案内し、「閉じる」だけにする。あわせて一覧を取り直す。`operationId`（重複）：新しい操作番号で再試行できる。
+- 403（権限なし）／429（流量制限）／400：同じ確認画面のまま再試行できる（「取消は完了していません」）。404：「操作できなくなりました」（閉じると画面を更新）。401：再ログイン。
+- 結果不明（通信失敗・500・形式違いの200）：取消されたか確認できないことを案内し、「結果を確認して再送する」（同じ操作番号。二重には取消されない）。一覧も取り直す。
+
+### 秘密の扱い
+
+操作IDと受付IDはクロージャのメモリだけ（DOM属性・URL・console・端末ストレージへ出さない）。取消では氏名・メモを新たに送らない。
+
+### 検査
+
+- `scripts/reception-cancel-browser.cjs`（`SEM_FOCUSED_RECEPTION_CANCEL=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-focused` の専用step・timeout 3分。実測約7〜18秒・67検査）。実製品ホスト・合成DB・仮想認証器。受付行・競合の再現は合成DBへ直接作る。確認：入口（受付済みの行だけ・`.reception-actions` 内・取消済みの記録・模擬なし）／モーダルの内容（HTMLを実行しない・入力欄なし・閉じるだけなら送らない）／403・429・500・形式違いの200・通信失敗と再送の同一 `operationId`／本文3項目・取消は1件だけで行・QR読取りは残る・トースト・一覧再読込／**取消後の手動の再受付**（新しい行・版・取消ボタンの復帰・再度の取消）／二重クリックでPOST1回／`already`・`versionChanged`（本物のサーバー応答）・`receptionChanged`（応答の差し替え）／送信中は閉じない／操作IDを残さない／編集mode中は無効／画面離脱で破棄／権限喪失の404。
+- 静的：`scripts/authentication-source-checks.py` のWP19 PR⑩ブロック（送信は1か所・`receptions/cancel`・Web Storage／console／`innerHTML` を使わない・理由／メモの入力を持たない・厳格検証・競合codeの網羅・未受付／編集modeの無効・破棄の接続）、`scripts/browser-ci-checks.py`（専用stepの存在とtimeout・focused jobだけ）。PR⑦の検査（`RECEPTION_ADMIN`）は取消ボタンが加わった点だけ更新した。
+- 実施範囲：ローカルの実ブラウザー検査（合成データ）。**未実施**：実機・複数端末（別の管理者が同時に取消す場合）・実volume・公開環境・人の受入。`receptionChanged` は本物の再現が難しいため応答の差し替えで確認した。
+
+### 暫定値・仮判断（要確認）
+
+1. 取消の確認モーダルは、開いた時点の行の版で送る。版違い・受付の変更は案内して一覧を取り直す（自動で再送しない）。
+2. 取消済みの再取消（`already`）はエラーにせず中立のトーストで知らせる。
+3. 取消の理由は入力・保存しない（PR④の仕様どおり）。

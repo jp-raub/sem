@@ -328,13 +328,21 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_SCAN: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 管理者の手動受付UI（行の「手動受付」→確認モーダル（ReceptionDone必須・メモ500字）→受付完了・403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・二重クリックでPOST1回・alreadyReceived／versionChanged／notParticipant・受付済み行と編集mode中は無効・メモをDOM属性／URL／console／storageに残さない）を実製品ホスト・合成DB・仮想認証器で確認（取消は未接続。実機・実カメラ・複数端末・実volume・公開環境は未確認）
+      - name: 管理者の手動受付UI（行の「手動受付」→確認モーダル（ReceptionDone必須・メモ500字）→受付完了・403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・二重クリックでPOST1回・alreadyReceived／versionChanged／notParticipant・受付済み行と編集mode中は無効・メモをDOM属性／URL／console／storageに残さない）を実製品ホスト・合成DB・仮想認証器で確認（実機・実カメラ・複数端末・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_MANUAL: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 管理者の受付取消UI（受付済み行の「受付を取消」→確認モーダル（理由なし）→取消・403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・二重クリックでPOST1回・already／versionChanged／receptionChanged・取消後の手動の再受付・編集mode中は無効・操作IDをDOM属性／URL／console／storageに残さない）を実製品ホスト・合成DB・仮想認証器で確認（実機・実カメラ・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_RECEPTION_CANCEL: '1'
         run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
