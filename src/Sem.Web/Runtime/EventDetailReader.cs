@@ -16,7 +16,7 @@ public sealed record PublicComment(string Id,string DisplayName,string Body,stri
 public sealed record EventDetailView(string Id,string SiteName,string Title,string Icon,string Location,string? LocationUrl,string ScheduledDate,string? OpensAt,
  string DescriptionHtml,string AnnouncementMessage,string PhaseKind,string PhaseName,int MaxPicks,bool CanManage,int? Capacity,
  bool RoundStarts,string ClockFormat,string DurationFormat,int DefaultPrepSeconds,string? PlannedEndAt,CalculatedTimetable Timetable,
- PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState);
+ PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers);
 public sealed record EventDetailResult(string State,EventDetailView? View=null,byte[]? Image=null);
 public static class EventDetailReader
 {
@@ -62,12 +62,13 @@ public static class EventDetailReader
     timetable.Rows.Where(x=>x.SongId!=null&&assigned.Any(a=>a.SongId==x.SongId)).Select(row=>new PublicSongEntry(row.Title,definitions.SelectMany(d=>assigned.Where(a=>a.SongId==row.SongId&&a.PartDefinitionId==d.Id).Select(_=>d.Name)).ToArray())).ToArray());}).OrderBy(x=>x.Id,StringComparer.Ordinal).ToArray();
    string? Utc(string? text)=>text is null?null:EventListReader.Instant(text)?.ToUniversalTime().ToString("O");
    var site=await db.ServiceSettings.AsNoTracking().Where(x=>x.Id==1).Select(x=>x.Name).SingleOrDefaultAsync(ct)??await db.SiteStates.AsNoTracking().Where(x=>x.Id==1).Select(x=>x.Name).SingleOrDefaultAsync(ct)??"SESSION ROOM";
+   if(await EventEntryQuestions.ReadAsync(db,id,userId,ct) is not{} entry)return new("invalid");
    var result=new EventDetailView(e.Id,site,e.Title,e.Icon,e.Location,EventLocationLink.IsSafe(e.LocationUrl)?e.LocationUrl:null,Utc(e.ScheduledDate)!,Utc(e.OpensAt),EventDescription.Render(e.Description,e.DescriptionFormat),e.AnnouncementMessage,
     phase.Kind,phase.Kind=="Hidden"?"非公開":phase.Kind=="View"?"閲覧":phase.Name,phase.MaxPicks,manage,e.Capacity,e.RoundStarts,e.ClockFormat,e.DurationFormat,e.DefaultPrepSeconds,Utc(e.PlannedEndAt),timetable,definitions.Where(d=>slots.Any(s=>s.PartDefinitionId==d.Id)).ToArray(),
     slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId)).ToArray(),roster,
     comments.OrderByDescending(x=>EventListReader.Instant(x.CreatedAt)).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new PublicComment(x.Id,Name(x.UserId),x.Body,Utc(x.CreatedAt))).ToArray(),
     slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now),
-    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none");
+    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own);
    await snapshot.CommitAsync(ct);return new("ok",result);
   }finally{await db.Database.CloseConnectionAsync();}
  }

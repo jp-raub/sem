@@ -249,7 +249,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         // 「今回の回答、無ければ保存済みの回答」が空でないこと。コメント：期限（日本時間の開催日の終わりまで。管理者は例外）。
         if (input.Answers is not null)
         {
-            var active = await db.EventQuestions.AsNoTracking().Where(q => q.EventId == eventId && q.DeletedAt == null && !q.Disabled).Select(q => new { q.Id, q.Type, q.Required }).ToListAsync(ct);
+            var active = await EventEntryQuestions.Active(db, eventId).Select(q => new { q.Id, q.Type, q.Required }).ToListAsync(ct);
             var activeTypes = active.ToDictionary(q => q.Id, q => q.Type, StringComparer.Ordinal);
             var sent = input.Answers.ToDictionary(a => a.QuestionId, a => a.Value, StringComparer.Ordinal);
             if (sent.Keys.Any(k => !activeTypes.ContainsKey(k)) || input.Answers.Any(a => activeTypes[a.QuestionId] == "YesNo" && a.Value is not ("" or "YES" or "NO")))
