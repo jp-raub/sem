@@ -109,8 +109,8 @@ async function body({ page, context, base, check, database, errors, readLimits }
  // ---- 1 入口：行ごとの手動受付ボタン（受付済みは無効・「模擬」を出さない） ----
  const bA = await btnOf('ＡＢＣ太郎'), bG = await btnOf('受付済みさん');
  check(bA && bA.text === '手動受付' && !bA.off && bA.id === XA && bG && bG.off, '各行に [data-manual-checkin]「手動受付」。未受付は有効・受付済みは無効');
- const paneText = (await page.locator(PANE).evaluate(p => p.textContent)).replace('受付の取消は、まだ接続されていません', '');
- check(!/模擬|デモ|まだ接続されていません/.test(paneText) && await page.locator('[data-scan-user]').count() === 0, 'タブに「模擬」「デモ」を出さず、模擬読取りも無い（取消の未接続の案内だけが残る）');
+ const paneText = (await page.locator(PANE).evaluate(p => p.textContent));
+ check(!/模擬|デモ|まだ接続されていません/.test(paneText) && await page.locator('[data-scan-user]').count() === 0, 'タブに「模擬」「デモ」を出さず、模擬読取りも無い');
 
  // ---- 2 モーダルの内容（観覧者・名前はテキスト） ----
  await clickRow('危険');
