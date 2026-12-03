@@ -132,3 +132,25 @@
 ### 検査（PR②）
 
 `tests/Sem.EventEntry.Checks/AnswerChecks.cs`：後方互換（応答の項目も不変）・保存内容（trim・改行・NULLクリア・更新時刻）・監査に本文を出さない・冪等（再送・別内容409・回答を足した要求は409・PR①形式の再送）・全件拒否／成功0件で書かない（曲数超過・兼務・フェーズ・受付なし・人数上限）・入力不正（未知／停止／削除／他イベントの設問ID・YES/NO・必須・上限・制御文字・孤立サロゲート・重複・51件・型違い・3文字未満／2000超のコメント・絵文字のコードポイント数）・コメント期限（日本時間の日付の境界・管理者の例外）・途中失敗の全体巻き戻し（回答／コメント／監査それぞれの強制失敗）・最大の要求が本文上限に収まること・同時実行（同じ操作の並行送信・同じ操作の別内容・同じ枠を回答つきで取り合う）。`scripts/authentication-source-checks.py` のWP15ブロックに、回答・コメントの書込み経路が登録サービスだけであること・RequestHashに内容を含めること・保存が同じ保存の中であることを追加した。
+
+## UI接続（WP15 PR③b）
+
+イベント詳細（`ProductUI/event-view.js`）の「YOUR ENTRY」を、上のAPIへ接続した（実認証モードだけ。demoは従来のmock動作のまま製品APIを呼ばない）。固定mockの画面・DOM・文言は変えず、製品側の描画だけを差し替えた。
+
+- **操作**：受付中（現在の有効フェーズがCustomで `MaxPicks` が0でない）に、空き枠の「＋ 選択」（`.cell.empty[data-slot]`、選択中は `.selected`・`aria-pressed`）を押して候補（`.chip`・×で解除）に入れ、設問・コメントを入力して「選択したパートに参加登録」（`#submit-entry`）を押す。観覧からの切替は「（観覧から変更）」と表示する。受付なし・編集modeでは枠もボタンも無効。
+- **設問**：詳細の `entryQuestions` から mockの `#questionnaire`（YES/NOは選択、自由記述はtextarea、必須・任意の表示）を描き、保存済みの回答（`ownAnswers`）を初期表示にする。**必須が未入力なら送信前にUIでブロック**し（POSTなし）、`answers` には有効な全設問をキー付きで送る（設問がなければ `{}`）。
+- **コメント**：登録欄にインラインの `#comment-input`（mockの入力欄）を置く。trim後3文字以上のときだけ `comment` を送り、3文字未満は送らない（mockと同様に無視）。コメントのモーダル（独立コメント・保存は未接続）は変更していない。
+- **送信**：`operationId`（GUID）・`phaseId`（詳細の `phaseId`）・`slotIds`・`answers`・`comment`。送信中は入力・選択・ボタンを無効にして二重クリックを防ぐ。結果不明（通信失敗・5xx・形式違いの200）は成功と表示せず、同じ内容なら**同じ operationId で再送**し、内容を変えたら新しい operationId。400・401・403・404・409・422・429のように何も記録されなかったと言える応答は次の送信で新しい operationId。
+- **応答の反映**：`results[].status` を行別に表示する（`registered`＝登録完了／`taken`＝競合のため除外（他の人が先に登録）／`already`／`unavailable`。mockの `.result`・`処理結果`）。`answersSaved`・`commentPosted`・`spectatorConverted` は結果の行に出す。成功後は詳細を再取得して曲数・枠を更新し、結果の表示は残す（次の選択で消す）。
+- **エラー（成功表示しない）**：409 `phaseChanged`（何も登録しない・再読込・旧フェーズの選択を解除）／`phaseClosed`／`pickLimit`（上限・登録済み・今回の新しい曲数）／`compatibility`（該当曲名）／`capacity`／`commentClosed`／`operationId`、400 `answers`・`comment`・その他、403・404・422・429・500。曲数の確実な超過（`ownPhaseSongs`＋本人の枠がない新しい曲数 > `maxPicks`）は選択時に警告して送信を防ぐ。兼務違反・他の判定の最終判断はサーバーの409。
+- **状態**：本人×イベントごとにメモリだけ（選択・回答・コメント・結果・operationId）。localStorage／sessionStorage／Cookieへは保存しない。認証消失・本人変更・pagehide・別イベントへの移動で捨てる。**入力欄にフォーカス中と送信中は `editing()` が真になり、7.5秒の定期再取得を止める**（再取得で入力が消えない）。フェーズ変更・他の人の登録で選択が無効になれば外して理由を示す。
+- **未接続のまま（成功を偽らない）**：観覧のみの申込み・登録の解除・設問回答だけの更新・コメントのみの投稿・管理者による代理登録。登録欄の案内（`#entry-scope`）と詳細の案内文（`#detail-scope`）に明記する。
+- **mockとの差**：曲数超過は枠別の部分成功ではなく全件拒否（サーバーの規則）。mockの模擬確保・競合の再現オプション・localStorageは使わない。3文字未満のコメントはmockと同じく送らない（サーバーは400）。
+
+### 仮判断（PR③b）
+
+コメント入力欄は登録欄に新設（mockの `#comment-input`）／結果は次の選択まで残す／5xx・通信失敗後の再送は同じ内容のときだけ同じ operationId／選択時の曲数警告は「本人の枠がない新しい曲」だけを数え、別フェーズの枠を持つ曲は数えない（サーバーが最終判定）／入力欄にフォーカスがある間は定期再取得を止める。
+
+### 検査（PR③b）
+
+`scripts/event-entry-browser.cjs`（`SEM_FOCUSED_EVENT_ENTRY=1 node scripts/product-authentication-browser.cjs`。実製品ホスト・合成DB・仮想認証器。`acceptance-browser-events` の専用step・上限3分）：骨格・設問・保存済み回答・必須ブロック・3文字未満のコメント・二重クリック・行別結果・曲数/残枠の反映・先着負け・pickLimit／compatibility／capacity／phaseChanged（実サーバーの409）・commentClosed／phaseClosed／operationId／400／403／404／422／429／500／通信失敗／形式違いの200（注入）・再送のoperationId・受付なし・編集mode・フォーカス中の再取得抑止・localStorage不使用・demoで製品APIを呼ばない・読取429なし。`scripts/authentication-source-checks.py` にUIの境界（登録API1本だけ・端末保存なし・二重送信防止・成功表示の条件・editing拡張）を追加した。実機・実volume・公開環境は未確認。

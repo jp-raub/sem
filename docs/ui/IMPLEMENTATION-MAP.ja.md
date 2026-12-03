@@ -184,6 +184,8 @@ node scripts/ui-inventory-browser.cjs
 
 登録者向けの設問読取（WP15 PR③a）：詳細の読取DTOの末尾へ `entryQuestions`（有効な設問）と `ownAnswers`（本人の保存済み回答だけ）を追加した。PR③bの製品UIが使う。
 
+**WP15 PR③bでUIへ接続した**（[UI接続](EVENT-ENTRY-CONNECTION.ja.md#ui接続wp15-pr③b)）。イベント詳細の「YOUR ENTRY」で、空き枠の選択・設問回答（必須はUIで先にブロック）・コメント同時投稿（3文字以上だけ送る）を `POST /api/ui/events/{id}/registration` へ接続し、行別結果（登録完了／先着負け）・各409・結果不明の再送（同じ operationId）を表示する。状態はメモリだけで、入力中・送信中は定期再取得を止める。観覧登録・登録の解除・回答のみの更新・管理者による代理登録は未接続。集中検査は `SEM_FOCUSED_EVENT_ENTRY`（`acceptance-browser-events`）。
+
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
 [プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。PR③は ProductUI・固定mock171資産・保存モデルを変更していない。

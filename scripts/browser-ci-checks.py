@@ -91,9 +91,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は3ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 11)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 12)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -102,7 +102,7 @@ class BrowserCiChecks(unittest.TestCase):
                     self.assertRegex(stage, r'\n        timeout-minutes: \d+\n')
         for job in (self.job_focused, self.job_events):
             self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', job)
-        for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS'):
+        for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY'):
             self.assertIn("SEM_FOCUSED_%s: '1'" % key, self.job_events, key)
             self.assertNotIn("SEM_FOCUSED_%s: '1'" % key, self.job_focused, key)
 
@@ -141,6 +141,16 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_QUESTIONS'), 1)
         self.assertNotIn('SEM_FOCUSED_EVENT_QUESTIONS', self.job_main + self.job_focused)
+
+    def test_focused_event_entry_stage_bounded(self):
+        # 演奏登録UI（WP15 PR③b）もジョブを増やさず、acceptance-browser-events の専用stepで実行し、個別の上限（3分）を持つ。
+        stage = self.job_events.split("      - name: 演奏登録UI", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_EVENT_ENTRY: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_ENTRY'), 1)
+        self.assertNotIn('SEM_FOCUSED_EVENT_ENTRY', self.job_main + self.job_focused)
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)
