@@ -90,7 +90,7 @@
 
 ### 検査（PR④）
 
-`scripts/event-release-browser.cjs`（`SEM_FOCUSED_EVENT_RELEASE=1 node scripts/product-authentication-browser.cjs`。`acceptance-browser-events` の専用step・上限3分）：選択・理由モーダルの各エラー・下書き・取り消し・キャンセルで通信なし／保存の連鎖の順（概要→設問→解除→担当管理者）とDB・操作記録・監査（理由・名前なし）・応答／別人が先に登録（409）で全件拒否・再取得・下書きの整理・新しい operationId での保存／先に解除済み（already）／結果不明の再送（同じ operationId・同じ本文）・形式違いの200・応答を失ったあとの再送で再解除しない／連鎖の途中失敗の明示／権限のない人にUIが出ない・APIは404／メール・名前・理由が通信・ログへ出ない・端末ストレージ不使用／未接続表示。静的検査は `scripts/authentication-source-checks.py`、step構成は `scripts/browser-ci-checks.py`。実機・実volume・公開環境は未確認。
+`scripts/event-release-browser.cjs`（`SEM_FOCUSED_EVENT_RELEASE=1 node scripts/product-authentication-browser.cjs`。`acceptance-browser-focused` の専用step・上限3分。eventsの所要を抑えるため配置）：選択・理由モーダルの各エラー・下書き・取り消し・キャンセルで通信なし／保存の連鎖の順（概要→設問→解除→担当管理者）とDB・操作記録・監査（理由・名前なし）・応答／別人が先に登録（409）で全件拒否・再取得・下書きの整理・新しい operationId での保存／先に解除済み（already）／結果不明の再送（同じ operationId・同じ本文）・形式違いの200・応答を失ったあとの再送で再解除しない／連鎖の途中失敗の明示／権限のない人にUIが出ない・APIは404／メール・名前・理由が通信・ログへ出ない・端末ストレージ不使用／未接続表示。静的検査は `scripts/authentication-source-checks.py`、step構成は `scripts/browser-ci-checks.py`。実機・実volume・公開環境は未確認。
 
 ## PR③〜④
 
