@@ -83,6 +83,10 @@
 
 既存項目は変更せず、末尾へ `phaseId`（実効フェーズのID）と `selfState`（`none`／`performer`／`spectator`）を追加した。UI（PR③）が登録要求の `phaseId` と本人の状態を取得するため。
 
+### 登録者向けの設問読取（WP15 PR③a）
+
+通常の登録者が設問を読む手段がサーバーに無かった（`publicAnswers` は公開設問だけ、`questions/editor` は管理者専用）ため、同じ読取DTOの末尾へ `entryQuestions`（有効な設問の `id`・`text`・`type`・`required`。`sortOrder` 順）と `ownAnswers`（本人の保存済み回答だけ。設問ID→値。未回答は含めない）を追加した。「有効な設問」の判定（イベント一致・削除なし・使用停止なし）は登録APIの回答検査と同じ `EventEntryQuestions.Active` を使う。他人の回答・氏名・メールは返さない。PR③bの製品UIは、これで設問を描き、保存済みの回答を初期値にして `answers` を送る。
+
 ## mock（`domain.js` の `register()`）との差
 
 固定mockは曲数上限を**枠別の部分成功**として扱うが、要件（曲数超過は全件拒否）を優先し、サーバーは `pickLimit` の409で全件拒否する。PR③のUIは、選択時に超過を警告して送信を防ぎ、サーバーの409を最終判定として表示する。mockの模擬確保（localStorage）・ダミーの競合表示は使わない。

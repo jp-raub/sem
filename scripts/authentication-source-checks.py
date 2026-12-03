@@ -626,6 +626,13 @@ timetable_service=(web/'Runtime/EventTimetableEditService.cs').read_text()
 assert 'x.AssignedUserId == null).ExecuteDeleteAsync' in timetable_service and 'registered-part' in timetable_service and 'registered-song' in timetable_service  # タイムテーブル編集は登録済みの枠を消さない（未登録の枠だけ条件付きで削除）
 detail_reader=(web/'Runtime/EventDetailReader.cs').read_text()
 assert 'string PhaseId,string SelfState' in detail_reader and '"performer"' in detail_reader and '"spectator"' in detail_reader and 'StoredEventValid' in detail_reader and 'StoredEventValid' in en_code  # 詳細のDTOへ実効フェーズIDと本人の状態・保存データの判定基準は共通
+# WP15 PR③a：登録者向けの設問と本人の保存済み回答（詳細DTOの末尾 EntryQuestions／OwnAnswers）。読取だけ・本人（UserId == userId）に限る・有効な設問の判定は登録APIと共通・氏名／メールを選ばない。
+eq_code=''.join(l for l in (web/'Runtime/EventEntryQuestions.cs').read_text().splitlines(True) if not l.strip().startswith('//'))
+assert 'EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers)' in detail_reader and 'EventEntryQuestions.ReadAsync(db,id,userId,ct)' in detail_reader and 'entry.Questions,entry.Own);' in detail_reader  # 末尾へ追加・認可済みsnapshot内・本人のuserId
+assert 'a.UserId==userId' in eq_code and 'a.Value!=null' in eq_code and 'ids.Contains(a.QuestionId)' in eq_code and 'Active(db,eventId)' in eq_code  # 回答は本人かつ有効な設問だけ
+assert 'q.EventId==eventId&&q.DeletedAt==null&&!q.Disabled' in eq_code and 'EventEntryQuestions.Active(db, eventId)' in en_code and 'q.DeletedAt == null && !q.Disabled' not in en_code  # 「有効な設問」の判定は共通（登録APIで重複実装しない）
+assert 'QuestionMax=50' in eq_code and 'ValueMax=2000' in eq_code and 'return null' in eq_code
+assert not _re3.search(r'\bDisplayName\b|\bEmail\b|\bUserName\b|Users\b|Public\b|PublicText|Add\(|Remove|ExecuteUpdate|ExecuteDelete|SaveChanges|ILogger',eq_code)  # 氏名・メール・公開設定を選ばず、書かない
 # WP15 PR②：回答・コメントは登録と同じトランザクション（成功1件以上のときだけ）で書く。書込み経路は演奏登録サービスだけ・内容を監査／ログへ出さない・RequestHashに内容を含める・新migrationなし。
 assert 'EventQuestionAnswers.Add' in en_code and 'EventComments.Add' in en_code and 'CommentOpen(' in en_code and 'AnswersAction' in en_code and 'CommentAction' in en_code and 'Code: "answers"' in en_code and 'Code: "commentClosed"' in en_code
 assert en_code.index('var written = false')<en_code.index('EventQuestionAnswers.Add')<en_code.index('RegistrationOperations.Add')<en_code.index('SaveChangesAsync(ct) != expected')  # 回答・コメントは登録の書込み（成功1件以上の後）と同じ保存の中

@@ -182,6 +182,8 @@ node scripts/ui-inventory-browser.cjs
 
 [演奏登録の接続](EVENT-ENTRY-CONNECTION.ja.md)。`POST /api/ui/events/{id}/registration`（空き枠の一括登録）を、既存の `MapSemEventDetail` の登録（実認証モードだけ。demoには存在しない）へ追加した。通常セッションの本人だけが毎回DB確認で使え、不明・Hidden非管理者は同じ404。曲数超過・兼務違反・人数上限は全件拒否、他者が先に確保した枠などは項目別の部分成功で、先着はBEGIN IMMEDIATE＋`AssignedUserId IS NULL` の条件付き更新で保証する。操作番号による冪等再送、観覧→演奏の切替、監査（内容なし）を持つ。詳細の読取DTOへ `phaseId`・`selfState` を追加した。**WP15 PR②で、同じ要求の任意項目 `answers`・`comment` を登録と同じトランザクションで保存するようにした**（登録が1件以上成功したときだけ・全件拒否／成功0件では書かない・`RequestHash` に内容を含めて冪等・別内容は409・未知の設問IDは400・コメント期限後は409 `commentClosed`・監査は種類だけ・本文上限は320KiB。新migrationなし。mockのコメント黙殺とは異なり3文字未満は400）。**未接続**：回答だけ・コメントだけの更新・観覧・管理者の代理登録／解除（WP16）・UI（PR③）。本人の自己解除APIは作らない。mockの `register()`（曲数上限を枠別の部分成功にする）との差は接続書に記す。
 
+登録者向けの設問読取（WP15 PR③a）：詳細の読取DTOの末尾へ `entryQuestions`（有効な設問）と `ownAnswers`（本人の保存済み回答だけ）を追加した。PR③bの製品UIが使う。
+
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
 [プロフィール設問管理の接続](PROFILE-QUESTION-CONNECTION.ja.md)。`GET /api/ui/profile-questions/editor`・`POST /api/ui/profile-questions` を、既存の `MapSemEventCreation` の登録（実認証モードだけ）へ追加した。全体管理者だけが毎回DB確認で使え、一般利用者・担当管理者は403。追加・改名・使用停止／再開・並び替え・削除を全件置換の1要求（`operationId`・内容版 `profileQuestionVersion`）で確定する。**回答の値は返さず、回答がある設問の削除は409 `questionAnswered`、回答が無い設問だけ物理削除（`DeletedAt` が無いため）。停止・改名・並べ替えでは `ProfileAnswers` に一切書かず**、停止すると既存の本人の保存（`skippedQuestions`）・公開側から隠れて再開で戻る。「必須」は列が無いため未実装（新migrationが必要）。冪等性は `Audits.Id`（migrationなし）。検査は `tests/Sem.EventAdmin.Checks`（`ProfileQuestionChecks.cs`）。PR③は ProductUI・固定mock171資産・保存モデルを変更していない。

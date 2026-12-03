@@ -22,5 +22,5 @@ try{
 }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();foreach(var p in new[]{file,file+"-wal",file+"-shm"})File.Delete(p);}
 sealed class ProjectionCapture:DbCommandInterceptor {
  public List<string> PrivateSelections {get;}=[];
- public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c,CommandEventData e,InterceptionResult<DbDataReader> r,CancellationToken ct=default){if(c.CommandText.StartsWith("SELECT")&&c.CommandText.Contains("EventQuestionAnswers")&&c.Parameters.Cast<DbParameter>().Any(p=>Equals(p.Value,"summary-private"))){var i=c.CommandText.IndexOf("FROM",StringComparison.Ordinal);if(i>0)PrivateSelections.Add(c.CommandText[..i]);}return ValueTask.FromResult(r);}
+ public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c,CommandEventData e,InterceptionResult<DbDataReader> r,CancellationToken ct=default){if(c.CommandText.StartsWith("SELECT")&&c.CommandText.Contains("EventQuestionAnswers")&&!c.CommandText.Contains("\"QuestionId\" IN (")&&c.Parameters.Cast<DbParameter>().Any(p=>Equals(p.Value,"summary-private"))){var i=c.CommandText.IndexOf("FROM",StringComparison.Ordinal);if(i>0)PrivateSelections.Add(c.CommandText[..i]);}return ValueTask.FromResult(r);}
 }
