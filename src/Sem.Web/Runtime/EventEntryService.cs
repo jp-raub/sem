@@ -29,6 +29,9 @@ public sealed record EventAnswersInput(string OperationId, string PhaseId, Event
 /// <summary>検証済みのコメントのみの投稿入力（WP17 PR③）。<c>Comment</c> はtrim済み（3〜2000コードポイント）。</summary>
 public sealed record EventCommentInput(string OperationId, string Comment);
 
+/// <summary>検証済みの管理者によるコメント削除入力（WP17 PR⑤）。<c>CommentId</c> は小文字のGUID（D形式）。</summary>
+public sealed record EventCommentDeleteInput(string OperationId, string CommentId);
+
 public sealed record EventEntrySlotResult(string SlotId, string Status);
 
 /// <summary>
@@ -37,7 +40,7 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 /// </summary>
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
-    int AnswersSaved = 0, bool CommentPosted = false);
+    int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -45,7 +48,7 @@ public sealed class EventEntryInputException(string code) : Exception(code) { pu
 public static class EventEntryRules
 {
     public const int SlotMax = 100, IdMax = 128, AnswerMax = 50, AnswerValueMax = 2000, CommentMin = 3, CommentMax = 2000;
-    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"];
+    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"], DeleteRequired = ["operationId", "commentId"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
     static bool Clean(string s)
@@ -177,6 +180,16 @@ public static class EventEntryRules
         var opId = ParseOperation(P("operationId"));
         return new EventCommentInput(opId, ParseComment(P("comment")));
     }
+
+    /// <summary>管理者によるコメント削除（WP17 PR⑤）。<c>operationId</c>・<c>commentId</c> の2項目だけ（どちらも必須。理由は受け取らない）。</summary>
+    public static EventCommentDeleteInput ParseCommentDelete(JsonElement root)
+    {
+        var properties = Shape(root, DeleteRequired, []);
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var opId = ParseOperation(P("operationId"));
+        var commentId = Text(P("commentId")) is { Length: 36 } text && Guid.TryParseExact(text, "D", out var guid) && guid != Guid.Empty ? guid.ToString("D") : throw new EventEntryInputException("commentId");
+        return new EventCommentDeleteInput(opId, commentId);
+    }
 }
 
 /// <summary>
@@ -190,8 +203,8 @@ public static class EventEntryRules
 /// </summary>
 public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock)
 {
-    public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", SpectatorAction = "SpectatorRegistered";
-    const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
+    public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", CommentDeletedAction = "CommentDeleted", SpectatorAction = "SpectatorRegistered";
+    const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
 
     sealed class Abort(EventEntryResult result) : Exception { public EventEntryResult Result { get; } = result; }
 
@@ -210,7 +223,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     }
 
     // 通常セッションの再確認と、対象イベントの閲覧権限。不明・Hidden非管理者は同じNotFound。
-    async Task<(EventEntryStatus Status, SessionEvent? Event, EventPhase? Phase, bool Manage)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, DateTimeOffset now, CancellationToken ct)
+    async Task<(EventEntryStatus Status, SessionEvent? Event, EventPhase? Phase, bool Manage)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, DateTimeOffset now, CancellationToken ct, bool requireManage = false)
     {
         var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
             .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
@@ -218,19 +231,21 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         var e = await db.SessionEvents.AsNoTracking().Include(x => x.Phases).Include(x => x.Admins).SingleOrDefaultAsync(x => x.Id == eventId, ct);
         var phase = e is null ? null : EventListReader.Effective(e, now);
         var manage = e is not null && (user.IsAdmin || e.Admins.Any(x => x.UserId == s.UserId));
+        // 管理操作（コメント削除）：全体管理者または担当管理者だけ。非担当・不明は区別しない（Hiddenでも管理者は対象にできる。保存データの判定は呼び出し側）。
+        if (requireManage) return e is null || !manage ? (EventEntryStatus.NotFound, null, null, false) : (EventEntryStatus.Ok, e, phase, true);
         if (e is null || phase is null || EventListReader.Instant(e.ScheduledDate) is null || phase.Kind == "Hidden" && !manage) return (EventEntryStatus.NotFound, null, null, false);
         return (EventEntryStatus.Ok, e, phase, manage);
     }
 
     /// <summary>入力検査の前に呼ぶ権限確認（401／404の優先のため）。書込みでは再度トランザクション内で確認する。</summary>
-    public async Task<EventEntryStatus> AuthorizeAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    public async Task<EventEntryStatus> AuthorizeAsync(AccountPasskeySession s, string eventId, CancellationToken ct, bool requireManage = false)
     {
         await db.Database.OpenConnectionAsync(ct);
         try
         {
             using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
             await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
-            var (status, _, _, _) = await AuthorizeCoreAsync(s, eventId, clock.GetUtcNow(), ct);
+            var (status, _, _, _) = await AuthorizeCoreAsync(s, eventId, clock.GetUtcNow(), ct, requireManage);
             await snapshot.CommitAsync(ct);
             return status;
         }
@@ -642,5 +657,49 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventEntryStatus.Ok, CommentPosted: true);
+    }
+
+    // コメント削除のRequestHash（64桁。CommentOperations の CHECK）。種別を含め、対象のコメントIDを束縛する。
+    static string CommentDeleteHash(EventCommentDeleteInput i) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("delete\n" + i.CommentId)));
+
+    /// <summary>
+    /// 管理者によるコメントの削除（WP17 PR⑤）。全体管理者または担当管理者だけ（毎回DBで確認。非担当・不明は同じNotFound）。BEGIN IMMEDIATE の1トランザクション：
+    /// 操作者・管理権限の再確認 → 保存データ → 冪等（同内容は元の結果、別内容の同じ操作番号は409 operationId）→ <c>EventComments</c> の物理削除（このイベントのコメントIDだけ）→ 操作記録 → Audits。
+    /// 削除対象が無い（存在しない・他イベント・削除済み）ときは何も書かず <c>CommentDeleted=false</c>（already）。フェーズ・期限の制限は無い。理由・通知は無い。途中失敗は全体を巻き戻す。
+    /// </summary>
+    public Task<EventEntryResult> DeleteCommentAsync(AccountPasskeySession s, string eventId, EventCommentDeleteInput input, CancellationToken ct) =>
+        InTransactionAsync(() => DeleteCommentCoreAsync(s, eventId, input, ct), ct);
+
+    async Task<EventEntryResult> DeleteCommentCoreAsync(AccountPasskeySession s, string eventId, EventCommentDeleteInput input, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        // 1・2 操作者・管理権限の再確認と保存データの判定
+        var (status, e, phase, _) = await AuthorizeCoreAsync(s, eventId, now, ct, requireManage: true);
+        if (status != EventEntryStatus.Ok) throw new Abort(new(status));
+        if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
+        var me = s.UserId;
+
+        // 3 冪等：同じ（操作者, イベント, operationId）で内容が一致するときだけ、保存済みの成功を再送として返す。
+        var key = CommentDeleteKeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
+        var hash = CommentDeleteHash(input);
+        var previous = await db.CommentOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
+        if (previous is not null)
+        {
+            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Delete") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            return new(EventEntryStatus.Ok, CommentDeleted: true);
+        }
+
+        // 4 物理削除（このイベントのコメントだけ）。0行は「既に無い」で、何も書かない。
+        var removed = await db.EventComments.Where(c => c.Id == input.CommentId && c.EventId == eventId).ExecuteDeleteAsync(ct);
+        if (removed == 0) return new(EventEntryStatus.Ok);
+        if (removed != 1) throw new Abort(new(EventEntryStatus.Failed));
+
+        // 5・6 操作記録（同じトランザクション。本文は残さない）と監査（種類だけ。本文・名前・コメントIDは書かない）
+        db.CommentOperations.Add(new CommentOperation { Id = key, EventId = eventId, ActorId = me, Kind = "Delete", CommentId = input.CommentId, RequestHash = hash, At = ProfileQrService.Format(now) });
+        db.Audits.Add(new Audit { Id = key + "#0", ActorId = me, Action = CommentDeletedAction, EntityId = eventId, At = now.ToUnixTimeSeconds() });
+        var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
+        if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
+        db.ChangeTracker.Clear();
+        return new(EventEntryStatus.Ok, CommentDeleted: true);
     }
 }

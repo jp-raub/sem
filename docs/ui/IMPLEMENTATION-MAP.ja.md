@@ -249,6 +249,10 @@ node scripts/ui-inventory-browser.cjs
 
 ## コメントのみの投稿のサーバーAPI（WP17 PR③）
 
-[設問回答だけの更新・コメント投稿・コメント削除](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#pr③コメントのみの投稿のサーバーapi本書の現在の範囲)。`POST /api/ui/events/{id}/comments`（ログイン済みで閲覧できる本人が、フェーズ・参加の有無を問わず、日本時間の開催日の終わりまで（全体・担当管理者は期限なし）にコメントだけを投稿する）を、既存の `MapSemEventEntry`（実認証モードだけ）へ追加した。要求は `{operationId, comment}`、応答は `{operationId, status:"posted"}`（本文・名前・IDは返さない）。冪等は `CommentOperations`（`Kind='Post'`・`"cmt:"`・64桁のハッシュ、新migrationなし）で、コメントが後で削除されても再送で作り直さない。監査は `CommentCreated`（本文なし）。**未接続**：管理者によるコメント削除（PR⑤・⑥）。UIはPR④で接続した（下記）。
+[設問回答だけの更新・コメント投稿・コメント削除](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#pr③コメントのみの投稿のサーバーapi)。`POST /api/ui/events/{id}/comments`（ログイン済みで閲覧できる本人が、フェーズ・参加の有無を問わず、日本時間の開催日の終わりまで（全体・担当管理者は期限なし）にコメントだけを投稿する）を、既存の `MapSemEventEntry`（実認証モードだけ）へ追加した。要求は `{operationId, comment}`、応答は `{operationId, status:"posted"}`（本文・名前・IDは返さない）。冪等は `CommentOperations`（`Kind='Post'`・`"cmt:"`・64桁のハッシュ、新migrationなし）で、コメントが後で削除されても再送で作り直さない。監査は `CommentCreated`（本文なし）。**未接続**：UI（PR④。`openComment` は未接続のまま）／管理者によるコメント削除のUI（PR⑥）。
 
 **WP17 PR④でUIへ接続した**（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr④コメントのみの投稿)）。独立モーダル「コメントのみ投稿」の「コメントを投稿」（trim後3文字以上で有効）と、主ボタンの `comment` モード（枠未選択・コメント3文字以上・受付中のとき「コメントを投稿」。観覧のみ・回答更新・枠選択より後ろ）から `POST /api/ui/events/{id}/comments` へ `{operationId, comment}` だけを送る。インラインのコメント欄はフォームに依存せず、受付中なら閲覧フェーズ・設問なし・未参加でも有効。成功は検証済みの200だけで、下書きを破棄・モーダルを閉じ・トースト「コメントを投稿しました」・詳細の取り直しでコメント一覧を更新する。結果不明は同じ本文・同じ operationId で再送できる。送信中は×・Escape・キャンセルで閉じない。**未接続**：管理者によるコメント削除（PR⑤サーバー・PR⑥UI）。
+
+## 管理者によるコメント削除のサーバーAPI（WP17 PR⑤）
+
+[設問回答だけの更新・コメント投稿・コメント削除](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#pr⑤管理者によるコメント削除のサーバーapi本書の現在の範囲)。`POST /api/ui/events/{id}/comment-deletions`（全体管理者または担当管理者だけが、フェーズ・期限を問わずコメントを物理削除する。一般利用者・非担当・不明なイベントは同じ404）を、既存の `MapSemEventEntry`（実認証モードだけ）へ追加した。要求は `{operationId, commentId}`、応答は `{operationId, status:"deleted"|"already"}`（本文・名前・IDは返さない）。対象がない（存在しない・他イベント・削除済み）ときは `already` で何も書かない。冪等は `CommentOperations`（`Kind='Delete'`・`"cmd:"`・64桁のハッシュ、新migrationなし）。監査は `CommentDeleted`（表示名「コメント削除」・本文・コメントIDなし）。**未接続**：UI（PR⑥。各コメントの削除ボタン・確認モーダル）。
