@@ -12,6 +12,8 @@
 
 投稿のサーバーAPI `POST /api/ui/events/{id}/comments`（[契約](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）を追加した。このモーダルは**まだ接続していない**（PR④で「コメントを投稿」を接続する。それまで投稿はPOSTせず、成功も表示しない）。
 
+管理者によるコメント削除のサーバーAPI `POST /api/ui/events/{id}/comment-deletions`（WP17 PR⑤。[契約](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#pr⑤管理者によるコメント削除のサーバーapi本書の現在の範囲)）も追加したが、**UIは未接続**（PR⑥で各コメントの削除ボタンと確認モーダルを接続する。それまで削除はPOSTせず、成功も表示しない）。
+
 ## 未送信本文と取消
 
 コメント名・必須表示・外部日本語JSONの説明・textarea・主要ボタンは固定mockへ揃える。trim後のUnicodeコードポイントが3文字未満の入力を不正とする。空白と改行だけの値も、ブラウザーのrequired／minlengthだけに任せず拒否する。改行とHTML風の文字列をそのまま入力値として扱い、HTMLとして解釈しない。説明JSONが不正・null・通信失敗でも未取得を案内し、開き直しで再取得する。

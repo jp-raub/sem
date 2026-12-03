@@ -1,6 +1,6 @@
 # 設問回答だけの更新・コメント投稿・コメント削除（WP17）
 
-台帳の完了条件：参加者が登録・観覧の申込みとは別に設問回答を更新でき、公開集計へ反映される。コメントの投稿・管理者による削除は後続のPRで接続する。名前・回答本文・コメント本文を応答・監査・ログへ出さない。mockの根拠は `attendance.js`・`entry-refinement.js`・`domain.js`（読むだけ。固定mockは変更しない）。
+台帳の完了条件：参加者が登録・観覧の申込みとは別に設問回答を更新でき、公開集計へ反映される。コメントの投稿・管理者による削除のサーバーAPIはPR③・PR⑤で追加し、UIは後続のPRで接続する。名前・回答本文・コメント本文を応答・監査・ログへ出さない。mockの根拠は `attendance.js`・`entry-refinement.js`・`domain.js`（読むだけ。固定mockは変更しない）。
 
 ## PR①：回答だけの更新のサーバーAPI
 
@@ -92,12 +92,12 @@ mockは、回答更新にコメントが付いているとき `postComment` が�
 - 静的：`scripts/authentication-source-checks.py`（送信先は共通のPOST部品1経路・answersモード条件・`MaxPicks` を問わない・成功の検証・`slotIds` を送らない・未接続の一覧から外す）、`scripts/browser-ci-checks.py`（stepと上限）。
 - **確認できないこと**：実機・実volume・公開環境、人の受入。コメントのみの投稿のUI（PR④）・管理者によるコメント削除（PR⑤・⑥）は未接続（PR④・⑥で同じ検査ファイルへ追記する）。
 
-## PR③：コメントのみの投稿のサーバーAPI（本書の現在の範囲）
+## PR③：コメントのみの投稿のサーバーAPI
 
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/comments` 1本。`EventEntryService.CommentOnlyAsync`、入力検査 `EventEntryRules.ParseCommentOnly`、ユーザー別流量 `CommentUserPermitLimit`、本文上限 `EventEntryEndpoints.CommentBodyLimit`（32KiB。共通の `Begin()` へ本文上限を引数で渡す）。監査は既存の `CommentCreated`（表示名「コメント投稿」）。
-- **含まない（未接続）**：UI（PR④。`openComment` は未接続のまま）／管理者によるコメント削除（PR⑤・⑥）／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：UI（PR④。`openComment` は未接続のまま）／管理者によるコメント削除のUI（PR⑥。サーバーAPIはPR⑤）／本人のコメントの編集・削除／通知。
 - **新migrationなし**。`EventComments`・`CommentOperations`（`Kind='Post'`。CommentIdに外部キーなし＝コメントを後で削除しても記録は残る）・`Audits` だけを書く。`EventComments`・`CommentOperations` を書く経路は `EventEntryService` だけ（静的検査）。コメントの規則（`ParseComment`）・期限（`CommentOpen`）は既存の共通処理を使う。
 - 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
 
@@ -134,3 +134,50 @@ mockは、回答更新にコメントが付いているとき `postComment` が�
 ### 仮判断
 
 流量は20回/分、本文上限は32KiB（2000コードポイントを日本語・`\u` 表記でも収める）、冪等の再送は期限・コメントの現存を見ない（元の成功を返す）、同じ操作番号でも利用者が違えば別の操作、通知は書かない。
+
+## PR⑤：管理者によるコメント削除のサーバーAPI（本書の現在の範囲）
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/comment-deletions` 1本。`EventEntryService.DeleteCommentAsync`、入力検査 `EventEntryRules.ParseCommentDelete`、ユーザー別流量 `CommentDeleteUserPermitLimit`、本文上限 `EventEntryEndpoints.CommentDeleteBodyLimit`（4KiB）。監査は新しい `CommentDeleted`（表示名「コメント削除」。`EventAuditReader` に追加。mock `management.js` の表示名と一致）。
+- **含まない（未接続）**：UI（PR⑥。各コメントの削除ボタン・確認モーダルは未接続のまま）／削除の理由の記録／本人のコメントの編集・削除／通知。
+- **新migrationなし**。`EventComments`（物理削除）・`CommentOperations`（`Kind='Delete'`。CommentIdに外部キーなし）・`Audits` だけを書く。`EventComments` を消す経路は `EventEntryService` のこの1本だけ、`CommentOperations` を書く経路は `EventEntryService` だけ（静的検査）。
+- 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
+
+### 要求
+
+共通のPOST境界（POST・CSRF・Origin・Content-Type・本文4KiB・厳格JSON）＋IP別 `sem-event-entry`（登録と同じ政策）＋ユーザー別 `CommentDeleteUserPermitLimit`（30回/分。キー `event-entry-comment-delete:`）。クエリ文字列は400。応答は全て no-store。
+
+**権限は全体管理者または担当管理者だけ**（毎回DBで確認）。一般利用者・別イベントの担当管理者・不明なイベントは区別せず同じ404で、入力検査（400）より先に確認する（Hiddenのイベントでも管理者は対象にできる）。
+
+```json
+{"operationId":"<GUID(D)>","commentId":"<GUID(D)>"}
+```
+
+項目はこの2つだけ（理由などの余分な項目は400 `body`）。`commentId` は大文字小文字を区別せず同じコメントとして扱う。
+
+応答200（名前・本文・IDは返さない）：
+
+```json
+{"operationId":"…","status":"deleted"}
+```
+
+`status` は `deleted`（今回消した）または `already`（対象が既にない）。
+
+### 判定の順序（BEGIN IMMEDIATE の1トランザクション）
+
+1. 操作者の再確認。2. 管理権限（全体管理者または担当管理者。非担当・不明は404）と保存データの判定（422）。3. 冪等：`CommentOperations.Id = "cmd:" + H(操作者|イベント|operationId)`、`Kind='Delete'`、`RequestHash`＝`SHA-256("delete\n" + commentId)` の64桁。同じ内容の再送は元の200（`deleted`）を返し、別内容の同じ操作番号は409 `operationId`。4. `EventComments` の条件付き物理削除（`Id == commentId && EventId == イベントID`）。行数1なら `deleted`。0（存在しない・他イベントのコメント・削除済み）なら `already` を返し、**何も書かない**（操作記録・監査なし。他イベントのコメントは消えない）。5. `CommentOperations` を記録（`CommentId` 付き。本文は残さない）。6. 監査 `CommentDeleted`（`EntityId`＝イベントID。本文・名前・コメントIDなし）。7. コミット。途中の失敗は全体を巻き戻して500（詳細なし）。
+
+フェーズ・コメントの期限による制限はない。通知・ログは書かない。削除後に同じ内容の投稿（PR③）を再送しても、コメントは作り直されない。保存直後の詳細取得の `comments` から消える。
+
+### エラー
+
+400 `body`／`operationId`／`commentId`、401、403、404、413（本文4KiB超）、422、429、500。409 は `operationId`。
+
+### 検査
+
+`tests/Sem.EventEntry.Checks`：`CommentDeleteChecks.cs`（一般利用者・非担当・不明なイベントは同じ404で入力検査より先・各400・`deleted`／`already`（存在しない・削除済み・他イベントのコメントIDは消さない）・冪等＝別内容409・他の操作者の同じ操作番号は別の操作・削除後に投稿を再送してもコメントを作り直さない・フェーズ／期限／Hiddenの制限なし・監査と操作記録に本文・名前・コメントIDなし・強制失敗（コメント削除／操作記録／監査）で全体巻戻し・422・413・429・DTOの `comments` からの消去）、`ConcurrencyChecks.cs`（2人の管理者の同時削除は `deleted` と `already` が1件ずつ・同じ操作番号の20並列は1回だけ書く・別内容の同時送信は先着1件・削除と投稿／投稿の再送の同時実行で矛盾しない）。静的検査 `scripts/authentication-source-checks.py`（MapPost 5本・判定順・管理権限の確認が入力検査より先・コメントを消す経路が1か所・`CommentOperations` を書く経路が `EventEntryService` だけ・監査にコメントIDなし）。
+
+### 仮判断
+
+流量は30回/分、本文上限は4KiB、削除対象なしは200 `already`（記録しない）、冪等の再送は元の成功を返す、同じ操作番号でも操作者が違えば別の操作、削除の理由は記録しない、保存データが判定できないイベントは管理者に422（一般利用者には同じ404）。

@@ -14,6 +14,7 @@ public sealed class EventEntryOptions
     public int SpectateUserPermitLimit { get; set; } = 20;
     public int AnswersUserPermitLimit { get; set; } = 20;
     public int CommentUserPermitLimit { get; set; } = 20;
+    public int CommentDeleteUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -27,6 +28,7 @@ public static class EventEntryEndpoints
     public const string Policy = "sem-event-entry";
     public const int BodyLimit = 320 * 1024; // 回答（最大50件×2000文字＝約300KB）とコメントを同じ要求で受けるため（PR①は16KiB）
     public const int CommentBodyLimit = 32 * 1024; // コメントのみ（最大2000文字＋項目。日本語・\u表記でも収まる）
+    public const int CommentDeleteBodyLimit = 4 * 1024; // コメント削除（GUID2つだけ）
     const string Unauthenticated = "ログインしてください。";
     const string NotFound = "イベントが見つかりません。";
     const string Throttled = "時間をおいてお試しください。";
@@ -84,6 +86,12 @@ public static class EventEntryEndpoints
             try { await PostComment(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // 管理者によるコメント削除（WP17 PR⑤）。境界・流量・確認順は同じ。権限は全体管理者または担当管理者だけ（非担当・不明は同じ404）。
+        app.MapPost("/api/ui/events/{id}/comment-deletions", async (HttpContext c, string id) =>
+        {
+            try { await DeleteComment(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -104,7 +112,7 @@ public static class EventEntryEndpoints
 
     // 演奏登録・観覧申込みで共通の前段：no-store・クエリ拒否・境界（Origin／CSRF／本文）→通常セッション→ユーザー別の流量→権限・対象の確認（入力検査より先。不明・Hidden非管理者は同じ404）。
     // 応答を書いて終えたときは null。呼び出し側は返された文書を破棄する。
-    static async Task<Entry?> Begin(HttpContext c, string id, string limiterKey, Func<EventEntryOptions, int> limit, int bodyLimit = BodyLimit)
+    static async Task<Entry?> Begin(HttpContext c, string id, string limiterKey, Func<EventEntryOptions, int> limit, int bodyLimit = BodyLimit, bool requireManage = false)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return null; }
@@ -124,7 +132,7 @@ public static class EventEntryEndpoints
         if (session is null) { document.Dispose(); return null; }
         if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter(limiterKey + session.UserId,
                 c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), limit(o), o.Window)) { document.Dispose(); await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return null; }
-        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) { document.Dispose(); return null; }
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted, requireManage))) { document.Dispose(); return null; }
         return new Entry(document, session);
     }
 
@@ -233,6 +241,30 @@ public static class EventEntryEndpoints
                 case EventEntryStatus.Ok:
                     // 名前・本文・IDは返さない。
                     await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = "posted" }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
+                default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
+    static async Task DeleteComment(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-comment-delete:", o => o.CommentDeleteUserPermitLimit, CommentDeleteBodyLimit, requireManage: true);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            EventCommentDeleteInput input;
+            try { input = EventEntryRules.ParseCommentDelete(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.DeleteCommentAsync(entry.Session, id, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    // 名前・本文・IDは返さない。削除対象が既に無いときは already。
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = r.CommentDeleted ? "deleted" : "already" }, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
                 default: await Reject(c, r.Status); break;
