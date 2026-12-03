@@ -25,6 +25,9 @@ assert not (root/'README.md').exists()
 assert 'run: node scripts/product-authentication-browser.cjs' in workflow
 # 招待登録API（WP02）。製品ホストへは認証モードの配線（MapSemNativeAuthentication）だけで入り、demoでは登録されない。
 pipeline=(root/'src/Sem.Authentication/AuthenticationPipeline.cs').read_text()
+# 平文HTTPのhealth例外（sem-cdの内部確認）：2パス・GET／HEAD・完全一致だけ。他は従来の厳密検査（HTTPS＋公開Origin一致）のまま。
+assert 'IsPlainHttpHealthProbe(c.Request)' in pipeline and '!c.Request.IsHttps ||' in pipeline and 'StringComparison.Ordinal' in pipeline
+assert pipeline.count('"/health/')==2 and '"/api/version"' not in pipeline and 'HttpMethods.IsGet' in pipeline and 'HttpMethods.IsHead' in pipeline
 assert '/api/join/{action}' in pipeline and 'RequireRateLimiting(JoinPolicy)' in pipeline
 assert 'IPasskeyEnrollment, IdentityPasskeyEnrollment' in pipeline  # 暗号検証の既定は標準Identity
 assert 'Join' not in program.replace('JoinPolicy','')  # 製品Program.csはjoin固有の配線を持たない

@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Builder;
 using System.Net;
 using System.Security.Claims;
@@ -79,6 +82,55 @@ Check(consumed.Count(x=>x)==1,"8並行要求で消費1件だけ");
 Check(Enumerable.Range(0,4096).All(_=>attempts.Issue("capacity") is not null),"有界store投入");
 Check(attempts.Issue("overflow") is null,"上限時は拒否・無制限メモリ増加なし");
 clock.Now+=LoginAttemptStore.Lifetime;Check(attempts.Issue("after-expiration") is not null,"期限切れ回収");
+// 平文HTTPの稼働確認（sem-cd）：/health/live・/health/ready のGET／HEADだけHTTPS・Host検査を免除し、他は従来どおり400。
+{
+ var hdir=Path.Combine(dir,"health");Directory.CreateDirectory(hdir);
+ var port=((IPEndPoint)new Func<IPEndPoint>(()=>{var l=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);l.Start();var e=(IPEndPoint)l.LocalEndpoint;l.Stop();return e;})()).Port;
+ var wb=WebApplication.CreateBuilder(new WebApplicationOptions{ContentRootPath=hdir});
+ wb.Logging.ClearProviders();
+ wb.WebHost.ConfigureKestrel(k=>k.Listen(IPAddress.Loopback,port));
+ wb.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlite("Data Source="+Path.Combine(hdir,"health.db")));
+ wb.Services.AddSemNativeAuthentication(new AuthenticationSettings(settings.PublicOrigin,Path.Combine(hdir,"keys"),[IPAddress.Loopback]));
+ var wa=wb.Build();
+ wa.UseSemNativeAuthentication();
+ wa.MapSemNativeAuthentication();
+ // 製品Program.csと同じ形（ready準備前は503）。ルーティングは大文字小文字を区別しないため、免除側の厳密比較を検査する。
+ wa.MapGet("/health/live",()=>Results.Json(new{status="live"}));
+ wa.MapGet("/health/ready",(HttpContext c)=>c.Request.Query.Count>0?Results.BadRequest():Results.StatusCode(503));
+ wa.MapGet("/api/version",()=>Results.Json(new{version="synthetic"}));
+ wa.MapGet("/",()=>Results.Text("ui"));
+ await wa.StartAsync();
+ try{
+  using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false}){BaseAddress=new Uri("http://127.0.0.1:"+port)};
+  async Task<HttpResponseMessage> Send(string method,string path,bool proxied=false,string host="mismatch.example.invalid"){
+   using var r=new HttpRequestMessage(new HttpMethod(method),new Uri("http://127.0.0.1:"+port+path));
+   r.Headers.Host=proxied?"auth.example.invalid:8443":host;
+   if(proxied)r.Headers.Add("X-Forwarded-Proto","https");
+   if(method=="POST")r.Content=new StringContent("");
+   var res=await http.SendAsync(r,HttpCompletionOption.ResponseHeadersRead);return res;
+  }
+  void NoStore(HttpResponseMessage r,string name){Check(r.Headers.CacheControl?.NoStore==true && r.Headers.Pragma.ToString()=="no-cache" && r.Headers.GetValues("X-Content-Type-Options").Single()=="nosniff" && r.Headers.GetValues("Referrer-Policy").Single()=="no-referrer",name+"：既存ヘッダー付与");}
+  var live=await Send("GET","/health/live");Check(live.StatusCode==HttpStatusCode.OK && await live.Content.ReadAsStringAsync()=="{\"status\":\"live\"}","平文HTTP・Host不一致の/health/liveは200・固定JSON");NoStore(live,"live");
+  var head=await Send("HEAD","/health/live");Check(head.StatusCode==HttpStatusCode.MethodNotAllowed,"HEADの/health/liveは検査を通る（MapGetはGETのみのためルーティングの405・400ではない）");NoStore(head,"live HEAD");
+  var ready=await Send("GET","/health/ready");Check(ready.StatusCode==HttpStatusCode.ServiceUnavailable,"平文HTTPの/health/readyは検査を通り準備前503（400ではない）");NoStore(ready,"ready");
+  Check((await Send("HEAD","/health/ready")).StatusCode==HttpStatusCode.MethodNotAllowed,"HEADの/health/readyも検査を通る（ルーティングの405）");
+  Check((await Send("GET","/health/ready?x=1")).StatusCode==HttpStatusCode.BadRequest,"/health/ready?x=1は既存仕様の400");
+  foreach(var path in new[]{"/api/version","/api/auth/session","/api/auth/csrf","/","/about","/health/live/","/health/liveX","/health/Live","/HEALTH/LIVE","/health/ready/","/health","/health/live/x","//health/live","/health/live%2F"}){
+   var r=await Send("GET",path);Check(r.StatusCode==HttpStatusCode.BadRequest,"平文HTTPの"+path+"は従来どおり400");NoStore(r,path);
+  }
+  foreach(var method in new[]{"POST","PUT","DELETE","OPTIONS"})foreach(var path in new[]{"/health/live","/health/ready"})Check((await Send(method,path)).StatusCode==HttpStatusCode.BadRequest,method+" "+path+"は従来どおり400");
+  // Hostが公開Originと一致していても、転送HTTPSでなければ（平文）従来どおり400。
+  Check((await Send("GET","/api/version",host:"auth.example.invalid:8443")).StatusCode==HttpStatusCode.BadRequest,"Host一致でも平文の/api/versionは400");
+  // 信頼プロキシ経由HTTPS＋Host一致は従来どおり通る（API・UI・ヘルス）。
+  Check((await Send("GET","/api/version",proxied:true)).StatusCode==HttpStatusCode.OK,"プロキシ経由HTTPSの/api/versionは200");
+  Check((await Send("GET","/",proxied:true)).StatusCode==HttpStatusCode.OK,"プロキシ経由HTTPSのUIは200");
+  Check((await Send("GET","/health/live",proxied:true)).StatusCode==HttpStatusCode.OK,"プロキシ経由HTTPSの/health/liveは200");
+  var proxiedReady=await Send("GET","/health/ready",proxied:true);Check(proxiedReady.StatusCode==HttpStatusCode.ServiceUnavailable,"プロキシ経由HTTPSの/health/readyは従来どおり");NoStore(proxiedReady,"proxied ready");
+  // プロキシ経由でもHost不一致なら従来どおり400。
+  using(var bad=new HttpRequestMessage(HttpMethod.Get,"/api/version")){bad.Headers.Host="mismatch.example.invalid";bad.Headers.Add("X-Forwarded-Proto","https");Check((await http.SendAsync(bad)).StatusCode==HttpStatusCode.BadRequest,"プロキシ経由でもHost不一致の/api/versionは400");}
+ } finally { await wa.StopAsync(); await wa.DisposeAsync(); }
+}
+try{Directory.Delete(dir,true);}catch(IOException){}
 Console.WriteLine($"認証基盤: {checks}検査成功。合成メモリDBのみ・実配置の有効化を示す検査ではありません。");
 sealed class TestClock : TimeProvider {
  public DateTimeOffset Now {get;set;}=DateTimeOffset.Parse("2026-01-01T00:00:00Z");
