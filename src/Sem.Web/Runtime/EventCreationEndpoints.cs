@@ -28,6 +28,8 @@ public sealed class EventAdminOptions
     public int AdminAssignUserPermitLimit { get; set; } = 30;
     /// <summary>担当管理者の候補検索（WP14 PR①）のユーザー別上限（暫定値）。</summary>
     public int AdminCandidateUserPermitLimit { get; set; } = 30;
+    /// <summary>管理者による演奏枠の解除・観覧申込みの削除（WP16 PR③）：ユーザー別の1窓あたりの回数。</summary>
+    public int ReleaseUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -56,6 +58,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventQuestionEditService>();
         services.AddScoped<EventAdminAssignService>();
+        services.AddScoped<EventReleaseService>();
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>

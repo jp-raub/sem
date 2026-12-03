@@ -16,7 +16,9 @@ public sealed record PublicComment(string Id,string DisplayName,string Body,stri
 public sealed record EventDetailView(string Id,string SiteName,string Title,string Icon,string Location,string? LocationUrl,string ScheduledDate,string? OpensAt,
  string DescriptionHtml,string AnnouncementMessage,string PhaseKind,string PhaseName,int MaxPicks,bool CanManage,int? Capacity,
  bool RoundStarts,string ClockFormat,string DurationFormat,int DefaultPrepSeconds,string? PlannedEndAt,CalculatedTimetable Timetable,
- PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers);
+ PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null);
+/// <summary>管理者だけに返す観覧申込みの一覧（解除の対象。名前・メールは含めない。名前は名簿の同じIDから引く）。</summary>
+public sealed record ManagedSpectator(string UserId,string RegisteredAt);
 public sealed record EventDetailResult(string State,EventDetailView? View=null,byte[]? Image=null);
 public static class EventDetailReader
 {
@@ -26,6 +28,12 @@ public static class EventDetailReader
  public static bool StoredEventValid(SessionEvent e)=>!(e.Description.Length>1048576||e.DefaultPrepSeconds<0||e.Capacity is <0||e.ClockFormat is not("seconds" or "minutes")||e.DurationFormat is not("units" or "colon")||
       e.OpensAt is not null&&(EventListReader.Instant(e.OpensAt) is not{} opening||opening>EventListReader.Instant(e.ScheduledDate))||
       e.PlannedEndAt is not null&&(EventListReader.Instant(e.PlannedEndAt) is not{} end||end<EventListReader.Instant(e.ScheduledDate)));
+ // 観覧申込みの一覧（申込み日時の古い順・同時刻はID順）。管理者（全体または担当）のときだけ呼ぶ。
+ static async Task<ManagedSpectator[]> ManagedSpectatorsAsync(ApplicationDbContext db,string id,CancellationToken ct){
+  var rows=await db.EventSpectators.AsNoTracking().Where(x=>x.EventId==id).Select(x=>new{x.UserId,x.RegisteredAt}).ToArrayAsync(ct);
+  return rows.OrderBy(x=>EventListReader.Instant(x.RegisteredAt)).ThenBy(x=>x.UserId,StringComparer.Ordinal)
+   .Select(x=>new ManagedSpectator(x.UserId,EventListReader.Instant(x.RegisteredAt)?.ToUniversalTime().ToString("O")??x.RegisteredAt)).ToArray();
+ }
  // 概要／名簿／画像のどの入口でも、失効・現権限・実効フェーズを同一snapshot内で再確認する。
  public static async Task<EventDetailResult> ReadAsync(ApplicationDbContext db,ClaimsPrincipal principal,IdentityOptions identity,string id,DateTimeOffset now,bool image=false,CancellationToken ct=default) {
   await db.Database.OpenConnectionAsync(ct);
@@ -68,7 +76,7 @@ public static class EventDetailReader
     slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId)).ToArray(),roster,
     comments.OrderByDescending(x=>EventListReader.Instant(x.CreatedAt)).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new PublicComment(x.Id,Name(x.UserId),x.Body,Utc(x.CreatedAt))).ToArray(),
     slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now),
-    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own);
+    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null);
    await snapshot.CommitAsync(ct);return new("ok",result);
   }finally{await db.Database.CloseConnectionAsync();}
  }

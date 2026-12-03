@@ -2,6 +2,7 @@
 // 実HTTP経路（境界→通常セッション→権限→登録→既存の詳細／監査／タイムテーブル編集）を通す。
 // 同時実行（同じ枠・同一本人・最終人数枠）は ConcurrencyChecks.cs、流量・本文上限は EntryLimitChecks.cs。
 // WP15 PR②：登録と同じ要求で送る回答・コメントの保存は AnswerChecks.cs。
+// WP16 PR③：管理者による解除API（POST /api/ui/events/{id}/releases）は ReleaseChecks.cs（同時実行は ReleaseConcurrencyChecks.cs）。
 // WP15 PR③a：詳細の登録者向け設問と本人の保存済み回答（entryQuestions／ownAnswers）は QuestionReadChecks.cs。
 var watch = System.Diagnostics.Stopwatch.StartNew();
 await using (var h = await Harness.StartAsync())
@@ -11,4 +12,6 @@ await EntryLimitChecks.RunAsync();
 await AnswerChecks.RunAsync();
 await QuestionReadChecks.RunAsync();
 await SpectatorChecks.RunAsync(); // WP16 PR①：観覧申込みAPI（同時実行は ConcurrencyChecks.cs の末尾）
-Console.WriteLine($"演奏登録・観覧申込みAPI {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
+await ReleaseChecks.RunAsync();
+await ReleaseConcurrencyChecks.RunAsync();
+Console.WriteLine($"演奏登録・観覧申込み・解除API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
