@@ -661,11 +661,19 @@ assert (root/'tests/Sem.EventEntry.Checks/SpectatorChecks.cs').exists() and (roo
 entry_ui=view[view.index('// ---- 本人の演奏登録（WP15 PR③b）'):view.index('// コメント下書きは同一文書の本人×イベントだけ。')]
 assert entry_ui.count("'registration'")==1 and entry_ui.count('fetch(')==0 and entry_ui.count('overviewSend(')==1  # 送信は共通のPOST部品（CSRF・同一オリジン）経由で、登録APIへだけ
 assert not _re3.search(r'localStorage|document\.cookie|indexedDB|Math\.random|\bmock|demo|\.db\b|setTimeout|setInterval',entry_ui)  # 端末保存・模擬動作・ダミー値・時限の成功表示を使わない
-assert 'if(!s||!s.open||s.busy||s.editing' in entry_ui and 's.busy=true' in entry_ui and 's.op=createUuid()' in entry_ui and 's.sig!==sig' in entry_ui  # 二重送信の防止・同じ内容は同じoperationId・内容を変えたら新しいoperationId
+assert 'if(!s||s.busy||s.editing)return;const gate=enButtonState(v);if(gate.disabled)return;' in entry_ui and 's.busy=true' in entry_ui and 's.op=createUuid()' in entry_ui and 's.sig!==sig' in entry_ui  # 二重送信の防止・同じ内容は同じoperationId・内容を変えたら新しいoperationId
 assert 'enCount(text)' in entry_ui and 'if(n>=3)body.comment=text' in entry_ui and 'answers[q.id]=' in entry_ui and 'q.required&&!t' in entry_ui  # 3文字以上だけcomment・全設問をキー付きで送る・必須はUIで先にブロック
 assert 'const definite=r.status>=400&&r.status<500' in entry_ui and "s.error='サーバーでエラーが発生しました" in entry_ui and 'if(ok){' in entry_ui  # 成功表示は検証済みの200だけ
 assert "editing:()=>overviewScope!==null||enHold()" in view and 'enReset()' in view and "window.addEventListener('pagehide',()=>{closeCreate();enReset();})" in view  # 入力中・送信中は再取得しない・認証消失／画面離脱で状態を捨てる
-assert 'entry-scope' in entry_ui and '未接続です' in entry_ui  # 観覧登録・解除・回答のみの更新・代理登録は未接続と明示
+assert 'entry-scope' in entry_ui and '未接続です' in entry_ui  # 解除・回答のみの更新・コメントのみの投稿・代理登録は未接続と明示
+# WP16 PR②：観覧のみの申込みのUI接続。送信先は観覧API1本（共通のPOST部品経由・同じ送信関数）・演奏登録と同じ二重送信防止／operationId規則／必須ブロック／3文字以上のコメント。
+# 観覧は「枠未選択・Custom・本人が未登録・編集modeでない」だけ（MaxPicksは問わない）。満員は無効。成功は検証済みの200（status==='registered'）だけ。
+assert "sp?'spectator':'registration'" in entry_ui and entry_ui.count('overviewSend(')==1 and entry_ui.count('fetch(')==0
+assert "if(!s.selected.size&&s.form&&v.phaseKind==='Custom'&&v.selfState==='none'){" in entry_ui and "mode:'spectator'" in entry_ui and "'観覧のみで申し込む'" in entry_ui and "'参加人数上限に達しています'" in entry_ui and 'function enFull(v)' in entry_ui
+assert "function enForm(v,editing){return !editing&&v.phaseKind==='Custom'&&enValid(v)&&(v.maxPicks!==0||v.selfState==='none');}" in entry_ui  # MaxPicks=0でも観覧のみ受付状態なら設問・コメント欄を描く
+assert 'data-entry-mode="${btn.mode}"' in entry_ui and "b.status==='registered'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean'" in entry_ui  # 成功表示は検証済みの応答だけ
+assert "code==='performer'" in entry_ui and "code==='already'" in entry_ui and "sp?{phaseId:v.phaseId,answers}:{phaseId:v.phaseId,slotIds:[...s.selected],answers}" in entry_ui and 'JSON.stringify({mode:gate.mode,...body})' in entry_ui  # 観覧に slotIds を送らない・種別を含む署名で operationId を切り替える
+assert '観覧のみの申込みは接続済み' in view and '観覧のみの申込み' not in view[view.index('id="entry-scope"'):view.index('id="entry-scope"')+260]  # 未接続の一覧から観覧を外す
 assert 'SEM_FOCUSED_EVENT_ENTRY' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_ENTRY: '1'" in workflow and (root/'scripts/event-entry-browser.cjs').exists()
 # 管理者による解除API（WP16 PR③）。POST 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当／不明は同じ404（入力検査より先）・BEGIN IMMEDIATE＋
 # AssignedUserId == 画面の登録者 の条件付き更新と行数確認・観覧の条件付き削除・Auditsへ理由／名前を書かない・ログと通知を持たない・SongParts／EventSpectatorsを書く経路は登録・（観覧・）解除サービスだけ。

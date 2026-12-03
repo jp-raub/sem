@@ -184,7 +184,7 @@ node scripts/ui-inventory-browser.cjs
 
 登録者向けの設問読取（WP15 PR③a）：詳細の読取DTOの末尾へ `entryQuestions`（有効な設問）と `ownAnswers`（本人の保存済み回答だけ）を追加した。PR③bの製品UIが使う。
 
-**WP15 PR③bでUIへ接続した**（[UI接続](EVENT-ENTRY-CONNECTION.ja.md#ui接続wp15-pr③b)）。イベント詳細の「YOUR ENTRY」で、空き枠の選択・設問回答（必須はUIで先にブロック）・コメント同時投稿（3文字以上だけ送る）を `POST /api/ui/events/{id}/registration` へ接続し、行別結果（登録完了／先着負け）・各409・結果不明の再送（同じ operationId）を表示する。状態はメモリだけで、入力中・送信中は定期再取得を止める。観覧登録・登録の解除・回答のみの更新・管理者による代理登録は未接続。集中検査は `SEM_FOCUSED_EVENT_ENTRY`（`acceptance-browser-events`）。
+**WP15 PR③bでUIへ接続した**（[UI接続](EVENT-ENTRY-CONNECTION.ja.md#ui接続wp15-pr③b)）。イベント詳細の「YOUR ENTRY」で、空き枠の選択・設問回答（必須はUIで先にブロック）・コメント同時投稿（3文字以上だけ送る）を `POST /api/ui/events/{id}/registration` へ接続し、行別結果（登録完了／先着負け）・各409・結果不明の再送（同じ operationId）を表示する。状態はメモリだけで、入力中・送信中は定期再取得を止める。登録の解除・回答のみの更新・コメントのみの投稿・管理者による代理登録は未接続（観覧のみの申込みはWP16 PR②で接続）。集中検査は `SEM_FOCUSED_EVENT_ENTRY`（`acceptance-browser-events`）。
 
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
@@ -234,4 +234,6 @@ node scripts/ui-inventory-browser.cjs
 
 ## 観覧申込みのサーバーAPI（WP16 PR①）
 
-[観覧申込みと管理者による解除](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/spectator`（カスタムフェーズ中の観覧申込み。`MaxPicks=0` でも可）を、既存の `MapSemEventEntry` へ追加した（実認証モードだけ）。回答・コメントの検査と保存は演奏登録と共通の処理で、`RegistrationOperations`（`Kind='Spectate'`）で冪等、人数上限は演奏＋観覧のユニーク人数。演奏者は409 `performer`、申込み済みは409 `already`。新migrationなし。**UI（PR②）・管理者による解除（PR③④）は未接続。** 検査は `tests/Sem.EventEntry.Checks`（`SpectatorChecks.cs`）。
+[観覧申込みと管理者による解除](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/spectator`（カスタムフェーズ中の観覧申込み。`MaxPicks=0` でも可）を、既存の `MapSemEventEntry` へ追加した（実認証モードだけ）。回答・コメントの検査と保存は演奏登録と共通の処理で、`RegistrationOperations`（`Kind='Spectate'`）で冪等、人数上限は演奏＋観覧のユニーク人数。演奏者は409 `performer`、申込み済みは409 `already`。新migrationなし。**管理者による解除（PR③④）は未接続。** 検査は `tests/Sem.EventEntry.Checks`（`SpectatorChecks.cs`）。
+
+**WP16 PR②でUIへ接続した**（[UI接続](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md#ui接続wp16-pr②観覧のみの申込み)）。イベント詳細の「YOUR ENTRY」で、枠を選んでいないとき既存の登録ボタンが「観覧のみで申し込む」（`data-entry-mode="spectator"`。Custom・本人が未登録・編集modeでない・`MaxPicks` は問わない）になり、`POST /api/ui/events/{id}/spectator` へ接続する。満員は「参加人数上限に達しています」で無効、必須設問はUIで先にブロック、`answers` は全設問・コメントは3文字以上だけ送り、二重クリック防止・同じ内容は同じ operationId で再送・各409（performer／already／capacity／phaseChanged／phaseClosed／commentClosed／operationId）と400/401/403/404/422/429/500を成功表示しない。`MaxPicks=0` でも設問・コメント欄を観覧のみ受付状態で描く。状態はメモリだけ。**未接続**：管理者による解除、登録の解除、設問回答だけの更新、コメントのみの投稿、管理者による代理登録。集中検査は `SEM_FOCUSED_EVENT_ENTRY`（`event-entry-browser.cjs` に追記）。
