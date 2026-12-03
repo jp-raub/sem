@@ -304,7 +304,7 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_REFRESH: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 本人の「自分のチェックインQR」UI（参加者だけにボタン・発行／再表示／再発行の確認・二重クリックでPOST1回・409／401／404／429／500・通信失敗・形式違いの200・結果不明の再取得・トークンをURL／DOM属性／console／storageに残さない・mock骨格・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（管理者のQR読取・受付完了・取消は未接続（一覧はRECEPTION_ADMINの検査）。実機・実カメラ・複数端末・実volume・公開環境は未確認）
+      - name: 本人の「自分のチェックインQR」UI（参加者だけにボタン・発行／再表示／再発行の確認・二重クリックでPOST1回・409／401／404／429／500・通信失敗・形式違いの200・結果不明の再取得・トークンをURL／DOM属性／console／storageに残さない・mock骨格・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（管理者のQR読取り・受付完了はRECEPTION_SCAN、一覧はRECEPTION_ADMINの検査。手動受付・取消は未接続。実機・実カメラ・複数端末・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
         env:
@@ -312,13 +312,21 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_QR: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 管理者の「チェックイン」タブUI（管理者だけにタブ・一覧・検索（かな／カナ／全角半角）・読取履歴・取消済み・メモ・401／403／404／429／500・通信失敗・形式違いの200・自動再取得で検索入力を保持・mock骨格・demoは製品APIを呼ばない。読取専用）を実製品ホスト・合成DB・仮想認証器で確認（QRの読取・手動受付・取消は未接続。実機・複数端末・実volume・公開環境は未確認）
+      - name: 管理者の「チェックイン」タブUI（管理者だけにタブ・一覧・検索（かな／カナ／全角半角）・読取履歴・取消済み・メモ・401／403／404／429／500・通信失敗・形式違いの200・自動再取得で検索入力を保持・mock骨格・demoは製品APIを呼ばない。読取専用）を実製品ホスト・合成DB・仮想認証器で確認（QR読取り・受付完了はRECEPTION_SCANの検査。手動受付・取消は未接続。実機・複数端末・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_ADMIN: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 管理者のQR読取り→受付対応の確認→受付完了UI（リンク全文／43文字の貼付・無効QR・403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・二重クリックでPOST1回・alreadyReceived／qrReissued／versionChanged／readExpired・読取りだけでは受付完了にならない・トークンをURL／DOM／console／storageに残さない・直接リンクは自動で読み取らず「受付担当者に提示してください」だけ）を実製品ホスト・合成DB・仮想認証器で確認（手動受付・取消は未接続。実機・実カメラ・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_RECEPTION_SCAN: '1'
         run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
