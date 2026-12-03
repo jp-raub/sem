@@ -33,14 +33,14 @@ static class AnswerChecks
     });
 
     /// <summary>登録・回答・コメント・監査・観覧・参加状態の指紋（書込みが無いことの検査）。</summary>
-    static async Task<string> AState(Harness h) => await State(h) + JsonSerializer.Serialize(new object[]
+    internal static async Task<string> AState(Harness h) => await State(h) + JsonSerializer.Serialize(new object[]
     {
         await h.Db(async d => await d.EventQuestionAnswers.AsNoTracking().OrderBy(x => x.QuestionId).ThenBy(x => x.UserId).ToListAsync()),
         await h.Db(async d => await d.EventComments.AsNoTracking().OrderBy(x => x.Id).ToListAsync()),
         await h.Db(async d => await d.CommentOperations.AsNoTracking().CountAsync())
     });
 
-    static async Task Wipe(Harness h)
+    internal static async Task Wipe(Harness h)
     {
         await Reset(h);
         await h.Db(async d => { await d.EventQuestionAnswers.ExecuteDeleteAsync(); await d.EventComments.ExecuteDeleteAsync(); });

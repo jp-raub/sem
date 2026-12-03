@@ -99,6 +99,38 @@ static class ConcurrencyChecks
                   rs.Skip(1).Count(r => r.Code == 200) == 1 && rs.Skip(1).Count(r => r.Code == 409 && Code(r) == "capacity") == 1 && people == 2 && spectators == 0, $"観覧→演奏の切替は人数上限でも成功し、新規は上限まで（{k + 1}回目）");
             await Reset(h);
         }
+
+        // 7. 観覧申込み（WP16 PR①）：最後の人数枠を観覧と登録で取り合う。上限1人なら必ず1名（演奏＋観覧のユニーク人数）
+        await SeedEvent(h, "cs1", capacity: 1, songs: 4, slotDefs: ["gt"]);
+        for (var k = 0; k < 10; k++)
+        {
+            var rs = await Task.WhenAll(SpectatorChecks.Spec(users[0].Client, "cs1", "cu"), Reg(users[1].Client, "cs1", "cu", [Sl("cs1", "s1", "gt")]), SpectatorChecks.Spec(users[2].Client, "cs1", "cu"));
+            var people = await h.Db(async d => (await d.SongParts.AsNoTracking().Where(x => x.EventId == "cs1" && x.AssignedUserId != null).Select(x => x.AssignedUserId!).ToListAsync())
+                .Union(await d.EventSpectators.AsNoTracking().Where(x => x.EventId == "cs1").Select(x => x.UserId).ToListAsync()).Distinct().Count());
+            Check(rs.Count(r => r.Code == 200) == 1 && rs.Count(r => r.Code == 409 && Code(r) == "capacity") == 2 && people == 1, $"最後の人数枠を観覧と登録で取り合っても必ず1名（{k + 1}回目）");
+            await Reset(h);
+        }
+
+        // 8. 同一本人の観覧申込みと演奏登録の同時送信：登録は必ず成功し、観覧と演奏の両立（二重状態）にならない
+        for (var k = 0; k < 10; k++)
+        {
+            var me = users[3];
+            var rs = await Task.WhenAll(SpectatorChecks.Spec(me.Client, E, "cu"), Reg(me.Client, E, "cu", [Sl(E, "s9", "gt")]));
+            var performer = await h.Db(async d => await d.SongParts.AsNoTracking().AnyAsync(x => x.EventId == E && x.AssignedUserId == me.Seed.Id));
+            var spectator = await h.Db(async d => await d.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == E && x.UserId == me.Seed.Id));
+            Check(rs[1].Code == 200 && St(rs[1])[0] == "registered" && performer && !spectator && (rs[0].Code == 200 || rs[0].Code == 409 && Code(rs[0]) == "performer"), $"同一本人の観覧と登録の同時送信でも演奏と観覧は両立しない（{k + 1}回目）");
+            await Reset(h);
+        }
+
+        // 9. 同じ操作番号・同じ内容の観覧申込みを同時に送る：実体は1回だけ書かれ、全てが同じ200
+        for (var k = 0; k < 10; k++)
+        {
+            var me = users[1]; var op = Guid.NewGuid().ToString();
+            var rs = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => SpectatorChecks.Spec(me.Client, E, "cu", op: op)));
+            var counts = await h.Db(async d => (await d.RegistrationOperations.CountAsync(), await d.Audits.CountAsync(x => x.Action == "SpectatorRegistered"), await d.EventSpectators.CountAsync(), (await d.EventParticipantStates.SingleAsync()).RowVersion));
+            Check(rs.All(r => r.Code == 200) && counts == (1, 1, 1, 1L), $"同じ操作番号の観覧申込みの同時送信は1回だけ書く（{k + 1}回目）");
+            await Reset(h);
+        }
         Check(!h.Logs.Text.Contains("example.invalid"), "同時実行の検査でもログへメールを出さない");
     }
 }
