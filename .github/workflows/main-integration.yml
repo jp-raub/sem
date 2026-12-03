@@ -304,6 +304,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_REFRESH: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 本人の「自分のチェックインQR」UI（参加者だけにボタン・発行／再表示／再発行の確認・二重クリックでPOST1回・409／401／404／429／500・通信失敗・形式違いの200・結果不明の再取得・トークンをURL／DOM属性／console／storageに残さない・mock骨格・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（管理者の読取・受付完了・取消・一覧は未接続。実機・実カメラ・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_RECEPTION_QR: '1'
+        run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
