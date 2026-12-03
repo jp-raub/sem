@@ -5,7 +5,7 @@
 - 要件の正本はNotion「要件・整合性・テスト観点」。この資料は**実装用の画面・接続対応表**で、要件を追加・変更しない。
 - UI基準：`9cf8b031258fa1c9afe9668f54e61f002c4bce17` の `mock/`。`wwwroot` の171資産と読み込み順を保持する。
 - 機能の参照元：保全済み旧main `812b2784212e9015ecbbce31280e48cb0bc65e84`。**旧Razor画面・CSS・描画は戻さない**。旧コードの存在は新mainへの移植完了を意味しない。
-- 既定公開配置はUIデモ。明示実認証モードでは既存パスキー認証とDBの一覧・イベント詳細・プロフィール・本人アカウント・保存済み配色の参照と個人の配色の保存を接続済み。メール、参加登録、通知、管理者のQR読取・受付完了・取消は実接続前（本人の受付QRの発行・表示・再発行はWP19 PR⑥、管理者の受付一覧・QR読取履歴の表示はWP19 PR⑦で接続済み）（プロフィールの保存・プロフィールQRの発行・閲覧は接続済み）。`/about`、`/api/version` と公開版照合だけは実装済み。
+- 既定公開配置はUIデモ。明示実認証モードでは既存パスキー認証とDBの一覧・イベント詳細・プロフィール・本人アカウント・保存済み配色の参照と個人の配色の保存を接続済み。メール、参加登録、通知、管理者の手動受付・取消は実接続前（本人の受付QRの発行・表示・再発行はWP19 PR⑥、管理者の受付一覧・QR読取履歴の表示はWP19 PR⑦、管理者のQR読取り→受付完了はWP19 PR⑧で接続済み）（プロフィールの保存・プロフィールQRの発行・閲覧は接続済み）。`/about`、`/api/version` と公開版照合だけは実装済み。
 - `app.js` 単体で判断しない。`management-navigation.js` → `invitation-approval.js` → `invitation-administration.js` を含む、`index.html` の全ラッパー適用後を基準にする。
 
 ## 招待管理者の参照・入力接続
@@ -288,3 +288,7 @@ node scripts/ui-inventory-browser.cjs
 ## 管理者の「チェックイン」タブUI（WP19 PR⑦）
 
 [受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#ui接続wp19-pr⑦管理者のチェックインタブ一覧検索読取履歴読取専用)。**UIだけの変更**（サーバー・保存モデル・`Program.cs`・`wwwroot`・`tests/Sem.Authentication.Fixture` は変更しない）。全体管理者または担当管理者（詳細の `canManage`）のイベント詳細に、mockと同じ `data-ops-tab="checkin"`「チェックイン」タブと `[data-ops-pane="checkin"]`（`h2`「QRチェックイン」・無効の `#scan-checkin`・`label.reception-search`／`#reception-search`・`table.checkin-table`・`details.reception-history`）を、`GET /api/ui/events/{id}/receptions` の結果で表示する（**読取専用**）。一覧（表示名・読み・申込状況・受付・直近QR読取り・受付完了の記録・取消済み・メモ）と読取履歴（新しい順）を秒まで日本時間で出し、検索は表示名・読みをNFKC・小文字・空白除去・カタカナ→ひらがなで絞る。応答は厳格に検証し（形式違いの200は失敗）、401は再ログイン、403／404は何も出さず、429・500・通信失敗は「読み込めませんでした。空とは限りません」と再読込みを出す。取得はタブを開いたときと開いている間の自動再取得（WP18と同じ保留条件・間隔。検索語・フォーカス・カーソルを保持）で、検索語・タブ状態・取得結果はメモリだけ。QRリンクの読取・手動受付・受付の取消は未接続のため無効で、成功を表示しない（PR⑧〜⑩）。一般ユーザー・非担当管理者にはタブもAPI呼出しも出さず、demoは製品APIを呼ばない。検査は `scripts/reception-admin-browser.cjs`（`SEM_FOCUSED_RECEPTION_ADMIN=1`。CIは `acceptance-browser-focused` の専用step）。実機・複数端末・実volume・公開環境・人の受入は未確認。
+
+## 管理者のQR読取り→受付完了UI（WP19 PR⑧）
+
+[受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#ui接続wp19-pr⑧管理者のqr読取り受付対応の確認受付完了)。**UIだけの変更**（サーバー・保存モデル・`Program.cs`・`wwwroot`・`tests/Sem.Authentication.Fixture` は変更しない）。管理者チェックインタブの `#scan-checkin`「QRリンクを読み取る」を接続した：QRリンク全文（`…/#/checkin?token=<43>`）または43文字のトークンを貼り付けると `POST /api/ui/events/{id}/checkin/reads` で読取りだけを記録し、モーダル「QR読取り・受付対応の確認」（参加者名・読み・曲／パート・受付状態・`ReceptionDone` 必須・`ReceptionNote` 500字）で確認してから `POST …/receptions`（`method:"QR"`・`readId`・`expectedVersion`・`identityConfirmed:true`）で受付を完了する。成功トースト「受付対応を確認してチェックインを登録しました」のあと一覧・履歴を再読込み。`operationId` はGUIDで、結果不明の再送だけ同じ値を使う。無効QR・`alreadyReceived`・`versionChanged`・`readMismatch`・`qrReissued`・`readExpired`・権限なし・流量制限・通信失敗は日本語で表示し、成功と表示しない。トークンはメモリだけでURL・DOM属性・console・端末ストレージへ残さない。直接リンク `#/checkin?token=` は自動では読み取らず、tokenをURLから消して「受付担当者に提示してください。」だけを表示する。編集mode中は無効。模擬読取り（`[data-scan-user]`）・「（模擬）」は出さない。手動受付（PR⑨）・取消（PR⑩）は未接続。検査は `scripts/reception-scan-browser.cjs`（`SEM_FOCUSED_RECEPTION_SCAN=1`。CIは `acceptance-browser-focused` の専用step）。実機・実カメラ・複数端末・実volume・公開環境・人の受入は未実施。
