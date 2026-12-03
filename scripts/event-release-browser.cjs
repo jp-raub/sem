@@ -296,7 +296,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(!everything.includes('example.invalid') && !/rel-u\d@|rel-w\d@/.test(everything) && !logs.join('\n').includes('合成理由') && !logs.join('\n').includes(NAME), '送信本文・応答・画面のログにメール・名前・理由を出さない');
  check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ（下書き・理由を端末へ保存しない）');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏枠の解除と観覧申込みの削除（理由つき）') && t.includes('監査ログの閲覧まで接続済み') && t.includes('管理者による代理登録') && t.includes('登録者がいる曲の理由付き削除') && t.includes('通知') && t.includes('まだ接続していません') && !t.includes('登録の解除・設問回答だけ')), '案内文は解除を接続済みへ移し、代理登録・登録者がいる曲の理由付き削除・通知・コメントのみ投稿を未接続と明示する');
- check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && !t.includes('設問回答だけの更新') && t.includes('コメントのみの投稿') && t.includes('代理登録') && !t.includes('登録の解除・')), '登録欄の未接続一覧は実態に合う');
+ check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && !t.includes('設問回答だけの更新') && !t.includes('コメントのみの投稿') && t.includes('代理登録') && !t.includes('登録の解除・')), '登録欄の未接続一覧は実態に合う');
  check(errors.length === 0, '登録の解除UIの検査中にクライアント例外なし');
 }
 module.exports = run;
