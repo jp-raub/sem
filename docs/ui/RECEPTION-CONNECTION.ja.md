@@ -7,8 +7,8 @@
 | PR | 内容 | 状態 |
 |---|---|---|
 | ① | 受付QRの発行・再発行・本人状態API（`GET`／`POST /api/ui/events/{id}/checkin-qr`）＋検査基盤 `tests/Sem.Reception.Checks` | 完了（#231。サーバーAPIと合成検査まで。UIは未接続） |
-| ② | QR読取の記録API（`POST /api/ui/events/{id}/checkin/reads`。読取だけ。受付完了は作らない） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
-| ③ | 受付完了API（QR・手動共通） | 未着手 |
+| ② | QR読取の記録API（`POST /api/ui/events/{id}/checkin/reads`。読取だけ。受付完了は作らない） | 完了（#233。サーバーAPIと合成検査まで。UIは未接続） |
+| ③ | 受付完了API（`POST /api/ui/events/{id}/receptions`。QR・手動共通） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
 | ④ | 受付取消API | 未着手 |
 | ⑤ | 一覧・履歴の読取API（管理者。`GET /api/ui/events/{id}/receptions`） | 完了（#232。サーバーAPIと合成検査まで。UIは未接続） |
 | ⑥〜⑩ | UI接続（本人のQR／管理者タブ／読取→確認→完了／手動受付／取消） | 未着手 |
@@ -110,9 +110,55 @@
 2. 同じ操作番号・同じQRの再送は、QRが再送時に無効でも元の結果を返す（冪等を優先）。参加者の表示・受付状態は再送時点の値。
 3. 受付済みの参加者を読み取っても読取は記録する（二重受付の拒否は受付完了のPR③）。
 
+## PR③：受付完了API（QR・手動共通）
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/receptions`（管理者が参加者の受付を完了する。QR読取後の完了と手動受付の共通経路）。監査ログの表示名「受付完了」。
+- **含まない（未接続）**：受付取消（PR④）、UI（PR⑥〜⑩）。取消がないため、取消後の再受付の検査はDBで取消を再現している。
+- 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）：`EventReceptions`・`EventReceptionStates`・`ReceptionOperations`（`Kind='Complete'`）・`Audits`。新規 `Runtime/ReceptionCompleteService.cs`・`ReceptionCompleteEndpoints.cs`。エンドポイントと流量制限政策は PR① の `MapSemCheckinQr()`／`AddSemCheckinQr()` から登録するので、**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。`EventReceptions`・`EventReceptionStates`・`ReceptionOperations` を書く経路はこのサービスだけ（行の削除経路はない）。
+
+### 権限
+
+PR②と同じ（全体管理者または担当管理者。非担当・不明は区別せず同じ本文・ヘッダーの404、入力検査より先。Hiddenでも管理者は対象）。参加者本人は受付を完了できない。
+
+### API
+
+- 共通の境界：no-store・クエリ文字列不可（400）・`JsonPostBoundary`（POST・CSRF・Origin・`application/json`・本文**4KiB**・厳格JSON）。
+- `POST` `{ operationId, userId, method:"QR"|"Manual", readId|null, expectedVersion, identityConfirmed:true, note }`（7項目すべて必須。余分・欠落・重複は400 `body`）。不正は400でcodeは項目名：
+  `operationId`（GUID `D`形式・非空）／`userId`（1〜64文字・空白・制御文字なし）／`method`（`QR`・`Manual` 以外）／`readId`（**QRはGUID必須・手動はnull必須**）／`expectedVersion`（0以上の整数。受付状態がなければ0）／`identityConfirmed`（**`true` 以外は400**）／`note`（前後をtrimして0〜500コードポイント。改行・タブ・CRは可、それ以外の制御文字と孤立サロゲートは不可）。
+- 200 `{ operationId, receptionId, userId, method, at, version, replayed }`（`version` は完了後の受付状態の版。**メモは返さない**）。
+- 判定順（トランザクション内）：401／403 → ユーザー別流量（429）→ 権限（404）→ 形式（400）→ **権限再確認 → 冪等（`rcp:`）→ 409 `notParticipant` → 409 `alreadyReceived` → 409 `versionChanged` → QR時のみ 409 `readMismatch`／`qrReissued`／`readExpired`** → 追加。
+  - `notParticipant`：現在の参加者（削除されていない曲・定義の演奏登録者、または観覧者）で、有効な利用者（有効・メール確認済み）でない。
+  - `alreadyReceived`：取り消されていない受付がある。`{ at, method, actorDisplayName }`（現在の受付）を添える。**版の照合より先**。同時の受付に負けて一意制約に当たった場合もこの409。
+  - `versionChanged`：`expectedVersion` が受付状態の版（なければ0）と違う。`{ currentVersion }` を添える。
+  - `readMismatch`：`readId` がこのイベントのこの参加者の読取でない（他人・別イベント・存在しない）。**使用済みの読取（受付に使われた読取）は取消後も再利用できず**同じ409（読み取り直す）。
+  - `qrReissued`：読取後に受付QRが再発行された（読取時の版と現在のQR行の版が違う）、またはQR行がない。
+  - `readExpired`：読取から**30分を超えた**（ちょうど30分は有効）。
+- 冪等：`operationId` は操作者ごと。**同じ内容の再送は元の結果を `replayed:true` で返し何も書かない**（後で取消されていても、参加者でなくなっていても元の結果。`version` は元の `expectedVersion+1`）。同じ操作番号で別内容（参加者・方法・読取・版・メモのどれかが違う）は **409 `operationId`**。
+- 流量制限（暫定値。`CheckinQrOptions`）：ユーザー別 30回/分（`ReceptionCompleteGuard`）、IP別 240回/分。超過は429（no-store）で何も書かない。形式不正（400）も枠を消費する（権限確認の前にユーザー別を数えるため）。
+
+### 保存と監査
+
+- BEGIN IMMEDIATE の1トランザクション：上記の判定 → `EventReceptions` 追加（`Method`・QRは `ReadId`・`Note`）＋`EventReceptionStates`（行なしは版1で作成、あれば `RowVersion == expectedVersion` の条件付きUPDATEで+1し**行数1を確認**）＋`ReceptionOperations`（`Id="rcp:"+H(操作者|イベント|operationId)`・`RequestHash`＝SHA-256(内容)・`ReceptionId`・`Kind='Complete'`）＋`Audits`（`ReceptionCompleted`・操作者・イベントIDだけ）→ 同じコミット。途中の失敗は全体を巻き戻す（受付状態の版も戻る）。
+- **メモは `EventReceptions.Note` にだけ書く**（`Audits`・操作記録・ログ・エラー・応答へ出さない。操作記録は内容のハッシュだけ）。トークン・ハッシュ・メールは扱わない。通知は書かない。
+
+### 検査
+
+- `tests/Sem.Reception.Checks`：`CompleteChecks.cs`（認証・権限・同一404・入力境界・手動／QRの成功・冪等・各409コード・使用済み読取・再発行後の旧QR・読取30分の境界・取消後の再受付・強制失敗の全体巻戻し・メモ／トークンが `EventReceptions.Note` 以外の全表・ログ・応答にない・監査ログの表示名・受付一覧（PR⑤）への反映）・`CompleteConcurrencyChecks.cs`（QRと手動の20並列で成功1件・同じ読取・同じ操作番号・同時の古い版・別々の参加者・受付と再発行の同時実行）・`CompleteLimitChecks.cs`（流量制限）。
+- 静的：`scripts/authentication-source-checks.py` のWP19ブロック（POST1本・権限をDBで確認・BEGIN IMMEDIATE・条件付きUPDATEと行数確認・`EventReceptions` 等を書く経路は1サービス・Deleteなし・Audits／操作記録／応答／ログにメモ・トークンを渡さない・判定順）。PR②で追加した `EventQrReads` を書く経路の検査は、受付完了サービスを「読むだけ」の例外として更新した。
+- 実施範囲：ローカルの合成検査のみ。公開応答・実機・人の受入は未実施。
+
+### 暫定値・仮判断（要確認）
+
+1. 手動のときだけ `readId` は null 必須、QRのときは `readId` 必須（逆は400 `readId`）。読取の操作者が受付の操作者と同じ管理者であることは要求しない（同じイベント・同じ参加者の読取であればよい）。
+2. 使用済みの読取は取消後も再利用しない（`readMismatch`。計画にない追加の厳格化。再受付は読み取り直す）。
+3. 読取の有効期間は読取から30分（ちょうど30分は有効）。QR自体の期限（開催日JSTの終わり）は読取の記録時に確認済みなので完了時には再確認しない。
+4. 冪等の再送は、再送時に参加者でなくなっていても・取消されていても元の結果を返す。版は元の期待版+1。
+5. 流量は暫定値（ユーザー別30回/分・IP別240回/分）。
+
 ## 後続PRの契約（要点。詳細は着手時に追記）
 
-- ③ `POST …/receptions`：QR・手動共通。二重受付・古い版・再発行後の旧QR・読取の鮮度を競合として拒否。
 - ④ `POST …/receptions/cancel`：行も読取も削除しない（取消日時・取消者を記録）。
 
 ## PR⑤：受付一覧・履歴の読取API（管理者）

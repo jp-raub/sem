@@ -834,7 +834,7 @@ assert ck_endpoint_code.count('ProfileQrSvg.Create(')==2 and 'ProfileQrSvg.Creat
 assert 'CheckinQrService.IssuedAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'IssuedAction = "CheckinQrIssued"' in ck_code  # 監査ログの表示名
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='CheckinQrService.cs': continue
-    assert 'event-checkin-qr:' not in source_file.read_text() and ('EventParticipantQrs' not in source_file.read_text() or source_file.name=='CheckinReadService.cs'), source_file  # 受付QRの接頭辞は受付QRサービスだけ。EventParticipantQrsは受付QRサービスと読取の記録サービス（読むだけ）だけ
+    assert 'event-checkin-qr:' not in source_file.read_text() and ('EventParticipantQrs' not in source_file.read_text() or source_file.name in ('CheckinReadService.cs','ReceptionCompleteService.cs')), source_file  # 受付QRの接頭辞は受付QRサービスだけ。EventParticipantQrsは受付QRサービスと、読むだけの読取の記録・受付完了サービスだけ
 # QR読取の記録API（WP19 PR②）。POST 1本・実認証モード（MapSemCheckinQr経由）だけ・管理権限（全体管理者／担当管理者）をDBで毎回確認・非担当／不明は同じ404（入力検査より先）・
 # 読取だけを記録（受付状態は書かない）・EventQrReadsを書く経路は1サービスだけ・BEGIN IMMEDIATE・無効QRはすべて同じ404 code:"qr"で記録しない・Audits／ログにトークンを渡さない。migrationなし。
 rd_service=(web/'Runtime/CheckinReadService.cs').read_text()
@@ -863,6 +863,9 @@ for source in (rd_service, rd_endpoints):
 assert 'CheckinReadService.ReadAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'ReadAction = "CheckinQrRead"' in rd_code  # 監査ログの表示名
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='CheckinReadService.cs': continue
+    if source_file.name=='ReceptionCompleteService.cs':  # 受付完了（PR③）はEventQrReadsを読むだけ（読取を書く経路は読取の記録サービスだけ）
+        assert 'db.EventQrReads.AsNoTracking()' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
+        continue
     if source_file.name=='ReceptionListReader.cs':  # 受付一覧（PR⑤）はEventQrReadsを読むだけ。書く経路にしない
         assert 'AsNoTracking' in source_file.read_text() and '.Add(' not in source_file.read_text() and 'SaveChanges' not in source_file.read_text() and 'ExecuteUpdate' not in source_file.read_text() and 'ExecuteDelete' not in source_file.read_text(), source_file
         continue
@@ -887,4 +890,38 @@ assert 'BeginTransaction(deferred: true)' in rl_code and 'public const int Limit
 for source in (rl_reader, rl_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへメモ・氏名を出さない
 assert (root/'tests/Sem.Reception.Checks/ListChecks.cs').exists() and 'ListChecks.RunAsync' in (root/'tests/Sem.Reception.Checks/Program.cs').read_text()  # 検査が追随している
+# 受付完了API（WP19 PR③。QR・手動共通）。POST1本・管理者（全体／担当）だけ・実認証モード（MapSemCheckinQr経由）だけ・BEGIN IMMEDIATE・冪等・条件付き更新と行数確認・
+# EventReceptions／EventReceptionStates／ReceptionOperationsを書く経路は受付完了サービス1つだけ・Deleteなし・Audits／ログにNote／Tokenを渡さない。migrationなし。
+rc_service=(web/'Runtime/ReceptionCompleteService.cs').read_text()
+rc_endpoints=(web/'Runtime/ReceptionCompleteEndpoints.cs').read_text()
+rc_code=''.join(l for l in rc_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+rc_endpoint_code=''.join(l for l in rc_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'app.MapSemReceptionComplete()' in ck_endpoint_code and 'services.AddSemReceptionComplete()' in ck_endpoint_code and 'Checkin' not in program and 'Reception' not in program  # 実認証モードの既存の登録（MapSemCheckinQr／AddSemCheckinQr）に載り、demoと製品Program.csには現れない
+assert rc_endpoint_code.count('MapPost(')==1 and rc_endpoint_code.count('MapGet(')==0 and rc_endpoint_code.count('RequireRateLimiting(')==1 and 'Route = "/api/ui/events/{id}/receptions"' in rc_endpoint_code and 'MapPut' not in rc_endpoint_code and 'MapDelete' not in rc_endpoint_code and 'MapPatch' not in rc_endpoint_code  # POST1本だけ（受付行の削除経路を作らない）
+assert 'JsonPostBoundary.ReadAsync' in rc_endpoint_code and 'ProfileEditEndpoints.Session' in rc_endpoint_code and rc_endpoint_code.count('"no-store"')==1 and 'BodyLimit = 4096' in rc_endpoint_code and 'NoteMax = 500' in rc_endpoint_code and 'CompleteUserPermitLimit { get; set; } = 30' in ck_endpoint_code and 'CompleteIpPermitLimit { get; set; } = 240' in ck_endpoint_code and 'StatusCodes.Status429TooManyRequests' in rc_endpoint_code and 'Request.Host' not in rc_endpoint_code  # 本文4KiB・メモ500・流量（ユーザー別30回/分・IP別）
+assert rc_endpoint_code.index('AuthorizeAsync')<rc_endpoint_code.index('"operationId"')<rc_endpoint_code.index('CompleteAsync') and 'JsonValueKind.True' in rc_endpoint_code and 'Rune.IsControl' in rc_endpoint_code and 'EnumerateRunes' in rc_endpoint_code  # 権限確認→入力検査→受付完了。identityConfirmed==true・メモはコードポイント数と制御文字を検査
+assert 'u.Enabled' in rc_code and 'u.EmailConfirmed' in rc_code and 'u.SecurityStamp == s.Stamp' in rc_code and 'RevokedAuthSessions' in rc_code and 'u.IsAdmin' in rc_code and 'x.Admins' in rc_code and 'x.UserId == s.UserId' in rc_code and 'ClaimTypes' not in rc_code and 'IsInRole' not in rc_code  # 管理権限はDBで毎回確認（claim・ロールを信用しない）
+assert 'BeginTransaction(deferred: false)' in rc_code and 'RollbackAsync' in rc_code and 'SaveChangesAsync(ct) != expectedWrites' in rc_code and 'x.RowVersion == expectedVersion' in rc_code and 'ExecuteUpdateAsync' in rc_code and 'rows != 1' in rc_code  # BEGIN IMMEDIATE・条件付きUPDATEと行数確認
+assert rc_code.index('AuthorizeCoreAsync(s, eventId, ct)')<rc_code.index('previous is not null')<rc_code.index('Abort(new(ReceptionCompleteStatus.Conflict, Code: "notParticipant"')<rc_code.index('Abort(new(ReceptionCompleteStatus.Conflict, Code: "alreadyReceived"')<rc_code.index('Abort(new(ReceptionCompleteStatus.Conflict, Code: "versionChanged"')<rc_code.index('Abort(new(ReceptionCompleteStatus.Conflict, Code: "readMismatch"')<rc_code.index('Abort(new(ReceptionCompleteStatus.Conflict, Code: "qrReissued"')<rc_code.index('Abort(new(ReceptionCompleteStatus.Conflict, Code: "readExpired"')<rc_code.index('db.EventReceptions.Add(')<rc_code.index('db.ReceptionOperations.Add(')<rc_code.index('db.Audits.Add(')<rc_code.index('SaveChangesAsync(ct) != expectedWrites')  # 権限→冪等→参加者→受付済み→版→読取（QR時）→追加→操作記録→監査→保存（同じトランザクション）
+assert 'KeyPrefix = "rcp:"' in rc_code and 'Kind = KindComplete' in rc_code and 'KindComplete = "Complete"' in rc_code and 'ReadValidity = TimeSpan.FromMinutes(30)' in rc_code and 'now - readAt > ReadValidity' in rc_code and 'SqliteExtendedErrorCode: 2067 or 1555' in rc_code and 'Code: "alreadyReceived"' in rc_code  # 冪等キー・読取30分・一意制約違反はalreadyReceived
+assert rc_code.count('db.EventReceptions.Add(')==1 and rc_code.count('db.EventReceptionStates.Add(')==1 and rc_code.count('db.ReceptionOperations.Add(')==1 and rc_code.count('ExecuteUpdateAsync')==1 and 'ExecuteDelete' not in rc_code and '.Remove(' not in rc_code and 'EventParticipantQrs.Add' not in rc_code and 'EventQrReads.Add' not in rc_code  # 追加は各1経路・削除なし・取消（PR④）・QR・読取は書かない
+rc_scan=rc_code.replace('r.TokenHash == s.SessionHash','').replace('u.EmailConfirmed','').replace('CancellationToken','').replace('q.RowVersion','')  # 失効セッションの照合・メール確認済みの列・取消トークンはQRのトークンではない
+assert 'TokenHash' not in rc_scan and 'ProtectedToken' not in rc_scan and 'CheckinQrService.HashOf' not in rc_scan and 'event-checkin-qr:' not in rc_scan and 'Email' not in rc_scan and 'Token' not in rc_scan.replace('TokenVersion','') and 'Token' not in rc_endpoint_code.replace('CancellationToken','')  # トークン・ハッシュ・メールは扱わない
+rc_audit_args=rc_code.split('new Audit {')[1].split('}')[0]
+assert rc_code.count('new Audit {')==1 and 'Action = CompletedAction, EntityId = eventId' in rc_audit_args and all(w not in rc_audit_args for w in ('note','Note','userId','Name','Email','token','Token','readId'))  # Auditsへメモ・参加者・氏名・トークンを渡さない
+rc_op_args=rc_code.split('new ReceptionOperation {')[1].split('}')[0]
+assert 'note' not in rc_op_args and 'Note' not in rc_op_args and 'RequestHash = requestHash' in rc_op_args and 'Id = operationKey' in rc_op_args  # 操作記録にメモを渡さない（内容のハッシュだけ）
+assert rc_code.count('Note = note')==1 and 'Note' not in rc_endpoint_code.replace('NoteMax','').replace('NoteOf','').replace('rawNote','') and 'note' not in ''.join(l for l in rc_endpoint_code.splitlines(True) if 'WriteAsJsonAsync' in l)  # メモはEventReceptions.Noteへだけ書き、応答へ返さない
+for source in (rc_service, rc_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへメモ・トークンを出さない
+    assert 'FromSql' not in source and 'SqlQuery' not in source and 'ExecuteSql' not in source and 'BusinessNotification' not in source  # 生SQL・通知を持たない
+    assert 'Codecrete' not in source and 'QrCode' not in source and 'ProfileQrSvg' not in source  # 受付完了はQR画像を扱わない
+assert 'ReceptionCompleteService.CompletedAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'CompletedAction = "ReceptionCompleted"' in rc_code  # 監査ログの表示名
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='ReceptionCompleteService.cs': continue
+    text=source_file.read_text()
+    for forbidden in ('EventReceptions.Add','EventReceptions.Remove','EventReceptionStates.Add','EventReceptionStates.Remove','ReceptionOperations.Add','ReceptionOperations.Remove','new ReceptionOperation','new EventReception'):
+        assert forbidden not in text, (source_file, forbidden)  # EventReceptions／EventReceptionStates／ReceptionOperationsを書く経路は受付完了サービスだけ（取消PR④で更新する）
+    assert not __import__('re').search(r'EventReceptions[^;\n]*\.(Remove|ExecuteDelete|RemoveRange)', text), source_file  # EventReceptionsにDeleteなし（取消は行を残す）
+assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('CompleteChecks.cs','CompleteConcurrencyChecks.cs','CompleteLimitChecks.cs')) and all(n in (root/'tests/Sem.Reception.Checks/Program.cs').read_text() for n in ('CompleteChecks.RunAsync','CompleteConcurrencyChecks.RunAsync','CompleteLimitChecks.RunAsync'))  # 検査が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
