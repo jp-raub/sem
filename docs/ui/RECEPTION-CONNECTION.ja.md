@@ -308,9 +308,9 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
   - 受付：「未受付」／「チェックイン済み」（取消されていない受付行があるとき）。
   - 直近QR読取り：秒まで日本時間（`YYYY/MM/DD HH:mm:ss`）＋`<small>`で読み取った管理者。ないときは「—」。
   - 受付完了の記録：時刻＋`<small>`「管理者 ／ QR|手動」。**取消済み**（現在の受付がなく、取消された行があるとき）は同じ欄に行を残したまま `<small>取消：時刻 ／ 管理者</small>` を足す（取消済みのメモは出さない）。受付メモ（`note`）は応答にあるときだけ `<small>メモ：…</small>`（担当管理者・全体管理者の応答だけにある。空は出さない。文字として表示し、改行は保つ）。
-  - 操作：手動受付ボタンは未接続のため**無効**（`title`「手動受付はまだ接続されていません」）。模擬読取り（`data-scan-user`）と `data-manual-checkin` は出さない。
+  - 操作：PR⑦では手動受付ボタンは未接続のため無効だった。**PR⑨で接続**（受付済みの行と編集mode中だけ無効。下の「UI接続（WP19 PR⑨）」）。模擬読取り（`data-scan-user`）は出さない。
 - 読取履歴：`details.reception-history`（初期は開く。開閉は再描画後も保持）、見出し「QR読取り履歴（N件）」、列「読取り時刻｜参加者｜読み取った管理者」、新しい順、空は「読取り記録はまだありません」、注記「有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。」。200件に達したときだけ「新しい順に最大200件を表示しています。」を足す。
-- `#scan-checkin` は PR⑦ では未接続のため無効だった。**PR⑧で接続**（編集mode中だけ無効）。パネル先頭の注記は「受付の状況とQR読取りの履歴を確認できます。QRリンクの読み取りと受付完了ができます。手動受付・受付の取消は、まだ接続されていません」。「（模擬）」「デモ」の語は付けない。
+- `#scan-checkin` は PR⑦ では未接続のため無効だった。**PR⑧で接続**（編集mode中だけ無効）。パネル先頭の注記は（PR⑨で）「受付の状況とQR読取りの履歴を確認できます。QRリンクの読み取りと受付完了、手動受付ができます。受付の取消は、まだ接続されていません」。「（模擬）」「デモ」の語は付けない。
 
 ### 取得・失敗の扱い
 
@@ -349,7 +349,7 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 
 ## UI接続（WP19 PR⑧）：管理者のQR読取り→受付対応の確認→受付完了
 
-**UIだけの変更**（サーバー・保存モデル・migration・`Program.cs`・`wwwroot`・`scripts/cd`・`tests/Sem.Authentication.Fixture` は変更しない）。実装は `ProductUI/event-view.js` の「管理者のQR読取→確認→受付完了」部（`sc*`）と、`ProductUI/authentication.js` の入口（モーダルの送信・閉じる・直接リンクの振り分け）。接続先は PR② の `POST /api/ui/events/{id}/checkin/reads` と PR③ の `POST /api/ui/events/{id}/receptions`（`method:"QR"`）**だけ**で、手動受付・取消・発行は呼ばない。手動受付（PR⑨）・取消（PR⑩）は未接続のまま。
+**UIだけの変更**（サーバー・保存モデル・migration・`Program.cs`・`wwwroot`・`scripts/cd`・`tests/Sem.Authentication.Fixture` は変更しない）。実装は `ProductUI/event-view.js` の「管理者のQR読取→確認→受付完了」部（`sc*`）と、`ProductUI/authentication.js` の入口（モーダルの送信・閉じる・直接リンクの振り分け）。接続先は PR② の `POST /api/ui/events/{id}/checkin/reads` と PR③ の `POST /api/ui/events/{id}/receptions`（`method:"QR"`）**だけ**で、手動受付・取消・発行は呼ばない。手動受付（PR⑨で接続）・取消（PR⑩）は未接続のまま。
 
 ### 流れ
 
@@ -394,3 +394,39 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 2. 読取りが記録されたあと確認モーダルを閉じても、読取りは残る（受付完了とは別。サーバーの仕様）。読取りから30分を過ぎると受付完了できず、読み取り直す。
 3. 受付完了後の一覧は、レスポンスを使わず取り直す（楽観更新しない）。
 4. 競合時の「読み取り直す」は、同じ参加者を自動では再読取りしない（管理者がQRを再度貼り付ける）。
+
+## UI接続（WP19 PR⑨）：管理者の手動受付
+
+**UIだけの変更**（サーバー・保存モデル・migration・`Program.cs`・`wwwroot`・`scripts/cd`・`tests/Sem.Authentication.Fixture` は変更しない）。実装は `ProductUI/event-view.js` の「管理者の手動受付」部（`mn*`。`ckFill` が行ごとの `mnButton`、`ckPaint` が `mnBind` を呼ぶ）と、`ProductUI/authentication.js` の入口（モーダルの送信・閉じる・破棄）。接続先は PR③ の `POST /api/ui/events/{id}/receptions`（`method:"Manual"`）**だけ**で、QR読取り・取消・発行は呼ばない。受付の取消（PR⑩）は未接続のまま。
+
+### 流れ
+
+1. 管理者チェックインタブの各行の `[data-manual-checkin]`「手動受付」（値は参加者のID）→ モーダル「手動チェックインの確認」。**受付済みの行は無効**、編集mode中はすべて無効（`title`「編集中は使用できません」）。他のモーダル・保存の送信中は開かない。「（模擬）」は付けない。
+2. 表示：参加者名（文字として表示）・読み・曲／パート（演奏者）または「観覧のみ」・「QRを使用しない管理者による手動受付です。本人・申込状況を確認してください。」・`ReceptionDone`（必須チェック）・`ReceptionNote`（任意・500字）・「受付確認してチェックイン完了」。
+3. 完了 → `POST …/receptions {operationId, userId, method:"Manual", readId:null, expectedVersion, identityConfirmed:true, note}`（`expectedVersion` は一覧の行の `reception.version`）。応答を厳格に検証できたときだけ、トースト「受付対応を確認してチェックインを登録しました」・モーダルを閉じる・一覧と履歴を再読込み。
+
+### 操作ID（冪等）
+
+`operationId` は利用者・メモの組ごとに `crypto.randomUUID()`（GUID）で作る。**結果不明**（通信失敗・500・その他の5xx・形式違いの200）のときだけ、同じメモでの再送に**同じ値**を再利用する（サーバーが冪等に扱う）。メモが変われば新しい値。二重クリックは送信中フラグで止め、POSTは1回。送信中は送信・キャンセル・入力・×・Escで閉じない。
+
+### エラー表示（日本語・成功と表示しない）
+
+- `alreadyReceived`（受付済み・時刻と管理者。二重には登録しない）／`versionChanged`／`notParticipant`：「受付は完了していません」と案内し、受付対応の確認欄を消して「閉じる」だけにする。あわせて一覧を取り直す（受付済みの行は手動ボタンが無効になり、参加者でなくなった人は一覧から消える）。
+- `operationId`（重複）：新しい操作番号で再試行できる。403（権限なし）／429（流量制限）／400：同じ確認画面のまま再試行できる（チェックとメモは保持）。404：「操作できなくなりました」（閉じると画面を更新）。401：再ログイン。
+- 結果不明（通信失敗・500・形式違いの200）：登録されたか確認できないことを案内し、「結果を確認して再送する」（同じ操作番号。二重にならない）。一覧も取り直す。
+- メモは制御文字・501字以上なら**送らずに**案内する。
+
+### 秘密の扱い
+
+メモは担当管理者の画面内（クロージャのメモリと入力欄）だけ。DOM属性・URL・console・端末ストレージへ出さず、モーダルを閉じると捨てる。メモの表示は従来どおり担当管理者・全体管理者の一覧（`受付完了の記録`）だけ。名前・メモはすべて `textContent`（HTMLを実行しない）。
+
+### 検査
+
+- `scripts/reception-manual-browser.cjs`（`SEM_FOCUSED_RECEPTION_MANUAL=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-focused` の専用step・timeout 3分。実測約8秒・67検査）。実製品ホスト・合成DB・仮想認証器。参加者・競合の再現は合成DBへ直接作る。確認：入口（受付済みは無効・模擬なし）／モーダルの内容（HTMLを実行しない・`ReceptionDone`必須・メモ500字）／403・429・500・形式違いの200・通信失敗と再送の同一 `operationId`／本文7項目（`method:"Manual"`・`readId:null`）／1件だけ登録・読取りを作らない・トースト・一覧再読込／演奏者の曲表示・二重クリックでPOST1回／メモの長さ・制御文字／`alreadyReceived`・`versionChanged`・`notParticipant`（本物のサーバー応答）／取り直し後の新しい版での登録／送信中の無効化／メモを残さない／編集modeで無効／画面離脱で破棄／権限を失った404／取消・発行・読取りを呼ばない。
+- 静的：`scripts/authentication-source-checks.py` のWP19 PR⑨ブロック（送信は1か所・`method:'Manual'`・`readId:null`・Web Storage／console／Cookie／`innerHTML` を使わない・`identityConfirmed:true`・厳格検証・競合codeの網羅・受付済み／編集modeの無効・破棄の接続）、`scripts/browser-ci-checks.py`（専用stepの存在とtimeout・focused jobだけ）。PR⑦の検査（`RECEPTION_ADMIN`）は手動受付ボタンが有効になった点だけ更新した。
+- 実施範囲：ローカルの実ブラウザー検査（合成データ）。**未実施**：実機・複数端末（別の管理者が同時に受付を操作する場合）・実volume・公開環境・人の受入。受付の取消（PR⑩）は未接続。
+
+### 暫定値・仮判断（要確認）
+
+1. 手動受付の確認モーダルは、開いた時点の行の版（`reception.version`）で送る。他の操作で版が変わった場合は `versionChanged` として案内し、一覧を取り直す（自動で再送しない）。
+2. 取消済みで現在の受付がない行は、再び手動受付できる（サーバーが新しい行として受け付ける。取消のUIはPR⑩）。
