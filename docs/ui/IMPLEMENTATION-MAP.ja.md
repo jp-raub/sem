@@ -304,3 +304,8 @@ node scripts/ui-inventory-browser.cjs
 ## 当日進行の読取API（WP20 PR①）
 
 [当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md)。`GET /api/ui/events/{id}/progress`（見えるイベントの通常セッション本人。全体管理者・担当管理者には管理者投影、それ以外には参加者投影。不明・Hidden非管理者は同じ404、no-store、ユーザー別・IP別の流量制限）を、既存の `MapSemEventDetail` の登録へ追加した（実認証モードだけ・サービスと流量制限は `AddSemEventReads` 経由）。操作期間（開催日JST 0:00〜翌日の終わり）の外は `eventDay:false` だけを返す。当初計画は進行状態がなければ現在のタイムテーブルから計算し、あれば凍結済みの `PlanJson` だけを使い、実績・当日見積から最新予定・次の操作・health（当初計画との比較）を `Core/ProgressCalculator` で計算する。読取専用で何も書かず、参加者投影に管理者キー・氏名・メールを含めない。新migrationなし（`Sem.Storage` 変更なし）。記録・見積・承認は後続のPR。**UIは未接続**。検査は `dotnet run --project tests/Sem.Progress.Checks -c Release`。
+
+## 当日進行の記録API（WP20 PR②）
+
+[当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md)。`POST /api/ui/events/{id}/progress/records`（全体管理者・担当管理者だけ。入力は `{operationId, expectedVersion, partId, point}` の4項目で時刻項目は400。非担当・不明は同じ404、ユーザー別30回/分・IP別240回/分）を、既存の `AddSemProgress`／`MapSemProgress` の登録へ追加した（実認証モードだけ）。判定順は 権限 → 形式 → `BEGIN IMMEDIATE` 内で 冪等（`prr:`）→ 422 → 409 `notEventDay`／`versionChanged`／`stateChanged`／`timeReversed` → 実績の追加。終了＋次の開始・準備0の曲の準備＋演奏開始は同一時刻の2点を同じトランザクションで記録し、初回の書込みで当初計画（`ProgressPlan v:1`）を `PlanJson` へ凍結して版1でINSERT、以降は条件付きUPDATEで版+1。実績は追加だけ（Update／Deleteなし）、予定超過でも自動生成しない。監査は種類だけ（「進行の記録」）。新migrationなし（`Sem.Storage` 変更なし）。見積・承認は後続のPR。**UIは未接続**。検査は `dotnet run --project tests/Sem.Progress.Checks -c Release`。
+

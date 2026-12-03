@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
@@ -44,19 +43,7 @@ public sealed class ProgressReader(ApplicationDbContext db, TimeProvider clock)
             if (!ProgressCalculator.IsEventDay(e.ScheduledDate, now)) { await snapshot.CommitAsync(ct); return new(ProgressStatus.Ok, new(manage, nowText, false, null)); }
 
             var state = await db.EventProgressStates.AsNoTracking().SingleOrDefaultAsync(x => x.EventId == eventId, ct);
-            var songs = await db.Songs.AsNoTracking().Where(x => x.EventId == eventId && x.DeletedAt == null).ToArrayAsync(ct);
-            ProgressPlan? plan;
-            if (state is not null) plan = ProgressPlan.Parse(state.PlanJson);
-            else
-            {
-                var parts = await db.TimeParts.AsNoTracking().Where(x => x.EventId == eventId && x.DeletedAt == null).ToArrayAsync(ct);
-                plan = null;
-                if (EventDetailReader.StoredEventValid(e) && parts.Count(x => x.Kind == "Song") == songs.Length && parts.Where(x => x.Kind == "Song").Select(x => x.SongId).Distinct().Count() == songs.Length)
-                {
-                    try { plan = ProgressPlan.FromTimetable(e, TimetableCalculator.Calculate(e, parts, songs), songs.ToDictionary(x => x.Id, StringComparer.Ordinal)); }
-                    catch (ValidationException) { }
-                }
-            }
+            var plan = await ProgressPlanSource.LoadAsync(db, e, state, ct);
             if (plan is null || ProgressPlan.Parse(plan.Serialize()) is null) return new(ProgressStatus.Invalid);
 
             var marks = await db.ProgressMarks.AsNoTracking().Where(x => x.EventId == eventId).ToArrayAsync(ct);
