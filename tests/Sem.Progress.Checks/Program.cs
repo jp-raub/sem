@@ -6,4 +6,7 @@ await ReadChecks.RunAsync();
 await RecordChecks.RunAsync(); // WP20 PR②：記録API
 await RecordConcurrencyChecks.RunAsync();
 await RecordLimitChecks.RunAsync();
-Console.WriteLine($"当日進行の読取API・記録API・計算 {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
+await EstimateChecks.RunAsync(); // WP20 PR③：当日見積API
+await EstimateConcurrencyChecks.RunAsync();
+await EstimateLimitChecks.RunAsync();
+Console.WriteLine($"当日進行の読取API・記録API・当日見積API・計算 {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");

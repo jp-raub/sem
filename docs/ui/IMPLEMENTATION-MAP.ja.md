@@ -309,3 +309,7 @@ node scripts/ui-inventory-browser.cjs
 
 [当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md)。`POST /api/ui/events/{id}/progress/records`（全体管理者・担当管理者だけ。入力は `{operationId, expectedVersion, partId, point}` の4項目で時刻項目は400。非担当・不明は同じ404、ユーザー別30回/分・IP別240回/分）を、既存の `AddSemProgress`／`MapSemProgress` の登録へ追加した（実認証モードだけ）。判定順は 権限 → 形式 → `BEGIN IMMEDIATE` 内で 冪等（`prr:`）→ 422 → 409 `notEventDay`／`versionChanged`／`stateChanged`／`timeReversed` → 実績の追加。終了＋次の開始・準備0の曲の準備＋演奏開始は同一時刻の2点を同じトランザクションで記録し、初回の書込みで当初計画（`ProgressPlan v:1`）を `PlanJson` へ凍結して版1でINSERT、以降は条件付きUPDATEで版+1。実績は追加だけ（Update／Deleteなし）、予定超過でも自動生成しない。監査は種類だけ（「進行の記録」）。新migrationなし（`Sem.Storage` 変更なし）。見積・承認は後続のPR。**UIは未接続**。検査は `dotnet run --project tests/Sem.Progress.Checks -c Release`。
 
+
+## 当日見積API（WP20 PR③）
+
+[当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md)。`POST /api/ui/events/{id}/progress/estimates`（全体管理者・担当管理者だけ。入力は `{operationId, expectedVersion, partId, prepSeconds|null, durationSeconds|null, shorten{allow,minSeconds}}`。非担当・不明は同じ404、ユーザー別30回/分・IP別240回/分）を、既存の `AddSemProgress`／`MapSemProgress` の登録へ追加した（実認証モードだけ）。曲は準備（null＝計画のまま／0／秒）だけを見積り（演奏の `durationSeconds` は400、保存も常にnull・`AllowDuration` は常にfalse）、進行は所要時間だけを見積る。判定順は 権限 → 形式 → `BEGIN IMMEDIATE` 内で 冪等（`pre:`）→ 422 → 409 `notEventDay`／`versionChanged`／`partChanged`（凍結計画にない行）／`partLocked`（開場・終了済み・演奏開始済みの曲）→ 400（型依存・`range`）→ 書込み。初回は当初計画（`PlanJson`）を凍結して版1、以降は条件付きUPDATEで版+1（記録と共有）。当初計画・`original` は不変で、読取の `latest` だけが変わる。監査は種類だけ（「当日見積の保存」）。新migrationなし（`Sem.Storage` 変更なし）。短縮案の承認は後続のPR。**UIは未接続**。検査は `dotnet run --project tests/Sem.Progress.Checks -c Release`。
