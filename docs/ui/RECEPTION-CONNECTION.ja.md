@@ -10,7 +10,7 @@
 | ② | QR読取の記録API（`POST /api/ui/events/{id}/checkin/reads`。読取だけ。受付完了は作らない） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
 | ③ | 受付完了API（QR・手動共通） | 未着手 |
 | ④ | 受付取消API | 未着手 |
-| ⑤ | 一覧・履歴の読取API（管理者） | 未着手 |
+| ⑤ | 一覧・履歴の読取API（管理者。`GET /api/ui/events/{id}/receptions`） | 完了（#232。サーバーAPIと合成検査まで。UIは未接続） |
 | ⑥〜⑩ | UI接続（本人のQR／管理者タブ／読取→確認→完了／手動受付／取消） | 未着手 |
 
 固定mock（`wwwroot` の `event-operations.js`・`checkin-reception.js`・`checkin-reception.css`）は変更しない。UIはPR⑥以降で接続するまで、模擬のまま（受付QR・受付状態は未接続で、成功表示しない）。
@@ -114,4 +114,41 @@
 
 - ③ `POST …/receptions`：QR・手動共通。二重受付・古い版・再発行後の旧QR・読取の鮮度を競合として拒否。
 - ④ `POST …/receptions/cancel`：行も読取も削除しない（取消日時・取消者を記録）。
-- ⑤ `GET …/receptions`：管理者の一覧・履歴。`TokenHash`・`ProtectedToken` は選択しない。
+
+## PR⑤：受付一覧・履歴の読取API（管理者）
+
+### 範囲
+
+- **含む**：`GET /api/ui/events/{id}/receptions`。新規 `Runtime/ReceptionListReader.cs`・`ReceptionListEndpoints.cs`。`AddSemEventReads()`（`AddSemReceptionList()`）と `MapSemEventDetail()`（`MapSemReceptionList()`）から登録する**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
+- **含まない（未接続）**：UI（PR⑦以降）。書込み経路（PR②〜④）は未実装のため、`EventReceptions`・`EventQrReads` は検査のシードで直接作る（検査プロジェクトの合成DBだけ）。`EventAuditReader` の変更は不要。新migrationなし。
+
+### 権限
+
+全体管理者または担当管理者だけ（毎回DBで確認：有効・メール確認済み・SecurityStamp一致・失効なし。claim・ロールを信用しない）。未認証・失効は401、限定Cookieは403。非担当（参加者本人・観覧者・一般ユーザーを含む）・不明・長すぎるIDは**区別せず同じ本文・ヘッダーの404**（no-store）。Hiddenでも管理者は読める。クエリ文字列・本文は400。
+
+### 応答
+
+`{ participants[], reads[], history[] }`（no-store。メール・トークン・ハッシュ・読取IDは返さず、`EventParticipantQrs` は読まない）。
+
+- `participants[]`：`{ userId, displayName, reading, entry:"performer"|"spectator", reception{ state:"none"|"received", version, receptionId, at, actorDisplayName, method, note }, lastRead{ at, actorDisplayName }|null }`。対象は**現在の参加者**（削除されていない曲・パート定義の演奏登録者、または観覧者。担当管理者自身も参加していれば含む）。`state` は取消されていない受付行があれば `received`（取消後の再受付は新しい行が現在の受付）、なければ `none`（読取だけ・取消だけも `none`）。未受付のとき `receptionId`・`at`・`actorDisplayName`・`method`・`note` は `null`。`version` は `EventReceptionStates.RowVersion`（行なしは0）。`lastRead` は本人の最新の読取（上限200件の影響を受けない）。並びは読み仮名（空なら表示名）→表示名→ユーザーIDの序数順。
+- `reads[]`：`{ at, displayName, actorDisplayName }`。新しい順・最大200件。
+- `history[]`：`{ receptionId, userId, at, actorDisplayName, method, cancelledAt, cancelledByDisplayName }`。取消済みも含む（取消は `cancelledAt`／`cancelledByDisplayName` で表し、行は消さない）。参加を解除した人の行も残る。新しい順・最大200件。**メモは載せない**。
+- 時刻はUTC（`yyyy-MM-ddTHH:mm:ss.fffZ`）。受付メモは**現在の受付の `note` だけ**で、この管理者向けの応答にだけ載る（非管理者は404のためメモに到達しない。取消済みの受付のメモは返さない）。
+- 読取専用（`BEGIN`（deferred）の1スナップショット）で、何も書かない。監査・通知も書かない。
+
+### 流量制限（暫定値。`ReceptionListOptions`）
+
+ユーザー別 60回/分、IP別 120回/分。超過は429（no-store）。
+
+### 検査
+
+- `tests/Sem.Reception.Checks/ListChecks.cs`（`Program.cs` から呼ぶ）：権限（401・403・非担当／不明／一般ユーザーの同一404）、参加者と状態の網羅（未受付・受付済み・取消後・再受付で2行・読取だけ・参加解除）、上限200と並び順（挿入順に依らない）、トークン・ハッシュ・メールが応答・ログに出ないこと、受付メモが管理者の応答だけに出ること、書込みがないこと、流量制限（ユーザー別・IP別）。
+- 静的：`scripts/authentication-source-checks.py` のWP19ブロック（GET1本・実認証モードだけ・管理者をDBで確認・`TokenHash`／`ProtectedToken`／メールを使わない・書込みなし・ログなし）。
+- 実施範囲：ローカルの合成検査のみ。公開応答・実機・人の受入は未実施。
+
+### 暫定値・仮判断（要確認）
+
+1. 履歴にメモを載せない（現在の受付の `note` だけ）。履歴でメモが必要になれば後続で追加する。
+2. 上限200件は reads・history それぞれ。`reads`／`history` の取得は保存時刻の降順（書込み側が固定のUTC表記で保存する前提）で絞り、念のため時刻の実値で並べ直す。
+3. 参加者の並びは読み仮名順（UIの並びが決まれば見直す）。
+4. 流量制限の値。

@@ -8,4 +8,5 @@ await QrLimitChecks.RunAsync();
 await ReadChecks.RunAsync();
 await ReadConcurrencyChecks.RunAsync();
 await ReadLimitChecks.RunAsync();
+await ListChecks.RunAsync(); // WP19 PR⑤：受付一覧・履歴の読取API
 Console.WriteLine($"受付QRの発行・再発行・本人状態API、QR読取の記録API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");

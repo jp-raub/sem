@@ -866,4 +866,22 @@ for source_file in web.rglob('*.cs'):
     assert 'EventQrReads' not in source_file.read_text(), source_file  # EventQrReadsを書く経路は読取の記録サービスだけ（受付完了PR③で読取の参照を足すときは、このブロックを更新する）
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('ReadChecks.cs','ReadConcurrencyChecks.cs','ReadLimitChecks.cs'))  # 検査が追随している
 assert (root/'tests/Sem.Reception.Checks/QrChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrConcurrencyChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrLimitChecks.cs').exists() and (root/'docs/ui/RECEPTION-CONNECTION.ja.md').exists() and 'dotnet run --project tests/Sem.Reception.Checks -c Release' in workflow and 'RECEPTION-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
+# 受付一覧・履歴の読取API（WP19 PR⑤）。GET1本・管理者（全体／担当）だけ・実認証モードだけ・読取専用・TokenHash／ProtectedTokenをSELECTしない・メールを返さない。
+rl_reader=(web/'Runtime/ReceptionListReader.cs').read_text()
+rl_endpoints=(web/'Runtime/ReceptionListEndpoints.cs').read_text()
+rl_code=''.join(l for l in rl_reader.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+rl_endpoint_code=''.join(l for l in rl_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'app.MapSemReceptionList()' in detail_endpoints and 'services.AddSemReceptionList()' in detail_endpoints and 'Reception' not in program  # 実認証モードの既存の登録に載り、demoと製品Program.csには現れない
+assert rl_endpoint_code.count('MapGet(')==1 and 'MapPost' not in rl_endpoint_code and 'MapPut' not in rl_endpoint_code and 'MapDelete' not in rl_endpoint_code and 'MapPatch' not in rl_endpoint_code and rl_endpoint_code.count('RequireRateLimiting(')==1 and 'Route = "/api/ui/events/{id}/receptions"' in rl_endpoint_code  # GET1本だけ
+assert 'ProfileEditEndpoints.Session' in rl_endpoint_code and '"no-store"' in rl_endpoint_code and 'StatusCodes.Status404NotFound' in rl_endpoint_code and 'StatusCodes.Status429TooManyRequests' in rl_endpoint_code and '"reception-list:"' in rl_endpoint_code and 'JsonPostBoundary' in rl_endpoint_code and 'Request.Host' not in rl_endpoint_code  # 通常セッション・no-store・同一404・IP＋ユーザー別の流量制限
+assert 'u.Enabled' in rl_code and 'u.EmailConfirmed' in rl_code and 'u.SecurityStamp == s.Stamp' in rl_code and 'RevokedAuthSessions' in rl_code and 'user.IsAdmin' in rl_code and 'e.Admins.Any(x => x.UserId == s.UserId)' in rl_code and 'ClaimTypes' not in rl_code and 'IsInRole' not in rl_code  # 全体管理者／担当管理者をDBで毎回確認（claimを信用しない）
+rl_scan=rl_code.replace('r.TokenHash == s.SessionHash','').replace('u.EmailConfirmed','')  # 失効セッションの照合（RevokedAuthSessions）の列だけは受付QRのハッシュではない
+for forbidden in ('TokenHash','ProtectedToken','EventParticipantQrs','EventParticipantQr','event-checkin-qr:','.Email','NormalizedEmail','UserName'):
+    assert forbidden not in rl_scan and forbidden not in rl_endpoint_code, forbidden  # 一覧のSELECT・応答にトークン・ハッシュ・メールを使わない
+for forbidden in ('SaveChanges','ExecuteUpdate','ExecuteDelete','.Add(','.Remove(','db.Audits','BeginTransaction(deferred: false)','FromSql','SqlQuery','ExecuteSql','BusinessNotification'):
+    assert forbidden not in rl_code, forbidden  # GETは書き込まない（読取専用スナップショットだけ）
+assert 'BeginTransaction(deferred: true)' in rl_code and 'public const int Limit = 200' in rl_code and rl_code.count('Take(Limit)')==2  # 読取専用トランザクション・上限200
+for source in (rl_reader, rl_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへメモ・氏名を出さない
+assert (root/'tests/Sem.Reception.Checks/ListChecks.cs').exists() and 'ListChecks.RunAsync' in (root/'tests/Sem.Reception.Checks/Program.cs').read_text()  # 検査が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

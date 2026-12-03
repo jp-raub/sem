@@ -61,6 +61,7 @@ sealed class Harness : IAsyncDisposable
     public readonly FakeClock Clock = new();
     public readonly CaptureLogs Logs = new();
     public string CertHash = "";
+    public static Action<ReceptionListOptions>? ListOptions; // 受付一覧の流量制限の上書き（ListChecks が設定）
     public string DbPath => Path.Combine(Dir, "reception.db");
 
     public static async Task<Harness> StartAsync(Action<CheckinQrOptions>? options = null)
@@ -85,6 +86,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddSemEventReads(); // 製品と同じ登録経路（演奏登録・受付QRの登録と流量制限政策を含む）
         // 受付QRの流量制限は検査のため既定を緩め、個別の検査だけ options で絞る。
         builder.Services.Configure<CheckinQrOptions>(o => { o.IssueUserPermitLimit = 100000; o.IssueIpPermitLimit = 100000; o.ReadIpPermitLimit = 100000; o.ReadUserPermitLimit = 100000; o.RecordIpPermitLimit = 100000; o.InvalidReadPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<ReceptionListOptions>(o => { o.IpPermitLimit = 100000; ListOptions?.Invoke(o); });
         builder.Services.Configure<EventEntryOptions>(o => { o.IpPermitLimit = 100000; o.RegisterUserPermitLimit = 100000; o.SpectateUserPermitLimit = 100000; });
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
         builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; });
