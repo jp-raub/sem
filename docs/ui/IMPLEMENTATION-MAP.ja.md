@@ -259,6 +259,10 @@ node scripts/ui-inventory-browser.cjs
 
 **WP17 PR⑥でUIへ接続した**（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr⑥管理者によるコメント削除)）。イベント詳細で、詳細の `canManage`（全体管理者または担当管理者）のときだけ、各コメントに `button.danger[data-delete-comment]`「削除」を出す（編集modeでも出す。mock準拠）。押すと確認モーダル「コメントを削除」／「このコメントを削除しますか？」／「削除する」を開き、「削除する」で `POST /api/ui/events/{id}/comment-deletions`（共通のPOST部品経由）を即時に1回だけ送る（下書きにしない。キャンセル・×・EscapeではPOSTしない。送信中は閉じず二重クリックでも1回）。本文は `{operationId, commentId}` だけ。成功（`deleted`／`already`）はトースト「コメントを削除しました」／「既に削除されています」と詳細の取り直しで一覧を更新する。結果不明（通信失敗・5xx・形式違いの200）は、同じコメントなら確認モーダルを開き直しても同じ operationId で再送できる。一般利用者・非担当にはボタンを出さない（直接APIも404）。詳細DTOの `comments[].id` はGUIDとして検査する。実ブラウザー検査は専用step `SEM_FOCUSED_EVENT_COMMENT_DELETE`（`scripts/event-comment-delete-browser.cjs`）。**未接続**：削除の理由の入力と記録・本人のコメントの編集と削除・通知・管理者による代理登録。
 
+## イベント詳細の自動再取得（WP18）
+
+[自動再取得](EVENT-REFRESH-CONNECTION.ja.md)。**UIだけの変更**（サーバー・保存モデルは変更なし）。`authentication.js` の定期取得（7.5秒・最短5秒）に、表示へ戻ったときの即時取得（`visibilitychange`）、自動取得の失敗を黙って次回へ回す扱い（3回連続で `#refresh-stale` の案内だけ）を足し、`event-view.js` で入力欄にフォーカスがあっても30秒操作がなく変換中でなければ取得してフォーカス・カーソルを戻し、選択していた枠が他の人に登録された・フェーズ変更・受付終了・人数上限・本人が登録済みになったときは、当該の選択だけを外して確認用モーダル（共通の `notice`）で1回だけ知らせる。編集mode・保存中・ダイアログ表示中・認証消失・画面離脱の扱いは従来どおり。実ブラウザー検査は `scripts/event-refresh-browser.cjs`（`SEM_FOCUSED_EVENT_REFRESH`・focusedジョブの専用step）。実機・実際のIME・会場規模のIP共有での流量は未確認。
+
 ## 受付QRのサーバーAPI（WP19 PR①）
 
 [受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md)。`GET`／`POST /api/ui/events/{id}/checkin-qr`（参加者＝演奏者または観覧者の本人が、自分の受付QRの状態取得・発行・再発行）を、既存の `MapSemEventDetail` の登録へ追加した（実認証モードだけ・サービスと流量制限は `AddSemEventReads` 経由）。トークン平文はDBへ置かず（SHA-256＋目的別Data Protection）、本人のGET／POST応答だけに出す。非参加者・不明・Hidden非管理者は同じ404、期限は開催日（日本時間）の終わり、再発行で旧QRは即無効。新migrationなし（既存の `EventParticipantQrs`）。**UIは未接続**（mockの「自分のチェックインQR」・受付状態は模擬のまま。PR⑥で接続）。QR読取・受付完了・取消・一覧（PR②〜⑤）も未接続。検査は `tests/Sem.Reception.Checks`（合成データのみ）。

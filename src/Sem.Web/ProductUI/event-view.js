@@ -23,7 +23,7 @@ window.SemEventView=(()=>{
  function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value}));}catch{}}
  const duration=(n,style)=>{if(style==='colon')return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;const m=Math.floor(n/60),s=n%60;return s?`${m}分${String(s).padStart(2,'0')}秒`:m>=60?`${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`:`${m}分`;};
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
-  clearTransient();
+  const snap=enSnap();clearTransient();
   if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
   const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
@@ -45,6 +45,7 @@ window.SemEventView=(()=>{
   const buttons=[...app.querySelectorAll('[data-event-tab]')];function activate(value,save){for(const b of buttons){const active=b.dataset.eventTab===value;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;const panel=document.getElementById(b.getAttribute('aria-controls'));panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));}if(save)remember(userId,v.id,value);}
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key;const people=[...v.participants].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th></tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a></td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${people.length?'':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}roster();
+  enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -58,17 +59,40 @@ window.SemEventView=(()=>{
  function enAnswerable(v){return (v.selfState==='performer'||v.selfState==='spectator')&&Array.isArray(v.entryQuestions)&&v.entryQuestions.length>0;}
  function enForm(v,editing){return !editing&&v.phaseKind==='Custom'&&enValid(v)&&(v.maxPicks!==0||v.selfState==='none'||enAnswerable(v));}
  function enFull(v){return v.capacity!==null&&v.capacity!==undefined&&v.participants.length>=v.capacity;}
- function enSync(v,userId,open,editing){const key=userId+'|'+v.id;if(!en||en.key!==key)en={key,form:false,selected:new Set(),answers:{},comment:'',result:null,error:null,note:null,busy:false,op:null,sig:null,phaseId:null,editing:false};
-  const s=en;s.editing=editing;s.open=open;s.form=enForm(v,editing);if(!open)s.selected.clear();if(!s.form)return;
+ // 定期再取得（WP18）：選択が外れた理由は en.lost に文として溜め、render の最後に enAnnounce が確認用のモーダルで1回だけ示す（外れた選択だけを解除し、他の選択・回答・コメントは残す）。
+ function enLose(s,line){if(!s.busy&&!s.lost.includes(line))s.lost.push(line);}
+ function enNames(s,ids){return ids.map(id=>s.labels.get(id)||'選択していた枠').join('、');}
+ function enSync(v,userId,open,editing){const key=userId+'|'+v.id;if(!en||en.key!==key)en={key,form:false,selected:new Set(),answers:{},comment:'',result:null,error:null,note:null,busy:false,op:null,sig:null,phaseId:null,editing:false,lost:[],labels:new Map(),full:null,touched:0,composing:false};
+  const s=en;s.editing=editing;s.open=open;s.form=enForm(v,editing);
+  for(const id of s.selected){const l=enLabel(v,id);if(l)s.labels.set(id,l);}
+  if(!open){if(s.selected.size&&!editing)enLose(s,'参加登録の受付が終了したため、選択をすべて解除しました：'+enNames(s,[...s.selected])+'。');s.selected.clear();}
+  if(!s.form)return;
   const qs=v.entryQuestions,own=v.ownAnswers||{};
   for(const q of qs)if(!(q.id in s.answers))s.answers[q.id]=typeof own[q.id]==='string'?own[q.id]:'';
   for(const k of Object.keys(s.answers))if(!qs.some(q=>q.id===k))delete s.answers[k];
-  if(s.phaseId!==null&&s.phaseId!==v.phaseId&&s.selected.size){s.selected.clear();s.note='フェーズが切り替わったため、選択を解除しました。';}
-  s.phaseId=v.phaseId;if(!open)return;
-  const free=new Set(v.slots.filter(x=>x.displayName===null).map(x=>x.id));let dropped=false;for(const id of [...s.selected])if(!free.has(id)){s.selected.delete(id);dropped=true;}
-  if(dropped&&!s.busy)s.note='選択中の枠が他の人に登録されたため、選択から外しました。';}
+  if(s.phaseId!==null&&s.phaseId!==v.phaseId&&s.selected.size){enLose(s,'フェーズが切り替わったため、選択をすべて解除しました：'+enNames(s,[...s.selected])+'。');s.selected.clear();}
+  s.phaseId=v.phaseId;
+  const full=enFull(v),wasFull=s.full;s.full=full;
+  if(!open)return;
+  // 参加人数の上限に新しく達した（画面を開いた後に埋まった）ときだけ、未登録の本人の選択を外す。最初から満員のときの最終判定は従来どおりサーバーの409。
+  if(full&&wasFull===false&&v.selfState==='none'&&s.selected.size){enLose(s,'参加人数の上限に達したため、選択をすべて解除しました：'+enNames(s,[...s.selected])+'。');s.selected.clear();return;}
+  const slotOf=id=>v.slots.find(x=>x.id===id),taken=[],mine=[],gone=[];
+  for(const id of [...s.selected]){const x=slotOf(id);if(x&&x.displayName===null)continue;s.selected.delete(id);(x?(x.isOwn?mine:taken):gone).push(id);}
+  if(taken.length)enLose(s,'他の人が先に登録したため、選択から外しました：'+enNames(s,taken)+'。');
+  if(mine.length)enLose(s,'すでにあなたが登録済みのため、選択から外しました：'+enNames(s,mine)+'。');
+  if(gone.length)enLose(s,'枠の内容が変わったため、選択から外しました：'+enNames(s,gone)+'。');}
+ // 外れた選択があれば、確認用のモーダル（共通の notice）で1回だけ知らせる。別のダイアログが開いている間は溜めておき、次の描画で出す。
+ function enAnnounce(options,snap){const s=en,d=document.querySelector('#dialog');if(!s||!s.lost.length||s.busy||!d||d.open||typeof options.notice!=='function')return;const text=s.lost.join(' ')+' 入力した設問の回答・コメントと、ほかの選択はそのまま残しています。';s.lost=[];options.notice('選択を解除しました',text);
+  // 確認して閉じた後、フォーカスが入力欄へ戻るときにカーソル位置が先頭へ戻されるため、退避した位置を戻す。
+  if(snap&&typeof snap.start==='number')d.addEventListener('close',()=>{const f=document.querySelector(snap.sel);if(!f||f.disabled||(document.activeElement!==f&&document.activeElement!==document.body))return;const t=en?en.touched:0;if(document.activeElement!==f)f.focus({preventScroll:true});try{f.setSelectionRange(snap.start,snap.end,snap.dir);}catch{}if(en)en.touched=t;},{once:true});}
+ // 描画で入力欄が作り直されても、フォーカス・カーソル位置・欄内のスクロールを戻す（値は en が保持する）。
+ function enSnap(){const a=document.activeElement;if(!en||!a||!a.closest||!a.closest('#entry-panel')||!a.matches('input,textarea,select'))return null;const sel=a.id==='comment-input'?'#comment-input':typeof a.dataset.answer==='string'?'[data-answer="'+CSS.escape(a.dataset.answer)+'"]':null;if(!sel)return null;let start=null,end=null,dir='none';try{start=a.selectionStart;end=a.selectionEnd;dir=a.selectionDirection||'none';}catch{}return{sel,start,end,dir,top:a.scrollTop};}
+ function enRefocus(app,snap){if(!snap||!en)return;const f=app.querySelector(snap.sel);if(!f||f.disabled)return;const t=en.touched;f.focus({preventScroll:true});try{if(typeof snap.start==='number')f.setSelectionRange(snap.start,snap.end,snap.dir);}catch{}f.scrollTop=snap.top;en.touched=t;}
  function enReset(){en=null;}
- function enHold(){if(!en)return false;if(en.busy)return true;const a=document.activeElement;return !!(a&&a.closest&&a.closest('#entry-panel')&&a.matches('input,textarea,select'));}
+ const EN_IDLE=30000; // 入力欄にフォーカスがあっても、この時間（ミリ秒）操作がなく文字の変換中でもなければ再取得する（カーソル位置は戻す）。
+ // 登録欄の操作時刻と文字の変換中（IME）を、文書で1回だけ記録する（入力欄は描画のたびに作り直されるため、欄ごとには付けない）。
+ for(const type of ['focusin','keydown','compositionstart','compositionend'])document.addEventListener(type,e=>{if(!en||!e.target||!e.target.closest||!e.target.closest('#entry-panel'))return;if(type==='compositionstart')en.composing=true;else if(type==='compositionend')en.composing=false;en.touched=Date.now();},true);
+ function enHold(){if(!en)return false;if(en.busy)return true;const a=document.activeElement;if(!(a&&a.closest&&a.closest('#entry-panel')&&a.matches('input,textarea,select')))return false;return en.composing||Date.now()-en.touched<EN_IDLE;}
  function enLabel(v,id){const x=v.slots.find(y=>y.id===id);if(!x)return '';const row=v.timetable.rows.find(r=>r.songId===x.songId),d=v.definitions.find(y=>y.id===x.definitionId);return (row?row.title:'')+' / '+(d?d.name:'');}
  function enCell(x,label,esc){const on=en.open&&!en.busy;return `<button type="button" class="cell empty${en.selected.has(x.id)?' selected':''}" data-slot="${esc(x.id)}" aria-pressed="${en.selected.has(x.id)}" aria-label="${esc(label)}"${on?'':' disabled'}>＋ 選択</button>`;}
  // 選択した曲のうち、本人の枠がまだない曲の数（確実な超過だけ警告する。兼務違反などの最終判定はサーバーの409）。
@@ -91,11 +115,11 @@ window.SemEventView=(()=>{
  function enPaint(v,options){const root=options.app.querySelector('#entry-panel');if(!root||!en)return;root.innerHTML=enPanel(v,options.esc);enBind(root,v,options);
   for(const b of options.app.querySelectorAll('.cell.empty[data-slot]')){const on=en.selected.has(b.dataset.slot);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!(en.open&&!en.busy);}}
  function enBind(root,v,options){const s=en;if(!s)return;
-  for(const f of root.querySelectorAll('[data-answer]')){f.value=s.answers[f.dataset.answer]||'';f.oninput=f.onchange=()=>{s.answers[f.dataset.answer]=f.value;if(s.error){s.error=null;root.querySelector('#entry-error')?.remove();}};}
-  const c=root.querySelector('#comment-input');c.value=s.comment;c.oninput=()=>{s.comment=c.value;const b=enButtonState(v),btn=root.querySelector('#submit-entry');btn.textContent=b.text;btn.disabled=b.disabled;btn.dataset.entryMode=b.mode;};
+  for(const f of root.querySelectorAll('[data-answer]')){f.value=s.answers[f.dataset.answer]||'';f.oninput=f.onchange=()=>{s.touched=Date.now();s.answers[f.dataset.answer]=f.value;if(s.error){s.error=null;root.querySelector('#entry-error')?.remove();}};}
+  const c=root.querySelector('#comment-input');c.value=s.comment;c.oninput=()=>{s.touched=Date.now();s.comment=c.value;const b=enButtonState(v),btn=root.querySelector('#submit-entry');btn.textContent=b.text;btn.disabled=b.disabled;btn.dataset.entryMode=b.mode;};
   for(const b of root.querySelectorAll('[data-remove]'))b.onclick=()=>{if(s.busy)return;s.selected.delete(b.dataset.remove);s.result=null;s.error=null;s.note=null;enPaint(v,options);options.app.querySelector(`[data-slot="${CSS.escape(b.dataset.remove)}"]`)?.focus();};
   root.querySelector('#submit-entry').onclick=()=>enSubmit(v,options);rlBind(root);}
- function enBindCells(v,options){rlBindCells(v,options);for(const b of options.app.querySelectorAll('.cell.empty[data-slot]'))b.onclick=()=>{if(!en||!en.open||en.busy)return;const id=b.dataset.slot;if(en.selected.has(id))en.selected.delete(id);else en.selected.add(id);en.result=null;en.error=null;en.note=null;enPaint(v,options);};}
+ function enBindCells(v,options){rlBindCells(v,options);for(const b of options.app.querySelectorAll('.cell.empty[data-slot]'))b.onclick=()=>{if(!en||!en.open||en.busy)return;const id=b.dataset.slot;if(en.selected.has(id))en.selected.delete(id);else{en.selected.add(id);en.labels.set(id,enLabel(v,id));}en.result=null;en.error=null;en.note=null;enPaint(v,options);};}
  const enWords={registered:'登録完了',taken:'競合のため除外（他の人が先に登録しました）',already:'すでに登録済みです',unavailable:'この枠は登録できません'};
  function enFail(v,options,status,body,mode){const s=en,sp=mode==='spectator',am=mode==='answers',cm=mode==='comment',nothing=cm?'何も投稿していません。':am?'何も更新していません。':sp?'何も申し込んでいません。':'何も登録していません。',t=id=>{const r=v.timetable.rows.find(x=>x.songId===id);return r?r.title:'';},code=body&&typeof body.code==='string'?body.code:'';
   if(cm){s.error=cmFail(status,code);if(status===409&&code==='commentClosed')options.overviewSaved?.();return;}

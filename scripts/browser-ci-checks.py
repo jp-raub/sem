@@ -91,9 +91,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は3ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 15)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 16)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -114,6 +114,19 @@ class BrowserCiChecks(unittest.TestCase):
         # 管理者によるコメント削除UI（EVENT_COMMENT_DELETE。WP17 PR⑥）は、回答更新・コメント投稿の step が読取の流量待ちで3分の上限に近いため別stepに分け、同じく focused に置く。
         self.assertIn("SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'", self.job_focused)
         self.assertNotIn("SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'", self.job_events)
+        # イベント詳細の自動再取得UI（EVENT_REFRESH。WP18）も events の所要（約9.5分／上限12分）を増やさないよう focused に置く。
+        self.assertIn("SEM_FOCUSED_EVENT_REFRESH: '1'", self.job_focused)
+        self.assertNotIn("SEM_FOCUSED_EVENT_REFRESH: '1'", self.job_events)
+
+    def test_focused_event_refresh_stage_bounded(self):
+        # イベント詳細の自動再取得UI（WP18）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。間隔・非表示の観測は実時間を使うため、実測約80秒。
+        stage = self.job_focused.split("      - name: イベント詳細の自動再取得UI", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_EVENT_REFRESH: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_REFRESH'), 1)
+        self.assertNotIn('SEM_FOCUSED_EVENT_REFRESH', self.job_main + self.job_events)
 
     def test_focused_profile_save_stage_bounded(self):
         # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
