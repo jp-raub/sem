@@ -12,7 +12,7 @@ public static class EventDetailFixture {
   db.TimeParts.AddRange(new TimePart{Id="transition",EventId="public",Kind="Transition",Name="合成の進行",DurationSeconds=31,SortOrder=1},new TimePart{Id="second-time",EventId="public",Kind="Song",SongId="second-song",SortOrder=2});
   db.SongParts.Add(new(){Id="second-slot",EventId="public",SongId="second-song",PartDefinitionId="gt",AssignedUserId="synthetic-member",PhaseId="public-custom"});
   db.EventSpectators.AddRange(new EventSpectator{EventId="public",UserId="synthetic-watcher",RegisteredBy="synthetic-user"},new EventSpectator{EventId="public",UserId="synthetic-member",RegisteredBy="synthetic-user"});
-  db.EventComments.Add(new(){Id="public-comment",EventId="public",UserId="synthetic-member",Body="<img src=x>よろしく\nお願いします",CreatedAt="2026-10-26T03:00:00Z"});
+  db.EventComments.Add(new(){Id="00000000-0000-4000-8000-0000000000c1",EventId="public",UserId="synthetic-member",Body="<img src=x>よろしく\nお願いします",CreatedAt="2026-10-26T03:00:00Z"});
   db.EventQuestions.Add(new(){Id="private-question",EventId="public",Text="PRIVATE_QUESTION_SENTINEL",Type="Text",Public=false,PublicText=false});
   db.EventQuestionAnswers.Add(new(){QuestionId="private-question",UserId="synthetic-member",Value="PRIVATE_ANSWER_SENTINEL"});
   db.EventHeaderImages.Add(new(){EventId="public",Width=1,Height=1,Data=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==")});

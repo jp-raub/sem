@@ -4,7 +4,7 @@
 // 検査専用の状態操作（イベント・曲・設問・フェーズ・他の利用者の回答の用意）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
 // セクション構成：〔1〕モード条件 〔2〕回答だけの更新（必須ブロック・本文・DB・公開集計の即時更新・未送信コメント）〔3〕実サーバーの409 〔4〕注入した応答と再送 〔5〕秘匿・demo
 // 〔6〕コメントのみの投稿（WP17 PR④：主ボタンcommentモード・独立モーダル・各エラー・再送・期限切れ・秘匿）。
-// PR⑥（管理者によるコメント削除）は、同じ文脈（ctx）を使うセクションをこのファイルへ追記する。
+// 管理者によるコメント削除（WP17 PR⑥）は、同じ読取の流量制限（IP別180回/分）で所要が延びないよう、別ファイル scripts/event-comment-delete-browser.cjs（SEM_FOCUSED_EVENT_COMMENT_DELETE）へ分けた。
 // 確認できること／できないことは docs/ui/EVENT-ANSWER-COMMENT-CONNECTION.ja.md の「UI接続（WP17 PR②）」に記す。
 const NAME = '合成回答センチネル';
 const ME = 'synthetic-user';
@@ -21,7 +21,7 @@ async function run(args) {
  }
 }
 async function body({ page, context, reference, base, check, database, errors, readLimits, demoBase }) {
- const startedAt = Date.now(), waited = { read: 0, comment: 0, answer: 0, make: 0 }, lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒。流量待ち 読取' + Math.round(waited.read / 1000) + '・コメント' + Math.round(waited.comment / 1000) + '・回答' + Math.round(waited.answer / 1000) + '・用意' + Math.round(waited.make / 1000) + '秒）');
+ const startedAt = Date.now(), waited = { read: 0, comment: 0, answer: 0, make: 0 }, lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒。流量待ち 読取' + Math.round(waited.read / 1000) + '・コメント' + Math.round(waited.comment / 1000) + '・回答' + Math.round(waited.answer / 1000) + '・用意' + Math.round(waited.make / 1000) + '秒。読取累計 ' + (typeof readStamps === 'undefined' ? 0 : readStamps.length) + '回）');
  console.log('設問回答だけの更新UI: 回答の更新・公開集計の即時反映・コメント同時投稿（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
  const report = check; check = (value, label) => { if (process.env.SEM_EVENT_ANSWER_VERBOSE === '1') console.log('  ' + (value ? 'ok' : 'NG') + ': ' + label); report(value, label); };
@@ -131,7 +131,6 @@ async function body({ page, context, reference, base, check, database, errors, r
  const chartRows = async text => page.locator('.public-question-results article', { has: page.locator('h3', { hasText: text }) }).first().evaluate(a => [...a.querySelectorAll('.text-chart-row')].map(r => r.querySelector('.answer-label-text').textContent.trim() + '=' + r.querySelector('.answer-segment').textContent.trim())).catch(() => null);
  const waitChart = (text, expected, timeout = 8000) => page.waitForFunction(([t, e]) => { const a = [...document.querySelectorAll('.public-question-results article')].find(x => x.querySelector('h3')?.textContent.includes(t)); return !!a && JSON.stringify([...a.querySelectorAll('.answer-segment')].map(b => b.textContent.trim().replace(/\s+/g, ' '))) === JSON.stringify(e); }, [text, expected], { timeout });
  const waitRows = (text, expected, timeout = 8000) => page.waitForFunction(([t, e]) => { const a = [...document.querySelectorAll('.public-question-results article')].find(x => x.querySelector('h3')?.textContent.includes(t)); return !!a && JSON.stringify([...a.querySelectorAll('.text-chart-row')].map(r => r.querySelector('.answer-label-text').textContent.trim() + '=' + r.querySelector('.answer-segment').textContent.trim())) === JSON.stringify(e); }, [text, expected], { timeout });
- const ctx = { page, context, base, check, sql, get, rows, sleep, apiGet, apiPost, asAdmin, asNormal, mkEntry, phaseSet, slotMap, assignTo, open, reopen, budget, bodies, lastBody, dropped, guard, commentRows, submit };
 
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
  asNormal();
@@ -567,9 +566,6 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'コメント：localStorage／sessionStorage（タブ選択以外）は使わない');
  check(!logs.some(l => /comments|operationId/.test(l)), 'consoleへコメントの内容を出さない');
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comments', { data: {} })).status()), 'demoにコメントのみの投稿APIは存在しない');
- // PR⑥：管理者によるコメント削除セクションを、ctx を使ってここへ追記する。
- void ctx;
-
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0');
  lap('完了');
  console.log('  （回答更新の要求 ' + stamps.length + '・書込み要求 ' + ipStamps.length + '）');
