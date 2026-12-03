@@ -2,12 +2,12 @@
 
 台帳の完了条件：参加者が登録・観覧の申込みとは別に設問回答を更新でき、公開集計へ反映される。コメントの投稿・管理者による削除は後続のPRで接続する。名前・回答本文・コメント本文を応答・監査・ログへ出さない。mockの根拠は `attendance.js`・`entry-refinement.js`・`domain.js`（読むだけ。固定mockは変更しない）。
 
-## PR①：回答だけの更新のサーバーAPI（本書の現在の範囲）
+## PR①：回答だけの更新のサーバーAPI
 
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/answers` 1本。`EventEntryService.AnswersOnlyAsync`、入力検査 `EventEntryRules.ParseAnswersOnly`、ユーザー別流量 `AnswersUserPermitLimit`。監査の表示名は既存の「設問への回答」「コメント投稿」を使う。
-- **含まない（未接続）**：UI（PR②）／コメントのみの投稿（PR③・④）／管理者によるコメント削除（PR⑤・⑥）／管理者による他人の回答の代理更新／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：UI（PR②）／コメントのみの投稿のUI（PR④。サーバーAPIはPR③で追加）／管理者によるコメント削除（PR⑤・⑥）／管理者による他人の回答の代理更新／本人のコメントの編集・削除／通知。
 - 既存の保存モデルだけを使う（**新migrationなし**。`Sem.Storage` は変更しない）：`EventQuestionAnswers`・`EventComments`・`RegistrationOperations`（`Kind='Answers'`。列挙は既存）・`Audits`。
 - 回答・コメントの検査と保存（`CheckAnswersAndCommentAsync`・`SaveAnswerRowsAsync`）は演奏登録・観覧申込みと共通で、重複実装しない。`BEGIN IMMEDIATE` のトランザクション実行も共通の `InTransactionAsync` へ寄せた（登録・観覧の挙動は不変）。回答・コメントを書く経路は引き続き `EventEntryService` だけ。
 - 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
@@ -45,3 +45,46 @@
 ### 仮判断
 
 回答更新にコメントを同一要求・同一トランザクションで含める、流量は20回/分、`answers` は `{}` 可、「回答の記録はあるが参加していない人」と管理者による他人回答の代理更新は対象外（409 `notParticipant`）、通知は書かない。解除された人の古い回答が公開集計に残る点は現状（mock・現行サーバーと同じ）のまま。
+
+## PR③：コメントのみの投稿のサーバーAPI（本書の現在の範囲）
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/comments` 1本。`EventEntryService.CommentOnlyAsync`、入力検査 `EventEntryRules.ParseCommentOnly`、ユーザー別流量 `CommentUserPermitLimit`、本文上限 `EventEntryEndpoints.CommentBodyLimit`（32KiB。共通の `Begin()` へ本文上限を引数で渡す）。監査は既存の `CommentCreated`（表示名「コメント投稿」）。
+- **含まない（未接続）**：UI（PR④。`openComment` は未接続のまま）／管理者によるコメント削除（PR⑤・⑥）／本人のコメントの編集・削除／通知。
+- **新migrationなし**。`EventComments`・`CommentOperations`（`Kind='Post'`。CommentIdに外部キーなし＝コメントを後で削除しても記録は残る）・`Audits` だけを書く。`EventComments`・`CommentOperations` を書く経路は `EventEntryService` だけ（静的検査）。コメントの規則（`ParseComment`）・期限（`CommentOpen`）は既存の共通処理を使う。
+- 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
+
+### 要求
+
+共通のPOST境界（POST・CSRF・Origin・Content-Type・本文32KiB・厳格JSON）＋IP別 `sem-event-entry`（登録と同じ政策）＋ユーザー別 `CommentUserPermitLimit`（20回/分。キー `event-entry-comment:`）。クエリ文字列は400。応答は全て no-store。権限・対象の確認は入力検査より先（不明・Hidden非管理者は同じ404）。
+
+```json
+{"operationId":"<GUID(D)>","comment":"<trim後3〜2000コードポイント>"}
+```
+
+項目はこの2つだけ（`phaseId`・`answers` などの余分な項目は400 `body`）。コメントは前後の空白をtrimし、絵文字などはコードポイントで数える。改行・タブは許し、その他の制御文字・孤立サロゲートは拒否する。
+
+応答200（名前・本文・IDは返さない）：
+
+```json
+{"operationId":"…","status":"posted"}
+```
+
+### 判定の順序（BEGIN IMMEDIATE の1トランザクション）
+
+1. 本人の再確認。2. イベント・閲覧権限（不明・Hidden非管理者は404）と保存データの判定（422）。**フェーズ・参加の有無は問わない**（Viewフェーズでも、演奏者・観覧者・非参加者のどれでも投稿できる）。3. 冪等：`CommentOperations.Id = "cmt:" + H(本人|イベント|operationId)`、`Kind='Post'`、`RequestHash`＝`SHA-256("post\n" + 本文)` の64桁。同じ内容の再送は元の200を返し、**コメントが後で削除されていても・期限を過ぎていても作り直さない**。別内容は409 `operationId`。4. 期限：日本時間の開催日の終わりまで。過ぎれば409 `commentClosed`（全体管理者・担当管理者は期限なし）。5. `EventComments` へ追加。6. `CommentOperations` を記録（`CommentId` 付き）。7. 監査 `CommentCreated`（`EntityId`＝イベントID・本文なし）。8. コミット。途中の失敗は全体を巻き戻して500（詳細なし）。通知・ログは書かない。
+
+枠・観覧・参加状態・回答は変えない。保存直後の詳細取得の `comments` に反映される。
+
+### エラー
+
+400 `body`／`operationId`／`comment`、401、403、404、413（本文32KiB超）、422、429、500。409 は `operationId`／`commentClosed`。
+
+### 検査
+
+`tests/Sem.EventEntry.Checks`：`CommentChecks.cs`（404統一・各400・3文字未満／空白のみ／絵文字のコードポイント数／2000超・期限の日付境界と管理者の例外・Viewフェーズ／非参加者／演奏者／観覧者でも投稿可・冪等＝別内容409・コメントを直接削除してから同じ要求を再送しても作り直さない・監査と操作記録に本文なし・`CommentOperations` の内容・強制失敗（コメント／操作記録／監査）で全体巻戻し・422・413・429・DTOの `comments` への反映）、`ConcurrencyChecks.cs`（同じ操作番号の20並列でコメント1件・別内容の同時送信は先着1件・別々の操作番号は全て保存）。静的検査 `scripts/authentication-source-checks.py`（MapPost 4本・判定順・RequestHashが64桁・`CommentOperations` を書く経路が `EventEntryService` だけ・フェーズ／参加／枠を見ない）。
+
+### 仮判断
+
+流量は20回/分、本文上限は32KiB（2000コードポイントを日本語・`\u` 表記でも収める）、冪等の再送は期限・コメントの現存を見ない（元の成功を返す）、同じ操作番号でも利用者が違えば別の操作、通知は書かない。

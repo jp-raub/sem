@@ -13,6 +13,7 @@ public sealed class EventEntryOptions
     public int RegisterUserPermitLimit { get; set; } = 20;
     public int SpectateUserPermitLimit { get; set; } = 20;
     public int AnswersUserPermitLimit { get; set; } = 20;
+    public int CommentUserPermitLimit { get; set; } = 20;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -25,6 +26,7 @@ public static class EventEntryEndpoints
 {
     public const string Policy = "sem-event-entry";
     public const int BodyLimit = 320 * 1024; // 回答（最大50件×2000文字＝約300KB）とコメントを同じ要求で受けるため（PR①は16KiB）
+    public const int CommentBodyLimit = 32 * 1024; // コメントのみ（最大2000文字＋項目。日本語・\u表記でも収まる）
     const string Unauthenticated = "ログインしてください。";
     const string NotFound = "イベントが見つかりません。";
     const string Throttled = "時間をおいてお試しください。";
@@ -76,6 +78,12 @@ public static class EventEntryEndpoints
             try { await UpdateAnswers(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // コメントのみの投稿（WP17 PR③）。境界・流量（IP別は登録と同じ政策）・権限の確認順は演奏登録と同じ。本文上限だけ小さい。
+        app.MapPost("/api/ui/events/{id}/comments", async (HttpContext c, string id) =>
+        {
+            try { await PostComment(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -96,7 +104,7 @@ public static class EventEntryEndpoints
 
     // 演奏登録・観覧申込みで共通の前段：no-store・クエリ拒否・境界（Origin／CSRF／本文）→通常セッション→ユーザー別の流量→権限・対象の確認（入力検査より先。不明・Hidden非管理者は同じ404）。
     // 応答を書いて終えたときは null。呼び出し側は返された文書を破棄する。
-    static async Task<Entry?> Begin(HttpContext c, string id, string limiterKey, Func<EventEntryOptions, int> limit)
+    static async Task<Entry?> Begin(HttpContext c, string id, string limiterKey, Func<EventEntryOptions, int> limit, int bodyLimit = BodyLimit)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return null; }
@@ -104,7 +112,7 @@ public static class EventEntryEndpoints
         var antiforgery = c.RequestServices.GetRequiredService<IAntiforgery>();
         var settings = c.RequestServices.GetRequiredService<AuthenticationSettings>();
         JsonDocument? document;
-        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, BodyLimit, static (_, _) => { }); }
+        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, bodyLimit, static (_, _) => { }); }
         catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException)
         {
             await WriteInvalid(c, "body");
@@ -203,6 +211,30 @@ public static class EventEntryEndpoints
                     break;
                 case EventEntryStatus.Conflict: await WriteConflict(c, r, AnswersPhaseClosed); break;
                 case EventEntryStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
+                default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
+    static async Task PostComment(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-comment:", o => o.CommentUserPermitLimit, CommentBodyLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            EventCommentInput input;
+            try { input = EventEntryRules.ParseCommentOnly(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.CommentOnlyAsync(entry.Session, id, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    // 名前・本文・IDは返さない。
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = "posted" }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
                 default: await Reject(c, r.Status); break;
             }
         }
