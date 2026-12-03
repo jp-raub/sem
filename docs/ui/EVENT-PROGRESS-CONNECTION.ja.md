@@ -6,14 +6,14 @@
 
 | PR | 内容 | 状態 |
 |---|---|---|
-| ① | 読取API（`GET /api/ui/events/{id}/progress`。参加者・管理者の投影）＋`Core/ProgressCalculator`＋検査基盤 `tests/Sem.Progress.Checks` | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
-| ② | 記録API（`POST …/progress/records`） | 未着手 |
+| ① | 読取API（`GET /api/ui/events/{id}/progress`。参加者・管理者の投影）＋`Core/ProgressCalculator`＋検査基盤 `tests/Sem.Progress.Checks` | 完了（サーバーAPIと合成検査まで。UIは未接続） |
+| ② | 記録API（`POST …/progress/records`） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
 | ③ | 当日見積API（`POST …/progress/estimates`。短縮の可否を含む） | 未着手 |
 | ④ | 短縮案（管理者投影へ `proposal` 追加）と承認API（`POST …/progress/shortening/approve`） | 未着手 |
 | ⑤ | 当初計画の保護（進行開始後のタイムテーブル保存・開始／開場の変更を409 `progressStarted`） | 未着手 |
 | ⑥〜⑩ | UI：参加者表示／管理者表示（記録ボタン無効）／記録／当日見積／短縮案の承認 | 未着手 |
 
-固定mock（`wwwroot`）は変更しない。UIは後続のPRで `event-view.js` へ追加する（このPRでは変更しない）。
+固定mock（`wwwroot`）は変更しない。UIは後続のPRで `event-view.js` へ追加する（①②では変更しない）。
 
 ## PR①：読取API
 
@@ -75,3 +75,50 @@
 8. 時刻の精度はミリ秒（切捨て）。
 9. 読取はHiddenイベントを管理者だけに見せ、参加していない一般ユーザーにも参加者投影（`mine` 空）を返す（イベント詳細と同じ可視性）。
 10. `canRecord` は「操作期間内で次の操作がある」だけを表す。記録APIの権限・競合の判定は②で行う。
+
+## PR②：記録API
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/progress/records`（`Runtime/ProgressRecordEndpoints.cs`・`ProgressRecordService.cs`）、当初計画の取得を読取と共有する `Runtime/ProgressPlanSource.cs`（`ProgressReader` から切り出し。読取の挙動は変えない）、監査ログの表示名「進行の記録」（`EventAuditReader`）。登録は既存の `AddSemProgress()`／`MapSemProgress()` の中から行い、**実認証モードだけ**。demoと製品 `Program.cs` には現れない。
+- **含まない**：当日見積（③）・短縮案の承認（④）・当初計画の保護（⑤）・UI（⑥〜⑩）・通知（WP25）。**UIは未接続**（記録ボタンは⑧）。
+- 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）。`EventProgressStates`・`ProgressMarks`・`ProgressOperations` を書く経路は記録サービスだけで、`ProgressMarks` は**追加だけ**（Update／Deleteを書かない）。
+
+### 入力と判定順
+
+入力は `{operationId, expectedVersion, partId, point}` の4項目だけ（本文1KiB）。`point`＝`PrepStart`|`Start`|`End`。**時刻項目は受け付けない**（余分な項目は400 `body`）。時刻はサーバー（`TimeProvider`）が決め、`yyyy-MM-ddTHH:mm:ss.fffZ`（ミリ秒切捨て）で保存する。
+
+1. 401（未認証・失効）／403（限定Cookie・Origin）
+2. ユーザー別の流量制限（429）。暫定値は `ProgressRecordOptions`：ユーザー別30回/分、IP別240回/分（IP別は先に判定）
+3. 権限（全体管理者または担当管理者。毎回DB確認）：非担当・不明は**同じ404**（入力検査より先）
+4. 形式（400。`code`＝`body`／`operationId`／`expectedVersion`／`partId`／`point`）
+5. 1つのトランザクション（`BEGIN IMMEDIATE`）：権限再確認 → 冪等 → 当初計画の取得（不能は422）→ 操作期間（409 `notEventDay`）→ 版（409 `versionChanged`＋`currentVersion`）→ 次の操作との一致（409 `stateChanged`）→ 時刻の逆行（409 `timeReversed`）→ 追加
+
+### 動作
+
+- **次の操作だけを記録できる**：`(partId, point)` が読取API（`nextAction`）の次の操作と一致しなければ409 `stateChanged`（記録済みの点・次でない行・未知の行・全完了後を含む）。版が違えば先に409 `versionChanged`。
+- **連鎖は同一時刻の2点を同じトランザクションで**：終了に次の行の最初の点（曲は準備開始、進行は開始）、準備0秒の曲は演奏開始に準備開始を同時刻で記録する。最後の行の終了は1点だけ。応答 `marks` に記録した全ての点を返す。予定を過ぎても実績を自動生成しない（遅れは読取APIのhealthが示す）。
+- **時刻の逆行**：サーバー時刻（ミリ秒）が既存の実績の最大時刻より前なら409 `timeReversed`（同時刻は可）。既存の実績は書き換えない。
+- **操作期間**：開催日（JST）0:00〜翌日（JST）の終わり。外は409 `notEventDay`（状態も作らない）。日付（UTC・JST）を跨いでも記録できる。
+- **初回の書込みで当初計画を凍結**：進行状態がなければ現在のタイムテーブルから計算した `ProgressPlan`（`v:1`）を `PlanJson` へ凍結し、**版1でINSERT**（`expectedVersion` は0）。以後は `PlanJson` だけを使い、`RowVersion = expected` の条件付きUPDATEで版+1（行数1を確認）。
+- **冪等**：操作記録のキーは `"prr:" + H(操作者|イベント|operationId)`（操作番号の平文は保存しない）、`Fingerprint` は内容のハッシュ。同じ操作番号・同じ内容の再送は元の結果を返す（`replayed:true`。進行が進んだ後でも書込みなし）。別内容は409 `operationId`。操作番号は操作者ごと。
+- **原子性**：実績・進行状態・操作記録・監査は1回の `SaveChanges` と1コミット。主キー違反（同じ点がすでにある）は全体を巻き戻して409 `stateChanged`、その他の失敗は500（固定文）で全体を巻き戻す。
+- **監査**：`ProgressRecorded`（表示名「進行の記録」）。種類とイベントIDだけで、部品・点・時刻・操作番号は書かない。ログ・例外へ内容を出さない。
+- 200：`{operationId, version, marks:[{partId, point, at}], replayed}`。no-store。
+
+### 検査
+
+`dotnet run --project tests/Sem.Progress.Checks -c Release`（`RecordChecks`／`RecordConcurrencyChecks`／`RecordLimitChecks`）。
+
+- `RecordChecks`：401／403／同一404（形式不正でも非管理者は404）、入力境界（時刻項目・欠落・重複・型・長さ・413・クエリ文字列・CSRF）、初回の凍結（`PlanJson` が現在の計算と一致し、その後タイムテーブルを変えても不変）と版1、各409、連鎖（同一時刻・ミリ秒保持・最後は1点・準備0の同時記録・同時刻は可）、予定超過で自動生成なし、冪等と別内容409、日付跨ぎと操作期間の境界、既存実績投入後の `stateChanged`、不正な保存データの422、強制失敗の全体巻戻し（初回・連鎖の2点目）、監査・ログ・応答・DBバイト列に内容がないこと。
+- `RecordConcurrencyChecks`：20並列で成功1件（初回・連鎖）、同じ操作番号の同時送信は全員200でreplayed:falseは1件、別内容、別イベントは互いに止めない。
+- `RecordLimitChecks`：ユーザー別・IP別の429（no-store・何も書かない）。
+- 静的検査：`scripts/authentication-source-checks.py` の「WP20 PR②」ブロック（実認証のみ・POST1本・`BEGIN IMMEDIATE`・条件付きUPDATE＋行数確認・実績の書込み経路は記録サービスだけでUpdate／Deleteなし・入力に時刻項目なし・`DateTime.Now` 不使用・Auditsに内容なし）。
+
+### 暫定値・仮判断（要確認）
+
+1. 記録の流量（ユーザー別30回/分・IP別240回/分）。
+2. 誤記録の取消・訂正は提供しない（上書き拒否。必要なら別要件＋migration）。
+3. 準備0秒の曲は、直前の終了で準備開始が記録される場合は演奏開始が単独の次の操作になる（準備開始だけが未記録のときに限り、演奏開始で準備開始を同時記録する）。読取APIの `nextAction` と同じ規則。
+4. 時刻の逆行は既存の実績の最大時刻との比較だけ（予定との比較はしない）。同時刻は可。
+5. `SourceVersion` には凍結時のイベントの版（`SessionEvent.RowVersion`）を入れる。
