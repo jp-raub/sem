@@ -5,4 +5,5 @@ var watch = System.Diagnostics.Stopwatch.StartNew();
 await QrChecks.RunAsync();
 await QrConcurrencyChecks.RunAsync();
 await QrLimitChecks.RunAsync();
+await ListChecks.RunAsync(); // WP19 PR⑤：受付一覧・履歴の読取API
 Console.WriteLine($"受付QRの発行・再発行・本人状態API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
