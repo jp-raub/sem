@@ -278,7 +278,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await page.locator('.side h2').textContent().then(t => t.includes('受付していません')) && await page.locator('.cell.empty').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && await submit.getAttribute('data-entry-mode') === 'spectator', '受付なし（MaxPicks=0）は枠の選択・演奏登録を無効のまま（観覧のみは別途検査）');
  check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏登録') && t.includes('観覧のみの申込みは接続済み') && t.includes('演奏枠の解除と観覧申込みの削除') && t.includes('管理者による代理登録') && !t.includes('管理者による解除') && t.includes('まだ接続していません')), '案内文は演奏登録・観覧のみの接続済みと未接続の範囲を示す');
- check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && !t.includes('観覧') && !t.includes('登録の解除・') && t.includes('設問回答だけの更新') && t.includes('コメントのみの投稿') && t.includes('代理登録')), '登録欄は回答のみ・コメントのみ・代理登録が未接続と明示（観覧・解除は外れた）');
+ check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && !t.includes('観覧') && !t.includes('登録の解除・') && !t.includes('設問回答だけの更新') && t.includes('コメントのみの投稿') && t.includes('代理登録')), '登録欄はコメントのみ・代理登録が未接続と明示（観覧・回答のみの更新・解除は外れた）');
  // 編集モードでは登録しない。
  asAdmin();
  await page.reload(); await page.waitForSelector('#edit-event'); await page.locator('#edit-event').click(); await page.waitForSelector('#cancel-edit');
@@ -327,9 +327,9 @@ async function run({ page, context, reference, base, check, database, readLimits
  const r9 = await resultText();
  check(r9.includes('処理結果') && r9.includes('観覧のみで申し込みました') && r9.includes('設問への回答を保存しました') && !r9.includes('コメントを投稿しました'), '観覧：結果に観覧・回答保存を示す（コメントなし）');
  check(spec(e9.E).join() === ME && answerRows(e9.E).length === 1 && commentRows(e9.E).length === 0 && mine(e9.E) === 0, 'DB：観覧の1行・回答1件・コメントなし・演奏枠なし');
- await toParts();
- check((await apiGet('/api/ui/events/' + e9.E)).selfState === 'spectator' && await submit.isDisabled() && await page.locator('#spectator-note').count() === 0 && await page.locator('.side .result').count() === 1, '観覧：成功後に詳細を再読込（selfState=spectator）。もう観覧は申し込めず、結果は残る');
- check(await answerField(e9.Q['一言']).isDisabled() && await page.locator('#comment-input').isDisabled(), '観覧：申込み済み（MaxPicks=0）は設問・コメント欄も無効');
+ await page.waitForFunction(() => document.querySelector('#submit-entry')?.getAttribute('data-entry-mode') === 'answers'); // 設問がある観覧者は設問回答の更新モード（WP17 PR②）
+ check((await apiGet('/api/ui/events/' + e9.E)).selfState === 'spectator' && await mode() === 'answers' && await submit.isEnabled() && await page.locator('#spectator-note').count() === 0 && await page.locator('.side .result').count() === 1, '観覧：成功後に詳細を再読込（selfState=spectator）。もう観覧は申し込めず（設問回答の更新モードへ切り替わる）、結果は残る');
+ check(await answerField(e9.Q['一言']).isEnabled() && await page.locator('#comment-input').isEnabled() && await page.locator('.cell.empty').evaluateAll(bs => bs.every(b => b.disabled)), '観覧：申込み済み（MaxPicks=0）は設問・コメント欄を回答更新のため有効にし、枠の選択は無効のまま（WP17 PR②）');
 
  // 以降は1つのイベント（eB）を、合成DBの状態を戻しながら使い回す（イベント作成は流量制限があるため）。
  const T10 = NAME + '１０';

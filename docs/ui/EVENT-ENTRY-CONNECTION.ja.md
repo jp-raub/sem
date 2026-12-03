@@ -5,7 +5,7 @@
 ## 範囲
 
 - **含む**：本人による演奏登録（`SongParts` の空き枠の確保）1本のAPI。登録に成功した本人の観覧の解除（観覧→演奏の切替）。詳細の読取DTOへの `phaseId`・`selfState` の追加。監査ログの表示名2件。
-- **含まない（未接続）**：回答だけ・コメントだけの更新（回答だけの更新のサーバーAPIはWP17 PR①で追加した（[接続書](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）。そのUI（PR②）とコメントのみの投稿（PR③・④）は未接続）／観覧の解除（観覧の申込みはWP16 PR②で接続）／**管理者による代理登録・解除（WP16）**／**本人の自己解除・変更API（作らない）**／通知（`BusinessNotifications` は書かない）／UI（PR③）。
+- **含まない（未接続）**：回答だけ・コメントだけの更新（回答だけの更新のサーバーAPIはWP17 PR①で追加した（[接続書](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）。そのUIはWP17 PR②で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。コメントのみの投稿（PR③・④）は未接続）／観覧の解除（観覧の申込みはWP16 PR②で接続）／**管理者による代理登録・解除（WP16）**／**本人の自己解除・変更API（作らない）**／通知（`BusinessNotifications` は書かない）／UI（PR③）。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**）：`SongParts`・`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`・`Audits`。`Sem.Storage` は変更しない。
 - 新規 `Runtime/EventEntryService.cs`・`EventEntryEndpoints.cs`。サービスは `AddSemEventEntry()`（`AddSemEventReads` から登録）、エンドポイントは `MapSemEventEntry()`（`MapSemEventDetail` から登録）。**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
 
@@ -144,7 +144,7 @@
 - **応答の反映**：`results[].status` を行別に表示する（`registered`＝登録完了／`taken`＝競合のため除外（他の人が先に登録）／`already`／`unavailable`。mockの `.result`・`処理結果`）。`answersSaved`・`commentPosted`・`spectatorConverted` は結果の行に出す。成功後は詳細を再取得して曲数・枠を更新し、結果の表示は残す（次の選択で消す）。
 - **エラー（成功表示しない）**：409 `phaseChanged`（何も登録しない・再読込・旧フェーズの選択を解除）／`phaseClosed`／`pickLimit`（上限・登録済み・今回の新しい曲数）／`compatibility`（該当曲名）／`capacity`／`commentClosed`／`operationId`、400 `answers`・`comment`・その他、403・404・422・429・500。曲数の確実な超過（`ownPhaseSongs`＋本人の枠がない新しい曲数 > `maxPicks`）は選択時に警告して送信を防ぐ。兼務違反・他の判定の最終判断はサーバーの409。
 - **状態**：本人×イベントごとにメモリだけ（選択・回答・コメント・結果・operationId）。localStorage／sessionStorage／Cookieへは保存しない。認証消失・本人変更・pagehide・別イベントへの移動で捨てる。**入力欄にフォーカス中と送信中は `editing()` が真になり、7.5秒の定期再取得を止める**（再取得で入力が消えない）。フェーズ変更・他の人の登録で選択が無効になれば外して理由を示す。
-- **未接続のまま（成功を偽らない）**：登録の解除・設問回答だけの更新・コメントのみの投稿・管理者による代理登録・管理者による解除。登録欄の案内（`#entry-scope`）と詳細の案内文（`#detail-scope`）に明記する。**観覧のみの申込みはWP16 PR②で接続した**（[UI接続](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md#ui接続wp16-pr②観覧のみの申込み)。枠を選んでいないときの同じボタン）。
+- **未接続のまま（成功を偽らない）**：登録の解除・コメントのみの投稿・管理者による代理登録・管理者による解除。登録欄の案内（`#entry-scope`）と詳細の案内文（`#detail-scope`）に明記する。**設問回答だけの更新はWP17 PR②で接続した**（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。**観覧のみの申込みはWP16 PR②で接続した**（[UI接続](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md#ui接続wp16-pr②観覧のみの申込み)。枠を選んでいないときの同じボタン）。
 - **mockとの差**：曲数超過は枠別の部分成功ではなく全件拒否（サーバーの規則）。mockの模擬確保・競合の再現オプション・localStorageは使わない。3文字未満のコメントはmockと同じく送らない（サーバーは400）。
 
 ### 仮判断（PR③b）

@@ -91,9 +91,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は3ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 13)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 14)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -108,6 +108,9 @@ class BrowserCiChecks(unittest.TestCase):
         # 登録の解除UI（EVENT_RELEASE）は events の所要（実測約10分43秒／上限12分）を抑えるため focused に置く。
         self.assertIn("SEM_FOCUSED_EVENT_RELEASE: '1'", self.job_focused)
         self.assertNotIn("SEM_FOCUSED_EVENT_RELEASE: '1'", self.job_events)
+        # 設問回答だけの更新UI（EVENT_ANSWER_COMMENT。WP17 PR②。PR④⑥のコメント関連も同じ検査へ追記する）も events の所要を増やさないよう focused に置く。
+        self.assertIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", self.job_focused)
+        self.assertNotIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", self.job_events)
 
     def test_focused_profile_save_stage_bounded(self):
         # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
@@ -164,6 +167,16 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_RELEASE'), 1)
         self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_events)
+
+    def test_focused_event_answer_comment_stage_bounded(self):
+        # 設問回答だけの更新UI（WP17 PR②）もジョブを増やさず、acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。
+        stage = self.job_focused.split("      - name: 設問回答だけの更新UI", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_ANSWER_COMMENT'), 1)
+        self.assertNotIn('SEM_FOCUSED_EVENT_ANSWER_COMMENT', self.job_main + self.job_events)
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)
