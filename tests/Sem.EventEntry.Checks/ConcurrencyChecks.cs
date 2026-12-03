@@ -184,6 +184,28 @@ static class ConcurrencyChecks
             var mine = await h.Db(async d => (await d.SongParts.CountAsync(x => x.EventId == EA && x.AssignedUserId == me.Seed.Id), await d.EventQuestionAnswers.CountAsync(x => x.UserId == me.Seed.Id), (await d.EventParticipantStates.SingleAsync(x => x.UserId == me.Seed.Id)).RowVersion));
             Check(rs[0].Code == 200 && rs[1].Code == 200 && St(rs[1])[0] == "registered" && mine == (2, 1, 2L), $"登録と回答更新の同時送信は両方成功し、参加状態の版は登録の分だけ進む（{k + 1}回目）");
         }
+        // 13. コメントのみの投稿（WP17 PR③）：同じ操作番号・同じ内容を20並列で送る。コメント・操作記録・監査は1件だけ、全てが同じ200
+        for (var k = 0; k < 5; k++)
+        {
+            await ResetAnswers(); await h.Db(async d => await d.CommentOperations.ExecuteDeleteAsync());
+            var me = users[0]; var op = Guid.NewGuid().ToString();
+            var rs = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => CommentChecks.Cmt(me.Client, EA, "同時のコメント", op)));
+            var counts = await h.Db(async d => (await d.EventComments.CountAsync(), await d.CommentOperations.CountAsync(), await d.Audits.CountAsync(x => x.Action == "CommentCreated")));
+            Check(rs.All(r => r.Code == 200 && r.Json().GetProperty("status").GetString() == "posted") && counts == (1, 1, 1), $"同じ操作番号のコメント投稿の20並列は1件だけ書く（{k + 1}回目）");
+        }
+        // 別内容を同じ操作番号で同時に送る：書かれるのは先着の1件だけで、残りは409 operationId
+        for (var k = 0; k < 5; k++)
+        {
+            await ResetAnswers(); await h.Db(async d => await d.CommentOperations.ExecuteDeleteAsync());
+            var me = users[1]; var op = Guid.NewGuid().ToString();
+            var rs = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => CommentChecks.Cmt(me.Client, EA, "同時のコメント" + (i % 2), op)));
+            var bodies = await h.Db(async d => await d.EventComments.AsNoTracking().Select(x => x.Body).ToListAsync());
+            Check(rs.Count(r => r.Code == 200) >= 1 && rs.All(r => r.Code == 200 || r.Code == 409 && Code(r) == "operationId") && bodies.Count == 1, $"同じ操作番号の別内容の同時送信は先着の1件だけ書く（{k + 1}回目）");
+        }
+        // 別々の操作番号の同時投稿は全て保存される
+        await ResetAnswers(); await h.Db(async d => await d.CommentOperations.ExecuteDeleteAsync());
+        var many = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => CommentChecks.Cmt(users[i % 4].Client, EA, "並列のコメント" + i)));
+        Check(many.All(r => r.Code == 200) && await h.Db(async d => (await d.EventComments.CountAsync(), await d.CommentOperations.CountAsync())) == (10, 10), "別々の操作番号の同時投稿は全て1件ずつ保存される");
         Check(!h.Logs.Text.Contains("example.invalid"), "同時実行の検査でもログへメールを出さない");
     }
 }
