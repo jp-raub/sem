@@ -202,12 +202,9 @@ static class CompleteChecks
         others.Add(dup.Body);
         Check((await CompleteSeeds.Qr(adm, E, pa, someRead, 0)).Code == 409 && afterOk == await CompleteSeeds.Completion(h), "QRでの再完了（読取が不正でも）も alreadyReceived が先・何も書かない");
 
-        // 取消後（PR④はまだ無いので直接DBで取消を再現）：元の操作番号の再送は元の結果のまま、新しい操作は新しい行で再受付できる
-        await h.Db(async d =>
-        {
-            await d.EventReceptions.Where(x => x.Id == rec.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.CancelledAt, "2026-10-26T00:10:00.000Z").SetProperty(x => x.CancelledBy, admin.Id));
-            await d.EventReceptionStates.Where(x => x.EventId == E && x.UserId == pa.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.RowVersion, 2L));
-        });
+        // 取消後（PR④の本物の取消APIを使う）：元の操作番号の再送は元の結果のまま、新しい操作は新しい行で再受付できる
+        var cancelled = await CancelSeeds.Cancel(adm, E, rec.Id, 1);
+        Check(cancelled.Code == 200 && cancelled.Json().GetProperty("status").GetString() == "cancelled" && cancelled.Json().GetProperty("version").GetInt64() == 2, "取消API（PR④）で受付を取消す（版2）");
         var replayCancelled = await CompleteSeeds.Manual(mg, E, pa, 0, note, op1);
         Check(replayCancelled.Code == 200 && replayCancelled.Json().GetProperty("replayed").GetBoolean() && replayCancelled.Json().GetProperty("receptionId").GetString() == rec.Id && replayCancelled.Json().GetProperty("at").GetString() == "2026-10-26T00:00:00.000Z",
               "後で取消されていても、同じ操作番号の再送は元の結果");

@@ -9,7 +9,7 @@
 | ① | 受付QRの発行・再発行・本人状態API（`GET`／`POST /api/ui/events/{id}/checkin-qr`）＋検査基盤 `tests/Sem.Reception.Checks` | 完了（#231。サーバーAPIと合成検査まで。UIは未接続） |
 | ② | QR読取の記録API（`POST /api/ui/events/{id}/checkin/reads`。読取だけ。受付完了は作らない） | 完了（#233。サーバーAPIと合成検査まで。UIは未接続） |
 | ③ | 受付完了API（`POST /api/ui/events/{id}/receptions`。QR・手動共通） | 完了（#234。サーバーAPIと合成検査まで。UIは未接続） |
-| ④ | 受付取消API | 未着手 |
+| ④ | 受付取消API（`POST /api/ui/events/{id}/receptions/cancel`。行も読取も削除しない） | 完了（#235。サーバーAPIと合成検査まで。UIは未接続） |
 | ⑤ | 一覧・履歴の読取API（管理者。`GET /api/ui/events/{id}/receptions`） | 完了（#232。サーバーAPIと合成検査まで。UIは未接続） |
 | ⑥ | UI：本人の「自分のチェックインQR」（イベント詳細の参加者側。①のAPIへ接続） | **本PR（UIだけ。ローカルの実ブラウザー検査まで）** |
 | ⑦〜⑩ | UI接続（管理者タブ／読取→確認→完了／手動受付／取消） | 未着手 |
@@ -116,7 +116,7 @@
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/receptions`（管理者が参加者の受付を完了する。QR読取後の完了と手動受付の共通経路）。監査ログの表示名「受付完了」。
-- **含まない（未接続）**：受付取消（PR④）、UI（PR⑥〜⑩）。取消がないため、取消後の再受付の検査はDBで取消を再現している。
+- **含まない（未接続）**：受付取消（PR④）、UI（PR⑥〜⑩）。PR③時点では取消がないため取消後の再受付の検査はDBで取消を再現していたが、PR④で本物の取消APIを使う検査に置き換えた。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）：`EventReceptions`・`EventReceptionStates`・`ReceptionOperations`（`Kind='Complete'`）・`Audits`。新規 `Runtime/ReceptionCompleteService.cs`・`ReceptionCompleteEndpoints.cs`。エンドポイントと流量制限政策は PR① の `MapSemCheckinQr()`／`AddSemCheckinQr()` から登録するので、**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。`EventReceptions`・`EventReceptionStates`・`ReceptionOperations` を書く経路はこのサービスだけ（行の削除経路はない）。
 
 ### 権限
@@ -158,9 +158,53 @@ PR②と同じ（全体管理者または担当管理者。非担当・不明は
 4. 冪等の再送は、再送時に参加者でなくなっていても・取消されていても元の結果を返す。版は元の期待版+1。
 5. 流量は暫定値（ユーザー別30回/分・IP別240回/分）。
 
+## PR④：受付取消API
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/receptions/cancel`（管理者が受付を取り消す）。新規 `Runtime/ReceptionCancelService.cs`・`ReceptionCancelEndpoints.cs`。監査ログの表示名「受付取消」。PR①の `MapSemCheckinQr()`／`AddSemCheckinQr()` から登録するので**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
+- **含まない（未接続）**：UI（PR⑩。mockの取消UIは模擬のまま）。取消の理由は**受け取らず保存しない**（migrationなし）。
+- 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）：`EventReceptions`（`CancelledAt`・`CancelledBy` だけを更新）・`EventReceptionStates`・`ReceptionOperations`（`Kind='Cancel'`。`ReceptionId` は受付行への外部キー）・`Audits`。**受付行も読取（`EventQrReads`）も削除しない**。`EventReceptions` 等を書く経路は受付完了サービスとこのサービスだけ。
+
+### 権限
+
+PR②③と同じ（全体管理者または担当管理者。非担当・不明は区別せず同じ本文・ヘッダーの404、入力検査より先。Hiddenでも管理者は対象）。参加者本人は取り消せない。
+
+### API
+
+- 共通の境界：no-store・クエリ文字列不可（400）・`JsonPostBoundary`（POST・CSRF・Origin・`application/json`・本文**1KiB**・厳格JSON）。
+- `POST` `{ operationId, receptionId, expectedVersion }`（3項目すべて必須。理由など余分な項目・欠落・重複は400 `body`）。不正は400でcodeは項目名：`operationId`／`receptionId`（どちらもGUID `D`形式・非空）／`expectedVersion`（0以上の整数。対象参加者の受付状態の版）。
+- 200 `{ operationId, receptionId, status:"cancelled"|"already", version }`（`version` は取消後（already は現在）の受付状態の版）。
+- 判定順（トランザクション内）：401／403 → ユーザー別流量（429）→ 権限（404）→ 形式（400）→ **権限再確認 → 冪等（`rcc:`）→ 受付がこのイベントに無ければ409 `receptionChanged` → 取消済みなら200 `already`（何も書かない）→ 409 `versionChanged`（`currentVersion` 付き）→ 取消**。
+  - `receptionChanged`：受付IDがこのイベントの受付行でない（他イベントの受付・存在しないID。区別しない）。全体管理者でも他イベントの受付は取り消せない。
+  - `already`：すでに取り消されている。**版照合より先**に判定し、版が古くても `already`（現在の版を返す）。同時の取消に負けた側もこの結果。操作記録・監査は増やさない。
+  - `versionChanged`：`expectedVersion` が受付状態の版と違う（取消前）。
+- 冪等：`operationId` は操作者ごと。**同じ内容の再送は元の結果（`cancelled`・元の `expectedVersion+1`）を返し何も書かない**。同じ操作番号で別内容（受付IDまたは版が違う）は **409 `operationId`**。
+- 取消後の再受付：PR③の受付完了で、同じ参加者を**新しい行**として受け付けられる（有効な行の一意制約は取消済みの行を数えない）。使用済みの読取は再利用できない（読み取り直す。PR③の `readMismatch`）。
+- 流量制限（暫定値。`CheckinQrOptions`）：ユーザー別 30回/分（`ReceptionCancelGuard`）、IP別 240回/分。超過は429（no-store）で何も書かない。
+
+### 保存と監査
+
+- BEGIN IMMEDIATE の1トランザクション：上記の判定 → `EventReceptions` を `UPDATE … SET CancelledAt, CancelledBy WHERE Id=… AND EventId=… AND CancelledAt IS NULL`（**行数1を確認**）→ `EventReceptionStates` を `RowVersion == expectedVersion` の条件付きUPDATEで+1（行数1を確認）→ `ReceptionOperations`（`Id="rcc:"+H(操作者|イベント|operationId)`・`RequestHash`・`ReceptionId`・`Kind='Cancel'`）＋`Audits`（`ReceptionCancelled`・操作者・イベントIDだけ）→ 同じコミット。途中の失敗は全体を巻き戻す（受付行の取消・版も戻る）。
+- `CancelledAt`・`CancelledBy` 以外の列（参加者・受付時刻・受付者・方法・メモ・読取）は更新しない。メモ・トークン・ハッシュ・メール・理由は扱わず、`Audits`・操作記録・ログ・応答へ出さない。通知は書かない。
+
+### 検査
+
+- `tests/Sem.Reception.Checks`：`CancelChecks.cs`（認証・権限・同一404・入力境界・成功・`CancelledAt`／`CancelledBy` 以外の列が不変・冪等・別内容409 `operationId`・取消済み `already`（何も書かない）・版違い409・他イベントの受付ID409 `receptionChanged`・取消後も受付行と読取が残る・取消後の再受付で同じ参加者が2行・受付一覧／履歴（PR⑤）への反映・強制失敗の全体巻戻し・メモ／トークンの非漏洩・監査ログの表示名）・`CancelConcurrencyChecks.cs`（同時取消20並列で `cancelled` 1件・残りは `already`、同じ操作番号の同時送信、取消と再受付の同時実行）・`CancelLimitChecks.cs`（流量制限）。PR③の取消後の再受付の検査は、DBで取消を再現する代わりに本物の取消APIを使う。
+- 静的：`scripts/authentication-source-checks.py` のWP19ブロック（POST1本・権限をDBで確認・BEGIN IMMEDIATE・条件付きUPDATEと行数確認・`CancelledAt`／`CancelledBy` 以外を更新しない・`EventReceptions` にDeleteなし・`EventReceptions` 等を書く経路は受付完了サービスと受付取消サービスだけ・Audits／ログにメモ・トークンを渡さない・判定順）。PR③の「書く経路は受付完了サービスだけ」を「受付完了サービスと受付取消サービスだけ」へ更新した。
+- 実施範囲：ローカルの合成検査のみ。公開応答・実機・人の受入は未実施。
+
+### 暫定値・仮判断（要確認）
+
+1. 取消済みの再取消は、版が古くても200 `already`（版照合より先）。UIは `already` を「すでに取消されています」として最新状態へ更新する想定。
+2. 冪等の再送は、後から再受付されていても元の結果（`cancelled`・元の `expectedVersion+1`）を返す。
+3. 受付状態の行が無い受付行（直接投入などの不整合）は、期待版0で取消すると版1の行を作る（PR③と同型）。
+4. 流量は暫定値（ユーザー別30回/分・IP別240回/分）。
+5. `receptionId` はGUID `D` 形式だけ受け付ける（受付完了サービスが採番する形式）。
+
 ## 後続PRの契約（要点。詳細は着手時に追記）
 
-- ④ `POST …/receptions/cancel`：行も読取も削除しない（取消日時・取消者を記録）。
+- ⑥〜⑩：UI接続（本人のQR／管理者タブ／読取→確認→完了／手動受付／取消）。
 
 ## PR⑤：受付一覧・履歴の読取API（管理者）
 

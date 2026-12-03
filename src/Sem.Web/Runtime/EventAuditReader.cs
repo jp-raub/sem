@@ -47,6 +47,7 @@ public static class EventAuditReader
         [CheckinQrService.IssuedAction] = "受付QR発行",
         [CheckinReadService.ReadAction] = "受付QR読取",
         [ReceptionCompleteService.CompletedAction] = "受付完了",
+        [ReceptionCancelService.CancelledAction] = "受付取消",
         [EventEntryService.RegisteredAction] = "演奏登録",
         [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
         [EventEntryService.AnswersAction] = "設問への回答",
