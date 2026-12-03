@@ -183,6 +183,8 @@ public static class AuthenticationPipeline
             c.Response.Headers.Pragma = "no-cache";
             c.Response.Headers["Referrer-Policy"] = "no-referrer";
             c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            // sem-cdの内部稼働確認（bridge IPへの平文HTTP）用に、固定JSONだけを返す2パスのGET／HEADに限りHTTPS・Host検査を免除する。他は全て下の厳密検査。
+            if (IsPlainHttpHealthProbe(c.Request)) { await next(); return; }
             var settings = c.RequestServices.GetRequiredService<AuthenticationSettings>();
             // プロキシ未指定時に転送ヘッダーを信頼しない。実効Hostとportも検証。
             if (!c.Request.IsHttps || !string.Equals("https://" + c.Request.Host.ToUriComponent(), settings.PublicOrigin, StringComparison.OrdinalIgnoreCase)) {
@@ -195,6 +197,10 @@ public static class AuthenticationPipeline
         app.UseAuthorization();
         return app;
     }
+    // /health/live・/health/ready の完全一致（大文字小文字・末尾スラッシュ・PathBase付きは対象外）かつGET／HEADだけ。ルーティングと同じRequest.Pathで比較する。
+    internal static bool IsPlainHttpHealthProbe(HttpRequest request) =>
+        (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) && !request.PathBase.HasValue
+        && (string.Equals(request.Path.Value, "/health/live", StringComparison.Ordinal) || string.Equals(request.Path.Value, "/health/ready", StringComparison.Ordinal));
     public static IEndpointRouteBuilder MapSemNativeAuthentication(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/auth/csrf", (HttpContext c, IAntiforgery csrf) => {

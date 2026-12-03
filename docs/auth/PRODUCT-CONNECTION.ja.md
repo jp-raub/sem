@@ -35,6 +35,12 @@
 
 これは定期backup／復旧運用全体の置換ではない。旧DBの移行が必要なら、停止・別copyでの移行と一式復元を別工程で実施する。原DBへschema差を強行適用しない。
 
+## 稼働確認（health）の平文HTTP例外
+
+実認証モードは、HTTPSかつHostが `SEM_AUTH_ORIGIN` と一致しない要求をすべて400にする。**例外は `/health/live` と `/health/ready` だけ**で、GET／HEADかつパス完全一致（大文字小文字・末尾スラッシュ・PathBase付きは対象外）のとき平文HTTP・別Hostでもこの検査を免除する（Cache-Control: no-store等の既存ヘッダーは付与し、以降は通常のパイプライン）。`/api/version` を含む他のAPI・UI・認証エンドポイントは従来どおり厳密に検査する。
+
+理由：sem-cd（`scripts/cd/updater.py` の `healthy()`）はコンテナのbridge IPへ平文HTTPで両パスを確認する。`updater.py` 側は変更せず、アプリ側で2パスだけを許す（公開側の照合はHTTPS）。応答は固定JSON（live＝`{"status":"live"}`、ready＝準備後は`status`と任意のprobe（32桁hex・クエリ検証済み）、準備前は503）で、認証・個人情報・秘密を含まない。ヘルス本体（`Program.cs`）は変更しない。検査は `tests/Sem.Authentication.Checks`。
+
 ## 高速な検証
 
 ```sh
