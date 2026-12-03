@@ -1,9 +1,11 @@
 // WP15 PR①：演奏登録API（POST /api/ui/events/{id}/registration）。合成データ・一時SQLite・loopback HTTPS・偽の時計。
 // 実HTTP経路（境界→通常セッション→権限→登録→既存の詳細／監査／タイムテーブル編集）を通す。
 // 同時実行（同じ枠・同一本人・最終人数枠）は ConcurrencyChecks.cs、流量・本文上限は EntryLimitChecks.cs。
+// WP15 PR②：登録と同じ要求で送る回答・コメントの保存は AnswerChecks.cs。
 var watch = System.Diagnostics.Stopwatch.StartNew();
 await using (var h = await Harness.StartAsync())
     await EntryChecks.RunAsync(h);
 await ConcurrencyChecks.RunAsync();
 await EntryLimitChecks.RunAsync();
+await AnswerChecks.RunAsync();
 Console.WriteLine($"演奏登録API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
