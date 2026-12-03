@@ -192,6 +192,10 @@ node scripts/ui-inventory-browser.cjs
 
 **WP13 PR④でUIへ接続した**（[UI接続](PROFILE-QUESTION-CONNECTION.ja.md#ui接続wp13-pr④)）。`#/admin/users` の全体管理者だけに、プリセット区画の次・招待台帳の前へ「プロフィールの追加設問」区画を出し、既存の「サービス設定を編集」の1つの編集モードで、プリセットと設問をメモリ上の下書きにする。追加（形式を選択。既存の形式は変更不可）・改名・使用停止／再開・並び替え（↑↓・ドラッグ）・削除を扱い、**回答がある設問（`hasAnswers`）は削除を無効にして使用停止を案内し、サーバーの409 `questionAnswered` も固定文言で示す**。「変更を保存」はプリセット→設問の順に別の要求で確定し、一部成功は保存済み／未保存を明示する。409は下書きを保って「最新を読み込む」で重ね、結果不明は同じ `operationId` で確認する（自動再送なし）。使用停止は本人のプロフィール画面から隠れ、再開で回答ごと戻る。**「必須」は保存先が無いので作らない。** 読取失敗は区画だけの失敗表示。検査は `scripts/event-admin-browser.cjs`（既存のstepに統合）。新しいJS・workflow・ジョブは作っていない。
 
+## 管理者による演奏枠の解除・観覧申込みの削除（WP16 PR③：サーバーAPI）
+
+[解除の接続](EVENT-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/releases`（理由つきの演奏枠の解除・観覧申込みの削除を複数まとめて）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。全体管理者または担当管理者だけが毎回DBで確認され、非担当・不明は同じ404（入力検査より先）。枠は `AssignedUserId == 画面の登録者` の条件付き更新（行数確認）で、登録者が画面と違う枠が1つでもあれば全件拒否の409 `assignmentChanged`。冪等（`rel:` の操作記録）・原子的で、監査に理由・名前を書かない。詳細の読取DTOの末尾へ管理者だけの `managedSpectators` を追加した。新migrationなし。**UI接続はPR④**（`slots` は `{枠ID: 登録者ID}` の対象表）。
+
 ## 本人プロフィール編集の入力UI
 
 [プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧は WP07 PR②で接続した**（[プロフィールQR接続](PROFILE-QR-CONNECTION.ja.md)。`GET`／`POST /api/ui/profile/qr`、`POST /api/ui/profile-qr/resolve`、`#/profile-qr`）。未接続として残るQRは受付QR（WP19）だけ。他人の編集・模擬保存・localStorage共有データは追加しない。

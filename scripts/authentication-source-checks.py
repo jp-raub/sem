@@ -618,7 +618,7 @@ assert not _re3.search(r'\.Email\b|\.UserName\b|\bEmail\s*=|DisplayName', en_cod
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts): continue
     text=source_file.read_text()
-    if source_file.name!='EventEntryService.cs':
+    if source_file.name not in ('EventEntryService.cs','EventReleaseService.cs'):
         assert not _re3.search(r'AssignedUserId\s*=(?!=)|SetProperty\([^)]*AssignedUserId',text), source_file  # SongParts.AssignedUserIdを書く経路は演奏登録（EventEntryService）だけ
         assert '"reg:"' not in text and 'RegistrationOperations.Add' not in text and not _re3.search(r'EventSpectators\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file
         assert not _re3.search(r'SongParts\s*\.[^;]*ExecuteUpdate',text), source_file  # 枠の更新は演奏登録だけ
@@ -628,7 +628,7 @@ detail_reader=(web/'Runtime/EventDetailReader.cs').read_text()
 assert 'string PhaseId,string SelfState' in detail_reader and '"performer"' in detail_reader and '"spectator"' in detail_reader and 'StoredEventValid' in detail_reader and 'StoredEventValid' in en_code  # 詳細のDTOへ実効フェーズIDと本人の状態・保存データの判定基準は共通
 # WP15 PR③a：登録者向けの設問と本人の保存済み回答（詳細DTOの末尾 EntryQuestions／OwnAnswers）。読取だけ・本人（UserId == userId）に限る・有効な設問の判定は登録APIと共通・氏名／メールを選ばない。
 eq_code=''.join(l for l in (web/'Runtime/EventEntryQuestions.cs').read_text().splitlines(True) if not l.strip().startswith('//'))
-assert 'EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers)' in detail_reader and 'EventEntryQuestions.ReadAsync(db,id,userId,ct)' in detail_reader and 'entry.Questions,entry.Own);' in detail_reader  # 末尾へ追加・認可済みsnapshot内・本人のuserId
+assert 'EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,' in detail_reader and 'EventEntryQuestions.ReadAsync(db,id,userId,ct)' in detail_reader and 'entry.Questions,entry.Own,' in detail_reader  # 末尾へ追加・認可済みsnapshot内・本人のuserId
 assert 'a.UserId==userId' in eq_code and 'a.Value!=null' in eq_code and 'ids.Contains(a.QuestionId)' in eq_code and 'Active(db,eventId)' in eq_code  # 回答は本人かつ有効な設問だけ
 assert 'q.EventId==eventId&&q.DeletedAt==null&&!q.Disabled' in eq_code and 'EventEntryQuestions.Active(db, eventId)' in en_code and 'q.DeletedAt == null && !q.Disabled' not in en_code  # 「有効な設問」の判定は共通（登録APIで重複実装しない）
 assert 'QuestionMax=50' in eq_code and 'ValueMax=2000' in eq_code and 'return null' in eq_code
@@ -656,4 +656,31 @@ assert 'const definite=r.status>=400&&r.status<500' in entry_ui and "s.error='�
 assert "editing:()=>overviewScope!==null||enHold()" in view and 'enReset()' in view and "window.addEventListener('pagehide',()=>{closeCreate();enReset();})" in view  # 入力中・送信中は再取得しない・認証消失／画面離脱で状態を捨てる
 assert 'entry-scope' in entry_ui and '未接続です' in entry_ui  # 観覧登録・解除・回答のみの更新・代理登録は未接続と明示
 assert 'SEM_FOCUSED_EVENT_ENTRY' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_ENTRY: '1'" in workflow and (root/'scripts/event-entry-browser.cjs').exists()
+# 管理者による解除API（WP16 PR③）。POST 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当／不明は同じ404（入力検査より先）・BEGIN IMMEDIATE＋
+# AssignedUserId == 画面の登録者 の条件付き更新と行数確認・観覧の条件付き削除・Auditsへ理由／名前を書かない・ログと通知を持たない・SongParts／EventSpectatorsを書く経路は登録・（観覧・）解除サービスだけ。
+rl_service=(web/'Runtime/EventReleaseService.cs').read_text()
+rl_endpoints=(web/'Runtime/EventReleaseEndpoints.cs').read_text()
+rl_code=''.join(l for l in rl_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+rl_endpoint_code=''.join(l for l in rl_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'app.MapSemEventRelease()' in overview_reader and 'MapSemEventRelease' not in program and 'EventRelease' not in program and 'services.AddScoped<EventReleaseService>()' in create_endpoints  # 実認証モードの既存の登録に載り、demoと製品Program.csには現れない
+assert rl_endpoint_code.count('MapPost')==1 and rl_endpoint_code.count('Map')==rl_endpoint_code.count('MapPost')+rl_endpoint_code.count('MapSemEventRelease') and '/api/ui/events/{id}/releases"' in rl_endpoint_code
+for verb in ('MapGet','MapPut','MapDelete','MapPatch'):
+    assert verb not in rl_endpoint_code, verb
+assert 'RequireRateLimiting(EventCreationEndpoints.Policy)' in rl_endpoint_code and 'BodyLimit = 32 * 1024' in rl_endpoint_code and '"event-release:"' in rl_endpoint_code and 'ReleaseUserPermitLimit' in rl_endpoint_code and 'ReleaseUserPermitLimit { get; set; } = 30' in create_endpoints
+assert 'JsonPostBoundary.ReadAsync' in rl_endpoint_code and 'ProfileEditEndpoints.Session' in rl_endpoint_code and '"no-store"' in rl_endpoint_code and 'StatusCodes.Status404NotFound' in rl_endpoint_code and 'StatusCodes.Status422UnprocessableEntity' in rl_endpoint_code and 'StatusCodes.Status429TooManyRequests' in rl_endpoint_code and 'StatusCodes.Status409Conflict' in rl_endpoint_code
+assert rl_endpoint_code.index('AuthorizeAsync')<rl_endpoint_code.index('EventReleaseRules.Parse')<rl_endpoint_code.index('ReleaseAsync')  # 権限確認→入力検査→解除
+assert 'u.IsAdmin' in rl_code and 'x.Admins' in rl_code and 'u.Enabled' in rl_code and 'u.EmailConfirmed' in rl_code and 'u.SecurityStamp == s.Stamp' in rl_code and 'RevokedAuthSessions' in rl_code and 'EventDetailReader.StoredEventValid' in rl_code and 'EventListReader.Effective' in rl_code  # 権限・保存データは毎回DB
+assert 'BeginTransaction(deferred: false)' in rl_code and 'RollbackAsync' in rl_code and 'x.AssignedUserId == expected' in rl_code and 'ExecuteUpdateAsync' in rl_code and 'count != 1' in rl_code and 'x.RowVersion + 1' in rl_code and 'x.EventId == eventId' in rl_code  # BEGIN IMMEDIATE・条件付き更新・行数確認・行版+1
+assert 'EventSpectators.Where(x => x.EventId == eventId && x.UserId == userId).ExecuteDeleteAsync' in rl_code and 'EventParticipantStates' in rl_code and 'KeyPrefix = "rel:"' in rl_code and 'new RegistrationOperation' in rl_code and 'RequestHash' in rl_code and '"Release"' in rl_code and '"RemoveSpectator"' in rl_code
+assert rl_code.index('x.AssignedUserId == expected')<rl_code.index('ExecuteDeleteAsync')<rl_code.index('db.RegistrationOperations.Add')<rl_code.index('db.Audits.Add')<rl_code.index('SaveChangesAsync(ct) != expectedWrites')  # 枠→観覧→操作記録→監査→保存（全て同じトランザクション）
+assert 'new Audit {' in rl_code and all(w not in ' '.join(m.split('}',1)[0] for m in rl_code.split('new Audit {')[1:]) for w in ('Reason','DisplayName','Email','Name','Title','Text','Category','Body'))  # Auditsへ理由・名前・メールを書かない
+for forbidden in ('BusinessNotification','ILogger','LogInformation','LogWarning','LogError','Console.','FromSql','SqlQuery','ExecuteSql','Songs.Add','EventPartDefinitions.Add','SessionEvents.Add','EventQuestionAnswers','EventComments','Users.Add','PhaseId == null'):
+    assert forbidden not in rl_code and forbidden not in rl_endpoint_code, forbidden  # 通知・ログ・生SQL・他の行の書込みを持たない
+assert not _re3.search(r'\.Email\b|\.UserName\b|\bEmail\s*=|DisplayName', rl_code) and 'DisplayName' not in rl_endpoint_code and 'reason' not in ''.join(m.split('}',1)[0] for m in rl_endpoint_code.split('WriteAsJsonAsync(new')[1:])  # 名前・メール・理由を選択・返却しない
+assert 'EventReleaseService.ReleasedAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'EventReleaseService.RemovedAction' in (web/'Runtime/EventAuditReader.cs').read_text()  # 監査ログの表示名
+assert 'ManagedSpectator[]? ManagedSpectators=null' in detail_reader and 'manage?await ManagedSpectatorsAsync(db,id,ct):null' in detail_reader and 'Select(x=>new{x.UserId,x.RegisteredAt})' in detail_reader  # 観覧申込みの一覧は管理者だけ・氏名／メールを選ばない
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventReleaseService.cs': continue
+    assert '"rel:"' not in source_file.read_text(), source_file  # 解除の操作記録を書く経路は解除サービスだけ
+assert (root/'tests/Sem.EventEntry.Checks/ReleaseChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ReleaseConcurrencyChecks.cs').exists() and (root/'docs/ui/EVENT-RELEASE-CONNECTION.ja.md').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
