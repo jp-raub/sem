@@ -89,6 +89,7 @@ static class Seeds
         await d.ProgressEstimates.AsNoTracking().OrderBy(x => x.EventId).ThenBy(x => x.PartId).ToListAsync(),
         await d.ProgressOperations.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
         await d.EventShorteningPolicies.AsNoTracking().OrderBy(x => x.EventId).ThenBy(x => x.PartId).ThenBy(x => x.Scope).ToListAsync(),
+        await d.ShorteningOperations.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
         await d.SessionEvents.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
         await d.Audits.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
     }));

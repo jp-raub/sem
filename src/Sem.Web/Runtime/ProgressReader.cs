@@ -12,7 +12,7 @@ public sealed record ProgressMine(string PartId, string Title, string PrepStart,
 public sealed record ProgressPointView(string Point, string Original, string Latest, string? Actual);
 public sealed record ProgressShorten(bool Allow, int MinSeconds);
 public sealed record ProgressManagerRow(string PartId, string Kind, string Title, string Artist, string Icon, string Status, int? PrepSeconds, int LengthSeconds, int? PrepInput, ProgressPointView[] Points, ProgressShorten? Shorten, bool Estimable);
-public sealed record ProgressManagerView(ProgressManagerRow[] Rows, ProgressNextAction? NextAction, bool CanRecord, string? Target);
+public sealed record ProgressManagerView(ProgressManagerRow[] Rows, ProgressNextAction? NextAction, bool CanRecord, string? Target, ShorteningProposal Proposal);
 public sealed record ProgressBody(bool Started, long Version, long DeltaMilliseconds, bool Behind, ProgressCurrent? Current, ProgressNextRow? Next, ProgressMine[] Mine, ProgressManagerView? Manager);
 public sealed record ProgressView(bool Manager, string ServerNow, bool EventDay, ProgressBody? Body);
 public sealed record ProgressResult(ProgressStatus Status, ProgressView? View = null);
@@ -78,8 +78,11 @@ public sealed class ProgressReader(ApplicationDbContext db, TimeProvider clock)
                 ProgressShorten? Shorten(ProgressRowState r) => r.Plan.Kind == "Opening" || !policy.TryGetValue(r.Plan.Id, out var p) ? null :
                     r.Plan.Kind == "Song" ? new(p.AllowPrep, p.MinPrepSeconds) : new(p.AllowDuration, p.MinDurationSeconds);
                 var target = plan.PlannedEndAt ?? (plan.Rows.Length == 0 ? null : plan.Rows[^1].End);
+                ShorteningProposal proposal;
+                try { proposal = ShorteningCalculator.Build(eventId, state?.RowVersion ?? 0, plan, marks, estimates, policies); } // 短縮案（表示だけ。何も書かない）
+                catch (Exception x) when (x is OverflowException or ArgumentOutOfRangeException) { return new(ProgressStatus.Invalid); }
                 manager = new(rows.Select(r => new ProgressManagerRow(r.Plan.Id, Kind(r.Plan.Kind), r.Plan.Title, r.Plan.Artist, r.Plan.Icon, r.Status, r.PrepSeconds, r.LengthSeconds, r.PrepInput,
-                        r.Points.Select(p => new ProgressPointView(p.Point, T(p.Original), T(p.Latest), p.Actual is { } a ? T(a) : null)).ToArray(), Shorten(r), r.Estimable)).ToArray(), next, next is not null, target);
+                        r.Points.Select(p => new ProgressPointView(p.Point, T(p.Original), T(p.Latest), p.Actual is { } a ? T(a) : null)).ToArray(), Shorten(r), r.Estimable)).ToArray(), next, next is not null, target, proposal);
             }
             await snapshot.CommitAsync(ct);
             return new(ProgressStatus.Ok, new(manage, nowText, true, new(marks.Length > 0, state?.RowVersion ?? 0, health.DeltaMilliseconds, health.Behind, cur, nxt, mine, manager)));
