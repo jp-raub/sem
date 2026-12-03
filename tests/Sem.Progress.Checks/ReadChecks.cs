@@ -14,7 +14,7 @@ using static Seeds;
 static class ReadChecks
 {
     static readonly string[] Common = ["view", "serverNow", "eventDay", "started", "version", "health", "current", "next", "mine"];
-    static readonly string[] ManagerOnly = ["rows", "nextAction", "canRecord", "target"];
+    static readonly string[] ManagerOnly = ["rows", "nextAction", "canRecord", "target", "proposal"];
     const string SecretName = "合成の秘密な氏名";
 
     static JsonElement Row(JsonElement j, string e, string part) => j.GetProperty("rows").EnumerateArray().Single(x => x.GetProperty("partId").GetString() == (part == "opening" ? part : e + ":" + part));
@@ -68,7 +68,7 @@ static class ReadChecks
         var m1 = await cmgr.Get(Path(E1)); var a1 = await cadm.Get(Path(E1)); var u1 = await cp1.Get(Path(E1)); var n1 = await cnp.Get(Path(E1));
         Check(m1.Code == 200 && NoStore(m1) && a1.Code == 200 && m1.Body == a1.Body, "担当管理者と全体管理者は同じ内容の200（no-store）");
         var jm = m1.Json(); var ju = u1.Json(); var jn = n1.Json();
-        Check(Same(jm, Common.Concat(ManagerOnly).ToArray()) && jm.GetProperty("view").GetString() == "manager", "管理者投影のキー集合（共通＋rows・nextAction・canRecord・target）");
+        Check(Same(jm, Common.Concat(ManagerOnly).ToArray()) && jm.GetProperty("view").GetString() == "manager", "管理者投影のキー集合（共通＋rows・nextAction・canRecord・target・proposal）");
         Check(Same(ju, Common) && ju.GetProperty("view").GetString() == "participant" && Same(jn, Common), "参加者投影のキー集合は共通だけ（管理者キーが一切ない）");
         Check(!ManagerOnly.Where(k => k != "target").Any(k => u1.Body.Contains("\"" + k + "\"")) && !u1.Body.Contains("artist") && !u1.Body.Contains("prepInput") && !u1.Body.Contains("shorten") && !u1.Body.Contains("estimable"), "参加者の本文に管理者のキー・値が出ない");
         Check(jm.GetProperty("eventDay").GetBoolean() && !jm.GetProperty("started").GetBoolean() && jm.GetProperty("version").GetInt64() == 0 && S(jm, "serverNow") == Early, "未開始：eventDay・started=false・version=0・serverNow（UTCミリ秒）");

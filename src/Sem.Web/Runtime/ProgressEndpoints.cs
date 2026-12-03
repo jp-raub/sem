@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Microsoft.Extensions.Options;
 using Sem.Authentication;
+using Sem.Web.Core;
 namespace Sem.Web.Runtime;
 
 /// <summary>当日進行API（読取）の調整値（暫定値）。ユーザー別60回/分、IP別600回/分（会場の共有回線を考慮）。</summary>
@@ -36,7 +37,8 @@ public static class ProgressEndpoints
             return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|progress-read", _ => new FixedWindowRateLimiterOptions { PermitLimit = l.IpPermitLimit, Window = l.Window, QueueLimit = 0 });
         }));
         services.AddSemProgressRecord(); // 記録（WP20 PR②）
-        return services.AddSemProgressEstimate(); // 当日見積（WP20 PR③）
+        services.AddSemProgressEstimate(); // 当日見積（WP20 PR③）
+        return services.AddSemProgressShortening(); // 短縮案の承認（WP20 PR④）
     }
 
     public static void MapSemProgress(this WebApplication app)
@@ -48,6 +50,7 @@ public static class ProgressEndpoints
         }).RequireRateLimiting(Policy);
         app.MapSemProgressRecord(); // 管理者の記録（WP20 PR②）
         app.MapSemProgressEstimate(); // 管理者の当日見積（WP20 PR③）
+        app.MapSemProgressShortening(); // 管理者の短縮案の承認（WP20 PR④）
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -94,6 +97,11 @@ public static class ProgressEndpoints
                 also = m.NextAction.AlsoPartId is null ? null : new { partId = m.NextAction.AlsoPartId, point = m.NextAction.AlsoPoint } };
             common["canRecord"] = m.CanRecord;
             common["target"] = m.Target;
+            common["proposal"] = new
+            {
+                token = m.Proposal.Token, target = m.Proposal.Target is { } t ? ProgressCalculator.Format(t) : null, delaySeconds = m.Proposal.DelaySeconds, absorbedSeconds = m.Proposal.AbsorbedSeconds, remainingSeconds = m.Proposal.RemainingSeconds,
+                cuts = m.Proposal.Cuts.Select(x => new { partId = x.PartId, title = x.Title, field = x.Field, beforeSeconds = x.BeforeSeconds, afterSeconds = x.AfterSeconds })
+            };
         }
         await c.Response.WriteAsJsonAsync(common, c.RequestAborted);
     }

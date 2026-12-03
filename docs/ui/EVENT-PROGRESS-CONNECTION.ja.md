@@ -8,8 +8,8 @@
 |---|---|---|
 | ① | 読取API（`GET /api/ui/events/{id}/progress`。参加者・管理者の投影）＋`Core/ProgressCalculator`＋検査基盤 `tests/Sem.Progress.Checks` | 完了（サーバーAPIと合成検査まで。UIは未接続） |
 | ② | 記録API（`POST …/progress/records`） | 完了（サーバーAPIと合成検査まで。UIは未接続） |
-| ③ | 当日見積API（`POST …/progress/estimates`。短縮の可否を含む） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
-| ④ | 短縮案（管理者投影へ `proposal` 追加）と承認API（`POST …/progress/shortening/approve`） | 未着手 |
+| ③ | 当日見積API（`POST …/progress/estimates`。短縮の可否を含む） | 完了（サーバーAPIと合成検査まで。UIは未接続） |
+| ④ | 短縮案（管理者投影へ `proposal` 追加）と承認API（`POST …/progress/shortening/approve`） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
 | ⑤ | 当初計画の保護（進行開始後のタイムテーブル保存・開始／開場の変更を409 `progressStarted`） | 未着手 |
 | ⑥〜⑩ | UI：参加者表示／管理者表示（記録ボタン無効）／記録／当日見積／短縮案の承認 | 未着手 |
 
@@ -170,3 +170,58 @@
 5. 曲の方針の `MinDurationSeconds` は演奏の長さ（当初）、進行の `MinPrepSeconds` は0を初期値にする（使われない側の値で、`AllowDuration`／`AllowPrep` は常にfalse）。
 6. 見積の取消（見積前に戻す）は専用の操作を設けず、準備null（計画のまま）や元の所要時間の再保存で行う。
 7. 準備中（準備開始済み・演奏開始前）の曲は、実際の準備開始時刻から新しい準備秒で最新予定を再計算する。
+
+## PR④：短縮案と承認API
+
+### 範囲
+
+- **含む**：`Core/ShorteningCalculator`（短縮案の純粋計算）、`GET …/progress` の管理者投影への `proposal` の追加（`ProgressReader`／`ProgressEndpoints`。表示だけで何も書かない・参加者投影には出さない）、`POST /api/ui/events/{id}/progress/shortening/approve`（`Runtime/ProgressShorteningEndpoints.cs`・`ProgressShorteningService.cs`）、監査ログの表示名「短縮案の承認」（`EventAuditReader`）。登録は既存の `AddSemProgress()`／`MapSemProgress()` の中から行い、**実認証モードだけ**。demoと製品 `Program.cs` には現れない。
+- **含まない**：当初計画の保護（⑤）・UI（⑥〜⑩。短縮案の承認UIは⑩）・通知（WP25）。**UIは未接続**。
+- 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）。承認が書くのは `ProgressEstimates`・`ShorteningOperations`（`Kind=Approve`）・`Audits`・進行状態（初回の凍結と版+1）だけ。短縮方針（`EventShorteningPolicies`）・実績（`ProgressMarks`）・`ProgressOperations`・当初計画（`PlanJson`）は書かない。
+
+### 短縮案の計算
+
+- **目標**＝凍結した当初計画の終了予定（`PlannedEndAt`）。なければ当初計画の最終終了。**遅れ**＝最新の最終終了−目標（秒切上げ。0未満は0）。
+- 先頭の行から順に、次の行は**対象外**：開場／いずれかの点（準備開始・演奏開始・終了）が記録済みの行（準備中も含めて行全体）／当日（`Live`）の短縮方針で許可していない行。
+- 曲は**準備だけ**（許可は `AllowPrep`、最短は `MinPrepSeconds`）、進行は**所要時間だけ**（許可は `AllowDuration`、最短は `MinDurationSeconds`）。**曲の演奏（Duration）は入力にも出力にも扱わない**（曲に `AllowDuration=true` があっても読まない）。
+- 削る量は最短時間の範囲で、目標に収まる**最大の秒数**を二分探索で求める（曲の分単位の切上げによる繰上げの段差を考慮するため、削った秒数＝回復した秒数ではない。例：1分の遅れを、進行の所要時間を120→90秒（30秒削減）で吸収する場合がある）。最短まで削っても収まらなければ最短まで削り、残りを `remainingSeconds` に出す。目標に収まった時点で後続の行は削らない。
+- `token`＝凍結計画・実績・見積・当日方針・運営版（`RowVersion`）・イベントのSHA-256（小文字64桁の16進）。事前計画（`Plan`）の方針は入力にしない。時刻（現在時刻）は入力にしない。
+
+### 管理者投影の `proposal`
+
+`GET …/progress`（管理者投影だけ）に `proposal:{token, target, delaySeconds, absorbedSeconds, remainingSeconds, cuts:[{partId, title, field:"prep"|"duration", beforeSeconds, afterSeconds}]}` を追加する。`target` は行がないときnull。読取は何も書かない（進行状態も作らない）。参加者投影には `proposal` もトークンも削減量も出さない。
+
+### 承認API
+
+入力は `{operationId, expectedVersion, proposalToken}` の3項目だけ（本文1KiB。削減量・時刻の項目は400 `body`。`proposalToken` は小文字64桁の16進）。
+
+1. 401／403
+2. ユーザー別の流量制限（429）。暫定値は `ProgressShorteningOptions`：ユーザー別10回/分、IP別120回/分
+3. 権限（全体管理者または担当管理者。毎回DB確認）：非担当・不明は**同じ404**（入力検査より先）
+4. 形式（400。`code`＝`body`／`operationId`／`expectedVersion`／`proposalToken`）
+5. 1つのトランザクション（`BEGIN IMMEDIATE`）：権限再確認 → 冪等（`"sha:" + H(操作者|イベント|operationId)`。同内容は元の結果を `replayed:true`、別内容は409 `operationId`）→ 当初計画の取得（不能は422）→ 409 `notEventDay` → 409 `versionChanged`（`currentVersion`付き）→ **短縮案を再計算**（クライアントの削減量は受け取らない）→ tokenの不一致は409 `proposalChanged` → 削る枠がなければ409 `noCuts` → 書込み
+
+書込み：削る枠を `ProgressEstimates` へ反映（曲＝`PrepSeconds` の**明示秒**、進行＝`DurationSeconds`。曲の `DurationSeconds` は書かない）／初回は当初計画を `PlanJson` へ凍結して版1でINSERT、以降は `RowVersion = expected` の条件付きUPDATEで版+1（行数1を確認。記録・見積と版を共有）／`ShorteningOperations`（`Kind=Approve`。`ResultJson` は `{version, remainingSeconds, cuts}`）／監査 `ShorteningApproved`（表示名「短縮案の承認」。種類とイベントIDだけ。部品・秒数・token・操作番号は書かない）。1回の `SaveChanges` と1コミット。失敗（強制失敗を含む）は500（固定文）で全体を巻き戻す。
+
+200：`{operationId, version, cuts, remainingSeconds, replayed}`（`cuts` は案と同じ形）。no-store。
+
+**承認後も health は変わらない**：health は当初計画との比較だけで、承認（見積の更新）の効果を含めない。短縮案を承認しても現在の遅れは隠れない（`latest` の予定だけが前倒しになる）。当初計画（`PlanJson`・`original`）も不変。
+
+### 検査
+
+`dotnet run --project tests/Sem.Progress.Checks -c Release`（`ShorteningChecks`／`ShorteningConcurrencyChecks`／`ShorteningLimitChecks`）。
+
+- `ShorteningChecks`：計算（先頭から順・曲は準備だけ・進行は所要時間だけ・演奏は短縮されない・開始済み／開場／許可なしは対象外・最短時間・見積済みの値・終了予定の有無・秒切上げ・二分探索と繰上げ段差・吸収できない残量・行なし・tokenの入力依存）、読取（`proposal` の形・参加者投影に出ない・読むだけでは書かない）、401／403／同一404、入力境界、初回の承認（凍結・版1）、承認の反映（`DurationSeconds`／`PrepSeconds` の明示秒・方針と実績と当初計画は不変・health不変・最新だけ前倒し）、各409（`operationId`／`notEventDay`／`versionChanged`／`proposalChanged`／`noCuts`）、冪等、強制失敗の全体巻戻し（監査・操作記録・見積の追加／更新・版の更新・状態の作成）、不正な保存データの422、曲に演奏の見積が保存されないこと、監査・ログ・応答・DBバイト列に内容がないこと。
+- `ShorteningConcurrencyChecks`：20並列で成功1件、同じ操作番号の同時送信は全員200でreplayed:falseは1件、承認と記録／見積の同版競合、別イベントは互いに止めない。
+- `ShorteningLimitChecks`：ユーザー別・IP別の429（no-store・何も書かない）。
+- 静的検査：`scripts/authentication-source-checks.py` の「WP20 PR④」ブロック（実認証のみ・POST1本・`BEGIN IMMEDIATE`・条件付きUPDATE＋行数確認・再計算してからtoken照合・曲のDurationSecondsを書かない・方針／実績／`ProgressOperations` は書かない・`ShorteningOperations` を書く経路は承認サービスだけ・`proposal` は管理者投影だけ・Auditsに内容なし）。
+
+### 暫定値・仮判断（要確認）
+
+1. 承認の流量（ユーザー別10回/分・IP別120回/分）。
+2. 短縮案の遅れは「最新の最終終了−目標」（現在の未記録点の超過は短縮案に含めず、health側の警告表示だけ）。
+3. 最短まで削っても目標に収まらない行も、最短まで削る案にする（残りは `remainingSeconds`）。回復が0秒の削減（分単位の切上げの段差で効果がない）も案に残す。
+4. 承認で `ResultJson` に残すのは版・残量・削る枠（部品IDと秒）。監査・ログには出さない。
+5. 承認は方針（`EventShorteningPolicies`）を書き換えない。承認後の次の案は、見積済みの値（承認後の秒）を現在値として最短との差で求める。
+6. 承認の取消は専用の操作を設けない（見積APIで準備null＝計画のまま／元の所要時間を再保存する）。
+7. 遅れが0（目標に収まっている）の場合は削る枠が空になり、承認は409 `noCuts`。

@@ -63,6 +63,7 @@ sealed class Harness : IAsyncDisposable
     public string CertHash = "";
     public static Action<ProgressRecordOptions>? RecordOptions; // 進行記録の流量制限の上書き（RecordLimitChecks が設定）
     public static Action<ProgressEstimateOptions>? EstimateOptions; // 当日見積の流量制限の上書き（EstimateLimitChecks が設定）
+    public static Action<ProgressShorteningOptions>? ShorteningOptions; // 短縮案の承認の流量制限の上書き（ShorteningLimitChecks が設定）
     public static Action<ProgressReadOptions>? ReadOptions; // 進行読取の流量制限の上書き（ReadChecks が設定）
     public string DbPath => Path.Combine(Dir, "progress.db");
 
@@ -89,6 +90,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.Configure<ProgressReadOptions>(o => { o.IpPermitLimit = 100000; ReadOptions?.Invoke(o); });
         builder.Services.Configure<ProgressRecordOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; RecordOptions?.Invoke(o); });
         builder.Services.Configure<ProgressEstimateOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; EstimateOptions?.Invoke(o); });
+        builder.Services.Configure<ProgressShorteningOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; ShorteningOptions?.Invoke(o); });
         builder.Services.Configure<EventEntryOptions>(o => { o.IpPermitLimit = 100000; o.RegisterUserPermitLimit = 100000; o.SpectateUserPermitLimit = 100000; });
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
         builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; });
