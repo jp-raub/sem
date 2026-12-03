@@ -267,4 +267,8 @@ node scripts/ui-inventory-browser.cjs
 
 [受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md)。`GET`／`POST /api/ui/events/{id}/checkin-qr`（参加者＝演奏者または観覧者の本人が、自分の受付QRの状態取得・発行・再発行）を、既存の `MapSemEventDetail` の登録へ追加した（実認証モードだけ・サービスと流量制限は `AddSemEventReads` 経由）。トークン平文はDBへ置かず（SHA-256＋目的別Data Protection）、本人のGET／POST応答だけに出す。非参加者・不明・Hidden非管理者は同じ404、期限は開催日（日本時間）の終わり、再発行で旧QRは即無効。新migrationなし（既存の `EventParticipantQrs`）。**UIは未接続**（mockの「自分のチェックインQR」・受付状態は模擬のまま。PR⑥で接続）。QR読取・受付完了・取消・一覧（PR②〜⑤）も未接続。検査は `tests/Sem.Reception.Checks`（合成データのみ）。
 
+## QR読取の記録API（WP19 PR②）
+
+[受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#pr②qr読取の記録api)。`POST /api/ui/events/{id}/checkin/reads`（全体管理者または担当管理者が `{operationId, token}` を送り、QRの読取だけを記録して参加者の表示名・読み・曲／パート・受付状態を返す）を、`MapSemCheckinQr` の登録へ追加した（実認証モードだけ）。**読取は受付状態を変えない**（受付完了はPR③）。非担当・不明は同じ404、無効なQR（行なし・別イベント・本人無効・非参加者・期限切れ・旧版）はすべて同じ404 `code:"qr"` で記録しない。同じ内容の再送は元の `readId`、別内容は409 `operationId`。流量はユーザー別60回/分・無効読取は別枠20回/10分・IP別240回/分。トークン平文・ハッシュは `Audits`・操作記録・応答・ログへ出さない。新migrationなし。**UIは未接続**（mockの `#scan-checkin`・読取りは模擬のまま。PR⑧で接続）。検査は `tests/Sem.Reception.Checks`（合成データのみ）。
+
 受付一覧・履歴の読取API（WP19 PR⑤）。`GET /api/ui/events/{id}/receptions`（全体管理者・担当管理者だけ。非担当・不明は同じ404、no-store、ユーザー別・IP別の流量制限）を、既存の `MapSemEventDetail` の登録へ追加した（実認証モードだけ・サービスと流量制限は `AddSemEventReads` 経由）。参加者の受付状態・最終読取・読取履歴・受付履歴（取消済みを含む）を新しい順・最大200件で返し、トークン・ハッシュ・メールは返さない。受付メモは管理者向けの現在の受付だけ。新migrationなし。**UIは未接続**。契約は [RECEPTION-CONNECTION.ja.md](RECEPTION-CONNECTION.ja.md)。

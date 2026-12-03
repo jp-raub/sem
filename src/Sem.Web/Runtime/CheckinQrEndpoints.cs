@@ -14,6 +14,12 @@ public sealed class CheckinQrOptions
     public int IssueIpPermitLimit { get; set; } = 20;
     public int ReadIpPermitLimit { get; set; } = 60;
     public TimeSpan ReadWindow { get; set; } = TimeSpan.FromMinutes(1);
+    // QR読取の記録（PR②）：ユーザー別60回/分、無効読取は別枠20回/10分、IP別240回/分。
+    public int ReadUserPermitLimit { get; set; } = 60;
+    public int RecordIpPermitLimit { get; set; } = 240;
+    public TimeSpan RecordWindow { get; set; } = TimeSpan.FromMinutes(1);
+    public int InvalidReadPermitLimit { get; set; } = 20;
+    public TimeSpan InvalidReadWindow { get; set; } = TimeSpan.FromMinutes(10);
 }
 
 /// <summary>
@@ -38,6 +44,7 @@ public static class CheckinQrEndpoints
     {
         services.AddOptions<CheckinQrOptions>();
         services.AddScoped<CheckinQrService>();
+        services.AddSemCheckinRead();
         static string Ip(HttpContext c) => c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         services.AddRateLimiter(o =>
         {
@@ -68,6 +75,7 @@ public static class CheckinQrEndpoints
             try { await Issue(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(IssuePolicy);
+        app.MapSemCheckinRead(); // 管理者のQR読取の記録（PR②）
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

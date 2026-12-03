@@ -6,11 +6,11 @@
 
 | PR | 内容 | 状態 |
 |---|---|---|
-| ① | 受付QRの発行・再発行・本人状態API（`GET`／`POST /api/ui/events/{id}/checkin-qr`）＋検査基盤 `tests/Sem.Reception.Checks` | マージ済み（#231。UIは未接続） |
-| ② | QR読取の記録API（読取だけ。受付完了は作らない） | 未着手 |
+| ① | 受付QRの発行・再発行・本人状態API（`GET`／`POST /api/ui/events/{id}/checkin-qr`）＋検査基盤 `tests/Sem.Reception.Checks` | 完了（#231。サーバーAPIと合成検査まで。UIは未接続） |
+| ② | QR読取の記録API（`POST /api/ui/events/{id}/checkin/reads`。読取だけ。受付完了は作らない） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
 | ③ | 受付完了API（QR・手動共通） | 未着手 |
 | ④ | 受付取消API | 未着手 |
-| ⑤ | 一覧・履歴の読取API（管理者。`GET /api/ui/events/{id}/receptions`） | **PR⑤（サーバーAPIと合成検査まで。UIは未接続）** |
+| ⑤ | 一覧・履歴の読取API（管理者。`GET /api/ui/events/{id}/receptions`） | 完了（#232。サーバーAPIと合成検査まで。UIは未接続） |
 | ⑥〜⑩ | UI接続（本人のQR／管理者タブ／読取→確認→完了／手動受付／取消） | 未着手 |
 
 固定mock（`wwwroot` の `event-operations.js`・`checkin-reception.js`・`checkin-reception.css`）は変更しない。UIはPR⑥以降で接続するまで、模擬のまま（受付QR・受付状態は未接続で、成功表示しない）。
@@ -70,9 +70,48 @@
 4. 流量制限の値（発行 5回/10分、状態取得 60回/分）。
 5. QR内容は `{PublicOrigin}/#/checkin?token=<43>`。リンクを直接開いても自動で読み取らない（PR⑥以降のUIで、トークンを消して「受付担当者に提示してください」だけ表示する予定）。
 
+## PR②：QR読取の記録API
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/checkin/reads`（管理者がQRを読み取った事実の記録と、確認用の参加者表示）。監査ログの表示名「受付QR読取」。
+- **含まない（未接続）**：受付完了・取消・一覧（PR③〜⑤）、UI（PR⑥〜⑩）。**読取は受付状態を一切変えない**（`EventReceptions`・`EventReceptionStates`・`ReceptionOperations`・`EventParticipantQrs` を書かない）。
+- 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）：`EventQrReads`・`EventQrOperations`（`Kind='Read'`）・`Audits`。新規 `Runtime/CheckinReadService.cs`・`CheckinReadEndpoints.cs`。エンドポイントと流量制限政策は PR① の `MapSemCheckinQr()`／`AddSemCheckinQr()` から登録するので、**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。`EventQrReads` を書く経路はこのサービスだけ。
+
+### 権限
+
+全体管理者または**そのイベントの担当管理者**（`EventReleaseService` と同型。毎回DBで確認し、claim・ロールを信用しない）。未認証・失効・停止中・メール未確認・SecurityStamp不一致は401、限定Cookieは403。**非担当・不明なイベント（本人である参加者を含む）は区別せず同じ本文・ヘッダーの404**（本文は `イベントがないか、受付する権限がありません。`・`code` なし）。入力検査（400）より先に判定する。Hiddenでも管理者は対象。
+
+### API
+
+- 共通の境界：no-store・クエリ文字列不可（400）・`JsonPostBoundary`（POST・CSRF・Origin・`application/json`・本文**1KiB**・厳格JSON）。
+- `POST` `{ operationId, token }`（余分・欠落・重複は400 `body`、`operationId` はGUID（`D`形式・非空）で不正なら400 `operationId`、`token` は43文字のBase64Url以外なら400 `token`）→ 200
+  `{ operationId, readId, readAt, actorDisplayName, participant:{ userId, displayName, reading, songs:[{ title, parts:[] }], spectatorOnly }, reception:{ state:"none"|"received", version, at, actorDisplayName, method } }`。
+  - `songs` は削除されていない曲・パート定義の演奏登録だけ（曲順・パート順）。`spectatorOnly` は曲がない（観覧者）とき true。`reception` は表示専用で、`none` の間は `at`・`actorDisplayName`・`method` が null、`version` は受付状態の版（なければ0）。**メール・トークン・ハッシュ・受付メモは返さない**。
+  - 判定順：401／403 → ユーザー別流量（429）→ 権限（404）→ 形式（400）→ 記録。
+- **無効なQRはすべて同じ404**（`{ error:"このイベントの有効な参加者QRではありません", code:"qr" }`）：行なし・別イベントのQR・本人無効（停止中・メール未確認）・非参加者（参加を解除／曲の削除）・期限切れ・旧版（再発行後の旧QR）。イベントの404（`code` なし）とは区別できる。**無効な読取は何も記録しない**（読取・操作記録・監査のどれも）。
+- 冪等：`operationId` は操作者ごと。**同じ内容（同じQR）の再送は元の `readId`・`readAt` を返し何も書かない**（再送時点でQRが無効になっていても元の結果を返す）。同じ操作番号で別のQRは **409 `operationId`**。無効な読取は操作番号を消費しない。
+- 流量制限（暫定値。`CheckinQrOptions`）：ユーザー別 60回/分、**無効読取は別枠**でユーザー別 20回/10分（超過した無効読取は429。有効な読取は通る）、IP別 240回/分。超過は429（no-store）で何も書かない。窓の長さが違う枠は互いに掃除し合わないよう別の制限器（`CheckinReadGuard`）で数える。形式不正（400）は枠を消費しない。
+
+### 保存と監査
+
+- BEGIN IMMEDIATE の1トランザクション：操作者・権限の再確認 → 冪等照合 → `SHA-256("event-checkin-qr:"+token)` でこのイベントの受付QRを検索 → 本人（有効・メール確認済み）・現在の参加者・期限（開催日JSTの23:59:59.999まで）の確認 → `EventQrReads`（`TokenVersion`＝**読取時のQRの版**。PR③で再発行後の旧QRを弾くために使う）・`EventQrOperations`（`Id="qrr:"+H(操作者|イベント|operationId)`・`RequestHash=SHA-256("read|"+ハッシュ)`・`ResultJson={readId}`）・`Audits`（`CheckinQrRead`・操作者・イベントIDだけ）→ 同じコミット。途中の失敗は全体を巻き戻す。
+- **トークン平文・ハッシュを `EventQrReads`・`EventQrOperations`・`Audits`・ログ・応答へ書かない**（トークンは入力のハッシュ化にだけ使う）。通知は書かない。
+
+### 検査
+
+- `tests/Sem.Reception.Checks`：`ReadChecks.cs`（認証・権限・同一404・入力境界・成功の記録・受付状態が不変・冪等・無効QR全種・強制失敗の巻戻し・Audits／応答／ログ／DBバイト列にトークン平文とハッシュが無い）・`ReadConcurrencyChecks.cs`（同じ操作番号の同時送信・読取と再発行の同時実行）・`ReadLimitChecks.cs`（流量制限）。
+- 静的：`scripts/authentication-source-checks.py` のWP19ブロック（POST1本・権限をDBで確認・読取だけを書く・`EventQrReads` を書く経路は1サービス・Audits／ログにトークンを渡さない・メール／トークンを選択しない）。
+- 実施範囲：ローカルの合成検査のみ。公開応答・実機・人の受入は未実施。
+
+### 暫定値・仮判断（要確認）
+
+1. 無効な読取の枠が尽きたときは、その無効読取を429にする（有効な読取は通す）。枠の事前確認はしない（読取の前に枠だけを理由に拒否しない）。
+2. 同じ操作番号・同じQRの再送は、QRが再送時に無効でも元の結果を返す（冪等を優先）。参加者の表示・受付状態は再送時点の値。
+3. 受付済みの参加者を読み取っても読取は記録する（二重受付の拒否は受付完了のPR③）。
+
 ## 後続PRの契約（要点。詳細は着手時に追記）
 
-- ② `POST …/checkin/reads`：読取だけを記録（`EventQrReads`・`EventQrOperations`）。受付状態は変えない。無効な読取（行なし・別イベント・非参加者・期限切れ・旧版）はすべて同じ404。
 - ③ `POST …/receptions`：QR・手動共通。二重受付・古い版・再発行後の旧QR・読取の鮮度を競合として拒否。
 - ④ `POST …/receptions/cancel`：行も読取も削除しない（取消日時・取消者を記録）。
 
