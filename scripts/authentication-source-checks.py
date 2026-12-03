@@ -863,6 +863,9 @@ for source in (rd_service, rd_endpoints):
 assert 'CheckinReadService.ReadAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'ReadAction = "CheckinQrRead"' in rd_code  # 監査ログの表示名
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='CheckinReadService.cs': continue
+    if source_file.name=='ReceptionListReader.cs':  # 受付一覧（PR⑤）はEventQrReadsを読むだけ。書く経路にしない
+        assert 'AsNoTracking' in source_file.read_text() and '.Add(' not in source_file.read_text() and 'SaveChanges' not in source_file.read_text() and 'ExecuteUpdate' not in source_file.read_text() and 'ExecuteDelete' not in source_file.read_text(), source_file
+        continue
     assert 'EventQrReads' not in source_file.read_text(), source_file  # EventQrReadsを書く経路は読取の記録サービスだけ（受付完了PR③で読取の参照を足すときは、このブロックを更新する）
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('ReadChecks.cs','ReadConcurrencyChecks.cs','ReadLimitChecks.cs'))  # 検査が追随している
 assert (root/'tests/Sem.Reception.Checks/QrChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrConcurrencyChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrLimitChecks.cs').exists() and (root/'docs/ui/RECEPTION-CONNECTION.ja.md').exists() and 'dotnet run --project tests/Sem.Reception.Checks -c Release' in workflow and 'RECEPTION-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
