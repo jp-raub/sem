@@ -918,10 +918,41 @@ for source in (rc_service, rc_endpoints):
     assert 'Codecrete' not in source and 'QrCode' not in source and 'ProfileQrSvg' not in source  # 受付完了はQR画像を扱わない
 assert 'ReceptionCompleteService.CompletedAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'CompletedAction = "ReceptionCompleted"' in rc_code  # 監査ログの表示名
 for source_file in web.rglob('*.cs'):
-    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='ReceptionCompleteService.cs': continue
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name in ('ReceptionCompleteService.cs','ReceptionCancelService.cs'): continue
     text=source_file.read_text()
     for forbidden in ('EventReceptions.Add','EventReceptions.Remove','EventReceptionStates.Add','EventReceptionStates.Remove','ReceptionOperations.Add','ReceptionOperations.Remove','new ReceptionOperation','new EventReception'):
-        assert forbidden not in text, (source_file, forbidden)  # EventReceptions／EventReceptionStates／ReceptionOperationsを書く経路は受付完了サービスだけ（取消PR④で更新する）
+        assert forbidden not in text, (source_file, forbidden)  # EventReceptions／EventReceptionStates／ReceptionOperationsを書く経路は受付完了サービスと受付取消サービスだけ（取消サービスはPR④の検査で個別に確かめる）
     assert not __import__('re').search(r'EventReceptions[^;\n]*\.(Remove|ExecuteDelete|RemoveRange)', text), source_file  # EventReceptionsにDeleteなし（取消は行を残す）
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('CompleteChecks.cs','CompleteConcurrencyChecks.cs','CompleteLimitChecks.cs')) and all(n in (root/'tests/Sem.Reception.Checks/Program.cs').read_text() for n in ('CompleteChecks.RunAsync','CompleteConcurrencyChecks.RunAsync','CompleteLimitChecks.RunAsync'))  # 検査が追随している
+# 受付取消API（WP19 PR④）。POST1本・管理者（全体／担当）だけ・実認証モード（MapSemCheckinQr経由）だけ・BEGIN IMMEDIATE・冪等・条件付き更新と行数確認・
+# 受付行は削除せずCancelledAt／CancelledByだけを更新・EventReceptions等を書く経路は受付完了サービスと受付取消サービスだけ・EventReceptionsにDeleteなし・Audits／ログにToken／Noteを渡さない。migrationなし。
+cc_service=(web/'Runtime/ReceptionCancelService.cs').read_text()
+cc_endpoints=(web/'Runtime/ReceptionCancelEndpoints.cs').read_text()
+cc_code=''.join(l for l in cc_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+cc_endpoint_code=''.join(l for l in cc_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'app.MapSemReceptionCancel()' in ck_endpoint_code and 'services.AddSemReceptionCancel()' in ck_endpoint_code and 'Checkin' not in program and 'Reception' not in program  # 実認証モードの既存の登録（MapSemCheckinQr／AddSemCheckinQr）に載り、demoと製品Program.csには現れない
+assert cc_endpoint_code.count('MapPost(')==1 and cc_endpoint_code.count('MapGet(')==0 and cc_endpoint_code.count('RequireRateLimiting(')==1 and 'Route = "/api/ui/events/{id}/receptions/cancel"' in cc_endpoint_code and 'MapPut' not in cc_endpoint_code and 'MapDelete' not in cc_endpoint_code and 'MapPatch' not in cc_endpoint_code  # POST1本だけ
+assert 'JsonPostBoundary.ReadAsync' in cc_endpoint_code and 'ProfileEditEndpoints.Session' in cc_endpoint_code and cc_endpoint_code.count('"no-store"')==1 and 'BodyLimit = 1024' in cc_endpoint_code and 'CancelUserPermitLimit { get; set; } = 30' in ck_endpoint_code and 'CancelIpPermitLimit { get; set; } = 240' in ck_endpoint_code and 'StatusCodes.Status429TooManyRequests' in cc_endpoint_code and 'Request.Host' not in cc_endpoint_code  # 本文1KiB・流量（ユーザー別30回/分・IP別）
+assert cc_endpoint_code.index('AuthorizeAsync')<cc_endpoint_code.index('"operationId"')<cc_endpoint_code.index('CancelAsync') and 'string[] names = ["operationId", "receptionId", "expectedVersion"]' in cc_endpoint_code and 'reason' not in cc_endpoint_code.lower() and 'note' not in cc_endpoint_code.lower()  # 権限確認→入力検査→取消。入力は3項目だけで理由・メモは受け取らない
+assert 'u.Enabled' in cc_code and 'u.EmailConfirmed' in cc_code and 'u.SecurityStamp == s.Stamp' in cc_code and 'RevokedAuthSessions' in cc_code and 'u.IsAdmin' in cc_code and 'x.Admins' in cc_code and 'x.UserId == s.UserId' in cc_code and 'ClaimTypes' not in cc_code and 'IsInRole' not in cc_code  # 管理権限はDBで毎回確認
+assert 'BeginTransaction(deferred: false)' in cc_code and 'RollbackAsync' in cc_code and 'SaveChangesAsync(ct) != expectedWrites' in cc_code and 'x.RowVersion == expectedVersion' in cc_code and 'r.CancelledAt == null' in cc_code and 'updated != 1' in cc_code and 'rows != 1' in cc_code  # BEGIN IMMEDIATE・条件付きUPDATEと行数確認
+assert cc_code.index('AuthorizeCoreAsync(s, eventId, ct)')<cc_code.index('previous is not null')<cc_code.index('Code: "receptionChanged"')<cc_code.index('reception.CancelledAt is not null')<cc_code.index('Code: "versionChanged"')<cc_code.index('ExecuteUpdateAsync(u => u.SetProperty(r => r.CancelledAt')<cc_code.index('db.ReceptionOperations.Add(')<cc_code.index('db.Audits.Add(')<cc_code.index('SaveChangesAsync(ct) != expectedWrites')  # 権限→冪等→受付の存在→取消済み→版→取消→操作記録→監査→保存（同じトランザクション）
+assert 'KeyPrefix = "rcc:"' in cc_code and 'Kind = KindCancel' in cc_code and 'KindCancel = "Cancel"' in cc_code and 'CancelledAction = "ReceptionCancelled"' in cc_code  # 冪等キー・種類
+assert cc_code.count('SetProperty(')==3 and cc_code.count('SetProperty(r => r.CancelledAt, stamp).SetProperty(r => r.CancelledBy, me)')==1 and 'SetProperty(x => x.RowVersion, x => x.RowVersion + 1)' in cc_code and 'ExecuteDelete' not in cc_code and '.Remove(' not in cc_code and 'RemoveRange' not in cc_code and 'db.EventReceptions.Add' not in cc_code and 'EventParticipantQrs' not in cc_code and 'EventQrReads' not in cc_code  # 受付行はCancelledAt／CancelledBy以外を更新せず、削除しない。読取・QRには触れない
+assert cc_code.count('db.EventReceptionStates.Add(')==1 and cc_code.count('db.ReceptionOperations.Add(')==1 and cc_code.count('ExecuteUpdateAsync')==2  # 追加・更新は各1経路
+cc_scan=cc_code.replace('r.TokenHash == s.SessionHash','').replace('u.EmailConfirmed','').replace('CancellationToken','')
+assert 'TokenHash' not in cc_scan and 'ProtectedToken' not in cc_scan and 'Token' not in cc_scan and 'event-checkin-qr:' not in cc_scan and 'Email' not in cc_scan and 'Note' not in cc_scan and 'note' not in cc_scan and 'Token' not in cc_endpoint_code.replace('CancellationToken','')  # トークン・ハッシュ・メール・メモは扱わない
+cc_audit_args=cc_code.split('new Audit {')[1].split('}')[0]
+assert cc_code.count('new Audit {')==1 and 'Action = CancelledAction, EntityId = eventId' in cc_audit_args and all(w not in cc_audit_args for w in ('note','Note','userId','Name','Email','token','Token','receptionId','reception'))  # Auditsへ参加者・氏名・メモ・トークンを渡さない
+cc_op_args=cc_code.split('new ReceptionOperation {')[1].split('}')[0]
+assert 'RequestHash = requestHash' in cc_op_args and 'Id = operationKey' in cc_op_args and 'Kind = KindCancel' in cc_op_args  # 操作記録は内容のハッシュ
+for source in (cc_service, cc_endpoints):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ出さない
+    assert 'FromSql' not in source and 'SqlQuery' not in source and 'ExecuteSql' not in source and 'BusinessNotification' not in source  # 生SQL・通知を持たない
+    assert 'Codecrete' not in source and 'QrCode' not in source and 'ProfileQrSvg' not in source  # 取消はQR画像を扱わない
+assert 'ReceptionCancelService.CancelledAction' in (web/'Runtime/EventAuditReader.cs').read_text()  # 監査ログの表示名
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name in ('ReceptionCompleteService.cs','ReceptionCancelService.cs'): continue
+    assert 'SetProperty(r => r.CancelledAt' not in source_file.read_text() and 'SetProperty(x => x.CancelledAt' not in source_file.read_text(), source_file  # 取消の更新は取消サービスだけ
+assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('CancelChecks.cs','CancelConcurrencyChecks.cs','CancelLimitChecks.cs')) and all(n in (root/'tests/Sem.Reception.Checks/Program.cs').read_text() for n in ('CancelChecks.RunAsync','CancelConcurrencyChecks.RunAsync','CancelLimitChecks.RunAsync'))  # 検査が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
