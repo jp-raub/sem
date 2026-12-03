@@ -276,3 +276,7 @@ node scripts/ui-inventory-browser.cjs
 ## 受付完了API（WP19 PR③）
 
 [受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#pr③受付完了apiqr手動共通)。`POST /api/ui/events/{id}/receptions`（全体管理者または担当管理者が `{operationId, userId, method:"QR"|"Manual", readId|null, expectedVersion, identityConfirmed:true, note}` を送り、QR・手動共通で受付を完了する）を、`MapSemCheckinQr` の登録へ追加した（実認証モードだけ）。非担当・不明は同じ404。二重受付は409 `alreadyReceived`、古い版は409 `versionChanged`、非参加者は409 `notParticipant`、QR時は読取の不一致・再発行後の旧QR・読取30分超を409（`readMismatch`／`qrReissued`／`readExpired`）で拒否する。同じ内容の再送は元の結果（`replayed:true`）、別内容は409 `operationId`。受付状態は条件付きUPDATEと行数確認で更新し、メモは `EventReceptions.Note` にだけ保存する（Audits・操作記録・ログ・応答へ出さない）。流量はユーザー別30回/分・IP別240回/分（暫定）。新migrationなし。**UIは未接続**（mockの手動受付・確認モーダルは模擬のまま。PR⑧⑨で接続）。検査は `tests/Sem.Reception.Checks`（合成データのみ）。
+
+## 受付取消API（WP19 PR④）
+
+[受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#pr④受付取消api)。`POST /api/ui/events/{id}/receptions/cancel`（全体管理者または担当管理者が `{operationId, receptionId, expectedVersion}` を送り、受付を取り消す。理由は受け取らず保存しない）を、`MapSemCheckinQr` の登録へ追加した（実認証モードだけ）。**受付行も読取も削除せず**、`CancelledAt`／`CancelledBy` だけを条件付きUPDATEで入れて受付状態の版を+1する。非担当・不明は同じ404、他イベントの受付IDは409 `receptionChanged`、取消済みは200 `status:"already"`（何も書かない）、版違いは409 `versionChanged`。同じ内容の再送は元の結果、別内容は409 `operationId`。取消後は同じ参加者を新しい行として再受付できる。流量はユーザー別30回/分・IP別240回/分（暫定）。監査ログの表示名は「受付取消」。新migrationなし。**UIは未接続**（mockの取消UIは模擬のまま。PR⑩で接続）。検査は `tests/Sem.Reception.Checks`（合成データのみ）。
