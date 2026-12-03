@@ -12,6 +12,7 @@ public sealed class EventEntryOptions
     public int IpPermitLimit { get; set; } = 120;
     public int RegisterUserPermitLimit { get; set; } = 20;
     public int SpectateUserPermitLimit { get; set; } = 20;
+    public int AnswersUserPermitLimit { get; set; } = 20;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -39,6 +40,8 @@ public static class EventEntryEndpoints
     const string SpectatePhaseClosed = "現在は観覧の申込みを受け付けていません。";
     const string Performer = "演奏者として登録済みのため、観覧には申し込めません。";
     const string AlreadySpectator = "既に観覧を申し込んでいます。";
+    const string AnswersPhaseClosed = "現在は設問回答を更新できません。";
+    const string NotParticipant = "演奏者または観覧者として参加している場合だけ、設問回答を更新できます。";
 
     public static IServiceCollection AddSemEventEntry(this IServiceCollection services)
     {
@@ -65,6 +68,12 @@ public static class EventEntryEndpoints
         app.MapPost("/api/ui/events/{id}/spectator", async (HttpContext c, string id) =>
         {
             try { await Spectate(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        // 回答だけの更新（WP17 PR①）。境界・流量（IP別は登録と同じ政策）・権限の確認順は演奏登録と同じ。
+        app.MapPost("/api/ui/events/{id}/answers", async (HttpContext c, string id) =>
+        {
+            try { await UpdateAnswers(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
     }
@@ -174,6 +183,31 @@ public static class EventEntryEndpoints
         }
     }
 
+    static async Task UpdateAnswers(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-answers:", o => o.AnswersUserPermitLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            EventAnswersInput input;
+            try { input = EventEntryRules.ParseAnswersOnly(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.AnswersOnlyAsync(entry.Session, id, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    // 名前・ID・本文は返さない（件数と投稿の有無だけ）。
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = "updated", answersSaved = r.AnswersSaved, commentPosted = r.CommentPosted }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict: await WriteConflict(c, r, AnswersPhaseClosed); break;
+                case EventEntryStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
+                default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
     static async Task WriteConflict(HttpContext c, EventEntryResult r, string phaseClosed = PhaseClosed)
     {
         c.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -186,6 +220,7 @@ public static class EventEntryEndpoints
             case "commentClosed": await c.Response.WriteAsJsonAsync(new { error = CommentClosed, code = r.Code }, c.RequestAborted); break;
             case "compatibility": await c.Response.WriteAsJsonAsync(new { error = Compatibility, code = r.Code, songIds = r.SongIds }, c.RequestAborted); break;
             case "performer": await c.Response.WriteAsJsonAsync(new { error = Performer, code = r.Code }, c.RequestAborted); break;
+            case "notParticipant": await c.Response.WriteAsJsonAsync(new { error = NotParticipant, code = r.Code }, c.RequestAborted); break;
             case "already": await c.Response.WriteAsJsonAsync(new { error = AlreadySpectator, code = r.Code }, c.RequestAborted); break;
             default: await c.Response.WriteAsJsonAsync(new { error = Capacity, code = "capacity" }, c.RequestAborted); break;
         }

@@ -131,6 +131,59 @@ static class ConcurrencyChecks
             Check(rs.All(r => r.Code == 200) && counts == (1, 1, 1, 1L), $"同じ操作番号の観覧申込みの同時送信は1回だけ書く（{k + 1}回目）");
             await Reset(h);
         }
+        // 10. 回答だけの更新（WP17 PR①）：同じ操作番号・同じ内容を同時に送る。実体は1回だけ書かれ（操作記録・回答の監査・コメント各1件）、全てが同じ200
+        const string EA = "ca1";
+        var mgr = await h.SeedUser("cm"); var (cmgr, _) = await h.Login(mgr); await cmgr.Csrf();
+        ReleaseChecks.Unlimit(h);
+        await SeedEvent(h, EA, songs: 4, slotDefs: ["gt"], admins: [mgr]);
+        await h.Db(async d => { d.EventQuestions.Add(new Sem.Web.Core.EventQuestion { Id = EA + ":q1", EventId = EA, Text = "合成の設問", Type = "YesNo", Required = false, Public = true, SortOrder = 1 }); await d.SaveChangesAsync(); });
+        var qa = EA + ":q1";
+        async Task ResetAnswers() { await ReleaseChecks.ResetAll(h); await h.Db(async d => { await d.EventQuestionAnswers.ExecuteDeleteAsync(); await d.EventComments.ExecuteDeleteAsync(); }); }
+        for (var k = 0; k < 10; k++)
+        {
+            var me = users[0]; var op = Guid.NewGuid().ToString();
+            Check((await Reg(me.Client, EA, "cu", [Sl(EA, "s1", "gt")])).Code == 200, "（準備）演奏者になる");
+            var rs = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => AnswerOnlyChecks.Ans(me.Client, EA, "cu", new() { [qa] = "YES" }, "同時のコメント", op)));
+            var counts = await h.Db(async d => (await d.RegistrationOperations.CountAsync(x => x.Kind == "Answers"), await d.Audits.CountAsync(x => x.Action == "EventAnswersUpdated"), await d.Audits.CountAsync(x => x.Action == "CommentCreated"),
+                await d.EventComments.CountAsync(), await d.EventQuestionAnswers.CountAsync(), (await d.EventParticipantStates.SingleAsync()).RowVersion));
+            Check(rs.All(r => r.Code == 200) && counts == (1, 1, 1, 1, 1, 1L), $"同じ操作番号の回答更新の同時送信は1回だけ書く（{k + 1}回目）");
+            await ResetAnswers();
+        }
+
+        // 11. 回答更新と管理者による解除の同時実行：解除は必ず成功し、回答更新は「解除前＝200」か「解除後＝409 notParticipant（何も書かない）」のどちらか。参加者でなくなった人の回答は書かれない
+        var sawBefore = 0;
+        for (var k = 1; k <= Rounds; k++)
+        {
+            await ResetAnswers();
+            await ReleaseChecks.Assign(h, Sl(EA, "s2", "gt"), users[1].Seed, EA + ":cu");
+            var rs = await Task.WhenAll(ReleaseChecks.Rel(cmgr, EA, [ReleaseChecks.B("同時 " + k, [(Sl(EA, "s2", "gt"), users[1].Seed)])]), AnswerOnlyChecks.Ans(users[1].Client, EA, "cu", new() { [qa] = "NO" }, "同時の投稿"));
+            var written = await h.Db(async d => (await d.EventQuestionAnswers.CountAsync(), await d.EventComments.CountAsync(), await d.RegistrationOperations.CountAsync(x => x.Kind == "Answers")));
+            var okAns = rs[1].Code == 200; var np = rs[1].Code == 409 && Code(rs[1]) == "notParticipant";
+            if (okAns) sawBefore++;
+            Check(rs[0].Code == 200 && J(St(rs[0])) == "released" && (okAns ^ np) && written == (okAns ? (1, 1, 1) : (0, 0, 0)), $"回答更新と解除の同時実行でも書込みは応答と一致する（{k}回目）");
+        }
+        Console.WriteLine($"  回答更新と解除の同時実行: 解除前に回答更新が成功 {sawBefore}／{Rounds}回");
+        // 観覧者の削除と回答更新
+        for (var k = 1; k <= Rounds; k++)
+        {
+            await ResetAnswers();
+            await ReleaseChecks.Spec(h, EA, users[2].Seed);
+            var rs = await Task.WhenAll(ReleaseChecks.Rel(cmgr, EA, [ReleaseChecks.B("同時 " + k, null, users[2].Seed)]), AnswerOnlyChecks.Ans(users[2].Client, EA, "cu", new() { [qa] = "YES" }));
+            var answersRows = await h.Db(async d => await d.EventQuestionAnswers.CountAsync());
+            var okAns = rs[1].Code == 200; var np = rs[1].Code == 409 && Code(rs[1]) == "notParticipant";
+            Check(rs[0].Code == 200 && (okAns ^ np) && answersRows == (okAns ? 1 : 0), $"観覧者の削除と回答更新の同時実行でも書込みは応答と一致する（{k}回目）");
+        }
+
+        // 12. 同一本人の演奏登録と回答更新の同時実行：どちらも成功し、参加状態の版は登録の分（+1）だけ進む
+        for (var k = 0; k < 10; k++)
+        {
+            await ResetAnswers();
+            var me = users[3];
+            Check((await Reg(me.Client, EA, "cu", [Sl(EA, "s3", "gt")])).Code == 200, "（準備）演奏者になる");
+            var rs = await Task.WhenAll(AnswerOnlyChecks.Ans(me.Client, EA, "cu", new() { [qa] = "YES" }), Reg(me.Client, EA, "cu", [Sl(EA, "s4", "gt")]));
+            var mine = await h.Db(async d => (await d.SongParts.CountAsync(x => x.EventId == EA && x.AssignedUserId == me.Seed.Id), await d.EventQuestionAnswers.CountAsync(x => x.UserId == me.Seed.Id), (await d.EventParticipantStates.SingleAsync(x => x.UserId == me.Seed.Id)).RowVersion));
+            Check(rs[0].Code == 200 && rs[1].Code == 200 && St(rs[1])[0] == "registered" && mine == (2, 1, 2L), $"登録と回答更新の同時送信は両方成功し、参加状態の版は登録の分だけ進む（{k + 1}回目）");
+        }
         Check(!h.Logs.Text.Contains("example.invalid"), "同時実行の検査でもログへメールを出さない");
     }
 }
