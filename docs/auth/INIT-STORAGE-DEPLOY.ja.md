@@ -36,7 +36,7 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 `init-storage --check/--confirm` → `setup-privileged`（STARTTLSのダミーSMTP）→ 実認証で起動 → 確認リンク → パスキー登録 → ログイン → イベント作成まで通った。同じ状態での再実行は `database-present` で拒否され、アプリ稼働中の `setup-privileged` は `storage-not-ready`（lease排他）で拒否された。root実行は `root-not-allowed`。そのうえで、実機の前に知っておくこと。
 
 1. **「data」の意味**：`init-storage` が検査する「data」は `SEM_AUTH_DATABASE` の**親ディレクトリ**（上の案では `/data/db`）で、`/data` ではない。`/data/keys` と `/data/backup` はその外の別ディレクトリとして扱われる。
-2. **保全スナップショットが増え続ける**：コンテナ起動、`init-storage`、`setup-privileged` のたびに `startup-*` が1つ増え、自動削除はない。**32件に達すると起動が `SEM_PRODUCT_STARTUP_REJECTED` で拒否される**。自動更新で再起動を繰り返すと詰まるため、棚卸し・削除の運用が必要（保持方針は別途判断）。削除は `backup/` 配下の `startup-*` に限り、DB・鍵には触れない。
+2. **保全スナップショットは起動時に整理される**：コンテナ起動、`init-storage`、`setup-privileged` のたびに `startup-*` が1つ増えるが、起動時（リース取得後）に保全先直下の形式一致する `startup-<UTC時刻>-<GUID>` ディレクトリを新しい16件（今回分を含む）へ古い順に整理する。形式外の名前・通常ファイル・リンクは触れず、内部にリンクを含むものは残す。整理後も `startup-*` が32件以上になる場合（形式外の項目が多いとき）は従来どおり `SEM_PRODUCT_STARTUP_REJECTED` で拒否されるため、その場合は運用者が形式外項目を棚卸しする。整理は `backup/` 配下に限り、DB・鍵には触れない。
 3. **メールはTLS必須**：STARTTLSまたはSSL接続のみで、平文は選べず、証明書は既定で検証される。自己署名・私設CAのSMTPは使えない（公的に信頼された証明書が必要）。`SEM_MAIL_FROM` は `user@host` 形式のみ。
 4. **メール送信失敗時**：`setup-privileged` は作成済みのまま `mail=failed`（終了コード2）になる。原因（証明書・接続・認証）は出力に出ないため、先にSMTP設定を確認し、直したら同じ引数に `--reissue` を付けて再実行する。確認リンクの有効期間は1時間。
 5. **環境変数**：必須は `SEM_APPLICATION_MODE=authenticated`・`SEM_AUTH_ORIGIN`（`https://host[:port]`）・`SEM_AUTH_DATABASE`・`SEM_AUTH_KEYS_DIRECTORY`・`SEM_AUTH_BACKUP_DIRECTORY`。プロキシ経由なら `SEM_AUTH_TRUSTED_PROXIES`（カンマ区切りのIP。多段プロキシは1段だけ信頼）。メールは `SEM_MAIL_SMTP_HOST`・`SEM_MAIL_FROM`（必須）、`SEM_MAIL_SMTP_PORT`（既定587）・`SEM_MAIL_SMTP_SECURITY`（`StartTls`既定／`SslOnConnect`）・`SEM_MAIL_SMTP_USERNAME`＋`SEM_MAIL_SMTP_PASSWORD_FILE`（両方か両方なし）。`SEM_AUTH_*` と `SEM_MAIL_*` を `demo` のまま混在させると起動が拒否される。
@@ -49,7 +49,7 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 - 現在の `SEM_APPLICATION_MODE`（demoのはず）と、公開OriginおよびプロキシのIP設定。
 - メール送信（SMTP）設定の有無。`setup-privileged` と、以後のメール確認に必要。
 - volumeの所有UID（`app`。.NETイメージでは通常1654）。bind mountの場合は `lost+found` の有無（あると `data-not-empty` で拒否される）。
-- `/data/backup` を置くと、sem-cdの更新時バックアップに保全スナップショットが含まれ、容量が増える（最大32式）。
+- `/data/backup` を置くと、sem-cdの更新時バックアップに保全スナップショットが含まれ、容量が増える（通常は最大16式）。
 - 旧イメージへ戻すとmigrationが一致せず起動を拒否される。巻き戻しの運用を決める。
 
 ## 未実施の区別

@@ -71,7 +71,7 @@ dotnet Sem.Web.dll --host-operator init-storage --confirm   # 初期化
 
 1. 初期化が `result=initialized`（終了0）であることを確認する。終了2のときは、アプリ停止のまま `setup-privileged` を試すか、起動して `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確認する（`next=check-startup`）。
 2. メール送信設定（`SEM_MAIL_*`）を加えて `setup-privileged --email … --display-name … --confirm` を実行する。以降は [PRIVILEGED-SETUP.ja.md](PRIVILEGED-SETUP.ja.md) のとおり。
-3. 事後検証の `OpenAsync` は保全スナップショット（`startup-*`）を保全先に1つ作る。起動のたびに増える既存の挙動と同じで、自動削除はしない。
+3. 事後検証の `OpenAsync` は保全スナップショット（`startup-*`）を保全先に1つ作る。起動時の整理（新しい16件を残して古い形式一致の保全を削除）は製品の`OpenAsync`が共通で行うため、`init-storage`にも同じ方針が適用される。
 
 ## 検証（合成のみ）
 

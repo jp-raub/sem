@@ -69,10 +69,41 @@ try {
  File.Delete(badKey);
  File.WriteAllText(badKey,"<key id='11111111-1111-1111-1111-111111111111' version='1'><creationDate>2026-01-01T00:00:00Z</creationDate><activationDate>2026-01-01T00:00:00Z</activationDate><expirationDate>2027-01-01T00:00:00Z</expirationDate></key>");
  await Rejected(async()=>{using var runtime=await ProductStorage.OpenAsync(settings);},"標準鍵ringの不正descriptor拒否");
- // 自動削除で既存の保全を失わず、起動失敗の無限コピーを抑止する。
- for(int i=Directory.GetFileSystemEntries(backup,"startup-*").Length;i<32;i++)Directory.CreateDirectory(Path.Combine(backup,"startup-synthetic-"+i));
- var count=Directory.GetFileSystemEntries(backup,"startup-*").Length;
- await Rejected(async()=>{using var runtime=await ProductStorage.OpenAsync(settings);},"保全数上限で停止");Check(Directory.GetFileSystemEntries(backup,"startup-*").Length==count,"保全上限で増加・自動削除なし");
+ // 起動保全の保持：新しい16件（今回分を含む）へ古い順に整理し、形式外・ファイル・リンクには触れない。
+ File.Delete(badKey);
+ using(var c=new SqliteConnection(ProductStorage.ConnectionString(dbPath))){c.Open();using var command=c.CreateCommand();command.CommandText="DROP TABLE UnknownFixture;";command.ExecuteNonQuery();}
+ {
+  string Name(int i)=>"startup-20260101T"+(i*1000L).ToString("D13")+"-"+i.ToString("x32");
+  foreach(var d in Directory.GetDirectories(backup,"startup-*"))Directory.Delete(d,true);
+  var outside=Path.Combine(root,"outside-marker.txt");File.WriteAllText(outside,"m");var outsideHash=Hash(outside);
+  var keysBefore=Directory.GetFiles(keys).OrderBy(x=>x).Select(f=>f+Hash(f)).ToArray();
+  for(int i=1;i<=20;i++){var d=Path.Combine(backup,Name(i));Directory.CreateDirectory(d);File.WriteAllText(Path.Combine(d,"x"),"x");}
+  // 形式外（名前違い・通常ファイル・symlink）は対象外。リンクを含む最古の対象は残す。
+  var oddDir=Path.Combine(backup,"startup-synthetic-a");Directory.CreateDirectory(oddDir);
+  var oddFile=Path.Combine(backup,"startup-20260101T0000000000001-"+new string('0',32)+".txt");File.WriteAllText(oddFile,"f");
+  var oddUpper=Path.Combine(backup,"startup-20260101T"+(1L).ToString("D13")+"-"+new string('A',32));Directory.CreateDirectory(oddUpper);
+  var targetDir=Path.Combine(root,"link-target");Directory.CreateDirectory(targetDir);File.WriteAllText(Path.Combine(targetDir,"keep.txt"),"k");
+  var linkName=Path.Combine(backup,Name(30));Directory.CreateSymbolicLink(linkName,targetDir);
+  var withLink=Path.Combine(backup,Name(0));Directory.CreateDirectory(withLink);Directory.CreateSymbolicLink(Path.Combine(withLink,"inner"),targetDir);
+  var dbBefore=Hash(dbPath);
+  using(var runtime=await ProductStorage.OpenAsync(settings)){
+   var formatted=Directory.GetDirectories(backup,"startup-*").Where(d=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(d),@"^startup-[0-9]{8}T[0-9]{13}-[0-9a-f]{32}$")&&new DirectoryInfo(d).LinkTarget is null).Select(Path.GetFileName).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+   Check(formatted.Contains(Name(0))&&Directory.Exists(withLink),"削除対象にリンクを含むdirectoryは残る");
+   Check(Enumerable.Range(6,15).All(i=>formatted.Contains(Name(i)))&&!Enumerable.Range(1,5).Any(i=>formatted.Contains(Name(i))),"古い順に削除し新しい15件を残す");
+   Check(formatted.Contains(runtime.SnapshotId)&&formatted.Length==17,"今回の1件を加えて保持（リンク入りの残存1件を除き16件）");
+  }
+  Check(Directory.Exists(oddDir)&&File.Exists(oddFile)&&Directory.Exists(oddUpper)&&new DirectoryInfo(linkName).LinkTarget is not null,"形式外名・通常ファイル・symlinkは残る");
+  Check(File.Exists(Path.Combine(targetDir,"keep.txt"))&&new DirectoryInfo(Path.Combine(withLink,"inner")).LinkTarget is not null,"リンク先をたどって削除しない");
+  Check(dbBefore==Hash(dbPath),"整理でDB不変");
+  Check(keysBefore.SequenceEqual(Directory.GetFiles(keys).OrderBy(x=>x).Select(f=>f+Hash(f)).ToArray()),"鍵ディレクトリ不変");
+  Check(File.Exists(outside)&&Hash(outside)==outsideHash,"保全先の外の目印ファイル不変");
+  // 形式外項目だけで32件以上なら、整理しても許容件数に届かないので従来どおり拒否する。
+  foreach(var d in Directory.GetDirectories(backup,"startup-*"))if(new DirectoryInfo(d).LinkTarget is null)Directory.Delete(d,true);else Directory.Delete(d);
+  foreach(var f in Directory.GetFiles(backup,"startup-*"))File.Delete(f);
+  for(int i=0;i<32;i++)Directory.CreateDirectory(Path.Combine(backup,"startup-synthetic-"+i));
+  var count=Directory.GetFileSystemEntries(backup,"startup-*").Length;
+  await Rejected(async()=>{using var runtime=await ProductStorage.OpenAsync(settings);},"形式外32件で保全数上限停止");Check(Directory.GetFileSystemEntries(backup,"startup-*").Length==count,"形式外項目は削除も増加もされない");
+ }
  Console.WriteLine($"製品配置・保全 {checks}検査: 成功（合成DB／鍵のみ）");
  await InitStorageChecks.RunAsync(); // 運用者コマンド init-storage（新規インストール初期化）
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
