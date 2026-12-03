@@ -1,0 +1,6 @@
+// WP20 PR①：当日進行の読取API（GET /api/ui/events/{id}/progress）と進行の計算（Core/ProgressCalculator）。合成データ・一時SQLite・loopback HTTPS・偽の時計。
+// 実HTTP経路（境界→通常セッション→権限→読取）を通す。記録・見積・承認のAPIはこのPRにはない（後続のPR）。
+var watch = System.Diagnostics.Stopwatch.StartNew();
+await CalculatorChecks.RunAsync();
+await ReadChecks.RunAsync();
+Console.WriteLine($"当日進行の読取API・計算 {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");

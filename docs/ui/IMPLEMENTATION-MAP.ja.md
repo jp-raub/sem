@@ -300,3 +300,7 @@ node scripts/ui-inventory-browser.cjs
 ## 管理者の受付取消UI（WP19 PR⑩）
 
 [受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#ui接続wp19-pr⑩管理者の受付取消)。**UIだけの変更**（サーバー・保存モデル・`Program.cs`・`wwwroot`・`tests/Sem.Authentication.Fixture` は変更しない）。管理者チェックインタブの受付済みの行の `.reception-actions` へ、製品JSが `[data-cancel-reception]`「受付を取消」を動的に足した（mockは変更しない）。既存の `#dialog` の確認モーダル「受付の取消の確認」（理由入力なし）で確認してから `POST /api/ui/events/{id}/receptions/cancel`（`operationId`・`receptionId`・行の `reception.version` を `expectedVersion` の3項目）で取り消す。成功トースト「受付を取消しました」のあと一覧・履歴を再読込みし、取消済みは「受付完了の記録」欄に「取消：時刻 ／ 管理者」を表示、手動受付が再び有効になる（取消後の再受付は新しい行）。`status:"already"` は中立に「すでに取消されています」。`operationId` はGUIDで、同じモーダルの再送だけ同じ値を使う。`receptionChanged`・`versionChanged`・権限なし・流量制限・通信失敗は日本語で表示し、成功と表示しない。編集mode中は無効。「（模擬）」は出さない。検査は `scripts/reception-cancel-browser.cjs`（`SEM_FOCUSED_RECEPTION_CANCEL=1`。CIは `acceptance-browser-focused` の専用step）。**これでWP19のUI分（PR⑥〜⑩）は完了。** 実機・複数端末・実volume・公開環境・人の受入は未実施。
+
+## 当日進行の読取API（WP20 PR①）
+
+[当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md)。`GET /api/ui/events/{id}/progress`（見えるイベントの通常セッション本人。全体管理者・担当管理者には管理者投影、それ以外には参加者投影。不明・Hidden非管理者は同じ404、no-store、ユーザー別・IP別の流量制限）を、既存の `MapSemEventDetail` の登録へ追加した（実認証モードだけ・サービスと流量制限は `AddSemEventReads` 経由）。操作期間（開催日JST 0:00〜翌日の終わり）の外は `eventDay:false` だけを返す。当初計画は進行状態がなければ現在のタイムテーブルから計算し、あれば凍結済みの `PlanJson` だけを使い、実績・当日見積から最新予定・次の操作・health（当初計画との比較）を `Core/ProgressCalculator` で計算する。読取専用で何も書かず、参加者投影に管理者キー・氏名・メールを含めない。新migrationなし（`Sem.Storage` 変更なし）。記録・見積・承認は後続のPR。**UIは未接続**。検査は `dotnet run --project tests/Sem.Progress.Checks -c Release`。
