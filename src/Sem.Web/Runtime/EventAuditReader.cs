@@ -48,6 +48,7 @@ public static class EventAuditReader
         [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
         [EventEntryService.AnswersAction] = "設問への回答",
         [EventEntryService.CommentAction] = "コメント投稿",
+        [EventEntryService.CommentDeletedAction] = "コメント削除",
         [EventEntryService.SpectatorAction] = "観覧申込み",
     };
 

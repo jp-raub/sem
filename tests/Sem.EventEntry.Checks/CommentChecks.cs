@@ -28,7 +28,7 @@ static class CommentChecks
     static Task<List<CommentOperation>> Ops(Harness h) => h.Db(async d => await d.CommentOperations.AsNoTracking().ToListAsync());
 
     /// <summary>コメント・操作記録・監査・登録に関わる行の指紋。</summary>
-    static async Task<string> CState(Harness h) => await AnswerChecks.AState(h) + JsonSerializer.Serialize(await h.Db(async d => await d.CommentOperations.AsNoTracking().OrderBy(x => x.Id).ToListAsync()));
+    internal static async Task<string> CState(Harness h) => await AnswerChecks.AState(h) + JsonSerializer.Serialize(await h.Db(async d => await d.CommentOperations.AsNoTracking().OrderBy(x => x.Id).ToListAsync()));
 
     /// <summary>枠・観覧・参加状態・登録操作の指紋（コメントのみの投稿が触れてはならない行）。</summary>
     static async Task<string> Participation(Harness h) => await h.Db(async d => JsonSerializer.Serialize(new object[]

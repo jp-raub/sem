@@ -206,6 +206,55 @@ static class ConcurrencyChecks
         await ResetAnswers(); await h.Db(async d => await d.CommentOperations.ExecuteDeleteAsync());
         var many = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => CommentChecks.Cmt(users[i % 4].Client, EA, "並列のコメント" + i)));
         Check(many.All(r => r.Code == 200) && await h.Db(async d => (await d.EventComments.CountAsync(), await d.CommentOperations.CountAsync())) == (10, 10), "別々の操作番号の同時投稿は全て1件ずつ保存される");
+        // 14. 管理者によるコメント削除（WP17 PR⑤）：2人の管理者が同じコメントを同時に削除する。必ず deleted と already が1件ずつで、操作記録・監査は1件
+        var adminSeed = await h.SeedUser("cadm", admin: true); var (cadm, _) = await h.Login(adminSeed); await cadm.Csrf();
+        async Task ResetComments() { await ResetAnswers(); await h.Db(async d => await d.CommentOperations.ExecuteDeleteAsync()); }
+        for (var k = 0; k < 10; k++)
+        {
+            await ResetComments();
+            var target = await CommentDeleteChecks.SeedComment(h, EA, users[0].Seed);
+            var rs = await Task.WhenAll(CommentDeleteChecks.Del(cmgr, EA, target), CommentDeleteChecks.Del(cadm, EA, target));
+            var statuses = rs.Select(r => r.Json().GetProperty("status").GetString()).Order(StringComparer.Ordinal).ToArray();
+            var counts = await h.Db(async d => (await d.EventComments.CountAsync(), await d.CommentOperations.CountAsync(x => x.Kind == "Delete"), await d.Audits.CountAsync(x => x.Action == "CommentDeleted")));
+            Check(rs.All(r => r.Code == 200) && statuses.SequenceEqual(["already", "deleted"]) && counts == (0, 1, 1), $"2人の管理者の同時削除は deleted と already が1件ずつ（{k + 1}回目）");
+        }
+        // 同じ操作番号・同じ内容の20並列：全てが同じ200（deleted）で、操作記録・監査は1件
+        for (var k = 0; k < 5; k++)
+        {
+            await ResetComments();
+            var target = await CommentDeleteChecks.SeedComment(h, EA, users[0].Seed); var op = Guid.NewGuid().ToString();
+            var rs = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => CommentDeleteChecks.Del(cmgr, EA, target, op)));
+            var counts = await h.Db(async d => (await d.EventComments.CountAsync(), await d.CommentOperations.CountAsync(), await d.Audits.CountAsync(x => x.Action == "CommentDeleted")));
+            Check(rs.All(r => r.Code == 200 && r.Json().GetProperty("status").GetString() == "deleted") && counts == (0, 1, 1), $"同じ操作番号のコメント削除の20並列は1回だけ書く（{k + 1}回目）");
+        }
+        // 別内容を同じ操作番号で同時に送る：書かれるのは先着の1件だけで、残りは409 operationId
+        for (var k = 0; k < 5; k++)
+        {
+            await ResetComments();
+            var t0 = await CommentDeleteChecks.SeedComment(h, EA, users[0].Seed); var t1 = await CommentDeleteChecks.SeedComment(h, EA, users[1].Seed); var op = Guid.NewGuid().ToString();
+            var rs = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => CommentDeleteChecks.Del(cmgr, EA, i % 2 == 0 ? t0 : t1, op)));
+            var left = await h.Db(async d => await d.EventComments.CountAsync());
+            Check(rs.Count(r => r.Code == 200) >= 1 && rs.All(r => r.Code == 200 || r.Code == 409 && Code(r) == "operationId") && left == 1 && await h.Db(async d => await d.CommentOperations.CountAsync()) == 1, $"同じ操作番号の別内容の同時送信は先着の1件だけ消す（{k + 1}回目）");
+        }
+        // 削除と投稿の同時実行：投稿は必ず成功して残り、削除対象だけが消える
+        for (var k = 0; k < 10; k++)
+        {
+            await ResetComments();
+            var target = await CommentDeleteChecks.SeedComment(h, EA, users[1].Seed);
+            var rs = await Task.WhenAll(CommentDeleteChecks.Del(cmgr, EA, target), CommentChecks.Cmt(users[0].Client, EA, "同時の投稿" + k), CommentChecks.Cmt(users[2].Client, EA, "同時の投稿B" + k));
+            var left = await h.Db(async d => await d.EventComments.AsNoTracking().Select(x => x.Id).ToListAsync());
+            Check(rs.All(r => r.Code == 200) && rs[0].Json().GetProperty("status").GetString() == "deleted" && left.Count == 2 && !left.Contains(target), $"削除と投稿の同時実行でも、投稿は残り削除対象だけが消える（{k + 1}回目）");
+        }
+        // 削除と投稿の再送の同時実行：コメントは作り直されない
+        for (var k = 0; k < 10; k++)
+        {
+            await ResetComments();
+            var op = Guid.NewGuid().ToString();
+            Check((await CommentChecks.Cmt(users[0].Client, EA, "再送の検査", op)).Code == 200, "（準備）コメントを投稿する");
+            var target = (await h.Db(async d => await d.EventComments.AsNoTracking().Select(x => x.Id).ToListAsync())).Single();
+            var rs = await Task.WhenAll(CommentDeleteChecks.Del(cmgr, EA, target), CommentChecks.Cmt(users[0].Client, EA, "再送の検査", op), CommentChecks.Cmt(users[0].Client, EA, "再送の検査", op));
+            Check(rs.All(r => r.Code == 200) && await h.Db(async d => (await d.EventComments.CountAsync(), await d.CommentOperations.CountAsync())) == (0, 2), $"削除と投稿の再送の同時実行でもコメントは作り直されない（{k + 1}回目）");
+        }
         Check(!h.Logs.Text.Contains("example.invalid"), "同時実行の検査でもログへメールを出さない");
     }
 }
