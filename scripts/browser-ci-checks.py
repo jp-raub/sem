@@ -102,9 +102,12 @@ class BrowserCiChecks(unittest.TestCase):
                     self.assertRegex(stage, r'\n        timeout-minutes: \d+\n')
         for job in (self.job_focused, self.job_events):
             self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', job)
-        for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE'):
+        for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY'):
             self.assertIn("SEM_FOCUSED_%s: '1'" % key, self.job_events, key)
             self.assertNotIn("SEM_FOCUSED_%s: '1'" % key, self.job_focused, key)
+        # 登録の解除UI（EVENT_RELEASE）は events の所要（実測約10分43秒／上限12分）を抑えるため focused に置く。
+        self.assertIn("SEM_FOCUSED_EVENT_RELEASE: '1'", self.job_focused)
+        self.assertNotIn("SEM_FOCUSED_EVENT_RELEASE: '1'", self.job_events)
 
     def test_focused_profile_save_stage_bounded(self):
         # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
@@ -153,14 +156,14 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('SEM_FOCUSED_EVENT_ENTRY', self.job_main + self.job_focused)
 
     def test_focused_event_release_stage_bounded(self):
-        # 登録の解除UI（WP16 PR④）もジョブを増やさず、acceptance-browser-events の専用stepで実行し、個別の上限（3分）を持つ。
-        stage = self.job_events.split("      - name: 登録の解除UI", 1)[1].split('      - name: ', 1)[0]
+        # 登録の解除UI（WP16 PR④）はジョブを増やさず、events の所要を抑えるため acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。
+        stage = self.job_focused.split("      - name: 登録の解除UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_EVENT_RELEASE: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_RELEASE'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_focused)
+        self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_RELEASE'), 1)
+        self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_events)
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)
