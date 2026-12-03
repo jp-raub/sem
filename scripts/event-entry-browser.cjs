@@ -1,0 +1,299 @@
+'use strict';
+// 本人の演奏登録UI（WP15 PR③b）の実ブラウザー検査。
+// SEM_FOCUSED_EVENT_ENTRY=1 で product-authentication-browser.cjs から呼ぶ。
+// 実製品ホスト（POST /api/ui/events/{id}/registration）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
+// 検査専用の状態操作（イベント・曲・設問・フェーズの用意、他の人による先取り）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
+// 確認できること／できないことは docs/ui/EVENT-ENTRY-CONNECTION.ja.md の「UI接続（WP15 PR③b）」に記す。
+const NAME = '合成登録センチネル';
+const ME = 'synthetic-user';
+const OTHER = 'synthetic-member';
+const REG = /\/api\/ui\/events\/[^/]+\/registration$/;
+
+async function run({ page, context, reference, base, check, database, readLimits, errors, demoBase }) {
+ console.log('演奏登録UI: 空き枠の選択・設問回答・コメント同時投稿（実製品ホスト・合成DB・仮想認証器）');
+ page.setDefaultTimeout(20000);
+ const report = check; check = (value, label) => { if (process.env.SEM_EVENT_ENTRY_VERBOSE === '1') console.log('  ' + (value ? 'ok' : 'NG') + ': ' + label); report(value, label); };
+
+ const { DatabaseSync } = require('node:sqlite');
+ const sql = new DatabaseSync(database);
+ sql.exec('PRAGMA busy_timeout=5000');
+ const get = (q, ...a) => sql.prepare(q).get(...a);
+ const rows = (q, ...a) => sql.prepare(q).all(...a);
+ const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+ // ---- 記録（書込み・送信本文・時刻） ----
+ const writes = [], bodies = [], stamps = [], ipStamps = [], logs = [];
+ context.on('request', r => {
+  const u = new URL(r.url()); if (u.origin !== base) return;
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(r.method())) { writes.push(r.method() + ' ' + u.pathname); if (u.pathname.startsWith('/api/ui/')) ipStamps.push(Date.now()); }
+  if (r.method() === 'POST' && REG.test(u.pathname)) { bodies.push(JSON.parse(r.postData())); stamps.push(Date.now()); }
+ });
+ page.on('console', m => logs.push(m.text()));
+ const regPosts = () => bodies.length;
+ // 登録の流量制限（利用者別20/分・IP別120/分）に触れないよう、直近61秒の送信が上限に近いときだけ待つ。
+ const budget = async (n = 1) => { for (;;) { const now = Date.now(), a = stamps.filter(t => now - t < 61000), ip = ipStamps.filter(t => now - t < 61000); if (a.length + n <= 15 && ip.length + n <= 100) return; await sleep(1500); } };
+ const forget = re => { for (let i = readLimits.length - 1; i >= 0; i--) if (re.test(readLimits[i])) readLimits.splice(i, 1); };
+ const dropped = () => { stamps.pop(); ipStamps.pop(); bodies.pop(); }; // 注入した応答はサーバーへ届かないので流量に数えない
+ let tokenText = null;
+ await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); await route.fulfill({ response: r, body: tokenText }); });
+ const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
+ const apiPost = async (path, body) => { ipStamps.push(Date.now()); return context.request.post(base + path, { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body }); };
+ const apiGet = async path => (await context.request.get(base + path)).json();
+
+ // ---- 合成データの用意 ----
+ const asAdmin = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ const asNormal = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ const phaseSet = async (E, list, activeName) => {
+  const ed = await apiGet('/api/ui/events/' + E + '/phases/editor');
+  const custom = list.map((c, i) => { const ex = ed.phases.find(p => p.kind === 'Custom' && p.name === c.name); return { ...(ex ? { id: ex.id } : { key: 'p' + i }), name: c.name, maxPicks: c.maxPicks, activateAt: null, deactivateAt: null }; });
+  const act = custom.find(c => c.name === activeName);
+  const r = await apiPost('/api/ui/events/' + E + '/phases', { operationId: crypto.randomUUID(), expectedVersion: ed.phaseVersion, mode: 'manual', activePhaseId: act.id ?? null, activePhaseKey: act.key ?? null, custom, deleted: [] });
+  if (r.status() !== 200) throw Error('フェーズの用意に失敗 ' + r.status() + ' ' + await r.text());
+ };
+ const mkEntry = async (title, { songs = ['A', 'B', 'C'], parts = ['Vo', 'Gt'], questions = [], phases = [{ name: '受付', maxPicks: 2 }], capacity = null } = {}) => {
+  asAdmin();
+  const editor = await apiGet('/api/ui/event-creation/editor');
+  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: parts.map(n => ({ name: n, category: n === 'Vo' ? 'Sing' : 'Play' })) });
+  const E = (await created.json()).id;
+  const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
+  const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: songs.map((s, i) => ({ key: 'k' + i, kind: 'Song', title: s, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: parts.map(n => D[n]) })), deleted: [] });
+  if (t.status() !== 200) throw Error('タイムテーブルの用意に失敗 ' + t.status() + ' ' + await t.text());
+  let Q = {};
+  if (questions.length) {
+   const qe = await apiGet('/api/ui/events/' + E + '/questions/editor');
+   const q = await apiPost('/api/ui/events/' + E + '/questions', { operationId: crypto.randomUUID(), expectedVersion: qe.questionVersion, questions: questions.map(x => ({ id: null, text: x.text, type: x.type, required: !!x.required, disabled: false, public: false, publicText: false })), deleted: [] });
+   if (q.status() !== 200) throw Error('設問の用意に失敗 ' + q.status());
+   Q = Object.fromEntries((await q.json()).questions.map(x => [x.text, x.id]));
+  }
+  await phaseSet(E, phases, phases[0].name);
+  if (capacity !== null) sql.prepare('UPDATE SessionEvents SET Capacity = ? WHERE Id = ?').run(capacity, E);
+  asNormal();
+  return { E, Q, D };
+ };
+ const slotMap = async E => { const d = await apiGet('/api/ui/events/' + E), m = {}; for (const s of d.slots) { const row = d.timetable.rows.find(r => r.songId === s.songId), def = d.definitions.find(x => x.id === s.definitionId); m[row.title + '/' + def.name] = s.id; } return { m, d }; };
+ const owner = id => get('SELECT AssignedUserId AS u, PhaseId AS p FROM SongParts WHERE Id = ?', id);
+ const assignTo = async (E, id, user) => sql.prepare('UPDATE SongParts SET AssignedUserId = ?, PhaseId = ? WHERE Id = ?').run(user, (await apiGet('/api/ui/events/' + E)).phaseId, id);
+ const mine = E => rows('SELECT Id FROM SongParts WHERE EventId = ? AND AssignedUserId = ?', E, ME).length;
+ const answerRows = E => rows('SELECT QuestionId, Value FROM EventQuestionAnswers WHERE UserId = ? AND QuestionId IN (SELECT Id FROM EventQuestions WHERE EventId = ?) ORDER BY QuestionId', ME, E);
+ const commentRows = E => rows('SELECT Body FROM EventComments WHERE EventId = ? AND UserId = ?', E, ME);
+ const guard = E => JSON.stringify([rows('SELECT Id, AssignedUserId, PhaseId FROM SongParts WHERE EventId = ? ORDER BY Id', E), answerRows(E), commentRows(E), get('SELECT COUNT(*) AS c FROM RegistrationOperations WHERE EventId = ?', E).c]);
+
+ // ---- 画面操作 ----
+ const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); };
+ const cell = id => page.locator('[data-slot="' + id + '"]');
+ const submit = page.locator('#submit-entry');
+ const errText = async () => (await page.locator('#entry-error').count()) ? await page.locator('#entry-error').textContent() : '';
+ const resultText = async () => (await page.locator('.side .result').count()) ? await page.locator('.side .result').textContent() : '';
+ const waitDone = () => page.waitForFunction(() => document.querySelector('#submit-entry') && !document.querySelector('#submit-entry').disabled || document.querySelector('#entry-error') || document.querySelector('.side .result'));
+ const answerField = id => page.locator('[data-answer="' + id + '"]');
+ const lastBody = () => bodies[bodies.length - 1];
+
+ await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
+ asNormal();
+
+ // ================= 1. 画面の骨格・設問・必須ブロック・コメント3文字未満・成功 =================
+ const T1 = NAME + '１';
+ const e1 = await mkEntry(T1, { songs: ['A', 'B', 'C'], parts: ['Vo', 'Gt'], questions: [{ text: '参加できますか', type: 'YesNo', required: true }, { text: '一言', type: 'Text' }], phases: [{ name: '受付', maxPicks: 2 }] });
+ sql.prepare('INSERT INTO EventQuestionAnswers (QuestionId, UserId, Value, UpdatedAt) VALUES (?,?,?,?)').run(e1.Q['一言'], ME, '保存済みの一言', '2031-01-01T00:00:00.000Z');
+ const s1 = await slotMap(e1.E);
+ await open(e1.E, T1);
+ check(await page.locator('#entry-panel #questionnaire label').count() === 2 && await page.locator('#questionnaire .error', { hasText: '必須' }).count() === 1, '設問フォームは entryQuestions から描き、必須・任意を表示');
+ check(await answerField(e1.Q['一言']).inputValue() === '保存済みの一言' && await answerField(e1.Q['参加できますか']).inputValue() === '', '保存済みの回答（ownAnswers）を初期表示');
+ check(await submit.isDisabled() && (await submit.textContent()) === '選択したパートに参加登録', '選択がなければ登録ボタンは無効');
+ check(await page.locator('.cell.empty[data-slot]').evaluateAll(bs => bs.length === 6 && bs.every(b => !b.disabled && b.getAttribute('aria-pressed') === 'false')), '受付中は空き枠を選べる（6枠）');
+ check(await page.locator('#comment-input').isEnabled() && (await page.locator('label:has(#comment-input)').textContent()).includes('コメント（3文字以上）'), 'コメント入力欄（mockの #comment-input）を登録欄に表示');
+ await cell(s1.m['A/Vo']).click(); await cell(s1.m['B/Gt']).click();
+ check(await page.locator('#selection-list .chip').count() === 2 && await cell(s1.m['A/Vo']).getAttribute('aria-pressed') === 'true' && await cell(s1.m['A/Vo']).evaluate(b => b.classList.contains('selected')) && await submit.isEnabled(), '選択した枠は候補（chip）と選択状態に出る');
+ await cell(s1.m['C/Vo']).click();
+ check(await page.locator('#entry-warning').count() === 1 && await submit.isDisabled() && await page.locator('#entry-warning').textContent().then(t => t.includes('2曲')), '曲数上限を超える選択は警告して送信を防ぐ');
+ await page.locator('#selection-list [data-remove="' + s1.m['C/Vo'] + '"]').click();
+ check(await page.locator('#entry-warning').count() === 0 && await submit.isEnabled() && await page.locator('#selection-list .chip').count() === 2, '候補の×で選択を外すと警告が消える');
+ const before = regPosts(), guardBefore = guard(e1.E);
+ await submit.click();
+ check(await errText().then(t => t.includes('必須の設問に回答してください') && t.includes('参加できますか')) && regPosts() === before && guard(e1.E) === guardBefore, '必須の設問が未入力なら送信前にブロックする（POSTなし・DB不変）');
+ check(await page.locator('.side .result').count() === 0, 'ブロックを成功と表示しない');
+ await answerField(e1.Q['参加できますか']).selectOption('YES');
+ check(await page.locator('#entry-error').count() === 0, '回答すると必須エラーが消える');
+ // 3文字未満のコメントは送らない（trim後）。
+ await page.locator('#comment-input').fill('  あい  ');
+ check(await submit.textContent().then(t => !t.includes('コメント投稿')), '3文字未満のコメントでは「・コメント投稿」を出さない');
+ // 二重クリック防止：応答を遅らせて2回押す。
+ await budget();
+ await page.route('**/api/ui/events/*/registration', async route => { await sleep(700); await route.continue(); });
+ const posts0 = regPosts();
+ await submit.dblclick();
+ await page.waitForSelector('.side .result');
+ await page.unroute('**/api/ui/events/*/registration');
+ check(regPosts() === posts0 + 1, '二重クリックでも登録要求は1回だけ');
+ const b1 = lastBody();
+ check(Object.keys(b1).sort().join() === 'answers,operationId,phaseId,slotIds' && !('comment' in b1), '3文字未満のコメントは comment を送らない');
+ check(Object.keys(b1.answers).sort().join() === [e1.Q['参加できますか'], e1.Q['一言']].sort().join() && b1.answers[e1.Q['参加できますか']] === 'YES' && b1.answers[e1.Q['一言']] === '保存済みの一言', 'answers は有効な全設問をキー付きで送る（保存済みの回答も含む）');
+ const det1 = await apiGet('/api/ui/events/' + e1.E);
+ check(b1.phaseId === det1.phaseId && /^[0-9a-f-]{36}$/.test(b1.operationId) && b1.slotIds.length === 2, 'phaseId（実効フェーズ）・operationId（GUID）・slotIds を送る');
+ const res1 = await resultText();
+ check(res1.includes('処理結果') && res1.includes('A / Vo：登録完了') && res1.includes('B / Gt：登録完了') && res1.includes('設問への回答を保存しました') && !res1.includes('コメントを投稿しました'), '行別の結果と回答の保存を表示（コメントは投稿していない）');
+ check(mine(e1.E) === 2 && answerRows(e1.E).length === 2 && commentRows(e1.E).length === 0, 'DB：2枠が本人へ・回答保存・コメントなし');
+ await page.waitForFunction(() => document.querySelector('.quota strong')?.textContent.trim().startsWith('2'));
+ check(await page.locator('.quota strong').textContent().then(t => t.replace(/\s+/g, '') === '2/2') && await cell(s1.m['A/Vo']).count() === 0 && await page.locator('.cell.mine').count() >= 2, '成功後に詳細を再読込（曲数 2/2・自分の枠が表示）');
+ check(await page.locator('.side .result').count() === 1 && await page.locator('#selection-list .chip').count() === 0, '再読込後も結果を残し、選択は空');
+ // 上限に達した後はUIが選択を防ぐ。
+ await cell(s1.m['C/Vo']).click();
+ check(await page.locator('#entry-warning').count() === 1 && await submit.isDisabled(), '上限到達後の新しい曲の選択は警告して送信を防ぐ');
+ await page.locator('#selection-list [data-remove]').click();
+
+ // ================= 2. コメント同時投稿・先着負け（taken）・別の曲への追加 =================
+ const T2 = NAME + '２';
+ const e2 = await mkEntry(T2, { songs: ['A', 'B'], parts: ['Vo', 'Gt'], phases: [{ name: '受付', maxPicks: 3 }] });
+ const s2 = await slotMap(e2.E);
+ await open(e2.E, T2);
+ check(await page.locator('#questionnaire').count() === 0, '設問がないイベントは設問フォームを出さない');
+ await cell(s2.m['A/Vo']).click(); await cell(s2.m['A/Gt']).click();
+ await page.locator('#comment-input').fill('よろしくお願いします');
+ check(await submit.textContent().then(t => t.includes('・コメント投稿')), '3文字以上のコメントは登録と同時に投稿すると表示');
+ await assignTo(e2.E, s2.m['A/Vo'], OTHER); // 画面を開いた後に他の人が先に確保した
+ await budget();
+ await submit.click(); await page.waitForSelector('.side .result');
+ const b2 = lastBody();
+ check(b2.comment === 'よろしくお願いします' && b2.slotIds.length === 2 && JSON.stringify(b2.answers) === '{}', '3文字以上のコメントは comment に入れて送る（設問なしは answers {}）');
+ const res2 = await resultText();
+ check(res2.includes('A / Vo：競合のため除外') && res2.includes('A / Gt：登録完了') && res2.includes('コメントを投稿しました'), '先着負け（taken）は行別に表示し、残りは登録完了');
+ check(await page.locator('.side .result li.error').count() === 1 && await page.locator('.side .result li:not(.error)').count() >= 2, '先着負けの行だけエラー表示');
+ check(owner(s2.m['A/Vo']).u === OTHER && owner(s2.m['A/Gt']).u === ME && commentRows(e2.E).length === 1, 'DB：先に確保した人の枠は変わらず、コメントは1件');
+ await page.waitForFunction(() => document.querySelector('#event-comments')?.textContent.includes('よろしくお願いします'));
+ check(await page.locator('#comment-input').inputValue() === '', '投稿したコメントは入力欄から消える');
+ check(await page.locator('.cell.occupied', { hasText: '合成参加者' }).count() === 1, '他の人の枠は占有表示のまま');
+
+ // ================= 3. サーバーの409（pickLimit／compatibility／capacity／phaseChanged）と再送 =================
+ // pickLimit：旧フェーズで持つ曲があると、画面は新しい曲だけを数えるが、サーバーは曲の集合で判定する。
+ const T3 = NAME + '３';
+ const e3 = await mkEntry(T3, { songs: ['A', 'B'], parts: ['Vo', 'Gt'], phases: [{ name: '受付', maxPicks: 1 }, { name: '前の受付', maxPicks: 5 }] });
+ const s3 = await slotMap(e3.E);
+ asAdmin(); const oldPhase = (await apiGet('/api/ui/events/' + e3.E + '/phases/editor')).phases.find(p => p.name === '前の受付').id; asNormal();
+ sql.prepare('UPDATE SongParts SET AssignedUserId = ?, PhaseId = ? WHERE Id = ?').run(ME, oldPhase, s3.m['A/Vo']);
+ await open(e3.E, T3);
+ await cell(s3.m['A/Gt']).click(); await cell(s3.m['B/Vo']).click();
+ const g3 = guard(e3.E);
+ await budget(); await submit.click(); await page.waitForSelector('#entry-error');
+ check((await errText()).includes('上限を超える') && (await errText()).includes('上限1曲') && await page.locator('.side .result').count() === 0 && guard(e3.E) === g3, 'pickLimit（409）：全件拒否・上限を表示・何も書かない');
+ check(await page.locator('#selection-list .chip').count() === 2 && await submit.isEnabled(), 'pickLimit後も選択を残して修正できる');
+ await page.locator('#selection-list [data-remove="' + s3.m['B/Vo'] + '"]').click();
+ await budget(); await submit.click(); await page.waitForSelector('.side .result');
+ check(!(await resultText()).includes('エラー') && owner(s3.m['A/Gt']).u === ME && lastBody().operationId !== bodies[bodies.length - 2].operationId, '選択を直して再送すると新しい operationId で成功');
+
+ // compatibility：同じ曲のGt＋Ba（楽器2つ）。
+ const T4 = NAME + '４';
+ const e4 = await mkEntry(T4, { songs: ['A', 'B'], parts: ['Vo', 'Gt', 'Ba'], phases: [{ name: '受付', maxPicks: 5 }] });
+ const s4 = await slotMap(e4.E);
+ await open(e4.E, T4);
+ await cell(s4.m['A/Gt']).click(); await cell(s4.m['A/Ba']).click(); await cell(s4.m['B/Vo']).click();
+ const g4 = guard(e4.E);
+ await budget(); await submit.click(); await page.waitForSelector('#entry-error');
+ check((await errText()).includes('兼務') && (await errText()).includes('A') && await page.locator('.side .result').count() === 0 && guard(e4.E) === g4, 'compatibility（409）：兼務違反の曲を示し、全件拒否・何も書かない');
+
+ // capacity：人数上限に達している。
+ const T5 = NAME + '５';
+ const e5 = await mkEntry(T5, { songs: ['A', 'B'], parts: ['Vo', 'Gt'], phases: [{ name: '受付', maxPicks: 2 }], capacity: 1 });
+ const s5 = await slotMap(e5.E);
+ await assignTo(e5.E, s5.m['B/Vo'], OTHER);
+ await open(e5.E, T5);
+ await cell(s5.m['A/Vo']).click();
+ const g5 = guard(e5.E);
+ await budget(); await submit.click(); await page.waitForSelector('#entry-error');
+ check((await errText()).includes('参加人数上限') && await page.locator('.side .result').count() === 0 && guard(e5.E) === g5, 'capacity（409）：人数上限を表示し、何も書かない');
+
+ // phaseChanged：画面を開いた後にフェーズが切り替わる。
+ const T6 = NAME + '６';
+ const e6 = await mkEntry(T6, { songs: ['A', 'B'], parts: ['Vo', 'Gt'], phases: [{ name: '第一', maxPicks: 2 }, { name: '第二', maxPicks: 2 }] });
+ const s6 = await slotMap(e6.E);
+ await open(e6.E, T6);
+ await cell(s6.m['A/Vo']).click();
+ asAdmin(); await phaseSet(e6.E, [{ name: '第一', maxPicks: 2 }, { name: '第二', maxPicks: 2 }], '第二'); asNormal();
+ const g6 = guard(e6.E);
+ await budget(); await submit.click(); await page.waitForSelector('#entry-error');
+ check((await errText()).includes('フェーズが切り替わった') && guard(e6.E) === g6 && await page.locator('.side .result').count() === 0, 'phaseChanged（409）：再読込を促し、何も書かない');
+ await page.waitForFunction(() => document.querySelector('.side .badge')?.textContent.includes('第二') && document.querySelectorAll('#selection-list .chip').length === 0);
+ check(await submit.isDisabled(), '再読込後は旧フェーズの選択を解除する');
+ await cell(s6.m['A/Vo']).click(); await budget(); await submit.click(); await page.waitForSelector('.side .result');
+ check(lastBody().phaseId === (await apiGet('/api/ui/events/' + e6.E)).phaseId && owner(s6.m['A/Vo']).u === ME, '新しいフェーズでは登録できる（phaseId は新しい実効フェーズ）');
+
+ // ================= 4. 注入した応答（エラーを成功表示しない・再送の operationId） =================
+ const T7 = NAME + '７';
+ const e7 = await mkEntry(T7, { songs: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'], parts: ['Vo'], phases: [{ name: '受付', maxPicks: -1 }] });
+ const s7 = await slotMap(e7.E);
+ await open(e7.E, T7);
+ await cell(s7.m['A/Vo']).click();
+ const g7 = guard(e7.E);
+ const stub = (status, body) => page.route('**/api/ui/events/*/registration', route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'x' }) }));
+ const cases = [
+  [409, { error: 'x', code: 'commentClosed' }, 'コメントの受付期限'],
+  [409, { error: 'x', code: 'phaseClosed' }, '受け付けていません'],
+  [409, { error: 'x', code: 'operationId' }, '別の内容で記録'],
+  [400, { error: 'x', code: 'answers' }, '設問への回答'],
+  [400, { error: 'x', code: 'comment' }, 'コメントは3文字以上'],
+  [403, { error: 'x' }, '権限'],
+  [404, { error: 'x' }, '見つからない'],
+  [422, { error: 'x' }, '判定できない'],
+  [429, { error: 'x' }, '操作が多すぎます'],
+ ];
+ for (const [status, body, text] of cases) {
+  await stub(status, body); const n = regPosts();
+  await submit.click(); await page.waitForSelector('#entry-error'); dropped();
+  await page.unroute('**/api/ui/events/*/registration');
+  check((await errText()).includes(text) && await page.locator('.side .result').count() === 0 && regPosts() === n, `${status}${body.code ? ' ' + body.code : ''}：エラーを表示し、成功・結果を表示しない`);
+  forget(/\/registration$/);
+  if (await page.locator('#selection-list .chip').count() === 0) await cell(s7.m['A/Vo']).click();
+ }
+ check(guard(e7.E) === g7, '注入したエラーの間、DBは変わらない');
+ // 結果不明（5xx・通信失敗）は同じ内容なら同じ operationId で再送し、内容を変えたら新しい operationId。
+ await stub(500, { error: 'x' }); await submit.click(); await page.waitForSelector('#entry-error'); const op500 = lastBody().operationId; dropped(); await page.unroute('**/api/ui/events/*/registration');
+ check((await errText()).includes('確認できません') && await page.locator('.side .result').count() === 0, '500：登録されたか確認できないことを示し、成功と表示しない');
+ await page.route('**/api/ui/events/*/registration', route => route.abort('failed'));
+ await submit.click(); await page.waitForFunction(() => document.querySelector('#entry-error')?.textContent.includes('通信に失敗')); const opNet = lastBody().operationId; dropped(); await page.unroute('**/api/ui/events/*/registration');
+ check(opNet === op500, '結果不明の再送は同じ operationId を使う');
+ await cell(s7.m['B/Vo']).click();
+ await page.route('**/api/ui/events/*/registration', route => route.abort('failed'));
+ await submit.click(); await page.waitForFunction(() => document.querySelector('#entry-error')?.textContent.includes('通信に失敗')); const opChanged = lastBody().operationId; dropped(); await page.unroute('**/api/ui/events/*/registration');
+ check(opChanged !== op500, '内容を変えたら新しい operationId');
+ check(guard(e7.E) === g7, '結果不明の間もDBは変わらない');
+ // 実際の再送：同じ内容なら同じ操作として成功する。
+ await budget(); await submit.click(); await page.waitForSelector('.side .result');
+ check(lastBody().operationId === opChanged && mine(e7.E) === 2, '結果不明の後の再送は同じ operationId で成功する');
+ // 不正な成功応答（形式違い）は成功と表示しない。
+ await cell(s7.m['C/Vo']).click();
+ await stub(200, { operationId: 'x', results: [] }); await submit.click(); await page.waitForSelector('#entry-error'); dropped(); await page.unroute('**/api/ui/events/*/registration');
+ check((await errText()).includes('確認できませんでした') && await page.locator('.side .result').count() === 0, '形式違いの200は成功と表示しない');
+
+ // ================= 5. 受付なし・Hidden・編集モード・保存場所・demo =================
+ const T8 = NAME + '８';
+ const e8 = await mkEntry(T8, { songs: ['A'], parts: ['Vo'], phases: [{ name: '受付', maxPicks: 0 }] });
+ await open(e8.E, T8);
+ check(await page.locator('.side h2').textContent().then(t => t.includes('受付していません')) && await page.locator('.cell.empty').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && await submit.isDisabled(), '受付なし（MaxPicks=0）は選択・登録を無効のまま');
+ check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ');
+ check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏登録') && t.includes('接続済み') && t.includes('観覧のみの申込み') && t.includes('まだ接続していません')), '案内文は演奏登録の接続済みと未接続の範囲を示す');
+ check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && t.includes('観覧のみの申込み') && t.includes('登録の解除')), '登録欄は観覧登録・解除などが未接続と明示');
+ // 編集モードでは登録しない。
+ asAdmin();
+ await page.reload(); await page.waitForSelector('#edit-event'); await page.locator('#edit-event').click(); await page.waitForSelector('#cancel-edit');
+ check(await submit.isDisabled() && (await submit.textContent()).includes('編集を保存してから参加登録') && await page.locator('.cell.empty').evaluateAll(bs => bs.every(b => b.disabled)), '編集モード中は登録を無効にする');
+ await page.locator('#cancel-edit').click(); asNormal();
+ // 定期再取得で入力が消えない（フォーカス中は再描画しない・状態はメモリに保持）。
+ await open(e1.E, T1);
+ await answerField(e1.Q['一言']).fill('入力途中'); await answerField(e1.Q['一言']).focus();
+ check(await page.evaluate(() => window.SemEventView.editing()), '入力欄にフォーカス中は定期再取得を止める（editing）');
+ await page.locator('body').click({ position: { x: 1, y: 1 } });
+ check(await answerField(e1.Q['一言']).inputValue() === '入力途中', '入力値は再描画しても保持される');
+ // demo：製品APIを呼ばず、従来のmock動作のまま。
+ check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/registration', { data: {} })).status()), 'demoに演奏登録APIは存在しない');
+ const demoCalls = []; reference.on('request', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) demoCalls.push(r.method() + ' ' + u.pathname); });
+ await reference.evaluate(() => { login('u1'); }); await reference.goto(demoBase + '/#/events/e1'); await reference.waitForSelector('[data-slot].empty');
+ await reference.locator('[data-slot].empty').first().click(); await reference.locator('#submit-entry').click();
+ await reference.waitForSelector('.result');
+ check((await reference.locator('.result').textContent()).includes('登録完了') && demoCalls.filter(c => /registration|\/api\/ui\//.test(c)).length === 0, 'demoは従来のmock動作で、製品APIを呼ばない');
+
+ check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0');
+ check(!logs.some(l => /registration|operationId|slotIds/.test(l)), 'consoleへ登録の内容を出さない');
+ console.log('  （登録要求 ' + stamps.length + '・書込み要求 ' + ipStamps.length + '）');
+};
+
+// 失敗時は呼び出し位置（スタック）を出す。入力値は合成データだけ。
+module.exports = async args => { try { await run(args); } catch (e) { console.log(String(e.stack).split('\n').slice(0, 6).join('\n')); throw e; } };

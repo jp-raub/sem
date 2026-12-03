@@ -645,4 +645,15 @@ for source_file in web.rglob('*.cs'):
 assert (root/'tests/Sem.EventEntry.Checks/AnswerChecks.cs').exists()
 assert 'dotnet run --project tests/Sem.EventEntry.Checks -c Release' in workflow
 assert (root/'docs/ui/EVENT-ENTRY-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventEntry.Checks/EntryChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ConcurrencyChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/EntryLimitChecks.cs').exists()
+# WP15 PR③b：演奏登録のUI接続（ProductUI/event-view.js）。送信先は登録API1本だけ・状態はメモリだけ（localStorage・模擬認証・ダミー値を使わない）・二重送信防止・
+# 失敗を成功表示しない・3文字未満のコメントを送らない・answersは有効な全設問をキー付きで送る・入力中／送信中は定期再取得を止める・未接続の機能は成功を偽らない。
+entry_ui=view[view.index('// ---- 本人の演奏登録（WP15 PR③b）'):view.index('// コメント下書きは同一文書の本人×イベントだけ。')]
+assert entry_ui.count("'registration'")==1 and entry_ui.count('fetch(')==0 and entry_ui.count('overviewSend(')==1  # 送信は共通のPOST部品（CSRF・同一オリジン）経由で、登録APIへだけ
+assert not _re3.search(r'localStorage|document\.cookie|indexedDB|Math\.random|\bmock|demo|\.db\b|setTimeout|setInterval',entry_ui)  # 端末保存・模擬動作・ダミー値・時限の成功表示を使わない
+assert 'if(!s||!s.open||s.busy||s.editing' in entry_ui and 's.busy=true' in entry_ui and 's.op=createUuid()' in entry_ui and 's.sig!==sig' in entry_ui  # 二重送信の防止・同じ内容は同じoperationId・内容を変えたら新しいoperationId
+assert 'enCount(text)' in entry_ui and 'if(n>=3)body.comment=text' in entry_ui and 'answers[q.id]=' in entry_ui and 'q.required&&!t' in entry_ui  # 3文字以上だけcomment・全設問をキー付きで送る・必須はUIで先にブロック
+assert 'const definite=r.status>=400&&r.status<500' in entry_ui and "s.error='サーバーでエラーが発生しました" in entry_ui and 'if(ok){' in entry_ui  # 成功表示は検証済みの200だけ
+assert "editing:()=>overviewScope!==null||enHold()" in view and 'enReset()' in view and "window.addEventListener('pagehide',()=>{closeCreate();enReset();})" in view  # 入力中・送信中は再取得しない・認証消失／画面離脱で状態を捨てる
+assert 'entry-scope' in entry_ui and '未接続です' in entry_ui  # 観覧登録・解除・回答のみの更新・代理登録は未接続と明示
+assert 'SEM_FOCUSED_EVENT_ENTRY' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_ENTRY: '1'" in workflow and (root/'scripts/event-entry-browser.cjs').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

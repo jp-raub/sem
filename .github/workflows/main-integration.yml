@@ -344,3 +344,11 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_QUESTIONS: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 演奏登録UI（空き枠の選択・設問回答・コメント同時投稿・先着負け・各409）を実製品ホスト・合成DB・仮想認証器で確認（観覧登録・解除・代理登録は未接続。実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_ENTRY: '1'
+        run: node scripts/product-authentication-browser.cjs
