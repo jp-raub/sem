@@ -11,6 +11,7 @@ public sealed class EventEntryOptions
 {
     public int IpPermitLimit { get; set; } = 120;
     public int RegisterUserPermitLimit { get; set; } = 20;
+    public int SpectateUserPermitLimit { get; set; } = 20;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -35,6 +36,9 @@ public static class EventEntryEndpoints
     const string Compatibility = "同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。";
     const string CommentClosed = "コメントの受付期間を過ぎています。コメントを外して登録してください。";
     const string Capacity = "参加人数の上限に達しているため登録できません。";
+    const string SpectatePhaseClosed = "現在は観覧の申込みを受け付けていません。";
+    const string Performer = "演奏者として登録済みのため、観覧には申し込めません。";
+    const string AlreadySpectator = "既に観覧を申し込んでいます。";
 
     public static IServiceCollection AddSemEventEntry(this IServiceCollection services)
     {
@@ -57,6 +61,12 @@ public static class EventEntryEndpoints
             try { await Register(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // 観覧申込み（WP16 PR①）。境界・流量（IP別は登録と同じ政策）・権限の確認順は演奏登録と同じ。
+        app.MapPost("/api/ui/events/{id}/spectator", async (HttpContext c, string id) =>
+        {
+            try { await Spectate(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -73,10 +83,14 @@ public static class EventEntryEndpoints
         }
     }
 
-    static async Task Register(HttpContext c, string id)
+    sealed record Entry(JsonDocument Document, AccountPasskeySession Session);
+
+    // 演奏登録・観覧申込みで共通の前段：no-store・クエリ拒否・境界（Origin／CSRF／本文）→通常セッション→ユーザー別の流量→権限・対象の確認（入力検査より先。不明・Hidden非管理者は同じ404）。
+    // 応答を書いて終えたときは null。呼び出し側は返された文書を破棄する。
+    static async Task<Entry?> Begin(HttpContext c, string id, string limiterKey, Func<EventEntryOptions, int> limit)
     {
         c.Response.Headers.CacheControl = "no-store";
-        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return null; }
         var service = c.RequestServices.GetRequiredService<EventEntryService>();
         var antiforgery = c.RequestServices.GetRequiredService<IAntiforgery>();
         var settings = c.RequestServices.GetRequiredService<AuthenticationSettings>();
@@ -85,18 +99,27 @@ public static class EventEntryEndpoints
         catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException)
         {
             await WriteInvalid(c, "body");
-            return;
+            return null;
         }
-        if (document is null) return;
-        using (document)
+        if (document is null) return null;
+        var session = await ProfileEditEndpoints.Session(c);
+        var o = c.RequestServices.GetRequiredService<IOptions<EventEntryOptions>>().Value;
+        if (session is null) { document.Dispose(); return null; }
+        if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter(limiterKey + session.UserId,
+                c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), limit(o), o.Window)) { document.Dispose(); await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return null; }
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) { document.Dispose(); return null; }
+        return new Entry(document, session);
+    }
+
+    static async Task Register(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-register:", o => o.RegisterUserPermitLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        var session = entry.Session;
+        using (entry.Document)
         {
-            var session = await ProfileEditEndpoints.Session(c);
-            if (session is null) return;
-            var o = c.RequestServices.GetRequiredService<IOptions<EventEntryOptions>>().Value;
-            if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("event-entry-register:" + session.UserId,
-                    c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.RegisterUserPermitLimit, o.Window)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
-            // 入力の検査より先に権限と対象を確認する（不明・Hidden非管理者は同じ404）。書込みでは同じトランザクション内で再確認する。
-            if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) return;
+            var document = entry.Document;
             EventEntryInput input;
             try { input = EventEntryRules.Parse(document.RootElement); }
             catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
@@ -126,17 +149,44 @@ public static class EventEntryEndpoints
         }
     }
 
-    static async Task WriteConflict(HttpContext c, EventEntryResult r)
+    static async Task Spectate(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-spectate:", o => o.SpectateUserPermitLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            EventSpectateInput input;
+            try { input = EventEntryRules.ParseSpectate(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.SpectateAsync(entry.Session, id, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    // 名前・ID・本文は返さない（件数と投稿の有無だけ）。
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = "registered", answersSaved = r.AnswersSaved, commentPosted = r.CommentPosted }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict: await WriteConflict(c, r, SpectatePhaseClosed); break;
+                case EventEntryStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
+                default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
+    static async Task WriteConflict(HttpContext c, EventEntryResult r, string phaseClosed = PhaseClosed)
     {
         c.Response.StatusCode = StatusCodes.Status409Conflict;
         switch (r.Code)
         {
             case "operationId": await c.Response.WriteAsJsonAsync(new { error = OperationConflict, code = r.Code }, c.RequestAborted); break;
             case "phaseChanged": await c.Response.WriteAsJsonAsync(new { error = PhaseChanged, code = r.Code, currentPhaseId = r.CurrentPhaseId }, c.RequestAborted); break;
-            case "phaseClosed": await c.Response.WriteAsJsonAsync(new { error = PhaseClosed, code = r.Code }, c.RequestAborted); break;
+            case "phaseClosed": await c.Response.WriteAsJsonAsync(new { error = phaseClosed, code = r.Code }, c.RequestAborted); break;
             case "pickLimit": await c.Response.WriteAsJsonAsync(new { error = PickLimit, code = r.Code, maxPicks = r.MaxPicks, currentSongs = r.CurrentSongs, requestedSongs = r.RequestedSongs }, c.RequestAborted); break;
             case "commentClosed": await c.Response.WriteAsJsonAsync(new { error = CommentClosed, code = r.Code }, c.RequestAborted); break;
             case "compatibility": await c.Response.WriteAsJsonAsync(new { error = Compatibility, code = r.Code, songIds = r.SongIds }, c.RequestAborted); break;
+            case "performer": await c.Response.WriteAsJsonAsync(new { error = Performer, code = r.Code }, c.RequestAborted); break;
+            case "already": await c.Response.WriteAsJsonAsync(new { error = AlreadySpectator, code = r.Code }, c.RequestAborted); break;
             default: await c.Response.WriteAsJsonAsync(new { error = Capacity, code = "capacity" }, c.RequestAborted); break;
         }
     }

@@ -602,7 +602,7 @@ en_code=''.join(l for l in en_service.splitlines(True) if not l.strip().startswi
 en_endpoint_code=''.join(l for l in en_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
 detail_endpoints=(web/'Runtime/EventDetailEndpoints.cs').read_text()
 assert 'app.MapSemEventEntry()' in detail_endpoints and 'services.AddSemEventEntry()' in detail_endpoints and 'EventEntry' not in program  # 実認証モードの既存の詳細読取の登録に載り、demoと製品Program.csには現れない
-assert en_endpoint_code.count('MapPost')==1 and en_endpoint_code.count('Map')==en_endpoint_code.count('MapPost')+en_endpoint_code.count('MapSemEventEntry') and '/api/ui/events/{id}/registration"' in en_endpoint_code
+assert en_endpoint_code.count('MapPost')==2 and en_endpoint_code.count('Map')==en_endpoint_code.count('MapPost')+en_endpoint_code.count('MapSemEventEntry') and '/api/ui/events/{id}/registration"' in en_endpoint_code and '/api/ui/events/{id}/spectator"' in en_endpoint_code  # 登録API（WP15）と観覧申込みAPI（WP16 PR①）の2本だけ
 for verb in ('MapGet','MapPut','MapDelete','MapPatch'):
     assert verb not in en_endpoint_code, verb  # 本人の解除・変更APIは作らない（管理者の解除はWP16）
 assert 'RequireRateLimiting(Policy)' in en_endpoint_code and 'Policy = "sem-event-entry"' in en_endpoint_code and 'IpPermitLimit { get; set; } = 120' in en_endpoint_code and 'RegisterUserPermitLimit { get; set; } = 20' in en_endpoint_code and '"event-entry-register:"' in en_endpoint_code
@@ -635,7 +635,7 @@ assert 'QuestionMax=50' in eq_code and 'ValueMax=2000' in eq_code and 'return nu
 assert not _re3.search(r'\bDisplayName\b|\bEmail\b|\bUserName\b|Users\b|Public\b|PublicText|Add\(|Remove|ExecuteUpdate|ExecuteDelete|SaveChanges|ILogger',eq_code)  # 氏名・メール・公開設定を選ばず、書かない
 # WP15 PR②：回答・コメントは登録と同じトランザクション（成功1件以上のときだけ）で書く。書込み経路は演奏登録サービスだけ・内容を監査／ログへ出さない・RequestHashに内容を含める・新migrationなし。
 assert 'EventQuestionAnswers.Add' in en_code and 'EventComments.Add' in en_code and 'CommentOpen(' in en_code and 'AnswersAction' in en_code and 'CommentAction' in en_code and 'Code: "answers"' in en_code and 'Code: "commentClosed"' in en_code
-assert en_code.index('var written = false')<en_code.index('EventQuestionAnswers.Add')<en_code.index('RegistrationOperations.Add')<en_code.index('SaveChangesAsync(ct) != expected')  # 回答・コメントは登録の書込み（成功1件以上の後）と同じ保存の中
+assert en_code.index('var written = false')<en_code.index('SaveAnswerRowsAsync(')<en_code.index('RegistrationOperations.Add')<en_code.index('SaveChangesAsync(ct) != expected')  # 回答・コメントは登録の書込み（成功1件以上の後）と同じ保存の中
 assert en_code.index('"commentClosed"')<en_code.index('x.AssignedUserId == null')  # 検査はSongPartsを書く前
 assert 'i.Answers' in en_code and 'i.Comment' in en_code and 'if (i.Answers is null && i.Comment is null) return baseHash' in en_code  # 内容をRequestHashへ含め、無い要求は従来の式
 for source_file in web.rglob('*.cs'):
@@ -645,6 +645,17 @@ for source_file in web.rglob('*.cs'):
 assert (root/'tests/Sem.EventEntry.Checks/AnswerChecks.cs').exists()
 assert 'dotnet run --project tests/Sem.EventEntry.Checks -c Release' in workflow
 assert (root/'docs/ui/EVENT-ENTRY-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventEntry.Checks/EntryChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ConcurrencyChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/EntryLimitChecks.cs').exists()
+# WP16 PR①：観覧申込みAPI（POST /api/ui/events/{id}/spectator）。登録と同じ境界・権限（入力検査より先）・BEGIN IMMEDIATE。回答・コメントの検査／保存は登録と共通の処理（重複実装しない）。
+# EventSpectators を書く経路は演奏登録サービス（登録＝観覧の解除、観覧申込み）だけ（上のループで検査。WP16 PR③の解除サービスはその時点で許可を足す）。内容は監査・ログ・応答へ出さない。新migrationなし。
+spec_code=en_code[en_code.index('async Task<EventEntryResult> SpectateCoreAsync'):]
+assert 'SpectateKeyPrefix = "spe:"' in en_code and 'Kind = "Spectate"' in en_code and 'ResultJson = "[]"' in en_code and 'SpectatorAction = "SpectatorRegistered"' in en_code and en_code.count('BeginTransaction(deferred: false)')==2
+assert spec_code.index('AuthorizeCoreAsync')<spec_code.index('StoredEventValid')<spec_code.index('SpectateKeyPrefix')<spec_code.index('Code: "phaseChanged"')<spec_code.index('Code: "phaseClosed"')<spec_code.index('CheckAnswersAndCommentAsync(')<spec_code.index('Code: "performer"')<spec_code.index('Code: "already"')<spec_code.index('Code: "capacity"')<spec_code.index('EventSpectators.Add(')<spec_code.index('BumpParticipantAsync(')<spec_code.index('SaveAnswerRowsAsync(')<spec_code.index('RegistrationOperations.Add')<spec_code.index('SpectatorAction')  # 判定の順序：権限→保存データ→冪等→フェーズ→回答・コメント→演奏者→申込み済み→人数上限→書込み
+assert 'MaxPicks' not in spec_code and 'BusinessNotification' not in spec_code and 'ExecuteDelete' not in spec_code and not _re3.search(r'AssignedUserId\s*=(?!=)',spec_code)  # 観覧は曲数上限を問わず、枠・通知・観覧の削除を書かない
+assert en_code.count('CheckAnswersAndCommentAsync(')==3 and en_code.count('SaveAnswerRowsAsync(')==3 and en_code.count('PeopleAsync(')==3 and en_code.count('BumpParticipantAsync(')==3  # 検査・保存・人数・参加状態は登録と観覧で共有（定義1＋呼出し2）
+assert 'SpectateUserPermitLimit { get; set; } = 20' in en_endpoint_code and '"event-entry-spectate:"' in en_endpoint_code and 'EventEntryRules.ParseSpectate' in en_endpoint_code and en_endpoint_code.index('Begin(c, id, "event-entry-spectate:"')<en_endpoint_code.index('ParseSpectate')<en_endpoint_code.index('SpectateAsync')
+assert 'AuthorizeAsync' in en_endpoint_code[en_endpoint_code.index('static async Task<Entry?> Begin'):en_endpoint_code.index('static async Task Register(')] and 'EventEntryService.SpectatorAction' in (web/'Runtime/EventAuditReader.cs').read_text()
+assert not _re3.search(r'\bDisplayName\b|\bEmail\b|ILogger',spec_code)  # 名前・メール・ログを持たない
+assert (root/'tests/Sem.EventEntry.Checks/SpectatorChecks.cs').exists() and (root/'docs/ui/EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md').exists() and 'SpectatorChecks.RunAsync' in (root/'tests/Sem.EventEntry.Checks/Program.cs').read_text()
 # WP15 PR③b：演奏登録のUI接続（ProductUI/event-view.js）。送信先は登録API1本だけ・状態はメモリだけ（localStorage・模擬認証・ダミー値を使わない）・二重送信防止・
 # 失敗を成功表示しない・3文字未満のコメントを送らない・answersは有効な全設問をキー付きで送る・入力中／送信中は定期再取得を止める・未接続の機能は成功を偽らない。
 entry_ui=view[view.index('// ---- 本人の演奏登録（WP15 PR③b）'):view.index('// コメント下書きは同一文書の本人×イベントだけ。')]

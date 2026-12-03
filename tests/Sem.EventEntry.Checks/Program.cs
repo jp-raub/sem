@@ -10,4 +10,5 @@ await ConcurrencyChecks.RunAsync();
 await EntryLimitChecks.RunAsync();
 await AnswerChecks.RunAsync();
 await QuestionReadChecks.RunAsync();
-Console.WriteLine($"演奏登録API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
+await SpectatorChecks.RunAsync(); // WP16 PR①：観覧申込みAPI（同時実行は ConcurrencyChecks.cs の末尾）
+Console.WriteLine($"演奏登録・観覧申込みAPI {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
