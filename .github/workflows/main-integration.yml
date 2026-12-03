@@ -93,6 +93,7 @@ jobs:
             dotnet run --project tests/Sem.InvitationAdministration.Checks -c Release
             dotnet run --project tests/Sem.AdminUsers.Checks -c Release
             dotnet run --project tests/Sem.EventOverview.Checks -c Release
+            dotnet run --project tests/Sem.Reception.Checks -c Release
           fi
   acceptance-browser:
     runs-on: ubuntu-24.04
