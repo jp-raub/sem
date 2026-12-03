@@ -295,6 +295,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: イベント詳細の自動再取得UI（5〜10秒間隔・非表示で停止／表示復帰で即時取得・選択と未送信入力の保持・他の人が確保した枠だけを解除してモーダル通知・失敗は黙って次回へ・編集modeでは停止）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境・複数端末の同時操作は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_REFRESH: '1'
+        run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
