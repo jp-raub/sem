@@ -1024,4 +1024,29 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name in ('ReceptionCompleteService.cs','ReceptionCancelService.cs'): continue
     assert 'SetProperty(r => r.CancelledAt' not in source_file.read_text() and 'SetProperty(x => x.CancelledAt' not in source_file.read_text(), source_file  # 取消の更新は取消サービスだけ
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('CancelChecks.cs','CancelConcurrencyChecks.cs','CancelLimitChecks.cs')) and all(n in (root/'tests/Sem.Reception.Checks/Program.cs').read_text() for n in ('CancelChecks.RunAsync','CancelConcurrencyChecks.RunAsync','CancelLimitChecks.RunAsync'))  # 検査が追随している
+# 当日進行の読取API（WP20 PR①）。GET1本・実認証モード（MapSemEventDetail経由）だけ・読取専用・TimeProviderのみ・参加者投影に管理者キーなし・ログなし。Sem.Storageは変更しない（既存表を読むだけ）。
+pg_reader=(web/'Runtime/ProgressReader.cs').read_text()
+pg_endpoints=(web/'Runtime/ProgressEndpoints.cs').read_text()
+pg_calc=(web/'Core/ProgressCalculator.cs').read_text()
+def pg_strip(text): return ''.join(l for l in text.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+pg_reader_code=pg_strip(pg_reader); pg_endpoint_code=pg_strip(pg_endpoints); pg_calc_code=pg_strip(pg_calc)
+assert 'app.MapSemProgress()' in detail_endpoints and 'services.AddSemProgress()' in detail_endpoints and 'Progress' not in program  # 実認証モードの既存の登録に載り、demoと製品Program.csには現れない
+assert pg_endpoint_code.count('MapGet(')==1 and all(x not in pg_endpoint_code for x in ('MapPost','MapPut','MapDelete','MapPatch')) and pg_endpoint_code.count('RequireRateLimiting(')==1 and 'Route = "/api/ui/events/{id}/progress"' in pg_endpoint_code  # GET1本だけ
+assert 'ProfileEditEndpoints.Session' in pg_endpoint_code and '"no-store"' in pg_endpoint_code and 'StatusCodes.Status404NotFound' in pg_endpoint_code and 'StatusCodes.Status422UnprocessableEntity' in pg_endpoint_code and 'StatusCodes.Status429TooManyRequests' in pg_endpoint_code and '"progress-read:"' in pg_endpoint_code and 'JsonPostBoundary' in pg_endpoint_code and 'Request.Host' not in pg_endpoint_code  # 通常セッション・no-store・同一404・IP＋ユーザー別の流量制限
+assert 'u.Enabled' in pg_reader_code and 'u.EmailConfirmed' in pg_reader_code and 'u.SecurityStamp == s.Stamp' in pg_reader_code and 'RevokedAuthSessions' in pg_reader_code and 'user.IsAdmin' in pg_reader_code and 'e.Admins.Any(x => x.UserId == s.UserId)' in pg_reader_code and 'phase.Kind == "Hidden" && !manage' in pg_reader_code and 'ClaimTypes' not in pg_reader_code and 'IsInRole' not in pg_reader_code  # 権限はDBで毎回確認（claimを信用しない）・Hiddenは管理者だけ
+for forbidden in ('SaveChanges','ExecuteUpdate','ExecuteDelete','.Add(','.Remove(','db.Audits','BeginTransaction(deferred: false)','FromSql','SqlQuery','ExecuteSql','BusinessNotification','ShorteningOperations','ProgressOperations','EventProgressStates.Add'):
+    assert forbidden not in pg_reader_code, forbidden  # GETは書き込まない（読取専用スナップショットだけ。進行状態も作らない）
+assert 'BeginTransaction(deferred: true)' in pg_reader_code and 'clock.GetUtcNow()' in pg_reader_code and 'TimeProvider clock' in pg_reader_code  # 読取専用トランザクション・時刻はTimeProviderだけ
+for source in (pg_reader_code, pg_endpoint_code, pg_calc_code):
+    assert 'DateTime.Now' not in source and 'DateTime.UtcNow' not in source and 'DateTimeOffset.Now' not in source and 'DateTimeOffset.UtcNow' not in source and 'Stopwatch' not in source  # 時刻をTimeProvider以外から取らない
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ内容を出さない
+for forbidden in ('.Email','NormalizedEmail','UserName','DisplayName','EventReceptions','EventAnswers','Note','TokenHash','ProtectedToken'):
+    assert forbidden not in pg_reader_code.replace('u.EmailConfirmed','').replace('r.TokenHash == s.SessionHash','') and forbidden not in pg_endpoint_code, forbidden  # 参加者名・メール・回答・受付メモ・トークンを読まない・返さない
+pg_manager_start=pg_endpoint_code.index('if (b.Manager is { } m)')
+pg_common_code=pg_endpoint_code[:pg_manager_start]
+for key in ('rows','nextAction','canRecord','artist','prepInput','shorten','estimable','proposal'):
+    assert key not in pg_common_code.split('var common =',1)[1], key  # 参加者にも出る共通の応答に管理者のキーを含めない（管理者のキーは if (b.Manager is { } m) の中だけ）
+assert 'EventShorteningPolicies.AsNoTracking()' in pg_reader_code and 'x.Scope == "Live"' in pg_reader_code and 'manage ?' in pg_reader_code  # 短縮方針は当日(Live)だけを管理者投影のときだけ読む
+assert 'migrationBuilder' not in pg_reader+pg_endpoints+pg_calc  # このPRはmigrationを持たない（Sem.Storageは変更しない）
+assert (root/'tests/Sem.Progress.Checks/ReadChecks.cs').exists() and (root/'tests/Sem.Progress.Checks/CalculatorChecks.cs').exists() and all(n in (root/'tests/Sem.Progress.Checks/Program.cs').read_text() for n in ('ReadChecks.RunAsync','CalculatorChecks.RunAsync')) and 'dotnet run --project tests/Sem.Progress.Checks -c Release' in workflow and (root/'docs/ui/EVENT-PROGRESS-CONNECTION.ja.md').exists() and 'EVENT-PROGRESS-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
