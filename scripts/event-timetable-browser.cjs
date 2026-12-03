@@ -276,7 +276,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const rawEditor = await (await context.request.get(base + '/api/ui/events/' + E1 + '/timetable/editor')).text();
  check(!rawEditor.includes(ME) && !rawEditor.includes('合成管理者') && rawEditor.includes('"registered":true'), '編集用取得は登録済みの真偽だけを返し、登録者のID・名前を返さない');
  await enter(E1);
- check((await rowTr('曲アルファ').locator('.cell.occupied').allTextContents()).join() === '登録済み' && await rowTr('曲アルファ').locator('.cell.occupied').isDisabled(), '登録済みの枠は「登録済み」とだけ表示（名前は出さない・操作不可）');
+ check((await rowTr('曲アルファ').locator('.cell.occupied').allTextContents()).join() === '合成管理者' && await rowTr('曲アルファ').locator('.cell.occupied').getAttribute('aria-pressed') === 'false' && await rowTr('曲アルファ').locator('.cell.occupied[data-slot]').count() === 1, '登録済みの枠は編集モードでは解除の選択用（WP16 PR④。名前は詳細の公開表示と同じ。編集用取得は名前を返さない）');
  await rowRef('曲アルファ').click(); await page.waitForSelector('#delete-modal-row');
  check(await part('Vo').locator('input').isDisabled() && await part('Vo').locator('input').isChecked() && (await part('Vo').textContent()).includes('🔒') && await part('Gt').locator('input').isEnabled(), '登録済みのパートはOFFにできない（disabled・🔒）');
  check(await page.locator('#delete-modal-row').isDisabled() && (await page.locator('.row-delete-area').textContent()).includes('登録者がいる曲は削除できません'), '登録者がいる曲は削除ボタンを無効にして理由を表示');

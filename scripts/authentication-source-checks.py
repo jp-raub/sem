@@ -466,7 +466,7 @@ for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockR
 assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in tt_ui and 'esc(r.title+' in tt_ui  # 曲名・アーティスト・パート名は文字として表示する
 assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
 assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
-assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
+assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
 assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
@@ -474,8 +474,8 @@ qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].s
 assert "'/questions/editor'" in qs_ui and "'questions',cache" in qs_ui and 'createUuid()' in qs_ui and 'overviewSend(' in qs_ui  # 保存・取得は製品APIだけ。operationIdはクライアントで生成し、CSRFは概要・フェーズ・タイムテーブルと同じ経路
 for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','db.Questions','innerText','insertAdjacentHTML','document.write','eval(','new Function','hasAnswers:q.value','answers'):
     assert forbidden not in qs_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わず、回答の値・回答者を扱わない
-assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run:c=>qsStep(q,c)" in view and ",'設問','担当管理者'].filter(n=>all[n])" in view  # 質問文は文字として表示・新規はid:null（クライアントはIDを作らない）・設問は担当管理者の直前（担当管理者が最後）
-assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','担当管理者']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問は最後・モーダルは専用の配線
+assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run:c=>qsStep(q,c)" in view and ",'設問','登録の解除','担当管理者'].filter(n=>all[n])" in view  # 質問文は文字として表示・新規はid:null（クライアントはIDを作らない）・設問→登録の解除→担当管理者（担当管理者が最後。解除はその直前）
+assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','担当管理者']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問→登録の解除→担当管理者の順・モーダルは専用の配線
 assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor' in view  # 編集modeの終了・失効で下書きを破棄し、区画は編集modeだけ
 assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
 # 担当管理者によるイベント設問管理API（WP13 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・設問IDの突き合わせ（消し忘れ＝削除にしない）・回答（EventQuestionAnswers）に書かない・値を読まない・SessionEvent.RowVersionを更新しない・物理削除しない・Auditsへ内容を書かない。
@@ -702,4 +702,20 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventReleaseService.cs': continue
     assert '"rel:"' not in source_file.read_text(), source_file  # 解除の操作記録を書く経路は解除サービスだけ
 assert (root/'tests/Sem.EventEntry.Checks/ReleaseChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ReleaseConcurrencyChecks.cs').exists() and (root/'docs/ui/EVENT-RELEASE-CONNECTION.ja.md').exists()
+# WP16 PR④：管理者による解除のUI接続。送信先は解除API1本（共通のPOST部品経由）・編集モードの下書き（メモリだけ）・理由モーダル・保存の連鎖は設問→登録の解除→担当管理者。
+# 要求は {operationId, batches:[{reason, slots:{枠ID:画面が見ていた登録者}, spectators}]}。成功は検証済みの200だけ・結果不明は同じoperationId／内容で再送・assignmentChangedは再取得して該当の下書きを外す。
+rl_ui_all=view[view.index('// ---- 管理者による登録の解除（WP16 PR④）'):view.index(' // ---- イベント限定管理者設定（WP14 PR②）')]
+rl_ui=''.join(l for l in rl_ui_all.splitlines(True) if not l.strip().startswith('//'))
+assert rl_ui.count("'releases'")==1 and view.count("'releases'")==1 and rl_ui.count('overviewSend(')==1 and rl_ui.count('fetch(')==0  # APIへの経路は1本（共通のPOST部品＝CSRF・同一オリジン）
+assert not _re3.search(r'localStorage|sessionStorage|document\.cookie|indexedDB|Math\.random|\bmock|demo|\.db\b|setTimeout|setInterval|console\.|[Ee]mail',rl_ui)  # 端末保存・模擬動作・ダミー値・時限の成功表示・メールを使わない
+assert rl_ui.count('b.reason')==rl_ui.count('esc(b.reason)')+rl_ui.count('reason:b.reason') and 'esc(b.reason)' in rl_ui  # 理由は常に文字として表示し、通信本文以外へ出さない（ログ・通知・HTML生挿入なし）
+assert "slots:Object.fromEntries(b.slots)" in rl_ui and "JSON.stringify({operationId:op,...payload})" in rl_ui and 'rlSave.sig!==sig' in rl_ui and 'rlSave.op=createUuid()' in rl_ui  # 対象表 {枠ID:登録者ID}・同じ内容は同じoperationId・内容を変えたら新しいoperationId
+assert "status===200&&rlOk(body,op,slots,spectators)" in rl_ui and "return{unknown:true" in rl_ui and "body?.code==='assignmentChanged'" in rl_ui and 'body.slotIds' in rl_ui and 'overviewSaved?.()' in rl_ui  # 成功は検証済みの応答だけ・結果不明・assignmentChangedは再取得して下書きから外す
+assert 'if([...reason].length>500)' in rl_ui and 'if(!reason){fail(rlFixed.empty)' in rl_ui and '理由を入力してください。' in rl_ui and '登録済みユーザーへの変更理由を入力してください。' in rl_ui and '理由（必須）' in rl_ui  # 理由モーダル（mockの文言）・空は拒否・500文字以内
+assert 's.batches.length>=20' in rl_ui and 'rlTargets(s)+slots.length+spectators.length>100' in rl_ui  # サーバーの上限（20件・100件）を先に示す
+assert "'設問','登録の解除','担当管理者'].filter(n=>all[n])" in view and view.index("'設問':q&&{run:c=>qsStep(q,c)")<view.index("'登録の解除':r&&{run:c=>rlStep(r,c)")<view.index("'担当管理者':a&&{run:c=>adStep(a,c)")  # 保存の連鎖：設問→登録の解除→担当管理者
+assert 'rlDirty()' in view and 'rlSave.unknown' in view and 'rlReset();' in view and 'releaseApply:rlApply' in view and 'closeRelease' in view and 'releaseApply' in adapter and 'closeRelease' in adapter and 'dataset.releaseEditor' in adapter  # 下書き・結果不明・モーダルの配線。編集modeを出れば破棄
+assert "editingOverview&&rl&&typeof s.userId==='string'?rlCell" in view and "section.className='panel spectator-management'" in rl_ui and 'managedSpectators' in view and 'data-remove-spectator' in rl_ui and '.cell.occupied[data-slot]' in rl_ui  # 編集mode＋管理権限のときだけ解除UI（閲覧・権限なしではプロフィール表示用のまま）
+assert '演奏枠の解除と観覧申込みの削除（理由つき）' in view and '登録者がいる曲の理由付き削除' in view and '管理者による代理登録' in view[view.index('id="detail-scope"'):view.index('id="detail-scope"')+700]  # 未接続の一覧は実態に合わせる（解除は接続済み・代理登録／登録者がいる曲の削除／通知は未接続）
+assert 'SEM_FOCUSED_EVENT_RELEASE' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_RELEASE: '1'" in workflow and (root/'scripts/event-release-browser.cjs').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
