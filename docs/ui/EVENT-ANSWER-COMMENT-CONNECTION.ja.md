@@ -1,13 +1,25 @@
 # 設問回答だけの更新・コメント投稿・コメント削除（WP17）
 
-台帳の完了条件：参加者が登録・観覧の申込みとは別に設問回答を更新でき、公開集計へ反映される。コメントのみの投稿はPR④でUIへ接続した。管理者によるコメント削除のサーバーAPIはPR⑤で追加し、UIは後続のPRで接続する。名前・回答本文・コメント本文を応答・監査・ログへ出さない。mockの根拠は `attendance.js`・`entry-refinement.js`・`domain.js`（読むだけ。固定mockは変更しない）。
+台帳の完了条件：参加者が登録・観覧の申込みとは別に設問回答を更新でき、公開集計へ反映される。コメントのみの投稿と管理者によるコメント削除がUIまで接続されている。名前・回答本文・コメント本文を応答・監査・ログへ出さない。mockの根拠は `attendance.js`・`entry-refinement.js`・`domain.js`（読むだけ。固定mockは変更しない）。
+
+## WP17 完了条件の接続状況（PR⑥時点）
+
+| 完了条件 | サーバーAPI | UI | 実ブラウザー検査 |
+|---|---|---|---|
+| 設問回答だけの更新（参加者・Customフェーズ。枠は変えない） | PR① `POST /api/ui/events/{id}/answers` | PR②（主ボタン `answers` モード） | `event-answer-comment-browser.cjs`（〔1〕〜〔5〕） |
+| 公開集計の即時更新（保存成功の直後に詳細を取り直して再描画） | 変更なし（詳細取得のたびに集計を計算） | PR② | 同上（〔2〕） |
+| コメントのみの投稿（フェーズ・参加を問わず期限内） | PR③ `POST /api/ui/events/{id}/comments` | PR④（主ボタン `comment` モード・独立モーダル） | 同上（〔6〕） |
+| 管理者によるコメント削除（全体管理者・担当管理者） | PR⑤ `POST /api/ui/events/{id}/comment-deletions` | **PR⑥（本書の現在の範囲。各コメントの「削除」ボタンと確認モーダル）** | `event-comment-delete-browser.cjs`（別step） |
+| 再送で削除済みコメントを作り直さない | PR③⑤（`CommentOperations` の冪等。投稿の再送は元の200） | 結果不明は同じ operationId で再送（投稿・削除とも） | サーバー検査 `CommentChecks.cs`・`CommentDeleteChecks.cs`／UIの再送は〔6〕・別step |
+
+未接続のまま（`#detail-scope` に明記）：管理者による代理登録・本人のコメントの編集・削除・削除の理由の入力と記録・通知・当日進行。**確認できないこと**：実機・実volume・公開環境、人の受入（いずれも未実施）。
 
 ## PR①：回答だけの更新のサーバーAPI
 
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/answers` 1本。`EventEntryService.AnswersOnlyAsync`、入力検査 `EventEntryRules.ParseAnswersOnly`、ユーザー別流量 `AnswersUserPermitLimit`。監査の表示名は既存の「設問への回答」「コメント投稿」を使う。
-- **含まない（未接続）**：UI（PR②で接続。下の節）／コメントのみの投稿のUI（PR④で接続。サーバーAPIはPR③で追加）／管理者によるコメント削除（PR⑤・⑥）／管理者による他人の回答の代理更新／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：UI（PR②で接続。下の節）／コメントのみの投稿のUI（PR④で接続。サーバーAPIはPR③で追加）／管理者によるコメント削除（PR⑤でサーバー、PR⑥でUIを接続）／管理者による他人の回答の代理更新／本人のコメントの編集・削除／通知。
 - 既存の保存モデルだけを使う（**新migrationなし**。`Sem.Storage` は変更しない）：`EventQuestionAnswers`・`EventComments`・`RegistrationOperations`（`Kind='Answers'`。列挙は既存）・`Audits`。
 - 回答・コメントの検査と保存（`CheckAnswersAndCommentAsync`・`SaveAnswerRowsAsync`）は演奏登録・観覧申込みと共通で、重複実装しない。`BEGIN IMMEDIATE` のトランザクション実行も共通の `InTransactionAsync` へ寄せた（登録・観覧の挙動は不変）。回答・コメントを書く経路は引き続き `EventEntryService` だけ。
 - 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
@@ -54,7 +66,7 @@
 ### 範囲
 
 - **含む**：既存の登録ボタン（`#submit-entry`）の `answers` モード、回答だけの更新の送信（`POST /api/ui/events/{id}/answers`。共通のPOST部品 `overviewSend` 経由で、登録・観覧と同じ送信関数）、成功後の詳細の取り直しと公開集計の即時再描画、409 `notParticipant` の文言、未接続の一覧（`#entry-scope`・`#detail-scope`）から「設問回答だけの更新」を外す。
-- **含まない（未接続）**：コメントのみの投稿のUI（PR④で接続。下の節）／管理者によるコメント削除（PR⑤・⑥）／管理者による代理登録／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：コメントのみの投稿のUI（PR④で接続。下の節）／管理者によるコメント削除（PR⑤でサーバー、PR⑥でUIを接続）／管理者による代理登録／本人のコメントの編集・削除／通知。
 
 ### モード条件
 
@@ -90,7 +102,7 @@ mockは、回答更新にコメントが付いているとき `postComment` が�
 
 - 実ブラウザー：`scripts/event-answer-comment-browser.cjs`（`SEM_FOCUSED_EVENT_ANSWER_COMMENT=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-focused` の専用step・上限3分）。モード条件（演奏者・観覧者・未参加・枠選択・`MaxPicks=0`・Custom以外・編集mode・設問なし・使用停止のみ）、必須ブロック（POSTなし）、本文の形、DBの値（回答・操作記録 `Kind=Answers`・登録パート不変）、成功直後の公開集計の変化（YES→NO の移動・空欄で未回答へ・公開テキストの行）、未送信コメントの保持と投稿時だけ空にする、実サーバーの409 `phaseChanged`／`notParticipant`／`commentClosed`、注入した409・400・403・404・422・429・500・通信失敗・形式違いの200、結果不明の再送の operationId、localStorageを使わない、名前・メールが通信に出ない、demoに回答APIがない。
 - 静的：`scripts/authentication-source-checks.py`（送信先は共通のPOST部品1経路・answersモード条件・`MaxPicks` を問わない・成功の検証・`slotIds` を送らない・未接続の一覧から外す）、`scripts/browser-ci-checks.py`（stepと上限）。
-- **確認できないこと**：実機・実volume・公開環境、人の受入。コメントのみの投稿のUIはPR④で接続した（下の節。同じ検査ファイルへ追記）。管理者によるコメント削除（PR⑤・⑥）は未接続（PR⑥で同じ検査ファイルへ追記する）。
+- **確認できないこと**：実機・実volume・公開環境、人の受入。コメントのみの投稿のUIはPR④で接続した（下の節。同じ検査ファイルへ追記）。管理者によるコメント削除（PR⑤・⑥）はPR⑥で接続した（別ファイル `event-comment-delete-browser.cjs`・別step）。
 
 ## PR③：コメントのみの投稿のサーバーAPI
 
@@ -142,7 +154,7 @@ mockは、回答更新にコメントが付いているとき `postComment` が�
 ### 範囲
 
 - **含む**：主ボタンの `comment` モード、独立モーダル「コメントのみ投稿」の「コメントを投稿」、どちらも `POST /api/ui/events/{id}/comments`（共通のPOST部品 `overviewSend` 経由。入口はこの2つだけ）、成功後の詳細の取り直し（コメント一覧の更新）、各エラーの表示、未接続の一覧（`#entry-scope`・`#detail-scope`）の更新。
-- **含まない（未接続）**：管理者によるコメント削除（PR⑤サーバー・PR⑥UI。`#detail-scope` に未接続と明記）／管理者による代理登録／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：管理者によるコメント削除（PR⑤サーバー・PR⑥UI。PR⑥で接続した）／管理者による代理登録／本人のコメントの編集・削除／通知。
 
 ### 主ボタンの `comment` モード（mockの `state()` に準拠）
 
@@ -186,14 +198,14 @@ mockの優先順は「編集mode（無効）→枠を選んだ（`parts`）→Cu
 - 実ブラウザー：`scripts/event-answer-comment-browser.cjs` の〔6〕（`SEM_FOCUSED_EVENT_ANSWER_COMMENT=1`。CIは `acceptance-browser-focused` の同じstep）。`comment` モードの条件（設問なしの演奏者・Viewフェーズ・枠選択との優先・編集mode）、モーダルの有効化条件（空白だけ・trim後2文字・絵文字のコードポイント数）、×／Escape／キャンセルでPOSTなし、送信中は閉じず二重クリックでも1回、本文の形、DBの値（コメント・`CommentOperations`・監査・登録と回答は不変）、一覧への反映、トースト、非参加者・Viewフェーズでも投稿可、注入した409・400・403・404・422・429・500・通信失敗・形式違いの200・401、再送の operationId（本文を変えたら新しい値）、実サーバーの409 `commentClosed`、localStorage不使用、名前・メールが通信に出ない、demoにコメントAPIがない。読取（IP別180回/分）を使い切らないよう、画面を開く前に直近の読取数を見て待つ。
 - `scripts/comment-editor-browser.cjs`（main jobの区画）：「POSTなし・未接続」を「×・Escape・キャンセルを含む入力・取消・保持ではPOSTなし、投稿ボタンでだけPOST1回」へ改めた。
 - 静的：`scripts/authentication-source-checks.py`（送信先は共通のPOST部品経由の2入口・本文の形・成功の検証・モードの優先順・未接続の一覧から外す）。
-- **確認できないこと**：実機・実volume・公開環境、人の受入。管理者によるコメント削除（PR⑤・⑥）は未接続。
+- **確認できないこと**：実機・実volume・公開環境、人の受入。管理者によるコメント削除はPR⑥で接続した（下の節）。
 
-## PR⑤：管理者によるコメント削除のサーバーAPI（本書の現在の範囲）
+## PR⑤：管理者によるコメント削除のサーバーAPI
 
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/comment-deletions` 1本。`EventEntryService.DeleteCommentAsync`、入力検査 `EventEntryRules.ParseCommentDelete`、ユーザー別流量 `CommentDeleteUserPermitLimit`、本文上限 `EventEntryEndpoints.CommentDeleteBodyLimit`（4KiB）。監査は新しい `CommentDeleted`（表示名「コメント削除」。`EventAuditReader` に追加。mock `management.js` の表示名と一致）。
-- **含まない（未接続）**：UI（PR⑥。各コメントの削除ボタン・確認モーダルは未接続のまま）／削除の理由の記録／本人のコメントの編集・削除／通知。
+- **含まない（未接続）**：UI（PR⑥で接続。下の節）／削除の理由の記録／本人のコメントの編集・削除／通知。
 - **新migrationなし**。`EventComments`（物理削除）・`CommentOperations`（`Kind='Delete'`。CommentIdに外部キーなし）・`Audits` だけを書く。`EventComments` を消す経路は `EventEntryService` のこの1本だけ、`CommentOperations` を書く経路は `EventEntryService` だけ（静的検査）。
 - 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
 
@@ -234,3 +246,38 @@ mockの優先順は「編集mode（無効）→枠を選んだ（`parts`）→Cu
 ### 仮判断
 
 流量は30回/分、本文上限は4KiB、削除対象なしは200 `already`（記録しない）、冪等の再送は元の成功を返す、同じ操作番号でも操作者が違えば別の操作、削除の理由は記録しない、保存データが判定できないイベントは管理者に422（一般利用者には同じ404）。
+
+## UI接続（WP17 PR⑥：管理者によるコメント削除）
+
+`src/Sem.Web/ProductUI/event-view.js`（コメント一覧の「削除」ボタン、確認モーダル `cdOpen`、送信 `commentDeleteSubmit`、失敗の表示 `cdFail`）と `ProductUI/authentication.js`（モーダルの送信・閉じる・切替の配線）。**固定mock（`wwwroot/`）・サーバー・`Sem.Storage` は変更しない**（サーバーAPIはPR⑤）。mockの根拠は `app.js` の `button.danger[data-delete-comment]`「削除」・確認モーダル「コメントを削除」／「このコメントを削除しますか？」／「削除する」・`admin(e)`（読むだけ）。
+
+### 範囲
+
+- **含む**：詳細の `canManage`（全体管理者または担当管理者）のときだけ、各コメントに `button.danger[data-delete-comment]`「削除」（**編集modeでも出す**。mock準拠）。押すと確認モーダル、「削除する」で `POST /api/ui/events/{id}/comment-deletions`（共通のPOST部品 `overviewSend` 経由。入口はこの1つだけ）を**即時に1回**（下書きにしない）。成功後は結果表示（`deleted`＝トースト「コメントを削除しました」／`already`＝「既に削除されています」）と詳細の取り直し（コメント一覧の更新）。各エラーの表示。詳細DTOの `comments[].id`（GUID）を `valid()` で検査する（形が違えば詳細ごと拒否）。
+- **含まない（未接続）**：削除の理由の入力と記録（mockにもない）／本人のコメントの編集・削除／通知／管理者による代理登録。`#detail-scope` にその旨を明記し、未接続の一覧から「管理者によるコメント削除」を外した。
+- 権限のない人（一般利用者・別イベントの担当管理者）にはボタンを出さない。直接APIを呼んでも404（PR⑤）で、コメントは消えない。
+
+### 送信の規則
+
+- 本文：`{operationId, commentId}` の2項目だけ。名前・メール・コメント本文は通信・ログへ出さない（確認モーダルにも本文を出さない）。
+- 二重送信防止：送信中は「削除する」・キャンセルを無効にし（`aria-busy`）、×・Escape・背景では閉じない（`createBusy()` に含める）。キャンセル・×・EscapeではPOSTしない。
+- operationId：コメントIDごとにメモリへ保持する。結果不明（通信失敗・5xx・形式違いの200）では保持し、確認モーダルを開き直しても同じコメントなら同じ operationId で再送する（削除済みか確認でき、作り直しも起きない）。別のコメントは新しい operationId。確定した4xx・成功・401・本人の変更で破棄する。端末ストレージ（localStorage／sessionStorage）・Cookieは使わない。
+- 成功の判定：`status===200`・項目が `operationId` と `status` だけ・`operationId` 一致・`status` が `deleted` か `already`。形式違いの200は成功にせず、「削除されたかどうかを確認できません」と再送の案内を示す。
+- 成功後：モーダルを閉じてトースト、`overviewSaved()`（詳細の取り直し）で一覧を更新する。
+
+### エラー表示
+
+409 `operationId`（別の内容で記録済み。何も削除していない）／400（入力内容を受け付けられない）／401（ログインへ戻し、operationId を消す）／403・404（権限を失った可能性。「削除する」を無効にして文言を示し、モーダルを閉じたときに詳細を取り直して削除ボタンを消す）／422／429。5xx・通信失敗・形式違いの200は「確認できません」と再送の案内（キャンセルする場合は先にコメント一覧を確認する）。
+
+### 仮判断
+
+- 編集mode中も削除ボタンを出す（mock準拠）。保存処理の送信中（`overviewSave.busy`）だけ無効にする。
+- 403／404 の確定した失敗では、その場で画面を取り直さず（取り直すと開いているモーダルの状態が `refresh` の `cancel()` で消える）、モーダルを閉じたときに取り直す。×・Escapeで閉じた場合は取り直さない（次の操作・再読み込みで更新される）。
+- 同じコメントの結果不明の再送は、確認モーダルを開き直しても同じ operationId（本文の署名はなく、対象のコメントIDだけが内容）。
+
+### 検査
+
+- 実ブラウザー：`scripts/event-comment-delete-browser.cjs`（`SEM_FOCUSED_EVENT_COMMENT_DELETE=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-focused` の専用step・上限3分。`event-answer-comment-browser.cjs` は読取の流量制限（IP別180回/分）の待ちで所要が約2分40秒になったため、削除は別ファイル・別stepに分けた。補助関数は同名のものと同じ形）。ボタンの出る条件（全体管理者・担当管理者・編集modeでも／一般・非担当は出ず直接APIも404でコメントは消えない）、確認モーダルの文言、キャンセル・×・EscapeでPOSTなし、送信中は閉じず二重クリックでも1回、本文は `commentId,operationId` だけ、DB（該当コメントだけが消え、他のコメント・他のイベントのコメントは残る。操作記録 Kind=Delete・64桁・`cmd:`、監査 `CommentDeleted` は1件で本文・名前なし）、トーストと一覧の更新、`already`（他の管理者が先に削除。何も記録しない）、注入した 409 operationId／400×2／422／429／403／404／500／通信失敗／形式違いの200×5／401、結果不明の再送の operationId（確認モーダルを開き直しても同じ・別コメントは新しい）、全体管理者の編集modeでの削除、localStorage不使用・名前メール本文が通信に出ない・consoleに出さない・demoにAPIなし。
+- 静的：`scripts/authentication-source-checks.py`（送信先は共通のPOST部品経由の1入口・本文の形・成功の検証・`canManage` 条件・`comments[].id` 検査・未接続の一覧から外す）、`scripts/browser-ci-checks.py`（新stepの配置・上限・キー一覧・node呼び出し数）。
+- 検査用の固定合成データ：`tests/Sem.Authentication.Fixture/EventDetailFixture.cs` のコメントIDを、GUID形式（`00000000-0000-4000-8000-0000000000c1`）へ変えた（`valid()` の形検査のため。表示・既存の検査に影響なし）。
+- **確認できないこと**：実機・実volume・公開環境、人の受入。CI上の所要・不安定さ（ローカル実測のみ）。削除の理由・本人の編集削除・通知は未接続。
