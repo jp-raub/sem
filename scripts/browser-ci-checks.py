@@ -34,7 +34,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('upload-artifact', head)
         runs = re.findall(r'dotnet run --project (tests/Sem\.[A-Za-z.]+\.Checks) -c Release', head)
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 26)
+        self.assertEqual(len(runs), 27)
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 if 'dotnet run --project' in stage:

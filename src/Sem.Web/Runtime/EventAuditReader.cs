@@ -42,6 +42,8 @@ public static class EventAuditReader
         [EventQuestionEditService.BodyVisibilityAction] = "設問本文公開変更",
         [EventAdminAssignService.GrantedAction] = "イベント管理者追加",
         [EventAdminAssignService.RevokedAction] = "イベント管理者解除",
+        [EventEntryService.RegisteredAction] = "演奏登録",
+        [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
     };
 
     public static string ActionLabel(string action) => ActionLabels.GetValueOrDefault(action, OtherAction);

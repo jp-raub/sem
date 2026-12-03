@@ -590,4 +590,39 @@ assert "'/phases/editor'" in phase_ui and "'phases'" in phase_ui and 'phaseVersi
 assert 'localStorage' not in phase_ui and 'sessionStorage' not in phase_ui and 'phase-clock' not in phase_ui and '日時で再評価' not in phase_ui and 'evaluate-phases' in phase_ui and '自動判定に戻す' in phase_ui  # Web Storage・デモ時計を使わず「自動判定に戻す」へ置き換え
 assert '${esc(p.name)}' in phase_ui and '${esc(s.error)}' in phase_ui and 'eval(' not in phase_ui and 'insertAdjacentHTML' not in phase_ui  # 名前・フェーズ名は文字として表示する
 assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').read_text().count('UI接続')>=1  # UI接続の節（仮判断・片方成功時の表示）を文書へ記す
+# 演奏登録API（WP15 PR①）。POST 1本・実認証モード（MapSemEventDetail経由）だけ・権限をDBで毎回確認・不明／Hidden非管理者は404・BEGIN IMMEDIATE＋AssignedUserId IS NULL の条件付き更新と行数確認・
+# 登録APIの中身（SongParts.AssignedUserIdの書込み）はこのサービスだけ・Auditsへ内容を書かない・ログを出さない・解除／変更APIと通知は持たない。
+import re as _re3
+en_service=(web/'Runtime/EventEntryService.cs').read_text()
+en_endpoints=(web/'Runtime/EventEntryEndpoints.cs').read_text()
+en_code=''.join(l for l in en_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+en_endpoint_code=''.join(l for l in en_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+detail_endpoints=(web/'Runtime/EventDetailEndpoints.cs').read_text()
+assert 'app.MapSemEventEntry()' in detail_endpoints and 'services.AddSemEventEntry()' in detail_endpoints and 'EventEntry' not in program  # 実認証モードの既存の詳細読取の登録に載り、demoと製品Program.csには現れない
+assert en_endpoint_code.count('MapPost')==1 and en_endpoint_code.count('Map')==en_endpoint_code.count('MapPost')+en_endpoint_code.count('MapSemEventEntry') and '/api/ui/events/{id}/registration"' in en_endpoint_code
+for verb in ('MapGet','MapPut','MapDelete','MapPatch'):
+    assert verb not in en_endpoint_code, verb  # 本人の解除・変更APIは作らない（管理者の解除はWP16）
+assert 'RequireRateLimiting(Policy)' in en_endpoint_code and 'Policy = "sem-event-entry"' in en_endpoint_code and 'IpPermitLimit { get; set; } = 120' in en_endpoint_code and 'RegisterUserPermitLimit { get; set; } = 20' in en_endpoint_code and '"event-entry-register:"' in en_endpoint_code
+assert 'BodyLimit = 16 * 1024' in en_endpoint_code and 'JsonPostBoundary.ReadAsync' in en_endpoint_code and 'ProfileEditEndpoints.Session' in en_endpoint_code and '"no-store"' in en_endpoint_code and 'StatusCodes.Status404NotFound' in en_endpoint_code and 'StatusCodes.Status422UnprocessableEntity' in en_endpoint_code and 'StatusCodes.Status429TooManyRequests' in en_endpoint_code
+assert en_endpoint_code.index('AuthorizeAsync')<en_endpoint_code.index('EventEntryRules.Parse')<en_endpoint_code.index('RegisterAsync')  # 権限確認→入力検査→登録
+assert 'u.IsAdmin' in en_code and 'x.Admins' in en_code and 'u.Enabled' in en_code and 'u.EmailConfirmed' in en_code and 'u.SecurityStamp == s.Stamp' in en_code and 'RevokedAuthSessions' in en_code and 'EventListReader.Effective' in en_code and 'phase.Kind == "Hidden" && !manage' in en_code  # 権限・閲覧可否は毎回DB
+assert 'BeginTransaction(deferred: false)' in en_code and 'RollbackAsync' in en_code and 'x.AssignedUserId == null' in en_code and 'ExecuteUpdateAsync' in en_code and 'rows == 1' in en_code and 'x.RowVersion + 1' in en_code  # BEGIN IMMEDIATE・条件付き更新・行数確認・行版+1
+assert 'KeyPrefix = "reg:"' in en_code and 'RegistrationOperations' in en_code and 'Kind = "Register"' in en_code and 'new RegistrationOperation' in en_code and 'RequestHash' in en_code and 'EventSpectators' in en_code and 'EventParticipantStates' in en_code
+assert 'new Audit {' in en_code and all(w not in ' '.join(m.split('}',1)[0] for m in en_code.split('new Audit {')[1:]) for w in ('DisplayName','Email','Name','Title','Text','Category'))  # Auditsへ内容・名前・メールを書かない
+for forbidden in ('BusinessNotification','ILogger','LogInformation','LogWarning','LogError','Console.','FromSql','SqlQuery','ExecuteSql','Songs.Add','EventPartDefinitions.Add','SessionEvents.Add'):
+    assert forbidden not in en_code and forbidden not in en_endpoint_code, forbidden  # 通知・ログ・生SQL・概要／定義／曲の書込みを持たない
+assert not _re3.search(r'\.Email\b|\.UserName\b|\bEmail\s*=|DisplayName', en_code) and 'DisplayName' not in en_endpoint_code  # 名前・メールを選択・返却しない
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts): continue
+    text=source_file.read_text()
+    if source_file.name!='EventEntryService.cs':
+        assert not _re3.search(r'AssignedUserId\s*=(?!=)|SetProperty\([^)]*AssignedUserId',text), source_file  # SongParts.AssignedUserIdを書く経路は演奏登録（EventEntryService）だけ
+        assert '"reg:"' not in text and 'RegistrationOperations.Add' not in text and not _re3.search(r'EventSpectators\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file
+        assert not _re3.search(r'SongParts\s*\.[^;]*ExecuteUpdate',text), source_file  # 枠の更新は演奏登録だけ
+timetable_service=(web/'Runtime/EventTimetableEditService.cs').read_text()
+assert 'x.AssignedUserId == null).ExecuteDeleteAsync' in timetable_service and 'registered-part' in timetable_service and 'registered-song' in timetable_service  # タイムテーブル編集は登録済みの枠を消さない（未登録の枠だけ条件付きで削除）
+detail_reader=(web/'Runtime/EventDetailReader.cs').read_text()
+assert 'string PhaseId,string SelfState' in detail_reader and '"performer"' in detail_reader and '"spectator"' in detail_reader and 'StoredEventValid' in detail_reader and 'StoredEventValid' in en_code  # 詳細のDTOへ実効フェーズIDと本人の状態・保存データの判定基準は共通
+assert 'dotnet run --project tests/Sem.EventEntry.Checks -c Release' in workflow
+assert (root/'docs/ui/EVENT-ENTRY-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventEntry.Checks/EntryChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ConcurrencyChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/EntryLimitChecks.cs').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

@@ -48,6 +48,7 @@ jobs:
             dotnet run --project tests/Sem.EmailChange.Checks -c Release
             dotnet run --project tests/Sem.PasskeyRecovery.Checks -c Release
             dotnet run --project tests/Sem.PasskeyRecovery.Complete.Checks -c Release
+            dotnet run --project tests/Sem.EventEntry.Checks -c Release
           fi
           python3 scripts/cd/release_gate_checks.py
           python3 scripts/cd/updater_checks.py
