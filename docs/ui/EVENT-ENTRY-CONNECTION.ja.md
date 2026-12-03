@@ -1,23 +1,23 @@
-# 演奏登録（WP15 PR①：サーバーAPI）
+# 演奏登録（WP15 PR①：サーバーAPI／PR②：回答・コメントの同時保存）
 
-台帳の完了条件：通常セッションの本人が、空き枠を複数選んで一括で演奏登録でき、先着・曲数上限・兼務・人数上限・冪等性をサーバーが保証し、名前・メールを応答・監査へ出さない。**PR①（本書）はサーバーAPIと合成検査まで**で、UI接続はPR③、PR②は別途（台帳に従う）。
+台帳の完了条件：通常セッションの本人が、空き枠を複数選んで一括で演奏登録でき、先着・曲数上限・兼務・人数上限・冪等性をサーバーが保証し、名前・メールを応答・監査へ出さない。**PR①はサーバーAPIと合成検査まで**、**PR②（本書の「回答・コメントの同時保存」節）は同じ要求で回答とコメントを同じトランザクションで保存する**。UI接続はPR③。
 
 ## 範囲
 
 - **含む**：本人による演奏登録（`SongParts` の空き枠の確保）1本のAPI。登録に成功した本人の観覧の解除（観覧→演奏の切替）。詳細の読取DTOへの `phaseId`・`selfState` の追加。監査ログの表示名2件。
-- **含まない（未接続）**：回答（イベント設問への回答）／コメント／観覧の登録・解除／**管理者による代理登録・解除（WP16）**／**本人の自己解除・変更API（作らない）**／通知（`BusinessNotifications` は書かない）／UI（PR③）。
+- **含まない（未接続）**：回答だけ・コメントだけの更新（登録を伴わない投稿。独立コメントUIの保存は未接続／回答の更新はWP17）／観覧の登録・解除／**管理者による代理登録・解除（WP16）**／**本人の自己解除・変更API（作らない）**／通知（`BusinessNotifications` は書かない）／UI（PR③）。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**）：`SongParts`・`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`・`Audits`。`Sem.Storage` は変更しない。
 - 新規 `Runtime/EventEntryService.cs`・`EventEntryEndpoints.cs`。サービスは `AddSemEventEntry()`（`AddSemEventReads` から登録）、エンドポイントは `MapSemEventEntry()`（`MapSemEventDetail` から登録）。**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
 
 ## API
 
-`POST /api/ui/events/{id}/registration`。共通のPOST境界（`JsonPostBoundary`：POST・CSRF・Origin・Content-Type・本文16KiB・厳格JSON）＋IP別 `sem-event-entry` ＋ユーザー別 `RegisterUserPermitLimit`。クエリ文字列は400。応答は全て no-store。
+`POST /api/ui/events/{id}/registration`。共通のPOST境界（`JsonPostBoundary`：POST・CSRF・Origin・Content-Type・本文320KiB（PR①は16KiB）・厳格JSON）＋IP別 `sem-event-entry` ＋ユーザー別 `RegisterUserPermitLimit`。クエリ文字列は400。応答は全て no-store。
 
 ```json
 {"operationId":"<GUID(D)>","phaseId":"<画面が見ていた有効フェーズのID>","slotIds":["<SongParts.Id>"]}
 ```
 
-キーは厳密に照合し、余分・重複・欠落・型違いは400 `body`。
+キーは厳密に照合し、余分・重複・欠落・型違いは400 `body`（任意の `answers`・`comment` は後述のPR②）。
 
 応答200：
 
@@ -94,3 +94,37 @@
 ## 検査
 
 `tests/Sem.EventEntry.Checks`（実HTTP経路・合成DB・偽の時計。`main-integration` の前半job `integration-checks` に載る）。`EntryChecks.cs`（権限・入力・フェーズ・曲数・兼務・部分成功・人数・冪等・監査・タイムテーブル編集との整合・DTO・強制失敗の巻き戻し・422）、`ConcurrencyChecks.cs`（`Task.WhenAll` による同じ枠の同時登録20回・重なる一括登録・同一本人の並行要求・同じ操作番号の同時送信・最終の人数枠・観覧→演奏の切替）、`EntryLimitChecks.cs`（流量・本文上限）。`scripts/authentication-source-checks.py` に配置境界（登録APIが製品 `Program.cs` に現れない・BEGIN IMMEDIATE・`AssignedUserId == null` の条件付き更新と行数確認・`SongParts.AssignedUserId` を書く経路が登録サービスだけ・Auditsへ内容を書かない・ログを出さない）を追加した。
+
+
+## 回答・コメントの同時保存（WP15 PR②）
+
+同じ `POST /api/ui/events/{id}/registration` の要求へ、任意項目 `answers`・`comment` を足した。**登録が1件以上成功したときだけ、同じ BEGIN IMMEDIATE のトランザクションで保存する**。全件拒否（409）・成功0件（taken／already／unavailable だけ）・入力不正・途中失敗では回答もコメントも書かない。**新migration・新規一意制約なし**（既存の `EventQuestionAnswers`・`EventComments` を使う）。
+
+```json
+{"operationId":"…","phaseId":"…","slotIds":["…"],"answers":{"<設問ID>":"YES","<設問ID>":"自由記述"},"comment":"コメント本文"}
+```
+
+- **後方互換**：`answers`・`comment` が無い要求は従来どおり（応答の項目も増えない）。どちらかを送った要求にだけ、応答へ `answersSaved`（要求した回答の件数）・`commentPosted`（コメントを保存したか。成功0件のときは0・false）を足す。回答・コメントの本文は応答に含めない。
+- **`answers`**：設問IDをキーにしたオブジェクト（最大50件・IDは1〜128字）。値は文字列で、trim後2000文字以内。改行・タブは許し、その他の制御文字・孤立サロゲートは拒否する。空文字は「未回答」（既存の回答は `NULL` へクリア。回答の行が無ければ作らない）。キーの重複・型違い・null・配列は400 `answers`。
+- **`comment`**：文字列。trim後 **3〜2000コードポイント**（モデルの CHECK `length(trim(Body))>=3` と独立コメント入力の規則）。足りない・超過・空白だけ・不正文字は400 `comment`。
+- 設問の検査（書込み前・DB照合。違反は全体を400 `answers`）：削除・使用停止の設問、他イベントの設問、存在しないIDは拒否（**未知の設問IDは400**）／YES/NO形式は `""`・`YES`・`NO` だけ／**必須の設問は「今回の回答、無ければ保存済みの自分の回答」が空でないこと**（保存済みなら送り直さなくてよい）。送らなかった設問の回答は変えない。
+- コメントの期限：詳細の `canComment` と同じ規則（日本時間の開催日の終わりまで。全体・担当管理者は例外）。過ぎていれば**全体を拒否して**409 `commentClosed`（コメントを外して送り直す）。期限内外とも、コメントなしの要求は影響を受けない。
+- 順序：…フェーズ照合の後・保存データ判定（422）の前に、回答・コメントの検査（400／409 `commentClosed`）を行う。冪等の照合（同じ操作の再送）は、その前に行うので、再送は期限後でも元の結果を返す。
+- **冪等**：`RequestHash` に回答（設問ID順）とコメントの内容も含める（trim後の値）。同じ内容の再送は元の結果（保存の再実行なし）、**別内容は409 `operationId`**。回答・コメントが無い要求のハッシュは PR① と同じ式なので、PR①で記録した操作の再送は成立する。回答なしで登録済みの操作番号に回答を足した要求は別内容（409）。
+- **監査**：`Audits` に、値が変わった回答があれば `EventAnswersUpdated`（`EntityId`＝イベントID・1行）、コメントを保存すれば `CommentCreated`（`EntityId`＝イベントID・1行）を、登録の監査と同じコミットで書く。**回答・コメントの本文、設問ID、氏名は書かない**（件数でもなく種類だけ）。監査ログ閲覧の表示名は「設問への回答」「コメント投稿」。ログは出さない。
+- コメントの削除後の再送で復活しないこと：元の操作の記録（`RegistrationOperations`）が残るので再送は保存を再実行しない。`CommentOperations`（将来の独立コメント投稿API用）は書かない。
+- 本文上限：回答（最大50件×2000文字、日本語で約300KB）を受けるため **16KiB → 320KiB** へ上げた（他の項目の構造検査は変わらない。上限超過は413）。
+
+### mock（`domain.js` の `register()`）との差
+
+- mockは「必須の回答がなければ登録しない」「回答は有効な全設問を空も含めて上書き」「コメントが3文字未満なら**黙って無視**して登録だけ成功」「曲数上限は枠別の部分成功」。サーバーは、回答は送った設問だけを更新し（必須は保存済みでも満たす）、**コメントが3文字未満なら400**（黙って捨てない）、未知・停止中の設問IDは400。PR③のUIは3文字未満のコメントを送らない。
+- mockの「設問回答だけを更新」（カスタムフェーズ中の回答のみの更新）と、コメントだけの投稿は**本APIの範囲外**（成功0件の要求は何も書かない）。
+- mockの `EventAnswersUpdated`／`CommentCreated` の監査はコメント本文・設問IDを含むが、サーバーは種類だけを書く。
+
+### 仮判断（PR②）
+
+回答・コメントを省いた要求では必須設問の検査をしない（PR①の挙動の維持。PR③のUIは必ず `answers` を送る）／コメントの上限2000コードポイント（mockに上限なし）／期限後のコメントは全体拒否（409 `commentClosed`。コメントだけ捨てて成功にはしない）／成功0件では回答・コメントを書かず、応答で保存なしを示す／回答の件数は要求の件数（値が変わらなくても数える）／本文上限320KiB。
+
+### 検査（PR②）
+
+`tests/Sem.EventEntry.Checks/AnswerChecks.cs`：後方互換（応答の項目も不変）・保存内容（trim・改行・NULLクリア・更新時刻）・監査に本文を出さない・冪等（再送・別内容409・回答を足した要求は409・PR①形式の再送）・全件拒否／成功0件で書かない（曲数超過・兼務・フェーズ・受付なし・人数上限）・入力不正（未知／停止／削除／他イベントの設問ID・YES/NO・必須・上限・制御文字・孤立サロゲート・重複・51件・型違い・3文字未満／2000超のコメント・絵文字のコードポイント数）・コメント期限（日本時間の日付の境界・管理者の例外）・途中失敗の全体巻き戻し（回答／コメント／監査それぞれの強制失敗）・最大の要求が本文上限に収まること・同時実行（同じ操作の並行送信・同じ操作の別内容・同じ枠を回答つきで取り合う）。`scripts/authentication-source-checks.py` のWP15ブロックに、回答・コメントの書込み経路が登録サービスだけであること・RequestHashに内容を含めること・保存が同じ保存の中であることを追加した。

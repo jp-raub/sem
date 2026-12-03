@@ -22,7 +22,7 @@ public sealed class EventEntryOptions
 public static class EventEntryEndpoints
 {
     public const string Policy = "sem-event-entry";
-    public const int BodyLimit = 16 * 1024;
+    public const int BodyLimit = 320 * 1024; // 回答（最大50件×2000文字＝約300KB）とコメントを同じ要求で受けるため（PR①は16KiB）
     const string Unauthenticated = "ログインしてください。";
     const string NotFound = "イベントが見つかりません。";
     const string Throttled = "時間をおいてお試しください。";
@@ -33,6 +33,7 @@ public static class EventEntryEndpoints
     const string PhaseClosed = "現在は演奏の登録を受け付けていません。";
     const string PickLimit = "このフェーズで選べる曲数を超えます。選択を減らしてください。";
     const string Compatibility = "同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。";
+    const string CommentClosed = "コメントの受付期間を過ぎています。コメントを外して登録してください。";
     const string Capacity = "参加人数の上限に達しているため登録できません。";
 
     public static IServiceCollection AddSemEventEntry(this IServiceCollection services)
@@ -104,17 +105,22 @@ public static class EventEntryEndpoints
             switch (r.Status)
             {
                 case EventEntryStatus.Ok:
-                    await c.Response.WriteAsJsonAsync(new
+                    // 回答・コメントを送った要求にだけ、その結果の項目を足す（無い要求の応答はPR①のまま）。
+                    var body = new Dictionary<string, object>
                     {
-                        operationId = input.OperationId,
-                        results = r.Results!.Select(x => new { slotId = x.SlotId, status = x.Status }),
-                        registered = r.Results!.Count(x => x.Status == "registered"),
-                        ownPhaseSongs = r.OwnPhaseSongs,
-                        maxPicks = r.MaxPicks,
-                        spectatorConverted = r.SpectatorConverted
-                    }, c.RequestAborted);
+                        ["operationId"] = input.OperationId,
+                        ["results"] = r.Results!.Select(x => new { slotId = x.SlotId, status = x.Status }).ToArray(),
+                        ["registered"] = r.Results!.Count(x => x.Status == "registered"),
+                        ["ownPhaseSongs"] = r.OwnPhaseSongs,
+                        ["maxPicks"] = r.MaxPicks,
+                        ["spectatorConverted"] = r.SpectatorConverted
+                    };
+                    if (input.Answers is not null) body["answersSaved"] = r.AnswersSaved;
+                    if (input.Comment is not null) body["commentPosted"] = r.CommentPosted;
+                    await c.Response.WriteAsJsonAsync(body, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
+                case EventEntryStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
                 default: await Reject(c, r.Status); break;
             }
         }
@@ -129,6 +135,7 @@ public static class EventEntryEndpoints
             case "phaseChanged": await c.Response.WriteAsJsonAsync(new { error = PhaseChanged, code = r.Code, currentPhaseId = r.CurrentPhaseId }, c.RequestAborted); break;
             case "phaseClosed": await c.Response.WriteAsJsonAsync(new { error = PhaseClosed, code = r.Code }, c.RequestAborted); break;
             case "pickLimit": await c.Response.WriteAsJsonAsync(new { error = PickLimit, code = r.Code, maxPicks = r.MaxPicks, currentSongs = r.CurrentSongs, requestedSongs = r.RequestedSongs }, c.RequestAborted); break;
+            case "commentClosed": await c.Response.WriteAsJsonAsync(new { error = CommentClosed, code = r.Code }, c.RequestAborted); break;
             case "compatibility": await c.Response.WriteAsJsonAsync(new { error = Compatibility, code = r.Code, songIds = r.SongIds }, c.RequestAborted); break;
             default: await c.Response.WriteAsJsonAsync(new { error = Capacity, code = "capacity" }, c.RequestAborted); break;
         }

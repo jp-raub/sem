@@ -36,11 +36,11 @@ static class EntryLimitChecks
             var op = Guid.NewGuid().ToString();
             var ids = string.Join(",", Enumerable.Range(0, 100).Select(i => "\"" + i.ToString("D3") + new string('x', 125) + "\""));
             var fit = $"{{\"operationId\":\"{op}\",\"phaseId\":\"lim-e:cu\",\"slotIds\":[{ids}]}}";
-            Check(System.Text.Encoding.UTF8.GetByteCount(fit) < EventEntryEndpoints.BodyLimit && (await Raw(c, "lim-e", fit)).Code == 200, "上限（100件・各128文字）は本文上限（16KB）に収まり受け付ける");
+            Check(System.Text.Encoding.UTF8.GetByteCount(fit) < 16 * 1024 && (await Raw(c, "lim-e", fit)).Code == 200, "上限（100件・各128文字）は16KB未満で受け付ける");
             var before = await State(h);
             var big = $"{{\"operationId\":\"{op}\",\"phaseId\":\"lim-e:cu\",\"slotIds\":[\"{new string('x', EventEntryEndpoints.BodyLimit)}\"]}}";
             var r = await Raw(c, "lim-e", big);
-            Check(r.Code == 413 && NoStore(r), "本文が16KBを超えれば413");
+            Check(r.Code == 413 && NoStore(r), "本文が上限（BodyLimit）を超えれば413");
             Check(before == await State(h), "本文上限の超過は何も書かない");
         }
     }

@@ -9,10 +9,16 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public enum EventEntryStatus { Ok, Unauthorized, NotFound, Conflict, Unprocessable, Failed }
+public enum EventEntryStatus { Ok, Unauthorized, NotFound, Conflict, Unprocessable, Failed, Invalid }
 
-/// <summary>検証済みの演奏登録入力。<c>SlotIds</c> は要求の並びのまま（重複なし）。</summary>
-public sealed record EventEntryInput(string OperationId, string PhaseId, string[] SlotIds);
+/// <summary>設問への回答1件。<c>Value</c> はtrim済み。空文字は「未回答（クリア）」。</summary>
+public sealed record EventEntryAnswer(string QuestionId, string Value);
+
+/// <summary>
+/// 検証済みの演奏登録入力。<c>SlotIds</c> は要求の並びのまま（重複なし）。<c>Answers</c>・<c>Comment</c> は任意項目（WP15 PR②）で、
+/// 無い（null）ときは従来どおり。<c>Answers</c> は設問IDの順序（Ordinal）で整列済み。<c>Comment</c> はtrim済み。
+/// </summary>
+public sealed record EventEntryInput(string OperationId, string PhaseId, string[] SlotIds, EventEntryAnswer[]? Answers = null, string? Comment = null);
 
 public sealed record EventEntrySlotResult(string SlotId, string Status);
 
@@ -21,15 +27,16 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 /// 付随値は該当するコードのときだけ入る（現在のフェーズID・曲数・兼務違反の曲ID）。
 /// </summary>
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
-    string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null);
+    string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
+    int AnswersSaved = 0, bool CommentPosted = false);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
 /// <summary>演奏登録の入力検査（WP15 PR①）。余分・重複・欠落・型違いの項目は固定語で拒否し、入力値は応答・ログへ含めない。</summary>
 public static class EventEntryRules
 {
-    public const int SlotMax = 100, IdMax = 128;
-    static readonly string[] Fields = ["operationId", "phaseId", "slotIds"];
+    public const int SlotMax = 100, IdMax = 128, AnswerMax = 50, AnswerValueMax = 2000, CommentMin = 3, CommentMax = 2000;
+    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
     static bool Clean(string s)
@@ -38,6 +45,19 @@ public static class EventEntryRules
         {
             var c = s[i];
             if (char.IsControl(c)) return false;
+            if (char.IsHighSurrogate(c)) { if (i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1])) return false; i++; }
+            else if (char.IsLowSurrogate(c)) return false;
+        }
+        return true;
+    }
+
+    // 自由記述（回答・コメント）用：改行・タブは許し、それ以外の制御文字と孤立サロゲートを拒否する。
+    static bool CleanText(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (char.IsControl(c) && c is not ('\n' or '\r' or '\t')) return false;
             if (char.IsHighSurrogate(c)) { if (i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1])) return false; i++; }
             else if (char.IsLowSurrogate(c)) return false;
         }
@@ -55,8 +75,8 @@ public static class EventEntryRules
     {
         if (root.ValueKind != JsonValueKind.Object) throw new EventEntryInputException("body");
         var properties = root.EnumerateObject().ToArray();
-        if (properties.Length != Fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Length ||
-            !Fields.All(f => properties.Any(p => p.Name == f))) throw new EventEntryInputException("body");
+        if (properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != properties.Length ||
+            !Required.All(f => properties.Any(p => p.Name == f)) || properties.Any(p => !Required.Contains(p.Name) && !Optional.Contains(p.Name))) throw new EventEntryInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
 
         var op = P("operationId");
@@ -76,7 +96,36 @@ public static class EventEntryRules
             slots.Add(s);
         }
         if (slots.Distinct(StringComparer.Ordinal).Count() != slots.Count) throw new EventEntryInputException("slotIds");
-        return new EventEntryInput(opGuid.ToString("D"), phaseText, slots.ToArray());
+
+        // 任意項目（WP15 PR②）。無ければ従来どおり（null）。型違い・上限超過・不正文字は項目別の固定語で拒否する。
+        EventEntryAnswer[]? answers = null;
+        if (properties.Any(p => p.Name == "answers"))
+        {
+            var a = P("answers");
+            if (a.ValueKind != JsonValueKind.Object) throw new EventEntryInputException("answers");
+            var list = new List<EventEntryAnswer>();
+            foreach (var item in a.EnumerateObject())
+            {
+                string id;
+                try { id = item.Name; } catch (InvalidOperationException) { throw new EventEntryInputException("answers"); } // 孤立サロゲートの設問ID
+                if (id.Length is < 1 or > IdMax || !Clean(id) || list.Count >= AnswerMax) throw new EventEntryInputException("answers");
+                if (Text(item.Value) is not { } value || !CleanText(value)) throw new EventEntryInputException("answers");
+                value = value.Trim();
+                if (value.Length > AnswerValueMax) throw new EventEntryInputException("answers");
+                list.Add(new EventEntryAnswer(id, value));
+            }
+            if (list.Select(x => x.QuestionId).Distinct(StringComparer.Ordinal).Count() != list.Count) throw new EventEntryInputException("answers");
+            answers = list.OrderBy(x => x.QuestionId, StringComparer.Ordinal).ToArray();
+        }
+        string? comment = null;
+        if (properties.Any(p => p.Name == "comment"))
+        {
+            if (Text(P("comment")) is not { } raw || !CleanText(raw)) throw new EventEntryInputException("comment");
+            comment = raw.Trim();
+            var points = comment.EnumerateRunes().Count();
+            if (points < CommentMin || points > CommentMax) throw new EventEntryInputException("comment");
+        }
+        return new EventEntryInput(opGuid.ToString("D"), phaseText, slots.ToArray(), answers, comment);
     }
 }
 
@@ -91,7 +140,7 @@ public static class EventEntryRules
 /// </summary>
 public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock)
 {
-    public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted";
+    public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated";
     const string KeyPrefix = "reg:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
 
     sealed class Abort(EventEntryResult result) : Exception { public EventEntryResult Result { get; } = result; }
@@ -100,7 +149,15 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
 
     static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
 
-    static string RequestHash(EventEntryInput i) => H(i.PhaseId + "\n" + string.Join("\n", i.SlotIds.Order(StringComparer.Ordinal)));
+    // 回答・コメントが無い要求は PR① と同じ式（互換）。有る要求は内容も束縛する（別内容の同じ操作番号は409 operationId）。
+    // 区切りに制御文字（\u0001・\u0002）を使う。設問IDと回答の先頭の検査で、これらの文字は入力に含められない。
+    static string RequestHash(EventEntryInput i)
+    {
+        var baseHash = H(i.PhaseId + "\n" + string.Join("\n", i.SlotIds.Order(StringComparer.Ordinal)));
+        if (i.Answers is null && i.Comment is null) return baseHash;
+        var answers = i.Answers is null ? "-" : "A" + string.Join("\u0002", i.Answers.Select(a => a.QuestionId + "\u0001" + a.Value));
+        return H(baseHash + "\n" + answers + "\n" + (i.Comment is null ? "-" : "C" + i.Comment));
+    }
 
     // 通常セッションの再確認と、対象イベントの閲覧権限。不明・Hidden非管理者は同じNotFound。
     async Task<(EventEntryStatus Status, SessionEvent? Event, EventPhase? Phase, bool Manage)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, DateTimeOffset now, CancellationToken ct)
@@ -162,7 +219,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     {
         var now = clock.GetUtcNow();
         // 1・2 本人・イベント・閲覧権限の再確認
-        var (status, e, phase, _) = await AuthorizeCoreAsync(s, eventId, now, ct);
+        var (status, e, phase, manage) = await AuthorizeCoreAsync(s, eventId, now, ct);
         if (status != EventEntryStatus.Ok) throw new Abort(new(status));
         if (!EventDetailReader.StoredEventValid(e!)) throw new Abort(new(EventEntryStatus.Unprocessable));
         var me = s.UserId;
@@ -181,12 +238,28 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
             var songs = await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && x.AssignedUserId == me && x.PhaseId == previous.PhaseId &&
                 db.Songs.Any(g => g.Id == x.SongId && g.EventId == eventId && g.DeletedAt == null) &&
                 db.EventPartDefinitions.Any(d => d.Id == x.PartDefinitionId && d.EventId == eventId && d.DeletedAt == null)).Select(x => x.SongId).Distinct().CountAsync(ct);
-            return new(EventEntryStatus.Ok, stored, songs, opPhase?.MaxPicks ?? 0, replayConverted);
+            return new(EventEntryStatus.Ok, stored, songs, opPhase?.MaxPicks ?? 0, replayConverted, AnswersSaved: input.Answers?.Length ?? 0, CommentPosted: input.Comment is not null);
         }
 
         // 4 フェーズ照合：画面が見ていた有効フェーズと現在の有効フェーズが違えば全件拒否。登録できるのはCustomで枠数が0でないときだけ。
         if (phase!.Id != input.PhaseId) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseChanged", CurrentPhaseId: phase.Id));
         if (phase.Kind != "Custom" || phase.MaxPicks == 0) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseClosed"));
+
+        // 4b 回答・コメントの検査（書込み前。違反は全体を拒否する）。回答：有効な設問（削除・使用停止でない）のIDだけ・YES/NO形式・必須は
+        // 「今回の回答、無ければ保存済みの回答」が空でないこと。コメント：期限（日本時間の開催日の終わりまで。管理者は例外）。
+        if (input.Answers is not null)
+        {
+            var active = await db.EventQuestions.AsNoTracking().Where(q => q.EventId == eventId && q.DeletedAt == null && !q.Disabled).Select(q => new { q.Id, q.Type, q.Required }).ToListAsync(ct);
+            var activeTypes = active.ToDictionary(q => q.Id, q => q.Type, StringComparer.Ordinal);
+            var sent = input.Answers.ToDictionary(a => a.QuestionId, a => a.Value, StringComparer.Ordinal);
+            if (sent.Keys.Any(k => !activeTypes.ContainsKey(k)) || input.Answers.Any(a => activeTypes[a.QuestionId] == "YesNo" && a.Value is not ("" or "YES" or "NO")))
+                throw new Abort(new(EventEntryStatus.Invalid, Code: "answers"));
+            var requiredIds = active.Where(q => q.Required).Select(q => q.Id).ToArray();
+            var keptRows = await db.EventQuestionAnswers.AsNoTracking().Where(a => a.UserId == me && requiredIds.Contains(a.QuestionId) && a.Value != null).Select(a => new { a.QuestionId, a.Value }).ToListAsync(ct);
+            var kept = keptRows.ToDictionary(a => a.QuestionId, a => a.Value!.Trim(), StringComparer.Ordinal);
+            if (requiredIds.Any(id => (sent.TryGetValue(id, out var v) ? v : kept.GetValueOrDefault(id, "")).Length == 0)) throw new Abort(new(EventEntryStatus.Invalid, Code: "answers"));
+        }
+        if (input.Comment is not null && !EventDetailReader.CommentOpen(manage, EventListReader.Instant(e!.ScheduledDate)!.Value, now)) throw new Abort(new(EventEntryStatus.Conflict, Code: "commentClosed"));
 
         // 保存データの整合（EventDetailReader と同じ基準）：曲とタイムパートが一対一であること・タイムテーブルが計算できること。
         var songRows = await db.Songs.AsNoTracking().Where(x => x.EventId == eventId && x.DeletedAt == null).ToArrayAsync(ct);
@@ -236,8 +309,10 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         var added = candidates.Select(x => x.SongId).Where(x => !saved.Contains(x)).ToHashSet(StringComparer.Ordinal);
         if (phase.MaxPicks >= 0 && saved.Count + added.Count > phase.MaxPicks)
             throw new Abort(new(EventEntryStatus.Conflict, Code: "pickLimit", MaxPicks: phase.MaxPicks, CurrentSongs: saved.Count, RequestedSongs: added.Count));
+        var written = false; // 回答・コメントは登録が1件以上成功したときだけ同じトランザクションで書く（0件・全件拒否では書かない）
         EventEntryResult Done(bool converted) => new(EventEntryStatus.Ok, input.SlotIds.Select(id => new EventEntrySlotResult(id, outcome[id])).ToArray(),
-            saved.Count + candidates.Where(x => outcome[x.Id] == Registered).Select(x => x.SongId).Where(x => !saved.Contains(x)).Distinct(StringComparer.Ordinal).Count(), phase.MaxPicks, converted);
+            saved.Count + candidates.Where(x => outcome[x.Id] == Registered).Select(x => x.SongId).Where(x => !saved.Contains(x)).Distinct(StringComparer.Ordinal).Count(), phase.MaxPicks, converted,
+            AnswersSaved: written ? input.Answers?.Length ?? 0 : 0, CommentPosted: written && input.Comment is not null);
 
         // 9 候補が無ければ何も書かない（操作記録・監査も無し）。
         if (candidates.Count == 0) return Done(false);
@@ -263,6 +338,23 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
             db.ChangeTracker.Clear();
         }
 
+        // 12b 回答・コメント（登録が1件以上成功したときだけ。同じトランザクション）。値は返さず、監査には事実（種類）だけを書く。
+        var at = now.ToUnixTimeSeconds();
+        var stamp = ProfileQrService.Format(now);
+        var answersChanged = 0;
+        if (input.Answers is { Length: > 0 } answers)
+        {
+            var ids = answers.Select(a => a.QuestionId).ToArray();
+            var rows = await db.EventQuestionAnswers.Where(a => a.UserId == me && ids.Contains(a.QuestionId)).ToDictionaryAsync(a => a.QuestionId, StringComparer.Ordinal, ct);
+            foreach (var a in answers)
+            {
+                string? value = a.Value.Length == 0 ? null : a.Value;
+                if (rows.TryGetValue(a.QuestionId, out var row)) { if (row.Value != value) { row.Value = value; row.UpdatedAt = stamp; answersChanged++; } }
+                else if (value is not null) { db.EventQuestionAnswers.Add(new EventQuestionAnswer { QuestionId = a.QuestionId, UserId = me, Value = value, UpdatedAt = stamp }); answersChanged++; }
+            }
+        }
+        if (input.Comment is not null) db.EventComments.Add(new EventComment { Id = Guid.NewGuid().ToString(), EventId = eventId, UserId = me, Body = input.Comment, CreatedAt = stamp });
+
         // 13・14 操作記録（行別結果だけ）と監査（操作の事実だけ。内容・名前・パート名は書かない）。同じコミット。
         var results = input.SlotIds.Select(id => new EventEntrySlotResult(id, outcome[id])).ToArray();
         db.RegistrationOperations.Add(new RegistrationOperation
@@ -270,12 +362,15 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
             Id = key, EventId = eventId, ActorId = me, SubjectId = me, PhaseId = phase.Id, Kind = "Register", Reason = "",
             At = ProfileQrService.Format(now), RequestHash = hash, ResultJson = JsonSerializer.Serialize(results, ResultOptions)
         });
-        var at = now.ToUnixTimeSeconds();
         var n = 0;
         foreach (var slot in succeeded) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = RegisteredAction, EntityId = slot.SongId, At = at });
         if (converted) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = ConvertedAction, EntityId = eventId, At = at });
-        if (await db.SaveChangesAsync(ct) != 1 + n) throw new Abort(new(EventEntryStatus.Failed));
+        if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = AnswersAction, EntityId = eventId, At = at });
+        if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = CommentAction, EntityId = eventId, At = at });
+        var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
+        if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
+        written = true;
         return Done(converted);
     }
 }

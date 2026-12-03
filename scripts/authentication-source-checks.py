@@ -606,7 +606,7 @@ assert en_endpoint_code.count('MapPost')==1 and en_endpoint_code.count('Map')==e
 for verb in ('MapGet','MapPut','MapDelete','MapPatch'):
     assert verb not in en_endpoint_code, verb  # 本人の解除・変更APIは作らない（管理者の解除はWP16）
 assert 'RequireRateLimiting(Policy)' in en_endpoint_code and 'Policy = "sem-event-entry"' in en_endpoint_code and 'IpPermitLimit { get; set; } = 120' in en_endpoint_code and 'RegisterUserPermitLimit { get; set; } = 20' in en_endpoint_code and '"event-entry-register:"' in en_endpoint_code
-assert 'BodyLimit = 16 * 1024' in en_endpoint_code and 'JsonPostBoundary.ReadAsync' in en_endpoint_code and 'ProfileEditEndpoints.Session' in en_endpoint_code and '"no-store"' in en_endpoint_code and 'StatusCodes.Status404NotFound' in en_endpoint_code and 'StatusCodes.Status422UnprocessableEntity' in en_endpoint_code and 'StatusCodes.Status429TooManyRequests' in en_endpoint_code
+assert 'BodyLimit = 320 * 1024' in en_endpoint_code and 'JsonPostBoundary.ReadAsync' in en_endpoint_code and 'ProfileEditEndpoints.Session' in en_endpoint_code and '"no-store"' in en_endpoint_code and 'StatusCodes.Status404NotFound' in en_endpoint_code and 'StatusCodes.Status422UnprocessableEntity' in en_endpoint_code and 'StatusCodes.Status429TooManyRequests' in en_endpoint_code
 assert en_endpoint_code.index('AuthorizeAsync')<en_endpoint_code.index('EventEntryRules.Parse')<en_endpoint_code.index('RegisterAsync')  # 権限確認→入力検査→登録
 assert 'u.IsAdmin' in en_code and 'x.Admins' in en_code and 'u.Enabled' in en_code and 'u.EmailConfirmed' in en_code and 'u.SecurityStamp == s.Stamp' in en_code and 'RevokedAuthSessions' in en_code and 'EventListReader.Effective' in en_code and 'phase.Kind == "Hidden" && !manage' in en_code  # 権限・閲覧可否は毎回DB
 assert 'BeginTransaction(deferred: false)' in en_code and 'RollbackAsync' in en_code and 'x.AssignedUserId == null' in en_code and 'ExecuteUpdateAsync' in en_code and 'rows == 1' in en_code and 'x.RowVersion + 1' in en_code  # BEGIN IMMEDIATE・条件付き更新・行数確認・行版+1
@@ -626,6 +626,16 @@ timetable_service=(web/'Runtime/EventTimetableEditService.cs').read_text()
 assert 'x.AssignedUserId == null).ExecuteDeleteAsync' in timetable_service and 'registered-part' in timetable_service and 'registered-song' in timetable_service  # タイムテーブル編集は登録済みの枠を消さない（未登録の枠だけ条件付きで削除）
 detail_reader=(web/'Runtime/EventDetailReader.cs').read_text()
 assert 'string PhaseId,string SelfState' in detail_reader and '"performer"' in detail_reader and '"spectator"' in detail_reader and 'StoredEventValid' in detail_reader and 'StoredEventValid' in en_code  # 詳細のDTOへ実効フェーズIDと本人の状態・保存データの判定基準は共通
+# WP15 PR②：回答・コメントは登録と同じトランザクション（成功1件以上のときだけ）で書く。書込み経路は演奏登録サービスだけ・内容を監査／ログへ出さない・RequestHashに内容を含める・新migrationなし。
+assert 'EventQuestionAnswers.Add' in en_code and 'EventComments.Add' in en_code and 'CommentOpen(' in en_code and 'AnswersAction' in en_code and 'CommentAction' in en_code and 'Code: "answers"' in en_code and 'Code: "commentClosed"' in en_code
+assert en_code.index('var written = false')<en_code.index('EventQuestionAnswers.Add')<en_code.index('RegistrationOperations.Add')<en_code.index('SaveChangesAsync(ct) != expected')  # 回答・コメントは登録の書込み（成功1件以上の後）と同じ保存の中
+assert en_code.index('"commentClosed"')<en_code.index('x.AssignedUserId == null')  # 検査はSongPartsを書く前
+assert 'i.Answers' in en_code and 'i.Comment' in en_code and 'if (i.Answers is null && i.Comment is null) return baseHash' in en_code  # 内容をRequestHashへ含め、無い要求は従来の式
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventEntryService.cs': continue
+    text=source_file.read_text()
+    assert not _re3.search(r'EventQuestionAnswers\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b|EventComments\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file  # 回答・コメントを書く経路は演奏登録だけ（設問管理は回答に書かない）
+assert (root/'tests/Sem.EventEntry.Checks/AnswerChecks.cs').exists()
 assert 'dotnet run --project tests/Sem.EventEntry.Checks -c Release' in workflow
 assert (root/'docs/ui/EVENT-ENTRY-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventEntry.Checks/EntryChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ConcurrencyChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/EntryLimitChecks.cs').exists()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

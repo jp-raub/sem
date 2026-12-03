@@ -180,7 +180,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 本人による演奏登録（WP15 PR①：サーバーAPI）
 
-[演奏登録の接続](EVENT-ENTRY-CONNECTION.ja.md)。`POST /api/ui/events/{id}/registration`（空き枠の一括登録）を、既存の `MapSemEventDetail` の登録（実認証モードだけ。demoには存在しない）へ追加した。通常セッションの本人だけが毎回DB確認で使え、不明・Hidden非管理者は同じ404。曲数超過・兼務違反・人数上限は全件拒否、他者が先に確保した枠などは項目別の部分成功で、先着はBEGIN IMMEDIATE＋`AssignedUserId IS NULL` の条件付き更新で保証する。操作番号による冪等再送、観覧→演奏の切替、監査（内容なし）を持つ。詳細の読取DTOへ `phaseId`・`selfState` を追加した。**未接続**：回答・コメント・観覧・管理者の代理登録／解除（WP16）・UI（PR③）。本人の自己解除APIは作らない。mockの `register()`（曲数上限を枠別の部分成功にする）との差は接続書に記す。
+[演奏登録の接続](EVENT-ENTRY-CONNECTION.ja.md)。`POST /api/ui/events/{id}/registration`（空き枠の一括登録）を、既存の `MapSemEventDetail` の登録（実認証モードだけ。demoには存在しない）へ追加した。通常セッションの本人だけが毎回DB確認で使え、不明・Hidden非管理者は同じ404。曲数超過・兼務違反・人数上限は全件拒否、他者が先に確保した枠などは項目別の部分成功で、先着はBEGIN IMMEDIATE＋`AssignedUserId IS NULL` の条件付き更新で保証する。操作番号による冪等再送、観覧→演奏の切替、監査（内容なし）を持つ。詳細の読取DTOへ `phaseId`・`selfState` を追加した。**WP15 PR②で、同じ要求の任意項目 `answers`・`comment` を登録と同じトランザクションで保存するようにした**（登録が1件以上成功したときだけ・全件拒否／成功0件では書かない・`RequestHash` に内容を含めて冪等・別内容は409・未知の設問IDは400・コメント期限後は409 `commentClosed`・監査は種類だけ・本文上限は320KiB。新migrationなし。mockのコメント黙殺とは異なり3文字未満は400）。**未接続**：回答だけ・コメントだけの更新・観覧・管理者の代理登録／解除（WP16）・UI（PR③）。本人の自己解除APIは作らない。mockの `register()`（曲数上限を枠別の部分成功にする）との差は接続書に記す。
 
 ## 全体管理者によるプロフィール設問の管理（WP13 PR③：サーバーAPI／PR④：UI接続）
 
