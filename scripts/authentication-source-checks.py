@@ -938,6 +938,22 @@ assert "return{state:{issued:b.issued,version:b.version,expiresAt:b.expiresAt,ex
 assert "window.addEventListener('pagehide',()=>rqReset())" in view and 'rqReset();' in view.split(' function commentActor(actor){',1)[1].split('}',1)[0] and 'closeCheckinQr(true)' in adapter and 'window.SemEventView.checkinQrSubmit()' in adapter and 'window.SemEventView.closeCheckinQr();delete dialog.dataset.checkinQr' in adapter  # 画面を離れる・利用者が変わる・ログアウトで破棄し、dialogの閉じる／確認ボタンを接続する
 assert 'ProfileQr' not in rq_ui and 'QrCode' not in rq_ui and 'Codecrete' not in rq_ui and 'Sem.Web/Runtime' not in rq_ui  # QR画像の生成は持たない（サーバーのSVGを表示するだけ）
 assert 'checkin-qr' not in program and 'checkinQr' not in program  # UIの変更はProgram.csへ触れない
+# WP19 PR⑦：管理者の「チェックイン」タブUI（ProductUI/event-view.js の ck* 部）。UIだけの変更・読取専用。送信先は受付一覧API（GET）1本だけで、受付完了・取消・読取の記録は呼ばない。
+ck_ui=view.split('// ---- 管理者の「チェックイン」タブ（WP19 PR⑦。読取専用）',1)[1].split("window.addEventListener('hashchange',()=>{if(ck&&",1)[0]
+assert ck_ui.count("'/api/ui/events/'+encodeURIComponent(id)+'/receptions'")==1 and ck_ui.count('fetch(')==1 and 'overviewSend' not in ck_ui and "'POST'" not in ck_ui and 'method:' not in ck_ui and 'FormData' not in ck_ui  # 取得は1か所のGETだけ（書込みの経路を持たない）
+assert "cache:'no-store'" in ck_ui and "credentials:'same-origin'" in ck_ui and 'signal' in ck_ui and 'controller?.abort()' in ck_ui  # no-store・同一オリジン・画面離脱で取得を中止する
+for forbidden in ('localStorage','sessionStorage','console.','document.cookie','window.history','history.push','history.replace','location.href','innerText','insertAdjacentHTML','outerHTML','document.write','eval(','new Function',"createElement('a')",'oken','data-scan-user','data-manual-checkin','（模擬）','デモ','/receptions/cancel','checkin/reads',"'checkin-qr'",'operationId','expectedVersion','identityConfirmed'):
+    assert forbidden not in ck_ui, forbidden  # 端末ストレージ・console・URLへ出さない／トークンの語を持たない／模擬読取りを出さない／他の受付APIを呼ばない
+assert ck_ui.count('innerHTML')==2 and ck_ui.count('esc(')>=14 and "const {esc}=c.options" in ck_ui  # innerHTMLは表と履歴の2か所だけで、値はすべて esc 経由（HTMLを実行しない）
+assert "if(!v.canManage){ckReset();return;}" in ck_ui and "role:'tab','data-ops-tab':'checkin'" in ck_ui and "'data-ops-pane':'checkin'" in ck_ui and "ckMount(v,options,editingOverview,cks)" in view  # 管理者（canManage）だけにタブ・パネル。編集modeを引き継ぐ
+assert "id:'scan-checkin',type:'button',disabled:''" in ck_ui and "'QRリンクを読み取る'" in ck_ui and 'disabled title="手動受付はまだ接続されていません"' in ck_ui  # 読取と手動受付は未接続のため無効（成功を偽らない）
+assert ck_ui.count('ckKeys(')>=6 and "'history,participants,reads'" in ck_ui and 'ids.has(p.userId)' in ck_ui and "d?{status:200,data:d}:{status:0}" in ck_ui  # 応答を厳格に検証し、形式違いの200は失敗として扱う
+assert "r.status===401){const o=c.options;ckReset();o.unauthorized?.();return;}" in ck_ui and "r.status===403||r.status===404){ckGone(c);return;}" in ck_ui and '読み込めませんでした。空とは限りません。' in ck_ui and "id:'retry-reception-list'" in ck_ui  # 401は再ログイン・403／404は何も出さない・その他は再読込み付きの失敗表示
+assert "Date.now()-c.at>=5000" in ck_ui and "c.active&&!c.editing&&!c.loading" in ck_ui  # 取得はタブを開いたとき／開いている間の再描画（5秒以上あけ・編集modeでは取らない）
+assert "function ckHold(){" in ck_ui and "return ck.composing||Date.now()-ck.touched<EN_IDLE;" in ck_ui and "editing:()=>overviewScope!==null||enHold()||ckHold()" in view and "'compositionstart','compositionend'" in ck_ui and 'function ckRefocus(' in ck_ui and 'setSelectionRange(snap.s,snap.e,snap.d)' in ck_ui  # 検索欄はWP18と同じ保留条件（30秒・変換中）で、再描画後に文字列・フォーカス・カーソルを戻す
+assert "window.addEventListener('pagehide',()=>ckReset())" in view and 'ckReset();' in view.split(' function commentActor(actor){',1)[1].split('}',1)[0] and 'cks=ckSnap()' in view  # 画面を離れる・利用者が変わる・ログアウトで破棄する
+assert "toLocaleLowerCase('ja')" in ck_ui and ".normalize('NFKC')" in ck_ui and "replace(/\\s/g,'')" in ck_ui and "[ァ-ヶ]" in ck_ui and "timeZone:'Asia/Tokyo'" in ck_ui  # 検索の正規化（NFKC・小文字・空白除去・カタカナ→ひらがな）と日本時間の秒表示
+assert 'checkin' not in program.lower() and 'reception' not in program.lower()  # UIの変更はProgram.csへ触れない
 # 受付取消API（WP19 PR④）。POST1本・管理者（全体／担当）だけ・実認証モード（MapSemCheckinQr経由）だけ・BEGIN IMMEDIATE・冪等・条件付き更新と行数確認・
 # 受付行は削除せずCancelledAt／CancelledByだけを更新・EventReceptions等を書く経路は受付完了サービスと受付取消サービスだけ・EventReceptionsにDeleteなし・Audits／ログにToken／Noteを渡さない。migrationなし。
 cc_service=(web/'Runtime/ReceptionCancelService.cs').read_text()

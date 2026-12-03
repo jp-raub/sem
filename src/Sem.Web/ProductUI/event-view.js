@@ -23,7 +23,7 @@ window.SemEventView=(()=>{
  function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value}));}catch{}}
  const duration=(n,style)=>{if(style==='colon')return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;const m=Math.floor(n/60),s=n%60;return s?`${m}分${String(s).padStart(2,'0')}秒`:m>=60?`${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`:`${m}分`;};
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
-  const snap=enSnap();clearTransient();
+  const snap=enSnap(),cks=ckSnap();clearTransient();
   if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
   const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
@@ -45,7 +45,7 @@ window.SemEventView=(()=>{
   const buttons=[...app.querySelectorAll('[data-event-tab]')];function activate(value,save){for(const b of buttons){const active=b.dataset.eventTab===value;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;const panel=document.getElementById(b.getAttribute('aria-controls'));panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));}if(save)remember(userId,v.id,value);}
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key;const people=[...v.participants].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th></tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a></td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${people.length?'':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}roster();
-  enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -169,7 +169,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -1179,6 +1179,106 @@ window.SemEventView=(()=>{
   document.querySelector('#my-checkin-qr')?.focus();if(m.dead&&!quiet)m.ctx.options.overviewSaved?.();}
  window.addEventListener('pagehide',()=>rqReset()); // 画面を離れるときはトークン・URL・QR画像を捨てる
  window.addEventListener('hashchange',()=>{if(rq&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(rq.eventId))rqReset();});
+ // ---- 管理者の「チェックイン」タブ（WP19 PR⑦。読取専用）。GET /api/ui/events/{id}/receptions へ接続する。 ----
+ // 全体管理者または担当管理者（詳細の canManage）にだけ、mockと同じ data-ops-tab="checkin" のタブと [data-ops-pane="checkin"] を出す。一般ユーザー・非担当管理者にはタブもAPI呼出しも出さない。
+ // QRの読取・手動受付・受付の取消は未接続（PR⑧〜⑩）。成功を偽らず、読取ボタンは無効のまま未接続を案内する。タブの選択・検索語・取得結果はこのクロージャのメモリだけ（端末ストレージへは残さない）。
+ // 取得はタブを開いたときと、タブを開いている間の再描画（自動再取得＝WP18。5秒以上あけて）。検索欄は操作から30秒未満・変換中は再取得を保留し、再描画の後に文字列・フォーカス・カーソルを戻す。
+ const CK_P='displayName,entry,lastRead,reading,reception,userId',CK_R='actorDisplayName,at,method,note,receptionId,state,version',CK_H='actorDisplayName,at,cancelledAt,cancelledByDisplayName,method,receptionId,userId',CK_TIME=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+ const CK_FORMAT=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+ let ck=null;
+ const ckDate=at=>{const t=Date.parse(at);if(!Number.isFinite(t))return '—';const p=CK_FORMAT.formatToParts(new Date(t)),g=k=>p.find(x=>x.type===k).value;return `${g('year')}/${g('month')}/${g('day')} ${g('hour')}:${g('minute')}:${g('second')}`;};
+ const ckNorm=x=>String(x||'').normalize('NFKC').toLocaleLowerCase('ja').replace(/\s/g,'').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+ const ckTime=t=>typeof t==='string'&&CK_TIME.test(t)&&Number.isFinite(Date.parse(t));
+ const ckStr=t=>typeof t==='string'&&t.length<=200;
+ const ckKeys=(o,k)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
+ // 形式違いの200は失敗として扱う（何も成功表示しない）。
+ function ckParse(b){
+  if(!ckKeys(b,'history,participants,reads')||!Array.isArray(b.participants)||!Array.isArray(b.reads)||!Array.isArray(b.history)||b.participants.length>5000||b.reads.length>200||b.history.length>200)return null;
+  const ids=new Set();
+  for(const p of b.participants){
+   if(!ckKeys(p,CK_P)||!ckStr(p.userId)||p.userId===''||ids.has(p.userId)||!ckStr(p.displayName)||!ckStr(p.reading)||!['performer','spectator'].includes(p.entry))return null;ids.add(p.userId);
+   const r=p.reception;if(!ckKeys(r,CK_R)||!['none','received'].includes(r.state)||!Number.isSafeInteger(r.version)||r.version<0)return null;
+   if(r.state==='none'){if([r.receptionId,r.at,r.actorDisplayName,r.method,r.note].some(x=>x!==null))return null;}
+   else if(!ckStr(r.receptionId)||r.receptionId===''||!ckTime(r.at)||!ckStr(r.actorDisplayName)||!['Manual','QR'].includes(r.method)||!(r.note===null||typeof r.note==='string'&&r.note.length<=2000))return null;
+   if(p.lastRead!==null&&!(ckKeys(p.lastRead,'actorDisplayName,at')&&ckTime(p.lastRead.at)&&ckStr(p.lastRead.actorDisplayName)))return null;}
+  for(const x of b.reads)if(!ckKeys(x,'actorDisplayName,at,displayName')||!ckTime(x.at)||!ckStr(x.displayName)||!ckStr(x.actorDisplayName))return null;
+  for(const x of b.history)if(!ckKeys(x,CK_H)||!ckStr(x.receptionId)||!ckStr(x.userId)||!ckTime(x.at)||!ckStr(x.actorDisplayName)||!['Manual','QR'].includes(x.method)||!(x.cancelledAt===null&&x.cancelledByDisplayName===null||ckTime(x.cancelledAt)&&ckStr(x.cancelledByDisplayName)))return null;
+  return b;}
+ async function ckRead(id,signal){
+  try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/receptions',{cache:'no-store',credentials:'same-origin',signal});if(r.status!==200)return{status:r.status};
+   const text=await r.text();if(text.length>3000000)return{status:0};const d=ckParse(JSON.parse(text));return d?{status:200,data:d}:{status:0};
+  }catch{return{status:0};}}
+ function ckReset(){if(ck){ck.controller?.abort();ck=null;}}
+ // 検索欄の操作時刻と文字の変換中（IME）を文書で1回だけ記録する（欄は再描画のたびに作り直されるため）。
+ for(const type of ['focusin','keydown','input','compositionstart','compositionend'])document.addEventListener(type,e=>{if(!ck||!e.target||e.target.id!=='reception-search')return;if(type==='compositionstart')ck.composing=true;else if(type==='compositionend')ck.composing=false;ck.touched=Date.now();},true);
+ function ckHold(){if(!ck)return false;const a=document.activeElement;if(!(a&&a.id==='reception-search'))return false;return ck.composing||Date.now()-ck.touched<EN_IDLE;}
+ function ckSnap(){const a=document.activeElement;if(!ck||!a)return null;if(a.id==='reception-search'){let s=null,e=null,d='none';try{s=a.selectionStart;e=a.selectionEnd;d=a.selectionDirection||'none';}catch{}return{sel:'#reception-search',s,e,d};}if(a.dataset?.opsTab==='checkin')return{sel:'[data-ops-tab="checkin"]'};if(a.id==='retry-reception-list')return{sel:'#retry-reception-list'};return null;}
+ function ckRefocus(app,snap){if(!snap)return;const f=app.querySelector(snap.sel);if(!f||f.disabled)return;const t=ck?.touched;f.focus({preventScroll:true});try{if(typeof snap.s==='number')f.setSelectionRange(snap.s,snap.e,snap.d);}catch{}if(ck)ck.touched=t;}
+ function ckMount(v,options,editing,snap){
+  const key=options.userId+'|'+v.id;
+  if(!v.canManage){ckReset();return;}
+  if(!ck||ck.key!==key){ckReset();ck={key,eventId:v.id,options,data:null,error:false,loading:false,at:0,active:false,hidden:false,query:'',historyOpen:true,touched:0,composing:false,controller:null,editing:false,people:new Map()};}
+  const c=ck;c.options=options;c.editing=!!editing;c.people=new Map(v.participants.map(p=>[p.id,p]));
+  if(c.hidden)return;
+  ckBuild(v,options.app);ckRefocus(options.app,snap);
+  if(c.active&&!c.editing&&!c.loading&&Date.now()-c.at>=5000)ckLoad();}
+ function ckBuild(v,app){
+  const c=ck,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!nav||!layout)return;
+  const prefix='event-'+encodeURIComponent(v.id),el=rqEl;
+  const tab=el('button',{type:'button',role:'tab','data-ops-tab':'checkin',id:prefix+'-checkin-tab','aria-controls':prefix+'-checkin-panel','aria-selected':'false'},'チェックイン');tab.tabIndex=-1;
+  const pane=el('section',{class:'panel operations-pane','data-ops-pane':'checkin',id:prefix+'-checkin-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
+  const scan=el('button',{id:'scan-checkin',type:'button',disabled:'',title:'QRリンクの読み取りはまだ接続されていません'},'QRリンクを読み取る');
+  // mockの最終DOM（field-help.js が「任意」を足す。説明文の登録がない欄の ? ボタンは隠れる）と同じ構造。「（表示名・読み）」は見出しに残す。
+  const label=el('label',{class:'reception-search'}),cap=el('span',{class:'compact-caption'},'参加登録者を検索（表示名・読み）');cap.append(el('span',{class:'field-status'},'任意'));
+  const input=el('input',{id:'reception-search',type:'search',placeholder:'例：表示名／よみ',autocomplete:'off'});label.append(cap,input);input.value=c.query;
+  input.oninput=()=>{c.query=input.value;ckFill();};
+  pane.append(el('h2',{},'QRチェックイン'),el('p',{class:'tiny muted'},'この画面では、受付の状況とQR読取りの履歴を確認できます。QRリンクの読み取り・手動受付・受付の取消は、まだ接続されていません。'),scan);
+  nav.append(tab);layout.after(pane);
+  c.tab=tab;c.pane=pane;c.scan=scan;c.label=label;c.table=null;
+  const events=[...app.querySelectorAll('[data-event-tab]')],all=[...events,tab];
+  for(const b of events)b.addEventListener('click',()=>{if(ck===c&&c.active)ckShow(false);});
+  for(const b of all)b.onkeydown=e=>{const i=all.indexOf(b),n=e.key==='ArrowRight'?(i+1)%all.length:e.key==='ArrowLeft'?(i+all.length-1)%all.length:e.key==='Home'?0:e.key==='End'?all.length-1:-1;if(n<0)return;e.preventDefault();all[n].click();all[n].focus();};
+  tab.onclick=()=>{ckShow(true);ckPaint();if(!c.loading&&(c.error||!c.data||Date.now()-c.at>=5000))ckLoad();};
+  ckPaint();if(c.active)ckShow(true);}
+ function ckShow(on){
+  const c=ck;if(!c||!c.tab)return;
+  if(on)for(const b of c.options.app.querySelectorAll('[data-event-tab]')){b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
+  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
+ // 403／404（権限の消失・イベントなし）は何も出さない。タブとパネルを取り除き、元のタブへ戻す。
+ function ckGone(c){const was=c.active,app=c.options.app;c.hidden=true;c.data=null;c.active=false;c.tab?.remove();c.pane?.remove();if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ async function ckLoad(){
+  const c=ck;if(!c||c.loading||c.hidden)return;c.loading=true;c.controller=new AbortController();if(!c.data){c.error=false;ckPaint();}
+  const r=await ckRead(c.eventId,c.controller.signal);if(ck!==c)return;c.loading=false;c.at=Date.now();
+  if(r.status===401){const o=c.options;ckReset();o.unauthorized?.();return;}
+  if(r.status===403||r.status===404){ckGone(c);return;}
+  if(r.status===200){c.data=r.data;c.error=false;}else c.error=true;
+  ckPaint();}
+ function ckNote(c,kind){
+  const el=rqEl,p=el('p',{'data-rx':'',role:kind==='first'?'alert':'status'},kind==='first'?'受付の一覧を読み込めませんでした。空とは限りません。通信状態を確認して、もう一度お試しください。':'最新の状態に更新できませんでした。表示は最後に取得できた内容です。空や未受付とは限りません。'),b=el('button',{type:'button',id:'retry-reception-list','data-rx':''},'再読み込み');b.onclick=()=>{if(ck===c&&!c.loading)ckLoad();};
+  return[p,b];}
+ // 状態の部分だけを描き直す（検索欄は作り直さない＝入力・変換・フォーカスを壊さない）。
+ function ckPaint(){
+  const c=ck;if(!c||!c.pane||!c.pane.isConnected)return;const el=rqEl,pane=c.pane,d=c.data;
+  pane.querySelectorAll('[data-rx]').forEach(n=>n.remove());
+  if(!d){if(c.label.parentNode)c.label.remove();c.table=null;pane.append(...(c.error?ckNote(c,'first'):[el('p',{'data-rx':'',role:'status'},'受付の状況を読み込んでいます。')]));return;}
+  if(c.label.parentNode!==pane||c.label.previousSibling!==c.scan)c.scan.after(c.label);
+  const wrap=el('div',{class:'table-wrap','data-rx':''}),table=el('table',{class:'checkin-table'});wrap.append(table);c.label.after(wrap);c.table=table;ckFill();
+  const det=el('details',{class:'reception-history','data-rx':''});det.open=c.historyOpen;det.addEventListener('toggle',()=>{if(ck===c)c.historyOpen=det.open;});
+  const {esc}=c.options,rows=d.reads.map(r=>`<tr><td>${esc(ckDate(r.at))}</td><td>${esc(r.displayName)}</td><td>${esc(r.actorDisplayName)}</td></tr>`).join('')||'<tr><td colspan="3">読取り記録はまだありません</td></tr>';
+  det.innerHTML=`<summary>QR読取り履歴（${d.reads.length}件）</summary><div class="table-wrap"><table><thead><tr><th>読取り時刻</th><th>参加者</th><th>読み取った管理者</th></tr></thead><tbody>${rows}</tbody></table></div><p class="tiny muted">有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。</p>${d.reads.length>=200?'<p class="tiny muted">新しい順に最大200件を表示しています。</p>':''}`;
+  wrap.after(det);
+  if(c.error)det.after(...ckNote(c,'stale'));}
+ function ckFill(){
+  const c=ck;if(!c||!c.table||!c.data)return;const {esc}=c.options,q=ckNorm(c.query);
+  const cancelled=new Map();for(const h of c.data.history)if(h.cancelledAt!==null&&!cancelled.has(h.userId))cancelled.set(h.userId,h);
+  const method=m=>m==='Manual'?'手動':'QR';
+  const apply=p=>{if(p.entry!=='performer')return '観覧のみ';const songs=c.people.get(p.userId)?.songs;return Array.isArray(songs)&&songs.length?songs.map(s=>`<div>${esc(s.title)} <span class="muted">${(s.parts||[]).map(esc).join(' / ')}</span></div>`).join(''):'曲参加あり';};
+  const record=p=>{const r=p.reception;if(r.state==='received')return esc(ckDate(r.at))+'<small>'+esc(r.actorDisplayName)+' ／ '+method(r.method)+'</small>'+(typeof r.note==='string'&&r.note!==''?'<small style="white-space:pre-wrap;overflow-wrap:anywhere">メモ：'+esc(r.note)+'</small>':'');
+   const h=cancelled.get(p.userId);return h?esc(ckDate(h.at))+'<small>'+esc(h.actorDisplayName)+' ／ '+method(h.method)+'</small><small>取消：'+esc(ckDate(h.cancelledAt))+' ／ '+esc(h.cancelledByDisplayName)+'</small>':'—';};
+  const rows=c.data.participants.filter(p=>!q||ckNorm(p.displayName).includes(q)||ckNorm(p.reading).includes(q)).map(p=>`<tr><td>${esc(p.displayName)}<small>${esc(p.reading||'読み未設定')}</small></td><td>${apply(p)}</td><td>${p.reception.state==='received'?'チェックイン済み':'未受付'}</td><td>${p.lastRead?esc(ckDate(p.lastRead.at))+'<small>'+esc(p.lastRead.actorDisplayName)+'</small>':'—'}</td><td>${record(p)}</td><td><div class="reception-actions"><button type="button" disabled title="手動受付はまだ接続されていません">手動受付</button></div></td></tr>`).join('');
+  c.table.innerHTML=`<thead><tr><th>表示名／読み</th><th>申込状況</th><th>受付</th><th>直近QR読取り</th><th>受付完了の記録</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="6">一致する参加登録者がいません</td></tr>'}</tbody>`;}
+ window.addEventListener('pagehide',()=>ckReset());
+ window.addEventListener('hashchange',()=>{if(ck&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(ck.eventId))ckReset();});
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||!!rqModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!rqModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();
