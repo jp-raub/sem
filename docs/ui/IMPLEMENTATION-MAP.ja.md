@@ -231,3 +231,7 @@ node scripts/ui-inventory-browser.cjs
 ## 特権初期設定の確認リンク画面の接続
 
 [特権初期設定の確認リンク画面の接続範囲と検証](PRIVILEGED-SETUP-CONNECTION.ja.md)（WP05 PR④c）。固定mockに専用画面が無いため、認証復旧・招待登録と同じ既存DOMだけで `#/account/setup?token=…`（運用者が発行した確認リンク）を構成し、`/api/setup/*`（確認→メール確認済み→最初のパスキー登録。完了ではログインCookieなし→新しいパスキーで通常ログイン）へ接続した。**初期設定の開始（特権アカウントの作成・リンクの発行）は画面になく、サーバーの運用者コマンドだけ。** 仮想認証器で実際のattestation検証と、設定後の実ログイン・全体管理者としての `#/admin/users` まで確認したが、**運用者コマンド本体のブラウザーからの実行（検査は内部の `PrivilegedSetupOperator` を直接呼ぶ）、実SMTPからの到達、実機のパスキー、人の受入は未確認で、全UIの完成を意味しない。**
+
+## 観覧申込みのサーバーAPI（WP16 PR①）
+
+[観覧申込みと管理者による解除](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/spectator`（カスタムフェーズ中の観覧申込み。`MaxPicks=0` でも可）を、既存の `MapSemEventEntry` へ追加した（実認証モードだけ）。回答・コメントの検査と保存は演奏登録と共通の処理で、`RegistrationOperations`（`Kind='Spectate'`）で冪等、人数上限は演奏＋観覧のユニーク人数。演奏者は409 `performer`、申込み済みは409 `already`。新migrationなし。**UI（PR②）・管理者による解除（PR③④）は未接続。** 検査は `tests/Sem.EventEntry.Checks`（`SpectatorChecks.cs`）。

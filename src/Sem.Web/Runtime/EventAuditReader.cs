@@ -48,6 +48,7 @@ public static class EventAuditReader
         [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
         [EventEntryService.AnswersAction] = "設問への回答",
         [EventEntryService.CommentAction] = "コメント投稿",
+        [EventEntryService.SpectatorAction] = "観覧申込み",
     };
 
     public static string ActionLabel(string action) => ActionLabels.GetValueOrDefault(action, OtherAction);
