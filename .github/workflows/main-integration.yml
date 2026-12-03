@@ -279,6 +279,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_RELEASE: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 設問回答だけの更新UI（枠を選ばない回答更新・必須ブロック・公開集計の即時再描画・未送信コメントの保持・409 notParticipant／phaseChanged／commentClosed・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（コメントのみの投稿・管理者によるコメント削除・代理登録・通知は未接続。実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'
+        run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
