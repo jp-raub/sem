@@ -52,7 +52,7 @@ sealed record Resp(HttpStatusCode Status, string Body, string Headers = "")
 sealed record Seed(string Id, string Tag);
 
 /// <summary>合成データだけの一時SQLite＋loopback HTTPSホスト。製品の MapSemNativeAuthentication／MapSemEventList／MapSemEventDetail（演奏登録を含む）／MapSemEventOverview（タイムテーブル編集）をそのまま通す。
-/// Sem.EventEntry.Checks/Harness.cs の最小コピー（製品の登録経路 AddSemEventReads＝演奏登録と受付QRの登録・読取の流量制限を使い、CheckinQrOptions を足したもの）。</summary>
+/// Sem.EventEntry.Checks/Harness.cs の最小コピー（製品の登録経路 AddSemEventReads＝演奏登録と受付QRの登録・読取・読取記録の流量制限を使い、CheckinQrOptions を足したもの）。</summary>
 sealed class Harness : IAsyncDisposable
 {
     public string Dir = "", Origin = "";
@@ -84,7 +84,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
         builder.Services.AddSemEventReads(); // 製品と同じ登録経路（演奏登録・受付QRの登録と流量制限政策を含む）
         // 受付QRの流量制限は検査のため既定を緩め、個別の検査だけ options で絞る。
-        builder.Services.Configure<CheckinQrOptions>(o => { o.IssueUserPermitLimit = 100000; o.IssueIpPermitLimit = 100000; o.ReadIpPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<CheckinQrOptions>(o => { o.IssueUserPermitLimit = 100000; o.IssueIpPermitLimit = 100000; o.ReadIpPermitLimit = 100000; o.ReadUserPermitLimit = 100000; o.RecordIpPermitLimit = 100000; o.InvalidReadPermitLimit = 100000; options?.Invoke(o); });
         builder.Services.Configure<EventEntryOptions>(o => { o.IpPermitLimit = 100000; o.RegisterUserPermitLimit = 100000; o.SpectateUserPermitLimit = 100000; });
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
         builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; });
