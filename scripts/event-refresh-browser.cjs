@@ -257,6 +257,8 @@ async function body({ page, context, reference, base, check, database, errors, r
  const body5 = await page.locator('#dialog-body').textContent();
  check(body5.includes('他の人が先に登録したため') && body5.includes('A / Gt') && !body5.includes('B / Gt') && await chips() === 1, 'フォーカス中でも、30秒の操作なしの後は再取得し、他の人が確保した枠だけを解除して通知する');
  await closeNotice();
+ // dialog の close イベントは非同期で届くため、カーソル位置の復元を待ってから読む（待っても戻らなければ下の診断と検査で失敗にする）。
+ await page.waitForFunction(() => { const el = document.querySelector('#comment-input'); return el && document.activeElement === el && el.selectionStart === 4 && el.selectionEnd === 4; }, null, { timeout: 3000 }).catch(() => {});
  const after = await commentBox.evaluate(el => ({ focused: document.activeElement === el, active: document.activeElement?.id || document.activeElement?.tagName, s: el.selectionStart, e: el.selectionEnd }));
  if (!(after.focused && after.s === 4 && after.e === 4)) console.log('  診断：確認後の入力欄 ' + JSON.stringify(after));
  check(await commentBox.inputValue() === 'あいXYうえお' && after.focused && after.s === 4 && after.e === 4, 'その再取得の後も、コメントの内容・フォーカス・カーソル位置は元のまま（確認後に入力欄へ戻る）');
