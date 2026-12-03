@@ -7,8 +7,8 @@
 | PR | 内容 | 状態 |
 |---|---|---|
 | ① | 読取API（`GET /api/ui/events/{id}/progress`。参加者・管理者の投影）＋`Core/ProgressCalculator`＋検査基盤 `tests/Sem.Progress.Checks` | 完了（サーバーAPIと合成検査まで。UIは未接続） |
-| ② | 記録API（`POST …/progress/records`） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
-| ③ | 当日見積API（`POST …/progress/estimates`。短縮の可否を含む） | 未着手 |
+| ② | 記録API（`POST …/progress/records`） | 完了（サーバーAPIと合成検査まで。UIは未接続） |
+| ③ | 当日見積API（`POST …/progress/estimates`。短縮の可否を含む） | **本PR（サーバーAPIと合成検査まで。UIは未接続）** |
 | ④ | 短縮案（管理者投影へ `proposal` 追加）と承認API（`POST …/progress/shortening/approve`） | 未着手 |
 | ⑤ | 当初計画の保護（進行開始後のタイムテーブル保存・開始／開場の変更を409 `progressStarted`） | 未着手 |
 | ⑥〜⑩ | UI：参加者表示／管理者表示（記録ボタン無効）／記録／当日見積／短縮案の承認 | 未着手 |
@@ -122,3 +122,51 @@
 3. 準備0秒の曲は、直前の終了で準備開始が記録される場合は演奏開始が単独の次の操作になる（準備開始だけが未記録のときに限り、演奏開始で準備開始を同時記録する）。読取APIの `nextAction` と同じ規則。
 4. 時刻の逆行は既存の実績の最大時刻との比較だけ（予定との比較はしない）。同時刻は可。
 5. `SourceVersion` には凍結時のイベントの版（`SessionEvent.RowVersion`）を入れる。
+
+## PR③：当日見積API
+
+### 範囲
+
+- **含む**：`POST /api/ui/events/{id}/progress/estimates`（`Runtime/ProgressEstimateEndpoints.cs`・`ProgressEstimateService.cs`）、監査ログの表示名「当日見積の保存」（`EventAuditReader`）。登録は既存の `AddSemProgress()`／`MapSemProgress()` の中から行い、**実認証モードだけ**。demoと製品 `Program.cs` には現れない。
+- **含まない**：短縮案の算出・承認（④）・当初計画の保護（⑤）・UI（⑥〜⑩。見積モーダルは⑨）・通知（WP25）。**UIは未接続**。
+- 読取API（①）は当初から `ProgressEstimates` を最新予定へ反映する（曲の準備・進行の所要時間）ので、読取側の変更はない。**当初計画（`PlanJson`・`original`）は不変**で、`latest` だけが変わる。
+- 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**。`Sem.Storage`・`model-provenance.json` は変更しない）。`ProgressEstimates` と当日（`Live`）の `EventShorteningPolicies` を書く経路は見積サービスだけ。`ProgressMarks`（実績）は書かない。
+
+### 入力と判定順
+
+入力は `{operationId, expectedVersion, partId, prepSeconds:int|null, durationSeconds:int|null, shorten:{allow:bool, minSeconds:int}}` の項目だけ（本文1KiB。6項目は必須で、`prepSeconds`／`durationSeconds` は欠落とnullを区別する）。秒は整数0〜86400。
+
+1. 401／403
+2. ユーザー別の流量制限（429）。暫定値は `ProgressEstimateOptions`：ユーザー別30回/分、IP別240回/分
+3. 権限（全体管理者または担当管理者。毎回DB確認）：非担当・不明は**同じ404**（入力検査より先）
+4. 形式（400。`code`＝`body`／`operationId`／`expectedVersion`／`partId`／`prepSeconds`／`durationSeconds`／`shorten`／`minSeconds`）
+5. 1つのトランザクション（`BEGIN IMMEDIATE`）：権限再確認 → 冪等（`"pre:" + H(操作者|イベント|operationId)`。同内容は元の結果を `replayed:true`、別内容は409 `operationId`）→ 当初計画の取得（不能は422）→ 409 `notEventDay` → 409 `versionChanged`（`currentVersion`付き）→ 409 `partChanged`（凍結した当初計画にない行）→ 409 `partLocked`（開場・終了済みの行・演奏開始済みの曲）→ 400（型依存）→ 400 `range`（連鎖が日時の範囲を超える）→ 書込み
+
+### 動作
+
+- **曲**：`durationSeconds` は必ずnull（演奏の長さは見積れない。非nullは400 `durationSeconds`。0もnullではないので400）。`prepSeconds` は null＝計画のまま／0＝準備なし／秒。`ProgressEstimates.DurationSeconds` は常にnullで保存する。
+- **進行**：`prepSeconds` は必ずnull（非nullは400 `prepSeconds`）、`durationSeconds` は必須（nullは400 `durationSeconds`。0秒は可）。
+- **短縮の可否**（`shorten`）：`allow:true` のとき `minSeconds` は見積値以下（超えれば400 `minSeconds`。曲の準備がnullのときの見積値は凍結計画の実効の準備秒）。`allow:false` のときは入力の `minSeconds` を使わず最短＝見積値で保存する。当日（`Live`）の方針へupsertし、曲は準備だけ許可（`AllowPrep`。`AllowDuration` は常にfalse）、進行は所要時間だけ許可（`AllowDuration`。`AllowPrep` はfalse）。事前計画（`Plan`）の方針は書かない。
+- **初回の書込みで当初計画を凍結**：進行状態がなければ現在のタイムテーブルから計算した `ProgressPlan`（`v:1`）を `PlanJson` へ凍結し**版1でINSERT**（`expectedVersion` は0）。以後は `RowVersion = expected` の条件付きUPDATEで版+1（行数1を確認）。既存の `PlanJson` は書き換えない。版は記録と共有する（記録後は版が進み、古い版の見積は409）。
+- **原子性**：進行状態・見積・短縮方針・操作記録・監査は1回の `SaveChanges` と1コミット。失敗（強制失敗を含む）は500（固定文）で全体を巻き戻す。
+- **監査**：`ProgressEstimateSaved`（表示名「当日見積の保存」）。種類とイベントIDだけで、部品・秒数・短縮可否・操作番号は書かない。ログ・例外へ内容を出さない。
+- 200：`{operationId, version, replayed}`。no-store。
+
+### 検査
+
+`dotnet run --project tests/Sem.Progress.Checks -c Release`（`EstimateChecks`／`EstimateConcurrencyChecks`／`EstimateLimitChecks`）。
+
+- `EstimateChecks`：401／403／同一404、入力境界（欠落とnullの区別・型・範囲・`shorten` の形・413・クエリ文字列・CSRF）、初回の凍結（`PlanJson` 不変・以後も不変）と版1、`original` 不変で `latest` だけ前倒し、null／0／秒の区別とupsert、進行の所要時間、曲の `durationSeconds` の400、最短＞見積値の400、各409（`versionChanged`／`partLocked`（開場・終了済み・演奏開始済み）／`partChanged`（存在しない・凍結後に追加・削除済み・他イベント）／`notEventDay`）、記録APIとの版の共有、冪等と別内容409、不正な保存データの422、連鎖が日時の範囲を超える400 `range`、強制失敗の全体巻戻し（初回・更新）、全イベントで曲に `AllowDuration=true`・`DurationSeconds` が保存されないこと、監査・ログ・応答・DBバイト列に内容がないこと。
+- `EstimateConcurrencyChecks`：20並列で成功1件（初回・同じ部品）、同じ操作番号の同時送信は全員200でreplayed:falseは1件、別内容、見積と記録の同版競合、別イベントは互いに止めない。
+- `EstimateLimitChecks`：ユーザー別・IP別の429（no-store・何も書かない）。
+- 静的検査：`scripts/authentication-source-checks.py` の「WP20 PR③」ブロック（実認証のみ・POST1本・`BEGIN IMMEDIATE`・条件付きUPDATE＋行数確認・曲のDurationSecondsを書かない・`AllowDuration` は進行だけ・見積／方針の書込み経路は見積サービスだけ・実績は書かない・Auditsに内容なし）。
+
+### 暫定値・仮判断（要確認）
+
+1. 見積の流量（ユーザー別30回/分・IP別240回/分。記録と同程度）。
+2. 秒の上限は86400（24時間）。上限内でも連鎖が日時の範囲を超えれば400 `range`。
+3. 曲の準備が null（計画のまま）で短縮を許可するときの最短の上限は、凍結計画の実効の準備秒（イベント既定・曲の設定を反映済み）。
+4. 短縮を許可しない（`allow:false`）ときは最短＝見積値で保存し、入力の `minSeconds` は検査のみ（0〜86400）で使わない。
+5. 曲の方針の `MinDurationSeconds` は演奏の長さ（当初）、進行の `MinPrepSeconds` は0を初期値にする（使われない側の値で、`AllowDuration`／`AllowPrep` は常にfalse）。
+6. 見積の取消（見積前に戻す）は専用の操作を設けず、準備null（計画のまま）や元の所要時間の再保存で行う。
+7. 準備中（準備開始済み・演奏開始前）の曲は、実際の準備開始時刻から新しい準備秒で最新予定を再計算する。

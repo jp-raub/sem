@@ -35,7 +35,8 @@ public static class ProgressEndpoints
             var l = c.RequestServices.GetRequiredService<IOptions<ProgressReadOptions>>().Value;
             return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|progress-read", _ => new FixedWindowRateLimiterOptions { PermitLimit = l.IpPermitLimit, Window = l.Window, QueueLimit = 0 });
         }));
-        return services.AddSemProgressRecord(); // 記録（WP20 PR②）
+        services.AddSemProgressRecord(); // 記録（WP20 PR②）
+        return services.AddSemProgressEstimate(); // 当日見積（WP20 PR③）
     }
 
     public static void MapSemProgress(this WebApplication app)
@@ -46,6 +47,7 @@ public static class ProgressEndpoints
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
         app.MapSemProgressRecord(); // 管理者の記録（WP20 PR②）
+        app.MapSemProgressEstimate(); // 管理者の当日見積（WP20 PR③）
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

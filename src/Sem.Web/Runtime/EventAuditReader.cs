@@ -49,6 +49,7 @@ public static class EventAuditReader
         [ReceptionCompleteService.CompletedAction] = "受付完了",
         [ReceptionCancelService.CancelledAction] = "受付取消",
         [ProgressRecordService.RecordedAction] = "進行の記録",
+        [ProgressEstimateService.SavedAction] = "当日見積の保存",
         [EventEntryService.RegisteredAction] = "演奏登録",
         [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
         [EventEntryService.AnswersAction] = "設問への回答",
