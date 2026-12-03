@@ -43,11 +43,30 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 6. **起動条件**：作業ディレクトリは `/app`（イメージの `WORKDIR`）。上書きすると `mock-manifest.json` が見つからず起動に失敗する。実認証では、HTTPSかつHostが `SEM_AUTH_ORIGIN` と一致しないリクエストはすべて400。直接の `http://127.0.0.1:8080` は、ヘルス確認を除き使えない（ヘルス確認の修正は別PR）。
 7. **Data Protectionの鍵は平文XML（0600）**で保存される。バックアップの扱いに注意。
 
+## メール送信（SMTP）にBrevoを使う場合の設定案
+
+以前のテストと同じくBrevoのSMTPリレーを使える見込み（TLS必須・公的に信頼された証明書という製品側の条件に合う）。**Brevo側の値は管理画面で確認する**（下の値は一般的な構成で、サービス側の変更で変わりうる。製品のメール送信は実SMTPでの到達を未確認）。
+
+| 環境変数 | 値の案 | 備考 |
+|---|---|---|
+| `SEM_MAIL_SMTP_HOST` | `smtp-relay.brevo.com` | Brevoの管理画面「SMTP & API」で確認 |
+| `SEM_MAIL_SMTP_PORT` | `587` | 既定のまま。STARTTLS |
+| `SEM_MAIL_SMTP_SECURITY` | `StartTls` | 既定のまま（465なら `SslOnConnect`） |
+| `SEM_MAIL_SMTP_USERNAME` | BrevoのSMTPログイン | アカウントのメールアドレスとは別の値のことがある。共有しない |
+| `SEM_MAIL_SMTP_PASSWORD_FILE` | `/data/secrets/smtp-password` など絶対パス | **SMTPキー**（アカウントのパスワードではない）を書いたファイル。値は環境変数・チャット・PR・Notionへ出さない |
+| `SEM_MAIL_FROM` | Brevoで検証済みの送信元 `user@host` | 表示名なしのアドレスのみ。未検証だとBrevoが拒否する |
+
+- パスワードファイルは `/data` の中に置く（sem-cdのバックアップ対象になる点に注意）。所有者のみ読み取り可（0600）にし、コンテナの `app` ユーザーが読めること。
+- `SEM_MAIL_FROM` の送信元（または送信ドメイン）をBrevoで検証し、可能ならSPF／DKIMを設定する。未設定だと迷惑メール扱いになりうる。
+- 無料枠の1日の送信数に上限がある。確認メールは数通なので通常は足りる。
+- `setup-privileged` が `mail=failed` になったら、ホスト・ポート・ユーザー名・SMTPキー・送信元の検証状態を順に確認し、直したら同じ引数に `--reissue` を付けて再実行する。
+- 設定値の実体は `deployment.private.json` などの固定設定側に置き、リポジトリには置かない。
+
 ## 要確認（実機で答えが必要）
 
 - sem-cdが管理するコンテナの停止・起動方法と、固定設定（`deployment.private.json`）へ環境変数を渡す方法。
 - 現在の `SEM_APPLICATION_MODE`（demoのはず）と、公開OriginおよびプロキシのIP設定。
-- メール送信（SMTP）設定の有無。`setup-privileged` と、以後のメール確認に必要。
+- メール送信（SMTP）：Brevoを使う意向（上の設定案）。Brevo側のSMTPログイン・SMTPキー・検証済みの送信元の準備と、パスワードファイルの置き場所の決定（ユーザー作業）。
 - volumeの所有UID（`app`。.NETイメージでは通常1654）。bind mountの場合は `lost+found` の有無（あると `data-not-empty` で拒否される）。
 - `/data/backup` を置くと、sem-cdの更新時バックアップに保全スナップショットが含まれ、容量が増える（通常は最大16式）。
 - 旧イメージへ戻すとmigrationが一致せず起動を拒否される。巻き戻しの運用を決める。
