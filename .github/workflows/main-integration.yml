@@ -271,6 +271,15 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_ADMIN_USERS: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 登録の解除UI（演奏枠の解除・観覧申込みの削除・理由つき下書き・保存の連鎖・assignmentChanged・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（代理登録・登録者がいる曲の理由付き削除・通知は未接続。実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_RELEASE: '1'
+        run: node scripts/product-authentication-browser.cjs
+
   acceptance-browser-events:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -351,12 +360,4 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_ENTRY: '1'
-        run: node scripts/product-authentication-browser.cjs
-      - name: 登録の解除UI（演奏枠の解除・観覧申込みの削除・理由つき下書き・保存の連鎖・assignmentChanged・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（代理登録・登録者がいる曲の理由付き削除・通知は未接続。実機・実volume・公開環境は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_EVENT_RELEASE: '1'
         run: node scripts/product-authentication-browser.cjs
