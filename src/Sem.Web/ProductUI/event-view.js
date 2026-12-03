@@ -1208,7 +1208,7 @@ window.SemEventView=(()=>{
   try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/receptions',{cache:'no-store',credentials:'same-origin',signal});if(r.status!==200)return{status:r.status};
    const text=await r.text();if(text.length>3000000)return{status:0};const d=ckParse(JSON.parse(text));return d?{status:200,data:d}:{status:0};
   }catch{return{status:0};}}
- function ckReset(){scClose(true);if(ck){ck.controller?.abort();ck=null;}}
+ function ckReset(){scClose(true);mnClose(true);if(ck){ck.controller?.abort();ck=null;}}
  // 検索欄の操作時刻と文字の変換中（IME）を文書で1回だけ記録する（欄は再描画のたびに作り直されるため）。
  for(const type of ['focusin','keydown','input','compositionstart','compositionend'])document.addEventListener(type,e=>{if(!ck||!e.target||e.target.id!=='reception-search')return;if(type==='compositionstart')ck.composing=true;else if(type==='compositionend')ck.composing=false;ck.touched=Date.now();},true);
  function ckHold(){if(!ck)return false;const a=document.activeElement;if(!(a&&a.id==='reception-search'))return false;return ck.composing||Date.now()-ck.touched<EN_IDLE;}
@@ -1232,7 +1232,7 @@ window.SemEventView=(()=>{
   const label=el('label',{class:'reception-search'}),cap=el('span',{class:'compact-caption'},'参加登録者を検索（表示名・読み）');cap.append(el('span',{class:'field-status'},'任意'));
   const input=el('input',{id:'reception-search',type:'search',placeholder:'例：表示名／よみ',autocomplete:'off'});label.append(cap,input);input.value=c.query;
   input.oninput=()=>{c.query=input.value;ckFill();};
-  pane.append(el('h2',{},'QRチェックイン'),el('p',{class:'tiny muted'},'受付の状況とQR読取りの履歴を確認できます。QRリンクの読み取りと受付完了ができます。手動受付・受付の取消は、まだ接続されていません。'),scan);
+  pane.append(el('h2',{},'QRチェックイン'),el('p',{class:'tiny muted'},'受付の状況とQR読取りの履歴を確認できます。QRリンクの読み取りと受付完了、手動受付ができます。受付の取消は、まだ接続されていません。'),scan);
   nav.append(tab);layout.after(pane);
   c.tab=tab;c.pane=pane;c.scan=scan;c.label=label;c.table=null;
   const events=[...app.querySelectorAll('[data-event-tab]')],all=[...events,tab];
@@ -1262,7 +1262,7 @@ window.SemEventView=(()=>{
   pane.querySelectorAll('[data-rx]').forEach(n=>n.remove());
   if(!d){if(c.label.parentNode)c.label.remove();c.table=null;pane.append(...(c.error?ckNote(c,'first'):[el('p',{'data-rx':'',role:'status'},'受付の状況を読み込んでいます。')]));return;}
   if(c.label.parentNode!==pane||c.label.previousSibling!==c.scan)c.scan.after(c.label);
-  const wrap=el('div',{class:'table-wrap','data-rx':''}),table=el('table',{class:'checkin-table'});wrap.append(table);c.label.after(wrap);c.table=table;ckFill();
+  const wrap=el('div',{class:'table-wrap','data-rx':''}),table=el('table',{class:'checkin-table'});wrap.append(table);c.label.after(wrap);c.table=table;mnBind(table);ckFill();
   const det=el('details',{class:'reception-history','data-rx':''});det.open=c.historyOpen;det.addEventListener('toggle',()=>{if(ck===c)c.historyOpen=det.open;});
   const {esc}=c.options,rows=d.reads.map(r=>`<tr><td>${esc(ckDate(r.at))}</td><td>${esc(r.displayName)}</td><td>${esc(r.actorDisplayName)}</td></tr>`).join('')||'<tr><td colspan="3">読取り記録はまだありません</td></tr>';
   det.innerHTML=`<summary>QR読取り履歴（${d.reads.length}件）</summary><div class="table-wrap"><table><thead><tr><th>読取り時刻</th><th>参加者</th><th>読み取った管理者</th></tr></thead><tbody>${rows}</tbody></table></div><p class="tiny muted">有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。</p>${d.reads.length>=200?'<p class="tiny muted">新しい順に最大200件を表示しています。</p>':''}`;
@@ -1275,10 +1275,77 @@ window.SemEventView=(()=>{
   const apply=p=>{if(p.entry!=='performer')return '観覧のみ';const songs=c.people.get(p.userId)?.songs;return Array.isArray(songs)&&songs.length?songs.map(s=>`<div>${esc(s.title)} <span class="muted">${(s.parts||[]).map(esc).join(' / ')}</span></div>`).join(''):'曲参加あり';};
   const record=p=>{const r=p.reception;if(r.state==='received')return esc(ckDate(r.at))+'<small>'+esc(r.actorDisplayName)+' ／ '+method(r.method)+'</small>'+(typeof r.note==='string'&&r.note!==''?'<small style="white-space:pre-wrap;overflow-wrap:anywhere">メモ：'+esc(r.note)+'</small>':'');
    const h=cancelled.get(p.userId);return h?esc(ckDate(h.at))+'<small>'+esc(h.actorDisplayName)+' ／ '+method(h.method)+'</small><small>取消：'+esc(ckDate(h.cancelledAt))+' ／ '+esc(h.cancelledByDisplayName)+'</small>':'—';};
-  const rows=c.data.participants.filter(p=>!q||ckNorm(p.displayName).includes(q)||ckNorm(p.reading).includes(q)).map(p=>`<tr><td>${esc(p.displayName)}<small>${esc(p.reading||'読み未設定')}</small></td><td>${apply(p)}</td><td>${p.reception.state==='received'?'チェックイン済み':'未受付'}</td><td>${p.lastRead?esc(ckDate(p.lastRead.at))+'<small>'+esc(p.lastRead.actorDisplayName)+'</small>':'—'}</td><td>${record(p)}</td><td><div class="reception-actions"><button type="button" disabled title="手動受付はまだ接続されていません">手動受付</button></div></td></tr>`).join('');
+  const rows=c.data.participants.filter(p=>!q||ckNorm(p.displayName).includes(q)||ckNorm(p.reading).includes(q)).map(p=>`<tr><td>${esc(p.displayName)}<small>${esc(p.reading||'読み未設定')}</small></td><td>${apply(p)}</td><td>${p.reception.state==='received'?'チェックイン済み':'未受付'}</td><td>${p.lastRead?esc(ckDate(p.lastRead.at))+'<small>'+esc(p.lastRead.actorDisplayName)+'</small>':'—'}</td><td>${record(p)}</td><td><div class="reception-actions">${mnButton(p,c.editing,esc)}</div></td></tr>`).join('');
   c.table.innerHTML=`<thead><tr><th>表示名／読み</th><th>申込状況</th><th>受付</th><th>直近QR読取り</th><th>受付完了の記録</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="6">一致する参加登録者がいません</td></tr>'}</tbody>`;}
  window.addEventListener('pagehide',()=>ckReset());
  window.addEventListener('hashchange',()=>{if(ck&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(ck.eventId))ckReset();});
+ // ---- 管理者の手動受付（WP19 PR⑨）。チェックインタブの行の「手動受付」から POST /api/ui/events/{id}/receptions（method Manual）へ接続する。 ----
+ // 確認モーダル（ReceptionDone必須・ReceptionNote 500字）で「受付対応の確認」を入れて初めて送る。readIdはnull、expectedVersionは行のreception.version。
+ // operationId は内容（利用者・メモ）ごとに作り、結果不明（通信失敗・500・形式違いの200）の再送だけ同じ値を再利用する（サーバーが冪等に扱う）。成功を応答で確認するまで成功とは表示しない。
+ // メモは担当管理者の画面内（このクロージャのメモリと入力欄）だけに置き、DOM属性・URL・console・端末ストレージへ出さない。受付の取消は未接続（PR⑩）。
+ let mnModal=null;
+ const mnButton=(p,editing,esc)=>{const off=p.reception.state==='received'||editing;return '<button type="button" data-manual-checkin="'+esc(p.userId)+'"'+(off?' disabled':'')+(editing&&p.reception.state!=='received'?' title="編集中は使用できません"':'')+'>手動受付</button>';};
+ function mnBind(table){table.addEventListener('click',e=>{const b=e.target?.closest?.('[data-manual-checkin]');if(b&&!b.disabled)mnOpen(b.dataset.manualCheckin);});}
+ function mnDoneParse(b,op,userId){return ckKeys(b,'at,method,operationId,receptionId,replayed,userId,version')&&b.operationId===op&&b.userId===userId&&b.method==='Manual'&&typeof b.receptionId==='string'&&SC_GUID.test(b.receptionId)&&ckTime(b.at)&&Number.isSafeInteger(b.version)&&b.version>=1&&typeof b.replayed==='boolean';}
+ function mnOpen(userId){
+  const c=ck,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!d||d.open||mnModal||scModal||rqModal||overviewSave.busy)return;
+  const p=c.data?.participants.find(x=>x.userId===userId);if(!p||p.reception.state!=='none')return;
+  c.options.notice('手動チェックインの確認','');
+  const m=mnModal={ctx:c,userId,name:p.displayName,reading:p.reading,entry:p.entry,songs:c.people.get(userId)?.songs,version:p.reception.version,op:null,opNote:null,checked:false,noteText:'',busy:false,dead:false,unknown:false,stale:false,error:''};
+  d.dataset.receptionManual='confirm';mnFill(m);}
+ function mnKeep(m){const n=document.querySelector('#reception-note'),k=document.querySelector('#reception-done');if(n)m.noteText=n.value;if(k)m.checked=k.checked;}
+ function mnFill(m){
+  const d=document.querySelector('#dialog');if(mnModal!==m||!d?.open)return;
+  mnKeep(m);
+  const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
+  document.querySelector('#modal-error').textContent=m.error;
+  cancel.onclick=()=>{if(!m.busy)d.close();};
+  document.querySelector('#dialog-title').textContent='手動チェックインの確認';
+  nodes.push(el('h3',{},m.name),el('p',{},m.reading||'読み未設定'));
+  const songs=el('p'),list=m.entry==='performer'&&Array.isArray(m.songs)?m.songs:[];
+  if(list.length){songs.append('曲参加：');list.forEach((s,i)=>{if(i)songs.append(el('br'));songs.append(s.title+' / '+(s.parts||[]).join('・'));});}else songs.textContent=m.entry==='performer'?'曲参加あり':'観覧のみ';
+  nodes.push(songs,el('p',{class:'notice'},'QRを使用しない管理者による手動受付です。本人・申込状況を確認してください。'));
+  let focus=null;
+  if(m.stale){submit.textContent='閉じる';cancel.hidden=true;}
+  else{
+   const l1=el('label',{class:'inline'}),cb=el('input',{id:'reception-done',name:'ReceptionDone',type:'checkbox',required:''});cb.checked=m.checked;if(m.busy)cb.disabled=true;l1.append(cb,'本人確認と、ドリンクチャージ徴収など必要な受付対応を確認した');
+   const l2=el('label'),ta=el('textarea',{id:'reception-note',name:'ReceptionNote',maxlength:'500'});ta.value=m.noteText;if(m.busy)ta.disabled=true;l2.append('受付メモ（任意）',ta);
+   nodes.push(l1,l2);focus=m.unknown?null:'reception-done';
+   submit.textContent=m.unknown?'結果を確認して再送する':'受付確認してチェックイン完了';cancel.hidden=false;cancel.textContent='閉じる';
+  }
+  body.replaceChildren(...nodes);
+  submit.disabled=m.busy;cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));
+  if(focus&&!m.busy)body.querySelector('#'+focus)?.focus();}
+ function mnSubmit(){
+  const m=mnModal;if(!m||m.busy||m.dead)return;mnKeep(m);
+  if(m.stale){document.querySelector('#dialog').close();return;}
+  mnComplete(m);}
+ const MN_STALE={versionChanged:'受付の状態が他の操作で更新されています。受付は完了していません。一覧を更新しました。',notParticipant:'この人はこのイベントの参加者ではなくなっています。受付は完了していません。'};
+ async function mnComplete(m){
+  if(mnModal!==m||ck!==m.ctx)return;
+  if(!m.checked){m.error='受付対応の確認が必要です。受付は完了していません。';mnFill(m);return;}
+  const note=String(m.noteText||'');
+  if(SC_CTRL.test(note)||note.trim().length>500){m.error='受付メモに使えない文字が含まれているか、長すぎます（500文字まで）。受付は完了していません。';mnFill(m);return;}
+  if(!m.op||m.opNote!==note){m.op=crypto.randomUUID();m.opNote=note;}
+  const c=m.ctx,op=m.op,userId=m.userId;m.error='';m.busy=true;mnFill(m);
+  let r;try{r=await overviewSend(c.eventId,JSON.stringify({operationId:op,userId,method:'Manual',readId:null,expectedVersion:m.version,identityConfirmed:true,note}),'receptions',{});}catch{r={status:0};}
+  if(mnModal!==m||ck!==c)return;
+  m.busy=false;const b=r.body;
+  if(r.status===200&&mnDoneParse(b,op,userId)){mnClose(true);toast('受付対応を確認してチェックインを登録しました');ckRefreshSoon(c);return;}
+  if(r.status===401){c.options.unauthorized?.();return;}
+  if(r.status===404){m.dead=true;m.error='このイベントを操作できなくなりました。受付は登録していません。閉じると画面を更新します。';mnFill(m);return;}
+  if(r.status===409&&b&&typeof b.code==='string'){
+   if(b.code==='alreadyReceived'){m.stale=true;m.error='すでに受付済みです。二重には登録していません。'+(ckTime(b.at)&&ckStr(b.actorDisplayName)?'（'+c.options.dateText(b.at)+' ／ '+b.actorDisplayName+'）':'');ckRefreshSoon(c);mnFill(m);return;}
+   if(b.code==='operationId'){m.op=null;m.error='操作番号が重複しました。受付は登録していません。もう一度お試しください。';mnFill(m);return;}
+   if(Object.hasOwn(MN_STALE,b.code)){m.stale=true;m.error=MN_STALE[b.code];ckRefreshSoon(c);mnFill(m);return;}}
+  if(SC_FAIL[r.status]){m.error=SC_FAIL[r.status]+'受付は完了していません。';mnFill(m);return;}
+  m.unknown=true;m.error=(r.status===500?'サーバーでエラーが発生しました。':r.status===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+'受付が登録されたかどうかを確認できません。もう一度押すと同じ操作番号で再送します（二重には登録されません）。';mnFill(m);ckRefreshSoon(c);}
+ function mnClose(quiet){
+  const m=mnModal;mnModal=null;if(!m)return;m.noteText='';
+  const d=document.querySelector('#dialog'),cancel=document.querySelector('#cancel'),submit=document.querySelector('#modal-submit');
+  if(d){delete d.dataset.receptionManual;if(d.open)d.close();}
+  if(cancel){cancel.onclick=null;cancel.disabled=false;}if(submit)submit.disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');
+  document.querySelector('[data-manual-checkin]:not([disabled])')?.focus();if(m.dead&&!quiet)m.ctx.options.overviewSaved?.();}
  // ---- 管理者のQR読取→確認→受付完了（WP19 PR⑧）。POST /api/ui/events/{id}/checkin/reads と POST …/receptions（method QR）へ接続する。 ----
  // 入力はQRのリンク全文（…/#/checkin?token=…）または43文字のトークン。読取りは受付完了ではなく、確認モーダルで「受付対応の確認」を入れて初めて受付完了を送る。
  // トークン・読取IDはこのクロージャのメモリだけに置き、DOM属性・URL・console・端末ストレージへ出さない。読取りの成功後トークンは捨てる。
@@ -1395,5 +1462,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!rqModal?.busy||!!scModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();
