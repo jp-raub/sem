@@ -122,7 +122,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const del = i => page.locator('#question-section .question-definition').nth(i).locator('[data-question-delete]');
  check(await del(0).isEnabled() && await del(1).isEnabled() && await del(2).isDisabled() && await del(3).isDisabled() && (await del(2).getAttribute('title')).includes('使用停止を利用'), '回答がある設問（値なしの行を含む）は削除ボタンが無効（使用停止の案内）');
  check(await page.locator('#question-section details summary').textContent() === '回答一覧（管理者のみ）' && (await page.locator('#question-section details').textContent()).includes('未接続') , '回答一覧（管理者のみ）は未接続と明示し、回答の値・回答者は表示しない');
- check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('設問・担当管理者を保存') && (await statusText()).includes('ヘッダー画像は未接続') && !(await statusText()).includes('設問は未接続') && !(await statusText()).includes('担当管理者は未接続'), '変更が無ければ「変更を保存」は無効（案内に設問・担当管理者を含み、ヘッダー画像などは未接続と明記）');
+ check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('設問・登録の解除・担当管理者を保存') && (await statusText()).includes('ヘッダー画像は未接続') && !(await statusText()).includes('設問は未接続') && !(await statusText()).includes('担当管理者は未接続'), '変更が無ければ「変更を保存」は無効（案内に設問・担当管理者を含み、ヘッダー画像などは未接続と明記）');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('設問') && t.includes('回答一覧') && t.includes('監査ログ') && t.includes('未接続') && !t.includes('担当管理者の割当')), '未接続の範囲（回答一覧・監査ログの閲覧・ヘッダー画像など）を画面に明記');
  const baseGuard = guard(E1), baseOthers = others(E1);
 

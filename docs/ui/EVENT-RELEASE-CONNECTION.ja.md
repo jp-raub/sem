@@ -1,11 +1,11 @@
 # 管理者による解除（WP16 PR③：サーバーAPI）
 
-台帳の完了条件：担当管理者（または全体管理者）が、登録済みの演奏枠の解除と観覧申込みの削除を、理由つきで複数まとめて行え、登録者が画面と違う枠は全件拒否し、冪等・原子的で、理由・名前・メールを応答・監査へ出さない。**PR③はサーバーAPIと合成検査まで**。UI接続はPR④（観覧申込み側のAPIは別PRの `EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md`）。
+台帳の完了条件：担当管理者（または全体管理者）が、登録済みの演奏枠の解除と観覧申込みの削除を、理由つきで複数まとめて行え、登録者が画面と違う枠は全件拒否し、冪等・原子的で、理由・名前・メールを応答・監査へ出さない。**PR③はサーバーAPIと合成検査まで**。UI接続はPR④で行った（[UI接続](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md#ui接続wp16-pr④管理者による登録の解除)。観覧申込み側のAPIも同じ文書）。
 
 ## 範囲
 
 - **含む**：`POST /api/ui/events/{id}/releases` 1本（演奏枠の解除・観覧申込みの削除）。詳細の読取DTOの末尾への `managedSpectators`（管理者だけ）。監査ログの表示名2件。
-- **含まない（未接続）**：管理者による代理登録／登録者がいる曲の理由付き削除／通知（`BusinessNotifications` は書かない）／本人の自己解除（作らない）／UI（PR④）。
+- **含まない（未接続）**：管理者による代理登録／登録者がいる曲の理由付き削除／通知（`BusinessNotifications` は書かない）／本人の自己解除（作らない）。UIはPR④で接続済み（編集モードの下書き・理由モーダル・保存の連鎖）。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**）：`SongParts`・`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`（`Kind` の `Release`・`RemoveSpectator`、`Reason` ≦500字は既存のCHECK）・`Audits`。`Sem.Storage` は変更しない。
 - 新規 `Runtime/EventReleaseService.cs`・`EventReleaseEndpoints.cs`。サービスは `EventCreationEndpoints` の登録（`AddScoped<EventReleaseService>`）、エンドポイントは `MapSemEventRelease()`（`MapSemEventOverview` から登録）。**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
 

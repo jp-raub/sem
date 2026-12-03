@@ -242,7 +242,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await ovEnter(OVEVT);
  check(await page.locator('#commit-edit').isDisabled() && (await page.locator('#dirty-label').textContent()).includes('変更はありません'), '編集modeに入った直後は変更なし・「変更を保存」は無効');
- check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・担当管理者を保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
+ check((await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存') && (await ovStatus()).includes('ヘッダー画像は未接続') && !(await ovStatus()).includes('フェーズ・パート'), '「変更を保存」は概要・配色・フェーズを保存し、残りの管理領域は未接続と明記');
  const ov0 = JSON.stringify(ovRow(OVEVT)), ovTheme0 = ovTheme(OVEVT), guard0 = ovGuard(OVEVT), auditCount0 = count('Audits');
  await ovOpen();
  check(await page.locator('#modal-submit').isEnabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '概要モーダルの「下書きに反映」は有効');
@@ -473,7 +473,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
  check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
  check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
- check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・担当管理者を保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
+ check(!(await page.locator('#phase-settings').textContent()).includes('未接続') && (await ovStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存') && (await ovStatus()).includes('ヘッダー画像は未接続'), 'フェーズは接続済みと明記し、残りの未接続領域の明記は維持');
  check(await page.locator('#commit-edit').isDisabled() && (await phDirtyText()).includes('変更はありません'), 'フェーズに変更が無ければ「変更を保存」は無効');
  const phG0 = phGuard(PHEVT);
 
@@ -796,7 +796,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(urls.some(u => u.endsWith('/api/ui/events/' + ADEVT + '/admins/editor')), '編集modeで担当管理者の編集用取得（GET .../admins/editor）を使う');
  check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.slice(-3).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定>監査ログ', '区画の並びは イベント設問 → イベント限定管理者設定 → 監査ログ');
  check(await page.locator('#admin-section').evaluate(s => [...s.children].map(c => c.tagName + '.' + c.className).join('|')) === 'H2.|DIV.admin-search-area|P.muted tiny' && (await adList()).join() === 'イベント限定管理者は未登録です。', '0人は mock と同じ骨格・文言（イベント限定管理者は未登録です。）');
- check(await page.locator('#admin-section h2').count() === 1 && await page.locator('.event-layout h2', { hasText: '監査ログ' }).count() === 1 && (await adStatus()).includes('監査ログは下の区画で閲覧できます') && (await adStatus()).includes('変更内容の記録は未接続') && (await adStatus()).includes('ヘッダー画像は未接続') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・担当管理者を保存'), '監査ログ区画を置き、案内文は閲覧可能・変更内容の記録は未接続と明記し、担当管理者は保存対象と明記');
+ check(await page.locator('#admin-section h2').count() === 1 && await page.locator('.event-layout h2', { hasText: '監査ログ' }).count() === 1 && (await adStatus()).includes('監査ログは下の区画で閲覧できます') && (await adStatus()).includes('変更内容の記録は未接続') && (await adStatus()).includes('ヘッダー画像は未接続') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存'), '監査ログ区画を置き、案内文は閲覧可能・変更内容の記録は未接続と明記し、担当管理者は保存対象と明記');
  check(await page.locator('#event-admin-email').getAttribute('type') === 'search' && await page.locator('#event-admin-email').getAttribute('placeholder') === '表示名またはメールアドレスで検索' && await page.locator('#add-admin').isDisabled() && await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません'), '検索欄は mock と同じ文言・追加は選ぶまで無効・変更なしなら保存は無効');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('担当管理者') && t.includes('監査ログの閲覧まで接続済み') && t.includes('監査ログの変更内容の記録は未接続') && !t.includes('担当管理者の割当')), '監査ログの閲覧は接続済み・変更内容の記録は未接続と明記し、担当管理者の割当は接続済みと明記');
 

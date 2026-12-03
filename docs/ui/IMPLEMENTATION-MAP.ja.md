@@ -194,7 +194,9 @@ node scripts/ui-inventory-browser.cjs
 
 ## 管理者による演奏枠の解除・観覧申込みの削除（WP16 PR③：サーバーAPI）
 
-[解除の接続](EVENT-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/releases`（理由つきの演奏枠の解除・観覧申込みの削除を複数まとめて）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。全体管理者または担当管理者だけが毎回DBで確認され、非担当・不明は同じ404（入力検査より先）。枠は `AssignedUserId == 画面の登録者` の条件付き更新（行数確認）で、登録者が画面と違う枠が1つでもあれば全件拒否の409 `assignmentChanged`。冪等（`rel:` の操作記録）・原子的で、監査に理由・名前を書かない。詳細の読取DTOの末尾へ管理者だけの `managedSpectators` を追加した。新migrationなし。**UI接続はPR④**（`slots` は `{枠ID: 登録者ID}` の対象表）。
+[解除の接続](EVENT-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/releases`（理由つきの演奏枠の解除・観覧申込みの削除を複数まとめて）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。全体管理者または担当管理者だけが毎回DBで確認され、非担当・不明は同じ404（入力検査より先）。枠は `AssignedUserId == 画面の登録者` の条件付き更新（行数確認）で、登録者が画面と違う枠が1つでもあれば全件拒否の409 `assignmentChanged`。冪等（`rel:` の操作記録）・原子的で、監査に理由・名前を書かない。詳細の読取DTOの末尾へ管理者だけの `managedSpectators` を追加した。新migrationなし。`slots` は `{枠ID: 登録者ID}` の対象表。
+
+**WP16 PR④でUIへ接続した**（[UI接続](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md#ui接続wp16-pr④管理者による登録の解除)）。編集モードで、登録済みの枠（`button.cell.occupied[data-slot]`）を選び「選択した N 枠を登録解除」→理由モーダル→下書きへ。観覧区画（`section.panel.spectator-management`）の「申込みを削除」も同じ理由モーダルで下書きへ。「変更を保存」の連鎖は 概要→フェーズ→タイムテーブル→設問→登録の解除→担当管理者。一部だけ保存できたときは明示し、結果不明は同じ operationId・同じ内容で再送する。409 `assignmentChanged` は何も解除せず、再取得して該当の下書きを外し理由を示す。権限のない人にはUIを出さない。管理者による代理登録・登録者がいる曲の理由付き削除・通知・設問回答だけの更新・コメントのみの投稿は未接続。
 
 ## 本人プロフィール編集の入力UI
 
