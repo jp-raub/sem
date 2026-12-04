@@ -34,6 +34,8 @@ public sealed class EventAdminOptions
     public int ReleaseUserPermitLimit { get; set; } = 30;
     /// <summary>全体管理権限の付与・解除（WP22 PR①）：ユーザー別の1窓あたりの回数（暫定値。権限変更は頻繁でない）。</summary>
     public int AdminRoleUserPermitLimit { get; set; } = 10;
+    /// <summary>サイト設定の保存（WP22 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int SiteSettingsUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -66,6 +68,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventReleaseService>();
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<AdminRoleEditService>();
+        services.AddScoped<SiteSettingsEditService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -94,6 +97,8 @@ public static class EventCreationEndpoints
         app.MapSemProfileQuestions();
         // 全体管理権限の付与・解除（WP22 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemAdminRoles();
+        // サイト設定（サイト名・説明）の読取・保存（WP22 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        app.MapSemSiteSettings();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

@@ -27,7 +27,7 @@ static class RoleChecks
     static object Revoke(Seed u) => Item(u.Id, true, false);
 
     // 表の全行・全列の指紋（ADOで SELECT * を読む。列が増えても漏れない）。
-    static async Task<string> Fp(Harness h, string table, string where = "1=1") => await h.Db(async d =>
+    internal static async Task<string> Fp(Harness h, string table, string where = "1=1") => await h.Db(async d =>
     {
         var connection = d.Database.GetDbConnection();
         await connection.OpenAsync();
@@ -47,20 +47,20 @@ static class RoleChecks
         finally { await connection.CloseAsync(); }
     });
     /// <summary>全テーブルの指紋のハッシュ（巻き戻しの確認：1つの表・1つの列の変化も検出する）。</summary>
-    static async Task<Dictionary<string, string>> All(Harness h)
+    internal static async Task<Dictionary<string, string>> All(Harness h)
     {
         var names = await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").ToListAsync());
         var result = new Dictionary<string, string>();
         foreach (var n in names) result[n] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(await Fp(h, n))));
         return result;
     }
-    static string Changed(Dictionary<string, string> a, Dictionary<string, string> b) => string.Join(",", a.Keys.Where(k => a[k] != b[k]).OrderBy(k => k));
+    internal static string Changed(Dictionary<string, string> a, Dictionary<string, string> b) => string.Join(",", a.Keys.Where(k => a[k] != b[k]).OrderBy(k => k));
 
     static async Task<string> UserFp(Harness h, string id) => await Fp(h, "AspNetUsers", $"Id='{id}'");
     static async Task<bool> IsAdmin(Harness h, Seed u) => await h.Db(d => d.Users.AsNoTracking().Where(x => x.Id == u.Id).Select(x => x.IsAdmin).SingleAsync());
     static async Task Set(Harness h, Seed u, Action<ApplicationUser> change) => await h.Db(async d => { var x = await d.Users.SingleAsync(y => y.Id == u.Id); change(x); await d.SaveChangesAsync(); });
 
-    static async Task<Seed> Admin(Harness h, string tag) => await h.SeedUser(tag, admin: true);
+    internal static async Task<Seed> Admin(Harness h, string tag) => await h.SeedUser(tag, admin: true);
 
     static string StripColumns(string rowFp, params string[] columns)
     {

@@ -117,3 +117,36 @@ PR①のAPI（`POST /api/ui/admin/users/roles`）を、既存の編集モード�
 - 静的検査 `scripts/authentication-source-checks.py` のUI境界：送信先は権限の保存（roles）だけ・端末保存なし・二重送信防止・成功表示は送った変更と同じ応答だけ・アカウント削除や特権移譲の入口なし。`scripts/browser-ci-checks.py`：専用stepを `acceptance-browser-focused` に1回だけ（3分）。
 - 既存の `admin-users-browser.cjs`（合成認証ホストにプリセットAPIがなく編集入口が出ないため、チェックは無効のまま理由を示す）と `event-admin-browser.cjs`（編集モード中はページ送り・招待台帳を無効にし、表示名は有効）を文言・挙動に合わせて更新した。
 - **未確認**：CI（push後の `acceptance-browser-focused`）、実機（実際の端末・OSのパスキーUI）、公開応答、人の受入。降格した時点で進行中だった復旧は有効のまま残る（PR①の仕様どおり。権限の解除は復旧を取り消さない）。複数の全体管理者が同時に同じ対象を編集した場合の最終判断はサーバー（`roleChanged`・`lastAdmin`）で、画面は固定文言を示すだけ。
+
+## サイト設定API（WP22 PR③）
+
+サイト名・説明（`ServiceSettings` の唯一の行）の読取と保存を、**サーバーのAPIだけ**追加した。画面（サービス管理のサイト名・説明の編集）は未接続で、UIはWP22 PR④で接続する。DTO・既存の読み取り投影のキー集合・`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない（新エンドポイントとして追加）。実装は `Runtime/SiteSettingsEditService.cs`・`SiteSettingsEditEndpoints.cs`（登録は `AddSemEventAdmin`／`MapSemEventCreation`。demoには存在しない）。
+
+### `GET /api/ui/site-settings/editor`（全体管理者のみ）
+
+- 応答200：`{ "name", "description", "version" }`。`ServiceSettings` の行がなければ、既存の読取（アカウント表・プロフィール等）と同じ順序 `SiteStates` → `"SESSION ROOM"` で名前を解決し、説明は空・version 0。
+- 401（未認証・失効・停止・stamp不一致）、403（一般・担当管理者・限定Cookie）、400（クエリ・本文）、429（読取の流量制限 IP別180回／分）。no-store。
+
+### `POST /api/ui/site-settings`（全体管理者のみ）
+
+- 要求（4KiB・JSON・CSRF・Origin・クエリ400）：`{ "operationId": GUID, "expectedVersion": 0以上の整数, "name", "description" }`。名前は前後の空白を除いて1〜60字、説明は同0〜80字（Unicodeの1文字を1と数える）。制御文字・書式文字（ゼロ幅等）・孤立サロゲート・空白だけの名前は不可。保存値は空白を除いた値。
+- 応答200：`{ "name", "description", "version" }`（保存後）。行なしは版1でINSERT（`expectedVersion` が0のときだけ）、あれば `UPDATE … WHERE RowVersion = 期待値`（行数1を確認）で版+1。`SiteStates` には書かない。
+- 400：`body`／`operationId`／`expectedVersion`／`name`／`description`。401、403（入力検査より先に判定）、429、500（全体を巻き戻す）。409：`siteVersion`（`currentVersion` 付き。行なしで0以外・行ありで0／古い版／先の版を含む）／`operationId`（同じ操作番号で内容違い）。エラー応答へ入力値・保存値を出さない。
+- 順序：流量（IP別は既存の `sem-event-admin`、ユーザー別は `AccountPasskeyUserLimiter` 30回／分）→ 権限（毎回DB）→ 形式 → BEGIN IMMEDIATE 内で、操作者の全体管理者の再確認 → 冪等 → 版の照合 → 書込み → 監査。
+- 冪等：`Audits.Id = "sst:" + H(操作者|operationId) + ":" + H(要求の正規形)`。同じ内容の再送は200で現在の状態を返し、再適用・監査追加をしない。操作番号は操作者ごとに独立。
+- 監査：`SiteSettingsUpdated`（`EntityId`＝`site`、`ActorId`＝操作者。名前・説明は書かない）。イベント別の監査ログ（`EventAuditReader`）には混ざらない。
+
+### `GET /api/ui/site`（通常の認証済みセッションなら誰でも）
+
+- 応答200：`{ "name", "description" }`（版は返さない）。一般・担当管理者も読める。未認証は401、限定Cookieは403。400（クエリ・本文）、429（読取の流量制限）、no-store。ログイン前の画面にはサイト名を返さない（暫定）。
+
+### 仮判断（暫定値）
+
+- 名前1〜60字・説明0〜80字、本文4KiB、ユーザー別30回／分は暫定値。保存値はtrim後（前後の空白は保持しない）。
+- 公開用の読取はログイン前（未認証）へ返さない。既存の読み取り投影（アカウント表・プロフィール等）の `siteName` は従来どおり（キー集合は変えない）。UI側の表示への反映はPR④以降で扱う。
+- 権限は一般・担当管理者とも403（資源がイベントでないため404統一の対象外）。
+
+### 検証と未確認
+
+- **ローカル実施（合成DB）**：`tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs` — 認可（未認証・限定Cookie・失効・stamp・停止・降格後・一般・担当）、GETの解決順（行なし／`SiteStates`あり／あり）と応答のキー集合、境界値（名前60／61字・説明80／81字・絵文字・空白だけ・制御文字・ゼロ幅・孤立サロゲート・型違い・余分／欠落／重複項目）、版（行なし→1、更新で+1、古い版・先の版・行なしでの0以外は409 `siteVersion`＋`currentVersion`）、冪等（再送200・内容違い409・操作者ごと）、20並列で成功1件、一般・担当の `GET /api/ui/site` に保存後の値、全テーブルの指紋比較で変わる表が `ServiceSettings`・`Audits` だけ（`SiteStates` 不変）、監査に名前・説明なし・イベント別の監査へ混ざらない、CSRF・Origin・本文上限・クエリ・method・no-store・429（ユーザー別・IP別・読取）・500（トリガー注入で全体を巻き戻す。行なし／行ありの両方）。静的検査は `scripts/authentication-source-checks.py` のWP22ブロック（`ServiceSettings` を書く経路はこのサービスだけ・`SiteStates` に書かない・ログ／通信／生SQLなし・実認証モードだけに登録・Program.csに出ない）。
+- **未実施**：CI、ブラウザー検査（UI未接続のため対象外）、実機・人の受入、実DB。UI接続はWP22 PR④。
