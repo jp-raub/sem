@@ -1381,11 +1381,11 @@ assert (root/'tests/Sem.EventAdmin.Checks/ThemeChecks.cs').exists() and 'ThemeCh
 import re as _re
 role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
-assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings'] and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1  # 保存の送信先は4つの確定要求だけ（権限・サイト設定の送信先は各1か所）
+assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所）
 assert admin_view.count("method:'POST'")==2 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求と復旧APIのPOSTだけ
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
-assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','プリセット','プロフィールの追加設問','権限']  # 保存順：サイト設定→（テーマ）→プリセット→プロフィールの追加設問→権限（サイト設定が最初・権限が最後）
+assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','テーマ','プリセット','プロフィールの追加設問','権限']  # 保存順：サイト設定→テーマ→プリセット→プロフィールの追加設問→権限（サイト設定が最初・権限が最後）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
 assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
@@ -1415,4 +1415,21 @@ for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/site-settings' not in other.read_text(), other  # サイト設定のAPIは専用ビューだけ
     assert other.name=='authentication.js' or "'/api/ui/site'" not in other.read_text(), other  # 公開用の読取はアダプタだけ
 assert "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and 'siteSection' in (root/'scripts/service-settings-browser.cjs').read_text() and '## サイト設定UI（WP22 PR④）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and 'サイト設定UI（WP22 PR④）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# WP22 PR⑥：テーマ（サイトの既定テーマ・テーマ定義）のUI（admin-users-view.js・appearance-view.js）。UI境界：送信先は themes の保存と編集用読取（と本人の編集用読取）だけ・端末保存なし・二重送信防止・成功表示の条件・プレビューは送信しない・編集モードに入るときだけ読む。Runtime・Storage・Program.cs・wwwrootは変えない。
+theme_ui=''.join(l for l in admin_view.split(' // ---- テーマ（WP22 PR⑥） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
+appearance_src=(web/'ProductUI/appearance-view.js').read_text()
+assert "'/api/ui/themes/editor'" in theme_ui and "'/api/ui/appearance/editor'" in theme_ui and "'/api/ui/themes'" not in theme_ui.replace("'/api/ui/themes/editor'",'') and "method:'POST'" not in theme_ui and theme_ui.count('fetch(')==2  # 区画のコードの通信は編集用GET（テーマ・本人）の2か所だけ（保存は共通の postJson 経由で、parts() の1か所）
+assert 'themePreview' in theme_ui and 'postJson' not in theme_ui and 'A.preview(' in theme_ui and 'A.restore()' in theme_ui  # 下書きプレビューは SemAppearanceView の重ね描きだけ（通信なし）
+assert 'localStorage' not in theme_ui and 'sessionStorage' not in theme_ui and 'console.' not in theme_ui and 'indexedDB' not in theme_ui  # 端末保存・consoleを使わない
+assert 'readThemes(' in admin_view.split(' async function enter(){',1)[1].split(' function replaceThemePanels(){',1)[0] and 'readThemes(' not in auth_src and 'readPersonal(' not in auth_src and 'themes/editor' not in auth_src  # 編集用GETは編集モードに入るときだけ（画面表示・自動再取得の読取に足さない）
+assert 'tValid(v,true)' in theme_ui and 'v.created.length!==fresh.length' in theme_ui and 'x.version!==u.expectedVersion+1' in theme_ui and 'sent.deleted.some(x=>byId.has(x.id))' in theme_ui  # 成功表示は、200で送った内容が保存後の状態に現れている応答だけ（形式違いの200は結果不明）
+assert "'new-'+(++n)" in theme_ui and 'expectedVersion:x.id?x.version:0' in theme_ui and 'expectedVersion:t.base.site.version' in theme_ui and 'uuid()' in theme_ui  # 新規はkey・既存は読込時の版・サイト既定は読込時の版。operationIdはクライアントで生成
+assert 'THEME_INUSE' in theme_ui and '使用中のテーマは削除できません。先に設定を変更してください。' in theme_ui and 'themeInUseRestore' in theme_ui and 'THEME_RELOAD' in theme_ui and 'reloadThemes' in theme_ui  # 使用中の削除はmockの文言。409 themeInUse は下書きへ戻す。themeVersion／siteVersion は最新を読み込む
+assert 'テーマ名を指定してください' in theme_ui and '色を選択してください' in theme_ui and 'THEME_CUSTOM_MAX=40' in theme_ui and 'THEME_NAME_MAX=30' in theme_ui and 'themeListError' in admin_view  # 空・長さ・色・件数はUIで先に止める（mockの文言）
+assert ".insertAdjacentHTML('afterend',themeSitePanel()+themeDefsPanel())" in admin_view and "'#admin-profile-questions'" in admin_view  # 区画は追加設問の直後（サイトの既定テーマ→テーマ定義の順）
+assert 'function preview(' in appearance_src and 'function restore(' in appearance_src and 'preview,restore' in appearance_src and 'fetch(' not in appearance_src.split('function preview(',1)[1].split('const copy=',1)[0] and 'previewing=null;' in appearance_src.split('function reset(){',1)[1][:40] and 'previewing=null;' in appearance_src.split('function apply(',1)[1][:120]  # 重ね描きはメモリだけ（apply・reset で必ず外れる。通信しない）
+assert 'SemAppearanceView?.restore()' in admin_view.split('function reset(){',1)[1][:200] and 'SemAppearanceView?.restore()' in admin_view.split('function discard(){',1)[1][:200] and 'SemAppearanceView?.restore()' in admin_view.split(' function leave(){',1)[1].split(' function cancelEdit(){',1)[0]  # 取消・離脱・ログアウト・401・pagehide で確定値へ戻す
+for other in (web/'ProductUI').glob('*.js'):
+    assert other.name=='admin-users-view.js' or "'/api/ui/themes" not in other.read_text(), other  # テーマのAPIは専用ビューだけ
+assert "SEM_FOCUSED_THEME_SETTINGS: '1'" in workflow and (root/'scripts/theme-settings-browser.cjs').exists() and 'theme-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and '## テーマ設定UI（WP22 PR⑥）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and 'テーマ設定UI（WP22 PR⑥）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

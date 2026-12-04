@@ -63,7 +63,7 @@
 |受付|QR発行・再発行・読取、読取と受付の区別、手動受付、本人確認チェック、受付メモ、完了／取消、履歴、無効・別イベントのQR|`event-operations.js`, `checkin-reception.js`|
 |通知・受信箱|端末許可、非対応・拒否、購読・解除、テスト、イベントルール追加／編集／削除・有効化、対象・即時／日時／相対、未読／既読|`account-notifications.js`, `event-operations.js`, `invitation-approval.js`|
 |招待|本人リクエスト、許可／拒否、期限・人数・方式、直接発行、リンク一覧、即時失効、理由・操作者の記録|`invitation-approval.js`, `invitation-administration.js`|
-|サービス|権限変更（接続済み。WP22 PR②）、特権保護、認証リセット、イベント管理者、パートプリセット（接続済み）、プロフィール設問（接続済み）、テーマ定義の編集・保存／取消|`management.js`, `account-management.js`, `definitions.js`, `preset-refinement.js`|
+|サービス|権限変更（接続済み。WP22 PR②）、特権保護、認証リセット、イベント管理者、パートプリセット（接続済み）、プロフィール設問（接続済み）、テーマ定義の編集・保存／取消（接続済み。WP22 PR⑥）|`management.js`, `account-management.js`, `definitions.js`, `preset-refinement.js`|
 
 ## 機能接続の実施順と旧機能の再利用境界
 
@@ -375,3 +375,7 @@ node scripts/ui-inventory-browser.cjs
 ## テーマAPI（WP22 PR⑤）
 
 [ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#テーマapiwp22-pr⑤)。`GET /api/ui/themes/editor`・`POST /api/ui/themes`（全体管理者のみ。一般・担当管理者は403）を `MapSemEventCreation` の中（実認証モードだけ）に追加した。テーマ（`ThemeCatalogEntries`）の作成・更新・削除とサイト既定（`SiteThemePreferences`）の変更を、版つき・冪等（`thm:`）・監査（`SystemTheme*`／`SiteThemeChanged`）で1つのトランザクションにまとめ、使用中（個人・イベント・サイト既定）のテーマの削除は409 `themeInUse` で全体を巻き戻す。組み込みは名前・色の編集のみ可。**サーバーのみ（UI未接続）**。UIはWP22 PR⑥（テーマ区画・下書きプレビュー）で接続する。
+
+## テーマ設定UI（WP22 PR⑥）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#テーマ設定uiwp22-pr⑥)。PR⑤のAPIを、サービス管理の編集モード（`ProductUI/admin-users-view.js`・`appearance-view.js`。新しいJSファイルなし）へ接続した。カスタムテーマの追加・名前・色・削除、サイトの既定テーマ・モード、POST 0回の下書きプレビュー（取消・ルート移動・401・ログアウト・pagehideで復元）、保存順 サイト→テーマ→プリセット→設問→権限、409／結果不明の明示再送、保存後の外観の取り直し。テーマの読取は編集モードへ入るときだけ。検査は `SEM_FOCUSED_THEME_SETTINGS`（`scripts/theme-settings-browser.cjs`。CIは events ジョブの別ステップ）。CI・実機・人の受入は未実施。
