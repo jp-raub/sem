@@ -54,7 +54,7 @@ GET `/api/ui/administration/invitations` と `/page/{page}`。現在のセッシ
 
 ## 招待の緊急失効API（WP23 PR③）
 
-`POST /api/ui/administration/invitations/{id}/revoke`（本文 `{operationId, reason}`）を `MapSemInvitationWrites`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。リンク表示は後続PR。
+`POST /api/ui/administration/invitations/{id}/revoke`（本文 `{operationId, reason}`）を `MapSemInvitationWrites`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。リンク表示はPR④。
 
 - 認可：全体管理者だけ。権限は毎回DBで確認し、書込みでは同じトランザクション内でも再確認する。一般・担当管理者・限定Cookieは403、未認証・失効・停止・未確認・SecurityStamp変更は401。検査順序は PR②と同じ（クエリ → 境界 → セッション → 流量 → 権限 → 入力 → 書込み）。流量はユーザー別 30回/分（暫定値。判断・直接発行とは別の枠）。
 - 入力：`reason` は PR①と同じ検査（CRLF→LF、前後の空白を除く、LF以外の制御・書式文字・孤立サロゲートは不可、1〜500字）。経路の `id` はGUID標準形。余分・欠落・重複項目は `body`。エラーコードは `body`／`operationId`／`id`／`reason`、409は `operationId`／`alreadyRevoked`。入力値は応答・ログへ出さない。
@@ -66,6 +66,17 @@ GET `/api/ui/administration/invitations` と `/page/{page}`。現在のセッシ
 - 検査：`tests/Sem.EventAdmin.Checks/InvitationRevokeChecks.cs`（認可・入力各種・404／409・冪等と別内容409・並列・429・500巻き戻し・CSRF／Origin／本文上限・期限切れ／満員／旧記録の失効・`ProtectedToken` 空と `TokenHash` 残存・監査／ログに理由とトークンが出ない・全テーブルの指紋で変わるのが `Invitations` と `Audits` だけ・既存ユーザーの継続・実際の `JoinService` での失効後の登録開始／確認／状態取得／完了の拒否と人数不変・完了と失効の同時実行24回）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
 - 未検査：検査ホストの `/test/login` による合成ログインで「新しくログインできる」を確認しており、実際のパスキー認証（WebAuthn）でのログインは検査していない。ブラウザー・実機は未実施。
 
+## 招待リンクの表示API（WP23 PR④）
+
+`GET /api/ui/invitations/{id}/link`（本人）と `GET /api/ui/administration/invitations/{id}/link`（全体管理者）を `MapSemInvitationWrites` から呼ぶ `MapSemInvitationLinks`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）・読取専用**：`Invitations` を含めDBを書かず、監査も書かない。
+
+- 認可：本人APIは通常セッション（`Invitation.OwnerId` が自分の行だけ。他人のリンクと存在しないIDは同じ404 `notFound` で存在を漏らさない）。管理者APIは全体管理者だけ（mock準拠で、管理者は有効なリンクをクリック時に表示できる）。権限は毎回DBの現在値で確認（claimを信用しない）。限定Cookieは両APIとも403、未認証・失効・停止・未確認・SecurityStamp変更は401。検査順序：クエリ・本文（400）→ セッション → 流量 → 権限（DB）→ ID検査（400 `id`）→ 状態 → 復号。
+- 応答：200 `{token}` だけ。有効（`Disabled`＝0・`RevokedAt` なし・`Expires` ＞ 現在・`Uses` ＜ `Limit`・`ProtectedToken` あり）のときだけ返す。有効でなければ409 `invitationNotUsable`（失効・期限切れ・満員・旧記録を区別しない）。復号は目的 `SEM.Invitation.Link.v1` のData Protectionで行い、結果のハッシュが `TokenHash`（`AuthenticationSession.Hash`）と一致するときだけ返す。復号できない（鍵の入れ替え・別用途・行の取り違え）場合は422 `undecryptable`（固定文言「リンクを表示できません」。別の値は推測しない）。`Cache-Control: no-store`。URLの組み立てはクライアント（`#/register?invite=`）。
+- 流量：IPは既存の読取政策（固定窓180/分）、ユーザー別は本API用に 30回/分（暫定値。本人APIと管理者APIは別の枠）。超過は429。
+- ログ・例外：`ILogger`／`Console` を使わず、トークン・ハッシュを応答の本文以外へ出さない。時刻は `TimeProvider` だけ。
+- 検査：`tests/Sem.EventAdmin.Checks/InvitationLinkChecks.cs`（認可各種・本人／管理者・他人／存在しない404・不正ID・クエリ400・有効のみ返す／失効・期限切れ・満員は409・期限と人数の境界・別鍵／別用途／ハッシュ不一致／暗号文でない値は422・返したトークンのハッシュが `TokenHash` と一致・全テーブルの指紋とDB／WALファイルが前後で不変・ログに出ない・直接発行→表示→失効→409・ユーザー別／IP別の429）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
+- 未検査：ブラウザー・実機は未実施。UI（コピー・表示の操作）は後続PR。
+
 ## 残り
 
-秘密リンク復号／表示、CSRF／競合／監査／通知、招待の消費と登録フローは後続。公開既定demo・実volume未接触を維持する。全サービス管理・全UI・実機受入の完了ではない。
+CSRF／競合／監査／通知、招待の消費と登録フローは後続。公開既定demo・実volume未接触を維持する。全サービス管理・全UI・実機受入の完了ではない。

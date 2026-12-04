@@ -1403,7 +1403,7 @@ for source_file in web.rglob('*.cs'):
     assert not __import__('re').search(r'InvitationRequests\s*\.\s*(Add|AddAsync|Update|Remove|ExecuteUpdate|ExecuteDelete)|new\s+InvitationRequest\b',text), source_file  # 招待依頼を書く経路は送信サービス（作成）と判断サービス（判断の更新）だけ
     assert not __import__('re').search(r'(?<![A-Za-z])Invitations\s*\.\s*(Add|AddAsync|Update|Remove|ExecuteUpdate|ExecuteDelete)|new\s+Invitation\s*(\{|\()',text), source_file  # 招待を書く経路は発行・判断サービスだけ（後続の失効サービスを追加するときに許可を広げる）
     assert 'InvitationRequestService' not in text or source_file.name in ('EventCreationEndpoints.cs','InvitationWriteEndpoints.cs'), source_file  # サービスの利用箇所は登録とエンドポイントだけ
-    assert 'InvitationIssueService' not in text or source_file.name in ('EventCreationEndpoints.cs','InvitationWriteEndpoints.cs'), source_file  # 同上（発行・判断）
+    assert 'InvitationIssueService' not in text or source_file.name in ('EventCreationEndpoints.cs','InvitationWriteEndpoints.cs','InvitationLinkService.cs'), source_file  # 同上（発行・判断。リンク表示は保護目的の定数 ProtectorPurpose の参照だけ）
 assert (root/'tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs').exists() and 'InvitationRequestChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and '## 招待依頼の送信API（WP23 PR①）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '## 招待依頼の送信API（WP23 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # 招待依頼の判断と直接発行API（WP23 PR②。サーバーのみ・UI未接続）。全体管理者だけ（DBで毎回確認）・BEGIN IMMEDIATE・冪等（ivd:／ivi:）・Pending条件付きUPDATE・
 # Invitationsを作る経路はこのサービスだけ・トークンは乱数＋AuthenticationSession.Hash＋Data Protection（応答・DTO・監査・ログへ出さない）・Auditsへコメント／目的を書かない・ログ／通信／生SQLなし・TimeProviderのみ。
@@ -1466,6 +1466,27 @@ assert 'HttpClient' not in rv_code and 'IHttpClientFactory' not in rv_code and '
 assert 'DateTime.Now' not in rv_code and 'DateTime.UtcNow' not in rv_code and 'DateTimeOffset.Now' not in rv_code and 'DateTimeOffset.UtcNow' not in rv_code  # 時刻はTimeProviderだけ
 assert 'clock.GetUtcNow()' in rv_code and 'TimeProvider clock' in rv_code and 'migrationBuilder' not in rv_service  # TimeProviderのみ・migrationなし
 assert (root/'tests/Sem.EventAdmin.Checks/InvitationRevokeChecks.cs').exists() and 'InvitationRevokeChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and '## 招待の緊急失効API（WP23 PR③）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '## 招待の緊急失効API（WP23 PR③）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# 招待リンクの表示API（WP23 PR④。サーバーのみ・UI未接続）。読取専用：Invitations・Audits等を書かない。権限はDBで毎回確認・有効のときだけ復号・TokenHash一致のときだけ返す・
+# トークンをログ／監査／例外へ出さない・ILogger／Console不使用・TimeProviderのみ・no-store・Program.cs不変（MapSemInvitationWrites経由で登録）。
+lk_service=(web/'Runtime/InvitationLinkService.cs').read_text()
+lk_code=''.join(l for l in lk_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+lk_endpoints=(web/'Runtime/InvitationLinkEndpoints.cs').read_text()
+lk_ep=''.join(l for l in lk_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'AddScoped<InvitationLinkService>' in create_endpoints and 'app.MapSemInvitationLinks();' in create_endpoints and 'InvitationLink' not in program  # 明示認証モードの登録だけ（demo・Program.csには現れない）
+assert 'u.IsAdmin' in lk_code and 'u.Enabled' in lk_code and 'u.EmailConfirmed' in lk_code and 'u.SecurityStamp == s.Stamp' in lk_code and 'RevokedAuthSessions' in lk_code and 'ClaimTypes' not in lk_code and 'IsInRole' not in lk_code  # 権限・セッションはDBで毎回確認
+assert 'BeginTransaction(deferred: true)' in lk_code and 'BeginTransaction(deferred: false)' not in lk_code and 'SaveChanges' not in lk_code and 'ExecuteUpdate' not in lk_code and 'ExecuteDelete' not in lk_code  # 読取スナップショットだけ（書込みなし）
+assert all(w not in lk_code for w in ('db.Invitations.Add','db.Audits','db.Users.Add','.Remove(','.Update(','new Audit','FromSql','SqlQuery','ExecuteSql','HttpClient','IHttpClientFactory'))  # Invitationsも監査も書かない・外部通信・生SQLなし
+assert lk_code.count('db.Invitations.')==1 and 'db.Invitations.AsNoTracking()' in lk_code and '(admin || i.OwnerId == actor)' in lk_code  # 本人APIは所有者だけ（SQLの段階で限定）
+assert 'if (admin && !user.IsAdmin)' in lk_code and lk_code.index('RevokedAuthSessions')<lk_code.index('!user.IsAdmin')<lk_code.index('TryParseExact')<lk_code.index('db.Invitations.')<lk_code.index('!usable')<lk_code.index('Unprotect(protection')  # 順序：権限→ID検査→行→状態→復号
+assert '!row.Disabled && row.RevokedAt is null && row.Expires > now && row.Uses < row.Limit && row.ProtectedToken.Length > 0' in lk_code and 'clock.GetUtcNow()' in lk_code and 'TimeProvider clock' in lk_code  # 有効の条件・TimeProvider
+assert 'InvitationIssueService.ProtectorPurpose' in lk_code and 'AuthenticationSession.Hash(token), hash' in lk_code and 'CryptographicException' in lk_code  # 同じ目的で復号し、ハッシュ一致のときだけ返す
+assert 'ILogger' not in lk_code and 'Console.' not in lk_code and 'LogInformation' not in lk_code and 'LogWarning' not in lk_code and 'LogError' not in lk_code and 'ILogger' not in lk_ep and 'Console.' not in lk_ep and 'Log' not in lk_ep.replace('Login','')  # ログへ出さない
+assert 'DateTime.Now' not in lk_code and 'DateTime.UtcNow' not in lk_code and 'DateTimeOffset.Now' not in lk_code and 'DateTimeOffset.UtcNow' not in lk_code and 'migrationBuilder' not in lk_service  # 時刻はTimeProviderだけ
+assert 'catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(EventAdminStatus.Failed); }' in lk_code and 'e.Message' not in lk_code and 'ToString()' not in lk_code  # 例外の本文を返さない
+assert lk_ep.count('r.Token')==1 and 'new { token = r.Token }' in lk_ep and 'CacheControl = "no-store"' in lk_ep and lk_ep.index('QueryString.HasValue')<lk_ep.index('ProfileEditEndpoints.Session')<lk_ep.index('TryEnter')<lk_ep.index('service.ReadAsync(')  # 応答にトークンを出すのは1か所・no-store・クエリ→セッション→流量→権限（DB）
+assert lk_ep.count('RequireRateLimiting(EventDetailEndpoints.ReadPolicy)')==2 and '/api/ui/invitations/{id}/link' in lk_ep and '/api/ui/administration/invitations/{id}/link' in lk_ep and 'MapPost' not in lk_ep  # 経路2本・既存の読取政策（IP）・GETだけ
+assert 'InvitationLinkUserPermitLimit { get; set; } = 30' in create_endpoints  # ユーザー別 30回/分（暫定値）
+assert (root/'tests/Sem.EventAdmin.Checks/InvitationLinkChecks.cs').exists() and 'InvitationLinkChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and '## 招待リンクの表示API（WP23 PR④）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '## 招待リンクの表示API（WP23 PR④）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
 import re as _re
 role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))

@@ -382,7 +382,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 招待依頼の送信API（WP23 PR①）
 
-[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待依頼の送信apiwp23-pr①)。`POST /api/ui/invitations/requests`（通常セッションの全員）を `MapSemEventCreation` の中の `MapSemInvitationWrites`（実認証モードだけ）に追加した。`InvitationRequests` 1行（`Pending`）＋`Audits`（`InvitationRequested`。理由は書かない）を1トランザクションで書き、冪等（`ivq:`）・確認待ち1件（409 `pendingExists`）・ユーザー別5回/分を持つ。通知は書かない（WP25）。**サーバーのみ（UI未接続）**。判断・直接発行・失効・リンク表示・UIは後続PR。
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待依頼の送信apiwp23-pr①)。`POST /api/ui/invitations/requests`（通常セッションの全員）を `MapSemEventCreation` の中の `MapSemInvitationWrites`（実認証モードだけ）に追加した。`InvitationRequests` 1行（`Pending`）＋`Audits`（`InvitationRequested`。理由は書かない）を1トランザクションで書き、冪等（`ivq:`）・確認待ち1件（409 `pendingExists`）・ユーザー別5回/分を持つ。通知は書かない（WP25）。**サーバーのみ（UI未接続）**。判断・直接発行・失効・リンク表示はPR④、UIは後続PR。
 
 ## 招待依頼の判断と直接発行API（WP23 PR②）
 
@@ -391,3 +391,7 @@ node scripts/ui-inventory-browser.cjs
 ## 招待の緊急失効API（WP23 PR③）
 
 [招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待の緊急失効apiwp23-pr③)。`POST /api/ui/administration/invitations/{id}/revoke` を `MapSemInvitationWrites`（実認証モードだけ）に追加した。全体管理者だけ（毎回DB確認）。未失効を条件にしたUPDATEで `Invitations` の該当1行（`Disabled`・`RevokedBy`・`RevokedAt`・`RevocationReason`・`ProtectedToken` 空。`TokenHash` は残す）と `Audits` 1行（`InvitationEmergencyRevoked`。理由は書かない）だけを書く。**新規登録だけを拒否し、既存ユーザー（SecurityStamp・Enabled・パスキー・セッション）は失効させない**。冪等（`ivr:`）、ユーザー別30回/分。通知は書かない（WP25）。**サーバーのみ（UI未接続）**。リンク表示・UIは後続PR。
+
+## 招待リンクの表示API（WP23 PR④）
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待リンクの表示apiwp23-pr④)。`GET /api/ui/invitations/{id}/link`（本人＝所有者）と `GET /api/ui/administration/invitations/{id}/link`（全体管理者）を `MapSemInvitationWrites` から呼ぶ登録（実認証モードだけ）に追加した。**読取専用**（DB・監査を書かない）。有効なときだけ `{token}` を返し（有効でなければ409、他人・存在しないIDは404、復号失敗は422、`no-store`）、返す値は保存済み `TokenHash` と一致を確認する。流量はIP＝既存の読取政策、ユーザー別30回/分。**サーバーのみ（UI未接続）**。UIは後続PR。

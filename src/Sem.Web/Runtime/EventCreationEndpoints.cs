@@ -46,6 +46,8 @@ public sealed class EventAdminOptions
     public int InvitationDirectUserPermitLimit { get; set; } = 10;
     /// <summary>招待の緊急失効（WP23 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int InvitationRevokeUserPermitLimit { get; set; } = 30;
+    /// <summary>招待リンクの表示（WP23 PR④）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の読取政策）。</summary>
+    public int InvitationLinkUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -83,6 +85,7 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationRequestService>();
         services.AddScoped<InvitationIssueService>();
         services.AddScoped<InvitationRevokeService>();
+        services.AddScoped<InvitationLinkService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -117,6 +120,8 @@ public static class EventCreationEndpoints
         app.MapSemThemes();
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationWrites();
+        // 招待リンクの表示（WP23 PR④。読取専用）。同じ登録に載せる（実認証モードだけ）。
+        app.MapSemInvitationLinks();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
