@@ -172,11 +172,20 @@ sealed class Client
         Http = new HttpClient(handler) { BaseAddress = new Uri(h.Origin) };
     }
     public void ResetCsrf() => csrf = null;
+    // 並列送信の最初の1回で /test/csrf が同時に何本も走ると、サーバーが別々のCookieトークンを発行し、Cookieは最後の1つだけが残る。
+    // 先に取ったリクエストトークンはCookieと対にならず、AntiforgeryValidationException（製品の応答は400 body）になる。取得は直列にして1回だけにする。
+    readonly SemaphoreSlim csrfGate = new(1, 1);
     public async Task<string> Csrf()
     {
         if (csrf is not null) return csrf;
-        using var doc = JsonDocument.Parse(await Http.GetStringAsync("/test/csrf"));
-        return csrf = doc.RootElement.GetProperty("token").GetString()!;
+        await csrfGate.WaitAsync();
+        try
+        {
+            if (csrf is not null) return csrf;
+            using var doc = JsonDocument.Parse(await Http.GetStringAsync("/test/csrf"));
+            return csrf = doc.RootElement.GetProperty("token").GetString()!;
+        }
+        finally { csrfGate.Release(); }
     }
     public async Task<Resp> Send(HttpMethod method, string path, string? body = null, string? origin = null, bool csrfHeader = true,
         string contentType = "application/json", bool sendOrigin = true, string? csrfOverride = null)
