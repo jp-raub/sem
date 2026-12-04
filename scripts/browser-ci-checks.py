@@ -97,9 +97,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 28)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 29)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -108,7 +108,7 @@ class BrowserCiChecks(unittest.TestCase):
                     self.assertRegex(stage, r'\n        timeout-minutes: \d+\n')
         for job in (self.job_focused, self.job_progress, self.job_events):
             self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', job)
-        for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY'):
+        for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'THEME_SETTINGS'):
             self.assertIn("SEM_FOCUSED_%s: '1'" % key, self.job_events, key)
             self.assertNotIn("SEM_FOCUSED_%s: '1'" % key, self.job_focused, key)
         # 登録の解除UI（EVENT_RELEASE）は events の所要（実測約10分43秒／上限12分）を抑えるため focused に置く。
@@ -331,7 +331,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_service_settings_stage_bounded(self):
-        # サービス管理のサービス設定UI（SERVICE_SETTINGS。WP22 PR②の権限の変更。後続のサイト設定・テーマも同じ検査へ追加）は、acceptance-browser-focused の専用stepで1回だけ実行し、個別の上限（6分。権限の変更とサイト名・説明の2節で実測約3.5分）を持つ。events には置かない。
+        # サービス管理のサービス設定UI（SERVICE_SETTINGS。WP22 PR②の権限の変更。サイト設定（PR④）まで。テーマ（PR⑥）は別scriptで events ジョブ）は、acceptance-browser-focused の専用stepで1回だけ実行し、個別の上限（6分。権限の変更とサイト名・説明の2節で実測約3.5分）を持つ。events には置かない。
         self.assertIn("SEM_FOCUSED_SERVICE_SETTINGS: '1'", self.job_focused)
         self.assertNotIn('SEM_FOCUSED_SERVICE_SETTINGS', self.job_main + self.job_progress + self.job_events)
         stage = self.job_focused.split("      - name: サービス管理のサービス設定UI", 1)[1].split('      - name: ', 1)[0]
@@ -340,6 +340,18 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_SERVICE_SETTINGS'), 1)
+        self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
+
+    def test_focused_theme_settings_stage_bounded(self):
+        # テーマ設定UI（THEME_SETTINGS。WP22 PR⑥）は、サービス設定の検査（SERVICE_SETTINGS）とは別scriptにして、acceptance-browser-events の専用stepで1回だけ実行し、個別の上限（5分。ローカル実測は起動を含めて約2.6分）を持つ。focused には置かない。
+        self.assertIn("SEM_FOCUSED_THEME_SETTINGS: '1'", self.job_events)
+        self.assertNotIn('SEM_FOCUSED_THEME_SETTINGS', self.job_main + self.job_focused + self.job_progress)
+        stage = self.job_events.split("      - name: テーマ設定UI", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_THEME_SETTINGS: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 5\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_events.count('SEM_FOCUSED_THEME_SETTINGS'), 1)
         self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
 
     def test_focused_event_answer_comment_stage_bounded(self):

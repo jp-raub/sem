@@ -572,7 +572,7 @@ async function siteSection(c) {
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-presets').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
  await page.locator('#retry-admin-site-settings').click(); await page.waitForSelector('#begin-site');
  check(await nameBox().inputValue() === name60, '再読み込みで復帰する');
- eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, extra: 1 } }); await readBudget(20); await page.reload(); await page.waitForSelector('#admin-site-settings');
+ await readBudget(20); eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, extra: 1 } }); await page.reload(); await page.waitForSelector('#admin-site-settings');
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0, '編集用GETの形式違いの200も失敗表示（受け入れない）');
  await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
  lap('サイト設定：境界値・取得失敗');
