@@ -834,7 +834,7 @@ assert ck_endpoint_code.count('ProfileQrSvg.Create(')==2 and 'ProfileQrSvg.Creat
 assert 'CheckinQrService.IssuedAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'IssuedAction = "CheckinQrIssued"' in ck_code  # 監査ログの表示名
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='CheckinQrService.cs': continue
-    assert 'event-checkin-qr:' not in source_file.read_text() and ('EventParticipantQrs' not in source_file.read_text() or source_file.name in ('CheckinReadService.cs','ReceptionCompleteService.cs')), source_file  # 受付QRの接頭辞は受付QRサービスだけ。EventParticipantQrsは受付QRサービスと、読むだけの読取の記録・受付完了サービスだけ
+    assert 'event-checkin-qr:' not in source_file.read_text() and ('EventParticipantQrs' not in source_file.read_text() or source_file.name in ('CheckinReadService.cs','ReceptionCompleteService.cs','EventTimetableImportService.cs')), source_file  # 受付QRの接頭辞は受付QRサービスだけ。EventParticipantQrsは受付QRサービスと、読むだけの読取の記録・受付完了サービス・取込資格の判定（存在確認だけ）だけ
 # QR読取の記録API（WP19 PR②）。POST 1本・実認証モード（MapSemCheckinQr経由）だけ・管理権限（全体管理者／担当管理者）をDBで毎回確認・非担当／不明は同じ404（入力検査より先）・
 # 読取だけを記録（受付状態は書かない）・EventQrReadsを書く経路は1サービスだけ・BEGIN IMMEDIATE・無効QRはすべて同じ404 code:"qr"で記録しない・Audits／ログにトークンを渡さない。migrationなし。
 rd_service=(web/'Runtime/CheckinReadService.cs').read_text()
@@ -868,6 +868,9 @@ for source_file in web.rglob('*.cs'):
         continue
     if source_file.name=='ReceptionListReader.cs':  # 受付一覧（PR⑤）はEventQrReadsを読むだけ。書く経路にしない
         assert 'AsNoTracking' in source_file.read_text() and '.Add(' not in source_file.read_text() and 'SaveChanges' not in source_file.read_text() and 'ExecuteUpdate' not in source_file.read_text() and 'ExecuteDelete' not in source_file.read_text(), source_file
+        continue
+    if source_file.name=='EventTimetableImportService.cs':  # 取込のプレビュー（WP21 PR①）の資格判定はEventQrReadsの存在を読むだけ
+        assert 'db.EventQrReads.AsNoTracking().AnyAsync' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
         continue
     assert 'EventQrReads' not in source_file.read_text(), source_file  # EventQrReadsを書く経路は読取の記録サービスだけ（受付完了PR③で読取の参照を足すときは、このブロックを更新する）
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('ReadChecks.cs','ReadConcurrencyChecks.cs','ReadLimitChecks.cs'))  # 検査が追随している
@@ -1242,4 +1245,22 @@ for forbidden in ('localStorage','sessionStorage','console.','document.cookie','
     assert forbidden not in pg_apr, forbidden  # 操作番号・トークン・partIdを端末ストレージ・console・URL・DOM属性へ残さない／模擬要素なし
 assert 'pgApprove(c)' in admin_paint and pg_all.count('overviewSend(')==1 and pg_all.count("'progress/records'")==1  # 承認の入口は描画のたびに結び直す。PR⑥〜⑧の部分の書込みは記録の1本のまま
 assert '## PR⑩：短縮案の承認UI（UI接続）' in (root/'docs/ui/EVENT-PROGRESS-CONNECTION.ja.md').read_text() and '## 当日進行の短縮案の承認（WP20 PR⑩）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and (root/'scripts/progress-shortening-browser.cjs').exists() and 'progress-shortening-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()  # 検査・文書が追随している
+# タイムテーブル取込のプレビューAPI（WP21 PR①）。実認証モード（MapSemEventTimetable経由）だけ・DBへ書かない・外向き通信なし・ログへ出さない・権限と資格をDBで毎回確認・Program.csに現れない・migrationなし。
+imp_service=(web/'Runtime/EventTimetableImportService.cs').read_text()
+imp_endpoints=(web/'Runtime/EventTimetableImportEndpoints.cs').read_text()
+imp_code=''.join(l for l in (imp_service+imp_endpoints).splitlines(True) if not l.strip().startswith('//'))
+assert 'MapSemEventTimetableImport' in tt_endpoints and 'MapSemEventTimetable' in overview_reader and 'EventTimetableImport' not in program and 'MapSemEventTimetableImport' not in program and 'AddScoped<EventTimetableImportService>' in create_endpoints  # 実認証モードだけ。demoと製品Program.csには現れない
+assert imp_endpoints.count('MapPost')==1 and imp_endpoints.count('MapGet')==0 and '/api/ui/events/{id}/timetable/import/preview"' in imp_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in imp_endpoints
+assert 'ProfileEditEndpoints.Session' in imp_endpoints and 'JsonPostBoundary.ReadAsync' in imp_endpoints and 'TryEnter("event-timetable-import:"' in imp_endpoints and 'TimetableImportUserPermitLimit' in imp_endpoints and 'BodyLimit = 2 * 1024 * 1024' in imp_endpoints and 'StatusCodes.Status404NotFound' in imp_endpoints
+assert 'TimetableImportUserPermitLimit { get; set; } = 20' in create_endpoints
+assert imp_endpoints.index('AuthorizeAsync')<imp_endpoints.index('CheckText')<imp_endpoints.index('PreviewAsync')  # 権限(404)→形式(400)→資格・解析の順
+assert 'u.IsAdmin' in imp_service and 'x.Admins' in imp_service and 'u.Enabled' in imp_service and 'u.EmailConfirmed' in imp_service and 'u.SecurityStamp == s.Stamp' in imp_service and 'RevokedAuthSessions' in imp_service  # 権限は毎回DB
+assert 'EventProgressStates' in imp_service and imp_service.index('EventProgressStates')<imp_service.index('EventImportEligibility.CheckAsync(')  # progressStartedが最優先
+assert 'public static async Task<string?> CheckAsync(ApplicationDbContext db, SessionEvent e, DateTimeOffset now' in imp_service and 'EventListReader.Effective' in imp_service and 'ImportHistoryKnown' in imp_service and 'HasEverRegistrationPhase' in imp_service  # 取込資格は共通関数（PR②で再利用）
+for forbidden in ('SaveChanges','ExecuteUpdate','ExecuteDelete','db.Add','.Add(new Audit','Audits.Add','EventImportOperations','BeginTransaction(deferred: false)','HttpClient','WebRequest','Socket','Process.','File.','Directory.','Console.','ILogger','LogInformation','LogWarning','LogError','LogDebug'):
+    assert forbidden not in imp_code, forbidden  # プレビューはDBへ書かず、外向き通信・ファイル・ログを使わない
+assert 'BeginTransaction(deferred: true)' in imp_service and 'EventTimetableEditService.Version(' in imp_service  # 読取専用の1スナップショット。版は既存の関数を再利用
+assert 'SELECT' not in imp_code and 'FromSql' not in imp_code and 'ExecuteSql' not in imp_code
+assert (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/ImportChecks.cs').exists() and 'ImportChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and 'ImportChecks.RunEligibilityAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text()
+assert '## タイムテーブル取込のプレビュー（WP21 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

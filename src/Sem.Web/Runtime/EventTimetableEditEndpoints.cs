@@ -37,6 +37,7 @@ public static class EventTimetableEditEndpoints
             try { await Save(c, id, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapSemEventTimetableImport(); // 取込のプレビュー（WP21 PR①）。同じく実認証モードだけ
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

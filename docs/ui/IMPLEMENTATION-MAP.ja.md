@@ -341,3 +341,7 @@ node scripts/ui-inventory-browser.cjs
 ## 当日進行の短縮案の承認（WP20 PR⑩）
 
 [当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md#pr⑩短縮案の承認uiui接続)。管理者表示の短縮案（`section.live-buffer-proposal`）の「この提案を承認」を有効にし、`POST /api/ui/events/{id}/progress/shortening/approve` へ接続する。送るのは `{operationId, expectedVersion, proposalToken}` の3項目だけで、表示中のGETの `version` と `proposal.token` をそのまま送る（削減量・時刻は送らない）。`cuts` が空（noCuts）のときは無効＋案内。成功は応答を厳格に検証してからトースト「表示中の短縮提案を当日見積へ反映しました」を出しGETを取り直す（承認後も health・当初計画は不変、曲の演奏時間は短縮されない）。二重クリックはPOST1回、結果不明（通信失敗・5xx・形式違いの200）は同じ operationId で明示再送、409 `proposalChanged`（古いトークン）・`noCuts`・`versionChanged`・`notEventDay` などと400・401・403・404・422・429は個別に案内し自動再送しない。**UIだけの変更**（サーバー・保存モデル・`Program.cs`・`wwwroot`・Fixtureは変更しない）。これでWP20のUI（参加者表示・管理者表示・記録・当日見積・短縮案の承認）が揃った。検査は `scripts/progress-shortening-browser.cjs`（`SEM_FOCUSED_PROGRESS_SHORTENING`。CIは `acceptance-browser-progress` の専用step）と静的検査。ローカルの実ブラウザー検査（合成データ）まで。CI・実機・複数端末・実volume・公開環境・人の受入は未確認。
+
+## タイムテーブル取込のプレビュー（WP21 PR①）
+
+[タイムテーブル取込の接続](EVENT-IMPORT-CONNECTION.ja.md)。`POST /api/ui/events/{id}/timetable/import/preview` を `MapSemEventTimetable` の中（実認証モードだけ）に追加した。貼付けCSVを解析して「追加・スキップ・エラー」と反映可否（`applicable`）を返す読取専用のAPIで、DBへ書かず、外向き通信もしない。取込資格は共通関数 `EventImportEligibility.CheckAsync`（PR②で再利用）。新migrationなし。ProductUI・固定mock・`Program.cs` は変更していない。反映はPR②、UI接続はPR③、URL取込は保留。
