@@ -52,6 +52,20 @@ GET `/api/ui/administration/invitations` と `/page/{page}`。現在のセッシ
 - 応答：判断は200 `{request:{id,status,decidedAt}, invitation:{id,limit,expiresAt}|null}`、直接発行は200 `{invitation:{id,limit,uses,createdAt,expiresAt}}`（日時はISO 8601）。途中失敗は500で全体を巻き戻す。
 - 検査：`tests/Sem.EventAdmin.Checks/InvitationIssueChecks.cs`（認可・入力各種・1依頼1リンク・二重判断の競合（2DbContext同時と2管理者の20並列）・権限剥奪のトランザクション内再確認・期限計算・登録開始での利用・一覧／応答／監査／ログの秘密値・冪等・429・500巻き戻し・CSRF／Origin／本文上限）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
 
+## 招待の緊急失効API（WP23 PR③）
+
+`POST /api/ui/administration/invitations/{id}/revoke`（本文 `{operationId, reason}`）を `MapSemInvitationWrites`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。リンク表示は後続PR。
+
+- 認可：全体管理者だけ。権限は毎回DBで確認し、書込みでは同じトランザクション内でも再確認する。一般・担当管理者・限定Cookieは403、未認証・失効・停止・未確認・SecurityStamp変更は401。検査順序は PR②と同じ（クエリ → 境界 → セッション → 流量 → 権限 → 入力 → 書込み）。流量はユーザー別 30回/分（暫定値。判断・直接発行とは別の枠）。
+- 入力：`reason` は PR①と同じ検査（CRLF→LF、前後の空白を除く、LF以外の制御・書式文字・孤立サロゲートは不可、1〜500字）。経路の `id` はGUID標準形。余分・欠落・重複項目は `body`。エラーコードは `body`／`operationId`／`id`／`reason`、409は `operationId`／`alreadyRevoked`。入力値は応答・ログへ出さない。
+- 書込み：BEGIN IMMEDIATE の1トランザクションで 操作者の再確認 → 冪等照合 → `UPDATE Invitations SET Disabled=1, RevokedBy, RevokedAt, RevocationReason, ProtectedToken='' WHERE Id=? AND Disabled=0 AND RevokedAt IS NULL` → 行数1の確認 → `Audits` 1行。行数が1でなければ、存在しなければ404、あれば409 `alreadyRevoked`（停止済みの旧記録を含む）。`TokenHash` は残す。期限切れ・満員・旧記録（`IssuanceSource` なし）のリンクも失効できる。途中失敗は500で全体を巻き戻す。
+- **新規登録だけを拒否する**：失効が書くのは `Invitations` の該当1行と `Audits` の1行だけ。`AspNetUsers`（`SecurityStamp`・`Enabled`・`InvitationId` 等）、パスキー、`RevokedAuthSessions`、`EmailTickets`、プロフィール、通知は書かない。その招待で登録済みの利用者は、既存セッション・新しいログインとも失効後も使える（検査で全テーブルの指紋とセッションで確認）。
+- 登録側（`JoinService`）への効果：失効済みトークンでの登録開始は不明トークンと同じ `InvalidInvitation`。失効前に登録を始めていた人は、確認・状態取得・完了のどれも拒否され（`Usable` が `Disabled`／`RevokedAt` を見る）、完了の人数消費は条件付きUPDATEなので完了と失効が同時でも結果は一貫する（完了が先なら人数1・有効化、失効が先なら人数0・未有効化）。`JoinService` は変更しない。
+- 冪等：`Audits.Id = ivr:H(操作者|operationId):H(正規形＝招待ID・理由)`（migrationなし）。同じ操作番号・同じ内容の再送は現在の状態を200で返し（時計が進んでも `revokedAt` は変わらない）、内容違いは409 `operationId`（失効済みの判定より先）。監査は `InvitationEmergencyRevoked` の種別とID（EntityId＝招待ID）だけで、理由は書かない。通知（受信箱）は書かない（WP25）。
+- 応答：200 `{id, state:"Disabled", revokedAt}`（ISO 8601）。トークン・理由は含めない。失効の理由は管理者向けの既存一覧DTOだけが返す。
+- 検査：`tests/Sem.EventAdmin.Checks/InvitationRevokeChecks.cs`（認可・入力各種・404／409・冪等と別内容409・並列・429・500巻き戻し・CSRF／Origin／本文上限・期限切れ／満員／旧記録の失効・`ProtectedToken` 空と `TokenHash` 残存・監査／ログに理由とトークンが出ない・全テーブルの指紋で変わるのが `Invitations` と `Audits` だけ・既存ユーザーの継続・実際の `JoinService` での失効後の登録開始／確認／状態取得／完了の拒否と人数不変・完了と失効の同時実行24回）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
+- 未検査：検査ホストの `/test/login` による合成ログインで「新しくログインできる」を確認しており、実際のパスキー認証（WebAuthn）でのログインは検査していない。ブラウザー・実機は未実施。
+
 ## 残り
 
-秘密リンク復号／表示、発行・許可／拒否・失効の保存、CSRF／競合／監査／通知、招待の消費と登録フローは後続。公開既定demo・実volume未接触を維持する。全サービス管理・全UI・実機受入の完了ではない。
+秘密リンク復号／表示、CSRF／競合／監査／通知、招待の消費と登録フローは後続。公開既定demo・実volume未接触を維持する。全サービス管理・全UI・実機受入の完了ではない。
