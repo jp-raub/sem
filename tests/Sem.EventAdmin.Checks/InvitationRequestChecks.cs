@@ -136,10 +136,10 @@ static class InvitationRequestChecks
         var user4 = await h.SeedUser("iv-race"); var (c4, _) = await h.Login(user4);
         var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => c4.Post(Send, Req("並行" + i))));
         Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 409 && Code(r) == "pendingExists") == 19 && (await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == user4.Id))) == 1,
-            "20並列で成功1件・残りは409 pendingExists・依頼は1行。実際：" + string.Join(",", results.Select(r => r.Code)));
+            "20並列で成功1件・残りは409 pendingExists・依頼は1行。実際：" + string.Join(",", results.Select(r => r.Code + (r.Code is 200 or 409 ? "" : ":" + r.Body))));
         var user5 = await h.SeedUser("iv-race2"); var (c5, _) = await h.Login(user5); var sameOp = Guid.NewGuid().ToString();
         var sameResults = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => c5.Post(Send, Req("同一操作", 1, 1, sameOp))));
-        Check(sameResults.All(r => r.Code == 200) && sameResults.Select(r => r.Body).Distinct().Count() == 1 && (await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == user5.Id))) == 1, "同じ操作番号の10並列は全て200で同じ依頼・依頼は1行");
+        Check(sameResults.All(r => r.Code == 200) && sameResults.Select(r => r.Body).Distinct().Count() == 1 && (await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == user5.Id))) == 1, "同じ操作番号の10並列は全て200で同じ依頼・依頼は1行。実際：" + string.Join(",", sameResults.Select(r => r.Code + (r.Code == 200 ? "" : ":" + r.Body))));
 
         // ---- 監査・ログへ理由が出ない -------------------------------------------------------------------------------------------------
         var user6 = await h.SeedUser("iv-audit"); var (c6, _) = await h.Login(user6);
