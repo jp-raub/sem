@@ -24,7 +24,7 @@ public static class SiteSettingsEditRules
     public const int NameMax = 60, DescriptionMax = 80;
     static readonly string[] Fields = ["operationId", "expectedVersion", "name", "description"];
 
-    static bool Clean(string s)
+    internal static bool Clean(string s)
     {
         for (var i = 0; i < s.Length;)
         {
@@ -37,7 +37,7 @@ public static class SiteSettingsEditRules
         return true;
     }
 
-    static int Length(string s) => s.EnumerateRunes().Count();
+    internal static int Length(string s) => s.EnumerateRunes().Count();
 
     public static SiteSettingsInput Parse(JsonElement root)
     {
