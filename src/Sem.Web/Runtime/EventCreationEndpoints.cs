@@ -44,6 +44,8 @@ public sealed class EventAdminOptions
     public int InvitationDecisionUserPermitLimit { get; set; } = 30;
     /// <summary>招待の直接発行（WP23 PR②）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int InvitationDirectUserPermitLimit { get; set; } = 10;
+    /// <summary>招待の緊急失効（WP23 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int InvitationRevokeUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -80,6 +82,7 @@ public static class EventCreationEndpoints
         services.AddScoped<ThemeEditService>();
         services.AddScoped<InvitationRequestService>();
         services.AddScoped<InvitationIssueService>();
+        services.AddScoped<InvitationRevokeService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
