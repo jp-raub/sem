@@ -1275,4 +1275,24 @@ for forbidden in ('HttpClient','WebRequest','Socket','Process.','File.','Directo
     assert forbidden not in imp_apply_code, forbidden  # 保存サービスは外向き通信・ファイル・ログを使わない
 assert (web/'Runtime/EventTimetableEditEndpoints.cs').read_text().count('MapPost')==1 and 'import/apply' not in tt_endpoints  # 新しいエンドポイントを増やさない（既存の保存APIだけ）
 assert '## PR②：取込の反映' in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').read_text() and '## タイムテーブル取込の反映（WP21 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and 'RunApplyAsync' in (root/'tests/Sem.EventAdmin.Checks/ImportChecks.cs').read_text() and 'ImportChecks.RunApplyAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text()
+# タイムテーブル取込のUI接続（WP21 PR③・CSV）。送信先はプレビューAPIと既存の保存API（import.keys付き）の2つだけ・端末保存なし・二重送信防止・成功表示の条件・URL取込なし。
+im_marker='タイムテーブルのインポート（WP21 PR③）'
+assert view.count(im_marker)==1
+im_ui=''.join(l for l in view.split(im_marker,1)[1].split(" // 開始を終了予定（保存済み）より後ろへ動かす概要の保存は",1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert im_ui.count('overviewSend(')==1 and view.count("'timetable/import/preview'")==1 and view.count('/import/apply')==0 and view.count('import/apply')==0  # 送信先はプレビューと既存の保存（ttStep）の2つだけ（新しい書込み先を作らない）
+assert "'timetable',cache" in tt_ui and "import:{keys:imKeys(w)}" in tt_ui and 'imKeys(w).length?' in tt_ui  # 保存本文へ import.keys を付けるのは取込行があるときだけ（空なら付けない）
+for forbidden in ('localStorage','sessionStorage','indexedDB','IndexedDB','document.cookie','insertAdjacentHTML','innerText','eval(','new Function','console.','fetch(','XMLHttpRequest','sendBeacon','WebSocket','docs.google.com','sheet-url','fetch-sheet','<details','Spreadsheet','history.push','history.replace','location.href'):
+    assert forbidden not in im_ui, forbidden  # 端末保存・直接のfetch・URL取込（Google Spreadsheet）・ログを使わない。値は既存の経路（overviewSend）だけ
+assert "new TextDecoder('utf-8',{fatal:true})" in im_ui and 'CSV UTF-8 形式で保存し直してください' in im_ui and 'IM_MAX=1048576' in im_ui and 'file.size>IM_MAX' in im_ui and 'new TextEncoder().encode(text).length>IM_MAX' in im_ui  # UTF-8以外・1MiB超はサーバーへ送らない
+assert 'JSON.stringify({csv:text})' in im_ui and 'href="/sample-import.csv"' in im_ui  # 送るのは csv だけ・サンプルCSVは既存資産へのリンク
+assert 'esc(j.r.title??\'\')' in im_ui and 'esc(label(j))' in im_ui and 'm.o.esc' in im_ui  # CSVの内容は文字として表示する
+assert 'if(im!==m||m.busy||tt!==m.s)return;' in im_ui and 'imBusy(m,true)' in im_ui and 'imBusy(m,false)' in im_ui and 'm.epoch!==epoch' in im_ui and 'function imBusy(m,on){m.busy=on;' in im_ui  # 検証・プレビューは1回だけ（送信中は二重送信不可・閉じたら結果を採用しない）
+assert "if(!document.querySelector('#dialog').open||!m||m.busy||!s||m.s!==s||s.status!=='ready'||overviewSave.busy||!m.result||!m.add||!m.add.length)return;" in im_ui and 'const ok=add>0&&err===0&&m.result.applicable&&add<=room;' in im_ui and 'if(s.work.rows.length+m.add.length>300)' in im_ui  # 「下書きへ追加」はプレビュー済み・エラー0・追加1件以上・applicable・300行以内のときだけ
+assert "body.timetableVersion!==m.s.base.timetableVersion" in im_ui and 'imShape(body,m.s.base.definitions)' in im_ui and "r.status!=='add'||" in im_ui  # プレビューの応答は厳密に検査し、版が違えば採用しない（成功を装わない）
+assert "key:'imp-'+createUuid(),imp:true" in im_ui and 's.work.rows.push(...rows)' in im_ui and 'overviewSend' not in im_ui.split('function imSubmit(){',1)[1].split('function imClose(){',1)[0]  # 追加はメモリ上の下書きだけ（保存しない）
+assert 'imKeys(tt.work).length&&!imPhaseOk()' in view and 'インポートを含む編集は非表示フェーズで保存してください' in view and "body?.code==='importNotAllowed'" in view  # 非表示以外のフェーズ下書きでは送らない・資格409は理由を表示して下書きを保つ
+assert "timetableImportSubmit:imSubmit" in view and "dialog.dataset.timetableImport==='true'){window.SemEventView.timetableImportSubmit();return;}" in adapter and 'delete dialog.dataset.timetableImport;' in adapter and "e.currentTarget.dataset.timetableImport!=='true'" in view  # モーダルの専用配線（送信・閉じる・Tab循環）
+assert '↓ インポート' in view and 'インポートは未接続です' not in view and 'URL取込は未接続です' in view  # 入口は有効化され、URL取込は未接続と明記
+assert (root/'scripts/event-import-browser.cjs').exists() and "SEM_FOCUSED_EVENT_IMPORT" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_IMPORT: '1'" in workflow and "ProductUI" in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').read_text()
+assert '## PR③：UI接続（CSV）' in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').read_text() and '## タイムテーブル取込のUI接続（WP21 PR③）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

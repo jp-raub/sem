@@ -349,3 +349,7 @@ node scripts/ui-inventory-browser.cjs
 ## タイムテーブル取込の反映（WP21 PR②）
 
 [タイムテーブル取込の接続](EVENT-IMPORT-CONNECTION.ja.md#pr②取込の反映保存apiへのimport)。既存の `POST /api/ui/events/{id}/timetable` に省略可能な `import: { keys: [...] }`（本文の新規行のうち取込由来の行のkey）を追加した。import があるときだけ、`BEGIN IMMEDIATE` の中で `EventImportEligibility.CheckAsync`（409 `importNotAllowed`＋`reason`）を、`progressStarted` の後・422／版照合の前に判定する。取込行の重複は400 `import-duplicate`、`keys` の不正は400 `import`。監査は行ごとの `TimePartAdded` に加え `TimePartsImported` を1行（内容なし）。応答の形・import無しの動作・冪等キーは不変。**サーバーのみ**（ProductUI・固定mock・保存モデル・`Program.cs` は変更なし。新migrationなし）。検査は `tests/Sem.EventAdmin.Checks/ImportChecks.cs`（`RunApplyAsync`）と静的検査まで。**ローカルの合成検査まで**で、CI・実機・公開応答・人の受入は未確認。UI接続（PR③）は未着手。
+
+## タイムテーブル取込のUI接続（WP21 PR③）
+
+[タイムテーブル取込の接続](EVENT-IMPORT-CONNECTION.ja.md#pr③ui接続csv)。タイムテーブル編集の「↓ インポート」を接続した（`ProductUI/event-view.js`、モーダルの配線は `authentication.js`。新しいJSファイル・APIは追加しない）。採用mockの「未登録データを追加インポート」の最終DOM（サンプルCSV・CSVファイル・貼付け・検証・プレビュー・下書きへ追加）に一致させ、**Spreadsheet URL取込のdetailsは出さない（保留）**。送信先は `POST .../timetable/import/preview` と、既存の `POST .../timetable`（取込行があるときだけ `import.keys` を付ける）の2つだけ。「下書きへ追加」はメモリ上の下書きへ足すだけで、保存は編集barの「変更を保存」（非表示フェーズのときだけ）。検査は `scripts/event-import-browser.cjs`（`SEM_FOCUSED_EVENT_IMPORT=1`）。**ローカルの合成検査まで。CI・実機・公開応答・人の受入は未確認。**
