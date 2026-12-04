@@ -370,3 +370,8 @@ node scripts/ui-inventory-browser.cjs
 ## サイト設定UI（WP22 PR④）
 
 [ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#サイト設定uiwp22-pr④)。PR③のAPIを、サービス管理の既存の編集モード（`ProductUI/admin-users-view.js`。新しいJSファイル・API・DTOは追加しない）とヘッダーのブランド（`authentication.js`）へ接続した。見出しの直後に固定mock（`site-ui.js`）と同じDOMの「サイトの基本設定」（サイト名・表示説明）を置き、編集モードで入力するたびにヘッダーへ下書きプレビュー（サーバーへは送らない。キャンセル・ルート移動・401・ログアウト・pagehideで戻す）、「変更を保存」で最初に `POST /api/ui/site-settings` へ確定する（保存順：サイト設定→（テーマ）→プリセット→プロフィールの追加設問→権限）。必須・字数はUIで先に止め（mockのtoast文言）、409 `siteVersion` は下書きを保って「最新を読み込む」、結果不明は同じoperationIdで明示再送する。ヘッダーの説明は認証後に `GET /api/ui/site` のメモリキャッシュから表示し、画面遷移・既存の自動再取得のたびに取り直す（他者の変更は次回の取得で反映）。`#unconnected-scope` の案内文は「サイト名・説明の変更は接続済み、テーマ定義などは未接続」に更新した。検査は `scripts/service-settings-browser.cjs` のサイト設定の節（ローカル・合成DB・実製品ホスト）と静的検査のUI境界。CI・実機・公開応答・人の受入は未確認。テーマ定義・選択はWP22 PR⑤⑥。
+
+
+## テーマAPI（WP22 PR⑤）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#テーマapiwp22-pr⑤)。`GET /api/ui/themes/editor`・`POST /api/ui/themes`（全体管理者のみ。一般・担当管理者は403）を `MapSemEventCreation` の中（実認証モードだけ）に追加した。テーマ（`ThemeCatalogEntries`）の作成・更新・削除とサイト既定（`SiteThemePreferences`）の変更を、版つき・冪等（`thm:`）・監査（`SystemTheme*`／`SiteThemeChanged`）で1つのトランザクションにまとめ、使用中（個人・イベント・サイト既定）のテーマの削除は409 `themeInUse` で全体を巻き戻す。組み込みは名前・色の編集のみ可。**サーバーのみ（UI未接続）**。UIはWP22 PR⑥（テーマ区画・下書きプレビュー）で接続する。

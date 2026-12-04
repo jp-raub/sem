@@ -188,3 +188,44 @@ PR③のAPI（`GET /api/ui/site-settings/editor`・`POST /api/ui/site-settings`�
 - **ローカル実施（合成DB・仮想認証器・実製品ホスト）**：`scripts/service-settings-browser.cjs`（`SEM_FOCUSED_SERVICE_SETTINGS=1`）のサイト設定の節 — 見出し直後の骨格と固定mockとの一致（390／1440・閲覧／編集）、下書きプレビュー（POST 0・DB不変・ヘッダー変化・取消／ルート移動／401／pagehide／ログアウトで戻る・編集中は自動再取得で壊れない）、必須・字数・使えない文字のブロック、保存（二重クリック1回・DBは `ServiceSettings` と `Audits` だけ・監査は種類のみ・ヘッダー更新・編集用GETの取り直し・再読込後も保持）、一般利用者・担当管理者に入口なし／ヘッダーは保存後の値、他者の変更の自動再取得での反映、実サーバー409 `siteVersion`（保存直前にDBで版を進める）→最新を読み込む→保存、400／401／403／429／409／500／通信失敗／形式違い200（注入）、結果不明の同operationId再送（二重に保存されない）、名前60字・説明80字（絵文字）の保存、編集用GETの失敗表示、URL・console・端末保存・DOMへ入力値・操作IDを残さない、demoにAPIなし。
 - 静的検査 `scripts/authentication-source-checks.py` のUI境界：送信先は `site-settings` の保存（1か所）と編集用GET・公開用GET（アダプタだけ）・端末保存なし・二重送信防止・成功表示は送った値と同じ応答だけ・保存順・プレビューは通信しない。
 - **未確認**：CI（push後の `acceptance-browser-focused`）、実機（実際の端末・OS・ブラウザー）、公開応答、人の受入、実DB。テーマ定義・テーマの選択は後続PR（WP22 PR⑤⑥）。
+
+
+## テーマAPI（WP22 PR⑤）
+
+サービス管理（`#/admin/users`）の「テーマ」区画のためのサーバー側API。**サーバーのみで、UIは未接続**（PR⑥で接続する）。`MapSemEventCreation` の中（実認証モードだけ）に登録され、demoには存在しない。`Program.cs`・`wwwroot`・Storageモデル・migrationは変更しない（`ThemeCatalogEntries`・`SiteThemePreferences`・`Audits` の既存の列だけを使う）。カタログと `SiteThemePreferences` を書く経路はこのサービス（`Runtime/ThemeEditService.cs`・`ThemeEditEndpoints.cs`）だけ。
+
+### `GET /api/ui/themes/editor`（全体管理者のみ）
+
+- 応答200：`{ "themes": [{ "id", "name", "accent", "background", "surface", "text", "builtIn", "version", "inUse" }], "site": { "themeId", "mode", "version" } }`。組み込み（定義順）→カスタム（名前順）。色は大文字の `#RRGGBB`。`site.themeId`／`mode`（`system`／`light`／`dark`）は未設定ならnull、行なしは版0。
+- `inUse`：個人設定（`UserThemePreferences`。**他の利用者の選択を含む**）・イベント（`EventThemePreferences`）・サイト既定（`SiteThemePreferences`）のいずれかが `ThemeCatalogEntries` を参照していればtrue。参照は上記3表のFK（モデル上 `ThemeCatalogEntries` を指す外部キーはこの3つだけ）。`ThemeId` がNULLの行は参照ではない。
+- 401（未認証・失効・停止・stamp不一致）、403（一般・担当管理者・限定Cookie）、400（クエリ・本文）、429（読取の流量制限 IP別180回／分）、500。no-store。
+
+### `POST /api/ui/themes`（全体管理者のみ）
+
+- 要求（32KiB・JSON・CSRF・Origin・クエリ400）：`{ "operationId": GUID, "upserts": [{ "id": 既存のId|null, "key": "new-1"〜"new-999"|null, "expectedVersion", "name", "accent", "background", "surface", "text" }], "deleted": [{ "id", "expectedVersion" }], "site": { "expectedVersion", "theme": { "id" }|{ "key" }|null, "mode": "system"|"light"|"dark"|null }|null }`。`id` と `key` はどちらか一方だけ（新規は `key` で `expectedVersion` は0）。配列は各100件まで。何も変えない要求は400 `body`。
+- 新規のIdはサーバーが `c-` ＋hex16 で生成し、応答の `created: [{ "key", "id" }]` で返す。`site.theme` に `{ "key" }` を指定すると、同じ要求で作る新規テーマをサイト既定にできる。
+- 制約：名前は前後の空白を除いて1〜30字（Unicodeの1文字を1と数える。制御・書式・孤立サロゲートは不可）、色は `#RRGGBB`（大文字へ正規化）、カスタムテーマは40件まで（保存後の件数）、名前の重複は不可（大文字小文字を区別しない。保存後の集合で判定するので名前の入れ替えは可）。**組み込みテーマは名前・色を編集できるが削除できない**（400 `builtIn`）。
+- 応答200：`{ "themes", "site", "created" }`（保存後の編集用GETと同じ形＋`created`）。
+- 400：`body`／`operationId`／`themeId`／`name`／`color`／`duplicate`／`count`／`builtIn`／`siteTheme`／`mode`（入力値を反映しない）。401、403（入力検査より先に判定）、429、500（全体を巻き戻す）。409：`themeVersion`（更新・削除対象が存在しない／版が古い）、`siteVersion`（`currentVersion` 付き）、`themeInUse`（本文は `error`・`code`・`id`・`layers` のみ。`layers` は `user`／`event`／`site` の固定語彙）、`operationId`。
+- 順序：流量（IP別は既存の `sem-event-admin`、ユーザー別は `AccountPasskeyUserLimiter` 30回／分）→ 権限（毎回DB）→ 形式 → BEGIN IMMEDIATE 内で、操作者の全体管理者の再確認 → 冪等 → 削除・更新対象の存在と版（組み込みの削除は版より先に400）→ サイト既定の版 → 名前の重複・件数・サイト既定のテーマの存在 → 新規のINSERT → 既存の条件付きUPDATE（行数1を確認）→ **サイト既定の変更（削除より先）** → 削除対象の参照の確認（個人・イベント・サイト既定。残っていれば409 `themeInUse`）→ `DELETE … WHERE Id AND RowVersion AND BuiltIn = 0`（行数1を確認）→ 監査 → コミット。途中失敗は全体を巻き戻す。サイト既定を別のテーマへ変えて、同じ要求で元のテーマを削除できる。
+- 外部キー制約への最終防御：確認の後に参照が現れても、削除が外部キー違反で失敗すれば409 `themeInUse` として全体を巻き戻す（外部キー違反以外の失敗は500）。
+- 冪等：`Audits.Id = "thm:" + H(操作者|operationId) + ":" + H(要求の正規形)`（複数行は接尾辞 `#n`。作成の監査が先頭で、新規の `key` の昇順）。同じ内容の再送は200で現在の状態と、作成済みの `created` を返し、再適用・監査追加をしない。内容違いは409 `operationId`。操作番号は操作者ごとに独立。
+- 監査：`SystemThemeCreated`／`SystemThemeUpdated`／`SystemThemeDeleted`（`EntityId`＝テーマのId）、`SiteThemeChanged`（`EntityId`＝`site`）。`ActorId`＝操作者。名前・色は書かない。いずれもイベント別の監査ログ（`EventAuditReader`）には混ざらない（ラベルの追加なし）。
+
+### 仮判断（暫定値）
+
+- 他の利用者の個人設定で選択中のテーマも「使用中」とし、削除は409 `themeInUse`（利用者を勝手に別のテーマへ付け替えない）。
+- 組み込みテーマの名前・色の編集は許す。ただし `AppearanceReader` の「標準配色」判定（組み込みの既定の色と一致するか）は編集後の色では標準扱いにならない（表示は編集後の色で行う）。
+- 名前1〜30字・カスタム40件・32KiB・ユーザー別30回／分は暫定値。モードは既存の個人・イベントと同じ `system`／`light`／`dark`。
+- 権限は一般・担当管理者とも403（資源がイベントでないため404統一の対象外）。
+
+### 限界と注意
+
+- カスタムテーマの作成順は保存されないため、一覧の並びは名前順（同名は不可）。
+- UI（PR⑥）は未接続。製品の個人設定API（`/api/ui/appearance/editor`）の候補一覧には保存後のカスタムテーマが現れる（既存の読取のまま）。
+- 参照の確認と削除は同じBEGIN IMMEDIATE内で行うため、確認と削除の間に他の保存は割り込めない。個人設定・イベントの保存側（別サービス）は変更していない。
+
+### 検証と未確認
+
+- **ローカル実施（合成DB）**：`tests/Sem.EventAdmin.Checks/ThemeChecks.cs` — 認可（未認証・限定Cookie・失効・stamp・停止・降格後・一般・担当）、GETの形、400の全コード、作成・更新・削除・名前の入れ替え、組み込みの編集可・削除不可、重複・件数（40件）、版競合409、使用中テーマ（他の利用者の個人設定・イベント・サイト既定）の削除拒否と全巻き戻し、サイト既定の変更と同時の削除、サイト既定をkeyで新規テーマへ、冪等（`created` の再現・内容違い・操作者ごと）、20並列の競合（別接続）・削除と参照の同時実行、外部キー違反の最終防御（トリガーで再現）、500の巻き戻し（各表・各段階）、CSRF/Origin/本文上限/クエリ/流量、監査に名前・色が出ないこと。静的検査 `scripts/authentication-source-checks.py` に境界（このサービスだけがカタログ・サイト既定を書く等）。
+- **未実施**：CI、ブラウザー検査（UI未接続のため対象外）、実機・人の受入、実DB。
