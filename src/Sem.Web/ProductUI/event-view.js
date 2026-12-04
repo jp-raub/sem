@@ -23,7 +23,7 @@ window.SemEventView=(()=>{
  function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value}));}catch{}}
  const duration=(n,style)=>{if(style==='colon')return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;const m=Math.floor(n/60),s=n%60;return s?`${m}分${String(s).padStart(2,'0')}秒`:m>=60?`${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`:`${m}分`;};
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
-  const snap=enSnap(),cks=ckSnap();clearTransient();
+  const snap=enSnap(),cks=ckSnap()||pgSnap();clearTransient();
   if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
   const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
@@ -45,7 +45,7 @@ window.SemEventView=(()=>{
   const buttons=[...app.querySelectorAll('[data-event-tab]')];function activate(value,save){for(const b of buttons){const active=b.dataset.eventTab===value;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;const panel=document.getElementById(b.getAttribute('aria-controls'));panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));}if(save)remember(userId,v.id,value);}
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key;const people=[...v.participants].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th></tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a></td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${people.length?'':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}roster();
-  ckMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -169,7 +169,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -319,6 +319,7 @@ window.SemEventView=(()=>{
   if(status===400)return{text:(overviewServerFixed[body?.code]||overviewServerFixed.body)+' 下書きは保持しています。「概要を編集」から修正して「下書きに反映」してください。'};
   if(status===403)return{text:'この操作はこのログイン状態では使用できません。下書きは保持しています。'};
   if(status===404)return{text:'イベントがないか、概要を編集する権限がなくなりました。下書きは保持しています。イベント一覧で確認してください。'};
+  if(status===409&&body?.code==='progressStarted')return{text:'当日進行が始まっているため、開始日時・開場日時は変更できません。この2つを元に戻すと、他の項目は保存できます。下書きは保持しています。'};
   if(status===409&&body&&typeof body.currentVersion==='number')return{text:'概要または配色が他の操作で更新されています。下書きは保持しています（自動では上書きしません）。「概要を編集」を開き直すと最新の内容に下書きを重ねて表示するので、確認して「下書きに反映」し、もう一度保存してください。'};
   if(status===422)return{text:'保存済みのイベントを確認できないため保存できません。管理者へ確認してください。下書きは保持しています。'};
   if(status===429)return{text:'操作が多すぎます。しばらく待ってからもう一度お試しください。下書きは保持しています。'};
@@ -639,6 +640,7 @@ window.SemEventView=(()=>{
   if(status===404)return{text:'イベントがないか、タイムテーブルを編集する権限がなくなりました。下書きは保持しています。イベント一覧で確認してください。'};
   if(status===409&&body?.code==='registered-part'){s.conflict=true;return{text:'登録者がいるパートはOFFにできません（他の操作で登録された可能性があります）。下書きは保持しています。「最新のタイムテーブルを取得して下書きを重ねる」で最新の登録状況を確認してください。'};}
   if(status===409&&body?.code==='registered-song'){s.conflict=true;return{text:'登録者がいる曲は削除できません（他の操作で登録された可能性があります）。下書きは保持しています。「最新のタイムテーブルを取得して下書きを重ねる」で最新の登録状況を確認してください。'};}
+  if(status===409&&body?.code==='progressStarted')return{text:'当日進行が始まっているため、タイムテーブルは変更できません。下書きは保持していますが、保存はできません。'};
   if(status===409&&body?.code==='operationId'){ttSave.op=null;ttSave.sig=null;return{text:'保存の要求が競合しました。下書きは保持しています。もう一度保存してください。'};}
   if(status===409&&body&&typeof body.currentVersion==='string'){s.conflict=true;return{text:'タイムテーブルが他の操作で更新されています。下書きは保持しています（自動では上書きしません）。「最新のタイムテーブルを取得して下書きを重ねる」を押すと最新の内容に下書きを重ねて表示するので、確認してもう一度保存してください。'};}
   if(status===422)return{text:'保存済みのタイムテーブルを確認できないため保存できません。管理者へ確認してください。下書きは保持しています。'};
@@ -1059,6 +1061,121 @@ window.SemEventView=(()=>{
   createError(status===0?'通信に失敗しました。作成されたかどうかを確認できません。「結果を確認する」を押すと同じ操作として再送し、作成済みか確認します。キャンセルする場合は、先にイベント一覧を確認してください。':'結果を確認できませんでした。作成済みの可能性があります。「結果を確認する」を押すと同じ操作として再送し、作成済みか確認します。キャンセルする場合は、先にイベント一覧を確認してください。');}
  function createBusyNow(){return !!create?.busy;}
  function closeCreate(){if(!create)return;createEpoch++;const current=create;create=null;current.controller?.abort();overviewTip?.remove();overviewTip=null;const d=document.querySelector('#dialog');if(d)delete d.dataset.eventCreate;document.querySelector('#modal-form')?.removeAttribute('aria-busy');const c=document.querySelector('#cancel');if(c){c.disabled=false;c.onclick=null;}const s=document.querySelector('#modal-submit');if(s)s.disabled=false;document.querySelector('#new-event')?.focus();}
+ // ---- 当日進行の参加者表示（WP20 PR⑥）。GET /api/ui/events/{id}/progress へ接続する（読取専用）。 ----
+ // 詳細の開催日時がクライアント日付（JST）の前後1日以内のときだけ取得する。応答が eventDay:true のときだけ、mockと同じ位置（チェックインの後）へ data-ops-tab="progress"「当日進行」と [data-ops-pane="progress"] を動的に足す。
+ // 管理者にもこのPRでは参加者投影を表示する（管理者表示・記録・見積・短縮案は後続のPR）。タブの選択・取得結果・時計のずれはこのクロージャのメモリだけ（端末ストレージ・console・DOM属性へ残さない）。
+ // 状態の切替えはサーバーの記録だけ。端末の時計はカウントダウンの残り時間の計算にだけ使う（serverNow と送受信時刻の中点でずれを補正する）。取得できなければ「終了」「オンスケ」を出さず、読み込めなかったことを示す。
+ const PG_BASE='current,eventDay,health,mine,next,serverNow,started,version,view',PG_MANAGER='canRecord,nextAction,proposal,rows,target';
+ const PG_ALL=[...PG_BASE.split(','),...PG_MANAGER.split(',')].sort().join(','),PG_ZONE={timeZone:'Asia/Tokyo'};
+ const PG_CUR='kind,partId,phase,target,targetKind,title',PG_NEXT='end,kind,partId,prepStart,start,title',PG_MINE='partId,prepStart,start,title';
+ let pg=null;
+ const pgDay=ms=>Math.floor((ms+32400000)/86400000);
+ const pgText=(t,n)=>typeof t==='string'&&t.length>=1&&t.length<=n;
+ const pgKind=k=>['opening','song','transition'].includes(k);
+ // 応答は厳格に検査する。形式違いの200は失敗として扱い、何も成功表示しない。管理者の項目（短縮案のトークンを含む）は保持しない。
+ function pgParse(b){
+  if(!b||typeof b!=='object'||Array.isArray(b)||!['participant','manager'].includes(b.view)||typeof b.eventDay!=='boolean'||!ckTime(b.serverNow))return null;
+  if(!b.eventDay)return ckKeys(b,'eventDay,serverNow,view')?{view:b.view,eventDay:false,serverNow:Date.parse(b.serverNow)}:null;
+  if(!ckKeys(b,b.view==='manager'?PG_ALL:PG_BASE)||typeof b.started!=='boolean'||!Number.isSafeInteger(b.version)||b.version<0)return null;
+  if(b.view==='manager'&&(!Array.isArray(b.rows)||b.rows.length>500||typeof b.canRecord!=='boolean'||!b.proposal||typeof b.proposal!=='object'||!(b.nextAction===null||b.nextAction&&typeof b.nextAction==='object')||!(b.target===null||ckTime(b.target))))return null;
+  const h=b.health;if(!ckKeys(h,'behind,deltaMs')||!Number.isSafeInteger(h.deltaMs)||typeof h.behind!=='boolean'||h.behind!==h.deltaMs>0)return null;
+  let current=null,next=null;const c=b.current;
+  if(c!==null){
+   if(!ckKeys(c,PG_CUR)||!pgKind(c.kind)||!pgText(c.partId,200)||!pgText(c.title,500)||!ckTime(c.target))return null;
+   const ok=c.kind==='song'?{waiting:['PrepStart','Start'],prep:['Start'],performing:['End']}:{waiting:['Start'],running:['End']};
+   if(!Object.hasOwn(ok,c.phase)||!ok[c.phase].includes(c.targetKind))return null;
+   current={kind:c.kind,partId:c.partId,title:c.title,phase:c.phase,target:Date.parse(c.target),targetText:c.target,targetKind:c.targetKind};}
+  const n=b.next;
+  if(n!==null){
+   if(!ckKeys(n,PG_NEXT)||!pgKind(n.kind)||!pgText(n.partId,200)||!pgText(n.title,500)||!ckTime(n.start)||!ckTime(n.end)||!(n.prepStart===null?n.kind!=='song':n.kind==='song'&&ckTime(n.prepStart)))return null;
+   next={kind:n.kind,title:n.title,prepStart:n.prepStart===null?null:Date.parse(n.prepStart),start:Date.parse(n.start),end:Date.parse(n.end)};}
+  if(!Array.isArray(b.mine)||b.mine.length>500)return null;
+  const mine=[];for(const m of b.mine){if(!ckKeys(m,PG_MINE)||!pgText(m.partId,200)||!pgText(m.title,500)||!ckTime(m.prepStart)||!ckTime(m.start))return null;mine.push({partId:m.partId,title:m.title,prepStart:Date.parse(m.prepStart),start:Date.parse(m.start)});}
+  return{view:b.view,eventDay:true,serverNow:Date.parse(b.serverNow),started:b.started,deltaMs:h.deltaMs,behind:h.behind,current,next,mine};}
+ async function pgRead(id,signal){
+  const t0=Date.now();
+  try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/progress',{cache:'no-store',credentials:'same-origin',signal});if(r.status!==200)return{status:r.status};
+   const text=await r.text(),t1=Date.now();if(text.length>3000000)return{status:0};const d=pgParse(JSON.parse(text));return d?{status:200,data:d,offset:d.serverNow-Math.round((t0+t1)/2)}:{status:0};
+  }catch{return{status:0};}}
+ function pgReset(){if(pg){pg.controller?.abort();pg.tab?.remove();pg.pane?.remove();pg=null;}}
+ const pgShown=c=>c.data?c.data.eventDay===true:c.error;
+ // タブ・パネルの共通操作（チェックインのタブと同じ並びの中で、選択は常に1つだけ）。
+ function opsDeactivate(app,keep){
+  for(const b of app.querySelectorAll('[data-event-tab],[data-ops-tab]')){if(b===keep)continue;b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
+  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;}
+ function opsKeys(app){
+  const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
+  for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
+ function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};return null;}
+ function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
+ // 取得の保留：非表示・ダイアログ表示中・送信中・編集中。間隔は参加者10秒以上・管理者5秒以上。
+ function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy;}
+ const pgEvery=c=>c.manage||c.data?.view==='manager'?5000:10000;
+ function pgMount(v,options,editing,snap){
+  const near=Math.abs(pgDay(Date.parse(v.scheduledDate))-pgDay(Date.now()))<=1;
+  if(!near){pgReset();return;}
+  const key=options.userId+'|'+v.id;
+  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,pane:null,editing:false};}
+  const c=pg;c.options=options;c.manage=v.canManage;c.scheduledDate=Date.parse(v.scheduledDate);c.editing=!!editing;
+  if(c.gone)return;
+  pgSync(c);pgRefocus(options.app,snap);
+  if(!c.loading&&!pgBusy(c)&&Date.now()-c.at>=pgEvery(c))pgLoad();}
+ async function pgLoad(){
+  const c=pg;if(!c||c.loading||c.gone)return;c.loading=true;c.controller=new AbortController();
+  const r=await pgRead(c.eventId,c.controller.signal);if(pg!==c)return;c.loading=false;c.at=Date.now();
+  if(r.status===401){const o=c.options;pgReset();o.unauthorized?.();return;}
+  if(r.status===403||r.status===404){c.gone=true;c.data=null;c.error=false;pgDrop(c);return;}
+  if(r.status===200){c.data=r.data;c.offset=r.offset;c.error=false;}else c.error=true;
+  pgSync(c);}
+ function pgDrop(c){const was=c.active,app=c.options.app;c.active=false;c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ function pgSync(c){
+  if(pg!==c)return;
+  if(!pgShown(c)){if(c.tab)pgDrop(c);return;}
+  if(!c.tab||!c.tab.isConnected){if(!pgBuild(c))return;}
+  pgPaint(c);}
+ function pgBuild(c){
+  const app=c.options.app,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');
+  if(!nav||!layout||location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(c.eventId))return false;
+  const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
+  const tab=el('button',{type:'button',role:'tab','data-ops-tab':'progress',id:prefix+'-progress-tab','aria-controls':prefix+'-progress-panel','aria-selected':'false'},'当日進行');tab.tabIndex=-1;
+  const pane=el('section',{class:'panel operations-pane','data-ops-pane':'progress',id:prefix+'-progress-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
+  nav.append(tab);layout.after(pane);c.tab=tab;c.pane=pane;
+  for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(pg===c&&c.active)pgShow(c,false);});
+  tab.onclick=()=>{pgShow(c,true);pgPaint(c);if(!c.loading&&!pgBusy(c)&&(c.error||!c.data||Date.now()-c.at>=pgEvery(c)))pgLoad();};
+  opsKeys(app);if(c.active)pgShow(c,true);return true;}
+ function pgShow(c,on){
+  if(!c.tab)return;if(on)opsDeactivate(c.options.app,c.tab);
+  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
+ // 文言は固定mock（progress-audience.js／time-comparison.js）と同じ規則。残りは serverNow に補正した現在時刻との差。
+ function pgCountdown(ms){if(ms===0)return '切替予定時刻です';if(ms>0)return ms<60000?'あと'+Math.ceil(ms/1000)+'秒':'あと'+Math.ceil(ms/60000)+'分';const s=Math.ceil(-ms/1000);return (s<60?s+'秒':Math.floor(s/60)+'分'+String(s%60).padStart(2,'0')+'秒')+'遅れ中';}
+ const pgRemain=c=>c.data.current.target-(Date.now()+c.offset);
+ function pgTime(ms,c){const d=new Date(ms),day=x=>x.toLocaleDateString('ja-JP',PG_ZONE),same=day(d)===day(new Date(c.scheduledDate));return (same?'':day(d)+' ')+d.toLocaleTimeString('ja-JP',{...PG_ZONE,hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+ const PG_BADGE={waiting:'開始待ち',prep:'準備中',performing:'演奏中',running:'進行中'};
+ function pgLabel(cur,next){if(cur.phase==='waiting')return cur.targetKind==='PrepStart'?'準備開始':cur.kind==='song'?'演奏開始':'進行開始';if(cur.phase==='prep')return '演奏開始';return next?(next.kind==='song'?'次パートの準備開始':'次パートの進行開始'):'イベント終了';}
+ function pgPaint(c){
+  if(pg!==c||!c.pane||!c.pane.isConnected)return;
+  const el=rqEl,pane=c.pane,{esc}=c.options,d=c.data;pane.replaceChildren();
+  const retry=(text,role)=>{const p=el('p',{role},text),b=el('button',{type:'button',id:'retry-progress'},'再読み込み');b.onclick=()=>{if(pg===c&&!c.loading)pgLoad();};return[p,b];};
+  if(!d){pane.append(el('h2',{},'イベントの進行'),...retry('進行を読み込めませんでした。空や終了とは限りません。通信状態を確認して、もう一度お試しください。','alert'));return;}
+  const cur=d.current,next=d.next,delta=d.deltaMs;
+  const health=d.behind?'ビハインド（'+(delta<60000?'1分未満':Math.ceil(delta/60000)+'分')+'遅れ）':'オンスケ'+(delta<=-60000?'（'+Math.floor(-delta/60000)+'分先行）':'');
+  const label=cur?PG_BADGE[cur.phase]:d.started?'終了':'開始待ち',head=cur?cur.title:d.started?'イベントが終了しました':'進行するタイムパートがありません';
+  let html='<section class="participant-progress"><h2>イベントの進行</h2><div class="schedule-health '+(d.behind?'behind':'on-time')+'" role="status"><strong>'+esc(health)+'</strong><small>現在の進行を元の予定と比較。未実施の短縮案による将来の回復は含めません。</small></div>';
+  html+='<div class="participant-current"><span class="badge current-phase">'+esc(label)+'</span><h3>'+esc(head)+'</h3>';
+  if(cur){const ms=pgRemain(c);html+='<p class="phase-deadline">'+esc(pgLabel(cur,next))+'予定：<time datetime="'+esc(cur.targetText)+'">'+esc(pgTime(cur.target,c))+'</time></p><p class="phase-countdown'+(ms<0?' overdue':'')+'" role="timer" aria-live="off">'+esc(pgCountdown(ms))+'</p><small class="tiny muted">状態は管理者の記録で切り替わります。予定時刻だけでは自動で切り替えません。</small>';}
+  html+='</div>';
+  if(cur&&next){const row=(t,ms)=>'<div><dt>'+t+'</dt><dd>'+esc(pgTime(ms,c))+'</dd></div>';
+   html+='<div class="participant-next"><span>次のタイムパート</span><strong>'+esc(next.title)+'</strong><dl class="next-part-times">'+(next.kind==='song'?row('準備開始予定',next.prepStart)+row('演奏開始予定',next.start)+row('演奏終了予定',next.end):row('開始予定',next.start)+row('終了予定',next.end))+'</dl><small class="tiny muted">当日見積を反映した予定時刻</small></div>';}
+  // 自分の曲のうち、まだ終わっていないもの（現在の行、またはその後の行）の先頭。
+  const mine=cur?d.mine.find(m=>m.partId===cur.partId||m.start>cur.target):null;
+  if(mine)html+='<div class="participant-mine"><strong>あなたの登録曲：'+esc(mine.title)+'</strong><p>準備開始の見込み '+esc(pgTime(mine.prepStart,c))+'</p></div>';
+  html+='<p class="tiny muted">時間は見込みです。準備の案内と当日の運営指示を確認してください。</p></section>';
+  pane.innerHTML=html;
+  if(c.error)pane.append(...retry('最新の進行に更新できませんでした。表示は最後に取得できた内容です。オンスケや終了とは限りません。','status'));}
+ // カウントダウンは1秒ごとに文言だけを更新する（取得はしない。非表示の間は止める）。
+ setInterval(()=>{const c=pg;if(!c||!c.active||document.hidden||!c.data?.current||!c.pane?.isConnected)return;const n=c.pane.querySelector('.phase-countdown');if(!n)return;const ms=pgRemain(c),t=pgCountdown(ms);if(n.textContent!==t)n.textContent=t;n.classList.toggle('overdue',ms<0);},1000);
+ window.addEventListener('pagehide',()=>pgReset());
+ window.addEventListener('hashchange',()=>{if(pg&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(pg.eventId))pgReset();});
  // ---- 本人の「自分のチェックインQR」（WP19 PR⑥）。GET／POST /api/ui/events/{id}/checkin-qr へ接続する。 ----
  // 対象は参加者（演奏者または観覧者）の本人だけ。参加していない・APIが404のときは何も出さない。受付状態（未受付／チェックイン済み）は取得できた値だけを表示する。
  // トークン・URL・QR画像のSVGは、モーダルを開いている間だけこのクロージャのメモリへ置く（DOM属性・URL・console・端末ストレージへ残さない。再表示はモーダルを開くたびのGET）。
@@ -1235,14 +1352,14 @@ window.SemEventView=(()=>{
   pane.append(el('h2',{},'QRチェックイン'),el('p',{class:'tiny muted'},'受付の状況とQR読取りの履歴を確認できます。QRリンクの読み取りと受付完了、手動受付、受付の取消ができます。'),scan);
   nav.append(tab);layout.after(pane);
   c.tab=tab;c.pane=pane;c.scan=scan;c.label=label;c.table=null;
-  const events=[...app.querySelectorAll('[data-event-tab]')],all=[...events,tab];
+  const events=[...app.querySelectorAll('[data-event-tab]')];
   for(const b of events)b.addEventListener('click',()=>{if(ck===c&&c.active)ckShow(false);});
-  for(const b of all)b.onkeydown=e=>{const i=all.indexOf(b),n=e.key==='ArrowRight'?(i+1)%all.length:e.key==='ArrowLeft'?(i+all.length-1)%all.length:e.key==='Home'?0:e.key==='End'?all.length-1:-1;if(n<0)return;e.preventDefault();all[n].click();all[n].focus();};
+  opsKeys(app);
   tab.onclick=()=>{ckShow(true);ckPaint();if(!c.loading&&(c.error||!c.data||Date.now()-c.at>=5000))ckLoad();};
   ckPaint();if(c.active)ckShow(true);}
  function ckShow(on){
   const c=ck;if(!c||!c.tab)return;
-  if(on)for(const b of c.options.app.querySelectorAll('[data-event-tab]')){b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
+  if(on)opsDeactivate(c.options.app,c.tab);
   c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
  // 403／404（権限の消失・イベントなし）は何も出さない。タブとパネルを取り除き、元のタブへ戻す。
  function ckGone(c){const was=c.active,app=c.options.app;c.hidden=true;c.data=null;c.active=false;c.tab?.remove();c.pane?.remove();if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
