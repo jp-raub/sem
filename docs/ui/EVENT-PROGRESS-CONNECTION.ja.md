@@ -14,10 +14,10 @@
 | ⑥ | UI：参加者表示（「当日進行」タブ・カウントダウン）。併せて409 `progressStarted` の専用文言 | 完了（UIのみ） |
 | ⑦ | UI：管理者表示（読取専用。記録・当日見積・短縮案の承認のボタンは無効） | 完了（UIのみ） |
 | ⑧ | UI：実績の記録（管理者表示の「時刻を記録」→ `POST …/progress/records`） | 完了（UIのみ） |
-| ⑨ | UI：当日見積モーダル（各行の「当日見積」→ `POST …/progress/estimates`） | **本PR（UIのみ。サーバー・保存モデルは変更しない）** |
-| ⑩ | UI：短縮案の承認 | 未着手 |
+| ⑨ | UI：当日見積モーダル（各行の「当日見積」→ `POST …/progress/estimates`） | 完了（UIのみ） |
+| ⑩ | UI：短縮案の承認（「この提案を承認」→ `POST …/progress/shortening/approve`） | **本PR（UIのみ。サーバー・保存モデルは変更しない）。これでWP20のUI（参加者表示・管理者表示・記録・当日見積・短縮案の承認）が揃う** |
 
-固定mock（`wwwroot`）は変更しない。UIは `event-view.js` へ追加する（①〜⑤では変更しない。⑥・⑦・⑧・⑨）。
+固定mock（`wwwroot`）は変更しない。UIは `event-view.js` へ追加する（①〜⑤では変更しない。⑥・⑦・⑧・⑨・⑩）。
 
 ## PR①：読取API
 
@@ -413,7 +413,7 @@
 
 ### 確認できていないこと
 
-- ローカルの実ブラウザー検査（合成データ）まで。CI・実機・複数端末の同時操作・実volume・公開環境・人の受入は**未確認**。短縮案の承認（⑩）は未接続。
+- ローカルの実ブラウザー検査（合成データ）まで。CI・実機・複数端末の同時操作・実volume・公開環境・人の受入は**未確認**。短縮案の承認は⑩で接続。
 
 ### 暫定値・仮判断（要確認）
 
@@ -423,3 +423,52 @@
 4. 短縮可の初期値は保存済みの方針。方針がなければ「未チェック」（時間を確保）。最短の初期値は現在の見積値。
 5. 409・404・422 の後はモーダルを「閉じる」だけにし、開き直して最新の値から入力し直す（自動で入力値を引き継がない）。
 6. 結果不明の間は入力を固定する（別の内容を同じ操作番号で送らないため）。内容を変えたいときは閉じて開き直す（新しい操作として保存する。保存済みなら版が進んでいるので409 `versionChanged` になり得る）。
+
+## PR⑩：短縮案の承認UI（UI接続）
+
+### 範囲
+
+- **含む**：`ProductUI/event-view.js` の `pg*` 部の短縮案の承認（`pgApprove` など）。管理者表示の `section.live-buffer-proposal`（PR⑦で表示済み）の「この提案を承認」（`#approve-live-buffer`）を有効にし、`POST /api/ui/events/{id}/progress/shortening/approve` へ接続する。表示は GET の管理者投影 `proposal{token, target, delaySeconds, absorbedSeconds, remainingSeconds, cuts[{partId, title, field, beforeSeconds, afterSeconds}]}` をそのまま使う（mock は `wwwroot/live-buffer-proposal.js`。変更しない）。
+- **含まない**：事前計画（Plan）の短縮可否UI（後続）。通知（WP25）。サーバー・保存モデル・`Program.cs`・`wwwroot`・Fixtureは変更しない（**UIだけの変更**。サーバーの承認API・提案の計算はPR④のまま）。
+
+### 動作
+
+- **表示と承認の一致**：送るのは `{operationId, expectedVersion, proposalToken}` の3項目だけ。`expectedVersion` は表示中のGETの `version`、`proposalToken` は表示中の `proposal.token` で、承認の直前に取り直さない（画面に出している案をそのまま承認する）。削減量・時刻は送らない（サーバーが再計算し、トークンが合わなければ409 `proposalChanged`）。トークンはGETの検証後にメモリの投影へ置くだけで、DOM・属性・URL・storage・consoleへは出さない。
+- **ボタンの状態**：`cuts` が1件以上のときだけ有効。削る枠がない（noCuts。`cuts` が空）ときは無効にして「承認できる短縮案がありません。」を添える（遅れの有無は既存の空の文言）。編集中は「編集中は承認できません。」、記録・見積・承認の送信中や他のダイアログがあるときも無効（理由はボタン横の注記）。管理者の「参加者表示」・一般の参加者には短縮案も承認も出さない（応答にもトークンはない）。
+- **成功**：応答（キー集合 `cuts`・`operationId`・`remainingSeconds`・`replayed`・`version`、`operationId` 一致、`version = expectedVersion + 1`、`cuts` の件数が送った案と同じで各要素が形・`field`（`prep`／`duration` だけ）・減少を満たす）を厳格に検証して初めて成功とする（形式違いの200は成功にしない）。トースト「表示中の短縮提案を当日見積へ反映しました」を出し、**画面は応答で更新せずGETを取り直す**（承認後の提案は残る遅れだけになり、削る枠はなくなる）。`replayed:true` も同じ成功扱い。
+- **曲の演奏時間は短縮されない**：`cuts` の `field` は曲では `prep`（準備）、進行では `duration`（所要時間）だけ。表の「対象時間」は「準備」「進行」だけで、曲の演奏時間は案にも結果にも出ない。承認後も曲の `lengthSeconds`・`ProgressEstimates` の曲の `DurationSeconds`（NULL）は変わらない。
+- **承認後も health は変わらない**：health は当初計画との比較だけで、承認（見積の更新）の効果を含めない。当初計画（`PlanJson`・`original`）も不変で、`latest` だけが前倒しされる（PR④の仕様どおり。実サーバーで確認）。
+- **二重クリック・送信中**：送信中は即座に承認を無効にし、POSTは1回。進行の自動再取得も保留する。
+- **失敗**（成功とは表示しない。承認は反映していない旨を添える）：
+  - 409 `proposalChanged`：「短縮案が更新されました。…内容を確認してから、もう一度承認してください。」を出し、最新を取得して表示する。**自動再送しない**（利用者が新しい案を確認して押すと、最新のトークン・版・新しい operationId で送る）。
+  - 409 `noCuts`／`versionChanged`／`notEventDay`／`progressStarted` など：それぞれ個別の文言で案内し、最新の状態を取得する（`operationId` の409だけは取得せず「もう一度お試しください」）。
+  - 400・403・404・422・429：個別の日本語（404・422は最新を取得）。401は再ログインへ。
+  - **結果不明**（通信失敗・503を含む5xx・形式違いの200・想定外の応答）：成功と表示せず、ボタンを「結果を確認する」にして、**同じ operationId・同じ内容**で利用者が押したときだけ再送する（自動再送しない。サーバーは冪等で、承認済みなら `replayed:true`。二重には適用されない）。結果不明の間に提案が変わって（承認済みで空になって）も、この再送は押せる。
+- **残さないもの**：トークン・operationId・partId・時刻を端末ストレージ・URL・console・`window.name`・DOM属性へ残さない。「（模擬）」・デモ日時帯・ReadyLead・FixedAt の注記・通知は出さない。demo配置は製品APIを呼ばない。
+
+### 検査
+
+- `scripts/progress-shortening-browser.cjs`（`SEM_FOCUSED_PROGRESS_SHORTENING=1 node scripts/product-authentication-browser.cjs`。CIは `acceptance-browser-progress` の専用step（timeout 3分）。ローカルの実測は約30秒（承認API＝ユーザー別10回/分に当てないよう、実サーバーへ届いた分を数えて待つ））。実製品ホスト・合成DB・仮想認証器。開催日は「JSTの今日」でシードし、JST 0時の前後90秒は待つ。
+  - 実サーバー：提案の表示（遅れ・吸収可能・残る遅れ・対象パート表が投影と一致）、承認（トークン・版を表示どおりに送る・送る項目は3つだけ）、DB（`ProgressEstimates` に削る枠が反映・曲の `DurationSeconds` はNULL・`ShorteningOperations(Approve)` 1件・運営版+1）、**演奏時間・当初計画（`PlanJson`・`original`）の不変・healthの不変**、承認後は空の提案（削る枠なし）。二重クリックでPOST1回。
+  - 実サーバーの409：古いトークン（版は最新）→ `proposalChanged`・別セッションが先に見積を変更 → `versionChanged`・削る枠がない表示を差し替えて承認 → `noCuts`。いずれも案内して最新を取得し、自動再送せず、承認は保存されない。そのあと最新の案を確認して押すと承認できる。
+  - 結果不明（500／502／503／形式違いの200／JSONでない200／別の操作IDを返す200／通信失敗）はすべて「結果を確認する」になり、再送は同じ operationId・同じ内容（要求が届かなかったときは `replayed:false` で1回だけ適用、承認済みで応答だけ失われたときは `replayed:true` で二重適用なし）。結果不明の間も操作ID・トークンはDOM・URL・storage・consoleに残らない。
+  - 失敗の注入（400・403・429・409 `operationId` は押し直せる、404・422・409 `proposalChanged`／`noCuts`／`versionChanged`／`notEventDay`／`progressStarted`／未知のcode は案内＋取り直し、401は再ログイン）。
+  - 編集中・他のダイアログ中は無効、管理者の参加者表示・一般の参加者（非管理者）には出ず応答にもトークンがない。幅390／1440で収まる。画面の書込みはすべて `POST …/progress/shortening/approve`（クエリなし・3項目だけ）、demoは製品APIを呼ばない、ページ例外・CSP違反なし。
+- PR⑦の `scripts/progress-admin-browser.cjs` は、承認が有効になったことに合わせて更新した（削る枠がなければ無効＋案内、あれば有効）。
+- 静的検査：`scripts/authentication-source-checks.py` の「WP20 PR⑩」ブロック（POSTは `progress/shortening/approve` の1本・送る項目は3つで時刻・削減量なし・応答の厳格検証・各409／400／401／403／404／422／429／503の文言・二重送信と結果不明の再送・storage／console／属性への非残存）と `scripts/browser-ci-checks.py`（専用step・3分・progressジョブにだけ置く）。
+
+### 確認できていないこと
+
+- ローカルの実ブラウザー検査（合成データ）まで。CI・実機・複数端末の同時操作・実volume・公開環境・人の受入は**未確認**。
+- 開催日（JSTの今日）に実時間で進めた検査であり、日付をまたぐ操作や、開催日外の409 `notEventDay` の実サーバーでの再現はUIの検査では行っていない（応答の注入で文言だけ確認。サーバー側はPR④の検査）。
+
+### WP20のUIの完結
+
+⑥〜⑩で、当日進行のUI（参加者表示・管理者表示・記録・当日見積・短縮案の承認）はすべて製品APIへ接続した。以降に残るのは、事前計画（Plan）の短縮可否UI、通知（WP25）、実機・公開環境・人の受入（いずれも未確認）。静的ページ（イベント詳細）の `#detail-scope`・`#timetable-scope` の注記には「当日進行はまだ接続していません」「実績／見積／短縮は未接続」という古い表記が残っているが、固定の注記文言で多くのブラウザー検査が参照するため本PRでは変えない（後続で注記の更新を検討する）。
+
+### 暫定値・仮判断（要確認）
+
+1. 承認の直前にGETを取り直さず、画面に出している案のトークン・版をそのまま送る（古ければサーバーが409で止める）。
+2. 結果不明の再送は、提案が変わっても（承認済みで空になっても）押せる。内容を変える場合は、結果を確認してから新しい案を承認する。
+3. 入口は `canRecord`（操作期間）では絞らず、期間外はサーバーの409 `notEventDay` の案内にする（見積と同じ）。
+4. 承認の成功後に残る遅れは、再取得した提案の「残る遅れ」として表示する（承認で消えたとは表示しない）。

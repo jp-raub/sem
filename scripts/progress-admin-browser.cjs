@@ -1,7 +1,7 @@
 'use strict';
 // 当日進行の管理者表示UI（WP20 PR⑦）の実ブラウザー検査。SEM_FOCUSED_PROGRESS_ADMIN=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（GET /api/ui/events/{id}/progress と記録・当日見積API）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。サーバー側は変更していない。
-// 管理者表示は読取専用（記録・当日見積・短縮案の承認のボタンは無効）。実サーバーの状態は、テスト側が記録API・当日見積APIで進め、管理者表示が投影と一致することを確認する（画面からのPOSTは一度も出ない）。
+// 管理者表示の描画の検査（記録・当日見積・短縮案の承認の動作はそれぞれ progress-record／estimate／shortening-browser.cjs が検査する）。実サーバーの状態は、テスト側が記録API・当日見積APIで進め、管理者表示が投影と一致することを確認する（画面からのPOSTは一度も出ない）。
 // 開催日は「JSTの今日」でシードする（JST 0時の前後90秒は待つ）。遅延段階・短縮案の細かい表示・失敗の注入は page.route で投影を差し替え、Date.now を固定して厳密に確かめる。
 // 確認できること／できないことは docs/ui/EVENT-PROGRESS-CONNECTION.ja.md の「PR⑦：管理者表示UI」に記す。
 const crypto = require('node:crypto');
@@ -116,7 +116,7 @@ async function body({ page, context, reference, base, check, database, errors, r
       rows: [...g.querySelectorAll('tr')].map(tr => { const tds = tr.querySelectorAll('td'), tag = tr.querySelector('.record-delay'); return { label: tr.querySelector('th[scope=row]').textContent, init: tds[0].textContent, latest: tds[1].firstChild.textContent, revised: tds[1].classList.contains('revised-plan'), act: tds[2].textContent, actClass: tds[2].className, level: tr.dataset.delayLevel, delay: tag.hidden ? '' : tag.textContent }; }) };
     }) },
    alert: { hidden: q('.current-part-alert')?.hidden, text: txt('.current-part-alert'), role: q('.current-part-alert')?.getAttribute('role') },
-   prop: { sum: [...pane.querySelectorAll('.buffer-proposal-summary span')].map(s => s.textContent), rows: [...pane.querySelectorAll('.live-buffer-table tbody tr')].map(tr => [...tr.children].map(c => c.textContent)), empty: txt('.buffer-proposal-empty'), notice: !!q('.live-buffer-proposal .notice'), dis: q('#approve-live-buffer')?.disabled, label: txt('#approve-live-buffer'), note: txt('#approve-unconnected'), h3: txt('.live-buffer-proposal h3') },
+   prop: { sum: [...pane.querySelectorAll('.buffer-proposal-summary span')].map(s => s.textContent), rows: [...pane.querySelectorAll('.live-buffer-table tbody tr')].map(tr => [...tr.children].map(c => c.textContent)), empty: txt('.buffer-proposal-empty'), notice: !!q('.live-buffer-proposal .notice'), dis: q('#approve-live-buffer')?.disabled, label: txt('#approve-live-buffer'), note: txt('#approve-status'), h3: txt('.live-buffer-proposal h3') },
    audit: { summary: txt('details summary'), text: txt('details p'), n: pane.querySelectorAll('details p').length },
    participant: !!q('.participant-progress'), text: pane.innerText,
   };
@@ -198,7 +198,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(s.bar.dis === false && s.bar.label === '時刻を記録' && s.bar.cls === 'primary' && s.bar.note === '', '「時刻を記録」は有効（PR⑧で接続。未接続の注記は出さない）。記録のPOSTは progress-record-browser.cjs が検査する');
  check(s.plan.h3 === '当日タイムテーブル' && s.plan.heads.join(',') === 'タイムパート,記録点,当初計画,最新計画,実績' && s.plan.caption === '記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。' && s.plan.btn === '予実・時間管理を表示' && s.plan.expanded === 'false', '当日タイムテーブル（table.time-comparison）の見出し・caption・開閉ボタン（aria-expanded=false）');
  check(s.plan.parts.length === 4 && s.plan.parts[0].est === null && s.plan.parts.slice(1).every(p => p.est?.dis === false && p.est.text === '当日見積'), '当日見積ボタンは estimable な各行（開場を除く）にあり、有効（PR⑨で接続。押したときの動作は progress-estimate-browser.cjs が検査する）');
- check(s.prop.dis === true && s.prop.label === 'この提案を承認' && s.prop.note === '承認は未接続です。' && s.prop.empty === '現在は短縮が必要な遅れがありません。' && s.prop.sum.join('|') === '終了目標 ' + await tl(Date.parse(pj.proposal.target)) + '|遅れ 0:00|吸収可能 0:00|残る遅れ 0:00' && !s.prop.notice && s.prop.h3 === '巻き・バッファ短縮の最新提案', '遅れがないときの短縮案：空の文言「現在は短縮が必要な遅れがありません。」・承認は無効');
+ check(s.prop.dis === true && s.prop.label === 'この提案を承認' && s.prop.note === '承認できる短縮案がありません。' && s.prop.empty === '現在は短縮が必要な遅れがありません。' && s.prop.sum.join('|') === '終了目標 ' + await tl(Date.parse(pj.proposal.target)) + '|遅れ 0:00|吸収可能 0:00|残る遅れ 0:00' && !s.prop.notice && s.prop.h3 === '巻き・バッファ短縮の最新提案', '遅れがないときの短縮案：空の文言「現在は短縮が必要な遅れがありません。」・承認は無効');
  check(s.audit.summary === '進行操作の監査' && s.audit.text === '監査ログはイベント詳細の「監査」で確認できます。' && s.audit.n === 1, '「進行操作の監査」は案内だけ');
  check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(s.text) && await page.locator('[data-ops-tab="messages"],[data-ops-pane="messages"],.operations-clock,#ops-clock,#offer-buffers').count() === 0, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・通知タブ・旧「短縮を提案」ボタンを出さない');
  check(await page.locator(PANE + ' button:not([disabled])').evaluateAll(bs => bs.map(b => b.dataset.progressView || b.dataset.progressEstimate && 'estimate' || b.id).join(',')) === 'participant,manager,advance-progress,show-progress-plan,estimate,estimate,estimate', '押せるのは表示切替・開閉・記録・当日見積だけ（承認は無効）');
@@ -302,7 +302,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const cuts = [{ partId: 'x1', title: '進行1', field: 'duration', beforeSeconds: 120, afterSeconds: 45 }, { partId: 'x2', title: '曲2', field: 'prep', beforeSeconds: 60, afterSeconds: 30 }];
  await showM({ rows: mkRowsP, proposal: mkProp(fixed + 20000, 150, 45, cuts) });
  s = await snap();
- check(s.prop.rows.map(r => r.join('|')).join(' ; ') === '進行1|進行|2:00|0:45|1:15 ; 曲2|準備|1:00|0:30|0:30' && s.prop.sum.slice(1).join('|') === '遅れ 2:30|吸収可能 1:45|残る遅れ 0:45' && s.prop.notice && s.prop.empty === null && s.prop.dis === true, '許可ありの短縮案：対象パート・対象時間（準備／進行）・現在の見積・短縮後・短縮量・遅れ・吸収可能・残る遅れ・「この案を承認しても遅れが残ります」・承認は無効');
+ check(s.prop.rows.map(r => r.join('|')).join(' ; ') === '進行1|進行|2:00|0:45|1:15 ; 曲2|準備|1:00|0:30|0:30' && s.prop.sum.slice(1).join('|') === '遅れ 2:30|吸収可能 1:45|残る遅れ 0:45' && s.prop.notice && s.prop.empty === null && s.prop.dis === false, '許可ありの短縮案：対象パート・対象時間（準備／進行）・現在の見積・短縮後・短縮量・遅れ・吸収可能・残る遅れ・「この案を承認しても遅れが残ります」・承認は有効（PR⑩で接続。押したときの動作は progress-shortening-browser.cjs が検査する）');
  await showM({ rows: mkRowsP, proposal: mkProp(fixed + 20000, 150, 150, []) });
  s = await snap();
  check(s.prop.empty === '短縮できる未開始の許可枠がありません。' && s.prop.rows.length === 0 && s.prop.notice && s.prop.dis === true, '遅れがあり許可枠がないとき「短縮できる未開始の許可枠がありません。」');
@@ -332,7 +332,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await openTab(E_EARLY, NAME + 'E');
  s = await snap();
  const eRows = pe.proposal.cuts.map(c => [c.title, c.field === 'prep' ? '準備' : '進行', dur(c.beforeSeconds), dur(c.afterSeconds), dur(c.beforeSeconds - c.afterSeconds)].join('|'));
- check(pe.proposal.cuts.length === 1 && s.prop.rows.map(r => r.join('|')).join(' ; ') === eRows.join(' ; ') && s.prop.sum.slice(1).join('|') === '遅れ ' + dur(pe.proposal.delaySeconds) + '|吸収可能 ' + dur(pe.proposal.absorbedSeconds) + '|残る遅れ ' + dur(pe.proposal.remainingSeconds) && s.prop.dis === true, '実サーバー：許可を付けると短縮案（対象・見積・短縮後・短縮量・吸収可能・残る遅れ）が投影と一致し、承認は無効のまま');
+ check(pe.proposal.cuts.length === 1 && s.prop.rows.map(r => r.join('|')).join(' ; ') === eRows.join(' ; ') && s.prop.sum.slice(1).join('|') === '遅れ ' + dur(pe.proposal.delaySeconds) + '|吸収可能 ' + dur(pe.proposal.absorbedSeconds) + '|残る遅れ ' + dur(pe.proposal.remainingSeconds) && s.prop.dis === false, '実サーバー：許可を付けると短縮案（対象・見積・短縮後・短縮量・吸収可能・残る遅れ）が投影と一致し、承認は有効（PR⑩で接続）');
  check(s.plan.parts.find(x => x.title === 'MC').est?.dis === false, '見積を付けたパートでも当日見積ボタンは有効（押さない限りPOSTは出ない）');
  await compareAdmin('許可あり', pe, Date.parse(today + 'T00:01:00+09:00'));
  check(posts.length === 0, '短縮案の表示でも画面からのPOSTは0');

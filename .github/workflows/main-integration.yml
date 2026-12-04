@@ -423,6 +423,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_PROGRESS_ESTIMATE: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 当日進行の短縮案の承認UI（管理者表示の短縮案を実サーバーの提案どおりに表示し・「この提案を承認」で表示中のトークンと版だけを送って当日見積へ反映・曲の演奏時間は短縮されず当初計画とhealthは不変・二重クリックでPOST1回・古いトークンは実サーバーの409 proposalChangedで案内して再送しない・noCuts／versionChanged／notEventDayなどの個別文言・結果不明（通信失敗・5xx・形式違いの200）は同じ操作番号を明示再送して二重適用なし・参加者と非管理者には出さない・トークン／操作番号をDOM／URL／storage／consoleに残さない・幅390／1440・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（実機・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_PROGRESS_SHORTENING: '1'
+        run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04

@@ -1116,7 +1116,7 @@ window.SemEventView=(()=>{
   const q=b.proposal;
   if(!ckKeys(q,PG_PROP)||typeof q.token!=='string'||!/^[0-9a-f]{64}$/.test(q.token)||!(q.target===null||ckTime(q.target))||!pgSec(q.delaySeconds)||!pgSec(q.absorbedSeconds)||!pgSec(q.remainingSeconds)||q.absorbedSeconds+q.remainingSeconds!==q.delaySeconds||!Array.isArray(q.cuts)||q.cuts.length>500)return null;
   const cuts=[];for(const c of q.cuts){if(!ckKeys(c,PG_CUT)||!ids.has(c.partId)||!pgText(c.title,500)||!['prep','duration'].includes(c.field)||!pgSec(c.beforeSeconds)||!pgSec(c.afterSeconds)||c.afterSeconds>=c.beforeSeconds)return null;cuts.push({title:c.title,field:c.field,beforeSeconds:c.beforeSeconds,afterSeconds:c.afterSeconds});}
-  return{rows,nextAction,canRecord:b.canRecord,target:b.target===null?null:Date.parse(b.target),proposal:{target:q.target===null?null:Date.parse(q.target),delaySeconds:q.delaySeconds,absorbedSeconds:q.absorbedSeconds,remainingSeconds:q.remainingSeconds,cuts}};}
+  return{rows,nextAction,canRecord:b.canRecord,target:b.target===null?null:Date.parse(b.target),proposal:{token:q.token,target:q.target===null?null:Date.parse(q.target),delaySeconds:q.delaySeconds,absorbedSeconds:q.absorbedSeconds,remainingSeconds:q.remainingSeconds,cuts}};}
  async function pgRead(id,signal){
   const t0=Date.now();
   try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/progress',{cache:'no-store',credentials:'same-origin',signal});if(r.status!==200)return{status:r.status};
@@ -1131,16 +1131,16 @@ window.SemEventView=(()=>{
  function opsKeys(app){
   const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
- function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
- function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','#advance-progress','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
+ function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.id==='approve-live-buffer')return{sel:'#approve-live-buffer'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
+ function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','#advance-progress','#approve-live-buffer','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
  // 取得の保留：非表示・ダイアログ表示中・送信中・編集中。間隔は参加者10秒以上・管理者5秒以上。
- function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy||!!peModal?.busy;}
+ function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy||!!c.apr?.busy||!!peModal?.busy;}
  const pgEvery=c=>c.manage||c.data?.view==='manager'?5000:10000;
  function pgMount(v,options,editing,snap){
   const near=Math.abs(pgDay(Date.parse(v.scheduledDate))-pgDay(Date.now()))<=1;
   if(!near){pgReset();return;}
   const key=options.userId+'|'+v.id;
-  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,pane:null,editing:false,persp:'manager',planOpen:false,auditOpen:false,rec:{busy:false,req:null,unknown:false,msg:'',err:false},reload:false};}
+  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,pane:null,editing:false,persp:'manager',planOpen:false,auditOpen:false,rec:{busy:false,req:null,unknown:false,msg:'',err:false},apr:{busy:false,req:null,unknown:false,msg:'',err:false},reload:false};}
   const c=pg;c.options=options;c.manage=v.canManage;c.scheduledDate=Date.parse(v.scheduledDate);c.editing=!!editing;
   if(c.gone)return;
   pgSync(c);pgRefocus(options.app,snap);
@@ -1229,8 +1229,8 @@ window.SemEventView=(()=>{
   const q=a.proposal,target=q.target===null?'未設定':new Date(q.target).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});
   h+='<section class="live-buffer-proposal"><h3>巻き・バッファ短縮の最新提案</h3><p class="tiny muted">実績・当日見積・短縮可否の変更に合わせて更新。承認するまで反映しません。</p><div class="buffer-proposal-summary"><span>終了目標 <strong>'+esc(target)+'</strong></span><span>遅れ <strong>'+dur(q.delaySeconds)+'</strong></span><span>吸収可能 <strong>'+dur(q.absorbedSeconds)+'</strong></span><span>残る遅れ <strong>'+dur(q.remainingSeconds)+'</strong></span></div>';
   h+=q.cuts.length?'<div class="table-wrap"><table class="live-buffer-table"><thead><tr><th>対象パート</th><th>対象時間</th><th>現在の見積</th><th>短縮後</th><th>短縮量</th></tr></thead><tbody>'+q.cuts.map(x=>'<tr><th>'+esc(x.title)+'</th><td>'+(x.field==='prep'?'準備':'進行')+'</td><td>'+dur(x.beforeSeconds)+'</td><td><strong>'+dur(x.afterSeconds)+'</strong></td><td>'+dur(x.beforeSeconds-x.afterSeconds)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="buffer-proposal-empty">'+(q.delaySeconds?'短縮できる未開始の許可枠がありません。':'現在は短縮が必要な遅れがありません。')+'</p>';
-  h+=(q.remainingSeconds?'<p class="notice tiny">この案を承認しても遅れが残ります。保護された時間や開始済みパートは削りません。</p>':'')+'<button type="button" id="approve-live-buffer" class="primary" disabled aria-describedby="approve-unconnected">この提案を承認</button> <small id="approve-unconnected" class="tiny muted">承認は未接続です。</small><p class="tiny muted">当日の見積だけに反映します。実績・元の予定・演奏時間は変更しません。</p></section>';
-  h+='<button type="button" id="show-progress-plan" class="compact" aria-expanded="false" aria-controls="progress-planning">予実・時間管理を表示</button><div class="progress-planning" id="progress-planning"><div class="toolbar"><h3>当日タイムテーブル</h3></div><p class="tiny muted">各行は1つの記録点です。当初計画は事前の予定、最新計画は実績と当日見積を反映した時刻、実績は管理者が記録した時刻です。記録ボタンは上部の1つを使用します。当日見積は未接続です。</p><div class="table-wrap"><p class="current-part-alert notice" role="status" hidden></p><table class="progress-board time-comparison"><caption>記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。</caption><thead><tr><th scope="col">タイムパート</th><th scope="col">記録点</th><th scope="col">当初計画</th><th scope="col">最新計画</th><th scope="col">実績</th></tr></thead>';
+  h+=(q.remainingSeconds?'<p class="notice tiny">この案を承認しても遅れが残ります。保護された時間や開始済みパートは削りません。</p>':'')+''+pgAprHtml(c,esc)+'<p class="tiny muted">当日の見積だけに反映します。実績・元の予定・演奏時間は変更しません。</p></section>';
+  h+='<button type="button" id="show-progress-plan" class="compact" aria-expanded="false" aria-controls="progress-planning">予実・時間管理を表示</button><div class="progress-planning" id="progress-planning"><div class="toolbar"><h3>当日タイムテーブル</h3></div><p class="tiny muted">各行は1つの記録点です。当初計画は事前の予定、最新計画は実績と当日見積を反映した時刻、実績は管理者が記録した時刻です。記録ボタンは上部の1つを使用します。当日見積は各パートのボタンから変更します。</p><div class="table-wrap"><p class="current-part-alert notice" role="status" hidden></p><table class="progress-board time-comparison"><caption>記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。</caption><thead><tr><th scope="col">タイムパート</th><th scope="col">記録点</th><th scope="col">当初計画</th><th scope="col">最新計画</th><th scope="col">実績</th></tr></thead>';
   for(const r of rows){const song=r.kind==='song';
    h+='<tbody data-comparison-part="'+esc(r.partId)+'" class="'+(r.status==='done'?'completed-part':r.status==='waiting'?'':'active-part')+'">'+r.points.map((p,i)=>'<tr>'+(i?'':'<th scope="rowgroup" rowspan="'+r.points.length+'" class="comparison-part"><strong title="'+esc(r.title)+'">'+esc(r.title)+'</strong>'+(song?'<small>'+esc(r.artist)+'</small>':'')+'<small>'+(song?'準備 '+dur(r.prepSeconds)+' ／ 演奏 '+dur(r.lengthSeconds):'所要 '+dur(r.lengthSeconds))+'</small><div class="comparison-controls"><span class="badge">'+PG_STATUS[r.status]+'</span>'+(r.estimable?'<button type="button" data-progress-estimate="'+esc(r.partId)+'"'+(estOff?' disabled title="'+esc(estOff)+'"':'')+'>当日見積</button>':'')+'</div></th>')+'<th scope="row">'+pgPointLabel(r.kind,p.point)+'</th><td class="time initial-plan">'+t(p.original)+'</td><td class="time'+(p.latest!==p.original?' revised-plan':'')+'">'+t(p.latest)+'<small class="record-delay" hidden></small></td><td class="time actual-time">'+(p.actual===null?'未記録':t(p.actual))+'</td></tr>').join('')+'</tbody>';}
   h+='</table></div><details><summary>進行操作の監査</summary><p class="tiny muted">監査ログはイベント詳細の「監査」で確認できます。</p></details></div>';
@@ -1238,6 +1238,7 @@ window.SemEventView=(()=>{
   pane.classList.toggle('show-plan',c.planOpen);
   const btn=pane.querySelector('#show-progress-plan');btn.setAttribute('aria-expanded',String(c.planOpen));btn.onclick=()=>{c.planOpen=!c.planOpen;pane.classList.toggle('show-plan',c.planOpen);btn.setAttribute('aria-expanded',String(c.planOpen));};
   const rb=pane.querySelector('#advance-progress');if(rb)rb.onclick=()=>pgRecord(c);
+  const ab=pane.querySelector('#approve-live-buffer');if(ab)ab.onclick=()=>pgApprove(c);
   pgEstBind(c);
   const det=pane.querySelector('details');det.open=c.auditOpen;det.ontoggle=()=>{c.auditOpen=det.open;};
   pgDelays(c);}
@@ -1246,6 +1247,7 @@ window.SemEventView=(()=>{
  // 送信中は再送・再取得をしない（二重クリックでもPOSTは1回）。結果不明（通信失敗・5xx・形式違いの200）は「結果を確認する」で、同じ operationId・同じ内容を明示的に再送する（自動再送しない。サーバーが冪等に扱う）。
  // 成功は応答の検証後にだけ表示する。画面の記録は応答の marks で更新せず、GETを取り直して表示する。operationId・partId・時刻はこのクロージャのメモリだけに置き、DOM属性・URL・storage・consoleへ出さない。
  function pgRecBlocked(c){
+  if(c.apr?.busy)return '短縮案を承認しています。';
   if(c.editing||overviewScope!==null)return '編集中は記録できません。';
   if(document.querySelector('#dialog')?.open||overviewSave.busy||createBusyNow()||commentBusyNow()||commentDelete||en?.busy||rqModal||scModal||mnModal||cnModal)return '他の操作を完了してから記録してください。';
   return '';}
@@ -1419,6 +1421,55 @@ window.SemEventView=(()=>{
   if(d){delete d.dataset.progressEstimate;if(d.open)d.close();}
   if(cancel){cancel.onclick=null;cancel.disabled=false;cancel.hidden=false;}if(submit)submit.disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');
   for(const b of document.querySelectorAll('[data-progress-estimate]'))if(b.dataset.progressEstimate===m.partId&&!b.disabled){b.focus({preventScroll:true});break;}}
+ // ---- 短縮案の承認（WP20 PR⑩）。管理者表示の「この提案を承認」から POST /api/ui/events/{id}/progress/shortening/approve へ接続する。 ----
+ // 送るのは operationId・expectedVersion（表示中のGETの version）・proposalToken（表示中の proposal.token）の3項目だけ。表示と承認の一致のため、画面に出している案のトークンと版をそのまま送る（承認の直前に取り直さない）。
+ // 削減量・時刻は送らない（サーバーが再計算し、トークンが一致しなければ409 proposalChanged）。曲の演奏時間は案にも結果にも含まれない（cuts の field は prep／duration だけ）。
+ // 送信中は二重送信・自動再取得をしない。結果不明（通信失敗・5xx・形式違いの200）は「結果を確認する」で、同じ operationId・同じ内容を明示的に再送する（自動再送しない。サーバーが冪等に扱う）。
+ // 成功は応答の検証後にだけ表示し、画面は応答で更新せずGETを取り直す。承認後も health は当初計画との比較なので変わらない。トークン・operationId はこのクロージャとメモリの投影だけに置き、DOM・URL・storage・consoleへ出さない。
+ function pgAprView(c){
+  const q=c.data.admin.proposal,r=c.apr,blocked=c.rec.busy?'記録しています。':c.editing||overviewScope!==null?'編集中は承認できません。':pgRecBlocked(c)?'他の操作を完了してから承認してください。':'';let reason='',off=false;
+  if(r.busy){off=true;reason='承認しています。';}
+  else if(blocked){off=true;reason=blocked;}
+  else if(!r.unknown&&!q.cuts.length){off=true;reason='承認できる短縮案がありません。';}
+  return{off,label:r.unknown&&!r.busy?'結果を確認する':'この提案を承認',note:[r.msg,reason].filter(Boolean).join(' '),alert:r.err&&!!r.msg};}
+ function pgAprHtml(c,esc){const v=pgAprView(c);return '<button type="button" id="approve-live-buffer" class="primary"'+(v.off?' disabled':'')+' aria-describedby="approve-status">'+esc(v.label)+'</button> <small id="approve-status" class="tiny muted" role="'+(v.alert?'alert':'status')+'">'+esc(v.note)+'</small>';}
+ const PA_FAIL={
+  400:'入力を受け付けられませんでした。承認は反映していません。',
+  403:'この操作を行う権限がありません。ログインし直してください。承認は反映していません。',
+  404:'このイベントを操作できなくなりました。承認は反映していません。',
+  422:'進行の計画を計算できないため承認できません。タイムテーブルを確認してください。承認は反映していません。',
+  429:'操作が多すぎます。しばらく待ってから（1分ほど後に）もう一度お試しください。承認は反映していません。'};
+ const PA_409={
+  proposalChanged:'短縮案が更新されました。承認は反映していません。最新の案を表示します。内容を確認してから、もう一度承認してください。',
+  noCuts:'削れる枠がなくなったため承認できません。承認は反映していません。最新の状態を表示します。',
+  versionChanged:'他の操作で進行の状態が更新されました。承認は反映していません。最新の案を表示します。',
+  notEventDay:'開催日の操作期間外です。承認は反映していません。',
+  progressStarted:'当日進行の状態が変わったため承認できません。承認は反映していません。最新の状態を表示します。',
+  operationId:'操作番号が重複しました。承認は反映していません。もう一度お試しください。'};
+ function pgAprParse(b,q){
+  if(!ckKeys(b,'cuts,operationId,remainingSeconds,replayed,version')||b.operationId!==q.op||typeof b.replayed!=='boolean'||b.version!==q.expected+1||!pgSec(b.remainingSeconds)||!Array.isArray(b.cuts)||b.cuts.length!==q.cuts)return false;
+  for(const x of b.cuts)if(!ckKeys(x,PG_CUT)||!pgText(x.title,500)||!['prep','duration'].includes(x.field)||!pgSec(x.beforeSeconds)||!pgSec(x.afterSeconds)||x.afterSeconds>=x.beforeSeconds)return false;
+  return true;}
+ async function pgApprove(c){
+  if(pg!==c||c.apr.busy||c.rec.busy||c.persp!=='manager'||c.data?.view!=='manager'||pgRecBlocked(c))return;
+  const r=c.apr,a=c.data.admin;
+  if(!r.req){
+   const q=a.proposal;if(!q.cuts.length)return;
+   const op=crypto.randomUUID(),expected=c.data.version;
+   r.req={op,expected,cuts:q.cuts.length,body:JSON.stringify({operationId:op,expectedVersion:expected,proposalToken:q.token})};}
+  const q=r.req;r.msg='';r.err=false;r.busy=true;pgPaint(c);
+  let res;try{res=await overviewSend(c.eventId,q.body,'progress/shortening/approve',{});}catch{res={status:0};}
+  if(pg!==c)return;
+  r.busy=false;const b=res.body,again=()=>{c.at=0;if(c.loading)c.reload=true;else pgLoad();};
+  const keep=document.activeElement===document.body||document.activeElement?.id==='approve-live-buffer';
+  const done=()=>{pgPaint(c);if(keep)c.pane?.querySelector('#approve-live-buffer:not([disabled])')?.focus({preventScroll:true});};
+  if(res.status===200&&pgAprParse(b,q)){r.req=null;r.unknown=false;r.msg='';r.err=false;toast('表示中の短縮提案を当日見積へ反映しました');again();done();return;}
+  if(res.status===401){r.req=null;r.unknown=false;c.options.unauthorized?.();return;}
+  if(res.status===409&&b&&typeof b.code==='string'&&typeof b.error==='string'){
+   r.req=null;r.unknown=false;r.err=true;r.msg=PA_409[b.code]||'承認は反映していません。最新の状態を表示します。';if(b.code!=='operationId')again();done();return;}
+  if(PA_FAIL[res.status]){r.req=null;r.unknown=false;r.err=true;r.msg=PA_FAIL[res.status];if(res.status===404||res.status===422)again();done();return;}
+  // 結果不明（通信失敗・503を含む5xx・形式違いの200・想定外の応答）。同じ操作番号・同じ内容で、利用者が明示したときだけ再送する。
+  r.unknown=true;r.err=true;r.msg=(res.status===503?'サーバーが一時的に利用できません。':res.status===500?'サーバーでエラーが発生しました。':res.status===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+'承認されたかどうかを確認できません。「結果を確認する」を押すと同じ操作番号で再送します（二重には承認されません）。';again();done();}
  // ---- 本人の「自分のチェックインQR」（WP19 PR⑥）。GET／POST /api/ui/events/{id}/checkin-qr へ接続する。 ----
  // 対象は参加者（演奏者または観覧者）の本人だけ。参加していない・APIが404のときは何も出さない。受付状態（未受付／チェックイン済み）は取得できた値だけを表示する。
  // トークン・URL・QR画像のSVGは、モーダルを開いている間だけこのクロージャのメモリへ置く（DOM属性・URL・console・端末ストレージへ残さない。再表示はモーダルを開くたびのGET）。
