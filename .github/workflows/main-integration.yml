@@ -202,7 +202,9 @@ jobs:
           retention-days: 3
   acceptance-browser-focused:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    # 集中step（各3分以内）の合計が12分に届き、検査成功のままジョブ上限で打ち切られたため20分にする（#246）。
+    # step個別のtimeoutは維持する。さらに増える場合は別ジョブへ分割する。
+    timeout-minutes: 20
     # 集中検査のうち認証・アカウント系を並列に実行する（acceptance-browserと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
@@ -344,6 +346,14 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_CANCEL: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 当日進行の参加者表示UI（開催日（JST）だけ進行のGETを呼び、eventDay:true のときだけ「当日進行」タブ・パネルをチェックインの後ろへ追加・矢印キー／Home／Endで巡回・状態（開始待ち／準備中／演奏中／進行中／終了）とカウントダウン（固定mockと同じ文言・時計のずれの補正）・オンスケ／ビハインド・403／429／500・通信失敗・形式違いの200でも偽の「終了」「オンスケ」を出さず再読み込み・非表示中と編集中は再取得しない・demoは製品APIを呼ばない・短縮案のトークンをDOM／URL／storage／consoleに残さない・タイムテーブル／概要の409 progressStartedは専用文言）を実製品ホスト・合成DB・仮想認証器で確認（管理者表示・記録・見積・短縮案は未接続。実機・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_PROGRESS_PARTICIPANT: '1'
         run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:

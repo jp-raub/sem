@@ -321,3 +321,7 @@ node scripts/ui-inventory-browser.cjs
 ## 当初計画の保護（WP20 PR⑤）
 
 [当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md#pr⑤当初計画の保護)。進行状態（`EventProgressStates`）の行がある後は、`POST /api/ui/events/{id}/timetable` を常に、`POST /api/ui/events/{id}/overview` を開始日時・開場日時を変える保存のときだけ、`409 {code:"progressStarted"}`（固定の日本語文言）で拒否する。判定は保存と同じ `BEGIN IMMEDIATE` 内で、冪等の再送の照合より後・版の照合より先（開始前に成功した保存の再送は元の結果を返す）。概要の他項目は開始後も保存できる。migration・`Sem.Storage` の変更なし。サーバーと合成検査（`tests/Sem.Progress.Checks`）まで。**UIは未変更**で、現行の409表示では結果不明の案内になるため、編集画面側で `progressStarted` を専用に扱う文言を後続のUI PRで足す（提案は接続文書）。
+
+## 当日進行の参加者表示（WP20 PR⑥）
+
+[当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md#pr⑥参加者表示uiui接続)。`GET /api/ui/events/{id}/progress` を、イベント詳細の開催日がクライアント日付（JST）の前後1日以内のときだけ呼び、`eventDay:true` のときだけ mock と同じ位置（チェックインの後）に `data-ops-tab="progress"`「当日進行」と `[data-ops-pane="progress"]` を動的に足す（他のタブと排他・矢印キー／Home／End・選択はメモリのみ）。`section.participant-progress` を mock の骨格・文言どおりに描画し、`serverNow` と送受信時刻の中点で補正して1秒ごとにカウントダウンする（文言は `time-comparison.js` と同一。状態は端末時計では進めない）。再取得はWP18の再描画に乗せ（参加者10秒以上・管理者5秒以上・非表示中／ダイアログ／送信中／編集中は保留）、失敗時は偽の「終了」「オンスケ」を出さず再読み込みを出す。管理者にもこのPRでは参加者投影だけ（管理者表示はPR⑦）。タイムテーブル・概要の保存の409 `progressStarted` は専用文言。**UIだけの変更**（サーバー・保存モデル・`Program.cs`・`wwwroot`・Fixtureは変更しない）。`scripts/progress-participant-browser.cjs`（`SEM_FOCUSED_PROGRESS_PARTICIPANT=1`）・静的検査の「WP20 PR⑥」ブロック。実機・複数端末・実volume・公開環境は未確認。
