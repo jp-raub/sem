@@ -1063,7 +1063,7 @@ window.SemEventView=(()=>{
  function closeCreate(){if(!create)return;createEpoch++;const current=create;create=null;current.controller?.abort();overviewTip?.remove();overviewTip=null;const d=document.querySelector('#dialog');if(d)delete d.dataset.eventCreate;document.querySelector('#modal-form')?.removeAttribute('aria-busy');const c=document.querySelector('#cancel');if(c){c.disabled=false;c.onclick=null;}const s=document.querySelector('#modal-submit');if(s)s.disabled=false;document.querySelector('#new-event')?.focus();}
  // ---- 当日進行の参加者表示・管理者表示（WP20 PR⑥・PR⑦）。GET /api/ui/events/{id}/progress へ接続する（読取専用）。 ----
  // 詳細の開催日時がクライアント日付（JST）の前後1日以内のときだけ取得する。応答が eventDay:true のときだけ、mockと同じ位置（チェックインの後）へ data-ops-tab="progress"「当日進行」と [data-ops-pane="progress"] を動的に足す。
- // 管理者（応答が view:"manager" の人だけ）には既定で管理者表示（読取専用。記録・当日見積・短縮案の承認のボタンは無効のまま。PR⑧以降で接続）を出し、参加者表示へ切り替えられる（選択はメモリだけ）。参加者の応答では管理者表示を出さない。
+ // 管理者（応答が view:"manager" の人だけ）には既定で管理者表示（記録はPR⑧で接続。当日見積・短縮案の承認のボタンは無効のまま。PR⑨⑩で接続）を出し、参加者表示へ切り替えられる（選択はメモリだけ）。参加者の応答では管理者表示を出さない。
  // タブの選択・取得結果・時計のずれはこのクロージャのメモリだけ（端末ストレージ・console・DOM属性へ残さない）。短縮案のトークンは検証だけして保持しない。
  // 状態の切替えはサーバーの記録だけ。端末の時計はカウントダウンの残り時間の計算にだけ使う（serverNow と送受信時刻の中点でずれを補正する）。取得できなければ「終了」「オンスケ」を出さず、読み込めなかったことを示す。
  const PG_BASE='current,eventDay,health,mine,next,serverNow,started,version,view',PG_MANAGER='canRecord,nextAction,proposal,rows,target';
@@ -1093,7 +1093,7 @@ window.SemEventView=(()=>{
   if(!Array.isArray(b.mine)||b.mine.length>500)return null;
   const mine=[];for(const m of b.mine){if(!ckKeys(m,PG_MINE)||!pgText(m.partId,200)||!pgText(m.title,500)||!ckTime(m.prepStart)||!ckTime(m.start))return null;mine.push({partId:m.partId,title:m.title,prepStart:Date.parse(m.prepStart),start:Date.parse(m.start)});}
   if(admin&&((current===null)!==(admin.nextAction===null)||current&&(current.partId!==admin.nextAction.partId||admin.rows.find(r=>r.status!=='done')?.partId!==current.partId)))return null;
-  return{view:b.view,eventDay:true,serverNow:Date.parse(b.serverNow),started:b.started,deltaMs:h.deltaMs,behind:h.behind,current,next,mine,admin};}
+  return{view:b.view,eventDay:true,serverNow:Date.parse(b.serverNow),started:b.started,version:b.version,deltaMs:h.deltaMs,behind:h.behind,current,next,mine,admin};}
  // 管理者の項目（行・次の操作・短縮案）。キー集合・型・範囲を厳格に検査し、通らなければ応答全体を失敗として扱う。短縮案のトークンは形式だけ確かめて保持しない（承認はPR⑩）。
  const PG_ROW='artist,estimable,icon,kind,lengthSeconds,partId,points,prepInput,prepSeconds,shorten,status,title',PG_PT='actual,latest,original,point',PG_PROP='absorbedSeconds,cuts,delaySeconds,remainingSeconds,target,token',PG_CUT='afterSeconds,beforeSeconds,field,partId,title',PG_POINTS=['PrepStart','Start','End'];
  const pgSec=n=>Number.isSafeInteger(n)&&n>=0&&n<=31622400;
@@ -1131,16 +1131,16 @@ window.SemEventView=(()=>{
  function opsKeys(app){
   const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
- function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
- function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
+ function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
+ function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','#advance-progress','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
  // 取得の保留：非表示・ダイアログ表示中・送信中・編集中。間隔は参加者10秒以上・管理者5秒以上。
- function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy;}
+ function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy;}
  const pgEvery=c=>c.manage||c.data?.view==='manager'?5000:10000;
  function pgMount(v,options,editing,snap){
   const near=Math.abs(pgDay(Date.parse(v.scheduledDate))-pgDay(Date.now()))<=1;
   if(!near){pgReset();return;}
   const key=options.userId+'|'+v.id;
-  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,pane:null,editing:false,persp:'manager',planOpen:false,auditOpen:false};}
+  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,pane:null,editing:false,persp:'manager',planOpen:false,auditOpen:false,rec:{busy:false,req:null,unknown:false,msg:'',err:false},reload:false};}
   const c=pg;c.options=options;c.manage=v.canManage;c.scheduledDate=Date.parse(v.scheduledDate);c.editing=!!editing;
   if(c.gone)return;
   pgSync(c);pgRefocus(options.app,snap);
@@ -1151,7 +1151,8 @@ window.SemEventView=(()=>{
   if(r.status===401){const o=c.options;pgReset();o.unauthorized?.();return;}
   if(r.status===403||r.status===404){c.gone=true;c.data=null;c.error=false;pgDrop(c);return;}
   if(r.status===200){c.data=r.data;c.offset=r.offset;c.error=false;}else c.error=true;
-  pgSync(c);}
+  pgSync(c);
+  if(c.reload&&pg===c&&!c.gone){c.reload=false;pgLoad();}}
  function pgDrop(c){const was=c.active,app=c.options.app;c.active=false;c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
  function pgSync(c){
   if(pg!==c)return;
@@ -1206,7 +1207,7 @@ window.SemEventView=(()=>{
   const box=rqEl('div',{class:'progress-perspective',role:'group','aria-label':'進行の表示切替'});
   for(const [v,t] of [['participant','参加者表示'],['manager','管理者表示']]){const b=rqEl('button',{type:'button','data-progress-view':v,'aria-pressed':String(c.persp===v)},t);if(c.persp===v)b.className='primary';b.onclick=()=>{if(pg!==c||c.persp===v)return;c.persp=v;pgPaint(c);c.pane.querySelector('[data-progress-view="'+v+'"]')?.focus({preventScroll:true});};box.append(b);}
   c.pane.prepend(box);}
- // ---- 管理者表示（PR⑦：読取専用）。mock の progress-refinement.js／time-comparison.js／progress-emphasis.js／live-buffer-proposal.js の骨格・文言。記録・当日見積・短縮案の承認は無効のまま（PR⑧〜⑩で接続）。 ----
+ // ---- 管理者表示（PR⑦：読取専用）。mock の progress-refinement.js／time-comparison.js／progress-emphasis.js／live-buffer-proposal.js の骨格・文言。「時刻を記録」はPR⑧で接続済み（次の節）。当日見積・短縮案の承認は無効のまま（PR⑨⑩で接続）。 ----
  const PG_STATUS={waiting:'未開始',prep:'準備中',performing:'進行中',running:'進行中',done:'完了'};
  const pgPointLabel=(kind,point)=>point==='PrepStart'?'準備開始':point==='Start'?(kind==='song'?'演奏開始':'進行開始'):(kind==='song'?'演奏終了':'終了');
  const pgSeverity=ms=>ms<=0?'none':ms<60000?'low':ms<300000?'medium':'high';
@@ -1224,7 +1225,7 @@ window.SemEventView=(()=>{
   const pane=c.pane,{esc}=c.options,d=c.data,a=d.admin,rows=a.rows,done=rows.filter(r=>r.status==='done').length,act=a.nextAction?rows.find(r=>r.partId===a.nextAction.partId):null;
   const dur=n=>duration(n,'colon'),t=ms=>esc(pgTime(ms,c));
   let h=pgHealthHtml(d,esc);
-  h+='<div class="live-record-bar"><div><p class="tiny muted"><span class="live-now">'+t(Date.now()+c.offset)+'</span> ／ '+done+' / '+rows.length+' 完了</p><h2>'+esc(act?act.title:rows.length?'イベント完了':'タイムパートなし')+'</h2><p id="next-record">次の記録：'+esc(a.nextAction?a.nextAction.label:rows.length?'全パートの終了を記録済み':'記録するパートがありません')+'</p></div><div><button type="button" id="advance-progress" class="primary" disabled aria-describedby="record-unconnected">時刻を記録</button> <small id="record-unconnected" class="tiny muted">記録は未接続です。</small></div></div>';
+  h+='<div class="live-record-bar"><div><p class="tiny muted"><span class="live-now">'+t(Date.now()+c.offset)+'</span> ／ '+done+' / '+rows.length+' 完了</p><h2>'+esc(act?act.title:rows.length?'イベント完了':'タイムパートなし')+'</h2><p id="next-record">次の記録：'+esc(a.nextAction?a.nextAction.label:rows.length?'全パートの終了を記録済み':'記録するパートがありません')+'</p></div><div>'+pgRecHtml(c,esc)+'</div></div>';
   const q=a.proposal,target=q.target===null?'未設定':new Date(q.target).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});
   h+='<section class="live-buffer-proposal"><h3>巻き・バッファ短縮の最新提案</h3><p class="tiny muted">実績・当日見積・短縮可否の変更に合わせて更新。承認するまで反映しません。</p><div class="buffer-proposal-summary"><span>終了目標 <strong>'+esc(target)+'</strong></span><span>遅れ <strong>'+dur(q.delaySeconds)+'</strong></span><span>吸収可能 <strong>'+dur(q.absorbedSeconds)+'</strong></span><span>残る遅れ <strong>'+dur(q.remainingSeconds)+'</strong></span></div>';
   h+=q.cuts.length?'<div class="table-wrap"><table class="live-buffer-table"><thead><tr><th>対象パート</th><th>対象時間</th><th>現在の見積</th><th>短縮後</th><th>短縮量</th></tr></thead><tbody>'+q.cuts.map(x=>'<tr><th>'+esc(x.title)+'</th><td>'+(x.field==='prep'?'準備':'進行')+'</td><td>'+dur(x.beforeSeconds)+'</td><td><strong>'+dur(x.afterSeconds)+'</strong></td><td>'+dur(x.beforeSeconds-x.afterSeconds)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="buffer-proposal-empty">'+(q.delaySeconds?'短縮できる未開始の許可枠がありません。':'現在は短縮が必要な遅れがありません。')+'</p>';
@@ -1236,8 +1237,65 @@ window.SemEventView=(()=>{
   pane.innerHTML=h;pgPerspective(c);
   pane.classList.toggle('show-plan',c.planOpen);
   const btn=pane.querySelector('#show-progress-plan');btn.setAttribute('aria-expanded',String(c.planOpen));btn.onclick=()=>{c.planOpen=!c.planOpen;pane.classList.toggle('show-plan',c.planOpen);btn.setAttribute('aria-expanded',String(c.planOpen));};
+  const rb=pane.querySelector('#advance-progress');if(rb)rb.onclick=()=>pgRecord(c);
   const det=pane.querySelector('details');det.open=c.auditOpen;det.ontoggle=()=>{c.auditOpen=det.open;};
   pgDelays(c);}
+ // ---- 実績の記録（WP20 PR⑧）。「時刻を記録」から POST /api/ui/events/{id}/progress/records へ接続する。 ----
+ // 送るのは operationId・expectedVersion（表示中のGETの version）・partId・point（表示中の nextAction）だけ。時刻は送らない（サーバー時刻）。
+ // 送信中は再送・再取得をしない（二重クリックでもPOSTは1回）。結果不明（通信失敗・5xx・形式違いの200）は「結果を確認する」で、同じ operationId・同じ内容を明示的に再送する（自動再送しない。サーバーが冪等に扱う）。
+ // 成功は応答の検証後にだけ表示する。画面の記録は応答の marks で更新せず、GETを取り直して表示する。operationId・partId・時刻はこのクロージャのメモリだけに置き、DOM属性・URL・storage・consoleへ出さない。
+ function pgRecBlocked(c){
+  if(c.editing||overviewScope!==null)return '編集中は記録できません。';
+  if(document.querySelector('#dialog')?.open||overviewSave.busy||createBusyNow()||commentBusyNow()||commentDelete||en?.busy||rqModal||scModal||mnModal||cnModal)return '他の操作を完了してから記録してください。';
+  return '';}
+ // 記録バーのボタンと注記。理由の文言は無効のときの説明（成功や失敗の結果は c.rec.msg）。
+ function pgRecView(c){
+  const a=c.data.admin,r=c.rec,blocked=pgRecBlocked(c);let reason='',off=false;
+  if(r.busy){off=true;reason='記録しています。';}
+  else if(blocked){off=true;reason=blocked;}
+  else if(!r.unknown&&!a.nextAction){off=true;reason=a.rows.length?'全パートの終了を記録済みです。':'記録するパートがありません。';}
+  else if(!r.unknown&&!a.canRecord){off=true;reason='開催日の操作期間外のため記録できません。';}
+  return{off,label:r.unknown&&!r.busy?'結果を確認する':'時刻を記録',note:[r.msg,reason].filter(Boolean).join(' '),alert:r.err&&!!r.msg};}
+ function pgRecHtml(c,esc){const v=pgRecView(c);return '<button type="button" id="advance-progress" class="primary"'+(v.off?' disabled':'')+' aria-describedby="record-status">'+esc(v.label)+'</button> <small id="record-status" class="tiny muted" role="'+(v.alert?'alert':'status')+'">'+esc(v.note)+'</small>';}
+ const PG_REC_FAIL={
+  400:'入力を受け付けられませんでした。時刻は記録していません。',
+  403:'この操作を行う権限がありません。ログインし直してください。時刻は記録していません。',
+  404:'このイベントを操作できなくなりました。時刻は記録していません。',
+  422:'進行の計画を計算できないため記録できません。タイムテーブルを確認してください。時刻は記録していません。',
+  429:'操作が多すぎます。しばらく待ってから（1分ほど後に）もう一度お試しください。時刻は記録していません。'};
+ const PG_REC_409={
+  versionChanged:'他の操作で記録が進みました。最新の状態を表示します。時刻は記録していません。',
+  stateChanged:'他の操作で記録が進みました。最新の状態を表示します。時刻は記録していません。',
+  timeReversed:'サーバー時刻が既存の記録より前です。時刻を確認してください。時刻は記録していません。',
+  notEventDay:'開催日の操作期間外です。時刻は記録していません。',
+  operationId:'操作番号が重複しました。時刻は記録していません。もう一度お試しください。'};
+ function pgRecParse(b,q){
+  if(!ckKeys(b,'marks,operationId,replayed,version')||b.operationId!==q.op||typeof b.replayed!=='boolean'||!Number.isSafeInteger(b.version)||b.version<1||!Array.isArray(b.marks)||b.marks.length<1||b.marks.length>2)return null;
+  const out=[];
+  for(const m of b.marks){const row=ckKeys(m,'at,partId,point')?q.rows[m.partId]:null;if(!row||!ckTime(m.at)||!PG_POINTS.includes(m.point)||(m.point==='PrepStart'&&row.kind!=='song'))return null;out.push({title:row.title,kind:row.kind,point:m.point,partId:m.partId,at:Date.parse(m.at)});}
+  return out.some(m=>m.partId===q.partId&&m.point===q.point)?out:null;}
+ async function pgRecord(c){
+  if(pg!==c||c.rec.busy||c.persp!=='manager'||c.data?.view!=='manager'||pgRecBlocked(c))return;
+  const r=c.rec,a=c.data.admin;
+  if(!r.req){
+   const n=a.nextAction;if(!n||!a.canRecord)return;
+   const op=crypto.randomUUID(),rows={};for(const x of a.rows)rows[x.partId]={kind:x.kind,title:x.title};
+   r.req={op,partId:n.partId,point:n.point,rows,body:JSON.stringify({operationId:op,expectedVersion:c.data.version,partId:n.partId,point:n.point})};}
+  const q=r.req;r.msg='';r.err=false;r.busy=true;pgPaint(c);
+  let res;try{res=await overviewSend(c.eventId,q.body,'progress/records',{});}catch{res={status:0};}
+  if(pg!==c)return;
+  r.busy=false;const b=res.body,again=()=>{c.at=0;if(c.loading)c.reload=true;else pgLoad();};
+  const keep=document.activeElement===document.body||document.activeElement?.id==='advance-progress';
+  const done=()=>{pgPaint(c);if(keep)c.pane?.querySelector('#advance-progress:not([disabled])')?.focus({preventScroll:true});};
+  if(res.status===200){
+   const marks=pgRecParse(b,q);
+   if(marks){r.req=null;r.unknown=false;r.msg='';r.err=false;toast('時刻を記録しました（'+marks.map(m=>m.title+' '+pgPointLabel(m.kind,m.point)).join('、')+' '+pgTime(marks[0].at,c)+'）');again();done();return;}}
+  else if(res.status===401){r.req=null;r.unknown=false;c.options.unauthorized?.();return;}
+  else if(res.status===409&&b&&typeof b.code==='string'&&typeof b.error==='string'){
+   r.req=null;r.unknown=false;r.err=true;r.msg=PG_REC_409[b.code]||'時刻は記録していません。最新の状態を表示します。';again();done();return;}
+  else if(PG_REC_FAIL[res.status]){r.req=null;r.unknown=false;r.err=true;r.msg=PG_REC_FAIL[res.status];if(res.status===404||res.status===422)again();done();return;}
+  // 結果不明（通信失敗・5xx・形式違いの200・想定外の応答）。同じ操作番号・同じ内容で、利用者が明示したときだけ再送する。
+  r.unknown=true;r.err=true;r.msg=(res.status===500?'サーバーでエラーが発生しました。':res.status===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+'時刻が記録されたかどうかを確認できません。「結果を確認する」を押すと同じ操作番号で再送します（二重には記録されません）。';again();done();}
  // カウントダウンは1秒ごとに文言だけを更新する（取得はしない。非表示の間は止める）。
  setInterval(()=>{const c=pg;if(!c||!c.active||document.hidden||!c.data||!c.pane?.isConnected)return;if(c.data.view==='manager'&&c.persp==='manager'){pgDelays(c);return;}if(!c.data.current)return;const n=c.pane.querySelector('.phase-countdown');if(!n)return;const ms=pgRemain(c),t=pgCountdown(ms);if(n.textContent!==t)n.textContent=t;n.classList.toggle('overdue',ms<0);},1000);
  window.addEventListener('pagehide',()=>pgReset());
