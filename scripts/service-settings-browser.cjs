@@ -3,14 +3,14 @@
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。検査専用の状態操作は、合成DBへ node:sqlite だけで行う。
 // この検査は後続PR（サイト設定・テーマ）が同じscriptへ積み上がる。共通の準備（記録・ルート・合成データ・補助関数）は body() に置き、
 // 画面ごとの検査は SECTIONS へ「セクション関数」として足す（セクションは自分の合成データを用意し、DB・画面を次のセクションへ引き継がない）。
-// 現在のセクション：全体管理者の権限の変更（WP22 PR②。POST /api/ui/admin/users/roles）。サイト名・テーマのセクションは後続PRで足す。
-// 確認できること／できないことは docs/ui/ADMIN-USERS-CONNECTION.ja.md の「WP22 PR②」に記す。
+// 現在のセクション：全体管理者の権限の変更（WP22 PR②。POST /api/ui/admin/users/roles）、サイト設定（WP22 PR④。GET /api/ui/site-settings/editor・POST /api/ui/site-settings・GET /api/ui/site）。テーマのセクションは後続PRで足す。
+// 確認できること／できないことは docs/ui/ADMIN-USERS-CONNECTION.ja.md の「WP22 PR②」「WP22 PR④」に記す。
 const crypto = require('node:crypto');
 const ME = 'synthetic-user';
 const ROLES = /\/api\/ui\/admin\/users\/roles$/;
 
 async function body(args) {
- const { page, context, reference, base, check: report, database, errors, readLimits, demoBase } = args;
+ const { page, context, reference, base, check: report, database, errors, readLimits, demoBase, appearanceReady } = args;
  let last = Date.now();
  const check = (value, label) => { if (process.env.SEM_SERVICE_SETTINGS_VERBOSE === '1') { const now = Date.now(); console.log('  ' + (value ? 'ok' : 'NG') + ' +' + Math.round((now - last) / 100) / 10 + 's: ' + label); last = now; } report(value, label); };
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
@@ -85,9 +85,10 @@ async function body(args) {
  const sent = i => JSON.parse(bodies[i]);
  const relogin = async () => { tokenText = null; await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person'); };
  const fits = () => page.evaluate(() => { const d = document.querySelector('#dialog'), r = d.getBoundingClientRect(), s = document.querySelector('#modal-submit').getBoundingClientRect(); return { dlg: r.left >= 0 && r.right <= innerWidth + 1, hs: d.scrollWidth <= d.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth + 1, sub: s.right <= innerWidth + 1 && s.width > 0 }; });
- const ctx = { page, context, reference, base, check, errors, readLimits, demoBase, sql, run, one, all, sleep, asAdmin, asNormal, logs, gets, writes, bodies, served, plan, budget, readBudget, users, admin, roleAudits, tagsOf, draftOf, dirtyText, statusText, closed, visit, enter, openRow, apply, draft, escape, waitStatus, sent, relogin, fits, lap, setToken: v => { tokenText = v; } };
+ const ctx = { appearanceReady, page, context, reference, base, check, errors, readLimits, demoBase, sql, run, one, all, sleep, asAdmin, asNormal, logs, gets, writes, bodies, served, plan, budget, readBudget, users, admin, roleAudits, tagsOf, draftOf, dirtyText, statusText, closed, visit, enter, openRow, apply, draft, escape, waitStatus, sent, relogin, fits, lap, setToken: v => { tokenText = v; } };
 
- for (const [name, section] of SECTIONS) { console.log(' ' + name); await section(ctx); }
+ const only = process.env.SEM_SERVICE_SETTINGS_ONLY; // 手元の切り分け用（CIでは未設定＝全節）。節の名前に含まれる語で絞る
+ for (const [name, section] of SECTIONS) { if (only && !name.includes(only)) continue; console.log(' ' + name); await section(ctx); }
 
  // ---- 共通：端末保存・秘密・外部通信（全セクションの後） ----
  check(readLimits.length === 0, '読取・書込みの流量制限（429）は意図した注入以外で出ていない');
@@ -303,10 +304,309 @@ async function rolesSection(c) {
  lap('demo');
 }
 
+// ============ セクション：サイト設定（サイト名・説明）（WP22 PR④） ============
+async function siteSection(c) {
+ const { page, context, reference, base, check, readLimits, sleep, run, one, all, asAdmin, asNormal, logs, readBudget, closed, visit, enter, lap, demoBase, appearanceReady } = c;
+ const relogin = async () => { await c.relogin(); c.setToken(null); }; // ログイン時に取得した（未認証の）CSRFトークンを使い回さず、認証後に取り直す
+ const DEFAULT_NAME = 'SESSION ROOM', DEFAULT_SMALL = 'セッションイベント管理';
+ const UUID = /^[0-9a-f-]{36}$/;
+ run('DELETE FROM ServiceSettings'); // この節は「行なし」から始める（合成DB）
+ asAdmin();
+
+ // ---- 記録・注入 ----
+ const posts = [], editorGets = [], pathCount = new Map();
+ context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'GET' && u.pathname.startsWith('/api/')) pathCount.set(u.pathname, (pathCount.get(u.pathname) || 0) + 1); });
+ context.on('request', r => {
+  const u = new URL(r.url()); if (u.origin !== base) return;
+  if (r.method() === 'POST' && u.pathname === '/api/ui/site-settings') posts.push(r.postData());
+  if (r.method() === 'GET' && u.pathname === '/api/ui/site-settings/editor') editorGets.push(Date.now());
+ });
+ context.on('response', async r => { const u = new URL(r.url()); if (u.origin === base && u.pathname === '/api/ui/site-settings' && r.request().method() === 'POST' && process.env.SEM_SERVICE_SETTINGS_VERBOSE === '1') console.log('  site POST ' + r.status() + ' ' + (await r.text().catch(() => '')).slice(0, 200) + ' <= ' + String(r.request().postData()).slice(0, 200)); });
+ const respond = (route, act) => route.fulfill({ status: act.status, contentType: typeof act.body === 'string' ? 'text/plain' : 'application/json', headers: { 'cache-control': 'no-store' }, body: typeof act.body === 'string' ? act.body : JSON.stringify(act.body ?? { error: 'x' }) });
+ const splan = [], eplan = [], gplan = [];
+ await page.route('**/api/ui/site-settings', async route => {
+  const act = splan.shift();
+  if (!act || act === 'pass') return route.fallback();
+  if (act === 'abort') return route.abort('failed');
+  if (act === 'passThenAbort') { await route.fetch(); return route.abort('failed'); } // サーバーは保存したが応答が届かない
+  return respond(route, act);
+ });
+ await page.route('**/api/ui/site-settings/editor', async route => { const act = eplan.shift(); if (!act || act === 'pass') return route.fallback(); if (act === 'abort') return route.abort('failed'); return respond(route, act); });
+ await page.route('**/api/ui/appearance', async route => { const act = gplan.shift(); if (!act || act === 'pass') return route.fallback(); return respond(route, act); });
+
+ // ---- 補助 ----
+ const svc = () => one('SELECT Name, Description, RowVersion FROM ServiceSettings WHERE Id = 1');
+ const svcText = () => JSON.stringify(svc() ?? null);
+ const siteAudits = () => all("SELECT Id, Action, EntityId, ActorId FROM Audits WHERE Id LIKE 'sst:%' ORDER BY rowid");
+ const tables = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(r => r.name);
+ const fp = () => Object.fromEntries(tables.map(t => { let rows; try { rows = all('SELECT * FROM "' + t + '" ORDER BY rowid'); } catch { rows = all('SELECT * FROM "' + t + '"'); } return [t, JSON.stringify(rows)]; }));
+ const changedTables = (a, b) => tables.filter(t => a[t] !== b[t]).join(',');
+ const header = () => page.evaluate(() => { const s = document.querySelector('.brand span'); return { name: [...s.childNodes].find(n => n.nodeType === 3)?.textContent ?? '', small: s.querySelector('small')?.textContent ?? '' }; });
+ const sameHeader = async (name, small) => { const h = await header(); return h.name === name && h.small === small; };
+ const nameBox = () => page.locator('#site-name'), subBox = () => page.locator('#site-subtitle');
+ const commitBtn = () => page.locator('#commit-edit');
+ const dirty = () => page.locator('#dirty-label').textContent();
+ const status = () => page.locator('#edit-status').textContent();
+ const noticeText = async () => (await page.locator('#admin-site-settings-notice').count()) ? page.locator('#admin-site-settings-notice').textContent() : ''; // 要素がなければ待たずに空
+ const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
+ const sent = i => JSON.parse(posts[i]);
+ const done = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-site-settings-notice'); };
+ const toastText = () => page.evaluate(() => { const t = document.querySelector('#toast'); return t && getComputedStyle(t).display !== 'none' ? t.textContent : ''; });
+ const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site'); };
+ const noPostSince = n => posts.length === n;
+ const dropInjected429 = () => { const i = readLimits.lastIndexOf('/api/ui/site-settings'); if (i >= 0) readLimits.splice(i, 1); };
+ const setv = (box, value) => box.evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, value); // maxlength を超える値・制御文字も直接入れる（fill は maxlength で切る）
+ const secret = '合成下書き秘密語'; // 画面外（URL・console・端末保存）へ出てはいけない下書きの値
+
+ // ---- 1 骨格：見出しの直後・固定mockと同じDOM。閲覧では無効（行なしは保存済みの名前・説明は空） ----
+ await visit();
+ const skeleton = await page.evaluate(() => {
+  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')];
+  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].map(e => e.tagName + '.' + e.className).join('|'),
+   labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
+   p: sec.querySelector('p.tiny').textContent };
+ });
+ check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイトの基本設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/true/true/site-name/SiteName/true/60/true|表示説明/任意/true/true/site-subtitle/SiteSubtitle/false/80/true' && skeleton.p === 'サービス設定を編集すると変更できます。', '見出しの直後に「サイトの基本設定」（固定mockと同じ構造：サイト名・表示説明・無効・必須の表示は閲覧では隠す）');
+ const initial = await page.evaluate(() => ({ name: document.querySelector('#site-name').value, desc: document.querySelector('#site-subtitle').value }));
+ check(initial.name.length > 0 && initial.desc === '' && await sameHeader(initial.name, '') && await page.locator('#admin-site-settings-notice').count() === 0, '閲覧：行なしは保存済みの名前（既存の解決順）と空の説明。ヘッダーも同じ');
+ check(!/（模擬）|（デモ）|\(デモ\)|demo/i.test(await page.locator('#admin-site-settings').textContent()), '「（模擬）」「（デモ）」の注記・デモ要素を出さない');
+ const initialName = initial.name;
+ await page.locator('#admin-site-settings .help-button').first().click();
+ check((await page.locator('#site-field-help').textContent()).includes('サイト名です。60文字以内') && await page.locator('#site-field-help').getAttribute('role') === 'tooltip', '閲覧：?ボタンでサイト名の入力説明（60文字以内）を表示する');
+ await page.locator('#admin-site-settings h2').click(); await page.locator('#admin-site-settings .help-button').first().blur();
+ check(await page.locator('#site-field-help').count() === 0, '入力説明は離れると消える');
+ lap('サイト設定：骨格');
+
+ // ---- 2 固定mockとの骨格・採用スタイルの一致（390／1440・閲覧／編集） ----
+ await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
+ await reference.evaluate(() => { current = db.users.find(u => u.IsAdmin).Id; location.hash = '#/admin/users'; render(); });
+ await reference.waitForSelector('#begin-site');
+ const siteStyle = p => p.evaluate(() => {
+  const sec = document.querySelector('#app > section.site-identity');
+  const pick = el => { if (!el) return null; const s = getComputedStyle(el), r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontWeight, s.padding, s.margin, s.borderRadius, s.backgroundColor, s.color, s.display, s.borderTopWidth, Math.round(r.width), Math.round(r.height)]; };
+  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')];
+  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
+   labels: labels.map(l => [...l.children].map(e => e.tagName + '.' + e.className + (e.hidden ? '!' : '') + (e.disabled ? '#' : '') + ':' + (e.matches('.compact-caption') ? e.textContent : '')).join('+')),
+   inputs: labels.map(l => { const i = l.querySelector('input'); return [i.id, i.name, i.required, i.maxLength, i.disabled].join('/'); }),
+   style: [sec, q('h2'), q('.form-grid'), labels[0], labels[1], labels[0].querySelector('.compact-caption'), labels[0].querySelector('.field-status'), labels[1].querySelector('.field-status'), labels[0].querySelector('.field-help'), labels[0].querySelector('.help-button'), labels[0].querySelector('input'), labels[1].querySelector('input'), q('p.tiny')].map(pick) };
+ });
+ for (const width of [390, 1440]) {
+  await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
+  await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
+  await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
+  for (const mode of ['閲覧', '編集']) {
+   if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#site-name:not([disabled])'); await page.locator('#begin-site').click(); await page.waitForSelector('#site-name:not([disabled])'); await page.waitForTimeout(450); }
+   for (const p of [reference, page]) await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending'));
+   await reference.evaluate(() => document.querySelectorAll('#app .site-identity .field-help').forEach(h => h.style.removeProperty('display'))); // 固定mockの?ボタンの表示は読込の順序で揺れる（annotateの最終状態＝表示）ため揃える
+   const a = await siteStyle(reference), b = await siteStyle(page);
+   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); });
+   if (JSON.stringify({ ...a, style: 0 }) !== JSON.stringify({ ...b, style: 0 })) console.log('  差分', width, mode, JSON.stringify({ ...a, style: 0 }), JSON.stringify({ ...b, style: 0 }));
+   check(JSON.stringify(a) === JSON.stringify(b) && a.style.filter(Boolean).length === 13, `サイトの基本設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `サイトの基本設定(${mode}・${width}px)で横はみ出しなし`);
+  }
+  await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+  await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
+ }
+ await page.setViewportSize({ width: 1440, height: 900 });
+ check(await sameHeader(initialName, '') && posts.length === 0, '取消で下書きのプレビューは戻り、POSTは出ていない');
+ lap('サイト設定：固定mockとの一致');
+
+ // ---- 3 下書きプレビュー：入力のたびにヘッダーが変わる。POST 0・DB不変。取消で確定値へ戻る。必須の表示 ----
+ await visit(); const snap3 = svcText(), fp3 = fp();
+ await enter();
+ check(await nameBox().isEnabled() && await subBox().isEnabled() && await page.locator('#admin-site-settings .field-status').evaluateAll(es => es.every(e => !e.hidden)) && await commitBtn().isDisabled() && await dirty() === '変更はありません' && await page.evaluate(() => document.activeElement.id) === 'site-name', '編集モード：サイト名・説明を入力でき、必須／任意の表示が出て、先頭の入力へフォーカス。保存は無効');
+ await nameBox().fill(secret + '名'); await subBox().fill(secret + '説明');
+ check(await sameHeader(secret + '名', secret + '説明') && (await dirty()).includes('サイト設定') && await commitBtn().isEnabled(), '入力のたびにヘッダーのブランド（名前・説明）へ下書きプレビュー。保存は有効');
+ await nameBox().fill('  '); check(await sameHeader('SESSION ROOM', secret + '説明'), '名前が空白だけの間のプレビューは既定名（保存はできない）');
+ await nameBox().fill('合成プレビュー名');
+ check(posts.length === 0 && svcText() === snap3 && changedTables(fp3, fp()) === '' && await noticeText() === '', 'プレビューでPOST 0・DB不変・保存済みの表示なし');
+ await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ check(await sameHeader(initialName, '') && await nameBox().inputValue() === initialName && await subBox().inputValue() === '' && await nameBox().isDisabled() && posts.length === 0, '取消で確定値へ戻る（ヘッダー・入力欄）。POST 0');
+ // ルート移動で戻る
+ await enter(); await nameBox().fill('合成移動前の下書き'); await subBox().fill('合成移動前の説明');
+ check(await sameHeader('合成移動前の下書き', '合成移動前の説明'), '（前提）ルート移動の前はプレビュー中');
+ await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.board,#app .stats,#app tbody');
+ check(await sameHeader(initialName, '') && posts.length === 0, 'ルート移動でプレビューは確定値へ戻る（POST 0）');
+ await readBudget(20); await page.evaluate(() => { location.hash = '#/admin/users'; }); await page.waitForSelector('#begin-site');
+ check(await nameBox().inputValue() === initialName && await page.locator('.edit-bar').count() === 0, '戻ると下書きは残らない（確定値・閲覧モード）');
+ // 編集中の自動再取得は下書きを壊さない
+ await enter(); await nameBox().fill('合成編集中の名前'); const eg = editorGets.length;
+ await page.waitForTimeout(8500);
+ check(await sameHeader('合成編集中の名前', '') && await nameBox().inputValue() === '合成編集中の名前' && editorGets.length === eg, '編集中は自動再取得が走らず、下書き・プレビューは保たれる');
+ // 401（他の読取で失効）・pagehide・ログアウトでも戻す
+ gplan.push({ status: 401, body: { error: 'x' } }); await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+ await page.waitForSelector('#login-form');
+ check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0, '401：ログイン画面へ戻り、ヘッダーは既定（下書きのプレビューは残らない）');
+ await relogin(); await readBudget(20); await page.goto(base + '/#/admin/users'); await page.waitForSelector('#begin-site'); await enter(); await nameBox().fill('合成pagehide前'); await subBox().fill('合成説明pagehide前');
+ check(await sameHeader('合成pagehide前', '合成説明pagehide前'), '（前提）pagehide前はプレビュー中');
+ await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+ check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL), 'pagehideでヘッダーは既定へ戻り、下書きを残さない');
+ await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); await nameBox().fill('合成ログアウト前');
+ await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
+ check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && posts.length === 0, 'ログアウトでヘッダーは既定へ戻り、下書きは残らない（POST 0）');
+ await relogin(); await readBudget(20);
+ lap('サイト設定：下書きプレビュー');
+
+ // ---- 4 検証のブロック：必須・字数・使えない文字はUIで先に止める（POST 0）。mockのtoast文言 ----
+ await page.goto(base + '/#/admin/users'); await page.waitForSelector('#begin-site'); await enter();
+ const snap4 = svcText(), blocked = async (name, desc, label, field) => {
+  await setv(nameBox(), name); await setv(subBox(), desc); const k = posts.length;
+  await page.evaluate(() => { const t = document.querySelector('#toast'); t.style.display = 'none'; t.textContent = ''; });
+  await commitBtn().click();
+  await page.waitForFunction(() => document.querySelector('#toast').style.display === 'block');
+  check(posts.length === k && svcText() === snap4 && (await toastText()) === 'サイト名は必須です（60文字以内）。表示説明は80文字以内です。' && await page.locator(`[data-site-error=${field}]`).count() === 1 && await page.locator(`#site-${field === 'name' ? 'name' : 'subtitle'}`).getAttribute('aria-invalid') === 'true' && (await dirty()).includes('サイト設定'), `${label}：送らず、mockのtoast文言と項目別のエラーを示し、下書きを保つ`);
+ };
+ await blocked('   ', '', '名前が空白だけ', 'name');
+ await nameBox().fill('合成名前'); check(await page.locator('[data-site-error]').count() === 0, '入力し直すとエラー表示は消える');
+ await blocked('名'.repeat(61), '', '名前61字', 'name');
+ await blocked('合成名前', '説'.repeat(81), '説明81字', 'description');
+ await blocked('合成\u0001名前', '', '名前に制御文字', 'name');
+ await blocked('合成名前', '合成​説明', '説明にゼロ幅文字', 'description');
+ check(await page.evaluate(() => document.querySelector('#site-name').value) === '合成名前' && posts.length === 0, '（前提）ここまでPOST 0');
+ await leave();
+ lap('サイト設定：検証のブロック');
+
+ // ---- 5 保存：二重クリックでも1回。DB（ServiceSettings・Audits）・ヘッダー・再読込 ----
+ await readBudget(20); await visit(); const fp5 = fp(), auditsBefore = siteAudits().length, g5 = editorGets.length;
+ await enter(); await nameBox().fill('  合成サイト名一  '); await subBox().fill('  合成説明一  ');
+ const k5 = posts.length; await commitBtn().dblclick();
+ await done();
+ check(posts.length === k5 + 1, '二重クリックでも要求は1回');
+ const b5 = sent(k5);
+ check(Object.keys(b5).join() === 'operationId,expectedVersion,name,description' && UUID.test(b5.operationId) && b5.expectedVersion === 0 && b5.name === '合成サイト名一' && b5.description === '合成説明一', '送信内容：operationId・expectedVersion（行なしは0）・trim後の名前・説明だけ');
+ check(JSON.stringify(svc()) === JSON.stringify({ Name: '合成サイト名一', Description: '合成説明一', RowVersion: 1 }), 'DB：ServiceSettingsが版1で保存された');
+ check(changedTables(fp5, fp()) === 'Audits,ServiceSettings', 'DB：変わる表はServiceSettingsとAuditsだけ（SiteStates等は不変）。実際：' + changedTables(fp5, fp()));
+ const a5 = siteAudits().slice(auditsBefore);
+ check(a5.length === 1 && a5[0].Action === 'SiteSettingsUpdated' && a5[0].EntityId === 'site' && a5[0].ActorId === ME && !JSON.stringify(a5).includes('合成サイト名') && !JSON.stringify(a5).includes('合成説明'), '監査：種類・対象・操作者だけ（名前・説明を含まない）');
+ check(await sameHeader('合成サイト名一', '合成説明一') && (await noticeText()).includes('保存しました') && await page.locator('.edit-bar').count() === 0 && await nameBox().isDisabled() && await nameBox().inputValue() === '合成サイト名一' && await subBox().inputValue() === '合成説明一', '保存後：ヘッダーが確定値に更新され、編集モードを終え、保存済みの値を示す');
+ check(editorGets.length > g5, '保存後に編集用GETを取り直している');
+ await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
+ check(await sameHeader('合成サイト名一', '合成説明一') && await nameBox().inputValue() === '合成サイト名一', '再読込後も保持される（ヘッダー・入力欄）');
+ await readBudget(20); await page.goto(base + '/#/'); await page.waitForSelector('#app .stats,#app tbody');
+ check(await sameHeader('合成サイト名一', '合成説明一'), '他の画面（イベント一覧）のヘッダーも保存後の値');
+ lap('サイト設定：保存');
+
+ // ---- 6 非管理者には入口がない。別の利用者のヘッダーは保存後の値 ----
+ asNormal(); await readBudget(20); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#app h1');
+ const k6 = posts.length;
+ check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-settings,#begin-site,.edit-bar,#site-name').count() === 0 && await sameHeader('合成サイト名一', '合成説明一') && posts.length === k6, '一般利用者：サイト設定の入口はなく、ヘッダーは保存後の値');
+ const evId = 'ss-site-event';
+ { // 担当管理者の合成：必須の列だけを型に応じた固定値で埋める（列は migration の最終形に従う）
+  const cols = all('PRAGMA table_info(SessionEvents)').filter(col => col.notnull && col.dflt_value === null);
+  const known = { PhaseKind: 'Hidden', DescriptionFormat: 'text', ClockFormat: 'seconds', DurationFormat: 'units', SongIcon: '🎵', DefaultPrepSeconds: 600, RoundStarts: 1 };
+  const row = { Id: evId, ...Object.fromEntries(cols.map(col => [col.name, col.name === 'Id' ? evId : /Date|At$/.test(col.name) ? '2030-01-01T10:00:00.000Z' : /INT|BOOL/i.test(col.type) ? 0 : '']).filter(([k]) => k !== 'Id')), ...Object.fromEntries(Object.entries(known).filter(([k]) => cols.some(col => col.name === k))) };
+  run('INSERT INTO SessionEvents (' + Object.keys(row).map(k => '"' + k + '"').join(',') + ') VALUES (' + Object.keys(row).map(() => '?').join(',') + ')', ...Object.values(row));
+ }
+ run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?, ?, ?)', evId, ME, new Date().toISOString());
+ await readBudget(20); await page.reload(); await page.waitForSelector('#app h1');
+ check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-settings,#begin-site,.edit-bar,#site-name').count() === 0 && await sameHeader('合成サイト名一', '合成説明一'), '担当管理者：サイト設定の入口はなく、ヘッダーは保存後の値');
+ run('DELETE FROM EventAdmins WHERE UserId = ? AND EventId = ?', ME, evId); run('DELETE FROM SessionEvents WHERE Id = ?', evId); asAdmin();
+ // 他の人が変更した値は、閲覧中の自動再取得で次回に反映される
+ await readBudget(30); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#begin-site');
+ run("UPDATE ServiceSettings SET Name = '合成他者の名', Description = '合成他者の説明', RowVersion = RowVersion + 1 WHERE Id = 1");
+ await page.waitForFunction(() => { const s = document.querySelector('.brand span'); return [...s.childNodes].find(n => n.nodeType === 3)?.textContent === '合成他者の名' && s.querySelector('small').textContent === '合成他者の説明' && document.querySelector('#site-name')?.value === '合成他者の名' && document.querySelector('#site-subtitle')?.value === '合成他者の説明'; }, null, { timeout: 30000 });
+ check(await nameBox().inputValue() === '合成他者の名' && await subBox().inputValue() === '合成他者の説明', '他の人の変更は、閲覧中の自動再取得でヘッダー・入力欄に反映される');
+ lap('サイト設定：権限・自動再取得');
+
+ // ---- 7 実サーバーの409 siteVersion：保存直前に版が進む→下書きを保ち「最新を読み込む」→重ねて保存 ----
+ await readBudget(20); await visit(); await enter(); await nameBox().fill('合成自分の名'); const ver0 = svc().RowVersion;
+ run("UPDATE ServiceSettings SET Name = '合成直前の名', Description = '合成直前の説明', RowVersion = RowVersion + 1 WHERE Id = 1"); const snap7 = svcText(), fp7 = fp(), k7 = posts.length;
+ await commitBtn().click(); await waitStatus('他の画面・操作で更新されています');
+ check(posts.length === k7 + 1 && sent(k7).expectedVersion === ver0 && svcText() === snap7 && changedTables(fp7, fp()) === '' && await page.locator('#site-reload').isEnabled() && await nameBox().inputValue() === '合成自分の名' && (await dirty()).includes('サイト設定') && await noticeText() === '' && await page.locator('.edit-bar').count() === 1, '409 siteVersion：下書きを保ち「最新を読み込む」を示し、DB不変・成功表示なし');
+ const g7 = editorGets.length; await page.locator('#site-reload').click(); await waitStatus('最新のサイト設定を読み込み');
+ check(editorGets.length === g7 + 1 && await page.locator('#site-reload').count() === 0 && await nameBox().inputValue() === '合成自分の名' && await subBox().inputValue() === '合成直前の説明' && await sameHeader('合成自分の名', '合成直前の説明'), '最新を読み込む：触った項目（名前）は下書きのまま、触っていない項目（説明）は最新へ');
+ const k7b = posts.length; await commitBtn().click(); await done();
+ check(posts.length === k7b + 1 && sent(k7b).expectedVersion === ver0 + 1 && JSON.stringify(svc()) === JSON.stringify({ Name: '合成自分の名', Description: '合成直前の説明', RowVersion: ver0 + 2 }), '最新の版で保存し直すと、重ねた内容が保存される（版+1）');
+ lap('サイト設定：409');
+
+ // ---- 8 エラー注入。下書きを保ち、成功と表示せず、DB不変 ----
+ await readBudget(20); await visit(); await enter(); await nameBox().fill('合成注入用の名'); await subBox().fill('合成注入用の説明');
+ const snap8 = svcText(), failCase = async (label, act, fragment, extra) => {
+  splan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus(fragment);
+  check(posts.length === k + 1 && (await dirty()).includes('サイト設定') && await commitBtn().isEnabled() && await commitBtn().textContent() === '変更を保存' && svcText() === snap8 && await noticeText() === '' && await page.locator('.edit-bar').count() === 1 && await nameBox().inputValue() === '合成注入用の名' && (!extra || await extra()), `${label}：固定文言を示し、下書きを保ち、成功と表示せず、DB不変`);
+ };
+ await failCase('400（name）', { status: 400, body: { error: 'x', code: 'name' } }, 'サイト名は必須です', async () => await page.locator('[data-site-error=name]').count() === 1);
+ await failCase('400（description）', { status: 400, body: { error: 'x', code: 'description' } }, '表示説明は80文字以内です', async () => await page.locator('[data-site-error=description]').count() === 1);
+ await failCase('400（body）', { status: 400, body: { error: 'x', code: 'body' } }, '入力内容を確認してください');
+ await failCase('403', { status: 403, body: { error: 'x' } }, '全体管理者の権限が必要です');
+ await failCase('429', { status: 429, body: { error: 'x' } }, '操作が多すぎます'); dropInjected429();
+ await failCase('409（operationId）', { status: 409, body: { error: 'x', code: 'operationId' } }, '別の内容で使用済み');
+ await failCase('409（siteVersion・注入）', { status: 409, body: { error: 'x', code: 'siteVersion', currentVersion: 99 } }, '他の画面・操作で更新されています', async () => await page.locator('#site-reload').isEnabled());
+ // 結果不明：500・通信失敗・形式違いの200。確認が済むまで編集を止め、同じoperationId・同じ本文で再送する。
+ const unknownCase = async (label, act) => {
+  splan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus('保存できたかどうか');
+  check(posts.length === k + 1 && await commitBtn().textContent() === '保存結果を確認する' && (await dirty()).includes('保存結果を確認できていません') && svcText() === snap8 && await noticeText() === '' && await page.locator('.edit-bar').count() === 1 && await nameBox().isDisabled(), `${label}：結果不明として扱い、成功と表示せず、入力を止め、DB不変`);
+  return posts[k];
+ };
+ const u1 = await unknownCase('500', { status: 500, body: { error: 'x' } });
+ const u2 = await unknownCase('通信失敗', 'abort');
+ const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1 };
+ const u3 = await unknownCase('形式違いの200（名前が違う）', { status: 200, body: { ...okBody, name: '別名' } });
+ const u4 = await unknownCase('形式違いの200（版が進まない）', { status: 200, body: { ...okBody, version: cur.RowVersion } });
+ const u5 = await unknownCase('形式違いの200（項目が多い）', { status: 200, body: { ...okBody, extra: 1 } });
+ const u6 = await unknownCase('JSONでない200', { status: 200, body: 'ok' });
+ check([u2, u3, u4, u5, u6].every(b => b === u1) && UUID.test(JSON.parse(u1).operationId), '結果不明の再送は毎回同じoperationId・同じ本文');
+ // 取消：結果を確認できていない旨を示し、確定値へ戻る
+ await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ check(svcText() === snap8 && (await page.locator('#admin-presets-notice').textContent()).includes('結果は確認できていません') && await sameHeader((await svc()).Name, (await svc()).Description), '結果不明のまま取消すと、その旨を示し、下書きを捨ててヘッダーを確定値へ戻す');
+ // 結果不明の本物：サーバーは保存したが応答が届かない→同じoperationIdで再送→二重に保存されない
+ await enter(); await nameBox().fill('合成再送の名'); await subBox().fill('合成再送の説明');
+ const ver8 = svc().RowVersion, auditsBefore8 = siteAudits().length, k8 = posts.length;
+ splan.push('passThenAbort'); await commitBtn().click(); await waitStatus('保存できたかどうか');
+ check(posts.length === k8 + 1 && svc().Name === '合成再送の名' && svc().RowVersion === ver8 + 1 && await commitBtn().textContent() === '保存結果を確認する', '（前提）サーバーは保存済みだが、応答は届かなかった（成功と表示しない）');
+ await commitBtn().click(); await done();
+ check(posts.length === k8 + 2 && posts[k8 + 1] === posts[k8] && svc().RowVersion === ver8 + 1 && siteAudits().length === auditsBefore8 + 1 && await sameHeader('合成再送の名', '合成再送の説明'), '再送は同じoperationId・同じ本文で届き、二重に保存されない（版・監査とも1回分）。ヘッダーは確定値');
+ lap('サイト設定：エラー・結果不明');
+
+ // ---- 9 境界値の保存（名前60字・説明80字・前後の空白・絵文字）。取得失敗は区画だけの失敗表示 ----
+ await readBudget(20); await visit(); await enter();
+ const name60 = '名'.repeat(60), desc80 = '😀'.repeat(80);
+ await setv(nameBox(), '  ' + name60 + '  '); await setv(subBox(), ' ' + desc80 + ' ');
+ const k9 = posts.length; await commitBtn().click(); await done();
+ check(posts.length === k9 + 1 && svc().Name === name60 && svc().Description === desc80 && await sameHeader(name60, desc80), '名前60字・説明80字（絵文字は1字）は保存でき、前後の空白は除かれる');
+ await page.setViewportSize({ width: 390, height: 800 }); await sleep(200);
+ const wide = await page.evaluate(() => ({ page: document.documentElement.scrollWidth <= innerWidth + 1, header: document.querySelector('header').scrollWidth <= innerWidth + 1 }));
+ console.log('  （幅390で最長のヘッダー：ページ横はみ出しなし=' + wide.page + '・header収まり=' + wide.header + '）');
+ await page.setViewportSize({ width: 1440, height: 900 });
+ await readBudget(20); eplan.push({ status: 500, body: { error: 'x' } }); await page.reload(); await page.waitForSelector('#retry-admin-site-settings');
+ check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-presets').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
+ await page.locator('#retry-admin-site-settings').click(); await page.waitForSelector('#begin-site');
+ check(await nameBox().inputValue() === name60, '再読み込みで復帰する');
+ eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, extra: 1 } }); await readBudget(20); await page.reload(); await page.waitForSelector('#admin-site-settings');
+ check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0, '編集用GETの形式違いの200も失敗表示（受け入れない）');
+ await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
+ lap('サイト設定：境界値・取得失敗');
+
+ // ---- 10 401（保存時）：再ログインを案内し、保存済みとは表示しない ----
+ await enter(); await nameBox().fill('合成401の名'); const snap10 = svcText();
+ splan.push({ status: 401, body: { error: 'x' } }); await commitBtn().click(); await page.waitForSelector('#login-form');
+ check(svcText() === snap10 && await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && (await page.locator('#auth-status').textContent()).includes('セッションが終了しました'), '401：再ログインを案内し、保存済みとは表示しない。ヘッダーは既定（下書きは残さない）');
+ await relogin(); await readBudget(20);
+ lap('サイト設定：401');
+
+ // ---- 11 端末保存・秘密・送信先 ----
+ const ops = posts.map(b => JSON.parse(b).operationId);
+ const leak = await page.evaluate(([ids, words]) => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name; return { dom: ids.some(i => dom.includes(i)), rest: ids.some(i => rest.includes(i)) || words.some(w => rest.includes(w) || dom.includes(w)), ls: localStorage.length, ss: Object.keys(sessionStorage).filter(k => k !== 'sem-event-tabs-v1') }; }, [ops, [secret, '合成プレビュー名', '合成移動前の下書き', '合成401の名']]);
+ check(ops.length > 0 && !leak.dom && !leak.rest && leak.ls === 0 && leak.ss.length === 0, '操作IDと取消した下書きの値は、DOM・URL・端末保存・window.nameに残らず、localStorageを使わない');
+ check(logs.every(l => !ops.some(o => l.includes(o)) && !/operationId|expectedVersion|合成下書き秘密語|合成プレビュー名|合成401の名/.test(l)), '操作ID・入力値・送信内容をconsoleへ出さない');
+ const urlsSeen = (await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name))).join('\n');
+ check(!urlsSeen.includes(secret) && !urlsSeen.includes(encodeURIComponent(secret)) && !ops.some(o => urlsSeen.includes(o)), '通信先のURLへ入力値・操作IDを出さない（POST本文だけ）');
+ check(posts.every(b => Object.keys(JSON.parse(b)).join() === 'operationId,expectedVersion,name,description' && UUID.test(JSON.parse(b).operationId)), '送信本文は固定の項目だけ');
+ lap('サイト設定：非残存');
+
+ // ---- 12 demo：製品APIを呼ばない ----
+ const demoHits = [];
+ reference.on('request', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) demoHits.push(u.pathname); });
+ await reference.goto('about:blank'); await reference.goto(demoBase + '/#/'); await reference.waitForSelector('[data-demo=u1],.compact-caption'); await reference.waitForTimeout(500);
+ check(demoHits.length === 0 && [404, 405].includes((await context.request.get(demoBase + '/api/ui/site')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/site-settings', { data: {} })).status()) && [404, 405].includes((await context.request.get(demoBase + '/api/ui/site-settings/editor')).status()), 'demoにはサイト設定のAPI（取得・保存・編集用取得）が存在せず、画面も呼ばない');
+ lap('サイト設定：demo');
+ if (process.env.SEM_SERVICE_SETTINGS_VERBOSE === '1') console.log('  読取の内訳 ' + JSON.stringify([...pathCount]));
+}
+
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
-// 後続PR（サイト設定・テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection]];
+// 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
+const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {

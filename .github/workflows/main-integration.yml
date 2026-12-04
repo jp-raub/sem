@@ -351,7 +351,7 @@ jobs:
 
       - name: サービス管理のサービス設定UI（WP22。全体管理者の権限の変更：編集モードの表示名モーダルで下書き・特権／停止／メール未確認／復旧中は無効で理由を表示・自己降格は追加確認・「変更を保存」で変更した行だけを1回送る・二重クリックで1回・各409（roleChanged／privileged／notEligible／lastAdmin）・400／401／403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・非管理者に入口なし・操作IDを残さない・幅390／1440・demoはAPIなし）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境・人の受入は未確認。後続のサイト設定・テーマも同じ検査へ追加する）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
+        timeout-minutes: 6
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
@@ -443,7 +443,7 @@ jobs:
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     # 集中検査のうちイベント系・プロフィール保存系を第3の並列ジョブで実行する（acceptance-browser-focusedと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
@@ -492,7 +492,7 @@ jobs:
         run: node scripts/product-authentication-browser.cjs
       - name: イベント作成UI・サービス管理のプリセット／プロフィールの追加設問UI（全体管理者）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 5
+        timeout-minutes: 7
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll

@@ -70,7 +70,8 @@ class BrowserCiChecks(unittest.TestCase):
         for job in self.jobs:
             # 集中検査ジョブは step の合計が12分に届いたため20分（step個別のtimeoutは維持）。
             # 当日進行系は別ジョブ（progress）へ分けたため12分。
-            limit = 20 if job is self.job_focused else 12
+            # events もサイト設定UI（WP22 PR④）の読取増で step 合計が12分に届くため20分。
+            limit = 20 if job in (self.job_focused, self.job_events) else 12
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
         self.assertEqual(self.job.count('run: node scripts/runtime-browser.cjs'), 1)
@@ -274,7 +275,7 @@ class BrowserCiChecks(unittest.TestCase):
         # イベント作成UI（WP09 PR①）は専用stepで実行し、個別の上限（5分）を持つ。サービス管理のプリセット（WP11 PR②）・プロフィールの追加設問（WP13 PR④）の検査も同じstepに統合する（実測約2.5分）。イベント系はacceptance-browser-eventsへ置く。
         stage = self.job_events.split("      - name: イベント作成UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_EVENT_ADMIN: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: [3-5]\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: [3-7]\n')  # WP22 PR④でサイト設定の取得GETが画面の開き直しごとに1回増え、読取の流量待ちを含め実測約4.5分（従来約3.5分）のため上限を7分にした
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         for name in ('acceptance-browser', 'acceptance-browser-focused', 'acceptance-browser-progress', 'acceptance-browser-events'):
             self.assertEqual(self.workflow.count('  %s:\n' % name), 1, name)
@@ -330,12 +331,12 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_service_settings_stage_bounded(self):
-        # サービス管理のサービス設定UI（SERVICE_SETTINGS。WP22 PR②の権限の変更。後続のサイト設定・テーマも同じ検査へ追加）は、acceptance-browser-focused の専用stepで1回だけ実行し、個別の上限（3分）を持つ。events には置かない。
+        # サービス管理のサービス設定UI（SERVICE_SETTINGS。WP22 PR②の権限の変更。後続のサイト設定・テーマも同じ検査へ追加）は、acceptance-browser-focused の専用stepで1回だけ実行し、個別の上限（6分。権限の変更とサイト名・説明の2節で実測約3.5分）を持つ。events には置かない。
         self.assertIn("SEM_FOCUSED_SERVICE_SETTINGS: '1'", self.job_focused)
         self.assertNotIn('SEM_FOCUSED_SERVICE_SETTINGS', self.job_main + self.job_progress + self.job_events)
         stage = self.job_focused.split("      - name: サービス管理のサービス設定UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_SERVICE_SETTINGS: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: 6\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_SERVICE_SETTINGS'), 1)

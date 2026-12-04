@@ -1353,11 +1353,11 @@ assert (root/'tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs').exists() and '
 import re as _re
 role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
-assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions'] and admin_view.count("'/api/ui/admin/users/roles'")==1  # 保存の送信先は3つの確定要求だけ（権限の送信先は roles の1か所）
+assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings'] and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1  # 保存の送信先は4つの確定要求だけ（権限・サイト設定の送信先は各1か所）
 assert admin_view.count("method:'POST'")==2 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求と復旧APIのPOSTだけ
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
-assert _re.findall(r"label:'([^']+)',st:",admin_view)==['プリセット','プロフィールの追加設問','権限']  # 保存順：プリセット→プロフィールの追加設問→権限（権限は最後）
+assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','プリセット','プロフィールの追加設問','権限']  # 保存順：サイト設定→（テーマ）→プリセット→プロフィールの追加設問→権限（サイト設定が最初・権限が最後）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
 assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
@@ -1370,4 +1370,21 @@ for forbidden in ('アカウントを削除','delete-account','account-delete','
 assert '提供しません' in admin_view and 'アカウントの削除は提供しません' in (web/'ProductUI/authentication.js').read_text() and 'アカウントの削除は提供しません' in (web/'ProductUI/invitation-administration-view.js').read_text() and '全体管理者の権限の変更' in (web/'ProductUI/authentication.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
 assert 'button:not(.account-name)' in admin_view and "'/api/ui/admin/users/roles'" not in program  # 編集中も復旧・ページ送りは無効のまま。Program.csには出ない
 assert (root/'scripts/service-settings-browser.cjs').exists() and 'service-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and '## 権限の変更UI（WP22 PR②）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更UI（WP22 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# WP22 PR④：サイト設定（サイト名・説明）のUI（admin-users-view.js・authentication.js）。UI境界：送信先は site-settings の保存と読取だけ・端末保存なし・二重送信防止・成功表示の条件・下書きプレビューは送信しない。Runtime・Storage・wwwrootは変えない。
+site_ui=''.join(l for l in admin_view.split(' // ---- サイト設定（WP22 PR④） ----',1)[1].split(' // ---- プロフィールの追加設問（WP13 PR④） ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
+auth_src=(web/'ProductUI/authentication.js').read_text()
+assert "'/api/ui/site-settings/editor'" in site_ui and "'/api/ui/site-settings'" not in site_ui and "method:'POST'" not in site_ui and site_ui.count('fetch(')==1  # 区画のコードの通信は編集用GETの1か所だけ（保存は共通の postJson 経由で、parts() の1か所）
+assert 'previewNow' in site_ui and 'postJson' not in site_ui and 'previewFn' in site_ui  # 下書きプレビューはヘッダーの描き直しだけ（通信なし）
+assert 'localStorage' not in site_ui and 'sessionStorage' not in site_ui and 'console.' not in site_ui and 'indexedDB' not in site_ui  # 端末保存・consoleを使わない
+assert "r.status===200&&keys(v,'description,name,version')&&v.name===sent.name&&v.description===sent.description" in site_ui and 'v.version>=sent.expectedVersion+1' in site_ui  # 成功表示は、200で送った名前・説明と同じ値・版が進んだ応答だけ（形式違いの200は結果不明）
+assert 'expectedVersion:s.ss.base.version' in admin_view and 'ssWire(s.ss.draft)' in admin_view and 'uuid()' in admin_view  # 期待版は編集用GETの版。送るのは trim 後の名前・説明。operationIdはクライアントで生成
+assert 'SITE_TOAST' in site_ui and 'サイト名は必須です（60文字以内）。表示説明は80文字以内です。' in site_ui and 'ssCheck' in admin_view  # 必須・字数はUIで先に止める（mockのtoast文言）
+assert 'siteVersion' in site_ui and 'site-reload' in site_ui and 'reloadSite' in site_ui  # 409 siteVersion は下書きを保ち、最新を読み込む
+assert ".insertAdjacentHTML('afterend',site.ss.failed?siteFailedPanel():sitePanel())" in admin_view  # 区画は見出しの直後
+assert "'/api/ui/site'" in auth_src and 'siteInfo' in auth_src and 'previewSite' in auth_src and 'person&&sitePreview' in auth_src and 'person&&siteInfo' in auth_src  # ブランドの説明は /api/ui/site のメモリキャッシュ（認証後だけ）。ログイン前は既定のまま
+assert 'siteInfo=null;sitePreview=null;' in auth_src.split('function login(){',1)[1][:80] and 'previewFn?.(null,null)' in admin_view.split('function reset(){',1)[1][:80] and 'previewFn?.(null,null)' in admin_view.split('function discard(){',1)[1][:80]  # ログイン画面・離脱・pagehideで下書きのプレビューとキャッシュを捨てる
+for other in (web/'ProductUI').glob('*.js'):
+    assert other.name=='admin-users-view.js' or '/api/ui/site-settings' not in other.read_text(), other  # サイト設定のAPIは専用ビューだけ
+    assert other.name=='authentication.js' or "'/api/ui/site'" not in other.read_text(), other  # 公開用の読取はアダプタだけ
+assert "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and 'siteSection' in (root/'scripts/service-settings-browser.cjs').read_text() and '## サイト設定UI（WP22 PR④）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and 'サイト設定UI（WP22 PR④）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

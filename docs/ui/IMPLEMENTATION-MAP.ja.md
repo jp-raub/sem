@@ -364,4 +364,9 @@ node scripts/ui-inventory-browser.cjs
 
 ## サイト設定API（WP22 PR③）
 
-[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#サイト設定apiwp22-pr③)。`GET /api/ui/site-settings/editor`・`POST /api/ui/site-settings`（全体管理者のみ。一般・担当管理者は403）と、`GET /api/ui/site`（通常の認証済みセッションなら誰でも。名前・説明のみ）を `MapSemEventCreation` の中（実認証モードだけ）に追加した。`ServiceSettings` の版つき更新・冪等（`sst:`）・監査（`SiteSettingsUpdated`）で、`SiteStates` には書かない。**サーバーのみで、UIは未接続**（サイト名・説明の編集はWP22 PR④）。`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない。検査は `tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs`（ローカル・合成DB）と `scripts/authentication-source-checks.py` のWP22ブロック。CI・実機・人の受入は未実施。
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#サイト設定apiwp22-pr③)。`GET /api/ui/site-settings/editor`・`POST /api/ui/site-settings`（全体管理者のみ。一般・担当管理者は403）と、`GET /api/ui/site`（通常の認証済みセッションなら誰でも。名前・説明のみ）を `MapSemEventCreation` の中（実認証モードだけ）に追加した。`ServiceSettings` の版つき更新・冪等（`sst:`）・監査（`SiteSettingsUpdated`）で、`SiteStates` には書かない。**サーバーのみで、UIは未接続**（サイト名・説明の編集は下の「サイト設定UI（WP22 PR④）」で接続）。`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない。検査は `tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs`（ローカル・合成DB）と `scripts/authentication-source-checks.py` のWP22ブロック。CI・実機・人の受入は未実施。
+
+
+## サイト設定UI（WP22 PR④）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#サイト設定uiwp22-pr④)。PR③のAPIを、サービス管理の既存の編集モード（`ProductUI/admin-users-view.js`。新しいJSファイル・API・DTOは追加しない）とヘッダーのブランド（`authentication.js`）へ接続した。見出しの直後に固定mock（`site-ui.js`）と同じDOMの「サイトの基本設定」（サイト名・表示説明）を置き、編集モードで入力するたびにヘッダーへ下書きプレビュー（サーバーへは送らない。キャンセル・ルート移動・401・ログアウト・pagehideで戻す）、「変更を保存」で最初に `POST /api/ui/site-settings` へ確定する（保存順：サイト設定→（テーマ）→プリセット→プロフィールの追加設問→権限）。必須・字数はUIで先に止め（mockのtoast文言）、409 `siteVersion` は下書きを保って「最新を読み込む」、結果不明は同じoperationIdで明示再送する。ヘッダーの説明は認証後に `GET /api/ui/site` のメモリキャッシュから表示し、画面遷移・既存の自動再取得のたびに取り直す（他者の変更は次回の取得で反映）。`#unconnected-scope` の案内文は「サイト名・説明の変更は接続済み、テーマ定義などは未接続」に更新した。検査は `scripts/service-settings-browser.cjs` のサイト設定の節（ローカル・合成DB・実製品ホスト）と静的検査のUI境界。CI・実機・公開応答・人の受入は未確認。テーマ定義・選択はWP22 PR⑤⑥。
