@@ -68,3 +68,30 @@
 - 実SMTPからの到達・実メールの受信、実機（実際の端末・生体認証・OSのパスキーUI・同期パスキー）、人の受入、ホスト運用者の緊急復旧（特権アカウント）の準備は未確認。仮想認証器で確認できるのは、ブラウザーのWebAuthn実装とサーバー（標準Identity）の暗号検証の取り合いまで。
 - 一覧は復旧の可否を表示用に写しており、同時に別の管理者が操作した場合の最終判断は常に復旧APIが行う（画面は同一の拒否として「対象にできない」を示す）。
 - 全UIの完成ではない（プロフィール・権限・削除・サービス設定、特権初期設定の画面（④c）は未接続）。
+
+## 権限の変更API（WP22 PR①）
+
+全体管理者による全体管理権限（`AspNetUsers.IsAdmin`）の付与・解除を、**サーバーのAPIだけ**追加した。モーダルの権限チェックは引き続き無効で、画面からは呼ばない（UI接続はWP22 PR②）。DTO・読み取り投影・`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない。実装は `Runtime/AdminRoleEditService.cs`・`AdminRoleEditEndpoints.cs`（登録は `AddSemEventAdmin`／`MapSemEventCreation`。demoには存在しない）。
+
+### `POST /api/ui/admin/users/roles`
+
+- 要求（16KiB・JSON・CSRF・Origin・クエリ400）：`{ "operationId": GUID, "changes": [ { "userId", "expectedIsAdmin", "isAdmin" } ] }`。1〜100件、`userId` の重複不可、`expectedIsAdmin == isAdmin`（変更でない項目）は400 `changes`。
+- 応答200：`{ "users": [ { "id", "isAdmin" } ] }`（要求の順・保存後の値）。エラー応答へ入力値・名前・メール・対象IDを出さない。
+- 400：`body`／`operationId`／`changes`／`userId`。401（未認証・失効・停止・stamp不一致）、403（全体管理者でない。限定Cookieも403。入力検査より先に判定）、429、500（全体を巻き戻す）。
+- 409（`code`）：`roleChanged`（対象なし・期待値と違う。一括で巻き戻す）／`privileged`（特権アカウント＝Bootstrap。付与も解除も拒否）／`notEligible`（付与資格なし）／`lastAdmin`／`operationId`（同じ操作番号で内容違い）。
+- 順序：流量（IP別は既存の `sem-event-admin`、ユーザー別は `AccountPasskeyUserLimiter` 10回／分）→ 権限（毎回DB）→ 形式 → BEGIN IMMEDIATE 内で、操作者の再確認 → 冪等 → 対象の読込と期待値 → 特権 → 付与資格 → 使える管理者数 → 行ごとの `UPDATE … WHERE Id AND IsAdmin = 期待値 AND Bootstrap = 0`（行数1を確認。0なら `roleChanged`／`privileged` を再判定して全体を巻き戻す）→ 監査。
+- 書く列は `IsAdmin` と `ConcurrencyStamp` だけ。`Bootstrap`・`SecurityStamp` は書かない（既存セッションは失効しないが、権限は毎回DBで確認するため、降格は次の要求から即時に効く）。
+- 冪等：`Audits.Id = "adr:" + H(操作者|operationId) + ":" + H(要求の正規形)`（複数行は `#n`）。正規形は利用者ID順で送信順に依存しない。同じ内容の再送は200で現在の状態を返し、再適用・監査追加をしない。
+- 監査：`AdminRoleGranted`／`AdminRoleRevoked`（`EntityId`＝対象の利用者ID、`ActorId`＝操作者。名前・メール・理由は書かない）。イベント別の監査ログ（`EventAuditReader`）には混ざらない。
+
+### 仮判断（暫定値）
+
+- **自己降格は許す**。使える全体管理者（`IsAdmin` かつ有効かつメール確認済み）が変更後に1人未満になる保存は `lastAdmin` で拒否する。特権アカウントを無効にした環境でも、この規則で最後の管理者を守る。
+- **付与資格**：有効・メール確認済み・進行中の復旧がない（`HostPrepared`／`EmailConfirmed`、期限内の `Pending`。表示用 `canRecover` の「進行中」と同じ判定）。解除は資格を問わない（停止中・メール未確認の管理者も解除できる）。
+- 特権アカウント（Bootstrap）は付与・解除とも拒否。アカウント削除は作らない。再認証は求めない（SecurityStampも変えない）。
+- 変更の件数上限100、ユーザー別10回／分は暫定値。
+
+### 検証と未確認
+
+- **ローカル実施（合成DB）**：`tests/Sem.EventAdmin.Checks/RoleChecks.cs` — 認可（未認証・限定Cookie・失効・stamp・停止・降格後・一般・担当）、入力400、付与・解除（変わる列・表・監査）、期待値不一致・特権・付与資格・lastAdminでの一括巻き戻し（全テーブルの指紋比較）、冪等・内容違い409、降格後の即403、CSRF・Origin・本文上限・クエリ・429・500（トリガー注入）、更新直前の競合（トリガーで再現）、互いを同時に降格（HTTPと、独立した2つのDbContextの両方で、成功1件・使える管理者が残る）。静的検査は `scripts/authentication-source-checks.py` のWP22ブロック（`IsAdmin` を書く経路・Bootstrap／SecurityStampを書かない・Auditsに名前なし・ログ／通信なし・実認証モードだけに登録・Program.csに出ない）。
+- **未実施**：CI、ブラウザー検査（UI未接続のため対象外）、実機・人の受入、実DB。UI接続（権限の下書き反映・保存・自己降格の確認）はWP22 PR②。
