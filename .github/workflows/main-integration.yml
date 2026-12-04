@@ -415,6 +415,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_PROGRESS_RECORD: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 当日進行の当日見積UI（管理者表示の estimable な行の「当日見積」からモーダルを開き・曲は準備（空欄＝計画のまま／0:00＝準備なし／m:ss）と短縮可否、進行は所要時間と短縮可否を保存・曲の演奏時間は readonly で null 送信・最短は見積以下を送信前に検査・実サーバーのDB（見積・当日の短縮方針）と当初計画の不変を確認・二重クリックでPOST1回・結果不明（通信失敗・5xx・形式違いの200）は同じ操作番号を明示再送・409（versionChanged／partChanged／partLocked／notEventDay）と400／401／403／404／422／429／503の個別文言で偽の成功を出さない・編集中と他のモーダル中は入口が無効・一般の参加者には出さない・操作番号をDOM／URL／storage／consoleに残さない・幅390／1440・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（短縮案の承認は未接続。実機・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_PROGRESS_ESTIMATE: '1'
+        run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
