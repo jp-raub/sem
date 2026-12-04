@@ -10,14 +10,16 @@ class BrowserCiChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.workflow = WORKFLOW.read_text()
-        # ブラウザー検査は所要時間のため並列3ジョブに分割している。契約は3ジョブの合算（と各ジョブ）に対して保つ。
+        # ブラウザー検査は所要時間のため並列4ジョブに分割している。契約は4ジョブの合算（と各ジョブ）に対して保つ。
         # 割当の方針：イベント系（event-admin・今後のtimetable・設問・担当管理者など）とプロフィール保存系は
         # acceptance-browser-events へ、認証・アカウント系の集中検査は acceptance-browser-focused へ置く。
         after = cls.workflow.split('  acceptance-browser:\n', 1)[1]
+        # 当日進行系（PROGRESS_*）は focused の所要（実測15分31秒）を抑えるため acceptance-browser-progress へ置く。
         cls.job_main, rest = after.split('  acceptance-browser-focused:\n', 1)
-        cls.job_focused, cls.job_events = rest.split('  acceptance-browser-events:\n', 1)
-        cls.jobs = (cls.job_main, cls.job_focused, cls.job_events)
-        cls.job = cls.job_main + cls.job_focused + cls.job_events
+        cls.job_focused, rest = rest.split('  acceptance-browser-progress:\n', 1)
+        cls.job_progress, cls.job_events = rest.split('  acceptance-browser-events:\n', 1)
+        cls.jobs = (cls.job_main, cls.job_focused, cls.job_progress, cls.job_events)
+        cls.job = cls.job_main + cls.job_focused + cls.job_progress + cls.job_events
 
     def test_integration_split_covers_all_checks(self):
         # 統合検査は所要時間のため並列2ジョブに分割している。検査は2ジョブのどちらかで必ず1回だけ実行し、条件は同じ判定を保つ。
@@ -67,6 +69,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 実測6分38秒（#169）に対し、後続の画面接続の検査step追加で8分を超える見込みのため12分。上限は維持する。
         for job in self.jobs:
             # 集中検査ジョブは step の合計が12分に届いたため20分（step個別のtimeoutは維持）。
+            # 当日進行系は別ジョブ（progress）へ分けたため12分。
             limit = 20 if job is self.job_focused else 12
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
@@ -83,7 +86,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('--connect-timeout 1 --max-time 2', self.job)
         self.assertIn('exit 1', self.job_main)
         # 並列ジョブも同じ準備stepを持つ（共有artifactは使わない）。
-        for job in (self.job_focused, self.job_events):
+        for job in (self.job_focused, self.job_progress, self.job_events):
             self.assertIn('--fetch-retries=1 --fetch-timeout=30000', job)
             self.assertIn('id: auth-scope\n', job)
             self.assertIn('python3 scripts/test-scope.py', job)
@@ -92,7 +95,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('download-artifact', self.job)
 
     def test_split_jobs_cover_all_focused_stages(self):
-        # 集中検査は3ジョブのどちらかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
+        # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
         for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
         self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 24)
@@ -102,7 +105,7 @@ class BrowserCiChecks(unittest.TestCase):
             for stage in job.split('      - name: ')[1:]:
                 if 'node scripts/' in stage or 'dotnet publish' in stage:
                     self.assertRegex(stage, r'\n        timeout-minutes: \d+\n')
-        for job in (self.job_focused, self.job_events):
+        for job in (self.job_focused, self.job_progress, self.job_events):
             self.assertIn('dotnet publish tests/Sem.Authentication.Fixture', job)
         for key in ('PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_QUESTIONS', 'EVENT_ENTRY'):
             self.assertIn("SEM_FOCUSED_%s: '1'" % key, self.job_events, key)
@@ -134,15 +137,15 @@ class BrowserCiChecks(unittest.TestCase):
         # 管理者の受付取消UI（RECEPTION_CANCEL。WP19 PR⑩）も events の所要を増やさないよう focused に置く。
         self.assertIn("SEM_FOCUSED_RECEPTION_CANCEL: '1'", self.job_focused)
         self.assertNotIn("SEM_FOCUSED_RECEPTION_CANCEL: '1'", self.job_events)
-        # 当日進行の参加者表示UI（PROGRESS_PARTICIPANT。WP20 PR⑥）も events の所要を増やさないよう focused に置く。
-        self.assertIn("SEM_FOCUSED_PROGRESS_PARTICIPANT: '1'", self.job_focused)
-        self.assertNotIn("SEM_FOCUSED_PROGRESS_PARTICIPANT: '1'", self.job_events)
-        # 当日進行の管理者表示UI（PROGRESS_ADMIN。WP20 PR⑦）も events の所要を増やさないよう focused に置く。
-        self.assertIn("SEM_FOCUSED_PROGRESS_ADMIN: '1'", self.job_focused)
-        self.assertNotIn("SEM_FOCUSED_PROGRESS_ADMIN: '1'", self.job_events)
-        # 当日進行の記録UI（PROGRESS_RECORD。WP20 PR⑧）も events の所要を増やさないよう focused に置く。
-        self.assertIn("SEM_FOCUSED_PROGRESS_RECORD: '1'", self.job_focused)
-        self.assertNotIn("SEM_FOCUSED_PROGRESS_RECORD: '1'", self.job_events)
+        # 当日進行の参加者表示UI（PROGRESS_PARTICIPANT。WP20 PR⑥）も focused の所要を抑えるため acceptance-browser-progress に置く。
+        self.assertIn("SEM_FOCUSED_PROGRESS_PARTICIPANT: '1'", self.job_progress)
+        self.assertNotIn("SEM_FOCUSED_PROGRESS_PARTICIPANT: '1'", self.job_focused + self.job_events)
+        # 当日進行の管理者表示UI（PROGRESS_ADMIN。WP20 PR⑦）も focused の所要を抑えるため acceptance-browser-progress に置く。
+        self.assertIn("SEM_FOCUSED_PROGRESS_ADMIN: '1'", self.job_progress)
+        self.assertNotIn("SEM_FOCUSED_PROGRESS_ADMIN: '1'", self.job_focused + self.job_events)
+        # 当日進行の記録UI（PROGRESS_RECORD。WP20 PR⑧）も focused の所要を抑えるため acceptance-browser-progress に置く。
+        self.assertIn("SEM_FOCUSED_PROGRESS_RECORD: '1'", self.job_progress)
+        self.assertNotIn("SEM_FOCUSED_PROGRESS_RECORD: '1'", self.job_focused + self.job_events)
 
     def test_focused_reception_qr_stage_bounded(self):
         # 本人の受付QR UI（WP19 PR⑥）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約20〜30秒（目標90秒以内）。
@@ -152,7 +155,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_RECEPTION_QR'), 1)
-        self.assertNotIn('SEM_FOCUSED_RECEPTION_QR', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_RECEPTION_QR', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_reception_scan_stage_bounded(self):
         # 管理者のQR読取り→受付対応の確認→受付完了UI（WP19 PR⑧）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約10〜30秒（目標90秒以内）。読取り（ユーザー別60回/分・無効読取20回/10分）と受付完了（ユーザー別30回/分）は検査の操作数が十分に下回る。
@@ -162,7 +165,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_RECEPTION_SCAN'), 1)
-        self.assertNotIn('SEM_FOCUSED_RECEPTION_SCAN', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_RECEPTION_SCAN', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_reception_manual_stage_bounded(self):
         # 管理者の手動受付UI（WP19 PR⑨）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約10〜30秒（目標90秒以内）。受付完了（ユーザー別30回/分）は検査の操作数が十分に下回る。
@@ -172,7 +175,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_RECEPTION_MANUAL'), 1)
-        self.assertNotIn('SEM_FOCUSED_RECEPTION_MANUAL', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_RECEPTION_MANUAL', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_reception_cancel_stage_bounded(self):
         # 管理者の受付取消UI（WP19 PR⑩）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約10〜30秒（目標90秒以内）。取消（ユーザー別30回/分）・受付完了は検査の操作数が十分に下回る。
@@ -182,37 +185,37 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_RECEPTION_CANCEL'), 1)
-        self.assertNotIn('SEM_FOCUSED_RECEPTION_CANCEL', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_RECEPTION_CANCEL', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_progress_participant_stage_bounded(self):
-        # 当日進行の参加者表示UI（WP20 PR⑥）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約60秒（目標90秒以内。実時間の待ちは非表示・編集中・管理者の間隔の観測だけ）。進行のGET（ユーザー別60回/分・IP別600回/分）は検査の操作数が十分に下回る。
-        stage = self.job_focused.split("      - name: 当日進行の参加者表示UI", 1)[1].split('      - name: ', 1)[0]
+        # 当日進行の参加者表示UI（WP20 PR⑥）も acceptance-browser-progress の専用stepで実行し、個別の上限（3分）を持つ。実測は約60秒（目標90秒以内。実時間の待ちは非表示・編集中・管理者の間隔の観測だけ）。進行のGET（ユーザー別60回/分・IP別600回/分）は検査の操作数が十分に下回る。
+        stage = self.job_progress.split("      - name: 当日進行の参加者表示UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_PROGRESS_PARTICIPANT: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_focused.count('SEM_FOCUSED_PROGRESS_PARTICIPANT'), 1)
-        self.assertNotIn('SEM_FOCUSED_PROGRESS_PARTICIPANT', self.job_main + self.job_events)
+        self.assertEqual(self.job_progress.count('SEM_FOCUSED_PROGRESS_PARTICIPANT'), 1)
+        self.assertNotIn('SEM_FOCUSED_PROGRESS_PARTICIPANT', self.job_main + self.job_focused + self.job_events)
 
     def test_focused_progress_admin_stage_bounded(self):
-        # 当日進行の管理者表示UI（WP20 PR⑦）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約30秒（目標90秒以内。実時間の待ちは短い）。画面からの書込み（POST等）は一度も出さない読取専用の検査。
-        stage = self.job_focused.split("      - name: 当日進行の管理者表示UI", 1)[1].split('      - name: ', 1)[0]
+        # 当日進行の管理者表示UI（WP20 PR⑦）も acceptance-browser-progress の専用stepで実行し、個別の上限（3分）を持つ。実測は約30秒（目標90秒以内。実時間の待ちは短い）。画面からの書込み（POST等）は一度も出さない読取専用の検査。
+        stage = self.job_progress.split("      - name: 当日進行の管理者表示UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_PROGRESS_ADMIN: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_focused.count('SEM_FOCUSED_PROGRESS_ADMIN'), 1)
-        self.assertNotIn('SEM_FOCUSED_PROGRESS_ADMIN', self.job_main + self.job_events)
+        self.assertEqual(self.job_progress.count('SEM_FOCUSED_PROGRESS_ADMIN'), 1)
+        self.assertNotIn('SEM_FOCUSED_PROGRESS_ADMIN', self.job_main + self.job_focused + self.job_events)
 
     def test_focused_progress_record_stage_bounded(self):
-        # 当日進行の記録UI（WP20 PR⑧）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は目標90秒以内。記録API（ユーザー別30回/分・IP別240回/分）は検査が数えて超えない。
-        stage = self.job_focused.split("      - name: 当日進行の記録UI", 1)[1].split('      - name: ', 1)[0]
+        # 当日進行の記録UI（WP20 PR⑧）も acceptance-browser-progress の専用stepで実行し、個別の上限（3分）を持つ。実測は目標90秒以内。記録API（ユーザー別30回/分・IP別240回/分）は検査が数えて超えない。
+        stage = self.job_progress.split("      - name: 当日進行の記録UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_PROGRESS_RECORD: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_focused.count('SEM_FOCUSED_PROGRESS_RECORD'), 1)
-        self.assertNotIn('SEM_FOCUSED_PROGRESS_RECORD', self.job_main + self.job_events)
+        self.assertEqual(self.job_progress.count('SEM_FOCUSED_PROGRESS_RECORD'), 1)
+        self.assertNotIn('SEM_FOCUSED_PROGRESS_RECORD', self.job_main + self.job_focused + self.job_events)
 
     def test_focused_reception_admin_stage_bounded(self):
         # 管理者のチェックインタブUI（WP19 PR⑦。読取専用）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実測は約25〜40秒（目標90秒以内）。受付一覧のGET（IP別120回/分・ユーザー別60回/分）と読取（IP別180回/分）は検査が数えて超えない。
@@ -222,7 +225,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_RECEPTION_ADMIN'), 1)
-        self.assertNotIn('SEM_FOCUSED_RECEPTION_ADMIN', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_RECEPTION_ADMIN', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_event_refresh_stage_bounded(self):
         # イベント詳細の自動再取得UI（WP18）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。間隔・非表示の観測は実時間を使うため、実測約80秒。
@@ -232,7 +235,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_REFRESH'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_REFRESH', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_EVENT_REFRESH', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_profile_save_stage_bounded(self):
         # プロフィール保存UI（WP06 PR③）は製品APIの流量制限（ユーザー別）を避ける待ちを含むため、個別の上限を持つ専用stepで実行する。
@@ -247,7 +250,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("SEM_FOCUSED_EVENT_ADMIN: '1'", stage)
         self.assertRegex(stage, r'\n        timeout-minutes: [3-5]\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
-        for name in ('acceptance-browser', 'acceptance-browser-focused', 'acceptance-browser-events'):
+        for name in ('acceptance-browser', 'acceptance-browser-focused', 'acceptance-browser-progress', 'acceptance-browser-events'):
             self.assertEqual(self.workflow.count('  %s:\n' % name), 1, name)
 
     def test_focused_event_timetable_stage_bounded(self):
@@ -258,7 +261,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_TIMETABLE'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_TIMETABLE', self.job_main + self.job_focused)
+        self.assertNotIn('SEM_FOCUSED_EVENT_TIMETABLE', self.job_main + self.job_focused + self.job_progress)
 
     def test_focused_event_questions_stage_bounded(self):
         # イベント設問UI（WP13 PR②）もジョブを増やさず、acceptance-browser-events の専用stepで実行し、個別の上限（3分）を持つ。
@@ -268,7 +271,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_QUESTIONS'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_QUESTIONS', self.job_main + self.job_focused)
+        self.assertNotIn('SEM_FOCUSED_EVENT_QUESTIONS', self.job_main + self.job_focused + self.job_progress)
 
     def test_focused_event_entry_stage_bounded(self):
         # 演奏登録UI（WP15 PR③b）もジョブを増やさず、acceptance-browser-events の専用stepで実行し、個別の上限（3分）を持つ。
@@ -278,7 +281,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_ENTRY'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_ENTRY', self.job_main + self.job_focused)
+        self.assertNotIn('SEM_FOCUSED_EVENT_ENTRY', self.job_main + self.job_focused + self.job_progress)
 
     def test_focused_event_release_stage_bounded(self):
         # 登録の解除UI（WP16 PR④）はジョブを増やさず、events の所要を抑えるため acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。
@@ -288,7 +291,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_RELEASE'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_EVENT_RELEASE', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_event_answer_comment_stage_bounded(self):
         # 設問回答だけの更新UI（WP17 PR②）もジョブを増やさず、acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。
@@ -298,7 +301,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_ANSWER_COMMENT'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_ANSWER_COMMENT', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_EVENT_ANSWER_COMMENT', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_event_comment_delete_stage_bounded(self):
         # 管理者によるコメント削除UI（WP17 PR⑥）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。回答更新・コメント投稿のstepとは別（読取の流量待ちを分ける）。
@@ -309,7 +312,28 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_COMMENT_DELETE'), 1)
-        self.assertNotIn('SEM_FOCUSED_EVENT_COMMENT_DELETE', self.job_main + self.job_events)
+        self.assertNotIn('SEM_FOCUSED_EVENT_COMMENT_DELETE', self.job_main + self.job_progress + self.job_events)
+
+    def test_progress_job_mirrors_focused_preparation(self):
+        # 進行系ジョブは focused と同一の準備手順・固定版を持ち、並列（needsなし）・timeout 12分・step個別timeoutを保つ。
+        def prep(job):
+            return job.split('      - name: パスキー追加・削除UI', 1)[0] if 'パスキー追加・削除UI' in job else job.split('      - name: 当日進行の参加者表示UI', 1)[0]
+        def body(job):
+            return job.split('    steps:\n', 1)[1]
+        def head(job):
+            return job.split('    steps:\n', 1)[0].split('    container:\n', 1)[1]
+        self.assertEqual(head(self.job_progress), head(self.job_focused))
+        focused_prep = body(self.job_focused).split('      - name: パスキー追加・削除UI', 1)[0]
+        progress_prep = body(self.job_progress).split('      - name: 当日進行の参加者表示UI', 1)[0]
+        self.assertEqual(progress_prep, focused_prep)
+        self.assertIn('    timeout-minutes: 12\n', self.job_progress)
+        self.assertNotIn('needs:', self.job_progress)
+        self.assertNotIn('continue-on-error', self.job_progress)
+        self.assertEqual(self.job_progress.count('run: node scripts/product-authentication-browser.cjs'), 3)
+        # 進行系ジョブの検査stepは当日進行の3つだけ（順序は 参加者表示→管理者表示→記録）。
+        keys = re.findall(r"SEM_FOCUSED_(\w+): '1'", self.job_progress)
+        self.assertEqual(keys, ['PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD'])
+        self.assertNotIn('PROGRESS', self.job_focused + self.job_events + self.job_main)
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)
