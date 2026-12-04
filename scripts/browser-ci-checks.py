@@ -66,7 +66,9 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('  integration-checks-dotnet:\n', self.workflow)
         # 実測6分38秒（#169）に対し、後続の画面接続の検査step追加で8分を超える見込みのため12分。上限は維持する。
         for job in self.jobs:
-            self.assertIn('    timeout-minutes: 12\n', job)
+            # 集中検査ジョブは step の合計が12分に届いたため20分（step個別のtimeoutは維持）。
+            limit = 20 if job is self.job_focused else 12
+            self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
         self.assertEqual(self.job.count('run: node scripts/runtime-browser.cjs'), 1)
         self.assertEqual(self.job.count('run: node scripts/ui-inventory-browser.cjs'), 1)

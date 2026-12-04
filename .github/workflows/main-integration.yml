@@ -202,7 +202,9 @@ jobs:
           retention-days: 3
   acceptance-browser-focused:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    # 集中step（各3分以内）の合計が12分に届き、検査成功のままジョブ上限で打ち切られたため20分にする（#246）。
+    # step個別のtimeoutは維持する。さらに増える場合は別ジョブへ分割する。
+    timeout-minutes: 20
     # 集中検査のうち認証・アカウント系を並列に実行する（acceptance-browserと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
