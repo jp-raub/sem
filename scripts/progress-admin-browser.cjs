@@ -107,7 +107,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   return {
    persp: [...pane.querySelectorAll('.progress-perspective button')].map(b => b.dataset.progressView + ':' + b.getAttribute('aria-pressed') + ':' + b.className + ':' + b.textContent),
    health: (q('.schedule-health')?.className ?? '') + '|' + txt('.schedule-health strong'),
-   bar: { count: (txt('.live-record-bar .tiny.muted') || '').replace(/^[^／]*／\s*/, ''), now: txt('.live-now'), h2: txt('.live-record-bar h2'), next: txt('#next-record'), dis: q('#advance-progress')?.disabled, label: txt('#advance-progress'), note: txt('#record-unconnected'), cls: q('#advance-progress')?.className },
+   bar: { count: (txt('.live-record-bar .tiny.muted') || '').replace(/^[^／]*／\s*/, ''), now: txt('.live-now'), h2: txt('.live-record-bar h2'), next: txt('#next-record'), dis: q('#advance-progress')?.disabled, label: txt('#advance-progress'), note: txt('#record-status'), cls: q('#advance-progress')?.className },
    plan: {
     expanded: q('#show-progress-plan')?.getAttribute('aria-expanded'), btn: txt('#show-progress-plan'), h3: txt('.progress-planning h3'), caption: txt('table.time-comparison caption'), heads: [...pane.querySelectorAll('table.time-comparison thead th')].map(h => h.textContent),
     parts: [...pane.querySelectorAll('tbody[data-comparison-part]')].map(g => {
@@ -195,18 +195,18 @@ async function body({ page, context, reference, base, check, database, errors, r
  let s = await compareAdmin('未開始', pj, sched);
  check(s.persp.join(',') === 'participant:false::参加者表示,manager:true:primary:管理者表示' && !s.participant, '「参加者表示／管理者表示」の切替（既定は管理者表示・選択中は primary・aria-pressed）');
  check(await page.locator(PANE).evaluate(p => [...p.children].map(c => c.id || c.className.split(' ')[0]).join(',')) === 'progress-perspective,schedule-health,live-record-bar,live-buffer-proposal,show-progress-plan,progress-planning', '管理者表示の並びはmockと同じ（切替・健康表示・記録バー・短縮案・「予実・時間管理を表示」・当日タイムテーブル）');
- check(s.bar.dis === true && s.bar.label === '時刻を記録' && s.bar.cls === 'primary' && s.bar.note === '記録は未接続です。', '「時刻を記録」は無効で「記録は未接続」を注記する');
+ check(s.bar.dis === false && s.bar.label === '時刻を記録' && s.bar.cls === 'primary' && s.bar.note === '', '「時刻を記録」は有効（PR⑧で接続。未接続の注記は出さない）。記録のPOSTは progress-record-browser.cjs が検査する');
  check(s.plan.h3 === '当日タイムテーブル' && s.plan.heads.join(',') === 'タイムパート,記録点,当初計画,最新計画,実績' && s.plan.caption === '記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。' && s.plan.btn === '予実・時間管理を表示' && s.plan.expanded === 'false', '当日タイムテーブル（table.time-comparison）の見出し・caption・開閉ボタン（aria-expanded=false）');
  check(s.plan.parts.length === 4 && s.plan.parts[0].est === null && s.plan.parts.slice(1).every(p => p.est?.dis === true && p.est.text === '当日見積'), '当日見積ボタンは各行（開場を除く）にあり、すべて無効');
  check(s.prop.dis === true && s.prop.label === 'この提案を承認' && s.prop.note === '承認は未接続です。' && s.prop.empty === '現在は短縮が必要な遅れがありません。' && s.prop.sum.join('|') === '終了目標 ' + await tl(Date.parse(pj.proposal.target)) + '|遅れ 0:00|吸収可能 0:00|残る遅れ 0:00' && !s.prop.notice && s.prop.h3 === '巻き・バッファ短縮の最新提案', '遅れがないときの短縮案：空の文言「現在は短縮が必要な遅れがありません。」・承認は無効');
  check(s.audit.summary === '進行操作の監査' && s.audit.text === '監査ログはイベント詳細の「監査」で確認できます。' && s.audit.n === 1, '「進行操作の監査」は案内だけ');
  check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(s.text) && await page.locator('[data-ops-tab="messages"],[data-ops-pane="messages"],.operations-clock,#ops-clock,#offer-buffers').count() === 0, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・通知タブ・旧「短縮を提案」ボタンを出さない');
- check(await page.locator(PANE + ' [data-progress-estimate]').evaluateAll(bs => bs.every(b => b.disabled)) && await page.locator(PANE + ' button:not([disabled])').evaluateAll(bs => bs.map(b => b.dataset.progressView || b.id).join(',')) === 'participant,manager,show-progress-plan', '押せるのは表示切替と開閉だけ（記録・当日見積・承認は無効）');
+ check(await page.locator(PANE + ' [data-progress-estimate]').evaluateAll(bs => bs.every(b => b.disabled)) && await page.locator(PANE + ' button:not([disabled])').evaluateAll(bs => bs.map(b => b.dataset.progressView || b.id).join(',')) === 'participant,manager,advance-progress,show-progress-plan', '押せるのは表示切替・開閉・記録だけ（当日見積・承認は無効）');
  // 無効のボタンは強制クリック・キーでも何も送らない
- for (const sel of ['#advance-progress', '#approve-live-buffer', '[data-progress-estimate]']) await page.locator(PANE + ' ' + sel).first().click({ force: true, timeout: 1500 }).catch(() => {});
- await page.locator(PANE + ' #advance-progress').focus().catch(() => {}); await page.keyboard.press('Enter'); await page.keyboard.press('Space');
+ for (const sel of ['#approve-live-buffer', '[data-progress-estimate]']) await page.locator(PANE + ' ' + sel).first().click({ force: true, timeout: 1500 }).catch(() => {});
+ await page.locator(PANE + ' #approve-live-buffer').focus().catch(() => {}); await page.keyboard.press('Enter'); await page.keyboard.press('Space');
  await sleep(300);
- check(posts.length === 0, '無効ボタンを（強制クリック・キーで）押しても書込み要求は一切出ない');
+ check(posts.length === 0, '無効ボタン（当日見積・承認）を（強制クリック・キーで）押しても書込み要求は一切出ない');
  check(progressGets.length >= 1 && progressGets.every(g => g.search === '' && g.path === '/api/ui/events/' + E + '/progress'), '進行のGETはクエリなし・1か所だけ');
  lap('未開始');
 
@@ -348,7 +348,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await openTab(E_MGR, NAME + 'M');
  pj = await projection(E_MGR);
  s = await snap();
- check(pj.view === 'manager' && !s.participant && s.persp.length === 2 && s.bar.dis === true, '全体管理者でなくても、担当管理者（応答が view:"manager"）には管理者表示を出す');
+ check(pj.view === 'manager' && !s.participant && s.persp.length === 2 && s.bar.dis === false, '全体管理者でなくても、担当管理者（応答が view:"manager"）には管理者表示を出す');
  // 応答が参加者投影なら、利用者が管理者でも管理者表示を出さない（応答だけで決める）
  asAdmin();
  await fix();
@@ -418,7 +418,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  for (const status of [429, 500, 422, 400]) { await failShow({ status, body: { error: 'x' } }); await kept(status + ' は失敗扱い：最後の表示を保ち、偽の成功を出さない'); }
  forget(/\/progress$/);
  await failShow('abort'); await kept('通信失敗は失敗扱い：最後の表示を保つ');
- check(posts.length === 0 && (await snap()).bar.dis === true, '失敗の後も書込みはなく、記録は無効のまま');
+ check(posts.length === 0, '失敗の後も書込みはない（読取の失敗では記録を送らない）');
  // 再読み込みで回復
  await fix(); mode = { status: 200, body: fakeM(T(), 0, { rows: farRows, proposal: mkProp(T(), 0, 0, []) }) };
  await page.locator('#retry-progress').click();
@@ -468,7 +468,7 @@ async function body({ page, context, reference, base, check, database, errors, r
 
  // ---- 12 ページ全体 ----
  check(errors.length === 0 && (await page.evaluate(() => window.__csp.length)) === 0, 'ページ例外・CSP違反なし');
- check(posts.length === 0, '検査全体を通して、画面から進行の書込み要求（POST等）は一度も出ていない');
+ check(posts.length === 0, '検査全体を通して、この検査は画面から進行の書込み要求（POST等）を一度も出していない（記録の送信は progress-record-browser.cjs）');
  check(progressGets.every(g => g.search === ''), '進行のGETは常にクエリなし');
  console.log('  （進行のGET ' + progressGets.length + '・画面からの書込み ' + posts.length + '・合成データだけ）');
 }
