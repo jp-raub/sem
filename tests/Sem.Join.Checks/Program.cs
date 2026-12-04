@@ -163,10 +163,13 @@ await using (var h = await Harness.StartAsync())
         var (o, cred) = await Options(h, cl, "cred-" + label);
         Check(o.Code == 200, label + " options");
         await h.Db(d => mutate(d, id));
+        var po = await cl.Post("/api/join/passkey-options", new { });
+        Check(po.Code == 401, $"passkey-options は招待が使えなければ従来どおり401: {label} {po.Code}");
         var st = await cl.Get("/api/join/status");
         var res = await cl.Post("/api/join/complete", new { credential = cred });
         var u = await h.Db(d => d.Users.AsNoTracking().SingleAsync(x => x.Email == Email(label)));
-        Check(st.Code == 401 && res.Code == 401, $"完了直前に拒否: {label} status={st.Code} complete={res.Code}");
+        // status は入口で招待を確認して401、complete は入口で招待を見ず Tx 内の最終判定で400（到着順に依らず一様）。
+        Check(st.Code == 401 && res.Code == 400, $"完了直前に拒否: {label} status={st.Code} complete={res.Code}");
         Check(!u.Enabled && !u.EmailConfirmed && await h.Db(d => d.UserPasskeys.CountAsync(p => p.UserId == u.Id)) == 0 && (await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == id))).Uses is 0 or 5, $"拒否では何も変えない: {label}");
         Check((await cl.Get("/api/auth/session")).Code == 401, "通常セッションは発行されない: " + label);
     }
@@ -250,18 +253,44 @@ await using (var h = await Harness.StartAsync())
 // ======================================================================================
 await using (var h = await Harness.StartAsync())
 {
-    for (var round = 0; round < 3; round++)
+    var rounds = int.TryParse(Environment.GetEnvironmentVariable("SEM_JOIN_CAP1_ROUNDS"), out var rr) && rr > 0 ? rr : 3;
+    for (var round = 0; round < rounds; round++)
     {
         var invite = "inv-cap1-" + round; var id = await h.SeedInvite(invite, limit: 1);
         var a = await ReadyToComplete(h, invite, Email($"p{round}a")); var b = await ReadyToComplete(h, invite, Email($"p{round}b"));
         var (oa, ca) = await Options(h, a, $"cred-p{round}a"); var (ob, cb) = await Options(h, b, $"cred-p{round}b");
         var results = await Task.WhenAll(a.Post("/api/join/complete", new { credential = ca }), b.Post("/api/join/complete", new { credential = cb }));
-        Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 400) == 1, $"容量1に2人同時完了→成功は1人 round{round}: {string.Join(",", results.Select(r => r.Code))}（本文: {string.Join(" | ", results.Select(r => r.Code + ' ' + r.Body))}。401は登録用セッション検証（Session→ValidateAsync、Tx外）が勝者のコミット後に満員を見た場合）");
+        Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 400) == 1, $"容量1に2人同時完了→成功は1人 round{round}: {string.Join(",", results.Select(r => r.Code))}（本文: {string.Join(" | ", results.Select(r => r.Code + ' ' + r.Body))}。completeの入口は招待の満員を見ないので401にはならない）");
         Check((await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == id))).Uses == 1, "Usesは1");
-        Check(await h.Db(d => d.Users.CountAsync(u => u.Email!.StartsWith(Sentinel + $"-p{round}") && u.Enabled)) == 1, "有効化は1人だけ");
+        Check(await h.Db(d => d.Users.CountAsync(u => (u.Email == Email($"p{round}a") || u.Email == Email($"p{round}b")) && u.Enabled)) == 1, "有効化は1人だけ");
         var loserEmail = results[0].Code == 200 ? Email($"p{round}b") : Email($"p{round}a");
         var loser = await h.Db(d => d.Users.AsNoTracking().SingleAsync(u => u.Email == loserEmail));
         Check(!loser.EmailConfirmed && await h.Db(d => d.UserPasskeys.CountAsync(p => p.UserId == loser.Id)) == 0 && await h.Db(d => d.EmailTickets.CountAsync(t => t.UserId == loser.Id && !t.Used)) == 1, "敗者は全体が巻き戻る（登録用セッションも未消費）");
+    }
+
+    // 決定的な回帰：勝者の完了後に敗者を送る（入口で満員を見て401になっていた到着順）→ 必ず400で何も変えない
+    {
+        var invL = "inv-late-loser"; var idL = await h.SeedInvite(invL, limit: 1);
+        var w = await ReadyToComplete(h, invL, Email("lw")); var l = await ReadyToComplete(h, invL, Email("ll"));
+        var (_, cw) = await Options(h, w, "cred-lw"); var (_, cl2) = await Options(h, l, "cred-ll");
+        Check((await w.Post("/api/join/complete", new { credential = cw })).Code == 200, "勝者の完了");
+        var late = await l.Post("/api/join/complete", new { credential = cl2 });
+        Check(late.Code == 400, $"勝者のコミット後に敗者が完了→必ず400: {late.Code} {late.Body}");
+        var lu = await h.Db(d => d.Users.AsNoTracking().SingleAsync(u => u.Email == Email("ll")));
+        Check(!lu.Enabled && !lu.EmailConfirmed && await h.Db(d => d.UserPasskeys.CountAsync(p => p.UserId == lu.Id)) == 0 && (await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == idL))).Uses == 1, "敗者は何も変わらずUsesは1");
+        Check((await l.Get("/api/join/status")).Code == 401 && (await l.Post("/api/join/passkey-options", new { })).Code == 401, "status／passkey-optionsは満員で従来どおり401");
+
+        // stamp違い・消費済みセッションのcompleteは従来どおり401（招待は使える状態）
+        var inv401 = await h.SeedInvite("inv-401", limit: 5);
+        var sc = await ReadyToComplete(h, "inv-401", Email("s401")); var (_, cs) = await Options(h, sc, "cred-s401");
+        await h.Db(d => d.Users.Where(u => u.Email == Email("s401")).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, "rotated-stamp")));
+        Check((await sc.Post("/api/join/complete", new { credential = cs })).Code == 401, "stamp違いのcompleteは401");
+        var peer = await ReadyToComplete(h, "inv-401", Email("o401")); var (_, cp) = await Options(h, peer, "cred-o401");
+        Check((await sc.Post("/api/join/complete", new { credential = cp })).Code == 401, "他人のcredentialを自分のセッションで送っても401（自分のセッションは無効）");
+        var (_, cp2) = await Options(h, peer, "cred-o401b");
+        Check((await peer.Post("/api/join/complete", new { credential = cp2 })).Code == 200, "（対照）招待が使える状態の別セッションは完了できる");
+        Check((await peer.Post("/api/join/complete", new { credential = cp2 })).Code != 200, "完了済みセッションの再送は成功しない");
+        Check((await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == inv401))).Uses == 1, "401の試行ではUsesを消費しない");
     }
 
     // ロールバック：Uses更新だけ0行（SQLiteトリガーでRAISE(IGNORE)）→ 有効化・チケット消費も戻る

@@ -210,7 +210,8 @@ public static class ApplicationJoinEndpoints
     static async Task Complete(HttpContext context, JsonElement root, Action<string, string> diagnose)
     {
         var credential = ReadStrings(root, ["credential"], [MaxCredentialLength])[0];
-        var (claims, view) = await Session(context);
+        // 招待の満員・失効の判定は入口では行わず、IMMEDIATEトランザクション内（CompleteAsync）で確定する。
+        var (claims, view) = await Session(context, checkInvitation: false);
         if (view is null || claims is null)
         {
             diagnose("complete-rejected", "no-enrollment");
@@ -273,7 +274,7 @@ public static class ApplicationJoinEndpoints
     // ---- 共通 ----
 
     /// <summary>登録用Cookie→行・ユーザー・招待の確認。どこで外れても同じ結果（null）。</summary>
-    static async Task<(JoinEnrollmentClaims?, JoinEnrollmentView?)> Session(HttpContext context)
+    static async Task<(JoinEnrollmentClaims?, JoinEnrollmentView?)> Session(HttpContext context, bool checkInvitation = true)
     {
         var result = await context.AuthenticateAsync(EnrollmentScheme);
         if (!result.Succeeded || result.Principal is null) return (null, null);
@@ -282,7 +283,7 @@ public static class ApplicationJoinEndpoints
         var stamp = AuthenticationSession.SingleClaim(result.Principal, StampClaim);
         if (id is null || nonce is null || stamp is null) return (null, null);
         var claims = new JoinEnrollmentClaims(id, nonce, stamp);
-        var view = await context.RequestServices.GetRequiredService<JoinService>().ValidateAsync(claims, context.RequestAborted);
+        var view = await context.RequestServices.GetRequiredService<JoinService>().ValidateAsync(claims, context.RequestAborted, checkInvitation);
         return view is null ? (null, null) : (claims, view);
     }
 
