@@ -24,6 +24,20 @@ public static class InvitationRequestRules
     public const int ReasonMax = 500, CountMax = 5, DaysMax = 7;
     static readonly string[] Fields = ["operationId", "reason", "count", "days"];
 
+    /// <summary>自由記述の正規化（理由・コメント・目的で共通）。CRLF→LF、LF以外の制御・書式文字・孤立サロゲートは不可、前後の空白を除いて上限500（UTF-16の長さ）。孤立サロゲートは <c>body</c>。</summary>
+    internal static string Text(JsonElement element, string code, bool allowEmpty)
+    {
+        if (element.ValueKind != JsonValueKind.String) throw new InvitationRequestInputException(code);
+        string text;
+        try { text = element.GetString()!; }
+        catch (InvalidOperationException) { throw new InvitationRequestInputException("body"); } // 変換できない文字列（孤立サロゲート等）
+        text = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (!text.Split('\n').All(SiteSettingsEditRules.Clean)) throw new InvitationRequestInputException(code);
+        text = text.Trim();
+        if ((text.Length == 0 && !allowEmpty) || text.Length > ReasonMax) throw new InvitationRequestInputException(code);
+        return text;
+    }
+
     public static InvitationRequestInput Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new InvitationRequestInputException("body");
@@ -35,15 +49,7 @@ public static class InvitationRequestRules
         var op = P("operationId");
         if (op.ValueKind != JsonValueKind.String || op.GetString() is not { Length: 36 } opText || !Guid.TryParseExact(opText, "D", out var opGuid) || opGuid == Guid.Empty)
             throw new InvitationRequestInputException("operationId");
-        var reasonElement = P("reason");
-        if (reasonElement.ValueKind != JsonValueKind.String) throw new InvitationRequestInputException("reason");
-        string reason;
-        try { reason = reasonElement.GetString()!; }
-        catch (InvalidOperationException) { throw new InvitationRequestInputException("body"); } // 変換できない文字列（孤立サロゲート等）
-        reason = reason.Replace("\r\n", "\n", StringComparison.Ordinal);
-        if (!reason.Split('\n').All(SiteSettingsEditRules.Clean)) throw new InvitationRequestInputException("reason");
-        reason = reason.Trim();
-        if (reason.Length == 0 || reason.Length > ReasonMax) throw new InvitationRequestInputException("reason");
+        var reason = Text(P("reason"), "reason", allowEmpty: false);
         var count = P("count");
         if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out var countValue) || countValue is < 1 or > CountMax) throw new InvitationRequestInputException("count");
         var days = P("days");

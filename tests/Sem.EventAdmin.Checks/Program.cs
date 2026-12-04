@@ -1,6 +1,6 @@
 // WP09：全体管理者によるイベント作成（PR①）。合成データ・一時SQLite・loopback HTTPS・偽の時計。
 // 実HTTP経路（境界→通常セッション→権限→作成→既存の一覧／詳細／概要の読取API）を通す。
-// PR②（概要保存）の検査は OverviewChecks.cs、WP10 PR①（フェーズ管理）の検査は PhaseChecks.cs、WP11 PR①（プリセット管理）の検査は PresetChecks.cs、WP12 PR①（タイムテーブル編集）の検査は TimetableChecks.cs、WP13 PR①（イベント設問管理）の検査は QuestionChecks.cs、WP13 PR③（プロフィール設問管理）の検査は ProfileQuestionChecks.cs、WP14 PR①（担当管理者の割当）の検査は AdminAssignChecks.cs、WP21 PR①（タイムテーブル取込のプレビュー）・PR②（取込の反映）の検査は ImportChecks.cs、WP14 PR③（イベント監査ログ閲覧）の検査は AuditChecks.cs、WP22 PR①（全体管理権限の付与・解除。専用DBで人数・並行を検査）の検査は RoleChecks.cs、WP22 PR③（サイト設定API）の検査は SiteSettingsChecks.cs、WP22 PR⑤（テーマAPI）の検査は ThemeChecks.cs、WP23 PR①（招待依頼の送信API）の検査は InvitationRequestChecks.cs（同じ実HTTP経路・同じ合成DB）。
+// PR②（概要保存）の検査は OverviewChecks.cs、WP10 PR①（フェーズ管理）の検査は PhaseChecks.cs、WP11 PR①（プリセット管理）の検査は PresetChecks.cs、WP12 PR①（タイムテーブル編集）の検査は TimetableChecks.cs、WP13 PR①（イベント設問管理）の検査は QuestionChecks.cs、WP13 PR③（プロフィール設問管理）の検査は ProfileQuestionChecks.cs、WP14 PR①（担当管理者の割当）の検査は AdminAssignChecks.cs、WP21 PR①（タイムテーブル取込のプレビュー）・PR②（取込の反映）の検査は ImportChecks.cs、WP14 PR③（イベント監査ログ閲覧）の検査は AuditChecks.cs、WP22 PR①（全体管理権限の付与・解除。専用DBで人数・並行を検査）の検査は RoleChecks.cs、WP22 PR③（サイト設定API）の検査は SiteSettingsChecks.cs、WP22 PR⑤（テーマAPI）の検査は ThemeChecks.cs、WP23 PR①（招待依頼の送信API）の検査は InvitationRequestChecks.cs、WP23 PR②（招待依頼の判断と直接発行API）の検査は InvitationIssueChecks.cs（同じ実HTTP経路・同じ合成DB。発行トークンは実際の JoinService で使えることまで確認）。
 await using var h = await Harness.StartAsync();
 await CreateChecks.RunAsync(h);
 await CreateChecks.RunLimitsAsync();
@@ -28,4 +28,5 @@ await RoleChecks.RunAsync();
 await SiteSettingsChecks.RunAsync();
 await ThemeChecks.RunAsync();
 await InvitationRequestChecks.RunAsync();
+await InvitationIssueChecks.RunAsync();
 Console.WriteLine($"イベント管理API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");

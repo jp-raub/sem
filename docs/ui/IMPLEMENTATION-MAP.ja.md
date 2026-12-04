@@ -383,3 +383,7 @@ node scripts/ui-inventory-browser.cjs
 ## 招待依頼の送信API（WP23 PR①）
 
 [招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待依頼の送信apiwp23-pr①)。`POST /api/ui/invitations/requests`（通常セッションの全員）を `MapSemEventCreation` の中の `MapSemInvitationWrites`（実認証モードだけ）に追加した。`InvitationRequests` 1行（`Pending`）＋`Audits`（`InvitationRequested`。理由は書かない）を1トランザクションで書き、冪等（`ivq:`）・確認待ち1件（409 `pendingExists`）・ユーザー別5回/分を持つ。通知は書かない（WP25）。**サーバーのみ（UI未接続）**。判断・直接発行・失効・リンク表示・UIは後続PR。
+
+## 招待依頼の判断と直接発行API（WP23 PR②）
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待依頼の判断と直接発行apiwp23-pr②)。`POST /api/ui/administration/invitations/requests/{id}/decision`（許可・拒否）と `POST /api/ui/administration/invitations/direct`（直接発行）を `MapSemInvitationWrites`（実認証モードだけ）に追加した。全体管理者だけ（毎回DB確認）。許可は `Pending` 条件付きUPDATEで二重判断を防ぎ、依頼者を所有者とする招待を1本作る。トークンは乱数＋`JoinService` と同形式のハッシュ＋Data Protectionで、応答・監査・ログへ出さない。冪等（`ivd:`／`ivi:`）、ユーザー別 判断30・直接発行10回/分。通知は書かない（WP25）。**サーバーのみ（UI未接続）**。失効・リンク表示・UIは後続PR。

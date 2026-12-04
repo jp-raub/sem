@@ -39,6 +39,19 @@ GET `/api/ui/administration/invitations` と `/page/{page}`。現在のセッシ
 - 応答：200 `{id, status:"Pending", count, days, createdAt}`（ISO 8601）。途中失敗は500で全体を巻き戻す。
 - 検査：`tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs`（認可・入力各種・確認待ち1件・冪等・並列・429・500巻き戻し・CSRF／Origin／本文上限・監査とログに理由が出ない）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
 
+## 招待依頼の判断と直接発行API（WP23 PR②）
+
+`POST /api/ui/administration/invitations/requests/{id}/decision`（本文 `{operationId, decision:"Approved"|"Rejected", comment}`）と `POST /api/ui/administration/invitations/direct`（本文 `{operationId, purpose, count, days}`）を `MapSemInvitationWrites`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。失効・リンク表示は後続PR。
+
+- 認可：全体管理者だけ。権限は毎回DBで確認し（claim・ロールを信用しない）、書込みでは同じトランザクション内でも再確認する。一般・担当管理者・限定Cookieは403、未認証・失効・停止・未確認・SecurityStamp変更は401。検査順序は PR① と同じ（境界 → セッション → 流量 → 権限 → 入力 → 書込み）。流量はユーザー別 判断30回/分・直接発行10回/分（暫定値。判断と直接発行は別の枠）。
+- 判断：`Approved` は依頼者を所有者とする招待を1本作り（`OwnerId`＝依頼者、`IssuerId`＝操作者、`RequestId`、`IssuanceSource="Request"`、`Limit`＝依頼の人数、`Expires`＝判断時刻＋日数×86400秒）、`Rejected` は招待を作らない。依頼は `UPDATE … WHERE Status='Pending'` の行数が1でなければ409 `requestDecided`（競合する二重判断は片方だけ成功）。許可の前提：保存済みの人数・日数が範囲外なら409 `requestInvalid`、依頼者が停止中／メール未確認なら409 `requesterInactive`（拒否はいずれでも可）。存在しない依頼は404、1依頼1リンクの一意索引違反は409で全体を巻き戻す。管理者自身の依頼の許可も可（暫定）。コメントは空でもよい（空は保存しない）。
+- 直接発行：`OwnerId`＝`IssuerId`＝操作者、`RequestId` なし、`IssuanceSource="Direct"`、`Purpose` へ目的（1〜500字）。人数1〜5・日数1〜7（暫定値）。
+- 文字列：理由・コメント・目的は同じ検査（CRLF→LF、前後の空白を除く、LF以外の制御・書式文字・孤立サロゲートは不可、UTF-16で500以下）。余分・欠落・重複項目は `body`。エラーコードは `body`／`operationId`／`id`／`decision`／`comment`／`purpose`／`count`／`days`、409は `operationId`／`requestDecided`／`requestInvalid`／`requesterInactive`。入力値は応答・ログへ出さない。
+- トークン：32バイト乱数のBase64Url。`TokenHash` は `AuthenticationSession.Hash(token)`（登録開始 `JoinService` が照合する形式。検査で実際に登録開始が受理されることを確認）、`ProtectedToken` は目的別Data Protection（`SEM.Invitation.Link.v1`）。**平文・ハッシュ・保護値を応答・一覧DTO・監査・ログへ出さない**（リンクの表示は後続の専用API）。
+- 冪等：`Audits.Id` は判断 `ivd:`、直接発行 `ivi:`（`H(操作者|operationId):H(正規形)`。migrationなし）。同じ操作番号・同じ内容の再送は現在の状態を200で返し（再作成しない）、内容違いは409 `operationId`（判断済みの判定より先）。監査は `InvitationRequestApproved`／`InvitationRequestRejected`／`InvitationDirectIssued` の種別とIDだけで、コメント・目的は書かない。通知（受信箱）は書かない（WP25）。
+- 応答：判断は200 `{request:{id,status,decidedAt}, invitation:{id,limit,expiresAt}|null}`、直接発行は200 `{invitation:{id,limit,uses,createdAt,expiresAt}}`（日時はISO 8601）。途中失敗は500で全体を巻き戻す。
+- 検査：`tests/Sem.EventAdmin.Checks/InvitationIssueChecks.cs`（認可・入力各種・1依頼1リンク・二重判断の競合（2DbContext同時と2管理者の20並列）・権限剥奪のトランザクション内再確認・期限計算・登録開始での利用・一覧／応答／監査／ログの秘密値・冪等・429・500巻き戻し・CSRF／Origin／本文上限）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
+
 ## 残り
 
 秘密リンク復号／表示、発行・許可／拒否・失効の保存、CSRF／競合／監査／通知、招待の消費と登録フローは後続。公開既定demo・実volume未接触を維持する。全サービス管理・全UI・実機受入の完了ではない。
