@@ -38,6 +38,8 @@ public sealed class EventAdminOptions
     public int SiteSettingsUserPermitLimit { get; set; } = 30;
     /// <summary>テーマの保存（WP22 PR⑤）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int ThemeSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>招待依頼の送信（WP23 PR①）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int InvitationRequestUserPermitLimit { get; set; } = 5;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -72,6 +74,7 @@ public static class EventCreationEndpoints
         services.AddScoped<AdminRoleEditService>();
         services.AddScoped<SiteSettingsEditService>();
         services.AddScoped<ThemeEditService>();
+        services.AddScoped<InvitationRequestService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -104,6 +107,8 @@ public static class EventCreationEndpoints
         app.MapSemSiteSettings();
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemThemes();
+        // 招待の書込み（WP23。PR①＝招待依頼の送信）。通常セッションの全員向けだが、同じ登録に載せる（実認証モードだけ）。
+        app.MapSemInvitationWrites();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

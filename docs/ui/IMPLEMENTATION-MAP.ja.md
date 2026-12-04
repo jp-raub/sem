@@ -379,3 +379,7 @@ node scripts/ui-inventory-browser.cjs
 ## テーマ設定UI（WP22 PR⑥）
 
 [ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#テーマ設定uiwp22-pr⑥)。PR⑤のAPIを、サービス管理の編集モード（`ProductUI/admin-users-view.js`・`appearance-view.js`。新しいJSファイルなし）へ接続した。カスタムテーマの追加・名前・色・削除、サイトの既定テーマ・モード、POST 0回の下書きプレビュー（取消・ルート移動・401・ログアウト・pagehideで復元）、保存順 サイト→テーマ→プリセット→設問→権限、409／結果不明の明示再送、保存後の外観の取り直し。テーマの読取は編集モードへ入るときだけ。検査は `SEM_FOCUSED_THEME_SETTINGS`（`scripts/theme-settings-browser.cjs`。CIは events ジョブの別ステップ）。CI・実機・人の受入は未実施。
+
+## 招待依頼の送信API（WP23 PR①）
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待依頼の送信apiwp23-pr①)。`POST /api/ui/invitations/requests`（通常セッションの全員）を `MapSemEventCreation` の中の `MapSemInvitationWrites`（実認証モードだけ）に追加した。`InvitationRequests` 1行（`Pending`）＋`Audits`（`InvitationRequested`。理由は書かない）を1トランザクションで書き、冪等（`ivq:`）・確認待ち1件（409 `pendingExists`）・ユーザー別5回/分を持つ。通知は書かない（WP25）。**サーバーのみ（UI未接続）**。判断・直接発行・失効・リンク表示・UIは後続PR。
