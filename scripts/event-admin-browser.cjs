@@ -441,7 +441,9 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const phPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/phases$/.test(w)).length;
  const phBodies = [];
  context.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/events\/[^/]+\/phases$/.test(new URL(r.url()).pathname)) phBodies.push(r.postData()); });
- const phEnterNoPhase = async id => { await page.goto(base + '/#/events/' + id); await page.reload(); await ovEnter(id); };
+ // 画面を開き直すたびに読取GET（サイト名・説明の取得を含む）が出るため、IP別180回/分の手前（150回）で窓を待つ（WP22 PR④で製品の読取が1回増えた分）。
+ const phBudget = async (n = 16) => { for (;;) { const now = Date.now(), recent = readStamps.filter(t => now - t < 61000); if (recent.length + n <= 150) return; await page.waitForTimeout(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
+ const phEnterNoPhase = async id => { await phBudget(); await page.goto(base + '/#/events/' + id); await page.reload(); await ovEnter(id); };
  const phEnter = async id => { await phEnterNoPhase(id); await page.waitForSelector('#phase-settings #new-phase'); };
  const phNames = () => page.locator('#phase-settings tbody tr td:nth-child(2)').allTextContents();
  const phChecked = () => page.locator('#phase-settings input[name=active-phase-radio]:checked').evaluateAll(es => es.map(e => e.getAttribute('aria-label')));
@@ -1054,7 +1056,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 全体管理者には区画（ユーザー→プリセット→招待台帳の順）が出る。編集前は閲覧だけ
  await prGo();
- check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|招待リンク一覧'), 'サービス管理の区画順はユーザー→プリセット→プロフィールの追加設問→招待');
+ check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'サイトの基本設定|ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|招待リンク一覧'), 'サービス管理の区画順はサイトの基本設定→ユーザー→プリセット→プロフィールの追加設問→招待');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
  check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('まだ接続していません')), '案内文はプリセット接続済み・その他は未接続');
 
@@ -1177,7 +1179,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const sec = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === '演奏パートのプリセット');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
   const q = s => sec.querySelector(s), bar = document.querySelector('.edit-bar'), box = el => Math.round(el.getBoundingClientRect().width), tr = q('tbody tr');
-  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), row: tr ? [...tr.querySelectorAll('td')].map(td => [...td.children].map(c => c.tagName + '.' + c.className + (c.disabled ? '!' : '')).join('+')).join('/') : '',
+  return { index: [...document.querySelectorAll('#app > section:not(.site-identity):not(#unconnected-scope)')].indexOf(sec), shape: [...sec.children].map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), row: tr ? [...tr.querySelectorAll('td')].map(td => [...td.children].map(c => c.tagName + '.' + c.className + (c.disabled ? '!' : '')).join('+')).join('/') : '',
    bar: bar ? [...bar.children].map(c => c.tagName + '.' + c.className).join('|') : '',
    style: [sec, q('h2'), q('p.tiny'), q('#add-part-definition'), q('.table-wrap'), q('table'), q('thead th'), q('tbody td'), q('.order-grip'), q('.preset-name-edit'), q('.actions'), q('.actions button'), bar, bar?.querySelector('.actions'), bar?.querySelector('#commit-edit'), bar?.querySelector('#cancel-edit')].map(pick), widths: [sec, q('.table-wrap')].map(box) };
  });
@@ -1429,7 +1431,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const sec = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === 'プロフィールの追加設問');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth, c.borderBottomWidth, c.borderBottomColor]; };
   const q = s => sec.querySelector(s), art = q('article'), act = art?.querySelector('.actions'), btn = n => act?.children[n], box = el => Math.round(el.getBoundingClientRect().width);
-  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].map(c => c.tagName + '.' + c.className).filter((t, i, a) => t !== a[i - 1]).join('|'), item: art ? [...art.children].map(c => c.tagName + '.' + c.className).join('|') : '', buttons: act ? [...act.children].map(b => b.className).slice(0, 5).join('|') : '',
+  return { index: [...document.querySelectorAll('#app > section:not(.site-identity):not(#unconnected-scope)')].indexOf(sec), shape: [...sec.children].map(c => c.tagName + '.' + c.className).filter((t, i, a) => t !== a[i - 1]).join('|'), item: art ? [...art.children].map(c => c.tagName + '.' + c.className).join('|') : '', buttons: act ? [...act.children].map(b => b.className).slice(0, 5).join('|') : '',
    style: [sec, q('h2'), q('#add-profile-question'), art, art?.querySelector('strong'), art?.querySelector('p.tiny'), act, btn(0), btn(1), btn(2), btn(3), q('.danger:not([disabled])'), q('.order-grip')].map(pick), widths: [sec, art].map(box) };
  });
  for (const width of [390, 1440]) {

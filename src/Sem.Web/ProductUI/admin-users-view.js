@@ -3,7 +3,9 @@
 // 読み取り投影 /api/ui/admin/users と復旧API /api/admin/recovery/*（WP05 PR①）へ接続する（WP05 PR④b）。
 // 固定mockの account-management.js のDOM（表・role-tags・account-name・モーダルの fieldset／認証リセットの追加確認）を使い、模擬の保存・ブラウザー保存領域の利用は移植しない。
 // 同じ画面の「演奏パートのプリセット」（WP11 PR②）と「プロフィールの追加設問」（WP13 PR④）は、1つの編集モードで下書きにし、プリセット→プロフィール設問の順に別の要求で確定する。
-// 全体管理者の権限（WP22 PR②）は、同じ編集モードで表示名のモーダルから下書きにし、最後に「変更を保存」で POST /api/ui/admin/users/roles へ確定する（保存順：プリセット→プロフィールの追加設問→権限）。
+// 全体管理者の権限（WP22 PR②）は、同じ編集モードで表示名のモーダルから下書きにし、最後に「変更を保存」で POST /api/ui/admin/users/roles へ確定する。
+// サイト名・説明（WP22 PR④）は、見出しの直後の「サイトの基本設定」で同じ編集モードの下書きにし（入力のたびにヘッダーへ下書きプレビュー。サーバーへは送らない）、最初に POST /api/ui/site-settings へ確定する。
+// 保存順：サイト設定→プリセット→プロフィールの追加設問→権限。
 // プロフィール編集は未接続、アカウント削除は提供しない。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・コンソールへ出さず、
 // 復旧の操作は下書き・保存／取消の状態に触れない即時操作として扱う（他の未保存設定を確定せず、取消・再読込で取り消さない）。
 window.SemAdminUsers=(()=>{
@@ -26,7 +28,7 @@ window.SemAdminUsers=(()=>{
  const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function';
  let env=null,gen=0,controller=null,flow=null,notice='';
  // 演奏パートのプリセットの状態（編集モードの下書き・保存の状態）と、その編集モーダル。
- let site=null,pmodal=null,presetNotice='',questionNotice='',suppressUntil=0,helpCatalogue=null,helpTip=null;
+ let site=null,pmodal=null,presetNotice='',questionNotice='',siteNotice='',previewFn=null,siteTip=null,suppressUntil=0,helpCatalogue=null,helpTip=null;
 
  // ---- 読み取り投影 ----
  function valid(v){
@@ -65,15 +67,15 @@ window.SemAdminUsers=(()=>{
  function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
  // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
  // presets は {presets,version}（読取失敗は presetsFailed）、questions は {questions,version}（読取失敗は questionsFailed）。編集モード中は読み直さず（渡さず）、下書きを保つ。
- function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,presets,presetsFailed,questions,questionsFailed}){
-  env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};
+ function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,preview,siteSettings,siteSettingsFailed,presets,presetsFailed,questions,questionsFailed}){
+  env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};previewFn=typeof preview==='function'?preview:null;
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
   anchor.insertAdjacentHTML('afterend',failed||!v?failedPanel():panel(v));notice='';
   app.querySelector('#retry-admin-users')?.addEventListener('click',()=>reload());
   bindAccounts(app);
   const prev=app.querySelector('#admin-users-prev'),next=app.querySelector('#admin-users-next');
   if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
-  mountSite(app,presets,presetsFailed,questions,questionsFailed);
+  mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed);
  }
 
  function bindAccounts(root){root.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});}
@@ -96,12 +98,13 @@ window.SemAdminUsers=(()=>{
  const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?r:(r&3|8)).toString(16);});
  const qfresh=()=>({base:null,failed:false,draft:null,deleted:[],seq:0,unknown:false,pending:null,conflict:false});
  const rfresh=()=>({rows:new Map(),draft:new Map(),unknown:false,pending:null,conflict:false,rebuild:false});
- const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null,q:qfresh(),roles:rfresh()});
+ const sfresh=()=>({base:null,failed:false,draft:null,unknown:false,pending:null,conflict:false,errors:{}});
+ const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null,ss:sfresh(),q:qfresh(),roles:rfresh()});
  const toDraft=list=>list.map(p=>({key:p.id,id:p.id,name:p.name,category:p.category,orig:{name:p.name,category:p.category}}));
  const wire=d=>d.map(x=>({id:x.id,name:x.name.trim(),category:x.category}));
  const baseWire=b=>b.presets.map(x=>({id:x.id,name:x.name,category:x.category}));
  const dirty=()=>!!site?.draft&&JSON.stringify(wire(site.draft))!==JSON.stringify(baseWire(site.base));
- const anyUnknown=()=>!!site&&(site.unknown||site.q.unknown||site.roles.unknown);
+ const anyUnknown=()=>!!site&&(site.unknown||site.ss.unknown||site.q.unknown||site.roles.unknown);
  const locked=()=>!!site&&(site.busy||anyUnknown());
  // 保存前の事前検査（サーバーが最終判断）。問題が無ければ空文字。
  function listError(d){
@@ -132,21 +135,25 @@ window.SemAdminUsers=(()=>{
   return `<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2><p class="tiny muted">イベント作成時にコピーされます。変更しても既存イベントの定義は変わりません。</p>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${esc(presetNotice)}</p>`:''}${editing&&s.conflict?`<div class="actions"><button type="button" id="preset-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-part-definition" class="primary" type="button" ${lock?'disabled':''}>＋ 演奏パートを追加</button>`:''}<div class="table-wrap"><table><thead><tr><th>パート名</th><th>分類</th>${editing?'<th>操作</th>':''}</tr></thead><tbody>${presetRows(list,editing,lock)}</tbody></table></div>${list.length===0?'<p class="tiny muted" id="admin-presets-empty">プリセットはありません（イベントは追加パートだけでも作成できます）。</p>':''}</section>`;
  }
  const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
- function mountSite(app,presets,presetsFailed,questions,questionsFailed){
+ function mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed){
   if(!site)site=fresh();
   if(!site.editing){
+   const t=site.ss;t.base=siteSettings||null;t.failed=siteSettingsFailed===true||!siteSettings;t.draft=null;t.errors={};t.conflict=false;t.pending=null;
    site.base=presets||null;site.failed=presetsFailed===true||!presets;site.draft=null;
    const q=site.q;q.base=questions||null;q.failed=questionsFailed===true||!questions;q.draft=null;q.deleted=[];
   }
   const users=app.querySelector('#admin-users');if(!users)return;
   users.insertAdjacentHTML('afterend',(site.failed?presetFailedPanel():presetPanel())+(site.q.failed?questionFailedPanel():questionPanel()));
-  presetNotice='';questionNotice='';
+  const heading=app.querySelector('.heading');
+  /* サイトの基本設定は固定mockと同じく見出しの直後。 */
+  heading?.insertAdjacentHTML('afterend',site.ss.failed?siteFailedPanel():sitePanel());
+  presetNotice='';questionNotice='';siteNotice='';
+  app.querySelector('#retry-admin-site-settings')?.addEventListener('click',()=>env.reload());
   app.querySelector('#retry-admin-presets')?.addEventListener('click',()=>env.reload());
   app.querySelector('#retry-admin-profile-questions')?.addEventListener('click',()=>env.reload());
-  bindPresets();bindQuestions();
-  const heading=app.querySelector('.heading');
-  if(site.editing){mountBar();lockOthers();site.roles.rebuild=true;paintAccounts();paintBar();}
-  else if(!site.failed&&!site.q.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定を編集</button>');$('#begin-site').onclick=enter;}
+  bindPresets();bindQuestions();bindSite();
+  if(site.editing){mountBar();lockOthers();site.roles.rebuild=true;paintAccounts();paintBar();previewNow();}
+  else if(!site.failed&&!site.q.failed&&!site.ss.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定を編集</button>');$('#begin-site').onclick=enter;}
  }
  function bindPresets(){
   const root=$('#admin-presets');if(!root||!site?.editing)return;
@@ -171,10 +178,10 @@ window.SemAdminUsers=(()=>{
  }
  // 区画（プリセット・プロフィールの追加設問）を、現在の状態で描き直す。
  function replacePanels(){
-  for(const [sel,html] of [['#admin-presets',presetPanel],['#admin-profile-questions',questionPanel]]){
-   const old=$(sel);if(!old)continue;const t=document.createElement('template');t.innerHTML=html();old.replaceWith(t.content.firstElementChild);
+  for(const [sel,html] of [['#admin-site-settings',sitePanel],['#admin-presets',presetPanel],['#admin-profile-questions',questionPanel]]){
+   const old=$(sel);if(!old||sel==='#admin-site-settings'&&(site.ss.failed||!site.ss.base))continue;const t=document.createElement('template');t.innerHTML=html();old.replaceWith(t.content.firstElementChild);
   }
-  bindPresets();bindQuestions();
+  bindPresets();bindQuestions();bindSite();
  }
  // 下書きの変更後に、区画と編集barを描き直す。focus は描き直し後に戻す先のセレクター。
  function sync(focus){
@@ -183,7 +190,7 @@ window.SemAdminUsers=(()=>{
   replacePanels();paintAccounts();paintBar();
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
  }
- const IDLE='プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替えと、全体管理者の権限の付与・解除は下書きです。「変更を保存」で、プリセット、プロフィールの追加設問、権限の順に確定します。サイト名・テーマ・招待の無効化・メンバー編集は未接続です。';
+ const IDLE='サイト名・説明の入力、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替え、全体管理者の権限の付与・解除は下書きです。「変更を保存」で、サイト設定、プリセット、プロフィールの追加設問、権限の順に確定します。テーマ・招待の無効化・メンバー編集は未接続です。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
   const bar=document.createElement('div');bar.className='edit-bar';
@@ -193,7 +200,7 @@ window.SemAdminUsers=(()=>{
  function paintBar(){
   const s=site,label=$('#dirty-label'),commit=$('#commit-edit'),cancel=$('#cancel-edit'),status=$('#edit-status');
   if(!s?.editing||!label||!commit)return;
-  const dirtyParts=[dirty()&&'プリセット',qDirty()&&'プロフィールの追加設問',rDirty()&&'権限'].filter(Boolean),unknown=anyUnknown();
+  const dirtyParts=[ssDirty()&&'サイト設定',dirty()&&'プリセット',qDirty()&&'プロフィールの追加設問',rDirty()&&'権限'].filter(Boolean),unknown=anyUnknown();
   label.textContent=s.busy?'保存しています':unknown?'保存結果を確認できていません':dirtyParts.length?dirtyParts.join('・')+'に未保存の変更があります':'変更はありません';
   commit.disabled=!(dirtyParts.length||unknown)||s.busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
   status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
@@ -203,19 +210,21 @@ window.SemAdminUsers=(()=>{
   const root=env.app;
   root.querySelectorAll('#admin-users button:not(.account-name),.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
   const scope=root.querySelector('#unconnected-scope');
-  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、プリセット・プロフィールの追加設問・全体管理者の権限だけを下書きにできます。アカウントの復旧・ページ送りと招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。サイト名・テーマ・招待の無効化・メンバー編集は未接続です。</p>');
+  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、サイト名・説明・プリセット・プロフィールの追加設問・全体管理者の権限だけを下書きにできます。アカウントの復旧・ページ送りと招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。テーマ・招待の無効化・メンバー編集は未接続です。</p>');
  }
  function enter(){
-  if(!site||site.editing||site.failed||!site.base||site.q.failed||!site.q.base||dialog().open)return;
-  Object.assign(site,{editing:true,draft:toDraft(site.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';
+  if(!site||site.editing||site.failed||!site.base||site.q.failed||!site.q.base||site.ss.failed||!site.ss.base||dialog().open)return;
+  Object.assign(site,{editing:true,draft:toDraft(site.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';siteNotice='';
+  Object.assign(site.ss,{draft:{name:site.ss.base.name,description:site.ss.base.description},unknown:false,conflict:false,pending:null,errors:{}});
   Object.assign(site.q,{draft:toQDraft(site.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
   site.roles=rfresh();site.roles.rows=new Map(env.users.map(u=>[u.id,{...u}])); // 期待値（expectedIsAdmin）は、ここで読み込んだ時点の値
-  $('#begin-site')?.remove();mountBar();lockOthers();sync('#add-part-definition');
+  $('#begin-site')?.remove();mountBar();lockOthers();sync('#site-name');previewNow();
  }
  // 編集モードを終える。下書きを捨て、最新の保存済みの内容を読み直す（reload が全体を描き直す）。
  function leave(){
   if(!site)return;site.editing=false;site.draft=null;site.pending=null;site.unknown=false;site.conflict=false;site.note=null;
   Object.assign(site.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});site.roles=rfresh();
+  Object.assign(site.ss,{draft:null,unknown:false,conflict:false,pending:null,errors:{}});previewFn?.(null,site.ss.base); // 下書きのプレビューを確定値へ戻す
   document.querySelector('.edit-bar')?.remove();
   if(site.base&&site.q.base)replacePanels();
   env?.reload();
@@ -311,6 +320,11 @@ window.SemAdminUsers=(()=>{
  function parts(){
   const s=site,q=s.q;
   return [
+   // サイト設定は最初（保存順：サイト設定→プリセット→プロフィールの追加設問→権限）。送るのは名前・説明だけ（trim後）。期待値は編集モードの読込時の版。
+   {label:'サイト設定',st:s.ss,dirty:ssDirty,check:ssCheck,messages:SF,
+    build:()=>JSON.stringify({operationId:uuid(),expectedVersion:s.ss.base.version,...ssWire(s.ss.draft)}),post:b=>postJson('/api/ui/site-settings',b),
+    apply:ssApply,onBlock:ssBlock,onField:ssField,focus:code=>code==='name'?'#site-name':'#site-subtitle',
+    conflict:r=>r.json?.code==='siteVersion'?SF.siteVersion:null},
    {label:'プリセット',st:s,dirty,check:()=>listError(s.draft),messages:PF,
     build:()=>JSON.stringify({operationId:uuid(),version:s.base.version,presets:wire(s.draft)}),post:b=>postJson('/api/ui/part-presets',b),
     apply:r=>{
@@ -338,12 +352,12 @@ window.SemAdminUsers=(()=>{
   ];
  }
  async function commit(){
-  const s=site;if(!s?.editing||s.busy||!(dirty()||qDirty()||rDirty()||anyUnknown()))return;
+  const s=site;if(!s?.editing||s.busy||!(ssDirty()||dirty()||qDirty()||rDirty()||anyUnknown()))return;
   const list=parts();
   // 事前検査（サーバーが最終判断）。結果不明の再送は、検査済みの同じ内容をそのまま送る。
   for(const p of list){
    if(p.st.unknown&&p.st.pending||!p.dirty())continue;
-   const code=p.check();if(code){s.note={text:`${p.label}：${p.messages[code]} 下書きは保持しています。`,error:true};paintBar();return;}
+   const code=p.check();if(code){s.note={text:`${p.label}：${p.messages[code]} 下書きは保持しています。`,error:true};if(p.onBlock){p.onBlock(code);sync(p.focus?.(code)||null);}else paintBar();return;}
   }
   s.busy=true;s.note=null;sync(null);
   const saved=[];
@@ -359,7 +373,7 @@ window.SemAdminUsers=(()=>{
    const rest=list.slice(i+1).filter(x=>x.dirty()).map(x=>x.label);
    const prefix=(saved.length?`${saved.join('・')}は保存済みです。`:'')+(rest.length?`${rest.join('・')}は送信していません（未保存）。`:'');
    const fail=(text,extra)=>{st.unknown=false;st.pending=null;Object.assign(st,extra||{});s.note={text:`${p.label}：${text} ${prefix}下書きは保持しています。`.replace(/\s+/g,' '),error:true};sync(null);};
-   if(r.status===400)return fail(p.messages[r.json?.code]||p.messages.body);
+   if(r.status===400){p.onField?.(r.json?.code);return fail(p.messages[r.json?.code]||p.messages.body);}
    if(r.status===403)return fail('この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。');
    if(r.status===409){
     const text=p.conflict(r);
@@ -373,6 +387,7 @@ window.SemAdminUsers=(()=>{
   // すべて保存できた。編集モードを終え、最新の保存済みの内容を読み直す。
   s.busy=false;Object.assign(s,{editing:false,draft:null,pending:null,unknown:false,conflict:false,note:null});
   Object.assign(s.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});
+  Object.assign(s.ss,{draft:null,unknown:false,conflict:false,pending:null,errors:{}});previewFn?.(null,s.ss.base); // 保存した値が確定値（読み直しで取り直す）
   const demoted=s.roles.selfDemoted===true;s.roles=rfresh();
   document.querySelector('.edit-bar')?.remove();replacePanels();
   if(demoted)notice=''; // 自分の権限を解除して保存できた。読み直すと全体管理者でないため、サービス管理の表示は権限なしの案内になる
@@ -399,6 +414,98 @@ window.SemAdminUsers=(()=>{
   for(const p of latest.presets)if(!have.has(p.id)&&!old.has(p.id))next.push(toDraft([p])[0]); // 他の操作で追加された項目
   Object.assign(s,{draft:next,base:latest,busy:false,conflict:false,pending:null,note:{text:'最新のプリセットを読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
   sync('#add-part-definition');
+ }
+
+ // ---- サイト設定（WP22 PR④） ----
+ const SITE_DEFAULT='SESSION ROOM',SITE_NAME_MAX=60,SITE_DESC_MAX=80;
+ const SITE_HELP={name:'ヘッダーとブラウザのタイトルに表示するサイト名です。60文字以内で指定してください。',description:'ヘッダーのサイト名の下に表示する短い説明です。80文字以内で指定できます。'};
+ // 固定mock（site-ui.js）のtoast文言と同じ。項目別の固定文言（サーバーの 400 の code と対応。入力値は含めない）。
+ const SITE_TOAST='サイト名は必須です（60文字以内）。表示説明は80文字以内です。';
+ const SF={
+  name:'サイト名は必須です（60文字以内）。使えない文字（制御文字など）は入力できません。',description:'表示説明は80文字以内です。使えない文字（制御文字など）は入力できません。',
+  body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',
+  siteVersion:'サイト設定は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。'
+ };
+ const BADCHAR=/[\p{Cc}\p{Cf}]/u,points=t=>[...t].length;
+ const ssWire=d=>({name:d.name.trim(),description:d.description.trim()});
+ const ssDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(t.draft.name.trim()!==t.base.name||t.draft.description.trim()!==t.base.description);};
+ // 保存前の事前検査（サーバーが最終判断）。項目別の問題。
+ function ssProblems(d){
+  const n=d.name.trim(),m=d.description.trim(),r={};
+  if(n.length===0||points(n)>SITE_NAME_MAX||BADCHAR.test(n)||LONE.test(n))r.name=SF.name;
+  if(points(m)>SITE_DESC_MAX||BADCHAR.test(m)||LONE.test(m))r.description=SF.description;
+  return r;
+ }
+ const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':'';};
+ function ssBlock(){const t=site.ss;t.errors=ssProblems(t.draft);toast(SITE_TOAST);}
+ function ssField(code){if(code==='name'||code==='description')site.ss.errors={[code]:SF[code]};}
+ function toast(message){const t=$('#toast');if(!t)return;t.textContent=message;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>{t.style.display='none';},4000);}
+ // 成功応答の検査：送った名前・説明と同じ値で、版が進んだ応答だけを受け入れる。違う形の200は結果不明として扱う。
+ function ssApply(r){
+  const t=site.ss;let sent;try{sent=JSON.parse(t.pending);}catch{return false;}
+  const v=r.json;
+  if(!(r.status===200&&keys(v,'description,name,version')&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
+  const saved={name:v.name,description:v.description,version:v.version};
+  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description},pending:null,unknown:false,conflict:false,errors:{}});
+  siteNotice='サイト名・説明を保存しました。';previewFn?.({name:saved.name||SITE_DEFAULT,description:saved.description},saved);return true;
+ }
+ async function readSiteSettings(signal){
+  const r=await fetch('/api/ui/site-settings/editor',{cache:'no-store',credentials:'same-origin',signal});
+  if(r.status===401){const e=Error('unauthorized');e.unauthorized=true;throw e;}
+  if(!r.ok)throw Error('site-settings');
+  const t=await r.text();if(t.length>4096)throw Error('site-settings');
+  const v=JSON.parse(t);
+  if(!keys(v,'description,name,version')||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
+  return {name:v.name,description:v.description,version:v.version};
+ }
+ // 下書きをヘッダーのブランドへ重ねる（サーバーへは送らない・保存しない）。編集中でなければ何もしない。
+ function previewNow(confirmed){
+  if(!previewFn||!site?.editing||!site.ss.draft)return;
+  const d=ssWire(site.ss.draft);previewFn({name:d.name||SITE_DEFAULT,description:d.description},confirmed);
+ }
+ // 固定mock（site-ui.js）の最終DOM（見出し→form-grid（サイト名・表示説明）→説明文）と同じ骨格。入力説明（?）は固定mockの annotate が付ける構造（文言は data-extra-text）。固定mock側は説明文の辞書に項目がなく表示の有無が読込の順序で揺れるため、製品側は常に表示し、?ボタンの操作でフロートの説明を出す。通知・競合時の「最新を読み込む」・項目別のエラーだけを製品側で足す。
+ function sitePanel(){
+  const {esc}=env,t=site.ss,editing=site.editing,lock=locked(),d=editing?t.draft:t.base,off=!editing||lock;
+  const field=(id,name,label,key,required,max)=>{
+   const err=editing?t.errors[key]:'';
+   return `<label data-field-extra="${esc(SITE_HELP[key])}" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status${required?' required':''}"${off?' hidden':''}>${required?'必須':'任意'}</span></span><span class="field-help" data-extra-text="${esc(SITE_HELP[key])}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><input id="${id}" name="${name}"${required?' required':''} maxlength="${max}" value="${esc(d[key])}" ${off?'disabled':''}${err?` aria-invalid="true" aria-describedby="site-error-${key}"`:''}>${err?`<span class="error tiny" id="site-error-${key}" data-site-error="${key}" role="alert">${esc(err)}</span>`:''}</label>`;
+  };
+  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p></section>`;
+ }
+ const siteFailedPanel=()=>`<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${env.esc(siteNotice)}</p>`:''}<p role="alert">サイト設定を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。空の設定という意味ではありません。</p><button type="button" id="retry-admin-site-settings">再読み込み</button></section>`;
+ function hideSiteHelp(){siteTip?.remove();siteTip=null;document.querySelectorAll('#admin-site-settings [aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'));}
+ function showSiteHelp(button){
+  hideSiteHelp();const message=button.closest('.field-help')?.dataset.extraText;if(!message)return;
+  siteTip=document.createElement('div');siteTip.id='site-field-help';siteTip.className='help-float';siteTip.setAttribute('role','tooltip');siteTip.textContent=message;document.body.append(siteTip);
+  const r=button.getBoundingClientRect(),t=siteTip.getBoundingClientRect();siteTip.style.left=Math.max(8,Math.min(r.left,innerWidth-t.width-8))+'px';siteTip.style.top=(r.bottom+8+t.height>innerHeight?Math.max(8,r.top-t.height-8):r.bottom+8)+'px';button.setAttribute('aria-describedby',siteTip.id);
+ }
+ function bindSite(){
+  const root=$('#admin-site-settings');if(!root)return;
+  for(const hint of root.querySelectorAll('.field-help')){const b=hint.querySelector('button');b.onclick=e=>{e.preventDefault();showSiteHelp(b);};b.onfocus=()=>showSiteHelp(b);b.onmouseenter=()=>showSiteHelp(b);b.onmouseleave=hideSiteHelp;b.onblur=hideSiteHelp;}
+  if(!site?.editing||site.ss.failed)return;
+  const name=$('#site-name'),desc=$('#site-subtitle'),reload=$('#site-reload');if(reload)reload.onclick=reloadSite;
+  const input=key=>()=>{
+   const t=site.ss;if(!site.editing||locked()||!t.draft)return;
+   t.draft.name=name.value;t.draft.description=desc.value;
+   if(t.errors[key]){delete t.errors[key];$(`#site-error-${key}`)?.remove();(key==='name'?name:desc).removeAttribute('aria-invalid');}
+   previewNow();paintBar();
+  };
+  name.oninput=input('name');desc.oninput=input('description');
+ }
+ // 他の画面・操作で版が進んだとき、明示的に最新（GET）を読み込み、下書きを重ねる（自動では上書きしない）。触っていない項目だけ最新の値にする。
+ async function reloadSite(){
+  const s=site;if(!s?.editing||locked())return;
+  s.busy=true;sync(null);let latest;
+  try{latest=await readSiteSettings();}catch(e){
+   if(site!==s||!s.editing)return;s.busy=false;
+   if(e.unauthorized){env.unauthorized();return;}
+   s.note={text:'最新のサイト設定を読み込めませんでした。下書きは保持しています。時間をおいてもう一度お試しください。',error:true};sync(null);return;
+  }
+  if(site!==s||!s.editing)return;
+  const t=s.ss,b=t.base,d=t.draft;
+  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description},conflict:false,pending:null,errors:{}});
+  Object.assign(s,{busy:false,note:{text:'最新のサイト設定を読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
+  sync('#site-name');previewNow(latest);
  }
 
  // ---- プロフィールの追加設問（WP13 PR④） ----
@@ -829,8 +936,8 @@ window.SemAdminUsers=(()=>{
   if(f.changed)env?.reload();
   if(f.origin?.isConnected)f.origin.focus({preventScroll:true});
  }
- function reset(){gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';questionNotice='';helpTip?.remove();helpTip=null;}
+ function reset(){previewFn?.(null,null);hideSiteHelp();gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';questionNotice='';helpTip?.remove();helpTip=null;}
  // サービス管理を離れたとき（別の経路への移動）。編集中の下書きと保存の状態を捨てる。
- function discard(){if(site){site=null;presetNotice='';questionNotice='';}pmodal=null;}
- return Object.freeze({valid,read,readPresets,readQuestions,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
+ function discard(){previewFn?.(null,null);hideSiteHelp();if(site){site=null;presetNotice='';questionNotice='';siteNotice='';}pmodal=null;}
+ return Object.freeze({valid,read,readSiteSettings,readPresets,readQuestions,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
 })();
