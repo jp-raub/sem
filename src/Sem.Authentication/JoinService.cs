@@ -254,8 +254,13 @@ public sealed class JoinService(
 
     // ---- 3. 登録用セッションの検証（status・options・complete 共通）-----------------------------
 
-    /// <summary>登録用セッションの行・ユーザー状態・stamp・招待を毎回確認する。1つでも外れたらnull（理由は区別しない）。</summary>
-    public async Task<JoinEnrollmentView?> ValidateAsync(JoinEnrollmentClaims c, CancellationToken ct)
+    /// <summary>
+    /// 登録用セッションの行・ユーザー状態・stamp・招待を毎回確認する。1つでも外れたらnull（理由は区別しない）。
+    /// <paramref name="checkInvitation"/> を false にすると招待の使用可否（満員・期限・失効）だけを省く。
+    /// complete の入口専用：満員・失効の最終判定はIMMEDIATEトランザクション内（CompleteAsync）に任せ、
+    /// 並行完了の敗者が到着順で401にも400にもならず、常に400（一様な拒否）になるようにする。
+    /// </summary>
+    public async Task<JoinEnrollmentView?> ValidateAsync(JoinEnrollmentClaims c, CancellationToken ct, bool checkInvitation = true)
     {
         var now = Now; var hash = Hash(EnrollmentPurpose, c.Nonce);
         var expires = await db.EmailTickets.AsNoTracking().Where(t => t.Hash == hash && t.UserId == c.UserId && !t.Used && t.Expires > now)
@@ -265,8 +270,11 @@ public sealed class JoinService(
             .Select(u => new { u.Id, u.UserName, u.DisplayName, u.Enabled, u.EmailConfirmed, u.Bootstrap, u.InvitationId, u.SecurityStamp }).SingleOrDefaultAsync(ct);
         if (user is null || user.Enabled || user.EmailConfirmed || user.Bootstrap || user.SecurityStamp != c.Stamp || user.UserName is null ||
             await db.UserPasskeys.AnyAsync(p => p.UserId == c.UserId, ct)) return null;
-        var invitation = user.InvitationId is null ? null : await db.Invitations.AsNoTracking().SingleOrDefaultAsync(i => i.Id == user.InvitationId, ct);
-        if (!Usable(invitation, now)) return null;
+        if (checkInvitation)
+        {
+            var invitation = user.InvitationId is null ? null : await db.Invitations.AsNoTracking().SingleOrDefaultAsync(i => i.Id == user.InvitationId, ct);
+            if (!Usable(invitation, now)) return null;
+        }
         return new JoinEnrollmentView(user.Id, user.UserName, user.DisplayName, DateTimeOffset.FromUnixTimeSeconds(expires.Value));
     }
 

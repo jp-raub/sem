@@ -40,9 +40,10 @@
 ```
 
 - トークンは平文保存せず、SHA-256大文字16進で保存する。用途接頭辞（`join-email:`／`join-enroll:`）で分離し、取り違えを拒否する。
-- 登録用Cookie `__Host-SEM-Enrollment` は別の認証スキーム（`SEM.Enrollment`）。Strict・Secure・HttpOnly・非永続・延長なし。claimはuserId・nonce・stamp。既定スキーム（Application）からは見えず、業務APIに入れない。status／options／completeの中で、行・ユーザー状態・stamp・招待を**毎回**DBで確認する。
+- 登録用Cookie `__Host-SEM-Enrollment` は別の認証スキーム（`SEM.Enrollment`）。Strict・Secure・HttpOnly・非永続・延長なし。claimはuserId・nonce・stamp。既定スキーム（Application）からは見えず、業務APIに入れない。status／options／completeの中で、行・ユーザー状態・stampを**毎回**DBで確認する。招待の使用可否（期限・満員・無効・失効）もstatus／optionsでは毎回確認するが、completeの入口では省く（下記）。
 - 招待は開始時・確認時・完了直前に確認する（期限・満員・無効・緊急失効）。既に登録済みのユーザーには影響しない。
 - `complete` は1つの `BEGIN IMMEDIATE` トランザクションで、①登録用セッションの条件付き消費 ②ユーザーの条件付き有効化（`Enabled=0`の行だけ、stamp更新）③招待の条件付き`Uses+1`（`Uses<Limit`ほか）④パスキーとプロフィール行の保存を行い、**どれか1つでも0行・失敗なら全体をロールバック**する。容量1の招待へ2人が同時に完了しても成功は1人だけ。
+- **completeの拒否応答**：入口のセッション検証（`ValidateAsync(..., checkInvitation:false)`）は招待の満員・期限・失効を見ない。stamp・nonce・ユーザー状態の不一致は従来どおり`401`。招待が満員・期限切れ・失効の場合の最終判定はトランザクション内（再確認と`Uses`の条件付きUPDATE）だけで行い、**到着順によらず`400`（一様な拒否）**になる。以前は勝者のコミット後に敗者が入口で満員を見ると`401`、前なら`400`と分かれていた。
 - 読み方（reading）は完了まで保持する場所が他に無いため、`start`で`UserProfiles`へ置き、`complete`で確定する（新規テーブルを作らない）。
 - パスキーはUV必須（`IdentityPasskeyOptions.UserVerificationRequirement=required`、完了時にも`IsUserVerified`を確認）。`PasskeyAttestationResult.UserEntity.Id`が登録用セッションのユーザーと一致しなければ拒否する。
 
