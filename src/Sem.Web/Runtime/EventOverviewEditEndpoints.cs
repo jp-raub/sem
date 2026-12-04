@@ -20,6 +20,7 @@ public static class EventOverviewEditEndpoints
     const string Unprocessable = "保存済みのイベントを確認できないため保存できません。管理者へ確認してください。";
     const string Throttled = "時間をおいてお試しください。";
     const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
+    const string ProgressStarted = "当日進行が始まっているため、開始日時・開場日時は変更できません。";
     const string Conflict = "概要は他の操作で更新されています。最新の内容を読み込み直して確認してください。";
 
     public static void MapSemEventOverviewEdit(this WebApplication app) =>
@@ -85,6 +86,7 @@ public static class EventOverviewEditEndpoints
                     break;
                 case EventOverviewSaveStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;
+                    if (r.Code == "progressStarted") { await c.Response.WriteAsJsonAsync(new { error = ProgressStarted, code = r.Code }, c.RequestAborted); break; }
                     await c.Response.WriteAsJsonAsync(new { error = Conflict, currentVersion = r.CurrentVersion, currentThemeVersion = r.CurrentThemeVersion }, c.RequestAborted);
                     break;
                 case EventOverviewSaveStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;

@@ -1149,4 +1149,17 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='ProgressShorteningService.cs': continue
     assert 'ShorteningOperations.Add' not in source_file.read_text() and 'new ShorteningOperation' not in source_file.read_text() and 'ShorteningOperations.Update' not in source_file.read_text(), source_file  # ShorteningOperationsを書く経路は承認サービスだけ
 assert all((root/('tests/Sem.Progress.Checks/'+n)).exists() for n in ('ShorteningChecks.cs','ShorteningConcurrencyChecks.cs','ShorteningLimitChecks.cs')) and all(n in (root/'tests/Sem.Progress.Checks/Program.cs').read_text() for n in ('ShorteningChecks.RunAsync','ShorteningConcurrencyChecks.RunAsync','ShorteningLimitChecks.RunAsync')) and 'shortening/approve' in (root/'docs/ui/EVENT-PROGRESS-CONNECTION.ja.md').read_text()  # 検査・文書が追随している
+# 当初計画の保護（WP20 PR⑤）。進行状態（EventProgressStates）の行がある後は、タイムテーブル保存と概要の開始・開場の変更を409 progressStartedで拒否する。
+# 判定は同じBEGIN IMMEDIATEトランザクション内・冪等の再送の照合より後・版の照合より先。読むだけ（EventProgressStatesへ書かない）で、Sem.Storageは変更しない。
+tt_service=(web/'Runtime/EventTimetableEditService.cs').read_text()
+ov_service=(web/'Runtime/EventOverviewEditService.cs').read_text()
+assert 'EventProgressStates.AsNoTracking().AnyAsync' in tt_service and 'Conflict("progressStarted")' in tt_service
+assert tt_service.index('previous.Count > 0')<tt_service.index('Conflict("progressStarted")')<tt_service.index('Conflict("timetableVersion", currentVersion)')  # 冪等の再送より後・版の照合より先
+assert 'EventProgressStates.AsNoTracking().AnyAsync' in ov_service and 'Code: "progressStarted"' in ov_service
+assert ov_service.index('SameContent(e, input) && themeSame')<ov_service.index('Code: "progressStarted"')<ov_service.index('if (versionMismatch) throw')  # 同上（概要は開始・開場を変える保存だけ）
+assert 'SameInstant(e.ScheduledDate, input.ScheduledDate) && SameInstant(e.OpensAt, input.OpensAt)' in ov_service  # 開始・開場を変えない保存は拒否しない
+for guarded in (tt_service, ov_service):
+    assert 'EventProgressStates.Add' not in guarded and 'EventProgressStates.Remove' not in guarded and 'ExecuteDelete' not in guarded.split('EventProgressStates')[1][:200]  # 読むだけ
+assert 'progressStarted' in (web/'Runtime/EventTimetableEditEndpoints.cs').read_text() and 'progressStarted' in (web/'Runtime/EventOverviewEditEndpoints.cs').read_text()
+assert 'ProtectChecks.RunAsync' in (root/'tests/Sem.Progress.Checks/Program.cs').read_text() and (root/'tests/Sem.Progress.Checks/ProtectChecks.cs').exists() and 'progressStarted' in (root/'docs/ui/EVENT-PROGRESS-CONNECTION.ja.md').read_text()  # 検査・文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

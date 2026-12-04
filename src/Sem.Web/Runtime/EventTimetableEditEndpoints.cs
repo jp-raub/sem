@@ -22,6 +22,7 @@ public static class EventTimetableEditEndpoints
     const string VersionConflict = "タイムテーブルは他の操作で更新されています。最新の内容を読み込み直して確認してください。";
     const string RegisteredPart = "登録者がいるパートはOFFにできません。先に登録を解除してください。";
     const string RegisteredSong = "登録者がいる曲は削除できません。先に登録を解除してください。";
+    const string ProgressStarted = "当日進行が始まっているため、タイムテーブルは変更できません。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。タイムテーブルの内容を確認してから開き直してください。";
 
     public static void MapSemEventTimetable(this WebApplication app)
@@ -127,6 +128,7 @@ public static class EventTimetableEditEndpoints
                     await c.Response.WriteAsJsonAsync(r.Code switch
                     {
                         "operationId" => new { error = OperationConflict, code = (string?)r.Code, currentVersion = (string?)null },
+                        "progressStarted" => new { error = ProgressStarted, code = (string?)r.Code, currentVersion = (string?)null },
                         "registered-part" => new { error = RegisteredPart, code = (string?)r.Code, currentVersion = (string?)null },
                         "registered-song" => new { error = RegisteredSong, code = (string?)r.Code, currentVersion = (string?)null },
                         _ => new { error = VersionConflict, code = (string?)r.Code, currentVersion = r.CurrentVersion }

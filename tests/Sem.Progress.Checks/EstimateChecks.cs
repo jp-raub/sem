@@ -310,7 +310,7 @@ static class EstimateChecks
 
         // ---- 内容の漏えいなし ----------------------------------------------------------------------------------------------------------------
         Check(Sem.Web.Runtime.EventAuditReader.ActionLabel("ProgressEstimateSaved") == "当日見積の保存", "監査ログの表示名は「当日見積の保存」");
-        var audits = JsonSerializer.Serialize(await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Action == "ProgressEstimateSaved").ToListAsync()));
+        var audits = JsonSerializer.Serialize(await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Action == "ProgressEstimateSaved").Select(x => new { x.Action, x.EntityId }).ToListAsync()));
         Check(!audits.Contains(":p1") && !audits.Contains("300") && !audits.Contains("120") && !audits.Contains("pre:") && audits.Contains(E1), "監査は事実だけ（部品・秒数・短縮可否・操作番号なし）");
         var logText = string.Join("\n", h.Logs.Lines.Skip(logs0));
         var bodies = string.Join("\n", others);

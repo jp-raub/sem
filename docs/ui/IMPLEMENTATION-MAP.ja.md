@@ -317,3 +317,7 @@ node scripts/ui-inventory-browser.cjs
 ## 短縮案と承認API（WP20 PR④）
 
 [当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md)。管理者投影の `GET …/progress` に `proposal{token,target,delaySeconds,absorbedSeconds,remainingSeconds,cuts[]}` を追加した（表示だけで何も書かない。参加者投影には出さない）。`POST /api/ui/events/{id}/progress/shortening/approve`（全体管理者・担当管理者だけ。入力は `{operationId, expectedVersion, proposalToken}` の3項目。非担当・不明は同じ404、ユーザー別10回/分・IP別120回/分）を、既存の `AddSemProgress`／`MapSemProgress` の登録へ追加した（実認証モードだけ）。短縮案は目標（終了予定、なければ当初最終終了）に対する遅れを、先頭の行から順に、曲は準備だけ・進行は所要時間だけ（最短時間の範囲・繰上げ段差を考慮した二分探索）で削る。開場・記録済みの点がある行・許可なしの行は対象外で、**曲の演奏は短縮しない**。承認は `BEGIN IMMEDIATE` 内で 冪等（`sha:`）→ 422 → 409 `notEventDay`／`versionChanged` → 再計算してtoken照合（不一致は409 `proposalChanged`）→ 削る枠なしは409 `noCuts` → 見積へ反映（準備は `PrepSeconds` の明示秒、進行は `DurationSeconds`）＋初回の凍結／版+1＋`ShorteningOperations`（`Approve`）＋監査（「短縮案の承認」）。承認後も health（当初計画との比較）・当初計画は変わらない。新migrationなし（`Sem.Storage` 変更なし）。**UIは未接続**。検査は `dotnet run --project tests/Sem.Progress.Checks -c Release`。
+
+## 当初計画の保護（WP20 PR⑤）
+
+[当日進行の接続](EVENT-PROGRESS-CONNECTION.ja.md#pr⑤当初計画の保護)。進行状態（`EventProgressStates`）の行がある後は、`POST /api/ui/events/{id}/timetable` を常に、`POST /api/ui/events/{id}/overview` を開始日時・開場日時を変える保存のときだけ、`409 {code:"progressStarted"}`（固定の日本語文言）で拒否する。判定は保存と同じ `BEGIN IMMEDIATE` 内で、冪等の再送の照合より後・版の照合より先（開始前に成功した保存の再送は元の結果を返す）。概要の他項目は開始後も保存できる。migration・`Sem.Storage` の変更なし。サーバーと合成検査（`tests/Sem.Progress.Checks`）まで。**UIは未変更**で、現行の409表示では結果不明の案内になるため、編集画面側で `progressStarted` を専用に扱う文言を後続のUI PRで足す（提案は接続文書）。

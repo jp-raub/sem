@@ -233,15 +233,23 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         var themeVersion = theme?.RowVersion ?? 0;
         var next = input.ExpectedVersion + 1;
 
-        if (e!.RowVersion != input.ExpectedVersion || themeVersion != input.ExpectedThemeVersion)
+        var versionMismatch = e!.RowVersion != input.ExpectedVersion || themeVersion != input.ExpectedThemeVersion;
+        if (versionMismatch)
         {
             // 再送：概要の版が期待値+1で内容が一致し、配色も（変更なしの据え置き、または+1済みで）一致するときだけ、書かずに同じ結果を返す。
             var themeSame = theme is null ? input.ThemeId is null && input.Mode is null : theme.ThemeId == input.ThemeId && theme.Mode == input.Mode;
             var themeVersionOk = themeVersion == input.ExpectedThemeVersion || themeVersion == input.ExpectedThemeVersion + 1;
             if (e.RowVersion == next && SameContent(e, input) && themeSame && themeVersionOk)
                 return new(EventOverviewSaveStatus.Ok, Saved(e, e.RowVersion, themeVersion, theme?.ThemeId, theme?.Mode));
-            throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
         }
+
+        // 当初計画の保護（WP20 PR⑤）：進行状態の行がある（記録・見積・承認が始まった）後は、開始日時・開場日時を変える保存だけを拒否する（他の項目は保存できる）。
+        // 冪等の再送より後・版の照合より先。BEGIN IMMEDIATE のトランザクション内で判定するので、記録との同時実行も直列化される。内容は応答へ含めない。
+        if (!(SameInstant(e.ScheduledDate, input.ScheduledDate) && SameInstant(e.OpensAt, input.OpensAt)) &&
+            await db.EventProgressStates.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct))
+            throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion, Code: "progressStarted"));
+
+        if (versionMismatch) throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
 
         // 現在の状態に依存する検査（版が一致したときだけ）。
         if (e.PlannedEndAt is not null && EventListReader.Instant(e.PlannedEndAt) is { } plannedEnd && input.ScheduledDate > plannedEnd)

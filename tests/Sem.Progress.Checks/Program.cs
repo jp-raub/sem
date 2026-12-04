@@ -12,4 +12,5 @@ await EstimateLimitChecks.RunAsync();
 await ShorteningChecks.RunAsync(); // WP20 PR④：短縮案と承認API
 await ShorteningConcurrencyChecks.RunAsync();
 await ShorteningLimitChecks.RunAsync();
-Console.WriteLine($"当日進行の読取API・記録API・当日見積API・短縮案の承認API・計算 {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
+await ProtectChecks.RunAsync(); // WP20 PR⑤：当初計画の保護（進行開始後のタイムテーブル・開始/開場の変更を409）
+Console.WriteLine($"当日進行の読取API・記録API・当日見積API・短縮案の承認API・当初計画の保護・計算 {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
