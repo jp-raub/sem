@@ -345,3 +345,7 @@ node scripts/ui-inventory-browser.cjs
 ## タイムテーブル取込のプレビュー（WP21 PR①）
 
 [タイムテーブル取込の接続](EVENT-IMPORT-CONNECTION.ja.md)。`POST /api/ui/events/{id}/timetable/import/preview` を `MapSemEventTimetable` の中（実認証モードだけ）に追加した。貼付けCSVを解析して「追加・スキップ・エラー」と反映可否（`applicable`）を返す読取専用のAPIで、DBへ書かず、外向き通信もしない。取込資格は共通関数 `EventImportEligibility.CheckAsync`（PR②で再利用）。新migrationなし。ProductUI・固定mock・`Program.cs` は変更していない。反映はPR②、UI接続はPR③、URL取込は保留。
+
+## タイムテーブル取込の反映（WP21 PR②）
+
+[タイムテーブル取込の接続](EVENT-IMPORT-CONNECTION.ja.md#pr②取込の反映保存apiへのimport)。既存の `POST /api/ui/events/{id}/timetable` に省略可能な `import: { keys: [...] }`（本文の新規行のうち取込由来の行のkey）を追加した。import があるときだけ、`BEGIN IMMEDIATE` の中で `EventImportEligibility.CheckAsync`（409 `importNotAllowed`＋`reason`）を、`progressStarted` の後・422／版照合の前に判定する。取込行の重複は400 `import-duplicate`、`keys` の不正は400 `import`。監査は行ごとの `TimePartAdded` に加え `TimePartsImported` を1行（内容なし）。応答の形・import無しの動作・冪等キーは不変。**サーバーのみ**（ProductUI・固定mock・保存モデル・`Program.cs` は変更なし。新migrationなし）。検査は `tests/Sem.EventAdmin.Checks/ImportChecks.cs`（`RunApplyAsync`）と静的検査まで。**ローカルの合成検査まで**で、CI・実機・公開応答・人の受入は未確認。UI接続（PR③）は未着手。

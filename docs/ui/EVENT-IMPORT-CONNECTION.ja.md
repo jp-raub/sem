@@ -1,6 +1,6 @@
 # タイムテーブル取込（WP21 PR①：プレビューAPI）
 
-要件F05の取込。**PR①（サーバーのプレビューAPIと合成検査）は ProductUI・固定mock171資産・保存モデル（migration）・`Program.cs` を変更していない。** 反映（保存）はPR②、UI接続はPR③。権限・流量制限・境界の流儀は [タイムテーブル編集](EVENT-TIMETABLE-CONNECTION.ja.md)、取込の元仕様は採用mockの `enhancements.js`（`importRows`／`importForm`）・`domain.js`（`importGuard`）。
+要件F05の取込。**PR①（サーバーのプレビューAPIと合成検査）は ProductUI・固定mock171資産・保存モデル（migration）・`Program.cs` を変更していない。** 反映（保存）はPR②（下記。サーバーのみ）、UI接続はPR③。権限・流量制限・境界の流儀は [タイムテーブル編集](EVENT-TIMETABLE-CONNECTION.ja.md)、取込の元仕様は採用mockの `enhancements.js`（`importRows`／`importForm`）・`domain.js`（`importGuard`）。
 
 ## 範囲
 
@@ -82,3 +82,23 @@ PR②（反映）でも同じ関数を再利用する。次のいずれかなら
 
 - 検査：`tests/Sem.EventAdmin.Checks/ImportChecks.cs`（合成データ・一時SQLite・loopback HTTPS・偽の時計。実HTTP経路）。認証・権限・同一404、資格の各条件と境界、書式、スキップ、パート対応、上限、CSRF／Origin／Content-Type／本文上限／429／クエリ、**全テーブルの内容ハッシュでDB不変**、ログ・エラー応答に入力値が出ないこと。静的検査は `scripts/authentication-source-checks.py`（HttpClient・ILogger・Console不使用、実認証モードだけに登録、`Program.cs` に現れない）。
 - **未確認**：実機、公開応答（実環境）、人の受入。UIからの接続（PR③）、反映（PR②）。URL取込は保留。
+
+
+## PR②：取込の反映（保存APIへのimport）
+
+**サーバーのみ**（ProductUI・固定mock171資産・保存モデル〔新migrationなし〕・`Program.cs` は変更していない）。新しいエンドポイントは作らず、既存の `POST /api/ui/events/{id}/timetable`（全件置換保存）に**省略可能な** `import` を足した。
+
+- 要求：`import: { keys: [...] }`。`keys` は本文 `rows` の**新規行（`key` で指す行）のうち取込由来の行**のkey。取込行の中身は通常の新規行と同じ形で、プレビュー（PR①）の `add` をクライアントが `rows` へ載せる想定（サーバーは取込のCSVを受け取らない）。`import` が無い保存の挙動・応答・冪等キーは従来どおり。**応答の形は変えない**（`import` の有無で同じ）。
+- 処理順（`BEGIN IMMEDIATE` の1トランザクション）：セッション・権限の再確認（404は同一本文）→ 冪等キー照合（要求の正規形へ**import がある場合だけ**ソート済み keys を含める。import の有無・keys が違う再送は409 `operationId`）→ 409 `progressStarted` → **import があるときだけ** `EventImportEligibility.CheckAsync`（409 `importNotAllowed`＋`reason`＝`phase`｜`history`）→ 422 → 版照合（409 `timetableVersion`）→ 入力検査 → 既存の反映 → 監査 → コミット。途中失敗は全体ロールバック（500・固定文言）。資格の判定が書込みトランザクションの中にあるため、保存の直前にフェーズが変わった場合も、保存と資格が同じ時点の状態で直列化される。
+- 入力検査（400）：`import` の形（`keys` だけ・文字列・key書式）は `import`。`keys` が1〜300個・重複なし・すべて本文の新規行のkey、取込行の書式（U+FFFD・制御文字・孤立サロゲートなし、曲の演奏1〜86400秒、準備0〜86400秒、パート64個以下、進行行に曲名以外の曲用項目なし）違反は `import`。取込行が**残す既存行**（反映後の値）や他の取込行と重複（曲＝曲名＋アーティスト、進行＝名前）は `import-duplicate`。削除する既存行との同名は重複にしない。取込行も、通常の保存検査（曲名200字・パート定義の存在・全体300行・計算可能など）をすべて通す。
+- 既存行は変更しない。割当・受付履歴は消さない（資格の履歴判定に加え、既存の `registered-part`／`registered-song` の409も残る）。
+- 監査：既存の行ごとの `TimePartAdded` に加え、`TimePartsImported` を1行（`EntityId`＝イベントID。曲名・時間・件数・keyは書かない）。監査ログの表示名は「タイムパート取込」。
+- 400／409のエラー応答に入力値・条件の詳細を出さない（固定コードと `reason` のみ）。`HttpClient`・`ILogger`・`Console` は使わない。
+- 検査：`tests/Sem.EventAdmin.Checks/ImportChecks.cs` の `RunApplyAsync`（合成データ・一時SQLite・実HTTP経路）。資格なし（phase／history）で全テーブルのハッシュ不変、成功時の `TimeParts`／`Songs`／`SongParts`・既存行不変・版の前進・監査、import無しの従来動作、冪等、版409、progressStarted優先、keys・取込行の不正、重複、フェーズ変更との直列化（書込みロック保持中に保存を開始）、トリガー注入のロールバック、20並列で成功1件、非担当・一般利用者の同一404、ログに入力値なし。静的検査は `scripts/authentication-source-checks.py`（import があるときだけ資格関数・順序・外向き通信なし・新エンドポイントなし）。demoには登録されない（既存の `MapSemEventTimetable` 経由のまま）。
+- 実施範囲：**ローカルの合成検査まで**。CI・実機・公開応答・人の受入は未確認。UI接続（PR③）・URL取込（保留）は未着手。
+
+### 仮判断（PR②）
+
+- B1 取込行のkeyは、サーバーが `import.keys` で「取込由来」と受けるだけで、取込行の内容がプレビューと一致しているかは検証しない（保存の入力検査と資格で守る）。
+- B2 `import` の `keys` が資格より先に検査されるのは形（型・key書式）だけで、件数・重複・本文との対応は資格（409）の後に検査する。
+- B3 `registered-part`／`registered-song` は、資格を満たす（割当なし）状態では通常起こらないため、取込付き保存の検査では再現していない（既存の保存検査が担保）。

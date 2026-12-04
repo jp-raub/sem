@@ -23,6 +23,8 @@ public static class EventTimetableEditEndpoints
     const string RegisteredPart = "登録者がいるパートはOFFにできません。先に登録を解除してください。";
     const string RegisteredSong = "登録者がいる曲は削除できません。先に登録を解除してください。";
     const string ProgressStarted = "当日進行が始まっているため、タイムテーブルは変更できません。";
+    const string NotAllowedPhase = "取り込めるのは非表示のフェーズのときだけです。フェーズを非表示へ戻してからお試しください。";
+    const string NotAllowedHistory = "このイベントは、参加受付や登録などの履歴があるため取り込めません。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。タイムテーブルの内容を確認してから開き直してください。";
 
     public static void MapSemEventTimetable(this WebApplication app)
@@ -126,6 +128,11 @@ public static class EventTimetableEditEndpoints
                 case EventTimetableStatus.Ok: await c.Response.WriteAsJsonAsync(Dto(r.State!), c.RequestAborted); break;
                 case EventTimetableStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;
+                    if (r.Code == "importNotAllowed")
+                    {
+                        await c.Response.WriteAsJsonAsync(new { error = r.Reason == EventImportEligibility.Phase ? NotAllowedPhase : NotAllowedHistory, code = "importNotAllowed", reason = r.Reason }, c.RequestAborted);
+                        break;
+                    }
                     await c.Response.WriteAsJsonAsync(r.Code switch
                     {
                         "operationId" => new { error = OperationConflict, code = (string?)r.Code, currentVersion = (string?)null },

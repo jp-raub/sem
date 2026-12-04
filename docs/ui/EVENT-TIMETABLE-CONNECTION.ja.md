@@ -6,7 +6,7 @@
 
 - **含む**：(a) 曲行の追加・編集（曲名・アーティスト・演奏時間・準備時間〔null＝既定を使う〕・行ごとのアイコン）、(b) 曲ごとのパートON/OFF、(c) 進行行（名前・所要時間）の追加・編集、(d) 行の削除（論理削除）、(e) 並べ替え、(f) 基本設定（終了予定 `PlannedEndAt`・既定の準備時間 `DefaultPrepSeconds`・時刻表示 `ClockFormat`・所要時間表示 `DurationFormat`・分への繰り上げ `RoundStarts`・既定の曲アイコン `SongIcon`）。
 - **開場行は `OpensAt` から作る読取専用の先頭行で、保存しない**（編集は概要WP09）。編集用読取の `rows` には含めず、計算済みの `timetable` の先頭にだけ `kind: "Opening"`・`id: "opening"` で現れる。
-- **含まない**：インポート（WP21）、登録／解除・登録者がいる曲の理由付き削除（WP15・WP16）、実績・見積・短縮（WP20）、設問（WP13）、担当管理者（WP14）。概要・フェーズ・配色・担当管理者・ヘッダー画像・参加者・登録・`SessionEvent.RowVersion`・`ProgressMarks` は書かない。
+- **含まない**：インポート（WP21。反映は保存APIの省略可能な `import` で、仕様は [タイムテーブル取込](EVENT-IMPORT-CONNECTION.ja.md#pr②取込の反映保存apiへのimport)）、登録／解除・登録者がいる曲の理由付き削除（WP15・WP16）、実績・見積・短縮（WP20）、設問（WP13）、担当管理者（WP14）。概要・フェーズ・配色・担当管理者・ヘッダー画像・参加者・登録・`SessionEvent.RowVersion`・`ProgressMarks` は書かない。
 - 既存の保存モデルだけを使う（新migrationなし。77型・43 migrationのまま）：`SessionEvents`（基本設定の6列）、`TimeParts`（`Kind`・`SongId`・`Name`・`DurationSeconds`・`Icon`・`SortOrder`・`DeletedAt`）、`Songs`（`Title`・`Artist`・`PerformanceSeconds`・`PrepSeconds`・`SortOrder`・`DeletedAt`）、`SongParts`（曲×パート定義の枠）。
 - 新規 `Runtime/EventTimetableEditService.cs`・`EventTimetableEditEndpoints.cs`。サービスは `AddSemEventAdmin()`（`EventCreationEndpoints.cs`）、エンドポイントは `MapSemEventOverview()` の中から `MapSemEventTimetable()` で登録する（実認証モードだけ。demoには存在しない）。`Program.cs` は変更しない。
 
