@@ -27,6 +27,18 @@ GET `/api/ui/administration/invitations` と `/page/{page}`。現在のセッシ
 
 初回の専用検査は、合成招待の空TokenHash重複を既存unique制約が拒否した。各合成値を一意に修正して新規DBから再実行し、その失敗を製品成功へ流用しない。
 
+## 招待依頼の送信API（WP23 PR①）
+
+`POST /api/ui/invitations/requests`（本文 `{operationId, reason, count, days}`）を `MapSemEventCreation` の中の `MapSemInvitationWrites`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。`POST /api/ui/invitations` は登録せず405のまま。
+
+- 認可：通常セッションの全員（有効・メール確認済み・SecurityStamp一致・未失効）。一般も管理者も送れる。限定Cookie（登録・復旧・初期設定）は403、未認証・失効・停止・未確認は401。検査順序は 境界（CSRF・Origin・本文4KiB・クエリ）→ セッション → 流量（ユーザー別 5回/分・暫定値）→ セッション再確認（401）→ 入力検査（400）→ 書込み。
+- 入力：`reason` は改行（CRLF→LF）を許し、LF以外の制御・書式文字・孤立サロゲートは不可、前後の空白を除いて1〜500（UTF-16）。`count` 1〜5、`days` 1〜7（整数のみ。暫定値）。余分・欠落・重複項目は `body`。エラーは固定コード（`body`／`operationId`／`reason`／`count`／`days`）だけで入力値を返さない。
+- 書込み：BEGIN IMMEDIATE の1トランザクションで 操作者の再確認 → 冪等照合 → 確認待ち1件の確認 → `InvitationRequests` 1行（`Status=Pending`）＋`Audits` 1行（`InvitationRequested`・EntityId＝依頼ID）。理由は業務列だけに保存し、監査・ログ・応答へ出さない。通知（受信箱）は書かない（WP25）。
+- 冪等：`Audits.Id = ivq:H(操作者|operationId):H(正規形)`（migrationなし）。同じ操作番号・同じ内容の再送は既存の依頼を200で返し（現在の状態）、内容違いは409 `operationId`（確認待ちの判定より先）。
+- 409 `pendingExists`：確認待ちは1人1件（同じトランザクション内で確認）。判断済み（`Approved`／`Rejected`）なら再び送れる。`Status` の値は既存のReader（`InvitationReader`／`InvitationAdministrationReader`）が読む `Pending` と一致する。
+- 応答：200 `{id, status:"Pending", count, days, createdAt}`（ISO 8601）。途中失敗は500で全体を巻き戻す。
+- 検査：`tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs`（認可・入力各種・確認待ち1件・冪等・並列・429・500巻き戻し・CSRF／Origin／本文上限・監査とログに理由が出ない）。静的検査は `scripts/authentication-source-checks.py` のWP23ブロック。
+
 ## 残り
 
 秘密リンク復号／表示、発行・許可／拒否・失効の保存、CSRF／競合／監査／通知、招待の消費と登録フローは後続。公開既定demo・実volume未接触を維持する。全サービス管理・全UI・実機受入の完了ではない。

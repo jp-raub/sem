@@ -1377,6 +1377,32 @@ for source_file in web.rglob('*.cs'):
     assert not __import__('re').search(r'(ThemeCatalogEntries|SiteThemePreferences)\s*\.\s*(Add|AddAsync|Update|Remove|ExecuteUpdate|ExecuteDelete)|(ThemeCatalogEntries|SiteThemePreferences)\s*\.\s*Where\([^;]*(ExecuteUpdate|ExecuteDelete)|new\s+(ThemeCatalogEntry|SiteThemePreference)\b',text), source_file  # カタログとサイト既定を書く経路はテーマサービスだけ
     assert 'ThemeEditService' not in text or source_file.name in ('EventCreationEndpoints.cs','ThemeEditEndpoints.cs'), source_file  # サービスの利用箇所は登録とエンドポイントだけ
 assert (root/'tests/Sem.EventAdmin.Checks/ThemeChecks.cs').exists() and 'ThemeChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and '## テーマAPI（WP22 PR⑤）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## テーマAPI（WP22 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# 招待依頼の送信API（WP23 PR①。サーバーのみ・UI未接続）。POST 1本・実認証モード（MapSemEventCreation経由）だけ・通常セッション全員・BEGIN IMMEDIATE・冪等（ivq:）・確認待ち1件・
+# InvitationRequestsを作る経路はこのサービスだけ・Auditsへ理由を書かない・ログ／通信／生SQLなし・TimeProviderのみ・既存の POST /api/ui/invitations は登録しない（405のまま）。
+iv_service=(web/'Runtime/InvitationRequestService.cs').read_text()
+iv_endpoints=(web/'Runtime/InvitationWriteEndpoints.cs').read_text()
+iv_code=''.join(l for l in iv_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+iv_endpoint_code=''.join(l for l in iv_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemInvitationWrites' in create_endpoints and 'MapSemInvitationWrites' not in program and 'InvitationWrite' not in program and 'InvitationRequestService' not in program and 'AddScoped<InvitationRequestService>' in create_endpoints  # 明示認証モードの登録（MapSemEventList→MapSemEventCreation）だけに載り、demoと製品Program.csには現れない
+assert iv_endpoint_code.count('MapPost(')==1 and 'MapGet(' not in iv_endpoint_code and all(x not in iv_endpoint_code for x in ('MapPut','MapDelete','MapPatch')) and '"/api/ui/invitations/requests"' in iv_endpoint_code and '"/api/ui/invitations"' not in iv_endpoint_code and iv_endpoint_code.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==1 and 'BodyLimit = 4 * 1024' in iv_endpoint_code  # POST1本（4KiB・既存のIP別政策）。POST /api/ui/invitations は登録しない
+assert iv_endpoint_code.count('ProfileEditEndpoints.Session')==1 and 'JsonPostBoundary.ReadAsync' in iv_endpoint_code and 'TryEnter("invitation-request:"' in iv_endpoint_code and 'InvitationRequestUserPermitLimit' in iv_endpoint_code and 'InvitationRequestUserPermitLimit { get; set; } = 5' in create_endpoints and iv_endpoint_code.count('"no-store"')==1 and iv_endpoint_code.count('QueryString.HasValue')==1 and 'IsAdmin' not in iv_endpoint_code+iv_code  # 通常セッション全員＋共通のPOST境界＋ユーザー別5回/分＋no-store＋クエリ400
+assert iv_endpoint_code.index('AuthorizeAsync')<iv_endpoint_code.index('InvitationRequestRules.Parse')<iv_endpoint_code.index('SubmitAsync')  # セッション確認→入力検査→保存
+assert 'u.Enabled' in iv_code and 'u.EmailConfirmed' in iv_code and 'u.SecurityStamp == s.Stamp' in iv_code and 'RevokedAuthSessions' in iv_code and 'ClaimTypes' not in iv_code and 'IsInRole' not in iv_code  # セッションはDBで毎回確認（claim・ロールを信用しない）
+assert 'BeginTransaction(deferred: false)' in iv_code and 'RollbackAsync' in iv_code and 'KeyPrefix = "ivq:"' in iv_code and all(c in iv_code for c in ('"operationId"','"pendingExists"','StatusPending = "Pending"'))  # BEGIN IMMEDIATE・全体Rollback・冪等キー・固定コード
+assert iv_code.index('SessionCoreAsync(s, ct)')<iv_code.index('previous.Count > 0')<iv_code.index('"pendingExists"')<iv_code.index('db.InvitationRequests.Add(')<iv_code.index('new Audit {')  # 順序：操作者→冪等→確認待ち→作成→監査
+assert iv_code.count('db.InvitationRequests.Add(')==1 and iv_code.count('new Audit {')==1 and 'ExecuteUpdate' not in iv_code and 'ExecuteDelete' not in iv_code and '.Remove(' not in iv_code and 'db.Invitations' not in iv_code and 'db.Messages' not in iv_code and 'UserManager' not in iv_code  # 依頼1行＋監査1行だけ。招待・通知は書かない
+assert 'EntityId = id' in iv_code and 'AuditAction = "InvitationRequested"' in iv_code and all(w not in iv_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Reason','input','Count','Days')) and 'ConcurrencyStamp' not in iv_code  # Auditsへ理由を書かない（種別と依頼IDだけ）
+for source in (iv_code, iv_endpoint_code):
+    assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
+    assert 'HttpClient' not in source and 'IHttpClientFactory' not in source and 'FromSql' not in source and 'SqlQuery' not in source and 'ExecuteSql' not in source  # 外部通信・生SQLを持たない
+    assert 'DateTime.Now' not in source and 'DateTime.UtcNow' not in source and 'DateTimeOffset.Now' not in source and 'DateTimeOffset.UtcNow' not in source  # 時刻はTimeProviderだけ
+assert 'clock.GetUtcNow()' in iv_code and 'TimeProvider clock' in iv_code and 'migrationBuilder' not in iv_service+iv_endpoints  # TimeProviderのみ・migrationなし
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='InvitationRequestService.cs': continue
+    text=source_file.read_text()
+    assert not __import__('re').search(r'InvitationRequests\s*\.\s*(Add|AddAsync|Update|Remove|ExecuteUpdate|ExecuteDelete)|new\s+InvitationRequest\b',text), source_file  # 招待依頼を書く経路は送信サービスだけ（後続PRで判断サービスを追加するときに許可を広げる）
+    assert 'InvitationRequestService' not in text or source_file.name in ('EventCreationEndpoints.cs','InvitationWriteEndpoints.cs'), source_file  # サービスの利用箇所は登録とエンドポイントだけ
+assert (root/'tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs').exists() and 'InvitationRequestChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and '## 招待依頼の送信API（WP23 PR①）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '## 招待依頼の送信API（WP23 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
 import re as _re
 role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
