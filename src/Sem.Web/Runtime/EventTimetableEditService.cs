@@ -50,7 +50,7 @@ public static class EventTimetableEditRules
     static readonly Regex KeyPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
-    static bool Clean(string s)
+    internal static bool Clean(string s)
     {
         for (var i = 0; i < s.Length; i++)
         {
