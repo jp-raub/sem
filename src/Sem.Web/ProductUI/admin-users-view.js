@@ -3,7 +3,8 @@
 // 読み取り投影 /api/ui/admin/users と復旧API /api/admin/recovery/*（WP05 PR①）へ接続する（WP05 PR④b）。
 // 固定mockの account-management.js のDOM（表・role-tags・account-name・モーダルの fieldset／認証リセットの追加確認）を使い、模擬の保存・ブラウザー保存領域の利用は移植しない。
 // 同じ画面の「演奏パートのプリセット」（WP11 PR②）と「プロフィールの追加設問」（WP13 PR④）は、1つの編集モードで下書きにし、プリセット→プロフィール設問の順に別の要求で確定する。
-// プロフィール編集・権限変更・アカウント削除は未接続（無効）と明示する。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・コンソールへ出さず、
+// 全体管理者の権限（WP22 PR②）は、同じ編集モードで表示名のモーダルから下書きにし、最後に「変更を保存」で POST /api/ui/admin/users/roles へ確定する（保存順：プリセット→プロフィールの追加設問→権限）。
+// プロフィール編集は未接続、アカウント削除は提供しない。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・コンソールへ出さず、
 // 復旧の操作は下書き・保存／取消の状態に触れない即時操作として扱う（他の未保存設定を確定せず、取消・再読込で取り消さない）。
 window.SemAdminUsers=(()=>{
  const $=s=>document.querySelector(s),dialog=()=>$('#dialog');
@@ -50,25 +51,32 @@ window.SemAdminUsers=(()=>{
  }
 
  // ---- 表 ----
- function tags(u,esc){return `${u.privileged?'<span class="badge">特権アカウント</span> ':''}${u.isAdmin?'<span class="badge">全体管理者</span> ':''}${u.eventAdmin?'<span class="badge">イベント管理者</span> ':''}<span class="badge">ユーザー</span>`;}
- function panel(v){
+ // eff＝下書きを含む現在の全体管理者か（未指定は保存済みの値）、draft＝下書きで変更した行か。
+ function tags(u,esc,eff,draft){const admin=eff===undefined?u.isAdmin:eff;return `${u.privileged?'<span class="badge">特権アカウント</span> ':''}${admin?'<span class="badge">全体管理者</span> ':''}${draft?`<span class="badge" data-role-draft="${admin?'grant':'revoke'}">${admin?'権限付与（下書き）':'権限解除（下書き）'}</span> `:''}${u.eventAdmin?'<span class="badge">イベント管理者</span> ':''}<span class="badge">ユーザー</span>`;}
+ function rowsHtml(users){
   const {esc,dateText}=env;
-  const rows=v.users.map(u=>`<tr data-account-row="${esc(u.id)}"><td><button type="button" class="account-name" id="account-open-${esc(u.id)}" data-account-id="${esc(u.id)}">${esc(u.displayName||'（表示名なし）')}</button></td><td><div class="role-tags">${tags(u,esc)}</div></td><td>${u.lastLoginAt?esc(dateText(u.lastLoginAt)):'不明'}</td></tr>`).join('');
-  return `<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。プロフィールの編集・権限の変更・アカウントの削除はまだ接続していません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
+  return users.map(u=>`<tr data-account-row="${esc(u.id)}"><td><button type="button" class="account-name" id="account-open-${esc(u.id)}" data-account-id="${esc(u.id)}">${esc(u.displayName||'（表示名なし）')}</button></td><td><div class="role-tags">${tags(u,esc)}</div></td><td>${u.lastLoginAt?esc(dateText(u.lastLoginAt)):'不明'}</td></tr>`).join('');
+ }
+ function panel(v){
+  const {esc}=env;
+  const rows=rowsHtml(v.users);
+  return `<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。プロフィールの編集はまだ接続していません。アカウントの削除は提供しません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
  }
  function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
  // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
  // presets は {presets,version}（読取失敗は presetsFailed）、questions は {questions,version}（読取失敗は questionsFailed）。編集モード中は読み直さず（渡さず）、下書きを保つ。
  function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,presets,presetsFailed,questions,questionsFailed}){
-  env={app,esc,dateText,actor,page,setPage,reload,unauthorized};
+  env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
   anchor.insertAdjacentHTML('afterend',failed||!v?failedPanel():panel(v));notice='';
   app.querySelector('#retry-admin-users')?.addEventListener('click',()=>reload());
-  app.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});
+  bindAccounts(app);
   const prev=app.querySelector('#admin-users-prev'),next=app.querySelector('#admin-users-next');
   if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
   mountSite(app,presets,presetsFailed,questions,questionsFailed);
  }
+
+ function bindAccounts(root){root.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});}
 
  // ---- 演奏パートのプリセット（WP11 PR②） ----
  const CAT={Sing:'声パート',Play:'楽器パート'},PRESET_MAX=50;
@@ -87,12 +95,13 @@ window.SemAdminUsers=(()=>{
  const norm=t=>t.trim().toUpperCase();
  const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?r:(r&3|8)).toString(16);});
  const qfresh=()=>({base:null,failed:false,draft:null,deleted:[],seq:0,unknown:false,pending:null,conflict:false});
- const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null,q:qfresh()});
+ const rfresh=()=>({rows:new Map(),draft:new Map(),unknown:false,pending:null,conflict:false,rebuild:false});
+ const fresh=()=>({base:null,failed:false,editing:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null,q:qfresh(),roles:rfresh()});
  const toDraft=list=>list.map(p=>({key:p.id,id:p.id,name:p.name,category:p.category,orig:{name:p.name,category:p.category}}));
  const wire=d=>d.map(x=>({id:x.id,name:x.name.trim(),category:x.category}));
  const baseWire=b=>b.presets.map(x=>({id:x.id,name:x.name,category:x.category}));
  const dirty=()=>!!site?.draft&&JSON.stringify(wire(site.draft))!==JSON.stringify(baseWire(site.base));
- const anyUnknown=()=>!!site&&(site.unknown||site.q.unknown);
+ const anyUnknown=()=>!!site&&(site.unknown||site.q.unknown||site.roles.unknown);
  const locked=()=>!!site&&(site.busy||anyUnknown());
  // 保存前の事前検査（サーバーが最終判断）。問題が無ければ空文字。
  function listError(d){
@@ -136,7 +145,7 @@ window.SemAdminUsers=(()=>{
   app.querySelector('#retry-admin-profile-questions')?.addEventListener('click',()=>env.reload());
   bindPresets();bindQuestions();
   const heading=app.querySelector('.heading');
-  if(site.editing){mountBar();lockOthers();paintBar();}
+  if(site.editing){mountBar();lockOthers();site.roles.rebuild=true;paintAccounts();paintBar();}
   else if(!site.failed&&!site.q.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定を編集</button>');$('#begin-site').onclick=enter;}
  }
  function bindPresets(){
@@ -171,10 +180,10 @@ window.SemAdminUsers=(()=>{
  function sync(focus){
   if(!site?.editing)return;
   if(!$('#admin-presets'))return;
-  replacePanels();paintBar();
+  replacePanels();paintAccounts();paintBar();
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
  }
- const IDLE='プリセットとプロフィールの追加設問の追加・改名・使用停止・削除・並び替えは下書きです。「変更を保存」で、プリセット、プロフィールの追加設問の順に確定します。サイト名・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。';
+ const IDLE='プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替えと、全体管理者の権限の付与・解除は下書きです。「変更を保存」で、プリセット、プロフィールの追加設問、権限の順に確定します。サイト名・テーマ・招待の無効化・メンバー編集は未接続です。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
   const bar=document.createElement('div');bar.className='edit-bar';
@@ -184,28 +193,29 @@ window.SemAdminUsers=(()=>{
  function paintBar(){
   const s=site,label=$('#dirty-label'),commit=$('#commit-edit'),cancel=$('#cancel-edit'),status=$('#edit-status');
   if(!s?.editing||!label||!commit)return;
-  const dirtyParts=[dirty()&&'プリセット',qDirty()&&'プロフィールの追加設問'].filter(Boolean),unknown=anyUnknown();
+  const dirtyParts=[dirty()&&'プリセット',qDirty()&&'プロフィールの追加設問',rDirty()&&'権限'].filter(Boolean),unknown=anyUnknown();
   label.textContent=s.busy?'保存しています':unknown?'保存結果を確認できていません':dirtyParts.length?dirtyParts.join('・')+'に未保存の変更があります':'変更はありません';
   commit.disabled=!(dirtyParts.length||unknown)||s.busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
   status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
  }
- // 編集モード中は、プリセット・プロフィールの追加設問以外の操作（アカウントの閲覧・復旧、招待台帳）を無効にし、未接続の範囲を明示する。
+ // 編集モード中は、プリセット・プロフィールの追加設問・権限以外の操作（アカウントの復旧・ページ送り、招待台帳）を無効にし、未接続の範囲を明示する。表示名（権限モーダルの入口）は有効のまま。
  function lockOthers(){
   const root=env.app;
-  root.querySelectorAll('#admin-users button,.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
+  root.querySelectorAll('#admin-users button:not(.account-name),.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
   const scope=root.querySelector('#unconnected-scope');
-  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、プリセットとプロフィールの追加設問だけを下書きにできます。アカウントの閲覧・復旧と招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。サイト名・テーマ・招待の無効化・権限の変更・メンバー編集は未接続です。</p>');
+  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、プリセット・プロフィールの追加設問・全体管理者の権限だけを下書きにできます。アカウントの復旧・ページ送りと招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。サイト名・テーマ・招待の無効化・メンバー編集は未接続です。</p>');
  }
  function enter(){
   if(!site||site.editing||site.failed||!site.base||site.q.failed||!site.q.base||dialog().open)return;
   Object.assign(site,{editing:true,draft:toDraft(site.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';
   Object.assign(site.q,{draft:toQDraft(site.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
+  site.roles=rfresh();site.roles.rows=new Map(env.users.map(u=>[u.id,{...u}])); // 期待値（expectedIsAdmin）は、ここで読み込んだ時点の値
   $('#begin-site')?.remove();mountBar();lockOthers();sync('#add-part-definition');
  }
  // 編集モードを終える。下書きを捨て、最新の保存済みの内容を読み直す（reload が全体を描き直す）。
  function leave(){
   if(!site)return;site.editing=false;site.draft=null;site.pending=null;site.unknown=false;site.conflict=false;site.note=null;
-  Object.assign(site.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});
+  Object.assign(site.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});site.roles=rfresh();
   document.querySelector('.edit-bar')?.remove();
   if(site.base&&site.q.base)replacePanels();
   env?.reload();
@@ -318,11 +328,17 @@ window.SemAdminUsers=(()=>{
      Object.assign(q,{base:saved,draft:toQDraft(saved.questions),deleted:[],pending:null,unknown:false,conflict:false});
      questionNotice=`プロフィールの追加設問を保存しました（${saved.questions.length}件）。本人のプロフィール画面は、開き直すと最新の設問になります。`;return true;
     },
-    conflict:r=>r.json?.code==='profileQuestionVersion'?'プロフィールの追加設問は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。':r.json?.code==='questionAnswered'?QF.answered+'（他の操作で回答が付いた可能性があります）「最新を読み込む」で回答の状況を確認してください。':null}
+    conflict:r=>r.json?.code==='profileQuestionVersion'?'プロフィールの追加設問は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。':r.json?.code==='questionAnswered'?QF.answered+'（他の操作で回答が付いた可能性があります）「最新を読み込む」で回答の状況を確認してください。':null},
+   // 権限は最後（保存順：プリセット→プロフィールの追加設問→権限）。変更した行だけを送り、expectedIsAdmin は編集モードに入ったときの値。
+   {label:'権限',st:site.roles,dirty:rDirty,check:()=>'',messages:RF,
+    build:()=>JSON.stringify({operationId:uuid(),changes:rChanges()}),post:b=>postJson('/api/ui/admin/users/roles',b),
+    apply:rApply,
+    conflict:r=>ROLE_CONFLICT.includes(r.json?.code)?RF[r.json.code]:null,
+    reloadable:r=>ROLE_RELOAD.includes(r.json?.code)}
   ];
  }
  async function commit(){
-  const s=site;if(!s?.editing||s.busy||!(dirty()||qDirty()||anyUnknown()))return;
+  const s=site;if(!s?.editing||s.busy||!(dirty()||qDirty()||rDirty()||anyUnknown()))return;
   const list=parts();
   // 事前検査（サーバーが最終判断）。結果不明の再送は、検査済みの同じ内容をそのまま送る。
   for(const p of list){
@@ -347,7 +363,7 @@ window.SemAdminUsers=(()=>{
    if(r.status===403)return fail('この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。');
    if(r.status===409){
     const text=p.conflict(r);
-    if(text)return fail(text,{conflict:true});
+    if(text)return fail(text,{conflict:p.reloadable?p.reloadable(r):true});
     return fail('この操作番号は別の内容で使用済みです。内容を確認して、もう一度保存してください。');
    }
    if(r.status===429)return fail('操作が多すぎます。しばらく待ってからもう一度お試しください。');
@@ -357,7 +373,9 @@ window.SemAdminUsers=(()=>{
   // すべて保存できた。編集モードを終え、最新の保存済みの内容を読み直す。
   s.busy=false;Object.assign(s,{editing:false,draft:null,pending:null,unknown:false,conflict:false,note:null});
   Object.assign(s.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});
+  const demoted=s.roles.selfDemoted===true;s.roles=rfresh();
   document.querySelector('.edit-bar')?.remove();replacePanels();
+  if(demoted)notice=''; // 自分の権限を解除して保存できた。読み直すと全体管理者でないため、サービス管理の表示は権限なしの案内になる
   env.reload();
  }
  // 他の画面・操作で版が進んだとき、明示的に最新を読み込み、下書きを重ねる（自動では上書きしない）。
@@ -536,6 +554,116 @@ window.SemAdminUsers=(()=>{
   sync('#add-profile-question');
  }
 
+ // ---- 全体管理者の権限（WP22 PR②） ----
+ // 項目別の固定文言（サーバーの 400 の code・409 の code と対応。入力値・名前・対象IDは含めない）。
+ const RF={
+  body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',changes:'入力内容を確認してください。',userId:'入力内容を確認してください。',
+  roleChanged:'対象の権限が他の操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。',
+  privileged:'特権アカウントの権限は変更できません。下書きからその変更を外してください。「最新を読み込む」で対象の状態を確認できます。',
+  notEligible:'有効でメール確認済み、かつ復旧中でないアカウントだけを全体管理者にできます。下書きを見直してください。「最新を読み込む」で対象の状態を確認できます。',
+  lastAdmin:'使える全体管理者がいなくなるため保存できません。下書きを見直してください。'
+ };
+ const ROLE_CONFLICT=['roleChanged','privileged','notEligible','lastAdmin'],ROLE_RELOAD=['roleChanged','privileged','notEligible'];
+ const rDirty=()=>!!site?.roles&&site.roles.draft.size>0;
+ const effective=u=>site?.roles?.draft.has(u.id)?site.roles.draft.get(u.id):u.isAdmin;
+ // 送るのは変更した行だけ（表の順）。expectedIsAdmin は編集モードに入ったときの値。
+ const rChanges=()=>{const r=site.roles;return [...r.rows.values()].filter(u=>r.draft.has(u.id)).map(u=>({userId:u.id,expectedIsAdmin:u.isAdmin,isAdmin:r.draft.get(u.id)}));};
+ // 復旧が進行中か（サーバーの付与資格と同じ見方：EmailConfirmed／HostPrepared、期限内の Pending）。表示のための写しで、最終判断はサーバー。
+ const recoveryActive=rec=>!!rec&&(rec.status==='EmailConfirmed'||rec.status==='HostPrepared'||rec.status==='Pending'&&(!rec.expiresAt||!(Date.parse(rec.expiresAt)<=Date.now())));
+ // 付与できない理由（解除は資格を問わない）。既存のDTOだけから計算する（DTOは変えない）。
+ function grantReason(u){
+  if(!u.enabled)return 'アカウントが停止中のため、全体管理者にできません。';
+  if(!u.emailConfirmed)return 'メールアドレスが未確認のため、全体管理者にできません。';
+  if(recoveryActive(u.recovery))return '復旧が進行中のため、全体管理者にできません。復旧の完了または取消の後に付与できます。';
+  return '';
+ }
+ // 権限チェックの状態。can＝変更できる（編集モード・特権でない・付与の資格あり）、checked＝表示する値、reason＝無効の理由。
+ function roleState(u,edit){
+  const checked=edit?effective(u):u.isAdmin;
+  if(u.privileged)return {can:false,checked,reason:'特権アカウントは全体管理権限の解除・付与ができません（サーバーの運用者の手順で管理します）。'};
+  if(!edit)return {can:false,checked,reason:'権限の変更は、サービス設定の編集モード（「✎ サービス設定を編集」）で下書きにし、「変更を保存」で確定します。'};
+  const why=u.isAdmin?'':grantReason(u);
+  return why?{can:false,checked,reason:why}:{can:true,checked,reason:''};
+ }
+ // 成功応答の検査：送った変更と同じ利用者・同じ順・同じ値だけを受け入れる。違う形の200は結果不明として扱う。
+ function rApply(r){
+  const rs=site.roles;let sent;try{sent=JSON.parse(rs.pending).changes;}catch{return false;}
+  const v=r.json;
+  if(!(r.status===200&&keys(v,'users')&&Array.isArray(v.users)&&v.users.length===sent.length&&v.users.every((u,i)=>keys(u,'id,isAdmin')&&u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin)))return false;
+  const self=sent.some(c=>c.userId===env.actor&&c.isAdmin===false);
+  for(const u of v.users){const row=rs.rows.get(u.id);if(row)row.isAdmin=u.isAdmin;}
+  rs.draft.clear();Object.assign(rs,{pending:null,unknown:false,conflict:false,selfDemoted:self});
+  notice=`全体管理者の権限を保存しました（${sent.length}件）。${sent.some(c=>!c.isAdmin)?'解除した対象の復旧が進行中だった場合、その復旧は有効のまま残ります。':''}`;return true;
+ }
+ // 表のタグ（下書きの付与／解除）と、表示名ボタン・「最新を読み込む」を現在の状態へ合わせる。rebuild は表の行ごと描き直す（最新の読込・再描画のあと）。
+ function paintAccounts(){
+  const root=$('#admin-users');if(!root||!site?.editing)return;
+  const r=site.roles,{esc}=env;
+  if(r.rebuild){r.rebuild=false;const body=root.querySelector('tbody');if(body){body.innerHTML=rowsHtml([...r.rows.values()]);bindAccounts(root);}}
+  root.querySelectorAll('[data-account-row]').forEach(tr=>{
+   const u=r.rows.get(tr.dataset.accountRow),tag=tr.querySelector('.role-tags');if(u&&tag)tag.innerHTML=tags(u,esc,effective(u),r.draft.has(u.id));
+   const b=tr.querySelector('.account-name');if(b){b.disabled=locked();delete b.dataset.editLocked;}
+  });
+  let box=root.querySelector('#role-conflict');
+  if(r.conflict&&!box){root.querySelector('.table-wrap')?.insertAdjacentHTML('beforebegin','<div class="actions" id="role-conflict"><button type="button" id="role-reload" class="compact">最新を読み込む</button></div>');box=root.querySelector('#role-conflict');box.querySelector('button').onclick=reloadRoles;}
+  if(!r.conflict&&box)box.remove();
+  const rb=root.querySelector('#role-reload');if(rb)rb.disabled=locked();
+ }
+ function setRole(u,want){
+  const r=site.roles;if(want===u.isAdmin)r.draft.delete(u.id);else r.draft.set(u.id,want);site.note=null;
+ }
+ // 編集モード中の表示名から開く権限モーダル。復旧・プロフィールページは使えず、権限だけを下書きに反映する。
+ function openRole(userId,origin){
+  const d=dialog();if(!site?.editing||locked()||d.open||flow||pmodal)return;
+  const row=site.roles.rows.get(userId);if(!row)return;
+  pmodal={kind:'role',key:userId,stage:'edit',origin,done:`[data-account-id="${attr(userId)}"]`};
+  d.dataset.adminUsersEditor='true';
+  const st=roleState(row,true);
+  chrome('ユーザーアカウントの管理',viewHTML(row,null,'',true),st.can?'権限を下書きに反映':'閉じる',st.can);
+  d.showModal();$('#dialog-body [name=IsAdmin]')?.focus();
+ }
+ function roleSubmit(){
+  const m=pmodal;if(!m)return;
+  if(!site?.editing||locked()){dialog().close();return;}
+  const row=site.roles.rows.get(m.key);if(!row){dialog().close();return;}
+  const st=roleState(row,true);
+  if(m.stage==='self'){
+   if(!$('#dialog-body [name=SelfConfirm]')?.checked){$('#modal-error').textContent='確認のチェックが必要です。';return;}
+   setRole(row,false);dialog().close();closePreset();return;
+  }
+  const box=$('#dialog-body [name=IsAdmin]');
+  if(!st.can||!box||box.disabled){dialog().close();closePreset();return;}
+  const want=box.checked;
+  if(want===st.checked){dialog().close();closePreset();return;} // 変更なし
+  if(row.self&&!want){
+   // 自己降格は追加の確認を挟む（保存後はこの画面を使えなくなる）。
+   m.stage='self';
+   chrome('自分自身の全体管理権限の解除（追加確認）',`<div class="notice">自分自身の全体管理権限を解除する下書きを作ります。「変更を保存」が成功すると、このアカウントはサービス管理を使えなくなり、権限なしの表示に切り替わります。</div><p>対象：${env.esc(row.displayName||'（表示名なし）')}（自分自身）</p><p>使える全体管理者が他にいない場合は、保存できません。下書きは、編集バーのキャンセルで取り消せます。</p>`
+    +label('上記を確認しました',true,'<input name="SelfConfirm" type="checkbox" required>','inline'),'自分の権限の解除を下書きに反映',true);
+   $('#dialog-body [name=SelfConfirm]').focus();return;
+  }
+  setRole(row,want);dialog().close();closePreset();
+ }
+ // 他の画面・操作で権限が変わったとき、明示的に最新を読み込み、下書きを重ねる（自動では上書きしない）。変更できなくなった項目は下書きから外す。
+ async function reloadRoles(){
+  const s=site;if(!s?.editing||locked())return;
+  s.busy=true;sync(null);let latest;
+  try{latest=await read(env.page,undefined,env.actor);}catch(e){
+   if(site!==s||!s.editing)return;s.busy=false;
+   if(e.unauthorized){env.unauthorized();return;}
+   s.note={text:'最新のアカウントを読み込めませんでした。下書きは保持しています。時間をおいてもう一度お試しください。',error:true};sync(null);return;
+  }
+  if(site!==s||!s.editing)return;
+  const r=s.roles,next=new Map(latest.users.map(u=>[u.id,{...u}]));let dropped=0;
+  for(const [id,want] of [...r.draft]){
+   const u=next.get(id);
+   if(!u||u.privileged||u.isAdmin===want||want&&!u.isAdmin&&grantReason(u)){r.draft.delete(id);if(!u||u.isAdmin!==want)dropped++;}
+  }
+  Object.assign(r,{rows:next,conflict:false,pending:null,unknown:false,rebuild:true});env.users=latest.users;
+  Object.assign(s,{busy:false,note:{text:'最新のアカウントを読み込み、権限の下書きを重ねました。'+(dropped?'変更できなくなった項目は下書きから外しました。':'')+'内容を確認して「変更を保存」してください。'}});
+  sync(null);
+ }
+
  // ---- 復旧API ----
  async function csrf(signal){const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(!r.ok)throw Error('csrf');const c=await r.json();if(typeof c.token!=='string')throw Error('csrf');return c.token;}
  async function api(action,body,signal){
@@ -601,14 +729,14 @@ window.SemAdminUsers=(()=>{
    Invalidated:'復旧は無効になりました。アカウントは停止のままの場合があります。'
   }[rec.status]||'不明';
  }
- function viewHTML(row,live,note){
+ function viewHTML(row,live,note,edit){
   const {esc}=env,rec=row.recovery?{...row.recovery,...(live||{})}:null;
   const active=rec&&rec.mode==='Administrator'&&rec.status==='Pending';
   const reason=row.privileged?'特権アカウントの復旧は、サーバーの運用者がホスト上の手順（緊急復旧）で行います。この画面からは始められません。':row.self?'自分自身は復旧の対象にできません。パスキーを失った場合は、他の全体管理者またはサーバーの運用者に依頼してください。':!row.emailConfirmed?'メールアドレスが未確認のため、復旧リンクを送れません。':active||rec&&['EmailConfirmed','HostPrepared'].includes(rec.status)?'進行中の復旧があります。':!row.enabled&&!row.canRecover?'停止中のアカウントで、この画面の復旧の再開始の対象ではありません（別の理由で停止している場合は復旧できません）。':!row.canRecover?'現在の状態では復旧の対象にできません。':'';
-  const unsupported=!supported();
-  return `<fieldset><legend>プロフィール（閲覧専用）</legend><h3>${esc(row.displayName||'（表示名なし）')}</h3><p class="tiny muted">読み方・メール・SNS・設問への回答はこの画面では取得しません。本人以外のプロフィールを管理者が編集する機能は提供しません。</p><button type="button" id="admin-profile-page">プロフィールページを開く</button></fieldset>`
-   +`<fieldset><legend>権限</legend><div class="role-tags">${tags(row,esc)}</div><label class="inline" data-field-extra="" data-explicit-required="false"><span class="compact-caption">全体管理者<span class="field-status" hidden>任意</span></span><input name="IsAdmin" type="checkbox" ${row.isAdmin?'checked':''} disabled></label><p class="tiny muted" id="admin-users-unconnected">プロフィールの編集・権限の変更・アカウントの削除はまだ接続していません（権限の変更は後続のWPで接続します）。${row.privileged?'特権アカウントは全体管理権限の解除・アカウント削除ができません。':''}</p><p class="tiny muted">イベント限定権限は各イベントの設定で変更します。</p></fieldset>`
-   +`<fieldset><legend>認証のリセット（復旧モード）</legend><p id="admin-users-recovery-state">状態：${esc(stateText(row,rec))}</p><button type="button" id="account-start-recovery" ${row.canRecover&&!unsupported?'':'disabled'}>認証をリセットする</button>${active?' <button type="button" id="account-recovery-resend">復旧リンクを再送する</button> <button type="button" id="account-recovery-cancel" class="danger">復旧を取り消す</button>':''}${reason?`<p class="tiny muted" id="admin-users-recovery-reason">${esc(reason)}</p>`:''}${unsupported&&row.canRecover?`<p class="tiny muted" role="alert">${esc(E.unsupported)}</p>`:''}<p class="tiny muted">追加確認と管理者本人のパスキー再認証の後、直ちに実行します。通常の編集の保存・取消とは独立した即時操作で、取り消しても元に戻りません。未保存の権限・他のサービス設定は確定しません。</p><p id="admin-users-dialog-status" class="tiny muted" role="status">${esc(note||'')}</p></fieldset>`;
+  const unsupported=!supported(),st=roleState(row,!!edit),shownReason=edit?'編集モードの間は復旧の操作を使えません。保存またはキャンセルで編集モードを終えてから使ってください。':reason;
+  return `<fieldset><legend>プロフィール（閲覧専用）</legend><h3>${esc(row.displayName||'（表示名なし）')}</h3><p class="tiny muted">読み方・メール・SNS・設問への回答はこの画面では取得しません。本人以外のプロフィールを管理者が編集する機能は提供しません。</p><button type="button" id="admin-profile-page" ${edit?'disabled':''}>プロフィールページを開く</button></fieldset>`
+   +`<fieldset><legend>権限</legend><div class="role-tags">${tags(row,esc,st.checked,edit&&site.roles.draft.has(row.id))}</div><label class="inline" data-field-extra="" data-explicit-required="false"><span class="compact-caption">全体管理者<span class="field-status" hidden>任意</span></span><input name="IsAdmin" type="checkbox" ${st.checked?'checked':''} ${st.can?'':'disabled'}></label>${st.reason?`<p class="tiny muted" id="admin-users-role-reason">${esc(st.reason)}</p>`:''}<p class="tiny muted" id="admin-users-role-note">${edit?'権限の変更は下書きに反映し、最後の「変更を保存」で確定します。':''}プロフィールの編集は接続していません。アカウントの削除は提供しません。</p><p class="tiny muted">イベント限定権限は各イベントの設定で変更します。</p></fieldset>`
+   +`<fieldset><legend>認証のリセット（復旧モード）</legend><p id="admin-users-recovery-state">状態：${esc(stateText(row,rec))}</p><button type="button" id="account-start-recovery" ${row.canRecover&&!unsupported&&!edit?'':'disabled'}>認証をリセットする</button>${active&&!edit?' <button type="button" id="account-recovery-resend">復旧リンクを再送する</button> <button type="button" id="account-recovery-cancel" class="danger">復旧を取り消す</button>':''}${shownReason?`<p class="tiny muted" id="admin-users-recovery-reason">${esc(shownReason)}</p>`:''}${unsupported&&row.canRecover&&!edit?`<p class="tiny muted" role="alert">${esc(E.unsupported)}</p>`:''}<p class="tiny muted">追加確認と管理者本人のパスキー再認証の後、直ちに実行します。通常の編集の保存・取消とは独立した即時操作で、取り消しても元に戻りません。未保存の権限・他のサービス設定は確定しません。</p><p id="admin-users-dialog-status" class="tiny muted" role="status">${esc(note||'')}</p></fieldset>`;
  }
  function bindView(f){
   $('#admin-profile-page').onclick=()=>{const target=f.row.id;dialog().close();location.hash='#/profiles/'+encodeURIComponent(target);};
@@ -678,7 +806,8 @@ window.SemAdminUsers=(()=>{
  }
 
  async function open(userId,origin){
-  const d=dialog();if(!env||d.open||flow||site?.editing)return;
+  const d=dialog();if(!env||d.open||flow)return;
+  if(site?.editing){openRole(userId,origin);return;} // 編集モード中は権限だけを下書きにできる（復旧の確認・実行は開かない）
   const g=++gen;controller=new AbortController();const f=flow={id:userId,row:null,stage:'loading',busy:false,committing:false,changed:false,origin};
   d.dataset.adminUsersEditor='true';chrome('ユーザーアカウントの管理','<p role="status">管理者の現在権限と対象の状態を確認しています。</p>','閉じる',false);d.showModal();
   try{
@@ -689,7 +818,7 @@ window.SemAdminUsers=(()=>{
   }catch(e){if(g!==gen)return;if(e.unauthorized){env.unauthorized();return;}f.stage='error';chrome('ユーザーアカウントの管理','<p role="alert">現在権限・対象の状態を確認できません。閉じて再読み込みしてください。</p>','閉じる',false);}
  }
  function submit(){
-  if(pmodal){pmodal.kind==='question'?questionSubmit():presetSubmit();return;}
+  if(pmodal){pmodal.kind==='question'?questionSubmit():pmodal.kind==='role'?roleSubmit():presetSubmit();return;}
   const f=flow;if(!f||f.busy)return;
   if(f.stage==='reset')doReset(f);else if(f.stage==='cancel')doCancel(f);else dialog().close();
  }

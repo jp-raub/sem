@@ -63,7 +63,7 @@
 |受付|QR発行・再発行・読取、読取と受付の区別、手動受付、本人確認チェック、受付メモ、完了／取消、履歴、無効・別イベントのQR|`event-operations.js`, `checkin-reception.js`|
 |通知・受信箱|端末許可、非対応・拒否、購読・解除、テスト、イベントルール追加／編集／削除・有効化、対象・即時／日時／相対、未読／既読|`account-notifications.js`, `event-operations.js`, `invitation-approval.js`|
 |招待|本人リクエスト、許可／拒否、期限・人数・方式、直接発行、リンク一覧、即時失効、理由・操作者の記録|`invitation-approval.js`, `invitation-administration.js`|
-|サービス|権限変更、特権保護、認証リセット、イベント管理者、パートプリセット（接続済み）、プロフィール設問（接続済み）、テーマ定義の編集・保存／取消|`management.js`, `account-management.js`, `definitions.js`, `preset-refinement.js`|
+|サービス|権限変更（接続済み。WP22 PR②）、特権保護、認証リセット、イベント管理者、パートプリセット（接続済み）、プロフィール設問（接続済み）、テーマ定義の編集・保存／取消|`management.js`, `account-management.js`, `definitions.js`, `preset-refinement.js`|
 
 ## 機能接続の実施順と旧機能の再利用境界
 
@@ -357,3 +357,7 @@ node scripts/ui-inventory-browser.cjs
 ## 全体管理者の権限変更API（WP22 PR①）
 
 [ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#権限の変更apiwp22-pr①)。`POST /api/ui/admin/users/roles` を `MapSemEventCreation` の中（実認証モードだけ）に追加した。全体管理者だけが、他の利用者の全体管理権限を付与・解除できる（一般・担当管理者は403）。**サーバーのみで、UIは未接続**（モーダルの権限チェックは無効のまま。接続はWP22 PR②）。`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない。検査は `tests/Sem.EventAdmin.Checks/RoleChecks.cs`（ローカル・合成DB）と `scripts/authentication-source-checks.py` のWP22ブロック。CI・実機・人の受入は未実施。
+
+## 全体管理者の権限変更UI（WP22 PR②）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#権限の変更uiwp22-pr②)。PR①のAPIを、サービス管理の既存の編集モード（`ProductUI/admin-users-view.js`。新しいJSファイル・API・DTOは追加しない）へ接続した。編集モード中に、アカウント表の表示名から開くモーダルの「全体管理者」チェックを有効にして「権限を下書きに反映」し、確定は編集バーの「変更を保存」（保存順：プリセット→プロフィールの追加設問→権限）。特権アカウント・停止中・メール未確認・復旧中は付与・解除の入口を無効にして理由を示し、自己降格は追加確認を挟む。アカウントの削除は**提供しない**（文言を変更）。検査は `scripts/service-settings-browser.cjs`（`SEM_FOCUSED_SERVICE_SETTINGS=1`。後続のサイト設定・テーマも同じscriptへ積む）。**ローカルの合成検査まで。CI・実機・公開応答・人の受入は未確認。**
