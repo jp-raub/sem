@@ -256,7 +256,7 @@ await using (var h = await Harness.StartAsync())
         var a = await ReadyToComplete(h, invite, Email($"p{round}a")); var b = await ReadyToComplete(h, invite, Email($"p{round}b"));
         var (oa, ca) = await Options(h, a, $"cred-p{round}a"); var (ob, cb) = await Options(h, b, $"cred-p{round}b");
         var results = await Task.WhenAll(a.Post("/api/join/complete", new { credential = ca }), b.Post("/api/join/complete", new { credential = cb }));
-        Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 400) == 1, $"容量1に2人同時完了→成功は1人 round{round}: {string.Join(",", results.Select(r => r.Code))}");
+        Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 400) == 1, $"容量1に2人同時完了→成功は1人 round{round}: {string.Join(",", results.Select(r => r.Code))}（本文: {string.Join(" | ", results.Select(r => r.Code + ' ' + r.Body))}。401は登録用セッション検証（Session→ValidateAsync、Tx外）が勝者のコミット後に満員を見た場合）");
         Check((await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == id))).Uses == 1, "Usesは1");
         Check(await h.Db(d => d.Users.CountAsync(u => u.Email!.StartsWith(Sentinel + $"-p{round}") && u.Enabled)) == 1, "有効化は1人だけ");
         var loserEmail = results[0].Code == 200 ? Email($"p{round}b") : Email($"p{round}a");
