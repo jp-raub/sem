@@ -332,7 +332,7 @@ async function siteSection(c) {
   return respond(route, act);
  });
  await page.route('**/api/ui/site-settings/editor', async route => { const act = eplan.shift(); if (!act || act === 'pass') return route.fallback(); if (act === 'abort') return route.abort('failed'); return respond(route, act); });
- await page.route('**/api/ui/site', async route => { const act = gplan.shift(); if (!act || act === 'pass') return route.fallback(); return respond(route, act); });
+ await page.route('**/api/ui/appearance', async route => { const act = gplan.shift(); if (!act || act === 'pass') return route.fallback(); return respond(route, act); });
 
  // ---- 補助 ----
  const svc = () => one('SELECT Name, Description, RowVersion FROM ServiceSettings WHERE Id = 1');
@@ -568,7 +568,7 @@ async function siteSection(c) {
  const wide = await page.evaluate(() => ({ page: document.documentElement.scrollWidth <= innerWidth + 1, header: document.querySelector('header').scrollWidth <= innerWidth + 1 }));
  console.log('  （幅390で最長のヘッダー：ページ横はみ出しなし=' + wide.page + '・header収まり=' + wide.header + '）');
  await page.setViewportSize({ width: 1440, height: 900 });
- eplan.push({ status: 500, body: { error: 'x' } }); await readBudget(20); await page.reload(); await page.waitForSelector('#admin-site-settings');
+ await readBudget(20); eplan.push({ status: 500, body: { error: 'x' } }); await page.reload(); await page.waitForSelector('#retry-admin-site-settings');
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-presets').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
  await page.locator('#retry-admin-site-settings').click(); await page.waitForSelector('#begin-site');
  check(await nameBox().inputValue() === name60, '再読み込みで復帰する');
