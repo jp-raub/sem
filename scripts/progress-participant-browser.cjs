@@ -63,6 +63,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: day + 'T12:00:00+09:00', opensAt: opens ? day + 'T' + opens + '+09:00' : null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   if (created.status() !== 200 && created.status() !== 201) throw Error('イベントの用意に失敗 ' + created.status() + ' ' + await created.text());
   const E = (await created.json()).id;
+  run('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?', E, ME); // 作成者は担当管理者になるため外す（この検査の参加者表示は、管理者でない利用者のもの。管理者表示は progress-admin-browser.cjs）
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
   const song = (key, t, prep) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: prep, icon: null, parts: [D['Vo']] });
   const list = rows ? [song('k0', 'A', 60), { key: 'k1', kind: 'Transition', title: 'MC', durationSeconds: 120 }, song('k2', 'B', 0)] : [];
@@ -82,7 +83,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const tabs = () => page.evaluate(() => [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => (b.dataset.eventTab ? 'event:' + b.dataset.eventTab : 'ops:' + b.dataset.opsTab) + ':' + b.getAttribute('aria-selected') + ':' + b.tabIndex));
  const shown = () => page.evaluate(() => [...document.querySelectorAll('[role=tabpanel]')].filter(p => !p.hidden).map(p => p.dataset.opsPane || document.getElementById(p.getAttribute('aria-labelledby'))?.dataset.eventTab || p.id));
  const paneText = () => page.locator(PANE).evaluate(p => p.innerText.replace(/\s+/g, ' ').trim());
- const waitProgress = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .participant-progress'));
+ const waitProgress = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .participant-progress,[data-ops-pane="progress"] .live-record-bar'));
  const cur = () => page.evaluate(() => ({ badge: document.querySelector('.participant-progress .current-phase')?.textContent, h3: document.querySelector('.participant-progress .participant-current h3')?.textContent, deadline: document.querySelector('.participant-progress .phase-deadline')?.textContent, countdown: document.querySelector('.participant-progress .phase-countdown')?.textContent, overdue: document.querySelector('.participant-progress .phase-countdown')?.classList.contains('overdue'), health: document.querySelector('.participant-progress .schedule-health strong')?.textContent, healthClass: document.querySelector('.participant-progress .schedule-health')?.className, next: document.querySelector('.participant-progress .participant-next')?.innerText.replace(/\s+/g, ' ').trim(), nextLabels: [...document.querySelectorAll('.participant-progress .next-part-times dt')].map(x => x.textContent), mine: document.querySelector('.participant-progress .participant-mine')?.innerText.replace(/\s+/g, ' ').trim(), full: (() => { const n = document.querySelector('.participant-progress')?.cloneNode(true); if (!n) return undefined; n.querySelector('.phase-countdown')?.remove(); document.body.append(n); n.style.position = 'absolute'; n.style.left = '-9999px'; const t = n.innerText.replace(/\s+/g, ' ').trim(); n.remove(); return t; })() }));
  const hm = ms => new Date(ms).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -175,8 +176,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  check((await shown()).join(',') === 'checkin', 'チェックインを選ぶと当日進行は隠れる');
  await page.locator(TAB).click();
  check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, '当日進行を選ぶとチェックインは隠れる（排他）');
- const adminPane = await page.locator(PANE).evaluate(p => ({ buttons: p.querySelectorAll('button').length, perspective: p.querySelectorAll('.progress-perspective,[data-progress-view],[data-actual],[data-estimate-row],[data-progress-estimate],.progress-board').length, text: p.innerText }));
- check(adminPane.buttons === 0 && adminPane.perspective === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者にもこのPRでは参加者投影だけ（記録・見積・表示切替のボタンなし）');
+ // 管理者の既定は管理者表示（PR⑦。詳細は progress-admin-browser.cjs）。ここでは「参加者表示」へ切り替えたときの参加者投影の表示だけ確かめる。
+ check(await page.locator(PANE + ' .progress-perspective').count() === 1 && await page.locator(PANE + ' section.participant-progress').count() === 0, '管理者の既定は管理者表示（参加者表示ではない）');
+ await page.locator(PANE + ' [data-progress-view="participant"]').click();
+ const adminPane = await page.locator(PANE).evaluate(p => ({ buttons: [...p.querySelectorAll('button')].map(b => b.dataset.progressView || b.id || b.textContent), perspective: p.querySelectorAll('[data-actual],[data-estimate-row],[data-progress-estimate],.progress-board,.live-record-bar').length, text: p.innerText }));
+ check(adminPane.buttons.join(',') === 'participant,manager' && adminPane.perspective === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者の「参加者表示」は参加者投影だけ（記録・見積のボタンなし。表示切替の2つだけ）');
  check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(adminPane.text) && await page.locator('[data-ops-tab="messages"],[data-ops-pane="messages"],.operations-clock,#ops-clock').count() === 0, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・通知タブを出さない');
  // 参加者の骨格（クラス・文言）
  const skeleton = await page.locator(PANE + ' .participant-progress').evaluate(s => ({ h2: s.querySelector('h2')?.textContent, timer: s.querySelector('.phase-countdown')?.getAttribute('role') || null, live: s.querySelector('.phase-countdown')?.getAttribute('aria-live') || null, foot: [...s.querySelectorAll(':scope > p')].map(p => p.textContent), health: s.querySelector('.schedule-health')?.getAttribute('role') }));
