@@ -1503,6 +1503,34 @@ assert 'SemInvitationView.submit({close:()=>dialog.close()' in adapter and "!dia
 iv_render=iv_code.split('function render',1)[1].split('function editor',1)[0].replace('管理者への通知は未接続です','').replace('他の依頼の判断・直接発行・全体台帳・緊急失効の接続は後続です','')
 assert '未接続' not in iv_render and '未接続' not in iv_code.split('function editor',1)[1].split('let sub=null',1)[0].replace('管理者への通知は未接続です','')  # 本人側の「未接続」案内は、通知（WP25）と管理者の操作（PR⑥）だけ
 assert (root/'scripts/invitation-write-browser.cjs').exists() and 'invitation-write-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_INVITATION_WRITE: '1'" in workflow and '## 本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# WP23 PR⑥：管理者の招待管理UI（ProductUI/invitation-administration-view.js・authentication.js）。UIだけの変更（Runtime・Storage・Program.cs・wwwrootは変更しない）。送信先は判断・直接発行・失効のPOST3本だけ・リンクGETは管理者APIの1本・端末保存／console／URL／DOM属性へ秘密を出さない・二重送信防止・結果不明は同じ操作番号で再送・成功は形式検査済みの200だけ・自動再取得の間隔と回数は変えない。
+import re as _ia
+ia_ui=(web/'ProductUI/invitation-administration-view.js').read_text()
+ia_code=''.join(l for l in ia_ui.splitlines(True) if not l.strip().startswith('//'))
+assert ia_code.count('fetch(')==3 and ia_code.count("method:'POST'")==1 and all(f"method:'{m}'" not in ia_code for m in ('PUT','DELETE','PATCH'))  # 通信は CSRF・確定POST・リンクGET の3か所だけ（POSTは1か所）
+assert set(_ia.findall(r"'(/api/[^']*)'",ia_code))=={'/api/auth/csrf','/api/ui/administration/invitations'} and "const API='/api/ui/administration/invitations'" in ia_code  # 通信先の根は CSRF と 管理者の招待API だけ（本人側のAPI・他のAPIを呼ばない）
+assert ia_code.count("url:API+'/direct'")==1 and ia_code.count("url:API+'/requests/'+encodeURIComponent(cur.id)+'/decision'")==1 and ia_code.count("url:API+'/'+encodeURIComponent(cur.id)+'/revoke'")==1 and ia_code.count("API+'/'+encodeURIComponent(linkId)+'/link'")==1  # 確定の送信先は判断・直接発行・失効の3本、リンクGETは1本（それぞれ1か所）
+for secret in ('localStorage','sessionStorage','console.','indexedDB','document.cookie','history.'):
+    assert secret not in ia_code, secret  # 端末保存・console・Cookie・履歴へ出さない（模擬認証・localStorageの失効保管庫を使わない）
+link_code=ia_code.split('async function showLink',1)[1].split("window.addEventListener('hashchange'",1)[0]
+assert "location.origin+'/#/register?invite='+encodeURIComponent(token)" in link_code and 'input.value=shown.url' in link_code and "setAttribute('value'" not in link_code and "createElement('a')" not in link_code and 'href=' not in link_code  # URLはクライアントで組み立て、入力欄の value プロパティだけ（DOM属性・アンカー・クエリへ出さない）
+assert "cache:'no-store',credentials:'same-origin'" in link_code and 'TOKEN.test(j.token)' in link_code and "keys(j,'token')" in link_code and 'if(!card.isConnected)return' in link_code  # リンクGETはno-store・応答はトークン1項目だけで形式を再検査・遅れた応答は描き直された画面へ出さない
+assert "window.addEventListener('hashchange',()=>{if(!shown||location.hash!==shown.route)closeLink();})" in ia_code and "window.addEventListener('pagehide',closeLink)" in ia_code and 'shown.actor!==v.actorId' in ia_code and 'shown.route!==location.hash' in ia_code  # 画面を離れる・利用者が変わる・pagehideでリンクの表示を破棄
+assert 'data-invitation-show' in ia_code and ia_code.count('showLink(b,v.actorId')==1  # リンクの取得は「リンクを表示」ボタンのクリックだけ（描画・自動再取得では呼ばない）
+submit_code=ia_code.split('async function submit(env)',1)[1].split('function closeEditor',1)[0]
+assert 'if(!cur||cur.busy||!root||!button)return' in submit_code and submit_code.index('cur.busy=true')<submit_code.index('await post(')  # 二重送信防止（最初のawaitより前にbusy）
+assert 'cur.unknown=true;cur.body=text;' in submit_code and 'if(!cur.unknown){' in submit_code and 'cur.operationId=uuid()' in submit_code and submit_code.index('cur.operationId=uuid()')<submit_code.index('await post(')  # 結果不明は同じ操作番号・同じ本文で再送（入力は固定）。操作番号は検査を通った新しい送信ごとに作る
+assert 'const good=r.status===200&&okShape(cur,r.json)' in submit_code and "keys(j,'invitation,request')" in ia_code and "keys(j,'id,revokedAt,state')" in ia_code and "keys(i,'createdAt,expiresAt,id,limit,uses')" in ia_code and "i.limit===cur.expect.count&&i.uses===0" in ia_code  # 成功表示は、形式検査済み（送った人数・判断・対象と一致）の200だけ（形式違いの200は結果不明）
+for needle in ("r.status===400","r.status===403","r.status===404","r.status===429","code==='requestDecided'","code==='alreadyRevoked'","code==='requestInvalid'","code==='requesterInactive'","if(r.status===401){closeLink();env.unauthorized();return;}"):
+    assert needle in submit_code, needle  # 各エラーの固定文言（409 requestDecided／alreadyRevokedは最新を再取得して案内・401はログインへ）
+assert submit_code.count("env.saved(")==3 and "refreshWith=t=>{flash=t;env.close();env.saved('refresh');}" in submit_code  # 一覧の再取得は成功・409／404のあとの各1回だけ（送信中に閉じたときの再取得を含めて3か所）
+for gone in ('入力の確認のみです','リンク未接続','登録用リンクの表示は未接続','確定・保存・通知は未接続','確定保存は未接続','発行・保存・通知は未接続','記録の参照と未送信入力だけで','ここではリンクを発行・失効しません'):
+    assert gone not in ia_code, gone  # 管理者側の古い「未接続」案内を残さない
+assert '登録済みのユーザーには影響しません' in ia_code and ia_code.count('通知は未接続です')>=3 and 'アカウントの削除は提供しません' in ia_code  # 緊急失効は新規登録だけを止める旨と、通知（WP25）だけ未接続の注記
+assert 'SemInvitationAdministration.submit({close:()=>dialog.close(),unauthorized:()=>profileFailure({unauthorized:true})' in adapter and adapter.count('window.SemInvitationAdministration.closeEditor()')==2 and 'window.SemInvitationAdministration.sendable()' in adapter and 'open:openAdministrativeInvitation,load:n=>{administrationPage=n;refresh();},unauthorized:()=>profileFailure({unauthorized:true})' in adapter  # アダプタ：確定の接続・取消／閉鎖での入力破棄・確定ボタンの有効化・リンク表示の401
+assert adapter.count('setInterval(()=>autoTick(false),7500)')==1 and 'Date.now()-autoAt<5000' in adapter and adapter.count("closest('.roster-table button,.profile-qr,.invitation-link-panel')")==1  # 自動再取得の間隔（7.5秒・最短5秒）と回数は変えず、リンク表示中は消さない
+assert 'SemInvitationAdministration' not in (web/'ProductUI/invitation-view.js').read_text() and '/administration/' not in iv_code  # 本人側のJSは管理者APIを呼ばない
+assert (root/'scripts/invitation-admin-write-browser.cjs').exists() and 'invitation-admin-write-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_INVITATION_ADMIN_WRITE: '1'" in workflow and '## 管理者の招待管理UI（WP23 PR⑥）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '管理者の招待管理UI（WP23 PR⑥）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
 import re as _re
 role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))

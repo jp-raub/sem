@@ -398,4 +398,8 @@ node scripts/ui-inventory-browser.cjs
 
 ## 本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）
 
-[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#本人の招待画面の依頼送信リンク表示uiwp23-pr⑤)。`#/invitations/manage` の本人側だけを書込みAPIへ接続した（UIだけの変更。Runtime・Storage・Program.cs・固定mockは変更なし）。依頼フォームは `POST /api/ui/invitations/requests` へ送信し（理由必須・人数1〜5・日数1〜7、400／409 pendingExists／429／500の固定文言、結果不明は同じ操作番号で再送）、有効なリンクは「リンクを表示」を押したときだけ `GET /api/ui/invitations/{id}/link` で取得して表示・コピーする。**管理者側（判断・直接発行・失効・台帳リンク）はPR⑥で未接続のまま**。専用検査は `scripts/invitation-write-browser.cjs`（`SEM_FOCUSED_INVITATION_WRITE`、acceptance-browser-events の専用step）。
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#本人の招待画面の依頼送信リンク表示uiwp23-pr⑤)。`#/invitations/manage` の本人側だけを書込みAPIへ接続した（UIだけの変更。Runtime・Storage・Program.cs・固定mockは変更なし）。依頼フォームは `POST /api/ui/invitations/requests` へ送信し（理由必須・人数1〜5・日数1〜7、400／409 pendingExists／429／500の固定文言、結果不明は同じ操作番号で再送）、有効なリンクは「リンクを表示」を押したときだけ `GET /api/ui/invitations/{id}/link` で取得して表示・コピーする。**管理者側（判断・直接発行・失効・台帳リンク）はPR⑥で接続した（次の節）**。専用検査は `scripts/invitation-write-browser.cjs`（`SEM_FOCUSED_INVITATION_WRITE`、acceptance-browser-events の専用step）。
+
+## 管理者の招待管理UI（WP23 PR⑥）
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#管理者の招待管理uiwp23-pr⑥)。`#/invitations/manage`（全体管理者）と `#/admin/users` の台帳を書込みAPI・リンク表示APIへ接続した（UIだけの変更。Runtime・Storage・Program.cs・固定mockは変更なし。新しいJSファイルなし）。判断（許可＝リンク1つ発行／拒否＋コメント）は `POST .../requests/{id}/decision`、直接発行（目的・人数1〜5・日数1〜7）は `POST .../direct`、緊急失効（理由必須。**新規登録だけを止め、登録済みのユーザーには影響しない**）は `POST .../{id}/revoke`。成功は形式検査済みの200だけで、一覧の再取得は1回。409 `requestDecided`・`alreadyRevoked`・404は最新を再取得して案内し、結果不明（通信断・5xx・形式違いの200）は入力を固定して同じ操作番号で再送する。台帳／発行カードの「リンクを表示」は押したときだけ `GET .../{id}/link` を呼び、読取専用の入力欄の値だけで表示する（PR⑤と同じ扱い。自動再取得の間隔・回数は変えない）。受信箱通知・メールはWP25のため「通知は未接続」の注記を残す。専用検査は `scripts/invitation-admin-write-browser.cjs`（`SEM_FOCUSED_INVITATION_ADMIN_WRITE`、acceptance-browser-events の専用step）。**WP23のUI分（PR⑤⑥）はこれで完了。** 実機・実volume・公開環境・人の受入・通知・招待を使った登録の完了は未実施。
