@@ -1,6 +1,6 @@
 # タイムテーブル取込（WP21 PR①：プレビューAPI）
 
-要件F05の取込。**PR①（サーバーのプレビューAPIと合成検査）は ProductUI・固定mock171資産・保存モデル（migration）・`Program.cs` を変更していない。** 反映（保存）はPR②（下記。サーバーのみ）、UI接続はPR③。権限・流量制限・境界の流儀は [タイムテーブル編集](EVENT-TIMETABLE-CONNECTION.ja.md)、取込の元仕様は採用mockの `enhancements.js`（`importRows`／`importForm`）・`domain.js`（`importGuard`）。
+要件F05の取込。**PR①（サーバーのプレビューAPIと合成検査）は ProductUI・固定mock171資産・保存モデル（migration）・`Program.cs` を変更していない。** 反映（保存）はPR②（下記。サーバーのみ）、UI接続（CSV）はPR③（末尾の節）。権限・流量制限・境界の流儀は [タイムテーブル編集](EVENT-TIMETABLE-CONNECTION.ja.md)、取込の元仕様は採用mockの `enhancements.js`（`importRows`／`importForm`）・`domain.js`（`importGuard`）。
 
 ## 範囲
 
@@ -102,3 +102,25 @@ PR②（反映）でも同じ関数を再利用する。次のいずれかなら
 - B1 取込行のkeyは、サーバーが `import.keys` で「取込由来」と受けるだけで、取込行の内容がプレビューと一致しているかは検証しない（保存の入力検査と資格で守る）。
 - B2 `import` の `keys` が資格より先に検査されるのは形（型・key書式）だけで、件数・重複・本文との対応は資格（409）の後に検査する。
 - B3 `registered-part`／`registered-song` は、資格を満たす（割当なし）状態では通常起こらないため、取込付き保存の検査では再現していない（既存の保存検査が担保）。
+
+
+## PR③：UI接続（CSV）
+
+**UIだけの変更**（`ProductUI/event-view.js`・`authentication.js`）。固定mock171資産・保存モデル〔新migrationなし〕・API・`Program.cs` は変更していない。新しいJSファイルは作らない。**URL（Google Spreadsheet）取込は保留**で、mockの `details`（`#sheet-url`・`#fetch-sheet`）はUIに出さない（製品の実動作に見せない）。
+
+- **入口**：タイムテーブル編集の「↓ インポート」。編集mode中で、フェーズが**保存済み・下書きともに非表示**のときだけ有効（フェーズの下書きを手動の非表示にした場合は有効、自動のまま下書きが変わっているときは保存後の判定が分からないため無効）。資格（受付に入った履歴など）はクライアントでは判定せず、プレビュー押下時の409 `importNotAllowed` の `reason` で表示する（`phase`＝非表示へ戻せば可、`history`＝取込不可）。閲覧mode・非担当・一般利用者・demoには入口がない。
+- **モーダル**（mockの最終DOM）：見出し「未登録データを追加インポート」、サンプルCSV（既存の `/sample-import.csv` へのリンク。補助）、CSVファイル（`.csv`、1MB以下）、貼付け欄、`#parse-import`「検証・プレビュー」、`#import-preview` の表（行／曲・進行名／結果）、送信「下書きへ追加」。結果の文言はmockと同じ（追加／スキップ：既存・重複／スキップ：担当者情報あり／エラー：理由）。エラー理由は固定の文言だけで、CSVの値は出さない。
+- **入力**：ファイルは1MiB超でエラー、`TextDecoder('utf-8',{fatal:true})` で読み、失敗時は「CSV UTF-8 形式で保存し直してください」。貼付けも UTF-8で1MiB超は送らない。入力（ファイル／貼付）を変えるとプレビュー結果を無効化して送信を無効にする。
+- **プレビュー**：`POST .../timetable/import/preview` へ `{csv}` だけを送る（二重クリックでも1回。送信中は入力・ボタンを無効化）。応答はキー集合・型・パートIDを厳密に検査し、形式違いの200は成功にしない。`timetableVersion` が編集中の版と違えば採用せず、「最新を取得して重ねてから取り直す」を案内する。400（`csv`／`header`／`rows`／`size`／`encoding`）・401（再ログイン）・403・404・409（`progressStarted`／`importNotAllowed`）・422・429・500・通信失敗は固定の文言で表示する（再試行は利用者の操作。プレビューは何も書かない）。
+- **下書きへ追加**：エラー行が0件・追加1件以上・`applicable:true`・（下書きの行数＋追加）が300以下のときだけ有効。追加候補は、**下書き内の既存・新規行とも重複判定し直し**（曲＝曲名＋アーティスト、進行＝名前。該当は「スキップ：既存・重複」）、残った行を `key:'imp-'+UUID`・Prepはnull（既定継承）の新規行として下書きの末尾へ足す。POSTせず、保存は編集barの「変更を保存」。
+- **保存**：取込行（`imp` の印のある新規行）の key を `import.keys` として、**既存の** `POST .../timetable` の本文へ付ける（取込行が無い・全部削除・キャンセルなら付けない。保存に成功すると印は消え、次の保存には付かない）。取込行を含み、フェーズ下書きが非表示以外（または判定不能）のときは何も送らず「インポートを含む編集は非表示フェーズで保存してください」を表示する。409 `importNotAllowed`（`phase`／`history`）・409 `progressStarted`・400 `import`／`import-duplicate` は下書きを保ったまま理由を表示する。途中失敗（保存済み／未保存）・409 `timetableVersion`・結果不明の同operationId再送は既存の流儀（概要→フェーズ→タイムテーブルの順・二重には保存されない）。Web Storageは使わない。
+- **検査**：`scripts/event-import-browser.cjs`（`SEM_FOCUSED_EVENT_IMPORT=1`。実製品ホスト・合成DB・仮想認証器。CIは `acceptance-browser-events` の専用step〔個別上限3分〕）。入口の有効／無効、モーダルの骨格と検証・プレビュー表の固定mockとの一致（390／1440）、貼付け・ファイル（UTF-8／非UTF-8／1MiB超）、add／skip／error、エラーで送信不可、下書きへ追加でPOSTなし・DB不変、保存後の `TimeParts`／`Songs`／`SongParts`／`Audits`（`TimePartAdded`＋`TimePartsImported`・内容なし）、取込行の削除で keys から外れる、非表示以外のフェーズ下書きの保存ブロック、実サーバーの資格409（phase／history）、各エラー注入、結果不明の再送、300行上限、入力値がURL／console／Web Storage／キャンセル後のDOMに残らないこと、非担当・一般利用者に入口がないこと、demoに新APIがないこと。静的検査は `scripts/authentication-source-checks.py`（送信先はプレビューと既存の保存の2つだけ・端末保存なし・二重送信防止・成功表示の条件・URL取込なし）と `scripts/browser-ci-checks.py`（専用stepの契約）。
+- **実施範囲と未確認**：ローカルの合成検査まで。**CI・実機・公開応答・人の受入（実機の狭幅・キーボード・読み上げ・ファイル選択など）は未確認**。URL取込は保留（未着手）。
+
+### 仮判断（PR③）
+
+- C1 自動フェーズのまま下書きが変わっている間は、保存後の有効フェーズが分からないため、取込の入口を無効にし、取込行の保存もブロックする（手動で非表示を選べば可）。
+- C2 プレビューの `timetableVersion` が編集中の版（`base`）と違うときは、結果を採用しない（他の操作で更新された状態の上に取込行を載せない）。
+- C3 下書き内の重複は、サーバーが返す「追加」を下書きの行と見直して「スキップ：既存・重複」に変える（サーバー側の重複判定は保存済みの行だけが対象）。
+- C4 取込行は通常の新規行として編集・削除できる。編集しても取込行の印は残り、保存時の `import.keys` に含める（サーバーはプレビューとの一致を検証しない。B1）。
+- C5 サンプルCSVはmockの `sample-import.csv`（相対リンク）ではなく `/sample-import.csv`（既存資産への絶対パス）にした。

@@ -108,7 +108,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.map(s => s.querySelector('h2').textContent).slice(0, 2).join(',')) === 'フェーズ設定,タイムテーブル', 'フェーズ設定の次にタイムテーブルの編集区画が出る');
  check((await titles()).join(',') === '進行オープニング,曲アルファ,曲ベータ,休憩', '編集用取得の行（保存順）を描画する');
 
- check(await page.locator('#timetable-section #import-open').isDisabled() && (await page.locator('#timetable-section #import-open').getAttribute('title')).includes('未接続'), 'インポートは未接続として無効（理由を明示）');
+ await page.waitForFunction(() => !document.querySelector('#import-open').disabled);
+ check(await page.locator('#timetable-section #import-open').isEnabled() && !(await page.locator('#timetable-section #import-open').getAttribute('title')).includes('未接続'), 'インポートはフェーズが非表示なら有効（WP21 PR③で接続。詳細は event-import-browser.cjs）');
  check(await page.locator('#timetable-section .opening-row').count() === 1 && await page.locator('#timetable-section .opening-row [data-row-edit],#timetable-section .opening-row [data-move]').count() === 0, '開場行は読取専用の先頭行（編集・並べ替えの入口がない）');
  check((await page.locator('#timetable-section thead th').allTextContents()).join(',') === '曲 / アーティスト,準備開始時刻,（演奏）開始時刻,所要時間,演奏終了時刻,Vo,Gt,Ba,Dr,編集', '表の見出し（固定mockの編集時の列）');
  check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('タイムテーブル') && (await statusText()).includes('ヘッダー画像は未接続'), '変更が無ければ「変更を保存」は無効（案内にタイムテーブルを含み、残りは未接続と明記）');
@@ -462,7 +463,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
    style: ['#dialog', '#dialog-title', '#dialog-body ' + label('Title'), '#dialog-body ' + label('Title') + ' input', '#dialog-body ' + label('Title') + ' .compact-caption', '#dialog-body ' + label('Title') + ' .help-button', '#dialog-body ' + label('Duration') + ' input', '#dialog-body ' + label('Prep') + ' input', '#dialog-body .prep-inheritance-note', '#dialog-body fieldset', '#dialog-body legend', '#dialog-body .part-toggles', '#dialog-body .part-toggle', '#dialog-body .part-toggle span', '#dialog-body > p.tiny.muted', '.dialog-footer', '#cancel', '#modal-submit'].map(pick) };
  });
  await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
- await reference.evaluate(() => { current = 'u3'; location.hash = '#/events/e1'; render(); });
+ await reference.evaluate(() => { const e = db.events.find(x => x.Id === 'e1'); e.active = 'hidden'; e.HasEverInteractive = false; e.ImportHistoryKnown = true; save(); current = 'u3'; location.hash = '#/events/e1'; render(); }); // 非表示フェーズ・履歴なし（取込の入口が有効。製品もフェーズが非表示なら有効）
  await reference.waitForSelector('#edit-table'); await reference.locator('#edit-table').click(); await reference.waitForSelector('#add-song');
  for (const width of [390, 1440]) {
   await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });

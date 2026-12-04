@@ -301,7 +301,8 @@ window.SemEventView=(()=>{
   commit.disabled=!names.length||busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';if(cancel)cancel.disabled=busy;if(entry)entry.disabled=busy;
   for(const c of document.querySelectorAll('#phase-settings button,#phase-settings input,[data-delete-comment]'))c.disabled=busy;
   if(busy)for(const c of document.querySelectorAll('#timetable-section button,#timetable-section input,#question-section button,#question-section input,#spectator-management button,#release-panel button,.cell.occupied[data-slot],#admin-section button,#admin-section input'))c.disabled=true;
-  if(status){status.textContent=overviewNote?overviewNote.text:overviewIdle;status.setAttribute('role',overviewNote?.error?'alert':'status');}}
+  if(status){status.textContent=overviewNote?overviewNote.text:overviewIdle;status.setAttribute('role',overviewNote?.error?'alert':'status');}
+  imSync();}
  function overviewBody(d){const b=d.base,pick=k=>k in d.edits?d.edits[k]:b[k];
   return JSON.stringify({expectedVersion:b.version,expectedThemeVersion:b.themeVersion,title:pick('title'),scheduledDate:pick('scheduledDate'),opensAt:pick('opensAt'),location:pick('location'),locationUrl:pick('locationUrl'),icon:pick('icon'),
    capacity:pick('capacity'),descriptionFormat:pick('descriptionFormat'),description:pick('description'),announcementMessage:pick('announcementMessage'),themeId:pick('color'),mode:pick('mode')});}
@@ -466,7 +467,7 @@ window.SemEventView=(()=>{
  // ---- タイムテーブル編集（WP12 PR③）。採用mockのタイムテーブル編集（曲・進行行の追加／編集／削除・パートON/OFF・並べ替え・基本設定）の最終DOMだけを使い、保存は製品API（GET/POST .../timetable）だけ。
  // 操作はすべてメモリ上の下書きで、確定は編集barの「変更を保存」（概要→フェーズ→タイムテーブルの順。終了予定と開始日時の前後関係で概要が400になる組み合わせだけ、タイムテーブルを先に送る）。
  // 下書きの表示用に TimetableCalculator の小さなJS移植版（timetableCalc。表示専用）で連鎖計算する。保存済みの状態と保存後はサーバー計算済みの行が最終判断で、JSの結果とは検査で一致を確認する。
- // 開場行は読取専用（概要の開場日時から作る。保存しない）。インポート・登録／解除・実績／見積／短縮は未接続。mockのlocalStorage・デモ時計・模擬保存は使わない。名前・曲名は常に文字として表示する（HTMLとして実行しない）。端末ストレージは使わない。
+ // 開場行は読取専用（概要の開場日時から作る。保存しない）。CSVインポートは下書きへ追加するだけ（下の「インポート（WP21 PR③）」）。URL取込・登録／解除・実績／見積／短縮は未接続。mockのlocalStorage・デモ時計・模擬保存は使わない。名前・曲名は常に文字として表示する（HTMLとして実行しない）。端末ストレージは使わない。
  let tt=null,ttOptions=null,ttModal=null,ttEpoch=0,ttDragRef=null;const ttSave={unknown:false,op:null,sig:null};
  const ttFixed={title:'曲名・進行パート名は1〜200文字で入力してください（改行・制御文字は使えません）。',artist:'アーティストは200文字以内で入力してください（制御文字は使えません）。',
   performance:'曲長は m:ss または h:mm:ss の形式で、1秒以上24時間以内で入力してください。',duration:'所要時間は m:ss または h:mm:ss の形式で、0秒以上24時間以内で入力してください。',
@@ -475,6 +476,7 @@ window.SemEventView=(()=>{
  const ttServerFixed={title:ttFixed.title,artist:ttFixed.artist,performance:ttFixed.performance,duration:ttFixed.duration,prep:ttFixed.prep,parts:'演奏パートの指定を確認してください（曲ごとに1つ以上。他の編集で定義が変わった可能性があります）。',
   rows:'タイムパートの一覧を確認してください（合計300件まで）。',duplicate:'同じ行が重複しています。最新を取得して確認してください。',deleted:'削除する行を確認してください。',icon:'アイコンを選び直してください。',
   settings:'基本設定の内容を確認してください（終了予定は開始日時以降、既定の準備時間は0秒以上24時間以内）。',timetable:'時刻が計算できる範囲を超えています。所要時間を確認してください。',
+  import:'インポートした行の内容を確認してください。取込行を削除してから保存し直すこともできます。','import-duplicate':'インポートした行がほかの行と重複しています。重複する行を削除してから保存してください。',
   operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',body:'入力内容を確認してください。'};
  const ttIcons=['🎵','💿','🎤'],ttP2=n=>String(n).padStart(2,'0');
  const ttFormat=n=>{const h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return h?`${h}:${ttP2(m)}:${ttP2(s)}`:`${m}:${ttP2(s)}`;};
@@ -516,8 +518,8 @@ window.SemEventView=(()=>{
  const ttRef=r=>r.id?'id:'+r.id:'key:'+r.key;
  const ttNorm=w=>JSON.stringify({s:ttSettingKeys.split(',').map(k=>w.settings[k]),r:w.rows.map(r=>[ttRef(r),r.kind,r.title,r.artist,r.seconds,r.prep,r.icon,[...r.parts].sort()]),d:[...w.deleted].sort()});
  const ttDirty=()=>!!tt&&tt.status==='ready'&&ttNorm(tt.work)!==ttNorm(ttFromBase(tt.base));
- function ttReset(){if(tt)tt.controller?.abort();tt=null;ttModal=null;ttEpoch++;ttSave.unknown=false;ttSave.op=null;ttSave.sig=null;
-  const d=document.querySelector('#dialog');if(d?.open&&d.dataset.timetableEditor==='true')d.close();}
+ function ttReset(){if(tt)tt.controller?.abort();tt=null;ttModal=null;ttEpoch++;ttSave.unknown=false;ttSave.op=null;ttSave.sig=null;imClose();
+  const d=document.querySelector('#dialog');if(d?.open&&(d.dataset.timetableEditor==='true'||d.dataset.timetableImport==='true'))d.close();}
  // 概要の下書き（開始日時・開場日時）を反映した計算の起点。概要を保存した直後は、保存した値（startOv）を使う。
  function ttStart(){const e=overviewDraft&&overviewDraft.scope===overviewScope?overviewDraft.edits:{},b=tt.startOv||tt.base;return{scheduledDate:'scheduledDate' in e?e.scheduledDate:b.scheduledDate,opensAt:'opensAt' in e?e.opensAt:b.opensAt};}
  // 表示する計算結果。保存済みの状態（下書き・開始日時の変更なし）はサーバー計算済みの行、下書きはJS移植版。
@@ -553,7 +555,7 @@ window.SemEventView=(()=>{
    const i=k-(show.rows[0]?.kind==='Opening'?1:0),r=w.rows[i],ref=ttRef(r);
    return `<tr draggable="true" data-row-id="${esc(ref)}" aria-label="ドラッグして並び替え。上下ボタンも利用できます"><td><span class="drag-handle" draggable="true" title="ドラッグして並び替え">⠿ </span><strong class="row-title-edit" tabindex="0" role="button" aria-label="クリックして項目を編集、ドラッグで移動" data-row-edit="${esc(ref)}"><span class="part-icon" aria-hidden="true">${esc(r.kind==='Song'?(r.icon||set.songIcon):'📄')}</span> ${esc(r.title)}</strong>${r.artist?`<small class="artist-right">${esc(r.artist)}</small>`:''}</td><td class="time"${c.prepStart!==null?` title="${esc(at(c.prepStart))}"`:''}>${c.prepStart!==null?clock(c.prepStart):'—'}</td><td class="time" title="${esc(at(c.start))}">${clock(c.start)}</td><td class="duration">${duration(c.lengthSeconds,set.durationFormat)}</td><td class="time" title="${esc(at(c.end))}">${clock(c.end)}</td>${defs.map(d=>`<td>${slots(r,d)}</td>`).join('')}<td><div class="actions"><button type="button" class="compact" data-move="${i},-1" aria-label="上に移動"${i===0||lock?' disabled':''}>↑</button><button type="button" class="compact" data-move="${i},1" aria-label="下に移動"${i===w.rows.length-1||lock?' disabled':''}>↓</button></div></td></tr>`;}).join(''):'';
   const startText=at=>clock(Date.parse(at));
-  return `<div class="toolbar"><h2 style="margin:0">タイムテーブル</h2><div class="actions"><button type="button" class="compact" id="add-song"${lock}>＋ 曲パート</button><button type="button" class="compact" id="add-transition"${lock}>＋ 進行パート</button><button type="button" class="compact" id="import-open" disabled title="インポートは未接続です（取込機能で接続します）">↓ インポート</button><button type="button" id="start-time" class="compact"${lock}>基本設定</button></div></div>${s.conflict?`<div class="actions"><button type="button" id="timetable-reload" class="compact"${lock}>最新のタイムテーブルを取得して下書きを重ねる</button></div>`:''}<p class="tiny muted timetable-summary">開始 ${startText(st.scheduledDate)} · 終了予定 ${set.plannedEndAt?startText(set.plannedEndAt):'指定なし'} · 既定準備 ${duration(set.defaultPrepSeconds,'colon')}</p><p class="tiny muted">${set.roundStarts?'曲の準備開始・演奏開始は次の分（秒00）へ繰り上げます。演奏終了・進行パートの開始は丸めません。':'時刻を分へ繰り上げず、秒単位で連鎖計算します。'}所要時間欄は指定した準備時間・曲長です。</p>${show&&show.overrunSeconds>0?`<p class="notice" id="timetable-overrun">終了予定を${duration(show.overrunSeconds,'units')}超えています。保存はできます（保存時に確認します）。</p>`:''}${show?'':'<p class="error" role="alert">下書きの時刻を計算できません。所要時間を確認してください。</p>'}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="board"><thead><tr><th>曲 / アーティスト</th><th>準備開始時刻</th><th>（演奏）開始時刻</th><th>所要時間</th><th>演奏終了時刻</th>${defs.map(d=>`<th>${esc(d.name)}</th>`).join('')}<th>編集</th></tr></thead><tbody>${rows}</tbody></table></div>${w.rows.length?'':'<p role="status">タイムパートはまだありません。</p>'}<div class="legend"><span><i></i>選択中</span><span>▧ パートなし</span><span>登録済み = 登録者あり（名前は表示しません）</span><span>同一曲の複数パートへの登録は1曲として数えます</span></div><p class="tiny manual-order">並び順：タイムパートの手動順序（ドラッグ／上下で変更）</p><p class="tiny muted" id="timetable-scope">変更は最後の保存で確定します。時刻は下書きの表示用に計算しており、保存後はサーバーの計算結果を表示します。インポート・登録／解除・実績／見積／短縮は未接続です。登録者がいるパートはOFFにできず、登録者がいる曲は削除できません。</p>`;}
+  return `<div class="toolbar"><h2 style="margin:0">タイムテーブル</h2><div class="actions"><button type="button" class="compact" id="add-song"${lock}>＋ 曲パート</button><button type="button" class="compact" id="add-transition"${lock}>＋ 進行パート</button><button type="button" class="compact" id="import-open"${imOff()?' disabled':''} title="${esc(imTitle())}">↓ インポート</button><button type="button" id="start-time" class="compact"${lock}>基本設定</button></div></div>${s.conflict?`<div class="actions"><button type="button" id="timetable-reload" class="compact"${lock}>最新のタイムテーブルを取得して下書きを重ねる</button></div>`:''}<p class="tiny muted timetable-summary">開始 ${startText(st.scheduledDate)} · 終了予定 ${set.plannedEndAt?startText(set.plannedEndAt):'指定なし'} · 既定準備 ${duration(set.defaultPrepSeconds,'colon')}</p><p class="tiny muted">${set.roundStarts?'曲の準備開始・演奏開始は次の分（秒00）へ繰り上げます。演奏終了・進行パートの開始は丸めません。':'時刻を分へ繰り上げず、秒単位で連鎖計算します。'}所要時間欄は指定した準備時間・曲長です。</p>${show&&show.overrunSeconds>0?`<p class="notice" id="timetable-overrun">終了予定を${duration(show.overrunSeconds,'units')}超えています。保存はできます（保存時に確認します）。</p>`:''}${show?'':'<p class="error" role="alert">下書きの時刻を計算できません。所要時間を確認してください。</p>'}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="board"><thead><tr><th>曲 / アーティスト</th><th>準備開始時刻</th><th>（演奏）開始時刻</th><th>所要時間</th><th>演奏終了時刻</th>${defs.map(d=>`<th>${esc(d.name)}</th>`).join('')}<th>編集</th></tr></thead><tbody>${rows}</tbody></table></div>${w.rows.length?'':'<p role="status">タイムパートはまだありません。</p>'}<div class="legend"><span><i></i>選択中</span><span>▧ パートなし</span><span>登録済み = 登録者あり（名前は表示しません）</span><span>同一曲の複数パートへの登録は1曲として数えます</span></div><p class="tiny manual-order">並び順：タイムパートの手動順序（ドラッグ／上下で変更）</p><p class="tiny muted" id="timetable-scope">変更は最後の保存で確定します。時刻は下書きの表示用に計算しており、保存後はサーバーの計算結果を表示します。CSVインポートは「↓ インポート」から下書きへ追加します（非表示フェーズのみ。URL取込は未接続です）。登録／解除・実績／見積／短縮は未接続です。登録者がいるパートはOFFにできず、登録者がいる曲は削除できません。</p>`;}
  function ttPaint(focus){const root=ttSection();if(!root||!tt||!ttOptions)return;
   if(tt.status!=='ready'){root.querySelector('#timetable-status')?.remove();const p=document.createElement('p');p.id='timetable-status';p.className='tiny muted';
    if(tt.status==='error'){p.setAttribute('role','alert');p.textContent=tt.error+' ';const b=document.createElement('button');b.type='button';b.id='timetable-retry';b.className='compact';b.textContent='再読み込み';b.onclick=()=>ttFetch(tt);p.append(b);}else{p.setAttribute('role','status');p.textContent='タイムテーブルの編集内容を読み込んでいます。';}
@@ -561,7 +563,7 @@ window.SemEventView=(()=>{
   root.innerHTML=ttInner();ttBind(root);if(rl)rlBindCells(rl.v,rlOptions);overviewPaint();if(focus)focus(root)?.focus();}
  function ttTouched(focus){ttSave.unknown=false;overviewNote=null;ttPaint(focus);}
  function ttBind(root){const s=tt;if(s.status!=='ready')return;
-  root.querySelector('#add-song').onclick=()=>ttOpen(null,'Song');root.querySelector('#add-transition').onclick=()=>ttOpen(null,'Transition');root.querySelector('#start-time').onclick=()=>ttSettingsOpen();
+  root.querySelector('#add-song').onclick=()=>ttOpen(null,'Song');root.querySelector('#add-transition').onclick=()=>ttOpen(null,'Transition');root.querySelector('#start-time').onclick=()=>ttSettingsOpen();root.querySelector('#import-open').onclick=()=>imOpen();
   const reload=root.querySelector('#timetable-reload');if(reload)reload.onclick=()=>{if(!overviewSave.busy)ttFetch(s,{keep:true});};
   for(const b of root.querySelectorAll('[data-move]'))b.onclick=()=>{if(overviewSave.busy||b.disabled)return;const [i,n]=b.dataset.move.split(',').map(Number),rows=s.work.rows;if(i+n<0||i+n>=rows.length)return;[rows[i],rows[i+n]]=[rows[i+n],rows[i]];ttTouched(r=>r.querySelector(`[data-move="${i+n},${n}"]:not(:disabled)`)||r.querySelector(`[data-move="${i+n},${-n}"]:not(:disabled)`));};
   for(const t of root.querySelectorAll('[data-row-edit]')){const open=()=>ttOpen(t.dataset.rowEdit);t.onclick=open;t.onkeydown=ev=>{if(['Enter',' '].includes(ev.key)){ev.preventDefault();open();}};}
@@ -624,10 +626,10 @@ window.SemEventView=(()=>{
    v={plannedEndAt:end,defaultPrepSeconds:prep,clockFormat,durationFormat,roundStarts:f('RoundStarts').checked,songIcon};}
   catch(e){if(error)error.textContent=e.message;return;}
   Object.assign(set,v);ttTouched(r=>r.querySelector('#start-time'));close();}
- function closeTimetable(){const m=ttModal;overviewTip?.remove();overviewTip=null;if(!m)return;ttModal=null;ttEpoch++;
+ function closeTimetable(){const m=ttModal;imClose();overviewTip?.remove();overviewTip=null;if(!m)return;ttModal=null;ttEpoch++;
   const root=ttSection();if(root&&tt&&tt.status==='ready'){const el=m.ref?[...root.querySelectorAll('[data-row-edit]')].find(x=>x.dataset.rowEdit===m.ref):null;(el||root.querySelector(m.settings?'#start-time':'#add-song'))?.focus();}}
  function ttPayload(s){const w=s.work,defs=s.base.definitions;return{expectedVersion:s.base.timetableVersion,settings:{...w.settings},
-  rows:w.rows.map(r=>({[r.id?'id':'key']:r.id||r.key,kind:r.kind,title:r.title,...(r.kind==='Song'?{artist:r.artist,performanceSeconds:r.seconds,prepSeconds:r.prep,icon:r.icon,parts:defs.filter(d=>r.parts.includes(d.id)).map(d=>d.id)}:{durationSeconds:r.seconds})})),deleted:[...w.deleted]};}
+  rows:w.rows.map(r=>({[r.id?'id':'key']:r.id||r.key,kind:r.kind,title:r.title,...(r.kind==='Song'?{artist:r.artist,performanceSeconds:r.seconds,prepSeconds:r.prep,icon:r.icon,parts:defs.filter(d=>r.parts.includes(d.id)).map(d=>d.id)}:{durationSeconds:r.seconds})})),deleted:[...w.deleted],...(imKeys(w).length?{import:{keys:imKeys(w)}}:{})};}
  // タイムテーブルの保存。結果不明のときは同じoperationId・同じ内容（版を含む）で再送する（サーバーは保存済みなら200で現在の状態を返し、二重に保存しない）。内容を変えたら新しいoperationId。
  async function ttStep(s,cache){const payload=ttPayload(s),sig=JSON.stringify(payload);if(!ttSave.op||ttSave.sig!==sig){ttSave.op=createUuid();ttSave.sig=sig;}
   let result;try{result=await overviewSend(s.eventId,JSON.stringify({operationId:ttSave.op,...payload}),'timetable',cache);}catch{result={status:0};}
@@ -641,13 +643,92 @@ window.SemEventView=(()=>{
   if(status===409&&body?.code==='registered-part'){s.conflict=true;return{text:'登録者がいるパートはOFFにできません（他の操作で登録された可能性があります）。下書きは保持しています。「最新のタイムテーブルを取得して下書きを重ねる」で最新の登録状況を確認してください。'};}
   if(status===409&&body?.code==='registered-song'){s.conflict=true;return{text:'登録者がいる曲は削除できません（他の操作で登録された可能性があります）。下書きは保持しています。「最新のタイムテーブルを取得して下書きを重ねる」で最新の登録状況を確認してください。'};}
   if(status===409&&body?.code==='progressStarted')return{text:'当日進行が始まっているため、タイムテーブルは変更できません。下書きは保持していますが、保存はできません。'};
+  if(status===409&&body?.code==='importNotAllowed')return{text:(body.reason==='history'?'このイベントは受付に入った履歴があるため、インポートを含む保存はできません。取り込んだ行を削除（またはキャンセル）してから保存してください。':'インポートを含む保存は、非表示フェーズのときだけできます。フェーズを非表示に戻すか、取り込んだ行を削除してから保存してください。')+' 下書きは保持しています。'};
   if(status===409&&body?.code==='operationId'){ttSave.op=null;ttSave.sig=null;return{text:'保存の要求が競合しました。下書きは保持しています。もう一度保存してください。'};}
   if(status===409&&body&&typeof body.currentVersion==='string'){s.conflict=true;return{text:'タイムテーブルが他の操作で更新されています。下書きは保持しています（自動では上書きしません）。「最新のタイムテーブルを取得して下書きを重ねる」を押すと最新の内容に下書きを重ねて表示するので、確認してもう一度保存してください。'};}
   if(status===422)return{text:'保存済みのタイムテーブルを確認できないため保存できません。管理者へ確認してください。下書きは保持しています。'};
   if(status===429)return{text:'操作が多すぎます。しばらく待ってからもう一度お試しください。下書きは保持しています。'};
   return{unknown:true,text:'タイムテーブルを保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
  // 終了予定が開始日時より前になる組み合わせは保存しない（サーバーの検査：終了予定は保存済みの開始日時以降、概要の開始日時は終了予定以前）。
- function ttPreflight(){const end=tt.work.settings.plannedEndAt;return end!==null&&Date.parse(end)<Date.parse(ttStart().scheduledDate)?'終了予定が開始日時より前になるため保存できません。基本設定の終了予定時刻か概要の開始日時を見直してください。下書きは保持しています。':null;}
+ function ttPreflight(){if(imKeys(tt.work).length&&!imPhaseOk())return 'インポートを含む編集は非表示フェーズで保存してください。フェーズの下書きを非表示に戻すか、取り込んだ行を削除してください。下書きは保持しています。';const end=tt.work.settings.plannedEndAt;return end!==null&&Date.parse(end)<Date.parse(ttStart().scheduledDate)?'終了予定が開始日時より前になるため保存できません。基本設定の終了予定時刻か概要の開始日時を見直してください。下書きは保持しています。':null;}
+ // ---- タイムテーブルのインポート（WP21 PR③）。採用mockの「未登録データを追加インポート」（CSVファイル／貼付け→検証・プレビュー→下書きへ追加）の最終DOMだけを使い、
+ // 接続先は POST .../timetable/import/preview（プレビュー。サーバーは何も書かない）と、既存の POST .../timetable（保存。省略可能な import.keys を付ける）の2つだけ。
+ // 「下書きへ追加」はメモリ上の下書きへ新規行（key 'imp-…'・imp:true）を足すだけで、保存は編集barの「変更を保存」。取込行を下書きから消す（削除・キャンセル）と keys から外れる。
+ // Spreadsheet URL取込は出さない（保留）。端末ストレージは使わない。CSVの内容はURL・ログへ出さない。
+ let im=null,imEpoch=0;
+ const imKeys=w=>w.rows.filter(r=>r.imp&&!r.id).map(r=>r.key);
+ const IM_MAX=1048576;
+ const imStatus={add:'追加','skip-existing':'スキップ：既存・重複','skip-assignee':'スキップ：担当者情報あり'};
+ const imCode={columns:'列数がヘッダーと一致しません',kind:'KindはSong/Transitionです',title:'Titleは1〜200文字で入力してください',artist:'Artistは200文字以内で入力してください',duration:'Durationの形式（m:ss／h:mm:ss、範囲）が正しくありません',prep:'Prepの形式（m:ss／h:mm:ss、範囲）が正しくありません',parts:'Partsがイベントのパート名と一致しません（曲に1つ以上・重複なし・完全一致）'};
+ const imBad={csv:'CSVの引用符の形式が正しくありません。',header:'ヘッダー行が正しくありません（必須列 Kind・Title・Duration。列名の重複は不可）。',rows:'データ行がない、または上限（300行・20列・セル1000文字）を超えています。',size:'CSVは1MB以下にしてください。',encoding:'CSVに使えない文字が含まれています。UTF-8形式で保存し直してください。'};
+ // 取込できるのは、フェーズの保存済み・下書きがともに非表示のときだけ。自動のまま下書きが変わっているときは、保存後のサーバー判定が分からないため取込・保存とも不可にする。
+ function imPhaseOk(){const p=phase;if(!p||p.status!=='ready'||!p.base)return false;const kind=id=>p.base.phases.find(x=>x.id===id)?.kind;if(kind(p.base.effectiveId)!=='Hidden')return false;if(!phaseDirty())return true;const w=p.work;return w.mode==='manual'&&!!w.active&&w.active.type==='id'&&kind(w.active.value)==='Hidden';}
+ const imOff=()=>!tt||tt.status!=='ready'||overviewSave.busy||!imPhaseOk();
+ const imTitle=()=>!imPhaseOk()?'インポートは、フェーズの保存済み・下書きがともに非表示のときだけ使えます':'未公開（非表示）イベントのみ取込可。履歴の条件はプレビューで確認します';
+ function imSync(){const b=document.querySelector('#import-open');if(!b||!tt||tt.status!=='ready')return;const off=imOff();b.disabled=off;b.title=imTitle();}
+ function imShape(v,defs){
+  if(!v||typeof v!=='object'||Object.keys(v).sort().join(',')!=='applicable,rows,summary,timetableVersion'||typeof v.applicable!=='boolean'||typeof v.timetableVersion!=='string'||!Array.isArray(v.rows)||v.rows.length>300)return false;
+  const sm=v.summary;if(!sm||typeof sm!=='object'||Object.keys(sm).sort().join(',')!=='add,error,skip'||![sm.add,sm.skip,sm.error].every(n=>Number.isSafeInteger(n)&&n>=0))return false;
+  const ids=new Set(defs.map(d=>d.id)),has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+  return v.rows.every(r=>r&&typeof r==='object'&&Number.isSafeInteger(r.line)&&r.line>=1&&['add','skip-existing','skip-assignee','error'].includes(r.status)&&(r.title===null||typeof r.title==='string'&&r.title.length<=1000)&&(r.kind===null||['Song','Transition'].includes(r.kind))&&Object.keys(r).every(k=>['line','kind','title','status','code','add'].includes(k))&&(!has(r,'code')||r.code===null||typeof r.code==='string')&&(r.status==='add'||!r.add)&&(r.status!=='error'||typeof r.code==='string')
+   &&(r.status!=='add'||r.add&&typeof r.add==='object'&&(r.add.kind==='Song'?Number.isSafeInteger(r.add.performanceSeconds)&&r.add.performanceSeconds>=1&&r.add.performanceSeconds<=86400&&(r.add.prepSeconds===null||Number.isSafeInteger(r.add.prepSeconds)&&r.add.prepSeconds>=0&&r.add.prepSeconds<=86400)&&typeof r.add.artist==='string'&&Array.isArray(r.add.parts)&&r.add.parts.length>0&&r.add.parts.every(x=>ids.has(x))&&new Set(r.add.parts).size===r.add.parts.length:r.add.kind==='Transition'&&Number.isSafeInteger(r.add.durationSeconds)&&r.add.durationSeconds>=0&&r.add.durationSeconds<=86400)&&typeof r.add.title==='string'&&r.add.title.length>=1&&r.add.title.length<=200));}
+ // 下書きの行（既存・新規）と重複するかを、曲＝曲名＋アーティスト・進行＝名前（trim後の完全一致）で見直す。
+ const imKey=(kind,title,artist)=>kind==='Song'?'S\u0000'+title.trim()+'\u0000'+artist.trim():'T\u0000'+title.trim();
+ // 表示用の最終判定。サーバーの「追加」のうち下書きと重複するものは「スキップ：既存・重複」へ変える。
+ function imJudge(m){const seen=new Set(m.s.work.rows.map(r=>imKey(r.kind,r.title,r.artist||'')));
+  return m.result.rows.map(r=>{if(r.status!=='add')return{r,status:r.status,add:null};const k=imKey(r.add.kind,r.add.title,r.add.artist||'');if(seen.has(k))return{r,status:'skip-existing',add:null};seen.add(k);return{r,status:'add',add:r.add};});}
+ function imOpen(){const s=tt,o=ttOptions,dialog=document.querySelector('#dialog');if(!s||s.status!=='ready'||!o||dialog.open||imOff())return;
+  const epoch=++imEpoch;o.notice('未登録データを追加インポート','');dialog.dataset.timetableImport='true';
+  const m=im={epoch,s,o,result:null,busy:false,error:''};
+  document.querySelector('#modal-submit').textContent='下書きへ追加';document.querySelector('#modal-submit').disabled=true;const cancel=document.querySelector('#cancel');cancel.hidden=false;cancel.onclick=()=>dialog.close();
+  document.querySelector('#dialog-body').innerHTML='<p><a href="/sample-import.csv" download="sample-import.csv" class="sample-csv">サンプルCSVをダウンロード</a></p><p class="tiny muted">UTF-8。Parts列はイベントで定義されたパート名に合わせて変更してください。</p>'
+   +'<p class="tiny muted">非表示状態のみ利用可。既存行は変更せず、重複・担当者付き行はスキップします。</p>'+createLabel('CSVファイル',false,'import.file','UTF-8、1MB以下','<input id="import-file" type="file" accept=".csv,text/csv">')+createLabel('またはCSVを貼り付け',false,'import.csv','','<textarea id="import-text" placeholder="Kind,Title,Artist,Duration,Prep,Parts"></textarea>')
+   +'<button type="button" id="parse-import">検証・プレビュー</button><div id="import-preview"></div><p class="tiny muted">追加すると下書きになります。最後に「変更を保存」で確定してください。</p>';
+  fieldHelp(document.querySelector('#dialog-body'),()=>im&&im.epoch===epoch);
+  const text=document.querySelector('#import-text');
+  text.oninput=()=>imInvalidate(m);
+  document.querySelector('#import-file').onchange=ev=>imFile(m,ev.target);
+  document.querySelector('#parse-import').onclick=()=>imPreview(m);
+  text.focus();}
+ const imErr=t=>{const e=document.querySelector('#modal-error');if(e)e.textContent=t;};
+ function imInvalidate(m){if(im!==m)return;m.result=null;document.querySelector('#modal-submit').disabled=true;document.querySelector('#import-preview')?.replaceChildren();imErr('');}
+ async function imFile(m,input){const file=input.files&&input.files[0];if(!file||im!==m||m.busy)return;
+  if(file.size>IM_MAX){input.value='';imInvalidate(m);imErr('CSVは1MB以下にしてください');return;}
+  let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}catch{if(im!==m)return;input.value='';imInvalidate(m);imErr('CSV UTF-8 形式で保存し直してください');return;}
+  if(im!==m)return;document.querySelector('#import-text').value=text;imInvalidate(m);}
+ function imBusy(m,on){m.busy=on;for(const e of document.querySelectorAll('#import-file,#import-text,#parse-import'))e.disabled=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));if(on)document.querySelector('#modal-submit').disabled=true;}
+ async function imPreview(m){if(im!==m||m.busy||tt!==m.s)return;const text=document.querySelector('#import-text').value;
+  if(text.trim()===''){imInvalidate(m);imErr('CSVを貼り付けるか、ファイルを選択してください');return;}
+  if(new TextEncoder().encode(text).length>IM_MAX){imInvalidate(m);imErr('CSVは1MB以下にしてください');return;}
+  imInvalidate(m);imBusy(m,true);const epoch=m.epoch;let res;try{res=await overviewSend(m.s.eventId,JSON.stringify({csv:text}),'timetable/import/preview',{});}catch{res={status:0};}
+  if(im!==m||m.epoch!==epoch||tt!==m.s)return;imBusy(m,false);const {status,body}=res;
+  if(status===401){const o=m.o;document.querySelector('#dialog').close();o.unauthorized?.();return;}
+  if(status===200&&imShape(body,m.s.base.definitions)){
+   if(body.timetableVersion!==m.s.base.timetableVersion){imErr('タイムテーブルが他の操作で更新されています。閉じて「最新のタイムテーブルを取得して下書きを重ねる」を押してから、もう一度取り込んでください。');return;}
+   m.result=body;imRender(m);return;}
+  imErr(imFail(status,body));}
+ function imFail(status,body){
+  if(status===400)return imBad[body?.code]||'CSVを受け付けられませんでした。';
+  if(status===403)return 'この操作はこのログイン状態では使用できません。';
+  if(status===404)return 'イベントがないか、タイムテーブルを編集する権限がなくなりました。';
+  if(status===409&&body?.code==='progressStarted')return '当日進行が始まっているため、タイムテーブルは変更できません。インポートはできません。';
+  if(status===409&&body?.code==='importNotAllowed')return body.reason==='history'?'受付に入った履歴があるため、このイベントではインポートできません。':'インポートは非表示フェーズのときだけ使えます。フェーズを非表示に戻してから、もう一度お試しください。';
+  if(status===422)return '保存済みのタイムテーブルを確認できないためインポートできません。管理者へ確認してください。';
+  if(status===429)return '操作が多すぎます。しばらく待ってからもう一度お試しください。';
+  return '取込の確認ができませんでした（通信できない、またはサーバーの応答が不正です）。もう一度お試しください。';}
+ function imRender(m){const esc=m.o.esc,judged=imJudge(m),add=judged.filter(j=>j.status==='add').length,skip=judged.filter(j=>j.status.startsWith('skip')).length,err=judged.filter(j=>j.status==='error').length,room=300-m.s.work.rows.length;
+  const label=j=>j.status==='error'?'エラー：'+(imCode[j.r.code]||'行の内容を確認してください'):imStatus[j.status];
+  document.querySelector('#import-preview').innerHTML=`<div class="table-wrap"><table><thead><tr><th>行</th><th>曲・進行名</th><th>結果</th></tr></thead><tbody>${judged.map(j=>`<tr><td>${j.r.line}</td><td>${esc(j.r.title??'')}</td><td>${esc(label(j))}</td></tr>`).join('')}</tbody></table></div><p class="tiny muted" id="import-summary" role="status">追加 ${add}件・スキップ ${skip}件・エラー ${err}件</p>`;
+  const ok=add>0&&err===0&&m.result.applicable&&add<=room;m.add=ok?judged.filter(j=>j.status==='add').map(j=>j.add):null;
+  imErr(err?'エラーを修正してプレビューを確認してください':add>room?ttFixed.rows+'（取込後の合計が300件を超えます）':add===0?'追加できる行がありません':'');
+  document.querySelector('#modal-submit').disabled=!ok;}
+ function imSubmit(){const m=im,s=tt;if(!document.querySelector('#dialog').open||!m||m.busy||!s||m.s!==s||s.status!=='ready'||overviewSave.busy||!m.result||!m.add||!m.add.length)return;
+  if(imOff()){imErr('インポートは非表示フェーズのときだけ使えます。');return;}
+  if(s.work.rows.length+m.add.length>300){imErr(ttFixed.rows);return;}
+  const dialog=document.querySelector('#dialog'),n=m.add.length,rows=m.add.map(a=>a.kind==='Song'?{key:'imp-'+createUuid(),imp:true,kind:'Song',title:a.title,artist:a.artist,seconds:a.performanceSeconds,prep:a.prepSeconds,icon:null,parts:[...a.parts],baseParts:[],locked:[]}:{key:'imp-'+createUuid(),imp:true,kind:'Transition',title:a.title,artist:'',seconds:a.durationSeconds,prep:null,icon:null,parts:[],baseParts:[],locked:[]});
+  s.work.rows.push(...rows);dialog.close();ttTouched(r=>r.querySelector('#import-open'));overviewNote={text:n+'件を下書きへ追加しました。内容を確認して、最後に「変更を保存」で確定してください。',error:false};overviewPaint();}
+ function imClose(){const m=im;im=null;imEpoch++;if(!m)return;const d=document.querySelector('#dialog');if(d)delete d.dataset.timetableImport;document.querySelector('#modal-form')?.removeAttribute('aria-busy');const c=document.querySelector('#cancel');if(c){c.onclick=null;c.disabled=false;}const b=document.querySelector('#import-open');if(b&&!b.disabled)b.focus();}
+
  // 開始を終了予定（保存済み）より後ろへ動かす概要の保存は、先に終了予定を動かすタイムテーブルの保存が済んでいないと400になる。この組み合わせだけ、タイムテーブルを先に送る。
  const ttFirst=(d,t)=>!!d&&!!t&&'scheduledDate' in d.edits&&t.base.settings.plannedEndAt!==null&&Date.parse(d.edits.scheduledDate)>Date.parse(t.base.settings.plannedEndAt);
 
@@ -986,7 +1067,7 @@ window.SemEventView=(()=>{
  for(const hint of root.querySelectorAll('.field-help')){overviewCatalogue.then(c=>{if(epoch!==overviewEpoch||!hint.isConnected)return;hint.querySelector('.help-text').textContent=[c[hint.dataset.helpKey],hint.dataset.extraText].filter(t=>typeof t==='string'&&t).join('\n');});const b=hint.querySelector('button');const hide=()=>{overviewTip?.remove();overviewTip=null;b.removeAttribute('aria-describedby');};const show=()=>{overviewTip?.remove();overviewTip=document.createElement('div');overviewTip.className='help-float';overviewTip.id='overview-field-help';overviewTip.setAttribute('role','tooltip');overviewTip.textContent=hint.querySelector('.help-text').textContent;document.querySelector('#dialog').append(overviewTip);const r=b.getBoundingClientRect(),t=overviewTip.getBoundingClientRect();overviewTip.style.left=Math.max(8,Math.min(r.left,innerWidth-t.width-8))+'px';overviewTip.style.top=Math.max(8,Math.min(r.bottom+8,innerHeight-t.height-8))+'px';b.setAttribute('aria-describedby','overview-field-help');};b.onclick=e=>{e.preventDefault();show();};b.onfocus=show;b.onmouseenter=show;b.onblur=hide;b.onmouseleave=hide;}
  for(const field of root.querySelectorAll('[data-datetime]')){field.oninput=()=>field.setCustomValidity('');field.oninvalid=()=>field.setCustomValidity('yyyy/MM/dd HH:mm の形式で入力してください');}root.querySelector('[name=Title]').focus();
  }
- document.querySelector('#dialog').addEventListener('keydown',e=>{if(e.key!=='Tab'||e.currentTarget.dataset.overviewEditor!=='true'&&e.currentTarget.dataset.phaseEditor!=='true'&&e.currentTarget.dataset.timetableEditor!=='true'&&e.currentTarget.dataset.questionEditor!=='true'&&e.currentTarget.dataset.releaseEditor!=='true')return;const controls=[...e.currentTarget.querySelectorAll('button,input,textarea,select,a[href]')].filter(b=>!b.disabled&&b.tabIndex>=0&&b.getClientRects().length),index=controls.indexOf(document.activeElement);if(controls.length&&(index<0||e.shiftKey&&index===0||!e.shiftKey&&index===controls.length-1)){e.preventDefault();controls[e.shiftKey?controls.length-1:0].focus();}});
+ document.querySelector('#dialog').addEventListener('keydown',e=>{if(e.key!=='Tab'||e.currentTarget.dataset.overviewEditor!=='true'&&e.currentTarget.dataset.phaseEditor!=='true'&&e.currentTarget.dataset.timetableEditor!=='true'&&e.currentTarget.dataset.timetableImport!=='true'&&e.currentTarget.dataset.questionEditor!=='true'&&e.currentTarget.dataset.releaseEditor!=='true')return;const controls=[...e.currentTarget.querySelectorAll('button,input,textarea,select,a[href]')].filter(b=>!b.disabled&&b.tabIndex>=0&&b.getClientRects().length),index=controls.indexOf(document.activeElement);if(controls.length&&(index<0||e.shiftKey&&index===0||!e.shiftKey&&index===controls.length-1)){e.preventDefault();controls[e.shiftKey?controls.length-1:0].focus();}});
 
 
  // ---- 全体管理者によるイベント作成（WP09 PR①）。採用mockの作成モーダル（イベント名・開始日時・演奏パート・開場日時）のDOMだけを使う。 ----
@@ -1924,5 +2005,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();

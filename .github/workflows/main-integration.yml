@@ -497,6 +497,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_TIMETABLE: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: タイムテーブル取込UI（CSVの貼付け・ファイル選択・検証プレビュー・下書きへ追加・保存・資格409・各エラー。URL取込は未接続）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_IMPORT: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: イベント設問UI（担当管理者・全体管理者）を実製品ホスト・合成DB・仮想認証器で確認（回答一覧・回答の入力は未接続。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
