@@ -361,3 +361,7 @@ node scripts/ui-inventory-browser.cjs
 ## 全体管理者の権限変更UI（WP22 PR②）
 
 [ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#権限の変更uiwp22-pr②)。PR①のAPIを、サービス管理の既存の編集モード（`ProductUI/admin-users-view.js`。新しいJSファイル・API・DTOは追加しない）へ接続した。編集モード中に、アカウント表の表示名から開くモーダルの「全体管理者」チェックを有効にして「権限を下書きに反映」し、確定は編集バーの「変更を保存」（保存順：プリセット→プロフィールの追加設問→権限）。特権アカウント・停止中・メール未確認・復旧中は付与・解除の入口を無効にして理由を示し、自己降格は追加確認を挟む。アカウントの削除は**提供しない**（文言を変更）。検査は `scripts/service-settings-browser.cjs`（`SEM_FOCUSED_SERVICE_SETTINGS=1`。後続のサイト設定・テーマも同じscriptへ積む）。**ローカルの合成検査まで。CI・実機・公開応答・人の受入は未確認。**
+
+## サイト設定API（WP22 PR③）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#サイト設定apiwp22-pr③)。`GET /api/ui/site-settings/editor`・`POST /api/ui/site-settings`（全体管理者のみ。一般・担当管理者は403）と、`GET /api/ui/site`（通常の認証済みセッションなら誰でも。名前・説明のみ）を `MapSemEventCreation` の中（実認証モードだけ）に追加した。`ServiceSettings` の版つき更新・冪等（`sst:`）・監査（`SiteSettingsUpdated`）で、`SiteStates` には書かない。**サーバーのみで、UIは未接続**（サイト名・説明の編集はWP22 PR④）。`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない。検査は `tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs`（ローカル・合成DB）と `scripts/authentication-source-checks.py` のWP22ブロック。CI・実機・人の受入は未実施。
