@@ -353,3 +353,7 @@ node scripts/ui-inventory-browser.cjs
 ## タイムテーブル取込のUI接続（WP21 PR③）
 
 [タイムテーブル取込の接続](EVENT-IMPORT-CONNECTION.ja.md#pr③ui接続csv)。タイムテーブル編集の「↓ インポート」を接続した（`ProductUI/event-view.js`、モーダルの配線は `authentication.js`。新しいJSファイル・APIは追加しない）。採用mockの「未登録データを追加インポート」の最終DOM（サンプルCSV・CSVファイル・貼付け・検証・プレビュー・下書きへ追加）に一致させ、**Spreadsheet URL取込のdetailsは出さない（保留）**。送信先は `POST .../timetable/import/preview` と、既存の `POST .../timetable`（取込行があるときだけ `import.keys` を付ける）の2つだけ。「下書きへ追加」はメモリ上の下書きへ足すだけで、保存は編集barの「変更を保存」（非表示フェーズのときだけ）。検査は `scripts/event-import-browser.cjs`（`SEM_FOCUSED_EVENT_IMPORT=1`）。**ローカルの合成検査まで。CI・実機・公開応答・人の受入は未確認。**
+
+## 全体管理者の権限変更API（WP22 PR①）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#権限の変更apiwp22-pr①)。`POST /api/ui/admin/users/roles` を `MapSemEventCreation` の中（実認証モードだけ）に追加した。全体管理者だけが、他の利用者の全体管理権限を付与・解除できる（一般・担当管理者は403）。**サーバーのみで、UIは未接続**（モーダルの権限チェックは無効のまま。接続はWP22 PR②）。`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない。検査は `tests/Sem.EventAdmin.Checks/RoleChecks.cs`（ローカル・合成DB）と `scripts/authentication-source-checks.py` のWP22ブロック。CI・実機・人の受入は未実施。
