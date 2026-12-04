@@ -443,7 +443,7 @@ jobs:
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     # 集中検査のうちイベント系・プロフィール保存系を第3の並列ジョブで実行する（acceptance-browser-focusedと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
