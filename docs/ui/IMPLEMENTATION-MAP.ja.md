@@ -395,3 +395,7 @@ node scripts/ui-inventory-browser.cjs
 ## 招待リンクの表示API（WP23 PR④）
 
 [招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#招待リンクの表示apiwp23-pr④)。`GET /api/ui/invitations/{id}/link`（本人＝所有者）と `GET /api/ui/administration/invitations/{id}/link`（全体管理者）を `MapSemInvitationWrites` から呼ぶ登録（実認証モードだけ）に追加した。**読取専用**（DB・監査を書かない）。有効なときだけ `{token}` を返し（有効でなければ409、他人・存在しないIDは404、復号失敗は422、`no-store`）、返す値は保存済み `TokenHash` と一致を確認する。流量はIP＝既存の読取政策、ユーザー別30回/分。**サーバーのみ（UI未接続）**。UIは後続PR。
+
+## 本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#本人の招待画面の依頼送信リンク表示uiwp23-pr⑤)。`#/invitations/manage` の本人側だけを書込みAPIへ接続した（UIだけの変更。Runtime・Storage・Program.cs・固定mockは変更なし）。依頼フォームは `POST /api/ui/invitations/requests` へ送信し（理由必須・人数1〜5・日数1〜7、400／409 pendingExists／429／500の固定文言、結果不明は同じ操作番号で再送）、有効なリンクは「リンクを表示」を押したときだけ `GET /api/ui/invitations/{id}/link` で取得して表示・コピーする。**管理者側（判断・直接発行・失効・台帳リンク）はPR⑥で未接続のまま**。専用検査は `scripts/invitation-write-browser.cjs`（`SEM_FOCUSED_INVITATION_WRITE`、acceptance-browser-events の専用step）。
