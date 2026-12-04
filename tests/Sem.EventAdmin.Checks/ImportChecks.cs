@@ -1,8 +1,10 @@
+#pragma warning disable EF1002 // 表名・トリガー名は固定の検査用（利用者入力を含まない）
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Sem.Web.Core;
 using Sem.Web.Data;
 using Sem.Web.Runtime;
@@ -427,6 +429,221 @@ static class ImportChecks
         Check((await u.Post(Path(hist), new { csv })).Code == 404, "担当外は資格の409より先に404");
         var (a, _) = await h.Login(admin);
         Check((await Prev(a, hist, csv)).Code == 409 && (await Prev(a, "im2-case-1", csv)).Code == 200, "全体管理者にも同じ資格");
+    }
+
+    // ---- 反映（POST .../timetable に import を付けた保存。WP21 PR②）---------------------------------------------------
+    static string SavePath(string id) => $"/api/ui/events/{id}/timetable";
+    static async Task<JsonElement> Ed(Client c, string id)
+    {
+        var r = await c.Get($"/api/ui/events/{id}/timetable/editor");
+        if (r.Code != 200) throw new Exception("検査失敗: 編集用読取 " + r.Code + " " + r.Body);
+        return r.Json();
+    }
+    static Dictionary<string, object?> NewSong(string key, string title, string artist, int sec, int? prep, params string[] parts) =>
+        new() { ["key"] = key, ["kind"] = "Song", ["title"] = title, ["artist"] = artist, ["performanceSeconds"] = sec, ["prepSeconds"] = prep, ["icon"] = null, ["parts"] = parts };
+    static Dictionary<string, object?> NewTr(string key, string title, int sec) => new() { ["key"] = key, ["kind"] = "Transition", ["title"] = title, ["durationSeconds"] = sec };
+    // 取込行の見本（曲A・進行・曲B）。パートは対象イベントの定義。
+    static List<object> Imports(string ev) => [NewSong("i1", "取込曲A", "取込歌手", 215, null, ev + ":vo", ev + ":gt"), NewTr("i2", "取込転換", 45), NewSong("i3", "取込曲B", "", 180, 30, ev + ":dr")];
+    static readonly string[] ImportKeys = ["i1", "i2", "i3"];
+    // 編集用読取の内容をそのまま全件一覧へ戻し（deleted の行は除く）、新規行を末尾へ足す。importKeys を渡せば import を付ける。
+    static Dictionary<string, object?> SaveBody(JsonElement ed, IEnumerable<object> extra, string[]? importKeys, string? op = null, IEnumerable<string>? deleted = null)
+    {
+        var del = (deleted ?? []).ToArray();
+        var rows = ed.GetProperty("rows").EnumerateArray().Where(r => !del.Contains(r.GetProperty("id").GetString()!)).Select(r => r.GetProperty("kind").GetString() == "Song"
+            ? (object)new Dictionary<string, object?>
+            {
+                ["id"] = r.GetProperty("id").GetString(), ["kind"] = "Song", ["title"] = r.GetProperty("title").GetString(), ["artist"] = r.GetProperty("artist").GetString(),
+                ["performanceSeconds"] = r.GetProperty("performanceSeconds").GetInt32(), ["prepSeconds"] = r.GetProperty("prepSeconds").ValueKind == JsonValueKind.Null ? null : r.GetProperty("prepSeconds").GetInt32(),
+                ["icon"] = r.GetProperty("icon").ValueKind == JsonValueKind.Null ? null : r.GetProperty("icon").GetString(),
+                ["parts"] = r.GetProperty("parts").EnumerateArray().Select(p => p.GetProperty("definitionId").GetString()!).Distinct().ToArray()
+            }
+            : new Dictionary<string, object?> { ["id"] = r.GetProperty("id").GetString(), ["kind"] = "Transition", ["title"] = r.GetProperty("title").GetString(), ["durationSeconds"] = r.GetProperty("durationSeconds").GetInt32() }).Concat(extra).ToArray();
+        var s = ed.GetProperty("settings");
+        var body = new Dictionary<string, object?>
+        {
+            ["operationId"] = op ?? Guid.NewGuid().ToString(), ["expectedVersion"] = ed.GetProperty("timetableVersion").GetString(),
+            ["settings"] = new Dictionary<string, object?>
+            {
+                ["plannedEndAt"] = s.GetProperty("plannedEndAt").ValueKind == JsonValueKind.Null ? null : s.GetProperty("plannedEndAt").GetString(), ["defaultPrepSeconds"] = s.GetProperty("defaultPrepSeconds").GetInt32(),
+                ["clockFormat"] = s.GetProperty("clockFormat").GetString(), ["durationFormat"] = s.GetProperty("durationFormat").GetString(), ["roundStarts"] = s.GetProperty("roundStarts").GetBoolean(), ["songIcon"] = s.GetProperty("songIcon").GetString()
+            },
+            ["rows"] = rows, ["deleted"] = del
+        };
+        if (importKeys is not null) body["import"] = new Dictionary<string, object?> { ["keys"] = importKeys };
+        return body;
+    }
+    static string[] Names(JsonElement e) => e.EnumerateObject().Select(p => p.Name).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+    public static async Task RunApplyAsync(Harness h)
+    {
+        var admin = await h.SeedUser("ia-admin", admin: true);
+        var manager = await h.SeedUser("ia-manager");
+        var other = await h.SeedUser("ia-other");
+        var general = await h.SeedUser("ia-general");
+        var (m, _) = await h.Login(manager);
+        var (a, _) = await h.Login(admin);
+        var (o, _) = await h.Login(other);
+        var (g, _) = await h.Login(general);
+        var logsBefore = h.Logs.Lines.Count;
+        async Task<string> Ev(string n, Action<SessionEvent>? change = null) { await Seed(h, "ia-" + n, change, manager); return "ia-" + n; }
+        async Task<int> AuditCount(string action) => await h.Db(d => d.Audits.CountAsync(x => x.Action == action));
+
+        // ---- 資格なし：409 importNotAllowed（phase／history）・書込0件 --------------------------------------------------
+        var hist = await Ev("hist", e => e.ImportHistoryKnown = false);
+        var phase = await Ev("phase", e => e.ScheduledDate = "2026-10-25T00:00:00.000Z"); // 開始後＝有効フェーズが Hidden でない
+        var both = await Ev("both", e => { e.ImportHistoryKnown = false; e.ScheduledDate = "2026-10-25T00:00:00.000Z"; });
+        foreach (var (ev, reason) in new[] { (hist, "history"), (phase, "phase"), (both, "history") })
+        {
+            var ed = await Ed(m, ev); var hash = DbHash(h);
+            var r = await m.Post(SavePath(ev), SaveBody(ed, Imports(ev), ImportKeys));
+            Check(r.Code == 409 && Code(r) == "importNotAllowed" && Reason(r) == reason && DbHash(h) == hash, $"資格なし（{reason}）のimport付き保存は409 importNotAllowed・書込0件（実際 {r.Code} {Code(r)} {Reason(r)}）");
+            Check(!r.Body.Contains("取込") && !r.Body.Contains(ev) && !r.Body.Contains("Custom"), "409に入力値・ID・条件の詳細を含めない");
+            var plain = await m.Post(SavePath(ev), SaveBody(ed, [NewSong("n1", "通常追加", "", 100, null, ev + ":vo")], null));
+            Check(plain.Code == 200, $"同じ状態でも import 無しの保存は従来どおり成功（{reason}）実際 {plain.Code} {plain.Body}");
+        }
+        var ps = await Ev("ps", e => e.ImportHistoryKnown = false);
+        var edPs = await Ed(m, ps);
+        await h.Db(async d => { d.EventProgressStates.Add(new EventProgressState { EventId = ps, RowVersion = 1, SourceVersion = 1, PlanJson = "{}", CreatedAt = "2026-10-25T00:00:00.000Z" }); await d.SaveChangesAsync(); });
+        var rps = await m.Post(SavePath(ps), SaveBody(edPs, Imports(ps), ImportKeys));
+        Check(rps.Code == 409 && Code(rps) == "progressStarted" && Reason(rps) == "", "progressStarted は importNotAllowed より優先");
+
+        // ---- 成功（Hidden・履歴なし） -------------------------------------------------------------------------------------
+        var ok = await Ev("ok");
+        await h.Db(async d =>
+        {
+            d.Songs.Add(new Song { Id = "ia-ok:s9", EventId = "ia-ok", Title = "後続の曲", Artist = "", PerformanceSeconds = 100, SortOrder = 2 }); await d.SaveChangesAsync();
+            d.TimeParts.Add(new TimePart { Id = "ia-ok:p9", EventId = "ia-ok", Kind = "Song", SongId = "ia-ok:s9", SortOrder = 2 }); await d.SaveChangesAsync();
+            d.SongParts.Add(new SongPart { Id = "ia-ok:sp9", EventId = "ia-ok", SongId = "ia-ok:s9", PartDefinitionId = "ia-ok:gt" }); await d.SaveChangesAsync();
+        });
+        // 既存行（取込前から在った行）の指紋
+        Task<string> Existing() => h.Db(async d => JsonSerializer.Serialize(new object[]
+        {
+            await d.TimeParts.AsNoTracking().Where(x => x.Id == "ia-ok:p1" || x.Id == "ia-ok:t1" || x.Id == "ia-ok:p9").OrderBy(x => x.Id).ToListAsync(),
+            await d.Songs.AsNoTracking().Where(x => x.Id == "ia-ok:s1" || x.Id == "ia-ok:s9").OrderBy(x => x.Id).ToListAsync(),
+            await d.SongParts.AsNoTracking().Where(x => x.Id == "ia-ok:sp1" || x.Id == "ia-ok:sp9").OrderBy(x => x.Id).ToListAsync()
+        }));
+        var edOk = await Ed(m, ok); var existing0 = await Existing();
+        var added0 = await AuditCount("TimePartAdded"); var imported0 = await AuditCount("TimePartsImported");
+        var op = Guid.NewGuid().ToString();
+        var bodyOk = SaveBody(edOk, Imports(ok).Append(NewSong("n1", "通常追加", "", 100, null, ok + ":vo")), ImportKeys, op);
+        var r1 = await m.Post(SavePath(ok), bodyOk);
+        Check(r1.Code == 200, "資格あり（Hidden・履歴なし）のimport付き保存は200 実際 " + r1.Code + r1.Body);
+        var j1 = r1.Json();
+        Check(Names(j1).SequenceEqual(Names(edOk)) && Names(j1.GetProperty("rows")[0]).SequenceEqual(Names(edOk.GetProperty("rows")[0])), "応答の形はimport無しと同じ（項目名が編集用読取と一致）");
+        var ed1 = await Ed(m, ok);
+        Check(j1.GetProperty("timetableVersion").GetString() != edOk.GetProperty("timetableVersion").GetString() && j1.GetProperty("rows").GetArrayLength() == 3 + 4 && ed1.GetProperty("timetableVersion").GetString() == j1.GetProperty("timetableVersion").GetString(), "版が進み、行数は既存3＋新規4");
+        await h.Db(async d =>
+        {
+            var parts = await d.TimeParts.AsNoTracking().Where(x => x.EventId == ok && x.DeletedAt == null).OrderBy(x => x.SortOrder).ThenBy(x => x.Id).ToListAsync();
+            var songs = await d.Songs.AsNoTracking().Where(x => x.EventId == ok).ToListAsync();
+            var slots = await d.SongParts.AsNoTracking().Where(x => x.EventId == ok).ToListAsync();
+            var sa = songs.Single(x => x.Title == "取込曲A"); var sb = songs.Single(x => x.Title == "取込曲B");
+            Check(parts.Select(x => x.Kind == "Song" ? songs.Single(y => y.Id == x.SongId).Title : x.Name).SequenceEqual(["既存曲", "既存転換", "後続の曲", "取込曲A", "取込転換", "取込曲B", "通常追加"]), "TimePartsは既存の並びの後ろへ取込行が続く");
+            Check(sa.Artist == "取込歌手" && sa.PerformanceSeconds == 215 && sa.PrepSeconds is null && sb.PrepSeconds == 30 && sb.Artist == "", "Songsの入力値（準備の空欄＝null・30秒）");
+            Check(slots.Count(x => x.SongId == sa.Id) == 2 && slots.Count(x => x.SongId == sb.Id) == 1 && slots.Where(x => x.SongId == sa.Id || x.SongId == sb.Id).All(x => x.AssignedUserId is null) && parts.Single(x => x.Name == "取込転換").DurationSeconds == 45, "SongPartsは指定パートの空き枠・進行の所要時間");
+        });
+        Check(await Existing() == existing0, "既存行（TimeParts・Songs・SongParts）は変更されない");
+        Check(await AuditCount("TimePartAdded") - added0 == 4 && await AuditCount("TimePartsImported") - imported0 == 1 && await h.Db(d => d.Audits.AnyAsync(x => x.Action == "TimePartsImported" && x.EntityId == ok && x.ActorId == manager.Id)), "Auditsは TimePartAdded×4＋TimePartsImported×1（EntityId＝イベントID）");
+        var auditText = JsonSerializer.Serialize(await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "TimePartsImported" || x.Action == "TimePartAdded").ToListAsync()));
+        Check(!auditText.Contains("取込") && !auditText.Contains("通常追加") && !auditText.Contains("\"i1\"") && !auditText.Contains("\"i2\"") && !auditText.Contains("Seconds"), "Auditsに内容（曲名・時間・key）を書かない");
+        Check(EventAuditReader.ActionLabel("TimePartsImported") == "タイムパート取込", "監査ログの表示名は「タイムパート取込」");
+
+        // ---- 冪等 -------------------------------------------------------------------------------------------------------
+        var hashAfter = DbHash(h);
+        var r2 = await m.Post(SavePath(ok), bodyOk);
+        Check(r2.Code == 200 && r2.Body == r1.Body && DbHash(h) == hashAfter, "同じ内容の再送は200で同一結果・書込0件");
+        var rn = await m.Post(SavePath(ok), SaveBody(edOk, Imports(ok).Append(NewSong("n1", "通常追加", "", 100, null, ok + ":vo")), null, op));
+        var rk = await m.Post(SavePath(ok), SaveBody(edOk, Imports(ok).Append(NewSong("n1", "通常追加", "", 100, null, ok + ":vo")), ["i1", "i2"], op));
+        Check(rn.Code == 409 && Code(rn) == "operationId" && rk.Code == 409 && Code(rk) == "operationId" && DbHash(h) == hashAfter, "importの有無・keysが違う再送は409 operationId・書込0件");
+        var opN = Guid.NewGuid().ToString();
+        var rN1 = await m.Post(SavePath(ok), SaveBody(ed1, [NewSong("n2", "別の追加", "", 50, null, ok + ":vo")], null, opN));
+        var rN2 = await m.Post(SavePath(ok), SaveBody(ed1, [NewSong("n2", "別の追加", "", 50, null, ok + ":vo")], ["n2"], opN));
+        Check(rN1.Code == 200 && rN2.Code == 409 && Code(rN2) == "operationId", "import無しで保存した操作番号に import を付けた再送も409 operationId");
+
+        // ---- import 無しは従来どおり ---------------------------------------------------------------------------------------
+        var pl = await Ev("plain"); var edPl = await Ed(m, pl); var imp1 = await AuditCount("TimePartsImported"); var add1 = await AuditCount("TimePartAdded");
+        var rPl = await m.Post(SavePath(pl), SaveBody(edPl, [NewSong("n1", "通常A", "x", 90, null, pl + ":vo")], null));
+        Check(rPl.Code == 200 && await AuditCount("TimePartAdded") - add1 == 1 && await AuditCount("TimePartsImported") == imp1, "import無しの保存は TimePartAdded だけ（TimePartsImported なし）");
+
+        // ---- 版409 ---------------------------------------------------------------------------------------------------------
+        var vr = await Ev("ver"); var edV = await Ed(m, vr);
+        await m.Post(SavePath(vr), SaveBody(edV, [NewSong("n1", "別の保存", "", 60, null, vr + ":vo")], null));
+        var hv = DbHash(h);
+        var rv = await m.Post(SavePath(vr), SaveBody(edV, Imports(vr), ImportKeys));
+        Check(rv.Code == 409 && Code(rv) == "timetableVersion" && DbHash(h) == hv, "古い版でのimport付き保存は409 timetableVersion・書込0件");
+
+        // ---- keys・取込行の不正（400） --------------------------------------------------------------------------------------
+        var ke = await Ev("keys"); var edK = await Ed(m, ke); var hk = DbHash(h);
+        var existingId = edK.GetProperty("rows")[0].GetProperty("id").GetString()!;
+        async Task<string> Bad(Dictionary<string, object?> body) { var r = await m.Post(SavePath(ke), body); Check(r.Code == 400 && !r.Body.Contains("取込") && DbHash(h) == hk, "400は入力値を返さず書込0件（実際 " + r.Code + "）"); return Code(r); }
+        Check(await Bad(SaveBody(edK, Imports(ke), [])) == "import", "keys が空は400 import");
+        Check(await Bad(SaveBody(edK, Imports(ke), ["i1", "i1"])) == "import", "keys の重複は400 import");
+        Check(await Bad(SaveBody(edK, Imports(ke), ["i1", "zzz"])) == "import", "本文にないkeyは400 import");
+        Check(await Bad(SaveBody(edK, Imports(ke), [existingId])) == "import", "既存行のid（新規行のkeyではない）は400 import");
+        Check(await Bad(SaveBody(edK, Imports(ke), Enumerable.Range(0, 301).Select(i => "k" + i).ToArray())) == "import", "keys が301個は400 import");
+        var shapes = new[] { new Dictionary<string, object?> { ["keys"] = ImportKeys, ["extra"] = 1 }, new() { ["keys"] = new object[] { 1 } }, new() { ["keys"] = new[] { "bad key!" } }, new() { ["other"] = ImportKeys } };
+        foreach (var shape in shapes) { var b = SaveBody(edK, Imports(ke), ImportKeys); b["import"] = shape; Check(await Bad(b) == "import", "importの余分・欠落・型違い・不正なkeyは400 import"); }
+        var notObject = SaveBody(edK, Imports(ke), ImportKeys); notObject["import"] = "x";
+        Check(await Bad(notObject) == "import", "importがオブジェクトでなければ400 import");
+        Check(await Bad(SaveBody(edK, Enumerable.Range(0, 300).Select(i => (object)NewTr("b" + i, "大量" + i, 1)), Enumerable.Range(0, 300).Select(i => "b" + i).ToArray())) == "rows", "取込でも全体300行を超えれば400 rows（既存の保存検査）");
+        Check(await Bad(SaveBody(edK, [NewSong("i1", "壊れ�", "", 10, null, ke + ":vo")], ["i1"])) == "import", "取込行の書式違反（U+FFFD）は400 import");
+        Check(await Bad(SaveBody(edK, [NewSong("i1", new string('あ', 201), "", 10, null, ke + ":vo")], ["i1"])) == "title", "取込行でも既存の保存検査（曲名200字）を通す");
+        Check(await Bad(SaveBody(edK, [NewSong("i1", "未知のパート", "", 10, null, "unknown-def")], ["i1"])) == "parts", "取込行でも存在しないパート定義は400 parts");
+        Check(await Bad(SaveBody(edK, [NewSong("i1", "既存曲", "既存歌手", 10, null, ke + ":vo")], ["i1"])) == "import-duplicate", "残す既存の曲と同じ（曲名＋アーティスト）は400 import-duplicate");
+        Check(await Bad(SaveBody(edK, [NewTr("i1", "既存転換", 10)], ["i1"])) == "import-duplicate", "残す既存の進行と同名は400 import-duplicate");
+        Check(await Bad(SaveBody(edK, [NewSong("i1", "同じ", "歌手", 10, null, ke + ":vo"), NewSong("i2", "同じ", "歌手", 20, null, ke + ":gt")], ["i1", "i2"])) == "import-duplicate", "取込行どうしの重複は400 import-duplicate");
+        Check((await m.Post(SavePath(ke), SaveBody(edK, [NewSong("i1", "既存曲", "別の歌手", 10, null, ke + ":vo")], ["i1"]))).Code == 200, "曲名が同じでもアーティストが違えば重複ではない");
+        var dl = await Ev("dupdel"); var edD = await Ed(m, dl);
+        var trId = edD.GetProperty("rows").EnumerateArray().Single(x => x.GetProperty("kind").GetString() == "Transition").GetProperty("id").GetString()!;
+        Check((await m.Post(SavePath(dl), SaveBody(edD, [NewTr("i1", "既存転換", 10)], ["i1"], null, [trId]))).Code == 200, "削除する既存行と同名の取込行は重複ではない（残す行だけが対象）");
+
+        // ---- 直列化：保存の途中でフェーズが変わった場合（BEGIN IMMEDIATE下で資格と整合） -------------------------------------
+        var ra = await Ev("race"); var edR = await Ed(m, ra);
+        Task<Resp> racing;
+        using (var scope = h.App.Services.CreateScope())
+        {
+            var d2 = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await using var tx = await d2.Database.BeginTransactionAsync();
+            var ev = await d2.SessionEvents.Include(x => x.Phases).SingleAsync(x => x.Id == ra);
+            ev.ManualPhaseOverride = true; ev.PhaseKind = "View"; ev.Phases.Single(p => p.Kind == "Hidden").IsActive = false; ev.Phases.Single(p => p.Kind == "View").IsActive = true;
+            await d2.SaveChangesAsync(); // 書込みロックを保持したまま保存を始める
+            racing = m.Post(SavePath(ra), SaveBody(edR, Imports(ra), ImportKeys));
+            await Task.Delay(700);
+            Check(!racing.IsCompleted, "先行するフェーズ変更の書込みが終わるまで保存は待つ（BEGIN IMMEDIATE）");
+            await tx.CommitAsync();
+        }
+        var rr = await racing;
+        Check(rr.Code == 409 && Code(rr) == "importNotAllowed" && Reason(rr) == "phase", "フェーズ変更の後の保存は新しいフェーズで資格を判定する（phase）実際 " + rr.Code + Code(rr));
+        Check(await h.Db(d => d.TimeParts.CountAsync(x => x.EventId == ra)) == 2, "資格を失った保存は何も書かない");
+
+        // ---- 途中失敗は全体ロールバック（トリガー注入） ---------------------------------------------------------------------
+        var rb = await Ev("rb"); var edRb = await Ed(m, rb);
+        foreach (var (table, kind, trigger) in new[] { ("Audits", "INSERT", "ia_fail_audit"), ("Songs", "INSERT", "ia_fail_song"), ("TimeParts", "INSERT", "ia_fail_part"), ("SongParts", "INSERT", "ia_fail_slot") })
+        {
+            var hb = DbHash(h);
+            await h.Db(d => d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {trigger} BEFORE {kind} ON {table} BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
+            var failed = await m.Post(SavePath(rb), SaveBody(edRb, Imports(rb), ImportKeys));
+            await h.Db(d => d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {trigger};"));
+            Check(failed.Code == 500 && DbHash(h) == hb && !failed.Body.Contains("synthetic-failure") && !failed.Body.Contains("取込"), $"{table}の{kind}の失敗は500で全表不変（全体ロールバック）");
+        }
+        Check((await m.Post(SavePath(rb), SaveBody(edRb, Imports(rb), ImportKeys))).Code == 200, "失敗は記録を残さず、同じ版から取込み直せる");
+
+        // ---- 同時保存：20並列で成功1件 ----------------------------------------------------------------------------------------
+        var cc = await Ev("conc"); var edC = await Ed(m, cc); var imp2 = await AuditCount("TimePartsImported");
+        await m.Csrf(); await a.Csrf(); // 並列で最初のCSRFトークンを同時に取らない（検査の準備）
+        var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => (i % 2 == 0 ? m : a).Post(SavePath(cc), SaveBody(edC, Imports(cc), ImportKeys))));
+        Check(results.Count(x => x.Code == 200) == 1 && results.Count(x => x.Code == 409 && Code(x) == "timetableVersion") == 19, "20並列のimport付き保存は成功1件・版の競合19件 " + string.Join(",", results.Select(x => x.Code + Code(x))));
+        Check(await h.Db(d => d.TimeParts.CountAsync(x => x.EventId == cc && x.DeletedAt == null)) == 2 + 3 && await AuditCount("TimePartsImported") - imp2 == 1, "二重取込みなし（行数・TimePartsImportedは1件）");
+
+        // ---- 権限・認証 -------------------------------------------------------------------------------------------------------
+        var au = await Ev("authz"); var edA = await Ed(m, au); var ha = DbHash(h);
+        var nf = new[] { await o.Post(SavePath(au), SaveBody(edA, Imports(au), ImportKeys)), await g.Post(SavePath(au), SaveBody(edA, Imports(au), ImportKeys)), await m.Post(SavePath("ia-unknown"), SaveBody(edA, Imports(au), ImportKeys)),
+            await o.Post(SavePath(au), SaveBody(edA, Imports(au), ["nope"])) };
+        Check(nf.All(x => x.Code == 404) && nf.Select(x => x.Body).Distinct().Count() == 1 && nf.Select(x => x.Headers).Distinct().Count() == 1 && DbHash(h) == ha, "非担当・一般利用者・不明IDは同じ404（keysの検査結果も返さない）・書込0件");
+        Check((await h.NewClient().Post(SavePath(au), SaveBody(edA, Imports(au), ImportKeys))).Code == 401 && DbHash(h) == ha, "未認証は401");
+        Check((await a.Post(SavePath(au), SaveBody(edA, Imports(au), ImportKeys))).Code == 200, "全体管理者は担当でなくても取込める");
+        var logText = string.Join("\n", h.Logs.Lines.Skip(logsBefore));
+        Check(!logText.Contains("取込曲") && !logText.Contains("取込転換"), "ログに入力値が出ない " + string.Join("|", logText.Split('\n').Where(l => l.Contains("取込")).Take(2).Select(l => l[..Math.Min(300, l.Length)])));
     }
 
     public static async Task RunLimitsAsync()

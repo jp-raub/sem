@@ -159,7 +159,7 @@ public static class EventTimetableImportRules
         return total < min || total > SecondsMax ? null : (int)total;
     }
 
-    static bool CleanText(string s) => EventTimetableEditRules.Clean(s) && !s.Contains('�');
+    internal static bool CleanText(string s) => EventTimetableEditRules.Clean(s) && !s.Contains('�');
 
     /// <summary>解析済みの行を、既存の行・パート定義と突き合わせて判定する。DBへは書かない。</summary>
     public static ImportPreview Plan(Parsed parsed, string version, int existingRows, HashSet<string> existingKeys, ILookup<string, string> definitionsByName)

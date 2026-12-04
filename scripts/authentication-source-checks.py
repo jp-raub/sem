@@ -1263,4 +1263,16 @@ assert 'BeginTransaction(deferred: true)' in imp_service and 'EventTimetableEdit
 assert 'SELECT' not in imp_code and 'FromSql' not in imp_code and 'ExecuteSql' not in imp_code
 assert (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/ImportChecks.cs').exists() and 'ImportChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and 'ImportChecks.RunEligibilityAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text()
 assert '## タイムテーブル取込のプレビュー（WP21 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
+# タイムテーブル取込の反映（WP21 PR②）。既存の保存API（SaveAsync）へ import を足しただけ：資格関数は import があるときだけ・外向き通信とログなし・新しいエンドポイントなし・資格は進行開始の後／422・版の照合の前。
+imp_apply=tt_service  # EventTimetableEditService.cs
+imp_apply_code=''.join(l for l in imp_apply.splitlines(True) if not l.strip().startswith('//'))
+assert imp_apply_code.count('EventImportEligibility.CheckAsync(')==1 and 'input.Import is not null && await EventImportEligibility.CheckAsync(db, e!, now, ct)' in imp_apply_code  # importがあるときだけ資格関数を呼ぶ（共通関数を再利用）
+assert imp_apply.index('throw Conflict("progressStarted")')<imp_apply.index('EventImportEligibility.CheckAsync(')<imp_apply.index('if (!Readable(e!, stored, now))')<imp_apply.index('throw Conflict("timetableVersion", currentVersion)')  # progressStarted → 資格 → 422 → 版
+assert imp_apply.index('EventImportEligibility.CheckAsync(')>imp_apply.index('BeginTransaction(deferred: false)')  # BEGIN IMMEDIATE のトランザクション内
+assert 'ImportedAction = "TimePartsImported"' in imp_apply and 'actions.Add((ImportedAction, eventId))' in imp_apply and 'EventTimetableEditService.ImportedAction] = "タイムパート取込"' in au_reader  # 監査は1行・イベントIDだけ・表示名あり
+assert 'i.Import is null ? []' in imp_apply  # importが無い要求の正規形（冪等キー）は従来のまま
+for forbidden in ('HttpClient','WebRequest','Socket','Process.','File.','Directory.','Console.','ILogger','LogInformation','LogWarning','LogError','LogDebug','EventImportOperations'):
+    assert forbidden not in imp_apply_code, forbidden  # 保存サービスは外向き通信・ファイル・ログを使わない
+assert (web/'Runtime/EventTimetableEditEndpoints.cs').read_text().count('MapPost')==1 and 'import/apply' not in tt_endpoints  # 新しいエンドポイントを増やさない（既存の保存APIだけ）
+assert '## PR②：取込の反映' in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').read_text() and '## タイムテーブル取込の反映（WP21 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and 'RunApplyAsync' in (root/'tests/Sem.EventAdmin.Checks/ImportChecks.cs').read_text() and 'ImportChecks.RunApplyAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

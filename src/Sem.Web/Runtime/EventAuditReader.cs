@@ -30,6 +30,7 @@ public static class EventAuditReader
         [EventTimetableEditService.MovedAction] = "タイムパート並び替え",
         [EventTimetableEditService.DeletedAction] = "タイムパート削除",
         [EventTimetableEditService.PartsAction] = "曲の演奏パート変更",
+        [EventTimetableEditService.ImportedAction] = "タイムパート取込",
         [EventPhaseEditService.ActivatedAction] = "有効フェーズ変更",
         [EventPhaseEditService.EditedAction] = "フェーズ編集",
         [EventPhaseEditService.DeletedAction] = "フェーズ削除",

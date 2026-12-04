@@ -22,7 +22,10 @@ public sealed record TimetableSettingsInput(DateTimeOffset? PlannedEndAt, int De
 /// </summary>
 public sealed record TimetableRowInput(string? Id, string? Key, string Kind, string Title, string Artist, int Seconds, int? PrepSeconds, string? Icon, string[] Parts);
 
-public sealed record EventTimetableSaveInput(string OperationId, string ExpectedVersion, TimetableSettingsInput Settings, TimetableRowInput[] Rows, string[] Deleted);
+/// <summary>取込（WP21 PR②）の指定。<c>Keys</c> は本文の新規行（<c>key</c>）のうち取込由来の行のkey。省略時は null（従来どおりの保存）。</summary>
+public sealed record TimetableImportInput(string[] Keys);
+
+public sealed record EventTimetableSaveInput(string OperationId, string ExpectedVersion, TimetableSettingsInput Settings, TimetableRowInput[] Rows, string[] Deleted, TimetableImportInput? Import = null);
 
 public sealed record TimetablePartState(string Id, string DefinitionId, bool Registered);
 public sealed record TimetableRowState(string Id, string Kind, string Title, string Artist, int Seconds, int? PrepSeconds, string? Icon, TimetablePartState[] Parts);
@@ -30,7 +33,7 @@ public sealed record TimetableDefinitionState(string Id, string Name, string Cat
 public sealed record TimetableSettingsState(string? PlannedEndAt, int DefaultPrepSeconds, string ClockFormat, string DurationFormat, bool RoundStarts, string SongIcon);
 public sealed record EventTimetableState(string ScheduledDate, string? OpensAt, TimetableSettingsState Settings, TimetableRowState[] Rows, TimetableDefinitionState[] Definitions,
     CalculatedTimetable Calculated, string Version);
-public sealed record EventTimetableResult(EventTimetableStatus Status, EventTimetableState? State = null, string? CurrentVersion = null, string? Code = null);
+public sealed record EventTimetableResult(EventTimetableStatus Status, EventTimetableState? State = null, string? CurrentVersion = null, string? Code = null, string? Reason = null);
 
 public sealed class EventTimetableInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -42,6 +45,7 @@ public static class EventTimetableEditRules
 {
     public const int RowsMax = 300, TextMax = 200, SecondsMax = 86400, IdMax = 128, PartsMax = 64;
     static readonly string[] Fields = ["operationId", "expectedVersion", "settings", "rows", "deleted"];
+    static readonly string[] ImportFields = ["keys"];
     static readonly string[] SettingsFields = ["plannedEndAt", "defaultPrepSeconds", "clockFormat", "durationFormat", "roundStarts", "songIcon"];
     static readonly string[] SongFields = ["kind", "title", "artist", "performanceSeconds", "prepSeconds", "icon", "parts"];
     static readonly string[] TransitionFields = ["kind", "title", "durationSeconds"];
@@ -150,9 +154,20 @@ public static class EventTimetableEditRules
         return new(id, key, kind, title, artist, performance, prep, icon, parts);
     }
 
+    static TimetableImportInput ImportInput(JsonElement e)
+    {
+        var f = Exact(e, ImportFields, "import");
+        if (f["keys"].ValueKind != JsonValueKind.Array || f["keys"].GetArrayLength() > 2 * RowsMax) throw new EventTimetableInputException("import");
+        var keys = f["keys"].EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String && x.GetString() is { } k && KeyPattern.IsMatch(k) ? k : throw new EventTimetableInputException("import")).ToArray();
+        return new(keys);
+    }
+
     public static EventTimetableSaveInput Parse(JsonElement root)
     {
-        var f = Exact(root, Fields, "body");
+        // 省略可能な import（WP21 PR②）。ある場合だけ項目に加えて形を検査する（件数・重複・本文との対応はサービスが資格の後で検査する）。
+        var hasImport = root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Any(p => p.Name == "import");
+        var f = Exact(root, hasImport ? [.. Fields, "import"] : Fields, "body");
+        var import = hasImport ? ImportInput(f["import"]) : null;
         var op = f["operationId"];
         if (op.ValueKind != JsonValueKind.String || op.GetString() is not { Length: 36 } opText || !Guid.TryParseExact(opText, "D", out var opGuid) || opGuid == Guid.Empty)
             throw new EventTimetableInputException("operationId");
@@ -168,7 +183,7 @@ public static class EventTimetableEditRules
         if (deletedElement.ValueKind != JsonValueKind.Array || deletedElement.GetArrayLength() > RowsMax) throw new EventTimetableInputException("deleted");
         var deleted = deletedElement.EnumerateArray().Select(x => Id(x, "deleted")).ToArray();
         if (deleted.Distinct(StringComparer.Ordinal).Count() != deleted.Length) throw new EventTimetableInputException("duplicate");
-        return new(opGuid.ToString("D"), versionText, settings, rows, deleted);
+        return new(opGuid.ToString("D"), versionText, settings, rows, deleted, import);
     }
 }
 
@@ -185,7 +200,7 @@ public static class EventTimetableEditRules
 public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvider clock)
 {
     public const string SettingsAction = "TimetableSettingsUpdated", AddedAction = "TimePartAdded", EditedAction = "TimePartEdited", MovedAction = "TimePartMoved",
-        DeletedAction = "TimePartDeleted", PartsAction = "SongPartsChanged";
+        DeletedAction = "TimePartDeleted", PartsAction = "SongPartsChanged", ImportedAction = "TimePartsImported";
     const string KeyPrefix = "evt:";
 
     sealed class Abort(EventTimetableResult result) : Exception { public EventTimetableResult Result { get; } = result; }
@@ -205,13 +220,14 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
             slots.OrderBy(x => x.Id, StringComparer.Ordinal).Select(x => new object?[] { x.Id, x.SongId, x.PartDefinitionId })
         }))));
 
+    // import があるときだけ末尾に取込keysを加える（無い要求の正規形・保存済みの冪等記録は従来のまま）。
     static string Canonical(EventTimetableSaveInput i) => JsonSerializer.Serialize(new object?[]
     {
         i.ExpectedVersion,
         new object?[] { i.Settings.PlannedEndAt?.UtcTicks, i.Settings.DefaultPrepSeconds, i.Settings.RoundStarts, i.Settings.ClockFormat, i.Settings.DurationFormat, i.Settings.SongIcon },
         i.Rows.Select(r => new object?[] { r.Id, r.Key, r.Kind, r.Title, r.Artist, r.Seconds, r.PrepSeconds, r.Icon, r.Parts.Order(StringComparer.Ordinal).ToArray() }), // 並びが保存後の順序になる
         i.Deleted.Order(StringComparer.Ordinal).ToArray()
-    });
+    }.Concat(i.Import is null ? [] : [new object?[] { "import", i.Import.Keys.Order(StringComparer.Ordinal).ToArray() }]).ToArray());
 
     // 通常セッションの再確認と、対象イベントへの権限（全体管理者または担当管理者）。非担当・不明は同じNotFound。
     async Task<(EventTimetableStatus Status, SessionEvent? Event)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
@@ -376,12 +392,34 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         // 行数・内容によらず常に拒否し、応答へ内容を含めない（BEGIN IMMEDIATE のトランザクション内で判定するので、記録との同時実行も直列化される）。
         if (await db.EventProgressStates.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct)) throw Conflict("progressStarted");
 
+        // ---- 取込資格（WP21 PR②）：import がある保存だけ。進行の開始より後・422／版の照合より先。BEGIN IMMEDIATE の中で判定するので、フェーズ変更などの書込みと直列化される。
+        if (input.Import is not null && await EventImportEligibility.CheckAsync(db, e!, now, ct) is { } importReason)
+            throw new Abort(new(EventTimetableStatus.Conflict, Code: "importNotAllowed", Reason: importReason));
+
         // ---- 保存済みの状態の検査（422）と版の照合（409）
         if (!Readable(e!, stored, now)) throw new Abort(new(EventTimetableStatus.Unprocessable));
         try { TimetableCalculator.Calculate(e!, stored.Parts, stored.Songs); }
         catch (ValidationException) { throw new Abort(new(EventTimetableStatus.Unprocessable)); }
         var currentVersion = Version(e!, stored.Parts, stored.Songs, stored.Slots);
         if (currentVersion != input.ExpectedVersion) throw Conflict("timetableVersion", currentVersion);
+
+        // ---- 取込行の検査（400 import／import-duplicate）。keys は1〜300個・重複なし・本文の新規行のkeyだけ。取込行はPR①の規則（書式）と下の保存検査の両方を通す。
+        if (input.Import is { } import)
+        {
+            var newKeys = input.Rows.Where(r => r.Key is not null).Select(r => r.Key!).ToHashSet(StringComparer.Ordinal);
+            if (import.Keys.Length is < 1 or > EventTimetableEditRules.RowsMax || import.Keys.Distinct(StringComparer.Ordinal).Count() != import.Keys.Length ||
+                import.Keys.Any(k => !newKeys.Contains(k))) throw Invalid("import");
+            var importKeys = import.Keys.ToHashSet(StringComparer.Ordinal);
+            var importRows = input.Rows.Where(r => r.Key is not null && importKeys.Contains(r.Key)).ToArray();
+            if (importRows.Any(r => !EventTimetableImportRules.CleanText(r.Title) || !EventTimetableImportRules.CleanText(r.Artist) ||
+                    r.Seconds < (r.Kind == "Song" ? 1 : 0) || r.Seconds > EventTimetableImportRules.SecondsMax || r.PrepSeconds is > EventTimetableImportRules.SecondsMax ||
+                    r.Parts.Length > EventTimetableImportRules.PartsMax || r.Kind == "Transition" && (r.Artist.Length > 0 || r.PrepSeconds is not null || r.Parts.Length > 0)))
+                throw Invalid("import");
+            // 重複：残す既存行（反映後の値）と、他の取込行。曲＝曲名＋アーティスト、進行＝名前。
+            string DupKey(TimetableRowInput r) => r.Kind == "Song" ? "Song:" + r.Title + "\0" + r.Artist : "Transition:" + r.Title;
+            var seen = new HashSet<string>(input.Rows.Where(r => r.Id is not null).Select(DupKey), StringComparer.Ordinal);
+            foreach (var r in importRows) if (!seen.Add(DupKey(r))) throw Invalid("import-duplicate");
+        }
 
         // ---- 入力の検査（保存済みの状態との突き合わせ）。拒否では何も書かない。
         var scheduled = EventListReader.Instant(e!.ScheduledDate)!.Value;
@@ -527,6 +565,7 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         actions.AddRange(input.Rows.Where(r => r.Id is not null && moved.Contains(r.Id)).Select(r => (MovedAction, r.Id!)));
         actions.AddRange(input.Deleted.Select(id => (DeletedAction, id)));
         actions.AddRange(partChanges.Select(c => (PartsAction, c.Part.Id)));
+        if (input.Import is not null) actions.Add((ImportedAction, eventId)); // 取込の事実だけ（内容・件数は書かない）
         var at = now.ToUnixTimeSeconds();
         for (var i = 0; i < actions.Count; i++)
             db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, At = at });
