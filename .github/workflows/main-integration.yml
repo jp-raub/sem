@@ -538,11 +538,19 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_THEME_SETTINGS: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 本人の招待画面の依頼送信・リンク表示UI（検証・各エラー・結果不明の再送・二重作成なし・確認待ちの重複防止・リンクの表示／コピー・秘密の非残存・無効リンク）を実製品ホスト・合成DB・仮想認証器で確認（管理者の判断・直接発行・失効・台帳リンクのUIは未接続。実機・実volume・公開環境は未確認）
+      - name: 本人の招待画面の依頼送信・リンク表示UI（検証・各エラー・結果不明の再送・二重作成なし・確認待ちの重複防止・リンクの表示／コピー・秘密の非残存・無効リンク）を実製品ホスト・合成DB・仮想認証器で確認（管理者の判断・直接発行・失効・台帳リンクのUIは次のstepで検査。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 2
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_INVITATION_WRITE: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 管理者の招待管理UI（判断の許可／拒否・コメント・各エラー・他の管理者が先に判断した409・直接発行・緊急失効と既存ユーザーの継続・台帳／一覧のリンク表示・結果不明の再送・二重処理なし・秘密の非残存）を実製品ホスト・合成DB・仮想認証器で確認（受信箱通知はWP25で未接続。実機・実volume・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_INVITATION_ADMIN_WRITE: '1'
         run: node scripts/product-authentication-browser.cjs

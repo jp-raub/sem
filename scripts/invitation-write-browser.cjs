@@ -2,7 +2,7 @@
 // 本人の招待画面（#/invitations/manage）の書込み・リンク表示UIの実ブラウザー検査（WP23 PR⑤）。SEM_FOCUSED_INVITATION_WRITE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 対象API：POST /api/ui/invitations/requests・GET /api/ui/invitations/{id}/link（PR①④）。管理者の許可・失効は、合成の管理者（検査用の同じ合成利用者）が製品APIを呼んで作る
-// （管理者UIはPR⑥。ここでは「許可済み・失効済みの記録」を実APIで用意するだけで、管理者UIの検査ではない）。検査専用の状態操作は合成DBへ node:sqlite だけで行う。
+// （管理者UIは invitation-admin-write-browser.cjs＝PR⑥が検査する。ここでは「許可済み・失効済みの記録」を実APIで用意するだけで、管理者UIの検査ではない）。検査専用の状態操作は合成DBへ node:sqlite だけで行う。
 const crypto = require('node:crypto');
 const ME = 'synthetic-user';
 const UUID = /^[0-9a-f-]{36}$/;

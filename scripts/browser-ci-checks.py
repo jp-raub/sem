@@ -99,7 +99,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
         for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 30)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 31)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -364,6 +364,19 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_INVITATION_WRITE'), 1)
+        self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
+
+    def test_focused_invitation_admin_write_stage_bounded(self):
+        # 管理者の招待管理UI（INVITATION_ADMIN_WRITE。WP23 PR⑥）は、本人側（INVITATION_WRITE）とは別scriptにして、acceptance-browser-events の専用stepで1回だけ実行し、個別の上限（3分。ローカル実測は起動を含めて約40秒）を持つ。focused には置かない。
+        self.assertIn("SEM_FOCUSED_INVITATION_ADMIN_WRITE: '1'", self.job_events)
+        self.assertNotIn('SEM_FOCUSED_INVITATION_ADMIN_WRITE', self.job_main + self.job_focused + self.job_progress)
+        stage = self.job_events.split("      - name: 管理者の招待管理UI（", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_INVITATION_ADMIN_WRITE: '1'", stage)
+        self.assertNotIn('SEM_FOCUSED_INVITATION_WRITE', stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_events.count('SEM_FOCUSED_INVITATION_ADMIN_WRITE'), 1)
         self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
 
     def test_focused_event_answer_comment_stage_bounded(self):
