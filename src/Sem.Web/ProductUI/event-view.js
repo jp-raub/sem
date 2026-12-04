@@ -1107,7 +1107,7 @@ window.SemEventView=(()=>{
    if(!(r.shorten===null||ckKeys(r.shorten,'allow,minSeconds')&&typeof r.shorten.allow==='boolean'&&pgSec(r.shorten.minSeconds)))return null;
    const names=song?PG_POINTS:PG_POINTS.slice(1);if(!Array.isArray(r.points)||r.points.length!==names.length)return null;
    const points=[];for(let i=0;i<names.length;i++){const p=r.points[i];if(!ckKeys(p,PG_PT)||p.point!==names[i]||!ckTime(p.original)||!ckTime(p.latest)||!(p.actual===null||ckTime(p.actual)))return null;points.push({point:p.point,original:Date.parse(p.original),latest:Date.parse(p.latest),actual:p.actual===null?null:Date.parse(p.actual)});}
-   rows.push({partId:r.partId,kind:r.kind,title:r.title,artist:r.artist,status:r.status,prepSeconds:r.prepSeconds,lengthSeconds:r.lengthSeconds,points});}
+   rows.push({partId:r.partId,kind:r.kind,title:r.title,artist:r.artist,status:r.status,prepSeconds:r.prepSeconds,lengthSeconds:r.lengthSeconds,estimable:r.estimable,prepInput:r.prepInput,shorten:r.shorten===null?null:{allow:r.shorten.allow,minSeconds:r.shorten.minSeconds},points});}
   let nextAction=null;const a=b.nextAction;
   if(a!==null){
    const row=a&&typeof a==='object'?rows.find(r=>r.partId===a.partId):null;
@@ -1122,7 +1122,7 @@ window.SemEventView=(()=>{
   try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/progress',{cache:'no-store',credentials:'same-origin',signal});if(r.status!==200)return{status:r.status};
    const text=await r.text(),t1=Date.now();if(text.length>3000000)return{status:0};const d=pgParse(JSON.parse(text));return d?{status:200,data:d,offset:d.serverNow-Math.round((t0+t1)/2)}:{status:0};
   }catch{return{status:0};}}
- function pgReset(){if(pg){pg.controller?.abort();pg.tab?.remove();pg.pane?.remove();pg=null;}}
+ function pgReset(){pgEstClose();if(pg){pg.controller?.abort();pg.tab?.remove();pg.pane?.remove();pg=null;}}
  const pgShown=c=>c.data?c.data.eventDay===true:c.error;
  // タブ・パネルの共通操作（チェックインのタブと同じ並びの中で、選択は常に1つだけ）。
  function opsDeactivate(app,keep){
@@ -1134,7 +1134,7 @@ window.SemEventView=(()=>{
  function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
  function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','#advance-progress','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
  // 取得の保留：非表示・ダイアログ表示中・送信中・編集中。間隔は参加者10秒以上・管理者5秒以上。
- function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy;}
+ function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy||!!peModal?.busy;}
  const pgEvery=c=>c.manage||c.data?.view==='manager'?5000:10000;
  function pgMount(v,options,editing,snap){
   const near=Math.abs(pgDay(Date.parse(v.scheduledDate))-pgDay(Date.now()))<=1;
@@ -1223,7 +1223,7 @@ window.SemEventView=(()=>{
   const clock=c.pane.querySelector('.live-now');if(clock){const t=pgTime(now,c);if(clock.textContent!==t)clock.textContent=t;}}
  function pgPaintAdmin(c){
   const pane=c.pane,{esc}=c.options,d=c.data,a=d.admin,rows=a.rows,done=rows.filter(r=>r.status==='done').length,act=a.nextAction?rows.find(r=>r.partId===a.nextAction.partId):null;
-  const dur=n=>duration(n,'colon'),t=ms=>esc(pgTime(ms,c));
+  const dur=n=>duration(n,'colon'),t=ms=>esc(pgTime(ms,c)),estOff=pgEstOff(c);
   let h=pgHealthHtml(d,esc);
   h+='<div class="live-record-bar"><div><p class="tiny muted"><span class="live-now">'+t(Date.now()+c.offset)+'</span> ／ '+done+' / '+rows.length+' 完了</p><h2>'+esc(act?act.title:rows.length?'イベント完了':'タイムパートなし')+'</h2><p id="next-record">次の記録：'+esc(a.nextAction?a.nextAction.label:rows.length?'全パートの終了を記録済み':'記録するパートがありません')+'</p></div><div>'+pgRecHtml(c,esc)+'</div></div>';
   const q=a.proposal,target=q.target===null?'未設定':new Date(q.target).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});
@@ -1232,12 +1232,13 @@ window.SemEventView=(()=>{
   h+=(q.remainingSeconds?'<p class="notice tiny">この案を承認しても遅れが残ります。保護された時間や開始済みパートは削りません。</p>':'')+'<button type="button" id="approve-live-buffer" class="primary" disabled aria-describedby="approve-unconnected">この提案を承認</button> <small id="approve-unconnected" class="tiny muted">承認は未接続です。</small><p class="tiny muted">当日の見積だけに反映します。実績・元の予定・演奏時間は変更しません。</p></section>';
   h+='<button type="button" id="show-progress-plan" class="compact" aria-expanded="false" aria-controls="progress-planning">予実・時間管理を表示</button><div class="progress-planning" id="progress-planning"><div class="toolbar"><h3>当日タイムテーブル</h3></div><p class="tiny muted">各行は1つの記録点です。当初計画は事前の予定、最新計画は実績と当日見積を反映した時刻、実績は管理者が記録した時刻です。記録ボタンは上部の1つを使用します。当日見積は未接続です。</p><div class="table-wrap"><p class="current-part-alert notice" role="status" hidden></p><table class="progress-board time-comparison"><caption>記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。</caption><thead><tr><th scope="col">タイムパート</th><th scope="col">記録点</th><th scope="col">当初計画</th><th scope="col">最新計画</th><th scope="col">実績</th></tr></thead>';
   for(const r of rows){const song=r.kind==='song';
-   h+='<tbody data-comparison-part="'+esc(r.partId)+'" class="'+(r.status==='done'?'completed-part':r.status==='waiting'?'':'active-part')+'">'+r.points.map((p,i)=>'<tr>'+(i?'':'<th scope="rowgroup" rowspan="'+r.points.length+'" class="comparison-part"><strong title="'+esc(r.title)+'">'+esc(r.title)+'</strong>'+(song?'<small>'+esc(r.artist)+'</small>':'')+'<small>'+(song?'準備 '+dur(r.prepSeconds)+' ／ 演奏 '+dur(r.lengthSeconds):'所要 '+dur(r.lengthSeconds))+'</small><div class="comparison-controls"><span class="badge">'+PG_STATUS[r.status]+'</span>'+(r.kind!=='opening'&&r.status!=='done'?'<button type="button" data-progress-estimate="'+esc(r.partId)+'" disabled>当日見積</button>':'')+'</div></th>')+'<th scope="row">'+pgPointLabel(r.kind,p.point)+'</th><td class="time initial-plan">'+t(p.original)+'</td><td class="time'+(p.latest!==p.original?' revised-plan':'')+'">'+t(p.latest)+'<small class="record-delay" hidden></small></td><td class="time actual-time">'+(p.actual===null?'未記録':t(p.actual))+'</td></tr>').join('')+'</tbody>';}
+   h+='<tbody data-comparison-part="'+esc(r.partId)+'" class="'+(r.status==='done'?'completed-part':r.status==='waiting'?'':'active-part')+'">'+r.points.map((p,i)=>'<tr>'+(i?'':'<th scope="rowgroup" rowspan="'+r.points.length+'" class="comparison-part"><strong title="'+esc(r.title)+'">'+esc(r.title)+'</strong>'+(song?'<small>'+esc(r.artist)+'</small>':'')+'<small>'+(song?'準備 '+dur(r.prepSeconds)+' ／ 演奏 '+dur(r.lengthSeconds):'所要 '+dur(r.lengthSeconds))+'</small><div class="comparison-controls"><span class="badge">'+PG_STATUS[r.status]+'</span>'+(r.estimable?'<button type="button" data-progress-estimate="'+esc(r.partId)+'"'+(estOff?' disabled title="'+esc(estOff)+'"':'')+'>当日見積</button>':'')+'</div></th>')+'<th scope="row">'+pgPointLabel(r.kind,p.point)+'</th><td class="time initial-plan">'+t(p.original)+'</td><td class="time'+(p.latest!==p.original?' revised-plan':'')+'">'+t(p.latest)+'<small class="record-delay" hidden></small></td><td class="time actual-time">'+(p.actual===null?'未記録':t(p.actual))+'</td></tr>').join('')+'</tbody>';}
   h+='</table></div><details><summary>進行操作の監査</summary><p class="tiny muted">監査ログはイベント詳細の「監査」で確認できます。</p></details></div>';
   pane.innerHTML=h;pgPerspective(c);
   pane.classList.toggle('show-plan',c.planOpen);
   const btn=pane.querySelector('#show-progress-plan');btn.setAttribute('aria-expanded',String(c.planOpen));btn.onclick=()=>{c.planOpen=!c.planOpen;pane.classList.toggle('show-plan',c.planOpen);btn.setAttribute('aria-expanded',String(c.planOpen));};
   const rb=pane.querySelector('#advance-progress');if(rb)rb.onclick=()=>pgRecord(c);
+  pgEstBind(c);
   const det=pane.querySelector('details');det.open=c.auditOpen;det.ontoggle=()=>{c.auditOpen=det.open;};
   pgDelays(c);}
  // ---- 実績の記録（WP20 PR⑧）。「時刻を記録」から POST /api/ui/events/{id}/progress/records へ接続する。 ----
@@ -1300,6 +1301,124 @@ window.SemEventView=(()=>{
  setInterval(()=>{const c=pg;if(!c||!c.active||document.hidden||!c.data||!c.pane?.isConnected)return;if(c.data.view==='manager'&&c.persp==='manager'){pgDelays(c);return;}if(!c.data.current)return;const n=c.pane.querySelector('.phase-countdown');if(!n)return;const ms=pgRemain(c),t=pgCountdown(ms);if(n.textContent!==t)n.textContent=t;n.classList.toggle('overdue',ms<0);},1000);
  window.addEventListener('pagehide',()=>pgReset());
  window.addEventListener('hashchange',()=>{if(pg&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(pg.eventId))pgReset();});
+ // ---- 当日見積・短縮可否（WP20 PR⑨）。管理者表示の各行の「当日見積」から POST /api/ui/events/{id}/progress/estimates へ接続する。 ----
+ // 入口は応答の行の estimable が true の行だけ。曲は準備（空欄＝既定を使う＝null／0:00＝準備なし／m:ss）と短縮可否（準備を短縮可＋最短準備）、進行は所要時間と短縮可否（所要時間を短縮可＋最短時間）。
+ // 曲の演奏時間は表示だけ（readonly）で送らない（durationSeconds は null）。進行の準備は持たない（prepSeconds は null）。allow:true なら最短は見積以下（送る前に確かめる。サーバーも400で拒否する）。
+ // 送るのは operationId・expectedVersion（表示中のGETの version）・partId・prepSeconds・durationSeconds・shorten の6項目だけ。時刻は送らない。
+ // operationId は保存操作ごとに作り、結果不明（通信失敗・5xx・形式違いの200）のときだけ、利用者が明示して同じ内容・同じ operationId で再送する（自動再送しない。サーバーが冪等に扱う）。
+ // 成功は応答の検証後にだけ表示し、画面の見積は応答で更新せずGETを取り直す。送信中は二重送信・閉じる・自動再取得をしない。入力値・operationId・partIdは端末ストレージ・URL・console・DOM属性へ残さない。
+ let peModal=null;
+ const PE_MSG={
+  prep:'準備時間は m:ss または h:mm:ss の形式で、0秒以上24時間以内で入力するか、空欄（計画のまま）にしてください。0:00は準備なしです。',
+  duration:'所要時間は m:ss または h:mm:ss の形式で、0秒以上24時間以内で入力してください。',
+  min:'最短時間は m:ss または h:mm:ss の形式で、0秒以上24時間以内で入力してください。',
+  over:'最短時間は見積の時間以下にしてください。'};
+ const PE_STALE={
+  versionChanged:'他の操作で進行の状態が更新されました。見積は保存していません。最新の状態を表示します。閉じてから開き直してください。',
+  partChanged:'この行は当初計画にありません（タイムテーブルが変わった可能性があります）。見積は保存していません。最新の状態を表示します。',
+  partLocked:'開場・終了済みの行・演奏開始済みの曲の見積は変更できません。見積は保存していません。最新の状態を表示します。',
+  notEventDay:'開催日の操作期間外です。見積は保存していません。'};
+ const PE_BAD={prepSeconds:'prep',durationSeconds:'duration',minSeconds:'min'};
+ const PE_FAIL={
+  403:'この操作を行う権限がありません。ログインし直してください。見積は保存していません。',
+  429:'操作が多すぎます。しばらく待ってから（1分ほど後に）もう一度お試しください。見積は保存していません。'};
+ function pgEstOff(c){if(c.rec.busy)return '記録しています。';if(c.editing||overviewScope!==null)return '編集中は当日見積を変更できません。';return pgRecBlocked(c)?'他の操作を完了してから変更してください。':'';}
+ function pgEstBind(c){const pane=c.pane;if(!pane)return;for(const b of pane.querySelectorAll('[data-progress-estimate]'))b.onclick=()=>{if(!b.disabled)pgEstOpen(c,b.dataset.progressEstimate);};}
+ function pgEstOpen(c,partId){
+  const d=document.querySelector('#dialog');
+  if(pg!==c||peModal||!d||d.open||c.persp!=='manager'||c.data?.view!=='manager'||pgEstOff(c))return;
+  const row=c.data.admin.rows.find(r=>r.partId===partId);if(!row||!row.estimable)return;
+  const song=row.kind==='song',sh=row.shorten,base=song?row.prepSeconds:row.lengthSeconds;
+  c.options.notice('当日見積・短縮可否','');
+  d.dataset.progressEstimate='1';
+  const m=peModal={ctx:c,partId,song,title:row.title,length:row.lengthSeconds,defaultPrep:song&&row.prepInput===null?row.prepSeconds:null,
+   f:{prep:song&&row.prepInput!==null?duration(row.prepInput,'colon'):'',duration:duration(row.lengthSeconds,'colon'),allow:!!sh&&sh.allow,min:duration(sh&&sh.allow?sh.minSeconds:base,'colon')},
+   errs:{},req:null,busy:false,unknown:false,stale:false,error:'',focus:song?'prep':'duration'};
+  pgEstFill(m);}
+ function pgEstKeep(m){
+  const q=s=>document.querySelector('#dialog-body '+s);
+  if(m.stale||m.unknown||m.busy)return;
+  const pr=q('[name=Prep]'),du=q('[name=Duration]'),al=q('[name=Shorten]'),mi=q('[name=Min]');
+  if(pr)m.f.prep=pr.value;if(du&&!du.readOnly)m.f.duration=du.value;if(al)m.f.allow=al.checked;if(mi)m.f.min=mi.value;}
+ function pgEstFill(m){
+  const d=document.querySelector('#dialog');if(peModal!==m||!d?.open)return;
+  const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
+  const lock=m.busy||m.unknown||m.stale;
+  document.querySelector('#modal-error').textContent=m.error;
+  cancel.onclick=()=>{if(!m.busy)d.close();};
+  document.querySelector('#dialog-title').textContent='当日見積・短縮可否';
+  nodes.push(el('p',{},m.title+'。元の予定を残して当日の見積を変更します。'));
+  const field=(key,label,input)=>{
+   const l=el('label'),e=el('small',{class:'error tiny',id:'pe-err-'+key,role:'alert'},m.errs[key]||'');e.hidden=!m.errs[key];
+   input.setAttribute('aria-describedby',e.id);if(m.errs[key])input.setAttribute('aria-invalid','true');if(lock)input.disabled=true;
+   l.append(label,input);return[l,e];};
+  const text=(name,value,extra)=>{const i=el('input',{name,type:'text',autocomplete:'off',...extra});i.value=value;return i;};
+  if(m.song){
+   nodes.push(...field('prep','準備時間',text('Prep',m.f.prep,{placeholder:m.defaultPrep!==null?duration(m.defaultPrep,'colon'):'計画のまま',inputmode:'numeric'})));
+   nodes.push(el('p',{class:'tiny muted'},'空欄は計画のままです（準備時間の見積は付けません）。0:00は準備なしです。入力は m:ss（例 1:30）。'));
+   const ro=text('Duration',duration(m.length,'colon'),{readonly:'','aria-readonly':'true'});
+   nodes.push(...field('duration','所要時間（演奏時間）',ro));}
+  else nodes.push(...field('duration','所要時間',text('Duration',m.f.duration,{inputmode:'numeric','aria-required':'true'})));
+  const set=el('fieldset',{class:'buffer-policy'});set.append(el('legend',{},'当日の短縮可否・最短時間'));
+  const lc=el('label',{class:'inline'}),cb=el('input',{name:'Shorten',type:'checkbox'});cb.checked=m.f.allow;if(lock)cb.disabled=true;
+  lc.append(cb,m.song?'準備を短縮可':'所要時間を短縮可');set.append(lc);
+  const mn=text('Min',m.f.min,{inputmode:'numeric'});
+  const[ml,me]=field('min',m.song?'最短準備時間':'最短時間',mn);mn.disabled=lock||!m.f.allow;set.append(ml,me);
+  cb.onchange=()=>{mn.disabled=!cb.checked||lock;if(!cb.checked){m.errs.min='';me.hidden=true;me.textContent='';}};
+  if(m.song)set.append(el('p',{class:'tiny performance-protected'},'演奏時間は短縮不可（時間を確保）'));
+  set.append(el('p',{class:'tiny muted'},'未チェックは時間を確保します。短縮は未開始の枠に限り、提案を管理者が承認した場合だけ反映します。'));
+  nodes.push(set);
+  if(m.unknown)nodes.push(el('p',{class:'notice',role:'status'},'保存されたかどうかを確認できません。「結果を確認して再送する」を押すと、同じ操作番号・同じ内容で再送します（二重には保存されません）。'));
+  submit.textContent=m.stale?'閉じる':m.unknown?'結果を確認して再送する':'当日見積を保存';
+  cancel.hidden=m.stale;cancel.textContent='キャンセル';
+  body.replaceChildren(...nodes);
+  submit.disabled=m.busy;cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));
+  if(m.focus&&!m.busy){const key=m.focus==='min'?'Min':m.focus==='prep'?'Prep':'Duration',t=body.querySelector('[name='+key+']');m.focus=null;if(t&&!t.disabled&&!t.readOnly)t.focus();}}
+ function pgEstSubmit(){
+  const m=peModal;if(!m||m.busy)return;
+  if(m.stale){document.querySelector('#dialog').close();return;}
+  pgEstKeep(m);pgEstSave(m);}
+ // 入力を検査して要求を作る（不正なら項目別のエラーを置いて null）。allow:false のとき minSeconds はサーバーが使わない（見積値で保存する）ので、分かる見積値（なければ0）を送る。
+ function pgEstBuild(m){
+  const f=m.f,errs={};let prep=null,dur=null,min=0,known=null;
+  if(m.song){if(f.prep.trim()!==''){prep=ttParse(f.prep);if(prep===null)errs.prep=PE_MSG.prep;}known=prep!==null?prep:m.defaultPrep;}
+  else{dur=ttParse(f.duration);if(dur===null)errs.duration=PE_MSG.duration;else known=dur;}
+  if(f.allow){min=ttParse(f.min);if(min===null)errs.min=PE_MSG.min;else if(known!==null&&min>known)errs.min=PE_MSG.over;}
+  else min=known??0;
+  const bad=Object.keys(errs);
+  if(bad.length){m.errs=errs;m.error='入力を確認してください。見積は保存していません。';m.focus=bad[0];return null;}
+  const op=crypto.randomUUID(),expected=m.ctx.data.version;
+  return{op,expected,partId:m.partId,body:JSON.stringify({operationId:op,expectedVersion:expected,partId:m.partId,prepSeconds:m.song?prep:null,durationSeconds:m.song?null:dur,shorten:{allow:f.allow,minSeconds:min}})};}
+ function pgEstParse(b,q){return ckKeys(b,'operationId,replayed,version')&&b.operationId===q.op&&typeof b.replayed==='boolean'&&b.version===q.expected+1;}
+ async function pgEstSave(m){
+  const c=m.ctx;if(pg!==c||peModal!==m||m.busy)return;
+  if(!m.req){m.errs={};m.error='';const q=pgEstBuild(m);if(!q){pgEstFill(m);return;}m.req=q;}
+  const q=m.req;m.error='';m.errs={};m.busy=true;pgEstFill(m);
+  let res;try{res=await overviewSend(c.eventId,q.body,'progress/estimates',{});}catch{res={status:0};}
+  if(pg!==c||peModal!==m)return;
+  m.busy=false;const b=res.body,again=()=>{c.at=0;if(c.loading)c.reload=true;else pgLoad();};
+  if(res.status===200&&pgEstParse(b,q)){pgEstClose();toast('当日見積を保存しました（'+m.title+'）');again();return;}
+  if(res.status===401){m.req=null;pgEstClose();c.options.unauthorized?.();return;}
+  if(res.status===409&&b&&typeof b.code==='string'&&typeof b.error==='string'){
+   m.req=null;
+   if(b.code==='operationId'){m.error='操作番号が重複しました。見積は保存していません。もう一度お試しください。';pgEstFill(m);return;}
+   m.stale=true;m.error=PE_STALE[b.code]||'見積は保存していません。最新の状態を表示します。';again();pgEstFill(m);return;}
+  if(res.status===400&&b&&typeof b.code==='string'){
+   m.req=null;const key=PE_BAD[b.code];
+   if(key){m.errs[key]=key==='min'?'最短時間が見積の時間を超えている、または形式が正しくありません。':PE_MSG[key];m.focus=key;m.error='入力を確認してください。見積は保存していません。';}
+   else m.error=b.code==='range'?'この見積では、以降の予定が日時の範囲を超えるため保存できません。見積は保存していません。':'入力を受け付けられませんでした。見積は保存していません。';
+   pgEstFill(m);return;}
+  if(res.status===400){m.req=null;m.error='入力を受け付けられませんでした。見積は保存していません。';pgEstFill(m);return;}
+  if(PE_FAIL[res.status]){m.req=null;m.error=PE_FAIL[res.status];pgEstFill(m);return;}
+  if(res.status===404||res.status===422){m.req=null;m.stale=true;m.error=res.status===404?'このイベントを操作できなくなりました。見積は保存していません。':'進行の計画を計算できないため保存できません。タイムテーブルを確認してください。見積は保存していません。';again();pgEstFill(m);return;}
+  // 結果不明（通信失敗・503を含む5xx・形式違いの200・想定外の応答）。同じ操作番号・同じ内容で、利用者が明示したときだけ再送する。
+  m.unknown=true;m.error=(res.status===503?'サーバーが一時的に利用できません。':res.status===500?'サーバーでエラーが発生しました。':res.status===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+'見積が保存されたかどうかを確認できません。';again();pgEstFill(m);}
+ function pgEstClose(){
+  const m=peModal;peModal=null;if(!m)return;
+  const d=document.querySelector('#dialog'),cancel=document.querySelector('#cancel'),submit=document.querySelector('#modal-submit');
+  if(d){delete d.dataset.progressEstimate;if(d.open)d.close();}
+  if(cancel){cancel.onclick=null;cancel.disabled=false;cancel.hidden=false;}if(submit)submit.disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');
+  for(const b of document.querySelectorAll('[data-progress-estimate]'))if(b.dataset.progressEstimate===m.partId&&!b.disabled){b.focus({preventScroll:true});break;}}
  // ---- 本人の「自分のチェックインQR」（WP19 PR⑥）。GET／POST /api/ui/events/{id}/checkin-qr へ接続する。 ----
  // 対象は参加者（演奏者または観覧者）の本人だけ。参加していない・APIが404のときは何も出さない。受付状態（未受付／チェックイン済み）は取得できた値だけを表示する。
  // トークン・URL・QR画像のSVGは、モーダルを開いている間だけこのクロージャのメモリへ置く（DOM属性・URL・console・端末ストレージへ残さない。再表示はモーダルを開くたびのGET）。
@@ -1754,5 +1873,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();
