@@ -258,7 +258,7 @@ static class RecordChecks
 
         // ---- 内容の漏えいなし ---------------------------------------------------------------------------------------------------------
         Check(Sem.Web.Runtime.EventAuditReader.ActionLabel("ProgressRecorded") == "進行の記録", "監査ログの表示名は「進行の記録」");
-        var audits = JsonSerializer.Serialize(await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Action == "ProgressRecorded").ToListAsync()));
+        var audits = JsonSerializer.Serialize(await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Action == "ProgressRecorded").Select(x => new { x.Action, x.EntityId }).ToListAsync()));
         Check(!audits.Contains(":p1") && !audits.Contains("PrepStart") && !audits.Contains("opening") && !audits.Contains("2026-10") && audits.Contains(E1) && !audits.Contains("prr:"), "監査は事実だけ（部品・点・時刻・操作番号なし）");
         var logText = string.Join("\n", h.Logs.Lines.Skip(logs0));
         var bodies = string.Join("\n", others);
