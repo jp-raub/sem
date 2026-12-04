@@ -372,6 +372,10 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
             catch (ValidationException) { throw new Abort(new(EventTimetableStatus.Unprocessable)); }
         }
 
+        // ---- 当初計画の保護（WP20 PR⑤）：進行状態の行がある（記録・見積・承認が始まった）後はタイムテーブルを保存しない。冪等の再送より後・版の照合より先。
+        // 行数・内容によらず常に拒否し、応答へ内容を含めない（BEGIN IMMEDIATE のトランザクション内で判定するので、記録との同時実行も直列化される）。
+        if (await db.EventProgressStates.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct)) throw Conflict("progressStarted");
+
         // ---- 保存済みの状態の検査（422）と版の照合（409）
         if (!Readable(e!, stored, now)) throw new Abort(new(EventTimetableStatus.Unprocessable));
         try { TimetableCalculator.Calculate(e!, stored.Parts, stored.Songs); }
