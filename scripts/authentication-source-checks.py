@@ -1322,4 +1322,25 @@ for source_file in web.rglob('*.cs'):
     assert not __import__('re').search(r'SetProperty\(\s*\w+\s*=>\s*\w+\.IsAdmin\s*,\s*false\s*\)',text), source_file  # IsAdminをfalseへ書く経路は権限変更サービスだけ
     assert 'AdminRoleEditService' not in text or source_file.name in ('EventCreationEndpoints.cs','AdminRoleEditEndpoints.cs'), source_file  # サービスの利用箇所は登録とエンドポイントだけ
 assert (root/'tests/Sem.EventAdmin.Checks/RoleChecks.cs').exists() and 'RoleChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and '## 権限の変更API（WP22 PR①）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更API（WP22 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
+import re as _re
+role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
+post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
+assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions'] and admin_view.count("'/api/ui/admin/users/roles'")==1  # 保存の送信先は3つの確定要求だけ（権限の送信先は roles の1か所）
+assert admin_view.count("method:'POST'")==2 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求と復旧APIのPOSTだけ
+for other in (web/'ProductUI').glob('*.js'):
+    assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
+assert _re.findall(r"label:'([^']+)',st:",admin_view)==['プリセット','プロフィールの追加設問','権限']  # 保存順：プリセット→プロフィールの追加設問→権限（権限は最後）
+commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
+assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
+assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
+assert 'expectedIsAdmin:u.isAdmin,isAdmin:r.draft.get(u.id)' in role_ui and 'filter(u=>r.draft.has(u.id))' in role_ui and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
+assert 'localStorage' not in role_ui and 'sessionStorage' not in role_ui and 'console.' not in role_ui and not _re.search(r'\.email\b|\bemail:',role_ui)  # 端末保存・console・メールを使わない（DTOは真偽だけ）
+assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'row.self&&!want' in role_ui and 'SelfConfirm' in role_ui  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
+assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self')" in admin_view  # 読み取り投影のDTOは変えない
+for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
+    assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
+assert '提供しません' in admin_view and 'アカウントの削除は提供しません' in (web/'ProductUI/authentication.js').read_text() and 'アカウントの削除は提供しません' in (web/'ProductUI/invitation-administration-view.js').read_text() and '全体管理者の権限の変更' in (web/'ProductUI/authentication.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
+assert 'button:not(.account-name)' in admin_view and "'/api/ui/admin/users/roles'" not in program  # 編集中も復旧・ページ送りは無効のまま。Program.csには出ない
+assert (root/'scripts/service-settings-browser.cjs').exists() and 'service-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and '## 権限の変更UI（WP22 PR②）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更UI（WP22 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

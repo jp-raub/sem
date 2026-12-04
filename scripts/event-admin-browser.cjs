@@ -1062,7 +1062,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const prBase = dbNames(), prP0 = prPosts(), prV0 = prVersion(), prEv0 = evGuard(), prG1 = prGuard();
  await prEnter();
  check(await page.locator('#begin-site').count() === 0 && await page.locator('#commit-edit').isDisabled() && await prDirty() === '変更はありません' && await page.locator('#add-part-definition').isEnabled(), '編集モードに入ると編集barと追加入口が出て、保存は無効');
- check(await page.locator('#admin-users button,.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('未接続') && (await prStatus()).includes('未接続'), 'アカウント表・招待台帳は無効にし「未接続」を明示');
+ check(await page.locator('#admin-users button:not(.account-name),.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && await page.locator('#admin-users .account-name').evaluateAll(bs => bs.length > 0 && bs.every(b => !b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('未接続') && (await prStatus()).includes('未接続'), '招待台帳とアカウント表のページ送りは無効にし「未接続」を明示（表示名は権限モーダルの入口として有効。WP22 PR②）');
  await prAdd('PSETアコ', 'Play');
  check((await uiNames()).at(-1) === 'PSETアコ:楽器パート' && await page.locator('#commit-edit').isEnabled() && (await prDirty()).includes('未保存'), '追加は下書きに入り、未保存を表示');
  await prRename('Vo', 'PSET改名', 'Play');
