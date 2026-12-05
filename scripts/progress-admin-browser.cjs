@@ -189,7 +189,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  progressGets.length = 0;
  await openTab(E);
  const t1 = await tabs();
- check(t1.join(',') === 'event:main:false,event:roster:false,ops:checkin:false,ops:progress:true', '管理者はチェックインの後ろに当日進行（選択中）: ' + t1.join(','));
+ check(t1.join(',') === 'event:main:false,event:roster:false,ops:checkin:false,ops:progress:true,ops:messages:false', '管理者はチェックイン・当日進行（選択中）・参加者への通知の順（mockと同じ）: ' + t1.join(','));
  let pj = await projection(E);
  check(pj.view === 'manager' && pj.eventDay === true && pj.started === false && pj.current?.phase === 'waiting', '（前提）実サーバーは管理者投影・開催日・未開始');
  let s = await compareAdmin('未開始', pj, sched);
@@ -200,7 +200,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(s.plan.parts.length === 4 && s.plan.parts[0].est === null && s.plan.parts.slice(1).every(p => p.est?.dis === false && p.est.text === '当日見積'), '当日見積ボタンは estimable な各行（開場を除く）にあり、有効（PR⑨で接続。押したときの動作は progress-estimate-browser.cjs が検査する）');
  check(s.prop.dis === true && s.prop.label === 'この提案を承認' && s.prop.note === '承認できる短縮案がありません。' && s.prop.empty === '現在は短縮が必要な遅れがありません。' && s.prop.sum.join('|') === '終了目標 ' + await tl(Date.parse(pj.proposal.target)) + '|遅れ 0:00|吸収可能 0:00|残る遅れ 0:00' && !s.prop.notice && s.prop.h3 === '巻き・バッファ短縮の最新提案', '遅れがないときの短縮案：空の文言「現在は短縮が必要な遅れがありません。」・承認は無効');
  check(s.audit.summary === '進行操作の監査' && s.audit.text === '監査ログはイベント詳細の「監査」で確認できます。' && s.audit.n === 1, '「進行操作の監査」は案内だけ');
- check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(s.text) && await page.locator('[data-ops-tab="messages"],[data-ops-pane="messages"],.operations-clock,#ops-clock,#offer-buffers').count() === 0, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・通知タブ・旧「短縮を提案」ボタンを出さない');
+ check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(s.text) && await page.locator('.operations-clock,#ops-clock,#offer-buffers,#ops-compose,#ops-evaluate').count() === 0 && await page.locator('[data-ops-tab="messages"][id$="-messages-tab"]').count() === 1, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・mockの模擬通知操作・旧「短縮を提案」ボタンを出さない（通知タブは製品の「参加者への通知」だけ。WP25 PR④）');
  check(await page.locator(PANE + ' button:not([disabled])').evaluateAll(bs => bs.map(b => b.dataset.progressView || b.dataset.progressEstimate && 'estimate' || b.id).join(',')) === 'participant,manager,advance-progress,show-progress-plan,estimate,estimate,estimate', '押せるのは表示切替・開閉・記録・当日見積だけ（承認は無効）');
  // 無効のボタンは強制クリック・キーでも何も送らない
  for (const sel of ['#approve-live-buffer']) await page.locator(PANE + ' ' + sel).first().click({ force: true, timeout: 1500 }).catch(() => {});

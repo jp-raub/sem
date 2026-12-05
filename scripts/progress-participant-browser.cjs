@@ -167,11 +167,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.waitForFunction(() => document.querySelector('[data-ops-tab="checkin"]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
- check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:checkin:false:-1,ops:progress:false:-1', '管理者はチェックインの後ろ（mockと同じ順）に当日進行: ' + t2.join(','));
+ check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:checkin:false:-1,ops:progress:false:-1,ops:messages:false:-1', '管理者はチェックイン・当日進行・参加者への通知の順（mockと同じ順）: ' + t2.join(','));
  const keys2 = [];
  await page.locator('[data-event-tab="main"]').focus();
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { await page.keyboard.press(k); keys2.push(await focusKey()); }
- check(keys2.join(',') === 'roster,ops:checkin,ops:progress,main,ops:progress,ops:progress,main', '管理者の矢印キー・Home／End が4つのタブを巡回する: ' + keys2.join(','));
+ check(keys2.join(',') === 'roster,ops:checkin,ops:progress,ops:messages,ops:progress,ops:messages,main', '管理者の矢印キー・Home／End が5つのタブを巡回する: ' + keys2.join(','));
  await page.locator('[data-ops-tab="checkin"]').click();
  check((await shown()).join(',') === 'checkin', 'チェックインを選ぶと当日進行は隠れる');
  await page.locator(TAB).click();
@@ -181,7 +181,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.locator(PANE + ' [data-progress-view="participant"]').click();
  const adminPane = await page.locator(PANE).evaluate(p => ({ buttons: [...p.querySelectorAll('button')].map(b => b.dataset.progressView || b.id || b.textContent), perspective: p.querySelectorAll('[data-actual],[data-estimate-row],[data-progress-estimate],.progress-board,.live-record-bar').length, text: p.innerText }));
  check(adminPane.buttons.join(',') === 'participant,manager' && adminPane.perspective === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者の「参加者表示」は参加者投影だけ（記録・見積のボタンなし。表示切替の2つだけ）');
- check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(adminPane.text) && await page.locator('[data-ops-tab="messages"],[data-ops-pane="messages"],.operations-clock,#ops-clock').count() === 0, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・通知タブを出さない');
+ check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(adminPane.text) && await page.locator('.operations-clock,#ops-clock,#ops-compose,#ops-evaluate').count() === 0 && await page.locator('[data-ops-tab="messages"][id$="-messages-tab"]').count() === 1, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・mockの模擬通知操作を出さない（通知タブは製品の「参加者への通知」だけ。WP25 PR④）');
  // 参加者の骨格（クラス・文言）
  const skeleton = await page.locator(PANE + ' .participant-progress').evaluate(s => ({ h2: s.querySelector('h2')?.textContent, timer: s.querySelector('.phase-countdown')?.getAttribute('role') || null, live: s.querySelector('.phase-countdown')?.getAttribute('aria-live') || null, foot: [...s.querySelectorAll(':scope > p')].map(p => p.textContent), health: s.querySelector('.schedule-health')?.getAttribute('role') }));
  check(skeleton.h2 === 'イベントの進行' && skeleton.health === 'status' && skeleton.foot.includes('時間は見込みです。準備の案内と当日の運営指示を確認してください。'), '見出し「イベントの進行」・健康表示 role=status・注記がmockと同じ');
