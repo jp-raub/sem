@@ -54,10 +54,15 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    page.on('console', m => c.logs.push(m.text()));
    page.on('pageerror', e => c.errors.push(e.message));
    page.on('request', r => requestUrls.push(r.url()));
+   // 不定失敗の原因切り分け用：アカウント系APIの応答（時刻・状態・URL）と画面遷移を、失敗時の診断に残す。
+   const trace = []; const t0 = Date.now();
+   page.on('response', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/account/') || u.pathname.startsWith('/api/ui/account') || u.pathname === '/api/auth/csrf') trace.push(`+${Date.now() - t0}ms ${r.request().method()} ${u.pathname} ${r.status()}`); });
+   page.on('requestfailed', r => trace.push(`+${Date.now() - t0}ms FAILED ${r.method()} ${new URL(r.url()).pathname} ${r.failure()?.errorText}`));
+   page.on('framenavigated', f => { if (f === page.mainFrame()) trace.push(`+${Date.now() - t0}ms navigated ${new URL(f.url()).hash.replace(/addition=[^&]*/, 'addition=…')}`); });
    const cdp = await c.context.newCDPSession(page);
    await cdp.send('WebAuthn.enable');
    const authenticator = (await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: capable, isUserVerified: uv, automaticPresenceSimulation: true } })).authenticatorId;
-   return { page, cdp, authenticator };
+   return { page, cdp, authenticator, trace };
   }
   async function client({ uv = true } = {}) {
    const id = nextClient++;
@@ -113,13 +118,21 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    try { await page.waitForFunction(t => (document.querySelector('#account-flow-status')?.textContent || '').includes(t), includes); }
    catch { throw Error(`状態表示に「${includes}」が出ません: 実際=「${await page.locator('#account-flow-status').textContent().catch(() => '(なし)')}」`); }
   };
+  // 確認メール待ち（#flow-resend）まで待つ。10秒で出ないときは、画面の状態とAPI応答の履歴を付けて失敗させる（原因を次回のログで読めるように）。
+  async function waitResend(d, label = '') {
+   try { await d.page.waitForSelector('#flow-resend'); }
+   catch (e) {
+    const dom = await d.page.evaluate(() => ({ hash: location.hash.replace(/addition=[^&]*/, 'addition=…'), step: document.querySelector('.flow-steps .active')?.textContent ?? null, status: document.querySelector('#account-flow-status')?.textContent ?? null, buttons: [...document.querySelectorAll('#app button')].map(b => `${b.id}${b.disabled ? '(disabled)' : ''}`), dialogOpen: document.querySelector('#dialog')?.open ?? null, app: (document.querySelector('#app')?.innerText ?? '').slice(0, 200) })).catch(x => ({ evaluateFailed: String(x) }));
+    throw Error(`#flow-resend が出ません${label ? '（' + label + '）' : ''}: DOM=${JSON.stringify(dom)} API履歴=${JSON.stringify(d.trace.slice(-15))}`, { cause: e });
+   }
+  }
   // 追加の入口：端末Aで再認証し、確認メールの記録（リンク）を得る。
   async function startAddition(d, user, previousLink = null) {
    await openList(d);
    await d.page.click('#add-passkey');
    await d.page.waitForSelector('#flow-next');
    await d.page.click('#flow-next');
-   await d.page.waitForSelector('#flow-resend');
+   await waitResend(d);
    return waitLink(user, previousLink);
   }
   const waitDialog = async (page, includes) => {
@@ -219,7 +232,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    // 再認証（仮想認証器の実assertion）→メール確認待ち。成功と断定せず、再送で期限が延びない旨を出す。
    const tokensBefore = tokens.length;
    await a.page.click('#flow-next');
-   await a.page.waitForSelector('#flow-resend');
+   await waitResend(a);
    const link1 = await waitLink('main');
    check(tokens.length === tokensBefore + 1 && new URL(link1).origin === origin && new URL(link1).hash.startsWith('#/account/passkeys?addition='), '再認証後に記録メールのリンク（公開Origin＋#/account/passkeys?addition=）');
    const waiting = await a.page.locator('#app').innerText();
@@ -362,7 +375,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    // 3-2 作成：UVありで再認証→リンク→端末B（UVなしへ切替）
    await setUv(a, true);
    await a.page.click('#flow-restart'); await a.page.waitForSelector('#flow-next');
-   await a.page.click('#flow-next'); await a.page.waitForSelector('#flow-resend');
+   await a.page.click('#flow-next'); await waitResend(a);
    const link = await waitLink('nouv');
    const b = await device(a);
    await b.page.goto(link); await b.page.waitForSelector('#flow-confirm'); await b.page.click('#flow-confirm'); await b.page.waitForSelector('#passkey-name');
@@ -503,7 +516,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await unsupported.locator('#flow-next').isDisabled() && (await statusText(unsupported)).includes('この環境ではパスキーを使えません'), '非対応ブラウザーでは再認証ボタンを無効にして案内する');
    await unsupported.close();
    // 同じ認証器（既に鍵を持つ端末A）には2本目を作れない（標準optionsの除外リスト）
-   await a.page.click('#flow-next'); await a.page.waitForSelector('#flow-resend');
+   await a.page.click('#flow-next'); await waitResend(a);
    const link = await waitLink('ui');
    await a.page.goto(link); await a.page.waitForSelector('#flow-confirm'); await a.page.click('#flow-confirm'); await a.page.waitForSelector('#passkey-name');
    await a.page.fill('#passkey-name', '同じ端末');
