@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime.PushDelivery;
@@ -14,9 +15,10 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// <see cref="NotificationReader.IsVisible"/>。満たさなければ送らず Suppressed／Expired。結果不明（lease切れ）は再送を許容する（受理の重複はあり得る）。
 /// 結果：Accepted＝Accepted／NotConfigured＝試行を消費せず1分後へ（期限が来れば Expired）／Transient＝1・5・15・60分後へ再試行（試行5回で Failed、期限を超えるなら Expired）／Permanent＝Failed／Gone＝Failed＋端末行を削除（監査 PushDeviceGone）。
 /// 開催通知・準備通知（<c>EventPushDelivery</c>。WP25 PR⑧）は同じ周期の先頭で予約の照合・展開（<see cref="NotificationScheduler"/>）を行い、同じ流儀の claim／lease／再確認／確定で送る（<c>NotificationWorker.Scheduled.cs</c>）。
+/// 登録・解除メール（<c>BusinessNotifications</c>。WP25 PR⑩）は同じ周期の末尾で、同じ流儀の claim／lease／再確認／確定で <see cref="ISemEmailSender"/> へ送る（<c>NotificationWorker.Mail.cs</c>）。
 /// endpoint・鍵・JWT・応答本文・件名・本文はログ・監査・例外へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
-public sealed partial class NotificationWorker(IServiceScopeFactory scopes, TimeProvider clock, IPushSender sender) : BackgroundService
+public sealed partial class NotificationWorker(IServiceScopeFactory scopes, TimeProvider clock, IPushSender sender, ISemEmailSender? mail = null) : BackgroundService
 {
     public const int Period = 30, ClaimMax = 50, SendConcurrency = 20, MaxAttempts = 5, LeaseSeconds = 120, NotConfiguredRetrySeconds = 60;
     public const string AuditGone = "PushDeviceGone";
@@ -58,7 +60,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
             await using var scope = scopes.CreateAsyncScope();
             await ProcessAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), item.Id, item.Claim, token);
         });
-        return claimed.Count + await RunScheduledAsync(ct);
+        return claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct); // 登録・解除メール（WP25 PR⑩。NotificationWorker.Mail.cs）
     }
 
     static IQueryable<ManualNotificationPushDelivery> Rows(ApplicationDbContext db) => db.Set<ManualNotificationPushDelivery>();

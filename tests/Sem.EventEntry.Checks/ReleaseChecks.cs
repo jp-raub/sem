@@ -50,6 +50,7 @@ static class ReleaseChecks
     internal static Task ResetAll(Harness h) => h.Db(async d =>
     {
         await d.SongParts.ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, (string?)null).SetProperty(x => x.PhaseId, (string?)null).SetProperty(x => x.RowVersion, 0L));
+        await d.BusinessNotifications.ExecuteDeleteAsync();
         await d.RegistrationOperations.ExecuteDeleteAsync();
         await d.Audits.ExecuteDeleteAsync();
         await d.EventSpectators.ExecuteDeleteAsync();
@@ -194,7 +195,7 @@ static class ReleaseChecks
             foreach (var needle in new[] { ReasonSentinel, "ボーカル", "ギター", "合成", "example.invalid" }) Check(!all.Contains(needle), "監査・操作の結果へ理由・名前・パート名・メールを書かない: " + needle);
             var st = await d.EventParticipantStates.AsNoTracking().OrderBy(x => x.UserId).ToListAsync();
             Check(st.Count == 3 && st.All(x => x.EventId == E1 && x.RowVersion == 1) && st.Select(x => x.UserId).Order(StringComparer.Ordinal).SequenceEqual(new[] { ua.Id, uc.Id, ud.Id }.Order(StringComparer.Ordinal)), "参加状態は対象者ごとに1回だけ+1（無ければ作る）");
-            Check(await d.BusinessNotifications.CountAsync() == 0, "通知（BusinessNotifications）は書かない");
+            Check((await d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync()).Select(x => (x.Id, x.Kind, x.UserId, x.Status)).SequenceEqual(ops.Where(o => o.Kind == "Release").OrderBy(o => o.Id).Select(o => (o.Id, "Release", ua.Id, "Pending"))), "解除メール（BusinessNotifications）は解除した対象者の操作（Release）ごとに1通だけ積む（観覧の削除には積まない。詳細は BusinessMailChecks.cs）");
         });
         var viewMgr = await mg.Get($"/api/ui/events/{E1}");
         Check(viewMgr.Code == 200 && viewMgr.Json().GetProperty("slots").EnumerateArray().Where(x => x.GetProperty("id").GetString() is string sid && (sid == Sl(E1, "s1", "gt") || sid == Sl(E1, "s2", "gt"))).All(x => x.GetProperty("displayName").ValueKind == JsonValueKind.Null), "詳細には解除した枠が空きとして出る");

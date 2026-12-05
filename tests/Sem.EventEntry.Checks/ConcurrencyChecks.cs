@@ -37,7 +37,7 @@ static class ConcurrencyChecks
             var owner = (await Owners(h, E))[slot];
             Check(rs.All(r => r.Code == 200) && winners.Length == 1 && losers == 2 && owner == users[winners[0]].Seed.Id, $"同じ枠の同時登録は必ず1名（{k}回目）");
         }
-        Check(await h.Db(async d => await d.RegistrationOperations.CountAsync() == Rounds && await d.Audits.CountAsync() == Rounds), "勝者の操作記録・監査だけが書かれる（敗者は書かない）");
+        Check(await h.Db(async d => await d.RegistrationOperations.CountAsync() == Rounds && await d.Audits.CountAsync() == Rounds && await d.BusinessNotifications.CountAsync() == Rounds), "勝者の操作記録・監査・登録メールだけが書かれる（敗者は書かない）");
         await Reset(h);
 
         // 2. 重なる複数枠の一括登録：各枠は高々1名・応答のregisteredとDBの割当が一致
@@ -73,8 +73,8 @@ static class ConcurrencyChecks
         {
             var me = users[1]; var op = Guid.NewGuid().ToString();
             var rs = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Reg(me.Client, E, "cu", [Sl(E, "s7", "gt"), Sl(E, "s8", "gt")], op)));
-            var counts = await h.Db(async d => (await d.RegistrationOperations.CountAsync(), await d.Audits.CountAsync(), (await d.EventParticipantStates.SingleAsync()).RowVersion));
-            Check(rs.All(r => r.Code == 200 && J(St(r)) == "registered,registered") && counts == (1, 2, 1L), $"同じ操作番号の同時送信は1回だけ書く（{k + 1}回目）");
+            var counts = await h.Db(async d => (await d.RegistrationOperations.CountAsync(), await d.Audits.CountAsync(), (await d.EventParticipantStates.SingleAsync()).RowVersion, await d.BusinessNotifications.CountAsync()));
+            Check(rs.All(r => r.Code == 200 && J(St(r)) == "registered,registered") && counts == (1, 2, 1L, 1), $"同じ操作番号の同時送信は1回だけ書く（登録メールも1通）（{k + 1}回目）");
             await Reset(h);
         }
 

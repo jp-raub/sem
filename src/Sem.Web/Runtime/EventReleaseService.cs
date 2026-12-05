@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
@@ -132,11 +133,11 @@ public static class EventReleaseRules
 /// 解除は BEGIN IMMEDIATE の1トランザクション：操作者の再確認 → 担当／全体管理者の再確認（非担当・不明は区別しない）→ 保存データの確認 → 冪等照合 →
 /// 対象照合（存在しない・他イベント・削除済み・登録者が画面と違う枠があれば全件拒否）→ <c>SongParts</c> の条件付き更新（<c>AssignedUserId == 画面の登録者</c>・行数確認）→
 /// 観覧の条件付き削除 → 参加状態 → 操作記録 → Audits → コミット。途中失敗は全体を巻き戻す。
-/// 既に空いた枠・既にない観覧は項目別 <c>already</c> で、書込みなし。フェーズの制限・人数上限の判定は無い（解除は常にできる）。通知（BusinessNotifications）は書かない。
+/// 既に空いた枠・既にない観覧は項目別 <c>already</c> で、書込みなし。フェーズの制限・人数上限の判定は無い（解除は常にできる）。解除メール（BusinessNotifications。WP25 PR⑩）は、実際に枠を解除した対象者の操作（Kind=Release）ごとに、操作記録と同じトランザクションで1通積む（<see cref="BusinessMailOutbox"/>。観覧の削除・already・全件拒否は積まない。理由は保護したpayloadにだけ入れる）。
 /// 冪等性（migrationなし）：<c>RegistrationOperations.Id = "rel:" + H(操作者|イベント|operationId) + "/" + n</c>（(まとまり, 対象者, 種類)ごとに1行・行0に全項目の結果）。
 /// 変更が1件も無い要求は記録しない。監査には操作の事実（曲ID・イベントID）だけを書き、理由・名前は書かない。
 /// </summary>
-public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider clock)
+public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
     public const string ReleasedAction = "SongPartReleased", RemovedAction = "SpectatorRemoved";
     const string KeyPrefix = "rel:", Released = "released", Removed = "removed", Already = "already";
@@ -280,6 +281,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         var at = now.ToUnixTimeSeconds();
         var n = 0;
         var changed = new List<string>();
+        var mails = new List<(string OperationId, string Subject, string Reason)>();
         void Add(string kind, string subject, string reason)
         {
             db.RegistrationOperations.Add(new RegistrationOperation
@@ -287,6 +289,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
                 Id = prefix + "/" + n, EventId = eventId, ActorId = me, SubjectId = subject, PhaseId = phase.Id, Kind = kind, Reason = reason, At = stamp,
                 RequestHash = hash, ResultJson = n == 0 ? resultJson : "[]"
             });
+            if (kind == "Release") mails.Add((prefix + "/" + n, subject, reason));
             n++;
             changed.Add(subject);
         }
@@ -295,6 +298,10 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
             foreach (var group in batch.Slots.Where(x => slotOutcome[x.SlotId] == Released).GroupBy(x => x.UserId, StringComparer.Ordinal)) Add("Release", group.Key, batch.Reason);
             foreach (var userId in batch.Spectators.Where(u => spectatorOutcome[u] == Removed)) Add("RemoveSpectator", userId, batch.Reason);
         }
+
+        // 8b 解除メール（本人宛。対象者が有効・メール確認済みのときだけ。同じコミット）
+        var protector = protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose);
+        foreach (var (operationId, subject, reason) in mails) await BusinessMailOutbox.AddAsync(db, protector, e!, BusinessMailOutbox.Release, operationId, subject, reason, now, ct);
 
         // 9 参加状態（対象者ごとに行版を進める。無ければ作る）。
         foreach (var userId in changed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))

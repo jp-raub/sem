@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
@@ -197,11 +198,11 @@ public static class EventEntryRules
 /// 登録は BEGIN IMMEDIATE の1トランザクション：本人の再確認 → イベント・閲覧権限 → 冪等照合 → フェーズ照合 → 枠の分類 → 兼務 → 人数上限 → 曲数上限 →
 /// <c>SongParts</c> の条件付き更新（<c>AssignedUserId IS NULL</c>・行数確認）→ 観覧の解除 → 参加状態 → 操作記録 → Audits → コミット。途中失敗は全体を巻き戻す。
 /// 曲数超過・兼務違反・人数上限は全件拒否（何も書かない）。他者が先に確保した枠・既に本人の枠・存在しない枠は項目別の結果として部分成功にする。
-/// 解除・変更は作らない（本人の自己解除APIは無い。管理者の解除はWP16）。通知（BusinessNotifications）は書かない。
+/// 解除・変更は作らない（本人の自己解除APIは無い。管理者の解除はWP16）。登録メール（BusinessNotifications。WP25 PR⑩）は、実際に枠を確保できた登録だけ、操作記録と同じトランザクションで1通積む（<see cref="BusinessMailOutbox"/>。再送・already・全件拒否・観覧・回答だけ・コメントは積まない）。
 /// 冪等性（migrationなし）：<c>RegistrationOperations.Id = "reg:" + H(actor|eventId|operationId)</c>・<c>RequestHash = H(phaseId＋ソート済みslotIds)</c>。
 /// 全件拒否・成功0件は記録しない（再送しても同じ判定を再度行うだけで、何も書かない）。
 /// </summary>
-public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock)
+public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
     public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", CommentDeletedAction = "CommentDeleted", SpectatorAction = "SpectatorRegistered";
     const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
@@ -418,6 +419,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
             Id = key, EventId = eventId, ActorId = me, SubjectId = me, PhaseId = phase.Id, Kind = "Register", Reason = "",
             At = ProfileQrService.Format(now), RequestHash = hash, ResultJson = JsonSerializer.Serialize(results, ResultOptions)
         });
+        await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Register, key, me, "", now, ct); // 登録メール（同じコミット。宛先が有効でなければ積まない）
         var n = 0;
         foreach (var slot in succeeded) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = RegisteredAction, EntityId = slot.SongId, At = at });
         if (converted) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = ConvertedAction, EntityId = eventId, At = at });

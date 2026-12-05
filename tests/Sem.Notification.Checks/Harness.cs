@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sem.Authentication;
+using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
 using Sem.Web.Runtime;
@@ -77,6 +78,7 @@ sealed class Env : IAsyncDisposable
         var services = new ServiceCollection();
         services.AddLogging(b => { b.SetMinimumLevel(LogLevel.Trace); b.AddProvider(e.Logs); });
         services.AddSingleton<TimeProvider>(e.Clock);
+        services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()); // 登録・解除メールの payload の保護（WP25 PR⑩。検査ごとの一時鍵）
         var cs = new SqliteConnectionStringBuilder { DataSource = Path.Combine(e.Dir, "n.db"), ForeignKeys = true, DefaultTimeout = 30, Pooling = false }.ToString();
         services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(cs));
         services.AddIdentityCore<ApplicationUser>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3).AddEntityFrameworkStores<ApplicationDbContext>(); // 製品と同じIdentityスキーマ版
@@ -106,7 +108,7 @@ sealed class Env : IAsyncDisposable
 
     public static void CleanupTemplate() { if (template is not null) try { Directory.Delete(Path.GetDirectoryName(template)!, true); } catch (IOException) { } }
 
-    public NotificationWorker NewWorker(IPushSender? sender = null) => new(Provider.GetRequiredService<IServiceScopeFactory>(), Clock, sender ?? Sender);
+    public NotificationWorker NewWorker(IPushSender? sender = null, ISemEmailSender? mail = null) => new(Provider.GetRequiredService<IServiceScopeFactory>(), Clock, sender ?? Sender, mail);
 
     public async Task<T> Db<T>(Func<ApplicationDbContext, Task<T>> body)
     {
