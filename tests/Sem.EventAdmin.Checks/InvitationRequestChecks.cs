@@ -19,6 +19,9 @@ static class InvitationRequestChecks
     static string Code(Resp r) => r.Json().TryGetProperty("code", out var c) ? c.GetString()! : "";
     static Dictionary<string, object?> Req(string reason, int count = 1, int days = 1, string? op = null) =>
         new() { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["reason"] = reason, ["count"] = count, ["days"] = days };
+    // 受信箱通知のId（製品側の InboxNotifications.Id と同じ規則を検査側で独立に計算する）。
+    static string NtfId(string kind, string businessId, string userId) =>
+        "ntf:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(kind + "|" + businessId + "|" + userId)))[..60];
     static string Raw(string fields) => "{\"operationId\":\"" + Guid.NewGuid() + "\"," + fields + "}";
 
     public static async Task RunAsync()
@@ -34,6 +37,20 @@ static class InvitationRequestChecks
         var admin = await RoleChecks.Admin(h, "iv-admin"); var general = await h.SeedUser("iv-general");
         var anon = h.NewClient();
         var (cg, _) = await h.Login(general); var (ca, _) = await h.Login(admin);
+        // 通知の宛先の検査用：有効な全体管理者がもう1人・停止中／メール未確認の全体管理者・担当管理者（イベント担当だけで全体管理者ではない）
+        var admin2 = await RoleChecks.Admin(h, "iv-admin2"); var adminOff = await RoleChecks.Admin(h, "iv-admin-off"); var adminUnconfirmed = await RoleChecks.Admin(h, "iv-admin-unc");
+        var manager = await h.SeedUser("iv-manager");
+        await h.Db(async d => { foreach (var u in await d.Users.Where(x => x.Id == adminOff.Id || x.Id == adminUnconfirmed.Id).ToListAsync()) { if (u.Id == adminOff.Id) u.Enabled = false; else u.EmailConfirmed = false; } await d.SaveChangesAsync(); });
+        var presets = (await ca.Get("/api/ui/event-creation/editor")).Json();
+        var created = await ca.Post("/api/ui/events", new Dictionary<string, object?>
+        {
+            ["operationId"] = Guid.NewGuid().ToString(), ["title"] = "招待通知検査イベント", ["scheduledDate"] = "2026-12-20T19:00:00+09:00", ["opensAt"] = null, ["location"] = "合成会場",
+            ["presetVersion"] = presets.GetProperty("version").GetInt64(), ["presetIds"] = Array.Empty<string>(), ["addedParts"] = Array.Empty<object>()
+        });
+        Check(created.Code == 200, "（前提）担当管理者用のイベント作成");
+        var eventId = created.Json().GetProperty("id").GetString()!;
+        await h.Db(async d => { d.EventAdmins.Add(new EventAdmin { EventId = eventId, UserId = manager.Id, GrantedAt = "2026-10-26T00:00:00Z" }); await d.SaveChangesAsync(); });
+        Check((await h.Db(d => d.Messages.AsNoTracking().CountAsync())) == 0, "（前提）通知は0件から始まる");
 
         // ---- 認可：未認証・限定Cookie・失効・停止・メール未確認・SecurityStamp変更。拒否では何も書かない -----------------------------------
         var snapshot = await RoleChecks.All(h);
@@ -96,13 +113,29 @@ static class InvitationRequestChecks
         var okJson = ok.Json();
         Check(ok.Code == 200 && okJson.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["count", "createdAt", "days", "id", "status"]) && okJson.GetProperty("status").GetString() == "Pending" &&
             okJson.GetProperty("count").GetInt32() == 5 && okJson.GetProperty("days").GetInt32() == 7 && okJson.GetProperty("createdAt").GetString() == h.Clock.Now.ToString("O"), "一般の利用者は200 {id,status:Pending,count,days,createdAt}。実際：" + ok.Body);
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests", "変わる表はInvitationRequestsとAuditsだけ（通知・Invitations・利用者は不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Messages", "変わる表はInvitationRequests・Audits・Messagesだけ（Invitations・利用者は不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var id = okJson.GetProperty("id").GetString()!;
         var row = await h.Db(d => d.InvitationRequests.AsNoTracking().SingleAsync(r => r.Id == id));
         Check(row.UserId == general.Id && row.Reason == "一行目\n二行目" && row.Count == 5 && row.Days == 7 && row.Status == "Pending" && row.Created == h.Clock.Now.ToUnixTimeSeconds() && row.DecidedBy is null && row.DecidedAt is null && row.DecisionComment is null, "依頼の行（理由は正規化・Pending・未判断）");
         var audit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == id).ToListAsync());
         Check(audit.Count == 1 && audit[0].Action == "InvitationRequested" && audit[0].ActorId == general.Id && audit[0].Id.StartsWith("ivq:") && audit[0].At == row.Created, "監査は1行（InvitationRequested・EntityId=依頼ID・操作者）");
+        // ---- 受信箱通知：有効な全体管理者（依頼者本人を除く）へ1件ずつ。固定文言・理由等を含まない・宛先本人だけが読める ------------------------------------------
+        var notified = await h.Db(d => d.Messages.AsNoTracking().ToListAsync());
+        Check(notified.Count == 2 && notified.Select(m => m.UserId).Order().SequenceEqual(new[] { admin.Id, admin2.Id }.Order()), "有効な全体管理者2人へ1件ずつ（停止中・メール未確認・一般・担当管理者・依頼者本人には届かない）。実際：" + notified.Count);
+        Check(notified.All(m => m.Id == NtfId("InvitationRequested", id, m.UserId) && m.Id.Length <= 64 && m.Title == InvitationRequestService.NotificationTitle && m.Body == InvitationRequestService.NotificationBody && m.Created == row.Created && m.ReadAt is null),
+            "通知のId（ntf:+SHA256先頭60桁）・固定の件名と本文・作成時刻・未読");
+        Check(notified.All(m => !(m.Title + m.Body).Contains("一行目") && !(m.Title + m.Body).Contains("二行目") && !(m.Title + m.Body).Contains("@") && !(m.Title + m.Body).Contains(id)), "通知の件名・本文に理由・メール・依頼IDを含めない");
+        var (cAdmin2, _) = await h.Login(admin2); var (cManager, _) = await h.Login(manager);
+        var unread2 = (await cAdmin2.Get("/api/ui/messages/unread")).Json(); var unreadGeneral = (await cg.Get("/api/ui/messages/unread")).Json(); var unreadManager = (await cManager.Get("/api/ui/messages/unread")).Json();
+        Check(unread2.GetProperty("count").GetInt32() == 1 && unreadGeneral.GetProperty("count").GetInt32() == 0 && unreadManager.GetProperty("count").GetInt32() == 0, "MessageReaderで宛先の管理者の未読数が増え、依頼者・担当管理者は増えない");
+        var inbox2 = (await cAdmin2.Get("/api/ui/messages")).Json().GetProperty("messages");
+        Check(inbox2.GetArrayLength() == 1 && inbox2[0].GetProperty("title").GetString() == InvitationRequestService.NotificationTitle, "宛先本人の受信箱に件名が出る");
+        var ownId = notified.Single(m => m.UserId == admin.Id).Id;
+        Check((await cAdmin2.Get("/api/ui/messages/" + ownId)).Code == 404 && (await cAdmin2.Get("/api/ui/messages/" + notified.Single(m => m.UserId == admin2.Id).Id)).Code == 200, "他人宛の通知は読めず404、本人宛は200");
+        var auditText = string.Join("\n", (await h.Db(d => d.Audits.AsNoTracking().ToListAsync())).Select(x => x.Id + "|" + x.ActorId + "|" + x.Action + "|" + x.EntityId));
+        Check(!auditText.Contains("一行目") && !auditText.Contains("ntf:"), "監査へ理由・通知を書かない");
         Check((await ca.Post(Send, Req(reason500, 1, 1))).Code == 200, "管理者も送れる（ちょうど500字は可）");
+        Check((await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId == admin.Id))) == 1 && (await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId == admin2.Id))) == 2, "管理者が送った依頼は他の管理者だけへ通知（本人宛は増えない）");
         Check((await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == admin.Id && r.Reason.Length == 500))) == 1, "500字の理由をそのまま保存");
 
         // ---- 確認待ちは1件：2件目は409 pendingExists。判断済みなら再び送れる -------------------------------------------------------
@@ -120,7 +153,7 @@ static class InvitationRequestChecks
         var first = await c2.Post(Send, Req("冪等検査", 2, 3, op));
         snapshot = await RoleChecks.All(h);
         var replay = await c2.Post(Send, Req("冪等検査", 2, 3, op));
-        Check(first.Code == 200 && replay.Code == 200 && replay.Body == first.Body && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "同じ操作番号・同じ内容の再送は200で同じ依頼（行も監査も増えない）");
+        Check(first.Code == 200 && replay.Code == 200 && replay.Body == first.Body && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "同じ操作番号・同じ内容の再送は200で同じ依頼（行も監査も通知も増えない）");
         var different = await c2.Post(Send, Req("違う内容Z", 2, 3, op));
         var differentCount = await c2.Post(Send, Req("冪等検査", 3, 3, op));
         Check(different.Code == 409 && Code(different) == "operationId" && !different.Body.Contains("違う内容Z") && differentCount.Code == 409 && Code(differentCount) == "operationId" && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "同じ操作番号で内容違いは409 operationId（確認待ちより優先）");
@@ -132,11 +165,14 @@ static class InvitationRequestChecks
         var replayLater = await c2.Post(Send, Req("冪等検査", 2, 3, op));
         Check(replayLater.Code == 200 && replayLater.Json().GetProperty("id").GetString() == firstId && replayLater.Json().GetProperty("status").GetString() == "Approved" && (await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == user2.Id))) == 1, "判断後の再送は再作成せず現在の状態を返す");
 
+        // 並行の各依頼の通知数の基準（この時点の管理者宛の通知数）
+        var messagesBefore = await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId == admin2.Id));
         // ---- 並行：同じ利用者の20並列 → 成功は1件（別の操作番号は409 pendingExists）・同じ操作番号は全て同じ依頼 ------------------------
         var user4 = await h.SeedUser("iv-race"); var (c4, _) = await h.Login(user4);
         var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => c4.Post(Send, Req("並行" + i))));
         Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 409 && Code(r) == "pendingExists") == 19 && (await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == user4.Id))) == 1,
             "20並列で成功1件・残りは409 pendingExists・依頼は1行。実際：" + string.Join(",", results.Select(r => r.Code + (r.Code is 200 or 409 ? "" : ":" + r.Body))));
+        Check((await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId == admin2.Id))) == messagesBefore + 1, "20並列でも管理者への通知は成功した1件分だけ増える");
         var user5 = await h.SeedUser("iv-race2"); var (c5, _) = await h.Login(user5); var sameOp = Guid.NewGuid().ToString();
         var sameResults = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => c5.Post(Send, Req("同一操作", 1, 1, sameOp))));
         Check(sameResults.All(r => r.Code == 200) && sameResults.Select(r => r.Body).Distinct().Count() == 1 && (await h.Db(d => d.InvitationRequests.AsNoTracking().CountAsync(r => r.UserId == user5.Id))) == 1, "同じ操作番号の10並列は全て200で同じ依頼・依頼は1行。実際：" + string.Join(",", sameResults.Select(r => r.Code + (r.Code == 200 ? "" : ":" + r.Body))));
@@ -170,10 +206,11 @@ static class InvitationRequestChecks
     {
         await using var h = await Harness.StartAsync();
         var user = await h.SeedUser("ir-user"); var (c, _) = await h.Login(user);
+        await RoleChecks.Admin(h, "ir-admin"); // 通知の宛先（Messagesへの書込みを実際に起こす）
         async Task Trigger(string table, string name) => await h.Db(d => d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {name} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
         async Task Drop(string name) => await h.Db(d => d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {name};"));
         var op = Guid.NewGuid().ToString();
-        foreach (var (table, name) in new[] { ("Audits", "i_fail_audit"), ("InvitationRequests", "i_fail_request") })
+        foreach (var (table, name) in new[] { ("Audits", "i_fail_audit"), ("InvitationRequests", "i_fail_request"), ("Messages", "i_fail_message") })
         {
             var before = await RoleChecks.All(h);
             await Trigger(table, name);

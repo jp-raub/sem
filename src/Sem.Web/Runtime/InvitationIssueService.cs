@@ -88,6 +88,12 @@ public sealed class InvitationIssueService(ApplicationDbContext db, TimeProvider
     public const string ApprovedAction = "InvitationRequestApproved", RejectedAction = "InvitationRequestRejected", DirectAction = "InvitationDirectIssued";
     public const string SourceRequest = "Request", SourceDirect = "Direct";
     const string DecisionPrefix = "ivd:", DirectPrefix = "ivi:";
+    // 判断結果の受信箱通知（WP25 PR①）。固定文言（コメント・トークン・リンクは含めない）。
+    public const string DecisionNotificationKind = "InvitationDecided";
+    public const string ApprovedNotificationTitle = "招待リンクの依頼が許可されました";
+    public const string ApprovedNotificationBody = "招待リンクの依頼が許可されました。発行された招待リンクは招待の画面（#/invitations）で確認できます。";
+    public const string RejectedNotificationTitle = "招待リンクの依頼は見送りとなりました";
+    public const string RejectedNotificationBody = "招待リンクの依頼は見送りとなりました。結果は招待の画面（#/invitations）で確認できます。";
     const int SqliteConstraintUnique = 2067; // SQLITE_CONSTRAINT_UNIQUE
 
     sealed class Abort(InvitationIssueResult result) : Exception { public InvitationIssueResult Result { get; } = result; }
@@ -225,6 +231,11 @@ public sealed class InvitationIssueService(ApplicationDbContext db, TimeProvider
         // ---- 監査：種別とIDだけ（コメント・理由は書かない）。同じコミット。
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = input.Approve ? ApprovedAction : RejectedAction, EntityId = requestId, At = now });
         if (await db.SaveChangesAsync(ct) != (input.Approve ? 2 : 1)) throw new Abort(new(EventAdminStatus.Failed));
+        db.ChangeTracker.Clear();
+        // ---- 受信箱通知：依頼者へ1件（Pending条件の更新が1行だった場合だけここへ来る）。無効・未確認の依頼者は対象外にするだけで、判断は成功させる。同じトランザクション。
+        var requester = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId && u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync(ct);
+        await InboxNotifications.AddAsync(db, DecisionNotificationKind, requestId, requester,
+            input.Approve ? ApprovedNotificationTitle : RejectedNotificationTitle, input.Approve ? ApprovedNotificationBody : RejectedNotificationBody, now, ct);
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, new DecidedRequestView(requestId, status, Iso(now)), issued is null ? null : new(issued.Id, issued.Limit, issued.Uses, issued.CreatedAt, issued.ExpiresAt));
     }
