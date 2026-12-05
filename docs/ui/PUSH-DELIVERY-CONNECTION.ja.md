@@ -150,8 +150,7 @@
 - **Activation をONにする運用者の手段**：`--host-operator`（`setup-privileged`／`emergency-recovery`／`init-storage`）に該当コマンドは無い。本PRは実装しない。提案：`--host-operator push-activation --enable|--disable --confirm`（アプリ停止＋DB操作権限が認可。`ManualNotificationPushActivationOperation` に冪等キー・期待Epochを記録し、遷移ごとにEpochを増やす）。それまでは本番で常にOFF（Pushは送られない）。
 - UIの文言：イベント詳細の「Push通知は送りません」等（`ProductUI/event-view.js`）は本PRでは変更していない。WP25 PR⑦で実挙動に合わせて更新した（[管理ルールのUI接続](PUSH-RULE-CONNECTION.ja.md#ui接続wp25-pr⑦)）。
 - 開始通知（`PartStart`。本人のON/OFF）の配信：PR⑨で接続済み（上記）。実Pushサービスへの送信・端末での表示は未確認。
-- UIの開始通知まわりの文言（`ProductUI/notification-view.js` の「配信は順次接続中です」等）：PR⑨もUIを変えないため未更新。**次のUI PRで実挙動（ONにした時点以降の実開始だけ・実開始から5分以内・端末登録済みで送信設定がある場合だけ・到達は保証しない）に合わせて更新が必要**。
-- UIの「配信は順次接続中です」（`ProductUI/notification-view.js`）：PR⑧はUIを変えないため未更新。**次のUI PRで実挙動（ONにした時点以降の予定だけ・端末登録済みで送信設定がある場合だけ・到達は保証しない）に合わせて更新が必要**。
+- UIの文言（`ProductUI/notification-view.js`・`event-view.js`）：WP25のUI文言更新PR（UIのみ）で実挙動に合わせて更新した（ONにした後の実開始から5分以内・開催準備は予約に基づく・端末登録とサーバーの送信設定がある場合だけ・到達は保証されない）。
 - 準備通知の「直前パート」（仮判断）：開場を除く直前の行（曲または進行）。受信対象は準備する曲の演奏登録者。開催通知は参加登録者全員。
 
 ## ユーザー作業（未実施）

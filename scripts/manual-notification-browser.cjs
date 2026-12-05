@@ -124,7 +124,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await openTab();
  check(histories.length === 1 && histories[0].endsWith('/notifications/manual') && (await page.locator('#manual-notify-history').textContent()).includes('送信履歴はまだありません'), 'タブを開くと履歴を1回だけ読み、0件は「まだありません」（偽の成功・件数を出さない）');
  const pane = await page.locator(PANE).innerText();
- check(/受信箱へ届けます/.test(pane) && /Push通知は、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り、別途送られることがあります/.test(pane) && /メールは送りません/.test(pane) && /既読や到達は保証しません/.test(pane) && !/デモ|模擬|必ず届|既読になります|Push通知は送りません|Push通知・メールは送りません/.test(pane) && /通知ルール（ON\/OFF）は「通知管理」画面で設定します/.test(pane) && /予約・配信は順次接続中/.test(pane), '文言は受信箱へ届けることを述べ、Pushは条件付きで別途送られ得る・メールは送らない・既読や到達は保証しない・ルールに基づく予約・配信は順次接続中と明示（旧「Push通知は送りません」を出さない。デモ・模擬を出さない）');
+ check(/受信箱へ届けます/.test(pane) && /Push通知は、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り、別途送られることがあります/.test(pane) && /メールは送りません/.test(pane) && /既読や到達は保証しません/.test(pane) && !/デモ|模擬|必ず届|既読になります|Push通知は送りません|Push通知・メールは送りません/.test(pane) && /通知ルール（ON\/OFF）は「通知管理」画面で設定します/.test(pane) && /予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）/.test(pane) && !/順次接続/.test(pane), '文言は受信箱へ届けることを述べ、Pushは条件付きで別途送られ得る・メールは送らない・既読や到達は保証しない・ルールがONの開催・準備の通知は予約に基づき条件付きでPush通知が送られる旨を明示（旧「Push通知は送りません」を出さない。デモ・模擬を出さない）');
  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
  check(histories.length === 1, 'タブの切替・再選択では履歴を取り直さない（画面表示ごとの新規GETは1回）');
  lap('タブ');

@@ -52,6 +52,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const off=page.locator('[data-notification-part]:has(input:not(:checked)) input').first(),offId=await off.locator('xpath=ancestor::label').getAttribute('data-notification-part'),row=page.locator('[data-notification-part="'+offId+'"]'),box=row.locator('input');
  const serverOn=async()=>(await(await context.request.get(base+'/api/ui/events/public/notifications')).json()).selected.parts.find(p=>p.id===offId).enabled;
  check(!await box.isChecked()&&(await row.textContent()).includes('OFF')&&!await serverOn(),'開始通知の対象パートは既定OFF（保存前）');
+ {const pg=await page.locator('body').textContent(),sn=await page.locator('.notification-event-definition').textContent();check(pg.includes('ONにした後の実開始から、通知を送ります（過去の開始は送りません）')&&sn.includes('実開始の記録から5分以内')&&sn.includes('端末の登録とサーバーの送信設定がある場合だけPush通知を送ります')&&sn.includes('保存は送信を意味せず、到達は保証されません')&&!/順次接続|まだ接続|送信済み|必ず届|届きました/.test(pg),'開始通知の説明：ONにした後の実開始から（過去の開始は送らない）・実開始から5分以内・送信条件・到達非保証。旧「順次接続中」は残らない');}
  // 送信中は無効化（連打しても1回）。保留中に応答を止めて確認する。
  let holdRoute,holdArrived;const holdSeen=new Promise(r=>holdArrived=r);await page.route(START_URL,route=>{holdRoute=route;holdArrived();});
  await box.click();await Promise.race([holdSeen,new Promise((_,j)=>setTimeout(()=>j(Error('保存要求待ち上限')),5000))]);
@@ -88,7 +89,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const serverRule=async k=>(await(await context.request.get(base+'/api/ui/events/managed/notifications')).json()).selected.rules.find(r=>r.kind===k);
  const settle=k=>page.waitForFunction(k=>{const i=document.querySelector('input[data-rule-kind="'+k+'"]');return i&&!i.disabled;},k);
  const note=await page.locator('#rule-notification-note').textContent();
- check(note.includes('ONにした時点以降の予定だけが対象')&&note.includes('過去の予定は送りません')&&note.includes('全体設定がON')&&note.includes('順次接続中')&&note.includes('到達は保証しません')&&!/必ず届|送信済み|配信しました/.test(note)&&await badge('OpeningReminder')==='未設定（OFF）'&&await badge('SongPreparation')==='未設定（OFF）'&&await msg.isHidden(),'ルール編集の説明：遡及しない・Push条件・配信は順次接続中・到達保証なし（成功を偽らない）。初期は未設定（OFF）');
+ check(note.includes('ONにした時点以降の予定だけが対象')&&note.includes('過去の予定は送りません')&&note.includes('端末の登録とサーバーの送信設定がある場合だけ')&&note.includes('予約に基づき')&&note.includes('到達は保証されません')&&!/順次接続|全体設定|未接続|まだ接続|必ず届|送信済み|配信しました/.test(note)&&await badge('OpeningReminder')==='未設定（OFF）'&&await badge('SongPreparation')==='未設定（OFF）'&&await msg.isHidden(),'ルール編集の説明：遡及しない・Push条件・予約に基づく配信・送信設定の条件・到達保証なし（成功を偽らない）。初期は未設定（OFF）');
  // 保存中は無効化（連打しても1回）。本文は {enabled,expectedVersion} だけ。
  let rHold,rArrived;const rSeen=new Promise(r=>rArrived=r);await page.route(RURL,route=>{rHold=route;rArrived();});
  await opening.click();await Promise.race([rSeen,new Promise((_,j)=>setTimeout(()=>j(Error('ルール保存要求待ち上限')),5000))]);
@@ -96,11 +97,11 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await opening.click({force:true,timeout:1000}).catch(()=>{});check(ruleWrites.length===1,'保存中の連打は追加送信しない');
  await rHold.continue();await page.unroute(RURL);await settle('OpeningReminder');
  let sv=await serverRule('OpeningReminder');
- check(await opening.isChecked()&&await badge('OpeningReminder')==='有効'&&sv.enabled&&sv.version===1&&sv.configured&&(await msg.textContent()).includes('設定を保存しました（配信は順次接続中です）')&&(await msg.textContent()).includes('過去の予定は送りません')&&!(await msg.textContent()).includes('送信しました'),'保存成功でON・有効表示・サーバーも版1。保存と配信を区別し、過去の予定は送らない旨を表示');
+ check(await opening.isChecked()&&await badge('OpeningReminder')==='有効'&&sv.enabled&&sv.version===1&&sv.configured&&(await msg.textContent()).includes('設定を保存しました。条件を満たす端末へ、配信可能な場合にPush通知を送ります（到達は保証されません）')&&(await msg.textContent()).includes('過去の予定は送りません')&&!/順次接続|全体設定|送信しました|送信済み|届きました/.test(await msg.textContent()),'保存成功でON・有効表示・サーバーも版1。保存と配信を区別し、過去の予定は送らない旨を表示');
  check(!await prep.isChecked()&&(await serverRule('SongPreparation')).version===0,'もう一方のルール（準備通知）へ波及しない');
  await prep.click();await settle('SongPreparation');check(ruleWrites[1]==='POST '+RP+'preparation {"enabled":true,"expectedVersion":0}'&&await prep.isChecked()&&(await serverRule('SongPreparation')).enabled,'準備通知は preparation 経路で独立して保存');
  await opening.click();await settle('OpeningReminder');sv=await serverRule('OpeningReminder');
- check(ruleWrites[2]==='POST '+RP+'opening {"enabled":false,"expectedVersion":1}'&&!await opening.isChecked()&&await badge('OpeningReminder')==='無効'&&sv.version===2&&!sv.enabled&&(await msg.textContent()).includes('保存しました')&&!(await msg.textContent()).includes('過去の予定'),'OFFへは直前の版を expectedVersion として送り、版2・無効表示（OFFでは遡及の注意を出さない）');
+ check(ruleWrites[2]==='POST '+RP+'opening {"enabled":false,"expectedVersion":1}'&&!await opening.isChecked()&&await badge('OpeningReminder')==='無効'&&sv.version===2&&!sv.enabled&&(await msg.textContent()).includes('設定を保存しました。OFFにしたため、以降この通知は送りません')&&!(await msg.textContent()).includes('過去の予定')&&!/順次接続|到達/.test(await msg.textContent()),'OFFへは直前の版を expectedVersion として送り、版2・無効表示（OFFでは遡及の注意を出さない）');
  // 失敗系は元へ戻し、日本語の文言を出す（保存値は変えない）。
  for(const [status,text,label]of[[500,'保存できませんでした','500'],[429,'操作が多すぎます','429'],[404,'編集できません','404'],[409,'重なった','409']]){
   await page.route(RURL,route=>route.fulfill({status,contentType:'application/json',body:JSON.stringify({message:'x'})}));

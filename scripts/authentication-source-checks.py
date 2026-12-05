@@ -1747,9 +1747,9 @@ assert _nc.count("/notifications/rules/")==1 and "/notifications/rules/'+RULE_RO
 assert "RULE_ROUTE={OpeningReminder:'opening',SongPreparation:'preparation'}" in _nv and "st.saving.has('rule/'+key)" in _sr and 'input.disabled=true' in _sr and 'Object.assign(rule,before)' in _sr and 'ctx.unauthorized()' in _sr and all(m in _sr for m in ('RULE_MSG.throttled','RULE_MSG.notFound','RULE_MSG.conflict','RULE_MSG.unknown','RULE_MSG.shape','RULE_MSG.failed'))  # 連打防止・巻き戻し・401・429・404・409・通信不能・形式不正
 assert "keys(r.json,'enabled,version')" in _sr and 'r.json.enabled===want' in _sr and 'r.json.version<=before.version+1' in _sr  # 成功応答の厳密検査（形・要求との一致・版は0または+1）
 _rm=_nv[_nv.index(' const RULE_MSG={'):_nv.index(' const setRuleMsg=')]
-assert '過去の予定は送りません' in _rm and 'ONにした時点以降の予定だけが対象' in _rm and '配信は順次接続中' in _rm and '到達は保証しません' in _rm and not any(w in _nv for w in ('必ず届','送信済み','配信しました','届きました'))  # 遡及しない旨・保存と配信の区別・到達を断定しない
+assert '過去の予定は送りません' in _rm and 'ONにした時点以降の予定だけが対象' in _rm and '条件を満たす端末へ、配信可能な場合にPush通知を送ります（到達は保証されません）' in _rm and 'ONにした後の実開始から、通知を送ります（過去の開始は送りません）' in _nv and '実開始の記録から5分以内' in _nv and '保存は送信を意味せず、到達は保証されません' in _nv and not any(w in _nv for w in ('必ず届','送信済み','配信しました','届きました','順次接続','全体設定がON','Push配信はまだ接続していません'))  # 遡及しない旨・保存と配信の区別・到達を断定しない
 assert 'value.canManage?' in _nv and 'edit-notification-rules' not in _nv and '管理者の定義・編集・保存は未接続' not in _nv and 'Push配信はまだ接続していません' not in _nv  # 管理者だけに出す・旧「未接続」の無効ボタンと古い文言を残さない
-assert 'Push通知は送りません' not in view and 'Push通知・メールは送りません' not in view and '予約通知の自動送信は未接続' not in view  # event-view の古い文言を残さない
+assert 'Push通知は送りません' not in view and 'Push通知・メールは送りません' not in view and '予約通知の自動送信は未接続' not in view and 'ルールに基づく予約・配信は順次接続中' not in view and '予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）' in view  # event-view の古い文言を残さない
 assert (root/'docs/ui/PUSH-RULE-CONNECTION.ja.md').read_text().count('## UI接続（WP25 PR⑦）')==1 and 'SEM_FOCUSED_NOTIFICATIONS' in (root/'scripts/product-authentication-browser.cjs').read_text() and 'rules/opening' in (root/'scripts/notification-browser.cjs').read_text()  # 文書・集中検査が追随している
 # 検査・文書が追随している
 _pj=(root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text(); _mp=(root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text(); _nr=(root/'docs/ui/NOTIFICATION-READ-CONNECTION.ja.md').read_text()
