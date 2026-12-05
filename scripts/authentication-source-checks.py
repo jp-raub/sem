@@ -1858,9 +1858,28 @@ assert 'Route = "/api/ui/events/{id}/notifications/rules/{kind}"' in _pr_ep and 
 assert _pr_ep.index('UserAllowed(c, session)')<_pr_ep.index('service.AuthorizeAsync(session, id')<_pr_ep.index('TryParse(document.RootElement')<_pr_ep.index('service.SaveAsync(')  # 流量 → 権限 → 入力 → 保存
 assert 'PushRuleSaveUserPermitLimit { get; set; } = 30;' in create_endpoints and '"push-rule:"' in _pr_ep  # 暫定30回/分（ユーザー別）
 assert 'public sealed record NotificationRule(string Kind,bool Configured,bool Enabled,long Version);' in (web/'Runtime/NotificationReader.cs').read_text()  # 読取は既存GETへversionを加えただけ（新規GETなし）
-_pr_writers=[p.relative_to(root).as_posix() for p in _srcs if 'Set<EventPushRule>()' in p.read_text() and any(w in p.read_text() for w in ('.Add(','ExecuteUpdate','ExecuteDelete','.Remove('))]
+import re as _re
+# 同じ文の中で EventPushRule へ書く（Add／ExecuteUpdate／ExecuteDelete／Remove）か、EventPushRule を新規に作るファイル。読むだけ（WP25 PR⑧のスケジューラ）は含めない。
+_pr_writers=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'Set<EventPushRule>\(\)[^;]*?\.(Add|AddRange|ExecuteUpdate\w*|ExecuteDelete\w*|Remove|RemoveRange)\(', p.read_text()) or 'new EventPushRule' in p.read_text() or 'db.EventPushRules' in p.read_text()]
 assert _pr_writers==['src/Sem.Web/Runtime/EventPushRuleService.cs']  # EventPushRulesを書く経路はこのサービスだけ
 _prc=(root/'tests/Sem.EventAdmin.Checks/EventPushRuleChecks.cs').read_text()
 assert 'EventPushRuleChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and all(w in _prc for w in ('Task.WhenAll','CREATE TRIGGER','RoleChecks.Changed','Audits,EventPushRules','EventPushRuleService>()','ArmedProgressVersion','PushRuleSaveUserPermitLimit'))  # 検査：並列・Tx失敗・変わる表・Tx内の権限再確認・Armed・流量
 assert '# 管理ルールの接続' in (root/'docs/ui/PUSH-RULE-CONNECTION.ja.md').read_text() and '## 管理ルールの保存API（WP25 PR⑥）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
+# WP25 PR⑧：開催通知・準備通知の予約の照合と配信（サーバーのみ・Program.cs／UI／wwwroot／migrationは変更なし）。外部送信は IPushSender の背後だけ。ログ・Consoleなし・時刻はTimeProviderだけ。
+_s8=_strip(_dl/'NotificationScheduler.cs'); _w8=_strip(_dl/'NotificationWorker.Scheduled.cs'); _all8=_s8+_w8
+assert all(w not in _all8 for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder','HttpClient','HttpRequestMessage','HttpPushSender','new DisabledPushSender','ManualNotificationPushActivation'))  # ログ・出力なし／時刻はTimeProviderだけ／HTTPを直接使わない／任意通知の全体設定（Activation）に依らない
+assert 'TimeProvider clock' in _s8 and 'clock.GetUtcNow()' in _s8 and 'sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl), ct)' in _w8 and _w8.count('sender.SendAsync(')==1  # 送信は IPushSender の背後（注入された送信器）の1か所だけ
+assert 'await NotificationScheduler.RunAsync(scopes, clock, ct);' in _c['NotificationWorker.cs'] and 'RunScheduledAsync(ct)' in _c['NotificationWorker.cs'] and 'partial class NotificationWorker' in _c['NotificationWorker.cs']  # 周期（RunOnceAsync）の中で照合→送信
+assert 'BeginTransaction(deferred: false)' in _s8 and 'Set<EventPushRule>().AsNoTracking()' in _s8  # 照合はイベントごとのBEGIN IMMEDIATE。ルールは読むだけ（書く経路は EventPushRuleService のみ＝PR⑥の検査）
+assert all(w in _s8 for w in ('OpeningLeadSeconds = 120 * 60','PreparationLeadSeconds = 10 * 60','due >= opening.ArmedAt','version > prep.ArmedProgressVersion','actual >= armedAt','"PreviousStart"','"PrepStart"','TargetStarted','PartRemoved','Hex("epd|"'))  # 120分前・10分前・有効化前を遡及しない・実開始が起点
+assert _w8.count('d.Claim == claim')==2 and _w8.count('d.Status == Sending && d.Claim == claim')==2 and 'BeginTransaction(deferred: false)' in _w8 and 'ExecuteUpdateAsync' in _w8  # claimが一致する行だけを確定。Goneは同じTx
+assert all(w in _w8 for w in ('NotificationReader.IsVisible(','u.EmailConfirmed','device.SecurityStamp != user.SecurityStamp','RevokedAuthSessions','ManualPushPlanner.Fingerprint(','rule.Version != row.RuleVersion','NotificationScheduler.Fingerprint(reservation) != row.SourceFingerprint','NotificationScheduler.RecipientsAsync(','now.ToUnixTimeSeconds() >= row.Expires','ScheduledKinds.Contains(d.Kind)'))  # 送信直前の再確認
+_a8=_w8[_w8.index('new Audit {'):_w8.index('new Audit {')+260]
+assert 'Endpoint' not in _a8 and 'Auth' not in _a8.replace('AuditGone','') and 'ExecuteDeleteAsync' in _w8  # Goneの監査は端末Idだけ
+assert all(w not in program for w in ('NotificationScheduler','Scheduled','Reservation'))  # Program.cs は変更なし
+_t8=(root/'tests/Sem.Notification.Checks/SchedulerChecks.cs').read_text()
+assert 'SchedulerChecks.RunAsync()' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'ILogger' not in _t8 and 'AddHostedService' not in _t8
+assert all(w in _t8 for w in ('Task.WhenAll','遡及','TargetStarted','PartRemoved','RetryWindow','"User"','"Stamp"','"Session"','"NotVisible"','"Recipient"','"NoDevice"','"DeviceChanged"','Expired','DisabledPushSender','PushSendOutcome.Gone','同じ入力から同じ予約','4つのワーカーが同時に'))  # 検査の網羅
+assert '## 予約と開催・準備通知（WP25 PR⑧）' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text() and '## 予約と開催・準備通知（WP25 PR⑧）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
+assert '配信は次のPR⑧で接続する' not in (root/'docs/ui/PUSH-RULE-CONNECTION.ja.md').read_text() and '## 予約と配信（PR⑧）' in (root/'docs/ui/PUSH-RULE-CONNECTION.ja.md').read_text()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
