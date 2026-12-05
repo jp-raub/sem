@@ -58,6 +58,12 @@ public sealed class EventAdminOptions
     public int PushReleaseUserPermitLimit { get; set; } = 30;
     /// <summary>本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int PushStartSaveUserPermitLimit { get; set; } = 60;
+    /// <summary>管理者の任意通知の送信（WP25 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int ManualNotificationUserPermitLimit { get; set; } = 5;
+    /// <summary>管理者の任意通知の宛先人数プレビュー（WP25 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int ManualNotificationPreviewUserPermitLimit { get; set; } = 30;
+    /// <summary>管理者の任意通知の送信履歴（WP25 PR③）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
+    public int ManualNotificationHistoryUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -96,6 +102,7 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationIssueService>();
         services.AddScoped<InvitationRevokeService>();
         services.AddScoped<InvitationLinkService>();
+        services.AddScoped<ManualNotificationService>();
         services.AddScoped<PushDeviceService>();
         services.AddScoped<StartNotificationService>();
         services.AddScoped<ProfileQuestionEditService>();
@@ -138,6 +145,8 @@ public static class EventCreationEndpoints
         app.MapSemPush();
         // 本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemStartNotifications();
+        // 管理者の任意通知（WP25 PR③。受信箱のみ・Pushなし）。同じ登録に載せる（実認証モードだけ）。
+        app.MapSemManualNotifications();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

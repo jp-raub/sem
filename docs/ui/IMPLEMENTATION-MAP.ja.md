@@ -429,3 +429,7 @@ node scripts/ui-inventory-browser.cjs
 [招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#受信箱通知wp25-pr①)。招待依頼の受信（全体管理者へ）と判断結果（依頼者へ）を、業務確定と同じ `BEGIN IMMEDIATE` Tx内で `Messages` へ書く（`Runtime/InboxNotifications.cs` が唯一の書込み口。**サーバーのみ**・UI変更なし・migration／`Program.cs`／`wwwroot` は変更なし・外部送信なし）。固定文言で理由・コメント・メール・トークンを含めず、Idは `ntf:`＋SHA256先頭60桁で冪等。UIの「通知は未接続です」の文言は PR② で更新した（下記）。検査は `tests/Sem.EventAdmin.Checks`（ローカル）と `scripts/authentication-source-checks.py`。ブラウザー・実機・人の受入は未実施。
 
 [招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#通知文言の更新wp25-pr②uiのみ)。招待画面・管理画面の「通知は未接続です」を、受信箱への通知という実挙動の文言へ更新した（**UIの文言だけ**・新規JSなし・サーバー／migration／`Program.cs`／`wwwroot` は変更なし）。直接発行は通知を作らない旨を述べ、Push・メール・既読・到達は保証しない。検査は `scripts/authentication-source-checks.py` と招待のブラウザー検査（`invitation-write-browser.cjs`・`invitation-admin-write-browser.cjs`）。
+
+## 管理者の任意通知API（WP25 PR③）
+
+[任意通知の接続](MANUAL-NOTIFICATION-CONNECTION.ja.md)。`POST /api/ui/events/{id}/notifications/manual/preview`（宛先人数）・`POST /api/ui/events/{id}/notifications/manual`（送信）・`GET /api/ui/events/{id}/notifications/manual`（履歴）を `MapSemEventCreation` の中の `MapSemManualNotifications`（実認証モードだけ）に追加した（**サーバーのみ**・UI／`wwwroot`／`Program.cs`／migrationは変更なし）。全体管理者または担当管理者だけ（毎回DB確認・非担当は404）。宛先は現在の参加登録者のうち有効・メール確認済み（送信者本人も参加登録者なら含める＝仮判断）、受信箱（`Messages`）だけでPush・メールは送らない。1Tx（操作1行＋宛先行＋受信箱＋監査）で、`requestId` による冪等・Tx失敗で全巻き戻し。監査は種別とイベントIDだけ。宛先は最大1000人（`InboxNotifications` の既定200は他通知のまま）。検査は `tests/Sem.EventAdmin.Checks`（`ManualNotificationChecks`・ローカル）と `scripts/authentication-source-checks.py`。UIはPR④、ブラウザー・実機・人の受入は未実施。
