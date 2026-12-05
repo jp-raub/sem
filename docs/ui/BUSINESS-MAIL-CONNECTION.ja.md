@@ -84,3 +84,4 @@ mock（`wwwroot`）に登録・解除メールの文面のプレビューは無�
 - UIの文言（イベント詳細などで「メールは送らない」と読める箇所）は本PRでは変更していない。**次のUI PRで実挙動（登録・解除が確定したときだけ、メールが設定されていれば本人へ1通・到達は保証しない）に合わせて更新する**。
 - 送信の失敗（`Failed`）を管理者や本人へ知らせる画面・再送操作は無い（`BusinessNotifications` の `Status`／`Error` を読む運用・UIは後続）。
 - 日次の保持期間（`Sent`／`Failed`／`Cancelled` の行の整理）は決めていない（後続）。
+- 日次ダイジェスト（PR⑪）：管理者向けの日次の件数メール（`DailyDigestMails`）は同じ周期・同じ流儀で別に送る。詳細は [管理者向け日次ダイジェストの接続](DAILY-DIGEST-CONNECTION.ja.md)。本メール（`BusinessNotifications`）とは行も Message-ID の用途（`sem-daily-digest`）も独立。

@@ -48,11 +48,11 @@ class BrowserCiChecks(unittest.TestCase):
                     self.assertNotIn('dotnet run --project', after.split('\n          fi\n', 1)[1])
 
     def test_notification_checks_have_own_timeboxed_step(self):
-        # WP25 PR⑤：Push送信・任意通知のPush配信の検査は integration-checks の専用stepで実行し、2分の上限を持つ。保存基盤の判定（storage）に従い、常時実行の領域へは置かない。
+        # WP25 PR⑤：Push送信・任意通知のPush配信の検査は integration-checks の専用stepで実行し、3分の上限を持つ。保存基盤の判定（storage）に従い、常時実行の領域へは置かない。
         main = self.workflow.split('  integration-checks-dotnet:\n', 1)[0]
         stages = [x for x in main.split('      - name: ')[1:] if 'tests/Sem.Notification.Checks' in x]
         self.assertEqual(len(stages), 1)
-        self.assertIn('        timeout-minutes: 2\n', stages[0])
+        self.assertIn('        timeout-minutes: 3\n', stages[0])  # WP25 PR⑪：日次ダイジェストの検査を足してローカル約70秒になったため、2分→3分
         self.assertEqual(stages[0].count('dotnet run --project'), 1)
         self.assertIn('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', stages[0])
         self.assertEqual(self.workflow.count('tests/Sem.Notification.Checks'), 1)

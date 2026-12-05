@@ -16,6 +16,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 結果：Accepted＝Accepted／NotConfigured＝試行を消費せず1分後へ（期限が来れば Expired）／Transient＝1・5・15・60分後へ再試行（試行5回で Failed、期限を超えるなら Expired）／Permanent＝Failed／Gone＝Failed＋端末行を削除（監査 PushDeviceGone）。
 /// 開催通知・準備通知（<c>EventPushDelivery</c>。WP25 PR⑧）は同じ周期の先頭で予約の照合・展開（<see cref="NotificationScheduler"/>）を行い、同じ流儀の claim／lease／再確認／確定で送る（<c>NotificationWorker.Scheduled.cs</c>）。
 /// 登録・解除メール（<c>BusinessNotifications</c>。WP25 PR⑩）は同じ周期の末尾で、同じ流儀の claim／lease／再確認／確定で <see cref="ISemEmailSender"/> へ送る（<c>NotificationWorker.Mail.cs</c>）。
+/// 管理者向け日次ダイジェスト（<c>DailyDigestMails</c>。WP25 PR⑪）は同じ周期の最後で、送信日 08:00 JST 以降に作成し、同じ流儀で送る（<c>NotificationWorker.Digest.cs</c>）。
 /// endpoint・鍵・JWT・応答本文・件名・本文はログ・監査・例外へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
 public sealed partial class NotificationWorker(IServiceScopeFactory scopes, TimeProvider clock, IPushSender sender, ISemEmailSender? mail = null) : BackgroundService
@@ -60,7 +61,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
             await using var scope = scopes.CreateAsyncScope();
             await ProcessAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), item.Id, item.Claim, token);
         });
-        return claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct); // 登録・解除メール（WP25 PR⑩。NotificationWorker.Mail.cs）
+        return claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct) + await RunDigestAsync(ct); // 登録・解除メール（WP25 PR⑩。.Mail.cs）・管理者向け日次ダイジェスト（PR⑪。.Digest.cs）
     }
 
     static IQueryable<ManualNotificationPushDelivery> Rows(ApplicationDbContext db) => db.Set<ManualNotificationPushDelivery>();

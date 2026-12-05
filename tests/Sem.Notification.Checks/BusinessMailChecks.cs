@@ -18,8 +18,11 @@ sealed class FakeMailSender : ISemEmailSender
     public Func<OutgoingEmail, Task>? Hook;
     public readonly ConcurrentQueue<(string MessageId, string To, string Subject, string Body)> Calls = new();
     public int Count => Calls.Count;
+    /// <summary>日次ダイジェスト（WP25 PR⑪）も記録するか。既定は記録しない（登録・解除メールの検査の件数に混ぜない。ダイジェストの検査だけ true）。</summary>
+    public bool IncludeDigest;
     public async Task<EmailSendOutcome> SendAsync(OutgoingEmail mail, CancellationToken cancellationToken)
     {
+        if (!IncludeDigest && mail.Subject.StartsWith("【SEM】日次ダイジェスト", StringComparison.Ordinal)) return EmailSendOutcome.Accepted;
         Calls.Enqueue((mail.MessageId, mail.Recipient, mail.Subject, mail.TextBody));
         if (Hook is not null) await Hook(mail);
         return Behavior(mail);
