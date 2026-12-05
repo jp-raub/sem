@@ -1,0 +1,60 @@
+# Push購読の接続（WP24）
+
+要件の正本はNotion「要件・整合性・テスト観点」の通知・Push節と、決定 PUSH-001（承認済み）。
+本書はWP24の各PRで接続した内容と、その時点の未接続を記録する。UI・service worker・manifest・開始通知保存・実Push送信は後続（下記）。
+
+## Push購読の登録API（WP24 PR①）
+
+`GET /api/ui/push/config`、`POST /api/ui/push/current/status`、`POST /api/ui/push/current` を `MapSemEventCreation` の中の `MapSemPush`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。実Pushの送信、サーバーから endpoint への接続、migration、`wwwroot` の変更はない。
+
+### API
+
+| メソッド・パス | 内容 |
+|---|---|
+| `GET /api/ui/push/config` | `{available, applicationServerKey}`。VAPID公開鍵は環境変数 `SEM_PUSH_VAPID_PUBLIC_KEY`（`IConfiguration`）から読む。base64url（パディング無し）の65バイト・先頭 `0x04`・nistP256の有効な点でなければ `{available:false, applicationServerKey:null}`。鍵の値は検証失敗時も応答・ログへ出さない。 |
+| `POST /api/ui/push/current/status` | 本文 `{endpoint, p256dh, auth}` → `{state:"bound"\|"unbound"}`。読取専用。現在のセッションに紐付き両鍵が一致する行だけ `bound`。他人に紐付いた行・存在しない行・鍵不一致・同じ利用者の別セッション・復号できない旧形式の行は区別せず `unbound`（応答も同一）。 |
+| `POST /api/ui/push/current` | 本文 `{endpoint, p256dh, auth}` → 200 `{state:"bound"}`。下の判定表。 |
+
+共通：通常セッション必須（未認証・失効・停止・メール未確認・SecurityStamp違いは401、用途限定セッション（登録・復旧・初期設定）は403）。全応答 `Cache-Control: no-store`。クエリ文字列は400。POSTは既存の境界（Content-Type・Origin・CSRF・本文4KiB）を通り、入力検査（400）はセッション確認・流量制限の後。エラーは固定文言と `code` だけで、入力値・例外本文を反映しない。
+
+### 入力検査
+
+- 本文は `endpoint`・`p256dh`・`auth` の3項目だけ（余分・欠落・重複・型違い・孤立サロゲートは `code:"body"` または該当項目）。
+- `endpoint`：ASCII印字文字だけの1〜2048字・`Uri.AbsoluteUri` と完全一致（大文字ホスト・明示ポート・バックスラッシュ・ドットセグメント等は不一致）・https・443・userinfo／fragment／query不可・ホストはDNS名（IPリテラル・localhost不可）・パスは `/` より長い・ホストは `fcm.googleapis.com`、`updates.push.services.mozilla.com`、`web.push.apple.com` のいずれかと完全一致（サブドメイン・Edge等は含めない）。
+- `p256dh`：base64url（パディング無し・正規形だけ）→65バイト・先頭 `0x04`・`ECDiffieHellman.ImportParameters` でnistP256の点として検証。`auth`：base64url（パディング無し・正規形）→16バイト。
+- エラーコード：`body`／`endpoint`／`p256dh`／`auth`。
+
+### 登録の判定（BEGIN IMMEDIATE の1トランザクション）
+
+セッション（利用者・SecurityStamp・SessionHash）をトランザクション内で再確認したうえで、endpointで既存行を探す。
+
+1. 同endpointの行なし：同じ（UserId, SessionHash）の別行を削除して挿入。監査 `PushDeviceRegistered`。
+2. あり・両鍵一致・同じ利用者／SecurityStamp／セッション：変更なし・監査なし（200）。
+3. あり・両鍵一致・どれかが違う：旧行を削除し、新しいIdで挿入。監査 `PushDeviceRebound`。
+4. あり・鍵が一致しない：409 `code:"binding"`。旧行は不変（endpointだけでの移管は拒否）。
+
+そのほか：Idはサーバーが新しいGuidを生成。1利用者20行まで（超過時は失効行＝SecurityStamp違い・失効セッション・未記録を先に削除し、なお超過なら409 `limit`）。復号できない旧形式の行は「無効」として扱い、再登録で置き換える（409にしない）。一意索引違反は409で返し500にしない。途中失敗は500・固定文言で全体を巻き戻す。
+
+### 秘密値の扱い
+
+- `P256dh`・`Auth` は目的別Data Protection（用途名 `Sem.Push.Subscription.v1`）で暗号化して保存する。比較は復号して `CryptographicOperations.FixedTimeEquals`（両鍵を `&` で評価）。endpointは一意索引のため平文。
+- endpoint・鍵・SessionHashは応答・監査・ログ・例外へ出さない。監査は `ActorId` と `EntityId`（端末Id）だけ。`ILogger`／`Console` を使わず、時刻は `TimeProvider` だけ。
+
+### 流量
+
+IP別は既存の `sem-event-admin`。ユーザー別は `EventAdminOptions` に追加：登録 `PushRegisterUserPermitLimit`＝10回/分、状態確認・設定取得 `PushStatusUserPermitLimit`＝30回/分（暫定値。解除・release・開始通知の上限はPR②③で追加）。
+
+### 仮判断
+
+- パスが `/` だけの endpoint は拒否する（実際のPushサービスのendpointは必ずパスを持つため）。
+- 同じ利用者でも別セッションの再登録は、鍵が一致するときだけ受け付け（再紐付け）、鍵が違えば `binding`（他人と同じ扱い）。
+- 設定取得（config）のユーザー別上限は状態確認と同じ値（別の枠）。
+- 上限（20行）の失効判定は SecurityStamp 違い・セッション失効・SecurityStamp／SessionHash 未記録の行。
+
+### 検証
+
+`tests/Sem.Push.Checks`（`dotnet run --project tests/Sem.Push.Checks -c Release`。CIは `main-integration` の `integration-checks-dotnet`）：入力検査の組合せ、移管拒否と旧行不変、両鍵一致の再紐付け、冪等、endpoint差し替え、復号できない旧行、20行上限と失効行、並行登録（5反復×5シナリオ）、`unbound` 統一、config（鍵あり／なし／不正9種）、認可、no-store、CSRF／Origin／本文上限／クエリ／method、429、500巻き戻し（トリガー注入）、応答・監査・ログに秘密値が出ないこと、DBが暗号文であること。静的検査は `scripts/authentication-source-checks.py` のWP24ブロック。
+
+### 未接続・未実施
+
+UI（許可要求・購読・状態表示）、service worker、manifest、解除・release（PR②）、開始通知の保存（PR③）、ログイン・ログアウト連携（PR④）、実Push送信（WP25）は未接続。本番VAPID鍵の生成・保管、実機での許可・登録・到達確認、公開環境・人の受入は未実施（ユーザー作業）。

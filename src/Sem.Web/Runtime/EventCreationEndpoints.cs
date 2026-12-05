@@ -48,6 +48,10 @@ public sealed class EventAdminOptions
     public int InvitationRevokeUserPermitLimit { get; set; } = 30;
     /// <summary>招待リンクの表示（WP23 PR④）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の読取政策）。</summary>
     public int InvitationLinkUserPermitLimit { get; set; } = 30;
+    /// <summary>Push購読の登録（WP24 PR①）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushRegisterUserPermitLimit { get; set; } = 10;
+    /// <summary>Push購読の状態確認・設定取得（WP24 PR①）：ユーザー別の1窓あたりの回数（暫定値。解除・release・開始通知はPR②③で追加）。</summary>
+    public int PushStatusUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -86,6 +90,7 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationIssueService>();
         services.AddScoped<InvitationRevokeService>();
         services.AddScoped<InvitationLinkService>();
+        services.AddScoped<PushDeviceService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -122,6 +127,8 @@ public static class EventCreationEndpoints
         app.MapSemInvitationWrites();
         // 招待リンクの表示（WP23 PR④。読取専用）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationLinks();
+        // Push購読の登録・状態確認・設定取得（WP24 PR①）。同じ登録に載せる（実認証モードだけ。Program.csは変えない）。
+        app.MapSemPush();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

@@ -95,6 +95,7 @@ jobs:
             dotnet run --project tests/Sem.EventOverview.Checks -c Release
             dotnet run --project tests/Sem.Reception.Checks -c Release
             dotnet run --project tests/Sem.Progress.Checks -c Release
+            dotnet run --project tests/Sem.Push.Checks -c Release
           fi
   acceptance-browser:
     runs-on: ubuntu-24.04
