@@ -46,6 +46,8 @@ public static class EventAuditReader
         [EventReleaseService.ReleasedAction] = "演奏登録の解除",
         [EventReleaseService.RemovedAction] = "観覧申込みの削除",
         [ManualNotificationService.SentAction] = "任意通知の送信",
+        [EventPushRuleService.EnabledAction] = "管理ルールの通知を有効化",
+        [EventPushRuleService.DisabledAction] = "管理ルールの通知を無効化",
         [CheckinQrService.IssuedAction] = "受付QR発行",
         [CheckinReadService.ReadAction] = "受付QR読取",
         [ReceptionCompleteService.CompletedAction] = "受付完了",

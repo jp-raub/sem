@@ -9,6 +9,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  check(v.selected.parts.map(p=>p.kind).join(',')==='Opening,Song,Transition,Song'&&!v.selected.canManage,'開場・曲・進行と現在担当権限を分離');
  check(!/SENTINEL|deleted-or-missing|synthetic-member|@example|Endpoint|endpoint|Token|Hash|Armed|SecurityStamp|P256dh|Auth"/.test(before),'他人設定・古い対象・秘密列・メール・予約をDTOへ含めない');
  check(v.selected.rules[0].configured&&v.selected.rules[0].enabled&&v.selected.rules[1].configured&&!v.selected.rules[1].enabled,'管理ルールの保存済み有効・無効を正確に参照');
+ check(v.selected.rules.every(r=>Object.keys(r).sort().join(',')==='configured,enabled,kind,version'&&Number.isInteger(r.version)&&r.version>=1),'管理ルールの版番号（整数）だけを追加で参照し、他の内部列を含まない');
  for(const id of['hidden','missing','invalid'])check((await context.request.get(base+'/api/ui/events/'+id+'/notifications')).status()===404,'担当外非公開・欠落・無効対象の同じ応答 '+id);
  const managed=await(await context.request.get(base+'/api/ui/events/managed/notifications')).json();check(managed.selected.canManage&&managed.selected.parts.length===0&&managed.selected.rules.every(r=>!r.configured&&!r.enabled),'担当非公開の参照と空パート・未設定OFF');
  const view=await(await context.request.get(base+'/api/ui/events/view/notifications')).json();check(view.selected.id==='view'&&view.selected.parts.length===0,'参加していない閲覧イベントも参照可能');

@@ -1828,4 +1828,29 @@ assert all(w in _t for w in ('Task.WhenAll','RetryLimit','Deactivated','NotVisib
 assert 'HostedService' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'AddHostedService' not in (root/'tests/Sem.Notification.Checks/Harness.cs').read_text() and 'ILogger' not in _t  # 検査のHarnessはHostedServiceを登録せず RunOnceAsync を直接呼ぶ
 assert '# Push配信の接続' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text() and '## Push配信（WP25 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
 assert 'tests/Sem.Notification.Checks' in (root/'.github/workflows/main-integration.yml').read_text()
+# WP25 PR⑥：管理ルール（開催通知・準備通知）の保存API（サーバーのみ・UI／wwwroot／Program.cs／migrationは変更なし）。EventPushRulesを書く経路はこのサービスだけ。
+def _code(path):
+    return ''.join(l for l in path.read_text().splitlines(True) if not l.strip().startswith('//'))
+_pr_svc=_code(web/'Runtime/EventPushRuleService.cs')
+_pr_ep=_code(web/'Runtime/EventPushRuleEndpoints.cs')
+assert 'AddScoped<EventPushRuleService>' in create_endpoints and 'app.MapSemEventPushRules();' in create_endpoints and 'EventPushRule' not in program  # 明示認証モードの登録だけ（demo・Program.csには現れない）
+assert all(w not in _pr_svc+_pr_ep for w in ('ILogger','Console.','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','HttpClient','Task.Delay','migrationBuilder','new Message ','PushState','PushDevice'))  # ログ・出力・自前の時刻・通信・受信箱／Pushへの書込みなし
+assert 'clock.GetUtcNow()' in _pr_svc and 'TimeProvider clock' in _pr_svc  # 時刻はTimeProviderだけ
+assert 'u.Enabled' in _pr_svc and 'u.EmailConfirmed' in _pr_svc and 'u.SecurityStamp == s.Stamp' in _pr_svc and 'RevokedAuthSessions' in _pr_svc and 'u.IsAdmin' in _pr_svc and 'e.Admins.Any(a => a.UserId == s.UserId)' in _pr_svc and 'ClaimTypes' not in _pr_svc and 'IsInRole' not in _pr_svc  # 権限・セッションはDBで毎回確認（全体管理者または担当管理者）
+assert _pr_svc.count('BeginTransaction(deferred: false)')==1 and _pr_svc.count('BeginTransaction(deferred: true)')==1 and _pr_svc.count('AuthorizeCoreAsync(s, eventId, ct)')==2  # 書込みはBEGIN IMMEDIATE・権限確認はスナップショット。保存Tx内で権限を再確認
+_pr_core=_pr_svc[_pr_svc.index('async Task<EventPushRuleResult> CoreAsync'):]
+assert _pr_core.index('AuthorizeCoreAsync')<_pr_core.index('db.Set<EventPushRule>().AsNoTracking()')<_pr_core.index('db.Set<EventPushRule>().Add(')<_pr_core.index('ExecuteUpdateAsync(')  # 権限再確認 → 現在行の読取 → 挿入／条件付きUPDATE（同じTx内）
+assert 'r.Version == old' in _pr_core and 'SetProperty(r => r.Version, old + 1)' in _pr_core and 'updated == 0' in _pr_core and 'updated != 1' in _pr_core and 'SaveChangesAsync(ct) != 2' in _pr_core and 'SaveChangesAsync(ct) != 1' in _pr_core  # 版による条件付きUPDATE＋行数確認
+assert 'ArmedAt, enabled ? unix : (long?)null' in _pr_core and 'ArmedProgressVersion, armed' in _pr_core and 'ArmedAt = unix' in _pr_core and 'ProgressVersionAsync' in _pr_core and 'OpeningReminder' in _pr_svc and 'SongPreparation' in _pr_svc  # ONでArmed設定・OFFでnull
+assert 'KeyPrefix = "evr:"' in _pr_svc and 'Action = action, EntityId = eventId' in _pr_core and _pr_core.count('new Audit {')==2 and 'EnabledAction = "EventPushRuleEnabled"' in _pr_svc and 'DisabledAction = "EventPushRuleDisabled"' in _pr_svc  # 冪等キー・監査は種別とイベントIDだけ
+assert 'EventPushRuleService.EnabledAction' in (web/'Runtime/EventAuditReader.cs').read_text() and 'EventPushRuleService.DisabledAction' in (web/'Runtime/EventAuditReader.cs').read_text()  # イベント監査ログに種別名を出す
+assert 'Route = "/api/ui/events/{id}/notifications/rules/{kind}"' in _pr_ep and _pr_ep.count('MapPost(')==1 and 'MapGet(' not in _pr_ep and _pr_ep.count('JsonPostBoundary.ReadAsync')==1 and _pr_ep.count('ProfileEditEndpoints.Session')==1 and _pr_ep.count('"no-store"')==1 and _pr_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==1 and 'BodyLimit = 1024' in _pr_ep  # POST1本・共通の入力境界・セッション・no-store・IP別制限
+assert _pr_ep.index('UserAllowed(c, session)')<_pr_ep.index('service.AuthorizeAsync(session, id')<_pr_ep.index('TryParse(document.RootElement')<_pr_ep.index('service.SaveAsync(')  # 流量 → 権限 → 入力 → 保存
+assert 'PushRuleSaveUserPermitLimit { get; set; } = 30;' in create_endpoints and '"push-rule:"' in _pr_ep  # 暫定30回/分（ユーザー別）
+assert 'public sealed record NotificationRule(string Kind,bool Configured,bool Enabled,long Version);' in (web/'Runtime/NotificationReader.cs').read_text()  # 読取は既存GETへversionを加えただけ（新規GETなし）
+_pr_writers=[p.relative_to(root).as_posix() for p in _srcs if 'Set<EventPushRule>()' in p.read_text() and any(w in p.read_text() for w in ('.Add(','ExecuteUpdate','ExecuteDelete','.Remove('))]
+assert _pr_writers==['src/Sem.Web/Runtime/EventPushRuleService.cs']  # EventPushRulesを書く経路はこのサービスだけ
+_prc=(root/'tests/Sem.EventAdmin.Checks/EventPushRuleChecks.cs').read_text()
+assert 'EventPushRuleChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and all(w in _prc for w in ('Task.WhenAll','CREATE TRIGGER','RoleChecks.Changed','Audits,EventPushRules','EventPushRuleService>()','ArmedProgressVersion','PushRuleSaveUserPermitLimit'))  # 検査：並列・Tx失敗・変わる表・Tx内の権限再確認・Armed・流量
+assert '# 管理ルールの接続' in (root/'docs/ui/PUSH-RULE-CONNECTION.ja.md').read_text() and '## 管理ルールの保存API（WP25 PR⑥）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
