@@ -124,7 +124,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await openTab();
  check(histories.length === 1 && histories[0].endsWith('/notifications/manual') && (await page.locator('#manual-notify-history').textContent()).includes('送信履歴はまだありません'), 'タブを開くと履歴を1回だけ読み、0件は「まだありません」（偽の成功・件数を出さない）');
  const pane = await page.locator(PANE).innerText();
- check(/受信箱へ届けるだけ/.test(pane) && /Push通知・メールは送りません/.test(pane) && /既読や到達は保証しません/.test(pane) && !/デモ|模擬|必ず届|既読になります/.test(pane) && /予約通知の自動送信は未接続/.test(pane), '文言は「受信箱へ届ける」だけを述べ、Push・メールの送信や既読・到達を断定しない。予約通知は未接続と明示（デモ・模擬を出さない）');
+ check(/受信箱へ届けます/.test(pane) && /Push通知は、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り、別途送られることがあります/.test(pane) && /メールは送りません/.test(pane) && /既読や到達は保証しません/.test(pane) && !/デモ|模擬|必ず届|既読になります|Push通知は送りません|Push通知・メールは送りません/.test(pane) && /通知ルール（ON\/OFF）は「通知管理」画面で設定します/.test(pane) && /予約・配信は順次接続中/.test(pane), '文言は受信箱へ届けることを述べ、Pushは条件付きで別途送られ得る・メールは送らない・既読や到達は保証しない・ルールに基づく予約・配信は順次接続中と明示（旧「Push通知は送りません」を出さない。デモ・模擬を出さない）');
  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
  check(histories.length === 1, 'タブの切替・再選択では履歴を取り直さない（画面表示ごとの新規GETは1回）');
  lap('タブ');
@@ -151,7 +151,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const t4 = await dialogText();
  check(previews.length === 2 && previews[1] === '{}', '確認を開いたときだけ宛先人数のプレビューを送る（本文は {} だけ）');
  check(t4.includes('宛先：4人') && m.strong === EVIL && m.imgs === 0 && !m.xss && t4.includes('1行目') && t4.includes('2行目'), '宛先は4人（停止中・メール未確認・非参加者を含めない）。件名は前後の空白を除いた文字として表示（HTMLを実行しない）');
- check(/Push通知・メールは送りません/.test(m.whole) && /既読や到達は保証しません/.test(m.whole) && m.cancel === '戻る' && m.attr === 'confirm' && (await submitText()) === '受信箱へ送る', 'モーダルは受信箱へ届けるだけと明示し、既読・到達を保証しない。「戻る」「受信箱へ送る」');
+ check(/メールは送りません/.test(m.whole) && /Push通知は、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り、別途送られることがあります/.test(m.whole) && !/Push通知・メールは送りません/.test(m.whole) && /既読や到達は保証しません/.test(m.whole) && m.cancel === '戻る' && m.attr === 'confirm' && (await submitText()) === '受信箱へ送る', 'モーダルは受信箱へ届けるだけと明示し、既読・到達を保証しない。「戻る」「受信箱へ送る」');
  lap('確認');
 
  // ---- 5 送信：二重クリックでPOST1回・requestId・トースト・履歴へ即時反映・入力のクリア ----
@@ -163,7 +163,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(sends.length === 1 && Object.keys(s1).sort().join() === 'body,requestId,title' && GUID.test(s1.requestId) && s1.title === EVIL && s1.body === '1行目\n2行目', '二重クリックでもPOSTは1回。本文は {title, body, requestId}（前後の空白を除く・requestIdはGUID）');
  check(ops(E) === before.ops + 1 && recips(E) === before.rec + 4, '実サーバーに保存されたのは1件・宛先4人');
  const tst = await page.evaluate(() => ({ t: document.querySelector('#toast').textContent, d: getComputedStyle(document.querySelector('#toast')).display }));
- check(tst.t === '4人の受信箱へ届けました' && tst.d !== 'none' && (await status()).includes('Push通知・メールは送っていません') && (await fields()).every(x => x === ''), '成功を応答で確認してからトースト・状態を表示し、入力を空に戻す');
+ check(tst.t === '4人の受信箱へ届けました' && tst.d !== 'none' && (await status()).includes('メールは送っていません') && (await status()).includes('別途送られることがあります（到達は保証しません）') && !(await status()).includes('Push通知・メールは送っていません') && (await fields()).every(x => x === ''), '成功を応答で確認してからトースト・状態を表示し、入力を空に戻す');
  const r1 = await rows();
  check(r1.length === 1 && r1[0].includes(EVIL) && r1[0].includes('4人') && histories.length === before.hist && await page.evaluate(() => !window.__xss && document.querySelectorAll('#manual-notify-table img').length === 0), '履歴へ応答から即時に反映（履歴の再取得なし・HTMLは文字として表示）');
  lap('送信');

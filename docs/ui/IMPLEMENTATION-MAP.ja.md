@@ -446,3 +446,6 @@ node scripts/ui-inventory-browser.cjs
 
 [管理ルールの接続](PUSH-RULE-CONNECTION.ja.md)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。`POST /api/ui/events/{id}/notifications/rules/{kind}`（`opening`／`preparation`。本文 `{enabled, expectedVersion}`）で休眠テーブル `EventPushRules` を書く。権限は全体管理者または担当管理者（Tx内で再確認）。新規ルールはOFF（行なし）。ONで Armed を設定し、遡及送信しない。読取は既存の `GET /api/ui/events/{id}/notifications` の `rules[].version` を使い、新規GETは増やさない。UIは次のPR⑦。
 
+## 管理ルールのON/OFF UI（WP25 PR⑦）
+
+[管理ルールのUI接続](PUSH-RULE-CONNECTION.ja.md#ui接続wp25-pr⑦)。**UIだけ**（`ProductUI/notification-view.js` の `saveRule`・`event-view.js` の文言。新規JS・サーバー・`wwwroot`・`Program.cs`・migrationは変更しない）。通知管理の選択イベントで、管理者だけに開催通知・準備通知のチェックを出し、`POST …/notifications/rules/{opening|preparation}`（`{enabled, expectedVersion}`）へ保存する。保存中は無効化、失敗・競合・429・404・形式不正は元へ戻し、401はログインへ。ONにした時点以降の予定だけが対象（過去は送らない）、Pushは端末登録・全体設定ONの場合だけで到達は保証しない旨を明示し、保存と配信（PR⑧で接続）を区別する。あわせてイベント詳細の任意通知タブとPush画面の古い文言（「Push通知は送りません」「Push配信はまだ接続していません」）を実挙動へ更新。検査：`SEM_FOCUSED_NOTIFICATIONS`・`SEM_FOCUSED_MANUAL_NOTIFY`。

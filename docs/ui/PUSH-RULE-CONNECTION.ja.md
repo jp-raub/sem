@@ -48,6 +48,17 @@ mockの通知事項の定義（送信時刻の算出は送信側の後続PRで�
 - 書込みルートの検査（`PresetChecks`）は緩めない（ルートに `part`／`definition` を含めない）。
 - 静的検査：`scripts/authentication-source-checks.py` の WP25 PR⑥ ブロック。
 
-## 次（PR⑦以降）
+## UI接続（WP25 PR⑦）
 
-UI接続（「参加者への通知」タブの管理ルール欄）、ルールに基づく通知の予約・送信（送信時刻の算出・Armed後の予定だけが対象）。
+UIだけの変更（`ProductUI/notification-view.js`・`event-view.js`の文言。新規JS・Runtime・Storage・`Program.cs`・`wwwroot`・migrationは変更しない）。通知管理画面（`#/notifications/manage`）の選択イベントで、管理者（`canManage`）にだけ、開催通知・準備通知それぞれのON/OFFチェックを出す（旧「このイベントの通知事項を編集」の無効ボタンは廃止。担当外・一般には操作も説明も出さない）。
+
+- 保存は `saveRule` の1か所：`POST /api/ui/events/{id}/notifications/rules/{opening|preparation}` ・本文 `{enabled, expectedVersion}`。`expectedVersion` は画面に表示中の `rules[].version`（未設定は0）。新しいGETは作らない。
+- 成功応答は `{enabled, version}` だけを受け付け、`enabled` が要求と一致し、`version` が表示中の版と同じか+1のときだけ成功。成功したらその行（チェック・バッジ・版）だけ更新し、画面メモリへ版を保持して次の再取得までの古い版による誤409を避ける。形式不正・値違い・版の飛びは成功扱いにせず元へ戻す。
+- 保存中はそのチェックを無効化（連打は1回）。失敗（429・404・409・5xx・通信不能・形式不正）は元へ戻して日本語の文言を出す。409は他の操作と重なった旨（7.5秒の既存再取得で最新の版へ追随してから再操作）。401はログインへ戻す。
+- 文言：保存は「設定を保存しました（配信は順次接続中です）」。ONにした場合は「ONにした時点以降の予定だけが対象で、過去の予定は送りません。Pushは端末登録済みかつ全体設定がONの場合だけ対象で、到達は保証しません」。**保存と配信を区別**し、「届く」「送信済み」とは書かない。
+- 配信（予約の照合・時刻送信）は次のPR⑧で接続する。この画面の保存だけでは何も送られない。
+- 検査：`scripts/notification-browser.cjs`（`SEM_FOCUSED_NOTIFICATIONS`。ON/OFF・版・競合409（実サーバー）・巻き戻し・各エラー・形式不正・権限なし時の非表示・GETを増やさない・非GETはルール保存POSTだけ・401）、`scripts/authentication-source-checks.py` のWP25 PR⑦ブロック。
+
+## 次（PR⑧以降）
+
+ルールに基づく通知の予約・送信（送信時刻の算出・Armed後の予定だけが対象）。
