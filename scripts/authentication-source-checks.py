@@ -1586,4 +1586,38 @@ assert 'SemAppearanceView?.restore()' in admin_view.split('function reset(){',1)
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or "'/api/ui/themes" not in other.read_text(), other  # テーマのAPIは専用ビューだけ
 assert "SEM_FOCUSED_THEME_SETTINGS: '1'" in workflow and (root/'scripts/theme-settings-browser.cjs').exists() and 'theme-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and '## テーマ設定UI（WP22 PR⑥）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and 'テーマ設定UI（WP22 PR⑥）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# Push購読の登録API（WP24 PR①。サーバーのみ・UI未接続）。config（GET）・status／登録（POST）の3本・実認証モード（MapSemEventCreation経由）だけ・Program.cs不変・通常セッション・BEGIN IMMEDIATE・
+# PushDevicesを書く経路（Sem.Web内）はこのサービスだけ・鍵は目的別Data Protectionで暗号化して固定時間比較・endpointは許可ホストの完全一致・監査へendpoint／鍵／SessionHashを書かない・
+# ログ／Console／通信／生SQLなし・TimeProviderのみ・migrationなし。
+ps_rules=(web/'Runtime/PushDeviceRules.cs').read_text()
+ps_service=(web/'Runtime/PushDeviceService.cs').read_text()
+ps_endpoints=(web/'Runtime/PushEndpoints.cs').read_text()
+def _push_code(text): return ''.join(l for l in text.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+ps_rules_code,ps_code,ps_ep=_push_code(ps_rules),_push_code(ps_service),_push_code(ps_endpoints)
+assert 'MapSemPush' in create_endpoints and 'AddScoped<PushDeviceService>' in create_endpoints and all(w not in program for w in ('MapSemPush','PushDeviceService','PushEndpoints'))  # 明示認証モードの登録（MapSemEventList→MapSemEventCreation）だけに載り、demoと製品Program.csには現れない
+assert ps_ep.count('MapGet(')==1 and ps_ep.count('MapPost(')==2 and '"/api/ui/push/config"' in ps_ep and '"/api/ui/push/current/status"' in ps_ep and '"/api/ui/push/current"' in ps_ep and ps_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==3  # 3本だけ・IP別の既存政策
+assert 'SEM_PUSH_VAPID_PUBLIC_KEY' in ps_ep and 'PushDeviceRules.ValidPublicKey(configuration[PublicKeySetting])' in ps_ep and 'IsValidP256Point' in ps_rules_code and 'ECCurve.NamedCurves.nistP256' in ps_rules_code and 'ImportParameters' in ps_rules_code  # 公開鍵は設定から読み、nistP256の有効点だけ返す
+assert ps_ep.count('"no-store"')==2 and ps_ep.count('QueryString.HasValue')==2 and ps_ep.count('ProfileEditEndpoints.Session')==2 and ps_ep.count('JsonPostBoundary.ReadAsync')==1 and 'BodyLimit = 4 * 1024' in ps_ep  # no-store・クエリ400・共通のセッション・境界（4KiB）。POSTは共通の流れ1本
+assert 'PushRegisterUserPermitLimit { get; set; } = 10' in create_endpoints and 'PushStatusUserPermitLimit { get; set; } = 30' in create_endpoints and 'TryEnter("push-"' in ps_ep  # ユーザー別 登録10・状態30回/分
+_post=ps_ep.split('static async Task Post(',1)[1].split('static Task Status(',1)[0]
+assert _post.index('QueryString.HasValue')<_post.index('JsonPostBoundary.ReadAsync')<_post.index('ProfileEditEndpoints.Session')<_post.index('UserAllowed(')<_post.index('PushDeviceRules.Parse')<_post.index('await run(')  # クエリ→境界→セッション→流量→入力検査→処理
+assert 'ProtectorPurpose = "Sem.Push.Subscription.v1"' in ps_code and 'protection.CreateProtector(ProtectorPurpose)' in ps_code and ps_code.count('.Protect(')==2 and ps_code.count('.Unprotect(')==2 and 'FixedTimeEquals' in ps_code and 'Same(p, input.P256dh) & Same(a, input.Auth)' in ps_code  # 鍵は目的別Data Protectionで暗号化・復号して固定時間比較（両方を評価）
+assert 'BeginTransaction(deferred: false)' in ps_code and ps_code.count('RollbackAsync')>=3 and 'SqliteConstraintUnique = 2067' in ps_code and 'SessionCoreAsync(s, ct)' in ps_code and 'DeviceLimit = 20' in ps_code  # BEGIN IMMEDIATE・全体Rollback・一意索引違反は409・セッション再確認・上限20
+_core=ps_code.split('async Task<PushRegisterResult> RegisterCoreAsync',1)[1]
+assert _core.index('SessionCoreAsync(s, ct)')<_core.index('Compare(existing.P256dh')<_core.index('"binding"')<_core.index('Unchanged')<_core.index('RemoveRange(sameSession)')<_core.index('DeviceLimit')<_core.index('"limit"')<_core.index('db.PushDevices.Add(')<_core.index('new Audit {')  # 順序：セッション→鍵照合（不一致=binding・同一=変更なし）→同セッションの別行削除→上限→挿入→監査
+assert ps_code.count('db.PushDevices.Add(')==1 and ps_code.count('new Audit {')==1 and 'ExecuteUpdate' not in ps_code and 'ExecuteDelete' not in ps_code and 'db.Users.Add' not in ps_code and 'UserManager' not in ps_code and 'db.Messages' not in ps_code and 'PartStartPreferences' not in ps_code  # 端末行の挿入・削除と監査1種だけ
+_audit=ps_code.split('new Audit {',1)[1].split('});',1)[0]
+assert all(w not in _audit for w in ('Endpoint','P256dh','Auth','input','SessionHash','Stamp')) and 'ActorId = s.UserId' in _audit and 'EntityId = id' in _audit and 'AuditRegistered = "PushDeviceRegistered"' in ps_code and 'AuditRebound = "PushDeviceRebound"' in ps_code  # 監査はActorIdと端末Idだけ（endpoint・鍵・SessionHashを書かない）
+assert all(f'"{_x}"' in ps_rules_code for _x in ('fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com')) and 'AllowedHosts.Contains(uri.Host, StringComparer.Ordinal)' in ps_rules_code and 'uri.AbsoluteUri != text' in ps_rules_code and 'UriHostNameType.Dns' in ps_rules_code and 'EndpointMax = 2048' in ps_rules_code and 'Port == 443' in ps_rules_code and '*' not in ''.join(l for l in ps_rules_code.splitlines() if 'AllowedHosts =' in l)  # endpoint：許可ホスト3つの完全一致・AbsoluteUri完全一致・https・443・DNS名のみ（ワイルドカード・IP・localhostを許さない）
+for _name,_src in (('rules',ps_rules_code),('service',ps_code),('endpoints',ps_ep)):
+    assert 'ILogger' not in _src and 'LogInformation' not in _src and 'LogWarning' not in _src and 'LogError' not in _src and 'Console.' not in _src, _name  # ログへ入力値・鍵を書かない
+    assert 'HttpClient' not in _src and 'IHttpClientFactory' not in _src and 'WebRequest' not in _src and 'Socket' not in _src and 'FromSql' not in _src and 'SqlQuery' not in _src and 'ExecuteSql' not in _src, _name  # 外部通信（endpointへの接続）・生SQLを持たない
+    assert 'DateTime.Now' not in _src and 'DateTime.UtcNow' not in _src and 'DateTimeOffset.Now' not in _src and 'DateTimeOffset.UtcNow' not in _src, _name  # 時刻はTimeProviderだけ
+assert 'clock.GetUtcNow()' in ps_code and 'TimeProvider clock' in ps_code and 'migrationBuilder' not in ps_service+ps_endpoints+ps_rules  # TimeProviderのみ・migrationなし
+for _f in sorted(web.rglob('*.cs')):
+    if any(part in ('bin','obj') for part in _f.parts) or _f.name=='PushDeviceService.cs': continue
+    _t=_f.read_text()
+    assert not _rre.search(r'PushDevices\s*\.\s*(Add|AddAsync|AddRange|Update|Remove|RemoveRange|ExecuteUpdate|ExecuteDelete)|new\s+PushDevice\b|(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?PushDevices',_t), _f  # Sem.Webで端末行を書く経路は登録サービスだけ（ログアウト・認証復旧の削除はSem.Authentication側の既存経路）
+    assert 'PushDeviceService' not in _t or _f.name in ('EventCreationEndpoints.cs','PushEndpoints.cs'), _f  # サービスの利用箇所は登録とエンドポイントだけ
+assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync')) and 'tests/Sem.Push.Checks' in (root/'.github/workflows/main-integration.yml').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・CI・文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
