@@ -67,7 +67,7 @@ sealed class Env : IAsyncDisposable
     public ServiceProvider Provider = null!;
     public const string EventId = "ev1";
     public U Admin = null!;
-    string AdminSession = Guid.NewGuid().ToString("N");
+    public string AdminSession = Guid.NewGuid().ToString("N");
 
     // 移行の適用に時間がかかるため、初期化済み（管理者・イベント登録済み）のDBを1度だけ作って複製する。
     static string? template; static U? templateAdmin; static readonly SemaphoreSlim templateGate = new(1, 1);

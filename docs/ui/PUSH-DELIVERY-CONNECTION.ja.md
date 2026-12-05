@@ -65,11 +65,59 @@
 - 結果不明（送信中に落ちた等）は lease切れで `Pending` に戻して再送する。受理の重複は起こり得る（exactly-onceは保証しない）。
 - 停止（キャンセル）では確定せず、claim が残って lease切れで回復する。
 
+## 予約と開催・準備通知（WP25 PR⑧）
+
+管理ルール（[PUSH-RULE-CONNECTION](PUSH-RULE-CONNECTION.ja.md)。開催通知＝`OpeningReminder`／準備通知＝`SongPreparation`）がONのイベントについて、予約を照合して時刻にPushを送る。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。休眠していた `NotificationScheduleStates`／`NotificationReservations`／`EventPushDeliveries` を使う。`EventPushRules` は読むだけ（書く経路は `EventPushRuleService` のみ）。**本物のPushサービスへは送らない**（検査は偽の送信器）。
+
+| 部品 | 内容 |
+|---|---|
+| `Runtime/Delivery/NotificationScheduler.cs` | 予約の照合・差分更新と、Due の予約の配信行の展開。`NotificationWorker.RunOnceAsync` の先頭で呼ぶ（既存の周期30秒。新しいタイマーなし） |
+| `Runtime/Delivery/NotificationWorker.Scheduled.cs` | `EventPushDelivery` の claim／lease／送信直前の再確認／確定（任意通知と同じ流儀の `partial`） |
+
+### 通知する時刻
+
+| 通知 | 起点 | 送る時刻 |
+|---|---|---|
+| 開催通知（予約Id `opening`） | 開場日時（なければ開始） | 起点の120分前（Basis `OpensAt`／`Start`） |
+| 準備通知（予約Id `prep:{行Id}`。曲だけ） | 直前パート（開場を除くタイムテーブルの直前の行）の**実開始の記録** | 記録された時刻＝そのとき（Basis `PreviousStart`。記録までは `WaitingActual`。時刻は持たない） |
+| 準備通知（直前パートが無い曲） | その曲の準備開始 | 準備開始の10分前（Basis `PrepStart`） |
+
+### 予約の照合（決定的・イベントごとにBEGIN IMMEDIATEの1Tx）
+
+1. 対象イベント＝ルールがONのイベント、または取消されていない予約があるイベント（上限200件／周期）。ルールがすべてOFFで予約も無ければ**何も作らない**（新規ルールはOFF）。
+2. 現在のタイムテーブル（`NotificationReader.LoadTimetableAsync`）と進行の実開始（`ProgressMarks` の `Start`）から「あるべき予約」を計算し、既存の予約と差分更新する（種別・対象・起点・時刻・状態のどれかが変われば版+1。`Planned` ↔ `Due` は時刻だけで進む）。同じ入力＝同じ予約（重複しない・並列ワーカーも同じ結果）。予約の指紋 `SourceFingerprint`＝予約の内容（種別・対象・起点・時刻）のSHA-256。予定が変われば指紋が変わる。
+3. **有効化前を遡及しない**：期日が `ArmedAt` より前の予定、`ArmedAt` より前（または有効化時の進行版以前）の実開始を起点にする準備通知は、予約自体を作らない。ルールをOFFにして再度ONにしても、過ぎた期日の予定は送らない。
+4. 取消（`Cancelled`）の理由は既存のCHECKに合わせ2種：`TargetStarted`＝開催（開場／開始）に達した・対象の曲が始まった・開催の終了から24時間後、`PartRemoved`＝対象が無くなった（ルールOFF・パートの削除・有効化前・対象外になった）。再び対象になれば同じ予約が `Planned`／`Due` へ戻る。
+5. 予約・ルールと食い違う `Pending` の配信（指紋・RuleVersion・予約がDueでない）は `Cancelled`（`Error`＝`Changed`）。
+
+### 配信の展開
+
+予約が `Due` で期限内のとき、受信対象×有効な端末ごとに `EventPushDelivery` を作る（一意索引 `EventId, EntryId, UserId, DeviceId`。`EntryId`＝予約Id。Idは決定的ハッシュ）。
+
+- 受信対象（仮判断）：開催通知＝そのイベントの現在の参加登録者（削除されていない曲・パートの演奏登録者、または観覧者）、準備通知＝**その曲の演奏登録者**。いずれも有効（Enabled）・メール確認済みで、`NotificationReader.IsVisible`（イベントが本人に見える）を満たす人。端末は受付時と同じ条件（SecurityStampが利用者と一致・セッション未失効）。
+- 期限：開催通知＝期日＋60分（開場／開始より後にはしない）、準備通知＝期日＋10分。期限を過ぎた予約は配信を作らず、作った行も `Cancelled`（`Expired`）にする（遅れて送らない）。
+- 受理済み・失敗の行は予定が変わっても作り直さない（二重に送らない）。予定が変わって取消された未送信の行だけ、新しい予定で `Pending` へ戻す。
+
+### 送信と再確認
+
+`NotificationWorker` の既存方式（最大50件・20並列・lease120秒・条件付きUPDATEのclaim）。Status は `Pending`／`Sending`／`Accepted`／`Cancelled`／`Failed`、理由は `Error` の固定語。
+
+- 送信直前の再確認（満たさなければ送らず `Cancelled`）：期限内（`Expired`）／ルールがONでRuleVersion一致（`Rule`）／予約が`Due`で指紋一致（`Changed`）／利用者が有効・メール確認済み（`User`）／端末が存在（`NoDevice`）・持ち主と束縛の指紋が一致（`DeviceChanged`）／SecurityStamp一致（`Stamp`）／セッション失効なし（`Session`）／`IsVisible`（`NotVisible`）／現在も受信対象（`Recipient`）。
+- 結果：Accepted＝`Accepted`／NotConfigured＝試行を消費せず1分後（成功にしない）／Transient＝1・5・15・60分後（試行5回で `Failed`。次の予定が期限以後なら `Cancelled`＝`RetryWindow`。開催通知の期限は60分なので実際は4回目で打ち切り、準備通知は10分なので2回程度）／Permanent＝`Failed`／Gone＝`Failed`＋端末行を削除（監査 `PushDeviceGone`）。
+- **全体の送信ゲート**：任意通知の全体設定（`ManualNotificationPushActivation`）は**任意通知のPushだけ**に関係し、開催・準備通知は参照しない。送信は同じ `IPushSender` を通り、VAPID設定が無い（`DisabledPushSender`）間は常に NotConfigured＝**成功扱いにしない**（配信は `Pending` のまま期限で `Cancelled`）。
+- payloadなし（PR⑤と同じ）。endpoint・鍵・宛先をログ・監査・保存列へ出さない（予約・配信は監査行を増やさない）。時刻は `TimeProvider` だけ。
+
+### 検査
+
+`tests/Sem.Notification.Checks/SchedulerChecks.cs`（FakeClock・偽の送信器・一時SQLite）：OFF＝何も作らない／開場あり・なしの時刻／Planned→Due→送信・再送なし／有効化前の遡及なし（期日・実開始。ON後に変わった予定は対象）／ルールOFFで予約・未送信の配信を取消・再ONでも遡及なし／予定変更で再計算・古い配信の取消・受理済みは再送しない／準備通知（直前なし＝10分前、直前あり＝実開始が起点、宛先はその曲の演奏者、始まったら取消）／パート削除・直前の変更／再確認での抑止（利用者停止・メール未確認・SecurityStamp・セッション失効・可視性・受信対象外・端末削除・差替え・指紋・期限）／結果の遷移・バックオフ・Gone／DisabledPushSender／4並列ワーカーでの重複なし／決定的／監査・ログ・保存列の秘密。
+
 ## 未実装・要確認
 
 - **Activation をONにする運用者の手段**：`--host-operator`（`setup-privileged`／`emergency-recovery`／`init-storage`）に該当コマンドは無い。本PRは実装しない。提案：`--host-operator push-activation --enable|--disable --confirm`（アプリ停止＋DB操作権限が認可。`ManualNotificationPushActivationOperation` に冪等キー・期待Epochを記録し、遷移ごとにEpochを増やす）。それまでは本番で常にOFF（Pushは送られない）。
 - UIの文言：イベント詳細の「Push通知は送りません」等（`ProductUI/event-view.js`）は本PRでは変更していない。WP25 PR⑦で実挙動に合わせて更新した（[管理ルールのUI接続](PUSH-RULE-CONNECTION.ja.md#ui接続wp25-pr⑦)）。
-- 開始通知（本人のON/OFFと管理者ルール）の予約配信（`EventPushDelivery`）：生成する側が未実装のため、本ワーカーは扱わない。
+- 開始通知（`PartStart`。本人のON/OFF）の予約配信：未実装（`EventPushDelivery` のうち開催通知・準備通知だけを扱う）。
+- UIの「配信は順次接続中です」（`ProductUI/notification-view.js`）：PR⑧はUIを変えないため未更新。**次のUI PRで実挙動（ONにした時点以降の予定だけ・端末登録済みで送信設定がある場合だけ・到達は保証しない）に合わせて更新が必要**。
+- 準備通知の「直前パート」（仮判断）：開場を除く直前の行（曲または進行）。受信対象は準備する曲の演奏登録者。開催通知は参加登録者全員。
 
 ## ユーザー作業（未実施）
 
