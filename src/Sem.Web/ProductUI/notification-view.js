@@ -1,5 +1,5 @@
 'use strict';
-// 通知管理の表示と、この端末（現在のブラウザー）のPush購読の操作（WP24 PR④）。本人の開始通知（パートごとON/OFF）の保存は saveStart（WP24 PR⑤）だけが行う。
+// 通知管理の表示と、この端末（現在のブラウザー）のPush購読の操作（WP24 PR④）。本人の開始通知（パートごとON/OFF）の保存は saveStart（WP24 PR⑤）、管理者のイベント別ルール（開催通知・準備通知）の保存は saveRule（WP25 PR⑦）だけが行う。
 // 許可要求（Notification.requestPermission）・Service Worker登録・購読の生成（pushManager.subscribe）は「このブラウザーの通知を有効にする」を押した処理（enable）だけが呼ぶ。
 // 画面を開く・イベント選択・7.5秒の自動再取得・ログインでは呼ばない（購読の「読取」だけ、画面に入った時と操作直後に1回：getRegistration→getSubscription→購読があればPOST status）。
 // 状態はこのスクリプトのメモリだけ（localStorage等・console・DOMへ endpoint／鍵を残さない）。テストボタン・実Push送信はない（WP25）。
@@ -26,7 +26,7 @@ window.SemNotificationView=(()=>{
   subscribe:'このブラウザーの通知登録に失敗しました。ブラウザーの通知設定と通信状態を確認してから、もう一度お試しください。',
   browser:'サーバー側の登録は解除しましたが、ブラウザー側の解除を確認できませんでした。もう一度押してください。'
  };
- const st={saving:new Set(),startMsg:null,actor:null,ctx:null,epoch:0,shown:false,busy:false,holds:false,cfg:null,local:null,bound:null,checking:true,msg:''};
+ const st={saving:new Set(),startMsg:null,ruleMsg:null,ruleSaved:new Map(),actor:null,ctx:null,epoch:0,shown:false,busy:false,holds:false,cfg:null,local:null,bound:null,checking:true,msg:''};
  let cleanup=Promise.resolve();
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  const swOk=()=>{try{return isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window;}catch{return false;}};
@@ -183,6 +183,43 @@ window.SemNotificationView=(()=>{
   setStartMsg(eventId,r.status===429?START_MSG.throttled:r.status===404?START_MSG.notFound:r.status===409?START_MSG.conflict:r.status===0?START_MSG.unknown:START_MSG.failed);
  }
 
+ // ---- 管理者のイベント別ルール（WP25 PR⑦）。POST /api/ui/events/{id}/notifications/rules/{opening|preparation} {enabled,expectedVersion}。表示は既存の通知読取（rules[]）を使い、新しいGETは増やさない。保存と配信は別：ここは設定の保存だけで、予約・配信は後続で接続する。 ----
+ const RULE_ROUTE={OpeningReminder:'opening',SongPreparation:'preparation'},RULE_NAME={OpeningReminder:'開催通知',SongPreparation:'準備通知'};
+ const RULE_MSG={
+  saved:'設定を保存しました（配信は順次接続中です。保存しただけでは通知は送られません）。',
+  savedOn:'設定を保存しました（配信は順次接続中です）。ONにした時点以降の予定だけが対象で、過去の予定は送りません。Pushは端末登録済みかつ全体設定がONの場合だけ対象で、到達は保証しません。',
+  throttled:'操作が多すぎます。しばらく待ってからお試しください。表示を元に戻しました。',
+  notFound:'このイベントの通知ルールを編集できません（権限またはイベントが変わった可能性があります）。画面を開き直して確認してください。表示を元に戻しました。',
+  conflict:'他の管理者の操作と重なったため保存できませんでした。表示を元に戻しました。最新の状態が表示されてから、もう一度お試しください。',
+  failed:'保存できませんでした。表示を元に戻しました。時間をおいて再度お試しください。',
+  unknown:'通信できず、保存結果を確認できませんでした。表示を元に戻しました。',
+  shape:'保存結果の形式を確認できませんでした。表示を元に戻しました。画面を開き直して最新の状態を確認してください。'
+ };
+ const setRuleMsg=(eventId,t)=>{st.ruleMsg=t?{eventId,text:t}:null;const m=document.querySelector('#rule-notification-message');if(m){m.textContent=t||'';m.hidden=!t;}};
+ const findRule=(eventId,kind)=>[...document.querySelectorAll('input[data-rule-kind]')].find(i=>i.dataset.ruleEvent===eventId&&i.dataset.ruleKind===kind);
+ const ruleBadge=r=>r.configured?(r.enabled?'有効':'無効'):'未設定（OFF）';
+ const paintRule=(i,r)=>{i.checked=r.enabled;const b=i.closest('[data-notification-rule]')?.querySelector('.badge');if(b)b.textContent=ruleBadge(r);};
+ async function saveRule(input,rule,ctx){
+  const eventId=input.dataset.ruleEvent,kind=input.dataset.ruleKind,key=eventId+'/'+kind,want=input.checked;
+  if(!rule||!RULE_ROUTE[kind]||st.saving.has('rule/'+key))return;
+  const before={configured:rule.configured,enabled:rule.enabled,version:rule.version};
+  st.saving.add('rule/'+key);input.disabled=true;setRuleMsg(eventId,'');
+  const r=await api('/api/ui/events/'+encodeURIComponent(eventId)+'/notifications/rules/'+RULE_ROUTE[kind],{enabled:want,expectedVersion:before.version});
+  st.saving.delete('rule/'+key);
+  const now=findRule(eventId,kind);
+  if(r.status===401){ctx.unauthorized();return;}
+  const ok=r.status===200&&keys(r.json,'enabled,version')&&typeof r.json.enabled==='boolean'&&Number.isInteger(r.json.version)&&r.json.version>=before.version&&r.json.version<=before.version+1&&(r.json.version>0||!r.json.enabled);
+  if(ok&&r.json.enabled===want){
+   Object.assign(rule,{enabled:r.json.enabled,version:r.json.version,configured:r.json.version>0});
+   st.ruleSaved.set(key,{enabled:rule.enabled,version:rule.version,configured:rule.configured});
+   if(now){paintRule(now,rule);now.disabled=false;}
+   setRuleMsg(eventId,want?RULE_MSG.savedOn:RULE_MSG.saved);return;
+  }
+  Object.assign(rule,before);
+  if(now){paintRule(now,before);now.disabled=false;}
+  setRuleMsg(eventId,ok||r.status===200?RULE_MSG.shape:r.status===429?RULE_MSG.throttled:r.status===404?RULE_MSG.notFound:r.status===409?RULE_MSG.conflict:r.status===0?RULE_MSG.unknown:RULE_MSG.failed);
+ }
+
  function bindPush(v,ctx){
   if(st.actor!==v.actorId){st.epoch++;st.actor=v.actorId;st.shown=false;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
   st.ctx=ctx;
@@ -191,7 +228,7 @@ window.SemNotificationView=(()=>{
   if(!st.shown){st.shown=true;st.checking=true;paint();enter();}
  }
  // 通知画面を離れたら、次に入ったときに読取し直す（定期再取得・イベント選択・フォーカス復帰では読み直さない）。進行中の操作の結果は画面へ適用しない。
- function leave(){st.epoch++;st.shown=false;st.ctx=null;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
+ function leave(){st.ruleSaved.clear();st.ruleMsg=null;st.epoch++;st.shown=false;st.ctx=null;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
  // ログアウト：サーバーのログアウトの前にブラウザー側の購読を解除する（2秒で打ち切り、失敗しても続行）。自動で再購読しない。
  async function signOut(){
   let timer;
@@ -207,9 +244,10 @@ window.SemNotificationView=(()=>{
  function sessionLost(){if(!st.holds)return;st.holds=false;leave();cleanup=drop().catch(()=>{});}
  function permission(){try{const supported=isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&typeof Notification!=='undefined';const p=typeof Notification==='undefined'?'unsupported':Notification.permission;return{supported,state:['granted','denied','default'].includes(p)?p:'unsupported'};}catch{return{supported:false,state:'unsupported'};}}
  function render(v,ctx){const {app,esc,dateText,select}=ctx,device=permission(),value=v.selected;
- app.innerHTML=`<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / この端末の通知設定</div><section class="panel notification-device" id="push-device"><h1>通知管理</h1><h2>通知許可設定</h2><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details open><summary>スマートフォンでの利用</summary><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p></section></div><section class="panel notification-definitions" data-actor="${esc(v.actorId)}"><h2>通知事項の定義</h2><p class="tiny muted">通知許可はこの端末の設定、通知事項はイベント管理者が定義する内容です。既存メール通知は置き換えません。</p><ul><li>開催通知：開場日時があれば開場、なければ開始の120分前</li><li>準備通知：直前パートの実開始時。直前パートがない場合は準備開始の10分前</li><li>管理者からの任意通知：参加登録者のメッセージボックスへ</li></ul><h2>本人のイベント別開始通知</h2><p>閲覧できる曲・進行・開場の実開始を知らせる本人設定です。参加登録や端末の通知許可とは別で、既定はOFFです。有効化前の開始は遡って通知しません。</p><label>イベント<select id="notification-event"><option value="">イベントを選択</option>${v.events.map(e=>`<option value="${esc(e.id)}" ${value?.id===e.id?'selected':''}>${esc(e.title)}</option>`).join('')}</select></label>${v.events.length?'':'<p id="notification-empty">閲覧できるイベントはありません。</p>'}<div id="notification-selection">${value?`<article class="notification-event-definition"><h3>${esc(value.title)}</h3>${value.rules.map(r=>`<p data-notification-rule="${r.kind}"><strong>${r.kind==='OpeningReminder'?'開催通知':'曲準備通知'}</strong> <span class="badge">${r.configured?(r.enabled?'有効':'無効'):'未設定（OFF）'}</span></p>`).join('')}<p class="tiny muted">上は保存済み管理ルールの有効状態です。配信・予約の稼働確認ではありません。</p>${value.canManage?'<button id="edit-notification-rules" disabled>このイベントの通知事項を編集</button><p class="tiny muted">管理者の定義・編集・保存は未接続です。</p>':''}<h3>本人の開始通知</h3>${value.parts.map(p=>`<label class="inline" data-notification-part="${esc(p.id)}"><input type="checkbox" data-start-event="${esc(value.id)}" data-start-part="${esc(p.id)}" ${p.enabled?'checked':''} ${st.saving.has(value.id+'/'+p.id)?'disabled':''}><span>${esc(p.title)} <small>${esc(dateText(p.start))}（予定） / ${p.enabled?'ON':'OFF'}</small></span></label>`).join('')||'<p>開始通知の対象パートはありません。</p>'}<p id="start-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.startMsg?.eventId===value.id?'':'hidden'}>${st.startMsg?.eventId===value.id?esc(st.startMsg.text):''}</p><p class="tiny muted">チェックを切り替えると、本人の設定として保存します（保存中は操作できません）。Push配信はまだ接続していません。予定時刻の表示は実開始・送信実績ではありません。</p></article>`:'<p>イベントを選択すると本人の保存済み設定を表示します。</p>'}</div></section>`;
+ if(value)for(const r of value.rules){const o=st.ruleSaved.get(value.id+'/'+r.kind);if(o&&o.version>r.version)Object.assign(r,o);}
+ app.innerHTML=`<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / この端末の通知設定</div><section class="panel notification-device" id="push-device"><h1>通知管理</h1><h2>通知許可設定</h2><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details open><summary>スマートフォンでの利用</summary><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p></section></div><section class="panel notification-definitions" data-actor="${esc(v.actorId)}"><h2>通知事項の定義</h2><p class="tiny muted">通知許可はこの端末の設定、通知事項はイベント管理者が定義する内容です。既存メール通知は置き換えません。</p><ul><li>開催通知：開場日時があれば開場、なければ開始の120分前</li><li>準備通知：直前パートの実開始時。直前パートがない場合は準備開始の10分前</li><li>管理者からの任意通知：参加登録者のメッセージボックスへ</li></ul><h2>本人のイベント別開始通知</h2><p>閲覧できる曲・進行・開場の実開始を知らせる本人設定です。参加登録や端末の通知許可とは別で、既定はOFFです。有効化前の開始は遡って通知しません。</p><label>イベント<select id="notification-event"><option value="">イベントを選択</option>${v.events.map(e=>`<option value="${esc(e.id)}" ${value?.id===e.id?'selected':''}>${esc(e.title)}</option>`).join('')}</select></label>${v.events.length?'':'<p id="notification-empty">閲覧できるイベントはありません。</p>'}<div id="notification-selection">${value?`<article class="notification-event-definition"><h3>${esc(value.title)}</h3>${value.rules.map(r=>`<p data-notification-rule="${r.kind}"><strong>${r.kind==='OpeningReminder'?'開催通知':'曲準備通知'}</strong> <span class="badge">${ruleBadge(r)}</span>${value.canManage?` <label class="inline"><input type="checkbox" data-rule-event="${esc(value.id)}" data-rule-kind="${r.kind}" ${r.enabled?'checked':''} ${st.saving.has('rule/'+value.id+'/'+r.kind)?'disabled':''}><span>${RULE_NAME[r.kind]}をONにする</span></label>`:''}</p>`).join('')}<p class="tiny muted">上は保存済み管理ルールの有効状態です。配信・予約の稼働確認ではありません。</p>${value.canManage?`<p id="rule-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.ruleMsg?.eventId===value.id?'':'hidden'}>${st.ruleMsg?.eventId===value.id?esc(st.ruleMsg.text):''}</p><p class="tiny muted" id="rule-notification-note">チェックを切り替えると、このイベントのルールとして保存します（保存中は操作できません）。ONにした時点以降の予定だけが対象で、過去の予定は送りません。Pushは端末登録済みかつ全体設定がONの場合だけ対象で、実際の送信（予約・配信）は順次接続中です。到達は保証しません。</p>`:''}<h3>本人の開始通知</h3>${value.parts.map(p=>`<label class="inline" data-notification-part="${esc(p.id)}"><input type="checkbox" data-start-event="${esc(value.id)}" data-start-part="${esc(p.id)}" ${p.enabled?'checked':''} ${st.saving.has(value.id+'/'+p.id)?'disabled':''}><span>${esc(p.title)} <small>${esc(dateText(p.start))}（予定） / ${p.enabled?'ON':'OFF'}</small></span></label>`).join('')||'<p>開始通知の対象パートはありません。</p>'}<p id="start-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.startMsg?.eventId===value.id?'':'hidden'}>${st.startMsg?.eventId===value.id?esc(st.startMsg.text):''}</p><p class="tiny muted">チェックを切り替えると、本人の設定として保存します（保存中は操作できません）。開始通知の予約・Push配信は順次接続中で、設定の保存は送信を意味しません。予定時刻の表示は実開始・送信実績ではありません。</p></article>`:'<p>イベントを選択すると本人の保存済み設定を表示します。</p>'}</div></section>`;
  app.querySelector('#notification-event').onchange=e=>select(e.target.value||null);
- const box=app.querySelector('#notification-selection');if(box)box.onchange=e=>{const i=e.target;if(i?.matches?.('input[data-start-part]'))saveStart(i,value?.parts.find(p=>p.id===i.dataset.startPart),ctx);};
+ const box=app.querySelector('#notification-selection');if(box)box.onchange=e=>{const i=e.target;if(i?.matches?.('input[data-start-part]'))saveStart(i,value?.parts.find(p=>p.id===i.dataset.startPart),ctx);else if(i?.matches?.('input[data-rule-kind]')&&value?.canManage)saveRule(i,value.rules.find(r=>r.kind===i.dataset.ruleKind),ctx);};
  bindPush(v,ctx);
  }
  return Object.freeze({valid,render,permission,leave,signOut,afterLogin,sessionLost});

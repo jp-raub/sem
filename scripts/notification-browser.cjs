@@ -30,8 +30,8 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  for(const width of[320,390,768,1440])for(const mode of['light','dark']){for(const p of[page,reference]){await p.setViewportSize({width,height:900});await appearanceReady(p,mode);}await page.mouse.move(2,2);await reference.mouse.move(2,2);const a=await style(page),b=await style(reference);if(JSON.stringify(a)!==JSON.stringify(b))console.error('通知区画スタイル差 '+JSON.stringify({width,mode,a,b}));check(JSON.stringify(a)===JSON.stringify(b),'最終mockと通知2区画・見出し・説明・主ボタンの字体／余白／明暗一致 '+JSON.stringify({width,mode,a,b}));check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'通知設定の狭幅・明暗で文書横はみ出しなし');}
  const countBefore=await page.locator('[data-notification-part]').count();let reads=0,blank=0;const observed=r=>{if(new URL(r.url()).pathname==='/api/ui/events/public/notifications')reads++;};page.on('request',observed);await page.evaluate(()=>{window.__notificationBlank=0;window.__notificationObserver=new MutationObserver(()=>{if(!document.querySelector('#notification-event')||!document.querySelector('[data-notification-part]'))window.__notificationBlank++;});window.__notificationObserver.observe(document.querySelector('#app'),{childList:true,subtree:true});});await page.waitForTimeout(8000);blank=await page.evaluate(()=>{window.__notificationObserver.disconnect();return window.__notificationBlank;});page.off('request',observed);check(reads>=1&&reads<=2&&blank===0&&await page.locator('[data-notification-part]').count()===countBefore,'定期取得は選択・参照行を保持し読込spinnerで一度消さない');
  check(await page.evaluate(()=>window.__notifyCalls===0),'通知画面と選択・明暗変更で許可要求・購読取得／生成・SW登録0');
- await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('#edit-notification-rules');check(await page.locator('#edit-notification-rules').isDisabled()&&(await page.locator('#notification-selection').textContent()).includes('対象パートはありません'),'担当イベントの管理者入口は未接続として無効');
- await page.locator('#notification-event').selectOption('view');await page.waitForFunction(()=>document.querySelector('.notification-event-definition h3')?.textContent==='音楽セッション');check(await page.locator('#edit-notification-rules').count()===0&&(await page.locator('#notification-selection').textContent()).includes('未設定（OFF）'),'担当外では管理操作を出さず未設定OFFを明示');
+ await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');check(await page.locator('input[data-rule-kind]').count()===2&&await page.locator('#edit-notification-rules').count()===0&&await page.locator('input[data-rule-kind]').evaluateAll(e=>e.every(x=>!x.disabled&&!x.checked))&&(await page.locator('#notification-selection').textContent()).includes('対象パートはありません')&&!(await page.locator('#notification-selection').textContent()).includes('未接続'),'担当イベントの管理者は開催通知・準備通知をON/OFFでき、旧「未接続」の編集ボタンは出さない');
+ await page.locator('#notification-event').selectOption('view');await page.waitForFunction(()=>document.querySelector('.notification-event-definition h3')?.textContent==='音楽セッション');check(await page.locator('input[data-rule-kind],#edit-notification-rules,#rule-notification-note').count()===0&&(await page.locator('#notification-selection').textContent()).includes('未設定（OFF）'),'担当外では管理操作を出さず未設定OFFを明示');
  await page.goto(base+'/#/account/notifications');await page.waitForSelector('#notification-event');check(await page.locator('#app h1').textContent()==='通知管理','旧端末設定URLからも同じ管理入口へ');
  console.log('通知管理: 失敗・本人照合・遅延応答');
  for(const data of[{status:503,body:''},{status:200,contentType:'application/json',body:JSON.stringify({...index,actorId:'other'})},{status:200,contentType:'application/json',body:JSON.stringify({...index,endpoint:'PRIVATE'})},{status:200,contentType:'application/json',body:JSON.stringify({...index,selected:view.selected})}]){await page.route('**/api/ui/notifications',route=>route.fulfill(data));await page.reload();await page.waitForSelector('#retry-notifications');check(await page.locator('[data-notification-part],#notification-event,.notification-event-definition').count()===0&&(await page.locator('#app').textContent()).includes('OFFや0件とは限りません'),'失敗・別人・秘密追加・対象不一致DTOで古い設定を消す');await page.unroute('**/api/ui/notifications');}
@@ -77,5 +77,60 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.route(START_URL,route=>route.fulfill({status:401,body:''}));await box.click();await page.waitForSelector('#login-form');check(await page.locator('#notification-event,[data-notification-part]').count()===0,'保存の401でログインへ戻り、私有設定を残さない');await page.unroute(START_URL);
  page.off('request',startWatch);await page.reload();await page.waitForSelector('#notification-event');
  check(writes.length===startPosts.length&&writes.every(m=>m==='POST')&&JSON.stringify(await(await context.request.get(base+'/api/ui/events/public/notifications')).json())===before,'非GETは本人の開始通知POSTだけ（ON・OFF・失敗の試行分。実保存は2回）・保存値は最終的に元と同じ');context.off('request',watch);
+ // 管理ルール（WP25 PR⑦）：開催通知・準備通知のON/OFF。保存は POST …/notifications/rules/{opening|preparation} {enabled,expectedVersion} だけ。保存と配信は別（配信は次PR）。
+ console.log('通知管理: 管理ルール（開催通知・準備通知）の保存');
+ const ruleWrites=[],ruleGets=[],ruleWatch=r=>{const u=new URL(r.url());if(u.origin!==base)return;if(!['GET','HEAD','OPTIONS'].includes(r.method()))ruleWrites.push(r.method()+' '+u.pathname+' '+r.postData());else if(u.pathname.includes('/notifications/rules'))ruleGets.push(u.pathname);};
+ page.on('request',ruleWatch);
+ const RURL='**/api/ui/events/managed/notifications/rules/*',RP='/api/ui/events/managed/notifications/rules/';
+ await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-event');await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');
+ const opening=page.locator('input[data-rule-kind="OpeningReminder"]'),prep=page.locator('input[data-rule-kind="SongPreparation"]'),msg=page.locator('#rule-notification-message');
+ const badge=k=>page.locator('[data-notification-rule="'+k+'"] .badge').textContent();
+ const serverRule=async k=>(await(await context.request.get(base+'/api/ui/events/managed/notifications')).json()).selected.rules.find(r=>r.kind===k);
+ const settle=k=>page.waitForFunction(k=>{const i=document.querySelector('input[data-rule-kind="'+k+'"]');return i&&!i.disabled;},k);
+ const note=await page.locator('#rule-notification-note').textContent();
+ check(note.includes('ONにした時点以降の予定だけが対象')&&note.includes('過去の予定は送りません')&&note.includes('全体設定がON')&&note.includes('順次接続中')&&note.includes('到達は保証しません')&&!/必ず届|送信済み|配信しました/.test(note)&&await badge('OpeningReminder')==='未設定（OFF）'&&await badge('SongPreparation')==='未設定（OFF）'&&await msg.isHidden(),'ルール編集の説明：遡及しない・Push条件・配信は順次接続中・到達保証なし（成功を偽らない）。初期は未設定（OFF）');
+ // 保存中は無効化（連打しても1回）。本文は {enabled,expectedVersion} だけ。
+ let rHold,rArrived;const rSeen=new Promise(r=>rArrived=r);await page.route(RURL,route=>{rHold=route;rArrived();});
+ await opening.click();await Promise.race([rSeen,new Promise((_,j)=>setTimeout(()=>j(Error('ルール保存要求待ち上限')),5000))]);
+ check(await opening.isDisabled()&&ruleWrites.length===1&&ruleWrites[0]==='POST '+RP+'opening {"enabled":true,"expectedVersion":0}','保存中は無効化され、本文は {enabled:true,expectedVersion:0} だけ・1回だけ送る');
+ await opening.click({force:true,timeout:1000}).catch(()=>{});check(ruleWrites.length===1,'保存中の連打は追加送信しない');
+ await rHold.continue();await page.unroute(RURL);await settle('OpeningReminder');
+ let sv=await serverRule('OpeningReminder');
+ check(await opening.isChecked()&&await badge('OpeningReminder')==='有効'&&sv.enabled&&sv.version===1&&sv.configured&&(await msg.textContent()).includes('設定を保存しました（配信は順次接続中です）')&&(await msg.textContent()).includes('過去の予定は送りません')&&!(await msg.textContent()).includes('送信しました'),'保存成功でON・有効表示・サーバーも版1。保存と配信を区別し、過去の予定は送らない旨を表示');
+ check(!await prep.isChecked()&&(await serverRule('SongPreparation')).version===0,'もう一方のルール（準備通知）へ波及しない');
+ await prep.click();await settle('SongPreparation');check(ruleWrites[1]==='POST '+RP+'preparation {"enabled":true,"expectedVersion":0}'&&await prep.isChecked()&&(await serverRule('SongPreparation')).enabled,'準備通知は preparation 経路で独立して保存');
+ await opening.click();await settle('OpeningReminder');sv=await serverRule('OpeningReminder');
+ check(ruleWrites[2]==='POST '+RP+'opening {"enabled":false,"expectedVersion":1}'&&!await opening.isChecked()&&await badge('OpeningReminder')==='無効'&&sv.version===2&&!sv.enabled&&(await msg.textContent()).includes('保存しました')&&!(await msg.textContent()).includes('過去の予定'),'OFFへは直前の版を expectedVersion として送り、版2・無効表示（OFFでは遡及の注意を出さない）');
+ // 失敗系は元へ戻し、日本語の文言を出す（保存値は変えない）。
+ for(const [status,text,label]of[[500,'保存できませんでした','500'],[429,'操作が多すぎます','429'],[404,'編集できません','404'],[409,'重なった','409']]){
+  await page.route(RURL,route=>route.fulfill({status,contentType:'application/json',body:JSON.stringify({message:'x'})}));
+  await opening.click();await page.waitForFunction(t=>document.querySelector('#rule-notification-message')?.textContent.includes(t),text);
+  if(status===429){const k=readLimits.findIndex(x=>x.startsWith(RP));if(k>=0)readLimits.splice(k,1);}/* 作った429は読取429の監視から除く */
+  check(!await opening.isChecked()&&!await opening.isDisabled()&&await badge('OpeningReminder')==='無効'&&(await serverRule('OpeningReminder')).version===2&&await msg.isVisible()&&(await msg.textContent()).includes('元に戻しました'),'ルール保存失敗（'+label+'）はチェックを元へ戻し、文言を表示・再操作できる');
+  await page.unroute(RURL);
+ }
+ await page.route(RURL,route=>route.abort('failed'));await opening.click();await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('通信できず'));check(!await opening.isChecked()&&!await opening.isDisabled()&&(await serverRule('OpeningReminder')).version===2,'通信不能は成功扱いにせず元へ戻す');await page.unroute(RURL);
+ for(const [body,label]of[[{enabled:true},'版なし'],[{enabled:true,version:4},'版が大きく飛ぶ'],[{enabled:false,version:3},'要求と違う値'],[{enabled:true,version:-1},'負数'],[{enabled:true,version:3,extra:1},'余分な項目']]){
+  await page.route(RURL,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)}));await opening.click();await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('形式を確認できませんでした'));
+  check(!await opening.isChecked()&&await badge('OpeningReminder')==='無効'&&(await serverRule('OpeningReminder')).version===2&&!(await msg.textContent()).includes('保存しました'),'形式不正の成功応答（'+label+'）は成功扱いにしない');await page.unroute(RURL);
+ }
+ // 実サーバーの版競合：別の操作（同じ管理者の別画面相当）が先に保存した後、古い版のまま押す。
+ await page.evaluate(async()=>{const t=(await(await fetch('/api/auth/csrf',{cache:'no-store'})).json()).token;for(const [enabled,expectedVersion]of[[true,2],[false,3]]){const r=await fetch('/api/ui/events/managed/notifications/rules/opening',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify({enabled,expectedVersion})});if(!r.ok)throw Error('先行保存失敗');}document.querySelector('input[data-rule-kind="OpeningReminder"]').click();});
+ await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('他の管理者の操作と重なった'));
+ check(!await opening.isChecked()&&!await opening.isDisabled()&&await badge('OpeningReminder')==='無効'&&(await serverRule('OpeningReminder')).version===4&&!(await serverRule('OpeningReminder')).enabled,'実サーバーの版競合（409）は巻き戻して文言を出し、先に保存された値（版4）を上書きしない');
+ await page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/ui/events/managed/notifications',{timeout:20000});await page.waitForTimeout(500);
+ await opening.click();await settle('OpeningReminder');check(ruleWrites.at(-1)==='POST '+RP+'opening {"enabled":true,"expectedVersion":4}'&&await opening.isChecked()&&(await serverRule('OpeningReminder')).version===5,'自動再取得で最新の版（4）へ追随し、その版で再保存できる');
+ // 担当外・一般：管理ルールの操作を出さない。
+ await page.locator('#notification-event').selectOption('view');await page.waitForFunction(()=>document.querySelector('.notification-event-definition h3')?.textContent==='音楽セッション');
+ check(await page.locator('input[data-rule-kind],#rule-notification-message,#rule-notification-note').count()===0,'担当外では管理ルールの操作・文言を出さない');
+ await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
+ check(await page.locator('input[data-rule-kind]').count()===0,'管理者でないイベントでは管理ルールの操作を出さない');
+ // 保存のためのGETを増やさず、非GETはルール保存POSTだけ。
+ check(ruleGets.length===0&&ruleWrites.length>0&&ruleWrites.every(w=>/^POST \/api\/ui\/events\/managed\/notifications\/rules\/(opening|preparation) \{"enabled":(true|false),"expectedVersion":\d+\}$/.test(w)),'非GETは管理ルールの保存POSTだけで、ルールのGETは作らない');
+ page.off('request',ruleWatch);
+ // 認証失効（401）：ログインへ戻り、管理設定を残さない。
+ await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');
+ await page.route(RURL,route=>route.fulfill({status:401,body:''}));await page.locator('input[data-rule-kind="SongPreparation"]').click();await page.waitForSelector('#login-form');check(await page.locator('#notification-event,input[data-rule-kind]').count()===0,'ルール保存の401でログインへ戻り、管理設定を残さない');await page.unroute(RURL);
+ await page.reload();await page.waitForSelector('#notification-event');
  await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
 };
