@@ -111,11 +111,46 @@
 
 `tests/Sem.Notification.Checks/SchedulerChecks.cs`（FakeClock・偽の送信器・一時SQLite）：OFF＝何も作らない／開場あり・なしの時刻／Planned→Due→送信・再送なし／有効化前の遡及なし（期日・実開始。ON後に変わった予定は対象）／ルールOFFで予約・未送信の配信を取消・再ONでも遡及なし／予定変更で再計算・古い配信の取消・受理済みは再送しない／準備通知（直前なし＝10分前、直前あり＝実開始が起点、宛先はその曲の演奏者、始まったら取消）／パート削除・直前の変更／再確認での抑止（利用者停止・メール未確認・SecurityStamp・セッション失効・可視性・受信対象外・端末削除・差替え・指紋・期限）／結果の遷移・バックオフ・Gone／DisabledPushSender／4並列ワーカーでの重複なし／決定的／監査・ログ・保存列の秘密。
 
+## 本人の開始通知の配信（PR⑨）
+
+本人が `PartStartPreference.Enabled` をONにしたパート（曲・進行・開場）の**実開始**（進行の実開始の記録）を、その本人の端末へPushで知らせる。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。休眠していた `EventPushDelivery`（`Kind=PartStart`）と、PR③⑤で保存する `PartStartPreference`（`ArmedAt`／`ArmedProgressVersion`／`Version`）を使う。設定の既定はOFF。
+
+| 部品 | 内容 |
+|---|---|
+| `Runtime/Delivery/StartNotificationScheduler.cs` | 照合と配信行の展開。`NotificationWorker.RunOnceAsync` で `NotificationScheduler.RunAsync`（PR⑧）の直後に呼ぶ（既存の周期30秒。新しいタイマーなし） |
+| `Runtime/Delivery/NotificationWorker.Start.cs` | `Kind=PartStart` の送信直前の再確認（`VerifyStartAsync`）。claim／lease／送信／確定は PR⑧ の `NotificationWorker.Scheduled.cs` と共通（`ScheduledKinds` に `PartStart` を加え、`VerifyScheduledAsync` が分岐する） |
+
+### 起点と遡及の防止
+
+- 起点は**実開始の記録**（`ProgressMarks` の `Point=Start`）。予定時刻・タイムテーブル上の開始では送らない（予定を過ぎても記録が無ければ送らない）。予約表（`NotificationReservations`）は使わない（予定ではなく記録が起点のため）。
+- 送る条件（すべて）：設定が `Enabled`・パートが現在のタイムテーブルにある・実開始の時刻 ≥ `ArmedAt`・現在の進行の版 > `ArmedProgressVersion`（進行の行が無いときにONにした設定は `null`＝0扱い）。ONにする前に始まったパートは遡及して送らない。OFF→再ONでも、再ONの時点（新しい `ArmedAt`）より前の実開始は送らない。
+- 確定成功分だけ：実開始の記録がコミットされた後に、別のトランザクションで読む（未確定の記録を読まない）。
+
+### 照合と展開（イベントごとにBEGIN IMMEDIATEの1Tx）
+
+1. 対象イベント＝期限内の実開始があるパートに本人がONを付けているイベント、または未送信（`Pending`）の開始通知があるイベント（上限200件／周期）。設定が無い・OFFのイベントには何も作らない。
+2. 設定・実開始の記録と食い違う `Pending` の配信（OFFにした・パートが無くなった・設定の版や実開始の記録が変わった）を `Cancelled`（`Error`＝`Changed`）にする。
+3. 期限内（実開始＋300秒）の通知だけ、**設定した本人だけ**の有効な端末ごとに配信を作る（一意索引 `EventId, EntryId, UserId, DeviceId`。`EntryId`＝`start:{パートId}`・`RuleVersion`＝設定の `Version`・`SourceFingerprint`＝イベント・パート・本人・実開始の時刻のハッシュ・Idは決定的ハッシュ）。端末は SecurityStamp 一致・セッション失効なし。他人の設定の行は、その本人の端末への配信を作る目的でだけ読み、他人の端末へは展開しない。
+4. 実開始の記録が変わって取消された未送信の行だけ、新しい記録（期限内）で `Pending` へ戻す。受理済み・失敗の行は作り直さない（二重に送らない）。
+
+### 期限（根拠）
+
+実開始を知らせる通知は遅れると意味を失うため、期限は**実開始の記録から5分**（`StartNotificationScheduler.WindowSeconds`）。周期30秒で即時に送り、失敗時の再試行は1分後までが期限内（次の5分後は期限以後のため `Cancelled`＝`RetryWindow`）。期限を過ぎてから照合が動いても配信を作らない（遅れて送らない）。
+
+### 送信直前の再確認（満たさなければ送らず `Cancelled`）
+
+期限内（`Expired`）／本人の設定がまだONで版が一致（`Preference`）／利用者が有効・メール確認済み（`User`）／`IsVisible`（`NotVisible`）／ON後の実開始が記録済みで指紋が一致（`Changed`）／パートが現在もある（`Part`）／端末が存在（`NoDevice`）・持ち主と束縛の指紋が一致（`DeviceChanged`）／SecurityStamp一致（`Stamp`）／セッション失効なし（`Session`）。読む設定は本人の行だけ。結果の遷移・全体の送信ゲート（VAPID未設定＝`DisabledPushSender` の間は常に NotConfigured＝成功にしない）・payloadなし・ログ／監査に endpoint・鍵を出さない点は PR⑤⑧ と同じ。開始通知は監査行を増やさない。
+
+### 検査
+
+`tests/Sem.Notification.Checks/StartDeliveryChecks.cs`（FakeClock・偽の送信器・一時SQLite。設定は製品の `StartNotificationService` で保存）：既定OFF＝何も作らない／ON後の実開始だけ送る・実開始前（予定のみ）は送らない／ON前の実開始は遡及しない（時刻の条件・進行の版の条件を別々に検査。OFF→再ONも）／OFF・パート削除・実開始の記録の変更で未送信を取消／受信者は本人の端末だけ（他人・端末なし・別パートのONへ送らない。端末の持ち主が違えば送らない）／再確認の各条件（利用者停止・メール未確認・SecurityStamp・セッション失効・可視性・端末削除・endpoint差替え・設定OFF・設定の版・実開始・パート。設定・パートは照合を空振りさせて送信直前の再確認だけで検査）／期限切れ・遅れて送らない・VAPID未設定は成功にしない・結果ごとの遷移／4ワーカー同時でも1端末1回／同じ入力から同じ配信（端末Idの順序に依らない比較）／endpoint・鍵がログ・保存列・監査に出ない。遡及防止の2条件（`ArmedAt`・進行の版）をそれぞれ外すと検査が失敗することを確認済み。
+
 ## 未実装・要確認
 
 - **Activation をONにする運用者の手段**：`--host-operator`（`setup-privileged`／`emergency-recovery`／`init-storage`）に該当コマンドは無い。本PRは実装しない。提案：`--host-operator push-activation --enable|--disable --confirm`（アプリ停止＋DB操作権限が認可。`ManualNotificationPushActivationOperation` に冪等キー・期待Epochを記録し、遷移ごとにEpochを増やす）。それまでは本番で常にOFF（Pushは送られない）。
 - UIの文言：イベント詳細の「Push通知は送りません」等（`ProductUI/event-view.js`）は本PRでは変更していない。WP25 PR⑦で実挙動に合わせて更新した（[管理ルールのUI接続](PUSH-RULE-CONNECTION.ja.md#ui接続wp25-pr⑦)）。
-- 開始通知（`PartStart`。本人のON/OFF）の予約配信：未実装（`EventPushDelivery` のうち開催通知・準備通知だけを扱う）。
+- 開始通知（`PartStart`。本人のON/OFF）の配信：PR⑨で接続済み（上記）。実Pushサービスへの送信・端末での表示は未確認。
+- UIの開始通知まわりの文言（`ProductUI/notification-view.js` の「配信は順次接続中です」等）：PR⑨もUIを変えないため未更新。**次のUI PRで実挙動（ONにした時点以降の実開始だけ・実開始から5分以内・端末登録済みで送信設定がある場合だけ・到達は保証しない）に合わせて更新が必要**。
 - UIの「配信は順次接続中です」（`ProductUI/notification-view.js`）：PR⑧はUIを変えないため未更新。**次のUI PRで実挙動（ONにした時点以降の予定だけ・端末登録済みで送信設定がある場合だけ・到達は保証しない）に合わせて更新が必要**。
 - 準備通知の「直前パート」（仮判断）：開場を除く直前の行（曲または進行）。受信対象は準備する曲の演奏登録者。開催通知は参加登録者全員。
 

@@ -44,6 +44,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
         await NotificationScheduler.RunAsync(scopes, clock, ct); // 開催通知・準備通知の予約の照合と配信の展開（WP25 PR⑧）
+        await StartNotificationScheduler.RunAsync(scopes, clock, ct); // 本人の開始通知（PartStart）の照合と配信の展開（WP25 PR⑨）
         List<(string Id, string Claim)> claimed;
         await using (var scope = scopes.CreateAsyncScope())
         {

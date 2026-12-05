@@ -14,7 +14,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 public sealed partial class NotificationWorker
 {
     const string Sending = "Sending", Cancelled = "Cancelled";
-    static readonly string[] ScheduledKinds = [NotificationScheduler.Opening, NotificationScheduler.Preparation];
+    static readonly string[] ScheduledKinds = [NotificationScheduler.Opening, NotificationScheduler.Preparation, StartNotificationScheduler.Kind];
 
     static IQueryable<EventPushDelivery> Scheduled(ApplicationDbContext db) => db.Set<EventPushDelivery>();
 
@@ -102,6 +102,7 @@ public sealed partial class NotificationWorker
     static async Task<Verdict> VerifyScheduledAsync(ApplicationDbContext db, EventPushDelivery row, DateTimeOffset now, CancellationToken ct)
     {
         if (now.ToUnixTimeSeconds() >= row.Expires) return new(Cancelled, Expired);
+        if (row.Kind == StartNotificationScheduler.Kind) return await VerifyStartAsync(db, row, now, ct); // 本人の開始通知は予約・ルールではなく本人の設定と実開始の記録で再確認する（NotificationWorker.Start.cs）
         var rule = await db.Set<EventPushRule>().AsNoTracking().Where(r => r.EventId == row.EventId && r.Kind == row.Kind).Select(r => new { r.Enabled, r.Version }).SingleOrDefaultAsync(ct);
         if (rule is not { Enabled: true } || rule.Version != row.RuleVersion) return new(Cancelled, "Rule");
         var reservation = await db.Set<NotificationReservation>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == row.EventId && r.Id == row.EntryId, ct);
