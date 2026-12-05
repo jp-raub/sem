@@ -98,6 +98,7 @@ sealed class Harness : IAsyncDisposable
         h.App.MapSemEventOverview();
         h.App.MapSemInvitationAdministration(); // 管理者の招待一覧（応答に秘密値が出ないことの検査に使う）
         h.App.MapSemMessages(); // 受信箱の読取（招待通知がMessageReader経由で宛先本人だけに読めることの検査に使う）
+        h.App.MapSemNotifications(); // 通知設定の読取（管理ルールの rules[].version が保存と一致することの検査に使う）
         h.App.MapSemProfileEdit(); // 本人の回答保存（POST /api/ui/profile/text）。設問管理が本人の保存と干渉しないことの検査に使う
         h.App.MapGet("/test/csrf", (HttpContext c, IAntiforgery a) => Results.Json(new { token = a.GetAndStoreTokens(c).RequestToken }));
         // 検査専用: 合成ユーザーへ通常セッションを発行する（ログインと同じ SignInWithClaimsAsync・session claim）。

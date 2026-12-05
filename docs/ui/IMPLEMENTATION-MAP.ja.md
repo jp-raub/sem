@@ -441,3 +441,8 @@ node scripts/ui-inventory-browser.cjs
 ## Push配信（WP25 PR⑤）
 
 [Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。`IPushSender`（`DisabledPushSender`／`HttpPushSender`＝VAPID ES256・payloadなし・リダイレクト不追従・SSRF遮断）、`NotificationWorker`（`AddSemEventReads` の中だけで登録。30秒周期・claim50・送信20並列・試行5回・バックオフ1／5／15／60分）、任意通知の受付（`ManualPushPlanner`。Activation がONのときだけ送信Tx内で Admission・Preparation・Delivery を作る＝ON前の通知は遡及して送らない）。送信直前に利用者・SecurityStamp・セッション・可視性・Epoch・期限を再確認する。設定は `SEM_PUSH_VAPID_PRIVATE_KEY_FILE`・`SEM_PUSH_VAPID_SUBJECT`・既存の `SEM_PUSH_VAPID_PUBLIC_KEY`（無ければ NotConfigured＝成功にしない）。専用検査は `tests/Sem.Notification.Checks`（`integration-checks` の専用step・2分上限）。**Activation をONにする運用者手段は未実装（要確認）**。UIの「Push通知は送りません」等の文言は次のPRで更新する。実VAPID鍵・実送信・実端末到達はユーザー作業。
+
+## 管理ルールの保存API（WP25 PR⑥）
+
+[管理ルールの接続](PUSH-RULE-CONNECTION.ja.md)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。`POST /api/ui/events/{id}/notifications/rules/{kind}`（`opening`／`preparation`。本文 `{enabled, expectedVersion}`）で休眠テーブル `EventPushRules` を書く。権限は全体管理者または担当管理者（Tx内で再確認）。新規ルールはOFF（行なし）。ONで Armed を設定し、遡及送信しない。読取は既存の `GET /api/ui/events/{id}/notifications` の `rules[].version` を使い、新規GETは増やさない。UIは次のPR⑦。
+

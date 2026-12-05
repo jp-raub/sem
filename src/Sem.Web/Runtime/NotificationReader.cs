@@ -10,7 +10,7 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 public sealed record NotificationEvent(string Id,string Title);
 public sealed record NotificationPart(string Id,string Kind,string Title,string Start,bool Enabled);
-public sealed record NotificationRule(string Kind,bool Configured,bool Enabled);
+public sealed record NotificationRule(string Kind,bool Configured,bool Enabled,long Version);
 public sealed record NotificationSelection(string Id,string Title,bool CanManage,NotificationPart[] Parts,NotificationRule[] Rules);
 public sealed record NotificationView(string ActorId,string SiteName,NotificationEvent[] Events,NotificationSelection? Selected);
 public sealed record NotificationReadResult(string State,NotificationView? View=null);
@@ -43,8 +43,8 @@ public static class NotificationReader {
     var partIds=timetable.Rows.Select(p=>p.Id).ToArray();
     // 本人×現在イベント×現在行だけをSQLで投影。他人の希望、購読・鍵・予約・送信記録は読み出さない。
     var preferences=await db.Set<PartStartPreference>().AsNoTracking().Where(p=>p.EventId==eventId&&p.UserId==actor&&partIds.Contains(p.PartId)).Select(p=>new{p.PartId,p.Enabled}).ToDictionaryAsync(p=>p.PartId,p=>p.Enabled,ct);
-    var rules=await db.Set<EventPushRule>().AsNoTracking().Where(r=>r.EventId==eventId).Select(r=>new{r.Kind,r.Enabled}).ToDictionaryAsync(r=>r.Kind,r=>r.Enabled,ct);
-    selected=new(e.Id,e.Title,admin||e.Admins.Any(a=>a.UserId==actor),timetable.Rows.Select(p=>new NotificationPart(p.Id,p.Kind,p.Title,p.Start.ToUniversalTime().ToString("O"),preferences.GetValueOrDefault(p.Id))).ToArray(),new[]{"OpeningReminder","SongPreparation"}.Select(k=>new NotificationRule(k,rules.ContainsKey(k),rules.GetValueOrDefault(k))).ToArray());
+    var rules=await db.Set<EventPushRule>().AsNoTracking().Where(r=>r.EventId==eventId).Select(r=>new{r.Kind,r.Enabled,r.Version}).ToDictionaryAsync(r=>r.Kind,r=>(r.Enabled,r.Version),ct);
+    selected=new(e.Id,e.Title,admin||e.Admins.Any(a=>a.UserId==actor),timetable.Rows.Select(p=>new NotificationPart(p.Id,p.Kind,p.Title,p.Start.ToUniversalTime().ToString("O"),preferences.GetValueOrDefault(p.Id))).ToArray(),new[]{"OpeningReminder","SongPreparation"}.Select(k=>new NotificationRule(k,rules.ContainsKey(k),rules.GetValueOrDefault(k).Enabled,rules.GetValueOrDefault(k).Version)).ToArray());
    }
    var site=await db.ServiceSettings.AsNoTracking().Where(s=>s.Id==1).Select(s=>s.Name).SingleOrDefaultAsync(ct)??await db.SiteStates.AsNoTracking().Where(s=>s.Id==1).Select(s=>s.Name).SingleOrDefaultAsync(ct)??"SESSION ROOM";
    await snapshot.CommitAsync(ct);return new("ok",new(actor,site,visible.Select(e=>new NotificationEvent(e.Id,e.Title)).ToArray(),selected));
