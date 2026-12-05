@@ -426,4 +426,6 @@ node scripts/ui-inventory-browser.cjs
 
 ## 招待の受信箱通知（WP25 PR①）
 
-[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#受信箱通知wp25-pr①)。招待依頼の受信（全体管理者へ）と判断結果（依頼者へ）を、業務確定と同じ `BEGIN IMMEDIATE` Tx内で `Messages` へ書く（`Runtime/InboxNotifications.cs` が唯一の書込み口。**サーバーのみ**・UI変更なし・migration／`Program.cs`／`wwwroot` は変更なし・外部送信なし）。固定文言で理由・コメント・メール・トークンを含めず、Idは `ntf:`＋SHA256先頭60桁で冪等。UIの「通知は未接続です」の文言は PR② で更新する。検査は `tests/Sem.EventAdmin.Checks`（ローカル）と `scripts/authentication-source-checks.py`。ブラウザー・実機・人の受入は未実施。
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#受信箱通知wp25-pr①)。招待依頼の受信（全体管理者へ）と判断結果（依頼者へ）を、業務確定と同じ `BEGIN IMMEDIATE` Tx内で `Messages` へ書く（`Runtime/InboxNotifications.cs` が唯一の書込み口。**サーバーのみ**・UI変更なし・migration／`Program.cs`／`wwwroot` は変更なし・外部送信なし）。固定文言で理由・コメント・メール・トークンを含めず、Idは `ntf:`＋SHA256先頭60桁で冪等。UIの「通知は未接続です」の文言は PR② で更新した（下記）。検査は `tests/Sem.EventAdmin.Checks`（ローカル）と `scripts/authentication-source-checks.py`。ブラウザー・実機・人の受入は未実施。
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#通知文言の更新wp25-pr②uiのみ)。招待画面・管理画面の「通知は未接続です」を、受信箱への通知という実挙動の文言へ更新した（**UIの文言だけ**・新規JSなし・サーバー／migration／`Program.cs`／`wwwroot` は変更なし）。直接発行は通知を作らない旨を述べ、Push・メール・既読・到達は保証しない。検査は `scripts/authentication-source-checks.py` と招待のブラウザー検査（`invitation-write-browser.cjs`・`invitation-admin-write-browser.cjs`）。

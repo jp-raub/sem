@@ -76,7 +76,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
  // ---- 入力の検査（送信しない） ----
  await openForm();
  check(await page.locator('#modal-submit').isEnabled() && (await page.locator('#modal-submit').textContent()) === 'リクエストを送信', '確認待ちが無ければ「リクエストを送信」を押せる（未接続表示ではない）');
- check(!(await page.locator('#dialog-body').textContent()).includes('未接続です。入力は'), '送信が未接続という古い案内を出さない');
+ { const body = await page.locator('#dialog-body').textContent(); check(!body.includes('未接続') && body.includes('管理者の受信箱へ通知します（Push・メールは送らず、既読・到達は確認しません）'), '古い「未接続」案内を出さず、通知は受信箱だけと案内する（WP25 PR②）'); }
  await page.locator('[name=InviteReason]').fill('   ');
  await submitEvent(); check((await modalError()).includes('リクエスト理由を入力してください') && posts.length === 0, '空白だけの理由は送信しない（固定文言）');
  await page.locator('[name=InviteReason]').fill('合成の理由\u0000');

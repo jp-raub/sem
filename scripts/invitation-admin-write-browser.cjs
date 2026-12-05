@@ -93,7 +93,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   await visit(MANAGE, '#direct-invitation');
   check(await page.locator('#direct-invitation').isEnabled() && await page.locator('#request-invitation').count() === 0, '管理者には直接発行の入口があり、本人の依頼ボタンは無い');
   const manageText = await page.locator('#app').textContent();
-  check(!/入力の確認のみ|発行・保存・通知は未接続|リンク未接続|登録用リンクの表示は未接続|記録の参照と未送信入力だけ/.test(manageText) && manageText.includes('通知は未接続です'), '管理者側の古い「未接続」案内を出さない（残すのは通知＝WP25の注記だけ）');
+  check(!/入力の確認のみ|発行・保存・通知は未接続|リンク未接続|登録用リンクの表示は未接続|記録の参照と未送信入力だけ/.test(manageText) && !manageText.includes('未接続') && manageText.includes('直接発行では通知を作成しません'), '管理者側の古い「未接続」案内を出さない（通知は受信箱だけの注記へ更新済み＝WP25 PR②）');
   check(await page.locator('[data-invitation-review]').count() > 3, '確認待ちの依頼に判断の入口がある');
   lap('入口');
 
@@ -144,7 +144,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   check(listGets.length - g0 === 1, '成功後に一覧を1回だけ再取得する');
   const direct = one('SELECT * FROM Invitations WHERE Purpose = ? ORDER BY Created DESC', '合成の目的');
   check(direct && direct.IssuanceSource === 'Direct' && direct.Limit === 2 && direct.Uses === 0 && direct.Disabled === 0 && direct.IssuerId === ME && direct.OwnerId === ME && direct.Expires - direct.Created === 3 * 86400 && direct.ProtectedToken.length > 0 && direct.TokenHash.length > 0, '発行された招待は入力どおり（目的・人数・日数）で直接発行として保存される');
-  check(sentNote.includes('招待リンクを発行しました') && sentNote.includes('通知は未接続'), '成功の案内（通知は未接続の注記つき）');
+  check(sentNote.includes('招待リンクを発行しました') && !sentNote.includes('未接続') && sentNote.includes('直接発行では通知を作成しません'), '成功の案内（直接発行は通知しない旨の注記つき）');
   const directId = direct.Id;
   check(await card(directId).count() === 1 && (await card(directId).textContent()).includes('有効') && await card(directId).locator('[data-invitation-show]').count() === 1 && await card(directId).locator('a').count() === 0, '発行された有効リンクが一覧に出る（「リンクを表示」はあるがアンカー・秘密は無い）');
   lap('直接発行');
@@ -201,7 +201,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   const openReview = async id => { await page.locator(`[data-invitation-review="${id}"]`).click(); await page.waitForSelector('[name=InviteDecision]'); };
   await openReview(rid['099']);
   const dlg = await page.locator('#dialog-body').textContent();
-  check((await page.locator('#dialog-title').textContent()) === '招待リクエストを確認' && dlg.includes('合成依頼 99') && await page.locator('#modal-submit').isEnabled() && (await page.locator('#modal-submit').textContent()) === '判断を確定' && await page.locator('[name=InviteDecision] option').count() === 2, '判断：依頼の内容・許可／拒否の選択・確定ボタン（有効）');
+  check((await page.locator('#dialog-title').textContent()) === '招待リクエストを確認' && dlg.includes('判断結果は依頼者の受信箱へ通知します') && !dlg.includes('未接続') && dlg.includes('合成依頼 99') && await page.locator('#modal-submit').isEnabled() && (await page.locator('#modal-submit').textContent()) === '判断を確定' && await page.locator('[name=InviteDecision] option').count() === 2, '判断：依頼の内容・許可／拒否の選択・確定ボタン（有効）');
   const dn0 = posts.length;
   await page.locator('[name=InviteDecisionNote]').evaluate(e => { e.value = 'x'.repeat(501); }); await submitEvent(); // maxlength属性はプログラムからの代入を止めないので、クライアント検査そのものを確かめる
  
@@ -226,7 +226,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   check(posted('decision').length === d0 + 1, '送信中の再入を防ぐ（同時に2回submitしても送信は1回）');
   const rej = one('SELECT * FROM InvitationRequests WHERE Id = ?', rid['099']);
   check(rej.Status === 'Rejected' && rej.DecidedBy === ME && rej.DecisionComment === '合成の拒否コメント' && one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['099']).n === 0 && auditCount('ivd:') === 1, '拒否：依頼は拒否・コメント保存・招待は作られない・監査1件');
-  check(rejNote.includes('依頼を拒否しました') && (await page.locator(`[data-invitation-request="${rid['099']}"]`).textContent()).includes('拒否') && (await page.locator(`[data-invitation-request="${rid['099']}"]`).textContent()).includes('合成の拒否コメント') && await page.locator(`[data-invitation-review="${rid['099']}"]`).count() === 0, '拒否の結果が一覧に反映される（判断済みは再判断できない）');
+  check(rejNote.includes('依頼を拒否しました') && rejNote.includes('依頼者の受信箱へ結果を通知します') && rejNote.includes('既読・到達は確認しません') && !rejNote.includes('未接続') && (await page.locator(`[data-invitation-request="${rid['099']}"]`).textContent()).includes('拒否') && (await page.locator(`[data-invitation-request="${rid['099']}"]`).textContent()).includes('合成の拒否コメント') && await page.locator(`[data-invitation-review="${rid['099']}"]`).count() === 0, '拒否の結果が一覧に反映される（判断済みは再判断できない）');
   // 許可（本物）＋結果不明の再送（二重発行されない）
   await openReview(rid['098']); await page.locator('[name=InviteDecisionNote]').fill('合成の許可コメント');
   const ivBefore = one('SELECT COUNT(*) AS n FROM Invitations').n;
@@ -240,7 +240,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   check(dec.length === 3 && dec[0].body === dec[1].body && dec[1].body === dec[2].body && one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['098']).n === 1 && one('SELECT COUNT(*) AS n FROM Invitations').n === ivBefore + 1, '再送は同じ操作番号・同じ内容で、二重に発行されない');
   const appr = one('SELECT * FROM Invitations WHERE RequestId = ?', rid['098']), apprReq = one('SELECT * FROM InvitationRequests WHERE Id = ?', rid['098']);
   check(apprReq.Status === 'Approved' && apprReq.DecisionComment === '合成の許可コメント' && appr.Limit === 1 && appr.Expires - appr.Created === 7 * 86400 && appr.IssuanceSource === 'Request' && appr.IssuerId === ME && appr.OwnerId === ME, '許可：依頼は許可・コメント保存・招待は依頼どおり（人数1・7日）');
-  check(okNote.includes('依頼を許可し、招待リンクを発行しました') && await card(appr.Id).locator('[data-invitation-show]').count() === 1 && (await card(appr.Id).textContent()).includes('有効'), '許可後は発行された有効リンクが一覧に出る');
+  check(okNote.includes('依頼を許可し、招待リンクを発行しました') && okNote.includes('依頼者の受信箱へ結果を通知します') && !okNote.includes('未接続') && await card(appr.Id).locator('[data-invitation-show]').count() === 1 && (await card(appr.Id).textContent()).includes('有効'), '許可後は発行された有効リンクが一覧に出る');
   // 他の管理者が先に判断した（実際の409 requestDecided）
   await openReview(rid['097']);
   const racer = await rawPost('/api/ui/administration/invitations/requests/' + rid['097'] + '/decision', { operationId: crypto.randomUUID(), decision: 'Rejected', comment: '先の判断' });
@@ -256,7 +256,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   // ================= 台帳（#/admin/users）のリンク表示と緊急失効 =================
   await visit(LEDGER, '.invitation-admin-ledger');
   check(await row(directId).locator('[data-invitation-show]').count() === 1 && await row(appr.Id).locator('[data-invitation-show]').count() === 1 && !(await page.locator('.invitation-admin-ledger').textContent()).includes('リンク未接続') && await page.locator('.invitation-admin-ledger a').count() === 0, '台帳：有効なリンクに「リンクを表示」（未接続の表示・アンカーは無い）');
-  check(!(await page.locator('.invitation-admin-ledger').textContent()).includes('確定保存は未接続') && (await page.locator('#unconnected-scope').textContent()).includes('招待の判断・直接発行・緊急失効と招待リンクの表示は接続済みです'), '台帳の案内を接続済みへ更新（通知は未接続）');
+  check(!(await page.locator('.invitation-admin-ledger').textContent()).includes('確定保存は未接続') && (await page.locator('#unconnected-scope').textContent()).includes('招待の判断・直接発行・緊急失効と招待リンクの表示は接続済みです'), '台帳の案内を接続済みへ更新（通知は受信箱だけ）');
   const lg0 = linkGets.length;
   await row(directId).locator('[data-invitation-show]').click(); await page.waitForSelector('#invitation-link');
   const lurl = await page.locator('#invitation-link').inputValue();
