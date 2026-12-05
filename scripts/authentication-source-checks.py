@@ -1523,8 +1523,10 @@ assert "okShape(r.json,cur.sent)" in iv_code and "j.status==='Pending'&&j.count=
 assert "r.json?.code==='pendingExists'" in iv_code and 'cur.blocked=true' in iv_code and "r.status===429" in iv_code and "r.status===403" in iv_code and 'sub.blocked' in iv_code  # 409 pendingExists／429／403の固定文言。確認待ちがある間はクライアントでも送らない
 assert "window.addEventListener('hashchange',()=>{if(location.hash!=='#/invitations/manage')closeLink();})" in iv_code and "window.addEventListener('pagehide',closeLink)" in iv_code and 'shown.actor!==v.actorId' in iv_code  # 画面を離れる・利用者が変わる・pagehideでリンクの表示を破棄
 assert 'SemInvitationView.submit({close:()=>dialog.close()' in adapter and "!dialog.dataset.administrativeOrigin" in adapter and "closest('.roster-table button,.profile-qr,.invitation-link-panel')" in adapter and 'SemInvitationView.editor(data)' in adapter  # アダプタ：送信の接続・管理者の編集は対象外・リンク表示中は自動再取得で消さない
-iv_render=iv_code.split('function render',1)[1].split('function editor',1)[0].replace('管理者への通知は未接続です','').replace('他の依頼の判断・直接発行・全体台帳・緊急失効の接続は後続です','')
-assert '未接続' not in iv_render and '未接続' not in iv_code.split('function editor',1)[1].split('let sub=null',1)[0].replace('管理者への通知は未接続です','')  # 本人側の「未接続」案内は、通知（WP25）と管理者の操作（PR⑥）だけ
+iv_render=iv_code.split('function render',1)[1].split('function editor',1)[0].replace('他の依頼の判断・直接発行・全体台帳・緊急失効の接続は後続です','')
+iv_editor=iv_code.split('function editor',1)[1].split('let sub=null',1)[0]
+assert '未接続' not in iv_render and '未接続' not in iv_editor  # 本人側に「未接続」案内は残さない（通知はWP25 PR①で受信箱へ接続済み）
+assert iv_render.count('管理者の受信箱へ通知します（Push・メールは送らず、既読・到達は確認しません）')==1 and iv_editor.count('管理者の受信箱へ通知します（Push・メールは送らず、既読・到達は確認しません）')==1  # WP25 PR②：受信箱だけを述べ、Push・メール・既読・到達は保証しない
 assert (root/'scripts/invitation-write-browser.cjs').exists() and 'invitation-write-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_INVITATION_WRITE: '1'" in workflow and '## 本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP23 PR⑥：管理者の招待管理UI（ProductUI/invitation-administration-view.js・authentication.js）。UIだけの変更（Runtime・Storage・Program.cs・wwwrootは変更しない）。送信先は判断・直接発行・失効のPOST3本だけ・リンクGETは管理者APIの1本・端末保存／console／URL／DOM属性へ秘密を出さない・二重送信防止・結果不明は同じ操作番号で再送・成功は形式検査済みの200だけ・自動再取得の間隔と回数は変えない。
 import re as _ia
@@ -1549,7 +1551,7 @@ for needle in ("r.status===400","r.status===403","r.status===404","r.status===42
 assert submit_code.count("env.saved(")==3 and "refreshWith=t=>{flash=t;env.close();env.saved('refresh');}" in submit_code  # 一覧の再取得は成功・409／404のあとの各1回だけ（送信中に閉じたときの再取得を含めて3か所）
 for gone in ('入力の確認のみです','リンク未接続','登録用リンクの表示は未接続','確定・保存・通知は未接続','確定保存は未接続','発行・保存・通知は未接続','記録の参照と未送信入力だけで','ここではリンクを発行・失効しません'):
     assert gone not in ia_code, gone  # 管理者側の古い「未接続」案内を残さない
-assert '登録済みのユーザーには影響しません' in ia_code and ia_code.count('通知は未接続です')>=3 and 'アカウントの削除は提供しません' in ia_code  # 緊急失効は新規登録だけを止める旨と、通知（WP25）だけ未接続の注記
+assert '登録済みのユーザーには影響しません' in ia_code and '未接続' not in ia_code.replace('プロフィールの編集などはまだ接続していません','') and ia_code.count('依頼者の受信箱へ結果を通知します（Push・メールは送らず、既読・到達は確認しません）')==2 and ia_code.count('直接発行では通知を作成しません')==3 and '依頼の受信と判断結果は受信箱へ通知します。Push・メールは未対応で、既読・到達は確認しません' in ia_code and 'アカウントの削除は提供しません' in ia_code  # 緊急失効は新規登録だけを止める旨と、通知（WP25 PR②）は受信箱だけを述べPush・メール・既読・到達を保証しない
 assert 'SemInvitationAdministration.submit({close:()=>dialog.close(),unauthorized:()=>profileFailure({unauthorized:true})' in adapter and adapter.count('window.SemInvitationAdministration.closeEditor()')==2 and 'window.SemInvitationAdministration.sendable()' in adapter and 'open:openAdministrativeInvitation,load:n=>{administrationPage=n;refresh();},unauthorized:()=>profileFailure({unauthorized:true})' in adapter  # アダプタ：確定の接続・取消／閉鎖での入力破棄・確定ボタンの有効化・リンク表示の401
 assert adapter.count('setInterval(()=>autoTick(false),7500)')==1 and 'Date.now()-autoAt<5000' in adapter and adapter.count("closest('.roster-table button,.profile-qr,.invitation-link-panel')")==1  # 自動再取得の間隔（7.5秒・最短5秒）と回数は変えず、リンク表示中は消さない
 assert 'SemInvitationAdministration' not in (web/'ProductUI/invitation-view.js').read_text() and '/administration/' not in iv_code  # 本人側のJSは管理者APIを呼ばない
