@@ -483,10 +483,10 @@ static class SchedulerChecks
             var rs = await Reservations(e, "evz");
             var ds = await Deliveries(e);
             return string.Join("\n", rs.Select(r => string.Join("|", r.Id, r.Kind, r.PartId, r.Basis, r.PreviousPartId, r.ReferenceAt, r.DueAt, r.State, r.CancelReason, r.Version)))
-                + "\n" + string.Join("\n", ds.Select(x => string.Join("|", x.EntryId, x.Kind, x.Status, x.Due, x.Expires, x.SourceFingerprint, x.RuleVersion)));
+                + "\n" + string.Join("\n", ds.Select(x => string.Join("|", x.EntryId, x.Kind, x.Status, x.Due, x.Expires, x.SourceFingerprint, x.RuleVersion)).OrderBy(x => x, StringComparer.Ordinal));
         }
         var first = await Snapshot(); var second = await Snapshot();
-        Check(first == second && first.Length > 100, "同じ入力から同じ予約・同じ配信（指紋を含む）になる");
+        Check(first == second && first.Length > 100, "同じ入力から同じ予約・同じ配信（指紋を含む。端末のIdは実行ごとに異なるため行の内容で並べて比較）になる");
     }
 
     // ---- 秘密・endpointを監査・ログ・保存列へ出さない ----
