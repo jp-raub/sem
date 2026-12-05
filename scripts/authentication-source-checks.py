@@ -1709,7 +1709,13 @@ for _bad in ('localStorage','sessionStorage','indexedDB','document.cookie','cons
 assert _nv.count('.endpoint')==3 and 'innerHTML' not in _nv[_nv.index('// ---- この端末のPush購読'):_nv.index(' function permission(){')]  # endpoint・鍵は通信の本文だけ。購読まわりのDOM書込みはtextContentだけ
 assert "m.textContent=note" in _nv and "textContent=!d.supported?'非対応'" in _nv.replace("\n","")
 assert 'test-push' not in _nv and 'deny-push' not in _nv and 'mock-push' not in _nv and 'テスト通知' not in _nv and 'new Notification(' not in _nv and 'showNotification' not in _nv  # テストボタン・模擬状態・ローカル通知を置かない
-assert '開始通知' in _nv and 'PartStartPreference' not in _nv and '/notifications/starts/' not in _nv and '<input type="checkbox" disabled' in _nv  # 開始通知のチェックボックスは接続しない（PR⑤）
+# 開始通知のチェックボックス（PR⑤）：送信先は /notifications/starts/ だけを saveStart の中の1か所から（本文は {enabled} だけ）。保存中は無効化・失敗/競合/429/404は元へ戻す・401はログインへ。サーバー列（PartStartPreference）・Armed・Versionの送信はクライアントに持たない。
+_ss=_nv[_nv.index(' async function saveStart('):_nv.index(' function bindPush(')]
+assert '開始通知' in _nv and 'PartStartPreference' not in _nv and 'Armed' not in _nv and '<input type="checkbox" disabled' not in _nv  # 無効固定のcheckboxを残さない
+_nc=_re.sub(r'(?m)^\s*//.*$','',_nv)
+assert _nc.count("'/api/ui/events/'+")==1 and _nc.count("/notifications/starts/")==1 and "/notifications/starts/'+encodeURIComponent(partId),{enabled:want}" in _ss  # 保存APIの呼び出しは saveStart の1か所・本文は {enabled} だけ
+assert 'st.saving.has(key)' in _ss and 'input.disabled=true' in _ss and 'part.enabled=before' in _ss and 'ctx.unauthorized()' in _ss and 'START_MSG.throttled' in _ss and 'START_MSG.conflict' in _ss  # 連打防止・巻き戻し・401・429・競合
+assert 'saveStart(' in _nv.replace(_ss,'') and _nv.count('onchange=e=>{const i=e.target')==1 and 'fetch(' not in _ss and 'innerHTML' not in _ss  # 呼び出しは選択区画のchange委譲だけ・通信は api() 経由・DOM書込みはtextContentだけ
 # 検査・文書が追随している
 _pj=(root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text(); _mp=(root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text(); _nr=(root/'docs/ui/NOTIFICATION-READ-CONNECTION.ja.md').read_text()
 assert (root/'scripts/push-browser.cjs').exists() and "SEM_FOCUSED_PUSH" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_PUSH: '1'" in workflow and 'SEM_PUSH_VAPID_PUBLIC_KEY' not in workflow  # 集中検査・CIの専用step（固定のVAPID鍵をCIへ持たない）

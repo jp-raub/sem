@@ -1,5 +1,5 @@
 'use strict';
-module.exports=async function({page,context,reference,base,check,appearanceReady}){
+module.exports=async function({page,context,reference,base,check,appearanceReady,readLimits}){
  console.log('通知管理: 本人の参照・閲覧権限・秘密値の除外');
  const root=await context.request.get(base+'/api/ui/notifications'),index=await root.json();
  const r=await context.request.get(base+'/api/ui/events/public/notifications'),v=await r.json(),before=JSON.stringify(v);
@@ -20,7 +20,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.evaluate(()=>{window.__notifyCalls=0;for(const [target,name]of[[window.Notification,'requestPermission'],[window.ServiceWorkerContainer?.prototype,'register'],[window.PushManager?.prototype,'subscribe'],[window.PushManager?.prototype,'getSubscription']])if(target)target[name]=()=>{window.__notifyCalls++;throw Error('暗黙の通知操作禁止');};});
  check(await page.locator('.notification-device,.notification-definitions').count()===2&&await page.locator('#notification-event option').count()===5,'通知許可と本人イベント設定を採用2区画へ集約');
  await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
- check(await page.locator('[data-notification-part] input:checked').count()===2&&await page.locator('[data-notification-part] input').evaluateAll(e=>e.every(x=>x.disabled)),'本人の保存ON/OFFを表示し未接続保存は無効化');
+ check(await page.locator('[data-notification-part] input:checked').count()===2&&await page.locator('[data-notification-part] input').evaluateAll(e=>e.every(x=>!x.disabled)),'本人の保存ON/OFFを表示し、保存中でなければ操作できる（表示だけで保存・通信はしない）');
  check(await page.locator('#test-push,#deny-push,#mock-push-state').count()===0&&await page.locator('#enable-push').isDisabled()&&await page.locator('#disable-push').isDisabled(),'テスト・デモ操作・遠隔端末一覧なし、VAPID鍵のない環境では有効化・解除とも押せない');
  await page.waitForFunction(()=>document.querySelector('#push-binding').textContent!=='確認しています');check(await page.locator('#push-binding').textContent()==='未登録'&&(await page.locator('#push-message').textContent()).includes('設定が完了していない')&&(await page.locator('#notification-selection').textContent()).includes('予定時刻の表示は実開始'),'購読が無いことを未登録と表示し（登録済みと推測しない）、設定未完了の案内と予定・実績の違いを明示');
  check(await page.locator('#app img,#app script').count()===0&&(await page.locator('#notification-selection').textContent()).includes('<img src=x>'),'イベント題名をHTML実行せず文字表示');
@@ -43,6 +43,38 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // 状態APIの値だけを合成し、許可を得る操作やPush購読を作らず4分岐を検査する。
  console.log('通知管理: 現在ブラウザーの許可状態分岐');
  for(const state of['default','granted','denied','unsupported']){const p=await context.newPage();await p.addInitScript(state=>{window.__notifyCalls=0;Object.defineProperty(window,'Notification',{configurable:true,value:state==='unsupported'?undefined:{permission:state,requestPermission(){window.__notifyCalls++;throw Error('許可要求禁止');}}});if(window.ServiceWorkerContainer)ServiceWorkerContainer.prototype.register=()=>{window.__notifyCalls++;throw Error('登録禁止');};if(window.PushManager){PushManager.prototype.subscribe=PushManager.prototype.getSubscription=()=>{window.__notifyCalls++;throw Error('購読禁止');};}},state);await p.goto(base+'/#/notifications/manage');await p.waitForSelector('#browser-notification-permission');check(await p.locator('#browser-notification-permission').textContent()===({default:'未確認（未選択）',granted:'許可済み',denied:'拒否',unsupported:'非対応'})[state],'許可状態を実値として区別 '+state);await p.waitForFunction(()=>document.querySelector('#push-binding').textContent!=='確認しています');check(await p.locator('#push-binding').textContent()===(state==='unsupported'?'非対応':'未登録')&&await p.evaluate(()=>window.__notifyCalls===0),'許可状態から購読済み・本人紐付け済みと推測せず、許可要求・SW登録・購読の取得／生成は0 '+state);await p.close();}
- check(writes.length===0&&JSON.stringify(await(await context.request.get(base+'/api/ui/events/public/notifications')).json())===before,'全参照・選択・失敗でPOST等0・本人設定の変更0');context.off('request',watch);
+  // 本人の開始通知（WP24 PR⑤）：チェックON/OFF・送信中の無効化・失敗/429/404/競合の巻き戻し・401。送信は POST /api/ui/events/{id}/notifications/starts/{rowId} {enabled} だけ。
+ console.log('通知管理: 本人の開始通知の保存');
+ const startPosts=[],startWatch=r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/api/ui/events/public/notifications/starts/'))startPosts.push({path:new URL(r.url()).pathname,body:r.postData()});};page.on('request',startWatch);
+ const START_URL='**/api/ui/events/public/notifications/starts/*';
+ await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-event');await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
+ const off=page.locator('[data-notification-part]:has(input:not(:checked)) input').first(),offId=await off.locator('xpath=ancestor::label').getAttribute('data-notification-part'),row=page.locator('[data-notification-part="'+offId+'"]'),box=row.locator('input');
+ const serverOn=async()=>(await(await context.request.get(base+'/api/ui/events/public/notifications')).json()).selected.parts.find(p=>p.id===offId).enabled;
+ check(!await box.isChecked()&&(await row.textContent()).includes('OFF')&&!await serverOn(),'開始通知の対象パートは既定OFF（保存前）');
+ // 送信中は無効化（連打しても1回）。保留中に応答を止めて確認する。
+ let holdRoute,holdArrived;const holdSeen=new Promise(r=>holdArrived=r);await page.route(START_URL,route=>{holdRoute=route;holdArrived();});
+ await box.click();await Promise.race([holdSeen,new Promise((_,j)=>setTimeout(()=>j(Error('保存要求待ち上限')),5000))]);
+ check(await box.isDisabled()&&startPosts.length===1&&startPosts[0].path==='/api/ui/events/public/notifications/starts/'+offId&&startPosts[0].body==='{"enabled":true}','送信中は無効化され、本文は {enabled:true} だけ・1回だけ送る');
+ await box.click({force:true,timeout:1000}).catch(()=>{});check(startPosts.length===1,'送信中の連打は追加送信しない');
+ await holdRoute.continue();await page.unroute(START_URL);await page.waitForFunction(id=>{const i=document.querySelector('[data-notification-part="'+id+'"] input');return i&&!i.disabled&&i.checked;},offId);
+ check((await row.textContent()).includes('ON')&&!(await row.textContent()).includes('OFF')&&await serverOn()&&(await page.locator('#start-notification-message').isHidden()),'保存成功でON表示・サーバーの保存値もON・エラー表示なし');
+ // OFFへ戻す
+ await box.click();await page.waitForFunction(id=>{const i=document.querySelector('[data-notification-part="'+id+'"] input');return i&&!i.disabled&&!i.checked;},offId);
+ check(startPosts.length===2&&startPosts[1].body==='{"enabled":false}'&&!await serverOn()&&(await row.textContent()).includes('OFF'),'OFFへの保存で元へ戻る・サーバーもOFF');
+ // 失敗・429・404・競合・通信不能は元へ戻して分かる文言を出す（保存値は変えない）。
+ for(const [status,text,label]of[[500,'保存できませんでした','500'],[429,'操作が多すぎます','429'],[404,'見つかりません','404'],[409,'重なった','409']]){
+  await page.route(START_URL,route=>route.fulfill({status,contentType:'application/json',body:JSON.stringify({message:'x'})}));
+  await box.click();await page.waitForFunction(t=>document.querySelector('#start-notification-message')?.textContent.includes(t),text);
+  if(status===429){const k=readLimits.findIndex(x=>x.startsWith('/api/ui/events/public/notifications/starts/'));if(k>=0)readLimits.splice(k,1);}/* 作った429は読取429の監視から除く */
+  check(!await box.isChecked()&&!await box.isDisabled()&&(await row.textContent()).includes('OFF')&&!await serverOn()&&await page.locator('#start-notification-message').isVisible(),'保存失敗（'+label+'）はチェックを元へ戻し、利用者へ文言を表示・再操作できる');
+  await page.unroute(START_URL);
+ }
+ await page.route(START_URL,route=>route.abort('failed'));await box.click();await page.waitForFunction(()=>document.querySelector('#start-notification-message')?.textContent.includes('通信できず'));check(!await box.isChecked()&&!await box.isDisabled()&&!await serverOn(),'通信不能は成功扱いにせず元へ戻す');await page.unroute(START_URL);
+ await page.route(START_URL,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({enabled:false,version:3})}));await box.click();await page.waitForFunction(()=>document.querySelector('#start-notification-message')?.textContent.includes('重なった'));check(!await box.isChecked()&&!await serverOn(),'応答の値が要求と違う（競合）ときは応答の値へ合わせ、保存できなかったと表示');await page.unroute(START_URL);
+ await page.route(START_URL,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({enabled:true})}));await box.click();await page.waitForFunction(()=>document.querySelector('#start-notification-message')?.textContent.includes('保存できませんでした'));check(!await box.isChecked()&&!await serverOn(),'形式不正の成功応答は成功扱いにしない');await page.unroute(START_URL);
+ // 認証失効（401）：ログインへ戻し、私有設定を消す。
+ await page.route(START_URL,route=>route.fulfill({status:401,body:''}));await box.click();await page.waitForSelector('#login-form');check(await page.locator('#notification-event,[data-notification-part]').count()===0,'保存の401でログインへ戻り、私有設定を残さない');await page.unroute(START_URL);
+ page.off('request',startWatch);await page.reload();await page.waitForSelector('#notification-event');
+ check(writes.length===startPosts.length&&writes.every(m=>m==='POST')&&JSON.stringify(await(await context.request.get(base+'/api/ui/events/public/notifications')).json())===before,'非GETは本人の開始通知POSTだけ（ON・OFF・失敗の試行分。実保存は2回）・保存値は最終的に元と同じ');context.off('request',watch);
  await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
 };
