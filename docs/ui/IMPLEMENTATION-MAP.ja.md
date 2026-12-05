@@ -414,8 +414,12 @@ node scripts/ui-inventory-browser.cjs
 
 ## 本人の開始通知の保存API（WP24 PR③）
 
-[開始通知の保存](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知の保存apiwp24-pr③)。`POST /api/ui/events/{id}/notifications/starts/{rowId}`（`{enabled:bool}`→`{enabled, version}`）を `MapSemEventCreation` の中の `MapSemStartNotifications`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続）**。可視判定・時刻表は通知の読取と共通化（`NotificationReader.IsVisible`／`LoadTimetableAsync`。読取の挙動は不変）。見えないイベント・不存在・時刻表にないパートは同一の404。行なし＆OFFは行を作らず、ONは `Version=1`＋Armed設定、値違いは条件付きUPDATE（OFFでArmed 2列null）。Push購読が無くても保存でき、監査・ログ・実Push送信はない。検査は `tests/Sem.Push.Checks`。開始通知checkboxの有効化（PR⑤）・解除（PR②）・UI・実機確認は未接続・未実施。
+[開始通知の保存](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知の保存apiwp24-pr③)。`POST /api/ui/events/{id}/notifications/starts/{rowId}`（`{enabled:bool}`→`{enabled, version}`）を `MapSemEventCreation` の中の `MapSemStartNotifications`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続。UIはPR⑤で接続済み）**。可視判定・時刻表は通知の読取と共通化（`NotificationReader.IsVisible`／`LoadTimetableAsync`。読取の挙動は不変）。見えないイベント・不存在・時刻表にないパートは同一の404。行なし＆OFFは行を作らず、ONは `Version=1`＋Armed設定、値違いは条件付きUPDATE（OFFでArmed 2列null）。Push購読が無くても保存でき、監査・ログ・実Push送信はない。検査は `tests/Sem.Push.Checks`。開始通知checkboxの有効化（PR⑤）・解除（PR②）・UI・実機確認は未接続・未実施。
 
 ## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）
 
 [Push許可UIの接続](PUSH-DEVICE-CONNECTION.ja.md#push許可uiservice-workerログインログアウト連携wp24-pr④)。通知管理画面の「このブラウザーの通知を有効にする／解除」を PR①②のAPI へ接続した（UI・service workerだけ。サーバーAPI・`Program.cs`・migration・`wwwroot` は変更なし）。許可要求・SW登録（`/push-worker`・scope `/sem-push/`）・購読の生成は**有効化ボタンを押した時だけ**（ページ読込・ログイン・遷移・7.5秒の再取得・イベント選択では呼ばない）。購読の読取（`getRegistration`→`getSubscription`→購読があれば `status`）は画面に入った時と操作直後だけ。ログアウトはサーバーのログアウトの前に `unsubscribe()`（2秒で打ち切り）、ログイン成功後は残った購読を `release`→`unsubscribe`（許可は求めず自動再購読もしない）。service worker（`ProductUI/push-worker.js`）は `push` で固定の汎用文言を表示し `notificationclick` で `/` を開くだけ（payload・キャッシュ・fetchなし）。テストボタンは置かない。検査は `scripts/push-browser.cjs`（`SEM_FOCUSED_PUSH`、CIは `acceptance-browser-progress`）と `tests/Sem.Push.Checks`（SWの配信）。開始通知のチェックボックス（PR⑤）・manifest・実Push送信（WP25）・実機確認は未接続・未実施。
+
+## 本人の開始通知のチェックボックス接続（WP24 PR⑤）
+
+[開始通知checkboxの接続](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知のチェックボックス接続wp24-pr⑤)。通知管理画面の本人の開始通知のチェックボックスを、PR③の保存API（`{enabled}`→`{enabled, version}`）へ接続した（UIだけ。サーバー・`Program.cs`・migration・`wwwroot` は変更なし）。表示は既存の通知読取の `parts[].enabled` を使い、保存のための新規GETを増やさない。送信中は無効化し、失敗・429・404・競合・通信不能は元へ戻して文言を表示、401はログインへ戻す。通知の予約・配信・実Push送信（WP25）、管理者ルール編集は未接続。実機・公開環境・人の受入は未実施。

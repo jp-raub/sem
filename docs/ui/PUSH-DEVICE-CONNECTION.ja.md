@@ -1,7 +1,7 @@
 # Push購読の接続（WP24）
 
 要件の正本はNotion「要件・整合性・テスト観点」の通知・Push節と、決定 PUSH-001（承認済み）。
-本書はWP24の各PRで接続した内容と、その時点の未接続を記録する。PR④（UI・service worker・ログイン／ログアウト連携）まで接続済み。開始通知のチェックボックス（PR⑤）・manifest・実Push送信は後続（下記）。
+本書はWP24の各PRで接続した内容と、その時点の未接続を記録する。PR④（UI・service worker・ログイン／ログアウト連携）まで接続済み。PR⑤（開始通知のチェックボックス）まで接続済み。manifest・実Push送信は後続（下記）。
 
 ## Push購読の登録API（WP24 PR①）
 
@@ -151,7 +151,7 @@ UI（許可要求・購読・状態表示）、service worker、manifest、解�
 
 ### 未接続・未実施
 
-UI（開始通知checkboxの有効化＝PR⑤）、解除・release（PR②）、service worker・許可UI（PR④）、通知の予約・配信・実Push送信（WP25）は未接続。実機・公開環境・人の受入は未実施（ユーザー作業）。
+通知の予約・配信・実Push送信（WP25）は未接続（UIの開始通知checkbox＝PR⑤、解除・release＝PR②、service worker・許可UI＝PR④は接続済み。下記）。実機・公開環境・人の受入は未実施（ユーザー作業）。
 
 ## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）
 
@@ -205,4 +205,23 @@ mock（`wwwroot/account-notifications.js`）は模擬の有効化・解除・テ
 
 ### 未接続・未実施
 
-開始通知のチェックボックス（PR⑤）、manifest・iOSホーム画面、通知の予約・配信・実Push送信・通知の中身（WP25）は未接続。本番VAPID鍵の生成・保管、実機での許可・登録・到達確認、通知の表示・クリック（実Pushサービスを通した動作）、公開環境・人の受入は未実施（ユーザー作業）。実のService Workerの通知表示（`showNotification`）・`notificationclick` はヘッドレスの自動検査では確認していない。
+manifest・iOSホーム画面、通知の予約・配信・実Push送信・通知の中身（WP25）は未接続。本番VAPID鍵の生成・保管、実機での許可・登録・到達確認、通知の表示・クリック（実Pushサービスを通した動作）、公開環境・人の受入は未実施（ユーザー作業）。実のService Workerの通知表示（`showNotification`）・`notificationclick` はヘッドレスの自動検査では確認していない。
+
+## 本人の開始通知のチェックボックス接続（WP24 PR⑤）
+
+通知管理画面（`#/notifications/manage`）の「本人の開始通知」のチェックボックスを、PR③のAPI `POST /api/ui/events/{id}/notifications/starts/{rowId}`（本文 `{enabled:bool}`→`{enabled, version}`）へ接続した（`src/Sem.Web/ProductUI/notification-view.js` の `saveStart` だけ。サーバー・`Program.cs`・migration・`wwwroot` は変更なし）。
+
+- 表示：既存の通知読取（`GET /api/ui/events/{id}/notifications`）の `parts[].enabled` をそのまま使う。**読取の応答に `version` は含まれない**（Versionはサーバー内の条件付き更新用）ため、クライアントはversionを送らず、保存のための新規GETも増やさない。
+- 送信：CSRF取得・POST・`Content-Type: application/json`・`X-CSRF-TOKEN` は、PR④のPush APIと同じ共通の `api()` を使う。本文は `{enabled}` だけ。成功は `{enabled, version}` の形・型を検査し、満たさなければ成功扱いにしない。
+- 連打：保存中のパートはcheckboxを無効化し、同じパートの二重送信をしない（画面の再描画をまたいでも保存中は無効のまま）。別のパートは独立して操作できる。
+- 失敗：500・不正な応答・通信不能は元の値へ戻し、「保存できませんでした」「通信できず、保存結果を確認できませんでした」を表示。429は「操作が多すぎます」、404は「通知の対象が見つかりません」。409／応答の値が要求と違う場合は応答の値に合わせ「他の操作と重なったため保存できませんでした」を表示（現在のAPIは競合を内部で再試行し、なお競合なら500。409は将来の契約変更への備え）。401は既存の失効処理でログインへ戻し、私有設定を消す。
+- 管理者ルールの編集は未接続のまま。予定時刻の表示は実開始・送信実績ではなく、Push配信は未接続（WP25）。
+
+### 検証
+
+- 静的：`scripts/authentication-source-checks.py` の WP24 PR④ ブロック末尾（範囲：`notification-view.js` の `saveStart`）。`/notifications/starts/` の呼び出しは `saveStart` の1か所で本文は `{enabled}` だけ、保存中の無効化・巻き戻し・401・429・競合、無効固定のcheckboxが残っていないこと、`Armed`・`PartStartPreference` をクライアントに持たないこと。
+- ブラウザー：`scripts/notification-browser.cjs`（`SEM_FOCUSED_NOTIFICATIONS=1`）。ON→OFFの保存と実DB（合成）の値、送信中の無効化・連打で1回、500／429／404／409／通信不能／形式不正／値違いの巻き戻しと文言、401でログインへ戻ること、非GETが本人の開始通知POSTだけであること、許可要求・購読の呼び出しが0であること。
+
+### 未接続・未実施
+
+通知の予約・配信・実Push送信・通知の中身（WP25）、manifest・iOSホーム画面、管理者の通知ルール編集は未接続。実機・公開環境・人の受入は未実施（ユーザー作業）。
