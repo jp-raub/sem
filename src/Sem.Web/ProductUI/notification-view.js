@@ -1,14 +1,188 @@
 'use strict';
-// 読取専用。許可要求・Service Worker登録・購読取得／生成・業務保存を実行しない。
+// 通知管理の表示と、この端末（現在のブラウザー）のPush購読の操作（WP24 PR④）。業務データ（本人の開始通知など）の保存はしない。
+// 許可要求（Notification.requestPermission）・Service Worker登録・購読の生成（pushManager.subscribe）は「このブラウザーの通知を有効にする」を押した処理（enable）だけが呼ぶ。
+// 画面を開く・イベント選択・7.5秒の自動再取得・ログインでは呼ばない（購読の「読取」だけ、画面に入った時と操作直後に1回：getRegistration→getSubscription→購読があればPOST status）。
+// 状態はこのスクリプトのメモリだけ（localStorage等・console・DOMへ endpoint／鍵を残さない）。テストボタン・実Push送信はない（WP25）。
 window.SemNotificationView=(()=>{
  const keys=(v,s)=>v&&Object.keys(v).sort().join(',')===s;
  const id=v=>typeof v==='string'&&v.length>0&&v.length<=128;
  const text=v=>typeof v==='string'&&v.length<=2000;
  const valid=v=>keys(v,'actorId,events,selected,siteName')&&id(v.actorId)&&text(v.siteName)&&Array.isArray(v.events)&&v.events.length<=4096&&new Set(v.events.map(e=>e?.id)).size===v.events.length&&v.events.every(e=>keys(e,'id,title')&&id(e.id)&&text(e.title))&&(v.selected===null||keys(v.selected,'canManage,id,parts,rules,title')&&id(v.selected.id)&&text(v.selected.title)&&v.events.some(e=>e.id===v.selected.id&&e.title===v.selected.title)&&typeof v.selected.canManage==='boolean'&&Array.isArray(v.selected.parts)&&v.selected.parts.length<=4097&&new Set(v.selected.parts.map(p=>p?.id)).size===v.selected.parts.length&&v.selected.parts.every(p=>keys(p,'enabled,id,kind,start,title')&&id(p.id)&&['Song','Transition','Opening'].includes(p.kind)&&text(p.title)&&typeof p.start==='string'&&Number.isFinite(Date.parse(p.start))&&typeof p.enabled==='boolean')&&Array.isArray(v.selected.rules)&&v.selected.rules.length===2&&new Set(v.selected.rules.map(r=>r?.kind)).size===2&&v.selected.rules.every(r=>keys(r,'configured,enabled,kind')&&['OpeningReminder','SongPreparation'].includes(r.kind)&&typeof r.configured==='boolean'&&typeof r.enabled==='boolean'&&(r.configured||!r.enabled)));
- function permission(){try{const supported=isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&typeof Notification!=='undefined';const p=typeof Notification==='undefined'?'unsupported':Notification.permission;return{supported,state:['granted','denied','default'].includes(p)?p:'unsupported'};}catch{return{supported:false,state:'unsupported'};}}
- function render(v,{app,esc,dateText,select}){const device=permission(),value=v.selected;
- app.innerHTML=`<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / この端末の通知設定</div><section class="panel notification-device"><h1>通知管理</h1><h2>通知許可設定</h2><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong>未確認</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p class="tiny muted">現在の許可状態の参照だけです。登録・再紐付け・解除は未接続で、許可済みでも配信可能とは限りません。ページを開くだけでは許可を要求しません。</p>${device.state==='denied'?'<p class="notice">通知が拒否されています。必要な場合はブラウザー／OSの設定を確認してください。通知なしでも通常利用できます。</p>':''}<details open><summary>スマートフォンでの利用</summary><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p></section></div><section class="panel notification-definitions" data-actor="${esc(v.actorId)}"><h2>通知事項の定義</h2><p class="tiny muted">通知許可はこの端末の設定、通知事項はイベント管理者が定義する内容です。既存メール通知は置き換えません。</p><ul><li>開催通知：開場日時があれば開場、なければ開始の120分前</li><li>準備通知：直前パートの実開始時。直前パートがない場合は準備開始の10分前</li><li>管理者からの任意通知：参加登録者のメッセージボックスへ</li></ul><h2>本人のイベント別開始通知</h2><p>閲覧できる曲・進行・開場の実開始を知らせる本人設定です。参加登録や端末の通知許可とは別で、既定はOFFです。有効化前の開始は遡って通知しません。</p><label>イベント<select id="notification-event"><option value="">イベントを選択</option>${v.events.map(e=>`<option value="${esc(e.id)}" ${value?.id===e.id?'selected':''}>${esc(e.title)}</option>`).join('')}</select></label>${v.events.length?'':'<p id="notification-empty">閲覧できるイベントはありません。</p>'}<div id="notification-selection">${value?`<article class="notification-event-definition"><h3>${esc(value.title)}</h3>${value.rules.map(r=>`<p data-notification-rule="${r.kind}"><strong>${r.kind==='OpeningReminder'?'開催通知':'曲準備通知'}</strong> <span class="badge">${r.configured?(r.enabled?'有効':'無効'):'未設定（OFF）'}</span></p>`).join('')}<p class="tiny muted">上は保存済み管理ルールの有効状態です。配信・予約の稼働確認ではありません。</p>${value.canManage?'<button id="edit-notification-rules" disabled>このイベントの通知事項を編集</button><p class="tiny muted">管理者の定義・編集・保存は未接続です。</p>':''}<h3>本人の開始通知</h3>${value.parts.map(p=>`<label class="inline" data-notification-part="${esc(p.id)}"><input type="checkbox" disabled ${p.enabled?'checked':''}><span>${esc(p.title)} <small>${esc(dateText(p.start))}（予定） / ${p.enabled?'ON':'OFF'}</small></span></label>`).join('')||'<p>開始通知の対象パートはありません。</p>'}<p class="tiny muted">本人の保存済み設定を参照しています。ON/OFFの保存・Push配信はまだ接続していません。予定時刻の表示は実開始・送信実績ではありません。</p></article>`:'<p>イベントを選択すると本人の保存済み設定を表示します。</p>'}</div></section>`;
- app.querySelector('#notification-event').onchange=e=>select(e.target.value||null);
+ // ---- この端末のPush購読（WP24 PR④）。送信先は /api/ui/push/* だけ。endpoint・鍵は関数内の変数だけで、DOM・Web Storage・consoleへ残さない。 ----
+ const SCOPE='/sem-push/',WORKER='/push-worker';
+ const MSG={
+  unsupported:'このブラウザーは通知（Push）に対応していません。通知なしでも通常利用できます。',
+  unavailable:'この環境ではPush通知の設定が完了していないため、有効にできません。通知なしでも通常利用できます。',
+  statusUnknown:'購読の状態を確認できませんでした。通信状態を確認してください。',
+  unknown:'通信できず、結果を確認できませんでした。もう一度同じ操作を押すと再実行します（繰り返しても二重にはなりません）。',
+  enabled:'このブラウザーの通知を有効にしました。配信を保証するものではありません。',
+  disabled:'このブラウザーの通知を解除しました。',
+  none:'このブラウザーに解除する購読はありません。',
+  binding:'この通知先は登録できません。ブラウザーの通知設定を確認してから、もう一度お試しください。',
+  limit:'登録できる端末の上限に達しています。',
+  failed:'処理できませんでした。時間をおいて再度お試しください。',
+  throttled:'操作が多すぎます。しばらく待ってからお試しください。',
+  dismissed:'通知の許可が選ばれませんでした。もう一度押すと許可を確認します。',
+  subscribe:'このブラウザーの通知登録に失敗しました。ブラウザーの通知設定と通信状態を確認してから、もう一度お試しください。',
+  browser:'サーバー側の登録は解除しましたが、ブラウザー側の解除を確認できませんでした。もう一度押してください。'
+ };
+ const st={actor:null,ctx:null,epoch:0,shown:false,busy:false,holds:false,cfg:null,local:null,bound:null,checking:true,msg:''};
+ let cleanup=Promise.resolve();
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ const swOk=()=>{try{return isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window;}catch{return false;}};
+ const b64u=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+ const fromB64u=t=>{if(typeof t!=='string'||!/^[A-Za-z0-9_-]{1,200}$/.test(t))return null;try{const b=atob(t.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-t.length%4)%4));return Uint8Array.from(b,c=>c.charCodeAt(0));}catch{return null;}};
+ const same=(a,b)=>!!a&&!!b&&a.byteLength===b.byteLength&&new Uint8Array(a).every((x,i)=>x===new Uint8Array(b)[i]);
+ const bodyOf=sub=>{const p=sub.getKey('p256dh'),a=sub.getKey('auth');return p&&a&&typeof sub.endpoint==='string'?{endpoint:sub.endpoint,p256dh:b64u(p),auth:b64u(a)}:null;};
+ async function api(path,body){
+  try{
+   const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});
+   if(c.status===401)return {status:401};
+   if(!c.ok)return {status:0};
+   const token=(await c.json()).token;if(typeof token!=='string')return {status:0};
+   const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify(body)});
+   let json=null;try{const t=await r.text();if(t.length<=4096)json=JSON.parse(t);}catch{json=null;}
+   return {status:r.status,json};
+  }catch{return {status:0};}
  }
- return Object.freeze({valid,render,permission});
+ async function config(){
+  try{
+   const r=await fetch('/api/ui/push/config',{cache:'no-store',credentials:'same-origin'});
+   if(r.status===401)return {status:401};
+   if(!r.ok)return {status:r.status};
+   const t=await r.text();if(t.length>4096)return {status:0};
+   const j=JSON.parse(t);if(!keys(j,'applicationServerKey,available')||typeof j.available!=='boolean')return {status:0};
+   if(!j.available)return {status:200,available:false};
+   const k=fromB64u(j.applicationServerKey);return k&&k.length===65?{status:200,available:true,key:k}:{status:0};
+  }catch{return {status:0};}
+ }
+ async function localRead(){const reg=await navigator.serviceWorker.getRegistration(SCOPE);return {reg:reg||null,sub:reg?await reg.pushManager.getSubscription():null};}
+ async function drop(){if(!swOk())return;const {sub}=await localRead();if(sub)await sub.unsubscribe();}
+ const settled=()=>Promise.race([cleanup,sleep(3000)]);
+ function paint(){
+  const root=document.querySelector('#push-device');if(!root)return;
+  const d=permission(),unavailable=st.cfg?.status===200&&!st.cfg.available;
+  root.querySelector('#browser-notification-permission').textContent=({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[d.state];
+  root.querySelector('#push-binding').textContent=!d.supported?'非対応':st.checking?'確認しています':st.bound===true?'登録済み':st.bound===false?(st.local?'未登録（このブラウザーに購読が残っています）':'未登録'):'確認できませんでした';
+  root.querySelector('#enable-push').disabled=!d.supported||st.busy||st.checking||d.state==='denied'||unavailable;
+  root.querySelector('#disable-push').disabled=!d.supported||st.busy||st.checking||st.local===false;
+  root.querySelector('#push-denied').hidden=d.state!=='denied';
+  const note=st.msg||(!d.supported?MSG.unsupported:unavailable?MSG.unavailable:'');
+  const m=root.querySelector('#push-message');m.textContent=note;m.hidden=!note;
+ }
+ // 購読の「読取」。画面に入った時と操作直後だけ。購読があるときだけ状態確認（POST status）を送る。許可要求・SW登録・購読の生成はしない。
+ async function readState(keepMsg){
+  const e=st.epoch;st.checking=true;paint();await settled();
+  let local=null,bound=null,expired=false;
+  try{
+   if(swOk()){
+    const {sub}=await localRead();local=!!sub;if(sub)st.holds=true;
+    if(!sub)bound=false;
+    else{const b=bodyOf(sub);if(b){const r=await api('/api/ui/push/current/status',b);if(r.status===401)expired=true;else if(r.status===200&&keys(r.json,'state')&&['bound','unbound'].includes(r.json.state))bound=r.json.state==='bound';}}
+   }
+  }catch{local=null;bound=null;}
+  if(e!==st.epoch)return;
+  if(expired){st.ctx?.unauthorized();return;}
+  st.local=local;st.bound=bound;st.checking=false;
+  if(swOk()&&bound===null&&!(keepMsg&&st.msg))st.msg=MSG.statusUnknown;
+  paint();
+ }
+ async function enter(){
+  const e=st.epoch;
+  if(!permission().supported){st.checking=false;paint();return;}
+  const c=await config();if(e!==st.epoch)return;
+  if(c.status===401){st.ctx?.unauthorized();return;}
+  st.cfg=c;await readState(false);
+ }
+ const activated=reg=>new Promise((ok,no)=>{const w=reg.active||reg.waiting||reg.installing;if(!w)return no(Error('worker'));if(w.state==='activated')return ok(reg);const t=setTimeout(()=>no(Error('timeout')),10000);w.addEventListener('statechange',()=>{if(w.state==='activated'){clearTimeout(t);ok(reg);}else if(w.state==='redundant'){clearTimeout(t);no(Error('redundant'));}});});
+ // 「有効にする」を押したときだけ：許可要求 → Service Worker登録 → 購読の生成 → 登録API。
+ async function enable(){
+  if(st.busy||!permission().supported)return;
+  const e=st.epoch;st.busy=true;st.msg='';paint();
+  let msg='',expired=false;
+  try{
+   await settled();
+   const cfg=st.cfg?.status===200?st.cfg:await config();
+   if(cfg.status===401)expired=true;
+   else if(cfg.status!==200)msg=MSG.unknown;
+   else{
+    st.cfg=cfg;
+    if(!cfg.available)msg=MSG.unavailable;
+    else{
+     const permitted=await Notification.requestPermission();
+     if(permitted==='denied')msg='';
+     else if(permitted!=='granted')msg=MSG.dismissed;
+     else{
+      const reg=await activated(await navigator.serviceWorker.register(WORKER,{scope:SCOPE}));
+      const old=await reg.pushManager.getSubscription();
+      if(old&&old.options?.applicationServerKey&&!same(old.options.applicationServerKey,cfg.key)){const ob=bodyOf(old);if(ob)await api('/api/ui/push/current/release',ob);await old.unsubscribe();}
+      let sub=null;
+      try{sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:cfg.key});}
+      catch(error){if(error?.name!=='InvalidStateError')throw error;const cur=await reg.pushManager.getSubscription();if(cur)await cur.unsubscribe();sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:cfg.key});}
+      st.holds=true;
+      const body=bodyOf(sub);
+      const r=body?await api('/api/ui/push/current',body):{status:400};
+      if(r.status===401)expired=true;
+      else if(r.status===200&&keys(r.json,'state')&&r.json.state==='bound')msg=MSG.enabled;
+      else if(r.status===409||r.status===400){msg=r.status===409?(r.json?.code==='limit'?MSG.limit:MSG.binding):MSG.failed;try{await sub.unsubscribe();}catch{/* 続行 */}}
+      else msg=r.status===429?MSG.throttled:MSG.unknown;
+     }
+    }
+   }
+  }catch(error){msg=error?.name==='NotAllowedError'&&Notification.permission==='denied'?'':MSG.subscribe;}
+  st.busy=false;
+  if(expired){if(e===st.epoch)st.ctx?.unauthorized();return;}
+  if(e!==st.epoch)return;
+  st.msg=msg;paint();await readState(true);
+ }
+ // 「解除」：登録API（unregister）→ ブラウザー側の unsubscribe。結果不明のときはブラウザー側の購読を残して再実行できるようにする。
+ async function disable(){
+  if(st.busy||!swOk())return;
+  const e=st.epoch;st.busy=true;st.msg='';paint();
+  let msg='',expired=false;
+  try{
+   await settled();
+   const {sub}=await localRead();
+   if(!sub)msg=MSG.none;
+   else{
+    const r=await api('/api/ui/push/current/unregister',{endpoint:sub.endpoint});
+    if(r.status===401)expired=true;
+    else if(r.status===200&&keys(r.json,'state')&&r.json.state==='unbound'){let ok=false;try{ok=await sub.unsubscribe();}catch{ok=false;}msg=ok?MSG.disabled:MSG.browser;if(ok)st.holds=false;}
+    else msg=r.status===429?MSG.throttled:r.status===400?MSG.failed:MSG.unknown;
+   }
+  }catch{msg=MSG.unknown;}
+  st.busy=false;
+  if(expired){if(e===st.epoch)st.ctx?.unauthorized();return;}
+  if(e!==st.epoch)return;
+  st.msg=msg;paint();await readState(true);
+ }
+ function bindPush(v,ctx){
+  if(st.actor!==v.actorId){st.epoch++;st.actor=v.actorId;st.shown=false;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
+  st.ctx=ctx;
+  document.querySelector('#enable-push').onclick=enable;document.querySelector('#disable-push').onclick=disable;
+  paint();
+  if(!st.shown){st.shown=true;st.checking=true;paint();enter();}
+ }
+ // 通知画面を離れたら、次に入ったときに読取し直す（定期再取得・イベント選択・フォーカス復帰では読み直さない）。進行中の操作の結果は画面へ適用しない。
+ function leave(){st.epoch++;st.shown=false;st.ctx=null;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
+ // ログアウト：サーバーのログアウトの前にブラウザー側の購読を解除する（2秒で打ち切り、失敗しても続行）。自動で再購読しない。
+ async function signOut(){
+  let timer;
+  try{await Promise.race([drop(),new Promise(r=>{timer=setTimeout(r,2000);})]);}catch{/* 失敗しても続行 */}
+  clearTimeout(timer);st.holds=false;leave();st.actor=null;
+ }
+ // ログイン成功後：購読が残っていれば（許可は求めない）release→unsubscribe。失敗しても続行。
+ function afterLogin(){
+  cleanup=(async()=>{try{if(!swOk())return;const {sub}=await localRead();if(!sub)return;try{const b=bodyOf(sub);if(b)await api('/api/ui/push/current/release',b);}catch{/* 続行 */}await sub.unsubscribe();}catch{/* 続行 */}})();
+  return cleanup;
+ }
+ // セッション失効（401）：この画面が把握している購読があればブラウザー側から外す（サーバー側の行は次のログインのreleaseか失効整理で消える）。
+ function sessionLost(){if(!st.holds)return;st.holds=false;leave();cleanup=drop().catch(()=>{});}
+ function permission(){try{const supported=isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&typeof Notification!=='undefined';const p=typeof Notification==='undefined'?'unsupported':Notification.permission;return{supported,state:['granted','denied','default'].includes(p)?p:'unsupported'};}catch{return{supported:false,state:'unsupported'};}}
+ function render(v,ctx){const {app,esc,dateText,select}=ctx,device=permission(),value=v.selected;
+ app.innerHTML=`<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / この端末の通知設定</div><section class="panel notification-device" id="push-device"><h1>通知管理</h1><h2>通知許可設定</h2><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details open><summary>スマートフォンでの利用</summary><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p></section></div><section class="panel notification-definitions" data-actor="${esc(v.actorId)}"><h2>通知事項の定義</h2><p class="tiny muted">通知許可はこの端末の設定、通知事項はイベント管理者が定義する内容です。既存メール通知は置き換えません。</p><ul><li>開催通知：開場日時があれば開場、なければ開始の120分前</li><li>準備通知：直前パートの実開始時。直前パートがない場合は準備開始の10分前</li><li>管理者からの任意通知：参加登録者のメッセージボックスへ</li></ul><h2>本人のイベント別開始通知</h2><p>閲覧できる曲・進行・開場の実開始を知らせる本人設定です。参加登録や端末の通知許可とは別で、既定はOFFです。有効化前の開始は遡って通知しません。</p><label>イベント<select id="notification-event"><option value="">イベントを選択</option>${v.events.map(e=>`<option value="${esc(e.id)}" ${value?.id===e.id?'selected':''}>${esc(e.title)}</option>`).join('')}</select></label>${v.events.length?'':'<p id="notification-empty">閲覧できるイベントはありません。</p>'}<div id="notification-selection">${value?`<article class="notification-event-definition"><h3>${esc(value.title)}</h3>${value.rules.map(r=>`<p data-notification-rule="${r.kind}"><strong>${r.kind==='OpeningReminder'?'開催通知':'曲準備通知'}</strong> <span class="badge">${r.configured?(r.enabled?'有効':'無効'):'未設定（OFF）'}</span></p>`).join('')}<p class="tiny muted">上は保存済み管理ルールの有効状態です。配信・予約の稼働確認ではありません。</p>${value.canManage?'<button id="edit-notification-rules" disabled>このイベントの通知事項を編集</button><p class="tiny muted">管理者の定義・編集・保存は未接続です。</p>':''}<h3>本人の開始通知</h3>${value.parts.map(p=>`<label class="inline" data-notification-part="${esc(p.id)}"><input type="checkbox" disabled ${p.enabled?'checked':''}><span>${esc(p.title)} <small>${esc(dateText(p.start))}（予定） / ${p.enabled?'ON':'OFF'}</small></span></label>`).join('')||'<p>開始通知の対象パートはありません。</p>'}<p class="tiny muted">本人の保存済み設定を参照しています。ON/OFFの保存・Push配信はまだ接続していません。予定時刻の表示は実開始・送信実績ではありません。</p></article>`:'<p>イベントを選択すると本人の保存済み設定を表示します。</p>'}</div></section>`;
+ app.querySelector('#notification-event').onchange=e=>select(e.target.value||null);
+ bindPush(v,ctx);
+ }
+ return Object.freeze({valid,render,permission,leave,signOut,afterLogin,sessionLost});
 })();

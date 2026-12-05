@@ -208,7 +208,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 通知管理の現在ブラウザー・本人設定参照
 
-[通知管理参照の契約と未接続範囲](NOTIFICATION-READ-CONNECTION.ja.md)。採用した通知許可と通知事項の2区画に、実際のブラウザー許可表示と本人の閲覧可能イベント別開始通知を接続する。許可済みと購読・本人紐付け済みを混同せず、秘密の購読情報を取得しない。保存ON/OFFと未設定、予定と実開始を区別する。購読登録・解除・本人設定保存・管理者編集・実配信は後続で、全UI完成とはしない。旧通知URLも同じ入口へ接続する。
+[通知管理参照の契約と未接続範囲](NOTIFICATION-READ-CONNECTION.ja.md)。採用した通知許可と通知事項の2区画に、実際のブラウザー許可表示と本人の閲覧可能イベント別開始通知を接続する。許可済みと購読・本人紐付け済みを混同せず、サーバーの参照は秘密の購読情報を読まない（このブラウザーの購読の読取・有効化・解除は[WP24 PR④](PUSH-DEVICE-CONNECTION.ja.md#push許可uiservice-workerログインログアウト連携wp24-pr④)）。保存ON/OFFと未設定、予定と実開始を区別する。本人設定保存・管理者編集・実配信は後続で、全UI完成とはしない。旧通知URLも同じ入口へ接続する。
 
 ## 招待登録の接続
 
@@ -415,3 +415,7 @@ node scripts/ui-inventory-browser.cjs
 ## 本人の開始通知の保存API（WP24 PR③）
 
 [開始通知の保存](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知の保存apiwp24-pr③)。`POST /api/ui/events/{id}/notifications/starts/{rowId}`（`{enabled:bool}`→`{enabled, version}`）を `MapSemEventCreation` の中の `MapSemStartNotifications`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続）**。可視判定・時刻表は通知の読取と共通化（`NotificationReader.IsVisible`／`LoadTimetableAsync`。読取の挙動は不変）。見えないイベント・不存在・時刻表にないパートは同一の404。行なし＆OFFは行を作らず、ONは `Version=1`＋Armed設定、値違いは条件付きUPDATE（OFFでArmed 2列null）。Push購読が無くても保存でき、監査・ログ・実Push送信はない。検査は `tests/Sem.Push.Checks`。開始通知checkboxの有効化（PR⑤）・解除（PR②）・UI・実機確認は未接続・未実施。
+
+## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）
+
+[Push許可UIの接続](PUSH-DEVICE-CONNECTION.ja.md#push許可uiservice-workerログインログアウト連携wp24-pr④)。通知管理画面の「このブラウザーの通知を有効にする／解除」を PR①②のAPI へ接続した（UI・service workerだけ。サーバーAPI・`Program.cs`・migration・`wwwroot` は変更なし）。許可要求・SW登録（`/push-worker`・scope `/sem-push/`）・購読の生成は**有効化ボタンを押した時だけ**（ページ読込・ログイン・遷移・7.5秒の再取得・イベント選択では呼ばない）。購読の読取（`getRegistration`→`getSubscription`→購読があれば `status`）は画面に入った時と操作直後だけ。ログアウトはサーバーのログアウトの前に `unsubscribe()`（2秒で打ち切り）、ログイン成功後は残った購読を `release`→`unsubscribe`（許可は求めず自動再購読もしない）。service worker（`ProductUI/push-worker.js`）は `push` で固定の汎用文言を表示し `notificationclick` で `/` を開くだけ（payload・キャッシュ・fetchなし）。テストボタンは置かない。検査は `scripts/push-browser.cjs`（`SEM_FOCUSED_PUSH`、CIは `acceptance-browser-progress`）と `tests/Sem.Push.Checks`（SWの配信）。開始通知のチェックボックス（PR⑤）・manifest・実Push送信（WP25）・実機確認は未接続・未実施。
