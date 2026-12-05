@@ -1788,4 +1788,44 @@ assert 'ManualNotificationService.SentAction' in (web/'Runtime/EventAuditReader.
 _mc=(root/'tests/Sem.EventAdmin.Checks/ManualNotificationChecks.cs').read_text()
 assert 'ManualNotificationChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and 'recipientLimit' in _mc and 'noRecipients' in _mc and 'm_fail_msg' in _mc and 'ManualNotificationPushAdmission' in _mc and '/api/ui/messages/' in _mc and 'Task.WhenAll' in _mc and 'new ManualNotificationInput(' in _mc  # 検査：上限・0人・Tx失敗・Push不使用・MessageReader・並列・Tx内の権限再確認
 assert '# 管理者の任意通知の接続' in (root/'docs/ui/MANUAL-NOTIFICATION-CONNECTION.ja.md').read_text() and '## 管理者の任意通知API（WP25 PR③）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
+# WP25 PR⑤：Push送信基盤と任意通知のPush配信（サーバーのみ・Program.cs／UI／wwwroot／migrationは変更なし）。外部送信は IPushSender の背後（HttpPushSender）だけ。秘密・endpointをログ・監査・例外へ出さない。
+def _strip(path):
+    return ''.join(l for l in path.read_text().splitlines(True) if not l.strip().startswith('//'))
+_dl=web/'Runtime/Delivery'
+_names=('IPushSender.cs','PushVapid.cs','HttpPushSender.cs','ManualPushPlanner.cs','NotificationWorker.cs','PushDeliveryServiceCollectionExtensions.cs')
+_c={n:_strip(_dl/n) for n in _names}
+_all=''.join(_c.values())
+assert all(w not in _all for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder'))  # ログ・出力なし／時刻はTimeProviderだけ／設定はIConfiguration経由
+assert 'TimeProvider clock' in _c['NotificationWorker.cs'] and 'clock.GetUtcNow()' in _c['NotificationWorker.cs'] and 'new PeriodicTimer(TimeSpan.FromSeconds(Period), clock)' in _c['NotificationWorker.cs'] and 'TimeProvider clock' in _c['HttpPushSender.cs'] and 'clock.GetUtcNow()' in _c['HttpPushSender.cs']
+_http=_c['HttpPushSender.cs']
+assert all(w in _http for w in ('AllowAutoRedirect = false','UseProxy = false','UseCookies = false','ConnectTimeout','Timeout = timeout','ConnectCallback = ConnectAsync','HttpCompletionOption.ResponseHeadersRead','new ByteArrayContent([])','"vapid t="','"TTL"','"Urgency"','CreateJwt(uri.GetLeftPart(UriPartial.Authority)'))  # 不追従・タイムアウト・payloadなし・VAPID形式
+assert all(w not in _http for w in ('ReadAsString','ReadAsByteArray','ReadAsStream','.Content.Read','ServerCertificateCustomValidationCallback','DangerousAccept','IPAddress.Loopback','Aes','HKDF','ECDiffieHellman','Encrypt'))  # 応答本文は読まない・証明書検証を外さない・暗号化（payload）は実装しない
+assert _http.index('policy.AllowsEndpoint(target.Endpoint)')<_http.index('http.SendAsync(') and 'policy.AllowsAddress(a)' in _http and 'PushAddressBlockedException' in _http  # 送信直前にendpointを再検証・接続先アドレスも検査（SSRF）
+assert 'PushDeviceRules.IsAllowedEndpoint(endpoint)' in _http and 'public static bool IsAllowedEndpoint(string text) => Endpoint(text);' in (web/'Runtime/PushDeviceRules.cs').read_text()  # 登録時と同じ許可規則
+assert 'PushTarget(redacted)' in _c['IPushSender.cs'] and 'PushVapidSettings(redacted)' in _c['PushVapid.cs'] and 'FixedTimeEquals' in _c['PushVapid.cs'] and 'DSASignatureFormat.IeeeP1363FixedFieldConcatenation' in _c['PushVapid.cs'] and 'ES256' in _c['PushVapid.cs'] and 'JwtLifetimeSeconds = 3600' in _c['PushVapid.cs']  # 値を出さない・ES256・exp≤12時間
+_srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix()]
+_http_users=[p.relative_to(root).as_posix() for p in _srcs if any(w in p.read_text() for w in ('HttpClient','SocketsHttpHandler','HttpRequestMessage','WebRequest','TcpClient'))]
+assert _http_users==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs']  # 外部送信は HttpPushSender だけ（Runtimeの他の場所からHTTP送信しない）
+_impls=[p.relative_to(root).as_posix() for p in _srcs if ': IPushEndpointPolicy' in p.read_text()]
+assert _impls==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs'] and ': IPushSender' in _c['HttpPushSender.cs'] and 'LoopbackTestPolicy' not in _all and 'IPushEndpointPolicy' not in _c['PushDeliveryServiceCollectionExtensions.cs']  # 本番のendpoint規則は ProductionPushEndpointPolicy だけ。検査用のloopback許可は tests 内だけで、本番のDI登録から到達できない
+_di=_c['PushDeliveryServiceCollectionExtensions.cs']
+assert 'new HttpPushSender(settings, sp.GetRequiredService<TimeProvider>())' in _di and 'new DisabledPushSender()' in _di and _di.count('AddHostedService(')==1 and 'PushVapidSettings.Load(name => configuration[name])' in _di
+assert 'services.AddSemPushDelivery();' in (web/'Runtime/EventDetailEndpoints.cs').read_text() and all(w not in program for w in ('PushDelivery','NotificationWorker','IPushSender','Delivery'))  # 登録は AddSemEventReads の中だけ（Program.cs・demoは変更なし）
+_w=_c['NotificationWorker.cs']
+assert all(w in _w for w in ('Period = 30','ClaimMax = 50','SendConcurrency = 20','MaxAttempts = 5','LeaseSeconds = 120','BackoffSeconds = [60, 300, 900, 3600]','MaxDegreeOfParallelism = SendConcurrency'))
+assert _w.count('d.Claim == claim')==2 and _w.count('d.State == Claimed && d.Claim == claim')==2 and 'ExecuteUpdateAsync' in _w and 'BeginTransaction(deferred: false)' in _w  # claimが一致する行だけを確定。Goneは同じTx（BEGIN IMMEDIATE）
+assert all(w in _w for w in ('NotificationReader.IsVisible(','u.EmailConfirmed','user.SecurityStamp','RevokedAuthSessions','ManualPushPlanner.Fingerprint(','activation is not { Enabled: true }','admission.Epoch != activation.Epoch','unix >= row.ExpiresAt'))  # 送信直前の再確認
+_a=_w[_w.index('new Audit {'):_w.index('new Audit {')+260]
+assert 'Endpoint' not in _a and 'Auth' not in _a.replace('AuditGone','') and 'ExecuteDeleteAsync' in _w  # Goneの監査は端末Idだけ
+_p=_c['ManualPushPlanner.cs']
+assert 'AdmissionSeconds = 600' in _p and 'activation is not { Enabled: true }) return;' in _p and 'Endpoint =' not in _p and 'P256dh' not in _p and '.Auth' not in _p  # OFFなら何も作らない・端末の秘密を複製しない
+_svc=(web/'Runtime/ManualNotificationService.cs').read_text()
+assert _svc.count('await ManualPushPlanner.AdmitAsync(db, operationId, recipients, now, ct);')==1 and _svc.index('new ManualNotificationRecipient {')<_svc.index('ManualPushPlanner.AdmitAsync(')<_svc.index('return new(ManualNotificationStatus.Ok, recipients.Length')  # 受付は送信Txの中・宛先の記録の後（ロールバックされれば何も残らない）
+for _f in ('tests/Sem.Notification.Checks/HttpSenderChecks.cs','tests/Sem.Notification.Checks/WorkerChecks.cs','tests/Sem.Notification.Checks/Harness.cs'):
+    assert (root/_f).exists()
+_t=(root/'tests/Sem.Notification.Checks/WorkerChecks.cs').read_text()+(root/'tests/Sem.Notification.Checks/HttpSenderChecks.cs').read_text()
+assert all(w in _t for w in ('Task.WhenAll','RetryLimit','Deactivated','NotVisible','Stamp','Session','DeviceChanged','PushSendOutcome.Gone','PushSendOutcome.NotConfigured','ON前に送られた通知','AllowAutoRedirect' if False else 'リダイレクトは追従せず','ES256','DNS rebinding','CREATE TRIGGER'))  # 検査の網羅
+assert 'HostedService' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'AddHostedService' not in (root/'tests/Sem.Notification.Checks/Harness.cs').read_text() and 'ILogger' not in _t  # 検査のHarnessはHostedServiceを登録せず RunOnceAsync を直接呼ぶ
+assert '# Push配信の接続' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text() and '## Push配信（WP25 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
+assert 'tests/Sem.Notification.Checks' in (root/'.github/workflows/main-integration.yml').read_text()
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

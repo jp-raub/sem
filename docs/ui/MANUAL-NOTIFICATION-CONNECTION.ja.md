@@ -1,11 +1,11 @@
 # 管理者の任意通知の接続
 
-mockの `event-operations.js`（イベント画面の管理者「参加者への通知」）の「任意の通知を作成」を、製品の保存へ接続するための契約。**WP25 PR③はサーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。UIは[PR④](#ui接続wp25-pr④)で接続した。通知は**受信箱（`Messages`）だけ**で、Push・メールは送らない。
+mockの `event-operations.js`（イベント画面の管理者「参加者への通知」）の「任意の通知を作成」を、製品の保存へ接続するための契約。**WP25 PR③はサーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。UIは[PR④](#ui接続wp25-pr④)で接続した。通知は**受信箱（`Messages`）が基本**で、メールは送らない。Pushは**WP25 PR⑤でサーバー側だけ接続**した（Activation がONのときだけ。既定はOFF。[Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md)）。**UIの文言（「Push通知は送りません」等）は次のPRで実挙動に合わせる必要がある。**
 
 ## 範囲
 
 - 本PR：プレビュー・送信・履歴の3API、サービス、検査、静的検査、文書。
-- 含まない：UI、Push配信（休眠の `ManualNotificationPush*` の Activation／Admission／Preparation／Delivery は使わない。`PushState` は `Pending` のまま）、予約送信、宛先の個別選択、取消、既読・到達の保証。
+- 含まない（PR③の時点）：UI、Push配信（休眠の `ManualNotificationPush*` は使わなかった。PR⑤で接続：[Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md)。`PushState` は `Pending` のまま）、予約送信、宛先の個別選択、取消、既読・到達の保証。
 - 新しい表・migrationはない。休眠テーブル `ManualNotificationOperations`／`ManualNotificationRecipients` を使う。
 
 ## API（実認証モードだけ。`MapSemEventCreation` → `MapSemManualNotifications`。demoには存在しない）
@@ -101,4 +101,4 @@ mockの `event-operations.js`（イベント画面の管理者「参加者への
 
 ## 未実施・後続
 
-Push配信、予約通知（開催・準備）、実機・公開環境・人の受入。受信箱への実際の到達（受信者側の表示）はこの検査では確認しない（サーバー側は `ManualNotificationChecks` が `MessageReader` で確認）。
+Push配信の実端末への到達（PR⑤でサーバー側は接続済み。実VAPID鍵・実送信・実機はユーザー作業）、予約通知（開催・準備）、実機・公開環境・人の受入。受信箱への実際の到達（受信者側の表示）はこの検査では確認しない（サーバー側は `ManualNotificationChecks` が `MessageReader` で確認）。

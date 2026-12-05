@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
 using Sem.Web.Core;
 using Sem.Web.Data;
+using Sem.Web.Runtime.PushDelivery;
 namespace Sem.Web.Runtime;
 
 public enum ManualNotificationStatus { Ok, Unauthorized, NotFound, NoRecipients, Conflict, Failed }
@@ -77,7 +78,7 @@ public static class ManualNotificationRules
 /// 送信は BEGIN IMMEDIATE の1トランザクション：操作者・担当権限の再確認 → 冪等照合 → 宛先の確定（0人は <c>NoRecipients</c>、上限超は409 recipientLimit）→
 /// 操作1行＋Audits1行 → 受信箱（<see cref="InboxNotifications"/> 経由・Id決定的）→ 宛先ごとの記録 → コミット。途中失敗は全体を巻き戻し、何も残らない。
 /// 冪等性（migrationなし）：<c>Audits.Id = "mnt:" + H(操作者|イベント|requestId) + ":" + H(要求の正規形)</c>、操作Id＝<c>"mno:" + H(同上)</c>。同じ requestId・同じ内容の再送は保存済みの結果を返し（再作成しない）、内容違いは409 requestId。
-/// 監査 <c>ManualNotificationSent</c> は種別とイベントIDだけ（件名・本文・宛先は書かない）。メール・宛先個人情報は応答・ログへ出さない。Pushは使わない（<c>PushState</c> は <c>Pending</c> のまま休眠）。
+/// 監査 <c>ManualNotificationSent</c> は種別とイベントIDだけ（件名・本文・宛先は書かない）。メール・宛先個人情報は応答・ログへ出さない。Push配信の受付は <see cref="ManualPushPlanner"/> に任せる（同じトランザクション。Activation がOFFなら何も作らない。<c>PushState</c> は <c>Pending</c> のまま）。
 /// </summary>
 public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvider clock)
 {
@@ -219,6 +220,8 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
             db.Set<ManualNotificationRecipient>().Add(new ManualNotificationRecipient { Id = InboxNotifications.Id(NotificationKind, operationId, userId), OperationId = operationId, EventId = eventId, UserId = userId });
         if (await db.SaveChangesAsync(ct) != recipients.Length) throw new Abort(new(ManualNotificationStatus.Failed));
         db.ChangeTracker.Clear();
+        // ---- Push配信の受付（WP25 PR⑤）：Activation が ON のときだけ、同じトランザクション内で Admission・Preparation・Delivery を作る（OFFなら何も作らない）。
+        await ManualPushPlanner.AdmitAsync(db, operationId, recipients, now, ct);
         return new(ManualNotificationStatus.Ok, recipients.Length, new ManualNotificationSent(operationId, recipients.Length, Iso(now)));
     }
 }

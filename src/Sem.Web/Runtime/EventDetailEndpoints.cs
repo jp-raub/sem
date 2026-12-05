@@ -3,10 +3,11 @@ using System.Threading.RateLimiting;
 using Microsoft.Extensions.Options;
 using Sem.Authentication;
 using Sem.Web.Data;
+using Sem.Web.Runtime.PushDelivery;
 namespace Sem.Web.Runtime;
 public static class EventDetailEndpoints {
  public const string ReadPolicy="sem-event-read";
- public static void AddSemEventReads(this IServiceCollection services){services.AddSemEventEntry();services.AddSemCheckinQr();services.AddSemReceptionList();services.AddSemProgress();services.AddRateLimiter(o=>o.AddPolicy(ReadPolicy,c=>RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString()??"unknown",_=>new FixedWindowRateLimiterOptions{PermitLimit=180,Window=TimeSpan.FromMinutes(1),QueueLimit=0})));}
+ public static void AddSemEventReads(this IServiceCollection services){services.AddSemEventEntry();services.AddSemCheckinQr();services.AddSemReceptionList();services.AddSemProgress();services.AddSemPushDelivery();services.AddRateLimiter(o=>o.AddPolicy(ReadPolicy,c=>RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString()??"unknown",_=>new FixedWindowRateLimiterOptions{PermitLimit=180,Window=TimeSpan.FromMinutes(1),QueueLimit=0})));}
  public static void MapSemEventDetail(this WebApplication app){
   async Task<IResult> Read(HttpContext context,ApplicationDbContext db,IOptions<IdentityOptions> identity,TimeProvider clock,string id,bool image){
    if(context.Request.QueryString.HasValue||id.Length is <1 or >128)return Results.BadRequest();
