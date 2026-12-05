@@ -23,7 +23,7 @@ window.SemEventView=(()=>{
  function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value}));}catch{}}
  const duration=(n,style)=>{if(style==='colon')return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;const m=Math.floor(n/60),s=n%60;return s?`${m}分${String(s).padStart(2,'0')}秒`:m>=60?`${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`:`${m}分`;};
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
-  const snap=enSnap(),cks=ckSnap()||pgSnap();clearTransient();
+  const snap=enSnap(),cks=ckSnap()||pgSnap()||nxSnap();clearTransient();
   if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
   const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
@@ -45,7 +45,7 @@ window.SemEventView=(()=>{
   const buttons=[...app.querySelectorAll('[data-event-tab]')];function activate(value,save){for(const b of buttons){const active=b.dataset.eventTab===value;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;const panel=document.getElementById(b.getAttribute('aria-controls'));panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));}if(save)remember(userId,v.id,value);}
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key;const people=[...v.participants].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th></tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a></td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${people.length?'':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}roster();
-  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -169,7 +169,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -1208,7 +1208,7 @@ window.SemEventView=(()=>{
  // タブ・パネルの共通操作（チェックインのタブと同じ並びの中で、選択は常に1つだけ）。
  function opsDeactivate(app,keep){
   for(const b of app.querySelectorAll('[data-event-tab],[data-ops-tab]')){if(b===keep)continue;b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
-  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;}
+  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;}
  function opsKeys(app){
   const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
@@ -1246,7 +1246,7 @@ window.SemEventView=(()=>{
   const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
   const tab=el('button',{type:'button',role:'tab','data-ops-tab':'progress',id:prefix+'-progress-tab','aria-controls':prefix+'-progress-panel','aria-selected':'false'},'当日進行');tab.tabIndex=-1;
   const pane=el('section',{class:'panel operations-pane','data-ops-pane':'progress',id:prefix+'-progress-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
-  nav.append(tab);layout.after(pane);c.tab=tab;c.pane=pane;
+  nav.insertBefore(tab,nav.querySelector('[data-ops-tab="messages"]'));layout.after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(pg===c&&c.active)pgShow(c,false);});
   tab.onclick=()=>{pgShow(c,true);pgPaint(c);if(!c.loading&&!pgBusy(c)&&(c.error||!c.data||Date.now()-c.at>=pgEvery(c)))pgLoad();};
   opsKeys(app);if(c.active)pgShow(c,true);return true;}
@@ -1771,6 +1771,152 @@ window.SemEventView=(()=>{
   c.table.innerHTML=`<thead><tr><th>表示名／読み</th><th>申込状況</th><th>受付</th><th>直近QR読取り</th><th>受付完了の記録</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="6">一致する参加登録者がいません</td></tr>'}</tbody>`;}
  window.addEventListener('pagehide',()=>ckReset());
  window.addEventListener('hashchange',()=>{if(ck&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(ck.eventId))ckReset();});
+ // ---- 管理者の任意通知（WP25 PR④）。イベント詳細の「参加者への通知」タブ（mockの data-ops-tab="messages"）へ、任意通知のAPIを接続する。 ----
+ // GET /api/ui/events/{id}/notifications/manual（送信履歴。タブを最初に開いたときの1回だけ。定期再取得には入れない）、POST …/manual/preview（宛先人数。確認モーダルを開いたときだけ）、POST …/manual（送信）。
+ // 全体管理者または担当管理者（詳細の canManage）にだけタブを出し、一般ユーザー・非担当にはタブもAPI呼出しも出さない。通知は受信箱へ届けるだけ（Push・メールは送らない。既読・到達は保証しない）。
+ // 件名（1〜80字。改行不可）・本文（1〜2000字。前後の空白を除く）を送信前に検査し、確認モーダルで宛先人数を示してから送る。requestId はクライアントで作り、同じ内容の再試行（結果不明など）だけ同じ値で再送する（サーバーが冪等に扱う）。
+ // 失敗時は入力を残し、成功を応答で確認するまで成功とは表示しない。成功したら履歴へ応答から即時に反映する（履歴の再取得はしない）。入力・送信内容はこのクロージャのメモリだけに置き、DOM属性・URL・console・端末ストレージへ出さない。
+ const NX_BODY=/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/,NX_TITLE=/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/,NX_FIELDS=['manual-notify-title','manual-notify-body'];
+ const NX_INFO='宛先は、このイベントの現在の参加登録者（演奏・観覧）のうち、有効でメール確認済みの利用者です。通知は受信箱へ届けるだけで、Push通知・メールは送りません。既読や到達は保証しません。';
+ let nx=null,nxm=null;
+ const nxLen=s=>[...s].length;
+ function nxCheck(t,b){
+  const title=String(t).trim(),body=String(b).replace(/\r\n/g,'\n').trim();
+  if(title==='')return{error:'件名を入力してください。'};
+  if(body==='')return{error:'本文を入力してください。'};
+  if(nxLen(title)>80)return{error:'件名は80文字までです（現在'+nxLen(title)+'文字）。'};
+  if(nxLen(body)>2000)return{error:'本文は2000文字までです（現在'+nxLen(body)+'文字）。'};
+  if(NX_TITLE.test(title)||(title.isWellFormed&&!title.isWellFormed()))return{error:'件名に改行や使えない文字が含まれています。'};
+  if(NX_BODY.test(body)||(body.isWellFormed&&!body.isWellFormed()))return{error:'本文に使えない文字が含まれています（改行は使えます）。'};
+  return{title,body};}
+ function nxHist(b){
+  if(!ckKeys(b,'notifications,truncated')||!Array.isArray(b.notifications)||b.notifications.length>50||typeof b.truncated!=='boolean')return null;
+  for(const x of b.notifications)if(!ckKeys(x,'body,id,recipientCount,sentAt,title')||typeof x.id!=='string'||x.id===''||x.id.length>200||typeof x.title!=='string'||x.title===''||typeof x.body!=='string'||x.body===''||!Number.isSafeInteger(x.recipientCount)||x.recipientCount<1||x.recipientCount>1000||typeof x.sentAt!=='string'||!Number.isFinite(Date.parse(x.sentAt)))return null;
+  return b;}
+ const nxSentOk=b=>ckKeys(b,'id,recipientCount,sentAt')&&typeof b.id==='string'&&b.id!==''&&b.id.length<=200&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=1&&b.recipientCount<=1000&&typeof b.sentAt==='string'&&Number.isFinite(Date.parse(b.sentAt));
+ const nxPreviewOk=b=>ckKeys(b,'recipientCount,recipientMax')&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=0&&b.recipientCount<=100000&&Number.isSafeInteger(b.recipientMax)&&b.recipientMax>=1&&b.recipientMax<=100000;
+ function nxReset(){nxClose(true);if(nx){nx.controller?.abort();nx.tab?.remove();nx.pane?.remove();nx=null;}}
+ function nxHold(){if(nxm?.busy)return true;if(!nx)return false;const a=document.activeElement;if(!a||!NX_FIELDS.includes(a.id))return false;return nx.composing||Date.now()-nx.touched<EN_IDLE;}
+ function nxSnap(){const a=document.activeElement;if(!nx||!a||!NX_FIELDS.includes(a.id))return null;let s=null,e=null,d='none';try{s=a.selectionStart;e=a.selectionEnd;d=a.selectionDirection||'none';}catch{}return{sel:'#'+a.id,s,e,d,nx:true};}
+ function nxMount(v,options,editing,snap){
+  const key=options.userId+'|'+v.id;
+  if(!v.canManage){nxReset();return;}
+  if(!nx||nx.key!==key){nxReset();nx={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,title:'',body:'',req:null,items:null,truncated:false,loading:false,error:false,editing:false,touched:0,composing:false,controller:null,note:'',noteKind:''};}
+  const c=nx;c.options=options;c.editing=!!editing;
+  if(c.hidden)return;
+  nxBuild(options.app);
+  if(snap&&snap.nx){const f=options.app.querySelector(snap.sel);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});try{if(typeof snap.s==='number')f.setSelectionRange(snap.s,snap.e,snap.d);}catch{}c.touched=t;}}}
+ function nxBuild(app){
+  const c=nx,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!nav||!layout)return;
+  const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
+  const tab=el('button',{type:'button',role:'tab','data-ops-tab':'messages',id:prefix+'-messages-tab','aria-controls':prefix+'-messages-panel','aria-selected':'false'},'参加者への通知');tab.tabIndex=-1;
+  const pane=el('section',{class:'panel operations-pane','data-ops-pane':'messages',id:prefix+'-messages-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
+  const field=(tag,id,name,label)=>{const l=el('label'),cap=el('span',{class:'compact-caption'},label),i=el(tag,{id,name,autocomplete:'off'});cap.append(el('span',{class:'field-status required'},'必須'));if(tag==='textarea')i.rows=6;i.value=id===NX_FIELDS[0]?c.title:c.body;
+   for(const t of ['focus','keydown','input','compositionstart','compositionend'])i.addEventListener(t,()=>{if(nx!==c)return;if(t==='compositionstart')c.composing=true;else if(t==='compositionend')c.composing=false;c.touched=Date.now();});
+   i.addEventListener('input',()=>{if(nx!==c)return;if(id===NX_FIELDS[0])c.title=i.value;else c.body=i.value;if(c.note){c.note='';c.noteKind='';}nxNote();nxCount();});
+   l.append(cap,i,el('small',{class:'tiny muted',id:id+'-count'}));return l;};
+  const open=el('button',{type:'button',id:'manual-notify-open'},'内容を確認して送信');open.onclick=nxOpen;if(c.editing){open.disabled=true;open.title='編集中は使用できません';}
+  const form=el('div',{id:'manual-notify-form'}),actions=el('div',{class:'actions'});actions.append(open);
+  form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),actions,el('p',{id:'manual-notify-status','aria-live':'polite'}));
+  pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の予約通知の自動送信は未接続です。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}));
+  nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
+  for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(nx===c&&c.active)nxShow(false);});
+  opsKeys(app);
+  tab.onclick=()=>{nxShow(true);nxPaint();if(!c.loading&&c.items===null)nxLoad();};
+  nxNote();nxCount();nxPaint();if(c.active)nxShow(true);}
+ function nxShow(on){
+  const c=nx;if(!c||!c.tab)return;
+  if(on)opsDeactivate(c.options.app,c.tab);
+  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
+ function nxGone(c){const was=c.active,app=c.options.app;c.hidden=true;c.items=null;c.active=false;c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ function nxCount(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#manual-notify-title-count'),b=c.pane.querySelector('#manual-notify-body-count');if(t)t.textContent=nxLen(c.title.trim())+' / 80文字';if(b)b.textContent=nxLen(c.body.replace(/\r\n/g,'\n').trim())+' / 2000文字';}
+ function nxNote(){const c=nx;const p=c?.pane?.querySelector('#manual-notify-status');if(!p)return;p.textContent=c.note;p.className=c.noteKind==='error'?'error':'tiny muted';p.setAttribute('role',c.noteKind==='error'?'alert':'status');}
+ function nxSync(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#'+NX_FIELDS[0]),b=c.pane.querySelector('#'+NX_FIELDS[1]);if(t&&t.value!==c.title)t.value=c.title;if(b&&b.value!==c.body)b.value=c.body;nxNote();nxCount();nxPaint();}
+ function nxPaint(){
+  const c=nx;if(!c?.pane)return;const box=c.pane.querySelector('#manual-notify-history');if(!box)return;const el=rqEl,nodes=[];
+  if(c.items===null){
+   if(c.error){const b=el('button',{type:'button',id:'retry-manual-notify-history'},'再読み込み');b.onclick=()=>{if(nx===c&&!c.loading)nxLoad();};nodes.push(el('p',{role:'alert'},'送信履歴を読み込めませんでした。空とは限りません。通信状態を確認して、もう一度お試しください。'),b);}
+   else nodes.push(el('p',{role:'status'},c.loading?'送信履歴を読み込んでいます。':'「参加者への通知」を開くと送信履歴を読み込みます。'));}
+  else if(!c.items.length)nodes.push(el('p',{role:'status'},'送信履歴はまだありません。'));
+  else{
+   const wrap=el('div',{class:'table-wrap'}),table=el('table',{id:'manual-notify-table'}),head=el('thead'),hr=el('tr');for(const h of ['件名・本文','宛先','送信日時'])hr.append(el('th',{},h));head.append(hr);table.append(head);
+   const body=el('tbody');for(const x of c.items){const tr=el('tr',{'data-manual-notify-row':''}),td=el('td');td.append(el('strong',{},x.title),el('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},x.body));tr.append(td,el('td',{},x.recipientCount+'人'),el('td',{},ckDate(x.sentAt)));body.append(tr);}
+   table.append(body);wrap.append(table);nodes.push(wrap);
+   if(c.truncated)nodes.push(el('p',{class:'tiny muted'},'新しい順に最大50件を表示しています。'));
+   nodes.push(el('p',{class:'tiny muted'},'宛先人数は送信時点の人数です。受信箱へ届けた記録で、既読や到達を示すものではありません。'));}
+  box.replaceChildren(...nodes);}
+ async function nxLoad(){
+  const c=nx;if(!c||c.loading||c.hidden)return;c.loading=true;c.error=false;c.controller=new AbortController();nxPaint();
+  let r;try{const res=await fetch('/api/ui/events/'+encodeURIComponent(c.eventId)+'/notifications/manual',{cache:'no-store',credentials:'same-origin',signal:c.controller.signal});r={status:res.status};if(res.status===200){const t=await res.text();r.data=t.length<=400000?nxHist(JSON.parse(t)):null;}}catch{r={status:0};}
+  if(nx!==c)return;c.loading=false;
+  if(r.status===401){const o=c.options;nxReset();o.unauthorized?.();return;}
+  if(r.status===403||r.status===404){nxGone(c);return;}
+  if(r.status===200&&r.data){c.items=r.data.notifications;c.truncated=r.data.truncated;c.error=false;}else c.error=true;
+  nxPaint();}
+ function nxOpen(){
+  const c=nx,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!d||d.open||nxm||mnModal||scModal||cnModal||rqModal||peModal||overviewSave.busy)return;
+  const v=nxCheck(c.title,c.body);
+  if(v.error){c.note=v.error;c.noteKind='error';nxNote();const f=c.pane.querySelector('#'+(v.error.startsWith('件名')?NX_FIELDS[0]:NX_FIELDS[1]));f?.focus();return;}
+  c.note='';c.noteKind='';nxNote();
+  c.options.notice('参加者への通知の確認','');
+  const m=nxm={ctx:c,title:v.title,body:v.body,phase:'preview',count:null,max:null,busy:false,dead:false,unknown:false,error:''};
+  d.dataset.manualNotify='confirm';nxFill(m);nxPreview(m);}
+ function nxFill(m){
+  const d=document.querySelector('#dialog');if(nxm!==m||!d?.open)return;
+  const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
+  document.querySelector('#modal-error').textContent=m.error;
+  cancel.hidden=false;cancel.textContent='戻る';cancel.onclick=()=>{if(!m.busy)d.close();};
+  document.querySelector('#dialog-title').textContent='参加者への通知の確認';
+  const text=el('div',{id:'manual-notify-confirm-text'});text.append(el('strong',{},m.title),el('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},m.body));
+  let count,label,off=m.busy;
+  if(m.dead){count='このイベントの通知を送れなくなりました。送信していません。';label='閉じる';}
+  else if(m.phase==='preview'){count='宛先の人数を確認しています。';label='確認しています';off=true;}
+  else if(m.phase==='previewFailed'){count='宛先の人数を確認できませんでした。送信していません。';label='宛先の人数を確認し直す';}
+  else if(m.phase==='blocked'){count=m.count===0?'宛先がいません。送信できません。':'宛先が上限（'+m.max+'人）を超えています。送信できません。';label='閉じる';}
+  else{count='宛先：'+m.count+'人（このイベントの現在の参加登録者のうち、有効でメール確認済みの利用者）';label=m.unknown?'結果を確認して再送する':'受信箱へ送る';}
+  nodes.push(el('p',{class:'notice'},'次の内容を、宛先の受信箱へ届けます。'),text,el('p',{id:'manual-notify-count',role:'status'},count),el('p',{class:'tiny muted'},'Push通知・メールは送りません。受信箱へ届けるだけで、既読や到達は保証しません。人数は確認時点のもので、送信時に改めて決まります。'));
+  body.replaceChildren(...nodes);submit.textContent=label;submit.disabled=off;cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));}
+ async function nxPreview(m){
+  const c=m.ctx;if(nxm!==m||nx!==c)return;m.error='';m.busy=true;m.phase='preview';nxFill(m);
+  let r;try{r=await overviewSend(c.eventId,'{}','notifications/manual/preview',{});}catch{r={status:0};}
+  if(nxm!==m||nx!==c)return;m.busy=false;const b=r.body;
+  if(r.status===401){c.options.unauthorized?.();return;}
+  if(r.status===404){m.dead=true;nxFill(m);return;}
+  if(r.status===200&&nxPreviewOk(b)){m.count=b.recipientCount;m.max=b.recipientMax;m.phase=b.recipientCount===0||b.recipientCount>b.recipientMax?'blocked':'ready';nxFill(m);return;}
+  m.phase='previewFailed';m.error=r.status===429?'人数の確認が多すぎます。しばらく待ってからもう一度お試しください。送信していません。':SC_FAIL[r.status]?SC_FAIL[r.status]+'送信していません。':'宛先の人数を確認できませんでした。送信していません。';nxFill(m);}
+ function nxSubmit(){
+  const m=nxm;if(!m||m.busy)return;
+  if(m.dead||m.phase==='blocked'){document.querySelector('#dialog').close();return;}
+  if(m.phase==='previewFailed'){nxPreview(m);return;}
+  if(m.phase==='ready')nxSend(m);}
+ async function nxSend(m){
+  const c=m.ctx;if(nxm!==m||nx!==c||m.busy)return;
+  if(!c.req||c.req.title!==m.title||c.req.body!==m.body)c.req={id:crypto.randomUUID(),title:m.title,body:m.body};
+  const id=c.req.id;m.error='';m.busy=true;nxFill(m);
+  let r;try{r=await overviewSend(c.eventId,JSON.stringify({title:m.title,body:m.body,requestId:id}),'notifications/manual',{});}catch{r={status:0};}
+  if(nxm!==m||nx!==c)return;m.busy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
+  if(r.status===200&&nxSentOk(b)){
+   c.req=null;c.title='';c.body='';c.note='受信箱へ届けました（'+b.recipientCount+'人）。Push通知・メールは送っていません。';c.noteKind='ok';
+   if(c.items!==null){c.items=[{id:b.id,title:m.title,body:m.body,recipientCount:b.recipientCount,sentAt:b.sentAt},...c.items.filter(x=>x.id!==b.id)];if(c.items.length>50){c.items.length=50;c.truncated=true;}}
+   nxClose(true);nxSync();toast(b.recipientCount+'人の受信箱へ届けました');if(c.items===null&&!c.loading)nxLoad();return;}
+  if(r.status===401){c.options.unauthorized?.();return;}
+  if(r.status===404){m.dead=true;nxFill(m);return;}
+  if(r.status===400){if(code==='noRecipients'){m.count=0;m.phase='blocked';m.error='';}else m.error='入力内容を受け付けられませんでした（件名1〜80文字・本文1〜2000文字。使えない制御文字は含められません）。送信していません。入力は残してあります。';nxFill(m);return;}
+  if(r.status===409){
+   if(code==='recipientLimit'){m.phase='blocked';m.count=Math.max(m.count??0,1001);m.max=m.max??1000;m.error='';nxFill(m);return;}
+   if(code==='requestId'){c.req=null;m.error='送信番号が重複しました。送信していません。もう一度「受信箱へ送る」を押してください（新しい送信番号を使います）。';nxFill(m);return;}}
+  if(r.status===429){m.error='送信回数が多すぎます。しばらく待ってからもう一度お試しください。送信していません。入力は残してあります。';nxFill(m);return;}
+  if(SC_FAIL[r.status]){m.error=SC_FAIL[r.status]+'送信していません。';nxFill(m);return;}
+  m.unknown=true;m.error=(r.status===500?'サーバーでエラーが発生しました。':r.status===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+'送信されたかどうかを確認できません。もう一度押すと同じ送信番号で再送します（二重には送られません）。入力は残してあります。';nxFill(m);}
+ function nxClose(quiet){
+  const m=nxm;nxm=null;if(!m)return;
+  const d=document.querySelector('#dialog'),cancel=document.querySelector('#cancel'),submit=document.querySelector('#modal-submit');
+  if(d){delete d.dataset.manualNotify;if(d.open)d.close();}
+  if(cancel){cancel.onclick=null;cancel.disabled=false;}if(submit)submit.disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');
+  if(nx===m.ctx&&nx.pane?.isConnected&&!m.dead)document.querySelector('#manual-notify-open')?.focus();
+  if(m.dead&&!quiet){const c=m.ctx;if(nx===c)nxGone(c);m.ctx.options.overviewSaved?.();}}
+ window.addEventListener('pagehide',()=>nxReset());
+ window.addEventListener('hashchange',()=>{if(nx&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(nx.eventId))nxReset();});
  // ---- 管理者の受付取消（WP19 PR⑩）。チェックインタブの受付済み行の「受付を取消」から POST /api/ui/events/{id}/receptions/cancel へ接続する。 ----
  // 既存の確認モーダル（#dialog。理由入力なし）で確認してから送る。入力は operationId・receptionId・expectedVersion（行のreception.version）の3項目だけ。取消しても受付行・QR読取りは消えず、取消済みとして残る。取消後は手動受付・QRの再受付ができる（新しい受付行）。
  // operationId はモーダルごとに作り、結果不明（通信失敗・500・形式違いの200）の再送だけ同じ値を再利用する（サーバーが冪等に扱う）。成功を応答で確認するまで成功とは表示しない。取消済みの再取消（status already）は中立表示。
@@ -2005,5 +2151,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();
