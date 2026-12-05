@@ -36,7 +36,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('upload-artifact', head)
         runs = re.findall(r'dotnet run --project (tests/Sem\.[A-Za-z.]+\.Checks) -c Release', head)
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 30)
+        self.assertEqual(len(runs), 31)  # WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 if 'dotnet run --project' in stage:
@@ -46,6 +46,16 @@ class BrowserCiChecks(unittest.TestCase):
                     self.assertIn('\n          fi\n', after)
                     # fi の後ろ（常時実行の領域）に dotnet run を置かない。
                     self.assertNotIn('dotnet run --project', after.split('\n          fi\n', 1)[1])
+
+    def test_notification_checks_have_own_timeboxed_step(self):
+        # WP25 PR⑤：Push送信・任意通知のPush配信の検査は integration-checks の専用stepで実行し、2分の上限を持つ。保存基盤の判定（storage）に従い、常時実行の領域へは置かない。
+        main = self.workflow.split('  integration-checks-dotnet:\n', 1)[0]
+        stages = [x for x in main.split('      - name: ')[1:] if 'tests/Sem.Notification.Checks' in x]
+        self.assertEqual(len(stages), 1)
+        self.assertIn('        timeout-minutes: 2\n', stages[0])
+        self.assertEqual(stages[0].count('dotnet run --project'), 1)
+        self.assertIn('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', stages[0])
+        self.assertEqual(self.workflow.count('tests/Sem.Notification.Checks'), 1)
 
     def test_pinned_matching_browser(self):
         images = set()

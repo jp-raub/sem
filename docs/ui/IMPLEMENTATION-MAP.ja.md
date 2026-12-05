@@ -437,3 +437,7 @@ node scripts/ui-inventory-browser.cjs
 ## 管理者の任意通知UI（WP25 PR④）
 
 [任意通知の接続（UI節）](MANUAL-NOTIFICATION-CONNECTION.ja.md#ui接続wp25-pr④)。イベント詳細の「参加者への通知」タブ（管理者だけ。mockの `data-ops-tab="messages"`）の入力（件名80字・本文2000字）・確認モーダル（宛先人数をプレビューAPIで取得して表示）・送信・送信履歴を、PR③の3APIへ接続した（UIだけの変更。`ProductUI/event-view.js` の既存モジュールへ拡張し、新しいJSファイル・Runtime・Storage・`Program.cs`・migration・固定mockの変更なし）。`requestId` はクライアントで生成し、結果不明の再試行だけ同じ値で再送する。失敗（400／404／409／429／通信不能／形式違い）は日本語で案内して入力を残し、401は既存の失効処理。成功は履歴へ応答から即時反映する。履歴GETはタブを最初に開いたとき1回だけ（定期再取得に入れない）。**受信箱へ届けるだけで、Push通知・メールは送らず、既読・到達は保証しない**とUIにも明記し、予約通知（開催・準備）は「未接続」と明示する。専用検査は `scripts/manual-notification-browser.cjs`（`SEM_FOCUSED_MANUAL_NOTIFY`、`acceptance-browser-focused` の専用step）。実機・受信箱への実到達・人の受入は未実施。
+
+## Push配信（WP25 PR⑤）
+
+[Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。`IPushSender`（`DisabledPushSender`／`HttpPushSender`＝VAPID ES256・payloadなし・リダイレクト不追従・SSRF遮断）、`NotificationWorker`（`AddSemEventReads` の中だけで登録。30秒周期・claim50・送信20並列・試行5回・バックオフ1／5／15／60分）、任意通知の受付（`ManualPushPlanner`。Activation がONのときだけ送信Tx内で Admission・Preparation・Delivery を作る＝ON前の通知は遡及して送らない）。送信直前に利用者・SecurityStamp・セッション・可視性・Epoch・期限を再確認する。設定は `SEM_PUSH_VAPID_PRIVATE_KEY_FILE`・`SEM_PUSH_VAPID_SUBJECT`・既存の `SEM_PUSH_VAPID_PUBLIC_KEY`（無ければ NotConfigured＝成功にしない）。専用検査は `tests/Sem.Notification.Checks`（`integration-checks` の専用step・2分上限）。**Activation をONにする運用者手段は未実装（要確認）**。UIの「Push通知は送りません」等の文言は次のPRで更新する。実VAPID鍵・実送信・実端末到達はユーザー作業。

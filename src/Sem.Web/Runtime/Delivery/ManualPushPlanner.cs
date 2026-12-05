@@ -1,0 +1,74 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Sem.Web.Core;
+using Sem.Web.Data;
+namespace Sem.Web.Runtime.PushDelivery;
+
+/// <summary>
+/// 任意通知のPush受付（WP25 PR⑤）。<see cref="ManualNotificationService"/> の送信トランザクションの中だけで呼ぶ（同じコミット。ロールバックされれば何も残らない）。
+/// Activation（行が無ければOFF）が ON のときだけ、Admission（Epoch・受付時刻・期限＝受付＋600秒）、宛先ごとの Preparation、有効な端末ごとの Delivery を作る。
+/// OFFのときは何も作らない＝<b>ON前に送られた通知は遡及して送られない</b>（Admission は元の受付Txでしか作らない）。
+/// 端末の集合は受付時点で固定する（Preparation）。Delivery には endpoint・鍵・SecurityStamp・セッションを複製せず、端末Id と束縛の指紋（ダイジェスト）だけを持つ。
+/// </summary>
+public static class ManualPushPlanner
+{
+    public const int AdmissionSeconds = 600;
+    public const string Prepared = "Prepared", NoDevice = "NoDevice";
+
+    static string Hex(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    /// <summary>端末の束縛の指紋（64字）。endpoint・SecurityStamp・セッションのどれかが変わると変わる（端末の差し替え・再束縛の検出）。</summary>
+    public static string Fingerprint(string deviceId, string endpoint, string? securityStamp, string? sessionHash) =>
+        Hex("mpb|" + deviceId + "|" + endpoint + "|" + securityStamp + "|" + sessionHash);
+
+    public static string DeliveryId(string recipientId, string deviceId) => Hex("mpd|" + recipientId + "|" + deviceId);
+
+    /// <param name="recipients">受付で確定した宛先（利用者Id）。受信箱の通知Id（<c>InboxNotifications.Id</c>）が <c>ManualNotificationRecipient.Id</c> と同じ。</param>
+    internal static async Task AdmitAsync(ApplicationDbContext db, string operationId, string[] recipients, long now, CancellationToken ct)
+    {
+        var activation = await db.Set<ManualNotificationPushActivation>().AsNoTracking().SingleOrDefaultAsync(a => a.Id == 1, ct);
+        if (activation is not { Enabled: true }) return;
+        db.Set<ManualNotificationPushAdmission>().Add(new ManualNotificationPushAdmission { OperationId = operationId, Epoch = activation.Epoch, AcceptedAt = now, ExpiresAt = now + AdmissionSeconds });
+        if (await db.SaveChangesAsync(ct) != 1) throw new InvalidOperationException("admission");
+        db.ChangeTracker.Clear();
+
+        // 受付時点で有効な端末だけ（利用者の現在のSecurityStampと一致・セッション未失効）。
+        var devices = (await db.PushDevices.AsNoTracking()
+            .Where(d => recipients.Contains(d.UserId) && d.SecurityStamp != null && d.SessionHash != null &&
+                db.Users.Any(u => u.Id == d.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == d.SecurityStamp) &&
+                !db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash))
+            .Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).ToListAsync(ct))
+            .OrderBy(d => d.Id, StringComparer.Ordinal).ToList();
+        var byUser = devices.GroupBy(d => d.UserId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+
+        foreach (var userId in recipients)
+        {
+            var count = byUser.TryGetValue(userId, out var own) ? own.Count : 0;
+            db.Set<ManualNotificationPushPreparation>().Add(new ManualNotificationPushPreparation
+            {
+                RecipientId = InboxNotifications.Id(ManualNotificationService.NotificationKind, operationId, userId), Outcome = count > 0 ? Prepared : NoDevice, PreparedAt = now, DeviceCount = count
+            });
+        }
+        if (await db.SaveChangesAsync(ct) != recipients.Length) throw new InvalidOperationException("preparation");
+        db.ChangeTracker.Clear();
+
+        var deliveries = 0;
+        foreach (var userId in recipients)
+        {
+            if (!byUser.TryGetValue(userId, out var own)) continue;
+            var recipientId = InboxNotifications.Id(ManualNotificationService.NotificationKind, operationId, userId);
+            foreach (var d in own)
+            {
+                db.Set<ManualNotificationPushDelivery>().Add(new ManualNotificationPushDelivery
+                {
+                    Id = DeliveryId(recipientId, d.Id), RecipientId = recipientId, DeviceId = d.Id, BindingFingerprint = Fingerprint(d.Id, d.Endpoint, d.SecurityStamp, d.SessionHash),
+                    ExpiresAt = now + AdmissionSeconds, DueAt = now, State = "Pending", Reason = Prepared, Attempts = 0
+                });
+                deliveries++;
+            }
+        }
+        if (deliveries > 0 && await db.SaveChangesAsync(ct) != deliveries) throw new InvalidOperationException("delivery");
+        db.ChangeTracker.Clear();
+    }
+}

@@ -57,6 +57,9 @@ public static class PushDeviceRules
             uri.HostNameType == UriHostNameType.Dns && uri.AbsolutePath.Length > 1 && AllowedHosts.Contains(uri.Host, StringComparer.Ordinal);
     }
 
+    /// <summary>登録時と同じ許可規則（送信直前の再検証用。WP25 PR⑤）。</summary>
+    public static bool IsAllowedEndpoint(string text) => Endpoint(text);
+
     // 本文は fields の項目だけ（余分・欠落・重複・型違いは固定語で拒否）。値は項目名の順に返す。
     static string[] Strings(JsonElement root, string[] fields)
     {
