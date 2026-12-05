@@ -95,6 +95,7 @@ sealed class Harness : IAsyncDisposable
         h.App.UseSemNativeAuthentication();
         h.App.MapSemNativeAuthentication();
         h.App.MapSemEventList();
+        h.App.MapSemNotifications(); // 通知の読取（開始通知の保存結果と可視判定の確認用。製品と同じ登録）
         h.App.MapGet("/test/csrf", (HttpContext c, IAntiforgery a) => Results.Json(new { token = a.GetAndStoreTokens(c).RequestToken }));
         // 検査専用: 合成ユーザーへ通常セッションを発行する（ログインと同じ SignInWithClaimsAsync・session claim）。
         h.App.MapGet("/test/login/{userId}", async (string userId, UserManager<ApplicationUser> users, SignInManager<ApplicationUser> signin) =>

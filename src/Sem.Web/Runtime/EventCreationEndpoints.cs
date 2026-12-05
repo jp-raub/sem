@@ -52,6 +52,8 @@ public sealed class EventAdminOptions
     public int PushRegisterUserPermitLimit { get; set; } = 10;
     /// <summary>Push購読の状態確認・設定取得（WP24 PR①）：ユーザー別の1窓あたりの回数（暫定値。解除・release・開始通知はPR②③で追加）。</summary>
     public int PushStatusUserPermitLimit { get; set; } = 30;
+    /// <summary>本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushStartSaveUserPermitLimit { get; set; } = 60;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -91,6 +93,7 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationRevokeService>();
         services.AddScoped<InvitationLinkService>();
         services.AddScoped<PushDeviceService>();
+        services.AddScoped<StartNotificationService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -129,6 +132,8 @@ public static class EventCreationEndpoints
         app.MapSemInvitationLinks();
         // Push購読の登録・状態確認・設定取得（WP24 PR①）。同じ登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemPush();
+        // 本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）。同じ登録に載せる（実認証モードだけ）。
+        app.MapSemStartNotifications();
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

@@ -407,3 +407,7 @@ node scripts/ui-inventory-browser.cjs
 ## Push購読の登録API（WP24 PR①）
 
 [Push購読の接続](PUSH-DEVICE-CONNECTION.ja.md#push購読の登録apiwp24-pr①)。`GET /api/ui/push/config`・`POST /api/ui/push/current/status`・`POST /api/ui/push/current` を `MapSemEventCreation` の中の `MapSemPush`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続）**。VAPID公開鍵は環境変数 `SEM_PUSH_VAPID_PUBLIC_KEY`（nistP256の有効点だけ `available:true`）。登録は同endpointの両鍵一致のときだけ再紐付け（endpointだけの移管は409 `binding`）・同じセッションの別行は置換・1利用者20行（409 `limit`）・鍵は目的別Data Protectionで暗号化して固定時間比較。endpoint・鍵・SessionHashは応答・監査・ログへ出さない。専用検査は `tests/Sem.Push.Checks`（CIの `integration-checks-dotnet`）。UI・service worker・解除・開始通知保存・実Push送信・実機確認は未接続・未実施。
+
+## 本人の開始通知の保存API（WP24 PR③）
+
+[開始通知の保存](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知の保存apiwp24-pr③)。`POST /api/ui/events/{id}/notifications/starts/{rowId}`（`{enabled:bool}`→`{enabled, version}`）を `MapSemEventCreation` の中の `MapSemStartNotifications`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続）**。可視判定・時刻表は通知の読取と共通化（`NotificationReader.IsVisible`／`LoadTimetableAsync`。読取の挙動は不変）。見えないイベント・不存在・時刻表にないパートは同一の404。行なし＆OFFは行を作らず、ONは `Version=1`＋Armed設定、値違いは条件付きUPDATE（OFFでArmed 2列null）。Push購読が無くても保存でき、監査・ログ・実Push送信はない。検査は `tests/Sem.Push.Checks`。開始通知checkboxの有効化（PR⑤）・解除（PR②）・UI・実機確認は未接続・未実施。
