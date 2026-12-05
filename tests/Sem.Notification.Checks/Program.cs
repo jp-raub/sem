@@ -5,5 +5,6 @@ await WorkerChecks.RunAsync();
 await SchedulerChecks.RunAsync(); // WP25 PR⑧：開催通知・準備通知の予約の照合と配信
 await StartDeliveryChecks.RunAsync(); // WP25 PR⑨：本人の開始通知（PartStart）の配信
 await BusinessMailChecks.RunAsync(); // WP25 PR⑩：登録・解除メールの送信（偽の送信器・loopbackの偽SMTP）
+await DailyDigestChecks.RunAsync(); // WP25 PR⑪：管理者向け日次ダイジェストの作成と送信（偽の送信器）
 Env.CleanupTemplate();
-Console.WriteLine($"Push送信・任意通知・開催通知・準備通知・本人の開始通知のPush配信・登録解除メールの送信 {Checks.Count}検査: 成功（合成データ・一時SQLite・偽の送信器・loopbackの偽サーバーのみ。実Push・実メール送信なし）");
+Console.WriteLine($"Push送信・任意通知・開催通知・準備通知・本人の開始通知のPush配信・登録解除メール・管理者向け日次ダイジェストの送信 {Checks.Count}検査: 成功（合成データ・一時SQLite・偽の送信器・loopbackの偽サーバーのみ。実Push・実メール送信なし）");

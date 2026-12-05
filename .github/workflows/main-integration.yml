@@ -58,7 +58,7 @@ jobs:
           for n in $(seq 1 40); do curl -fsS http://127.0.0.1:8765/health/live && break; sleep 1; done
           python3 scripts/runtime-checks.py http://127.0.0.1:8765 "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
       - name: Push送信基盤と任意通知のPush配信（偽の送信器・loopbackの偽サーバー・一時SQLite。VAPID署名・各状態の分類・SSRF遮断・受付とワーカーの遷移・再確認・並列claim。実Push送信・実端末到達は未確認）
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: |
           set -euo pipefail
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
