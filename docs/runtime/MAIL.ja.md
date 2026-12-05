@@ -30,3 +30,4 @@
 - 検査はloopbackの偽SMTPで行い、**TLS経路・実SMTP・実メールの到達は未確認**（ユーザー作業）。
 - パスワードファイルは所有者のみ読み取り可（0600）にすることを推奨する（実行時の強制はしていない）。
 - 再試行規則と、各WPでの用途別アウトボックス利用（既存の `EmailChangeMails` 等）は各WPで扱う。
+- 登録・解除メール（WP25 PR⑩。`BusinessNotifications` を `NotificationWorker` が送る）もこの送信口を使う。再試行・期限・未設定時の扱いは [登録・解除メールの接続](../ui/BUSINESS-MAIL-CONNECTION.ja.md)。

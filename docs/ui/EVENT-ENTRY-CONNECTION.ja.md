@@ -5,7 +5,7 @@
 ## 範囲
 
 - **含む**：本人による演奏登録（`SongParts` の空き枠の確保）1本のAPI。登録に成功した本人の観覧の解除（観覧→演奏の切替）。詳細の読取DTOへの `phaseId`・`selfState` の追加。監査ログの表示名2件。
-- **含まない（未接続）**：回答だけ・コメントだけの更新（回答だけの更新のサーバーAPIはWP17 PR①で追加した（[接続書](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）。そのUIはWP17 PR②で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。コメントのみの投稿のサーバーAPIはPR③で追加し、そのUIはWP17 PR④で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr④コメントのみの投稿)））／観覧の解除（観覧の申込みはWP16 PR②で接続）／**管理者による代理登録・解除（WP16）**／**本人の自己解除・変更API（作らない）**／通知（`BusinessNotifications` は書かない）／UI（PR③）。
+- **含まない（未接続）**：回答だけ・コメントだけの更新（回答だけの更新のサーバーAPIはWP17 PR①で追加した（[接続書](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）。そのUIはWP17 PR②で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。コメントのみの投稿のサーバーAPIはPR③で追加し、そのUIはWP17 PR④で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr④コメントのみの投稿)））／観覧の解除（観覧の申込みはWP16 PR②で接続）／**管理者による代理登録・解除（WP16）**／**本人の自己解除・変更API（作らない）**／通知（登録メールはWP25 PR⑩で追加した。枠を確保できた登録だけ本人へ1通積む。[接続書](BUSINESS-MAIL-CONNECTION.ja.md)）／UI（PR③）。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**）：`SongParts`・`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`・`Audits`。`Sem.Storage` は変更しない。
 - 新規 `Runtime/EventEntryService.cs`・`EventEntryEndpoints.cs`。サービスは `AddSemEventEntry()`（`AddSemEventReads` から登録）、エンドポイントは `MapSemEventEntry()`（`MapSemEventDetail` から登録）。**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
 

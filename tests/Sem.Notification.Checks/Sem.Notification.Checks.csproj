@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+ <ItemGroup><Compile Include="../Sem.Mail.Checks/FakeSmtpServer.cs" Link="FakeSmtpServer.cs" /></ItemGroup>
  <ItemGroup><ProjectReference Include="../../src/Sem.Web/Sem.Web.csproj" /></ItemGroup>
 </Project>

@@ -145,6 +145,10 @@
 
 `tests/Sem.Notification.Checks/StartDeliveryChecks.cs`（FakeClock・偽の送信器・一時SQLite。設定は製品の `StartNotificationService` で保存）：既定OFF＝何も作らない／ON後の実開始だけ送る・実開始前（予定のみ）は送らない／ON前の実開始は遡及しない（時刻の条件・進行の版の条件を別々に検査。OFF→再ONも）／OFF・パート削除・実開始の記録の変更で未送信を取消／受信者は本人の端末だけ（他人・端末なし・別パートのONへ送らない。端末の持ち主が違えば送らない）／再確認の各条件（利用者停止・メール未確認・SecurityStamp・セッション失効・可視性・端末削除・endpoint差替え・設定OFF・設定の版・実開始・パート。設定・パートは照合を空振りさせて送信直前の再確認だけで検査）／期限切れ・遅れて送らない・VAPID未設定は成功にしない・結果ごとの遷移／4ワーカー同時でも1端末1回／同じ入力から同じ配信（端末Idの順序に依らない比較）／endpoint・鍵がログ・保存列・監査に出ない。遡及防止の2条件（`ArmedAt`・進行の版）をそれぞれ外すと検査が失敗することを確認済み。
 
+## 登録・解除メール（PR⑩）
+
+同じ `NotificationWorker.RunOnceAsync` の周期の末尾（`NotificationWorker.Mail.cs`）で、登録・解除メール（`BusinessNotifications`）も同じ流儀（claim／lease／再確認／確定）で送る。送信口は `IPushSender` ではなく `ISemEmailSender`。詳細は [登録・解除メールの接続](BUSINESS-MAIL-CONNECTION.ja.md)。Pushの端末・VAPID設定とは独立（SMTP未設定でもPushは送れ、VAPID未設定でもメールは送れる）。
+
 ## 未実装・要確認
 
 - **Activation をONにする運用者の手段**：`--host-operator`（`setup-privileged`／`emergency-recovery`／`init-storage`）に該当コマンドは無い。本PRは実装しない。提案：`--host-operator push-activation --enable|--disable --confirm`（アプリ停止＋DB操作権限が認可。`ManualNotificationPushActivationOperation` に冪等キー・期待Epochを記録し、遷移ごとにEpochを増やす）。それまでは本番で常にOFF（Pushは送られない）。

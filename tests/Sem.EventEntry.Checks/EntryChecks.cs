@@ -66,6 +66,7 @@ static class EntryChecks
     internal static async Task Reset(Harness h) => await h.Db(async d =>
     {
         await d.SongParts.Where(x => x.AssignedUserId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, (string?)null).SetProperty(x => x.PhaseId, (string?)null).SetProperty(x => x.RowVersion, 0L));
+        await d.BusinessNotifications.ExecuteDeleteAsync();
         await d.RegistrationOperations.ExecuteDeleteAsync();
         await d.Audits.ExecuteDeleteAsync();
         await d.EventSpectators.ExecuteDeleteAsync();
@@ -86,7 +87,7 @@ static class EntryChecks
         await d.Audits.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
         await d.EventSpectators.AsNoTracking().OrderBy(x => x.EventId).ThenBy(x => x.UserId).ToListAsync(),
         await d.EventParticipantStates.AsNoTracking().OrderBy(x => x.EventId).ThenBy(x => x.UserId).ToListAsync(),
-        await d.BusinessNotifications.AsNoTracking().CountAsync()
+        await d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync() // 登録メールの行も全列（Id・Kind・Status・Attempts・payload）が変わらないこと
     }));
 
     /// <summary>登録が触れてはならない行（概要・フェーズ・曲・定義・タイムパート・ユーザー）の指紋。</summary>
@@ -347,7 +348,7 @@ static class EntryChecks
             foreach (var needle in new[] { "ボーカル", "ギター", "ドラム", "合成の曲", "合成 アルファ", "example.invalid", Sentinel }) Check(!all.Contains(needle), "操作記録・監査へ名前・パート名・メールを書かない: " + needle);
             var st = await d.EventParticipantStates.AsNoTracking().ToListAsync();
             Check(st.Count == 1 && st[0].EventId == E1 && st[0].UserId == pa.Id && st[0].RowVersion == 1, "参加状態が作られる（版1）");
-            Check(await d.BusinessNotifications.CountAsync() == 0, "通知（BusinessNotifications）は書かない");
+            Check(await d.BusinessNotifications.CountAsync() == 1 && (await d.BusinessNotifications.SingleAsync()) is { } bn && bn.Id == ops[0].Id && bn.Kind == "Register" && bn.UserId == pa.Id && bn.Status == "Pending", "登録メール（BusinessNotifications）は操作記録と同じId・Registerで1通だけ積む（詳細は BusinessMailChecks.cs）");
         });
         Check((await Own(h, Sl(E1, "s1", "vo"))).Version == 1 && (await Own(h, Sl(E1, "s2", "gt"))).Version == 1 && (await Own(h, Sl(E1, "s2", "vo"))).Version == 0, "登録した枠だけ行版が+1");
         Check((await Reg(a, E1, "cu", [Sl(E1, "s3", "gt")])).Code == 200 && await h.Db(async d => (await d.EventParticipantStates.SingleAsync()).RowVersion == 2), "参加状態の行版は登録のたびに+1（成功した要求だけ）");

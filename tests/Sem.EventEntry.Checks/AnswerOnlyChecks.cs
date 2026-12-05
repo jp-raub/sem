@@ -125,6 +125,7 @@ static class AnswerOnlyChecks
 
         // ---- 成功（演奏者 a。回答とコメント） ----
         var before = await Participation(h);
+        var mailsBefore = await h.Db(async d => JsonSerializer.Serialize(await d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync())); // 登録時に積んだ登録メール（回答だけの更新では変わらない）
         var answeredBefore = await Answered(a, E, q1);
         var op1 = Guid.NewGuid().ToString();
         var ok = await Ans(a, E, "cu", new() { [q1] = "YES", [q2] = "  " + Secret + "  " }, "  " + Note + "  ", op1);
@@ -140,7 +141,7 @@ static class AnswerOnlyChecks
         Check(string.Join(",", await AnsAudits(h)) == "CommentCreated,EventAnswersUpdated" && (await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("ans:")).ToListAsync())).All(x => x.EntityId == E && x.ActorId == ua.Id), "監査は EventAnswersUpdated と CommentCreated だけ（EntityId=イベントID）");
         var auditJson = JsonSerializer.Serialize(await h.Db(async d => await d.Audits.AsNoTracking().ToListAsync())) + JsonSerializer.Serialize(await h.Db(async d => await d.RegistrationOperations.AsNoTracking().ToListAsync()));
         Check(!auditJson.Contains(Secret) && !auditJson.Contains(Note) && !auditJson.Contains(q1) && !auditJson.Contains(q2), "監査・操作記録に回答・コメント本文・設問IDを含めない");
-        Check(before == await Participation(h) && await h.Db(async d => await d.BusinessNotifications.CountAsync()) == 0, "枠・観覧・参加状態の版は変えず、通知も書かない");
+        Check(before == await Participation(h) && mailsBefore == await h.Db(async d => JsonSerializer.Serialize(await d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync())), "枠・観覧・参加状態の版は変えず、通知（登録メール）も増やさない・変えない");
         var detail = await a.Get($"/api/ui/events/{E}");
         Check(detail.Json().GetProperty("selfState").GetString() == "performer" && detail.Json().GetProperty("ownAnswers").GetProperty(q1).GetString() == "YES" && detail.Json().GetProperty("comments").GetArrayLength() == 1, "詳細の本人の状態は変わらず、保存した回答とコメントが読める");
         Check(await Answered(a, E, q1) == answeredBefore + 1, "保存直後のGETで公開集計（回答数）が変わる");
