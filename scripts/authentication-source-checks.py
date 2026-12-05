@@ -1748,4 +1748,30 @@ assert 'PushChecks.RunWorkerAsync()' in (root/'tests/Sem.Push.Checks/Program.cs'
 assert '## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）' in _pj and '## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）' in _mp and 'WP24 PR④' in _nr
 _vk=_re.findall(r'B[A-Za-z0-9_-]{86}',''.join(p.read_text() for p in (root/'scripts').glob('push-browser.cjs'))+(root/'scripts/product-authentication-browser.cjs').read_text())
 assert not _vk  # VAPID公開鍵（base64url 87字・先頭B）の固定値をリポジトリへ入れない
+# WP25 PR③：管理者の任意通知（サーバーのみ・UI未接続・migrationなし・受信箱のみ・Pushなし）。受信箱へはInboxNotifications経由だけ。権限はDBで毎回確認しTx内で再確認、監査は種別とイベントIDだけ。
+mn_service=(web/'Runtime/ManualNotificationService.cs').read_text()
+mn_code=''.join(l for l in mn_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+mn_endpoints=(web/'Runtime/ManualNotificationEndpoints.cs').read_text()
+mn_ep=''.join(l for l in mn_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'AddScoped<ManualNotificationService>' in create_endpoints and 'app.MapSemManualNotifications();' in create_endpoints and 'ManualNotification' not in program  # 明示認証モードの登録だけ（demo・Program.csには現れない）
+assert 'u.Enabled' in mn_code and 'u.EmailConfirmed' in mn_code and 'u.SecurityStamp == s.Stamp' in mn_code and 'RevokedAuthSessions' in mn_code and 'u.IsAdmin' in mn_code and 'e.Admins.Any(a => a.UserId == s.UserId)' in mn_code and 'ClaimTypes' not in mn_code and 'IsInRole' not in mn_code  # 権限・セッションはDBで毎回確認（全体管理者または担当管理者）
+assert mn_code.count('BeginTransaction(deferred: false)')==1 and mn_code.count('BeginTransaction(deferred: true)')==1 and mn_code.count('AuthorizeCoreAsync(s, eventId, ct)')==2  # 書込みはBEGIN IMMEDIATE・読取はスナップショット。送信Tx内で権限を再確認
+send_core=mn_code[mn_code.index('async Task<ManualNotificationResult> SendCoreAsync'):]
+assert send_core.index('AuthorizeCoreAsync')<send_core.index('previous.Count > 0')<send_core.index('RecipientsAsync(eventId, ct)')<send_core.index('db.Audits.Add(')<send_core.index('InboxNotifications.AddAsync(')<send_core.index('new ManualNotificationRecipient {')<send_core.index('return new(ManualNotificationStatus.Ok, recipients.Length')  # 権限再確認 → 冪等 → 宛先 → 操作＋監査 → 受信箱 → 宛先行（同じTx内）
+assert mn_code.count('InboxNotifications.AddAsync(')==1 and 'InboxNotifications.ManualRecipientMax' in mn_code and 'Messages' not in mn_code and 'new Message ' not in mn_code and 'new Message{' not in mn_code  # 受信箱へはInboxNotifications経由だけ（Messagesへ直接書かない）
+assert 'ManualRecipientMax = 1000' in inbox_code and 'maxRecipients' in inbox_code and 'RecipientMax = 200' in inbox_code and 'maxRecipients is < 1 or > ManualRecipientMax' in inbox_code  # 任意通知だけ最大1000人（既定200は変更なし・絶対上限1000）
+assert all(w not in mn_code+mn_ep for w in ('ILogger','Console.','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','HttpClient','ManualNotificationPush','PushState =','PushDevice','WebPush','ExecuteUpdate','ExecuteDelete','SendEmail','ISemEmailSender'))  # ログ・出力・自前の時刻・通信・Push・メールを使わない
+assert 'clock.GetUtcNow()' in mn_code and 'TimeProvider clock' in mn_code and 'migrationBuilder' not in mn_service  # TimeProviderのみ・migrationなし
+_at=mn_code.index('new Audit {')
+assert mn_code.count('new Audit {')==1 and 'Action = SentAction, EntityId = eventId' in mn_code and 'SentAction = "ManualNotificationSent"' in mn_code and 'Title' not in mn_code[_at:_at+200] and 'Body' not in mn_code[_at:_at+200]  # 監査は種別・操作者・イベントIDだけ（件名・本文を書かない）
+assert 'KeyPrefix = "mnt:"' in mn_code and 'OperationPrefix = "mno:"' in mn_code and 'Code: "requestId"' in mn_code and 'Code: "recipientLimit"' in mn_code and 'ManualNotificationStatus.NoRecipients' in mn_code  # 冪等（requestId）・上限・0人
+assert 'TitleMax = 80, BodyMax = 2000' in mn_code and 'SiteSettingsEditRules.Clean' in mn_code and 'EnumerateRunes().Count()' in mn_code  # 件名80・本文2000（DBのCHECKと同じ）・制御文字・サロゲート拒否
+assert mn_ep.count('ProfileEditEndpoints.Session')==2 and mn_ep.count('JsonPostBoundary.ReadAsync')==1 and mn_ep.count('"no-store"')==2 and mn_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==3 and 'ILogger' not in mn_ep  # 共通の入力境界・セッション・no-store・IP別制限
+assert mn_ep.index('UserAllowed(c, session, limiterKey')<mn_ep.index('service.AuthorizeAsync(session, id')<mn_ep.index('ManualNotificationRules.ParseSend')<mn_ep.index('service.SendAsync(')  # 流量 → 権限 → 入力 → 書込み
+for _n in ('ManualNotificationUserPermitLimit { get; set; } = 5;','ManualNotificationPreviewUserPermitLimit { get; set; } = 30;','ManualNotificationHistoryUserPermitLimit { get; set; } = 30;'):
+    assert _n in create_endpoints
+assert 'ManualNotificationService.SentAction' in (web/'Runtime/EventAuditReader.cs').read_text()  # イベント監査ログに種別名を出す
+_mc=(root/'tests/Sem.EventAdmin.Checks/ManualNotificationChecks.cs').read_text()
+assert 'ManualNotificationChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and 'recipientLimit' in _mc and 'noRecipients' in _mc and 'm_fail_msg' in _mc and 'ManualNotificationPushAdmission' in _mc and '/api/ui/messages/' in _mc and 'Task.WhenAll' in _mc and 'new ManualNotificationInput(' in _mc  # 検査：上限・0人・Tx失敗・Push不使用・MessageReader・並列・Tx内の権限再確認
+assert '# 管理者の任意通知の接続' in (root/'docs/ui/MANUAL-NOTIFICATION-CONNECTION.ja.md').read_text() and '## 管理者の任意通知API（WP25 PR③）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
