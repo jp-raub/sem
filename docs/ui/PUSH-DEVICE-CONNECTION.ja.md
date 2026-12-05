@@ -1,7 +1,7 @@
 # Push購読の接続（WP24）
 
 要件の正本はNotion「要件・整合性・テスト観点」の通知・Push節と、決定 PUSH-001（承認済み）。
-本書はWP24の各PRで接続した内容と、その時点の未接続を記録する。UI・service worker・manifest・開始通知保存・実Push送信は後続（下記）。
+本書はWP24の各PRで接続した内容と、その時点の未接続を記録する。PR④（UI・service worker・ログイン／ログアウト連携）まで接続済み。開始通知のチェックボックス（PR⑤）・manifest・実Push送信は後続（下記）。
 
 ## Push購読の登録API（WP24 PR①）
 
@@ -152,3 +152,57 @@ UI（許可要求・購読・状態表示）、service worker、manifest、解�
 ### 未接続・未実施
 
 UI（開始通知checkboxの有効化＝PR⑤）、解除・release（PR②）、service worker・許可UI（PR④）、通知の予約・配信・実Push送信（WP25）は未接続。実機・公開環境・人の受入は未実施（ユーザー作業）。
+
+## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）
+
+通知管理画面（`#/notifications/manage`、旧 `#/account/notifications`）の「このブラウザーの通知を有効にする／解除」を、PR①②のAPIへ接続した。**UI・service workerだけの追加**（サーバーAPI・保存モデル・`Program.cs`・migration・`wwwroot`（固定mock）は変更なし。実Pushの送信・サーバーからendpointへの接続・manifest・iOSホーム画面のアプリ化・開始通知のチェックボックス（PR⑤）は含まない）。
+
+### UI契約
+
+| 操作 | 呼ぶもの |
+|---|---|
+|ページ読込・ログイン・画面遷移・イベント選択・7.5秒の自動再取得|**Push系のAPIもブラウザーAPIの許可・登録・購読も一切呼ばない**|
+|通知画面へ**入った時**（ハッシュ遷移・再読込。別画面へ出て戻ると再度）|`GET /api/ui/push/config` 1回 → `getRegistration('/sem-push/')`→（登録があれば）`getSubscription()`→（購読があれば）`POST …/current/status`。許可要求・SW登録・購読の生成はしない。定期再取得・選択・フォーカス復帰では読み直さない（読取予算を増やさない）|
+|`#enable-push` を**押した時だけ**|`Notification.requestPermission()` → `serviceWorker.register('/push-worker', {scope:'/sem-push/'})` → `pushManager.subscribe({userVisibleOnly:true, applicationServerKey})` → `POST …/current`。直後に1回だけ購読の読取と状態確認|
+|`#disable-push` を押した時|`POST …/current/unregister`（`{endpoint}`）→ `subscription.unsubscribe()`。直後に読取|
+|ログアウト|サーバーのログアウトの**前**に `subscription.unsubscribe()`（2秒で打ち切り、失敗しても続行）。自動で再購読しない|
+|ログイン成功後|許可は求めず `getRegistration`→`getSubscription`。購読が残っていれば `POST …/current/release`→`unsubscribe()`（失敗しても続行）。購読が無ければ何も送らない|
+|401（セッション失効）|ログイン画面へ戻るとき、この画面が把握している購読はブラウザー側から外す（サーバー側の行は次のログインの release か、失効行の整理で消える）|
+
+- 許可要求の `Notification.requestPermission()` は、許可済み・未選択のどちらでも押すたびに1回呼ぶ（結果は即時に戻る）。拒否済みの環境では有効化ボタンを押せず、許可要求へ進まない。
+- 設定（config）が `available:false`、ブラウザーがPush非対応、許可が拒否のときは有効化を押せず、固定の案内文を出す（mockの文言を採用。拒否時はブラウザー／OSのサイト設定で許可へ戻す案内）。通知なしでも通常利用できる旨を併記する。
+- 既存購読の `applicationServerKey` が現在の設定と違うときは、押した時に 古い購読の release → `unsubscribe()` → 新しい鍵で `subscribe()` → 登録。`subscribe` が `InvalidStateError` を返したときも、既存を外して1回だけ再試行する。
+- 結果が分からない（通信断・5xx・設定取得の失敗）ときは固定語で案内し、ブラウザー側の購読を残して同じ操作を再実行できる（登録は冪等で二重にならない）。409 は固定語（`binding`＝この通知先は登録できません…／`limit`＝端末の上限）で、拒否された購読はブラウザーから外す。429・400 も固定語。
+- 画面の表示（購読・紐付け）：確認中／登録済み／未登録（このブラウザーに購読が残っている場合はその旨）／確認できませんでした／非対応。許可済みだけで「登録済み」「配信可能」としない。購読・紐付けは「登録済み」でも配信を保証するものではない。
+- **テストボタン・模擬の「許可拒否の案内を表示」ボタン・模擬状態表示は置かない**（mockの `account-notifications.js` にある `#test-push`・`#deny-push`・`#mock-push-state` は製品へ入れない）。
+- endpoint・p256dh・auth・SessionHash は、通信の本文に使う関数内の変数だけで扱い、DOM・Web Storage・Cookie・URL・consoleへ出さない。購読まわりのDOM書込みは `textContent` だけ。状態はこのスクリプトのメモリだけ（`localStorage` 等を使わない）。
+
+### Service Worker（`ProductUI/push-worker.js`）
+
+- 配信：`GET /push-worker`（`MapSemPush`。実認証モードだけ・**認証不要**・秘密を含まない固定ファイル）。`Content-Type: text/javascript; charset=utf-8`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`（常に更新確認）、`Service-Worker-Allowed: /sem-push/`。拡張子なしの経路で配るため、`Program.cs` の `.js` 遮断・配布許可リストは変更しない。製品UIの配置は既存の `ProductUI/**` のコピー規則に含まれる。`/push-worker.js`（拡張子つき）・POST は配らない。
+- 範囲：scope は `/sem-push/`（ページが存在しない専用の範囲）。Service Workerはページを制御せず、通知の受信とクリックだけを扱う。
+- 内容（最小）：`push` で固定の汎用文言（「SEMからの通知があります」）を `showNotification`（payload・`event.data` は解釈しない。通知の中身・送信はWP25）。`notificationclick` で `/` を開く。キャッシュ・`fetch` の横取り・通信・保存・同期・ログはしない（静的検査と `tests/Sem.Push.Checks` で固定）。
+
+### mockとの差分
+
+mock（`wwwroot/account-notifications.js`）は模擬の有効化・解除・テスト通知・拒否案内の表示ボタンと「画面デモ上の状態」を持つ。製品は 実際の許可状態・実際の購読の有無・サーバーでの紐付けだけを表示し、テスト通知・拒否の模擬・模擬状態を持たない。見出し・パネル・ボタンの位置・説明文は採用mockのまま（購読の状態表示の1行と、操作結果の案内1行、拒否時の案内をDOM上の同じ位置に持つ）。
+
+### 仮判断
+
+- `getRegistration` の引数は scope の `/sem-push/`（クライアントURLとして scope と一致する登録を引く）。別のscopeで過去に登録されたSWは見ない。
+- 401（セッション失効）は、**この画面が購読を把握している（有効化した・購読を読み取った）場合だけ**ブラウザー側を外す。何も把握していない（例：タブを閉じている間に失効し、再度開いた）ときは、次のログインの release に任せる。サーバー側の行は release か失効行の整理（20行上限時）で消える。
+- ログイン直後の release は画面の表示を待たせない（完了を待たずに次へ進む）。有効化・読取・解除は、残っている release/unsubscribe の完了（最大3秒）を待ってから進む。
+- 有効化を押すたびに `Notification.requestPermission()` を呼ぶ（許可済みでも1回）。許可済みなら即時に `granted` が戻る。
+- ログアウト時のunsubscribeが固まる・失敗しても、サーバーのログアウトは続行する（セキュリティ側の削除はサーバーが現セッションの端末行を削除する）。購読がブラウザーに残った場合は次のログインで release する。
+- 設定取得（config）は画面へ入った時の1回。有効化の押下ではその値を使い、取得できていないときだけ取得し直す。
+
+### 検証
+
+- 静的：`scripts/authentication-source-checks.py` の WP24 PR④ ブロック（許可要求・SW登録・購読の生成の呼び出しは `enable` の中だけで `#enable-push` の onclick だけが呼ぶ／他のビュー・アダプターに無い／アダプターはログアウトのunsubscribe→サーバーのログアウト、ログイン成功後のrelease、失効時の解除を持ち、7.5秒の自動再取得（`autoTick`）はPush系を呼ばない／送信先はPush APIだけ／Web Storage・console・テストボタン・`new Notification`・開始通知の保存先を持たない／SWの内容・配信ヘッダー・`Program.cs` 不変／VAPID鍵の固定値がリポジトリにない）。
+- .NET：`tests/Sem.Push.Checks` の `PushChecks.Worker.cs`（`/push-worker` の認証不要の配信・Content-Type・nosniff・Service-Worker-Allowed・no-cache・本文一致・SWの禁止事項・POST 405・`.js` つきの404）。
+- ブラウザー：`scripts/push-browser.cjs`（`SEM_FOCUSED_PUSH=1`。CIは `main-integration` の `acceptance-browser-progress` の専用step・上限3分）。実製品ホスト・合成DB・仮想認証器のログイン。ブラウザーのPush API（`Notification.requestPermission`・`ServiceWorkerContainer.register／getRegistration`・`PushManager.subscribe／getSubscription`・`PushSubscription.unsubscribe`）はプロトタイプを差し替えて呼出しを数える（ヘッドレスChromiumはFCMへ届かないため）。合成購読は、p256dh＝`crypto.subtle` で毎回生成したP-256公開点（65バイト）、auth＝16バイト乱数、endpoint＝`https://fcm.googleapis.com/fcm/send/sem-synthetic-<乱数>`。VAPID公開鍵は実行ごとに検査側で合成し、環境変数で製品ホストへ渡す。確認する観点：押す前は許可・登録・購読・各APIが0（ホーム・画面へ入った時の読取は設定＋getRegistrationだけ・選択と7.5秒の自動再取得で増えない）／押すと各1回・この順・DBに本人の端末行（鍵は暗号化）／再読込は読取だけ／解除でunregister→unsubscribe・DBの行が消える／鍵の変更で release→unsubscribe→再購読／拒否・未選択・押して拒否・非対応・設定取得の失敗・VAPID鍵なし／不正の各案内と、許可要求へ進まないこと／通信断・503で購読を残して再実行でき端末行は二重にならない／endpointだけ一致する別ユーザー（DBで所有者を付け替えた行）の登録が409で固定語・他人の行は不変・購読を外す／ログアウトでunsubscribeがサーバーのログアウトより先・失敗しても完了／再ログインで両鍵一致の行（別ユーザー所有）が release で消え unsubscribe される／購読が無ければ release を送らず自動再購読しない／unsubscribeが固まっても2秒で打ち切る／401でログインへ戻り購読を残さない／endpoint・鍵・SessionHash が DOM・storage・Cookie・URL・console に残らない／テストボタンなし／外部通信0。さらに別のChromium（証明書エラーを無視）で、実のService Workerが `/push-worker` を scope `/sem-push/` で登録・有効化できること。**別ユーザーのログイン自体は作れない**（仮想認証器の鍵は合成利用者1人分）ため、所有者の付け替えで代用している。
+- 既存の `scripts/notification-browser.cjs` は、新契約（画面へ入った時の購読の読取は許可・登録・購読の生成ではない）に合わせて期待値を更新した（購読の紐付け「未確認」→「未登録」、VAPID鍵のない環境では有効化・解除とも押せない）。許可要求・SW登録・購読の取得／生成が0であること、非GETが0であることの検査は維持している。
+
+### 未接続・未実施
+
+開始通知のチェックボックス（PR⑤）、manifest・iOSホーム画面、通知の予約・配信・実Push送信・通知の中身（WP25）は未接続。本番VAPID鍵の生成・保管、実機での許可・登録・到達確認、通知の表示・クリック（実Pushサービスを通した動作）、公開環境・人の受入は未実施（ユーザー作業）。実のService Workerの通知表示（`showNotification`）・`notificationclick` はヘッドレスの自動検査では確認していない。

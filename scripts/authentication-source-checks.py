@@ -467,7 +467,7 @@ assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in
 assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
 assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
 assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
-assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）
+assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
 qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント限定管理者設定（WP14 PR②）",1)[0].splitlines(True) if not l.strip().startswith('//'))
@@ -1595,7 +1595,7 @@ ps_endpoints=(web/'Runtime/PushEndpoints.cs').read_text()
 def _push_code(text): return ''.join(l for l in text.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
 ps_rules_code,ps_code,ps_ep=_push_code(ps_rules),_push_code(ps_service),_push_code(ps_endpoints)
 assert 'MapSemPush' in create_endpoints and 'AddScoped<PushDeviceService>' in create_endpoints and all(w not in program for w in ('MapSemPush','PushDeviceService','PushEndpoints'))  # 明示認証モードの登録（MapSemEventList→MapSemEventCreation）だけに載り、demoと製品Program.csには現れない
-assert ps_ep.count('MapGet(')==1 and ps_ep.count('MapPost(')==4 and '"/api/ui/push/config"' in ps_ep and '"/api/ui/push/current/status"' in ps_ep and '"/api/ui/push/current"' in ps_ep and '"/api/ui/push/current/unregister"' in ps_ep and '"/api/ui/push/current/release"' in ps_ep and ps_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==5  # 5本だけ・IP別の既存政策（PR②で解除・releaseを追加）
+assert ps_ep.count('MapGet(')==2 and 'MapGet(WorkerPath' in ps_ep and ps_ep.count('MapPost(')==4 and '"/api/ui/push/config"' in ps_ep and '"/api/ui/push/current/status"' in ps_ep and '"/api/ui/push/current"' in ps_ep and '"/api/ui/push/current/unregister"' in ps_ep and '"/api/ui/push/current/release"' in ps_ep and ps_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==5  # API5本（PR④でService Worker配信のMapGet1本を追加。認証不要の静的ファイルでレート制限政策の対象外）だけ・IP別の既存政策（PR②で解除・releaseを追加）
 assert 'SEM_PUSH_VAPID_PUBLIC_KEY' in ps_ep and 'PushDeviceRules.ValidPublicKey(configuration[PublicKeySetting])' in ps_ep and 'IsValidP256Point' in ps_rules_code and 'ECCurve.NamedCurves.nistP256' in ps_rules_code and 'ImportParameters' in ps_rules_code  # 公開鍵は設定から読み、nistP256の有効点だけ返す
 assert ps_ep.count('"no-store"')==2 and ps_ep.count('QueryString.HasValue')==2 and ps_ep.count('ProfileEditEndpoints.Session')==2 and ps_ep.count('JsonPostBoundary.ReadAsync')==1 and 'BodyLimit = 4 * 1024' in ps_ep  # no-store・クエリ400・共通のセッション・境界（4KiB）。POSTは共通の流れ1本
 assert 'PushRegisterUserPermitLimit { get; set; } = 10' in create_endpoints and 'PushStatusUserPermitLimit { get; set; } = 30' in create_endpoints and 'TryEnter("push-"' in ps_ep  # ユーザー別 登録10・状態30回/分
@@ -1659,4 +1659,62 @@ for _f in sorted(web.rglob('*.cs')):
     if _f.name!='StartNotificationService.cs': assert not _rre.search(r'PartStartPreference\w*\s*>?\s*\(?\)?\s*\.\s*(Add|AddAsync|AddRange|Update|Remove|RemoveRange|ExecuteUpdate|ExecuteDelete)|new\s+PartStartPreference\b|(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?PartStartPreferences',_t), _f  # Sem.WebでPartStartPreferencesを書く経路はこのサービスだけ
     assert 'StartNotificationService' not in _t or _f.name in ('EventCreationEndpoints.cs','StartNotificationEndpoints.cs','StartNotificationService.cs'), _f
 assert (root/'tests/Sem.Push.Checks/StartNotificationChecks.cs').exists() and all(f'StartNotificationChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunBoundaryAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync')) and '## 本人の開始通知の保存API（WP24 PR③）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## 本人の開始通知の保存API（WP24 PR③）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
+# Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）。許可要求・SW登録・購読の生成は「有効にする」を押した処理（notification-view.js の enable）だけ。
+# ページ読込・ログイン・画面遷移・7.5秒の再取得・イベント選択からは呼ばない。Service Workerは /push-worker から最小の内容だけを配る（Program.cs不変）。テストボタン・実Push送信・Web Storage・consoleなし。
+_pw=(web/'ProductUI/push-worker.js').read_text()
+_nv=(web/'ProductUI/notification-view.js').read_text()
+_pe=(web/'Runtime/PushEndpoints.cs').read_text()
+_pe_code=_re.sub(r'///.*','',_pe)
+_ui_dir=web/'ProductUI'
+# 配信：認証不要・固定の静的ファイル・拡張子なしの経路（.js遮断を通る）。Program.cs・csproj・wwwroot・migrationは変更しない
+assert 'public const string WorkerPath = "/push-worker";' in _pe and 'public const string WorkerScope = "/sem-push/";' in _pe and 'app.MapGet(WorkerPath' in _pe_code
+_wk=_pe_code[_pe_code.index('app.MapGet(WorkerPath'):_pe_code.index('app.MapGet("/api/ui/push/config"')]
+assert 'text/javascript; charset=utf-8' in _wk and '"no-cache"' in _wk and '"nosniff"' in _wk and 'Service-Worker-Allowed' in _wk and 'WorkerScope' in _wk and 'RequireAuthorization' not in _wk and 'Session(' not in _wk and 'IConfiguration' not in _wk  # 配信は認証不要・秘密を含まない固定ファイル
+assert 'push-worker' not in program and 'WorkerPath' not in program  # Program.cs不変（.js遮断は拡張子なしの経路で通す）
+assert 'ProductUI/**' in (web/'Sem.Web.csproj').read_text()  # 製品UIのコピー規則に含まれる（個別の変更なし）
+# Service Worker：push と notificationclick だけ。固定文言・payloadを解釈しない・キャッシュ／fetch／通信／保存／ログなし
+assert _pw.count('addEventListener(')==2 and "addEventListener('push'" in _pw and "addEventListener('notificationclick'" in _pw and 'SEMからの通知があります' in _pw and "openWindow('/')" in _pw
+_pw_code=_re.sub(r'//.*','',_pw)
+for _bad in ('fetch','caches','importScripts','localStorage','sessionStorage','indexedDB','console.','event.data','XMLHttpRequest','WebSocket','skipWaiting','postMessage','sync','payload'):
+    assert _bad not in _pw_code, _bad  # キャッシュ・fetch横取り・通信・保存・payload解釈・ログを持たない
+# 許可要求・SW登録・購読の生成の呼び出しはクリック処理（enable）の中だけ。他のProductUIには出ない
+_enable=_nv[_nv.index(' async function enable('):_nv.index(' async function disable(')]
+_rest=_nv.replace(_enable,'')
+for _call in ('Notification.requestPermission(','serviceWorker.register(','pushManager.subscribe('):
+    assert _enable.count(_call)>=1, _call
+    assert _call not in _rest, _call  # enable の外（読込・読取・ログイン後・ログアウト・失効）には無い
+assert _enable.count('Notification.requestPermission(')==1 and _enable.count('serviceWorker.register(')==1  # 許可要求とSW登録は1回
+assert _nv.count('onclick=enable')==1 and _nv.count('enable(')==1 and "'#enable-push'" in _nv  # enable は #enable-push の onclick だけが呼ぶ
+assert _enable.index('Notification.requestPermission(')<_enable.index('serviceWorker.register(')<_enable.index('pushManager.subscribe(')<_enable.index("'/api/ui/push/current',body")  # 許可→SW登録→購読→登録API
+for _f in sorted(_ui_dir.glob('*.js')):
+    if _f.name in ('notification-view.js','push-worker.js'): continue
+    _t=_f.read_text()
+    for _w in ('requestPermission','pushManager','serviceWorker','PushManager','showNotification'):
+        assert _w not in _t, (_f.name,_w)  # 他のビュー・アダプターは許可要求・購読・SW登録を持たない（NotificationViewの公開関数だけを呼ぶ）
+assert 'Notification.permission' in _nv  # 許可状態の読取は Notification.permission の参照
+# アダプター（authentication.js）：ログアウトはサーバーのログアウトの前にunsubscribe・ログイン成功後にrelease・失効で購読を残さない・自動再取得は呼ばない
+assert adapter.index('window.SemNotificationView.signOut()')<adapter.index("post('logout',{},controller.signal)")  # unsubscribe（2秒で打切り）→サーバーのログアウト
+assert adapter.count('window.SemNotificationView.afterLogin()')==1 and adapter.index('person=current;form.reset();window.SemNotificationView.afterLogin()')>0  # ログイン成功の直後だけ（許可は求めない）
+assert adapter.count('window.SemNotificationView.sessionLost()')==1 and 'function login(){window.SemNotificationView.sessionLost();' in adapter  # 401（セッション失効）でログインへ戻るときブラウザー側の購読を残さない
+assert "window.SemNotificationView.leave()" in adapter and 'unauthorized:()=>profileFailure({unauthorized:true})' in adapter.split('window.SemNotificationView.render(',1)[1][:200]
+_tick=adapter[adapter.index('function autoTick('):adapter.index('setInterval(()=>autoTick(false)')]
+assert 'SemNotificationView' not in _tick and 'push' not in _tick.lower()  # 7.5秒の自動再取得（autoTick）はPush系を呼ばない
+assert 'requestPermission' not in adapter and 'pushManager' not in adapter and 'subscribe' not in adapter
+# notification-view.js：読取（画面に入った時と操作直後だけ）・送信先はPush APIだけ・購読の値を画面・保存・ログへ出さない
+assert all(s in _nv for s in ("'/api/ui/push/config'","'/api/ui/push/current/status'","'/api/ui/push/current'","'/api/ui/push/current/unregister'","'/api/ui/push/current/release'","'/sem-push/'","'/push-worker'","userVisibleOnly:true"))
+assert set(_re.findall(r"'/api/ui/push/[a-z/]+'",_nv))=={"'/api/ui/push/config'","'/api/ui/push/current/status'","'/api/ui/push/current'","'/api/ui/push/current/unregister'","'/api/ui/push/current/release'"} and 'applicationServerKey:cfg.key' in _nv  # 送信先はPush APIだけ
+assert 'getRegistration(SCOPE)' in _nv and _nv.count('getRegistration(')==1 and _nv.replace(_enable,'').count('getSubscription(')==1  # 読取は localRead（scope限定）経由。enable の中の確認・再試行以外に購読の取得は無い
+for _bad in ('localStorage','sessionStorage','indexedDB','document.cookie','console.','window.name','location.hash','location.search','alert(','prompt(','confirm('):
+    assert _bad not in _re.sub(r'(?m)^\s*//.*$','',_nv), _bad
+assert _nv.count('.endpoint')==3 and 'innerHTML' not in _nv[_nv.index('// ---- この端末のPush購読'):_nv.index(' function permission(){')]  # endpoint・鍵は通信の本文だけ。購読まわりのDOM書込みはtextContentだけ
+assert "m.textContent=note" in _nv and "textContent=!d.supported?'非対応'" in _nv.replace("\n","")
+assert 'test-push' not in _nv and 'deny-push' not in _nv and 'mock-push' not in _nv and 'テスト通知' not in _nv and 'new Notification(' not in _nv and 'showNotification' not in _nv  # テストボタン・模擬状態・ローカル通知を置かない
+assert '開始通知' in _nv and 'PartStartPreference' not in _nv and '/notifications/starts/' not in _nv and '<input type="checkbox" disabled' in _nv  # 開始通知のチェックボックスは接続しない（PR⑤）
+# 検査・文書が追随している
+_pj=(root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text(); _mp=(root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text(); _nr=(root/'docs/ui/NOTIFICATION-READ-CONNECTION.ja.md').read_text()
+assert (root/'scripts/push-browser.cjs').exists() and "SEM_FOCUSED_PUSH" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_PUSH: '1'" in workflow and 'SEM_PUSH_VAPID_PUBLIC_KEY' not in workflow  # 集中検査・CIの専用step（固定のVAPID鍵をCIへ持たない）
+assert 'PushChecks.RunWorkerAsync()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() and (root/'tests/Sem.Push.Checks/PushChecks.Worker.cs').exists()
+assert '## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）' in _pj and '## Push許可UI・service worker・ログイン／ログアウト連携（WP24 PR④）' in _mp and 'WP24 PR④' in _nr
+_vk=_re.findall(r'B[A-Za-z0-9_-]{86}',''.join(p.read_text() for p in (root/'scripts').glob('push-browser.cjs'))+(root/'scripts/product-authentication-browser.cjs').read_text())
+assert not _vk  # VAPID公開鍵（base64url 87字・先頭B）の固定値をリポジトリへ入れない
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

@@ -441,6 +441,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_PROGRESS_SHORTENING: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: Push許可UI・service worker・ログイン／ログアウト連携（「通知を有効にする」を押したときだけ 許可要求→SW登録→購読→登録APIを各1回この順に呼び・ページ読込／ログイン／画面遷移／7.5秒の再取得／イベント選択では何も呼ばず・解除とログアウトでunsubscribeしDBの端末行が消え・ログアウトのunsubscribeは2秒で打ち切り・再ログインで残った購読をreleaseで切り離し・endpointだけ一致する別ユーザーの登録は409の固定語・結果不明は再実行でき・拒否／未選択／非対応／VAPID鍵なしでは有効化できず・401で購読を残さず・秘密がDOM／storage／consoleに残らず・外部通信0・テストボタンなし・実のservice workerを /sem-push/ で登録できることを、実製品ホスト・合成DB・仮想認証器で確認。ブラウザーのPush APIは差し替えで数える。実Pushサービス・実機・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_PUSH: '1'
+        run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04

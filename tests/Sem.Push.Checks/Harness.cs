@@ -66,6 +66,10 @@ sealed class Harness : IAsyncDisposable
     {
         var h = new Harness { Dir = Path.Combine(Path.GetTempPath(), "sem-push-checks-" + Guid.NewGuid().ToString("N")) };
         Directory.CreateDirectory(h.Dir);
+        // 製品の ContentRoot/ProductUI と同じ相対位置へ、リポジトリの push-worker.js を置く（/push-worker の配信検査用。製品はビルド時に ProductUI をコピーする）。
+        var source = WorkerSource();
+        Directory.CreateDirectory(Path.Combine(h.Dir, "ProductUI"));
+        File.Copy(source, Path.Combine(h.Dir, "ProductUI", "push-worker.js"));
         var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
         h.Port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop();
         h.Origin = $"https://localhost:{h.Port}";
@@ -115,6 +119,16 @@ sealed class Harness : IAsyncDisposable
         });
         await h.App.StartAsync();
         return h;
+    }
+
+    public static string WorkerSource()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "Sem.Web", "ProductUI", "push-worker.js");
+            if (File.Exists(candidate)) return candidate;
+        }
+        throw new FileNotFoundException("push-worker.js が見つかりません");
     }
 
     public async Task<T> Db<T>(Func<ApplicationDbContext, Task<T>> body)

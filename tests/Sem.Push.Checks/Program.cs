@@ -9,6 +9,7 @@ await PushChecks.RunRemovalAsync();
 await PushChecks.RunRemovalConcurrencyAsync();
 await PushChecks.RunRemovalRollbackAsync();
 await PushChecks.RunRemovalLimitsAsync();
+await PushChecks.RunWorkerAsync();
 await StartNotificationChecks.RunAsync();
 await StartNotificationChecks.RunBoundaryAsync();
 await StartNotificationChecks.RunConcurrencyAsync();

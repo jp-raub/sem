@@ -12,6 +12,7 @@ namespace Sem.Web.Runtime;
 /// WP24 PR②：<c>POST /api/ui/push/current/unregister</c>＝{endpoint}。現在のセッションに紐付く行（Endpoint・UserId・SecurityStamp・SessionHash 全一致）だけを削除。
 /// <c>POST /api/ui/push/current/release</c>＝{endpoint,p256dh,auth}。両鍵が一致する行だけを所有者・セッションに関係なく削除（ログイン直後の古い購読の切り離し用）。
 /// どちらも成功は常に同一の {state:"unbound"}（削除の有無・存在を区別させない）。
+/// WP24 PR④：<c>GET /push-worker</c>＝Push用Service Worker（ProductUI/push-worker.js）。認証不要・秘密を含まない固定ファイル。UIは notification-view.js が有効化の押下時だけ登録する。
 /// 順序：クエリ → 境界（4KiB・Origin・CSRF）→ セッション → ユーザー別の流量 → 入力検査 → 書込み（トランザクション内で再確認）。
 /// 応答・監査・ログへ endpoint・鍵・SessionHash を出さない（エラーは固定語と code だけ）。実Pushの送信・サーバーからendpointへの接続はしない。
 /// </summary>
@@ -25,8 +26,22 @@ public static class PushEndpoints
     const string BindingConflict = "この通知先は登録できません。ブラウザーの通知設定を確認してから、もう一度お試しください。";
     const string LimitConflict = "登録できる端末の上限に達しています。";
 
+    public const string WorkerPath = "/push-worker";
+    public const string WorkerScope = "/sem-push/";
+
     public static void MapSemPush(this WebApplication app)
     {
+        // WP24 PR④：Push用のService Worker（ProductUI/push-worker.js）。認証不要・秘密を含まない固定の静的ファイル。
+        // 拡張子なしの経路で配る（製品の .js 遮断を通すため。Program.cs は変更しない）。scope は /sem-push/ だけ許可し、キャッシュさせずブラウザーが常に更新確認できるようにする。
+        var worker = Path.Combine(app.Environment.ContentRootPath, "ProductUI", "push-worker.js");
+        app.MapGet(WorkerPath, (HttpContext c) =>
+        {
+            if (!File.Exists(worker)) return Results.NotFound();
+            c.Response.Headers.CacheControl = "no-cache";
+            c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            c.Response.Headers["Service-Worker-Allowed"] = WorkerScope;
+            return Results.File(worker, "text/javascript; charset=utf-8");
+        });
         app.MapGet("/api/ui/push/config", async (HttpContext c, IConfiguration configuration) =>
         {
             try { await Config(c, configuration); }
