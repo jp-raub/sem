@@ -411,3 +411,7 @@ node scripts/ui-inventory-browser.cjs
 ## Push購読の解除とrelease（WP24 PR②）
 
 [Push購読の接続](PUSH-DEVICE-CONNECTION.ja.md#push購読の解除とreleasewp24-pr②)。`POST /api/ui/push/current/unregister`（Endpoint・UserId・SecurityStamp・SessionHash 全一致の行だけ削除）と `POST /api/ui/push/current/release`（p256dh・auth の両鍵一致の行だけを所有者・セッションに関係なく削除）を `MapSemPush` に追加した（`Program.cs`・migration・`wwwroot` は変更なし）。**サーバーのみ（UI未接続）**。成功は常に同一の `{state:"unbound"}`（存在を区別させない・冪等）、監査 `PushDeviceUnregistered`／`PushDeviceReleased` は削除時だけ。既存ログアウトが現セッションの端末行だけを削除することを、実APIを呼ぶ検査で固定した。専用検査は `tests/Sem.Push.Checks`。UI・service worker・開始通知保存・実Push送信・実機確認は未接続・未実施。
+
+## 本人の開始通知の保存API（WP24 PR③）
+
+[開始通知の保存](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知の保存apiwp24-pr③)。`POST /api/ui/events/{id}/notifications/starts/{rowId}`（`{enabled:bool}`→`{enabled, version}`）を `MapSemEventCreation` の中の `MapSemStartNotifications`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続）**。可視判定・時刻表は通知の読取と共通化（`NotificationReader.IsVisible`／`LoadTimetableAsync`。読取の挙動は不変）。見えないイベント・不存在・時刻表にないパートは同一の404。行なし＆OFFは行を作らず、ONは `Version=1`＋Armed設定、値違いは条件付きUPDATE（OFFでArmed 2列null）。Push購読が無くても保存でき、監査・ログ・実Push送信はない。検査は `tests/Sem.Push.Checks`。開始通知checkboxの有効化（PR⑤）・解除（PR②）・UI・実機確認は未接続・未実施。

@@ -15,6 +15,17 @@ public sealed record NotificationSelection(string Id,string Title,bool CanManage
 public sealed record NotificationView(string ActorId,string SiteName,NotificationEvent[] Events,NotificationSelection? Selected);
 public sealed record NotificationReadResult(string State,NotificationView? View=null);
 public static class NotificationReader {
+ /// <summary>本人に見えるイベントか。参加／演奏の有無は条件にせず、現在の実効フェーズ・開始時刻の妥当性・担当権限だけで判定する（開始通知の保存APIと共通）。</summary>
+ public static bool IsVisible(SessionEvent e,string actor,bool admin,DateTimeOffset now)=>EventListReader.Effective(e,now) is{} p&&EventListReader.Instant(e.ScheduledDate)!=null&&(p.Kind!="Hidden"||admin||e.Admins.Any(a=>a.UserId==actor));
+ /// <summary>現在のタイムテーブル（計算済みの行）。保存内容が不整合（曲数・重複・長さ超過）なら null、計算不能は <see cref="ValidationException"/>（開始通知の保存APIと共通）。</summary>
+ public static async Task<CalculatedTimetable?> LoadTimetableAsync(ApplicationDbContext db,SessionEvent e,CancellationToken ct){
+  var parts=await db.TimeParts.AsNoTracking().Where(p=>p.EventId==e.Id&&p.DeletedAt==null).ToArrayAsync(ct);
+  var songs=await db.Songs.AsNoTracking().Where(s=>s.EventId==e.Id&&s.DeletedAt==null).ToArrayAsync(ct);
+  if(parts.Length>4096||parts.Count(p=>p.Kind=="Song")!=songs.Length||parts.Where(p=>p.Kind=="Song").Select(p=>p.SongId).Distinct().Count()!=songs.Length)return null;
+  var timetable=TimetableCalculator.Calculate(e,parts,songs);
+  if(timetable.Rows.Select(p=>p.Id).Distinct().Count()!=timetable.Rows.Length||timetable.Rows.Any(p=>p.Id.Length is <1 or >128||p.Title.Length>2000))return null;
+  return timetable;
+ }
  public static async Task<NotificationReadResult> ReadAsync(ApplicationDbContext db,ClaimsPrincipal principal,IdentityOptions identity,DateTimeOffset now,string? eventId,CancellationToken ct){
   await db.Database.OpenConnectionAsync(ct);
   try{using var snapshot=((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred:true);await using var tx=await db.Database.UseTransactionAsync(snapshot,ct);
@@ -23,15 +34,12 @@ public static class NotificationReader {
    var admin=await db.Users.AsNoTracking().Where(u=>u.Id==actor).Select(u=>u.IsAdmin).SingleAsync(ct);
    var events=await db.SessionEvents.AsNoTracking().Include(e=>e.Phases).Include(e=>e.Admins).ToArrayAsync(ct);
    // 参加／演奏の有無は条件にしない。現在の実効フェーズと担当権限を毎回判定する。
-   var visible=events.Where(e=>EventListReader.Effective(e,now) is{} p&&EventListReader.Instant(e.ScheduledDate)!=null&&(p.Kind!="Hidden"||admin||e.Admins.Any(a=>a.UserId==actor))).OrderByDescending(e=>EventListReader.Instant(e.ScheduledDate)).ThenBy(e=>e.Id,StringComparer.Ordinal).ToArray();
+   var visible=events.Where(e=>IsVisible(e,actor,admin,now)).OrderByDescending(e=>EventListReader.Instant(e.ScheduledDate)).ThenBy(e=>e.Id,StringComparer.Ordinal).ToArray();
    if(visible.Length>4096||visible.Any(e=>e.Id.Length is <1 or >128||e.Title.Length>2000))return new("invalid");
    NotificationSelection? selected=null;
    if(eventId!=null){var e=visible.SingleOrDefault(e=>e.Id==eventId);if(e==null)return new("not-found");
-    var parts=await db.TimeParts.AsNoTracking().Where(p=>p.EventId==eventId&&p.DeletedAt==null).ToArrayAsync(ct);
-    var songs=await db.Songs.AsNoTracking().Where(s=>s.EventId==eventId&&s.DeletedAt==null).ToArrayAsync(ct);
-    if(parts.Length>4096||parts.Count(p=>p.Kind=="Song")!=songs.Length||parts.Where(p=>p.Kind=="Song").Select(p=>p.SongId).Distinct().Count()!=songs.Length)return new("invalid");
-    CalculatedTimetable timetable;try{timetable=TimetableCalculator.Calculate(e,parts,songs);}catch(ValidationException){return new("invalid");}
-    if(timetable.Rows.Select(p=>p.Id).Distinct().Count()!=timetable.Rows.Length||timetable.Rows.Any(p=>p.Id.Length is <1 or >128||p.Title.Length>2000))return new("invalid");
+    CalculatedTimetable? timetable;try{timetable=await LoadTimetableAsync(db,e,ct);}catch(ValidationException){return new("invalid");}
+    if(timetable==null)return new("invalid");
     var partIds=timetable.Rows.Select(p=>p.Id).ToArray();
     // 本人×現在イベント×現在行だけをSQLで投影。他人の希望、購読・鍵・予約・送信記録は読み出さない。
     var preferences=await db.Set<PartStartPreference>().AsNoTracking().Where(p=>p.EventId==eventId&&p.UserId==actor&&partIds.Contains(p.PartId)).Select(p=>new{p.PartId,p.Enabled}).ToDictionaryAsync(p=>p.PartId,p=>p.Enabled,ct);

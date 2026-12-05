@@ -102,3 +102,53 @@ UI（許可要求・購読・状態表示）、service worker、manifest、解�
 ### 未接続・未実施
 
 UI（許可要求・購読・解除・状態表示）、service worker、manifest、開始通知の保存（PR③）、ログイン・ログアウトでのブラウザー側の `unsubscribe` ・release呼び出し（PR④）、実Push送信（WP25）は未接続。本番VAPID鍵の生成・保管、実機での確認、公開環境・人の受入は未実施（ユーザー作業）。
+
+UI（許可要求・購読・状態表示）、service worker、manifest、解除・release（PR②）、開始通知の保存（PR③）、ログイン・ログアウト連携（PR④）、実Push送信（WP25）は未接続。本番VAPID鍵の生成・保管、実機での許可・登録・到達確認、公開環境・人の受入は未実施（ユーザー作業）。
+
+## 本人の開始通知の保存API（WP24 PR③）
+
+`POST /api/ui/events/{id}/notifications/starts/{rowId}` を `MapSemEventCreation` の中の `MapSemStartNotifications`（実認証モードだけ・`Program.cs` は変更なし）に追加した。**サーバーのみ（UI未接続）**。本人の「このパートの開始を通知する」ON/OFFを `PartStartPreferences` へ保存する。実Pushの送信、予約・配信、migration、`wwwroot` の変更はない。Push購読の有無は条件にしない（購読が無くても保存でき、通知の配信可否とは別）。
+
+### API
+
+| 項目 | 内容 |
+|---|---|
+|要求|本文は `{"enabled": true\|false}` だけ（bool以外・過不足・重複・型違いは400。上限1KiB）。クエリは400。通常セッション必須（未認証401・用途限定403）。|
+|応答|200 `{enabled, version}`（行が無くOFFのままなら `version:0`）。no-store。他人の情報・イベントの隠し情報は含めない。|
+|404|不存在のイベント・Hiddenで担当外のイベント・現在のタイムテーブルに無い（削除済み・別イベントの）パート・長すぎるID（イベント129字以上・パート101字以上）は区別せず同一の404（本文・ヘッダーとも同じ）。|
+|500|固定語。保存の途中失敗は全体を巻き戻す。|
+|流量|IP別は既存の `sem-event-admin`。ユーザー別は `EventAdminOptions.PushStartSaveUserPermitLimit`＝60回/分（暫定値）。|
+
+### 可視判定と対象
+
+- イベントが本人に見えること：通知の読取（`GET /api/ui/events/{id}/notifications`）と同じ判定を `NotificationReader.IsVisible` に切り出して共用する（有効フェーズ・開始時刻の妥当性・Hiddenは全体管理者／担当者だけ。参加・演奏の有無は条件にしない）。読取の挙動は変えない。
+- パートは `NotificationReader.LoadTimetableAsync`（読取と同じ時刻表の計算・整合確認）の現在の行にあること。開場・曲・転換のどの行も対象。
+
+### 保存の規則（BEGIN IMMEDIATE の1トランザクション）
+
+通常セッションの再確認 → 可視 → 時刻表 → 本人の行を読んで判定。
+
+| 現状 → 要求 | 動作 |
+|---|---|
+|行なし → OFF|何も書かない（OFFが既定値）。200 `{false, 0}`|
+|行なし → ON|`Version=1` で挿入。`ArmedAt`・`ChangedAt`＝現在（Unix秒）、`ArmedProgressVersion`＝進行（`EventProgressStates.RowVersion`）。進行の行が無ければ null|
+|同値|変更なし（時刻・Versionも据え置き）。200|
+|値違い|`WHERE Version = 読んだ値` の条件付きUPDATE。`Version+1`・`ChangedAt` 更新。ONでArmed 2列を設定、OFFで2列ともnull|
+
+更新の行数が1でなければ読み直して現状値で再判定する（上限3回。なお競合なら変更せず500）。BEGIN IMMEDIATE で書込みが直列化されるため、実運用で競合に当たることは通常ない。他人の行は読まず・変えない。監査は書かない（個人の状態のため。既読保存と同様）。ログへは何も書かない。
+
+### 仮判断
+
+- パスは `/notifications/starts/{rowId}`（rowId＝時刻表の行ID）。`/notifications/parts/{partId}` にしなかったのは、既存の `Sem.EventAdmin.Checks` のルート検査（パート・定義を書く書込みルートは `/api/ui/part-presets` だけ）が、パスに `part` を含む書込みルートを一律に拒否するため（検査は変更していない）。
+- 版競合は409ではなく再判定にした（同じ要求は冪等で、利用者が再操作する意味がないため）。解消しない異常だけ固定語の500。
+- パートIDの不正文字は個別に検査せず、時刻表の行との完全一致だけで判定する（一致しなければ同一の404）。長さ超過（保存側のCHECK 1〜100に合わせる）も同じ404。NULを含むパスはKestrelが先に400で拒否する。
+- 進行の行が無いイベントの `ArmedProgressVersion` は null（まだ進行が始まっていない）。後続の通知予約（WP25）が null を「進行前」として扱う。
+- 時刻表が不整合（読取では422）のイベントは、保存では404（理由を区別して見せない）。
+
+### 検証
+
+`tests/Sem.Push.Checks` の `StartNotificationChecks`（`dotnet run --project tests/Sem.Push.Checks -c Release`）：OFF既定・ON→行作成・OFF→Armed null・再ON・同値の冪等、404の同一性（本文・ヘッダー）、Hiddenの担当者・全体管理者の可視と開始後の変化、他人の行の不変、Push未登録で保存可、読取への反映、認可（401・403・SecurityStamp変更）、no-store・CSRF・Origin・本文上限・クエリ・不正bool・method、並行（同じ利用者の20並列×5反復）、500巻き戻し（トリガー注入）、429。静的検査は `scripts/authentication-source-checks.py` のWP24 PR③ブロック。
+
+### 未接続・未実施
+
+UI（開始通知checkboxの有効化＝PR⑤）、解除・release（PR②）、service worker・許可UI（PR④）、通知の予約・配信・実Push送信（WP25）は未接続。実機・公開環境・人の受入は未実施（ユーザー作業）。
