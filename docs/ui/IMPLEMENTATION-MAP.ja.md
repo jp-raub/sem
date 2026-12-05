@@ -407,3 +407,7 @@ node scripts/ui-inventory-browser.cjs
 ## Push購読の登録API（WP24 PR①）
 
 [Push購読の接続](PUSH-DEVICE-CONNECTION.ja.md#push購読の登録apiwp24-pr①)。`GET /api/ui/push/config`・`POST /api/ui/push/current/status`・`POST /api/ui/push/current` を `MapSemEventCreation` の中の `MapSemPush`（実認証モードだけ・`Program.cs`・migration・`wwwroot` は変更なし）に追加した。**サーバーのみ（UI未接続）**。VAPID公開鍵は環境変数 `SEM_PUSH_VAPID_PUBLIC_KEY`（nistP256の有効点だけ `available:true`）。登録は同endpointの両鍵一致のときだけ再紐付け（endpointだけの移管は409 `binding`）・同じセッションの別行は置換・1利用者20行（409 `limit`）・鍵は目的別Data Protectionで暗号化して固定時間比較。endpoint・鍵・SessionHashは応答・監査・ログへ出さない。専用検査は `tests/Sem.Push.Checks`（CIの `integration-checks-dotnet`）。UI・service worker・解除・開始通知保存・実Push送信・実機確認は未接続・未実施。
+
+## Push購読の解除とrelease（WP24 PR②）
+
+[Push購読の接続](PUSH-DEVICE-CONNECTION.ja.md#push購読の解除とreleasewp24-pr②)。`POST /api/ui/push/current/unregister`（Endpoint・UserId・SecurityStamp・SessionHash 全一致の行だけ削除）と `POST /api/ui/push/current/release`（p256dh・auth の両鍵一致の行だけを所有者・セッションに関係なく削除）を `MapSemPush` に追加した（`Program.cs`・migration・`wwwroot` は変更なし）。**サーバーのみ（UI未接続）**。成功は常に同一の `{state:"unbound"}`（存在を区別させない・冪等）、監査 `PushDeviceUnregistered`／`PushDeviceReleased` は削除時だけ。既存ログアウトが現セッションの端末行だけを削除することを、実APIを呼ぶ検査で固定した。専用検査は `tests/Sem.Push.Checks`。UI・service worker・開始通知保存・実Push送信・実機確認は未接続・未実施。
