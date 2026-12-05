@@ -26,7 +26,7 @@ public static class NotificationScheduler
 
     sealed record Plan(string Id, string Kind, string? PartId, string Basis, string? PreviousPartId, long? ReferenceAt, long? DueAt, string? SongId);
 
-    static string Hex(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    internal static string Hex(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     public static string PrepId(string partId) => "prep:" + partId;
     public static string DeliveryId(string eventId, string entryId, string userId, string deviceId) => Hex("epd|" + eventId + "|" + entryId + "|" + userId + "|" + deviceId);
 

@@ -32,13 +32,13 @@ static class SchedulerChecks
         await LeakAsync();
     }
 
-    static long U(string iso) => DateTimeOffset.Parse(iso).ToUnixTimeSeconds();
-    static string T(string hhmmss) => "2026-10-26T" + hhmmss + "Z";
-    static void At(Env e, string hhmmss) => e.Clock.Now = DateTimeOffset.Parse(T(hhmmss));
-    static Task<int> Run(Env e, NotificationWorker? w = null) => (w ?? e.NewWorker()).RunOnceAsync(CancellationToken.None);
+    internal static long U(string iso) => DateTimeOffset.Parse(iso).ToUnixTimeSeconds();
+    internal static string T(string hhmmss) => "2026-10-26T" + hhmmss + "Z";
+    internal static void At(Env e, string hhmmss) => e.Clock.Now = DateTimeOffset.Parse(T(hhmmss));
+    internal static Task<int> Run(Env e, NotificationWorker? w = null) => (w ?? e.NewWorker()).RunOnceAsync(CancellationToken.None);
 
     /// <summary>Hidden／View＋（visible のとき）募集中の Custom フェーズ（開始前でも一般の利用者に見える）。曲は SortOrder 順に <c>{id}:t{n}</c>（行Id）。</summary>
-    static async Task SeedEventAsync(Env e, string id, string scheduled, string? opens, int songs, bool visible = true)
+    internal static async Task SeedEventAsync(Env e, string id, string scheduled, string? opens, int songs, bool visible = true)
     {
         await e.Db(async d =>
         {
@@ -86,7 +86,7 @@ static class SchedulerChecks
     }
 
     /// <summary>実開始の記録（進行の行・操作・記録を直接作る。時刻は時計の現在）。</summary>
-    static Task RecordStart(Env e, string eventId, string partId) => e.Db(async d =>
+    internal static Task RecordStart(Env e, string eventId, string partId) => e.Db(async d =>
     {
         var state = await d.EventProgressStates.SingleOrDefaultAsync(x => x.EventId == eventId);
         var next = (state?.RowVersion ?? 0) + 1;
@@ -99,7 +99,7 @@ static class SchedulerChecks
     });
 
     static Task<List<NotificationReservation>> Reservations(Env e, string eventId) => e.Db(d => d.Set<NotificationReservation>().AsNoTracking().Where(r => r.EventId == eventId).OrderBy(r => r.Id).ToListAsync());
-    static Task<List<EventPushDelivery>> Deliveries(Env e, string? eventId = null) => e.Db(d => d.Set<EventPushDelivery>().AsNoTracking().Where(x => eventId == null || x.EventId == eventId).OrderBy(x => x.Id).ToListAsync());
+    internal static Task<List<EventPushDelivery>> Deliveries(Env e, string? eventId = null) => e.Db(d => d.Set<EventPushDelivery>().AsNoTracking().Where(x => eventId == null || x.EventId == eventId).OrderBy(x => x.Id).ToListAsync());
     static async Task<NotificationReservation> Reservation(Env e, string eventId, string id) => (await Reservations(e, eventId)).Single(r => r.Id == id);
     static Task<int> Tables(Env e) => e.Db(async d => await d.Set<NotificationScheduleState>().CountAsync() + await d.Set<NotificationReservation>().CountAsync() + await d.Set<EventPushDelivery>().CountAsync());
 

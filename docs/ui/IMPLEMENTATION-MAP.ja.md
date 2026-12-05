@@ -453,3 +453,7 @@ node scripts/ui-inventory-browser.cjs
 ## 予約と開催・準備通知（WP25 PR⑧）
 
 [Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md#予約と開催準備通知wp25-pr⑧)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。管理ルール（開催通知・準備通知）がONのイベントについて、`NotificationWorker.RunOnceAsync` の周期で予約（`NotificationScheduleStates`／`NotificationReservations`）を照合し（開催通知＝開場〔なければ開始〕の120分前、準備通知＝直前パートの実開始の記録が起点・直前が無ければ準備開始の10分前。ONにした時点以降の予定だけで、有効化前は遡及しない。OFFで予約・未送信の配信を取消）、Due の予約を受信対象の有効な端末ごとの `EventPushDelivery` へ展開して、任意通知と同じ claim／lease／送信直前の再確認／確定で送る。送信は `IPushSender` の背後だけで、VAPID設定が無い間は成功扱いにしない（任意通知の Activation には依らない）。**UIの「配信は順次接続中です」は未更新（次のUI PRで更新が必要）**。検査：`tests/Sem.Notification.Checks/SchedulerChecks.cs`。
+
+## 本人の開始通知の配信（WP25 PR⑨）
+
+[Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md#本人の開始通知の配信pr⑨)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。本人が `PartStartPreference` をONにしたパートの実開始（進行の実開始の記録。予定時刻ではない）を、`NotificationWorker.RunOnceAsync` の周期（PR⑧の照合の直後）で照合し、ONにした時点（`ArmedAt`／`ArmedProgressVersion`）より後の実開始だけ、**本人の**有効な端末ごとの `EventPushDelivery`（`Kind=PartStart`・期限は実開始＋5分）へ展開して、PR⑤⑧と同じ claim／lease／送信直前の再確認／確定で送る。OFF・パート削除・実開始の変更で未送信を取消。送信は `IPushSender` の背後だけ（VAPID未設定の間は成功扱いにしない）。UIの文言は未更新（次のUI PRで更新が必要）。検査は `tests/Sem.Notification.Checks/StartDeliveryChecks.cs`。実Push送信・実端末への到達は未確認。
