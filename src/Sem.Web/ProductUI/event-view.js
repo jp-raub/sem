@@ -1818,7 +1818,7 @@ window.SemEventView=(()=>{
   const open=el('button',{type:'button',id:'manual-notify-open'},'内容を確認して送信');open.onclick=nxOpen;if(c.editing){open.disabled=true;open.title='編集中は使用できません';}
   const form=el('div',{id:'manual-notify-form'}),actions=el('div',{class:'actions'});actions.append(open);
   form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),actions,el('p',{id:'manual-notify-status','aria-live':'polite'}));
-  pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の通知ルール（ON/OFF）は「通知管理」画面で設定します。ルールに基づく予約・配信は順次接続中です。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}));
+  pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の通知ルール（ON/OFF）は「通知管理」画面で設定します。ルールがONの開催・準備の通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}));
   nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(nx===c&&c.active)nxShow(false);});
   opsKeys(app);

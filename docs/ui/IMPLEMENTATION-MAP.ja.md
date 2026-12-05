@@ -452,7 +452,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 予約と開催・準備通知（WP25 PR⑧）
 
-[Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md#予約と開催準備通知wp25-pr⑧)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。管理ルール（開催通知・準備通知）がONのイベントについて、`NotificationWorker.RunOnceAsync` の周期で予約（`NotificationScheduleStates`／`NotificationReservations`）を照合し（開催通知＝開場〔なければ開始〕の120分前、準備通知＝直前パートの実開始の記録が起点・直前が無ければ準備開始の10分前。ONにした時点以降の予定だけで、有効化前は遡及しない。OFFで予約・未送信の配信を取消）、Due の予約を受信対象の有効な端末ごとの `EventPushDelivery` へ展開して、任意通知と同じ claim／lease／送信直前の再確認／確定で送る。送信は `IPushSender` の背後だけで、VAPID設定が無い間は成功扱いにしない（任意通知の Activation には依らない）。**UIの「配信は順次接続中です」は未更新（次のUI PRで更新が必要）**。検査：`tests/Sem.Notification.Checks/SchedulerChecks.cs`。
+[Push配信の接続](PUSH-DELIVERY-CONNECTION.ja.md#予約と開催準備通知wp25-pr⑧)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。管理ルール（開催通知・準備通知）がONのイベントについて、`NotificationWorker.RunOnceAsync` の周期で予約（`NotificationScheduleStates`／`NotificationReservations`）を照合し（開催通知＝開場〔なければ開始〕の120分前、準備通知＝直前パートの実開始の記録が起点・直前が無ければ準備開始の10分前。ONにした時点以降の予定だけで、有効化前は遡及しない。OFFで予約・未送信の配信を取消）、Due の予約を受信対象の有効な端末ごとの `EventPushDelivery` へ展開して、任意通知と同じ claim／lease／送信直前の再確認／確定で送る。送信は `IPushSender` の背後だけで、VAPID設定が無い間は成功扱いにしない（任意通知の Activation には依らない）。UIの旧文言「配信は順次接続中です」は、WP25のUI文言更新PR（UIのみ）で実挙動に合わせて更新した。検査：`tests/Sem.Notification.Checks/SchedulerChecks.cs`。
 
 ## 本人の開始通知の配信（WP25 PR⑨）
 
