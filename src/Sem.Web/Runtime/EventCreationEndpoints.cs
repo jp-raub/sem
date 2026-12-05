@@ -52,6 +52,10 @@ public sealed class EventAdminOptions
     public int PushRegisterUserPermitLimit { get; set; } = 10;
     /// <summary>Push購読の状態確認・設定取得（WP24 PR①）：ユーザー別の1窓あたりの回数（暫定値。解除・release・開始通知はPR②③で追加）。</summary>
     public int PushStatusUserPermitLimit { get; set; } = 30;
+    /// <summary>Push購読の解除（unregister）（WP24 PR②）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushUnregisterUserPermitLimit { get; set; } = 30;
+    /// <summary>Push購読の切り離し（release）（WP24 PR②）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushReleaseUserPermitLimit { get; set; } = 30;
     /// <summary>本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int PushStartSaveUserPermitLimit { get; set; } = 60;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);

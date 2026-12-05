@@ -26,7 +26,8 @@ public sealed record PushStatusResult(EventAdminStatus Status, bool Bound = fals
 public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
     public const string ProtectorPurpose = "Sem.Push.Subscription.v1";
-    public const string AuditRegistered = "PushDeviceRegistered", AuditRebound = "PushDeviceRebound";
+    public const string AuditRegistered = "PushDeviceRegistered", AuditRebound = "PushDeviceRebound",
+        AuditUnregistered = "PushDeviceUnregistered", AuditReleased = "PushDeviceReleased";
     public const int DeviceLimit = 20;
     const int SqliteConstraintUnique = 2067; // SQLITE_CONSTRAINT_UNIQUE
 
@@ -157,5 +158,64 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
         if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, outcome);
+    }
+
+    /// <summary>
+    /// 解除（WP24 PR②）。Endpoint・UserId・SecurityStamp・SessionHash がすべて一致する行だけを削除する（条件付き）。
+    /// 0行（存在しない・他人・別セッション・SecurityStamp違い）でも成功（冪等）で、削除したかどうかは呼び出し側へ返さない。監査 PushDeviceUnregistered は削除した場合だけ。
+    /// </summary>
+    public Task<EventAdminStatus> UnregisterAsync(AccountPasskeySession s, string endpoint, CancellationToken ct) =>
+        RemoveAsync(s, async () =>
+        {
+            var row = await db.PushDevices.SingleOrDefaultAsync(d => d.Endpoint == endpoint && d.UserId == s.UserId && d.SecurityStamp == s.Stamp && d.SessionHash == s.SessionHash, ct);
+            if (row is null) return;
+            db.PushDevices.Remove(row);
+            db.Audits.Add(new Audit {
+                Id = "psh:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, EntityId = row.Id, At = clock.GetUtcNow().ToUnixTimeSeconds(), Action = AuditUnregistered
+            });
+            if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
+        }, ct);
+
+    /// <summary>
+    /// 切り離し（WP24 PR②）。ログイン直後にブラウザーへ残った古い購読を、前の利用者・セッションの行から外す。
+    /// 保存済みの p256dh と auth の両方を復号して入力と固定時間比較し、両方一致した行だけを所有者・セッションに関係なく削除する（鍵を持っていることが証明）。
+    /// 不一致・存在しない・復号できない旧形式の行は削除せず、成功と区別しない（存在を知らせない）。監査 PushDeviceReleased は削除した場合だけ。
+    /// </summary>
+    public Task<EventAdminStatus> ReleaseAsync(AccountPasskeySession s, PushDeviceInput input, CancellationToken ct) =>
+        RemoveAsync(s, async () =>
+        {
+            var row = await db.PushDevices.SingleOrDefaultAsync(d => d.Endpoint == input.Endpoint, ct);
+            if (row is null || Compare(row.P256dh, row.Auth, input) != KeyState.Match) return;
+            db.PushDevices.Remove(row);
+            db.Audits.Add(new Audit {
+                Id = "psh:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, EntityId = row.Id, At = clock.GetUtcNow().ToUnixTimeSeconds(), Action = AuditReleased
+            });
+            if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
+        }, ct);
+
+    // 削除系の共通：BEGIN IMMEDIATE の1トランザクションでセッションを再確認してから core を実行。失敗は全体を巻き戻して Failed（詳細は返さない）。
+    async Task<EventAdminStatus> RemoveAsync(AccountPasskeySession s, Func<Task> core, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
+            try
+            {
+                var auth = await SessionCoreAsync(s, ct);
+                if (auth != EventAdminStatus.Ok) { await transaction.RollbackAsync(ct); return auth; }
+                await core();
+                await transaction.CommitAsync(ct);
+                return EventAdminStatus.Ok;
+            }
+            catch (Abort abort) { await transaction.RollbackAsync(ct); return abort.Result.Status; }
+            catch (Exception e) when (e is DbUpdateException or SqliteException or InvalidOperationException or CryptographicException)
+            {
+                await transaction.RollbackAsync(ct);
+                return EventAdminStatus.Failed;
+            }
+        }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 }

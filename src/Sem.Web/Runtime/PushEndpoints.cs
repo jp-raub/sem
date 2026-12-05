@@ -9,6 +9,9 @@ namespace Sem.Web.Runtime;
 /// Push購読のAPI（WP24 PR①。UIは未接続）。実認証モード（<c>MapSemEventCreation</c> 経由）だけに登録され、demoには存在しない。通常セッション（用途限定セッションは403）の本人だけ。
 /// <c>GET /api/ui/push/config</c>＝{available, applicationServerKey}（VAPID公開鍵は環境変数 <c>SEM_PUSH_VAPID_PUBLIC_KEY</c>。未設定・不正なら available:false で、鍵の値は出さない）。
 /// <c>POST /api/ui/push/current/status</c>＝{state:"bound"|"unbound"}（読取専用）。<c>POST /api/ui/push/current</c>＝登録（{state:"bound"}。409 は code binding／limit）。
+/// WP24 PR②：<c>POST /api/ui/push/current/unregister</c>＝{endpoint}。現在のセッションに紐付く行（Endpoint・UserId・SecurityStamp・SessionHash 全一致）だけを削除。
+/// <c>POST /api/ui/push/current/release</c>＝{endpoint,p256dh,auth}。両鍵が一致する行だけを所有者・セッションに関係なく削除（ログイン直後の古い購読の切り離し用）。
+/// どちらも成功は常に同一の {state:"unbound"}（削除の有無・存在を区別させない）。
 /// 順序：クエリ → 境界（4KiB・Origin・CSRF）→ セッション → ユーザー別の流量 → 入力検査 → 書込み（トランザクション内で再確認）。
 /// 応答・監査・ログへ endpoint・鍵・SessionHash を出さない（エラーは固定語と code だけ）。実Pushの送信・サーバーからendpointへの接続はしない。
 /// </summary>
@@ -37,6 +40,16 @@ public static class PushEndpoints
         app.MapPost("/api/ui/push/current", async (HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         {
             try { await Register(c, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapPost("/api/ui/push/current/unregister", async (HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await Unregister(c, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapPost("/api/ui/push/current/release", async (HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await Release(c, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
     }
@@ -69,8 +82,8 @@ public static class PushEndpoints
     }
 
     // 共通の流れ：クエリ → 境界 → セッション → 流量 → 入力検査。検査に通った入力だけを run へ渡す。
-    static async Task Post(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, string kind, Func<EventAdminOptions, int> limit,
-        Func<AccountPasskeySession, PushDeviceInput, Task> run)
+    static async Task Post<T>(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, string kind, Func<EventAdminOptions, int> limit,
+        Func<JsonElement, T> parse, Func<AccountPasskeySession, T, Task> run)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
@@ -87,15 +100,15 @@ public static class PushEndpoints
             var session = await ProfileEditEndpoints.Session(c);
             if (session is null) return;
             if (!UserAllowed(c, session, kind, limit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
-            PushDeviceInput input;
-            try { input = PushDeviceRules.Parse(document.RootElement); }
+            T input;
+            try { input = parse(document.RootElement); }
             catch (PushDeviceInputException e) { await WriteInvalid(c, e.Code); return; }
             await run(session, input);
         }
     }
 
     static Task Status(HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
-        Post(c, antiforgery, settings, "status", static o => o.PushStatusUserPermitLimit, async (session, input) =>
+        Post(c, antiforgery, settings, "status", static o => o.PushStatusUserPermitLimit, PushDeviceRules.Parse, async (session, input) =>
         {
             var r = await service.StatusAsync(session, input, c.RequestAborted);
             switch (r.Status)
@@ -107,7 +120,7 @@ public static class PushEndpoints
         });
 
     static Task Register(HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
-        Post(c, antiforgery, settings, "register", static o => o.PushRegisterUserPermitLimit, async (session, input) =>
+        Post(c, antiforgery, settings, "register", static o => o.PushRegisterUserPermitLimit, PushDeviceRules.Parse, async (session, input) =>
         {
             var r = await service.RegisterAsync(session, input, c.RequestAborted);
             switch (r.Status)
@@ -121,4 +134,23 @@ public static class PushEndpoints
                 default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
             }
         });
+
+    // 解除・release：削除の有無・対象の存在は区別せず、成功は常に同一の {state:"unbound"}。
+    static async Task Removed(HttpContext c, EventAdminStatus status)
+    {
+        switch (status)
+        {
+            case EventAdminStatus.Ok: await c.Response.WriteAsJsonAsync(new { state = "unbound" }, c.RequestAborted); break;
+            case EventAdminStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
+        }
+    }
+
+    static Task Unregister(HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        Post(c, antiforgery, settings, "unregister", static o => o.PushUnregisterUserPermitLimit, PushDeviceRules.ParseEndpoint,
+            async (session, endpoint) => await Removed(c, await service.UnregisterAsync(session, endpoint, c.RequestAborted)));
+
+    static Task Release(HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        Post(c, antiforgery, settings, "release", static o => o.PushReleaseUserPermitLimit, PushDeviceRules.Parse,
+            async (session, input) => await Removed(c, await service.ReleaseAsync(session, input, c.RequestAborted)));
 }

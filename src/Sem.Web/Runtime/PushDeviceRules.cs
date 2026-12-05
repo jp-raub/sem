@@ -57,12 +57,13 @@ public static class PushDeviceRules
             uri.HostNameType == UriHostNameType.Dns && uri.AbsolutePath.Length > 1 && AllowedHosts.Contains(uri.Host, StringComparer.Ordinal);
     }
 
-    public static PushDeviceInput Parse(JsonElement root)
+    // 本文は fields の項目だけ（余分・欠落・重複・型違いは固定語で拒否）。値は項目名の順に返す。
+    static string[] Strings(JsonElement root, string[] fields)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new PushDeviceInputException("body");
         var properties = root.EnumerateObject().ToArray();
-        if (properties.Length != Fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Length ||
-            !Fields.All(f => properties.Any(p => p.Name == f))) throw new PushDeviceInputException("body");
+        if (properties.Length != fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != fields.Length ||
+            !fields.All(f => properties.Any(p => p.Name == f))) throw new PushDeviceInputException("body");
         string S(string name)
         {
             var element = properties.Single(p => p.Name == name).Value;
@@ -70,7 +71,21 @@ public static class PushDeviceRules
             try { return element.GetString()!; }
             catch (InvalidOperationException) { throw new PushDeviceInputException("body"); } // 変換できない文字列（孤立サロゲート等）
         }
-        var endpoint = S("endpoint"); var p256dh = S("p256dh"); var auth = S("auth");
+        return fields.Select(S).ToArray();
+    }
+
+    /// <summary>解除（unregister）の入力：本文は <c>endpoint</c> だけ。endpointの検査は登録と同じ。</summary>
+    public static string ParseEndpoint(JsonElement root)
+    {
+        var endpoint = Strings(root, ["endpoint"])[0];
+        if (!Endpoint(endpoint)) throw new PushDeviceInputException("endpoint");
+        return endpoint;
+    }
+
+    public static PushDeviceInput Parse(JsonElement root)
+    {
+        var values = Strings(root, Fields);
+        var endpoint = values[0]; var p256dh = values[1]; var auth = values[2];
         if (!Endpoint(endpoint)) throw new PushDeviceInputException("endpoint");
         if (DecodeBase64Url(p256dh) is not { } key || !IsValidP256Point(key)) throw new PushDeviceInputException("p256dh");
         if (DecodeBase64Url(auth) is not { Length: AuthLength }) throw new PushDeviceInputException("auth");

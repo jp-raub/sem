@@ -17,7 +17,7 @@ using static Checks;
 /// Push購読の登録API（WP24 PR①）の検査。実HTTP経路・合成DB・偽の時計。購読（endpoint・鍵）は全て合成値で、実Pushの送信・外部通信はしない。
 /// テーブル全体の指紋で「変わった表」を特定し、応答・監査・ログへ endpoint・鍵・SessionHash が出ないことを最後に確認する。
 /// </summary>
-static class PushChecks
+static partial class PushChecks
 {
     const string Config = "/api/ui/push/config", Status = "/api/ui/push/current/status", Register = "/api/ui/push/current";
     const string Fcm = "fcm.googleapis.com";
