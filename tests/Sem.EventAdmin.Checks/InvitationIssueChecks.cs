@@ -35,6 +35,10 @@ static class InvitationIssueChecks
         return id;
     }
 
+    // 受信箱通知のId（製品側の InboxNotifications.Id と同じ規則を検査側で独立に計算する）。
+    internal static string NtfId(string kind, string businessId, string userId) =>
+        "ntf:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(kind + "|" + businessId + "|" + userId)))[..60];
+
     // 保存済みのトークン（検査専用：DBの保護済みの値を目的別Data Protectionで戻す）。
     static async Task<string> TokenOf(Harness h, string invitationId)
     {
@@ -154,8 +158,12 @@ static class InvitationIssueChecks
             aj.GetProperty("request").GetProperty("status").GetString() == "Approved" && aj.GetProperty("request").GetProperty("id").GetString() == rid &&
             aj.GetProperty("request").GetProperty("decidedAt").GetString() == h.Clock.Now.ToString("O") && aj.GetProperty("invitation").GetProperty("limit").GetInt32() == 3 &&
             aj.GetProperty("invitation").GetProperty("expiresAt").GetString() == h.Clock.Now.AddSeconds(2 * 86400).ToString("O"), "許可は200 {request:{id,status,decidedAt},invitation:{id,limit,expiresAt}}。実際：" + approve.Body);
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Invitations", "変わる表は依頼・招待・監査だけ（通知・利用者・セッションは不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Invitations,Messages", "変わる表は依頼・招待・監査・通知（Messages）だけ（利用者・セッションは不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var invId = aj.GetProperty("invitation").GetProperty("id").GetString()!;
+        var approvedMessages = await h.Db(d => d.Messages.AsNoTracking().ToListAsync());
+        Check(approvedMessages.Count == 1 && approvedMessages[0].UserId == requester.Id && approvedMessages[0].Id == NtfId("InvitationDecided", rid, requester.Id) && approvedMessages[0].Id.Length <= 64 &&
+            approvedMessages[0].Title == InvitationIssueService.ApprovedNotificationTitle && approvedMessages[0].Body == InvitationIssueService.ApprovedNotificationBody && approvedMessages[0].Body.Contains("#/invitations") &&
+            approvedMessages[0].Created == now && approvedMessages[0].ReadAt is null && !approvedMessages[0].Title.Contains("許可します") && !approvedMessages[0].Body.Contains("理由は妥当"), "許可で依頼者へ受信箱通知が1件（固定文言・#/invitations・コメントを含まない・未読）");
         var req = await h.Db(d => d.InvitationRequests.AsNoTracking().SingleAsync(r => r.Id == rid));
         Check(req.Status == "Approved" && req.DecidedBy == admin.Id && req.DecidedAt == now && req.DecisionComment == "許可します\n理由は妥当" && req.Count == 3 && req.Days == 2 && req.UserId == requester.Id, "依頼の行（Approved・判断者・判断時刻・コメントは正規化）");
         var inv = await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == invId));
@@ -193,7 +201,11 @@ static class InvitationIssueChecks
         var reject = await ca.Post(Dec(rid3), D("Rejected", "今回は見送り"));
         var rj = reject.Json();
         Check(reject.Code == 200 && rj.GetProperty("invitation").ValueKind == JsonValueKind.Null && rj.GetProperty("request").GetProperty("status").GetString() == "Rejected", "拒否は200で invitation は null");
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests", "拒否で変わる表は依頼と監査だけ（Invitationsは不変）");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Messages", "拒否で変わる表は依頼・監査・通知（Messages）だけ（Invitationsは不変）");
+        var rejectedMessages = await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == NtfId("InvitationDecided", rid3, requester.Id)).ToListAsync());
+        Check(rejectedMessages.Count == 1 && rejectedMessages[0].UserId == requester.Id && rejectedMessages[0].Title == InvitationIssueService.RejectedNotificationTitle && rejectedMessages[0].Body == InvitationIssueService.RejectedNotificationBody &&
+            rejectedMessages[0].Title != InvitationIssueService.ApprovedNotificationTitle && !rejectedMessages[0].Body.Contains("今回は見送り"), "拒否で依頼者へ受信箱通知が1件（許可と別の件名・コメントを含まない）");
+
         var rejected = await h.Db(d => d.InvitationRequests.AsNoTracking().SingleAsync(r => r.Id == rid3));
         Check(rejected.Status == "Rejected" && rejected.DecidedBy == admin.Id && rejected.DecisionComment == "今回は見送り" && (await h.Db(d => d.Invitations.AsNoTracking().CountAsync(i => i.RequestId == rid3))) == 0, "拒否の行（Rejected・判断者・コメント）。招待なし");
         Check((await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == rid3).Select(a => a.Action).SingleAsync())) == "InvitationRequestRejected", "監査は InvitationRequestRejected");
@@ -223,6 +235,7 @@ static class InvitationIssueChecks
             var r = await ca.Post(Dec(inactiveRid), D("Approved"));
             Check(r.Code == 409 && Code(r) == "requesterInactive" && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", $"依頼者が{label}の許可は409 requesterInactive（何も書かない）");
             Check((await ca.Post(Dec(inactiveRid), D("Rejected"))).Code == 200, $"依頼者が{label}でも拒否はできる");
+            Check((await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId == seed.Id))) == 0, $"依頼者が{label}なら判断は成功しても通知は書かない（対象外）");
         }
         var selfRid = await Pending(h, admin, 1, 1);
         var self = await ca.Post(Dec(selfRid), D("Approved"));
@@ -321,6 +334,8 @@ static class InvitationIssueChecks
             var invitations = await h.Db(d => d.Invitations.AsNoTracking().CountAsync(i => i.RequestId == rid));
             var status = await h.Db(d => d.InvitationRequests.AsNoTracking().Where(r => r.Id == rid).Select(r => r.Status).SingleAsync());
             var decidedAudits = await h.Db(d => d.Audits.AsNoTracking().CountAsync(a => a.EntityId == rid));
+            var decidedMessages = await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId == requester.Id && m.Id == NtfId("InvitationDecided", rid, requester.Id)));
+            Check(decidedMessages == 1, $"2DbContext同時の判断（{round}）：依頼者への通知は1件だけ。実際：{decidedMessages}");
             Check(results.Count(r => r.Status == EventAdminStatus.Ok) == 1 && results.Count(r => r.Status == EventAdminStatus.Conflict && r.Code == "requestDecided") == 1 &&
                 decidedAudits == 1 && invitations == (status == "Approved" ? 1 : 0), $"2DbContext同時の判断（{round}）：成功1件・残りは requestDecided・監査1行・招待は許可のときだけ1本。実際：{string.Join(",", results.Select(r => r.Status + ":" + r.Code))} {status} {invitations}");
         }
@@ -330,6 +345,7 @@ static class InvitationIssueChecks
         var race = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => (i % 2 == 0 ? c1 : c2).Post(Dec(raceRid), D("Approved", "並行" + i))));
         Check(race.Count(r => r.Code == 200) == 1 && race.Count(r => r.Code == 409 && Code(r) == "requestDecided") == 19 && (await h.Db(d => d.Invitations.AsNoTracking().CountAsync(i => i.RequestId == raceRid))) == 1,
             "20並列（2管理者）で成功1件・残りは409 requestDecided・招待1本。実際：" + string.Join(",", race.Select(r => r.Code)));
+        Check((await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.Id == NtfId("InvitationDecided", raceRid, requester.Id)))) == 1, "20並列の判断でも依頼者への通知は1件だけ");
 
         // 1依頼1リンク：同じ依頼のリンクが既にある場合（一意索引）は409で全巻き戻し。
         var dupRid = await Pending(h, requester);
@@ -368,14 +384,14 @@ static class InvitationIssueChecks
         async Task Trigger(string table, string name, string when) => await h.Db(d => d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {name} BEFORE {when} ON {table} BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
         async Task Drop(string name) => await h.Db(d => d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {name};"));
         var rid = await Pending(h, requester); var op = Guid.NewGuid().ToString(); var dop = Guid.NewGuid().ToString();
-        foreach (var (table, name, when) in new[] { ("Audits", "i_fail_audit", "INSERT"), ("Invitations", "i_fail_inv", "INSERT"), ("InvitationRequests", "i_fail_upd", "UPDATE") })
+        foreach (var (table, name, when) in new[] { ("Audits", "i_fail_audit", "INSERT"), ("Invitations", "i_fail_inv", "INSERT"), ("InvitationRequests", "i_fail_upd", "UPDATE"), ("Messages", "i_fail_msg", "INSERT") })
         {
             var before = await RoleChecks.All(h);
             await Trigger(table, name, when);
             var failed = await c.Post(Dec(rid), D("Approved", "巻き戻し", op));
             Check(failed.Code == 500 && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", $"判断：{table}の{when}が失敗すると500で全テーブル不変");
             Check(!failed.Body.Contains("synthetic-failure") && !failed.Body.Contains("巻き戻し") && failed.Json().GetProperty("error").GetString() == "処理できませんでした。時間をおいて再度お試しください。", "判断：失敗の応答は固定文言（例外本文・コメントを出さない）");
-            if (when == "INSERT")
+            if (when == "INSERT" && table != "Messages") // 直接発行は通知（Messages）を書かないため、Messagesの失敗では成功する
             {
                 var failedDirect = await c.Post(Direct, Dir("巻き戻しの目的", 1, 1, dop));
                 Check(failedDirect.Code == 500 && RoleChecks.Changed(before, await RoleChecks.All(h)) == "" && !failedDirect.Body.Contains("synthetic-failure") && !failedDirect.Body.Contains("巻き戻し"), $"直接発行：{table}のINSERTが失敗すると500で全テーブル不変（固定文言）");

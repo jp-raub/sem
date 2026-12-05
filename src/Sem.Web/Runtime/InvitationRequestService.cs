@@ -62,11 +62,15 @@ public static class InvitationRequestRules
 /// 招待依頼の送信（WP23 PR①。UIは未接続）。<c>InvitationRequests</c> を作る経路はこのサービスだけ。通常セッション（有効・メール確認済み・SecurityStamp一致・未失効）の全員が送れる。
 /// 書込みは BEGIN IMMEDIATE の1トランザクション：操作者を再確認 → 冪等照合 → 確認待ち1件の確認 → 依頼1行＋Audits1行 → コミット。途中失敗は全体を巻き戻す。
 /// 冪等性（migrationなし）：<c>Audits.Id = "ivq:" + H(actor|operationId) + ":" + H(要求の正規形)</c>、<c>EntityId</c> は依頼ID。同じ操作番号・同じ内容の再送は既存の依頼を200で返し、内容違いは409 operationId。
-/// 監査は操作の事実（<c>InvitationRequested</c>・EntityId=依頼ID）だけで、理由は書かない。理由は依頼の業務列だけに保存する。通知（受信箱）は書かない（WP25）。
+/// 監査は操作の事実（<c>InvitationRequested</c>・EntityId=依頼ID）だけで、理由は書かない。理由は依頼の業務列だけに保存する。
+/// 受信箱通知（WP25 PR①）：新規作成時だけ、同じトランザクション内でその時点の全体管理者（有効・メール確認済み・依頼者本人を除く）へ固定文言で書く（<see cref="InboxNotifications"/>）。冪等再送・409・入力エラーでは書かない。
 /// </summary>
 public sealed class InvitationRequestService(ApplicationDbContext db, TimeProvider clock)
 {
     public const string AuditAction = "InvitationRequested", StatusPending = "Pending";
+    public const string NotificationKind = "InvitationRequested";
+    public const string NotificationTitle = "招待リンクの依頼が届きました";
+    public const string NotificationBody = "招待リンクの依頼が届いています。招待管理画面で内容を確認し、許可または見送りを判断してください。";
     const string KeyPrefix = "ivq:";
 
     sealed class Abort(InvitationRequestResult result) : Exception { public InvitationRequestResult Result { get; } = result; }
@@ -155,6 +159,10 @@ public sealed class InvitationRequestService(ApplicationDbContext db, TimeProvid
         // ---- 監査：操作の事実だけ（理由は書かない）。同じコミット。
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = id, At = now });
         if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
+        db.ChangeTracker.Clear();
+        // ---- 受信箱通知：全体管理者（本人を除く）へ。固定文言のみ（理由・人数・メール・トークンは含めない）。同じトランザクション。
+        var admins = await db.Users.AsNoTracking().Where(u => u.IsAdmin && u.Enabled && u.EmailConfirmed && u.Id != s.UserId).Select(u => u.Id).ToListAsync(ct);
+        await InboxNotifications.AddAsync(db, NotificationKind, id, admins, NotificationTitle, NotificationBody, now, ct);
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, ViewOf(id, StatusPending, input.Count, input.Days, now));
     }

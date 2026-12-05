@@ -423,3 +423,7 @@ node scripts/ui-inventory-browser.cjs
 ## 本人の開始通知のチェックボックス接続（WP24 PR⑤）
 
 [開始通知checkboxの接続](PUSH-DEVICE-CONNECTION.ja.md#本人の開始通知のチェックボックス接続wp24-pr⑤)。通知管理画面の本人の開始通知のチェックボックスを、PR③の保存API（`{enabled}`→`{enabled, version}`）へ接続した（UIだけ。サーバー・`Program.cs`・migration・`wwwroot` は変更なし）。表示は既存の通知読取の `parts[].enabled` を使い、保存のための新規GETを増やさない。送信中は無効化し、失敗・429・404・競合・通信不能は元へ戻して文言を表示、401はログインへ戻す。通知の予約・配信・実Push送信（WP25）、管理者ルール編集は未接続。実機・公開環境・人の受入は未実施。
+
+## 招待の受信箱通知（WP25 PR①）
+
+[招待管理者の接続](INVITATION-ADMINISTRATION-CONNECTION.ja.md#受信箱通知wp25-pr①)。招待依頼の受信（全体管理者へ）と判断結果（依頼者へ）を、業務確定と同じ `BEGIN IMMEDIATE` Tx内で `Messages` へ書く（`Runtime/InboxNotifications.cs` が唯一の書込み口。**サーバーのみ**・UI変更なし・migration／`Program.cs`／`wwwroot` は変更なし・外部送信なし）。固定文言で理由・コメント・メール・トークンを含めず、Idは `ntf:`＋SHA256先頭60桁で冪等。UIの「通知は未接続です」の文言は PR② で更新する。検査は `tests/Sem.EventAdmin.Checks`（ローカル）と `scripts/authentication-source-checks.py`。ブラウザー・実機・人の受入は未実施。
