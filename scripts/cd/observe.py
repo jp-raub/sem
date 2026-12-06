@@ -165,10 +165,16 @@ def eligible(github, event):
 # Only fixed categories may appear in reports; never print an exception or response.
 def verification_error(error):
     if isinstance(error, CDException):
+        # updater adds a fixed-vocabulary reason in parentheses; classify by the stable head.
+        message = str(error)
+        if message.startswith('GitHub request failed'):
+            message = 'GitHub request failed; application unchanged'
+        elif message.startswith('Candidate download failed'):
+            message = 'Candidate download failed'
         # updater suppresses exception output but preserves its context for local classification.
         # HTTPError is a URLError subclass; inspect its status first, never its text or URL.
         prefix = {'GitHub request failed; application unchanged': 'GITHUB',
-                  'Candidate download failed': 'CANDIDATE_DOWNLOAD'}.get(str(error))
+                  'Candidate download failed': 'CANDIDATE_DOWNLOAD'}.get(message)
         cause = error.__context__
         if prefix and isinstance(cause, urllib.error.HTTPError):
             if cause.code in (401, 403, 404, 429):
@@ -202,7 +208,7 @@ def verification_error(error):
             'Invalid release asset URL': 'INVALID_CANDIDATE_ASSET_URL',
             'Unexpected asset host': 'UNEXPECTED_ASSET_HOST',
             'Candidate exceeds limit': 'CANDIDATE_SIZE_LIMIT',
-        }.get(str(error), 'OTHER_CD_ERROR')
+        }.get(message, 'OTHER_CD_ERROR')
     if isinstance(error, KeyError):
         return 'MISSING_REQUIRED_FIELD'
     if isinstance(error, (TypeError, ValueError)):

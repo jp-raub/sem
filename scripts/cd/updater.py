@@ -14,7 +14,9 @@ import os
 from pathlib import Path
 import re
 import selectors
+import socket
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -100,6 +102,35 @@ def candidate(raw):
     return raw
 
 
+def reason(error):
+    # Fixed vocabulary only: never echo response bodies, headers, URLs or exception text.
+    if isinstance(error, urllib.error.HTTPError):
+        return 'http ' + str(int(error.code))
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return 'timeout'
+    if isinstance(error, urllib.error.URLError):
+        inner = error.reason
+        if isinstance(inner, (TimeoutError, socket.timeout)):
+            return 'timeout'
+        if isinstance(inner, socket.gaierror):
+            return 'dns'
+        if isinstance(inner, ssl.SSLError):
+            return 'tls'
+        if isinstance(inner, ConnectionError):
+            return 'connection'
+        return 'network'
+    if isinstance(error, ValueError):
+        return 'invalid-response'
+    return 'network'
+
+
+def api_label(path):
+    # Only the fixed API resource kind (no query, no ids), e.g. 'releases'.
+    tail = path.split('?', 1)[0].split('/')[4:]
+    kind = tail[0] if tail else 'api'
+    return kind if re.fullmatch(r'[a-z-]{1,20}', kind) else 'api'
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise CDException('Unexpected HTTP redirect')
@@ -109,6 +140,7 @@ class GitHub:
     def __init__(self, token=None):
         self.token = token
         self.opener = urllib.request.build_opener(NoRedirect)
+        self.wait_reason = None
 
     def get(self, path):
         # Public repository / public GHCR require no long-lived GitHub credential.
@@ -125,8 +157,8 @@ class GitHub:
                 if len(data) > 2 * 1024 * 1024:
                     raise CDException('API response limit exceeded')
                 return json.loads(data)
-        except (urllib.error.URLError, ValueError):
-            raise CDException('GitHub request failed; application unchanged') from None
+        except (urllib.error.URLError, ValueError, OSError) as error:
+            raise CDException('GitHub request failed (' + reason(error) + ') ' + api_label(path) + '; application unchanged') from None
 
     def download_candidate(self, url):
         # Release download redirects to GitHub's asset CDN. This request has NO token.
@@ -141,8 +173,8 @@ class GitHub:
                 if len(raw) > 8192:
                     raise CDException('Candidate exceeds limit')
                 return candidate(json.loads(raw))
-        except (urllib.error.URLError, ValueError):
-            raise CDException('Candidate download failed') from None
+        except (urllib.error.URLError, ValueError, OSError) as error:
+            raise CDException('Candidate download failed (' + reason(error) + ')') from None
 
     def current_main(self):
         return self.get('/repos/' + REPOSITORY + '/git/ref/heads/main')['object']['sha']
@@ -184,6 +216,7 @@ class GitHub:
     def latest(self):
         base = '/repos/' + REPOSITORY
         current = self.current_main()
+        self.wait_reason = 'no candidate release for ' + current[:12]
         # Ignore normal human releases; bound both pages and frequency. No mutable latest tag.
         for page in range(1, 4):
             releases = self.get(f'{base}/releases?per_page=30&page={page}')
@@ -200,8 +233,12 @@ class GitHub:
                 # until the next timer tick, not an error or a deploy of a partial run.
                 pub = self.get(f'{base}/actions/runs/{c["publication_run"]}')
                 if pub.get('status') != 'completed':
+                    self.wait_reason = 'publication still running for ' + current[:12]
                     return None
-                return c if self.verify(c, release) else None
+                if self.verify(c, release):
+                    return c
+                self.wait_reason = 'integration of ' + current[:12] + ' not successful yet'
+                return None
             if len(releases) < 30:
                 break
         return None
@@ -467,6 +504,7 @@ class Updater:
                 return
             c = self.source.latest()
             if c is None:
+                self.note_waiting(state)
                 return
             c = candidate(c)
             if state.get('current_image') == c['image']:
@@ -478,7 +516,14 @@ class Updater:
             self.execute(c, state)
         except Exception as error:
             # Never log subprocess output, HTTP response bodies or arbitrary exceptions.
-            self.save(state, phase='preflight-failed', message=str(error) if isinstance(error, CDException) else 'Preflight failed; private details withheld')
+            self.save(state, phase='preflight-failed', message=str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld')
+
+    def note_waiting(self, state):
+        # Make 'no deployable candidate yet' visible (and distinct from failure) without
+        # rewriting the state every five minutes.
+        message = 'Waiting for a verified candidate for main: ' + (getattr(self.source, 'wait_reason', None) or 'not published yet')
+        if state.get('phase') != 'waiting' or state.get('message') != message:
+            self.save(state, phase='waiting', message=message)
 
     def execute(self, c, state):
         old = self.docker.container()
