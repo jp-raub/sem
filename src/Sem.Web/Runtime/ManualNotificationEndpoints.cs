@@ -22,6 +22,7 @@ public static class ManualNotificationEndpoints
     const string NoRecipients = "通知を送れる参加登録者がいません。";
     const string RequestConflict = "この送信番号は別の内容で使用済みです。開き直して最新の内容を確認してください。";
     const string RecipientLimit = "宛先が多すぎるため、一度に送れません。";
+    const string ForceLimited = "強制送信は24時間に3回までです。時間をおいてお試しください。";
 
     public static void MapSemManualNotifications(this WebApplication app)
     {
@@ -72,6 +73,10 @@ public static class ManualNotificationEndpoints
                 c.Response.StatusCode = StatusCodes.Status409Conflict;
                 await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : RequestConflict, code = r.Code }, c.RequestAborted);
                 return true;
+            case ManualNotificationStatus.ForceLimited:
+                c.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                await c.Response.WriteAsJsonAsync(new { error = ForceLimited, code = "forceLimit" }, c.RequestAborted);
+                return true;
             default: await Error(c, StatusCodes.Status500InternalServerError, Failed); return true;
         }
     }
@@ -111,7 +116,7 @@ public static class ManualNotificationEndpoints
             catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
             var r = await service.SendAsync(session, id, input, c.RequestAborted);
             if (await Reject(c, r)) return;
-            await c.Response.WriteAsJsonAsync(new { id = r.Sent!.Id, recipientCount = r.Sent.RecipientCount, sentAt = r.Sent.SentAt }, c.RequestAborted);
+            await c.Response.WriteAsJsonAsync(new { id = r.Sent!.Id, recipientCount = r.Sent.RecipientCount, sentAt = r.Sent.SentAt, pushMode = r.Sent.PushMode, pushAdmitted = r.Sent.PushAdmitted }, c.RequestAborted);
         }
     }
 
@@ -127,7 +132,7 @@ public static class ManualNotificationEndpoints
         if (await Reject(c, r)) return;
         await c.Response.WriteAsJsonAsync(new
         {
-            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt }),
+            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted }),
             truncated = r.Truncated
         }, c.RequestAborted);
     }

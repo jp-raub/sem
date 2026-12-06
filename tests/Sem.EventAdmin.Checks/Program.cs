@@ -32,6 +32,7 @@ await InvitationIssueChecks.RunAsync();
 await InvitationRevokeChecks.RunAsync();
 await InvitationLinkChecks.RunAsync();
 await ManualNotificationChecks.RunAsync();
+await ManualPushModeChecks.RunAsync(); // 通知ごとのPush指定・強制送信（pushMode／forceReason）
 await EventPushRuleChecks.RunAsync();
 await ManualPushActivationChecks.RunAsync();
 await NotificationPreferenceChecks.RunAsync();

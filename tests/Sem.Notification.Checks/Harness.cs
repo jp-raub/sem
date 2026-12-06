@@ -177,12 +177,23 @@ sealed class Env : IAsyncDisposable
     }
 
     /// <summary>管理者が任意通知を送る（製品のサービスをそのまま通す。送信Tx内で Admission 等が作られる）。</summary>
-    public async Task<ManualNotificationResult> Send(string title = "合成の通知", string? requestId = null)
+    public async Task<ManualNotificationResult> Send(string title = "合成の通知", string? requestId = null, string pushMode = ManualNotificationRules.ModeOn, string? forceReason = null, U? actor = null)
     {
         using var scope = Provider.CreateScope();
         var service = new ManualNotificationService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock);
-        return await service.SendAsync(new AccountPasskeySession(Admin.Id, AdminSession, Admin.Stamp), EventId, new ManualNotificationInput(requestId ?? Guid.NewGuid().ToString("D"), title, "合成の本文"), CancellationToken.None);
+        var who = actor ?? Admin;
+        return await service.SendAsync(new AccountPasskeySession(who.Id, AdminSession, who.Stamp), EventId, new ManualNotificationInput(requestId ?? Guid.NewGuid().ToString("D"), title, "合成の本文", pushMode, forceReason), CancellationToken.None);
     }
+
+    /// <summary>イベントの担当管理者（全体管理者ではない）を作る。</summary>
+    public async Task<U> SeedEventAdmin(string tag)
+    {
+        var u = await SeedUser(tag);
+        await Db(async d => { d.EventAdmins.Add(new EventAdmin { EventId = EventId, UserId = u.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }); await d.SaveChangesAsync(); });
+        return u;
+    }
+
+    public Task OptOut(U u) => Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", u.Id);
 
     public Task<List<ManualNotificationPushDelivery>> Deliveries() => Db(d => d.Set<ManualNotificationPushDelivery>().AsNoTracking().OrderBy(x => x.Id).ToListAsync());
     public async Task<ManualNotificationPushDelivery> OnlyDelivery() => (await Deliveries()).Single();

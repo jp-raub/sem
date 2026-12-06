@@ -477,3 +477,7 @@ node scripts/ui-inventory-browser.cjs
 ## 通知オプトアウト（利用者側）
 
 [通知オプトアウトの接続](NOTIFICATION-OPTOUT-CONNECTION.ja.md)。**migrationなし・新規JSなし・`wwwroot`・`Program.cs` 不変**（#293 の `UserNotificationPreferences` を使う）。`GET /api/ui/notifications` に `manualPush:{optedOut,version}`・`dailyDigest:{optedOut}|null`（受信対象の全体管理者・担当管理者だけ非null）を追加し、`POST /api/ui/notification-preferences` {expectedVersion, manualPushOptedOut, dailyDigestOptedOut}（`MapSemEventCreation` 内。実認証モードだけ）で保存する。行なし＝両方受け取る（版0）・同じ版で2項目を管理・`BEGIN IMMEDIATE`＋版の条件付きUPDATE＋行数確認（409 `version`）・監査は種別と `self` だけ・IP＋ユーザー別（30回/分）の流量制限。配信は、任意通知Pushを受付で端末0（`OptedOut`）・送信直前に `Suppressed/OptedOut`、日次ダイジェストを `Cancelled/OptedOut`（スキップとして記録し送った扱いにしない）とし、受信箱は影響させない。UIは `ProductUI/notification-view.js` の「通知の受け取り設定」（下書き方式・失敗でも下書きを保つ・日次ダイジェストは受信対象だけ表示）。検査は `NotificationPreferenceChecks`・`WorkerChecks`・`DailyDigestChecks`・`scripts/notification-browser.cjs`（`SEM_FOCUSED_NOTIFICATIONS=1`）・静的検査。`PushMode=Forced` は後続PR。
+
+## 通知ごとのPush指定と強制送信
+
+[通知ごとのPush指定と強制送信の接続](MANUAL-PUSH-MODE-CONNECTION.ja.md)。**migrationなし・新規JSなし・`wwwroot`・`Program.cs` 不変**（#293 の `PushMode`／`ForceReason` 列を使う）。作成APIの本文に `pushMode`（`off`／`on`／`force`。省略＝`on`）・`forceReason`（forceのとき必須・1〜200字）を追加し、応答と送信履歴に `pushMode`・`pushAdmitted` を追加した。強制は全体管理者・担当管理者だけ（保存Tx内で再確認）・1管理者あたり24時間に3回まで（超過は429 `forceLimit`。再送は数えない）・理由は操作行だけに保存して監査へ入れない。配信優先は 全体スイッチ → Off → 期限 → 利用者 → オプトアウト（強制かつ強制者が送信時点でも権限ありなら無視）→ 端末 → VAPID。強制でも端末・通知許可が無ければ送れず、成功扱いにしない。UIは「参加者への通知」にPush指定（オフ／オン／強制）・強制のときだけ理由と注意文・全体スイッチOFFの表示（全体管理者だけ既存GETを読む）・履歴のPush列を追加。集中ブラウザー検査は `SEM_FOCUSED_MANUAL_NOTIFY=1`。

@@ -9,12 +9,14 @@ using Sem.Web.Data;
 using Sem.Web.Runtime.PushDelivery;
 namespace Sem.Web.Runtime;
 
-public enum ManualNotificationStatus { Ok, Unauthorized, NotFound, NoRecipients, Conflict, Failed }
+public enum ManualNotificationStatus { Ok, Unauthorized, NotFound, NoRecipients, Conflict, Failed, ForceLimited }
 
 /// <summary>検証済みの送信入力。件名・本文は正規化済み（前後の空白除去・CRLF→LF）。</summary>
-public sealed record ManualNotificationInput(string RequestId, string Title, string Body);
-public sealed record ManualNotificationSent(string Id, int RecipientCount, string SentAt);
-public sealed record ManualNotificationHistoryItem(string Id, string Title, string Body, int RecipientCount, string SentAt);
+/// <param name="PushMode">"Off"／"On"（既定）／"Forced"。保存値と同じ綴り。</param>
+/// <param name="ForceReason">Forced のときだけ（前後の空白除去後1〜200字）。他は null。</param>
+public sealed record ManualNotificationInput(string RequestId, string Title, string Body, string PushMode = ManualNotificationRules.ModeOn, string? ForceReason = null);
+public sealed record ManualNotificationSent(string Id, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted);
+public sealed record ManualNotificationHistoryItem(string Id, string Title, string Body, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted);
 public sealed record ManualNotificationResult(ManualNotificationStatus Status, int RecipientCount = 0, ManualNotificationSent? Sent = null,
     ManualNotificationHistoryItem[]? History = null, bool Truncated = false, string? Code = null);
 
@@ -27,8 +29,12 @@ public sealed class ManualNotificationInputException(string code) : Exception(co
 /// </summary>
 public static class ManualNotificationRules
 {
-    public const int TitleMax = 80, BodyMax = 2000;
+    public const int TitleMax = 80, BodyMax = 2000, ForceReasonMax = 200;
+    public const string ModeOff = "Off", ModeOn = "On", ModeForced = "Forced";
     static readonly string[] SendFields = ["title", "body", "requestId"];
+
+    /// <summary>保存値（Off／On／Forced）を応答の語彙（off／on／force）へ。</summary>
+    public static string ModeWire(string stored) => stored switch { ModeOff => "off", ModeForced => "force", _ => "on" };
 
     static JsonProperty[] Exact(JsonElement root, string[] fields)
     {
@@ -62,12 +68,32 @@ public static class ManualNotificationRules
 
     public static ManualNotificationInput ParseSend(JsonElement root)
     {
-        var properties = Exact(root, SendFields);
+        // 必須は title／body／requestId。pushMode は省略可（省略＝on）。forceReason は pushMode が force のときだけ必須で、他では不可。
+        if (root.ValueKind != JsonValueKind.Object) throw new ManualNotificationInputException("body");
+        JsonProperty[] properties;
+        try { properties = root.EnumerateObject().ToArray(); }
+        catch (InvalidOperationException) { throw new ManualNotificationInputException("body"); } // 孤立サロゲートの項目名
+        var names = properties.Select(p => p.Name).ToArray();
+        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || !SendFields.All(names.Contains) || names.Any(n => !SendFields.Contains(n) && n != "pushMode" && n != "forceReason"))
+            throw new ManualNotificationInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var mode = ModeOn;
+        if (names.Contains("pushMode"))
+        {
+            var m = P("pushMode");
+            mode = m.ValueKind == JsonValueKind.String ? m.GetString() switch { "off" => ModeOff, "on" => ModeOn, "force" => ModeForced, _ => throw new ManualNotificationInputException("pushMode") } : throw new ManualNotificationInputException("pushMode");
+        }
+        string? reason = null;
+        if (mode == ModeForced)
+        {
+            if (!names.Contains("forceReason")) throw new ManualNotificationInputException("forceReason");
+            reason = Text(P("forceReason"), "forceReason", ForceReasonMax, false);
+        }
+        else if (names.Contains("forceReason")) throw new ManualNotificationInputException("body");
         var id = P("requestId");
         if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 36 } idText || !Guid.TryParseExact(idText, "D", out var guid) || guid == Guid.Empty)
             throw new ManualNotificationInputException("requestId");
-        return new ManualNotificationInput(guid.ToString("D"), Text(P("title"), "title", TitleMax, false), Text(P("body"), "body", BodyMax, true));
+        return new ManualNotificationInput(guid.ToString("D"), Text(P("title"), "title", TitleMax, false), Text(P("body"), "body", BodyMax, true), mode, reason);
     }
 }
 
@@ -78,12 +104,14 @@ public static class ManualNotificationRules
 /// 送信は BEGIN IMMEDIATE の1トランザクション：操作者・担当権限の再確認 → 冪等照合 → 宛先の確定（0人は <c>NoRecipients</c>、上限超は409 recipientLimit）→
 /// 操作1行＋Audits1行 → 受信箱（<see cref="InboxNotifications"/> 経由・Id決定的）→ 宛先ごとの記録 → コミット。途中失敗は全体を巻き戻し、何も残らない。
 /// 冪等性（migrationなし）：<c>Audits.Id = "mnt:" + H(操作者|イベント|requestId) + ":" + H(要求の正規形)</c>、操作Id＝<c>"mno:" + H(同上)</c>。同じ requestId・同じ内容の再送は保存済みの結果を返し（再作成しない）、内容違いは409 requestId。
-/// 監査 <c>ManualNotificationSent</c> は種別とイベントIDだけ（件名・本文・宛先は書かない）。メール・宛先個人情報は応答・ログへ出さない。Push配信の受付は <see cref="ManualPushPlanner"/> に任せる（同じトランザクション。Activation がOFFなら何も作らない。<c>PushState</c> は <c>Pending</c> のまま）。
+/// 監査 <c>ManualNotificationSent</c> は種別とイベントIDだけ（件名・本文・宛先は書かない）。メール・宛先個人情報は応答・ログへ出さない。Push配信の受付は <see cref="ManualPushPlanner"/> に任せる（同じトランザクション。Activation がOFF、または Push指定が Off なら何も作らない。<c>PushState</c> は <c>Pending</c> のまま）。Push指定（pushMode）と強制の理由（forceReason）は操作行へ保存し、監査には種別とイベントIDだけを書く（理由は入れない）。強制送信は1管理者あたり24時間に3回まで（<see cref="ForceLimit"/>）。
 /// </summary>
 public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvider clock)
 {
     public const string SentAction = "ManualNotificationSent", NotificationKind = "ManualNotification";
     public const int HistoryMax = 50;
+    /// <summary>強制送信の流量制限：1管理者あたり24時間に最大3回（暫定値。ここだけで定義する）。</summary>
+    public const int ForceLimit = 3, ForceWindowSeconds = 24 * 60 * 60;
     const string KeyPrefix = "mnt:", OperationPrefix = "mno:";
 
     sealed class Abort(ManualNotificationResult result) : Exception { public ManualNotificationResult Result { get; } = result; }
@@ -91,7 +119,13 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
     static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
     static string Full(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     static string Iso(long seconds) => DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("O");
-    static string Canonical(string eventId, ManualNotificationInput i) => JsonSerializer.Serialize(new object[] { eventId, i.Title, i.Body });
+    // Push指定が "On"（旧形式・省略時）のときは従来の3要素のまま（旧キーと互換）。Off／Forced は4要素目に指定を足し、Forced は理由も足す（理由違いの再送を別内容として409にする）。
+    static string Canonical(string eventId, ManualNotificationInput i) => JsonSerializer.Serialize(i.PushMode switch
+    {
+        ManualNotificationRules.ModeOff => new object[] { eventId, i.Title, i.Body, "off" },
+        ManualNotificationRules.ModeForced => new object[] { eventId, i.Title, i.Body, "force", i.ForceReason ?? "" },
+        _ => new object[] { eventId, i.Title, i.Body }
+    });
 
     // 通常セッションの再確認と、対象イベントの管理権限（全体管理者または担当管理者）。非担当・不明は同じNotFound。
     async Task<ManualNotificationStatus> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
@@ -147,8 +181,9 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         {
             var rows = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.EventId == eventId)
                 .OrderByDescending(o => o.AcceptedAt).ThenByDescending(o => o.Id).Take(HistoryMax + 1)
-                .Select(o => new { o.Id, o.Subject, o.Body, o.RecipientCount, o.AcceptedAt }).ToListAsync(ct);
-            var items = rows.Take(HistoryMax).Select(o => new ManualNotificationHistoryItem(o.Id, o.Subject, o.Body, o.RecipientCount, Iso(o.AcceptedAt))).ToArray();
+                .Select(o => new { o.Id, o.Subject, o.Body, o.RecipientCount, o.AcceptedAt, o.PushMode }).ToListAsync(ct);
+            var admitted = await ManualPushPlanner.AdmittedAsync(db, rows.Select(o => o.Id).ToArray(), ct);
+            var items = rows.Take(HistoryMax).Select(o => new ManualNotificationHistoryItem(o.Id, o.Subject, o.Body, o.RecipientCount, Iso(o.AcceptedAt), ManualNotificationRules.ModeWire(o.PushMode), admitted.Contains(o.Id))).ToArray();
             return new ManualNotificationResult(ManualNotificationStatus.Ok, History: items, Truncated: rows.Count > HistoryMax);
         }, ct);
 
@@ -194,20 +229,31 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         {
             if (!previous.Contains(key)) throw new Abort(new(ManualNotificationStatus.Conflict, Code: "requestId"));
             var stored = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == operationId && o.EventId == eventId && o.ActorId == s.UserId)
-                .Select(o => new { o.Id, o.RecipientCount, o.AcceptedAt }).SingleOrDefaultAsync(ct);
+                .Select(o => new { o.Id, o.RecipientCount, o.AcceptedAt, o.PushMode }).SingleOrDefaultAsync(ct);
             if (stored is null) throw new Abort(new(ManualNotificationStatus.Failed));
-            return new(ManualNotificationStatus.Ok, stored.RecipientCount, new ManualNotificationSent(stored.Id, stored.RecipientCount, Iso(stored.AcceptedAt)));
+            return new(ManualNotificationStatus.Ok, stored.RecipientCount, new ManualNotificationSent(stored.Id, stored.RecipientCount, Iso(stored.AcceptedAt), ManualNotificationRules.ModeWire(stored.PushMode), (await ManualPushPlanner.AdmittedAsync(db, [stored.Id], ct)).Contains(stored.Id)));
+        }
+
+        var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        if (input.PushMode == ManualNotificationRules.ModeForced)
+        {
+            // 強制送信：権限（全体管理者または担当管理者。上の AuthorizeCoreAsync と同じ規則を保存トランザクション内で確認済み）。理由は入力検査済みだが、サービスを直接呼ぶ経路でも1〜200字（前後の空白なし）を必須とする。
+            if (input.ForceReason is not { } reason || reason != reason.Trim() || reason.EnumerateRunes().Count() is < 1 or > ManualNotificationRules.ForceReasonMax) throw new Abort(new(ManualNotificationStatus.Failed));
+            // 流量制限：同じ操作者の直近24時間の強制送信（再送で返した分は数えない。上で返している）。
+            var since = now - ManualNotificationService.ForceWindowSeconds;
+            if (await db.Set<ManualNotificationOperation>().AsNoTracking().CountAsync(o => o.ActorId == s.UserId && o.PushMode == ManualNotificationRules.ModeForced && o.AcceptedAt > since, ct) >= ManualNotificationService.ForceLimit)
+                throw new Abort(new(ManualNotificationStatus.ForceLimited));
         }
 
         var recipients = await RecipientsAsync(eventId, ct);
         if (recipients.Length == 0) throw new Abort(new(ManualNotificationStatus.NoRecipients));
         if (recipients.Length > InboxNotifications.ManualRecipientMax) throw new Abort(new(ManualNotificationStatus.Conflict, Code: "recipientLimit"));
 
-        var now = clock.GetUtcNow().ToUnixTimeSeconds();
         db.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation
         {
             Id = operationId, EventId = eventId, ActorId = s.UserId, RequestHash = Full(Canonical(eventId, input)), PreviewFingerprint = Full(string.Join("\n", recipients)),
-            Subject = input.Title, Body = input.Body, RecipientCount = recipients.Length, AcceptedAt = now
+            Subject = input.Title, Body = input.Body, RecipientCount = recipients.Length, AcceptedAt = now,
+            PushMode = input.PushMode, ForceReason = input.PushMode == ManualNotificationRules.ModeForced ? input.ForceReason : null
         });
         // ---- 監査：種別とイベントIDだけ（件名・本文・宛先は書かない）。同じコミット。
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = SentAction, EntityId = eventId, At = now });
@@ -221,7 +267,8 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         if (await db.SaveChangesAsync(ct) != recipients.Length) throw new Abort(new(ManualNotificationStatus.Failed));
         db.ChangeTracker.Clear();
         // ---- Push配信の受付（WP25 PR⑤）：Activation が ON のときだけ、同じトランザクション内で Admission・Preparation・Delivery を作る（OFFなら何も作らない）。
-        await ManualPushPlanner.AdmitAsync(db, operationId, recipients, now, ct);
-        return new(ManualNotificationStatus.Ok, recipients.Length, new ManualNotificationSent(operationId, recipients.Length, Iso(now)));
+        await ManualPushPlanner.AdmitAsync(db, operationId, recipients, input.PushMode, now, ct);
+        var admitted = (await ManualPushPlanner.AdmittedAsync(db, [operationId], ct)).Contains(operationId);
+        return new(ManualNotificationStatus.Ok, recipients.Length, new ManualNotificationSent(operationId, recipients.Length, Iso(now), ManualNotificationRules.ModeWire(input.PushMode), admitted));
     }
 }

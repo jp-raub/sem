@@ -25,8 +25,20 @@ public static class ManualPushPlanner
     public static string DeliveryId(string recipientId, string deviceId) => Hex("mpd|" + recipientId + "|" + deviceId);
 
     /// <param name="recipients">受付で確定した宛先（利用者Id）。受信箱の通知Id（<c>InboxNotifications.Id</c>）が <c>ManualNotificationRecipient.Id</c> と同じ。</param>
-    internal static async Task AdmitAsync(ApplicationDbContext db, string operationId, string[] recipients, long now, CancellationToken ct)
+    /// <summary>強制送信の権限（受付時と送信直前の両方で使う）：強制した管理者が有効・メール確認済みで、全体管理者またはそのイベントの担当管理者であること。</summary>
+    internal static Task<bool> ActorMayForceAsync(ApplicationDbContext db, string actorId, string eventId, CancellationToken ct) =>
+        db.Users.AsNoTracking().AnyAsync(u => u.Id == actorId && u.Enabled && u.EmailConfirmed &&
+            (u.IsAdmin || db.SessionEvents.Any(e => e.Id == eventId && e.Admins.Any(a => a.UserId == actorId))), ct);
+
+    /// <summary>Push配信を受け付けた操作（Admission がある）のId。履歴と作成応答の <c>pushAdmitted</c> に使う（読取だけ）。</summary>
+    internal static async Task<HashSet<string>> AdmittedAsync(ApplicationDbContext db, string[] operationIds, CancellationToken ct) =>
+        (await db.Set<ManualNotificationPushAdmission>().AsNoTracking().Where(a => operationIds.Contains(a.OperationId)).Select(a => a.OperationId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+
+    /// <param name="pushMode">"Off" なら何も作らない（Admission も作らない）。"Forced" は受付時のオプトアウトを無視する（強制した管理者の権限は呼び出し側が保存Tx内で確認済み）。</param>
+    internal static async Task AdmitAsync(ApplicationDbContext db, string operationId, string[] recipients, string pushMode, long now, CancellationToken ct)
     {
+        if (pushMode == ManualNotificationRules.ModeOff) return;
+        var forced = pushMode == ManualNotificationRules.ModeForced;
         var activation = await db.Set<ManualNotificationPushActivation>().AsNoTracking().SingleOrDefaultAsync(a => a.Id == 1, ct);
         if (activation is not { Enabled: true }) return;
         db.Set<ManualNotificationPushAdmission>().Add(new ManualNotificationPushAdmission { OperationId = operationId, Epoch = activation.Epoch, AcceptedAt = now, ExpiresAt = now + AdmissionSeconds });
@@ -34,12 +46,12 @@ public static class ManualPushPlanner
         db.ChangeTracker.Clear();
 
         // 任意通知のPushをオプトアウトした利用者（UserNotificationPreferences.ManualPushOptedOut）へは端末を作らない（受信箱への配信は別で影響しない）。行が無い＝受け取る。
-        // PushMode=Forced の例外は後続PR。ここでは「オプトアウトなら除外」だけ。
-        var optedOut = (await db.Set<UserNotificationPreference>().AsNoTracking().Where(p => p.ManualPushOptedOut && recipients.Contains(p.UserId)).Select(p => p.UserId).ToListAsync(ct))
-            .ToHashSet(StringComparer.Ordinal);
+        // PushMode=Forced（強制）はオプトアウトを無視する。ただし端末が無い・端末の通知許可が無い利用者へは送れない（下の端末の絞り込みはそのまま）。
+        var optedOut = forced ? new HashSet<string>(StringComparer.Ordinal)
+            : (await db.Set<UserNotificationPreference>().AsNoTracking().Where(p => p.ManualPushOptedOut && recipients.Contains(p.UserId)).Select(p => p.UserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
         // 受付時点で有効な端末だけ（利用者の現在のSecurityStampと一致・セッション未失効）。
         var devices = (await db.PushDevices.AsNoTracking()
-            .Where(d => recipients.Contains(d.UserId) && !db.Set<UserNotificationPreference>().Any(p => p.UserId == d.UserId && p.ManualPushOptedOut) && d.SecurityStamp != null && d.SessionHash != null &&
+            .Where(d => recipients.Contains(d.UserId) && (forced || !db.Set<UserNotificationPreference>().Any(p => p.UserId == d.UserId && p.ManualPushOptedOut)) && d.SecurityStamp != null && d.SessionHash != null &&
                 db.Users.Any(u => u.Id == d.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == d.SecurityStamp) &&
                 !db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash))
             .Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).ToListAsync(ct))
