@@ -1056,7 +1056,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 全体管理者には区画（ユーザー→プリセット→招待台帳の順）が出る。編集前は閲覧だけ
  await prGo();
- check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'サイトの基本設定|ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧'), 'サービス管理の区画順はサイトの基本設定→ユーザー→プリセット→プロフィールの追加設問→テーマ→招待');
+ check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'サイトの基本設定|任意通知のPush配信|ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧'), 'サービス管理の区画順はサイトの基本設定→Push配信→ユーザー→プリセット→プロフィールの追加設問→テーマ→招待');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
  check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('まだ接続していません')), '案内文はプリセット接続済み・その他は未接続');
 
