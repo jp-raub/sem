@@ -540,7 +540,7 @@ async function siteSection(c) {
  };
  const u1 = await unknownCase('500', { status: 500, body: { error: 'x' } });
  const u2 = await unknownCase('通信失敗', 'abort');
- const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1 };
+ const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1, deliveryRetentionDays: 90 };
  const u3 = await unknownCase('形式違いの200（名前が違う）', { status: 200, body: { ...okBody, name: '別名' } });
  const u4 = await unknownCase('形式違いの200（版が進まない）', { status: 200, body: { ...okBody, version: cur.RowVersion } });
  const u5 = await unknownCase('形式違いの200（項目が多い）', { status: 200, body: { ...okBody, extra: 1 } });
@@ -572,7 +572,7 @@ async function siteSection(c) {
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-presets').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
  await page.locator('#retry-admin-site-settings').click(); await page.waitForSelector('#begin-site');
  check(await nameBox().inputValue() === name60, '再読み込みで復帰する');
- await readBudget(20); eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, extra: 1 } }); await page.reload(); await page.waitForSelector('#admin-site-settings');
+ await readBudget(20); eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, deliveryRetentionDays: 90, extra: 1 } }); await page.reload(); await page.waitForSelector('#admin-site-settings');
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0, '編集用GETの形式違いの200も失敗表示（受け入れない）');
  await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
  lap('サイト設定：境界値・取得失敗');

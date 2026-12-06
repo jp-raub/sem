@@ -490,7 +490,7 @@ window.SemAdminUsers=(()=>{
  function ssApply(r){
   const t=site.ss;let sent;try{sent=JSON.parse(t.pending);}catch{return false;}
   const v=r.json;
-  if(!(r.status===200&&keys(v,'description,name,version')&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
+  if(!(r.status===200&&keys(v,'deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
   const saved={name:v.name,description:v.description,version:v.version};
   Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description},pending:null,unknown:false,conflict:false,errors:{}});
   siteNotice='サイト名・説明を保存しました。';previewFn?.({name:saved.name||SITE_DEFAULT,description:saved.description},saved);return true;
@@ -501,7 +501,7 @@ window.SemAdminUsers=(()=>{
   if(!r.ok)throw Error('site-settings');
   const t=await r.text();if(t.length>4096)throw Error('site-settings');
   const v=JSON.parse(t);
-  if(!keys(v,'description,name,version')||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
+  if(!keys(v,'deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
   return {name:v.name,description:v.description,version:v.version};
  }
  // 下書きをヘッダーのブランドへ重ねる（サーバーへは送らない・保存しない）。編集中でなければ何もしない。

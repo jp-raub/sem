@@ -142,6 +142,17 @@ PR①のAPI（`POST /api/ui/admin/users/roles`）を、既存の編集モード�
 
 - 応答200：`{ "name", "description" }`（版は返さない）。一般・担当管理者も読める。未認証は401、限定Cookieは403。400（クエリ・本文）、429（読取の流量制限）、no-store。ログイン前の画面にはサイト名を返さない（暫定）。
 
+### 送信記録の保持日数 `deliveryRetentionDays`（サーバーのみ・UIの欄は後続PR）
+
+`ServiceSettings.DeliveryRetentionDays`（既定90・`-1`＝無制限・`0`＝残さない）を、既存の `POST /api/ui/site-settings` の任意項目として保存し、`GET /api/ui/site-settings/editor` で返す。削除ジョブは別PR（この変更は設定の保存・読取だけ）。migration・wwwroot・新規JSなし。
+
+- 要求：`deliveryRetentionDays` は**任意**の整数（`-1`〜`int.MaxValue`）。項目が無い旧本文は現在値を保つ（行なしのINSERTは既定90）。小数（`30.0` も）・指数表記・文字列・null・真偽・配列・範囲外は400 `deliveryRetentionDays`（入力を反響しない）。重複や他の余分な項目は従来どおり400 `body`。
+- 応答：編集用の読取と保存の200に `deliveryRetentionDays` を追加（キーは `deliveryRetentionDays`・`description`・`name`・`version`）。公開用 `GET /api/ui/site` は返さない（`name`・`description` のまま）。
+- 権限・版・冪等：全体管理者のみ（権限は入力検査より先）、BEGIN IMMEDIATE、`RowVersion` の照合で競合は409 `siteVersion`。冪等キーの正規形は、項目があれば値を含め（`[期待版, 名前, 説明, 日数]`）、無ければ従来の3要素のまま。同じ操作番号・同じ内容の再送は200で再適用なし、値の違い・項目の有無の違いは409 `operationId`。
+- 監査：値が**変わったときだけ**、同じコミットで `DeliveryRetentionChanged`（`EntityId`＝`site`、`Id`＝`ssr:` ＋ 冪等キーの後半）を `SiteSettingsUpdated` に加えて追加する。値そのものは書かない。`ssr:` は冪等照合の範囲（`sst:`）の外。
+- UI：`admin-users-view.js` の応答検査（`readSiteSettings`・保存成功の判定）は、キー集合へ `deliveryRetentionDays`（-1以上の整数）を足しただけ。欄・送信は次のPR。
+- 検証：`tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs`（`RunRetentionAsync`：権限・範囲と型・旧本文互換・値変更時のみの監査・公開GETに出ない・版競合・冪等）と `scripts/authentication-source-checks.py` のピン。
+
 ### 仮判断（暫定値）
 
 - 名前1〜60字・説明0〜80字、本文4KiB、ユーザー別30回／分は暫定値。保存値はtrim後（前後の空白は保持しない）。
