@@ -1118,9 +1118,19 @@ namespace Sem.Web.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ForceReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PreviewFingerprint")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("PushMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("On");
 
                     b.Property<int>("RecipientCount")
                         .HasColumnType("INTEGER");
@@ -1143,7 +1153,11 @@ namespace Sem.Web.Data.Migrations
                         {
                             t.HasCheckConstraint("CK_ManualNotificationOperation_Count", "\"RecipientCount\">0");
 
+                            t.HasCheckConstraint("CK_ManualNotificationOperation_ForceReason", "(\"PushMode\"='Forced' AND \"ForceReason\" IS NOT NULL AND length(trim(\"ForceReason\")) BETWEEN 1 AND 200) OR (\"PushMode\"<>'Forced' AND \"ForceReason\" IS NULL)");
+
                             t.HasCheckConstraint("CK_ManualNotificationOperation_Hashes", "length(\"RequestHash\")=64 AND length(\"PreviewFingerprint\")=64");
+
+                            t.HasCheckConstraint("CK_ManualNotificationOperation_PushMode", "\"PushMode\" IN ('Off','On','Forced')");
 
                             t.HasCheckConstraint("CK_ManualNotificationOperation_Text", "length(trim(\"Subject\")) BETWEEN 1 AND 80 AND length(trim(\"Body\")) BETWEEN 1 AND 2000");
                         });
@@ -1895,6 +1909,11 @@ namespace Sem.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("DeliveryRetentionDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(90);
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -1911,6 +1930,8 @@ namespace Sem.Web.Data.Migrations
 
                     b.ToTable("ServiceSettings", null, t =>
                         {
+                            t.HasCheckConstraint("CK_ServiceSettings_DeliveryRetentionDays", "\"DeliveryRetentionDays\" >= -1");
+
                             t.HasCheckConstraint("CK_ServiceSettings_Id", "\"Id\" = 1");
                         });
                 });
@@ -2291,6 +2312,35 @@ namespace Sem.Web.Data.Migrations
                             t.HasCheckConstraint("CK_TimeParts_Icon", "\"Icon\" IS NULL OR \"Icon\" IN ('🎵','💿','🎤')");
 
                             t.HasCheckConstraint("CK_TimeParts_Kind", "(\"Kind\"='Song' AND \"SongId\" IS NOT NULL AND \"Name\"='' AND \"DurationSeconds\"=0) OR (\"Kind\"='Transition' AND \"SongId\" IS NULL AND length(\"Name\") BETWEEN 1 AND 200 AND \"DurationSeconds\">=0 AND \"Icon\" IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("DailyDigestOptedOut")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ManualPushOptedOut")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserNotificationPreferences", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserNotificationPreference_Flags", "\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_UserNotificationPreference_Version", "\"Version\">0");
                         });
                 });
 
@@ -4114,6 +4164,15 @@ namespace Sem.Web.Data.Migrations
                         .HasForeignKey("EventId", "SongId")
                         .HasPrincipalKey("EventId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Sem.Web.Core.UserProfile", b =>

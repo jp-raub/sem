@@ -56,3 +56,19 @@ python3 scripts/storage-source-checks.py
 4. この段階の未接続ガードを変更するPRで、公開ホストの実データ利用開始を明記する。起動すれば無条件に実DBへmigrationする変更を紛れ込ませない。
 
 PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移植で実装完了にはしない。UI資産171ファイルは変更せず、旧Razor UIや旧full一式は戻さない。
+
+## 通知設定拡張の保存基盤（migration `AddNotificationPreferences`）
+
+有効migrationは**44件**（上記の「43件」は分離時点。以後 `model-provenance.json` の `postBaselineChanges` に差分を記録する）。この変更は列・表の追加だけで、アプリの挙動（Reader／Service／Worker／UI）は変えない。利用する実装は後続PR。
+
+| 追加 | 内容 |
+| --- | --- |
+| 表 `UserNotificationPreferences` | 利用者ごとの任意通知のオプトアウト。`UserId`（主キー・`AspNetUsers`へRestrict）、`ManualPushOptedOut`、`DailyDigestOptedOut`、`Version`（>0。本人変更のたびに+1）、`ChangedAt`。`PartStartPreferences` に合わせ版・時刻は `long`。 |
+| 列 `ManualNotificationOperations.PushMode` | `Off`／`On`／`Forced`（CHECK）。既定・既存行は `On`（従来もゲート付きでPushを要求していた実態）。受付後に変わらない行の一部。 |
+| 列 `ManualNotificationOperations.ForceReason` | `Forced` のときだけ必須（trim後1〜200字）、それ以外はNULL（CHECK）。強制送信は全体管理者・担当管理者が指定でき、実行理由を証跡として残す。監査は kind＋id のみの方針なので、理由の本文はこの操作行にだけ保存する。200字の上限は暫定。 |
+| 列 `ServiceSettings.DeliveryRetentionDays` | 送信記録の保持日数。既定・既存行は90。`-1`以上の整数（`-1`＝無制限・削除しない、`0`＝残さない・完了後すぐ削除対象、`1`以上＝その日数。上限なし、CHECK `>= -1`）。 |
+
+- **行なし＝受信**：オプトアウト方式。`UserNotificationPreferences` は既存利用者へ行を作らず、行がなければ任意通知のPushも日次ダイジェストも受け取る。
+- **保持対象（将来）**：完了・終了済みの送信記録（Push配信・業務メール・日次ダイジェスト）。削除ジョブと管理UIは後続PR。
+- **要設計**：`0`（残さない）では、重複送信防止・冪等のためのキーまで消すと再送の恐れがある。削除ジョブでは、キーを残す設計が必要（未設計）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddEventIcon`）の隔離合成DBを更新し、追加分以外のschema（索引・CHECK・FK）と全表の既存列の行が一致すること、各CHECKと既定値、FK Restrict、既存形のEF INSERTで `PushMode` が `On` になることを確認する。比較は行の順序に依存しない。`scripts/storage-source-checks.py` はmigration内容と差分記録を検査する。

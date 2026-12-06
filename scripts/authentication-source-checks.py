@@ -1932,7 +1932,7 @@ assert 'RunDigestAsync(ct)' in _c['NotificationWorker.cs'] and _c['NotificationW
 _dw=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'DailyDigest(Runs|Mails)\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteUpdate\w*|ExecuteDelete\w*)\(|new DailyDigest(Run|Mail)\b|Set<DailyDigest\w+>\(\)[^;]*?\.(Add|ExecuteUpdate\w*|ExecuteDelete\w*)\(', p.read_text())]
 assert _dw==['src/Sem.Web/Runtime/DailyDigest.cs'], _dw  # 行を足す経路は作成（DailyDigestPlanner）だけ。状態の更新は Digests(db)（送信ワーカー）の条件付きUPDATEだけ
 _du=sorted(p.relative_to(root).as_posix() for p in _srcs if 'DailyDigest' in _strip(p) and '/Migrations/' not in p.as_posix())
-assert _du==['src/Sem.Storage/Data/ApplicationDbContext.cs','src/Sem.Storage/Models/Core/DailyDigestService.cs','src/Sem.Web/Runtime/DailyDigest.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Digest.cs'], _du  # 参照するのは モデル・作成・送信ワーカーだけ
+assert _du==['src/Sem.Storage/Data/ApplicationDbContext.cs','src/Sem.Storage/Models/Core/DailyDigestService.cs','src/Sem.Storage/Models/Core/PartStartPreferences.cs','src/Sem.Web/Runtime/DailyDigest.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Digest.cs'], _du  # 参照するのは モデル・作成・送信ワーカーだけ
 assert all(w not in program for w in ('DailyDigest','RunDigestAsync')) and 'AddSemMail(product.Mail)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail）
 _t11=(root/'tests/Sem.Notification.Checks/DailyDigestChecks.cs').read_text()
 assert 'DailyDigestChecks.RunAsync()' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'ILogger' not in _t11 and 'AddHostedService' not in _t11 and 'FakeMailSender' in _t11 and 'IncludeDigest' in _t11  # 偽の送信器だけ（実SMTPへは接続しない）
