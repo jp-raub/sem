@@ -168,6 +168,14 @@ sealed class Env : IAsyncDisposable
 
     public Task Activation(bool enabled, long epoch) => Sql("UPDATE \"ManualNotificationPushActivations\" SET \"Enabled\"={0}, \"Epoch\"={1} WHERE \"Id\"=1", enabled ? 1 : 0, epoch);
 
+    /// <summary>全体管理者がアプリ内APIと同じサービス（<see cref="ManualPushActivationService"/>）で全体スイッチを切り替える。</summary>
+    public async Task<ManualPushActivationResult> SetSwitch(bool enabled, long expectedEpoch)
+    {
+        using var scope = Provider.CreateScope();
+        var service = new ManualPushActivationService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock);
+        return await service.SetAsync(new AccountPasskeySession(Admin.Id, AdminSession, Admin.Stamp), new ManualPushActivationInput(Guid.NewGuid().ToString("D"), expectedEpoch, enabled), CancellationToken.None);
+    }
+
     /// <summary>管理者が任意通知を送る（製品のサービスをそのまま通す。送信Tx内で Admission 等が作られる）。</summary>
     public async Task<ManualNotificationResult> Send(string title = "合成の通知", string? requestId = null)
     {
