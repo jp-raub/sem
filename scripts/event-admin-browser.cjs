@@ -1026,7 +1026,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const prApi = async body => context.request.post(base + '/api/ui/part-presets', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
  const prBody = (presets = prActiveRows()) => ({ operationId: crypto.randomUUID(), version: prVersion(), presets });
  // 読取制限（IP共通の固定窓）を使い切らないよう、画面の読み直しは1回の読込にする（同じ経路ならreload、違えばhashの移動）。
- const prVisit = async () => { if (new URL(page.url()).hash === '#/admin/users') await page.reload(); else await page.goto(base + '/#/admin/users'); };
+ const prVisit = async () => { for (;;) { const now = Date.now(), recent = readStamps.filter(t => now - t < 61000); if (recent.length + 16 <= 150) break; await page.waitForTimeout(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } /* 画面を開き直すたびの読取は、全体スイッチの読取が1回増えた分を含めて窓の手前（150回）に収める */ if (new URL(page.url()).hash === '#/admin/users') await page.reload(); else await page.goto(base + '/#/admin/users'); };
  const prGo = async () => { await prVisit(); await page.waitForSelector('#admin-presets'); };
  const prEnter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('#commit-edit'); };
  const prClosed = () => page.waitForFunction(() => !document.querySelector('#dialog').open);
