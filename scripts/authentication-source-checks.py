@@ -440,7 +440,8 @@ assert 'EventListReader.Effective(' in phase_service and 'IsActive' in phase_ser
 assert 'Remove(' not in phase_code and 'RemoveRange' not in phase_code and 'ExecuteDeleteAsync' not in phase_code and 'DELETE' not in phase_code  # 物理削除しない
 assert 'RowVersion' not in phase_code  # SessionEvent.RowVersion（概要の版）を更新しない・読まない
 assert 'Guid.NewGuid()' in phase_code and 'input.Id' not in phase_code and 'EventId' not in ''.join(__import__('re').findall(r'record EventPhaseSaveInput[^;]*;',phase_service))  # 新フェーズのIDはサーバー生成。入力にイベントIDを持たない
-assert 'new Audit {' in phase_code and not any(w in phase_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Name','Title','ActivateAt','DeactivateAt','MaxPicks'))  # Auditsへ内容を書かない
+assert 'new Audit {' in phase_code and not any(w in phase_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Name','Title','ActivateAt','DeactivateAt','MaxPicks'))  # Auditsの列へ生の入力を書かない（Detailは下の要約だけ）
+assert 'Detail = actions[i].Detail' in phase_code and 'static string DetailName' in phase_code and 'static string Summary' in phase_code and 'DetailNameMax = 40, DetailMax = 1000' in phase_code and 'ActivateAt' not in ''.join(l for l in phase_code.splitlines() if 'Summary(' in l or 'DetailName(' in l)  # N04第2段階：Detailはサーバー組立の短い要約（名称は40字・全体1000字・日時を含めない）
 for source in (phase_service, phase_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
 assert (root/'docs/ui/EVENT-PHASE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/PhaseChecks.cs').exists()

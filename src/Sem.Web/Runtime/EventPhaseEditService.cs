@@ -174,6 +174,44 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         i.Deleted.Order(StringComparer.Ordinal).ToArray()
     });
 
+    const int DetailNameMax = 40, DetailMax = 1000;
+
+    /// <summary>Detail 用の名称：制御・書式・行／段落区切りを除き、前後の空白を除いて最大40字（サロゲート対を割らない）。空は「（無題）」。</summary>
+    static string DetailName(string? name)
+    {
+        var sb = new StringBuilder();
+        foreach (var r in (name ?? "").EnumerateRunes())
+        {
+            var cat = Rune.GetUnicodeCategory(r);
+            if (cat is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate) continue;
+            sb.Append(r.ToString());
+        }
+        var clean = sb.ToString().Trim();
+        if (clean.Length == 0) return "（無題）";
+        var elements = new List<string>();
+        var en = StringInfo.GetTextElementEnumerator(clean);
+        while (en.MoveNext() && elements.Count < DetailNameMax + 1) elements.Add((string)en.Current);
+        return elements.Count <= DetailNameMax ? clean : string.Concat(elements.Take(DetailNameMax)) + "…";
+    }
+
+    /// <summary>変更が複数あれば「；」区切り。全体を1000字以内に収め、超過分は「…ほかN件」。</summary>
+    static string Summary(params string[] parts)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var piece = (i == 0 ? "" : "；") + parts[i];
+            var tail = "；…ほか" + (parts.Length - i) + "件";
+            if (sb.Length + piece.Length + (i < parts.Length - 1 ? tail.Length : 0) > DetailMax)
+            {
+                if (i == 0) return parts[0][..(DetailMax - 1)] + "…";
+                return sb + "；…ほか" + (parts.Length - i) + "件";
+            }
+            sb.Append(piece);
+        }
+        return sb.ToString();
+    }
+
     // 通常セッションの再確認と、対象イベントへの権限（全体管理者または担当管理者）。非担当・不明は同じNotFound。
     async Task<(EventPhaseStatus Status, SessionEvent? Event)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
     {
@@ -376,16 +414,26 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.ManualPhaseOverride, manual).SetProperty(x => x.PhaseKind, phaseKind).SetProperty(x => x.HasEverRegistrationPhase, everRegistration), ct) != 1)
             throw new Abort(new(EventPhaseStatus.Failed));
 
-        // ---- 監査：操作の事実（フェーズIDまたはイベントID）だけ。名前・日時・件数などの内容は書かない。同じコミット。
-        var actions = new List<(string Action, string EntityId)>();
-        actions.AddRange(created.Select(p => (EditedAction, p.Id)));
-        actions.AddRange(edits.Select(x => (EditedAction, x.Stored.Id)));
-        actions.AddRange(input.Deleted.Select(id => (DeletedAction, id)));
-        if (manual && (!e.ManualPhaseOverride || savedEffective.Id != activeId)) actions.Add((ActivatedAction, activeId!));
-        else if (!manual && e.ManualPhaseOverride) actions.Add((AutoAction, eventId));
+        // ---- 監査：操作の事実（フェーズIDまたはイベントID）と、サーバーが組み立てた短い要約（Detail。N04）。同じコミット。
+        // Detail はフェーズ名（公開名称）・モード・旧→新だけ。日時・上限・メール・自由入力の本文・内部IDは入れない。
+        var actions = new List<(string Action, string EntityId, string Detail)>();
+        actions.AddRange(created.Select(p => (EditedAction, p.Id, Summary("カスタム追加：" + DetailName(p.Name)))));
+        actions.AddRange(edits.Select(x => (EditedAction, x.Stored.Id, Summary(x.Stored.Name != x.Next.Name
+            ? "カスタム名称変更：" + DetailName(x.Stored.Name) + " → " + DetailName(x.Next.Name)
+            : "カスタム編集：" + DetailName(x.Next.Name)))));
+        actions.AddRange(input.Deleted.Select(id => (DeletedAction, id, Summary("カスタム削除：" + DetailName(liveCustom[id].Name)))));
+        if (manual && (!e.ManualPhaseOverride || savedEffective.Id != activeId))
+        {
+            var parts = new List<string>();
+            if (!e.ManualPhaseOverride) parts.Add("モード：自動判定 → 手動");
+            parts.Add("有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(projected.First(p => p.Id == activeId).Name));
+            actions.Add((ActivatedAction, activeId!, Summary(parts.ToArray())));
+        }
+        else if (!manual && e.ManualPhaseOverride)
+            actions.Add((AutoAction, eventId, Summary("モード：手動 → 自動判定", "有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(effective.Name))));
         var at = now.ToUnixTimeSeconds();
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = actions[i].Detail, At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventPhaseStatus.Failed));
         db.ChangeTracker.Clear();
 

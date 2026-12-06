@@ -150,7 +150,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 担当管理者によるフェーズ管理（WP10 PR①：サーバーAPI、PR②：UI接続）
 
-[フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/phases/editor`・`POST /api/ui/events/{id}/phases` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。手動切替・自動判定へ戻す・カスタムの作成／編集／論理削除を、フェーズ専用の内容版（`phaseVersion`。`SessionEvent.RowVersion` は動かさない）で照合して一括保存し、有効行は常に1つ、有効中の行の削除は409。判定は既存の `EventListReader.Effective` を再利用し、境界（有効化＝有効・無効化＝無効・開始＝閲覧）を合成検査で確認した。冪等性は `Audits.Id`（migrationなし）。Auditsへ変更内容を書かない（N04は未充足・WP14で判断）。**WP10 PR②で、採用mockのフェーズ設定区画（有効ラジオ・カスタム作成／編集モーダル）を編集modeへ接続した**（`ProductUI/event-view.js`。操作はすべてメモリ上の下書きで、編集barの「変更を保存」が概要→フェーズの順に最大2回送る。「日時で再評価」はデモ時計なので「自動判定に戻す」へ置き換え、片方だけ成功したときは「概要は保存済み／フェーズは未保存」と明示する。詳細は [フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md) の「UI接続（WP10 PR②）」）。**並べ替え（mockに無い）・通知予約との連動は未接続。** 検査は `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
+[フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/phases/editor`・`POST /api/ui/events/{id}/phases` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。手動切替・自動判定へ戻す・カスタムの作成／編集／論理削除を、フェーズ専用の内容版（`phaseVersion`。`SessionEvent.RowVersion` は動かさない）で照合して一括保存し、有効行は常に1つ、有効中の行の削除は409。判定は既存の `EventListReader.Effective` を再利用し、境界（有効化＝有効・無効化＝無効・開始＝閲覧）を合成検査で確認した。冪等性は `Audits.Id`（migrationなし）。**フェーズ変更は `Audits.Detail` へ変更内容を記録済み（N04の第2段階。サーバー組立の短い要約。他のサービスは後続でN04全体は未完成）。****WP10 PR②で、採用mockのフェーズ設定区画（有効ラジオ・カスタム作成／編集モーダル）を編集modeへ接続した**（`ProductUI/event-view.js`。操作はすべてメモリ上の下書きで、編集barの「変更を保存」が概要→フェーズの順に最大2回送る。「日時で再評価」はデモ時計なので「自動判定に戻す」へ置き換え、片方だけ成功したときは「概要は保存済み／フェーズは未保存」と明示する。詳細は [フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md) の「UI接続（WP10 PR②）」）。**並べ替え（mockに無い）・通知予約との連動は未接続。** 検査は `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
 ## 全体管理者によるパートのプリセット管理（WP11 PR①：サーバーAPI）
 
@@ -176,7 +176,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 担当管理者によるイベント監査ログの閲覧（WP14 PR③：サーバーAPI＋UI接続）
 
-[イベント監査ログ閲覧の接続](EVENT-AUDIT-CONNECTION.ja.md)。`GET /api/ui/events/{id}/audit`（読取専用）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。当該イベントの `Audits` 行（イベント・担当管理者・フェーズ・タイムパート・曲・設問）を新しい順に最大100件、日時・操作者の現在の表示名・種別と現在の名称・操作名だけで返す（メール・内部IDは返さない。変更内容は `detail`（nullable）で返す。**N04は一部のみ接続**：列 `Audits.Detail`（migration `AddAuditDetail`）と読取・表示までで、各サービスが値を入れる書込みは後続PRで1サービスずつ行うため、現時点の行は全て `detail=null`。完成ではない）。編集modeの末尾（イベント限定管理者設定の次）に、採用mockの「監査ログ」区画（`.audit-scroll`／`.audit-table`）を出し、取得失敗は区画だけの失敗表示と再試行にして、編集中の下書きには触れない。検査は `tests/Sem.EventAdmin.Checks/AuditChecks.cs` と `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへの追加。
+[イベント監査ログ閲覧の接続](EVENT-AUDIT-CONNECTION.ja.md)。`GET /api/ui/events/{id}/audit`（読取専用）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。当該イベントの `Audits` 行（イベント・担当管理者・フェーズ・タイムパート・曲・設問）を新しい順に最大100件、日時・操作者の現在の表示名・種別と現在の名称・操作名だけで返す（メール・内部IDは返さない。変更内容は `detail`（nullable）で返す。**N04は一部のみ接続**：列 `Audits.Detail`（migration `AddAuditDetail`）と読取・表示までで、各サービスが値を入れる書込みは後続PRで1サービスずつ行うため、フェーズ変更の行だけ `Detail` を記録済みで、他の行は `detail=null`。完成ではない）。編集modeの末尾（イベント限定管理者設定の次）に、採用mockの「監査ログ」区画（`.audit-scroll`／`.audit-table`）を出し、取得失敗は区画だけの失敗表示と再試行にして、編集中の下書きには触れない。検査は `tests/Sem.EventAdmin.Checks/AuditChecks.cs` と `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへの追加。
 
 ## 本人による演奏登録（WP15 PR①：サーバーAPI）
 
