@@ -33,4 +33,5 @@ await InvitationRevokeChecks.RunAsync();
 await InvitationLinkChecks.RunAsync();
 await ManualNotificationChecks.RunAsync();
 await EventPushRuleChecks.RunAsync();
+await ManualPushActivationChecks.RunAsync();
 Console.WriteLine($"イベント管理API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");

@@ -12,6 +12,7 @@ static class WorkerChecks
     {
         await AdmissionAsync();
         await RetroactiveAsync();
+        await SwitchApiAsync();
         await RollbackAsync();
         await TransitionsAsync();
         await BackoffChainAsync();
@@ -76,6 +77,33 @@ static class WorkerChecks
         Check(e.Sender.Count == 0 && await Count<ManualNotificationPushDelivery>(e) == 0, "時間が経っても送らず Delivery も作らない");
         await e.Send("ON後");
         Check(await worker.RunOnceAsync(CancellationToken.None) == 1 && e.Sender.Count == 1 && e.Sender.Calls.Single().Endpoint == a.Endpoint, "ON後の通知だけ送る");
+    }
+
+    // ---- アプリ内の全体スイッチ（ManualPushActivationService）：OFFで未送信は止まり、再ONでも止めた分は送られない ----
+    static async Task SwitchApiAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b");
+        var on = await e.SetSwitch(true, 0);
+        Check(on.Status == EventAdminStatus.Ok && on.View is { Enabled: true, Epoch: 1 }, "（前提）APIのサービスで ON（epoch 1）");
+        await e.Send("止める分");
+        var worker = e.NewWorker();
+        Check(await Count<ManualNotificationPushAdmission>(e) == 1 && await Count<ManualNotificationPushDelivery>(e) == 2, "（前提）ON中の受付で Admission 1・Delivery 2");
+        var off = await e.SetSwitch(false, 1);
+        Check(off.Status == EventAdminStatus.Ok && off.View is { Enabled: false, Epoch: 2 }, "APIのサービスで OFF（epoch 2）");
+        await worker.RunOnceAsync(CancellationToken.None);
+        var stopped = await e.Deliveries();
+        Check(e.Sender.Count == 0 && stopped.Count == 2 && stopped.All(d => d.State == "Suppressed" && d.Reason == "Deactivated" && d.Claim is null), "OFFにすると未送信の Admission は Suppressed（Deactivated）になり送られない");
+        var on3 = await e.SetSwitch(true, 2);
+        Check(on3.Status == EventAdminStatus.Ok && on3.View is { Enabled: true, Epoch: 3 }, "再ONは新しい epoch 3");
+        e.Clock.Advance(TimeSpan.FromSeconds(30));
+        await worker.RunOnceAsync(CancellationToken.None);
+        var still = await e.Deliveries();
+        Check(e.Sender.Count == 0 && still.All(d => d.State == "Suppressed" && d.Reason == "Deactivated"), "再ONにしても、止めた分（古い epoch の Admission）は送られない");
+        await e.Send("再ON後");
+        await worker.RunOnceAsync(CancellationToken.None);
+        var endpoints = e.Sender.Calls.Select(c => c.Endpoint).Order(StringComparer.Ordinal).ToArray();
+        Check(endpoints.Length == 2 && endpoints.SequenceEqual(new[] { a.Endpoint, b.Endpoint }.Order(StringComparer.Ordinal)), "再ON後に受け付けた通知だけが（新しい epoch で）送られる");
     }
 
     // ---- 受付Txのロールバックなら何も作られない ----

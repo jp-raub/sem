@@ -66,6 +66,8 @@ public sealed class EventAdminOptions
     public int ManualNotificationHistoryUserPermitLimit { get; set; } = 30;
     /// <summary>管理ルール（開催通知・準備通知）の保存（WP25 PR⑥）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int PushRuleSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>任意通知のPush全体スイッチ（WP25 PR⑩）の読取・変更：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin／読取政策）。</summary>
+    public int ManualPushActivationUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -108,6 +110,7 @@ public static class EventCreationEndpoints
         services.AddScoped<PushDeviceService>();
         services.AddScoped<StartNotificationService>();
         services.AddScoped<EventPushRuleService>();
+        services.AddScoped<ManualPushActivationService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -138,6 +141,8 @@ public static class EventCreationEndpoints
         app.MapSemAdminRoles();
         // サイト設定（サイト名・説明）の読取・保存（WP22 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemSiteSettings();
+        // 任意通知のPush全体スイッチ（WP25 PR⑩）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
+        app.MapSemManualPushActivation();
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemThemes();
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。
