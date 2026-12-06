@@ -1776,11 +1776,12 @@ window.SemEventView=(()=>{
  // 全体管理者または担当管理者（詳細の canManage）にだけタブを出し、一般ユーザー・非担当にはタブもAPI呼出しも出さない。通知は受信箱へ届ける（メールは送らない。Pushはサーバー側の設定次第で別途送られ得る。既読・到達は保証しない）。
  // 件名（1〜80字。改行不可）・本文（1〜2000字。前後の空白を除く）を送信前に検査し、確認モーダルで宛先人数を示してから送る。requestId はクライアントで作り、同じ内容の再試行（結果不明など）だけ同じ値で再送する（サーバーが冪等に扱う）。
  // 失敗時は入力を残し、成功を応答で確認するまで成功とは表示しない。成功したら履歴へ応答から即時に反映する（履歴の再取得はしない）。入力・送信内容はこのクロージャのメモリだけに置き、DOM属性・URL・console・端末ストレージへ出さない。
- const NX_BODY=/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/,NX_TITLE=/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/,NX_FIELDS=['manual-notify-title','manual-notify-body'];
- const NX_INFO='宛先は、このイベントの現在の参加登録者（演奏・観覧）のうち、有効でメール確認済みの利用者です。通知は受信箱へ届けます。Push通知は、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り、別途送られることがあります。メールは送りません。既読や到達は保証しません。';
+ const NX_BODY=/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/,NX_TITLE=/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/,NX_FIELDS=['manual-notify-title','manual-notify-body','manual-notify-force-reason'];
+ const NX_FORCE_NOTICE='利用者がオプトアウトしていても送ります。実行理由は記録されます。',NX_MODES=['off','on','force'];
+ const NX_INFO='宛先は、このイベントの現在の参加登録者（演奏・観覧）のうち、有効でメール確認済みの利用者です。通知は受信箱へ届けます。Push通知は下の指定に従い、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り送られます。メールは送りません。既読や到達は保証しません。';
  let nx=null,nxm=null;
  const nxLen=s=>[...s].length;
- function nxCheck(t,b){
+ function nxCheck(t,b,mode,reasonText){
   const title=String(t).trim(),body=String(b).replace(/\r\n/g,'\n').trim();
   if(title==='')return{error:'件名を入力してください。'};
   if(body==='')return{error:'本文を入力してください。'};
@@ -1788,12 +1789,18 @@ window.SemEventView=(()=>{
   if(nxLen(body)>2000)return{error:'本文は2000文字までです（現在'+nxLen(body)+'文字）。'};
   if(NX_TITLE.test(title)||(title.isWellFormed&&!title.isWellFormed()))return{error:'件名に改行や使えない文字が含まれています。'};
   if(NX_BODY.test(body)||(body.isWellFormed&&!body.isWellFormed()))return{error:'本文に使えない文字が含まれています（改行は使えます）。'};
-  return{title,body};}
+  if(mode==='force'){
+   const reason=String(reasonText).trim();
+   if(reason==='')return{error:'強制送信の理由を入力してください。'};
+   if(nxLen(reason)>200)return{error:'強制送信の理由は200文字までです（現在'+nxLen(reason)+'文字）。'};
+   if(NX_TITLE.test(reason)||(reason.isWellFormed&&!reason.isWellFormed()))return{error:'強制送信の理由に改行や使えない文字が含まれています。'};
+   return{title,body,mode,reason};}
+  return{title,body,mode,reason:null};}
  function nxHist(b){
   if(!ckKeys(b,'notifications,truncated')||!Array.isArray(b.notifications)||b.notifications.length>50||typeof b.truncated!=='boolean')return null;
-  for(const x of b.notifications)if(!ckKeys(x,'body,id,recipientCount,sentAt,title')||typeof x.id!=='string'||x.id===''||x.id.length>200||typeof x.title!=='string'||x.title===''||typeof x.body!=='string'||x.body===''||!Number.isSafeInteger(x.recipientCount)||x.recipientCount<1||x.recipientCount>1000||typeof x.sentAt!=='string'||!Number.isFinite(Date.parse(x.sentAt)))return null;
+  for(const x of b.notifications)if(!ckKeys(x,'body,id,pushAdmitted,pushMode,recipientCount,sentAt,title')||!NX_MODES.includes(x.pushMode)||typeof x.pushAdmitted!=='boolean'||x.pushMode==='off'&&x.pushAdmitted||typeof x.id!=='string'||x.id===''||x.id.length>200||typeof x.title!=='string'||x.title===''||typeof x.body!=='string'||x.body===''||!Number.isSafeInteger(x.recipientCount)||x.recipientCount<1||x.recipientCount>1000||typeof x.sentAt!=='string'||!Number.isFinite(Date.parse(x.sentAt)))return null;
   return b;}
- const nxSentOk=b=>ckKeys(b,'id,recipientCount,sentAt')&&typeof b.id==='string'&&b.id!==''&&b.id.length<=200&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=1&&b.recipientCount<=1000&&typeof b.sentAt==='string'&&Number.isFinite(Date.parse(b.sentAt));
+ const nxSentOk=(b,mode)=>ckKeys(b,'id,pushAdmitted,pushMode,recipientCount,sentAt')&&b.pushMode===mode&&typeof b.pushAdmitted==='boolean'&&!(mode==='off'&&b.pushAdmitted)&&typeof b.id==='string'&&b.id!==''&&b.id.length<=200&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=1&&b.recipientCount<=1000&&typeof b.sentAt==='string'&&Number.isFinite(Date.parse(b.sentAt));
  const nxPreviewOk=b=>ckKeys(b,'recipientCount,recipientMax')&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=0&&b.recipientCount<=100000&&Number.isSafeInteger(b.recipientMax)&&b.recipientMax>=1&&b.recipientMax<=100000;
  function nxReset(){nxClose(true);if(nx){nx.controller?.abort();nx.tab?.remove();nx.pane?.remove();nx=null;}}
  function nxHold(){if(nxm?.busy)return true;if(!nx)return false;const a=document.activeElement;if(!a||!NX_FIELDS.includes(a.id))return false;return nx.composing||Date.now()-nx.touched<EN_IDLE;}
@@ -1801,7 +1808,7 @@ window.SemEventView=(()=>{
  function nxMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){nxReset();return;}
-  if(!nx||nx.key!==key){nxReset();nx={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,title:'',body:'',req:null,items:null,truncated:false,loading:false,error:false,editing:false,touched:0,composing:false,controller:null,note:'',noteKind:''};}
+  if(!nx||nx.key!==key){nxReset();nx={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,title:'',body:'',mode:'on',reason:'',switchOn:null,switchTried:false,req:null,items:null,truncated:false,loading:false,error:false,editing:false,touched:0,composing:false,controller:null,note:'',noteKind:''};}
   const c=nx;c.options=options;c.editing=!!editing;
   if(c.hidden)return;
   nxBuild(options.app);
@@ -1815,23 +1822,43 @@ window.SemEventView=(()=>{
    for(const t of ['focus','keydown','input','compositionstart','compositionend'])i.addEventListener(t,()=>{if(nx!==c)return;if(t==='compositionstart')c.composing=true;else if(t==='compositionend')c.composing=false;c.touched=Date.now();});
    i.addEventListener('input',()=>{if(nx!==c)return;if(id===NX_FIELDS[0])c.title=i.value;else c.body=i.value;if(c.note){c.note='';c.noteKind='';}nxNote();nxCount();});
    l.append(cap,i,el('small',{class:'tiny muted',id:id+'-count'}));return l;};
+  const push=el('fieldset',{id:'manual-notify-push'});push.append(el('legend',{},'Push通知'));
+  for(const[value,label]of[['off','オフ（受信箱のみ。Pushは送りません）'],['on','オン（受信者の設定に従います）'],['force','強制（受信者がオプトアウトしていても送ります）']]){
+   const l=el('label',{class:'inline'}),r=el('input',{type:'radio',name:'manual-notify-push-mode',id:'manual-notify-push-'+value,value});r.checked=c.mode===value;
+   r.addEventListener('change',()=>{if(nx!==c||!r.checked)return;c.mode=value;if(c.note){c.note='';c.noteKind='';}nxNote();nxPushPaint();});l.append(r,el('span',{},label));push.append(l);}
+  const reasonWrap=el('div',{id:'manual-notify-force'}),reasonLabel=el('label'),reasonCap=el('span',{class:'compact-caption'},'強制送信の理由');reasonCap.append(el('span',{class:'field-status required'},'必須'));
+  const reasonInput=el('input',{id:NX_FIELDS[2],name:'OpsForceReason',autocomplete:'off'});reasonInput.value=c.reason;
+  for(const t of ['focus','keydown','input','compositionstart','compositionend'])reasonInput.addEventListener(t,()=>{if(nx!==c)return;if(t==='compositionstart')c.composing=true;else if(t==='compositionend')c.composing=false;c.touched=Date.now();});
+  reasonInput.addEventListener('input',()=>{if(nx!==c)return;c.reason=reasonInput.value;if(c.note){c.note='';c.noteKind='';}nxNote();nxPushPaint();});
+  reasonLabel.append(reasonCap,reasonInput,el('small',{class:'tiny muted',id:'manual-notify-force-reason-count'}));
+  reasonWrap.append(reasonLabel,el('p',{class:'notice',id:'manual-notify-force-notice',role:'note'},NX_FORCE_NOTICE),el('p',{class:'tiny muted'},'端末の登録や端末の通知許可がない利用者へは、強制しても送れません。強制送信は24時間に3回までです。'));
+  push.append(reasonWrap,el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
   const open=el('button',{type:'button',id:'manual-notify-open'},'内容を確認して送信');open.onclick=nxOpen;if(c.editing){open.disabled=true;open.title='編集中は使用できません';}
   const form=el('div',{id:'manual-notify-form'}),actions=el('div',{class:'actions'});actions.append(open);
-  form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),actions,el('p',{id:'manual-notify-status','aria-live':'polite'}));
+  form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),push,actions,el('p',{id:'manual-notify-status','aria-live':'polite'}));
   pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の通知ルール（ON/OFF）は「通知管理」画面で設定します。ルールがONの開催・準備の通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}));
   nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(nx===c&&c.active)nxShow(false);});
   opsKeys(app);
-  tab.onclick=()=>{nxShow(true);nxPaint();if(!c.loading&&c.items===null)nxLoad();};
-  nxNote();nxCount();nxPaint();if(c.active)nxShow(true);}
+  tab.onclick=()=>{nxShow(true);nxPaint();if(!c.loading&&c.items===null)nxLoad();nxSwitch();};
+  nxNote();nxCount();nxPushPaint();nxPaint();if(c.active)nxShow(true);}
  function nxShow(on){
   const c=nx;if(!c||!c.tab)return;
   if(on)opsDeactivate(c.options.app,c.tab);
   c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
  function nxGone(c){const was=c.active,app=c.options.app;c.hidden=true;c.items=null;c.active=false;c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
  function nxCount(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#manual-notify-title-count'),b=c.pane.querySelector('#manual-notify-body-count');if(t)t.textContent=nxLen(c.title.trim())+' / 80文字';if(b)b.textContent=nxLen(c.body.replace(/\r\n/g,'\n').trim())+' / 2000文字';}
+ function nxPushPaint(){
+  const c=nx;if(!c?.pane)return;const w=c.pane.querySelector('#manual-notify-force'),sw=c.pane.querySelector('#manual-notify-push-switch'),n=c.pane.querySelector('#manual-notify-force-reason-count');
+  if(w)w.hidden=c.mode!=='force';if(n)n.textContent=nxLen(c.reason.trim())+' / 200文字';if(sw)sw.hidden=!(c.switchOn===false&&c.mode!=='off');}
+ // 全体スイッチの状態は、全体管理者（options.isAdmin）だけが既存の GET /api/ui/admin/manual-push で1回だけ確認する。権限がない・失敗・形式違いのときは何も表示しない（OFFと断定できないため）。
+ async function nxSwitch(){
+  const c=nx;if(!c||c.switchTried||!c.options.isAdmin)return;c.switchTried=true;
+  let r;try{const res=await fetch('/api/ui/admin/manual-push',{cache:'no-store',credentials:'same-origin'});r={status:res.status};if(res.status===200){const t=await res.text();const b=t.length<=1000?JSON.parse(t):null;r.data=ckKeys(b,'enabled,epoch,senderConfigured')&&typeof b.enabled==='boolean'&&Number.isSafeInteger(b.epoch)&&typeof b.senderConfigured==='boolean'?b:null;}}catch{r={status:0};}
+  if(nx!==c)return;if(r.status===200&&r.data){c.switchOn=r.data.enabled;nxPushPaint();}}
  function nxNote(){const c=nx;const p=c?.pane?.querySelector('#manual-notify-status');if(!p)return;p.textContent=c.note;p.className=c.noteKind==='error'?'error':'tiny muted';p.setAttribute('role',c.noteKind==='error'?'alert':'status');}
- function nxSync(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#'+NX_FIELDS[0]),b=c.pane.querySelector('#'+NX_FIELDS[1]);if(t&&t.value!==c.title)t.value=c.title;if(b&&b.value!==c.body)b.value=c.body;nxNote();nxCount();nxPaint();}
+ function nxSync(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#'+NX_FIELDS[0]),b=c.pane.querySelector('#'+NX_FIELDS[1]),r=c.pane.querySelector('#'+NX_FIELDS[2]);if(t&&t.value!==c.title)t.value=c.title;if(b&&b.value!==c.body)b.value=c.body;if(r&&r.value!==c.reason)r.value=c.reason;for(const x of c.pane.querySelectorAll('input[name=manual-notify-push-mode]'))x.checked=x.value===c.mode;nxNote();nxCount();nxPushPaint();nxPaint();}
+ const nxPushLabel=x=>x.pushMode==='off'?'オフ':(x.pushMode==='force'?'強制':'オン')+(x.pushAdmitted?'（受付済み）':'（Push未受付）');
  function nxPaint(){
   const c=nx;if(!c?.pane)return;const box=c.pane.querySelector('#manual-notify-history');if(!box)return;const el=rqEl,nodes=[];
   if(c.items===null){
@@ -1839,11 +1866,11 @@ window.SemEventView=(()=>{
    else nodes.push(el('p',{role:'status'},c.loading?'送信履歴を読み込んでいます。':'「参加者への通知」を開くと送信履歴を読み込みます。'));}
   else if(!c.items.length)nodes.push(el('p',{role:'status'},'送信履歴はまだありません。'));
   else{
-   const wrap=el('div',{class:'table-wrap'}),table=el('table',{id:'manual-notify-table'}),head=el('thead'),hr=el('tr');for(const h of ['件名・本文','宛先','送信日時'])hr.append(el('th',{},h));head.append(hr);table.append(head);
-   const body=el('tbody');for(const x of c.items){const tr=el('tr',{'data-manual-notify-row':''}),td=el('td');td.append(el('strong',{},x.title),el('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},x.body));tr.append(td,el('td',{},x.recipientCount+'人'),el('td',{},ckDate(x.sentAt)));body.append(tr);}
+   const wrap=el('div',{class:'table-wrap'}),table=el('table',{id:'manual-notify-table'}),head=el('thead'),hr=el('tr');for(const h of ['件名・本文','宛先','Push','送信日時'])hr.append(el('th',{},h));head.append(hr);table.append(head);
+   const body=el('tbody');for(const x of c.items){const tr=el('tr',{'data-manual-notify-row':''}),td=el('td');td.append(el('strong',{},x.title),el('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},x.body));tr.append(td,el('td',{},x.recipientCount+'人'),el('td',{'data-manual-notify-push':x.pushMode},nxPushLabel(x)),el('td',{},ckDate(x.sentAt)));body.append(tr);}
    table.append(body);wrap.append(table);nodes.push(wrap);
    if(c.truncated)nodes.push(el('p',{class:'tiny muted'},'新しい順に最大50件を表示しています。'));
-   nodes.push(el('p',{class:'tiny muted'},'宛先人数は送信時点の人数です。受信箱へ届けた記録で、既読や到達を示すものではありません。'));}
+   nodes.push(el('p',{class:'tiny muted'},'宛先人数は送信時点の人数です。受信箱へ届けた記録で、既読や到達を示すものではありません。Pushの「受付済み」は、サーバーがPushの配信を受け付けたことだけを示し、端末への到達は保証しません。'));}
   box.replaceChildren(...nodes);}
  async function nxLoad(){
   const c=nx;if(!c||c.loading||c.hidden)return;c.loading=true;c.error=false;c.controller=new AbortController();nxPaint();
@@ -1855,11 +1882,11 @@ window.SemEventView=(()=>{
   nxPaint();}
  function nxOpen(){
   const c=nx,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!d||d.open||nxm||mnModal||scModal||cnModal||rqModal||peModal||overviewSave.busy)return;
-  const v=nxCheck(c.title,c.body);
-  if(v.error){c.note=v.error;c.noteKind='error';nxNote();const f=c.pane.querySelector('#'+(v.error.startsWith('件名')?NX_FIELDS[0]:NX_FIELDS[1]));f?.focus();return;}
+  const v=nxCheck(c.title,c.body,c.mode,c.reason);
+  if(v.error){c.note=v.error;c.noteKind='error';nxNote();const f=c.pane.querySelector('#'+(v.error.startsWith('件名')?NX_FIELDS[0]:v.error.startsWith('強制')?NX_FIELDS[2]:NX_FIELDS[1]));f?.focus();return;}
   c.note='';c.noteKind='';nxNote();
   c.options.notice('参加者への通知の確認','');
-  const m=nxm={ctx:c,title:v.title,body:v.body,phase:'preview',count:null,max:null,busy:false,dead:false,unknown:false,error:''};
+  const m=nxm={ctx:c,title:v.title,body:v.body,mode:v.mode,reason:v.reason,phase:'preview',count:null,max:null,busy:false,dead:false,unknown:false,error:''};
   d.dataset.manualNotify='confirm';nxFill(m);nxPreview(m);}
  function nxFill(m){
   const d=document.querySelector('#dialog');if(nxm!==m||!d?.open)return;
@@ -1873,8 +1900,12 @@ window.SemEventView=(()=>{
   else if(m.phase==='preview'){count='宛先の人数を確認しています。';label='確認しています';off=true;}
   else if(m.phase==='previewFailed'){count='宛先の人数を確認できませんでした。送信していません。';label='宛先の人数を確認し直す';}
   else if(m.phase==='blocked'){count=m.count===0?'宛先がいません。送信できません。':'宛先が上限（'+m.max+'人）を超えています。送信できません。';label='閉じる';}
-  else{count='宛先：'+m.count+'人（このイベントの現在の参加登録者のうち、有効でメール確認済みの利用者）';label=m.unknown?'結果を確認して再送する':'受信箱へ送る';}
-  nodes.push(el('p',{class:'notice'},'次の内容を、宛先の受信箱へ届けます。'),text,el('p',{id:'manual-notify-count',role:'status'},count),el('p',{class:'tiny muted'},'メールは送りません。受信箱へ届けます。Push通知は、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り、別途送られることがあります。既読や到達は保証しません。人数は確認時点のもので、送信時に改めて決まります。'));
+  else{count='宛先：'+m.count+'人（このイベントの現在の参加登録者のうち、有効でメール確認済みの利用者）';label=m.unknown?'結果を確認して再送する':m.mode==='force'?'強制して送る':'受信箱へ送る';}
+  const pushText=m.mode==='off'?'Push通知：オフ（Pushは送りません。受信箱へだけ届けます）。':m.mode==='force'?'Push通知：強制。'+NX_FORCE_NOTICE+'端末の登録や端末の通知許可がない利用者へは送れません。':'Push通知：オン。受信者が端末を登録し、オプトアウトしておらず、サイト全体のPush配信が有効な場合に限り、別途送られることがあります。';
+  nodes.push(el('p',{class:'notice'},'次の内容を、宛先の受信箱へ届けます。'),text,el('p',{id:'manual-notify-confirm-push'},pushText));
+  if(m.mode==='force')nodes.push(el('p',{id:'manual-notify-confirm-reason'},'強制の理由：'+m.reason));
+  if(m.mode!=='off'&&m.ctx.switchOn===false)nodes.push(el('p',{class:'notice',id:'manual-notify-confirm-switch'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
+  nodes.push(el('p',{id:'manual-notify-count',role:'status'},count),el('p',{class:'tiny muted'},'メールは送りません。受信箱へ届けます。既読や到達は保証しません。人数は確認時点のもので、送信時に改めて決まります。'));
   body.replaceChildren(...nodes);submit.textContent=label;submit.disabled=off;cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));}
  async function nxPreview(m){
   const c=m.ctx;if(nxm!==m||nx!==c)return;m.error='';m.busy=true;m.phase='preview';nxFill(m);
@@ -1891,13 +1922,13 @@ window.SemEventView=(()=>{
   if(m.phase==='ready')nxSend(m);}
  async function nxSend(m){
   const c=m.ctx;if(nxm!==m||nx!==c||m.busy)return;
-  if(!c.req||c.req.title!==m.title||c.req.body!==m.body)c.req={id:crypto.randomUUID(),title:m.title,body:m.body};
+  if(!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.reason!==m.reason)c.req={id:crypto.randomUUID(),title:m.title,body:m.body,mode:m.mode,reason:m.reason};
   const id=c.req.id;m.error='';m.busy=true;nxFill(m);
-  let r;try{r=await overviewSend(c.eventId,JSON.stringify({title:m.title,body:m.body,requestId:id}),'notifications/manual',{});}catch{r={status:0};}
+  let r;try{r=await overviewSend(c.eventId,JSON.stringify(m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,forceReason:m.reason}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode}),'notifications/manual',{});}catch{r={status:0};}
   if(nxm!==m||nx!==c)return;m.busy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
-  if(r.status===200&&nxSentOk(b)){
-   c.req=null;c.title='';c.body='';c.note='受信箱へ届けました（'+b.recipientCount+'人）。Push通知は、受信者の端末登録とサイト全体の設定により別途送られることがあります（到達は保証しません）。メールは送っていません。';c.noteKind='ok';
-   if(c.items!==null){c.items=[{id:b.id,title:m.title,body:m.body,recipientCount:b.recipientCount,sentAt:b.sentAt},...c.items.filter(x=>x.id!==b.id)];if(c.items.length>50){c.items.length=50;c.truncated=true;}}
+  if(r.status===200&&nxSentOk(b,m.mode)){
+   c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.note='受信箱へ届けました（'+b.recipientCount+'人）。'+(b.pushMode==='off'?'Pushは送りません（オフ）。':b.pushAdmitted?'Pushの配信を受け付けました（端末への到達は保証しません）。':'Pushの配信は受け付けていません（サイト全体のPush配信が停止中などの場合）。')+'メールは送っていません。';c.noteKind='ok';
+   if(c.items!==null){c.items=[{id:b.id,title:m.title,body:m.body,recipientCount:b.recipientCount,sentAt:b.sentAt,pushMode:b.pushMode,pushAdmitted:b.pushAdmitted},...c.items.filter(x=>x.id!==b.id)];if(c.items.length>50){c.items.length=50;c.truncated=true;}}
    nxClose(true);nxSync();toast(b.recipientCount+'人の受信箱へ届けました');if(c.items===null&&!c.loading)nxLoad();return;}
   if(r.status===401){c.options.unauthorized?.();return;}
   if(r.status===404){m.dead=true;nxFill(m);return;}
@@ -1905,6 +1936,7 @@ window.SemEventView=(()=>{
   if(r.status===409){
    if(code==='recipientLimit'){m.phase='blocked';m.count=Math.max(m.count??0,1001);m.max=m.max??1000;m.error='';nxFill(m);return;}
    if(code==='requestId'){c.req=null;m.error='送信番号が重複しました。送信していません。もう一度「受信箱へ送る」を押してください（新しい送信番号を使います）。';nxFill(m);return;}}
+  if(r.status===429&&code==='forceLimit'){m.error='強制送信は24時間に3回までです。送信していません。Pushを強制しない設定にするか、時間をおいてお試しください。入力は残してあります。';nxFill(m);return;}
   if(r.status===429){m.error='送信回数が多すぎます。しばらく待ってからもう一度お試しください。送信していません。入力は残してあります。';nxFill(m);return;}
   if(SC_FAIL[r.status]){m.error=SC_FAIL[r.status]+'送信していません。';nxFill(m);return;}
   m.unknown=true;m.error=(r.status===500?'サーバーでエラーが発生しました。':r.status===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+'送信されたかどうかを確認できません。もう一度押すと同じ送信番号で再送します（二重には送られません）。入力は残してあります。';nxFill(m);}

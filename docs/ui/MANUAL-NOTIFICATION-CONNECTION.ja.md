@@ -102,3 +102,7 @@ mockの `event-operations.js`（イベント画面の管理者「参加者への
 ## 未実施・後続
 
 Push配信の実端末への到達（PR⑤でサーバー側は接続済み。実VAPID鍵・実送信・実機はユーザー作業）、予約通知（開催・準備）、実機・公開環境・人の受入。受信箱への実際の到達（受信者側の表示）はこの検査では確認しない（サーバー側は `ManualNotificationChecks` が `MessageReader` で確認）。
+
+## 通知ごとのPush指定・強制送信
+
+作成API・送信履歴・UIに `pushMode`（off／on／force）・`forceReason`・`pushAdmitted` を追加した。契約は [MANUAL-PUSH-MODE-CONNECTION](MANUAL-PUSH-MODE-CONNECTION.ja.md)。`pushMode` 省略は on で、旧3項目の本文・冪等キーは互換のまま。

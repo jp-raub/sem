@@ -140,11 +140,16 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         if (recipient is null) return new(Suppressed, "Recipient");
         var admission = await db.Set<ManualNotificationPushAdmission>().AsNoTracking().SingleOrDefaultAsync(a => a.OperationId == recipient.OperationId, ct);
         if (activation is not { Enabled: true } || admission is null || admission.Epoch != activation.Epoch) return new(Suppressed, "Deactivated");
-        if (!await db.Set<ManualNotificationOperation>().AsNoTracking().AnyAsync(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId, ct)) return new(Suppressed, "Recipient");
+        var operation = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId).Select(o => new { o.PushMode, o.ActorId }).SingleOrDefaultAsync(ct);
+        if (operation is null) return new(Suppressed, "Recipient");
+        // 配信優先：全体スイッチ／Epoch（上）→ Push指定 Off → 期限（先頭）→ 利用者の有効性 → オプトアウト（強制を除く）→ 端末 → 送信器の設定（送信時）。
+        if (operation.PushMode == ManualNotificationRules.ModeOff) return new(Suppressed, "ModeOff");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == recipient.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Suppressed, "User");
         // 送信直前の再確認：任意通知のPushをオプトアウトした利用者へは送らない（受付後にオプトアウトした場合も止める。受信箱は影響なし）。
-        if (await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualPushOptedOut, ct)) return new(Suppressed, ManualPushPlanner.OptedOut);
+        // 強制（Forced）は、強制した管理者が送信時点でも権限を持つ間だけオプトアウトを無視する（権限を失っていれば本人の選択を尊重する）。
+        var overrideOptOut = operation.PushMode == ManualNotificationRules.ModeForced && await ManualPushPlanner.ActorMayForceAsync(db, operation.ActorId, recipient.EventId, ct);
+        if (!overrideOptOut && await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualPushOptedOut, ct)) return new(Suppressed, ManualPushPlanner.OptedOut);
         var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).SingleOrDefaultAsync(ct);
         if (device is null) return new(Suppressed, "NoDevice");
         if (device.UserId != recipient.UserId || ManualPushPlanner.Fingerprint(device.Id, device.Endpoint, device.SecurityStamp, device.SessionHash) != row.BindingFingerprint) return new(Suppressed, "DeviceChanged");

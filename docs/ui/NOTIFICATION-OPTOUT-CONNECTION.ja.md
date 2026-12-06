@@ -31,7 +31,7 @@
 
 ## 配信への反映
 
-- **任意通知のPush**：`ManualPushOptedOut` の利用者へは送らない。受付（`ManualPushPlanner`）で端末（Delivery）を作らず、Preparation の Outcome を `OptedOut`（端末0）にする。受付後にオプトアウトした場合も、送信直前の再確認（`NotificationWorker`）で `Suppressed／OptedOut` とし送らない。**受信箱（メッセージボックス）への配信は影響させない**（宛先行・既読は従来どおり）。`PushMode=Forced`（強制）の例外は後続PRで、今回は「オプトアウトなら除外」だけ。
+- **任意通知のPush**：`ManualPushOptedOut` の利用者へは送らない。受付（`ManualPushPlanner`）で端末（Delivery）を作らず、Preparation の Outcome を `OptedOut`（端末0）にする。受付後にオプトアウトした場合も、送信直前の再確認（`NotificationWorker`）で `Suppressed／OptedOut` とし送らない。**受信箱（メッセージボックス）への配信は影響させない**（宛先行・既読は従来どおり）。`PushMode=Forced`（強制）の例外は [MANUAL-PUSH-MODE-CONNECTION](MANUAL-PUSH-MODE-CONNECTION.ja.md) で実装した（強制かつ強制した管理者が送信時点でも権限ありのときだけオプトアウトを無視する）。
 - **日次ダイジェスト**：`DailyDigestOptedOut` の管理者へは送らない。送信直前の再確認で `Cancelled／OptedOut` として記録する（**送った扱いにしない**＝`Sent` にならない・`SentAt` なし）。オプトアウトしていない管理者の分は従来どおり。
 - 任意通知Pushのオプトアウトは日次ダイジェストを止めず、日次ダイジェストのオプトアウトは任意通知Pushを止めない（別項目）。
 
@@ -54,4 +54,4 @@
 
 - 版の競合時は現在値を返さず、再読込を促す（既存の保存APIと同じ）。`operationId` は持たない。
 - 日次ダイジェストの項目の表示対象は「全体管理者または担当管理者」（送信直前の再確認と同じ）。
-- `PushMode=Forced`、強制理由、送信記録の保持日数は後続PR。実機・公開応答・人の受入は未実施。
+- `PushMode=Forced` と強制理由は [MANUAL-PUSH-MODE-CONNECTION](MANUAL-PUSH-MODE-CONNECTION.ja.md) で実装済み。送信記録の保持日数は後続PR。実機・公開応答・人の受入は未実施。

@@ -174,7 +174,7 @@ static class ManualNotificationChecks
         snapshot = await RoleChecks.All(h);
         h.Clock.Advance(TimeSpan.FromSeconds(7));
         var sent = await cm.Post(Url(E1), Send(title, body, requestId));
-        Check(sent.Code == 200 && sent.Headers.Contains("no-store") && sent.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["id", "recipientCount", "sentAt"]) && sent.Json().GetProperty("recipientCount").GetInt32() == expected.Length, "送信：200・応答の項目は id／recipientCount／sentAt だけ。実際：" + sent.Body);
+        Check(sent.Code == 200 && sent.Headers.Contains("no-store") && sent.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["id", "pushAdmitted", "pushMode", "recipientCount", "sentAt"]) && sent.Json().GetProperty("pushMode").GetString() == "on" && !sent.Json().GetProperty("pushAdmitted").GetBoolean() && sent.Json().GetProperty("recipientCount").GetInt32() == expected.Length, "送信：200・応答の項目は id／pushAdmitted／pushMode／recipientCount／sentAt だけ（pushMode 省略は on。全体スイッチOFFなので未受付）。実際：" + sent.Body);
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Tables("Audits", "ManualNotificationOperations", "ManualNotificationRecipients", "Messages"), "送信が書く表は Audits／ManualNotificationOperations／ManualNotificationRecipients／Messages だけ。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var opId = sent.Json().GetProperty("id").GetString()!; var now = h.Clock.Now.ToUnixTimeSeconds();
         var op = await h.Db(d => d.Set<ManualNotificationOperation>().AsNoTracking().SingleAsync(o => o.Id == opId));
@@ -227,7 +227,7 @@ static class ManualNotificationChecks
         var history = await cm.Get(Url(E1));
         var items = history.Json().GetProperty("notifications");
         Check(history.Code == 200 && history.Headers.Contains("no-store") && history.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["notifications", "truncated"]) && !history.Json().GetProperty("truncated").GetBoolean(), "履歴：200・no-store・notifications／truncated");
-        Check(items.EnumerateArray().All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["body", "id", "recipientCount", "sentAt", "title"])), "履歴の各行は id／title／body／recipientCount／sentAt だけ（宛先・メール・操作者は含めない）");
+        Check(items.EnumerateArray().All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["body", "id", "pushAdmitted", "pushMode", "recipientCount", "sentAt", "title"])), "履歴の各行は id／title／body／recipientCount／sentAt／pushMode／pushAdmitted だけ（宛先・メール・操作者は含めない）");
         Check(!history.Body.Contains("@") && !new[] { pa.Id, pb.Id, sc.Id, manager.Id, admin.Id }.Any(history.Body.Contains), "履歴へメール・利用者IDを出さない");
         var opsDb = await h.Db(d => d.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.EventId == E1).ToListAsync());
         Check(items.GetArrayLength() == opsDb.Count && items[0].GetProperty("title").GetString() != null, "履歴は当該イベントの全送信（上限内）");
