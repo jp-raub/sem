@@ -371,7 +371,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('SEM_FOCUSED_SERVICE_SETTINGS', self.job_main + self.job_progress + self.job_events)
         stage = self.job_focused.split("      - name: サービス管理のサービス設定UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_SERVICE_SETTINGS: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 8\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: 10\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_SERVICE_SETTINGS'), 1)
