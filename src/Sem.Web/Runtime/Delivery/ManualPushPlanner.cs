@@ -14,7 +14,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 public static class ManualPushPlanner
 {
     public const int AdmissionSeconds = 600;
-    public const string Prepared = "Prepared", NoDevice = "NoDevice";
+    public const string Prepared = "Prepared", NoDevice = "NoDevice", OptedOut = "OptedOut";
 
     static string Hex(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -33,9 +33,13 @@ public static class ManualPushPlanner
         if (await db.SaveChangesAsync(ct) != 1) throw new InvalidOperationException("admission");
         db.ChangeTracker.Clear();
 
+        // 任意通知のPushをオプトアウトした利用者（UserNotificationPreferences.ManualPushOptedOut）へは端末を作らない（受信箱への配信は別で影響しない）。行が無い＝受け取る。
+        // PushMode=Forced の例外は後続PR。ここでは「オプトアウトなら除外」だけ。
+        var optedOut = (await db.Set<UserNotificationPreference>().AsNoTracking().Where(p => p.ManualPushOptedOut && recipients.Contains(p.UserId)).Select(p => p.UserId).ToListAsync(ct))
+            .ToHashSet(StringComparer.Ordinal);
         // 受付時点で有効な端末だけ（利用者の現在のSecurityStampと一致・セッション未失効）。
         var devices = (await db.PushDevices.AsNoTracking()
-            .Where(d => recipients.Contains(d.UserId) && d.SecurityStamp != null && d.SessionHash != null &&
+            .Where(d => recipients.Contains(d.UserId) && !db.Set<UserNotificationPreference>().Any(p => p.UserId == d.UserId && p.ManualPushOptedOut) && d.SecurityStamp != null && d.SessionHash != null &&
                 db.Users.Any(u => u.Id == d.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == d.SecurityStamp) &&
                 !db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash))
             .Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).ToListAsync(ct))
@@ -44,10 +48,11 @@ public static class ManualPushPlanner
 
         foreach (var userId in recipients)
         {
+            var skipped = optedOut.Contains(userId);
             var count = byUser.TryGetValue(userId, out var own) ? own.Count : 0;
             db.Set<ManualNotificationPushPreparation>().Add(new ManualNotificationPushPreparation
             {
-                RecipientId = InboxNotifications.Id(ManualNotificationService.NotificationKind, operationId, userId), Outcome = count > 0 ? Prepared : NoDevice, PreparedAt = now, DeviceCount = count
+                RecipientId = InboxNotifications.Id(ManualNotificationService.NotificationKind, operationId, userId), Outcome = skipped ? OptedOut : count > 0 ? Prepared : NoDevice, PreparedAt = now, DeviceCount = count
             });
         }
         if (await db.SaveChangesAsync(ct) != recipients.Length) throw new InvalidOperationException("preparation");

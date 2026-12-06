@@ -11,6 +11,7 @@ static class WorkerChecks
     public static async Task RunAsync()
     {
         await AdmissionAsync();
+        await OptOutAsync();
         await RetroactiveAsync();
         await SwitchApiAsync();
         await RollbackAsync();
@@ -61,6 +62,28 @@ static class WorkerChecks
         var replayId = Guid.NewGuid().ToString("D");
         var first = await e.Send("再送", replayId); var replay = await e.Send("再送", replayId);
         Check(first.Sent!.Id == replay.Sent!.Id && await Count<ManualNotificationPushAdmission>(e) == 3 && await Count<ManualNotificationPushDelivery>(e) == 9, "同じ requestId の再送は Admission・Delivery を増やさない");
+    }
+
+    // ---- オプトアウト：受付時に端末を作らず（Preparation＝OptedOut）、受信箱の宛先には影響しない。行が無い＝受け取る ----
+    static async Task OptOutAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b"); var c = await e.SeedAttendee("c");
+        await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", a.User.Id);
+        await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},0,1,1,0)", b.User.Id);
+        await e.ActivationOn();
+        var sent = await e.Send("オプトアウト検査");
+        Check(sent.Status == ManualNotificationStatus.Ok && sent.RecipientCount == 3, "オプトアウトしていても受信箱の宛先には含む（宛先3人）");
+        var preps = await e.Db(d => d.Set<ManualNotificationPushPreparation>().AsNoTracking().ToListAsync());
+        var recipient = await e.Db(d => d.Set<ManualNotificationRecipient>().AsNoTracking().ToListAsync());
+        string Outcome(string userId) => preps.Single(p => p.RecipientId == recipient.Single(r => r.UserId == userId).Id).Outcome;
+        Check(Outcome(a.User.Id) == "OptedOut" && Outcome(b.User.Id) == "Prepared" && Outcome(c.User.Id) == "Prepared", "任意通知Pushをオプトアウトした人は OptedOut（端末0）、日次ダイジェストだけの人・行なしの人は Prepared");
+        var rows = await e.Deliveries();
+        Check(rows.Count == 2 && rows.All(r => r.DeviceId != a.DeviceId), "オプトアウトした人の端末へ Delivery を作らない");
+        var worker = e.NewWorker();
+        await worker.RunOnceAsync(CancellationToken.None);
+        Check(e.Sender.Count == 2 && !e.Sender.Calls.Any(x => x.Endpoint == a.Endpoint), "送信はオプトアウトしていない人の端末だけ");
+        Check(await e.Db(d => d.Set<ManualNotificationRecipient>().AnyAsync(r => r.UserId == a.User.Id)), "オプトアウトした人の受信箱の宛先行は残る");
     }
 
     // ---- ON前に送られた通知は遡及して送らない ----
@@ -275,6 +298,13 @@ static class WorkerChecks
         await Case("端末の削除", "Suppressed", "NoDevice", (e, a) => e.Sql("DELETE FROM \"PushDevices\" WHERE \"Id\"={0}", a.DeviceId));
         await Case("端末のendpointの差し替え", "Suppressed", "DeviceChanged", (e, a) => e.Sql("UPDATE \"PushDevices\" SET \"Endpoint\"='https://fcm.googleapis.com/fcm/send/rebound' WHERE \"Id\"={0}", a.DeviceId));
         await Case("端末の持ち主の変更", "Suppressed", "DeviceChanged", async (e, a) => { var o = await e.SeedUser("o"); await e.Sql("UPDATE \"PushDevices\" SET \"UserId\"={0} WHERE \"Id\"={1}", o.Id, a.DeviceId); });
+        await Case("任意通知Pushのオプトアウト（受付後）", "Suppressed", "OptedOut", (e, a) => e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", a.User.Id));
+        {   // 日次ダイジェストだけのオプトアウトは任意通知Pushを止めない（別の項目）
+            var (e, a, w) = await One(); await using var _ = e;
+            await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},0,1,1,0)", a.User.Id);
+            await w.RunOnceAsync(CancellationToken.None);
+            Check(e.Sender.Count == 1, "日次ダイジェストだけのオプトアウトでも任意通知Pushは送る");
+        }
         await Case("Activation をOFF", "Suppressed", "Deactivated", (e, _) => e.Activation(false, 2));
         await Case("OFFにしてから再びON（Epochが変わる）", "Suppressed", "Deactivated", async (e, _) => { await e.Activation(false, 2); await e.Activation(true, 3); });
         await Case("期限切れ", "Expired", "Expired", (e, _) => { e.Clock.Advance(TimeSpan.FromSeconds(600)); return Task.CompletedTask; });

@@ -143,6 +143,8 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         if (!await db.Set<ManualNotificationOperation>().AsNoTracking().AnyAsync(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId, ct)) return new(Suppressed, "Recipient");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == recipient.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Suppressed, "User");
+        // 送信直前の再確認：任意通知のPushをオプトアウトした利用者へは送らない（受付後にオプトアウトした場合も止める。受信箱は影響なし）。
+        if (await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualPushOptedOut, ct)) return new(Suppressed, ManualPushPlanner.OptedOut);
         var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).SingleOrDefaultAsync(ct);
         if (device is null) return new(Suppressed, "NoDevice");
         if (device.UserId != recipient.UserId || ManualPushPlanner.Fingerprint(device.Id, device.Endpoint, device.SecurityStamp, device.SessionHash) != row.BindingFingerprint) return new(Suppressed, "DeviceChanged");
