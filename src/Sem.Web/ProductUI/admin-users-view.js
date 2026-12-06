@@ -100,7 +100,7 @@ window.SemAdminUsers=(()=>{
  const qfresh=()=>({base:null,failed:false,draft:null,deleted:[],seq:0,unknown:false,pending:null,conflict:false});
  const rfresh=()=>({rows:new Map(),draft:new Map(),unknown:false,pending:null,conflict:false,rebuild:false});
  const mfresh=()=>({base:null,failed:false,draft:null,unknown:false,pending:null,conflict:false,confirming:false,confirmed:false});
- const sfresh=()=>({base:null,failed:false,draft:null,unknown:false,pending:null,conflict:false,errors:{}});
+ const sfresh=()=>({base:null,failed:false,draft:null,unknown:false,pending:null,conflict:false,errors:{},confirming:false,confirmed:false});
  const fresh=()=>({base:null,failed:false,editing:false,entering:false,draft:null,seq:0,busy:false,unknown:false,pending:null,conflict:false,note:null,ss:sfresh(),th:tfresh(),mp:mfresh(),q:qfresh(),roles:rfresh()});
  const toDraft=list=>list.map(p=>({key:p.id,id:p.id,name:p.name,category:p.category,orig:{name:p.name,category:p.category}}));
  const wire=d=>d.map(x=>({id:x.id,name:x.name.trim(),category:x.category}));
@@ -237,7 +237,7 @@ window.SemAdminUsers=(()=>{
   if(site!==s||enterController!==controller||s.editing||dialog().open){if(site===s&&enterController===controller){enterController=null;s.entering=false;const again=$('#begin-site');if(again)again.disabled=false;}return;}
   enterController=null;s.entering=false;
   Object.assign(s,{editing:true,draft:toDraft(s.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';
-  Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description},unknown:false,conflict:false,pending:null,errors:{}});
+  Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   Object.assign(s.mp,{draft:{enabled:s.mp.base.enabled},unknown:false,conflict:false,pending:null,confirming:false,confirmed:false});
   s.th=Object.assign(tfresh(),{base:themes,draft:tDraftOf(themes),personal});
   Object.assign(s.q,{draft:toQDraft(s.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
@@ -252,7 +252,7 @@ window.SemAdminUsers=(()=>{
  function leave(){
   if(!site)return;site.editing=false;site.draft=null;site.pending=null;site.unknown=false;site.conflict=false;site.note=null;
   Object.assign(site.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});site.roles=rfresh();
-  Object.assign(site.ss,{draft:null,unknown:false,conflict:false,pending:null,errors:{}});previewFn?.(null,site.ss.base); // 下書きのプレビューを確定値へ戻す
+  Object.assign(site.ss,{draft:null,unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});previewFn?.(null,site.ss.base); // 下書きのプレビューを確定値へ戻す
   Object.assign(site.mp,{draft:null,unknown:false,conflict:false,pending:null,confirming:false,confirmed:false});
   site.th=tfresh();window.SemAppearanceView?.restore();
   document.querySelector('.edit-bar')?.remove();
@@ -352,8 +352,8 @@ window.SemAdminUsers=(()=>{
   return [
    // サイト設定は最初（保存順：サイト設定→プリセット→プロフィールの追加設問→権限）。送るのは名前・説明だけ（trim後）。期待値は編集モードの読込時の版。
    {label:'サイト設定',st:s.ss,dirty:ssDirty,check:ssCheck,messages:SF,
-    build:()=>JSON.stringify({operationId:uuid(),expectedVersion:s.ss.base.version,...ssWire(s.ss.draft)}),post:b=>postJson('/api/ui/site-settings',b),
-    apply:ssApply,onBlock:ssBlock,onField:ssField,focus:code=>code==='name'?'#site-name':'#site-subtitle',
+    build:()=>JSON.stringify({operationId:uuid(),expectedVersion:s.ss.base.version,...ssWire(s.ss.draft),...ssDaysWire()}),post:b=>postJson('/api/ui/site-settings',b),
+    apply:ssApply,onBlock:ssBlock,onField:ssField,focus:code=>code==='name'?'#site-name':code==='deliveryRetentionDays'?'#site-retention-days':'#site-subtitle',
     conflict:r=>r.json?.code==='siteVersion'?SF.siteVersion:null},
    // 任意通知のPush配信はサイト設定の直後（保存順：サイト設定→Push配信→テーマ→プリセット→…）。変更したときだけ送る。
    {label:'Push配信',st:s.mp,dirty:mpDirty,check:()=>'',messages:MF,
@@ -400,8 +400,9 @@ window.SemAdminUsers=(()=>{
    const code=p.check();if(code){s.note={text:`${p.label}：${p.messages[code]} 下書きは保持しています。`,error:true};if(p.onBlock){p.onBlock(code);sync(p.focus?.(code)||null);}else paintBar();return;}
   }
   // ONにする保存の前に、画面内の確認（ブラウザー標準の確認は使わない）。結果不明の再送（pending）は確認済みの同じ内容なので出さない。
+  if(ssNeedsConfirm()&&!s.ss.confirmed){s.ss.confirming=true;s.note=null;sync('#site-retention-confirm-ok');return;}
   if(mpNeedsConfirm()&&!s.mp.confirmed){s.mp.confirming=true;s.note=null;sync('#manual-push-confirm-ok');return;}
-  s.mp.confirming=false;s.mp.confirmed=false;
+  s.ss.confirming=false;s.ss.confirmed=false;s.mp.confirming=false;s.mp.confirmed=false;
   s.busy=true;s.note=null;sync(null);
   const saved=[];
   for(const [i,p] of list.entries()){
@@ -431,7 +432,7 @@ window.SemAdminUsers=(()=>{
   // すべて保存できた。編集モードを終え、最新の保存済みの内容を読み直す。
   s.busy=false;Object.assign(s,{editing:false,draft:null,pending:null,unknown:false,conflict:false,note:null});
   Object.assign(s.q,{draft:null,deleted:[],pending:null,unknown:false,conflict:false});
-  Object.assign(s.ss,{draft:null,unknown:false,conflict:false,pending:null,errors:{}});previewFn?.(null,s.ss.base); // 保存した値が確定値（読み直しで取り直す）
+  Object.assign(s.ss,{draft:null,unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});previewFn?.(null,s.ss.base); // 保存した値が確定値（読み直しで取り直す）
   Object.assign(s.mp,{draft:null,unknown:false,conflict:false,pending:null,confirming:false,confirmed:false});
   s.th=tfresh(); // テーマのプレビューは、読み直す /api/ui/appearance の確定値で置き換わる
   const demoted=s.roles.selfDemoted===true;s.roles=rfresh();
@@ -469,31 +470,40 @@ window.SemAdminUsers=(()=>{
  const SITE_TOAST='サイト名は必須です（60文字以内）。表示説明は80文字以内です。';
  const SF={
   name:'サイト名は必須です（60文字以内）。使えない文字（制御文字など）は入力できません。',description:'表示説明は80文字以内です。使えない文字（制御文字など）は入力できません。',
+  deliveryRetentionDays:'送信記録の保持日数は、-1以上の整数で入力してください（-1＝無制限、0＝残さない）。',
   body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',
   siteVersion:'サイト設定は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。'
  };
  const BADCHAR=/[\p{Cc}\p{Cf}]/u,points=t=>[...t].length;
  const ssWire=d=>({name:d.name.trim(),description:d.description.trim()});
- const ssDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(t.draft.name.trim()!==t.base.name||t.draft.description.trim()!==t.base.description);};
+ // 送信記録の保持日数：下書きは入力の文字列（不正な文字列も保てる）。-1以上int上限以下の整数だけが有効。変更したときだけ送る（項目なし＝サーバーは現在値を保つ）。
+ const DAYS_MAX=2147483647,SITE_RET_CONFIRM='保持日数を減らすと、期限を過ぎた送信記録が消えます。元に戻せません。';
+ const ssDays=d=>{const t=String(d?.days??'').trim();if(!/^-?\d{1,12}$/.test(t))return null;const n=Number(t)+0;return n>=-1&&n<=DAYS_MAX?n:null;};
+ const ssDaysDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&ssDays(t.draft)!==t.base.deliveryRetentionDays;};
+ const ssDaysWire=()=>ssDaysDirty()?{deliveryRetentionDays:ssDays(site.ss.draft)}:{};
+ const ssRank=n=>n===-1?Infinity:n;
+ const ssNeedsConfirm=()=>{const t=site?.ss,n=t?.draft?ssDays(t.draft):null;return n!==null&&!t.pending&&ssRank(n)<ssRank(t.base.deliveryRetentionDays);};
+ const ssDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(t.draft.name.trim()!==t.base.name||t.draft.description.trim()!==t.base.description||ssDaysDirty());};
  // 保存前の事前検査（サーバーが最終判断）。項目別の問題。
  function ssProblems(d){
   const n=d.name.trim(),m=d.description.trim(),r={};
   if(n.length===0||points(n)>SITE_NAME_MAX||BADCHAR.test(n)||LONE.test(n))r.name=SF.name;
   if(points(m)>SITE_DESC_MAX||BADCHAR.test(m)||LONE.test(m))r.description=SF.description;
+  if(ssDays(d)===null)r.deliveryRetentionDays=SF.deliveryRetentionDays;
   return r;
  }
- const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':'';};
- function ssBlock(){const t=site.ss;t.errors=ssProblems(t.draft);toast(SITE_TOAST);}
- function ssField(code){if(code==='name'||code==='description')site.ss.errors={[code]:SF[code]};}
+ const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':p.deliveryRetentionDays?'deliveryRetentionDays':'';};
+ function ssBlock(code){const t=site.ss;t.errors=ssProblems(t.draft);toast(code==='deliveryRetentionDays'?SF.deliveryRetentionDays:SITE_TOAST);}
+ function ssField(code){if(code==='name'||code==='description'||code==='deliveryRetentionDays')site.ss.errors={[code]:SF[code]};}
  function toast(message){const t=$('#toast');if(!t)return;t.textContent=message;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>{t.style.display='none';},4000);}
  // 成功応答の検査：送った名前・説明と同じ値で、版が進んだ応答だけを受け入れる。違う形の200は結果不明として扱う。
  function ssApply(r){
   const t=site.ss;let sent;try{sent=JSON.parse(t.pending);}catch{return false;}
   const v=r.json;
-  if(!(r.status===200&&keys(v,'deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
-  const saved={name:v.name,description:v.description,version:v.version};
-  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description},pending:null,unknown:false,conflict:false,errors:{}});
-  siteNotice='サイト名・説明を保存しました。';previewFn?.({name:saved.name||SITE_DEFAULT,description:saved.description},saved);return true;
+  if(!(r.status===200&&keys(v,'deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.deliveryRetentionDays<=DAYS_MAX&&(sent.deliveryRetentionDays===undefined||v.deliveryRetentionDays===sent.deliveryRetentionDays)&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
+  const saved={name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays};
+  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description,days:String(saved.deliveryRetentionDays)},pending:null,unknown:false,conflict:false,errors:{},confirming:false,confirmed:false});
+  siteNotice='サイトの基本設定を保存しました。';previewFn?.({name:saved.name||SITE_DEFAULT,description:saved.description},saved);return true;
  }
  async function readSiteSettings(signal){
   const r=await fetch('/api/ui/site-settings/editor',{cache:'no-store',credentials:'same-origin',signal});
@@ -501,8 +511,8 @@ window.SemAdminUsers=(()=>{
   if(!r.ok)throw Error('site-settings');
   const t=await r.text();if(t.length>4096)throw Error('site-settings');
   const v=JSON.parse(t);
-  if(!keys(v,'deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
-  return {name:v.name,description:v.description,version:v.version};
+  if(!keys(v,'deliveryRetentionDays,description,name,version')||!Number.isSafeInteger(v.deliveryRetentionDays)||v.deliveryRetentionDays<-1||v.deliveryRetentionDays>DAYS_MAX||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
+  return {name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays};
  }
  // 下書きをヘッダーのブランドへ重ねる（サーバーへは送らない・保存しない）。編集中でなければ何もしない。
  function previewNow(confirmed){
@@ -516,7 +526,14 @@ window.SemAdminUsers=(()=>{
    const err=editing?t.errors[key]:'';
    return `<label data-field-extra="${esc(SITE_HELP[key])}" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status${required?' required':''}"${off?' hidden':''}>${required?'必須':'任意'}</span></span><span class="field-help" data-extra-text="${esc(SITE_HELP[key])}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><input id="${id}" name="${name}"${required?' required':''} maxlength="${max}" value="${esc(d[key])}" ${off?'disabled':''}${err?` aria-invalid="true" aria-describedby="site-error-${key}"`:''}>${err?`<span class="error tiny" id="site-error-${key}" data-site-error="${key}" role="alert">${esc(err)}</span>`:''}</label>`;
   };
-  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p></section>`;
+  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p>${retentionBlock(t,editing,lock,d,off)}</section>`;
+ }
+ // 送信記録の保持日数。固定mockに無い欄なので、固定mockの骨格（見出し→form-grid→説明文）の後ろへ1つの塊（#site-retention）として足す。
+ function retentionBlock(t,editing,lock,d,off){
+  const {esc}=env,err=editing?t.errors.deliveryRetentionDays:'';
+  const confirm=editing&&t.confirming&&ssNeedsConfirm()?`<div class="notice" id="site-retention-confirm" role="alertdialog" aria-labelledby="site-retention-confirm-text"><p id="site-retention-confirm-text">${esc(SITE_RET_CONFIRM)}</p><div class="actions"><button type="button" id="site-retention-confirm-ok" class="primary" ${lock?'disabled':''}>減らして保存</button><button type="button" id="site-retention-confirm-cancel" ${lock?'disabled':''}>戻る</button></div></div>`:'';
+  const val=editing&&d.days!==undefined?d.days:String(d.deliveryRetentionDays);
+  return `<div id="site-retention"><div class="form-grid"><label><span class="compact-caption">送信記録の保持日数（日）</span><input id="site-retention-days" name="DeliveryRetentionDays" type="number" step="1" min="-1" inputmode="numeric" value="${esc(val)}" aria-describedby="site-retention-help${err?' site-error-deliveryRetentionDays':''}"${err?' aria-invalid="true"':''} ${off?'disabled':''}>${err?`<span class="error tiny" id="site-error-deliveryRetentionDays" data-site-error="deliveryRetentionDays" role="alert">${esc(err)}</span>`:''}</label></div><p class="tiny muted" id="site-retention-help">-1＝無制限、0＝残さない（送信期限が過ぎた記録を1時間ごとの削除で消します。業務メールは最大24時間残ります）。既定は90日です。強制送信の理由・重複防止の記録は消えません。</p>${confirm}</div>`;
  }
  const siteFailedPanel=()=>`<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${env.esc(siteNotice)}</p>`:''}<p role="alert">サイト設定を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。空の設定という意味ではありません。</p><button type="button" id="retry-admin-site-settings">再読み込み</button></section>`;
  function hideSiteHelp(){siteTip?.remove();siteTip=null;document.querySelectorAll('#admin-site-settings [aria-describedby],#admin-site-theme [aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'));}
@@ -537,6 +554,15 @@ window.SemAdminUsers=(()=>{
    previewNow();paintBar();
   };
   name.oninput=input('name');desc.oninput=input('description');
+  const days=$('#site-retention-days'),ok=$('#site-retention-confirm-ok'),no=$('#site-retention-confirm-cancel');
+  if(days)days.oninput=()=>{
+   const t=site.ss;if(!site.editing||locked()||!t.draft)return;
+   t.draft.days=days.value;t.confirming=false;t.confirmed=false;
+   if(t.errors.deliveryRetentionDays){delete t.errors.deliveryRetentionDays;$('#site-error-deliveryRetentionDays')?.remove();days.removeAttribute('aria-invalid');}
+   $('#site-retention-confirm')?.remove();paintBar();
+  };
+  if(ok)ok.onclick=()=>{site.ss.confirmed=true;commit();};
+  if(no)no.onclick=()=>{site.ss.confirming=false;site.ss.confirmed=false;sync('#site-retention-days');};
  }
  // 他の画面・操作で版が進んだとき、明示的に最新（GET）を読み込み、下書きを重ねる（自動では上書きしない）。触っていない項目だけ最新の値にする。
  async function reloadSite(){
@@ -549,7 +575,7 @@ window.SemAdminUsers=(()=>{
   }
   if(site!==s||!s.editing)return;
   const t=s.ss,b=t.base,d=t.draft;
-  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description},conflict:false,pending:null,errors:{}});
+  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description,days:d.days===String(b.deliveryRetentionDays)?String(latest.deliveryRetentionDays):d.days},conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   Object.assign(s,{busy:false,note:{text:'最新のサイト設定を読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
   sync('#site-name');previewNow(latest);
  }
