@@ -265,3 +265,11 @@ PR⑤のAPI（`GET /api/ui/themes/editor`・`POST /api/ui/themes`）を、サー
 - **ローカル実施（合成DB・仮想認証器・実製品ホスト）**：`scripts/theme-settings-browser.cjs`（`SEM_FOCUSED_THEME_SETTINGS=1`。148項目、本体約138秒・起動を含め約2分35秒）。CIは長さの制限から、`acceptance-browser-events` の最終ステップ（`timeout-minutes: 5`）として別実行する（サービス設定のステップとは分離）。
 - 静的検査 `scripts/authentication-source-checks.py` のUI境界（送信先・読取の位置・プレビューの非通信・端末保存なし）。
 - **未確認**：CI（push後）、実機、公開応答、人の受入、実DB。
+
+## 任意通知のPush配信（WP25 PR⑪）
+
+サービス管理の編集モードに、「サイトの基本設定」の直後の区画「任意通知のPush配信」を追加した（全体スイッチ。`GET／POST /api/ui/admin/manual-push`。詳細・失敗の区別・仮判断は [任意通知Pushの全体スイッチの接続（UI節）](MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md#ui接続wp25-pr⑪)）。
+
+- 保存順は **サイト設定→Push配信→テーマ→プリセット→プロフィールの追加設問→権限**（上の「テーマ設定UI」の保存順にPush配信が加わった）。変更したときだけ1要求を送る。
+- 読取は `authentication.js` の `loadAdministration` がサイト設定の直後に別のGETで行う（アカウント表・サイト設定などの共有の応答形状は変えない）。読取失敗はこの区画だけの失敗表示で、他の区画は残る。
+- 他の区画（サイト設定・プリセット・追加設問・テーマ・権限）の保存順・409処理・下書きは変えない。検査は `scripts/service-settings-browser.cjs` の節「任意通知のPush配信（全体スイッチ）」で、既存の権限・サイト設定の節も同じ実行で成功することを確認した。
