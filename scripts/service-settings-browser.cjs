@@ -448,7 +448,7 @@ async function siteSection(c) {
  lap('サイト設定：下書きプレビュー');
 
  // ---- 4 検証のブロック：必須・字数・使えない文字はUIで先に止める（POST 0）。mockのtoast文言 ----
- await page.goto(base + '/#/admin/users'); await page.waitForSelector('#begin-site'); await enter();
+ await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); // 再ログイン直後の再描画と重ならないよう、読み込み直してから編集に入る（重なると下書きの入力が新しい画面へ届かない）
  const snap4 = svcText(), blocked = async (name, desc, label, field) => {
   await setv(nameBox(), name); await setv(subBox(), desc); const k = posts.length;
   await page.evaluate(() => { const t = document.querySelector('#toast'); t.style.display = 'none'; t.textContent = ''; });
@@ -603,10 +603,172 @@ async function siteSection(c) {
  if (process.env.SEM_SERVICE_SETTINGS_VERBOSE === '1') console.log('  読取の内訳 ' + JSON.stringify([...pathCount]));
 }
 
+// ============ セクション：任意通知のPush配信（全体スイッチ）の管理者UI ============
+// 実API（GET/POST /api/ui/admin/manual-push）を合成DBで確認し、通信断・401・403・404・形式違い・senderConfigured の差は応答の注入で確認する。実Push・実VAPID鍵・実端末は使わない。
+async function manualPushSection(c) {
+ const { page, context, check, run, one, all, asAdmin, asNormal, writes, readBudget, visit, lap } = c;
+ const enter = async () => { await readBudget(25); await c.enter(); }; // 保存・取消のたびに読み直す。読取の流量制限（IP別）を超えないよう、入る前に窓を待つ
+ const relogin = async () => { await c.relogin(); c.setToken(null); };
+ const UUID = /^[0-9a-f-]{36}$/;
+ run('DELETE FROM ManualNotificationPushActivationOperations'); run('DELETE FROM ManualNotificationPushActivations'); // 「行なし（OFF・Epoch 0）」から始める
+ asAdmin();
+ const CONFIRM = 'ONにすると、管理者が送る任意通知がPushで参加者の端末へ届くようになります。OFFにすると未送信分は止まり、再びONにしても止めた分は送られません。送信中の数件は止まらない場合があります';
+ const NO_SENDER = '送信設定（VAPID）が未設定のため、ONでも送られません。';
+
+ // ---- 記録・注入（GETとPOSTを別々に消費。空なら本物へ通す） ----
+ const posts = [], postPlan = [];
+ let sticky = null; // GETの注入（自動再取得のGETにも同じ応答を返す。読取の検査は設定中の間だけ有効）
+ context.on('request', r => { const u = new URL(r.url()); if (u.origin === c.base && r.method() === 'POST' && u.pathname === '/api/ui/admin/manual-push') posts.push(JSON.parse(r.postData())); });
+ const respond = (route, act) => route.fulfill({ status: act.status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(act.body ?? { error: 'x' }) });
+ await page.route('**/api/ui/admin/manual-push', async route => {
+  const act = route.request().method() === 'GET' ? sticky : postPlan.shift();
+  if (!act || act === 'pass') return route.fallback();
+  if (act === 'abort') return route.abort('failed');
+  if (act === 'passThenAbort') { await route.fetch(); return route.abort('failed'); }
+  if (act === 'senderOk') { const r = await route.fetch(), j = await r.json(); return respond(route, { status: 200, body: { ...j, senderConfigured: true } }); }
+  return respond(route, act);
+ });
+ const row = () => one('SELECT Enabled, Epoch FROM ManualNotificationPushActivations WHERE Id = 1');
+ const rowText = () => JSON.stringify(row() ?? null);
+ const audits = () => all("SELECT Action, EntityId FROM Audits WHERE Action LIKE 'ManualPushActivation%' ORDER BY rowid").map(a => a.Action + ':' + a.EntityId);
+ const box = () => page.locator('#manual-push-enabled');
+ const commitBtn = () => page.locator('#commit-edit');
+ const stateText = () => page.locator('#manual-push-state').textContent();
+ const status = () => page.locator('#edit-status').textContent();
+ const dirtyT = () => page.locator('#dirty-label').textContent();
+ const waitStatus = f => page.waitForFunction(t => (document.querySelector('#edit-status')?.textContent || '').includes(t) && !document.querySelector('#dirty-label').textContent.includes('保存しています'), f);
+ const left = async () => { await page.waitForFunction(() => !document.querySelector('.edit-bar') && document.querySelector('#begin-site')); };
+ const orderOk = () => page.evaluate(() => { const ids = [...document.querySelectorAll('#app > section')].map(s => s.id); const i = ids.indexOf('admin-site-settings'); return i >= 0 && ids[i + 1] === 'admin-manual-push'; });
+ const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && (() => { const p = document.querySelector('#admin-manual-push').getBoundingClientRect(); return p.left >= 0 && p.right <= innerWidth + 1; })());
+ const flows = async () => { await readBudget(20); await visit(); };
+
+ // ---- 1 表示：サイトの基本設定の直後。行なし＝OFF。送信設定が未設定の注意。閲覧では操作不可 ----
+ await flows();
+ const panelH2 = await page.locator('#admin-manual-push h2').textContent();
+ check(panelH2 === '任意通知のPush配信' && await orderOk(), '区画「任意通知のPush配信」がサイトの基本設定の直後に出る');
+ check((await stateText()).includes('現在の状態：OFF') && await box().isDisabled() && !(await box().isChecked()), '行なしは「OFF」。閲覧（編集モード外）ではスイッチを操作できない');
+ check((await page.locator('#manual-push-no-sender').textContent()) === NO_SENDER && (await page.locator('#admin-manual-push').textContent()).includes('送信中の数件は止まらない場合があります'), 'senderConfigured=false の合成ホストでは「送信設定（VAPID）が未設定のため、ONでも送られません。」を出す（OFFの注意書きも常に出る）');
+ const others = ['#admin-site-settings', '#admin-presets', '#admin-profile-questions', '#admin-site-theme', '#admin-system-themes', '#admin-users'];
+ check((await Promise.all(others.map(s => page.locator(s).count()))).every(n => n === 1), 'サイト設定・プリセット・追加設問・テーマ・ユーザーの他区画は変わらず出る');
+ lap('Push配信：表示');
+
+ // 送信器あり（注入）では注意を出さない。読取の失敗・形式違いは、この区画だけの失敗表示（他区画は残る）。
+ sticky = 'senderOk'; await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
+ check(await page.locator('#manual-push-no-sender').count() === 0 && (await stateText()).includes('OFF'), 'senderConfigured=true では未設定の注意を出さない');
+  sticky = null;
+ // 形式検査（キー欠落・型違い・負のEpoch・余分なキー・500）は、読取関数を直接呼んで1回のGETで確認する（読取の流量制限を使い切らないため）。
+ for (const [label, act] of [['500', { status: 500, body: { error: 'x' } }], ['形式違い（キー欠落）', { status: 200, body: { enabled: false, epoch: 0 } }], ['形式違い（型違い）', { status: 200, body: { enabled: 'false', epoch: 0, senderConfigured: false } }], ['形式違い（Epochが負）', { status: 200, body: { enabled: false, epoch: -1, senderConfigured: false } }], ['形式違い（小数のEpoch）', { status: 200, body: { enabled: false, epoch: 1.5, senderConfigured: false } }], ['形式違い（余分なキー）', { status: 200, body: { enabled: false, epoch: 0, senderConfigured: false, key: 'x' } }]]) {
+  sticky = act; const verdict = await page.evaluate(() => window.SemAdminUsers.readManualPush().then(() => 'accepted', e => 'rejected'));
+  check(verdict === 'rejected', `読取が${label}：受け入れない（キー・型を検査する）`);
+ }
+ sticky = { status: 500, body: { error: 'x' } }; await readBudget(20); await page.reload(); await page.waitForSelector('#admin-users tbody tr'); await page.waitForSelector('#admin-manual-push');
+ check(await page.locator('#admin-manual-push [role=alert]').count() === 1 && await page.locator('#retry-admin-manual-push').count() === 1 && await page.locator('#manual-push-enabled').count() === 0 && await page.locator('#begin-site').count() === 0 && await page.locator('#admin-site-settings #site-name').count() === 1 && !(await page.locator('#admin-manual-push').textContent()).includes('現在の状態'), '読取失敗：この区画だけ失敗表示（OFFとは表示しない）・編集に入れない・サイト設定は残る');
+ sticky = { status: 401, body: { error: 'x' } }; await readBudget(20); await page.reload(); await page.waitForSelector('#login-form'); sticky = null;
+ check((await page.locator('#auth-status').textContent()).includes('セッションが終了しました') && await page.locator('#admin-manual-push').count() === 0, '読取が401：再ログインを案内する');
+ await relogin(); await flows();
+ lap('Push配信：読取の失敗');
+
+ // ---- 2 OFF→ON：確認文（画面内）→戻る→再度→保存。サイト設定を同時に変えると保存順は サイト設定→Push配信 ----
+ await enter();
+ check(await box().isEnabled() && !(await box().isChecked()) && await page.locator('#manual-push-confirm').count() === 0, '編集モードでスイッチを操作できる');
+ await box().check();
+ check((await dirtyT()).includes('Push配信') && (await page.locator('#manual-push-change').textContent()).includes('保存すると「ON」に変わります') && posts.length === 0 && rowText() === 'null', 'ONは下書き（保存前は送らない・DBは変わらない）');
+ await commitBtn().click(); await page.waitForSelector('#manual-push-confirm');
+ check((await page.locator('#manual-push-confirm-text').textContent()).includes(CONFIRM) && posts.length === 0 && rowText() === 'null' && await page.locator('#manual-push-confirm-ok').isEnabled(), 'ONの保存の前に画面内の確認文を出す（confirm()ではない・この時点では送らない）');
+ await page.locator('#manual-push-confirm-cancel').click();
+ check(await page.locator('#manual-push-confirm').count() === 0 && await box().isChecked() && posts.length === 0 && (await dirtyT()).includes('Push配信'), '「戻る」で確認を閉じる（下書きは保持・送らない）');
+ await page.locator('#site-name').fill('合成Push順の名');
+ await commitBtn().click(); await page.waitForSelector('#manual-push-confirm');
+ const w0 = writes.length;
+ await page.locator('#manual-push-confirm-ok').click(); await left();
+ const seq = writes.slice(w0).map(w => w.path).filter(p => p === '/api/ui/site-settings' || p === '/api/ui/admin/manual-push');
+ check(JSON.stringify(seq) === JSON.stringify(['/api/ui/site-settings', '/api/ui/admin/manual-push']), '保存順：サイト設定→Push配信（サイト設定の直後）');
+ check(posts.length === 1 && Object.keys(posts[0]).sort().join() === 'enabled,expectedEpoch,operationId' && UUID.test(posts[0].operationId) && posts[0].expectedEpoch === 0 && posts[0].enabled === true && rowText() === '{"Enabled":1,"Epoch":1}' && audits().join() === 'ManualPushActivationEnabled:site', 'ONの保存：operationId・expectedEpoch=0・enabled=true を1回送り、サーバーはON・Epoch 1・監査1件');
+ check((await stateText()).includes('現在の状態：ON') && (await page.locator('#admin-manual-push-notice').textContent()) === '任意通知のPush配信をONにしました。' && one('SELECT Name FROM ServiceSettings WHERE Id = 1').Name === '合成Push順の名', '保存後は読み直した最新（ON）を表示し、サイト設定も保存済み。編集モードを終える');
+ lap('Push配信：ON');
+
+ // ---- 3 ON→OFF（確認なし）→ON（確認あり）。Epochは遷移ごとに進む ----
+ await enter(); check(await commitBtn().isDisabled() && !(await dirtyT()).includes('Push配信') && await box().isChecked(), '変更が無ければ保存できない（送らない）'); await box().uncheck(); await commitBtn().click(); await left();
+ check(await page.locator('#manual-push-confirm').count() === 0 && posts.length === 2 && posts[1].enabled === false && posts[1].expectedEpoch === 1 && rowText() === '{"Enabled":0,"Epoch":2}' && (await stateText()).includes('現在の状態：OFF') && audits().length === 2, 'OFFの保存は確認文を出さず、expectedEpoch=1・Epoch 2');
+ await enter(); await box().check(); await commitBtn().click(); await page.waitForSelector('#manual-push-confirm'); await page.locator('#manual-push-confirm-ok').click(); await left();
+ check(posts.length === 3 && posts[2].expectedEpoch === 2 && rowText() === '{"Enabled":1,"Epoch":3}' && (await stateText()).includes('現在の状態：ON'), '再ONは新しいEpoch（3）。確認文はONにするたびに出る');
+ lap('Push配信：OFF・再ON');
+
+ // ---- 4 実サーバーの409 version：下書きを保ち、「最新を読み込む」で再読込→もう一度保存 ----
+ await enter(); await box().uncheck();
+ run('UPDATE ManualNotificationPushActivations SET Epoch = Epoch + 1 WHERE Id = 1'); // 他の画面・操作でEpochが進んだ
+ const snap = rowText(); await commitBtn().click(); await waitStatus('他の画面・操作で更新されています');
+ check(posts.length === 4 && rowText() === snap && !(await box().isChecked()) && await page.locator('#manual-push-reload').isEnabled() && (await status()).includes('Push配信：') && (await dirtyT()).includes('Push配信') && (await stateText()).includes('現在の状態：ON'), '409 version：何も保存されず、状態は巻き戻さず下書き（OFF）を保持して「最新を読み込む」を出す');
+ await page.locator('#manual-push-reload').click(); await waitStatus('最新のPush配信の状態');
+ check(!(await box().isChecked()) && await page.locator('#manual-push-reload').count() === 0 && (await dirtyT()).includes('Push配信'), '再読込後も下書き（OFF）を保つ');
+ await commitBtn().click(); await left();
+ check(posts.length === 5 && posts[4].expectedEpoch === 4 && rowText() === '{"Enabled":0,"Epoch":5}', '再読込後のもう一度の保存で成功（expectedEpoch=4→Epoch 5）');
+ lap('Push配信：409');
+
+ // ---- 5 注入：操作番号409・400・403・404・429（失敗のたびに下書きを保ち、もう一度保存できる）→500・通信断・形式違いの200（結果不明）。画面に失敗を出し、状態は巻き戻さず、成功と表示しない。読取の流量制限を避けるため、1回の編集モードで続けて確認する ----
+ await enter(); await box().check();
+ for (const width of [390, 1440]) { // 幅・暗色：確認文を出した状態で、はみ出さず、確認ボタンが収まる
+  await page.setViewportSize({ width, height: 900 }); await commitBtn().click(); await page.waitForSelector('#manual-push-confirm');
+  check(await noOverflow() && await page.evaluate(() => { const r = document.querySelector('#manual-push-confirm-ok').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && r.width > 0; }), `幅${width}：確認文を出してもページ・区画が横にはみ出さず、確認ボタンが収まる`);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  check(await noOverflow() && await page.evaluate(() => { const e = document.querySelector('#manual-push-confirm'); return getComputedStyle(e).display !== 'none' && getComputedStyle(e).backgroundColor !== getComputedStyle(e).color; }), `幅${width}・暗色：確認文が表示され、崩れない`);
+  await page.emulateMedia({ colorScheme: 'light' });
+ }
+ const same = async (label, act, fragment, unknown, mid) => {
+  await commitBtn().click(); if (!unknown || !(await commitBtn().textContent()).includes('確認する')) await page.waitForSelector('#manual-push-confirm');
+  const n = posts.length; postPlan.push(act); if (await page.locator('#manual-push-confirm-ok').count()) await page.locator('#manual-push-confirm-ok').click(); await waitStatus(fragment);
+  const ok = posts.length === n + 1 && rowText() === '{"Enabled":0,"Epoch":5}' && (await box().isChecked()) && (unknown ? (await dirtyT()).includes('保存結果を確認できていません') : (await dirtyT()).includes('Push配信')) && !(await page.locator('#admin-manual-push-notice').count()) && (await stateText()).includes('現在の状態：OFF') && (mid ? await mid() : true);
+  check(ok, label);
+ };
+ await same('409 operationId：使用済みを表示し、保存済みとは表示しない', { status: 409, body: { code: 'operationId' } }, 'この操作番号は別の内容で使用済みです');
+ await same('400：入力内容の確認を表示する', { status: 400, body: { code: 'enabled' } }, '入力内容を確認してください');
+ await same('403：全体管理者の権限が必要と表示する', { status: 403, body: { error: 'x' } }, '全体管理者の権限が必要です');
+ await same('404：全体管理者の権限が必要と表示する（非公開方針）', { status: 404, body: { error: 'x' } }, '全体管理者の権限が必要です');
+ await same('429：操作が多すぎますと表示する', { status: 429, body: { error: 'x' } }, '操作が多すぎます');
+ { const i = c.readLimits.lastIndexOf('/api/ui/admin/manual-push'); if (i >= 0) c.readLimits.splice(i, 1); } // 注入した429はサーバーの制限ではない
+ await same('500：保存結果を確認できませんと表示し、再確認の導線を出す', { status: 500, body: { error: 'x' } }, '保存できたかどうかを確認できませんでした', true, async () => (await commitBtn().textContent()) === '保存結果を確認する' && await box().isDisabled());
+ await same('通信断（結果不明の再送）：保存結果を確認できませんと表示する', 'abort', '保存できたかどうかを確認できませんでした', true);
+ await same('形式違いの200（enabledが逆）：成功と表示しない', { status: 200, body: { enabled: false, epoch: 6 } }, '保存できたかどうかを確認できませんでした', true);
+ await same('形式違いの200（キー欠落）：成功と表示しない', { status: 200, body: { enabled: true } }, '保存できたかどうかを確認できませんでした', true);
+ check(audits().length === 4 && posts.slice(-4).every(p => p.operationId === posts.at(-1).operationId), '失敗した試行は監査を残さず、結果不明の再送は同じoperationIdを使う');
+ const n5 = posts.length; await page.locator('#cancel-edit').click(); await left();
+ check(posts.length === n5 && rowText() === '{"Enabled":0,"Epoch":5}' && (await stateText()).includes('現在の状態：OFF'), 'キャンセルは送らず、下書きを捨てて現在の状態に戻る（結果不明の後でも）');
+ lap('Push配信：失敗の表示');
+
+ // ---- 6 結果不明（サーバーは保存済み）→「保存結果を確認する」は確認文なしで同じoperationIdを再送し、二重に保存しない ----
+ await enter(); await box().check(); await commitBtn().click(); await page.waitForSelector('#manual-push-confirm');
+ const nUnknown = posts.length; postPlan.push('passThenAbort'); await page.locator('#manual-push-confirm-ok').click(); await waitStatus('保存できたかどうかを確認できませんでした');
+ check(rowText() === '{"Enabled":1,"Epoch":6}' && posts.length === nUnknown + 1 && (await commitBtn().textContent()) === '保存結果を確認する' && await box().isDisabled(), '応答が届かない：成功と表示せず、確認まで編集を止める');
+ await commitBtn().click(); await left();
+ check(posts.length === nUnknown + 2 && posts[nUnknown].operationId === posts[nUnknown + 1].operationId && rowText() === '{"Enabled":1,"Epoch":6}' && (await stateText()).includes('現在の状態：ON') && audits().length === 5, '確認の再送は確認文なし・同じoperationIdで、二重に保存せずON（Epoch 6）を確認する');
+ lap('Push配信：結果不明');
+
+ // ---- 7 途中で止まる：サイト設定は保存済み・Push配信で失敗 → 保存済みを明示し、他の保存は壊れない ----
+ await enter(); await page.locator('#site-name').fill('合成途中停止の名'); await box().uncheck();
+ postPlan.push({ status: 403, body: { error: 'x' } }); await commitBtn().click(); await waitStatus('Push配信：');
+ check(one('SELECT Name FROM ServiceSettings WHERE Id = 1').Name === '合成途中停止の名' && (await status()).includes('サイト設定は保存済みです') && rowText() === '{"Enabled":1,"Epoch":6}' && !(await box().isChecked()), 'サイト設定は保存済み・Push配信は失敗：保存済みを明示し、下書き（OFF）と現在の状態（ON）を保つ');
+ await commitBtn().click(); await left();
+ check(rowText() === '{"Enabled":0,"Epoch":7}', '失敗後の再保存でPush配信も確定する');
+ lap('Push配信：途中停止');
+
+ // ---- 9 401（保存時）：再ログインを案内し、保存済みとは表示しない ----
+ await enter(); await box().check(); await commitBtn().click(); await page.waitForSelector('#manual-push-confirm');
+ postPlan.push({ status: 401, body: { error: 'x' } }); await page.locator('#manual-push-confirm-ok').click(); await page.waitForSelector('#login-form');
+ check(rowText() === '{"Enabled":0,"Epoch":7}' && (await page.locator('#auth-status').textContent()).includes('セッションが終了しました') && await page.locator('.edit-bar, #admin-manual-push').count() === 0, '401：再ログインを案内し、保存済みとは表示しない（下書きは残さない）');
+ await relogin();
+
+ // ---- 10 全体管理者でなければ、区画も入口も出ない（APIは404） ----
+ asNormal(); await readBudget(20); await page.goto(c.base + '/#/admin/users'); await page.reload(); await page.waitForTimeout(1500);
+ const nonAdmin = await page.evaluate(async () => (await fetch('/api/ui/admin/manual-push', { cache: 'no-store', credentials: 'same-origin' })).status);
+ check(nonAdmin === 404 && await page.locator('#admin-manual-push, #begin-site').count() === 0, '全体管理者でなければ区画・入口は出ない（APIも404）');
+ asAdmin();
+ lap('Push配信：権限なし');
+}
+
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection]];
+const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {

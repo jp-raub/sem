@@ -266,6 +266,12 @@ assert "SemAdminUsers.editing()" in (web/'ProductUI/authentication.js').read_tex
 assert "'/api/ui/profile-questions/editor'" in admin_view and "'/api/ui/profile-questions'" in admin_view and 'expectedVersion' in admin_view and 'profileQuestionVersion' in admin_view and 'hasAnswers' in admin_view and 'questionAnswered' in admin_view
 assert admin_view.index("label:'プリセット'")<admin_view.index("label:'プロフィールの追加設問'")  # 保存順：プリセット→プロフィールの追加設問（別の要求）
 assert 'readQuestions' in (web/'ProductUI/authentication.js').read_text() and 'questionsFailed' in (web/'ProductUI/authentication.js').read_text()  # 読取失敗は区画だけの失敗表示
+# 任意通知Pushの全体スイッチUI（WP25 PR⑪）：読取は専用のGET（authentication.js の loadAdministration が別に呼ぶ。共有の応答形状は変えない）、確定は1要求（POST /api/ui/admin/manual-push）。保存順はサイト設定→Push配信→テーマ。ON保存の前は画面内の確認（confirm()を使わない）・下書きはメモリだけ・新しいJSファイルなし。
+mp_ui=admin_view.split('// ---- 任意通知のPush配信（全体スイッチ。GET/POST /api/ui/admin/manual-push） ----',1)[1].split('// ---- プロフィールの追加設問（WP13 PR④） ----',1)[0]
+assert "'/api/ui/admin/manual-push'" in mp_ui and 'expectedEpoch' in mp_ui and 'operationId' in mp_ui and 'senderConfigured' in mp_ui and "'enabled,epoch,senderConfigured'" in mp_ui and "'enabled,epoch'" in mp_ui
+assert 'confirm(' not in admin_view.replace('manual-push-confirm','') and 'manual-push-confirm' in mp_ui and 'localStorage' not in mp_ui and 'sessionStorage' not in mp_ui and 'console.' not in mp_ui  # 確認は画面内。端末保存・consoleなし
+assert admin_view.index("label:'サイト設定'")<admin_view.index("label:'Push配信'")<admin_view.index("label:'テーマ'")<admin_view.index("label:'プリセット'")  # 保存順：サイト設定→Push配信→テーマ→プリセット
+assert 'readManualPush' in (web/'ProductUI/authentication.js').read_text() and 'manualPushFailed' in (web/'ProductUI/authentication.js').read_text() and 'readManualPush' in admin_view.split('Object.freeze({',1)[1]  # 読取失敗は区画だけの失敗表示
 assert '必須' not in admin_view.split('// ---- プロフィールの追加設問（WP13 PR④） ----',1)[1].split('// ---- 復旧API ----',1)[0]  # 保存先の無い「必須」を作らない
 # 特権初期設定の確認リンクを開く画面の接続（WP05 PR④c）。専用ビュー（setup-view.js）は /api/setup/* の確認・状態・options・完了だけを呼ぶ。初期設定の開始（作成・発行）は画面にもHTTPにも無い（運用者コマンドだけ）。
 setup_view=(web/'ProductUI/setup-view.js').read_text()
@@ -1560,11 +1566,11 @@ assert (root/'scripts/invitation-admin-write-browser.cjs').exists() and 'invitat
 import re as _re
 role_ui=''.join(l for l in admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
-assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所）
+assert sorted(post_urls)==['/api/ui/admin/manual-push','/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/manual-push'")==2 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は6つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。Push配信の全体スイッチはPOSTの1か所＋GETの1か所）
 assert admin_view.count("method:'POST'")==2 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求と復旧APIのPOSTだけ
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
-assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','テーマ','プリセット','プロフィールの追加設問','権限']  # 保存順：サイト設定→テーマ→プリセット→プロフィールの追加設問→権限（サイト設定が最初・権限が最後）
+assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','Push配信','テーマ','プリセット','プロフィールの追加設問','権限']  # 保存順：サイト設定→Push配信→テーマ→プリセット→プロフィールの追加設問→権限（サイト設定が最初・権限が最後）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
 assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
@@ -1578,7 +1584,7 @@ assert '提供しません' in admin_view and 'アカウントの削除は提供
 assert 'button:not(.account-name)' in admin_view and "'/api/ui/admin/users/roles'" not in program  # 編集中も復旧・ページ送りは無効のまま。Program.csには出ない
 assert (root/'scripts/service-settings-browser.cjs').exists() and 'service-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and '## 権限の変更UI（WP22 PR②）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更UI（WP22 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR④：サイト設定（サイト名・説明）のUI（admin-users-view.js・authentication.js）。UI境界：送信先は site-settings の保存と読取だけ・端末保存なし・二重送信防止・成功表示の条件・下書きプレビューは送信しない。Runtime・Storage・wwwrootは変えない。
-site_ui=''.join(l for l in admin_view.split(' // ---- サイト設定（WP22 PR④） ----',1)[1].split(' // ---- プロフィールの追加設問（WP13 PR④） ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
+site_ui=''.join(l for l in admin_view.split(' // ---- サイト設定（WP22 PR④） ----',1)[1].split(' // ---- 任意通知のPush配信（全体スイッチ。GET/POST /api/ui/admin/manual-push） ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
 auth_src=(web/'ProductUI/authentication.js').read_text()
 assert "'/api/ui/site-settings/editor'" in site_ui and "'/api/ui/site-settings'" not in site_ui and "method:'POST'" not in site_ui and site_ui.count('fetch(')==1  # 区画のコードの通信は編集用GETの1か所だけ（保存は共通の postJson 経由で、parts() の1か所）
 assert 'previewNow' in site_ui and 'postJson' not in site_ui and 'previewFn' in site_ui  # 下書きプレビューはヘッダーの描き直しだけ（通信なし）
