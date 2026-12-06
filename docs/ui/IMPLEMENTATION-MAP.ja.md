@@ -176,7 +176,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 担当管理者によるイベント監査ログの閲覧（WP14 PR③：サーバーAPI＋UI接続）
 
-[イベント監査ログ閲覧の接続](EVENT-AUDIT-CONNECTION.ja.md)。`GET /api/ui/events/{id}/audit`（読取専用）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。当該イベントの `Audits` 行（イベント・担当管理者・フェーズ・タイムパート・曲・設問）を新しい順に最大100件、日時・操作者の現在の表示名・種別と現在の名称・操作名だけで返す（メール・内部ID・変更内容は返さない。変更内容の記録（N04）は別承認のmigrationが必要なため未接続）。編集modeの末尾（イベント限定管理者設定の次）に、採用mockの「監査ログ」区画（`.audit-scroll`／`.audit-table`）を出し、取得失敗は区画だけの失敗表示と再試行にして、編集中の下書きには触れない。検査は `tests/Sem.EventAdmin.Checks/AuditChecks.cs` と `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへの追加。
+[イベント監査ログ閲覧の接続](EVENT-AUDIT-CONNECTION.ja.md)。`GET /api/ui/events/{id}/audit`（読取専用）を、既存の `MapSemEventOverview` の登録（実認証モードだけ。demoには存在しない）へ追加した。担当管理者または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。当該イベントの `Audits` 行（イベント・担当管理者・フェーズ・タイムパート・曲・設問）を新しい順に最大100件、日時・操作者の現在の表示名・種別と現在の名称・操作名だけで返す（メール・内部IDは返さない。変更内容は `detail`（nullable）で返す。**N04は一部のみ接続**：列 `Audits.Detail`（migration `AddAuditDetail`）と読取・表示までで、各サービスが値を入れる書込みは後続PRで1サービスずつ行うため、現時点の行は全て `detail=null`。完成ではない）。編集modeの末尾（イベント限定管理者設定の次）に、採用mockの「監査ログ」区画（`.audit-scroll`／`.audit-table`）を出し、取得失敗は区画だけの失敗表示と再試行にして、編集中の下書きには触れない。検査は `tests/Sem.EventAdmin.Checks/AuditChecks.cs` と `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへの追加。
 
 ## 本人による演奏登録（WP15 PR①：サーバーAPI）
 
