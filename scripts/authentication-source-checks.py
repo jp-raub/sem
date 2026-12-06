@@ -554,6 +554,8 @@ assert 'EntityId' not in au_code.split('new EventAuditRow(',1)[1].split(')',1)[0
 au_ui=''.join(l for l in view.split('イベント監査ログの閲覧（WP14 PR③）',1)[1].split(" function adLockout(",1)[0].splitlines(True) if not l.strip().startswith('//'))
 assert "'/audit'" in au_ui and 'esc(r.actorDisplayName)' in au_ui and 'esc(r.entityLabel)' in au_ui and "'rows,truncated'" in au_ui and 'method' not in au_ui and 'localStorage' not in au_ui and 'sessionStorage' not in au_ui and 'innerText' not in au_ui and 'Email' not in au_ui and 'auReset()' in view and 'auMount(v,options)' in view  # 取得はGETだけ・文字として表示・端末ストレージを使わない
 assert (root/'docs/ui/EVENT-AUDIT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AuditChecks.cs').exists()
+assert 'a.Detail' in au_reader and 'CleanDetail(f.Detail)' in au_reader and 'detail = x.Detail' in au_reader and 'DetailMax = 1000' in au_reader and 'Audits.Add' not in au_reader  # 変更内容（N04の第1段階）：読取だけ（書込みは後続）・読取時にも制御文字と長さを防御
+assert "esc(r.detail===null?auNoDetail:r.detail)" in au_ui and "'action,actorDisplayName,at,detail,entityKind,entityLabel'" in au_ui  # nullなら固定文言・あれば esc 経由で表示
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()

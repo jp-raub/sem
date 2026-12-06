@@ -72,3 +72,14 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - **保持対象（削除ジョブは実装済み）**：完了して期限が過ぎた送信記録（開催・準備・開始通知のPush配信、任意通知のPush配信、登録・解除メール、日次ダイジェスト）の行を、`NotificationWorker.Retention.cs` が1時間に1回・各表500件まで削除する（[詳細](../ui/NOTIFICATION-RETENTION-CONNECTION.ja.md)）。保持日数の保存API／管理UIは後続PR。
 - **重複送信防止のキーは残す**：操作・受付・予約・`DailyDigestRuns`・監査などは保持日数で消さない。`0`（残さない）でも、期限内の行と未完了の行は消さないので、予約・開始通知・日次ダイジェストの照合が行を作り直して再送することはない。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddEventIcon`）の隔離合成DBを更新し、追加分以外のschema（索引・CHECK・FK）と全表の既存列の行が一致すること、各CHECKと既定値、FK Restrict、既存形のEF INSERTで `PushMode` が `On` になることを確認する。比較は行の順序に依存しない。`scripts/storage-source-checks.py` はmigration内容と差分記録を検査する。
+
+## 監査の変更内容列（migration `AddAuditDetail`。N04の第1段階）
+
+有効migrationは**45件**。この変更は列の追加だけで、アプリの書込み（各サービスが `Audits` へ入れる値）は変えない。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。
+
+| 追加 | 内容 |
+| --- | --- |
+| 列 `Audits.Detail` | nullable TEXT。NULL か 長さ1〜1000（CHECK `CK_Audit_Detail`）。既存行は NULL。サーバーが組み立てた、秘密・メール・私的回答・自由コメント本文を含まない短い要約だけを入れる列。 |
+
+- **書込みは後続**：今回は列と読取（`GET /api/ui/events/{id}/audit` の `detail`）だけで、`Detail` を書くサービスは無い。各サービスの書込みは後続PRで1サービスずつ行う。**N04は一部のみ接続**（完成ではない）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddNotificationPreferences`）の隔離合成DBを更新し、`Audits` の追加列とCHECK以外のschema・全表の既存列の行が一致すること、既存行が NULL であること、CHECK（空文字・1001字を拒否、1・1000字を許可）、既存形のEF INSERTで NULL になることを確認する。`scripts/storage-source-checks.py` はmigration内容と差分記録を検査する。

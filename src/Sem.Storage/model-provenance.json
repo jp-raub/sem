@@ -303,7 +303,7 @@
         "PasskeyAddition"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "3d6a4f5f541770edbe821d7cf909edbc4cb51239be835fd138cf0937b95c9a8f"
+      "outputSha256": "525f753707590d56cc43e7de0c8598307e10469b882f61f8d1fecb53b1612d2a"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -332,7 +332,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "1b2af5181fda8534a7fe0bb603c4b7e7018b79eddaa0de49a9bf4742d81faa68"
+      "sha256": "4667cd54f57b8516ab7f8e726f0daa75395602a5e5b805dabe3359b8103bdab2"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -785,9 +785,19 @@
       "sha256": "de42678a29c4dba81c90f9f8e25097cc4b795078a972c4d97ddad161da13a70a"
     },
     {
+      "path": "Data/Migrations/20261206163605_AddAuditDetail.Designer.cs",
+      "source": "Data/Migrations/20261206163605_AddAuditDetail.Designer.cs",
+      "sha256": "cbc25bd727092251df8387f8f48048f6b4e8855aca6c2795f2d59aad5192ea59"
+    },
+    {
+      "path": "Data/Migrations/20261206163605_AddAuditDetail.cs",
+      "source": "Data/Migrations/20261206163605_AddAuditDetail.cs",
+      "sha256": "eb75e3938f13df05338947e2cebb703babe35e63dba7485f8ede616771a4ccfd"
+    },
+    {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "2f43e4f53ffc4eedaf963b0b32edd1b6d313a9426da18390d9f86ddf3e4268d4"
+      "sha256": "e617574a4f36a9226efd70a1fd3ccb9f801ba8e5cc1c012c21c65eef090c2d49"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -839,7 +849,8 @@
     "20261017172412_AddEventDescriptionFormat",
     "20261017174741_AddEventHeaderImage",
     "20261018124439_AddEventIcon",
-    "20261206073847_AddNotificationPreferences"
+    "20261206073847_AddNotificationPreferences",
+    "20261206163605_AddAuditDetail"
   ],
   "postBaselineChanges": [
     {
@@ -855,6 +866,18 @@
         "Models/Core/PartStartPreferences.cs",
         "Models/Core/ManualNotifications.cs",
         "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261206163605_AddAuditDetail",
+      "reason": "監査の変更内容（N04）の保存基盤。挙動を変えない列の追加のみ（書込みは後続PRで1サービスずつ。今回は読取表示だけ）。",
+      "added": [
+        "列 Audits.Detail（nullable TEXT。NULL か 長さ1〜1000のCHECK。サーバーが組み立てた秘密・メール・私的回答・自由コメント本文を含まない短い要約だけを入れる列。既存行はNULL）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

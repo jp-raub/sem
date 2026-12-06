@@ -124,7 +124,8 @@ static class AuditChecks
 
         var r1 = await m.Get(Path(E1)); var j = r1.Json(); var rows = j.GetProperty("rows").EnumerateArray().ToArray();
         Check(r1.Code == 200 && rows.Length == 12 && !j.GetProperty("truncated").GetBoolean(), "このイベントの12行だけが返る（他イベント・接頭辞違い・大文字小文字違いは混ざらない）");
-        Check(rows.All(x => Keys(x).SequenceEqual(["action", "actorDisplayName", "at", "entityKind", "entityLabel"])), "各行の項目は at・actorDisplayName・entityKind・entityLabel・action だけ");
+        Check(rows.All(x => Keys(x).SequenceEqual(["action", "actorDisplayName", "at", "detail", "entityKind", "entityLabel"])), "各行の項目は at・actorDisplayName・entityKind・entityLabel・action・detail だけ");
+        Check(rows.All(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null), "Detailを書いていない行（既存形）の detail は null");
         var times = rows.Select(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!)).ToArray();
         Check(times.SequenceEqual(times.OrderByDescending(x => x)) && times[0] == DateTimeOffset.FromUnixTimeSeconds(t + 12), "新しい順（先頭は最新）");
         Check((await a.Get(Path(E1))).Json().GetProperty("rows").GetArrayLength() == 12, "全体管理者も同じ行を閲覧できる（担当でなくても）");
@@ -160,6 +161,30 @@ static class AuditChecks
             Check(!body.Contains(needle, StringComparison.Ordinal), "応答に出さない値：" + (needle.Length > 12 ? needle[..12] : needle));
         Check(!body.Contains("他イベントのパート") && !body.Contains("別の合成イベント"), "他イベントの名称を出さない");
 
+        // ---- 変更内容（Detail。N04の第1段階）：書込みは後続PR。ここでは直接投入した合成の値が、そのまま・防御つきで読めること -------------
+        const string DetailText = "SENTINEL-DETAIL 名称を「旧」から「新」へ <b>&\"'";
+        await h.Db(async d =>
+        {
+            (await d.Audits.SingleAsync(x => x.Id == "a1")).Detail = DetailText;
+            (await d.Audits.SingleAsync(x => x.Id == "a2")).Detail = "前\u0000半\r\n後\u202E反転\u200B\u2028終";
+            (await d.Audits.SingleAsync(x => x.Id == "a3")).Detail = new string('あ', 1000);
+            await d.SaveChangesAsync();
+        });
+        var dj = (await m.Get(Path(E1))).Json().GetProperty("rows").EnumerateArray().ToArray();
+        string? Det(string action) => dj.Single(x => x.GetProperty("action").GetString() == action).GetProperty("detail").GetString();
+        Check(Det("イベント作成") == DetailText, "Detailがある行は detail に文字列そのまま（HTML特殊文字も加工しない。表示側が textContent）");
+        Check(Det("イベント概要変更") == "前半後反転終", "制御文字・改行・双方向制御・ゼロ幅・行区切りは読取時に除く");
+        Check(dj.Count(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null) == 9 && dj.Count(x => x.GetProperty("detail").ValueKind == JsonValueKind.String) == 3, "Detailのある3行だけ文字列・他9行はnull");
+        Check(dj.Where(x => x.GetProperty("detail").ValueKind == JsonValueKind.String).All(x => x.GetProperty("detail").GetString()!.Length is >= 1 and <= 1000), "detail は1〜1000字");
+        // 読取時の防御（保存側のCHECKを通らない値も、読取では無害化する）
+        Check(EventAuditReader.CleanDetail(null) is null && EventAuditReader.CleanDetail("") is null && EventAuditReader.CleanDetail("  \t\n ") is null && EventAuditReader.CleanDetail("\u0000\u200B") is null, "空・空白・制御だけのDetailはnull");
+        Check(EventAuditReader.CleanDetail(new string('a', 5000))!.Length == 1000 && EventAuditReader.CleanDetail("  " + new string('a', 5000))!.Length == 1000, "1000字を超えるDetailは1000字へ切り詰める");
+        var emoji = EventAuditReader.CleanDetail(new string('a', 999) + "😀" + "zzz")!;
+        Check(emoji.Length == 999 && emoji.All(c => !char.IsSurrogate(c)), "切り詰めでサロゲート対を割らない");
+        Check(EventAuditReader.CleanDetail("😀名\ud800") == "😀名", "対になっていないサロゲートは除く（対は保つ）");
+        await h.Db(async d => { var x = await d.Audits.SingleAsync(a => a.Id == "a1"); x.Detail = null; (await d.Audits.SingleAsync(a => a.Id == "a2")).Detail = null; (await d.Audits.SingleAsync(a => a.Id == "a3")).Detail = null; await d.SaveChangesAsync(); });
+        Check((await m.Get(Path(E1))).Json().GetProperty("rows").EnumerateArray().All(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null), "（後始末）Detailを戻すと全行 detail=null");
+
         // ---- 実際の書込み経路（担当管理者の割当）の行が、期待どおり読める -------------------------------------------------
         var ed = (await m.Get($"/api/ui/events/{E1}/admins/editor")).Json();
         var save = await m.Post($"/api/ui/events/{E1}/admins", new Dictionary<string, object?>
@@ -185,7 +210,7 @@ static class AuditChecks
         // ---- 書込みなし・ログにメール等を出さない ----------------------------------------------------------------------
         var snap = await Counts(h); await m.Get(Path(E1)); await a.Get(Path(E1)); await o.Get(Path(E1));
         Check((await Counts(h)).All(kv => snap[kv.Key] == kv.Value), "閲覧は何も書かない（全表の行数が不変）");
-        foreach (var needle in new[] { "example.invalid", "監査 担当", Sentinel }) Check(!h.Logs.Text.Contains(needle), "ログへメール・表示名・内容を出さない");
+        foreach (var needle in new[] { "example.invalid", "監査 担当", Sentinel, "SENTINEL-DETAIL" }) Check(!h.Logs.Text.Contains(needle), "ログへメール・表示名・内容・変更内容を出さない");
     }
 
     /// <summary>上限（100件）・truncated・同時刻の並び。別のイベントを使い、投入は1回のSaveChanges。</summary>

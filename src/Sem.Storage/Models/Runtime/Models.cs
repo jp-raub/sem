@@ -21,7 +21,9 @@ public class TestEvent { public string Id { get; set; } = Guid.NewGuid().ToStrin
 
 public class Participation { public string Id { get; set; } = Guid.NewGuid().ToString(); public string EventId { get; set; } = ""; public string UserId { get; set; } = ""; }
 
-public class Audit { public string Id { get; set; } = Guid.NewGuid().ToString(); public string ActorId { get; set; } = ""; public string Action { get; set; } = ""; public string EntityId { get; set; } = ""; public long At { get; set; } }
+public class Audit { public string Id { get; set; } = Guid.NewGuid().ToString(); public string ActorId { get; set; } = ""; public string Action { get; set; } = ""; public string EntityId { get; set; } = ""; public long At { get; set; }
+    // Short server-built summary only (no secrets, email, private answers or free-comment bodies). Null for existing rows. 1-1000 chars (CHECK). Writers are added service by service later.
+    public string? Detail { get; set; } }
 
 public class PasskeyAddition
 {
