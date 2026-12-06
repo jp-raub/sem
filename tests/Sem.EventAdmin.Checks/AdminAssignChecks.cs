@@ -160,10 +160,13 @@ static class AdminAssignChecks
             Check(row.GrantedAt == "2026-10-26T00:00:00.000Z", "GrantedAtは偽の時計の時刻");
             var audits = await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("eva:")).ToListAsync();
             Check(audits.Count == 1 && audits[0].Action == "EventAdminGranted" && audits[0].EntityId == E1 + "/" + ca.Id && audits[0].ActorId == manager.Id && audits[0].At == h.Clock.Now.ToUnixTimeSeconds(), "監査 EventAdminGranted（EntityId＝イベントID/利用者ID・操作者・時刻）");
+            Check(audits[0].Detail == "追加：検査 アルファ", "Detail は「追加：表示名」だけ（メール・利用者IDなし）：" + audits[0].Detail);
             Check(audits[0].Id.StartsWith("eva:") && audits[0].Id.Length <= 80 && audits[0].EntityId.Length <= 128 + 1 + 36, "Audit.Idは80字以内・EntityIdは複合形式の長さ内");
         });
         var c1 = await Counts(h);
+        var detailsBeforeResend = await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("eva:")).OrderBy(x => x.Id).ToListAsync()).Select(x => x.Id + "|" + x.Detail).ToList());
         var resend = await m.Post(Path(E1), Req(v0, [manager.Id, ca.Id], op1));
+        Check((await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("eva:")).OrderBy(x => x.Id).ToListAsync()).Select(x => x.Id + "|" + x.Detail).ToList())).SequenceEqual(detailsBeforeResend), "冪等再送で Detail は増えず書き換わらない");
         Check(resend.Code == 200 && Ids(resend.Json()).SequenceEqual(Sorted(manager.Id, ca.Id)) && Diff(c1, await Counts(h)) == "", "同じoperationId・同じ内容の再送は200で増えない");
         var resendReorder = await m.Post(Path(E1), Req(v0, [ca.Id, manager.Id], op1));
         Check(resendReorder.Code == 200 && Diff(c1, await Counts(h)) == "", "並びだけ違う再送も同じ要求として200");
@@ -219,6 +222,7 @@ static class AdminAssignChecks
         {
             var revoked = await d.Audits.AsNoTracking().Where(x => x.Action == "EventAdminRevoked").ToListAsync();
             Check(revoked.Count == 2 && revoked.All(x => x.Id.StartsWith("eva:") && x.ActorId == manager.Id) && revoked.Select(x => x.EntityId).Order().SequenceEqual(new[] { E1 + "/" + disabled.Id, E1 + "/" + unconfirmed.Id }.Order()), "監査 EventAdminRevoked（EntityId＝イベントID/利用者ID）");
+            Check(revoked.Select(x => x.Detail).Order().SequenceEqual(new[] { "解除：検査 停止中", "解除：検査 未確認" }.Order()), "解除の Detail は「解除：表示名」（停止中・未確認も）");
             var all = await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("eva:")).OrderBy(x => x.Id).ToListAsync();
             Check(all.Count == 3 && all.Count(x => x.Id.Contains('#')) == 1 && all.Max(x => x.Id.Length) <= 80, "1回の保存で複数行は #n 付き・80字以内");
         });
@@ -267,6 +271,8 @@ static class AdminAssignChecks
         var selfRevoke = await m.Post(Path(E1), Req(Ver(selfEd), [cb.Id]));
         Check(selfRevoke.Code == 200 && Ids(selfRevoke.Json()).SequenceEqual(Sorted(cb.Id)) && !selfRevoke.Json().GetProperty("canManage").GetBoolean(), "自己解除は許可され、応答の canManage は false");
         Check(Keys(selfRevoke.Json()).SequenceEqual(["adminVersion", "admins", "canManage"]), "自己解除後の応答も同じ形（canManage付き）");
+        var selfDetails = await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Action == "EventAdminRevoked" && (x.EntityId == E1 + "/" + manager.Id || x.EntityId == E1 + "/" + cc.Id)).OrderByDescending(x => x.At).ToListAsync()).Select(x => x.EntityId + "|" + x.Detail).ToList());
+        Check(selfDetails.Contains(E1 + "/" + manager.Id + "|解除：合成 a-manager（自己解除）") && selfDetails.Contains(E1 + "/" + cc.Id + "|解除：検査 チャーリー"), "自己解除は「（自己解除）」を添え、他者の解除には添えない：" + string.Join(",", selfDetails));
         var gone = new[] { await m.Get(EditorPath(E1)), await m.Post(Path(E1), Req(Zero, [])), await m.Post(CandPath(E1), new { query = "検査" }), await m.Get($"/api/ui/events/{E1}/questions/editor"), await m.Get($"/api/ui/events/{E1}/overview/editor") };
         Check(gone.All(r => r.Code == 404), "自己解除後は同じイベントの担当管理者API・設問・概要の管理APIも404");
         var zero = await a.Post(Path(E1), Req(Ver(await Ed(a, E1)), []));
@@ -367,13 +373,30 @@ static class AdminAssignChecks
             ["questions"] = new[] { new Dictionary<string, object?> { ["id"] = null, ["text"] = "prefix確認", ["type"] = "YesNo", ["required"] = false, ["disabled"] = false, ["public"] = false, ["publicText"] = false } }
         });
         Check(qSave.Code == 200, "（前提）設問保存（別prefix）が成功 " + qSave.Body);
+        // ---- N04第3段階：長大な表示名・表示名なし・Detailに出してはならない値 ------------------------------------------------------
+        {
+            var longUser = await h.SeedUser("a-long", new string('あ', 100)); var blankUser = await h.SeedUser("a-blank");
+            await h.Db(async d => { (await d.Users.SingleAsync(u => u.Id == blankUser.Id)).DisplayName = "  "; await d.SaveChangesAsync(); });
+            var edN = await Ed(a, E1);
+            var addNames = await a.Post(Path(E1), Req(Ver(edN), [.. Ids(edN), longUser.Id, blankUser.Id]));
+            Check(addNames.Code == 200, "（前提）長大な表示名・表示名なしの利用者を追加 " + addNames.Body);
+            var nameDetails = await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.EntityId == E1 + "/" + longUser.Id || x.EntityId == E1 + "/" + blankUser.Id).ToListAsync()).Select(x => x.Detail).ToList());
+            Check(nameDetails.Count == 2 && nameDetails.Contains("追加：" + new string('あ', 40) + "…") && nameDetails.Contains("追加：（表示名なし）"), "表示名は40字で切り詰め、空は「（表示名なし）」：" + string.Join(",", nameDetails));
+            var apiAudit = await a.Get($"/api/ui/events/{E1}/audit");
+            var apiDetails = apiAudit.Json().GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("detail").GetString()).ToList();
+            Check(apiAudit.Code == 200 && apiDetails.Contains("追加：検査 アルファ") && apiDetails.Contains("追加：（表示名なし）") && !apiAudit.Body.Contains("example.invalid"), "GET .../audit が detail（追加・解除）を返す（メールなし）");
+            var detailAll = await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("eva:")).ToListAsync()).Select(x => x.Detail ?? "").ToList());
+            var emails = await h.Db(d => d.Users.AsNoTracking().Select(u => u.Email!).ToListAsync());
+            var userIds = await h.Db(d => d.Users.AsNoTracking().Select(u => u.Id).ToListAsync());
+            Check(detailAll.All(t => t.Length is >= 1 and <= 1000) && detailAll.All(t => !emails.Any(t.Contains) && !userIds.Any(t.Contains) && !t.Contains('@')), "Detail に メール・利用者ID・内部IDが出ない（全行1〜1000字）");
+        }
         await h.Db(async d =>
         {
             var audits = await d.Audits.AsNoTracking().ToListAsync();
             var eva = audits.Where(x => x.Id.StartsWith("eva:")).ToList();
             Check(eva.Count > 0 && eva.All(x => x.Action is "EventAdminGranted" or "EventAdminRevoked") && audits.Where(x => !x.Id.StartsWith("eva:")).All(x => !x.Action.StartsWith("EventAdmin")), "eva: の監査は EventAdminGranted／Revoked だけで、他のprefixの監査と混ざらない");
             Check(audits.Where(x => x.Id.StartsWith("evq:")).Any() && !audits.Where(x => x.Id.StartsWith("evq:")).Any(x => x.Id.StartsWith("eva:")), "設問の evq: と eva: は衝突しない");
-            Check(audits.Where(x => x.Id.StartsWith("eva:")).All(x => !JsonSerializer.Serialize(x).Contains("example.invalid") && !JsonSerializer.Serialize(x).Contains("検査") && !JsonSerializer.Serialize(x).Contains("manager")), "監査へメール・表示名を書かない");
+            Check(audits.Where(x => x.Id.StartsWith("eva:")).All(x => { var cols = JsonSerializer.Serialize(new { x.Id, x.ActorId, x.Action, x.EntityId, x.At }); return !cols.Contains("example.invalid") && !cols.Contains("検査") && !cols.Contains("合成"); }), "Detail以外の列へメール・表示名を書かない");
         });
         foreach (var needle in new[] { "example.invalid", "検査 アルファ", Sentinel }) Check(!h.Logs.Text.Contains(needle), "ログへメール・表示名・入力値を出さない");
     }

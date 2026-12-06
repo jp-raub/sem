@@ -169,7 +169,10 @@ static class OverviewChecks
             Check(e.RowVersion == 2, "概要の版は+1");
             var audit = await d.Audits.AsNoTracking().SingleAsync(x => x.Action == "EventOverviewSaved");
             Check(audit.Action == "EventOverviewSaved" && audit.ActorId == manager.Id && audit.EntityId == E1 && audit.At == h.Clock.Now.ToUnixTimeSeconds(), "監査は保存者・保存の事実・イベントID・時刻");
-            Check(!JsonSerializer.Serialize(audit).Contains("保存後") && !JsonSerializer.Serialize(audit).Contains("見出し"), "監査へ内容を書かない");
+            var auditCols = JsonSerializer.Serialize(new { audit.Id, audit.ActorId, audit.Action, audit.EntityId, audit.At });
+            Check(!auditCols.Contains("保存後") && !auditCols.Contains("見出し"), "Detail以外の列へ内容を書かない");
+            Check(audit.Detail == "概要変更：タイトル・場所・場所URL・アイコン・概要の形式・概要本文・お知らせ；タイトル：合成の概要 ov-e1 → 保存後の題名" && !audit.Detail.Contains("見出し") && !audit.Detail.Contains("example.invalid") && !audit.Detail.Contains("お知らせ\n"),
+                  "Detail は変更された項目名とタイトルの旧→新だけ（本文・URLは書かない）：" + audit.Detail);
             Check(await d.EventThemePreferences.CountAsync(t => t.EventId == E1) == 0, "配色が継承のままならテーマ行を作らない");
         });
         Check(u0 == await Untouched(h, E1) && e2Before == await RowOf(h, E2), "画像・担当・フェーズ・観覧者・手動切替・他イベントの行は不変");
@@ -376,6 +379,45 @@ static class OverviewChecks
         foreach (var needle in new[] { Sentinel, "保存後の題名", "再送の題名" }) Check(!h.Logs.Text.Contains(needle), "ログへ入力値を出さない");
         Check(!await h.Db(d => d.Audits.AnyAsync(x => x.Id.Contains(Sentinel) || x.EntityId.Contains(Sentinel) || x.Action.Contains(Sentinel) || x.ActorId.Contains(Sentinel))) &&
               await h.Db(d => d.Audits.Where(x => x.EntityId.StartsWith("ov-e")).AllAsync(x => x.Action == "EventOverviewSaved")), "監査へ入力値を書かない（すべて EventOverviewSaved）");
+        // ---- N04第3段階：Audits.Detail（変更項目名の要約。本文・URL・メールは書かない） ------------------------------------------
+        {
+            var managerEmail = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Id == manager.Id).Select(u => u.Email!).SingleAsync());
+            const string Secret = "秘密本文taro@example.invalid https://example.invalid/secret";
+            async Task<List<(string Id, string? Detail)>> OvAudits() => await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.EntityId == E1 && x.Action == "EventOverviewSaved").OrderBy(x => x.At).ThenBy(x => x.Id).ToListAsync()).Select(x => (x.Id, x.Detail)).ToList());
+            static void Rose(Dictionary<string, object?> b) { b["themeId"] = "rose"; b["mode"] = "dark"; }
+            (v, tv) = await Ver(m, E1);
+            Check((await m.Post(Path(E1), Body(v, tv, b => b["title"] = "旧題"))).Code == 200, "（前提）題名を旧題へ");
+            (v, tv) = await Ver(m, E1);
+            var known = (await OvAudits()).Select(x => x.Id).ToHashSet();
+            async Task<List<string?>> Fresh() { var rows = (await OvAudits()).Where(x => known.Add(x.Id)).Select(x => x.Detail).ToList(); return rows; }
+            var n_r1 = await m.Post(Path(E1), Body(v, tv, b => { b["title"] = "新題"; b["description"] = Secret; b["locationUrl"] = "https://example.invalid/changed"; }));
+            var nf1 = await Fresh();
+            Check(n_r1.Code == 200 && nf1.Count == 1 && nf1[0] == "概要変更：タイトル・場所URL・概要本文；タイトル：旧題 → 新題", "概要の保存：変更項目名とタイトルの旧→新だけ：" + nf1.FirstOrDefault());
+            (v, tv) = await Ver(m, E1);
+            var n_r2 = await m.Post(Path(E1), Body(v, tv, b => { b["title"] = "新題"; b["description"] = Secret; b["locationUrl"] = "https://example.invalid/changed"; Rose(b); }));
+            var nf2 = await Fresh();
+            Check(n_r2.Code == 200 && nf2.Count == 1 && nf2[0] == "配色変更", "配色だけの保存は「配色変更」：" + nf2.FirstOrDefault());
+            var n_cD = await Counts(h);
+            var n_r2b = await m.Post(Path(E1), Body(v, tv, b => { b["title"] = "新題"; b["description"] = Secret; b["locationUrl"] = "https://example.invalid/changed"; Rose(b); }));
+            Check(n_r2b.Code == 200 && (await Fresh()).Count == 0 && Diff(n_cD, await Counts(h)) == "", "冪等な再送では監査行もDetailも増えない");
+            (v, tv) = await Ver(m, E1);
+            var n_r3 = await m.Post(Path(E1), Body(v, tv, b => { b["title"] = "新題"; b["description"] = Secret; b["locationUrl"] = "https://example.invalid/changed"; Rose(b); }));
+            Check(n_r3.Code == 200 && (await Fresh()) is [null], "変更なしの保存では Detail を書かない（null）");
+            (v, tv) = await Ver(m, E1);
+            var longTitle = new string('あ', 100);
+            var n_r4 = await m.Post(Path(E1), Body(v, tv, b => { b["title"] = longTitle; b["description"] = Secret; b["locationUrl"] = "https://example.invalid/changed"; Rose(b); }));
+            var n_d4 = (await Fresh()).SingleOrDefault();
+            Check(n_r4.Code == 200 && n_d4 == "概要変更：タイトル；タイトル：新題 → " + new string('あ', 40) + "…" && n_d4!.Length <= 1000, "長大なタイトルは40字で切り詰める：" + n_d4);
+            var n_all = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.EntityId == E1 && x.Action == "EventOverviewSaved").ToListAsync());
+            var allText = JsonSerializer.Serialize(n_all.Select(x => new { x.Id, x.ActorId, x.Action, x.EntityId, x.Detail, x.At }));
+            var detailText = string.Concat(n_all.Select(x => x.Detail));
+            Check(!allText.Contains("秘密本文") && !allText.Contains("taro@") && !allText.Contains("example.invalid") && !allText.Contains(managerEmail) && !detailText.Contains(manager.Id) && n_all.All(x => x.Detail is null || x.Detail.Length <= 1000),
+                  "概要本文・URL・メール・内部IDが Audits の全列に出ない");
+            var n_api = await m.Get($"/api/ui/events/{E1}/audit");
+            var apiDetails = n_api.Json().GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("detail").GetString()).ToList();
+            Check(n_api.Code == 200 && apiDetails.Contains("配色変更") && apiDetails.Any(x => x == "概要変更：タイトル・場所URL・概要本文；タイトル：旧題 → 新題") && !n_api.Body.Contains("秘密本文") && !n_api.Body.Contains(managerEmail),
+                  "GET .../audit が detail を返す（本文・メールなし）");
+        }
         Check(await Untouched(h, E1) == u0, "最後まで画像・担当・フェーズ・観覧者・手動切替は不変");
         Check(await h.Db(async d => await d.EventAdmins.CountAsync(x => x.EventId == E1) == 1 && await d.EventHeaderImages.CountAsync() == 1 && await d.Songs.CountAsync() == 0), "担当管理者・ヘッダー画像・曲は増減しない");
     }

@@ -421,7 +421,8 @@ assert 'ProfileEditEndpoints.Session' in overview_endpoints and 'JsonPostBoundar
 assert 'u.IsAdmin' in overview_service and 'x.Admins' in overview_service and 'u.Enabled' in overview_service and 'u.EmailConfirmed' in overview_service and 'u.SecurityStamp == s.Stamp' in overview_service and 'RevokedAuthSessions' in overview_service and 'ClaimTypes' not in overview_service and 'IsInRole' not in overview_service  # 担当／全体管理者はDBで毎回確認（claim・ロールを信用しない）
 assert 'BeginTransaction(deferred: false)' in overview_service and 'RollbackAsync' in overview_service and 'ExecuteUpdateAsync' in overview_service and 'RowVersion == input.ExpectedVersion' in overview_service and 'rows != 1' in overview_service  # BEGIN IMMEDIATE＋版照合の条件付き更新（1行確認）＋全体Rollback
 overview_code=''.join(l for l in overview_service.splitlines(True) if not l.strip().startswith('//'))
-assert 'new Audit {' in overview_code and not any(w in overview_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Title','Description','Location','Announcement'))  # Auditsへ内容を書かない
+assert 'new Audit {' in overview_code and not any(w in overview_code.split('new Audit {',1)[1].split('}',1)[0] for w in ('Title','Description','Location','Announcement'))  # Auditsの列へ生の入力を書かない（Detailは下の項目名の要約だけ）
+assert 'Detail = ChangeDetail(e, input, theme)' in overview_code and 'AuditDetailText.Summary' in overview_code and 'e.Description != i.Description' in overview_code and 'AuditDetailText.Name(e.Title)' in overview_code and all(w not in ''.join(l for l in overview_code.splitlines() if 'parts.Add' in l) for w in ('i.Description','i.AnnouncementMessage','i.Location','i.LocationUrl'))  # N04第3段階：概要のDetailは項目名だけ（本文・URL・場所の値を入れない。タイトルだけ旧→新）
 for forbidden in ('.EventHeaderImages','.EventAdmins','db.Phases','ManualPhaseOverride','PhaseKind','ExecuteDeleteAsync','EventPartDefinitions.Add','EventSpectators.Add','SongParts.Add','.Remove('):
     assert forbidden not in overview_code, forbidden  # 画像・担当・フェーズ・参加者・パート・手動切替を書かない・消さない
 for source in (overview_service, overview_endpoints):
@@ -513,6 +514,7 @@ assert "'担当管理者':a&&{run:c=>adStep(a,c)" in view and 'window.confirm(' 
 assert 'adReset()' in view and '#admin-section button,#admin-section input' in view and 'adMount(v,options)' in view
 # 担当管理者の割当API（WP14 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・BEGIN IMMEDIATE＋内容版・追加できるのは有効かつメール確認済みだけ・メールを返さない／監査へ書かない・EventAdminsを書く経路はこのサービスだけ。
 aa_service=(web/'Runtime/EventAdminAssignService.cs').read_text()
+assert 'Detail = actions[i].Detail' in aa_service and 'AuditDetailText.Name(' in aa_service and '（表示名なし）' in aa_service and '（自己解除）' in aa_service and 'Email' not in ''.join(l for l in aa_service.splitlines() if 'Who(' in l or 'Summary(' in l)  # N04第3段階：担当管理者のDetailは表示名と追加／解除だけ（メールを入れない）
 aa_endpoints=(web/'Runtime/EventAdminAssignEndpoints.cs').read_text()
 aa_code=''.join(l for l in aa_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
 aa_endpoint_code=''.join(l for l in aa_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))

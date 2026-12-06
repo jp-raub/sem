@@ -308,8 +308,9 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const th = ovTheme(OVEVT);
  check(!ovTheme0 && th && th.ThemeId === 'rose' && th.Mode === 2 && th.RowVersion === 1, '配色（イベント層）を同じ保存で作成（版1）');
  check(ovGuard(OVEVT) === guard0, 'フェーズ・担当管理者・画像・観覧者・パートは不変');
- const ovAudit = rows("SELECT * FROM Audits WHERE EntityId = ? AND Action = 'EventOverviewSaved'", OVEVT);
- check(count('Audits') === auditCount0 + 1 && ovAudit.length === 1 && ovAudit[0].ActorId === ME && !JSON.stringify(ovAudit).includes(OV), '監査は保存者・保存の事実だけ（内容を書かない）');
+ const ovAudit = rows("SELECT Id, ActorId, Action, EntityId, At FROM Audits WHERE EntityId = ? AND Action = 'EventOverviewSaved'", OVEVT), ovDetail = get("SELECT Detail FROM Audits WHERE EntityId = ? AND Action = 'EventOverviewSaved'", OVEVT).Detail || '';
+ check(count('Audits') === auditCount0 + 1 && ovAudit.length === 1 && ovAudit[0].ActorId === ME && !JSON.stringify(ovAudit).includes(OV), '監査は保存者・保存の事実だけ（Detail以外の列へ内容を書かない）');
+ check(ovDetail.startsWith('概要変更：タイトル') && ovDetail.includes('配色変更') && ovDetail.includes('概要本文') && !['見出し', '保存会場', 'venue', 'お知らせ保存'].some(t => ovDetail.includes(t)) && ovDetail.length <= 1000, 'Detail は変更項目名とタイトルだけ（本文・場所・URL・お知らせの値を書かない）：' + ovDetail);
  await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t), OV);
  check(!(await ovDirty()) && await page.locator('#commit-edit').isDisabled(), '保存後は詳細を再取得して反映（題名が更新）し、未保存の表示と保存ボタンを戻す');
  await page.reload(); await page.waitForSelector('#edit-event');
