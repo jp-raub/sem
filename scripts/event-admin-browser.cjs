@@ -745,7 +745,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const adPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/admins$/.test(w)).length;
  const adCandPosts = () => writes.filter(w => /^POST \/api\/ui\/events\/[^/]+\/admins\/candidates$/.test(w)).length;
  const adBodies = [], adCandBodies = [], adCandResponses = [];
- context.on('request', r => { const p = new URL(r.url()).pathname; if (r.method() === 'POST' && /^\/api\/ui\/events\/[^/]+\/admins$/.test(p)) adBodies.push(r.postData()); if (r.method() === 'POST' && /^\/api\/ui\/events\/[^/]+\/admins\/candidates$/.test(p)) adCandBodies.push(r.postData()); });
+ context.on('request', r => { const p = new URL(r.url()).pathname; if (r.method() === 'POST' && /^\/api\/ui\/events\/[^/]+\/admins$/.test(p)) adBodies.push(r.postData()); if (r.method() === 'POST' && /^\/api\/ui\/events\/[^/]+\/admins\/candidates$/.test(p)) { adCandBodies.push(r.postData()); console.error('CANDPOST #' + adCandBodies.length + ' ' + new Date().toISOString().slice(14, 23)); } });
  context.on('response', async r => { if (r.request().method() === 'POST' && /\/admins\/candidates$/.test(new URL(r.url()).pathname)) adCandResponses.push(await r.text().catch(() => '')); });
  const adDialogs = []; let adAccept = true;
  const adDialogHandler = d => { adDialogs.push(d.message()); return adAccept ? d.accept() : d.dismiss(); };
@@ -784,7 +784,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const adRl0 = readLimits.length;
  for (let n = 0; n < 400; n++) if ((await context.request.get(base + '/api/ui/messages/unread')).status() === 429) break;
  for (let n = 0; n < 130; n++) { if ((await context.request.get(base + '/api/ui/messages/unread')).status() !== 429) break; await page.waitForTimeout(500); }
- readLimits.length = adRl0; readStamps.length = 0; // 窓を使い切るための意図した429は数えない
+ readLimits.length = adRl0; readStamps.length = 0; globalThis.__resetAll(); // 窓を使い切るための意図した429は数えない
 
  // 1) 読取の失敗は区画だけ失敗表示（他の区画は使える）。再読み込みで復帰する
  await page.route('**/api/ui/events/*/admins/editor', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
