@@ -117,6 +117,27 @@ class ControllerChecks(unittest.TestCase):
         self.updater.tick()
         self.assertEqual(self.engine.calls, [])
 
+    def test_no_candidate_is_visible_waiting_not_failure(self):
+        self.source.c = None
+        self.source.wait_reason = 'no candidate release for ' + 'a'*12
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual((state['phase'], state['blocked']), ('waiting', False))
+        self.assertIn('no candidate release for aaaaaaaaaaaa', state['message'])
+        stamp = state['updated_at']
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['updated_at'], stamp)  # no rewrite while unchanged
+        self.assertEqual(self.engine.calls, [])
+
+    def test_failure_reason_uses_fixed_vocabulary_only(self):
+        import urllib.error, socket
+        from updater import reason, api_label
+        self.assertEqual(reason(urllib.error.HTTPError('https://x/secret', 403, 'body', {}, None)), 'http 403')
+        self.assertEqual(reason(urllib.error.URLError(socket.gaierror(-2, 'secret-host'))), 'dns')
+        self.assertEqual(reason(urllib.error.URLError(socket.timeout())), 'timeout')
+        self.assertEqual(reason(ValueError('secret')), 'invalid-response')
+        self.assertEqual(api_label('/repos/jp-raub/sem/releases?per_page=30&page=1'), 'releases')
+
     def test_pause_and_block_no_network_or_docker(self):
         for field in ['paused', 'blocked']:
             state = dict(paused=False, blocked=False, phase='failed-after-start')
