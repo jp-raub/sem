@@ -6,7 +6,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 
 /// <summary>
 /// 管理者向け日次ダイジェスト（<c>DailyDigestMails</c>。WP25 PR⑪）の作成と送信。同じ周期の末尾で、(1) <see cref="DailyDigestPlanner"/> が送信日 08:00 JST 以降に Run と Mail を作り、(2) 登録・解除メールと同じ流儀（claim／lease／再確認／確定）で送る。
-/// 再確認（読取だけ。満たさなければ送らない）：期限内（送信日の 24:00 JST。超えたら Failed＝<c>Expired</c>）／宛先が現在も有効かつメール確認済み（<c>User</c>）／全体管理者または担当管理者のまま（<c>Role</c>）／対象日の成功した登録・解除が現在も1件以上（<c>Empty</c>）。
+/// 再確認（読取だけ。満たさなければ送らない）：期限内（送信日の 24:00 JST。超えたら Failed＝<c>Expired</c>）／宛先が現在も有効かつメール確認済み（<c>User</c>）／全体管理者または担当管理者のまま（<c>Role</c>）／対象日の成功した登録・解除が現在も1件以上（<c>Empty</c>）／日次ダイジェストをオプトアウトしていない（<c>OptedOut</c>＝Cancelled＝スキップとして記録。UserNotificationPreferences）。
 /// 宛先は送信時点の確認済みメール（送信行に宛先の列は無い＝積んだ時点との比較はしない。メール変更後は再確認済みのときだけ新しい宛先へ送る）。結果と再試行は登録・解除メールと同じ（Accepted＝Sent／NotConfigured＝成功にせず1分後・期限でFailed／Transient＝バックオフ・5回で打切り／Permanent＝Failed）。
 /// 宛先・件名・本文・イベント名はログ・監査・例外・保存列へ出さない（<c>Error</c> は固定語だけ）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
@@ -96,6 +96,8 @@ public sealed partial class NotificationWorker
         if (user is null || !user.Enabled || !user.EmailConfirmed || string.IsNullOrWhiteSpace(user.Email)) return (Cancelled, "User", null);
         var isAdmin = user.IsAdmin || await db.Set<EventAdmin>().AsNoTracking().AnyAsync(a => a.UserId == row.UserId, ct);
         if (!isAdmin) return (Cancelled, "Role", null);
+        // 日次ダイジェストをオプトアウトした管理者へは送らない（送った扱いにしない。Cancelled＝スキップとして記録。行が無い＝受け取る）。
+        if (await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == row.UserId && p.DailyDigestOptedOut, ct)) return (Cancelled, "OptedOut", null);
         var lines = await DailyDigestPlanner.LinesAsync(db, await DailyDigestPlanner.TallyAsync(db, row.Day, ct), row.UserId, user.IsAdmin, ct);
         if (lines.Count == 0) return (Cancelled, "Empty", null);
         try { return (null, "Send", DailyDigestComposer.Compose(row.Id, row.Day, user.Email, lines)); }

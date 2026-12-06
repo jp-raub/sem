@@ -133,5 +133,56 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');
  await page.route(RURL,route=>route.fulfill({status:401,body:''}));await page.locator('input[data-rule-kind="SongPreparation"]').click();await page.waitForSelector('#login-form');check(await page.locator('#notification-event,input[data-rule-kind]').count()===0,'ルール保存の401でログインへ戻り、管理設定を残さない');await page.unroute(RURL);
  await page.reload();await page.waitForSelector('#notification-event');
+ // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）。POST /api/ui/notification-preferences {expectedVersion,manualPushOptedOut,dailyDigestOptedOut}。保存まで下書き・失敗でも下書きを保つ・未接続を成功表示しない。
+ console.log('通知管理: 通知の受け取り設定（オプトアウト）');
+ const PU='/api/ui/notification-preferences',PURL='**'+PU,prefPosts=[];
+ const prefWatch=r=>{const u=new URL(r.url());if(u.origin!==base)return;if(u.pathname===PU)prefPosts.push(r.method()+' '+r.postData());};page.on('request',prefWatch);
+ const serverPref=async()=>(await context.request.get(base+'/api/ui/notifications')).json();
+ const p0=await serverPref();
+ check(Object.keys(p0).sort().join(',')==='actorId,dailyDigest,events,manualPush,selected,siteName'&&p0.manualPush.optedOut===false&&p0.manualPush.version===0&&p0.dailyDigest!==null&&p0.dailyDigest.optedOut===false&&Object.keys(p0.dailyDigest).join(',')==='optedOut','読取の応答は manualPush{optedOut,version}・dailyDigest{optedOut} を含み、行なしは両方受け取る（版0）');
+ await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-preferences');
+ const pm=page.locator('#pref-manual-push'),pd=page.locator('#pref-daily-digest'),psave=page.locator('#save-notification-preferences'),pmsg=page.locator('#pref-message');
+ check(await pm.isChecked()&&await pd.isChecked()&&await psave.isDisabled()&&!await pmsg.isVisible()&&prefPosts.length===0&&(await page.locator('#notification-preferences').textContent()).includes('受信箱）への配信には影響しません'),'行なしは両方「受け取る」・未変更の保存は押せず、画面を開くだけでは保存しない');
+ // 下書き：操作しても保存するまでPOSTしない。再描画を跨いでも下書きを保つ。
+ await pm.click();check(!await pm.isChecked()&&await psave.isEnabled()&&await page.locator('#pref-state').isVisible()&&prefPosts.length===0,'チェックを外すと未保存の下書きになり、保存を押すまで送信しない');
+ await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');check(!await pm.isChecked()&&await psave.isEnabled(),'イベント選択（再描画）を跨いでも下書きを保つ');
+ // 失敗は下書きを保ち、日本語で表示（500・429・409・通信不能・形式不正の成功応答）。
+ for(const [status,text,label]of[[500,'保存できませんでした','500'],[429,'操作が多すぎます','429'],[409,'他の操作で更新されています','409']]){
+  await page.route(PURL,route=>route.fulfill({status,contentType:'application/json',body:JSON.stringify({error:'x'})}));
+  await psave.click();await page.waitForFunction(t=>document.querySelector('#pref-message')?.textContent.includes(t),text);
+  if(status===429){const k=readLimits.findIndex(x=>x===PU);if(k>=0)readLimits.splice(k,1);}/* 作った429は読取429の監視から除く */
+  check(!await pm.isChecked()&&await psave.isEnabled()&&await pmsg.isVisible()&&!(await pmsg.textContent()).includes('保存しました'),'保存失敗（'+label+'）は下書きを保ち、成功表示せず、再操作できる');
+  await page.unroute(PURL);
+ }
+ await page.route(PURL,route=>route.abort('failed'));await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('通信できず'));check(!await pm.isChecked()&&await psave.isEnabled(),'通信不能は成功扱いにせず下書きを保つ');await page.unroute(PURL);
+ for(const [body,label]of[[{manualPush:{optedOut:true,version:1}},'dailyDigest欠落'],[{manualPush:{optedOut:false,version:1},dailyDigest:{optedOut:false}},'要求と違う値'],[{manualPush:{optedOut:true,version:5},dailyDigest:{optedOut:false}},'版が飛ぶ'],[{manualPush:{optedOut:true,version:1},dailyDigest:null},'対象なのにnull'],[{manualPush:{optedOut:true,version:1},dailyDigest:{optedOut:false},extra:1},'余分な項目']]){
+  await page.route(PURL,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)}));await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('形式を確認できませんでした'));
+  check(!await pm.isChecked()&&await psave.isEnabled()&&!(await pmsg.textContent()).includes('保存しました'),'形式不正の成功応答（'+label+'）は成功扱いにせず下書きを保つ');await page.unroute(PURL);
+ }
+ check((await serverPref()).manualPush.version===0,'失敗・形式不正の応答ではサーバーの値（版0）を変えていない');
+ // 実サーバーでの保存：任意通知Pushだけオプトアウト。送信本文は版0・両項目。
+ prefPosts.length=0;await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('保存しました'));
+ let sp=await serverPref();
+ check(prefPosts.length===1&&prefPosts[0]==='POST {"expectedVersion":0,"manualPushOptedOut":true,"dailyDigestOptedOut":false}'&&sp.manualPush.optedOut&&sp.manualPush.version===1&&!sp.dailyDigest.optedOut&&!await pm.isChecked()&&await pd.isChecked()&&await psave.isDisabled()&&!await page.locator('#pref-state').isVisible(),'保存は版0で送り、サーバーの値（版1）と一致して表示・下書きを解く（日次ダイジェストは変えない）');
+ // 実サーバーの版競合：別の操作が先に保存した後、古い版のまま押す。
+ await page.evaluate(async()=>{const t=(await(await fetch('/api/auth/csrf',{cache:'no-store'})).json()).token;const r=await fetch('/api/ui/notification-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify({expectedVersion:1,manualPushOptedOut:true,dailyDigestOptedOut:true})});if(!r.ok)throw Error('先行保存失敗');});
+ await pd.click();await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('他の操作で更新されています'));
+ sp=await serverPref();
+ check(await psave.isEnabled()&&(await pmsg.textContent()).includes('まだ保存されていません')&&sp.manualPush.version===2&&sp.dailyDigest.optedOut,'実サーバーの版競合（409）は成功扱いにせず、先に保存された値（版2）を上書きしない');
+ // 開き直すと保存済みの値へ追随し、その版で再保存できる。
+ prefPosts.length=0;await page.reload();await page.waitForSelector('#notification-preferences');
+ check(!await pm.isChecked()&&!await pd.isChecked()&&await psave.isDisabled(),'開き直すと保存済みの値（両方オプトアウト・版2）を表示する');
+ await pd.click();await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('保存しました'));
+ sp=await serverPref();check(prefPosts[0]==='POST {"expectedVersion":2,"manualPushOptedOut":true,"dailyDigestOptedOut":false}'&&sp.manualPush.version===3&&!sp.dailyDigest.optedOut&&sp.manualPush.optedOut,'最新の版（2）で再保存でき、日次ダイジェストだけを受け取りに戻せる');
+ // 日次ダイジェストは受信対象（dailyDigest が null でない）だけに表示。
+ await page.route('**/api/ui/notifications',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...sp,dailyDigest:null})}));await page.reload();await page.waitForSelector('#notification-preferences');
+ check(await page.locator('#pref-manual-push').count()===1&&await page.locator('#pref-daily-digest').count()===0&&!(await page.locator('#notification-preferences').textContent()).includes('日次ダイジェスト'),'受信対象でない利用者には日次ダイジェストの項目を出さない');await page.unroute('**/api/ui/notifications');
+ for(const bad of[{...sp,manualPush:{optedOut:false}},{...sp,dailyDigest:{optedOut:false,x:1}},{...sp,manualPush:undefined}]){await page.route('**/api/ui/notifications',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(bad)}));await page.reload();await page.waitForSelector('#retry-notifications');check(await page.locator('#notification-preferences').count()===0,'オプトアウトの形が不正な読取応答は表示せず読取失敗にする');await page.unroute('**/api/ui/notifications');}
+ await page.reload();await page.waitForSelector('#notification-preferences');
+ // 401：ログインへ戻り設定を残さない。
+ await pm.click();await page.route(PURL,route=>route.fulfill({status:401,body:''}));await psave.click();await page.waitForSelector('#login-form');check(await page.locator('#notification-preferences').count()===0,'保存の401でログインへ戻り、通知設定を残さない');await page.unroute(PURL);
+ check(prefPosts.every(w=>/^POST \{"expectedVersion":\d+,"manualPushOptedOut":(true|false),"dailyDigestOptedOut":(true|false)\}$/.test(w)),'非GETの保存は本文3項目だけ');
+ page.off('request',prefWatch);
+ await page.reload();await page.waitForSelector('#notification-event');
  await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
 };

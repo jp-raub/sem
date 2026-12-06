@@ -173,6 +173,7 @@ static class DailyDigestChecks
             ("メール未確認", (e, u) => e.Sql("UPDATE \"AspNetUsers\" SET \"EmailConfirmed\"=0 WHERE \"Id\"={0}", u.Id), "Cancelled", "User"),
             ("メールなし", (e, u) => e.Sql("UPDATE \"AspNetUsers\" SET \"Email\"=NULL WHERE \"Id\"={0}", u.Id), "Cancelled", "User"),
             ("担当管理者の権限喪失", (e, u) => e.Sql("DELETE FROM \"EventAdmins\" WHERE \"UserId\"={0}", u.Id), "Cancelled", "Role"),
+            ("日次ダイジェストのオプトアウト（スキップ＝Cancelled。送った扱いにしない）", (e, u) => e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},0,1,1,0)", u.Id), "Cancelled", "OptedOut"),
             ("対象の操作記録が無くなる（0件）", (e, _) => e.Sql("DELETE FROM \"RegistrationOperations\""), "Cancelled", "Empty"),
             ("担当外へ（別イベントの担当へ付け替え）", async (e, u) => { await SeedEvent2(e, "ev9", "別"); await e.Sql("UPDATE \"EventAdmins\" SET \"EventId\"='ev9' WHERE \"UserId\"={0}", u.Id); }, "Cancelled", "Empty"),
         };
@@ -183,6 +184,16 @@ static class DailyDigestChecks
             var before = To(mail, a); await c.Change(e, a); await Run(e, w);
             var m = await Mail(e, a.Id);
             Check(m.Status == c.Status && m.Error == c.Reason && m.SentAt is null && m.Claim is null && To(mail, a) == before, $"{c.Name}：送らない（{c.Status}／{c.Reason}）");
+        }
+        {   // 任意通知Pushだけのオプトアウトは日次ダイジェストを止めない（別の項目）
+            var (e, mail, w, a) = await Pending("op"); await using var _ = e; var before = To(mail, a);
+            await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", a.Id); await Run(e, w);
+            Check((await Mail(e, a.Id)).Status == "Sent" && To(mail, a) == before + 1, "任意通知Pushだけのオプトアウトでも日次ダイジェストは送る");
+        }
+        {   // オプトアウトした管理者だけ送らず、他の管理者の分は送る
+            var (e, mail, w, a) = await Pending("oo"); await using var _ = e; var beforeAdmin = To(mail, e.Admin);
+            await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},0,1,1,0)", e.Admin.Id); await Run(e, w);
+            Check((await Mail(e, e.Admin.Id)) is { Status: "Cancelled", Error: "OptedOut", SentAt: null } && (await Mail(e, a.Id)).Status == "Sent" && To(mail, e.Admin) == beforeAdmin, "オプトアウトした管理者へは送らず（OptedOut）、していない管理者へは送る");
         }
         {   // 全体管理者→一般に降格しても担当でなければ送らない／担当管理者でもあれば送る
             var (e, mail, w, a) = await Pending("dm"); await using var _ = e;

@@ -36,3 +36,5 @@
 集中実行は `SEM_FOCUSED_NOTIFICATIONS=1`。CI既定の全接続回帰・認証保護・保全復元・版照合は削らない。人工連続操作の読取枠は同じDB／鍵／Cookieを引き継ぐ別プロセス区画へ分け、製品制限を緩めない。最終固定候補の実行数・失敗と修正・CI/CD結果はPRと台帳へ記録する。
 
 通知追加前の全接続回帰は844検査・172秒だったため、定期取得の8秒観測を加える最終候補では製品UIの工程上限だけ3→4分とした。job全体8分、他工程上限、必須検査・失敗診断は維持する。定期取得では同じ本人の表示をspinnerで一度消さず、有効応答または失敗確定で更新する。明示的なイベント切替は先に古い参照を消す。
+
+通知オプトアウトの追加（[NOTIFICATION-OPTOUT-CONNECTION](NOTIFICATION-OPTOUT-CONNECTION.ja.md)）：共有応答へ `manualPush:{optedOut,version}`・`dailyDigest:{optedOut}|null` を追加した（キーは `actorId,dailyDigest,events,manualPush,selected,siteName`）。`ProductUI/notification-view.js` の `valid` もこの形に合わせ、形が不正な応答は読取失敗にする。
