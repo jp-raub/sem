@@ -54,4 +54,4 @@
 
 - 版の競合時は現在値を返さず、再読込を促す（既存の保存APIと同じ）。`operationId` は持たない。
 - 日次ダイジェストの項目の表示対象は「全体管理者または担当管理者」（送信直前の再確認と同じ）。
-- `PushMode=Forced` と強制理由は [MANUAL-PUSH-MODE-CONNECTION](MANUAL-PUSH-MODE-CONNECTION.ja.md) で実装済み。送信記録の保持日数は後続PR。実機・公開応答・人の受入は未実施。
+- `PushMode=Forced` と強制理由は [MANUAL-PUSH-MODE-CONNECTION](MANUAL-PUSH-MODE-CONNECTION.ja.md) で実装済み。送信記録の保持日数による削除は [NOTIFICATION-RETENTION-CONNECTION](NOTIFICATION-RETENTION-CONNECTION.ja.md) で実装済み（設定の保存API／UIは後続）。実機・公開応答・人の受入は未実施。

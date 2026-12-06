@@ -481,3 +481,7 @@ node scripts/ui-inventory-browser.cjs
 ## 通知ごとのPush指定と強制送信
 
 [通知ごとのPush指定と強制送信の接続](MANUAL-PUSH-MODE-CONNECTION.ja.md)。**migrationなし・新規JSなし・`wwwroot`・`Program.cs` 不変**（#293 の `PushMode`／`ForceReason` 列を使う）。作成APIの本文に `pushMode`（`off`／`on`／`force`。省略＝`on`）・`forceReason`（forceのとき必須・1〜200字）を追加し、応答と送信履歴に `pushMode`・`pushAdmitted` を追加した。強制は全体管理者・担当管理者だけ（保存Tx内で再確認）・1管理者あたり24時間に3回まで（超過は429 `forceLimit`。再送は数えない）・理由は操作行だけに保存して監査へ入れない。配信優先は 全体スイッチ → Off → 期限 → 利用者 → オプトアウト（強制かつ強制者が送信時点でも権限ありなら無視）→ 端末 → VAPID。強制でも端末・通知許可が無ければ送れず、成功扱いにしない。UIは「参加者への通知」にPush指定（オフ／オン／強制）・強制のときだけ理由と注意文・全体スイッチOFFの表示（全体管理者だけ既存GETを読む）・履歴のPush列を追加。集中ブラウザー検査は `SEM_FOCUSED_MANUAL_NOTIFY=1`。
+
+## 送信記録の保持日数による削除
+
+[送信記録の保持日数による削除](NOTIFICATION-RETENTION-CONNECTION.ja.md)。**サーバーのみ（migration・新規JS・`wwwroot`・`Program.cs` 不変）**。`NotificationWorker.Retention.cs` が `ServiceSettings.DeliveryRetentionDays` を読み、完了して期限が過ぎた配信行（`EventPushDeliveries`／`ManualNotificationPushDeliveries`／`BusinessNotifications`／`DailyDigestMails`）を1時間に1回・各表500件まで行ごと削除する。操作・受付・予約・`DailyDigestRuns`・監査は消さない。設定の保存API／UIは後続PR。
