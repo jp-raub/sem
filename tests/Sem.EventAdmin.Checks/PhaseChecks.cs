@@ -183,7 +183,8 @@ static class PhaseChecks
             var p = await d.Phases.AsNoTracking().SingleAsync(x => x.Id == aId);
             Check(p.Kind == "Custom" && p.Name == "第1次募集" && p.MaxPicks == 3 && p.ActivateAt == "2031-12-31T15:00:00.000Z" && p.DeactivateAt == "2032-02-01T00:00:00.000Z" && !p.IsActive && p.DeletedAt is null, "保存は固定幅のUTC・無効");
             var audit = await d.Audits.AsNoTracking().SingleAsync(x => x.Action == "PhaseEdited" && x.EntityId == aId);
-            Check(audit.ActorId == manager.Id && audit.At == h.Clock.Now.ToUnixTimeSeconds() && audit.Id.StartsWith("evp:") && !JsonSerializer.Serialize(audit).Contains("第1次"), "監査は操作者・事実・フェーズID・時刻だけ（名前を書かない）");
+            Check(audit.ActorId == manager.Id && audit.At == h.Clock.Now.ToUnixTimeSeconds() && audit.Id.StartsWith("evp:") && !string.Join("|", audit.Id, audit.Action, audit.EntityId, audit.ActorId, audit.At).Contains("第1次"), "監査の Id・Action・EntityId・操作者・時刻に名前を書かない");
+            Check(audit.Detail == "カスタム追加：第1次募集", "Detail は日本語の要約だけ（日時・上限・IDを含まない）：" + audit.Detail);
             Check((await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)) is { ManualPhaseOverride: false, PhaseKind: "Hidden", HasEverRegistrationPhase: false, RowVersion: 1 }, "自動のまま・非表示・参加登録の履歴なし・RowVersionは1");
         });
         await Invariant(h, E1, "作成後");
@@ -442,8 +443,15 @@ static class PhaseChecks
         var lastFour = allAudits.Where(x => x.Id.StartsWith(pfx, StringComparison.Ordinal)).ToList();
         Check(lastFour.Count == 4 && lastFour.Select(x => x.Id).Distinct().Count() == 4 && lastFour.Count(x => x.Id.Contains('#')) == 3 && lastFour.Select(x => x.Action).Order().SequenceEqual(["PhaseActivated", "PhaseDeleted", "PhaseEdited", "PhaseEdited"]) &&
               lastFour.Any(x => x.Action == "PhaseActivated" && x.EntityId == aId), "Audits.Idは接尾辞で一意・Actionと対象が揃う");
+        var detailBefore = lastFour.OrderBy(x => x.Id, StringComparer.Ordinal).Select(x => x.Action + "|" + x.Detail).ToList();
+        var activatedDetail = lastFour.Single(x => x.Action == "PhaseActivated").Detail ?? "";
+        Check(lastFour.Single(x => x.Action == "PhaseDeleted").Detail == "カスタム削除：冪等" && lastFour.Single(x => x.Action == "PhaseEdited" && x.EntityId == aId).Detail == "カスタム編集：第1次（改）" &&
+              lastFour.Single(x => x.Action == "PhaseEdited" && x.EntityId != aId).Detail == "カスタム追加：複数操作の新規" &&
+              activatedDetail.StartsWith("モード：自動判定 → 手動；有効フェーズ：", StringComparison.Ordinal) && activatedDetail.EndsWith(" → 第1次（改）", StringComparison.Ordinal) && !activatedDetail.Contains(aId), "複数操作の各行に Detail（追加・編集・削除・モードと有効フェーズの旧→新。内部IDなし）：" + activatedDetail);
         var multiRetry = await m.Post(Path(E1), multi);
         Check(multiRetry.Code == 200 && multiRetry.Body == multiRes.Body && (await Counts(h))["Audits"] == c0["Audits"] + 4, "複数行の保存も再送は200で、何も書かない");
+        var afterRetry = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith(pfx)).OrderBy(x => x.Id).ToListAsync());
+        Check(afterRetry.Select(x => x.Action + "|" + x.Detail).Order(StringComparer.Ordinal).SequenceEqual(detailBefore.Order(StringComparer.Ordinal)), "冪等再送で Detail は重複・再書込みされない");
         await Invariant(h, E1, "複数操作後");
         // 概要・配色などは不変のまま。
         var ovFinal = await Other(h, E1);
@@ -597,6 +605,44 @@ static class PhaseChecks
         Check((await m.Send(HttpMethod.Get, Path(E1), sendOrigin: false, csrfHeader: false)).Code == 405 && (await m.Send(HttpMethod.Put, Path(E1), Json())).Code == 405, "POST以外は405");
         Check(Diff(cb, await Counts(h)) == "" && rb0 == await PhaseFp(h, E1), "境界で拒否された要求は何も書かない");
         Check((await m.Http.PostAsync(Path(E1), null)).Headers.CacheControl?.NoStore == true, "保存応答はno-store（拒否応答も）");
+
+        // 手動→自動へ戻す・固定フェーズへの切替の Detail、名称変更の旧→新。
+        {
+            var knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
+            async Task<List<string?>> NewDetails(string action) => await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Action == action).ToListAsync()).Where(x => !knownIds.Contains(x.Id)).Select(x => x.Detail).ToList());
+            var e2 = await Ed(m, E1);
+            var toViewD = await m.Post(Path(E1), Req(Ver(e2), "manual", activeId: E1 + ":view", custom: Existing(e2)));
+            Check(toViewD.Code == 200, "（前提）固定フェーズへ手動切替");
+            var viewDetail = (await NewDetails("PhaseActivated")).SingleOrDefault();
+            Check(viewDetail == "モード：自動判定 → 手動；有効フェーズ：非表示 → 閲覧", "自動→手動の Detail：" + viewDetail);
+            knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
+            var e2b = await Ed(m, E1);
+            var toHiddenD = await m.Post(Path(E1), Req(Ver(e2b), "manual", activeId: E1 + ":hidden", custom: Existing(e2b)));
+            Check(toHiddenD.Code == 200 && (await NewDetails("PhaseActivated")).SingleOrDefault() == "有効フェーズ：閲覧 → 非表示", "手動のまま有効フェーズだけ変えるときはモードを書かない");
+            knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
+            var e3 = await Ed(m, E1);
+            var back = await m.Post(Path(E1), Req(Ver(e3), "auto", custom: Existing(e3)));
+            var autoDetail = (await NewDetails("PhaseAutoEvaluated")).SingleOrDefault();
+            Check(back.Code == 200 && autoDetail is not null && autoDetail.StartsWith("モード：手動 → 自動判定；有効フェーズ：", StringComparison.Ordinal), "自動判定へ戻す Detail：" + autoDetail);
+            // 長大な名称（100字）は40字＋「…」に切り詰める。名称変更は旧→新。
+            var e4 = await Ed(m, E1); var longName = new string('あ', 100);
+            knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
+            var addLong = await m.Post(Path(E1), Req(Ver(e4), custom: [.. Existing(e4), Cu(null, "lg", longName, 1, null, null)]));
+            var longDetail = (await NewDetails("PhaseEdited")).SingleOrDefault();
+            Check(addLong.Code == 200 && longDetail == "カスタム追加：" + new string('あ', 40) + "…" && longDetail!.Length <= 1000, "長大な名称は40字に切り詰める（上限内）");
+            var e5 = await Ed(m, E1); var lgId = IdOf(e5, longName);
+            var rename = await m.Post(Path(E1), Req(Ver(e5), custom: Existing(e5).Select(x => { var dct = (Dictionary<string, object?>)x; if ((string)dct["id"]! == lgId) dct["name"] = "撤収"; return (object)dct; })));
+            var renameDetail = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.EntityId == lgId && x.Action == "PhaseEdited").OrderByDescending(x => x.At).ThenByDescending(x => x.Id).Select(x => x.Detail).ToListAsync());
+            Check(rename.Code == 200 && renameDetail.Contains("カスタム名称変更：" + new string('あ', 40) + "… → 撤収"), "名称変更は旧→新（旧は40字で切り詰め）");
+            // 監査閲覧API（GET .../audit）が detail を返す。メール・内部IDは出さない。
+            var mgrEmail = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Id == manager.Id).Select(u => u.Email!).SingleAsync());
+            var auditApi = await m.Get($"/api/ui/events/{E1}/audit");
+            var rows = auditApi.Json().GetProperty("rows").EnumerateArray().ToArray();
+            var details = rows.Select(r => r.GetProperty("detail").GetString()).Where(x => x is not null).ToList();
+            Check(auditApi.Code == 200 && details.Contains("カスタム追加：複数操作の新規") && details.Any(x => x!.StartsWith("モード：手動 → 自動判定", StringComparison.Ordinal)) &&
+                  !auditApi.Body.Contains(aId) && !auditApi.Body.Contains(mgrEmail), "監査閲覧APIが detail を返す（内部ID・メールなし）");
+            Check((await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evp:") && x.Detail != null).Select(x => x.Detail!).ToListAsync())).All(t => t.Length >= 1 && t.Length <= 1000 && t.All(ch => !char.IsControl(ch))), "書かれた Detail は全て1〜1000字・制御文字なし");
+        }
 
         // ---- ログ・応答・監査に入力値を出さない／最後まで不変の確認 ------------------------------------------------------------
         edNow = await Ed(m, E1); v = Ver(edNow); ex = Existing(edNow);
