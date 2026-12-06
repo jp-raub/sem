@@ -26,6 +26,7 @@ static class SiteSettingsChecks
     public static async Task RunAsync()
     {
         await RunMainAsync();
+        await RunRetentionAsync();
         await RunRollbackAsync();
         await RunLimitsAsync();
     }
@@ -87,7 +88,7 @@ static class SiteSettingsChecks
         var e0 = (await ca.Get(Editor)); var p0 = await cg.Get(Site);
         Check(e0.Code == 200 && Str(e0.Json(), "name") == "SESSION ROOM" && Str(e0.Json(), "description") == "" && Ver(e0.Json()) == 0, "行なしでSiteStatesもなければ \"SESSION ROOM\"・説明は空・版0");
         Check(p0.Code == 200 && Str(p0.Json(), "name") == "SESSION ROOM" && p0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["description", "name"]), "公開用はname・descriptionだけ（版を返さない）");
-        Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["description", "name", "version"]), "編集用のキーはname・description・version");
+        Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["deliveryRetentionDays", "description", "name", "version"]) && e0.Json().GetProperty("deliveryRetentionDays").GetInt32() == 90, "編集用のキーはdeliveryRetentionDays（既定90）・name・description・version");
         await h.Db(async d => { d.SiteStates.Add(new SiteState { Id = 1, Name = "合成旧サイト名" }); await d.SaveChangesAsync(); });
         var e1 = await ca.Get(Editor);
         Check(Str(e1.Json(), "name") == "合成旧サイト名" && Ver(e1.Json()) == 0 && Str((await cg.Get(Site)).Json(), "name") == "合成旧サイト名", "行なしならSiteStatesの名前（版0・説明は空）");
@@ -194,6 +195,83 @@ static class SiteSettingsChecks
         Check((await ca.Post(Save, Req(Ver((await ca.Get(Editor)).Json()), Sentinel, ""))).Code == 200 && !h.Logs.Text.Contains(Sentinel), "保存した値をログへ出さない");
 
         // demoに存在しないこと（登録は MapSemEventCreation 経由だけ・Program.cs に現れない）は静的検査（scripts/authentication-source-checks.py）で確認する。
+    }
+
+    // 送信記録の保持日数（deliveryRetentionDays）。権限・範囲・版・冪等・旧本文互換・監査（値変更時のみ・値は書かない）・公開GETに出ない。
+    static async Task RunRetentionAsync()
+    {
+        await using var h = await Harness.StartAsync();
+        var admin = await RoleChecks.Admin(h, "sd-admin"); var general = await h.SeedUser("sd-general");
+        var (ca, _) = await h.Login(admin); var (cg, _) = await h.Login(general);
+        var anon = h.NewClient();
+        Dictionary<string, object?> R(long expected, object? days, string? op = null) { var r = Req(expected, "保持検査", "", op); r["deliveryRetentionDays"] = days; return r; }
+        static int Days(Resp r) => r.Json().GetProperty("deliveryRetentionDays").GetInt32();
+        async Task<int> Stored() => await h.Db(d => d.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.DeliveryRetentionDays).SingleAsync());
+        async Task<List<string>> RetentionAudits() => await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "DeliveryRetentionChanged").Select(x => x.Id).ToListAsync());
+        async Task<int> AllAudits() => await h.Db(d => d.Audits.AsNoTracking().CountAsync());
+
+        // 権限：未認証401・一般403は入力検査（400）より先。何も書かない。
+        var snapshot = await RoleChecks.All(h);
+        Check((await anon.Post(Save, R(0, 30))).Code == 401 && (await cg.Post(Save, R(0, 30))).Code == 403 && (await cg.Post(Save, R(0, "x"))).Code == 403, "未認証401・一般403（保持日数の入力検査より先）");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "権限で拒否したら何も書かない");
+
+        // 範囲・型：-2・小数・指数・文字列・null・真偽・int超過は400 deliveryRetentionDays。入力を反響しない。何も書かない。
+        var badValues = new (string Label, string Json)[] { ("-2", "-2"), ("小数", "1.5"), ("小数の整数値", "30.0"), ("指数", "1e2"), ("文字列", "\"30\""), ("null", "null"), ("真偽", "true"), ("int超過", "2147483648"), ("非常に大きい", "99999999999999999999"), ("配列", "[30]") };
+        foreach (var (label, json) in badValues)
+        {
+            var r = await ca.Send(HttpMethod.Post, Save, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"name\":\"保持検査\",\"description\":\"\",\"deliveryRetentionDays\":" + json + "}");
+            Check(r.Code == 400 && Code(r) == "deliveryRetentionDays" && (json.Length < 4 || !r.Body.Contains(json.Trim('"'))), $"保持日数 {label} は400 deliveryRetentionDays（入力を反響しない）。実際：{r.Code} {Code(r)}");
+        }
+        var dup = await ca.Send(HttpMethod.Post, Save, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"name\":\"保持検査\",\"description\":\"\",\"deliveryRetentionDays\":1,\"deliveryRetentionDays\":2}");
+        Check(dup.Code == 400 && Code(dup) == "body", "保持日数の重複は400 body");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "範囲外・型違いでは何も書かない");
+
+        // 旧本文（項目なし）：行なしは既定90でINSERT。保持日数の監査は出ない。
+        var legacy = await ca.Post(Save, Req(0, "旧本文", ""));
+        Check(legacy.Code == 200 && Days(legacy) == 90 && await Stored() == 90 && (await RetentionAudits()).Count == 0, "旧本文（項目なし）は既定90のまま・保持日数の監査なし");
+
+        // 値の変更：監査は値が変わったときだけ（同じコミット）。値は書かない。
+        var auditsBefore = await AllAudits();
+        var setUnlimited = await ca.Post(Save, R(1, -1));
+        Check(setUnlimited.Code == 200 && Days(setUnlimited) == -1 && Ver(setUnlimited.Json()) == 2 && await Stored() == -1, "-1（無制限）を保存できる");
+        Check(await AllAudits() == auditsBefore + 2 && (await RetentionAudits()).Count == 1, "値が変わると SiteSettingsUpdated と DeliveryRetentionChanged の2件");
+        var same = await ca.Post(Save, R(2, -1));
+        Check(same.Code == 200 && Ver(same.Json()) == 3 && (await RetentionAudits()).Count == 1, "同じ値なら版は進むが DeliveryRetentionChanged は増えない");
+        foreach (var (v, expect) in new[] { (0, 4L), (1, 5L), (2147483647, 6L) })
+        {
+            var r = await ca.Post(Save, R(expect - 1, v));
+            Check(r.Code == 200 && Days(r) == v && await Stored() == v, $"保持日数 {v} を保存できる（0＝残さない・int.MaxValue）");
+        }
+        Check((await RetentionAudits()).Count == 4, "値が変わった回数（-1,0,1,int.MaxValue）だけ DeliveryRetentionChanged");
+        var legacyKeep = await ca.Post(Save, Req(6, "旧本文2", "説明"));
+        Check(legacyKeep.Code == 200 && Days(legacyKeep) == int.MaxValue && await Stored() == int.MaxValue && (await RetentionAudits()).Count == 4, "旧本文は現在値を保つ（上書きしない・監査も増えない）");
+
+        // 読取：編集用は値を返し、公開用は返さない。
+        var editor = await ca.Get(Editor); var pub = await cg.Get(Site);
+        Check(editor.Code == 200 && Days(editor) == int.MaxValue && pub.Code == 200 && !pub.Body.Contains("etention") && pub.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["description", "name"]), "編集用は保持日数を返し、公開用 /api/ui/site は返さない");
+        Check((await cg.Get(Editor)).Code == 403, "一般は編集用の読取が403（値を見せない）");
+
+        // 版競合：古い版は409 siteVersion。値も監査も変わらない。
+        snapshot = await RoleChecks.All(h);
+        var stale = await ca.Post(Save, R(1, 7));
+        Check(stale.Code == 409 && Code(stale) == "siteVersion" && await Stored() == int.MaxValue && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "古い版の保存は409 siteVersion・値は変わらない");
+
+        // 冪等：同じ操作番号・同じ内容の再送は200で再適用なし。値だけ違えば409 operationId。
+        var op = Guid.NewGuid().ToString();
+        var first = await ca.Post(Save, R(7, 30, op));
+        snapshot = await RoleChecks.All(h);
+        var replay = await ca.Post(Save, R(7, 30, op));
+        Check(first.Code == 200 && replay.Code == 200 && replay.Body == first.Body && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "同じ操作番号・同じ値の再送は200で同じ状態・何も書かない");
+        var otherValue = await ca.Post(Save, R(7, 31, op));
+        var withoutField = await ca.Post(Save, Req(7, "保持検査", "", op));
+        Check(otherValue.Code == 409 && Code(otherValue) == "operationId" && withoutField.Code == 409 && Code(withoutField) == "operationId" && await Stored() == 30 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "同じ操作番号で値違い・項目有無違いは409 operationId・値は変わらない");
+
+        // 監査に値を書かない・冪等照合の範囲（sst:）と衝突しない。
+        var rows = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "DeliveryRetentionChanged" || x.Action == "SiteSettingsUpdated").ToListAsync());
+        var retentionRows = rows.Where(x => x.Action == "DeliveryRetentionChanged").ToList();
+        var text = string.Join("\n", retentionRows.Select(x => x.Id + "|" + x.ActorId + "|" + x.Action + "|" + x.EntityId + "|" + x.At));
+        Check(retentionRows.Count == 5 && retentionRows.All(x => x.EntityId == "site" && x.ActorId == admin.Id && x.Id.StartsWith("ssr:") && !x.Id.StartsWith("sst:")) && !text.Contains("2147483647"), "DeliveryRetentionChanged は EntityId=site・Idは ssr: で、値を含まない（5回の変更）");
+        Check(rows.Count(x => x.Action == "SiteSettingsUpdated") == (int)Ver((await ca.Get(Editor)).Json()), "SiteSettingsUpdated は保存の数（版）と一致");
     }
 
     // 途中失敗の巻き戻し（トリガー注入）。行なし（INSERT）と行あり（UPDATE）の両方。

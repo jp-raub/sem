@@ -62,7 +62,7 @@ public static class SiteSettingsEditEndpoints
         if (session is null) return;
         var r = editor ? await service.EditorAsync(session, c.RequestAborted) : await service.PublicAsync(session, c.RequestAborted);
         if (await Reject(c, r.Status)) return;
-        if (editor) await c.Response.WriteAsJsonAsync(new { name = r.View!.Name, description = r.View.Description, version = r.View.Version }, c.RequestAborted);
+        if (editor) await c.Response.WriteAsJsonAsync(new { name = r.View!.Name, description = r.View.Description, version = r.View.Version, deliveryRetentionDays = r.View.DeliveryRetentionDays }, c.RequestAborted);
         else await c.Response.WriteAsJsonAsync(new { name = r.View!.Name, description = r.View.Description }, c.RequestAborted);
     }
 
@@ -96,7 +96,7 @@ public static class SiteSettingsEditEndpoints
             switch (r.Status)
             {
                 case EventAdminStatus.Ok:
-                    await c.Response.WriteAsJsonAsync(new { name = r.View!.Name, description = r.View.Description, version = r.View.Version }, c.RequestAborted);
+                    await c.Response.WriteAsJsonAsync(new { name = r.View!.Name, description = r.View.Description, version = r.View.Version, deliveryRetentionDays = r.View.DeliveryRetentionDays }, c.RequestAborted);
                     break;
                 case EventAdminStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;
