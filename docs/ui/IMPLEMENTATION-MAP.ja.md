@@ -485,3 +485,7 @@ node scripts/ui-inventory-browser.cjs
 ## 送信記録の保持日数による削除
 
 [送信記録の保持日数による削除](NOTIFICATION-RETENTION-CONNECTION.ja.md)。**サーバーのみ（migration・新規JS・`wwwroot`・`Program.cs` 不変）**。`NotificationWorker.Retention.cs` が `ServiceSettings.DeliveryRetentionDays` を読み、完了して期限が過ぎた配信行（`EventPushDeliveries`／`ManualNotificationPushDeliveries`／`BusinessNotifications`／`DailyDigestMails`）を1時間に1回・各表500件まで行ごと削除する。操作・受付・予約・`DailyDigestRuns`・監査は消さない。設定の保存API／UIは後続PR。
+
+## 送信記録の保持日数の欄（UI）
+
+[ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#送信記録の保持日数-deliveryretentiondaysサーバーとuiの欄)。**UIだけ**（`ProductUI/admin-users-view.js` の拡張。新規JS・サーバー・migration・`wwwroot` 不変）。サービス管理の「サイトの基本設定」区画の末尾へ、固定mockの骨格の後ろに1つの塊（`#site-retention`）として保持日数の数値入力を足し、既存のサイト設定保存へ含める（値が変わったときだけ項目を送る）。値が元より小さくなる保存（-1＝無制限から有限値を含む）は画面内の確認文を挟む。整数以外・-2以下・`int` 上限超は送らずエラー表示。#301 の `readSiteSettings` の応答検査の条件式の誤りも直した。検査：`scripts/service-settings-browser.cjs` の節「送信記録の保持日数の欄」、`scripts/authentication-source-checks.py` のピン。

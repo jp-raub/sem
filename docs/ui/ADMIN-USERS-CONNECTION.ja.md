@@ -142,7 +142,7 @@ PR①のAPI（`POST /api/ui/admin/users/roles`）を、既存の編集モード�
 
 - 応答200：`{ "name", "description" }`（版は返さない）。一般・担当管理者も読める。未認証は401、限定Cookieは403。400（クエリ・本文）、429（読取の流量制限）、no-store。ログイン前の画面にはサイト名を返さない（暫定）。
 
-### 送信記録の保持日数 `deliveryRetentionDays`（サーバーのみ・UIの欄は後続PR）
+### 送信記録の保持日数 `deliveryRetentionDays`（サーバーとUIの欄）
 
 `ServiceSettings.DeliveryRetentionDays`（既定90・`-1`＝無制限・`0`＝残さない）を、既存の `POST /api/ui/site-settings` の任意項目として保存し、`GET /api/ui/site-settings/editor` で返す。削除ジョブは別PR（この変更は設定の保存・読取だけ）。migration・wwwroot・新規JSなし。
 
@@ -150,7 +150,13 @@ PR①のAPI（`POST /api/ui/admin/users/roles`）を、既存の編集モード�
 - 応答：編集用の読取と保存の200に `deliveryRetentionDays` を追加（キーは `deliveryRetentionDays`・`description`・`name`・`version`）。公開用 `GET /api/ui/site` は返さない（`name`・`description` のまま）。
 - 権限・版・冪等：全体管理者のみ（権限は入力検査より先）、BEGIN IMMEDIATE、`RowVersion` の照合で競合は409 `siteVersion`。冪等キーの正規形は、項目があれば値を含め（`[期待版, 名前, 説明, 日数]`）、無ければ従来の3要素のまま。同じ操作番号・同じ内容の再送は200で再適用なし、値の違い・項目の有無の違いは409 `operationId`。
 - 監査：値が**変わったときだけ**、同じコミットで `DeliveryRetentionChanged`（`EntityId`＝`site`、`Id`＝`ssr:` ＋ 冪等キーの後半）を `SiteSettingsUpdated` に加えて追加する。値そのものは書かない。`ssr:` は冪等照合の範囲（`sst:`）の外。
-- UI：`admin-users-view.js` の応答検査（`readSiteSettings`・保存成功の判定）は、キー集合へ `deliveryRetentionDays`（-1以上の整数）を足しただけ。欄・送信は次のPR。
+- UI（欄）：サービス管理の「サイトの基本設定」区画の末尾へ、固定mockの骨格（見出し→form-grid→説明文）の後ろに1つの塊 `#site-retention` として足す（固定mockに無い欄なので、骨格比較は `#site-retention` を除いて行う。mockの骨格・`wwwroot`・新規JS・サーバーは変えない）。
+  - 欄：数値入力 `#site-retention-days`（整数・step=1・min=-1・閲覧でも現在値を表示）。説明：-1＝無制限、0＝残さない（送信期限が過ぎた記録を1時間ごとの削除で消す。業務メールは最大24時間残る）、既定90日、強制送信の理由・重複防止の記録は消えない。編集モードで下書き（入力の文字列のまま保持）、「変更を保存」で既存のサイト設定保存へ含める。
+  - 送信：値が元から変わったときだけ `deliveryRetentionDays` を本文へ足す（名前・説明だけの保存は項目なし＝サーバーは現在値を保つ。冪等・`siteVersion` 競合の既存挙動は変えない）。保存の応答は、送った値と同じ `deliveryRetentionDays` でなければ結果不明として扱う。
+  - 検証：整数以外（小数・指数表記・空）・-2以下・`int.MaxValue` 超は、送らずその場でエラー文（欄の下・`role=alert`）と上部のtoastを出し、下書きを保つ。サーバーの400（`deliveryRetentionDays`）・409・429等は既存の表示をそのまま使う。
+  - 確認文：値が元より小さくなる保存（例 90→0。-1（無制限）→有限値も含む）は、保存の前に画面内の確認文「保持日数を減らすと、期限を過ぎた送信記録が消えます。元に戻せません。」を出す（`confirm()` 不使用。「減らして保存」「戻る」。値を変えると閉じる。結果不明の再送は確認済みの同じ内容なので出さない）。有限値→-1や増やす保存は確認なし。全体スイッチ（任意通知Push）のONの確認と並ぶときは、保持日数→Pushの順に確認する。
+  - 応答検査：`readSiteSettings`・保存成功の判定は、キー集合に `deliveryRetentionDays`（-1〜`int.MaxValue` の整数）を含める。#301 の `readSiteSettings` の条件式は演算子の優先順位が誤っていた（形式違いでも通りうる）ため、キー・型・範囲のいずれかが違えば失敗に直した。
+- 検証（UI）：`scripts/service-settings-browser.cjs` の節「送信記録の保持日数の欄」（表示・編集・下書き・保存・名前だけの保存で項目を送らない・確認文・範囲外・400／409／429・形式違いの200・幅390／1440と明暗）。読取は1節あたり少なく保つ（IP別180回/分）。
 - 検証：`tests/Sem.EventAdmin.Checks/SiteSettingsChecks.cs`（`RunRetentionAsync`：権限・範囲と型・旧本文互換・値変更時のみの監査・公開GETに出ない・版競合・冪等）と `scripts/authentication-source-checks.py` のピン。
 
 ### 仮判断（暫定値）

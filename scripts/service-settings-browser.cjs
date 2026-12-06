@@ -361,8 +361,8 @@ async function siteSection(c) {
  // ---- 1 骨格：見出しの直後・固定mockと同じDOM。閲覧では無効（行なしは保存済みの名前・説明は空） ----
  await visit();
  const skeleton = await page.evaluate(() => {
-  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')];
-  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].map(e => e.tagName + '.' + e.className).join('|'),
+  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので骨格の比較から除く
+  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].filter(e => e.id !== 'site-retention').map(e => e.tagName + '.' + e.className).join('|'),
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
@@ -384,11 +384,11 @@ async function siteSection(c) {
  const siteStyle = p => p.evaluate(() => {
   const sec = document.querySelector('#app > section.site-identity');
   const pick = el => { if (!el) return null; const s = getComputedStyle(el), r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontWeight, s.padding, s.margin, s.borderRadius, s.backgroundColor, s.color, s.display, s.borderTopWidth, Math.round(r.width), Math.round(r.height)]; };
-  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')];
-  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
+  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので比較から除く
+  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].filter(e => e.id !== 'site-retention').map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
    labels: labels.map(l => [...l.children].map(e => e.tagName + '.' + e.className + (e.hidden ? '!' : '') + (e.disabled ? '#' : '') + ':' + (e.matches('.compact-caption') ? e.textContent : '')).join('+')),
    inputs: labels.map(l => { const i = l.querySelector('input'); return [i.id, i.name, i.required, i.maxLength, i.disabled].join('/'); }),
-   style: [sec, q('h2'), q('.form-grid'), labels[0], labels[1], labels[0].querySelector('.compact-caption'), labels[0].querySelector('.field-status'), labels[1].querySelector('.field-status'), labels[0].querySelector('.field-help'), labels[0].querySelector('.help-button'), labels[0].querySelector('input'), labels[1].querySelector('input'), q('p.tiny')].map(pick) };
+   style: [sec, q('h2'), q('.form-grid'), labels[0], labels[1], labels[0].querySelector('.compact-caption'), labels[0].querySelector('.field-status'), labels[1].querySelector('.field-status'), labels[0].querySelector('.field-help'), labels[0].querySelector('.help-button'), labels[0].querySelector('input'), labels[1].querySelector('input'), q('p.tiny')].map(pick).map((x, i) => i === 0 && x ? x.slice(0, 11) : x) }; // 区画の高さは保持日数の欄（固定mockに無い）を含むため、区画だけ高さを比較から除く
  });
  for (const width of [390, 1440]) {
   await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
@@ -765,10 +765,122 @@ async function manualPushSection(c) {
  lap('Push配信：権限なし');
 }
 
+// ============ セクション：送信記録の保持日数（deliveryRetentionDays）の欄 ============
+// 実API（POST /api/ui/site-settings）を合成DBで確認し、400・409・429・形式違いの200は応答の注入で確認する。読取は少なく保つ（IP別180回/分）。
+async function retentionSection(c) {
+ const { page, context, check, run, one, asAdmin, visit, lap, base, appearanceReady } = c;
+ const UUID = /^[0-9a-f-]{36}$/;
+ const CONFIRM = '保持日数を減らすと、期限を過ぎた送信記録が消えます。元に戻せません。';
+ const MSG = '送信記録の保持日数は、-1以上の整数で入力してください';
+ run('DELETE FROM ServiceSettings'); // 「行なし（既定90）」から始める（合成DB）
+ asAdmin();
+ const posts = [], splan = [];
+ context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && u.pathname === '/api/ui/site-settings') posts.push(JSON.parse(r.postData())); });
+ await page.route('**/api/ui/site-settings', async route => {
+  const act = splan.shift();
+  if (!act || act === 'pass') return route.fallback();
+  return route.fulfill({ status: act.status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(act.body ?? { error: 'x' }) });
+ });
+ const days = () => one('SELECT DeliveryRetentionDays AS d, RowVersion AS v FROM ServiceSettings WHERE Id = 1');
+ const daysText = () => JSON.stringify(days() ?? null);
+ const box = () => page.locator('#site-retention-days'), commitBtn = () => page.locator('#commit-edit');
+ const waitStatus = f => page.waitForFunction(t => (document.querySelector('#edit-status')?.textContent || '').includes(t) && !document.querySelector('#dirty-label').textContent.includes('保存しています'), f);
+ const setv = v => box().evaluate((el, x) => { el.value = x; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+ const confirmText = async () => (await page.locator('#site-retention-confirm').count()) ? page.locator('#site-retention-confirm-text').textContent() : null;
+ const saved = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-site-settings-notice'); };
+
+ // ---- 1 表示：閲覧でも現在値（行なしは既定90）。固定mockの骨格の後ろに1つの塊として足す ----
+ await visit();
+ const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), r = sec.querySelector(':scope > #site-retention'), i = r?.querySelector('input'); return { last: sec.lastElementChild === r, type: i?.type, step: i?.step, min: i?.min, value: i?.value, disabled: i?.disabled, name: i?.name, help: r?.querySelector('#site-retention-help')?.textContent ?? '', described: i?.getAttribute('aria-describedby') }; });
+ check(shape.last && shape.type === 'number' && shape.step === '1' && shape.min === '-1' && shape.value === '90' && shape.disabled && shape.name === 'DeliveryRetentionDays', '閲覧：送信記録の保持日数の欄（数値・整数・-1以上）が現在値（行なしは既定90）で出て、操作できない');
+ check(['-1＝無制限', '0＝残さない', '1時間ごとの削除', '業務メールは最大24時間残ります', '既定は90日', '強制送信の理由・重複防止の記録は消えません'].every(t => shape.help.includes(t)) && shape.described === 'site-retention-help', '説明文：-1＝無制限・0＝残さない（1時間ごとの削除・業務メールは最大24時間）・既定90日・強制送信の理由／重複防止の記録は消えない');
+ lap('保持日数：表示');
+
+ // ---- 2 編集：下書き（POST 0・DB不変）。増やす・同じ値・変更なし ----
+ await c.enter();
+ const snap2 = daysText();
+ check(await box().isEnabled() && await box().inputValue() === '90' && await commitBtn().isDisabled(), '編集モード：欄が有効で現在値（90）。変更がなければ保存は無効');
+ await setv('120');
+ check((await page.locator('#dirty-label').textContent()).includes('サイト設定') && await commitBtn().isEnabled() && posts.length === 0 && daysText() === snap2 && await confirmText() === null, '値を変えると下書き（サイト設定）になり、POST 0・DB不変');
+ await setv('90'); check(await commitBtn().isDisabled(), '元の値へ戻すと変更なし（保存は無効）');
+ await setv('120');
+ let k = posts.length; await commitBtn().click(); await saved();
+ check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description,deliveryRetentionDays' && posts[k].deliveryRetentionDays === 120 && posts[k].expectedVersion === 0 && UUID.test(posts[k].operationId) && days().d === 120, '増やす保存（90→120）は確認なしで送られ、変更した項目として本文に含まれ、DBへ反映（行なしの版は0）');
+ check(await confirmText() === null && await box().inputValue() === '120' && await box().isDisabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（120）を示す');
+ // 名前だけ変えた保存は、保持日数の項目を送らない（サーバーは現在値を保つ）
+ await c.enter(); await page.locator('#site-name').fill('合成保持日数の名'); k = posts.length; await commitBtn().click(); await saved();
+ check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description' && days().d === 120, '名前だけの保存は保持日数を送らず、DBの値（120）は変わらない');
+ lap('保持日数：下書き・増やす・名前だけ');
+
+ // ---- 3 減らす保存の確認文（画面内・confirm()不使用） ----
+ await c.enter();
+ await page.evaluate(() => { window.__dialogs = 0; window.confirm = () => { window.__dialogs++; return true; }; });
+ await setv('0'); const snap3 = daysText(); k = posts.length; await commitBtn().click();
+ check(await confirmText() === CONFIRM && await page.locator('#site-retention-confirm-ok').isVisible() && posts.length === k && daysText() === snap3 && await page.evaluate(() => window.__dialogs) === 0, '120→0（減らす）：画面内の確認文（固定文言）を出し、確認までPOSTしない。confirm()は使わない');
+ await page.locator('#site-retention-confirm-cancel').click();
+ check(await confirmText() === null && await box().inputValue() === '0' && posts.length === k && (await page.locator('#dirty-label').textContent()).includes('サイト設定'), '「戻る」：確認文を閉じ、下書き（0）を保ち、POSTしない');
+ await commitBtn().click(); await setv('5');
+ check(await confirmText() === null, '確認文の表示中に値を変えると確認文は閉じる（確認済みにならない）');
+ await commitBtn().click(); await page.locator('#site-retention-confirm-ok').click(); await saved();
+ check(posts.length === k + 1 && posts[k].deliveryRetentionDays === 5 && days().d === 5, '「減らして保存」で送られる（120→5）');
+ // 無制限(-1)へは増やす扱い（確認なし）、-1から有限値は減らす扱い（確認あり）
+ await c.enter(); await setv('-1'); k = posts.length; await commitBtn().click(); await saved();
+ check(posts.length === k + 1 && posts[k].deliveryRetentionDays === -1 && days().d === -1 && await box().inputValue() === '-1', '5→-1（無制限）は確認なしで保存でき、閲覧でも-1を示す');
+ await c.enter(); await setv('30'); k = posts.length; await commitBtn().click();
+ check(await confirmText() === CONFIRM && posts.length === k, '-1（無制限）→30は「減らす」に含め、確認文を出す');
+ await page.locator('#site-retention-confirm-ok').click(); await saved();
+ check(posts.length === k + 1 && posts[k].deliveryRetentionDays === 30 && days().d === 30, '確認して保存（-1→30）');
+ lap('保持日数：確認文');
+
+ // ---- 4 範囲外・整数以外：その場で保存不可（POST 0・下書き保持・エラー文） ----
+ await c.enter(); const snap4 = daysText(); k = posts.length;
+ for (const bad of ['-2', '1.5', '', '2147483648', '1e2']) {
+  await setv(bad); await commitBtn().click();
+  await page.waitForSelector('[data-site-error=deliveryRetentionDays]');
+  check(posts.length === k && daysText() === snap4 && (await page.locator('[data-site-error=deliveryRetentionDays]').textContent()).startsWith(MSG) && await box().getAttribute('aria-invalid') === 'true' && await confirmText() === null && (await page.locator('#dirty-label').textContent()).includes('サイト設定') && await page.evaluate(() => document.activeElement.id) === 'site-retention-days', `不正な値（${bad === '' ? '空' : bad}）：送らず、エラー文を出し、下書きを保ち、欄へフォーカス`);
+ }
+ await setv('2147483647'); check(await page.locator('[data-site-error]').count() === 0, '入力し直すとエラー表示は消える（int上限は有効）');
+ lap('保持日数：範囲外');
+
+ // ---- 5 サーバーのエラー表示（既存の表示をそのまま使う）。下書きを保つ ----
+ await setv('7'); // 30→7（減らす）
+ const fail = async (label, act, fragment, extra) => {
+  splan.push(act); const kk = posts.length; await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok'); await page.locator('#site-retention-confirm-ok').click(); await waitStatus(fragment);
+  check(posts.length === kk + 1 && days().d === 30 && await box().inputValue() === '7' && await page.locator('.edit-bar').count() === 1 && await page.locator('#admin-site-settings-notice').count() === 0 && (!extra || await extra()), `${label}：既存の固定文言を示し、下書き（7）を保ち、成功と表示せず、DB不変`);
+ };
+ await fail('400（deliveryRetentionDays）', { status: 400, body: { error: 'x', code: 'deliveryRetentionDays' } }, MSG, async () => await page.locator('[data-site-error=deliveryRetentionDays]').count() === 1);
+ await fail('409（siteVersion）', { status: 409, body: { error: 'x', code: 'siteVersion', currentVersion: 99 } }, '他の画面・操作で更新されています', async () => await page.locator('#site-reload').isEnabled());
+ await fail('429', { status: 429, body: { error: 'x' } }, '操作が多すぎます');
+ { const i = c.readLimits.lastIndexOf('/api/ui/site-settings'); if (i >= 0) c.readLimits.splice(i, 1); } // 注入した429はサーバーの制限ではない
+ // 形式違いの200（送った値と違う保持日数）は結果不明として扱う
+ splan.push({ status: 200, body: { name: await page.locator('#site-name').inputValue(), description: '', version: days().v + 1, deliveryRetentionDays: 99 } });
+ await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok'); await page.locator('#site-retention-confirm-ok').click(); await waitStatus('保存できたかどうか');
+ check(days().d === 30 && await commitBtn().textContent() === '保存結果を確認する' && await page.locator('#admin-site-settings-notice').count() === 0, '送った値と違う保持日数の200は結果不明として扱い、成功と表示しない');
+ await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ check(await box().inputValue() === '30' && posts.every(b => Object.keys(b).every(x => ['operationId', 'expectedVersion', 'name', 'description', 'deliveryRetentionDays'].includes(x))), '取消で確定値（30）へ戻る。送信本文は固定の項目だけ');
+ lap('保持日数：エラー表示');
+
+ // ---- 6 幅390／1440・明暗：横はみ出しなし・文字と背景のコントラスト ----
+ await c.enter(); await setv('1');
+ await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok');
+ const lum = rgb => { const v = rgb.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+ const contrast = async sel => page.locator(sel).evaluate(el => { let bg = null; for (let n = el; n && !bg; n = n.parentElement) { const b = getComputedStyle(n).backgroundColor; if (!/rgba\(\d+, \d+, \d+, 0\)|transparent/.test(b)) bg = b; } return [getComputedStyle(el).color, bg || 'rgb(255, 255, 255)']; }).then(([fg, bg]) => { const a = lum(fg), b = lum(bg); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); });
+ for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
+  await page.setViewportSize({ width, height: 900 }); await appearanceReady(page, scheme); await page.waitForTimeout(80);
+  const g = await page.evaluate(() => { const r = document.querySelector('#site-retention').getBoundingClientRect(), i = document.querySelector('#site-retention-days').getBoundingClientRect(), n = document.querySelector('#site-retention-confirm').getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth + 1, box: r.left >= 0 && r.right <= innerWidth + 1 && i.left >= 0 && i.right <= innerWidth + 1 && n.left >= 0 && n.right <= innerWidth + 1 }; });
+  check(g.page && g.box, `幅${width}・${scheme}：保持日数の欄・確認文が画面内に収まり、ページの横はみ出しなし`);
+  const cs = [await contrast('#site-retention-days'), await contrast('#site-retention-confirm-text')], note = await contrast('#admin-site-settings > p.tiny'), help = await contrast('#site-retention-help'); // 説明文は既存の補足文（p.tiny muted）と同じ配色
+  check(cs.every(x => x >= 4.5) && Math.abs(help - note) < 0.05, `幅${width}・${scheme}：入力・確認文の文字と背景のコントラストが4.5以上で、説明文は既存の補足文と同じ配色（実測 ${cs.map(x => x.toFixed(1)).join('/')}・説明${help.toFixed(1)}・補足${note.toFixed(1)}）`);
+ }
+ await page.setViewportSize({ width: 1440, height: 900 }); await appearanceReady(page, 'light');
+ await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ lap('保持日数：幅・明暗');
+}
+
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection]];
+const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection], ['送信記録の保持日数の欄', retentionSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {
