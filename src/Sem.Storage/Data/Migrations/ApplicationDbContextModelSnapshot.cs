@@ -2505,13 +2505,20 @@ namespace Sem.Web.Data.Migrations
                     b.Property<long>("At")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Detail")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("EntityId")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
-                    b.ToTable("Audits");
+                    b.ToTable("Audits", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000");
+                        });
                 });
 
             modelBuilder.Entity("Sem.Web.Runtime.Delivery", b =>

@@ -298,6 +298,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_PartStartPreference_Enabled","\"Enabled\" IN (0,1)");
             t.HasCheckConstraint("CK_PartStartPreference_Part","length(\"PartId\") BETWEEN 1 AND 100");
         });
+        b.Entity<Audit>().Property(x => x.Detail).HasMaxLength(1000);
+        b.Entity<Audit>().ToTable("Audits", t => t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000"));
         b.Entity<UserNotificationPreference>().HasKey(x=>x.UserId);
         b.Entity<UserNotificationPreference>().Property(x=>x.UserId).HasMaxLength(450);
         b.Entity<UserNotificationPreference>().Property(x=>x.Version).IsConcurrencyToken();

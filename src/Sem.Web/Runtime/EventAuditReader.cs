@@ -4,19 +4,19 @@ using Sem.Authentication;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public sealed record EventAuditRow(string At, string ActorDisplayName, string EntityKind, string EntityLabel, string Action);
+public sealed record EventAuditRow(string At, string ActorDisplayName, string EntityKind, string EntityLabel, string Action, string? Detail);
 public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditRow[]? Rows = null, bool Truncated = false);
 
 /// <summary>
 /// イベント監査ログの閲覧（WP14 PR③）。読取専用で、書込み・版・冪等性は無い。実認証モード（<c>MapSemEventOverview</c> 経由）だけに登録され、demoには存在しない。
 /// 対象は <c>Audits</c> のうち EntityId が、当該イベントのID・<c>&lt;eventId&gt;/…</c>（担当管理者の割当）・当該イベントのフェーズ／タイムパート／曲／設問のID（論理削除済みを含む）に一致する行。
 /// 前方一致は LIKE を使わず順序比較（BINARY照合の <c>[eventId/, eventId0)</c>）で行う（ワイルドカード・大文字小文字の混入が構造的に無い）。他の値は全てパラメーター／相関副問い合わせで、IDの列挙もしない。
-/// 応答は日時・操作者の現在の表示名・種別・現在の名称・操作名だけ。メールアドレス・EntityId・操作者ID・変更内容は返さない（変更内容は記録していない）。
+/// 応答は日時・操作者の現在の表示名・種別・現在の名称・操作名・変更内容（<c>Audits.Detail</c>。サーバーが組み立てた短い要約だけで、書込みは各サービスが後続PRで1サービスずつ行う。未記録・既存行はnull）だけ。メールアドレス・EntityId・操作者IDは返さない。<c>Detail</c> は読取時にも制御文字・書式文字を除き1000字までに切り詰め、空になればnullにする。
 /// 権限は毎回DBで確認する（通常セッション・有効・メール確認済み・SecurityStamp一致・失効なし、かつ全体管理者または担当管理者。非担当・不明は区別しない）。
 /// </summary>
 public static class EventAuditReader
 {
-    public const int Max = 100;
+    public const int Max = 100, DetailMax = 1000;
     public const string UnknownUser = "不明なユーザー", DeletedLabel = "削除済み", OtherAction = "その他の操作";
 
     // コード上に実在する Audits.Action（各 *Service の定数）と日本語ラベル。未知は「その他の操作」。
@@ -71,6 +71,25 @@ public static class EventAuditReader
         catch (ArgumentOutOfRangeException) { return DateTimeOffset.UnixEpoch.ToString("O"); }
     }
 
+    /// <summary>Detail の読取時の防御（保存側のCHECKに加える）。制御・書式（双方向制御を含む）・行／段落区切りと対になっていないサロゲートを除き、前後の空白を除いて1000字（UTF-16単位。サロゲート対を割らない）までにする。空になればnull。</summary>
+    public static string? CleanDetail(string? detail)
+    {
+        if (string.IsNullOrEmpty(detail)) return null;
+        var sb = new System.Text.StringBuilder(Math.Min(detail.Length, DetailMax + 1));
+        for (var i = 0; i < detail.Length; i++)
+        {
+            var ch = detail[i];
+            if (char.IsHighSurrogate(ch) && i + 1 < detail.Length && char.IsLowSurrogate(detail[i + 1])) { sb.Append(ch).Append(detail[++i]); continue; }
+            if (char.IsSurrogate(ch)) continue;
+            var cat = char.GetUnicodeCategory(ch);
+            if (cat is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator) continue;
+            sb.Append(ch);
+        }
+        var t = sb.ToString().Trim();
+        if (t.Length > DetailMax) { var n = DetailMax; if (char.IsHighSurrogate(t[n - 1])) n--; t = t[..n].TrimEnd(); }
+        return t.Length == 0 ? null : t;
+    }
+
     static string Short(string s) => s.Length <= 40 ? s : s[..40] + "…";
 
     public static async Task<EventAuditResult> ReadAsync(ApplicationDbContext db, AccountPasskeySession s, string eventId, CancellationToken ct)
@@ -94,7 +113,7 @@ public static class EventAuditReader
                     db.Songs.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
                     db.EventQuestions.Any(p => p.EventId == eventId && p.Id == a.EntityId))
                 .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
-                .Take(Max + 1).Select(a => new { a.At, a.ActorId, a.Action, a.EntityId }).ToListAsync(ct);
+                .Take(Max + 1).Select(a => new { a.At, a.ActorId, a.Action, a.EntityId, a.Detail }).ToListAsync(ct);
             var truncated = found.Count > Max;
             if (truncated) found.RemoveAt(Max);
 
@@ -121,7 +140,7 @@ public static class EventAuditReader
                 return ("その他", DeletedLabel);
             }
 
-            var rows = found.Select(f => { var (kind, label) = Entity(f.EntityId); return new EventAuditRow(At(f.At), Person(f.ActorId), kind, label, ActionLabel(f.Action)); }).ToArray();
+            var rows = found.Select(f => { var (kind, label) = Entity(f.EntityId); return new EventAuditRow(At(f.At), Person(f.ActorId), kind, label, ActionLabel(f.Action), CleanDetail(f.Detail)); }).ToArray();
             await snapshot.CommitAsync(ct);
             return new(EventAdminAssignStatus.Ok, rows, truncated);
         }
@@ -157,7 +176,7 @@ public static class EventAuditEndpoints
             case EventAdminAssignStatus.Ok:
                 await c.Response.WriteAsJsonAsync(new
                 {
-                    rows = r.Rows!.Select(x => new { at = x.At, actorDisplayName = x.ActorDisplayName, entityKind = x.EntityKind, entityLabel = x.EntityLabel, action = x.Action }),
+                    rows = r.Rows!.Select(x => new { at = x.At, actorDisplayName = x.ActorDisplayName, entityKind = x.EntityKind, entityLabel = x.EntityLabel, action = x.Action, detail = x.Detail }),
                     truncated = r.Truncated
                 }, c.RequestAborted);
                 break;
