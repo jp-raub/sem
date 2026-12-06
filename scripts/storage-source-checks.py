@@ -17,20 +17,30 @@ for entry in v['entries']:
     assert hashlib.sha256((storage / path).read_bytes()).hexdigest() == entry['outputSha256'], path
     expected.add(path)
     models += entry['models']
-assert len(models) == len(set(models)) == 77
+assert len(models) == len(set(models)) == 78
 for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v['unchangedFiles']) == 91
+assert len(v['unchangedFiles']) == 93
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 43
+assert ids == v['migrationIds'] and len(ids) == 44
 assert ids[0] == '20261012082319_ExternalTestBaseline'
+# 通知設定拡張：差分記録・新表・新列・CHECK・既定値（既存行は90／On／NULL）
+change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddNotificationPreferences')]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] in ids
+mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddNotificationPreferences.cs'))
+for needle in ['"UserNotificationPreferences"', 'defaultValue: 90', 'defaultValue: "On"', 'name: "ForceReason"', 'maxLength: 200',
+               'CK_ServiceSettings_DeliveryRetentionDays', '>= -1', "IN ('Off','On','Forced')",
+               'CK_ManualNotificationOperation_ForceReason', 'CK_UserNotificationPreference_Version', 'CK_UserNotificationPreference_Flags',
+               'ReferentialAction.Restrict']:
+    assert needle in mig, needle
+assert 'AspNetUserPasskeys' not in mig and 'DropTable(\n                name: "AspNet' not in mig
 # 独立した保存モデルは不変。製品参照は明示モードと起動保全の先でのみ使用する。
 program=(root/'src/Sem.Web/Program.cs').read_text()
 assert 'ProductSettings.Load(Environment.GetEnvironmentVariable)' in program
 assert 'product is null ? null : await ProductStorage.OpenAsync(product)' in program
 assert 'SqliteStorageInitializer.InitializeAsync' not in program
-print('保存基盤: 77モデル・43有効migration・元の91ファイルを保持。実接続は明示配置・起動保全の先だけ。')
+print('保存基盤: 78モデル・44有効migration・保存ファイル93件を保持。実接続は明示配置・起動保全の先だけ。')

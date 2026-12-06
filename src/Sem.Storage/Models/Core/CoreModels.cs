@@ -8,6 +8,8 @@ public sealed class ServiceSettings
     public string Name { get; set; } = "SEM";
     public string Description { get; set; } = "";
     public long RowVersion { get; set; }
+    // Retention days for finished delivery records (Push, business mail, daily digest): -1 unlimited, 0 keep none, n>=1 days. Deletion job is a later change.
+    public int DeliveryRetentionDays { get; set; } = 90;
 }
 
 public sealed class UserProfile

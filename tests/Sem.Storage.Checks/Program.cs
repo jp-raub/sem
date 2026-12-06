@@ -43,7 +43,7 @@ await Run(async db=>{
  await SqliteStorageInitializer.InitializeAsync(db);
  var known=db.Database.GetMigrations().ToArray();
  Check(known.First()==SqliteStorageInitializer.BaselineId,"既知baseline先頭");
- Check(known.Length==43,"旧43 migrationを全保持");
+ Check(known.Length==44,"旧43 migration＋通知設定拡張の44件を全保持");
  Check((await db.Database.GetAppliedMigrationsAsync()).SequenceEqual(known),"全migration適用");
  await SeedIdentity(db);
  db.RevokedAuthSessions.Add(new Sem.Web.Core.RevokedAuthSession { TokenHash=new string('a',64),UserId="synthetic-user",RevokedAt="2026-01-01T00:00:00Z" });
@@ -60,7 +60,7 @@ await Run(async db=>{
  await Execute(db,"DROP TABLE __EFMigrationsHistory");
  await SqliteStorageInitializer.InitializeAsync(db);
  Check((await db.Users.SingleAsync()).SecurityStamp=="synthetic-security-stamp","履歴なし既知baselineからstamp保持");
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==43,"既知baseline採用後の全migration");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==44,"既知baseline採用後の全migration");
  using var cmd=db.Database.GetDbConnection().CreateCommand();cmd.CommandText="SELECT COUNT(*) FROM AspNetUserPasskeys WHERE UserId='synthetic-user' AND CredentialId=X'010203' AND Data='{\"synthetic\":true}'";
  Check(Convert.ToInt64(await cmd.ExecuteScalarAsync())==1,"baseline更新でpasskeyストア保持");
 });
@@ -84,9 +84,106 @@ try{
  await Run(async db=>{
   await SqliteStorageInitializer.InitializeAsync(db);
   Check((await db.Users.SingleAsync()).Email=="synthetic@example.invalid","隔離コピー更新でメール保持");
-  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==43,"隔離コピーを最新へ更新");
+  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==44,"隔離コピーを最新へ更新");
  },"Data Source="+copy+";Pooling=False");
  var after=SHA256.HashData(await File.ReadAllBytesAsync(original));
  Check(before.SequenceEqual(after),"コピー更新が元DBを変更しない");
 }finally{Directory.Delete(folder,true);}
+
+// 通知設定拡張：直前migrationの合成DBを更新し、追加分以外のschema・行・索引・FKが一致すること。比較は行IDの順序に依存しない。
+async Task<long> Scalar(ApplicationDbContext db,string sql){using var c=db.Database.GetDbConnection().CreateCommand();c.CommandText=sql;return Convert.ToInt64(await c.ExecuteScalarAsync());}
+async Task<List<string[]>> Rows(ApplicationDbContext db,string sql){var list=new List<string[]>();using var c=db.Database.GetDbConnection().CreateCommand();c.CommandText=sql;using var r=await c.ExecuteReaderAsync();while(await r.ReadAsync())list.Add(Enumerable.Range(0,r.FieldCount).Select(i=>r.IsDBNull(i)?"<null>":Convert.ToString(r.GetValue(i),System.Globalization.CultureInfo.InvariantCulture)!).ToArray());return list;}
+async Task<bool> Rejects(ApplicationDbContext db,string sql){try{await Execute(db,sql);return false;}catch(SqliteException){return true;}}
+// 指定値以外のNOT NULL列（既定値なし）には型に応じた合成値を入れる。
+async Task Insert(ApplicationDbContext db,string table,Dictionary<string,string> values){
+ var cols=await Rows(db,"SELECT name,type,\"notnull\",dflt_value FROM pragma_table_info('"+table+"')");
+ var names=new List<string>();var vals=new List<string>();
+ foreach(var c in cols){
+  if(values.TryGetValue(c[0],out var v)){names.Add("\""+c[0]+"\"");vals.Add(v);}
+  else if(c[2]=="1"&&c[3]=="<null>"){names.Add("\""+c[0]+"\"");vals.Add(c[1].ToUpperInvariant().Contains("INT")?"0":"''");}
+ }
+ await Execute(db,"INSERT INTO \""+table+"\" ("+string.Join(",",names)+") VALUES ("+string.Join(",",vals)+")");
+}
+async Task<Dictionary<string,string>> SchemaMap(ApplicationDbContext db)=>(await Rows(db,"SELECT type||':'||name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory')")).ToDictionary(r=>r[0],r=>r[1]);
+string[] NewColumns=["PushMode","ForceReason","DeliveryRetentionDays"];
+// 追加列を除いた全列の行を、列名・行文字列の順序に依存せず比較用に直す。
+async Task<Dictionary<string,string>> TableData(ApplicationDbContext db,IEnumerable<string> tables){
+ var map=new Dictionary<string,string>();
+ foreach(var t in tables){
+  var cols=(await Rows(db,"SELECT name FROM pragma_table_info('"+t+"') ORDER BY name")).Select(r=>r[0]).Where(n=>!NewColumns.Contains(n)).Select(n=>"\""+n+"\"").ToArray();
+  var rows=(await Rows(db,"SELECT "+string.Join(",",cols)+" FROM \""+t+"\"")).Select(r=>string.Join("\u001f",r)).Order(StringComparer.Ordinal);
+  map[t]=string.Join("\n",rows);
+ }
+ return map;
+}
+string FkList(IEnumerable<string[]> rows)=>string.Join("|",rows.Select(r=>string.Join(",",r)));
+await Run(async db=>{
+ const string previous="20261018124439_AddEventIcon";
+ db.GetService<IMigrator>().Migrate(previous);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==43,"更新前は直前migrationまで");
+ await SeedIdentity(db);
+ if(await Scalar(db,"SELECT COUNT(*) FROM ServiceSettings")==0)await Insert(db,"ServiceSettings",new(){["Id"]="1",["Name"]="'合成サイト'",["Description"]="'合成説明'",["RowVersion"]="3"});
+ await Insert(db,"SessionEvents",new(){["Id"]="'synthetic-event'",["Title"]="'合成イベント'",["PhaseKind"]="'Hidden'",["ScheduledDate"]="'2026-01-01'",["CreatedAt"]="'2026-01-01T00:00:00Z'"});
+ await Insert(db,"ManualNotificationOperations",new(){["Id"]="'mno:synthetic'",["EventId"]="'synthetic-event'",["ActorId"]="'synthetic-user'",["RequestHash"]="'"+new string('a',64)+"'",["PreviewFingerprint"]="'"+new string('b',64)+"'",["Subject"]="'件名'",["Body"]="'本文'",["RecipientCount"]="1",["AcceptedAt"]="1800000000"});
+ await Insert(db,"Messages",new(){["Id"]="'"+new string('e',64)+"'",["UserId"]="'synthetic-user'",["Title"]="'件名'",["Body"]="'本文'"});
+ await Insert(db,"ManualNotificationRecipients",new(){["Id"]="'"+new string('e',64)+"'",["PushState"]="'Pending'",["OperationId"]="'mno:synthetic'",["EventId"]="'synthetic-event'",["UserId"]="'synthetic-user'"});
+ var schemaBefore=await SchemaMap(db);
+ var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ var dataBefore=await TableData(db,tablesBefore);
+ const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
+ var fkBefore=FkList(await Rows(db,fkSql));
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==44,"直前から最新へ更新");
+ var schemaAfter=await SchemaMap(db);
+ var changed=new HashSet<string>{"table:ManualNotificationOperations","table:ServiceSettings"};
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).SequenceEqual(new[]{"table:UserNotificationPreferences"}),"追加は新表だけ（索引・表の増減なし）");
+ Check(!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"既存の表・索引を失わない");
+ Check(schemaBefore.Keys.Where(k=>!changed.Contains(k)).All(k=>schemaBefore[k]==schemaAfter[k]),"追加分以外のschema（索引・CHECK・FK含む）が一致");
+ var dataAfter=await TableData(db,tablesBefore);
+ Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"全表の既存列の行が一致（追加列を除く）");
+ Check(dataBefore["ManualNotificationOperations"].Length>0&&dataBefore["ServiceSettings"].Length>0&&dataBefore["ManualNotificationRecipients"].Length>0,"比較対象の合成行が存在");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM ManualNotificationOperations WHERE Id='mno:synthetic' AND PushMode='On' AND ForceReason IS NULL")==1,"既存の任意通知操作行はOn・理由NULL");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM ServiceSettings WHERE Id=1 AND DeliveryRetentionDays=90")==1,"既存のサイト設定は保持日数90");
+ foreach(var t in new[]{"ManualNotificationOperations","ServiceSettings"}){
+  var oldIndexes=schemaBefore.Keys.Count(k=>k.StartsWith("index:")&&(schemaBefore[k]??"").Contains("\""+t+"\""));
+  var newIndexes=schemaAfter.Keys.Count(k=>k.StartsWith("index:")&&(schemaAfter[k]??"").Contains("\""+t+"\""));
+  Check(oldIndexes==newIndexes,t+"の索引数を保持");
+ }
+ Check(FkList((await Rows(db,fkSql)).Where(r=>r[0]!="UserNotificationPreferences"))==fkBefore,"既存FK（Restrict含む）が一致");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0,"外部キー違反なし");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_list('UserNotificationPreferences') WHERE \"table\"='AspNetUsers' AND \"from\"='UserId' AND on_delete='RESTRICT'")==1,"通知設定表→ユーザーはRestrict");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM UserNotificationPreferences")==0,"行なし＝受信（既存利用者に行を作らない）");
+ var op=new Dictionary<string,string>{["EventId"]="'synthetic-event'",["ActorId"]="'synthetic-user'",["RequestHash"]="'"+new string('a',64)+"'",["PreviewFingerprint"]="'"+new string('b',64)+"'",["Subject"]="'件名'",["Body"]="'本文'",["RecipientCount"]="1",["AcceptedAt"]="1800000001"};
+ Dictionary<string,string> With(string id,string? mode,string? reason){var d=new Dictionary<string,string>(op){["Id"]="'"+id+"'"};if(mode!=null)d["PushMode"]=mode;if(reason!=null)d["ForceReason"]=reason;return d;}
+ async Task<bool> RejectsOp(Dictionary<string,string> d)=>await Rejects(db,"INSERT INTO ManualNotificationOperations ("+string.Join(",",d.Keys)+") VALUES ("+string.Join(",",d.Values)+")");
+ await Insert(db,"ManualNotificationOperations",With("o-default",null,null));
+ Check(await Scalar(db,"SELECT COUNT(*) FROM ManualNotificationOperations WHERE Id='o-default' AND PushMode='On' AND ForceReason IS NULL")==1,"PushMode既定On・理由NULL");
+ await Insert(db,"ManualNotificationOperations",With("o-off","'Off'",null));
+ await Insert(db,"ManualNotificationOperations",With("o-forced","'Forced'","'訓練のため全員へ送る'"));
+ await Insert(db,"ManualNotificationOperations",With("o-forced200","'Forced'","'"+new string('あ',200)+"'"));
+ Check(await Scalar(db,"SELECT COUNT(*) FROM ManualNotificationOperations WHERE PushMode IN ('Off','Forced')")==3,"Off・Forced（理由あり・200字）を許可");
+ Check(await RejectsOp(With("o-bad1","'Always'",null)),"PushModeの不正値を拒否");
+ Check(await RejectsOp(With("o-bad2","'Forced'",null)),"Forced＋理由なしを拒否");
+ Check(await RejectsOp(With("o-bad3","'Forced'","'   '")),"Forced＋空白だけの理由を拒否");
+ Check(await RejectsOp(With("o-bad4","'Forced'","'"+new string('あ',201)+"'")),"Forced＋201字の理由を拒否");
+ Check(await RejectsOp(With("o-bad5","'On'","'理由'")),"On＋理由ありを拒否");
+ Check(await RejectsOp(With("o-bad6","'Off'","''")),"Off＋空文字の理由を拒否");
+ foreach(var bad in new[]{"-2","-100"})Check(await Rejects(db,"UPDATE ServiceSettings SET DeliveryRetentionDays="+bad),"保持日数"+bad+"を拒否");
+ foreach(var ok in new[]{"-1","0","90","2000000000"}){await Execute(db,"UPDATE ServiceSettings SET DeliveryRetentionDays="+ok);Check(await Scalar(db,"SELECT DeliveryRetentionDays FROM ServiceSettings")==long.Parse(ok),"保持日数"+ok+"を許可");}
+ await Execute(db,"UPDATE ServiceSettings SET DeliveryRetentionDays=90");
+ const string pref="INSERT INTO UserNotificationPreferences (UserId,ManualPushOptedOut,DailyDigestOptedOut,Version,ChangedAt) VALUES ";
+ Check(await Rejects(db,pref+"('synthetic-user',0,0,0,1)"),"通知設定Version0を拒否");
+ Check(await Rejects(db,pref+"('synthetic-user',2,0,1,1)"),"通知設定の真偽値2を拒否");
+ Check(await Rejects(db,pref+"('synthetic-user',0,2,1,1)"),"日次ダイジェストの真偽値2を拒否");
+ Check(await Rejects(db,pref+"('no-such-user',0,0,1,1)"),"存在しない利用者への通知設定を拒否");
+ await Execute(db,pref+"('synthetic-user',1,0,1,1800000002)");
+ Check(await Rejects(db,pref+"('synthetic-user',0,0,1,1)"),"利用者ごとに1行（主キー）");
+ Check(await Rejects(db,"DELETE FROM AspNetUsers WHERE Id='synthetic-user'"),"通知設定を持つ利用者の削除はRestrict");
+ // 既存サービスと同じ形（PushModeを指定しない）のEF経由INSERTで既定Onになる。
+ db.Set<Sem.Web.Core.ManualNotificationOperation>().Add(new Sem.Web.Core.ManualNotificationOperation{Id="o-ef",EventId="synthetic-event",ActorId="synthetic-user",RequestHash=new string('c',64),PreviewFingerprint=new string('d',64),Subject="EF",Body="本文",RecipientCount=1,AcceptedAt=1800000003});
+ await db.SaveChangesAsync();
+ Check(await Scalar(db,"SELECT COUNT(*) FROM ManualNotificationOperations WHERE Id='o-ef' AND PushMode='On' AND ForceReason IS NULL")==1,"EF経由の既存形INSERTはOn・理由NULL");
+ var fingerprint=await Fingerprint(db);await SqliteStorageInitializer.InitializeAsync(db);
+ Check(await Fingerprint(db)==fingerprint,"更新後の再初期化で全schema・全行が不変");
+});
 Console.WriteLine(JsonSerializer.Serialize(new{checks,scope="合成メモリDBの互換・保護検証。実DB・実鍵・実認証・PostgreSQLの検証ではない。"},new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));

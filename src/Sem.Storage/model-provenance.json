@@ -34,7 +34,7 @@
         "ProfileImage"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "ea196ea50eb62ff91e68a296e70ca4784ff2acc23dfca31f7778adefe3c12ccc"
+      "outputSha256": "c6be8156c0c30db935f41303ee42a4794d1a8a700c993fe856fc9234be2a8441"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -161,7 +161,7 @@
         "ManualNotificationRecipient"
       ],
       "output": "Models/Core/ManualNotifications.cs",
-      "outputSha256": "b39b98cdb3a48432cb0310a4d70f1d9eb1496844dde407df27cd07db4f962263"
+      "outputSha256": "9fd1008c4f84d3c7a76481ae366b432d126a8bf0cfd2bf17e4c527d8ad20bfb0"
     },
     {
       "source": "Core/NotificationReservations.cs",
@@ -188,10 +188,11 @@
       "source": "Core/PartStartPreferences.cs",
       "sha256": "90e0e801401d718b838a5127091ef1d3d3deb088ee35bc1252b300fa95385b8a",
       "models": [
-        "PartStartPreference"
+        "PartStartPreference",
+        "UserNotificationPreference"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "bee5aa4df755d6e97ed4988438776d0fd4ec09687148dbaf0cead303261ba175"
+      "outputSha256": "fd3f9fb32189f828339510eacf89fef88fbe36374ce9c7758c518159e7204d79"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -331,7 +332,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "7406773435c94e3c081504dbd1ece777715b4a8ca83610f1a77ae572aaa75878"
+      "sha256": "1b2af5181fda8534a7fe0bb603c4b7e7018b79eddaa0de49a9bf4742d81faa68"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -774,9 +775,19 @@
       "sha256": "8a0f5e2edd14bde11e1195222e0ed285fb49bd28dd4011bc61f19232a57102ef"
     },
     {
+      "path": "Data/Migrations/20261206073847_AddNotificationPreferences.Designer.cs",
+      "source": "Data/Migrations/20261206073847_AddNotificationPreferences.Designer.cs",
+      "sha256": "5a3643ccfac35e2c9ca45aff3892c425ebff445c0ab558f05d171cfdaf7b411f"
+    },
+    {
+      "path": "Data/Migrations/20261206073847_AddNotificationPreferences.cs",
+      "source": "Data/Migrations/20261206073847_AddNotificationPreferences.cs",
+      "sha256": "de42678a29c4dba81c90f9f8e25097cc4b795078a972c4d97ddad161da13a70a"
+    },
+    {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "3c2efe55c72086f26be63f03bf261ccb8459cb46b022336a13fcc67bc6ed873a"
+      "sha256": "2f43e4f53ffc4eedaf963b0b32edd1b6d313a9426da18390d9f86ddf3e4268d4"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -827,6 +838,26 @@
     "20261017170050_AddEventLocationUrl",
     "20261017172412_AddEventDescriptionFormat",
     "20261017174741_AddEventHeaderImage",
-    "20261018124439_AddEventIcon"
+    "20261018124439_AddEventIcon",
+    "20261206073847_AddNotificationPreferences"
+  ],
+  "postBaselineChanges": [
+    {
+      "migration": "20261206073847_AddNotificationPreferences",
+      "reason": "通知設定拡張の保存基盤。挙動を変えない列・表の追加のみ（利用する実装は後続PR）。",
+      "added": [
+        "表 UserNotificationPreferences（利用者ごとの任意Push・日次ダイジェストのオプトアウト。行なし＝受信）",
+        "列 ManualNotificationOperations.PushMode（Off/On/Forced、既存行は On）",
+        "列 ManualNotificationOperations.ForceReason（Forced のときだけ必須の実行理由1〜200字、それ以外はNULL。既存行はNULL）",
+        "列 ServiceSettings.DeliveryRetentionDays（既定90、-1以上の整数。-1=無制限、0=残さない、1以上=日数。既存行は90）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartStartPreferences.cs",
+        "Models/Core/ManualNotifications.cs",
+        "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    }
   ]
 }

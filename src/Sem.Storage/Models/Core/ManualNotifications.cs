@@ -19,6 +19,10 @@ public sealed class ManualNotificationOperation
     public string Body { get; set; } = "";
     public int RecipientCount { get; set; }
     public long AcceptedAt { get; set; }
+    // Off / On / Forced. Fixed at acceptance like the rest of the operation. Existing rows are On.
+    public string PushMode { get; set; } = "On";
+    // Required evidence text when PushMode is Forced (1-200 chars after trim); null otherwise. Audits keep kind+id only, so the text lives only here.
+    public string? ForceReason { get; set; }
 }
 
 public sealed class ManualNotificationRecipient

@@ -32,6 +32,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<PasskeyDeletionProof> PasskeyDeletionProofs => Set<PasskeyDeletionProof>();
     public DbSet<RevokedAuthSession> RevokedAuthSessions => Set<RevokedAuthSession>();
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
+    public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
     public DbSet<EventHeaderImage> EventHeaderImages => Set<EventHeaderImage>();
     public DbSet<ProfileImage> ProfileImages => Set<ProfileImage>();
@@ -206,7 +207,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_ManualNotificationOperation_Hashes", "length(\"RequestHash\")=64 AND length(\"PreviewFingerprint\")=64");
             t.HasCheckConstraint("CK_ManualNotificationOperation_Text", "length(trim(\"Subject\")) BETWEEN 1 AND 80 AND length(trim(\"Body\")) BETWEEN 1 AND 2000");
             t.HasCheckConstraint("CK_ManualNotificationOperation_Count", "\"RecipientCount\">0");
+            t.HasCheckConstraint("CK_ManualNotificationOperation_PushMode", "\"PushMode\" IN ('Off','On','Forced')");
+            t.HasCheckConstraint("CK_ManualNotificationOperation_ForceReason", "(\"PushMode\"='Forced' AND \"ForceReason\" IS NOT NULL AND length(trim(\"ForceReason\")) BETWEEN 1 AND 200) OR (\"PushMode\"<>'Forced' AND \"ForceReason\" IS NULL)");
         });
+        b.Entity<ManualNotificationOperation>().Property(x => x.PushMode).HasDefaultValue("On");
+        b.Entity<ManualNotificationOperation>().Property(x => x.ForceReason).HasMaxLength(200);
         b.Entity<ManualNotificationRecipient>().HasOne<ManualNotificationOperation>().WithMany().HasForeignKey(x => new { x.EventId, x.OperationId }).HasPrincipalKey(x => new { x.EventId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ManualNotificationRecipient>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ManualNotificationRecipient>().HasOne<Message>().WithMany().HasForeignKey(x => x.Id).OnDelete(DeleteBehavior.Restrict);
@@ -293,6 +298,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_PartStartPreference_Enabled","\"Enabled\" IN (0,1)");
             t.HasCheckConstraint("CK_PartStartPreference_Part","length(\"PartId\") BETWEEN 1 AND 100");
         });
+        b.Entity<UserNotificationPreference>().HasKey(x=>x.UserId);
+        b.Entity<UserNotificationPreference>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<UserNotificationPreference>().Property(x=>x.Version).IsConcurrencyToken();
+        b.Entity<UserNotificationPreference>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<UserNotificationPreference>().ToTable("UserNotificationPreferences",t=>{
+            t.HasCheckConstraint("CK_UserNotificationPreference_Version","\"Version\">0");
+            t.HasCheckConstraint("CK_UserNotificationPreference_Flags","\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1)");
+        });
         b.Entity<NotificationScheduleState>().HasKey(x=>x.EventId);
         b.Entity<NotificationScheduleState>().Property(x=>x.Version).IsConcurrencyToken();
         b.Entity<NotificationScheduleState>().HasOne<SessionEvent>().WithOne().HasForeignKey<NotificationScheduleState>(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
@@ -332,7 +345,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<RevokedAuthSession>().HasKey(x => x.TokenHash);
         b.Entity<RevokedAuthSession>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
-        b.Entity<ServiceSettings>().ToTable("ServiceSettings", t => t.HasCheckConstraint("CK_ServiceSettings_Id", "\"Id\" = 1"));
+        b.Entity<ServiceSettings>().ToTable("ServiceSettings", t => {
+            t.HasCheckConstraint("CK_ServiceSettings_Id", "\"Id\" = 1");
+            t.HasCheckConstraint("CK_ServiceSettings_DeliveryRetentionDays", "\"DeliveryRetentionDays\" >= -1");
+        });
+        b.Entity<ServiceSettings>().Property(x => x.DeliveryRetentionDays).HasDefaultValue(90);
         b.Entity<ServiceSettings>().Property(x => x.RowVersion).IsConcurrencyToken();
         b.Entity<UserProfile>().HasKey(x => x.UserId);
         b.Entity<UserProfile>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);

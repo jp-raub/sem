@@ -9,3 +9,8 @@ public sealed class PartStartPreference {
  public string EventId {get;set;}=""; public string UserId {get;set;}=""; public string PartId {get;set;}="";
  public bool Enabled {get;set;} public long Version {get;set;} public long ChangedAt {get;set;} public long?ArmedAt{get;set;} public long?ArmedProgressVersion{get;set;}
 }
+
+// Personal opt-out of optional notifications. No row means the user receives both (opt-out model).
+public sealed class UserNotificationPreference {
+ public string UserId {get;set;}=""; public bool ManualPushOptedOut {get;set;} public bool DailyDigestOptedOut {get;set;} public long Version {get;set;} public long ChangedAt {get;set;}
+}
