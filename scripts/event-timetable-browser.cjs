@@ -292,7 +292,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await untamper();
  };
  await reject409('registered-part', '登録者がいるパートはOFFにできません', b => { const r = b.rows.find(x => x.title === '曲アルファ'); r.parts = r.parts.filter(x => x !== D1.Vo); });
- await reject409('registered-song', '登録者がいる曲は削除できません', b => { const r = b.rows.find(x => x.title === '曲アルファ'); b.rows = b.rows.filter(x => x !== r); b.deleted.push(r.id); });
+ await reject409('registered-song', '登録者がいる曲は、理由を付けないと削除できません', b => { const r = b.rows.find(x => x.title === '曲アルファ'); b.rows = b.rows.filter(x => x !== r); b.deleted.push(r.id); });
  const regPosts = ttPosts();
  await page.locator('#commit-edit').click(); await savedWait('タイムテーブルを保存しました');
  check(ttPosts() === regPosts + 1 && tparts(E1).some(r => r.Name === SECRET + '保護検査') && sparts(E1).some(p => p.Id === voSlot.Id && p.AssignedUserId === ME), '登録済みの枠を保ったまま、他の変更は保存できる（割当は不変）');

@@ -291,11 +291,59 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(await page.locator('.cell.occupied[data-slot]').count() === 4, '担当管理者になると編集モードで解除UIが出る');
  await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
 
+ // ================= 5b. 登録者がいる曲の理由付き削除（タイムテーブルの編集→保存の連鎖。解除は同じ保存要求の中でサーバーが行う） =================
+ const rowOf = t => page.locator('.row-title-edit', { hasText: new RegExp('(^|\\s)' + t + '$') }).first();
+ const songDraft = () => page.locator('[data-song-release]').allTextContents();
+ const T8 = NAME + '８';
+ const s8 = await mkSet(T8, { admins: [ME] });
+ await enter(s8.E, T8);
+ const w8 = writes.length, g8 = guard(s8.E), songs8 = () => rows('SELECT Title, DeletedAt FROM Songs WHERE EventId = ? ORDER BY Title', s8.E);
+ await rowOf('A').click(); await page.waitForSelector('#delete-modal-row');
+ check(await page.locator('#delete-modal-row').isEnabled() && (await page.locator('#dialog-body').textContent()).includes('理由を入力して削除します') && !(await page.locator('#dialog-body').textContent()).includes('未接続'), '登録者がいる曲の削除ボタンは有効で、理由を付けて削除すると案内する（未接続とは書かない）');
+ await page.locator('#delete-modal-row').click(); await page.waitForSelector('#dialog-body [name=reason]');
+ check(await dialogOpen() && await page.locator('#dialog-title').textContent() === '登録者のある曲を削除' && (await page.locator('#dialog-body').textContent()).includes('登録済みユーザーへの変更理由を入力してください。') && (await page.locator('#dialog-body label').textContent()).includes('理由（必須）'), '理由モーダルは採用mockの題・文言');
+ await page.locator('#modal-submit').click();
+ check(await dialogOpen() && await modalError() === '理由を入力してください。', '理由が空なら「理由を入力してください。」で閉じない');
+ await page.locator('#dialog-body [name=reason]').fill('あ'.repeat(501)); await page.locator('#modal-submit').click();
+ check(await dialogOpen() && (await modalError()).includes('500文字以内') && !(await modalError()).includes('あああ'), '501文字は固定文言で拒否（入力値をエコーしない）');
+ await page.locator('#dialog-body [name=reason]').fill(REASON1); await page.locator('#modal-submit').click(); await closed();
+ await page.waitForSelector('[data-song-release]');
+ const draft8 = (await songDraft()).join('|');
+ check((await songDraft()).length === 1 && draft8.includes('曲「A」の削除') && draft8.includes('登録解除 2枠') && draft8.includes(REASON1) && !draft8.includes(NAME) && await page.locator('#timetable-section .row-title-edit').count() === 2, '下書きに「曲Aの削除（登録解除2枠・理由）」を出し、行は一覧から外れる（名前は出さない）');
+ check(writes.length === w8 && guard(s8.E) === g8 && (await dirtyText()).includes('タイムテーブルに未保存'), '下書きにしただけでは通信せず、保存もしない');
+ // 取り消すと行が元の位置へ戻る。
+ await page.locator('[data-song-release-undo]').click();
+ check(await page.locator('[data-song-release]').count() === 0 && await page.locator('#timetable-section .row-title-edit').count() === 3 && (await page.locator('#timetable-section .row-title-edit').first().textContent()).trim().endsWith('A') && !(await dirtyText()).includes('タイムテーブルに未保存'), '取り消すと行が元の位置へ戻り、未保存でなくなる');
+ await rowOf('A').click(); await page.waitForSelector('#delete-modal-row'); await page.locator('#delete-modal-row').click(); await page.waitForSelector('#dialog-body [name=reason]');
+ await page.locator('#dialog-body [name=reason]').fill(REASON1); await page.locator('#modal-submit').click(); await closed(); await page.waitForSelector('[data-song-release]');
+ await budget(2); await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => (document.querySelector('#edit-status')?.textContent || '').includes('タイムテーブルを保存しました') && document.querySelector('#commit-edit').disabled);
+ await page.waitForFunction(() => document.querySelectorAll('.cell.occupied[data-slot]').length === 2 && !document.querySelector('[data-song-release]')); // 保存後の再取得（最新の登録）を待ってから数える
+ const o8 = ops(s8.E);
+ check(owner(s8.m['A/Vo']) === null && owner(s8.m['A/Gt']) === null && owner(s8.m['B/Vo']) === 'rel-u1' && owner(s8.m['B/Gt']) === 'rel-u3' && songs8().some(x => x.Title === 'A' && x.DeletedAt) && songs8().filter(x => !x.DeletedAt).length === 2, '保存で、曲Aの全パート枠が解除され曲が削除される（他の曲の登録は不変）');
+ check(o8.length === 2 && o8.every(o => o.Kind === 'Release' && o.Reason === REASON1 && o.ActorId === ME) && o8.map(o => o.SubjectId).sort().join() === 'rel-u1,rel-u2', '解除の操作記録は対象者ごとに1件・理由つき');
+ check(seqOf(w8).join() === 'timetable' && await page.locator('[data-song-release]').count() === 0 && await page.locator('.cell.occupied[data-slot]').count() === 2 && !(await statusText()).includes(NAME) && !(await statusText()).includes(REASON1), '送信は保存要求1本だけ（別の解除要求は出さない）。保存後は下書きが消え、最新の登録が表示される');
+ await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
+
+ // 登録者が画面と違う（別の人が先に登録し直した）：サーバーが全件拒否し、何も削除・解除しない。理由つきの下書きは破棄し、再取得を促す。
+ const T9 = NAME + '９';
+ const s9 = await mkSet(T9, { admins: [ME] });
+ await enter(s9.E, T9);
+ await assignTo(s9.E, s9.m['A/Vo'], 'rel-u3'); // 画面（rel-u1が登録者）の裏で、登録者が入れ替わる
+ await rowOf('A').click(); await page.waitForSelector('#delete-modal-row'); await page.locator('#delete-modal-row').click(); await page.waitForSelector('#dialog-body [name=reason]');
+ await page.locator('#dialog-body [name=reason]').fill(REASON2); await page.locator('#modal-submit').click(); await closed(); await page.waitForSelector('[data-song-release]');
+ const g9 = guard(s9.E); await budget(2);
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => (document.querySelector('#edit-status')?.textContent || '').includes('何も削除・解除していません'));
+ check(guard(s9.E) === g9 && owner(s9.m['A/Vo']) === 'rel-u3' && owner(s9.m['A/Gt']) === 'rel-u2' && rows('SELECT DeletedAt FROM Songs WHERE EventId = ? AND Title = \'A\'', s9.E)[0].DeletedAt === null, '登録者が画面と違えば全件拒否の409で、何も解除・削除しない（DB不変）');
+ check(await page.locator('[data-song-release]').count() === 0 && (await dirtyText()).includes('タイムテーブルに未保存') && await page.locator('#timetable-reload').isVisible() && !(await statusText()).includes(REASON2), '理由つきの下書きは破棄し、削除の下書きは保ったまま再取得を促す（理由・名前を出さない）');
+ await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
+
  // ================= 6. 画面・通信・端末ストレージ・未接続表示 =================
  const everything = bodies.join('\n') + answers.join('\n') + logs.join('\n');
  check(!everything.includes('example.invalid') && !/rel-u\d@|rel-w\d@/.test(everything) && !logs.join('\n').includes('合成理由') && !logs.join('\n').includes(NAME), '送信本文・応答・画面のログにメール・名前・理由を出さない');
  check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ（下書き・理由を端末へ保存しない）');
- check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏枠の解除と観覧申込みの削除（理由つき）') && t.includes('監査ログの閲覧まで接続済み') && t.includes('管理者による代理登録') && t.includes('登録者がいる曲の理由付き削除') && t.includes('通知') && t.includes('まだ接続していません') && !t.includes('登録の解除・設問回答だけ')), '案内文は解除を接続済みへ移し、代理登録・登録者がいる曲の理由付き削除・通知・コメントのみ投稿を未接続と明示する');
+ check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏枠の解除と観覧申込みの削除（理由つき）') && t.includes('監査ログの閲覧まで接続済み') && t.includes('管理者による代理登録') && t.includes('登録者がいる曲の理由付き削除、イベント監査ログの閲覧まで接続済み') && !t.includes('代理登録・登録者がいる曲の理由付き削除') && t.includes('通知') && t.includes('まだ接続していません') && !t.includes('登録の解除・設問回答だけ')), '案内文は解除を接続済みへ移し、代理登録・登録者がいる曲の理由付き削除・通知・コメントのみ投稿を未接続と明示する');
  check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && !t.includes('設問回答だけの更新') && !t.includes('コメントのみの投稿') && t.includes('代理登録') && !t.includes('登録の解除・')), '登録欄の未接続一覧は実態に合う');
  check(errors.length === 0, '登録の解除UIの検査中にクライアント例外なし');
 }

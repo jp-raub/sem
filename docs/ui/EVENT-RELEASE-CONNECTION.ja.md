@@ -5,7 +5,7 @@
 ## 範囲
 
 - **含む**：`POST /api/ui/events/{id}/releases` 1本（演奏枠の解除・観覧申込みの削除）。詳細の読取DTOの末尾への `managedSpectators`（管理者だけ）。監査ログの表示名2件。
-- **含まない（未接続）**：管理者による代理登録／登録者がいる曲の理由付き削除／通知（登録・解除メールはWP25 PR⑩で追加した。解除した本人へ理由つきで1通積む。[接続書](BUSINESS-MAIL-CONNECTION.ja.md)）／本人の自己解除（作らない）。UIはPR④で接続済み（編集モードの下書き・理由モーダル・保存の連鎖）。
+- **含まない（未接続）**：管理者による代理登録／通知（登録者がいる曲の理由付き削除は、解除の書込み部 `EventReleaseService.ApplyAsync` を共有してタイムテーブル保存へ接続した。[タイムテーブル](EVENT-TIMETABLE-CONNECTION.ja.md#登録者がいる曲の理由付き削除)）（登録・解除メールはWP25 PR⑩で追加した。解除した本人へ理由つきで1通積む。[接続書](BUSINESS-MAIL-CONNECTION.ja.md)）／本人の自己解除（作らない）。UIはPR④で接続済み（編集モードの下書き・理由モーダル・保存の連鎖）。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**）：`SongParts`・`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`（`Kind` の `Release`・`RemoveSpectator`、`Reason` ≦500字は既存のCHECK）・`Audits`。`Sem.Storage` は変更しない。
 - 新規 `Runtime/EventReleaseService.cs`・`EventReleaseEndpoints.cs`。サービスは `EventCreationEndpoints` の登録（`AddScoped<EventReleaseService>`）、エンドポイントは `MapSemEventRelease()`（`MapSemEventOverview` から登録）。**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
 
