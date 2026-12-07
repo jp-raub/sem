@@ -18,7 +18,7 @@
 - **権限（毎回DB）**：通常セッション（限定Cookieは403）を再確認（有効・メール確認済み・SecurityStamp・失効。未認証・失効・停止中は401）し、全体管理者（`IsAdmin`）または当該イベントの担当管理者だけが使える。一般利用者・他イベントの担当・存在しないイベントは**区別せず同じ本文・同じヘッダーの404**。読取は1つの読取専用スナップショットの中で行う。
 - **対象行**：`Audits.EntityId` が (a) 当該イベントのID、(b) `<イベントID>/…`（担当管理者の割当。`<イベントID>/<利用者ID>`）、(c) 当該イベントのフェーズ・タイムパート（`TimeParts`）・曲（`Songs`）・設問（`EventQuestions`）のID（**論理削除済みを含む**）。(c) は相関副問い合わせで、IDの列挙もパラメーターの個数制限も無い。他イベントの行は混ざらない。
 - **前方一致はLIKEを使わない**：`EntityId >= "<イベントID>/" AND < "<イベントID>0"`（BINARY照合の順序比較。`/` の次の文字が `0`）。ID中の `%`・`_` がワイルドカードにならず、大文字小文字の違うIDも一致しない（LIKEのエスケープより単純で、取り違えが構造的に起きない）。値はすべてパラメーター化。
-- **並び・上限**：`At` の降順、同時刻は `Id` の降順。最大100件（101件目があれば `truncated: true`）。ページ送りは無い。
+- **並び・上限**：`At` の降順、同時刻は **`rowid` の降順（同じ秒なら後に書かれた行が先）**。`Audits.At` は秒精度で `Id` はランダムGUID／ハッシュ（`evt:`・`evp:` 等）のため、`Id` では同一秒の行の並びと「先頭100件に入る行」が実行ごとに不定だった。保存モデル・migrationは変えず、この1本の取得だけ生SQL（`Database.SqlQuery`。値はすべてパラメーター、LIKEは使わない。`ORDER BY At DESC, rowid DESC LIMIT 101`）で行う。SQLiteの `Audits` は `rowid` を持つ表（`WITHOUT ROWID` ではない）。将来PostgreSQL等へ切り替えるときは、このSQLを挿入順の列（identity／sequence）での並びへ置き換える（保存モデルの変更が要るため、そのときのmigrationで行う）。最大100件（101件目があれば `truncated: true`）。ページ送りは無い。
 - **返す項目**：`at`（UTCのISO 8601）・`actorDisplayName`（**現在の**表示名。ユーザーが存在しない・空は「不明なユーザー」）・`entityKind`・`entityLabel`・`action`・`detail`（nullable string。N04の第1段階）だけ。**メール・EntityId・操作者IDは返さない**。`detail` は `Audits.Detail`（サーバーが組み立てた短い要約）を読取時にも防御して返す（制御文字・書式文字・行／段落区切りを除き、前後の空白を除いて1000字までに切り詰め、空になれば null）。
 - **entityKind／entityLabel**：イベント＝イベント名、`<イベントID>/<利用者ID>`＝「担当管理者」＋その利用者の現在の表示名、フェーズ／タイムパート／曲／設問＝その種別＋現在の名称（設問は文面）。論理削除済みは固定文言「削除済みのフェーズ」等（旧名・旧文を出さない）。長い名称は40字で省略する。該当が見つからない行（物理削除済み等）は「その他」＋「削除済み」。
 - **action**：コードに実在する `Audits.Action`（`EventCreated`・`EventOverviewSaved`・`TimetableSettingsUpdated`・`TimePartAdded`／`Edited`／`Moved`／`Deleted`・`SongPartsChanged`・`PhaseActivated`／`Edited`／`Deleted`／`AutoEvaluated`・`EventQuestionUpdated`／`EnabledChanged`／`Moved`／`Deleted`／`VisibilityChanged`／`BodyVisibilityChanged`・`EventAdminGranted`／`Revoked`）を、固定mockの文言（`management.js` の `actions`）に合わせた日本語ラベルへ対応付ける。未知の値は「その他の操作」。
@@ -44,7 +44,7 @@
 
 ## 検査
 
-- `tests/Sem.EventAdmin.Checks/AuditChecks.cs`（実HTTP経路・合成DB。投入は直接で軽量）：401／限定Cookie403／失効・Stamp不一致・停止中、非担当・一般・不明・他イベントの同一404（本文・ヘッダー）、クエリは400、各行の項目の限定、他イベント・接頭辞違い・大文字小文字違いの非混入、新しい順、全体管理者・担当管理者の閲覧、操作者の現在の表示名・不明なユーザー、現在の名称・論理削除済みの固定文言、未知のActionの「その他の操作」、実際の割当の監査行（`<イベントID>/<利用者ID>`）、メール・内部ID・内容・他イベント名が応答に出ない、IDの `_`・`%` が誤一致しない、130行→100件・`truncated`・ちょうど100行・同時刻の切り捨て順、閲覧が何も書かない・ログへ出ない。
+- `tests/Sem.EventAdmin.Checks/AuditChecks.cs`（実HTTP経路・合成DB。投入は直接で軽量）：401／限定Cookie403／失効・Stamp不一致・停止中、非担当・一般・不明・他イベントの同一404（本文・ヘッダー）、クエリは400、各行の項目の限定、他イベント・接頭辞違い・大文字小文字違いの非混入、新しい順、全体管理者・担当管理者の閲覧、操作者の現在の表示名・不明なユーザー、現在の名称・論理削除済みの固定文言、未知のActionの「その他の操作」、実際の割当の監査行（`<イベントID>/<利用者ID>`）、メール・内部ID・内容・他イベント名が応答に出ない、IDの `_`・`%` が誤一致しない、130行→100件・`truncated`・ちょうど100行・同時刻の切り捨て順（Idはランダム。最初に書いた行が切り捨てられる）・同一秒150行でも後に書いた行が先で直近の行が必ず先頭100件に入り、再読取で同じ並び、閲覧が何も書かない・ログへ出ない。
 - `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN`）の既存stepへ短い節を追加：取得失敗の区画だけ失敗＋再試行・0件文言・編集中の入力を消さない、実サーバーの行の骨格（固定mockの `.audit-scroll`／`.audit-table`・列見出し・5行分の枠）と詳細の固定文言、メール・利用者IDを出さない、GETだけ、demoにAPIが無い、他イベントは404。
 - `scripts/authentication-source-checks.py`：GET 1本・実認証モードだけに登録・LIKE不使用・書込み／メール／ログ無し・応答へ内部IDを入れない・UIの取得と表示。
 

@@ -16,6 +16,8 @@ public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditR
 /// </summary>
 public static class EventAuditReader
 {
+    sealed record AuditRaw(long At, string ActorId, string Action, string EntityId, string? Detail);
+
     public const int Max = 100, DetailMax = 1000;
     public const string UnknownUser = "不明なユーザー", DeletedLabel = "削除済み", OtherAction = "その他の操作";
 
@@ -108,14 +110,20 @@ public static class EventAuditReader
             if (e is null || !user.IsAdmin && !e.Admin) return new(EventAdminAssignStatus.NotFound);
 
             var prefix = eventId + "/"; var upper = eventId + "0"; // '/'(0x2F) の次の文字は '0'(0x30)
-            var found = await db.Audits.AsNoTracking().Where(a =>
-                    a.EntityId == eventId || a.EntityId.CompareTo(prefix) >= 0 && a.EntityId.CompareTo(upper) < 0 ||
-                    db.Phases.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
-                    db.TimeParts.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
-                    db.Songs.Any(p => p.EventId == eventId && p.Id == a.EntityId) ||
-                    db.EventQuestions.Any(p => p.EventId == eventId && p.Id == a.EntityId))
-                .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
-                .Take(Max + 1).Select(a => new { a.At, a.ActorId, a.Action, a.EntityId, a.Detail }).ToListAsync(ct);
+            // 並びは「At の降順 → rowid の降順」（同じ秒なら後に書かれた行が先）。Audits.At は秒精度で Id はランダム／ハッシュのため、Id では決定的な順序にならない。
+            // LINQ では rowid を並べ替えに使えないため、この1本だけ生SQL（値はすべてパラメーター。LIKEは使わない。保存モデル・migrationは変えない）。
+            // 将来のプロバイダー切替（PostgreSQL等）では、ここを挿入順の列（identity／sequence）での並びへ置き換える（docs/ui/EVENT-AUDIT-CONNECTION.ja.md）。
+            var found = await db.Database.SqlQuery<AuditRaw>($"""
+                SELECT a."At" AS "At", a."ActorId" AS "ActorId", a."Action" AS "Action", a."EntityId" AS "EntityId", a."Detail" AS "Detail"
+                FROM "Audits" AS a
+                WHERE a."EntityId" = {eventId} OR (a."EntityId" >= {prefix} AND a."EntityId" < {upper})
+                   OR EXISTS (SELECT 1 FROM "Phases" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                   OR EXISTS (SELECT 1 FROM "TimeParts" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                   OR EXISTS (SELECT 1 FROM "Songs" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                   OR EXISTS (SELECT 1 FROM "EventQuestions" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                ORDER BY a."At" DESC, a.rowid DESC
+                LIMIT {Max + 1}
+                """).ToListAsync(ct);
             var truncated = found.Count > Max;
             if (truncated) found.RemoveAt(Max);
 

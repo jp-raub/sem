@@ -217,14 +217,17 @@ static class AuditChecks
     public static async Task RunLimitAsync(Harness h)
     {
         var mgr = await h.SeedUser("ul-mgr", "上限 担当");
-        await SeedEvent(h, "ul-e1", "上限イベント", mgr); await SeedEvent(h, "ul-e2", "上限の別イベント", mgr); await SeedEvent(h, "ul-e3", "同時刻のイベント", mgr);
+        await SeedEvent(h, "ul-e1", "上限イベント", mgr); await SeedEvent(h, "ul-e2", "上限の別イベント", mgr); await SeedEvent(h, "ul-e3", "同時刻のイベント", mgr); await SeedEvent(h, "ul-e4", "同一秒の多数行", mgr);
         long t = 1_900_000_000;
         await h.Db(async d =>
         {
             for (var i = 0; i < 130; i++) d.Audits.Add(new Audit { Id = $"ul-{i:000}", ActorId = mgr.Id, Action = "EventOverviewSaved", EntityId = "ul-e1", At = t + i });
             for (var i = 0; i < 100; i++) d.Audits.Add(new Audit { Id = $"um-{i:000}", ActorId = mgr.Id, Action = "EventOverviewSaved", EntityId = "ul-e2", At = t + i });
-            // 同時刻の101行：切り捨てられるのは Id が最小の1行（決定的な並び）
-            for (var i = 0; i < 101; i++) d.Audits.Add(new Audit { Id = $"ut-{i:000}", ActorId = mgr.Id, Action = i == 0 ? "EventCreated" : "EventOverviewSaved", EntityId = "ul-e3", At = t });
+            // 同時刻の101行：切り捨てられるのは最初に書いた1行（rowidの降順＝後に書いた行が先。Idの大小には依らない。Idはランダム）。
+            // EFは1回のSaveChanges内の挿入をキー順に並べ替えるため、書いた順を作るには1行ずつ保存する（実運用の監査も操作ごとの別トランザクション）。
+            for (var i = 0; i < 101; i++) { d.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = mgr.Id, Action = i == 0 ? "EventCreated" : "EventOverviewSaved", EntityId = "ul-e3", At = t }); await d.SaveChangesAsync(); }
+            // 同一秒に150行（Idはランダム）。直近の10行だけ別Actionにし、先頭100件に必ず含まれ、書いた順の逆（新しい順）で並ぶことを確かめる。
+            for (var i = 0; i < 150; i++) { d.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = mgr.Id, Action = i >= 140 ? "TimePartAdded" : "EventOverviewSaved", EntityId = "ul-e4", Detail = $"n{i:000}", At = t }); await d.SaveChangesAsync(); }
             await d.SaveChangesAsync();
         });
         var (c, _) = await h.Login(mgr);
@@ -234,6 +237,12 @@ static class AuditChecks
         var r2 = (await c.Get("/api/ui/events/ul-e2/audit")).Json();
         Check(r2.GetProperty("rows").GetArrayLength() == 100 && !r2.GetProperty("truncated").GetBoolean(), "ちょうど100行は100件・truncated=false");
         var r3 = (await c.Get("/api/ui/events/ul-e3/audit")).Json();
-        Check(r3.GetProperty("rows").GetArrayLength() == 100 && r3.GetProperty("truncated").GetBoolean() && r3.GetProperty("rows").EnumerateArray().All(x => x.GetProperty("action").GetString() == "イベント概要変更"), "同時刻の101行は100件・truncated=true・Idが最小の行が切り捨てられる");
+        Check(r3.GetProperty("rows").GetArrayLength() == 100 && r3.GetProperty("truncated").GetBoolean() && r3.GetProperty("rows").EnumerateArray().All(x => x.GetProperty("action").GetString() == "イベント概要変更"), "同時刻の101行は100件・truncated=true・最初に書いた行が切り捨てられる");
+        // 同一秒に150行：先頭100件は書いた順の逆（n149 → n050）。何度読んでも同じ。
+        var r4 = (await c.Get("/api/ui/events/ul-e4/audit")).Json(); var rows4 = r4.GetProperty("rows").EnumerateArray().ToArray();
+        var details4 = rows4.Select(x => x.GetProperty("detail").GetString()).ToArray();
+        Check(rows4.Length == 100 && r4.GetProperty("truncated").GetBoolean() && details4.SequenceEqual(Enumerable.Range(0, 100).Select(i => $"n{149 - i:000}")), "同一秒の150行は後に書いた行が先・先頭100件に直近の行が必ず入る（Idの大小に依らない）");
+        var r4b = (await c.Get("/api/ui/events/ul-e4/audit")).Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("detail").GetString()).ToArray();
+        Check(r4b.SequenceEqual(details4), "同じ読取は何度でも同じ並び");
     }
 }

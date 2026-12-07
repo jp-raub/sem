@@ -639,9 +639,9 @@ static class PhaseChecks
             var auditApi = await m.Get($"/api/ui/events/{E1}/audit");
             var rows = auditApi.Json().GetProperty("rows").EnumerateArray().ToArray();
             var details = rows.Select(r => r.GetProperty("detail").GetString()).Where(x => x is not null).ToList();
-            // 閲覧は新しい順の先頭100件。同一秒の行が多く、同順位の並び（Idの降順）では
-            // 直近の行が入るとは限らない（CIで確認）。特定の行の有無ではなく、返った行の detail の形と秘匿だけを確かめる（個々の文言はDBの検査で確認済み）。
-            Check(auditApi.Code == 200 && rows.Length > 0 && details.Count > 0 && details.All(x => x!.Length is >= 1 and <= 1000) &&
+            // 閲覧は新しい順（同順位は後に書かれた行が先）の先頭100件。同一秒の行が多くても直近の行が必ず含まれる。
+            var latest = "カスタム名称変更：" + new string('あ', 40) + "… → 撤収"; // 直前に書いた行（同一秒でも先頭に来る）
+            Check(auditApi.Code == 200 && rows.Length > 0 && details.Count > 0 && details.FirstOrDefault() == latest && details.All(x => x!.Length is >= 1 and <= 1000) &&
                   !auditApi.Body.Contains(aId) && !auditApi.Body.Contains(mgrEmail),
                   $"監査閲覧APIが detail を返す（内部ID・メールなし）code={auditApi.Code} rows={rows.Length} details={details.Count} aId={auditApi.Body.Contains(aId)} mail={auditApi.Body.Contains(mgrEmail)}");
             Check((await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evp:") && x.Detail != null).Select(x => x.Detail!).ToListAsync())).All(t => t.Length >= 1 && t.Length <= 1000 && t.All(ch => !char.IsControl(ch))), "書かれた Detail は全て1〜1000字・制御文字なし");
