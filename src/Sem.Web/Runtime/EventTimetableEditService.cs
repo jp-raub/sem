@@ -351,6 +351,25 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
     static Abort Conflict(string code, string? current = null) => new(new(EventTimetableStatus.Conflict, CurrentVersion: current, Code: code));
 
     // 反映後の並びで、もとの相対順序を保っている最長の列（LIS）に入らない行を「移動した行」とする（削除・新規は数えない）。
+    /// <summary>Detail：行の種類（曲／進行）ごとの追加・編集・削除の件数と、並べ替え・パート設定・基本設定の有無だけ。曲名・進行名・アーティスト・時間は入れない。</summary>
+    static string? ChangeDetail(bool settingsChanged, IEnumerable<TimePart> added, IEnumerable<TimePart> deleted, IEnumerable<TimePart> edited, bool moved, int partChanges)
+    {
+        var parts = new List<string>();
+        foreach (var (kind, label) in new[] { ("Song", "曲"), ("Transition", "進行") })
+        {
+            var counts = new List<string>();
+            var a = added.Count(p => p.Kind == kind); var e = edited.Count(p => p.Kind == kind); var d = deleted.Count(p => p.Kind == kind);
+            if (a > 0) counts.Add("追加" + a);
+            if (e > 0) counts.Add("編集" + e);
+            if (d > 0) counts.Add("削除" + d);
+            if (counts.Count > 0) parts.Add(label + " " + string.Join("・", counts));
+        }
+        if (moved) parts.Add("並べ替え");
+        if (partChanges > 0) parts.Add("パートON/OFF変更" + partChanges + "曲");
+        if (settingsChanged) parts.Add("基本設定変更");
+        return parts.Count == 0 ? null : AuditDetailText.Summary(parts.ToArray());
+    }
+
     static HashSet<string> Moved(IReadOnlyList<string> oldOrder, IReadOnlyList<string> newOrder)
     {
         var rank = oldOrder.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i, StringComparer.Ordinal);
@@ -557,7 +576,7 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
             db.ChangeTracker.Clear();
         }
 
-        // ---- 監査：操作の事実（イベントIDまたは行ID）だけ。曲名・時間・件数などの内容は書かない。同じコミット。変更が無い保存は書かない。
+        // ---- 監査：操作の事実（イベントIDまたは行ID）と、先頭の行にだけサーバーが組み立てた件数・種別の要約（Detail。N04）。曲名・進行名・時間は書かない。同じコミット。変更が無い保存は書かない。
         var actions = new List<(string Action, string EntityId)>();
         if (settingsChanged) actions.Add((SettingsAction, eventId));
         actions.AddRange(newParts.Select(p => (AddedAction, p.Id)));
@@ -567,8 +586,9 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         actions.AddRange(partChanges.Select(c => (PartsAction, c.Part.Id)));
         if (input.Import is not null) actions.Add((ImportedAction, eventId)); // 取込の事実だけ（内容・件数は書かない）
         var at = now.ToUnixTimeSeconds();
+        var detail = input.Import is null ? ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count) : null; // 取込を含む保存の内容は後続
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventTimetableStatus.Failed));
         db.ChangeTracker.Clear();
 

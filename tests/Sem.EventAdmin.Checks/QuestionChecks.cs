@@ -170,6 +170,7 @@ static class QuestionChecks
             Check(audits.Count == 5 && audits.All(x => x.ActorId == manager.Id && x.At == h.Clock.Now.ToUnixTimeSeconds()) &&
                   audits.Count(x => x.Action == "EventQuestionUpdated") == 3 && audits.Count(x => x.Action == "EventQuestionVisibilityChanged" && x.EntityId == tId) == 1 && audits.Count(x => x.Action == "EventQuestionBodyVisibilityChanged" && x.EntityId == tId) == 1, "監査は操作者・事実・設問ID・時刻だけ（追加3＋公開2）");
             Check(audits.All(x => !JsonSerializer.Serialize(x).Contains("出席") && !JsonSerializer.Serialize(x).Contains("ひとこと")) && audits.Max(x => x.Id.Length) <= 80, "監査へ質問文を書かない・Audit.Idは80字以内");
+            Check(audits.Count(x => x.Detail is not null) == 1 && audits.Single(x => x.Detail is not null).Detail == "設問 追加3", "Detail（N04）は先頭の1行だけで、件数と種別のみ（設問 追加3）：" + string.Join("|", audits.Select(x => x.Detail)));
         });
         Check(Ver(cj) != v0 && Ver(await Ed(m, E1)) == Ver(cj) && (await h.Db(d => d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1))).RowVersion == 1, "版が変わり、成功応答は編集用読取と同じ。SessionEvent.RowVersionは動かない");
 
@@ -254,30 +255,38 @@ static class QuestionChecks
         Check(zeroOut.Code == 200 && zeroOut.Json().GetProperty("questions").GetArrayLength() == 0, "全件を明示的に削除すれば0件にできる（回答が無い設問）");
 
         // ---- 更新：改名・必須・停止・公開設定・並び替え。Actionごとの監査 ----------------------------------------------------
+        var lastDetails = new List<string>();
         async Task<string[]> NewActions(Func<Task<Resp>> act, Resp? expect = null)
         {
             var known = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evq:")).Select(x => x.Id).ToListAsync());
             var r = await act();
             Check(r.Code == 200, "更新は200 " + r.Body);
             v = Ver(r.Json()); ex = Ex(r.Json()); cj = r.Json();
-            return (await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evq:")).ToListAsync())).Where(x => !known.Contains(x.Id)).Select(x => x.Action + "|" + x.EntityId).Order(StringComparer.Ordinal).ToArray();
+            var fresh = (await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evq:")).ToListAsync())).Where(x => !known.Contains(x.Id)).ToList();
+            lastDetails = fresh.Where(x => x.Detail is not null).Select(x => x.Detail!).ToList();
+            return fresh.Select(x => x.Action + "|" + x.EntityId).Order(StringComparer.Ordinal).ToArray();
         }
         c0 = await Counts(h); o0 = await Other(h, E1);
         var act1 = await NewActions(() => m.Post(Path(E1), Req(v, With(Ex(cj), yId, x => x["text"] = "出席しますか（改）"))));
         Check(act1.SequenceEqual([$"EventQuestionUpdated|{yId}"]) && Texts(cj)[0] == "出席しますか（改）", "改名の監査は EventQuestionUpdated のみ");
+        Check(lastDetails.SequenceEqual(["設問 編集1"]), "改名のDetailは件数・種別だけ（設問 編集1。質問文を含まない）：" + string.Join("|", lastDetails));
         var act2 = await NewActions(() => m.Post(Path(E1), Req(v, With(Ex(cj), mId, x => x["disabled"] = true))));
         Check(act2.SequenceEqual([$"EventQuestionEnabledChanged|{mId}"]), "使用停止の監査は EventQuestionEnabledChanged のみ");
+        Check(lastDetails.SequenceEqual(["設問 使用停止1"]), "使用停止のDetail：" + string.Join("|", lastDetails));
         var act3 = await NewActions(() => m.Post(Path(E1), Req(v, With(Ex(cj), mId, x => { x["public"] = true; x["publicText"] = true; }))));
         Check(act3.SequenceEqual([$"EventQuestionBodyVisibilityChanged|{mId}", $"EventQuestionVisibilityChanged|{mId}"]), "集計の公開と本文の公開は別々の監査");
+        Check(lastDetails.SequenceEqual(["設問 公開設定変更1"]), "公開設定のDetailは設問1件につき1回：" + string.Join("|", lastDetails));
         var act4 = await NewActions(() => m.Post(Path(E1), Req(v, With(Ex(cj), mId, x => x["publicText"] = false))));
         Check(act4.SequenceEqual([$"EventQuestionBodyVisibilityChanged|{mId}"]) && cj.GetProperty("questions").EnumerateArray().Single(q => q.GetProperty("id").GetString() == mId).GetProperty("public").GetBoolean(), "本文だけを非公開へ戻しても集計の公開は独立（公開のまま）");
         var act5 = await NewActions(() => m.Post(Path(E1), Req(v, With(Ex(cj), mId, x => { x["public"] = false; x["disabled"] = false; }))));
         Check(act5.SequenceEqual([$"EventQuestionEnabledChanged|{mId}", $"EventQuestionVisibilityChanged|{mId}"]), "集計を非公開へ・再開の監査");
+        Check(lastDetails.SequenceEqual(["設問 再開1・公開設定変更1"]), "再開と公開設定のDetail：" + string.Join("|", lastDetails));
         var act6 = await NewActions(() => m.Post(Path(E1), Req(v, With(Ex(cj), yId, x => x["required"] = false))));
         Check(act6.SequenceEqual([$"EventQuestionUpdated|{yId}"]), "必須の変更は EventQuestionUpdated");
         var before6 = Texts(cj);
         var act7 = await NewActions(() => m.Post(Path(E1), Req(v, Ex(cj).AsEnumerable().Reverse().Cast<object>())));
         Check(act7.SequenceEqual([$"EventQuestionMoved|{E1}"]) && Texts(cj).SequenceEqual(before6.Reverse()), "並び替えは EventQuestionMoved（EntityId＝イベントID）1行・配列順がそのままSortOrder");
+        Check(lastDetails.SequenceEqual(["並べ替え"]), "並べ替えのDetail：" + string.Join("|", lastDetails));
         await h.Db(async d => Check((await d.EventQuestions.AsNoTracking().Where(q => q.EventId == E1 && q.DeletedAt == null).OrderBy(q => q.SortOrder).Select(q => q.SortOrder).ToListAsync()).SequenceEqual([0, 1, 2]), "並び替え後のSortOrderは0..n-1"));
         Check(o0 == await Other(h, E1), "更新を通して概要・版・担当・フェーズは不変");
 
@@ -298,12 +307,14 @@ static class QuestionChecks
         var group = multiAudits.Where(x => x.Id.StartsWith(firstIdPrefix, StringComparison.Ordinal)).ToList();
         Check(group.Count == 4 && group.Select(x => x.Id).Distinct().Count() == 4 && group.Count(x => x.Id.Contains('#')) == 3 &&
               group.Select(x => x.Action).Order(StringComparer.Ordinal).SequenceEqual(["EventQuestionEnabledChanged", "EventQuestionMoved", "EventQuestionUpdated", "EventQuestionUpdated"]), "複数行の監査（接尾辞#nで一意・改名・停止・移動・追加の4行）");
+        Check(group.Count(x => x.Detail is not null) == 1 && group.Single(x => x.Detail is not null).Detail == "設問 追加1・編集1・使用停止1；並べ替え", "複数操作のDetailは先頭の1行だけ：" + string.Join("|", group.Select(x => x.Detail)));
         var newId = IdOf(multi.Json(), "追加した設問");
         cj = multi.Json(); v = Ver(cj); ex = Ex(cj);
         // 冪等：同じ内容の再送は200で何も書かない／内容違いは409 operationId。
         c0 = await Counts(h);
+        var detailsBeforeRetry = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Detail != null).CountAsync());
         var retry = await m.Post(Path(E1), multiBody);
-        Check(retry.Code == 200 && retry.Body == multi.Body && Diff(c0, await Counts(h)) == "", "同じoperationId・同じ内容の再送は200で現在の状態を返し、何も書かない");
+        Check(retry.Code == 200 && retry.Body == multi.Body && Diff(c0, await Counts(h)) == "" && detailsBeforeRetry == await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Detail != null).CountAsync()), "同じoperationId・同じ内容の再送は200で現在の状態を返し、何も書かない（Detailも増えない）");
         var mutated = Req(v, Ex(cj).Cast<object>(), op: multiOp);
         var conflictOp = await m.Post(Path(E1), mutated);
         Check(conflictOp.Code == 409 && Code(conflictOp) == "operationId" && Diff(c0, await Counts(h)) == "", "同じoperationIdで内容違いは409 operationId（何も書かない）");
@@ -380,6 +391,7 @@ static class QuestionChecks
             var row = await d.EventQuestions.AsNoTracking().SingleAsync(q => q.Id == nNow);
             Check(row.DeletedAt is not null && row.EventId == E1, "行は DeletedAt 付きで残る");
             Check(await d.Audits.AsNoTracking().CountAsync(x => x.Action == "EventQuestionDeleted" && x.EntityId == nNow) == 1, "削除の監査 EventQuestionDeleted（EntityId＝設問ID）");
+            Check((await d.Audits.AsNoTracking().SingleAsync(x => x.Action == "EventQuestionDeleted" && x.EntityId == nNow)).Detail == "設問 削除1", "削除のDetail（設問 削除1）");
         });
         Check(ansBefore == await AnsFp(h), "削除でも回答は不変");
         cj = delOk.Json(); v = Ver(cj);
@@ -437,6 +449,10 @@ static class QuestionChecks
         Check(sentinelOk.Code == 200, "（前提）成功");
         foreach (var needle in new[] { Sentinel, "出席しますか", AnswerSentinel, "別の回答" }) Check(!h.Logs.Text.Contains(needle), "ログへ質問文・回答の値を出さない");
         Check(!await h.Db(d => d.Audits.AnyAsync(x => x.Id.Contains(Sentinel) || x.EntityId.Contains(Sentinel) || x.Action.Contains(Sentinel) || x.ActorId.Contains(Sentinel))), "監査へ質問文を書かない");
+        var qDetails = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evq:") && x.Detail != null).Select(x => x.Detail!).ToListAsync());
+        Check(qDetails.Count > 0 && qDetails.All(x => x.StartsWith("設問 ", StringComparison.Ordinal) || x == "並べ替え") && qDetails.All(x => !x.Contains(Sentinel) && !x.Contains("出席") && !x.Contains("ひとこと") && !x.Contains("追加した設問") && !x.Contains('@') && x.Length <= 1000), "Detail（N04）へ設問本文・選択肢の値・メールを書かない");
+        var qAudit = await m.Get($"/api/ui/events/{E1}/audit");
+        Check(qAudit.Code == 200 && qAudit.Json().GetProperty("rows").EnumerateArray().Any(x => x.GetProperty("detail").GetString() == "設問 削除1") && qAudit.Json().GetProperty("rows").EnumerateArray().All(x => x.GetProperty("detail").GetString() is not { } dt || !dt.Contains(Sentinel)), "GET /audit は detail に件数・種別の要約を返す（detailに設問本文は出ない。エンティティ名は既存どおり現在の名称）");
         Check(await h.Db(d => d.Audits.Where(x => x.Id.StartsWith("evq:")).AllAsync(x => x.Action == "EventQuestionUpdated" || x.Action == "EventQuestionEnabledChanged" || x.Action == "EventQuestionMoved" ||
               x.Action == "EventQuestionDeleted" || x.Action == "EventQuestionVisibilityChanged" || x.Action == "EventQuestionBodyVisibilityChanged")), "設問保存の監査はこの6種のActionだけ");
         Check(!sentinelOk.Body.Contains(AnswerSentinel) && !(await m.Get(EditorPath(E1))).Body.Contains(AnswerSentinel), "保存・読取の応答に回答の値を出さない");

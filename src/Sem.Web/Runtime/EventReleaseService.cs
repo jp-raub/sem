@@ -135,7 +135,7 @@ public static class EventReleaseRules
 /// 観覧の条件付き削除 → 参加状態 → 操作記録 → Audits → コミット。途中失敗は全体を巻き戻す。
 /// 既に空いた枠・既にない観覧は項目別 <c>already</c> で、書込みなし。フェーズの制限・人数上限の判定は無い（解除は常にできる）。解除メール（BusinessNotifications。WP25 PR⑩）は、実際に枠を解除した対象者の操作（Kind=Release）ごとに、操作記録と同じトランザクションで1通積む（<see cref="BusinessMailOutbox"/>。観覧の削除・already・全件拒否は積まない。理由は保護したpayloadにだけ入れる）。
 /// 冪等性（migrationなし）：<c>RegistrationOperations.Id = "rel:" + H(操作者|イベント|operationId) + "/" + n</c>（(まとまり, 対象者, 種類)ごとに1行・行0に全項目の結果）。
-/// 変更が1件も無い要求は記録しない。監査には操作の事実（曲ID・イベントID）だけを書き、理由・名前は書かない。
+/// 変更が1件も無い要求は記録しない。監査には操作の事実（曲ID・イベントID）と、Detail＝対象の区別（枠の解除／観覧申込みの削除）と理由（100字まで）だけを書き、対象者の名前・メールは書かない。
 /// </summary>
 public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
@@ -308,12 +308,19 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
             if (await db.EventParticipantStates.Where(x => x.EventId == eventId && x.UserId == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct) == 0)
                 db.EventParticipantStates.Add(new EventParticipantState { EventId = eventId, UserId = userId, RowVersion = 1 });
 
-        // 10 監査（操作の事実だけ。理由・名前・パート名は書かない）。同じコミット。
+        // 10 監査（操作の事実と、Detail＝対象の区別と理由だけ。理由は制御文字を除き100字まで。対象者の名前・メール・内部ID・パート名は書かない）。同じコミット。
+        var slotNote = new Dictionary<string, string>(StringComparer.Ordinal); var spectatorNote = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var batch in input.Batches)
+        {
+            var cleaned = AuditDetailText.Reason(batch.Reason);
+            foreach (var x in batch.Slots) slotNote.TryAdd(x.SlotId, AuditDetailText.Summary("枠の解除：理由＝" + cleaned));
+            foreach (var u in batch.Spectators) spectatorNote.TryAdd(u, AuditDetailText.Summary("観覧申込みの削除：理由＝" + cleaned));
+        }
         var a = 0;
         foreach (var slotId in slotOutcome.Where(x => x.Value == Released).Select(x => x.Key).Order(StringComparer.Ordinal))
-            db.Audits.Add(new Audit { Id = prefix + "#" + a++, ActorId = me, Action = ReleasedAction, EntityId = songOf[slotId], At = at });
+            db.Audits.Add(new Audit { Id = prefix + "#" + a++, ActorId = me, Action = ReleasedAction, EntityId = songOf[slotId], Detail = slotNote[slotId], At = at });
         foreach (var userId in spectatorOutcome.Where(x => x.Value == Removed).Select(x => x.Key).Order(StringComparer.Ordinal))
-            db.Audits.Add(new Audit { Id = prefix + "#" + a++, ActorId = me, Action = RemovedAction, EntityId = eventId, At = at });
+            db.Audits.Add(new Audit { Id = prefix + "#" + a++, ActorId = me, Action = RemovedAction, EntityId = eventId, Detail = spectatorNote[userId], At = at });
         var expectedWrites = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expectedWrites) throw new Abort(new(EventReleaseStatus.Failed));
         db.ChangeTracker.Clear();

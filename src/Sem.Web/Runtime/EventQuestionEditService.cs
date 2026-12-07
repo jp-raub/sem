@@ -260,6 +260,7 @@ public sealed class EventQuestionEditService(ApplicationDbContext db, TimeProvid
         var created = new List<EventQuestion>();
         var edits = new List<(EventQuestion Stored, QuestionInput Next, int Sort)>();
         var actions = new List<(string Action, string EntityId)>();
+        int stopped = 0, resumed = 0, visibilityChanged = 0, textEdited = 0;
         var renumber = orderChanged || input.Questions.Any(q => q.Id is null);
         for (var i = 0; i < input.Questions.Length; i++)
         {
@@ -283,8 +284,9 @@ public sealed class EventQuestionEditService(ApplicationDbContext db, TimeProvid
             var changed = stored.Text != q.Text || stored.Required != q.Required || stored.Disabled != q.Disabled || stored.Public != q.Public || stored.PublicText != q.PublicText || stored.SortOrder != sort;
             if (!changed) continue;
             edits.Add((stored, q, sort));
-            if (stored.Text != q.Text || stored.Required != q.Required) actions.Add((UpdatedAction, stored.Id));
-            if (stored.Disabled != q.Disabled) actions.Add((EnabledAction, stored.Id));
+            if (stored.Text != q.Text || stored.Required != q.Required) { actions.Add((UpdatedAction, stored.Id)); textEdited++; }
+            if (stored.Disabled != q.Disabled) { actions.Add((EnabledAction, stored.Id)); if (q.Disabled) stopped++; else resumed++; }
+            if (stored.Public != q.Public || stored.PublicText != q.PublicText) visibilityChanged++;
             if (stored.Public != q.Public) actions.Add((VisibilityAction, stored.Id));
             if (stored.PublicText != q.PublicText) actions.Add((BodyVisibilityAction, stored.Id));
         }
@@ -314,10 +316,21 @@ public sealed class EventQuestionEditService(ApplicationDbContext db, TimeProvid
             db.ChangeTracker.Clear();
         }
 
-        // ---- 監査：操作の事実（設問IDまたはイベントID）だけ。質問文などの内容は書かない。同じコミット。
+        // ---- 監査：操作の事実（設問IDまたはイベントID）と、先頭の行にだけサーバーが組み立てた件数・種別の要約（Detail。N04）。設問本文・選択肢の値は書かない。同じコミット。
         var at = now.ToUnixTimeSeconds();
+        var counts = new List<string>();
+        if (created.Count > 0) counts.Add("追加" + created.Count);
+        if (textEdited > 0) counts.Add("編集" + textEdited);
+        if (stopped > 0) counts.Add("使用停止" + stopped);
+        if (resumed > 0) counts.Add("再開" + resumed);
+        if (visibilityChanged > 0) counts.Add("公開設定変更" + visibilityChanged);
+        if (input.Deleted.Length > 0) counts.Add("削除" + input.Deleted.Length);
+        var summary = new List<string>();
+        if (counts.Count > 0) summary.Add("設問 " + string.Join("・", counts));
+        if (orderChanged) summary.Add("並べ替え");
+        var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventQuestionStatus.Failed));
         db.ChangeTracker.Clear();
 
