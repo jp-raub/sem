@@ -21,7 +21,9 @@ async function ready(url,child){for(let n=0;n<100;n++){assert(child.exitCode===n
  let stopTimer;try{await Promise.race([stop(terminated),new Promise((_,reject)=>{stopTimer=setTimeout(()=>reject(Error('終了済み子のcleanupが完了しません')),1000);})]);check(true,'終了済み子のcleanupが完了する');}finally{clearTimeout(stopTimer);}
  await assert.rejects(ready(base+'/health/live',terminated),/合成ホストが起動できません/);check(true,'signal終了後のreadyは成功へ進まない');
  const enrollment=start(fixture,{SEM_AUTH_FIXTURE_DIRECTORY:state,SEM_AUTH_FIXTURE_PORT:'18766',SEM_AUTH_FIXTURE_RESUME:'0',SEM_EVENT_LIST_FIXTURE:'1',SEM_EVENT_DETAIL_FIXTURE:'1',SEM_PROFILE_FIXTURE:'1',SEM_PUBLIC_ANSWER_FIXTURE:'1',SEM_MESSAGE_FIXTURE:'1',SEM_INVITATION_FIXTURE:'1',SEM_NOTIFICATION_FIXTURE:'1'});await ready('https://localhost:18766',enrollment);
- browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});const context=await browser.newContext({ignoreHTTPSErrors:true});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
+ // 既存の検査（従来のログイン経路・見た目・401復帰・集中検査の各ログイン）は、conditional UI を使わない画面を前提にする。CDP仮想認証器は conditional 要求にも利用者の操作なしで応答し、勝手にログインしてしまうため、既定ではこのbrowserの全contextで判定を偽にする（本物の判定は window.__realConditional が真のときだけ。メールなしログインの区画が有効にする）。製品の挙動は変えない。
+ {const stub=()=>{const o=window.PublicKeyCredential&&PublicKeyCredential.isConditionalMediationAvailable?PublicKeyCredential.isConditionalMediationAvailable.bind(PublicKeyCredential):null;if(window.PublicKeyCredential)PublicKeyCredential.isConditionalMediationAvailable=async()=>window.__realConditional===true&&o?o():false;};const make=browser.newContext.bind(browser);browser.newContext=async(...args)=>{const created=await make(...args);await created.addInitScript(stub);return created;};}const context=await browser.newContext({ignoreHTTPSErrors:true});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
  const readLimits=[];context.on('response',r=>{const path=new URL(r.url()).pathname;if(r.status()===429&&path.startsWith('/api/ui/')){readLimits.push(path);console.error('合成連続操作の読取429 '+path);}});
  const external=[];await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname!=='localhost'){external.push(u.hostname);return route.abort();}return route.continue();});
  await page.goto('https://localhost:18766');const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
@@ -188,6 +190,71 @@ if(process.env.SEM_FOCUSED_EVENT_REFRESH==='1'){const started=Date.now();await r
  await page.evaluate(()=>{navigator.credentials.get=()=>Promise.reject(new DOMException('synthetic cancellation','NotAllowedError'));});await page.locator('#login-form button.primary').click();await page.waitForFunction(()=>document.querySelector('#auth-status').textContent.includes('中断'));check(await page.locator('#signed-in-person').count()===0,'認証器での中断は偽ログインしない');
  // 対応APIなしの端末は、認証通信を起こさず案内する。
  const unsupported=await context.newPage();await unsupported.addInitScript(()=>Object.defineProperty(window,'PublicKeyCredential',{value:undefined}));await unsupported.goto(base+'/#/login');await unsupported.waitForSelector('#login-form');check(await unsupported.locator('#login-form button.primary').isDisabled(),'非対応環境の案内と操作抑止');await unsupported.close();
+
+ // メールなしログイン（conditional UI。PR②）。CDP仮想認証器（discoverable・resident key）の実暗号検証と、get() の呼び出し引数の記録で確かめる。
+ // 候補の表示・選択そのもの（ブラウザー／OSのUI）は自動化できないため、「選択」は mediation を外した同じ get() で代替（simulated）。実機・実ブラウザーのUIは未確認。
+ {
+  const wrap=()=>{window.__gets=[];window.__mode='';const orig=navigator.credentials.get.bind(navigator.credentials);navigator.credentials.get=function(o){const rec={mediation:o.mediation||null,allow:o.publicKey&&o.publicKey.allowCredentials?o.publicKey.allowCredentials.length:0,signal:o.signal};window.__gets.push(rec);if(o.mediation==='conditional'){if(window.__mode==='cancel')return Promise.reject(new DOMException('synthetic cancellation','NotAllowedError'));if(window.__mode==='select'&&!window.__selected){window.__selected=true;const {mediation,...rest}=o;return orig(rest);}if(window.__mode!=='real')return new Promise((_,reject)=>{const stop=()=>reject(new DOMException('aborted','AbortError'));if(o.signal.aborted)stop();else o.signal.addEventListener('abort',stop);});}return orig(o);};};
+  await page.addInitScript(wrap);await page.addInitScript(()=>{window.__realConditional=true;});
+  await page.bringToFront();await page.reload();await page.waitForSelector('#login-form');
+  const mode=async m=>{await page.addInitScript(x=>{window.__mode=x;},m);};
+  const gets=()=>page.evaluate(()=>window.__gets.map(g=>({mediation:g.mediation,allow:g.allow,aborted:!!g.signal&&g.signal.aborted})));
+  const available=await page.evaluate(async()=>typeof PublicKeyCredential.isConditionalMediationAvailable==='function'&&await PublicKeyCredential.isConditionalMediationAvailable());
+  const optionsRequests=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/passkey-options')optionsRequests.push(r);});
+  const storage=()=>page.evaluate(()=>localStorage.length+sessionStorage.length);
+  const storageBefore=await storage();
+  const loginPosts=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/login')loginPosts.push(r.postData()||'');});
+  async function loginPage(){optionsRequests.length=0;loginPosts.length=0;await page.goto(base+'/#/login');await page.reload();await page.waitForSelector('#login-form');}
+  async function signedOut(){if(await page.locator('#signed-in-person').count()){await page.locator('#menu').click();await page.locator('#logout').click();await page.waitForSelector('#login-form');}}
+  check(typeof available==='boolean','isConditionalMediationAvailable の判定を取得');
+  if(available){
+   // 待機：表示時に空本文のoptionsを取り、conditional で待つ。DOMは増やさない。
+   await mode('');await loginPage();await page.waitForFunction(()=>window.__gets.length>=1);
+   const first=await gets();check(optionsRequests.length===1&&optionsRequests[0].method()==='POST'&&optionsRequests[0].postData()==='{}','表示時にメールなしoptionsを本文{}で1回取得');
+   check(first.length===1&&first[0].mediation==='conditional'&&first[0].allow===0&&!first[0].aborted,'conditional・allowCredentials空で待機');
+   check(await page.locator('#login-form button').count()===2&&await page.locator('#login-form input').count()===1&&await page.locator('#login-form input[name=email]').getAttribute('autocomplete')==='username webauthn'&&await page.locator('#auth-status').isHidden(),'DOMの追加なし・メール欄の属性不変・待機中は何も表示しない');
+   check(await page.locator('#login-form input[name=email]').getAttribute('required')!==null,'メール欄の必須表示を維持');
+   // 従来経路：メールを入れて押すと待機を中断して従来どおり入れる。
+   await page.locator('input[name=email]').fill('synthetic@example.invalid');await page.locator('#login-form button.primary').click();await page.waitForSelector('#signed-in-person');
+   const afterExplicit=await gets();check(afterExplicit[0].aborted&&afterExplicit.some(g=>g.mediation===null&&g.allow>0),'従来経路の開始で待機中のconditionalを中断し、従来のget()で入る');
+   check(loginPosts.length===1&&!loginPosts[0].includes('synthetic@example.invalid'),'従来経路のlogin本文にメールを含めない（credentialだけ）');
+   await signedOut();
+   // 画面遷移（再表示）で中断し、取り直す。1画面1要求。
+   await mode('');await loginPage();await page.waitForFunction(()=>window.__gets.length>=1);await page.evaluate(()=>{location.hash='#/messages';});await page.waitForSelector('#login-form');await page.waitForFunction(()=>window.__gets.length>=2);
+   const moved=await gets();check(moved[0].aborted&&!moved[moved.length-1].aborted&&moved.filter(g=>!g.aborted).length===1,'画面の再構築で待機を中断し、同時に1要求だけ');
+   // 選択（simulated）：同じ署名をloginへ送り、成功時は従来と同じ遷移。
+   await mode('select');await loginPage();await page.waitForSelector('#signed-in-person');
+   check((await page.locator('#signed-in-person').textContent()).includes('合成管理者')&&await page.evaluate(()=>location.hash==='#/'),'選択後に既存loginへ送り、従来と同じ遷移（一覧）で入る');
+   check(loginPosts.length===1&&Object.keys(JSON.parse(loginPosts[0])).join()==='credential','login本文はcredentialだけ');
+   check(await page.locator('#auth-status').count()===0||await page.locator('#auth-status').isHidden(),'成功時に失敗表示を残さない');
+   await signedOut();
+   // 選択後のlogin失敗は既存の固定文言。成功を偽装しない。
+   await page.route('**/api/auth/login',route=>route.fulfill({status:400,contentType:'application/json',body:'{}'}));await mode('select');await loginPage();await page.waitForFunction(()=>document.querySelector('#auth-status')&&!document.querySelector('#auth-status').hidden);
+   check(await page.locator('#auth-status').textContent()==='ログインできませんでした。ページを再読み込みしてお試しください。'&&await page.locator('#signed-in-person').count()===0&&await page.locator('#login-form button.primary').isEnabled(),'選択後のlogin失敗は固定文言のまま偽ログインしない');await page.unroute('**/api/auth/login');
+   // ユーザーのキャンセル：静かに残る。
+   await mode('cancel');await loginPage();await page.waitForFunction(()=>window.__gets.length>=1);await page.waitForTimeout(200);
+   check(await page.locator('#auth-status').isHidden()&&await page.locator('#login-form button.primary').isEnabled()&&await page.locator('#signed-in-person').count()===0,'conditionalの取消は静かに扱う');
+   // ブラウザー本来の conditional 要求（passthrough）。仮想認証器が自動で応答するChromiumでは、利用者の操作なしでloginまで通る。応答しない環境では確認できなかったものとして数えず、結果だけ表示する。
+   await mode('real');await loginPage();const real=await page.waitForSelector('#signed-in-person',{timeout:5000}).then(()=>true,()=>false);
+   if(real){check(await page.evaluate(()=>location.hash==='#/')&&loginPosts.length===1,'実際のconditional要求（仮想認証器）からloginまで通る');await page.evaluate(()=>{window.__mode='';});await signedOut();}
+   console.log(real?'conditional実要求: 仮想認証器が応答しログインまで通過':'conditional実要求: この環境の仮想認証器は応答せず（実機確認へ）');
+   // 429・通信失敗：静かに残り、get()は呼ばれず、従来経路は使える。
+   for(const [label,handler] of [['429',r=>r.fulfill({status:429,contentType:'application/json',body:'{}'})],['通信失敗',r=>r.abort()]]){
+    await page.route('**/api/auth/passkey-options',handler);await mode('');await loginPage();await page.waitForTimeout(300);
+    check(optionsRequests.length===1&&(await gets()).length===0&&await page.locator('#auth-status').isHidden()&&await page.locator('#login-form button.primary').isEnabled(),`メールなしoptionsの${label}は静かに扱い画面を壊さない`);
+    await page.unroute('**/api/auth/passkey-options');
+   }
+   await mode('');await loginPage();await page.locator('input[name=email]').fill('synthetic@example.invalid');await page.locator('#login-form button.primary').click();await page.waitForSelector('#signed-in-person');check(true,'conditional失敗後も従来経路で入れる');await signedOut();
+  }else{
+   await mode('');await loginPage();await page.waitForTimeout(300);check(optionsRequests.length===0&&(await gets()).length===0,'conditional非対応の環境ではメールなしoptionsも待機もしない');
+  }
+  check(await storage()===storageBefore,'端末保存へ目印を残さない');
+  // 非対応のスタブ：判定が偽・関数なしのどちらでも、認証通信を起こさず従来のDOMだけ。
+  for(const [label,script] of [['判定が偽',()=>{PublicKeyCredential.isConditionalMediationAvailable=async()=>false;}],['判定の関数なし',()=>{PublicKeyCredential.isConditionalMediationAvailable=undefined;}]]){
+   const stub=await context.newPage();const seen=[];stub.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/passkey-options')seen.push(1);});await stub.addInitScript(script);await stub.goto(base+'/#/login');await stub.waitForSelector('#login-form');await stub.waitForTimeout(300);
+   check(seen.length===0&&await stub.locator('#login-form button.primary').isEnabled()&&await stub.locator('#auth-status').isHidden(),`conditional${label}ではメールなしoptionsを取らず従来の画面だけ`);await stub.close();
+  }
+ }
  check(readLimits.length===0,'製品の読取制限を維持し全UI集中の429なし');check(errors.length===0,'クライアント例外0');check(external.length===0,'外部通信0');
  await context.close();console.log(`実製品認証UI ${checks}検査: 成功、クライアント例外0、外部通信0（合成データのみ）`);
  }finally{await browser?.close();for(const child of[...children])await stop(child);if(proxy)await new Promise(resolve=>proxy.close(resolve));fs.rmSync(root,{recursive:true,force:true});}

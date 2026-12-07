@@ -498,4 +498,8 @@ node scripts/ui-inventory-browser.cjs
 
 ## メールなしログイン（サーバー）
 
-[メールなしログイン：サーバー](../auth/EMAILLESS-LOGIN-SERVER.ja.md)。**サーバーのみ（PR①。migration・`ProductUI`・`wwwroot` 不変）**。`POST /api/auth/passkey-options`（空の `{}`・`allowCredentials` 空・ユーザー非依存）を追加し、送信は既存の `login` を使う。試行台帳の容量・流量の区画をメール指定と分けた。UI（conditional UI）はPR②で、現時点で画面から使えるとはしない（順6の「後続要求」は未達のまま）。
+[メールなしログイン：サーバー](../auth/EMAILLESS-LOGIN-SERVER.ja.md)。**サーバーのみ（PR①。migration・`ProductUI`・`wwwroot` 不変）**。`POST /api/auth/passkey-options`（空の `{}`・`allowCredentials` 空・ユーザー非依存）を追加し、送信は既存の `login` を使う。試行台帳の容量・流量の区画をメール指定と分けた。UI（conditional UI）は下のPR②。実機・実ブラウザーでの確認は未実施のため、順6の「後続要求」は人の受入まで未達のまま。
+
+## メールなしログイン（conditional UI）
+
+[メールなしログインの画面接続](EMAILLESS-LOGIN-CONNECTION.ja.md)。**製品UIのJSだけ（PR②。`ProductUI/authentication.js`。新規JS・サーバー・migration・`wwwroot`・DOM・文言は不変）**。ログイン画面の表示中、`isConditionalMediationAvailable()` が真なら `passkey-options`（`{}`）を取り、メール欄の候補を `mediation:'conditional'` で待機し、選ばれた署名を既存の `login` へ送る。従来のボタン・画面遷移・非表示・期限で中断する。429・通信失敗・取消は静かに扱う。明示ボタン・端末の目印は無し。検査：`scripts/product-authentication-browser.cjs` 末尾の区画（CDP仮想認証器。候補UIの操作は代替）、`scripts/authentication-source-checks.py` のピン。

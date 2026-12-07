@@ -2,7 +2,7 @@
 
 ## 位置づけ
 
-要件F02・T04「利用済み端末でメール入力なしにログインを試行できるようにする」の**サーバー側だけ**。設計は PR #316（`docs/auth/EMAILLESS-LOGIN-DESIGN.ja.md`、案S）に従う。UI（製品JS・conditional UI・明示ボタン）はPR②以降で、このPRでは**ユーザーから使える画面はまだ無い**（固定mock・`ProductUI` は不変）。実認証の明示モードだけで有効（`MapSemNativeAuthentication`）。既定のdemoには経路が無い。
+要件F02・T04「利用済み端末でメール入力なしにログインを試行できるようにする」の**サーバー側だけ**。設計は PR #316（`docs/auth/EMAILLESS-LOGIN-DESIGN.ja.md`、案S）に従う。UI（製品JS・conditional UI・明示ボタン）はPR②以降で（conditional UIは [画面接続](../ui/EMAILLESS-LOGIN-CONNECTION.ja.md)）、このPRでは**ユーザーから使える画面はまだ無い**（固定mock・`ProductUI` は不変）。実認証の明示モードだけで有効（`MapSemNativeAuthentication`）。既定のdemoには経路が無い。
 
 ## 追加した契約
 

@@ -181,7 +181,7 @@
 | PR | 内容 | 主な検査 |
 |---|---|---|
 | ① サーバー：メールなしoptions | `passkey-options` 操作、別容量の試行台帳、別の流量区画、共通の失敗本文、診断の固定語。`login` は変更しない（必要なら試行台帳の区分だけ）。文書（本書の更新・[NATIVE-FOUNDATION](NATIVE-FOUNDATION.ja.md) の契約欄）。 | `Sem.Authentication.Checks`（境界：GET・query・本文・余分項目・CSRF・Origin、容量満杯でもメール指定は発行できる、応答がユーザー有無に依存しない）。`authentication-native-browser.cjs` に仮想認証器での「`allowCredentials` 空→署名→セッション」「userHandle改変の拒否」「削除済み鍵の拒否」「無効化ユーザーの拒否」「再送の拒否」「交互発行の後勝ち」を追加。 |
-| ② 製品UI：conditional UI | `ProductUI/authentication.js` のlogin画面で `isConditionalMediationAvailable` 判定→待機→`login`、従来経路の開始時に中断、遷移時の中断、期限切れの再取得、失敗時の共通文言。DOMは既存のまま（wwwroot不変）。接続文書 `docs/ui/` を追加。 | `product-authentication-browser.cjs` に集中実行の区画（例：`SEM_FOCUSED_EMAILLESS_LOGIN`）。非対応環境で従来経路だけが動くこと、従来経路の回帰。 |
+| ② 製品UI：conditional UI（実施：[画面接続](../ui/EMAILLESS-LOGIN-CONNECTION.ja.md)。集中実行の区画ではなく既存の `product-authentication-browser.cjs` の末尾に追加） | `ProductUI/authentication.js` のlogin画面で `isConditionalMediationAvailable` 判定→待機→`login`、従来経路の開始時に中断、遷移時の中断、期限切れの再取得、失敗時の共通文言。DOMは既存のまま（wwwroot不変）。接続文書 `docs/ui/` を追加。 | `product-authentication-browser.cjs` に集中実行の区画（例：`SEM_FOCUSED_EMAILLESS_LOGIN`）。非対応環境で従来経路だけが動くこと、従来経路の回帰。 |
 | ③（判断後）明示ボタン | 案B。製品側JSでボタンを追加（mock外の追加として承認が必要）。 | ②と同じ区画に追加。 |
 | ④（判断後）登録設定・再登録の促し・Signal API | `ResidentKeyRequirement`、案内、`signalUnknownCredential` 等。4登録経路への影響を個別に確認。 | 各登録経路の既存ブラウザー検査（招待・追加・復旧・特権初期設定）の回帰。 |
 
