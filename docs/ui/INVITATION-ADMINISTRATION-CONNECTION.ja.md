@@ -14,13 +14,14 @@
 
 GET `/api/ui/administration/invitations` と `/page/{page}`。現在のセッション・stamp・失効と、DBの `Users.IsAdmin` を同じSQLite read snapshotで確認する。ServiceAdmin claimやクライアントのisAdminだけでは許可しない。匿名／無効認証401、現DB非管理者403。不正ページ・query・body400、非GET405。既存180読取／分・no-storeを維持する。
 
-依頼と発行記録をそれぞれ100件、Created／ID降順、101件目は続き判定だけへ使用する。発行台帳の行は秘密コードではなくopaque IDで対応させ、TokenHash・ProtectedTokenをSELECTしない。メール、セキュリティstamp、秘密キーや受信者一覧も返さない。明示Direct／Requestまたは実在する関連依頼を方式に使い、旧方式・欠損人物／日時／上限は不明とする。旧記録の発行者を現在の管理者から補完しない。
+依頼と発行記録をそれぞれ100件、**Created降順→`rowid`降順（同じ秒なら後に書かれた行が先）**、101件目は続き判定だけへ使用する。発行台帳の行は秘密コードではなくopaque IDで対応させ、TokenHash・ProtectedTokenをSELECTしない。メール、セキュリティstamp、秘密キーや受信者一覧も返さない。明示Direct／Requestまたは実在する関連依頼を方式に使い、旧方式・欠損人物／日時／上限は不明とする。旧記録の発行者を現在の管理者から補完しない。
 
 入力を開く直前にも同じ現在権限と当該ページを再取得し、判断済み・失効済みの対象は操作入力へ移さない。対象がページから消えた場合も同様。取得失敗・別人DTO・未知／秘密列混入・権限喪失では古い全体記録を消し、正常0件や操作完了へ変換しない。モーダル閉鎖後の遅延応答を再生しない。
 
 ## 検証の区別
 
 - 専用.NET回帰：合成DBの実管理者、現権限剥奪、偽claim、多重claim、stamp・session・失効、最小列、100件ページング、欠損記録、DB／WAL不変。
+- 同順位の並び（本人の `InvitationReader`・管理者の `InvitationAdministrationReader` 共通）：`Created` は秒精度、`Id` はランダムのため、`Id` を二次キーにすると同一秒の行が多いときページ境界（`Skip/Take`）で重複・欠落しうる。申請・リンクの取得だけ生SQL（`Database.SqlQuery`。`ORDER BY Created DESC, rowid DESC LIMIT 101 OFFSET page*100`。値はすべて補間文字列のパラメーター、LIKE・連結なし、秘密列は選ばない最小投影）にし、保存モデル・migrationは変えない（SQLiteの `Invitations`／`InvitationRequests` は `rowid` を持つ表）。将来PostgreSQL等へ切り替えるときは挿入順の列での並びへ置き換える（`EVENT-AUDIT-CONNECTION.ja.md` と同じ方針）。同一秒150行＋1秒古い20行を1行ずつ保存した検査（`tests/Sem.InvitationAdministration.Checks`）で、2ページを跨いでも重複・欠落がなく、後に書いた行が先、`Created` 降順が優先されることを確認する。同種の `ReceptionListReader`・`ManualNotificationService`・`MessageReader` は別PRの扱い。
 - 実HTTPS：実非管理者の403・query／page／非GET拒否。管理者の表示比較には合成admin DTOを使用し、これを実権限付与の証拠にはしない。
 - 最終mockと320／390／768／1440px×明暗の区画・モーダル主要スタイル・短いラベル／必須任意を比較。取消4方式、フォーカス循環、理由制約、未接続確定、取得失敗・不正DTO・401・判断済み対象・遅延・正常0件、POST等0を検査する。
 - CI既定の全接続回帰を維持し、専用区画で合成プロセスを再起動する。同じDB／鍵／Cookieと各起動時の検証済み保全を保持する。読取制限を緩めず、429なし・クライアント例外0・外部通信0を検査する。

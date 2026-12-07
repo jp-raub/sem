@@ -1486,6 +1486,11 @@ assert views and all('Token' not in l and 'Protected' not in l and 'Hash' not in
 assert 'Token' not in iv_endpoint_code and 'Protected' not in iv_endpoint_code  # エンドポイントはトークンに触れない（応答は固定の射影）
 reader=(web/'Runtime/InvitationAdministrationReader.cs').read_text()+(web/'Runtime/InvitationReader.cs').read_text()
 assert 'TokenHash' not in reader and 'ProtectedToken' not in reader  # 既存の一覧Readerもトークン列を取得しない
+# 招待申請・招待リンクの閲覧：同順位は rowid 降順（後に書いた行が先。Idはランダムでページ境界の重複・欠落になるため使わない）。生SQLは各Readerの2本（申請・リンク）だけで、補間文字列のパラメーター化のみ（LIKE・連結なし）。
+for _inv in ('Runtime/InvitationReader.cs','Runtime/InvitationAdministrationReader.cs'):
+    _src=(web/_inv).read_text()
+    assert _src.count('SqlQuery<')==2 and _src.count('ORDER BY r."Created" DESC, r.rowid DESC')==2 and _src.count('LIMIT {take} OFFSET {skip}')==2 and 'OrderByDescending' not in _src and 'ThenByDescending' not in _src, _inv  # 並びはCreated降順→rowid降順・Skip/Takeは生SQLのLIMIT/OFFSETパラメーター
+    assert '$"""' in _src and ' LIKE ' not in _src and 'EF.Functions.Like' not in _src and 'FromSql' not in _src and 'ExecuteSql' not in _src and 'string.Format' not in _src and 'TokenHash' not in _src and 'ProtectedToken' not in _src, _inv  # 補間文字列のパラメーター化だけ・LIKEなし・秘密列を取らない
 ie=iv_endpoint_code.split('static async Task Issue(',1)[1]
 assert ie.index('ProfileEditEndpoints.Session')<ie.index('TryEnter(limiterKey')<ie.index('service.AuthorizeAsync')<ie.index('service.DecideAsync(session, InvitationIssueRules.ParseDecision(')<ie.index('service.IssueDirectAsync(session, InvitationIssueRules.ParseDirect(')  # セッション→流量→権限→入力検査（引数）→書込み
 assert 'InvitationDecisionUserPermitLimit { get; set; } = 30' in create_endpoints and 'InvitationDirectUserPermitLimit { get; set; } = 10' in create_endpoints and '"invitation-decision:"' in iv_endpoint_code and '"invitation-direct:"' in iv_endpoint_code  # ユーザー別 判断30・直接発行10回/分
