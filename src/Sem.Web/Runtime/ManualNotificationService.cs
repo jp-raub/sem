@@ -110,6 +110,8 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
 {
     public const string SentAction = "ManualNotificationSent", NotificationKind = "ManualNotification";
     public const int HistoryMax = 50;
+    // 履歴の生SQLの取得結果（列名＝プロパティ名）。
+    sealed record HistoryRaw(string Id, string Subject, string Body, int RecipientCount, long AcceptedAt, string PushMode);
     /// <summary>強制送信の流量制限：1管理者あたり24時間に最大3回（暫定値。ここだけで定義する）。</summary>
     public const int ForceLimit = 3, ForceWindowSeconds = 24 * 60 * 60;
     const string KeyPrefix = "mnt:", OperationPrefix = "mno:";
@@ -179,9 +181,17 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
     public Task<ManualNotificationResult> HistoryAsync(AccountPasskeySession s, string eventId, CancellationToken ct) =>
         ReadAsync(s, eventId, async () =>
         {
-            var rows = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.EventId == eventId)
-                .OrderByDescending(o => o.AcceptedAt).ThenByDescending(o => o.Id).Take(HistoryMax + 1)
-                .Select(o => new { o.Id, o.Subject, o.Body, o.RecipientCount, o.AcceptedAt, o.PushMode }).ToListAsync(ct);
+            // 並びは「AcceptedAt の降順 → rowid の降順」（同じ秒なら後に書かれた行が先）。AcceptedAt は秒精度で Id は要求由来のため、Id では決定的な順序にならない。
+            // LINQ では rowid を並べ替えに使えないため生SQL（値はすべて補間文字列のパラメーター。LIKE・文字列連結は使わない。宛先・メール・操作者は選ばない。保存モデル・migrationは変えない）。
+            // 将来のプロバイダー切替（PostgreSQL等）では、ここを挿入順の列（identity／sequence）での並びへ置き換える（docs/ui/MANUAL-NOTIFICATION-CONNECTION.ja.md）。
+            var take = HistoryMax + 1;
+            var rows = await db.Database.SqlQuery<HistoryRaw>($"""
+                SELECT o."Id" AS "Id", o."Subject" AS "Subject", o."Body" AS "Body", o."RecipientCount" AS "RecipientCount", o."AcceptedAt" AS "AcceptedAt", o."PushMode" AS "PushMode"
+                FROM "ManualNotificationOperations" AS o
+                WHERE o."EventId" = {eventId}
+                ORDER BY o."AcceptedAt" DESC, o.rowid DESC
+                LIMIT {take}
+                """).ToListAsync(ct);
             var admitted = await ManualPushPlanner.AdmittedAsync(db, rows.Select(o => o.Id).ToArray(), ct);
             var items = rows.Take(HistoryMax).Select(o => new ManualNotificationHistoryItem(o.Id, o.Subject, o.Body, o.RecipientCount, Iso(o.AcceptedAt), ManualNotificationRules.ModeWire(o.PushMode), admitted.Contains(o.Id))).ToArray();
             return new ManualNotificationResult(ManualNotificationStatus.Ok, History: items, Truncated: rows.Count > HistoryMax);

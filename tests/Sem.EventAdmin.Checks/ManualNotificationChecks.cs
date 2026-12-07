@@ -339,6 +339,29 @@ static class ManualNotificationChecks
             var (c, _) = await h.Login(a); var r = await c.Get(Url(E1)); var arr = r.Json().GetProperty("notifications");
             Check(r.Code == 200 && arr.GetArrayLength() == ManualNotificationService.HistoryMax && r.Json().GetProperty("truncated").GetBoolean() && arr[0].GetProperty("title").GetString() == "履歴" + ManualNotificationService.HistoryMax && arr[ManualNotificationService.HistoryMax - 1].GetProperty("title").GetString() == "履歴1", "履歴は新しい順に50件・truncated=true（最古の1件は含めない）");
         }
+        // 同一秒の履歴の並び：AcceptedAt は秒精度で Id は要求由来。AcceptedAt 降順→rowid 降順（後に書いた行が先）。
+        // EFは1回のSaveChanges内の挿入をキー順に並べ替えるため、1行ずつ保存する。Id はランダム（挿入順と無関係）。再読取でも同じ並びで、50件の境界では後に書いた行が残る。
+        await using (var h = await Harness.StartAsync(o => { o.ManualNotificationUserPermitLimit = 100000; o.ManualNotificationPreviewUserPermitLimit = 100000; o.ManualNotificationHistoryUserPermitLimit = 100000; }))
+        {
+            var a = await RoleChecks.Admin(h, "mo-a"); await SeedEvent(h, E1);
+            var sameSecond = new List<string>(); var older = new List<string>();
+            for (var i = 0; i < 60; i++)
+            {
+                var id = "mno:" + Guid.NewGuid().ToString("N"); sameSecond.Add("同一秒" + i);
+                await h.Db(async d => { d.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation { Id = id, EventId = E1, ActorId = a.Id, RequestHash = new string('a', 64), PreviewFingerprint = new string('b', 64), Subject = "同一秒" + i, Body = "本文", RecipientCount = 1, AcceptedAt = 1_800_000_000 }); await d.SaveChangesAsync(); });
+            }
+            for (var i = 0; i < 5; i++)
+            {
+                var id = "mno:" + Guid.NewGuid().ToString("N"); older.Add("古い" + i);
+                await h.Db(async d => { d.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation { Id = id, EventId = E1, ActorId = a.Id, RequestHash = new string('a', 64), PreviewFingerprint = new string('b', 64), Subject = "古い" + i, Body = "本文", RecipientCount = 1, AcceptedAt = 1_800_000_000 - 1 }); await d.SaveChangesAsync(); });
+            }
+            var (c, _) = await h.Login(a);
+            var titles1 = (await c.Get(Url(E1))).Json().GetProperty("notifications").EnumerateArray().Select(x => x.GetProperty("title").GetString()!).ToArray();
+            var titles2 = (await c.Get(Url(E1))).Json().GetProperty("notifications").EnumerateArray().Select(x => x.GetProperty("title").GetString()!).ToArray();
+            var want = Enumerable.Range(0, 60).Reverse().Select(i => "同一秒" + i).Take(ManualNotificationService.HistoryMax).ToArray();
+            Check(titles1.Length == ManualNotificationService.HistoryMax && titles1.SequenceEqual(want), "同一秒の履歴は後に書いた行が先（rowid降順）で、50件の境界でも後の行が残る（古い秒の行・先に書いた10行は出ない）");
+            Check(titles2.SequenceEqual(titles1), "再読取でも同じ並び");
+        }
     }
 
     // 宛先の上限（InboxNotifications.ManualRecipientMax = 1000）：1000人は成功、1001人は409 recipientLimit で何も書かない。

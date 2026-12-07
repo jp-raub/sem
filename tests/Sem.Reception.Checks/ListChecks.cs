@@ -155,6 +155,30 @@ static class ListChecks
         Check(bigReads[0] == T(1249) && bigReads[199] == T(1050) && bigReads.SequenceEqual(bigReads.OrderByDescending(x => x, StringComparer.Ordinal)) && bigHist[0] == T(1249) && bigHist[199] == T(1050) && bigHist.SequenceEqual(bigHist.OrderByDescending(x => x, StringComparer.Ordinal)), "上限は最も新しい200件（古い50件を切り捨て）で新しい順");
         Check(bj.GetProperty("participants")[0].GetProperty("lastRead").GetProperty("at").GetString() == T(1249), "最終読取は上限の影響を受けない最新");
 
+        // ---- 同一時刻の並び（At 降順→rowid 降順＝後に書いた行が先）と上限200の境界 --------------------------------------------
+        // EFは1回のSaveChanges内の挿入をキー順に並べ替えるため、1行ずつ保存する。Id はランダム（挿入順と無関係）。先に書いた5行は上限の外へ出る。
+        const string EY = "rl-y";
+        await SeedEvent(h, EY, admins: mgr);
+        var oldU = await h.SeedUser("lyold", "合成 先に書いた人"); var cy = new[] { await h.SeedUser("lyc0", "合成 循環0"), await h.SeedUser("lyc1", "合成 循環1"), await h.SeedUser("lyc2", "合成 循環2") }; var cyNames = new[] { "合成 循環0", "合成 循環1", "合成 循環2" };
+        await Spectate(h, EY, s1);
+        var wantNames = new List<string>(); var wantIds = new List<string>();
+        await h.Db(async d =>
+        {
+            for (var i = 0; i < 205; i++)
+            {
+                var holder = i < 5 ? oldU : cy[i % 3]; var rid = "yr-" + Guid.NewGuid().ToString("N"); var cid = "yc-" + Guid.NewGuid().ToString("N");
+                d.EventQrReads.Add(Read(EY, rid, holder, mgr, 2000)); d.EventReceptions.Add(Manual(EY, cid, s1, mgr, 2000, "", cancelledBy: adm, cancelSecond: 5000));
+                await d.SaveChangesAsync(); d.ChangeTracker.Clear();
+                if (i >= 5) wantNames.Insert(0, cyNames[i % 3]); wantIds.Insert(0, cid);
+            }
+        });
+        var same1 = (await cmgr.Get(ListPath(EY))).Json(); var same2 = (await cmgr.Get(ListPath(EY))).Json();
+        string[] ReadNames(JsonElement j) => j.GetProperty("reads").EnumerateArray().Select(x => x.GetProperty("displayName").GetString()!).ToArray();
+        string[] HistIds(JsonElement j) => j.GetProperty("history").EnumerateArray().Select(x => x.GetProperty("receptionId").GetString()!).ToArray();
+        Check(ReadNames(same1).SequenceEqual(wantNames) && !ReadNames(same1).Contains("合成 先に書いた人"), "同一時刻の読取は後に書いた行が先（rowid降順）で、上限200の境界でも先に書いた5行が外れる");
+        Check(HistIds(same1).SequenceEqual(wantIds.Take(200)) && HistIds(same1).Length == 200, "同一時刻の受付履歴は後に書いた行が先で、上限200の境界でも後の行が残る");
+        Check(ReadNames(same2).SequenceEqual(ReadNames(same1)) && HistIds(same2).SequenceEqual(HistIds(same1)), "再読取でも同じ並び");
+
         // ---- 流量制限（ユーザー別 60回/分・IP別 120回/分） ----------------------------------------------------------------------
         var lim = await h.SeedUser("llim", admin: true); var (clim, _) = await h.Login(lim);
         var ok = 0; Resp? limited429 = null;

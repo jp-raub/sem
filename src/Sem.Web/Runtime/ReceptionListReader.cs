@@ -21,6 +21,10 @@ public sealed record ReceptionListResult(ReceptionListStatus Status, ReceptionLi
 public sealed class ReceptionListReader(ApplicationDbContext db)
 {
     public const int Limit = 200;
+    // 生SQLの取得結果（列名＝プロパティ名）。RowId は挿入順（SQLiteの rowid）で、同時刻の行の並びの二次キーにだけ使い、応答へは出さない。トークン・ハッシュ・メールは選ばない。
+    sealed record ReceptionRaw(long RowId, string Id, string UserId, string At, string ActorId, string Method, string Note, string? CancelledAt, string? CancelledBy);
+    sealed record ReadRaw(long RowId, string Id, string UserId, string ActorId, string At);
+    sealed record LastReadRaw(string At, string ActorId);
 
     /// <summary>入力検査・流量制限の前に呼ぶ権限確認（401／404の優先のため）。一覧の本体は読まない。</summary>
     public async Task<ReceptionListStatus> AuthorizeAsync(AccountPasskeySession s, string eventId, CancellationToken ct) => (await ReadCoreAsync(s, eventId, false, ct)).Status;
@@ -49,20 +53,38 @@ public sealed class ReceptionListReader(ApplicationDbContext db)
             var people = performers.Concat(spectators).Distinct(StringComparer.Ordinal).ToArray();
 
             var versions = await db.EventReceptionStates.AsNoTracking().Where(x => x.EventId == eventId).ToDictionaryAsync(x => x.UserId, x => x.RowVersion, StringComparer.Ordinal, ct);
-            var receptions = await db.EventReceptions.AsNoTracking().Where(x => x.EventId == eventId).Select(x => new { x.Id, x.UserId, x.At, x.ActorId, x.Method, x.Note, x.CancelledAt, x.CancelledBy }).ToListAsync(ct);
-            // 読取は新しい順に上限だけ取る（保存形式は書込み側が揃える固定のUTC表記。同時刻はID順）。念のため時刻の実値で並べ直す。
-            var reads = (await db.EventQrReads.AsNoTracking().Where(x => x.EventId == eventId).OrderByDescending(x => x.At).ThenByDescending(x => x.Id).Take(Limit)
-                    .Select(x => new { x.Id, x.UserId, x.ActorId, x.At }).ToListAsync(ct))
-                .OrderByDescending(x => Ticks(x.At)).ThenByDescending(x => x.Id, StringComparer.Ordinal).ToList();
+            // 並びは「At の降順 → rowid の降順」（同じ時刻なら後に書かれた行が先）。At は書込み側が揃える固定のUTC表記（ミリ秒まで）の文字列で Id はランダムのため、Id では決定的な順序にならない。
+            // LINQ では rowid を並べ替えに使えないため生SQL（値はすべて補間文字列のパラメーター。LIKE・文字列連結は使わない。保存モデル・migrationは変えない）。
+            // 将来のプロバイダー切替（PostgreSQL等）では、ここを挿入順の列（identity／sequence）での並びへ置き換える（docs/ui/RECEPTION-CONNECTION.ja.md）。
+            var receptions = await db.Database.SqlQuery<ReceptionRaw>($"""
+                SELECT r.rowid AS "RowId", r."Id" AS "Id", r."UserId" AS "UserId", r."At" AS "At", r."ActorId" AS "ActorId", r."Method" AS "Method", r."Note" AS "Note", r."CancelledAt" AS "CancelledAt", r."CancelledBy" AS "CancelledBy"
+                FROM "EventReceptions" AS r
+                WHERE r."EventId" = {eventId}
+                """).ToListAsync(ct);
+            // 読取は新しい順に上限だけ取る。念のため時刻の実値で並べ直す（同値は rowid 降順）。
+            var limit = Limit;
+            var reads = (await db.Database.SqlQuery<ReadRaw>($"""
+                    SELECT q.rowid AS "RowId", q."Id" AS "Id", q."UserId" AS "UserId", q."ActorId" AS "ActorId", q."At" AS "At"
+                    FROM "EventQrReads" AS q
+                    WHERE q."EventId" = {eventId}
+                    ORDER BY q."At" DESC, q.rowid DESC
+                    LIMIT {limit}
+                    """).ToListAsync(ct))
+                .OrderByDescending(x => Ticks(x.At)).ThenByDescending(x => x.RowId).ToList();
             var lastReads = new Dictionary<string, (string At, string Actor)>(StringComparer.Ordinal);
             foreach (var userId in people)
             {
-                var last = await db.EventQrReads.AsNoTracking().Where(x => x.EventId == eventId && x.UserId == userId).OrderByDescending(x => x.At).ThenByDescending(x => x.Id)
-                    .Select(x => new { x.At, x.ActorId }).FirstOrDefaultAsync(ct);
+                var last = (await db.Database.SqlQuery<LastReadRaw>($"""
+                    SELECT q."At" AS "At", q."ActorId" AS "ActorId"
+                    FROM "EventQrReads" AS q
+                    WHERE q."EventId" = {eventId} AND q."UserId" = {userId}
+                    ORDER BY q."At" DESC, q.rowid DESC
+                    LIMIT 1
+                    """).ToListAsync(ct)).FirstOrDefault();
                 if (last is not null) lastReads[userId] = (last.At, last.ActorId);
             }
 
-            var history = receptions.OrderByDescending(x => Ticks(x.At)).ThenByDescending(x => x.Id, StringComparer.Ordinal).Take(Limit).ToList();
+            var history = receptions.OrderByDescending(x => Ticks(x.At)).ThenByDescending(x => x.RowId).Take(Limit).ToList();
             var ids = people.Concat(reads.SelectMany(x => new[] { x.UserId, x.ActorId })).Concat(receptions.Select(x => x.ActorId)).Concat(history.Where(x => x.CancelledBy is not null).Select(x => x.CancelledBy!))
                 .Concat(lastReads.Values.Select(x => x.Actor)).Distinct(StringComparer.Ordinal).ToArray();
             var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToDictionaryAsync(u => u.Id, u => u.DisplayName, StringComparer.Ordinal, ct);
@@ -71,7 +93,7 @@ public sealed class ReceptionListReader(ApplicationDbContext db)
 
             var rows = people.Select(userId =>
             {
-                var active = receptions.Where(x => x.UserId == userId && x.CancelledAt is null).OrderByDescending(x => Ticks(x.At)).ThenByDescending(x => x.Id, StringComparer.Ordinal).FirstOrDefault();
+                var active = receptions.Where(x => x.UserId == userId && x.CancelledAt is null).OrderByDescending(x => Ticks(x.At)).ThenByDescending(x => x.RowId).FirstOrDefault();
                 var version = versions.GetValueOrDefault(userId);
                 var info = active is null ? new ReceptionInfo("none", version, null, null, null, null, null)
                     : new ReceptionInfo("received", version, active.Id, Utc(active.At), Name(active.ActorId), active.Method, active.Note);
