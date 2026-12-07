@@ -66,7 +66,7 @@
 - フェーズの制限・人数上限の判定は無い（解除は常にできる）。
 - **参加状態**：実際に変更した対象者ごとに `EventParticipantStates.RowVersion` を+1（無ければ作る）。
 - **操作記録**（`RegistrationOperations`）：(まとまり, 対象者, 種類)ごとに1行（同じ対象者の複数枠は1行）。実際に変更した対象者だけ。`Kind` は `Release`／`RemoveSpectator`、`SubjectId` は対象者、`Reason` はそのまとまりの理由（trim済み）、`PhaseId` は処理時点の有効フェーズ。`RequestHash` は全行同値。`ResultJson` は行0に全項目の結果、他の行は `[]`。
-- **Audits**：枠ごとに `SongPartReleased`（`EntityId`＝曲ID）、観覧者ごとに `SpectatorRemoved`（`EntityId`＝イベントID）。**理由・名前・パート名・メールは書かない**。監査ログの表示名は「演奏登録の解除」「観覧申込みの削除」。
+- **Audits**：枠ごとに `SongPartReleased`（`EntityId`＝曲ID）、観覧者ごとに `SpectatorRemoved`（`EntityId`＝イベントID）。**`Detail`（N04）には対象の区別と管理者が入力した理由だけを書く**（「枠の解除：理由＝○○」「観覧申込みの削除：理由＝○○」。理由は制御文字を除き100字まで。要件F06「対象と理由を明示し監査する」）。**対象者の表示名・メール・内部ID・パート名は書かない**。変更なし（already）・冪等再送では監査行もDetailも増えない。タイムテーブル保存・設問保存・管理者による登録解除／観覧申込み削除はDetail記録済み。未記録の操作（インポート・コメント削除・プリセット・プロフィール設問・イベント作成等）は後続（N04全体は未完成）。監査ログの表示名は「演奏登録の解除」「観覧申込みの削除」。
 - **冪等性**（migrationなし）：`RegistrationOperations.Id = "rel:" + H(操作者|イベント|operationId) + "/" + n`。同じ（操作者, イベント, operationId）の記録があれば、`RequestHash`（順序つきの要求の正規形）が一致するときだけ保存済みの結果を返し（**解除後に別の人が登録していても再解除しない**）、違えば409 `operationId`。変更が1件も無い要求は記録しない。操作番号は操作者ごとに独立。
 
 ## 詳細の読取DTO

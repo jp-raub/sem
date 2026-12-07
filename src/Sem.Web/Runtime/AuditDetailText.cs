@@ -8,10 +8,15 @@ namespace Sem.Web.Runtime;
 /// </summary>
 internal static class AuditDetailText
 {
-    public const int NameMax = 40, DetailMax = 1000;
+    public const int NameMax = 40, ReasonMax = 100, DetailMax = 1000;
 
     /// <summary>名称：制御・書式・行／段落区切りを除き、前後の空白を除いて最大40字（サロゲート対を割らない）。空は <paramref name="empty"/>。</summary>
-    public static string Name(string? name, string empty = "（無題）")
+    public static string Name(string? name, string empty = "（無題）") => Clean(name, NameMax, empty);
+
+    /// <summary>登録解除などの理由：<see cref="Name"/> と同じ整形で最大100字。空は <paramref name="empty"/>。</summary>
+    public static string Reason(string? reason, string empty = "（理由なし）") => Clean(reason, ReasonMax, empty);
+
+    static string Clean(string? name, int max, string empty)
     {
         var sb = new StringBuilder();
         foreach (var r in (name ?? "").EnumerateRunes())
@@ -24,8 +29,8 @@ internal static class AuditDetailText
         if (clean.Length == 0) return empty;
         var elements = new List<string>();
         var en = StringInfo.GetTextElementEnumerator(clean);
-        while (en.MoveNext() && elements.Count < NameMax + 1) elements.Add((string)en.Current);
-        return elements.Count <= NameMax ? clean : string.Concat(elements.Take(NameMax)) + "…";
+        while (en.MoveNext() && elements.Count < max + 1) elements.Add((string)en.Current);
+        return elements.Count <= max ? clean : string.Concat(elements.Take(max)) + "…";
     }
 
     /// <summary>複数の部分は「；」区切り。全体を1000字以内に収め、超過分は「…ほかN件」。</summary>

@@ -65,7 +65,7 @@
 ## 冪等とAudits
 
 - `Audits.Id = "evq:" + H(actor|eventId|operationId) + ":" + H(要求の正規形)`（複数行は `#n`）。既存の接頭辞（`evc`・`evp`・`evt`・`evs`）と衝突しない。長さは `evq:`＋32＋`:`＋32＋`#n` で約75字（検査で80字以内を確認）。
-- 再送（同じ操作者・イベント・operationId・同じ内容）は200で現在の状態を返す。同一operationIdで内容違いは409 `operationId`。**変更が無い保存は版も監査も書かず200**。
+- 再送（同じ操作者・イベント・operationId・同じ内容）は200で現在の状態を返す。同一operationIdで内容違いは409 `operationId`。**変更が無い保存は版も監査も書かず200**。先頭の1行だけに `Detail`（N04）として件数と種別の要約を書く（例「設問 追加2・編集1・使用停止1・再開1・公開設定変更1・削除1；並べ替え」。**設問の本文・選択肢の値・回答は書かない**。全体1000字以内。冪等再送でDetailは増えない）。タイムテーブル保存・設問保存・管理者による登録解除／観覧申込み削除はDetail記録済み。未記録の操作（インポート・コメント削除・プリセット・プロフィール設問・イベント作成等）は後続（N04全体は未完成）。
 - Action：`EventQuestionUpdated`（追加・改名・必須の変更）／`EventQuestionEnabledChanged`（Disabled）／`EventQuestionMoved`（並び替え。EntityId＝イベントID）／`EventQuestionDeleted`／`EventQuestionVisibilityChanged`（Public）／`EventQuestionBodyVisibilityChanged`（PublicText）。EntityId＝設問Id。**質問文などの内容は書かない**。新規は `Updated` に加え、既定でない項目（停止・公開）だけ追加で1行ずつ。
 
 ## 仮判断（未決・暫定）
@@ -108,4 +108,4 @@
 
 ### 未確認（UI）
 
-実機・実volume・公開環境での確認、設問編集UIの人による受入（実機の狭幅・キーボード・読み上げ）、回答一覧（管理者のみ。WP17以降）、回答の入力・公開集計の即時更新（WP17）、担当管理者の割当（WP14）、Auditsへの変更内容の記録（N04）、プロフィール設問（別PR）。
+実機・実volume・公開環境での確認、設問編集UIの人による受入（実機の狭幅・キーボード・読み上げ）、回答一覧（管理者のみ。WP17以降）、回答の入力・公開集計の即時更新（WP17）、担当管理者の割当（WP14）、Auditsへの変更内容の記録のうち、イベント設問の保存は件数と種別をDetailへ記録済み（プロフィール設問等の他の操作は後続のN04）、プロフィール設問（別PR）。

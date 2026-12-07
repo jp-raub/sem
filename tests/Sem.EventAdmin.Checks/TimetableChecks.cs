@@ -19,6 +19,10 @@ static class TimetableChecks
     static string EditorPath(string id) => $"/api/ui/events/{id}/timetable/editor";
     static string Code(Resp r) => r.Json().TryGetProperty("code", out var c) ? c.GetString()! : "";
 
+    /// <summary>既知のID以外の evt: の監査で、Detail があるものの Detail（N04）。</summary>
+    static async Task<List<string>> NewDetails(Harness h, HashSet<string> known) =>
+        (await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evt:") && x.Detail != null).ToListAsync())).Where(x => !known.Contains(x.Id)).Select(x => x.Detail!).ToList();
+
     static async Task<Dictionary<string, long>> Counts(Harness h) => await h.Db(async d =>
     {
         var names = await d.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsHistory' ORDER BY name").ToListAsync();
@@ -320,6 +324,7 @@ static class TimetableChecks
             // 16進の文字に挟まれていない単独の "301"（＝入力した演奏時間そのもの）だけを内容の混入とみなす。
             var auditJson = JsonSerializer.Serialize(audits);
             Check(!auditJson.Contains("新しい") && !System.Text.RegularExpressions.Regex.IsMatch(auditJson, "(?<![0-9a-fA-F])301(?![0-9a-fA-F])"), "監査に曲名・時間などの内容を書かない");
+            Check(audits.Count(x => x.Detail is not null) == 1 && audits.Single(x => x.Detail is not null).Detail == "曲 追加1；進行 追加1" && audits.Select(x => x.Detail).All(x => x is null || x.Length <= 1000), "Detail（N04）は先頭の1行だけで、行の種類ごとの件数のみ（曲名・秒数を含まない）：" + string.Join("|", audits.Select(x => x.Detail)));
         });
         // 編集（曲名・アーティスト・演奏時間・アイコン）と、パートのON/OFF（未登録の枠のみ）。
         ed = aj; rowsNow = Rows(ed); c0 = await Counts(h);
@@ -328,12 +333,14 @@ static class TimetableChecks
         var edit = await m.Post(Path(E1), Req(Ver(ed), SetOf(ed), Edit(Edit(rowsNow, 3, x => { x["title"] = "改題"; x["performanceSeconds"] = 59; x["icon"] = null; x["parts"] = new[] { D(E1, "d3") }; }), 4, x => { x["title"] = "改題の進行"; x["durationSeconds"] = 0; })));
         Check(edit.Code == 200 && edit.Json().GetProperty("rows")[3].GetProperty("title").GetString() == "改題" && edit.Json().GetProperty("rows")[3].GetProperty("parts").GetArrayLength() == 1 && edit.Json().GetProperty("rows")[4].GetProperty("durationSeconds").GetInt32() == 0, "曲・進行の編集とパートOFF（未登録）は200");
         Check(Diff(c0, await Counts(h)) == "Audits:+3,SongParts:-1" && await h.Db(async d => await d.SongParts.CountAsync(x => x.SongId == newSongId) == 1 && await d.TimeParts.CountAsync(x => x.EventId == E1 && x.DeletedAt == null) == 5), "編集の監査は Edited×2＋SongPartsChanged（SongPartsは1枠だけ削除） " + Diff(c0, await Counts(h)));
+        Check((await NewDetails(h, auditsBefore)).Where(x => x.StartsWith("曲 編集", StringComparison.Ordinal)).SequenceEqual(["曲 編集1；進行 編集1；パートON/OFF変更1曲"]), "編集のDetailは件数・種別だけ（曲 編集1；進行 編集1；パートON/OFF変更1曲。改題などの値を含まない）");
         // 並べ替え：進行n2を先頭へ。移動した行だけにMovedの監査（削除・新規・玉突きは数えない）。
         ed = edit.Json(); rowsNow = Rows(ed); c0 = await Counts(h);
         var moveOrder = new List<object> { rowsNow[4], rowsNow[0], rowsNow[1], rowsNow[2], rowsNow[3] };
         var moved = await m.Post(Path(E1), Req(Ver(ed), SetOf(ed), moveOrder));
         Check(moved.Code == 200 && moved.Json().GetProperty("rows")[0].GetProperty("title").GetString() == "改題の進行" && moved.Json().GetProperty("timetable")[0].GetProperty("id").GetString() == IdOf(rowsNow[4]), "並べ替えは200・計算結果も新しい並び");
         Check(Diff(c0, await Counts(h)) == "Audits:+1" && await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evt:")).OrderByDescending(x => x.Id).ToListAsync()).Count(x => x.Action == "TimePartMoved") == 1) && await h.Db(async d => (await d.TimeParts.AsNoTracking().Where(x => x.EventId == E1 && x.DeletedAt == null).OrderBy(x => x.SortOrder).Select(x => x.SortOrder).ToListAsync()).SequenceEqual([0, 1, 2, 3, 4])), "移動した行だけにTimePartMoved（1件）・SortOrderは0から振り直し");
+        Check((await NewDetails(h, auditsBefore)).Count(x => x == "並べ替え") == 1, "並べ替えのDetailは「並べ替え」だけ");
         Check(await h.Db(async d => (await d.Songs.AsNoTracking().Where(x => x.EventId == E1 && x.DeletedAt == null).ToListAsync()).All(s => d.TimeParts.Any(t => t.SongId == s.Id && t.SortOrder == s.SortOrder))), "並べ替え後、曲のSortOrderも時間枠と一致");
         var movedTimes = moved.Json().GetProperty("timetable").EnumerateArray().Select(x => At(x, "start")).ToArray();
         Check(movedTimes.Zip(movedTimes.Skip(1)).All(p => p.First <= p.Second) && At(moved.Json().GetProperty("timetable")[0], "start") == T("2031-01-02T04:00:30.123Z"), "並べ替え後の連鎖計算（先頭は開始時刻から）");
@@ -348,6 +355,9 @@ static class TimetableChecks
         Check(Diff(c0, await Counts(h)) == "Audits:+3" && await h.Db(d => d.TimeParts.CountAsync(x => x.EventId == E1)) == tpBeforeDelete && await h.Db(async d => (await d.TimeParts.AsNoTracking().Where(x => x.EventId == E1 && x.DeletedAt != null).CountAsync()) == 3 &&
               (await d.Songs.AsNoTracking().SingleAsync(x => x.Id == newSongId)).DeletedAt is not null && (await d.TimeParts.AsNoTracking().Where(x => x.EventId == E1 && x.DeletedAt == null).OrderBy(x => x.SortOrder).Select(x => x.SortOrder).ToListAsync()).SequenceEqual([0, 1])), "削除は論理削除だけ（行は残る・DeletedAtが入る）・残りのSortOrderを0から振り直す");
         Check(await h.Db(async d => (await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evt:") && x.Action == "TimePartDeleted").Select(x => x.EntityId).ToListAsync()).Order().SequenceEqual(new[] { trId, newSongPartId, D(E1, "t1") }.Order())), "削除の監査は行ID（TimePartDeleted）");
+        var delKinds = await h.Db(d => d.TimeParts.AsNoTracking().Where(x => delIds.Contains(x.Id)).Select(x => x.Kind).ToListAsync());
+        var delExpected = string.Join("；", new[] { ("曲", delKinds.Count(x => x == "Song")), ("進行", delKinds.Count(x => x == "Transition")) }.Where(x => x.Item2 > 0).Select(x => x.Item1 + " 削除" + x.Item2));
+        Check((await NewDetails(h, auditsBefore)).Contains(delExpected) && delExpected.Length > 0, "削除のDetailは種別ごとの件数だけ：" + delExpected);
         // IDは再利用しない：新しい曲を追加すると別のID。
         var again2 = await m.Post(Path(E1), Req(Ver(deleted.Json()), SetOf(deleted.Json()), [.. Rows(deleted.Json()), Song(null, "r1", "再追加", "", 100, null, null, D(E1, "d1"))]));
         Check(again2.Code == 200 && again2.Json().GetProperty("rows")[2].GetProperty("id").GetString() != newSongPartId && await h.Db(async d => await d.TimeParts.CountAsync(x => x.Id == newSongPartId) == 1), "削除済みの行IDを再利用しない");
@@ -437,6 +447,8 @@ static class TimetableChecks
         var ours = idemAudits.Where(x => !knownAudits.Contains(x.Id)).ToList();
         Check(ours.Count == 3 && ours.Select(x => x.Id).Distinct().Count() == 3 && ours.Count(x => x.Id.Contains('#')) == 2 && ours.Single(x => x.Action == "TimetableSettingsUpdated").EntityId == E1 && ours.Count(x => x.Action == "TimePartEdited") == 2, "Audits.Idは接尾辞で一意・設定はイベントID・編集は行ID");
         Check(!JsonSerializer.Serialize(idemAudits).Contains("冪等"), "監査に内容を書かない");
+        Check(ours.Count(x => x.Detail is not null) == 1 && ours.Single(x => x.Detail is not null).Detail!.Contains("基本設定変更") && ours.Single(x => x.Detail is not null).Detail!.Contains("編集") && ours.All(x => x.Detail is null || !x.Detail.Contains("冪等")) && ours.Single(x => x.Detail is not null).Id == ours.Single(x => x.Action == "TimetableSettingsUpdated").Id,
+            "冪等の保存のDetailは先頭の1行だけ（編集件数・基本設定変更）。再送・内容違い409でDetailは増えない：" + ours.Single(x => x.Detail is not null).Detail);
         // 他の操作者・他のイベントの同じoperationIdは別。
         var opAdmin = await a.Post(Path(E1), Req(Ver(first.Json()), Set(prep: 300), Rows(first.Json()), null, op));
         Check(opAdmin.Code == 200 && Ver(opAdmin.Json()) == Ver(first.Json()), "別の操作者の同じoperationIdは別の操作（変更なしで200）");
@@ -591,6 +603,11 @@ static class TimetableChecks
         Check(sentinelOk.Code == 200, "（前提）成功");
         foreach (var needle in new[] { Sentinel, "冪等の確認", "版の確認" }) Check(!h.Logs.Text.Contains(needle), "ログへ入力値を出さない");
         Check(!await h.Db(d => d.Audits.AnyAsync(x => x.Id.Contains(Sentinel) || x.EntityId.Contains(Sentinel) || x.Action.Contains(Sentinel) || x.ActorId.Contains(Sentinel))), "監査へ入力値を書かない");
+        var allDetails = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evt:") && x.Detail != null).Select(x => x.Detail!).ToListAsync());
+        Check(allDetails.Count > 0 && allDetails.All(x => !x.Contains(Sentinel) && !x.Contains("改題") && !x.Contains("新しい") && !x.Contains("冪等") && !x.Contains("合成") && !x.Contains('@') && x.Length <= 1000), "Detail（N04）へ曲名・進行名・アーティスト・メールを書かない");
+        var auditApi = await m.Get($"/api/ui/events/{E1}/audit");
+        var apiDetails = auditApi.Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("detail").GetString()).Where(x => x is not null).ToList();
+        Check(auditApi.Code == 200 && apiDetails.Any(x => x == "並べ替え") && apiDetails.Any(x => x!.StartsWith("曲 追加", StringComparison.Ordinal)) && !auditApi.Body.Contains(Sentinel), "GET /audit は detail に件数・種別の要約を返す（曲名は出ない）");
         Check(await h.Db(d => d.Audits.Where(x => x.Id.StartsWith("evt:")).AllAsync(x => x.Action == "TimetableSettingsUpdated" || x.Action == "TimePartAdded" || x.Action == "TimePartEdited" || x.Action == "TimePartMoved" || x.Action == "TimePartDeleted" || x.Action == "SongPartsChanged")), "タイムテーブル保存の監査はこの6種のActionだけ");
         Check(await h.Db(async d => await d.EventAdmins.CountAsync(x => x.EventId == E1) == 1 && await d.EventHeaderImages.CountAsync(x => x.EventId == E1) == 0), "担当管理者・ヘッダー画像は増減しない");
         Check(await h.Db(async d => (await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)).RowVersion == 7), "最後までタイムテーブル保存は概要の行版を進めない");

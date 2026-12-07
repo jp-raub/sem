@@ -58,9 +58,12 @@ static class BusinessMailChecks
             var dump = await h.Db(async d => JsonSerializer.Serialize(new object[]
             {
                 (await d.BusinessNotifications.AsNoTracking().ToListAsync()).Select(x => new { x.Id, x.EventId, x.UserId, x.Kind, x.CreatedAt, x.Due, x.Status, x.Attempts, x.Claim, x.LeaseUntil, x.SentAt, x.Error, Payload = x.ProtectedPayload }),
-                await d.Audits.AsNoTracking().ToListAsync(), await d.RegistrationOperations.AsNoTracking().Select(x => new { x.Id, x.ResultJson, x.RequestHash }).ToListAsync()
+                (await d.Audits.AsNoTracking().ToListAsync()).Select(x => new { x.Id, x.ActorId, x.Action, x.EntityId, x.At }), await d.RegistrationOperations.AsNoTracking().Select(x => new { x.Id, x.ResultJson, x.RequestHash }).ToListAsync()
             }));
             foreach (var needle in needles.Concat(["example.invalid", "合成の登録", "合成 アルファ"])) Check(!dump.Contains(needle) && !h.Logs.Text.Contains(needle), label + ": 保存列・監査・ログへ平文を出さない " + needle);
+            // 監査の Detail（N04）は解除の理由だけを書く（理由は Detail 以外へ出さない）。名前・宛先は Detail にも出さない。
+            var details = string.Join("\n", await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Detail != null).Select(x => x.Detail!).ToListAsync()));
+            foreach (var needle in new[] { "example.invalid", "合成の登録", "合成 アルファ", "@" }) Check(!details.Contains(needle), label + ": 監査のDetailへ名前・メールを出さない " + needle);
             Check(!dump.Contains('@'), label + ": 保存列・監査へメールアドレス（@）を出さない"); // ログのSQLには @p0 などの仮引数名があるため、@ は保存列・監査だけで見る
         }
         await NoPlain("登録", Sentinel);

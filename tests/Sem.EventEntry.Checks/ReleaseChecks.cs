@@ -191,8 +191,16 @@ static class ReleaseChecks
             Check(audits.Count == 5 && audits.All(x => x.ActorId == mgr.Id && x.Id.StartsWith(ops[0].Id.Split('/')[0] + "#")) &&
                   audits.Count(x => x.Action == "SongPartReleased") == 3 && audits.Where(x => x.Action == "SongPartReleased").Select(x => x.EntityId).Order().SequenceEqual(new[] { E1 + ":s1", E1 + ":s1", E1 + ":s2" }) &&
                   audits.Count(x => x.Action == "SpectatorRemoved") == 2 && audits.Where(x => x.Action == "SpectatorRemoved").All(x => x.EntityId == E1), "監査は枠ごとに SongPartReleased（曲ID）・観覧者ごとに SpectatorRemoved（イベントID）");
-            var all = JsonSerializer.Serialize(new object[] { audits, ops.Select(x => x.ResultJson) });
-            foreach (var needle in new[] { ReasonSentinel, "ボーカル", "ギター", "合成", "example.invalid" }) Check(!all.Contains(needle), "監査・操作の結果へ理由・名前・パート名・メールを書かない: " + needle);
+            // 理由は Detail だけに書く（N04）。Detail 以外の列と操作の結果には理由・名前・パート名・メールを書かない。
+            var all = JsonSerializer.Serialize(new object[] { audits.Select(x => new { x.Id, x.ActorId, x.Action, x.EntityId, x.At }), ops.Select(x => x.ResultJson) });
+            foreach (var needle in new[] { ReasonSentinel, "ボーカル", "ギター", "合成", "example.invalid" }) Check(!all.Contains(needle), "監査（Detail以外の列）・操作の結果へ理由・名前・パート名・メールを書かない: " + needle);
+            var detailAll = string.Join("\n", audits.Select(x => x.Detail));
+            foreach (var needle in new[] { "ボーカル", "ギター", "合成", "example.invalid", "@", ua.Id, uc.Id, ud.Id }) Check(!detailAll.Contains(needle), "Detailへ名前・パート名・メール・内部IDを書かない: " + needle);
+            var relDetails = audits.Where(x => x.Action == "SongPartReleased").Select(x => x.Detail).ToArray();
+            var remDetails = audits.Where(x => x.Action == "SpectatorRemoved").Select(x => x.Detail).ToArray();
+            Check(relDetails.Length == 3 && relDetails.All(x => x is not null && x.StartsWith("枠の解除：理由＝" + ReasonSentinel, StringComparison.Ordinal)) && remDetails.Length == 2 && remDetails.All(x => x is not null && x.StartsWith("観覧申込みの削除：理由＝" + ReasonSentinel, StringComparison.Ordinal)), "Detailは対象の区別（枠の解除／観覧申込みの削除）と理由だけ");
+            var cleanA = ReasonSentinel + "A二行目改行・タブも可"; // 制御文字（改行・タブ）は除き、前後の空白も除く
+            Check(relDetails.Count(x => x == "枠の解除：理由＝" + cleanA) == 2 && remDetails.Count(x => x == "観覧申込みの削除：理由＝" + cleanA) == 1 && audits.All(x => x.Detail is { Length: <= 140 } dt && dt.All(c => !char.IsControl(c))), "理由の改行・タブなど制御文字はDetailから除く");
             var st = await d.EventParticipantStates.AsNoTracking().OrderBy(x => x.UserId).ToListAsync();
             Check(st.Count == 3 && st.All(x => x.EventId == E1 && x.RowVersion == 1) && st.Select(x => x.UserId).Order(StringComparer.Ordinal).SequenceEqual(new[] { ua.Id, uc.Id, ud.Id }.Order(StringComparer.Ordinal)), "参加状態は対象者ごとに1回だけ+1（無ければ作る）");
             Check((await d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync()).Select(x => (x.Id, x.Kind, x.UserId, x.Status)).SequenceEqual(ops.Where(o => o.Kind == "Release").OrderBy(o => o.Id).Select(o => (o.Id, "Release", ua.Id, "Pending"))), "解除メール（BusinessNotifications）は解除した対象者の操作（Release）ごとに1通だけ積む（観覧の削除には積まない。詳細は BusinessMailChecks.cs）");
@@ -204,7 +212,7 @@ static class ReleaseChecks
         Check(EventAuditReader.ActionLabel("SongPartReleased") == "演奏登録の解除" && EventAuditReader.ActionLabel("SpectatorRemoved") == "観覧申込みの削除", "監査ログの表示名（演奏登録の解除・観覧申込みの削除）");
         var auditView = await mg.Get($"/api/ui/events/{E1}/audit");
         var rowsAudit = auditView.Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("action").GetString()).ToArray();
-        Check(auditView.Code == 200 && rowsAudit.Count(x => x == "演奏登録の解除") == 3 && rowsAudit.Count(x => x == "観覧申込みの削除") == 2 && !auditView.Body.Contains("その他の操作") && !auditView.Body.Contains("@") && !auditView.Body.Contains(ReasonSentinel), "イベント監査ログ閲覧に解除・削除が出る（その他の操作・理由は出ない）");
+        Check(auditView.Code == 200 && rowsAudit.Count(x => x == "演奏登録の解除") == 3 && rowsAudit.Count(x => x == "観覧申込みの削除") == 2 && !auditView.Body.Contains("その他の操作") && !auditView.Body.Contains("@") && auditView.Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("detail").GetString()).Count(x => x is not null && x.Contains(ReasonSentinel)) == 5, "イベント監査ログ閲覧に解除・削除が出る（その他の操作は出ない）。理由は detail にだけ出る");
 
         // ---- 冪等 ---------------------------------------------------------------------------------------------------
         var snap = await State(h);
@@ -221,6 +229,17 @@ static class ReleaseChecks
         var sameOpOtherActor = await Rel(adm, E1, [B("別管理者の解除", [(Sl(E1, "s1", "gt"), ub)])], op1);
         Check(sameOpOtherActor.Code == 200 && J(St(sameOpOtherActor)) == "released", "同じ操作番号でも別の操作者は独立（操作者ごとに束縛）");
         Check(await h.Db(async d => await d.RegistrationOperations.AsNoTracking().Where(x => x.ActorId == admin.Id).Select(x => x.Reason).SingleAsync()) == "別管理者の解除", "全体管理者の解除も記録される");
+
+        // ---- Detailの理由は100字まで（N04）・変更なしでは監査もDetailも書かない ------------------------------------------------
+        await ResetAll(h);
+        await Assign(h, Sl(E1, "s1", "gt"), ua, cuPhase);
+        var longReason = new string('長', 300);
+        var lr = await Rel(mg, E1, [B(longReason, [(Sl(E1, "s1", "gt"), ua)])], Op());
+        var lrDetail = await h.Db(async d => (await d.Audits.AsNoTracking().SingleAsync(x => x.Action == "SongPartReleased")).Detail);
+        Check(lr.Code == 200 && lrDetail == "枠の解除：理由＝" + new string('長', 100) + "…", "長い理由はDetailで100字までに切り詰める（…付き）：" + lrDetail?.Length);
+        var noopCount = await h.Db(async d => await d.Audits.CountAsync());
+        var noop = await Rel(mg, E1, [B("既に空いた枠", [(Sl(E1, "s1", "gt"), ua)])], Op());
+        Check(noop.Code == 200 && J(St(noop)) == "already" && await h.Db(async d => await d.Audits.CountAsync()) == noopCount, "既に空いた枠（変更なし）は監査もDetailも書かない");
 
         // ---- already（空いた枠・既にない観覧）・全件拒否でない項目別 --------------------------------------------------------
         await ResetAll(h);
