@@ -91,7 +91,7 @@ public static class EventAdminAssignRules
 /// 保存は BEGIN IMMEDIATE の1トランザクション：セッション再確認 → 担当／全体管理者の再確認（非担当・不明は区別しない）→ 冪等照合 → 担当一覧の内容版の照合（409）→
 /// 追加対象の検査（有効かつメール確認済みだけ。外れ・不明は区別せず400）→ 差分のINSERT／DELETE（行数確認）→ Audits → コミット。途中失敗は全体を巻き戻す。
 /// 全置換だが差分だけを書く（変更が無ければ版も監査も書かない）。自己解除と0人を許可する（全体管理者は常に管理できる）。
-/// 概要・フェーズ・タイムテーブル・設問・回答には触れない。メールは応答にも監査にも出さず、表示名も監査には書かない。
+/// 概要・フェーズ・タイムテーブル・設問・回答には触れない。メールは応答にも監査にも出さず、表示名は監査の Detail にだけ（40字まで）書く。
 /// 冪等性（migrationなし）：<c>Audits.Id = "eva:" + H(actor|eventId|operationId) + ":" + H(要求の正規形)</c>（複数行は接尾辞 <c>#n</c>）。
 /// </summary>
 public sealed class EventAdminAssignService(ApplicationDbContext db, TimeProvider clock, ILookupNormalizer normalizer)
@@ -267,11 +267,17 @@ public sealed class EventAdminAssignService(ApplicationDbContext db, TimeProvide
             db.ChangeTracker.Clear();
         }
 
-        // ---- 監査：操作の事実（<イベントID>/<利用者ID>）だけ。メール・表示名は書かない。同じコミット。
+        // ---- 監査：操作の事実（<イベントID>/<利用者ID>）と、サーバーが組み立てた短い要約（Detail。N04）。同じコミット。
+        // Detail は「追加：表示名」「解除：表示名」（自己解除は「（自己解除）」付き）だけ。メール・利用者ID・内部IDは入れない。
         var at = now.ToUnixTimeSeconds();
-        var actions = toAdd.Select(id => (GrantedAction, id)).Concat(toRemove.Select(id => (RevokedAction, id))).ToArray();
+        var touched = toAdd.Concat(toRemove).ToArray();
+        var nameRows = await db.Users.AsNoTracking().Where(u => touched.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct);
+        string Who(string id) => AuditDetailText.Name(nameRows.FirstOrDefault(n => n.Id == id)?.DisplayName, "（表示名なし）");
+        var actions = toAdd.Select(id => (Action: GrantedAction, Id: id, Detail: AuditDetailText.Summary("追加：" + Who(id))))
+            .Concat(toRemove.Select(id => (Action: RevokedAction, Id: id, Detail: AuditDetailText.Summary("解除：" + Who(id) + (id == s.UserId ? "（自己解除）" : "")))))
+            .ToArray();
         for (var i = 0; i < actions.Length; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Item1, EntityId = eventId + "/" + actions[i].id, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = eventId + "/" + actions[i].Id, Detail = actions[i].Detail, At = at });
         if (await db.SaveChangesAsync(ct) != actions.Length) throw new Abort(new(EventAdminAssignStatus.Failed));
         db.ChangeTracker.Clear();
 

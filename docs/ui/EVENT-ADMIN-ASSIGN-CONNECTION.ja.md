@@ -63,7 +63,7 @@
 
 - `Audits.Id = "eva:" + H(actor|eventId|operationId) + ":" + H(要求の正規形)`（複数行は `#n`）。正規形は `expectedVersion` と `userIds`（並びは内容でないので序数順）。既存の接頭辞（`evc`・`evp`・`evs`・`evt`・`evq`・`evf`）と衝突しない（静的検査と合成検査）。長さは `eva:`＋32＋`:`＋32＋`#n` で約75字（検査で80字以内を確認）。
 - 再送（同じ操作者・イベント・operationId・同じ内容）は200で現在の状態を返し、増えない。同一operationIdで内容違いは409 `operationId`。
-- Action：`EventAdminGranted`／`EventAdminRevoked`、**EntityId＝`<イベントID>/<利用者ID>`**（イベントID最大128字＋`/`＋利用者ID36字）、ActorId＝操作者。**メール・表示名は監査にもログにも書かない**。
+- Action：`EventAdminGranted`／`EventAdminRevoked`、**EntityId＝`<イベントID>/<利用者ID>`**（イベントID最大128字＋`/`＋利用者ID36字）、ActorId＝操作者。**メール・利用者ID（EntityId以外）・内部IDは監査にもログにも書かない**。`Detail`（N04第3段階）には、サーバーが組み立てた短い要約だけを書く：「追加：表示名」「解除：表示名」（自己解除は「解除：表示名（自己解除）」）。表示名は制御文字を除き40字に切り詰め、未設定・空は「（表示名なし）」。複数の追加・解除は1人1行。冪等再送・変更なしの保存では監査行も `Detail` も増えない。概要・担当管理者は `Detail` 記録済みで、タイムテーブル・設問・登録解除などは後続（N04全体は未完成）。表示名はログへは出さない。
 
 ## 仮判断（未決・暫定）
 

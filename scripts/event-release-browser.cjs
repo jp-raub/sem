@@ -172,7 +172,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const o2 = ops(s1.E);
  check(o2.length === 3 && o2.filter(x => x.Kind === 'Release' && x.Reason === REASON1).map(x => x.SubjectId).sort().join() === 'rel-u1,rel-u2' && o2.filter(x => x.Kind === 'RemoveSpectator' && x.Reason === REASON2 && x.SubjectId === 'rel-w1').length === 1 && o2.every(x => x.ActorId === ME), '操作記録：対象者ごとに種類・理由・操作者を保存');
  const au2 = rows('SELECT Action, EntityId, ActorId FROM Audits WHERE Action IN (\'SongPartReleased\',\'SpectatorRemoved\') AND ActorId = ?', ME);
- check(au2.filter(x => x.Action === 'SongPartReleased').length === 2 && au2.filter(x => x.Action === 'SpectatorRemoved').length === 1 && !JSON.stringify(rows('SELECT * FROM Audits')).includes('合成理由') && !JSON.stringify(rows('SELECT * FROM Audits')).includes(NAME), '監査：枠ごと・観覧者ごとに1件で、理由・名前を書かない');
+ check(au2.filter(x => x.Action === 'SongPartReleased').length === 2 && au2.filter(x => x.Action === 'SpectatorRemoved').length === 1 && !JSON.stringify(rows('SELECT * FROM Audits')).includes('合成理由') && !JSON.stringify(rows('SELECT Id, ActorId, Action, EntityId, At FROM Audits')).includes(NAME) && !JSON.stringify(rows("SELECT Detail FROM Audits WHERE Action IN ('SongPartReleased', 'SpectatorRemoved')")).includes(NAME), '監査：枠ごと・観覧者ごとに1件で、理由・名前を書かない（担当管理者の追加の詳細に表示名が入るのは別行・N04）');
  check((await statusText()).includes('枠の解除 2件・観覧申込みの削除 1件') && await page.locator('#release-draft').count() === 0 && await page.locator('#commit-edit').isDisabled(), '保存後は結果を件数で示し、下書きは空になる');
  await page.waitForSelector('.cell.empty[aria-label="A / Vo"]');
  await page.waitForFunction(() => document.querySelectorAll('[data-remove-spectator]').length === 1);

@@ -136,7 +136,7 @@ public static class EventOverviewEditRules
 /// 担当管理者（または全体管理者）によるイベント概要の保存（WP09 PR②）。権限は毎回DBで確認し、claimを信用しない。
 /// BEGIN IMMEDIATE の1トランザクション：セッション再確認 → 担当／全体管理者の再確認（非担当・不明は区別しない）→ テーマ存在確認 →
 /// 再送の照合 → 版照合（概要・配色の両方）→ 現在の状態の検査（PlannedEndAt・参加人数）→ 条件付きUPDATE（1行確認）→ 配色の追加／更新 → Audits。
-/// 変えるのは <c>SessionEvents</c> の概要の列（RowVersionは毎回+1）と <c>EventThemePreferences</c>（値が変わるときだけ）、<c>Audits</c>（内容は書かない）だけで、
+/// 変えるのは <c>SessionEvents</c> の概要の列（RowVersionは毎回+1）と <c>EventThemePreferences</c>（値が変わるときだけ）、<c>Audits</c>（Detailは変更項目名の要約だけ）だけで、
 /// ヘッダー画像・担当管理者・フェーズ・参加者・パート、<c>ManualPhaseOverride</c>・<c>PhaseKind</c>は変えない。途中失敗は全体を巻き戻す。
 /// </summary>
 public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvider clock)
@@ -213,6 +213,27 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         e.DescriptionFormat == i.DescriptionFormat && e.Description == i.Description && e.AnnouncementMessage == i.AnnouncementMessage &&
         SameInstant(e.ScheduledDate, i.ScheduledDate) && SameInstant(e.OpensAt, i.OpensAt);
 
+    /// <summary>Detail：変更された項目名だけ（例「概要変更：タイトル・開催日」「配色変更」）。変更が無ければ null。概要本文・URL・お知らせの値は入れない。</summary>
+    static string? ChangeDetail(SessionEvent e, EventOverviewSaveInput i, EventThemePreference? theme)
+    {
+        var names = new List<string>();
+        if (e.Title != i.Title) names.Add("タイトル");
+        if (!SameInstant(e.ScheduledDate, i.ScheduledDate)) names.Add("開催日");
+        if (!SameInstant(e.OpensAt, i.OpensAt)) names.Add("開場日時");
+        if (e.Location != i.Location) names.Add("場所");
+        if (e.LocationUrl != i.LocationUrl) names.Add("場所URL");
+        if (e.Icon != i.Icon) names.Add("アイコン");
+        if (e.Capacity != i.Capacity) names.Add("定員");
+        if (e.DescriptionFormat != i.DescriptionFormat) names.Add("概要の形式");
+        if (e.Description != i.Description) names.Add("概要本文");
+        if (e.AnnouncementMessage != i.AnnouncementMessage) names.Add("お知らせ");
+        var parts = new List<string>();
+        if (names.Count > 0) parts.Add("概要変更：" + string.Join("・", names));
+        if (e.Title != i.Title) parts.Add("タイトル：" + AuditDetailText.Name(e.Title) + " → " + AuditDetailText.Name(i.Title));
+        if (theme?.ThemeId != i.ThemeId || theme?.Mode != i.Mode) parts.Add("配色変更");
+        return parts.Count == 0 ? null : AuditDetailText.Summary(parts.ToArray());
+    }
+
     static EventOverviewSaved Saved(SessionEvent e, long version, long themeVersion, string? themeId, int? mode) =>
         new(version, themeVersion, e.Title, Utc(EventListReader.Instant(e.ScheduledDate)!.Value), e.OpensAt is null ? null : Utc(EventListReader.Instant(e.OpensAt)!.Value),
             e.Location, e.LocationUrl, e.Icon, e.Capacity, e.DescriptionFormat, e.Description, e.AnnouncementMessage, themeId, EventOverviewEditRules.ModeName(mode));
@@ -287,8 +308,8 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
             if (themeRows != 1) throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
         }
 
-        // 監査：保存したという事実だけ（題名・本文・場所などの内容は書かない）。同じコミット。
-        db.Audits.Add(new Audit { ActorId = s.UserId, Action = AuditAction, EntityId = eventId, At = clock.GetUtcNow().ToUnixTimeSeconds() });
+        // 監査：保存したという事実と、サーバーが組み立てた変更項目名の要約（Detail。N04）。同じコミット。値（本文・URL）は書かず、タイトルだけ旧→新を各40字で書く。
+        db.Audits.Add(new Audit { ActorId = s.UserId, Action = AuditAction, EntityId = eventId, Detail = ChangeDetail(e, input, theme), At = clock.GetUtcNow().ToUnixTimeSeconds() });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventOverviewSaveStatus.Failed));
         db.ChangeTracker.Clear();
 
