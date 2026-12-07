@@ -18,7 +18,8 @@ await SpectatorChecks.RunAsync(); // WP16 PR①：観覧申込みAPI（同時実
 await AnswerOnlyChecks.RunAsync(); // WP17 PR①：回答だけの更新API（同時実行は ConcurrencyChecks.cs の末尾）
 await CommentChecks.RunAsync(); // WP17 PR③：コメントのみの投稿API（同時実行は ConcurrencyChecks.cs の末尾）
 await CommentDeleteChecks.RunAsync(); // WP17 PR⑤：管理者によるコメント削除API（同時実行は ConcurrencyChecks.cs の末尾）
+await OwnCommentDeleteChecks.RunAsync(); // WP17 PR⑦：本人によるコメント削除API（同時実行・流量を含む）
 await ReleaseChecks.RunAsync();
 await ReleaseConcurrencyChecks.RunAsync();
 await BusinessMailChecks.RunAsync(); // WP25 PR⑩：登録・解除メールの outbox（積む側。送信側は Sem.Notification.Checks）
-Console.WriteLine($"演奏登録・観覧申込み・回答だけの更新・コメントのみの投稿・コメント削除・解除API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
+Console.WriteLine($"演奏登録・観覧申込み・回答だけの更新・コメントのみの投稿・コメント削除（管理者・本人）・解除API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");

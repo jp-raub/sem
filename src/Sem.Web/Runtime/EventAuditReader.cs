@@ -61,6 +61,7 @@ public static class EventAuditReader
         [EventEntryService.AnswersAction] = "設問への回答",
         [EventEntryService.CommentAction] = "コメント投稿",
         [EventEntryService.CommentDeletedAction] = "コメント削除",
+        [EventEntryService.CommentOwnDeletedAction] = "コメント削除（本人）",
         [EventEntryService.SpectatorAction] = "観覧申込み",
     };
 

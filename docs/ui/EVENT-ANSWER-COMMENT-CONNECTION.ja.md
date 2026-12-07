@@ -12,7 +12,7 @@
 | 管理者によるコメント削除（全体管理者・担当管理者） | PR⑤ `POST /api/ui/events/{id}/comment-deletions` | **PR⑥（本書の現在の範囲。各コメントの「削除」ボタンと確認モーダル）** | `event-comment-delete-browser.cjs`（別step） |
 | 再送で削除済みコメントを作り直さない | PR③⑤（`CommentOperations` の冪等。投稿の再送は元の200） | 結果不明は同じ operationId で再送（投稿・削除とも） | サーバー検査 `CommentChecks.cs`・`CommentDeleteChecks.cs`／UIの再送は〔6〕・別step |
 
-未接続のまま（`#detail-scope` に明記）：管理者による代理登録・本人のコメントの編集・削除・削除の理由の入力と記録・通知・当日進行。**確認できないこと**：実機・実volume・公開環境、人の受入（いずれも未実施）。
+未接続のまま（`#detail-scope` に明記）：管理者による代理登録・本人のコメントの編集（本人の削除はPR⑦で接続）・削除の理由の入力と記録・通知・当日進行。**確認できないこと**：実機・実volume・公開環境、人の受入（いずれも未実施）。
 
 ## PR①：回答だけの更新のサーバーAPI
 
@@ -281,3 +281,41 @@ mockの優先順は「編集mode（無効）→枠を選んだ（`parts`）→Cu
 - 静的：`scripts/authentication-source-checks.py`（送信先は共通のPOST部品経由の1入口・本文の形・成功の検証・`canManage` 条件・`comments[].id` 検査・未接続の一覧から外す）、`scripts/browser-ci-checks.py`（新stepの配置・上限・キー一覧・node呼び出し数）。
 - 検査用の固定合成データ：`tests/Sem.Authentication.Fixture/EventDetailFixture.cs` のコメントIDを、GUID形式（`00000000-0000-4000-8000-0000000000c1`）へ変えた（`valid()` の形検査のため。表示・既存の検査に影響なし）。
 - **確認できないこと**：実機・実volume・公開環境、人の受入。CI上の所要・不安定さ（ローカル実測のみ）。削除の理由・本人の編集削除・通知は未接続。
+
+## PR⑦：本人のコメントの削除（サーバー＋UI）。編集は未接続
+
+### 判断（編集は接続しない）
+
+- mock `wwwroot/app.js` のコメント欄には、**編集の見た目の位置がない**（コメントごとにあるのは管理者向け `button.danger[data-delete-comment]`「削除」だけ）。固定mock（171資産）は変更しない。
+- 保存モデルにも足りないものがある：`EventComments` に更新日時の列がなく、`CommentOperations` の `CK_CommentOperation_Kind` は `('Post','Delete')` だけ。編集の冪等（`Kind='Edit'`）と編集済みの表示には **新migration** が要る（本PRは「migrationは原則なし」）。
+- よって**編集は未接続のまま**とし、本PRは**削除側だけ**を接続する。編集は、mockに位置が採用された時点で、新migration（`Kind='Edit'`・`EditedAt`）と差分記録つきの別PRで行う（本文3文字以上の既存規則 `ParseComment` と、`コメント` の期限 `CommentOpen` は流用する想定）。`#detail-scope` に「本人のコメントの編集は未接続」と明記した。
+- 本人の削除ボタンは、mockにある既存の要素 `button.danger[data-delete-comment]` と確認モーダルをそのまま使う（新しい見た目は足さない）。
+
+### サーバー：`POST /api/ui/events/{id}/my-comment-deletions`
+
+- `EventEntryService.DeleteOwnCommentAsync`（入力検査は管理者の削除と共通の `EventEntryRules.ParseCommentDelete`。項目は `operationId`・`commentId` だけ）、ユーザー別流量 `OwnCommentDeleteUserPermitLimit`（30回/分。キー `event-entry-my-comment-delete:`）、本文上限 `CommentDeleteBodyLimit`（4KiB）。IP別は `sem-event-entry`。クエリ文字列は400、応答は全て no-store。
+- **権限**は演奏登録・コメント投稿と同じ閲覧権限（不明なイベント・Hiddenを見られない利用者は同じ本文の404。入力検査より先）。消せるのは**本人のコメントだけ**。管理者の削除（PR⑤）とはAPIも冪等キーも別。
+- 判定の順序（BEGIN IMMEDIATE の1トランザクション）：操作者・閲覧権限の再確認 → 保存データ（422）→ 冪等（`CommentOperations.Id = "cmo:" + H(操作者|イベント|operationId)`、`Kind='Delete'`、`RequestHash`＝`SHA-256("ownDelete\n" + commentId)` の64桁。同内容の再送は元の200、別内容の同じ操作番号は409 `operationId`）→ `EventComments` の条件付き物理削除（`Id == commentId && EventId == イベントID && UserId == 本人`）→ 操作記録 → 監査 → コミット。途中の失敗は全体を巻き戻して500（詳細なし）。
+- 応答200は `{"operationId":"…","status":"deleted"|"already"}` の2項目だけ。**0行**（存在しない・削除済み・他イベント・**他人のコメント**）は `already` を返し、**何も書かない**（操作記録・監査なし）。他人のコメントは消えず、存在の有無も応答で区別しない。
+- フェーズ・コメントの期限による制限はない（自分の投稿はいつでも取り下げられる）。通知は書かない。削除後に投稿（PR③）を同じ内容で再送しても作り直さない。
+- 監査は新しい種類 `CommentOwnDeleted`（`EntityId`＝イベントID。表示名「コメント削除（本人）」を `EventAuditReader` に追加）。`Detail` は共有の `AuditDetailText.Summary` で組み立てた固定語彙「本人によるコメント1件の削除」だけ（本文・名前・コメントIDなし）。管理者の削除 `CommentDeleted` とは種類を分け、監査ログで本人削除と管理者削除を区別できる。
+- 詳細DTOの `comments[].isOwn`（boolean。本人のコメントだけ true。利用者IDは出さない）を足した。UIは厳格に検査し、真偽値でなければ詳細ごと拒否する。
+
+### UI
+
+- `event-view.js`：`v.canManage||c.isOwn` のときだけ各コメントに「削除」ボタンを出す。管理者（`canManage`）は従来どおり `comment-deletions`、そうでない本人は `my-comment-deletions` へ、同じ確認モーダル・同じ送信規則（即時1回・二重送信防止・結果不明は同じ operationId で再送・成功は `deleted`／`already` を厳格に検証・403／404 は閉じた後に取り直す）で送る。送信先は共通のPOST部品 `overviewSend` の1入口で、`m.path` で選ぶ。
+- 管理者が自分のコメントを消すときも管理者APIを使う（監査は `CommentDeleted`）。本人APIは `canManage` でない利用者だけが使う。
+
+### 検査
+
+- C#：`tests/Sem.EventEntry.Checks/OwnCommentDeleteChecks.cs`（未認証401・限定Cookie403・不明／Hiddenの404が入力検査より先・各400・`deleted`／`already`〔他人・存在しない・削除済み・他イベント〕・応答に本文／名前／IDなし・操作記録 `cmo:`・監査 `CommentOwnDeleted` と Detail・冪等〔別内容は409・他の操作者は別操作〕・削除後の投稿再送で作り直さない・フェーズ／期限／Hiddenの制限・強制失敗3種で全体巻戻し・422・413・同じ操作番号の10並列で1回だけ・本人と管理者の同時削除・429・`isOwn`）。
+- 静的：`scripts/authentication-source-checks.py`（MapPost 6本・本人削除の判定順・条件付き削除に `UserId == me`・監査にコメントIDなし・UIの出し分けと送信先）。旧アサーション（Audits の組立に `Text` を含めない・`InTransactionAsync` の呼出し数・`CommentOperations.Add` の数・`#detail-scope` の文言）は新しい挙動に合わせて更新した。
+- 実ブラウザー：`scripts/event-comment-delete-browser.cjs` の 7-1（一般・非担当は自分のコメントにだけボタン）と 7-3b（本人削除のUI・本文・DB・監査・直接APIで他人のコメントは `already`）。**このローカル環境ではブラウザー検査を実行できない**ため、`acceptance-browser-focused` の同じstep（`SEM_FOCUSED_EVENT_COMMENT_DELETE`）で確認する（CIで未確認）。
+- **確認できないこと**：実機・実volume・公開環境、人の受入、CI上のブラウザー検査（いずれも未実施）。編集・削除の理由・通知は未接続。
+
+### 仮判断
+
+- 他人のコメント・存在しない・削除済みは区別せず200 `already`（存在の有無を漏らさず、再送を安全にする）。404や403にはしない。
+- 編集は接続しない（上の理由）。管理者による他人のコメントの編集も作らない。
+- 本人の削除は期限・フェーズの制限なし（管理者の削除と同じ）。Hiddenのイベントでは閲覧権限がない本人は404。
+- 流量は30回/分、本文上限は4KiB（管理者の削除と同じ）。

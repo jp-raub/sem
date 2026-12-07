@@ -12,7 +12,7 @@
 
 投稿のサーバーAPI `POST /api/ui/events/{id}/comments`（[契約](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）を追加した。このモーダルの「コメントを投稿」をPR④で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr④コメントのみの投稿)）。trim後3文字以上（2000コードポイント以下）で有効になり、本文は `{operationId, comment}` だけをPOSTする。×・Escape・キャンセル・背景ではPOSTしない。送信中は×・Escape・キャンセルで閉じず、二重クリックでも1回。成功で下書きを破棄してモーダルを閉じ、トースト「コメントを投稿しました」を出して詳細を取り直す。結果不明は同じ本文・同じ operationId で再送できる。
 
-管理者によるコメント削除のサーバーAPI `POST /api/ui/events/{id}/comment-deletions`（WP17 PR⑤。[契約](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#pr⑤管理者によるコメント削除のサーバーapi)）も追加し、**UIはPR⑥で接続した**（各コメントの「削除」ボタン〔全体管理者・担当管理者だけ。編集modeでも出す〕と確認モーダル「コメントを削除」→「削除する」で即時に1回POST。[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr⑥管理者によるコメント削除)）。理由の入力・本人のコメントの編集と削除・通知は未接続のまま。
+管理者によるコメント削除のサーバーAPI `POST /api/ui/events/{id}/comment-deletions`（WP17 PR⑤。[契約](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#pr⑤管理者によるコメント削除のサーバーapi)）も追加し、**UIはPR⑥で接続した**（各コメントの「削除」ボタン〔全体管理者・担当管理者だけ。編集modeでも出す〕と確認モーダル「コメントを削除」→「削除する」で即時に1回POST。[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr⑥管理者によるコメント削除)）。本人のコメントの削除はPR⑦（`POST /api/ui/events/{id}/my-comment-deletions`）で接続した。理由の入力・本人のコメントの編集・通知は未接続のまま。
 
 ## 未送信本文と取消
 
