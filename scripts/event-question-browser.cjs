@@ -52,7 +52,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); await route.fulfill({ response: r, body: tokenText }); });
  const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
  const apiPost = async (path, body) => { ipStamps.push(Date.now()); if (path.endsWith('/questions')) stamps.push(Date.now()); return context.request.post(base + path, { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body }); };
- const qGet = async id => (await context.request.get(base + '/api/ui/events/' + id + '/questions/editor')).json();
+ const qGet = async id => { for (let i = 0; i < 12; i++) { const r = await context.request.get(base + '/api/ui/events/' + id + '/questions/editor'); if (r.status() !== 429) return r.json(); /* ページの定期読取と合わせて読取の固定窓（180/分）を超えたときだけ、窓が空くまで待って再試行する */ waited += 7000; await sleep(7000); } throw new Error('設問の編集用読取が429のまま回復しない'); };
  const qIn = q => ({ id: q.id, text: q.text, type: q.type, required: q.required, disabled: q.disabled, public: q.public, publicText: q.publicText });
  const nq = (text, type = 'YesNo', extra = {}) => ({ id: null, text, type, required: false, disabled: false, public: false, publicText: false, ...extra });
  // 別画面・別の管理者の保存の代わり（製品の公開APIだけを使う）。edit(ed, body) で本文を書き換える。
