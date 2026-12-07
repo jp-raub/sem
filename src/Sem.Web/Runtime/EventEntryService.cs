@@ -204,8 +204,8 @@ public static class EventEntryRules
 /// </summary>
 public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
-    public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", CommentDeletedAction = "CommentDeleted", SpectatorAction = "SpectatorRegistered";
-    const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
+    public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", CommentDeletedAction = "CommentDeleted", CommentOwnDeletedAction = "CommentOwnDeleted", SpectatorAction = "SpectatorRegistered";
+    const string KeyPrefix = "reg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", CommentOwnDeleteKeyPrefix = "cmo:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
 
     sealed class Abort(EventEntryResult result) : Exception { public EventEntryResult Result { get; } = result; }
 
@@ -699,6 +699,50 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         // 5・6 操作記録（同じトランザクション。本文は残さない）と監査（種類と、Detail＝固定語彙「コメント1件の削除」だけ。理由は無い。本文・名前・コメントIDは書かない）
         db.CommentOperations.Add(new CommentOperation { Id = key, EventId = eventId, ActorId = me, Kind = "Delete", CommentId = input.CommentId, RequestHash = hash, At = ProfileQrService.Format(now) });
         db.Audits.Add(new Audit { Id = key + "#0", ActorId = me, Action = CommentDeletedAction, EntityId = eventId, Detail = "コメント1件の削除", At = now.ToUnixTimeSeconds() });
+        var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
+        if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
+        db.ChangeTracker.Clear();
+        return new(EventEntryStatus.Ok, CommentDeleted: true);
+    }
+    // 本人によるコメント削除のRequestHash（64桁）。管理者の削除（"delete\n"）とは別の種別として、対象のコメントIDを束縛する。
+    static string CommentOwnDeleteHash(EventCommentDeleteInput i) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("ownDelete\n" + i.CommentId)));
+
+    /// <summary>
+    /// 本人によるコメントの削除（WP17 PR⑦）。演奏登録・コメント投稿と同じ閲覧権限（不明・Hidden非管理者は同じNotFound）。BEGIN IMMEDIATE の1トランザクション：
+    /// 操作者・閲覧権限の再確認 → 保存データ → 冪等（同内容は元の結果、別内容の同じ操作番号は409 operationId）→ <c>EventComments</c> の物理削除（このイベント・本人の投稿のコメントIDだけ）→ 操作記録 → Audits。
+    /// 削除対象が無い（存在しない・他イベント・削除済み・<b>他人のコメント</b>）ときは何も書かず <c>CommentDeleted=false</c>（already）。他人のコメントは消えず、存在の有無も区別して返さない。
+    /// フェーズ・期限・Hiddenでない限りの制限は無い。通知は無い。途中失敗は全体を巻き戻す。
+    /// </summary>
+    public Task<EventEntryResult> DeleteOwnCommentAsync(AccountPasskeySession s, string eventId, EventCommentDeleteInput input, CancellationToken ct) =>
+        InTransactionAsync(() => DeleteOwnCommentCoreAsync(s, eventId, input, ct), ct);
+
+    async Task<EventEntryResult> DeleteOwnCommentCoreAsync(AccountPasskeySession s, string eventId, EventCommentDeleteInput input, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        // 1・2 操作者・閲覧権限の再確認と保存データの判定
+        var (status, e, phase, _) = await AuthorizeCoreAsync(s, eventId, now, ct);
+        if (status != EventEntryStatus.Ok) throw new Abort(new(status));
+        if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
+        var me = s.UserId;
+
+        // 3 冪等：同じ（操作者, イベント, operationId）で内容が一致するときだけ、保存済みの成功を再送として返す。
+        var key = CommentOwnDeleteKeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
+        var hash = CommentOwnDeleteHash(input);
+        var previous = await db.CommentOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
+        if (previous is not null)
+        {
+            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Delete") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            return new(EventEntryStatus.Ok, CommentDeleted: true);
+        }
+
+        // 4 物理削除（このイベントの本人のコメントだけ）。0行は「既に無い／本人のものではない」で、何も書かない。
+        var removed = await db.EventComments.Where(c => c.Id == input.CommentId && c.EventId == eventId && c.UserId == me).ExecuteDeleteAsync(ct);
+        if (removed == 0) return new(EventEntryStatus.Ok);
+        if (removed != 1) throw new Abort(new(EventEntryStatus.Failed));
+
+        // 5・6 操作記録（同じトランザクション。本文は残さない）と監査（種類と、Detail＝サーバー組立の固定語彙だけ。本文・名前・コメントIDは書かない）
+        db.CommentOperations.Add(new CommentOperation { Id = key, EventId = eventId, ActorId = me, Kind = "Delete", CommentId = input.CommentId, RequestHash = hash, At = ProfileQrService.Format(now) });
+        db.Audits.Add(new Audit { Id = key + "#0", ActorId = me, Action = CommentOwnDeletedAction, EntityId = eventId, Detail = AuditDetailText.Summary("本人によるコメント1件の削除"), At = now.ToUnixTimeSeconds() });
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();

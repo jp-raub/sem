@@ -13,7 +13,8 @@ const WATCHER = 'synthetic-watcher';
 async function run(args) {
  try { await body(args); } catch (e) {
   // 再実行で消える不安定さの形が分かるよう、失敗時の画面の状態（固定語だけ。利用者名・メールは含まれない合成データ）を出す。
-  const { page } = args; const pick = async (sel, attr) => (await page.locator(sel).first().evaluate((el, a) => a ? el.getAttribute(a) : el.textContent, attr).catch(() => '(なし)')).toString().slice(0, 300);
+  console.log('失敗の元: ' + String(e && e.message).slice(0, 400));
+  const { page } = args; const pick = async (sel, attr) => (await page.locator(sel).first().evaluate((el, a) => a ? el.getAttribute(a) : el.textContent, attr).catch(() => '(なし)') ?? '(属性なし)').toString().slice(0, 300);
   console.log('診断(コメント削除UI) ダイアログ=' + await pick('#dialog', 'data-comment-delete') + ' / モーダルのエラー=' + await pick('#modal-error') + ' / 削除ボタン数=' + await page.locator('#event-comments [data-delete-comment]').count().catch(() => '?') + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
   throw e;
  }
@@ -136,13 +137,13 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(await delBtns.count() === 5 && await page.locator('#edit-event').count() === 1, '担当管理者：各コメントに「削除」ボタン');
  dropAdmin(e8.E, ME);
  await rload(T8);
- check(await delBtns.count() === 0 && await articleCount() === 5 && await page.locator('#edit-event').count() === 0, '一般利用者：削除ボタンを出さない（コメントは読める）');
+ check(await delBtns.count() === 2 && await delBtn(cB).count() === 1 && await delBtn(cE).count() === 1 && await delBtn(cA).count() === 0 && await articleCount() === 5 && await page.locator('#edit-event').count() === 0, '一般利用者：他人のコメントに削除ボタンを出さない（自分のコメントcB・cEだけ。WP17 PR⑦。コメントは全て読める）');
  const gdeny = dguard(e8.E);
  await dbudget(); const rGeneral = await apiPost('/api/ui/events/' + e8.E + '/comment-deletions', { operationId: crypto.randomUUID(), commentId: cA }); dstamps.push(Date.now());
  check(rGeneral.status() === 404 && dguard(e8.E) === gdeny && sameSet(all8), '一般利用者の直接API：404でコメントは消えない');
  makeAdmin(eO.E, ME);
  await rload(T8);
- check(await delBtns.count() === 0, '非担当（別イベントの担当管理者）：削除ボタンを出さない');
+ check(await delBtns.count() === 2 && await delBtn(cA).count() === 0, '非担当（別イベントの担当管理者）：他人のコメントに削除ボタンを出さない（自分のコメントだけ）');
  await dbudget(); const rOther = await apiPost('/api/ui/events/' + e8.E + '/comment-deletions', { operationId: crypto.randomUUID(), commentId: cA }); dstamps.push(Date.now());
  check(rOther.status() === 404 && dguard(e8.E) === gdeny && sameSet(all8), '非担当の直接API：404でコメントは消えない');
  dropAdmin(eO.E, ME);
@@ -267,12 +268,36 @@ async function body({ page, context, reference, base, check, database, errors, r
  asNormal();
  lap('7-3完了');
 
+ // ---- 7-3b 本人によるコメント削除（WP17 PR⑦）。POST /api/ui/events/{id}/my-comment-deletions。一般利用者の本人は自分のコメントだけ削除できる ----
+ const OWN = /\/api\/ui\/events\/[^/]+\/my-comment-deletions$/, obodies = [];
+ context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && OWN.test(u.pathname)) { obodies.push(JSON.parse(r.postData())); dstamps.push(Date.now()); } });
+ const cF = seedComment(e8.E, OTHER, SEEN + 'F本文', '2031-01-01T00:30:00.000Z');
+ await rload(T8);
+ await page.waitForFunction(() => document.querySelectorAll('#event-comments article.comment').length === 2, null, { timeout: 15000 }).catch(() => {});
+ const art3b = await articleCount();
+ check(art3b === 2 && await delBtns.count() === 1 && await delBtn(cE).count() === 1 && await delBtn(cF).count() === 0, '本人削除：一般利用者には自分のコメント（cE）だけに「削除」ボタン。他人のコメントには出さない（コメント件数=' + art3b + '）');
+ const gOwn = dguard(e8.E);
+ await dbudget(); const rOwnForeign = await apiPost('/api/ui/events/' + e8.E + '/my-comment-deletions', { operationId: crypto.randomUUID(), commentId: cF }); dstamps.push(Date.now());
+ check(rOwnForeign.status() === 200 && (await rOwnForeign.json()).status === 'already' && dguard(e8.E) === gOwn && sameSet([cE, cF]), '本人削除の直接API：他人のコメントは200 alreadyで消えず、何も書かない');
+ const n3b = detailGets; const o0 = obodies.length;
+ await openDel(cE);
+ await dSubmit(); await dClosed(); await refetched(n3b);
+ const ob = obodies[obodies.length - 1];
+ check(obodies.length === o0 + 1 && Object.keys(ob).sort().join() === 'commentId,operationId' && ob.commentId === cE && GUID.test(ob.operationId), '本人削除：本文は operationId と commentId だけで、本人用のAPI（my-comment-deletions）へ送る');
+ check(sameSet([cF]) && dCmts(eO.E).includes(cX) && await toastText() === 'コメントを削除しました', '本人削除：自分のコメントだけが消え、他人・他イベントのコメントは残る。成功のトースト');
+ const oOps = rows("SELECT Id, Kind, ActorId, CommentId, length(RequestHash) AS HashLength FROM CommentOperations WHERE EventId = ? AND Id LIKE 'cmo:%'", e8.E);
+ const oAud = rows("SELECT Action, ActorId, Detail FROM Audits WHERE EntityId = ? AND Action = 'CommentOwnDeleted'", e8.E);
+ check(oOps.length === 1 && oOps[0].Kind === 'Delete' && oOps[0].ActorId === ME && oOps[0].CommentId === cE && oOps[0].HashLength === 64, '本人削除：操作記録は cmo:・Kind=Delete・操作者・CommentId・64桁のハッシュ');
+ check(oAud.length === 1 && oAud[0].ActorId === ME && oAud[0].Detail === '本人によるコメント1件の削除' && !JSON.stringify(oAud).includes(SEEN) && !JSON.stringify(oAud).includes(meRow.DisplayName), '本人削除：監査 CommentOwnDeleted は1件（Detailは固定語彙だけ。本文・名前なし）');
+ check(await articleCount() === 1 && await delBtns.count() === 0, '本人削除：一覧を取り直し、自分のコメントが消えて他人のコメントだけが残る（削除ボタンなし）');
+ lap('7-3b完了');
+
  // ---- 7-4 秘匿・端末ストレージ ----
- const posted7 = JSON.stringify(dbodies) + '\n' + allRequests.filter(r => / \/api\/ui\/events\/[^/]+\/comment-deletions/.test(r)).join('\n');
+ const posted7 = JSON.stringify(dbodies) + '\n' + allRequests.filter(r => / \/api\/ui\/events\/[^/]+\/(my-)?comment-deletions/.test(r)).join('\n');
  check(dbodies.length >= 4 && !secret.some(x => posted7.includes(x)) && !posted7.includes(SEEN), '削除の通信（送信本文・URL）に名前・メール・コメント本文を含めない');
  check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '削除：localStorage／sessionStorage（タブ選択以外）は使わない');
  check(!logs.some(l => /comment-deletions|commentId|operationId/.test(l)), 'consoleへ削除の内容を出さない');
- check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comment-deletions', { data: {} })).status()), 'demoにコメント削除APIは存在しない');
+ check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comment-deletions', { data: {} })).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/my-comment-deletions', { data: {} })).status()), 'demoにコメント削除API（管理者・本人）は存在しない');
 
 
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0');

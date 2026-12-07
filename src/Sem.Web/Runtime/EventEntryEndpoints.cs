@@ -15,6 +15,7 @@ public sealed class EventEntryOptions
     public int AnswersUserPermitLimit { get; set; } = 20;
     public int CommentUserPermitLimit { get; set; } = 20;
     public int CommentDeleteUserPermitLimit { get; set; } = 30;
+    public int OwnCommentDeleteUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -90,6 +91,12 @@ public static class EventEntryEndpoints
         app.MapPost("/api/ui/events/{id}/comment-deletions", async (HttpContext c, string id) =>
         {
             try { await DeleteComment(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        // 本人によるコメント削除（WP17 PR⑦）。境界・流量（IP別は登録と同じ政策）・確認順は同じ。権限は演奏登録・コメント投稿と同じ閲覧権限で、消せるのは本人のコメントだけ。
+        app.MapPost("/api/ui/events/{id}/my-comment-deletions", async (HttpContext c, string id) =>
+        {
+            try { await DeleteOwnComment(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
     }
@@ -264,6 +271,30 @@ public static class EventEntryEndpoints
             {
                 case EventEntryStatus.Ok:
                     // 名前・本文・IDは返さない。削除対象が既に無いときは already。
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = r.CommentDeleted ? "deleted" : "already" }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
+                default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
+    static async Task DeleteOwnComment(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-my-comment-delete:", o => o.OwnCommentDeleteUserPermitLimit, CommentDeleteBodyLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            EventCommentDeleteInput input;
+            try { input = EventEntryRules.ParseCommentDelete(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.DeleteOwnCommentAsync(entry.Session, id, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    // 名前・本文・IDは返さない。対象が既に無い・本人のものでないときは already（区別しない）。
                     await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = r.CommentDeleted ? "deleted" : "already" }, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
