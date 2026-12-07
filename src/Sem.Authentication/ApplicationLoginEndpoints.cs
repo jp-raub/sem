@@ -20,6 +20,8 @@ namespace Sem.Authentication;
 /// </summary>
 public static class ApplicationLoginEndpoints
 {
+    /// <summary>メールなし（ユーザーに依存しない）options発行の操作名。署名の送信は既存のloginを使う。</summary>
+    public const string DiscoverableAction = "passkey-options";
     const int OptionsBodyLimit = 4 * 1024;
     const int LoginBodyLimit = 64 * 1024;
     const int MaxCredentialLength = 50_000;
@@ -30,7 +32,8 @@ public static class ApplicationLoginEndpoints
         UserManager<ApplicationUser> users,
         SignInManager<ApplicationUser> signin,
         IAntiforgery antiforgery,
-        AuthenticationSettings settings)
+        AuthenticationSettings settings,
+        string? fixedAction = null)
     {
         if (!HttpMethods.IsPost(context.Request.Method))
         {
@@ -46,11 +49,13 @@ public static class ApplicationLoginEndpoints
             return;
         }
 
-        var action = context.Request.RouteValues["action"]?.ToString();
+        // passkey-options（メールなし）は専用ルート・専用の流量区画からだけ受け付ける（共通ルートの経由では到達しない）。
+        var action = fixedAction ?? context.Request.RouteValues["action"]?.ToString();
+        var isDiscoverable = fixedAction == DiscoverableAction;
         var isOptions = action == "login-options";
         var isLogin = action == "login";
         var isLogout = action == "logout";
-        if (!isOptions && !isLogin && !isLogout)
+        if (!isOptions && !isLogin && !isLogout && !isDiscoverable)
         {
             await WriteError(context, StatusCodes.Status404NotFound, "操作が見つかりません。");
             return;
@@ -61,7 +66,7 @@ public static class ApplicationLoginEndpoints
             .CreateLogger("Sem.LoginBoundary");
         var diagnosticId = Guid.NewGuid().ToString("N");
         context.Response.Headers["X-SEM-Login-Diagnostic"] = diagnosticId;
-        var stageAction = isOptions ? "login-options" : isLogout ? "logout" : "login";
+        var stageAction = isDiscoverable ? DiscoverableAction : isOptions ? "login-options" : isLogout ? "logout" : "login";
         void Diagnose(string stage, string reason)
         {
             logger.LogInformation(new EventId(4301, "LoginBoundary"),
@@ -69,7 +74,7 @@ public static class ApplicationLoginEndpoints
                 stageAction, stage, reason, diagnosticId);
         }
 
-        var bodyLimit = isOptions ? OptionsBodyLimit : LoginBodyLimit;
+        var bodyLimit = isOptions || isDiscoverable ? OptionsBodyLimit : LoginBodyLimit;
         if (context.Request.ContentLength is long contentLength && contentLength > bodyLimit)
         {
             await WriteError(context, StatusCodes.Status413PayloadTooLarge,
@@ -155,6 +160,30 @@ public static class ApplicationLoginEndpoints
             CommentHandling = JsonCommentHandling.Disallow,
             MaxDepth = 4
         });
+        if (isDiscoverable)
+        {
+            // 本文は空のオブジェクトだけ。入力は読み取らず、応答へも返さない。ユーザーは検索しない＝応答はアカウントの有無に依存しない。
+            if (document.RootElement.ValueKind != JsonValueKind.Object || document.RootElement.EnumerateObject().Any())
+                throw new ValidationException("入力形式を確認してください。");
+            var discoverableOptions = await signin.MakePasskeyRequestOptionsAsync(null);
+            using var discoverableDocument = JsonDocument.Parse(discoverableOptions);
+            var store = context.RequestServices.GetRequiredService<LoginAttemptStore>();
+            var issued = store.IssueDiscoverable(
+                discoverableDocument.RootElement.GetProperty("challenge").GetString()!,
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                context.Request.Cookies[LoginAttemptStore.CookieName]);
+            if (issued is null)
+            {
+                Diagnose("options-rejected", "capacity");
+                await WriteError(context, StatusCodes.Status429TooManyRequests, "時間をおいてお試しください。");
+                return;
+            }
+            context.Response.Cookies.Append(LoginAttemptStore.CookieName, issued, LoginAttemptStore.CookieOptions());
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(discoverableOptions, context.RequestAborted);
+            Diagnose("options-issued", "discoverable");
+            return;
+        }
         if (isLogout)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object || document.RootElement.EnumerateObject().Any())
