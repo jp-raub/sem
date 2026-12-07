@@ -81,5 +81,5 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 | --- | --- |
 | 列 `Audits.Detail` | nullable TEXT。NULL か 長さ1〜1000（CHECK `CK_Audit_Detail`）。既存行は NULL。サーバーが組み立てた、秘密・メール・私的回答・自由コメント本文を含まない短い要約だけを入れる列。 |
 
-- **書込みは後続**：今回は列と読取（`GET /api/ui/events/{id}/audit` の `detail`）だけで、`Detail` を書くサービスは無い。各サービスの書込みは後続PRで1サービスずつ行う。**N04は一部のみ接続**（完成ではない）。
+- **書込み**：この変更（第1段階）自体は列と読取だけ。その後、第2〜5段階でイベント管理操作（フェーズ・概要・担当管理者・タイムテーブル〔インポート含む〕・設問・登録解除／観覧申込み削除・コメント削除・プリセット・プロフィール設問・イベント作成・システムテーマ）のサービスが、サーバー組立の短い要約を `Detail` へ書く（migrationなし）。**認証・招待・パスキー・復旧・権限などの認証系、サイト設定・通知・Push・受付・進行・利用者本人の操作は、秘密・メール・私的回答を扱いうるため意図的に書かない**（理由は [イベント監査ログ閲覧の接続](../ui/EVENT-AUDIT-CONNECTION.ja.md)）。人の受入・実機・実volumeは未実施。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddNotificationPreferences`）の隔離合成DBを更新し、`Audits` の追加列とCHECK以外のschema・全表の既存列の行が一致すること、既存行が NULL であること、CHECK（空文字・1001字を拒否、1・1000字を許可）、既存形のEF INSERTで NULL になることを確認する。`scripts/storage-source-checks.py` はmigration内容と差分記録を検査する。

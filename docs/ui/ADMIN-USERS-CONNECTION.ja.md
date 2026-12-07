@@ -227,7 +227,7 @@ PR③のAPI（`GET /api/ui/site-settings/editor`・`POST /api/ui/site-settings`�
 - 順序：流量（IP別は既存の `sem-event-admin`、ユーザー別は `AccountPasskeyUserLimiter` 30回／分）→ 権限（毎回DB）→ 形式 → BEGIN IMMEDIATE 内で、操作者の全体管理者の再確認 → 冪等 → 削除・更新対象の存在と版（組み込みの削除は版より先に400）→ サイト既定の版 → 名前の重複・件数・サイト既定のテーマの存在 → 新規のINSERT → 既存の条件付きUPDATE（行数1を確認）→ **サイト既定の変更（削除より先）** → 削除対象の参照の確認（個人・イベント・サイト既定。残っていれば409 `themeInUse`）→ `DELETE … WHERE Id AND RowVersion AND BuiltIn = 0`（行数1を確認）→ 監査 → コミット。途中失敗は全体を巻き戻す。サイト既定を別のテーマへ変えて、同じ要求で元のテーマを削除できる。
 - 外部キー制約への最終防御：確認の後に参照が現れても、削除が外部キー違反で失敗すれば409 `themeInUse` として全体を巻き戻す（外部キー違反以外の失敗は500）。
 - 冪等：`Audits.Id = "thm:" + H(操作者|operationId) + ":" + H(要求の正規形)`（複数行は接尾辞 `#n`。作成の監査が先頭で、新規の `key` の昇順）。同じ内容の再送は200で現在の状態と、作成済みの `created` を返し、再適用・監査追加をしない。内容違いは409 `operationId`。操作番号は操作者ごとに独立。
-- 監査：`SystemThemeCreated`／`SystemThemeUpdated`／`SystemThemeDeleted`（`EntityId`＝テーマのId）、`SiteThemeChanged`（`EntityId`＝`site`）。`ActorId`＝操作者。名前・色は書かない。いずれもイベント別の監査ログ（`EventAuditReader`）には混ざらない（ラベルの追加なし）。
+- 監査：`SystemThemeCreated`／`SystemThemeUpdated`／`SystemThemeDeleted`（`EntityId`＝テーマのId）、`SiteThemeChanged`（`EntityId`＝`site`）。`ActorId`＝操作者。名前・色は書かない。先頭の監査行にだけ `Detail`（N04第5段階）として「システムテーマ 追加N・変更N・削除N；サイト既定変更」の件数だけを書く（名前・色・理由は書かない）。いずれもイベント別の監査ログ（`EventAuditReader`）には混ざらない（ラベルの追加なし）。
 
 ### 仮判断（暫定値）
 

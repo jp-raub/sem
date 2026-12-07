@@ -696,9 +696,9 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (removed == 0) return new(EventEntryStatus.Ok);
         if (removed != 1) throw new Abort(new(EventEntryStatus.Failed));
 
-        // 5・6 操作記録（同じトランザクション。本文は残さない）と監査（種類だけ。本文・名前・コメントIDは書かない）
+        // 5・6 操作記録（同じトランザクション。本文は残さない）と監査（種類と、Detail＝固定語彙「コメント1件の削除」だけ。理由は無い。本文・名前・コメントIDは書かない）
         db.CommentOperations.Add(new CommentOperation { Id = key, EventId = eventId, ActorId = me, Kind = "Delete", CommentId = input.CommentId, RequestHash = hash, At = ProfileQrService.Format(now) });
-        db.Audits.Add(new Audit { Id = key + "#0", ActorId = me, Action = CommentDeletedAction, EntityId = eventId, At = now.ToUnixTimeSeconds() });
+        db.Audits.Add(new Audit { Id = key + "#0", ActorId = me, Action = CommentDeletedAction, EntityId = eventId, Detail = "コメント1件の削除", At = now.ToUnixTimeSeconds() });
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();

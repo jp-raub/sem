@@ -265,8 +265,8 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
             db.EventPartDefinitions.Add(new EventPartDefinition { Id = Guid.NewGuid().ToString(), EventId = eventId, SourcePresetId = p.Id, Name = p.Name, NormalizedName = p.NormalizedName, Category = p.Category, SortOrder = order++ });
         foreach (var p in input.AddedParts)
             db.EventPartDefinitions.Add(new EventPartDefinition { Id = Guid.NewGuid().ToString(), EventId = eventId, SourcePresetId = null, Name = p.Name, NormalizedName = EventCreationRules.Normalize(p.Name), Category = p.Category, SortOrder = order++ });
-        // 監査：作成したという事実だけ（題名・場所・パート名は書かない）。IDは冪等キーを兼ねる。同じコミット。
-        db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = eventId, At = now.ToUnixTimeSeconds() });
+        // 監査：作成したという事実と、Detail＝タイトル（制御文字を除き40字）だけ（N04。場所・日付・パート名は書かない）。IDは冪等キーを兼ねる。同じコミット。
+        db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = eventId, Detail = AuditDetailText.Summary("イベント作成：" + AuditDetailText.Name(input.Title)), At = now.ToUnixTimeSeconds() });
         var expected = 1 + created.Phases.Count + order + 1;
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();

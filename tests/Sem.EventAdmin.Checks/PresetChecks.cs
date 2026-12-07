@@ -219,6 +219,8 @@ static class PresetChecks
         {
             var rows = await d.Audits.AsNoTracking().Where(x => !auditIdsBefore.Contains(x.Id)).ToListAsync();
             Check(rows.Count == 5 && rows.Count(x => x.Action == "PartPresetUpdated") == 3 && rows.Count(x => x.Action == "PartPresetDeleted") == 1 && rows.Count(x => x.Action == "PartPresetMoved") == 1, "監査の内訳：Updated3（改名2・追加1）・Deleted1・Moved1");
+            var first = rows.Single(x => !x.Id.Contains('#'));
+            Check(first.Detail is { } fd && fd.StartsWith("プリセット 追加1・改名2・削除1；並べ替え；改名：") && fd.Contains(" → ") && !fd.Contains(Sentinel) && rows.Where(x => x.Id.Contains('#')).All(x => x.Detail is null), "先頭の監査行にだけ件数・並べ替え・改名の旧→新を書く（追加・削除した名称は書かない）");
             Check(rows.Count(x => x.Id.Contains('#')) == 4 && rows.Select(x => x.Id.Split('#')[0]).Distinct().Count() == 1, "同じ保存の監査は同じ冪等キーで、先頭以外に #n が付く");
         });
         cur = Read(combo.Json());

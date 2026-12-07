@@ -250,6 +250,8 @@ static class ThemeChecks
         Check(rows.Count > 0 && rows.All(x => x.Action is "SystemThemeCreated" or "SystemThemeUpdated" or "SystemThemeDeleted" or "SiteThemeChanged"), "監査の種類は4つだけ");
         Check(rows.Select(x => x.Action).Distinct().Count() == 4 && rows.Where(x => x.Action == "SiteThemeChanged").All(x => x.EntityId == "site") && rows.Where(x => x.Action != "SiteThemeChanged").All(x => x.EntityId.StartsWith("c-") || BuiltIns.Contains(x.EntityId)), "SiteThemeChanged は EntityId=site・他はテーマのId");
         Check(!text.Contains("合成") && !text.Contains("冪等") && !Regex.IsMatch(text, "#[0-9A-Fa-f]{6}") && !text.Contains("Forest"), "監査に名前・色を書かない");
+        var themeDetails = rows.Where(x => x.Detail != null).Select(x => x.Detail!).ToList();
+        Check(themeDetails.Count > 0 && themeDetails.All(t => t.StartsWith("システムテーマ ") || t == "サイト既定変更" || t.StartsWith("システムテーマ ") && t.EndsWith("；サイト既定変更")) && !string.Join("\n", themeDetails).Contains("合成") && !Regex.IsMatch(string.Join("\n", themeDetails), "#[0-9A-Fa-f]{6}") && rows.Where(x => x.Id.Contains('#')).All(x => x.Detail is null), "Detailはテーマの件数とサイト既定変更の有無だけ（名前・色は書かず、先頭行だけ）");
         var (ca2, _) = await h.Login(admin);
         Check((await ca2.Get($"/api/ui/events/{eventId}/audit")).Body == auditBefore, "イベント別の監査ログにテーマの変更が混ざらない");
 

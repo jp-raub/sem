@@ -42,7 +42,7 @@
 - 権限：全体管理者（`Users.IsAdmin`）のみ。**毎回DBで確認**し、入力検査より先に判定する。未認証・失効・SecurityStamp不一致・停止中は401、限定Cookieは403、一般利用者・担当管理者は403（イベントという資源が無いので404統一は対象外。プリセットと同じ）。書込みでは同じトランザクション内で再確認する。
 - 競合：409 `profileQuestionVersion`＋`currentVersion`。回答がある設問の削除は409 `questionAnswered`。同一 `operationId` で内容違いは409 `operationId`。
 - 冪等：`Audits.Id = "evf:" + H(actor|operationId) + ":" + H(正規形)`（複数行は `#n`。いずれも固定長で120字未満）。再送は200で版・監査は増えない。変更が無い保存は版も監査も書かず200（同じoperationIdの再利用は検出されない）。
-- 監査 Action：`ProfileQuestionUpdated`（追加・改名）／`ProfileQuestionEnabledChanged`／`ProfileQuestionMoved`（EntityId＝`site`）／`ProfileQuestionDeleted`。**質問文は書かない**。
+- 監査 Action：`ProfileQuestionUpdated`（追加・改名）／`ProfileQuestionEnabledChanged`／`ProfileQuestionMoved`（EntityId＝`site`）／`ProfileQuestionDeleted`。**質問文は書かない**。先頭の監査行にだけ `Detail`（N04第5段階）として「プロフィール設問 追加N・改名N・使用停止N・再開N・削除N；並べ替え；改名：旧 → 新」（改名の旧→新の設問文だけ各40字・全体1000字。追加・削除した設問文・回答は書かない）を書く。変更なし・冪等再送では増えない。
 - トランザクション（BEGIN IMMEDIATE）：流量 → 権限 → 入力の解析（400）→ セッション・権限の再確認 → 冪等照合 → 版照合（409）→ Idの突き合わせ（400）→ 回答の参照確認（409）→ 反映（行数確認）→ Audits → コミット。途中失敗は全体を巻き戻し、固定文言の500。
 
 ## 回答の保護（完了条件）

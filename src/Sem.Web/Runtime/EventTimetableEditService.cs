@@ -352,9 +352,10 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
 
     // 反映後の並びで、もとの相対順序を保っている最長の列（LIS）に入らない行を「移動した行」とする（削除・新規は数えない）。
     /// <summary>Detail：行の種類（曲／進行）ごとの追加・編集・削除の件数と、並べ替え・パート設定・基本設定の有無だけ。曲名・進行名・アーティスト・時間は入れない。</summary>
-    static string? ChangeDetail(bool settingsChanged, IEnumerable<TimePart> added, IEnumerable<TimePart> deleted, IEnumerable<TimePart> edited, bool moved, int partChanges)
+    static string? ChangeDetail(bool settingsChanged, IEnumerable<TimePart> added, IEnumerable<TimePart> deleted, IEnumerable<TimePart> edited, bool moved, int partChanges, int imported = 0)
     {
         var parts = new List<string>();
+        if (imported > 0) parts.Add("取込" + imported + "件"); // 取り込んだ行の件数だけ（内容は入れない）
         foreach (var (kind, label) in new[] { ("Song", "曲"), ("Transition", "進行") })
         {
             var counts = new List<string>();
@@ -584,9 +585,9 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         actions.AddRange(input.Rows.Where(r => r.Id is not null && moved.Contains(r.Id)).Select(r => (MovedAction, r.Id!)));
         actions.AddRange(input.Deleted.Select(id => (DeletedAction, id)));
         actions.AddRange(partChanges.Select(c => (PartsAction, c.Part.Id)));
-        if (input.Import is not null) actions.Add((ImportedAction, eventId)); // 取込の事実だけ（内容・件数は書かない）
+        if (input.Import is not null) actions.Add((ImportedAction, eventId)); // 取込の事実。件数は先頭行のDetailへ（内容は書かない）
         var at = now.ToUnixTimeSeconds();
-        var detail = input.Import is null ? ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count) : null; // 取込を含む保存の内容は後続
+        var detail = ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count, input.Import?.Keys.Length ?? 0);
         for (var i = 0; i < actions.Count; i++)
             db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventTimetableStatus.Failed));

@@ -252,6 +252,7 @@ public sealed class ProfileQuestionEditService(ApplicationDbContext db, TimeProv
         var created = new List<ProfileQuestion>();
         var edits = new List<(ProfileQuestion Stored, ProfileQuestionInput Next, int Sort)>();
         var actions = new List<(string Action, string EntityId)>();
+        int stopped = 0, resumed = 0; var renames = new List<(string Old, string New)>();
         var renumber = orderChanged || input.Questions.Any(q => q.Id is null);
         for (var i = 0; i < input.Questions.Length; i++)
         {
@@ -261,15 +262,15 @@ public sealed class ProfileQuestionEditService(ApplicationDbContext db, TimeProv
                 var row = new ProfileQuestion { Id = Guid.NewGuid().ToString(), Text = q.Text, Type = q.Type, Enabled = q.Enabled, SortOrder = i, RowVersion = 0 };
                 created.Add(row);
                 actions.Add((UpdatedAction, row.Id));
-                if (!q.Enabled) actions.Add((EnabledAction, row.Id));
+                if (!q.Enabled) { actions.Add((EnabledAction, row.Id)); stopped++; }
                 continue;
             }
             var stored = live[q.Id];
             var sort = renumber ? i : stored.SortOrder;
             if (stored.Text == q.Text && stored.Enabled == q.Enabled && stored.SortOrder == sort) continue;
             edits.Add((stored, q, sort));
-            if (stored.Text != q.Text) actions.Add((UpdatedAction, stored.Id));
-            if (stored.Enabled != q.Enabled) actions.Add((EnabledAction, stored.Id));
+            if (stored.Text != q.Text) { actions.Add((UpdatedAction, stored.Id)); renames.Add((stored.Text, q.Text)); }
+            if (stored.Enabled != q.Enabled) { actions.Add((EnabledAction, stored.Id)); if (q.Enabled) resumed++; else stopped++; }
         }
         actions.AddRange(input.Deleted.Select(id => (DeletedAction, id)));
         if (orderChanged) actions.Add((MovedAction, "site"));
@@ -296,10 +297,22 @@ public sealed class ProfileQuestionEditService(ApplicationDbContext db, TimeProv
             db.ChangeTracker.Clear();
         }
 
-        // ---- 監査：操作の事実（設問IDまたは site）だけ。質問文などの内容は書かない。同じコミット。
+        // ---- 監査：操作の事実（設問IDまたは site）と、先頭の行にだけサーバーが組み立てた要約（Detail。N04）。同じコミット。
+        // 要約＝追加・改名・使用停止・再開・削除の件数と並べ替えの有無、改名は旧→新の設問文（各40字）だけ。追加・削除した設問文・回答は書かない。
+        var counts = new List<string>();
+        if (created.Count > 0) counts.Add("追加" + created.Count);
+        if (renames.Count > 0) counts.Add("改名" + renames.Count);
+        if (stopped > 0) counts.Add("使用停止" + stopped);
+        if (resumed > 0) counts.Add("再開" + resumed);
+        if (input.Deleted.Length > 0) counts.Add("削除" + input.Deleted.Length);
+        var summary = new List<string>();
+        if (counts.Count > 0) summary.Add("プロフィール設問 " + string.Join("・", counts));
+        if (orderChanged) summary.Add("並べ替え");
+        summary.AddRange(renames.Select(x => "改名：" + AuditDetailText.Name(x.Old) + " → " + AuditDetailText.Name(x.New)));
+        var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
         var at = now.ToUnixTimeSeconds();
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(ProfileQuestionStatus.Failed));
         db.ChangeTracker.Clear();
 

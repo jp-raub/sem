@@ -102,6 +102,7 @@ static class CommentDeleteChecks
         Check(ops.Count == 1 && ops[0].Id.StartsWith("cmd:") && ops[0].Kind == "Delete" && ops[0].ActorId == uev.Id && ops[0].EventId == E && ops[0].CommentId == c1 && ops[0].RequestHash.Length == 64 && ops[0].RequestHash.All(Uri.IsHexDigit), "操作記録は Kind=Delete・操作者・イベント・CommentId・64桁のハッシュ");
         var audits = await h.Db(async d => await d.Audits.AsNoTracking().ToListAsync());
         Check(audits.Count == 1 && audits[0].Action == "CommentDeleted" && audits[0].EntityId == E && audits[0].ActorId == uev.Id && audits[0].Id.StartsWith("cmd:"), "監査は CommentDeleted だけ（EntityId=イベントID）");
+        Check(audits[0].Detail == "コメント1件の削除", "監査のDetailは固定語彙「コメント1件の削除」だけ（理由・本文・名前は書かない）");
         var dump = JsonSerializer.Serialize(audits) + JsonSerializer.Serialize(ops);
         Check(!dump.Contains(Note) && !dump.Contains("アルファ") && !dump.Contains(ua.Id) && !JsonSerializer.Serialize(audits).Contains(c1), "監査に本文・名前・利用者ID・コメントIDを含めず、操作記録にも本文・名前を残さない");
         Check(await h.Db(async d => await d.BusinessNotifications.CountAsync() + await d.RegistrationOperations.CountAsync() + await d.EventParticipantStates.CountAsync()) == 0, "通知・登録操作・参加状態は書かない");
