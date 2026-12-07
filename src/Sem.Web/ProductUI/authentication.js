@@ -7,7 +7,7 @@
  let generation=0, pending=null, person=null, profileGeneration=0, profilePending=null,messagePage=0,messageController=null,messageGeneration=0;
  const fail='ログインできませんでした。ページを再読み込みしてお試しください。';
  const supported=()=>isSecureContext && !!window.PublicKeyCredential && typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function';
- function cancel(){window.SemEventView.closeCreate();window.SemEventView.closeOverview();window.SemEventView.closePhase();window.SemEventView.closeTimetable();window.SemEventView.closeQuestion();window.SemEventView.closeRelease();window.SemAccountView.closeEditor();window.SemInvitationView.closeEditor();window.SemInvitationAdministration.closeEditor();window.SemEventView.closeComment();window.SemEventView.closeCommentDelete();window.SemEventView.closeCheckinQr(true);window.SemEventView.closeReceptionScan(true);window.SemEventView.closeReceptionManual(true);window.SemEventView.closeReceptionCancel(true);window.SemEventView.closeManualNotify(true);window.SemProfileView.closeEditor();messageGeneration++;messageController?.abort();messageController=null;window.SemAppearanceView.closeEditor();window.SemEventView?.clearTransient();generation++;pending?.abort();pending=null;profileGeneration++;profilePending?.abort();profilePending=null;}
+ function cancel(){stopConditional();window.SemEventView.closeCreate();window.SemEventView.closeOverview();window.SemEventView.closePhase();window.SemEventView.closeTimetable();window.SemEventView.closeQuestion();window.SemEventView.closeRelease();window.SemAccountView.closeEditor();window.SemInvitationView.closeEditor();window.SemInvitationAdministration.closeEditor();window.SemEventView.closeComment();window.SemEventView.closeCommentDelete();window.SemEventView.closeCheckinQr(true);window.SemEventView.closeReceptionScan(true);window.SemEventView.closeReceptionManual(true);window.SemEventView.closeReceptionCancel(true);window.SemEventView.closeManualNotify(true);window.SemProfileView.closeEditor();messageGeneration++;messageController?.abort();messageController=null;window.SemAppearanceView.closeEditor();window.SemEventView?.clearTransient();generation++;pending?.abort();pending=null;profileGeneration++;profilePending?.abort();profilePending=null;}
  function status(text){const p=$('#auth-status');if(p){p.textContent=text;p.hidden=!text;}}
  async function json(response){if(!response.ok)throw Error(response.status===429?'操作が多すぎます。しばらく待ってからお試しください。':fail);const text=await response.text();if(text.length>65536)throw Error(fail);return JSON.parse(text);}
  async function session(signal){const response=await fetch('/api/auth/session',{cache:'no-store',credentials:'same-origin',signal});if(response.status===401)return null;const p=await json(response);if(!p||typeof p.id!=='string'||typeof p.displayName!=='string'||typeof p.isAdmin!=='boolean'||Object.keys(p).sort().join(',')!=='displayName,id,isAdmin')throw Error(fail);return p;}
@@ -39,16 +39,48 @@
  const hint=$('.help-button');hint.onclick=e=>{e.preventDefault();fieldHelp(hint);};hint.onfocus=()=>fieldHelp(hint);hint.onmouseenter=()=>fieldHelp(hint);hint.onmouseleave=hideTip;hint.onblur=hideTip;
  $('#passkey-unavailable').onclick=help;$('#login-form').onsubmit=signin;
  if(loginNotice){const n=document.createElement('p');n.id='login-notice';n.className='notice';n.setAttribute('role','status');n.textContent=loginNotice;$('#login-form').before(n);loginNotice='';}
- if(!supported()){$('#login-form button.primary').disabled=true;status('この環境ではパスキーを利用できません。対応するブラウザー・端末で開いてください。');}
+ if(!supported()){$('#login-form button.primary').disabled=true;status('この環境ではパスキーを利用できません。対応するブラウザー・端末で開いてください。');}else startConditional();
  }
- async function signin(event){event.preventDefault();if(pending||!supported())return;const token=generation,controller=new AbortController();pending=controller;const form=event.currentTarget,button=form.querySelector('button.primary');button.disabled=true;form.setAttribute('aria-busy','true');status('端末で本人確認を行ってください。');try{
-  const options=await json(await post('login-options',{email:form.elements.email.value.trim()},controller.signal));
-  const credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options),signal:controller.signal});if(!credential)throw Error(fail);
+// メールなしログイン（conditional UI）。ログイン画面の表示中だけ、メール欄（autocomplete="username webauthn"）のパスキー候補を待機する。
+// 画面のDOM・文言は増やさない。対応しない環境・取得失敗（429・通信）・利用者の取消は静かに何もしない（成功表示も失敗表示もしない）。
+// 選ばれた署名だけ既存の login へ送る（失敗は固定文言で、待機は取り直さない。もう一度は再読み込みか従来の経路）。待機は1画面1要求で、従来の「パスキーでログイン」・画面遷移・非表示・5分経過（試行の期限）で中断し、必要なら取り直す。端末保存へ目印は残さない。
+ let conditional=null;
+ const conditionalLife=270000;
+ function stopConditional(){const c=conditional;conditional=null;if(c){clearTimeout(c.timer);c.controller.abort();}}
+ async function startConditional(){
+  stopConditional();
+  if(!supported()||document.hidden||!$('#login-form')||typeof PublicKeyCredential.isConditionalMediationAvailable!=='function')return;
+  const c={controller:new AbortController(),timer:0},token=generation;conditional=c;let credential;
+  try{
+   if(!await PublicKeyCredential.isConditionalMediationAvailable()||conditional!==c)return;
+   const options=PublicKeyCredential.parseRequestOptionsFromJSON(await json(await post('passkey-options',{},c.controller.signal)));
+   if(conditional!==c)return;
+   c.timer=setTimeout(()=>{if(conditional===c)startConditional();},conditionalLife);
+   credential=await navigator.credentials.get({mediation:'conditional',publicKey:options,signal:c.controller.signal});
+  }catch{if(conditional===c){clearTimeout(c.timer);conditional=null;}return;}
+  if(conditional!==c||!credential||token!==generation||pending)return;
+  clearTimeout(c.timer);conditional=null;await conditionalSignin(credential,token);
+ }
+ async function conditionalSignin(credential,token){
+  const form=$('#login-form');if(!form)return;const controller=new AbortController(),button=form.querySelector('button.primary');pending=controller;
+  button.disabled=true;form.setAttribute('aria-busy','true');
+  try{
+   await finishLogin(credential,controller,token,form);
+  }catch(error){if(token!==generation)return;status(error.message&&error.message.startsWith('操作が多すぎます')?error.message:fail);
+  }finally{if(token===generation){pending=null;button.disabled=!supported();form.removeAttribute('aria-busy');}}
+ }
+ // 署名の送信（従来のボタンとconditional UIで共通）：既存の login へ送り、セッションを確認して、成功時は従来と同じ遷移。
+ async function finishLogin(credential,controller,token,form){
   const response=await post('login',{credential:JSON.stringify(credential.toJSON())},controller.signal);if(!response.ok)await json(response);
   const current=await session(controller.signal);if(!current)throw Error(fail);
   if(token!==generation)return;person=current;form.reset();window.SemNotificationView.afterLogin();if(location.hash!=='#/')location.hash='#/';else await refresh();
+ }
+ async function signin(event){event.preventDefault();if(pending||!supported())return;const token=generation,controller=new AbortController();pending=controller;stopConditional();const form=event.currentTarget,button=form.querySelector('button.primary');button.disabled=true;form.setAttribute('aria-busy','true');status('端末で本人確認を行ってください。');try{
+  const options=await json(await post('login-options',{email:form.elements.email.value.trim()},controller.signal));
+  const credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options),signal:controller.signal});if(!credential)throw Error(fail);
+  await finishLogin(credential,controller,token,form);
  }catch(error){if(token!==generation)return;status(error.name==='NotAllowedError'||error.name==='AbortError'?'本人確認を中断しました。もう一度お試しください。':error.message===fail||error.message.startsWith('操作が多すぎます')?error.message:fail);
- }finally{if(token===generation){pending=null;button.disabled=!supported();form.removeAttribute('aria-busy');}}}
+ }finally{if(token===generation){pending=null;button.disabled=!supported();form.removeAttribute('aria-busy');startConditional();}}}
  async function logout(){if(pending)return;const controller=new AbortController(),token=generation;pending=controller;$('#logout').disabled=true;try{await window.SemNotificationView.signOut();const response=await post('logout',{},controller.signal);if(!response.ok)await json(response);if(token!==generation)return;person=null;cancel();location.hash='#/login';await refresh();}catch{if(token===generation){status('ログアウトを確認できませんでした。もう一度お試しください。');if($('#logout'))$('#logout').disabled=false;}}finally{if(token===generation)pending=null;}}
  let sortKey='ScheduledDate',ascending=false;
  const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -164,6 +196,8 @@
  function autoSettle(){if(autoMiss)autoMisses++;else autoMisses=0;autoMiss=false;const old=$('#refresh-stale');if(autoMisses<3){old?.remove();return;}if(old||!person)return;const p=document.createElement('p');p.id='refresh-stale';p.className='notice';p.setAttribute('role','status');p.textContent='最新の情報を取得できていません。通信状態を確認してください。表示は最後に取得できた内容で、入力中の内容は残しています。';app.prepend(p);}
  function autoTick(resumed){if(!person||pending||document.hidden||window.SemAccountView.active()||window.SemAdminUsers.editing()||window.SemEventView.editing())return;if(!resumed&&Date.now()-autoAt<5000)return;if(dialog.open){if(dialog.dataset.profileId)openProfile(dialog.dataset.profileId,true);return;}if((/^#\/(events|profiles)\//.test(location.hash)||location.hash==='#/profile'||location.hash==='#/messages'||location.hash==='#/invitations/manage'||location.hash==='#/admin/users'||['#/notifications/manage','#/account/notifications','#/account/manage','#/account/passkeys','#/account/email'].includes(location.hash))&&!document.activeElement?.closest('.roster-table button,.profile-qr,.invitation-link-panel')){autoAt=Date.now();refresh(true,true);}}
  setInterval(()=>autoTick(false),7500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoTick(true);});
+ // メールなしログインの待機：非表示で中断・表示へ戻ったら取り直す（ログイン画面の表示中だけ）。
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopConditional();else if(!conditional&&!pending)startConditional();});
  window.addEventListener('pagehide',()=>{window.SemProfileView.reset();window.SemProfileView.guestReset();window.SemAdminUsers.reset();window.SemAppearanceView.reset();cancel();person=null;window.SemEventView.commentActor(null);brand();header();app.replaceChildren();if(dialog.open)dialog.close();$('#dialog-title').textContent='';$('#dialog-body').replaceChildren();});
  window.SemProfileView.attach({actor:()=>person?.id??null,expired:()=>profileFailure({unauthorized:true}),reload:()=>refresh(true),dialogNotice:notice,renamed:name=>{if(person&&typeof name==='string')person.displayName=name;}});
  window.addEventListener('hashchange',refresh);window.addEventListener('pageshow',e=>{if(e.persisted)refresh();});window.addEventListener('focus',()=>{if(!pending&&!dialog.open&&!window.SemAdminUsers.editing()&&!window.SemEventView.editing()&&!window.SemRegistrationView.busy()&&!window.SemRecoveryView.busy()&&!window.SemSetupView.busy()&&!window.SemAccountView.active())refresh();});

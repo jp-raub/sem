@@ -2112,6 +2112,17 @@ assert 'EmaillessLoginChecks.RunAsync' in (root/'tests/Sem.Authentication.Checks
 _el_check=(root/'tests/Sem.Authentication.Checks/EmaillessLogin.cs').read_text()
 assert all(w in _el_check for w in ('UserHandle.Omit','UserHandle.Empty','UserHandle.Of(','SecurityStamp','DiscoverablePerIpCapacity','DiscoverableCapacity','後勝ち','従来：')), 'メールなしログイン検査の網羅'
 assert 'EMAILLESS-LOGIN-SERVER.ja.md' in (root/'docs/auth/NATIVE-FOUNDATION.ja.md').read_text() and '## メールなしログイン（サーバー）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
-assert 'passkey-options' not in (web/'ProductUI/authentication.js').read_text()  # UIはPR②（このPRでは触れない）
+# メールなしログインPR②（conditional UI）：製品UIのJSだけ。DOM・wwwroot・端末保存の目印を足さない。
+_el_ui=(web/'ProductUI/authentication.js').read_text()
+_el_ui_body=_el_ui.split('async function startConditional(){',1)[1].split('async function finishLogin(',1)[0]
+assert _el_ui.count("post('passkey-options',{}")==1 and "mediation:'conditional'" in _el_ui_body and 'isConditionalMediationAvailable' in _el_ui_body  # 空本文のoptions・conditional・対応判定
+assert _el_ui.count("post('login',")==1 and _el_ui.count('await finishLogin(credential,controller,token,form)')==2 and _el_ui.count("post('login-options',")==1  # 署名は既存loginへ送る・メール指定の経路は変えない
+assert 'stopConditional();' in _el_ui.split('function cancel(){',1)[1][:40] and 'pending=controller;stopConditional();' in _el_ui  # 画面遷移・従来経路の開始で中断
+assert 'document.hidden' in _el_ui_body and 'conditionalLife' in _el_ui_body and 'new AbortController()' in _el_ui_body  # 非表示・期限で取り直し・1要求
+assert 'localStorage' not in _el_ui_body and 'sessionStorage' not in _el_ui_body and 'console.' not in _el_ui_body and 'createElement' not in _el_ui_body and 'innerHTML' not in _el_ui_body  # 目印を端末へ残さない・DOMを足さない（失敗は固定文言）
+assert _el_ui.count('type="email" required maxlength="254" autocomplete="username webauthn"')==1  # メール欄の属性は不変
+assert (root/'docs/ui/EMAILLESS-LOGIN-CONNECTION.ja.md').exists() and 'EMAILLESS-LOGIN-CONNECTION.ja.md' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
+_el_br=(root/'scripts/product-authentication-browser.cjs').read_text()
+assert all(w in _el_br for w in ("mediation:o.mediation","'/api/auth/passkey-options'","__realConditional","従来経路の開始で待機中のconditionalを中断","conditionalの取消は静かに扱う","静かに扱い画面を壊さない","端末保存へ目印を残さない")), 'conditional UIのブラウザー検査の網羅'
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
