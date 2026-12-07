@@ -8,12 +8,13 @@
 
 ## 実装した契約
 
-- ASP.NET Core Identityの `MakePasskeyRequestOptionsAsync`／`PasskeySignInAsync` を使用する。独自の署名検証はしない。RPは明示HTTPS Originのhost、ユーザー検証はrequired。メール指定の既存経路であり、メールなしログインは後続。
+- ASP.NET Core Identityの `MakePasskeyRequestOptionsAsync`／`PasskeySignInAsync` を使用する。独自の署名検証はしない。RPは明示HTTPS Originのhost、ユーザー検証はrequired。メール指定の既存経路。メールなしのoptions発行（`passkey-options`）は[メールなしログイン：サーバー](EMAILLESS-LOGIN-SERVER.ja.md)で追加した（送信は既存の `login`。UIは後続）。
 - POSTのみ・query禁止、厳密JSON／UTF-8、余分／重複項目、圧縮・本文4KiB／64KiB・credential上限、Origin一致、標準CSRF、IP別毎分60要求・待ち行列なしを扱う。Origin／鍵領域に公開ホストの既定値を置かず、秘密値を含まない分類で失敗する。
 - 旧cookie名 `__Host-SEM-Auth`、DP用途分離名 `SEM.ExternalTest`、Identity schema3、session claim名、大文字SHA-256を維持。Secure／HttpOnly／root path。定期stamp更新では同じID・stampの一意なsessionだけ継承する。
 - 毎要求で現在のEnabled・EmailConfirmed・SecurityStamp・失効テーブルを確認。本人セッションGETはID／表示名／現在の全体管理フラグだけを返し、メール・キー・stamp・sessionは含めない。ログアウトはトランザクション内で再確認し、現sessionの失効と同じsessionに結び付くPush端末の解除を保存してからCookieを終了する。
 - 明示プロキシが0件ならForwardedHeaders.None。指定されたIPだけ、一段のX-Forwarded-For／Protoを信頼する。実効HTTPS・Host／portも検査する。
 - 標準Identityのchallengeへ、有界4096件・5分・一回限りのサーバー側消費を追加。ランダムHttpOnly cookieと標準optionsのchallengeのハッシュを結び付け、署名／cookieの再送・並行消費・別challenge転用を拒否する。暗号検証は引き続き標準基盤が担当する。
+- メールなしoptions（`passkey-options`）の台帳は、メール指定と別の総量・IP別の同時保留上限と別の流量区画（`sem-native-login-discoverable`）を持つ。値と根拠は[メールなしログイン：サーバー](EMAILLESS-LOGIN-SERVER.ja.md)。
 
 ## 段階境界・制約
 

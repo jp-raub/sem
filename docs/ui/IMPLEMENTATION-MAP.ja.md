@@ -495,3 +495,7 @@ node scripts/ui-inventory-browser.cjs
 ## 送信記録の保持日数の欄（UI）
 
 [ユーザー管理の接続](ADMIN-USERS-CONNECTION.ja.md#送信記録の保持日数-deliveryretentiondaysサーバーとuiの欄)。**UIだけ**（`ProductUI/admin-users-view.js` の拡張。新規JS・サーバー・migration・`wwwroot` 不変）。サービス管理の「サイトの基本設定」区画の末尾へ、固定mockの骨格の後ろに1つの塊（`#site-retention`）として保持日数の数値入力を足し、既存のサイト設定保存へ含める（値が変わったときだけ項目を送る）。値が元より小さくなる保存（-1＝無制限から有限値を含む）は画面内の確認文を挟む。整数以外・-2以下・`int` 上限超は送らずエラー表示。#301 の `readSiteSettings` の応答検査の条件式の誤りも直した。検査：`scripts/service-settings-browser.cjs` の節「送信記録の保持日数の欄」、`scripts/authentication-source-checks.py` のピン。
+
+## メールなしログイン（サーバー）
+
+[メールなしログイン：サーバー](../auth/EMAILLESS-LOGIN-SERVER.ja.md)。**サーバーのみ（PR①。migration・`ProductUI`・`wwwroot` 不変）**。`POST /api/auth/passkey-options`（空の `{}`・`allowCredentials` 空・ユーザー非依存）を追加し、送信は既存の `login` を使う。試行台帳の容量・流量の区画をメール指定と分けた。UI（conditional UI）はPR②で、現時点で画面から使えるとはしない（順6の「後続要求」は未達のまま）。

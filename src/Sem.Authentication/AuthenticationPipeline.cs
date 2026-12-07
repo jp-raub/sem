@@ -20,6 +20,8 @@ public static class AuthenticationPipeline
 {
     public const string ProtectionApplicationName = "SEM.ExternalTest";
     public const string LoginPolicy = "sem-native-login";
+    /// <summary>メールなしoptions（passkey-options）専用。csrf・login・メール指定optionsの区画（LoginPolicy）とは数えない。</summary>
+    public const string DiscoverableLoginPolicy = "sem-native-login-discoverable";
     public const string JoinPolicy = "sem-join";
     public const string AccountPasskeyPolicy = "sem-account-passkey";
     public const string AccountEmailPolicy = "sem-account-email";
@@ -31,6 +33,7 @@ public static class AuthenticationPipeline
         services.AddSingleton(settings);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<LoginAttemptStore>();
+        services.AddOptions<DiscoverableLoginOptions>();
         // 招待登録。暗号検証は標準Identity（IdentityPasskeyEnrollment）が既定。検査用の固定実装は製品へ登録しない。
         services.AddOptions<JoinOptions>();
         services.AddSingleton<EnrollmentAttemptStore>();
@@ -121,6 +124,13 @@ public static class AuthenticationPipeline
             o.AddPolicy(LoginPolicy, c => RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions {
                 PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
             }));
+            // メールなしoptionsは誰でも発行できるため、IP別で厳しめにし、LoginPolicyの枠を食い合わない（値は仮決定）。
+            o.AddPolicy(DiscoverableLoginPolicy, c => {
+                var discoverable = c.RequestServices.GetRequiredService<IOptions<DiscoverableLoginOptions>>().Value;
+                return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|login-discoverable", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = discoverable.IpPermitLimit, Window = discoverable.Window, QueueLimit = 0
+                });
+            });
             // 招待登録はIP別。startだけ厳しく（メール送信を伴う）、他は通常の操作回数。
             o.AddPolicy(JoinPolicy, c => {
                 var join = c.RequestServices.GetRequiredService<IOptions<JoinOptions>>().Value;
@@ -207,6 +217,14 @@ public static class AuthenticationPipeline
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             return Results.Json(new {token = csrf.GetAndStoreTokens(c).RequestToken});
         }).RequireRateLimiting(LoginPolicy);
+        // 具体的なルートが {action} より優先される。メールなしoptionsだけ別の流量区画。
+        endpoints.Map("/api/auth/" + ApplicationLoginEndpoints.DiscoverableAction, async (HttpContext c, UserManager<ApplicationUser> users, SignInManager<ApplicationUser> signin, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await ApplicationLoginEndpoints.Handle(c, users, signin, csrf, settings, ApplicationLoginEndpoints.DiscoverableAction); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException or UnauthorizedAccessException) {
+                c.Response.StatusCode = error is UnauthorizedAccessException ? 401 : 400;
+                await c.Response.WriteAsJsonAsync(new {error="ログインできませんでした。ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(DiscoverableLoginPolicy);
         endpoints.Map("/api/auth/{action}", async (HttpContext c, UserManager<ApplicationUser> users, SignInManager<ApplicationUser> signin, IAntiforgery csrf, AuthenticationSettings settings) => {
             try { await ApplicationLoginEndpoints.Handle(c, users, signin, csrf, settings); }
             catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException or UnauthorizedAccessException) {

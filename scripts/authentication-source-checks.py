@@ -2089,4 +2089,26 @@ assert all(w in _rt for w in ('EventDoneStates = ["Accepted", "Cancelled", "Fail
 assert not any(t in _rt for t in ('DailyDigestRuns','ManualNotificationOperation','ManualNotificationRecipient','PushAdmission','PushPreparation','PushActivation','db.Audits','RegistrationOperations','NotificationReservation','NotificationScheduleState'))  # 消してはいけない表に触れない
 assert 'RetentionChecks.RunAsync' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and all(w in (root/'tests/Sem.Notification.Checks/RetentionChecks.cs').read_text() for w in ('foreign_key_check','1200','NoRecreateScheduledAsync','NoRecreateStartAsync','NoRecreateDigestAsync','SetDays(e, -1)','SetDays(e, null)'))  # 検査が追随している
 assert '# 送信記録の保持日数による削除' in (root/'docs/ui/NOTIFICATION-RETENTION-CONNECTION.ja.md').read_text() and '## 送信記録の保持日数による削除' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '削除ジョブは実装済み' in (root/'docs/storage/FOUNDATION.ja.md').read_text()  # 文書が追随している
+# メールなしログイン（サーバー・PR①）：ユーザー非依存のoptions、既存loginの再利用、区画の分離、ログ・時刻の規律。
+_el_ep=(root/'src/Sem.Authentication/ApplicationLoginEndpoints.cs').read_text()
+_el_store=(root/'src/Sem.Authentication/LoginAttemptStore.cs').read_text()
+_el_pipe=(root/'src/Sem.Authentication/AuthenticationPipeline.cs').read_text()
+_el_opts=(root/'src/Sem.Authentication/DiscoverableLoginOptions.cs').read_text()
+_el_branch=_el_ep.split('if (isDiscoverable)',1)[1].split('if (isLogout)',1)[0]  # passkey-optionsの処理だけ
+assert 'MakePasskeyRequestOptionsAsync(null)' in _el_branch and 'FindByEmail' not in _el_branch and 'FindById' not in _el_branch and 'users.' not in _el_branch  # ユーザーを検索しない
+assert 'EnumerateObject().Any()' in _el_branch and 'ReadSingleStringProperty' not in _el_branch  # 本文は空のオブジェクトだけ・入力を読まない
+assert 'IssueDiscoverable(' in _el_branch and 'DateTime' not in _el_branch and 'Console.' not in _el_ep  # 時刻はTimeProvider（台帳）だけ
+assert 'fixedAction == DiscoverableAction' in _el_ep and 'fixedAction ?? context.Request.RouteValues' in _el_ep  # 専用ルートだけから到達（{action}経由では来ない）
+assert _el_ep.count('PasskeySignInAsync')==1 and 'MakePasskeyRequestOptionsAsync(owner)' in _el_ep and 'FindByEmailAsync(email)' in _el_ep  # 送信は既存のlogin・メール指定は不変
+assert 'DiscoverableLoginPolicy' in _el_pipe and '"/api/auth/" + ApplicationLoginEndpoints.DiscoverableAction' in _el_pipe and 'RequireRateLimiting(DiscoverableLoginPolicy)' in _el_pipe and _el_pipe.count('RequireRateLimiting(LoginPolicy)')==2  # 流量の区画を分ける・既存の2経路は不変
+assert 'AddOptions<DiscoverableLoginOptions>' in _el_pipe and 'IpPermitLimit' in _el_opts
+assert 'DiscoverableCapacity' in _el_store and 'DiscoverablePerIpCapacity' in _el_store and 'const int Capacity = 4096' in _el_store and not _rre.search(r'DateTime(Offset)?\.(Utc)?Now',_el_store) and 'clock.GetUtcNow()' in _el_store  # 区画・容量・IP別・時刻はclockだけ
+for _w in ('ILogger','LogInformation(','Console.'):
+    assert _el_store.count(_w)==0, _w  # 台帳は何も記録しない
+assert 'EmaillessLoginChecks.RunAsync' in (root/'tests/Sem.Authentication.Checks/Program.cs').read_text()
+_el_check=(root/'tests/Sem.Authentication.Checks/EmaillessLogin.cs').read_text()
+assert all(w in _el_check for w in ('UserHandle.Omit','UserHandle.Empty','UserHandle.Of(','SecurityStamp','DiscoverablePerIpCapacity','DiscoverableCapacity','後勝ち','従来：')), 'メールなしログイン検査の網羅'
+assert 'EMAILLESS-LOGIN-SERVER.ja.md' in (root/'docs/auth/NATIVE-FOUNDATION.ja.md').read_text() and '## メールなしログイン（サーバー）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
+assert 'passkey-options' not in (web/'ProductUI/authentication.js').read_text()  # UIはPR②（このPRでは触れない）
+
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
