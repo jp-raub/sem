@@ -21,7 +21,8 @@ public static class EventTimetableEditEndpoints
     const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
     const string VersionConflict = "タイムテーブルは他の操作で更新されています。最新の内容を読み込み直して確認してください。";
     const string RegisteredPart = "登録者がいるパートはOFFにできません。先に登録を解除してください。";
-    const string RegisteredSong = "登録者がいる曲は削除できません。先に登録を解除してください。";
+    const string RegisteredSong = "登録者がいる曲は、理由を付けないと削除できません。最新の内容を読み込み直して確認してください。";
+    const string AssignmentChanged = "登録の状況が画面と変わっていたため、何も削除・解除していません。最新の内容を読み込み直して確認してください。";
     const string ProgressStarted = "当日進行が始まっているため、タイムテーブルは変更できません。";
     const string NotAllowedPhase = "取り込めるのは非表示のフェーズのときだけです。フェーズを非表示へ戻してからお試しください。";
     const string NotAllowedHistory = "このイベントは、参加受付や登録などの履歴があるため取り込めません。";
@@ -138,6 +139,7 @@ public static class EventTimetableEditEndpoints
                         "operationId" => new { error = OperationConflict, code = (string?)r.Code, currentVersion = (string?)null },
                         "progressStarted" => new { error = ProgressStarted, code = (string?)r.Code, currentVersion = (string?)null },
                         "registered-part" => new { error = RegisteredPart, code = (string?)r.Code, currentVersion = (string?)null },
+                        "assignmentChanged" => new { error = AssignmentChanged, code = (string?)r.Code, currentVersion = (string?)null },
                         "registered-song" => new { error = RegisteredSong, code = (string?)r.Code, currentVersion = (string?)null },
                         _ => new { error = VersionConflict, code = (string?)r.Code, currentVersion = r.CurrentVersion }
                     }, c.RequestAborted);

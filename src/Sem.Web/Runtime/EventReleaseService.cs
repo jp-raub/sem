@@ -32,7 +32,7 @@ public static class EventReleaseRules
     public const int BatchMax = 20, TargetMax = 100, IdMax = 128, ReasonMax = 500;
 
     // ID用：制御文字（改行・タブ含む）と孤立サロゲートを拒否する。
-    static bool Clean(string s)
+    internal static bool Clean(string s)
     {
         for (var i = 0; i < s.Length; i++)
         {
@@ -45,7 +45,7 @@ public static class EventReleaseRules
     }
 
     // 理由用：改行・タブは許し、それ以外の制御文字と孤立サロゲートを拒否する。
-    static bool CleanText(string s)
+    internal static bool CleanText(string s)
     {
         for (var i = 0; i < s.Length; i++)
         {
@@ -58,7 +58,7 @@ public static class EventReleaseRules
     }
 
     // 孤立サロゲートの文字列は GetString が例外になるため、項目別の拒否（null）へ写す。
-    static string? Text(JsonElement e)
+    internal static string? Text(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.String) return null;
         try { return e.GetString(); } catch (InvalidOperationException) { return null; }
@@ -146,6 +146,9 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
 
     static readonly JsonSerializerOptions ResultOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>操作記録・監査のキーの接頭辞（操作者・イベント・操作番号から決まる）。</summary>
+    internal static string Prefix(string me, string eventId, string operationId) => KeyPrefix + H(me + "|" + eventId + "|" + operationId);
+
     static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
 
     // 順序を保った要求の正規形（同じ操作番号の別内容は409 operationId）。
@@ -221,7 +224,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         var me = s.UserId;
 
         // 3 冪等：同じ（操作者, イベント, operationId）の記録があれば、内容が一致するときだけ保存済みの結果を返す。
-        var prefix = KeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
+        var prefix = Prefix(me, eventId, input.OperationId);
         var hash = RequestHash(input);
         var lower = prefix + "/"; var upper = prefix + "0"; // '/'の次の文字。BINARY照合の範囲検索で主キー索引を使う。
         var previous = await db.RegistrationOperations.AsNoTracking().Where(o => o.Id.CompareTo(lower) >= 0 && o.Id.CompareTo(upper) < 0).ToListAsync(ct);
@@ -259,15 +262,27 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         // 5 変更が無ければ何も書かない（操作記録・監査も無し）。
         if (!slotOutcome.Values.Contains(Released) && !spectatorOutcome.Values.Contains(Removed)) return new(EventReleaseStatus.Ok, Ordered(input, slotOutcome, spectatorOutcome));
 
-        // 6 枠の条件付き更新（AssignedUserId == 画面の登録者）。行数が1でなければ全体を巻き戻す。
         var songOf = rows.ToDictionary(x => x.Key, x => x.Value.SongId, StringComparer.Ordinal);
+        var applied = await ApplyAsync(db, protection, e!, phase, me, prefix, hash, now, input, slotOutcome, spectatorOutcome, songOf, "枠の解除", ct);
+        if (applied.Status != EventReleaseStatus.Ok) throw new Abort(applied); // 書込み済みの分も含めて全体を巻き戻す
+        return applied;
+    }
+
+    /// <summary>解除の書込み部（枠の条件付き更新→観覧の削除→操作記録→解除メール→参加状態→監査→保存）。呼び出し側のBEGIN IMMEDIATEのトランザクション内で、対象照合（登録者が画面と一致）を済ませた後に呼ぶ。
+    /// 管理者による解除API（<see cref="ReleaseAsync"/>）と、登録者がいる曲の理由付き削除（タイムテーブル保存）が共有する。失敗の結果は呼び出し側が全体を巻き戻す。
+    /// <paramref name="prefix"/> は <see cref="Prefix"/> で作る操作記録・監査のキー。<paramref name="slotLabel"/> は監査Detailの先頭（サーバー組立の固定語）。</summary>
+    internal static async Task<EventReleaseResult> ApplyAsync(ApplicationDbContext db, IDataProtectionProvider protection, SessionEvent e, EventPhase phase, string me, string prefix, string hash, DateTimeOffset now,
+        EventReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, Dictionary<string, string> songOf, string slotLabel, CancellationToken ct)
+    {
+        var eventId = e.Id;
+        // 6 枠の条件付き更新（AssignedUserId == 画面の登録者）。行数が1でなければ全体を巻き戻す。
         var ownerOf = input.Batches.SelectMany(b => b.Slots).ToDictionary(x => x.SlotId, x => x.UserId, StringComparer.Ordinal);
         foreach (var slotId in slotOutcome.Where(x => x.Value == Released).Select(x => x.Key).Order(StringComparer.Ordinal).ToArray())
         {
             var expected = ownerOf[slotId];
             var count = await db.SongParts.Where(x => x.Id == slotId && x.EventId == eventId && x.AssignedUserId == expected)
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, (string?)null).SetProperty(x => x.PhaseId, (string?)null).SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct);
-            if (count != 1) throw new Abort(new(EventReleaseStatus.Conflict, Code: "assignmentChanged", SlotIds: [slotId]));
+            if (count != 1) return new(EventReleaseStatus.Conflict, Code: "assignmentChanged", SlotIds: [slotId]);
         }
 
         // 7 観覧の条件付き削除。行数0は already（書込みなし）。
@@ -301,7 +316,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
 
         // 8b 解除メール（本人宛。対象者が有効・メール確認済みのときだけ。同じコミット）
         var protector = protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose);
-        foreach (var (operationId, subject, reason) in mails) await BusinessMailOutbox.AddAsync(db, protector, e!, BusinessMailOutbox.Release, operationId, subject, reason, now, ct);
+        foreach (var (operationId, subject, reason) in mails) await BusinessMailOutbox.AddAsync(db, protector, e, BusinessMailOutbox.Release, operationId, subject, reason, now, ct);
 
         // 9 参加状態（対象者ごとに行版を進める。無ければ作る）。
         foreach (var userId in changed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -313,7 +328,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         foreach (var batch in input.Batches)
         {
             var cleaned = AuditDetailText.Reason(batch.Reason);
-            foreach (var x in batch.Slots) slotNote.TryAdd(x.SlotId, AuditDetailText.Summary("枠の解除：理由＝" + cleaned));
+            foreach (var x in batch.Slots) slotNote.TryAdd(x.SlotId, AuditDetailText.Summary(slotLabel + "：理由＝" + cleaned));
             foreach (var u in batch.Spectators) spectatorNote.TryAdd(u, AuditDetailText.Summary("観覧申込みの削除：理由＝" + cleaned));
         }
         var a = 0;
@@ -322,7 +337,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         foreach (var userId in spectatorOutcome.Where(x => x.Value == Removed).Select(x => x.Key).Order(StringComparer.Ordinal))
             db.Audits.Add(new Audit { Id = prefix + "#" + a++, ActorId = me, Action = RemovedAction, EntityId = eventId, Detail = spectatorNote[userId], At = at });
         var expectedWrites = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
-        if (await db.SaveChangesAsync(ct) != expectedWrites) throw new Abort(new(EventReleaseStatus.Failed));
+        if (await db.SaveChangesAsync(ct) != expectedWrites) return new(EventReleaseStatus.Failed);
         db.ChangeTracker.Clear();
         return new(EventReleaseStatus.Ok, items);
     }

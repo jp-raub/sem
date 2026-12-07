@@ -202,6 +202,8 @@ node scripts/ui-inventory-browser.cjs
 
 **WP16 PR④でUIへ接続した**（[UI接続](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md#ui接続wp16-pr④管理者による登録の解除)）。編集モードで、登録済みの枠（`button.cell.occupied[data-slot]`）を選び「選択した N 枠を登録解除」→理由モーダル→下書きへ。観覧区画（`section.panel.spectator-management`）の「申込みを削除」も同じ理由モーダルで下書きへ。「変更を保存」の連鎖は 概要→フェーズ→タイムテーブル→設問→登録の解除→担当管理者。一部だけ保存できたときは明示し、結果不明は同じ operationId・同じ内容で再送する。409 `assignmentChanged` は何も解除せず、再取得して該当の下書きを外し理由を示す。権限のない人にはUIを出さない。管理者による代理登録・登録者がいる曲の理由付き削除・通知・設問回答だけの更新・コメントのみの投稿は未接続。
 
+**登録者がいる曲の理由付き削除（WP16。タイムテーブル編集の接続）**：編集モードの行モーダルで、登録者がいる曲の削除に採用mockの `reasonModal` と同じ理由入力を出し、保存は既存の `POST /api/ui/events/{id}/timetable` へ省略可能な `releases`（曲の行ID→`{reason, slots:{枠ID:登録者ID}}`）を載せる。サーバーは同一トランザクションで 当該曲の全パート枠を解除（解除の書込み部 `EventReleaseService.ApplyAsync` を共有。操作記録・解除メール・監査）→曲を論理削除し、登録者が画面と違えば全件拒否（409 `assignmentChanged`）、`releases` が無ければ従来どおり409 `registered-song`。新API・migrationなし。[仕様](EVENT-TIMETABLE-CONNECTION.ja.md#登録者がいる曲の理由付き削除)。ローカルはC#検査（`Sem.EventAdmin.Checks`・`Sem.EventEntry.Checks`）と静的検査まで実施。ブラウザー検査（`event-release-browser.cjs` 5b）はCIで確認。
+
 ## 本人プロフィール編集の入力UI
 
 [プロフィール編集UIの契約と保存境界](PROFILE-EDITOR-CONNECTION.ja.md)。本人用画面から現在値を再取得して採用モーダルの基本項目・SNS・設問・絵文字プレビューへ接続する。入力段階は未送信入力と取消だけを扱った。**WP06 PR③で、文面の保存・画像の即時保存／削除をPR①②のAPIへ接続した**（[プロフィール編集モーダルの保存・画像](PROFILE-SAVE-CONNECTION.ja.md)。編集用取得 `GET /api/ui/profile/editor` から版を得て、`POST /api/ui/profile/text`・`POST`／`DELETE /api/ui/profile/image` へ送る）。画像は選択・削除の時点で即時保存し、文面の保存／取消とは独立。**プロフィールQRの発行・再発行と、QRから開く未ログイン閲覧は WP07 PR②で接続した**（[プロフィールQR接続](PROFILE-QR-CONNECTION.ja.md)。`GET`／`POST /api/ui/profile/qr`、`POST /api/ui/profile-qr/resolve`、`#/profile-qr`）。未接続として残るQRは受付QR（WP19）だけ。他人の編集・模擬保存・localStorage共有データは追加しない。

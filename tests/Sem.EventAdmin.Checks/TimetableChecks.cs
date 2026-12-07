@@ -159,6 +159,91 @@ static class TimetableChecks
     static JsonElement Tl(JsonElement ed, string id) => ed.GetProperty("timetable").EnumerateArray().Single(r => r.GetProperty("id").GetString() == id);
     static DateTimeOffset At(JsonElement row, string name) => T(row.GetProperty(name).GetString()!);
 
+    // ---- 登録者がいる曲の理由付き削除（releases）。別イベント（E7）で、保存の連鎖（解除→論理削除）と全件拒否・冪等・監査・解除メールを検査する。 -------------------------
+    const string ReleaseReason = "SENTINEL-DELETE-REASON-5d2f";
+    static Dictionary<string, object?> WithRelease(Dictionary<string, object?> body, string rowId, string reason, Dictionary<string, string> slots)
+    {
+        body["releases"] = new Dictionary<string, object?> { [rowId] = new Dictionary<string, object?> { ["reason"] = reason, ["slots"] = slots } };
+        return body;
+    }
+
+    static async Task ReleaseDeleteAsync(Harness h, Client m, Seed registrant, Seed registrant2)
+    {
+        const string E7 = "tt-e7-release";
+        await SeedEvent(h, E7, StoredStart, null, registrant, await h.SeedUser("tt-e7-manager"));
+        var other7 = await h.SeedUser("tt-e7-admin", admin: true); var (a7, _) = await h.Login(other7);
+        var slot = E7 + ":sp-s1-d1"; var s1 = P1(E7);
+        var ed = await Ed(a7, E7);
+        Dictionary<string, object?> Del(JsonElement e, string? op = null) => Req(Ver(e), SetOf(e), Rows(e).Skip(1), [s1], op);
+        var good = new Dictionary<string, string> { [slot] = registrant.Id };
+        var c0 = await Counts(h); var tt0 = await Tt(h, E7); var known = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
+
+        // 形（400 releases）：削除に含まれない行・曲以外の行・理由の空／501字／不正・枠なし・余分な項目・不正な枠ID
+        var other = await a7.Post(Path(E7), WithRelease(Req(Ver(ed), SetOf(ed), Rows(ed).Skip(1), [s1]), P2(E7), "理由", good));
+        Check(other.Code == 400 && Code(other) == "releases", "releases の行が deleted にない→400（releases）");
+        var tr = await a7.Post(Path(E7), WithRelease(Req(Ver(ed), SetOf(ed), [Rows(ed)[0], Rows(ed)[2]], [E7 + ":t1"]), E7 + ":t1", "理由", good));
+        Check(tr.Code == 400 && Code(tr) == "releases", "進行行への releases は400");
+        Check(Code(await a7.Post(Path(E7), WithRelease(Del(ed), s1, "   ", good))) == "releases" && Code(await a7.Post(Path(E7), WithRelease(Del(ed), s1, new string('あ', 501), good))) == "releases" &&
+              Code(await a7.Post(Path(E7), WithRelease(Del(ed), s1, "a\u0000b", good))) == "releases" && Code(await a7.Post(Path(E7), WithRelease(Del(ed), s1, "理由", []))) == "releases" &&
+              Code(await a7.Post(Path(E7), WithRelease(Del(ed), s1, "理由", new() { [""] = registrant.Id }))) == "releases", "理由が空・501字・制御文字、枠が空、不正な枠IDは400（releases）");
+        var extra = Del(ed); extra["releases"] = new Dictionary<string, object?> { [s1] = new Dictionary<string, object?> { ["reason"] = "理由", ["slots"] = good, ["extra"] = 1 } };
+        Check(Code(await a7.Post(Path(E7), extra)) == "releases" && Code(await a7.Post(Path(E7), WithRelease(Del(ed), s1, "理由", new() { [slot] = 5.ToString() + new string('x', 200) }))) == "releases", "余分な項目・長すぎる登録者IDは400（releases）");
+        Check(Diff(c0, await Counts(h)) == "" && tt0 == await Tt(h, E7), "形の拒否では何も書かない");
+
+        // 登録者が画面と違う（別人・集合の過不足）→全件拒否の409 assignmentChanged（理由も登録者も返さない）
+        var wrong = await a7.Post(Path(E7), WithRelease(Del(ed), s1, ReleaseReason, new() { [slot] = registrant2.Id }));
+        Check(wrong.Code == 409 && Code(wrong) == "assignmentChanged" && Diff(c0, await Counts(h)) == "" && tt0 == await Tt(h, E7) && !wrong.Body.Contains(ReleaseReason) && !wrong.Body.Contains(registrant.Id) && !wrong.Body.Contains(registrant2.Id), "登録者が画面と違うと409（assignmentChanged）で何も書かず、理由・登録者を返さない");
+        var spare = E7 + ":sp-s1-d2a";
+        await h.Db(async d => { var x = await d.SongParts.SingleAsync(y => y.Id == spare); x.AssignedUserId = registrant2.Id; x.PhaseId = E7 + ":view"; x.RowVersion += 1; await d.SaveChangesAsync(); });
+        c0 = await Counts(h); tt0 = await Tt(h, E7);
+        var partial = await a7.Post(Path(E7), WithRelease(Del(ed), s1, ReleaseReason, good));
+        Check(partial.Code == 409 && Code(partial) == "assignmentChanged" && Diff(c0, await Counts(h)) == "" && tt0 == await Tt(h, E7), "画面が見ていない登録者が増えていれば全件拒否の409（他の登録者を黙って解除しない）");
+        var noRelease = await a7.Post(Path(E7), Del(ed));
+        Check(noRelease.Code == 409 && Code(noRelease) == "registered-song" && Diff(c0, await Counts(h)) == "", "releases が無ければ従来どおり409（registered-song）");
+        await h.Db(async d => { var x = await d.SongParts.SingleAsync(y => y.Id == spare); x.AssignedUserId = null; x.PhaseId = null; x.RowVersion += 1; await d.SaveChangesAsync(); });
+        // 登録者がいない曲に releases を付けると、画面（登録者あり）と違うので409
+        var empty = await a7.Post(Path(E7), WithRelease(Req(Ver(ed), SetOf(ed), [Rows(ed)[0], Rows(ed)[1]], [P2(E7)]), P2(E7), "理由", new() { [E7 + ":sp-s2-d2"] = registrant.Id }));
+        Check(empty.Code == 409 && Code(empty) == "assignmentChanged", "登録者がいない曲への releases（画面の見ていた登録者と違う）は409");
+
+        // 成功：当該曲の全パート枠を解除→曲を論理削除。解除メール・操作記録・監査・参加状態。
+        c0 = await Counts(h); known = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
+        var op = Guid.NewGuid().ToString();
+        var ok = await a7.Post(Path(E7), WithRelease(Del(ed, op), s1, ReleaseReason, good));
+        Check(ok.Code == 200 && ok.Json().GetProperty("rows").GetArrayLength() == 2 && !ok.Body.Contains(ReleaseReason) && !ok.Body.Contains(registrant.Id) && !ok.Body.Contains(Registrant), "理由つきの削除は200（応答に理由・登録者を含まない） " + ok.Body);
+        await h.Db(async d =>
+        {
+            Check((await d.SongParts.AsNoTracking().SingleAsync(x => x.Id == slot)) is { AssignedUserId: null, PhaseId: null, RowVersion: > 0 }, "当該曲の登録済みの枠が解除される（登録者・フェーズが空）");
+            Check((await d.Songs.AsNoTracking().SingleAsync(x => x.Id == E7 + ":s1")).DeletedAt is not null && (await d.TimeParts.AsNoTracking().SingleAsync(x => x.Id == s1)).DeletedAt is not null, "曲と行が論理削除される");
+            var ops = await d.RegistrationOperations.AsNoTracking().Where(x => x.EventId == E7).ToListAsync();
+            Check(ops.Count == 1 && ops[0] is { Kind: "Release" } o && o.SubjectId == registrant.Id && o.Reason == ReleaseReason && o.Id.StartsWith("rel:"), "解除の操作記録は1件（Kind=Release・対象者・理由）");
+            var mails = await d.BusinessNotifications.AsNoTracking().Where(x => x.EventId == E7).ToListAsync();
+            Check(mails.Count == 1 && mails[0].Kind == "Release" && mails[0].UserId == registrant.Id && mails[0].Status == "Pending" && mails[0].Id == ops[0].Id && !mails[0].ProtectedPayload.Contains(ReleaseReason), "解除した本人へ1通だけ積む（理由は保護したpayloadの中だけ）");
+            var audits = (await d.Audits.AsNoTracking().ToListAsync()).Where(x => !known.Contains(x.Id)).ToList();
+            var released = audits.Where(x => x.Action == "SongPartReleased").ToList();
+            Check(released.Count == 1 && released[0].EntityId == E7 + ":s1" && released[0].Detail!.StartsWith("曲の削除に伴う枠の解除：理由＝") && released[0].Id.StartsWith("rel:") && !released[0].Detail!.Contains(registrant.Id) && !released[0].Detail!.Contains(Registrant), "監査：SongPartReleased（曲ID）。Detailは固定語＋理由（100字まで）で、氏名・IDを含まない");
+            var first = audits.Single(x => x.Action == "TimePartDeleted");
+            Check(first.EntityId == s1 && first.Detail is not null && first.Detail.Contains("曲 削除1") && first.Detail.Contains("登録解除1枠") && !first.Detail.Contains(ReleaseReason), "タイムテーブルの監査Detailは件数（削除1・登録解除1枠）だけで理由を含まない：" + first.Detail);
+            Check(audits.Count == 2, "監査は削除1行＋解除1行");
+            Check((await d.EventParticipantStates.AsNoTracking().SingleAsync(x => x.EventId == E7 && x.UserId == registrant.Id)).RowVersion >= 1, "参加状態の行版が進む");
+        });
+        // 冪等：同じ操作番号・同じ内容の再送は200で何も増えない。別内容は409 operationId。
+        var c1 = await Counts(h);
+        var replay = await a7.Post(Path(E7), WithRelease(Del(ed, op), s1, ReleaseReason, good));
+        Check(replay.Code == 200 && Diff(c1, await Counts(h)) == "", "同じ操作番号・同じ内容の再送は200で、二重に解除・記録しない");
+        var diff = await a7.Post(Path(E7), WithRelease(Del(ed, op), s1, ReleaseReason + "別", good));
+        Check(diff.Code == 409 && Code(diff) == "operationId" && Diff(c1, await Counts(h)) == "", "同じ操作番号で内容が違えば409（operationId）");
+
+        // 認可：担当管理者でも全体管理者でもなければ404（入力検査より先）／進行状態があれば409 progressStarted
+        var (g7, _) = await h.Login(await h.SeedUser("tt-e7-general"));
+        Check((await g7.Post(Path(E7), WithRelease(Del(ed), s1, "理由", good))).Code == 404, "権限の無い利用者は404");
+        await SeedEvent(h, "tt-e8-release", StoredStart, null, registrant, other7);
+        var ed8 = await Ed(a7, "tt-e8-release");
+        await h.Db(async d => { d.EventProgressStates.Add(new EventProgressState { EventId = "tt-e8-release", CreatedAt = "2026-01-01T00:00:00.000Z" }); await d.SaveChangesAsync(); });
+        var c8 = await Counts(h);
+        var started = await a7.Post(Path("tt-e8-release"), WithRelease(Req(Ver(ed8), SetOf(ed8), Rows(ed8).Skip(1), [P1("tt-e8-release")]), P1("tt-e8-release"), "理由", new() { ["tt-e8-release:sp-s1-d1"] = registrant.Id }));
+        Check(started.Code == 409 && Code(started) == "progressStarted" && Diff(c8, await Counts(h)) == "", "進行状態があれば理由つきの削除も409（progressStarted）で何も書かない");
+    }
+
     public static async Task RunAsync(Harness h)
     {
         var baseNow = h.Clock.Now;
@@ -378,6 +463,7 @@ static class TimetableChecks
         var delRegistered = await m.Post(Path(E1), Req(Ver(ed), SetOf(ed), Rows(ed).Skip(1), [s1Id]));
         Check(delRegistered.Code == 409 && Code(delRegistered) == "registered-song" && Diff(c0, await Counts(h)) == "" && tt0 == await Tt(h, E1), "登録者がいる曲の削除は409（registered-song）で何も書かない");
         Check(!offRegistered.Body.Contains(registrant.Id) && !offRegistered.Body.Contains(Registrant) && !delRegistered.Body.Contains(Registrant), "409応答に登録者の情報を出さない");
+        await ReleaseDeleteAsync(h, m, registrant, registrant2); c0 = await Counts(h); // 別イベントの検査分を基準へ含める
         // 重複枠を統合しない（ONのまま・既存の枠あり→何も変えない）／未登録のパートだけOFFにすると、同種の重複枠は両方消え、登録済み・削除済み定義の枠は残る。
         var offD2 = await m.Post(Path(E1), Req(Ver(ed), SetOf(ed), Edit(Rows(ed), 0, x => x["parts"] = new[] { D(E1, "d1") })));
         Check(offD2.Code == 200 && offD2.Json().GetProperty("rows")[0].GetProperty("parts").GetArrayLength() == 1 && Diff(c0, await Counts(h)) == "Audits:+1,SongParts:-2", "未登録のパートのOFFは同種の未登録枠だけを削除（200）");

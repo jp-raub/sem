@@ -662,6 +662,11 @@ for source_file in web.rglob('*.cs'):
         assert not _re3.search(r'SongParts\s*\.[^;]*ExecuteUpdate',text), source_file  # 枠の更新は演奏登録だけ
 timetable_service=(web/'Runtime/EventTimetableEditService.cs').read_text()
 assert 'x.AssignedUserId == null).ExecuteDeleteAsync' in timetable_service and 'registered-part' in timetable_service and 'registered-song' in timetable_service  # タイムテーブル編集は登録済みの枠を消さない（未登録の枠だけ条件付きで削除）
+# 登録者がいる曲の理由付き削除：タイムテーブル保存は解除の書込み部（EventReleaseService.ApplyAsync）を共有し、枠の更新・操作記録・解除メール・監査を複製しない。releases が無ければ従来どおり registered-song。
+assert 'EventReleaseService.ApplyAsync(' in timetable_service and 'EventReleaseService.Prefix(' in timetable_service and '"assignmentChanged"' in timetable_service and 'Conflict("registered-song")' in timetable_service and '"rel:"' not in timetable_service and 'BusinessMailOutbox' not in timetable_service and 'RegistrationOperations' not in timetable_service
+assert timetable_service.index('Conflict("progressStarted")')<timetable_service.index('Conflict("registered-song")')<timetable_service.index('EventReleaseService.ApplyAsync(')<timetable_service.index('x.DeletedAt == null).ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletedAt, deletedAt)')  # 進行状態の保護→登録者の照合→解除→論理削除（同じトランザクション）
+assert 'internal static async Task<EventReleaseResult> ApplyAsync(' in (web/'Runtime/EventReleaseService.cs').read_text() and (web/'Runtime/EventReleaseService.cs').read_text().count('BusinessMailOutbox.AddAsync(')==1  # 解除の書込み部は1か所
+assert '"releases"' in timetable_service and 'EventReleaseRules.CleanText' in timetable_service and 'ReleaseSlotsMax = 100' in timetable_service  # 省略可能な releases の形（理由は解除と同じ検査）
 detail_reader=(web/'Runtime/EventDetailReader.cs').read_text()
 assert 'string PhaseId,string SelfState' in detail_reader and '"performer"' in detail_reader and '"spectator"' in detail_reader and 'StoredEventValid' in detail_reader and 'StoredEventValid' in en_code  # 詳細のDTOへ実効フェーズIDと本人の状態・保存データの判定基準は共通
 # WP15 PR③a：登録者向けの設問と本人の保存済み回答（詳細DTOの末尾 EntryQuestions／OwnAnswers）。読取だけ・本人（UserId == userId）に限る・有効な設問の判定は登録APIと共通・氏名／メールを選ばない。
@@ -849,13 +854,17 @@ assert not _re3.search(r'localStorage|sessionStorage|document\.cookie|indexedDB|
 assert rl_ui.count('b.reason')==rl_ui.count('esc(b.reason)')+rl_ui.count('reason:b.reason') and 'esc(b.reason)' in rl_ui  # 理由は常に文字として表示し、通信本文以外へ出さない（ログ・通知・HTML生挿入なし）
 assert "slots:Object.fromEntries(b.slots)" in rl_ui and "JSON.stringify({operationId:op,...payload})" in rl_ui and 'rlSave.sig!==sig' in rl_ui and 'rlSave.op=createUuid()' in rl_ui  # 対象表 {枠ID:登録者ID}・同じ内容は同じoperationId・内容を変えたら新しいoperationId
 assert "status===200&&rlOk(body,op,slots,spectators)" in rl_ui and "return{unknown:true" in rl_ui and "body?.code==='assignmentChanged'" in rl_ui and 'body.slotIds' in rl_ui and 'overviewSaved?.()' in rl_ui  # 成功は検証済みの応答だけ・結果不明・assignmentChangedは再取得して下書きから外す
-assert 'if([...reason].length>500)' in rl_ui and 'if(!reason){fail(rlFixed.empty)' in rl_ui and '理由を入力してください。' in rl_ui and '登録済みユーザーへの変更理由を入力してください。' in rl_ui and '理由（必須）' in rl_ui  # 理由モーダル（mockの文言）・空は拒否・500文字以内
+assert 'if([...reason].length>500)' in rl_ui and 'if(!reason)return{error:rlFixed.empty}' in rl_ui and 'const v=rlReason(' in rl_ui and '理由を入力してください。' in rl_ui and '登録済みユーザーへの変更理由を入力してください。' in rl_ui and '理由（必須）' in rl_ui  # 理由モーダル（mockの文言）・空は拒否・500文字以内
 assert 's.batches.length>=20' in rl_ui and 'rlTargets(s)+slots.length+spectators.length>100' in rl_ui  # サーバーの上限（20件・100件）を先に示す
 assert "'設問','登録の解除','担当管理者'].filter(n=>all[n])" in view and view.index("'設問':q&&{run:c=>qsStep(q,c)")<view.index("'登録の解除':r&&{run:c=>rlStep(r,c)")<view.index("'担当管理者':a&&{run:c=>adStep(a,c)")  # 保存の連鎖：設問→登録の解除→担当管理者
 assert 'rlDirty()' in view and 'rlSave.unknown' in view and 'rlReset();' in view and 'releaseApply:rlApply' in view and 'closeRelease' in view and 'releaseApply' in adapter and 'closeRelease' in adapter and 'dataset.releaseEditor' in adapter  # 下書き・結果不明・モーダルの配線。編集modeを出れば破棄
 assert "editingOverview&&rl&&typeof s.userId==='string'?rlCell" in view and "section.className='panel spectator-management'" in rl_ui and 'managedSpectators' in view and 'data-remove-spectator' in rl_ui and '.cell.occupied[data-slot]' in rl_ui  # 編集mode＋管理権限のときだけ解除UI（閲覧・権限なしではプロフィール表示用のまま）
 assert '演奏枠の解除と観覧申込みの削除（理由つき）' in view and '登録者がいる曲の理由付き削除' in view and '管理者による代理登録' in view[view.index('id="detail-scope"'):view.index('id="detail-scope"')+700]  # 未接続の一覧は実態に合わせる（解除は接続済み・代理登録／登録者がいる曲の削除／通知は未接続）
 assert 'SEM_FOCUSED_EVENT_RELEASE' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_RELEASE: '1'" in workflow and (root/'scripts/event-release-browser.cjs').exists()
+# 登録者がいる曲の理由付き削除のUI（タイムテーブルの編集）：理由モーダル（mockの文言）・理由の検査は解除と共通（rlReason）・登録者は最新の詳細（rl.v）から・保存は既存のタイムテーブル保存へ releases として載せる（新しいAPIなし）。
+ttr_ui=''.join(l for l in view[view.index(' function ttRegistered(r)'):view.index(' function ttSettingsApply(')].splitlines(True) if not l.strip().startswith('//'))
+assert 'rlReason(' in ttr_ui and 'rl?.v?.slots' in ttr_ui and "typeof y.userId==='string'" in ttr_ui and 'releases.set(r.id' in ttr_ui and 'fetch(' not in ttr_ui and 'overviewSend(' not in ttr_ui and not _re3.search(r'localStorage|sessionStorage|document\.cookie|indexedDB|Math\.random|console\.',ttr_ui)
+assert "releases:Object.fromEntries([...w.releases]" in view and "slots:Object.fromEntries(x.slots)" in view and "body?.code==='assignmentChanged'" in view and "登録者のある曲を削除" in view and "m.reason)return ttReasonApply" in view and 'data-song-release-undo' in view and 'esc(x.reason)' in view  # 保存要求・assignmentChanged（理由を破棄して再取得）・mockの題・取消・理由は文字として表示
 # 受付QRの発行・再発行・本人状態API（WP19 PR①）。GET／POST 各1本・実認証モード（MapSemEventDetail／AddSemEventReads経由）だけ・権限（通常セッション・参加者）をDBで毎回確認・非参加者／不明は同じ404（入力検査より先）・
 # BEGIN IMMEDIATE＋RowVersion == expected の条件付き更新と行数確認・トークン平文を保存／記録しない（SHA-256＋目的別Data Protection）・プロフィールQRと接頭辞・表を共用しない。migrationなし。
 ck_service=(web/'Runtime/CheckinQrService.cs').read_text()

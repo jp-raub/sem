@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
@@ -25,7 +26,12 @@ public sealed record TimetableRowInput(string? Id, string? Key, string Kind, str
 /// <summary>取込（WP21 PR②）の指定。<c>Keys</c> は本文の新規行（<c>key</c>）のうち取込由来の行のkey。省略時は null（従来どおりの保存）。</summary>
 public sealed record TimetableImportInput(string[] Keys);
 
-public sealed record EventTimetableSaveInput(string OperationId, string ExpectedVersion, TimetableSettingsInput Settings, TimetableRowInput[] Rows, string[] Deleted, TimetableImportInput? Import = null);
+/// <summary>登録者がいる曲の削除に付ける理由つきの解除（<c>Reason</c> はtrim済み1〜500コードポイント）。<c>Slots</c> は「画面が見ていた登録者」の枠ID→ユーザーID。</summary>
+public sealed record TimetableRelease(string Reason, ReleaseSlot[] Slots);
+
+/// <summary><c>Releases</c> は削除する曲の行ID→理由つきの解除（省略時は null＝従来どおり、登録者がいる曲の削除は409）。</summary>
+public sealed record EventTimetableSaveInput(string OperationId, string ExpectedVersion, TimetableSettingsInput Settings, TimetableRowInput[] Rows, string[] Deleted, TimetableImportInput? Import = null,
+    IReadOnlyDictionary<string, TimetableRelease>? Releases = null);
 
 public sealed record TimetablePartState(string Id, string DefinitionId, bool Registered);
 public sealed record TimetableRowState(string Id, string Kind, string Title, string Artist, int Seconds, int? PrepSeconds, string? Icon, TimetablePartState[] Parts);
@@ -46,6 +52,7 @@ public static class EventTimetableEditRules
     public const int RowsMax = 300, TextMax = 200, SecondsMax = 86400, IdMax = 128, PartsMax = 64;
     static readonly string[] Fields = ["operationId", "expectedVersion", "settings", "rows", "deleted"];
     static readonly string[] ImportFields = ["keys"];
+    public const int ReleaseSlotsMax = 100; // 解除する枠の合計（解除APIの対象上限と同じ）
     static readonly string[] SettingsFields = ["plannedEndAt", "defaultPrepSeconds", "clockFormat", "durationFormat", "roundStarts", "songIcon"];
     static readonly string[] SongFields = ["kind", "title", "artist", "performanceSeconds", "prepSeconds", "icon", "parts"];
     static readonly string[] TransitionFields = ["kind", "title", "durationSeconds"];
@@ -162,11 +169,48 @@ public static class EventTimetableEditRules
         return new(keys);
     }
 
+    // 省略可能な releases：{"<削除する行ID>": {"reason": "...", "slots": {"<枠ID>": "<画面が見ていた登録者ID>"}}}。深さは根・releases・項目・slots の4（共通の入力境界の上限）。
+    // 項目は1〜20曲・枠は合計1〜100件。削除する行（deleted）との対応はここで検査する。
+    static IReadOnlyDictionary<string, TimetableRelease> Releases(JsonElement e, string[] deleted)
+    {
+        if (e.ValueKind != JsonValueKind.Object) throw new EventTimetableInputException("releases");
+        var result = new Dictionary<string, TimetableRelease>(StringComparer.Ordinal);
+        var slotSeen = new HashSet<string>(StringComparer.Ordinal);
+        var total = 0;
+        foreach (var entry in e.EnumerateObject())
+        {
+            var rowId = entry.Name;
+            if (rowId.Length is < 1 or > IdMax || !Clean(rowId) || !deleted.Contains(rowId, StringComparer.Ordinal) || !result.TryAdd(rowId, null!)) throw new EventTimetableInputException("releases");
+            var f = Exact(entry.Value, ["reason", "slots"], "releases");
+            if (EventReleaseRules.Text(f["reason"]) is not { } raw || !EventReleaseRules.CleanText(raw)) throw new EventTimetableInputException("releases");
+            var reason = raw.Trim();
+            var points = reason.EnumerateRunes().Count();
+            if (points < 1 || points > EventReleaseRules.ReasonMax) throw new EventTimetableInputException("releases");
+            if (f["slots"].ValueKind != JsonValueKind.Object) throw new EventTimetableInputException("releases");
+            var slots = new List<ReleaseSlot>();
+            foreach (var slot in f["slots"].EnumerateObject())
+            {
+                if (slot.Name.Length is < 1 or > IdMax || !Clean(slot.Name) || !slotSeen.Add(slot.Name)) throw new EventTimetableInputException("releases");
+                if (EventReleaseRules.Text(slot.Value) is not { Length: >= 1 and <= IdMax } userId || !Clean(userId)) throw new EventTimetableInputException("releases");
+                slots.Add(new ReleaseSlot(slot.Name, userId));
+            }
+            total += slots.Count;
+            if (slots.Count < 1 || total > ReleaseSlotsMax) throw new EventTimetableInputException("releases");
+            result[rowId] = new TimetableRelease(reason, slots.ToArray());
+        }
+        if (result.Count < 1 || result.Count > 20) throw new EventTimetableInputException("releases");
+        return result;
+    }
+
     public static EventTimetableSaveInput Parse(JsonElement root)
     {
-        // 省略可能な import（WP21 PR②）。ある場合だけ項目に加えて形を検査する（件数・重複・本文との対応はサービスが資格の後で検査する）。
+        // 省略可能な import（WP21 PR②）と releases。ある場合だけ項目に加えて形を検査する（件数・重複・本文との対応はサービスが資格の後で検査する）。
         var hasImport = root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Any(p => p.Name == "import");
-        var f = Exact(root, hasImport ? [.. Fields, "import"] : Fields, "body");
+        var hasReleases = root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Any(p => p.Name == "releases");
+        var names = new List<string>(Fields);
+        if (hasImport) names.Add("import");
+        if (hasReleases) names.Add("releases");
+        var f = Exact(root, names, "body");
         var import = hasImport ? ImportInput(f["import"]) : null;
         var op = f["operationId"];
         if (op.ValueKind != JsonValueKind.String || op.GetString() is not { Length: 36 } opText || !Guid.TryParseExact(opText, "D", out var opGuid) || opGuid == Guid.Empty)
@@ -183,7 +227,8 @@ public static class EventTimetableEditRules
         if (deletedElement.ValueKind != JsonValueKind.Array || deletedElement.GetArrayLength() > RowsMax) throw new EventTimetableInputException("deleted");
         var deleted = deletedElement.EnumerateArray().Select(x => Id(x, "deleted")).ToArray();
         if (deleted.Distinct(StringComparer.Ordinal).Count() != deleted.Length) throw new EventTimetableInputException("duplicate");
-        return new(opGuid.ToString("D"), versionText, settings, rows, deleted, import);
+        var releases = hasReleases ? Releases(f["releases"], deleted) : null;
+        return new(opGuid.ToString("D"), versionText, settings, rows, deleted, import, releases);
     }
 }
 
@@ -193,11 +238,11 @@ public static class EventTimetableEditRules
 /// 準備秒が null の曲は計算のたびにその時点の <c>DefaultPrepSeconds</c> を継承し、0は「準備なし」。開場行は <c>OpensAt</c> から作る読取専用の先頭行で、保存しない。
 /// BEGIN IMMEDIATE の1トランザクション：セッション再確認 → 権限の再確認（非担当・不明は区別しない）→ 冪等照合 → 保存済みの検査（422）→
 /// タイムテーブル専用の内容版の照合（409）→ 入力の検査（400。反映後の状態を <c>Calculate</c> にかける）→ 登録済みの保護（409）→ 反映（行数確認）→ Audits → コミット。途中失敗は全体を巻き戻す。
-/// 行の削除は <c>DeletedAt</c> による論理削除だけ。<c>SongParts</c> には <c>DeletedAt</c> が無いため、OFFにした未登録の枠だけを <c>AssignedUserId IS NULL</c> 条件付きで物理削除する。
+/// 行の削除は <c>DeletedAt</c> による論理削除だけ。登録者がいる曲は、理由つきの解除（<c>releases</c>。<see cref="EventReleaseService.ApplyAsync"/> を共有）で当該曲の全パート枠を解除してから削除する（登録者の集合が画面と違えば全件拒否の409 <c>assignmentChanged</c>、<c>releases</c> が無ければ従来どおり 409 <c>registered-song</c>）。<c>SongParts</c> には <c>DeletedAt</c> が無いため、OFFにした未登録の枠だけを <c>AssignedUserId IS NULL</c> 条件付きで物理削除する。
 /// 内容版はイベントの概要の版（<c>SessionEvents</c> の行版）を使わず、動かさない。割当（<c>AssignedUserId</c>・<c>PhaseId</c>）は版に含めない（登録のたびに編集が衝突しないように）。
 /// 冪等性（migrationなし）：<c>Audits.Id = "evt:" + H(actor|eventId|operationId) + ":" + H(要求の正規形)</c>（複数行は接尾辞 <c>#n</c>。最長でも70字程度）。
 /// </summary>
-public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvider clock)
+public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
     public const string SettingsAction = "TimetableSettingsUpdated", AddedAction = "TimePartAdded", EditedAction = "TimePartEdited", MovedAction = "TimePartMoved",
         DeletedAction = "TimePartDeleted", PartsAction = "SongPartsChanged", ImportedAction = "TimePartsImported";
@@ -227,7 +272,8 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         new object?[] { i.Settings.PlannedEndAt?.UtcTicks, i.Settings.DefaultPrepSeconds, i.Settings.RoundStarts, i.Settings.ClockFormat, i.Settings.DurationFormat, i.Settings.SongIcon },
         i.Rows.Select(r => new object?[] { r.Id, r.Key, r.Kind, r.Title, r.Artist, r.Seconds, r.PrepSeconds, r.Icon, r.Parts.Order(StringComparer.Ordinal).ToArray() }), // 並びが保存後の順序になる
         i.Deleted.Order(StringComparer.Ordinal).ToArray()
-    }.Concat(i.Import is null ? [] : [new object?[] { "import", i.Import.Keys.Order(StringComparer.Ordinal).ToArray() }]).ToArray());
+    }.Concat(i.Import is null ? [] : [new object?[] { "import", i.Import.Keys.Order(StringComparer.Ordinal).ToArray() }])
+     .Concat(i.Releases is null ? [] : [new object?[] { "releases", i.Releases.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new object?[] { x.Key, x.Value.Reason, x.Value.Slots.OrderBy(y => y.SlotId, StringComparer.Ordinal).Select(y => new[] { y.SlotId, y.UserId }).ToArray() }).ToArray() }]).ToArray());
 
     // 通常セッションの再確認と、対象イベントへの権限（全体管理者または担当管理者）。非担当・不明は同じNotFound。
     async Task<(EventTimetableStatus Status, SessionEvent? Event)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
@@ -352,7 +398,7 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
 
     // 反映後の並びで、もとの相対順序を保っている最長の列（LIS）に入らない行を「移動した行」とする（削除・新規は数えない）。
     /// <summary>Detail：行の種類（曲／進行）ごとの追加・編集・削除の件数と、並べ替え・パート設定・基本設定の有無だけ。曲名・進行名・アーティスト・時間は入れない。</summary>
-    static string? ChangeDetail(bool settingsChanged, IEnumerable<TimePart> added, IEnumerable<TimePart> deleted, IEnumerable<TimePart> edited, bool moved, int partChanges, int imported = 0)
+    static string? ChangeDetail(bool settingsChanged, IEnumerable<TimePart> added, IEnumerable<TimePart> deleted, IEnumerable<TimePart> edited, bool moved, int partChanges, int imported = 0, int released = 0)
     {
         var parts = new List<string>();
         if (imported > 0) parts.Add("取込" + imported + "件"); // 取り込んだ行の件数だけ（内容は入れない）
@@ -365,6 +411,7 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
             if (d > 0) counts.Add("削除" + d);
             if (counts.Count > 0) parts.Add(label + " " + string.Join("・", counts));
         }
+        if (released > 0) parts.Add("登録解除" + released + "枠"); // 登録者がいる曲の削除に伴う枠の解除（件数だけ。理由・氏名は入れない）
         if (moved) parts.Add("並べ替え");
         if (partChanges > 0) parts.Add("パートON/OFF変更" + partChanges + "曲");
         if (settingsChanged) parts.Add("基本設定変更");
@@ -507,9 +554,24 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         try { TimetableCalculator.Calculate(shadow, projectedParts, projectedSongs); } // 反映後の状態が計算できなければ拒否（終了予定の超過＝overrun は拒否しない）
         catch (ValidationException) { throw Invalid("timetable"); }
 
-        // ---- 登録済みの保護（409）：登録者がいる曲は削除できない。登録者がいるパートはOFFにできない。
+        // ---- 登録済みの保護（409）：登録者がいる曲は、理由つきの解除（releases）が付いているときだけ削除できる。登録者がいるパートはOFFにできない。
+        // releases は削除する曲（種類が曲）だけに付けられる。登録者の集合が画面（releases の枠と登録者）と少しでも違えば全件拒否（409 assignmentChanged）。
+        var releases = input.Releases ?? new Dictionary<string, TimetableRelease>();
+        if (releases.Keys.Any(id => live[id].Kind != "Song")) throw Invalid("releases");
+        var releaseBatches = new List<ReleaseBatch>();
         foreach (var id in input.Deleted)
-            if (live[id].Kind == "Song" && slotsBySong.GetValueOrDefault(live[id].SongId!)?.Any(x => x.AssignedUserId is not null) == true) throw Conflict("registered-song");
+        {
+            if (live[id].Kind != "Song") continue;
+            var assigned = (slotsBySong.GetValueOrDefault(live[id].SongId!) ?? []).Where(x => x.AssignedUserId is not null).ToArray();
+            if (!releases.TryGetValue(id, out var release))
+            {
+                if (assigned.Length > 0) throw Conflict("registered-song");
+                continue;
+            }
+            if (assigned.Any(x => !activeDefinitions.Contains(x.PartDefinitionId))) throw Conflict("assignmentChanged"); // 削除済みの定義を指す枠の登録者は画面に出ない＝画面と一致できない
+            if (assigned.Length != release.Slots.Length || release.Slots.Any(x => assigned.All(y => y.Id != x.SlotId || y.AssignedUserId != x.UserId))) throw Conflict("assignmentChanged");
+            releaseBatches.Add(new ReleaseBatch(release.Reason, release.Slots, []));
+        }
         var partChanges = new List<(TimePart Part, string SongId, SongPart[] Remove, string[] Add)>();
         foreach (var (p, _, storedSong, _) in editedParts)
         {
@@ -531,6 +593,23 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
                 .SetProperty(x => x.RoundStarts, settingsIn.RoundStarts).SetProperty(x => x.ClockFormat, settingsIn.ClockFormat)
                 .SetProperty(x => x.DurationFormat, settingsIn.DurationFormat).SetProperty(x => x.SongIcon, settingsIn.SongIcon).SetProperty(x => x.PlannedEndAt, plannedStored), ct) != 1)
             throw new Abort(new(EventTimetableStatus.Failed));
+
+        // 登録者がいる曲の削除：先に当該曲の全パート枠を解除する（解除と同じ条件付き更新・操作記録・解除メール・参加状態・監査。共有の <see cref="EventReleaseService.ApplyAsync"/>）。
+        // 解除に失敗（行数不一致など）すれば全体を巻き戻す。操作記録の接頭辞はこの保存の操作番号から決まり、同じ要求の再送は上の冪等照合で先に返る。
+        var releasedSlots = 0;
+        if (releaseBatches.Count > 0)
+        {
+            var phase = EventListReader.Effective(e, now);
+            if (phase is null) throw new Abort(new(EventTimetableStatus.Unprocessable));
+            var releaseInput = new EventReleaseInput(input.OperationId, releaseBatches.ToArray());
+            var slotOutcome = releaseBatches.SelectMany(b => b.Slots).ToDictionary(x => x.SlotId, _ => "released", StringComparer.Ordinal);
+            var songOf = stored.Slots.Where(x => slotOutcome.ContainsKey(x.Id)).ToDictionary(x => x.Id, x => x.SongId, StringComparer.Ordinal);
+            var applied = await EventReleaseService.ApplyAsync(db, protection, e, phase, s.UserId, EventReleaseService.Prefix(s.UserId, eventId, "timetable:" + input.OperationId), H(Canonical(input)), now,
+                releaseInput, slotOutcome, new Dictionary<string, string>(StringComparer.Ordinal), songOf, "曲の削除に伴う枠の解除", ct);
+            if (applied.Status == EventReleaseStatus.Conflict) throw Conflict("assignmentChanged");
+            if (applied.Status != EventReleaseStatus.Ok) throw new Abort(new(EventTimetableStatus.Failed));
+            releasedSlots = slotOutcome.Count;
+        }
 
         var deletedAt = ProfileQrService.Format(now);
         foreach (var id in input.Deleted)
@@ -587,7 +666,7 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         actions.AddRange(partChanges.Select(c => (PartsAction, c.Part.Id)));
         if (input.Import is not null) actions.Add((ImportedAction, eventId)); // 取込の事実。件数は先頭行のDetailへ（内容は書かない）
         var at = now.ToUnixTimeSeconds();
-        var detail = ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count, input.Import?.Keys.Length ?? 0);
+        var detail = ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count, input.Import?.Keys.Length ?? 0, releasedSlots);
         for (var i = 0; i < actions.Count; i++)
             db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventTimetableStatus.Failed));

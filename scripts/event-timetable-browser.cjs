@@ -280,7 +280,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await rowTr('曲アルファ').locator('.cell.occupied').allTextContents()).join() === '合成管理者' && await rowTr('曲アルファ').locator('.cell.occupied').getAttribute('aria-pressed') === 'false' && await rowTr('曲アルファ').locator('.cell.occupied[data-slot]').count() === 1, '登録済みの枠は編集モードでは解除の選択用（WP16 PR④。名前は詳細の公開表示と同じ。編集用取得は名前を返さない）');
  await rowRef('曲アルファ').click(); await page.waitForSelector('#delete-modal-row');
  check(await part('Vo').locator('input').isDisabled() && await part('Vo').locator('input').isChecked() && (await part('Vo').textContent()).includes('🔒') && await part('Gt').locator('input').isEnabled(), '登録済みのパートはOFFにできない（disabled・🔒）');
- check(await page.locator('#delete-modal-row').isDisabled() && (await page.locator('.row-delete-area').textContent()).includes('登録者がいる曲は削除できません'), '登録者がいる曲は削除ボタンを無効にして理由を表示');
+ check(await page.locator('#delete-modal-row').isEnabled() && (await page.locator('.row-delete-area').textContent()).includes('登録者がいる曲は、理由を入力して削除します'), '登録者がいる曲の削除ボタンは有効で、理由を入力して削除すると案内する（理由付き削除。PR 312）');
  await page.keyboard.press('Escape'); await closed();
  await addTr({ Title: SECRET + '保護検査', Duration: '0:30' });
  const gReg = guard(E1);
@@ -292,7 +292,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await untamper();
  };
  await reject409('registered-part', '登録者がいるパートはOFFにできません', b => { const r = b.rows.find(x => x.title === '曲アルファ'); r.parts = r.parts.filter(x => x !== D1.Vo); });
- await reject409('registered-song', '登録者がいる曲は削除できません', b => { const r = b.rows.find(x => x.title === '曲アルファ'); b.rows = b.rows.filter(x => x !== r); b.deleted.push(r.id); });
+ await reject409('registered-song', '登録者がいる曲は、理由を付けないと削除できません', b => { const r = b.rows.find(x => x.title === '曲アルファ'); b.rows = b.rows.filter(x => x !== r); b.deleted.push(r.id); });
  const regPosts = ttPosts();
  await page.locator('#commit-edit').click(); await savedWait('タイムテーブルを保存しました');
  check(ttPosts() === regPosts + 1 && tparts(E1).some(r => r.Name === SECRET + '保護検査') && sparts(E1).some(p => p.Id === voSlot.Id && p.AssignedUserId === ME), '登録済みの枠を保ったまま、他の変更は保存できる（割当は不変）');
