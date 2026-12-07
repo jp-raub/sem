@@ -275,6 +275,7 @@ static class ProfileQuestionChecks
         var oneRename = await a.Post(Path, Req(v, With(ex, qText, q => q["text"] = "好きな楽器は何ですか")));
         Check(oneRename.Code == 200 && await RowVer(h, qText) == rvT + 1 && await RowVer(h, qYes) == rvY, "変わった行だけRowVersionが+1される");
         Check(ansBefore == await AnsFp(h), "ここまでの版・改名で回答は不変");
+        Check((await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "ProfileQuestionUpdated" && x.Detail != null).Select(x => x.Detail!).ToListAsync())).Count(t => t == "プロフィール設問 改名1；改名：好きな楽器は何？ → 好きな楽器は何ですか") == 1, "改名のDetailは件数と旧→新の設問文だけ（回答は書かない）");
 
         // ---- 冪等 -----------------------------------------------------------------------------------------
         var ed = await Ed(a); v = Ver(ed); ex = Ex(ed);

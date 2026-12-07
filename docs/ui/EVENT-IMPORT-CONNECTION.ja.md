@@ -92,7 +92,7 @@ PR②（反映）でも同じ関数を再利用する。次のいずれかなら
 - 処理順（`BEGIN IMMEDIATE` の1トランザクション）：セッション・権限の再確認（404は同一本文）→ 冪等キー照合（要求の正規形へ**import がある場合だけ**ソート済み keys を含める。import の有無・keys が違う再送は409 `operationId`）→ 409 `progressStarted` → **import があるときだけ** `EventImportEligibility.CheckAsync`（409 `importNotAllowed`＋`reason`＝`phase`｜`history`）→ 422 → 版照合（409 `timetableVersion`）→ 入力検査 → 既存の反映 → 監査 → コミット。途中失敗は全体ロールバック（500・固定文言）。資格の判定が書込みトランザクションの中にあるため、保存の直前にフェーズが変わった場合も、保存と資格が同じ時点の状態で直列化される。
 - 入力検査（400）：`import` の形（`keys` だけ・文字列・key書式）は `import`。`keys` が1〜300個・重複なし・すべて本文の新規行のkey、取込行の書式（U+FFFD・制御文字・孤立サロゲートなし、曲の演奏1〜86400秒、準備0〜86400秒、パート64個以下、進行行に曲名以外の曲用項目なし）違反は `import`。取込行が**残す既存行**（反映後の値）や他の取込行と重複（曲＝曲名＋アーティスト、進行＝名前）は `import-duplicate`。削除する既存行との同名は重複にしない。取込行も、通常の保存検査（曲名200字・パート定義の存在・全体300行・計算可能など）をすべて通す。
 - 既存行は変更しない。割当・受付履歴は消さない（資格の履歴判定に加え、既存の `registered-part`／`registered-song` の409も残る）。
-- 監査：既存の行ごとの `TimePartAdded` に加え、`TimePartsImported` を1行（`EntityId`＝イベントID。曲名・時間・件数・keyは書かない）。監査ログの表示名は「タイムパート取込」。
+- 監査：既存の行ごとの `TimePartAdded` に加え、`TimePartsImported` を1行（`EntityId`＝イベントID。曲名・時間・keyは書かない。保存の先頭行の `Detail`〔N04第5段階〕に「取込N件」を含む件数の要約だけを書く）。監査ログの表示名は「タイムパート取込」。
 - 400／409のエラー応答に入力値・条件の詳細を出さない（固定コードと `reason` のみ）。`HttpClient`・`ILogger`・`Console` は使わない。
 - 検査：`tests/Sem.EventAdmin.Checks/ImportChecks.cs` の `RunApplyAsync`（合成データ・一時SQLite・実HTTP経路）。資格なし（phase／history）で全テーブルのハッシュ不変、成功時の `TimeParts`／`Songs`／`SongParts`・既存行不変・版の前進・監査、import無しの従来動作、冪等、版409、progressStarted優先、keys・取込行の不正、重複、フェーズ変更との直列化（書込みロック保持中に保存を開始）、トリガー注入のロールバック、20並列で成功1件、非担当・一般利用者の同一404、ログに入力値なし。静的検査は `scripts/authentication-source-checks.py`（import があるときだけ資格関数・順序・外向き通信なし・新エンドポイントなし）。demoには登録されない（既存の `MapSemEventTimetable` 経由のまま）。
 - 実施範囲：**ローカルの合成検査まで**。CI・実機・公開応答・人の受入は未確認。UI接続（PR③）・URL取込（保留）は未着手。

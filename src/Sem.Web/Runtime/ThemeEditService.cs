@@ -369,9 +369,19 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
             audits.Add((DeletedAction, d.Id));
         }
 
-        // ---- 監査：操作の種類とEntityIdだけ（名前・色・理由は書かない）。同じコミット。
+        // ---- 監査：操作の種類とEntityId、先頭の行にだけサーバーが組み立てた件数の要約（Detail。N04）。名前・色・理由は書かない。同じコミット。
+        var counts = new List<string>();
+        foreach (var (label, action) in new[] { ("追加", CreatedAction), ("変更", UpdatedAction), ("削除", DeletedAction) })
+        {
+            var n = audits.Count(a => a.Action == action);
+            if (n > 0) counts.Add(label + n);
+        }
+        var summary = new List<string>();
+        if (counts.Count > 0) summary.Add("システムテーマ " + string.Join("・", counts));
+        if (audits.Any(a => a.Action == SiteAction)) summary.Add("サイト既定変更");
+        var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
         for (var i = 0; i < audits.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = audits[i].Action, EntityId = audits[i].EntityId, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = audits[i].Action, EntityId = audits[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (await db.SaveChangesAsync(ct) != audits.Count) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, await ViewAsync(ct), Created: created.ToArray());

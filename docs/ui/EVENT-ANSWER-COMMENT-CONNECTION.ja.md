@@ -231,7 +231,7 @@ mockの優先順は「編集mode（無効）→枠を選んだ（`parts`）→Cu
 
 ### 判定の順序（BEGIN IMMEDIATE の1トランザクション）
 
-1. 操作者の再確認。2. 管理権限（全体管理者または担当管理者。非担当・不明は404）と保存データの判定（422）。3. 冪等：`CommentOperations.Id = "cmd:" + H(操作者|イベント|operationId)`、`Kind='Delete'`、`RequestHash`＝`SHA-256("delete\n" + commentId)` の64桁。同じ内容の再送は元の200（`deleted`）を返し、別内容の同じ操作番号は409 `operationId`。4. `EventComments` の条件付き物理削除（`Id == commentId && EventId == イベントID`）。行数1なら `deleted`。0（存在しない・他イベントのコメント・削除済み）なら `already` を返し、**何も書かない**（操作記録・監査なし。他イベントのコメントは消えない）。5. `CommentOperations` を記録（`CommentId` 付き。本文は残さない）。6. 監査 `CommentDeleted`（`EntityId`＝イベントID。本文・名前・コメントIDなし）。7. コミット。途中の失敗は全体を巻き戻して500（詳細なし）。
+1. 操作者の再確認。2. 管理権限（全体管理者または担当管理者。非担当・不明は404）と保存データの判定（422）。3. 冪等：`CommentOperations.Id = "cmd:" + H(操作者|イベント|operationId)`、`Kind='Delete'`、`RequestHash`＝`SHA-256("delete\n" + commentId)` の64桁。同じ内容の再送は元の200（`deleted`）を返し、別内容の同じ操作番号は409 `operationId`。4. `EventComments` の条件付き物理削除（`Id == commentId && EventId == イベントID`）。行数1なら `deleted`。0（存在しない・他イベントのコメント・削除済み）なら `already` を返し、**何も書かない**（操作記録・監査なし。他イベントのコメントは消えない）。5. `CommentOperations` を記録（`CommentId` 付き。本文は残さない）。6. 監査 `CommentDeleted`（`EntityId`＝イベントID。`Detail`〔N04第5段階〕は固定語彙「コメント1件の削除」だけ。理由は無い。本文・名前・コメントIDなし）。7. コミット。途中の失敗は全体を巻き戻して500（詳細なし）。
 
 フェーズ・コメントの期限による制限はない。通知・ログは書かない。削除後に同じ内容の投稿（PR③）を再送しても、コメントは作り直されない。保存直後の詳細取得の `comments` から消える。
 

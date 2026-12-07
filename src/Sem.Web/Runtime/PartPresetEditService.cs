@@ -273,7 +273,20 @@ public sealed class PartPresetEditService(ApplicationDbContext db, TimeProvider 
             db.ChangeTracker.Clear();
         }
 
-        // ---- 監査：操作の事実（プリセットIDまたは site）だけ。名前は書かない。同じコミット。
+        // ---- 監査：操作の事実（プリセットIDまたは site）と、先頭の行にだけサーバーが組み立てた要約（Detail。N04）。同じコミット。
+        // 要約＝追加・改名・分類変更・削除の件数と並べ替えの有無、改名は旧→新の名称（各40字）だけ。追加・削除した名称は書かない。
+        var counts = new List<string>();
+        if (createdIds.Count > 0) counts.Add("追加" + createdIds.Count);
+        var renames = edited.Where(x => x.Stored.Name != x.Input.Name).ToList();
+        if (renames.Count > 0) counts.Add("改名" + renames.Count);
+        var categoryChanges = edited.Count(x => x.Stored.Category != x.Input.Category);
+        if (categoryChanges > 0) counts.Add("分類変更" + categoryChanges);
+        if (deleted.Count > 0) counts.Add("削除" + deleted.Count);
+        var summary = new List<string>();
+        if (counts.Count > 0) summary.Add("プリセット " + string.Join("・", counts));
+        if (moved) summary.Add("並べ替え");
+        summary.AddRange(renames.Select(x => "改名：" + AuditDetailText.Name(x.Stored.Name) + " → " + AuditDetailText.Name(x.Input.Name)));
+        var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
         var actions = new List<(string Action, string EntityId)>();
         actions.AddRange(createdIds.Select(id => (UpdatedAction, id)));
         actions.AddRange(edited.Select(x => (UpdatedAction, x.Stored.Id)));
@@ -281,7 +294,7 @@ public sealed class PartPresetEditService(ApplicationDbContext db, TimeProvider 
         if (moved) actions.Add((MovedAction, "site"));
         var at = now.ToUnixTimeSeconds();
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
         if (await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return await CurrentAsync(ct);

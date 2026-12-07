@@ -59,7 +59,7 @@
 - `SessionEvents`：`Id`＝サーバー生成のGUID、`PhaseKind=Hidden`、`ManualPhaseOverride=false`、`ImportHistoryKnown=true`、`HasEverRegistrationPhase=false`、`CreatedAt`＝UTC、`RowVersion=1`。日時は固定幅のUTC文字列（`yyyy-MM-ddTHH:mm:ss.fffZ`）で保存する。
 - `Phases`：`Hidden`（名前「非表示」・有効）と `View`（名前「閲覧」・無効）。既存の命名（`{eventId}:hidden`／`:view`）と制約（Hidden／Viewの一意索引・`CK_Phases_*`）に合わせる。Custom期間は作らない。
 - `EventPartDefinitions`：選択したプリセットのコピー（`SourcePresetId` 設定・プリセットの表示順）＋追加パート。`(EventId, NormalizedName)` の一意索引に違反しないよう、保存前に正規化名の重複を拒否する。
-- `Audits`：`Action=EventCreated`、`ActorId`＝作成者、`EntityId`＝イベントID。**題名・場所・パート名は書かない。**
+- `Audits`：`Action=EventCreated`、`ActorId`＝作成者、`EntityId`＝イベントID。`Detail`（N04第5段階）は「イベント作成：タイトル」（制御文字を除き40字）だけ。**場所・日付・パート名は書かない。**
 
 作らない行：`EventAdmins`（担当管理者はWP14。作成直後は担当者なしで、全体管理者だけが見える）、テーマ行、ヘッダー画像、通知・進行・受付の状態行。
 

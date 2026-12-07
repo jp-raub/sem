@@ -544,7 +544,9 @@ static class ImportChecks
         });
         Check(await Existing() == existing0, "既存行（TimeParts・Songs・SongParts）は変更されない");
         Check(await AuditCount("TimePartAdded") - added0 == 4 && await AuditCount("TimePartsImported") - imported0 == 1 && await h.Db(d => d.Audits.AnyAsync(x => x.Action == "TimePartsImported" && x.EntityId == ok && x.ActorId == manager.Id)), "Auditsは TimePartAdded×4＋TimePartsImported×1（EntityId＝イベントID）");
-        var auditText = JsonSerializer.Serialize(await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "TimePartsImported" || x.Action == "TimePartAdded").ToListAsync()));
+        var auditText = JsonSerializer.Serialize(await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "TimePartsImported" || x.Action == "TimePartAdded").Select(x => new { x.Id, x.ActorId, x.Action, x.EntityId, x.At }).ToListAsync()));
+        var importDetails = await h.Db(d => d.Audits.AsNoTracking().Where(x => (x.Action == "TimePartsImported" || x.Action == "TimePartAdded") && x.Detail != null).Select(x => x.Detail!).ToListAsync());
+        Check(importDetails.Count >= 1 && importDetails.Any(t => t.StartsWith("取込3件；")) && importDetails.All(t => !t.Contains("取込曲") && !t.Contains("取込歌手") && !t.Contains("通常追加")), "Detailは「取込3件」と件数の要約だけ（曲名・歌手・時間・keyは書かない）");
         Check(!auditText.Contains("取込") && !auditText.Contains("通常追加") && !auditText.Contains("\"i1\"") && !auditText.Contains("\"i2\"") && !auditText.Contains("Seconds"), "Auditsに内容（曲名・時間・key）を書かない");
         Check(EventAuditReader.ActionLabel("TimePartsImported") == "タイムパート取込", "監査ログの表示名は「タイムパート取込」");
 

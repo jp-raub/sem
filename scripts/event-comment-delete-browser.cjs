@@ -178,7 +178,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const o1 = dOps(e8.E);
  check(o1.length === 1 && o1[0].Kind === 'Delete' && o1[0].ActorId === ME && o1[0].CommentId === cA && o1[0].HashLength === 64 && o1[0].Id.startsWith('cmd:'), 'DB：操作記録は Kind=Delete・操作者・CommentId・64桁のハッシュ');
  const au1 = dAudits(e8.E), auText = JSON.stringify(rows('SELECT * FROM Audits WHERE Action = ?', 'CommentDeleted'));
- check(au1.length === 1 && au1[0].ActorId === ME && !auText.includes(SEEN) && !auText.includes(meRow.DisplayName), 'DB：監査 CommentDeleted は1件（本文・名前なし）');
+ check(au1.length === 1 && au1[0].ActorId === ME && !auText.includes(SEEN) && !auText.includes(meRow.DisplayName) && rows("SELECT Detail FROM Audits WHERE Action = 'CommentDeleted'")[0].Detail === 'コメント1件の削除', 'DB：監査 CommentDeleted は1件（本文・名前なし。Detailは固定語彙「コメント1件の削除」だけ）');
  check(await toastText() === 'コメントを削除しました', '成功のトースト「コメントを削除しました」');
  await page.waitForFunction(() => !document.querySelector('#event-comments')?.textContent.includes('sentinel-comment-delete-A本文'));
  check(await articleCount() === 4 && await delBtns.count() === 4 && await delBtn(cA).count() === 0 && await dlg.evaluate(d => !d.open), '一覧を取り直し、削除したコメントが消えて4件になる。モーダルは閉じる');

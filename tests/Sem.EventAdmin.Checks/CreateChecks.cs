@@ -309,6 +309,8 @@ static class CreateChecks
         Check(!h.Logs.Text.Contains(Sentinel) && !h.Logs.Text.Contains("春のセッション") && !h.Logs.Text.Contains(op), "ログへ入力値・operationIdを出さない");
         Check(!await h.Db(d => d.Audits.AnyAsync(x => x.Id.Contains(Sentinel) || x.EntityId.Contains(Sentinel) || x.Action.Contains(Sentinel))), "監査へ入力値を書かない");
         Check(await h.Db(d => d.Audits.AllAsync(x => x.Action == "EventCreated" && x.Id.StartsWith("evc:"))), "監査はすべてEventCreated（冪等キー付き）");
+        var createDetails = await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Detail).ToListAsync());
+        Check(createDetails.All(t => t is not null && t.StartsWith("イベント作成：") && t.Length <= "イベント作成：".Length + 41) && createDetails.Contains("イベント作成：" + Sentinel) && !createDetails.Any(t => t!.Contains("-place")), "Detailは「イベント作成：タイトル」だけ（40字まで。場所・日付・パートは書かない）");
     }
 
     // ---- 流量制限（ユーザー別・IP別・編集用読取） ---------------------------------------------------------------
