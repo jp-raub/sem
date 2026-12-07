@@ -13,7 +13,8 @@ const WATCHER = 'synthetic-watcher';
 async function run(args) {
  try { await body(args); } catch (e) {
   // 再実行で消える不安定さの形が分かるよう、失敗時の画面の状態（固定語だけ。利用者名・メールは含まれない合成データ）を出す。
-  const { page } = args; const pick = async (sel, attr) => (await page.locator(sel).first().evaluate((el, a) => a ? el.getAttribute(a) : el.textContent, attr).catch(() => '(なし)')).toString().slice(0, 300);
+  console.log('失敗の元: ' + String(e && e.message).slice(0, 400));
+  const { page } = args; const pick = async (sel, attr) => (await page.locator(sel).first().evaluate((el, a) => a ? el.getAttribute(a) : el.textContent, attr).catch(() => '(なし)') ?? '(属性なし)').toString().slice(0, 300);
   console.log('診断(コメント削除UI) ダイアログ=' + await pick('#dialog', 'data-comment-delete') + ' / モーダルのエラー=' + await pick('#modal-error') + ' / 削除ボタン数=' + await page.locator('#event-comments [data-delete-comment]').count().catch(() => '?') + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
   throw e;
  }
