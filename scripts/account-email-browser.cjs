@@ -128,6 +128,15 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    try { await page.waitForFunction(t => (document.querySelector('#account-dialog-status')?.textContent || '').includes(t), includes); }
    catch { throw Error(`確認ダイアログの状態表示に「${includes}」が出ません: 実際=「${await page.locator('#dialog-body').textContent().catch(() => '(なし)')}」`); }
   };
+  // 確認待ち画面（#email-resend）を待つ。出ないときは、ダイアログ・状態表示の文言を失敗理由として残す。
+  const waitResend = async page => {
+   try { await page.waitForSelector('#email-resend', { timeout: 20000 }); }
+   catch (e) {
+    const dlg = await page.locator('#account-dialog-status').textContent().catch(() => '(なし)');
+    const flow = await page.locator('#account-flow-status').textContent().catch(() => '(なし)');
+    throw Error(`確認待ち画面が出ません: ダイアログ状態=「${dlg}」 フロー状態=「${flow}」 元=${String(e.message).split('\n')[0]}`);
+   }
+  };
   const storageClean = page => page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const noSent = text => !/送信しました|送信済み|届きました/.test(text);
   async function openDialog(d, address) {
@@ -140,7 +149,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await openEmail(d);
    await openDialog(d, address);
    await d.page.click('#modal-submit');
-   await d.page.waitForSelector('#email-resend');
+   await waitResend(d.page);
    return waitLink(address, previousLink);
   }
   // リンクを開き、ボタンでconfirm。確定すると全セッションが失効してログイン画面になる。
@@ -271,7 +280,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await a.page.locator('#modal-submit').textContent() === 'パスキーで本人確認', '確定ボタンは本人確認の操作を示す');
    // 確定ボタン：begin → 仮想認証器の実assertion → reauth
    await a.page.click('#modal-submit');
-   await a.page.waitForSelector('#email-resend');
+   await waitResend(a.page);
    check(posts.join() === '/api/account/email/begin,/api/account/email/reauth' && await a.page.evaluate(() => window.__gets) === 1 && !await a.page.locator('#dialog').evaluate(d => d.open), '確定ボタンを押したときだけ begin→認証器→reauth を呼ぶ');
    a.page.off('request', watch);
    mainLink = await waitLink(mainNew);
@@ -505,8 +514,8 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    t.page.on('response', wt); f.page.on('response', wf);
    const freeTarget = newEmail('open');
    const holderBefore = (await mailTo(HOLDER)).count;
-   await openEmail(t); await openDialog(t, HOLDER); await t.page.click('#modal-submit'); await t.page.waitForSelector('#email-resend');
-   await openEmail(f); await openDialog(f, freeTarget); await f.page.click('#modal-submit'); await f.page.waitForSelector('#email-resend');
+   await openEmail(t); await openDialog(t, HOLDER); await t.page.click('#modal-submit'); await waitResend(t.page);
+   await openEmail(f); await openDialog(f, freeTarget); await f.page.click('#modal-submit'); await waitResend(f.page);
    const freeLink = await waitLink(freeTarget);
    // 画面の表示：入力アドレスと期限（時刻）以外は同じ
    const normalize = (text, address, key) => text.split(address).join('<ADDR>').split(email(key)).join('<OWN>').split('合成 変更者 ' + key).join('<NAME>').replace(/この手続きの期限：[^。<]*/, 'この手続きの期限：<T>');
