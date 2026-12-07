@@ -639,7 +639,8 @@ static class PhaseChecks
             var auditApi = await m.Get($"/api/ui/events/{E1}/audit");
             var rows = auditApi.Json().GetProperty("rows").EnumerateArray().ToArray();
             var details = rows.Select(r => r.GetProperty("detail").GetString()).Where(x => x is not null).ToList();
-            Check(auditApi.Code == 200 && details.Contains("カスタム追加：複数操作の新規") && details.Any(x => x!.StartsWith("モード：手動 → 自動判定", StringComparison.Ordinal)) &&
+            // 閲覧は新しい順の先頭100件。同一秒の行が多いと古い行は同順位の境界で外れるため、直近の操作（名称変更）だけで確かめる。
+            Check(auditApi.Code == 200 && details.Contains("カスタム名称変更：" + new string('あ', 40) + "… → 撤収") &&
                   !auditApi.Body.Contains(aId) && !auditApi.Body.Contains(mgrEmail), "監査閲覧APIが detail を返す（内部ID・メールなし）");
             Check((await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evp:") && x.Detail != null).Select(x => x.Detail!).ToListAsync())).All(t => t.Length >= 1 && t.Length <= 1000 && t.All(ch => !char.IsControl(ch))), "書かれた Detail は全て1〜1000字・制御文字なし");
         }

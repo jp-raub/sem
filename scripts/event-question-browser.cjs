@@ -3,7 +3,7 @@
 // SEM_FOCUSED_EVENT_QUESTIONS=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（GET .../questions/editor・POST .../questions）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（全体管理者への昇格・担当管理者の追加・回答の行の作成・別画面の保存の代わりのAPI保存）は、合成DBへ node:sqlite（読取と検査用の書込み）と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
-// 回答の値は表示も取得もしない（回答一覧は未接続）。確認できること／できないことは docs/ui/EVENT-QUESTION-CONNECTION.ja.md の「UI接続（WP13 PR②）」に記す。
+// 設問の編集用取得・保存は回答の値を扱わない。回答一覧（管理者のみ）は別API（GET .../questions/answers）で、末尾の「14.」が表示・失敗・非管理者・監査を検査する（docs/ui/EVENT-ANSWER-LIST-CONNECTION.ja.md）。確認できること／できないことは docs/ui/EVENT-QUESTION-CONNECTION.ja.md の「UI接続（WP13 PR②）」に記す。
 const NAME = '合成設問センチネル';
 const ME = 'synthetic-user';
 const SECRET = 'SENT設問';
@@ -24,10 +24,10 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const sleep = ms => new Promise(r => setTimeout(r, ms));
 
  // ---- 記録（書込み・URL・console・送信本文） ----
- const writes = [], urls = [], logs = [], bodies = [], stamps = [], ipStamps = [];
+ const writes = [], urls = [], logs = [], bodies = [], stamps = [], ipStamps = [], readStamps = [];
  context.on('request', r => {
   const u = new URL(r.url()); if (u.origin !== base) return;
-  urls.push(r.url());
+  urls.push(r.url()); if (r.method() === 'GET' && u.pathname.startsWith('/api/ui/')) readStamps.push(Date.now());
   if (!['GET', 'HEAD', 'OPTIONS'].includes(r.method())) { writes.push(r.method() + ' ' + u.pathname); if (u.pathname.startsWith('/api/ui/')) ipStamps.push(Date.now()); }
   if (r.method() === 'POST' && /\/api\/ui\/events\/[^/]+\/questions$/.test(u.pathname)) { bodies.push(r.postData()); stamps.push(Date.now()); }
  });
@@ -40,6 +40,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  // 書込みの流量制限（IP別60/分・設問保存は利用者別30/分）に触れないよう、直近61秒の送信が上限に近いときだけ待つ（明示の窓待ち。429は意図した注入以外では出さない）。
  let waited = 0;
  const budget = async (n = 1) => { for (;;) { const now = Date.now(), q1 = stamps.filter(t => now - t < 61000), ip = ipStamps.filter(t => now - t < 61000); if (q1.length + n <= 29 && ip.length + n <= 57) return; const oldest = Math.min(...(q1.length + n > 29 ? q1 : ip)); const wait = Math.max(500, 61000 - (now - oldest) + 200); waited += wait; await sleep(wait); } };
+ // 読取の流量制限（IP共通の固定窓180回/分）に届かないよう、直近61秒の読取が上限（150）に近いときだけ待つ（明示の窓待ち。routeで固定応答にした読取も数える＝多めに数える）。
+ const rawGet = context.request.get.bind(context.request); context.request.get = (url, ...rest) => { if (String(url).startsWith(base + '/api/ui/')) readStamps.push(Date.now()); return rawGet(url, ...rest); }; // ブラウザー外（APIRequestContext）の読取も数える
+ const readRoom = async (n = 1) => { for (;;) { const now = Date.now(), recent = readStamps.filter(t => now - t < 61000); if (recent.length + n <= 150) return; const wait = Math.max(500, 61000 - (now - Math.min(...recent)) + 200); waited += wait; await sleep(wait); } };
  // 共通の流量制限（CSRF取得もIP別に数える）を避けるため、取得済みのCSRFトークン（同じCookie・同じ利用者で有効）を再利用する。
  let tokenText = null;
  // 監査ログの閲覧（WP14 PR③）は event-admin-browser.cjs が実サーバーで確認する。この検査は読取制限（IP共通の固定窓180回/分）の余裕が小さく、編集modeへ入るたびの読取が1回増えると届くため、空の固定応答を返してサーバーへ送らない。
@@ -49,7 +52,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); await route.fulfill({ response: r, body: tokenText }); });
  const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
  const apiPost = async (path, body) => { ipStamps.push(Date.now()); if (path.endsWith('/questions')) stamps.push(Date.now()); return context.request.post(base + path, { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body }); };
- const qGet = async id => (await context.request.get(base + '/api/ui/events/' + id + '/questions/editor')).json();
+ const qGet = async id => { for (let i = 0; i < 12; i++) { const r = await context.request.get(base + '/api/ui/events/' + id + '/questions/editor'); if (r.status() !== 429) return r.json(); /* ページの定期読取と合わせて読取の固定窓（180/分）を超えたときだけ、窓が空くまで待って再試行する */ waited += 7000; await sleep(7000); } throw new Error('設問の編集用読取が429のまま回復しない'); };
  const qIn = q => ({ id: q.id, text: q.text, type: q.type, required: q.required, disabled: q.disabled, public: q.public, publicText: q.publicText });
  const nq = (text, type = 'YesNo', extra = {}) => ({ id: null, text, type, required: false, disabled: false, public: false, publicText: false, ...extra });
  // 別画面・別の管理者の保存の代わり（製品の公開APIだけを使う）。edit(ed, body) で本文を書き換える。
@@ -123,9 +126,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(smalls[0].includes('YES / NO') && smalls[0].includes('必須') && smalls[0].includes('使用中') && smalls[0].includes('非公開') && smalls[1].includes('自由記述') && smalls[1].includes('任意') && smalls[1].includes('集計を公開') && smalls[2].includes('回答あり'), '形式・必須・使用状況・公開設定・回答の有無を表示');
  const del = i => page.locator('#question-section .question-definition').nth(i).locator('[data-question-delete]');
  check(await del(0).isEnabled() && await del(1).isEnabled() && await del(2).isDisabled() && await del(3).isDisabled() && (await del(2).getAttribute('title')).includes('使用停止を利用'), '回答がある設問（値なしの行を含む）は削除ボタンが無効（使用停止の案内）');
- check(await page.locator('#question-section details summary').textContent() === '回答一覧（管理者のみ）' && (await page.locator('#question-section details').textContent()).includes('未接続') , '回答一覧（管理者のみ）は未接続と明示し、回答の値・回答者は表示しない');
+ check(await page.locator('#question-section details summary').textContent() === '回答一覧（管理者のみ）' && !(await page.locator('#question-section details').textContent()).includes('未接続') && await page.locator('#question-section #answers-fetch').count() === 1 && !urls.some(u => u.includes('/questions/answers')), '回答一覧（管理者のみ）は「最新を取得」だけを出し、開く前も編集modeへ入っても自動では取得しない（回答の値・回答者は表示しない）');
  check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('設問・登録の解除・担当管理者を保存') && (await statusText()).includes('ヘッダー画像は未接続') && !(await statusText()).includes('設問は未接続') && !(await statusText()).includes('担当管理者は未接続'), '変更が無ければ「変更を保存」は無効（案内に設問・担当管理者を含み、ヘッダー画像などは未接続と明記）');
- check(await page.locator('#detail-scope').textContent().then(t => t.includes('設問') && t.includes('回答一覧') && t.includes('監査ログ') && (t.includes('未接続') || t.includes('一部のみ接続')) && !t.includes('担当管理者の割当')), '未接続の範囲（回答一覧・監査ログの閲覧・ヘッダー画像など）を画面に明記');
+ check(await page.locator('#detail-scope').textContent().then(t => t.includes('設問') && t.includes('設問の回答一覧〔管理者のみ') && t.includes('接続済み') && t.includes('監査ログ') && (t.includes('未接続') || t.includes('一部のみ接続')) && !t.includes('担当管理者の割当')), '設問の回答一覧は接続済み・未接続の範囲（監査ログの変更内容の記録・ヘッダー画像など）を画面に明記');
  const baseGuard = guard(E1), baseOthers = others(E1);
 
  // ================= 2. 下書き（保存しない） =================
@@ -482,6 +485,88 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  }
  await page.setViewportSize({ width: 1280, height: 900 });
  await page.locator('#cancel-edit').click(); await reference.locator('#cancel-edit').click();
+ // ================= 14. 回答一覧（管理者のみ。GET .../questions/answers）：手動取得・表示・失敗・形式検査・監査のデデュープ・非管理者 =================
+ // 回答者は合成の他の利用者（synthetic-member・synthetic-watcher）。応答は読取の流量制限に配慮し、実サーバーへ送る取得は3回だけ（失敗・不正応答は固定応答の注入でサーバーへ送らない）。
+ const ER = await mkEvent(NAME + 'R');
+ const nameOf = id => get('SELECT DisplayName FROM AspNetUsers WHERE Id = ?', id)?.DisplayName;
+ const memberName = nameOf('synthetic-member'), watcherName = nameOf('synthetic-watcher');
+ check(!!memberName && !!watcherName, '（前提）合成の回答者（synthetic-member・synthetic-watcher）が合成DBにいる');
+ const HTMLV = '<img src=x onerror=window.__answerPwned=1>', MULTI = 'ひとこと\n二行目';
+ const seedR = await qApi(ER, (ed, b) => { b.questions = [nq(SECRET + 'RA', 'YesNo'), nq(SECRET + 'RB', 'Text', { public: true }), nq(SECRET + 'RC', 'Text', { disabled: true }), nq(SECRET + 'RD', 'Text')]; });
+ check(seedR.status === 200 && seedR.body.questions.length === 4, '（前提）回答一覧の検査用の設問4件（YES/NO・自由記述・停止中・回答なし）を製品APIで作成');
+ const QR = Object.fromEntries(seedR.body.questions.map(q => [q.text.slice(-1), q.id]));
+ const putAnswer = (qid, user, value, at) => sql.prepare('INSERT OR REPLACE INTO EventQuestionAnswers (QuestionId, UserId, Value, UpdatedAt) VALUES (?,?,?,?)').run(qid, user, value, at);
+ putAnswer(QR.A, 'synthetic-member', 'YES', '2031-01-01T00:00:02.000Z'); putAnswer(QR.A, 'synthetic-watcher', 'NO', '2031-01-01T00:00:01.000Z');
+ putAnswer(QR.B, 'synthetic-member', HTMLV, '2031-01-01T00:00:03.000Z'); putAnswer(QR.B, ME, MULTI, '2031-01-01T00:00:02.000Z');
+ putAnswer(QR.C, 'synthetic-watcher', '停止前の回答', '2031-01-01T00:00:01.000Z');
+ const auditViews = () => rows("SELECT Id, ActorId, EntityId, Detail FROM Audits WHERE Action = 'EventAnswersViewed' AND EntityId = ?", ER);
+ const ansGets = () => urls.filter(u => u.endsWith('/api/ui/events/' + ER + '/questions/answers')).length;
+ const ansDone = () => page.waitForFunction(() => document.querySelector('#answers-status')?.textContent.includes('取得しました'));
+ const ans = page.locator('#question-answer-list');
+ asAssigned(ER); const rl0 = readLimits.length; await readRoom(120); readLimits.splice(rl0); /* 窓待ちの間に前の節の窓消費でページの定期読取（未読数・概要）が受けた429は、この節の検査対象外 */ await enter(ER);
+ check(ansGets() === 0 && (await ans.locator('#answers-status').textContent()).includes('最新を取得') && await ans.locator('#answers-fetch').isEnabled() && await ans.locator('[data-answer-question]').count() === 0 && !(await page.locator('#question-section').textContent()).includes(memberName) && auditViews().length === 0, '編集modeへ入っただけでは回答一覧を取得せず、回答者・回答を表示せず、監査も増えない');
+ const draftOf = async () => ({ texts: (await texts()).join(','), toggle: await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').textContent(), dirty: await page.locator('#commit-edit').isEnabled() });
+ await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click(); // 下書きを変更（取得・失敗・再描画で消えないことの確認）
+ const draft0 = await draftOf();
+ check(draft0.dirty && draft0.toggle === '再開', '（前提）設問の下書き（使用停止）を変更した');
+ await page.locator('#question-section details summary').click();
+ await readRoom(10);
+ await page.locator('#answers-fetch').click(); await ansDone();
+ const ansText = await ans.textContent(), qTitles = (await ans.locator('[data-answer-question] strong').allTextContents()).join(',');
+ check(ansGets() === 1 && qTitles === ['A', 'B', 'C', 'D'].map(x => SECRET + 'R' + x).join(','), '「最新を取得」で製品API（GET）を1回呼び、設問を表示順に表示する');
+ check(ansText.includes('（4設問・5件）') && ansText.includes(memberName) && ansText.includes(watcherName) && ansText.includes('YES') && ansText.includes('NO') && ansText.includes('停止前の回答') && ansText.includes('（停止中）') && ansText.includes('回答はありません。') && ansText.includes('二行目'), '回答者の現在の表示名と回答（YES/NO・自由記述・停止中の設問・回答なしの設問）を表示する');
+ check(ansText.includes(HTMLV) && await ans.locator('img').count() === 0 && await page.evaluate(() => window.__answerPwned === undefined), 'HTMLを含む回答は文字として表示し、実行しない');
+ const secrets = rows('SELECT Id, Email, NormalizedEmail, SecurityStamp FROM AspNetUsers').flatMap(r => [r.Id, r.Email, r.NormalizedEmail, r.SecurityStamp]).filter(x => x && x.length >= 6);
+ check(!secrets.some(x => ansText.includes(x)) && !(await page.locator('#question-section').innerHTML()).match(/@example|data-user|userId/i), '回答一覧にメール・内部ID・認証情報を表示しない');
+ const draft1 = await draftOf();
+ check(JSON.stringify(draft1) === JSON.stringify(draft0), '取得は設問の下書きに触れない（下書き・保存ボタンの状態が変わらない）');
+ const views1 = auditViews();
+ check(views1.length === 1 && views1[0].ActorId === ME && views1[0].Detail === '回答一覧の閲覧（4設問・5件）' && rows('SELECT Detail, Action FROM Audits').every(r => !String(r.Detail ?? '').includes(memberName) && !String(r.Detail ?? '').includes(HTMLV) && !String(r.Detail ?? '').includes(MULTI) && (r.Action !== 'EventAnswersViewed' || /^回答一覧の閲覧（\d+設問・\d+件）$/.test(r.Detail))), '取得は監査へ件数だけの固定要約で1行残し、名前・設問・回答は書かない');
+ check(await page.evaluate(h => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(h), HTMLV), '回答を端末ストレージへ保存しない');
+ await readRoom(10);
+ await Promise.all([page.waitForResponse(r => r.url().endsWith('/questions/answers')), page.locator('#answers-fetch').click()]); await ansDone();
+ check(ansGets() === 2 && auditViews().length === 1, '10分以内の再取得は監査行を増やさない（連打しても1行）');
+ // 設問の下書きの再描画（設問区画全体）で、取得済みの一覧と開閉は維持される
+ await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
+ check(await ans.locator('[data-answer-question]').count() === 4 && await page.locator('#question-section details').evaluate(d => d.open) && (await draftOf()).toggle === '使用停止', '下書きの変更（区画の再描画）で取得済みの一覧と開閉は維持される');
+ // 失敗：区画内の失敗表示と再試行だけ。直前の回答は消し、下書きには触れない。
+ await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
+ const draft2 = await draftOf();
+ await page.route('**/api/ui/events/*/questions/answers', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
+ await page.locator('#answers-fetch').click(); await page.waitForSelector('#answers-retry');
+ check((await ans.locator('#answers-status').getAttribute('role')) === 'alert' && (await ans.locator('#answers-status').textContent()).includes('読み込めませんでした') && await ans.locator('[data-answer-question]').count() === 0 && !(await ans.textContent()).includes(memberName) && JSON.stringify(await draftOf()) === JSON.stringify(draft2), '取得失敗は区画内の失敗表示と再試行だけ（直前の回答は消し、設問の下書きは保持する）');
+ const badBodies = [
+  { questions: [], truncated: false, email: 'x@example.invalid' },
+  { questions: [{ text: SECRET, type: 'YesNo', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'MAYBE', at: null }] }], truncated: false },
+  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: null, userId: 'u' }] }], truncated: false },
+  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: 'yesterday' }] }], truncated: false }
+ ];
+ let allRejected = true;
+ for (const body of badBodies) {
+  await page.unroute('**/api/ui/events/*/questions/answers'); await page.route('**/api/ui/events/*/questions/answers', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }));
+  await page.locator('#answers-retry').click(); await page.waitForFunction(() => document.querySelector('#answers-status')?.textContent.includes('形式が正しくない'));
+  allRejected = allRejected && await ans.locator('[data-answer-question]').count() === 0 && await ans.locator('#answers-retry').count() === 1;
+ }
+ check(allRejected && JSON.stringify(await draftOf()) === JSON.stringify(draft2), '形式の正しくない応答（余分なキー・YES/NO以外・内部IDのキー・不正な日時）は全体を失敗として何も表示しない');
+ await page.unroute('**/api/ui/events/*/questions/answers');
+ await readRoom(10);
+ await page.locator('#answers-retry').click(); await ansDone();
+ check(await ans.locator('[data-answer-question]').count() === 4 && (await ans.locator('#answers-status').textContent()).includes('取得しました'), '失敗のあとも「再試行」で取得し直せる');
+ check(auditViews().length === 1, '失敗・再試行でも監査は10分以内の1行のまま（失敗した取得は監査を書かない）');
+ // 編集modeを離れると回答を破棄する（下書きを元へ戻してからキャンセル）
+ await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
+ await page.locator('#cancel-edit').click();
+ check(await page.locator('#question-section').count() === 0 && await page.locator('#question-answer-list').count() === 0 && !(await page.locator('body').textContent()).includes('__answerPwned'), '編集modeを離れると回答一覧の区画ごと回答を破棄する');
+ // 非管理者（担当を外された利用者）：APIは404で何も返さず、画面にも区画が出ない。
+ sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?').run(ER, ME); sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ await readRoom(10);
+ const denied = await context.request.get(base + '/api/ui/events/' + ER + '/questions/answers');
+ const deniedText = await denied.text();
+ check(denied.status() === 404 && !deniedText.includes(memberName) && !deniedText.includes(SECRET) && auditViews().length === 1, '担当でも全体管理者でもない利用者は404（回答を返さず、監査も増えない）');
+ await page.goto(base + '/#/events/' + ER); await page.reload(); await page.waitForLoadState('networkidle');
+ check(await page.locator('#edit-event').count() === 0 && await page.locator('#question-section').count() === 0 && await page.locator('#answers-fetch').count() === 0, '管理者でない利用者の画面には設問区画も回答一覧も出ない');
+ asGlobal();
+ check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/managed/questions/answers')).status()), 'demoに回答一覧APIは存在しない');
  check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/managed/questions/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/questions', { data: {} })).status()), 'demoにイベント設問の編集用取得・保存APIは存在しない');
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0（意図した注入の429を除く）');
  console.log('  （窓待ち合計 ' + Math.round(waited / 1000) + '秒・設問保存要求 ' + stamps.length + '・書込み要求 ' + ipStamps.length + '）');

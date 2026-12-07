@@ -41,6 +41,7 @@ public static class EventAuditReader
         [EventQuestionEditService.DeletedAction] = "イベント設問削除",
         [EventQuestionEditService.VisibilityAction] = "設問集計公開変更",
         [EventQuestionEditService.BodyVisibilityAction] = "設問本文公開変更",
+        [EventAnswerListService.ViewedAction] = "回答一覧の閲覧",
         [EventAdminAssignService.GrantedAction] = "イベント管理者追加",
         [EventAdminAssignService.RevokedAction] = "イベント管理者解除",
         [EventReleaseService.ReleasedAction] = "演奏登録の解除",
