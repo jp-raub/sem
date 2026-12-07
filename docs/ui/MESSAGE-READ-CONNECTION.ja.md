@@ -5,7 +5,7 @@ F11・U02・U05・D04・T02に対応する読取接続。固定mockの最終 `me
 ## APIと保護
 
 - `GET /api/ui/messages/unread`：現在本人の全件未読数だけ。表示ページ内の件数を未読総数として扱わない。
-- `GET /api/ui/messages`、`GET /api/ui/messages/page/{page}`：0始まり、最大100件、新しいCreated→ID降順、続きの有無。本文をSELECT／DTOへ含めない。
+- `GET /api/ui/messages`、`GET /api/ui/messages/page/{page}`：0始まり、最大100件、**Created降順→`rowid`降順（同じ秒なら後に書かれた行が先）**、続きの有無。`Created` は秒精度、`Id` はランダム（`ntf:`＋ハッシュ等）のため、`Id` を二次キーにすると同一秒の行が多いときページ境界（`Skip/Take`）で重複・欠落しうる。一覧の取得だけ生SQL（`Database.SqlQuery`。`ORDER BY Created DESC, rowid DESC LIMIT 101 OFFSET page*100`。値はすべて補間文字列のパラメーター、LIKE・連結なし、本文・宛先を選ばない最小投影）にし、保存モデル・migrationは変えない（SQLiteの `Messages` は `rowid` を持つ表）。将来PostgreSQL等へ切り替えるときは挿入順の列での並びへ置き換える（`EVENT-AUDIT-CONNECTION.ja.md` と同じ方針）。検査は `tests/Sem.Message.Checks`（同一秒150行＋1秒古い20行を1行ずつ保存し、2ページを跨いで重複・欠落なし・後に書いた行が先・再読取で同じ並び）。本文をSELECT／DTOへ含めない。
 - `GET /api/ui/messages/{id}`：現在本人宛の1件を認可してから本文を返す。別人のIDと欠損は同じ404。
 - それぞれ本人・stamp・session・有効性を同一SQLite読取snapshotで再確認する。別ユーザーの指定、query、本文、書込は受け付けない。DB／WAL・監査・cacheを変更しない（読取APIの範囲。既読の保存は別の書込API）。
 - 全入口はno-store。件名・本文はHTMLとして実行しない。件名2000文字、本文65536文字、一覧ID128文字の安全上限、JSON1Mi文字の上限を設ける。100件の題名や長文を小さい認証DTO用の64Ki上限で誤拒否しない。

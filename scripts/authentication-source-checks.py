@@ -331,6 +331,9 @@ assert "fetch('/api/ui/appearance/personal'" in (web/'ProductUI/appearance-view.
 read_service=(web/'Runtime/MessageReadEditService.cs').read_text()
 read_endpoints=(web/'Runtime/MessageReadEditEndpoints.cs').read_text()
 message_reader=(web/'Runtime/MessageReader.cs').read_text()
+# 本人宛メッセージ一覧の閲覧：同順位は rowid 降順（後に書いた行が先。Idはランダムでページ境界の重複・欠落になるため使わない）。生SQLは一覧の1本だけで、補間文字列のパラメーター化のみ（LIKEなし・本文を選ばない）。
+assert message_reader.count('SqlQuery<')==1 and message_reader.count('ORDER BY m."Created" DESC, m.rowid DESC')==1 and message_reader.count('LIMIT {take} OFFSET {skip}')==1 and 'OrderByDescending' not in message_reader and 'ThenByDescending' not in message_reader  # 並びはCreated降順→rowid降順・Skip/Takeは生SQLのLIMIT/OFFSETパラメーター
+assert '$"""' in message_reader and ' LIKE ' not in message_reader and 'EF.Functions.Like' not in message_reader and 'FromSql' not in message_reader and 'ExecuteSql' not in message_reader and 'string.Format' not in message_reader and 'm."Body"' not in message_reader and 'WHERE m."UserId" = {actor}' in message_reader  # 補間文字列のパラメーター化だけ・LIKEなし・本文を取らない・本人へ限定
 assert 'MapSemMessageReadEdit' in message_reader and 'MapSemMessages' in program and 'MapSemMessages' not in program.split('if (product is not null)')[0] and 'MessageRead' not in program  # 既読保存は実認証モードの登録の中だけ。demoには存在せず、製品Program.csは変更しない
 assert 'AddSemMessageReadEdit' in edit_endpoints and '"/api/ui/messages/{id}/read"' in read_endpoints and 'MapPost' in read_endpoints and 'MapGet' not in read_endpoints and 'MapPut' not in read_endpoints and 'MapDelete' not in read_endpoints and 'MapMethods' not in read_endpoints and 'RequireRateLimiting(Policy)' in read_endpoints
 assert 'ProfileEditEndpoints.Session' in read_endpoints and 'JsonPostBoundary.ReadAsync' in read_endpoints and 'TryEnter("message-read:"' in read_endpoints and 'QueryString.HasValue' in read_endpoints and 'no-store' in read_endpoints  # 通常セッション＋共通のPOST境界＋クエリ拒否＋no-store＋ユーザー別の流量制限
