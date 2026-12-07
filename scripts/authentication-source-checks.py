@@ -478,7 +478,7 @@ assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in
 assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
-qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント限定管理者設定（WP14 PR②）",1)[0].splitlines(True) if not l.strip().startswith('//'))
+qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント設問の回答一覧（管理者のみ）",1)[0].splitlines(True) if not l.strip().startswith('//'))
 assert "'/questions/editor'" in qs_ui and "'questions',cache" in qs_ui and 'createUuid()' in qs_ui and 'overviewSend(' in qs_ui  # 保存・取得は製品APIだけ。operationIdはクライアントで生成し、CSRFは概要・フェーズ・タイムテーブルと同じ経路
 for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','db.Questions','innerText','insertAdjacentHTML','document.write','eval(','new Function','hasAnswers:q.value','answers'):
     assert forbidden not in qs_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わず、回答の値・回答者を扱わない
@@ -486,6 +486,14 @@ assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run
 assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','担当管理者']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問→登録の解除→担当管理者の順・モーダルは専用の配線
 assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor' in view  # 編集modeの終了・失効で下書きを破棄し、区画は編集modeだけ
 assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
+# イベント設問の回答一覧（管理者のみ）のUI。製品API（GET .../questions/answers）だけを手動の「最新を取得」で呼ぶ（自動再取得・定期取得なし）・応答は厳密なバリデーターを通ったものだけ・表示名と回答は esc 経由の文字・端末ストレージ／メール／内部IDを扱わない・失敗は区画内の表示と再試行だけで設問の下書きに触れない。
+ans_ui=''.join(l for l in view.split(' // ---- イベント設問の回答一覧（管理者のみ）',1)[1].split(" // ---- 管理者による登録の解除（WP16 PR④）",1)[0].splitlines(True) if not l.strip().startswith('//'))
+assert "'/questions/answers'" in ans_ui and "ansKeys='questions,truncated'" in ans_ui and "ansQKeys='answers,disabled,text,truncated,type'" in ans_ui and "ansAKeys='at,displayName,value'" in ans_ui and 'ansValid(v)' in ans_ui and "cache:'no-store'" in ans_ui and 'signal:c.signal' in ans_ui
+assert 'esc(x.displayName)' in ans_ui and 'esc(x.value)' in ans_ui and 'esc(q.text)' in ans_ui and "id=\"answers-fetch\"" in ans_ui and "id=\"answers-retry\"" in ans_ui
+for forbidden in ('localStorage','sessionStorage','indexedDB','document.cookie','innerText','insertAdjacentHTML','document.write','eval(','new Function','setInterval','setTimeout','mail','Mail','userId','UserId','method:','qsPaint','overviewPaint'):
+    assert forbidden not in ans_ui, forbidden  # 端末へ保存せず・定期取得せず・メール／内部IDを扱わず・書込みをせず・設問の下書きの再描画を起こさない
+assert ans_ui.count('fetch(')==1 and ans_ui.count("'/api/ui/events/'")==1  # 回答一覧の取得はこの1か所だけ（GET）
+assert 'ansPaint(s)' in ans_ui and 'qsReset' in view and 'qs.ans?.controller?.abort()' in view  # 取得は編集modeを離れると中断・破棄する
 # 担当管理者によるイベント設問管理API（WP13 PR①）。実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・設問IDの突き合わせ（消し忘れ＝削除にしない）・回答（EventQuestionAnswers）に書かない・値を読まない・SessionEvent.RowVersionを更新しない・物理削除しない・Auditsへ内容を書かない。
 q_service=(web/'Runtime/EventQuestionEditService.cs').read_text()
 q_endpoints=(web/'Runtime/EventQuestionEditEndpoints.cs').read_text()
@@ -559,6 +567,25 @@ assert "'/audit'" in au_ui and 'esc(r.actorDisplayName)' in au_ui and 'esc(r.ent
 assert (root/'docs/ui/EVENT-AUDIT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AuditChecks.cs').exists()
 assert 'a.Detail' in au_reader and 'CleanDetail(f.Detail)' in au_reader and 'detail = x.Detail' in au_reader and 'DetailMax = 1000' in au_reader and 'Audits.Add' not in au_reader  # 変更内容（N04の第1段階）：読取だけ（書込みは後続）・読取時にも制御文字と長さを防御
 assert "esc(r.detail===null?auNoDetail:r.detail)" in au_ui and "'action,actorDisplayName,at,detail,entityKind,entityLabel'" in au_ui  # nullなら固定文言・あれば esc 経由で表示
+# イベント設問の回答一覧（管理者のみ）のAPI。読取のGET 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・BEGIN IMMEDIATE（読取でも監査を書く）・閲覧は種類＋イベントIDと件数だけを Audits へ・10分デデュープ・メール／内部IDを選択・返却しない・回答テーブルへ書かない。
+al_service=(web/'Runtime/EventAnswerListService.cs').read_text()
+al_endpoints=(web/'Runtime/EventAnswerListEndpoints.cs').read_text()
+al_code=''.join(l for l in al_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+al_endpoint_code=''.join(l for l in al_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemEventAnswerList' in overview_reader and 'MapSemEventAnswerList' not in program and 'EventAnswerList' not in program and 'AddScoped<EventAnswerListService>' in create_endpoints  # demoと製品Program.csには現れない
+assert al_endpoint_code.count('MapGet')==1 and all(w not in al_endpoint_code for w in ('MapPost','MapPut','MapDelete','MapPatch','JsonPostBoundary.ReadAsync')) and '/api/ui/events/{id}/questions/answers"' in al_endpoint_code and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in al_endpoint_code and '"no-store"' in al_endpoint_code and 'TryEnter("event-answers-view:"' in al_endpoint_code and 'AnswerListUserPermitLimit' in al_endpoint_code and 'AnswerListUserPermitLimit' in create_endpoints and 'StatusCodes.Status404NotFound' in al_endpoint_code and 'ProfileEditEndpoints.Session' in al_endpoint_code
+assert 'u.IsAdmin' in al_code and 'x.Admins' in al_code and 'u.Enabled' in al_code and 'u.EmailConfirmed' in al_code and 'u.SecurityStamp == s.Stamp' in al_code and 'RevokedAuthSessions' in al_code  # 権限は毎回DB
+assert 'BeginTransaction(deferred: false)' in al_code and 'RollbackAsync' in al_code and 'DedupeWindow = TimeSpan.FromMinutes(10)' in al_code and 'clock.GetUtcNow()' in al_code and 'select new { u.DisplayName, u.Enabled, a.Value, a.UpdatedAt }' in al_code and 'PerQuestionMax = 200, TotalMax = 1000' in al_code  # BEGIN IMMEDIATE・10分デデュープ（TimeProviderだけ）・選択する列は表示名・回答・日時だけ・件数上限
+assert al_code.count('new Audit')==1 and al_code.count('db.Audits.Add(')==1 and 'Action = ViewedAction, EntityId = eventId' in al_code and 'Detail = "回答一覧の閲覧（" + list.Count + "設問・" + count + "件）"' in al_code and not any(w in al_code.split('new Audit',1)[1].split('});',1)[0] for w in ('DisplayName','Email','Name','Text','Value','answer'))  # Auditsへ名前・回答を書かない（件数だけの固定要約）
+for forbidden in ('.Email','UserName','PasswordHash','Users.Add','EventQuestionAnswers.Add','EventQuestionAnswers.Remove','EventQuestionAnswers.Update','ExecuteUpdate','ExecuteDelete','SqlQuery','FromSql','DateTime.Now','DateTime.UtcNow','DateTimeOffset.UtcNow','ILogger','LogInformation','LogWarning','LogError','Console.'):
+    assert forbidden not in al_code.replace('EmailConfirmed','') and forbidden not in al_endpoint_code, forbidden  # メール・認証情報を選ばず・回答に書かず・現在時刻はTimeProviderだけ・ログを出さない
+assert 'UserId' not in ''.join(m.split(';',1)[0] for m in al_endpoint_code.split('WriteAsJsonAsync(new')[1:]) and 'a.UserId' not in al_code.split('select new {',1)[1].split('}',1)[0]  # 応答・選択列へ利用者IDを含めない（並びの安定化にだけ使う）
+assert al_code.count('SecurityStamp')==1 and 'u.SecurityStamp == s.Stamp' in al_code  # 認証情報の列は再確認の比較だけ（選択・返却しない）
+assert 'EventAnswerListService.ViewedAction' in au_reader and 'ViewedAction = "EventAnswersViewed"' in al_code  # 監査ログの表示名
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventAnswerListService.cs': continue
+    assert '"evav:"' not in source_file.read_text() and 'EventAnswersViewed' not in source_file.read_text(), source_file  # 閲覧の監査を書く経路はこのサービスだけ
+assert (root/'docs/ui/EVENT-ANSWER-LIST-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AnswerListChecks.cs').exists()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()

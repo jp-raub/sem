@@ -24,6 +24,8 @@ public sealed class EventAdminOptions
     public int TimetableImportUserPermitLimit { get; set; } = 20;
     /// <summary>イベント設問の保存（WP13 PR①）のユーザー別上限（暫定値）。</summary>
     public int QuestionSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>イベント設問の回答一覧の閲覧のユーザー別上限（暫定値。IP別は既存の読取の枠）。</summary>
+    public int AnswerListUserPermitLimit { get; set; } = 30;
     /// <summary>プロフィール設問の保存（WP13 PR③）のユーザー別上限（暫定値）。</summary>
     public int ProfileQuestionSaveUserPermitLimit { get; set; } = 30;
     /// <summary>担当管理者の割当の保存（WP14 PR①）のユーザー別上限（暫定値）。</summary>
@@ -98,6 +100,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventTimetableImportService>();
         services.AddScoped<EventQuestionEditService>();
+        services.AddScoped<EventAnswerListService>();
         services.AddScoped<EventAdminAssignService>();
         services.AddScoped<EventReleaseService>();
         services.AddScoped<PartPresetEditService>();

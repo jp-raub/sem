@@ -14,6 +14,8 @@ await TimetableChecks.RunAsync(h);
 await TimetableChecks.RunLimitsAsync();
 await QuestionChecks.RunAsync(h);
 await QuestionChecks.RunLimitsAsync();
+await AnswerListChecks.RunAsync(h);
+await AnswerListChecks.RunLimitsAsync();
 await ProfileQuestionChecks.RunAsync(h);
 await ProfileQuestionChecks.RunLimitsAsync();
 await AdminAssignChecks.RunAsync(h);

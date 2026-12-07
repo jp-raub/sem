@@ -39,6 +39,8 @@ public static class EventOverviewEndpoints {
  app.MapSemEventTimetable();
  // 担当管理者（または全体管理者）によるイベント設問の管理（WP13 PR①）。実認証モードだけに登録される。
  app.MapSemEventQuestions();
+ // 担当管理者（または全体管理者）によるイベント設問の回答一覧の閲覧（管理者のみ。閲覧を監査へ残す）。実認証モードだけに登録される。
+ app.MapSemEventAnswerList();
  // 担当管理者（または全体管理者）による担当管理者の割当（WP14 PR①）。実認証モードだけに登録される。
  app.MapSemEventAdminAssign();
  // 担当管理者（または全体管理者）による演奏枠の解除・観覧申込みの削除（WP16 PR③）。実認証モードだけに登録される。
