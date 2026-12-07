@@ -272,7 +272,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const OWN = /\/api\/ui\/events\/[^/]+\/my-comment-deletions$/, obodies = [];
  context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && OWN.test(u.pathname)) { obodies.push(JSON.parse(r.postData())); dstamps.push(Date.now()); } });
  const cF = seedComment(e8.E, OTHER, SEEN + 'F本文', '2031-01-01T00:30:00.000Z');
- await ropen(e8.E, T8);
+ await rload(T8);
  await page.waitForFunction(() => document.querySelectorAll('#event-comments article.comment').length === 2, null, { timeout: 15000 }).catch(() => {});
  const art3b = await articleCount();
  check(art3b === 2 && await delBtns.count() === 1 && await delBtn(cE).count() === 1 && await delBtn(cF).count() === 0, '本人削除：一般利用者には自分のコメント（cE）だけに「削除」ボタン。他人のコメントには出さない（コメント件数=' + art3b + '）');
