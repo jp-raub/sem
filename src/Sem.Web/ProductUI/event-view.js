@@ -23,7 +23,7 @@ window.SemEventView=(()=>{
  function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value}));}catch{}}
  const duration=(n,style)=>{if(style==='colon')return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;const m=Math.floor(n/60),s=n%60;return s?`${m}分${String(s).padStart(2,'0')}秒`:m>=60?`${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`:`${m}分`;};
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
-  const snap=enSnap(),cks=ckSnap()||pgSnap()||nxSnap();clearTransient();
+  const snap=enSnap(),cks=ckSnap()||pgSnap()||nxSnap()||bkSnap();clearTransient();
   if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
   const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
@@ -45,7 +45,7 @@ window.SemEventView=(()=>{
   const buttons=[...app.querySelectorAll('[data-event-tab]')];function activate(value,save){for(const b of buttons){const active=b.dataset.eventTab===value;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;const panel=document.getElementById(b.getAttribute('aria-controls'));panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));}if(save)remember(userId,v.id,value);}
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key;const people=[...v.participants].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th></tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a></td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${people.length?'':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}roster();
-  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -169,7 +169,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -1265,7 +1265,7 @@ window.SemEventView=(()=>{
  // タブ・パネルの共通操作（チェックインのタブと同じ並びの中で、選択は常に1つだけ）。
  function opsDeactivate(app,keep){
   for(const b of app.querySelectorAll('[data-event-tab],[data-ops-tab]')){if(b===keep)continue;b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
-  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;}
+  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;if(bk&&bk.tab!==keep)bk.active=false;}
  function opsKeys(app){
   const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
@@ -2006,6 +2006,174 @@ window.SemEventView=(()=>{
   if(m.dead&&!quiet){const c=m.ctx;if(nx===c)nxGone(c);m.ctx.options.overviewSaved?.();}}
  window.addEventListener('pagehide',()=>nxReset());
  window.addEventListener('hashchange',()=>{if(nx&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(nx.eventId))nxReset();});
+ // ---- 日次バックアップの管理（PR6）。イベント詳細の運営タブ（mockの data-ops-tab 規約と同じDOM）へ「バックアップ」タブを足し、既存の製品APIへ接続する。 ----
+ // mockに無い追加（wwwroot は変更しない。docs/ui/BACKUP-SCREEN-CONNECTION.ja.md）。タブは、GET /api/ui/admin/backup-runs が 200 かつ state が idle／running のときだけ出す。
+ // 一般ユーザー・非担当は canManage が偽なのでタブもAPI呼出しも無い。バックアップ先が未構成（disabled・503）・権限なし（403）・404 のときはタブを出さない（未接続を成功・待機に見せない）。
+ // 時刻設定（GET／POST /api/ui/admin/backup-schedule）は全体管理者（options.isAdmin）だけが、タブを最初に開いたときに読む。担当管理者には読取・編集とも出さない。
+ // 手動実行（POST /api/ui/admin/backup-runs）は全体管理者と担当管理者。クールダウン10分・冪等（同じ内容の再試行は同じ operationId）・結果は固定語を日本語にして出す。削除・復元・自動の停止の操作は置かない。
+ // 保管中の一覧と自動バックアップの結果を返すAPIは未接続なので、画面にもそう明記し、値を作らない。秘密値・パス・メールはDTOに無く、画面・ログにも出さない。入力は閉じたクロージャのメモリだけに置く。
+ const BK_WORDS={ok:'成功',space:'失敗（保存先の空き容量が足りません）',copy:'失敗（コピーを作れませんでした）',verify:'失敗（作成後の検証に通りませんでした）',mark:'失敗（完了の記録を残せませんでした）',cancelled:'中断（アプリの停止などで途中で止まりました）',unavailable:'失敗（バックアップ先に書き込めません）',failed:'失敗'};
+ const BK_RETENTION='自動バックアップは直近7回分を保管し、古いものは自動で整理されます。手動バックアップは作成から180日で自動的に期限切れになります。この画面から削除・復元はできません。';
+ const BK_THROTTLE='操作が多すぎます。しばらく待ってからもう一度お試しください。',BK_FAIL='通信できませんでした。通信状態を確認して、もう一度お試しください。';
+ const BK_CONFLICT='他の管理者が先に変更しました。最新の設定を読み込み直しました。内容を確認して、もう一度保存してください。';
+ let bk=null,bkTick=0;
+ const bkInt=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
+ const bkWord=v=>typeof v==='string'&&Object.hasOwn(BK_WORDS,v);
+ const bkManualOk=m=>ckKeys(m,'at,bytes,name,result,seconds')&&bkInt(m.at,0,4102444800)&&(m.name===null||typeof m.name==='string'&&m.name.length<=100)&&(m.bytes===null||bkInt(m.bytes,0,Number.MAX_SAFE_INTEGER))&&(m.seconds===null||Number.isFinite(m.seconds)&&m.seconds>=0&&m.seconds<=86400)&&bkWord(m.result);
+ const bkRunsOk=b=>ckKeys(b,'cooldownRemainingSeconds,lastManual,state')&&['disabled','idle','running'].includes(b.state)&&bkInt(b.cooldownRemainingSeconds,0,86400)&&(b.lastManual===null||bkManualOk(b.lastManual));
+ const bkDoneOk=b=>ckKeys(b,'at,bytes,name,result,seconds,state')&&b.state==='completed'&&b.result==='ok'&&bkManualOk({at:b.at,bytes:b.bytes,name:b.name,result:b.result,seconds:b.seconds});
+ const bkFailedOk=b=>ckKeys(b,'at,code,error,result,state')&&b.state==='failed'&&bkWord(b.result)&&b.result!=='ok'&&bkInt(b.at,0,4102444800);
+ const bkSchedOk=b=>ckKeys(b,'defaultTimeOfDayMinutesJst,isDefault,timeOfDayMinutesJst,updatedAt,version')&&bkInt(b.timeOfDayMinutesJst,0,1439)&&bkInt(b.defaultTimeOfDayMinutesJst,0,1439)&&bkInt(b.version,0,Number.MAX_SAFE_INTEGER)&&typeof b.isDefault==='boolean'&&(b.updatedAt===null||bkInt(b.updatedAt,0,4102444800));
+ const bkHm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+ // 次回の自動実行（目安）：JSTの設定時刻が今日これから来るなら今日、過ぎていれば明日。当日分が作成済み・起動直後・失敗後の再試行などで実際は前後し得る。
+ function bkNext(minutes){const j=new Date(Date.now()+9*3600000),now=j.getUTCHours()*60+j.getUTCMinutes(),d=new Date(Date.UTC(j.getUTCFullYear(),j.getUTCMonth(),j.getUTCDate()+(now<minutes?0:1)));return (d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日 '+bkHm(minutes)+'（JST）';}
+ const bkAt=s=>ckDate(new Date(s*1000).toISOString())+'（JST）';
+ async function bkFetch(path,body,signal){
+  try{
+   const init={cache:'no-store',credentials:'same-origin',signal};
+   if(body!==undefined){const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};init.method='POST';init.headers={'Content-Type':'application/json','X-CSRF-TOKEN':j.token};init.body=JSON.stringify(body);}
+   const res=await fetch(path,init);let parsed=null;try{const t=await res.text();parsed=t.length<=65536?JSON.parse(t):null;}catch{parsed=null;}return{status:res.status,body:parsed};
+  }catch{return{status:0};}}
+ function bkReset(){clearInterval(bkTick);bkTick=0;if(bk){bk.controller.abort();clearInterval(bk.poll);bk.tab?.remove();bk.pane?.remove();bk=null;}}
+ function bkHold(){if(!bk)return false;if(bk.runBusy||bk.schedBusy)return true;const a=document.activeElement;return !!a&&a.id==='backup-time'&&Date.now()-bk.touched<EN_IDLE;}
+ function bkSnap(){const a=document.activeElement;if(!bk||!a||a.id!=='backup-time')return null;return{sel:'#backup-time',bk:true};}
+ function bkMount(v,options,editing,snap){
+  const key=options.userId+'|'+v.id;
+  if(!v.canManage){bkReset();return;}
+  if(!bk||bk.key!==key){bkReset();bk={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,runs:null,probing:false,probeError:false,controller:new AbortController(),poll:0,polls:0,stale:false,sched:null,schedState:'idle',timeDraft:null,schedOp:null,schedBusy:false,schedNote:'',schedKind:'',runBusy:false,runOp:null,runNote:'',runKind:'',cooldownUntil:0,touched:0,loadedSched:false};}
+  const c=bk;c.options=options;if(c.hidden)return;
+  if(c.runs===null&&!c.probing&&!c.probeError)bkProbe();
+  if(c.runs!==null||c.probeError){bkBuild(options.app);if(snap&&snap.bk){const f=options.app.querySelector(snap.sel);if(f){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}}
+ function bkGone(c){const was=c.active,app=c.options.app;c.hidden=true;c.active=false;clearInterval(c.poll);c.poll=0;c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ async function bkProbe(){
+  const c=bk;if(!c||c.probing)return;c.probing=true;c.probeError=false;
+  const r=await bkFetch('/api/ui/admin/backup-runs',undefined,c.controller.signal);
+  if(bk!==c)return;c.probing=false;
+  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===403||r.status===404){bkGone(c);return;}
+  if(r.status===200&&bkRunsOk(r.body)){if(r.body.state==='disabled'){bkGone(c);return;}bkApply(c,r.body);}
+  else c.probeError=true;
+  bkBuild(c.options.app);bkPaint();}
+ function bkApply(c,b){c.runs=b;c.cooldownUntil=b.cooldownRemainingSeconds>0?Date.now()+b.cooldownRemainingSeconds*1000:0;if(b.state==='running')bkWatch(c);else{clearInterval(c.poll);c.poll=0;}}
+ // 実行中（202・再読込直後）は、完了を数秒おきに GET で確かめる。上限（約6分）を超えたら止めて、確認できていないことを示す。
+ function bkWatch(c){if(c.poll)return;c.polls=0;c.poll=setInterval(async()=>{
+  if(bk!==c){clearInterval(c.poll);c.poll=0;return;}
+  if(++c.polls>120){clearInterval(c.poll);c.poll=0;c.runNote='実行の完了をまだ確認できていません。しばらくしてから「状態を再確認」を押してください。';c.runKind='error';c.stale=true;bkPaint();return;}
+  await bkRefresh(c,true);},3000);}
+ async function bkRefresh(c,quiet){
+  const r=await bkFetch('/api/ui/admin/backup-runs',undefined,c.controller.signal);if(bk!==c)return;
+  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===403||r.status===404){bkGone(c);return;}
+  if(r.status===200&&bkRunsOk(r.body)&&r.body.state!=='disabled'){const was=c.runs?.state;bkApply(c,r.body);c.stale=false;if(was==='running'&&r.body.state==='idle'){const m=r.body.lastManual;c.runNote=m&&m.result==='ok'?'バックアップを作成しました（検証済み）。':'バックアップは完了しましたが、成功を確認できませんでした：'+(m?BK_WORDS[m.result]:'結果の記録がありません')+'。';c.runKind=m&&m.result==='ok'?'ok':'error';}bkPaint();return;}
+  if(!quiet){c.runNote='状態を確認できませんでした。通信状態を確認して、もう一度お試しください。';c.runKind='error';bkPaint();}}
+ function bkBuild(app){
+  const c=bk,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!c||!nav||!layout||c.tab?.isConnected&&c.pane?.isConnected)return;
+  const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
+  const tab=el('button',{type:'button',role:'tab','data-ops-tab':'backup',id:prefix+'-backup-tab','aria-controls':prefix+'-backup-panel','aria-selected':'false'},'バックアップ');tab.tabIndex=-1;
+  const pane=el('section',{class:'panel operations-pane','data-ops-pane':'backup',id:prefix+'-backup-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
+  nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
+  for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(bk===c&&c.active)bkShow(false);});
+  opsKeys(app);
+  tab.onclick=()=>{bkShow(true);if(c.options.isAdmin&&!c.loadedSched)bkLoadSchedule();};
+  bkPaint();if(c.active)bkShow(true);}
+ function bkShow(on){
+  const c=bk;if(!c||!c.tab)return;
+  if(on)opsDeactivate(c.options.app,c.tab);
+  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
+ async function bkLoadSchedule(){
+  const c=bk;if(!c||c.schedState==='loading')return;c.loadedSched=true;c.schedState='loading';bkPaint();
+  const r=await bkFetch('/api/ui/admin/backup-schedule',undefined,c.controller.signal);if(bk!==c)return;
+  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===403){c.schedState='forbidden';}
+  else if(r.status===200&&bkSchedOk(r.body)){c.sched=r.body;c.schedState='ready';c.timeDraft=null;}
+  else{c.schedState='error';c.loadedSched=false;}
+  bkPaint();}
+ const bkCooldownLeft=c=>Math.max(0,Math.ceil((c.cooldownUntil-Date.now())/1000));
+ const bkLeftText=s=>Math.floor(s/60)+'分'+String(s%60).padStart(2,'0')+'秒';
+ const bkRunBlocked=c=>c.runBusy||c.runs?.state==='running'||bkCooldownLeft(c)>0;
+ // 画面（パネルの中身）を状態から描き直す。入力中のフォーカスは描き直しの前後で戻す。
+ function bkPaint(){
+  const c=bk;if(!c?.pane)return;const el=rqEl,pane=c.pane,a=document.activeElement,keep=a&&pane.contains(a)&&a.id?a.id:null;
+  const nodes=[el('h2',{},'バックアップ'),el('p',{class:'tiny muted',id:'backup-retention'},BK_RETENTION)];
+  if(c.runs===null){
+   const b=el('button',{type:'button',id:'retry-backup'},'再読み込み');b.onclick=()=>{if(bk!==c||c.probing)return;c.probeError=false;bkPaint();bkProbe();};
+   nodes.push(el('p',{role:'alert',id:'backup-error'},'バックアップの状態を読み込めませんでした。未実施とは限りません。通信状態を確認して、もう一度お試しください。'),b);
+   pane.replaceChildren(...nodes);return;}
+  const auto=el('div',{id:'backup-auto'});auto.append(el('h3',{},'自動バックアップ'));
+  if(!c.options.isAdmin)auto.append(el('p',{class:'tiny muted',id:'backup-schedule-admin-only'},'自動実行の時刻は全体管理者が設定します。この画面では確認できません。'));
+  else if(c.schedState==='forbidden')auto.append(el('p',{role:'alert',id:'backup-schedule-forbidden'},'時刻設定を読む権限がありません（全体管理者の権限を確認できませんでした）。'));
+  else if(c.schedState==='error'){const b=el('button',{type:'button',id:'retry-backup-schedule'},'再読み込み');b.onclick=()=>{if(bk===c)bkLoadSchedule();};auto.append(el('p',{role:'alert',id:'backup-schedule-error'},'実行時刻を読み込めませんでした。既定の時刻とは限りません。通信状態を確認して、もう一度お試しください。'),b);}
+  else if(c.sched===null)auto.append(el('p',{role:'status',id:'backup-schedule-loading'},c.schedState==='loading'?'実行時刻を読み込んでいます。':'「バックアップ」を開くと実行時刻を読み込みます。'));
+  else{
+   const s=c.sched,draft=c.timeDraft===null?bkHm(s.timeOfDayMinutesJst):c.timeDraft;
+   auto.append(el('p',{id:'backup-next'},'次回の自動実行：'+bkNext(s.timeOfDayMinutesJst)),el('p',{class:'tiny muted'},'目安です。当日分が作成済みの場合や、起動直後・失敗後の再試行では前後することがあります。'));
+   const form=el('div',{id:'backup-schedule-form',class:'form-grid'}),label=el('label'),cap=el('span',{class:'compact-caption'},'実行時刻（JST）'),input=el('input',{id:'backup-time',name:'BackupTime',type:'time',step:'60',required:'required',autocomplete:'off'});input.value=draft;if(c.schedBusy)input.disabled=true;
+   for(const t of ['focus','keydown','input'])input.addEventListener(t,()=>{if(bk===c)c.touched=Date.now();});
+   input.addEventListener('input',()=>{if(bk!==c)return;c.timeDraft=input.value;if(c.schedNote){c.schedNote='';c.schedKind='';bkNote();}});
+   label.append(cap,input);
+   const save=el('button',{type:'button',id:'backup-schedule-save',class:'primary'},c.schedBusy?'保存しています':'時刻を保存');if(c.schedBusy)save.disabled=true;save.onclick=bkSave;
+   const actions=el('div',{class:'actions'});actions.append(save);form.append(label,actions);
+   auto.append(form,el('p',{class:'tiny muted',id:'backup-current'},'現在の設定：'+bkHm(s.timeOfDayMinutesJst)+(s.isDefault?'（初期値。まだ保存されていません）':'（最終更新 '+bkAt(s.updatedAt)+'）')+'。利用の少ない時間帯を選んでください。日次ダイジェスト（08:00 JST）と重ねないことをおすすめします。'),el('p',{id:'backup-schedule-status','aria-live':'polite'}));}
+  auto.append(el('p',{class:'tiny muted',id:'backup-unconnected'},'自動バックアップの最終結果と、保管中のバックアップの一覧は、まだこの画面へ接続していません。表示されていないことは、未実施や失敗を意味しません。'));
+  const man=el('div',{id:'backup-manual'});man.append(el('h3',{},'手動バックアップ'));
+  const run=el('button',{type:'button',id:'backup-run'},c.runBusy?'実行しています':'今すぐバックアップを作成');run.onclick=bkRun;
+  man.append(run,el('p',{id:'backup-cooldown',role:'status'}),el('p',{id:'backup-run-status','aria-live':'polite'}));
+  if(c.runs.state==='running'||c.stale){const re=el('button',{type:'button',id:'refresh-backup'},'状態を再確認');re.onclick=()=>{if(bk!==c)return;c.stale=false;bkRefresh(c,false);if(c.runs?.state==='running')bkWatch(c);};man.append(re);}
+  const m=c.runs.lastManual;
+  man.append(el('p',{id:'backup-last'},m?'最後の手動バックアップ：'+BK_WORDS[m.result]+'　'+bkAt(m.at)+(m.result==='ok'&&m.seconds!==null?'　所要 '+Math.round(m.seconds)+'秒':'')+(m.result==='ok'&&m.bytes!==null?'　'+(m.bytes/1048576).toFixed(1)+' MB':''):'最後の手動バックアップ：記録はありません。'),el('p',{class:'tiny muted'},'手動バックアップは10分に1回までです（失敗した場合も数えます）。実行中に画面を離れても実行は続き、戻ると結果を確認できます。'));
+  pane.replaceChildren(...nodes,auto,man);
+  bkNote();bkTickSet();
+  if(keep){const f=pane.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}
+ function bkNote(){
+  const c=bk;if(!c?.pane)return;
+  const s=c.pane.querySelector('#backup-schedule-status');if(s){s.textContent=c.schedNote;s.className=c.schedKind==='error'?'error':'tiny muted';s.setAttribute('role',c.schedKind==='error'?'alert':'status');}
+  const r=c.pane.querySelector('#backup-run-status');if(r){r.textContent=c.runNote;r.className=c.runKind==='error'?'error':'tiny muted';r.setAttribute('role',c.runKind==='error'?'alert':'status');}}
+ // クールダウンの残りを1秒ごとに表示する（0になれば自動で押せるようにする）。ペインが無くなれば止める。
+ function bkTickSet(){
+  const c=bk;if(!c?.pane)return;const left=bkCooldownLeft(c),btn=c.pane.querySelector('#backup-run'),t=c.pane.querySelector('#backup-cooldown');
+  if(btn)btn.disabled=bkRunBlocked(c);
+  if(t)t.textContent=c.runs?.state==='running'?'バックアップを実行しています。完了すると結果が表示されます。':left>0?'次の手動バックアップまで '+bkLeftText(left)+'（10分に1回までです）。':'';
+  if(left>0&&!bkTick)bkTick=setInterval(()=>{if(bk!==c||!c.pane?.isConnected){clearInterval(bkTick);bkTick=0;return;}if(bkCooldownLeft(c)<=0){clearInterval(bkTick);bkTick=0;}bkTickSet();},1000);
+  else if(left<=0&&bkTick){clearInterval(bkTick);bkTick=0;}}
+ async function bkSave(){
+  const c=bk;if(!c||c.schedBusy||!c.sched)return;
+  const text=c.timeDraft===null?bkHm(c.sched.timeOfDayMinutesJst):c.timeDraft,m=/^([01]\d|2[0-3]):([0-5]\d)$/.exec(text);
+  if(!m){c.schedNote='時刻を「時:分」（00:00〜23:59）で入力してください。';c.schedKind='error';bkNote();c.pane.querySelector('#backup-time')?.focus();return;}
+  const minutes=Number(m[1])*60+Number(m[2]);
+  if(!c.schedOp||c.schedOp.minutes!==minutes||c.schedOp.version!==c.sched.version)c.schedOp={id:crypto.randomUUID(),minutes,version:c.sched.version};
+  const op=c.schedOp;c.schedBusy=true;c.schedNote='';c.schedKind='';bkPaint();
+  const r=await bkFetch('/api/ui/admin/backup-schedule',{operationId:op.id,expectedVersion:op.version,timeOfDayMinutesJst:minutes},c.controller.signal);
+  if(bk!==c)return;c.schedBusy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
+  if(r.status===200&&bkSchedOk(b)&&b.timeOfDayMinutesJst===minutes){c.sched=b;c.timeDraft=null;c.schedOp=null;c.schedNote='保存しました（'+bkHm(minutes)+' JST）。次回の自動実行から反映されます。';c.schedKind='ok';bkPaint();toast('バックアップの実行時刻を保存しました');return;}
+  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===403){c.schedState='forbidden';c.sched=null;c.schedOp=null;bkPaint();return;}
+  if(r.status===409&&code==='version'){c.schedOp=null;await bkLoadSchedule();if(bk===c){c.schedNote=BK_CONFLICT;c.schedKind='error';c.timeDraft=bkHm(minutes);bkPaint();}return;}
+  if(r.status===409){c.schedOp=null;c.schedNote='操作番号が重複しました。保存していません。もう一度「時刻を保存」を押してください（新しい操作番号を使います）。';c.schedKind='error';bkPaint();return;}
+  if(r.status===400){c.schedOp=null;c.schedNote='入力を受け付けられませんでした。保存していません。時刻を確認してください。';c.schedKind='error';bkPaint();return;}
+  if(r.status===429){c.schedNote=BK_THROTTLE+'保存していません。入力は残してあります。';c.schedKind='error';bkPaint();return;}
+  // 通信失敗・500・形式違いの200：保存されたかどうかを確認できない。同じ内容の再試行は同じ操作番号で再送する（二重には保存されない）。
+  c.schedNote=(r.status===0?BK_FAIL:r.status===500?'サーバーでエラーが発生しました。':'サーバーの応答を確認できませんでした。')+'保存されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には保存されません）。入力は残してあります。';c.schedKind='error';bkPaint();}
+ async function bkRun(){
+  const c=bk;if(!c||bkRunBlocked(c))return;
+  if(!c.runOp)c.runOp=crypto.randomUUID();
+  const op=c.runOp;c.runBusy=true;c.runNote='';c.runKind='';bkPaint();
+  const r=await bkFetch('/api/ui/admin/backup-runs',{operationId:op},c.controller.signal);
+  if(bk!==c)return;c.runBusy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
+  const done=(note,kind)=>{c.runOp=null;c.runNote=note;c.runKind=kind;bkPaint();};
+  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===403||r.status===404){bkGone(c);return;}
+  if(r.status===200&&bkDoneOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:b.bytes,name:b.name,result:b.result,seconds:b.seconds}};c.cooldownUntil=Date.now()+600000;done('バックアップを作成しました（検証済み）。次の手動バックアップは10分後からです。','ok');toast('バックアップを作成しました');return;}
+  if(r.status===202&&ckKeys(b,'state')&&b.state==='running'){c.runOp=null;c.runs={...c.runs,state:'running'};c.runNote='バックアップを実行しています。完了すると結果が表示されます。画面を離れても実行は続きます。';c.runKind='';bkWatch(c);bkPaint();return;}
+  if(r.status===409&&code==='busy'){done('別のバックアップが実行中です。作成していません。しばらくしてから状態を確認してください。','error');bkRefresh(c,true);return;}
+  if(r.status===429&&code==='cooldown'&&ckKeys(b,'code,error,retryAfterSeconds')&&bkInt(b.retryAfterSeconds,1,86400)){c.cooldownUntil=Date.now()+b.retryAfterSeconds*1000;done('前回の手動バックアップから10分以内のため、作成していません。','error');return;}
+  if(r.status===429){c.runNote=BK_THROTTLE+'作成していません。';c.runKind='error';bkPaint();return;}
+  if(r.status===503&&code==='disabled'){c.runOp=null;bkGone(c);return;}
+  if((r.status===500||r.status===503)&&bkFailedOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:null,name:null,result:b.result,seconds:null}};c.cooldownUntil=Date.now()+600000;done('バックアップに失敗しました：'+BK_WORDS[b.result]+'。失敗も10分に1回の数に含まれます。時間をおいて、保存先の状態を確認してからやり直してください。','error');return;}
+  if(r.status===400){done('操作を受け付けられませんでした。作成していません。画面を再読み込みしてください。','error');return;}
+  // 通信失敗・その他の500・形式違いの応答：作成されたかどうかを確認できない。もう一度押すと同じ操作番号で再送する（二重には作られない）。
+  c.runNote=(r.status===0?BK_FAIL:r.status===500?'サーバーでエラーが発生しました。':'サーバーの応答を確認できませんでした。')+'バックアップが作成されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には作られません）。';c.runKind='error';bkPaint();}
+ window.addEventListener('pagehide',()=>bkReset());
+ window.addEventListener('hashchange',()=>{if(bk&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(bk.eventId))bkReset();});
  // ---- 管理者の受付取消（WP19 PR⑩）。チェックインタブの受付済み行の「受付を取消」から POST /api/ui/events/{id}/receptions/cancel へ接続する。 ----
  // 既存の確認モーダル（#dialog。理由入力なし）で確認してから送る。入力は operationId・receptionId・expectedVersion（行のreception.version）の3項目だけ。取消しても受付行・QR読取りは消えず、取消済みとして残る。取消後は手動受付・QRの再受付ができる（新しい受付行）。
  // operationId はモーダルごとに作り、結果不明（通信失敗・500・形式違いの200）の再送だけ同じ値を再利用する（サーバーが冪等に扱う）。成功を応答で確認するまで成功とは表示しない。取消済みの再取消（status already）は中立表示。
@@ -2240,5 +2408,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||bkHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();

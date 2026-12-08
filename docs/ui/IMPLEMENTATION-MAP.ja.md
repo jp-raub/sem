@@ -521,6 +521,10 @@ node scripts/ui-inventory-browser.cjs
 
 [自動実行ワーカーの実装記録](../runtime/DAILY-BACKUP-PR4.ja.md)（設計：[日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 3章・4.4・14章PR4）。**サーバーのみ**（UI・`wwwroot`・migrationは変更しない）。`BackupWorker`（`BackgroundService`）が60秒ごとに、`BackupSchedules` の時刻（行なしは 03:30 JST。毎周期DBから読み直し）に達し、その JST 日付の検証済みの自動コピーが無ければ `BackupRunner` を自動種別で実行する（保持込み。取りこぼしは起動5分後以降に当日分だけ・失敗後は30分あけて再試行・`busy` は失敗に数えない）。`Program.cs` は `ProductSettings.Load` の直後に `BackupSettings.Load`、実認証ブロックの中で `AddSemBackup` を呼ぶ：`SEM_BACKUP_DIRECTORY` が明示されたときだけ、同じ `BackupRunner` から手動APIの実行部（PR5の `disabled` が解ける）・自動の実行部・ワーカーを登録する（未設定・demo では何も登録しない）。`failed-attempts-limit`（残骸3件で作成を止める）を `BackupRunner` に追加した。検査は `tests/Sem.EventAdmin.Checks/BackupWorkerChecks.cs`・`scripts/authentication-source-checks.py`（ローカル）。実機・実volume・実時間の運用は未実施（ユーザー作業）。
 
+## 日次バックアップの管理画面（UI。バックアップPR6）
+
+[日次バックアップの管理画面の接続](BACKUP-SCREEN-CONNECTION.ja.md)（設計：[日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 8.5・14章PR6）。イベント詳細の運営タブ「バックアップ」（mockに無い追加。`wwwroot` は変更しない）から、時刻設定（全体管理者のみ）・手動実行（全体管理者・担当管理者）を既存APIへ接続する。バックアップ先が未構成・権限なしのときはタブを出さない。**保管中の一覧・自動バックアップの結果・復元・削除・自動の停止は含まない**（一覧のAPIが未接続）。検査：`scripts/backup-screen-browser.cjs`（`SEM_FOCUSED_BACKUP_SCREEN=1`。ローカルの合成HTTPSのみ。CI・実機・実volumeは未実施）。
+
 ## 管理者による代理登録・代理の回答更新（設計のみ・未実装）
 
 [代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md)。イベント管理の新タブ（mockに無い追加のため利用者の承認が前提）で、パートの登録・削除と設問回答の更新を管理者が代行するための設計と、利用者への確認事項（Q）。**コード・画面は未変更**。
