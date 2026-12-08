@@ -445,6 +445,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#cancel-edit').click();
 
  // ================= 13. 画面の見た目：固定mockとの骨格・字体・配色・寸法の一致（390・1440の2幅。マウス退避とアニメーション完了待ちの settle を前置） =================
+ // 13は設問の読取そのものを確かめる節ではなく、区画の見た目比較（挿入・再読込・待機の多い固定mock比較）。その間の流量窓の消費で、ページの自動読取（appearance・概要・未読数など）が受けた429は14以降の検査対象外（14の冒頭で捨てる）。
+ const rl13 = readLimits.length;
  const EP = await mkEvent(NAME + 'P');
  await qApi(EP, (ed, b) => { b.questions = [nq(SECRET + '比較用', 'Text', { required: true, public: true })]; });
  asAssigned(EP); await enter(EP);
@@ -503,7 +505,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const ansGets = () => urls.filter(u => u.endsWith('/api/ui/events/' + ER + '/questions/answers')).length;
  const ansDone = () => page.waitForFunction(() => document.querySelector('#answers-status')?.textContent.includes('取得しました'));
  const ans = page.locator('#question-answer-list');
- asAssigned(ER); const rl0 = readLimits.length; await readRoom(120); readLimits.splice(rl0); /* 窓待ちの間に前の節の窓消費でページの定期読取（未読数・概要）が受けた429は、この節の検査対象外 */ await enter(ER);
+ asAssigned(ER); readLimits.splice(rl13); /* 13（と窓待ちの間）に前の節の窓消費でページの自動読取（appearance・概要・未読数）が受けた429は、この節の検査対象外。窓待ちの完了時点で既に記録済みの分も含める（負荷で窓待ちが不要だと、429が窓待ちより前に記録され残る） */ await readRoom(120); readLimits.splice(rl13); await enter(ER);
  check(ansGets() === 0 && (await ans.locator('#answers-status').textContent()).includes('最新を取得') && await ans.locator('#answers-fetch').isEnabled() && await ans.locator('[data-answer-question]').count() === 0 && !(await page.locator('#question-section').textContent()).includes(memberName) && auditViews().length === 0, '編集modeへ入っただけでは回答一覧を取得せず、回答者・回答を表示せず、監査も増えない');
  const draftOf = async () => ({ texts: (await texts()).join(','), toggle: await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').textContent(), dirty: await page.locator('#commit-edit').isEnabled() });
  await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click(); // 下書きを変更（取得・失敗・再描画で消えないことの確認）
