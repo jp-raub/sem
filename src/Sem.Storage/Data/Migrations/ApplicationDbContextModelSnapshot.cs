@@ -166,6 +166,40 @@ namespace Sem.Web.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.BackupSchedule", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TimeOfDayMinutesJst")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedBy");
+
+                    b.ToTable("BackupSchedules", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_BackupSchedule_Id", "\"Id\" = 1");
+
+                            t.HasCheckConstraint("CK_BackupSchedule_Time", "\"TimeOfDayMinutesJst\" BETWEEN 0 AND 1439");
+
+                            t.HasCheckConstraint("CK_BackupSchedule_Version", "\"Version\" > 0 AND \"UpdatedAt\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.BusinessNotification", b =>
                 {
                     b.Property<string>("Id")
@@ -3514,6 +3548,15 @@ namespace Sem.Web.Data.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.BackupSchedule", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

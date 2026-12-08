@@ -33,6 +33,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<RevokedAuthSession> RevokedAuthSessions => Set<RevokedAuthSession>();
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
+    public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
     public DbSet<EventHeaderImage> EventHeaderImages => Set<EventHeaderImage>();
     public DbSet<ProfileImage> ProfileImages => Set<ProfileImage>();
@@ -353,6 +354,15 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<ServiceSettings>().Property(x => x.DeliveryRetentionDays).HasDefaultValue(90);
         b.Entity<ServiceSettings>().Property(x => x.RowVersion).IsConcurrencyToken();
+        b.Entity<BackupSchedule>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<BackupSchedule>().Property(x => x.Version).IsConcurrencyToken();
+        b.Entity<BackupSchedule>().Property(x => x.UpdatedBy).HasMaxLength(450);
+        b.Entity<BackupSchedule>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<BackupSchedule>().ToTable("BackupSchedules", t => {
+            t.HasCheckConstraint("CK_BackupSchedule_Id", "\"Id\" = 1");
+            t.HasCheckConstraint("CK_BackupSchedule_Time", "\"TimeOfDayMinutesJst\" BETWEEN 0 AND 1439");
+            t.HasCheckConstraint("CK_BackupSchedule_Version", "\"Version\" > 0 AND \"UpdatedAt\" >= 0");
+        });
         b.Entity<UserProfile>().HasKey(x => x.UserId);
         b.Entity<UserProfile>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserProfile>().Property(x => x.RowVersion).IsConcurrencyToken();

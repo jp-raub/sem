@@ -12,6 +12,17 @@ public sealed class ServiceSettings
     public int DeliveryRetentionDays { get; set; } = 90;
 }
 
+// 日次バックアップの実行時刻（唯一の行 Id=1。行なし＝既定の 03:30 JST・版0）。JST固定で、コンテナのTZに依存しない。
+public sealed class BackupSchedule
+{
+    public int Id { get; set; } = 1;
+    // JSTの0時からの分（0〜1439）。
+    public int TimeOfDayMinutesJst { get; set; } = 210;
+    public long Version { get; set; }
+    public long UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
 public sealed class UserProfile
 {
     public string UserId { get; set; } = "";
