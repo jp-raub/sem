@@ -55,12 +55,12 @@ public static class ProxySubjectEndpoints
     }
 
     /// <summary>POSTの共通前処理：no-store・クエリ拒否・境界（CSRF・Origin・本文上限）・通常セッション。応答済みなら null。</summary>
-    internal static async Task<(JsonDocument Document, AccountPasskeySession Session)?> Begin(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings)
+    internal static async Task<(JsonDocument Document, AccountPasskeySession Session)?> Begin(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, int bodyLimit = BodyLimit)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return null; }
         JsonDocument? document;
-        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, BodyLimit, static (_, _) => { }); }
+        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, bodyLimit, static (_, _) => { }); }
         catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException)
         {
             await WriteInvalid(c, "body", JsonPostBoundary.InvalidInput);

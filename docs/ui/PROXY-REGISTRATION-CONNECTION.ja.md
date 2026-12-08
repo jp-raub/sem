@@ -1,11 +1,11 @@
-# 管理者による代理登録API（設計書6.3 PR③：サーバーAPI）
+# 管理者による代理登録・代理の回答更新API（設計書6.3 PR③・PR④：サーバーAPI）
 
-[代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md) 3.2・3.4・4・5・6.1〜6.4のPR③。**サーバーAPI・合成検査・docsだけ**で、画面（UI）・`wwwroot`・migration・代理の回答更新・本人への画面表示は含まない。
+[代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md) 3.2・3.4・4・5・6.1〜6.4のPR③（代理登録）とPR④（代理の回答更新。後半の節）。**サーバーAPI・合成検査・docs（PR④は新migration 1件）だけ**で、画面（UI）・`wwwroot`・本人への画面表示は含まない。
 
 ## 範囲
 
 - **含む**：`POST /api/ui/events/{id}/proxy/registrations`（管理者が対象者に代わってパートを登録する書込み）、**本人宛メール通知の強制**、メール文面の代理用の分岐、監査（新Action）、検査。
-- **含まない（後続PR）**：代理の回答更新・`answerChanged`・回答更新メール（PR④。`BusinessNotifications.Kind` に `Answers` を足す新migrationが要る見込み）、本人への画面の注意書き（PR⑤）、UI（PR⑥〜⑧）、既存の解除メール・`/releases` の監査Detailへの操作者名・対象者名の追記（下記「見送った点」）。本APIは何からも呼ばれない（画面は未接続）。
+- **含まない（後続PR）**：本人への画面の注意書き（PR⑤）、UI（PR⑥〜⑧）、既存の解除メール・`/releases` の監査Detailへの操作者名・対象者名の追記（下記「見送った点」）。本APIは何からも呼ばれない（画面は未接続）。
 - 既存の保存モデルだけを使う（**新migrationなし**）。`RegistrationOperations` は `Actor≠Subject` の `Kind=Register` で代理を表し、`BusinessNotifications` は `Kind=Register` のまま。新規 `Runtime/ProxyRegistrationEndpoints.cs`・`ProxyRegistrationUsers.cs`。登録コア（`EventEntryService.RegisterCoreAsync`）に代理の分岐を足した（本人の `/registration` は同じコードを `proxyReason=null` で通り、挙動は変わらない）。エンドポイントは `MapSemEventOverview()` 配下（実認証モードだけ。**demoには存在しない**）。
 
 ## 共通の規則
@@ -81,10 +81,55 @@ POSTのみ・クエリ文字列は400・`Cache-Control: no-store`・`JsonPostBou
 - 本人との同時操作（同じ枠は1名だけ・通知は勝者の1通）、ユーザー別の流量（429）、日次ダイジェストの件数。
 - 保存列・監査・応答・ログへメール・理由・名前・利用者IDが出ない。**既存の `/registration`・`/releases` 等の挙動不変**（`Sem.EventEntry.Checks` の既存の全検査・`Sem.EventAdmin.Checks` が従来どおり成功。本人の登録メールのpayloadに `By`・`Op` を足さない）。
 
+## `POST /api/ui/events/{id}/proxy/answers`（PR④：代理の回答更新）
+
+本文（5項目だけ。全て必須。余分・重複・欠落は400 `body`。**`comment`・`notify` 等は余分な項目**）：
+
+```json
+{"operationId":"<GUID>","subjectId":"<対象者のユーザーID>","phaseId":"<画面が見ていたフェーズID>","reason":"<理由 1〜500字>","answers":{"<設問ID>":{"value":"<YES／NO／自由記述／空文字＝消去>","expectedAt":"<画面が見ていた UpdatedAt。行が無ければ空文字>"}}}
+```
+
+- 共通の規則・権限・対象者の条件・`reason` は代理登録と同じ（本文上限は本人の回答更新と同じ320KiB、ユーザー別の流量は `EventAdminOptions.ProxyAnswersUserPermitLimit`。既定20/分）。`answers` は1〜50件のオブジェクトで、各設問は `value`（2000字まで・制御文字不可）と `expectedAt`（64字まで）の2項目だけ。違反は400 `answers`。
+- 応答（200・固定キー。名前・メール・理由・回答の値を含まない）：`{operationId, subjectId, status:"updated", changed}`（`changed`＝値が変わった設問の数）。
+
+| status | code | 内容 |
+|---|---|---|
+| 400 | `body`／`operationId`／`subjectId`／`phaseId`／`reason`／`answers` | 構造・型・長さ・回答の規則（未知・使用停止の設問、YES/NO以外、必須の設問の未回答） |
+| 401／403／404 | — | 代理登録と同じ |
+| 409 | `operationId` | 同じ操作番号が別の内容（対象者・フェーズ・理由・値・`expectedAt` のどれかが違う）で使用済み |
+| 409 | `phaseChanged`／`phaseClosed` | 画面のフェーズが現在と違う（現在のフェーズIDを返す）／現在のフェーズが Custom でない（上限0の Custom は本人と同じく可） |
+| 409 | `answerChanged` | 設問の `expectedAt` が1つでも現在の `UpdatedAt` と違う（本人や別の管理者が先に更新）。不一致の設問IDを `questionIds` で返し、**合っている設問も含めて何も保存しない** |
+| 409 | `notParticipant` | 対象者が演奏者でも観覧者でもない |
+| 409 | `notifyUnavailable` | 値が変わるのに本人へ通知を積めないため**何も保存しない** |
+| 422／429／500 | — | 代理登録と同じ |
+
+- **通常規則を回避させない**：回答コア（`AnswersOnlyCoreAsync`）を本人の `/answers` と共有する。フェーズ照合・Custom中のみ・有効な設問・YES/NO・必須（保存済みの回答で補う規則も同じ）・参加者の判定は本人と同じ。判定・照合・書込みは `BEGIN IMMEDIATE` の1トランザクション内。
+- **冪等**：`RegistrationOperations.Id = "pra:" + H(操作者|イベント|操作番号)`（本人の `ans:`・代理登録の `prg:` と別）、`Kind=Answers`。`RequestHash` に対象者・フェーズ・理由・各設問の値と `expectedAt` を束縛。再送は保存済みの `changed` を返す（`expectedAt` が古くなっていても再実行しない）。照合に失敗した要求は記録しない。
+- **値の変化なし**：全ての値が現在と同じなら `changed=0` で、通知・監査を書かない（操作記録だけ。本人の回答更新と同じ）。
+- **本人への通知（強制）**：値が変わったときは操作記録と同じトランザクションで `BusinessNotifications`（**`Kind=Answers`**・`Id`＝操作記録の `Id`）を必ず積み、積めなければ全体を巻き戻して409 `notifyUnavailable`。本人の `/answers` は従来どおり通知を積まない（`Kind=Answers` の通知は代理の印つきだけ受け付ける）。payload は `Op=ProxyAnswers`・`By`（変更者の表示名）・`On`（操作日時）で、**理由・回答の値は入れない**。送信側の再確認（`RegistrationOperations` の `Kind` と `SubjectId` の一致）は変更していない。
+- **文面**：件名「【SEM】管理者があなたの回答を更新しました：{イベント名}」、本文「{変更者の表示名} さん（管理者）が、あなたの代わりに設問への回答を更新しました。」＋種類「代理による回答の更新」・イベント名・開催日時・操作日時、「回答の内容は SEM のイベントページで確認できます。」。**理由・設問・回答の値・本人名・URL・メールは出さない**。`Kind` と `Op` の組が合わない（`Answers` で印なし、`Register` に `ProxyAnswers` 等）は文面を作らない（送らない）。
+- **監査**：新Action `EventAnswersUpdatedByProxy`（表示名「代理による設問回答の更新」・EntityId＝イベントID）。Detail は `代理更新：対象＝<対象者の表示名>；理由＝<理由（100字まで）>；<設問名>：YES→NO；<設問名>（自由記述）：更新`（設問は表示順。YES/NOは前後の値、空は「未回答」、自由記述は「更新」だけ）。理由を設問より前に置くのは、全体1000字の切り詰め（「…ほかN件」）でも理由を残すため（設計書4.1の例からの変更）。本人の回答更新の監査（`EventAnswersUpdated`）は書かない。
+- **保存基盤**：`BusinessNotifications.Kind` のCHECKへ `Answers` を足す新migration `20261208124027_AddProxyAnswersNotificationKind`（[保存基盤](../storage/FOUNDATION.ja.md)・`model-provenance.json` の差分記録）。
+
+### 確認できること（ローカル・PR④）
+
+`tests/Sem.EventEntry.Checks/ProxyAnswersChecks.cs`・`tests/Sem.Notification.Checks/BusinessMailChecks.cs`（代理の回答更新の通知）・`tests/Sem.Storage.Checks`（新migration）で確認した。
+
+- 権限（全体・担当は可、一般・本人・担当外・不明イベントは同一の404で入力検査より先、未認証・停止・SecurityStamp不一致は401、限定Cookieは403）、入力の各不正（`notify`・`skipMail`・`comment` を足すと400）、対象者の不適格（不明・停止中・未確認・メールなし・本人）が同一の400 `subjectId`。いずれも何も書かない。
+- 成功時の回答・`UpdatedAt`・操作記録（`pra:`・理由・変わった件数）・通知1通（`Kind=Answers`・payload の代理の印・変更者名・理由なし）・監査Detail（YES/NOの前後・自由記述は「更新」・表示名）。担当管理者の操作・消去（`→未回答`）・観覧者の回答。
+- `expectedAt`：1設問だけの不一致・空と時刻の取り違え・全件の不一致で、409 `answerChanged`（設問ID）・何も保存しない。最新値で送り直せば成功。
+- 冪等（再送・別の値／`expectedAt`／対象者／理由／フェーズは409・本人の `ans:` と衝突しない・同時の再送でも1通）。
+- 回避させないこと（未知・使用停止の設問、YES/NO以外、必須の消去・必須未回答の対象者、非参加者、受付期間外 View／Hidden、フェーズ不一致、他イベントの担当）。
+- 通知の強制（保存メールが使えない対象者は409 `notifyUnavailable` で何も残らない。値が変わらない要求は通知不要で200）、通知・監査・回答の書込みの強制失敗で全体が巻き戻る（500）。
+- 本人との同時更新（6回。代理が先なら本人の後勝ち＋通知1通、本人が先なら代理は `answerChanged` で本人の値を上書きしない）。表示名・設問名の整形、流量（429）、保存列・監査・応答・ログへメール・理由・回答・名前・利用者IDが出ないこと。
+- 送信側：`Answers` の代理通知が送られる、操作記録の `Kind` 不一致は取消（`Operation`）、本人の回答更新では積めない、`Op` の取り違えは `Payload` 失敗。
+- **既存の `/answers` の挙動不変**（`Sem.EventEntry.Checks` の既存の全検査が従来どおり成功。本人の回答更新は通知を積まない）。
+
 ## 確認できないこと・見送った点
 
-- **CI**、PostgreSQLでの確認（SQLite固有の構文は既存と同じ型を踏襲し、新しい固有構文は足していない）。ブラウザー・実機・**実メール・実SMTP**・実認証での確認（合成データのみ。メールは偽の送信器で内容だけ確認した）。人の受入。
+- **CI**、**新migrationの実DB・PostgreSQLへの適用**（合成の一時SQLiteでのみ確認。CHECKの置換だけで、SQLite固有の新しい構文は足していない）、PostgreSQLでの確認（SQLite固有の構文は既存と同じ型を踏襲し、新しい固有構文は足していない）。ブラウザー・実機・**実メール・実SMTP**・実認証での確認（合成データのみ。メールは偽の送信器で内容だけ確認した）。人の受入。
 - **見送った点（設計書6.3のPR③の行にあるが本PRでは未実施）**：既存の解除メールへの操作者の表示名の追加、既存 `/releases` の監査Detailへの対象者の表示名の追記（既存の文面・監査・検査の期待値を変えるため、別PRで差分を明示して行う）。
 - **PR②の検索・現状読取はメールを持たない対象者を除外していない**（候補に出るが、登録は400 `subjectId`）。UIが候補を出す前に揃えるかを決める。
 - 設計書の未回答事項（Q4-b 理由を本人へ出すか・Q4-c・Q7・Q8・Q10・Q11）の利用者承認。本PRは既定（理由は出さない・事前同意なし・本人は400・ダイジェストに含める・兼務例外は範囲外）で実装している。
+- PR④：`expectedAt` は `UpdatedAt`（ミリ秒）との一致のため、同じミリ秒内の本人と管理者の更新は理論上検出できない。新migrationの Down は `Kind=Answers` の通知行が残っていると失敗する。
 - 本人への画面の注意書き（PR⑤）が無いため、メールが届かない場合（`Failed`）に本人が知る手段は現状ない。

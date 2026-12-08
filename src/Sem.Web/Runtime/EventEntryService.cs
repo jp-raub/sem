@@ -24,6 +24,12 @@ public sealed record EventEntryInput(string OperationId, string PhaseId, string[
 /// <summary>検証済みの管理者による代理登録入力（代理登録の設計書 PR③）。<c>Reason</c> はtrim済み（1〜500コードポイント）。<c>SlotIds</c> は要求の並びのまま（重複なし）。</summary>
 public sealed record ProxyRegistrationInput(string OperationId, string SubjectId, string PhaseId, string Reason, string[] SlotIds);
 
+/// <summary>代理の回答更新の1件（代理登録の設計書 PR④）。<c>Value</c> はtrim済み（空文字＝消去）。<c>ExpectedAt</c> は画面が見ていた <c>EventQuestionAnswers.UpdatedAt</c>（行が無ければ空文字）。</summary>
+public sealed record ProxyAnswer(string QuestionId, string Value, string ExpectedAt);
+
+/// <summary>検証済みの管理者による代理の回答更新入力（代理登録の設計書 PR④）。<c>Reason</c> はtrim済み（1〜500コードポイント）。<c>Answers</c> は1〜50件・設問IDの順序（Ordinal）で整列済み（送るのは変更する設問だけ。省略＝保持）。</summary>
+public sealed record ProxyAnswersInput(string OperationId, string SubjectId, string PhaseId, string Reason, ProxyAnswer[] Answers);
+
 /// <summary>検証済みの観覧申込み入力（WP16 PR①）。<c>Answers</c> は必須（空配列可・設問IDの順序で整列済み）、<c>Comment</c> はtrim済みで任意。</summary>
 public sealed record EventSpectateInput(string OperationId, string PhaseId, EventEntryAnswer[] Answers, string? Comment = null);
 
@@ -40,11 +46,12 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 
 /// <summary>
 /// 登録の結果。<c>Code</c> は409の固定語（operationId／phaseChanged／phaseClosed／pickLimit／compatibility／capacity）。
-/// 付随値は該当するコードのときだけ入る（現在のフェーズID・曲数・兼務違反の曲ID）。
+/// 付随値は該当するコードのときだけ入る（現在のフェーズID・曲数・兼務違反の曲ID・代理の回答更新で照合が合わなかった設問ID）。
+/// <c>AnswersChanged</c> は代理の回答更新で実際に値が変わった設問の数（代理登録の設計書 PR④）。
 /// </summary>
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
-    int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false);
+    int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -53,6 +60,8 @@ public static class EventEntryRules
 {
     public const int SlotMax = 100, IdMax = 128, AnswerMax = 50, AnswerValueMax = 2000, CommentMin = 3, CommentMax = 2000, ReasonMax = 500;
     static readonly string[] ProxyRequired = ["operationId", "subjectId", "phaseId", "reason", "slotIds"];
+    static readonly string[] ProxyAnswersRequired = ["operationId", "subjectId", "phaseId", "reason", "answers"], ProxyAnswerFields = ["value", "expectedAt"];
+    const int ExpectedAtMax = 64;
     static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"], DeleteRequired = ["operationId", "commentId"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
@@ -173,13 +182,58 @@ public static class EventEntryRules
         var properties = Shape(root, ProxyRequired, []);
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
         var opId = ParseOperation(P("operationId"));
-        var subject = Text(P("subjectId")) is { Length: >= 1 and <= IdMax } subjectText && Clean(subjectText) ? subjectText : throw new EventEntryInputException("subjectId");
+        var subject = ParseSubject(P("subjectId"));
         var phaseText = ParsePhase(P("phaseId"));
-        if (Text(P("reason")) is not { } rawReason || !CleanText(rawReason)) throw new EventEntryInputException("reason");
+        var reason = ParseReason(P("reason"));
+        return new ProxyRegistrationInput(opId, subject, phaseText, reason, ParseSlots(P("slotIds")));
+    }
+
+    // 代理の操作で共通の対象者ID・理由（trim後1〜500コードポイント。改行・タブは可）。
+    static string ParseSubject(JsonElement e) =>
+        Text(e) is { Length: >= 1 and <= IdMax } subjectText && Clean(subjectText) ? subjectText : throw new EventEntryInputException("subjectId");
+
+    static string ParseReason(JsonElement e)
+    {
+        if (Text(e) is not { } rawReason || !CleanText(rawReason)) throw new EventEntryInputException("reason");
         var reason = rawReason.Trim();
         var points = reason.EnumerateRunes().Count();
         if (points < 1 || points > ReasonMax) throw new EventEntryInputException("reason");
-        return new ProxyRegistrationInput(opId, subject, phaseText, reason, ParseSlots(P("slotIds")));
+        return reason;
+    }
+
+    /// <summary>
+    /// 代理の回答更新（代理登録の設計書 PR④）。<c>operationId</c>・<c>subjectId</c>・<c>phaseId</c>・<c>reason</c>・<c>answers</c> の5項目だけ（全て必須。余分・重複・欠落は <c>body</c>）。
+    /// 通知の有無を変える項目は存在せず、足しても <c>body</c> で拒否する。<c>answers</c> は <c>{"設問ID":{"value":"…","expectedAt":"…"}}</c> の1〜50件で、各設問は
+    /// <c>value</c>（回答の規則と同じ：2000字・改行／タブ以外の制御文字不可・trim）と <c>expectedAt</c>（画面が見ていた更新時刻。行が無ければ空文字。制御文字不可・64字まで）の2項目だけ。違反は <c>answers</c>。
+    /// </summary>
+    public static ProxyAnswersInput ParseProxyAnswers(JsonElement root)
+    {
+        var properties = Shape(root, ProxyAnswersRequired, []);
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var opId = ParseOperation(P("operationId"));
+        var subject = ParseSubject(P("subjectId"));
+        var phaseText = ParsePhase(P("phaseId"));
+        var reason = ParseReason(P("reason"));
+        var a = P("answers");
+        if (a.ValueKind != JsonValueKind.Object) throw new EventEntryInputException("answers");
+        var list = new List<ProxyAnswer>();
+        foreach (var item in a.EnumerateObject())
+        {
+            string id;
+            try { id = item.Name; } catch (InvalidOperationException) { throw new EventEntryInputException("answers"); } // 孤立サロゲートの設問ID
+            if (id.Length is < 1 or > IdMax || !Clean(id) || list.Count >= AnswerMax) throw new EventEntryInputException("answers");
+            if (item.Value.ValueKind != JsonValueKind.Object) throw new EventEntryInputException("answers");
+            var fields = item.Value.EnumerateObject().ToArray();
+            if (fields.Length != ProxyAnswerFields.Length || fields.Select(f => f.Name).Distinct(StringComparer.Ordinal).Count() != fields.Length || fields.Any(f => !ProxyAnswerFields.Contains(f.Name)))
+                throw new EventEntryInputException("answers");
+            if (Text(fields.Single(f => f.Name == "value").Value) is not { } value || !CleanText(value)) throw new EventEntryInputException("answers");
+            value = value.Trim();
+            if (value.Length > AnswerValueMax) throw new EventEntryInputException("answers");
+            if (Text(fields.Single(f => f.Name == "expectedAt").Value) is not { Length: <= ExpectedAtMax } expected || !Clean(expected)) throw new EventEntryInputException("answers");
+            list.Add(new ProxyAnswer(id, value, expected));
+        }
+        if (list.Count == 0 || list.Select(x => x.QuestionId).Distinct(StringComparer.Ordinal).Count() != list.Count) throw new EventEntryInputException("answers");
+        return new ProxyAnswersInput(opId, subject, phaseText, reason, list.OrderBy(x => x.QuestionId, StringComparer.Ordinal).ToArray());
     }
 
     /// <summary>観覧申込み（WP16 PR①）。<c>answers</c> は必須（設問が無いときは <c>{}</c>）、<c>comment</c> は任意。</summary>
@@ -235,7 +289,9 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", CommentDeletedAction = "CommentDeleted", CommentOwnDeletedAction = "CommentOwnDeleted", SpectatorAction = "SpectatorRegistered";
     /// <summary>代理登録（管理者が本人に代わって演奏パートを登録）の監査 Action。ActorId＝操作した管理者。</summary>
     public const string ProxyRegisteredAction = "SongPartRegisteredByProxy", ProxyConvertedAction = "SpectatorConvertedByProxy";
-    const string KeyPrefix = "reg:", ProxyKeyPrefix = "prg:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", CommentOwnDeleteKeyPrefix = "cmo:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
+    /// <summary>代理の回答更新（管理者が本人に代わって設問への回答を更新。代理登録の設計書 PR④）の監査 Action。ActorId＝操作した管理者。</summary>
+    public const string ProxyAnswersAction = "EventAnswersUpdatedByProxy";
+    const string KeyPrefix = "reg:", ProxyKeyPrefix = "prg:", ProxyAnswersKeyPrefix = "pra:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", CommentOwnDeleteKeyPrefix = "cmo:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
 
     sealed class Abort(EventEntryResult result) : Exception { public EventEntryResult Result { get; } = result; }
 
@@ -634,6 +690,14 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     static string AnswersHash(EventAnswersInput i) =>
         H("answers\n" + i.PhaseId + "\nA" + string.Join("\u0002", i.Answers.Select(a => a.QuestionId + "\u0001" + a.Value)) + "\n" + (i.Comment is null ? "-" : "C" + i.Comment));
 
+    // 代理の回答更新のRequestHash（代理登録の設計書 PR④）。種別を含めて本人の式と分け、対象者・フェーズ・理由・設問ごとの値と expectedAt を束縛する
+    // （別の対象者・別の理由・別の値・別の expectedAt での同じ操作番号の再利用は409 operationId）。各部分を先にハッシュして区切りの曖昧さをなくす。
+    static string ProxyAnswersHash(ProxyAnswersInput i) =>
+        H("proxyAnswers\n" + H(i.SubjectId) + "\n" + H(i.PhaseId) + "\n" + H(i.Reason) + "\n" + H(string.Join("\u0002", i.Answers.Select(a => a.QuestionId + "\u0001" + a.Value + "\u0001" + a.ExpectedAt))));
+
+    // 代理の回答更新の操作記録の結果（再送で同じ件数を返す）。
+    sealed record ProxyAnswersStored(int Changed);
+
     /// <summary>
     /// 回答だけの更新（WP17 PR①）。カスタムフェーズ中に、参加者（演奏者または観覧者）の本人が、枠・参加状態を変えずに設問への回答（とコメント）だけを保存する。
     /// BEGIN IMMEDIATE の1トランザクション：本人・イベント・閲覧権限 → 保存データ → 冪等 → フェーズ → 回答・コメント検査 → 参加者409 → 回答・コメント保存 → 操作記録 → Audits。
@@ -642,29 +706,53 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     public Task<EventEntryResult> AnswersOnlyAsync(AccountPasskeySession s, string eventId, EventAnswersInput input, CancellationToken ct) =>
         InTransactionAsync(() => AnswersOnlyCoreAsync(s, s.UserId, eventId, input, ct), ct);
 
+    /// <summary>
+    /// 管理者による代理の回答更新（代理登録の設計書 PR④）。権限は全体管理者または当該イベントの担当管理者（非担当・不明は NotFound）。対象者は有効・メール確認済み・メールありで、操作者本人は不可
+    /// （不明・停止中・未確認・メールなし・本人は区別せず <c>Invalid</c>＋<c>subjectId</c>）。フェーズ（Custom中のみ）・有効な設問・YES/NO・必須・参加者の規則は本人の回答だけの更新と同じコアで判定する。
+    /// 設問ごとの <c>expectedAt</c> が現在の <c>EventQuestionAnswers.UpdatedAt</c>（行が無ければ空文字）と1つでも違えば全体を拒否（Conflict＋<c>answerChanged</c>・該当設問ID。何も保存しない）。
+    /// 値が変わった設問があれば、本人への通知（<c>BusinessNotifications</c>・Kind=Answers・変更者の表示名つき）を操作記録と同じトランザクションで必ず積み、積めなければ全体を巻き戻して Conflict＋<c>notifyUnavailable</c>。
+    /// </summary>
+    public Task<EventEntryResult> ProxyAnswersAsync(AccountPasskeySession s, string eventId, ProxyAnswersInput input, CancellationToken ct) =>
+        InTransactionAsync(() => AnswersOnlyCoreAsync(s, input.SubjectId, eventId, new EventAnswersInput(input.OperationId, input.PhaseId, input.Answers.Select(a => new EventEntryAnswer(a.QuestionId, a.Value)).ToArray()), ct, input), ct);
+
     // 回答コア。操作者（actor）と対象者（subject）を別々に受ける（RegisterCoreAsync と同じ。本人用の呼出しは actor＝subject で挙動不変）。
-    async Task<EventEntryResult> AnswersOnlyCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventAnswersInput input, CancellationToken ct)
+    // proxyInput が null でなければ管理者による代理の回答更新（代理登録の設計書 PR④）：権限は管理者（全体／担当）、対象者の再確認、冪等キー・内容の束縛（pra:・対象者・理由・expectedAt）、
+    // 設問ごとの expectedAt の照合（1つでも違えば全体を拒否）、操作記録の Reason・結果（変わった件数）、代理用の監査 Action・Detail、変更者の表示名つきの本人宛通知（積めなければ notifyUnavailable）が加わる。
+    // それ以外の規則（フェーズ・有効な設問・YES/NO・必須・参加者）は本人の回答だけの更新と同じ。代理ではコメントを扱わない（入力に項目が無い）。
+    async Task<EventEntryResult> AnswersOnlyCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventAnswersInput input, CancellationToken ct, ProxyAnswersInput? proxyInput = null)
     {
         var now = clock.GetUtcNow();
-        // 1・2 本人・イベント・閲覧権限の再確認と保存データの判定
-        var (status, e, phase, manage) = await AuthorizeCoreAsync(s, eventId, now, ct);
+        var proxy = proxyInput is not null;
+        // 1・2 本人・イベント・閲覧権限の再確認と保存データの判定（代理は全体管理者または担当管理者だけ。非担当・不明は同じNotFound）
+        var (status, e, phase, manage) = await AuthorizeCoreAsync(s, eventId, now, ct, requireManage: proxy);
         if (status != EventEntryStatus.Ok) throw new Abort(new(status));
-        if (!EventDetailReader.StoredEventValid(e!)) throw new Abort(new(EventEntryStatus.Unprocessable));
+        if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
         var actor = s.UserId;
         var subject = subjectId;
 
-        // 3 冪等：同じ（本人, イベント, operationId）で内容が一致するときだけ、保存済みの成功を再送として返す。
-        var key = AnswersKeyPrefix + H(actor + "|" + eventId + "|" + input.OperationId);
-        var hash = AnswersHash(input);
+        // 2b 代理の対象者の再確認：有効・メール確認済み・メールあり・操作者本人でない。不明・停止中・未確認・メールなし・本人は区別しない。
+        string? subjectName = null, actorName = null;
+        if (proxy)
+        {
+            subjectName = subject == actor ? null : await ProxyRegistrationUsers.SubjectNameAsync(db, subject, ct);
+            if (subjectName is null) throw new Abort(new(EventEntryStatus.Invalid, Code: "subjectId"));
+            actorName = await ProxyRegistrationUsers.ActorNameAsync(db, actor, ct);
+        }
+
+        // 3 冪等：同じ（操作者, イベント, operationId）で内容が一致するときだけ、保存済みの成功を再送として返す。
+        // 代理は接頭辞 pra: で本人の ans: と分け、内容（対象者・フェーズ・理由・値・expectedAt）を RequestHash へ束縛する。
+        var key = (proxy ? ProxyAnswersKeyPrefix : AnswersKeyPrefix) + H(actor + "|" + eventId + "|" + input.OperationId);
+        var hash = proxy ? ProxyAnswersHash(proxyInput!) : AnswersHash(input);
         var previous = await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
         if (previous is not null)
         {
-            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != actor || previous.Kind != "Answers") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
-            return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null);
+            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != actor || previous.SubjectId != subject || previous.Kind != "Answers") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            var replayChanged = proxy ? (JsonSerializer.Deserialize<ProxyAnswersStored>(previous.ResultJson, ResultOptions) ?? throw new Abort(new(EventEntryStatus.Failed))).Changed : 0;
+            return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null, AnswersChanged: replayChanged);
         }
 
-        // 4 フェーズ：画面が見ていた有効フェーズと現在が違えば phaseChanged。回答の更新はCustomの間だけ。
-        if (phase!.Id != input.PhaseId) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseChanged", CurrentPhaseId: phase.Id));
+        // 4 フェーズ：画面が見ていた有効フェーズと現在が違えば phaseChanged。回答の更新はCustomの間だけ（代理も本人と同じ）。
+        if (phase.Id != input.PhaseId) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseChanged", CurrentPhaseId: phase.Id));
         if (phase.Kind != "Custom") throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseClosed"));
 
         // 5 回答・コメントの検査（演奏登録・観覧申込みと共通）
@@ -674,25 +762,66 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (!await IsPerformerAsync(eventId, subject, ct) && !await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == subject, ct))
             throw new Abort(new(EventEntryStatus.Conflict, Code: "notParticipant"));
 
+        // 6b 代理：設問ごとの expectedAt を現在の保存値（行が無ければ空文字）と照合し、1つでも違えば全体を拒否する（管理者が見ていない本人・他の管理者の更新を黙って上書きしない）。
+        // 合えば、監査の前後（YES/NOは前後の値、自由記述は「更新」だけ）を書込み前の値から組み立てる。
+        var proxyDetail = proxy ? await ProxyAnswersDetailAsync(proxyInput!, eventId, subject, subjectName!, ct) : null;
+
         // 7 回答・コメント（同じトランザクション。値は返さず、監査には事実だけを書く）
         var at = now.ToUnixTimeSeconds();
         var stamp = ProfileQrService.Format(now);
         var answersChanged = await SaveAnswerRowsAsync(input.Answers, input.Comment, eventId, subject, stamp, ct);
 
         // 8 操作記録（本人・種別・内容のハッシュだけ。値が変わらなくても記録する）と監査（内容・名前は書かない）。参加状態の版は進めない。
+        // 代理は Actor＝管理者・Subject＝対象者・Reason＝理由・結果＝変わった件数（再送で同じ値を返すため）。
         db.RegistrationOperations.Add(new RegistrationOperation
         {
-            Id = key, EventId = eventId, ActorId = actor, SubjectId = subject, PhaseId = phase.Id, Kind = "Answers", Reason = "",
-            At = stamp, RequestHash = hash, ResultJson = "[]"
+            Id = key, EventId = eventId, ActorId = actor, SubjectId = subject, PhaseId = phase.Id, Kind = "Answers", Reason = proxyInput?.Reason ?? "",
+            At = stamp, RequestHash = hash, ResultJson = proxy ? JsonSerializer.Serialize(new ProxyAnswersStored(answersChanged), ResultOptions) : "[]"
         });
         var n = 0;
-        if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = AnswersAction, EntityId = eventId, At = at });
+        if (proxy)
+        {
+            // 9 代理：値が変わったときは本人宛の通知（Kind=Answers・変更者の表示名つき）を同じコミットで必ず積み、積めなければ全体を巻き戻す。省略する経路はない。
+            // 値が1つも変わらない要求は本人の回答に変化が無いので、通知・監査を書かない（操作記録だけ。本人の回答だけの更新と同じ）。
+            if (answersChanged > 0)
+            {
+                var queued = await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Answers, key, subject, "", now, ct, proxyBy: actorName);
+                if (!queued) throw new Abort(new(EventEntryStatus.Conflict, Code: "notifyUnavailable"));
+                db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = ProxyAnswersAction, EntityId = eventId, At = at, Detail = proxyDetail });
+            }
+        }
+        else if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = AnswersAction, EntityId = eventId, At = at });
         if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = CommentAction, EntityId = eventId, At = at });
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
-        return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null);
+        return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null, AnswersChanged: answersChanged);
     }
+
+    // 代理の回答更新：expectedAt の照合（不一致は全体を拒否）と、監査 Detail の組立て（書込み前の値から）。Detail は対象者の表示名・理由（100字）・変わった設問ごとに
+    // YES/NOは「前→後」（固定語だけ。想定外の保存値は「不明」）、自由記述は「更新」だけ。メール・利用者ID・自由記述の本文は書かない。設問は表示順。
+    async Task<string> ProxyAnswersDetailAsync(ProxyAnswersInput input, string eventId, string subject, string subjectName, CancellationToken ct)
+    {
+        var ids = input.Answers.Select(a => a.QuestionId).ToArray();
+        var current = await db.EventQuestionAnswers.AsNoTracking().Where(a => a.UserId == subject && ids.Contains(a.QuestionId))
+            .Select(a => new { a.QuestionId, a.Value, a.UpdatedAt }).ToDictionaryAsync(a => a.QuestionId, StringComparer.Ordinal, ct);
+        var mismatched = input.Answers.Where(a => (current.TryGetValue(a.QuestionId, out var c) ? c.UpdatedAt : "") != a.ExpectedAt).Select(a => a.QuestionId).ToArray();
+        if (mismatched.Length > 0) throw new Abort(new(EventEntryStatus.Conflict, Code: "answerChanged", QuestionIds: mismatched));
+        var questions = await EventEntryQuestions.Active(db, eventId).Where(q => ids.Contains(q.Id)).OrderBy(q => q.SortOrder).ThenBy(q => q.Id)
+            .Select(q => new { q.Id, q.Text, q.Type }).ToListAsync(ct);
+        var sent = input.Answers.ToDictionary(a => a.QuestionId, a => a.Value, StringComparer.Ordinal);
+        var parts = new List<string> { "代理更新：対象＝" + subjectName, "理由＝" + AuditDetailText.Reason(input.Reason) };
+        foreach (var q in questions)
+        {
+            var before = current.TryGetValue(q.Id, out var c) ? c.Value ?? "" : "";
+            if (before == sent[q.Id]) continue;
+            var name = AuditDetailText.Name(q.Text, "（無題）");
+            parts.Add(q.Type == "YesNo" ? name + "：" + YesNoLabel(before) + "→" + YesNoLabel(sent[q.Id]) : name + "（自由記述）：更新");
+        }
+        return AuditDetailText.Summary([.. parts]);
+    }
+
+    static string YesNoLabel(string value) => value switch { "" => "未回答", "YES" => "YES", "NO" => "NO", _ => "不明" };
 
     // コメントのみの投稿のRequestHash（64桁。CommentOperations の CHECK）。種別を含め、本文を束縛する。
     static string CommentHash(EventCommentInput i) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("post\n" + i.Comment)));

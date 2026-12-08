@@ -261,7 +261,7 @@ namespace Sem.Web.Data.Migrations
 
                             t.HasCheckConstraint("CK_BusinessNotifications_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
 
-                            t.HasCheckConstraint("CK_BusinessNotifications_Kind", "\"Kind\" IN ('Register','Release')");
+                            t.HasCheckConstraint("CK_BusinessNotifications_Kind", "\"Kind\" IN ('Register','Release','Answers')");
 
                             t.HasCheckConstraint("CK_BusinessNotifications_Sent", "(\"Status\"='Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\"<>'Sent' AND \"SentAt\" IS NULL)");
 

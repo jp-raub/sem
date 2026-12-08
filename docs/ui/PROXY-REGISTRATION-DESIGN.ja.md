@@ -1,4 +1,4 @@
-# 管理者による代理登録・代理の回答更新の設計（設計＋PR①〜③実装済み）
+# 管理者による代理登録・代理の回答更新の設計（設計＋PR①〜④実装済み）
 
 ## 位置づけ
 
@@ -181,7 +181,7 @@
 | 管理者の解除（現状あり） | 【SEM】演奏登録を解除しました：{イベント名} | **操作者の表示名を追加**：「**{操作者の表示名}** さん（管理者）が解除しました」。現状の理由つき文面は維持（既存の解除は理由を出している。代理の登録・回答更新とは扱いが違う点はQ4-bで揃えるか確認） |
 
 - **暗号化payloadの印**：`BusinessMailOutbox.Payload`（暗号化JSON。DB列・migration不要）へ、後方互換の任意項目を足す（旧payloadは項目なし＝本人の通常メール）。例：`By`（操作者の表示名。制御文字除去・40字）、`Op`（`"ProxyRegister"`／`"ProxyAnswers"`／`"ProxyRelease"`）。`V` は1のまま、`Open` は項目なしを許す。**表示名は送信時ではなく積込み時の値で固定する**（のちの改名・操作者の無効化で文面が変わらない）。メール本文・件名に氏名以外の個人情報・URL・メールアドレスを入れない（既存方針）。
-- **配送上の注意**：送信側は `RegistrationOperations` の `SubjectId == 宛先`・`Kind` 一致を再確認する（`NotificationWorker.Mail.cs:106`）。**回答更新は `BusinessNotifications.Kind` のCHECKが `Register／Release` だけで、再確認の `Kind` 一致にも合わない**ため、代理の回答更新のメールを積むには「`Kind` に `Answers` を足す（新migration＝CHECKの置換＋差分記録）」か「再確認の対応表を変える」のどちらかが要る。**推奨は前者**（`BusinessNotifications.Kind` と `RegistrationOperations.Kind` を同じ語に保つ今の不変条件を崩さない）。これは**PR④の前提**で、PR①の範囲では要らない（6.3）。
+- **配送上の注意**：送信側は `RegistrationOperations` の `SubjectId == 宛先`・`Kind` 一致を再確認する（`NotificationWorker.Mail.cs:106`）。**回答更新は `BusinessNotifications.Kind` のCHECKが `Register／Release` だけで、再確認の `Kind` 一致にも合わない**ため、代理の回答更新のメールを積むには「`Kind` に `Answers` を足す（新migration＝CHECKの置換＋差分記録）」か「再確認の対応表を変える」のどちらかが要る。**推奨は前者**（`BusinessNotifications.Kind` と `RegistrationOperations.Kind` を同じ語に保つ今の不変条件を崩さない）。これは**PR④の前提**で、PR①の範囲では要らない（6.3）。**PR④で前者を実装済み**（新migration `20261208124027_AddProxyAnswersNotificationKind`。CHECKを `Register／Release／Answers` へ置換。送信側の再確認は変更なし）。
 - 配送失敗で業務を取り消さない（F11）。ただし**積込み**ができないことは別（3.4）。
 
 ### 3.3 本人への表示（代理で変更されたことが本人に分かるか）
@@ -316,7 +316,7 @@ mockに無い注意書きの追加（Q1＝Aと同じ「製品側だけ」の扱�
 | ① 準備（挙動不変）**【実装済み・ローカル検査済み】** | `RegisterCoreAsync`・`AnswersOnlyCoreAsync` を「操作者（actor）」と「対象者（subject）」を別々に受ける形へ切り出す（`subjectId` 引数）。既存APIは `s.UserId` を渡して操作者＝対象者で呼ぶ。冪等キー・`RegistrationOperations.ActorId`・監査の `ActorId` は操作者、枠・回答・参加状態・人数・曲数・兼務・メール宛先・`SubjectId` は対象者。**`RegistrationOperations` は新migration不要**（Actor≠Subject で `Register`／`Answers` を書ける）。**ただし通知は別**：`BusinessNotifications.Kind` のCHECKは `Register／Release` のみで、送信側の再確認が `Kind` 一致を見るため、**代理の回答更新のメールはPR④で `Kind` に `Answers` を足す新migrationが要る見込み**（3.2） | **既存の `Sem.EventEntry.Checks` が全て同じ結果**（回帰のみ。変更前後とも1189検査で成功） |
 | ② サーバー：候補検索・対象者の現状 **【実装済み・ローカル検査済み】** | `proxy/subjects/search`・`proxy/subject`、閲覧の監査、権限・流量（新migrationなし。件数は最大10件でページングなし＝6.1どおり。[接続書](PROXY-SUBJECT-READ-CONNECTION.ja.md)） | 権限（全体／担当／一般／他イベント）、404統一、メール非露出、閲覧監査とデデュープ |
 | ③ サーバー：代理登録 **【実装済み・ローカル検査済み】** | `proxy/registrations`、監査、**本人宛メールの強制**（payloadの代理の印・操作者の表示名・文面の分岐・積めなければ `notifyUnavailable`）、既存の解除メールへ操作者の表示名の追加（**PR③では未実施。下記**）、`DailyDigest` への影響確認（代理の登録も1件に数える＝Q10の既定を検査で確認）。実装メモ：通知の積込みは `BusinessMailOutbox.AddAsync` の1か所に集約（`proxyBy` を渡すと代理の通知）、文面の分岐は payload の `Op=ProxyRegister`・`By`（変更者の表示名）・`On`（操作日時）、`Kind` は `Register` のまま（新migrationなし。`Kind` に `Answers` を足す新migrationはPR④）。対象者のメールが無い・空は400 `subjectId`、保存メールに制御文字がある等で積めなければ409 `notifyUnavailable` | 6.4の登録系・通知の強制 |
-| ④ サーバー：代理の回答更新 | `proxy/answers`、`answerChanged`、監査（YES/NOの前後）、**回答更新の本人宛メール（`BusinessNotifications.Kind` へ `Answers` を足す新migration＝`/sem-migration`。差分記録つき）** | 6.4の回答系・通知の強制 |
+| ④ サーバー：代理の回答更新 **【実装済み・ローカル検査済み】** | `proxy/answers`、`answerChanged`、監査（YES/NOの前後）、**回答更新の本人宛メール（`BusinessNotifications.Kind` へ `Answers` を足す新migration＝`/sem-migration`。差分記録つき）**。実装メモ：回答コア（`AnswersOnlyCoreAsync`）を共有し、権限は `requireManage`、冪等キーは `pra:`（操作者・イベント・操作番号。内容のハッシュは対象者・フェーズ・理由・設問ごとの値と `expectedAt`）。`expectedAt` は通常の回答規則・参加者の判定の後、書込みの前に同じトランザクションで照合し、1つでも違えば409 `answerChanged`（不一致の設問ID）で何も保存しない。値が1つも変わらない要求は changed=0 で通知・監査を書かない（操作記録だけ。本人の回答更新と同じ）。通知は `BusinessMailOutbox.AddAsync(…, Answers, …, proxyBy)` の1か所（payload `Op=ProxyAnswers`・`By`・`On`。理由・値は載せない）。新migration `20261208124027_AddProxyAnswersNotificationKind`（[保存基盤](../storage/FOUNDATION.ja.md)） | 6.4の回答系・通知の強制 |
 | ⑤ サーバー＋UI：本人への表示 | 本人向けDTOの `proxyChanges`（種別・日時・**操作者の表示名**）、注意書き（本人は消せない） | 本人以外のDTOへ出ない、**理由・回答値が出ない**、操作者の表示名が出る |
 | ⑥ UI：タブの骨格と対象者の選択（読取のみ） | 新タブ・検索・状況の表示。**Q1承認後** | 骨格比較（`proxy` 以外が不変）、権限のない人にタブがない |
 | ⑦ UI：登録・削除 | 枠選択モーダル・理由・既存 `/releases` への接続 | 6.5 |
@@ -377,5 +377,8 @@ PR①〜⑤の順序は①→②→③→④→⑤、UI（⑥〜⑧）は②〜�
 - **実施済み**：リポジトリのコード・既存docsの読取り（行番号は取得時点の `main`）、Notion要件ページの取得（読み取りのみ）。利用者の回答（冒頭）の反映。PR①（登録コア・回答コアの切り出し。挙動不変）の実装と、ローカルでの `Sem.EventEntry.Checks`（変更前後とも1189検査で成功）・静的検査の実行。PR②（対象者の検索・現状読取）の実装と、ローカルでの `Sem.EventAdmin.Checks`・静的検査の実行。メール送信基盤（outbox・再送・24時間の期限・`Kind` のCHECK・送信側の再確認）の読取り（3.2・3.4）。
 - **実施済み（PR③）**：代理登録API（`proxy/registrations`）の実装と、ローカルでの `Sem.EventEntry.Checks`（`ProxyRegisterChecks.cs`・既存の全検査とも成功）・`Sem.Notification.Checks`（代理の通知の送信側）・`Sem.EventAdmin.Checks`・静的検査の実行。
 - **PR③で意図して見送った点**：既存の解除メール・既存 `/releases` の監査Detailへの「操作者の表示名」「対象者の表示名」の追記（6.3のPR③の行・4.2・3.2の表）。既存の解除の文面・監査の期待値を変えるため、別PRで差分を明示して行う。PR②の検索・現状読取は、メールを持たない対象者を候補・読取から除外していない（登録側で400 `subjectId` として拒否する）。UIが候補を出す前に揃えるかを決める。
-- **未実施**：PR④以降の実装、PR②・PR③のCI・実機確認・実メール、ブラウザー確認、PostgreSQLでの確認、台帳の確認、利用者の承認（Q4-b・Q4-c・Q7・Q8・Q10・Q11）。
+- **実施済み（PR④）**：代理の回答更新API（`proxy/answers`）と新migration（`BusinessNotifications.Kind` へ `Answers`）の実装と、ローカルでの `Sem.EventEntry.Checks`（`ProxyAnswersChecks.cs`・既存の全検査とも成功）・`Sem.Notification.Checks`（`Answers` の送信側・`Kind` 不一致の取消）・`Sem.EventAdmin.Checks`・`Sem.Storage.Checks`（migration前後で既存の行・索引・他のCHECK・FKが同じ）・`Sem.Hosting.Checks`・静的検査の実行。合成の一時SQLiteだけで、実DBへは適用していない。
+- **PR④で設計から変えた点**：監査Detailの並びは `代理更新：対象＝…；理由＝…；設問…` とし、理由を設問の前に置いた（設問が多いと全体1000字で末尾が「…ほかN件」に切り詰められるため、理由を必ず残す。4.1の例は理由が末尾）。上限0の Custom フェーズでも回答の更新は可（本人と同じ。5.3）。
+- **PR④の制約**：`expectedAt` は `UpdatedAt`（ミリ秒のISO文字列）との一致なので、同じミリ秒内に本人と管理者が同じ設問を更新した場合は理論上検出できない（BEGIN IMMEDIATE で書込みは直列化される）。新migrationの Down は `Kind=Answers` の行が残っていると失敗する（CHECKを戻せない。戻すなら先に該当行の扱いを決める）。
+- **未実施**：PR⑤以降の実装、PR②〜④のCI・実機確認・実メール、新migrationの実DB・PostgreSQLへの適用、ブラウザー確認、PostgreSQLでの確認、台帳の確認、利用者の承認（Q4-b・Q4-c・Q7・Q8・Q10・Q11）。
 - **未確認**：台帳にこの機能のWPがあるか／要件ページにこの機能専用のIDがあるか（F06・F07・F11の記述から導いた）。

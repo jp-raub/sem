@@ -22,5 +22,6 @@ await OwnCommentDeleteChecks.RunAsync(); // WP17 PR⑦：本人によるコメ�
 await ReleaseChecks.RunAsync();
 await ReleaseConcurrencyChecks.RunAsync();
 await ProxyRegisterChecks.RunAsync(); // 代理登録 PR③：管理者による代理登録API（本人宛メール通知の強制）
+await ProxyAnswersChecks.RunAsync(); // 代理登録 PR④：管理者による代理の回答更新API（expectedAt照合・本人宛メール通知の強制）
 await BusinessMailChecks.RunAsync(); // WP25 PR⑩：登録・解除メールの outbox（積む側。送信側は Sem.Notification.Checks）
 Console.WriteLine($"演奏登録・観覧申込み・回答だけの更新・コメントのみの投稿・コメント削除（管理者・本人）・解除API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");

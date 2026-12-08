@@ -43,6 +43,7 @@ static class BusinessMailChecks
         await ComposeAsync();
         await SendAsync();
         await ProxySendAsync();
+        await ProxyAnswersSendAsync();
         await NotConfiguredAsync();
         await RetryAsync();
         await RechecksAsync();
@@ -151,6 +152,58 @@ static class BusinessMailChecks
         Check(BusinessMailOutbox.Open(protector, Seal("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\"}")) is { Op: null, By: null }, "旧形式の payload（By・Op なし）は読める");
         Check(BusinessMailOutbox.Open(protector, Seal("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\",\"Op\":\"ProxyRegister\"}")) is null, "代理の印があって変更者名が無い payload は壊れた扱い");
         Check(BusinessMailOutbox.Open(protector, Seal("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\",\"By\":\"b\",\"Op\":\"Unknown\"}")) is null, "未知の Op は壊れた扱い（誤った文面で送らない）");
+    }
+
+    // ---- 代理の回答更新（Kind=Answers＋payload の Op=ProxyAnswers。代理登録の設計書 PR④）：操作記録の Kind（Answers）との一致確認を通り、代理用の文面で本人へ送られる。
+    // 理由・回答の値は出さない。操作記録の Kind が違えば（一致確認）送らず Cancelled。Kind と Op の組が合わない payload は送らず Failed。 ----
+    static async Task ProxyAnswersSendAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var mail = new FakeMailSender(); var w = e.NewWorker(mail: mail);
+        var ua = await e.SeedUser("qa"); var ub = await e.SeedUser("qb"); var uc = await e.SeedUser("qc");
+        async Task<string> Queue(U u, string opKind, string? by = "合成 代理管理者")
+        {
+            var id = "pra:" + Guid.NewGuid().ToString("N");
+            await e.Db(async d =>
+            {
+                d.RegistrationOperations.Add(new RegistrationOperation
+                {
+                    Id = id, EventId = Env.EventId, ActorId = e.Admin.Id, SubjectId = u.Id, PhaseId = Env.EventId + ":view", Kind = opKind, Reason = Sentinel + " 代理の理由",
+                    At = ProfileQrService.Format(e.Clock.Now), RequestHash = "h", ResultJson = "{\"changed\":1}"
+                });
+                await d.SaveChangesAsync();
+                var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId);
+                Check(await BusinessMailOutbox.AddAsync(d, Protector(e), ev, "Answers", id, u.Id, Sentinel + " 代理の理由", e.Clock.Now, CancellationToken.None, proxyBy: by), "（前提）代理の回答更新の通知を積めた");
+                await d.SaveChangesAsync();
+            });
+            return id;
+        }
+        var id = await Queue(ua, "Answers");
+        var row = await Row(e, id);
+        var p = BusinessMailOutbox.Open(Protector(e), row.ProtectedPayload);
+        Check(row.Kind == "Answers" && p is { Op: "ProxyAnswers", By: "合成 代理管理者", Reason: "" } && p.On is not null, "Kind=Answers の行・payload は代理の印（ProxyAnswers）・変更者名・操作時刻を持ち、理由の本文は持たない");
+        Check(await Run(e, w) == 1 && mail.Count == 1, "代理の回答更新の通知も既存の再確認（操作記録の Kind 一致・Subject＝宛先）を通って1通送られる");
+        var sent = mail.Calls.Single();
+        Check(sent.To == "qa@example.invalid" && sent.MessageId == SemMessageId.For("sem-business-mail", id) && sent.Subject.StartsWith("【SEM】管理者があなたの回答を更新しました：") &&
+              sent.Body.Contains("合成 代理管理者 さん（管理者）が、あなたの代わりに設問への回答を更新しました。") && sent.Body.Contains("種類：代理による回答の更新") && sent.Body.Contains("操作日時：") &&
+              !sent.Body.Contains(Sentinel) && !sent.Body.Contains("理由") && !sent.Body.Contains("http"), "代理の回答更新用の件名・本文（変更者名・種別・操作日時あり・理由なし）");
+        Check((await Row(e, id)).Status == "Sent", "Sent になる");
+        // 操作記録の Kind が通知の Kind と違う（Answers の通知に Register の操作記録）なら送らない（一致確認は壊さない）
+        var mismatch = await Queue(ub, "Register");
+        Check(await Run(e, w) == 1 && mail.Count == 1 && (await Row(e, mismatch)) is { Status: "Cancelled", Error: "Operation" }, "操作記録の Kind が Answers でなければ送らず Cancelled（Operation）");
+        // 本人の回答更新（代理でない）では Answers の通知を積まない
+        await e.Db(async d =>
+        {
+            var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId);
+            Check(!await BusinessMailOutbox.AddAsync(d, Protector(e), ev, "Answers", "ans:none", uc.Id, "", e.Clock.Now, CancellationToken.None) && !d.ChangeTracker.HasChanges(), "代理でない回答更新（変更者名なし）は Answers の通知を積まない");
+        });
+        // Kind と Op の組が合わない payload は誤った文面で送らない（Failed）
+        var protector = Protector(e);
+        var bad = await Queue(uc, "Answers");
+        var wrong = BusinessMailOutbox.Open(protector, (await Row(e, bad)).ProtectedPayload)! with { Op = "ProxyRegister" };
+        await e.Sql("UPDATE BusinessNotifications SET ProtectedPayload = {1} WHERE Id = {0}", bad, protector.Protect(System.Text.Json.JsonSerializer.Serialize(wrong)));
+        Check(await Run(e, w) == 1 && mail.Count == 1 && (await Row(e, bad)) is { Status: "Failed", Error: "Payload" }, "Kind=Answers に ProxyRegister の印（組が合わない）は送らず Failed（Payload）");
+        Check(BusinessMailOutbox.Open(protector, protector.Protect("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\",\"Op\":\"ProxyAnswers\"}")) is null, "ProxyAnswers の印があって変更者名が無い payload は壊れた扱い");
     }
 
     // ---- SMTP未設定（NotConfigured）は成功にしない：Pending のまま、試行を消費せず、期限で打ち切る ----
