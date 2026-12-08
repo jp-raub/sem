@@ -43,7 +43,7 @@ await Run(async db=>{
  await SqliteStorageInitializer.InitializeAsync(db);
  var known=db.Database.GetMigrations().ToArray();
  Check(known.First()==SqliteStorageInitializer.BaselineId,"既知baseline先頭");
- Check(known.Length==45,"旧43 migration＋通知設定拡張・監査詳細の45件を全保持");
+ Check(known.Length==46,"旧43 migration＋通知設定拡張・監査詳細・バックアップ時刻設定の46件を全保持");
  Check((await db.Database.GetAppliedMigrationsAsync()).SequenceEqual(known),"全migration適用");
  await SeedIdentity(db);
  db.RevokedAuthSessions.Add(new Sem.Web.Core.RevokedAuthSession { TokenHash=new string('a',64),UserId="synthetic-user",RevokedAt="2026-01-01T00:00:00Z" });
@@ -60,7 +60,7 @@ await Run(async db=>{
  await Execute(db,"DROP TABLE __EFMigrationsHistory");
  await SqliteStorageInitializer.InitializeAsync(db);
  Check((await db.Users.SingleAsync()).SecurityStamp=="synthetic-security-stamp","履歴なし既知baselineからstamp保持");
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==45,"既知baseline採用後の全migration");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==46,"既知baseline採用後の全migration");
  using var cmd=db.Database.GetDbConnection().CreateCommand();cmd.CommandText="SELECT COUNT(*) FROM AspNetUserPasskeys WHERE UserId='synthetic-user' AND CredentialId=X'010203' AND Data='{\"synthetic\":true}'";
  Check(Convert.ToInt64(await cmd.ExecuteScalarAsync())==1,"baseline更新でpasskeyストア保持");
 });
@@ -84,7 +84,7 @@ try{
  await Run(async db=>{
   await SqliteStorageInitializer.InitializeAsync(db);
   Check((await db.Users.SingleAsync()).Email=="synthetic@example.invalid","隔離コピー更新でメール保持");
-  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==45,"隔離コピーを最新へ更新");
+  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==46,"隔離コピーを最新へ更新");
  },"Data Source="+copy+";Pooling=False");
  var after=SHA256.HashData(await File.ReadAllBytesAsync(original));
  Check(before.SequenceEqual(after),"コピー更新が元DBを変更しない");
@@ -134,10 +134,10 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==45,"直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==46,"直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  var changed=new HashSet<string>{"table:ManualNotificationOperations","table:ServiceSettings","table:Audits"};
- Check(schemaAfter.Keys.Except(schemaBefore.Keys).SequenceEqual(new[]{"table:UserNotificationPreferences"}),"追加は新表だけ（索引・表の増減なし）");
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(new[]{"index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules","table:UserNotificationPreferences"}),"追加は新表だけ（通知設定表と、以後に追加したバックアップ時刻設定表とその索引）");
  Check(!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"既存の表・索引を失わない");
  Check(schemaBefore.Keys.Where(k=>!changed.Contains(k)).All(k=>schemaBefore[k]==schemaAfter[k]),"追加分以外のschema（索引・CHECK・FK含む）が一致");
  var dataAfter=await TableData(db,tablesBefore);
@@ -151,7 +151,7 @@ await Run(async db=>{
   var newIndexes=schemaAfter.Keys.Count(k=>k.StartsWith("index:")&&(schemaAfter[k]??"").Contains("\""+t+"\""));
   Check(oldIndexes==newIndexes,t+"の索引数を保持");
  }
- Check(FkList((await Rows(db,fkSql)).Where(r=>r[0]!="UserNotificationPreferences"))==fkBefore,"既存FK（Restrict含む）が一致");
+ Check(FkList((await Rows(db,fkSql)).Where(r=>r[0]!="UserNotificationPreferences"&&r[0]!="BackupSchedules"))==fkBefore,"既存FK（Restrict含む）が一致");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0,"外部キー違反なし");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_list('UserNotificationPreferences') WHERE \"table\"='AspNetUsers' AND \"from\"='UserId' AND on_delete='RESTRICT'")==1,"通知設定表→ユーザーはRestrict");
  Check(await Scalar(db,"SELECT COUNT(*) FROM UserNotificationPreferences")==0,"行なし＝受信（既存利用者に行を作らない）");
@@ -202,15 +202,15 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==45,"（監査）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==46,"（監査）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
- Check(schemaAfter.Keys.OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(schemaBefore.Keys.OrderBy(k=>k,StringComparer.Ordinal)),"（監査）表・索引の増減なし");
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(new[]{"index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules"})&&!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"（監査）増えたのは以後に追加したバックアップ時刻設定表とその索引だけ");
  Check(schemaBefore.Keys.Where(k=>k!="table:Audits").All(k=>schemaBefore[k]==schemaAfter[k]),"（監査）Audits以外のschemaが一致");
  Check(schemaBefore["table:Audits"]!=schemaAfter["table:Audits"]&&schemaAfter["table:Audits"].Contains("\"Detail\" TEXT")&&schemaAfter["table:Audits"].Contains("CK_Audit_Detail"),"（監査）Auditsの変更は Detail列とCHECKだけ");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t])&&dataBefore["Audits"].Length>0,"（監査）全表の既存列の行が一致（既存の監査行を含む）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM Audits WHERE Detail IS NULL")==2&&await Scalar(db,"SELECT COUNT(*) FROM Audits")==2,"（監査）既存行はDetailがNULL");
- Check(FkList(await Rows(db,fkSql))==fkBefore,"（監査）FKが一致");
+ Check(FkList((await Rows(db,fkSql)).Where(r=>r[0]!="BackupSchedules"))==fkBefore,"（監査）FKが一致");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0,"（監査）外部キー違反なし");
  Check((await Rows(db,"SELECT type FROM pragma_table_info('Audits') WHERE name='Detail' AND \"notnull\"=0")).Count()==1,"（監査）Detailはnullable TEXT");
  const string ins="INSERT INTO Audits (Id,ActorId,Action,EntityId,At,Detail) VALUES ";
@@ -227,5 +227,51 @@ await Run(async db=>{
  Check(await Scalar(db,"SELECT COUNT(*) FROM Audits WHERE At=1800000009 AND Detail IS NULL")==1,"（監査）EF経由の既存形INSERTはDetailがNULL");
  var fingerprint=await Fingerprint(db);await SqliteStorageInitializer.InitializeAsync(db);
  Check(await Fingerprint(db)==fingerprint,"（監査）更新後の再初期化で全schema・全行が不変");
+});
+// バックアップ時刻設定の表（migration AddBackupSchedule）：直前migration（AddAuditDetail）の隔離合成DBを更新し、表の追加以外が変わらないことを確認する。
+await Run(async db=>{
+ const string previous="20261206163605_AddAuditDetail";
+ db.GetService<IMigrator>().Migrate(previous);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==45,"（バックアップ時刻）更新前は直前migrationまで");
+ await SeedIdentity(db);
+ await Insert(db,"Audits",new(){["Id"]="'audit-old'",["ActorId"]="'synthetic-user'",["Action"]="'EventCreated'",["EntityId"]="'synthetic-event'",["At"]="1800000000"});
+ var schemaBefore=await SchemaMap(db);
+ var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ var dataBefore=await TableData(db,tablesBefore);
+ const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
+ var fkBefore=await Rows(db,fkSql);
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==46,"（バックアップ時刻）直前から最新へ更新");
+ var schemaAfter=await SchemaMap(db);
+ Check(schemaBefore.Keys.All(k=>schemaBefore[k]==schemaAfter[k]),"（バックアップ時刻）既存のschema（表・索引・CHECK・FK）が全て一致");
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(["index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules"]),"（バックアップ時刻）増えたのは表 BackupSchedules とその索引だけ");
+ var dataAfter=await TableData(db,tablesBefore);
+ Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t])&&dataBefore["Audits"].Length>0,"（バックアップ時刻）既存の全表の行が一致");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM BackupSchedules")==0,"（バックアップ時刻）新しい表は空（行なし＝既定値）");
+ Check(FkList((await Rows(db,fkSql)).Where(r=>r[0]!="BackupSchedules"))==FkList(fkBefore),"（バックアップ時刻）既存のFKが一致");
+ Check((await Rows(db,fkSql)).Where(r=>r[0]=="BackupSchedules").Select(r=>string.Join(",",r)).SequenceEqual(["BackupSchedules,AspNetUsers,UpdatedBy,Id,RESTRICT"]),"（バックアップ時刻）FKは利用者へRestrictだけ");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0,"（バックアップ時刻）外部キー違反なし");
+ const string ins="INSERT INTO BackupSchedules (Id,TimeOfDayMinutesJst,Version,UpdatedAt,UpdatedBy) VALUES ";
+ Check(await Rejects(db,ins+"(2,210,1,1,'synthetic-user')"),"（バックアップ時刻）Id=1以外の行を拒否");
+ Check(await Rejects(db,ins+"(1,-1,1,1,'synthetic-user')"),"（バックアップ時刻）時刻 -1 を拒否");
+ Check(await Rejects(db,ins+"(1,1440,1,1,'synthetic-user')"),"（バックアップ時刻）時刻 1440 を拒否");
+ Check(await Rejects(db,ins+"(1,210,0,1,'synthetic-user')"),"（バックアップ時刻）版0を拒否");
+ Check(await Rejects(db,ins+"(1,210,1,-1,'synthetic-user')"),"（バックアップ時刻）更新日時の負数を拒否");
+ Check(await Rejects(db,ins+"(1,210,1,1,'no-such-user')"),"（バックアップ時刻）存在しない利用者を拒否（FK）");
+ Check(await Rejects(db,ins+"(1,NULL,1,1,'synthetic-user')")&&await Rejects(db,ins+"(1,210,1,1,NULL)"),"（バックアップ時刻）NULLを拒否");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM BackupSchedules")==0,"（バックアップ時刻）拒否した行は残らない");
+ await Execute(db,ins+"(1,0,1,1,'synthetic-user')");
+ await Execute(db,"UPDATE BackupSchedules SET TimeOfDayMinutesJst=1439,Version=2 WHERE Id=1");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM BackupSchedules WHERE TimeOfDayMinutesJst=1439")==1,"（バックアップ時刻）0〜1439を許可");
+ Check(await Rejects(db,"UPDATE BackupSchedules SET TimeOfDayMinutesJst=1440 WHERE Id=1")&&await Rejects(db,"UPDATE BackupSchedules SET Version=0 WHERE Id=1"),"（バックアップ時刻）更新でも範囲外・版0を拒否");
+ Check(await Rejects(db,ins+"(1,210,1,1,'synthetic-user')"),"（バックアップ時刻）行は1つだけ（主キー）");
+ Check(await Rejects(db,"DELETE FROM AspNetUsers WHERE Id='synthetic-user'"),"（バックアップ時刻）変更者の利用者の削除はRestrict");
+ await Execute(db,"DELETE FROM BackupSchedules");
+ // 既存サービスと同じ使い方（EF経由）：モデルの既定値は 03:30（210）、Id は 1。
+ db.Set<Sem.Web.Core.BackupSchedule>().Add(new Sem.Web.Core.BackupSchedule{Version=1,UpdatedAt=1800000009,UpdatedBy="synthetic-user"});
+ await db.SaveChangesAsync();
+ Check(await Scalar(db,"SELECT COUNT(*) FROM BackupSchedules WHERE Id=1 AND TimeOfDayMinutesJst=210 AND Version=1")==1,"（バックアップ時刻）EF経由の既定は Id=1・03:30（210分）");
+ var fingerprint=await Fingerprint(db);await SqliteStorageInitializer.InitializeAsync(db);
+ Check(await Fingerprint(db)==fingerprint,"（バックアップ時刻）更新後の再初期化で全schema・全行が不変");
 });
 Console.WriteLine(JsonSerializer.Serialize(new{checks,scope="合成メモリDBの互換・保護検証。実DB・実鍵・実認証・PostgreSQLの検証ではない。"},new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));

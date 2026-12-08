@@ -24,6 +24,7 @@
       "sha256": "ebd311b7419430c0665ffb1b3616a7917b11265f38be46a1c4ff25d7893ed926",
       "models": [
         "ServiceSettings",
+        "BackupSchedule",
         "UserProfile",
         "ProfileQuestion",
         "ProfileAnswer",
@@ -34,7 +35,7 @@
         "ProfileImage"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "c6be8156c0c30db935f41303ee42a4794d1a8a700c993fe856fc9234be2a8441"
+      "outputSha256": "81c94a513babff037ec47fe11abfe46ac044773d392d927feb2d7009120de8f3"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -332,7 +333,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "4667cd54f57b8516ab7f8e726f0daa75395602a5e5b805dabe3359b8103bdab2"
+      "sha256": "e40d39d6e39135a460a9bd0c0d2b6c80cc154088817a1afba99696c781d20d06"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -795,9 +796,19 @@
       "sha256": "eb75e3938f13df05338947e2cebb703babe35e63dba7485f8ede616771a4ccfd"
     },
     {
+      "path": "Data/Migrations/20261208033409_AddBackupSchedule.Designer.cs",
+      "source": "Data/Migrations/20261208033409_AddBackupSchedule.Designer.cs",
+      "sha256": "45d73b114f6fd4b0e9167b7fc06c86cccd71b784cbba5bba42995852f362ee6f"
+    },
+    {
+      "path": "Data/Migrations/20261208033409_AddBackupSchedule.cs",
+      "source": "Data/Migrations/20261208033409_AddBackupSchedule.cs",
+      "sha256": "c24b31b88f75f56d28204c0540858718d98f9adf8a9903e35cdfcb992a018496"
+    },
+    {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "e617574a4f36a9226efd70a1fd3ccb9f801ba8e5cc1c012c21c65eef090c2d49"
+      "sha256": "5656a1e7d1a8f792551bad88e52d2af3dec1d47b868c33dff8b0cecef797b056"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -850,7 +861,8 @@
     "20261017174741_AddEventHeaderImage",
     "20261018124439_AddEventIcon",
     "20261206073847_AddNotificationPreferences",
-    "20261206163605_AddAuditDetail"
+    "20261206163605_AddAuditDetail",
+    "20261208033409_AddBackupSchedule"
   ],
   "postBaselineChanges": [
     {
@@ -878,6 +890,18 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261208033409_AddBackupSchedule",
+      "reason": "日次バックアップの実行時刻設定（設計書4章・PR3）の保存基盤。表の追加のみ（既存の表・列・行は変更しない。行なし＝既定の03:30 JST）。",
+      "added": [
+        "表 BackupSchedules（唯一の行 Id=1。TimeOfDayMinutesJst＝JSTの0時からの分で0〜1439のCHECK、Version>0（同時更新の照合）、UpdatedAt、UpdatedBy＝変更した全体管理者〔AspNetUsersへRestrict〕。既存DBには行を作らない）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

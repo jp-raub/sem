@@ -83,3 +83,14 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 - **書込み**：この変更（第1段階）自体は列と読取だけ。その後、第2〜5段階でイベント管理操作（フェーズ・概要・担当管理者・タイムテーブル〔インポート含む〕・設問・登録解除／観覧申込み削除・コメント削除・プリセット・プロフィール設問・イベント作成・システムテーマ）のサービスが、サーバー組立の短い要約を `Detail` へ書く（migrationなし）。**認証・招待・パスキー・復旧・権限などの認証系、サイト設定・通知・Push・受付・進行・利用者本人の操作は、秘密・メール・私的回答を扱いうるため意図的に書かない**（理由は [イベント監査ログ閲覧の接続](../ui/EVENT-AUDIT-CONNECTION.ja.md)）。人の受入・実機・実volumeは未実施。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddNotificationPreferences`）の隔離合成DBを更新し、`Audits` の追加列とCHECK以外のschema・全表の既存列の行が一致すること、既存行が NULL であること、CHECK（空文字・1001字を拒否、1・1000字を許可）、既存形のEF INSERTで NULL になることを確認する。`scripts/storage-source-checks.py` はmigration内容と差分記録を検査する。
+
+## バックアップ時刻設定の表（migration `AddBackupSchedule`。日次バックアップPR3）
+
+有効migrationは**46件**。この変更は**表の追加だけ**で、既存の表・列・行は変更しない（既存DBへ行も作らない。行なし＝既定の03:30 JST）。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。設計は [日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 4章、API・監査は [接続](../ui/BACKUP-SCHEDULE-CONNECTION.ja.md)。
+
+| 追加 | 内容 |
+| --- | --- |
+| 表 `BackupSchedules` | 唯一の行（CHECK `Id = 1`）。`TimeOfDayMinutesJst`（JSTの0時からの分。CHECK `0〜1439`）、`Version`（CHECK `> 0`。同時更新の照合に使う並行トークン）、`UpdatedAt`（UNIX秒。CHECK `>= 0`）、`UpdatedBy`（最後に保存した全体管理者。`AspNetUsers` へ Restrict。索引 `IX_BackupSchedules_UpdatedBy`）。 |
+
+- **行なし＝既定**：行が無い・読めないときは 03:30 JST。サイト設定（`ServiceSettings`）とは別表（版を競合させない）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddAuditDetail`）の隔離合成DBを更新し、増えたのが表 `BackupSchedules` とその索引だけで、既存のschema・全表の行・FKが一致すること、各CHECK・主キー・FK Restrict、EF経由の既定、再初期化での不変を確認する。

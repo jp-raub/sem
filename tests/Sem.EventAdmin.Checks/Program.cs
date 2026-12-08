@@ -37,5 +37,6 @@ await ManualNotificationChecks.RunAsync();
 await ManualPushModeChecks.RunAsync(); // 通知ごとのPush指定・強制送信（pushMode／forceReason）
 await EventPushRuleChecks.RunAsync();
 await ManualPushActivationChecks.RunAsync();
+await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
 await NotificationPreferenceChecks.RunAsync();
 Console.WriteLine($"イベント管理API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");
