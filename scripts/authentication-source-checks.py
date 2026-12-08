@@ -591,6 +591,24 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='EventAnswerListService.cs': continue
     assert '"evav:"' not in source_file.read_text() and 'EventAnswersViewed' not in source_file.read_text(), source_file  # 閲覧の監査を書く経路はこのサービスだけ
 assert (root/'docs/ui/EVENT-ANSWER-LIST-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AnswerListChecks.cs').exists()
+# 代理登録の対象者の検索・現状読取API（代理登録 PR②）。読み取りのPOST2本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・メールを選択／返却しない・書込みは閲覧の監査1行だけ（BEGIN IMMEDIATE）・登録／回答／参加状態へ書かない。
+px_service=(web/'Runtime/ProxySubjectService.cs').read_text()
+px_endpoints=(web/'Runtime/ProxySubjectEndpoints.cs').read_text()
+px_code=''.join(l for l in px_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+px_endpoint_code=''.join(l for l in px_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemProxySubject' in overview_reader and 'MapSemProxySubject' not in program and 'ProxySubject' not in program and 'AddScoped<ProxySubjectService>' in create_endpoints  # demoと製品Program.csには現れない
+assert px_endpoint_code.count('MapPost')==2 and all(w not in px_endpoint_code for w in ('MapGet','MapPut','MapDelete','MapPatch')) and '/proxy/subjects/search"' in px_endpoint_code and '/proxy/subject"' in px_endpoint_code and px_endpoint_code.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==2 and '"no-store"' in px_endpoint_code and 'JsonPostBoundary.ReadAsync' in px_endpoint_code and 'ProfileEditEndpoints.Session' in px_endpoint_code and 'TryEnter(kind + ":" + s.UserId' in px_endpoint_code and 'StatusCodes.Status404NotFound' in px_endpoint_code and 'BodyLimit = 32 * 1024' in px_endpoint_code
+assert 'u.IsAdmin' in px_code and 'x.Admins' in px_code and 'u.Enabled' in px_code and 'u.EmailConfirmed' in px_code and 'u.SecurityStamp == s.Stamp' in px_code and 'RevokedAuthSessions' in px_code and 'BeginTransaction(deferred: false)' in px_code and 'subjectId == s.UserId ? null' in px_code and 'CandidateMax = 10' in px_code  # 権限・対象者の条件・本人拒否は毎回DB
+assert px_code.count('db.Audits.Add(')==1 and px_code.count('new Audit')==1 and 'Action = ViewedAction, EntityId = eventId' in px_code and 'DedupeWindow = TimeSpan.FromMinutes(10)' in px_code and 'ViewedAction = "ProxySubjectViewed"' in px_code  # 書込みは閲覧の監査1行だけ（10分デデュープ）
+audit_part=px_code.split('new Audit',1)[1].split('});',1)[0]
+assert not any(w in audit_part for w in ('Email','answer','Value','subjectId','UserName'))  # 監査へメール・回答・利用者IDを書かない（表示名だけ）
+for forbidden in ('.Email','UserName','PasswordHash','Users.Add','SongParts.Add','SongParts.Remove','EventSpectators.Add','EventSpectators.Remove','EventQuestionAnswers.Add','EventQuestionAnswers.Remove','EventQuestionAnswers.Update','RegistrationOperations.Add','BusinessNotifications','ExecuteUpdate','ExecuteDelete','SqlQuery','FromSql','DateTime.Now','DateTime.UtcNow','DateTimeOffset.UtcNow','ILogger','LogInformation','LogWarning','LogError','Console.'):
+    assert forbidden not in px_code.replace('EmailConfirmed','').replace('NormalizeEmail','').replace('NormalizedEmail','') and forbidden not in px_endpoint_code, forbidden  # メール・認証情報を選ばず・登録／回答／参加状態／通知へ書かず・現在時刻はTimeProviderだけ・ログを出さない
+assert 'ProxySubjectService.ViewedAction' in au_reader  # 監査ログの表示名
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='ProxySubjectService.cs': continue
+    assert '"pxv:"' not in source_file.read_text() and 'ProxySubjectViewed' not in source_file.read_text(), source_file  # 代理の閲覧の監査を書く経路はこのサービスだけ
+assert (root/'docs/ui/PROXY-SUBJECT-READ-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/ProxySubjectChecks.cs').exists()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()

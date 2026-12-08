@@ -32,6 +32,10 @@ public sealed class EventAdminOptions
     public int AdminAssignUserPermitLimit { get; set; } = 30;
     /// <summary>担当管理者の候補検索（WP14 PR①）のユーザー別上限（暫定値）。</summary>
     public int AdminCandidateUserPermitLimit { get; set; } = 30;
+    /// <summary>代理登録の対象者の検索（PR②）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
+    public int ProxySearchUserPermitLimit { get; set; } = 30;
+    /// <summary>代理登録の対象者の現状読取（PR②）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
+    public int ProxySubjectUserPermitLimit { get; set; } = 30;
     /// <summary>管理者による演奏枠の解除・観覧申込みの削除（WP16 PR③）：ユーザー別の1窓あたりの回数。</summary>
     public int ReleaseUserPermitLimit { get; set; } = 30;
     /// <summary>全体管理権限の付与・解除（WP22 PR①）：ユーザー別の1窓あたりの回数（暫定値。権限変更は頻繁でない）。</summary>
@@ -109,6 +113,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventQuestionEditService>();
         services.AddScoped<EventAnswerListService>();
         services.AddScoped<EventAdminAssignService>();
+        services.AddScoped<ProxySubjectService>();
         services.AddScoped<EventReleaseService>();
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<AdminRoleEditService>();
