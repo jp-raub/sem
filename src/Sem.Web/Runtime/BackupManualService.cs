@@ -52,7 +52,7 @@ public sealed record BackupManualResponse(BackupManualKind Kind, BackupManualRun
 public sealed record BackupManualStatus(string State, int CooldownRemainingSeconds, BackupManualRun? LastManual);
 
 /// <summary>
-/// 手動バックアップの権限確認と監査（<c>BackupManualRun</c>）の読み書き。権限は毎回DBで確認する（全体管理者だけ）。
+/// 手動バックアップの権限確認と監査（<c>BackupManualRun</c>）の読み書き。権限は毎回DBで確認する（全体管理者、またはいずれかのイベントの担当管理者）。
 /// 監査は結果の固定語だけを <c>Detail</c> に持つ：<c>Id = "bkm:" + H(操作者|operationId)</c>、<c>EntityId = backup</c>、<c>At</c> = 完了時刻。操作番号・利用者・パス・名前は書かない。
 /// この監査行が冪等（同じ操作者・同じ操作番号の再送は再実行せず記録した結果を返す）とクールダウン（再起動をまたぐ）の根拠になる。
 /// <c>BackupManualRun</c> を書く経路はこのサービスだけ。
@@ -71,7 +71,8 @@ public sealed class BackupManualStore(ApplicationDbContext db)
             var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
                 .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
             if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return EventAdminStatus.Unauthorized;
-            return user.IsAdmin ? EventAdminStatus.Ok : EventAdminStatus.Forbidden;
+            // 全体管理者、またはいずれかのイベントの担当管理者（利用者決定QB2）。バックアップの削除・復元はこのAPIに無い。
+            return user.IsAdmin || await db.EventAdmins.AsNoTracking().AnyAsync(a => a.UserId == s.UserId, ct) ? EventAdminStatus.Ok : EventAdminStatus.Forbidden;
         }
         catch (Exception e) when (e is SqliteException or InvalidOperationException) { return EventAdminStatus.Failed; }
     }

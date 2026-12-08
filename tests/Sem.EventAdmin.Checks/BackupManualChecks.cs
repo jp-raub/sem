@@ -47,6 +47,7 @@ static class BackupManualChecks
     {
         await RunMainAsync();
         await RunConcurrencyAsync();
+        await RunManagerAsync();
         await RunDisabledAsync();
         await RunDurableAsync();
         await RunLimitsAsync();
@@ -73,7 +74,7 @@ static class BackupManualChecks
         Check(created.Code == 200, "（前提）イベントの作成");
         await h.Db(async d => { d.EventAdmins.Add(new EventAdmin { EventId = created.Json().GetProperty("id").GetString()!, UserId = manager.Id, GrantedAt = "2026-10-26T00:00:00Z" }); await d.SaveChangesAsync(); });
 
-        // ---- 認可：未認証401・限定Cookie403・失効/停止/Stamp変更401・一般/担当管理者/降格後は403。拒否では実行も記録もしない ------------------
+        // ---- 認可：未認証401・限定Cookie403・失効/停止/Stamp変更401・一般/降格後（担当なし）は403。拒否では実行も記録もしない ------------------
         Check((await anon.Get(Route)).Code == 401 && (await anon.Post(Route, Req())).Code == 401, "未認証は状態取得・実行とも401");
         foreach (var scheme in new[] { "enrollment", "recovery", "setup" })
         {
@@ -95,7 +96,7 @@ static class BackupManualChecks
         await h.Db(async d => { var u = await d.Users.SingleAsync(x => x.Id == demoted.Id); u.IsAdmin = false; await d.SaveChangesAsync(); });
         var snapshot = await RoleChecks.All(h);
         var forbidden = new List<Resp>();
-        foreach (var (who, c) in new[] { ("一般", cg), ("担当管理者", cm), ("降格後", demotedClient) })
+        foreach (var (who, c) in new[] { ("一般", cg), ("降格後", demotedClient) })
         {
             var g = await c.Get(Route); var p = await c.Post(Route, Req());
             var bad = await c.Post(Route, new { bad = 1 }); var empty = await c.Send(HttpMethod.Post, Route, "{}");
@@ -305,6 +306,50 @@ static class BackupManualChecks
         gate4.SetResult(); await WaitFor(ca, "idle");
         Check((await State(ca)).Json().GetProperty("lastManual").GetProperty("result").GetString() == "ok", "切断後も結果は状態で取れる");
     }
+
+    // 担当管理者（いずれかのイベントの担当）にも許す（利用者決定QB2）。削除APIは無い。冷却・冪等は全体で共有。
+    static async Task RunManagerAsync()
+    {
+        var fake = new FakeBackupExecutor();
+        await using var h = await Harness.StartAsync(services: s => s.AddSingleton<IBackupManualExecutor>(fake));
+        var admin = await RoleChecks.Admin(h, "bmm-admin"); var manager = await h.SeedUser("bmm-manager"); var general = await h.SeedUser("bmm-general"); var off = await h.SeedUser("bmm-off");
+        var (ca, _) = await h.Login(admin); var (cm, _) = await h.Login(manager); var (cg, _) = await h.Login(general); var (co, _) = await h.Login(off);
+        var presets = (await ca.Get("/api/ui/event-creation/editor")).Json();
+        var created = await ca.Post("/api/ui/events", new Dictionary<string, object?>
+        {
+            ["operationId"] = Guid.NewGuid().ToString(), ["title"] = "担当管理者の検査イベント", ["scheduledDate"] = "2026-12-20T19:00:00+09:00", ["opensAt"] = null, ["location"] = "合成会場",
+            ["presetVersion"] = presets.GetProperty("version").GetInt64(), ["presetIds"] = Array.Empty<string>(), ["addedParts"] = Array.Empty<object>()
+        });
+        Check(created.Code == 200, "（前提）イベントの作成");
+        await h.Db(async d =>
+        {
+            d.EventAdmins.Add(new EventAdmin { EventId = created.Json().GetProperty("id").GetString()!, UserId = manager.Id, GrantedAt = "2026-10-26T00:00:00Z" });
+            d.EventAdmins.Add(new EventAdmin { EventId = created.Json().GetProperty("id").GetString()!, UserId = off.Id, GrantedAt = "2026-10-26T00:00:00Z" });
+            await d.SaveChangesAsync();
+        });
+        // 担当管理者でなくなった（担当の行がない）利用者は拒否される。
+        await h.Db(async d => { d.EventAdmins.RemoveRange(d.EventAdmins.Where(a => a.UserId == off.Id)); await d.SaveChangesAsync(); });
+        var g = new[] { await cg.Get(Route), await cg.Post(Route, Req()), await co.Get(Route), await co.Post(Route, Req()) };
+        Check(g.All(x => x.Code == 403) && fake.Calls == 0, "一般利用者・担当でなくなった利用者は403（実行しない）");
+        Check((await anonGet(h)).Code == 401, "未認証は401");
+        var st = await State(cm);
+        Check(st.Code == 200 && St(st) == "idle", "担当管理者は状態を取得できる。実際：" + st.Body);
+        var opM = Op();
+        var r = await Run(cm, opM);
+        Check(r.Code == 200 && r.Json().GetProperty("result").GetString() == "ok" && fake.Calls == 1, "担当管理者は手動バックアップを実行できる。実際：" + r.Body);
+        var audits = await Audits(h);
+        Check(audits.Count == 1 && audits[0].ActorId == manager.Id && audits[0].Detail == "ok" && audits[0].Action == "BackupManualRun" && audits[0].EntityId == "backup" && !audits[0].Id.Contains(opM), "監査 BackupManualRun に操作者IDと結果の固定語だけが残る（操作番号・名前・パスは書かない）");
+        Check((await Run(ca)).Code == 429, "冷却は全体で共有（担当管理者の実行の直後は全体管理者も429）");
+        Eleven(h);
+        Check((await Run(cm, opM)).Code == 200 && fake.Calls == 1, "同じ操作者・同じ操作番号の再送は再実行せず記録を返す（冪等）");
+        Check((await Run(ca)).Code == 200 && fake.Calls == 2 && (await Audits(h)).Count == 2, "冷却後は全体管理者も実行でき、監査は2行");
+        // 削除APIは無い（権限があっても DELETE/PUT/PATCH は許可されない）。
+        var del = new[] { await ca.Send(HttpMethod.Delete, Route, "{}"), await cm.Send(HttpMethod.Delete, Route, "{}"), await ca.Send(HttpMethod.Delete, Route + "/manual-x", "{}"), await ca.Send(HttpMethod.Put, Route, "{}"), await ca.Send(HttpMethod.Patch, Route, "{}") };
+        foreach (var d in del) Bodies.Add(d.Body);
+        Check(del.All(x => x.Code is 404 or 405) && fake.Calls == 2, "バックアップの削除・更新のAPIは存在しない（404／405）。実際：" + string.Join(",", del.Select(x => x.Code)));
+    }
+
+    static Task<Resp> anonGet(Harness h) => h.NewClient().Get(Route);
 
     // 保存先が未構成（実行部が未登録）：固定語 disabled。何も作らず、何も書かない。
     static async Task RunDisabledAsync()
