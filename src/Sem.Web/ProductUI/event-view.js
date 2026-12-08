@@ -2230,7 +2230,7 @@ window.SemEventView=(()=>{
  // 回答（私的な内容を含む）はこのページのメモリだけ。保存せず、イベントを離れる・ページを閉じる・別の利用者へ替わると破棄する。表示は textContent だけ（検証済みの値でも HTML として挿入しない）。
  // 401／403／404／429／500・通信失敗・形式違いの200は、成功や「該当なし／未回答」に見せない。遅延した古い応答は世代番号で捨て、新しい選択へ適用しない。
  const PX_PART={performer:'演奏参加',spectator:'観覧のみ',none:'未参加'};
- const PX_INTRO='参加者の代わりに操作するための画面です。対象の参加者を探して、現在の登録パートと設問への回答を確認できます。この画面からの登録・削除・回答の更新はまだできません（次の段階で追加します）。対象の回答を表示すると、閲覧が監査に記録されます。';
+ const PX_INTRO='参加者の代わりに操作するための画面です。対象の参加者を探して、現在の登録パートと設問への回答を確認できます。パートの代理登録と登録の削除ができます（回答の更新はまだできません）。操作は理由つきで監査に記録され、本人へ通知されます。対象の回答を表示すると、閲覧が監査に記録されます。';
  const PX_NOTE_SCOPE='対象は、有効でメール確認済みの参加者です（自分自身は含みません）。メールアドレスは表示しません。メールアドレスの完全一致でも探せます。';
  const PX_MSG={throttled:'時間をおいてお試しください。',forbidden:'この操作を行う権限を確認できませんでした。もう一度ログインしてください。',query:'検索語は2〜50文字で、制御文字を含めずに入力してください。',subject:'対象の参加者を選び直してください。',unjudged:'保存済みのデータから現在の状況を判定できませんでした。',searchFail:'検索できませんでした。該当する参加者がいないとは限りません。通信状態を確認して、もう一度お試しください。',subjectFail:'現在の状況を読み込めませんでした。登録・回答がないとは限りません。通信状態を確認して、もう一度お試しください。',bad:'サーバーの応答を確認できませんでした。'};
  let px=null;
@@ -2243,7 +2243,7 @@ window.SemEventView=(()=>{
  const pxSubjectOk=(b,id)=>ckKeys(b,'displayName,maxPicks,ownPhaseSongs,phaseId,questions,selfState,slots,userId')&&b.userId===id&&pxStr(b.displayName,200)&&b.displayName!==''&&typeof b.selfState==='string'&&Object.hasOwn(PX_PART,b.selfState)&&pxStr(b.phaseId,128)&&pxInt(b.ownPhaseSongs,0,100000)&&pxInt(b.maxPicks,0,100000)&&Array.isArray(b.slots)&&b.slots.length<=2000&&b.slots.every(pxSlotOk)&&Array.isArray(b.questions)&&b.questions.length<=50&&b.questions.every(pxQuestionOk);
  // 検索語の送信前検査（サーバーと同じ範囲：trim後2〜50字・制御文字・孤立サロゲートなし）。
  const pxQueryOk=q=>{const n=[...q].length;return n>=2&&n<=50&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(q)&&!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(q);};
- function pxReset(){if(px){px.sCtl?.abort();px.rCtl?.abort();px.tab?.remove();px.pane?.remove();px=null;}}
+ function pxReset(){pxModClose(true);if(px){px.sCtl?.abort();px.rCtl?.abort();px.tab?.remove();px.pane?.remove();px=null;}}
  function pxBusy(){return !!px&&(px.searching||px.reading);}
  function pxHold(){if(!px)return false;if(pxBusy())return true;const a=document.activeElement;return !!a&&a.id==='proxy-query'&&Date.now()-px.touched<EN_IDLE;}
  function pxSnap(){const a=document.activeElement;if(!px||!a)return null;if(a.id==='proxy-query')return{sel:'#proxy-query',px:true};return null;}
@@ -2251,12 +2251,12 @@ window.SemEventView=(()=>{
   const key=options.userId+'|'+v.id;
   if(!v.canManage){pxReset();return;}
   if(!px||px.key!==key){pxReset();px={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,editing:false,songs:new Map(),query:'',touched:0,sGen:0,rGen:0,sCtl:null,rCtl:null,searching:false,reading:false,searched:false,candidates:[],searchMsg:'',searchErr:false,selectedId:null,subject:null,subjectMsg:'',subjectErr:false};}
-  const c=px;c.options=options;c.editing=!!editing;c.songs=new Map(v.timetable.rows.filter(r=>r.kind==='Song').map(r=>[r.songId,r.title]));
+  const c=px;c.options=options;c.editing=!!editing;c.v=v;c.songs=new Map(v.timetable.rows.filter(r=>r.kind==='Song').map(r=>[r.songId,r.title]));
   if(c.hidden)return;
   pxBuild(options.app);
   if(c.tab){c.tab.disabled=c.editing;if(c.editing)c.tab.title='編集中は使用できません';else c.tab.removeAttribute('title');}
   if(snap&&snap.px){const f=options.app.querySelector(snap.sel);if(f){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}
- function pxGone(c){const was=c.active,app=c.options.app;c.hidden=true;c.active=false;c.sCtl?.abort();c.rCtl?.abort();c.subject=null;c.candidates=[];c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ function pxGone(c){pxModClose(true);const was=c.active,app=c.options.app;c.hidden=true;c.active=false;c.sCtl?.abort();c.rCtl?.abort();c.subject=null;c.candidates=[];c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
  function pxUnauth(c){const o=c.options;pxReset();o.unauthorized?.();}
  function pxBuild(app){
   const c=px,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!c||!nav||!layout||c.tab?.isConnected&&c.pane?.isConnected)return;
@@ -2310,7 +2310,8 @@ window.SemEventView=(()=>{
   box.append(el('p',{id:'proxy-subject-name'},s.displayName+' さんの現在の状況'),el('p',{id:'proxy-subject-self'},'参加状態：'+PX_PART[s.selfState]),el('p',{id:'proxy-subject-picks'},'現在のフェーズで登録している曲数：'+s.ownPhaseSongs+'曲（選べる曲数の上限：'+s.maxPicks+'曲）'));
   box.append(el('h4',{},'登録しているパート'));
   if(s.slots.length===0)box.append(el('p',{id:'proxy-slots-empty'},'登録しているパートはありません。'));
-  else{const ul=el('ul',{id:'proxy-slots'});for(const x of s.slots)ul.append(el('li',{},(c.songs.get(x.songId)||'（曲名を確認できません）')+' / '+x.partName));box.append(ul);}
+  else{const ul=el('ul',{id:'proxy-slots'});for(const x of s.slots){const li=el('li',{},(c.songs.get(x.songId)||'（曲名を確認できません）')+' / '+x.partName+' '),del=el('button',{type:'button',class:'compact danger','data-proxy-release':x.slotId},'削除');if(c.editing)del.disabled=true;del.onclick=()=>pxRelOpen(x.slotId);li.append(del);ul.append(li);}box.append(ul);}
+  {const can=pxCanRegister(c),reg=el('button',{type:'button',id:'proxy-register'},'＋ パートを代理登録');if(c.editing||!can)reg.disabled=true;reg.onclick=()=>pxRegOpen();box.append(reg);if(!can&&!c.editing)box.append(el('p',{class:'tiny muted',id:'proxy-register-note'},'現在は代理登録を受け付けていません（受付中のフェーズではないか、選べる曲数が0です）。登録の削除はできます。'));}
   box.append(el('h4',{},'設問への回答'));
   if(s.questions.length===0)box.append(el('p',{id:'proxy-questions-empty'},'使用中の設問はありません。'));
   else{const ul=el('ul',{id:'proxy-questions'});for(const q of s.questions){const li=el('li',{'data-answered':String(q.value!=='')});li.append(el('strong',{},q.text),el('span',{class:'tiny muted'},q.required?'（必須）':'（任意）'),el('br'),el('span',{class:'proxy-answer'},pxAnswer(q)));ul.append(li);}box.append(ul);}
@@ -2331,6 +2332,135 @@ window.SemEventView=(()=>{
   const sec=el('div',{id:'proxy-search-box'});sec.append(el('h3',{},'1. 対象の参加者'),form,status,list);
   pane.replaceChildren(el('h2',{},'代理登録'),el('p',{class:'tiny muted',id:'proxy-intro'},PX_INTRO),el('p',{class:'tiny muted',id:'proxy-scope'},PX_NOTE_SCOPE),sec,pxSubjectNodes(c));
   if(keep){const f=pane.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});if(pos&&f.setSelectionRange)f.setSelectionRange(pos[0],pos[1]);c.touched=t;}}}
+  // ---- 代理登録・登録の削除（代理登録の設計書 6.3 PR⑦）。選んだ対象者の現状の「[＋ パートを代理登録]」「[削除]」から、確認ダイアログ（#dialog）で理由を入れて送る。 ----
+ // 登録＝POST /proxy/registrations（operationId・subjectId・phaseId・reason・slotIds。本人へ通知を強制。積めなければ409 notifyUnavailableで何も保存しない）。
+ // 削除＝既存 POST /releases（1まとまり・枠1つ。表の登録者＝画面が見ていた対象者）。回答の更新はこのPRに無い（次のPR）。
+ // 成功は応答を検査してから表示する。一部だけ・0件の登録、すでに解除済みは「成功」と表示せず、結果の一覧を示す。結果不明（通信失敗・5xx・形式違いの200）は同じoperationId・同じ内容でだけ再送できる（内容は固定する）。
+ // 理由・選択はこのモーダルのメモリと入力欄だけに置き、端末ストレージ・URL・console・DOM属性へ出さない。表示文は textContent だけで挿入する。
+ let pxModal=null;
+ const PX_ERR={reason:'理由を1〜500文字で入力してください。',pick:'登録するパートを選んでください。',pickMax:'一度に登録できるのは100パートまでです。',none:'登録できる空きパートがありません。'};
+ const PX_RES={registered:'登録しました',taken:'他の人が先に確保していました（登録していません）',already:'すでに対象の参加者の登録です（変更なし）',unavailable:'枠が無効です。曲またはパートが削除された可能性があります（登録していません）'};
+ // 画面（詳細の最新）で空いている枠。曲の並び（タイムテーブルの順）でまとめる。実際の可否はサーバーが最終判断する（先に取られたら taken）。
+ function pxFreeSlots(c){const v=c.v;if(!v||!Array.isArray(v.slots))return [];const defs=new Map((v.definitions||[]).map(d=>[d.id,d.name])),rank=new Map([...c.songs.keys()].map((id,i)=>[id,i]));
+  return v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string'&&rank.has(s.songId)).sort((a,b)=>rank.get(a.songId)-rank.get(b.songId)).map(s=>({slotId:s.id,songId:s.songId,title:c.songs.get(s.songId),partName:defs.get(s.definitionId)||'パート'}));}
+ const pxCanRegister=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.maxPicks!==0;
+ function pxRegOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
+  const s=c.subject;c.options.notice('パートを代理登録','');
+  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='register';pxModFill(pxModal);}
+ function pxRelOpen(slotId){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
+  const s=c.subject,x=s.slots.find(y=>y.slotId===slotId);if(!x)return;c.options.notice('登録を削除','');
+  pxModal={ctx:c,kind:'release',verb:'削除',subjectId:s.userId,name:s.displayName,slot:x,label:(c.songs.get(x.songId)||'（曲名を確認できません）')+' / '+x.partName,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='release';pxModFill(pxModal);}
+ // 再描画の前に入力欄の値をモーダルの状態へ戻す（選択・理由を失わない）。
+ function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
+ // 今回の選択で増える曲数が残りを超えるときの案内（送信は止めない＝サーバーが最終判断）。
+ function pxModLimit(m){const n=document.querySelector('#proxy-reg-limit');if(!n||m.kind!=='register')return;const songs=new Set();for(const x of m.free)if(m.picked.has(x.slotId)&&!m.own.has(x.songId))songs.add(x.songId);
+  const left=Math.max(0,m.remaining);n.textContent='このフェーズで選べる曲数は残り'+left+'曲です。'+(songs.size>left?'今回の選択は新しい曲が'+songs.size+'曲あり、上限を超えます（送信すると、超える場合は全件登録されません）。':'');n.className=songs.size>left?'tiny error':'tiny muted';}
+ function pxModFill(m){
+  const d=document.querySelector('#dialog');if(pxModal!==m||!d?.open)return;pxModKeep(m);
+  const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
+  document.querySelector('#modal-error').textContent=m.error;
+  cancel.onclick=()=>{if(!m.busy)d.close();};
+  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':'登録を削除';
+  let focus=null;
+  if(m.result){
+   nodes.push(el('h3',{id:'proxy-result-title',role:'status'},m.result.title));
+   if(m.result.rows.length){const ul=el('ul',{id:'proxy-result-rows'});for(const r of m.result.rows)ul.append(el('li',{'data-status':r.status},r.label+'：'+r.text));nodes.push(ul);}
+   nodes.push(el('p',{class:'notice',id:'proxy-result-note'},m.result.note));
+   submit.textContent='閉じる';cancel.hidden=true;}
+  else if(m.stale){nodes.push(el('h3',{},m.name+' さん'),el('p',{class:'notice'},m.verb+'は実行していません。'));submit.textContent='閉じる';cancel.hidden=true;}
+  else{
+   nodes.push(el('h3',{},m.name+' さん'));
+   if(m.kind==='register'){
+    nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。理由の本文は本人への通知に含まれません（監査には記録されます）。'));
+    if(!m.free.length)nodes.push(el('p',{id:'proxy-pick-empty',class:'error'},PX_ERR.none));
+    else{
+     const box=el('fieldset',{id:'proxy-pick-list'});box.append(el('legend',{},'登録するパート（空きのあるパート）'));
+     const bySong=new Map();for(const x of m.free){if(!bySong.has(x.songId))bySong.set(x.songId,{title:x.title,parts:[]});bySong.get(x.songId).parts.push(x);}
+     for(const g of bySong.values()){const row=el('div',{class:'proxy-pick-song'});row.append(el('strong',{},g.title));
+      for(const x of g.parts){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',value:x.slotId,name:'ProxySlot'});cb.checked=m.picked.has(x.slotId);if(m.busy||m.locked)cb.disabled=true;cb.onchange=()=>{if(pxModal!==m)return;pxModKeep(m);pxModLimit(m);};l.append(cb,x.partName);row.append(l);}
+      box.append(row);}
+     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));focus=m.unknown?null:'#proxy-pick-list input';}
+   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
+   const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
+   if(m.kind==='release')focus=m.unknown?null:'#proxy-reason';
+   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
+  }
+  body.replaceChildren(...nodes);pxModLimit(m);
+  submit.disabled=m.busy||(m.kind==='register'&&!m.result&&!m.stale&&!m.free.length);cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));
+  if(focus&&!m.busy)body.querySelector(focus)?.focus();}
+ function pxModSubmit(){
+  const m=pxModal;if(!m||m.busy)return;
+  if(m.result||m.stale){document.querySelector('#dialog').close();return;}
+  pxModKeep(m);
+  const v=rlReason(m.reason);if(v.error){m.error=v.error;pxModFill(m);document.querySelector('#proxy-reason')?.focus();return;}
+  if(m.kind==='register'){const n=m.free.filter(x=>m.picked.has(x.slotId)).length;if(n<1){m.error=PX_ERR.pick;pxModFill(m);return;}if(n>100){m.error=PX_ERR.pickMax;pxModFill(m);return;}}
+  pxModRun(m,v.reason);}
+ const pxIntOk=v=>Number.isSafeInteger(v)&&v>=0;
+ // 登録の成功応答：要求した枠がちょうど1回ずつ・許された状態語だけ・集計が一致（名前・メール・理由は含まれない）。
+ function pxRegOk(b,op,subjectId,slotIds){
+  if(!ckKeys(b,'maxPicks,operationId,ownPhaseSongs,registered,results,spectatorConverted,subjectId')||b.operationId!==op||b.subjectId!==subjectId||!Array.isArray(b.results)||b.results.length!==slotIds.length||!pxIntOk(b.registered)||!pxIntOk(b.ownPhaseSongs)||!pxIntOk(b.maxPicks)||typeof b.spectatorConverted!=='boolean')return false;
+  const want=new Set(slotIds),seen=new Set();let n=0;
+  for(const x of b.results){if(!ckKeys(x,'slotId,status')||!want.has(x.slotId)||seen.has(x.slotId)||!Object.hasOwn(PX_RES,x.status))return false;seen.add(x.slotId);if(x.status==='registered')n++;}
+  return n===b.registered;}
+ function pxRelOk(b,op,slotId){
+  if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.removed!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
+  const x=b.results[0];if(!ckKeys(x,'kind,slotId,status')||x.kind!=='slot'||x.slotId!==slotId||!['released','already'].includes(x.status))return false;
+  return b.released===(x.status==='released'?1:0);}
+ async function pxModRun(m,reason){
+  const c=m.ctx;if(px!==c||pxModal!==m)return;
+  const slotIds=m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
+  // 内容（対象者・フェーズ・理由・枠）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
+  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const op=m.op,verb=m.verb;m.error='';m.busy=true;pxModFill(m);
+  const payload=m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
+  const r=await pxPost(c,m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
+  if(px!==c||pxModal!==m)return;
+  m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
+  if(st===200&&(m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
+  if(st===401){pxUnauth(c);return;}
+  const stop=(text,o)=>{m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.error=text+verb+'は実行していません。';if(o?.stale)m.stale=true;if(o?.refresh)m.refresh=true;if(o?.deselect)m.deselect=true;pxModFill(m);};
+  if(st===404){m.dead=true;stop('イベントがないか、代理登録の権限がありません。',{stale:true});return;}
+  if(st===403){stop(PX_MSG.forbidden);return;}
+  if(st===429){stop(PX_MSG.throttled);return;}
+  if(st===422){stop(PX_MSG.unjudged,{stale:true});return;}
+  if(st===400){if(code==='reason')stop(PX_ERR.reason);else if(code==='subjectId')stop(PX_MSG.subject,{stale:true,deselect:true});else stop('入力を受け付けられませんでした。');return;}
+  if(st===409&&code==='notifyUnavailable'){stop('本人へ通知できないため、変更しませんでした。',{stale:true});return;}
+  if(st===409&&code==='phaseChanged'){stop('受付中のフェーズが変わりました。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
+  if(st===409&&code==='phaseClosed'){stop('現在は代理登録を受け付けていません。',{stale:true,refresh:true});return;}
+  if(st===409&&code==='assignmentChanged'){stop('登録の状況が変わっています。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
+  if(st===409&&code==='pickLimit'){const k=['maxPicks','currentSongs','requestedSongs'].every(x=>pxIntOk(b[x]));stop('このフェーズで選べる曲数を超えます。'+(k?'（上限'+b.maxPicks+'曲・登録済み'+b.currentSongs+'曲・今回'+b.requestedSongs+'曲）':''));return;}
+  if(st===409&&code==='compatibility'){stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。');return;}
+  if(st===409&&code==='capacity'){stop('参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&code==='operationId'){stop('この操作番号は別の内容で使用済みです。もう一度お試しください。');return;}
+  // 通信失敗・5xx・形式違いの200・未知のコード：実行されたか分からない。入力を固定し、同じ操作番号・同じ内容でだけ再送する。
+  m.unknown=true;m.locked=true;m.error=(st===500?'サーバーでエラーが発生しました。':st===0?'通信できませんでした。':'サーバーの応答を確認できませんでした。')+verb+'が実行されたかどうかを確認できません。もう一度押すと同じ操作番号で再送します（二重には'+verb+'されません）。';pxModFill(m);}
+ function pxModDone(m,b,slotIds){
+  m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.refresh=true;
+  if(m.kind==='release'){
+   if(b.released===1){toast('登録を削除しました。本人へ通知されます');pxModClose();return;}
+   m.result={title:'すでに解除されています（変更はありません）',rows:[],note:'本人への通知は送られていません。'};pxModFill(m);return;}
+  const label=new Map(m.free.map(x=>[x.slotId,x.title+' / '+x.partName]));
+  if(b.registered===slotIds.length){toast('代理で登録しました。本人へ通知されます'+(b.spectatorConverted?'（観覧のみから演奏へ切り替わりました）':''));pxModClose();return;}
+  m.result={title:b.registered>0?b.registered+'件を登録しました。一部は登録できませんでした':'登録できませんでした（変更はありません）',rows:b.results.map(x=>({status:x.status,label:label.get(x.slotId)||'（枠）',text:PX_RES[x.status]})),note:(b.registered>0?'登録できた分は本人へ通知されます。':'本人への通知は送られていません。')+(b.spectatorConverted?'観覧のみの申込みは演奏へ切り替わりました。':'')};
+  pxModFill(m);}
+ // 閉じる。作業が反映された・状況が変わったときは、対象者の現状を読み直し、イベント詳細も取り直す。権限を失ったときはタブを閉じる。
+ function pxModClose(quiet){
+  const m=pxModal;pxModal=null;if(!m)return;
+  m.ctl.abort();
+  const d=document.querySelector('#dialog'),cancel=document.querySelector('#cancel'),submit=document.querySelector('#modal-submit');
+  if(d){delete d.dataset.proxyEdit;if(d.open)d.close();}
+  if(cancel){cancel.onclick=null;cancel.disabled=false;}if(submit)submit.disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');
+  if(quiet)return;
+  const c=m.ctx;if(px!==c||c.hidden)return;
+  if(m.dead){pxGone(c);c.options.overviewSaved?.();return;}
+  if(m.deselect){c.selectedId=null;c.subject=null;c.subjectErr=true;c.subjectMsg=PX_MSG.subject;pxPaint();}
+  else if(m.refresh&&c.selectedId!==null)pxSelect(c.selectedId);
+  if(m.refresh)c.options.overviewSaved?.();
+  (document.querySelector('#proxy-register:not([disabled])')||document.querySelector('[data-proxy-release]:not([disabled])')||c.pane?.querySelector('#proxy-query'))?.focus();}
  window.addEventListener('pagehide',()=>pxReset());
  window.addEventListener('hashchange',()=>{if(px&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(px.eventId))pxReset();});
  // ---- 管理者の受付取消（WP19 PR⑩）。チェックインタブの受付済み行の「受付を取消」から POST /api/ui/events/{id}/receptions/cancel へ接続する。 ----
@@ -2567,5 +2697,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||bkHold()||pxHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||bkHold()||pxHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,proxySubmit:pxModSubmit,closeProxy:pxModClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();
