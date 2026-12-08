@@ -72,6 +72,10 @@ public sealed class EventAdminOptions
     public int ManualPushActivationUserPermitLimit { get; set; } = 30;
     /// <summary>日次バックアップの実行時刻設定の読取・保存：ユーザー別の1窓あたりの回数（暫定値。読取と保存は別の枠。IPは既存の sem-event-admin／読取政策）。</summary>
     public int BackupScheduleUserPermitLimit { get; set; } = 30;
+    /// <summary>手動バックアップ（PR5）の状態取得・実行：ユーザー別の1窓あたりの回数（暫定値。読取と実行は別の枠。実行は別に10分のクールダウンがある）。</summary>
+    public int BackupManualUserPermitLimit { get; set; } = 30;
+    /// <summary>手動バックアップの実行要求が完了を待つ時間（暫定値）。超えたら 202 running を返し、実行は続く（結果はGETで取る）。</summary>
+    public TimeSpan BackupManualWait { get; set; } = TimeSpan.FromSeconds(5);
     /// <summary>本人の通知オプトアウトの保存：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int NotificationPreferenceUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
@@ -119,6 +123,9 @@ public static class EventCreationEndpoints
         services.AddScoped<EventPushRuleService>();
         services.AddScoped<ManualPushActivationService>();
         services.AddScoped<BackupScheduleService>();
+        // 手動バックアップ（PR5）。実行部（IBackupManualExecutor）は未登録＝無効（Program.csはPR4まで登録しない）。
+        services.AddScoped<BackupManualStore>();
+        services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<NotificationPreferenceService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
@@ -154,6 +161,8 @@ public static class EventCreationEndpoints
         app.MapSemManualPushActivation();
         // 日次バックアップの実行時刻設定（PR3）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupSchedule();
+        // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
+        app.MapSemBackupManual();
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemThemes();
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。

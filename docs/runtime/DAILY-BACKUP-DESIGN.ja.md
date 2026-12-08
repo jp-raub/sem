@@ -446,7 +446,7 @@ R1・R2 は同じ「復元コア」（`Sem.Hosting` の部品）を使う【設�
 | PR2（実装記録：[DAILY-BACKUP-PR2.ja.md](DAILY-BACKUP-PR2.ja.md)） | **保持（7回分＋手動の枠）**：`BackupRetention`（自動7件・手動別枠3件・残骸／リンク／形式外に触れない・最新保護・削除失敗の記録）。`BackupRunner` の成功後に `backup.lock` 保持のまま実行。`failed-attempts-limit` は含めない | `Sem.Hosting.Checks`（8・9） | なし |
 | PR3 | **時刻設定**：新しい表と migration（`/sem-migration`、差分記録）、`GET／POST /api/ui/admin/backup-schedule`、監査 | Storage・API の検査（5） | なし（画面は PR6） |
 | PR4 | **自動実行**：`BackupWorker`（60秒周期、4.4 の判定、追いつき） | `Sem.Hosting.Checks`（4・7） | なし |
-| PR5 | **手動バックアップ API**：`GET／POST /api/ui/admin/backups`、受付列、`cooldown`、監査 | API の検査（6・7・11） | なし（画面は PR6） |
+| PR5（実装記録：[BACKUP-MANUAL-CONNECTION.ja.md](../ui/BACKUP-MANUAL-CONNECTION.ja.md)） | **手動バックアップ API**：`GET／POST /api/ui/admin/backup-runs`（状態と実行。保持中の一覧を含む `/backups` はPR2の保持が入ってから）、受付（1件・合流）、`cooldown`、監査 `BackupManualRun`。実行部は未登録＝`disabled`（登録はPR4） | API の検査（6・7・11）：`tests/Sem.EventAdmin.Checks/BackupManualChecks.cs` | なし（画面は PR6） |
 | PR6 | **画面**（時刻設定・手動実行・一覧・結果）。**置き場所を利用者と決めてから**（15章 Q3） | 集中ブラウザー検査（新設または `SEM_FOCUSED_SERVICE_SETTINGS` への追加） | 利用者と検討後 |
 | PR7 | **復元 第1段階**：復元コアと `--host-operator restore-backup`、配置・復元の手順書、合成 restore drill を必須CIへ | `Sem.Hosting.Checks`（12・14） | なし |
 | PR8 | **配置文書**：`/backup` マウントの追加手順、運用側の責任（NAS 外退避・暗号化）、実機 restore drill の手順と頻度 | docs の静的検査。実機は利用者作業 | なし |
