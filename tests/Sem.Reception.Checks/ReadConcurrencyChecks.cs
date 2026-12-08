@@ -10,6 +10,15 @@ static class ReadConcurrencyChecks
 {
     const int Parallel = 20;
 
+    /// <summary>失敗時の診断：応答の状態コードごとの件数と、200以外の応答本文（最大3件。合成データのエラー文言だけ）。</summary>
+    static string Diagnose(IEnumerable<Resp> responses)
+    {
+        var list = responses.ToArray();
+        var byCode = string.Join(",", list.GroupBy(r => (int)r.Status).OrderBy(g => g.Key).Select(g => $"{g.Key}x{g.Count()}"));
+        var bodies = string.Join(" | ", list.Where(r => r.Code != 200).Select(r => r.Body.Length > 200 ? r.Body[..200] : r.Body).Take(3));
+        return $"状態={byCode}" + (bodies.Length > 0 ? $"・失敗応答={bodies}" : "");
+    }
+
     public static async Task RunAsync()
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -25,14 +34,19 @@ static class ReadConcurrencyChecks
         var op = ReadSeeds.Op();
         var same = await Task.WhenAll(Enumerable.Range(0, Parallel).Select(_ => ReadSeeds.Read(m, E, op, token)));
         var ids = same.Where(r => r.Code == 200).Select(r => r.Json().GetProperty("readId").GetString()).Distinct().ToArray();
-        Check(same.All(r => r.Code == 200) && ids.Length == 1 && await h.Db(async d => await d.EventQrReads.CountAsync()) == 1 && await h.Db(async d => await d.EventQrOperations.CountAsync(x => x.Kind == "Read")) == 1 &&
-              await h.Db(async d => await d.Audits.CountAsync(x => x.Action == "CheckinQrRead")) == 1, "同じ操作番号の同時送信は読取1件・監査1行・全員が同じ readId");
+        var sameReads = await h.Db(async d => await d.EventQrReads.CountAsync()); var sameOps = await h.Db(async d => await d.EventQrOperations.CountAsync(x => x.Kind == "Read"));
+        var sameAudits = await h.Db(async d => await d.Audits.CountAsync(x => x.Action == "CheckinQrRead"));
+        Check(same.All(r => r.Code == 200) && ids.Length == 1 && sameReads == 1 && sameOps == 1 && sameAudits == 1,
+              $"同じ操作番号の同時送信は読取1件・監査1行・全員が同じ readId（{Diagnose(same)}／readId種類={ids.Length}・読取={sameReads}・操作記録={sameOps}・監査={sameAudits}）");
 
         // 別々の操作番号の同時送信：件数どおり記録される（受付状態は変わらない）
         var receptionBefore = await ReadSeeds.Reception(h);
         var many = await Task.WhenAll(Enumerable.Range(0, Parallel).Select(_ => ReadSeeds.Read(m, E, ReadSeeds.Op(), token)));
-        Check(many.All(r => r.Code == 200) && many.Select(r => r.Json().GetProperty("readId").GetString()).Distinct().Count() == Parallel &&
-              await h.Db(async d => await d.EventQrReads.CountAsync()) == 1 + Parallel && receptionBefore == await ReadSeeds.Reception(h), "別々の操作番号は同時でも全件記録され、受付状態は変わらない");
+        // 間欠失敗の原因が分かるよう、失敗時は各要求の状態・失敗応答の本文・DBの件数を検査名へ出す（検査の条件は変えない）。
+        var manyIds = many.Where(r => r.Code == 200).Select(r => r.Json().GetProperty("readId").GetString()).Distinct().Count();
+        var manyReads = await h.Db(async d => await d.EventQrReads.CountAsync()); var receptionAfter = await ReadSeeds.Reception(h);
+        Check(many.All(r => r.Code == 200) && manyIds == Parallel && manyReads == 1 + Parallel && receptionBefore == receptionAfter,
+              $"別々の操作番号は同時でも全件記録され、受付状態は変わらない（{Diagnose(many)}／readId種類={manyIds}/{Parallel}・読取={manyReads}/{1 + Parallel}・受付状態の変化={(receptionBefore == receptionAfter ? "なし" : "あり")}）");
 
         // 読取と再発行の同時実行：成功した読取の行はすべて、その時点で有効だったQR（版1）。旧トークンは再発行の完了後に必ず404
         var reads = Enumerable.Range(0, Parallel).Select(_ => ReadSeeds.Read(m, E, ReadSeeds.Op(), token)).ToArray();
