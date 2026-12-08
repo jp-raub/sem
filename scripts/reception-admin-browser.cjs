@@ -222,6 +222,8 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  await page.keyboard.press('ArrowRight');
  check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'messages'), '右矢印でチェックインの次（参加者への通知）へ移る');
  await page.keyboard.press('ArrowRight');
+ check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'proxy'), '右矢印で参加者への通知の次（代理登録。製品側の末尾タブ）へ移る');
+ await page.keyboard.press('ArrowRight');
  check((await vis()).main && await page.evaluate(() => document.activeElement.dataset.eventTab === 'main'), '右矢印で最後のタブから先頭のタブへ戻る');
  await page.locator(TAB).click(); await page.waitForTimeout(500); g0 = rxGets.length;
  await page.locator('[data-event-tab="roster"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(300);
