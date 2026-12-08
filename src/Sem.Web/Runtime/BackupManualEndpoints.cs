@@ -9,7 +9,7 @@ namespace Sem.Web.Runtime;
 /// 手動バックアップのAPI（PR5。UIは未接続）。実認証モード（<c>MapSemEventCreation</c> 経由）だけに登録され、demoには存在しない。
 /// <c>GET /api/ui/admin/backup-runs</c>＝{state（disabled／idle／running）, cooldownRemainingSeconds, lastManual（null または {result, at, name, bytes, seconds}）}、
 /// <c>POST /api/ui/admin/backup-runs</c>＝{operationId} → 200 completed（ok）／202 running／409 busy／429 cooldown／503 disabled・unavailable／500 failed。
-/// 全体管理者だけ（担当管理者・一般は403、未認証は401、限定セッションは403）。権限は入力検査（400）より先に確認する。
+/// 全体管理者、またはいずれかのイベントの担当管理者（一般は403、未認証は401、限定セッションは403）。削除APIは無い。権限は入力検査（400）より先に確認する。
 /// 応答・監査は固定語・時刻・バイト数・所要秒・手動の名前形式の名前だけで、パス・例外本文・利用者・操作番号を含めない。成功（ok）は検証済みのときだけ。
 /// </summary>
 public static class BackupManualEndpoints
@@ -17,7 +17,7 @@ public static class BackupManualEndpoints
     public const string Route = "/api/ui/admin/backup-runs";
     public const int BodyLimit = 512;
     const string Unauthenticated = "ログインしてください。";
-    const string NotAdmin = "手動でバックアップを取れるのは全体管理者だけです。";
+    const string NotAdmin = "手動でバックアップを取れるのは管理者だけです。";
     const string Throttled = "時間をおいてお試しください。";
     const string Failed = "バックアップを作成できませんでした。時間をおいて再度お試しください。";
     const string Busy = "別のバックアップを実行中です。終わってから再度お試しください。";
