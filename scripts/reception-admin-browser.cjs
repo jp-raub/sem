@@ -140,7 +140,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  check(await page.locator(TAB).count() === 1 && await page.locator(PANE).count() === 1, '担当管理者（全体管理者でない）：タブとパネルを出す');
  await page.waitForTimeout(500);
  check(rxGets.length === g0, 'タブを開くまで受付一覧のAPIは呼ばない（開いていない管理者は取得しない）');
- const tabInfo = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="checkin"]'), p = document.querySelector('[data-ops-pane="checkin"]'); const nav = t.parentElement; return { text: t.textContent, role: t.getAttribute('role'), sel: t.getAttribute('aria-selected'), ctl: t.getAttribute('aria-controls') === p.id, label: p.getAttribute('aria-labelledby') === t.id, hidden: p.hidden, last: nav.lastElementChild.dataset.opsTab === 'messages' && nav.lastElementChild.previousElementSibling === t, nav: nav.className, after: document.querySelector('.event-layout').nextElementSibling === p }; });
+ const tabInfo = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="checkin"]'), p = document.querySelector('[data-ops-pane="checkin"]'); const nav = t.parentElement; return { text: t.textContent, role: t.getAttribute('role'), sel: t.getAttribute('aria-selected'), ctl: t.getAttribute('aria-controls') === p.id, label: p.getAttribute('aria-labelledby') === t.id, hidden: p.hidden, last: t.nextElementSibling?.dataset.opsTab === 'messages', nav: nav.className, after: document.querySelector('.event-layout').nextElementSibling === p }; });
  check(tabInfo.text === 'チェックイン' && tabInfo.role === 'tab' && tabInfo.sel === 'false' && tabInfo.ctl && tabInfo.label && tabInfo.hidden && tabInfo.last && tabInfo.after && /event-tabs/.test(tabInfo.nav), 'タブの骨格：mockと同じ data-ops-tab・文言「チェックイン」・role=tab・aria連携・パネルは .event-layout の直後で初期は非表示');
  asAdmin(); run('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?', E, ME); await reload(NAME);
  check(await page.locator(TAB).count() === 1 && await page.locator('#edit-event').count() === 1, '全体管理者（担当でなくても）：タブを出す');
@@ -214,11 +214,11 @@ async function body({ page, context, reference, base, check, appearanceReady, da
 
  // ---- 5 タブ操作：他のタブと排他・キーボード・状態はメモリだけ ----
  const vis = () => page.evaluate(() => ({ main: !document.querySelector('.event-layout').hidden, roster: !document.querySelector('.roster-panel').hidden, checkin: !!document.querySelector('[data-ops-pane="checkin"]') && !document.querySelector('[data-ops-pane="checkin"]').hidden, sel: [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => b.getAttribute('aria-selected')).join() }));
- check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: false, checkin: true, sel: 'false,false,true,false' }), 'チェックインのタブを開いている間は、イベント・参加者名簿のパネルを隠す');
+ check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: false, checkin: true, sel: 'false,false,true,false,false' }), 'チェックインのタブを開いている間は、イベント・参加者名簿のパネルを隠す');
  await page.locator('[data-event-tab="roster"]').click();
- check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: true, checkin: false, sel: 'false,true,false,false' }), '参加者名簿へ切り替えるとチェックインのパネルを隠す');
+ check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: true, checkin: false, sel: 'false,true,false,false,false' }), '参加者名簿へ切り替えるとチェックインのパネルを隠す');
  await page.locator('[data-event-tab="roster"]').focus(); await page.keyboard.press('ArrowRight');
- check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: false, checkin: true, sel: 'false,false,true,false' }) && await page.evaluate(() => document.activeElement.dataset.opsTab === 'checkin'), 'キーボード（右矢印）で名簿からチェックインのタブへ移れる');
+ check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: false, checkin: true, sel: 'false,false,true,false,false' }) && await page.evaluate(() => document.activeElement.dataset.opsTab === 'checkin'), 'キーボード（右矢印）で名簿からチェックインのタブへ移れる');
  await page.keyboard.press('ArrowRight');
  check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'messages'), '右矢印でチェックインの次（参加者への通知）へ移る');
  await page.keyboard.press('ArrowRight');
