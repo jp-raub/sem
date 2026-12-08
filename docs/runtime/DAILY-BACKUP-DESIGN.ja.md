@@ -450,7 +450,7 @@ R1・R2 は同じ「復元コア」（`Sem.Hosting` の部品）を使う【設�
 | PR5（実装記録：[BACKUP-MANUAL-CONNECTION.ja.md](../ui/BACKUP-MANUAL-CONNECTION.ja.md)） | **手動バックアップ API**：`GET／POST /api/ui/admin/backup-runs`（状態と実行。保持中の一覧を含む `/backups` はPR2の保持が入ってから）、受付（1件・合流）、`cooldown`、監査 `BackupManualRun`。実行部は未登録＝`disabled`（登録はPR4） | API の検査（6・7・11）：`tests/Sem.EventAdmin.Checks/BackupManualChecks.cs` | なし（画面は PR6） |
 | PR6 | **画面**（時刻設定・手動実行・一覧・結果）。**置き場所を利用者と決めてから**（15章 Q3） | 集中ブラウザー検査（新設または `SEM_FOCUSED_SERVICE_SETTINGS` への追加） | 利用者と検討後 |
 | PR7（実装記録：[DAILY-BACKUP-PR7.ja.md](DAILY-BACKUP-PR7.ja.md)） | **復元 第1段階**：復元コア（`BackupRestorer`）と `--host-operator restore-backup --list／--check／--confirm`（名前は各フラグの値）、`pre-restore-*` の退避・SecurityStamp 更新・未送信配信の抑止・監査・巻き戻し、合成 restore drill を必須CIへ。配置・復元の手順書は PR8 | `Sem.Hosting.Checks`（12・14）：`BackupRestoreChecks.cs` | なし |
-| PR8 | **配置文書**：`/backup` マウントの追加手順、運用側の責任（NAS 外退避・暗号化）、実機 restore drill の手順と頻度 | docs の静的検査。実機は利用者作業 | なし |
+| PR8（実装記録：[DAILY-BACKUP-DEPLOY.ja.md](DAILY-BACKUP-DEPLOY.ja.md)） | **配置文書**：`/backup` マウントの追加手順、運用側の責任（NAS 外退避・暗号化）、実機 restore drill の手順と頻度 | docs の静的検査。実機は利用者作業 | なし |
 | PR9以降 | **復元 第2段階（Web UI）**：予約 API（再認証）→起動時適用→画面。条件（10.4）を満たしてから、API と画面を分けて2PR | 13章-13、集中ブラウザー検査 | 利用者と検討後 |
 
 - 順序の考え方：PR1〜PR2 は他に依存しない土台。PR3〜PR5 は API まで。画面（PR6）は置き場所が決まり次第で、PR3・PR5 の API が先に揃っていれば1PRで接続できる。復元は作成・保持が揃ってから。
