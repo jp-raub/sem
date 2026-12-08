@@ -31,7 +31,7 @@ public static class BackupManualEndpoints
         {
             try { await Read(c, store, coordinator); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
-        }).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
+        }).RequireRateLimiting(EventCreationEndpoints.BackupStatePolicy);
         app.MapPost(Route, async (HttpContext c, BackupManualStore store, BackupManualCoordinator coordinator, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         {
             try { await Run(c, store, coordinator, antiforgery, settings); }

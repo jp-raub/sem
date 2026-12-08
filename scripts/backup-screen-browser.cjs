@@ -136,6 +136,9 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(!/localhost|https?:|\/|[A-Za-z]:\\|@example/.test(await page.locator(PANE).evaluate(e => e.innerText.replace(/\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{2}\/\d{2}/g, '').replace(/\d+\/\d+/g, ''))), '画面にパス・URL・メールを出さない');
  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
  check(calls.schedGet === 1 && calls.runsGet === 1, 'タブの切替・再選択では取り直さない');
+ await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.stats, #new-event, table'); await page.evaluate(e => { location.hash = '#/events/' + e; }, E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(300);
+ check(await page.locator(TAB).count() === 1 && calls.runsGet === 1, 'イベント詳細を開き直しても状態は読み直さない（イベント系の読取の窓を使わない。同じページの間はメモリで使い回す）');
+ await openTab(); await page.waitForSelector('#backup-time'); // 以降は時刻の保存の検査のため、時刻（GET）を読み直してタブを開いておく
  lap('表示');
 
  // ---- 4 時刻の保存（実サーバー・合成DB） ----

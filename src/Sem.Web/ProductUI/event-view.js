@@ -2016,7 +2016,9 @@ window.SemEventView=(()=>{
  const BK_RETENTION='自動バックアップは直近7回分を保管し、古いものは自動で整理されます。手動バックアップは作成から180日で自動的に期限切れになります。この画面から削除・復元はできません。';
  const BK_THROTTLE='操作が多すぎます。しばらく待ってからもう一度お試しください。',BK_FAIL='通信できませんでした。通信状態を確認して、もう一度お試しください。';
  const BK_CONFLICT='他の管理者が先に変更しました。最新の設定を読み込み直しました。内容を確認して、もう一度保存してください。';
- let bk=null,bkTick=0;
+ let bk=null,bkTick=0,bkSess=null;
+ // 状態の取得結果（タブの可否・状態・冷却）は、同じ利用者の間はこのページの中（メモリだけ。Web Storage には置かない）で使い回し、イベント詳細を開き直すたびには読まない。
+ // 取り直すのは、ページの再読み込み・別の利用者・失効（401）・実行中（running）だったとき・再読み込みボタン・手動実行／状態の再確認のときだけ。権限は実行・時刻APIがその都度サーバーで確認する。
  const bkInt=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
  const bkWord=v=>typeof v==='string'&&Object.hasOwn(BK_WORDS,v);
  const bkManualOk=m=>ckKeys(m,'at,bytes,name,result,seconds')&&bkInt(m.at,0,4102444800)&&(m.name===null||typeof m.name==='string'&&m.name.length<=100)&&(m.bytes===null||bkInt(m.bytes,0,Number.MAX_SAFE_INTEGER))&&(m.seconds===null||Number.isFinite(m.seconds)&&m.seconds>=0&&m.seconds<=86400)&&bkWord(m.result);
@@ -2034,13 +2036,13 @@ window.SemEventView=(()=>{
    if(body!==undefined){const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};init.method='POST';init.headers={'Content-Type':'application/json','X-CSRF-TOKEN':j.token};init.body=JSON.stringify(body);}
    const res=await fetch(path,init);let parsed=null;try{const t=await res.text();parsed=t.length<=65536?JSON.parse(t):null;}catch{parsed=null;}return{status:res.status,body:parsed};
   }catch{return{status:0};}}
- function bkReset(){clearInterval(bkTick);bkTick=0;if(bk){bk.controller.abort();clearInterval(bk.poll);bk.tab?.remove();bk.pane?.remove();bk=null;}}
+ function bkReset(drop){clearInterval(bkTick);bkTick=0;if(bk){bkSess=drop||!(bk.hidden||bk.runs&&bk.runs.state!=='running')?null:{user:bk.user,hidden:bk.hidden,runs:bk.runs,cooldownUntil:bk.cooldownUntil};bk.controller.abort();clearInterval(bk.poll);bk.tab?.remove();bk.pane?.remove();bk=null;}}
  function bkHold(){if(!bk)return false;if(bk.runBusy||bk.schedBusy)return true;const a=document.activeElement;return !!a&&a.id==='backup-time'&&Date.now()-bk.touched<EN_IDLE;}
  function bkSnap(){const a=document.activeElement;if(!bk||!a||a.id!=='backup-time')return null;return{sel:'#backup-time',bk:true};}
  function bkMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){bkReset();return;}
-  if(!bk||bk.key!==key){bkReset();bk={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,runs:null,probing:false,probeError:false,controller:new AbortController(),poll:0,polls:0,stale:false,sched:null,schedState:'idle',timeDraft:null,schedOp:null,schedBusy:false,schedNote:'',schedKind:'',runBusy:false,runOp:null,runNote:'',runKind:'',cooldownUntil:0,touched:0,loadedSched:false};}
+  if(!bk||bk.key!==key){bkReset();const hit=bkSess&&bkSess.user===options.userId?bkSess:null;bk={key,user:options.userId,eventId:v.id,options,tab:null,pane:null,active:false,hidden:hit?hit.hidden:false,runs:hit?hit.runs:null,probing:false,probeError:false,controller:new AbortController(),poll:0,polls:0,stale:false,sched:null,schedState:'idle',timeDraft:null,schedOp:null,schedBusy:false,schedNote:'',schedKind:'',runBusy:false,runOp:null,runNote:'',runKind:'',cooldownUntil:hit?hit.cooldownUntil:0,touched:0,loadedSched:false};}
   const c=bk;c.options=options;if(c.hidden)return;
   if(c.runs===null&&!c.probing&&!c.probeError)bkProbe();
   if(c.runs!==null||c.probeError){bkBuild(options.app);if(snap&&snap.bk){const f=options.app.querySelector(snap.sel);if(f){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}}
@@ -2049,7 +2051,7 @@ window.SemEventView=(()=>{
   const c=bk;if(!c||c.probing)return;c.probing=true;c.probeError=false;
   const r=await bkFetch('/api/ui/admin/backup-runs',undefined,c.controller.signal);
   if(bk!==c)return;c.probing=false;
-  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403||r.status===404){bkGone(c);return;}
   if(r.status===200&&bkRunsOk(r.body)){if(r.body.state==='disabled'){bkGone(c);return;}bkApply(c,r.body);}
   else c.probeError=true;
@@ -2062,7 +2064,7 @@ window.SemEventView=(()=>{
   await bkRefresh(c,true);},3000);}
  async function bkRefresh(c,quiet){
   const r=await bkFetch('/api/ui/admin/backup-runs',undefined,c.controller.signal);if(bk!==c)return;
-  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403||r.status===404){bkGone(c);return;}
   if(r.status===200&&bkRunsOk(r.body)&&r.body.state!=='disabled'){const was=c.runs?.state;bkApply(c,r.body);c.stale=false;if(was==='running'&&r.body.state==='idle'){const m=r.body.lastManual;c.runNote=m&&m.result==='ok'?'バックアップを作成しました（検証済み）。':'バックアップは完了しましたが、成功を確認できませんでした：'+(m?BK_WORDS[m.result]:'結果の記録がありません')+'。';c.runKind=m&&m.result==='ok'?'ok':'error';}bkPaint();return;}
   if(!quiet){c.runNote='状態を確認できませんでした。通信状態を確認して、もう一度お試しください。';c.runKind='error';bkPaint();}}
@@ -2083,7 +2085,7 @@ window.SemEventView=(()=>{
  async function bkLoadSchedule(){
   const c=bk;if(!c||c.schedState==='loading')return;c.loadedSched=true;c.schedState='loading';bkPaint();
   const r=await bkFetch('/api/ui/admin/backup-schedule',undefined,c.controller.signal);if(bk!==c)return;
-  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403){c.schedState='forbidden';}
   else if(r.status===200&&bkSchedOk(r.body)){c.sched=r.body;c.schedState='ready';c.timeDraft=null;}
   else{c.schedState='error';c.loadedSched=false;}
@@ -2145,7 +2147,7 @@ window.SemEventView=(()=>{
   const r=await bkFetch('/api/ui/admin/backup-schedule',{operationId:op.id,expectedVersion:op.version,timeOfDayMinutesJst:minutes},c.controller.signal);
   if(bk!==c)return;c.schedBusy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
   if(r.status===200&&bkSchedOk(b)&&b.timeOfDayMinutesJst===minutes){c.sched=b;c.timeDraft=null;c.schedOp=null;c.schedNote='保存しました（'+bkHm(minutes)+' JST）。次回の自動実行から反映されます。';c.schedKind='ok';bkPaint();toast('バックアップの実行時刻を保存しました');return;}
-  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403){c.schedState='forbidden';c.sched=null;c.schedOp=null;bkPaint();return;}
   if(r.status===409&&code==='version'){c.schedOp=null;await bkLoadSchedule();if(bk===c){c.schedNote=BK_CONFLICT;c.schedKind='error';c.timeDraft=bkHm(minutes);bkPaint();}return;}
   if(r.status===409){c.schedOp=null;c.schedNote='操作番号が重複しました。保存していません。もう一度「時刻を保存」を押してください（新しい操作番号を使います）。';c.schedKind='error';bkPaint();return;}
@@ -2160,7 +2162,7 @@ window.SemEventView=(()=>{
   const r=await bkFetch('/api/ui/admin/backup-runs',{operationId:op},c.controller.signal);
   if(bk!==c)return;c.runBusy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
   const done=(note,kind)=>{c.runOp=null;c.runNote=note;c.runKind=kind;bkPaint();};
-  if(r.status===401){const o=c.options;bkReset();o.unauthorized?.();return;}
+  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403||r.status===404){bkGone(c);return;}
   if(r.status===200&&bkDoneOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:b.bytes,name:b.name,result:b.result,seconds:b.seconds}};c.cooldownUntil=Date.now()+600000;done('バックアップを作成しました（検証済み）。次の手動バックアップは10分後からです。','ok');toast('バックアップを作成しました');return;}
   if(r.status===202&&ckKeys(b,'state')&&b.state==='running'){c.runOp=null;c.runs={...c.runs,state:'running'};c.runNote='バックアップを実行しています。完了すると結果が表示されます。画面を離れても実行は続きます。';c.runKind='';bkWatch(c);bkPaint();return;}

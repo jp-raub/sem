@@ -416,6 +416,14 @@ static class BackupManualChecks
             for (var i = 0; i < 4; i++) codes.Add((await Run(c)).Code);
             Check(codes[0] == 200 && codes.Count(x => x == 429) >= 1, "IP別の流量制限（既存の sem-event-admin）。実際：" + string.Join(",", codes));
         }
+        await using (var limited = await Harness.StartAsync(o => o.IpPermitLimit = 3, services: s => s.AddSingleton<IBackupManualExecutor>(new FakeBackupExecutor())))
+        {
+            var a = await RoleChecks.Admin(limited, "bml-ipr"); var (c, _) = await limited.Login(a);
+            var reads = new List<int>();
+            for (var i = 0; i < 5; i++) reads.Add((await State(c)).Code);
+            Check(reads.Take(3).All(x => x == 200) && reads.Skip(3).All(x => x == 429), "状態取得のIP別の流量制限（専用の sem-backup-state）。実際：" + string.Join(",", reads));
+            Check((await Run(c)).Code != 429, "状態取得の窓を使い切っても、管理系（sem-event-admin）の窓は別（実行は429にならない）");
+        }
     }
 
     // 実 BackupRunner（一時ディレクトリの合成DB・合成鍵）：手動の名前形式・verified.json・backup.lock の busy・保存先なし（unavailable）。

@@ -88,6 +88,7 @@ public sealed class EventAdminOptions
 public static class EventCreationEndpoints
 {
     public const string Policy = "sem-event-admin";
+    public const string BackupStatePolicy = "sem-backup-state";
     public const int BodyLimit = 32 * 1024;
     const string Unauthenticated = "ログインしてください。";
     const string Forbidden = "この操作はこのログイン状態では使用できません。";
@@ -132,6 +133,13 @@ public static class EventCreationEndpoints
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
             return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|event-admin",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limits.IpPermitLimit, Window = limits.Window, QueueLimit = 0 });
+        }));
+        // 手動バックアップの状態の読取は、イベント詳細の読取（sem-event-read）の窓を食わないよう、IP別の別の窓にする（管理画面のタブの可否のため、管理者がイベント詳細を開くたびに1回読まれる）。
+        services.AddRateLimiter(o => o.AddPolicy(BackupStatePolicy, c =>
+        {
+            var limits = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+            return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|backup-state",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = limits.IpPermitLimit, Window = limits.Window, QueueLimit = 0 });
         }));
         return services;
