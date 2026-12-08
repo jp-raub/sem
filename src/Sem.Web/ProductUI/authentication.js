@@ -1,5 +1,5 @@
 'use strict';
-// 固定mockのlogin section／header／dialogのDOM・CSSを採用。demo scriptやlocalStorageは実認証に使わない。
+// 固定mockのlogin section／header／dialogのDOM・CSSを採用。demo scriptやlocalStorageは実認証に使わない（例外：下の「過去ログインの目印」＝固定の真偽1つだけのヒント。認証・権限・セッションの根拠にしない）。
 (()=>{
  const $=s=>document.querySelector(s), app=$('#app'), dialog=$('#dialog');
 
@@ -39,11 +39,11 @@
  const hint=$('.help-button');hint.onclick=e=>{e.preventDefault();fieldHelp(hint);};hint.onfocus=()=>fieldHelp(hint);hint.onmouseenter=()=>fieldHelp(hint);hint.onmouseleave=hideTip;hint.onblur=hideTip;
  $('#passkey-unavailable').onclick=help;$('#login-form').onsubmit=signin;
  if(loginNotice){const n=document.createElement('p');n.id='login-notice';n.className='notice';n.setAttribute('role','status');n.textContent=loginNotice;$('#login-form').before(n);loginNotice='';}
- if(!supported()){$('#login-form button.primary').disabled=true;status('この環境ではパスキーを利用できません。対応するブラウザー・端末で開いてください。');}else startConditional();
+ if(!supported()){$('#login-form button.primary').disabled=true;status('この環境ではパスキーを利用できません。対応するブラウザー・端末で開いてください。');}else if($('#login-notice'))startConditional();else startLogin();
  }
 // メールなしログイン（conditional UI）。ログイン画面の表示中だけ、メール欄（autocomplete="username webauthn"）のパスキー候補を待機する。
 // 画面のDOM・文言は増やさない。対応しない環境・取得失敗（429・通信）・利用者の取消は静かに何もしない（成功表示も失敗表示もしない）。
-// 選ばれた署名だけ既存の login へ送る（失敗は固定文言で、待機は取り直さない。もう一度は再読み込みか従来の経路）。待機は1画面1要求で、従来の「パスキーでログイン」・画面遷移・非表示・5分経過（試行の期限）で中断し、必要なら取り直す。端末保存へ目印は残さない。
+// 選ばれた署名だけ既存の login へ送る（失敗は固定文言で、待機は取り直さない。もう一度は再読み込みか従来の経路）。待機は1画面1要求で、従来の「パスキーでログイン」・画面遷移・非表示・5分経過（試行の期限）で中断し、必要なら取り直す。端末保存の目印は下の「過去ログインの目印」だけ（固定の真偽1つ）。
  let conditional=null;
  const conditionalLife=270000;
  function stopConditional(){const c=conditional;conditional=null;if(c){clearTimeout(c.timer);c.controller.abort();}}
@@ -69,10 +69,43 @@
   }catch(error){if(token!==generation)return;status(error.message&&error.message.startsWith('操作が多すぎます')?error.message:fail);
   }finally{if(token===generation){pending=null;button.disabled=!supported();form.removeAttribute('aria-busy');}}
  }
+ // 過去ログインの目印（ヒント）。このブラウザーでパスキーログインに成功したときだけ固定値 '1' を1つ置き、次回のログイン画面で本人確認（パスキー選択）を自動で1回開始する。
+ // メール・ID・資格情報ID・時刻・セッション等は一切保存しない。認証・権限・セッションの根拠にはしない（消されても書き換えられても、署名の検証とセッションはサーバーが決める。目印があっても署名なしでは入れない）。
+ // 保存は成功時、削除は明示ログアウト成功時と自動確認が成功しなかったとき（取消・失敗・拒否。通信・429は削除しない）。保存領域が使えなければ目印なしの従来動作。
+ const hintKey='sem.passkey-hint';let autoUsed=false;
+ function hintGet(){try{return localStorage.getItem(hintKey)==='1';}catch{return false;}}
+ function hintSet(){try{localStorage.setItem(hintKey,'1');}catch{/* 保存できなければ目印なし */}}
+ function hintClear(){try{localStorage.removeItem(hintKey);}catch{/* 同上 */}}
+ // ログイン画面の表示時：目印があれば自動確認（1ページ読込につき成功までに1回）、なければ従来どおりconditional UIの待機。
+ function startLogin(){
+  if(!$('#login-form')||document.hidden)return;
+  if(!supported()||autoUsed||!hintGet()){startConditional();return;}
+  const token=generation;
+  setTimeout(()=>{if(token!==generation||!$('#login-form'))return;if(!pending&&!document.hidden&&!autoUsed)autoSignin(token);else if(!pending&&!conditional)startConditional();},0);
+ }
+ async function autoSignin(token){
+  const form=$('#login-form');if(!form)return;autoUsed=true;
+  const controller=new AbortController(),button=form.querySelector('button.primary');pending=controller;stopConditional();
+  button.disabled=true;form.setAttribute('aria-busy','true');let stage='options',done=false;
+  try{
+   const options=PublicKeyCredential.parseRequestOptionsFromJSON(await json(await post('passkey-options',{},controller.signal)));
+   stage='get';
+   const credential=await navigator.credentials.get({publicKey:options,signal:controller.signal});if(!credential)throw Error(fail);
+   stage='login';
+   await finishLogin(credential,controller,token,form);done=true;
+  }catch(error){
+   if(token!==generation)return;
+   const busy=!!error&&typeof error.message==='string'&&error.message.startsWith('操作が多すぎます');
+   if(!busy&&stage!=='options')hintClear();
+   if(busy)status(error.message);else if(stage==='login')status(fail);
+   form.elements.email.focus();
+  }finally{if(token===generation){pending=null;button.disabled=!supported();form.removeAttribute('aria-busy');if(!done)startConditional();}}
+ }
  // 署名の送信（従来のボタンとconditional UIで共通）：既存の login へ送り、セッションを確認して、成功時は従来と同じ遷移。
  async function finishLogin(credential,controller,token,form){
   const response=await post('login',{credential:JSON.stringify(credential.toJSON())},controller.signal);if(!response.ok)await json(response);
   const current=await session(controller.signal);if(!current)throw Error(fail);
+  hintSet();autoUsed=false;
   if(token!==generation)return;person=current;form.reset();window.SemNotificationView.afterLogin();if(location.hash!=='#/')location.hash='#/';else await refresh();
  }
  async function signin(event){event.preventDefault();if(pending||!supported())return;const token=generation,controller=new AbortController();pending=controller;stopConditional();const form=event.currentTarget,button=form.querySelector('button.primary');button.disabled=true;form.setAttribute('aria-busy','true');status('端末で本人確認を行ってください。');try{
@@ -81,7 +114,7 @@
   await finishLogin(credential,controller,token,form);
  }catch(error){if(token!==generation)return;status(error.name==='NotAllowedError'||error.name==='AbortError'?'本人確認を中断しました。もう一度お試しください。':error.message===fail||error.message.startsWith('操作が多すぎます')?error.message:fail);
  }finally{if(token===generation){pending=null;button.disabled=!supported();form.removeAttribute('aria-busy');startConditional();}}}
- async function logout(){if(pending)return;const controller=new AbortController(),token=generation;pending=controller;$('#logout').disabled=true;try{await window.SemNotificationView.signOut();const response=await post('logout',{},controller.signal);if(!response.ok)await json(response);if(token!==generation)return;person=null;cancel();location.hash='#/login';await refresh();}catch{if(token===generation){status('ログアウトを確認できませんでした。もう一度お試しください。');if($('#logout'))$('#logout').disabled=false;}}finally{if(token===generation)pending=null;}}
+ async function logout(){if(pending)return;const controller=new AbortController(),token=generation;pending=controller;$('#logout').disabled=true;try{await window.SemNotificationView.signOut();const response=await post('logout',{},controller.signal);if(!response.ok)await json(response);if(token!==generation)return;hintClear();person=null;cancel();location.hash='#/login';await refresh();}catch{if(token===generation){status('ログアウトを確認できませんでした。もう一度お試しください。');if($('#logout'))$('#logout').disabled=false;}}finally{if(token===generation)pending=null;}}
  let sortKey='ScheduledDate',ascending=false;
  const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function notice(title,text){closeMenu();$('#dialog-title').textContent=title;$('#dialog-body').replaceChildren();const p=document.createElement('p');p.textContent=text;$('#dialog-body').append(p);$('#modal-submit').textContent='閉じる';$('#cancel').hidden=true;$('#modal-error').textContent='';dialog.showModal();}
@@ -197,7 +230,7 @@
  function autoTick(resumed){if(!person||pending||document.hidden||window.SemAccountView.active()||window.SemAdminUsers.editing()||window.SemEventView.editing())return;if(!resumed&&Date.now()-autoAt<5000)return;if(dialog.open){if(dialog.dataset.profileId)openProfile(dialog.dataset.profileId,true);return;}if((/^#\/(events|profiles)\//.test(location.hash)||location.hash==='#/profile'||location.hash==='#/messages'||location.hash==='#/invitations/manage'||location.hash==='#/admin/users'||['#/notifications/manage','#/account/notifications','#/account/manage','#/account/passkeys','#/account/email'].includes(location.hash))&&!document.activeElement?.closest('.roster-table button,.profile-qr,.invitation-link-panel')){autoAt=Date.now();refresh(true,true);}}
  setInterval(()=>autoTick(false),7500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoTick(true);});
  // メールなしログインの待機：非表示で中断・表示へ戻ったら取り直す（ログイン画面の表示中だけ）。
- document.addEventListener('visibilitychange',()=>{if(document.hidden)stopConditional();else if(!conditional&&!pending)startConditional();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopConditional();else if(!conditional&&!pending)startLogin();});
  window.addEventListener('pagehide',()=>{window.SemProfileView.reset();window.SemProfileView.guestReset();window.SemAdminUsers.reset();window.SemAppearanceView.reset();cancel();person=null;window.SemEventView.commentActor(null);brand();header();app.replaceChildren();if(dialog.open)dialog.close();$('#dialog-title').textContent='';$('#dialog-body').replaceChildren();});
  window.SemProfileView.attach({actor:()=>person?.id??null,expired:()=>profileFailure({unauthorized:true}),reload:()=>refresh(true),dialogNotice:notice,renamed:name=>{if(person&&typeof name==='string')person.displayName=name;}});
  window.addEventListener('hashchange',refresh);window.addEventListener('pageshow',e=>{if(e.persisted)refresh();});window.addEventListener('focus',()=>{if(!pending&&!dialog.open&&!window.SemAdminUsers.editing()&&!window.SemEventView.editing()&&!window.SemRegistrationView.busy()&&!window.SemRecoveryView.busy()&&!window.SemSetupView.busy()&&!window.SemAccountView.active())refresh();});
