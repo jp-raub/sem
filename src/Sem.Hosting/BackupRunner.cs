@@ -7,10 +7,10 @@ namespace Sem.Hosting;
 
 public enum BackupKind { Auto, Manual }
 
-/// <summary>1回の実行結果。<see cref="Stage"/>は固定語（ok／unavailable／busy／space／copy／verify／mark／cancelled）。パス・例外本文は含めない。</summary>
+/// <summary>1回の実行結果。<see cref="Stage"/>は固定語（ok／unavailable／busy／failed-attempts-limit／space／copy／verify／mark／cancelled）。パス・例外本文は含めない。</summary>
 public sealed record BackupOutcome(bool Succeeded, string Stage, string? Name, long Bytes, double Seconds);
 
-public sealed record BackupRunnerOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true, long FreeSpaceMarginBytes = 64L * 1024 * 1024, int KeepAuto = 7, int KeepManual = 3);
+public sealed record BackupRunnerOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true, long FreeSpaceMarginBytes = 64L * 1024 * 1024, int KeepAuto = 7, int KeepManual = 3, int RemnantLimit = BackupRetention.DefaultRemnantLimit);
 
 /// <summary>バックアップ先の項目名（7.1の正規表現）。保持（後続PR）も同じ判定を使う。</summary>
 public static class BackupNames
@@ -41,6 +41,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     private readonly bool refuseRoot = options?.RefuseRoot ?? true;
     private readonly long margin = options?.FreeSpaceMarginBytes ?? 64L * 1024 * 1024;
     private readonly int keepAuto = options?.KeepAuto ?? BackupRetention.DefaultKeepAuto;
+    private readonly int remnantLimit = options?.RemnantLimit ?? BackupRetention.DefaultRemnantLimit;
     private readonly int keepManual = options?.KeepManual ?? BackupRetention.DefaultKeepManual;
     /// <summary>失敗注入（検査用）。保持が1件を削除する直前に、その名前で呼ぶ。</summary>
     internal Action<string>? RetentionDeleteHook { get; set; }
@@ -65,6 +66,9 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
                 // 他の実行が保存先を使用中。失敗ではないので状態・標準エラーには書かない。
                 return new(false, "busy", null, 0, Seconds(watch));
             }
+            // 残骸（検証されないまま残ったコピー）が上限に達していれば、人が確認して消すまで新しい作成をしない（設計書7.2-5）。
+            stage = "failed-attempts-limit";
+            if (BackupRetention.CountRemnants(root) >= remnantLimit) throw new InvalidOperationException();
             stage = "copy";
             var keys = SnapshotParts.ListKeyFiles(product.Authentication.KeysDirectory);
             StorageLease.RejectLinks(product.Database);
@@ -208,7 +212,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
             // 保持の最後の結果（固定語と件数）。この実行で保持をしなかった（失敗）ときは前回の記録を残す。
             if (retention is not null) lastRetention = JsonSerializer.SerializeToElement(new { kind = entry.kind, result = retention.Result, deleted = retention.Deleted, failed = retention.Failed, skipped = retention.Skipped, at = entry.at });
             failures = outcome.Succeeded ? 0 : failures + 1;
-            var remnants = Directory.EnumerateDirectories(root).Count(d => BackupNames.IsBackupName(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !BackupRetention.IsVerified(d));
+            var remnants = BackupRetention.CountRemnants(root);
             var temp = path + ".tmp";
             File.Delete(temp);
             using (var output = SnapshotParts.CreateNew(temp)) {

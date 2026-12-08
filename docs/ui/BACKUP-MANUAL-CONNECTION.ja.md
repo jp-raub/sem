@@ -4,7 +4,7 @@
 
 ## 現時点の挙動（重要）
 
-実行部（`IBackupManualExecutor`）を登録するのはPR4（`Program.cs` の起動経路。`SEM_BACKUP_DIRECTORY` が明示されたときだけ）なので、**この時点の製品では常に未構成＝ `disabled`**：`GET` は `state:"disabled"`、`POST` は 503 `disabled`。何も作らず、何も書かない（未構成を成功・待機に見せない）。PR4で `new BackupRunnerExecutor(runner)` を登録すれば、このAPIはそのまま動く。
+実行部（`IBackupManualExecutor`）を登録するのはPR4（`Program.cs` の起動経路。`SEM_BACKUP_DIRECTORY` が明示されたときだけ）なので、**この時点の製品では常に未構成＝ `disabled`**：`GET` は `state:"disabled"`、`POST` は 503 `disabled`。何も作らず、何も書かない（未構成を成功・待機に見せない）。PR4で `new BackupRunnerExecutor(runner)` を登録すれば、このAPIはそのまま動く。（PR4で登録済み：`SEM_BACKUP_DIRECTORY` が明示された実認証モードでは `AddSemBackup` が実行部を登録するので `disabled` ではなくなる。[PR4の記録](../runtime/DAILY-BACKUP-PR4.ja.md)）
 
 ## API
 

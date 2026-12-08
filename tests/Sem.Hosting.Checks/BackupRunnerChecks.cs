@@ -28,10 +28,13 @@ static partial class BackupRunnerChecks
         public BackupSettings Backup => new(Bk);
         public StringWriter Err = new();
         public BackupRunner Runner2(DateTimeOffset now, int keepAuto, int keepManual) =>
-            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now), Err, false, 1024 * 1024, keepAuto, keepManual));
-        public BackupRunner Runner(DateTimeOffset? now = null, long margin = 1024 * 1024, bool refuseRoot = false) =>
-            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now ?? DateTimeOffset.UtcNow), Err, refuseRoot, margin));
+            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now), Err, false, 1024 * 1024, keepAuto, keepManual, RemnantLimit));
+        public BackupRunner Runner(DateTimeOffset? now = null, long margin = 1024 * 1024, bool refuseRoot = false, int? remnantLimit = null) =>
+            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now ?? DateTimeOffset.UtcNow), Err, refuseRoot, margin, RemnantLimit: remnantLimit ?? RemnantLimit));
     }
+
+    // 既存の検査は残骸を何件も積んで続ける（PR1・PR2の前提）ので、failed-attempts-limit は検査ごとに無効にし、専用の検査（RemnantLimitAsync）で確かめる。
+    const int RemnantLimit = int.MaxValue;
 
     static string Root = "";
     static readonly UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -95,6 +98,7 @@ static partial class BackupRunnerChecks
             await BusySource();
             await Isolation();
             await RetentionAsync(); // 日次バックアップPR2：保持
+            await RemnantLimitAsync(); // 日次バックアップPR4：failed-attempts-limit
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
         Console.WriteLine($"バックアップ作成・検証部品 {checks}検査: 成功（合成DB／鍵のみ）");
     }

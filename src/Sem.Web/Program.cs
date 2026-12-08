@@ -17,9 +17,11 @@ if (args.Length > 0 && args[0] == "--host-operator") {
     Environment.ExitCode = await HostOperator.RunAsync(args[1..], Environment.GetEnvironmentVariable, Console.Out, Console.Error); return;
 }
 ProductSettings? product;
+BackupSettings? backup;
 ProductStorage? storage;
 try {
     product = ProductSettings.Load(Environment.GetEnvironmentVariable);
+    backup = BackupSettings.Load(Environment.GetEnvironmentVariable, product); // 未設定なら null＝バックアップ機能なし。demoで設定があれば混在として拒否
     storage = product is null ? null : await ProductStorage.OpenAsync(product);
 } catch (Exception) {
     Console.Error.WriteLine("SEM_PRODUCT_STARTUP_REJECTED"); Environment.ExitCode = 1; return;
@@ -34,6 +36,7 @@ if (product is not null) {
     builder.Services.AddSemMail(product.Mail);
     builder.Services.AddSemEventReads();
     builder.Services.AddSemProfileEdit();
+    builder.Services.AddSemBackup(product, backup); // 保存先が明示されたときだけ、自動実行と手動の実行部を登録
 }
 var app = builder.Build();
 if (product is not null) {
