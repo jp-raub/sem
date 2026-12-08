@@ -1,6 +1,6 @@
 # 保管一覧の読取APIの接続
 
-全体管理者と担当管理者（いずれかのイベントの担当）が、**保管中のバックアップの一覧と、自動バックアップの最後の成功／失敗**を読むAPI。設計は [日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 8.2（`GET /api/ui/admin/backups`）。**この接続はAPI（サーバー）のみ**で、画面は別PR（[BACKUP-SCREEN-CONNECTION](BACKUP-SCREEN-CONNECTION.ja.md) の「未接続」の解消）。`wwwroot`・`Program.cs`・migration・`model-provenance.json` は変更しない。**実DB・実鍵・実volumeには触れていない**（検査は合成DB・一時ディレクトリの合成コピーだけ）。
+全体管理者と担当管理者（いずれかのイベントの担当）が、**保管中のバックアップの一覧と、自動バックアップの最後の成功／失敗**を読むAPI。設計は [日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 8.2（`GET /api/ui/admin/backups`）。**この接続はAPI（サーバー）のみ**。画面への接続は [BACKUP-SCREEN-CONNECTION](BACKUP-SCREEN-CONNECTION.ja.md)（接続済み）。`wwwroot`・`Program.cs`・migration・`model-provenance.json` は変更しない。**実DB・実鍵・実volumeには触れていない**（検査は合成DB・一時ディレクトリの合成コピーだけ）。
 
 ## API
 
