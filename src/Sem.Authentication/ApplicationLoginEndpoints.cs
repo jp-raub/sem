@@ -213,10 +213,20 @@ public static class ApplicationLoginEndpoints
         if (isOptions)
         {
             var email = value.ToLowerInvariant();
+            // 宛先の有無・状態（未登録・無効・メール未確認・パスキー未登録）を応答の形・状態・Cookieから推測させない。
+            // どの場合も「ユーザー検索1回＋標準のoptions発行1回（パスキー一覧の読取を含む）」を通り、同じ形の200を返す。
+            // 実際の拒否は最終のloginの共通本文だけで行う。有効・確認済みで鍵がある宛先だけが本物のallowCredentialsを返し、
+            // それ以外は宛先から決定的に作る擬似資格情報（LoginDecoy。署名は検証されず、loginは必ず失敗する）に置き換える。
             var owner = await users.FindByEmailAsync(email);
-            if (owner is not { Enabled: true, EmailConfirmed: true })
-                throw new ValidationException("ログインできませんでした。");
-            var options = await signin.MakePasskeyRequestOptionsAsync(owner);
+            var decoy = context.RequestServices.GetRequiredService<LoginDecoy>();
+            var eligible = owner is { Enabled: true, EmailConfirmed: true };
+            var options = await signin.MakePasskeyRequestOptionsAsync(eligible ? owner : new ApplicationUser { Id = decoy.UserId(email) });
+            using (var standard = JsonDocument.Parse(options))
+            {
+                if (!eligible || !standard.RootElement.TryGetProperty("allowCredentials", out var allowed) ||
+                    allowed.ValueKind != JsonValueKind.Array || allowed.GetArrayLength() == 0)
+                    options = decoy.WithDecoyCredentials(options, email);
+            }
             using var requestOptions = JsonDocument.Parse(options);
             var attempts = context.RequestServices.GetRequiredService<LoginAttemptStore>();
             var token = attempts.Issue(requestOptions.RootElement.GetProperty("challenge").GetString()!);

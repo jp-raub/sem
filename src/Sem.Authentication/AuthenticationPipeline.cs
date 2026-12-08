@@ -33,6 +33,7 @@ public static class AuthenticationPipeline
         services.AddSingleton(settings);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<LoginAttemptStore>();
+        services.AddSingleton<LoginDecoy>();
         services.AddOptions<DiscoverableLoginOptions>();
         // 招待登録。暗号検証は標準Identity（IdentityPasskeyEnrollment）が既定。検査用の固定実装は製品へ登録しない。
         services.AddOptions<JoinOptions>();

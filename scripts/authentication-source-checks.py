@@ -2106,7 +2106,13 @@ assert 'MakePasskeyRequestOptionsAsync(null)' in _el_branch and 'FindByEmail' no
 assert 'EnumerateObject().Any()' in _el_branch and 'ReadSingleStringProperty' not in _el_branch  # 本文は空のオブジェクトだけ・入力を読まない
 assert 'IssueDiscoverable(' in _el_branch and 'DateTime' not in _el_branch and 'Console.' not in _el_ep  # 時刻はTimeProvider（台帳）だけ
 assert 'fixedAction == DiscoverableAction' in _el_ep and 'fixedAction ?? context.Request.RouteValues' in _el_ep  # 専用ルートだけから到達（{action}経由では来ない）
-assert _el_ep.count('PasskeySignInAsync')==1 and 'MakePasskeyRequestOptionsAsync(owner)' in _el_ep and 'FindByEmailAsync(email)' in _el_ep  # 送信は既存のlogin・メール指定は不変
+assert _el_ep.count('PasskeySignInAsync')==1 and 'MakePasskeyRequestOptionsAsync(eligible ? owner :' in _el_ep and 'FindByEmailAsync(email)' in _el_ep  # 送信は既存のlogin・メール指定は不変
+# メール指定のlogin-options：宛先の有無・状態で拒否（400）せず、共通の形の応答にする（擬似の許可資格情報。検証・照合は足さない）
+_el_opt=_el_ep.split('if (isOptions)',1)[1].split('var attemptsForLogin',1)[0]
+_el_decoy=(root/'src/Sem.Authentication/LoginDecoy.cs').read_text()
+assert 'throw new ValidationException' not in _el_opt and 'FindByEmailAsync(email)' in _el_opt and 'attempts.Issue(' in _el_opt and 'WithDecoyCredentials(' in _el_opt  # 宛先で拒否しない・全宛先が試行台帳（メール指定の区画）を使う
+assert 'Diagnose("options-issued", "completed")' in _el_opt and _el_opt.count('Diagnose(')==1 and 'email' not in _el_opt.split('Diagnose(',1)[1]  # 診断は固定語だけ（宛先・状態で変えない）
+assert 'IKeyManager' in _el_decoy and 'HMACSHA256' in _el_decoy and 'Random' not in _el_decoy and 'Console.' not in _el_decoy and 'ILogger' not in _el_decoy and 'AddSingleton<LoginDecoy>' in _el_pipe  # 既存のデータ保護鍵リング由来・乱数ではなく決定的・ログに出さない
 assert 'DiscoverableLoginPolicy' in _el_pipe and '"/api/auth/" + ApplicationLoginEndpoints.DiscoverableAction' in _el_pipe and 'RequireRateLimiting(DiscoverableLoginPolicy)' in _el_pipe and _el_pipe.count('RequireRateLimiting(LoginPolicy)')==2  # 流量の区画を分ける・既存の2経路は不変
 assert 'AddOptions<DiscoverableLoginOptions>' in _el_pipe and 'IpPermitLimit' in _el_opts
 assert 'DiscoverableCapacity' in _el_store and 'DiscoverablePerIpCapacity' in _el_store and 'const int Capacity = 4096' in _el_store and not _rre.search(r'DateTime(Offset)?\.(Utc)?Now',_el_store) and 'clock.GetUtcNow()' in _el_store  # 区画・容量・IP別・時刻はclockだけ
