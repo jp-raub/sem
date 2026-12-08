@@ -99,6 +99,7 @@ static partial class BackupRunnerChecks
             await Isolation();
             await RetentionAsync(); // 日次バックアップPR2：保持
             await RemnantLimitAsync(); // 日次バックアップPR4：failed-attempts-limit
+            await RestoreAsync(); // 日次バックアップPR7：復元 第1段階（--host-operator restore-backup）
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
         Console.WriteLine($"バックアップ作成・検証部品 {checks}検査: 成功（合成DB／鍵のみ）");
     }
