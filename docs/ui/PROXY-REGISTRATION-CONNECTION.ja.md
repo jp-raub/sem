@@ -132,4 +132,15 @@ POSTのみ・クエリ文字列は400・`Cache-Control: no-store`・`JsonPostBou
 - **PR②の検索・現状読取はメールを持たない対象者を除外していない**（候補に出るが、登録は400 `subjectId`）。UIが候補を出す前に揃えるかを決める。
 - 設計書の未回答事項（Q4-b 理由を本人へ出すか・Q4-c・Q7・Q8・Q10・Q11）の利用者承認。本PRは既定（理由は出さない・事前同意なし・本人は400・ダイジェストに含める・兼務例外は範囲外）で実装している。
 - PR④：`expectedAt` は `UpdatedAt`（ミリ秒）との一致のため、同じミリ秒内の本人と管理者の更新は理論上検出できない。新migrationの Down は `Kind=Answers` の通知行が残っていると失敗する。
-- 本人への画面の注意書き（PR⑤）が無いため、メールが届かない場合（`Failed`）に本人が知る手段は現状ない。
+- ~~本人への画面の注意書き（PR⑤）が無い~~ → PR⑤で追加した（下記）。
+
+## 本人への表示（PR⑤）
+
+設計書3.3・6.3のPR⑤。**新しいエンドポイント・migration・要求は追加せず**、既存の `GET /api/ui/events/{id}`（`sem-event-read`の同じ1要求）の応答の**末尾へ `proxyChanges` を追加**した（`managedSpectators` の後ろ）。読取は同じSQLite読取snapshot内の1クエリで、読取レート枠を余分に消費しない（要求数は不変）。
+
+- 内容：`[{kind:"register|answers|release", at, byName}]`（新しい順・**最大3件**）。**本人が対象（`SubjectId`＝本人）かつ操作者が別人（`ActorId`≠本人）**の `RegistrationOperations`（`Register`／`Answers`／`Release`／`RemoveSpectator`。後ろ2つは `release`）から派生する。本人自身の操作は出ない。**理由・回答値・操作者のID・メールは選ばない**（Q4-bの既定）。値が1つも変わらなかった代理の回答更新（`changed=0`）は本人の状態に影響がないので除く。
+- `byName`：操作者の**現在の表示名**（`AuditDetailText.Name`で整形・40字）。設計書3.3の「積込み時の値を操作記録側に残せない場合は操作者のIDから現在の表示名を引く」を採った（`RegistrationOperations`に表示名列がなく、新migrationを避けるため。のちの改名は画面へ反映される。メール文面は積込み時の値で固定のまま）。
+- UI（`ProductUI/event-view.js`）：「YOUR ENTRY」の枠内、`#entry-panel` の上に `div.notice.proxy-changes#proxy-changes[role=status]`（「管理者（山田 管理）があなたの登録を変更しました（日時）」）を出す。名前・日時は文字として挿入。読取専用の派生表示で、**既読管理（新しい保存）・消す操作はない**。`wwwroot` は変更しない（mockに無い注意書き＝製品側だけ。Q1=Aと同じ扱い）。本人の `ownAnswers`・枠は元から最新値の再取得で反映され、入力中の下書きは既存の `enSync` の規則のまま（上書きしない）。
+- 設計書との差：①設計書は「直近N件（既定3件）」と「5件まで」が併記されている→**3件**に統一。②`byName` は積込み時固定ではなく現在の表示名。③設計書の「管理者名が他の画面で既に公開されているか」（3.3 4.）は未確認のまま（メールでは設計どおり名前を出している）。
+- 検査：`Sem.EventEntry.Checks`（`ProxyAnswersChecks` の「本人への表示」）で、本人の詳細にだけ出る・種別／日時／表示名の3項目だけ・理由／操作者ID／回答値／メールを含まない・操作した管理者・担当管理者・別の利用者には出ない・`changed=0` と本人自身の操作は出ない、を確認。`Sem.EventDetail.Checks`・`QuestionReadChecks`・`EntryChecks` の末尾項目の検査を更新。登録（`Register`）・解除（`Release`）由来の表示は同じクエリ・同じ写像だが、専用の自動検査は未追加。
+- 未実施：CI、実機、実メール、人の受入、集中ブラウザー検査（`SEM_FOCUSED_*`。代理の専用stepはUI（PR⑥〜⑧）で追加予定）。

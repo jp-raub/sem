@@ -347,6 +347,26 @@ static class ProxyAnswersChecks
         var dup2 = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => PAns(a, E1, sa, Phase, A((Q("q4"), "NO", cur)), "33333333-3333-3333-3333-333333333333")));
         Check(dup2.All(x => x.Code == 200 && x.Json().GetProperty("changed").GetInt32() == 1) && (await Mails(h)).Count == mailsBeforeDup + 1 && (await Ops(h)).Count == opsBeforeDup + 1, "同じ操作番号の同時再送でも通知は1通・操作記録は1件（再送は元の結果）");
 
+        // ---- 本人への表示（設計書 3.3・PR⑤）：詳細の読取へ proxyChanges（種別・日時・変更者の表示名）だけを足す ---------------------------------------
+        {
+            string[] Changes(Resp r) => r.Json().GetProperty("proxyChanges").EnumerateArray().Select(x => Keys(x) + "|" + x.GetProperty("kind").GetString() + "|" + x.GetProperty("byName").GetString()).ToArray();
+            var own = await ca.Get($"/api/ui/events/{E1}");
+            var seen = Changes(own);
+            Check(own.Code == 200 && seen.Length is >= 1 and <= 3 && seen.All(x => x == "at,byName,kind|answers|合成 全体管理者"), "本人の詳細に proxyChanges（最大3件・種別・日時・変更者の表示名だけ）が出る");
+            Check(!own.Body.Contains(ReasonSentinel) && !own.Body.Contains(admin.Id) && !own.Body.Contains(Secret) && !own.Body.Contains("example.invalid"), "proxyChanges に理由・変更者のID・回答値・メールを含めない");
+            var proxyOps = (await Ops(h)).Where(x => x.SubjectId == sa.Id && x.EventId == E1 && x.ActorId != sa.Id && x.Kind == "Answers").Count();
+            Check(proxyOps >= seen.Length, "（前提）代理の操作記録から派生している");
+            var da = await a.Get($"/api/ui/events/{E1}"); var dm = await m.Get($"/api/ui/events/{E1}"); var db2 = await g.Get($"/api/ui/events/{E1}");
+            Check(da.Json().GetProperty("proxyChanges").GetArrayLength() == 0 && dm.Json().GetProperty("proxyChanges").GetArrayLength() == 0 && db2.Json().GetProperty("proxyChanges").GetArrayLength() == 0,
+                "操作した管理者・担当管理者・別の利用者の詳細には、本人でない限り proxyChanges が出ない（本人の操作は対象外）");
+            // 値が変わらなかった代理の回答更新は表示しない（操作記録だけが残る）
+            var before = Changes(await ca.Get($"/api/ui/events/{E1}")).Length;
+            var curAt = await At(h, sa, Q("q4")); var cv = (await Row(h, sa, Q("q4")))!.Value!;
+            Check((await PAns(a, E1, sa, Phase, A((Q("q4"), cv, curAt)))).Json().GetProperty("changed").GetInt32() == 0 && Changes(await ca.Get($"/api/ui/events/{E1}")).Length == before, "値が変わらなかった代理の回答更新は proxyChanges に出さない");
+            // 本人の操作（Actor＝Subject）は出ない
+            Check((await AnswerOnlyChecks.Ans(ca, E1, Phase, new() { [Q("q4")] = cv == "YES" ? "NO" : "YES" })).Code == 200 && Changes(await ca.Get($"/api/ui/events/{E1}")).Length == before, "本人自身の操作は proxyChanges に出ない");
+        }
+
         // ---- 流量：ユーザー別（429）・窓内の上限 ---------------------------------------------------------------------------------------
         options.ProxyAnswersUserPermitLimit = 2;
         var th = await h.SeedUser("pathr", admin: true); var (tc, _) = await h.Login(th); await tc.Csrf();
