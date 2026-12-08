@@ -46,6 +46,7 @@ public static class EventAuditReader
         [EventAnswerListService.ViewedAction] = "回答一覧の閲覧",
         [EventAdminAssignService.GrantedAction] = "イベント管理者追加",
         [EventAdminAssignService.RevokedAction] = "イベント管理者解除",
+        [ProxySubjectService.ViewedAction] = "代理操作での回答閲覧",
         [EventReleaseService.ReleasedAction] = "演奏登録の解除",
         [EventReleaseService.RemovedAction] = "観覧申込みの削除",
         [ManualNotificationService.SentAction] = "任意通知の送信",
