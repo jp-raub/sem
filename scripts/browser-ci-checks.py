@@ -81,7 +81,8 @@ class BrowserCiChecks(unittest.TestCase):
             # 集中検査ジョブは step の合計が12分に届いたため20分（step個別のtimeoutは維持）。
             # 当日進行系は別ジョブ（progress）へ分けたため12分。
             # events もサイト設定UI（WP22 PR④）の読取増で step 合計が12分に届くため20分。
-            limit = 20 if job in (self.job_focused, self.job_events) else 12
+            # focused は直近12runの実測が最大19.4分で20分では負荷時に取り消されたため30分。
+            limit = 30 if job is self.job_focused else 20 if job is self.job_events else 12
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
         self.assertEqual(self.job.count('run: node scripts/runtime-browser.cjs'), 1)

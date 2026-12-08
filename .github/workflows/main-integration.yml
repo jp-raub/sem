@@ -211,10 +211,12 @@ jobs:
           retention-days: 3
   acceptance-browser-focused:
     runs-on: ubuntu-24.04
-    # 集中step（各3分以内）の合計が12分に届き、検査成功のままジョブ上限で打ち切られたため20分にする（#246）。
-    # 当日進行系stepは acceptance-browser-progress へ分けた。分割後の実測は未確認のため、実測が揃うまで20分を維持する。
-    # step個別のtimeoutは維持する。
-    timeout-minutes: 20
+    # 集中step（各3分以内）の合計が12分に届き、検査成功のままジョブ上限で打ち切られたため20分にした（#246）。
+    # 当日進行系stepは acceptance-browser-progress へ分けた。
+    # 直近の成功12run（2026-12-08）の実測は18.1〜19.4分（最大19.4分、うちサービス設定UIのstepが約7分）で、20分に余裕がなく、
+    # 複数PRの同時CIで負荷が高い時間帯に #317・#319・#329・#333 が上限で取り消された。実測最大の約1.5倍の30分にする。
+    # step個別のtimeoutは維持する（検査の無効化・スキップはしない）。ジョブ名（必須CI）は変えない。
+    timeout-minutes: 30
     # 集中検査のうち認証・アカウント系を並列に実行する（acceptance-browserと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
