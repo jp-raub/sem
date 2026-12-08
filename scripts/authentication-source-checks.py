@@ -2121,6 +2121,7 @@ assert 'remnantLimit' in _bw_run and 'CountRemnants(root) >= remnantLimit' in _b
 _bwc=(root/'tests/Sem.EventAdmin.Checks/BackupWorkerChecks.cs').read_text()
 assert 'BackupWorkerChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and all(w in _bwc for w in ('ManualTimeProvider','FakeAutoExecutor','AddSemBackup','failed-attempts-limit','BackupWorkerResult.Busy','BackupWorkerResult.StartupWait','Rewind','Sentinel','SEM_BACKUP_FAILED kind=auto stage=failed','/api/ui/admin/backup-runs','new BackupRunnerAutoExecutor(','backup.lock'))  # 検査：手動の時計・時刻到達・取りこぼし・busy・失敗の連続・取消・登録条件・手動API・実BackupRunner
 assert 'BackupSchedules を読む' in (root/'docs/runtime/DAILY-BACKUP-PR4.ja.md').read_text() and 'DAILY-BACKUP-PR4.ja.md' in (root/'docs/runtime/DAILY-BACKUP-DESIGN.ja.md').read_text()  # 文書が追随している
+assert 'DefaultManualRetentionDays = 180' in (root/'src/Sem.Hosting/BackupRetention.cs').read_text() and 'KeepManual' not in (root/'src/Sem.Hosting/BackupRunner.cs').read_text() and '180日' in (root/'docs/runtime/DAILY-BACKUP-MANUAL-RETENTION.ja.md').read_text() and 'DAILY-BACKUP-MANUAL-RETENTION.ja.md' in (root/'docs/runtime/DAILY-BACKUP-DESIGN.ja.md').read_text()  # 手動の保持は180日（件数上限なし）で文書が追随している
 # 日次バックアップPR7：復元 第1段階（--host-operator restore-backup --list/--check/--confirm）。Sem.Hostingだけ・Program.cs/wwwroot/migration不変・Web UI復元（第2段階）なし。
 _rs=(root/'src/Sem.Hosting/BackupRestorer.cs').read_text()
 _rc=(root/'src/Sem.Hosting/HostOperator.RestoreBackup.cs').read_text()
