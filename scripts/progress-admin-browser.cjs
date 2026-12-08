@@ -189,7 +189,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  progressGets.length = 0;
  await openTab(E);
  const t1 = await tabs();
- check(t1.join(',') === 'event:main:false,event:roster:false,ops:checkin:false,ops:progress:true,ops:messages:false', '管理者はチェックイン・当日進行（選択中）・参加者への通知の順（mockと同じ）: ' + t1.join(','));
+ check(t1.join(',') === 'event:main:false,event:roster:false,ops:checkin:false,ops:progress:true,ops:messages:false,ops:proxy:false', '管理者はチェックイン・当日進行（選択中）・参加者への通知・代理登録の順（mockの3つは同じ順）: ' + t1.join(','));
  let pj = await projection(E);
  check(pj.view === 'manager' && pj.eventDay === true && pj.started === false && pj.current?.phase === 'waiting', '（前提）実サーバーは管理者投影・開催日・未開始');
  let s = await compareAdmin('未開始', pj, sched);

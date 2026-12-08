@@ -529,7 +529,7 @@ node scripts/ui-inventory-browser.cjs
 
 [保管一覧の読取APIの接続](BACKUP-LIST-CONNECTION.ja.md)。`GET /api/ui/admin/backups`（全体管理者・担当管理者。GETだけ・削除復元なし）が、保管中のコピーの一覧（種類・時刻・検証済みか・サイズ。名前・パスは出さず、リンク・形式外は辿らない。走査5000件・一覧100件の上限）と自動バックアップの最後の成功／失敗（状態ファイルの固定語）を返す。次回の自動実行は全体管理者にだけ含める。専用の読取窓 `sem-backup-state`（`sem-event-read` を消費しない）。画面接続（[BACKUP-SCREEN-CONNECTION](BACKUP-SCREEN-CONNECTION.ja.md) の「未接続」の解消）は別PR。検査：`tests/Sem.EventAdmin.Checks/BackupListChecks.cs`（ローカル。CI・実機・実volumeは未実施）。
 
-## 管理者による代理登録・代理の回答更新（設計＋サーバーAPIを実装済み。UIは未接続）
+## 管理者による代理登録・代理の回答更新（設計＋サーバーAPIを実装済み。UIは検索・現状表示まで接続）
 
 [代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md)。イベント管理の新タブ（mockに無い追加のため利用者の承認が前提）で、パートの登録・削除と設問回答の更新を管理者が代行するための設計と、利用者への確認事項（Q）。画面（UI）は未実装。
 
@@ -540,3 +540,5 @@ node scripts/ui-inventory-browser.cjs
 [代理の回答更新APIの接続](PROXY-REGISTRATION-CONNECTION.ja.md#post-apiuieventsidproxyanswerspr④代理の回答更新)（設計書6.3のPR④）。`POST /api/ui/events/{id}/proxy/answers` を同じ登録（実認証モードだけ）に追加した。全体管理者または担当管理者が、対象者の設問回答を本人と同じ規則（Custom中のみ・有効な設問・YES/NO・必須・参加者）で更新する。設問ごとの `expectedAt` が1つでも現在と違えば409 `answerChanged` で何も保存しない。値が変わったときは本人宛メール（`Kind=Answers`）を同一トランザクションで必ず積み、積めなければ409 `notifyUnavailable`。監査は新Action `EventAnswersUpdatedByProxy`（YES/NOの前後・自由記述は「更新」だけ・対象者の表示名）。新migration `AddProxyAnswersNotificationKind`（`BusinessNotifications.Kind` のCHECKへ `Answers`。[保存基盤](../storage/FOUNDATION.ja.md)）。本人への画面表示・UIは後続PR。
 
 [本人への表示の接続](PROXY-REGISTRATION-CONNECTION.ja.md#本人への表示pr⑤)（設計書6.3のPR⑤）。イベント詳細の既存読取（`GET /api/ui/events/{id}`）の末尾へ `proxyChanges`（種別・日時・変更者の表示名。最大3件。理由・回答値は出さない）を追加し、「YOUR ENTRY」へ読取専用の注意書きを製品側JSだけで出す（追加の要求・migrationなし。`wwwroot`不変）。
+
+[代理登録UIの第1段の接続](PROXY-UI-SEARCH-CONNECTION.ja.md)（設計書6.3のPR⑥）。イベント詳細の運営タブ列の末尾へ「代理登録」タブ（mockに無い追加。`wwwroot` は変更しない）を製品側 `ProductUI/event-view.js` だけで足し、対象者の検索（`proxy/subjects/search`）と選択した対象者の現状（`proxy/subject`。登録パート・設問回答）を**読み取り専用**で表示する。読むのは検索・候補選択・「最新を取得」のときだけ（開く・開き直し・定期再取得では読まない）。サーバー・migrationは変更なし。登録・削除・回答の更新の操作はPR⑦・⑧。集中検査は `SEM_FOCUSED_PROXY_UI`（`scripts/proxy-ui-browser.cjs`）。CI・実機・実メール・人の受入は未確認。
