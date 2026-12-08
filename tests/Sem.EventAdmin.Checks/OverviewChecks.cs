@@ -18,6 +18,19 @@ static class OverviewChecks
     static string EditorPath(string id) => $"/api/ui/events/{id}/overview/editor";
     static string Code(Resp r) => r.Json().TryGetProperty("code", out var c) ? c.GetString()! : "";
 
+    /// <summary>同時保存の失敗時の診断：状態コードごとの件数、200/409以外の応答本文（最大3件）、この同時保存の間に記録された例外の種類と件数（型と1行目のメッセージだけ。合成データだけ）。</summary>
+    static string ConcurrencyDiagnose(IEnumerable<Resp> responses, CaptureLogs logs, int logsBefore)
+    {
+        var list = responses.ToArray();
+        var byCode = string.Join(",", list.GroupBy(r => r.Code).OrderBy(g => g.Key).Select(g => $"{g.Key}x{g.Count()}"));
+        var bodies = string.Join(" | ", list.Where(r => r.Code is not (200 or 409)).Select(r => r.Body.Length > 200 ? r.Body[..200] : r.Body).Take(3));
+        // 例外の型と1行目のメッセージだけを拾う（例：Microsoft.Data.Sqlite.SqliteException (0x80004005): SQLite Error 5: 'database is locked'.）。
+        var errors = logs.Lines.Skip(logsBefore).Select(l => l.Split('\n').FirstOrDefault(x => x.Contains("Exception (0x", StringComparison.Ordinal) || x.Contains("Exception:", StringComparison.Ordinal)))
+            .OfType<string>().Select(x => x.Trim()).ToArray();
+        var kinds = string.Join(" | ", errors.GroupBy(x => x.Length > 200 ? x[..200] : x).Select(g => $"{g.Count()}件：{g.Key}").Take(3));
+        return $"状態={byCode}" + (bodies.Length > 0 ? $"・失敗応答={bodies}" : "") + (errors.Length > 0 ? $"・例外ログ={kinds}" : "・例外ログなし");
+    }
+
     static async Task<Dictionary<string, long>> Counts(Harness h) => await h.Db(async d =>
     {
         var names = await d.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsHistory' ORDER BY name").ToListAsync();
@@ -326,9 +339,11 @@ static class OverviewChecks
         for (var round = 0; round < 4; round++)
         {
             (v, tv) = await Ver(m, E1);
-            var cr = await Counts(h);
+            var cr = await Counts(h); var logsBefore = h.Logs.Lines.Count;
             var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => (i % 2 == 0 ? m : a).Post(Path(E1), Body(v, tv, b => b["title"] = $"同時{round}-{i}"))));
-            Check(results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 409) == 5, $"同時保存（{round + 1}回目）は成功1件・競合5件（最後の保存が黙って勝たない）");
+            // 間欠失敗の原因が分かるよう、失敗時は状態コードの内訳・200/409以外の本文・SQLiteの失敗ログを検査名へ出す（検査の条件は変えない）。
+            var oneWinner = results.Count(r => r.Code == 200) == 1 && results.Count(r => r.Code == 409) == 5;
+            Check(oneWinner, $"同時保存（{round + 1}回目）は成功1件・競合5件（最後の保存が黙って勝たない）" + (oneWinner ? "" : $"（{ConcurrencyDiagnose(results, h.Logs, logsBefore)}）"));
             Check((await Ver(m, E1)).Version == v + 1 && Diff(cr, await Counts(h)) == "Audits:+1", "同時保存の版は+1・監査は1件");
             var winner = results.Single(r => r.Code == 200).Json().GetProperty("title").GetString();
             Check(await h.Db(async d => (await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)).Title == winner), "保存された内容は成功した1件のもの");
