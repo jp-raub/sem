@@ -281,7 +281,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     }
 
     public Task<EventEntryResult> RegisterAsync(AccountPasskeySession s, string eventId, EventEntryInput input, CancellationToken ct) =>
-        InTransactionAsync(() => RegisterCoreAsync(s, eventId, input, ct), ct);
+        InTransactionAsync(() => RegisterCoreAsync(s, s.UserId, eventId, input, ct), ct);
 
     // 回答・コメントの検査（演奏登録・観覧申込みで共通。書込み前に呼ぶ）。回答：有効な設問（削除・使用停止でない）のIDだけ・YES/NO形式・必須は
     // 「今回の回答、無ければ保存済みの回答」が空でないこと。コメント：期限（日本時間の開催日の終わりまで。管理者は例外）。
@@ -305,27 +305,31 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
 
     sealed record SlotRow(string Id, string SongId, string PartDefinitionId, string? AssignedUserId, string? PhaseId);
 
-    async Task<EventEntryResult> RegisterCoreAsync(AccountPasskeySession s, string eventId, EventEntryInput input, CancellationToken ct)
+    // 登録コア。操作者（actor＝セッションのユーザー。権限・冪等キー・操作記録のActorId・監査のActorId）と対象者（subject＝枠・回答・参加状態・
+    // 人数・曲数・兼務・メール宛先の持ち主）を別々に受ける。既存の本人用の呼出しは subjectId に s.UserId を渡す（actor＝subject。挙動不変）。
+    // 対象者の有効性・メール確認・本人でないこと等の検査は呼出し側（代理用の入口）の責務で、このコアは subjectId を信頼する。
+    async Task<EventEntryResult> RegisterCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventEntryInput input, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         // 1・2 本人・イベント・閲覧権限の再確認
         var (status, e, phase, manage) = await AuthorizeCoreAsync(s, eventId, now, ct);
         if (status != EventEntryStatus.Ok) throw new Abort(new(status));
         if (!EventDetailReader.StoredEventValid(e!)) throw new Abort(new(EventEntryStatus.Unprocessable));
-        var me = s.UserId;
+        var actor = s.UserId;
+        var subject = subjectId;
 
-        // 3 冪等：同じ（本人, イベント, operationId）の記録があれば、要求の内容が一致するときだけ保存済みの行別結果を返す（集計値は現在値）。
-        var key = KeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
+        // 3 冪等：同じ（操作者, イベント, operationId）の記録があれば、要求の内容が一致するときだけ保存済みの行別結果を返す（集計値は現在値）。
+        var key = KeyPrefix + H(actor + "|" + eventId + "|" + input.OperationId);
         var hash = RequestHash(input);
         var previous = await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
         if (previous is not null)
         {
-            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Register") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != actor || previous.Kind != "Register") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
             var stored = JsonSerializer.Deserialize<EventEntrySlotResult[]>(previous.ResultJson, ResultOptions) ?? throw new Abort(new(EventEntryStatus.Failed));
             var opPhase = await db.Phases.AsNoTracking().Where(p => p.EventId == eventId && p.Id == previous.PhaseId).Select(p => new { p.MaxPicks }).SingleOrDefaultAsync(ct);
             var upper = key + "$"; // '#'の次の文字。BINARY照合の範囲検索で主キー索引を使う。
             var replayConverted = await db.Audits.AsNoTracking().AnyAsync(a => a.Id.CompareTo(key + "#") >= 0 && a.Id.CompareTo(upper) < 0 && a.Action == ConvertedAction, ct);
-            var songs = await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && x.AssignedUserId == me && x.PhaseId == previous.PhaseId &&
+            var songs = await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && x.AssignedUserId == subject && x.PhaseId == previous.PhaseId &&
                 db.Songs.Any(g => g.Id == x.SongId && g.EventId == eventId && g.DeletedAt == null) &&
                 db.EventPartDefinitions.Any(d => d.Id == x.PartDefinitionId && d.EventId == eventId && d.DeletedAt == null)).Select(x => x.SongId).Distinct().CountAsync(ct);
             return new(EventEntryStatus.Ok, stored, songs, opPhase?.MaxPicks ?? 0, replayConverted, AnswersSaved: input.Answers?.Length ?? 0, CommentPosted: input.Comment is not null);
@@ -336,7 +340,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (phase.Kind != "Custom" || phase.MaxPicks == 0) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseClosed"));
 
         // 4b 回答・コメントの検査（書込み前。違反は全体を拒否する。観覧申込みと共通の処理）。
-        await CheckAnswersAndCommentAsync(input.Answers, input.Comment, e!, manage, me, now, ct);
+        await CheckAnswersAndCommentAsync(input.Answers, input.Comment, e!, manage, subject, now, ct);
 
         // 保存データの整合（EventDetailReader と同じ基準）：曲とタイムパートが一対一であること・タイムテーブルが計算できること。
         var songRows = await db.Songs.AsNoTracking().Where(x => x.EventId == eventId && x.DeletedAt == null).ToArrayAsync(ct);
@@ -349,7 +353,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         // 5 枠の分類。削除されていない曲・定義の枠だけが候補。他者保有=taken・本人=already・存在しない／他イベント／削除済み=unavailable。
         var requested = (await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && input.SlotIds.Contains(x.Id))
             .Select(x => new SlotRow(x.Id, x.SongId, x.PartDefinitionId, x.AssignedUserId, x.PhaseId)).ToListAsync(ct)).ToDictionary(x => x.Id, StringComparer.Ordinal);
-        var own = (await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && x.AssignedUserId == me)
+        var own = (await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && x.AssignedUserId == subject)
             .Select(x => new SlotRow(x.Id, x.SongId, x.PartDefinitionId, x.AssignedUserId, x.PhaseId)).ToListAsync(ct))
             .Where(x => songIds.Contains(x.SongId) && definitions.ContainsKey(x.PartDefinitionId)).ToList();
         var outcome = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -357,7 +361,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         foreach (var id in input.SlotIds)
         {
             if (!requested.TryGetValue(id, out var slot) || !songIds.Contains(slot.SongId) || !definitions.ContainsKey(slot.PartDefinitionId)) outcome[id] = Unavailable;
-            else if (slot.AssignedUserId == me) outcome[id] = Already;
+            else if (slot.AssignedUserId == subject) outcome[id] = Already;
             else if (slot.AssignedUserId is not null) outcome[id] = Taken;
             else candidates.Add(slot);
         }
@@ -371,7 +375,7 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (violations.Length > 0) throw new Abort(new(EventEntryStatus.Conflict, Code: "compatibility", SongIds: violations));
 
         // 7 人数上限：演奏者でも観覧者でもない本人が新たに加わる場合だけ。演奏＋観覧のユニーク人数で数える（観覧→演奏の切替では増えない）。
-        var spectator = await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me, ct);
+        var spectator = await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == subject, ct);
         if (candidates.Count > 0 && own.Count == 0 && !spectator && e!.Capacity is { } capacity)
         {
             var people = await PeopleAsync(eventId, ct);
@@ -395,36 +399,36 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         foreach (var slot in candidates.OrderBy(x => x.Id, StringComparer.Ordinal))
         {
             var rows = await db.SongParts.Where(x => x.Id == slot.Id && x.EventId == eventId && x.AssignedUserId == null)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, me).SetProperty(x => x.PhaseId, phase.Id).SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct);
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, subject).SetProperty(x => x.PhaseId, phase.Id).SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct);
             outcome[slot.Id] = rows == 1 ? Registered : Taken;
         }
         var succeeded = candidates.Where(x => outcome[x.Id] == Registered).OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();
         if (succeeded.Length == 0) return Done(false); // 成功0件は書込み・操作記録・監査なし
 
         // 11 観覧の解除（観覧→演奏の切替）
-        var converted = await db.EventSpectators.Where(x => x.EventId == eventId && x.UserId == me).ExecuteDeleteAsync(ct) > 0;
+        var converted = await db.EventSpectators.Where(x => x.EventId == eventId && x.UserId == subject).ExecuteDeleteAsync(ct) > 0;
 
         // 12 参加状態（行版を進める。無ければ作る）
-        await BumpParticipantAsync(eventId, me, ct);
+        await BumpParticipantAsync(eventId, subject, ct);
 
         // 12b 回答・コメント（登録が1件以上成功したときだけ。同じトランザクション）。値は返さず、監査には事実（種類）だけを書く。
         var at = now.ToUnixTimeSeconds();
         var stamp = ProfileQrService.Format(now);
-        var answersChanged = await SaveAnswerRowsAsync(input.Answers, input.Comment, eventId, me, stamp, ct);
+        var answersChanged = await SaveAnswerRowsAsync(input.Answers, input.Comment, eventId, subject, stamp, ct);
 
         // 13・14 操作記録（行別結果だけ）と監査（操作の事実だけ。内容・名前・パート名は書かない）。同じコミット。
         var results = input.SlotIds.Select(id => new EventEntrySlotResult(id, outcome[id])).ToArray();
         db.RegistrationOperations.Add(new RegistrationOperation
         {
-            Id = key, EventId = eventId, ActorId = me, SubjectId = me, PhaseId = phase.Id, Kind = "Register", Reason = "",
+            Id = key, EventId = eventId, ActorId = actor, SubjectId = subject, PhaseId = phase.Id, Kind = "Register", Reason = "",
             At = ProfileQrService.Format(now), RequestHash = hash, ResultJson = JsonSerializer.Serialize(results, ResultOptions)
         });
-        await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Register, key, me, "", now, ct); // 登録メール（同じコミット。宛先が有効でなければ積まない）
+        await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Register, key, subject, "", now, ct); // 登録メール（同じコミット。宛先が有効でなければ積まない）
         var n = 0;
-        foreach (var slot in succeeded) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = RegisteredAction, EntityId = slot.SongId, At = at });
-        if (converted) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = ConvertedAction, EntityId = eventId, At = at });
-        if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = AnswersAction, EntityId = eventId, At = at });
-        if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = CommentAction, EntityId = eventId, At = at });
+        foreach (var slot in succeeded) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = RegisteredAction, EntityId = slot.SongId, At = at });
+        if (converted) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = ConvertedAction, EntityId = eventId, At = at });
+        if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = AnswersAction, EntityId = eventId, At = at });
+        if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = CommentAction, EntityId = eventId, At = at });
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
@@ -564,24 +568,26 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     /// 曲数上限・人数上限は問わない。参加状態の版は進めない。途中失敗は全体を巻き戻す。通知は書かない。
     /// </summary>
     public Task<EventEntryResult> AnswersOnlyAsync(AccountPasskeySession s, string eventId, EventAnswersInput input, CancellationToken ct) =>
-        InTransactionAsync(() => AnswersOnlyCoreAsync(s, eventId, input, ct), ct);
+        InTransactionAsync(() => AnswersOnlyCoreAsync(s, s.UserId, eventId, input, ct), ct);
 
-    async Task<EventEntryResult> AnswersOnlyCoreAsync(AccountPasskeySession s, string eventId, EventAnswersInput input, CancellationToken ct)
+    // 回答コア。操作者（actor）と対象者（subject）を別々に受ける（RegisterCoreAsync と同じ。本人用の呼出しは actor＝subject で挙動不変）。
+    async Task<EventEntryResult> AnswersOnlyCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventAnswersInput input, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         // 1・2 本人・イベント・閲覧権限の再確認と保存データの判定
         var (status, e, phase, manage) = await AuthorizeCoreAsync(s, eventId, now, ct);
         if (status != EventEntryStatus.Ok) throw new Abort(new(status));
         if (!EventDetailReader.StoredEventValid(e!)) throw new Abort(new(EventEntryStatus.Unprocessable));
-        var me = s.UserId;
+        var actor = s.UserId;
+        var subject = subjectId;
 
         // 3 冪等：同じ（本人, イベント, operationId）で内容が一致するときだけ、保存済みの成功を再送として返す。
-        var key = AnswersKeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
+        var key = AnswersKeyPrefix + H(actor + "|" + eventId + "|" + input.OperationId);
         var hash = AnswersHash(input);
         var previous = await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
         if (previous is not null)
         {
-            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Answers") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != actor || previous.Kind != "Answers") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
             return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null);
         }
 
@@ -590,26 +596,26 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
         if (phase.Kind != "Custom") throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseClosed"));
 
         // 5 回答・コメントの検査（演奏登録・観覧申込みと共通）
-        await CheckAnswersAndCommentAsync(input.Answers, input.Comment, e!, manage, me, now, ct);
+        await CheckAnswersAndCommentAsync(input.Answers, input.Comment, e!, manage, subject, now, ct);
 
         // 6 参加者（演奏者または観覧者）だけ。人数上限は見ない。
-        if (!await IsPerformerAsync(eventId, me, ct) && !await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me, ct))
+        if (!await IsPerformerAsync(eventId, subject, ct) && !await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == subject, ct))
             throw new Abort(new(EventEntryStatus.Conflict, Code: "notParticipant"));
 
         // 7 回答・コメント（同じトランザクション。値は返さず、監査には事実だけを書く）
         var at = now.ToUnixTimeSeconds();
         var stamp = ProfileQrService.Format(now);
-        var answersChanged = await SaveAnswerRowsAsync(input.Answers, input.Comment, eventId, me, stamp, ct);
+        var answersChanged = await SaveAnswerRowsAsync(input.Answers, input.Comment, eventId, subject, stamp, ct);
 
         // 8 操作記録（本人・種別・内容のハッシュだけ。値が変わらなくても記録する）と監査（内容・名前は書かない）。参加状態の版は進めない。
         db.RegistrationOperations.Add(new RegistrationOperation
         {
-            Id = key, EventId = eventId, ActorId = me, SubjectId = me, PhaseId = phase.Id, Kind = "Answers", Reason = "",
+            Id = key, EventId = eventId, ActorId = actor, SubjectId = subject, PhaseId = phase.Id, Kind = "Answers", Reason = "",
             At = stamp, RequestHash = hash, ResultJson = "[]"
         });
         var n = 0;
-        if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = AnswersAction, EntityId = eventId, At = at });
-        if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = CommentAction, EntityId = eventId, At = at });
+        if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = AnswersAction, EntityId = eventId, At = at });
+        if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = CommentAction, EntityId = eventId, At = at });
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
