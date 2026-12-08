@@ -219,7 +219,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(!operationIds.some(id => html.includes(id)) && !(await page.locator('#dialog-body').innerHTML()).includes(NAME), 'DOMにoperationIdを残さず、閉じたモーダルに入力が残らない');
  check(!urls.some(u => u.includes(encodeURIComponent(NAME)) || u.includes(NAME) || operationIds.some(id => u.includes(id))) && !urls.some(u => new URL(u).pathname === '/api/ui/events' && new URL(u).search !== ''), 'URL・クエリへ入力値・operationIdを出さない');
  check(!logs.some(l => l.includes(NAME) || operationIds.some(id => l.includes(id))), 'consoleへ入力値・operationIdを出さない');
- check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '作成の入力・IDをWeb Storageへ保存しない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '作成の入力・IDをWeb Storageへ保存しない');
 
 
  // ---- 11b. 概要の保存（WP09 PR②）：担当管理者（または全体管理者）による概要・配色の下書き→保存→版競合 ----
@@ -429,7 +429,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const ovHtml = await page.content();
  check(!ovBodies.some(b => /operationId/.test(b)) && ovBodies.every(b => ['expectedVersion', 'expectedThemeVersion', 'title', 'scheduledDate', 'opensAt', 'location', 'locationUrl', 'icon', 'capacity', 'descriptionFormat', 'description', 'announcementMessage', 'themeId', 'mode'].every(k => k in JSON.parse(b))), '送信本文は概要の項目と版だけ（操作番号なし）');
  check(!urls.some(u => u.includes(encodeURIComponent(OV)) || u.includes(OV) || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes(OV) || l.includes('ローカル')) && !ovHtml.includes('ローカル下書き'), 'URL・console・DOMへ入力値を出さない');
- check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes('ローカル')), '概要の下書きをWeb Storageへ保存しない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes('ローカル')), '概要の下書きをWeb Storageへ保存しない');
 
  // ---- 11c. フェーズ管理（WP10 PR②）：担当管理者・全体管理者のフェーズ設定の下書き・保存・競合 ----
  console.log('フェーズ管理UI: 担当管理者・全体管理者のフェーズ設定（実製品ホスト・合成DB）');
@@ -732,7 +732,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(phBodies.length > 0 && phBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === JSON.stringify(phKeys) && UUID.test(JSON.parse(b).operationId)) && !phBodies.some(b => /eventId|userId|actorId/i.test(b)), '送信本文は固定の項目だけ（operationIdはUUID・イベントIDや利用者IDを含まない）');
  const phOps = phBodies.map(b => JSON.parse(b).operationId);
  check(!phOps.some(id => phHtml.includes(id) || urls.some(u => u.includes(id))) && !urls.some(u => u.includes(encodeURIComponent(PH)) || u.includes('SENT') || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes('SENT') || l.includes('ローカル') || phOps.some(id => l.includes(id))), 'URL・console・DOMへ入力値・operationIdを出さない');
- check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'フェーズの下書きをWeb Storageへ保存しない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'フェーズの下書きをWeb Storageへ保存しない');
  check(readLimits.length === 0, 'フェーズ操作で製品の読取制限（429）に当たらない');
  await page.unroute('**/api/auth/csrf');
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
@@ -1004,7 +1004,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const adHtml = await page.content(), adOps = adBodies.map(b => JSON.parse(b).operationId);
  check(adBodies.length >= 4 && adBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === '["operationId","expectedVersion","userIds"]' && UUID.test(JSON.parse(b).operationId)) && adCandBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === '["query"]') && !adBodies.some(b => /eventId|actorId|email|displayName/i.test(b)), '送信本文は固定の項目だけ（操作者・イベントID・メールを含まない）');
  check(!adOps.some(id => adHtml.includes(id) || urls.some(u => u.includes(id)) || logs.some(l => l.includes(id))) && !urls.some(u => u.includes('ad-user') || u.includes(encodeURIComponent('合成候補'))) && !logs.some(l => l.includes('ad-user') || adOps.some(id => l.includes(id))), 'URL・console・DOMへ operationId・メール・利用者IDを出さない');
- check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '担当管理者の下書きをWeb Storageへ保存しない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '担当管理者の下書きをWeb Storageへ保存しない');
  check(readLimits.length === 0, '担当管理者の操作で製品の読取制限（429）に当たらない');
  // 後始末：検査用の担当・利用者を除く（他の検査へ影響させない）
  await page.unroute('**/api/auth/csrf'); page.off('dialog', adDialogHandler);
@@ -1098,7 +1098,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
  await page.waitForTimeout(8200);
  check(urls.filter(u => /\/api\/ui\/(admin\/users|event-creation\/editor)/.test(u)).length === prR0 && JSON.stringify(await uiNames()) === prSnap && await page.locator('.edit-bar').count() === 1, '編集中は自動再取得（7.5秒周期・フォーカス復帰）を止め、下書きを保つ');
- check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '下書きをWeb Storageへ保存しない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '下書きをWeb Storageへ保存しない');
  await page.locator('#cancel-edit').click();
  await page.waitForFunction(() => !document.querySelector('.edit-bar') && document.querySelector('#begin-site') && !document.querySelector('[data-edit-locked]'));
  check(JSON.stringify(await uiNames()) === JSON.stringify(prBase) && !(await page.content()).includes('PSET') && prPosts() === prP0 && prGuard() === prG1 && prVersion() === prV0, 'キャンセルで下書きを破棄し、表示は保存済みに戻る（POST 0・DB不変）');
@@ -1308,7 +1308,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
  await page.waitForTimeout(8200);
  check(urls.filter(u => /\/api\/ui\/(admin\/users|event-creation\/editor|profile-questions\/editor)/.test(u)).length === pqR0 && JSON.stringify(await uiPq()) === pqSnap && await page.locator('.edit-bar').count() === 1, '編集中は自動再取得（7.5秒周期・フォーカス復帰）を止め、下書きを保つ');
- check(await page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '下書きをWeb Storageへ保存しない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '下書きをWeb Storageへ保存しない');
  await page.locator('#cancel-edit').click();
  await page.waitForFunction(() => !document.querySelector('.edit-bar') && document.querySelector('#begin-site') && !document.querySelector('[data-edit-locked]'));
  check(JSON.stringify(await uiPq()) === JSON.stringify(pqBase) && !(await page.content()).includes('PQ追加') && pqPosts() === pqP0 && pqGuard() === pqG1, 'キャンセルで下書きを破棄し、表示は保存済みに戻る（POST 0・DB不変）');

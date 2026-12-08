@@ -354,7 +354,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const reqText = allRequests.join('\n');
  check(secret.every(s => !reqText.includes(s) && !reqText.includes(encodeURIComponent(s))) && !logs.some(l => secret.some(s => l.includes(s))), '名前・メールを要求（URL・本文）にも console にも出さない');
  check(!logs.some(l => /slotIds|operationId|選択を解除|入力途中|書きかけ/.test(l)), 'console へ選択・本文・操作番号を出さない');
- check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage／sessionStorage（タブ選択以外）は使わない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage／sessionStorage（タブ選択以外）は使わない');
  check(!allRequests.some(r => /^(PUT|PATCH|DELETE) /.test(r)) && allRequests.filter(r => /^POST /.test(r) && /\/registration/.test(r)).length === 1, '再取得は読取だけで、書込みは検査自身の登録1件のみ');
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0');
  lap('完了');

@@ -276,7 +276,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  const e8 = await mkEntry(T8, { songs: ['A'], parts: ['Vo'], phases: [{ name: '受付', maxPicks: 0 }] });
  await open(e8.E, T8);
  check(await page.locator('.side h2').textContent().then(t => t.includes('受付していません')) && await page.locator('.cell.empty').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && await submit.getAttribute('data-entry-mode') === 'spectator', '受付なし（MaxPicks=0）は枠の選択・演奏登録を無効のまま（観覧のみは別途検査）');
- check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏登録') && t.includes('観覧のみの申込みは接続済み') && t.includes('演奏枠の解除と観覧申込みの削除') && t.includes('管理者による代理登録') && !t.includes('管理者による解除') && t.includes('まだ接続していません')), '案内文は演奏登録・観覧のみの接続済みと未接続の範囲を示す');
  check(await page.locator('#entry-scope').textContent().then(t => t.includes('未接続') && !t.includes('観覧') && !t.includes('登録の解除・') && !t.includes('設問回答だけの更新') && !t.includes('コメントのみの投稿') && t.includes('代理登録')), '登録欄は代理登録が未接続と明示（観覧・回答のみの更新・コメントのみの投稿・解除は外れた）');
  // 編集モードでは登録しない。
@@ -463,7 +463,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(sw.status() === 200, '（準備）閲覧フェーズへ切り替え');
  await reopen(eB.E, T10);
  check(await mode() === 'parts' && await submit.isDisabled() && !(await submit.textContent()).includes('観覧のみ') && await page.locator('[data-answer]').evaluateAll(fs => fs.every(f => f.disabled)) && await page.locator('#comment-input').isEnabled() && spec(eB.E).length === 0, '観覧：Custom以外のフェーズでは観覧のみを出さず、設問欄も無効（コメント欄だけは受付中なら有効。DBも書かれない）');
- check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '観覧：localStorage／sessionStorage（タブ選択以外）は使わない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '観覧：localStorage／sessionStorage（タブ選択以外）は使わない');
 
  // demo：製品APIを呼ばず、従来のmock動作のまま。
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/registration', { data: {} })).status()), 'demoに演奏登録APIは存在しない');

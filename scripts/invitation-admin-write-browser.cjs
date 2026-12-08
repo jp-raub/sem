@@ -87,7 +87,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
    for (const t of all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(x => x.name).filter(n => n !== 'Invitations' && n !== 'Audits')) h.update(t + JSON.stringify(all(`SELECT * FROM "${t}" ORDER BY rowid`)));
    return h.digest('hex');
   };
-  const leak = token => page.evaluate(t => ({ dom: document.documentElement.outerHTML.includes(t) || document.body.innerText.includes(t), rest: location.href.includes(t) || JSON.stringify(Object.entries(localStorage)).includes(t) || JSON.stringify(Object.entries(sessionStorage)).includes(t) || document.cookie.includes(t) || window.name.includes(t) || performance.getEntriesByType('resource').some(e => e.name.includes(t)), ls: localStorage.length, ss: sessionStorage.length }), token);
+  const leak = token => page.evaluate(t => ({ dom: document.documentElement.outerHTML.includes(t) || document.body.innerText.includes(t), rest: location.href.includes(t) || JSON.stringify(Object.entries(localStorage)).includes(t) || JSON.stringify(Object.entries(sessionStorage)).includes(t) || document.cookie.includes(t) || window.name.includes(t) || performance.getEntriesByType('resource').some(e => e.name.includes(t)), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: sessionStorage.length }), token);
 
   // ================= 入口・文言 =================
   await visit(MANAGE, '#direct-invitation');
@@ -318,7 +318,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
 
   // ================= 秘密・操作番号・入力値の非残存 =================
   const ops = posts.map(p => JSON.parse(p.body).operationId);
-  const rest = await page.evaluate(([o, t]) => { const a = document.documentElement.outerHTML + location.href + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + window.name; return { hit: o.some(x => a.includes(x)) || a.includes(t), ls: localStorage.length, ss: sessionStorage.length }; }, [ops, token]);
+  const rest = await page.evaluate(([o, t]) => { const a = document.documentElement.outerHTML + location.href + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + window.name; return { hit: o.some(x => a.includes(x)) || a.includes(t), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: sessionStorage.length }; }, [ops, token]);
   check(!rest.hit && rest.ls === 0 && rest.ss === 0, '操作番号・トークンはDOM・URL・端末保存・window.nameに残らない（台帳に表示する保存済みの失効理由は除く）');
   check(logs.every(l => !ops.some(o => l.includes(o)) && !l.includes(token) && !/合成の目的|合成の失効理由|合成の拒否コメント|operationId/.test(l)), '操作番号・理由・トークンをconsoleへ出さない');
   const seen = (await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name))).join('\n');

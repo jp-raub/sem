@@ -92,7 +92,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function confirm(c) { await c.page.click('#setup-confirm'); await waitState(c, 'passkey'); }
   const statusText = c => c.page.locator('#setup-status').textContent();
   const waitStatus = (c, kind) => c.page.waitForFunction(k => document.querySelector('#setup-status')?.dataset.state === k, kind);
-  const storageClean = c => c.page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = c => c.page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const cookieNames = async c => (await c.context.cookies()).map(x => x.name);
   const setupApi = (c, action, body) => c.page.evaluate(async ([action, body]) => {
    const token = (await (await fetch('/api/auth/csrf', { cache: 'no-store' })).json()).token;

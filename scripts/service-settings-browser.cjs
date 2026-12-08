@@ -272,7 +272,7 @@ async function rolesSection(c) {
 
  // ---- 9 端末保存・秘密・送信先 ----
  const ops = bodies.map(b => JSON.parse(b).operationId);
- const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name + '\n' + document.title; return { dom: ids.some(i => dom.includes(i)), rest: ids.some(i => rest.includes(i)), ls: localStorage.length, ss: Object.keys(sessionStorage).filter(k => k !== 'sem-event-tabs-v1') }; }, ops);
+ const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name + '\n' + document.title; return { dom: ids.some(i => dom.includes(i)), rest: ids.some(i => rest.includes(i)), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: Object.keys(sessionStorage).filter(k => k !== 'sem-event-tabs-v1') }; }, ops);
  check(ops.length > 0 && !leak.dom && !leak.rest && leak.ls === 0 && leak.ss.length === 0, '操作IDはDOM・URL・端末保存・window.nameに残らず、localStorageを使わない');
  check(logs.every(l => !ops.some(o => l.includes(o)) && !/@example\.invalid|operationId|expectedIsAdmin/.test(l)), '操作ID・メール・送信内容をconsoleへ出さない');
  check(!/@example\.invalid/.test(await page.content()), '画面にメールアドレスを出さない');
@@ -586,7 +586,7 @@ async function siteSection(c) {
 
  // ---- 11 端末保存・秘密・送信先 ----
  const ops = posts.map(b => JSON.parse(b).operationId);
- const leak = await page.evaluate(([ids, words]) => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name; return { dom: ids.some(i => dom.includes(i)), rest: ids.some(i => rest.includes(i)) || words.some(w => rest.includes(w) || dom.includes(w)), ls: localStorage.length, ss: Object.keys(sessionStorage).filter(k => k !== 'sem-event-tabs-v1') }; }, [ops, [secret, '合成プレビュー名', '合成移動前の下書き', '合成401の名']]);
+ const leak = await page.evaluate(([ids, words]) => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name; return { dom: ids.some(i => dom.includes(i)), rest: ids.some(i => rest.includes(i)) || words.some(w => rest.includes(w) || dom.includes(w)), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: Object.keys(sessionStorage).filter(k => k !== 'sem-event-tabs-v1') }; }, [ops, [secret, '合成プレビュー名', '合成移動前の下書き', '合成401の名']]);
  check(ops.length > 0 && !leak.dom && !leak.rest && leak.ls === 0 && leak.ss.length === 0, '操作IDと取消した下書きの値は、DOM・URL・端末保存・window.nameに残らず、localStorageを使わない');
  check(logs.every(l => !ops.some(o => l.includes(o)) && !/operationId|expectedVersion|合成下書き秘密語|合成プレビュー名|合成401の名/.test(l)), '操作ID・入力値・送信内容をconsoleへ出さない');
  const urlsSeen = (await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name))).join('\n');

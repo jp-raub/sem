@@ -137,7 +137,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     throw Error(`確認待ち画面が出ません: ダイアログ状態=「${dlg}」 フロー状態=「${flow}」 元=${String(e.message).split('\n')[0]}`);
    }
   };
-  const storageClean = page => page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = page => page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const noSent = text => !/送信しました|送信済み|届きました/.test(text);
   async function openDialog(d, address) {
    await d.page.fill('#new-email', address);

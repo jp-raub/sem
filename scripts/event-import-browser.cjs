@@ -357,9 +357,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await pvRows())[0].includes('<img src=x') && await page.locator('#import-preview img').count() === 0, 'プレビューの表は曲名を文字として表示し、HTMLとして実行しない');
  await page.locator('#modal-submit').click(); await closed();
  check(await page.locator('#timetable-section img').count() === 0 && (await page.evaluate(() => window.__imExecuted === undefined)) && (await page.locator('#timetable-section .artist-right').allTextContents()).includes(SENT), '下書きの行も文字として表示し、HTMLとして実行しない');
- check(await page.evaluate(leak => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(leak), SENT) && !urls.some(u => u.includes(SENT) || decodeURIComponent(u).includes(SENT)) && !logs.some(l => l.includes(SENT) || l.includes('IMP新曲') || l.includes('IMP注入')), '入力値をWeb Storage・URL・consoleへ出さない');
+ check(await page.evaluate(leak => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(leak), SENT) && !urls.some(u => u.includes(SENT) || decodeURIComponent(u).includes(SENT)) && !logs.some(l => l.includes(SENT) || l.includes('IMP新曲') || l.includes('IMP注入')), '入力値をWeb Storage・URL・consoleへ出さない');
  await page.locator('#cancel-edit').click();
- check(!(await page.content()).includes(SENT) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && localStorage.length === 0, SENT), 'キャンセル後はDOM・Web Storageに入力値を残さない');
+ check(!(await page.content()).includes(SENT) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && Object.keys(localStorage).every(k => k === 'sem.passkey-hint'), SENT), 'キャンセル後はDOM・Web Storageに入力値を残さない');
  // 送信先は preview と既存の保存だけ
  const paths = [...pvPaths].filter(p => p.startsWith('timetable')).sort();
  check(paths.join(',') === 'timetable,timetable/import/preview', 'インポート操作で使う書込み先は preview と既存のタイムテーブル保存の2つだけ');

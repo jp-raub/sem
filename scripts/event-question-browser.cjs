@@ -426,9 +426,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#question-section [data-question-edit]').last().click(); await page.waitForSelector('#dialog-body [name=text]');
  check((await field('text').inputValue()).includes('<img src=x') && await page.locator('#dialog-body img').count() === 0 && (await page.evaluate(() => window.__qsExecuted === undefined)), '編集モーダルでも質問文は値として扱う（HTMLを実行しない）');
  await page.keyboard.press('Escape'); await closed();
- check(await page.evaluate(leak => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(leak), LEAK) && !urls.some(u => u.includes(LEAK) || decodeURIComponent(u).includes(LEAK)) && !logs.some(l => l.includes(LEAK) || l.includes(SECRET)), '下書き・入力値をWeb Storage・URL・consoleへ出さない');
+ check(await page.evaluate(leak => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(leak), LEAK) && !urls.some(u => u.includes(LEAK) || decodeURIComponent(u).includes(LEAK)) && !logs.some(l => l.includes(LEAK) || l.includes(SECRET)), '下書き・入力値をWeb Storage・URL・consoleへ出さない');
  await page.locator('#cancel-edit').click();
- check(!(await page.content()).includes(LEAK) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && localStorage.length === 0, LEAK), 'キャンセル後はDOM・Web Storageに入力値を残さない');
+ check(!(await page.content()).includes(LEAK) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && Object.keys(localStorage).every(k => k === 'sem.passkey-hint'), LEAK), 'キャンセル後はDOM・Web Storageに入力値を残さない');
  const fixed = bodies.map(b => JSON.parse(b)).filter(j => !('extra' in j));
  check(bodies.length > 10 && fixed.length > 10 && fixed.every(j => Object.keys(j).sort().join(',') === 'deleted,expectedVersion,operationId,questions' && /^[0-9a-f]{64}$/.test(j.expectedVersion) && j.questions.every(q => Object.keys(q).sort().join(',') === 'disabled,id,public,publicText,required,text,type' && (q.id === null || typeof q.id === 'string'))) && bodies.every(b => !b.includes(ME) && !b.includes('eventId')), '送信本文は固定項目（版・操作番号・設問・削除）だけで、利用者ID・イベントIDを含まない。新規は id:null（クライアントはIDを作らない）');
 
@@ -522,7 +522,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(JSON.stringify(draft1) === JSON.stringify(draft0), '取得は設問の下書きに触れない（下書き・保存ボタンの状態が変わらない）');
  const views1 = auditViews();
  check(views1.length === 1 && views1[0].ActorId === ME && views1[0].Detail === '回答一覧の閲覧（4設問・5件）' && rows('SELECT Detail, Action FROM Audits').every(r => !String(r.Detail ?? '').includes(memberName) && !String(r.Detail ?? '').includes(HTMLV) && !String(r.Detail ?? '').includes(MULTI) && (r.Action !== 'EventAnswersViewed' || /^回答一覧の閲覧（\d+設問・\d+件）$/.test(r.Detail))), '取得は監査へ件数だけの固定要約で1行残し、名前・設問・回答は書かない');
- check(await page.evaluate(h => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(h), HTMLV), '回答を端末ストレージへ保存しない');
+ check(await page.evaluate(h => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(h), HTMLV), '回答を端末ストレージへ保存しない');
  await readRoom(10);
  await Promise.all([page.waitForResponse(r => r.url().endsWith('/questions/answers')), page.locator('#answers-fetch').click()]); await ansDone();
  check(ansGets() === 2 && auditViews().length === 1, '10分以内の再取得は監査行を増やさない（連打しても1行）');

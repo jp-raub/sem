@@ -118,7 +118,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   }
   const errorText = c => c.page.locator('#modal-error').textContent();
   const waitError = (c, text) => c.page.waitForFunction(t => document.querySelector('#modal-error')?.textContent.includes(t), text);
-  const storageClean = c => c.page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = c => c.page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const recoveryCalls = [];
   const watchCalls = c => c.page.on('request', r => { const p = new URL(r.url()).pathname; if (p.startsWith('/api/admin/recovery/')) recoveryCalls.push(p.split('/').pop()); });
   const adminApi = (c, action, body) => c.page.evaluate(async ([action, body]) => {

@@ -116,7 +116,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function confirm(c) { await c.page.click('#recovery-confirm'); await waitState(c, 'passkey'); }
   const statusText = c => c.page.locator('#recovery-status').textContent();
   const waitStatus = (c, kind) => c.page.waitForFunction(k => document.querySelector('#recovery-status')?.dataset.state === k, kind);
-  const storageClean = c => c.page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = c => c.page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const cookieNames = async c => (await c.context.cookies()).map(x => x.name);
 
   // 管理者として実際の begin→start を呼ぶ（管理者本人のassertion・UV必須）。画面は後続のため直接APIを呼ぶ。

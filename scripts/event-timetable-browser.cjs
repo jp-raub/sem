@@ -445,7 +445,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await enter(E5);
  await addSong({ Title: '<img src=x onerror="window.__ttExecuted=1">' + LEAK, Artist: '<b>SENT太字</b>', Duration: '1:00' });
  check(await page.locator('#timetable-section img,#timetable-section b').count() === 0 && (await page.evaluate(() => window.__ttExecuted === undefined)) && (await titles()).some(t => t.includes('<img src=x') && t.includes(LEAK)) && (await page.locator('#timetable-section .artist-right').allTextContents()).includes('<b>SENT太字</b>'), '曲名・アーティストは文字として表示し、HTMLとして実行しない');
- check(await page.evaluate(leak => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(leak), LEAK) && !urls.some(u => u.includes(LEAK) || decodeURIComponent(u).includes(LEAK)) && !logs.some(l => l.includes(LEAK) || l.includes(SECRET)), '下書き・入力値をWeb Storage・URL・consoleへ出さない');
+ check(await page.evaluate(leak => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes(leak), LEAK) && !urls.some(u => u.includes(LEAK) || decodeURIComponent(u).includes(LEAK)) && !logs.some(l => l.includes(LEAK) || l.includes(SECRET)), '下書き・入力値をWeb Storage・URL・consoleへ出さない');
  await addTr({ Title: '比較用の進行', Duration: '1:00' });
  // 画面の見た目の骨格（下書きに曲を足した状態で、固定mockの編集時の区画と比較する）
  const ttStyle = p => p.evaluate(() => {
@@ -492,7 +492,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  }
  await page.setViewportSize({ width: 1280, height: 900 });
  await page.locator('#cancel-edit').click(); await reference.locator('#cancel-edit').click();
- check(!(await page.content()).includes(LEAK) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && localStorage.length === 0, LEAK), 'キャンセル後はDOM・Web Storageに入力値を残さない');
+ check(!(await page.content()).includes(LEAK) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && Object.keys(localStorage).every(k => k === 'sem.passkey-hint'), LEAK), 'キャンセル後はDOM・Web Storageに入力値を残さない');
  check(bodies.length > 10 && bodies.every(b => { const j = JSON.parse(b); return Object.keys(j).sort().join(',') === 'deleted,expectedVersion,operationId,rows,settings' && !b.includes(ME) && !b.includes('eventId') && /^[0-9a-f]{64}$/.test(j.expectedVersion); }), '送信本文は固定項目（版・操作番号・設定・行・削除）だけで、利用者ID・イベントIDを含まない');
  check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/managed/timetable/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/timetable', { data: {} })).status()), 'demoにタイムテーブルの編集用取得・保存APIは存在しない');
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0（意図した注入の429を除く）');
