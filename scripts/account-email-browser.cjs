@@ -137,7 +137,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     throw Error(`確認待ち画面が出ません: ダイアログ状態=「${dlg}」 フロー状態=「${flow}」 元=${String(e.message).split('\n')[0]}`);
    }
   };
-  const storageClean = page => page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = page => page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const noSent = text => !/送信しました|送信済み|届きました/.test(text);
   async function openDialog(d, address) {
    await d.page.fill('#new-email', address);
@@ -165,6 +165,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   const loginFails = async (d, address) => {
    await d.page.goto(origin + '/#/login');
    await d.page.waitForSelector('#login-form');
+   await require('./webauthn-no-match.cjs')(d); // 一致する鍵が無いgetは利用者が閉じた場合と同じNotAllowedErrorで終わらせる（保留に依存しない）
    await d.page.fill('input[name=email]', address);
    await d.page.click('#login-form button.primary');
    await d.page.waitForFunction(() => { const s = document.querySelector('#auth-status'); return s && !s.hidden && s.textContent.length > 0; });

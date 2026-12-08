@@ -142,7 +142,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
  const token = url.split('invite=')[1];
  check(LINK_URL.test(url) && linkGets.length === tail + 1 && linkGets[tail] === '/api/ui/invitations/' + inviteId + '/link', 'クリック時に1回だけ取得し、リンクは origin + /#/register?invite= + トークンで組み立てる（クエリなしのGET）');
  check(await page.locator('#invitation-link').evaluate(e => e.readOnly && e.getAttribute('value') === null) && await page.locator('.issued-invitation-links a').count() === 0, 'リンクは読取専用の入力欄のvalueプロパティだけ（DOM属性・アンカーへ出さない）');
- const leak = async () => page.evaluate(t => ({ dom: document.documentElement.outerHTML.includes(t) || document.body.innerText.includes(t), rest: location.href.includes(t) || JSON.stringify(Object.entries(localStorage)).includes(t) || JSON.stringify(Object.entries(sessionStorage)).includes(t) || document.cookie.includes(t) || window.name.includes(t) || performance.getEntriesByType('resource').some(e => e.name.includes(t)), ls: localStorage.length, ss: sessionStorage.length }), token);
+ const leak = async () => page.evaluate(t => ({ dom: document.documentElement.outerHTML.includes(t) || document.body.innerText.includes(t), rest: location.href.includes(t) || JSON.stringify(Object.entries(localStorage)).includes(t) || JSON.stringify(Object.entries(sessionStorage)).includes(t) || document.cookie.includes(t) || window.name.includes(t) || performance.getEntriesByType('resource').some(e => e.name.includes(t)), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: sessionStorage.length }), token);
  let lk = await leak();
  check(!lk.dom && !lk.rest && lk.ls === 0 && lk.ss === 0, '表示中もトークンはDOM属性・本文・URL・localStorage・sessionStorage・Cookieに無い');
  check(logs.every(l => !l.includes(token) && !l.includes(url)), 'トークンとリンクをconsoleへ出さない');
@@ -204,7 +204,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
 
  // ---- 秘密・操作番号・入力値の非残存 ----
  const ops = posts.map(b => JSON.parse(b).operationId);
- const rest = await page.evaluate(([o, t]) => { const all = document.documentElement.outerHTML + location.href + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + window.name; return { hit: o.some(x => all.includes(x)) || all.includes(t) || all.includes('二重の依頼'), ls: localStorage.length, ss: sessionStorage.length }; }, [ops, token]);
+ const rest = await page.evaluate(([o, t]) => { const all = document.documentElement.outerHTML + location.href + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + window.name; return { hit: o.some(x => all.includes(x)) || all.includes(t) || all.includes('二重の依頼'), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: sessionStorage.length }; }, [ops, token]);
  check(!rest.hit && rest.ls === 0 && rest.ss === 0, '操作番号・入力した理由・トークンはDOM・URL・端末保存・window.nameに残らない');
  check(logs.every(l => !ops.some(o => l.includes(o)) && !l.includes(token) && !/合成の理由|二重の依頼|operationId/.test(l)), '操作番号・理由・トークンをconsoleへ出さない');
  const seen = (await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name))).join('\n');

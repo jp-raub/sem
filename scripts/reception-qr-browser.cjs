@@ -213,7 +213,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
 
  // ---- 7 秘密の非残留：URL・DOM属性・console・storage・要求 ----
  await openQr(); const live = await link(), liveToken = tokenOf(live); await closeQr();
- const scan = await page.evaluate(t => ({ href: location.href, html: document.documentElement.outerHTML.includes(t), local: JSON.stringify(Object.entries(localStorage)).includes(t), session: JSON.stringify(Object.entries(sessionStorage)).includes(t), keys: Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'), cookie: document.cookie.includes(t) }), liveToken);
+ const scan = await page.evaluate(t => ({ href: location.href, html: document.documentElement.outerHTML.includes(t), local: JSON.stringify(Object.entries(localStorage)).includes(t), session: JSON.stringify(Object.entries(sessionStorage)).includes(t), keys: Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'), cookie: document.cookie.includes(t) }), liveToken);
  check(!scan.href.includes(liveToken) && !scan.html && !scan.local && !scan.session && scan.keys && !scan.cookie, 'トークンはURL・DOM（閉じた後）・localStorage／sessionStorage・Cookieに残らない（端末ストレージは未使用）');
  await openQr();
  check(await page.evaluate(t => !document.documentElement.outerHTML.includes(t) && ![...document.querySelectorAll('*')].some(e => [...e.attributes].some(a => a.value.includes(t))), liveToken), '表示中でもDOM属性にトークンは無い（入力欄の値はプロパティだけ）');
