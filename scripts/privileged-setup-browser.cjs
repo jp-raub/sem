@@ -49,6 +49,18 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function device(c, { uv = true } = {}) {
    const page = await c.context.newPage();
    page.setDefaultTimeout(10000);
+   // 待ち条件の失敗時に原因を切り分けられる診断を付ける（#auth-status・URL・目印の有無・直近の応答）。待ち時間は変えない。
+   const recent = [];
+   page.on('response', r => { recent.push(r.status() + ' ' + new URL(r.url()).pathname); if (recent.length > 8) recent.shift(); });
+   const waitForFunction = page.waitForFunction.bind(page);
+   page.waitForFunction = async (...args) => {
+    try { return await waitForFunction(...args); }
+    catch (e) {
+     let state = {};
+     try { state = await page.evaluate(() => ({ url: location.pathname + location.hash.split('?')[0], auth: document.querySelector('#auth-status')?.textContent ?? null, status: (document.querySelector('#recovery-status') || document.querySelector('#setup-status'))?.textContent ?? null, state: (document.querySelector('#recovery-status') || document.querySelector('#setup-status'))?.dataset.state ?? null, hint: Object.keys(localStorage).includes('sem.passkey-hint') })); } catch { state = { unreadable: true }; }
+     throw Error(String(e.message).split('\n')[0] + ' 診断=' + JSON.stringify({ ...state, recent: recent.join(',') }));
+    }
+   };
    page.on('console', m => c.logs.push(m.text()));
    page.on('pageerror', e => c.errors.push(e.message));
    page.on('request', r => requestUrls.push(r.url()));
