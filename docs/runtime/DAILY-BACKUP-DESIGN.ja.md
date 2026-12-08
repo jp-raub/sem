@@ -359,8 +359,8 @@ R1・R2 は同じ「復元コア」（`Sem.Hosting` の部品）を使う【設�
 
 ```
 --host-operator restore-backup --list                 # 保持中の一覧（名前・種類・時刻・復元できるか）
---host-operator restore-backup --check   --name <名前>  # 10.3-1 の検証だけ（何も変えない）
---host-operator restore-backup --confirm --name <名前>  # 10.3 の全手順
+--host-operator restore-backup --check   <名前>         # 10.3-1 の検証だけ（何も変えない）
+--host-operator restore-backup --confirm <名前>         # 10.3 の全手順（実装記録：DAILY-BACKUP-PR7.ja.md）
 ```
 
 - 実行者：ホストで Docker を操作できる運用者（既存の `--host-operator` と同じ。アプリを止めてから同じイメージの単発コンテナで実行）。lease が取れなければ `storage-not-ready`（稼働中は動かない）。
@@ -448,7 +448,7 @@ R1・R2 は同じ「復元コア」（`Sem.Hosting` の部品）を使う【設�
 | PR4（実装記録：[DAILY-BACKUP-PR4.ja.md](DAILY-BACKUP-PR4.ja.md)） | **自動実行**：`BackupWorker`（60秒周期、4.4 の判定、追いつき、失敗の再試行間隔）、`Program.cs` への登録（`SEM_BACKUP_DIRECTORY` 明示時だけ。手動APIの実行部も同時に登録）、`failed-attempts-limit`（残骸3件で作成を止める）を `BackupRunner` へ | ワーカーは DB の時刻設定を読むため `Sem.Web` に置き、`tests/Sem.EventAdmin.Checks/BackupWorkerChecks.cs`（4・7・10。偽の時計） | なし |
 | PR5（実装記録：[BACKUP-MANUAL-CONNECTION.ja.md](../ui/BACKUP-MANUAL-CONNECTION.ja.md)） | **手動バックアップ API**：`GET／POST /api/ui/admin/backup-runs`（状態と実行。保持中の一覧を含む `/backups` はPR2の保持が入ってから）、受付（1件・合流）、`cooldown`、監査 `BackupManualRun`。実行部は未登録＝`disabled`（登録はPR4） | API の検査（6・7・11）：`tests/Sem.EventAdmin.Checks/BackupManualChecks.cs` | なし（画面は PR6） |
 | PR6 | **画面**（時刻設定・手動実行・一覧・結果）。**置き場所を利用者と決めてから**（15章 Q3） | 集中ブラウザー検査（新設または `SEM_FOCUSED_SERVICE_SETTINGS` への追加） | 利用者と検討後 |
-| PR7 | **復元 第1段階**：復元コアと `--host-operator restore-backup`、配置・復元の手順書、合成 restore drill を必須CIへ | `Sem.Hosting.Checks`（12・14） | なし |
+| PR7（実装記録：[DAILY-BACKUP-PR7.ja.md](DAILY-BACKUP-PR7.ja.md)） | **復元 第1段階**：復元コア（`BackupRestorer`）と `--host-operator restore-backup --list／--check／--confirm`（名前は各フラグの値）、`pre-restore-*` の退避・SecurityStamp 更新・未送信配信の抑止・監査・巻き戻し、合成 restore drill を必須CIへ。配置・復元の手順書は PR8 | `Sem.Hosting.Checks`（12・14）：`BackupRestoreChecks.cs` | なし |
 | PR8 | **配置文書**：`/backup` マウントの追加手順、運用側の責任（NAS 外退避・暗号化）、実機 restore drill の手順と頻度 | docs の静的検査。実機は利用者作業 | なし |
 | PR9以降 | **復元 第2段階（Web UI）**：予約 API（再認証）→起動時適用→画面。条件（10.4）を満たしてから、API と画面を分けて2PR | 13章-13、集中ブラウザー検査 | 利用者と検討後 |
 
