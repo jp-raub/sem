@@ -225,6 +225,7 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 `{ participants[], reads[], history[] }`（no-store。メール・トークン・ハッシュ・読取IDは返さず、`EventParticipantQrs` は読まない）。
 
 - `participants[]`：`{ userId, displayName, reading, entry:"performer"|"spectator", reception{ state:"none"|"received", version, receptionId, at, actorDisplayName, method, note }, lastRead{ at, actorDisplayName }|null }`。対象は**現在の参加者**（削除されていない曲・パート定義の演奏登録者、または観覧者。担当管理者自身も参加していれば含む）。`state` は取消されていない受付行があれば `received`（取消後の再受付は新しい行が現在の受付）、なければ `none`（読取だけ・取消だけも `none`）。未受付のとき `receptionId`・`at`・`actorDisplayName`・`method`・`note` は `null`。`version` は `EventReceptionStates.RowVersion`（行なしは0）。`lastRead` は本人の最新の読取（上限200件の影響を受けない）。並びは読み仮名（空なら表示名）→表示名→ユーザーIDの序数順。
+- `reads[]`・`history[]` の並び：**At降順→`rowid`降順（同じ時刻なら後に書かれた行が先）**で最大200件。`At` は書込み側が揃える固定のUTC表記（ミリ秒まで）の文字列で、`Id` はランダムのため `Id` を二次キーにしない。受付・読取・本人の最新読取の取得だけ生SQL（`Database.SqlQuery`。値は補間文字列のパラメーター、LIKE・連結なし、トークン・ハッシュ・メールを選ばない最小投影。読取は `ORDER BY At DESC, rowid DESC LIMIT 200`）にし、メモリ上の並べ直しも時刻の実値（Ticks）→`rowid` 降順にする。`rowid` は応答へ出さない。保存モデル・migrationは変えない。将来PostgreSQL等へ切り替えるときは挿入順の列での並びへ置き換える（`EVENT-AUDIT-CONNECTION.ja.md` と同じ方針）。
 - `reads[]`：`{ at, displayName, actorDisplayName }`。新しい順・最大200件。
 - `history[]`：`{ receptionId, userId, at, actorDisplayName, method, cancelledAt, cancelledByDisplayName }`。取消済みも含む（取消は `cancelledAt`／`cancelledByDisplayName` で表し、行は消さない）。参加を解除した人の行も残る。新しい順・最大200件。**メモは載せない**。
 - 時刻はUTC（`yyyy-MM-ddTHH:mm:ss.fffZ`）。受付メモは**現在の受付の `note` だけ**で、この管理者向けの応答にだけ載る（非管理者は404のためメモに到達しない。取消済みの受付のメモは返さない）。
@@ -236,7 +237,7 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 
 ### 検査
 
-- `tests/Sem.Reception.Checks/ListChecks.cs`（`Program.cs` から呼ぶ）：権限（401・403・非担当／不明／一般ユーザーの同一404）、参加者と状態の網羅（未受付・受付済み・取消後・再受付で2行・読取だけ・参加解除）、上限200と並び順（挿入順に依らない）、トークン・ハッシュ・メールが応答・ログに出ないこと、受付メモが管理者の応答だけに出ること、書込みがないこと、流量制限（ユーザー別・IP別）。
+- `tests/Sem.Reception.Checks/ListChecks.cs`（`Program.cs` から呼ぶ）：権限（401・403・非担当／不明／一般ユーザーの同一404）、参加者と状態の網羅（未受付・受付済み・取消後・再受付で2行・読取だけ・参加解除）、上限200と並び順（挿入順に依らない）、同一時刻の行を1行ずつ保存した並び（後に書いた行が先・上限200の境界で後の行が残る・再読取で同じ並び）、トークン・ハッシュ・メールが応答・ログに出ないこと、受付メモが管理者の応答だけに出ること、書込みがないこと、流量制限（ユーザー別・IP別）。
 - 静的：`scripts/authentication-source-checks.py` のWP19ブロック（GET1本・実認証モードだけ・管理者をDBで確認・`TokenHash`／`ProtectedToken`／メールを使わない・書込みなし・ログなし）。
 - 実施範囲：ローカルの合成検査のみ。公開応答・実機・人の受入は未実施。
 

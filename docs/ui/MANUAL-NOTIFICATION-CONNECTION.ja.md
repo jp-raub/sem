@@ -46,7 +46,7 @@ mockの `event-operations.js`（イベント画面の管理者「参加者への
 
 ### 履歴
 
-- 当該イベントの送信を新しい順に最大50件（超えれば `truncated: true`）。件名・本文・宛先人数・日時だけ。宛先・メール・操作者は返さない。読取専用（スナップショット）。
+- 当該イベントの送信を **AcceptedAt降順→`rowid`降順（同じ秒なら後に書かれた行が先）** で最大50件（超えれば `truncated: true`）。`AcceptedAt` は秒精度で `Id` は要求由来のため `Id` を二次キーにしない。取得だけ生SQL（`Database.SqlQuery`。`ORDER BY AcceptedAt DESC, rowid DESC LIMIT 51`。値は補間文字列のパラメーター、LIKE・連結なし、要求ハッシュ・強制理由・操作者を選ばない最小投影）にし、保存モデル・migrationは変えない。将来PostgreSQL等へ切り替えるときは挿入順の列での並びへ置き換える（`EVENT-AUDIT-CONNECTION.ja.md` と同じ方針）。件名・本文・宛先人数・日時だけ。宛先・メール・操作者は返さない。読取専用（スナップショット）。
 - **読取予算**：UIの扱いはPR④（[下](#ui接続wp25-pr④)）。履歴はタブを最初に開いたときの1回だけ読み、送信後は応答から更新する。
 
 ### 流量（暫定値・`EventAdminOptions`）
@@ -59,7 +59,7 @@ mockの `event-operations.js`（イベント画面の管理者「参加者への
 
 ## 検査
 
-- `tests/Sem.EventAdmin.Checks/ManualNotificationChecks.cs`（ローカル・合成データ・一時SQLite・実HTTP経路）：権限（一般・他イベントの担当・不明・停止・失効・権限剥奪）、宛先の絞り込み、入力検査（境界80／2000・絵文字・サロゲート・制御文字）、変わる表の厳密確認、冪等・内容違い409・12並列、Tx失敗（Audits／Operations／Messages／Recipients のINSERTトリガー）で全テーブル不変、監査・応答・ログに本文／メールが出ない、`MessageReader` で宛先本人だけが読める、履歴の件数・新しい順、流量制限、宛先1000人／1001人。サービス直接呼び出しでTx内の権限再確認も確認。
+- `tests/Sem.EventAdmin.Checks/ManualNotificationChecks.cs`（ローカル・合成データ・一時SQLite・実HTTP経路）：権限（一般・他イベントの担当・不明・停止・失効・権限剥奪）、宛先の絞り込み、入力検査（境界80／2000・絵文字・サロゲート・制御文字）、変わる表の厳密確認、冪等・内容違い409・12並列、Tx失敗（Audits／Operations／Messages／Recipients のINSERTトリガー）で全テーブル不変、監査・応答・ログに本文／メールが出ない、`MessageReader` で宛先本人だけが読める、履歴の件数・新しい順、同一秒60行＋1秒古い5行を1行ずつ保存した並び（後に書いた行が先・50件の境界で後の行が残る・再読取で同じ並び）、流量制限、宛先1000人／1001人。サービス直接呼び出しでTx内の権限再確認も確認。
 - `scripts/authentication-source-checks.py` の WP25 PR③ ブロック。
 
 ## UI接続（WP25 PR④）

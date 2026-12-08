@@ -296,12 +296,21 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await admin.page.evaluate(t => !document.documentElement.outerHTML.includes(t) && !location.href.includes(t), tokens.at(-1)) && !(await admin.page.locator('#dialog-body').textContent()).includes(addr(id)), '画面・URLにトークンもメールも出ない');
    // 旧キーだけでは入れない（実assertionをサーバーが拒否／停止中）。
    await oldDevice.page.goto(origin + '/#/login'); await oldDevice.page.waitForSelector('#login-form');
-   const oldLogin = await oldDevice.page.evaluate(async email => {
+   // メール指定のoptionsは宛先の状態を示さない（停止中でも200）。拒否は最終のloginだけ：旧キーのassertionを送ってもセッションは出ない。
+   const oldKeyIds = (await credentials(oldDevice)).map(k => k.credentialId.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+   check(oldKeyIds.length >= 1, '旧キーが認証器にある');
+   const oldLogin = await oldDevice.page.evaluate(async ([email, ids]) => {
     const csrf = async () => (await (await fetch('/api/auth/csrf', { cache: 'no-store' })).json()).token;
     const post = async (action, body) => fetch('/api/auth/' + action, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await csrf() }, body: JSON.stringify(body) });
-    const r = await post('login-options', { email }); return r.status;
-   }, addr(id));
-   check(oldLogin >= 400, '停止中の対象は、旧キーを持つ端末でもログインの challenge すら得られない');
+    const r = await post('login-options', { email });
+    const options = await r.json().catch(() => ({}));
+    if (!r.ok || !options.challenge) return { options: r.status };
+    options.allowCredentials = ids.map(id => ({ type: 'public-key', id }));
+    const assertion = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) });
+    const login = await post('login', { credential: JSON.stringify(assertion.toJSON()) });
+    return { options: r.status, login: login.status, session: (await fetch('/api/auth/session', { cache: 'no-store' })).status };
+   }, [addr(id), oldKeyIds]);
+   check(oldLogin.options === 200 && oldLogin.login >= 400 && oldLogin.session === 401, '停止中の対象は、旧キーを持つ端末でもloginで拒否され、optionsは有無を示さない: ' + JSON.stringify(oldLogin));
 
    // 閉じると一覧が更新され、再読込しても復旧は取り消されない。
    await admin.page.click('#modal-submit');

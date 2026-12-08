@@ -43,6 +43,17 @@ Check(provider.GetRequiredService<IOptions<Microsoft.AspNetCore.DataProtection.D
 var identity=provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
 Check(identity.Stores.SchemaVersion==IdentitySchemaVersions.Version3,"Identity schema3互換");
 Check(provider.GetRequiredService<IOptions<IdentityPasskeyOptions>>().Value.UserVerificationRequirement=="required","ユーザー検証必須");
+Check(provider.GetRequiredService<IOptions<IdentityPasskeyOptions>>().Value.ResidentKeyRequirement=="required","discoverable鍵必須（設定値）");
+await using(var rkScope=provider.CreateAsyncScope()){
+ await rkScope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.MigrateAsync();
+ var rkHttp=new DefaultHttpContext{RequestServices=rkScope.ServiceProvider};
+ rkScope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext=rkHttp;
+ // 招待登録・パスキー追加・復旧・特権初期設定はすべてこの実装（IPasskeyEnrollment）経由で登録optionsを作る。
+ var rkEnrollment=rkScope.ServiceProvider.GetRequiredService<IPasskeyEnrollment>();
+ var rkJson=await rkEnrollment.CreateOptionsAsync(new PasskeyUserEntity{Id="rk-user",Name="rk@example.invalid",DisplayName="rk"});
+ using var rkDoc=System.Text.Json.JsonDocument.Parse(rkJson);var rkSel=rkDoc.RootElement.GetProperty("authenticatorSelection");
+ Check(rkSel.GetProperty("residentKey").GetString()=="required" && rkSel.GetProperty("requireResidentKey").GetBoolean() && rkSel.GetProperty("userVerification").GetString()=="required","登録optionsはresidentKey=required・requireResidentKey=true・UV必須");
+}
 Check(AuthenticationSession.Hash("abc")=="BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD","旧大文字ハッシュ互換");
 Check(AuthenticationSession.NewSession().Length==64 && AuthenticationSession.NewSession()!=AuthenticationSession.NewSession(),"ランダムなセッション");
 ClaimsPrincipal Principal(string id="actor", string stamp="stamp",string? session="session"){
@@ -132,6 +143,7 @@ clock.Now+=LoginAttemptStore.Lifetime;Check(attempts.Issue("after-expiration") i
 }
 try{Directory.Delete(dir,true);}catch(IOException){}
 checks+=await EmaillessLoginChecks.RunAsync();
+checks+=await LoginOptionsNoEnumerationChecks.RunAsync();
 Console.WriteLine($"認証基盤: {checks}検査成功。合成メモリDBのみ・実配置の有効化を示す検査ではありません。");
 sealed class TestClock : TimeProvider {
  public DateTimeOffset Now {get;set;}=DateTimeOffset.Parse("2026-01-01T00:00:00Z");

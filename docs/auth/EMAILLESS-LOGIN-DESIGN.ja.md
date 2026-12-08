@@ -27,7 +27,7 @@
 | 項目 | 内容 | 根拠 |
 |---|---|---|
 | RP・UV | `IdentityPasskeyOptions` は `ServerDomain=RelyingPartyId`、`UserVerificationRequirement="required"` の2つだけを設定。 | `AuthenticationPipeline.cs:89-92` |
-| residentKey | **`ResidentKeyRequirement` は設定していない＝.NET 10の既定値 `"preferred"`**。XML文書は「新規作成時だけに効き、サーバー側では強制しない」と明記。 | 同上、`/opt/dotnet/packs/Microsoft.AspNetCore.App.Ref/10.0.15/ref/net10.0/Microsoft.AspNetCore.Identity.xml`（`IdentityPasskeyOptions.ResidentKeyRequirement`） |
+| residentKey | **（Q14で変更済み）現在は `ResidentKeyRequirement="required"`。以下の「設定していない＝既定の `"preferred"`」は変更前の調査時点の記述**。変更前は.NET 10の既定値 `"preferred"`。XML文書は「新規作成時だけに効き、サーバー側では強制しない」と明記。 | 同上、`/opt/dotnet/packs/Microsoft.AspNetCore.App.Ref/10.0.15/ref/net10.0/Microsoft.AspNetCore.Identity.xml`（`IdentityPasskeyOptions.ResidentKeyRequirement`） |
 | UV要件の範囲 | `UserVerificationRequirement` は作成と要求（assertion）の両方に効く（XML文書）。標準実装はUVフラグが無いassertionを拒否する（実装内の文言 “User verification is required, but the authenticator data flags did not have the 'UserVerified' flag.”）。 | 同XML、`Microsoft.AspNetCore.Identity.dll` の文字列 |
 | user entity | 登録時の `PasskeyUserEntity` は `Id=ユーザーID`（＝`userHandle` になる）、`Name=UserName ?? Email`、`DisplayName=表示名`。`UserName` はメールアドレスと同じ値で作成される。 | `AccountPasskeyService.cs:304`、`ApplicationJoinEndpoints.cs:193`、`PasskeyRecoveryCompletionEndpoints.cs:171`、`PrivilegedSetupEndpoints.cs:169`、`JoinService.cs:154`、`src/Sem.Hosting/PrivilegedSetupOperator.cs:61,71` |
 | discoverableかどうかの記録 | 保存モデル（標準 `UserPasskeyInfo`）に「discoverableか」の項目は無い。登録時に `credProps` 拡張も要求していない。**サーバーは既存の鍵がdiscoverableかを知る手段を持たない。** | `Microsoft.Extensions.Identity.Stores` のXML（`UserPasskeyInfo` の項目一覧）、コード内に `credProps` の参照なし |
@@ -48,6 +48,8 @@
 - **【事実】** 「パスキーを利用できない場合」の説明（`:31`）は「メールだけではログインできません」等を述べ、メールなしログインには触れていない。
 
 ### 1.5 アカウント存在の漏えい（現状）
+
+> **更新（Q15）**：メール指定経路の漏えいは [LOGIN-OPTIONS-NO-ENUMERATION](LOGIN-OPTIONS-NO-ENUMERATION.ja.md) で解消した（下の記述は設計時点の事実）。§6の7は「抑える」で確定。
 
 - **【事実】** `login-options` は、存在しない／無効なメールなら400、有効なら200と**そのユーザーのcredential IDの一覧**を返す（`ApplicationLoginEndpoints.cs:187-200`）。[NATIVE-FOUNDATION](NATIVE-FOUNDATION.ja.md) も「optionsの成功有無や時間差からアカウント存在を完全に隠す保証ではない」と記している。メール指定経路は**現在すでに**存在を推測させうる。
 - **【事実】** 本人セッションDTOはID・表示名・管理フラグだけで、メール・鍵は返さない（`AuthenticationPipeline.cs:267-273`）。
@@ -121,7 +123,7 @@
   1. **従来経路を常に同じ画面に残す**（要件）。メールなしで見つからなければメール指定で入れる。
   2. 断定しない案内文：「この端末のパスキーによっては、メールアドレスの入力が必要です」程度。どの鍵が非対応かは表示しない（分からないため）。
   3. 再登録の促し（任意・判断点）：メール指定でログインできた人へ、アカウント管理の既存の「パスキーの追加」（メール確認つき・メール送信が使える配置のみ）を案内する。**自動で促すかは判断点。** サーバーは非discoverableかを判定できないので、「メール指定でログインした」ことだけを根拠に全員へ出すことになる。
-  4. 新規登録の設定（判断点）：`ResidentKeyRequirement` を `"required"` にすると、以後の登録はdiscoverableに限られる。代わりに、discoverableを作れない認証器では**登録自体が失敗する**【推測】。招待登録・追加・復旧・特権初期設定の4経路すべてに効く。
+  4. 新規登録の設定（Q14で "required" に確定）：`ResidentKeyRequirement` を `"required"` にすると、以後の登録はdiscoverableに限られる。代わりに、discoverableを作れない認証器では**登録自体が失敗する**【推測】。招待登録・追加・復旧・特権初期設定の4経路すべてに効く。
   5. `credProps` 拡張で登録時にdiscoverableかを受け取って記録する案は、標準の保存モデルに項目が無いため新しい表とmigrationが要る（CLAUDE.md 4）。表示の出し分け以外に効果が乏しいので、推奨しない。
 
 ## 4. 脅威と扱い
@@ -174,7 +176,7 @@
 
 - 案Aは固定mockのDOM・文言を変えずに載り、鍵が無い・非discoverable・非対応のときに何も起きない＝従来経路を妨げない。要件の「試行できる」「断定しない」に最も素直。
 - 気づきにくさは、既存の案内文（「パスキーを利用できない場合」）の文面の更新で補う（文面変更は判断点）。
-- `ResidentKeyRequirement` は当面 `"preferred"` のまま（登録失敗を増やさない）。`"required"` への変更・再登録の促しは、実機確認の結果を見て判断する。
+- 【確定・Q14】`ResidentKeyRequirement` は `"required"` にした（discoverableを作れない認証器は登録できなくなってよい。メールなしログインを確実にするため）。再登録の促しは出さない。既存の鍵は影響を受けない（[SERVER](EMAILLESS-LOGIN-SERVER.ja.md)）。
 
 ### PR分割（1PR＝1接続の目安）
 
@@ -207,7 +209,7 @@
 2. **UIの方式**：推奨は案A（conditional UI、mockのDOMのまま）。案B（明示ボタン）を**固定mockに無い要素として製品側JSへ追加**してよいか。
 3. **案内文の変更**：「パスキーを利用できない場合」・ログイン画面の補足文に、メールなしログインと「端末によってはメール入力が必要」を書き足してよいか（製品側JSの文面。wwwrootは変えない）。メール欄の「必須」表示をそのままにするか。
 4. **案C（端末の目印）**：採らない推奨でよいか。採る場合も表示の順序だけに限る。
-5. **新規登録の `ResidentKeyRequirement`**："preferred" のまま（推奨）か、"required" にして非discoverableの登録を拒否するか。
+5. **新規登録の `ResidentKeyRequirement`**（Q14で "required" に確定済み。以下は判断時の選択肢）："preferred" のまま（推奨）か、"required" にして非discoverableの登録を拒否するか。
 6. **再登録の促し**：メール指定でログインした人へ、パスキー追加（メール確認つき）を案内するか。出す場合の頻度・文面。
 7. **メール指定経路の存在漏えい**：現状（未登録メールは400、登録済みはcredential ID一覧つきの200）を、この機会に別PRで抑えるか（見かけ上のoptionsを返す等）。メールなしログインの要件とは独立。
 8. **Signal API**：削除済みの鍵を認証器の候補から消す `signalUnknownCredential` 等を使うか（ブラウザー対応は限定的、§4.1）。

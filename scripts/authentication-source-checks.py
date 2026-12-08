@@ -949,9 +949,11 @@ assert 'u.Enabled' in rl_code and 'u.EmailConfirmed' in rl_code and 'u.SecurityS
 rl_scan=rl_code.replace('r.TokenHash == s.SessionHash','').replace('u.EmailConfirmed','')  # 失効セッションの照合（RevokedAuthSessions）の列だけは受付QRのハッシュではない
 for forbidden in ('TokenHash','ProtectedToken','EventParticipantQrs','EventParticipantQr','event-checkin-qr:','.Email','NormalizedEmail','UserName'):
     assert forbidden not in rl_scan and forbidden not in rl_endpoint_code, forbidden  # 一覧のSELECT・応答にトークン・ハッシュ・メールを使わない
-for forbidden in ('SaveChanges','ExecuteUpdate','ExecuteDelete','.Add(','.Remove(','db.Audits','BeginTransaction(deferred: false)','FromSql','SqlQuery','ExecuteSql','BusinessNotification'):
+for forbidden in ('SaveChanges','ExecuteUpdate','ExecuteDelete','.Add(','.Remove(','db.Audits','BeginTransaction(deferred: false)','FromSql','ExecuteSql','BusinessNotification'):
     assert forbidden not in rl_code, forbidden  # GETは書き込まない（読取専用スナップショットだけ）
-assert 'BeginTransaction(deferred: true)' in rl_code and 'public const int Limit = 200' in rl_code and rl_code.count('Take(Limit)')==2  # 読取専用トランザクション・上限200
+# 並び：At降順→rowid降順（後に書いた行が先。Idはランダムで同時刻の並びが決まらない）。生SQLは読取の3本だけ（受付・読取・本人の最新読取）で、補間文字列のパラメーター化のみ・LIKEなし・トークン／ハッシュ／メールを選ばない（上のforbiddenが本体を検査）。
+assert rl_code.count('SqlQuery<')==3 and rl_code.count('$"""')==3 and 'SqlQuery<ReceptionRaw>($"""' in rl_code and 'SqlQuery<ReadRaw>($"""' in rl_code and 'SqlQuery<LastReadRaw>($"""' in rl_code and rl_code.count('ORDER BY q."At" DESC, q.rowid DESC')==2 and 'LIMIT {limit}' in rl_code and 'WHERE r."EventId" = {eventId}' in rl_code and rl_code.count('q."EventId" = {eventId}')==2 and ' LIKE ' not in rl_code and 'EF.Functions.Like' not in rl_code and 'string.Format' not in rl_code and 'ThenByDescending(x => x.Id' not in rl_code and rl_code.count('ThenByDescending(x => x.RowId)')==3
+assert 'BeginTransaction(deferred: true)' in rl_code and 'public const int Limit = 200' in rl_code and rl_code.count('Take(Limit)')==1  # 読取専用トランザクション・上限200
 for source in (rl_reader, rl_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへメモ・氏名を出さない
 assert (root/'tests/Sem.Reception.Checks/ListChecks.cs').exists() and 'ListChecks.RunAsync' in (root/'tests/Sem.Reception.Checks/Program.cs').read_text()  # 検査が追随している
@@ -1858,6 +1860,8 @@ assert '## UI接続（WP25 PR④）' in (root/'docs/ui/MANUAL-NOTIFICATION-CONNE
 mn_service=(web/'Runtime/ManualNotificationService.cs').read_text()
 mn_code=''.join(l for l in mn_service.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
 mn_endpoints=(web/'Runtime/ManualNotificationEndpoints.cs').read_text()
+mn_hist=mn_code.split('SqlQuery<HistoryRaw>',1)[1].split('ToListAsync',1)[0]
+assert mn_code.count('SqlQuery<')==1 and mn_code.count('ORDER BY o."AcceptedAt" DESC, o.rowid DESC')==1 and 'LIMIT {take}' in mn_hist and 'WHERE o."EventId" = {eventId}' in mn_hist and 'SqlQuery<HistoryRaw>($"""' in mn_code and 'ThenByDescending(o => o.Id)' not in mn_code and ' LIKE ' not in mn_code and 'FromSql' not in mn_code and 'ExecuteSql' not in mn_code and 'string.Format' not in mn_code and all(w not in mn_hist for w in ('ForceReason','RequestHash','PreviewFingerprint','ActorId'))  # 履歴の並びはAcceptedAt降順→rowid降順（後に書いた行が先）。生SQLは履歴の1本だけで補間文字列のパラメーター化のみ・LIKEなし・要求ハッシュ／強制理由／操作者を選ばない
 mn_ep=''.join(l for l in mn_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
 assert 'AddScoped<ManualNotificationService>' in create_endpoints and 'app.MapSemManualNotifications();' in create_endpoints and 'ManualNotification' not in program  # 明示認証モードの登録だけ（demo・Program.csには現れない）
 assert 'u.Enabled' in mn_code and 'u.EmailConfirmed' in mn_code and 'u.SecurityStamp == s.Stamp' in mn_code and 'RevokedAuthSessions' in mn_code and 'u.IsAdmin' in mn_code and 'e.Admins.Any(a => a.UserId == s.UserId)' in mn_code and 'ClaimTypes' not in mn_code and 'IsInRole' not in mn_code  # 権限・セッションはDBで毎回確認（全体管理者または担当管理者）
@@ -2103,7 +2107,13 @@ assert 'MakePasskeyRequestOptionsAsync(null)' in _el_branch and 'FindByEmail' no
 assert 'EnumerateObject().Any()' in _el_branch and 'ReadSingleStringProperty' not in _el_branch  # 本文は空のオブジェクトだけ・入力を読まない
 assert 'IssueDiscoverable(' in _el_branch and 'DateTime' not in _el_branch and 'Console.' not in _el_ep  # 時刻はTimeProvider（台帳）だけ
 assert 'fixedAction == DiscoverableAction' in _el_ep and 'fixedAction ?? context.Request.RouteValues' in _el_ep  # 専用ルートだけから到達（{action}経由では来ない）
-assert _el_ep.count('PasskeySignInAsync')==1 and 'MakePasskeyRequestOptionsAsync(owner)' in _el_ep and 'FindByEmailAsync(email)' in _el_ep  # 送信は既存のlogin・メール指定は不変
+assert _el_ep.count('PasskeySignInAsync')==1 and 'MakePasskeyRequestOptionsAsync(eligible ? owner :' in _el_ep and 'FindByEmailAsync(email)' in _el_ep  # 送信は既存のlogin・メール指定は不変
+# メール指定のlogin-options：宛先の有無・状態で拒否（400）せず、共通の形の応答にする（擬似の許可資格情報。検証・照合は足さない）
+_el_opt=_el_ep.split('if (isOptions)',1)[1].split('var attemptsForLogin',1)[0]
+_el_decoy=(root/'src/Sem.Authentication/LoginDecoy.cs').read_text()
+assert 'throw new ValidationException' not in _el_opt and 'FindByEmailAsync(email)' in _el_opt and 'attempts.Issue(' in _el_opt and 'WithDecoyCredentials(' in _el_opt  # 宛先で拒否しない・全宛先が試行台帳（メール指定の区画）を使う
+assert 'Diagnose("options-issued", "completed")' in _el_opt and _el_opt.count('Diagnose(')==1 and 'email' not in _el_opt.split('Diagnose(',1)[1]  # 診断は固定語だけ（宛先・状態で変えない）
+assert 'IKeyManager' in _el_decoy and 'HMACSHA256' in _el_decoy and 'Random' not in _el_decoy and 'Console.' not in _el_decoy and 'ILogger' not in _el_decoy and 'AddSingleton<LoginDecoy>' in _el_pipe  # 既存のデータ保護鍵リング由来・乱数ではなく決定的・ログに出さない
 assert 'DiscoverableLoginPolicy' in _el_pipe and '"/api/auth/" + ApplicationLoginEndpoints.DiscoverableAction' in _el_pipe and 'RequireRateLimiting(DiscoverableLoginPolicy)' in _el_pipe and _el_pipe.count('RequireRateLimiting(LoginPolicy)')==2  # 流量の区画を分ける・既存の2経路は不変
 assert 'AddOptions<DiscoverableLoginOptions>' in _el_pipe and 'IpPermitLimit' in _el_opts
 assert 'DiscoverableCapacity' in _el_store and 'DiscoverablePerIpCapacity' in _el_store and 'const int Capacity = 4096' in _el_store and not _rre.search(r'DateTime(Offset)?\.(Utc)?Now',_el_store) and 'clock.GetUtcNow()' in _el_store  # 区画・容量・IP別・時刻はclockだけ
