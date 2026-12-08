@@ -117,6 +117,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function loginFails(d, id) {
    await d.page.goto(origin + '/#/login');
    await d.page.waitForSelector('#login-form');
+   await require('./webauthn-no-match.cjs')(d); // 一致する鍵が無いgetは利用者が閉じた場合と同じNotAllowedErrorで終わらせる（保留に依存しない）
    await d.page.fill('input[name=email]', addr(id));
    await d.page.click('#login-form button.primary');
    await d.page.waitForFunction(() => { const s = document.querySelector('#auth-status'); return !!s && !s.hidden && s.textContent !== '端末で本人確認を行ってください。' && s.textContent !== ''; });
