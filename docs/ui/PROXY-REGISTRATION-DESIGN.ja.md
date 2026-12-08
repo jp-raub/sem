@@ -318,7 +318,7 @@ mockに無い注意書きの追加（Q1＝Aと同じ「製品側だけ」の扱�
 | ③ サーバー：代理登録 **【実装済み・ローカル検査済み】** | `proxy/registrations`、監査、**本人宛メールの強制**（payloadの代理の印・操作者の表示名・文面の分岐・積めなければ `notifyUnavailable`）、既存の解除メールへ操作者の表示名の追加（**PR③では未実施。下記**）、`DailyDigest` への影響確認（代理の登録も1件に数える＝Q10の既定を検査で確認）。実装メモ：通知の積込みは `BusinessMailOutbox.AddAsync` の1か所に集約（`proxyBy` を渡すと代理の通知）、文面の分岐は payload の `Op=ProxyRegister`・`By`（変更者の表示名）・`On`（操作日時）、`Kind` は `Register` のまま（新migrationなし。`Kind` に `Answers` を足す新migrationはPR④）。対象者のメールが無い・空は400 `subjectId`、保存メールに制御文字がある等で積めなければ409 `notifyUnavailable` | 6.4の登録系・通知の強制 |
 | ④ サーバー：代理の回答更新 **【実装済み・ローカル検査済み】** | `proxy/answers`、`answerChanged`、監査（YES/NOの前後）、**回答更新の本人宛メール（`BusinessNotifications.Kind` へ `Answers` を足す新migration＝`/sem-migration`。差分記録つき）**。実装メモ：回答コア（`AnswersOnlyCoreAsync`）を共有し、権限は `requireManage`、冪等キーは `pra:`（操作者・イベント・操作番号。内容のハッシュは対象者・フェーズ・理由・設問ごとの値と `expectedAt`）。`expectedAt` は通常の回答規則・参加者の判定の後、書込みの前に同じトランザクションで照合し、1つでも違えば409 `answerChanged`（不一致の設問ID）で何も保存しない。値が1つも変わらない要求は changed=0 で通知・監査を書かない（操作記録だけ。本人の回答更新と同じ）。通知は `BusinessMailOutbox.AddAsync(…, Answers, …, proxyBy)` の1か所（payload `Op=ProxyAnswers`・`By`・`On`。理由・値は載せない）。新migration `20261208124027_AddProxyAnswersNotificationKind`（[保存基盤](../storage/FOUNDATION.ja.md)） | 6.4の回答系・通知の強制 |
 | ⑤ サーバー＋UI：本人への表示 | 本人向けDTOの `proxyChanges`（種別・日時・**操作者の表示名**）、注意書き（本人は消せない） | 本人以外のDTOへ出ない、**理由・回答値が出ない**、操作者の表示名が出る |
-| ⑥ UI：タブの骨格と対象者の選択（読取のみ） | 新タブ・検索・状況の表示。**Q1承認後** | 骨格比較（`proxy` 以外が不変）、権限のない人にタブがない |
+| ⑥ UI：タブの骨格と対象者の選択（読取のみ） **【実装済み・ローカル検査済み】** | 新タブ・検索・状況の表示（Q1＝A承認済み。[接続書](PROXY-UI-SEARCH-CONNECTION.ja.md)）。実装メモ：タブの選択の記憶（2.2）は既存の運営タブと同じく見送り、「[＋ パートを代理登録]」等の操作は次PR | 骨格比較（`proxy` 以外が不変）、権限のない人にタブがない、開き直しで読取が増えない |
 | ⑦ UI：登録・削除 | 枠選択モーダル・理由・既存 `/releases` への接続 | 6.5 |
 | ⑧ UI：回答の更新 | 変更差分・理由・競合表示 | 6.5 |
 

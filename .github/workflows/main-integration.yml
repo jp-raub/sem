@@ -376,6 +376,15 @@ jobs:
           SEM_FOCUSED_BACKUP_SCREEN: '1'
         run: node scripts/product-authentication-browser.cjs
 
+      - name: 代理登録UIの第1段（イベント詳細の運営タブ「代理登録」：全体管理者・担当管理者にだけ出す・開く／開き直すだけでは検索・現状読取を呼ばない・検索（2文字未満は送らない・0件・429／500／403／400・通信失敗・形式違いの200は成功や「いません」にしない）は実サーバー・合成DB・候補にメールを出さず停止中・未確認・本人を含まない・現状の読取（未参加・観覧のみは実サーバー。枠・設問・私的回答は応答の注入でplain text表示・端末ストレージへ保存しない）・各エラー（429／500／422／400／通信失敗・別の対象者の応答・形式違い）で現状を出さない・遅延した古い応答を新しい対象者へ適用しない・編集mode中は無効・404でタブを閉じる・登録／削除／回答更新の操作なし・幅320〜1440×明暗・demoにタブなし）を実製品ホスト・合成DB・仮想認証器で確認（実機・実メール・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_PROXY_UI: '1'
+        run: node scripts/product-authentication-browser.cjs
+
       - name: サービス管理のサービス設定UI（WP22。全体管理者の権限の変更：編集モードの表示名モーダルで下書き・特権／停止／メール未確認／復旧中は無効で理由を表示・自己降格は追加確認・「変更を保存」で変更した行だけを1回送る・二重クリックで1回・各409（roleChanged／privileged／notEligible／lastAdmin）・400／401／403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・非管理者に入口なし・操作IDを残さない・幅390／1440・demoはAPIなし）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境・人の受入は未確認。後続のサイト設定・テーマも同じ検査へ追加する）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 10
