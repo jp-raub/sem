@@ -138,7 +138,7 @@ await using (var h = await Harness.StartAsync())
 
     var opt = await Options(x.U);
     var oj = JsonDocument.Parse(opt.Options).RootElement;
-    Check(opt.Resp.Code == 200 && oj.GetProperty("authenticatorSelection").GetProperty("userVerification").GetString() == "required" && oj.GetProperty("user").GetProperty("id").GetString() == x.T.Id &&
+    Check(opt.Resp.Code == 200 && oj.GetProperty("authenticatorSelection").GetProperty("userVerification").GetString() == "required" && oj.GetProperty("authenticatorSelection").GetProperty("residentKey").GetString() == "required" && oj.GetProperty("authenticatorSelection").GetProperty("requireResidentKey").GetBoolean() && oj.GetProperty("user").GetProperty("id").GetString() == x.T.Id &&
           oj.GetProperty("excludeCredentials").GetArrayLength() == 0, "optionsは新規作成・UV必須・本人のUserEntity・除外するcredentialは無い");
     Check((await Op(h, x.T.Id)).CreationChallengeHash == Hash(PasskeyRecoveryCompletionService.CreationPurpose + opt.Challenge) && x.U.HasCookie("__Host-SEM-EnrollmentAttempt"), "challengeは用途付きハッシュで保存・登録試行Cookie（一回限り・5分）");
 

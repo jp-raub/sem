@@ -382,7 +382,7 @@ await using (var h = await Harness.StartAsync())
     await NotUsable("confirm後・complete前");
     var opt = await Options(x.U);
     var oj = JsonDocument.Parse(opt.Options).RootElement;
-    Check(opt.Resp.Code == 200 && oj.GetProperty("authenticatorSelection").GetProperty("userVerification").GetString() == "required" && oj.GetProperty("user").GetProperty("id").GetString() == x.UserId && oj.GetProperty("excludeCredentials").GetArrayLength() == 0, "optionsは新規作成・UV必須・本人のUserEntity・除外するcredentialは無い");
+    Check(opt.Resp.Code == 200 && oj.GetProperty("authenticatorSelection").GetProperty("userVerification").GetString() == "required" && oj.GetProperty("authenticatorSelection").GetProperty("residentKey").GetString() == "required" && oj.GetProperty("authenticatorSelection").GetProperty("requireResidentKey").GetBoolean() && oj.GetProperty("user").GetProperty("id").GetString() == x.UserId && oj.GetProperty("excludeCredentials").GetArrayLength() == 0, "optionsは新規作成・UV必須・本人のUserEntity・除外するcredentialは無い");
     Check(x.U.HasCookie("__Host-SEM-EnrollmentAttempt"), "challengeは登録試行Cookie（メモリ上・一回限り・5分）で束縛し、DBへ保存しない");
     await NotUsable("options後・complete前");
     var newId = "newcred-flow"; collected.Add(newId);
