@@ -64,17 +64,20 @@ public sealed class BackupManualStore(ApplicationDbContext db)
     static string Key(string actor, string operationId) => KeyPrefix + H(actor + "|" + operationId);
     const string KeyUpper = "bkm;"; // ':'の次の文字。BINARY照合の範囲検索で主キー索引を使う（手動の記録だけを読む）。
 
-    public async Task<EventAdminStatus> AuthorizeAsync(AccountPasskeySession s, CancellationToken ct)
+    public async Task<EventAdminStatus> AuthorizeAsync(AccountPasskeySession s, CancellationToken ct) => (await AuthorizeWithRoleAsync(s, ct)).Status;
+
+    /// <summary>権限の確認と、全体管理者か（保管一覧の「次回の自動実行」を全体管理者だけに返すため）。権限の規則は <see cref="AuthorizeAsync"/> と同じ。</summary>
+    public async Task<(EventAdminStatus Status, bool IsAdmin)> AuthorizeWithRoleAsync(AccountPasskeySession s, CancellationToken ct)
     {
         try
         {
             var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
                 .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
-            if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return EventAdminStatus.Unauthorized;
+            if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return (EventAdminStatus.Unauthorized, false);
             // 全体管理者、またはいずれかのイベントの担当管理者（利用者決定QB2）。バックアップの削除・復元はこのAPIに無い。
-            return user.IsAdmin || await db.EventAdmins.AsNoTracking().AnyAsync(a => a.UserId == s.UserId, ct) ? EventAdminStatus.Ok : EventAdminStatus.Forbidden;
+            return (user.IsAdmin || await db.EventAdmins.AsNoTracking().AnyAsync(a => a.UserId == s.UserId, ct) ? EventAdminStatus.Ok : EventAdminStatus.Forbidden, user.IsAdmin);
         }
-        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return EventAdminStatus.Failed; }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return (EventAdminStatus.Failed, false); }
     }
 
     /// <summary>同じ操作者・同じ操作番号で記録済みの結果（なければ null）。</summary>

@@ -523,7 +523,11 @@ node scripts/ui-inventory-browser.cjs
 
 ## 日次バックアップの管理画面（UI。バックアップPR6）
 
-[日次バックアップの管理画面の接続](BACKUP-SCREEN-CONNECTION.ja.md)（設計：[日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 8.5・14章PR6）。イベント詳細の運営タブ「バックアップ」（mockに無い追加。`wwwroot` は変更しない）から、時刻設定（全体管理者のみ）・手動実行（全体管理者・担当管理者）を既存APIへ接続する。バックアップ先が未構成・権限なしのときはタブを出さない。**保管中の一覧・自動バックアップの結果・復元・削除・自動の停止は含まない**（一覧のAPIが未接続）。検査：`scripts/backup-screen-browser.cjs`（`SEM_FOCUSED_BACKUP_SCREEN=1`。ローカルの合成HTTPSのみ。CI・実機・実volumeは未実施）。
+[日次バックアップの管理画面の接続](BACKUP-SCREEN-CONNECTION.ja.md)（設計：[日次バックアップ設計書](../runtime/DAILY-BACKUP-DESIGN.ja.md) 8.5・14章PR6）。イベント詳細の運営タブ「バックアップ」（mockに無い追加。`wwwroot` は変更しない）から、時刻設定（全体管理者のみ）・手動実行（全体管理者・担当管理者）を既存APIへ接続する。バックアップ先が未構成・権限なしのときはタブを出さない。**保管中の一覧・自動バックアップの結果・復元・削除・自動の停止は含まない**（一覧のAPIは追加済み・画面は別PR）。検査：`scripts/backup-screen-browser.cjs`（`SEM_FOCUSED_BACKUP_SCREEN=1`。ローカルの合成HTTPSのみ。CI・実機・実volumeは未実施）。
+
+## 日次バックアップの保管一覧API（サーバーのみ。画面は別PR）
+
+[保管一覧の読取APIの接続](BACKUP-LIST-CONNECTION.ja.md)。`GET /api/ui/admin/backups`（全体管理者・担当管理者。GETだけ・削除復元なし）が、保管中のコピーの一覧（種類・時刻・検証済みか・サイズ。名前・パスは出さず、リンク・形式外は辿らない。走査5000件・一覧100件の上限）と自動バックアップの最後の成功／失敗（状態ファイルの固定語）を返す。次回の自動実行は全体管理者にだけ含める。専用の読取窓 `sem-backup-state`（`sem-event-read` を消費しない）。画面接続（[BACKUP-SCREEN-CONNECTION](BACKUP-SCREEN-CONNECTION.ja.md) の「未接続」の解消）は別PR。検査：`tests/Sem.EventAdmin.Checks/BackupListChecks.cs`（ローカル。CI・実機・実volumeは未実施）。
 
 ## 管理者による代理登録・代理の回答更新（設計のみ・未実装）
 

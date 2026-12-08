@@ -132,6 +132,7 @@ public static class EventCreationEndpoints
         // 手動バックアップ（PR5）。実行部（IBackupManualExecutor）は未登録＝無効（Program.csはPR4まで登録しない）。
         services.AddScoped<BackupManualStore>();
         services.AddSingleton<BackupManualCoordinator>();
+        services.AddScoped<BackupListService>();
         services.AddScoped<NotificationPreferenceService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
@@ -176,6 +177,7 @@ public static class EventCreationEndpoints
         app.MapSemBackupSchedule();
         // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupManual();
+        app.MapSemBackupList(); // 保管一覧の読取（GETだけ。画面は別PR）
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemThemes();
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。
