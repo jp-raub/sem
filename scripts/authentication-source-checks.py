@@ -2140,6 +2140,7 @@ assert 'internal async Task<BackupOutcome> CreatePreRestoreAsync' in _bkr and 'P
 _rk=(root/'tests/Sem.Hosting.Checks/BackupRestoreChecks.cs').read_text()
 assert 'await RestoreAsync();' in (root/'tests/Sem.Hosting.Checks/BackupRunnerChecks.cs').read_text() and all(w in _rk for w in ('storage-not-ready','migration-mismatch','checksum-mismatch','not-verified','link-detected','integrity-failed','key-ring-invalid','rollback=complete','rollback=incomplete','RestoreStage','RestDrill','BackupRestored','pre-restore-limit','root-not-allowed','SecurityStamp'))  # 検査：一覧・検査・確認・稼働中の拒否・失敗注入と巻き戻し・drill・出力
 assert '実機' in (root/'docs/runtime/DAILY-BACKUP-PR7.ja.md').read_text() and 'DAILY-BACKUP-PR7.ja.md' in (root/'docs/runtime/DAILY-BACKUP-DESIGN.ja.md').read_text()  # 文書が追随している（未実施の区別を含む）
+assert '実機で人が確認すべき項目' in (root/'docs/runtime/DAILY-BACKUP-DEPLOY.ja.md').read_text() and '【未確認】' in (root/'docs/runtime/DAILY-BACKUP-DEPLOY.ja.md').read_text() and 'DAILY-BACKUP-DEPLOY.ja.md' in (root/'docs/runtime/DAILY-BACKUP-DESIGN.ja.md').read_text()  # PR8 配置文書が追随している（未実施・未確認の区別を含む）
 # 通知オプトアウト（本人の任意通知Push・日次ダイジェストの受け取り設定。migrationなし・新規JSなし・wwwroot不変）。UserNotificationPreferences を書く経路は保存サービスだけ（配信は読むだけ）。
 _np_svc=_code(web/'Runtime/NotificationPreferenceService.cs')
 _np_ep=_code(web/'Runtime/NotificationPreferenceEndpoints.cs')
