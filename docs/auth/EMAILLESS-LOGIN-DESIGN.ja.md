@@ -49,6 +49,8 @@
 
 ### 1.5 アカウント存在の漏えい（現状）
 
+> **更新（Q15）**：メール指定経路の漏えいは [LOGIN-OPTIONS-NO-ENUMERATION](LOGIN-OPTIONS-NO-ENUMERATION.ja.md) で解消した（下の記述は設計時点の事実）。§6の7は「抑える」で確定。
+
 - **【事実】** `login-options` は、存在しない／無効なメールなら400、有効なら200と**そのユーザーのcredential IDの一覧**を返す（`ApplicationLoginEndpoints.cs:187-200`）。[NATIVE-FOUNDATION](NATIVE-FOUNDATION.ja.md) も「optionsの成功有無や時間差からアカウント存在を完全に隠す保証ではない」と記している。メール指定経路は**現在すでに**存在を推測させうる。
 - **【事実】** 本人セッションDTOはID・表示名・管理フラグだけで、メール・鍵は返さない（`AuthenticationPipeline.cs:267-273`）。
 

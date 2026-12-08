@@ -223,7 +223,7 @@ static class EmaillessLoginChecks
         }
 
         await Fresh();
-        // 従来経路は不変：メール指定のoptionsは本人の鍵だけを並べ、未登録メールは従来どおり固定400。
+        // 従来経路は不変：メール指定のoptionsは本人の鍵だけを並べる（未登録メールは擬似の許可資格情報で同じ形の200）。
         {
             var c = h.NewClient();
             var o = await c.Post("login-options", new { email = userA.Email });
@@ -232,7 +232,7 @@ static class EmaillessLoginChecks
             var l = await c.Post("login", new { credential = userA.Auth.Assert(o.Body, userHandle: UserHandle.Omit) });
             Ok(l.Code == 200 && (await c.Get("/test/whoami")).Body == userA.Id, "従来：userHandleが無い非discoverableの応答でもメール指定なら入れる");
             var unknown = await h.NewClient().Post("login-options", new { email = "nobody-9d1c@example.invalid" });
-            Ok(unknown.Code == 400 && unknown.Body.Contains("ログインできませんでした。ページを再読み込みしてお試しください。"), "従来：未登録メールは固定400");
+            Ok(unknown.Code == 200 && unknown.Json().GetProperty("allowCredentials").GetArrayLength() >= 1, "未登録メールも登録済みと同じ形の200（有無を推測させない。詳細は LoginOptionsNoEnumeration）");
             var wrongShape = await h.NewClient().Post("login-options", new { });
             Ok(wrongShape.Code == 400, "従来：login-optionsはメール必須");
             var passkeyWithEmail = await h.NewClient().Post("passkey-options", new { email = userA.Email });

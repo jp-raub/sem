@@ -10,7 +10,7 @@
 - `SignInManager.MakePasskeyRequestOptionsAsync(null)` で `allowCredentials` が空のoptionsを作る。**ユーザーを検索しないので、応答（状態・項目・長さ）はアカウントの有無に依存しない**。応答は no-store。
 - 署名の送信は既存の `login` をそのまま使う（`{credential}`）。credential IDからのユーザー解決と `userHandle` の欠落・不一致の拒否は標準基盤が行う。独自の暗号検証・照合は足していない。失効・SecurityStamp・無効化・メール未確認の確認も既存の処理のまま。
 - 失敗は既存と同じ固定本文（credential不明・userHandle欠落／不一致・署名不正・UVなし・Origin／RP不一致・無効化・削除済み・再送を応答で区別しない）。診断（`SEM_LOGIN_BOUNDARY`）は固定語の段階・理由だけ（`action=passkey-options stage=options-issued reason=discoverable`／`options-rejected reason=capacity`）。credential ID・userHandle・メール・Cookie値・challengeはログへ出さない。時刻は `TimeProvider` だけ。
-- メール指定（`login-options`→`login`）の応答・流量・容量・失敗本文は変えていない。
+- メール指定（`login-options`→`login`）の流量・容量・失敗本文は変えていない。応答の形だけ、宛先の有無・状態に依存しないよう変更した（[LOGIN-OPTIONS-NO-ENUMERATION](LOGIN-OPTIONS-NO-ENUMERATION.ja.md)）。
 
 ## 容量と流量（メール指定と区画を分ける）
 
@@ -29,7 +29,7 @@
 ## 仮決定（利用者の判断待ちを仮に置いたもの）
 
 - 新規登録の `ResidentKeyRequirement` は変えず `"preferred"` のまま（4つの登録経路に触れない）。
-- 明示ボタン・端末の目印（localStorage）・メール指定経路の存在漏えい対策・Signal APIはこのPRに含めない。
+- 明示ボタン・端末の目印（localStorage）・Signal APIはこのPRに含めない（メール指定経路の存在漏えい対策は別PRで実施済み：[LOGIN-OPTIONS-NO-ENUMERATION](LOGIN-OPTIONS-NO-ENUMERATION.ja.md)）。
 - 個別の鍵削除で既存セッションを失効させる変更は含めない（現行どおり。メールなしに限らない別判断）。
 
 ## 検査

@@ -63,7 +63,8 @@ assert(origin.protocol==='https:'&&['localhost','127.0.0.1','[::1]'].includes(or
    r=await send('/api/auth/login-options',{email:'synthetic@example.invalid',admin:true});ok(r.status===400,'余分な項目拒否');
    r=await send('/api/auth/login-options','[');ok(r.status===400,'不正JSONは固定400');
    r=await send('/api/auth/login-options','x'.repeat(4097));ok(r.status===413,'本文上限拒否');
-   r=await send('/api/auth/login-options',{email:'missing@example.invalid'});const absent=await r.text();ok(r.status===400,'未登録は失敗');
+   r=await send('/api/auth/login-options',{email:'missing@example.invalid'});const absent=await r.json();ok(r.status===200&&absent.allowCredentials.length>=1&&absent.userVerification==='required','未登録宛先も登録済みと同じ形の200（有無を推測させない）');
+   const shapeOf=o=>Object.keys(o).sort().join(',')+'|'+Object.keys(o.allowCredentials[0]).sort().join(',');
    const login=async()=>{
     const optionsResponse=await send('/api/auth/login-options',{email:'synthetic@example.invalid'});
     ok(optionsResponse.ok,'メール指定の標準options');
@@ -85,7 +86,7 @@ assert(origin.protocol==='https:'&&['localhost','127.0.0.1','[::1]'].includes(or
    await login();r=await session();ok(r.ok,'元のキーで再ログイン');
    await send('/fixture/change/stamp',{});r=await session();ok(r.status===401,'stamp回転後のCookie拒否');
    await login();await send('/fixture/change/disable',{});r=await session();ok(r.status===401,'無効化直後拒否');
-   r=await send('/api/auth/login-options',{email:'synthetic@example.invalid'});ok(r.status===400&&(await r.text())===absent,'無効と不在で同じエラー本文');
+   r=await send('/api/auth/login-options',{email:'synthetic@example.invalid'});const disabledOptions=await r.json();ok(r.status===200&&shapeOf(disabledOptions)===shapeOf(absent),'無効と不在で同じ形のoptions（拒否は最終のloginだけ）');
    await send('/fixture/change/enable',{});await login();await send('/fixture/change/unconfirm',{});r=await session();ok(r.status===401,'メール未確認へ変更後拒否');
    await send('/fixture/change/confirm',{});
    await login();
