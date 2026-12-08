@@ -9,7 +9,7 @@ public sealed record ProductSettings(string Database, string BackupDirectory, Au
     public static ProductSettings? Load(Func<string, string?> env)
     {
         var mode = env("SEM_APPLICATION_MODE");
-        string[] names = ["SEM_AUTH_ORIGIN", "SEM_AUTH_DATABASE", "SEM_AUTH_KEYS_DIRECTORY", "SEM_AUTH_BACKUP_DIRECTORY", "SEM_AUTH_TRUSTED_PROXIES"];
+        string[] names = ["SEM_AUTH_ORIGIN", "SEM_AUTH_DATABASE", "SEM_AUTH_KEYS_DIRECTORY", "SEM_AUTH_BACKUP_DIRECTORY", "SEM_AUTH_TRUSTED_PROXIES", BackupSettings.VariableName];
         if (mode is null or "demo") {
             if (names.Any(n => env(n) is not null) || MailSettings.AnyPresent(env)) throw new InvalidOperationException("SEM_PRODUCT_MIXED_CONFIGURATION");
             return null;

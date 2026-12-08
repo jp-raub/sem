@@ -106,4 +106,5 @@ try {
  }
  Console.WriteLine($"製品配置・保全 {checks}検査: 成功（合成DB／鍵のみ）");
  await InitStorageChecks.RunAsync(); // 運用者コマンド init-storage（新規インストール初期化）
+ await BackupRunnerChecks.RunAsync(); // 日次バックアップの作成・検証部品（BackupRunner）
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}

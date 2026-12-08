@@ -442,7 +442,7 @@ R1・R2 は同じ「復元コア」（`Sem.Hosting` の部品）を使う【設�
 | PR | 内容 | 検証 | UI |
 |---|---|---|---|
 | PR0（このPR） | 設計書 第2版 | docs の静的検査 | なし |
-| PR1 | **作成と検証の部品**：`BackupRunner`（1件作って `verified.json`）、起動時保全との検証部品の共有（起動時保全の挙動を変えない最小の切り出し）、`SEM_BACKUP_DIRECTORY` の設定検査、`backup.lock`、状態ファイル・標準エラー | `Sem.Hosting.Checks`（13章-1〜3・7・9〜11） | なし |
+| PR1（実装記録：[DAILY-BACKUP-PR1.ja.md](DAILY-BACKUP-PR1.ja.md)） | **作成と検証の部品**：`BackupRunner`（1件作って `verified.json`）、起動時保全との検証部品の共有（起動時保全の挙動を変えない最小の切り出し）、`SEM_BACKUP_DIRECTORY` の設定検査、`backup.lock`、状態ファイル・標準エラー | `Sem.Hosting.Checks`（13章-1〜3・7・9〜11） | なし |
 | PR2 | **保持（7回分＋手動の枠）** | `Sem.Hosting.Checks`（8・9） | なし |
 | PR3 | **時刻設定**：新しい表と migration（`/sem-migration`、差分記録）、`GET／POST /api/ui/admin/backup-schedule`、監査 | Storage・API の検査（5） | なし（画面は PR6） |
 | PR4 | **自動実行**：`BackupWorker`（60秒周期、4.4 の判定、追いつき） | `Sem.Hosting.Checks`（4・7） | なし |
