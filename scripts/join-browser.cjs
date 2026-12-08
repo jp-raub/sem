@@ -89,7 +89,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function openLink(c, link, s = 'confirm') { await c.page.goto(link); await waitState(c, s); }
   async function confirm(c) { await c.page.click('#enrollment-confirm'); await waitState(c, 'passkey'); }
   const apiStatus = (c, p) => c.page.evaluate(async p => (await fetch(p, { credentials: 'same-origin', cache: 'no-store' })).status, p);
-  const storageClean = async c => c.page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = async c => c.page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
 
   // ---- 0. 配布の許可リスト（製品ホストの実出力と比べる。demoでは登録も新JSも有効にならない） ----
   {

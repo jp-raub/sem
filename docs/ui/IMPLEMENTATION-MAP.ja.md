@@ -503,3 +503,8 @@ node scripts/ui-inventory-browser.cjs
 ## メールなしログイン（conditional UI）
 
 [メールなしログインの画面接続](EMAILLESS-LOGIN-CONNECTION.ja.md)。**製品UIのJSだけ（PR②。`ProductUI/authentication.js`。新規JS・サーバー・migration・`wwwroot`・DOM・文言は不変）**。ログイン画面の表示中、`isConditionalMediationAvailable()` が真なら `passkey-options`（`{}`）を取り、メール欄の候補を `mediation:'conditional'` で待機し、選ばれた署名を既存の `login` へ送る。従来のボタン・画面遷移・非表示・期限で中断する。429・通信失敗・取消は静かに扱う。明示ボタン・端末の目印は無し。検査：`scripts/product-authentication-browser.cjs` 末尾の区画（CDP仮想認証器。候補UIの操作は代替）、`scripts/authentication-source-checks.py` のピン。
+
+## メールなしログイン（過去ログインの自動確認）
+
+[メールなしログインの画面接続](EMAILLESS-LOGIN-CONNECTION.ja.md)の「過去ログインの自動確認（PR③）」。**製品UIのJSだけ（`ProductUI/authentication.js`。新規JS・サーバー・migration・`wwwroot`・DOM・文言は不変）**。判断Q13（過去にログインできていればそのままパスキー確認、できなければメール入力）。このブラウザーで成功したことを示す固定値 `'1'` のlocalStorage 1件（`sem.passkey-hint`。メール・ID・資格情報IDを含まない。認証・権限・セッションの根拠にしないヒント）が目印で、あればログイン画面の表示時に `passkey-options`（`{}`）→通常の `navigator.credentials.get` を自動で1回開始し、既存の `login` へ送る。取消・失敗・タイムアウト・429・サーバー拒否ではメール入力へ戻してフォーカスを当てる。目印は成功で立て、ログアウト・自動確認の不成功で消す。検査：`scripts/product-authentication-browser.cjs` 末尾の区画（CDP仮想認証器）、`scripts/authentication-source-checks.py` のピン。
+

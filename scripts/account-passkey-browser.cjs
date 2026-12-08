@@ -139,7 +139,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    try { await page.waitForFunction(t => (document.querySelector('#account-dialog-status')?.textContent || '').includes(t), includes); }
    catch { throw Error(`確認ダイアログの状態表示に「${includes}」が出ません: 実際=「${await page.locator('#dialog-body').textContent().catch(() => '(なし)')}」`); }
   };
-  const storageClean = page => page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = page => page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const noSent = text => !/送信しました|送信済み|届きました/.test(text);
 
   // ---- 0. 配布の許可リスト・demoでは有効にならない ----

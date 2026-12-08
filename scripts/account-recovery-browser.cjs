@@ -59,6 +59,18 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function device(c, { uv = true } = {}) {
    const page = await c.context.newPage();
    page.setDefaultTimeout(10000);
+   // 待ち条件の失敗時に原因を切り分けられる診断を付ける（#auth-status・URL・目印の有無・直近の応答）。待ち時間は変えない。
+   const recent = [];
+   page.on('response', r => { recent.push(r.status() + ' ' + new URL(r.url()).pathname); if (recent.length > 8) recent.shift(); });
+   const waitForFunction = page.waitForFunction.bind(page);
+   page.waitForFunction = async (...args) => {
+    try { return await waitForFunction(...args); }
+    catch (e) {
+     let state = {};
+     try { state = await page.evaluate(() => ({ url: location.pathname + location.hash.split('?')[0], auth: document.querySelector('#auth-status')?.textContent ?? null, status: (document.querySelector('#recovery-status') || document.querySelector('#setup-status'))?.textContent ?? null, state: (document.querySelector('#recovery-status') || document.querySelector('#setup-status'))?.dataset.state ?? null, hint: Object.keys(localStorage).includes('sem.passkey-hint') })); } catch { state = { unreadable: true }; }
+     throw Error(String(e.message).split('\n')[0] + ' 診断=' + JSON.stringify({ ...state, recent: recent.join(',') }));
+    }
+   };
    page.on('console', m => c.logs.push(m.text()));
    page.on('pageerror', e => c.errors.push(e.message));
    page.on('request', r => requestUrls.push(r.url()));
@@ -105,6 +117,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function loginFails(d, id) {
    await d.page.goto(origin + '/#/login');
    await d.page.waitForSelector('#login-form');
+   await require('./webauthn-no-match.cjs')(d); // 一致する鍵が無いgetは利用者が閉じた場合と同じNotAllowedErrorで終わらせる（保留に依存しない）
    await d.page.fill('input[name=email]', addr(id));
    await d.page.click('#login-form button.primary');
    await d.page.waitForFunction(() => { const s = document.querySelector('#auth-status'); return !!s && !s.hidden && s.textContent !== '端末で本人確認を行ってください。' && s.textContent !== ''; });
@@ -116,7 +129,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function confirm(c) { await c.page.click('#recovery-confirm'); await waitState(c, 'passkey'); }
   const statusText = c => c.page.locator('#recovery-status').textContent();
   const waitStatus = (c, kind) => c.page.waitForFunction(k => document.querySelector('#recovery-status')?.dataset.state === k, kind);
-  const storageClean = c => c.page.evaluate(() => localStorage.length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
+  const storageClean = c => c.page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
   const cookieNames = async c => (await c.context.cookies()).map(x => x.name);
 
   // 管理者として実際の begin→start を呼ぶ（管理者本人のassertion・UV必須）。画面は後続のため直接APIを呼ぶ。

@@ -326,7 +326,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(filled(e3.E).includes(QO + '=YES') && commentRows(e3.E).length === 2, 'コメント受付終了後も回答だけの更新は成功（コメントは増えない）');
 
  // ================= 〔5〕秘匿・端末ストレージ・demo =================
- check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage／sessionStorage（タブ選択以外）は使わない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage／sessionStorage（タブ選択以外）は使わない');
  const secret = [meRow.DisplayName, meRow.Email, ...rows('SELECT DisplayName, Email FROM AspNetUsers WHERE Id IN (?, ?)', OTHER, WATCHER).flatMap(r => [r.DisplayName, r.Email])].filter(x => x && x.length >= 3);
  const posted = allRequests.filter(r => /^(POST|PUT|PATCH|DELETE) /.test(r)).join('\n') + '\n' + allRequests.map(r => r.split(' ').slice(0, 2).join(' ')).join('\n');
  check(secret.length >= 2 && !secret.some(x => posted.includes(x)), '名前・メールを通信（送信本文・URL）に含めない');
@@ -563,7 +563,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 6-5 秘匿・端末ストレージ ----
  const posted6 = JSON.stringify(cbodies) + '\n' + allRequests.filter(r => / \/api\/ui\/events\/[^/]+\/comments/.test(r)).join('\n');
  check(cbodies.length >= 7 && !secret.some(x => posted6.includes(x)), 'コメントの通信（送信本文・URL）に名前・メールを含めない');
- check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'コメント：localStorage／sessionStorage（タブ選択以外）は使わない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'コメント：localStorage／sessionStorage（タブ選択以外）は使わない');
  check(!logs.some(l => /comments|operationId/.test(l)), 'consoleへコメントの内容を出さない');
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comments', { data: {} })).status()), 'demoにコメントのみの投稿APIは存在しない');
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0');

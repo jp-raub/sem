@@ -295,7 +295,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 7-4 秘匿・端末ストレージ ----
  const posted7 = JSON.stringify(dbodies) + '\n' + allRequests.filter(r => / \/api\/ui\/events\/[^/]+\/(my-)?comment-deletions/.test(r)).join('\n');
  check(dbodies.length >= 4 && !secret.some(x => posted7.includes(x)) && !posted7.includes(SEEN), '削除の通信（送信本文・URL）に名前・メール・コメント本文を含めない');
- check(await page.evaluate(() => Object.keys(localStorage).length === 0 && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '削除：localStorage／sessionStorage（タブ選択以外）は使わない');
+ check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '削除：localStorage／sessionStorage（タブ選択以外）は使わない');
  check(!logs.some(l => /comment-deletions|commentId|operationId/.test(l)), 'consoleへ削除の内容を出さない');
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comment-deletions', { data: {} })).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/my-comment-deletions', { data: {} })).status()), 'demoにコメント削除API（管理者・本人）は存在しない');
 

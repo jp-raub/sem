@@ -23,7 +23,7 @@ async function ready(url,child){for(let n=0;n<100;n++){assert(child.exitCode===n
  const enrollment=start(fixture,{SEM_AUTH_FIXTURE_DIRECTORY:state,SEM_AUTH_FIXTURE_PORT:'18766',SEM_AUTH_FIXTURE_RESUME:'0',SEM_EVENT_LIST_FIXTURE:'1',SEM_EVENT_DETAIL_FIXTURE:'1',SEM_PROFILE_FIXTURE:'1',SEM_PUBLIC_ANSWER_FIXTURE:'1',SEM_MESSAGE_FIXTURE:'1',SEM_INVITATION_FIXTURE:'1',SEM_NOTIFICATION_FIXTURE:'1'});await ready('https://localhost:18766',enrollment);
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
  // 既存の検査（従来のログイン経路・見た目・401復帰・集中検査の各ログイン）は、conditional UI を使わない画面を前提にする。CDP仮想認証器は conditional 要求にも利用者の操作なしで応答し、勝手にログインしてしまうため、既定ではこのbrowserの全contextで判定を偽にする（本物の判定は window.__realConditional が真のときだけ。メールなしログインの区画が有効にする）。製品の挙動は変えない。
- {const stub=()=>{const o=window.PublicKeyCredential&&PublicKeyCredential.isConditionalMediationAvailable?PublicKeyCredential.isConditionalMediationAvailable.bind(PublicKeyCredential):null;if(window.PublicKeyCredential)PublicKeyCredential.isConditionalMediationAvailable=async()=>window.__realConditional===true&&o?o():false;};const make=browser.newContext.bind(browser);browser.newContext=async(...args)=>{const created=await make(...args);await created.addInitScript(stub);return created;};}const context=await browser.newContext({ignoreHTTPSErrors:true});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+ {const stub=()=>{const o=window.PublicKeyCredential&&PublicKeyCredential.isConditionalMediationAvailable?PublicKeyCredential.isConditionalMediationAvailable.bind(PublicKeyCredential):null;if(window.PublicKeyCredential)PublicKeyCredential.isConditionalMediationAvailable=async()=>window.__realConditional===true&&o?o():false;/* 過去ログインの目印（localStorage）が残ると以降の画面でパスキー確認が自動で始まり、既存の検査を妨げる。既定では毎回の読込で消す（sessionStorage.__keepHint が '1' の区画だけ残す）。 */try{if(sessionStorage.getItem('__keepHint')!=='1'){localStorage.removeItem('sem.passkey-hint');const g=Storage.prototype.getItem;Storage.prototype.getItem=function(k){return k==='sem.passkey-hint'?null:g.call(this,k);};/* 保存は残し、製品が目印を読むときだけ「なし」にする。ログイン後に画面が描き直されても自動確認が既存の検査を奪わない */}}catch{}};const make=browser.newContext.bind(browser);browser.newContext=async(...args)=>{const created=await make(...args);await created.addInitScript(stub);return created;};}const context=await browser.newContext({ignoreHTTPSErrors:true});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
  const readLimits=[];context.on('response',r=>{const path=new URL(r.url()).pathname;if(r.status()===429&&path.startsWith('/api/ui/')){readLimits.push(path);console.error('合成連続操作の読取429 '+path);}});
  const external=[];await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname!=='localhost'){external.push(u.hostname);return route.abort();}return route.continue();});
  await page.goto('https://localhost:18766');const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
@@ -201,7 +201,7 @@ if(process.env.SEM_FOCUSED_EVENT_REFRESH==='1'){const started=Date.now();await r
   const gets=()=>page.evaluate(()=>window.__gets.map(g=>({mediation:g.mediation,allow:g.allow,aborted:!!g.signal&&g.signal.aborted})));
   const available=await page.evaluate(async()=>typeof PublicKeyCredential.isConditionalMediationAvailable==='function'&&await PublicKeyCredential.isConditionalMediationAvailable());
   const optionsRequests=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/passkey-options')optionsRequests.push(r);});
-  const storage=()=>page.evaluate(()=>localStorage.length+sessionStorage.length);
+  const storage=()=>page.evaluate(()=>Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter(k=>k!=='sem.passkey-hint'&&k!=='__keepHint').length);
   const storageBefore=await storage();
   const loginPosts=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/login')loginPosts.push(r.postData()||'');});
   async function loginPage(){optionsRequests.length=0;loginPosts.length=0;await page.goto(base+'/#/login');await page.reload();await page.waitForSelector('#login-form');}
@@ -248,14 +248,68 @@ if(process.env.SEM_FOCUSED_EVENT_REFRESH==='1'){const started=Date.now();await r
   }else{
    await mode('');await loginPage();await page.waitForTimeout(300);check(optionsRequests.length===0&&(await gets()).length===0,'conditional非対応の環境ではメールなしoptionsも待機もしない');
   }
-  check(await storage()===storageBefore,'端末保存へ目印を残さない');
+  check(await storage()===storageBefore,'メールなしconditional待機は端末保存を増やさない（過去ログインの目印を除く）');
+
+  // 過去ログインの目印と自動確認（PR③）。目印は固定値 '1' のlocalStorage 1件だけ（ヒント）。目印があれば表示時にパスキー確認（通常のget・mediationなし）を自動で1回開始し、取消・失敗・429・拒否ではメール入力へ戻す。
+  {
+   const hintKey='sem.passkey-hint';
+   await page.evaluate(()=>{sessionStorage.setItem('__keepHint','1');localStorage.removeItem('sem.passkey-hint');});
+   const amode=async m=>{await page.addInitScript(x=>{window.__autoMode=x;},m);};
+   await page.addInitScript(()=>{window.__plain=0;if(!navigator.credentials||!navigator.credentials.get)return;const prev=navigator.credentials.get.bind(navigator.credentials);navigator.credentials.get=function(o){if(!o.mediation){window.__plain++;if(window.__autoMode==='cancel')return Promise.reject(new DOMException('synthetic cancellation','NotAllowedError'));}return prev(o);};});
+   const signedIn=async label=>{try{await page.waitForSelector('#signed-in-person',{timeout:15000});}catch{throw Error(label+'：ログインに到達せず '+JSON.stringify(await page.evaluate(()=>({hash:location.hash,status:document.querySelector('#auth-status')&&document.querySelector('#auth-status').textContent,plain:window.__plain,hint:localStorage.getItem('sem.passkey-hint'),form:!!document.querySelector('#login-form')}))));}};
+   const hint=()=>page.evaluate(k=>localStorage.getItem(k),hintKey);
+   const plain=()=>page.evaluate(()=>window.__plain);
+   const fresh=async()=>{optionsRequests.length=0;loginPosts.length=0;await page.goto(base+'/health/live');await page.goto(base+'/#/login');await page.waitForSelector('#login-form');};
+   const emailFocused=()=>page.evaluate(()=>document.activeElement&&document.activeElement.getAttribute('name')==='email');
+   const manual=async()=>{await page.locator('input[name=email]').fill('synthetic@example.invalid');await page.locator('#login-form button.primary').click();await signedIn('従来のログイン');};
+   // 直前までの検査で認証系の流量枠（毎分60）を使っているため、既存区画と同じく製品ホストを再起動して枠を戻す（DB・鍵は同じ状態のまま。固定待ちなし）。
+   await stop(product);product=start(web,env);await ready(base+'/health/live',product);
+   await amode('');await mode('');
+   // 目印なし：自動で確認を始めない。メール入力の従来画面。ログイン成功で目印が立つ（固定値だけ・個人情報なし）。
+   await context.clearCookies();await fresh();await page.waitForTimeout(500);
+   check(await hint()===null&&await plain()===0&&await page.locator('#login-form').isVisible()&&await page.locator('#signed-in-person').count()===0&&await page.locator('#auth-status').isHidden(),'目印なしではパスキー確認を自動で始めずメール入力のまま');
+   await manual();
+   check(await hint()==='1','従来のログイン成功で目印が立つ');
+   {const dump=await page.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.keys(sessionStorage).filter(k=>k!=='sem-event-tabs-v1')]));/* sem-event-tabs-v1 はイベント詳細の表示タブ（既存のsessionStorage） */check(dump==='[[["sem.passkey-hint","1"]],["__keepHint"]]','端末保存は固定の目印1件だけ（メール・ID・資格情報IDなし）'+(dump.length<300?' '+dump:''));}
+   // 再訪（セッション無し・目印あり）：表示時に自動確認（空本文options→mediationなしget→既存login）で入る。
+   await context.clearCookies();await fresh();await signedIn('目印ありの再訪');
+   const auto=await gets();
+   check(optionsRequests.length===1&&optionsRequests[0].postData()==='{}'&&auto.length===1&&auto[0].mediation===null&&auto[0].allow===0&&await plain()===1,'目印ありの再訪で空本文optionsと通常のget（mediationなし）を自動で1回開始');
+   check(loginPosts.length===1&&Object.keys(JSON.parse(loginPosts[0])).join()==='credential'&&await page.evaluate(()=>location.hash==='#/')&&await hint()==='1','自動確認の署名は既存loginへcredentialだけ送り、従来と同じ遷移・目印は維持');
+   // 取消：メール入力へ戻る（フォーカス・固定文言なし）。目印は消し、繰り返さない。
+   await amode('cancel');await context.clearCookies();await fresh();await page.waitForFunction(()=>window.__plain>=1);await page.waitForTimeout(400);
+   check(await emailFocused()&&await page.locator('#auth-status').isHidden()&&await page.locator('#login-form button.primary').isEnabled()&&await page.locator('#signed-in-person').count()===0,'自動確認の取消（タイムアウト含む）でメール入力へ戻りフォーカスが当たる');
+   check(await hint()===null,'自動確認が成功しなければ目印を消す');
+   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(400);check(await plain()===1,'目印を消した後は再描画しても自動で再要求しない');
+   await amode('');await page.evaluate(()=>{window.__autoMode='';});
+   await manual();check(await hint()==='1','メール入力からのログインで目印が再び立つ');
+   // サーバー拒否：既存の固定文言・メール入力へ。1表示1回（目印が戻っても同じページ読込で再要求しない）。
+   await page.route('**/api/auth/login',r=>r.fulfill({status:400,contentType:'application/json',body:'{}'}));
+   await context.clearCookies();await fresh();await page.waitForFunction(()=>document.querySelector('#auth-status')&&!document.querySelector('#auth-status').hidden);
+   check(await page.locator('#auth-status').textContent()==='ログインできませんでした。ページを再読み込みしてお試しください。'&&await emailFocused()&&await page.locator('#signed-in-person').count()===0&&await hint()===null&&await plain()===1,'自動確認のサーバー拒否は固定文言・メール入力へ・偽ログインなし・目印を消す');
+   await page.evaluate(k=>{localStorage.setItem(k,'1');window.dispatchEvent(new Event('focus'));},hintKey);await page.waitForTimeout(500);check(await plain()===1,'同じ表示で自動確認を繰り返さない（1表示1回）');
+   await page.unroute('**/api/auth/login');
+   // 429：既存の固定文言・目印は消さない（失敗の証拠でない）。
+   await page.route('**/api/auth/passkey-options',r=>r.fulfill({status:429,contentType:'application/json',body:'{}'}));
+   await page.evaluate(k=>localStorage.setItem(k,'1'),hintKey);await context.clearCookies();await fresh();await page.waitForFunction(()=>document.querySelector('#auth-status')&&!document.querySelector('#auth-status').hidden);
+   check((await page.locator('#auth-status').textContent()).startsWith('操作が多すぎます')&&await emailFocused()&&await plain()===0&&await hint()==='1'&&await page.locator('#signed-in-person').count()===0,'optionsが429なら固定文言・メール入力へ・目印は維持');
+   await page.unroute('**/api/auth/passkey-options');
+   // ログアウト：目印を消し、ログアウト後の画面で自動確認しない。
+   await context.clearCookies();await fresh();await signedIn('ログアウト前の自動確認');
+   const beforeLogout=await plain();await page.locator('#menu').click();await page.locator('#logout').click();await page.waitForSelector('#login-form');await page.waitForTimeout(500);
+   check(await hint()===null&&await plain()===beforeLogout&&await page.locator('#signed-in-person').count()===0,'ログアウトで目印を消し、ログアウト後に自動確認しない');
+   // 保存領域が使えない環境：従来のメール入力の画面のまま（例外なし）。
+   const blocked=await context.newPage();const blockedErrors=[];blocked.on('pageerror',e=>blockedErrors.push(e.message));await blocked.addInitScript(()=>{Object.defineProperty(window,'localStorage',{get(){throw new DOMException('blocked','SecurityError');}});});await blocked.goto(base+'/#/login');await blocked.waitForSelector('#login-form');await blocked.waitForTimeout(300);
+   check(blockedErrors.length===0&&await blocked.locator('#login-form button.primary').isEnabled()&&await blocked.locator('#auth-status').isHidden(),'localStorageが使えない環境は目印なしの従来動作');await blocked.close();
+   await page.evaluate(()=>{sessionStorage.removeItem('__keepHint');localStorage.removeItem('sem.passkey-hint');});
+  }
   // 非対応のスタブ：判定が偽・関数なしのどちらでも、認証通信を起こさず従来のDOMだけ。
   for(const [label,script] of [['判定が偽',()=>{PublicKeyCredential.isConditionalMediationAvailable=async()=>false;}],['判定の関数なし',()=>{PublicKeyCredential.isConditionalMediationAvailable=undefined;}]]){
    const stub=await context.newPage();const seen=[];stub.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/passkey-options')seen.push(1);});await stub.addInitScript(script);await stub.goto(base+'/#/login');await stub.waitForSelector('#login-form');await stub.waitForTimeout(300);
    check(seen.length===0&&await stub.locator('#login-form button.primary').isEnabled()&&await stub.locator('#auth-status').isHidden(),`conditional${label}ではメールなしoptionsを取らず従来の画面だけ`);await stub.close();
   }
  }
- check(readLimits.length===0,'製品の読取制限を維持し全UI集中の429なし');check(errors.length===0,'クライアント例外0');check(external.length===0,'外部通信0');
+ check(readLimits.length===0,'製品の読取制限を維持し全UI集中の429なし');check(errors.length===0,'クライアント例外0 '+errors.slice(0,3).join(' | '));check(external.length===0,'外部通信0');
  await context.close();console.log(`実製品認証UI ${checks}検査: 成功、クライアント例外0、外部通信0（合成データのみ）`);
  }finally{await browser?.close();for(const child of[...children])await stop(child);if(proxy)await new Promise(resolve=>proxy.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{const message=String(e.message).replaceAll('%','%25').replaceAll('\r','%0D').replaceAll('\n','%0A');console.error(`::error title=実製品認証UIの検証失敗::${message}`);process.exitCode=1;});

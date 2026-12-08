@@ -11,7 +11,8 @@ settings=(root/'src/Sem.Hosting/ProductSettings.cs').read_text()
 assert 'mode is null or "demo"' in settings and 'SEM_PRODUCT_MIXED_CONFIGURATION' in settings
 adapter=(web/'ProductUI/authentication.js').read_text()
 assert 'navigator.credentials.get' in adapter and 'PublicKeyCredential.parseRequestOptionsFromJSON' in adapter
-assert 'localStorage' not in adapter.replace('// 固定mockのlogin section／header／dialogのDOM・CSSを採用。demo scriptやlocalStorageは実認証に使わない。','')
+# 例外は「過去ログインの目印」（固定値'1'の1キーだけ・ヒント）の3関数のみ（PR③）。
+assert adapter.count('localStorage')==4 and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
 assert 'sessionStorage' not in adapter
 for project in (root/'src').glob('*/*.csproj'):
     assert 'Sem.Authentication.Fixture' not in project.read_text(), project
@@ -2124,15 +2125,24 @@ assert all(w in _el_check for w in ('UserHandle.Omit','UserHandle.Empty','UserHa
 assert 'EMAILLESS-LOGIN-SERVER.ja.md' in (root/'docs/auth/NATIVE-FOUNDATION.ja.md').read_text() and '## メールなしログイン（サーバー）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
 # メールなしログインPR②（conditional UI）：製品UIのJSだけ。DOM・wwwroot・端末保存の目印を足さない。
 _el_ui=(web/'ProductUI/authentication.js').read_text()
-_el_ui_body=_el_ui.split('async function startConditional(){',1)[1].split('async function finishLogin(',1)[0]
-assert _el_ui.count("post('passkey-options',{}")==1 and "mediation:'conditional'" in _el_ui_body and 'isConditionalMediationAvailable' in _el_ui_body  # 空本文のoptions・conditional・対応判定
-assert _el_ui.count("post('login',")==1 and _el_ui.count('await finishLogin(credential,controller,token,form)')==2 and _el_ui.count("post('login-options',")==1  # 署名は既存loginへ送る・メール指定の経路は変えない
+_el_ui_body=_el_ui.split('async function startConditional(){',1)[1].split('// 過去ログインの目印',1)[0]
+assert _el_ui.count("post('passkey-options',{}")==2 and "mediation:'conditional'" in _el_ui_body and 'isConditionalMediationAvailable' in _el_ui_body  # 空本文のoptions・conditional・対応判定
+assert _el_ui.count("post('login',")==1 and _el_ui.count('await finishLogin(credential,controller,token,form)')==3 and _el_ui.count("post('login-options',")==1  # 署名は既存loginへ送る・メール指定の経路は変えない
 assert 'stopConditional();' in _el_ui.split('function cancel(){',1)[1][:40] and 'pending=controller;stopConditional();' in _el_ui  # 画面遷移・従来経路の開始で中断
 assert 'document.hidden' in _el_ui_body and 'conditionalLife' in _el_ui_body and 'new AbortController()' in _el_ui_body  # 非表示・期限で取り直し・1要求
 assert 'localStorage' not in _el_ui_body and 'sessionStorage' not in _el_ui_body and 'console.' not in _el_ui_body and 'createElement' not in _el_ui_body and 'innerHTML' not in _el_ui_body  # 目印を端末へ残さない・DOMを足さない（失敗は固定文言）
 assert _el_ui.count('type="email" required maxlength="254" autocomplete="username webauthn"')==1  # メール欄の属性は不変
 assert (root/'docs/ui/EMAILLESS-LOGIN-CONNECTION.ja.md').exists() and 'EMAILLESS-LOGIN-CONNECTION.ja.md' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
 _el_br=(root/'scripts/product-authentication-browser.cjs').read_text()
-assert all(w in _el_br for w in ("mediation:o.mediation","'/api/auth/passkey-options'","__realConditional","従来経路の開始で待機中のconditionalを中断","conditionalの取消は静かに扱う","静かに扱い画面を壊さない","端末保存へ目印を残さない")), 'conditional UIのブラウザー検査の網羅'
+assert all(w in _el_br for w in ("mediation:o.mediation","'/api/auth/passkey-options'","__realConditional","従来経路の開始で待機中のconditionalを中断","conditionalの取消は静かに扱う","静かに扱い画面を壊さない","端末保存を増やさない")), 'conditional UIのブラウザー検査の網羅'
+
+
+# メールなしログインPR③：過去ログインの目印（ヒント）と自動確認。目印は固定の真偽だけ。認証・権限の根拠にしない。
+_el_hint=_el_ui.split('const hintKey=',1)[1].split('// 署名の送信（従来のボタンとconditional UIで共通）',1)[0]
+assert _el_hint.count("localStorage.")==3 and 'sessionStorage' not in _el_hint and 'email' not in _el_hint.replace('form.elements.email.focus()','') and 'console.' not in _el_hint and 'createElement' not in _el_hint and 'innerHTML' not in _el_hint  # 目印の読み書きは3関数だけ・個人情報を扱わない
+assert _el_ui.count('hintSet()')==2 and 'hintSet();autoUsed=false;' in _el_ui and _el_ui.count('hintClear()')==3 and 'if(token!==generation)return;hintClear();person=null;cancel();' in _el_ui  # 保存はセッション確認後の1か所・削除はログアウト成功と自動確認の不成功
+assert "post('passkey-options',{}" in _el_hint and 'mediation' not in _el_hint and 'pending=controller;stopConditional();' in _el_hint and 'autoUsed=true' in _el_hint and 'if(!busy&&stage!==\'options\')hintClear();' in _el_hint  # 自動確認は通常のget（mediationなし）・1表示1回・通信／429では目印を消さない
+assert 'else if($(\'#login-notice\'))startConditional();else startLogin();' in _el_ui and "!supported()||autoUsed||!hintGet()" in _el_ui  # 通知表示中・非対応・目印なしでは自動しない
+assert all(w in _el_br for w in ("目印なしではパスキー確認を自動で始めず","目印ありの再訪で空本文optionsと通常のget","自動確認の取消（タイムアウト含む）","自動確認のサーバー拒否は固定文言","同じ表示で自動確認を繰り返さない","optionsが429なら固定文言","ログアウトで目印を消し","localStorageが使えない環境","端末保存は固定の目印1件だけ","__keepHint")), '自動確認のブラウザー検査の網羅'
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
