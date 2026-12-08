@@ -13,7 +13,7 @@ const TAB = '[data-ops-tab="backup"]', PANE = '[data-ops-pane="backup"]';
 
 async function body({ page, context, reference, base, check, database, errors, readLimits, demoBase }) {
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
- console.log('日次バックアップ画面: 役割別のタブ・時刻設定（実保存）・手動実行（成功・失敗・冷却・429・202・冪等再送）・未接続・demo（実製品ホスト・合成DB・仮想認証器）');
+ console.log('日次バックアップ画面: 役割別のタブ・時刻設定（実保存）・手動実行（成功・失敗・冷却・429・202・冪等再送）・保管一覧と自動の最終結果（各state・失敗・読取回数）・未構成・demo（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
  const { DatabaseSync } = require('node:sqlite');
  const sql = new DatabaseSync(database);
@@ -22,22 +22,23 @@ async function body({ page, context, reference, base, check, database, errors, r
  const run = (q, ...a) => sql.prepare(q).run(...a);
 
  // ---- 記録（通信・画面のログ） ----
- const calls = { runsGet: 0, runsPost: [], schedGet: 0, schedPost: [] };
+ const calls = { runsGet: 0, runsPost: [], schedGet: 0, schedPost: [], listGet: 0, listOther: 0 };
  const logs = [];
  context.on('request', r => {
   const u = new URL(r.url()); if (u.origin !== base) return;
   if (u.pathname === '/api/ui/admin/backup-runs') { if (r.method() === 'GET') calls.runsGet++; else calls.runsPost.push(r.postData() || ''); }
+  else if (u.pathname === '/api/ui/admin/backups') { if (r.method() === 'GET') calls.listGet++; else calls.listOther++; }
   else if (u.pathname === '/api/ui/admin/backup-schedule') { if (r.method() === 'GET') calls.schedGet++; else calls.schedPost.push(r.postData() || ''); }
  });
  page.on('console', m => logs.push(m.text()));
  await context.addInitScript(() => { const real = Date.now.bind(Date); window.__skew = 0; Date.now = () => real() + window.__skew; }); // 冷却（10分）の経過は時計を進めて確かめる（実時間は待たない）
  const skew = ms => page.evaluate(m => { window.__skew += m; }, ms);
  // 読取（IP別・固定窓180回/分）を使い切って後続を偽の通信障害にしないよう、直近61秒の件数が上限に近いときだけ待つ（画面の読込みは詳細・表示設定・未読数・セッションなど約6件）。
- const readStamps = []; context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'GET' && u.pathname.startsWith('/api/')) readStamps.push(Date.now()); });
+ const readStamps = []; context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'GET' && u.pathname.startsWith('/api/') && !u.pathname.startsWith('/api/ui/admin/backup')) readStamps.push(Date.now()); });
  const sleep = ms => new Promise(r => setTimeout(r, ms));
  const rbudget = async (n = 10) => { for (;;) { const t = Date.now(); if (readStamps.filter(x => t - x < 61000).length + n <= 150) return; await sleep(1500); } };
  const forget = re => { for (let i = readLimits.length - 1; i >= 0; i--) if (re.test(readLimits[i])) readLimits.splice(i, 1); }; // 注入した429は検査の意図したもの
- const reset = () => { calls.runsGet = 0; calls.runsPost.length = 0; calls.schedGet = 0; calls.schedPost.length = 0; };
+ const reset = () => { calls.runsGet = 0; calls.runsPost.length = 0; calls.schedGet = 0; calls.schedPost.length = 0; calls.listGet = 0; calls.listOther = 0; };
  let tokenText = null;
  await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); await route.fulfill({ response: r, body: tokenText }); });
  const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
@@ -50,7 +51,12 @@ async function body({ page, context, reference, base, check, database, errors, r
  const okRun = { status: 200, body: { state: 'completed', result: 'ok', at: now(), name: 'manual-20261208-120000', bytes: 3145728, seconds: 4 } };
  const failRun = (code, status = 500) => ({ status, body: { error: 'x', code, state: 'failed', result: code, at: now() } });
  let runsDefault = null;
- const runsGetPlan = [], runsPostPlan = [], schedGetPlan = [], schedPostPlan = [];
+ // 保管一覧（GET /api/ui/admin/backups）。既定は全体管理者向けの「ready・空・nextAuto（翌日03:30 JST・当日分作成済み）」。'pass' で実サーバーへ通す（実サーバーはバックアップ先なし＝disabled）。
+ const jstNext = minutes => (Math.floor((now() + 32400) / 86400) + 1) * 86400 - 32400 + minutes * 60;
+ const nextAuto = (minutes = 210, at = jstNext(minutes), todayDone = true) => ({ at, timeOfDayMinutesJst: minutes, todayDone });
+ const listOk = (over = {}) => ({ status: 200, body: { state: 'ready', items: [], truncated: false, lastAuto: null, consecutiveFailures: 0, nextAuto: nextAuto(), ...over } });
+ const runsGetPlan = [], runsPostPlan = [], schedGetPlan = [], schedPostPlan = [], listGetPlan = [];
+ let listDefault = listOk();
  const answer = (route, a) => route.fulfill({ status: a.status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: typeof a.body === 'string' ? a.body : JSON.stringify(a.body ?? { error: 'x' }) });
  const handler = (getPlan, postPlan, dflt) => async route => {
   const plan = route.request().method() === 'GET' ? getPlan : postPlan, a = plan.shift();
@@ -63,6 +69,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  };
  await page.route('**/api/ui/admin/backup-runs', handler(runsGetPlan, runsPostPlan, () => runsDefault));
  await page.route('**/api/ui/admin/backup-schedule', handler(schedGetPlan, schedPostPlan, () => null));
+ await page.route('**/api/ui/admin/backups', handler(listGetPlan, [], () => listDefault));
 
  // ---- 合成データ ----
  const mkEvent = async title => {
@@ -108,14 +115,16 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 1 一般の利用者：タブを出さず、バックアップのAPIも呼ばない ----
  asGeneral(); reset(); runsDefault = idle();
  await open(E); await page.waitForTimeout(800);
- check(await page.locator(TAB + ',' + PANE + ',#backup-run').count() === 0 && calls.runsGet === 0 && calls.schedGet === 0 && calls.runsPost.length === 0 && calls.schedPost.length === 0, '一般の利用者にはバックアップのタブを出さず、状態・時刻・実行のAPIも呼ばない');
+ check(await page.locator(TAB + ',' + PANE + ',#backup-run').count() === 0 && calls.runsGet === 0 && calls.schedGet === 0 && calls.listGet === 0 && calls.runsPost.length === 0 && calls.schedPost.length === 0, '一般の利用者にはバックアップのタブを出さず、状態・時刻・一覧・実行のAPIも呼ばない');
 
  // ---- 2 未接続（実サーバー：バックアップ先なし＝disabled）：全体管理者にもタブを出さない ----
  asGlobal(); reset(); runsDefault = null;
  await open(E); await page.waitForFunction(() => document.querySelector('.event-tabs')); await page.waitForTimeout(800);
- check(calls.runsGet === 1 && await page.locator(TAB + ',' + PANE).count() === 0 && calls.schedGet === 0, 'バックアップ先が未構成（実サーバーの disabled）ならタブを出さない（未接続を成功・待機に見せない）。状態GETは1回・時刻GETなし');
+ check(calls.runsGet === 1 && await page.locator(TAB + ',' + PANE).count() === 0 && calls.schedGet === 0 && calls.listGet === 0, 'バックアップ先が未構成（実サーバーの disabled）ならタブを出さない（未接続を成功・待機に見せない）。状態GETは1回・時刻GETなし');
  const realGet = await (await context.request.get(base + '/api/ui/admin/backup-runs')).json();
  check(realGet.state === 'disabled', '実サーバーの状態は disabled（この検査の前提）');
+ const realList = await (await context.request.get(base + '/api/ui/admin/backups')).json();
+ check(realList.state === 'disabled' && Array.isArray(realList.items) && realList.items.length === 0 && realList.lastAuto === null && realList.consecutiveFailures === 0, '実サーバーの保管一覧は disabled・空・lastAuto なし（バックアップ先が未構成のとき nextAuto は無い。画面の前提）');
  runsGetPlan.push({ status: 200, body: { state: 'disabled', cooldownRemainingSeconds: 0, lastManual: null } }); await open(E); await page.waitForTimeout(500);
  check(await page.locator(TAB).count() === 0, '状態が disabled（未構成）ならタブを出さない');
  for (const s of [403, 404]) { runsGetPlan.push({ status: s, body: { error: 'x' } }); await open(E); await page.waitForTimeout(500); check(await page.locator(TAB).count() === 0, '状態の取得が' + s + 'ならタブを出さない'); }
@@ -124,21 +133,22 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 3 全体管理者：タブ・表示・文言（接続済み状態を注入） ----
  reset(); runsDefault = idle();
  await open(E);
- check(await page.locator(TAB).count() === 1 && (await page.locator(TAB).textContent()) === 'バックアップ' && calls.runsGet === 1 && calls.schedGet === 0, '全体管理者にだけタブが出る。タブを開くまで時刻は読まない（時刻GET 0回・状態GET 1回）');
+ check(await page.locator(TAB).count() === 1 && (await page.locator(TAB).textContent()) === 'バックアップ' && calls.runsGet === 1 && calls.schedGet === 0 && calls.listGet === 0, '全体管理者にだけタブが出る。タブを開くまで時刻・一覧は読まない（時刻GET 0回・一覧GET 0回・状態GET 1回）');
  const meta = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="backup"]'), p = document.querySelector('[data-ops-pane="backup"]'); return { role: t.getAttribute('role'), sel: t.getAttribute('aria-selected'), ctl: document.getElementById(t.getAttribute('aria-controls')) === p, label: p.getAttribute('aria-labelledby') === t.id, hidden: p.hidden && p.getAttribute('aria-hidden') === 'true', role2: p.getAttribute('role'), cls: p.className, tag: t.tagName + p.tagName, last: t.parentElement.lastElementChild === t, nav: t.parentElement.className }; });
  check(meta.role === 'tab' && meta.sel === 'false' && meta.ctl && meta.label && meta.hidden && meta.role2 === 'tabpanel' && meta.cls === 'panel operations-pane' && meta.tag === 'BUTTONSECTION' && meta.last && /event-tabs/.test(meta.nav), 'タブ・パネルは mock の運営タブ規約（button[role=tab][data-ops-tab]／section.panel.operations-pane[data-ops-pane]）のまま');
  await openTabAdmin();
- check(calls.schedGet === 1, 'タブを開くと時刻を1回だけ読む');
+ check(calls.schedGet === 1 && calls.listGet === 1, 'タブを開くと時刻と保管一覧を1回ずつだけ読む');
  const pane = await paneText();
- check(/自動バックアップは直近7回分を保管/.test(pane) && /手動バックアップは作成から180日で自動的に期限切れ/.test(pane) && /次回の自動実行：\d+月\d+日 03:30（JST）/.test(pane) && /初期値。まだ保存されていません/.test(pane) && /日次ダイジェスト（08:00 JST）と重ねない/.test(pane), '保持（自動7回分・手動180日）・次回の自動実行（JST。行なしは既定の03:30）・注意文を出す');
- check(/自動バックアップの最終結果と、保管中のバックアップの一覧は、まだこの画面へ接続していません/.test(pane) && /最後の手動バックアップ：記録はありません/.test(pane), '未接続の範囲（自動の最終結果・一覧）を明記し、記録なしを成功にしない');
- check(await page.locator(PANE + ' button').evaluateAll(bs => bs.map(b => b.textContent)).then(t => JSON.stringify(t) === JSON.stringify(['時刻を保存', '今すぐバックアップを作成'])), '操作は「時刻を保存」「今すぐバックアップを作成」だけ（削除・復元・自動の停止・一覧の操作を置かない）');
+ check(/自動バックアップは直近7回分を保管/.test(pane) && /手動バックアップは作成から180日で自動的に期限切れ/.test(pane) && /次回の自動実行：\d+月\d+日 03:30（JST）（当日分は作成済み）/.test(pane) && /初期値。まだ保存されていません/.test(pane) && /日次ダイジェスト（08:00 JST）と重ねない/.test(pane), '保持（自動7回分・手動180日）・次回の自動実行（一覧の nextAuto。JST）・注意文を出す');
+ check(!/まだこの画面へ接続していません/.test(pane) && /自動バックアップの最終結果：記録はありません/.test(pane) && /保管中のバックアップはありません/.test(pane) && /最後の手動バックアップ：記録はありません/.test(pane) && !/成功/.test(pane), '自動の最終結果・保管一覧は接続済み。記録なし・空を成功にしない');
+ check(await page.locator(PANE + ' button').evaluateAll(bs => bs.map(b => b.textContent)).then(t => JSON.stringify(t) === JSON.stringify(['時刻を保存', '一覧を再読み込み', '今すぐバックアップを作成'])), '操作は「時刻を保存」「一覧を再読み込み」「今すぐバックアップを作成」だけ（削除・復元・自動の停止を置かない）');
  check(!/localhost|https?:|\/|[A-Za-z]:\\|@example/.test(await page.locator(PANE).evaluate(e => e.innerText.replace(/\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{2}\/\d{2}/g, '').replace(/\d+\/\d+/g, ''))), '画面にパス・URL・メールを出さない');
  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
- check(calls.schedGet === 1 && calls.runsGet === 1, 'タブの切替・再選択では取り直さない');
+ check(calls.schedGet === 1 && calls.runsGet === 1 && calls.listGet === 1, 'タブの切替・再選択では取り直さない（時刻・状態・一覧）');
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.stats, #new-event, table'); await page.evaluate(e => { location.hash = '#/events/' + e; }, E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(300);
- check(await page.locator(TAB).count() === 1 && calls.runsGet === 1, 'イベント詳細を開き直しても状態は読み直さない（イベント系の読取の窓を使わない。同じページの間はメモリで使い回す）');
- await openTab(); await page.waitForSelector('#backup-time'); // 以降は時刻の保存の検査のため、時刻（GET）を読み直してタブを開いておく
+ check(await page.locator(TAB).count() === 1 && calls.runsGet === 1 && calls.listGet === 1, 'イベント詳細を開き直しても状態・一覧は読み直さない（イベント系の読取の窓を使わない。同じページの間はメモリで使い回す）');
+ await openTab(); await page.waitForSelector('#backup-time');
+ check(calls.listGet === 1 && /自動バックアップの最終結果：記録はありません/.test(await paneText()), '開き直してタブを開いても（約60秒以内は）一覧を読み直さず、メモリの内容を出す'); // 以降は時刻の保存の検査のため、時刻（GET）を読み直してタブを開いておく
  lap('表示');
 
  // ---- 4 時刻の保存（実サーバー・合成DB） ----
@@ -276,19 +286,114 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 11 担当管理者：タブと手動実行はあるが、時刻の読取・編集は出さない ----
  asEventAdmin(E); reset(); runsDefault = idle(); runsPostPlan.push(okRun);
  await open(E); await openTab();
- check(await page.locator(TAB).count() === 1 && calls.schedGet === 0 && await page.locator('#backup-time,#backup-schedule-save,#backup-next').count() === 0 && /自動実行の時刻は全体管理者が設定します/.test(await text('#backup-schedule-admin-only')), '担当管理者：時刻は読まず・編集も出さない（全体管理者が設定すると案内）');
- await click(); await page.waitForFunction(() => /作成しました/.test(document.querySelector('#backup-run-status')?.textContent));
+ check(await page.locator(TAB).count() === 1 && calls.schedGet === 0 && calls.listGet === 1 && await page.locator('#backup-time,#backup-schedule-save,#backup-next').count() === 0 && /自動実行の時刻は全体管理者が設定します/.test(await text('#backup-schedule-admin-only')), '担当管理者：時刻は読まず・編集も出さない（全体管理者が設定すると案内）');
+ listDefault = listOk({ nextAuto: undefined }); delete listDefault.body.nextAuto; await click(); await page.waitForFunction(() => /作成しました/.test(document.querySelector('#backup-run-status')?.textContent));
  check(calls.runsPost.length === 1 && calls.schedGet === 0 && calls.schedPost.length === 0, '担当管理者も手動実行できる（時刻のAPIは呼ばない）');
  asGeneral(); reset(); await open(E); await page.waitForTimeout(500);
  check(await page.locator(TAB).count() === 0 && calls.runsGet === 0, '権限を外すと（一般）タブもAPI呼出しも無い');
  asGlobal();
  lap('担当管理者');
 
+ // ---- 11b 保管一覧と自動の最終結果（GET /api/ui/admin/backups。応答の注入＋実サーバー1回） ----
+ const li = () => page.locator('#backup-list-items li').evaluateAll(a => a.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
+ const listTab = async () => { await open(E); await openTab(); await page.waitForFunction(() => document.querySelector('#backup-list-items,#backup-list-empty,#backup-list-error,#backup-list-disabled,#backup-list-unavailable,#backup-list-forbidden')); };
+ // ページを開き直さず、画面の「再読み込み」で一覧だけを読み直す（読取の窓と所要時間を節約。1回の操作で一覧GETは1回）
+ const swap = async () => { const n = calls.listGet; await page.locator('#reload-backup-list,#retry-backup-list').first().click(); await page.waitForFunction(() => !document.querySelector('#backup-list-loading,#reload-backup-list[disabled]')); await page.waitForTimeout(120); if (calls.listGet !== n + 1) throw Error('一覧の読取が1回ではない ' + (calls.listGet - n)); };
+ asGlobal(); runsDefault = idle(); reset();
+ const t0 = now(), hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+ listDefault = listOk({
+  items: [{ kind: 'auto', at: t0 - 3600, verified: true, bytes: 3145728 }, { kind: 'manual', at: t0 - 7200, verified: true, bytes: null }, { kind: 'auto', at: t0 - 90000, verified: false, bytes: null }, { kind: 'manual', at: t0 - 100000, verified: true, bytes: 2048 }],
+  truncated: true, lastAuto: { result: 'space', at: t0 - 3600, bytes: null, seconds: null }, consecutiveFailures: 3, nextAuto: nextAuto(stored().m)
+ });
+ await listTab();
+ const rows = await li();
+ check(rows.length === 4 && /^自動 \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}（JST） 検証済み 3\.0 MB$/.test(rows[0]) && /^手動 .*（JST） 検証済み サイズなし$/.test(rows[1]) && /^自動 .*（JST） 未検証（作成途中の残骸） サイズなし$/.test(rows[2]) && /^手動 .*検証済み 2 KB$/.test(rows[3]), '保管一覧：種類（自動／手動）・作成時刻（JST）・検証済み／未検証（残骸）・サイズを新しい順に出す（残骸を検証済みに見せない）');
+ check(await page.locator('#backup-list-items li[data-verified=false]').count() === 1 && await page.locator('#backup-list-truncated').count() === 1 && /上限まで表示/.test(await text('#backup-list-truncated')), '上限に達したとき（truncated）は、全部ではないと注意する');
+ check(/自動バックアップの最終結果：失敗（保存先の空き容量が足りません）\s\d{4}\/\d{2}\/\d{2} .*（JST）/.test(await text('#backup-auto-last')) && await page.locator('#backup-auto-last.error').count() === 1 && !/成功/.test(await text('#backup-auto-last')), '自動の最終結果が失敗：固定語を日本語にして出し、成功に見せない');
+ check(await page.locator('#backup-consecutive[role=alert]').count() === 1 && /3 回続けて失敗/.test(await text('#backup-consecutive')), '連続失敗（consecutiveFailures）を注意として出す');
+ check(new RegExp('次回の自動実行：\\d+月\\d+日 ' + hm(stored().m) + '（JST）（当日分は作成済み）').test(await text('#backup-next')) && calls.listGet === 1 && calls.schedGet === 1, '全体管理者：次回の自動実行は一覧の nextAuto を使い、読取は時刻1回・一覧1回のまま');
+ const pane11 = await paneText();
+ check(!/localhost|https?:|[A-Za-z]:\\|@example|verified\.json|sha256|manual-2026|auto-2026/.test(pane11) && await page.locator('#backup-list button').evaluateAll(b => b.length === 1 && b[0].textContent === '一覧を再読み込み'), '一覧にパス・コピー名・内部の項目を出さない。操作は再読み込みだけ（削除・復元を置かない）');
+ // 自動の最終結果：成功・未知でない固定語・記録なし
+ listDefault = listOk({ lastAuto: { result: 'ok', at: t0 - 600, bytes: 5242880, seconds: 12.4 } }); await swap();
+ check(/自動バックアップの最終結果：成功\s.*（JST）\s所要 12秒\s5\.0 MB/.test(await text('#backup-auto-last')) && await page.locator('#backup-consecutive,#backup-auto-last.error').count() === 0 && await page.locator('#backup-list-empty').count() === 1, '自動の最終結果が成功：時刻・所要秒・サイズを出す（連続失敗0なら注意なし・空は「ありません」）');
+ listDefault = listOk({ lastAuto: { result: 'failed-attempts-limit', at: t0 - 600, bytes: null, seconds: null }, consecutiveFailures: 1 }); await swap();
+ check(/失敗（再試行の上限に達しました）/.test(await text('#backup-auto-last')) && /1 回続けて失敗/.test(await text('#backup-consecutive')), '固定語 failed-attempts-limit も日本語にする');
+ // 状態：disabled／unavailable
+ for (const [st, re, role] of [['disabled', /バックアップ先が未構成のため、一覧と自動の最終結果はありません/, 'status'], ['unavailable', /バックアップ先を読めません/, 'alert']]) {
+  listDefault = listOk({ state: st }); await swap();
+  check(re.test(await text('#backup-list-' + st)) && await page.locator('#backup-list-' + st + '[role=' + role + ']').count() === 1 && await page.locator('#backup-list-items,#backup-list-empty').count() === 0 && /確認できません/.test(await text('#backup-auto-last')) && !/成功/.test(await paneText().then(t => t.replace('成功を確認できませんでした', ''))), '保管一覧の state=' + st + '：空・成功に見せず、確認できないと示す');
+ }
+ // 実サーバー（disabled）をそのまま画面へ
+ listGetPlan.push('pass'); await swap();
+ check(await page.locator('#backup-list-disabled').count() === 1 && calls.listOther === 0, '実サーバーの応答（disabled）も画面が受け付け、未構成と示す');
+ // 失敗：500・429・403・通信失敗・形式違い（キー不足・余計なキー・型違い・範囲外）
+ const bad = [
+  [{ status: 500, body: { error: 'x' } }, 'error', '500'], [{ status: 429, body: { error: 'x' } }, 'error', '429'], [{ status: 404, body: { error: 'x' } }, 'error', '404'], ['abort', 'error', '通信失敗'],
+  [{ status: 200, body: { state: 'ready' } }, 'error', '形式違い（キー不足）'], [{ status: 200, body: { ...listOk().body, extra: 1 } }, 'error', '形式違い（余計なキー）'],
+  [{ status: 200, body: { ...listOk().body, items: [{ kind: 'weird', at: 1, verified: true, bytes: null }] } }, 'error', '形式違い（未知の種類）'],
+  [{ status: 200, body: { ...listOk().body, items: [{ kind: 'auto', at: 1, verified: 'yes', bytes: null }] } }, 'error', '形式違い（型違い）'],
+  [{ status: 200, body: { ...listOk().body, lastAuto: { result: 'mystery', at: 1, bytes: null, seconds: null } } }, 'error', '形式違い（未知の語）'],
+  [{ status: 200, body: { ...listOk().body, consecutiveFailures: -1 } }, 'error', '形式違い（範囲外）'],
+  [{ status: 200, body: { ...listOk().body, nextAuto: { at: 1 } } }, 'error', '形式違い（nextAuto）'],
+  [{ status: 403, body: { error: 'x' } }, 'forbidden', '403']
+ ];
+ listDefault = listOk({ items: [{ kind: 'auto', at: t0 - 3600, verified: true, bytes: 1048576 }], lastAuto: { result: 'ok', at: t0 - 3600, bytes: 1048576, seconds: 3 } });
+ for (const [plan, kind, label] of bad) {
+  if (await page.locator('#retry-backup-list').count() === 1) await swap();
+  listGetPlan.push(plan); await swap();
+  const sel = kind === 'forbidden' ? '#backup-list-forbidden' : '#backup-list-error';
+  check(await page.locator(sel + '[role=alert]').count() === 1 && await page.locator('#backup-list-items,#backup-list-empty,#backup-consecutive').count() === 0 && !/成功\s/.test(await text('#backup-auto-last')) && /確認できません/.test(await text('#backup-auto-last')) && (kind === 'forbidden' || await page.locator('#retry-backup-list').count() === 1), '保管一覧の取得が' + label + '：偽の一覧・成功を出さず、読めなかったと示す' + (kind === 'forbidden' ? '' : '（再読み込みを出す）'));
+  if (label === '429') check(/しばらく待って/.test(await text('#backup-list-error')), '429：混雑の案内を出す（読めなかったことを隠さない）');
+ }
+ forget(/backups/);
+ // 失敗からの回復：再読み込みで1回だけ読み直す
+ listGetPlan.push({ status: 500, body: { error: 'x' } }); await listTab(); const nErr = calls.listGet;
+ await page.locator('#retry-backup-list').click(); await page.waitForSelector('#backup-list-items');
+ check(calls.listGet === nErr + 1 && /成功/.test(await text('#backup-auto-last')), '失敗後の「再読み込み」で1回だけ読み直し、回復する');
+ // 担当管理者：nextAuto が無く（応答注入）、時刻の案内のまま。万一 nextAuto が付いても出さない
+ asEventAdmin(E); listDefault = listOk({ items: [{ kind: 'manual', at: t0 - 60, verified: true, bytes: 4096 }] }); delete listDefault.body.nextAuto; reset(); await listTab();
+ check(await page.locator('#backup-next,#backup-time').count() === 0 && /全体管理者が設定します/.test(await text('#backup-schedule-admin-only')) && (await li()).length === 1 && calls.listGet === 1 && calls.schedGet === 0, '担当管理者：一覧は出し、次回の自動実行は出さず「全体管理者が設定します」のまま（時刻は読まない）');
+ listDefault = listOk({ items: [] }); await listTab();
+ check(await page.locator('#backup-next').count() === 0 && /全体管理者が設定します/.test(await text('#backup-schedule-admin-only')), '担当管理者の画面には、応答に nextAuto が付いても次回の自動実行を出さない');
+ asGlobal();
+ // 読取回数：開き直し・タブ切替では増えず、再読み込みボタン・約60秒後のタブ・手動実行の完了後だけ読む
+ listDefault = listOk({ items: [{ kind: 'auto', at: t0 - 3600, verified: true, bytes: 1048576 }] }); reset(); await listTab();
+ check(calls.listGet === 1, '（前提）タブを開いて一覧を1回読む');
+ await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
+ await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.stats, #new-event, table'); await page.evaluate(e => { location.hash = '#/events/' + e; }, E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(300);
+ await page.locator(TAB).click(); await page.waitForSelector('#backup-list-items'); await page.waitForTimeout(200);
+ check(calls.listGet === 1, 'タブの切替・イベント詳細の開き直し・タブの選び直しでは一覧を読み直さない（約60秒以内）');
+ await page.locator('#reload-backup-list').click(); await page.waitForTimeout(400);
+ check(calls.listGet === 2 && await page.locator('#backup-list-items').count() === 1, '「一覧を再読み込み」で1回読み直す');
+ await skew(61000); await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(400);
+ check(calls.listGet === 3, '約60秒を過ぎてタブを開き直すと1回読み直す');
+ runsPostPlan.push(okRun); await page.waitForFunction(() => !document.querySelector('#backup-run').disabled, null, { timeout: 5000 });
+ const nRun = calls.listGet; listDefault = listOk({ items: [{ kind: 'manual', at: now(), verified: true, bytes: 3145728 }, { kind: 'auto', at: t0 - 3600, verified: true, bytes: 1048576 }] });
+ await click(); await page.waitForFunction(() => /作成しました/.test(document.querySelector('#backup-run-status')?.textContent)); await page.waitForFunction(() => document.querySelectorAll('#backup-list-items li').length === 2);
+ check(calls.listGet === nRun + 1 && (await li())[0].startsWith('手動'), '手動実行の完了後に一覧を1回読み直し、作成されたコピーが出る');
+ // 202 → 完了でも1回
+ await skew(601000); runsPostPlan.push({ status: 202, body: { state: 'running' } }); runsGetPlan.push({ status: 200, body: { state: 'idle', cooldownRemainingSeconds: 590, lastManual: { result: 'ok', at: now(), name: null, bytes: null, seconds: null } } });
+ const n202 = calls.listGet; await page.waitForFunction(() => !document.querySelector('#backup-run').disabled, null, { timeout: 5000 }); await click();
+ await page.waitForFunction(() => /バックアップを作成しました/.test(document.querySelector('#backup-run-status')?.textContent), null, { timeout: 20000 }); await page.waitForTimeout(300);
+ check(calls.listGet === n202 + 1, '実行中（202）から完了を確認したときも、一覧は1回だけ読み直す');
+ // 保存先の失敗の後の一覧
+ await skew(601000); runsPostPlan.push(failRun('copy')); listDefault = listOk({ lastAuto: { result: 'copy', at: now(), bytes: null, seconds: null }, consecutiveFailures: 2 });
+ const nFail = calls.listGet; await page.waitForFunction(() => !document.querySelector('#backup-run').disabled, null, { timeout: 5000 }); await click(); await page.waitForFunction(() => /バックアップに失敗しました/.test(document.querySelector('#backup-run-status')?.textContent)); await page.waitForTimeout(300);
+ check(calls.listGet === nFail + 1 && /2 回続けて失敗/.test(await text('#backup-consecutive')), '手動実行の失敗の後も一覧を1回読み直す');
+ // 401：ログインへ戻し、画面を残さない
+ listGetPlan.push({ status: 401, body: { error: 'x' } }); await skew(61000); await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForSelector('#login-form');
+ check(await page.locator(PANE).count() === 0, '一覧の取得が401：ログインへ戻し、バックアップ画面を残さない');
+ await page.reload(); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
+ // 以降（レイアウト）は、多件・失敗・上限の一覧で確かめる
+ listDefault = listOk({ items: [{ kind: 'auto', at: t0 - 3600, verified: true, bytes: 3145728 }, { kind: 'manual', at: t0 - 7200, verified: true, bytes: null }, { kind: 'auto', at: t0 - 90000, verified: false, bytes: null }], truncated: true, lastAuto: { result: 'verify', at: t0 - 3600, bytes: null, seconds: null }, consecutiveFailures: 12 });
+ lap('保管一覧');
+
  // ---- 12 レイアウト：幅320・390・768・1440 × 明暗で横はみ出しなし・ボタンが画面内 ----
- runsDefault = idle(0, { result: 'ok', at: now(), name: null, bytes: null, seconds: null }); await open(E); await openTabAdmin();
+ runsDefault = idle(0, { result: 'ok', at: now(), name: null, bytes: null, seconds: null }); await open(E); await openTabAdmin(); await page.waitForSelector('#backup-list-items');
  for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
   await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: scheme }); await page.waitForTimeout(40);
-  check(await page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && r('#backup-run').right <= innerWidth && r('#backup-schedule-save').right <= innerWidth && r('#backup-time').right <= innerWidth; }), '幅' + width + '・' + scheme + 'で横はみ出しなし');
+  check(await page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && r('#backup-run').right <= innerWidth && r('#reload-backup-list').right <= innerWidth && [...document.querySelectorAll('#backup-list-items li')].every(x => x.getBoundingClientRect().right <= innerWidth) && r('#backup-consecutive').right <= innerWidth && r('#backup-schedule-save').right <= innerWidth && r('#backup-time').right <= innerWidth; }), '幅' + width + '・' + scheme + 'で横はみ出しなし');
  }
  await page.setViewportSize({ width: 1440, height: 900 }); await page.emulateMedia({ colorScheme: 'light' });
  const keyboard = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="backup"]'); t.focus(); return document.activeElement === t && t.getAttribute('aria-selected') === 'true'; });
