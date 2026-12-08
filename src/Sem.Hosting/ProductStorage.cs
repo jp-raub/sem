@@ -62,10 +62,7 @@ public sealed class ProductStorage : IDisposable
                 settings.Database + "-wal", settings.Database + "-shm", settings.Database + "-journal" }) StorageLease.RejectLinks(p);
             if (!File.Exists(settings.Database) || !Directory.Exists(settings.Authentication.KeysDirectory) || !Directory.Exists(settings.BackupDirectory))
                 throw new InvalidOperationException();
-            var keys = Directory.GetFileSystemEntries(settings.Authentication.KeysDirectory);
-            if (keys.Length == 0 || keys.Length > 256 || keys.Any(p => !File.Exists(p) || Path.GetExtension(p) != ".xml" || new FileInfo(p).Length > 1024 * 1024))
-                throw new InvalidOperationException();
-            foreach (var key in keys) StorageLease.RejectLinks(key);
+            var keys = SnapshotParts.ListKeyFiles(settings.Authentication.KeysDirectory);
             held = StorageLease.Acquire(data);
             // 古い起動保全を整理してから、起動失敗ループで無制限にコピーを増やさない上限を判定する（形式外の項目は整理されないので、そのまま上限に数える）。
             PruneStartupSnapshots(settings.BackupDirectory);
@@ -81,51 +78,23 @@ public sealed class ProductStorage : IDisposable
             using (var destination = new SqliteConnection(ConnectionString(copy))) {
                 await original.OpenAsync(ct); await destination.OpenAsync(ct); original.BackupDatabase(destination);
             }
-            foreach (var key in keys) {
-                using var source = File.OpenRead(key);
-                using var target = new FileStream(Path.Combine(snapshot, "keys", Path.GetFileName(key)), new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
-                await source.CopyToAsync(target, ct);
-            }
-            bool hasKey = false;
-            foreach (var key in Directory.GetFiles(Path.Combine(snapshot, "keys"))) {
-                using var xml = System.Xml.XmlReader.Create(key, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
-                var document = System.Xml.Linq.XDocument.Load(xml);
-                hasKey |= document.Root?.Name.LocalName == "key";
-            }
-            if (!hasKey) throw new InvalidOperationException();
+            await SnapshotParts.CopyKeysAsync(keys, Path.Combine(snapshot, "keys"), ct);
+            SnapshotParts.RequireKeyElement(Path.Combine(snapshot, "keys"));
             // コピー上で履歴・schema・整合性を検証。未適用migrationは原DBへ適用せず拒否する。
-            var services = new ServiceCollection(); services.AddLogging();
-            services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ConnectionString(copy)));
-            services.AddDataProtection().SetApplicationName(Sem.Authentication.AuthenticationPipeline.ProtectionApplicationName).PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(snapshot, "keys"))).DisableAutomaticKeyGeneration();
-            services.AddIdentityCore<ApplicationUser>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3).AddEntityFrameworkStores<ApplicationDbContext>();
-            await using (var provider = services.BuildServiceProvider()) {
-                await using var scope = provider.CreateAsyncScope();
-                try {
-                    var ring = scope.ServiceProvider.GetRequiredService<IKeyManager>().GetAllKeys();
-                    if (ring.Count == 0 || ring.Any(k => k.CreateEncryptor() is null)) throw new InvalidOperationException();
-                } catch (Exception e) when (e is NullReferenceException or ArgumentException or FormatException or CryptographicException or InvalidOperationException) {
-                    // 標準鍵parserが欠損descriptorを例外化しても、配置値や鍵XMLは診断へ出さない。
-                    throw new InvalidOperationException("SEM_PRODUCT_INVALID_KEY_RING");
-                }
-                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                var known = db.Database.GetMigrations().ToArray();
-                var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
-                if (known.Length == 0 || !known.SequenceEqual(applied, StringComparer.Ordinal)) throw new InvalidOperationException();
-                await SqliteStorageInitializer.InitializeAsync(db, ct);
-            }
+            await SnapshotParts.VerifyCopyAsync(copy, Path.Combine(snapshot, "keys"), SqliteOpenMode.ReadWrite,
+                db => SqliteStorageInitializer.InitializeAsync(db, ct), ct);
             var manifest = Directory.GetFiles(snapshot, "*", SearchOption.AllDirectories).Order().Select(p => new {
-                file = Path.GetRelativePath(snapshot, p), sha256 = HashFile(p)
+                file = Path.GetRelativePath(snapshot, p), sha256 = SnapshotParts.HashFile(p)
             }).ToArray();
             var marker = Path.Combine(snapshot, "verified.json");
             await using (var output = new FileStream(marker, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
                 await JsonSerializer.SerializeAsync(output, new { schema = 1, files = manifest }, cancellationToken: ct);
-            return new(held, Path.GetFileName(snapshot), HashFile(marker));
+            return new(held, Path.GetFileName(snapshot), SnapshotParts.HashFile(marker));
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException or System.Xml.XmlException or CryptographicException or FormatException or ArgumentException) {
             held?.Dispose();
             // 失敗したコピーは削除しない。verified.jsonのない領域は復旧成功の証拠にしない。
             throw new InvalidOperationException("SEM_PRODUCT_STORAGE_NOT_READY");
         } catch { held?.Dispose(); throw; }
     }
-    static string HashFile(string path) { using var stream = File.OpenRead(path); return Convert.ToHexStringLower(SHA256.HashData(stream)); }
     public void Dispose() => lease.Dispose();
 }

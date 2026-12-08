@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><InternalsVisibleTo Include="Sem.Hosting.Checks" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../Sem.Authentication/Sem.Authentication.csproj" /></ItemGroup>
 </Project>
