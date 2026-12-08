@@ -16,7 +16,9 @@ public sealed record PublicComment(string Id,string DisplayName,string Body,stri
 public sealed record EventDetailView(string Id,string SiteName,string Title,string Icon,string Location,string? LocationUrl,string ScheduledDate,string? OpensAt,
  string DescriptionHtml,string AnnouncementMessage,string PhaseKind,string PhaseName,int MaxPicks,bool CanManage,int? Capacity,
  bool RoundStarts,string ClockFormat,string DurationFormat,int DefaultPrepSeconds,string? PlannedEndAt,CalculatedTimetable Timetable,
- PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null);
+ PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null,ProxyChange[]? ProxyChanges=null);
+/// <summary>本人だけに返す「管理者が代わりに変更した」表示（種別・日時・変更者の表示名）。理由・回答値・変更者のIDは含めない。</summary>
+public sealed record ProxyChange(string Kind,string At,string ByName);
 /// <summary>管理者だけに返す観覧申込みの一覧（解除の対象。名前・メールは含めない。名前は名簿の同じIDから引く）。</summary>
 public sealed record ManagedSpectator(string UserId,string RegisteredAt);
 public sealed record EventDetailResult(string State,EventDetailView? View=null,byte[]? Image=null);
@@ -33,6 +35,16 @@ public static class EventDetailReader
   var rows=await db.EventSpectators.AsNoTracking().Where(x=>x.EventId==id).Select(x=>new{x.UserId,x.RegisteredAt}).ToArrayAsync(ct);
   return rows.OrderBy(x=>EventListReader.Instant(x.RegisteredAt)).ThenBy(x=>x.UserId,StringComparer.Ordinal)
    .Select(x=>new ManagedSpectator(x.UserId,EventListReader.Instant(x.RegisteredAt)?.ToUniversalTime().ToString("O")??x.RegisteredAt)).ToArray();
+ }
+ // 本人が対象で操作者が別人（管理者の代理）の確定済み操作を新しい順に最大3件（種別 register／answers／release）。同じ詳細読取のsnapshot内で引くだけで、追加の要求・保存・既読管理はない。
+ // 理由・回答値・操作者のIDは選ばない。値が1つも変わらなかった代理の回答更新は本人の状態に影響がないので除く。
+ public const int ProxyChangeMax=3;
+ public static async Task<ProxyChange[]> ProxyChangesAsync(ApplicationDbContext db,string eventId,string userId,CancellationToken ct){
+  var rows=await db.RegistrationOperations.AsNoTracking().Where(o=>o.EventId==eventId&&o.SubjectId==userId&&o.ActorId!=userId&&(o.Kind=="Register"||o.Kind=="Answers"||o.Kind=="Release"||o.Kind=="RemoveSpectator"))
+   .OrderByDescending(o=>o.At).ThenBy(o=>o.Id).Take(50).Select(o=>new{o.Id,o.Kind,o.At,o.ActorId,o.ResultJson,Name=db.Users.Where(u=>u.Id==o.ActorId).Select(u=>u.DisplayName).FirstOrDefault()}).ToArrayAsync(ct);
+  bool Changed(string json){try{using var d=System.Text.Json.JsonDocument.Parse(json);return d.RootElement.ValueKind!=System.Text.Json.JsonValueKind.Object||!d.RootElement.TryGetProperty("changed",out var n)||!n.TryGetInt32(out var count)||count>0;}catch(System.Text.Json.JsonException){return true;}}
+  return rows.Where(o=>o.Kind!="Answers"||Changed(o.ResultJson)).Select(o=>new ProxyChange(o.Kind=="Register"?"register":o.Kind=="Answers"?"answers":"release",EventListReader.Instant(o.At)?.ToUniversalTime().ToString("O")??o.At,AuditDetailText.Name(o.Name??"管理者")))
+   .Distinct().Take(ProxyChangeMax).ToArray();
  }
  // 概要／名簿／画像のどの入口でも、失効・現権限・実効フェーズを同一snapshot内で再確認する。
  public static async Task<EventDetailResult> ReadAsync(ApplicationDbContext db,ClaimsPrincipal principal,IdentityOptions identity,string id,DateTimeOffset now,bool image=false,CancellationToken ct=default) {
@@ -76,7 +88,7 @@ public static class EventDetailReader
     slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId)).ToArray(),roster,
     comments.OrderByDescending(x=>EventListReader.Instant(x.CreatedAt)).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new PublicComment(x.Id,Name(x.UserId),x.Body,Utc(x.CreatedAt),x.UserId==userId)).ToArray(),
     slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now),
-    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null);
+    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null,await ProxyChangesAsync(db,id,userId,ct));
    await snapshot.CommitAsync(ct);return new("ok",result);
   }finally{await db.Database.CloseConnectionAsync();}
  }

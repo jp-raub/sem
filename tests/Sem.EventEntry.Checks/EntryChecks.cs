@@ -399,7 +399,7 @@ static class EntryChecks
         async Task<JsonElement> Detail(Client cl, string id) { var r = await cl.Get($"/api/ui/events/{id}"); Check(r.Code == 200, "詳細の読取 " + r.Code); return r.Json(); }
         var d0 = await Detail(c, E1);
         var names = d0.EnumerateObject().Select(p => p.Name).ToArray();
-        Check(names[^5] == "phaseId" && names[^4] == "selfState" && names[^3] == "entryQuestions" && names[^2] == "ownAnswers" && names[^1] == "managedSpectators" && names.Contains("ownPhaseSongs") && names.Contains("canComment") && names.Contains("phaseKind") && names.Contains("slots"), "詳細の応答のphaseId・selfStateの後ろに entryQuestions・ownAnswers・managedSpectators（既存項目は残る）");
+        Check(names[^6] == "phaseId" && names[^5] == "selfState" && names[^4] == "entryQuestions" && names[^3] == "ownAnswers" && names[^2] == "managedSpectators" && names[^1] == "proxyChanges" && names.Contains("ownPhaseSongs") && names.Contains("canComment") && names.Contains("phaseKind") && names.Contains("slots"), "詳細の応答のphaseId・selfStateの後ろに entryQuestions・ownAnswers・managedSpectators・proxyChanges（既存項目は残る）");
         Check(d0.GetProperty("phaseId").GetString() == E1 + ":cu" && d0.GetProperty("selfState").GetString() == "none", "実効フェーズIDと selfState=none");
         await h.Db(async d => { d.EventSpectators.Add(new EventSpectator { EventId = E1, UserId = pc.Id, RegisteredAt = "2026-10-26T00:00:00.000Z", RegisteredBy = pc.Id }); await d.SaveChangesAsync(); });
         Check((await Detail(c, E1)).GetProperty("selfState").GetString() == "spectator" && (await Detail(a, E1)).GetProperty("selfState").GetString() == "none", "観覧者は selfState=spectator（他の利用者は none）");

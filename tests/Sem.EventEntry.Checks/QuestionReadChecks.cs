@@ -48,7 +48,7 @@ static class QuestionReadChecks
         Check(!ra.Body.Contains(Theirs) && !ra.Body.Contains(Gone) && !ra.Body.Contains(OtherEv) && !ra.Body.Contains("合成 ブラボー") && !ra.Body.Contains("@example.invalid") && !ra.Body.Contains("event-admin-"), "他人・停止・削除・他イベントの回答や、メールが応答に出ない");
         Check(!ra.Body.Contains(Q(EO, "q1")), "他イベントの設問は返らない");
         var props = ja.EnumerateObject().Select(p => p.Name).ToArray();
-        Check(props[^5] == "phaseId" && props[^4] == "selfState" && props[^3] == "entryQuestions" && props[^2] == "ownAnswers" && props[^1] == "managedSpectators" && props[0] == "id" && props.Contains("publicAnswers") && props.Contains("canComment"), "新しい項目は既存項目の末尾へ追加（既存項目の並び・名前は不変）");
+        Check(props[^6] == "phaseId" && props[^5] == "selfState" && props[^4] == "entryQuestions" && props[^3] == "ownAnswers" && props[^2] == "managedSpectators" && props[^1] == "proxyChanges" && props[0] == "id" && props.Contains("publicAnswers") && props.Contains("canComment"), "新しい項目は既存項目の末尾へ追加（既存項目の並び・名前は不変）");
 
         // 2人目：本人の分だけ
         var rb = await b.Get($"/api/ui/events/{E}");
