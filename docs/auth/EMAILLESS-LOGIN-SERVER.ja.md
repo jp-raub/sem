@@ -28,9 +28,17 @@
 
 ## 仮決定（利用者の判断待ちを仮に置いたもの）
 
-- 新規登録の `ResidentKeyRequirement` は変えず `"preferred"` のまま（4つの登録経路に触れない）。
+- 新規登録の `ResidentKeyRequirement` は `"required"`（利用者判断 Q14 で確定。下記「新規登録のdiscoverable必須」）。
 - 明示ボタン・端末の目印（localStorage）・Signal APIはこのPRに含めない（メール指定経路の存在漏えい対策は別PRで実施済み：[LOGIN-OPTIONS-NO-ENUMERATION](LOGIN-OPTIONS-NO-ENUMERATION.ja.md)）。
 - 個別の鍵削除で既存セッションを失効させる変更は含めない（現行どおり。メールなしに限らない別判断）。
+
+## 新規登録のdiscoverable必須（Q14・確定）
+
+- `AuthenticationPipeline.cs` の標準 `IdentityPasskeyOptions` に `ResidentKeyRequirement = "required"` を追加した（`ServerDomain`・`UserVerificationRequirement="required"` と並ぶ3つ目）。登録optionsは `authenticatorSelection.residentKey="required"`・`requireResidentKey=true` になる。
+- 新しい鍵を作る全経路（招待登録・アカウントのパスキー追加・復旧完了・特権初期設定）は、同じ `IPasskeyEnrollment` → 標準 `SignInManager.MakePasskeyCreationOptionsAsync` を通るため、この1設定が全経路に効く。独自実装・経路ごとの上書きは無い。ブラウザー側（`ProductUI` の登録JS）は `parseCreationOptionsFromJSON` へそのまま渡しており、`authenticatorSelection` を上書き・無視しない。
+- discoverableな鍵を作れない認証器（記憶領域の小さい一部のセキュリティキー等）は、以後は登録できない（意図した仕様。メールなしログインを確実にするため）。
+- **既存の鍵は影響を受けない**。設定は新規作成時だけに効き、既存の鍵の認証・メール指定ログインは従来どおり。再登録を促す案内は出さない。
+- 検査：`tests/Sem.Authentication.Checks/Program.cs`（実標準基盤の登録optionsが `residentKey="required"`・`requireResidentKey=true`・UV必須）。各登録経路の合成ホストの検査（`Sem.Join`・`Sem.AccountPasskey`・`Sem.PasskeyRecovery.Complete`・`Sem.PrivilegedSetup`・`Sem.HostEmergency`）の模擬optionsも同じ形に揃えた。ブラウザー検査の仮想認証器はすべて `hasResidentKey:true`（discoverableを作れる）。
 
 ## 検査
 

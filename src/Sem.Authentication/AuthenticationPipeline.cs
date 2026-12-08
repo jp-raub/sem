@@ -93,6 +93,9 @@ public static class AuthenticationPipeline
         services.Configure<IdentityPasskeyOptions>(o => {
             o.ServerDomain = settings.RelyingPartyId;
             o.UserVerificationRequirement = "required";
+            // 新規に作る鍵は常にdiscoverable（メールなしログインのため）。招待登録・パスキー追加・復旧・特権初期設定の
+            // 全経路がこの標準設定を共有する。既存の鍵には影響しない。
+            o.ResidentKeyRequirement = "required";
         });
         services.ConfigureApplicationCookie(o => {
             o.Cookie.Name = "__Host-SEM-Auth";

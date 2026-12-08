@@ -49,7 +49,7 @@ sealed class FixedPasskeys : IPasskeyEnrollment
     {
         var challenge = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         issued[challenge] = user;
-        return Task.FromResult(JsonSerializer.Serialize(new { challenge, rp = new { id = "localhost" }, user = new { id = user.Id }, authenticatorSelection = new { userVerification = "required" } }));
+        return Task.FromResult(JsonSerializer.Serialize(new { challenge, rp = new { id = "localhost" }, user = new { id = user.Id }, authenticatorSelection = new { residentKey = "required", requireResidentKey = true, userVerification = "required" } }));
     }
     public Task<PasskeyAttestationResult> VerifyAsync(string credentialJson)
     {
