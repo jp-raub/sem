@@ -340,7 +340,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<BusinessNotification>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<BusinessNotification>().HasIndex(x=>new{x.Status,x.Due});
         b.Entity<BusinessNotification>().ToTable("BusinessNotifications",t=>{
-            t.HasCheckConstraint("CK_BusinessNotifications_Kind","\"Kind\" IN ('Register','Release')");
+            t.HasCheckConstraint("CK_BusinessNotifications_Kind","\"Kind\" IN ('Register','Release','Answers')");
             t.HasCheckConstraint("CK_BusinessNotifications_Status","\"Status\" IN ('Pending','Sending','Sent','Failed','Cancelled')");
             t.HasCheckConstraint("CK_BusinessNotifications_Attempts","\"Attempts\" BETWEEN 0 AND 5");
             t.HasCheckConstraint("CK_BusinessNotifications_Claim","(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");

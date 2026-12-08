@@ -529,10 +529,12 @@ node scripts/ui-inventory-browser.cjs
 
 [保管一覧の読取APIの接続](BACKUP-LIST-CONNECTION.ja.md)。`GET /api/ui/admin/backups`（全体管理者・担当管理者。GETだけ・削除復元なし）が、保管中のコピーの一覧（種類・時刻・検証済みか・サイズ。名前・パスは出さず、リンク・形式外は辿らない。走査5000件・一覧100件の上限）と自動バックアップの最後の成功／失敗（状態ファイルの固定語）を返す。次回の自動実行は全体管理者にだけ含める。専用の読取窓 `sem-backup-state`（`sem-event-read` を消費しない）。画面接続（[BACKUP-SCREEN-CONNECTION](BACKUP-SCREEN-CONNECTION.ja.md) の「未接続」の解消）は別PR。検査：`tests/Sem.EventAdmin.Checks/BackupListChecks.cs`（ローカル。CI・実機・実volumeは未実施）。
 
-## 管理者による代理登録・代理の回答更新（設計＋サーバーAPIの一部を実装済み）
+## 管理者による代理登録・代理の回答更新（設計＋サーバーAPIを実装済み。UIは未接続）
 
 [代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md)。イベント管理の新タブ（mockに無い追加のため利用者の承認が前提）で、パートの登録・削除と設問回答の更新を管理者が代行するための設計と、利用者への確認事項（Q）。画面（UI）は未実装。
 
 [代理登録の対象者の検索・現状読取の接続](PROXY-SUBJECT-READ-CONNECTION.ja.md)（設計書6.3のPR②）。`POST /api/ui/events/{id}/proxy/subjects/search`・`POST /api/ui/events/{id}/proxy/subject` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）に追加した。**読み取りのみ**（代理の登録・回答更新・通知・画面は後続PR）。全体管理者または当該イベントの担当管理者だけが使え、担当外・不明は同じ404。メールは返さず、現状読取は回答を返すため閲覧の監査（`ProxySubjectViewed`）を残す。新migrationなし。
 
-[代理登録APIの接続](PROXY-REGISTRATION-CONNECTION.ja.md)（設計書6.3のPR③）。`POST /api/ui/events/{id}/proxy/registrations` を、同じ `MapSemEventOverview` の登録（実認証モードだけ）に追加した。全体管理者または当該イベントの担当管理者が、対象者に代わってパートを登録する（曲数・人数・先着・兼務の通常規則は回避させない）。**本人へのメール通知は同一トランザクションで必ず積み（省略する経路なし）、積めなければ409 `notifyUnavailable` で何も保存しない**。メールに変更者の表示名・操作日時・種別を示し、理由は出さない。監査は新Action（`SongPartRegisteredByProxy`・`SpectatorConvertedByProxy`）。新migrationなし。回答の更新・本人への画面表示・UIは後続PR。
+[代理登録APIの接続](PROXY-REGISTRATION-CONNECTION.ja.md)（設計書6.3のPR③）。`POST /api/ui/events/{id}/proxy/registrations` を、同じ `MapSemEventOverview` の登録（実認証モードだけ）に追加した。全体管理者または当該イベントの担当管理者が、対象者に代わってパートを登録する（曲数・人数・先着・兼務の通常規則は回避させない）。**本人へのメール通知は同一トランザクションで必ず積み（省略する経路なし）、積めなければ409 `notifyUnavailable` で何も保存しない**。メールに変更者の表示名・操作日時・種別を示し、理由は出さない。監査は新Action（`SongPartRegisteredByProxy`・`SpectatorConvertedByProxy`）。新migrationなし。本人への画面表示・UIは後続PR。
+
+[代理の回答更新APIの接続](PROXY-REGISTRATION-CONNECTION.ja.md#post-apiuieventsidproxyanswerspr④代理の回答更新)（設計書6.3のPR④）。`POST /api/ui/events/{id}/proxy/answers` を同じ登録（実認証モードだけ）に追加した。全体管理者または担当管理者が、対象者の設問回答を本人と同じ規則（Custom中のみ・有効な設問・YES/NO・必須・参加者）で更新する。設問ごとの `expectedAt` が1つでも現在と違えば409 `answerChanged` で何も保存しない。値が変わったときは本人宛メール（`Kind=Answers`）を同一トランザクションで必ず積み、積めなければ409 `notifyUnavailable`。監査は新Action `EventAnswersUpdatedByProxy`（YES/NOの前後・自由記述は「更新」だけ・対象者の表示名）。新migration `AddProxyAnswersNotificationKind`（`BusinessNotifications.Kind` のCHECKへ `Answers`。[保存基盤](../storage/FOUNDATION.ja.md)）。本人への画面表示・UIは後続PR。

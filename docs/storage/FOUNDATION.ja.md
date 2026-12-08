@@ -94,3 +94,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 - **行なし＝既定**：行が無い・読めないときは 03:30 JST。サイト設定（`ServiceSettings`）とは別表（版を競合させない）。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddAuditDetail`）の隔離合成DBを更新し、増えたのが表 `BackupSchedules` とその索引だけで、既存のschema・全表の行・FKが一致すること、各CHECK・主キー・FK Restrict、EF経由の既定、再初期化での不変を確認する。
+
+## 代理の回答更新の通知種別（migration `AddProxyAnswersNotificationKind`。代理登録の設計書 PR④）
+
+有効migrationは**47件**。この変更は `BusinessNotifications.Kind` のCHECK（`CK_BusinessNotifications_Kind`）の許可値に `Answers` を足すだけ（`Register／Release` → `Register／Release／Answers`）で、列・既存行・索引・他のCHECK・FKは変更しない。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。理由と使い方は [代理登録・代理の回答更新の設計書](../ui/PROXY-REGISTRATION-DESIGN.ja.md) 3.2・6.3、API・通知は [接続](../ui/PROXY-REGISTRATION-CONNECTION.ja.md)。
+
+| 変更 | 内容 |
+| --- | --- |
+| CHECK `CK_BusinessNotifications_Kind` | `"Kind" IN ('Register','Release','Answers')`。管理者による代理の回答更新の本人宛メールを、操作記録（`RegistrationOperations.Kind=Answers`）と同じ語で積むため。送信側が操作記録の `Kind` との一致を再確認する不変条件をそのまま保つ。 |
+
+- **SQLiteでは表の作り直し**：EF Core の `DropCheckConstraint`／`AddCheckConstraint` は SQLite では表の再構築になる。行・索引（3件）・他のCHECK（`Status`・`Attempts`・`Claim` 等）・FK・主キーは保たれるが、**物理的な列の並びは名前順になる**（アプリは列名で読み書きするため影響なし）。migrationは EF の操作だけで、生SQL・PRAGMA・SQLite固有の新しい構文は使っていない（PostgreSQLでは `ALTER TABLE … DROP/ADD CONSTRAINT`）。
+- **Down**：CHECKを `Register／Release` へ戻す。`Kind=Answers` の行が残っていると失敗するため、戻す場合は先に該当行の扱いを決める。
+- 生成：`dotnet ef` ツールが使えない環境のため、キャッシュ済みの `Microsoft.EntityFrameworkCore.Design` 10.0.12 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（`dotnet ef migrations add` と同じ部品。snapshotの差分は1行）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddBackupSchedule`）の隔離合成DBへ `SessionEvents`・フェーズ・操作記録・通知3行（Pending／Sent／Sending）を入れて更新し、更新前は `Answers` が拒否されること、更新後に表・索引の集合、`BusinessNotifications` 以外のschema、索引の定義、他のCHECK、列の集合と全行、FK（違反なし・integrity ok）が一致すること、`Answers` が受け付けられ他の値は拒否されること、EF経由の挿入、再初期化での不変を確認する。`storage-source-checks.py` はmigrationがCHECKの置換だけであること（禁止操作・生SQLなし）を確認する。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。

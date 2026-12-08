@@ -333,7 +333,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "e40d39d6e39135a460a9bd0c0d2b6c80cc154088817a1afba99696c781d20d06"
+      "sha256": "7c4c1dd5f1dabf92f1be40b483822be1513b941574554150eb04308aad75dc88"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -806,9 +806,19 @@
       "sha256": "c24b31b88f75f56d28204c0540858718d98f9adf8a9903e35cdfcb992a018496"
     },
     {
+      "path": "Data/Migrations/20261208124027_AddProxyAnswersNotificationKind.Designer.cs",
+      "source": "Data/Migrations/20261208124027_AddProxyAnswersNotificationKind.Designer.cs",
+      "sha256": "26b2e6a74533ec3e1c1bd7413e82b798b4676da735e168f84c08609be1665f01"
+    },
+    {
+      "path": "Data/Migrations/20261208124027_AddProxyAnswersNotificationKind.cs",
+      "source": "Data/Migrations/20261208124027_AddProxyAnswersNotificationKind.cs",
+      "sha256": "185b9456fa1d5b0e369b2e9a21316dde0e6b830b0fc3c768849f3a2b9aeb783d"
+    },
+    {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "5656a1e7d1a8f792551bad88e52d2af3dec1d47b868c33dff8b0cecef797b056"
+      "sha256": "4ed19687a9b4a50e47c6bfb622878d07fba6aaaa59646aa6642c0282f318c359"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -862,7 +872,8 @@
     "20261018124439_AddEventIcon",
     "20261206073847_AddNotificationPreferences",
     "20261206163605_AddAuditDetail",
-    "20261208033409_AddBackupSchedule"
+    "20261208033409_AddBackupSchedule",
+    "20261208124027_AddProxyAnswersNotificationKind"
   ],
   "postBaselineChanges": [
     {
@@ -902,6 +913,17 @@
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261208124027_AddProxyAnswersNotificationKind",
+      "reason": "管理者による代理の回答更新（代理登録の設計書 PR④）で、本人宛メールを操作記録と同じ Kind（Answers）で積むための保存基盤。BusinessNotifications.Kind のCHECKに Answers を足すだけ（列・既存行・索引・他のCHECK・FKは変更しない。SQLiteでは表の作り直しになり、物理的な列の並びは名前順になる）。",
+      "added": [
+        "CHECK CK_BusinessNotifications_Kind の許可値に Answers を追加（Register／Release／Answers。送信側が操作記録の Kind との一致を再確認する不変条件を保つ）"
+      ],
+      "changedModelFiles": [
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
