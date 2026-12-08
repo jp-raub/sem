@@ -9,12 +9,19 @@ public sealed record RetentionResult(string Result, int Deleted, int Failed, int
 /// 対象は保存先直下の実ディレクトリで、名前が自動／手動の形式に一致し、<c>verified.json</c>（JSONで<c>files</c>あり）を持つものだけ。
 /// 未検証の残骸・形式外・リンク・通常ファイル・<c>pre-restore-*</c>は数えず、触れない。<see cref="BackupRunner"/>が<c>backup.lock</c>を保持している間に呼ぶ。
 /// </summary>
-internal static class BackupRetention
+public static class BackupRetention
 {
     public const int DefaultKeepAuto = 7;
     public const int DefaultKeepManual = 3;
 
-    internal static bool IsVerified(string directory)
+    /// <summary>残骸（検証済みでない名前形式のコピー）がこの件数以上あれば、新しい作成をしない（設計書7.2-5・<c>failed-attempts-limit</c>）。</summary>
+    public const int DefaultRemnantLimit = 3;
+
+    /// <summary>保存先の残骸の件数（名前形式に一致し、リンクでなく、検証済みでないディレクトリ）。</summary>
+    public static int CountRemnants(string root) =>
+        Directory.EnumerateDirectories(root).Count(d => BackupNames.IsBackupName(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !IsVerified(d));
+
+    public static bool IsVerified(string directory)
     {
         try {
             var marker = new FileInfo(Path.Combine(directory, "verified.json"));
