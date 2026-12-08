@@ -524,3 +524,5 @@ node scripts/ui-inventory-browser.cjs
 ## 管理者による代理登録・代理の回答更新（設計のみ・未実装）
 
 [代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md)。イベント管理の新タブ（mockに無い追加のため利用者の承認が前提）で、パートの登録・削除と設問回答の更新を管理者が代行するための設計と、利用者への確認事項（Q）。**コード・画面は未変更**。
+
+[代理登録の対象者の検索・現状読取の接続](PROXY-SUBJECT-READ-CONNECTION.ja.md)（設計書6.3のPR②）。`POST /api/ui/events/{id}/proxy/subjects/search`・`POST /api/ui/events/{id}/proxy/subject` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）に追加した。**読み取りのみ**（代理の登録・回答更新・通知・画面は後続PR）。全体管理者または当該イベントの担当管理者だけが使え、担当外・不明は同じ404。メールは返さず、現状読取は回答を返すため閲覧の監査（`ProxySubjectViewed`）を残す。新migrationなし。

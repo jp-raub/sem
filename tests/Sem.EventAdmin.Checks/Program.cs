@@ -25,6 +25,8 @@ await ProfileQuestionChecks.RunAsync(h);
 await ProfileQuestionChecks.RunLimitsAsync();
 await AdminAssignChecks.RunAsync(h);
 await AdminAssignChecks.RunLimitsAsync();
+await ProxySubjectChecks.RunAsync(h); // 代理登録 PR②：対象者の検索・現状読取（読み取りのみ）
+await ProxySubjectChecks.RunLimitsAsync();
 await ImportChecks.RunAsync(h);
 await ImportChecks.RunEligibilityAsync(h);
 await ImportChecks.RunApplyAsync(h);
