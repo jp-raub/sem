@@ -542,3 +542,5 @@ node scripts/ui-inventory-browser.cjs
 [本人への表示の接続](PROXY-REGISTRATION-CONNECTION.ja.md#本人への表示pr⑤)（設計書6.3のPR⑤）。イベント詳細の既存読取（`GET /api/ui/events/{id}`）の末尾へ `proxyChanges`（種別・日時・変更者の表示名。最大3件。理由・回答値は出さない）を追加し、「YOUR ENTRY」へ読取専用の注意書きを製品側JSだけで出す（追加の要求・migrationなし。`wwwroot`不変）。
 
 [代理登録UIの第1段の接続](PROXY-UI-SEARCH-CONNECTION.ja.md)（設計書6.3のPR⑥）。イベント詳細の運営タブ列の末尾へ「代理登録」タブ（mockに無い追加。`wwwroot` は変更しない）を製品側 `ProductUI/event-view.js` だけで足し、対象者の検索（`proxy/subjects/search`）と選択した対象者の現状（`proxy/subject`。登録パート・設問回答）を**読み取り専用**で表示する。読むのは検索・候補選択・「最新を取得」のときだけ（開く・開き直し・定期再取得では読まない）。サーバー・migrationは変更なし。登録・削除・回答の更新の操作はPR⑦・⑧。集中検査は `SEM_FOCUSED_PROXY_UI`（`scripts/proxy-ui-browser.cjs`）。CI・実機・実メール・人の受入は未確認。
+
+[代理登録UIの第2段の接続](PROXY-UI-REGISTER-CONNECTION.ja.md)（設計書6.3のPR⑦）。選んだ対象者の現状に「＋ パートを代理登録」「削除」を足し、既存の製品ダイアログで理由（必須）を入れて送る。登録は `proxy/registrations`（本人へ通知が強制され、積めなければ409 `notifyUnavailable` で何も保存しない）、削除は既存の `/releases`。成功は応答を検査してから表示し、一部だけ・0件・すでに解除済みは成功に見せず、結果不明（通信失敗・5xx・形式違いの200）は入力を固定して同じ操作番号・同じ内容でだけ再送する。送信中の二重送信・閉じる操作を防ぐ。サーバー・`wwwroot`・migrationは変更なし。回答の更新はPR⑧。集中検査は `SEM_FOCUSED_PROXY_UI_REGISTER`（`scripts/proxy-ui-register-browser.cjs`）。CI・実機・実メール・人の受入は未確認。

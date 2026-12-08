@@ -385,6 +385,15 @@ jobs:
           SEM_FOCUSED_PROXY_UI: '1'
         run: node scripts/product-authentication-browser.cjs
 
+      - name: 代理登録UIの第2段（選んだ対象者の「＋ パートを代理登録」「削除」→確認ダイアログ（本人へ通知される旨・理由必須1〜500字）。登録は実サーバー・合成DBで曲数上限超過の409・修正後の登録（枠・通知1通・監査）・二重クリックで1回・観覧のみからの切替・結果不明の再送は同じ操作番号で1回だけ反映。notifyUnavailable・taken／already／unavailable・形式違いの200・403／429／422／500・phaseChanged・assignmentChangedは応答の差し替えで成功に見せない・削除は既存の解除APIへ・理由を画面・端末ストレージ・consoleへ残さない・幅320〜1440×明暗・回答の更新の操作なし）を実製品ホスト・合成DB・仮想認証器で確認（実機・実メール・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 4
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_PROXY_UI_REGISTER: '1'
+        run: node scripts/product-authentication-browser.cjs
+
       - name: サービス管理のサービス設定UI（WP22。全体管理者の権限の変更：編集モードの表示名モーダルで下書き・特権／停止／メール未確認／復旧中は無効で理由を表示・自己降格は追加確認・「変更を保存」で変更した行だけを1回送る・二重クリックで1回・各409（roleChanged／privileged／notEligible／lastAdmin）・400／401／403／429／500・通信失敗・形式違いの200・結果不明の再送は同じoperationId・非管理者に入口なし・操作IDを残さない・幅390／1440・demoはAPIなし）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境・人の受入は未確認。後続のサイト設定・テーマも同じ検査へ追加する）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 10
