@@ -10,7 +10,7 @@ public enum BackupKind { Auto, Manual }
 /// <summary>1回の実行結果。<see cref="Stage"/>は固定語（ok／unavailable／busy／space／copy／verify／mark／cancelled）。パス・例外本文は含めない。</summary>
 public sealed record BackupOutcome(bool Succeeded, string Stage, string? Name, long Bytes, double Seconds);
 
-public sealed record BackupRunnerOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true, long FreeSpaceMarginBytes = 64L * 1024 * 1024);
+public sealed record BackupRunnerOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true, long FreeSpaceMarginBytes = 64L * 1024 * 1024, int KeepAuto = 7, int KeepManual = 3);
 
 /// <summary>バックアップ先の項目名（7.1の正規表現）。保持（後続PR）も同じ判定を使う。</summary>
 public static class BackupNames
@@ -40,6 +40,10 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     private readonly TextWriter error = options?.Error ?? Console.Error;
     private readonly bool refuseRoot = options?.RefuseRoot ?? true;
     private readonly long margin = options?.FreeSpaceMarginBytes ?? 64L * 1024 * 1024;
+    private readonly int keepAuto = options?.KeepAuto ?? BackupRetention.DefaultKeepAuto;
+    private readonly int keepManual = options?.KeepManual ?? BackupRetention.DefaultKeepManual;
+    /// <summary>失敗注入（検査用）。保持が1件を削除する直前に、その名前で呼ぶ。</summary>
+    internal Action<string>? RetentionDeleteHook { get; set; }
     /// <summary>失敗注入（検査用）。段階名（copy／verify／mark）に入る直前に呼ぶ。</summary>
     internal Func<string, Task>? StageHook { get; set; }
 
@@ -48,7 +52,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
         var watch = Stopwatch.StartNew();
         var stage = "unavailable";
         FileStream? held = null;
-        string? name = null; long bytes = 0; BackupOutcome? success = null;
+        string? name = null; long bytes = 0; BackupOutcome? success = null; RetentionResult? retention = null;
         try {
             ct.ThrowIfCancellationRequested();
             if (!OperatingSystem.IsLinux()) throw new InvalidOperationException();
@@ -103,6 +107,8 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
                 output.Flush(true);
             }
             success = new BackupOutcome(true, "ok", name, bytes, seconds);
+            // 今回が検証済みになった後だけ、同じ種類の枠を整理する（7.2-1）。失敗しても今回の成功は取り消さない。
+            retention = BackupRetention.Apply(root, name, kind, keepAuto, keepManual, RetentionDeleteHook);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             stage = "cancelled";
         } catch {
@@ -110,8 +116,9 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
         }
         var outcome = success ?? new BackupOutcome(false, stage, name, bytes, Seconds(watch));
         // 状態の記録はlockを手放す前に行う。
-        if (held is not null) { Record(Path.GetDirectoryName(held.Name)!, kind, outcome); held.Dispose(); }
+        if (held is not null) { Record(Path.GetDirectoryName(held.Name)!, kind, outcome, retention); held.Dispose(); }
         // 失敗時だけ標準エラーへ固定語1行（kindとstageだけ）。成功は書かない。
+        if (retention is { Failed: > 0 } or { Result: "scan-failed" }) try { error.WriteLine("SEM_BACKUP_RETENTION_FAILED kind=" + (kind == BackupKind.Auto ? "auto" : "manual") + " stage=" + (retention.Result == "scan-failed" ? "scan" : "delete")); } catch (IOException) { }
         if (!outcome.Succeeded) try { error.WriteLine("SEM_BACKUP_FAILED kind=" + (kind == BackupKind.Auto ? "auto" : "manual") + " stage=" + stage); } catch (IOException) { }
         return outcome;
     }
@@ -180,29 +187,32 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     }
 
     // 状態ファイル：固定語・名前・時刻・件数・バイト数・所要秒だけ。lock保持中に一時ファイル経由で置き換える。失敗しても本体の結果は変えない。
-    private void Record(string root, BackupKind kind, BackupOutcome outcome)
+    private void Record(string root, BackupKind kind, BackupOutcome outcome, RetentionResult? retention)
     {
         try {
             var path = Path.Combine(root, StatusFileName);
             StorageLease.RejectLinks(path);
-            int failures = 0; JsonElement? lastAuto = null, lastManual = null;
+            int failures = 0; JsonElement? lastAuto = null, lastManual = null, lastRetention = null;
             try {
                 if (File.Exists(path)) {
                     using var old = JsonDocument.Parse(File.ReadAllBytes(path));
                     if (old.RootElement.TryGetProperty("consecutiveFailures", out var f) && f.TryGetInt32(out var n)) failures = n;
                     if (old.RootElement.TryGetProperty("lastAuto", out var a)) lastAuto = a.Clone();
                     if (old.RootElement.TryGetProperty("lastManual", out var m)) lastManual = m.Clone();
+                    if (old.RootElement.TryGetProperty("retention", out var rt)) lastRetention = rt.Clone();
                 }
-            } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { failures = 0; lastAuto = lastManual = null; }
+            } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { failures = 0; lastAuto = lastManual = lastRetention = null; }
             var entry = new { kind = kind == BackupKind.Auto ? "auto" : "manual", result = outcome.Stage, name = outcome.Name, at = clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), bytes = outcome.Bytes, seconds = outcome.Seconds };
             var entryJson = JsonSerializer.SerializeToElement(entry);
             if (kind == BackupKind.Auto) lastAuto = entryJson; else lastManual = entryJson;
+            // 保持の最後の結果（固定語と件数）。この実行で保持をしなかった（失敗）ときは前回の記録を残す。
+            if (retention is not null) lastRetention = JsonSerializer.SerializeToElement(new { kind = entry.kind, result = retention.Result, deleted = retention.Deleted, failed = retention.Failed, skipped = retention.Skipped, at = entry.at });
             failures = outcome.Succeeded ? 0 : failures + 1;
-            var remnants = Directory.EnumerateDirectories(root).Count(d => BackupNames.IsBackupName(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !File.Exists(Path.Combine(d, "verified.json")));
+            var remnants = Directory.EnumerateDirectories(root).Count(d => BackupNames.IsBackupName(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !BackupRetention.IsVerified(d));
             var temp = path + ".tmp";
             File.Delete(temp);
             using (var output = SnapshotParts.CreateNew(temp)) {
-                JsonSerializer.Serialize(output, new { schema = 1, lastAuto, lastManual, consecutiveFailures = failures, remnants });
+                JsonSerializer.Serialize(output, new { schema = 1, lastAuto, lastManual, consecutiveFailures = failures, remnants, retention = lastRetention });
                 output.Flush(true);
             }
             File.Move(temp, path, true);

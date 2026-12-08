@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.Identity;
 // 日次バックアップPR1「作成と検証の部品」（BackupRunner・BackupSettings・SnapshotParts）の検査。合成の一時ディレクトリ・合成DB・合成鍵だけを使い、実DB・鍵・volumeには触れない。
 // 設計書 docs/runtime/DAILY-BACKUP-DESIGN.ja.md 13章の 1・2・3・7・9・10・11 に対応する。
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-static class BackupRunnerChecks
+static partial class BackupRunnerChecks
 {
     const string Sentinel = "SENTINEL-b4c1d7"; // パス・例外本文へ混ぜ、出力へ漏れないことを確かめる番兵
     static int checks;
@@ -27,6 +27,8 @@ static class BackupRunnerChecks
         public ProductSettings Product => new(Db, Startup, new("https://localhost:19878", Keys));
         public BackupSettings Backup => new(Bk);
         public StringWriter Err = new();
+        public BackupRunner Runner2(DateTimeOffset now, int keepAuto, int keepManual) =>
+            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now), Err, false, 1024 * 1024, keepAuto, keepManual));
         public BackupRunner Runner(DateTimeOffset? now = null, long margin = 1024 * 1024, bool refuseRoot = false) =>
             new(Product, Backup, new BackupRunnerOptions(new FixedClock(now ?? DateTimeOffset.UtcNow), Err, refuseRoot, margin));
     }
@@ -92,6 +94,7 @@ static class BackupRunnerChecks
             await Concurrent(wal: true);
             await BusySource();
             await Isolation();
+            await RetentionAsync(); // 日次バックアップPR2：保持
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
         Console.WriteLine($"バックアップ作成・検証部品 {checks}検査: 成功（合成DB／鍵のみ）");
     }
@@ -387,9 +390,9 @@ static class BackupRunnerChecks
             Check(startupMarker.GetProperty("files").EnumerateArray().Count() == 1 + Directory.GetFiles(l.Keys).Length, "起動時保全のファイル一覧は不変（DB＋鍵）");
             var startupBefore = Directory.GetDirectories(l.Startup).Length;
             for (int i = 0; i < 20; i++) Check((await l.Runner().RunAsync(BackupKind.Manual)).Succeeded, "稼働中（lease保持）でも作成できる");
-            Check(Directory.GetDirectories(l.Startup).Length == startupBefore && Directory.GetDirectories(l.Bk).Length == 20, "バックアップは起動時保全の件数に影響しない（別の場所）");
+            Check(Directory.GetDirectories(l.Startup).Length == startupBefore && Directory.GetDirectories(l.Bk).Length == 3, "バックアップは起動時保全の件数に影響しない（別の場所。手動は保持の枠で新しい3件）");
         }
         using (var again = await ProductStorage.OpenAsync(l.Product)) Check(Directory.GetDirectories(l.Startup).Length == 2, "バックアップが何件あっても起動時保全は従来どおり増える・拒否されない");
-        Check(Directory.GetDirectories(l.Bk).Length == 20, "起動時保全はバックアップに触れない");
+        Check(Directory.GetDirectories(l.Bk).Length == 3, "起動時保全はバックアップに触れない");
     }
 }
