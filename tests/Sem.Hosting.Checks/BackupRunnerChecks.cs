@@ -27,8 +27,8 @@ static partial class BackupRunnerChecks
         public ProductSettings Product => new(Db, Startup, new("https://localhost:19878", Keys));
         public BackupSettings Backup => new(Bk);
         public StringWriter Err = new();
-        public BackupRunner Runner2(DateTimeOffset now, int keepAuto, int keepManual) =>
-            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now), Err, false, 1024 * 1024, keepAuto, keepManual, RemnantLimit));
+        public BackupRunner Runner2(DateTimeOffset now, int keepAuto, int manualDays) =>
+            new(Product, Backup, new BackupRunnerOptions(new FixedClock(now), Err, false, 1024 * 1024, keepAuto, manualDays, RemnantLimit));
         public BackupRunner Runner(DateTimeOffset? now = null, long margin = 1024 * 1024, bool refuseRoot = false, int? remnantLimit = null) =>
             new(Product, Backup, new BackupRunnerOptions(new FixedClock(now ?? DateTimeOffset.UtcNow), Err, refuseRoot, margin, RemnantLimit: remnantLimit ?? RemnantLimit));
     }
@@ -394,9 +394,9 @@ static partial class BackupRunnerChecks
             Check(startupMarker.GetProperty("files").EnumerateArray().Count() == 1 + Directory.GetFiles(l.Keys).Length, "起動時保全のファイル一覧は不変（DB＋鍵）");
             var startupBefore = Directory.GetDirectories(l.Startup).Length;
             for (int i = 0; i < 20; i++) Check((await l.Runner().RunAsync(BackupKind.Manual)).Succeeded, "稼働中（lease保持）でも作成できる");
-            Check(Directory.GetDirectories(l.Startup).Length == startupBefore && Directory.GetDirectories(l.Bk).Length == 3, "バックアップは起動時保全の件数に影響しない（別の場所。手動は保持の枠で新しい3件）");
+            Check(Directory.GetDirectories(l.Startup).Length == startupBefore && Directory.GetDirectories(l.Bk).Length == 20, "バックアップは起動時保全の件数に影響しない（別の場所。手動は180日以内なので20件残る）");
         }
         using (var again = await ProductStorage.OpenAsync(l.Product)) Check(Directory.GetDirectories(l.Startup).Length == 2, "バックアップが何件あっても起動時保全は従来どおり増える・拒否されない");
-        Check(Directory.GetDirectories(l.Bk).Length == 3, "起動時保全はバックアップに触れない");
+        Check(Directory.GetDirectories(l.Bk).Length == 20, "起動時保全はバックアップに触れない");
     }
 }

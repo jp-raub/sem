@@ -10,7 +10,7 @@ public enum BackupKind { Auto, Manual }
 /// <summary>1回の実行結果。<see cref="Stage"/>は固定語（ok／unavailable／busy／failed-attempts-limit／space／copy／verify／mark／cancelled）。パス・例外本文は含めない。</summary>
 public sealed record BackupOutcome(bool Succeeded, string Stage, string? Name, long Bytes, double Seconds);
 
-public sealed record BackupRunnerOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true, long FreeSpaceMarginBytes = 64L * 1024 * 1024, int KeepAuto = 7, int KeepManual = 3, int RemnantLimit = BackupRetention.DefaultRemnantLimit);
+public sealed record BackupRunnerOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true, long FreeSpaceMarginBytes = 64L * 1024 * 1024, int KeepAuto = 7, int ManualRetentionDays = BackupRetention.DefaultManualRetentionDays, int RemnantLimit = BackupRetention.DefaultRemnantLimit);
 
 /// <summary>バックアップ先の項目名（7.1の正規表現）。保持（後続PR）も同じ判定を使う。</summary>
 public static class BackupNames
@@ -42,7 +42,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     private readonly long margin = options?.FreeSpaceMarginBytes ?? 64L * 1024 * 1024;
     private readonly int keepAuto = options?.KeepAuto ?? BackupRetention.DefaultKeepAuto;
     private readonly int remnantLimit = options?.RemnantLimit ?? BackupRetention.DefaultRemnantLimit;
-    private readonly int keepManual = options?.KeepManual ?? BackupRetention.DefaultKeepManual;
+    private readonly int manualRetentionDays = options?.ManualRetentionDays ?? BackupRetention.DefaultManualRetentionDays;
     /// <summary>失敗注入（検査用）。保持が1件を削除する直前に、その名前で呼ぶ。</summary>
     internal Action<string>? RetentionDeleteHook { get; set; }
     /// <summary>失敗注入（検査用）。段階名（copy／verify／mark）に入る直前に呼ぶ。</summary>
@@ -112,7 +112,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
             }
             success = new BackupOutcome(true, "ok", name, bytes, seconds);
             // 今回が検証済みになった後だけ、同じ種類の枠を整理する（7.2-1）。失敗しても今回の成功は取り消さない。
-            retention = BackupRetention.Apply(root, name, kind, keepAuto, keepManual, RetentionDeleteHook);
+            retention = BackupRetention.Apply(root, name, kind, keepAuto, manualRetentionDays, clock.GetUtcNow(), RetentionDeleteHook);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             stage = "cancelled";
         } catch {

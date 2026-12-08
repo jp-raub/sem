@@ -5,14 +5,15 @@ namespace Sem.Hosting;
 public sealed record RetentionResult(string Result, int Deleted, int Failed, int Skipped);
 
 /// <summary>
-/// バックアップ先の保持（設計7章）。自動は検証済みの新しい7件、手動は別枠で新しい3件を残し、超過した古い検証済みだけを消す。
+/// バックアップ先の保持（設計7章）。自動は検証済みの新しい7件を残す。手動は別枠で件数上限を持たず、作成から<see cref="DefaultManualRetentionDays"/>日を超えた検証済みだけを消す（最新の検証済み1件は期限後も残す）。
 /// 対象は保存先直下の実ディレクトリで、名前が自動／手動の形式に一致し、<c>verified.json</c>（JSONで<c>files</c>あり）を持つものだけ。
 /// 未検証の残骸・形式外・リンク・通常ファイル・<c>pre-restore-*</c>は数えず、触れない。<see cref="BackupRunner"/>が<c>backup.lock</c>を保持している間に呼ぶ。
 /// </summary>
 public static class BackupRetention
 {
     public const int DefaultKeepAuto = 7;
-    public const int DefaultKeepManual = 3;
+    /// <summary>手動の保持日数（作成から。件数上限なし）。コピー名の時刻と現在時刻で判定し、これを超えたものだけ消す。</summary>
+    public const int DefaultManualRetentionDays = 180;
 
     /// <summary>残骸（検証済みでない名前形式のコピー）がこの件数以上あれば、新しい作成をしない（設計書7.2-5・<c>failed-attempts-limit</c>）。</summary>
     public const int DefaultRemnantLimit = 3;
@@ -34,6 +35,10 @@ public static class BackupRetention
     // 名前の時刻部（yyyyMMddTHHmmssfff）。形式は呼び出し前に正規表現で検証済み。
     private static string Stamp(string name) { var i = name.IndexOf('T'); return name.Substring(i - 8, 8 + 1 + 9); }
 
+    // 名前の時刻部をUTCとして読む。読めなければnull（期限判定では消さない側に倒す）。
+    private static DateTimeOffset? StampTime(string name) =>
+        DateTimeOffset.TryParseExact(Stamp(name), "yyyyMMdd'T'HHmmssfff", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t) ? t : null;
+
     private static bool IsRealDirectory(string path)
     {
         var info = new DirectoryInfo(path);
@@ -50,21 +55,28 @@ public static class BackupRetention
     }
 
     /// <summary>今回作った<paramref name="newName"/>が検証済みになった後に呼ぶ。同じ種類の枠だけを整理する（別の種類には触れない）。</summary>
-    public static RetentionResult Apply(string root, string newName, BackupKind kind, int keepAuto, int keepManual, Action<string>? beforeDelete = null)
+    public static RetentionResult Apply(string root, string newName, BackupKind kind, int keepAuto, int manualRetentionDays, DateTimeOffset now, Action<string>? beforeDelete = null)
     {
         int deleted = 0, failed = 0, skipped = 0;
         try {
             root = Path.GetFullPath(root);
             StorageLease.RejectLinks(root);
             var regex = kind == BackupKind.Auto ? BackupNames.Auto : BackupNames.Manual;
-            var keep = Math.Max(1, kind == BackupKind.Auto ? keepAuto : keepManual); // 最新の検証済みは必ず残す
+            var keep = Math.Max(1, keepAuto); // 最新の検証済みは必ず残す
             var verified = Directory.EnumerateDirectories(root)
                 .Select(p => Path.GetFileName(p)).Where(n => regex.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)))
                 .OrderByDescending(n => Stamp(n), StringComparer.Ordinal).ThenByDescending(n => n, StringComparer.Ordinal).ToList();
             if (!verified.Contains(newName)) return new("ok", 0, 0, 0); // 今回分が検証済みでなければ何も消さない
             // 時計の巻き戻り：同じ種類に今回より新しい時刻があれば、今回分を最古と誤認して消さないよう整理しない。
             if (verified.Any(n => n != newName && string.CompareOrdinal(Stamp(n), Stamp(newName)) > 0)) return new("clock-rewind", 0, 0, 0);
-            foreach (var name in verified.Skip(keep)) {
+            // 手動：件数ではなく、名前の時刻から日数を超えたものだけが対象。最新の検証済み1件（verified[0]）は期限後も残す。
+            var expired = new List<string>();
+            if (kind == BackupKind.Auto) expired.AddRange(verified.Skip(keep));
+            else {
+                var limit = TimeSpan.FromDays(Math.Max(1, manualRetentionDays));
+                foreach (var n in verified.Skip(1)) if (StampTime(n) is { } t && now - t > limit) expired.Add(n);
+            }
+            foreach (var name in expired) {
                 if (name == newName) continue;
                 switch (Delete(root, name, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
             }

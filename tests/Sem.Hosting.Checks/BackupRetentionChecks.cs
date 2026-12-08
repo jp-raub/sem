@@ -51,7 +51,7 @@ static partial class BackupRunnerChecks
         Check(Verified(few, "auto-").Length == 5, "保持：5件なら何も消さない");
     }
 
-    // 手動は別枠（新しい3件）。手動を何回取っても自動の7件は押し出されず、自動を取っても手動は減らない。
+    // 手動は別枠で件数上限なし（作成から180日で期限切れ）。手動を何回取っても自動の7件は押し出されず、自動を取っても手動は減らない。
     static async Task RetManualSeparate()
     {
         var l = await NewAsync("ret-manual");
@@ -60,15 +60,66 @@ static partial class BackupRunnerChecks
         var manuals = new List<string>();
         for (int i = 0; i < 5; i++) manuals.Add((await l.Runner(RetBase.AddDays(10).AddMinutes(i)).RunAsync(BackupKind.Manual)).Name!);
         Check(Verified(l, "auto-").Order().SequenceEqual(autos.Order()), "保持：手動を5回取っても自動の7件は不変");
-        Check(Verified(l, "manual-").Order().SequenceEqual(manuals.Skip(2).Order()), "保持：手動は新しい3件だけ残す");
+        Check(Verified(l, "manual-").Order().SequenceEqual(manuals.Order()), "保持：手動は件数で消えない（期限内の5件が全部残る）");
         var next = await l.Runner(RetBase.AddDays(20)).RunAsync(BackupKind.Auto);
-        Check(Verified(l, "manual-").Length == 3 && Verified(l, "auto-").Length == 7 && !File.Exists(Path.Combine(l.Bk, autos[0], "verified.json")) && next.Succeeded, "保持：自動を足しても手動は減らず、自動は最古だけ消える");
-        // 設定した枠（KeepManual／KeepAuto）に従う。
+        Check(Verified(l, "manual-").Length == 5 && Verified(l, "auto-").Length == 7 && !File.Exists(Path.Combine(l.Bk, autos[0], "verified.json")) && next.Succeeded, "保持：自動を足しても手動は減らず、自動は最古だけ消える");
+        // 手動の整理は自動に触れない：期限切れの手動を消す回でも、古い自動（7件枠の中）は残る。
+        var iso = await NewAsync("ret-manual-iso");
+        var oldAuto = Fake(iso, BackupKind.Auto, RetBase.AddDays(-400));
+        var oldManual = Fake(iso, BackupKind.Manual, RetBase.AddDays(-400));
+        var m = await iso.Runner(RetBase).RunAsync(BackupKind.Manual);
+        Check(m.Succeeded && !Directory.Exists(Path.Combine(iso.Bk, oldManual)) && File.Exists(Path.Combine(iso.Bk, oldAuto, "verified.json")), "保持：期限切れの手動だけを消し、古い自動には触れない");
+        // 自動の整理は手動に触れない：古い手動が残っていても自動の回では消えない。
+        var a = await iso.Runner(RetBase.AddDays(1)).RunAsync(BackupKind.Auto);
+        Check(a.Succeeded && Verified(iso, "manual-").SequenceEqual(new[] { m.Name! }), "保持：自動の回は手動に触れない");
+        // 自動は枠の設定（自動2）に従う。手動は日数の設定に従う。
         var small = await NewAsync("ret-small");
-        for (int i = 0; i < 4; i++) await small.Runner2(RetBase.AddDays(i), keepAuto: 2, keepManual: 1).RunAsync(BackupKind.Auto);
-        for (int i = 0; i < 3; i++) await small.Runner2(RetBase.AddDays(i), keepAuto: 2, keepManual: 1).RunAsync(BackupKind.Manual);
-        Check(Verified(small, "auto-").Length == 2 && Verified(small, "manual-").Length == 1, "保持：枠の設定（自動2・手動1）に従う");
+        for (int i = 0; i < 4; i++) await small.Runner2(RetBase.AddDays(i), keepAuto: 2, manualDays: 180).RunAsync(BackupKind.Auto);
+        Check(Verified(small, "auto-").Length == 2, "保持：自動の枠の設定（2）に従う");
+        var days = await NewAsync("ret-days");
+        var d0 = Fake(days, BackupKind.Manual, RetBase.AddDays(-5)); var d1 = Fake(days, BackupKind.Manual, RetBase.AddDays(-1));
+        var dr = await days.Runner2(RetBase, keepAuto: 7, manualDays: 3).RunAsync(BackupKind.Manual);
+        Check(dr.Succeeded && !Directory.Exists(Path.Combine(days.Bk, d0)) && Directory.Exists(Path.Combine(days.Bk, d1)), "保持：手動の日数の設定（3日）に従う");
+        await RetManualBoundary();
     }
+
+    // 180日の境界（偽の時計）：179日は残し、181日は消す。ちょうど180日は「超えた」ではないので残す。最新の検証済みは期限後も残す。
+    static async Task RetManualBoundary()
+    {
+        var l = await NewAsync("ret-boundary");
+        var d179 = Fake(l, BackupKind.Manual, RetBase.AddDays(-179));
+        var d180 = Fake(l, BackupKind.Manual, RetBase.AddDays(-180));
+        var d180p = Fake(l, BackupKind.Manual, RetBase.AddDays(-180).AddMilliseconds(-1));
+        var d181 = Fake(l, BackupKind.Manual, RetBase.AddDays(-181));
+        var d300 = Fake(l, BackupKind.Manual, RetBase.AddDays(-300));
+        var auto = Fake(l, BackupKind.Auto, RetBase.AddDays(-300));
+        var pre = "pre-restore-20250101T000000000-" + new string('a', 32); Directory.CreateDirectory(Path.Combine(l.Bk, pre)); File.WriteAllText(Path.Combine(l.Bk, pre, "verified.json"), "{\"files\":[]}");
+        var remnant = Fake(l, BackupKind.Manual, RetBase.AddDays(-400), verified: false);
+        var r = await l.Runner(RetBase).RunAsync(BackupKind.Manual);
+        bool Has(string n) => File.Exists(Path.Combine(l.Bk, n, "verified.json"));
+        Check(r.Succeeded && Has(d179) && Has(d180) && Has(r.Name!), "保持：179日・ちょうど180日・今回分は残す");
+        Check(!Directory.Exists(Path.Combine(l.Bk, d180p)) && !Directory.Exists(Path.Combine(l.Bk, d181)) && !Directory.Exists(Path.Combine(l.Bk, d300)), "保持：180日を超えた手動（180日と1ミリ秒・181日・300日）は消える");
+        Check(Has(auto) && Directory.Exists(Path.Combine(l.Bk, pre)) && Directory.Exists(Path.Combine(l.Bk, remnant)), "保持：期限判定は自動・pre-restore・残骸に触れない");
+        var rt = RetStatus(l).GetProperty("retention");
+        Check(rt.GetProperty("kind").GetString() == "manual" && rt.GetProperty("result").GetString() == "ok" && rt.GetProperty("deleted").GetInt32() == 3, "保持：状態の retention は kind=manual・ok・削除3件");
+        // 最新の検証済み1件は期限が過ぎても残す：今回分より前の唯一の古いコピーは、今回分があるので消える。今回分が最新なので全体で検証済みが0にならない。
+        var only = await NewAsync("ret-only");
+        var ancient = Fake(only, BackupKind.Manual, RetBase.AddDays(-500));
+        var res = BackupRetention.Apply(only.Bk, ancient, BackupKind.Manual, 7, 180, RetBase);
+        Check(res.Deleted == 0 && Has2(only, ancient), "保持：期限切れでも最新の検証済み（唯一のコピー）は消さない");
+        // 時計の巻き戻り：同じ種類に今回より新しい時刻があれば、期限切れがあっても何も消さない。
+        var rw = await NewAsync("ret-man-rewind");
+        var oldM = Fake(rw, BackupKind.Manual, RetBase.AddDays(-400)); var futureM = Fake(rw, BackupKind.Manual, RetBase.AddDays(50));
+        var rr = await rw.Runner(RetBase).RunAsync(BackupKind.Manual);
+        Check(rr.Succeeded && Has2(rw, oldM) && Has2(rw, futureM) && Has2(rw, rr.Name!) && RetStatus(rw).GetProperty("retention").GetProperty("result").GetString() == "clock-rewind", "保持：手動も時計の巻き戻りでは何も消さない（clock-rewind）");
+        // 期限切れの削除失敗は成功扱いにしない。
+        var ff = await NewAsync("ret-man-fail");
+        var oldF = Fake(ff, BackupKind.Manual, RetBase.AddDays(-400));
+        var fr = ff.Runner(RetBase); fr.RetentionDeleteHook = _ => throw new IOException("x");
+        var fo = await fr.RunAsync(BackupKind.Manual);
+        Check(fo.Succeeded && Has2(ff, oldF) && RetStatus(ff).GetProperty("retention").GetProperty("result").GetString() == "delete-failed" && ff.Err.ToString() == "SEM_BACKUP_RETENTION_FAILED kind=manual stage=delete" + Environment.NewLine, "保持：手動の期限切れ削除に失敗したら delete-failed を固定語で残す");
+    }
+    static bool Has2(Layout l, string n) => File.Exists(Path.Combine(l.Bk, n, "verified.json"));
 
     // 残骸（verified.jsonなし・壊れたverified.json）は数えず消さない。形式外・通常ファイル・pre-restore・人のファイルにも触れない。
     static async Task RetRemnantsAndOddItems()
@@ -125,7 +176,7 @@ static partial class BackupRunnerChecks
         var sw = await NewAsync("ret-swap");
         var victims = new List<string>(); for (int i = 0; i < 9; i++) victims.Add(Fake(sw, BackupKind.Auto, RetBase.AddDays(i)));
         var target = Path.Combine(sw.Dir, "target"); Directory.CreateDirectory(target); File.WriteAllText(Path.Combine(target, "keep.txt"), "k");
-        var result = BackupRetention.Apply(sw.Bk, victims[8], BackupKind.Auto, 7, 3, n => { if (n == victims[0]) throw new IOException("x"); });
+        var result = BackupRetention.Apply(sw.Bk, victims[8], BackupKind.Auto, 7, 180, RetBase.AddDays(30), n => { if (n == victims[0]) throw new IOException("x"); });
         Check(result.Result == "delete-failed" && result.Failed == 1 && result.Deleted == 1 && !Directory.Exists(Path.Combine(sw.Bk, victims[1])) && Directory.Exists(Path.Combine(sw.Bk, victims[0])) && File.Exists(Path.Combine(target, "keep.txt")), "保持：削除直前の失敗は検証済みを残して失敗を数える（他の超過分は続けて整理）");
     }
 
@@ -138,7 +189,7 @@ static partial class BackupRunnerChecks
             var results = await Task.WhenAll(tasks);
             Check(results.All(r => r.Succeeded || r.Stage == "busy") && results.Any(r => r.Succeeded), "保持：並行実行は成功かbusyだけ（round " + round + "）");
             succeeded += results.Count(r => r.Succeeded);
-            Check(Verified(l, "manual-").Length == Math.Min(3, succeeded) && Unverified(l).Length == 0, "保持：並行実行のあとも手動は成功数と3の小さい方・残骸なし（round " + round + "）");
+            Check(Verified(l, "manual-").Length == succeeded && Unverified(l).Length == 0, "保持：並行実行のあとも手動は成功した数だけ残る（180日以内）・残骸なし（round " + round + "）");
         }
         // 整理はlockを保持したまま行う：整理（削除）の最中に入った別の実行はbusyになる。
         for (int i = 0; i < 9; i++) Fake(l, BackupKind.Auto, RetBase.AddDays(-30 + i));
@@ -156,9 +207,9 @@ static partial class BackupRunnerChecks
     {
         var l = await NewAsync("ret-latest");
         var aOld = Fake(l, BackupKind.Auto, RetBase.AddDays(1)); var aMid = Fake(l, BackupKind.Auto, RetBase.AddDays(2)); var aNew = Fake(l, BackupKind.Auto, RetBase.AddDays(3));
-        var zero = await l.Runner2(RetBase.AddDays(4), keepAuto: 0, keepManual: 0).RunAsync(BackupKind.Auto);
+        var zero = await l.Runner2(RetBase.AddDays(4), keepAuto: 0, manualDays: 0).RunAsync(BackupKind.Auto);
         Check(zero.Succeeded && Verified(l, "auto-").SequenceEqual(new[] { zero.Name! }) && Directory.Exists(Path.Combine(l.Bk, zero.Name!)), "保持：枠を0にしても最新の検証済み1件は消さない");
-        var manual = await l.Runner2(RetBase.AddDays(5), keepAuto: -3, keepManual: 0).RunAsync(BackupKind.Manual);
+        var manual = await l.Runner2(RetBase.AddDays(5), keepAuto: -3, manualDays: 0).RunAsync(BackupKind.Manual);
         Check(manual.Succeeded && Verified(l, "manual-").Length == 1, "保持：手動も最新1件は必ず残す");
 
         var rw = await NewAsync("ret-rewind");
@@ -170,7 +221,7 @@ static partial class BackupRunnerChecks
         var nv = await NewAsync("ret-notverified");
         for (int i = 0; i < 9; i++) Fake(nv, BackupKind.Auto, RetBase.AddDays(i));
         var ghost = Fake(nv, BackupKind.Auto, RetBase.AddDays(20), verified: false);
-        var res = BackupRetention.Apply(nv.Bk, ghost, BackupKind.Auto, 7, 3);
+        var res = BackupRetention.Apply(nv.Bk, ghost, BackupKind.Auto, 7, 180, RetBase.AddDays(30));
         Check(res.Deleted == 0 && Verified(nv, "auto-").Length == 9, "保持：今回分が検証済みでなければ何も消さない");
     }
 
@@ -194,7 +245,7 @@ static partial class BackupRunnerChecks
         var again = await l.Runner(RetBase.AddDays(11)).RunAsync(BackupKind.Auto);
         Check(again.Succeeded && Verified(l, "auto-").Length == 7 && !Directory.Exists(Path.Combine(l.Bk, olds[0])) && l.Err.ToString().Length == 0 && RetStatus(l).GetProperty("retention").GetProperty("result").GetString() == "ok", "保持：次回に持ち越した超過分も消え、状態が ok へ戻る");
         // 保存先が壊れて列挙できない場合（保存先の実体確認で拒否）は消さずscan-failed。
-        var blocked = BackupRetention.Apply(Path.Combine(l.Dir, "no-such-dir"), "auto-x", BackupKind.Auto, 7, 3);
+        var blocked = BackupRetention.Apply(Path.Combine(l.Dir, "no-such-dir"), "auto-x", BackupKind.Auto, 7, 180, RetBase.AddDays(30));
         Check(blocked.Result == "scan-failed" && blocked.Deleted == 0, "保持：保存先を列挙できなければ何も消さず scan-failed");
     }
 }
