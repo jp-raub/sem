@@ -45,6 +45,8 @@ public static class EventOverviewEndpoints {
  app.MapSemEventAdminAssign();
  // 担当管理者（または全体管理者）による代理登録の対象者の検索・現状読取（代理登録 PR②。読み取りのみ）。実認証モードだけに登録される。
  app.MapSemProxySubject();
+ // 担当管理者（または全体管理者）による代理登録（代理登録 PR③）。本人へのメール通知を必ず積む。実認証モードだけに登録される。
+ app.MapSemProxyRegistration();
  // 担当管理者（または全体管理者）による演奏枠の解除・観覧申込みの削除（WP16 PR③）。実認証モードだけに登録される。
  app.MapSemEventRelease();
  // 担当管理者（または全体管理者）によるイベント監査ログの閲覧（WP14 PR③。読取専用）。実認証モードだけに登録される。

@@ -36,6 +36,8 @@ public sealed class EventAdminOptions
     public int ProxySearchUserPermitLimit { get; set; } = 30;
     /// <summary>代理登録の対象者の現状読取（PR②）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int ProxySubjectUserPermitLimit { get; set; } = 30;
+    /// <summary>管理者による代理登録（PR③）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
+    public int ProxyRegisterUserPermitLimit { get; set; } = 20;
     /// <summary>管理者による演奏枠の解除・観覧申込みの削除（WP16 PR③）：ユーザー別の1窓あたりの回数。</summary>
     public int ReleaseUserPermitLimit { get; set; } = 30;
     /// <summary>全体管理権限の付与・解除（WP22 PR①）：ユーザー別の1窓あたりの回数（暫定値。権限変更は頻繁でない）。</summary>

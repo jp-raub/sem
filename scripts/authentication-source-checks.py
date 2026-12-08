@@ -609,6 +609,23 @@ for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='ProxySubjectService.cs': continue
     assert '"pxv:"' not in source_file.read_text() and 'ProxySubjectViewed' not in source_file.read_text(), source_file  # 代理の閲覧の監査を書く経路はこのサービスだけ
 assert (root/'docs/ui/PROXY-SUBJECT-READ-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/ProxySubjectChecks.cs').exists()
+# 代理登録API（代理登録の設計書 PR③）：実認証モードだけ・管理者権限を入力検査より先に確認・通知は同一トランザクションで必ず積む（省略する引数・経路を持たない）・積めなければ巻き戻す。
+pr_endpoints=(web/'Runtime/ProxyRegistrationEndpoints.cs').read_text()
+pr_en_code=''.join(l for l in (web/'Runtime/EventEntryService.cs').read_text().splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+pr_endpoint_code=''.join(l for l in pr_endpoints.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'MapSemProxyRegistration' in overview_reader and 'MapSemProxyRegistration' not in program and 'ProxyRegistration' not in program  # demoと製品Program.csには現れない
+assert pr_endpoint_code.count('MapPost')==1 and all(w not in pr_endpoint_code for w in ('MapGet','MapPut','MapDelete','MapPatch')) and '/api/ui/events/{id}/proxy/registrations"' in pr_endpoint_code and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in pr_endpoint_code and 'requireManage: true' in pr_endpoint_code and 'ProxyRegisterUserPermitLimit' in pr_endpoint_code
+assert pr_endpoint_code.index('AuthorizeAsync')<pr_endpoint_code.index('EventEntryRules.ParseProxy')<pr_endpoint_code.index('ProxyRegisterAsync')  # 権限確認→入力検査→登録
+for forbidden in ('ILogger','LogInformation','LogWarning','LogError','Console.','DisplayName','.Email','FromSql','SqlQuery','ExecuteSql'):
+    assert forbidden not in pr_endpoint_code, forbidden  # 応答・ログへ名前・メールを出さない
+assert 'ProxyRequired = ["operationId", "subjectId", "phaseId", "reason", "slotIds"]' in pr_en_code and 'Shape(root, ProxyRequired, [])' in pr_en_code  # 通知の有無を変える項目を受け付けない（5項目だけ）
+assert 'ProxyKeyPrefix = "prg:"' in pr_en_code and 'Code: "notifyUnavailable"' in pr_en_code and 'if (proxy && !queued) throw new Abort' in pr_en_code and 'requireManage: proxy' in pr_en_code and 'ProxyRegistrationUsers.SubjectNameAsync' in pr_en_code and 'subject == actor ? null' in pr_en_code  # 接頭辞・通知の強制・管理者権限・本人拒否
+assert pr_en_code.index('var queued = await BusinessMailOutbox.AddAsync(')<pr_en_code.index('if (proxy && !queued)')<pr_en_code.index('db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = ProxyRegisteredAction')<pr_en_code.index('db.SaveChangesAsync(ct) != expected')  # 通知の積込み（積めなければ中止）→監査→同じ保存
+assert 'EventEntryService.ProxyRegisteredAction' in au_reader and 'EventEntryService.ProxyConvertedAction' in au_reader  # 監査ログの表示名
+for source_file in web.rglob('*.cs'):
+    if any(part in ('bin','obj') for part in source_file.parts): continue
+    assert source_file.name=='EventEntryService.cs' or '"prg:"' not in source_file.read_text(), source_file  # 代理登録の操作記録を書く経路は EventEntryService だけ
+assert (root/'docs/ui/PROXY-REGISTRATION-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventEntry.Checks/ProxyRegisterChecks.cs').exists()
 # パートのプリセット管理API（WP11 PR①）。実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE＋版照合・一時名の処理・論理削除・イベント内の定義／曲／枠／イベント本体へ書かない・Auditsへ名前を書かない。
 preset_service=(web/'Runtime/PartPresetEditService.cs').read_text()
 preset_endpoints=(web/'Runtime/PartPresetEditEndpoints.cs').read_text()
@@ -714,7 +731,7 @@ assert (root/'docs/ui/EVENT-ENTRY-CONNECTION.ja.md').exists() and (root/'tests/S
 # WP16 PR①：観覧申込みAPI（POST /api/ui/events/{id}/spectator）。登録と同じ境界・権限（入力検査より先）・BEGIN IMMEDIATE。回答・コメントの検査／保存は登録と共通の処理（重複実装しない）。
 # EventSpectators を書く経路は演奏登録サービス（登録＝観覧の解除、観覧申込み）だけ（上のループで検査。WP16 PR③の解除サービスはその時点で許可を足す）。内容は監査・ログ・応答へ出さない。新migrationなし。
 spec_code=en_code[en_code.index('async Task<EventEntryResult> SpectateCoreAsync'):en_code.index('static string AnswersHash(')]  # 観覧申込みの本体（回答だけの更新の前まで）
-assert 'SpectateKeyPrefix = "spe:"' in en_code and 'Kind = "Spectate"' in en_code and 'ResultJson = "[]"' in en_code and 'SpectatorAction = "SpectatorRegistered"' in en_code and en_code.count('BeginTransaction(deferred: false)')==1 and en_code.count('InTransactionAsync(')==7  # BEGIN IMMEDIATEの実行は共通の1か所（定義1＋登録・観覧・回答だけの更新・コメントのみの投稿・管理者のコメント削除・本人のコメント削除の呼出し6）
+assert 'SpectateKeyPrefix = "spe:"' in en_code and 'Kind = "Spectate"' in en_code and 'ResultJson = "[]"' in en_code and 'SpectatorAction = "SpectatorRegistered"' in en_code and en_code.count('BeginTransaction(deferred: false)')==1 and en_code.count('InTransactionAsync(')==8  # BEGIN IMMEDIATEの実行は共通の1か所（定義1＋登録・代理登録・観覧・回答だけの更新・コメントのみの投稿・管理者のコメント削除・本人のコメント削除の呼出し7）
 assert spec_code.index('AuthorizeCoreAsync')<spec_code.index('StoredEventValid')<spec_code.index('SpectateKeyPrefix')<spec_code.index('Code: "phaseChanged"')<spec_code.index('Code: "phaseClosed"')<spec_code.index('CheckAnswersAndCommentAsync(')<spec_code.index('Code: "performer"')<spec_code.index('Code: "already"')<spec_code.index('Code: "capacity"')<spec_code.index('EventSpectators.Add(')<spec_code.index('BumpParticipantAsync(')<spec_code.index('SaveAnswerRowsAsync(')<spec_code.index('RegistrationOperations.Add')<spec_code.index('SpectatorAction')  # 判定の順序：権限→保存データ→冪等→フェーズ→回答・コメント→演奏者→申込み済み→人数上限→書込み
 assert 'MaxPicks' not in spec_code and 'BusinessNotification' not in spec_code and 'ExecuteDelete' not in spec_code and not _re3.search(r'AssignedUserId\s*=(?!=)',spec_code)  # 観覧は曲数上限を問わず、枠・通知・観覧の削除を書かない
 assert en_code.count('CheckAnswersAndCommentAsync(')==4 and en_code.count('SaveAnswerRowsAsync(')==4 and en_code.count('PeopleAsync(')==3 and en_code.count('BumpParticipantAsync(')==3 and en_code.count('IsPerformerAsync(')==3  # 検査・保存は登録・観覧・回答だけの更新で共有（定義1＋呼出し3）。人数・参加状態は登録と観覧（定義1＋呼出し2）。演奏者の判定は観覧と回答だけの更新（定義1＋呼出し2）

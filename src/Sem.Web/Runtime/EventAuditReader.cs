@@ -61,6 +61,8 @@ public static class EventAuditReader
         [ProgressShorteningService.ApprovedAction] = "短縮案の承認",
         [EventEntryService.RegisteredAction] = "演奏登録",
         [EventEntryService.ConvertedAction] = "観覧から演奏へ変更",
+        [EventEntryService.ProxyRegisteredAction] = "代理による演奏登録",
+        [EventEntryService.ProxyConvertedAction] = "代理による観覧から演奏への変更",
         [EventEntryService.AnswersAction] = "設問への回答",
         [EventEntryService.CommentAction] = "コメント投稿",
         [EventEntryService.CommentDeletedAction] = "コメント削除",

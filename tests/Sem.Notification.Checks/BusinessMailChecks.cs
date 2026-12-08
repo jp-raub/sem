@@ -42,6 +42,7 @@ static class BusinessMailChecks
     {
         await ComposeAsync();
         await SendAsync();
+        await ProxySendAsync();
         await NotConfiguredAsync();
         await RetryAsync();
         await RechecksAsync();
@@ -116,6 +117,40 @@ static class BusinessMailChecks
         var stored = await e.Db(async d => string.Join("\n", (await d.BusinessNotifications.AsNoTracking().ToListAsync()).Select(x => string.Join("|", x.Id, x.EventId, x.UserId, x.Kind, x.CreatedAt, x.Status, x.Error, x.Claim, x.ProtectedPayload)).Concat(await d.Audits.AsNoTracking().Select(a => a.Id + a.Action + a.EntityId).ToListAsync())));
         foreach (var needle in new[] { "example.invalid", Sentinel, "合成イベント", "受け付けました" }) Check(!stored.Contains(needle) && !e.Logs.Text.Contains(needle), "保存列・監査・ログへ宛先・理由・件名・本文を出さない: " + needle);
         Check(!await e.Db(d => d.Audits.AnyAsync()), "送信は監査行を増やさない");
+    }
+
+    // ---- 代理登録（Kind=Register＋payload の Op/By）：既存の再確認（Kind一致・Subject＝宛先）を通り、代理用の文面で本人へ送られる。理由は出さない ----
+    static async Task ProxySendAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var mail = new FakeMailSender(); var w = e.NewWorker(mail: mail);
+        var ua = await e.SeedUser("pa");
+        var id = "prg:" + Guid.NewGuid().ToString("N");
+        await e.Db(async d =>
+        {
+            d.RegistrationOperations.Add(new RegistrationOperation
+            {
+                Id = id, EventId = Env.EventId, ActorId = e.Admin.Id, SubjectId = ua.Id, PhaseId = Env.EventId + ":view", Kind = "Register", Reason = Sentinel + " 代理の理由",
+                At = ProfileQrService.Format(e.Clock.Now), RequestHash = "h", ResultJson = "[]"
+            });
+            await d.SaveChangesAsync();
+            var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId);
+            Check(await BusinessMailOutbox.AddAsync(d, Protector(e), ev, "Register", id, ua.Id, Sentinel + " 代理の理由", e.Clock.Now, CancellationToken.None, proxyBy: "合成 代理管理者"), "（前提）代理登録の通知を積めた");
+            await d.SaveChangesAsync();
+        });
+        var p = BusinessMailOutbox.Open(Protector(e), (await Row(e, id)).ProtectedPayload);
+        Check(p is { Op: "ProxyRegister", By: "合成 代理管理者", Reason: "" }, "payload は代理の印・変更者名を持ち、理由の本文は持たない");
+        Check(await Run(e, w) == 1 && mail.Count == 1, "代理登録の通知も既存の再確認を通って1通送られる");
+        var sent = mail.Calls.Single();
+        Check(sent.To == "pa@example.invalid" && sent.MessageId == SemMessageId.For("sem-business-mail", id) && sent.Subject.StartsWith("【SEM】管理者があなたの演奏登録を行いました") &&
+              sent.Body.Contains("合成 代理管理者 さん（管理者）が、あなたの代わりに演奏登録を行いました。") && sent.Body.Contains("操作日時：") && !sent.Body.Contains(Sentinel) && !sent.Body.Contains("理由"), "代理用の件名・本文（変更者名・操作日時あり・理由なし）");
+        Check((await Row(e, id)).Status == "Sent", "Sent になる");
+        // 旧形式の payload（By・Op なし）は従来どおり読める。Op だけある・未知の Op は壊れた payload として扱う
+        var protector = Protector(e);
+        string Seal(string json) => protector.Protect(json);
+        Check(BusinessMailOutbox.Open(protector, Seal("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\"}")) is { Op: null, By: null }, "旧形式の payload（By・Op なし）は読める");
+        Check(BusinessMailOutbox.Open(protector, Seal("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\",\"Op\":\"ProxyRegister\"}")) is null, "代理の印があって変更者名が無い payload は壊れた扱い");
+        Check(BusinessMailOutbox.Open(protector, Seal("{\"V\":1,\"To\":\"x@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\",\"By\":\"b\",\"Op\":\"Unknown\"}")) is null, "未知の Op は壊れた扱い（誤った文面で送らない）");
     }
 
     // ---- SMTP未設定（NotConfigured）は成功にしない：Pending のまま、試行を消費せず、期限で打ち切る ----

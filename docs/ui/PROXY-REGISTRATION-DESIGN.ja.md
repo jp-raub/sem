@@ -1,8 +1,8 @@
-# 管理者による代理登録・代理の回答更新の設計（設計のみ・未実装）
+# 管理者による代理登録・代理の回答更新の設計（設計＋PR①〜③実装済み）
 
 ## 位置づけ
 
-イベント管理者が、本人に代わって**演奏パートの登録・削除**と**設問回答の更新**を行う機能を、現在の登録・解除・回答APIの上でどう作るかを決めるための設計書。**この文書自体はコードを変更しない。** 実装は6.3のPR①〜⑧で段階的に行う。PR①（登録コア・回答コアを操作者と対象者を別々に受ける形へ挙動不変で切り出す）とPR②（対象者の検索・現状読取。読み取りのみ。[接続書](PROXY-SUBJECT-READ-CONNECTION.ja.md)）が実装済みで、PR③以降は未実装（代理の書込み・通知の強制・画面はまだ無い）。 各接続書が「未接続」と書いてきた「管理者による代理登録」（[EVENT-ENTRY-CONNECTION](EVENT-ENTRY-CONNECTION.ja.md)・[EVENT-RELEASE-CONNECTION](EVENT-RELEASE-CONNECTION.ja.md)）の設計にあたる。着手の時期・WP番号は台帳（Notion）で決めること（台帳は今回読んでいない。**未確認**）。
+イベント管理者が、本人に代わって**演奏パートの登録・削除**と**設問回答の更新**を行う機能を、現在の登録・解除・回答APIの上でどう作るかを決めるための設計書。**この文書自体はコードを変更しない。** 実装は6.3のPR①〜⑧で段階的に行う。PR①（登録コア・回答コアを操作者と対象者を別々に受ける形へ挙動不変で切り出す）とPR②（対象者の検索・現状読取。読み取りのみ。[接続書](PROXY-SUBJECT-READ-CONNECTION.ja.md)）・PR③（代理登録API。本人宛メール通知の強制。[接続書](PROXY-REGISTRATION-CONNECTION.ja.md)）が実装済みで、PR④以降は未実装（代理の回答更新・本人への画面表示・画面はまだ無い）。 各接続書が「未接続」と書いてきた「管理者による代理登録」（[EVENT-ENTRY-CONNECTION](EVENT-ENTRY-CONNECTION.ja.md)・[EVENT-RELEASE-CONNECTION](EVENT-RELEASE-CONNECTION.ja.md)）の設計にあたる。着手の時期・WP番号は台帳（Notion）で決めること（台帳は今回読んでいない。**未確認**）。
 
 表記：**【事実】**＝このリポジトリのコードと既存docsで確認した。**【要件】**＝Notion「要件・整合性・テスト観点」（2026-12-07編集版を取得して確認）。**【推測】**＝一般的な挙動からの見込み。**【未確認】**＝確かめていない。
 
@@ -315,7 +315,7 @@ mockに無い注意書きの追加（Q1＝Aと同じ「製品側だけ」の扱�
 |---|---|---|
 | ① 準備（挙動不変）**【実装済み・ローカル検査済み】** | `RegisterCoreAsync`・`AnswersOnlyCoreAsync` を「操作者（actor）」と「対象者（subject）」を別々に受ける形へ切り出す（`subjectId` 引数）。既存APIは `s.UserId` を渡して操作者＝対象者で呼ぶ。冪等キー・`RegistrationOperations.ActorId`・監査の `ActorId` は操作者、枠・回答・参加状態・人数・曲数・兼務・メール宛先・`SubjectId` は対象者。**`RegistrationOperations` は新migration不要**（Actor≠Subject で `Register`／`Answers` を書ける）。**ただし通知は別**：`BusinessNotifications.Kind` のCHECKは `Register／Release` のみで、送信側の再確認が `Kind` 一致を見るため、**代理の回答更新のメールはPR④で `Kind` に `Answers` を足す新migrationが要る見込み**（3.2） | **既存の `Sem.EventEntry.Checks` が全て同じ結果**（回帰のみ。変更前後とも1189検査で成功） |
 | ② サーバー：候補検索・対象者の現状 **【実装済み・ローカル検査済み】** | `proxy/subjects/search`・`proxy/subject`、閲覧の監査、権限・流量（新migrationなし。件数は最大10件でページングなし＝6.1どおり。[接続書](PROXY-SUBJECT-READ-CONNECTION.ja.md)） | 権限（全体／担当／一般／他イベント）、404統一、メール非露出、閲覧監査とデデュープ |
-| ③ サーバー：代理登録 | `proxy/registrations`、監査、**本人宛メールの強制**（payloadの代理の印・操作者の表示名・文面の分岐・積めなければ `notifyUnavailable`）、既存の解除メールへ操作者の表示名の追加、`DailyDigest` への影響確認 | 6.4の登録系・通知の強制 |
+| ③ サーバー：代理登録 **【実装済み・ローカル検査済み】** | `proxy/registrations`、監査、**本人宛メールの強制**（payloadの代理の印・操作者の表示名・文面の分岐・積めなければ `notifyUnavailable`）、既存の解除メールへ操作者の表示名の追加（**PR③では未実施。下記**）、`DailyDigest` への影響確認（代理の登録も1件に数える＝Q10の既定を検査で確認）。実装メモ：通知の積込みは `BusinessMailOutbox.AddAsync` の1か所に集約（`proxyBy` を渡すと代理の通知）、文面の分岐は payload の `Op=ProxyRegister`・`By`（変更者の表示名）・`On`（操作日時）、`Kind` は `Register` のまま（新migrationなし。`Kind` に `Answers` を足す新migrationはPR④）。対象者のメールが無い・空は400 `subjectId`、保存メールに制御文字がある等で積めなければ409 `notifyUnavailable` | 6.4の登録系・通知の強制 |
 | ④ サーバー：代理の回答更新 | `proxy/answers`、`answerChanged`、監査（YES/NOの前後）、**回答更新の本人宛メール（`BusinessNotifications.Kind` へ `Answers` を足す新migration＝`/sem-migration`。差分記録つき）** | 6.4の回答系・通知の強制 |
 | ⑤ サーバー＋UI：本人への表示 | 本人向けDTOの `proxyChanges`（種別・日時・**操作者の表示名**）、注意書き（本人は消せない） | 本人以外のDTOへ出ない、**理由・回答値が出ない**、操作者の表示名が出る |
 | ⑥ UI：タブの骨格と対象者の選択（読取のみ） | 新タブ・検索・状況の表示。**Q1承認後** | 骨格比較（`proxy` 以外が不変）、権限のない人にタブがない |
@@ -375,5 +375,7 @@ PR①〜⑤の順序は①→②→③→④→⑤、UI（⑥〜⑧）は②〜�
 ## 8. この文書の確認状況
 
 - **実施済み**：リポジトリのコード・既存docsの読取り（行番号は取得時点の `main`）、Notion要件ページの取得（読み取りのみ）。利用者の回答（冒頭）の反映。PR①（登録コア・回答コアの切り出し。挙動不変）の実装と、ローカルでの `Sem.EventEntry.Checks`（変更前後とも1189検査で成功）・静的検査の実行。PR②（対象者の検索・現状読取）の実装と、ローカルでの `Sem.EventAdmin.Checks`・静的検査の実行。メール送信基盤（outbox・再送・24時間の期限・`Kind` のCHECK・送信側の再確認）の読取り（3.2・3.4）。
-- **未実施**：PR③以降の実装、PR②のCI・実機確認、ブラウザー確認、PostgreSQLでの確認、台帳の確認、利用者の承認（Q4-b・Q4-c・Q7・Q8・Q10・Q11）。
+- **実施済み（PR③）**：代理登録API（`proxy/registrations`）の実装と、ローカルでの `Sem.EventEntry.Checks`（`ProxyRegisterChecks.cs`・既存の全検査とも成功）・`Sem.Notification.Checks`（代理の通知の送信側）・`Sem.EventAdmin.Checks`・静的検査の実行。
+- **PR③で意図して見送った点**：既存の解除メール・既存 `/releases` の監査Detailへの「操作者の表示名」「対象者の表示名」の追記（6.3のPR③の行・4.2・3.2の表）。既存の解除の文面・監査の期待値を変えるため、別PRで差分を明示して行う。PR②の検索・現状読取は、メールを持たない対象者を候補・読取から除外していない（登録側で400 `subjectId` として拒否する）。UIが候補を出す前に揃えるかを決める。
+- **未実施**：PR④以降の実装、PR②・PR③のCI・実機確認・実メール、ブラウザー確認、PostgreSQLでの確認、台帳の確認、利用者の承認（Q4-b・Q4-c・Q7・Q8・Q10・Q11）。
 - **未確認**：台帳にこの機能のWPがあるか／要件ページにこの機能専用のIDがあるか（F06・F07・F11の記述から導いた）。

@@ -18,7 +18,7 @@ public static class ProxySubjectEndpoints
     const string Throttled = "時間をおいてお試しください。";
     const string Failed = "読み込めませんでした。時間をおいて再度お試しください。";
     const string Unprocessable = "保存済みデータを表示できません。管理者へ確認してください。";
-    const string SubjectInvalid = "対象の参加者を選び直してください。";
+    internal const string SubjectInvalid = "対象の参加者を選び直してください。";
 
     public static void MapSemProxySubject(this WebApplication app)
     {
@@ -48,14 +48,14 @@ public static class ProxySubjectEndpoints
         }
     }
 
-    static bool UserAllowed(HttpContext c, AccountPasskeySession s, string kind, int limit)
+    internal static bool UserAllowed(HttpContext c, AccountPasskeySession s, string kind, int limit)
     {
         var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
         return c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter(kind + ":" + s.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), limit, o.Window);
     }
 
     /// <summary>POSTの共通前処理：no-store・クエリ拒否・境界（CSRF・Origin・本文上限）・通常セッション。応答済みなら null。</summary>
-    static async Task<(JsonDocument Document, AccountPasskeySession Session)?> Begin(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings)
+    internal static async Task<(JsonDocument Document, AccountPasskeySession Session)?> Begin(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return null; }
@@ -115,7 +115,7 @@ public static class ProxySubjectEndpoints
     }
 
     /// <summary>項目別の固定コードだけを返す。入力値・例外本文は含めない。</summary>
-    static async Task WriteInvalid(HttpContext c, string code, string message)
+    internal static async Task WriteInvalid(HttpContext c, string code, string message)
     {
         c.Response.StatusCode = StatusCodes.Status400BadRequest;
         await c.Response.WriteAsJsonAsync(new { error = message, code }, c.RequestAborted);
