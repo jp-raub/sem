@@ -443,7 +443,7 @@ R1・R2 は同じ「復元コア」（`Sem.Hosting` の部品）を使う【設�
 |---|---|---|---|
 | PR0（このPR） | 設計書 第2版 | docs の静的検査 | なし |
 | PR1（実装記録：[DAILY-BACKUP-PR1.ja.md](DAILY-BACKUP-PR1.ja.md)） | **作成と検証の部品**：`BackupRunner`（1件作って `verified.json`）、起動時保全との検証部品の共有（起動時保全の挙動を変えない最小の切り出し）、`SEM_BACKUP_DIRECTORY` の設定検査、`backup.lock`、状態ファイル・標準エラー | `Sem.Hosting.Checks`（13章-1〜3・7・9〜11） | なし |
-| PR2 | **保持（7回分＋手動の枠）** | `Sem.Hosting.Checks`（8・9） | なし |
+| PR2（実装記録：[DAILY-BACKUP-PR2.ja.md](DAILY-BACKUP-PR2.ja.md)） | **保持（7回分＋手動の枠）**：`BackupRetention`（自動7件・手動別枠3件・残骸／リンク／形式外に触れない・最新保護・削除失敗の記録）。`BackupRunner` の成功後に `backup.lock` 保持のまま実行。`failed-attempts-limit` は含めない | `Sem.Hosting.Checks`（8・9） | なし |
 | PR3 | **時刻設定**：新しい表と migration（`/sem-migration`、差分記録）、`GET／POST /api/ui/admin/backup-schedule`、監査 | Storage・API の検査（5） | なし（画面は PR6） |
 | PR4 | **自動実行**：`BackupWorker`（60秒周期、4.4 の判定、追いつき） | `Sem.Hosting.Checks`（4・7） | なし |
 | PR5 | **手動バックアップ API**：`GET／POST /api/ui/admin/backups`、受付列、`cooldown`、監査 | API の検査（6・7・11） | なし（画面は PR6） |

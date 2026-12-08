@@ -1,0 +1,86 @@
+using System.Text.Json;
+namespace Sem.Hosting;
+
+/// <summary>保持の結果。<see cref="Result"/>は固定語（ok／clock-rewind／delete-failed／scan-failed）。パス・例外本文は含めない。</summary>
+public sealed record RetentionResult(string Result, int Deleted, int Failed, int Skipped);
+
+/// <summary>
+/// バックアップ先の保持（設計7章）。自動は検証済みの新しい7件、手動は別枠で新しい3件を残し、超過した古い検証済みだけを消す。
+/// 対象は保存先直下の実ディレクトリで、名前が自動／手動の形式に一致し、<c>verified.json</c>（JSONで<c>files</c>あり）を持つものだけ。
+/// 未検証の残骸・形式外・リンク・通常ファイル・<c>pre-restore-*</c>は数えず、触れない。<see cref="BackupRunner"/>が<c>backup.lock</c>を保持している間に呼ぶ。
+/// </summary>
+internal static class BackupRetention
+{
+    public const int DefaultKeepAuto = 7;
+    public const int DefaultKeepManual = 3;
+
+    internal static bool IsVerified(string directory)
+    {
+        try {
+            var marker = new FileInfo(Path.Combine(directory, "verified.json"));
+            if (!marker.Exists || marker.LinkTarget is not null || (marker.Attributes & FileAttributes.ReparsePoint) != 0 || marker.Length > 16 * 1024 * 1024) return false;
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(marker.FullName));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
+
+    // 名前の時刻部（yyyyMMddTHHmmssfff）。形式は呼び出し前に正規表現で検証済み。
+    private static string Stamp(string name) { var i = name.IndexOf('T'); return name.Substring(i - 8, 8 + 1 + 9); }
+
+    private static bool IsRealDirectory(string path)
+    {
+        var info = new DirectoryInfo(path);
+        return info.Exists && info.LinkTarget is null && (info.Attributes & FileAttributes.ReparsePoint) == 0;
+    }
+
+    private static bool ContainsLink(string dir)
+    {
+        foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly)) {
+            if (entry.LinkTarget is not null || (entry.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+            if (entry is DirectoryInfo child && ContainsLink(child.FullName)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>今回作った<paramref name="newName"/>が検証済みになった後に呼ぶ。同じ種類の枠だけを整理する（別の種類には触れない）。</summary>
+    public static RetentionResult Apply(string root, string newName, BackupKind kind, int keepAuto, int keepManual, Action<string>? beforeDelete = null)
+    {
+        int deleted = 0, failed = 0, skipped = 0;
+        try {
+            root = Path.GetFullPath(root);
+            StorageLease.RejectLinks(root);
+            var regex = kind == BackupKind.Auto ? BackupNames.Auto : BackupNames.Manual;
+            var keep = Math.Max(1, kind == BackupKind.Auto ? keepAuto : keepManual); // 最新の検証済みは必ず残す
+            var verified = Directory.EnumerateDirectories(root)
+                .Select(p => Path.GetFileName(p)).Where(n => regex.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)))
+                .OrderByDescending(n => Stamp(n), StringComparer.Ordinal).ThenByDescending(n => n, StringComparer.Ordinal).ToList();
+            if (!verified.Contains(newName)) return new("ok", 0, 0, 0); // 今回分が検証済みでなければ何も消さない
+            // 時計の巻き戻り：同じ種類に今回より新しい時刻があれば、今回分を最古と誤認して消さないよう整理しない。
+            if (verified.Any(n => n != newName && string.CompareOrdinal(Stamp(n), Stamp(newName)) > 0)) return new("clock-rewind", 0, 0, 0);
+            foreach (var name in verified.Skip(keep)) {
+                if (name == newName) continue;
+                switch (Delete(root, name, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return new("scan-failed", deleted, failed, skipped);
+        }
+        return new(failed > 0 ? "delete-failed" : "ok", deleted, failed, skipped);
+    }
+
+    // 1：削除した　0：リンクを含む／実体が変わっていて触れなかった　-1：削除に失敗
+    private static int Delete(string root, string name, Action<string>? beforeDelete)
+    {
+        try {
+            var path = Path.GetFullPath(Path.Combine(root, name));
+            // 保存先の直下の実ディレクトリ（リンクなし・範囲内）であることを、削除の直前にもう一度確かめる。
+            if (Path.GetDirectoryName(path) != root || Path.GetFileName(path) != name || !BackupNames.IsBackupName(name)) return 0;
+            StorageLease.RejectLinks(path);
+            if (!IsRealDirectory(path) || ContainsLink(path)) return 0;
+            beforeDelete?.Invoke(name);
+            // 先に印を消す。途中で失敗しても、半端なコピーが検証済みに見えることはない（残骸として残る）。
+            File.Delete(Path.Combine(path, "verified.json"));
+            Directory.Delete(path, true);
+            return 1;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return -1; }
+    }
+}
