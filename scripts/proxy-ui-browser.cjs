@@ -114,7 +114,7 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  check(calls.search.length === 0 && calls.subject.length === 0, '詳細を開いても検索・現状読取は呼ばない');
  await openTab();
  let pane = await paneText();
- check(calls.search.length === 0 && calls.subject.length === 0 && /回答の更新はまだできません/.test(pane) && /閲覧が監査に記録されます/.test(pane) && /メールアドレスは表示しません/.test(pane), 'タブを開いても読まない。読み取り専用であること・閲覧が監査に記録されること・メールを表示しないことを示す');
+ check(calls.search.length === 0 && calls.subject.length === 0 && /設問への回答の更新ができます/.test(pane) && /閲覧が監査に記録されます/.test(pane) && /メールアドレスは表示しません/.test(pane), 'タブを開いても読まない。読み取り専用であること・閲覧が監査に記録されること・メールを表示しないことを示す');
  check(await page.locator(PANE + ' button').evaluateAll(bs => JSON.stringify(bs.map(b => b.textContent)) === JSON.stringify(['検索'])), 'この段階の操作は「検索」だけ（登録・削除・回答の更新の操作を置かない）');
  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
  check(calls.search.length === 0 && calls.subject.length === 0, 'タブの切替・再選択でも読まない');
@@ -173,7 +173,7 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  const ans = await page.locator('#proxy-questions li').evaluateAll(ls => ls.map(l => l.textContent.replace(/\s+/g, ' ').trim()));
  check(/経験年数（必須）.*センチネル/.test(ans[0]) && /参加希望（任意） ?未回答/.test(ans[1]) && /懇親会（任意） ?YES/.test(ans[2]), '設問・必須／任意・回答（未回答は「未回答」）を表示する');
  check(await page.evaluate(s => !JSON.stringify({ ...localStorage, ...sessionStorage }).includes(s), '合成の私的回答センチネル'), '回答を端末ストレージへ保存しない');
- check(await page.locator(PANE + ' button').evaluateAll(bs => bs.every(b => ['検索', '最新を取得', '＋ パートを代理登録', '削除'].includes(b.textContent) || b.dataset.proxyUser)), '操作は検索・最新取得・代理登録・削除だけ（回答更新の操作を置かない。登録・削除の操作は proxy-ui-register-browser.cjs で確認）');
+ check(await page.locator(PANE + ' button').evaluateAll(bs => bs.every(b => ['検索', '最新を取得', '＋ パートを代理登録', '削除', '回答を変更'].includes(b.textContent) || b.dataset.proxyUser)), '操作は検索・最新取得・代理登録・削除・回答を変更だけ（登録・削除は proxy-ui-register-browser.cjs、回答の更新は proxy-ui-answers-browser.cjs で確認）');
  lap('現状（差し替え）');
 
  // ---- 6 エラー：成功・「なし」に見せない ----

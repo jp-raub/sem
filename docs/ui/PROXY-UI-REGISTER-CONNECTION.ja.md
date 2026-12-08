@@ -1,6 +1,6 @@
 # 代理登録UIの第2段（パートの代理登録・登録の削除）の接続
 
-[代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md) 2.4・2.5・6.3のPR⑦。**製品側 `ProductUI/event-view.js`・`ProductUI/authentication.js`（確認ダイアログの配線）と検査・docsだけ**で、サーバー・`wwwroot`・migrationは変更しない。画面は第1段（[検索と現状の表示](PROXY-UI-SEARCH-CONNECTION.ja.md)）の「現在の状況」に、登録と削除の操作を足す。**回答の更新はこのPRに含まない（PR⑧）。**
+[代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md) 2.4・2.5・6.3のPR⑦。**製品側 `ProductUI/event-view.js`・`ProductUI/authentication.js`（確認ダイアログの配線）と検査・docsだけ**で、サーバー・`wwwroot`・migrationは変更しない。画面は第1段（[検索と現状の表示](PROXY-UI-SEARCH-CONNECTION.ja.md)）の「現在の状況」に、登録と削除の操作を足す。**回答の更新は[第3段（PR⑧）](PROXY-UI-ANSWERS-CONNECTION.ja.md)。**
 
 ## 接続するAPI（既存。サーバーは変更しない）
 
