@@ -2472,7 +2472,7 @@ window.SemEventView=(()=>{
    nodes.push(el('h3',{},m.name+' さん'));
    if(m.kind==='answers')nodes.push(...pxAnsConfirmNodes(m));
    else if(m.kind==='register'){
-    nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。理由の本文は本人への通知に含まれません（監査には記録されます）。'));
+    nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。入力した理由はそのメールに含まれます（監査にも記録されます）。'));
     if(!m.free.length)nodes.push(el('p',{id:'proxy-pick-empty',class:'error'},PX_ERR.none));
     else{
      const box=el('fieldset',{id:'proxy-pick-list'});box.append(el('legend',{},'登録するパート（空きのあるパート）'));

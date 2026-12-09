@@ -135,7 +135,7 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  check(await page.locator('#proxy-register').isEnabled() && await page.locator('[data-proxy-release]').count() === 0 && await page.locator('#proxy-answer-update, [data-proxy-answers]').count() === 0, '未参加の対象者：「＋ パートを代理登録」が使え、削除の対象はなく、回答の更新の操作はない');
  await openReg();
  const intro = await text('#proxy-notify-note');
- check(/代理テスト山田 さんの代わりに、次のパートを登録します/.test(intro) && /本人へメールとイベント画面で通知されます（省略できません）/.test(intro) && /理由の本文は本人への通知に含まれません/.test(intro), '確認ダイアログに「あなたの名前を添えて本人へ通知される（省略できない）」「理由の本文は通知に含まれない」を明示する');
+ check(/代理テスト山田 さんの代わりに、次のパートを登録します/.test(intro) && /本人へメールとイベント画面で通知されます（省略できません）/.test(intro) && /入力した理由はそのメールに含まれます/.test(intro), '確認ダイアログに「あなたの名前を添えて本人へ通知される（省略できない）」「入力した理由はそのメールに含まれる」を明示する');
  check(await page.locator('#proxy-pick-list input[type=checkbox]').count() === 6 && await page.locator('#dialog-body input').evaluateAll(is => is.every(i => i.name === 'ProxySlot')) && await page.locator('#dialog-body [name*="otify" i], #dialog-body [name*="mail" i]').count() === 0, '空きパート6件を選べる。通知を切る選択肢は置かない');
  check(/残り2曲/.test(await text('#proxy-reg-limit')), 'このフェーズで選べる残りの曲数を示す');
  // 送信前の検査

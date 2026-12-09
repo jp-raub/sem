@@ -551,7 +551,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
             At = ProfileQrService.Format(now), RequestHash = hash, ResultJson = JsonSerializer.Serialize(results, ResultOptions)
         });
         // 登録メール（同じコミット。本人の登録は宛先が有効でなければ積まない）。代理登録は通知が強制：本人宛（変更者の表示名つき）を必ず積み、積めなければ（宛先の保存メールが使えない等）全体を巻き戻す。省略する経路はない。
-        var queued = await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Register, key, subject, "", now, ct, proxyBy: proxy ? actorName : null);
+        var queued = await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Register, key, subject, proxy ? proxyReason! : "", now, ct, proxyBy: proxy ? actorName : null);
         if (proxy && !queued) throw new Abort(new(EventEntryStatus.Conflict, Code: "notifyUnavailable"));
         var n = 0;
         if (proxy)

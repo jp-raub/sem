@@ -120,7 +120,7 @@ static class BusinessMailChecks
         Check(!await e.Db(d => d.Audits.AnyAsync()), "送信は監査行を増やさない");
     }
 
-    // ---- 代理登録（Kind=Register＋payload の Op/By）：既存の再確認（Kind一致・Subject＝宛先）を通り、代理用の文面で本人へ送られる。理由は出さない ----
+    // ---- 代理登録（Kind=Register＋payload の Op/By）：既存の再確認（Kind一致・Subject＝宛先）を通り、代理用の文面で本人へ送られる。理由の本文は出す（QPROXY2） ----
     static async Task ProxySendAsync()
     {
         await using var e = await Env.StartAsync();
@@ -140,11 +140,11 @@ static class BusinessMailChecks
             await d.SaveChangesAsync();
         });
         var p = BusinessMailOutbox.Open(Protector(e), (await Row(e, id)).ProtectedPayload);
-        Check(p is { Op: "ProxyRegister", By: "合成 代理管理者", Reason: "" }, "payload は代理の印・変更者名を持ち、理由の本文は持たない");
+        Check(p is { Op: "ProxyRegister", By: "合成 代理管理者", Reason: var rsn } && rsn == Sentinel + " 代理の理由", "payload は代理の印・変更者名・管理者が入力した理由の本文を持つ");
         Check(await Run(e, w) == 1 && mail.Count == 1, "代理登録の通知も既存の再確認を通って1通送られる");
         var sent = mail.Calls.Single();
         Check(sent.To == "pa@example.invalid" && sent.MessageId == SemMessageId.For("sem-business-mail", id) && sent.Subject.StartsWith("【SEM】管理者があなたの演奏登録を行いました") &&
-              sent.Body.Contains("合成 代理管理者 さん（管理者）が、あなたの代わりに演奏登録を行いました。") && sent.Body.Contains("操作日時：") && !sent.Body.Contains(Sentinel) && !sent.Body.Contains("理由"), "代理用の件名・本文（変更者名・操作日時あり・理由なし）");
+              sent.Body.Contains("合成 代理管理者 さん（管理者）が、あなたの代わりに演奏登録を行いました。") && sent.Body.Contains("操作日時：") && sent.Body.Contains("管理者が入力した理由：\n" + Sentinel + " 代理の理由\n") && !sent.Subject.Contains(Sentinel), "代理用の件名・本文（変更者名・操作日時・理由の本文あり）");
         Check((await Row(e, id)).Status == "Sent", "Sent になる");
         // 旧形式の payload（By・Op なし）は従来どおり読める。Op だけある・未知の Op は壊れた payload として扱う
         var protector = Protector(e);
