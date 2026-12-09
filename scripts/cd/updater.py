@@ -37,6 +37,21 @@ CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 
                   'integration_attempt', 'publication_run', 'publication_attempt'}
 
 
+MIGRATION_HELD = 'migration-held'
+MIGRATION_WAIT_SECONDS = 30 * 60  # QMIG5
+READY_STATUSES = {'migration-applying', 'migration-held', 'migration-failed', 'migration-refused'}
+
+
+def ready_status(body):
+    """Read only the fixed `status` word of a /health/ready 503 body; anything else is ignored."""
+    try:
+        value = json.loads(body.decode('utf-8')) if body else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    status = value.get('status') if type(value) is dict else None
+    return status if status in READY_STATUSES else None
+
+
 class CDException(Exception):
     """Only fixed messages reach the journal; private CLI output never does."""
 
@@ -437,9 +452,32 @@ class Docker:
             raise CDException('Running image does not match candidate')
         return current
 
-    def healthy(self, current):
+    @staticmethod
+    def probe(address):
+        """Return (ok, status). status is the fixed word of a /health/ready 503 body, else None."""
+        for path in ('live', 'ready'):
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+            try:
+                with opener.open('http://' + address + ':8080/health/' + path, timeout=3) as response:
+                    code, body = response.status, None
+            except urllib.error.HTTPError as error:
+                code, body = error.code, error.read(4096)
+                error.close()
+            if code != 200:
+                return False, (ready_status(body) if path == 'ready' and code == 503 else None)
+        return True, None
+
+    def healthy(self, current, progress=None):
+        """True=ready, False=failed, MIGRATION_HELD=held (not a failure; a person decides).
+
+        Only the fixed `status` word of /health/ready is read (MIGRATION-AUTOMATION-DESIGN 3.4).
+        While `migration-applying` the wait is extended (QMIG5: 30 minutes from the first sighting).
+        """
         # No dependency on host port/NPM. Read health from the existing bridge address.
-        for _ in range(60):
+        started = None
+        attempts = 0
+        while attempts < 60:
+            attempts += 1
             inspected = json.loads(run(['docker', 'inspect', current['Id']]))[0]
             if not inspected['State']['Running']:
                 return False
@@ -449,19 +487,31 @@ class Docker:
             if not addresses:
                 return False
             good = 0
+            status = None
             for _ in range(3):
                 try:
-                    for path in ('live', 'ready'):
-                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
-                        with opener.open('http://' + addresses[0] + ':8080/health/' + path, timeout=3) as response:
-                            if response.status != 200:
-                                raise CDException('Health check failed')
+                    ok, status = self.probe(addresses[0])
+                    if not ok:
+                        break
                     good += 1
                     time.sleep(2)
                 except (urllib.error.URLError, OSError, CDException):
                     break
             if good == 3:
                 return True
+            if status == 'migration-held':
+                return MIGRATION_HELD
+            if status in ('migration-failed', 'migration-refused'):
+                return False
+            if status == 'migration-applying':
+                now = time.monotonic()
+                if started is None:
+                    started = now
+                    if progress:
+                        progress()
+                if now - started > MIGRATION_WAIT_SECONDS:
+                    return False
+                attempts = 0  # extended while migrating; the 30 minute cap above is absolute
             time.sleep(2)
         return False
 
@@ -493,7 +543,7 @@ class Updater:
             return
         # A process killed/power lost after intent-to-stop must never automatically
         # replay the deployment. Durable write precedes any destructive operation.
-        if state.get('phase') in {'stopping', 'backup', 'activating', 'health'}:
+        if state.get('phase') in {'stopping', 'backup', 'activating', 'health', 'migrating'}:
             self.save(state, blocked=True, phase='interrupted', message='Interrupted update; inspect backup and runtime')
             return
         try:
@@ -556,7 +606,14 @@ class Updater:
             activated = True
             current = self.docker.activate(c)
             self.save(state, phase='health')
-            if not self.docker.healthy(current):
+            result = self.docker.healthy(current, lambda: self.save(
+                state, phase='migrating', message='Database migration in progress; waiting (max 30 minutes)'))
+            if result == MIGRATION_HELD:
+                # Not a failure: the new image stays running for the Web/CLI apply. No rollback, no auto-unblock (QMIG6).
+                self.save(state, phase='migration-held', blocked=True, candidate_commit=c['commit'], candidate_image=c['image'],
+                          message='Migration held; apply via the admin screen or apply-migrations, then acknowledge-failure')
+                return
+            if result is not True:
                 raise CDException('New application health failed')
             self.save(state, phase='ready', blocked=False, current_commit=c['commit'], current_image=c['image'], message='Update and health checks succeeded')
         except Exception:

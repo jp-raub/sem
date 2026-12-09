@@ -312,8 +312,10 @@
 | ① 分類台帳と静的検査 | マージ済み（#358） | [FOUNDATION](../storage/FOUNDATION.ja.md) の「migration分類台帳」 |
 | ② 適用コア | マージ済み（#360。`src/Sem.Hosting/MigrationApplier.cs`。台帳の埋め込み、`pre-migrate-*` の認識、`migration-status.json`、標準エラーの固定語、失敗・クラッシュ注入の検査） | [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) |
 | ④ CLI | **実装**（`src/Sem.Hosting/HostOperator.ApplyMigrations.cs`。`--host-operator apply-migrations --check｜--confirm`。処理は②のコア。`Program.cs` は既存の `--host-operator` 分岐のまま変えていない） | 8.1 |
-| ③ 起動統合・⑤ Web・⑥ sem-cd | 未着手 | — |
+| ⑥ sem-cd 連携・runbook | **実装**（`scripts/cd/updater.py`：`migration-applying`→`phase=migrating`・待ち最大30分〔QMIG5〕、`migration-held`→`phase=migration-held`〔`blocked=true`・止めない・戻さない・自動では解かない＝QMIG6〕、`migration-failed`／`migration-refused`→`failed-after-start`。`updater_checks.py`・`docker_updater_checks.py`） | [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md) 7.3 |
+| ③ 起動統合・⑤ Web | 未着手（③は別担当で並行中） | — |
 
+- ⑥の検証は合成（偽の時計・偽のプローブ）のローカル実行だけ。実機の sem-cd・実コンテナ・30分待ちは未実施。`/health/ready` の `status` 語は設計 3.3／3.4 の記述に従う前提で、③の実装との突き合わせは③のマージ後に要確認。
 - ②④の検証は合成DB・合成鍵のローカル実行だけ。CI・実機・実DB・実volume・人の受入は未実施。
 - 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、保留（`held reason=manual`）になる。④の `--confirm`（運用者の明示の指示）なら、この保留を越えて適用できる。
 
