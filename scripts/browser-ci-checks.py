@@ -25,7 +25,8 @@ class BrowserCiChecks(unittest.TestCase):
         # 統合検査は所要時間のため並列2ジョブに分割している。検査は2ジョブのどちらかで必ず1回だけ実行し、条件は同じ判定を保つ。
         head = self.workflow.split('  acceptance-browser:\n', 1)[0]
         main, dotnet = head.split('  integration-checks-dotnet:\n', 1)
-        for job, limit in ((main, 12), (dotnet, 16)):
+        # migration自動化で Hosting 検査が増え、main側は約11分で12分に届いたため20分（PR③）。
+        for job, limit in ((main, 20), (dotnet, 16)):
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
             self.assertNotIn('continue-on-error', job)
