@@ -98,7 +98,7 @@ public sealed class JoinService(
     const int MaxNameLength = 60, MaxReadingLength = 100, MaxEmailLength = 254, MaxInviteLength = 128;
 
     /// <summary>メール送信が実際に使える配置か。未設定（Disabled・未登録）なら開始しない。</summary>
-    public bool MailAvailable => mail is not null and not DisabledEmailSender;
+    public bool MailAvailable => SemMail.IsAvailable(mail);
 
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     static string Hash(string purpose, string token) => AuthenticationSession.Hash(purpose + token);

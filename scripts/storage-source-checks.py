@@ -85,7 +85,7 @@ core = (storage / 'Models/Core/CoreModels.cs').read_text()
 assert core.count('public bool SelfReleaseAllowed { get; set; }') == 1 and 'SelfReleaseAllowed { get; set; } = true' not in core
 assert 'SelfReleaseAllowed' not in (storage / 'Data/ApplicationDbContext.cs').read_text()  # 既定値は列の既定（0）とCLRの既定（false）だけ。HasDefaultValue は使わない
 # メール設定のWeb UI化（MAIL-SETTINGS-WEB-DESIGN 3.2・10章①）：表 MailSettingsRevisions・MailSettingsState の追加のみ（既存の表・列・行は変更しない。行は作らない）。
-# 秘密（SMTPパスワード）は保護済みのBLOB列だけで、平文の列を持たない。送信経路（MailSettings.Load・SmtpEmailSender・DI）は変えない。
+# 秘密（SMTPパスワード）は保護済みのBLOB列だけで、平文の列を持たない。②（送信器の動的化）で読むのは ConfiguredEmailSender だけ（書かない）。
 assert ids[-1].endswith('_AddMailSettings')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddMailSettings')]
 assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-1] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
@@ -105,7 +105,9 @@ assert down.count('DropTable(') == 2 and 'AspNet' not in down
 core = (storage / 'Models/Core/CoreModels.cs').read_text()
 assert core.count('public byte[]? ProtectedPassword { get; set; }') == 1 and 'public string? Password' not in core and 'public string Password' not in core
 for path in ['src/Sem.Authentication/Mail/MailSettings.cs', 'src/Sem.Authentication/Mail/MailServiceCollectionExtensions.cs', 'src/Sem.Authentication/Mail/SmtpEmailSender.cs']:
-    assert 'MailSettingsRevision' not in (root / path).read_text() and 'MailSettingsState' not in (root / path).read_text(), path  # ①では送信経路を変えない（②で接続）
+    assert 'MailSettingsRevision' not in (root / path).read_text() and 'MailSettingsState' not in (root / path).read_text(), path  # 環境変数の設定・SMTP送信・DIは表を直接読まない（②の接続は ConfiguredEmailSender.cs だけ）
+_cfg = (root / 'src/Sem.Authentication/Mail/ConfiguredEmailSender.cs').read_text()
+assert 'MailSettingsStates.AsNoTracking()' in _cfg and 'MailSettingsRevisions.AsNoTracking()' in _cfg and all(w not in _cfg for w in ['SaveChanges', 'ExecuteUpdate', 'ExecuteDelete', '.Add(', 'ExecuteSql'])  # 読取のみ
 # migration分類台帳（自動適用の設計 2.4・PR①）：全件一致・hash一致・Up()の操作との整合・禁止操作の検出。実行時の挙動は変えない。
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import migration_class_lib as mcl

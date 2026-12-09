@@ -61,13 +61,14 @@ Check(ProductSettings.Load(_ => null) is null, "既定はdemo（メール設定�
 // 送信：未接続は常にNotConfigured。Acceptedを偽装しない。
 await using (var provider = new ServiceCollection().AddSemMail(null).BuildServiceProvider()) {
     var sender = provider.GetRequiredService<ISemEmailSender>();
+    Check(!SemMail.IsAvailable(sender) && !SemMail.IsAvailable(null) && !SemMail.IsAvailable(new DisabledEmailSender()), "設定なしは使えない判定（DisabledEmailSender と同じ）");
     var message = new OutgoingEmail(SemMessageId.For("check", "1"), "to@example.invalid", "件名", "本文");
     Check(await sender.SendAsync(message, CancellationToken.None) == EmailSendOutcome.NotConfigured, "設定なしはNotConfigured");
 }
 // 設定ありでもパスワードファイルが読めなければ、接続せずNotConfiguredを返す。
 await using (var provider = new ServiceCollection().AddSemMail(full).BuildServiceProvider()) {
     var message = new OutgoingEmail(SemMessageId.For("check", "1"), "to@example.invalid", "件名", "本文");
-    Check(provider.GetRequiredService<ISemEmailSender>() is SmtpEmailSender, "設定ありはSMTP送信器");
+    Check(provider.GetRequiredService<ISemEmailSender>() is ConfiguredEmailSender { IsConfigured: true } && SemMail.IsAvailable(provider.GetRequiredService<ISemEmailSender>()), "設定ありは使える送信器（DBの有効設定が無い間は環境変数のSMTP送信器で送る）");
     Check(await provider.GetRequiredService<ISemEmailSender>().SendAsync(message, CancellationToken.None) == EmailSendOutcome.NotConfigured, "パスワードファイルが読めなければNotConfigured（接続しない）");
 }
 Check((await new ServiceCollection().AddSemMail(null).BuildServiceProvider().GetRequiredService<ISemEmailSender>().SendAsync(
@@ -135,5 +136,8 @@ try {
     }
     Check(!Settings(1, true).ToString().Contains(secretPassword) && !Settings(1, true).ToString().Contains("synthetic-user"), "設定の文字列表現に認証情報を出さない");
 } finally { Directory.Delete(tempDir, true); }
+
+// 送信器の動的化（DBの有効設定→環境変数→NotConfigured。MAIL-SETTINGS-WEB-DESIGN 10章②）。
+checks += await DatabaseMailChecks.RunAsync((ok, label) => { if (!ok) throw new Exception(label); });
 
 Console.WriteLine($"メール送信基盤 {checks}検査: 成功（合成データのみ。loopbackの偽SMTPだけを使用し、実SMTP・実メールへ接続していない）");

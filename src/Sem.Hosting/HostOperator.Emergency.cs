@@ -23,7 +23,7 @@ public static partial class HostOperator
         if (confirmTarget != target) return Rejected("confirm-mismatch"); // 対象の取り違えを防ぐため、対象IDを二度入力させる
         var reason = HostEmergencyRecovery.NormalizeReason(rawReason);
         if (reason is null) return Rejected("invalid-input");
-        if (product.Mail is null) return Rejected("mail-not-configured"); // 復旧リンクを送れない配置では準備しない
+        if (product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-not-configured"); // 復旧リンクを送れない配置では準備しない（DBの有効設定→環境変数。HostOperator.Mail.cs）
 
         ProductStorage storage;
         try { storage = await ProductStorage.OpenAsync(product, ct); }
@@ -60,7 +60,8 @@ public static partial class HostOperator
             var sent = false;
             try
             {
-                var sender = hooks?.MailFactory?.Invoke(product.Mail) ?? new SmtpEmailSender(product.Mail);
+                await using var mailServices = OperatorMailServices(product);
+                var sender = await OperatorMailAsync(mailServices, product, hooks, error, ct);
                 var link = product.Authentication.PublicOrigin + "/#/account/recovery?token=" + issued.Token;
                 sent = await sender.SendAsync(new OutgoingEmail(SemMessageId.For("passkey-recovery-host", issued.OperationId + ":" + issued.RowVersion), issued.Address,
                     "SEM パスキーの緊急復旧について", EmergencyBody(link)), ct) == EmailSendOutcome.Accepted;

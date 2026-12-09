@@ -142,6 +142,39 @@ await using (var h = await Harness.StartAsync(mailSettings: false, startHost: fa
     var r = await h.Setup(T.Email("nomail"));
     Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-not-configured" && await UserCount(h) == 0 && await Site(h) is null && Directory.GetDirectories(h.Backup).Length == 0, "メール送信設定が無ければ拒否し、何も作らず保全も作らない");
 }
+// メール設定の読み先（MAIL-SETTINGS-WEB-DESIGN 10章②）：環境変数が無くてもDBに有効設定があれば送る。両方あればDBを優先し、固定語を1行だけ出す（値は出さない）。
+async Task SeedActiveMail(Harness h)
+{
+    var owner = await h.SeedUser("mail-owner", 1);
+    var protector = h.Svc.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector(ConfiguredEmailSender.ProtectionPurpose);
+    await h.Db(async d =>
+    {
+        var rev = new Sem.Web.Core.MailSettingsRevision { Host = "smtp.example.invalid", Port = 587, Security = 0, Username = "synthetic-db-user", ProtectedPassword = protector.Protect(Encoding.UTF8.GetBytes(Sentinel)),
+            FromAddress = "sem@example.invalid", FromDisplayName = "合成 送信者", CreatedAt = 1, CreatedBy = owner.Id, VerifiedAt = 2, VerifiedBy = owner.Id, State = "Verified", RowVersion = 1 };
+        d.MailSettingsRevisions.Add(rev);
+        d.MailSettingsStates.Add(new Sem.Web.Core.MailSettingsState { Id = 1, ActiveRevisionId = rev.Id, Epoch = 1, ChangedAt = 3, ChangedBy = owner.Id });
+        await d.SaveChangesAsync();
+    });
+}
+await using (var h = await Harness.StartAsync(mailSettings: false, startHost: false))
+{
+    await SeedActiveMail(h);
+    var r = await h.Setup(T.Email("dbmail"));
+    Check(r.Code == 0 && r.Out.Contains("mail=sent") && h.ResolvedMail == (true, true) && h.Mail.All.Length == 1 && !r.Err.Contains(ConfiguredEmailSender.EnvironmentIgnoredNotice), "環境変数が無くてもDBの有効設定があれば確認メールを送る（DBを読み先にする）");
+    Quiet(h, r, "DBのメール設定", "synthetic-db-user", "合成 送信者");
+}
+await using (var h = await Harness.StartAsync(startHost: false))
+{
+    await SeedActiveMail(h);
+    var r = await h.Setup(T.Email("dbenv"));
+    Check(r.Code == 0 && h.ResolvedMail == (true, true) && r.Err.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l.Trim() == ConfiguredEmailSender.EnvironmentIgnoredNotice) == 1, "DBと環境変数の両方があればDBを優先し、固定語を1行だけ出す");
+    Quiet(h, r, "DBと環境変数のメール設定", "synthetic-db-user", "合成 送信者");
+}
+await using (var h = await Harness.StartAsync(startHost: false))
+{
+    var r = await h.Setup(T.Email("envonly"));
+    Check(r.Code == 0 && h.ResolvedMail == (true, false) && r.Err.Length == 0, "DBに有効設定が無ければ環境変数で送る（現行どおり・固定語も出さない）");
+}
 await using (var h = await Harness.StartAsync(startHost: false))
 {
     // 初期化済み（Initialized=1）
