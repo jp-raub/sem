@@ -941,6 +941,7 @@ assert "'設問','登録の解除','担当管理者'].filter(n=>all[n])" in view
 assert 'rlDirty()' in view and 'rlSave.unknown' in view and 'rlReset();' in view and 'releaseApply:rlApply' in view and 'closeRelease' in view and 'releaseApply' in adapter and 'closeRelease' in adapter and 'dataset.releaseEditor' in adapter  # 下書き・結果不明・モーダルの配線。編集modeを出れば破棄
 assert "editingOverview&&rl&&typeof s.userId==='string'?rlCell" in view and "section.className='panel spectator-management'" in rl_ui and 'managedSpectators' in view and 'data-remove-spectator' in rl_ui and '.cell.occupied[data-slot]' in rl_ui  # 編集mode＋管理権限のときだけ解除UI（閲覧・権限なしではプロフィール表示用のまま）
 assert '演奏枠の解除と観覧申込みの削除（理由つき）' in view and '登録者がいる曲の理由付き削除' in view and '管理者による代理登録' in view[view.index('id="detail-scope"'):view.index('id="detail-scope"')+700]  # 未接続の一覧は実態に合わせる（解除は接続済み・代理登録／登録者がいる曲の削除／通知は未接続）
+assert '管理者の受付・通知・当日進行はまだ接続していません' not in view and '管理者の受付（チェックイン）・参加者への通知・当日進行は、それぞれのタブから接続済みです' in view  # 接続済みの機能を未接続と案内しない（古い案内文の撤去）
 assert 'SEM_FOCUSED_EVENT_RELEASE' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_RELEASE: '1'" in workflow and (root/'scripts/event-release-browser.cjs').exists()
 # 登録者がいる曲の理由付き削除のUI（タイムテーブルの編集）：理由モーダル（mockの文言）・理由の検査は解除と共通（rlReason）・登録者は最新の詳細（rl.v）から・保存は既存のタイムテーブル保存へ releases として載せる（新しいAPIなし）。
 ttr_ui=''.join(l for l in view[view.index(' function ttRegistered(r)'):view.index(' function ttSettingsApply(')].splitlines(True) if not l.strip().startswith('//'))

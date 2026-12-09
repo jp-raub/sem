@@ -31,3 +31,7 @@ Notionの要件正本を変更せず、採用mock `9cf8b031258fa1c9afe9668f54e61
 合成DBの認可・失効・非公開・無害化・画像・時刻境界・最小DTO・DB/WAL不変を集中検証する。実製品HTTPS＋仮想認証器と固定mockへ同じ合成データを入れ、4幅×ライト／ダークで主要DOMの配色・書体・余白・列構成と横はみ出しを比較する。全面pixel一致や全端末の保証ではない。
 
 初回のWAL存在前提のテストと、固定mockが隠す未使用列を表示した実装は、統合前に修正して新規DBから再実行した。失敗試行を成功に流用しない。公開ビルド照合は応答版とreadinessの証拠で、実volumeの機能有効化・全レプリカ・全業務機能の証明とは区別する。
+
+## 案内文の更新：接続済みの管理機能を未接続と案内しない
+
+`ProductUI/event-view.js` の `#detail-scope` は「管理者の受付・通知・当日進行はまだ接続していません」と案内していたが、チェックインタブ（[RECEPTION-CONNECTION](RECEPTION-CONNECTION.ja.md)）・参加者への通知タブ（[MANUAL-NOTIFICATION-CONNECTION](MANUAL-NOTIFICATION-CONNECTION.ja.md)）・当日進行タブ（[EVENT-PROGRESS-CONNECTION](EVENT-PROGRESS-CONNECTION.ja.md)）は接続済みである。案内文を「それぞれのタブから接続済み」へ改め、未接続として残すのは「ヘッダー画像の操作」と「本人のコメントの編集」だけにした。UI文言のみの変更で、API・保存・権限は変えない。検査は `scripts/event-entry-browser.cjs`（旧文言が無いこと・新文言と未接続範囲があること）と `scripts/authentication-source-checks.py`。
