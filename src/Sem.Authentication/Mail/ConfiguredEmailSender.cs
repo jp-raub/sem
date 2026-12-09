@@ -13,8 +13,10 @@ internal sealed record StoredMailTarget(string RevisionId, string Host, int Port
     public override string ToString() => "StoredMailTarget(redacted)";
 }
 
-// 検査用の差し込み口（平文の偽SMTP・短いタイムアウト・DB改訂の接続先ポート）。製品は渡さない。
-internal sealed record MailTransportOverride(SecureSocketOptions Security, TimeSpan Timeout, int? DatabasePort = null);
+// 検査用の差し込み口（平文の偽SMTP・短いタイムアウト・DB改訂の接続先ポート、または改訂ポート→偽SMTPのポートの写像）。製品は渡さない。
+// 差し込み口を使う経路は、Connect を渡したときだけ接続先の検査付き接続（loopbackを許す検査用の規則）を使う。製品の経路は常に MailEndpointGuard の製品規則で検査する。
+internal sealed record MailTransportOverride(SecureSocketOptions Security, TimeSpan Timeout, int? DatabasePort = null, Func<int, int>? PortMap = null,
+    Func<string, int, CancellationToken, Task<System.Net.Sockets.Socket>>? Connect = null);
 
 /// <summary>
 /// 実行中に差し替えられる送信器（MAIL-SETTINGS-WEB-DESIGN 10章②）。読み先の順序：
@@ -106,8 +108,8 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
         var revision = await db.MailSettingsRevisions.AsNoTracking().FirstOrDefaultAsync(r => r.Id == state.ActiveRevisionId, ct);
         var target = revision is null ? null : Validate(revision);
         ISemEmailSender sender = target is null ? new DisabledEmailSender()
-            : transport is null ? new SmtpEmailSender(target, protector, SmtpEmailSender.Options(target.Security), TimeSpan.FromSeconds(15))
-            : new SmtpEmailSender(target, protector, transport.Security, transport.Timeout, transport.DatabasePort);
+            : transport is null ? new SmtpEmailSender(target, protector, SmtpEmailSender.Options(target.Security), TimeSpan.FromSeconds(15), connect: MailEndpointGuard.ConnectAsync)
+            : new SmtpEmailSender(target, protector, transport.Security, transport.Timeout, transport.PortMap?.Invoke(target.Port) ?? transport.DatabasePort, transport.Connect);
         cached = new(state.Epoch, state.ActiveRevisionId, sender);
         return sender;
     }

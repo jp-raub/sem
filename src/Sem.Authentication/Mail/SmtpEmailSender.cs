@@ -20,6 +20,8 @@ public sealed class SmtpEmailSender : ISemEmailSender
     readonly Func<CancellationToken, Task<string?>>? password;
     readonly SecureSocketOptions security;
     readonly TimeSpan timeout;
+    // 接続先アドレスの検査付き接続（SSRF対策。DBの有効改訂の製品経路だけ。MailEndpointGuard）。null はホスト名のまま MailKit が接続する。
+    readonly Func<string, int, CancellationToken, Task<Socket>>? connect;
 
     public SmtpEmailSender(MailSettings settings) : this(settings, Options(settings.Security), TimeSpan.FromSeconds(15)) { }
 
@@ -30,12 +32,16 @@ public sealed class SmtpEmailSender : ISemEmailSender
 
     // DBの有効改訂（ConfiguredEmailSender が検査済みの値だけを渡す）：差出人名は MailboxAddress(name, address) で符号化し（文字列連結でヘッダーを作らない）、
     // パスワードは Data Protection で保護済みのバイト列を送信のたびに復号する（平文を保持・保存しない）。port は検査用の差し替えだけ。
-    internal SmtpEmailSender(StoredMailTarget target, IDataProtector? protector, SecureSocketOptions security, TimeSpan timeout, int? port = null)
+    // connect は製品の経路で MailEndpointGuard（名前解決後の全アドレスを検査し、検査したIPへ接続）を渡す。検査用の差し替え（平文の偽SMTP）では null。
+    internal SmtpEmailSender(StoredMailTarget target, IDataProtector? protector, SecureSocketOptions security, TimeSpan timeout, int? port = null,
+        Func<string, int, CancellationToken, Task<Socket>>? connect = null)
         : this(target.Host, port ?? target.Port, () => new MailboxAddress(target.FromDisplayName, target.FromAddress), target.Username,
-            target.ProtectedPassword is null ? null : _ => Task.FromResult(Unprotect(protector, target.ProtectedPassword)), security, timeout) { }
+            target.ProtectedPassword is null ? null : _ => Task.FromResult(Unprotect(protector, target.ProtectedPassword)), security, timeout, connect) { }
 
-    SmtpEmailSender(string host, int port, Func<MailboxAddress> from, string? username, Func<CancellationToken, Task<string?>>? password, SecureSocketOptions security, TimeSpan timeout)
+    SmtpEmailSender(string host, int port, Func<MailboxAddress> from, string? username, Func<CancellationToken, Task<string?>>? password, SecureSocketOptions security, TimeSpan timeout,
+        Func<string, int, CancellationToken, Task<Socket>>? connect = null)
     {
+        this.connect = connect;
         this.host = host;
         this.port = port;
         this.from = from;
@@ -88,7 +94,13 @@ public sealed class SmtpEmailSender : ISemEmailSender
             message.MessageId = mail.MessageId.Trim('<', '>');
             message.Body = new TextPart("plain") { Text = mail.TextBody };
             using var client = new SmtpClient { Timeout = (int)timeout.TotalMilliseconds };
-            await client.ConnectAsync(host, port, security, deadline.Token);
+            if (connect is null) await client.ConnectAsync(host, port, security, deadline.Token);
+            else {
+                // 検査したIPへ接続し、SNIと証明書検証はホスト名のまま。接続済みソケットは MailKit が引き取る（失敗時はここで閉じる）。
+                var socket = await connect(host, port, deadline.Token);
+                try { await client.ConnectAsync(socket, host, port, security, deadline.Token); }
+                catch { socket.Dispose(); throw; }
+            }
             if (username is not null) await client.AuthenticateAsync(username, secret!, deadline.Token);
             await client.SendAsync(message, deadline.Token);
             await client.DisconnectAsync(true, CancellationToken.None);

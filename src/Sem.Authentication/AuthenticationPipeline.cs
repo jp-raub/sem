@@ -28,6 +28,7 @@ public static class AuthenticationPipeline
     public const string AdminRecoveryPolicy = "sem-admin-recovery";
     public const string RecoveryPolicy = "sem-recovery";
     public const string SetupPolicy = "sem-setup";
+    public const string AdminMailSettingsPolicy = "sem-admin-mail-settings";
     public static IServiceCollection AddSemNativeAuthentication(this IServiceCollection services, AuthenticationSettings settings)
     {
         services.AddSingleton(settings);
@@ -60,6 +61,11 @@ public static class AuthenticationPipeline
         // ホスト運用者が発行した確認トークンを消費するだけの特権初期設定（WP05 PR③a）。作成・発行は運用者コマンド（Sem.Hosting）だけで、ここには無い。
         services.AddOptions<PrivilegedSetupOptions>();
         services.AddScoped<PrivilegedSetupService>();
+        // メール送信設定API（MAIL-SETTINGS-WEB-DESIGN 10章③）。全体管理者だけ・再認証はIPasskeyReauthenticationの既定（標準Identity）を再利用する。
+        // テスト送信の接続先の検査用差し込み口は製品では登録しない（tests だけ）。調整値は他フローと共有しない。
+        services.AddOptions<MailSettingsOptions>();
+        services.AddSingleton<MailSettingsLimiter>();
+        services.AddScoped<MailSettingsService>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => {
@@ -185,6 +191,14 @@ public static class AuthenticationPipeline
                     PermitLimit = setup.IpPermitLimit, Window = setup.Window, QueueLimit = 0
                 });
             });
+            // メール送信設定API。IP別（利用者別・テスト送信の回数は認証後にMailSettingsEndpoints内で数える）。
+            o.AddPolicy(AdminMailSettingsPolicy, c => {
+                var mail = c.RequestServices.GetRequiredService<IOptions<MailSettingsOptions>>().Value;
+                var ip = c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(ip + "|admin-mail-settings", _ => new FixedWindowRateLimiterOptions {
+                    PermitLimit = mail.IpPermitLimit, Window = mail.Window, QueueLimit = 0
+                });
+            });
         });
         services.AddAuthorization();
         return services;
@@ -286,6 +300,15 @@ public static class AuthenticationPipeline
                 await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
             }
         }).RequireRateLimiting(SetupPolicy);
+        // メール送信設定（MAIL-SETTINGS-WEB-DESIGN 10章③）。全体管理者だけ（他は404）・候補保存／切替／巻き戻しは再認証（UV）必須。
+        endpoints.Map(MailSettingsEndpoints.Route, async (HttpContext c, IAntiforgery csrf, AuthenticationSettings settings) => {
+            try { await MailSettingsEndpoints.Handle(c, settings, csrf); }
+            catch (Exception error) when (error is ValidationException or JsonException or AntiforgeryValidationException) {
+                c.Response.StatusCode = 400;
+                // ValidationExceptionの文言は固定文だけ（入力値を含めない）。
+                await c.Response.WriteAsJsonAsync(new {error = error is ValidationException ? error.Message : "入力を確認し、ページを再読み込みしてお試しください。"}, c.RequestAborted);
+            }
+        }).RequireRateLimiting(AdminMailSettingsPolicy);
         endpoints.MapGet("/api/auth/session", async (HttpContext c, ApplicationDbContext db, IOptions<IdentityOptions> options) => {
             if (c.Request.QueryString.HasValue) return Results.BadRequest();
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();

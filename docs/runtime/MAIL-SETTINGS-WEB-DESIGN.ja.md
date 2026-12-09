@@ -213,6 +213,15 @@ migration 方針：
   - 起動時、DBの有効設定と `SEM_MAIL_*` の両方があれば標準エラーへ固定語 `SEM_MAIL_ENV_IGNORED` を1行だけ出す（値は出さない。`Program.cs`）。
   - 運用者コマンド（`setup-privileged`・緊急復旧。`HostOperator.Mail.cs`）も同じ読み先。環境変数が無いときは、保全スナップショットを作る前に状態表だけを読み取り専用で確かめ、有効設定が無ければ従来どおり `mail-not-configured`（DB無し・表無しも同じ）。開いた後は製品と同じ鍵リング（鍵は作らない）で `ConfiguredEmailSender` を作り、両方あれば `SEM_MAIL_ENV_IGNORED` を1行出す。確認リンクの端末表示（QMAIL1・4.1 A）は⑤で扱い、ここでは変えていない。検査の差し込み口 `HostOperatorEnvironment.MailFactory` は解決済みの送信器を受け取る形に変えた。
   - 検証（ローカル・合成DB／合成鍵／loopbackの偽SMTPのみ。DBへは検査が直接行を入れる）：`Sem.Mail.Checks`（DB優先、環境変数だけなら現行の送信器と Date 以外が同一、設定なしで `NotConfigured`、差出人名の符号化・注入拒否・記号を含む名前でも差出人は1つ、Epoch・改訂IDの変更で再読込／同じ間はキャッシュ、未検証・別の鍵・目的違い・Data Protection なしで送らず環境変数へ戻らない、DBを読めないとき、取消の伝播、ログ・`ToString`・DBファイルに平文の秘密なし）、`Sem.PrivilegedSetup.Checks`（DBだけ／DBと環境変数／環境変数だけの運用者コマンド、固定語1行、出力に値なし）、既存の認証・保存・起動・通知の各検査と静的検査の回帰。TLS経路・実SMTP・実メール・CI・人の受入は未実施。
+- **③実装済み**（ブランチ `claude/mail-settings-api`。画面・migration なし。契約は [MAIL-SETTINGS-API](MAIL-SETTINGS-API.ja.md)）：`/api/admin/mail-settings/{state,reauth-options,draft,test-send,verify,activate,rollback}` を実認証モードの配線（`MapSemNativeAuthentication`）だけに登録。QMAIL2〜7・10・12 は既定案どおり。4・5・9章からの具体化：
+  - 権限：未認証401・限定セッション403・全体管理者以外404（入力検査より先）。初回設定で初期設定用の限定セッションを許す例外（4.2・QMAIL1）は⑤で扱い、ここでは403のまま。
+  - 再認証：`reauth-options` が UV 必須の options を発行し、challenge を**用途（候補保存／切替／巻き戻し）とセッションに束縛**して `EmailTickets` にハッシュだけ置く（5分・一回限り）。新しい表は作らない。
+  - 検証トークン：`EmailTickets` に `mail-settings-verify:`＋改訂ID＋トークンのハッシュ（3.2）。改訂ごとに1つ（送り直すと前のリンクは無効・送信失敗でも無効）で、テスト送信した本人だけが確認できる。
+  - 冪等：`operationId` を `Audits.Id`（`msa:`＋操作者とのハッシュ）に使う（migrationなし。イベント作成と同じ流儀）。テスト送信の監査は送信前に「sending」で書き、送信後に結果コードへ更新する。
+  - テスト送信の結果コードに `address-rejected`（SSRF対策で接続しなかった）を加えた。送信本体（`MailProbe`）は MailKit を直接使い、②の送信器・有効設定を変えない。
+  - SSRF：`MailEndpointGuard`（9章）をテスト送信と、②の送信器の**DBの有効設定での製品経路**の両方に入れた（名前解決後の全アドレスを検査・検査したIPへ接続・SNIと証明書検証はホスト名）。環境変数の設定での送信（現行どおり）は変えていない。
+  - 改訂の状態：新しい候補の保存で、有効・直前以外の `Draft`／`Verified` を `Superseded` にする。切替で押し出された旧の直前も `Superseded`。有効・直前は `Verified` のまま（巻き戻しで再検証しない）。
+  - 検証（ローカル・合成のみ）：`Sem.MailSettings.Checks`（合成認証ホスト・一時SQLite・使い捨て鍵・loopbackの偽SMTP 2台・合成の名前解決表。項目は接続契約の「検証」）、既存の `Sem.Mail.Checks`・`Sem.Authentication.Checks`・`Sem.Hosting.Checks`・`Sem.Storage.Checks`・`Sem.PrivilegedSetup.Checks`・`Sem.EmailChange.Checks`・`Sem.Notification.Checks` と静的検査の回帰。パスキーの実暗号検証・TLS経路・実SMTP・実メール・CI・人の受入は未実施。
 - 実メールが必要な確認（**すべて利用者作業**）：Brevo 等での実到達、迷惑メール判定、SPF／DKIM／DMARC、差出人名の受信側表示（文字化けしないこと）、実配置での切替と巻き戻し。結果は台帳へ「実機・人の受入」として記録し、合成検査と混ぜない。
 
 ## 11. 利用者に確認したい点

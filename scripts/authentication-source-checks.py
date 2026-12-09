@@ -2378,8 +2378,9 @@ assert "post('passkey-options',{}" in _el_hint and 'mediation' not in _el_hint a
 assert 'else if($(\'#login-notice\'))startConditional();else startLogin();' in _el_ui and "!supported()||autoUsed||!hintGet()" in _el_ui  # 通知表示中・非対応・目印なしでは自動しない
 assert all(w in _el_br for w in ("目印なしではパスキー確認を自動で始めず","目印ありの再訪で空本文optionsと通常のget","自動確認の取消（タイムアウト含む）","自動確認のサーバー拒否は固定文言","同じ表示で自動確認を繰り返さない","optionsが429なら固定文言","ログアウトで目印を消し","localStorageが使えない環境","端末保存は固定の目印1件だけ","__keepHint")), '自動確認のブラウザー検査の網羅'
 
+import re as _re_mail
 # メール設定のWeb UI化 ②（docs/runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md 10章②）：送信器の動的化。読み先は「DBの有効設定→環境変数 SEM_MAIL_*→NotConfigured」。
-# DBの表は読むだけ（行を書く経路は③のAPI）。秘密は保護済みのバイト列を送信のたびに復号するだけで、ログ・出力・例外へ出さない。
+# 送信器はDBの表を読むだけ（行を書く経路は③のAPI）。秘密は保護済みのバイト列を送信のたびに復号するだけで、ログ・出力・例外へ出さない。
 _mail=root/'src/Sem.Authentication/Mail'
 _cfg=(_mail/'ConfiguredEmailSender.cs').read_text(); _smtp=(_mail/'SmtpEmailSender.cs').read_text(); _mdi=(_mail/'MailServiceCollectionExtensions.cs').read_text()
 _hmail=(root/'src/Sem.Hosting/HostOperator.Mail.cs').read_text()
@@ -2404,8 +2405,39 @@ assert program.count('ConfiguredEmailSender.EnvironmentIgnoredNotice') == 1 and 
 for source in (root/'src').rglob('*.cs'):
     text=source.read_text(); path=str(source)
     if '/Sem.Storage/' in path: continue
-    assert 'MailSettingsRevision' not in text or path.endswith('/Sem.Authentication/Mail/ConfiguredEmailSender.cs'), source  # 改訂を読むのは送信器だけ
-    assert ('MailSettingsState' not in text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs')), source
+    # 改訂・状態の表に触れるのは送信器（読むだけ）・運用者コマンドの事前確認（読むだけ）・③の設定API（MailSettingsService。書込みはここだけ）。
+    assert not _re_mail.search(r'\bMailSettingsRevisions?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Authentication/MailSettingsService.cs')), source
+    assert not _re_mail.search(r'\bMailSettingsStates?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs','/Sem.Authentication/MailSettingsService.cs')), source
     assert 'not DisabledEmailSender' not in text and 'null or DisabledEmailSender)' not in text, source  # 型ではなく SemMail.IsAvailable で判定する
+
+# メール設定のWeb UI化 ③（10章③）：設定API。実認証モード（MapSemNativeAuthentication）だけ・全体管理者以外は404・候補保存／切替／巻き戻しは再認証（UV）・
+# BEGIN IMMEDIATE・expectedEpoch・冪等はAudits.Id・パスワードはData Protection（SEM.MailSettings.v1）で保護したBLOBだけ・監査とログへ値を書かない・SSRF対策。
+_ms_svc=(root/'src/Sem.Authentication/MailSettingsService.cs').read_text(); _ms_ep=(root/'src/Sem.Authentication/MailSettingsEndpoints.cs').read_text()
+_ms_probe=(_mail/'MailSettingsProbe.cs').read_text()
+assert '"/api/admin/mail-settings/{action}"' in _ms_ep and 'RequireRateLimiting(AdminMailSettingsPolicy)' in pipeline and '"sem-admin-mail-settings"' in pipeline and 'AddScoped<MailSettingsService>' in pipeline
+assert pipeline.index('MailSettingsEndpoints.Route') > pipeline.index('MapSemNativeAuthentication') and 'MailSettings' not in program.replace('ConfiguredEmailSender','')  # 製品Program.csは固有の配線を持たない（demoでは登録されない）
+assert 'MailProbeOverride' not in pipeline and 'internal sealed class MailProbeOverride' in _ms_probe  # 検査用の差し込み口は internal・製品は登録しない
+for source in (root/'src').rglob('*.cs'):
+    if '/obj/' in str(source) or '/bin/' in str(source): continue
+    assert 'new MailProbeOverride' not in source.read_text(), source  # 製品コードは差し込み口を作らない（testsだけ）
+assert 'MailSettingsStatus.Forbidden => (StatusCodes.Status404NotFound' in _ms_ep and 'LimitedSession.PresentAsync' in _ms_ep and 'Status403Forbidden' in _ms_ep  # 非管理者は404・限定セッションは403
+assert _ms_ep.index('SessionAsync(context, Diagnose, service)') < _ms_ep.index('MailSettingsRules.ParseDraft(root)') and 'JsonPostBoundary.ReadAsync(context, settings, antiforgery, bodyLimit, Diagnose)' in _ms_ep  # 権限を入力検査より先に・CSRF／Origin／本文上限の共通境界
+assert 'CacheControl = "no-store"' in _ms_ep and 'password' not in _ms_ep.split('static object RevisionBody',1)[1].split('};',1)[0].replace('passwordSet','')  # no-store・応答にパスワードを含めない（有無だけ）
+assert _ms_svc.count('BeginTransaction(deferred: false)') == 1 and 'x.Epoch == expected' in _ms_svc and '"expectedEpoch"' in _ms_svc  # 書込みはIMMEDIATE・Epochの条件付き更新
+assert 'ConsumeReauthAsync(s, MailSettingsPurpose.Draft' in _ms_svc and 'ConsumeReauthAsync(s, purpose' in _ms_svc and 'verified.UserVerified' in _ms_svc and 'PasskeySignInAsync' not in _ms_svc  # 候補保存・切替・巻き戻しは再認証（UV・本人一致）。セッションは発行しない
+assert 'ConsumeReauthAsync' not in _ms_svc.split('TestSendAsync(AccountPasskeySession',1)[1].split('// ---- 4.',1)[0]  # テスト送信・検証は再認証を要求しない（設計4.2）
+assert 'r.State != "Verified" || r.VerifiedAt is null' in _ms_svc and 'Options.ActivationWindow' in _ms_svc and '"verification-expired"' in _ms_svc  # 未検証・検証から30分を過ぎた候補は切り替えない
+assert 'protection.CreateProtector(ConfiguredEmailSender.ProtectionPurpose)' in _ms_svc and 'protector.Protect(plain)' in _ms_svc and 'CryptographicOperations.ZeroMemory' in _ms_svc  # パスワードは目的 SEM.MailSettings.v1 で保護したBLOBだけ
+assert 'IdempotencyPrefix = "msa:"' in _ms_svc and 'Id = key, ActorId = s.UserId' in _ms_svc  # 冪等キーはAudits.Id（migrationなし）
+for _m in _ms_svc.split('new Audit {')[1:]:
+    _a=_m.split('});',1)[0].replace('ChangedFields(active, input)','')
+    assert not any(w in _a for w in ('Host','Username','Password','FromAddress','FromDisplayName','Email','email','oken')), _a  # 監査へ値を書かない（項目名と結果コードだけ）
+assert 'ILogger' not in _ms_svc and 'Console.' not in _ms_svc and 'ILogger' not in _ms_probe and 'Console.' not in _ms_probe  # サービス・送信本体はログを出さない
+assert 'IPAddress.TryParse(host, out _)) throw new MailAddressBlockedException()' in _ms_probe and 'addresses.Any(a => !Allows(a, allowLoopback))' in _ms_probe and 'ConnectAsync(socket, target.Host' in _ms_probe  # IPリテラル拒否・全アドレス検査・検査したIPへ接続（SNIはホスト名）
+assert 'ServerCertificateValidationCallback' not in _ms_probe and 'CheckCertificateRevocation' not in _ms_probe  # 証明書検証を緩めない
+assert 'connect: MailEndpointGuard.ConnectAsync' in _cfg  # 有効設定での送信（製品の経路）も接続先を検査する
+assert 'MailboxAddress(target.FromDisplayName, target.FromAddress)' in _ms_probe and 'message.To.Add(MailboxAddress.Parse(mail.Recipient))' in _ms_probe  # 差出人は MimeKit で符号化
+assert 'Select(u => u.Email).SingleOrDefaultAsync(ct)' in _ms_svc and '"operationId", "revisionId")' in _ms_ep  # テスト送信の宛先は入力から受けない（操作者本人のアドレスをDBから取る）
+assert 'dotnet run --project tests/Sem.MailSettings.Checks -c Release' in workflow
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

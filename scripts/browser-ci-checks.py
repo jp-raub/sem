@@ -37,7 +37,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('upload-artifact', head)
         runs = re.findall(r'dotnet run --project (tests/Sem\.[A-Za-z.]+\.Checks) -c Release', head)
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 31)  # WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加
+        self.assertEqual(len(runs), 32)  # WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 if 'dotnet run --project' in stage:
