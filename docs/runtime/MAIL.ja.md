@@ -5,7 +5,7 @@
 ## 現在の範囲
 
 - 送信抽象 `ISemEmailSender`（`src/Sem.Authentication/Mail/`）。結果は `Accepted`／`NotConfigured`／`TransientFailure`／`PermanentFailure`。`Accepted` は送信側サーバーの受理だけで、受信・閲覧・exactly-onceは保証しない。
-- 設定の読み先（[MAIL-SETTINGS-WEB-DESIGN](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章②）：**DBの有効設定**（表 `MailSettingsState` が指す検証済みの改訂）→無ければ**環境変数**（`MailSettings`、下の設定キー）→無ければ `NotConfigured`。値は診断・ログ・例外へ出さない。DBの行を作る経路（設定API・画面）はまだ無い（③④）。
+- 設定の読み先（[MAIL-SETTINGS-WEB-DESIGN](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章②）：**DBの有効設定**（表 `MailSettingsState` が指す検証済みの改訂）→無ければ**環境変数**（`MailSettings`、下の設定キー）→無ければ `NotConfigured`。値は診断・ログ・例外へ出さない。DBの行を作る経路は設定API（③。[MAIL-SETTINGS-API](MAIL-SETTINGS-API.ja.md)）だけで、画面（④）はまだ無い。DBの有効設定で送るときは接続先アドレスを検査する（名前解決後の全アドレスが公開アドレスであること・検査したIPへ接続。`MailEndpointGuard`）。
 - 送信器は `ConfiguredEmailSender` を常に登録する。DBに有効設定が無い間は、環境変数があれば現行と同じ `SmtpEmailSender`（MailKit 4.18.2、タイムアウト15秒）で送り、無ければ常に `NotConfigured`（従来の `DisabledEmailSender` と同じ）。業務側の「メールを使えるか」は `SemMail.IsAvailable`（環境変数がある、またはDBに有効設定がある）。
 - DBの有効設定では、差出人名つき（`MailboxAddress(名前, アドレス)` で符号化。改行・制御文字の名前は送らない）で送り、パスワードは Data Protection（目的 `SEM.MailSettings.v1`）で保護済みの値を送信のたびに復号する。状態表の `Epoch`・有効改訂IDが変われば次の送信から読み直す（再起動不要）。有効設定が使えない（未検証・復号できない・値の不正）ときは環境変数へ戻らず `NotConfigured`。
 - DBの有効設定と `SEM_MAIL_*` の両方があればDBを使い、起動時に固定語 `SEM_MAIL_ENV_IGNORED` を1行だけ出す（値は出さない）。運用者コマンド（`setup-privileged`・緊急復旧）も同じ読み先で、どちらも無ければ従来どおり `mail-not-configured`。
@@ -33,4 +33,4 @@
 - パスワードファイルは所有者のみ読み取り可（0600）にすることを推奨する（実行時の強制はしていない）。
 - 再試行規則と、各WPでの用途別アウトボックス利用（既存の `EmailChangeMails` 等）は各WPで扱う。
 - 登録・解除メール（WP25 PR⑩。`BusinessNotifications` を `NotificationWorker` が送る）もこの送信口を使う。再試行・期限・未設定時の扱いは [登録・解除メールの接続](../ui/BUSINESS-MAIL-CONNECTION.ja.md)。
-- メール設定のWeb UI化（環境変数の廃止を含む）の設計：[MAIL-SETTINGS-WEB-DESIGN](MAIL-SETTINGS-WEB-DESIGN.ja.md)。①表の追加・②送信器の動的化は実装済み。設定API（③）・画面（④）・特権設定への組込み（⑤）・環境変数の警告と廃止（⑥⑦）は未実装。
+- メール設定のWeb UI化（環境変数の廃止を含む）の設計：[MAIL-SETTINGS-WEB-DESIGN](MAIL-SETTINGS-WEB-DESIGN.ja.md)。①表の追加・②送信器の動的化・③設定API（[MAIL-SETTINGS-API](MAIL-SETTINGS-API.ja.md)）は実装済み。画面（④）・特権設定への組込み（⑤）・環境変数の警告と廃止（⑥⑦）は未実装。
