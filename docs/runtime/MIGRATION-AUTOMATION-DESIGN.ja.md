@@ -1,6 +1,6 @@
 # migrationの自動適用と、保留時のWeb実行：設計案
 
-**状態：承認済み（QMIG1〜12 は既定どおり）。実装中（8章。②④まで）。** 本文は設計時点の記述で、1章の【事実】は作成時点のコードを指す。実DB・鍵・volume・NASには触れていない。
+**状態：承認済み（QMIG1〜12 は既定どおり）。実装中（8章。②③④まで）。** 本文は設計時点の記述で、1章の【事実】は作成時点のコードを指す。実DB・鍵・volume・NASには触れていない。
 
 凡例：**【事実】**＝読んだコード・文書で確認した内容（根拠のファイル・行。行番号は作成時点の `origin/main` 9508fb6）。**【推測】**＝未確認の見立て。**【判断】**＝利用者の承認が要る点（6章の QMIGx）。
 
@@ -312,10 +312,11 @@
 | ① 分類台帳と静的検査 | マージ済み（#358） | [FOUNDATION](../storage/FOUNDATION.ja.md) の「migration分類台帳」 |
 | ② 適用コア | マージ済み（#360。`src/Sem.Hosting/MigrationApplier.cs`。台帳の埋め込み、`pre-migrate-*` の認識、`migration-status.json`、標準エラーの固定語、失敗・クラッシュ注入の検査） | [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) |
 | ④ CLI | **実装**（`src/Sem.Hosting/HostOperator.ApplyMigrations.cs`。`--host-operator apply-migrations --check｜--confirm`。処理は②のコア。`Program.cs` は既存の `--host-operator` 分岐のまま変えていない） | 8.1 |
-| ③ 起動統合・⑤ Web・⑥ sem-cd | 未着手 | — |
+| ③ 起動統合 | **実装**（`src/Sem.Hosting/MigrationStartup.cs`＝判定と自動の経路、`src/Sem.Web/Runtime/MaintenanceHost.cs`＝メンテナンスホスト、`Program.cs` から呼ぶ） | 8.2 |
+| ⑤ Web・⑥ sem-cd | 未着手（⑥は別PRで並行） | — |
 
-- ②④の検証は合成DB・合成鍵のローカル実行だけ。CI・実機・実DB・実volume・人の受入は未実施。
-- 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、保留（`held reason=manual`）になる。④の `--confirm`（運用者の明示の指示）なら、この保留を越えて適用できる。
+- ②③④の検証は合成DB・合成鍵・合成配置のローカル実行だけ。CI・実機・実DB・実volume・sem-cd との結合・人の受入は未実施。
+- 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、未適用のmigrationがあれば保留（`held reason=manual`）のメンテナンスホストになる。④の `--confirm`（運用者の明示の指示）なら、この保留を越えて適用できる。
 
 ### 8.1 使い方：`--host-operator apply-migrations`（④・W4）
 
@@ -345,3 +346,38 @@
 
 - 出力は固定語・migration ID・件数・バックアップ名・実行IDだけ。パス・環境変数の値・例外本文・秘密・利用者情報を出さない（標準エラーには②の `SEM_MIGRATION_*` の1行も出る）。
 - 監査は適用後DBの `MigrationApplied`（ActorId `host-operator`、`trigger=cli`）。状態は `data/migration-status.json`。
+
+### 8.2 起動統合（③）：起動時の挙動と運用
+
+明示の実認証モード（`SEM_APPLICATION_MODE=authenticated`）の起動時だけ、`Program.cs` が設定の読込の後・通常の起動時検証（`ProductStorage.OpenAsync`）の前に判定する。**demo は何も変わらない**（判定もメンテナンスホストも通らない）。
+
+| 判定（②の `AssessAsync`） | 起動 | `/health/ready` | 標準エラー |
+|---|---|---|---|
+| `up-to-date` | 従来どおり通常起動 | 200 `mock-ui-ready`（従来どおり） | なし |
+| `auto`（台帳で未適用分が全て `auto`、かつ 2.2 の条件） | メンテナンスホストを立て、自動の経路（`trigger=auto`）で適用。成功したらメンテナンスホストを止め、**同じプロセス**で通常起動（起動時検証を含む）へ進む | 適用中は 503 `migration-applying`。成功後は通常どおり | `SEM_MIGRATION_APPLIED count=<n> backup=<pre-migrate-名>` |
+| `held`（`manual`・`backup-not-configured` など） | メンテナンスホストのまま生存（自動では適用しない。中断の痕跡があれば退避の戻しだけ行う） | 503 `migration-held` | `SEM_MIGRATION_HELD reason=<語> pending=<n>` |
+| 適用の失敗 | メンテナンスホストのまま生存（原DBは不変。次の起動は `previous-failed` で保留） | 503 `migration-failed` | `SEM_MIGRATION_FAILED stage=<語> rollback=<complete\|incomplete>` |
+| `refused`（`downgrade`・`unknown-history`・`integrity-failed`・`schema-mismatch`・`rollback-failed` など） | メンテナンスホストのまま生存（Web実行は出さない） | 503 `migration-refused` | `SEM_MIGRATION_REFUSED reason=<語>` |
+| 配置の誤り（`symlink`・`database-missing`）・`busy`（稼働中） | **従来どおり**起動を拒否して終了（終了コード1） | — | `SEM_PRODUCT_STARTUP_REJECTED` |
+
+- **`SEM_PRODUCT_STARTUP_REJECTED` との関係**：設定の誤り・配置の誤り・稼働中（lease を取れない）・未適用なしで起動時検証に失敗、は従来どおり終了コード1で終わる。**変わるのは「未適用のmigrationがある」場合だけ**で、以前は起動時検証の完全一致で拒否・終了していたものが、メンテナンスホストとして生存する（終了・再起動の繰り返しで `startup-*` が積み上がらない）。メンテナンスホストは生存中 `sem.runtime.lock` を保持するので、運用者コマンド（`apply-migrations` など）は `busy` になる（8.1 の手順どおり、アプリを止めてから実行する）。
+- **refused（設計 3.4）**：プロセスは落とさず 503 `migration-refused` で生存する。sem-cd は `failed-after-start` と同じ扱い（`blocked=true`・人の確認。⑥で実装）。⑥の前の sem-cd はヘルス待ちの上限で `failed-after-start` になる（旧イメージへ自動では戻さない方針は同じ）。
+- **メンテナンスホスト**（`MaintenanceHost.cs`。設計 3.3・5.2）：通常のサービス登録（認証・業務API・ワーカー・静的配信）をせず、既存の認証パイプラインを読み込まない別の最小ホスト。応答は `/health/live` 200、`/health/ready` 503 `{"status":"migration-*"}`（クエリの照合は従来どおり）、`/api/version` は従来どおり、`/api/**` と画面以外のメソッドは 503 `{"reason":"maintenance"}`（`Retry-After: 30`）、それ以外の画面は 503 の**汎用メンテナンス画面**（固定文1枚：「メンテナンス中です／しばらくお待ちください。時間をおいて再読み込みしてください。」。scriptなし・状態・理由・migration名・パス・例外本文を出さない。QMIG9）。ログは出さない（実認証モードと同じ）。`wwwroot` は変えていない。管理者向けの保留画面・Webからの実行（4章）は⑤。
+- **検査用の台帳差し替え**：`MigrationStartup.LedgerOverride`／`StageHook` は `internal`（`Sem.Hosting.Checks` だけが見える）。製品は埋め込みの台帳だけを使う。
+
+運用（利用者作業。実機の確認は未実施）：
+
+1. 新しいイメージの起動後、`/health/ready` の `status` とコンテナログの `SEM_MIGRATION_*`／`SEM_PRODUCT_STARTUP_REJECTED` の行を見る。
+2. `migration-held`：`sudo sem-cd pause` → アプリを止める → 8.1 の `apply-migrations --check`／`--confirm` → アプリを起動（同じイメージ。今度は `up-to-date` で通常起動）→ `/health/ready` が 200 → `sudo sem-cd resume`。`reason=backup-not-configured` なら先に `SEM_BACKUP_DIRECTORY` を設定する（QMIG10）。
+3. `migration-failed`：原DBは適用前のまま。状態ファイル `data/migration-status.json` の `stage` と適用前バックアップ名を記録し、原因を確かめてから 2 と同じ手順（`--confirm` は `previous-failed` を越える）。戻すときは旧イメージで `restore-backup --confirm <pre-migrate-名>`。
+4. `migration-refused`：適用しない。`downgrade` は新しいイメージへ戻す、`rollback-failed` はDB・作業領域を人が確かめてから状態ファイルを退避する（[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 4章）。
+
+検証（③）：
+
+| 区分 | 内容 | 状態 |
+|---|---|---|
+| ローカル | `dotnet run --project tests/Sem.Hosting.Checks -c Release`（`MigrationStartupChecks.cs`：最新＝通常起動・判定は何も書かない、製品の台帳で `held`・自動の経路でも適用しない・lease 保持中の2つ目は拒否、合成の台帳で `applying`→適用→通常、バックアップ先なし＝`held`、失敗注入＝`failed`→次は `held`、クラッシュ注入→`held`・退避の戻し、ダウングレード・未知履歴＝`refused`、DBなし・リンク＝従来どおり拒否、出力に秘密・パスなし） | 実施 |
+| ローカル | `scripts/migration-startup-browser.cjs`（実製品ホスト：demo 不変、前版DBで 503 `migration-held` の汎用画面のまま生存・2つ目の起動は `SEM_PRODUCT_STARTUP_REJECTED`、ダウングレードで 503 `migration-refused` のまま生存、DBなしは終了コード1、適用後の配置は通常起動。合成ホスト（`Sem.Hosting.Checks --migration-startup-host`、製品と同じ `MaintenanceHost.cs`）：503 `migration-applying` の画面→適用→同じプロセス・同じURLで通常へ。画面は幅320〜1440×明暗・scriptなし・外部通信0）。root で実行すると製品はバックアップを拒否するので、保留の理由は `backup-unavailable`（非rootでは `manual`） | 実施（ローカルは root） |
+| ローカル | `scripts/storage-source-checks.py`・`authentication-source-checks.py`・`browser-ci-checks.py`・`mock-checks.py`、既存の実製品の集中検査の回帰 | 実施 |
+| CI・実機・実DB・実volume・sem-cd との結合・人の受入 | — | 未実施 |
+

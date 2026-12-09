@@ -12,7 +12,7 @@ using Sem.Hosting;
 using Sem.Web.Data;
 
 // migration自動適用の設計 PR②「適用コア」（MigrationApplier）の検査。docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 3章・5.1②。
-// 合成の一時ディレクトリ・合成DB（前版まで適用）・合成鍵だけを使い、実DB・鍵・volumeには触れない。起動経路（Program.cs）は未接続。
+// 合成の一時ディレクトリ・合成DB（前版まで適用）・合成鍵だけを使い、実DB・鍵・volumeには触れない。起動時の判定（PR③）は MigrationStartupChecks.cs。
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 static partial class MigrationApplierChecks
 {
@@ -57,8 +57,9 @@ static partial class MigrationApplierChecks
             await Holds();
             await Busy();
             await CliCommand(); // PR④：--host-operator apply-migrations（ApplyMigrationsCliChecks.cs）
+            await StartupIntegration(); // PR③：起動時の判定（MigrationStartupChecks.cs）
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
-        Console.WriteLine($"migration適用コア・CLI {checks}検査: 成功（合成DB／鍵のみ。起動経路は未接続）");
+        Console.WriteLine($"migration適用コア・CLI・起動統合 {checks}検査: 成功（合成DB／鍵のみ）");
     }
 
     // ---- 合成の配置 ------------------------------------------------------------------------------------------------
