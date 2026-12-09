@@ -109,9 +109,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'PROXY_UI', 'PROXY_UI_REGISTER', 'PROXY_UI_ANSWERS', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'MANUAL_NOTIFY', 'BACKUP_SCREEN', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'PROXY_UI', 'PROXY_UI_REGISTER', 'PROXY_UI_ANSWERS', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'MANUAL_NOTIFY', 'BACKUP_SCREEN', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH', 'MAIL_SETTINGS'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 38)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 39)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -221,6 +221,19 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_MANUAL_NOTIFY'), 1)
         self.assertNotIn('SEM_FOCUSED_MANUAL_NOTIFY', self.job_main + self.job_progress + self.job_events)
+
+    def test_focused_mail_settings_stage_bounded(self):
+        # メール送信設定の管理画面（MAIL-SETTINGS-WEB-DESIGN 10章④）は acceptance-browser-focused の専用stepで実行し、個別の上限（3分。ローカル実測は約1分）を持つ。
+        # 合成認証ホスト（偽SMTP・合成の名前解決表）と仮想認証器を使い、実SMTP・実メールには接続しない。ジョブ全体の上限（30分）は変えない。
+        stage = self.job_focused.split("      - name: メール送信設定の管理画面（#/admin/mail", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_MAIL_SETTINGS: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn('SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_focused.count('SEM_FOCUSED_MAIL_SETTINGS'), 1)
+        self.assertNotIn('SEM_FOCUSED_MAIL_SETTINGS', self.job_main + self.job_progress + self.job_events)
+        self.assertIn('    timeout-minutes: 30\n', self.job_focused)
 
     def test_migration_startup_stage_bounded(self):
         # migration起動統合（自動適用の設計 PR③）は acceptance-browser-focused の専用stepで実行し、個別の上限（3分。ローカル実測は約35秒）を持つ。合成ホストは tests の Sem.Hosting.Checks を発行して使う。

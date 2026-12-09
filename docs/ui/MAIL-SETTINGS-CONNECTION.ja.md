@@ -1,0 +1,48 @@
+# メール送信設定の管理画面の接続（#/admin/mail）
+
+要件の正本はNotionの要件・整合性・テスト観点。設計は [メール設定のWeb UI化](../runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md)（10章④）、APIの契約は [メール送信設定API](../runtime/MAIL-SETTINGS-API.ja.md)（③）。ここには画面の接続範囲、状態、検証の範囲だけを置く。固定mock（`wwwroot` の171資産）は変更しない。
+
+## 接続した範囲
+
+- **全体管理者だけの画面 `#/admin/mail`**。固定mockに該当画面は無いため、mockの既存DOM（breadcrumb・`panel`・`notice`・`form-grid`・`compact-caption`・`field-status`・`actions`・`badge`・`button.primary`）だけで構成する（`setup-view.js` と同じ方針。CSSは足さない）。
+- `ProductUI/mail-settings-view.js`（新規。`window.SemMailSettingsView`）。`authentication.js` が通常セッションの確認後に `#/admin/mail` をこのビューへ振り分ける（`SemAccountView` と同じ位置）。全体管理者以外は権限の案内だけでAPIを呼ばない。別の `.html` は作らない（migration自動適用の保留画面 `migration-view.html` はメンテナンスホスト専用で、通常ホストの画面は既存の `index.html` へ製品側JSを足す方式）。
+- 呼ぶAPIは `/api/admin/mail-settings/{state,reauth-options,draft,test-send,verify,activate,rollback}` だけ。配布は既存の許可リスト（`Program.cs`）。**実認証モードだけ**で `/assets/mail-settings-view.js` を配り、demo配置では新JSもAPIも有効にならない。
+- 画面の入口（サービス管理 `#/admin/users` への項。QMAIL11）は**まだ足していない**。メニューは固定mockと同一であることを検査しているため、入口の足し方は別に決める。当面は検証メールのリンクと直接のURL。初期設定の限定セッション（QMAIL1）・特権設定への組込み（⑤）にも触れていない。
+
+## 画面（区画と `data-state`）
+
+|区画|`data-state`|内容|
+|---|---|---|
+|`#mail-current`（現在の設定と履歴）|`loading`／`unset`／`env`／`active`／`error`|未設定は「設定がありません」、環境変数は「値は表示しない」と明記。有効な設定はホスト・ポートと接続方式・ユーザー名（応答の伏せ字）・パスワード「設定済み（表示しません）」・差出人・最終切替の日時と操作者の表示名・epoch。直前の設定（履歴）を並べる。読込失敗・形式違いは `error`（未設定・有効のどちらにも見せない）|
+|`#mail-form`（候補の編集）|—|ホスト・ポート（587／465／2525）・接続方式（STARTTLS／暗黙のTLS。平文は選べない）・ユーザー名・パスワード（`type=password`・`autocomplete=new-password`）・差出人アドレス・差出人名。保存でパスキー再認証。パスワードは入力するだけで、保存後に欄を空にし、表示も保存済みの確認もできない。ユーザー名ありでパスワード空欄＝有効な設定から引き継ぐ。保存済みのユーザー名は伏せ字のため入力欄へ戻さない（必要なら入れ直し）|
+|`#mail-candidate`（テスト送信と確認）|`none`／`draft`／`sent`／`verified`／`expired`|候補の内容・状態バッジ。テスト送信は宛先の入力欄が無く、操作者本人（伏せ表示）にだけ送る。結果は固定の結果コードを日本語にして `#mail-test-result` に表示し、受理以外は「確認メールは送られていない」と明記。検証リンクから開いた場合は `#mail-verify-box` と確認ボタンを出す|
+|`#mail-switch`（切り替え）|`loading`／`blocked`／`ready`|確認済みで30分以内の候補があるときだけ有効。再認証＋`expectedEpoch`|
+|`#mail-rollback`（直前の設定へ戻す）|`loading`／`none`／`ready`／`confirm`|直前があるときだけ入口を出す。「戻す…」→確認表示（戻す内容を表示）→「戻す（パスキーで確認）」／「やめる」|
+|`#mail-status`|`info`／`ok`／`error`|操作の進行・結果。エラーは `role=alert`|
+
+## 操作の取り扱い
+
+- **再認証**：候補保存（`draft`）・切替（`activate`）・巻き戻し（`rollback`）は、`reauth-options`（用途つき）→`navigator.credentials.get`（UV必須のoptions）→本体の順。assertionは本体の本文にだけ入れ、保持しない。パスキー非対応の環境では操作を無効にして理由を表示する。
+- **operationId**：操作ごとに `crypto.randomUUID()`。通信そのものの失敗（結果不明）は成功にせず、同じ本文（同じ `operationId`）を保持して「同じ操作をもう一度送る」を出す。再送は再認証を重ねず、サーバーが元の結果を返す。入力欄を編集すると保持を捨てる。
+- **expectedEpoch**：切替・巻き戻しは、画面が読んだ時点の `epoch` を送る。409（`expectedEpoch`）なら最新の状態を取り直し、確認表示を閉じて「他の操作で更新されています」を表示する。`operationId` の409・未確認・期限切れなども固定の日本語へ写し、状態を取り直す。
+- **二重クリック**：実行中（`busy`）は全ボタンを無効にし、POSTは1回だけ。
+- **検証リンク**（`#/admin/mail?revision=…&verify=…`）：受け取った時点で `history.replaceState` でURLから消し、トークンはクロージャのメモリだけで扱う。リンクを開いただけでは `verify` を呼ばず、ボタン操作でだけ呼ぶ。テスト送信した本人以外・期限切れ・使用済みは同じ固定文で拒否し、リンクを画面から消す（429だけ再試行可）。
+- **エラー表示**：HTTP状態・固定の結果コード（`code`）から画面側の日本語へ写す。サーバーの本文・入力値・SMTP応答・解決したIPは表示しない。応答の形式（キー・型・値域）が違えば成功にせず「形式を確認できませんでした」を表示する。
+- **フォーカス復帰・定期読取**：このビューの表示中は `authentication.js` の再読込を止め（`SemMailSettingsView.active()`）、入力中の内容を消さない。手動の「最新の状態に更新」だけがサーバーの状態を取り直す。離脱・ログアウト・`pagehide` で状態を破棄する。
+- **localStorage／sessionStorage・console・innerHTML は使わない**（動的な文字列は `textContent` だけ）。パスワード・検証トークン・credentialをDOM・URL・console・保存領域へ残さない。
+
+## mockとの意図した差分
+
+- 固定mockに画面が無いため、既存のクラス名・部品だけで構成した（新しいCSSは無い）。デモ表記・模擬の段階送り・ダミー値は使わない。
+- `/about`・ログインのヘルプの文言は変えていない。
+
+## 検証
+
+- 集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（`SEM_FOCUSED_MAIL_SETTINGS=1`。`product-authentication-browser.cjs` から呼ぶ。CIは `acceptance-browser-focused` の専用step）。合成認証ホスト（`tests/Sem.Authentication.Fixture` の `SEM_MAIL_SETTINGS_FIXTURE=1`。合成の全体管理者2人・一般1人、loopbackの偽SMTP 3台、合成の名前解決表、テスト送信の差し込み口 `MailProbeOverride`＝internal・検査projectだけが登録）と、Chromiumの仮想認証器（CDP WebAuthn）で、再認証の実暗号検証を含めて確認する。確認する流れ：配布の許可リスト・demoでは無効・未ログイン401／一般利用者は案内だけでAPI不呼出し・404／未設定の表示／必須の検査とIPリテラル拒否／候補A保存（再認証・operationId）／テスト送信（二重クリックでPOST1回・宛先は本人だけ・本文に宛先なし・偽SMTPへ入力した認証情報で接続）／検証リンク（URL・DOMからトークンを消す・開いただけでは確認しない・他の管理者は確認できない・本人はボタンで確認・一回限り）／切替A／候補B（パスワード引き継ぎ）→検証→切替／B停止→Aへ巻き戻し／古い画面は409で最新を表示／結果コード（宛先拒否・内部アドレス拒否）／通信断の再送（同じoperationId・偽SMTPへは1通）／形式違いの応答／幅320〜1440×明暗の横はみ出しなし／パスワード・トークンが応答・URL・DOM・consoleに無いこと・外部通信0・例外0。
+- 静的検査：`authentication-source-checks.py`（配布・JS境界・fixture・workflow）、`browser-ci-checks.py`（CIの割当・個別timeout）、`mock-checks.py`（固定mock171資産）。
+
+## 未接続・確認できていないこと
+
+- **偽SMTPは平文**。TLS経路（STARTTLS・暗黙のTLS・証明書検証）、実SMTP・実メールの到達・迷惑メール判定・SPF／DKIM／DMARC・差出人名の受信側表示、実配置での切替・巻き戻し、実機（実際の端末・OS標準のパスキーUI）、人の受入は未確認（利用者作業）。
+- 巻き戻し後に「Aで実際に送れる」ことは、この画面の検査では確認していない（送信器は `Sem.MailSettings.Checks` の演習で確認。画面の検査は偽SMTPが停止していても戻せることまで）。
+- 入口（サービス管理の項）・初期設定の限定セッション（QMAIL1）・特権設定への組込みは含まない。
