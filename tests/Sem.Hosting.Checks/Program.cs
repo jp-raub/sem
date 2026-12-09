@@ -15,6 +15,8 @@ string Hash(string file){using var stream=File.OpenRead(file);return Convert.ToH
 if(!OperatingSystem.IsLinux())throw new Exception("Linuxの隔離環境で実行してください");
 // migration起動統合（PR③）の集中検査用の合成ホスト（scripts/migration-startup-browser.cjs が起動する）。通常の検査は走らせない。
 if(args.Length==2&&args[0]=="--migration-startup-host"){Environment.ExitCode=await MigrationStartupHost.RunAsync(args[1],[]);return;}
+// 保留時のWeb（PR⑤）の集中検査用の合成ホスト（scripts/migration-web-browser.cjs が起動する）。通常の検査は走らせない。
+if(args.Length==2&&args[0]=="--migration-web-host"){Environment.ExitCode=await MigrationWebHost.RunAsync(args[1],[]);return;}
 var root=Path.Combine(Path.GetTempPath(),"sem-hosting-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
 try {
  var data=Path.Combine(root,"data");var keys=Path.Combine(data,"keys");var backup=Path.Combine(root,"backup");Directory.CreateDirectory(data);Directory.CreateDirectory(keys);Directory.CreateDirectory(backup);

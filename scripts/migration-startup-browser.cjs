@@ -42,10 +42,20 @@ async function maintenance(expected,label){
  check((await request('/health/live')).status===200,label+'：/health/live は 200');
  const version=await request('/api/version?probe='+probe);
  check(version.status===200&&JSON.parse(version.body).probe===probe&&JSON.parse(version.body).application==='SEM',label+'：/api/version は現状どおり');
- for(const [pathname,method] of [['/api/ui/events','GET'],['/api/auth/csrf','GET'],['/api/auth/login/options','POST'],['/api/maintenance/migrations','GET']]){
+ for(const [pathname,method] of [['/api/ui/events','GET'],['/api/auth/csrf','GET'],['/api/auth/login/options','POST']]){
   const r=await request(pathname,{method,body:method==='POST'?'{}':undefined});
   check(r.status===503&&r.body==='{"reason":"maintenance"}'&&r.headers['retry-after']==='30'&&/no-store/.test(r.headers['cache-control']),label+'：'+method+' '+pathname+' は 503 maintenance（Retry-After・no-store）');
  }
+ // 保留時のWeb（設計 5.1⑤）の管理者向けAPIは、管理者以外（ここでは未ログイン・平文HTTP）に存在を示さない＝本文なしの 404。
+ for(const pathname of ['/api/maintenance/migrations','/api/maintenance/csrf']){
+  const r=await request(pathname);
+  check(r.status===404&&r.body==='',label+'：GET '+pathname+' は管理者以外に 404（本文なし）');
+ }
+ // 実行APIは、管理者の確認より前の Origin 完全一致で止まる（403。状態・理由は示さない）。
+ const run=await request('/api/maintenance/migrations/runs',{method:'POST',body:'{}'});
+ check(run.status===403&&!/held|manual|refused|applying|\d{14}_/.test(run.body),label+'：Originのない実行の要求は 403（状態・理由なし）');
+ const view=await request('/assets/migration-view.js');
+ check(view.status===503&&!/migration|fetch\(/.test(view.body),label+'：保留画面のスクリプトは管理者以外に配らない');
  for(const pathname of ['/','/index.html','/about','/assets/authentication.js','/events/x']){
   const r=await request(pathname);
   check(r.status===503&&/^text\/html/.test(r.headers['content-type'])&&r.body.includes('メンテナンス中です')&&!/<script/i.test(r.body)&&/default-src 'none'/.test(r.headers['content-security-policy']||''),label+'：'+pathname+' は汎用メンテナンス画面（503・scriptなし・CSP）');

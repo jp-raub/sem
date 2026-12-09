@@ -191,7 +191,7 @@ sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定
 
 **保留（`migration-held`）からの復旧**（QMIG6：Web で適用しても sem-cd の `blocked` は**自動では解けない**。人が `acknowledge-failure` する）：
 
-1. 適用する。(a) 管理者が Web の保留画面から実行する（⑤の実装後。**特権管理者・全体管理者のみ**）か、(b) 運用者が `apply-migrations --check`→`--confirm`（7.2、設計 8.1）。適用前バックアップ `pre-migrate-*` が `/backup` に作られる。
+1. 適用する。(a) 管理者が Web の保留画面から実行する（⑤。**特権管理者・全体管理者のみ**。[MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)）か、(b) 運用者が `apply-migrations --check`→`--confirm`（7.2、設計 8.1）。適用前バックアップ `pre-migrate-*` が `/backup` に作られる。
 2. `/health/ready` が 200 になったことを確認する（`curl` が無いイメージなので、7.2 と同じく運用者が使う確認手順で）。
 3. `sudo sem-cd pause` → `sudo sem-cd acknowledge-failure`（`paused` のときだけ受け付ける）→ `sudo sem-cd resume`。`resume` だけでは `blocked` は解けない。
 4. 次の `tick` で、同じ候補は「更新なし」として扱われ、再実行されない。`cd-observe`（公開後照合）は保留中は `/health/ready` が200でないため失敗する。これは「準備できていない」を正しく示すので変えない。

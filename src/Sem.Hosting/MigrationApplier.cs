@@ -66,6 +66,13 @@ public sealed record MigrationResult(string State, string? Reason = null, string
     string? Backup = null, bool RollbackComplete = true, string? RunId = null);
 
 /// <summary>既定値は QMIG4（再作成する表10万行以下・DB 1GiB以下）。<see cref="RefuseRoot"/>は検査だけが外す。</summary>
+/// <summary>
+/// 状態ファイル <c>migration-status.json</c> の公開できる要約（Web の保留画面・実行API＝PR⑤が読む）。値は固定語・ID・件数・バックアップ名・UTC時刻だけで、
+/// パス・作業領域の名前・例外本文を持たない。<see cref="OperationId"/>は Web の受付の冪等キー（DBの外に残す。設計 4.3）。
+/// </summary>
+public sealed record MigrationStatusSummary(string? State, string? Stage, string? Reason, string? Backup, string? RunId, string? Trigger,
+    string? StartedAt, string? FinishedAt, int Attempts, string? Rollback, string? OperationId);
+
 public sealed record MigrationApplierOptions(TimeProvider? Clock = null, TextWriter? Error = null, bool RefuseRoot = true,
     long FreeSpaceMarginBytes = 64L * 1024 * 1024, long MaxRebuildRows = MigrationApplier.DefaultMaxRebuildRows, long MaxDatabaseBytes = MigrationApplier.DefaultMaxDatabaseBytes);
 
@@ -90,6 +97,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     /// <summary>自動適用の監査行の ActorId（個人ではない固定の識別子）。CLI は <see cref="HostEmergencyRecovery.ActorId"/>、Web は実行した管理者。</summary>
     public const string AutoActorId = "host-migration";
     const UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    static readonly Regex RunIdShape = new(@"^[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     static readonly Regex WorkName = new(@"^\.sem-migrate-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     static readonly string[] Sidecars = ["-wal", "-shm", "-journal"];
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal) { "backup", "prepare", "apply", "verify", "swap", "post-verify", "done" };
@@ -286,7 +294,16 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     /// <c>sem.runtime.lock</c> が取れなければ（稼働中・他の実行中）何も変えず busy。<paramref name="actorId"/>は Web の管理者ID（監査行の ActorId）。
     /// </summary>
     public async Task<MigrationResult> RunAsync(MigrationTrigger trigger, string? actorId = null, CancellationToken ct = default)
+        => await RunAsync(trigger, actorId, null, null, ct);
+
+    /// <summary>
+    /// <see cref="RunAsync(MigrationTrigger, string?, CancellationToken)"/> と同じ。Web の受付（PR⑤）は、受付時に返した <paramref name="runId"/>（32桁の16進）と
+    /// 冪等キー <paramref name="operationId"/> を状態ファイルへ残す（再送・別端末・再読込で同じ実行を示すため）。
+    /// </summary>
+    public async Task<MigrationResult> RunAsync(MigrationTrigger trigger, string? actorId, string? operationId, string? runId, CancellationToken ct = default)
     {
+        if (runId is not null && !RunIdShape.IsMatch(runId)) throw new ArgumentException("runId");
+        if (operationId is not null && !RunIdShape.IsMatch(operationId)) throw new ArgumentException("operationId");
         if (!OperatingSystem.IsLinux()) return Refuse("unsupported-platform", 0);
         var actor = trigger switch { MigrationTrigger.Auto => AutoActorId, MigrationTrigger.Cli => HostEmergencyRecovery.ActorId, _ => actorId };
         if (actor is null || actor.Length is < 1 or > 128) throw new ArgumentException("actor");
@@ -333,7 +350,8 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
 
             backupLock = BackupRunner.TryLock(Runner().CheckRoot());
             if (backupLock is null) return new("busy", Pending: a.Pending.Count);
-            return await ApplyAsync(trigger, actor, a.Pending.ToArray(), status, () => held, h => held = h, ct);
+            status.OperationId = operationId;
+            return await ApplyAsync(trigger, actor, a.Pending.ToArray(), status, () => held, h => held = h, runId, ct);
         } catch (SimulatedCrashException) {
             throw;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException) {
@@ -346,9 +364,9 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     }
 
     async Task<MigrationResult> ApplyAsync(MigrationTrigger trigger, string actor, string[] pending, StatusRecord status,
-        Func<StorageLease?> getLease, Action<StorageLease?> setLease, CancellationToken ct)
+        Func<StorageLease?> getLease, Action<StorageLease?> setLease, string? presetRunId, CancellationToken ct)
     {
-        var runId = Guid.NewGuid().ToString("N");
+        var runId = presetRunId ?? Guid.NewGuid().ToString("N");
         var work = Path.Combine(Data, WorkPrefix + runId);
         var stage = "backup"; string? preName = null;
         var moves = new List<(string From, string To)>();
@@ -530,9 +548,21 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
 
     internal sealed class StatusRecord
     {
-        public string? State, Stage, Reason, Backup, RunId, Trigger, StartedAt, FinishedAt, Work, Rollback;
+        public string? State, Stage, Reason, Backup, RunId, Trigger, StartedAt, FinishedAt, Work, Rollback, OperationId;
         public string[] Pending = [];
         public int Attempts;
+    }
+
+    /// <summary>状態ファイルの公開できる要約（読むだけ。lockを取らない）。無い・読めなければ null（<paramref name="unreadable"/>で区別）。</summary>
+    public MigrationStatusSummary? ReadStatusSummary(out bool unreadable)
+    {
+        var s = ReadStatus(out unreadable);
+        if (s is null) return null;
+        static string? Word(string? v) => v is not null && v.Length <= 64 && Regex.IsMatch(v, @"^[a-z][a-z0-9-]*\z") ? v : null;
+        static string? Id(string? v) => v is not null && RunIdShape.IsMatch(v) ? v : null;
+        static string? Time(string? v) => v is not null && Regex.IsMatch(v, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z") ? v : null;
+        return new(Word(s.State), Word(s.Stage), Word(s.Reason), s.Backup is not null && BackupNames.PreMigrate.IsMatch(s.Backup) ? s.Backup : null,
+            Id(s.RunId), Word(s.Trigger), Time(s.StartedAt), Time(s.FinishedAt), Math.Max(0, s.Attempts), Word(s.Rollback), Id(s.OperationId));
     }
 
     StatusRecord? ReadStatus(out bool unreadable)
@@ -547,7 +577,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             string? S(string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
             return new StatusRecord {
                 State = S("state"), Stage = S("stage"), Reason = S("reason"), Backup = S("backup"), RunId = S("runId"), Trigger = S("trigger"),
-                StartedAt = S("startedAt"), FinishedAt = S("finishedAt"), Work = S("work"), Rollback = S("rollback"),
+                StartedAt = S("startedAt"), FinishedAt = S("finishedAt"), Work = S("work"), Rollback = S("rollback"), OperationId = S("operationId"),
                 Pending = o["pending"] is JsonArray a ? a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").ToArray() : [],
                 Attempts = o["attempts"] is JsonValue n && n.TryGetValue<int>(out var i) ? i : 0,
             };
@@ -563,7 +593,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             ["schema"] = 1, ["state"] = s.State, ["stage"] = s.Stage, ["reason"] = s.Reason,
             ["pending"] = new JsonArray(s.Pending.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray()),
             ["backup"] = s.Backup, ["runId"] = s.RunId, ["trigger"] = s.Trigger, ["startedAt"] = s.StartedAt, ["finishedAt"] = s.FinishedAt,
-            ["attempts"] = s.Attempts, ["work"] = s.Work, ["rollback"] = s.Rollback,
+            ["attempts"] = s.Attempts, ["work"] = s.Work, ["rollback"] = s.Rollback, ["operationId"] = s.OperationId,
         };
         var temp = path + ".tmp";
         File.Delete(temp);

@@ -313,9 +313,10 @@
 | ② 適用コア | マージ済み（#360。`src/Sem.Hosting/MigrationApplier.cs`。台帳の埋め込み、`pre-migrate-*` の認識、`migration-status.json`、標準エラーの固定語、失敗・クラッシュ注入の検査） | [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) |
 | ④ CLI | **実装**（`src/Sem.Hosting/HostOperator.ApplyMigrations.cs`。`--host-operator apply-migrations --check｜--confirm`。処理は②のコア。`Program.cs` は既存の `--host-operator` 分岐のまま変えていない） | 8.1 |
 | ③ 起動統合 | **実装**（`src/Sem.Hosting/MigrationStartup.cs`＝判定と自動の経路、`src/Sem.Web/Runtime/MaintenanceHost.cs`＝メンテナンスホスト、`Program.cs` から呼ぶ） | 8.2 |
+| ⑤ Web の保留画面と実行API | **実装**（`src/Sem.Web/Runtime/MaintenanceAdmin.cs`＝W2の管理者確認・保留画面・状態／実行API、`src/Sem.Hosting/MigrationWeb.cs`＝Webの経路〔`trigger=web`〕、`src/Sem.Web/ProductUI/migration-view.html`・`.js`＝保留画面。QMIG7＝確認語だけ・QMIG8＝失敗後の再実行2回・QMIG9＝管理者だけの1画面〔文言はPRで承認待ち〕・QMIG10＝バックアップ先なしは実行不可） | [MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)・8.3 |
 | ⑥ sem-cd 連携・runbook | **実装**（`scripts/cd/updater.py`：`migration-applying`→`phase=migrating`・待ち最大30分〔QMIG5〕、`migration-held`→`phase=migration-held`〔`blocked=true`・止めない・戻さない・自動では解かない＝QMIG6〕、`migration-failed`／`migration-refused`→`failed-after-start`。`updater_checks.py`・`docker_updater_checks.py`） | [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md) 7.3 |
 
-- ②③④⑥の検証は合成DB・合成鍵・合成配置・偽の時計とプローブのローカル実行とCIまで。実機の sem-cd・実コンテナ・30分待ち・実DB・実volume・人の受入は未実施。⑤Web（保留画面と実行API）は未着手。
+- ②③④⑥の検証は合成DB・合成鍵・合成配置・偽の時計とプローブのローカル実行とCIまで。実機の sem-cd・実コンテナ・30分待ち・実DB・実volume・人の受入は未実施。⑤の検証は合成DB・合成鍵・合成Cookie・合成HTTPSのローカル実行まで（CIはPRで確認。実機・実DB・実volume・公開HTTPS・文言の承認を含む人の受入は未実施）。
 - ⑥が読む `/health/ready` の `status` 語（`migration-applying`／`migration-held`／`migration-failed`／`migration-refused`）は、③の実装と一致していることを確認済み。
 - 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、未適用のmigrationがあれば保留（`held reason=manual`）のメンテナンスホストになる。④の `--confirm`（運用者の明示の指示）なら、この保留を越えて適用できる。
 
@@ -363,7 +364,7 @@
 
 - **`SEM_PRODUCT_STARTUP_REJECTED` との関係**：設定の誤り・配置の誤り・稼働中（lease を取れない）・未適用なしで起動時検証に失敗、は従来どおり終了コード1で終わる。**変わるのは「未適用のmigrationがある」場合だけ**で、以前は起動時検証の完全一致で拒否・終了していたものが、メンテナンスホストとして生存する（終了・再起動の繰り返しで `startup-*` が積み上がらない）。メンテナンスホストは生存中 `sem.runtime.lock` を保持するので、運用者コマンド（`apply-migrations` など）は `busy` になる（8.1 の手順どおり、アプリを止めてから実行する）。
 - **refused（設計 3.4）**：プロセスは落とさず 503 `migration-refused` で生存する。sem-cd は `failed-after-start` と同じ扱い（`blocked=true`・人の確認。⑥で実装）。⑥の前の sem-cd はヘルス待ちの上限で `failed-after-start` になる（旧イメージへ自動では戻さない方針は同じ）。
-- **メンテナンスホスト**（`MaintenanceHost.cs`。設計 3.3・5.2）：通常のサービス登録（認証・業務API・ワーカー・静的配信）をせず、既存の認証パイプラインを読み込まない別の最小ホスト。応答は `/health/live` 200、`/health/ready` 503 `{"status":"migration-*"}`（クエリの照合は従来どおり）、`/api/version` は従来どおり、`/api/**` と画面以外のメソッドは 503 `{"reason":"maintenance"}`（`Retry-After: 30`）、それ以外の画面は 503 の**汎用メンテナンス画面**（固定文1枚：「メンテナンス中です／しばらくお待ちください。時間をおいて再読み込みしてください。」。scriptなし・状態・理由・migration名・パス・例外本文を出さない。QMIG9）。ログは出さない（実認証モードと同じ）。`wwwroot` は変えていない。管理者向けの保留画面・Webからの実行（4章）は⑤。
+- **メンテナンスホスト**（`MaintenanceHost.cs`。設計 3.3・5.2）：通常のサービス登録（認証・業務API・ワーカー・静的配信）をせず、既存の認証パイプラインを読み込まない別の最小ホスト。応答は `/health/live` 200、`/health/ready` 503 `{"status":"migration-*"}`（クエリの照合は従来どおり）、`/api/version` は従来どおり、`/api/**` と画面以外のメソッドは 503 `{"reason":"maintenance"}`（`Retry-After: 30`）、それ以外の画面は 503 の**汎用メンテナンス画面**（固定文1枚：「メンテナンス中です／しばらくお待ちください。時間をおいて再読み込みしてください。」。scriptなし・状態・理由・migration名・パス・例外本文を出さない。QMIG9）。ログは出さない（実認証モードと同じ）。`wwwroot` は変えていない。特権管理者・全体管理者には⑤の保留画面を出す（8.3）。
 - **検査用の台帳差し替え**：`MigrationStartup.LedgerOverride`／`StageHook` は `internal`（`Sem.Hosting.Checks` だけが見える）。製品は埋め込みの台帳だけを使う。
 
 運用（利用者作業。実機の確認は未実施）：
@@ -382,3 +383,8 @@
 | ローカル | `scripts/storage-source-checks.py`・`authentication-source-checks.py`・`browser-ci-checks.py`・`mock-checks.py`、既存の実製品の集中検査の回帰 | 実施 |
 | CI・実機・実DB・実volume・sem-cd との結合・人の受入 | — | 未実施 |
 
+### 8.3 保留時の Web（⑤）
+
+- 保留中（`held`・`failed`）のメンテナンスホストで、特権管理者・全体管理者が通常どおりログインしたブラウザーで開くと、汎用画面の代わりに保留画面（状態・理由・未適用の一覧・前回の結果・失敗の回数）を出す。人が越えられる保留（`manual`・`previous-failed` など）だけ「`<件数>件を適用する`」の入力で実行できる（QMIG7）。実行は適用コア（`trigger=web`）で、成功すれば同じプロセスで通常起動へ進む。
+- 実行できないとき（`SEM_BACKUP_DIRECTORY` なし〔QMIG10〕・バックアップ先を使えない・`authSafe=false`・失敗後の再実行が2回を超えた〔QMIG8〕・`refused`）は、実行欄を出さず 8.1 の運用者コマンドの案内だけを出す。それ以外の利用者には③と同じ汎用画面（APIは 404）。
+- API・検査の順・文言・検証は [MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)。
