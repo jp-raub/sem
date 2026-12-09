@@ -14,6 +14,7 @@
 |区画|`data-state`|内容|
 |---|---|---|
 |`#mail-current`（現在の設定と履歴）|`loading`／`unset`／`env`／`active`／`error`|未設定は「設定がありません」、環境変数は「値は表示しない」と明記。有効な設定はホスト・ポートと接続方式・ユーザー名（応答の伏せ字）・パスワード「設定済み（表示しません）」・差出人・最終切替の日時と操作者の表示名・epoch。直前の設定（履歴）を並べる。読込失敗・形式違いは `error`（未設定・有効のどちらにも見せない）|
+|`#mail-env-warning`（`#mail-current` 内）|`in-use`／`ignored`（環境変数が無ければ出ない）|設計10章⑥。`status=env` なら「環境変数の設定が使われています。DB設定に置き換えられます」（`in-use`）、`status=active` かつ `environmentConfigured` なら「環境変数の設定が残っていますが使われていません。削除してください」（`ignored`）。状態APIの既存項目だけで判定し、環境変数の値・変数名・パスワードファイルのパスは出さない|
 |`#mail-form`（候補の編集）|—|ホスト・ポート（587／465／2525）・接続方式（STARTTLS／暗黙のTLS。平文は選べない）・ユーザー名・パスワード（`type=password`・`autocomplete=new-password`）・差出人アドレス・差出人名。保存でパスキー再認証。パスワードは入力するだけで、保存後に欄を空にし、表示も保存済みの確認もできない。ユーザー名ありでパスワード空欄＝有効な設定から引き継ぐ。保存済みのユーザー名は伏せ字のため入力欄へ戻さない（必要なら入れ直し）|
 |`#mail-candidate`（テスト送信と確認）|`none`／`draft`／`sent`／`verified`／`expired`|候補の内容・状態バッジ。テスト送信は宛先の入力欄が無く、操作者本人（伏せ表示）にだけ送る。結果は固定の結果コードを日本語にして `#mail-test-result` に表示し、受理以外は「確認メールは送られていない」と明記。検証リンクから開いた場合は `#mail-verify-box` と確認ボタンを出す|
 |`#mail-switch`（切り替え）|`loading`／`blocked`／`ready`|確認済みで30分以内の候補があるときだけ有効。再認証＋`expectedEpoch`|
@@ -39,6 +40,7 @@
 ## 検証
 
 - 集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（`SEM_FOCUSED_MAIL_SETTINGS=1`。`product-authentication-browser.cjs` から呼ぶ。CIは `acceptance-browser-focused` の専用step）。合成認証ホスト（`tests/Sem.Authentication.Fixture` の `SEM_MAIL_SETTINGS_FIXTURE=1`。合成の全体管理者2人・一般1人、loopbackの偽SMTP 3台、合成の名前解決表、テスト送信の差し込み口 `MailProbeOverride`＝internal・検査projectだけが登録）と、Chromiumの仮想認証器（CDP WebAuthn）で、再認証の実暗号検証を含めて確認する。確認する流れ：配布の許可リスト・demoでは無効・未ログイン401／一般利用者は案内だけでAPI不呼出し・404／未設定の表示／必須の検査とIPリテラル拒否／候補A保存（再認証・operationId）／テスト送信（二重クリックでPOST1回・宛先は本人だけ・本文に宛先なし・偽SMTPへ入力した認証情報で接続）／検証リンク（URL・DOMからトークンを消す・開いただけでは確認しない・他の管理者は確認できない・本人はボタンで確認・一回限り）／切替A／候補B（パスワード引き継ぎ）→検証→切替／B停止→Aへ巻き戻し／古い画面は409で最新を表示／結果コード（宛先拒否・内部アドレス拒否）／通信断の再送（同じoperationId・偽SMTPへは1通）／形式違いの応答／幅320〜1440×明暗の横はみ出しなし／パスワード・トークンが応答・URL・DOM・consoleに無いこと・外部通信0・例外0。
+- ⑥（環境変数の警告）：同じ集中ブラウザー検査で、環境変数のみ（`in-use`）・DBと両方（`ignored`）・なし（出ない）の表示と、値（ホスト・差出人）が出ないことを確かめる。環境変数の有無は合成ホストの `POST /fixture/mail-settings/environment?on=true|false` で切り替える（検査専用。製品には無い）。
 - 静的検査：`authentication-source-checks.py`（配布・JS境界・fixture・workflow）、`browser-ci-checks.py`（CIの割当・個別timeout）、`mock-checks.py`（固定mock171資産）。
 
 ## 未接続・確認できていないこと

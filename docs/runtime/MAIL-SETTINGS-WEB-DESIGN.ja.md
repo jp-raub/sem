@@ -194,7 +194,7 @@ migration 方針：
 | ③ 設定API | 読取・候補保存・テスト送信・検証・切替・巻き戻しのAPI、再認証、流量制限、SSRF対策、監査 | 合成認証ホスト＋偽SMTP 2台：権限（404/403）、再認証なし拒否、未検証の切替拒否、期限切れ、`expectedEpoch` 競合、private IP 拒否、パスワードが応答・DB平文・ログに無い | — |
 | ④ 管理画面 | `ProductUI/mail-settings-view.js`・入口・配布許可リスト | 集中ブラウザー検査（`SEM_FOCUSED_MAIL_SETTINGS`）：一連の流れ・巻き戻し演習・4幅×ライト/ダーク・DOM/URL/consoleに秘密なし・demoで無効・`mock-checks.py` | — |
 | ⑤ 特権設定への組込み | `--link-to-terminal`、`#/account/setup` のメール設定段階、`complete` の条件追加 | `Sem.PrivilegedSetup.Checks`・`privileged-setup-browser.cjs` の拡張 | 運用者コマンドの実行（利用者） |
-| ⑥ 環境変数の警告 | 6章③ | 起動検査 | — |
+| ⑥ 環境変数の警告 | 6章③ | 起動時の固定語・状態API・集中ブラウザー検査 | — |
 | ⑦ 環境変数の廃止 | 6章④、文書の更新 | 起動拒否の検査 | 実配置で環境変数を削除（利用者） |
 
 - **①実装済み**（migration `20261209172009_AddMailSettings`、ブランチ `claude/mail-settings-storage`）：表 `MailSettingsRevisions`・`MailSettingsState` と外部キー列の索引5件の追加だけで、既存の表・列・行は変更せず、既存DBへ行も作らない（行なし＝未設定）。**送信経路（`MailSettings.Load`・`SmtpEmailSender`・DI）は変えていない**（どのコードも新表を読まない。②で接続）。3.2 からの具体化：
@@ -227,6 +227,10 @@ migration 方針：
   - 検証リンクのトークンは受け取った時点でURLから消し、ボタン操作でだけ `verify` を呼ぶ。保存・切替・巻き戻しはパスキー再認証、`operationId` は操作ごと、結果不明は同じ本文で再送、切替・巻き戻しは読込時点の `epoch` を `expectedEpoch` に付け、409なら最新を表示する。
   - エラーは固定の結果コード・HTTP状態から日本語へ写す（サーバーの本文は表示しない）。`address-rejected` は「宛先の拒否、または接続先として許可されないアドレス」と表示する。
   - 検証（ローカル・合成のみ）：集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（`SEM_FOCUSED_MAIL_SETTINGS`。合成認証ホスト＋偽SMTP 3台＋仮想認証器。CIは `acceptance-browser-focused`）。A有効→B候補→検証→切替→Bを停止→Aへ戻す演習（画面操作）、他の管理者の確認拒否、古い画面の409、通信断の再送、二重クリックでPOST1回、4幅×ライト/ダーク、DOM／URL／consoleに秘密なし、demoで無効。静的検査 `authentication-source-checks.py`・`browser-ci-checks.py`・`mock-checks.py`。TLS経路・実SMTP・実メール・実機・人の受入は未確認（下の利用者作業）。
+- **⑥実装済み**（ブランチ `claude/mail-settings-env-warning`。migration・送信の読み先・API の項目は変えない。6章③の具体化）：環境変数 `SEM_MAIL_*` が残っている間の警告を、起動時と管理画面に出す。環境変数の廃止（⑦）・特権設定への組込み（⑤）・QMAIL1の例外には触れていない。
+  - 起動時（`Program.cs`。`ConfiguredEmailSender.EnvironmentNoticeAsync`）：環境変数の設定があるときだけ、標準エラーへ固定語を1行。DBに有効設定がある＝`SEM_MAIL_ENV_IGNORED`（環境変数は使われていない。削除してよい）、無い＝`SEM_MAIL_ENV_IN_USE`（環境変数で動作中。画面でDB設定へ置き換え可能）。ホスト・アドレス・ユーザー名・パスワードファイルのパスは出さない。運用者コマンド（`setup-privileged`・緊急復旧）の出力は変えない（②の `SEM_MAIL_ENV_IGNORED` のまま）。
+  - 管理画面 `#/admin/mail`：状態APIの既存項目（`status`＝`env`／`active`、`environmentConfigured`）だけで判定し、**APIへ項目は足していない**。`env` なら `#mail-env-warning`（`data-state="in-use"`）に「環境変数の設定が使われています。DB設定に置き換えられます」、`active` かつ `environmentConfigured` なら `data-state="ignored"` に「環境変数の設定が残っていますが使われていません。削除してください」を出す。値は一切出さない。
+  - 検証（ローカル・合成のみ）：`Sem.MailSettings.Checks`（環境変数なし／のみ／DBと両方の起動時の固定語と状態APIの `environmentConfigured`・応答に環境変数の値なし）、集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（環境変数のみ／両方／なしの表示と値の非表示。環境変数の有無は合成ホストの `/fixture/mail-settings/environment` で切り替える）、`authentication-source-checks.py`。実配置の起動ログ・実環境変数の削除・CI・人の受入は未実施（実配置での削除は⑦の前の利用者作業）。
 - 実メールが必要な確認（**すべて利用者作業**）：Brevo 等での実到達、迷惑メール判定、SPF／DKIM／DMARC、差出人名の受信側表示（文字化けしないこと）、実配置での切替と巻き戻し。結果は台帳へ「実機・人の受入」として記録し、合成検査と混ぜない。
 
 ## 11. 利用者に確認したい点

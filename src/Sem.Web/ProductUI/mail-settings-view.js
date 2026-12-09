@@ -151,10 +151,12 @@
   }
   box.dataset.state = S.status;
   if (S.status === 'unset') box.append(el('p', { text: 'メール送信設定がありません。この状態では確認メールなどを送れません。下の「候補の編集」から設定してください。' }));
-  else if (S.status === 'env') box.append(el('p', { text: '環境変数（SEM_MAIL_*）の設定で動作中です。値はここには表示しません。下で設定を有効にすると、以後はその設定が優先されます。' }));
+  else if (S.status === 'env') box.append(el('p', { text: '環境変数（SEM_MAIL_*）の設定で動作中です。値はここには表示しません。下で設定を有効にすると、以後はその設定が優先されます。' }),
+   el('div', { class: 'notice', id: 'mail-env-warning', role: 'status', 'data-state': 'in-use' }, el('p', { text: '環境変数の設定が使われています。この画面のDB設定に置き換えられます。置き換えたあとは、配置から SEM_MAIL_* とパスワードファイルを削除してください。' })));
   else {
    box.append(el('p', {}, el('span', { class: 'badge', text: '有効' })), S.active ? summary(S.active) : null);
    box.append(el('p', { class: 'tiny muted', text: '最終切替：' + (S.changedAt ? when(S.changedAt) : '—') + (S.changedBy ? '／操作者：' + S.changedBy : '') }));
+   if (S.environmentConfigured) box.append(el('div', { class: 'notice', id: 'mail-env-warning', role: 'status', 'data-state': 'ignored' }, el('p', { text: '環境変数（SEM_MAIL_*）の設定が残っていますが、使われていません（上のDB設定が優先されます）。配置から SEM_MAIL_* とパスワードファイルを削除してください。' })));
   }
   box.append(el('p', { class: 'tiny muted', text: '設定の版（epoch）：' + S.epoch }));
   if (S.previous) box.append(el('h3', { text: '直前の設定（履歴）' }), summary(S.previous));

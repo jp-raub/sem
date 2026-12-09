@@ -22,7 +22,7 @@
 | `rollback` | POST | `{operationId, credential, expectedEpoch}` | 要（`rollback`） | `state` と同じ形 |
 
 - 改訂の表示（`active`・`previous`・`candidate.revision`）：`id`・`state`（`draft`／`verified`／`superseded`）・`host`（全体管理者には表示。QMAIL12）・`port`・`security`（`starttls`／`ssl`）・`username`（末尾4字以外を伏せる）・`passwordSet`（有無だけ。値・長さ・ハッシュは返さない）・`fromAddress`・`fromDisplayName`・`createdAt`・`verifiedAt`。
-- `status`：`active`（DBの有効設定あり）／`env`（DBに無く環境変数 `SEM_MAIL_*` で動作中。値は返さない）／`unset`。`operatorAddress` は操作者本人のアドレスを伏せた表示（先頭1字＋ドメイン）。
+- `status`：`active`（DBの有効設定あり）／`env`（DBに無く環境変数 `SEM_MAIL_*` で動作中。値は返さない）／`unset`。`environmentConfigured` は環境変数の設定が配置にあるか（真偽だけ）。`status=active` かつ `true` ＝環境変数は残っているが使われていない（10章⑥。画面と起動時の警告の判定に使う）。`operatorAddress` は操作者本人のアドレスを伏せた表示（先頭1字＋ドメイン）。
 - 入力検査（項目はちょうどその組。余分・重複・欠落・型違いは `code: "body"`）：ホストはASCIIのDNS名・253字以下で**IPリテラルは拒否**、ポートは587／465／2525、接続方式は `starttls`／`ssl`（平文は選べない）、ユーザー名は空＝認証なし・256字以下、パスワードは空＝**有効な改訂から引き継ぐ**（保護済みの値を複製。有効な改訂が無ければ `code: "password"`）・1〜1024字、差出人アドレスは表示名なし、差出人名は1〜64字。改行・NUL・制御文字・行区切りは拒否（ヘッダー注入）。Reply-To は持たない（QMAIL7）。エラーは固定文と項目別の `code` だけで、入力値を返さない。
 
 ## 流れと状態

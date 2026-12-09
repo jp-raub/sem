@@ -26,6 +26,9 @@ var secrets = new List<string> { PasswordA, PasswordB };
 static MimeMessage Parse(string m) => MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(m)));
 static string[] Received(FakeSmtpServer s) { lock (s.Messages) return s.Messages.ToArray(); }
 
+var envSettings = new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", null, null);
+ConfiguredEmailSender WithEnv(Harness h, MailSettings? e) => new(h.App.Services.GetRequiredService<IServiceScopeFactory>(), h.App.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), e, null);
+
 // ---- 0. 製品の既定・規則 ----
 {
     var services = new ServiceCollection().AddLogging().AddSemNativeAuthentication(new AuthenticationSettings("https://x.example.invalid", Path.Combine(Path.GetTempPath(), "sem-mail-settings-di-" + Guid.NewGuid().ToString("N"))));
@@ -113,6 +116,14 @@ await using (var h = await Harness.StartAsync())
     var c = await h.Login(admin);
     var s = await c.State();
     Check(s.Code == 200 && s.Str("status") == "unset" && s.Json().GetProperty("epoch").GetInt64() == 0 && s.Json().GetProperty("active").ValueKind == JsonValueKind.Null, "未設定の状態");
+    // ---- 10章⑥ 環境変数の警告：状態APIは「環境変数の設定があるか」だけを返し、値を返さない。起動時の固定語はDBの有効設定の有無で変わる ----
+    Check(await WithEnv(h, null).EnvironmentNoticeAsync(CancellationToken.None) is null && s.Json().GetProperty("environmentConfigured").GetBoolean() == false, "環境変数が無ければ警告なし（状態APIも false）");
+    Check(await WithEnv(h, envSettings).EnvironmentNoticeAsync(CancellationToken.None) == "SEM_MAIL_ENV_IN_USE", "環境変数だけで動作中なら起動時に SEM_MAIL_ENV_IN_USE");
+    h.EnvironmentConfigured = true;
+    var sEnv = await c.State();
+    Check(sEnv.Str("status") == "env" && sEnv.Json().GetProperty("environmentConfigured").GetBoolean() && !sEnv.Body.Contains("env-smtp") && !sEnv.Body.Contains("env-sender") && !sEnv.Body.Contains("SEM_MAIL_SMTP"),
+          "環境変数だけの状態は status=env・environmentConfigured=true（ホスト・差出人・変数名・パスワードファイルを返さない）");
+    h.EnvironmentConfigured = false;
     Check(s.Raw.Headers.CacheControl?.NoStore == true, "応答は no-store");
     Check(s.Str("operatorAddress") == "m***@example.invalid" && !s.Body.Contains(Sentinel), "操作者のアドレスは伏せて返す");
     Check((await c.Send(HttpMethod.Get, Base + "state?x=1", sendOrigin: false, csrfHeader: false)).Code == 400, "クエリ文字列は400");
@@ -222,6 +233,13 @@ await using (var h = await Harness.StartAsync())
     var act = await Activate(c, admin, revA, 0);
     Check(act.Code == 200 && act.Str("status") == "active" && act.Json().GetProperty("epoch").GetInt64() == 1 && act.Json().GetProperty("active").GetProperty("id").GetString() == revA, "切り替え（Epoch 1）");
     Check(await SendVia(h, "a1") == EmailSendOutcome.Accepted && Received(a).Length == before + 2, "切り替え後は送信器がDBの有効設定（A）で送る");
+    h.EnvironmentConfigured = true;
+    var sBoth = await c.State();
+    Check(sBoth.Str("status") == "active" && sBoth.Json().GetProperty("environmentConfigured").GetBoolean() && !sBoth.Body.Contains("env-smtp") && !sBoth.Body.Contains("env-sender"),
+          "DBの有効設定と環境変数が両方あれば status=active・environmentConfigured=true（環境変数は無視されている。値は返さない）");
+    Check(await WithEnv(h, envSettings).EnvironmentNoticeAsync(CancellationToken.None) == "SEM_MAIL_ENV_IGNORED" && await WithEnv(h, null).EnvironmentNoticeAsync(CancellationToken.None) is null,
+          "DBの有効設定があり環境変数も残っていれば起動時に SEM_MAIL_ENV_IGNORED（環境変数が無ければ警告なし）");
+    h.EnvironmentConfigured = false;
 
     // B候補：パスワード空欄＝Aから引き継ぐ（保護済みの値を複製）
     var revB = await Draft(c, admin, HostB, 2525, UserB, "");

@@ -111,6 +111,8 @@ sealed class Harness : IAsyncDisposable
     /// <summary>改訂のポート（587／465／2525）→ 偽SMTPのポート。</summary>
     public readonly ConcurrentDictionary<int, int> Ports = new();
     public int Resolutions;
+    /// <summary>環境変数 SEM_MAIL_* の設定の模擬（10章⑥。合成値だけ）。true の間、状態APIは environmentConfigured を返す。</summary>
+    public volatile bool EnvironmentConfigured;
 
     public static async Task<Harness> StartAsync(Action<MailSettingsOptions>? options = null)
     {
@@ -141,6 +143,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddSemNativeAuthentication(new AuthenticationSettings(h.Origin, Path.Combine(h.Dir, "keys")));
         builder.Services.Configure<MailSettingsOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; o.TestSendUserLimit = 100000; o.TestSendIpLimit = 100000; o.VerifyUserLimit = 100000; o.TestSendTimeout = TimeSpan.FromSeconds(5); options?.Invoke(o); });
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
+        builder.Services.AddTransient(typeof(MailSettings), _ => h.EnvironmentConfigured ? new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", null, null) : null!);
         // 検査ホストだけの差し込み口（製品は登録しない）。
         builder.Services.AddSingleton(h.Probe);
         builder.Services.AddSingleton<ISemEmailSender>(sp => h.Sender = new ConfiguredEmailSender(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<IDataProtectionProvider>(), null,

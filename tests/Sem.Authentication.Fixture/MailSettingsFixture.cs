@@ -35,6 +35,10 @@ internal sealed class MailSettingsFixture : IAsyncDisposable
         };
     }
 
+    /// <summary>環境変数 SEM_MAIL_* で送信設定している配置の模擬（10章⑥）。合成値だけで、ファイル・実ホストは指さない。検査から切り替える。</summary>
+    public volatile bool EnvironmentConfigured;
+    public MailSettings? EnvironmentSettings() => EnvironmentConfigured ? new("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", null, null) : null;
+
     public FakeSmtpServer? Server(string name) => name switch { "a" => A, "b" => B, "c" => C, _ => null };
 
     public static async Task Seed(UserManager<ApplicationUser> users)
