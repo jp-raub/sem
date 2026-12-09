@@ -16,6 +16,7 @@ public sealed class EventEntryOptions
     public int CommentUserPermitLimit { get; set; } = 20;
     public int CommentDeleteUserPermitLimit { get; set; } = 30;
     public int OwnCommentDeleteUserPermitLimit { get; set; } = 30;
+    public int SelfReleaseUserPermitLimit { get; set; } = 20;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -45,6 +46,9 @@ public static class EventEntryEndpoints
     const string SpectatePhaseClosed = "現在は観覧の申込みを受け付けていません。";
     const string Performer = "演奏者として登録済みのため、観覧には申し込めません。";
     const string AlreadySpectator = "既に観覧を申し込んでいます。";
+    const string SelfReleaseFailed = "取り消しできませんでした。時間をおいて再度お試しください。";
+    const string SelfReleasePhaseClosed = "現在は登録の取り消しを受け付けていません。";
+    const string SelfAssignmentChanged = "登録の状況が変わっています。最新の内容を読み込み直して確認してください。";
     const string AnswersPhaseClosed = "現在は設問回答を更新できません。";
     const string NotParticipant = "演奏者または観覧者として参加している場合だけ、設問回答を更新できます。";
 
@@ -99,11 +103,17 @@ public static class EventEntryEndpoints
             try { await DeleteOwnComment(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // 本人による登録の取り消し。境界・流量（IP別は登録と同じ政策）・権限の確認順は演奏登録と同じ。対象は常に操作者本人の登録だけ。
+        app.MapPost("/api/ui/events/{id}/my-releases", async (HttpContext c, string id) =>
+        {
+            try { await SelfRelease(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 
-    static async Task<bool> Reject(HttpContext c, EventEntryStatus status)
+    static async Task<bool> Reject(HttpContext c, EventEntryStatus status, string failed = Failed)
     {
         switch (status)
         {
@@ -111,7 +121,7 @@ public static class EventEntryEndpoints
             case EventEntryStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); return true;
             case EventEntryStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); return true;
             case EventEntryStatus.Unprocessable: await Error(c, StatusCodes.Status422UnprocessableEntity, Unprocessable); return true;
-            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); return true;
+            default: await Error(c, StatusCodes.Status500InternalServerError, failed); return true;
         }
     }
 
@@ -299,6 +309,39 @@ public static class EventEntryEndpoints
                     break;
                 case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
                 default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
+    static async Task SelfRelease(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-my-release:", o => o.SelfReleaseUserPermitLimit, CommentBodyLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            EventSelfReleaseInput input;
+            try { input = EventEntryRules.ParseSelfRelease(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.SelfReleaseAsync(entry.Session, id, input, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    // 名前・ID・本文は返さない（項目別の結果と件数だけ）。観覧の項目に利用者IDは付けない。
+                    await c.Response.WriteAsJsonAsync(new
+                    {
+                        operationId = input.OperationId,
+                        results = r.ReleaseItems!.Select(x => x.Kind == "slot" ? (object)new { kind = x.Kind, slotId = x.SlotId, status = x.Status } : new { kind = x.Kind, status = x.Status }),
+                        released = r.ReleaseItems!.Count(x => x.Status == "released"),
+                        removed = r.ReleaseItems!.Count(x => x.Status == "removed")
+                    }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict:
+                    if (r.Code == "assignmentChanged") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted); }
+                    else await WriteConflict(c, r, SelfReleasePhaseClosed);
+                    break;
+                default: await Reject(c, r.Status, SelfReleaseFailed); break;
             }
         }
     }

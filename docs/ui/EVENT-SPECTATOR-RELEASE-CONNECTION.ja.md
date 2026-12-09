@@ -7,7 +7,7 @@
 ### 範囲
 
 - **含む**：`POST /api/ui/events/{id}/spectator` 1本。`EventEntryService.SpectateAsync`、入力検査 `EventEntryRules.ParseSpectate`、`EventAuditReader` の表示名「観覧申込み」。
-- **含まない（未接続）**：UI（PR②で接続。下記）／管理者による演奏枠の解除・観覧申込みの削除（PR③。管理者の解除は本人の自己解除と別物）／本人の自己解除／演奏→観覧の切替（不可）／管理者の代理登録／通知。
+- **含まない（未接続）**：UI（PR②で接続。下記）／管理者による演奏枠の解除・観覧申込みの削除（PR③。管理者の解除は本人の自己解除と別物）／本人の自己解除（後続で接続した。[本人による登録の取り消し](EVENT-SELF-RELEASE-CONNECTION.ja.md)）／演奏→観覧の切替（不可）／管理者の代理登録／通知。
 - 既存の保存モデルだけを使う（**新migrationなし**。`Sem.Storage` は変更しない）：`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`（`Kind='Spectate'`）・`Audits`・回答とコメント。
 - 演奏登録（WP15）の挙動・応答・検査は変えない。回答・コメントの検査と保存、人数の数え方、参加状態の版更新は、WP15の処理を `EventEntryService` 内の共通処理へ切り出して共有する（重複実装しない）。エンドポイントの前段（境界・セッション・流量・権限確認）も共通。
 - 実認証モード（`MapSemEventDetail` 経由）だけで、demoと製品 `Program.cs` には現れない。
@@ -55,7 +55,7 @@
 - **成功**：`status==='registered'`・`operationId` 一致・`answersSaved`（整数）・`commentPosted`（真偽）を検証できた200だけを成功とする。結果に「観覧のみで申し込みました」（＋回答保存・コメント投稿）を出し、詳細を再取得する（`selfState` が `spectator` になり、観覧ボタンは出なくなる）。結果は次の選択まで残す。
 - **エラー（成功表示しない）**：409 `performer`（すでにパートに参加登録しているため観覧へ変更できない・再読込）／`already`（申込み済み・再読込）／`capacity`／`phaseChanged`（何も申し込まず再読込）／`phaseClosed`／`commentClosed`（コメント欄を空にして再申込み）／`operationId`、400 `answers`・`comment`・その他、401（認証へ戻す）・403・404・422・429・500。
 - **状態**：本人×イベントのメモリだけ（演奏登録と同じ `en`）。localStorage／sessionStorage／Cookieへは保存しない。入力中・送信中は `editing()` が真になり定期再取得を止める。
-- **未接続のまま（成功を偽らない）**：本人の登録の解除／設問回答だけの更新／コメントのみの投稿／管理者による代理登録／通知。`#entry-scope`・`#detail-scope` の未接続の一覧から観覧を外し、観覧のみの申込みは接続済みと明記した。
+- **未接続のまま（成功を偽らない）**：設問回答だけの更新／コメントのみの投稿／管理者による代理登録／通知。`#entry-scope`・`#detail-scope` の未接続の一覧から観覧を外し、観覧のみの申込みは接続済みと明記した。
 - **mockとの差**：mockの観覧登録（`attendance.js` の `spectator()`）はlocalStorageへ保存し、回答・コメントは別の流れ。製品はサーバーの規則（`MaxPicks` を問わない・コメント3文字未満は送らない・必須はUIで先にブロック）を使い、mockの模擬保存・ダミー値は使わない。
 
 ### 仮判断（PR②）

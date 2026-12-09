@@ -110,7 +110,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
         for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'PROXY_UI', 'PROXY_UI_REGISTER', 'PROXY_UI_ANSWERS', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'MANUAL_NOTIFY', 'BACKUP_SCREEN', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 37)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 38)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -131,6 +131,9 @@ class BrowserCiChecks(unittest.TestCase):
         # 管理者によるコメント削除UI（EVENT_COMMENT_DELETE。WP17 PR⑥）は、回答更新・コメント投稿の step が読取の流量待ちで3分の上限に近いため別stepに分け、同じく focused に置く。
         self.assertIn("SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'", self.job_focused)
         self.assertNotIn("SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'", self.job_events)
+        # 本人による登録の取り消しUI（SELF_RELEASE）も events の所要を増やさないよう focused に置く（専用step・3分）。
+        self.assertIn("SEM_FOCUSED_SELF_RELEASE: '1'", self.job_focused)
+        self.assertNotIn("SEM_FOCUSED_SELF_RELEASE: '1'", self.job_events)
         # イベント詳細の自動再取得UI（EVENT_REFRESH。WP18）も events の所要（約9.5分／上限12分）を増やさないよう focused に置く。
         self.assertIn("SEM_FOCUSED_EVENT_REFRESH: '1'", self.job_focused)
         self.assertNotIn("SEM_FOCUSED_EVENT_REFRESH: '1'", self.job_events)
@@ -475,6 +478,16 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_COMMENT_DELETE'), 1)
         self.assertNotIn('SEM_FOCUSED_EVENT_COMMENT_DELETE', self.job_main + self.job_progress + self.job_events)
+
+    def test_focused_self_release_stage_bounded(self):
+        # 本人による登録の取り消しUIも acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。
+        stage = self.job_focused.split("      - name: 本人による登録の取り消しUI", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_SELF_RELEASE: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job_focused.count('SEM_FOCUSED_SELF_RELEASE'), 1)
+        self.assertNotIn('SEM_FOCUSED_SELF_RELEASE', self.job_main + self.job_progress + self.job_events)
 
     def test_progress_job_mirrors_focused_preparation(self):
         # 進行系ジョブは focused と同一の準備手順・固定版を持ち、並列（needsなし）・timeout 12分・step個別timeoutを保つ。
