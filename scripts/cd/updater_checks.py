@@ -13,7 +13,9 @@ import unittest
 from unittest.mock import patch
 
 from updater import (Updater, Docker, GitHub, CDException, candidate, atomic_json, read_json,
-                     locked, secure_path, IMAGE, REPOSITORY, CANDIDATE_KEYS)
+                     locked, secure_path, IMAGE, REPOSITORY, CANDIDATE_KEYS,
+                     MIGRATION_HELD, MIGRATION_WAIT_SECONDS, ready_status)
+import updater as updater_module
 
 
 def good():
@@ -41,6 +43,7 @@ class Engine:
         self.calls = []
         self.fail = None
         self.healthy_result = True
+        self.migrating = False
 
     def call(self, name):
         self.calls.append(name)
@@ -67,8 +70,9 @@ class Engine:
     def activate(self, c):
         self.call('activate')
         return {}
-    def healthy(self, current):
+    def healthy(self, current, progress=None):
         self.call('healthy')
+        if self.migrating and progress: progress()
         return self.healthy_result
     def stop_failed(self): self.call('stop_failed')
 
@@ -226,6 +230,50 @@ class ControllerChecks(unittest.TestCase):
                 calls=self.engine.calls.copy()
                 self.updater.tick()
                 self.assertEqual(self.engine.calls,calls)
+
+    def test_migration_held_is_not_failure_and_not_auto_resolved(self):
+        self.setUp_new_state()
+        self.engine.healthy_result = MIGRATION_HELD
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual(state['phase'], 'migration-held')
+        self.assertTrue(state['blocked'])
+        self.assertNotIn('stop_failed', self.engine.calls)
+        self.assertNotIn('restart_old', self.engine.calls)
+        self.assertNotEqual(state['phase'], 'failed-after-start')
+        calls = self.engine.calls.copy()
+        self.updater.tick()  # QMIG6: stays blocked, no replay, no automatic release
+        self.assertEqual(self.engine.calls, calls)
+        self.assertEqual(self.updater.state()['phase'], 'migration-held')
+
+    def test_migration_held_released_only_by_acknowledge(self):
+        self.setUp_new_state()
+        self.engine.healthy_result = MIGRATION_HELD
+        self.updater.tick()
+        self.updater.save(self.updater.state(), paused=True)
+        self.updater.save(self.updater.state(), blocked=False, phase='acknowledged')
+        self.assertFalse(self.updater.state()['blocked'])
+
+    def test_migrating_phase_recorded_then_ready_on_success(self):
+        self.setUp_new_state()
+        self.engine.migrating = True
+        phases = []
+        original = self.updater.save
+        def spy(state, **changes):
+            if 'phase' in changes: phases.append(changes['phase'])
+            return original(state, **changes)
+        self.updater.save = spy
+        self.updater.tick()
+        self.assertIn('migrating', phases)
+        self.assertLess(phases.index('migrating'), phases.index('ready'))
+        self.assertEqual(self.updater.state()['phase'], 'ready')
+        self.assertFalse(self.updater.state()['blocked'])
+
+    def test_blocked_migrating_phase_is_not_replayed(self):
+        atomic_json(self.updater.path, {'paused': False, 'blocked': True, 'phase': 'migrating'})
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['phase'], 'migrating')  # blocked: nothing runs
+        self.assertEqual(self.engine.calls, [])
 
     def setUp_new_state(self):
         for p in (self.root/'backup').iterdir(): p.rmdir()
@@ -516,6 +564,76 @@ class ConfigSwitchChecks(unittest.TestCase):
             updater.main()
             self.assertEqual(load.call_count, 2)
             controller.return_value.save.assert_called_once_with(state, paused=True)
+
+
+class HealthChecks(unittest.TestCase):
+    """Docker.healthy with synthetic probes and a fake clock (no Docker, no network, no real sleep)."""
+    INSPECT = json.dumps([{'State': {'Running': True}, 'NetworkSettings': {'Networks': {'n': {'IPAddress': '10.0.0.2'}}}}])
+
+    def run_health(self, probes, step=60):
+        """probes: callable(call_index, now)->(ok,status). Returns (result, progress_count, probe_count)."""
+        clock = {'now': 0.0}
+        calls = {'n': 0}
+        def probe(address):
+            calls['n'] += 1
+            return probes(calls['n'], clock['now'])
+        def sleep(seconds): clock['now'] += seconds * step / 2
+        engine = Docker({'service': 'sem'}, Path('.'))
+        progress = []
+        with patch.object(updater_module, 'run', return_value=self.INSPECT), \
+             patch.object(updater_module.time, 'sleep', sleep), \
+             patch.object(updater_module.time, 'monotonic', lambda: clock['now']), \
+             patch.object(Docker, 'probe', staticmethod(probe)):
+            result = engine.healthy({'Id': 'c'*64}, lambda: progress.append(1))
+        return result, len(progress), calls['n']
+
+    def test_ready_status_reads_only_fixed_words(self):
+        self.assertEqual(ready_status(b'{"status":"migration-held","secret":"x"}'), 'migration-held')
+        self.assertEqual(ready_status(b'{"status":"migration-applying"}'), 'migration-applying')
+        for bad in (b'', b'not json', b'[]', b'{"status":"anything"}', b'{"status":1}', b'\xff'):
+            self.assertIsNone(ready_status(bad))
+
+    def test_plain_ready_is_unchanged(self):
+        self.assertIs(self.run_health(lambda n, t: (True, None))[0], True)
+
+    def test_generic_unready_still_fails_after_original_budget(self):
+        result, progress, count = self.run_health(lambda n, t: (False, None))
+        self.assertIs(result, False)
+        self.assertEqual(progress, 0)
+        self.assertEqual(count, 60)
+
+    def test_migrating_extends_wait_then_ready(self):
+        # 200 probes of migration-applying (far beyond the old 60 attempts), then ready.
+        result, progress, _ = self.run_health(lambda n, t: (False, 'migration-applying') if n <= 200 else (True, None), step=2)
+        self.assertIs(result, True)
+        self.assertEqual(progress, 1)
+
+    def test_migrating_over_limit_fails(self):
+        result, progress, _ = self.run_health(lambda n, t: (False, 'migration-applying'), step=2)
+        self.assertIs(result, False)
+        self.assertEqual(progress, 1)
+
+    def test_migrating_limit_is_thirty_minutes(self):
+        seen = []
+        def probes(n, t):
+            seen.append(t)
+            return False, 'migration-applying'
+        self.run_health(probes, step=2)
+        self.assertGreater(max(seen) - min(seen), MIGRATION_WAIT_SECONDS)
+        self.assertLessEqual(max(seen) - min(seen), MIGRATION_WAIT_SECONDS + 60)
+
+    def test_held_is_returned_not_failed(self):
+        result, _, count = self.run_health(lambda n, t: (False, 'migration-held'))
+        self.assertEqual(result, MIGRATION_HELD)
+        self.assertEqual(count, 1)
+
+    def test_failed_and_refused_are_failures(self):
+        for word in ('migration-failed', 'migration-refused'):
+            self.assertIs(self.run_health(lambda n, t, w=word: (False, w))[0], False)
+
+    def test_not_running_is_failure(self):
+        with patch.object(updater_module, 'run', return_value=json.dumps([{'State': {'Running': False}}])):
+            self.assertIs(Docker({'service': 'sem'}, Path('.')).healthy({'Id': 'c'*64}), False)
 
 
 if __name__=='__main__': unittest.main()
