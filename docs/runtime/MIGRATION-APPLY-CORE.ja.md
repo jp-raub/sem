@@ -2,7 +2,7 @@
 
 設計：[MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)（2章の判定・3章の安全策・5.1の②、QMIG3／QMIG4／QMIG10 は既定どおり）。前段：PR①の分類台帳 `src/Sem.Hosting/migration-classes.json`（[FOUNDATION](../storage/FOUNDATION.ja.md) の「migration分類台帳」）。
 
-**このPRは適用コアだけ。** `src/Sem.Hosting/MigrationApplier.cs` はまだどこからも呼ばれない（起動経路 `Program.cs`＝③、CLI `--host-operator apply-migrations`＝④、Webの保留画面＝⑤は後続PR）。migration・`model-provenance.json`・`wwwroot` は変えていない。
+**このPRは適用コアだけ。** その後、CLI `--host-operator apply-migrations`（④。[設計](MIGRATION-AUTOMATION-DESIGN.ja.md) 8.1）がこのコアを呼ぶ。起動経路 `Program.cs`＝③、Webの保留画面＝⑤は後続PR。migration・`model-provenance.json`・`wwwroot` は変えていない。
 
 ## 1. 入口
 
@@ -15,7 +15,7 @@
 
 - `Auto` は判定が `auto`（未適用分が**全て**台帳で `auto`）のときだけ適用する。既存48件は QMIG2 で全件 `manual` なので、**製品の台帳のままでは自動適用は起きない**（判定は `held reason=manual`）。
 - `Web`・`Cli`（人の判断）は、方針上の保留（下表の「人が越えてよい」）を越えて適用できる。拒否と物理的な前提の保留はどの経路でも適用しない。
-- 失敗後の再実行回数の上限（QMIG8）・確認語・Web の認証は⑤、`--check`／`--confirm` の引数は④で決める。コアは試行回数（`attempts`）を状態ファイルに数えるだけ。
+- 失敗後の再実行回数の上限（QMIG8）・確認語・Web の認証は⑤、`--check`／`--confirm` の引数は④で決めた（`--confirm` が人の判断＝`Cli`）。コアは試行回数（`attempts`）を状態ファイルに数えるだけ。
 
 ## 2. 判定（設計 2.2・2.3）
 

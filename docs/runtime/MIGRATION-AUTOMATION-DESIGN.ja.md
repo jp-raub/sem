@@ -1,6 +1,6 @@
 # migrationの自動適用と、保留時のWeb実行：設計案
 
-**状態：承認済み（QMIG1〜12 は既定どおり）。実装中（8章）。** 本文は設計時点の記述で、1章の【事実】は作成時点のコードを指す。実DB・鍵・volume・NASには触れていない。
+**状態：承認済み（QMIG1〜12 は既定どおり）。実装中（8章。②④まで）。** 本文は設計時点の記述で、1章の【事実】は作成時点のコードを指す。実DB・鍵・volume・NASには触れていない。
 
 凡例：**【事実】**＝読んだコード・文書で確認した内容（根拠のファイル・行。行番号は作成時点の `origin/main` 9508fb6）。**【推測】**＝未確認の見立て。**【判断】**＝利用者の承認が要る点（6章の QMIGx）。
 
@@ -310,8 +310,38 @@
 | PR | 状態 | 記録 |
 |---|---|---|
 | ① 分類台帳と静的検査 | マージ済み（#358） | [FOUNDATION](../storage/FOUNDATION.ja.md) の「migration分類台帳」 |
-| ② 適用コア | **実装**（`src/Sem.Hosting/MigrationApplier.cs`。台帳の埋め込み、`pre-migrate-*` の認識、`migration-status.json`、標準エラーの固定語、失敗・クラッシュ注入の検査）。起動経路・CLI・Webへは未接続 | [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) |
-| ③ 起動統合・④ CLI・⑤ Web・⑥ sem-cd | 未着手 | — |
+| ② 適用コア | マージ済み（#360。`src/Sem.Hosting/MigrationApplier.cs`。台帳の埋め込み、`pre-migrate-*` の認識、`migration-status.json`、標準エラーの固定語、失敗・クラッシュ注入の検査） | [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) |
+| ④ CLI | **実装**（`src/Sem.Hosting/HostOperator.ApplyMigrations.cs`。`--host-operator apply-migrations --check｜--confirm`。処理は②のコア。`Program.cs` は既存の `--host-operator` 分岐のまま変えていない） | 8.1 |
+| ③ 起動統合・⑤ Web・⑥ sem-cd | 未着手 | — |
 
-- ②の検証は合成DB・合成鍵のローカル実行だけ。CI・実機・実DB・実volume・人の受入は未実施。
-- 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、保留（`held reason=manual`）になる。
+- ②④の検証は合成DB・合成鍵のローカル実行だけ。CI・実機・実DB・実volume・人の受入は未実施。
+- 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、保留（`held reason=manual`）になる。④の `--confirm`（運用者の明示の指示）なら、この保留を越えて適用できる。
+
+### 8.1 使い方：`--host-operator apply-migrations`（④・W4）
+
+運用者が、**アプリを止めて**単発コンテナで実行する（`restore-backup` と同じ作法。[DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md) 5.2 の停止・起動・`sem-cd pause`／`resume` と同じ手順で、コンテナの停止・起動方法は同文書どおり【未確認】）。実行は利用者作業。
+
+| 引数 | 動作 |
+|---|---|
+| `--check` | 読み取り専用の判定（②の `AssessAsync`）。DB・鍵・保存先・状態ファイルへ何も書かず、lockも作らない。未適用の ID と台帳の区分を `SEM_APPLY_MIGRATIONS_PENDING id=<ID> class=<auto|manual|unlisted>` で、判定を `result=<up-to-date|auto|held|refused|busy> reason=<固定語> pending=<件数> authSafe=<yes|no> staging=<件数> next=<none|confirm>` で表示する |
+| `--confirm` | 運用者の明示の指示として適用する（②の `RunAsync(Cli)`）。方針上の保留（`manual`・`too-large`・`ledger-mismatch`・`previous-failed`・`interrupted`・`staging-present`・`status-unreadable`）は越える。拒否（`unknown-history`・`downgrade`・`integrity-failed`・`schema-mismatch`・`no-history`・`rollback-failed` など）と物理的な前提の保留（`backup-not-configured`・`backup-unavailable`・`space`・`pre-migrate-limit`）は適用しない |
+
+手順（案）：
+1. `sudo sem-cd pause` → アプリのコンテナを停止（稼働中は `result=busy reason=busy` で何も変わらない）。
+2. 稼働中と同じ digest・同じ volume・`/backup`・`app` ユーザー（root は `root-not-allowed`）で `--check`。形は `restore-backup` と同型：
+   ```
+   docker run --rm --user app -v <dataのvolume>:/data -v <backupの保存先>:/backup --env-file <一時の環境ファイル> <新しいイメージのdigest> --host-operator apply-migrations --check
+   ```
+   `next=confirm` なら次へ。終了コード1（`result=refused`・物理的な前提の `held`）なら適用できないので、理由の固定語に従う（`downgrade` は新しいイメージへ戻す、`backup-not-configured` は `SEM_BACKUP_DIRECTORY` を設定、`pre-migrate-limit` は古い `pre-migrate-*` を人が整理）。
+3. 同じ形で `--confirm`。成功は `result=applied count=<件数> backup=<pre-migrate-名>`。適用前バックアップの名前を記録する。
+4. 新しいイメージで起動し、`/health/ready` と起動ログに `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確かめる → `sudo sem-cd resume`。
+5. 戻すとき（自動ダウングレードはしない）：**旧イメージ**で `restore-backup --confirm <pre-migrate-名>`（[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 3章の配置順の注意を守る）。
+
+| 終了コード | 意味 |
+|---|---|
+| 0 | `--check`：最新（`next=none`）、または `--confirm` で適用できる（`next=confirm`）。`--confirm`：適用した、または最新（冪等） |
+| 1 | 拒否・保留・`busy`・失敗。何も確定していない（失敗は退避から巻き戻し済み。`rollback=incomplete` のときは人の判断。次は `refused reason=rollback-failed`） |
+| 2 | 適用は確定したが作業領域の後片付けが未完（`cleanup=incomplete next=remove-work-directory`） |
+
+- 出力は固定語・migration ID・件数・バックアップ名・実行IDだけ。パス・環境変数の値・例外本文・秘密・利用者情報を出さない（標準エラーには②の `SEM_MIGRATION_*` の1行も出る）。
+- 監査は適用後DBの `MigrationApplied`（ActorId `host-operator`、`trigger=cli`）。状態は `data/migration-status.json`。

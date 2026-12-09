@@ -14,7 +14,7 @@ using Sem.Web.Data;
 // migration自動適用の設計 PR②「適用コア」（MigrationApplier）の検査。docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 3章・5.1②。
 // 合成の一時ディレクトリ・合成DB（前版まで適用）・合成鍵だけを使い、実DB・鍵・volumeには触れない。起動経路（Program.cs）は未接続。
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-static class MigrationApplierChecks
+static partial class MigrationApplierChecks
 {
     const string Sentinel = "SENTINEL-m1g7a2"; // パスへ混ぜ、出力・状態ファイルへ漏れないことを確かめる番兵
     static int checks;
@@ -56,8 +56,9 @@ static class MigrationApplierChecks
             await Refusals();
             await Holds();
             await Busy();
+            await CliCommand(); // PR④：--host-operator apply-migrations（ApplyMigrationsCliChecks.cs）
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
-        Console.WriteLine($"migration適用コア {checks}検査: 成功（合成DB／鍵のみ。起動経路は未接続）");
+        Console.WriteLine($"migration適用コア・CLI {checks}検査: 成功（合成DB／鍵のみ。起動経路は未接続）");
     }
 
     // ---- 合成の配置 ------------------------------------------------------------------------------------------------

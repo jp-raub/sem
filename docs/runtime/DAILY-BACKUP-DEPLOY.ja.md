@@ -168,11 +168,11 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 
 ### 7.2 新しい migration を含む更新が既存 DB で失敗しうる現状
 
-- **既存 DB へ migration を適用する経路は未実装**（`apply-migrations` の設計は [MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)、起動時の自動適用と保留時のWeb実行の設計は [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)。後者は承認済みで、適用コアだけ実装済み〔[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md)〕。起動・CLI・Webへは未接続）。新しい migration を含むイメージを稼働中の DB に当てると、**起動が `SEM_PRODUCT_STORAGE_NOT_READY` で拒否**される。この拒否は起動時保全のコピーを作った**後**で、未検証コピーが `startup-*` に積まれる。**`failed-after-start` で止まりうる**。
-- **現在の運用は「開発完了宣言まで、migration が変わったら DB を作り直す」**（利用者判断）。DB を作り直す手順は `init-storage`（[INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md)）。
-- したがって、**migration が変わると、変わる前の日次バックアップは今のイメージでは戻せなくなる**（`migration-mismatch`）。作り直しの前に、必要なら**当時のイメージ**でしか戻せないことを理解しておく。`--list` の `migrations=mismatch` がそれを示す。
-- **DB を作り直すと `/backup` の既存コピーは古い版になる**。自動は7件に整理されるまで古いコピーも残り、手動は180日残る。古い版を使わないなら容量のために人が整理する。
-- migration 適用手段ができるまで、**更新の前後に migration が変わっていないか**（リリースの内容）を確認する。変わるなら、更新（または DB の作り直し）の前に、手動バックアップで直前の状態を残すことをおすすめする（ただし今のイメージとの不一致で戻せるのは更新前のイメージだけ）。
+- **既存 DB へ migration を適用する手段は運用者コマンド `--host-operator apply-migrations --check｜--confirm`**（[MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md) 8.1。処理は適用コア〔[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md)〕）。**起動時の自動適用（③）と保留時のWeb実行（⑤）は未実装**なので、新しい migration を含むイメージを稼働中の DB にそのまま当てると、今も**起動が `SEM_PRODUCT_STORAGE_NOT_READY` で拒否**される（起動時保全のコピーを作った**後**で、未検証コピーが `startup-*` に積まれる。**`failed-after-start` で止まりうる**）。
+- **運用は「保留時（migration を含む更新）は `apply-migrations`」**（QMIG11。従来の「開発完了宣言まで、migration が変わったら DB を作り直す」を置き換える。③の実装後は分類台帳で `auto` のものだけ起動時に自動適用）。手順は設計 8.1：`sem-cd pause`→アプリ停止→新しいイメージで `--check`（`next=confirm`）→`--confirm`（適用前バックアップ `pre-migrate-*` が `/backup` に作られる）→新しいイメージで起動→`resume`。`SEM_BACKUP_DIRECTORY` が未設定の配置では適用しない（`backup-not-configured`）。DB の作り直し（`init-storage`、[INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md)）は空の配置だけの手段として残る。
+- **migration が変わると、変わる前の日次バックアップは今のイメージでは戻せない**（`migration-mismatch`）。戻すときは**当時のイメージ**で復元する（`--list` の `migrations=mismatch` がそれを示す）。適用前バックアップ `pre-migrate-*` も旧イメージで `restore-backup --confirm` して戻す（`pre-migrate-*` を認識する版を先に配置しておく。MIGRATION-APPLY-CORE 3章）。
+- `pre-migrate-*` は自動では消えず、3件で次の適用が `pre-migrate-limit` になる。古い版を使わないなら容量のために人が整理する。
+- `apply-migrations` の実機での実行（コンテナの停止・起動、所要時間）は**未実施**（8章の15）。
 
 ## 8. 実機で人が確認すべき項目（**すべて未実施**）
 
@@ -194,7 +194,7 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 | 12 | 復元後の確認：全員の再ログイン、権限・招待コードの見直し、`lastRestore.result=ok`、時刻設定が戻ること | 未実施 |
 | 13 | 復元失敗時の `rollback=incomplete`／`staging-present` の人の確認手順 | 未実施 |
 | 14 | sem-cd の更新失敗（`failed-after-start`）後にデータを戻す手順（`data.tar` と日次バックアップの使い分け）。旧イメージへ戻す運用 | 未実施 |
-| 15 | migration を含む更新が既存 DB で拒否されるときの挙動（`SEM_PRODUCT_STORAGE_NOT_READY`）と DB 作り直しの手順 | 未実施 |
+| 15 | migration を含む更新が既存 DB で拒否されるときの挙動（`SEM_PRODUCT_STORAGE_NOT_READY`）と `apply-migrations --check`／`--confirm` の手順（MIGRATION-AUTOMATION-DESIGN 8.1）・旧イメージでの `pre-migrate-*` の復元 | 未実施 |
 | 16 | NAS 外への退避と暗号化の運用（アプリの責任外）。バックアップ全体を秘密として扱えていること | 未実施 |
 
 頻度の提案（設計11.3）：**導入直後に1回**、その後**月1回**（少なくとも3か月に1回）、**migration を含む更新の後**・**復元手順やバックアップ先を変えた後**に臨時で1回。実施日・使ったバックアップ名・結果（固定語）を台帳に記録する。「合成で実施／実機で未実施」を混ぜない。

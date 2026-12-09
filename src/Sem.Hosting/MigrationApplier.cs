@@ -78,7 +78,7 @@ internal sealed class SimulatedCrashException : Exception;
 /// 入れ替え（swap）→製品と同じ起動時検証（post-verify）→後片付け（done）。原DBは入れ替えまで読み取り専用でしか開かず、確定前の失敗は退避から巻き戻す。
 /// 自動では、未適用分が全て台帳で <c>auto</c> のときだけ適用する（既存分は QMIG2 で全件 manual なので、現在は常に保留）。自動ダウングレードはしない。
 /// 状態はDBの外の <c>migration-status.json</c>（DBと同じディレクトリ）へ、段階の開始ごとに先に書く。中断の痕跡があれば次回は自動再開せず、退避の戻しだけを行う。
-/// 起動経路（Program.cs）・CLI・Webへの接続は後続PR（③④⑤）で、このクラスはまだどこからも呼ばれない。
+/// CLI は <c>--host-operator apply-migrations</c>（PR④。<c>HostOperator.ApplyMigrations.cs</c>）。起動経路（Program.cs）・Webへの接続は後続PR（③⑤）。
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 public sealed class MigrationApplier(ProductSettings product, BackupSettings? backup, MigrationApplierOptions? options = null)
@@ -96,6 +96,9 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
 
     // 人の判断（Web・CLI）で越えてよい保留の理由。これ以外（バックアップ未設定・保存先不可・容量・適用前バックアップの上限）はどの経路でも適用しない。
     static readonly HashSet<string> Overridable = new(StringComparer.Ordinal) { "manual", "too-large", "ledger-mismatch", "previous-failed", "interrupted", "staging-present", "status-unreadable" };
+
+    /// <summary>人の判断（Web・CLI）で越えてよい保留の理由か（運用者コマンドの <c>--check</c> が <c>--confirm</c> で適用できるかを示すのに使う）。</summary>
+    public static bool HumanCanOverride(string reason) => Overridable.Contains(reason);
 
     readonly TimeProvider clock = options?.Clock ?? TimeProvider.System;
     readonly TextWriter error = options?.Error ?? Console.Error;
