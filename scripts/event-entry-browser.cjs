@@ -277,7 +277,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  await open(e8.E, T8);
  check(await page.locator('.side h2').textContent().then(t => t.includes('受付していません')) && await page.locator('.cell.empty').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && await submit.getAttribute('data-entry-mode') === 'spectator', '受付なし（MaxPicks=0）は枠の選択・演奏登録を無効のまま（観覧のみは別途検査）');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'localStorage は使わず、sessionStorage は既存のタブ選択だけ');
- check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏登録') && t.includes('観覧のみの申込みは接続済み') && t.includes('演奏枠の解除と観覧申込みの削除') && t.includes('管理者による代理登録') && !t.includes('管理者による解除') && t.includes('まだ接続していません')), '案内文は演奏登録・観覧のみの接続済みと未接続の範囲を示す');
+ check(await page.locator('#detail-scope').textContent().then(t => t.includes('演奏登録') && t.includes('観覧のみの申込みは接続済み') && t.includes('演奏枠の解除と観覧申込みの削除') && t.includes('管理者による代理登録') && !t.includes('管理者による解除') && t.includes('管理者の受付（チェックイン）・参加者への通知・当日進行は、それぞれのタブから接続済み') && !t.includes('管理者の受付・通知・当日進行はまだ') && t.includes('ヘッダー画像の操作と本人のコメントの編集は、まだ接続していません')), '案内文は演奏登録・観覧のみ・管理者の受付／通知／当日進行の接続済みと、未接続の範囲（ヘッダー画像・本人のコメント編集）を示す');
  check(await page.locator('#entry-scope').textContent().then(t => !t.includes('未接続') && t.includes('代理登録は接続済み') && !t.includes('観覧') && !t.includes('登録の解除・') && !t.includes('設問回答だけの更新') && !t.includes('コメントのみの投稿') && t.includes('代理登録')), '登録欄は代理登録が接続済みと明示（観覧・回答のみの更新・コメントのみの投稿・解除は外れた）');
  // 編集モードでは登録しない。
  asAdmin();
