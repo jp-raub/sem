@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import re
+import sys
 
 root = pathlib.Path(__file__).resolve().parents[1]
 storage = root / 'src/Sem.Storage'
@@ -83,9 +84,23 @@ for banned in ['CreateTable', 'DropTable', 'DropColumn', 'AlterColumn', 'RenameC
 core = (storage / 'Models/Core/CoreModels.cs').read_text()
 assert core.count('public bool SelfReleaseAllowed { get; set; }') == 1 and 'SelfReleaseAllowed { get; set; } = true' not in core
 assert 'SelfReleaseAllowed' not in (storage / 'Data/ApplicationDbContext.cs').read_text()  # 既定値は列の既定（0）とCLRの既定（false）だけ。HasDefaultValue は使わない
+# migration分類台帳（自動適用の設計 2.4・PR①）：全件一致・hash一致・Up()の操作との整合・禁止操作の検出。実行時の挙動は変えない。
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import migration_class_lib as mcl
+mcl.selftest()  # 禁止語を含む合成migrationで検査が失敗すること（負例）
+ledger = json.loads(mcl.LEDGER.read_text())
+errors = mcl.check_ledger(ids)
+assert not errors, errors
+sources = sorted(p.stem for p in (storage / 'Data/Migrations').glob('*.cs') if not p.name.endswith('.Designer.cs') and p.name != 'ApplicationDbContextModelSnapshot.cs')
+assert sources == sorted(ids + ledger['unregisteredFiles']), set(sources) ^ set(ids + ledger['unregisteredFiles'])  # 台帳にも有効一覧にも無いmigrationファイルを許さない
+assert all(e['class'] == 'manual' for e in ledger['migrations'])  # QMIG2：既存分は全件 manual（auto への変更は別承認）
+candidates = [e['id'] for e in ledger['migrations'] if e.get('autoCandidate')]
+assert candidates == ids[ids.index(next(i for i in ids if i.endswith('_AddNotificationPreferences'))):] and len(candidates) == 5  # auto候補の明記（区分は変えない）
+assert mcl.LEDGER.relative_to(root).as_posix() == 'src/Sem.Hosting/migration-classes.json'
+assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 実行時はまだ参照しない（PR①は静的検査だけ）
 # 独立した保存モデルは不変。製品参照は明示モードと起動保全の先でのみ使用する。
 program=(root/'src/Sem.Web/Program.cs').read_text()
 assert 'ProductSettings.Load(Environment.GetEnvironmentVariable)' in program
 assert 'product is null ? null : await ProductStorage.OpenAsync(product)' in program
 assert 'SqliteStorageInitializer.InitializeAsync' not in program
-print('保存基盤: 79モデル・48有効migration・保存ファイル101件を保持。実接続は明示配置・起動保全の先だけ。')
+print('保存基盤: 79モデル・48有効migration・保存ファイル101件を保持。migration分類台帳48件（全件manual・auto候補5件）一致。実接続は明示配置・起動保全の先だけ。')

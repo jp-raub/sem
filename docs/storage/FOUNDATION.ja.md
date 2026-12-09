@@ -123,3 +123,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 生成：`dotnet ef` ツールが使えない環境のため、キャッシュ済みの `Microsoft.EntityFrameworkCore.Design` 10.0.12 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（前例どおり。snapshotの差分は列の追加1か所）。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddProxyAnswersNotificationKind`）の隔離合成DBへイベント2行・フェーズ・担当管理者・監査を入れて更新し、表・索引の集合、`SessionEvents` 以外のschema、`SessionEvents` の変更が列の追加だけであること、既存の列の定義、全表の既存列の行、FK（違反なし・integrity ok）が一致し、既存イベントが 0・版が不変、NULLを拒否、新規作成（生SQL・EF）が 0、EFで読めること、再初期化での不変を確認する。`storage-source-checks.py` はmigrationが列の追加だけであること（禁止操作・生SQL・CHECK・`defaultValue: true` なし）を確認する。
 - **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## migration分類台帳（自動適用の設計 PR①）
+
+[設計](../runtime/MIGRATION-AUTOMATION-DESIGN.ja.md) 2.4 の `src/Sem.Hosting/migration-classes.json` を置いた。**実行時の挙動は変えない**（どのコードも台帳を読まない。起動時の自動適用・Web実行は後続PR）。適用済みmigration・`model-provenance.json` の由来は変えていない。
+
+- 有効migration 48件を ID 昇順で全件載せる。区分（`class`）は QMIG2 により全件 `manual`。`AddNotificationPreferences` 以降の5件（設計書の「4件」は `AddEventSelfReleaseSetting` の追加前の数）は `autoCandidate: true` と注記しただけで、`auto` への変更は別承認。
+- 各項目：`kinds`（`Up()` から検出した操作の種類）、`rebuildTables`（SQLiteで表が作り直される既存表）、`authSafe`（`AspNet*` 表を変更しない。FKの参照先は変更に数えない）、`sha256`（`<id>.cs` のバイト列。`.Designer.cs` は含めない）。`[Migration]` 属性の無い旧ファイル `00000000000000_CreateIdentitySchema` は有効一覧にないため対象外（`unregisteredFiles`）。
+- `scripts/storage-source-checks.py`（部品は `scripts/migration_class_lib.py`）が、台帳と有効migrationの全件一致、hash一致、宣言と `Up()` の整合、`auto` の禁止操作（`DropTable`・`DropColumn`・`RenameColumn`・`RenameTable`・`AlterColumn`・`Sql(`・`PRAGMA`・データ変更・NOT NULLで既定値なしの列追加・CHECKの縮小・認証表の変更）を検査する。禁止語を含む合成migrationで失敗することもセルフテストする。
+- 新しいmigrationを足すときは `/sem-migration` の手順3aで台帳へ項目を足す。`auto` に変えるには承認が要る。

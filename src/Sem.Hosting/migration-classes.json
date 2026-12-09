@@ -1,0 +1,595 @@
+{
+ "schema": 1,
+ "design": "docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md",
+ "status": "分類台帳（PR①）。実行時はまだ参照しない。既存分は QMIG2 により全件 manual。",
+ "sha256Rule": "src/Sem.Storage/Data/Migrations/<id>.cs のバイト列のSHA-256（.Designer.cs は含めない）",
+ "unregisteredFiles": [
+  "00000000000000_CreateIdentitySchema"
+ ],
+ "unregisteredNote": "[Migration]属性が無く有効migrationに含まれない旧ファイル（model-provenance.json の migrationIds にも無い）。台帳の対象外。",
+ "migrations": [
+  {
+   "id": "20261012082319_ExternalTestBaseline",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": false,
+   "sha256": "1502e61e19ca0999624490c394209300efe4db2deab129c58de7847cb758a1d3"
+  },
+  {
+   "id": "20261012093941_AddPasskeyAdditionProof",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "0633625781596976b78fd1889f847b9861bebad578c9fc5130fd82d59fa74764"
+  },
+  {
+   "id": "20261012162159_AddCoreFoundation",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "b5f2bded1fc1a9c3b38365c2d4b445e818188a7cf6e73f5de6c6b53527bbf6a7"
+  },
+  {
+   "id": "20261012180718_AddEventPhases",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column",
+    "create-index",
+    "create-table",
+    "raw-sql"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "809d51fe177f9a228627a84bfbdf481a7399d269b524c63cbafc2cc9340ed08e"
+  },
+  {
+   "id": "20261012201328_AddPartDefinitions",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table",
+    "raw-sql"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "c8cf576a9c00a7d664ee722ed1251aff800932d100de64d0b13ba07b6f3755bc"
+  },
+  {
+   "id": "20261012221559_AddEventQuestions",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "edb77d3fd4e57d99daeb7d79e77ce595e77c5d776b5ecee046fc3e5f36430024"
+  },
+  {
+   "id": "20261012233513_AddSongsAndSlots",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-defaulted-column",
+    "create-index",
+    "create-table",
+    "key-change"
+   ],
+   "rebuildTables": [
+    "EventPartDefinitions",
+    "Phases",
+    "SessionEvents"
+   ],
+   "authSafe": true,
+   "sha256": "9fade4b1799fcc69ed68f10415e5b2444471c76d2226c6e44462071e6964dc63"
+  },
+  {
+   "id": "20261013003202_AddParticipation",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-defaulted-column",
+    "add-nullable-column",
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [
+    "SessionEvents",
+    "SongParts"
+   ],
+   "authSafe": true,
+   "sha256": "a603926ca1f3417b350377182e7ee454211cc58a1a883c841e0cbf00d08bd933"
+  },
+  {
+   "id": "20261013023419_AddTimetable",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-defaulted-column",
+    "add-nullable-column",
+    "create-index",
+    "create-table",
+    "raw-sql"
+   ],
+   "rebuildTables": [
+    "SessionEvents"
+   ],
+   "authSafe": true,
+   "sha256": "4b2ea41e880a6ee2e5e36c591b973d2c3afd75e8d8d44c61966b72596090ed00"
+  },
+  {
+   "id": "20261013041622_AddEventProgress",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "903347072a53b2da9b8f35fe9f12947f2a2fc11fa94665827b9a9d93df04c84d"
+  },
+  {
+   "id": "20261013063027_AddShortening",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table",
+    "key-change"
+   ],
+   "rebuildTables": [
+    "TimeParts"
+   ],
+   "authSafe": true,
+   "sha256": "a43096729180d7808c6a32b1b06ea5b7a82b2467e576e2b3b06e0342d6630812"
+  },
+  {
+   "id": "20261013080809_AddBusinessNotifications",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "fff89b2235de2dd71006eac1f500dccce4d12fb58e4ebbfb1f2e4944fe03647f"
+  },
+  {
+   "id": "20261013100847_AddDailyDigest",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "70840dccfce2f8459a1e0e628ea8b27f3bcb31bbf9d3f4f5b93b74286f755c99"
+  },
+  {
+   "id": "20261013115902_AddNotificationReservations",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "bc3e41f3e7bac7b2bc592486001f099477897298a15235f9f636971083dc3ba8"
+  },
+  {
+   "id": "20261013130605_AddPartStartPreferences",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "ac8176651b6bab090e598189340a0604568ff3ec9e717210ad2f7e95760adcb1"
+  },
+  {
+   "id": "20261013134737_AddEventPushRules",
+   "class": "manual",
+   "kinds": [
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "de3188492c68fde8508cfaa74f93a98019dd0cf303515f326220ef68877641c3"
+  },
+  {
+   "id": "20261013151643_AddEventPushDelivery",
+   "class": "manual",
+   "kinds": [
+    "add-nullable-column",
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "909fcbcc2c797beb2dca463c30b88d969c02806fdcdc95692014e13b02bffc2c"
+  },
+  {
+   "id": "20261013160039_AddPartStartDelivery",
+   "class": "manual",
+   "kinds": [
+    "add-nullable-column",
+    "check-widen-rebuild",
+    "raw-sql"
+   ],
+   "rebuildTables": [
+    "EventPushDeliveries"
+   ],
+   "authSafe": true,
+   "sha256": "9e63a47a08a3680cda9265bbb54dd806bf2d64f368acb6d3839bae10a40d2601"
+  },
+  {
+   "id": "20261013164240_AddEventComments",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "e21851f7bcaa32432ea03be3415b244b1e72a5315ee503e15577b7f5753f9100"
+  },
+  {
+   "id": "20261013172337_AddManualReceptions",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "51c0ecbb141288dd8b2a6ffafb116df04b7c9a33aa446dd7933a99efc4c12f0b"
+  },
+  {
+   "id": "20261013173823_AddEventParticipantQr",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "b2aa984a02a10e214aa095181e7738d2192a1e985415984424eaebfbfe9266a8"
+  },
+  {
+   "id": "20261013181107_LinkQrReceptions",
+   "class": "manual",
+   "kinds": [
+    "add-nullable-column",
+    "check-change",
+    "create-index",
+    "foreign-key-change",
+    "key-change",
+    "raw-sql"
+   ],
+   "rebuildTables": [
+    "EventQrReads",
+    "EventReceptions"
+   ],
+   "authSafe": true,
+   "sha256": "5f73f60d3145684000420ce44222c33a0509cd554dd2a8cdae11f746b4c7049c"
+  },
+  {
+   "id": "20261014025716_AddManualNotificationAcceptance",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "435492497ba47dfb38f4cf9e2fbbdd972f8eac44c8d6d20af263418ae3743f4b"
+  },
+  {
+   "id": "20261014074520_AddManualNotificationPushAdmission",
+   "class": "manual",
+   "kinds": [
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "39cc306f8f6b5368187e04698d36109fa676aa62b2965c6b8f82826bd7e6fc48"
+  },
+  {
+   "id": "20261014080345_AddManualNotificationPushQueue",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "9708334d2888b0920fcfe69bb0a64084143ec089d4c190aec838011414a01b24"
+  },
+  {
+   "id": "20261014081050_AddManualNotificationPushActivationControl",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "b3d10588da5416d8660c4e7cf0b95592fec02b66198335a0c504600513c8c7c1"
+  },
+  {
+   "id": "20261014120648_AddManualNotificationHistoryIndex",
+   "class": "manual",
+   "kinds": [
+    "create-index"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "3cda50a7952069cdb9bf504c89a7549393cf84f2a1ffc11a0f234f2647c90d6a"
+  },
+  {
+   "id": "20261014124343_AddEventImportHistory",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "0fde2ef044275f6f32279ff0d969ee7de71dc79a9d69a82dd5b3ff81b277cbe8"
+  },
+  {
+   "id": "20261014181715_AddEventImportOperations",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "3f0b7b6ff9f945468073a3ff1d1bdaf49981a92d25dd8fe7f2a9637ec4b62f83"
+  },
+  {
+   "id": "20261015050000_AddThemeCatalog",
+   "class": "manual",
+   "kinds": [
+    "create-table",
+    "data-change",
+    "raw-sql"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "995fb5e058bc509539055c9d9453ce3bdac7696467be3423c66eee26b219d87f"
+  },
+  {
+   "id": "20261015081000_AddThemeSelectionPreferences",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table",
+    "raw-sql"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "9a9fafeda4d8f4c27dde066769eed51b537b131ea4881434586ab7d1db5fa216"
+  },
+  {
+   "id": "20261015094000_AddProfileExtensions",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-defaulted-column",
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [
+    "UserProfiles"
+   ],
+   "authSafe": true,
+   "sha256": "47e80a82dbf90fdcb4904033cb0913f38c4904b42eb542ae33c5677320bbbee9"
+  },
+  {
+   "id": "20261015153000_AddProfileImages",
+   "class": "manual",
+   "kinds": [
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "54762cd830770c575302753ba28d57783c36cfb27d75da40ebf08e79e87b5b55"
+  },
+  {
+   "id": "20261015165525_AddEmailChanges",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "91fc4e7dfde4d3573fe35cda104449ed9609f28c619ca8215f5aee93a091a53b"
+  },
+  {
+   "id": "20261015185400_AddPasskeyRecovery",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "c3d17f9a2fa0eba8154a099f10da3f62a0ff0a486ec61d3f2b3a72f7d8f7740e"
+  },
+  {
+   "id": "20261016024500_AddHostEmergencyPasskeyRecovery",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column",
+    "add-nullable-column",
+    "alter-column",
+    "check-change",
+    "raw-sql"
+   ],
+   "rebuildTables": [
+    "PasskeyRecoveryAudits",
+    "PasskeyRecoveryOperations"
+   ],
+   "authSafe": true,
+   "sha256": "ce735111bf4dba096f46e85b5c64b309c0945f025d80cdf3a8bbab6612c3cb52"
+  },
+  {
+   "id": "20261016073000_AddInvitationIssuanceMetadata",
+   "class": "manual",
+   "kinds": [
+    "add-nullable-column"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "209c6f7bc87c1d0b71fe4a3f17e563e0d9d092e1dbb9c8f23ce4865ec03a7809"
+  },
+  {
+   "id": "20261017000000_AddPasskeyDeletionProof",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "72cffedcf1ff1e8dca024fe31e11381615fb3af366b34c0034578c9d393e39e8"
+  },
+  {
+   "id": "20261017032500_AddInvitationRequestDecisionAndUniqueRequestIndex",
+   "class": "manual",
+   "kinds": [
+    "add-nullable-column",
+    "create-index"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "e93ecabb136865044fb6832322a2a81ac06dfe84593613faf2ae3fa5c07132b5"
+  },
+  {
+   "id": "20261017170050_AddEventLocationUrl",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "fa07e8f1aa76a6c37558c4d49970b262cfcabdc73193f3e8063d19d86559404c"
+  },
+  {
+   "id": "20261017172412_AddEventDescriptionFormat",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "b8cae9738e3a6ea67a82b190087208dfcb531ca7c19ddba020e1feca3982857f"
+  },
+  {
+   "id": "20261017174741_AddEventHeaderImage",
+   "class": "manual",
+   "kinds": [
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "566553b71c1ee3620b6dccd1b58a4062581ba889093094daa21c57d37cb1dd79"
+  },
+  {
+   "id": "20261018124439_AddEventIcon",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "8a0f5e2edd14bde11e1195222e0ed285fb49bd28dd4011bc61f19232a57102ef"
+  },
+  {
+   "id": "20261206073847_AddNotificationPreferences",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-defaulted-column",
+    "add-nullable-column",
+    "create-table"
+   ],
+   "rebuildTables": [
+    "ManualNotificationOperations",
+    "ServiceSettings"
+   ],
+   "authSafe": true,
+   "sha256": "de42678a29c4dba81c90f9f8e25097cc4b795078a972c4d97ddad161da13a70a",
+   "autoCandidate": true,
+   "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）"
+  },
+  {
+   "id": "20261206163605_AddAuditDetail",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-nullable-column"
+   ],
+   "rebuildTables": [
+    "Audits"
+   ],
+   "authSafe": true,
+   "sha256": "eb75e3938f13df05338947e2cebb703babe35e63dba7485f8ede616771a4ccfd",
+   "autoCandidate": true,
+   "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）"
+  },
+  {
+   "id": "20261208033409_AddBackupSchedule",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "c24b31b88f75f56d28204c0540858718d98f9adf8a9903e35cdfcb992a018496",
+   "autoCandidate": true,
+   "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）"
+  },
+  {
+   "id": "20261208124027_AddProxyAnswersNotificationKind",
+   "class": "manual",
+   "kinds": [
+    "check-widen-rebuild"
+   ],
+   "rebuildTables": [
+    "BusinessNotifications"
+   ],
+   "authSafe": true,
+   "sha256": "185b9456fa1d5b0e369b2e9a21316dde0e6b830b0fc3c768849f3a2b9aeb783d",
+   "autoCandidate": true,
+   "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）"
+  },
+  {
+   "id": "20261209043412_AddEventSelfReleaseSetting",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "d91a749e2954e9f7d9a892e2d729d25b4846f0491fb123ff791c3d8c08ae16e7",
+   "autoCandidate": true,
+   "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）"
+  }
+ ]
+}
