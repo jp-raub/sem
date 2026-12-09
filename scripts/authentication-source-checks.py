@@ -15,7 +15,8 @@ assert 'navigator.credentials.get' in adapter and 'PublicKeyCredential.parseRequ
 assert adapter.count('localStorage')==4 and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
 assert 'sessionStorage' not in adapter
 for project in (root/'src').glob('*/*.csproj'):
-    assert 'Sem.Authentication.Fixture' not in project.read_text(), project
+    # 例外：メール送信設定の検査（10章④）が internal の差し込み口（MailProbeOverride）を登録できるよう、Sem.Authentication だけが InternalsVisibleTo でFixtureへ内部を見せる（依存・参照ではない。下で名指しで確認する）。
+    assert 'Sem.Authentication.Fixture' not in project.read_text().replace('<InternalsVisibleTo Include="Sem.Authentication.Fixture" />',''), project
 workflow=(root/'.github/workflows/main-integration.yml').read_text()
 assert 'dotnet run --project tests/Sem.Authentication.Checks -c Release' in workflow
 assert 'run: node scripts/authentication-native-browser.cjs' in workflow
@@ -479,7 +480,7 @@ assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in
 assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
 assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
 assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
-assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','message-view.js','migration-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る。migration自動適用 PR⑤の migration-view.js は通常ホストでは配らず、メンテナンスホストの MaintenanceAdmin が管理者にだけ配る
+assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','invitation-administration-view.js','invitation-view.js','mail-settings-view.js','message-view.js','migration-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る。migration自動適用 PR⑤の migration-view.js は通常ホストでは配らず、メンテナンスホストの MaintenanceAdmin が管理者にだけ配る
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
 qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント設問の回答一覧（管理者のみ）",1)[0].splitlines(True) if not l.strip().startswith('//'))
@@ -2439,5 +2440,18 @@ assert 'connect: MailEndpointGuard.ConnectAsync' in _cfg  # 有効設定での�
 assert 'MailboxAddress(target.FromDisplayName, target.FromAddress)' in _ms_probe and 'message.To.Add(MailboxAddress.Parse(mail.Recipient))' in _ms_probe  # 差出人は MimeKit で符号化
 assert 'Select(u => u.Email).SingleOrDefaultAsync(ct)' in _ms_svc and '"operationId", "revisionId")' in _ms_ep  # テスト送信の宛先は入力から受けない（操作者本人のアドレスをDBから取る）
 assert 'dotnet run --project tests/Sem.MailSettings.Checks -c Release' in workflow
+
+# メール送信設定の管理画面（#/admin/mail。MAIL-SETTINGS-WEB-DESIGN 10章④）。専用ビュー（mail-settings-view.js）は /api/admin/mail-settings/* だけを呼び、実認証モードだけに配る（demoには配らない）。
+_ms_view=(web/'ProductUI/mail-settings-view.js').read_text()
+assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' in program and 'mail-settings' not in program.split('if (product is not null)')[0]  # demoでは配らない
+assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','reauth-options','draft','test-send','verify','activate','rollback'))
+_ms_plain=_ms_view.replace('localStorage／sessionStorage','')
+assert 'localStorage' not in _ms_plain and 'sessionStorage' not in _ms_plain and 'console.' not in _ms_plain and 'innerHTML' not in _ms_view  # 秘密値を保存領域・console・innerHTMLへ出さない（動的な文字列は textContent だけ）
+assert 'history.replaceState' in _ms_view and "'#/admin/mail'" in _ms_view and "call('verify'" not in _ms_view.split('function verify()')[0]  # 検証リンクのトークンはURLから消し、確認はボタン操作でだけ
+assert "type: 'password'" in _ms_view and "autocomplete: 'new-password'" in _ms_view and 'password.value' not in _ms_view.replace("root.querySelector('#mail-password').value","")  # パスワードは入力欄だけ・保存済みの値を表示しない
+assert 'expectedEpoch' in _ms_view and 'operationId' in _ms_view and 'randomUUID' in _ms_view and 'parseRequestOptionsFromJSON' in _ms_view and "reauthenticate('draft'" in _ms_view and "reauthenticate('activate'" in _ms_view and "reauthenticate('rollback'" in _ms_view  # 再認証・expectedEpoch・operationId
+assert 'SemMailSettingsView' in adapter and 'SemMailSettingsView.active()' in adapter and 'SemMailSettingsView.reset()' in adapter  # 画面の入口・フォーカス復帰での再読込の抑止・離脱での破棄
+assert 'SEM_MAIL_SETTINGS_FIXTURE' in fixture_host and 'MailProbeOverride' in fixture_host+(root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text() and 'InternalsVisibleTo Include="Sem.Authentication.Fixture"' in auth_project  # テスト送信の差し込み口は検査projectだけが登録（製品は登録しない。上の検査で確認済み）
+assert 'SEM_FOCUSED_MAIL_SETTINGS: ' in workflow and './mail-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

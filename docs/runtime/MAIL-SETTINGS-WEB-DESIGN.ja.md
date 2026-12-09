@@ -222,6 +222,11 @@ migration 方針：
   - SSRF：`MailEndpointGuard`（9章）をテスト送信と、②の送信器の**DBの有効設定での製品経路**の両方に入れた（名前解決後の全アドレスを検査・検査したIPへ接続・SNIと証明書検証はホスト名）。環境変数の設定での送信（現行どおり）は変えていない。
   - 改訂の状態：新しい候補の保存で、有効・直前以外の `Draft`／`Verified` を `Superseded` にする。切替で押し出された旧の直前も `Superseded`。有効・直前は `Verified` のまま（巻き戻しで再検証しない）。
   - 検証（ローカル・合成のみ）：`Sem.MailSettings.Checks`（合成認証ホスト・一時SQLite・使い捨て鍵・loopbackの偽SMTP 2台・合成の名前解決表。項目は接続契約の「検証」）、既存の `Sem.Mail.Checks`・`Sem.Authentication.Checks`・`Sem.Hosting.Checks`・`Sem.Storage.Checks`・`Sem.PrivilegedSetup.Checks`・`Sem.EmailChange.Checks`・`Sem.Notification.Checks` と静的検査の回帰。パスキーの実暗号検証・TLS経路・実SMTP・実メール・CI・人の受入は未実施。
+- **④実装済み**（ブランチ `claude/mail-settings-admin-ui`。API・migration・送信器は変えない。接続は [MAIL-SETTINGS-CONNECTION](../ui/MAIL-SETTINGS-CONNECTION.ja.md)）：`#/admin/mail`（全体管理者のみ）を製品側 `ProductUI/mail-settings-view.js` として実装し、③のAPIへ接続。7章の5区画（現在の設定と履歴・候補の編集・テスト送信と確認・切り替え・直前へ戻す）を `data-state` で区別し、未検証・送信失敗・読込失敗を成功表示にしない。配布は `Program.cs` の許可リストで実認証モードだけ（demoには出さない）。10章の「入口」のうち、サービス管理（`#/admin/users`）への項は**未実装**（メニューは固定mockと同一の検査があるため別に決める。QMAIL11は未了）。初期設定の限定セッション（QMAIL1）・特権設定への組込み（⑤）にも触れていない。7章からの具体化：
+  - パスワードは入力するだけ（`type=password`）で、保存後に欄を空にする。応答にも無く（有無だけ）、画面・URL・console・保存領域へ出さない。保存済みのユーザー名は伏せ字のため入力欄へ戻さない（ユーザー名ありでパスワード空欄＝引き継ぎ）。
+  - 検証リンクのトークンは受け取った時点でURLから消し、ボタン操作でだけ `verify` を呼ぶ。保存・切替・巻き戻しはパスキー再認証、`operationId` は操作ごと、結果不明は同じ本文で再送、切替・巻き戻しは読込時点の `epoch` を `expectedEpoch` に付け、409なら最新を表示する。
+  - エラーは固定の結果コード・HTTP状態から日本語へ写す（サーバーの本文は表示しない）。`address-rejected` は「宛先の拒否、または接続先として許可されないアドレス」と表示する。
+  - 検証（ローカル・合成のみ）：集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（`SEM_FOCUSED_MAIL_SETTINGS`。合成認証ホスト＋偽SMTP 3台＋仮想認証器。CIは `acceptance-browser-focused`）。A有効→B候補→検証→切替→Bを停止→Aへ戻す演習（画面操作）、他の管理者の確認拒否、古い画面の409、通信断の再送、二重クリックでPOST1回、4幅×ライト/ダーク、DOM／URL／consoleに秘密なし、demoで無効。静的検査 `authentication-source-checks.py`・`browser-ci-checks.py`・`mock-checks.py`。TLS経路・実SMTP・実メール・実機・人の受入は未確認（下の利用者作業）。
 - 実メールが必要な確認（**すべて利用者作業**）：Brevo 等での実到達、迷惑メール判定、SPF／DKIM／DMARC、差出人名の受信側表示（文字化けしないこと）、実配置での切替と巻き戻し。結果は台帳へ「実機・人の受入」として記録し、合成検査と混ぜない。
 
 ## 11. 利用者に確認したい点

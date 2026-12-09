@@ -29,6 +29,10 @@ var join=Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE")=="1";
 var joinMail=new MailRecorder();
 // アカウントのパスキー追加・削除の検査モード。招待登録と同じ配布物・記録用送信器を使い、合成利用者と検査用の操作を足す。
 var accountPasskey=Environment.GetEnvironmentVariable("SEM_ACCOUNT_PASSKEY_FIXTURE")=="1";
+// メール送信設定の管理画面（#/admin/mail。MAIL-SETTINGS-WEB-DESIGN 10章④）の検査モード。合成利用者（全体管理者2人・一般1人）・loopbackの偽SMTP 3台・合成の名前解決表・テスト送信の差し込み口を足す（実SMTP・実メール・実DNSには接続しない）。鍵の作成は上のパスキー追加の検査用の操作を使う。
+var mailSettings=Environment.GetEnvironmentVariable("SEM_MAIL_SETTINGS_FIXTURE")=="1";
+accountPasskey|=mailSettings;
+var mailFx=mailSettings?new MailSettingsFixture():null;
 // アカウントのメールアドレス変更の検査モード。同じ配布物・記録用送信器を使い、合成利用者と検査用の操作を足す。
 var accountEmail=Environment.GetEnvironmentVariable("SEM_ACCOUNT_EMAIL_FIXTURE")=="1";
 // 本人側の復旧（WP05 PR④a）の検査モード。同じ配布物・記録用送信器を使い、合成利用者（管理者・対象・特権アカウント）と検査用の操作を足す。
@@ -45,6 +49,11 @@ if(join||accountPasskey||accountEmail||recovery){
  else builder.Services.AddSingleton<ISemEmailSender>(joinMail);
 }
 builder.Logging.ClearProviders();
+if(mailFx is not null){
+ builder.Services.AddSingleton(mailFx.Probe);
+ // 検査用に回数の上限だけを緩める（暫定値そのものの検査は tests/Sem.MailSettings.Checks）。期限は暫定値のまま。
+ builder.Services.Configure<MailSettingsOptions>(o=>{o.IpPermitLimit=100000;o.UserPermitLimit=100000;o.TestSendUserLimit=100000;o.TestSendIpLimit=100000;o.VerifyUserLimit=100000;o.TestSendTimeout=TimeSpan.FromSeconds(5);});
+}
 builder.WebHost.ConfigureKestrel(k=>{k.Listen(IPAddress.Loopback,port,l=>l.UseHttps(certificate));k.Listen(IPAddress.Loopback,port+1);});
 builder.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlite("Data Source="+Path.Combine(directory,"synthetic.db")));
 builder.Services.AddSemNativeAuthentication(new AuthenticationSettings($"https://localhost:{port}",Path.Combine(directory,"keys"),Environment.GetEnvironmentVariable("SEM_AUTH_FIXTURE_TRUST_LOOPBACK")=="1"?[IPAddress.Loopback]:[]));
@@ -69,6 +78,7 @@ using(var scope=app.Services.CreateScope()){
  }
  if(join)await JoinFixture.Seed(db);
  if(accountPasskey)await AccountPasskeyFixture.Seed(users);
+ if(mailSettings)await MailSettingsFixture.Seed(users);
  if(accountEmail)await AccountEmailFixture.Seed(users);
  if(recovery&&!adminUsers&&!setup)await RecoveryFixture.Seed(users,db);
  if(adminUsers)await AdminUsersFixture.Seed(users,db);
@@ -83,7 +93,7 @@ else{
  var wwwroot=Path.Combine(ui,"wwwroot");var productUi=Path.Combine(ui,"ProductUI");
  if(!File.Exists(Path.Combine(wwwroot,"index.html"))||!Directory.Exists(productUi))throw new InvalidOperationException("製品UIの配布物が見つかりません");
  // 製品Program.csのIndex()と同じ変換（demo scriptとdemo-barを除き、ProductUIのscriptを足す）。同一性はブラウザー検査が製品ホストの出力と比べる。
- string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","setup-view","authentication"];
+ string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","setup-view","mail-settings-view","authentication"];
  string Index(){
   var html=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(wwwroot,"index.html")),"<script\\b[^>]*>.*?</script>","",System.Text.RegularExpressions.RegexOptions.Singleline|System.Text.RegularExpressions.RegexOptions.IgnoreCase);
   html=System.Text.RegularExpressions.Regex.Replace(html,"<div class=\"demo-bar\">.*?</div>","",System.Text.RegularExpressions.RegexOptions.Singleline);
@@ -108,7 +118,7 @@ else{
    return Results.Json(new{actorId=user.Id,email=user.Email,siteName="合成の検査ホスト",passkeys=(await users.GetPasskeysAsync(user)).OrderBy(k=>k.CreatedAt).Select(k=>new{name=k.Name??"",createdAt=(DateTimeOffset?)k.CreatedAt})});
   });
   // 検査用の最初の鍵。標準Identityの作成options／attestation検証で、仮想認証器の鍵を合成利用者へ保存する（名前は固定の合成名）。
-  static bool KnownUser(string user)=>AccountPasskeyFixture.Known(user)||AccountEmailFixture.Known(user)||RecoveryFixture.Known(user)||AdminUsersFixture.Known(user);
+  static bool KnownUser(string user)=>AccountPasskeyFixture.Known(user)||AccountEmailFixture.Known(user)||RecoveryFixture.Known(user)||AdminUsersFixture.Known(user)||MailSettingsFixture.Known(user);
   app.MapPost("/fixture/account-passkey/create-options",async(string user,HttpContext c,IAntiforgery csrf,SignInManager<ApplicationUser> signin,UserManager<ApplicationUser> users)=>{
    await csrf.ValidateRequestAsync(c);
    if(!KnownUser(user))return Results.NotFound();
@@ -204,6 +214,13 @@ else{
   });
   app.MapGet("/fixture/account-passkey-state",async(string user,ApplicationDbContext db,UserManager<ApplicationUser> users)=>
    AccountPasskeyFixture.Known(user)?Results.Json(await AccountPasskeyFixture.State(db,users,user)):Results.NotFound());
+ }
+ if(mailFx is not null){
+  // 偽SMTP（a／b／c）が最後に受け取ったメールの件数・宛先・検証リンク。停止（b）は巻き戻し演習の「切替先を止める」用。
+  app.MapGet("/fixture/mail-settings/last",(string server)=>mailFx.Server(server) is {} s?Results.Json(MailSettingsFixture.Last(s)):Results.NotFound());
+  app.MapPost("/fixture/mail-settings/stop",async(string server)=>{if(mailFx.Server(server) is not {} s)return Results.NotFound();await s.DisposeAsync();return Results.Ok();});
+  // 偽SMTPが認証で受け取った値と期待値の一致（値そのものは返さない）。
+  app.MapGet("/fixture/mail-settings/auth",(string server,string expectUser,string expectPassword)=>mailFx.Server(server) is {} s?Results.Json(new{userMatches=s.AuthUser==expectUser,passwordMatches=s.AuthPassword==expectPassword,connections=s.Connections}):Results.NotFound());
  }
  app.MapPost("/fixture/join-expire",async(string email,ApplicationDbContext db)=>{await JoinFixture.ExpireTickets(db,email);return Results.Ok();});
  app.MapGet("/fixture/join-state",async(string email,string? invite,ApplicationDbContext db,UserManager<ApplicationUser> users)=>{

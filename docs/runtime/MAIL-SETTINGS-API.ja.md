@@ -1,6 +1,6 @@
 # メール送信設定API（接続契約）
 
-[メール設定のWeb UI化](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章③の実装。画面（④ `#/admin/mail`）・特権設定への組込み（⑤）・環境変数の警告と廃止（⑥⑦）は含まない。送信器（②）は [MAIL](MAIL.ja.md)。
+[メール設定のWeb UI化](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章③の実装。画面（④ `#/admin/mail`）は実装済み（[接続](../ui/MAIL-SETTINGS-CONNECTION.ja.md)）で、ここには含まない。特権設定への組込み（⑤）・環境変数の警告と廃止（⑥⑦）は含まない。送信器（②）は [MAIL](MAIL.ja.md)。
 
 ## 配置と権限
 
