@@ -30,7 +30,7 @@ public static class BusinessMailOutbox
 
     /// <summary>
     /// 通知を1件、コンテキストへ追加する（保存は呼び出し側の <c>SaveChanges</c>）。宛先が無効・メール未確認・メールなしなら何も積まず false。
-    /// <paramref name="proxyBy"/> を渡すと代理の通知（<see cref="Register"/> は <c>Op=ProxyRegister</c>、<see cref="Answers"/> は <c>Op=ProxyAnswers</c>。<c>By</c>＝その表示名）になる（理由の本文は積まない）。
+    /// <paramref name="proxyBy"/> を渡すと代理の通知（<see cref="Register"/> は <c>Op=ProxyRegister</c>、<see cref="Answers"/> は <c>Op=ProxyAnswers</c>。<c>By</c>＝その表示名）になる（<see cref="Register"/> の代理だけ、管理者が入力した理由の本文を <c>Reason</c> へ積む。回答更新は積まない）。
     /// <see cref="Answers"/> は代理の回答更新の通知だけで、<paramref name="proxyBy"/> が無ければ積まない（false）。
     /// </summary>
     public static async Task<bool> AddAsync(ApplicationDbContext db, IDataProtector protector, SessionEvent e, string kind, string operationId, string userId, string reason, DateTimeOffset now, CancellationToken ct, string? proxyBy = null)
@@ -39,7 +39,7 @@ public static class BusinessMailOutbox
         if (string.IsNullOrWhiteSpace(email) || email.Any(char.IsControl)) return false;
         var op = proxyBy is null ? null : kind == Register ? ProxyRegister : kind == Answers ? ProxyAnswers : null;
         if (kind == Answers && op is null) return false; // 回答更新の通知は代理だけ
-        var payload = new Payload(1, email, Clean(e.Title), e.ScheduledDate, kind == Release ? reason : "", op is null ? null : AuditDetailText.Name(proxyBy, "管理者"), op, op is null ? null : ProfileQrService.Format(now));
+        var payload = new Payload(1, email, Clean(e.Title), e.ScheduledDate, kind == Release || op == ProxyRegister ? reason : "", op is null ? null : AuditDetailText.Name(proxyBy, "管理者"), op, op is null ? null : ProfileQrService.Format(now));
         db.BusinessNotifications.Add(new BusinessNotification
         {
             Id = operationId, EventId = e.Id, UserId = userId, Kind = kind, CreatedAt = ProfileQrService.Format(now), Due = now.ToUnixTimeSeconds(), Status = "Pending",
@@ -66,7 +66,7 @@ public static class BusinessMailOutbox
 }
 
 /// <summary>登録・解除メールの文面。固定の日本語文言＋イベント名＋開催日時（日本時間）＋（解除は理由）だけ。氏名・他の利用者・URLは含めない。
-/// 例外として代理登録・代理の回答更新（payload の <c>Op</c>）は、変更者（操作した管理者）の表示名と操作日時を示す。理由の本文・回答の値は出さない。
+/// 例外として代理登録・代理の回答更新（payload の <c>Op</c>）は、変更者（操作した管理者）の表示名と操作日時を示す。理由の本文は代理登録だけ出す（管理者入力の本文をそのまま。解除メールと同じ流儀）。回答の値・代理の回答更新の理由は出さない。
 /// 通知の Kind と payload の <c>Op</c> の組（Register＋なし／Release＋なし／Register＋ProxyRegister／Answers＋ProxyAnswers）が合わなければ <see cref="ArgumentException"/>（送信側は Failed にする）。</summary>
 public static class BusinessMailComposer
 {
@@ -89,7 +89,7 @@ public static class BusinessMailComposer
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body.ToString());
     }
 
-    // 代理登録・代理の回答更新：管理者が本人に代わって変更したことを、操作した管理者の表示名・種別・操作日時で示す。理由・回答値・曲名・パートは出さない。
+    // 代理登録・代理の回答更新：管理者が本人に代わって変更したことを、操作した管理者の表示名・種別・操作日時で示す。理由は代理登録だけ出す。回答値・曲名・パートは出さない。
     static OutgoingEmail ComposeProxy(string notificationId, BusinessMailOutbox.Payload p, string subjectPhrase, string did, string kindLabel, string where)
     {
         var body = new StringBuilder();
@@ -99,6 +99,8 @@ public static class BusinessMailComposer
             .Append("イベント：").Append(p.Title).Append('\n');
         if (When(p.At) is { } when) body.Append("開催日時：").Append(when).Append('\n');
         if (p.On is not null && When(p.On) is { } done) body.Append("操作日時：").Append(done).Append('\n');
+        // 理由は代理登録だけ。本文（プレーンテキスト）にだけ置き、件名・ヘッダーへは入れない。改行は \n へ揃える。
+        if (p.Op == BusinessMailOutbox.ProxyRegister && p.Reason.Length > 0) body.Append("\n管理者が入力した理由：\n").Append(p.Reason.Replace("\r\n", "\n").Replace('\r', '\n')).Append('\n');
         body.Append('\n').Append(where).Append("\nこの操作に心当たりがない場合は、イベントの主催者へご連絡ください。\nこのメールは送信専用です。\n");
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, $"【SEM】管理者があなたの{subjectPhrase}：{p.Title}", body.ToString());
     }

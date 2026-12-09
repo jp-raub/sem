@@ -196,7 +196,7 @@ static class ProxyAnswersChecks
         Check(mail1.TextBody.Contains("合成 全体管理者 さん（管理者）が、あなたの代わりに設問への回答を更新しました。") && mail1.TextBody.Contains("種類：代理による回答の更新") && mail1.TextBody.Contains("イベント：合成の代理回答 " + E1) &&
               mail1.TextBody.Contains("操作日時：2026年10月26日（") && mail1.TextBody.Contains("回答の内容は SEM のイベントページで確認できます。") && mail1.TextBody.Contains("開催日時：2026年12月1日（"), "本文は変更者の表示名・種別・操作日時・イベントを示す");
         Check(!mail1.TextBody.Contains(ReasonSentinel) && !mail1.TextBody.Contains("理由") && !mail1.TextBody.Contains(Secret) && !mail1.TextBody.Contains("NO") && !mail1.TextBody.Contains("合成の設問") && !mail1.TextBody.Contains("http") && !mail1.TextBody.Contains('@') && !mail1.TextBody.Contains("対象アルファ"),
-            "本文へ理由・回答の値・設問・URL・メール・本人名を出さない");
+            "本文へ理由・回答の値・設問・URL・メール・本人名を出さない（QPROXY2：理由を出すのは代理登録と解除だけ。回答更新は従来どおり）");
         bool Throws(Func<object> f) { try { f(); return false; } catch (ArgumentException) { return true; } }
         Check(Throws(() => BusinessMailComposer.Compose("x", "Answers", p1! with { Op = null, By = null })) && Throws(() => BusinessMailComposer.Compose("x", "Register", p1!)) && Throws(() => BusinessMailComposer.Compose("x", "Release", p1! with { Op = "ProxyRegister" })),
             "Kind と代理の印の組が合わない（Answers＋印なし・Register＋ProxyAnswers・Release＋ProxyRegister）は文面を作らない（誤った文面を送らない）");

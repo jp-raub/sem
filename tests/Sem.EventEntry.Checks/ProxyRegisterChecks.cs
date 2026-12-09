@@ -155,7 +155,7 @@ static class ProxyRegisterChecks
         var mails = await Mails(h);
         Check(mails.Count == 1 && mails[0].Id == ops[0].Id && mails[0].Kind == "Register" && mails[0].UserId == sa.Id && mails[0].EventId == E1 && mails[0].Status == "Pending" && mails[0].Attempts == 0, "本人宛の通知が操作記録と同じIdで1通積まれる（Kind=Register）");
         var p1 = Open(h, mails[0]);
-        Check(p1 is { V: 1, Op: "ProxyRegister" } && p1.By == "合成 全体管理者" && p1.To == Email(sa) && p1.Reason == "" && p1.Title == "合成の代理 " + E1, "payload は代理の印（Op）・変更者の表示名（By）・本人のメール・理由なし");
+        Check(p1 is { V: 1, Op: "ProxyRegister" } && p1.By == "合成 全体管理者" && p1.To == Email(sa) && p1.Reason == ReasonSentinel && p1.Title == "合成の代理 " + E1, "payload は代理の印（Op）・変更者の表示名（By）・本人のメール・管理者が入力した理由");
         var audits = await Audits(h);
         Check(audits.Count == 3 && audits.All(x => x.Action == EventEntryService.ProxyRegisteredAction && x.ActorId == admin.Id && x.Id.StartsWith(ops[0].Id + "#", StringComparison.Ordinal)), "監査は新Action・ActorId＝管理者（枠ごとに1行）");
         var gt1 = audits.Single(x => x.EntityId == E1 + ":s1" && x.Detail!.Contains("パート＝ギター")); var vo1 = audits.Single(x => x.EntityId == E1 + ":s1" && x.Detail!.Contains("パート＝ボーカル"));
@@ -171,8 +171,13 @@ static class ProxyRegisterChecks
         Check(mail1.Subject == "【SEM】管理者があなたの演奏登録を行いました：合成の代理 " + E1 && mail1.Recipient == Email(sa), "件名は代理用・宛先は本人");
         Check(mail1.TextBody.Contains("合成 全体管理者 さん（管理者）が、あなたの代わりに演奏登録を行いました。") && mail1.TextBody.Contains("種類：代理による演奏登録") && mail1.TextBody.Contains("イベント：合成の代理 " + E1) &&
               mail1.TextBody.Contains("操作日時：2026年10月26日（") && mail1.TextBody.Contains("09:00（日本時間）") && mail1.TextBody.Contains("開催日時：2026年12月1日（"), "本文は変更者の表示名・種別・操作日時・イベントを示す");
-        Check(!mail1.TextBody.Contains(ReasonSentinel) && !mail1.TextBody.Contains("理由") && !mail1.TextBody.Contains("http") && !mail1.TextBody.Contains('@') && !mail1.TextBody.Contains("対象アルファ") && !mail1.TextBody.Contains("ギター") && !mail1.TextBody.Contains("合成の曲"),
-            "本文へ理由・URL・メール・本人名・曲・パートを出さない");
+        Check(mail1.TextBody.Contains("\n管理者が入力した理由：\n" + ReasonSentinel + "\n") && !mail1.Subject.Contains(ReasonSentinel) && !mail1.TextBody.Contains("http") && !mail1.TextBody.Contains('@') && !mail1.TextBody.Contains("対象アルファ") && !mail1.TextBody.Contains("ギター") && !mail1.TextBody.Contains("合成の曲"),
+            "本文へ理由の本文を出す（件名には出さない）。URL・メール・本人名・曲・パートは出さない");
+        // 理由はプレーンテキストの本文にそのまま入る（HTMLとして解釈されない）。改行は \n へ揃え、件名・宛先（ヘッダー）へは入らない。
+        var odd = BusinessMailComposer.Compose(mails[0].Id, mails[0].Kind, p1! with { Reason = "<b>x</b> & \"q\"\r\nBcc: evil@example.invalid\rline3" });
+        Check(odd.TextBody.Contains("<b>x</b> & \"q\"\nBcc: evil@example.invalid\nline3") && !odd.TextBody.Contains('\r') && odd.Subject == mail1.Subject && odd.Recipient == Email(sa) && !odd.Subject.Contains("evil") && !odd.Subject.Contains('\n'),
+            "理由の記号・改行はヘッダー（件名・宛先）へ影響せず、本文のプレーンテキストにだけ入る");
+        Check(!BusinessMailComposer.Compose(mails[0].Id, mails[0].Kind, p1! with { Reason = "" }).TextBody.Contains("理由"), "理由が空なら理由の節を作らない");
         Check(!BusinessMailComposer.Compose("a", "Register", p1! with { Op = null, By = null }).TextBody.Contains("管理者") && BusinessMailComposer.Compose("a", "Register", p1! with { Op = null, By = null }).Subject.StartsWith("【SEM】演奏登録を受け付けました"),
             "Op が無ければ本人の通常メール（既存の文面）");
         // 変更者の表示名は積込み時の値で固定される（のちの改名・無効化で変わらない）
