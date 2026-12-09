@@ -811,7 +811,7 @@ assert 'if(!s||s.busy||s.editing)return;const gate=enButtonState(v);if(gate.disa
 assert 'enCount(text)' in entry_ui and 'if(n>=3)body.comment=text' in entry_ui and 'answers[q.id]=' in entry_ui and 'q.required&&!t' in entry_ui  # 3文字以上だけcomment・全設問をキー付きで送る・必須はUIで先にブロック
 assert 'const definite=r.status>=400&&r.status<500' in entry_ui and "s.error='サーバーでエラーが発生しました" in entry_ui and 'if(ok){' in entry_ui  # 成功表示は検証済みの200だけ
 assert "editing:()=>overviewScope!==null||enHold()" in view and 'enReset()' in view and "window.addEventListener('pagehide',()=>{closeCreate();enReset();})" in view  # 入力中・送信中は再取得しない・認証消失／画面離脱で状態を捨てる
-assert 'entry-scope' in entry_ui and '未接続です' in entry_ui  # 解除・回答のみの更新・コメントのみの投稿・代理登録は未接続と明示
+assert 'entry-scope' in entry_ui and '代理登録は接続済みです' in entry_ui and '代理登録は未接続です' not in view  # 代理登録は接続済み（PR #352）と明示し、旧「未接続」文言を残さない
 # WP16 PR②：観覧のみの申込みのUI接続。送信先は観覧API1本（共通のPOST部品経由・同じ送信関数）・演奏登録と同じ二重送信防止／operationId規則／必須ブロック／3文字以上のコメント。
 # 観覧は「枠未選択・Custom・本人が未登録・編集modeでない」だけ（MaxPicksは問わない）。満員は無効。成功は検証済みの200（status==='registered'）だけ。
 assert "sp?'spectator':'registration'" in entry_ui and entry_ui.count('overviewSend(')==1 and entry_ui.count('fetch(')==0
