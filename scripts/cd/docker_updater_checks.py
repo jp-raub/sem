@@ -136,6 +136,9 @@ def main():
         class HeldHealth(LocalImageEngine):
             def healthy(self,c,progress=None):return MIGRATION_HELD
         time.sleep(1.1)
+        # The failed-health scenario above stopped the candidate; preflight requires a running existing SEM.
+        run(['docker','start',engine.container()['Id']])
+        assert engine.container()['State']['Running'],'Fixture could not restart the stopped candidate'
         updater.docker=HeldHealth(config,control)
         atomic_json(updater.path,dict(paused=False,blocked=False,phase='ready',current_image=None))
         updater.tick()
