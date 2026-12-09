@@ -168,7 +168,7 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 
 ### 7.2 新しい migration を含む更新が既存 DB で失敗しうる現状
 
-- **既存 DB へ migration を適用する経路は未実装**（`apply-migrations` の設計は [MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)、起動時の自動適用と保留時のWeb実行の設計は [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)。いずれも未実装・未承認）。新しい migration を含むイメージを稼働中の DB に当てると、**起動が `SEM_PRODUCT_STORAGE_NOT_READY` で拒否**される。この拒否は起動時保全のコピーを作った**後**で、未検証コピーが `startup-*` に積まれる。**`failed-after-start` で止まりうる**。
+- **既存 DB へ migration を適用する経路は未実装**（`apply-migrations` の設計は [MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)、起動時の自動適用と保留時のWeb実行の設計は [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)。後者は承認済みで、適用コアだけ実装済み〔[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md)〕。起動・CLI・Webへは未接続）。新しい migration を含むイメージを稼働中の DB に当てると、**起動が `SEM_PRODUCT_STORAGE_NOT_READY` で拒否**される。この拒否は起動時保全のコピーを作った**後**で、未検証コピーが `startup-*` に積まれる。**`failed-after-start` で止まりうる**。
 - **現在の運用は「開発完了宣言まで、migration が変わったら DB を作り直す」**（利用者判断）。DB を作り直す手順は `init-storage`（[INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md)）。
 - したがって、**migration が変わると、変わる前の日次バックアップは今のイメージでは戻せなくなる**（`migration-mismatch`）。作り直しの前に、必要なら**当時のイメージ**でしか戻せないことを理解しておく。`--list` の `migrations=mismatch` がそれを示す。
 - **DB を作り直すと `/backup` の既存コピーは古い版になる**。自動は7件に整理されるまで古いコピーも残り、手動は180日残る。古い版を使わないなら容量のために人が整理する。

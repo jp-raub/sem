@@ -97,7 +97,9 @@ assert all(e['class'] == 'manual' for e in ledger['migrations'])  # QMIG2：既�
 candidates = [e['id'] for e in ledger['migrations'] if e.get('autoCandidate')]
 assert candidates == ids[ids.index(next(i for i in ids if i.endswith('_AddNotificationPreferences'))):] and len(candidates) == 5  # auto候補の明記（区分は変えない）
 assert mcl.LEDGER.relative_to(root).as_posix() == 'src/Sem.Hosting/migration-classes.json'
-assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 実行時はまだ参照しない（PR①は静的検査だけ）
+assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 起動経路はまだ参照しない（起動統合は PR③）
+assert '<EmbeddedResource Include="migration-classes.json" LogicalName="Sem.Hosting.migration-classes.json" />' in (root / 'src/Sem.Hosting/Sem.Hosting.csproj').read_text()  # 実行時は埋め込みリソースとして MigrationApplier（PR②）が読む
+assert 'MigrationLedger.LoadEmbedded()' in (root / 'src/Sem.Hosting/MigrationApplier.cs').read_text() and '"Sem.Hosting.migration-classes.json"' in (root / 'src/Sem.Hosting/MigrationApplier.cs').read_text()
 # 独立した保存モデルは不変。製品参照は明示モードと起動保全の先でのみ使用する。
 program=(root/'src/Sem.Web/Program.cs').read_text()
 assert 'ProductSettings.Load(Environment.GetEnvironmentVariable)' in program

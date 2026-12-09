@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "design": "docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md",
- "status": "分類台帳（PR①）。実行時はまだ参照しない。既存分は QMIG2 により全件 manual。",
+ "status": "分類台帳（PR①）。実行時は MigrationApplier（PR②）が埋め込みリソースとして読み、未適用分が全て auto のときだけ自動適用の対象にする（起動経路への接続は PR③）。既存分は QMIG2 により全件 manual。",
  "sha256Rule": "src/Sem.Storage/Data/Migrations/<id>.cs のバイト列のSHA-256（.Designer.cs は含めない）",
  "unregisteredFiles": [
   "00000000000000_CreateIdentitySchema"

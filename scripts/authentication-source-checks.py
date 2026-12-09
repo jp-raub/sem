@@ -191,7 +191,7 @@ init_storage=(root/'src/Sem.Hosting/ProductStorageInitializer.cs').read_text()
 for source in (root/'src').rglob('*.cs'):
     text=source.read_text(); path=str(source)
     if '/Sem.Hosting/' in path:
-        assert ('ReadWriteCreate' not in text and 'SqliteStorageInitializer' not in text) or path.endswith(('/Sem.Hosting/ProductStorageInitializer.cs','/Sem.Hosting/ProductStorage.cs')), source  # DB作成・migration適用は初期化器と保全コピー検証だけ
+        assert ('ReadWriteCreate' not in text and 'SqliteStorageInitializer' not in text) or path.endswith(('/Sem.Hosting/ProductStorageInitializer.cs','/Sem.Hosting/ProductStorage.cs','/Sem.Hosting/MigrationApplier.cs')), source  # DB作成・migration適用は初期化器・保全コピー検証・適用コア（作業コピー上だけ）
         assert 'ReadWriteCreate' not in text or path.endswith('/Sem.Hosting/ProductStorageInitializer.cs'), source
         assert 'SqliteOpenMode.ReadWriteCreate' not in text, source  # 空ファイルを先に作ってから開く（作成モードで開かない）
     assert 'CreateNewKey' not in text or path.endswith('/Sem.Hosting/ProductStorageInitializer.cs'), source  # 鍵の新規作成は初期化器だけ（製品ホストは自動生成禁止）
@@ -2258,6 +2258,17 @@ assert '.Message' not in _rc and _rs.count('.Message')==1 and 'e.Message == "SEM
 assert all(w in _rc for w in ('SEM_HOST_OPERATOR_REJECTED','SEM_HOST_OPERATOR_FAILED','SEM_HOST_OPERATOR_PARTIAL','SEM_RESTORE_BACKUP_ITEM','SEM_HOST_OPERATOR_NOTICE','backup-not-configured','"--list"','"--check"','"--confirm"'))  # 固定語・確認引数
 _bkr=(root/'src/Sem.Hosting/BackupRunner.cs').read_text()
 assert 'internal async Task<BackupOutcome> CreatePreRestoreAsync' in _bkr and 'PreRestoreLimit = 3' in _bkr and 'lastRestore' in _bkr and 'BackupRetention.Apply(root, progress.Name!' in _bkr and 'pre-restore' not in (root/'src/Sem.Hosting/BackupRetention.cs').read_text().replace('pre-restore-*','').replace('pre-restore-','')  # 退避は共通の作成部品・保持は触れない・lastRestoreを残す
+# migration自動適用 PR②：適用コア（MigrationApplier）。Sem.Hostingだけ・起動経路（Program.cs）・CLI・Webへは未接続。原DBは作業コピーで適用してから上書きなしで入れ替える。
+_ma=(root/'src/Sem.Hosting/MigrationApplier.cs').read_text()
+assert all(w in _ma for w in ('StorageLease.Acquire(Data)','BackupRunner.TryLock(','CreatePreMigrateAsync(','overwrite: false','ProductStorage.OpenAsync(product','SqliteStorageInitializer.InitializeAsync','MigrationApplied','RejectLinks','migration-status.json','SEM_MIGRATION_APPLIED','SEM_MIGRATION_HELD','SEM_MIGRATION_FAILED','SEM_MIGRATION_REFUSED','"backup-not-configured"','"interrupted"','"downgrade"','"unknown-history"'))  # 排他・適用前バックアップ・上書きなしの入替・起動時検証・監査・状態ファイル・固定語・QMIG10・中断・拒否
+assert _ma.index('CreatePreMigrateAsync(')<_ma.index('MigrateCopyAsync(staged')<_ma.index('File.Move(from, to, overwrite: false)')<_ma.index('File.Move(staged, Db, overwrite: false)')  # バックアップ→作業コピーで適用→退避→配置の順（先に原DBへ触れない）
+assert all(w not in _ma for w in ('ReadWriteCreate','EnsureCreated','CreateNewKey','HttpContext','Request.Host','.Message','Database.Migrate','File.Delete(Db','Directory.Delete(Data'))  # DB・鍵を新規に作らない・HTTPではない・例外本文を出さない・原DBを消さない
+for _src in (root/'src').rglob('*.cs'):
+    _t=_src.read_text(); _p=str(_src)
+    assert ('MigrationApplier' not in _t and 'SimulatedCrashException' not in _t) or '/Sem.Hosting/' in _p, _src  # 適用コアはSem.Hostingの中だけ（起動統合③・CLI④・Web⑤は後続PR）
+assert 'MigrationApplier' not in program and 'MigrationApplier' not in hostop  # 起動経路・運用者コマンドへは未接続
+assert 'CreatePreMigrateAsync' in _bkr and 'PreMigrateLimit = 3' in _bkr and 'PreMigrate.IsMatch(name)' in _bkr and 'pre-migrate' not in (root/'src/Sem.Hosting/BackupRetention.cs').read_text()  # pre-migrate-* は復元できる名前・3件上限・保持は触れない（QMIG3）
+assert 'await MigrationApplierChecks.RunAsync();' in (root/'tests/Sem.Hosting.Checks/Program.cs').read_text() and all(w in (root/'tests/Sem.Hosting.Checks/MigrationApplierChecks.cs').read_text() for w in ('SimulatedCrashException','previous-failed','interrupted','downgrade','unknown-history','integrity-failed','schema-mismatch','backup-not-configured','too-large','pre-migrate-limit','up-to-date','NoLeak'))  # 検査：成功・冪等・失敗注入・クラッシュ注入・拒否・保留・出力
 _rk=(root/'tests/Sem.Hosting.Checks/BackupRestoreChecks.cs').read_text()
 assert 'await RestoreAsync();' in (root/'tests/Sem.Hosting.Checks/BackupRunnerChecks.cs').read_text() and all(w in _rk for w in ('storage-not-ready','migration-mismatch','checksum-mismatch','not-verified','link-detected','integrity-failed','key-ring-invalid','rollback=complete','rollback=incomplete','RestoreStage','RestDrill','BackupRestored','pre-restore-limit','root-not-allowed','SecurityStamp'))  # 検査：一覧・検査・確認・稼働中の拒否・失敗注入と巻き戻し・drill・出力
 assert '実機' in (root/'docs/runtime/DAILY-BACKUP-PR7.ja.md').read_text() and 'DAILY-BACKUP-PR7.ja.md' in (root/'docs/runtime/DAILY-BACKUP-DESIGN.ja.md').read_text()  # 文書が追随している（未実施の区別を含む）

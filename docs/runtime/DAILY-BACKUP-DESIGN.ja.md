@@ -72,7 +72,7 @@
 
 ### 1.5 既存保全との分離（この設計の約束）
 
-- **名前空間を分ける**：この設計は `/backup` 直下の `auto-*`・`manual-*`・`pre-restore-*`（7.1 の正規表現）と状態ファイルだけを作り・消す。`startup-*`・`pre-migrate-*`・`.sem-init-*`・sem-cd の `backup_root` には**読み取りも書き込みもしない**。
+- **名前空間を分ける**：この設計は `/backup` 直下の `auto-*`・`manual-*`・`pre-restore-*`（7.1 の正規表現）と状態ファイルだけを作り・消す。`startup-*`・`pre-migrate-*`・`.sem-init-*`・sem-cd の `backup_root` には**読み取りも書き込みもしない**（後から：`pre-migrate-*` は migration 適用コア〔[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md)〕が同じ作成・検証部品で作り、復元の一覧・対象にはなるが、保持・残骸の数には入れない）。
 - **逆方向も守る**：既存の `PruneStartupSnapshots` は保全先（`SEM_AUTH_BACKUP_DIRECTORY`）の `startup-*` だけを消し、32件上限も `startup-*` だけを数える（`ProductStorage.cs:25-26,34-35,72`）。`/backup` は保全先と別の場所なので、件数も削除も互いに影響しない。この性質を検査で固定する（13章）。
 - **場所を分ける**：`/backup` は保全先・DB の親・鍵と互いに内外に置けない（5.2）。
 
