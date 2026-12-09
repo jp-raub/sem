@@ -19,7 +19,7 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 ## 手順の案
 
 1. **事前確認（読み取りのみ）**：稼働中のイメージdigest、`/data` のマウント、現在の環境変数名（値は不要）を確認する。`sem-cd status` で更新が止まっていないことを見る。
-   `sem-cd status` の `phase` が `waiting` なら失敗ではなく、最新mainの検証済み候補の待機中（`message`に理由：リリース未作成／公開実行中／CI未成功）。`preflight-failed` の `message` には `http 403` などの分類（http状態・timeout・dns・tls・connection・invalid-response）と対象API種別が出る（応答本文・URL・例外文は出さない）。
+   `sem-cd status` の `phase` が `waiting` なら失敗ではなく、最新mainの検証済み候補の待機中（`message`に理由：リリース未作成／公開実行中／CI未成功）。`preflight-failed` の `message` には `http 403` などの分類（http状態・timeout・dns・tls・connection・invalid-response）と対象API種別が出る（応答本文・URL・例外文は出さない）。`up-to-date` は最新mainが稼働中で更新なし（`message`は`Running current main <sha12>`）。失敗の確認・解除後や事前確認の失敗後でも、更新なしの回でこの表示へ戻る（内容が変わるときだけ書く）。
 2. **自動更新を一時停止する**：`sudo sem-cd pause`。`paused=true` を確認する。
 3. **アプリを停止する**：初期化はアプリ稼働中（lease保持）だと `busy` で拒否される。sem-cdが管理するコンテナの停止方法は要確認（開発用の `compose.yaml` で停止・起動しない。別設定のコンテナを作ってしまうため）。
 4. **前提検査**：同じイメージ・同じvolume・`app` ユーザーの単発コンテナで `--check` を実行する。

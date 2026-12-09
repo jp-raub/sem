@@ -501,6 +501,7 @@ class Updater:
             # run/release metadata every five minutes would exceed the public 60/h limit.
             if state.get('current_commit') == self.source.current_main() and state.get('current_image'):
                 self.docker.is_current({'commit': state['current_commit'], 'image': state['current_image']})
+                self.note_current(state)
                 return
             c = self.source.latest()
             if c is None:
@@ -508,6 +509,7 @@ class Updater:
                 return
             c = candidate(c)
             if state.get('current_image') == c['image']:
+                self.note_current(state, c['commit'])
                 return
             if c['deployment_mode'] == 'manual':
                 self.save(state, phase='manual-required', paused=True, candidate_commit=c['commit'],
@@ -524,6 +526,13 @@ class Updater:
         message = 'Waiting for a verified candidate for main: ' + (getattr(self.source, 'wait_reason', None) or 'not published yet')
         if state.get('phase') != 'waiting' or state.get('message') != message:
             self.save(state, phase='waiting', message=message)
+
+    def note_current(self, state, commit=None):
+        # 'Nothing to update' must not keep showing an old failure/acknowledged/preflight
+        # message. Written only when it changes, like note_waiting.
+        message = 'Running current main ' + (commit or state.get('current_commit') or '')[:12]
+        if state.get('phase') != 'up-to-date' or state.get('message') != message:
+            self.save(state, phase='up-to-date', message=message)
 
     def execute(self, c, state):
         old = self.docker.container()

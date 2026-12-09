@@ -129,6 +129,40 @@ class ControllerChecks(unittest.TestCase):
         self.assertEqual(self.updater.state()['updated_at'], stamp)  # no rewrite while unchanged
         self.assertEqual(self.engine.calls, [])
 
+    def test_no_update_after_acknowledged_failure_shows_up_to_date(self):
+        c = good()
+        atomic_json(self.updater.path, {'paused': False, 'blocked': False, 'phase': 'acknowledged',
+                                        'message': 'Failure acknowledged while paused',
+                                        'current_commit': c['commit'], 'current_image': c['image']})
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual((state['phase'], state['blocked']), ('up-to-date', False))
+        self.assertEqual(state['message'], 'Running current main ' + 'a'*12)
+        self.assertEqual(self.source.reads, 0)  # still one cheap main lookup only
+        stamp = state['updated_at']
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['updated_at'], stamp)  # no rewrite while unchanged
+        self.assertEqual(self.engine.calls, [])
+
+    def test_same_image_after_preflight_failure_shows_up_to_date(self):
+        c = good()
+        atomic_json(self.updater.path, {'paused': False, 'blocked': False, 'phase': 'preflight-failed',
+                                        'message': 'GitHub request failed (timeout) releases; application unchanged',
+                                        'current_commit': 'f'*40, 'current_image': c['image']})
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual(state['phase'], 'up-to-date')
+        self.assertEqual(state['message'], 'Running current main ' + 'a'*12)
+        self.assertEqual(self.engine.calls, [])
+
+    def test_blocked_failure_is_not_overwritten(self):
+        c = good()
+        failed = {'paused': False, 'blocked': True, 'phase': 'failed-after-start',
+                  'current_commit': c['commit'], 'current_image': c['image']}
+        atomic_json(self.updater.path, failed)
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['phase'], 'failed-after-start')
+
     def test_failure_reason_uses_fixed_vocabulary_only(self):
         import urllib.error, socket
         from updater import reason, api_label
