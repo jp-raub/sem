@@ -2378,4 +2378,34 @@ assert "post('passkey-options',{}" in _el_hint and 'mediation' not in _el_hint a
 assert 'else if($(\'#login-notice\'))startConditional();else startLogin();' in _el_ui and "!supported()||autoUsed||!hintGet()" in _el_ui  # 通知表示中・非対応・目印なしでは自動しない
 assert all(w in _el_br for w in ("目印なしではパスキー確認を自動で始めず","目印ありの再訪で空本文optionsと通常のget","自動確認の取消（タイムアウト含む）","自動確認のサーバー拒否は固定文言","同じ表示で自動確認を繰り返さない","optionsが429なら固定文言","ログアウトで目印を消し","localStorageが使えない環境","端末保存は固定の目印1件だけ","__keepHint")), '自動確認のブラウザー検査の網羅'
 
+# メール設定のWeb UI化 ②（docs/runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md 10章②）：送信器の動的化。読み先は「DBの有効設定→環境変数 SEM_MAIL_*→NotConfigured」。
+# DBの表は読むだけ（行を書く経路は③のAPI）。秘密は保護済みのバイト列を送信のたびに復号するだけで、ログ・出力・例外へ出さない。
+_mail=root/'src/Sem.Authentication/Mail'
+_cfg=(_mail/'ConfiguredEmailSender.cs').read_text(); _smtp=(_mail/'SmtpEmailSender.cs').read_text(); _mdi=(_mail/'MailServiceCollectionExtensions.cs').read_text()
+_hmail=(root/'src/Sem.Hosting/HostOperator.Mail.cs').read_text()
+assert 'ProtectionPurpose = "SEM.MailSettings.v1"' in _cfg and 'EnvironmentIgnoredNotice = "SEM_MAIL_ENV_IGNORED"' in _cfg and _cfg.count('AsNoTracking()') >= 4  # 目的・固定語・読取のみ
+assert 'r.VerifiedAt is null || r.State == "Draft"' in _cfg and 'ValidDisplayName' in _cfg and 'ValidAddress' in _cfg and 'UnicodeCategory.LineSeparator' in _cfg  # 未検証の改訂は使わない・差出人名とアドレスの再検査（ヘッダー注入）
+assert 'current.Epoch == state.Epoch' in _cfg and 'cached = new(state.Epoch' in _cfg  # Epoch・改訂IDが変われば読み直す
+for w in ('SaveChanges','ExecuteUpdate','ExecuteDelete','.Add(','.Remove(','.Protect(','ILogger','Console.','Debug.Write','Trace.Write','Environment.GetEnvironmentVariable','HttpClient','Sem.Hosting','ServerCertificateValidationCallback'):
+    assert w not in _cfg, w  # DBへ書かない・平文を保護し直さない・ログ／出力なし・環境変数を直接読まない
+assert 'new MailboxAddress(target.FromDisplayName, target.FromAddress)' in _smtp and 'MailboxAddress.Parse(settings.From)' in _smtp and 'protector.Unprotect(' in _smtp and 'CryptographicOperations.ZeroMemory' in _smtp  # 差出人名は MimeKit で符号化・環境変数の差出人は現行どおり・復号した平文は消す
+for w in ('.Protect(','ILogger','Console.','ServerCertificateValidationCallback','CheckCertificateRevocation = false','"From: "','From.Add(new MailboxAddress(settings'):
+    assert w not in _smtp, w  # 証明書検証を緩めない・ヘッダーを文字列連結で作らない
+assert 'new ConfiguredEmailSender(sp, settings)' in _mdi and 'TryAddSingleton<ISemEmailSender, SmtpEmailSender>' not in _mdi  # DIは常に動的な送信器（DB無し・環境変数だけなら現行の SmtpEmailSender で送る）
+for _svc in ('AccountPasskeyService','EmailChangeService','JoinService','PasskeyRecoveryService'):
+    assert 'public bool MailAvailable => SemMail.IsAvailable(mail);' in (root/f'src/Sem.Authentication/{_svc}.cs').read_text(), _svc  # 「メールを使えるか」は設定の有無（DB／環境変数）で判定
+assert 'if (!SemMail.IsAvailable(mail)) return;' in (root/'src/Sem.Authentication/PasskeyRecoveryCompletionService.cs').read_text()
+assert 'new SmtpEmailSender' not in hostop and 'new SmtpEmailSender' not in emergency_command and 'OperatorMailAsync' in hostop and 'OperatorMailAsync' in emergency_command  # 運用者コマンドもDB優先の同じ送信器
+assert 'product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)' in hostop and 'product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)' in emergency_command  # 設定が無ければ従来どおり保全を作る前に mail-not-configured
+assert 'SqliteOpenMode.ReadOnly' in _hmail and 'DisableAutomaticKeyGeneration' in _hmail and 'ConfiguredEmailSender.EnvironmentIgnoredNotice' in _hmail and 'ProtectionApplicationName' in _hmail  # 事前確認は読み取り専用・鍵は作らない・製品と同じ鍵リング
+for w in ('ReadWriteCreate','Migrate','EnsureCreated','CreateNewKey','SaveChanges','ExecuteUpdate','output.Write'):
+    assert w not in _hmail, w
+assert program.count('ConfiguredEmailSender.EnvironmentIgnoredNotice') == 1 and 'AddSemMail(product.Mail)' in program  # 起動時の固定語は1行（値は出さない）
+for source in (root/'src').rglob('*.cs'):
+    text=source.read_text(); path=str(source)
+    if '/Sem.Storage/' in path: continue
+    assert 'MailSettingsRevision' not in text or path.endswith('/Sem.Authentication/Mail/ConfiguredEmailSender.cs'), source  # 改訂を読むのは送信器だけ
+    assert ('MailSettingsState' not in text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs')), source
+    assert 'not DisabledEmailSender' not in text and 'null or DisabledEmailSender)' not in text, source  # 型ではなく SemMail.IsAvailable で判定する
+
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')

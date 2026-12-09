@@ -6,8 +6,9 @@ using Sem.Authentication.Mail;
 using Sem.Web.Data;
 namespace Sem.Hosting;
 
-/// <summary>検査用の差し込み口（時計・メール送信器・初期化の失敗注入）。製品の<c>Program.cs</c>は渡さない（既定は実時計と実SMTP）。</summary>
-public sealed record HostOperatorEnvironment(TimeProvider? Clock = null, Func<MailSettings, ISemEmailSender>? MailFactory = null, StorageInitHooks? InitStorage = null, RestoreBackupHooks? RestoreBackup = null, ApplyMigrationsHooks? ApplyMigrations = null);
+/// <summary>検査用の差し込み口（時計・メール送信器・初期化の失敗注入）。製品の<c>Program.cs</c>は渡さない（既定は実時計と実SMTP）。
+/// <c>MailFactory</c>は解決済みの送信器（DBの有効設定→環境変数の<see cref="ConfiguredEmailSender"/>）を受け取り、差し替えた送信器を返す。</summary>
+public sealed record HostOperatorEnvironment(TimeProvider? Clock = null, Func<ISemEmailSender, ISemEmailSender>? MailFactory = null, StorageInitHooks? InitStorage = null, RestoreBackupHooks? RestoreBackup = null, ApplyMigrationsHooks? ApplyMigrations = null);
 
 /// <summary>
 /// ホスト運用者のコマンド（<c>--host-operator &lt;command&gt; …</c>。WP05 PR③a）。<b>Webホストへは決して進まない</b>（<c>Program.cs</c>は結果の終了コードで終わる）。
@@ -44,7 +45,7 @@ public static partial class HostOperator
             if (!TryParse(args[1..], out var email, out var name, out var confirm, out var reissue)) return Rejected("usage");
             if (!confirm) return Rejected("confirm-required");
             if (!JoinService.ValidEmail(email) || name.Length is < 1 or > 60 || name.Any(char.IsControl)) return Rejected("invalid-input");
-            if (product.Mail is null) return Rejected("mail-not-configured"); // 確認メールを送れない配置では作らない
+            if (product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-not-configured"); // 確認メールを送れない配置では作らない（DBの有効設定→環境変数。HostOperator.Mail.cs）
             email = email.ToLowerInvariant();
 
             ProductStorage storage;
@@ -83,7 +84,8 @@ public static partial class HostOperator
                 var sent = false;
                 try
                 {
-                    var sender = hooks?.MailFactory?.Invoke(product.Mail) ?? new SmtpEmailSender(product.Mail);
+                    await using var mailServices = OperatorMailServices(product);
+                    var sender = await OperatorMailAsync(mailServices, product, hooks, error, ct);
                     var link = product.Authentication.PublicOrigin + "/#/account/setup?token=" + issued.Token;
                     sent = await sender.SendAsync(new OutgoingEmail(SemMessageId.For("privileged-setup", issued.TicketId), email, "SEM 初期設定のご案内", Body(link)), ct) == EmailSendOutcome.Accepted;
                 }

@@ -203,6 +203,16 @@ migration 方針：
   - FK は全て Restrict（作成者・検証者・変更者→`AspNetUsers`、有効・直前→`MailSettingsRevisions`）。`RowVersion`（改訂）と `Epoch`（状態）を並行トークンにする。
   - 分類台帳：`kinds=["create-index","create-table"]`・`authSafe=true`・`autoCandidate=true`、`class` は QMIG2 に従い `manual`（`auto` への変更は QMAIL9 の承認後に別途）。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。
   - 検証（ローカル・合成DBのみ）：`Sem.Storage.Checks`（直前migrationからの更新で既存schema・行・FK不変、各CHECK・FK、平文のパスワードを置けないこと、使い捨て鍵で保護した合成値がDBの全値・DBファイルのバイト列に平文で出ないこと）、`storage-source-checks.py`。実DB・実鍵・CI・人の受入は未実施（PRのCIで確認）。
+- **②実装済み**（ブランチ `claude/mail-settings-sender`。画面・API・migration なし）：送信器 `ConfiguredEmailSender`（`src/Sem.Authentication/Mail/ConfiguredEmailSender.cs`）を `AddSemMail` が常に登録する。5章・6章①からの具体化：
+  - 読み先は **DBの有効設定**（`MailSettingsState.ActiveRevisionId` が指す改訂）→無ければ**環境変数 `SEM_MAIL_*`**（現行と同じ `SmtpEmailSender`。差出人は表示名なし・パスワードは送信のたびにファイルから読む）→無ければ `NotConfigured`。状態行が無い・`ActiveRevisionId` がNULLのどちらも「DBに有効設定なし」。
+  - 送信のたびに状態表の `Epoch` と有効改訂IDを読み、どちらかが変われば改訂を読み直す（プロセス内キャッシュ・再起動不要）。送信中の1通は開始時点の設定で送る。
+  - DBに有効設定があるのに使えない場合（`VerifiedAt` が無い・`Draft`、送信側の再検査で不正、鍵の喪失や目的違いで復号できない、Data Protection が無い）は**環境変数へ戻らず `NotConfigured`**（成功扱いにしない）。DBを読めない場合も `NotConfigured`（例外を業務へ投げない）。
+  - 送信側の再検査：ホストは環境変数と同じ規則（253字以下・`Uri.CheckHostName`）、ポートは 587／465／2525、差出人アドレスは表示名なしのアドレスだけ、差出人名は1〜64字で改行・NUL・制御文字・行区切り（U+2028／2029）・空白だけを拒否。差出人は `new MailboxAddress(名前, アドレス)` で作り、日本語は RFC 2047 で符号化される（文字列連結でヘッダーを作らない）。IPリテラルの拒否・名前解決後のSSRF対策（7.1・9章）は入力を受ける③で行う。
+  - パスワードは Data Protection（目的 `SEM.MailSettings.v1`）で保護済みのBLOBを送信のたびに `Unprotect` し、UTF-8の平文は認証にだけ使って復号バッファを消す。ログは出さず、送信器・設定の `ToString` は伏せる。
+  - 業務側の「メールを使えるか」（`MailAvailable`）は型ではなく `SemMail.IsAvailable`（環境変数がある、またはDBに有効設定がある）で判定する。DBも環境変数も無い配置では従来どおり使えない判定・`NotConfigured`。
+  - 起動時、DBの有効設定と `SEM_MAIL_*` の両方があれば標準エラーへ固定語 `SEM_MAIL_ENV_IGNORED` を1行だけ出す（値は出さない。`Program.cs`）。
+  - 運用者コマンド（`setup-privileged`・緊急復旧。`HostOperator.Mail.cs`）も同じ読み先。環境変数が無いときは、保全スナップショットを作る前に状態表だけを読み取り専用で確かめ、有効設定が無ければ従来どおり `mail-not-configured`（DB無し・表無しも同じ）。開いた後は製品と同じ鍵リング（鍵は作らない）で `ConfiguredEmailSender` を作り、両方あれば `SEM_MAIL_ENV_IGNORED` を1行出す。確認リンクの端末表示（QMAIL1・4.1 A）は⑤で扱い、ここでは変えていない。検査の差し込み口 `HostOperatorEnvironment.MailFactory` は解決済みの送信器を受け取る形に変えた。
+  - 検証（ローカル・合成DB／合成鍵／loopbackの偽SMTPのみ。DBへは検査が直接行を入れる）：`Sem.Mail.Checks`（DB優先、環境変数だけなら現行の送信器と Date 以外が同一、設定なしで `NotConfigured`、差出人名の符号化・注入拒否・記号を含む名前でも差出人は1つ、Epoch・改訂IDの変更で再読込／同じ間はキャッシュ、未検証・別の鍵・目的違い・Data Protection なしで送らず環境変数へ戻らない、DBを読めないとき、取消の伝播、ログ・`ToString`・DBファイルに平文の秘密なし）、`Sem.PrivilegedSetup.Checks`（DBだけ／DBと環境変数／環境変数だけの運用者コマンド、固定語1行、出力に値なし）、既存の認証・保存・起動・通知の各検査と静的検査の回帰。TLS経路・実SMTP・実メール・CI・人の受入は未実施。
 - 実メールが必要な確認（**すべて利用者作業**）：Brevo 等での実到達、迷惑メール判定、SPF／DKIM／DMARC、差出人名の受信側表示（文字化けしないこと）、実配置での切替と巻き戻し。結果は台帳へ「実機・人の受入」として記録し、合成検査と混ぜない。
 
 ## 11. 利用者に確認したい点

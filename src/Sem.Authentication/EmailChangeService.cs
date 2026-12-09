@@ -46,7 +46,7 @@ public sealed class EmailChangeService(
     readonly IDataProtector targetProtector = protection.CreateProtector("SEM.EmailChange.Target.v1");
 
     /// <summary>メール送信が実際に使える配置か。未設定（Disabled・未登録）なら変更を始めない。</summary>
-    public bool MailAvailable => mail is not null and not DisabledEmailSender;
+    public bool MailAvailable => SemMail.IsAvailable(mail);
 
     EmailChangeOptions Options => options.Value;
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();

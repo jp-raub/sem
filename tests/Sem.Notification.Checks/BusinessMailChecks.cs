@@ -362,7 +362,7 @@ static class BusinessMailChecks
     {
         var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
         await using var provider = new ServiceCollection().AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(config).AddSingleton<TimeProvider>(TimeProvider.System).AddSemMail(null).AddSemPushDelivery().BuildServiceProvider();
-        Check(provider.GetRequiredService<ISemEmailSender>() is DisabledEmailSender && provider.GetRequiredService<NotificationWorker>() is not null, "SMTP未設定の配置では DisabledEmailSender が登録され、ワーカーが解決できる");
+        Check(provider.GetRequiredService<ISemEmailSender>() is ConfiguredEmailSender { IsConfigured: false } && !SemMail.IsAvailable(provider.GetRequiredService<ISemEmailSender>()) && provider.GetRequiredService<NotificationWorker>() is not null, "SMTP未設定の配置では未設定の送信器（DisabledEmailSender と同じく NotConfigured）が登録され、ワーカーが解決できる");
     }
 
     // ---- loopback の偽SMTP：実際の SmtpEmailSender を通して、件名・本文・宛先・Message-ID を確かめる（実SMTP・実メールへは接続しない） ----

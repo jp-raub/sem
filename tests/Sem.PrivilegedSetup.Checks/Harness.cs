@@ -141,6 +141,8 @@ sealed class Harness : IAsyncDisposable
     public WebApplication App = null!;
     public readonly FakeClock Clock = new();
     public readonly RecordingMail Mail = new();
+    /// <summary>直近の運用者コマンドが解決した送信器（DBの有効設定→環境変数）の判定結果。差し込み口の中で読む（送信後は破棄される）。</summary>
+    public (bool Available, bool DatabaseActive)? ResolvedMail;
     public FixedReauth Reauth = null!;
     public readonly FixedEnrollment Enroll = new();
     public readonly CaptureLogs Logs = new();
@@ -233,7 +235,7 @@ sealed class Harness : IAsyncDisposable
         // ProductStorageの保全数上限（32）に達しないよう、検査の一時領域だけ掃除する。
         foreach (var d in Directory.GetDirectories(Backup, "startup-*").OrderBy(x => x).SkipLast(8)) Directory.Delete(d, true);
         var o = new StringWriter(); var e = new StringWriter();
-        var code = await HostOperator.RunAsync(args, EnvGet, o, e, new HostOperatorEnvironment(Clock, _ => Mail));
+        var code = await HostOperator.RunAsync(args, EnvGet, o, e, new HostOperatorEnvironment(Clock, resolved => { ResolvedMail = (SemMail.IsAvailable(resolved), resolved is ConfiguredEmailSender c && c.DatabaseActiveAsync(CancellationToken.None).GetAwaiter().GetResult()); return Mail; }));
         return new CmdResult(code, o.ToString(), e.ToString());
     }
     public Task<CmdResult> Setup(string email, string name = "合成 管理者", params string[] extra) =>

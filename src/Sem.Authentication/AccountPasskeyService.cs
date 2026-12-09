@@ -64,7 +64,7 @@ public sealed class AccountPasskeyService(
     public const int MaxNameLength = 60;
 
     /// <summary>メール送信が実際に使える配置か。未設定（Disabled・未登録）なら追加を始めない。</summary>
-    public bool MailAvailable => mail is not null and not DisabledEmailSender;
+    public bool MailAvailable => SemMail.IsAvailable(mail);
 
     PasskeyAdditionOptions Options => options.Value;
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();

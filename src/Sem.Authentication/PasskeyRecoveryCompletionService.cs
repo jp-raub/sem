@@ -310,7 +310,7 @@ public sealed class PasskeyRecoveryCompletionService(
     /// <summary>送信はコミット後。失敗しても確定を取り消さず、結果の種別だけを記録する（宛先・本文・トークンは出さない）。</summary>
     async Task SendAsync(string recipient, string messageId, string subject, string body, CancellationToken ct)
     {
-        if (mail is null or DisabledEmailSender) return;
+        if (!SemMail.IsAvailable(mail)) return;
         try
         {
             var outcome = await mail.SendAsync(new OutgoingEmail(messageId, recipient, subject, body), ct);

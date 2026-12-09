@@ -47,6 +47,9 @@ if (product is not null) {
     builder.Services.AddSemBackup(product, backup); // 保存先が明示されたときだけ、自動実行と手動の実行部を登録
 }
 var app = builder.Build();
+// メール設定はDBの有効設定を優先する（MAIL-SETTINGS-WEB-DESIGN 6章①）。環境変数 SEM_MAIL_* も残っていれば固定語を1行だけ出す（値は出さない）。
+if (product?.Mail is not null && app.Services.GetRequiredService<ISemEmailSender>() is ConfiguredEmailSender configuredMail && await configuredMail.DatabaseActiveAsync(CancellationToken.None))
+    Console.Error.WriteLine(ConfiguredEmailSender.EnvironmentIgnoredNotice);
 if (product is not null) {
     app.UseSemNativeAuthentication();
     app.MapSemNativeAuthentication();
