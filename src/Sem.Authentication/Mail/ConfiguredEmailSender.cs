@@ -31,6 +31,8 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
     public const string ProtectionPurpose = "SEM.MailSettings.v1";
     /// <summary>DBの有効設定と環境変数の両方があるとき、起動時に1行だけ出す固定語（値は出さない）。</summary>
     public const string EnvironmentIgnoredNotice = "SEM_MAIL_ENV_IGNORED";
+    /// <summary>環境変数の設定で送信していて、DBに有効設定が無いとき、起動時に1行だけ出す固定語（値は出さない。設計 6章③・10章⑥）。</summary>
+    public const string EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE";
 
     sealed record Cached(long Epoch, string RevisionId, ISemEmailSender Sender);
 
@@ -83,6 +85,10 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
         }
         catch (Exception e) when (e is not OperationCanceledException) { return false; }
     }
+
+    /// <summary>起動時の運用者向け警告の固定語。環境変数の設定が無ければ null。DBに有効設定があれば <see cref="EnvironmentIgnoredNotice"/>（環境変数は使われない）、無ければ <see cref="EnvironmentInUseNotice"/>（環境変数で動作中）。</summary>
+    public async Task<string?> EnvironmentNoticeAsync(CancellationToken ct) =>
+        environment is null ? null : await DatabaseActiveAsync(ct) ? EnvironmentIgnoredNotice : EnvironmentInUseNotice;
 
     public async Task<EmailSendOutcome> SendAsync(OutgoingEmail mail, CancellationToken cancellationToken)
     {

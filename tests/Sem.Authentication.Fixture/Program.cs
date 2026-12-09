@@ -51,6 +51,7 @@ if(join||accountPasskey||accountEmail||recovery){
 builder.Logging.ClearProviders();
 if(mailFx is not null){
  builder.Services.AddSingleton(mailFx.Probe);
+ builder.Services.AddTransient(typeof(MailSettings),_=>mailFx.EnvironmentSettings()!); // 環境変数の設定の有無（10章⑥）。検査から /fixture/mail-settings/environment で切り替える
  // 検査用に回数の上限だけを緩める（暫定値そのものの検査は tests/Sem.MailSettings.Checks）。期限は暫定値のまま。
  builder.Services.Configure<MailSettingsOptions>(o=>{o.IpPermitLimit=100000;o.UserPermitLimit=100000;o.TestSendUserLimit=100000;o.TestSendIpLimit=100000;o.VerifyUserLimit=100000;o.TestSendTimeout=TimeSpan.FromSeconds(5);});
 }
@@ -218,6 +219,7 @@ else{
  if(mailFx is not null){
   // 偽SMTP（a／b／c）が最後に受け取ったメールの件数・宛先・検証リンク。停止（b）は巻き戻し演習の「切替先を止める」用。
   app.MapGet("/fixture/mail-settings/last",(string server)=>mailFx.Server(server) is {} s?Results.Json(MailSettingsFixture.Last(s)):Results.NotFound());
+  app.MapPost("/fixture/mail-settings/environment",(bool on)=>{mailFx.EnvironmentConfigured=on;return Results.Ok();});
   app.MapPost("/fixture/mail-settings/stop",async(string server)=>{if(mailFx.Server(server) is not {} s)return Results.NotFound();await s.DisposeAsync();return Results.Ok();});
   // 偽SMTPが認証で受け取った値と期待値の一致（値そのものは返さない）。
   app.MapGet("/fixture/mail-settings/auth",(string server,string expectUser,string expectPassword)=>mailFx.Server(server) is {} s?Results.Json(new{userMatches=s.AuthUser==expectUser,passwordMatches=s.AuthPassword==expectPassword,connections=s.Connections}):Results.NotFound());

@@ -171,6 +171,17 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   await loginAs(admin, ADMIN);
   await open(admin);
   check(await stateOf(admin, '#mail-current') === 'unset' && (await text(admin, '#mail-current')).includes('メール送信設定がありません'), '未設定は「設定がありません」と表示（成功・有効に見せない）');
+  {
+   // 10章⑥：環境変数（SEM_MAIL_*）の設定で動作中なら、DB設定へ置き換えられることを案内する（値は出さない）。
+   check(await admin.page.locator('#mail-env-warning').count() === 0, '環境変数の設定が無ければ環境変数の警告は出ない');
+   assert.equal(await post(origin + '/fixture/mail-settings/environment?on=true'), 200);
+   await open(admin);
+   check(await stateOf(admin, '#mail-current') === 'env' && await stateOf(admin, '#mail-env-warning') === 'in-use' && (await text(admin, '#mail-env-warning')).includes('DB設定に置き換えられます') && !(await text(admin, '#mail-current')).includes('env-smtp'),
+    '環境変数だけで動作中は「環境変数の設定が使われています／DB設定に置き換えられます」を表示（値は出さない）');
+   assert.equal(await post(origin + '/fixture/mail-settings/environment?on=false'), 200);
+   await open(admin);
+   check(await stateOf(admin, '#mail-current') === 'unset' && await admin.page.locator('#mail-env-warning').count() === 0, '環境変数を外せば「設定なし」に戻り、警告も消える');
+  }
   check(await stateOf(admin, '#mail-candidate') === 'none' && await stateOf(admin, '#mail-switch') === 'blocked' && await stateOf(admin, '#mail-rollback') === 'none', '候補・切替・巻き戻しは未設定では使えない');
   check(!(await enabled(admin, '#mail-activate')) && await admin.page.locator('#mail-rollback-open').count() === 0, '切替は無効・巻き戻しの入口なし');
   check(await admin.page.locator('input#mail-password').getAttribute('type') === 'password' && await admin.page.locator('#mail-password').inputValue() === '', 'パスワード欄はtype=passwordで常に空');
@@ -357,6 +368,18 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.click('#mail-reload');
    await waitStatus(admin, 'ok', '最新の状態を表示しました');
    check(await stateOf(admin, '#mail-current') === 'active', '更新ボタンで正しい状態を取り直せる');
+  }
+
+  // ---- 12b. DBの有効設定があり環境変数も残っている：使われていない旨の警告（10章⑥） ----
+  {
+   assert.equal(await post(origin + '/fixture/mail-settings/environment?on=true'), 200);
+   await open(admin);
+   check(await stateOf(admin, '#mail-current') === 'active' && await stateOf(admin, '#mail-env-warning') === 'ignored' && (await text(admin, '#mail-env-warning')).includes('使われていません') && (await text(admin, '#mail-env-warning')).includes('削除'),
+    'DBの有効設定があり環境変数も残っていれば「使われていません。削除してください」を表示');
+   check(!(await text(admin, '#mail-current')).includes('env-smtp') && !(await text(admin, '#mail-current')).includes('env-sender'), '警告に環境変数の値（ホスト・差出人）を出さない');
+   assert.equal(await post(origin + '/fixture/mail-settings/environment?on=false'), 200);
+   await open(admin);
+   check(await stateOf(admin, '#mail-current') === 'active' && await admin.page.locator('#mail-env-warning').count() === 0, '環境変数が無ければ警告は出ない');
   }
 
   // ---- 13. 見た目：幅320〜1440×明暗で横はみ出しなし（履歴・確認表示を開いた状態） ----

@@ -2402,7 +2402,7 @@ assert 'product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)' in
 assert 'SqliteOpenMode.ReadOnly' in _hmail and 'DisableAutomaticKeyGeneration' in _hmail and 'ConfiguredEmailSender.EnvironmentIgnoredNotice' in _hmail and 'ProtectionApplicationName' in _hmail  # 事前確認は読み取り専用・鍵は作らない・製品と同じ鍵リング
 for w in ('ReadWriteCreate','Migrate','EnsureCreated','CreateNewKey','SaveChanges','ExecuteUpdate','output.Write'):
     assert w not in _hmail, w
-assert program.count('ConfiguredEmailSender.EnvironmentIgnoredNotice') == 1 and 'AddSemMail(product.Mail)' in program  # 起動時の固定語は1行（値は出さない）
+assert program.count('configuredMail.EnvironmentNoticeAsync') == 1 and 'AddSemMail(product.Mail)' in program  # 起動時の固定語は1行（値は出さない）
 for source in (root/'src').rglob('*.cs'):
     text=source.read_text(); path=str(source)
     if '/Sem.Storage/' in path: continue
@@ -2452,6 +2452,10 @@ assert "type: 'password'" in _ms_view and "autocomplete: 'new-password'" in _ms_
 assert 'expectedEpoch' in _ms_view and 'operationId' in _ms_view and 'randomUUID' in _ms_view and 'parseRequestOptionsFromJSON' in _ms_view and "reauthenticate('draft'" in _ms_view and "reauthenticate('activate'" in _ms_view and "reauthenticate('rollback'" in _ms_view  # 再認証・expectedEpoch・operationId
 assert 'SemMailSettingsView' in adapter and 'SemMailSettingsView.active()' in adapter and 'SemMailSettingsView.reset()' in adapter  # 画面の入口・フォーカス復帰での再読込の抑止・離脱での破棄
 assert 'SEM_MAIL_SETTINGS_FIXTURE' in fixture_host and 'MailProbeOverride' in fixture_host+(root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text() and 'InternalsVisibleTo Include="Sem.Authentication.Fixture"' in auth_project  # テスト送信の差し込み口は検査projectだけが登録（製品は登録しない。上の検査で確認済み）
+# 10章⑥ 環境変数の警告：起動時の固定語は送信器の1か所（IGNORED＝DB有効、IN_USE＝環境変数のみ）、画面は状態APIの既存項目だけで判定し値を出さない
+assert 'EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE"' in _cfg and 'EnvironmentNoticeAsync' in _cfg and 'Console.Error.WriteLine(mailNotice)' in program
+assert "'mail-env-warning'" in _ms_view and "'data-state': 'in-use'" in _ms_view and "'data-state': 'ignored'" in _ms_view and 'S.environmentConfigured' in _ms_view and 'environmentConfigured' in _ms_ep
+assert '/fixture/mail-settings/environment' in fixture_host and 'EnvironmentSettings' in (root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text()  # 検査専用の切替（製品に無い）
 assert 'SEM_FOCUSED_MAIL_SETTINGS: ' in workflow and './mail-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
