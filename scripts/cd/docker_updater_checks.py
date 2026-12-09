@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import time
 
-from updater import Docker, Updater, CDException, atomic_json, run, hash_file
+from updater import Docker, Updater, CDException, MIGRATION_HELD, atomic_json, run, hash_file
 from updater_checks import Source
 from initialize import prepare, escape_dollars, runtime_environment
 
@@ -132,7 +132,23 @@ def main():
         previous=updater.path.read_bytes()
         updater.tick()
         assert updater.path.read_bytes()==previous,'Blocked deployment was replayed'
-        print('Real Docker: container regeneration, volume/key retention, archive hashes/ownership, isolated restore, failed-health stop/block, no replay: passed')
+        stage='migration-held is blocked but not failed, candidate stays running'
+        class HeldHealth(LocalImageEngine):
+            def healthy(self,c,progress=None):return MIGRATION_HELD
+        time.sleep(1.1)
+        # The failed-health scenario above stopped the candidate; preflight requires a running existing SEM.
+        run(['docker','start',engine.container()['Id']])
+        assert engine.container()['State']['Running'],'Fixture could not restart the stopped candidate'
+        updater.docker=HeldHealth(config,control)
+        atomic_json(updater.path,dict(paused=False,blocked=False,phase='ready',current_image=None))
+        updater.tick()
+        held=updater.state()
+        assert held['phase']=='migration-held' and held['blocked'],held['phase']
+        assert engine.container()['State']['Running'],'Held candidate must not be stopped or rolled back'
+        previous=updater.path.read_bytes()
+        updater.tick()
+        assert updater.path.read_bytes()==previous,'Held deployment was replayed or auto-released'
+        print('Real Docker: container regeneration, volume/key retention, archive hashes/ownership, isolated restore, failed-health stop/block, migration-held (blocked, running, no auto-release), no replay: passed')
     except Exception as error:
         # Fixed stage and exception type only; no environment, logs or config.
         print('::error::Synthetic Docker fixture failed at '+stage+' ('+type(error).__name__+')'+(': '+str(error) if isinstance(error, __import__('updater').CDException) else ''),flush=True)

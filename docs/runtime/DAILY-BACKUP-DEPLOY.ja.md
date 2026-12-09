@@ -158,7 +158,9 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 |---|---|
 | `failed-before-start` | 新イメージの起動前に失敗。旧コンテナの再開を試みる。`blocked=true`。**自動ダウングレードはしない** |
 | `failed-after-start` | 新イメージを起動した後（ヘルス失敗を含む）の失敗。失敗したコンテナを止めて `blocked=true`。**旧イメージへ自動で戻さない**（新プロセスが DB を触った可能性があるため） |
-| `interrupted` | 更新の途中で止まった。**自動で再実行しない**。`blocked=true` |
+| `migrating` | 新イメージが `/health/ready` で `migration-applying` を返している間（起動時の migration 適用中）。**失敗扱いにしない**。ヘルス待ちを最大30分（QMIG5）まで延長する。`blocked=true` のまま。30分を超えると `failed-after-start` |
+| `migration-held` | 新イメージが `migration-held` を返した（適用が保留）。**失敗ではない**。`blocked=true`。新イメージは**止めず**、旧イメージへも戻さない。人が適用するまで続く（7.3） |
+| `interrupted` | 更新の途中で止まった（`migrating` の最中の中断を含む）。**自動で再実行しない**。`blocked=true` |
 | `manual-required` | 手動確認が要る更新。`paused=true`。アプリは変わらない |
 | `blocked=true` | 人が確認するまで更新を進めない。`sem-cd resume` では解けない。`paused` にして局所確認・復旧のうえ `sem-cd acknowledge-failure` で解く |
 
@@ -173,6 +175,30 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 - **migration が変わると、変わる前の日次バックアップは今のイメージでは戻せない**（`migration-mismatch`）。戻すときは**当時のイメージ**で復元する（`--list` の `migrations=mismatch` がそれを示す）。適用前バックアップ `pre-migrate-*` も旧イメージで `restore-backup --confirm` して戻す（`pre-migrate-*` を認識する版を先に配置しておく。MIGRATION-APPLY-CORE 3章）。
 - `pre-migrate-*` は自動では消えず、3件で次の適用が `pre-migrate-limit` になる。古い版を使わないなら容量のために人が整理する。
 - `apply-migrations` の実機での実行（コンテナの停止・起動、所要時間）は**未実施**（8章の15）。
+
+### 7.3 sem-cd 側の運用（保留・適用中・復旧）【③の実装後に有効】
+
+sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定語だけ。他の値は読まない・記録しない）を次のとおり扱う（設計 3.4。QMIG5・QMIG6）。**③（起動統合）が未配置の間は、このステータス語がまだ返らない**ので、新しい migration を含む更新は 7.2 のとおり `failed-after-start` になりうる。
+
+| 新イメージの `/health/ready` | `sem-cd status` の `phase` | 見え方・人の作業 |
+|---|---|---|
+| 200 | `ready` | 通常どおり（`blocked=false`） |
+| 503 `migration-applying` | `migrating`（`blocked=true`、message「Database migration in progress…」） | 待つ。30分（QMIG5）を超えたら `failed-after-start`（7.1）。適用中は `sem-cd` がコンテナを止めない |
+| 503 `migration-held` | `migration-held`（`blocked=true`、message「Migration held; apply via the admin screen or apply-migrations, then acknowledge-failure」） | 失敗ではない。下の復旧手順 |
+| 503 `migration-failed`／`migration-refused` | `failed-after-start` | 7.1 と同じ（失敗コンテナを止め、人が確認） |
+
+`sudo sem-cd status` は上の `phase`・`blocked`・`message`・`candidate_commit`・`candidate_image` を表示する（`observed_running` は新イメージが動いていれば `true`。保留中も `true`）。
+
+**保留（`migration-held`）からの復旧**（QMIG6：Web で適用しても sem-cd の `blocked` は**自動では解けない**。人が `acknowledge-failure` する）：
+
+1. 適用する。(a) 管理者が Web の保留画面から実行する（⑤の実装後。**特権管理者・全体管理者のみ**）か、(b) 運用者が `apply-migrations --check`→`--confirm`（7.2、設計 8.1）。適用前バックアップ `pre-migrate-*` が `/backup` に作られる。
+2. `/health/ready` が 200 になったことを確認する（`curl` が無いイメージなので、7.2 と同じく運用者が使う確認手順で）。
+3. `sudo sem-cd pause` → `sudo sem-cd acknowledge-failure`（`paused` のときだけ受け付ける）→ `sudo sem-cd resume`。`resume` だけでは `blocked` は解けない。
+4. 次の `tick` で、同じ候補は「更新なし」として扱われ、再実行されない。`cd-observe`（公開後照合）は保留中は `/health/ready` が200でないため失敗する。これは「準備できていない」を正しく示すので変えない。
+
+**旧イメージへ戻す必要が出たとき（QMIG3）**：適用前バックアップ `pre-migrate-*` を旧イメージで `restore-backup --confirm` して戻す。ただし**旧イメージの復元コマンドは `pre-migrate-*` の名前を知らない版がある**（`auto`／`manual`／`pre-restore` だけ）。`pre-migrate-*` を認識する版を、**migration を含まない更新として先に配置しておく**こと。配置していない場合は `pre-migrate-*` を旧イメージで復元できない。
+
+- 実機（実際の sem-cd の更新・コンテナの停止・起動・30分待ち・保留表示）での確認は**未実施**（8章の15）。ここまでの検査は合成（`scripts/cd/updater_checks.py`）だけ。
 
 ## 8. 実機で人が確認すべき項目（**すべて未実施**）
 
@@ -194,7 +220,7 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 | 12 | 復元後の確認：全員の再ログイン、権限・招待コードの見直し、`lastRestore.result=ok`、時刻設定が戻ること | 未実施 |
 | 13 | 復元失敗時の `rollback=incomplete`／`staging-present` の人の確認手順 | 未実施 |
 | 14 | sem-cd の更新失敗（`failed-after-start`）後にデータを戻す手順（`data.tar` と日次バックアップの使い分け）。旧イメージへ戻す運用 | 未実施 |
-| 15 | migration を含む更新が既存 DB で拒否されるときの挙動（`SEM_PRODUCT_STORAGE_NOT_READY`）と `apply-migrations --check`／`--confirm` の手順（MIGRATION-AUTOMATION-DESIGN 8.1）・旧イメージでの `pre-migrate-*` の復元 | 未実施 |
+| 15 | sem-cd の `migrating`／`migration-held` の表示と復旧手順（7.3）・migration を含む更新が既存 DB で拒否されるときの挙動（`SEM_PRODUCT_STORAGE_NOT_READY`）と `apply-migrations --check`／`--confirm` の手順（MIGRATION-AUTOMATION-DESIGN 8.1）・旧イメージでの `pre-migrate-*` の復元 | 未実施 |
 | 16 | NAS 外への退避と暗号化の運用（アプリの責任外）。バックアップ全体を秘密として扱えていること | 未実施 |
 
 頻度の提案（設計11.3）：**導入直後に1回**、その後**月1回**（少なくとも3か月に1回）、**migration を含む更新の後**・**復元手順やバックアップ先を変えた後**に臨時で1回。実施日・使ったバックアップ名・結果（固定語）を台帳に記録する。「合成で実施／実機で未実施」を混ぜない。
