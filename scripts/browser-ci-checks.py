@@ -25,7 +25,8 @@ class BrowserCiChecks(unittest.TestCase):
         # 統合検査は所要時間のため並列2ジョブに分割している。検査は2ジョブのどちらかで必ず1回だけ実行し、条件は同じ判定を保つ。
         head = self.workflow.split('  acceptance-browser:\n', 1)[0]
         main, dotnet = head.split('  integration-checks-dotnet:\n', 1)
-        for job, limit in ((main, 12), (dotnet, 16)):
+        # migration自動化で Hosting 検査が増え、main側は約11分で12分に届いたため20分（PR③）。
+        for job, limit in ((main, 20), (dotnet, 16)):
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
             self.assertNotIn('continue-on-error', job)
@@ -220,6 +221,16 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_MANUAL_NOTIFY'), 1)
         self.assertNotIn('SEM_FOCUSED_MANUAL_NOTIFY', self.job_main + self.job_progress + self.job_events)
+
+    def test_migration_startup_stage_bounded(self):
+        # migration起動統合（自動適用の設計 PR③）は acceptance-browser-focused の専用stepで実行し、個別の上限（3分。ローカル実測は約35秒）を持つ。合成ホストは tests の Sem.Hosting.Checks を発行して使う。
+        stage = self.job_focused.split('      - name: migration起動統合（', 1)[1].split('      - name: ', 1)[0]
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/migration-startup-browser.cjs', stage)
+        self.assertIn('SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertIn('dotnet publish tests/Sem.Hosting.Checks -c Release -o /tmp/sem-hosting-checks', self.job_focused)
+        self.assertEqual(self.job.count('run: node scripts/migration-startup-browser.cjs'), 1)
 
     def test_focused_backup_screen_stage_bounded(self):
         # 日次バックアップの管理画面（PR6）も acceptance-browser-focused の専用stepで実行し、個別の上限（4分。実測は約85秒で、読取の流量待ちを含む）を持つ。時刻設定は実サーバー・合成DBへ保存し、手動実行は応答の注入で確かめる（実バックアップは作らない）。

@@ -2,7 +2,7 @@
 
 設計：[MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)（2章の判定・3章の安全策・5.1の②、QMIG3／QMIG4／QMIG10 は既定どおり）。前段：PR①の分類台帳 `src/Sem.Hosting/migration-classes.json`（[FOUNDATION](../storage/FOUNDATION.ja.md) の「migration分類台帳」）。
 
-**このPRは適用コアだけ。** その後、CLI `--host-operator apply-migrations`（④。[設計](MIGRATION-AUTOMATION-DESIGN.ja.md) 8.1）がこのコアを呼ぶ。起動経路 `Program.cs`＝③、Webの保留画面＝⑤は後続PR。migration・`model-provenance.json`・`wwwroot` は変えていない。
+**このPRは適用コアだけ。** その後、CLI `--host-operator apply-migrations`（④。[設計](MIGRATION-AUTOMATION-DESIGN.ja.md) 8.1）がこのコアを呼ぶ。起動経路への接続（③）は `MigrationStartup`（自動の経路だけ）とメンテナンスホスト（[設計](MIGRATION-AUTOMATION-DESIGN.ja.md) 8.2）。Webの保留画面＝⑤は後続PR。migration・`model-provenance.json`・`wwwroot` は変えていない。
 
 ## 1. 入口
 

@@ -13,7 +13,7 @@ concurrency:
 jobs:
   integration-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -419,6 +419,17 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_SERVICE_SETTINGS: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: migration起動統合の合成ホストをビルド（検査用の台帳差し替えは tests の中だけ）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 2
+        run: dotnet publish tests/Sem.Hosting.Checks -c Release -o /tmp/sem-hosting-checks
+      - name: migration起動統合（実製品ホスト：demoは不変・前版DBは保留で503のメンテナンス画面のまま生存・ダウングレードは拒否で生存・DBなしは従来どおり起動拒否・最新は通常起動。合成ホスト：台帳でautoなら適用中の503→同じプロセスで通常へ）を合成DB・合成配置で確認（実DB・実volume・sem-cd・実機は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll
+        run: node scripts/migration-startup-browser.cjs
 
   acceptance-browser-progress:
     runs-on: ubuntu-24.04

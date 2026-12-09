@@ -97,7 +97,7 @@ assert all(e['class'] == 'manual' for e in ledger['migrations'])  # QMIG2：既�
 candidates = [e['id'] for e in ledger['migrations'] if e.get('autoCandidate')]
 assert candidates == ids[ids.index(next(i for i in ids if i.endswith('_AddNotificationPreferences'))):] and len(candidates) == 5  # auto候補の明記（区分は変えない）
 assert mcl.LEDGER.relative_to(root).as_posix() == 'src/Sem.Hosting/migration-classes.json'
-assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 起動経路はまだ参照しない（起動統合は PR③）
+assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 起動経路は台帳を直接読まない（起動統合 PR③ も MigrationApplier の埋め込みの台帳だけを使う）
 assert '<EmbeddedResource Include="migration-classes.json" LogicalName="Sem.Hosting.migration-classes.json" />' in (root / 'src/Sem.Hosting/Sem.Hosting.csproj').read_text()  # 実行時は埋め込みリソースとして MigrationApplier（PR②）が読む
 assert 'MigrationLedger.LoadEmbedded()' in (root / 'src/Sem.Hosting/MigrationApplier.cs').read_text() and '"Sem.Hosting.migration-classes.json"' in (root / 'src/Sem.Hosting/MigrationApplier.cs').read_text()
 # 独立した保存モデルは不変。製品参照は明示モードと起動保全の先でのみ使用する。
@@ -105,4 +105,11 @@ program=(root/'src/Sem.Web/Program.cs').read_text()
 assert 'ProductSettings.Load(Environment.GetEnvironmentVariable)' in program
 assert 'product is null ? null : await ProductStorage.OpenAsync(product)' in program
 assert 'SqliteStorageInitializer.InitializeAsync' not in program
+# 起動統合（PR③）：起動時に原DBへmigrationを当てるのは、台帳で未適用分が全て auto の場合の自動の経路（MigrationTrigger.Auto）だけ。
+# Program.cs は判定と適用を MigrationStartup（Sem.Hosting）に任せ、適用コア・初期化器・Migrate を直接呼ばない。適用は作業コピー上（MigrationApplier）。
+_startup = (root / 'src/Sem.Hosting/MigrationStartup.cs').read_text()
+assert _startup.count('RunAsync(') == 1 and 'RunAsync(MigrationTrigger.Auto' in _startup and 'MigrationTrigger.Web' not in _startup and 'MigrationTrigger.Cli' not in _startup
+assert all(w not in _startup for w in ('SqliteStorageInitializer', 'Migrate', 'EnsureCreated', 'ReadWriteCreate', 'LoadEmbedded'))
+assert all(w not in program for w in ('MigrationApplier', 'MigrationTrigger', 'Migrate', 'EnsureCreated', 'LedgerOverride'))
+assert program.index('MaintenanceHost.RunStartupAsync(') < program.index('product is null ? null : await ProductStorage.OpenAsync(product)')
 print('保存基盤: 79モデル・48有効migration・保存ファイル101件を保持。migration分類台帳48件（全件manual・auto候補5件）一致。実接続は明示配置・起動保全の先だけ。')

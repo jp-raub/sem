@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../../src/Sem.Hosting/Sem.Hosting.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../src/Sem.Hosting/Sem.Hosting.csproj" /><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
+  <!-- migration起動統合（PR③）の集中検査（scripts/migration-startup-browser.cjs）で、製品と同じメンテナンスホストを合成の台帳で起動するため、同じソースだけをコンパイルして使う（製品ホストは参照しない）。 -->
+  <ItemGroup><Compile Include="../../src/Sem.Web/Runtime/MaintenanceHost.cs" Link="Linked/MaintenanceHost.cs" /></ItemGroup>
 </Project>

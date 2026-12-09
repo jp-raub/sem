@@ -22,6 +22,14 @@ ProductStorage? storage;
 try {
     product = ProductSettings.Load(Environment.GetEnvironmentVariable);
     backup = BackupSettings.Load(Environment.GetEnvironmentVariable, product); // 未設定なら null＝バックアップ機能なし。demoで設定があれば混在として拒否
+} catch (Exception) {
+    Console.Error.WriteLine("SEM_PRODUCT_STARTUP_REJECTED"); Environment.ExitCode = 1; return;
+}
+// migrationの起動統合（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1③）。明示の実認証モードだけ。demoでは何もしない。
+// 未適用なし＝そのまま通常起動。台帳で未適用分が全て auto＝メンテナンスホスト（503）で自動適用し、成功したら同じプロセスで通常起動へ進む。
+// 保留・失敗・migrationの拒否＝メンテナンスホストのまま生存（プロセスを落とさない）。配置の誤り・稼働中は従来どおり SEM_PRODUCT_STARTUP_REJECTED。
+if (product is not null && !await MaintenanceHost.RunStartupAsync(args, new MigrationStartup(product, backup), p => RuntimeBuildInfo.Current.Payload(p), Console.Error)) return;
+try {
     storage = product is null ? null : await ProductStorage.OpenAsync(product);
 } catch (Exception) {
     Console.Error.WriteLine("SEM_PRODUCT_STARTUP_REJECTED"); Environment.ExitCode = 1; return;
