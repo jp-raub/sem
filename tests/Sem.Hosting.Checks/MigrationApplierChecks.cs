@@ -58,8 +58,9 @@ static partial class MigrationApplierChecks
             await Busy();
             await CliCommand(); // PR④：--host-operator apply-migrations（ApplyMigrationsCliChecks.cs）
             await StartupIntegration(); // PR③：起動時の判定（MigrationStartupChecks.cs）
+            await WebExecution(); // PR⑤：保留時のWeb（保留画面と実行API。MigrationWebChecks.cs）
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
-        Console.WriteLine($"migration適用コア・CLI・起動統合 {checks}検査: 成功（合成DB／鍵のみ）");
+        Console.WriteLine($"migration適用コア・CLI・起動統合・Web実行 {checks}検査: 成功（合成DB／鍵のみ）");
     }
 
     // ---- 合成の配置 ------------------------------------------------------------------------------------------------

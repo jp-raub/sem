@@ -24,6 +24,9 @@ public sealed class MigrationStartup(ProductSettings product, BackupSettings? ba
     public const string Failed = "migration-failed";
     public const string Refused = "migration-refused";
 
+    /// <summary>配置（メンテナンスホストの W2 認証〔PR⑤〕が公開Origin・鍵・DBの場所に使う）。</summary>
+    public ProductSettings Product => product;
+
     /// <summary>検査用：分類台帳の差し替え（製品は埋め込みの台帳だけ）。</summary>
     internal MigrationLedger? LedgerOverride { get; set; }
     /// <summary>検査用：適用コアの段階ごとの口（<see cref="MigrationApplier.StageHook"/>）。適用中のメンテナンス表示を観測するために遅らせる用途。</summary>
@@ -75,6 +78,7 @@ public sealed class MigrationStartup(ProductSettings product, BackupSettings? ba
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or PlatformNotSupportedException) { return null; }
     }
 
+    /// <summary>Web の保留画面・実行API（PR⑤。<see cref="MigrationWeb"/>）が同じ配置・同じ検査用の差し替えで適用コアを使うための口。</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    MigrationApplier Applier() => new(product, backup, options) { LedgerOverride = LedgerOverride, StageHook = StageHook };
+    internal MigrationApplier Applier() => new(product, backup, options) { LedgerOverride = LedgerOverride, StageHook = StageHook };
 }

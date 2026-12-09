@@ -174,7 +174,7 @@ jobs:
         run: node scripts/authentication-native-browser.cjs
       - name: 実製品の接続UI・認証・保全・再起動を合成HTTPSで検証
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 5
+        timeout-minutes: 8
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
@@ -430,6 +430,14 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll
         run: node scripts/migration-startup-browser.cjs
+      - name: 保留時のWeb（設計5.1⑤。合成ホスト：管理者だけの保留画面→確認語の不一致は送らない→実行（二重押しで1回）→進捗→検証で失敗を注入→固定語・適用前バックアップ名→再実行→成功→同じプロセスで通常へ。未ログイン・一般は汎用メンテナンス画面とAPIの404。実製品ホスト：同じ合成配置で保留画面（rootでは運用者コマンドの案内だけ）。幅320〜1440×明暗）を合成DB・合成鍵・合成Cookie・合成HTTPSで確認（実DB・実volume・実機・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll
+          SEM_FOCUSED_MIGRATION_WEB: '1'
+        run: node scripts/migration-web-browser.cjs
 
   acceptance-browser-progress:
     runs-on: ubuntu-24.04
