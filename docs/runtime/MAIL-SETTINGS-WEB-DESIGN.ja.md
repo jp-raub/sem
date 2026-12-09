@@ -1,0 +1,218 @@
+# メール設定のWeb UI化（設計）
+
+メール送信設定（SMTP）を、環境変数ではなくWeb UIで設定・変更できるようにするための**設計書**。このPRは文書だけで、コード・migration・`wwwroot`・`Program.cs` は変更しない。要件の正本はNotion「要件・整合性・テスト観点」（F02／F11）。送信基盤の現行契約は [MAIL](MAIL.ja.md)、実配置手順は [PUSH-MAIL-SETUP](PUSH-MAIL-SETUP.ja.md)。
+
+タグ：【事実】＝リポジトリで確認した内容（根拠のファイル行つき）／【推測】＝未確認の見込み／【判断】＝本書の提案（利用者の確認待ちは末尾の QMAILx）。
+
+利用者の決定（変更しない）：特権設定の画面で初回設定し、のちに管理者が変更できる。環境変数は使わない。**メールが実際に届くことの確認（メール検証）を最終の切り替え条件にする**。差出人名などの表示名もWeb UIで設定する。秘密値はコード・PR・ログ・Notionへ出さず、保存はデータ保護の対象にする。
+
+## 1. 現状
+
+### 1.1 送信基盤
+
+- 【事実】送信抽象は `ISemEmailSender.SendAsync`。結果は `Accepted`／`NotConfigured`／`TransientFailure`／`PermanentFailure` で、例外を業務へ投げない（`src/Sem.Authentication/Mail/ISemEmailSender.cs:6,28-32`）。`OutgoingEmail` は宛先・件名・Message-IDの改行・NULを拒否する（同 `:22-24`）。
+- 【事実】設定は `MailSettings(Host, Port, Security, From, Username, PasswordFile)`。6つの環境変数 `SEM_MAIL_*` から読み、全て未指定なら `null`、一部だけ・不正なら例外（`MailSettings.cs:8-44`）。**差出人は表示名なしのアドレスだけ**（`:31` が `address.Address != from` を拒否）。パスワードは値ではなく**絶対パスのファイル**（`:40-41`）。
+- 【事実】`SmtpEmailSender` は MailKit。送信のたびにパスワードファイルを読み、読めない・空なら `NotConfigured`（`SmtpEmailSender.cs:27-33`）。TLSはSTARTTLS／暗黙TLSだけで証明書検証は既定（`:9,16`）。From は `MailboxAddress.Parse(settings.From)`（`:38`）。
+- 【事実】DIは起動時に1回だけ決まる：設定ありなら `MailSettings` と `SmtpEmailSender` をsingleton、無ければ `DisabledEmailSender`（`MailServiceCollectionExtensions.cs:9-15`、呼び出しは `src/Sem.Web/Program.cs:44`）。**実行中に設定を差し替える仕組みは無い。**
+- 【事実】`ProductSettings.Load` が `MailSettings.Load(env)` を読む。demo配置に `SEM_MAIL_*` があれば `SEM_PRODUCT_MIXED_CONFIGURATION` で起動拒否（`src/Sem.Hosting/ProductSettings.cs:14,35`）。
+
+### 1.2 送信器の利用者
+
+- 【事実】`ISemEmailSender` を注入して使う：`JoinService.cs:94`、`EmailChangeService.cs:38`、`AccountPasskeyService.cs:55`、`PasskeyRecoveryService.cs:42`、`PasskeyRecoveryCompletionService.cs:36`、`NotificationWorker.cs:23`（登録・解除メール＝`BusinessNotifications`、日次ダイジェスト）。
+- 【事実】`NotificationWorker` は `NotConfigured` を試行に数えず1分後へ回し、24時間で `Expired`（`NotificationWorker.Mail.cs:14,84-85`）。登録・解除メールの宛先等は Data Protection（目的 `SEM.BusinessMail.v1`）で保護した列にだけ置く（`src/Sem.Web/Runtime/BusinessMail.cs:15,22`）。
+- 【事実】運用者コマンドは DI を通さず `new SmtpEmailSender(product.Mail)` で直接送る：`setup-privileged`（`src/Sem.Hosting/HostOperator.cs:47,86-88`）と緊急復旧（`HostOperator.Emergency.cs:26,63`）。**どちらもメール設定が無いと `mail-not-configured` で拒否する。**
+
+### 1.3 特権設定
+
+- 【事実】特権アカウントの作成と確認リンクの発行は運用者コマンド `--host-operator setup-privileged` だけ。HTTPに作成・発行の経路は無い（`docs/auth/PRIVILEGED-SETUP.ja.md:8-9,84`、`PrivilegedSetupOperator.cs:22-27`）。
+- 【事実】確認リンクは**メールでだけ**届き、コマンド出力にトークンを出さない（`PRIVILEGED-SETUP.ja.md:28,40`）。公開APIは `/api/setup/{status,confirm,passkey-options,complete}` で、完了で `Initialized=1`・全体管理者・`Bootstrap=1` になる（`PrivilegedSetupService.cs:106-142`）。
+- 【事実】画面 `#/account/setup`（`ProductUI/setup-view.js`）は固定mockに専用画面が無いため、復旧・招待登録の既存DOMで構成している（`docs/ui/PRIVILEGED-SETUP-CONNECTION.ja.md:7-8,27-31`）。
+- 【事実】**メール設定は特権設定より前に必要**：`setup-privileged` は確認メールを送れない配置では何も作らない（`HostOperator.cs:47`）。よって「特権設定の画面でメールを設定する」は現行の順序と循環する（4.1・QMAIL1）。
+
+### 1.4 保存・鍵・権限の前提
+
+- 【事実】Data Protection の鍵は `/data/keys` に**平文XML（0600）**（`docs/auth/INIT-STORAGE-DEPLOY.ja.md:45`）。保全・バックアップは DB と `keys/*.xml` を一緒に持つ（`docs/runtime/DAILY-BACKUP-DESIGN.ja.md:193`）。
+- 【事実】単一行の設定は `ServiceSettings`（`Id=1`、送信記録の保持日数など。`src/Sem.Storage/Models/Core/CoreModels.cs:5-13`）や `BackupSchedule`（`:16-24`）の流儀。全体スイッチは Epoch＋`expectedEpoch` の条件付きUPDATE（`docs/ui/MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md` の「保存・Epoch」）。
+- 【事実】監査は `Audits`（`ActorId`・`Action`・`EntityId`・`At`・`Detail`。Detail は秘密・メールを含めない短文、`src/Sem.Storage/Models/Runtime/Models.cs:24-26`）。
+- 【事実】パスキーでの再認証（UV必須、セッション発行なし）は `IPasskeyReauthentication`（`src/Sem.Authentication/PasskeyReauthentication.cs:8-18`）で、メール変更・パスキー追加が使う（`AuthenticationPipeline.cs:44-53`）。
+- 【事実】特権アカウント（`Bootstrap`）の権限は管理画面のAPIでは変えられない（`src/Sem.Web/Runtime/AdminRoleEditService.cs:174-175`）。
+- 【事実】新しいmigrationは分類台帳 `src/Sem.Hosting/migration-classes.json` へ区分（`auto`／`manual`）・`kinds`・`authSafe`・`sha256` を宣言し、`scripts/storage-source-checks.py` が整合を検査する（`docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md:108-111`）。
+- 【事実】採用mockに SMTP・差出人・メール設定の画面や文言は無い（`wwwroot` を `SMTP|差出人|メール設定|送信元` で検索して0件。`qa/`・`*.md` は除外）。
+
+## 2. 目的と非目的
+
+目的：
+- 実配置（`authenticated`）で、SMTP接続情報・差出人アドレス・差出人名をWeb UIから設定・変更できる。
+- 変更は「候補を保存→テスト送信→受信の確認（メール検証）→切り替え」の順だけで有効になり、検証前・失敗時は旧設定のまま送る。
+- 秘密値（SMTPパスワード／キー）は書込み専用で、Data Protection で保護して保存し、画面・API応答・ログ・監査・例外へ出さない。
+- 最終的に `SEM_MAIL_*` 環境変数とパスワードファイルを廃止する。
+
+非目的（本設計に含めない）：
+- HTTP API型の送信（Brevo API 等）。【判断】SMTPのみ（QMAIL5）。
+- 本文テンプレート・件名・文面の編集、宛先別の差出人、複数送信経路の振り分け・冗長化。
+- 受信（バウンス処理・Webhook）、SPF／DKIM／DMARC の自動確認。DNS設定・Brevoでの送信ドメイン認証は従来どおり**利用者作業**。
+- demo配置での送信（demoには送信器・本画面とも登録しない）。
+- Push（VAPID）設定のWeb UI化。
+
+## 3. 設定項目と保存先
+
+### 3.1 項目
+
+| 項目 | 入力 | 検証 | 秘密 |
+|---|---|---|---|
+| SMTPホスト | 文字列 | 253字以下・`Uri.CheckHostName` がDns。IPリテラルは拒否【判断】（7.1） | いいえ（ただし応答・ログへは出さない） |
+| ポート | 選択 | 587／465／2525 の許可リスト【判断】（QMAIL6） | いいえ |
+| 接続方式 | 選択 | `StartTls`／`SslOnConnect`。平文は選べない（現行と同じ） | いいえ |
+| ユーザー名 | 文字列 | 256字以下・制御文字なし。空＝認証なし | 準秘密（応答では末尾を伏せる） |
+| パスワード（SMTPキー） | **書込み専用** | 1〜1024字・制御文字なし。空送信＝「変更しない」 | **はい** |
+| 差出人アドレス | 文字列 | `MailAddress.TryCreate` かつ表示名なし（現行 `MailSettings.cs:31` と同じ） | いいえ |
+| 差出人名（表示名） | 文字列 | 1〜64字・改行／制御文字なし。ヘッダーは MimeKit の `MailboxAddress(name, address)` で符号化 | いいえ |
+| 返信先 | 任意 | 差出人アドレスと同じ検証。【判断】初版は持たない（QMAIL7） | いいえ |
+
+【判断】件名の接頭辞（サイト名）は既存の `ServiceSettings.Name` を使い、本設定に持たない。
+
+### 3.2 データモデル案（新migrationは別PR）
+
+【判断】改訂（revision）を積む方式にし、「有効」「直前」を1行の状態表が指す。上書き保存をしないので、失敗・巻き戻しで旧設定が消えない。
+
+- `MailSettingsRevisions`（追記のみ。秘密を含む列は1つ）
+  - `Id`（GUID）、`Host`、`Port`、`Security`（CHECK：0/1）、`Username`（NULL可）、`ProtectedPassword`（NULL可。Data Protection 目的 `SEM.MailSettings.v1` で `Protect` した文字列）、`FromAddress`、`FromDisplayName`
+  - `CreatedAt`・`CreatedBy`（利用者ID）、`VerifiedAt`（NULL可）・`VerifiedBy`、`State`（CHECK：`Draft`／`Verified`／`Superseded`）
+  - CHECK：`Port` の許可値、`Username` と `ProtectedPassword` は両方NULLか両方非NULL（現行 `MailSettings.cs:32-35` と同じ規則）
+- `MailSettingsState`（唯一の行 `Id=1`。行なし＝未設定）
+  - `ActiveRevisionId`（NULL可）、`PreviousRevisionId`（NULL可）、`Epoch`（切替ごとに+1、`expectedEpoch` の条件付きUPDATE）、`ChangedAt`・`ChangedBy`
+- 検証トークンは既存の `EmailTickets` を用途接頭辞 `mail-settings-verify:`＋改訂ID でハッシュして使う（`PrivilegedSetupService.cs:29-36` と同じ流儀。【推測】`EmailTickets` の列で足りるため表を増やさない）。
+
+migration 方針：
+- 【判断】migration は**実装PR①とは別の単独PR**で追加（`/sem-migration`）。適用済みmigration・`model-provenance.json` の由来は変えない。
+- 【判断】分類台帳の区分宣言：`kinds=["create-table","create-index"]`、`authSafe=true`（`AspNetUsers` 等の認証表に触れない）、`class` は QMIG2 の流儀で **`auto` 候補**（表の追加だけ。最終判断は QMAIL9）。
+- 【推測】旧イメージへ戻しても新表は読まれないだけで害は無い（表の追加のみのため）。
+
+### 3.3 秘密値の保護
+
+- 【判断】パスワードは受信直後に `IDataProtector("SEM.MailSettings.v1")` で保護し、平文はリクエスト処理と送信の間だけメモリに置く。`ToString` は伏せる（現行 `MailSettings.cs:13` と同じ）。
+- 【判断】API は `passwordSet: true/false` だけ返す。値・長さ・ハッシュは返さない。
+- 【事実】鍵は DB と同じ `/data` にあり、バックアップにも同梱される（1.4）。よって**DBと鍵の両方を持つ者には復号できる**。【判断】これは現行のパスワードファイル（同じvolume外ファイルを読める者には読める）と同等の扱いとし、バックアップの取扱い注意を配置文書へ追記する（QMAIL8）。
+- 【判断】鍵のローテーション後も古い鍵で復号できる（Data Protection の既定。鍵は失効しても削除しない）。鍵を失った場合は `NotConfigured` になり成功扱いにしない（再入力を案内）。
+
+## 4. 権限
+
+### 4.1 初回設定（特権設定との循環の解消）
+
+【事実】現行は「メール設定→`setup-privileged`→確認メール→特権画面」の順で、特権画面より前にメール設定が要る（1.3）。決定どおり「特権設定の画面で設定」するには、メール以外で特権画面へ入る経路が要る。
+
+| 案 | 内容 | 長所 | 短所 |
+|---|---|---|---|
+| **A（既定案）** | `setup-privileged --link-to-terminal`：メール設定が無いときに限り、確認リンクを**運用者の端末へ1回だけ表示**（送信はしない）。特権画面に「メール設定」段階を加え、そこでテスト送信→**特権アカウント自身のアドレスでメール検証**し、検証できたら `EmailConfirmed` も満たす | 決定どおり画面で初回設定できる。メール検証が特権アカウントの本人確認も兼ねる | 現行の「出力にトークンを出さない」（`PRIVILEGED-SETUP.ja.md:40`）の例外になる。コンテナログに残らない実行方法（`docker run --rm`／`exec` の対話端末）に限定する注意が要る |
+| B | 運用者コマンド `--host-operator mail-settings` が標準入力から設定を受け取りDBへ保存（環境変数ではない）。以後は画面で変更 | 既存の特権設定フローを変えない | 初回は画面ではなくCLI。決定の「特権設定の画面で設定」と一部ずれる |
+| C | 初回だけ環境変数を残す | 実装が小さい | 決定「環境変数は使わない」に反する |
+
+【判断】既定は A。端末表示は「アプリ停止中・volume操作権限あり」の運用者だけが実行でき（`PRIVILEGED-SETUP.ja.md:19,118`）、メール受信者と同等以上の信頼境界にある。**メール検証が完了するまで特権アカウントは有効化しない**（`complete` の条件に「有効なメール設定がある」を加える）。QMAIL1。
+
+- 【判断】緊急復旧（`HostOperator.Emergency.cs:26`）は DB の有効設定を読む。有効設定が無ければ従来どおり `mail-not-configured`。
+
+### 4.2 変更
+
+- 【判断】変更できるのは**全体管理者（`IsAdmin=1`）**。特権アカウントも全体管理者なので含む（QMAIL2）。担当管理者・一般は404（`MANUAL-PUSH-ACTIVATION-CONNECTION` の非公開方針と同じ）。
+- 【判断】**候補の保存と切り替えの直前にパスキー再認証（UV必須）**を要求する（`IPasskeyReauthentication`）。読取（伏せた値）は再認証なし。メール変更と同じ強さ（QMAIL3）。
+- 【判断】限定セッション（登録用・復旧用・初期設定用Cookie）は403。ただし初回設定（4.1 A）だけは初期設定用の限定セッションで、`Initialized=0` の間に限り許す。
+
+## 5. 切り替えと検証フロー
+
+```
+候補を保存（Draft）──テスト送信（検証リンク）──受信者がリンクを開きボタンで確認（Verified）──切り替え（Active）
+     │                    │ 失敗（結果コードだけ表示）          │ 期限切れ・候補の変更で無効
+     └── いつでも破棄      └── 旧設定のまま送り続ける            └── 旧設定のまま
+```
+
+1. **候補の保存**：入力検査（3.1）→再認証→ `Draft` の改訂を追加。有効設定は変えない。パスワード空欄は「直前の有効改訂から引き継ぐ」（保護済みの値を複製し、平文へ戻さない）。
+2. **テスト送信**：候補の設定で、**操作者本人のアカウントのメールアドレス宛て**（任意の宛先へは送らない＝踏み台化の防止。QMAIL4）に検証メールを直接送る。送信結果は固定の結果コード（`accepted`／`auth-failed`／`tls-failed`／`connect-failed`／`rejected`／`timeout`）だけを返し、SMTP応答本文・ホストは返さない。`Accepted` は「受理」であって検証済みではない（1.1）。
+3. **メール検証**：検証メールのリンク（256bitトークン。`EmailTickets` にハッシュだけ・30分【判断】・一回限り）を、**同じ操作者がログインした状態で開き、ボタン操作で**確認する（開いただけでは消費しない。既存の確認リンクと同じ流儀）。成功で改訂を `Verified`。
+4. **切り替え**：`Verified` かつ検証から30分以内【判断】の改訂だけ。1トランザクションで `MailSettingsState` を `expectedEpoch` 条件付きで更新（`PreviousRevisionId`←旧 `Active`、`ActiveRevisionId`←候補、`Epoch+1`）。0行なら409、何も変えない。
+5. **反映**：送信器は送信のたびに `Epoch` を確認し、変わっていれば有効改訂を読み直す（【判断】プロセス内キャッシュ、再起動不要）。送信中の1通は開始時点の設定で送る。
+
+失敗時の扱い：
+- テスト送信の失敗・検証の期限切れ・候補の保存後に別の候補が保存された場合、いずれも**有効設定は変わらない**。未検証の候補は切り替えられない（APIでも拒否）。
+- 有効設定の送信が切り替え後に失敗し続けても自動では戻さない【判断】。管理者が「直前の設定へ戻す」を選ぶ。
+
+巻き戻し（演習を含む）：
+- 「直前の設定へ戻す」は `ActiveRevisionId` と `PreviousRevisionId` を入れ替える（再認証必須・`expectedEpoch` 条件付き）。直前の改訂は過去に検証済みなので、【判断】再検証なしで戻せる（緊急時に送れない状態を長引かせない。QMAIL10）。
+- 演習：合成ホスト（偽SMTP 2台）で「A有効→B候補→検証→切替→Bを停止→Aへ戻す→Aで送れる」を検査で固定する（10章 PR④）。
+
+## 6. 既存の環境変数・配置からの移行
+
+| 段階 | 挙動 | 配置側の作業 |
+|---|---|---|
+| ① 併存（実装PR②の配置） | DBに有効設定があればDB、無ければ `SEM_MAIL_*`（現行どおり）。両方あれば**DBを優先**し、起動時に `SEM_MAIL_ENV_IGNORED` を固定語で1行出す（値は出さない） | なし |
+| ② 取り込み | 画面に「環境変数の設定を候補として取り込む」は**作らない**【判断】（パスワードファイルを読むWeb経路を増やさない）。管理者が同じ値を画面で入力し、検証・切替する | Brevo の値を画面で入力（利用者作業） |
+| ③ 警告 | DBに有効設定があり `SEM_MAIL_*` も残っている間、管理画面に「環境変数は使われていません。削除してください」を表示 | 配置から `SEM_MAIL_*` とパスワードファイルを削除 |
+| ④ 廃止（別PR・十分後） | `SEM_MAIL_*` があれば起動拒否（`SEM_PRODUCT_RETIRED_CONFIGURATION`）。`MailSettings.Load(env)` と関連文書を削除 | — |
+
+- 【判断】①〜③の間、運用者コマンド（`setup-privileged`・緊急復旧）も「DB優先、無ければ環境変数」に揃える。
+- 【判断】demo配置に `SEM_MAIL_*` があれば起動拒否する現行（`ProductSettings.cs:14`）は④まで維持。
+- 【推測】既存の sem-dev 配置は環境変数で動いている可能性があり、①で何も変わらないことを検査で固定する必要がある。
+
+## 7. 画面
+
+- 【判断】採用mock（`wwwroot` の171資産）は変更しない。mockに該当画面が無いため（1.4）、`ProductUI/` に新規ビュー（例 `mail-settings-view.js`）を置き、既存DOM部品（breadcrumb・`panel`・`preview-notice`・フォーム要素・`button.primary`）だけで構成する（`setup-view.js` と同じ方針）。配布は `Program.cs` の許可リストで実認証モードだけ。
+- 【判断】入口：サービス管理（`#/admin/users`）に「メール送信設定」の項を1つ足し、`#/admin/mail` へ遷移（QMAIL11）。初回は特権設定 `#/account/setup` の段階に「メール設定」を挿入（4.1 A）。
+
+画面構成案（`#/admin/mail`）：
+1. **現在の設定**（読取）：状態（未設定／有効／環境変数で動作中）、ホスト（全体表示するか伏せるかは QMAIL12。既定は表示）、ポート・方式、ユーザー名（末尾4字以外を伏せる）、パスワード「設定済み」、差出人名・アドレス、最終切替日時と操作者の表示名。
+2. **候補の編集**：3.1 の項目。パスワード欄は常に空で表示し「空欄なら変更しない」。保存で再認証。
+3. **テスト送信と検証**：宛先は自分のアドレス（伏せて表示）。結果コードの日本語表示。「受信したメールのリンクを開いて確認してください」。
+4. **切り替え**：検証済みのときだけ有効。再認証。
+5. **直前の設定へ戻す**：直前の改訂があるときだけ。再認証・確認ダイアログ。
+
+状態表示は既存の接続文書と同じく `data-state`（`unset`／`env`／`active`／`draft`／`sent`／`verified`／`error`）で区別し、未検証・送信失敗を成功表示にしない。
+
+## 8. 監査・ログ
+
+- 【判断】`Audits` に固定語の Action だけを書く：`mail-settings.draft`／`mail-settings.test-sent`／`mail-settings.verified`／`mail-settings.activated`／`mail-settings.rolled-back`。`EntityId`＝改訂ID。`Detail` は「変更された項目名の一覧」と結果コードだけ（値・ホスト・ユーザー名・宛先・パスワードの有無以外の情報は書かない）。
+- 【判断】ログ・例外・診断へ出さない：パスワード、ユーザー名、宛先、SMTP応答本文、ホスト名。結果コードと改訂IDだけ。
+- 【事実】現行の `SmtpEmailSender` はログを出さない方針（`docs/runtime/MAIL.ja.md:12`）。本設計でも維持する。
+
+## 9. 脅威とリスク
+
+| 脅威 | 対策【判断】 |
+|---|---|
+| SSRF（管理者入力のホストへサーバーが接続する） | IPリテラル拒否・ポート許可リスト（3.1）。名前解決後の全アドレスが loopback／private／link-local／ULA／メタデータ範囲なら拒否し、**検証したIPへ接続**（MailKit の `ConnectAsync(Socket, host, …)` でSNI・証明書検証はホスト名のまま）して DNS rebinding を防ぐ。失敗理由は固定語だけでバナー・応答本文を返さない（ポートスキャナー化の防止）。テスト送信はユーザー別・IP別に流量制限 |
+| ヘッダー注入 | 差出人名・アドレス・ユーザー名の改行／NUL／制御文字を拒否（`OutgoingEmail` と同じ）。差出人名は `MailboxAddress(name, address)` で符号化し、文字列連結でヘッダーを作らない |
+| 資格情報の漏えい | 書込み専用・Data Protection 保護（3.3）。応答・ログ・監査・例外・`ToString` に出さない。パスワードを返すAPIを作らない。TLS必須・証明書検証を緩めない |
+| 設定の巻き戻し・競合 | 改訂の追記のみ＋ `Epoch` の条件付き更新。検証から切替までの期限。バックアップ復元で旧設定へ戻った場合は、画面に「最終切替日時」を出して気付けるようにする（復元自体は既存手順） |
+| 踏み台（任意宛てへの送信） | テスト送信の宛先は操作者本人のアドレスに固定（QMAIL4）。流量制限 |
+| 権限の奪取後の設定改ざん | 再認証（UV）必須・全体管理者だけ・監査。差出人変更は検証済みでないと有効にならない |
+| 鍵とDBの同時流出 | 3.3 のとおり現行と同等。配置文書でバックアップの保管注意を明記 |
+
+## 10. 実装PR分割案（1接続＝1PR）
+
+| PR | 内容 | 合成で検証できる範囲 | 実メール等が必要な範囲 |
+|---|---|---|---|
+| ⓪ 本書 | 設計のみ | 静的検査 | — |
+| ① migration | `MailSettingsRevisions`・`MailSettingsState`、分類台帳の宣言（`/sem-migration`） | `storage-source-checks.py`、`Sem.Storage` 系検査、`model-provenance` 差分 | — |
+| ② 送信器の動的化 | `ConfiguredEmailSender`（DB有効設定→無ければ環境変数→無ければ `NotConfigured`）、Epoch による再読込、差出人名の付与、運用者コマンドの読み先変更。画面なし | 偽SMTP（loopback）で：DB優先、環境変数のみで現行と同一、設定なしで `NotConfigured`、差出人名の符号化・注入拒否、ログに秘密なし | TLS経路・実SMTP（利用者） |
+| ③ 設定API | 読取・候補保存・テスト送信・検証・切替・巻き戻しのAPI、再認証、流量制限、SSRF対策、監査 | 合成認証ホスト＋偽SMTP 2台：権限（404/403）、再認証なし拒否、未検証の切替拒否、期限切れ、`expectedEpoch` 競合、private IP 拒否、パスワードが応答・DB平文・ログに無い | — |
+| ④ 管理画面 | `ProductUI/mail-settings-view.js`・入口・配布許可リスト | 集中ブラウザー検査（`SEM_FOCUSED_MAIL_SETTINGS`）：一連の流れ・巻き戻し演習・4幅×ライト/ダーク・DOM/URL/consoleに秘密なし・demoで無効・`mock-checks.py` | — |
+| ⑤ 特権設定への組込み | `--link-to-terminal`、`#/account/setup` のメール設定段階、`complete` の条件追加 | `Sem.PrivilegedSetup.Checks`・`privileged-setup-browser.cjs` の拡張 | 運用者コマンドの実行（利用者） |
+| ⑥ 環境変数の警告 | 6章③ | 起動検査 | — |
+| ⑦ 環境変数の廃止 | 6章④、文書の更新 | 起動拒否の検査 | 実配置で環境変数を削除（利用者） |
+
+- 実メールが必要な確認（**すべて利用者作業**）：Brevo 等での実到達、迷惑メール判定、SPF／DKIM／DMARC、差出人名の受信側表示（文字化けしないこと）、実配置での切替と巻き戻し。結果は台帳へ「実機・人の受入」として記録し、合成検査と混ぜない。
+
+## 11. 利用者に確認したい点
+
+| 番号 | 質問 | 既定案 |
+|---|---|---|
+| QMAIL1 | 初回設定の循環（4.1）をどう解くか | A：メール未設定時だけ確認リンクを運用者端末へ1回表示し、特権画面でメール設定と検証を行う |
+| QMAIL2 | 変更できるのは誰か | 全体管理者（特権アカウントを含む） |
+| QMAIL3 | 再認証の要否 | 候補保存・切替・巻き戻しの直前にパスキー再認証（UV） |
+| QMAIL4 | テスト送信の宛先 | 操作者本人のアカウントのアドレスに固定（任意宛ては不可） |
+| QMAIL5 | 対応する送信方式 | SMTPのみ（Brevo API 等は後続） |
+| QMAIL6 | ポートの許可値 | 587／465／2525 |
+| QMAIL7 | 返信先（Reply-To）を設定項目に入れるか | 初版は入れない |
+| QMAIL8 | 秘密の保存を Data Protection（鍵は `/data/keys`・バックアップ同梱）で十分とするか | 十分とする（現行のパスワードファイルと同等）。配置文書に注意を追記 |
+| QMAIL9 | 新migrationの区分 | `auto`（表の追加のみ・`authSafe=true`） |
+| QMAIL10 | 直前の設定へ戻すときに再検証を要するか | 不要（過去に検証済みのため。再認証は要する） |
+| QMAIL11 | 画面の入口 | サービス管理（`#/admin/users`）から `#/admin/mail` |
+| QMAIL12 | SMTPホスト名を画面に表示するか | 全体管理者には表示（秘密ではない）。ログ・監査には出さない |
+| QMAIL13 | 環境変数の廃止時期 | DB設定での実到達を利用者が確認した後、別PRで起動拒否へ |
