@@ -2064,6 +2064,9 @@ namespace Sem.Web.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("SelfReleaseAllowed")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SongIcon")
                         .IsRequired()
                         .ValueGeneratedOnAdd()

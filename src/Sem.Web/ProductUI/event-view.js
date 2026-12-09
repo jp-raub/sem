@@ -113,14 +113,17 @@ window.SemEventView=(()=>{
   const form=qs.length?`<div id="questionnaire"><h3>イベントの設問</h3>${qs.map(q=>`<label>${esc(q.text)}${q.required?' <span class="error">必須</span>':' <span class="tiny muted">任意</span>'}${q.type==='YesNo'?`<select data-answer="${esc(q.id)}" aria-label="${esc(q.text)}"${dis}><option value="">未回答</option><option value="YES">YES</option><option value="NO">NO</option></select>`:`<textarea data-answer="${esc(q.id)}" maxlength="2000" aria-label="${esc(q.text)}"${dis}></textarea>`}</label>`).join('')}</div>`:'';
   const commentOn=v.canComment&&!s.editing&&!s.busy;
   const result=s.result?`<div class="result" role="status"><strong>処理結果</strong><ul>${s.result.map(x=>`<li class="${x.ok?'':'error'}">${esc(x.text)}</li>`).join('')}</ul></div>`:'';
-  return `<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&btn.mode==='spectator'&&!btn.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}${form}<label>コメント（3文字以上）<textarea id="comment-input" maxlength="2000" placeholder="よろしくお願いします！"${commentOn?'':' disabled'}></textarea></label><button id="submit-entry" class="primary" type="button" data-entry-mode="${btn.mode}"${btn.disabled?' disabled':''}>${esc(btn.text)}</button>${s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${rlPanel(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者は編集モードから行えます）。登録後のキャンセルは運営へご相談ください（管理者は編集モードで理由つきの解除ができます）。</p>`;}
+  return `<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&btn.mode==='spectator'&&!btn.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}${form}<label>コメント（3文字以上）<textarea id="comment-input" maxlength="2000" placeholder="よろしくお願いします！"${commentOn?'':' disabled'}></textarea></label><button id="submit-entry" class="primary" type="button" data-entry-mode="${btn.mode}"${btn.disabled?' disabled':''}>${esc(btn.text)}</button>${s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者は編集モードから行えます）。${v.selfReleaseAllowed===true?'自分の登録は、受付中に「自分の登録」欄から取り消せます':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
  function enPaint(v,options){const root=options.app.querySelector('#entry-panel');if(!root||!en)return;root.innerHTML=enPanel(v,options.esc);enBind(root,v,options);
   for(const b of options.app.querySelectorAll('.cell.empty[data-slot]')){const on=en.selected.has(b.dataset.slot);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!(en.open&&!en.busy);}}
  function enBind(root,v,options){const s=en;if(!s)return;
   for(const f of root.querySelectorAll('[data-answer]')){f.value=s.answers[f.dataset.answer]||'';f.oninput=f.onchange=()=>{s.touched=Date.now();s.answers[f.dataset.answer]=f.value;if(s.error){s.error=null;root.querySelector('#entry-error')?.remove();}};}
   const c=root.querySelector('#comment-input');c.value=s.comment;c.oninput=()=>{s.touched=Date.now();s.comment=c.value;const b=enButtonState(v),btn=root.querySelector('#submit-entry');btn.textContent=b.text;btn.disabled=b.disabled;btn.dataset.entryMode=b.mode;};
   for(const b of root.querySelectorAll('[data-remove]'))b.onclick=()=>{if(s.busy)return;s.selected.delete(b.dataset.remove);s.result=null;s.error=null;s.note=null;enPaint(v,options);options.app.querySelector(`[data-slot="${CSS.escape(b.dataset.remove)}"]`)?.focus();};
-  root.querySelector('#submit-entry').onclick=()=>enSubmit(v,options);rlBind(root);}
+  root.querySelector('#submit-entry').onclick=()=>enSubmit(v,options);
+  for(const b of root.querySelectorAll('[data-self-release]'))b.onclick=()=>srOpen(options,v,b.dataset.selfRelease==='slot'?{kind:'slot',id:b.dataset.selfSlot,label:enLabel(v,b.dataset.selfSlot)}:{kind:'spectator',id:'',label:'観覧のみの申込み'});
+  for(const b of root.querySelectorAll('[data-self-release-setting]'))b.onclick=()=>ssOpen(options,v,b.dataset.selfReleaseSetting==='true');
+  rlBind(root);}
  function enBindCells(v,options){rlBindCells(v,options);for(const b of options.app.querySelectorAll('.cell.empty[data-slot]'))b.onclick=()=>{if(!en||!en.open||en.busy)return;const id=b.dataset.slot;if(en.selected.has(id))en.selected.delete(id);else{en.selected.add(id);en.labels.set(id,enLabel(v,id));}en.result=null;en.error=null;en.note=null;enPaint(v,options);};}
  const enWords={registered:'登録完了',taken:'競合のため除外（他の人が先に登録しました）',already:'すでに登録済みです',unavailable:'この枠は登録できません'};
  function enFail(v,options,status,body,mode){const s=en,sp=mode==='spectator',am=mode==='answers',cm=mode==='comment',nothing=cm?'何も投稿していません。':am?'何も更新していません。':sp?'何も申し込んでいません。':'何も登録していません。',t=id=>{const r=v.timetable.rows.find(x=>x.songId===id);return r?r.title:'';},code=body&&typeof body.code==='string'?body.code:'';
@@ -171,7 +174,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();pxReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();pxReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();srReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -247,6 +250,92 @@ window.SemEventView=(()=>{
   if(error)error.textContent=(r.status===0?'通信に失敗しました。':'サーバーの応答を確認できませんでした。')+'コメントが削除されたかどうかを確認できません。もう一度「削除する」を押すと同じ操作として再送し、削除済みか確認します。キャンセルする場合は、先にコメント一覧を確認してください。';}
  function closeCommentDelete(){const m=commentDelete;commentDelete=null;const d=document.querySelector('#dialog');
   if(m&&d?.dataset.commentDelete==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#event-comments [data-delete-comment="'+CSS.escape(m.id)+'"]')?.focus();}}
+
+
+ // ---- 本人による登録の取り消し。登録欄の「自分の登録」から、自分の演奏枠または観覧のみの申込みを1件ずつ POST /api/ui/events/{id}/my-releases で取り消す（下書きにしない。確認モーダルの「取り消す」で即時に1回だけ送る）。
+ // 本文は {operationId, phaseId, slotIds, spectator} だけ（理由・対象者は送らない）。結果不明（通信失敗・5xx・形式違いの200）は同じ対象・同じ operationId で再送する。メモリだけで、端末ストレージへは保存しない。
+ const srOps=new Map();let selfRelease=null;
+ function srBlock(v,esc){if(!en||en.editing||v.selfReleaseAllowed!==true||(v.selfState!=='performer'&&v.selfState!=='spectator')||typeof v.phaseId!=='string'||v.phaseId===''||!Array.isArray(v.slots))return '';
+  const own=v.selfState==='performer'?v.slots.filter(x=>x&&x.isOwn===true&&typeof x.id==='string'):[],open=v.phaseKind==='Custom',lock=en.busy||overviewSave.busy?' disabled':'';
+  if(v.selfState==='performer'&&!own.length)return '';
+  const row=(label,attrs,aria)=>`<li><span>${esc(label)}</span> ${open?`<button type="button" class="danger" ${attrs} aria-label="${esc(aria)}"${lock}>取り消す</button>`:''}</li>`;
+  const items=v.selfState==='spectator'?row('観覧のみの申込み','data-self-release="spectator"','観覧のみの申込みを取り消す'):own.map(x=>row(enLabel(v,x.id),`data-self-release="slot" data-self-slot="${esc(x.id)}"`,enLabel(v,x.id)+'の登録を取り消す')).join('');
+  return `<div id="self-release"><h3>自分の登録</h3><ul>${items}</ul>${open?'':'<p class="tiny muted" id="self-release-note">受付期間外のため、登録の取り消しはできません。変更が必要なときは運営へご相談ください。</p>'}</div>`;}
+ function srFail(status,code){const nothing='何も取り消していません。';
+  if(status===409){
+   if(code==='phaseChanged')return '受付中のフェーズが変わりました。閉じると最新の内容を読み込み直します。'+nothing;
+   if(code==='phaseClosed')return '現在は登録の取り消しを受け付けていません。閉じると最新の内容を読み込み直します。'+nothing;
+   if(code==='assignmentChanged')return '登録の状況が変わっています。閉じると最新の内容を読み込み直します。'+nothing;
+   if(code==='selfReleaseDisabled')return 'このイベントでは、登録後のキャンセルは運営へご相談ください（本人による取り消しは許可されていません）。閉じると最新の内容を読み込み直します。'+nothing;
+   return 'この操作番号は別の内容で記録されています。画面を再読み込みして、もう一度操作してください。'+nothing;}
+  if(status===400)return '入力内容を受け付けられませんでした。画面を再読み込みして、もう一度操作してください。'+nothing;
+  if(status===403)return 'この操作を行う権限がありません。ログインし直してください。'+nothing;
+  if(status===404)return 'イベントが見つかりません。閉じると画面を更新します。'+nothing;
+  if(status===422)return '保存されているイベントのデータを判定できないため、取り消せません。管理者へ連絡してください。'+nothing;
+  if(status===429)return '操作が多すぎます。しばらく待ってからもう一度お試しください。'+nothing;
+  return 'サーバーでエラーが発生しました。'+nothing;}
+ function srReset(){selfRelease=null;srOps.clear();}
+ function srSetBusy(m,on){m.busy=on;const submit=document.querySelector('#modal-submit');if(submit)submit.disabled=on||m.dead;const cancel=document.querySelector('#cancel');if(cancel)cancel.disabled=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));}
+ function srOpen(options,v,target){const d=document.querySelector('#dialog');if(!d||d.open||overviewSave.busy||selfRelease||!en||en.busy||v.selfReleaseAllowed!==true||v.phaseKind!=='Custom'||typeof v.phaseId!=='string'||v.phaseId==='')return;
+  options.notice('登録の取り消し','');d.dataset.selfRelease='true';selfRelease={actor:options.userId,eventId:v.id,phaseId:v.phaseId,target,busy:false,dead:false};
+  const submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel');submit.textContent='取り消す';submit.disabled=false;cancel.hidden=false;cancel.disabled=false;cancel.onclick=()=>{const m=selfRelease;if(m?.busy)return;d.close();if(m?.dead)options.overviewSaved?.();};
+  const body=document.querySelector('#dialog-body'),p=document.createElement('p'),q=document.createElement('p');
+  p.textContent=target.kind==='slot'?'「'+target.label+'」の参加登録を取り消しますか？':'観覧のみの申込みを取り消しますか？';
+  q.className='tiny muted';q.textContent=target.kind==='slot'?'取り消すと枠が空き、ほかの人が登録できるようになります。受付中は、枠が空いている間だけ登録し直せます。':'取り消すと観覧の申込みがなくなります。受付中は、あらためて申し込めます。';
+  body.replaceChildren(p,q);submit.focus();}
+ async function selfReleaseSubmit({close,unauthorized,saved}){const m=selfRelease,d=document.querySelector('#dialog');
+  if(!m||m.busy||m.dead||m.actor!==draftActor||!d.open||d.dataset.selfRelease!=='true')return;
+  if(m.setting)return ssSubmit(m,{close,unauthorized,saved});
+  const error=document.querySelector('#modal-error');if(error)error.textContent='';
+  const slot=m.target.kind==='slot',key=m.eventId+'|'+(slot?m.target.id:'spectator'),rec=srOps.get(key)||{op:createUuid()};srOps.set(key,rec);
+  const payload={operationId:rec.op,phaseId:m.phaseId,slotIds:slot?[m.target.id]:[],spectator:!slot};
+  srSetBusy(m,true);
+  let r;try{r=await overviewSend(m.eventId,JSON.stringify(payload),'my-releases',{});}catch{r={status:0};}
+  const live=selfRelease===m,same=m.actor===draftActor,b=r.body,x=b&&Array.isArray(b.results)&&b.results.length===1?b.results[0]:null;
+  const ok=r.status===200&&b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='operationId,released,removed,results'&&b.operationId===rec.op&&Number.isSafeInteger(b.released)&&Number.isSafeInteger(b.removed)&&x&&typeof x==='object'&&(slot?Object.keys(x).sort().join(',')==='kind,slotId,status'&&x.kind==='slot'&&x.slotId===m.target.id&&['released','already'].includes(x.status):Object.keys(x).sort().join(',')==='kind,status'&&x.kind==='spectator'&&['removed','already'].includes(x.status));
+  if(ok){if(same)srOps.delete(key);if(live){srSetBusy(m,false);if(en&&same)en.result=[{ok:true,text:m.target.label+'：'+(x.status==='already'?'すでに取り消されています':'登録を取り消しました')}];close();toast(x.status==='already'?'既に取り消されています':'登録を取り消しました');saved?.();}return;}
+  if(r.status===401){if(same)srOps.delete(key);if(live){srSetBusy(m,false);unauthorized?.();}return;}
+  const definite=r.status>=400&&r.status<500;if(definite&&same)srOps.delete(key);
+  if(!live)return;
+  const code=b&&typeof b.code==='string'?b.code:'';
+  if(definite&&(r.status===403||r.status===404||r.status===422||r.status===409&&['phaseChanged','phaseClosed','assignmentChanged','selfReleaseDisabled'].includes(code)))m.dead=true;
+  srSetBusy(m,false);
+  if(definite){if(error)error.textContent=srFail(r.status,code);return;}
+  if(error)error.textContent=(r.status===0?'通信に失敗しました。':'サーバーの応答を確認できませんでした。')+'登録が取り消されたかどうかを確認できません。もう一度「取り消す」を押すと同じ操作として再送し、取り消し済みか確認します。キャンセルする場合は、先に登録の状況を確認してください。';}
+ function closeSelfRelease(){const m=selfRelease;selfRelease=null;const d=document.querySelector('#dialog');
+  if(m&&d?.dataset.selfRelease==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector(m.setting?'#self-release-setting [data-self-release-setting]:not([disabled])':'#self-release [data-self-release]')?.focus();}}
+ // ---- 本人による登録の取り消しの許可設定（イベントごと。管理者だけ）。登録欄の「自分の登録」の下（閲覧表示。編集modeでは出さない）に「許可する／許可しない」を置き、
+ // 確認モーダル → POST /api/ui/events/{id}/self-release-setting（本文は {allowed} だけ）→ 結果表示 → 詳細の再取得。値の指定なので、結果不明は同じ本文の再送で確認できる（操作番号は不要）。
+ // 既定は許可しない（採用mockの「登録後のキャンセルは運営へご相談ください」）。成功を検証できた200だけを成功と表示し、文は textContent だけで入れる。状態はメモリだけ。
+ function ssBlock(v,esc){if(!en||en.editing||v.canManage!==true)return '';const on=v.selfReleaseAllowed===true,lock=en.busy||overviewSave.busy||selfRelease?.busy?' disabled':'';
+  const btn=(value,text)=>`<button type="button" class="compact${value===on?' primary':''}" data-self-release-setting="${value}" aria-pressed="${value===on}"${value===on?' disabled':lock}>${text}</button>`;
+  return `<div id="self-release-setting" role="group" aria-labelledby="self-release-setting-title"><h3 id="self-release-setting-title">本人による登録の取り消し</h3><p class="tiny muted" id="self-release-setting-state">現在：${on?'許可する（参加者は受付中に自分の登録を取り消せます）':'許可しない（参加者には「登録後のキャンセルは運営へご相談ください」と表示します）'}</p><div class="actions">${btn(true,'許可する')}${btn(false,'許可しない')}</div></div>`;}
+ function ssFail(status){const nothing='設定は変更していません。';
+  if(status===400)return '入力内容を受け付けられませんでした。画面を再読み込みして、もう一度操作してください。'+nothing;
+  if(status===403)return 'この操作を行う権限がありません。ログインし直してください。'+nothing;
+  if(status===404)return 'イベントが見つからないか、設定を変更する権限がありません。閉じると画面を更新します。'+nothing;
+  if(status===429)return '操作が多すぎます。しばらく待ってからもう一度お試しください。'+nothing;
+  return '設定を変更できませんでした。'+nothing;}
+ function ssOpen(options,v,allowed){const d=document.querySelector('#dialog');if(!d||d.open||overviewSave.busy||selfRelease||!en||en.busy||en.editing||v.canManage!==true||typeof allowed!=='boolean'||(v.selfReleaseAllowed===true)===allowed)return;
+  options.notice('本人による登録の取り消し','');d.dataset.selfRelease='true';selfRelease={actor:options.userId,eventId:v.id,setting:true,allowed,busy:false,dead:false};
+  const submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel');submit.textContent=allowed?'許可する':'許可しない';submit.disabled=false;cancel.hidden=false;cancel.disabled=false;cancel.onclick=()=>{const m=selfRelease;if(m?.busy)return;d.close();if(m?.dead)options.overviewSaved?.();};
+  const body=document.querySelector('#dialog-body'),p=document.createElement('p'),q=document.createElement('p');
+  p.textContent=allowed?'このイベントで、参加者本人による登録の取り消しを許可しますか？':'このイベントで、参加者本人による登録の取り消しを許可しないにしますか？';
+  q.className='tiny muted';q.textContent=allowed?'許可すると、参加者は受付中に、自分の演奏パートの登録と観覧のみの申込みを「自分の登録」欄から取り消せます。':'許可しないにすると、参加者には「登録後のキャンセルは運営へご相談ください」と表示し、本人による取り消しはできなくなります。管理者による解除は引き続き編集モードから行えます。';
+  body.replaceChildren(p,q);submit.focus();}
+ async function ssSubmit(m,{close,unauthorized,saved}){const error=document.querySelector('#modal-error');if(error)error.textContent='';
+  srSetBusy(m,true);
+  let r;try{r=await overviewSend(m.eventId,JSON.stringify({allowed:m.allowed}),'self-release-setting',{});}catch{r={status:0};}
+  const live=selfRelease===m,same=m.actor===draftActor,b=r.body;
+  const ok=r.status===200&&b&&typeof b==='object'&&!Array.isArray(b)&&Object.keys(b).sort().join(',')==='allowed,changed'&&b.allowed===m.allowed&&typeof b.changed==='boolean';
+  if(ok){if(live){srSetBusy(m,false);const text=b.changed?(m.allowed?'本人による登録の取り消しを「許可する」にしました':'本人による登録の取り消しを「許可しない」にしました'):'すでにその設定になっています';if(en&&same)en.result=[{ok:true,text}];close();toast(text);saved?.();}return;}
+  if(r.status===401){if(live){srSetBusy(m,false);unauthorized?.();}return;}
+  if(!live)return;
+  const definite=r.status>=400&&r.status<500;
+  if(definite&&(r.status===403||r.status===404))m.dead=true;
+  srSetBusy(m,false);
+  if(definite){if(error)error.textContent=ssFail(r.status);return;}
+  if(error)error.textContent=(r.status===0?'通信に失敗しました。':'サーバーの応答を確認できませんでした。')+'設定が変更されたかどうかを確認できません。もう一度「'+(m.allowed?'許可する':'許可しない')+'」を押すと同じ内容で再送し、設定を確認します。キャンセルする場合は、画面を更新して現在の設定を確認してください。';}
 
 
  // 管理者の概要入力。保存・画像処理・入力中のHTMLプレビューは未接続。
@@ -1274,7 +1363,7 @@ window.SemEventView=(()=>{
  function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.id==='approve-live-buffer')return{sel:'#approve-live-buffer'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
  function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','#advance-progress','#approve-live-buffer','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
  // 取得の保留：非表示・ダイアログ表示中・送信中・編集中。間隔は参加者10秒以上・管理者5秒以上。
- function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy||!!c.apr?.busy||!!peModal?.busy;}
+ function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!selfRelease?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy||!!c.apr?.busy||!!peModal?.busy;}
  const pgEvery=c=>c.manage||c.data?.view==='manager'?5000:10000;
  function pgMount(v,options,editing,snap){
   const near=Math.abs(pgDay(Date.parse(v.scheduledDate))-pgDay(Date.now()))<=1;
@@ -2770,5 +2859,5 @@ window.SemEventView=(()=>{
   if(location.hash.includes('?')){try{history.replaceState(history.state,'',location.pathname+location.search+'#/checkin');}catch{/* 消せない環境でもtokenは表示・保持しない */}}
   const s=rqEl('section',{class:'panel'});s.append(rqEl('p',{role:'status'},'受付担当者に提示してください。'));app.replaceChildren(s);}
  window.addEventListener('pagehide',()=>{closeCreate();enReset();});
- return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||bkHold()||pxHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,proxySubmit:pxModSubmit,closeProxy:pxModClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
+ return Object.freeze({overviewApply,phaseApply,closePhase,timetableApply:ttApply,closeTimetable,timetableImportSubmit:imSubmit,questionApply:qsApply,closeQuestion,releaseApply:rlApply,closeRelease,timetablePreview,timetableCalc,editing:()=>overviewScope!==null||enHold()||ckHold()||nxHold()||bkHold()||pxHold()||!!peModal?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy,createValid,createContent,createBind,createSubmit,createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!selfRelease?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,selfReleaseSubmit,closeSelfRelease,checkinQrSubmit,closeCheckinQr,receptionScanSubmit,closeReceptionScan:scClose,receptionManualSubmit:mnSubmit,closeReceptionManual:mnClose,receptionCancelSubmit:cnSubmit,closeReceptionCancel:cnClose,proxySubmit:pxModSubmit,closeProxy:pxModClose,manualNotifySubmit:nxSubmit,closeManualNotify:nxClose,progressEstimateSubmit:pgEstSubmit,closeProgressEstimate:pgEstClose,checkinLinkRoute,checkinLinkRender,closeCreate,overviewValid,overviewContent,bindOverview,closeOverview,resetOverview,valid,render,clearTransient,commentActor,commentContent,bindComment,closeComment});
 })();

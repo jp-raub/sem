@@ -270,9 +270,9 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
 
     /// <summary>解除の書込み部（枠の条件付き更新→観覧の削除→操作記録→解除メール→参加状態→監査→保存）。呼び出し側のBEGIN IMMEDIATEのトランザクション内で、対象照合（登録者が画面と一致）を済ませた後に呼ぶ。
     /// 管理者による解除API（<see cref="ReleaseAsync"/>）と、登録者がいる曲の理由付き削除（タイムテーブル保存）が共有する。失敗の結果は呼び出し側が全体を巻き戻す。
-    /// <paramref name="prefix"/> は <see cref="Prefix"/> で作る操作記録・監査のキー。<paramref name="slotLabel"/> は監査Detailの先頭（サーバー組立の固定語）。</summary>
+    /// <paramref name="prefix"/> は <see cref="Prefix"/> で作る操作記録・監査のキー。<paramref name="slotLabel"/> は監査Detailの先頭（サーバー組立の固定語）。<paramref name="mail"/> が偽なら解除メールを積まない（本人による取り消し：本人の操作なので宛てない）。</summary>
     internal static async Task<EventReleaseResult> ApplyAsync(ApplicationDbContext db, IDataProtectionProvider protection, SessionEvent e, EventPhase phase, string me, string prefix, string hash, DateTimeOffset now,
-        EventReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, Dictionary<string, string> songOf, string slotLabel, CancellationToken ct)
+        EventReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, Dictionary<string, string> songOf, string slotLabel, CancellationToken ct, bool mail = true)
     {
         var eventId = e.Id;
         // 6 枠の条件付き更新（AssignedUserId == 画面の登録者）。行数が1でなければ全体を巻き戻す。
@@ -304,7 +304,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
                 Id = prefix + "/" + n, EventId = eventId, ActorId = me, SubjectId = subject, PhaseId = phase.Id, Kind = kind, Reason = reason, At = stamp,
                 RequestHash = hash, ResultJson = n == 0 ? resultJson : "[]"
             });
-            if (kind == "Release") mails.Add((prefix + "/" + n, subject, reason));
+            if (mail && kind == "Release") mails.Add((prefix + "/" + n, subject, reason));
             n++;
             changed.Add(subject);
         }

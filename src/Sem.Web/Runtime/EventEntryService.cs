@@ -41,6 +41,8 @@ public sealed record EventCommentInput(string OperationId, string Comment);
 
 /// <summary>検証済みの管理者によるコメント削除入力（WP17 PR⑤）。<c>CommentId</c> は小文字のGUID（D形式）。</summary>
 public sealed record EventCommentDeleteInput(string OperationId, string CommentId);
+/// <summary>本人による登録の取り消し（演奏枠・観覧のみ）。<c>SlotIds</c> は0〜100件（重複なし）、<c>Spectator</c> が真なら観覧申込みも取り消す。どちらも無い要求は拒否する。</summary>
+public sealed record EventSelfReleaseInput(string OperationId, string PhaseId, string[] SlotIds, bool Spectator);
 
 public sealed record EventEntrySlotResult(string SlotId, string Status);
 
@@ -51,7 +53,8 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 /// </summary>
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
-    int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null);
+    int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null,
+    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -62,6 +65,7 @@ public static class EventEntryRules
     static readonly string[] ProxyRequired = ["operationId", "subjectId", "phaseId", "reason", "slotIds"];
     static readonly string[] ProxyAnswersRequired = ["operationId", "subjectId", "phaseId", "reason", "answers"], ProxyAnswerFields = ["value", "expectedAt"];
     const int ExpectedAtMax = 64;
+    static readonly string[] SelfReleaseRequired = ["operationId", "phaseId", "slotIds", "spectator"];
     static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"], DeleteRequired = ["operationId", "commentId"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
@@ -255,6 +259,22 @@ public static class EventEntryRules
         return new EventAnswersInput(input.OperationId, input.PhaseId, input.Answers, input.Comment);
     }
 
+    /// <summary>本人による登録の取り消し。<c>operationId</c>・<c>phaseId</c>・<c>slotIds</c>（空配列可）・<c>spectator</c>（真偽）の4項目だけ（全て必須。余分・重複・欠落は <c>body</c>）。理由は受け取らない。枠も観覧も無い要求は <c>count</c>。</summary>
+    public static EventSelfReleaseInput ParseSelfRelease(JsonElement root)
+    {
+        var properties = Shape(root, SelfReleaseRequired, []);
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var opId = ParseOperation(P("operationId"));
+        var phaseText = ParsePhase(P("phaseId"));
+        var ids = P("slotIds");
+        var slots = ids.ValueKind == JsonValueKind.Array && ids.GetArrayLength() == 0 ? [] : ParseSlots(ids);
+        var spectatorElement = P("spectator");
+        if (spectatorElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("spectator");
+        var spectator = spectatorElement.ValueKind == JsonValueKind.True;
+        if (slots.Length == 0 && !spectator) throw new EventEntryInputException("count");
+        return new EventSelfReleaseInput(opId, phaseText, slots, spectator);
+    }
+
     /// <summary>コメントのみの投稿（WP17 PR③）。<c>operationId</c>・<c>comment</c> の2項目だけ（どちらも必須）。コメントの規則は演奏登録と共通。</summary>
     public static EventCommentInput ParseCommentOnly(JsonElement root)
     {
@@ -280,11 +300,11 @@ public static class EventEntryRules
 /// 登録は BEGIN IMMEDIATE の1トランザクション：本人の再確認 → イベント・閲覧権限 → 冪等照合 → フェーズ照合 → 枠の分類 → 兼務 → 人数上限 → 曲数上限 →
 /// <c>SongParts</c> の条件付き更新（<c>AssignedUserId IS NULL</c>・行数確認）→ 観覧の解除 → 参加状態 → 操作記録 → Audits → コミット。途中失敗は全体を巻き戻す。
 /// 曲数超過・兼務違反・人数上限は全件拒否（何も書かない）。他者が先に確保した枠・既に本人の枠・存在しない枠は項目別の結果として部分成功にする。
-/// 解除・変更は作らない（本人の自己解除APIは無い。管理者の解除はWP16）。登録メール（BusinessNotifications。WP25 PR⑩）は、実際に枠を確保できた登録だけ、操作記録と同じトランザクションで1通積む（<see cref="BusinessMailOutbox"/>。再送・already・全件拒否・観覧・回答だけ・コメントは積まない）。
+/// 変更は作らない（管理者の解除はWP16。本人による登録の取り消しは <c>EventEntryService.SelfRelease.cs</c>）。登録メール（BusinessNotifications。WP25 PR⑩）は、実際に枠を確保できた登録だけ、操作記録と同じトランザクションで1通積む（<see cref="BusinessMailOutbox"/>。再送・already・全件拒否・観覧・回答だけ・コメントは積まない）。
 /// 冪等性（migrationなし）：<c>RegistrationOperations.Id = "reg:" + H(actor|eventId|operationId)</c>・<c>RequestHash = H(phaseId＋ソート済みslotIds)</c>。
 /// 全件拒否・成功0件は記録しない（再送しても同じ判定を再度行うだけで、何も書かない）。
 /// </summary>
-public sealed class EventEntryService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
+public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvider clock, IDataProtectionProvider protection)
 {
     public const string RegisteredAction = "SongPartRegistered", ConvertedAction = "SpectatorConverted", AnswersAction = "EventAnswersUpdated", CommentAction = "CommentCreated", CommentDeletedAction = "CommentDeleted", CommentOwnDeletedAction = "CommentOwnDeleted", SpectatorAction = "SpectatorRegistered";
     /// <summary>代理登録（管理者が本人に代わって演奏パートを登録）の監査 Action。ActorId＝操作した管理者。</summary>
@@ -616,12 +636,12 @@ public sealed class EventEntryService(ApplicationDbContext db, TimeProvider cloc
     /// <summary>
     /// 観覧申込み（WP16 PR①）。カスタムフェーズ中に、演奏者でも観覧者でもない本人が <c>EventSpectators</c> へ加わる。BEGIN IMMEDIATE の1トランザクション：
     /// 本人・イベント・閲覧権限 → 保存データ → 冪等 → フェーズ → 回答・コメント検査 → 演奏者409 → 申込み済み409 → 人数上限 → 観覧の追加 → 参加状態 → 回答・コメント保存 → 操作記録 → Audits。
-    /// 途中失敗は全体を巻き戻す。演奏→観覧の切替・本人の自己解除は作らない。通知は書かない。
+    /// 途中失敗は全体を巻き戻す。演奏→観覧の切替は作らない（本人の取り消しは <c>EventEntryService.SelfRelease.cs</c>）。通知は書かない。
     /// </summary>
     /// <summary>
     /// 観覧申込み（WP16 PR①）。カスタムフェーズ中に、演奏者でも観覧者でもない本人が <c>EventSpectators</c> へ加わる。BEGIN IMMEDIATE の1トランザクション：
     /// 本人・イベント・閲覧権限 → 保存データ → 冪等 → フェーズ → 回答・コメント検査 → 演奏者409 → 申込み済み409 → 人数上限 → 観覧の追加 → 参加状態 → 回答・コメント保存 → 操作記録 → Audits。
-    /// 途中失敗は全体を巻き戻す。演奏→観覧の切替・本人の自己解除は作らない。通知は書かない。
+    /// 途中失敗は全体を巻き戻す。演奏→観覧の切替は作らない（本人の取り消しは <c>EventEntryService.SelfRelease.cs</c>）。通知は書かない。
     /// </summary>
     public Task<EventEntryResult> SpectateAsync(AccountPasskeySession s, string eventId, EventSpectateInput input, CancellationToken ct) =>
         InTransactionAsync(() => SpectateCoreAsync(s, eventId, input, ct), ct);

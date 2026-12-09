@@ -85,6 +85,8 @@ public sealed class SessionEvent
     // Server-only import guard state. Existing events remain unknown after migration.
     public bool ImportHistoryKnown { get; set; }
     public bool HasEverRegistrationPhase { get; set; }
+    // 本人による登録の取り消し（my-releases）をこのイベントで許可するか。管理者がイベントごとに設定する。既定はfalse（運営へ相談。採用mockの案内と同じ）。
+    public bool SelfReleaseAllowed { get; set; }
     public List<EventPhase> Phases { get; set; } = [];
     public string CreatedAt { get; set; } = "";
     public long RowVersion { get; set; }
