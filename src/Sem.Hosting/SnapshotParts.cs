@@ -54,8 +54,9 @@ internal static class SnapshotParts
 
     // コピー上で鍵リング・適用済みmigration（既知の一覧と完全一致）を検証する。続けて呼び出し側の追加処理（起動時保全の初期化器など）を同じ範囲で実行する。
     // 未適用migrationは原DBへ適用せず拒否する。適用済みIDの一覧を返す。
+    // allowPending（migration適用前のバックアップ pre-migrate-* だけ）：適用済みが既知一覧の空でない先頭一致であればよい（未適用分があってよい）。
     internal static async Task<string[]> VerifyCopyAsync(string copy, string keysDirectory, SqliteOpenMode mode,
-        Func<ApplicationDbContext, Task>? afterMigrations, CancellationToken ct)
+        Func<ApplicationDbContext, Task>? afterMigrations, CancellationToken ct, bool allowPending = false)
     {
         var services = new ServiceCollection(); services.AddLogging();
         services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(copy, mode)));
@@ -73,7 +74,9 @@ internal static class SnapshotParts
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var known = db.Database.GetMigrations().ToArray();
         var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
-        if (known.Length == 0 || !known.SequenceEqual(applied, StringComparer.Ordinal)) throw new InvalidOperationException();
+        if (known.Length == 0) throw new InvalidOperationException();
+        if (allowPending ? applied.Length == 0 || applied.Length > known.Length || !known.Take(applied.Length).SequenceEqual(applied, StringComparer.Ordinal)
+                         : !known.SequenceEqual(applied, StringComparer.Ordinal)) throw new InvalidOperationException();
         if (afterMigrations is not null) await afterMigrations(db);
         return applied;
     }

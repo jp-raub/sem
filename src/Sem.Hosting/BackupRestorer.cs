@@ -69,7 +69,8 @@ public static class BackupRestorer
     static string CreatedAt(string name) =>
         DateTime.TryParseExact(Stamp(name), "yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t)
             ? t.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) : "unknown";
-    static string KindOf(string name) => name.StartsWith("auto-", StringComparison.Ordinal) ? "auto" : name.StartsWith("manual-", StringComparison.Ordinal) ? "manual" : "pre-restore";
+    static string KindOf(string name) => name.StartsWith("auto-", StringComparison.Ordinal) ? "auto" : name.StartsWith("manual-", StringComparison.Ordinal) ? "manual"
+        : name.StartsWith("pre-migrate-", StringComparison.Ordinal) ? "pre-migrate" : "pre-restore";
 
     static bool IsRealDirectory(string path) { var d = new DirectoryInfo(path); return d.Exists && d.LinkTarget is null && (d.Attributes & FileAttributes.ReparsePoint) == 0; }
     static bool ContainsLink(string dir)

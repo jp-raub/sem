@@ -126,7 +126,7 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## migration分類台帳（自動適用の設計 PR①）
 
-[設計](../runtime/MIGRATION-AUTOMATION-DESIGN.ja.md) 2.4 の `src/Sem.Hosting/migration-classes.json` を置いた。**実行時の挙動は変えない**（どのコードも台帳を読まない。起動時の自動適用・Web実行は後続PR）。適用済みmigration・`model-provenance.json` の由来は変えていない。
+[設計](../runtime/MIGRATION-AUTOMATION-DESIGN.ja.md) 2.4 の `src/Sem.Hosting/migration-classes.json` を置いた。**実行時の挙動は変えない**（PR①の時点ではどのコードも台帳を読まなかった。PR②で台帳を `Sem.Hosting` の埋め込みリソースにし、適用コア `MigrationApplier` が読む〔[MIGRATION-APPLY-CORE](../runtime/MIGRATION-APPLY-CORE.ja.md)〕。起動経路・CLI・Webへの接続は後続PR）。適用済みmigration・`model-provenance.json` の由来は変えていない。
 
 - 有効migration 48件を ID 昇順で全件載せる。区分（`class`）は QMIG2 により全件 `manual`。`AddNotificationPreferences` 以降の5件（設計書の「4件」は `AddEventSelfReleaseSetting` の追加前の数）は `autoCandidate: true` と注記しただけで、`auto` への変更は別承認。
 - 各項目：`kinds`（`Up()` から検出した操作の種類）、`rebuildTables`（SQLiteで表が作り直される既存表）、`authSafe`（`AspNet*` 表を変更しない。FKの参照先は変更に数えない）、`sha256`（`<id>.cs` のバイト列。`.Designer.cs` は含めない）。`[Migration]` 属性の無い旧ファイル `00000000000000_CreateIdentitySchema` は有効一覧にないため対象外（`unregisteredFiles`）。

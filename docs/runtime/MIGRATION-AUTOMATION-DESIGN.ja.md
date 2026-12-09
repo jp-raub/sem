@@ -1,6 +1,6 @@
 # migrationの自動適用と、保留時のWeb実行：設計案
 
-**状態：設計案（未実装・未承認）。** このPRは文書だけで、コード・migration・`model-provenance.json`・workflow・sem-cd・`wwwroot` は変更しない。実DB・鍵・volume・NASには触れていない。
+**状態：承認済み（QMIG1〜12 は既定どおり）。実装中（8章）。** 本文は設計時点の記述で、1章の【事実】は作成時点のコードを指す。実DB・鍵・volume・NASには触れていない。
 
 凡例：**【事実】**＝読んだコード・文書で確認した内容（根拠のファイル・行。行番号は作成時点の `origin/main` 9508fb6）。**【推測】**＝未確認の見立て。**【判断】**＝利用者の承認が要る点（6章の QMIGx）。
 
@@ -131,7 +131,7 @@
 | `post-verify` | 通常起動と同じ `OpenAsync` | 退避を戻して `rolled-back` |
 | `done` | 退避を削除（失敗しても成功は取り消さず `partial`） | — |
 
-- **適用前バックアップの名前**：【判断】QMIG3。推奨は新しい接頭辞 `pre-migrate-*` を `BackupNames` の復元可能な名前に加えること。ただし**旧イメージの復元コマンドは新しい接頭辞を知らない**（`BackupNames.IsRestorableName` は `auto`／`manual`／`pre-restore` だけ）ため、`pre-migrate-*` を認識する版を、**migration を含まない更新として先に配置**しておく必要がある。代案は `manual-*` 形式で作る（旧イメージでも復元できるが、手動の180日保持と区別できない）。
+- **適用前バックアップの名前**：【判断】QMIG3（既定どおり `pre-migrate-*` で実装済み。配置順の注意は [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 3章）。推奨は新しい接頭辞 `pre-migrate-*` を `BackupNames` の復元可能な名前に加えること。ただし**旧イメージの復元コマンドは新しい接頭辞を知らない**（`BackupNames.IsRestorableName` は `auto`／`manual`／`pre-restore` だけ）ため、`pre-migrate-*` を認識する版を、**migration を含まない更新として先に配置**しておく必要がある。代案は `manual-*` 形式で作る（旧イメージでも復元できるが、手動の180日保持と区別できない）。
 - **自動ダウングレードはしない**（sem-cd・復元の方針と整合）。戻す手段は人が選ぶ：(a) 旧イメージで `restore-backup --confirm <適用前バックアップ>`（migration一覧が旧イメージと一致するので通る）、(b) sem-cd の `data.tar`（復元手順は【未確認】。`DAILY-BACKUP-DEPLOY.ja.md` 7.1）。
 
 ### 3.2 排他とクラッシュ回復
@@ -304,3 +304,14 @@
 ## 7. 未実施の区別
 
 この文書は設計案である。実装・テスト・CI・実機・実volume・人の受入は**すべて未実施**。実施したのは docs の静的検査（リンク先の存在確認と `scripts/` の検査）だけ。
+
+## 8. 実装状況
+
+| PR | 状態 | 記録 |
+|---|---|---|
+| ① 分類台帳と静的検査 | マージ済み（#358） | [FOUNDATION](../storage/FOUNDATION.ja.md) の「migration分類台帳」 |
+| ② 適用コア | **実装**（`src/Sem.Hosting/MigrationApplier.cs`。台帳の埋め込み、`pre-migrate-*` の認識、`migration-status.json`、標準エラーの固定語、失敗・クラッシュ注入の検査）。起動経路・CLI・Webへは未接続 | [MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) |
+| ③ 起動統合・④ CLI・⑤ Web・⑥ sem-cd | 未着手 | — |
+
+- ②の検証は合成DB・合成鍵のローカル実行だけ。CI・実機・実DB・実volume・人の受入は未実施。
+- 既存分は全件 `manual`（QMIG2）なので、③を配置しても製品の台帳のままでは自動適用は起きず、保留（`held reason=manual`）になる。

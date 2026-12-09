@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
   <ItemGroup><InternalsVisibleTo Include="Sem.Hosting.Checks" /></ItemGroup>
+  <!-- migration分類台帳（自動適用の設計 2.4）。実行時は MigrationApplier だけが読む。静的検査は scripts/migration_class_lib.py。 -->
+  <ItemGroup><EmbeddedResource Include="migration-classes.json" LogicalName="Sem.Hosting.migration-classes.json" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../Sem.Authentication/Sem.Authentication.csproj" /></ItemGroup>
 </Project>

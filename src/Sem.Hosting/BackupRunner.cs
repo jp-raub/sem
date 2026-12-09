@@ -19,11 +19,20 @@ public static class BackupNames
     public static readonly Regex Manual = new(@"^manual-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     /// <summary>復元前の退避（設計10.3-2）。保持の対象外で、自動では消さない。</summary>
     public static readonly Regex PreRestore = new(@"^pre-restore-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    /// <summary>
+    /// migration適用前のバックアップ（自動適用の設計 3.1・QMIG3）。保持の対象外で、自動では消さない（3件で人の整理を求める）。
+    /// 中身は適用<b>前</b>のDB（migration一覧は旧イメージと同じ）なので、戻すときは<b>旧イメージ</b>の <c>restore-backup</c> で復元する。
+    /// そのため、この名前を認識する版（本PR以降）を、migrationを含まない更新として<b>先に</b>配置しておく必要がある（それより前のイメージは
+    /// <c>pre-migrate-*</c> を <c>invalid-name</c> で拒否する）。
+    /// </summary>
+    public static readonly Regex PreMigrate = new(@"^pre-migrate-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     public static bool IsBackupName(string name) => Auto.IsMatch(name) || Manual.IsMatch(name);
-    /// <summary>復元の対象にできる名前（自動・手動・復元前の退避）。</summary>
-    public static bool IsRestorableName(string name) => IsBackupName(name) || PreRestore.IsMatch(name);
+    /// <summary>復元の対象にできる名前（自動・手動・復元前の退避・migration適用前）。</summary>
+    public static bool IsRestorableName(string name) => IsBackupName(name) || PreRestore.IsMatch(name) || PreMigrate.IsMatch(name);
     public static string CreatePreRestore(DateTimeOffset utcNow) =>
         "pre-restore-" + utcNow.UtcDateTime.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
+    public static string CreatePreMigrate(DateTimeOffset utcNow) =>
+        "pre-migrate-" + utcNow.UtcDateTime.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
     static readonly TimeSpan Jst = TimeSpan.FromHours(9); // JST固定（夏時間なし。コンテナのTZに依存しない）
     public static string Create(BackupKind kind, DateTimeOffset utcNow)
     {
@@ -123,8 +132,31 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     /// <summary>復元前の退避の上限。これ以上たまったら復元を拒否し、人の整理を求める（設計10.3-2）。</summary>
     public const int PreRestoreLimit = 3;
 
+    /// <summary>migration適用前のバックアップの上限（QMIG3）。これ以上たまっていれば自動適用せず保留し、人の整理を求める。</summary>
+    public const int PreMigrateLimit = 3;
+
+    /// <summary>
+    /// migration適用の直前に、今のDB＋鍵の検証済みコピー <c>pre-migrate-*</c> を作る（自動適用の設計 3.1 の <c>backup</c>）。呼び出し側が <c>backup.lock</c> を保持している前提で、
+    /// 保持・状態・残骸上限は扱わない。DBは未適用migrationがある版なので、適用済み一覧が既知一覧の先頭一致であることだけを求める（<c>verified.json</c> の <c>migrations</c> は適用前の一覧）。
+    /// 上限・失敗時の <see cref="BackupOutcome.Stage"/> は固定語（pre-migrate-limit／space／copy／verify／mark）。
+    /// </summary>
+    internal async Task<BackupOutcome> CreatePreMigrateAsync(string root, CancellationToken ct)
+    {
+        var watch = Stopwatch.StartNew();
+        var progress = new Progress { Stage = "pre-migrate-limit" };
+        try {
+            if (Directory.EnumerateDirectories(root).Count(d => BackupNames.PreMigrate.IsMatch(Path.GetFileName(d))) >= PreMigrateLimit) throw new InvalidOperationException();
+            await CreateSnapshotAsync(root, "pre-migrate", BackupNames.CreatePreMigrate, watch, progress, ct, allowPending: true);
+            return new(true, "ok", progress.Name, progress.Bytes, progress.Seconds);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            return new(false, "cancelled", progress.Name, progress.Bytes, Seconds(watch));
+        } catch {
+            return new(false, progress.Stage, progress.Name, progress.Bytes, Seconds(watch));
+        }
+    }
+
     // 1件の中身（DB・鍵のコピーと検証、verified.json）を作る。lockの保持・状態・保持整理は呼び出し側。段階・名前・バイト数は progress へ書く。
-    private async Task CreateSnapshotAsync(string root, string kindLabel, Func<DateTimeOffset, string> newName, Stopwatch watch, Progress progress, CancellationToken ct)
+    private async Task CreateSnapshotAsync(string root, string kindLabel, Func<DateTimeOffset, string> newName, Stopwatch watch, Progress progress, CancellationToken ct, bool allowPending = false)
     {
         progress.Stage = "copy";
         var keys = SnapshotParts.ListKeyFiles(product.Authentication.KeysDirectory);
@@ -150,7 +182,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
         SnapshotParts.RequireKeyElement(keysCopy);
         if (new[] { "-wal", "-shm", "-journal" }.Any(s => File.Exists(copy + s))) throw new InvalidOperationException();
         CheckIntegrity(copy);
-        var migrations = await SnapshotParts.VerifyCopyAsync(copy, keysCopy, SqliteOpenMode.ReadOnly, null, ct);
+        var migrations = await SnapshotParts.VerifyCopyAsync(copy, keysCopy, SqliteOpenMode.ReadOnly, null, ct, allowPending);
 
         progress.Stage = "mark";
         await Hook(progress.Stage, ct);
