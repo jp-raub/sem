@@ -13,7 +13,7 @@
 | `RunAsync(trigger, actorId)` | 判定→適用。`trigger` は `Auto`／`Web`／`Cli`。`Web` は監査の ActorId に管理者IDを渡す。結果 `MigrationResult(State, Reason, Stage, Pending, Applied, Backup, RollbackComplete, RunId)` |
 | `MigrationLedger.LoadEmbedded()` | 分類台帳（埋め込みリソース `Sem.Hosting.migration-classes.json`。csproj で埋め込み）。実行時は台帳だけを信じ、`Up()` は解析しない |
 
-- `Auto` は判定が `auto`（未適用分が**全て**台帳で `auto`）のときだけ適用する。既存48件は QMIG2 で全件 `manual` なので、**製品の台帳のままでは自動適用は起きない**（判定は `held reason=manual`）。
+- `Auto` は判定が `auto`（未適用分が**全て**台帳で `auto`）のときだけ適用する。既存49件は QMIG2 で全件 `manual` なので、**製品の台帳のままでは自動適用は起きない**（判定は `held reason=manual`）。
 - `Web`・`Cli`（人の判断）は、方針上の保留（下表の「人が越えてよい」）を越えて適用できる。拒否と物理的な前提の保留はどの経路でも適用しない。
 - 失敗後の再実行回数の上限（QMIG8）・確認語・Web の認証は⑤、`--check`／`--confirm` の引数は④で決めた（`--confirm` が人の判断＝`Cli`）。コアは試行回数（`attempts`）を状態ファイルに数えるだけ。
 

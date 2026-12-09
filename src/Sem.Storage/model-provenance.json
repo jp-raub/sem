@@ -25,6 +25,8 @@
       "models": [
         "ServiceSettings",
         "BackupSchedule",
+        "MailSettingsRevision",
+        "MailSettingsState",
         "UserProfile",
         "ProfileQuestion",
         "ProfileAnswer",
@@ -35,7 +37,7 @@
         "ProfileImage"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "19de1108b1508133183a1f259b76c216d82d56d5a90fd4d8abba5330588d403d"
+      "outputSha256": "e8d3ad868469b6c5df7d404278e2e4e4c002ff3594031ee9f1efe5dbb51eb421"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -333,7 +335,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "7c4c1dd5f1dabf92f1be40b483822be1513b941574554150eb04308aad75dc88"
+      "sha256": "8d92d0332870d3305c79d54b750349ada62c48cfc84345a3f5e34ba82d319cbb"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -826,9 +828,19 @@
       "sha256": "d91a749e2954e9f7d9a892e2d729d25b4846f0491fb123ff791c3d8c08ae16e7"
     },
     {
+      "path": "Data/Migrations/20261209172009_AddMailSettings.Designer.cs",
+      "source": "Data/Migrations/20261209172009_AddMailSettings.Designer.cs",
+      "sha256": "d143c167f07af8fb6e744067bbbd1762adff0b38f8454e7d870c1cf1850eed0a"
+    },
+    {
+      "path": "Data/Migrations/20261209172009_AddMailSettings.cs",
+      "source": "Data/Migrations/20261209172009_AddMailSettings.cs",
+      "sha256": "4ab6b25fc45b3395c206dd3c94d37b4dd4f18fbe04d3a48404861142d415f524"
+    },
+    {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "e76642c930b48a3efe8d1738142a013e682ade80de523692874ec6f650680743"
+      "sha256": "7824906a0df04a1d6cf44538280fdeca800033510f5c5d1234f86721675c6724"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -884,7 +896,8 @@
     "20261206163605_AddAuditDetail",
     "20261208033409_AddBackupSchedule",
     "20261208124027_AddProxyAnswersNotificationKind",
-    "20261209043412_AddEventSelfReleaseSetting"
+    "20261209043412_AddEventSelfReleaseSetting",
+    "20261209172009_AddMailSettings"
   ],
   "postBaselineChanges": [
     {
@@ -947,6 +960,20 @@
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261209172009_AddMailSettings",
+      "reason": "メール設定のWeb UI化（設計書 MAIL-SETTINGS-WEB-DESIGN 3.2・10章①）の保存基盤。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない。行なし＝未設定で、送信経路は環境変数のまま変わらない）。",
+      "added": [
+        "表 MailSettingsRevisions（追記で積むSMTP設定の改訂。Id＝GUID 36字、Host 1〜253字、Port は 587/465/2525、Security は 0=StartTls/1=SslOnConnect、Username 1〜256字かNULL、ProtectedPassword＝Data Protection（目的 SEM.MailSettings.v1）で保護したBLOBかNULL〔平文の列は無い。CHECKで BLOB 型・長さ36〜8192・保護済みペイロードの先頭 09F0C9F0 を要求〕、Username と ProtectedPassword は両方NULLか両方非NULL、FromAddress 3〜254字、FromDisplayName 1〜64字、CreatedAt/CreatedBy〔AspNetUsersへRestrict〕、VerifiedAt/VerifiedBy〔両方NULLか両方非NULL・AspNetUsersへRestrict〕、State は Draft/Verified/Superseded〔Verified は検証日時必須・Draft は検証日時なし〕、RowVersion>0）",
+        "表 MailSettingsState（唯一の行 Id=1。ActiveRevisionId・PreviousRevisionId〔MailSettingsRevisionsへRestrict。直前は有効があるときだけで有効と異なる〕、Epoch>0〔切替ごとに+1・並行トークン〕、ChangedAt、ChangedBy〔AspNetUsersへRestrict〕）",
+        "索引 IX_MailSettingsRevisions_CreatedBy／IX_MailSettingsRevisions_VerifiedBy／IX_MailSettingsState_ActiveRevisionId／IX_MailSettingsState_PreviousRevisionId／IX_MailSettingsState_ChangedBy（外部キー列）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
     }

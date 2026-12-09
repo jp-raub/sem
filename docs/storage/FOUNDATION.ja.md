@@ -124,11 +124,26 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddProxyAnswersNotificationKind`）の隔離合成DBへイベント2行・フェーズ・担当管理者・監査を入れて更新し、表・索引の集合、`SessionEvents` 以外のschema、`SessionEvents` の変更が列の追加だけであること、既存の列の定義、全表の既存列の行、FK（違反なし・integrity ok）が一致し、既存イベントが 0・版が不変、NULLを拒否、新規作成（生SQL・EF）が 0、EFで読めること、再初期化での不変を確認する。`storage-source-checks.py` はmigrationが列の追加だけであること（禁止操作・生SQL・CHECK・`defaultValue: true` なし）を確認する。
 - **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
 
+## メール設定の表（migration `AddMailSettings`。メール設定のWeb UI化 ①）
+
+有効migrationは**49件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない。行なし＝未設定）。`model-provenance.json` の `postBaselineChanges` に差分を記録し（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`）、適用済みmigrationと既存の由来は変更していない。設計は [メール設定のWeb UI化](../runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md) 3.2・10章。**送信経路は変えていない**（どのコードも新表を読まない。送信器の動的化は②）。
+
+| 追加 | 内容 |
+| --- | --- |
+| 表 `MailSettingsRevisions` | SMTP設定の改訂（追記で積む）。`Id`（GUID 36字）、`Host`（1〜253字）、`Port`（CHECK `587／465／2525`）、`Security`（CHECK `0／1`＝StartTls／SslOnConnect）、`Username`（1〜256字かNULL）、`ProtectedPassword`（**BLOB**。Data Protection 目的 `SEM.MailSettings.v1` の `Protect(byte[])` の出力。CHECK で BLOB型・長さ36〜8192・保護済みペイロードの先頭 `09F0C9F0` を要求し、**平文の列は無い**）、`FromAddress`（3〜254字）、`FromDisplayName`（1〜64字）、`CreatedAt`・`CreatedBy`、`VerifiedAt`・`VerifiedBy`（両方NULLか両方非NULL）、`State`（`Draft／Verified／Superseded`）、`RowVersion`（`> 0`・並行トークン）。`Username` と `ProtectedPassword` は両方NULLか両方非NULL。作成者・検証者は `AspNetUsers` へ Restrict（索引 `IX_MailSettingsRevisions_CreatedBy`・`_VerifiedBy`）。 |
+| 表 `MailSettingsState` | 唯一の行（CHECK `Id = 1`）。`ActiveRevisionId`・`PreviousRevisionId`（`MailSettingsRevisions` へ Restrict。直前は有効があるときだけで有効と異なる）、`Epoch`（`> 0`・並行トークン。切替ごとに+1）、`ChangedAt`（`>= 0`）、`ChangedBy`（`AspNetUsers` へ Restrict）。索引 `IX_MailSettingsState_ActiveRevisionId`・`_PreviousRevisionId`・`_ChangedBy`。 |
+
+- 分類台帳は `kinds=["create-index","create-table"]`・`authSafe=true`・`autoCandidate=true`、`class` は QMIG2 に従い `manual`。
+- **Down**：2表を削除する（保存済みの設定も消える）。
+- 生成：`dotnet ef` ツールが使えない環境のため、キャッシュ済みの `Microsoft.EntityFrameworkCore.Design` 10.0.12 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（前例どおり。Identity スキーマ Version3 をアプリのサービスとして渡し、passkey表を含む snapshot との差分が2表と索引だけであることを確認。snapshotの差分は追加だけ）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddEventSelfReleaseSetting`）の隔離合成DBを更新し、増えたのが2表と索引5件だけで既存のschema・全表の行・FKが一致すること、各CHECK・主キー・FK Restrict、列の型（`ProtectedPassword` だけが BLOB・平文の秘密列なし）、文字列や平文のバイト列のパスワードを拒否すること、EF経由の保存と同じ目的の保護器での復元・別の鍵では復元できないこと、**使い捨て鍵で保護した合成の秘密値がDBの全表・全列とDBファイルのバイト列に平文で出ないこと**、再初期化での不変を確認する。`storage-source-checks.py` はmigrationが表と索引の追加だけであること（禁止操作・生SQL・Cascadeなし）、送信経路のファイルが新表を参照しないことを確認する。
+- **実DB・実鍵・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
 ## migration分類台帳（自動適用の設計 PR①）
 
 [設計](../runtime/MIGRATION-AUTOMATION-DESIGN.ja.md) 2.4 の `src/Sem.Hosting/migration-classes.json` を置いた。**実行時の挙動は変えない**（PR①の時点ではどのコードも台帳を読まなかった。PR②で台帳を `Sem.Hosting` の埋め込みリソースにし、適用コア `MigrationApplier` が読む〔[MIGRATION-APPLY-CORE](../runtime/MIGRATION-APPLY-CORE.ja.md)〕。起動経路・CLI・Webへの接続は後続PR）。適用済みmigration・`model-provenance.json` の由来は変えていない。
 
-- 有効migration 48件を ID 昇順で全件載せる。区分（`class`）は QMIG2 により全件 `manual`。`AddNotificationPreferences` 以降の5件（設計書の「4件」は `AddEventSelfReleaseSetting` の追加前の数）は `autoCandidate: true` と注記しただけで、`auto` への変更は別承認。
+- 有効migration 49件を ID 昇順で全件載せる。区分（`class`）は QMIG2 により全件 `manual`。`AddNotificationPreferences` 以降の6件（設計書の「4件」は `AddEventSelfReleaseSetting`・`AddMailSettings` の追加前の数）は `autoCandidate: true` と注記しただけで、`auto` への変更は別承認。
 - 各項目：`kinds`（`Up()` から検出した操作の種類）、`rebuildTables`（SQLiteで表が作り直される既存表）、`authSafe`（`AspNet*` 表を変更しない。FKの参照先は変更に数えない）、`sha256`（`<id>.cs` のバイト列。`.Designer.cs` は含めない）。`[Migration]` 属性の無い旧ファイル `00000000000000_CreateIdentitySchema` は有効一覧にないため対象外（`unregisteredFiles`）。
 - `scripts/storage-source-checks.py`（部品は `scripts/migration_class_lib.py`）が、台帳と有効migrationの全件一致、hash一致、宣言と `Up()` の整合、`auto` の禁止操作（`DropTable`・`DropColumn`・`RenameColumn`・`RenameTable`・`AlterColumn`・`Sql(`・`PRAGMA`・データ変更・NOT NULLで既定値なしの列追加・CHECKの縮小・認証表の変更）を検査する。禁止語を含む合成migrationで失敗することもセルフテストする。
 - 新しいmigrationを足すときは `/sem-migration` の手順3aで台帳へ項目を足す。`auto` に変えるには承認が要る。

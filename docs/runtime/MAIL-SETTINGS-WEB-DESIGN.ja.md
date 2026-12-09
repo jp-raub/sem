@@ -71,12 +71,12 @@
 
 【判断】件名の接頭辞（サイト名）は既存の `ServiceSettings.Name` を使い、本設定に持たない。
 
-### 3.2 データモデル案（新migrationは別PR）
+### 3.2 データモデル案（migration は10章①で実装済み）
 
 【判断】改訂（revision）を積む方式にし、「有効」「直前」を1行の状態表が指す。上書き保存をしないので、失敗・巻き戻しで旧設定が消えない。
 
 - `MailSettingsRevisions`（追記のみ。秘密を含む列は1つ）
-  - `Id`（GUID）、`Host`、`Port`、`Security`（CHECK：0/1）、`Username`（NULL可）、`ProtectedPassword`（NULL可。Data Protection 目的 `SEM.MailSettings.v1` で `Protect` した文字列）、`FromAddress`、`FromDisplayName`
+  - `Id`（GUID）、`Host`、`Port`、`Security`（CHECK：0/1）、`Username`（NULL可）、`ProtectedPassword`（NULL可。Data Protection 目的 `SEM.MailSettings.v1` で `Protect` した値。①の実装では `Protect(byte[])` の出力をそのまま BLOB で保存し、文字列・平文の列は持たない。10章）、`FromAddress`、`FromDisplayName`
   - `CreatedAt`・`CreatedBy`（利用者ID）、`VerifiedAt`（NULL可）・`VerifiedBy`、`State`（CHECK：`Draft`／`Verified`／`Superseded`）
   - CHECK：`Port` の許可値、`Username` と `ProtectedPassword` は両方NULLか両方非NULL（現行 `MailSettings.cs:32-35` と同じ規則）
 - `MailSettingsState`（唯一の行 `Id=1`。行なし＝未設定）
@@ -197,6 +197,12 @@ migration 方針：
 | ⑥ 環境変数の警告 | 6章③ | 起動検査 | — |
 | ⑦ 環境変数の廃止 | 6章④、文書の更新 | 起動拒否の検査 | 実配置で環境変数を削除（利用者） |
 
+- **①実装済み**（migration `20261209172009_AddMailSettings`、ブランチ `claude/mail-settings-storage`）：表 `MailSettingsRevisions`・`MailSettingsState` と外部キー列の索引5件の追加だけで、既存の表・列・行は変更せず、既存DBへ行も作らない（行なし＝未設定）。**送信経路（`MailSettings.Load`・`SmtpEmailSender`・DI）は変えていない**（どのコードも新表を読まない。②で接続）。3.2 からの具体化：
+  - `ProtectedPassword` は **BLOB**（`Protect(byte[])` の出力）。CHECK で「BLOB型・長さ36〜8192・Data Protection の保護済みペイロードの先頭 `09F0C9F0`」を要求し、文字列や平文のバイト列は保存できない。`Username` と `ProtectedPassword` は両方NULLか両方非NULL。
+  - CHECK：`Port IN (587,465,2525)`、`Security IN (0,1)`（0＝StartTls、1＝SslOnConnect）、`Host` 1〜253字、`Username` 1〜256字、`FromAddress` 3〜254字、`FromDisplayName` 1〜64字、`Id` 36字、`State`（`Verified` は検証日時・検証者が必須、`Draft` は検証日時なし、検証日時は作成以後）、`RowVersion>0`。状態表は `Id=1`・`Epoch>0`・直前は有効があるときだけで有効と異なる。
+  - FK は全て Restrict（作成者・検証者・変更者→`AspNetUsers`、有効・直前→`MailSettingsRevisions`）。`RowVersion`（改訂）と `Epoch`（状態）を並行トークンにする。
+  - 分類台帳：`kinds=["create-index","create-table"]`・`authSafe=true`・`autoCandidate=true`、`class` は QMIG2 に従い `manual`（`auto` への変更は QMAIL9 の承認後に別途）。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。
+  - 検証（ローカル・合成DBのみ）：`Sem.Storage.Checks`（直前migrationからの更新で既存schema・行・FK不変、各CHECK・FK、平文のパスワードを置けないこと、使い捨て鍵で保護した合成値がDBの全値・DBファイルのバイト列に平文で出ないこと）、`storage-source-checks.py`。実DB・実鍵・CI・人の受入は未実施（PRのCIで確認）。
 - 実メールが必要な確認（**すべて利用者作業**）：Brevo 等での実到達、迷惑メール判定、SPF／DKIM／DMARC、差出人名の受信側表示（文字化けしないこと）、実配置での切替と巻き戻し。結果は台帳へ「実機・人の受入」として記録し、合成検査と混ぜない。
 
 ## 11. 利用者に確認したい点

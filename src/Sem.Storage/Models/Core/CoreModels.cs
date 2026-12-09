@@ -23,6 +23,41 @@ public sealed class BackupSchedule
     public string UpdatedBy { get; set; } = "";
 }
 
+// メール送信設定（SMTP）の改訂。追記で積み、上書き保存しない（docs/runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md 3.2）。
+// 秘密はパスワードだけで、平文の列は持たない：Data Protection（目的 SEM.MailSettings.v1）の Protect(byte[]) の出力をそのまま BLOB で置く。
+public sealed class MailSettingsRevision
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string Host { get; set; } = "";
+    // 587／465／2525 だけ（CHECK）。
+    public int Port { get; set; }
+    // 0＝StartTls、1＝SslOnConnect。平文の接続方式は持たない。
+    public int Security { get; set; }
+    // Username と ProtectedPassword は両方NULL（認証なし）か両方非NULL。
+    public string? Username { get; set; }
+    public byte[]? ProtectedPassword { get; set; }
+    public string FromAddress { get; set; } = "";
+    public string FromDisplayName { get; set; } = "";
+    public long CreatedAt { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public long? VerifiedAt { get; set; }
+    public string? VerifiedBy { get; set; }
+    // Draft／Verified／Superseded。
+    public string State { get; set; } = "Draft";
+    public long RowVersion { get; set; }
+}
+
+// メール送信設定の有効・直前の改訂を指す唯一の行（Id=1。行なし＝未設定）。切替ごとに Epoch+1（expectedEpoch の条件付き更新）。
+public sealed class MailSettingsState
+{
+    public int Id { get; set; } = 1;
+    public string? ActiveRevisionId { get; set; }
+    public string? PreviousRevisionId { get; set; }
+    public long Epoch { get; set; }
+    public long ChangedAt { get; set; }
+    public string ChangedBy { get; set; } = "";
+}
+
 public sealed class UserProfile
 {
     public string UserId { get; set; } = "";

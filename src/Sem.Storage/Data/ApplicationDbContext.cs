@@ -34,6 +34,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
+    public DbSet<MailSettingsRevision> MailSettingsRevisions => Set<MailSettingsRevision>();
+    public DbSet<MailSettingsState> MailSettingsStates => Set<MailSettingsState>();
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
     public DbSet<EventHeaderImage> EventHeaderImages => Set<EventHeaderImage>();
     public DbSet<ProfileImage> ProfileImages => Set<ProfileImage>();
@@ -362,6 +364,43 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_BackupSchedule_Id", "\"Id\" = 1");
             t.HasCheckConstraint("CK_BackupSchedule_Time", "\"TimeOfDayMinutesJst\" BETWEEN 0 AND 1439");
             t.HasCheckConstraint("CK_BackupSchedule_Version", "\"Version\" > 0 AND \"UpdatedAt\" >= 0");
+        });
+        b.Entity<MailSettingsRevision>().Property(x => x.Id).HasMaxLength(36);
+        b.Entity<MailSettingsRevision>().Property(x => x.Host).HasMaxLength(253);
+        b.Entity<MailSettingsRevision>().Property(x => x.Username).HasMaxLength(256);
+        b.Entity<MailSettingsRevision>().Property(x => x.FromAddress).HasMaxLength(254);
+        b.Entity<MailSettingsRevision>().Property(x => x.FromDisplayName).HasMaxLength(64);
+        b.Entity<MailSettingsRevision>().Property(x => x.CreatedBy).HasMaxLength(450);
+        b.Entity<MailSettingsRevision>().Property(x => x.VerifiedBy).HasMaxLength(450);
+        b.Entity<MailSettingsRevision>().Property(x => x.State).HasMaxLength(16);
+        b.Entity<MailSettingsRevision>().Property(x => x.RowVersion).IsConcurrencyToken();
+        b.Entity<MailSettingsRevision>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailSettingsRevision>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.VerifiedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailSettingsRevision>().ToTable("MailSettingsRevisions", t => {
+            t.HasCheckConstraint("CK_MailSettingsRevision_Id", "length(\"Id\") = 36");
+            t.HasCheckConstraint("CK_MailSettingsRevision_Host", "length(\"Host\") BETWEEN 1 AND 253");
+            t.HasCheckConstraint("CK_MailSettingsRevision_Port", "\"Port\" IN (587,465,2525)");
+            t.HasCheckConstraint("CK_MailSettingsRevision_Security", "\"Security\" IN (0,1)");
+            t.HasCheckConstraint("CK_MailSettingsRevision_Username", "\"Username\" IS NULL OR length(\"Username\") BETWEEN 1 AND 256");
+            // 平文を置けない：BLOB だけ・Data Protection の保護済みペイロードの先頭（magic header 09F0C9F0）・長さの上下限。
+            t.HasCheckConstraint("CK_MailSettingsRevision_Password", "\"ProtectedPassword\" IS NULL OR (typeof(\"ProtectedPassword\") = 'blob' AND length(\"ProtectedPassword\") BETWEEN 36 AND 8192 AND substr(\"ProtectedPassword\", 1, 4) = X'09F0C9F0')");
+            t.HasCheckConstraint("CK_MailSettingsRevision_Credentials", "(\"Username\" IS NULL) = (\"ProtectedPassword\" IS NULL)");
+            t.HasCheckConstraint("CK_MailSettingsRevision_From", "length(\"FromAddress\") BETWEEN 3 AND 254 AND length(\"FromDisplayName\") BETWEEN 1 AND 64");
+            t.HasCheckConstraint("CK_MailSettingsRevision_State", "\"State\" IN ('Draft','Verified','Superseded') AND \"RowVersion\" > 0 AND \"CreatedAt\" >= 0");
+            t.HasCheckConstraint("CK_MailSettingsRevision_Verified", "(\"VerifiedAt\" IS NULL) = (\"VerifiedBy\" IS NULL) AND (\"VerifiedAt\" IS NULL OR \"VerifiedAt\" >= \"CreatedAt\") AND (\"State\" <> 'Verified' OR \"VerifiedAt\" IS NOT NULL) AND (\"State\" <> 'Draft' OR \"VerifiedAt\" IS NULL)");
+        });
+        b.Entity<MailSettingsState>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<MailSettingsState>().Property(x => x.ActiveRevisionId).HasMaxLength(36);
+        b.Entity<MailSettingsState>().Property(x => x.PreviousRevisionId).HasMaxLength(36);
+        b.Entity<MailSettingsState>().Property(x => x.ChangedBy).HasMaxLength(450);
+        b.Entity<MailSettingsState>().Property(x => x.Epoch).IsConcurrencyToken();
+        b.Entity<MailSettingsState>().HasOne<MailSettingsRevision>().WithMany().HasForeignKey(x => x.ActiveRevisionId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailSettingsState>().HasOne<MailSettingsRevision>().WithMany().HasForeignKey(x => x.PreviousRevisionId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailSettingsState>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ChangedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailSettingsState>().ToTable("MailSettingsState", t => {
+            t.HasCheckConstraint("CK_MailSettingsState_Id", "\"Id\" = 1");
+            t.HasCheckConstraint("CK_MailSettingsState_Epoch", "\"Epoch\" > 0 AND \"ChangedAt\" >= 0");
+            t.HasCheckConstraint("CK_MailSettingsState_Revisions", "\"PreviousRevisionId\" IS NULL OR (\"ActiveRevisionId\" IS NOT NULL AND \"PreviousRevisionId\" <> \"ActiveRevisionId\")");
         });
         b.Entity<UserProfile>().HasKey(x => x.UserId);
         b.Entity<UserProfile>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
