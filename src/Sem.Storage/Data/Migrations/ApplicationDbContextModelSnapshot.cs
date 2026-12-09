@@ -1132,6 +1132,137 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.MailSettingsRevision", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FromAddress")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FromDisplayName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Host")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("ProtectedPassword")
+                        .HasColumnType("BLOB");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Security")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Username")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("VerifiedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("VerifiedBy")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.HasIndex("VerifiedBy");
+
+                    b.ToTable("MailSettingsRevisions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Credentials", "(\"Username\" IS NULL) = (\"ProtectedPassword\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_From", "length(\"FromAddress\") BETWEEN 3 AND 254 AND length(\"FromDisplayName\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Host", "length(\"Host\") BETWEEN 1 AND 253");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Id", "length(\"Id\") = 36");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Password", "\"ProtectedPassword\" IS NULL OR (typeof(\"ProtectedPassword\") = 'blob' AND length(\"ProtectedPassword\") BETWEEN 36 AND 8192 AND substr(\"ProtectedPassword\", 1, 4) = X'09F0C9F0')");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Port", "\"Port\" IN (587,465,2525)");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Security", "\"Security\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_State", "\"State\" IN ('Draft','Verified','Superseded') AND \"RowVersion\" > 0 AND \"CreatedAt\" >= 0");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Username", "\"Username\" IS NULL OR length(\"Username\") BETWEEN 1 AND 256");
+
+                            t.HasCheckConstraint("CK_MailSettingsRevision_Verified", "(\"VerifiedAt\" IS NULL) = (\"VerifiedBy\" IS NULL) AND (\"VerifiedAt\" IS NULL OR \"VerifiedAt\" >= \"CreatedAt\") AND (\"State\" <> 'Verified' OR \"VerifiedAt\" IS NOT NULL) AND (\"State\" <> 'Draft' OR \"VerifiedAt\" IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.MailSettingsState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ActiveRevisionId")
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Epoch")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PreviousRevisionId")
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActiveRevisionId");
+
+                    b.HasIndex("ChangedBy");
+
+                    b.HasIndex("PreviousRevisionId");
+
+                    b.ToTable("MailSettingsState", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MailSettingsState_Epoch", "\"Epoch\" > 0 AND \"ChangedAt\" >= 0");
+
+                            t.HasCheckConstraint("CK_MailSettingsState_Id", "\"Id\" = 1");
+
+                            t.HasCheckConstraint("CK_MailSettingsState_Revisions", "\"PreviousRevisionId\" IS NULL OR (\"ActiveRevisionId\" IS NOT NULL AND \"PreviousRevisionId\" <> \"ActiveRevisionId\")");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.ManualNotificationOperation", b =>
                 {
                     b.Property<string>("Id")
@@ -3898,6 +4029,39 @@ namespace Sem.Web.Data.Migrations
                     b.HasOne("Sem.Web.Core.ThemeCatalogEntry", null)
                         .WithMany()
                         .HasForeignKey("ThemeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.MailSettingsRevision", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("VerifiedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.MailSettingsState", b =>
+                {
+                    b.HasOne("Sem.Web.Core.MailSettingsRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ActiveRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("ChangedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Core.MailSettingsRevision", null)
+                        .WithMany()
+                        .HasForeignKey("PreviousRevisionId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

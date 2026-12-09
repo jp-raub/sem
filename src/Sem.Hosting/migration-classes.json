@@ -590,6 +590,19 @@
    "sha256": "d91a749e2954e9f7d9a892e2d729d25b4846f0491fb123ff791c3d8c08ae16e7",
    "autoCandidate": true,
    "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）"
+  },
+  {
+   "id": "20261209172009_AddMailSettings",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "4ab6b25fc45b3395c206dd3c94d37b4dd4f18fbe04d3a48404861142d415f524",
+   "autoCandidate": true,
+   "note": "QMIG2：auto候補。区分は manual のまま（auto への変更は別承認）。メール設定の改訂表・状態表の追加のみ（設計書 MAIL-SETTINGS-WEB-DESIGN 3.2・QMAIL9）"
   }
  ]
 }
