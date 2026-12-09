@@ -1,6 +1,6 @@
 # 既存DBへのmigration適用手段：設計案
 
-**状態：設計案（未実装・未承認）。** このPRは文書だけで、コード・migration・`model-provenance.json`・workflow・sem-cdは変更しない。実DB・鍵・volumeには触れておらず、記載の動作は読んだコードからの事実か、明示した推測である。
+**状態：設計案（未実装・未承認）。** 起動時の条件付き自動適用と保留時のWeb実行は後続の [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)（案Bの方向を条件付きで採り直す提案。本書の案Aは同書のCLIフォールバックとして残る）。 このPRは文書だけで、コード・migration・`model-provenance.json`・workflow・sem-cdは変更しない。実DB・鍵・volumeには触れておらず、記載の動作は読んだコードからの事実か、明示した推測である。
 
 凡例：**【事実】**＝コードまたは文書で確認した内容（根拠のファイル・行つき）。**【推測】**＝未確認の見立て。**【判断】**＝利用者の決定が要る点。
 

@@ -1,6 +1,6 @@
 # 日次バックアップ PR8「配置・運用の手順書」
 
-設計：[DAILY-BACKUP-DESIGN.ja.md](DAILY-BACKUP-DESIGN.ja.md)（5・9・10.4・11.3・14章のPR8行）。実装記録：[PR1（作成・検証）](DAILY-BACKUP-PR1.ja.md)・[PR2（保持）](DAILY-BACKUP-PR2.ja.md)・[PR4（自動実行）](DAILY-BACKUP-PR4.ja.md)・[PR7（復元 第1段階）](DAILY-BACKUP-PR7.ja.md)・[手動の保持180日](DAILY-BACKUP-MANUAL-RETENTION.ja.md)。既存の配置文書：[INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md)・[MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)・[CD-WAKE](../../deploy/CD-WAKE.ja.md)。
+設計：[DAILY-BACKUP-DESIGN.ja.md](DAILY-BACKUP-DESIGN.ja.md)（5・9・10.4・11.3・14章のPR8行）。実装記録：[PR1（作成・検証）](DAILY-BACKUP-PR1.ja.md)・[PR2（保持）](DAILY-BACKUP-PR2.ja.md)・[PR4（自動実行）](DAILY-BACKUP-PR4.ja.md)・[PR7（復元 第1段階）](DAILY-BACKUP-PR7.ja.md)・[手動の保持180日](DAILY-BACKUP-MANUAL-RETENTION.ja.md)。既存の配置文書：[INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md)・[MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)・[MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)・[CD-WAKE](../../deploy/CD-WAKE.ja.md)。
 
 **この文書は手順の案（記述だけ）である。実行はユーザー作業**（実volume・実NAS・実DB・鍵に触れるため。AIは実行しない）。コード・mock・migration・workflow は変更しない。実DB・鍵・volume には触れておらず、秘密値・実メール・実パスは書かない（`<…>` は利用者が置き換える）。凡例：**【事実】**＝コード・既存文書で確認した内容、**【未確認】**＝既存文書でも未確定の事柄（推測で書かない）。
 
@@ -168,7 +168,7 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 
 ### 7.2 新しい migration を含む更新が既存 DB で失敗しうる現状
 
-- **既存 DB へ migration を適用する経路は未実装**（`apply-migrations` の設計は [MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)。未実装・未承認）。新しい migration を含むイメージを稼働中の DB に当てると、**起動が `SEM_PRODUCT_STORAGE_NOT_READY` で拒否**される。この拒否は起動時保全のコピーを作った**後**で、未検証コピーが `startup-*` に積まれる。**`failed-after-start` で止まりうる**。
+- **既存 DB へ migration を適用する経路は未実装**（`apply-migrations` の設計は [MIGRATION-APPLY-DESIGN](MIGRATION-APPLY-DESIGN.ja.md)、起動時の自動適用と保留時のWeb実行の設計は [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)。いずれも未実装・未承認）。新しい migration を含むイメージを稼働中の DB に当てると、**起動が `SEM_PRODUCT_STORAGE_NOT_READY` で拒否**される。この拒否は起動時保全のコピーを作った**後**で、未検証コピーが `startup-*` に積まれる。**`failed-after-start` で止まりうる**。
 - **現在の運用は「開発完了宣言まで、migration が変わったら DB を作り直す」**（利用者判断）。DB を作り直す手順は `init-storage`（[INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md)）。
 - したがって、**migration が変わると、変わる前の日次バックアップは今のイメージでは戻せなくなる**（`migration-mismatch`）。作り直しの前に、必要なら**当時のイメージ**でしか戻せないことを理解しておく。`--list` の `migrations=mismatch` がそれを示す。
 - **DB を作り直すと `/backup` の既存コピーは古い版になる**。自動は7件に整理されるまで古いコピーも残り、手動は180日残る。古い版を使わないなら容量のために人が整理する。
