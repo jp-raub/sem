@@ -8,7 +8,7 @@ namespace Sem.Web.Runtime;
 /// 本人による登録の取り消し（自分の演奏枠・観覧のみの申込みを自分で解除する。<c>POST /api/ui/events/{id}/my-releases</c>）。
 /// 権限は演奏登録・観覧申込みと同じ閲覧権限（不明・Hidden非管理者は同じNotFound）で、対象は常に操作者本人の登録だけ（他人の枠は取り消せない）。
 /// 書込み部は管理者による解除（<see cref="EventReleaseService.ApplyAsync"/>）と共有する（枠の条件付き更新・観覧の削除・操作記録・参加状態・監査を同じトランザクションで）。
-/// 違い：①受付フェーズ（Custom）の間だけ（画面のフェーズと違えば phaseChanged、Custom以外は phaseClosed）②解除メール・通知は積まない（本人の操作のため）
+/// 違い：⓪イベントごとの許可設定（<c>SessionEvents.SelfReleaseAllowed</c>。既定は許可しない）が許可のときだけ（不許可は409 selfReleaseDisabled）①受付フェーズ（Custom）の間だけ（画面のフェーズと違えば phaseChanged、Custom以外は phaseClosed）②解除メール・通知は積まない（本人の操作のため）
 /// ③理由は受け取らず、操作記録の Reason は固定語、監査の Detail は「本人による枠の取り消し：理由＝本人の操作」（操作者＝本人で、管理者の解除と区別できる）。
 /// 冪等性（migrationなし）：<c>RegistrationOperations.Id = "slf:" + H(本人|イベント|operationId) + "/" + n</c>・Kind は Release／RemoveSpectator（管理者の解除と同形式。行0に全項目の結果）。
 /// 変更が1件も無い要求（全て空き・観覧なし）は何も記録しない。他人の枠・存在しない枠・削除済みの枠が1つでも含まれれば全件拒否（409 assignmentChanged）。
@@ -47,6 +47,10 @@ public sealed partial class EventEntryService
             if (stored is null || stored.Length == 0) throw new Abort(new(EventEntryStatus.Failed));
             return new(EventEntryStatus.Ok, ReleaseItems: stored);
         }
+
+        // 3b イベントごとの許可設定（管理者が設定。既定は許可しない＝運営へ相談）。許可していなければ何も書かずに selfReleaseDisabled。
+        // 閲覧権限の確認（不明・Hiddenは404）より後、保存済みの結果の再送より後（許可が後で外されても、成功済みの同じ操作番号の再送は同じ結果を返す）。
+        if (!e!.SelfReleaseAllowed) throw new Abort(new(EventEntryStatus.Conflict, Code: "selfReleaseDisabled"));
 
         // 4 フェーズ：画面が見ていた有効フェーズと現在が違えば phaseChanged。取り消しは受付フェーズ（Custom）の間だけ（曲数上限MaxPicksは問わない）。
         if (phase.Id != input.PhaseId) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseChanged", CurrentPhaseId: phase.Id));

@@ -49,6 +49,7 @@ public static class EventEntryEndpoints
     const string SelfReleaseFailed = "取り消しできませんでした。時間をおいて再度お試しください。";
     const string SelfReleasePhaseClosed = "現在は登録の取り消しを受け付けていません。";
     const string SelfAssignmentChanged = "登録の状況が変わっています。最新の内容を読み込み直して確認してください。";
+    const string SelfReleaseDisabled = "このイベントでは、登録後のキャンセルは運営へご相談ください。";
     const string AnswersPhaseClosed = "現在は設問回答を更新できません。";
     const string NotParticipant = "演奏者または観覧者として参加している場合だけ、設問回答を更新できます。";
 
@@ -338,7 +339,8 @@ public static class EventEntryEndpoints
                     }, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict:
-                    if (r.Code == "assignmentChanged") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted); }
+                    if (r.Code == "selfReleaseDisabled") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = SelfReleaseDisabled, code = r.Code }, c.RequestAborted); }
+                    else if (r.Code == "assignmentChanged") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted); }
                     else await WriteConflict(c, r, SelfReleasePhaseClosed);
                     break;
                 default: await Reject(c, r.Status, SelfReleaseFailed); break;

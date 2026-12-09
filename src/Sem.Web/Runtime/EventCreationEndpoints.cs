@@ -42,6 +42,8 @@ public sealed class EventAdminOptions
     public int ProxyAnswersUserPermitLimit { get; set; } = 20;
     /// <summary>管理者による演奏枠の解除・観覧申込みの削除（WP16 PR③）：ユーザー別の1窓あたりの回数。</summary>
     public int ReleaseUserPermitLimit { get; set; } = 30;
+    /// <summary>本人による登録の取り消しの許可設定（イベントごと）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
+    public int SelfReleaseSettingUserPermitLimit { get; set; } = 30;
     /// <summary>全体管理権限の付与・解除（WP22 PR①）：ユーザー別の1窓あたりの回数（暫定値。権限変更は頻繁でない）。</summary>
     public int AdminRoleUserPermitLimit { get; set; } = 10;
     /// <summary>サイト設定の保存（WP22 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
@@ -119,6 +121,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventAdminAssignService>();
         services.AddScoped<ProxySubjectService>();
         services.AddScoped<EventReleaseService>();
+        services.AddScoped<EventSelfReleaseSettingService>();
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<AdminRoleEditService>();
         services.AddScoped<SiteSettingsEditService>();

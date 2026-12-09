@@ -8,17 +8,19 @@ const ME = 'synthetic-user';
 const OTHER = 'synthetic-member';
 const MINE = /\/api\/ui\/events\/[^/]+\/my-releases$/;
 const MINEGLOB = '**/api/ui/events/*/my-releases';
+const SETRX = /\/api\/ui\/events\/[^/]+\/self-release-setting$/;
+const SETGLOB = '**/api/ui/events/*/self-release-setting';
 
 async function run(args) {
  try { await body(args); } catch (e) {
   console.log('失敗の元: ' + String(e && e.message).slice(0, 400));
   const { page } = args; const pick = async (sel, attr) => (await page.locator(sel).first().evaluate((el, a) => a ? el.getAttribute(a) : el.textContent, attr).catch(() => '(なし)') ?? '(属性なし)').toString().slice(0, 300);
-  console.log('診断(本人の取り消しUI) ダイアログ=' + await pick('#dialog', 'data-self-release') + ' / モーダルのエラー=' + await pick('#modal-error') + ' / 自分の登録=' + await pick('#self-release') + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
+  console.log('診断(本人の取り消しUI) ダイアログ=' + await pick('#dialog', 'data-self-release') + ' / モーダルのエラー=' + await pick('#modal-error') + ' / 自分の登録=' + await pick('#self-release') + ' / 許可設定=' + await pick('#self-release-setting') + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
   throw e;
  }
 }
 async function body({ page, context, base, check, database }) {
- console.log('本人の取り消しUI: 自分の登録欄・確認モーダル・即時取り消し・各エラー・結果不明の再送・受付期間外（実製品ホスト・合成DB・仮想認証器）');
+ console.log('本人の取り消しUI: イベントごとの許可設定（既定は許可しない・管理者の切替）・自分の登録欄・確認モーダル・即時取り消し・各エラー・結果不明の再送・受付期間外（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
  const { DatabaseSync } = require('node:sqlite');
  const sql = new DatabaseSync(database);
@@ -29,7 +31,8 @@ async function body({ page, context, base, check, database }) {
 
  // ---- 記録 ----
  const bodies = [], logs = [];
- context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && MINE.test(u.pathname)) bodies.push(JSON.parse(r.postData())); });
+ const setBodies = [];
+ context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && MINE.test(u.pathname)) bodies.push(JSON.parse(r.postData())); if (u.origin === base && r.method() === 'POST' && SETRX.test(u.pathname)) setBodies.push(r.postData()); });
  page.on('console', m => logs.push(m.text()));
  let detailGets = 0;
  context.on('response', r => { const u = new URL(r.url()); if (u.origin === base && r.request().method() === 'GET' && /^\/api\/ui\/events\/[^/]+$/.test(u.pathname)) detailGets++; });
@@ -83,6 +86,73 @@ async function body({ page, context, base, check, database }) {
  const otherRow = get('SELECT DisplayName, Email FROM AspNetUsers WHERE Id = ?', OTHER);
  const T1 = NAME + '１';
  const ev = await mkEvent(T1), E = ev.E, m = ev.m;
+ const allowedDb = E => get('SELECT SelfReleaseAllowed AS a FROM SessionEvents WHERE Id = ?', E).a;
+ const settingAudits = E => rows("SELECT ActorId, Detail FROM Audits WHERE Action = 'EventSelfReleaseSettingChanged' AND EntityId = ? ORDER BY At, Id", E);
+
+ // ================= 0. イベントごとの許可設定：既定は許可しない（採用mockの「登録後のキャンセルは運営へご相談ください」） =================
+ assign(ev, m['A/Vo'], ME);
+ await open(E, T1);
+ const scope0 = await page.locator('#entry-scope').textContent();
+ check(allowedDb(E) === 0 && await page.locator('#self-release').count() === 0 && await page.locator('[data-self-release]').count() === 0 && scope0.includes('登録後のキャンセルは運営へご相談ください') && !scope0.includes('取り消せます'),
+  '既定（許可しない）：自分の登録があっても「取り消す」は出さず、案内は採用mockと同じ「登録後のキャンセルは運営へご相談ください」');
+ check(await page.locator('#self-release-setting').count() === 0 && await page.locator('[data-self-release-setting]').count() === 0, '一般の参加者には許可設定を出さない');
+ const ng0 = guard(E), ngApi = await apiPost('/api/ui/events/' + E + '/my-releases', { operationId: crypto.randomUUID(), phaseId: ev.phaseId, slotIds: [m['A/Vo']], spectator: false });
+ check(ngApi.status() === 409 && (await ngApi.json()).code === 'selfReleaseDisabled' && guard(E) === ng0 && owner(m['A/Vo']) === ME, '許可しないイベントでは、APIを直接呼んでも409 selfReleaseDisabled で何も書かない');
+ const ngSet = await apiPost('/api/ui/events/' + E + '/self-release-setting', { allowed: true });
+ check(ngSet.status() === 404 && allowedDb(E) === 0, '一般の参加者は許可設定を変えられない（404・存在を漏らさない）');
+
+ // ---- 管理者の設定UI（登録欄の「本人による登録の取り消し」：許可する／許可しない）----
+ asAdmin();
+ await open(E, T1);
+ const ssState = () => page.locator('#self-release-setting-state').textContent();
+ const ssBtn = v => page.locator('#self-release-setting [data-self-release-setting="' + v + '"]');
+ const openSet = async v => { await ssBtn(v).click(); await page.waitForFunction(() => document.querySelector('#dialog').dataset.selfRelease === 'true' && document.querySelector('#dialog-title').textContent === '本人による登録の取り消し'); };
+ check(await page.locator('#self-release-setting h3').textContent() === '本人による登録の取り消し' && (await ssState()).includes('許可しない') && await ssBtn('false').isDisabled() && await ssBtn('false').getAttribute('aria-pressed') === 'true' && await ssBtn('true').isEnabled() && await ssBtn('true').getAttribute('aria-pressed') === 'false',
+  '管理者：登録欄に「本人による登録の取り消し」（現在：許可しない。「許可する」だけ押せる）');
+ check(await page.locator('#self-release').count() === 0, '管理者でも、許可しないイベントでは自分の登録の「取り消す」を出さない');
+ const s0 = setBodies.length, gS = guard(E);
+ await openSet('true');
+ const setBody = await page.locator('#dialog-body').textContent();
+ check(setBody.includes('参加者本人による登録の取り消しを許可しますか？') && setBody.includes('「自分の登録」欄') && await mSubmit.textContent() === '許可する' && await mCancel.isVisible(), '確認モーダル：許可の内容と「許可する」・キャンセル');
+ for (const how of ['cancel', 'escape']) {
+  if (how === 'escape') await page.keyboard.press('Escape'); else await mCancel.click();
+  await sClosed();
+  check(setBodies.length === s0 && allowedDb(E) === 0 && guard(E) === gS, `許可設定の確認を${how === 'cancel' ? 'キャンセル' : 'Escape'}で閉じてもPOSTせず、DBは不変`);
+  await openSet('true');
+ }
+ // 確定した失敗・結果不明（注入）：成功と表示しない。結果不明は同じ本文で再送できる。
+ const stubSet = (status, data) => page.route(SETGLOB, route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) }));
+ await clearToast();
+ await stubSet(429, { error: 'x' }); await mSubmit.click(); await waitErr('操作が多すぎます'); await page.unroute(SETGLOB);
+ check((await mErr()).includes('設定は変更していません') && await dlg.evaluate(d => d.open) && await mSubmit.isEnabled() && allowedDb(E) === 0 && await toastText() === '', '429：モーダルを開いたまま「設定は変更していません」（再送できる）');
+ await stubSet(500, { error: 'x' }); await mSubmit.click(); await waitErr('確認できません'); await page.unroute(SETGLOB);
+ await page.route(SETGLOB, route => route.abort('failed')); await mSubmit.click(); await waitErr('通信に失敗'); await page.unroute(SETGLOB);
+ await stubSet(200, { allowed: false, changed: true }); await mSubmit.click(); await waitErr('確認できません'); await page.unroute(SETGLOB);
+ await stubSet(200, { allowed: true }); await mSubmit.click(); await waitErr('確認できません'); await page.unroute(SETGLOB);
+ check(setBodies.length === s0 + 5 && setBodies.slice(s0).every(x => x === '{"allowed":true}') && allowedDb(E) === 0 && await dlg.evaluate(d => d.open) && await toastText() === '',
+  '結果不明（500・通信失敗・値違い／形式違いの200）は成功と表示せず、同じ本文 {allowed:true} だけで再送する');
+ // 実サーバーへ：送信中は閉じず、二重クリックでも1要求。成功後に詳細を取り直す。
+ let releaseSet; const gateSet = new Promise(r => { releaseSet = r; });
+ await page.route(SETGLOB, async route => { await gateSet; await route.continue(); });
+ const dgSet = detailGets, nSet = setBodies.length;
+ await mSubmit.dblclick();
+ await page.waitForFunction(() => document.querySelector('#modal-form').getAttribute('aria-busy') === 'true');
+ while (setBodies.length < nSet + 1) await sleep(20);
+ await page.keyboard.press('Escape'); await sleep(250);
+ check(await dlg.evaluate(d => d.open) && await mSubmit.isDisabled() && await mCancel.isDisabled() && setBodies.length === nSet + 1, '許可設定の送信中：Escapeで閉じず、ボタンは無効。二重クリックでも要求は1回');
+ releaseSet(); await sClosed(); await page.unroute(SETGLOB); await refetched(dgSet);
+ const sa = settingAudits(E);
+ check(allowedDb(E) === 1 && sa.length === 1 && sa[0].ActorId === ME && sa[0].Detail === '本人による登録の取り消し：許可しない → 許可する' && await toastText() === '本人による登録の取り消しを「許可する」にしました',
+  'DB：許可になり、監査 EventSelfReleaseSettingChanged（許可しない → 許可する）。トースト');
+ await page.waitForFunction(() => document.querySelector('#self-release-setting-state')?.textContent.includes('許可する（'));
+ check(await ssBtn('true').isDisabled() && await ssBtn('false').isEnabled() && (await page.locator('#entry-panel .result').textContent()).includes('「許可する」にしました') && await page.locator('#self-release').count() === 1,
+  '詳細を取り直して設定欄が「許可する」になり、管理者自身の「自分の登録」も表示される');
+ // 注入の404は再送しても同じなので再送ボタンを無効にし、閉じると詳細を取り直す。
+ await openSet('false');
+ await stubSet(404, { error: 'x' }); await mSubmit.click(); await waitErr('権限がありません'); await page.unroute(SETGLOB);
+ check(await mSubmit.isDisabled() && allowedDb(E) === 1, '404：再送ボタンを無効にし、設定は変えない');
+ const dg404 = detailGets; await mCancel.click(); await sClosed(); await refetched(dg404);
+ asNormal();
 
  // ================= 1. 演奏者：自分の登録欄・確認モーダル・取り消し =================
  assign(ev, m['A/Vo'], ME); assign(ev, m['B/Gt'], ME); assign(ev, m['A/Gt'], OTHER);
@@ -194,6 +264,32 @@ async function body({ page, context, base, check, database }) {
  check(Object.keys(bS).sort().join() === 'operationId,phaseId,slotIds,spectator' && bS.spectator === true && bS.slotIds.length === 0 && specs(E).length === 0 && await page.locator('#self-release').count() === 0 && await page.locator('#submit-entry').getAttribute('data-entry-mode') === 'spectator', '観覧の取り消し：本文は spectator=true・slotIds=[]。DBの観覧が消え、登録欄は「観覧のみで申し込む」へ戻る');
  const opS = rows("SELECT Kind, ActorId, SubjectId FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E);
  check(opS.length === 1 && opS[0].ActorId === ME && opS[0].SubjectId === ME && rows("SELECT Action FROM Audits WHERE Action = 'SpectatorRemoved' AND ActorId = ?", ME).length === 1, 'DB：RemoveSpectator の操作記録と SpectatorRemoved の監査（操作者＝本人）');
+
+ // ================= 3b. 画面を開いた後に許可が外された：実サーバーの409 selfReleaseDisabled =================
+ sql.prepare('INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?,?,?,?)').run(E, ME, '2031-01-01T00:00:00.000Z', ME);
+ await open(E, T1);
+ await openRel(page.locator('#self-release [data-self-release="spectator"]'));
+ sql.prepare('UPDATE SessionEvents SET SelfReleaseAllowed = 0 WHERE Id = ?').run(E);
+ const gD = guard(E), nD = bodies.length;
+ await mSubmit.click(); await waitErr('運営へご相談ください');
+ check((await mErr()).includes('何も取り消していません') && await mSubmit.isDisabled() && specs(E).length === 1 && guard(E) === gD && bodies.length === nD + 1, '実サーバー409 selfReleaseDisabled：「運営へご相談ください」「何も取り消していません」。再送ボタンは無効で、DBは不変');
+ const dgD = detailGets;
+ await mCancel.click(); await sClosed(); await refetched(dgD);
+ check(await page.locator('#self-release').count() === 0 && (await page.locator('#entry-scope').textContent()).includes('登録後のキャンセルは運営へご相談ください'), '閉じると詳細を取り直し、「取り消す」が消えて「運営へご相談ください」の案内に戻る');
+ // 管理者が画面から「許可しない」にする（許可する→許可しない）
+ sql.prepare('UPDATE SessionEvents SET SelfReleaseAllowed = 1 WHERE Id = ?').run(E);
+ asAdmin();
+ await open(E, T1);
+ const dgOff = detailGets;
+ await openSet('false');
+ check((await page.locator('#dialog-body').textContent()).includes('運営へご相談ください') && await mSubmit.textContent() === '許可しない', '確認モーダル：許可しないにすると「運営へご相談ください」と表示される旨');
+ await mSubmit.click(); await sClosed(); await refetched(dgOff);
+ const sa2 = settingAudits(E);
+ check(allowedDb(E) === 0 && sa2.length === 2 && sa2[1].Detail === '本人による登録の取り消し：許可する → 許可しない' && setBodies[setBodies.length - 1] === '{"allowed":false}', 'DB：許可しないへ戻り、監査（許可する → 許可しない）');
+ await page.waitForFunction(() => document.querySelector('#self-release-setting-state')?.textContent.includes('許可しない（'));
+ check(await page.locator('#self-release').count() === 0 && (await page.locator('#entry-scope').textContent()).includes('運営へご相談ください'), '許可しないにすると、自分の登録の「取り消す」が消え、案内が戻る');
+ asNormal();
+ sql.prepare('DELETE FROM EventSpectators WHERE EventId = ? AND UserId = ?').run(E, ME);
 
  // ================= 4. 保存・表示の安全 =================
  const html = await page.locator('#app').innerHTML();

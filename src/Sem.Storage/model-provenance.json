@@ -35,7 +35,7 @@
         "ProfileImage"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "81c94a513babff037ec47fe11abfe46ac044773d392d927feb2d7009120de8f3"
+      "outputSha256": "19de1108b1508133183a1f259b76c216d82d56d5a90fd4d8abba5330588d403d"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -816,9 +816,19 @@
       "sha256": "185b9456fa1d5b0e369b2e9a21316dde0e6b830b0fc3c768849f3a2b9aeb783d"
     },
     {
+      "path": "Data/Migrations/20261209043412_AddEventSelfReleaseSetting.Designer.cs",
+      "source": "Data/Migrations/20261209043412_AddEventSelfReleaseSetting.Designer.cs",
+      "sha256": "f7bbf8613e0880065b0841540b9856087dde9e7444e8c92414adeec394bf4fad"
+    },
+    {
+      "path": "Data/Migrations/20261209043412_AddEventSelfReleaseSetting.cs",
+      "source": "Data/Migrations/20261209043412_AddEventSelfReleaseSetting.cs",
+      "sha256": "d91a749e2954e9f7d9a892e2d729d25b4846f0491fb123ff791c3d8c08ae16e7"
+    },
+    {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "4ed19687a9b4a50e47c6bfb622878d07fba6aaaa59646aa6642c0282f318c359"
+      "sha256": "e76642c930b48a3efe8d1738142a013e682ade80de523692874ec6f650680743"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -873,7 +883,8 @@
     "20261206073847_AddNotificationPreferences",
     "20261206163605_AddAuditDetail",
     "20261208033409_AddBackupSchedule",
-    "20261208124027_AddProxyAnswersNotificationKind"
+    "20261208124027_AddProxyAnswersNotificationKind",
+    "20261209043412_AddEventSelfReleaseSetting"
   ],
   "postBaselineChanges": [
     {
@@ -925,6 +936,17 @@
       ],
       "changedModelFiles": [
         "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261209043412_AddEventSelfReleaseSetting",
+      "reason": "本人による登録の取り消し（my-releases）を、イベントごとに管理者が許可／不許可にする設定の保存基盤（オーナー決定：本人の取り消しはイベントごとに管理者がOK/NGを設定し、OKのイベントだけ本人が取り消せる）。列の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない）。",
+      "added": [
+        "列 SessionEvents.SelfReleaseAllowed（INTEGER NOT NULL、既定0＝許可しない。既存のイベントも0になり、採用mockの「登録後のキャンセルは運営へご相談ください」と同じ扱い。SQLiteでは ALTER TABLE ADD COLUMN で表の作り直しはしない）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs"
       ],
       "appliedMigrationsUnchanged": true
     }

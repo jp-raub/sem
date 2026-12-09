@@ -33,6 +33,8 @@ public static class EventOverviewEndpoints {
  public static void MapSemEventOverview(this WebApplication app){
  // 担当管理者（または全体管理者）による概要の保存（WP09 PR②）。実認証モードだけに登録される。
  app.MapSemEventOverviewEdit();
+ // 担当管理者（または全体管理者）による、本人による登録の取り消しの許可設定（イベントごと。既定は許可しない）。実認証モードだけに登録される。
+ app.MapSemEventSelfReleaseSetting();
  // 担当管理者（または全体管理者）によるフェーズ管理（WP10 PR①）。実認証モードだけに登録される。
  app.MapSemEventPhases();
  // 担当管理者（または全体管理者）によるタイムテーブル編集（WP12 PR①）。実認証モードだけに登録される。

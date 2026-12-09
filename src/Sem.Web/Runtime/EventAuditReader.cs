@@ -26,6 +26,7 @@ public static class EventAuditReader
     {
         [EventCreationService.AuditAction] = "イベント作成",
         [EventOverviewEditService.AuditAction] = "イベント概要変更",
+        [EventSelfReleaseSettingService.AuditAction] = "本人による取り消しの設定変更",
         [EventTimetableEditService.SettingsAction] = "タイムテーブル設定",
         [EventTimetableEditService.AddedAction] = "タイムパート追加",
         [EventTimetableEditService.EditedAction] = "タイムパート編集",

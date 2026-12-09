@@ -108,3 +108,18 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 生成：`dotnet ef` ツールが使えない環境のため、キャッシュ済みの `Microsoft.EntityFrameworkCore.Design` 10.0.12 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（`dotnet ef migrations add` と同じ部品。snapshotの差分は1行）。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddBackupSchedule`）の隔離合成DBへ `SessionEvents`・フェーズ・操作記録・通知3行（Pending／Sent／Sending）を入れて更新し、更新前は `Answers` が拒否されること、更新後に表・索引の集合、`BusinessNotifications` 以外のschema、索引の定義、他のCHECK、列の集合と全行、FK（違反なし・integrity ok）が一致すること、`Answers` が受け付けられ他の値は拒否されること、EF経由の挿入、再初期化での不変を確認する。`storage-source-checks.py` はmigrationがCHECKの置換だけであること（禁止操作・生SQLなし）を確認する。
 - **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## 本人による登録の取り消しの許可設定（migration `AddEventSelfReleaseSetting`）
+
+有効migrationは**48件**。この変更は `SessionEvents` へ列 `SelfReleaseAllowed` を足すだけで、既存の表・列・行・索引・CHECK・FKは変更しない。`model-provenance.json` の `postBaselineChanges` に差分を記録し（変更したモデルファイルは `Models/Core/CoreModels.cs`）、適用済みmigrationと既存の由来は変更していない。理由とAPI・UIは [本人による登録の取り消しとイベントごとの許可設定](../ui/EVENT-SELF-RELEASE-CONNECTION.ja.md)。
+
+| 追加 | 内容 |
+| --- | --- |
+| 列 `SessionEvents.SelfReleaseAllowed` | `INTEGER NOT NULL DEFAULT 0`（EFでは `bool`）。本人による登録の取り消し（`POST /api/ui/events/{id}/my-releases`）をこのイベントで許可するか。管理者がイベントごとに設定する（オーナー決定）。**既定は 0＝許可しない**（採用mockの「登録後のキャンセルは運営へご相談ください」と同じ扱い）。 |
+
+- **既存のイベントは 0（許可しない）**：migrationは列の既定値で埋めるだけで、行の書換え（`UpdateData`・生SQL）はしない。既存行の `RowVersion` も変わらない。新規イベントも、列を指定しない挿入・EF経由のどちらでも 0。
+- **表の作り直しをしない**：`ALTER TABLE ADD COLUMN` だけ（SQLite）。CHECK制約（`IN (0,1)`）は、SQLiteでは表の作り直しになるため付けない（値は製品が bool としてだけ読み書きする）。`HasDefaultValue` も使わない（CLRの既定 false と列の既定 0 が一致する）。
+- **Down**：列を削除する。
+- 生成：`dotnet ef` ツールが使えない環境のため、キャッシュ済みの `Microsoft.EntityFrameworkCore.Design` 10.0.12 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（前例どおり。snapshotの差分は列の追加1か所）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddProxyAnswersNotificationKind`）の隔離合成DBへイベント2行・フェーズ・担当管理者・監査を入れて更新し、表・索引の集合、`SessionEvents` 以外のschema、`SessionEvents` の変更が列の追加だけであること、既存の列の定義、全表の既存列の行、FK（違反なし・integrity ok）が一致し、既存イベントが 0・版が不変、NULLを拒否、新規作成（生SQL・EF）が 0、EFで読めること、再初期化での不変を確認する。`storage-source-checks.py` はmigrationが列の追加だけであること（禁止操作・生SQL・CHECK・`defaultValue: true` なし）を確認する。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。

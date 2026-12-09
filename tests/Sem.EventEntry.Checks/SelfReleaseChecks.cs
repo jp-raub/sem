@@ -13,6 +13,16 @@ using static ReleaseChecks;
 static class SelfReleaseChecks
 {
     static string SPath(string id) => $"/api/ui/events/{id}/my-releases";
+    static string SetPath(string id) => $"/api/ui/events/{id}/self-release-setting";
+
+    /// <summary>本人による取り消しの許可設定（イベントごと。管理者だけ）。</summary>
+    internal static Task<Resp> Setting(Client c, string e, bool allowed) => c.Post(SetPath(e), new Dictionary<string, object?> { ["allowed"] = allowed });
+
+    /// <summary>検査の準備用：DBで直接イベントの許可設定を変える（APIの検査は別に行う）。</summary>
+    internal static Task Allow(Harness h, string e, bool allowed = true) => h.Db(async d => await d.SessionEvents.Where(x => x.Id == e).ExecuteUpdateAsync(u => u.SetProperty(x => x.SelfReleaseAllowed, allowed)));
+
+    static Task<string> EventRows(Harness h) => h.Db(async d => JsonSerializer.Serialize(await d.SessionEvents.AsNoTracking().OrderBy(x => x.Id)
+        .Select(x => new { x.Id, x.Title, x.Description, x.Capacity, x.OpensAt, x.ScheduledDate, x.PhaseKind, x.RowVersion, x.SelfReleaseAllowed }).ToListAsync()));
 
     static Task<Resp> Mine(Client c, string e, string[] slots, bool spectator = false, string? op = null, string? phase = null) =>
         c.Post(SPath(e), new Dictionary<string, object?> { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["phaseId"] = phase ?? e + ":cu", ["slotIds"] = slots, ["spectator"] = spectator });
@@ -38,6 +48,7 @@ static class SelfReleaseChecks
         await SeedEvent(h, E, admins: mgr);
         await SeedEvent(h, E2);
         await SeedEvent(h, EH, active: "hidden", admins: mgr);
+        await Allow(h, EH); // Hidden は許可していても閲覧できない本人には404（下の検査）
         var anon = h.NewClient();
         var (a, _) = await h.Login(ua); var (b, _) = await h.Login(ub); var (mg, _) = await h.Login(mgr);
         foreach (var x in new[] { a, b, mg }) await x.Csrf();
@@ -79,6 +90,83 @@ static class SelfReleaseChecks
         Check(In(Body(spectator: "false")) == "400:count", "枠も観覧も無い要求は400 count");
         Check(s0 == await State(h), "入力不正では何も書かない");
 
+        // ---- イベントごとの許可設定：既定は許可しない（採用mockの「登録後のキャンセルは運営へご相談ください」） ----
+        await Assign(h, S("s1", "gt"), ua, cu); await Spec(h, E, ub);
+        s0 = await State(h); var ev0 = await EventRows(h);
+        Check(await h.Db(async d => await d.SessionEvents.CountAsync(x => x.SelfReleaseAllowed && x.Id != EH)) == 0, "新しく作ったイベントの既定は許可しない（SelfReleaseAllowed=false）");
+        var dDefault = await a.Get($"/api/ui/events/{E}");
+        var dNames = dDefault.Json().EnumerateObject().Select(p => p.Name).ToArray();
+        Check(dDefault.Code == 200 && dNames[^1] == "selfReleaseAllowed" && dDefault.Json().GetProperty("selfReleaseAllowed").ValueKind == JsonValueKind.False, "詳細の読取の末尾に selfReleaseAllowed=false（追加の読取要求は無い）");
+        var ng = await Mine(a, E, [S("s1", "gt")]); var ngSpec = await Mine(b, E, [], true);
+        Check(ng.Code == 409 && Code(ng) == "selfReleaseDisabled" && NoStore(ng) && ng.Json().GetProperty("error").GetString()!.Contains("運営へご相談ください") && Keys(ng) == "code,error" &&
+              ngSpec.Code == 409 && Code(ngSpec) == "selfReleaseDisabled" && s0 == await State(h) && ev0 == await EventRows(h) && (await Own(h, S("s1", "gt"))).User == ua.Id,
+            "許可しないイベントでは本人の取り消し（枠・観覧）は409 selfReleaseDisabled で何も書かない");
+        Check((await Mine(a, E, [S("s1", "gt")], phase: E + ":p1")).Code == 409 && Code(await Mine(a, E, [S("s1", "gt")], phase: E + ":p1")) == "selfReleaseDisabled", "許可しないイベントでは、フェーズの照合より先に selfReleaseDisabled");
+        Check((await Mine(a, "nonexistent", [S("s1", "gt")])).Body == unknown.Body && (await Mine(a, EH, ["x"])).Body == unknown.Body, "不明・Hiddenは設定に関係なく同じ404（設定の有無を漏らさない）");
+        Check((await Mine(mg, E, [S("s1", "gt")])).Code == 409 && Code(await Mine(mg, E, [S("s1", "gt")])) == "selfReleaseDisabled", "担当管理者自身もこのAPIでは設定に従う");
+
+        // ---- 許可設定API（POST /api/ui/events/{id}/self-release-setting）：管理者だけ・入力検査より先に権限 ----
+        var gadm = await h.SeedUser("sr-gadm", "合成 全体管理者", admin: true);
+        var (ga, _) = await h.Login(gadm); await ga.Csrf();
+        var setUnknown = await Setting(mg, "nonexistent", true);
+        var setAnon = await Setting(anon, E, true);
+        Check(setAnon.Code == 401 && NoStore(setAnon) && (await anon.Send(HttpMethod.Post, SetPath(E), "{}")).Code == 401, "未認証は入力検査より先に401・no-store");
+        foreach (var kind in new[] { "enrollment", "recovery", "setup" })
+        {
+            var limited = h.NewClient();
+            await limited.Get($"/test/limited-cookie/{kind}/{mgr.Id}"); limited.ResetCsrf();
+            Check((await Setting(limited, E, true)).Code == 403, "限定Cookie(" + kind + ")は403");
+        }
+        var setByParticipant = await Setting(a, E, true); var setByParticipantBad = await a.Send(HttpMethod.Post, SetPath(E), "{\"allowed\":\"x\"}");
+        var setNotAssigned = await Setting(mg, E2, true); var setHidden = await Setting(a, EH, true);
+        Check(new[] { setByParticipant, setByParticipantBad, setNotAssigned, setHidden, setUnknown }.All(r => r.Code == 404 && NoStore(r) && r.Body == setUnknown.Body),
+            "参加者・非担当の管理者・Hidden・不明なイベントは同じ404（入力検査より先。存在を漏らさない）");
+        Check(s0 == await State(h) && ev0 == await EventRows(h), "権限エラーでは設定・監査を書かない");
+        string SetIn(string raw) { var r = mg.Send(HttpMethod.Post, SetPath(E), raw).GetAwaiter().GetResult(); return r.Code + ":" + (r.Code == 400 ? Code(r) : "") + (NoStore(r) ? "" : ":cache"); }
+        Check(SetIn("not json") == "400:body" && SetIn("{}") == "400:body" && SetIn("[]") == "400:body" && SetIn("true") == "400:body", "JSONでない・空・配列・値だけは400 body");
+        Check(SetIn("{\"allowed\":\"true\"}") == "400:body" && SetIn("{\"allowed\":1}") == "400:body" && SetIn("{\"allowed\":null}") == "400:body" && SetIn("{\"value\":true}") == "400:body", "allowed が真偽値でない・名前違いは400 body");
+        Check(SetIn("{\"allowed\":true,\"operationId\":\"x\"}") == "400:body" && SetIn("{\"allowed\":true,\"allowed\":false}") == "400:body", "余分な項目・重複は400 body");
+        Check((await mg.Send(HttpMethod.Post, SetPath(E) + "?x=1", "{\"allowed\":true}")).Code == 400, "クエリ文字列は400");
+        Check((await mg.Send(HttpMethod.Post, SetPath(E), "{\"allowed\":true}", origin: "https://evil.example")).Code == 403, "Origin不一致は403");
+        Check((await mg.Send(HttpMethod.Post, SetPath(E), "{\"allowed\":true}", contentType: "text/plain")).Code == 415, "application/json以外は415");
+        Check((await mg.Send(HttpMethod.Post, SetPath(E), "{\"allowed\":true,\"x\":\"" + new string('a', EventSelfReleaseSettingEndpoints.BodyLimit) + "\"}")).Code == 413, "本文が1KiBを超えると413");
+        Check(s0 == await State(h) && ev0 == await EventRows(h), "入力不正では何も書かない");
+        var setOk = await Setting(mg, E, true);
+        Check(setOk.Code == 200 && NoStore(setOk) && Keys(setOk) == "allowed,changed" && setOk.Json().GetProperty("allowed").GetBoolean() && setOk.Json().GetProperty("changed").GetBoolean(), "担当管理者が許可すると200 {allowed:true, changed:true}");
+        var setAudits = await h.Db(async d => await d.Audits.AsNoTracking().ToListAsync());
+        Check(setAudits.Count == 1 && setAudits[0].Action == EventSelfReleaseSettingService.AuditAction && setAudits[0].Action == "EventSelfReleaseSettingChanged" && setAudits[0].ActorId == mgr.Id && setAudits[0].EntityId == E &&
+              setAudits[0].Detail == "本人による登録の取り消し：許可しない → 許可する", "監査は EventSelfReleaseSettingChanged（変更者・イベント・変更前→後）");
+        var evAllowed = await EventRows(h);
+        Check(evAllowed != ev0, "（準備）設定が変わった");
+        Check(await h.Db(async d => await d.SessionEvents.AsNoTracking().Where(x => x.SelfReleaseAllowed && x.Id != EH).Select(x => x.Id).ToListAsync()) is [var onlyE] && onlyE == E &&
+              (await h.Db(async d => await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E))).RowVersion == 7, "変わるのは対象イベントの列だけで、概要の版（RowVersion）は変えない（概要の編集と競合させない）");
+        var setAgain = await Setting(mg, E, true);
+        Check(setAgain.Code == 200 && setAgain.Json().GetProperty("allowed").GetBoolean() && !setAgain.Json().GetProperty("changed").GetBoolean() && await h.Db(async d => await d.Audits.CountAsync()) == 1,
+            "同じ値の再送は200 changed:false で何も書かない（監査も増えない＝結果不明の再送は同じ本文で安全）");
+        Check((await a.Get($"/api/ui/events/{E}")).Json().GetProperty("selfReleaseAllowed").GetBoolean() && !(await a.Get($"/api/ui/events/{E2}")).Json().GetProperty("selfReleaseAllowed").GetBoolean(), "詳細の selfReleaseAllowed はイベントごと");
+        var setOff = await Setting(ga, E, false);
+        Check(setOff.Code == 200 && !setOff.Json().GetProperty("allowed").GetBoolean() && setOff.Json().GetProperty("changed").GetBoolean() &&
+              (await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.ActorId == gadm.Id).SingleAsync())).Detail == "本人による登録の取り消し：許可する → 許可しない", "全体管理者（担当外）も変更でき、監査は許可する→許可しない");
+        Check((await Setting(ga, E2, true)).Code == 200 && await h.Db(async d => await d.SessionEvents.AsNoTracking().CountAsync(x => x.Id == E2 && x.SelfReleaseAllowed)) == 1, "全体管理者は担当のないイベントも設定できる");
+        Check((await Setting(ga, E2, false)).Code == 200, "（後始末）E2を許可しないへ戻す");
+        foreach (var (trigger, when) in new[] { ("fail_srs_aud", "BEFORE INSERT ON Audits") })
+        {
+            await h.Db(async d => await d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {trigger} {when} BEGIN SELECT RAISE(ABORT, 'forced-failure'); END;"));
+            var evSnap = await EventRows(h); var auditSnap = await h.Db(async d => await d.Audits.CountAsync());
+            var failed = await Setting(mg, E, true);
+            Check(failed.Code == 500 && NoStore(failed) && !failed.Body.Contains("forced") && evSnap == await EventRows(h) && auditSnap == await h.Db(async d => await d.Audits.CountAsync()),
+                "監査を書けなければ500（詳細なし）で設定も巻き戻す");
+            await h.Db(async d => await d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {trigger};"));
+        }
+        var setConc = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Setting(mg, E, true)));
+        Check(setConc.All(r => r.Code == 200 && r.Json().GetProperty("allowed").GetBoolean()) && setConc.Count(r => r.Json().GetProperty("changed").GetBoolean()) == 1 &&
+              await h.Db(async d => await d.Audits.CountAsync(x => x.Action == EventSelfReleaseSettingService.AuditAction && x.EntityId == E && x.Detail!.EndsWith("→ 許可する"))) == 2, "同じ値の8並列は changed が1件だけ（監査も1行だけ増える）");
+        var dAllowed = await a.Get($"/api/ui/events/{E}");
+        Check(dAllowed.Json().GetProperty("selfReleaseAllowed").GetBoolean(), "許可すると参加者の詳細で selfReleaseAllowed=true");
+        var auditView = await mg.Get($"/api/ui/events/{E}/audit");
+        Check(auditView.Code == 200 && auditView.Body.Contains("本人による取り消しの設定変更") && auditView.Body.Contains("許可しない → 許可する"), "監査ログの閲覧で日本語の操作名と変更前→後が見える");
+        await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
+
         // ---- 成功：本人の枠だけを取り消す ----
         await Assign(h, S("s2", "dr"), ua, cu); await Assign(h, S("s1", "vo"), ub, cu);
         var before = await Own(h, S("s1", "gt"));
@@ -107,6 +195,12 @@ static class SelfReleaseChecks
         var afterOk = await State(h);
         var replay = await Mine(a, E, [S("s1", "gt")], op: op1);
         Check(replay.Code == 200 && Results(replay).SequenceEqual(["slot:released"]) && replay.Json().GetProperty("released").GetInt32() == 1 && afterOk == await State(h), "同じ操作番号・同じ内容の再送は保存済みの結果（released）を返し、何も書かない");
+        await Allow(h, E, false);
+        var replayOff = await Mine(a, E, [S("s1", "gt")], op: op1);
+        var newOff = await Mine(a, E, [S("s2", "dr")]);
+        Check(replayOff.Code == 200 && Results(replayOff).SequenceEqual(["slot:released"]) && newOff.Code == 409 && Code(newOff) == "selfReleaseDisabled" && afterOk == await State(h) && (await Own(h, S("s2", "dr"))).User == ua.Id,
+            "許可を外した後も、成功済みの同じ操作番号の再送は保存済みの結果を返し、新しい取り消しは selfReleaseDisabled");
+        await Allow(h, E, true);
         var reuse = await Mine(a, E, [S("s2", "dr")], op: op1);
         Check(reuse.Code == 409 && Code(reuse) == "operationId" && NoStore(reuse) && afterOk == await State(h) && (await Own(h, S("s2", "dr"))).User == ua.Id, "別内容の同じ操作番号は409 operationId で何も書かない");
         var reuseOther = await Mine(b, E, [S("s1", "vo")], op: op1);
@@ -237,13 +331,25 @@ static class SelfReleaseChecks
         await using (var limited = await Harness.StartAsync(o => { o.SelfReleaseUserPermitLimit = 2; o.IpPermitLimit = 100000; }))
         {
             var u = await limited.SeedUser("sr-lim"); var v = await limited.SeedUser("sr-lim2");
-            await SeedEvent(limited, "sr-l", active: "cu");
+            await SeedEvent(limited, "sr-l", active: "cu"); await Allow(limited, "sr-l");
             var (lc, _) = await limited.Login(u); var (lc2, _) = await limited.Login(v);
             await lc.Csrf(); await lc2.Csrf();
             var codes = new List<int>(); Resp? last = null;
             for (var i = 0; i < 4; i++) { last = await Mine(lc, "sr-l", [], true, phase: "sr-l:cu"); codes.Add(last.Code); }
             Check(codes[0] == 200 && codes[1] == 200 && codes.Skip(2).All(x => x == 429) && NoStore(last!), "ユーザー別の流量制限（3回目から429・no-store）");
             Check((await Mine(lc2, "sr-l", [], true, phase: "sr-l:cu")).Code == 200, "制限は他の利用者へ及ばない");
+        }
+        await using (var limited = await Harness.StartAsync(o => { o.IpPermitLimit = 100000; }))
+        {
+            Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Microsoft.Extensions.Options.IOptions<EventAdminOptions>>(limited.App.Services).Value.SelfReleaseSettingUserPermitLimit = 2;
+            var m1 = await limited.SeedUser("srs-lim", admin: true); var m2 = await limited.SeedUser("srs-lim2", admin: true);
+            await SeedEvent(limited, "srs-l");
+            var (lc, _) = await limited.Login(m1); var (lc2, _) = await limited.Login(m2);
+            await lc.Csrf(); await lc2.Csrf();
+            var codes = new List<int>(); Resp? last = null;
+            for (var i = 0; i < 4; i++) { last = await Setting(lc, "srs-l", i % 2 == 0); codes.Add(last.Code); }
+            Check(codes[0] == 200 && codes[1] == 200 && codes.Skip(2).All(x => x == 429) && NoStore(last!), "許可設定のユーザー別の流量制限（3回目から429・no-store）");
+            Check((await Setting(lc2, "srs-l", true)).Code == 200, "許可設定の制限は他の管理者へ及ばない");
         }
         Check(!h.Logs.Text.Contains("example.invalid"), "ログへメールを出さない");
     }

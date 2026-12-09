@@ -5,7 +5,7 @@
 ## 範囲
 
 - **含む**：本人による演奏登録（`SongParts` の空き枠の確保）1本のAPI。登録に成功した本人の観覧の解除（観覧→演奏の切替）。詳細の読取DTOへの `phaseId`・`selfState` の追加。監査ログの表示名2件。
-- **含まない（未接続）**：回答だけ・コメントだけの更新（回答だけの更新のサーバーAPIはWP17 PR①で追加した（[接続書](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）。そのUIはWP17 PR②で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。コメントのみの投稿のサーバーAPIはPR③で追加し、そのUIはWP17 PR④で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr④コメントのみの投稿)））／観覧の解除（観覧の申込みはWP16 PR②で接続）／**管理者による代理登録・解除（WP16）**／**本人の変更API（作らない）**／**本人の自己解除（この段階では作らず、後続で接続した。[本人による登録の取り消し](EVENT-SELF-RELEASE-CONNECTION.ja.md)）**／通知（登録メールはWP25 PR⑩で追加した。枠を確保できた登録だけ本人へ1通積む。[接続書](BUSINESS-MAIL-CONNECTION.ja.md)）／UI（PR③）。
+- **含まない（未接続）**：回答だけ・コメントだけの更新（回答だけの更新のサーバーAPIはWP17 PR①で追加した（[接続書](EVENT-ANSWER-COMMENT-CONNECTION.ja.md)）。そのUIはWP17 PR②で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr②設問回答だけの更新)）。コメントのみの投稿のサーバーAPIはPR③で追加し、そのUIはWP17 PR④で接続した（[UI接続](EVENT-ANSWER-COMMENT-CONNECTION.ja.md#ui接続wp17-pr④コメントのみの投稿)））／観覧の解除（観覧の申込みはWP16 PR②で接続）／**管理者による代理登録・解除（WP16）**／**本人の変更API（作らない）**／**本人の自己解除（この段階では作らず、後続で接続した。管理者がイベントごとに許可したときだけ使える。既定は許可しない。[本人による登録の取り消し](EVENT-SELF-RELEASE-CONNECTION.ja.md)）**／通知（登録メールはWP25 PR⑩で追加した。枠を確保できた登録だけ本人へ1通積む。[接続書](BUSINESS-MAIL-CONNECTION.ja.md)）／UI（PR③）。
 - 既存の保存モデルだけを使う（**新migration・新規一意制約・索引なし**）：`SongParts`・`EventSpectators`・`EventParticipantStates`・`RegistrationOperations`・`Audits`。`Sem.Storage` は変更しない。
 - 新規 `Runtime/EventEntryService.cs`・`EventEntryEndpoints.cs`。サービスは `AddSemEventEntry()`（`AddSemEventReads` から登録）、エンドポイントは `MapSemEventEntry()`（`MapSemEventDetail` から登録）。**実認証モードだけ**で、demoと製品 `Program.cs` には現れない。
 
@@ -70,7 +70,7 @@
 - **先着**：`UPDATE SongParts SET AssignedUserId=@me, PhaseId=@phase, RowVersion=RowVersion+1 WHERE Id=@id AND EventId=@e AND AssignedUserId IS NULL`（`ExecuteUpdateAsync`）。行数が1でなければ `taken`。BEGIN IMMEDIATE（書込みの直列化）と条件付き更新の二重で、同じ枠は必ず1名にする。
 - **観覧の解除**：1枠以上成功したとき、本人の `EventSpectators` の行を削除し `spectatorConverted=true`。
 - **参加状態**：`EventParticipantStates` の本人行の `RowVersion` を+1（無ければ版1で作る）。
-- **本人の変更APIは作らない**。管理者の解除はWP16。**本人の自己解除は、この段階では作らず、後続で接続した**（[本人による登録の取り消し](EVENT-SELF-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/my-releases`。UIは「自分の登録」欄）。
+- **本人の変更APIは作らない**。管理者の解除はWP16。**本人の自己解除は、この段階では作らず、後続で接続した**（[本人による登録の取り消し](EVENT-SELF-RELEASE-CONNECTION.ja.md)。`POST /api/ui/events/{id}/my-releases`。UIは「自分の登録」欄。管理者がイベントごとに許可したときだけで、既定は許可しない＝「登録後のキャンセルは運営へご相談ください」）。
 
 ## 冪等とAudits
 
