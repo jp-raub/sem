@@ -334,7 +334,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await sendTest(admin);
    check(await stateOf(admin, '#mail-test-result') === 'error' && (await text(admin, '#mail-test-result')).includes('許可されないアドレス') && (await lastMail('c')).count === 0, '内部ネットワークのアドレスは接続を許可せず、固定の結果コードで失敗を表示（偽SMTPへは届かない）');
    const raw = bodies.join('\n');
-   check(!raw.includes('10.0.0.5') && !raw.includes('fake.invalid') && !raw.includes('550'), 'テスト送信の応答にSMTPの応答本文・解決したIPを含まない');
+   check(!raw.includes('10.0.0.5') && !raw.includes('fake.invalid') && !raw.includes('no such user'), 'テスト送信の応答にSMTPの応答本文・解決したIPを含まない');
   }
 
   // ---- 11. 結果不明の再送：同じ operationId・同じ本文で送り直し、二重には反映しない ----
