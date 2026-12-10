@@ -90,7 +90,8 @@ async function screen(label){
  {const dir=await layout('held','prior');const db=path.join(dir,'data','sem.sqlite');const before=hash(db);
   const host=start(web,productEnv(dir));await live(host);
   await maintenance('migration-held','保留');await screen('保留');
-  await new Promise(r=>setTimeout(r,1500));check(host.exitCode===null,'保留：プロセスは終了しない');
+  // 起動時の適用（判定→標準エラーの固定語）はメンテナンスホストの起動（live）より後に走るので、固定語の出現を待つ（負荷下で固定の待ちを超えて散発的に落ちていた）。
+  await until(()=>lines(host.err).length>0,'保留の固定語',150);await new Promise(r=>setTimeout(r,500));check(host.exitCode===null,'保留：プロセスは終了しない');
   check(lines(host.err).join('|')==='SEM_MIGRATION_HELD reason='+heldReason+' pending=1','保留：標準エラーは固定語1行（'+heldReason+'。SEM_PRODUCT_STARTUP_REJECTEDなし）');noLeak(host.out+host.err,'保留の出力');
   check(status(dir).state==='held'&&status(dir).reason===heldReason,'保留：状態ファイル held '+heldReason);
   check(hash(db)===before&&fs.readdirSync(path.join(dir,'backup')).length===0&&fs.readdirSync(path.join(dir,'startup')).length===0,'保留：原DB不変・バックアップも起動時保全も作らない');
@@ -104,7 +105,7 @@ async function screen(label){
  {const dir=await layout('refused','downgrade');const db=path.join(dir,'data','sem.sqlite');const before=hash(db);
   const host=start(web,productEnv(dir));await live(host);
   await maintenance('migration-refused','拒否');
-  await new Promise(r=>setTimeout(r,1000));check(host.exitCode===null,'拒否：プロセスは終了しない');
+  await until(()=>lines(host.err).length>0,'拒否の固定語',150);await new Promise(r=>setTimeout(r,500));check(host.exitCode===null,'拒否：プロセスは終了しない');
   check(lines(host.err).join('|')==='SEM_MIGRATION_REFUSED reason=downgrade','拒否：標準エラーは固定語1行');
   check(status(dir).state==='refused'&&status(dir).reason==='downgrade'&&hash(db)===before,'拒否：状態ファイル refused・原DB不変');
   await stop(host);}
@@ -121,7 +122,7 @@ async function screen(label){
   fs.writeFileSync(path.join(dir,'release-apply'),'go');
   await until(async()=>{try{const r=await request('/health/ready');return r.status===200;}catch{return false;}},'適用後の通常ホスト');
   check(host.exitCode===null&&JSON.parse((await request('/health/ready')).body).status==='fixture-normal','自動適用：同じプロセスのまま同じURLで通常ホストへ進む');
-  const applied=lines(host.err);check(applied.length===1&&/^SEM_MIGRATION_APPLIED count=1 backup=pre-migrate-[0-9TZ]+-[0-9a-f]{32}$/.test(applied[0]),'自動適用：固定語1行（適用前バックアップ名）');
+  await until(()=>lines(host.err).length>0,'適用の固定語',150);const applied=lines(host.err);check(applied.length===1&&/^SEM_MIGRATION_APPLIED count=1 backup=pre-migrate-[0-9TZ]+-[0-9a-f]{32}$/.test(applied[0]),'自動適用：固定語1行（適用前バックアップ名）');
   check(status(dir).state==='applied'&&status(dir).trigger==='auto','自動適用：状態ファイル applied（trigger=auto）');
   check(fs.readdirSync(path.join(dir,'backup')).some(n=>/^pre-migrate-/.test(n)),'自動適用：適用前バックアップ pre-migrate-* を作る');
   noLeak(host.out+host.err,'自動適用の出力');
@@ -134,7 +135,7 @@ async function screen(label){
   await stop(product);}
 
  console.log(`migration起動統合の集中検査 ${checks}検査: 成功（合成DB・合成鍵・合成配置のみ。実DB・実volume・実機は未確認）`);
-}catch(e){console.error('診断: 直前に成功した検査='+lastCheck);for(const p of children)console.error('診断: 子の標準エラー（末尾）\n  '+lines(p.err||'').slice(-8).join('\n  '));console.error(e);process.exitCode=1;}
+}catch(e){console.error('診断: 直前に成功した検査='+lastCheck);for(const p of children)console.error('診断: 子 pid='+p.pid+' exit='+p.exitCode+' signal='+p.signalCode+'\n  標準出力（末尾）\n  '+lines(p.out||'').slice(-8).join('\n  ')+'\n  標準エラー（末尾）\n  '+lines(p.err||'').slice(-8).join('\n  '));try{for(const d of fs.readdirSync(root)){const f=path.join(root,d,'data','migration-status.json');if(fs.existsSync(f))console.error('診断: '+d+' の状態ファイル '+fs.readFileSync(f,'utf8').replace(/\s+/g,' ').slice(0,400));}}catch{}console.error(e);process.exitCode=1;}
 finally{for(const p of[...children])await stop(p);if(browser)await browser.close();fs.rmSync(root,{recursive:true,force:true});}})();
 
 function spawnAutoHost(dir){return start(synthetic,{SEM_MIGRATION_STARTUP_DIRECTORY:dir},['--migration-startup-host','auto-host']);}
