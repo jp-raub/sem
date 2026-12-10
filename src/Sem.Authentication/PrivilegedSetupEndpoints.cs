@@ -17,6 +17,8 @@ namespace Sem.Authentication;
 /// 実認証モードだけに登録され、demoには存在しない。限定Cookie（<see cref="SetupScheme"/>）は別スキームで既定スキーム（Application）から見えず、
 /// 業務API・<c>/api/auth/session</c>・パスキー追加・メール変更・招待登録・復旧には入れない。通常セッション・登録用Cookie・復旧用Cookieを持つ要求は使えない（403。トークンは消費しない）。
 /// <b>完了してもログインCookieを発行しない</b>。画面・ProductUI・緊急復旧は含めない。
+/// 運用者の端末へ表示したリンク（メール未設定のときだけの例外。QMAIL1）から始めた初期設定は、段階 <c>mail-pending</c> の間（本人が到達を確認したメール送信設定が有効になるまで）
+/// options・complete を受けない（409）。この限定セッションで使えるメール送信設定の操作は <see cref="MailSettingsEndpoints"/> が範囲を決める。
 /// </summary>
 public static class PrivilegedSetupEndpoints
 {
@@ -30,6 +32,7 @@ public static class PrivilegedSetupEndpoints
     const string CompleteFailed = "初期設定を完了できませんでした。運用者へ連絡し、確認メールの再発行を依頼してください。";
     const string LogoutFirst = "ログアウトしてから操作してください。";
     const string Throttled = "時間をおいてお試しください。";
+    const string MailFirst = "先にメール送信設定を行い、テストメールの到達を確認して有効にしてください。";
 
     public static void ConfigureSetupCookie(CookieAuthenticationOptions o, PrivilegedSetupOptions setup)
     {
@@ -128,11 +131,11 @@ public static class PrivilegedSetupEndpoints
         {
             IsPersistent = false, AllowRefresh = false, ExpiresUtc = confirmation.ExpiresAt
         });
-        diagnose("confirm-accepted", "setup-session-issued");
+        diagnose("confirm-accepted", view.Terminal ? "setup-session-issued-terminal" : "setup-session-issued");
         await context.Response.WriteAsJsonAsync(new
         {
-            message = "メールアドレスを確認しました。続けて最初のパスキーを登録してください。",
-            displayName = view.DisplayName, stage = "passkey-pending", expiresAt = view.ExpiresAt
+            message = view.Stage == PrivilegedSetupService.MailStage ? "初期設定のリンクを確認しました。続けてメール送信設定を行ってください。" : "メールアドレスを確認しました。続けて最初のパスキーを登録してください。",
+            displayName = view.DisplayName, stage = view.Stage, expiresAt = view.ExpiresAt
         }, context.RequestAborted);
     }
 
@@ -149,7 +152,7 @@ public static class PrivilegedSetupEndpoints
         }
         if (!UserAllowed(context, claims)) { diagnose("status-rejected", "throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
         // 表示名・段階・期限だけ。メール・ID・stamp・トークン・ハッシュは返さない。
-        await context.Response.WriteAsJsonAsync(new { displayName = view.DisplayName, stage = "passkey-pending", expiresAt = view.ExpiresAt }, context.RequestAborted);
+        await context.Response.WriteAsJsonAsync(new { displayName = view.DisplayName, stage = view.Stage, expiresAt = view.ExpiresAt }, context.RequestAborted);
     }
 
     // ---- passkey-options ----
@@ -164,6 +167,7 @@ public static class PrivilegedSetupEndpoints
             return;
         }
         if (!UserAllowed(context, claims)) { diagnose("options-rejected", "throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        if (view.Stage != PrivilegedSetupService.PasskeyStage) { diagnose("options-rejected", "mail-pending"); await JsonPostBoundary.WriteError(context, StatusCodes.Status409Conflict, MailFirst); return; }
         var passkeys = context.RequestServices.GetRequiredService<IPasskeyEnrollment>();
         // 除外するcredentialは無い（未有効の特権アカウントは鍵を持たない）。UV必須は標準Identityの設定（UserVerificationRequirement=required）。
         var options = await passkeys.CreateOptionsAsync(new PasskeyUserEntity { Id = view.UserId, Name = view.UserName, DisplayName = view.DisplayName });
@@ -192,6 +196,7 @@ public static class PrivilegedSetupEndpoints
             return;
         }
         if (!UserAllowed(context, claims)) { diagnose("complete-rejected", "throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        if (view.Stage != PrivilegedSetupService.PasskeyStage) { diagnose("complete-rejected", "mail-pending"); await JsonPostBoundary.WriteError(context, StatusCodes.Status409Conflict, MailFirst); return; }
         var service = context.RequestServices.GetRequiredService<PrivilegedSetupService>();
         var ct = context.RequestAborted;
         async Task Reject(string reason)
@@ -231,16 +236,23 @@ public static class PrivilegedSetupEndpoints
 
     // ---- 共通 ----
 
-    /// <summary>限定Cookie→グラント・ユーザー状態の確認。どこで外れても同じ結果（null）。</summary>
-    static async Task<(PrivilegedSetupClaims?, PrivilegedSetupView?)> Session(HttpContext context)
+    /// <summary>初期設定用の限定Cookieのclaimだけを読む（DBでの検証はしない。使う側が <see cref="PrivilegedSetupService.ValidateAsync"/> で毎回確かめる）。無ければnull。</summary>
+    internal static async Task<PrivilegedSetupClaims?> ClaimsAsync(HttpContext context)
     {
-        var result = await context.AuthenticateAsync(SetupScheme);
-        if (!result.Succeeded || result.Principal is null) return (null, null);
+        AuthenticateResult result;
+        try { result = await context.AuthenticateAsync(SetupScheme); }
+        catch (InvalidOperationException) { return null; } // スキーム未登録の配置
+        if (!result.Succeeded || result.Principal is null) return null;
         var id = AuthenticationSession.SingleClaim(result.Principal, ClaimTypes.NameIdentifier);
         var nonce = AuthenticationSession.SingleClaim(result.Principal, NonceClaim);
         var stamp = AuthenticationSession.SingleClaim(result.Principal, StampClaim);
-        if (id is null || nonce is null || stamp is null) return (null, null);
-        var claims = new PrivilegedSetupClaims(id, nonce, stamp);
+        return id is null || nonce is null || stamp is null ? null : new PrivilegedSetupClaims(id, nonce, stamp);
+    }
+
+    /// <summary>限定Cookie→グラント・ユーザー状態の確認。どこで外れても同じ結果（null）。</summary>
+    static async Task<(PrivilegedSetupClaims?, PrivilegedSetupView?)> Session(HttpContext context)
+    {
+        if (await ClaimsAsync(context) is not { } claims) return (null, null);
         var view = await context.RequestServices.GetRequiredService<PrivilegedSetupService>().ValidateAsync(claims, context.RequestAborted);
         return view is null ? (null, null) : (claims, view);
     }

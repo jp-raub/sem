@@ -45,6 +45,10 @@ public sealed record MailSettingsTestView(string Result, string Recipient, DateT
 /// 冪等（migrationなし）：<c>Audits.Id = "msa:" + H(操作者|operationId)</c>。同じキーがあれば、同じ要求なら現在の状態を返し、違えば409。
 /// 再認証の challenge と検証トークンは <c>EmailTickets</c> にハッシュだけを置く（用途接頭辞・一回限り）。パスワードは Data Protection（<see cref="ConfiguredEmailSender.ProtectionPurpose"/>）で保護したBLOBだけを保存し、
 /// 応答・監査・ログ・例外へ出さない。監査は固定語の Action・改訂ID・項目名と結果コードだけ（ホスト・ユーザー名・アドレス・パスワードは書かない）。
+/// <para>初期設定の例外（10章⑤・QMAIL1 案A・設計4.2）：<see cref="ForSetup"/> で、運用者の端末へ表示したリンクから始めた初期設定用の限定セッションを操作者にする。
+/// 許すのは「メール送信設定が無い（環境変数も DB の有効設定も無い）間の初回設定」だけ＝状態の読取・候補保存・テスト送信・検証・切替で、巻き戻し・再認証の発行は不可（呼び出し側で403）。
+/// 特権アカウントはまだパスキーを持たないため再認証は求めず（運用者が端末で受けたリンクと限定セッションが本人確認）、テスト送信の宛先は特権アカウント自身のアドレス、
+/// 切替は本人が検証した候補だけ。権限は書込みのトランザクション内でも毎回確かめ、有効設定ができた時点で例外は無効になる。</para>
 /// </summary>
 public sealed class MailSettingsService(
     ApplicationDbContext db,
@@ -64,6 +68,11 @@ public sealed class MailSettingsService(
     const int MaxOutstandingChallenges = 10;
 
     readonly IDataProtector protector = protection.CreateProtector(ConfiguredEmailSender.ProtectionPurpose);
+    PrivilegedSetupClaims? setup;
+    bool SetupMode => setup is not null;
+
+    /// <summary>この要求の操作者を、初期設定（端末表示）の限定セッションにする（スコープ＝1要求の中だけ）。権限は <see cref="AuthorizeSetupAsync"/> と各書込みで確かめる。</summary>
+    internal MailSettingsService ForSetup(PrivilegedSetupClaims claims) { setup = claims; return this; }
     MailSettingsOptions Options => options.Value;
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     static string Hash(string purpose, string value) => AuthenticationSession.Hash(purpose + value);
@@ -85,8 +94,29 @@ public sealed class MailSettingsService(
         return user.IsAdmin ? MailSettingsStatus.Ok : MailSettingsStatus.Forbidden;
     }
 
-    Task<bool> IsAdminAsync(AccountPasskeySession s, CancellationToken ct) =>
+    Task<bool> IsAdminAsync(AccountPasskeySession s, CancellationToken ct) => SetupMode ? SetupAllowedAsync(ct) :
         db.Users.AnyAsync(u => u.Id == s.UserId && u.IsAdmin && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp, ct);
+
+    /// <summary>初期設定の例外が今も成り立つか：端末表示から始めた限定セッションが有効（グラント・stamp・待機中・未初期化）で、環境変数の設定も DB の有効設定も無い。</summary>
+    async Task<bool> SetupAllowedAsync(CancellationToken ct)
+    {
+        if (setup is null || services.GetService<MailSettings>() is not null) return false;
+        var view = await services.GetRequiredService<PrivilegedSetupService>().ValidateAsync(setup, ct);
+        if (view is not { Terminal: true } || view.UserId != setup.UserId) return false;
+        return !await db.MailSettingsStates.AsNoTracking().AnyAsync(x => x.Id == 1 && x.ActiveRevisionId != null, ct);
+    }
+
+    /// <summary>初期設定の限定セッションでの入口の確認。外れたら Forbidden（呼び出し側が403にする）。</summary>
+    internal async Task<MailSettingsStatus> AuthorizeSetupAsync(CancellationToken ct) => await SetupAllowedAsync(ct) ? MailSettingsStatus.Ok : MailSettingsStatus.Forbidden;
+
+    /// <summary>
+    /// 端末表示から始めた初期設定の完了条件（<see cref="PrivilegedSetupService"/> が同じトランザクションで呼ぶ）：DB の有効設定があり、その改訂を当の特権アカウントが検証した
+    /// （＝テスト送信が特権アカウント自身のアドレスへ届いたことを本人が確認した）。環境変数の設定はこの条件を満たさない。
+    /// </summary>
+    public static Task<bool> VerifiedBySetupUserAsync(ApplicationDbContext db, string userId, CancellationToken ct) =>
+        db.MailSettingsStates.AsNoTracking().Where(x => x.Id == 1 && x.ActiveRevisionId != null)
+            .Join(db.MailSettingsRevisions.AsNoTracking(), x => x.ActiveRevisionId, r => r.Id, (x, r) => r)
+            .AnyAsync(r => r.State == "Verified" && r.VerifiedAt != null && r.VerifiedBy == userId, ct);
 
     // ---- 読取 ------------------------------------------------------------------------------
 
@@ -188,7 +218,8 @@ public sealed class MailSettingsService(
     {
         var key = IdempotencyKey(s.UserId, input.OperationId);
         if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplayDraftAsync(prior0, input, ct);
-        if (!await ConsumeReauthAsync(s, MailSettingsPurpose.Draft, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
+        // 初期設定の限定セッションはまだパスキーを持たないため再認証を求めない（入口と書込みのトランザクション内で例外の条件を確かめる）。
+        if (!SetupMode && !await ConsumeReauthAsync(s, MailSettingsPurpose.Draft, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
 
         byte[]? protectedPassword = null;
         if (input.Password is not null)
@@ -325,14 +356,20 @@ public sealed class MailSettingsService(
             finally { CryptographicOperations.ZeroMemory(plain); }
         }
         var target = new MailProbeTarget(r.Host, r.Port, r.Security == 1 ? MailSecurity.SslOnConnect : MailSecurity.StartTls, r.Username, password, r.FromAddress, r.FromDisplayName);
-        var link = settings.PublicOrigin + "/#/admin/mail?revision=" + revisionId + "&verify=" + token;
-        var mail = new OutgoingEmail(SemMessageId.For("mail-settings-verify", VerifyHash(revisionId, token)), recipient, "SEM メール送信設定の確認", VerifyBody(link));
+        // 初期設定では、確認は初期設定の画面（同じブラウザーの限定セッション）で行う。
+        var link = settings.PublicOrigin + (SetupMode ? "/#/account/setup?revision=" : "/#/admin/mail?revision=") + revisionId + "&verify=" + token;
+        var mail = new OutgoingEmail(SemMessageId.For("mail-settings-verify", VerifyHash(revisionId, token)), recipient, "SEM メール送信設定の確認", SetupMode ? SetupVerifyBody(link) : VerifyBody(link));
         return await MailProbe.SendAsync(target, mail, Options.TestSendTimeout, services.GetService<MailProbeOverride>(), ct);
     }
 
     static string VerifyBody(string link) =>
         "SEM のメール送信設定（候補）でテスト送信しました。\n\n" +
         "このメールが届いたことを確認するため、送信を操作した管理者のアカウントでログインした状態で次のリンクを開き、画面のボタンで確認してください。\n" +
+        link + "\n\nこのリンクは送信から30分以内に限り、1回だけ有効です。心当たりがない場合は、このメールを破棄してください。\n";
+
+    static string SetupVerifyBody(string link) =>
+        "SEM の初期設定で、メール送信設定（候補）のテスト送信をしました。\n\n" +
+        "このメールが届いたことを確認するため、初期設定を進めているブラウザーで次のリンクを開き、画面のボタンで確認してください。\n" +
         link + "\n\nこのリンクは送信から30分以内に限り、1回だけ有効です。心当たりがない場合は、このメールを破棄してください。\n";
 
     // ---- 3. 検証 ---------------------------------------------------------------------------
@@ -373,8 +410,9 @@ public sealed class MailSettingsService(
     {
         var action = purpose == MailSettingsPurpose.Activate ? ActivatedAction : RolledBackAction;
         var key = IdempotencyKey(s.UserId, input.OperationId);
+        if (SetupMode && purpose != MailSettingsPurpose.Activate) return new(MailSettingsStatus.Forbidden); // 初期設定で許すのは初回の切替だけ（巻き戻しは不可）
         if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplaySwitchAsync(s, prior0, action, input, ct);
-        if (!await ConsumeReauthAsync(s, purpose, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
+        if (!SetupMode && !await ConsumeReauthAsync(s, purpose, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
 
         var outcome = await WriteAsync<MailSettingsOutcome<MailSettingsView>?>(async () =>
         {
@@ -388,6 +426,7 @@ public sealed class MailSettingsService(
             {
                 var r = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.RevisionId, ct);
                 if (r is null || r.Id == state?.ActiveRevisionId || r.State != "Verified" || r.VerifiedAt is null) return (new(MailSettingsStatus.Conflict, Code: "not-verified"), false);
+                if (SetupMode && r.VerifiedBy != s.UserId) return (new(MailSettingsStatus.Conflict, Code: "not-verified"), false); // 初期設定では特権アカウント自身が検証した候補だけ
                 if (r.VerifiedAt.Value + (long)Options.ActivationWindow.TotalSeconds <= now) return (new(MailSettingsStatus.Conflict, Code: "verification-expired"), false);
                 newActive = r.Id; newPrevious = state?.ActiveRevisionId;
                 if (state?.PreviousRevisionId is { } old && old != r.Id) dropped = old;

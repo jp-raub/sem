@@ -334,7 +334,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await sendTest(admin);
    check(await stateOf(admin, '#mail-test-result') === 'error' && (await text(admin, '#mail-test-result')).includes('許可されないアドレス') && (await lastMail('c')).count === 0, '内部ネットワークのアドレスは接続を許可せず、固定の結果コードで失敗を表示（偽SMTPへは届かない）');
    const raw = bodies.join('\n');
-   check(!raw.includes('10.0.0.5') && !raw.includes('fake.invalid') && !raw.includes('550'), 'テスト送信の応答にSMTPの応答本文・解決したIPを含まない');
+   check(!raw.includes('10.0.0.5') && !raw.includes('fake.invalid') && !raw.includes('no such user'), 'テスト送信の応答にSMTPの応答本文・解決したIPを含まない');
   }
 
   // ---- 11. 結果不明の再送：同じ operationId・同じ本文で送り直し、二重には反映しない ----
@@ -398,6 +398,112 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    for (const scheme of ['light', 'dark']) { await appearanceReady(admin.page, scheme); colors.push(await admin.page.evaluate(() => getComputedStyle(document.querySelector('#mail-settings .panel')).backgroundColor)); }
    check(colors[0] !== colors[1], '明暗で画面の配色が切り替わる');
    await admin.page.setViewportSize({ width: 1280, height: 900 }); await appearanceReady(admin.page, 'light');
+  }
+
+  // ---- 15. 初期設定の中のメール送信設定（10章⑤・QMAIL1 案A） ----
+  // 利用者0人・メール未設定の別ホスト（SEM_SETUP_FIXTURE＋SEM_MAIL_SETTINGS_FIXTURE）。運用者コマンドの --link-to-terminal は端末へリンクを出すだけなので、
+  // その発行（PrivilegedSetupOperator.IssueAsync(terminal)）を検査専用の操作で呼び、返ったリンクを開く。TTY判定・コマンド本体は tests/Sem.PrivilegedSetup.Checks で確かめる。
+  {
+   const PORT2 = 18815, origin2 = `https://localhost:${PORT2}`, BOOT = 'sx-boot@example.invalid';
+   const fixture2 = start(fixtureDll, {
+    SEM_AUTH_FIXTURE_DIRECTORY: path.join(root, 'setup-state'), SEM_AUTH_FIXTURE_PORT: String(PORT2), SEM_AUTH_FIXTURE_RESUME: '0', SEM_AUTH_FIXTURE_TRUST_LOOPBACK: '1',
+    SEM_SETUP_FIXTURE: '1', SEM_MAIL_SETTINGS_FIXTURE: '1', SEM_JOIN_FIXTURE: '1', SEM_JOIN_FIXTURE_UI: path.dirname(webDll)
+   });
+   try {
+    await ready(origin2, fixture2);
+    const postJson = async p => new Promise((resolve, reject) => {
+     const q = https.request(origin2 + p, { method: 'POST', rejectUnauthorized: false, timeout: 5000, headers: { 'Content-Length': 0 } }, r => { let b = ''; r.setEncoding('utf8'); r.on('data', d => b += d); r.on('end', () => resolve(JSON.parse(b))); });
+     q.on('error', reject); q.end();
+    });
+    const last2 = async () => JSON.parse((await getText(origin2 + '/fixture/mail-settings/last?server=a')).body);
+    const issued = await postJson('/fixture/setup-issue-terminal?email=' + encodeURIComponent(BOOT));
+    check(issued.result === 'Created' && typeof issued.link === 'string' && issued.link.includes('#/account/setup?mode=terminal&token='), '端末表示の発行でリンクができる（メールは送らない）');
+    const setupToken = new URL(issued.link.replace('#/account/setup?', '?')).searchParams.get('token');
+    secrets.push(setupToken);
+    const again = await postJson('/fixture/setup-issue-terminal?email=' + encodeURIComponent(BOOT) + '&reissue=true');
+    check(again.result === 'TerminalLinkActive' && again.link === null, '有効な端末表示のリンクがある間は、2回目の表示を拒否する');
+    check((await last2()).count === 0, '端末表示の発行ではメールを送らない');
+
+    const s = await client();
+    const setupPosts = () => posts.filter(x => x.client === s.id);
+    await s.page.goto(issued.link);
+    await s.page.waitForSelector('#setup-confirm');
+    check(await s.page.evaluate(() => location.hash) === '#/account/setup' && !(await whole(s)).includes(setupToken), '端末表示のリンクのトークンはURL・DOMから消える');
+    check((await s.page.locator('.flow-steps li').allInnerTexts()).join('|') === '運用者による準備済み|リンクの確認|メール送信設定|最初のパスキー登録', '端末表示から始めた初期設定は4段階（メール送信設定の段階を含む）');
+    await s.page.click('#setup-confirm');
+    await s.page.waitForSelector('#setup-mail #mail-settings');
+    await s.page.waitForFunction(() => document.querySelector('#mail-current')?.dataset.state !== 'loading');
+    check(await stateOf(s, '#setup-state') === 'mail' && await stateOf(s, '#mail-current') === 'unset' && await attr(s, '#mail-settings', 'data-mode') === 'setup', '確認後はメール送信設定の段階になり、未設定の状態を表示');
+    check(await s.page.locator('#mail-rollback').count() === 0 && await s.page.locator('#setup-passkey').count() === 0, '初期設定の段階には巻き戻しの区画もキー登録のボタンも無い');
+
+    // 限定セッションで許さない操作（再認証・巻き戻し・キー登録の先行・他の管理画面）
+    const outOfScope = await s.page.evaluate(async () => {
+     const token = (await (await fetch('/api/auth/csrf')).json()).token, headers = { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token };
+     const p = async (u, b) => (await fetch(u, { method: 'POST', headers, body: JSON.stringify(b) })).status;
+     return {
+      reauth: await p('/api/admin/mail-settings/reauth-options', { purpose: 'draft' }),
+      rollback: await p('/api/admin/mail-settings/rollback', { operationId: crypto.randomUUID(), expectedEpoch: 0 }),
+      passkey: await p('/api/setup/passkey-options', {}),
+      users: (await fetch('/api/admin/users')).status
+     };
+    });
+    check(outOfScope.reauth === 403 && outOfScope.rollback === 403, '限定セッションでは再認証・巻き戻しは403');
+    check(outOfScope.passkey === 409, 'メール送信設定が有効になるまで最初のキー登録は始められない（409）');
+    check(outOfScope.users !== 200, '限定セッションで他の管理画面のAPIは使えない');
+
+    await fillForm(s, { host: 'smtp-a.example.test', port: 587, username: USER, password: PASSWORD, fromAddress: 'noreply@example.invalid', fromDisplayName: 'SEM 合成' });
+    const reauthBefore = setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length; // 上の範囲外の検査で1回送っている
+    check(await text(s, '#mail-save') === '候補として保存', '初期設定の保存ボタンにパスキー確認の表記が無い');
+    await s.page.click('#mail-save');
+    await waitStatus(s, 'ok', '候補を保存しました');
+    const drafts = setupPosts().filter(x => x.path === '/api/admin/mail-settings/draft');
+    check(drafts.length === 1 && !JSON.parse(drafts[0].body).hasOwnProperty('credential'), '初期設定の候補保存は再認証なし（本文に credential が無い）で1回だけ送る');
+    check(setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length === reauthBefore, '初期設定の画面は再認証の要求を送らない');
+
+    await sendTest(s);
+    let mail = null;
+    for (let n = 0; n < 60 && !(mail && mail.link); n++) { mail = await last2(); if (!mail.link) await sleep(100); }
+    check(mail.count === 1 && mail.to === BOOT && mail.link.startsWith(origin2 + '/#/account/setup?revision='), 'テストメールは初期設定中のアカウントの宛先へ届き、リンクは初期設定の画面へ戻る');
+    const verifyToken = new URL(mail.link.replace('#/account/setup?', '?')).searchParams.get('verify');
+    secrets.push(verifyToken);
+    await s.page.goto(mail.link);
+    await s.page.waitForSelector('#setup-mail #mail-verify-box');
+    check(await s.page.evaluate(() => location.hash) === '#/account/setup' && !(await whole(s)).includes(verifyToken), '確認リンクのトークンはURL・DOMから消える');
+    await s.page.click('#mail-verify');
+    await waitStatus(s, 'ok', '確認しました');
+    check(await enabled(s, '#mail-activate') && await text(s, '#mail-activate') === 'この候補を有効にする', '確認済みの候補を再認証なしで有効にできる');
+    await s.page.click('#mail-activate');
+    await s.page.waitForSelector('#setup-passkey');
+    check(await stateOf(s, '#setup-state') === 'passkey' && await s.page.locator('#mail-settings').count() === 0, '有効にすると、最初のキー登録の段階へ進む');
+    const after = await s.page.evaluate(async () => {
+     const token = (await (await fetch('/api/auth/csrf')).json()).token;
+     return { state: (await fetch('/api/admin/mail-settings/state')).status, draft: (await fetch('/api/admin/mail-settings/draft', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: '{}' })).status };
+    });
+    check(after.state === 403 && after.draft === 403, 'メール送信設定が有効になったあとは、限定セッションのメール設定操作も403（例外は無効）');
+
+    await s.page.click('#setup-passkey');
+    await s.page.waitForSelector('#login-form');
+    await s.page.fill('input[name=email]', BOOT);
+    await s.page.click('#login-form button.primary');
+    await s.page.waitForSelector('#signed-in-person', { timeout: 15000 });
+    await s.page.goto(origin2 + '/#/admin/mail'); await s.page.reload();
+    await s.page.waitForSelector('#mail-settings');
+    await s.page.waitForFunction(() => document.querySelector('#mail-current')?.dataset.state !== 'loading');
+    check(await stateOf(s, '#mail-current') === 'active' && await s.page.locator('#mail-rollback').count() === 1, '最初のパスキーでログインし、通常の管理画面で有効な設定を確認できる');
+
+    // 使い回し：使用済みのリンクは無効。既に設定済みなら端末表示はできない（運用者コマンドの拒否は Sem.PrivilegedSetup.Checks）。
+    const r = await client();
+    await r.page.goto(issued.link);
+    await r.page.waitForSelector('#setup-confirm');
+    await r.page.click('#setup-confirm');
+    await r.page.waitForSelector('#setup-state[data-state="invalid"]');
+    check(true, '使用済みの端末表示のリンクは使えない');
+    check(await storageClean(s), '初期設定の画面も localStorage／sessionStorage へ何も保存しない');
+    const html = await whole(s);
+    check(!secrets.some(x => html.includes(x)), '初期設定の最終のDOM・URLにパスワード・トークンが無い');
+   } finally {
+    await stop(fixture2);
+   }
   }
 
   // ---- 14. 秘密値の非残存・外部通信・例外 ----

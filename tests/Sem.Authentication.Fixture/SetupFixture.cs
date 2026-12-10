@@ -31,6 +31,13 @@ public static class SetupFixture
         return new { result = issued.Result.ToString(), mailAccepted = sent, userId = issued.UserId };
     }
 
+    // 端末表示の発行（setup-privileged --link-to-terminal の模擬）。メールは送らず、端末に表示されるリンクを返す。
+    public static async Task<object> IssueTerminal(ApplicationDbContext db, string publicOrigin, string email, string displayName, bool reissue, CancellationToken ct)
+    {
+        var issued = await new PrivilegedSetupOperator(db, TimeProvider.System, new PrivilegedSetupOptions()).IssueAsync(email, displayName, reissue, ct, terminal: true);
+        return new { result = issued.Result.ToString(), link = issued.Token is null ? null : publicOrigin + "/#/account/setup?mode=terminal&token=" + issued.Token, userId = issued.UserId };
+    }
+
     // 時間を、時計を進めずに過ぎたことにする。link＝未使用の確認トークン、grant＝確認後の未使用グラント（どちらも未使用の行を対象にする）。
     public static async Task Expire(ApplicationDbContext db) =>
         await db.EmailTickets.Where(t => !t.Used).ExecuteUpdateAsync(s => s.SetProperty(t => t.Expires, 1L));

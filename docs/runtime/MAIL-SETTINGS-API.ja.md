@@ -1,11 +1,20 @@
 # メール送信設定API（接続契約）
 
-[メール設定のWeb UI化](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章③の実装。画面（④ `#/admin/mail`）は実装済み（[接続](../ui/MAIL-SETTINGS-CONNECTION.ja.md)）で、ここには含まない。特権設定への組込み（⑤）・環境変数の警告と廃止（⑥⑦）は含まない。送信器（②）は [MAIL](MAIL.ja.md)。
+[メール設定のWeb UI化](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章③の実装。画面（④ `#/admin/mail`）は実装済み（[接続](../ui/MAIL-SETTINGS-CONNECTION.ja.md)）で、ここには含まない。環境変数の警告と廃止（⑥⑦）は含まない。特権設定への組込み（⑤）による例外は下の「初期設定の限定セッション（⑤）」に記す。送信器（②）は [MAIL](MAIL.ja.md)。
 
 ## 配置と権限
 
 - 経路は `/api/admin/mail-settings/{action}`。実認証モードの配線（`MapSemNativeAuthentication`）だけに登録し、demoには存在しない。`Program.cs` に固有の配線は無い。
-- 未認証は401、限定セッション（登録用・復旧用・初期設定用Cookie）は403、**全体管理者（`IsAdmin`。特権アカウントを含む）以外は404**（QMAIL2。権限は入力検査より先に確認し、書込みのトランザクション内でも毎回DBで再確認する）。
+- 未認証は401、限定セッション（登録用・復旧用・初期設定用Cookie）は403、**全体管理者（`IsAdmin`。特権アカウントを含む）以外は404**（QMAIL2。権限は入力検査より先に確認し、書込みのトランザクション内でも毎回DBで再確認する）。初期設定用Cookieの403だけは、下の⑤の範囲で例外がある。
+
+## 初期設定の限定セッション（⑤・QMAIL1 案A）
+
+- 対象：運用者の端末へ表示したリンク（`setup-privileged --link-to-terminal`）から `/api/setup/confirm` で得た初期設定用の限定セッションだけ。確認メールから始めた限定セッションは403のまま。
+- 許す操作：`state`・`draft`・`test-send`・`verify`・`activate`。`reauth-options`・`rollback` は403（固定語 `setup-session-out-of-scope`）。
+- 条件（毎回DBで確認）：端末表示の限定セッションが有効、環境変数 `SEM_MAIL_*` なし、DBの有効設定なし。どれかが外れたら403（設定済みなら例外は無効）。
+- 本文：`draft` と `activate` に `credential` を入れない（あれば `code: "body"` の400）。再認証の代わりに、テスト送信の宛先は特権アカウントの保存済みアドレスだけ、`activate` は特権アカウント自身が確認した候補だけ（他の利用者が確認した候補は409 `not-verified`）。
+- テスト送信の確認リンクは `#/account/setup?revision=…&verify=…`（通常は `#/admin/mail?…`）。冪等の `operationId`・`expectedEpoch`・流量制限は通常と同じ（利用者別の上限は特権アカウントで数える）。
+- 有効にした後は、同じ限定セッションの操作はすべて403になり、初期設定は最初のパスキー登録（`/api/setup/passkey-options`）へ進む。
 - 状態を変える要求は共通境界（POST限定・本文上限・`application/json`・Origin完全一致・`X-CSRF-TOKEN`＋Antiforgery・厳格JSON）を通す。本文上限は `draft`／`activate`／`rollback` が64KiB（credentialを含むため）、他は1KiB。応答は `no-store`。
 - 流量制限（暫定値。`MailSettingsOptions`）：IP別 60回/分（ポリシー `sem-admin-mail-settings`）、利用者別 30回/分、テスト送信は利用者別 5回/時かつIP別 10回/時、検証は利用者別 5回/15分。超過は429。
 

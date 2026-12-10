@@ -61,7 +61,7 @@ internal sealed class MailSettingsFixture : IAsyncDisposable
         if (messages.Length == 0) return new { count = 0, link = (string?)null, to = (string?)null };
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(messages[^1]));
         var message = MimeMessage.Load(stream);
-        var match = Regex.Match(message.TextBody ?? "", @"https://localhost:\d+/#/admin/mail\?\S+");
+        var match = Regex.Match(message.TextBody ?? "", @"https://localhost:\d+/#/(?:admin/mail|account/setup)\?\S+");
         return new { count = messages.Length, link = match.Success ? match.Value : null, to = message.To.Mailboxes.FirstOrDefault()?.Address };
     }
 

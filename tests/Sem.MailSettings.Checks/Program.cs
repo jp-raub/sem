@@ -454,5 +454,99 @@ await using (var h = await Harness.StartAsync(o => o.IpPermitLimit = 3))
     Check(codes.Take(3).All(x => x == 401) && codes.Skip(3).All(x => x == 429), $"IP別の上限（sem-admin-mail-settings。{string.Join(',', codes)}）");
 }
 
+// ======================================================================================
+// 7. 初期設定の中のメール送信設定（10章⑤・QMAIL1 案A）：端末表示のリンクから確認した限定セッションだけに、メール未設定の間の初回設定を許す
+// ======================================================================================
+// 運用者コマンド（--link-to-terminal）が作るのと同じ行（特権アカウント・SiteState・端末表示の確認チケット）を合成し、公開API /api/setup/confirm で限定セッションを得る。
+async Task<(Client C, string UserId, string Email)> SetupSession(Harness h, string tag, bool terminal = true)
+{
+    var id = Guid.NewGuid().ToString(); var email = Email(tag); var now = h.Clock.Now.ToUnixTimeSeconds();
+    var token = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)); secrets.Add(token);
+    await h.Db(async d =>
+    {
+        d.Users.Add(new ApplicationUser { Id = id, UserName = email, NormalizedUserName = email.ToUpperInvariant(), Email = email, NormalizedEmail = email.ToUpperInvariant(), EmailConfirmed = false, Enabled = false,
+            IsAdmin = false, Bootstrap = true, DisplayName = "合成 初期管理者", SecurityStamp = Guid.NewGuid().ToString("N"), ConcurrencyStamp = Guid.NewGuid().ToString("N") });
+        d.SiteStates.Add(new Sem.Web.Runtime.SiteState { Id = 1, Name = "SEM", Initialized = false, PendingAdminId = id, PendingUntil = now + 3600 });
+        d.EmailTickets.Add(new Sem.Web.Runtime.EmailTicket { Id = terminal ? PrivilegedSetupService.TerminalTicketPrefix + Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString(), UserId = id,
+            Hash = AuthenticationSession.Hash(PrivilegedSetupService.TokenPurpose + token), Expires = now + 900 });
+        await d.SaveChangesAsync();
+    });
+    var c = h.NewClient();
+    var r = await c.Send(HttpMethod.Post, "/api/setup/confirm", JsonSerializer.Serialize(new { token }));
+    Check(r.Code == 200 && r.Str("stage") == (terminal ? "mail-pending" : "passkey-pending"), $"初期設定の確認（{tag}） {r.Code} {r.Body}");
+    c.ResetCsrf();
+    return (c, id, email);
+}
+object SetupDraft(string host, int port, string username, string password) =>
+    new { operationId = Guid.NewGuid().ToString(), host, port, security = "starttls", username, password, fromAddress = "sender@example.invalid", fromDisplayName = "合成 送信者" };
+await using (var h = await Harness.StartAsync())
+{
+    h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = a.Port;
+    var (s, uid, mail) = await SetupSession(h, "setup-boot");
+    var st = await s.State();
+    Check(st.Code == 200 && st.Str("status") == "unset" && st.Json().GetProperty("previous").ValueKind == JsonValueKind.Null, "端末表示から始めた初期設定の限定セッションは、メール未設定の状態を読める");
+    var outCodes = new[] { (await s.Post("reauth-options", new { purpose = "draft" })).Code, (await s.Post("rollback", new { operationId = Guid.NewGuid().ToString(), expectedEpoch = 0 })).Code };
+    Check(outCodes.All(x => x == 403), $"初期設定の限定セッションでは再認証・巻き戻しは403（{string.Join(',', outCodes)}）");
+    Check((await s.Get("/test/business")).Code is 401 or 403 or 404, "初期設定の限定セッションは他の管理・業務APIへ入れない");
+    Check((await s.Post("draft", DraftBody("{}", HostA, 587, UserA, PasswordA))).Code == 400, "初期設定の候補保存に credential を付けると400（再認証の経路と混ぜない）");
+    var d = await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA));
+    Check(d.Code == 200 && !d.Body.Contains(PasswordA), $"初期設定の候補保存（再認証なし） {d.Code} {d.Body}");
+    var rev = d.Json().GetProperty("candidate").GetProperty("id").GetString()!;
+    Check((await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = rev, expectedEpoch = 0 })).Str("code") == "not-verified", "確認前の候補は有効にできない（409）");
+    // 他の利用者が確認した候補は、初期設定の限定セッションからは有効にできない（自分で確認した候補だけ）
+    var other = await h.SeedUser("setup-other", admin: false);
+    var foreignRev = Guid.NewGuid().ToString();
+    await h.Db(async x =>
+    {
+        x.MailSettingsRevisions.Add(new MailSettingsRevision { Id = foreignRev, Host = HostA, Port = 587, Security = 0, FromAddress = "sender@example.invalid", FromDisplayName = "合成 送信者",
+            CreatedAt = h.Clock.Now.ToUnixTimeSeconds(), CreatedBy = other.Id, VerifiedAt = h.Clock.Now.ToUnixTimeSeconds(), VerifiedBy = other.Id, State = "Verified", RowVersion = 1 });
+        await x.SaveChangesAsync();
+    });
+    Check((await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = foreignRev, expectedEpoch = 0 })).Str("code") == "not-verified", "初期設定中のアカウント以外が確認した候補は有効にできない");
+    var before = Received(a).Length;
+    await TestSend(s, rev);
+    var m = Parse(Received(a)[^1]);
+    Check(Received(a).Length == before + 1 && m.To.Mailboxes.Single().Address == mail && (m.TextBody ?? "").Contains(h.Origin + "/#/account/setup?revision=" + rev + "&verify="),
+        "テスト送信は初期設定中のアカウントの宛先へ・確認リンクは初期設定の画面（#/account/setup）");
+    var tok = LastToken(a, rev);
+    var v = await Verify(s, rev, tok);
+    Check(v.Code == 200 && v.Json().GetProperty("candidate").GetProperty("state").GetString() == "verified", "初期設定の限定セッションで確認できる");
+    Check((await Verify(s, rev, tok)).Code == 400, "確認リンクは使い回せない");
+    Check((await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), credential = "{}", revisionId = rev, expectedEpoch = 0 })).Code == 400, "初期設定の切替に credential を付けると400");
+    var act = await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = rev, expectedEpoch = 0 });
+    Check(act.Code == 200 && act.Str("status") == "active" && act.Json().GetProperty("active").GetProperty("id").GetString() == rev, "自分で確認した候補を再認証なしで有効にできる");
+    Check(await SendVia(h, "setup") == EmailSendOutcome.Accepted, "有効にした設定で送信器が送れる");
+    var after = new[] { (await s.State()).Code, (await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA))).Code,
+        (await s.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code, (await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = rev, expectedEpoch = 1 })).Code };
+    Check(after.All(x => x == 403), $"メール送信設定が有効になると、限定セッションのメール設定操作はすべて403（例外は無効。{string.Join(',', after)}）");
+    var stage = await s.Get("/api/setup/status");
+    Check(stage.Code == 200 && stage.Str("stage") == "passkey-pending", "有効になったら最初のキー登録の段階へ進む");
+    var audits = await h.Db(async x => JsonSerializer.Serialize(await x.Audits.AsNoTracking().ToListAsync()) + JsonSerializer.Serialize(await x.MailSettingsRevisions.AsNoTracking().Select(r => new { r.Host, r.Username, r.CreatedBy }).ToListAsync()));
+    foreach (var secret in secrets) Check(!audits.Contains(secret, StringComparison.Ordinal) && !h.Logs.Text.Contains(secret, StringComparison.Ordinal), "監査・ログに初期設定のトークン・検証トークン・パスワードが出ない");
+    Check(h.Logs.Text.Contains("setup-session-out-of-scope"), "範囲外の操作の拒否は固定語で記録される");
+}
+await using (var h = await Harness.StartAsync())
+{
+    // 確認メールから始めた（端末表示ではない）初期設定の限定セッションには、例外を与えない
+    var (s, _, _) = await SetupSession(h, "setup-email", terminal: false);
+    Check((await s.State()).Code == 403 && (await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "確認メールから始めた初期設定の限定セッションは403（③のまま）");
+}
+await using (var h = await Harness.StartAsync())
+{
+    // 環境変数で設定済み：例外は無効
+    var (s, _, _) = await SetupSession(h, "setup-env");
+    h.EnvironmentConfigured = true;
+    Check((await s.State()).Code == 403 && (await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "環境変数でメール設定済みなら初期設定の限定セッションは403");
+}
+await using (var h = await Harness.StartAsync())
+{
+    // 確認後の限定セッションの期限切れ（45分）
+    var (s, _, _) = await SetupSession(h, "setup-exp");
+    Check((await s.State()).Code == 200, "期限内は読める");
+    h.Clock.Advance(TimeSpan.FromMinutes(45) + TimeSpan.FromSeconds(1));
+    var code = (await s.State()).Code;
+    Check(code is 401 or 403, $"期限切れの限定セッションでは読めない（{code}）");
+}
+
 Console.WriteLine($"メール送信設定（API）: {checks}検査成功（{watch.Elapsed.TotalSeconds:F0}秒）。合成データ・一時SQLite・使い捨て鍵・loopbackの偽SMTPのみ。");
 Console.WriteLine("注意: パスキーの暗号検証は固定結果の差し替え境界で代替した。TLS経路（証明書検証）・実SMTP・実メールの到達は未確認。");

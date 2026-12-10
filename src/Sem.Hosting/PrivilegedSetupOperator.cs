@@ -14,7 +14,9 @@ public enum PrivilegedSetupIssueResult
     Created,
     /// <summary>進行中の初期設定へ、確認トークンを再発行した（旧トークンは無効）。</summary>
     Reissued,
-    AlreadyInitialized, AdminExists, PendingExists, NoPending, EmailInUse, Inconsistent, Failed
+    AlreadyInitialized, AdminExists, PendingExists, NoPending, EmailInUse, Inconsistent, Failed,
+    /// <summary>端末表示のリンク（またはその確認後の限定セッション）がまだ有効な間の、端末表示での再発行（2回目の表示）。何も変えない。</summary>
+    TerminalLinkActive
 }
 
 public sealed record PrivilegedSetupIssue(PrivilegedSetupIssueResult Result, string? UserId = null, string? TicketId = null, string? Token = null);
@@ -29,7 +31,12 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
     /// <summary>新規インストールで<c>SiteStates</c>に行が無いときに作る行の名前。読み取り側の既定表示（SESSION ROOM）を変えないための値。</summary>
     public const string DefaultSiteName = "SESSION ROOM";
 
-    public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct)
+    /// <param name="terminal">
+    /// 確認リンクを運用者の端末へ表示する発行（<c>--link-to-terminal</c>。メール未設定のときだけの例外。設定の有無・TTYの確認は呼び出し側＝<see cref="HostOperator"/>）。
+    /// トークンは同じくハッシュだけを保存し、行IDに <see cref="PrivilegedSetupService.TerminalTicketPrefix"/> を付け、期限を短くする（<see cref="PrivilegedSetupOptions.TerminalTokenLifetime"/>）。
+    /// 端末表示のリンクまたはその限定セッションが有効な間は、端末表示での再発行（2回目の表示）を拒否する。
+    /// </param>
+    public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct, bool terminal = false)
     {
         var normalized = new UpperInvariantLookupNormalizer().NormalizeEmail(email)!;
         await db.Database.OpenConnectionAsync(ct);
@@ -57,6 +64,10 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
                         return await Reject(PrivilegedSetupIssueResult.Inconsistent);
                     if (await db.Users.AnyAsync(u => u.Id != user.Id && (u.NormalizedEmail == normalized || u.NormalizedUserName == normalized), ct))
                         return await Reject(PrivilegedSetupIssueResult.EmailInUse);
+                    // 端末表示は1回限り：表示済みのリンク（使用済みでも）・確認後の限定セッションが期限内なら、もう一度は表示しない。
+                    if (terminal && await db.EmailTickets.AnyAsync(t => t.UserId == user.Id && t.Expires > now &&
+                            (t.Id.StartsWith(PrivilegedSetupService.TerminalTicketPrefix) || t.Id.StartsWith(PrivilegedSetupService.TerminalGrantPrefix)), ct))
+                        return await Reject(PrivilegedSetupIssueResult.TerminalLinkActive);
                     await db.EmailTickets.Where(t => t.UserId == user.Id && !t.Used).ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true), ct);
                     user.UserName = email; user.NormalizedUserName = normalized; user.Email = email; user.NormalizedEmail = normalized; user.DisplayName = displayName;
                     user.SecurityStamp = Guid.NewGuid().ToString("N"); user.ConcurrencyStamp = Guid.NewGuid().ToString("N"); // 残る限定Cookieを無効にする
@@ -75,10 +86,15 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
                     db.Users.Add(user);
                 }
                 if (site is null) { site = new SiteState { Id = 1, Name = DefaultSiteName, Initialized = false }; db.SiteStates.Add(site); }
-                var expires = now + (long)options.TokenLifetime.TotalSeconds;
-                site.PendingAdminId = user.Id; site.PendingUntil = expires;
+                // 端末表示：リンクは短寿命（15分）。待機の期限はリンク＋確認後の猶予（メール送信設定とキー登録の分）。
+                var expires = now + (long)(terminal ? options.TerminalTokenLifetime : options.TokenLifetime).TotalSeconds;
+                site.PendingAdminId = user.Id; site.PendingUntil = terminal ? expires + (long)options.TerminalGrantLifetime.TotalSeconds : expires;
                 var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-                var ticket = new EmailTicket { UserId = user.Id, Hash = PrivilegedSetupService.TokenHash(token), Expires = expires };
+                var ticket = new EmailTicket
+                {
+                    Id = terminal ? PrivilegedSetupService.TerminalTicketPrefix + Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString(),
+                    UserId = user.Id, Hash = PrivilegedSetupService.TokenHash(token), Expires = expires
+                };
                 db.EmailTickets.Add(ticket);
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);

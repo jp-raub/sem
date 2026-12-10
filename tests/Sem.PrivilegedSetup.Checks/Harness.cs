@@ -151,6 +151,8 @@ sealed class Harness : IAsyncDisposable
     /// <summary>ホスト起動時はホストのサービス、起動しないときは合成DBだけを持つ単独のサービス。</summary>
     public IServiceProvider Svc => App?.Services ?? standalone!;
     public readonly Dictionary<string, string> Env = [];
+    /// <summary>運用者コマンドの標準出力が対話端末か（--link-to-terminal の判定の差し替え）。既定は「端末ではない」（ログへ流れる側）。</summary>
+    public bool Terminal;
 
     /// <summary>運用者コマンドの環境変数（合成の配置）。</summary>
     public string? EnvGet(string name) => Env.GetValueOrDefault(name);
@@ -235,7 +237,7 @@ sealed class Harness : IAsyncDisposable
         // ProductStorageの保全数上限（32）に達しないよう、検査の一時領域だけ掃除する。
         foreach (var d in Directory.GetDirectories(Backup, "startup-*").OrderBy(x => x).SkipLast(8)) Directory.Delete(d, true);
         var o = new StringWriter(); var e = new StringWriter();
-        var code = await HostOperator.RunAsync(args, EnvGet, o, e, new HostOperatorEnvironment(Clock, resolved => { ResolvedMail = (SemMail.IsAvailable(resolved), resolved is ConfiguredEmailSender c && c.DatabaseActiveAsync(CancellationToken.None).GetAwaiter().GetResult()); return Mail; }));
+        var code = await HostOperator.RunAsync(args, EnvGet, o, e, new HostOperatorEnvironment(Clock, resolved => { ResolvedMail = (SemMail.IsAvailable(resolved), resolved is ConfiguredEmailSender c && c.DatabaseActiveAsync(CancellationToken.None).GetAwaiter().GetResult()); return Mail; }, Terminal: () => Terminal));
         return new CmdResult(code, o.ToString(), e.ToString());
     }
     public Task<CmdResult> Setup(string email, string name = "合成 管理者", params string[] extra) =>

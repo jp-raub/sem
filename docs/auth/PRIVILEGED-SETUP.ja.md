@@ -28,6 +28,21 @@
 3. 指定したアドレスへ確認メールが届く。リンクは `<設定済みOrigin>/#/account/setup?token=…`（要求のHostは使わない）。**リンクの有効期間は1時間**。
 4. アプリを起動し、受信者がリンクを開く→（PR④の画面で）確認ボタン→最初のパスキーを登録する。完了すると全体管理者になる。**ログインCookieは発行されない**ため、新しいキーで通常どおりログインする。
 
+### メール送信設定がまだ無い配置（`--link-to-terminal`。MAIL-SETTINGS-WEB-DESIGN 10章⑤・QMAIL1 案A）
+
+確認メールを送れない配置（DBの有効設定も環境変数 `SEM_MAIL_*` も無い）では、通常の実行は `mail-not-configured` で拒否される。このときだけ、確認リンクを**運用者の端末へ1回だけ表示**して始められる。
+
+```
+dotnet Sem.Web.dll --host-operator setup-privileged --email <メール> --display-name <表示名> --confirm --link-to-terminal
+```
+
+- **標準出力が対話端末（TTY）のときだけ**表示する。パイプ・ファイルへのリダイレクト・ログ収集など、標準出力がリダイレクトされていれば、リンクを作らず表示もせず従来どおり `reason=mail-not-configured` で拒否する（何も作らない・保全も作らない）。
+- コンテナでは、**ログに残らない実行方法に限る**：`docker run --rm -it --log-driver none …`（`-it` で端末を割り当て、`--log-driver none` でコンテナログに残さない）。`docker exec -it` は exec の出力をコンテナログへ記録しないが、アプリは停止している必要があるため、通常は `docker run --rm -it --log-driver none` で同じvolume・環境変数を付けて実行する。`-t` を付けた実行の出力を外部のログ収集が拾うかどうかはコマンドからは判定できないため、運用者が確認する（`-t` なしの `docker run`・CIのジョブ・`kubectl logs` に残る実行では使わない）。
+- 出力（標準出力だけ。標準エラーは空）：`SEM_HOST_OPERATOR_OK command=setup-privileged result=created｜reissued mail=terminal userId=… snapshot=… expiresInMinutes=15`、リンク（`<設定済みOrigin>/#/account/setup?mode=terminal&token=…`）、案内の3行。メールは送らない。リンクを画面共有・チャット・ログへ貼り付けない。
+- **リンクは15分・1回限り**（ハッシュだけを保存し、再表示はできない）。確認後の限定セッションは45分、初期設定全体は1時間。
+- アプリを起動してリンクを開き、「初期設定を始める」→**メール送信設定**（SMTPの候補保存→初期設定中のアドレスへテスト送信→届いたメールのリンクを同じブラウザーで開いて確認→有効にする）→最初のパスキー登録、の順に進む。メール送信設定が有効になるまで、最初のパスキーは登録できない（`passkey-options`・`complete` は409）。
+- 2回目の表示は、表示済みのリンク・確認後の限定セッションが有効な間は `reason=terminal-link-active` で拒否する。期限が切れたら `--reissue --link-to-terminal` で新しいリンクを1回表示できる（古いリンクは無効）。メール送信設定が既にある（DB・環境変数）なら `reason=mail-configured` で拒否し、通常の確認メールで進める。
+
 ### 結果コード（標準出力・標準エラーとも固定語だけ）
 
 | 終了コード | 出力 | 意味 |
@@ -48,7 +63,9 @@
 | `demo` | デモ配置（`ProductSettings.Load` が null）。デモでは動かない |
 | `confirm-required` | `--confirm` が無い |
 | `invalid-input` | メール形式不正（`JoinService.ValidEmail`）・表示名が空／61文字以上／制御文字 |
-| `mail-not-configured` | メール送信設定（`MailSettings`）が無い（確認メールを送れない配置では作らない） |
+| `mail-not-configured` | メール送信設定（DBの有効設定・環境変数）が無い（確認メールを送れない配置では作らない）。`--link-to-terminal` で標準出力が端末でないときも同じ |
+| `mail-configured` | `--link-to-terminal` だが、メール送信設定が既にある（端末表示の例外は無効） |
+| `terminal-link-active` | `--link-to-terminal` の再表示だが、表示済みのリンク・確認後の限定セッションがまだ有効 |
 | `storage-not-ready` | DBが無い・未適用migrationがある・鍵が無い・保全数上限・**アプリ起動中（lease）** など `ProductStorage.OpenAsync` が拒否 |
 | `already-initialized` | `SiteStates.Initialized=1` |
 | `admin-exists` | 全体管理者（`IsAdmin=1`）が既にいる |
@@ -95,6 +112,8 @@
 |---|---|
 | 確認リンクの有効期間（`PendingUntil` も同値） | 1時間 |
 | グラント（確認後の最初のキー登録の猶予） | **確認から10分と、確認リンクの全体期限の早い方**。延長しない |
+| 端末表示のリンク（`--link-to-terminal`） | 15分（`PendingUntil` は表示から1時間） |
+| 端末表示から確認した限定セッション（メール送信設定と最初のキー登録） | **確認から45分と、全体期限の早い方** |
 | 公開APIのIP別／特権アカウント別の操作回数 | 1分30回／1分20回（`sem-setup`） |
 | 確認の失敗の永続回数制限 | なし（IP別のレート制限だけ。256bit乱数の総当たりは現実的でない） |
 
