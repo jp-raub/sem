@@ -9,6 +9,9 @@
 // - operationId は操作ごとにGUID。結果不明（通信断）の再送は同じ operationId・同じ本文で行い、再認証を重ねない。切替・巻き戻しは読み込み時点の epoch を expectedEpoch に付け、409なら最新を取り直す。
 // - エラーは固定の結果コード・HTTP状態から画面側の日本語に写す。サーバーの本文・入力値は表示しない。形式が違う応答は成功にしない。
 // - localStorage／sessionStorage・mockの模擬動作は使わない。
+// 初期設定の段階（10章⑤・QMAIL1 案A）：setup-view.js が、運用者の端末へ表示したリンクから始めた初期設定（#/account/setup）の中で ctx.setup=true として呼ぶ。
+// 同じAPIを初期設定用の限定セッションで使い、許されるのは初回設定（状態・候補保存・テスト送信・確認・切替）だけ。特権アカウントはまだパスキーを持たないため再認証はせず
+// （本文に credential を入れない）、巻き戻しの区画は出さない。確認リンクは #/account/setup?revision=…&verify=… で届き、setup-view.js が受け取ってここへ渡す。
 (() => {
  const ROUTE = /^#\/admin\/mail(?:\?|$)/;
  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -28,15 +31,17 @@
  let testResult = null; // {code, at}：直近のテスト送信の固定結果コード
  let notice = null; // {kind: info|ok|error, text}
  const form = { dirty: false, host: '', port: '587', security: 'starttls', username: '', fromAddress: '', fromDisplayName: '' };
- let ctxRef = null, root = null;
+ let ctxRef = null, root = null, setupMode = false;
 
  const route = hash => ROUTE.test(hash);
  const supported = () => isSecureContext && !!window.PublicKeyCredential && typeof PublicKeyCredential.parseRequestOptionsFromJSON === 'function';
+ // 初期設定の段階では再認証を使わない（パスキーの対応は最初のキー登録の段階で確かめる）。
+ const canSubmit = () => setupMode || supported();
  const query = hash => new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
 
  function reset() {
   generation++; controller?.abort(); controller = null; busy = false; shown = false;
-  S = null; loadFailed = false; pendingVerify = null; uncertain = null; confirmRollback = false; testResult = null; notice = null; root = null; ctxRef = null;
+  S = null; loadFailed = false; pendingVerify = null; uncertain = null; confirmRollback = false; testResult = null; notice = null; root = null; ctxRef = null; setupMode = false;
   Object.assign(form, { dirty: false, host: '', port: '587', security: 'starttls', username: '', fromAddress: '', fromDisplayName: '' });
  }
 
@@ -112,7 +117,7 @@
  function explain(r, what) {
   const code = codeOf(r);
   if (r.status === 429) return THROTTLED;
-  if (r.status === 403) return 'この操作は通常のログインで行ってください。';
+  if (r.status === 403) return setupMode ? '初期設定の手続きでは、この操作はできません（メール送信設定が既にある、または手続きの期限が過ぎました）。' : 'この操作は通常のログインで行ってください。';
   if (r.status === 404) return FORBIDDEN;
   if (r.status === 409) return CONFLICT[code] ?? 'この候補は切り替えできる状態ではありません。テスト送信と確認をやり直してください。';
   if (r.status === 400) return (code && FIELD[code]) || (what === 'verify' ? '確認リンクが無効・期限切れ・使用済みか、テスト送信した本人の操作ではありません。テスト送信からやり直してください。' : '操作を完了できませんでした。本人確認（パスキー）をやり直してください。');
@@ -169,7 +174,7 @@
   box.replaceChildren();
   const needs = (id, text, off, handler, danger) => el('button', { id, type: 'button', class: 'primary' + (danger ? ' danger' : ''), text, 'data-act': '1', 'data-off': off ? 'true' : 'false', disabled: off, onclick: handler });
   if (pendingVerify) {
-   box.append(el('div', { class: 'notice', id: 'mail-verify-box' }, el('p', { text: '確認メールのリンクから開きました。テスト送信を操作した管理者本人がログインした状態で、下のボタンを押すと、メールの到達を確認済みにします。リンクを開いただけでは確認されません。' })),
+   box.append(el('div', { class: 'notice', id: 'mail-verify-box' }, el('p', { text: setupMode ? '確認メールのリンクから開きました。初期設定を進めているこのブラウザーで下のボタンを押すと、メールの到達を確認済みにします。リンクを開いただけでは確認されません。' : '確認メールのリンクから開きました。テスト送信を操作した管理者本人がログインした状態で、下のボタンを押すと、メールの到達を確認済みにします。リンクを開いただけでは確認されません。' })),
     el('p', {}, needs('mail-verify', 'メールが届いたことを確認する', false, verify)));
   }
   const c = S?.candidate ?? null;
@@ -184,7 +189,7 @@
   box.append(el('p', {}, el('span', { class: 'badge', text: { verified: '確認済み', expired: '確認の期限切れ', sent: '確認待ち', draft: '未確認' }[state] })), summary(c.revision));
   const sendOff = c.revision.state !== 'draft' || !S.operatorAddress;
   box.append(el('p', {}, needs('mail-test-send', 'テスト送信（' + (S.operatorAddress || '本人') + ' 宛）', sendOff, testSend)));
-  box.append(el('p', { class: 'tiny muted', text: 'テストメールは、いまログインしているあなた自身のアドレスにだけ送ります（宛先は変えられません）。届いたメールのリンクを開いて、画面のボタンで確認してください。' }));
+  box.append(el('p', { class: 'tiny muted', text: setupMode ? 'テストメールは、初期設定中のアカウント（運用者が指定したアドレス）にだけ送ります（宛先は変えられません）。届いたメールのリンクをこのブラウザーで開いて、画面のボタンで確認してください。' : 'テストメールは、いまログインしているあなた自身のアドレスにだけ送ります（宛先は変えられません）。届いたメールのリンクを開いて、画面のボタンで確認してください。' }));
   if (c.verificationPending && c.verificationExpiresAt) box.append(el('p', { class: 'tiny', text: '確認リンクの期限：' + when(c.verificationExpiresAt) }));
   if (state === 'verified') box.append(el('p', { class: 'tiny', text: '切り替えの期限：' + when(c.activatableUntil) }));
   if (state === 'expired') box.append(el('p', { class: 'error', role: 'alert', text: '確認から30分が過ぎました。切り替えるには、テスト送信と確認をやり直してください。' }));
@@ -201,14 +206,15 @@
   const c = S?.candidate ?? null;
   const can = !!c && activatable(c);
   box.dataset.state = !S ? 'loading' : can ? 'ready' : 'blocked';
-  box.append(el('p', { class: 'tiny muted', text: '確認済みの候補だけを、確認から30分以内に有効にできます。切り替えにはパスキーでの本人確認が必要です。送信側は再起動なしで新しい設定へ切り替わります。' }));
-  box.append(el('p', {}, el('button', { id: 'mail-activate', type: 'button', class: 'primary', text: 'この候補を有効にする（パスキーで確認）', 'data-act': '1', 'data-off': can && supported() ? 'false' : 'true', disabled: !(can && supported()), onclick: activate })));
+  box.append(el('p', { class: 'tiny muted', text: setupMode ? '確認済みの候補だけを、確認から30分以内に有効にできます。有効にすると、次の段階（最初のパスキー登録）へ進みます。' : '確認済みの候補だけを、確認から30分以内に有効にできます。切り替えにはパスキーでの本人確認が必要です。送信側は再起動なしで新しい設定へ切り替わります。' }));
+  box.append(el('p', {}, el('button', { id: 'mail-activate', type: 'button', class: 'primary', text: setupMode ? 'この候補を有効にする' : 'この候補を有効にする（パスキーで確認）', 'data-act': '1', 'data-off': can && canSubmit() ? 'false' : 'true', disabled: !(can && canSubmit()), onclick: activate })));
   if (!can && S) box.append(el('p', { class: 'tiny muted', id: 'mail-switch-why', text: c ? '確認済み（30分以内）の候補になるまで、有効にできません。' : '切り替える候補がありません。' }));
-  if (!supported()) box.append(el('p', { class: 'error', role: 'alert', text: UNSUPPORTED }));
+  if (!canSubmit()) box.append(el('p', { class: 'error', role: 'alert', text: UNSUPPORTED }));
  }
 
  function paintRollback() {
   const box = root.querySelector('#mail-rollback');
+  if (!box) return; // 初期設定の段階には巻き戻しの区画が無い
   box.replaceChildren();
   const p = S?.previous ?? null;
   box.dataset.state = !S ? 'loading' : p ? (confirmRollback ? 'confirm' : 'ready') : 'none';
@@ -244,9 +250,9 @@
     field('ホスト名', 'mail-host', host, 'wide'), field('ポート', 'mail-port', port), field('接続方式', 'mail-security', security),
     field('ユーザー名', 'mail-username', username, null, false), field('パスワード', 'mail-password', password, null, false),
     field('差出人のアドレス', 'mail-from-address', from), field('差出人名', 'mail-from-name', name)),
-   el('p', { class: 'tiny muted', text: 'ユーザー名が空なら認証なしで送ります。パスワードは入力するだけで、表示も保存済みの値の確認もできません。ユーザー名を入れてパスワードを空にすると、現在有効な設定のパスワードを引き継ぎます。保存済みのユーザー名は伏せて表示されるため、必要なら入れ直してください。IPアドレスは使えません。' }),
-   el('p', {}, el('button', { id: 'mail-save', type: 'submit', class: 'primary', text: '候補として保存（パスキーで確認）', 'data-act': '1', 'data-off': supported() ? 'false' : 'true', disabled: !supported() })));
-  if (!supported()) f.append(el('p', { class: 'error', role: 'alert', text: UNSUPPORTED }));
+   el('p', { class: 'tiny muted', text: setupMode ? 'ユーザー名が空なら認証なしで送ります。パスワードは入力するだけで、表示も保存済みの値の確認もできません。IPアドレスは使えません。' : 'ユーザー名が空なら認証なしで送ります。パスワードは入力するだけで、表示も保存済みの値の確認もできません。ユーザー名を入れてパスワードを空にすると、現在有効な設定のパスワードを引き継ぎます。保存済みのユーザー名は伏せて表示されるため、必要なら入れ直してください。IPアドレスは使えません。' }),
+   el('p', {}, el('button', { id: 'mail-save', type: 'submit', class: 'primary', text: setupMode ? '候補として保存' : '候補として保存（パスキーで確認）', 'data-act': '1', 'data-off': canSubmit() ? 'false' : 'true', disabled: !canSubmit() })));
+  if (!canSubmit()) f.append(el('p', { class: 'error', role: 'alert', text: UNSUPPORTED }));
   return f;
  }
  function prefill() {
@@ -273,6 +279,20 @@
    el('section', { class: 'panel' }, el('h2', { text: '直前の設定へ戻す' }), el('div', { id: 'mail-rollback', 'data-state': 'loading' })));
   app.replaceChildren(root);
  }
+ // 初期設定の段階：setup-view.js の見出しの下へ区画だけを並べる（巻き戻しの区画は出さない）。
+ function frameSetup(container) {
+  root = el('div', { id: 'mail-settings', 'data-busy': 'false', 'data-mode': 'setup' },
+   el('section', { class: 'panel' },
+    el('h2', { text: 'メール送信設定' }),
+    el('div', { class: 'notice' }, el('p', { text: '確認メールなどを送るSMTPサーバーを設定します。この設定が有効になるまで、最初の管理者を有効にできません。候補を保存し、初期設定中のアカウントのアドレスへテスト送信して、届いたメールのリンクをこのブラウザーで開いて確認してから有効にします。パスワードは保存後に表示できません。' })),
+    el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
+   el('section', { class: 'panel' }, el('h2', { text: '現在の設定' }), el('div', { id: 'mail-current', 'data-state': 'loading' }),
+    el('p', {}, el('button', { id: 'mail-reload', type: 'button', class: 'compact', text: '最新の状態に更新', 'data-act': '1', 'data-off': 'false', onclick: () => loadState(true) }))),
+   el('section', { class: 'panel' }, el('h2', { text: '候補の編集' }), buildForm()),
+   el('section', { class: 'panel' }, el('h2', { text: 'テスト送信と確認' }), el('div', { id: 'mail-candidate', 'data-state': 'loading' })),
+   el('section', { class: 'panel' }, el('h2', { text: '有効にする' }), el('div', { id: 'mail-switch', 'data-state': 'loading' })));
+  container.replaceChildren(root);
+ }
 
  // ---- 状態の読み込み ----
  async function loadState(manual) {
@@ -282,7 +302,7 @@
   try {
    const r = await call('state', undefined, c.signal);
    if (g !== generation) return false;
-   if (r.status === 401) { ctxRef.unauthorized(); return false; }
+   if (r.status === 401 || (setupMode && r.status === 403)) { ctxRef.unauthorized(); return false; } // 初期設定の例外が外れた（設定済み・期限切れ）ら初期設定の状態を読み直す
    if (r.status === 404) { loadFailed = !S; paintAll(); setNotice('error', FORBIDDEN); return false; }
    if (r.status !== 200 || !isState(r.json)) { loadFailed = !S; paintAll(); setNotice('error', r.status === 200 ? SHAPE : explain(r, 'state')); return false; }
    S = r.json; loadFailed = false;
@@ -317,6 +337,7 @@
 
  // 再認証：reauth-options → assertion。assertionは呼び出し側が本体へ入れて送り、保持しない。
  async function reauthenticate(purpose, signal) {
+  if (setupMode) return null; // 初期設定の限定セッション：再認証なし（本文に credential を入れない）
   if (!supported()) throw fail(UNSUPPORTED);
   const o = await call('reauth-options', { purpose }, signal);
   if (o.status === 401) { ctxRef.unauthorized(); throw fail(''); }
@@ -340,7 +361,7 @@
   }
   if (g !== generation) throw Object.assign(Error('stale'), { name: 'AbortError' });
   uncertain = null;
-  if (r.status === 401) { ctxRef.unauthorized(); throw fail(''); }
+  if (r.status === 401 || (setupMode && r.status === 403)) { ctxRef.unauthorized(); throw fail(''); }
   return r;
  }
  async function afterConflict(r, g) {
@@ -361,7 +382,7 @@
    const credential = await reauthenticate('draft', signal);
    if (g !== generation) return;
    setNotice('info', '候補を保存しています。');
-   const body = { operationId: newOperation(), credential, ...payload };
+   const body = credential === null ? { operationId: newOperation(), ...payload } : { operationId: newOperation(), credential, ...payload };
    await finishDraft(await send('draft', 'draft', body, g, signal), g);
   });
  }
@@ -418,7 +439,8 @@
    const credential = await reauthenticate('activate', signal);
    if (g !== generation) return;
    setNotice('info', '切り替えています。');
-   await finishSwitch(await send('activate', 'activate', { operationId: newOperation(), credential, revisionId, expectedEpoch: epoch }, g, signal), g, '設定を切り替えました。以後のメールはこの設定で送られます。');
+   const body = credential === null ? { operationId: newOperation(), revisionId, expectedEpoch: epoch } : { operationId: newOperation(), credential, revisionId, expectedEpoch: epoch };
+   await finishSwitch(await send('activate', 'activate', body, g, signal), g, '設定を切り替えました。以後のメールはこの設定で送られます。');
   });
  }
  function rollback() {
@@ -436,6 +458,7 @@
   if (!isState(r.json)) throw fail(SHAPE);
   S = r.json; confirmRollback = false; testResult = null; form.dirty = false;
   paintAll(); setNotice('ok', message);
+  if (setupMode && S.status === 'active') ctxRef.activated?.(); // 初期設定：有効になったら次の段階（最初のキー登録）へ
  }
 
  // 結果不明の再送：同じ operationId・同じ本文。応答は元の操作と同じ処理で扱う。
@@ -461,18 +484,20 @@
   active: () => shown,
   busy: () => busy,
   reset,
-  // ctx: { dateText, isAdmin, unauthorized() }
+  // ctx: { dateText, isAdmin, unauthorized(), setup?, activated?() }。setup=true は初期設定の段階（app は setup-view.js が用意した入れ物）。
   render(app, hash, ctx) {
    const supplied = query(hash);
    const hasLink = supplied.has('revision') || supplied.has('verify');
+   setupMode = ctx.setup === true;
    if (hasLink) {
     // 受け取ったらすぐURLから消す（履歴・共有・Referer・再読込への残存を避ける）。ここでは消費しない。
-    try { history.replaceState(history.state, '', location.pathname + location.search + '#/admin/mail'); } catch { /* 消せない環境でもトークンは表示しない */ }
+    try { history.replaceState(history.state, '', location.pathname + location.search + (setupMode ? '#/account/setup' : '#/admin/mail')); } catch { /* 消せない環境でもトークンは表示しない */ }
     const revision = supplied.get('revision'), token = supplied.get('verify');
     pendingVerify = revision && token && GUID.test(revision) && TOKEN.test(token) ? { revision: revision.toLowerCase(), token } : null;
     if (!pendingVerify) notice = { kind: 'error', text: '確認リンクが正しくありません。テスト送信をやり直して、新しいメールのリンクを開いてください。' };
    }
    generation++; controller?.abort(); controller = null; busy = false; ctxRef = ctx; shown = true;
+   if (setupMode) { frameSetup(app); paintAll(); loadState(false); return; }
    if (!ctx.isAdmin) {
     reset(); shown = false;
     app.replaceChildren(el('section', { class: 'panel', id: 'mail-forbidden' }, el('h1', { text: 'メール送信設定を表示できません' }), el('p', { role: 'alert', text: FORBIDDEN }), el('a', { href: '#/', text: 'イベント一覧へ戻る' })));

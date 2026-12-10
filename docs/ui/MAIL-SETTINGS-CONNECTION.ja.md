@@ -41,10 +41,12 @@
 
 - 集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（`SEM_FOCUSED_MAIL_SETTINGS=1`。`product-authentication-browser.cjs` から呼ぶ。CIは `acceptance-browser-focused` の専用step）。合成認証ホスト（`tests/Sem.Authentication.Fixture` の `SEM_MAIL_SETTINGS_FIXTURE=1`。合成の全体管理者2人・一般1人、loopbackの偽SMTP 3台、合成の名前解決表、テスト送信の差し込み口 `MailProbeOverride`＝internal・検査projectだけが登録）と、Chromiumの仮想認証器（CDP WebAuthn）で、再認証の実暗号検証を含めて確認する。確認する流れ：配布の許可リスト・demoでは無効・未ログイン401／一般利用者は案内だけでAPI不呼出し・404／未設定の表示／必須の検査とIPリテラル拒否／候補A保存（再認証・operationId）／テスト送信（二重クリックでPOST1回・宛先は本人だけ・本文に宛先なし・偽SMTPへ入力した認証情報で接続）／検証リンク（URL・DOMからトークンを消す・開いただけでは確認しない・他の管理者は確認できない・本人はボタンで確認・一回限り）／切替A／候補B（パスワード引き継ぎ）→検証→切替／B停止→Aへ巻き戻し／古い画面は409で最新を表示／結果コード（宛先拒否・内部アドレス拒否）／通信断の再送（同じoperationId・偽SMTPへは1通）／形式違いの応答／幅320〜1440×明暗の横はみ出しなし／パスワード・トークンが応答・URL・DOM・consoleに無いこと・外部通信0・例外0。
 - ⑥（環境変数の警告）：同じ集中ブラウザー検査で、環境変数のみ（`in-use`）・DBと両方（`ignored`）・なし（出ない）の表示と、値（ホスト・差出人）が出ないことを確かめる。環境変数の有無は合成ホストの `POST /fixture/mail-settings/environment?on=true|false` で切り替える（検査専用。製品には無い）。
+- ⑤（初期設定への組込み）：同じ集中ブラウザー検査の15節で、利用者0人・メール未設定の別の合成ホスト（`SEM_SETUP_FIXTURE=1` と `SEM_MAIL_SETTINGS_FIXTURE=1`。端末表示の発行は検査専用の `POST /fixture/setup-issue-terminal`）を使い、端末表示のリンク→確認→メール送信設定の段階（未設定・巻き戻しの区画なし）→限定セッションでの再認証・巻き戻し・キー登録の先行の拒否→候補保存（credentialなし）→テスト送信（初期設定中のアカウント宛・リンクは `#/account/setup`）→確認→有効化→最初のパスキー→ログイン→通常の管理画面、2回目の表示の拒否、有効化後の403、使用済みリンクの拒否、トークン・パスワードがURL・DOMに無いことを確かめる。
 - 静的検査：`authentication-source-checks.py`（配布・JS境界・fixture・workflow）、`browser-ci-checks.py`（CIの割当・個別timeout）、`mock-checks.py`（固定mock171資産）。
 
 ## 未接続・確認できていないこと
 
 - **偽SMTPは平文**。TLS経路（STARTTLS・暗黙のTLS・証明書検証）、実SMTP・実メールの到達・迷惑メール判定・SPF／DKIM／DMARC・差出人名の受信側表示、実配置での切替・巻き戻し、実機（実際の端末・OS標準のパスキーUI）、人の受入は未確認（利用者作業）。
 - 巻き戻し後に「Aで実際に送れる」ことは、この画面の検査では確認していない（送信器は `Sem.MailSettings.Checks` の演習で確認。画面の検査は偽SMTPが停止していても戻せることまで）。
-- 入口（サービス管理の項）・初期設定の限定セッション（QMAIL1）・特権設定への組込みは含まない。
+- 入口（サービス管理の項）は含まない。
+- 初期設定の中のメール送信設定（⑤）：`mail-settings-view.js` を `setup-view.js` が `ctx.setup=true` で埋め込む（再認証なし・巻き戻しの区画なし・確認リンクの戻り先は `#/account/setup`）。運用者コマンドの端末判定（TTY）・実際のコンテナでの実行は画面の検査では確かめていない（`Sem.PrivilegedSetup.Checks` の差し替えで確認。実端末は利用者作業）。

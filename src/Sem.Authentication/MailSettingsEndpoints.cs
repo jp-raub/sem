@@ -71,11 +71,13 @@ public static class MailSettingsRules
         };
     }
 
-    public static MailSettingsDraftInput ParseDraft(JsonElement root)
+    /// <param name="setup">初期設定の限定セッション（再認証なし）。<c>credential</c> の項目を持たない組だけを受ける（あれば <c>body</c>）。</param>
+    public static MailSettingsDraftInput ParseDraft(JsonElement root, bool setup = false)
     {
-        var p = Exactly(root, "operationId", "credential", "host", "port", "security", "username", "password", "fromAddress", "fromDisplayName");
+        var p = setup ? Exactly(root, "operationId", "host", "port", "security", "username", "password", "fromAddress", "fromDisplayName")
+            : Exactly(root, "operationId", "credential", "host", "port", "security", "username", "password", "fromAddress", "fromDisplayName");
         var operationId = Guid36(p, "operationId");
-        var credential = Text(p, "credential", MaxCredentialLength);
+        var credential = setup ? "" : Text(p, "credential", MaxCredentialLength);
         var host = Text(p, "host", 253).ToLowerInvariant();
         if (!ValidHost(host)) throw new MailSettingsInputException("host");
         var portElement = P(p, "port");
@@ -120,8 +122,13 @@ public static class MailSettingsRules
         return new(Guid36(p, "revisionId"), token);
     }
 
-    public static MailSettingsSwitchInput ParseActivate(JsonElement root)
+    public static MailSettingsSwitchInput ParseActivate(JsonElement root, bool setup = false)
     {
+        if (setup)
+        {
+            var q = Exactly(root, "operationId", "revisionId", "expectedEpoch");
+            return new(Guid36(q, "operationId"), "", Guid36(q, "revisionId"), Epoch(q));
+        }
         var p = Exactly(root, "operationId", "credential", "revisionId", "expectedEpoch");
         return new(Guid36(p, "operationId"), Text(p, "credential", MaxCredentialLength), Guid36(p, "revisionId"), Epoch(p));
     }
@@ -138,6 +145,9 @@ public static class MailSettingsRules
 /// <c>state</c>（GET）・<c>reauth-options</c>・<c>draft</c>・<c>test-send</c>・<c>verify</c>・<c>activate</c>・<c>rollback</c>（POST）。
 /// 状態を変える要求は <see cref="JsonPostBoundary"/>（POST限定・本文上限・Content-Type・Origin完全一致・X-CSRF-TOKEN＋Antiforgery・厳格JSON）を通す。
 /// 未認証は401、限定セッション（登録用・復旧用・初期設定用Cookie）は403、全体管理者以外は404（非公開方針。権限は入力検査より先に確認）。
+/// <b>例外（10章⑤・QMAIL1 案A・設計4.2）</b>：運用者の端末へ表示したリンクから始めた初期設定用の限定セッションは、メール送信設定が無い（環境変数も DB の有効設定も無い）間だけ、
+/// 初回設定の <c>state</c>・<c>draft</c>・<c>test-send</c>・<c>verify</c>・<c>activate</c> を使える（再認証なし＝本文に <c>credential</c> を持たない）。<c>reauth-options</c>・<c>rollback</c>、
+/// メールで届いたリンクの限定セッション、登録用・復旧用Cookie、設定済みの配置では従来どおり403。
 /// 応答は no-store。パスワードは返さず（有無だけ）、エラーは固定文と項目別の固定コードだけ。診断ログは段階・理由の固定語だけ。
 /// </summary>
 public static class MailSettingsEndpoints
@@ -154,6 +164,10 @@ public static class MailSettingsEndpoints
     const string StateConflict = "この候補は切り替えできる状態ではありません。テスト送信と確認をやり直してください。";
 
     static readonly string[] Actions = ["state", "reauth-options", "draft", "test-send", "verify", "activate", "rollback"];
+    /// <summary>初期設定（端末表示）の限定セッションに許す操作。巻き戻し・再認証の発行は含めない。</summary>
+    static readonly string[] SetupActions = ["state", "draft", "test-send", "verify", "activate"];
+    const string SetupItem = "sem.mail-settings.setup";
+    static bool InSetup(HttpContext c) => c.Items.ContainsKey(SetupItem);
 
     public static async Task Handle(HttpContext context, AuthenticationSettings settings, IAntiforgery antiforgery)
     {
@@ -209,7 +223,7 @@ public static class MailSettingsEndpoints
                 }
                 case "draft":
                 {
-                    var r = await service.SaveDraftAsync(session, MailSettingsRules.ParseDraft(root), ct);
+                    var r = await service.SaveDraftAsync(session, MailSettingsRules.ParseDraft(root, InSetup(context)), ct);
                     if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
                     await context.Response.WriteAsJsonAsync(new { candidate = RevisionBody(r.Value!) }, ct);
                     break;
@@ -236,7 +250,7 @@ public static class MailSettingsEndpoints
                 }
                 case "activate":
                 {
-                    var r = await service.ActivateAsync(session, MailSettingsRules.ParseActivate(root), ct);
+                    var r = await service.ActivateAsync(session, MailSettingsRules.ParseActivate(root, InSetup(context)), ct);
                     if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
                     await context.Response.WriteAsJsonAsync(StateBody(r.Value!), ct);
                     break;
@@ -273,10 +287,31 @@ public static class MailSettingsEndpoints
         return limiter.Sends.TryEnter("user|" + s.UserId, now, o.TestSendUserLimit) && limiter.Sends.TryEnter("ip|" + ip, now, o.TestSendIpLimit);
     }
 
-    /// <summary>通常セッション→利用者別の上限→全体管理者の順に確認。外れたら応答を書いて null（401／403／429／404）。</summary>
+    /// <summary>通常セッション→利用者別の上限→全体管理者の順に確認。外れたら応答を書いて null（401／403／429／404）。
+    /// 通常セッションが無く、初期設定（端末表示）の限定セッションがあれば、例外の条件（<see cref="MailSettingsService.AuthorizeSetupAsync"/>）と操作の範囲を確かめ、外れたら403。</summary>
     static async Task<AccountPasskeySession?> SessionAsync(HttpContext c, Action<string, string> diagnose, MailSettingsService service)
     {
         var session = await AccountPasskeyEndpoints.SessionAsync(c);
+        if (session is null && await PrivilegedSetupEndpoints.ClaimsAsync(c) is { } claims)
+        {
+            var action = c.Request.RouteValues["action"]?.ToString();
+            if (!SetupActions.Contains(action) || await service.ForSetup(claims).AuthorizeSetupAsync(c.RequestAborted) != MailSettingsStatus.Ok)
+            {
+                diagnose("rejected", "setup-session-out-of-scope");
+                await JsonPostBoundary.WriteError(c, StatusCodes.Status403Forbidden, LimitedForbidden);
+                return null;
+            }
+            if (!Limiter(c).Requests.TryEnter(claims.UserId, Clock(c), Options(c).UserPermitLimit))
+            {
+                diagnose("rejected", "throttled");
+                await JsonPostBoundary.WriteError(c, StatusCodes.Status429TooManyRequests, Throttled);
+                return null;
+            }
+            c.Items[SetupItem] = true;
+            diagnose("accepted", "setup-session");
+            // 再認証のchallengeは使わないため、セッションのハッシュは限定セッションのnonceから作る（他の通常セッションと衝突しない用途接頭辞つき）。
+            return new AccountPasskeySession(claims.UserId, AuthenticationSession.Hash("mail-settings-setup:" + claims.Nonce), claims.Stamp);
+        }
         if (session is null)
         {
             var limited = await LimitedSession.PresentAsync(c);
@@ -304,6 +339,7 @@ public static class MailSettingsEndpoints
         var (http, message) = status switch
         {
             MailSettingsStatus.Unauthorized => (StatusCodes.Status401Unauthorized, Unauthenticated),
+            MailSettingsStatus.Forbidden when InSetup(c) => (StatusCodes.Status403Forbidden, LimitedForbidden), // 初期設定の例外が途中で外れた（設定済みになった等）
             MailSettingsStatus.Forbidden => (StatusCodes.Status404NotFound, NotFound),
             MailSettingsStatus.Throttled => (StatusCodes.Status429TooManyRequests, Throttled),
             MailSettingsStatus.Invalid => (StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput),

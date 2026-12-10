@@ -43,6 +43,8 @@ recovery|=adminUsers;
 // 特権初期設定の確認リンクを開く画面（WP05 PR④c）の検査モード。まだ初期設定されていない環境（利用者0人・SiteStatesの行なし）から始め、記録用送信器・復旧と同じ配布物・検査専用の操作（運用者の発行はPrivilegedSetupOperatorを直接呼ぶ）を足す。
 var setup=Environment.GetEnvironmentVariable("SEM_SETUP_FIXTURE")=="1";
 recovery|=setup;
+// 初期設定の中のメール送信設定（10章⑤）：SEM_SETUP_FIXTURE と SEM_MAIL_SETTINGS_FIXTURE を両方指定すると、利用者0人・メール未設定から、端末表示のリンク（運用者コマンドの --link-to-terminal の模擬）で始める。
+var setupMail=setup&&mailSettings;
 var builder=WebApplication.CreateBuilder(args);
 if(join||accountPasskey||accountEmail||recovery){
  if(Environment.GetEnvironmentVariable("SEM_JOIN_FIXTURE_MAIL")=="disabled")builder.Services.AddSingleton<ISemEmailSender,DisabledEmailSender>();
@@ -78,8 +80,8 @@ using(var scope=app.Services.CreateScope()){
  if(!created.Succeeded)throw new InvalidOperationException("合成ユーザー作成失敗");
  }
  if(join)await JoinFixture.Seed(db);
- if(accountPasskey)await AccountPasskeyFixture.Seed(users);
- if(mailSettings)await MailSettingsFixture.Seed(users);
+ if(accountPasskey&&!setupMail)await AccountPasskeyFixture.Seed(users);
+ if(mailSettings&&!setupMail)await MailSettingsFixture.Seed(users);
  if(accountEmail)await AccountEmailFixture.Seed(users);
  if(recovery&&!adminUsers&&!setup)await RecoveryFixture.Seed(users,db);
  if(adminUsers)await AdminUsersFixture.Seed(users,db);
@@ -191,6 +193,9 @@ else{
   // 運用者の発行は、運用者コマンドが内部で呼ぶ PrivilegedSetupOperator.IssueAsync を直接呼ぶ（コマンド本体はブラウザー検査から呼べないため）。公開APIにはこの経路が無い。
   app.MapPost("/fixture/setup-issue",async(string email,string? name,bool? reissue,HttpContext c,ApplicationDbContext db,ISemEmailSender mail)=>
    Results.Json(await SetupFixture.Issue(db,mail,$"https://localhost:{port}",email,name??"合成 特権管理者",reissue==true,c.RequestAborted)));
+  // 端末表示の模擬（--link-to-terminal）。メールは送らず、運用者の端末に出るはずのリンクを返す（検査専用。製品の公開APIにこの経路は無い）。
+  if(setupMail)app.MapPost("/fixture/setup-issue-terminal",async(string email,string? name,bool? reissue,HttpContext c,ApplicationDbContext db)=>
+   Results.Json(await SetupFixture.IssueTerminal(db,$"https://localhost:{port}",email,name??"合成 特権管理者",reissue==true,c.RequestAborted)));
   app.MapGet("/fixture/setup-mail",(string to)=>{
    var m=joinMail.Last(MailRecorder.Setup,to);var all=joinMail.For(to);
    return Results.Json(new{count=all.Subjects.Length,link=m.Link});

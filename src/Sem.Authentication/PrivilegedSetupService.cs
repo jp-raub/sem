@@ -10,7 +10,11 @@ namespace Sem.Authentication;
 
 /// <summary>特権初期設定の限定Cookieのclaim。stampは未有効の特権アカウントのSecurityStamp（運用者の再発行・有効化で変わり、古いCookieを無効にする）。</summary>
 public sealed record PrivilegedSetupClaims(string UserId, string Nonce, string Stamp);
-public sealed record PrivilegedSetupView(string UserId, string UserName, string DisplayName, DateTimeOffset ExpiresAt);
+/// <summary>
+/// 限定セッションの表示。<paramref name="Terminal"/>＝運用者の端末へ表示したリンク（メール未設定のときだけの例外。QMAIL1）から始めた初期設定。
+/// <paramref name="Stage"/>：<c>mail-pending</c>（端末表示の初期設定で、まだ本人が到達を確認したメール送信設定が有効になっていない）／<c>passkey-pending</c>。
+/// </summary>
+public sealed record PrivilegedSetupView(string UserId, string UserName, string DisplayName, DateTimeOffset ExpiresAt, bool Terminal = false, string Stage = PrivilegedSetupService.PasskeyStage);
 public sealed record PrivilegedSetupConfirmation(PrivilegedSetupClaims Claims, DateTimeOffset ExpiresAt);
 
 /// <summary>
@@ -31,6 +35,12 @@ public sealed class PrivilegedSetupService(
     /// <summary>確認後の限定セッション（グラント）の用途接頭辞。</summary>
     public const string GrantPurpose = "privileged-setup-grant:";
     public const string DefaultKeyName = "最初のパスキー";
+    /// <summary>
+    /// 運用者の端末へ表示したリンク（<c>setup-privileged --link-to-terminal</c>）の確認トークンの行ID接頭辞。トークン自体は同じ用途接頭辞のハッシュだけを保存する。
+    /// 確認後のグラントは <see cref="TerminalGrantPrefix"/> の行になり、この限定セッションだけが「メール未設定の間の初回のメール送信設定」を許される（MAIL-SETTINGS-WEB-DESIGN 4.1 案A・4.2）。
+    /// </summary>
+    public const string TerminalTicketPrefix = "pst:", TerminalGrantPrefix = "pstg:";
+    public const string MailStage = "mail-pending", PasskeyStage = "passkey-pending";
 
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     static string Hash(string purpose, string value) => AuthenticationSession.Hash(purpose + value);
@@ -74,13 +84,17 @@ public sealed class PrivilegedSetupService(
                 // ① 条件付きUPDATEで一回限りの消費。
                 if (await db.EmailTickets.Where(t => t.Hash == hash && !t.Used && t.Expires > now)
                         .ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true), ct) != 1) return (null, false);
-                var userId = await db.EmailTickets.AsNoTracking().Where(t => t.Hash == hash).Select(t => t.UserId).SingleAsync(ct);
+                var ticket = await db.EmailTickets.AsNoTracking().Where(t => t.Hash == hash).Select(t => new { t.UserId, t.Id }).SingleAsync(ct);
+                var userId = ticket.UserId;
                 var pending = await LoadAsync(userId, now, ct);
                 if (pending is null) return (null, false); // 状態が合わなければ消費も取り消す（巻き戻し）
                 var site = await db.SiteStates.AsNoTracking().Where(s => s.Id == 1).Select(s => s.PendingUntil).SingleAsync(ct);
                 var nonce = NewToken();
-                var expires = Math.Min(site, now + (long)options.Value.GrantLifetime.TotalSeconds);
-                db.EmailTickets.Add(new EmailTicket { UserId = userId, Hash = Hash(GrantPurpose, nonce), Expires = expires });
+                // 端末表示のリンクから確認した場合だけ、グラントを端末表示の行（メール送信設定の初回設定を許す）にする。どちらかはDBの行IDだけで決め、要求の入力では決めない。
+                var terminal = ticket.Id.StartsWith(TerminalTicketPrefix, StringComparison.Ordinal);
+                var lifetime = terminal ? options.Value.TerminalGrantLifetime : options.Value.GrantLifetime;
+                var expires = Math.Min(site, now + (long)lifetime.TotalSeconds);
+                db.EmailTickets.Add(new EmailTicket { Id = terminal ? TerminalGrantPrefix + Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString(), UserId = userId, Hash = Hash(GrantPurpose, nonce), Expires = expires });
                 await db.SaveChangesAsync(ct);
                 return (new PrivilegedSetupConfirmation(new PrivilegedSetupClaims(userId, nonce, pending.Stamp), At(expires)), true);
             }
@@ -93,12 +107,15 @@ public sealed class PrivilegedSetupService(
     public async Task<PrivilegedSetupView?> ValidateAsync(PrivilegedSetupClaims c, CancellationToken ct)
     {
         var now = Now; var hash = Hash(GrantPurpose, c.Nonce);
-        var expires = await db.EmailTickets.AsNoTracking().Where(t => t.Hash == hash && t.UserId == c.UserId && !t.Used && t.Expires > now)
-            .Select(t => (long?)t.Expires).SingleOrDefaultAsync(ct);
-        if (expires is null) return null;
+        var grant = await db.EmailTickets.AsNoTracking().Where(t => t.Hash == hash && t.UserId == c.UserId && !t.Used && t.Expires > now)
+            .Select(t => new { t.Id, t.Expires }).SingleOrDefaultAsync(ct);
+        if (grant is null) return null;
         var pending = await LoadAsync(c.UserId, now, ct);
         if (pending is null || pending.Stamp != c.Stamp) return null;
-        return new PrivilegedSetupView(c.UserId, pending.UserName, pending.DisplayName, At(expires.Value));
+        // 端末表示から始めた初期設定は、本人（この特権アカウント）が到達を確認したメール送信設定が有効になるまで、最初のキー登録へ進めない（設計4.1：メール検証が完了するまで有効化しない）。
+        var terminal = grant.Id.StartsWith(TerminalGrantPrefix, StringComparison.Ordinal);
+        var stage = terminal && !await MailSettingsService.VerifiedBySetupUserAsync(db, c.UserId, ct) ? MailStage : PasskeyStage;
+        return new PrivilegedSetupView(c.UserId, pending.UserName, pending.DisplayName, At(grant.Expires), terminal, stage);
     }
 
     // ---- 3. complete -----------------------------------------------------------------------
@@ -113,7 +130,8 @@ public sealed class PrivilegedSetupService(
         {
             try
             {
-                if (await ValidateAsync(c, ct) is null) return (false, false);
+                // 端末表示から始めた初期設定は、本人が到達を確認したメール送信設定が有効になっていなければ完了しない（同じトランザクション内で確認）。
+                if (await ValidateAsync(c, ct) is not { Stage: PasskeyStage }) return (false, false);
                 var now = Now; var hash = Hash(GrantPurpose, c.Nonce);
                 // ① グラントの一回限りの消費。
                 if (await db.EmailTickets.Where(t => t.Hash == hash && t.UserId == c.UserId && !t.Used && t.Expires > now)

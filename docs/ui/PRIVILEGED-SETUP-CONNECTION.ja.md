@@ -20,6 +20,8 @@
 |`invalid`|`confirm` の400（誤り・期限切れ・使用済み・他用途・状態不一致・**初期設定済み**のすべて同一の固定文）、または `passkey-options`／`complete` の401（グラント切れ・stamp更新・完了済み等）。理由は区別せず、ログイン画面へ戻る導線だけを出す|
 |`error`（状態行 `#setup-status`）|取消（NotAllowedError＝中断）、`InvalidStateError`、通信失敗、429（操作過多）、非対応ブラウザー、完了の拒否（400）を既存DOM内で区別。リンクを消費していない失敗（通信失敗・429・403）と取消は再試行できる|
 
+|`mail`|メール送信設定がまだ無い配置で、運用者の端末に表示したリンク（`#/account/setup?mode=terminal&token=…`）から確認した場合（`status` の `stage` が `mail-pending`。MAIL-SETTINGS-WEB-DESIGN 10章⑤）。段階は4つ（運用者による準備済み／リンクの確認／メール送信設定／最初のパスキー登録）。`#setup-mail` に `mail-settings-view.js` を初期設定用（`setup: true`。再認証なし・巻き戻しの区画なし）で埋め込み、同じ限定セッションで候補保存→テスト送信→確認→有効化を行う。テスト送信の確認リンク `#/account/setup?revision=…&verify=…` もこの画面で受け取り、URLから消してメモリだけで渡す。有効になる（または例外が外れて403になる）と `status` を読み直し、`passkey` へ進む|
+
 - トークンと登録用credentialはクロージャのメモリだけで扱い、DOM・URL・console・localStorage・sessionStorageへ残さない。初期設定APIのリクエストにクエリは付けない。
 - フロー中（確認・認証器のダイアログ中）は `busy` を立て、フォーカス復帰・定期読取で画面を作り直さない。
 - 登録途中（確認後・完了前）の限定Cookieでは通常画面に入れない。完了まで、通常ログイン（無効・鍵なし）・通常API・パスキー追加・メール変更・招待登録・復旧・管理者API はすべて入れない。
@@ -33,6 +35,7 @@
 ## 未接続・確認できていないこと
 
 - **運用者コマンド本体（`--host-operator setup-privileged`）は、ブラウザー検査からは呼べない**（アプリ停止・StorageLease・保全スナップショット・SMTPが必要）。検査は、コマンドが内部で呼ぶ `PrivilegedSetupOperator.IssueAsync`（`Sem.Hosting`）を合成認証ホストの検査専用操作（`POST /fixture/setup-issue`。検査projectだけ、製品assemblyには含めない）から直接呼び、メールは記録用送信器へ送っている。コマンド本体の確認は `tests/Sem.PrivilegedSetup.Checks` の範囲で、ブラウザー検査では確認していない。
+- 端末表示（`--link-to-terminal`）の流れの画面検査は `scripts/mail-settings-browser.cjs` の15節で行い、発行は検査専用の `POST /fixture/setup-issue-terminal`（`SEM_SETUP_FIXTURE=1` と `SEM_MAIL_SETTINGS_FIXTURE=1` の両方のときだけ）から `IssueAsync(terminal: true)` を直接呼ぶ。標準出力の端末判定（TTY）・コンテナでの実行は `Sem.PrivilegedSetup.Checks` の差し替えでだけ確認し、実際の端末・コンテナでは確認していない（利用者作業）。端末表示の流れで再読込した後の段階表示は3段階に戻る（`status` は端末表示かどうかを返さない。メール送信設定の段階では4段階）。
 - 他用途のトークンは、招待登録・復旧などの実フローを通さず、同じ用途接頭辞付きハッシュを `EmailTickets` に挿入して作っている（サーバー側 `Sem.PrivilegedSetup.Checks` と同じ流儀。実フローの途中状態では確認していない）。
 - 新規インストールでDB・鍵が無い場合の初期化、特権アカウントの有効化通知、全UIの完成は含まない（[PRIVILEGED-SETUP](../auth/PRIVILEGED-SETUP.ja.md) の「新規インストールでDBが無い場合（懸念）」）。
 - **実SMTPからの到達、実メールの受信、実機（実際の端末・生体認証・OS標準のパスキーUI・同期パスキー）、人の受入は未確認。** 合成の検査は記録用メール送信器と仮想認証器だけを使う。

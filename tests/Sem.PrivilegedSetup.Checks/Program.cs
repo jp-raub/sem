@@ -720,6 +720,110 @@ await using (var h = await Harness.StartAsync(o => o.IpPermitLimit = 3))
 }
 
 // ======================================================================================
+// 15. メール未設定の配置：確認リンクを運用者の端末へ1回だけ表示（--link-to-terminal。MAIL-SETTINGS-WEB-DESIGN 10章⑤・QMAIL1 案A）
+// ======================================================================================
+{
+    var o = new PrivilegedSetupOptions();
+    Check(o.TerminalTokenLifetime == TimeSpan.FromMinutes(15) && o.TerminalGrantLifetime == TimeSpan.FromMinutes(45), "暫定値: 端末表示のリンク15分・確認後の限定セッション45分");
+}
+Task<CmdResult> Term(Harness h, string email, params string[] extra) => h.Setup(email, "合成 初期管理者", ["--link-to-terminal", .. extra]);
+// 端末表示の成功出力から、リンクの行を除いた残り（固定語・案内）。リンクの行だけがトークンを含んでよい。
+CmdResult WithoutLink(CmdResult r) => r with { Out = string.Join("\n", r.Out.Split('\n').Where(l => !l.Contains("token="))) };
+async Task SeedActiveVerifiedBy(Harness h, string userId) => await h.Db(async d =>
+{
+    var rev = new Sem.Web.Core.MailSettingsRevision { Host = "smtp.example.invalid", Port = 587, Security = 0, FromAddress = "sem@example.invalid", FromDisplayName = "合成 送信者",
+        CreatedAt = 1, CreatedBy = userId, VerifiedAt = 2, VerifiedBy = userId, State = "Verified", RowVersion = 1 };
+    d.MailSettingsRevisions.Add(rev);
+    d.MailSettingsStates.Add(new Sem.Web.Core.MailSettingsState { Id = 1, ActiveRevisionId = rev.Id, Epoch = 1, ChangedAt = 3, ChangedBy = userId });
+    await d.SaveChangesAsync();
+});
+await using (var h = await Harness.StartAsync(mailSettings: false))
+{
+    var email = T.Email("term");
+    // 標準出力が対話端末でない（パイプ・ファイル・コンテナのログ）：リンクを作らず、従来どおりの拒否（保全も作らない）
+    h.Terminal = false;
+    var nt = await Term(h, email);
+    Check(nt.Code == 1 && nt.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-not-configured" && nt.Out.Length == 0 && await UserCount(h) == 0 && await Site(h) is null && (await Tickets(h)).Count == 0 && Directory.GetDirectories(h.Backup).Length == 0,
+        "標準出力が端末でなければリンクを作らず・表示せず、従来の拒否（mail-not-configured）にする");
+    // 対話端末：1回だけ表示。メールは送らない。保存はハッシュだけ。
+    h.Terminal = true;
+    var r = await Term(h, email);
+    var lines = r.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var u = (await UserOf(h, email))!;
+    Check(r.Code == 0 && r.Err.Length == 0 && lines.Length == 3 && lines[0].StartsWith("SEM_HOST_OPERATOR_OK command=setup-privileged result=created mail=terminal userId=" + u.Id + " snapshot=startup-") && lines[0].EndsWith(" expiresInMinutes=15"),
+        $"端末表示の成功は固定語1行＋リンク1行＋案内1行（標準エラーは空） {WithoutLink(r).All}");
+    Check(lines[1].StartsWith(h.Origin + "/#/account/setup?mode=terminal&token=") && lines.Count(l => l.Contains("token=")) == 1, "リンクは設定済みOriginから作り、1回だけ出す");
+    var token = lines[1].Split("token=")[1]; collected.Add(token);
+    Quiet(h, WithoutLink(r), "端末表示（リンクの行以外）");
+    Check(h.Mail.All.Length == 0, "端末表示ではメールを送らない");
+    var site = (await Site(h))!; var t0 = (await Tickets(h)).Single();
+    Check(t0.Id.StartsWith(PrivilegedSetupService.TerminalTicketPrefix) && t0.Hash == AuthenticationSession.Hash(PrivilegedSetupService.TokenPurpose + token) && t0.Hash != token && !t0.Id.Contains(token) &&
+          t0.Expires == h.Clock.Unix + 900 && site.PendingUntil == h.Clock.Unix + 3600 && u.Bootstrap && !u.Enabled && !u.EmailConfirmed,
+        "端末表示のリンクはハッシュだけを保存し、期限15分（初期設定全体は1時間）");
+    // 2回目の表示は拒否（有効なリンクがある間）
+    var second = await Term(h, email, "--reissue");
+    Check(second.Code == 1 && second.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=terminal-link-active" && second.Out.Length == 0 && (await Tickets(h)).Count == 1, "有効な端末表示のリンクがある間は、2回目の表示を拒否する");
+    Check((await Term(h, T.Email("term-other"))).Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=pending-exists", "別の宛先でも進行中があれば拒否");
+    Check(h.Mail.All.Length == 0 && !h.Logs.Text.Contains(token), "トークンはメール・ログへ出ない");
+    // 確認 → メール送信設定の段階
+    var c = h.NewClient();
+    var conf = await Confirm(c, token); bodies.Add(conf.Body);
+    Check(conf.Code == 200 && conf.Json().GetProperty("stage").GetString() == PrivilegedSetupService.MailStage && c.HasCookie(PrivilegedSetupEndpoints.SetupCookieName), "端末表示のリンクの確認後は mail-pending の段階");
+    var status = await c.Get(R + "status"); bodies.Add(status.Body);
+    Check(status.Code == 200 && status.Json().GetProperty("stage").GetString() == "mail-pending" && status.Json().EnumerateObject().Count() == 3, "状態は3項目のまま、段階が mail-pending");
+    var grant = (await Tickets(h)).Single(x => !x.Used);
+    Check(grant.Id.StartsWith(PrivilegedSetupService.TerminalGrantPrefix) && grant.Expires == h.Clock.Unix + 2700, "確認後の限定セッションは45分（初期設定全体の期限内）");
+    Check((await Confirm(h.NewClient(), token)).Code == 400, "使用済みの端末表示のリンクは使い回せない");
+    var early = await c.Post(R + "passkey-options", new { }); bodies.Add(early.Body);
+    Check(early.Code == 409 && (await c.Post(R + "complete", new { credential = "{}" })).Code == 409 && await KeyCount(h, u.Id) == 0, "メール送信設定が有効になるまで、最初のキー登録も完了もできない（409）");
+    var again = await Term(h, email, "--reissue");
+    Check(again.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=terminal-link-active", "確認後の限定セッションが有効な間も、2回目の表示を拒否する");
+    // 本人が確認した有効な設定ができたら、例外は無効・キー登録へ進める
+    await SeedActiveVerifiedBy(h, u.Id);
+    Check((await c.Get(R + "status")).Json().GetProperty("stage").GetString() == "passkey-pending", "本人が確認した設定が有効になると passkey-pending へ進む");
+    var configured = await Term(h, email, "--reissue");
+    Check(configured.Code == 1 && configured.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-configured" && configured.Out.Length == 0, "メール送信設定が有効なら端末表示はできない（例外は無効）");
+    var opt = await Options(c); Check(opt.Resp.Code == 200, "キー登録の開始");
+    collected.Add("newcred-term");
+    var done = await CompleteWith(c, opt.Options, "newcred-term"); bodies.Add(done.Body);
+    var after = await UserById(h, u.Id);
+    Check(done.Code == 200 && after.Enabled && after.IsAdmin && after.EmailConfirmed && after.Bootstrap && (await Site(h))!.Initialized, $"メール送信設定のあとで初期設定を完了できる {done.Code}");
+    foreach (var x in new[] { nt, second, configured, again }) Quiet(h, x, "端末表示の拒否");
+}
+await using (var h = await Harness.StartAsync(mailSettings: false))
+{
+    // 期限切れ：リンク15分・確認後45分。期限切れの後は --reissue で新しいリンクを1回だけ表示でき、古いリンクは無効。
+    h.Terminal = true;
+    var email = T.Email("term-exp");
+    var first = await Term(h, email); var token1 = first.Out.Split("token=")[1].Split('\n')[0].Trim(); collected.Add(token1);
+    h.Clock.Advance(TimeSpan.FromMinutes(15) + TimeSpan.FromSeconds(1));
+    Check((await Confirm(h.NewClient(), token1)).Code == 400, "15分を過ぎた端末表示のリンクは使えない");
+    var re = await Term(h, email, "--reissue"); var token2 = re.Out.Split("token=")[1].Split('\n')[0].Trim(); collected.Add(token2);
+    Check(re.Code == 0 && re.Out.Contains("result=reissued mail=terminal") && token2 != token1, "期限切れの後は --reissue で新しいリンクを表示できる");
+    Check((await Confirm(h.NewClient(), token1)).Code == 400, "古いリンクは再表示後も無効");
+    var c = h.NewClient();
+    Check((await Confirm(c, token2)).Code == 200, "新しいリンクで確認");
+    h.Clock.Advance(TimeSpan.FromMinutes(45) + TimeSpan.FromSeconds(1));
+    Check((await c.Get(R + "status")).Code == 401, "確認後45分を過ぎた限定セッションは使えない");
+    Quiet(h, WithoutLink(re), "端末表示の再表示");
+}
+await using (var h = await Harness.StartAsync(startHost: false))
+{
+    // 環境変数でメール送信設定済み：例外は無効。何も作らない。
+    h.Terminal = true;
+    var r = await Term(h, T.Email("term-env"));
+    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-configured" && r.Out.Length == 0 && await UserCount(h) == 0 && Directory.GetDirectories(h.Backup).Length == 0, "環境変数でメール設定済みなら端末表示はできない（何も作らない）");
+}
+await using (var h = await Harness.StartAsync(mailSettings: false, startHost: false))
+{
+    // DBの有効設定あり：例外は無効。
+    await SeedActiveMail(h);
+    h.Terminal = true;
+    var r = await Term(h, T.Email("term-db"));
+    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-configured" && r.Out.Length == 0 && await Site(h) is null, "DBに有効なメール設定があれば端末表示はできない");
+}
+
+// ======================================================================================
 // 14. 平文・秘密がDB・応答・ログ・コマンド出力に無い
 // ======================================================================================
 await using (var h = await Harness.StartAsync())

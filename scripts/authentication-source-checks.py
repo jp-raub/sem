@@ -174,7 +174,7 @@ assert 'JsonPostBoundary.ReadAsync' in setup_endpoints and 'EnrollmentScheme' in
 assert 'IPasskeyEnrollment' in setup_endpoints and 'IsUserVerified' in setup_endpoints and 'UserEntity?.Id != claims.UserId' in setup_endpoints and 'VerifyAsync' not in setup_service  # 暗号検証は標準Identityの境界・UV必須・本人のUserEntity
 assert 'BeginTransaction(deferred: false)' in setup_service and 'BeginTransaction(deferred: false)' in setup_operator and 'privileged-setup-email:' in setup_service and 'privileged-setup-grant:' in setup_service  # 1つのIMMEDIATEトランザクション・用途付きハッシュ
 assert 'Initialized, true' in setup_service and 'IsAdmin, true' in setup_service and 'Enabled, true' in setup_service and 'EmailConfirmed, true' in setup_service and setup_service.count('x.Enabled, true') == 1  # 完了の条件付きUPDATE（有効化は完了1か所だけ）
-assert 'Bootstrap = true' not in setup_service and 'Users.Add' not in setup_service and 'EmailTickets.Add(new EmailTicket { UserId = userId, Hash = Hash(GrantPurpose' in setup_service  # 公開APIは利用者を作らず、トークンを発行せず、グラントだけを作る
+assert 'Bootstrap = true' not in setup_service and 'Users.Add' not in setup_service and 'UserId = userId, Hash = Hash(GrantPurpose, nonce)' in setup_service and setup_service.count('EmailTickets.Add(') == 1  # 公開APIは利用者を作らず、トークンを発行せず、グラントだけを作る
 assert 'ProductStorage.OpenAsync' in hostop and 'ProductSettings.Load' in hostop and 'Rejected("demo")' in hostop and 'confirm-required' in hostop  # 運用者コマンドは検証済み保全・デモ拒否・--confirm必須
 for forbidden in ('Migrate', 'EnsureCreated', 'ReadWriteCreate', 'SqliteStorageInitializer', 'Database.ExecuteSql'):
     assert forbidden not in hostop and forbidden not in setup_operator, forbidden  # DBを新規作成・schema更新しない（初期化済みのDBだけを対象にする）
@@ -2423,7 +2423,7 @@ for source in (root/'src').rglob('*.cs'):
     if '/obj/' in str(source) or '/bin/' in str(source): continue
     assert 'new MailProbeOverride' not in source.read_text(), source  # 製品コードは差し込み口を作らない（testsだけ）
 assert 'MailSettingsStatus.Forbidden => (StatusCodes.Status404NotFound' in _ms_ep and 'LimitedSession.PresentAsync' in _ms_ep and 'Status403Forbidden' in _ms_ep  # 非管理者は404・限定セッションは403
-assert _ms_ep.index('SessionAsync(context, Diagnose, service)') < _ms_ep.index('MailSettingsRules.ParseDraft(root)') and 'JsonPostBoundary.ReadAsync(context, settings, antiforgery, bodyLimit, Diagnose)' in _ms_ep  # 権限を入力検査より先に・CSRF／Origin／本文上限の共通境界
+assert _ms_ep.index('SessionAsync(context, Diagnose, service)') < _ms_ep.index('MailSettingsRules.ParseDraft(root, InSetup(context))') and 'JsonPostBoundary.ReadAsync(context, settings, antiforgery, bodyLimit, Diagnose)' in _ms_ep  # 権限を入力検査より先に・CSRF／Origin／本文上限の共通境界
 assert 'CacheControl = "no-store"' in _ms_ep and 'password' not in _ms_ep.split('static object RevisionBody',1)[1].split('};',1)[0].replace('passwordSet','')  # no-store・応答にパスワードを含めない（有無だけ）
 assert _ms_svc.count('BeginTransaction(deferred: false)') == 1 and 'x.Epoch == expected' in _ms_svc and '"expectedEpoch"' in _ms_svc  # 書込みはIMMEDIATE・Epochの条件付き更新
 assert 'ConsumeReauthAsync(s, MailSettingsPurpose.Draft' in _ms_svc and 'ConsumeReauthAsync(s, purpose' in _ms_svc and 'verified.UserVerified' in _ms_svc and 'PasskeySignInAsync' not in _ms_svc  # 候補保存・切替・巻き戻しは再認証（UV・本人一致）。セッションは発行しない
@@ -2458,5 +2458,20 @@ assert 'EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE"' in _cfg and 'Environment
 assert "'mail-env-warning'" in _ms_view and "'data-state': 'in-use'" in _ms_view and "'data-state': 'ignored'" in _ms_view and 'S.environmentConfigured' in _ms_view and 'environmentConfigured' in _ms_ep
 assert '/fixture/mail-settings/environment' in fixture_host and 'EnvironmentSettings' in (root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text()  # 検査専用の切替（製品に無い）
 assert 'SEM_FOCUSED_MAIL_SETTINGS: ' in workflow and './mail-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
+# 10章⑤ 初期設定への組込み（QMAIL1 案A）：メール未設定の間だけ、運用者の端末へ確認リンクを1回表示し、その限定セッションで初回のメール送信設定だけを許す。
+assert '"--link-to-terminal"' in hostop and 'Rejected("mail-configured")' in hostop and 'Console.IsOutputRedirected' in hostop and 'hooks?.Terminal' in hostop  # 設定済みなら無効・標準出力が端末でなければ従来の拒否
+_term=hostop.split('if (toTerminal)')[1].split('else if')[0]
+assert _term.index('MailMaybeConfiguredAsync') < _term.index('IsOutputRedirected') and 'ProductStorage.OpenAsync' not in _term  # 判定はストレージを開く前（保全も作らない）
+_shown=hostop.split('mail=terminal')[1].split('return 0;')[0]
+assert 'error.' not in _shown and 'SendAsync' not in _shown and _shown.count('issued.Token') == 1  # リンクは標準出力へ1回だけ・送信しない・標準エラーへ出さない
+assert 'TerminalLinkActive' in setup_operator and 'TerminalTokenLifetime' in setup_operator and 'TerminalTicketPrefix' in setup_operator and 'TerminalGrantPrefix' in setup_operator  # 2回目の表示の拒否・短寿命・端末表示の行はIdの接頭辞（migrationなし）
+assert 'TerminalTokenLifetime { get; set; } = TimeSpan.FromMinutes(15)' in (root/'src/Sem.Authentication/PrivilegedSetupOptions.cs').read_text()
+assert 'SetupActions' in _ms_ep and '"rollback"' not in _ms_ep.split('SetupActions')[1].split(';')[0] and '"reauth-options"' not in _ms_ep.split('SetupActions')[1].split(';')[0]  # 許すのは初回設定（状態・保存・テスト送信・確認・切替）だけ
+assert 'AuthorizeSetupAsync' in _ms_ep and 'setup-session-out-of-scope' in _ms_ep and 'SetupAllowedAsync' in _ms_svc and 'ActiveRevisionId != null' in _ms_svc  # 例外はDB有効設定・環境変数が無い間だけ
+assert 'r.VerifiedBy == s.UserId' in _ms_svc or 'VerifiedBy != s.UserId' in _ms_svc  # 最終切替は初期設定中のアカウントが確認した候補だけ
+assert 'Stage: PasskeyStage' in setup_service and 'MailStage' in setup_endpoints  # メール送信設定が有効になるまで最初のキー登録・完了をしない
+assert "'mail-pending'" in setup_view and 'SemMailSettingsView.render' in setup_view and 'setup: true' in setup_view and "mode') === 'terminal'" in setup_view  # 初期設定の画面に同じメール設定ビューを埋め込む
+assert 'setupMode' in _ms_view and "if (setupMode) return null;" in _ms_view and "'#/account/setup'" in _ms_view  # 初期設定の段階は再認証なし・確認リンクは初期設定の画面へ
+assert '/fixture/setup-issue-terminal' in fixture_host and 'setupMail' in fixture_host  # 端末表示の模擬は検査専用projectだけ
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
