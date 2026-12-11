@@ -7,7 +7,7 @@
 - **全体管理者だけの画面 `#/admin/mail`**。固定mockに該当画面は無いため、mockの既存DOM（breadcrumb・`panel`・`notice`・`form-grid`・`compact-caption`・`field-status`・`actions`・`badge`・`button.primary`）だけで構成する（`setup-view.js` と同じ方針。CSSは足さない）。
 - `ProductUI/mail-settings-view.js`（新規。`window.SemMailSettingsView`）。`authentication.js` が通常セッションの確認後に `#/admin/mail` をこのビューへ振り分ける（`SemAccountView` と同じ位置）。全体管理者以外は権限の案内だけでAPIを呼ばない。別の `.html` は作らない（migration自動適用の保留画面 `migration-view.html` はメンテナンスホスト専用で、通常ホストの画面は既存の `index.html` へ製品側JSを足す方式）。
 - 呼ぶAPIは `/api/admin/mail-settings/{state,reauth-options,draft,test-send,verify,activate,rollback}` だけ。配布は既存の許可リスト（`Program.cs`）。**実認証モードだけ**で `/assets/mail-settings-view.js` を配り、demo配置では新JSもAPIも有効にならない。
-- 画面の入口（サービス管理 `#/admin/users` への項。QMAIL11）は**まだ足していない**。メニューは固定mockと同一であることを検査しているため、入口の足し方は別に決める。当面は検証メールのリンクと直接のURL。初期設定の限定セッション（QMAIL1）・特権設定への組込み（⑤）にも触れていない。
+- 画面の入口（QMAIL11）：実認証モードの共通メニューで、全体管理者にだけ「サービス管理」の直後へ「メール送信設定」（`#/admin/mail`）を1つ足した（`ProductUI/authentication.js`）。demo配置では出さない（採用mockは変更しない）。初期設定の限定セッション（QMAIL1）・特権設定への組込み（⑤）にはまだ触れていない。
 
 ## 画面（区画と `data-state`）
 
@@ -48,5 +48,5 @@
 
 - **偽SMTPは平文**。TLS経路（STARTTLS・暗黙のTLS・証明書検証）、実SMTP・実メールの到達・迷惑メール判定・SPF／DKIM／DMARC・差出人名の受信側表示、実配置での切替・巻き戻し、実機（実際の端末・OS標準のパスキーUI）、人の受入は未確認（利用者作業）。
 - 巻き戻し後に「Aで実際に送れる」ことは、この画面の検査では確認していない（送信器は `Sem.MailSettings.Checks` の演習で確認。画面の検査は偽SMTPが停止していても戻せることまで）。
-- 入口（サービス管理の項）は含まない。
+- 入口（メニューの項）は上記のとおり実認証モードの共通メニューに足した。
 - 初期設定の中のメール送信設定（⑤）：`mail-settings-view.js` を `setup-view.js` が `ctx.setup=true` で埋め込む（再認証なし・巻き戻しの区画なし・確認リンクの戻り先は `#/account/setup`）。運用者コマンドの端末判定（TTY）・実際のコンテナでの実行は画面の検査では確かめていない（`Sem.PrivilegedSetup.Checks` の差し替えで確認。実端末は利用者作業）。
