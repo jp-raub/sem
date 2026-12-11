@@ -163,12 +163,32 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check((await text(plain, '#mail-forbidden')).includes('全体管理者') && await plain.page.locator('#mail-form').count() === 0, '一般利用者には権限の案内だけで、フォームを出さない');
    check(requestUrls.filter(u => u.includes('/api/admin/mail-settings/')).length === before, '一般利用者の画面はメール設定APIを呼ばない');
    check(await plain.page.evaluate(async () => (await fetch('/api/admin/mail-settings/state', { credentials: 'same-origin' })).status) === 404, '一般利用者がAPIを直接呼んでも404');
+   // 入口（QMAIL11）：一般利用者のメニューには項を出さない（4幅×ライト／ダーク）
+   for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
+    await plain.page.setViewportSize({ width, height: 900 }); await appearanceReady(plain.page, scheme);
+    await plain.page.goto(origin + '/#/'); await plain.page.waitForSelector('#menu');
+    check(await plain.page.locator('#header-drawer a[href="#/admin/mail"]').count() === 0 && await plain.page.locator('#header-drawer a[href="#/admin/users"]').count() === 0, `一般利用者のメニューにメール送信設定の項を出さない ${width}px ${scheme}`);
+   }
   }
 
   // ---- 2. 管理者：初期（未設定）の表示 ----
   const admin = await client();
   await seedKey(admin, ADMIN);
   await loginAs(admin, ADMIN);
+  // 入口（QMAIL11）：全体管理者にだけサービス管理の直後へ項が出て、クリックで #/admin/mail が開く（4幅×ライト／ダーク）
+  for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
+   await admin.page.setViewportSize({ width, height: 900 }); await appearanceReady(admin.page, scheme);
+   await admin.page.goto(origin + '/#/'); await admin.page.waitForSelector('#menu');
+   await admin.page.locator('#menu').click();
+   const labels = await admin.page.locator('#header-drawer > a[data-management-menu]').allTextContents();
+   check(labels.indexOf('メール送信設定') === labels.indexOf('サービス管理') + 1 && labels.filter(t => t === 'メール送信設定').length === 1, `全体管理者のメニューにサービス管理の直後へ項が1つ出る ${width}px ${scheme}`);
+   const inside = await admin.page.evaluate(() => { const r = document.querySelector('#header-drawer a[href="#/admin/mail"]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
+   check(inside, `項が画面内に収まり横スクロールしない ${width}px ${scheme}`);
+   await admin.page.locator('#header-drawer a[href="#/admin/mail"]').click();
+   await admin.page.waitForSelector('#mail-settings');
+   check(await admin.page.evaluate(() => location.hash === '#/admin/mail' && document.querySelector('#header-drawer').hidden), `項のクリックで #/admin/mail が開きメニューが閉じる ${width}px ${scheme}`);
+  }
+  await admin.page.setViewportSize({ width: 1280, height: 900 }); await appearanceReady(admin.page, 'light');
   await open(admin);
   check(await stateOf(admin, '#mail-current') === 'unset' && (await text(admin, '#mail-current')).includes('メール送信設定がありません'), '未設定は「設定がありません」と表示（成功・有効に見せない）');
   {

@@ -10,9 +10,10 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   if(admin)await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:true})}));
   await page.goto(base+'/#/');await page.reload();await page.waitForSelector('#signed-in-person');
   await reference.evaluate(admin=>{db.users=[{Id:'synthetic-user',Email:'synthetic@example.invalid',DisplayName:'合成管理者',IsAdmin:admin,Profile:{}}];current='synthetic-user';db.SiteTheme={};localStorage.removeItem('session-room-appearance-v2');location.hash='#/';render();},admin);
-  const labels=admin?['サービス管理',...expected]:expected;
+  const labels=admin?['サービス管理','メール送信設定',...expected]:expected;
   check(JSON.stringify(await page.locator('#header-drawer > [data-management-menu]').allTextContents())===JSON.stringify(labels),'実認証の役割別メニュー順 '+admin);
-  check(JSON.stringify(await page.locator('#header-drawer > [data-management-menu]').allTextContents())===JSON.stringify(await reference.locator('#header-drawer > [data-management-menu]').allTextContents()),'最終mockの主項目・文言と完全一致 '+admin);
+  // 実認証だけの追加項（メール送信設定。demoのmockには出さない）を除いて最終mockと比較する
+  check(JSON.stringify((await page.locator('#header-drawer > [data-management-menu]').allTextContents()).filter(t=>t!=='メール送信設定'))===JSON.stringify(await reference.locator('#header-drawer > [data-management-menu]').allTextContents()),'最終mockの主項目・文言と完全一致 '+admin);
   check(await page.locator('#header-drawer .menu-utilities #appearance').count()===1&&await page.locator('#persona,#reset,[data-demo]').count()===0,'表示設定は補助区画、デモロール切替を持ち込まない');
   for(const width of[320,390,768,1440])for(const mode of['light','dark']){
    for(const p of[page,reference]){await p.setViewportSize({width,height:900});await appearanceReady(p,mode);await p.locator('#menu').click();}

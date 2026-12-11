@@ -16,7 +16,7 @@
   const nav=$('#nav');nav.replaceChildren();
   if(person){const messages=document.createElement('a');messages.href='#/messages';messages.innerHTML='通知 <span class="badge" id="unread-count" aria-label="未読数未確認">—</span>';nav.append(messages);}
   $('#header-drawer')?.remove();const drawer=document.createElement('nav');drawer.id='header-drawer';drawer.className='header-drawer';drawer.hidden=true;drawer.setAttribute('aria-label','サイトメニュー');
-  const items=person?[...(person.isAdmin?[['サービス管理','#/admin/users']]:[]),['イベント一覧ページ','#/'],['プロフィール管理','#/profile'],['アカウント管理','#/account/manage'],['通知管理','#/notifications/manage'],['招待管理','#/invitations/manage']]:[['ログイン','#/login']];
+  const items=person?[...(person.isAdmin?[['サービス管理','#/admin/users'],['メール送信設定','#/admin/mail']]:[]),['イベント一覧ページ','#/'],['プロフィール管理','#/profile'],['アカウント管理','#/account/manage'],['通知管理','#/notifications/manage'],['招待管理','#/invitations/manage']]:[['ログイン','#/login']];
   for(const[text,href]of items){const link=document.createElement('a');link.href=href;link.textContent=text;if(person)link.dataset.managementMenu='true';drawer.append(link);}
   if(person){
    const button=document.createElement('button');button.id='logout';button.className='compact';button.dataset.managementMenu='true';button.textContent='ログアウト';button.onclick=logout;drawer.append(button);
