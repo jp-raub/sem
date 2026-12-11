@@ -21,7 +21,7 @@
 
 ## 守ること
 
-1. 採用mockが正。`src/Sem.Web/wwwroot/` の171資産（`mock-manifest.json`で固定、`scripts/mock-checks.py`が検査）のうち、すでに画面上に存在する機能の要素・文言・レイアウトは変更しない。mockに存在しない機能は、ユーザーの了承（質問への回答）を得たうえで追加してよい。追加するときは `mock-manifest.json` と検査を同じPRで更新し、既存の要素は変えない（2026-12-11 ユーザー方針）。旧Razor・旧UI向けfull一式を戻さない。
+1. 採用mockが正。`src/Sem.Web/wwwroot/` の171資産（`mock-manifest.json`で固定、`scripts/mock-checks.py`が検査）は変更しない。mockに存在しない機能は、mockを更新せず、製品側（`ProductUI/`・実認証モード）だけで追加する（2026-12-11 ユーザー方針）。旧Razor・旧UI向けfull一式を戻さない。
 2. 既定配置はdemo。実認証は明示モードだけ。実DB・鍵・volumeに触れない。模擬認証・localStorage・ダミーQRを製品の実動作へ流用せず、未接続を成功表示しない。
 3. 認証・データ保護を省かない。秘密値・実メール・実個人情報をコード・PR・Notion・ログへ出さない。検証は合成データだけ。
 4. 適用済みmigration・`model-provenance.json`の由来を変更しない。モデル変更は新migrationと差分記録で行う（`/sem-migration`）。
