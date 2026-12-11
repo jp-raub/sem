@@ -89,7 +89,10 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   }
   async function signedIn(page) {
    try { await page.waitForSelector('#signed-in-person', { timeout: 15000 }); }
-   catch (e) { throw Error(`ログイン後の画面に到達しません: ${(await page.locator('#app').innerText()).slice(0, 300)}`); }
+   catch (e) {
+    const s = await page.evaluate(() => ({ url: location.origin + location.hash.slice(0, 40), emailLen: document.querySelector('#login-form input[name=email]')?.value.length ?? null, btnDisabled: document.querySelector('#login-form button.primary')?.disabled ?? null, busy: document.querySelector('#login-form')?.getAttribute('aria-busy') ?? null, auth: (document.querySelector('#auth-status')?.textContent || '').slice(0, 80), hint: (() => { try { return localStorage.getItem('sem.passkey-hint'); } catch { return 'n/a'; } })() })).catch(x => ({ error: String(x.message).slice(0, 80) }));
+    throw Error(`ログイン後の画面に到達しません: ${(await page.locator('#app').innerText()).slice(0, 300)} 状態=${JSON.stringify(s)}`);
+   }
   }
   async function loginAs(d, address) {
    await d.page.goto(origin + '/#/login');
@@ -236,6 +239,21 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    p.off('request', watch); p.off('console', countGet);
    await p.goto(base + '/#/');
    await p.waitForSelector('#signed-in-person');
+  }
+
+  // ---- 1b. ログイン画面で入力中にウィンドウが再フォーカスされても入力は消えない（CIの散発失敗：fill直後のfocusでセッション確認が走り、空欄のclickが送信されなかった） ----
+  {
+   const a = await client();
+   await a.page.goto(origin + '/#/login');
+   await a.page.waitForSelector('#login-form');
+   await a.page.fill('input[name=email]', email('focus'));
+   await a.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+   await a.page.waitForTimeout(300);
+   check(await a.page.locator('input[name=email]').inputValue() === email('focus') && await a.page.locator('#login-form button.primary').isEnabled(), 'ログイン画面で入力後にウィンドウが再フォーカスされても、入力は消えず画面は作り直されない');
+   await a.page.fill('input[name=email]', '');
+   await a.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+   await a.page.waitForSelector('#login-form');
+   check(await a.page.locator('input[name=email]').count() === 1, '入力が空のログイン画面は、再フォーカスで従来どおりセッションを取り直せる');
   }
 
   // ---- 2. 正常系：入力→再認証→確認メール（新アドレス）→リンク→ボタンでconfirm→全セッション失効→新アドレスでログイン ----

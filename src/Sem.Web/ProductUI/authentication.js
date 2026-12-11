@@ -233,6 +233,8 @@
  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopConditional();else if(!conditional&&!pending)startLogin();});
  window.addEventListener('pagehide',()=>{window.SemProfileView.reset();window.SemProfileView.guestReset();window.SemAdminUsers.reset();window.SemMailSettingsView.reset();window.SemAppearanceView.reset();cancel();person=null;window.SemEventView.commentActor(null);brand();header();app.replaceChildren();if(dialog.open)dialog.close();$('#dialog-title').textContent='';$('#dialog-body').replaceChildren();});
  window.SemProfileView.attach({actor:()=>person?.id??null,expired:()=>profileFailure({unauthorized:true}),reload:()=>refresh(true),dialogNotice:notice,renamed:name=>{if(person&&typeof name==='string')person.displayName=name;}});
- window.addEventListener('hashchange',refresh);window.addEventListener('pageshow',e=>{if(e.persisted)refresh();});window.addEventListener('focus',()=>{if(!pending&&!dialog.open&&!window.SemAdminUsers.editing()&&!window.SemEventView.editing()&&!window.SemRegistrationView.busy()&&!window.SemRecoveryView.busy()&&!window.SemSetupView.busy()&&!window.SemMailSettingsView.active()&&!window.SemAccountView.active())refresh();});
+ // ウィンドウの再フォーカスはセッションの取り直し（refresh）を起こすが、ログイン画面でメールを入力中・入力済みのときは画面を作り直さない（入力が消え、直後のログイン操作が空欄で止まるため）。
+ function loginTyping(){const f=$('#login-form');return !!f&&f.elements.email.value!=='';}
+ window.addEventListener('hashchange',refresh);window.addEventListener('pageshow',e=>{if(e.persisted)refresh();});window.addEventListener('focus',()=>{if(!pending&&!dialog.open&&!loginTyping()&&!window.SemAdminUsers.editing()&&!window.SemEventView.editing()&&!window.SemRegistrationView.busy()&&!window.SemRecoveryView.busy()&&!window.SemSetupView.busy()&&!window.SemMailSettingsView.active()&&!window.SemAccountView.active())refresh();});
  refresh();
 })();
