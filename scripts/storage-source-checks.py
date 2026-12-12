@@ -142,5 +142,12 @@ _first = (root / 'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
 _first_host = (root / 'src/Sem.Web/Runtime/FirstSetupHost.cs').read_text()
 assert program.index('firstSetup.PlanBeforeMigrationAsync()') < program.index('MaintenanceHost.RunStartupAsync(') < program.index('firstSetup.PlanAfterMigrationAsync()') < program.index('product is null ? null : await ProductStorage.OpenAsync(product)')
 assert 'checkOnly: true' in _first and _first.count('InitializeAsync(') == 1 and 'SqliteOpenMode.ReadOnly' in _first
-assert all(w not in _first + _first_host for w in ('PrivilegedSetupOperator', 'IssueAsync', 'ReadWriteCreate', 'EnsureCreated', 'Migrate', 'SqliteStorageInitializer', 'MapPost'))
+assert all(w not in _first + _first_host for w in ('PrivilegedSetupOperator', 'IssueAsync', 'ReadWriteCreate', 'EnsureCreated', 'Migrate', 'SqliteStorageInitializer'))
+# PR②（設計 4.1〜4.6）：POST はコードの照合と再発行の2つだけ（作成操作は PR③④）。コードは RandomNumberGenerator で生成し、照合は SHA-256＋定数時間比較だけ。
+# 限定セッションの Cookie・CSRF は一時鍵（ディスクへ書かない）で保護し、製品の鍵（PersistKeysToFileSystem）を使わない。
+_gate = (root / 'src/Sem.Web/Runtime/FirstSetupGate.cs').read_text()
+assert _first_host.count('app.MapPost(') == 2 and 'app.MapPost(CodeRoute' in _first_host and 'app.MapPost(RenewRoute' in _first_host
+assert 'UseEphemeralDataProtectionProvider()' in _first_host and 'PersistKeysToFileSystem' not in _first_host and 'TrustedProxyList.Apply(' in _first_host
+assert 'RandomNumberGenerator.GetItems<char>(Alphabet, CodeLength)' in _gate and _gate.count('CryptographicOperations.FixedTimeEquals(') == 2 and 'SHA256.HashData(' in _gate
+assert all(w not in _gate for w in ('SequenceEqual', 'string.Equals', 'new Random', 'Random.Shared', 'PrivilegedSetupOperator', 'Sqlite', 'File.'))
 print('保存基盤: 81モデル・49有効migration・保存ファイル103件を保持。migration分類台帳49件（全件manual・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')

@@ -5,6 +5,7 @@
   <!-- 保留時のWeb（PR⑤）：保留画面と実行API（MaintenanceAdmin.cs）と画面（ProductUI の migration-view.*）も同じソース・同じファイルを使う（in-process の API 検査と scripts/migration-web-browser.cjs）。 -->
   <ItemGroup><Compile Include="../../src/Sem.Web/Runtime/MaintenanceHost.cs" Link="Linked/MaintenanceHost.cs" /><Compile Include="../../src/Sem.Web/Runtime/MaintenanceAdmin.cs" Link="Linked/MaintenanceAdmin.cs" /></ItemGroup>
   <!-- 初回設定のWeb化 PR①（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md）：初期化待ちホスト（FirstSetupHost.cs）も同じソースで in-process に起動する（FirstSetupChecks.cs）。 -->
-  <ItemGroup><Compile Include="../../src/Sem.Web/Runtime/FirstSetupHost.cs" Link="Linked/FirstSetupHost.cs" /></ItemGroup>
+  <!-- PR②：一回限りのコードと限定セッション（FirstSetupGate.cs）も同じソース（FirstSetupCodeChecks.cs）。 -->
+  <ItemGroup><Compile Include="../../src/Sem.Web/Runtime/FirstSetupHost.cs" Link="Linked/FirstSetupHost.cs" /><Compile Include="../../src/Sem.Web/Runtime/FirstSetupGate.cs" Link="Linked/FirstSetupGate.cs" /></ItemGroup>
   <ItemGroup><None Include="../../src/Sem.Web/ProductUI/migration-view.html;../../src/Sem.Web/ProductUI/migration-view.js" Link="ProductUI/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
 </Project>
