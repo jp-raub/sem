@@ -32,6 +32,23 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 7. **実認証へ切り替えて起動**：sem-cdの固定設定（root管理）に上記の環境変数を反映して起動し、`/health/ready` と起動ログに `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確認する。**固定設定の編集とsem-cdの再開手順は、既存の再設定手順に従う**（installerの再実行はしない）。
 8. 確認後に `sudo sem-cd resume`。`blocked=false`、`observed_running=true` を確認する。
 
+## Web経路（空の配置から初回設定をブラウザーで行う）
+
+設計は [FIRST-SETUP-WEB-DESIGN](FIRST-SETUP-WEB-DESIGN.ja.md)。実認証モードで **DB・鍵がまだ無い配置**（または DB だけあって初期管理者が未作成の配置）でアプリを起動すると、初期化待ちホストが立つ。`SEM_SETUP_WEB=disabled` を設定すると無効になり、従来どおりCLI（下の「手順の案」）だけになる（未設定・空は有効。[PRODUCT-CONNECTION](PRODUCT-CONNECTION.ja.md) の環境変数表）。
+
+1. 手順の案の 1〜2（事前確認・`sudo sem-cd pause`）の後、空の `/data`（`lost+found` なし）・上の環境変数（`SEM_APPLICATION_MODE=authenticated`・`SEM_AUTH_ORIGIN`・`SEM_AUTH_DATABASE`・`SEM_AUTH_KEYS_DIRECTORY`・`SEM_AUTH_BACKUP_DIRECTORY`、プロキシ配下なら `SEM_AUTH_TRUSTED_PROXIES`）でアプリを起動する。起動できない拒否は `SEM_SETUP_UNAVAILABLE reason=<語>` と従来の拒否行で示される。
+2. 起動ログ（`docker logs <コンテナ>` など）を読み、`SEM_SETUP_WAITING stage=storage` と `SEM_SETUP_CODE code=XXXX-XXXX-XXXX-XXXX generation=<n> expiresInMinutes=30` の行を見つける。**コードを含むのはこの1行だけ**。コードは30分有効・一回限りで、起動のたびに作り直される。
+3. ブラウザーで公開Origin（`SEM_AUTH_ORIGIN`）を開き（直接の `http://…:8080` では画面は出ない）、コードを入力する。誤り・期限切れは区別なく拒否される。期限が切れたら画面の「新しいコードを発行」か再起動で新しいコードを得る。
+4. 画面の指示に従い、DB・鍵を作成する（`SEM_SETUP_STORAGE result=initialized …`）。失敗は自動で巻き戻され、再試行は2回まで。巻き戻せない・上限超過のときは `setup-failed` で止まるので、ログの `SEM_SETUP_STORAGE` の行を見て CLI で復旧する。
+5. 初期管理者のメールアドレスと表示名を入力する（`SEM_SETUP_ADMIN result=pending mail=sent｜browser｜failed`）。メール設定がある配置は確認メール、無い配置はブラウザーへトークンが渡る。続く既存の `#/account/setup`（メール設定の初回設定・確認・パスキー登録）で `Initialized=1` になる。
+6. 通常起動へ同じプロセスで移る（`SEM_SETUP_DONE`）。`/health/ready` が 200 になったら、手順の案の 8（`sudo sem-cd resume`）へ進む。sem-cd は初期化待ちの間 `phase=setup-pending`（`blocked=true`。失敗ではない）を示すので、`pause`→`acknowledge-failure`→`resume` で解く（[DAILY-BACKUP-DEPLOY](../runtime/DAILY-BACKUP-DEPLOY.ja.md) 7.4）。
+
+- **CLIは復旧手段として残す**。Web経路が使えない（ログを読めない・`SEM_SETUP_WEB=disabled`・`setup-failed` で停止）ときは、アプリを停止して「手順の案」の 4〜6 を使う。初期化待ちホストの稼働中は lease を持つので、CLI は `busy`（`storage-not-ready`）で拒否される。
+- **信頼境界**：`docker logs` を読める者は、コンテナを操作できる者（dockerグループはホストのroot相当）であり、現行のCLI（アプリ停止＋volume操作）と同じ信頼境界とみなす。ログが外部の集約サービス・共有ダッシュボードへ転送される配置では、それを読める者もコードを使えてしまう。転送の有無を先に確認し、転送される・ログを捨てる配置ではWeb経路を使わず CLI を使う（`SEM_SETUP_WEB=disabled`）。コードは短寿命・一回限り・使用後は無意味、使用は `SEM_SETUP_CODE_ACCEPTED` に残る。
+- **攻撃を疑うときのやり直し（QSETUP9）**：自分の入力でないのに `SEM_SETUP_CODE_ACCEPTED` が出ている、または自分が入力したのに「別のブラウザーで初期設定中」と出たら、**コンテナを停止し、volume の中身（`/data` 配下）を捨てて最初からやり直す**。新規インストールなので失うデータは無い（既に本番データがある配置では行わない）。やり直し後は新しいコードが出る。
+- ログへ出るのはコードと固定語だけ（メールアドレス・表示名・IP・セッションID・パスは出ない）。コードをチャット・PR・台帳へ貼らない。
+- 実機（実コンテナのログ・リバースプロキシ・ログ集約・実メール・パスキー・sem-cd）での確認は**未実施**（設計 9.2）。
+
 ## ローカル通しリハーサルで分かったこと（合成環境・非rootの製品dll。実機は未確認）
 
 `init-storage --check/--confirm` → `setup-privileged`（STARTTLSのダミーSMTP）→ 実認証で起動 → 確認リンク → パスキー登録 → ログイン → イベント作成まで通った。同じ状態での再実行は `database-present` で拒否され、アプリ稼働中の `setup-privileged` は `storage-not-ready`（lease排他）で拒否された。root実行は `root-not-allowed`。そのうえで、実機の前に知っておくこと。

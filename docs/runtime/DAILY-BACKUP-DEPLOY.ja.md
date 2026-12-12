@@ -160,6 +160,7 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 | `failed-after-start` | 新イメージを起動した後（ヘルス失敗を含む）の失敗。失敗したコンテナを止めて `blocked=true`。**旧イメージへ自動で戻さない**（新プロセスが DB を触った可能性があるため） |
 | `migrating` | 新イメージが `/health/ready` で `migration-applying` を返している間（起動時の migration 適用中）。**失敗扱いにしない**。ヘルス待ちを最大30分（QMIG5）まで延長する。`blocked=true` のまま。30分を超えると `failed-after-start` |
 | `migration-held` | 新イメージが `migration-held` を返した（適用が保留）。**失敗ではない**。`blocked=true`。新イメージは**止めず**、旧イメージへも戻さない。人が適用するまで続く（7.3） |
+| `setup-pending` | 新イメージが `/health/ready` で 503 `setup-pending`／`setup-applying`（初回設定のWeb化の初期化待ち）を返した。**失敗ではない**（QSETUP8）。`blocked=true`。新イメージは**止めず**、旧イメージへも戻さない。人が初回設定を終えるまで続く（7.4） |
 | `interrupted` | 更新の途中で止まった（`migrating` の最中の中断を含む）。**自動で再実行しない**。`blocked=true` |
 | `manual-required` | 手動確認が要る更新。`paused=true`。アプリは変わらない |
 | `blocked=true` | 人が確認するまで更新を進めない。`sem-cd resume` では解けない。`paused` にして局所確認・復旧のうえ `sem-cd acknowledge-failure` で解く |
@@ -186,6 +187,8 @@ sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定
 | 503 `migration-applying` | `migrating`（`blocked=true`、message「Database migration in progress…」） | 待つ。30分（QMIG5）を超えたら `failed-after-start`（7.1）。適用中は `sem-cd` がコンテナを止めない |
 | 503 `migration-held` | `migration-held`（`blocked=true`、message「Migration held; apply via the admin screen or apply-migrations, then acknowledge-failure」） | 失敗ではない。下の復旧手順 |
 | 503 `migration-failed`／`migration-refused` | `failed-after-start` | 7.1 と同じ（失敗コンテナを止め、人が確認） |
+| 503 `setup-pending`／`setup-applying` | `setup-pending`（`blocked=true`、message「Initial setup pending; complete it in the browser or with init-storage, then acknowledge-failure」） | 失敗ではない。7.4 |
+| 503 `setup-failed` | `failed-after-start` | 初期化待ちホストが作成に失敗して停止した状態。失敗として扱い、コンテナを止めて人が確認（7.4） |
 
 `sudo sem-cd status` は上の `phase`・`blocked`・`message`・`candidate_commit`・`candidate_image` を表示する（`observed_running` は新イメージが動いていれば `true`。保留中も `true`）。
 
@@ -199,6 +202,15 @@ sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定
 **旧イメージへ戻す必要が出たとき（QMIG3）**：適用前バックアップ `pre-migrate-*` を旧イメージで `restore-backup --confirm` して戻す。ただし**旧イメージの復元コマンドは `pre-migrate-*` の名前を知らない版がある**（`auto`／`manual`／`pre-restore` だけ）。`pre-migrate-*` を認識する版を、**migration を含まない更新として先に配置しておく**こと。配置していない場合は `pre-migrate-*` を旧イメージで復元できない。
 
 - 実機（実際の sem-cd の更新・コンテナの停止・起動・30分待ち・保留表示）での確認は**未実施**（8章の15）。ここまでの検査は合成（`scripts/cd/updater_checks.py`）だけ。
+
+### 7.4 初回設定のWeb化（初期化待ち）との関係
+
+空の配置（DB・鍵なし）で起動した新イメージは、初期化待ちホストとして 503 `setup-pending`（作成中は `setup-applying`）を返し続ける（[FIRST-SETUP-WEB-DESIGN](../auth/FIRST-SETUP-WEB-DESIGN.ja.md) 3.2）。これは人がブラウザーで入力する待ちなので、sem-cd は `migration-held` と同じく**失敗にせず、止めず、戻さず、自動では解かない**（QSETUP8）。`/health/ready` の固定語 `status` だけを読み、他の値は記録しない。
+
+1. `sudo sem-cd status` が `phase=setup-pending`・`blocked=true`・`observed_running=true` を示す間に、運用者が [INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md) の「Web経路」で初回設定を完了する。
+2. `/health/ready` が 200 になったことを確認し、`sudo sem-cd pause` → `sudo sem-cd acknowledge-failure` → `sudo sem-cd resume`（7.3 の復旧と同じ。`resume` だけでは `blocked` は解けない）。
+3. `setup-failed`（作成に失敗して停止）は失敗として `failed-after-start` になり、失敗コンテナは止まる。原因は起動ログの `SEM_SETUP_STORAGE`／`SEM_SETUP_ADMIN` の行で確認し、CLI（`init-storage`・`setup-privileged`）で復旧する。
+4. 実機（実際の sem-cd の更新で初期化待ちを経て完了後に `observed_running=true` になること）の確認は**未実施**。ここまでの検査は合成（`scripts/cd/updater_checks.py`）だけ。
 
 ## 8. 実機で人が確認すべき項目（**すべて未実施**）
 

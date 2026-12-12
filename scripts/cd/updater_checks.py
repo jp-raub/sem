@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from updater import (Updater, Docker, GitHub, CDException, candidate, atomic_json, read_json,
                      locked, secure_path, IMAGE, REPOSITORY, CANDIDATE_KEYS,
-                     MIGRATION_HELD, MIGRATION_WAIT_SECONDS, ready_status)
+                     MIGRATION_HELD, MIGRATION_WAIT_SECONDS, SETUP_HELD, ready_status)
 import updater as updater_module
 
 
@@ -245,6 +245,21 @@ class ControllerChecks(unittest.TestCase):
         self.updater.tick()  # QMIG6: stays blocked, no replay, no automatic release
         self.assertEqual(self.engine.calls, calls)
         self.assertEqual(self.updater.state()['phase'], 'migration-held')
+
+    def test_setup_pending_is_not_failure_and_not_rolled_back(self):
+        self.setUp_new_state()
+        self.engine.healthy_result = SETUP_HELD
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual(state['phase'], 'setup-pending')
+        self.assertTrue(state['blocked'])
+        self.assertNotIn('stop_failed', self.engine.calls)
+        self.assertNotIn('restart_old', self.engine.calls)
+        self.assertNotEqual(state['phase'], 'failed-after-start')
+        calls = self.engine.calls.copy()
+        self.updater.tick()  # 自動では解けず、再実行もされない
+        self.assertEqual(self.engine.calls, calls)
+        self.assertEqual(self.updater.state()['phase'], 'setup-pending')
 
     def test_migration_held_released_only_by_acknowledge(self):
         self.setUp_new_state()
@@ -626,6 +641,19 @@ class HealthChecks(unittest.TestCase):
         result, _, count = self.run_health(lambda n, t: (False, 'migration-held'))
         self.assertEqual(result, MIGRATION_HELD)
         self.assertEqual(count, 1)
+
+    def test_setup_pending_and_applying_are_held_not_failed(self):
+        for word in ('setup-pending', 'setup-applying'):
+            result, _, count = self.run_health(lambda n, t, w=word: (False, w))
+            self.assertEqual(result, SETUP_HELD)
+            self.assertEqual(count, 1)
+
+    def test_setup_failed_is_failure(self):
+        self.assertIs(self.run_health(lambda n, t: (False, 'setup-failed'))[0], False)
+
+    def test_ready_status_reads_setup_words(self):
+        for word in ('setup-pending', 'setup-applying', 'setup-failed'):
+            self.assertEqual(ready_status(('{"status":"%s","x":"y"}' % word).encode()), word)
 
     def test_failed_and_refused_are_failures(self):
         for word in ('migration-failed', 'migration-refused'):
