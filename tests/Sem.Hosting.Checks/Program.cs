@@ -129,4 +129,5 @@ try {
  await MigrationApplierChecks.RunAsync(); // migration自動適用の適用コア（MigrationApplier。設計PR②）
  await FirstSetupChecks.RunAsync(); // 初回設定のWeb化 PR①：起動判定と初期化待ちホスト（作成操作なし）
  await FirstSetupCodeChecks.RunAsync(); // 初回設定のWeb化 PR②：一回限りのコードと限定セッション
+ await FirstSetupStorageChecks.RunAsync(); // 初回設定のWeb化 PR③：DB・鍵の作成
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}

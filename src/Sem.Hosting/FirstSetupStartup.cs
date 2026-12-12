@@ -19,8 +19,9 @@ public sealed record FirstSetupPlan(FirstSetupPath Path, FirstSetupStage? Stage 
 }
 
 /// <summary>
-/// 初回設定のWeb化（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md）の PR①：起動判定（3.1）と、初期化待ちホストの lease 保持。<b>作成操作は持たない</b>
+/// 初回設定のWeb化（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md）の PR①：起動判定（3.1）と、初期化待ちホストの lease 保持。判定は<b>作成操作を持たない</b>
 /// （DB・鍵・利用者・SiteStates を作らない。作るのは段階Aで待機するための DB の親ディレクトリ〔0700〕と lease のファイルだけ。設計 3.3 の1）。
+/// PR③で、検証済み限定セッションからの明示の操作に限り <see cref="CreateStorageAsync"/>（CLI と同じ初期化器）を足した。利用者・SiteStates は引き続き作らない。
 /// 明示の実認証モードの起動時だけ使う（demoでは呼ばない）。判定はどれも読み取り専用：
 /// <list type="bullet">
 /// <item>DBが無い：<c>init-storage --check</c> と同じ前提検査（<see cref="ProductStorageInitializer.InitializeAsync"/> の <c>checkOnly</c>）が通れば段階A、拒否なら拒否語つきで起動拒否。</item>
@@ -45,8 +46,28 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
     public TimeProvider Clock => clock ?? TimeProvider.System;
     public bool WebDisabled => webDisabled;
 
-    /// <summary>検査用：root 判定の差し替え（製品は実プロセスで判定）。</summary>
+    /// <summary>検査用：root 判定の差し替え・失敗注入（製品は実プロセスで判定し、失敗注入なし）。</summary>
     internal StorageInitHooks? InitHooks { get; set; }
+
+    /// <summary>検査用：初期化待ちホストが lease を手放した直後（作成の直前）に呼ぶ口（割り込んだ CLI の模擬。製品は渡さない）。</summary>
+    internal Func<Task>? AfterLeaseReleased { get; set; }
+
+    /// <summary>
+    /// PR③：DB・鍵の作成（設計 3.3）。呼び出し側（初期化待ちホスト）が自分の lease を<b>手放してから</b>呼ぶ。CLI の <c>init-storage --confirm</c> と同じ
+    /// <see cref="ProductStorageInitializer.InitializeAsync"/>（<c>checkOnly: false</c>）で、lease の取り直し・前提検査のやり直し・作業領域・検証・鍵→DB の確定・巻き戻しはそちらが行う。
+    /// 結果の固定語（拒否語・段階名・スナップショットID）は形式を確かめ、外れたら総称にする（パス・例外本文を持たない）。
+    /// </summary>
+    public async Task<StorageInitResult> CreateStorageAsync(CancellationToken ct = default)
+    {
+        if (!OperatingSystem.IsLinux() || webDisabled) return new(StorageInitOutcome.Rejected, Reason: "unsupported-platform");
+        if (AfterLeaseReleased is { } hook) await hook();
+        var r = await ProductStorageInitializer.InitializeAsync(product, InitHooks, checkOnly: false, ct);
+        return r with {
+            Reason = r.Reason is null ? null : Word(r.Reason),
+            Stage = r.Stage is null ? null : Word(r.Stage),
+            SnapshotId = r.SnapshotId is { Length: > 0 and <= 80 } id && id.All(ch => ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-') ? id : null,
+        };
+    }
 
     /// <summary>
     /// <c>SEM_SETUP_WEB</c>（秘密でない設定値）を読む。未設定・空＝有効（QSETUP1）、<c>disabled</c>＝無効。それ以外の値は打ち間違いで有効のまま公開しないよう、
