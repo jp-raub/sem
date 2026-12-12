@@ -136,4 +136,11 @@ assert _startup.count('RunAsync(') == 1 and 'RunAsync(MigrationTrigger.Auto' in 
 assert all(w not in _startup for w in ('SqliteStorageInitializer', 'Migrate', 'EnsureCreated', 'ReadWriteCreate', 'LoadEmbedded'))
 assert all(w not in program for w in ('MigrationApplier', 'MigrationTrigger', 'Migrate', 'EnsureCreated', 'LedgerOverride'))
 assert program.index('MaintenanceHost.RunStartupAsync(') < program.index('product is null ? null : await ProductStorage.OpenAsync(product)')
+# 初回設定のWeb化 PR①（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1）：段階A（DBなし）は migration判定の前、段階B（管理者なし）は migration判定の後・ストレージを開く前。
+# 判定・初期化待ちホストは作成操作を持たない（初期化器の本実行・特権アカウントの作成・DBの作成を呼ばない。PR③④で追加する）。
+_first = (root / 'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
+_first_host = (root / 'src/Sem.Web/Runtime/FirstSetupHost.cs').read_text()
+assert program.index('firstSetup.PlanBeforeMigrationAsync()') < program.index('MaintenanceHost.RunStartupAsync(') < program.index('firstSetup.PlanAfterMigrationAsync()') < program.index('product is null ? null : await ProductStorage.OpenAsync(product)')
+assert 'checkOnly: true' in _first and _first.count('InitializeAsync(') == 1 and 'SqliteOpenMode.ReadOnly' in _first
+assert all(w not in _first + _first_host for w in ('PrivilegedSetupOperator', 'IssueAsync', 'ReadWriteCreate', 'EnsureCreated', 'Migrate', 'SqliteStorageInitializer', 'MapPost'))
 print('保存基盤: 81モデル・49有効migration・保存ファイル103件を保持。migration分類台帳49件（全件manual・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')

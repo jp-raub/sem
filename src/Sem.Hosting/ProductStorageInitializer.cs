@@ -164,6 +164,13 @@ public static class ProductStorageInitializer
         return Precheck(settings, data, keys, backup, root);
     }
 
+    /// <summary>初期化待ちホスト（<see cref="FirstSetupStartup"/>）が自分の lease を持った後にやり直す前提検査（TOCTOU の吸収）。何も作らない。lease の判定はしない。</summary>
+    internal static string? PrecheckHeld(ProductSettings settings, StorageInitHooks? hooks = null)
+    {
+        var root = hooks?.TreatAsRoot ?? (Environment.IsPrivilegedProcess || Environment.UserName == "root");
+        return Precheck(settings, Path.GetDirectoryName(settings.Database)!, settings.Authentication.KeysDirectory, settings.BackupDirectory, root);
+    }
+
     static StorageInitResult Reject(string reason) => new(StorageInitOutcome.Rejected, Reason: reason);
     static Task Fault(StorageInitHooks? hooks, StorageInitStage stage) => hooks?.Fault?.Invoke(stage) ?? Task.CompletedTask;
 

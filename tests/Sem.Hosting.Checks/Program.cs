@@ -112,4 +112,5 @@ try {
  await InitStorageChecks.RunAsync(); // 運用者コマンド init-storage（新規インストール初期化）
  await BackupRunnerChecks.RunAsync(); // 日次バックアップの作成・検証部品（BackupRunner）
  await MigrationApplierChecks.RunAsync(); // migration自動適用の適用コア（MigrationApplier。設計PR②）
+ await FirstSetupChecks.RunAsync(); // 初回設定のWeb化 PR①：起動判定と初期化待ちホスト（作成操作なし）
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
