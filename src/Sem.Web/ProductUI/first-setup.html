@@ -1,0 +1,93 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>初期設定 — SEM</title>
+<!-- 初回設定のWeb化 PR⑤（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 7章）。初期化待ちホスト（FirstSetupHost）だけが配る1画面。採用mockに無い画面なので wwwroot ではなく ProductUI に置く。
+     段階（data-state）の切替・API呼び出しは first-setup-view.js が行い、サーバーの本文は表示せず固定語を日本語へ対応づけて textContent だけで描く。 -->
+<style>
+:root{color-scheme:light dark;--bg:#f4f7f3;--fg:#193a34;--panel:#fff;--line:#cad9d2;--accent:#176859;--on-accent:#fff;--note-bg:#eef5f1;--note-line:#2f7a68;--warn-bg:#fbf1e8;--warn-line:#a5541b;--field:#fff;--field-line:#6b8a80;--error:#b3261e;--focus:#f0a500}
+@media(prefers-color-scheme:dark){:root{--bg:#13221e;--fg:#e4ede8;--panel:#20322a;--line:#3a554a;--accent:#7cc7b2;--on-accent:#10201b;--note-bg:#1b2b25;--note-line:#7cc7b2;--warn-bg:#2d2219;--warn-line:#e3a06a;--field:#13221e;--field-line:#7d9a90;--error:#ffb4ab}}
+body{font:16px/1.7 system-ui,sans-serif;margin:0;background:var(--bg);color:var(--fg)}
+main{max-width:36rem;margin:2rem auto;padding:1rem}
+.panel{padding:1.25rem 1.5rem;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+h1{font-size:1.5rem;margin:0 0 .5rem;line-height:1.4}h2{font-size:1.15rem;margin:0 0 .5rem;line-height:1.4}
+p{margin:.5rem 0;overflow-wrap:anywhere}[hidden]{display:none!important}
+.note{padding:.75rem 1rem;border-left:4px solid var(--note-line);background:var(--note-bg)}.warn{border-left-color:var(--warn-line);background:var(--warn-bg)}
+#fs-live{font-weight:bold;margin:.75rem 0}#fs-live:empty{margin:0}
+label{display:block;font-weight:bold;margin:.75rem 0 .25rem}
+input{font:inherit;width:100%;max-width:26rem;box-sizing:border-box;padding:.5rem .6rem;border:1px solid var(--field-line);border-radius:8px;background:var(--field);color:inherit}
+input[aria-invalid=true]{border-color:var(--error)}
+#fs-code{font-family:ui-monospace,monospace;letter-spacing:.08em}
+button{font:inherit;margin:.75rem .5rem 0 0;padding:.55rem 1.1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer}
+button.secondary{background:transparent;color:var(--fg);border-color:var(--field-line)}
+button[disabled]{opacity:.55;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.error{color:var(--error);font-weight:bold;margin:.5rem 0 1rem}.error:empty{margin:0}
+.hint{font-size:.9rem;opacity:.85}
+@media(max-width:480px){main{margin:0;padding:.5rem}.panel{padding:1rem}button{width:100%;margin-right:0}}
+</style></head>
+<body><main data-state="loading"><section class="panel" aria-labelledby="fs-title">
+<h1 id="fs-title">SEM の初期設定</h1>
+<p id="fs-live" role="status" aria-live="polite">状態を確認しています…</p>
+<p id="fs-error" class="error" role="alert"></p>
+
+<div data-panel="code" hidden>
+<p>このサーバーはまだ初期設定されていません。サーバーの起動ログ（<code>docker logs</code>）に表示された初期設定コードを入力してください。</p>
+<form id="fs-code-form" novalidate>
+<label for="fs-code">初期設定コード</label>
+<input id="fs-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="fs-code-hint fs-error" required>
+<p id="fs-code-hint" class="hint">コードは30分で無効になります。無効になった場合は「新しいコードを発行」を押し、起動ログの新しいコードを使ってください。</p>
+<button id="fs-code-submit" type="submit">確認する</button><button id="fs-renew" type="button" class="secondary">新しいコードを発行</button>
+</form>
+</div>
+
+<div data-panel="busy-elsewhere" hidden>
+<p class="note warn">別のブラウザーで初期設定が進行中です。心当たりがない場合は、サーバーを停止して管理者に連絡してください。</p>
+<button id="fs-recheck" type="button" class="secondary">状態を確認し直す</button>
+</div>
+
+<div data-panel="storage" hidden>
+<h2 tabindex="-1">データベースと暗号鍵の作成</h2>
+<p>コードを確認しました。データベースと暗号鍵を作成します。</p>
+<p class="note">作成先はサーバーの設定で決まっています。この画面では変更できません。</p>
+<button id="fs-storage-run" type="button">作成する</button>
+</div>
+
+<div data-panel="applying" hidden>
+<h2 tabindex="-1">作成しています</h2>
+<p>作成しています。画面を閉じずにお待ちください。</p>
+</div>
+
+<div data-panel="failed" hidden>
+<h2 tabindex="-1">作成に失敗しました</h2>
+<p id="fs-failed-text"></p>
+<button id="fs-storage-retry" type="button">もう一度試す</button>
+</div>
+
+<div data-panel="stopped" hidden>
+<h2 tabindex="-1">作成を完了できませんでした</h2>
+<p class="note warn">作成を完了できませんでした。サーバーの運用者がログの <code>SEM_SETUP_STORAGE</code> の行を確認してください。この画面からはこれ以上進められません。</p>
+</div>
+
+<div data-panel="admin" hidden>
+<h2 tabindex="-1">最初の管理者を登録します</h2>
+<form id="fs-admin-form" novalidate>
+<label for="fs-email">メールアドレス</label>
+<input id="fs-email" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="fs-admin-hint fs-error" required>
+<label for="fs-name">表示名</label>
+<input id="fs-name" name="displayName" type="text" autocomplete="name" maxlength="60" aria-describedby="fs-error" required>
+<p id="fs-admin-hint" class="hint">このアドレスの所有を確認します。メール送信が設定されていない場合は、続けてこのブラウザーでパスキーを登録します。</p>
+<button id="fs-admin-submit" type="submit">登録を始める</button>
+</form>
+</div>
+
+<div data-panel="mail-sent" hidden>
+<h2 tabindex="-1">確認メールを送りました</h2>
+<p>確認メールを送りました。届いたメールのリンクを開き、最初のパスキーを登録してください。この画面は閉じて構いません。</p>
+</div>
+
+<div data-panel="handoff" hidden>
+<h2 tabindex="-1">パスキーの登録へ進みます</h2>
+<p>サーバーを通常の状態で起動し直しています…準備ができたら、パスキーの登録画面へ自動で移動します。</p>
+<button id="fs-handoff-go" type="button" class="secondary" hidden>パスキーの登録へ進む</button>
+</div>
+<noscript><p>この画面の表示には JavaScript が必要です。</p></noscript>
+</section></main>
+<script src="/assets/first-setup-view.js"></script></body></html>

@@ -256,6 +256,17 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertLess(self.job_focused.index('dotnet publish tests/Sem.Hosting.Checks'), self.job_focused.index('run: node scripts/migration-web-browser.cjs'))
         self.assertEqual(self.job.count('SEM_FOCUSED_MIGRATION_WEB'), 1)
 
+    def test_first_setup_screen_stage_bounded(self):
+        # 初回設定の画面（FIRST-SETUP-WEB-DESIGN PR⑤）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実製品ホストを合成の空の一時配置で起動する（合成ホストの発行物は使わない）。
+        stage = self.job_focused.split('      - name: 初回設定の画面（', 1)[1].split('      - name: ', 1)[0]
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn("SEM_FOCUSED_FIRST_SETUP: '1'", stage)
+        self.assertIn('SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll', stage)
+        self.assertIn('run: node scripts/first-setup-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(self.job.count('SEM_FOCUSED_FIRST_SETUP'), 1)
+        self.assertEqual(self.job.count('run: node scripts/first-setup-browser.cjs'), 1)
+
     def test_focused_backup_screen_stage_bounded(self):
         # 日次バックアップの管理画面（PR6）も acceptance-browser-focused の専用stepで実行し、個別の上限（4分。実測は約85秒で、読取の流量待ちを含む）を持つ。時刻設定は実サーバー・合成DBへ保存し、手動実行は応答の注入で確かめる（実バックアップは作らない）。
         stage = self.job_focused.split("      - name: 日次バックアップの管理画面", 1)[1].split('      - name: ', 1)[0]

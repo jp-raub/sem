@@ -22,7 +22,7 @@ namespace Sem.Web.Runtime;
 /// （段階A：DBなしで配置が空／段階B：DBはあるが管理者なし）のときだけ立てる最小のWebホスト。メンテナンスホスト（<see cref="MaintenanceHost"/>）と同じく
 /// 通常のサービス登録（認証・業務API・ワーカー）をせず、待機中は lease を保持する（運用者コマンドは busy）。
 /// PR①＝骨組み、PR②＝一回限りのコード（<see cref="FirstSetupGate"/>）と検証済み限定セッション、PR③＝DB・鍵の作成（<see cref="FirstSetupStorage"/>）、
-/// <b>PR④＝初期管理者の作成と、同じプロセスでの通常起動への移行</b>。専用画面（PR⑤）は持たない。
+/// <b>PR④＝初期管理者の作成と、同じプロセスでの通常起動への移行</b>。専用画面（PR⑤）は <c>ProductUI/first-setup.html</c>・<c>first-setup-view.js</c> を公開Originの HTTPS にだけ配る。
 /// <list type="bullet">
 /// <item><c>GET /api/first-setup/state</c>：<c>{"stage":…}</c>。セッション前は <c>code</c>、他のブラウザーが保持中は <c>busy-elsewhere</c>、
 /// この要求のセッションが有効なら段階語（<c>storage</c>／<c>admin</c>）＝限定セッションの有無。</item>
@@ -40,7 +40,7 @@ namespace Sem.Web.Runtime;
 /// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
 /// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。作成中の <c>/health/ready</c> は <c>setup-applying</c>、停止状態は <c>setup-failed</c>。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
 /// <b>プロセス内の一時鍵</b>（ディスクへ書かない Data Protection）で保護する。<c>/health/ready</c> は 503 <c>{"status":"setup-pending"}</c>、
-/// それ以外の <c>/api/**</c>・他メソッドは 503 <c>{"reason":"maintenance"}</c>、画面は汎用の固定文1枚（専用画面は PR⑤）。
+/// それ以外の <c>/api/**</c>・他メソッドは 503 <c>{"reason":"maintenance"}</c>、画面は <c>first-setup.html</c>（503・Retry-After）とそのscript（200）。ファイルが無い・平文HTTPでは汎用の固定文1枚。
 /// 初期化済みの配置ではこのホストを立てないので、<c>/api/first-setup/*</c> は存在しない。拒否は <c>SEM_SETUP_UNAVAILABLE reason=&lt;語&gt;</c> を1行加えて従来どおり
 /// <c>SEM_PRODUCT_STARTUP_REJECTED</c>。製品の Program.cs と合成の検査（tests/Sem.Hosting.Checks の FirstSetupChecks.cs・FirstSetupCodeChecks.cs）が同じソースを使う。
 /// </summary>
@@ -55,6 +55,10 @@ internal static class FirstSetupHost
     public const string SessionCookie = "__Host-SEM-FirstSetup";
     public const string CsrfCookie = "__Host-SEM-FirstSetup-CSRF";
     public const int BodyLimit = 1024;
+    public const string ScriptRoute = "/assets/first-setup-view.js";
+    /// <summary>画面（PR⑤）のCSP（設計 4.6）。保留画面（<see cref="MaintenanceHost.ContentSecurityPolicy"/>）に同一オリジンのscriptと通信だけを足す。</summary>
+    public const string ScreenContentSecurityPolicy = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    static readonly string UiDirectory = Path.Combine(AppContext.BaseDirectory, "ProductUI");
     const string BindingItem = "sem-first-setup-binding";
     static readonly UTF8Encoding StrictUtf8 = new(false, true);
     static readonly Regex Hex32 = new("\\A[0-9a-f]{32}\\z", RegexOptions.CultureInvariant);
@@ -234,6 +238,16 @@ internal static class FirstSetupHost
             c.Response.Headers.RetryAfter = MaintenanceHost.RetryAfterSeconds;
             if (c.Request.Path.StartsWithSegments("/api") || !(HttpMethods.IsGet(c.Request.Method) || HttpMethods.IsHead(c.Request.Method))) {
                 await c.Response.WriteAsJsonAsync(new { reason = "maintenance" });
+                return;
+            }
+            // 画面（PR⑤）：公開Originの HTTPS だけ first-setup.html とそのscript。ファイルが無い・平文HTTPの直接アクセスは汎用の固定文（存在を示さない）。
+            var script = c.Request.Path.Equals(ScriptRoute, StringComparison.Ordinal);
+            var file = Path.Combine(UiDirectory, script ? "first-setup-view.js" : "first-setup.html");
+            if (SameOrigin(c.Request, settings.PublicOrigin) && File.Exists(file)) {
+                c.Response.Headers["Content-Security-Policy"] = ScreenContentSecurityPolicy;
+                if (script) { c.Response.StatusCode = StatusCodes.Status200OK; c.Response.Headers.Remove("Retry-After"); }
+                c.Response.ContentType = script ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8";
+                await c.Response.SendFileAsync(file);
                 return;
             }
             c.Response.ContentType = "text/html; charset=utf-8";

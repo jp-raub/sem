@@ -447,6 +447,13 @@ jobs:
           SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll
           SEM_FOCUSED_MIGRATION_WEB: '1'
         run: node scripts/migration-web-browser.cjs
+      - name: 初回設定の画面（設計7章。実製品ホストを合成の空の一時配置で起動し、標準エラーの合成コードで：誤りコード・試行制限・別のブラウザー（busy-elsewhere）・正しいコード→DB・鍵の作成（失敗・停止の表示は応答の注入）→管理者の入力（形式誤り→メール未設定の経路）→同じプロセスで通常起動→既存の #/account/setup へ引き継ぎ（トークンはURLから消える）→メール送信設定の段階。幅320〜1440×明暗・コード／メール／トークンを画面外へ残さない）を合成配置・合成HTTPSで確認（SMTPを伴う最初のパスキー登録・実DB・実volume・実機・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_FOCUSED_FIRST_SETUP: '1'
+        run: node scripts/first-setup-browser.cjs
 
   acceptance-browser-progress:
     runs-on: ubuntu-24.04

@@ -307,9 +307,15 @@ static class FirstSetupChecks
             Check((await h.Send(HttpMethod.Get, "/health/live", https: false)).Status == 200, "/health/live は 200");
             Check((await h.Send(HttpMethod.Get, "/api/version", https: false)).Status == 200, "/api/version は既存どおり");
             var page = await h.Send(HttpMethod.Get, "/");
-            Check(page.Status == 503 && page.ContentType == "text/html" && page.Body == MaintenanceHost.Page && page.RetryAfter == MaintenanceHost.RetryAfterSeconds && page.Csp == MaintenanceHost.ContentSecurityPolicy,
-                "GET / は汎用の固定文（503・Retry-After・CSP。未初期化であること・パスを出さない）");
-            Check((await h.Send(HttpMethod.Get, "/account/setup")).Body == MaintenanceHost.Page, "他の画面GETも汎用の固定文");
+            var screen = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ProductUI", "first-setup.html"));
+            Check(page.Status == 503 && page.ContentType == "text/html" && page.Body == screen && page.RetryAfter == MaintenanceHost.RetryAfterSeconds && page.Csp == FirstSetupHost.ScreenContentSecurityPolicy,
+                "GET / は初期設定の画面（503・Retry-After・CSP。コード・未初期化の詳細・パスを出さない）");
+            Check((await h.Send(HttpMethod.Get, "/account/setup")).Body == screen, "他の画面GETも同じ画面");
+            var view = await h.Send(HttpMethod.Get, FirstSetupHost.ScriptRoute);
+            Check(view.Status == 200 && view.ContentType == "text/javascript" && view.Body == File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ProductUI", "first-setup-view.js")) && view.Csp == FirstSetupHost.ScreenContentSecurityPolicy,
+                "GET /assets/first-setup-view.js は画面のscript（200）");
+            var plain = await h.Send(HttpMethod.Get, "/", https: false);
+            Check(plain.Status == 503 && plain.Body == MaintenanceHost.Page && plain.Csp == MaintenanceHost.ContentSecurityPolicy, "平文HTTPの直接アクセスには画面を配らず、汎用の固定文のまま");
             var state = await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute);
             Check(state.Status == 200 && state.Body == "{\"stage\":\"code\"}", "GET /api/first-setup/state は段階語だけ（セッション前は code）");
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute, https: false)).Status == 404, "state：平文HTTP（直接の接続）には存在を示さない（404）");
