@@ -23,6 +23,10 @@ assert 'run: node scripts/authentication-native-browser.cjs' in workflow
 assert "if: steps.auth-scope.outputs.storage != 'false'" in workflow
 assert 'SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll' in workflow
 assert 'AddSemNativeAuthentication' in (root/'src/Sem.Authentication/AuthenticationPipeline.cs').read_text()
+# 信頼プロキシ（単体IP／CIDR）の転送ヘッダー設定は共通ヘルパーだけが行う（製品・メンテナンスホストで重複させない）。
+assert all('TrustedProxyList.Apply(o, settings)' in (root/p).read_text() for p in ('src/Sem.Authentication/AuthenticationPipeline.cs','src/Sem.Web/Runtime/MaintenanceAdmin.cs'))
+assert [s.name for s in (root/'src').rglob('*.cs') if 'KnownProxies.Add' in s.read_text() or 'KnownIPNetworks.Add' in s.read_text()]==['TrustedProxyList.cs']
+assert 'TrustedProxyList.Parse(raw)' in settings and 'IPAddress.Parse' not in settings
 assert not (root/'README.md').exists()
 assert 'run: node scripts/product-authentication-browser.cjs' in workflow
 # 招待登録API（WP02）。製品ホストへは認証モードの配線（MapSemNativeAuthentication）だけで入り、demoでは登録されない。

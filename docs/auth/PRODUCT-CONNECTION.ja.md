@@ -19,7 +19,7 @@
 |`SEM_AUTH_DATABASE`|既存SQLiteファイルの絶対パス。存在しないDBを自動作成しない。新規作成は運用者の `init-storage` だけ（[INIT-STORAGE.ja.md](INIT-STORAGE.ja.md)）。起動時は自動作成しない|
 |`SEM_AUTH_KEYS_DIRECTORY`|既存Data Protection鍵の絶対directory。空・不正XML・外部実体参照・リンクを拒否。新規作成は運用者の `init-storage` だけ。起動時は自動作成しない|
 |`SEM_AUTH_BACKUP_DIRECTORY`|事前作成した別保全directoryの絶対パス。DB／鍵との包含・重複やリンクを拒否。新規インストールでは運用者の `init-storage` が用意する。起動時は自動作成しない|
-|`SEM_AUTH_TRUSTED_PROXIES`|任意。カンマ区切りIP。未指定は転送を一切信頼せず直接TLSだけ。明示IPだけ1段のHTTPS転送を信頼|
+|`SEM_AUTH_TRUSTED_PROXIES`|任意。カンマ区切りのIPまたはCIDR（例 `172.18.0.0/16`・`fd00::/8`）。未指定は転送を一切信頼せず直接TLSだけ。明示したIP・範囲からだけ1段のHTTPS転送を信頼。/8 より広い範囲（/0〜/7）・ホストビットが立ったCIDR・不正なプレフィックス長・空要素・重複は設定エラー|
 
 配置値の自動設定・既存volumeの自動探索・旧データの初期化・本番用アカウント生成は行わない。Linuxの協調単一writerを前提とする。旧アプリ／worker／保守処理は停止し、同じ `sem.runtime.lock` を使用する必要がある。非協調プロセスの停止や全replicaの排他を、このleaseが証明するわけではない。
 

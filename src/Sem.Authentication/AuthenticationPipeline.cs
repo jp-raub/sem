@@ -68,12 +68,7 @@ public static class AuthenticationPipeline
         services.AddScoped<MailSettingsService>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
-        services.Configure<ForwardedHeadersOptions>(o => {
-            o.ForwardedHeaders = settings.TrustedProxies.Count == 0 ? ForwardedHeaders.None : ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            o.ForwardLimit = 1;
-            o.KnownIPNetworks.Clear(); o.KnownProxies.Clear();
-            foreach (var proxy in settings.TrustedProxies) o.KnownProxies.Add(proxy);
-        });
+        services.Configure<ForwardedHeadersOptions>(o => TrustedProxyList.Apply(o, settings));
         services.AddAuthentication(o => {
             o.DefaultScheme = IdentityConstants.ApplicationScheme;
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;

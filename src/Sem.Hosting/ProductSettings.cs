@@ -1,4 +1,3 @@
-using System.Net;
 using Sem.Authentication;
 using Sem.Authentication.Mail;
 namespace Sem.Hosting;
@@ -25,9 +24,9 @@ public sealed record ProductSettings(string Database, string BackupDirectory, Au
             var db = Absolute("SEM_AUTH_DATABASE");
             var backup = Absolute("SEM_AUTH_BACKUP_DIRECTORY");
             var keys = Absolute("SEM_AUTH_KEYS_DIRECTORY");
-            var proxies = env("SEM_AUTH_TRUSTED_PROXIES") is { Length: > 0 } raw
-                ? raw.Split(',').Select(v => IPAddress.Parse(v.Trim())).ToArray() : [];
-            var auth = new AuthenticationSettings(Required("SEM_AUTH_ORIGIN"), keys, proxies);
+            var (proxies, networks) = env("SEM_AUTH_TRUSTED_PROXIES") is { Length: > 0 } raw
+                ? TrustedProxyList.Parse(raw) : ([], []);
+            var auth = new AuthenticationSettings(Required("SEM_AUTH_ORIGIN"), keys, proxies, networks);
             var data = Path.GetDirectoryName(db)!;
             bool Within(string a, string b) => a == b || a.StartsWith(b.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
             if (data == Path.GetPathRoot(data) || keys == Path.GetPathRoot(keys) || backup == Path.GetPathRoot(backup) ||

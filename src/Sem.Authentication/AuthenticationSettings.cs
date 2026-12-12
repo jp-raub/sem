@@ -8,7 +8,9 @@ public sealed class AuthenticationSettings
     public string RelyingPartyId { get; }
     public string KeysDirectory { get; }
     public IReadOnlyList<IPAddress> TrustedProxies { get; }
-    public AuthenticationSettings(string publicOrigin, string keysDirectory, IEnumerable<IPAddress>? trustedProxies = null)
+    /// <summary>信頼するプロキシのCIDR範囲（<see cref="TrustedProxyList"/> で過大範囲・ホストビット・重複を拒否済み）。</summary>
+    public IReadOnlyList<IPNetwork> TrustedNetworks { get; }
+    public AuthenticationSettings(string publicOrigin, string keysDirectory, IEnumerable<IPAddress>? trustedProxies = null, IEnumerable<IPNetwork>? trustedNetworks = null)
     {
         if (string.IsNullOrWhiteSpace(publicOrigin) || publicOrigin.Any(char.IsWhiteSpace) ||
             publicOrigin.Any(char.IsControl) || publicOrigin.Contains('?') || publicOrigin.Contains('#') ||
@@ -21,6 +23,10 @@ public sealed class AuthenticationSettings
         PublicOrigin = uri.GetLeftPart(UriPartial.Authority);
         RelyingPartyId = uri.Host;
         KeysDirectory = Path.GetFullPath(keysDirectory);
-        TrustedProxies = Array.AsReadOnly((trustedProxies ?? []).ToArray());
+        var proxies = (trustedProxies ?? []).ToArray();
+        var networks = (trustedNetworks ?? []).ToArray();
+        TrustedProxyList.Validate(proxies, networks);
+        TrustedProxies = Array.AsReadOnly(proxies);
+        TrustedNetworks = Array.AsReadOnly(networks);
     }
 }

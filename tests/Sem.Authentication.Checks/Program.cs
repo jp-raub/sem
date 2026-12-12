@@ -37,6 +37,41 @@ using(var proxyProvider=proxies.BuildServiceProvider()){
  var p=proxyProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
  Check(p.KnownProxies.SequenceEqual(new[]{IPAddress.Loopback}) && p.KnownIPNetworks.Count==0 && p.ForwardLimit==1,"信頼プロキシ限定・一段");
 }
+// 信頼プロキシのCIDR（TrustedProxyList）。単体IPはKnownProxies、CIDRはKnownIPNetworksへ。診断は固定語だけ。
+{
+ var (single,singleNets)=TrustedProxyList.Parse("192.0.2.10");
+ Check(single.SequenceEqual(new[]{IPAddress.Parse("192.0.2.10")}) && singleNets.Count==0,"信頼プロキシ：単体IP");
+ var (cidrIps,cidrNets)=TrustedProxyList.Parse("172.18.0.0/16");
+ Check(cidrIps.Count==0 && cidrNets.SequenceEqual(new[]{System.Net.IPNetwork.Parse("172.18.0.0/16")}),"信頼プロキシ：CIDR");
+ var (mixIps,mixNets)=TrustedProxyList.Parse(" 192.0.2.10 , 10.0.0.0/8,fd00::/8, 2001:db8::1 ,2001:db8:1::/48");
+ Check(mixIps.SequenceEqual(new[]{IPAddress.Parse("192.0.2.10"),IPAddress.Parse("2001:db8::1")}) &&
+  mixNets.SequenceEqual(new[]{System.Net.IPNetwork.Parse("10.0.0.0/8"),System.Net.IPNetwork.Parse("fd00::/8"),System.Net.IPNetwork.Parse("2001:db8:1::/48")}),"信頼プロキシ：混在・IPv6");
+ Check(TrustedProxyList.Parse("192.0.2.10/32").Networks.Single().PrefixLength==32 && TrustedProxyList.Parse("2001:db8::1/128").Networks.Single().PrefixLength==128,"信頼プロキシ：最長プレフィックス");
+ foreach(var bad in new[]{"0.0.0.0/0","2.0.0.0/7","::/0","fc00::/7","2000::/3","10.0.0.1/8","172.18.0.1/16","fd00::1/8","10.0.0.0/33","2001:db8::/129","10.0.0.0/","10.0.0.0/-1","10.0.0.0/+8","10.0.0.0/ 8","10.0.0.0/8/8","10.0.0.0/abc","10.0.0.0/0008","/8","fe80::%1/64","","192.0.2.10,","192.0.2.10,,10.0.0.0/8"," , ","192.0.2.10,192.0.2.10","10.0.0.0/8,10.0.0.0/8","fd00::/8,FD00::/8","not-ip","not-ip/8"}){
+  var rejectedProxy=false;
+  try{TrustedProxyList.Parse(bad);}catch(ArgumentException e){rejectedProxy=e.Message==TrustedProxyList.InvalidDiagnostic;}
+  Check(rejectedProxy,"信頼プロキシ拒否・固定語 ["+bad+"]");
+ }
+ var ctorRejected=0;
+ foreach(var (ips,nets) in new (IPAddress[],System.Net.IPNetwork[])[]{([], [new System.Net.IPNetwork(IPAddress.Any,0)]),([], [new System.Net.IPNetwork(IPAddress.IPv6Any,7)]),([IPAddress.Loopback,IPAddress.Loopback],[]),([], [System.Net.IPNetwork.Parse("10.0.0.0/8"),System.Net.IPNetwork.Parse("10.0.0.0/8")])})
+  try{new AuthenticationSettings(settings.PublicOrigin,dir,ips,nets);}catch(ArgumentException e) when (e.Message==TrustedProxyList.InvalidDiagnostic){ctorRejected++;}
+ Check(ctorRejected==4,"AuthenticationSettings も過大範囲・重複を拒否");
+ var cidrServices=new ServiceCollection();cidrServices.AddLogging();
+ cidrServices.AddSemNativeAuthentication(new AuthenticationSettings(settings.PublicOrigin,dir,mixIps,mixNets));
+ using(var cidrProvider=cidrServices.BuildServiceProvider()){
+  var c=cidrProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
+  Check(c.KnownProxies.SequenceEqual(mixIps) && c.KnownIPNetworks.SequenceEqual(mixNets) && c.ForwardLimit==1 &&
+   c.ForwardedHeaders==(ForwardedHeaders.XForwardedFor|ForwardedHeaders.XForwardedProto),"信頼プロキシ適用：KnownProxies／KnownIPNetworks・一段");
+ }
+ var netOnly=new ServiceCollection();netOnly.AddLogging();
+ netOnly.AddSemNativeAuthentication(new AuthenticationSettings(settings.PublicOrigin,dir,null,cidrNets));
+ using(var netProvider=netOnly.BuildServiceProvider()){
+  var n=netProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
+  Check(n.KnownProxies.Count==0 && n.KnownIPNetworks.SequenceEqual(cidrNets) && n.ForwardLimit==1 && n.ForwardedHeaders!=ForwardedHeaders.None,"CIDRだけでも転送を信頼（既定のloopbackは残さない）");
+ }
+ var direct=new ForwardedHeadersOptions();TrustedProxyList.Apply(direct,new AuthenticationSettings(settings.PublicOrigin,dir));
+ Check(direct.ForwardedHeaders==ForwardedHeaders.None && direct.KnownProxies.Count==0 && direct.KnownIPNetworks.Count==0 && direct.ForwardLimit==1,"未指定は既定のloopbackも含め一切信頼しない");
+}
 var cookie=provider.GetRequiredService<IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
 Check(cookie.Cookie.Name=="__Host-SEM-Auth" && cookie.Cookie.HttpOnly && cookie.Cookie.SecurePolicy==Microsoft.AspNetCore.Http.CookieSecurePolicy.Always && cookie.Cookie.Path=="/","旧Cookie名・安全属性互換");
 Check(provider.GetRequiredService<IOptions<Microsoft.AspNetCore.DataProtection.DataProtectionOptions>>().Value.ApplicationDiscriminator=="SEM.ExternalTest","旧Data Protection用途分離名互換");
