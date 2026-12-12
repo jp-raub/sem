@@ -15,6 +15,8 @@ assert(['127.0.0.1','localhost','[::1]'].includes(new URL(base).hostname),'隔�
   assert.equal(baseline.cases.length,72);
   for(const actor of ['guest','u1','u2','u3']){
    const context=await browser.newContext();
+   // 基準は2026-10-26に採取。mockの局面は現在日時で変わる（開催日当日に見出しが増える）ため、時計を固定して実日付に依存させない。
+   await context.clock.setFixedTime(new Date('2026-10-26T09:00:00+09:00'));
    try{
     const page=await context.newPage();
     page.on('pageerror',error=>errors.push({actor,message:error.message}));
