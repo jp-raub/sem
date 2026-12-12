@@ -41,6 +41,8 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
     const UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
     public ProductSettings Product => product;
+    /// <summary>初期化待ちホストのコード・限定セッションの期限に使う時計（検査は偽の時計を注入する。PR②）。</summary>
+    public TimeProvider Clock => clock ?? TimeProvider.System;
     public bool WebDisabled => webDisabled;
 
     /// <summary>検査用：root 判定の差し替え（製品は実プロセスで判定）。</summary>

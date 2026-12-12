@@ -1,34 +1,61 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Sem.Authentication;
 using Sem.Hosting;
 
 namespace Sem.Web.Runtime;
 
 /// <summary>
-/// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1・3.2・8章、PR①）。明示の実認証モードで、配置が未初期化
+/// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1・3.2・4章・8章）。明示の実認証モードで、配置が未初期化
 /// （段階A：DBなしで配置が空／段階B：DBはあるが管理者なし）のときだけ立てる最小のWebホスト。メンテナンスホスト（<see cref="MaintenanceHost"/>）と同じく
 /// 通常のサービス登録（認証・業務API・ワーカー）をせず、待機中は lease を保持する（運用者コマンドは busy）。
-/// <b>PR①は骨組みだけで、作成操作・コード・限定セッションを持たない</b>（PR②〜④）。画面はメンテナンスホストと同じ汎用の固定文1枚（503）、
-/// <c>/health/ready</c> は 503 <c>{"status":"setup-pending"}</c>、<c>GET /api/first-setup/state</c> は HTTPS・公開Originの Host の要求にだけ
-/// <c>{"stage":"code"}</c>（セッション前の段階語。設計 8章）を返し、それ以外の <c>/api/**</c>・他メソッドは 503 <c>{"reason":"maintenance"}</c>。
+/// PR①＝骨組み、<b>PR②＝一回限りのコード（<see cref="FirstSetupGate"/>）と検証済み限定セッション</b>。作成操作（DB・鍵＝PR③、管理者＝PR④）と専用画面（PR⑤）は持たない。
+/// <list type="bullet">
+/// <item><c>GET /api/first-setup/state</c>：<c>{"stage":…}</c>。セッション前は <c>code</c>、他のブラウザーが保持中は <c>busy-elsewhere</c>、
+/// この要求のセッションが有効なら段階語（<c>storage</c>／<c>admin</c>）＝限定セッションの有無。</item>
+/// <item><c>GET /api/first-setup/csrf</c>：セッション必須。<c>{"token":…}</c>（セッションに束縛した Antiforgery）。</item>
+/// <item><c>POST /api/first-setup/code</c>：<c>{"code":…}</c>。成功 204＋Cookie、失敗 400 <c>invalid-code</c>、429 <c>rate-limited</c>。</item>
+/// <item><c>POST /api/first-setup/code/renew</c>：<c>{}</c>。常に 202（発行したか・抑止したかを区別しない）。</item>
+/// </list>
+/// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
+/// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
+/// <b>プロセス内の一時鍵</b>（ディスクへ書かない Data Protection）で保護する。<c>/health/ready</c> は 503 <c>{"status":"setup-pending"}</c>、
+/// それ以外の <c>/api/**</c>・他メソッドは 503 <c>{"reason":"maintenance"}</c>、画面は汎用の固定文1枚（専用画面は PR⑤）。
 /// 初期化済みの配置ではこのホストを立てないので、<c>/api/first-setup/*</c> は存在しない。拒否は <c>SEM_SETUP_UNAVAILABLE reason=&lt;語&gt;</c> を1行加えて従来どおり
-/// <c>SEM_PRODUCT_STARTUP_REJECTED</c>。製品の Program.cs と合成の検査（tests/Sem.Hosting.Checks の FirstSetupChecks.cs）が同じソースを使う。
+/// <c>SEM_PRODUCT_STARTUP_REJECTED</c>。製品の Program.cs と合成の検査（tests/Sem.Hosting.Checks の FirstSetupChecks.cs・FirstSetupCodeChecks.cs）が同じソースを使う。
 /// </summary>
 internal static class FirstSetupHost
 {
     public const string StateRoute = "/api/first-setup/state";
+    public const string CsrfRoute = "/api/first-setup/csrf";
+    public const string CodeRoute = "/api/first-setup/code";
+    public const string RenewRoute = "/api/first-setup/code/renew";
+    public const string SessionCookie = "__Host-SEM-FirstSetup";
+    public const string CsrfCookie = "__Host-SEM-FirstSetup-CSRF";
+    public const int BodyLimit = 1024;
+    const string BindingItem = "sem-first-setup-binding";
+    static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     /// <summary>
     /// 判定（<paramref name="plan"/>）から初期化待ちホストの生存までを行う。戻り値が真なら次の起動処理へ進む（この判定が関与しない）。
     /// 偽なら終わる：起動を拒否した（<c>SEM_PRODUCT_STARTUP_REJECTED</c>・終了コード1）か、初期化待ちホストが停止要求で止まった（終了コード0）。
     /// </summary>
     /// <param name="stop">検査用：in-process の検査がホストを止める口（製品は渡さない。停止要求は SIGTERM など通常の経路）。</param>
-    public static async Task<bool> RunStartupAsync(string[] args, FirstSetupStartup startup, Func<Task<FirstSetupPlan>> plan, Func<string?, object> version, TextWriter error, CancellationToken stop = default)
+    /// <param name="routes">検査用：セッション必須の POST の境界（<see cref="SessionPost"/>）を使う経路を足す口（製品は渡さない。PR③④の作成操作が同じ境界を使う）。</param>
+    public static async Task<bool> RunStartupAsync(string[] args, FirstSetupStartup startup, Func<Task<FirstSetupPlan>> plan, Func<string?, object> version, TextWriter error,
+        CancellationToken stop = default, Action<WebApplication, SessionPost>? routes = null)
     {
         FirstSetupPlan first;
         try { first = await plan(); }
@@ -45,12 +72,14 @@ internal static class FirstSetupHost
             var again = startup.RecheckUnderLease(stage);
             if (again.Path == FirstSetupPath.NotApplicable) { lease.Dispose(); lease = null; return true; }
             if (again.Path == FirstSetupPath.Rejected) return Reject(error, again.Reason);
-            try { app = Build(args, startup.Product, version); await app.StartAsync(); }
+            var gate = new FirstSetupGate(startup.Clock, error);
+            try { app = Build(args, startup.Product, version, gate, again.StageWord, routes); await app.StartAsync(); }
             catch (Exception) { return Reject(error, null); }
             error.WriteLine("SEM_SETUP_WAITING stage=" + again.StageWord);
+            gate.Start(); // SEM_SETUP_CODE（コードを含む唯一の行）
             var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
             using var stopping = stop.Register(lifetime.StopApplication);
-            // PR①は作成操作を持たないので、停止要求まで lease を持ったまま待つだけ（再起動の繰り返しにしない。QSETUP10）。
+            // 作成操作（PR③④）はまだ無いので、停止要求まで lease を持ったまま待つだけ（再起動の繰り返しにしない。QSETUP10）。
             await app.WaitForShutdownAsync();
             return false;
         } finally {
@@ -66,20 +95,30 @@ internal static class FirstSetupHost
         error.WriteLine("SEM_PRODUCT_STARTUP_REJECTED"); Environment.ExitCode = 1; return false;
     }
 
-    static WebApplication Build(string[] args, ProductSettings product, Func<string?, object> version)
+    /// <summary>
+    /// セッション必須の POST の境界（設計 4.6）。<see cref="BoundaryAsync"/> の前半（404・413・415・403 origin・400 input）→限定セッション（無い・他のセッションは 403 <c>session</c>）
+    /// →<c>X-CSRF-TOKEN</c>＋Antiforgery（一時鍵・セッションに束縛。400 <c>csrf</c>）→厳格JSON（400 <c>input</c>）。応答を書いたら null。
+    /// </summary>
+    internal delegate Task<Dictionary<string, string>?> SessionPost(HttpContext c, string[] names);
+
+    static WebApplication Build(string[] args, ProductSettings product, Func<string?, object> version, FirstSetupGate gate, string stageWord, Action<WebApplication, SessionPost>? routes)
     {
         var builder = WebApplication.CreateBuilder(args);
         // 配置URL・DB／鍵パスを起動ログや例外へ出さない（製品の実認証モードと同じ）。
         builder.Logging.ClearProviders();
         var settings = product.Authentication;
-        // 信頼プロキシ1段だけの X-Forwarded-*（MaintenanceAdmin と同じ）。未設定なら接続そのもので判断する。
-        builder.Services.Configure<ForwardedHeadersOptions>(o => {
-            o.ForwardedHeaders = settings.TrustedProxies.Count == 0 ? ForwardedHeaders.None : ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            o.ForwardLimit = 1;
-            o.KnownIPNetworks.Clear(); o.KnownProxies.Clear();
-            foreach (var proxy in settings.TrustedProxies) o.KnownProxies.Add(proxy);
+        // 信頼プロキシ1段だけの X-Forwarded-*（製品・MaintenanceAdmin と共通の TrustedProxyList.Apply）。未設定なら接続そのもので判断する。
+        builder.Services.Configure<ForwardedHeadersOptions>(o => TrustedProxyList.Apply(o, settings));
+        // 製品の鍵はまだ無い（作るのは PR③）。限定セッションの Cookie と Antiforgery は、プロセス内の一時鍵（ディスクへ書かない）で保護する。
+        // アプリ名も製品と分け、この鍵で守った値が製品側で意味を持たないようにする。プロセスが落ちればセッションも消える（設計 3.4）。
+        builder.Services.AddDataProtection().SetApplicationName("Sem.FirstSetup").UseEphemeralDataProtectionProvider();
+        builder.Services.AddAntiforgery(o => {
+            o.HeaderName = "X-CSRF-TOKEN"; o.Cookie.Name = CsrfCookie;
+            o.Cookie.SecurePolicy = CookieSecurePolicy.Always; o.Cookie.HttpOnly = true; o.Cookie.Path = "/"; o.Cookie.SameSite = SameSiteMode.Strict;
         });
+        builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, SessionBinding>();
         var app = builder.Build();
+        var protector = app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("Sem.FirstSetup.Session");
         app.UseForwardedHeaders();
         app.Use(async (c, next) => {
             c.Response.Headers.CacheControl = "no-store";
@@ -92,11 +131,56 @@ internal static class FirstSetupHost
         app.MapGet("/health/live", () => Results.Json(new { status = "live" }));
         app.MapGet("/health/ready", (HttpContext c) => !Probe(c, out _) ? Results.BadRequest() : Results.Json(new { status = FirstSetupStartup.Pending }, statusCode: StatusCodes.Status503ServiceUnavailable));
         app.MapGet("/api/version", (HttpContext c) => Probe(c, out var p) ? Results.Json(version(p)) : Results.BadRequest());
-        // 状態（段階語だけ）。HTTPS かつ Host が公開Originの要求だけ（直接の http://…:8080 には存在を示さない。設計 4章）。
-        // PR①ではコードもセッションも無いので、セッション前の段階語 code だけを返す（busy-elsewhere 以降は PR②）。
-        app.MapGet(StateRoute, (HttpContext c) => {
-            if (!SameOrigin(c.Request, settings.PublicOrigin) || c.Request.QueryString.HasValue) return Results.NotFound();
-            return Results.Json(new { stage = "code" });
+
+        // 状態（段階語だけ）。セッションの有無は段階語で表す（storage／admin＝この要求のセッションが有効、busy-elsewhere＝他が保持、code＝セッション前）。
+        app.MapGet(StateRoute, Guard(async c => {
+            if (!SameOrigin(c.Request, settings.PublicOrigin) || c.Request.QueryString.HasValue) { NotFound(c); return; }
+            var stage = gate.Access(ReadSession(c, protector)) switch {
+                FirstSetupAccess.Verified => stageWord, FirstSetupAccess.BusyElsewhere => "busy-elsewhere", _ => "code",
+            };
+            await c.Response.WriteAsJsonAsync(new { stage });
+        }));
+        // CSRF トークン（セッション必須）。トークンはこのセッションに束縛する（SessionBinding）。
+        app.MapGet(CsrfRoute, Guard(async c => {
+            if (!SameOrigin(c.Request, settings.PublicOrigin)) { NotFound(c); return; }
+            if (c.Request.QueryString.HasValue) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; }
+            var session = ReadSession(c, protector);
+            if (gate.Access(session) != FirstSetupAccess.Verified) { await Code(c, StatusCodes.Status403Forbidden, "session"); return; }
+            c.Items[BindingItem] = Binding(session!);
+            var tokens = c.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(c);
+            await c.Response.WriteAsJsonAsync(new { token = tokens.RequestToken });
+        }));
+        // コードの照合（セッション前なので CSRF トークンを持てない。Origin完全一致・JSON限定・SameSite=Strict で守る。設計 4.6）。
+        app.MapPost(CodeRoute, Guard(async c => {
+            if (await BoundaryAsync(c, settings, ["code"]) is not { } values) return;
+            var client = Client(c);
+            switch (gate.Verify(values["code"], client, out var session)) {
+                case FirstSetupVerify.Accepted:
+                    c.Response.Cookies.Append(SessionCookie, protector.Protect(session!), new CookieOptions {
+                        Secure = true, HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true,
+                    });
+                    c.Response.StatusCode = StatusCodes.Status204NoContent;
+                    return;
+                case FirstSetupVerify.RateLimited: await Code(c, StatusCodes.Status429TooManyRequests, "rate-limited"); return;
+                default: await Code(c, StatusCodes.Status400BadRequest, "invalid-code"); return;
+            }
+        }));
+        // 新しいコードの発行（未認証で押せる）。発行したか・抑止したかを応答で区別しない（常に 202）。
+        app.MapPost(RenewRoute, Guard(async c => {
+            if (await BoundaryAsync(c, settings, []) is null) return;
+            gate.Renew();
+            c.Response.StatusCode = StatusCodes.Status202Accepted;
+        }));
+        // セッション必須の操作（DB・鍵の作成＝PR③、管理者の作成＝PR④）はまだ無い。境界だけを用意し、検査が同じ境界を通す経路を足せるようにする。
+        routes?.Invoke(app, async (c, names) => {
+            if (!await PreconditionsAsync(c, settings)) return null;
+            var session = ReadSession(c, protector);
+            if (gate.Access(session) != FirstSetupAccess.Verified) { await Code(c, StatusCodes.Status403Forbidden, "session"); return null; }
+            c.Items[BindingItem] = Binding(session!);
+            if (!c.Request.Headers.TryGetValue("X-CSRF-TOKEN", out var csrf) || csrf.Count != 1 || string.IsNullOrWhiteSpace(csrf[0])) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return null; }
+            try { await c.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(c); }
+            catch (AntiforgeryValidationException) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return null; }
+            return await JsonAsync(c, names);
         });
         // それ以外は全て 503（どのメソッドも）。APIは固定のJSON、画面はメンテナンスホストと同じ汎用の固定文1枚（未初期化であることも、パス・理由も出さない）。
         app.MapFallback("{*path}", async (HttpContext c) => {
@@ -112,8 +196,114 @@ internal static class FirstSetupHost
         return app;
     }
 
+    // 応答を書き始める前の想定外は 503 maintenance（汎用と同じ形）。例外本文は出さない。
+    static RequestDelegate Guard(Func<HttpContext, Task> handler) => async c => {
+        try { await handler(c); }
+        catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        catch (Exception) when (!c.Response.HasStarted) {
+            c.Response.Clear();
+            c.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            c.Response.Headers.RetryAfter = MaintenanceHost.RetryAfterSeconds;
+            c.Response.Headers.CacheControl = "no-store";
+            await c.Response.WriteAsJsonAsync(new { reason = "maintenance" });
+        }
+    };
+
+    static void NotFound(HttpContext c) => c.Response.StatusCode = StatusCodes.Status404NotFound;
+
+    static async Task Code(HttpContext c, int status, string code)
+    {
+        c.Response.StatusCode = status;
+        await c.Response.WriteAsJsonAsync(new { code });
+    }
+
     static bool SameOrigin(HttpRequest r, string origin) =>
         r.IsHttps && string.Equals("https://" + r.Host.ToUriComponent(), origin, StringComparison.OrdinalIgnoreCase);
+
+    // 流量計算だけに使う接続元（信頼プロキシ1段を適用した後）。ログ・応答へ出さない。
+    static string Client(HttpContext c)
+    {
+        var ip = c.Connection.RemoteIpAddress;
+        if (ip is null) return "-";
+        return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+    }
+
+    // Cookie（一時鍵で保護）からセッション値を取り出す。無い・複数・復号できないなら null。
+    static string? ReadSession(HttpContext c, IDataProtector protector)
+    {
+        var values = c.Request.Cookies.Keys.Count(k => k == SessionCookie);
+        if (values != 1 || c.Request.Cookies[SessionCookie] is not { Length: > 0 and <= 512 } raw) return null;
+        try { return protector.Unprotect(raw); }
+        catch (CryptographicException) { return null; }
+    }
+
+    static string Binding(string session) => Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes("sem-first-setup-csrf:" + session)));
+
+    /// <summary>Antiforgery のトークンを限定セッションへ束縛する（別のセッション・セッションなしのトークンは無効）。</summary>
+    sealed class SessionBinding : IAntiforgeryAdditionalDataProvider
+    {
+        public string GetAdditionalData(HttpContext context) => context.Items[BindingItem] as string ?? "";
+        public bool ValidateAdditionalData(HttpContext context, string additionalData) =>
+            context.Items[BindingItem] is string expected && expected.Length > 0 && additionalData is { Length: > 0 } &&
+            CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(additionalData));
+    }
+
+    // POST の境界検査（設計 4.6）：公開Originの HTTPS でなければ 404 → 本文上限（413）・JSON限定・圧縮拒否（415）→ Origin完全一致（403）→ クエリ（400）
+    // → 厳格JSON（項目名が names と完全一致・全て文字列・重複なし。400 input）。応答を書いたら null。
+    static async Task<Dictionary<string, string>?> BoundaryAsync(HttpContext c, AuthenticationSettings settings, string[] names) =>
+        await PreconditionsAsync(c, settings) ? await JsonAsync(c, names) : null;
+
+    static async Task<bool> PreconditionsAsync(HttpContext c, AuthenticationSettings settings)
+    {
+        if (!SameOrigin(c.Request, settings.PublicOrigin)) { NotFound(c); return false; }
+        if (c.Request.ContentLength is long length && length > BodyLimit) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return false; }
+        if (!JsonContentType(c.Request.ContentType)) { await Code(c, StatusCodes.Status415UnsupportedMediaType, "input"); return false; }
+        var encoding = c.Request.Headers.ContentEncoding;
+        if (encoding.Count > 1 || encoding.Count == 1 && !string.Equals(encoding[0]?.Trim(), "identity", StringComparison.OrdinalIgnoreCase)) { await Code(c, StatusCodes.Status415UnsupportedMediaType, "input"); return false; }
+        if (!string.Equals(c.Request.Headers.Origin.ToString(), settings.PublicOrigin, StringComparison.Ordinal)) { await Code(c, StatusCodes.Status403Forbidden, "origin"); return false; }
+        if (c.Request.QueryString.HasValue) { await Code(c, StatusCodes.Status400BadRequest, "input"); return false; }
+        return true;
+    }
+
+    static async Task<Dictionary<string, string>?> JsonAsync(HttpContext c, string[] names)
+    {
+        var size = c.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (size is { IsReadOnly: false }) size.MaxRequestBodySize = BodyLimit;
+        try {
+            var body = await ReadBodyAsync(c.Request, c.RequestAborted);
+            if (body is null) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return null; }
+            using var doc = JsonDocument.Parse(StrictUtf8.GetString(body), new JsonDocumentOptions { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 2 });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
+            var props = doc.RootElement.EnumerateObject().ToArray();
+            if (props.Length != names.Length || props.Any(p => p.Value.ValueKind != JsonValueKind.String) ||
+                !props.Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal), StringComparer.Ordinal)) throw new JsonException();
+            return props.ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
+        } catch (Exception e) when (e is JsonException or DecoderFallbackException or ArgumentException) { await Code(c, StatusCodes.Status400BadRequest, "input"); return null; }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return null; }
+    }
+
+    static bool JsonContentType(string? value)
+    {
+        if (!MediaTypeHeaderValue.TryParse(value, out var media) || !string.Equals(media.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)) return false;
+        var parameters = media.Parameters.ToArray();
+        return parameters.Length == 0 || parameters.Length == 1 && string.Equals(parameters[0].Name, "charset", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(parameters[0].Value?.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static async Task<byte[]?> ReadBodyAsync(HttpRequest request, CancellationToken ct)
+    {
+        using var output = new MemoryStream();
+        var buffer = new byte[1024];
+        while (true) {
+            var read = await request.Body.ReadAsync(buffer, ct);
+            if (read == 0) break;
+            output.Write(buffer, 0, read);
+            if (output.Length > BodyLimit) return null;
+        }
+        var bytes = output.ToArray();
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) throw new JsonException();
+        return bytes;
+    }
 
     // Program.cs の /api/version・/health/ready と同じ照合（probe は32桁の16進1つだけ、他のクエリは 400）。
     static bool Probe(HttpContext c, out string? probe)

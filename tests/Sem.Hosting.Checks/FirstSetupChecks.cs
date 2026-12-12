@@ -11,6 +11,7 @@ using Sem.Web.Data;
 using Sem.Web.Runtime;
 
 // 初回設定のWeb化 PR①（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1・3.2・8章・9章①）：起動判定と初期化待ちホストの骨組み（作成操作なし）の検査。
+// コードと限定セッション（PR②）は FirstSetupCodeChecks.cs。
 // 判定の表（段階A／前提検査の拒否／段階B／待機中の再開規則／初期化済み／SEM_SETUP_WEB=disabled／配置の誤り・busy）と、
 // 製品と同じ初期化待ちホスト（FirstSetupHost.cs を同じソースでコンパイル）を in-process で起動し、lease の保持・HTTPの面・ログの固定語を確かめる。
 // 合成の一時ディレクトリ・合成DB（init-storage と同じ初期化器で作る）・合成鍵・合成の利用者（example.invalid）だけを使い、実DB・鍵・volumeには触れない。
@@ -268,13 +269,15 @@ static class FirstSetupChecks
         h.Run = Task.Run(() => FirstSetupHost.RunStartupAsync(["--urls", $"http://127.0.0.1:{h.Port}"], startup, plan, p => new { schema = 1, probe = p }, TextWriter.Synchronized(h.Err), h.Stop.Token));
         for (var n = 0; n < 200; n++) {
             if (h.Run.IsCompleted) return h;
-            if (h.Err.ToString().Contains("SEM_SETUP_WAITING", StringComparison.Ordinal)) return h;
+            if (h.Err.ToString().Contains("SEM_SETUP_CODE code=", StringComparison.Ordinal)) return h; // PR②：待機の行の直後にコードの行
             await Task.Delay(50);
         }
         throw new Exception("first-setup: 初期化待ちホストが起動しません");
     }
 
     static string[] Lines(StringWriter w) => w.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    // PR②：コードの行は値が毎回変わるので形だけを比べる（値は FirstSetupCodeChecks.cs が検査する）。
+    static string[] Shape(StringWriter w) => Lines(w).Select(x => System.Text.RegularExpressions.Regex.Replace(x, "^SEM_SETUP_CODE code=[0-9A-Z]{4}(-[0-9A-Z]{4}){3} ", "SEM_SETUP_CODE code=* ")).ToArray();
 
     static void NoLeak(Layout l, HostRun h, string label)
     {
@@ -289,7 +292,7 @@ static class FirstSetupChecks
             // 段階A：lease を保持して待機し、HTTPの面は 8章の PR① の範囲だけ。作成操作は無い。
             var l = New("host-a"); var s = l.Startup();
             await using var h = await Start(s, () => s.PlanBeforeMigrationAsync());
-            Check(!h.Run.IsCompleted && Lines(h.Err).SequenceEqual(["SEM_SETUP_WAITING stage=storage"]), "段階A：初期化待ちホストが立ち、ログは SEM_SETUP_WAITING stage=storage の1行だけ（コードなし）");
+            Check(!h.Run.IsCompleted && Shape(h.Err).SequenceEqual(["SEM_SETUP_WAITING stage=storage", "SEM_SETUP_CODE code=* generation=1 expiresInMinutes=30"]), "段階A：初期化待ちホストが立ち、ログは SEM_SETUP_WAITING stage=storage（コードなし）と SEM_SETUP_CODE の2行だけ");
             Check(Directory.Exists(l.Data) && (File.GetUnixFileMode(l.Data) & ~Dir700) == 0, "段階A：data を 0700 で作って待機");
             var busy = false; try { using var other = StorageLease.Acquire(l.Data); } catch (InvalidOperationException) { busy = true; }
             Check(busy, "待機中は lease を保持（他のプロセスは busy）");
@@ -312,10 +315,11 @@ static class FirstSetupChecks
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute, https: false)).Status == 404, "state：平文HTTP（直接の接続）には存在を示さない（404）");
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute, host: "evil.invalid")).Status == 404, "state：公開Originでない Host は 404");
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute + "?x=1")).Status == 404, "state：クエリつきは 404");
-            foreach (var (method, path) in new[] { (HttpMethod.Post, "/api/first-setup/code"), (HttpMethod.Post, "/api/first-setup/storage"), (HttpMethod.Post, "/api/first-setup/admin"),
-                         (HttpMethod.Get, "/api/first-setup/csrf"), (HttpMethod.Post, FirstSetupHost.StateRoute), (HttpMethod.Get, "/api/events"), (HttpMethod.Post, "/api/setup/confirm") }) {
+            // コード検証・CSRF・再発行（PR②）は FirstSetupCodeChecks.cs。作成操作（PR③④）・通常APIはまだ無い。
+            foreach (var (method, path) in new[] { (HttpMethod.Post, "/api/first-setup/storage"), (HttpMethod.Post, "/api/first-setup/admin"),
+                         (HttpMethod.Post, FirstSetupHost.StateRoute), (HttpMethod.Get, FirstSetupHost.CodeRoute), (HttpMethod.Post, FirstSetupHost.CsrfRoute), (HttpMethod.Get, "/api/events"), (HttpMethod.Post, "/api/setup/confirm") }) {
                 var r = await h.Send(method, path, body: method == HttpMethod.Post ? "{}" : null);
-                Check(r.Status == 503 && r.Body == "{\"reason\":\"maintenance\"}", "作成操作・コード検証・通常APIは無い（" + method + " " + path + " は 503 maintenance）");
+                Check(r.Status == 503 && r.Body == "{\"reason\":\"maintenance\"}", "作成操作・通常API・別メソッドは無い（" + method + " " + path + " は 503 maintenance）");
             }
             Check(!File.Exists(l.Db) && !Directory.Exists(l.Keys) && !Directory.Exists(l.Backup) && Directory.GetFileSystemEntries(l.Data).Select(Path.GetFileName).SequenceEqual(["sem.runtime.lock"]),
                 "段階A：待機中に DB・鍵・保全先を作らない（data には lock だけ）");
@@ -327,7 +331,7 @@ static class FirstSetupChecks
             // 段階B：DB はバイト不変、保全も作らない。待機中は製品のストレージ（setup-privileged などの CLI が使う）を開けない。
             var l = New("host-b", withDatabase: true); var before = Tree(l.Dir); var s = l.Startup();
             await using var h = await Start(s, () => s.PlanAfterMigrationAsync());
-            Check(!h.Run.IsCompleted && Lines(h.Err).SequenceEqual(["SEM_SETUP_WAITING stage=admin"]), "段階B：初期化待ちホストが立ち、ログは SEM_SETUP_WAITING stage=admin の1行だけ");
+            Check(!h.Run.IsCompleted && Shape(h.Err).SequenceEqual(["SEM_SETUP_WAITING stage=admin", "SEM_SETUP_CODE code=* generation=1 expiresInMinutes=30"]), "段階B：初期化待ちホストが立ち、ログは SEM_SETUP_WAITING stage=admin と SEM_SETUP_CODE の2行だけ");
             var rejected = false; try { using var storage = await ProductStorage.OpenAsync(l.Product); } catch (InvalidOperationException) { rejected = true; }
             Check(rejected, "待機中は製品のストレージを開けない（CLI の setup-privileged は storage-not-ready）");
             var ready = await h.Send(HttpMethod.Get, "/health/ready", https: false);
