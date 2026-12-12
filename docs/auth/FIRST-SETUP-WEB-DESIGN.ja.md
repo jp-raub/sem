@@ -33,7 +33,7 @@
 - 【事実】未適用migrationがあるときだけ立てる最小のWebホスト。通常のサービス登録（認証・業務API・ワーカー）をせず、`/api/**` は 503 `{"reason":"maintenance"}`、`/health/ready` は 503 `{"status":"migration-*"}`（`MaintenanceHost.cs` 冒頭）。
 - 【事実】保留・失敗の間は **lease（`sem.runtime.lock`）を持ったまま生存**し、運用者コマンドは `busy` になる（`MaintenanceHost.cs:70,74`）。Webからの適用の間だけleaseを手放して適用コアに渡し、成功したら**同じプロセスで通常起動へ進む**（`MaintenanceAdmin.cs:159,387`、`MaintenanceHost.cs` の `Applied`）。
 - 【事実】`MaintenanceAdmin` は信頼プロキシ1段だけの `X-Forwarded-*`（`MaintenanceAdmin.cs:93`）、HTTPSかつHostが公開Originと一致する要求だけを扱う（`:164-165`）、本文上限・Content-Type・Origin完全一致（403）→流量→`X-CSRF-TOKEN`＋Antiforgery の順の境界検査（`:322-331`）を持つ。
-- 【事実】sem-cd の更新器は `/health/ready` の503本文の固定語のうち `migration-applying`／`migration-held`／`migration-failed`／`migration-refused` だけを読み、それ以外の503は失敗として扱う（`updater.py:42-53`）。
+- 【事実】sem-cd の更新器は `/health/ready` の503本文の固定語のうち `migration-applying`／`migration-held`／`migration-failed`／`migration-refused` だけを読み、それ以外の503は失敗として扱う（`updater.py:42-53`）。【PR⑥で更新】`setup-pending`／`setup-applying`／`setup-failed` も読む（9章）。
 
 ## 2. 目的と非目的
 
@@ -274,6 +274,7 @@
 | ⑤ 画面 | `ProductUI/first-setup.html`・`first-setup-view.js`、既存 `#/account/setup` への引き渡し | 集中ブラウザー検査 `scripts/first-setup-browser.cjs`（`SEM_FOCUSED_FIRST_SETUP`）：空配置→コード（合成ホストがログ行を検査へ渡す）→作成→管理者→〔メール送信設定〕→パスキー（仮想認証器）→ログイン、誤りコード・期限切れ・別ブラウザー、4幅×ライト／ダーク、DOM・URL・console にコードなし、`mock-checks.py` が不変 | なし | Sonnet |
 | ⑥ sem-cd と配置文書 | `updater.py` が `setup-pending`／`setup-applying` を失敗にしない（`migration-held` と同じく人の判断を待つ）、`setup-failed` は失敗、[INIT-STORAGE-DEPLOY](INIT-STORAGE-DEPLOY.ja.md) にWeb手順・ログ集約の注意・攻撃を疑うときのやり直し手順 | `scripts/cd/updater_checks.py` の拡張 | なし | Sonnet |
 
+- 【実装（PR⑥）】`updater.py` は `setup-pending`／`setup-applying`＝`phase=setup-pending`（`blocked=true`・止めない・戻さない・自動では解かない）、`setup-failed`＝`failed-after-start`。手順は [INIT-STORAGE-DEPLOY](INIT-STORAGE-DEPLOY.ja.md)「Web経路」・[DAILY-BACKUP-DEPLOY](../runtime/DAILY-BACKUP-DEPLOY.ja.md) 7.4。実機は未実施。
 - 【判断】各PRは前のPRがマージされてから着手する。①②の時点では作成操作が無いため、途中の状態で配置されても管理者を作られることは無い。
 - 【判断】③④は `Sem.Hosting`（作成）と `Sem.Web`（HTTP）にまたがるが、**HTTP境界から運用者の処理を呼ぶ口は初期化待ちホストの中だけ**に置き、通常ホストの `Sem.Authentication` からは参照できない構造（[PRIVILEGED-SETUP](PRIVILEGED-SETUP.ja.md)「公開API」の分離）を保つ。
 

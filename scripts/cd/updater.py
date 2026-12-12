@@ -39,7 +39,11 @@ CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 
 
 MIGRATION_HELD = 'migration-held'
 MIGRATION_WAIT_SECONDS = 30 * 60  # QMIG5
-READY_STATUSES = {'migration-applying', 'migration-held', 'migration-failed', 'migration-refused'}
+# 初回設定のWeb化（FIRST-SETUP-WEB-DESIGN 3.2・QSETUP8）：初期化待ち（setup-pending／setup-applying）は人の作業待ちで、migration-held と同じく失敗にしない。setup-failed は失敗。
+SETUP_HELD = 'setup-pending'
+SETUP_HELD_STATUSES = {'setup-pending', 'setup-applying'}
+READY_STATUSES = {'migration-applying', 'migration-held', 'migration-failed', 'migration-refused',
+                  'setup-pending', 'setup-applying', 'setup-failed'}
 
 
 def ready_status(body):
@@ -468,7 +472,7 @@ class Docker:
         return True, None
 
     def healthy(self, current, progress=None):
-        """True=ready, False=failed, MIGRATION_HELD=held (not a failure; a person decides).
+        """True=ready, False=failed, MIGRATION_HELD／SETUP_HELD=held (not a failure; a person decides).
 
         Only the fixed `status` word of /health/ready is read (MIGRATION-AUTOMATION-DESIGN 3.4).
         While `migration-applying` the wait is extended (QMIG5: 30 minutes from the first sighting).
@@ -501,7 +505,9 @@ class Docker:
                 return True
             if status == 'migration-held':
                 return MIGRATION_HELD
-            if status in ('migration-failed', 'migration-refused'):
+            if status in SETUP_HELD_STATUSES:
+                return SETUP_HELD
+            if status in ('migration-failed', 'migration-refused', 'setup-failed'):
                 return False
             if status == 'migration-applying':
                 now = time.monotonic()
@@ -612,6 +618,11 @@ class Updater:
                 # Not a failure: the new image stays running for the Web/CLI apply. No rollback, no auto-unblock (QMIG6).
                 self.save(state, phase='migration-held', blocked=True, candidate_commit=c['commit'], candidate_image=c['image'],
                           message='Migration held; apply via the admin screen or apply-migrations, then acknowledge-failure')
+                return
+            if result == SETUP_HELD:
+                # 初回設定のWeb化：初期化待ちは失敗ではない。新イメージは止めず戻さず、自動では解かない（QSETUP8）。
+                self.save(state, phase='setup-pending', blocked=True, candidate_commit=c['commit'], candidate_image=c['image'],
+                          message='Initial setup pending; complete it in the browser or with init-storage, then acknowledge-failure')
                 return
             if result is not True:
                 raise CDException('New application health failed')

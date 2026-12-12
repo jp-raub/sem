@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import time
 
-from updater import Docker, Updater, CDException, MIGRATION_HELD, atomic_json, run, hash_file
+from updater import Docker, Updater, CDException, MIGRATION_HELD, SETUP_HELD, atomic_json, run, hash_file
 from updater_checks import Source
 from initialize import prepare, escape_dollars, runtime_environment
 
@@ -148,6 +148,19 @@ def main():
         previous=updater.path.read_bytes()
         updater.tick()
         assert updater.path.read_bytes()==previous,'Held deployment was replayed or auto-released'
+        stage='setup-pending is blocked but not failed, candidate stays running'
+        class SetupHeldHealth(LocalImageEngine):
+            def healthy(self,c,progress=None):return SETUP_HELD
+        time.sleep(1.1)
+        updater.docker=SetupHeldHealth(config,control)
+        atomic_json(updater.path,dict(paused=False,blocked=False,phase='ready',current_image=None))
+        updater.tick()
+        pending=updater.state()
+        assert pending['phase']=='setup-pending' and pending['blocked'],pending['phase']
+        assert engine.container()['State']['Running'],'Setup-pending candidate must not be stopped or rolled back'
+        previous=updater.path.read_bytes()
+        updater.tick()
+        assert updater.path.read_bytes()==previous,'Setup-pending deployment was replayed or auto-released'
         print('Real Docker: container regeneration, volume/key retention, archive hashes/ownership, isolated restore, failed-health stop/block, migration-held (blocked, running, no auto-release), no replay: passed')
     except Exception as error:
         # Fixed stage and exception type only; no environment, logs or config.
