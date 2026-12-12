@@ -51,4 +51,4 @@
 ## 状況ダッシュボード（作業の前後に更新）
 
 - 開発状況の一覧は Artifact「SEM 開発ダッシュボード」（https://claude.ai/artifact/SLRAQZGpHZVWMkh2kSVW1q ）。内容の正本は台帳で、ここには複製しない（要約表示のみ）。
-- 作業（PR・WP単位）の開始前と完了後に、`tasks`／`questions`／`kpi` の各JSON（タスク表・未回答の質問表・指標カード）を更新して `Artifact`（`asset: true`）で上げ直し、`datasets/<id>` の `source.url` と `updated.at` を `ArtifactData` で書き換える。実施済みと未実施（ローカル・CI・実環境・人の受入）を混ぜない。
+- 作業（PR・WP単位）の開始前と完了後に、`tasks`／`questions`／`kpi`／`verifications` の各JSON（タスク表・未回答の質問表・指標カード・実機検証の依頼表）を更新して `Artifact`（`asset: true`）で上げ直し、`datasets/<id>` の `source.url` と `updated.at` を `ArtifactData` で書き換える。実機・実メール・実端末でしか確かめられない項目は、質問ではなく `verifications`（ID・関連タスク・期待する動作状態・回答フォーマット）へ載せる。実施済みと未実施（ローカル・CI・実環境・人の受入）を混ぜない。
