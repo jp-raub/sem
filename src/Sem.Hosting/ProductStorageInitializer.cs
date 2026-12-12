@@ -95,7 +95,7 @@ public static class ProductStorageInitializer
 
             // 9：配置前検証。製品の受入条件（OpenAsync）を作業領域だけの設定へ同じ形で適用する。
             stage = "verify";
-            var staged = settings with { Database = stagedDb, BackupDirectory = Path.Combine(dataStage, "backup"), Authentication = new AuthenticationSettings(settings.Authentication.PublicOrigin, keysStage, settings.Authentication.TrustedProxies) };
+            var staged = settings with { Database = stagedDb, BackupDirectory = Path.Combine(dataStage, "backup"), Authentication = new AuthenticationSettings(settings.Authentication.PublicOrigin, keysStage, settings.Authentication.TrustedProxies, settings.Authentication.TrustedNetworks) };
             using (await ProductStorage.OpenAsync(staged, ct)) { }
             if (HashFile(stagedDb) != databaseHash) throw new InvalidOperationException();
             await Fault(hooks, StorageInitStage.AfterVerify);

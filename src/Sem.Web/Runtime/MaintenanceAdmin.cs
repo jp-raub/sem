@@ -88,12 +88,7 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
         // 製品と同じ鍵リング（アプリ名・保存先）。メンテナンスホストは鍵を作らない（読めなければ管理者を確かめられず、汎用画面のまま）。
         services.AddDataProtection().SetApplicationName(AuthenticationPipeline.ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory)).DisableAutomaticKeyGeneration();
-        services.Configure<ForwardedHeadersOptions>(o => {
-            o.ForwardedHeaders = settings.TrustedProxies.Count == 0 ? ForwardedHeaders.None : ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            o.ForwardLimit = 1;
-            o.KnownIPNetworks.Clear(); o.KnownProxies.Clear();
-            foreach (var proxy in settings.TrustedProxies) o.KnownProxies.Add(proxy);
-        });
+        services.Configure<ForwardedHeadersOptions>(o => TrustedProxyList.Apply(o, settings));
         // ログインCookieの検証だけ（既定スキームにしない・発行も延長もしない）。スキーム名とCookie名は製品の Identity と同じ。
         services.AddAuthentication().AddCookie(IdentityConstants.ApplicationScheme, o => {
             o.Cookie.Name = AuthCookie; o.Cookie.SecurePolicy = CookieSecurePolicy.Always; o.Cookie.HttpOnly = true; o.Cookie.Path = "/"; o.Cookie.SameSite = SameSiteMode.Lax;

@@ -29,6 +29,21 @@ try {
  map["SEM_APPLICATION_MODE"]="demo";await Rejected(()=>{ProductSettings.Load(Env);return Task.CompletedTask;},"demoに実配置値を混在しない");map["SEM_APPLICATION_MODE"]="authenticated";
  foreach(var invalid in new[]{data,keys,Path.Combine(data,"backups"),root}) {map["SEM_AUTH_BACKUP_DIRECTORY"]=invalid;await Rejected(()=>{ProductSettings.Load(Env);return Task.CompletedTask;},"保全先の重複拒否");}map["SEM_AUTH_BACKUP_DIRECTORY"]=backup;
  map["SEM_AUTH_TRUSTED_PROXIES"]="not-ip";await Rejected(()=>{ProductSettings.Load(Env);return Task.CompletedTask;},"不正プロキシ拒否");map.Remove("SEM_AUTH_TRUSTED_PROXIES");
+ // 信頼プロキシ：単体IP（従来どおり）・CIDR・混在・IPv6。拒否は SEM_PRODUCT_INVALID_CONFIGURATION の固定語だけで入力値を出さない。
+ Check(ProductSettings.Load(Env)!.Authentication is {TrustedProxies.Count:0,TrustedNetworks.Count:0},"信頼プロキシ未指定は空");
+ map["SEM_AUTH_TRUSTED_PROXIES"]="192.0.2.10, 198.51.100.7";
+ Check(ProductSettings.Load(Env)!.Authentication is var single && single.TrustedProxies.SequenceEqual(new[]{System.Net.IPAddress.Parse("192.0.2.10"),System.Net.IPAddress.Parse("198.51.100.7")}) && single.TrustedNetworks.Count==0,"信頼プロキシ：単体IP（従来どおり）");
+ map["SEM_AUTH_TRUSTED_PROXIES"]="172.18.0.0/16";
+ Check(ProductSettings.Load(Env)!.Authentication is var cidr && cidr.TrustedProxies.Count==0 && cidr.TrustedNetworks.SequenceEqual(new[]{System.Net.IPNetwork.Parse("172.18.0.0/16")}),"信頼プロキシ：CIDR");
+ map["SEM_AUTH_TRUSTED_PROXIES"]="192.0.2.10,172.18.0.0/16,fd00::/8,2001:db8::1";
+ Check(ProductSettings.Load(Env)!.Authentication is var mixed && mixed.TrustedProxies.SequenceEqual(new[]{System.Net.IPAddress.Parse("192.0.2.10"),System.Net.IPAddress.Parse("2001:db8::1")}) &&
+  mixed.TrustedNetworks.SequenceEqual(new[]{System.Net.IPNetwork.Parse("172.18.0.0/16"),System.Net.IPNetwork.Parse("fd00::/8")}),"信頼プロキシ：混在・IPv6");
+ foreach(var bad in new[]{"0.0.0.0/0","2.0.0.0/7","::/0","fc00::/7","172.18.0.1/16","fd00::1/8","10.0.0.0/33","2001:db8::/129","10.0.0.0/","10.0.0.0/x","192.0.2.10,","192.0.2.10,,172.18.0.0/16","192.0.2.10,192.0.2.10","172.18.0.0/16,172.18.0.0/16"}){
+  map["SEM_AUTH_TRUSTED_PROXIES"]=bad;
+  var message="";try{ProductSettings.Load(Env);}catch(InvalidOperationException e){message=e.Message;}
+  Check(message=="SEM_PRODUCT_INVALID_CONFIGURATION","信頼プロキシ拒否・入力値を出さない ["+bad+"]");
+ }
+ map.Remove("SEM_AUTH_TRUSTED_PROXIES");
  await Rejected(async()=>{using var runtime=await ProductStorage.OpenAsync(settings);},"DBなしで新規作成しない");Check(!File.Exists(dbPath),"拒否でDBを作らない");
  var seedServices=new ServiceCollection();seedServices.AddLogging();seedServices.AddDbContext<ApplicationDbContext>(o=>o.UseSqlite(ProductStorage.ConnectionString(dbPath,SqliteOpenMode.ReadWriteCreate)));seedServices.AddIdentityCore<ApplicationUser>(o=>o.Stores.SchemaVersion=IdentitySchemaVersions.Version3).AddEntityFrameworkStores<ApplicationDbContext>();
  await using(var seedProvider=seedServices.BuildServiceProvider()) {

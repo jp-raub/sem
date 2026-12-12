@@ -187,7 +187,7 @@
 
 ### 4.5 リバースプロキシ配下のIP
 
-- 【判断】`SEM_AUTH_TRUSTED_PROXIES` があるときだけ、そのIPから来た要求の `X-Forwarded-For`・`X-Forwarded-Proto` を1段だけ信頼する（`ForwardLimit=1`。`MaintenanceAdmin.cs:93` と同じ）。それ以外は接続元IP。
+- 【判断】`SEM_AUTH_TRUSTED_PROXIES` があるときだけ、そのIP・CIDR範囲から来た要求の `X-Forwarded-For`・`X-Forwarded-Proto` を1段だけ信頼する（`ForwardLimit=1`。製品と `MaintenanceAdmin` が共通の `TrustedProxyList.Apply` を使う）。それ以外は接続元IP。
 - 【判断】信頼プロキシ未設定でプロキシ配下にある場合、全要求が同じIPに見え、IP別制限が全体制限と同じになる（正規の運用者も巻き込まれる）。これは安全側の失敗とし、配置文書で `SEM_AUTH_TRUSTED_PROXIES` の設定を求める。**IP別制限は補助で、総当たりへの守りは全体制限とエントロピーで成り立たせる**。
 - 【判断】IPはメモリ上の流量計算にだけ使い、ログ・応答へ出さない。
 
