@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Sem.Authentication;
 using Sem.Hosting;
 
 namespace Sem.Web.Runtime;
@@ -72,13 +73,8 @@ internal static class FirstSetupHost
         // 配置URL・DB／鍵パスを起動ログや例外へ出さない（製品の実認証モードと同じ）。
         builder.Logging.ClearProviders();
         var settings = product.Authentication;
-        // 信頼プロキシ1段だけの X-Forwarded-*（MaintenanceAdmin と同じ）。未設定なら接続そのもので判断する。
-        builder.Services.Configure<ForwardedHeadersOptions>(o => {
-            o.ForwardedHeaders = settings.TrustedProxies.Count == 0 ? ForwardedHeaders.None : ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            o.ForwardLimit = 1;
-            o.KnownIPNetworks.Clear(); o.KnownProxies.Clear();
-            foreach (var proxy in settings.TrustedProxies) o.KnownProxies.Add(proxy);
-        });
+        // 信頼プロキシ（IP・CIDR）1段だけの X-Forwarded-*。製品の認証パイプライン・MaintenanceAdmin と同じ共通処理。未設定なら接続そのもので判断する。
+        builder.Services.Configure<ForwardedHeadersOptions>(o => TrustedProxyList.Apply(o, settings));
         var app = builder.Build();
         app.UseForwardedHeaders();
         app.Use(async (c, next) => {
