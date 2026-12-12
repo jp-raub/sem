@@ -169,10 +169,99 @@ class Checks(unittest.TestCase):
             finally:
                 os.chdir(before)
 
-    def test_no_eligible_candidate(self):
+    def fake_github(self, integration=None, publication=None, *, sha='d'*40, fail=False):
+        """現在のmain HEADに対する実行一覧を返す合成GitHub。本文・URLは持たない。"""
+        owner = self
         class GH:
             def latest(self):return None
-        with self.assertRaises(observe.ObservationError):observe.eligible(GH(),None)
+            def current_main(self):return sha
+            def get(self, path):
+                if fail:raise observe.CDException('GitHub request failed (http 502) actions; application unchanged')
+                owner.assertIn('head_sha='+sha,path)
+                workflow = 'main-integration' if '/main-integration.yml/' in path else 'cd-image'
+                runs = integration if workflow == 'main-integration' else publication
+                return {'workflow_runs':[dict(r,head_sha=r.get('head_sha',sha)) for r in (runs or [])]}
+        return GH()
+    def test_no_eligible_candidate(self):
+        # 実行がまったく無い＝本物の欠落。失敗のまま。
+        with self.assertRaisesRegex(observe.ObservationError,'^NO_ELIGIBLE_CURRENT_CANDIDATE$') as ctx:
+            observe.eligible(self.fake_github(),None)
+        self.assertNotIsInstance(ctx.exception,observe.DeferredObservation)
+    def test_integration_success_and_publication_finished_without_candidate_still_fails(self):
+        gh=self.fake_github([dict(event='push',status='completed',conclusion='success')],
+                            [dict(event='workflow_run',status='completed',conclusion='success')])
+        with self.assertRaisesRegex(observe.ObservationError,'^NO_ELIGIBLE_CURRENT_CANDIDATE$'):
+            observe.eligible(gh,None)
+    def test_deferral_categories(self):
+        push=lambda status,conclusion=None:dict(event='push',status=status,conclusion=conclusion)
+        pub=lambda status,conclusion=None:dict(event='workflow_run',status=status,conclusion=conclusion)
+        cases=[
+            ('INTEGRATION_PENDING',[push('queued')],[]),
+            ('INTEGRATION_PENDING',[push('in_progress')],[]),
+            ('INTEGRATION_NOT_SUCCESSFUL',[push('completed','cancelled')],[]),
+            ('INTEGRATION_NOT_SUCCESSFUL',[push('completed','failure')],[]),
+            ('PUBLICATION_PENDING',[push('completed','success')],[pub('in_progress')]),
+            ('PUBLICATION_PENDING',[push('completed','success')],[pub('completed','success'),pub('queued')]),
+        ]
+        for reason,integration,publication in cases:
+            with self.subTest(reason=reason,integration=integration):
+                gh=self.fake_github(integration,publication)
+                with self.assertRaises(observe.DeferredObservation) as ctx:
+                    observe.eligible(gh,None)
+                self.assertEqual(str(ctx.exception),reason)
+                self.assertEqual(observe.deferral_reason(gh),reason)
+    def test_other_head_runs_are_not_counted(self):
+        gh=self.fake_github([dict(event='push',status='in_progress',head_sha='e'*40)])
+        with self.assertRaisesRegex(observe.ObservationError,'^NO_ELIGIBLE_CURRENT_CANDIDATE$'):observe.eligible(gh,None)
+    def test_github_api_failure_is_not_deferred(self):
+        with self.assertRaises(observe.CDException):observe.eligible(self.fake_github(fail=True),None)
+    def run_main(self, gh, event_name='workflow_dispatch'):
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':event_name,
+                     'SEM_PUBLIC_ORIGIN':TEST_ORIGIN,'GITHUB_STEP_SUMMARY':str(Path(folder)/'summary.md')}
+                output=io.StringIO()
+                with patch.dict(os.environ,env,clear=True), patch('observe.GitHub',return_value=gh), \
+                     patch('observe.observe') as runtime, contextlib.redirect_stdout(output):
+                    code=observe.main()
+                    runtime.assert_not_called()
+                artifact=Path('verification/runtime-observation.json').read_text()
+                summary=Path(env['GITHUB_STEP_SUMMARY']).read_text()
+                return code,json.loads(artifact),output.getvalue()+summary+artifact
+            finally:os.chdir(before)
+    def test_main_reports_deferred_with_exit_zero_and_no_secret(self):
+        for reason,integration,publication in [
+                ('INTEGRATION_PENDING',[dict(event='push',status='queued')],[]),
+                ('INTEGRATION_NOT_SUCCESSFUL',[dict(event='push',status='completed',conclusion='cancelled')],[]),
+                ('PUBLICATION_PENDING',[dict(event='push',status='completed',conclusion='success')],[dict(event='workflow_run',status='in_progress')])]:
+            with self.subTest(reason=reason):
+                code,report,text=self.run_main(self.fake_github(integration,publication))
+                self.assertEqual(code,0)
+                self.assertEqual((report['state'],report['reason']),('deferred',reason))
+                self.assertIn('次の公開周期が観測します',text)
+                self.assertNotIn(TEST_ORIGIN,text);self.assertNotIn('runtime.example.invalid',text)
+    def test_main_real_absence_and_api_failure_still_fail(self):
+        code,report,_=self.run_main(self.fake_github())
+        self.assertEqual((code,report['state'],report['reason']),(1,'unconfirmed','NO_ELIGIBLE_CURRENT_CANDIDATE'))
+        code,report,text=self.run_main(self.fake_github(fail=True))
+        self.assertEqual((code,report['state'],report['reason']),(1,'unconfirmed','CANDIDATE_VERIFICATION_UNAVAILABLE'))
+        self.assertEqual(report['verification_error'],'GITHUB_REQUEST_FAILED')
+        self.assertNotIn('http 502',text)
+    def test_final_stage_deferral_is_not_success(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch','SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                with patch.dict(os.environ,env,clear=True), patch('observe.GitHub'), \
+                     patch('observe.eligible',side_effect=[C,observe.DeferredObservation('INTEGRATION_PENDING')]), \
+                     patch('observe.observe',return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(observe.main(),1)
+                self.assertEqual(json.loads(Path('verification/runtime-observation.json').read_text())['reason'],'CANDIDATE_CHANGED_DURING_OBSERVATION')
+            finally:os.chdir(before)
     def http(self, *, body=None, status=200, content_type='application/json', cache='no-store', final=None):
         probe='a'*32
         url=TEST_ORIGIN+'/api/version?probe='+probe
