@@ -96,7 +96,8 @@ static class FirstSetupCodeChecks
             Check(g.Verify(code, Ip(1), out var s) == FirstSetupVerify.Accepted && s is { Length: 43 }, "正しいコードで Accepted（256bit のセッション値）");
             Check(Lines(log)[^1] == "SEM_SETUP_CODE_ACCEPTED generation=1", "受理で SEM_SETUP_CODE_ACCEPTED generation=1");
             Check(g.Verify(code, Ip(2), out var again) == FirstSetupVerify.Invalid && again is null, "一回限り：同じコードの2回目は Invalid（使用済みを区別しない）");
-            Check(g.Access(s) == FirstSetupAccess.Verified && g.Access(null) == FirstSetupAccess.BusyElsewhere && g.Access(s![..42] + (s[42] == 'A' ? 'B' : 'A')) == FirstSetupAccess.BusyElsewhere,
+            // 改変は先頭の字で行う（末尾の字は Base64 の余りビットを含み、A↔B の差が復号結果に現れないことがあるため）。
+            Check(g.Access(s) == FirstSetupAccess.Verified && g.Access(null) == FirstSetupAccess.BusyElsewhere && g.Access((s![0] == 'A' ? "B" : "A") + s[1..]) == FirstSetupAccess.BusyElsewhere,
                 "セッションは1つ：持つ要求だけ Verified、他（なし・改変）は busy-elsewhere");
             Check(!g.Renew() && Codes(log).Count == 1, "セッションが有効な間は新しいコードを発行しない");
             for (var i = 0; i < 12; i++) Check(g.Verify("WRONG", Ip(3), out _) == FirstSetupVerify.Invalid, "有効なコードが無い間の失敗は数えない（429 にならない）");

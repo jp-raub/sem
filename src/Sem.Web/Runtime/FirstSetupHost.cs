@@ -21,16 +21,20 @@ namespace Sem.Web.Runtime;
 /// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1・3.2・4章・8章）。明示の実認証モードで、配置が未初期化
 /// （段階A：DBなしで配置が空／段階B：DBはあるが管理者なし）のときだけ立てる最小のWebホスト。メンテナンスホスト（<see cref="MaintenanceHost"/>）と同じく
 /// 通常のサービス登録（認証・業務API・ワーカー）をせず、待機中は lease を保持する（運用者コマンドは busy）。
-/// PR①＝骨組み、<b>PR②＝一回限りのコード（<see cref="FirstSetupGate"/>）と検証済み限定セッション</b>。作成操作（DB・鍵＝PR③、管理者＝PR④）と専用画面（PR⑤）は持たない。
+/// PR①＝骨組み、PR②＝一回限りのコード（<see cref="FirstSetupGate"/>）と検証済み限定セッション、<b>PR③＝DB・鍵の作成（<see cref="FirstSetupStorage"/>）</b>。
+/// 管理者の作成（PR④）と専用画面（PR⑤）は持たない。
 /// <list type="bullet">
 /// <item><c>GET /api/first-setup/state</c>：<c>{"stage":…}</c>。セッション前は <c>code</c>、他のブラウザーが保持中は <c>busy-elsewhere</c>、
 /// この要求のセッションが有効なら段階語（<c>storage</c>／<c>admin</c>）＝限定セッションの有無。</item>
 /// <item><c>GET /api/first-setup/csrf</c>：セッション必須。<c>{"token":…}</c>（セッションに束縛した Antiforgery）。</item>
 /// <item><c>POST /api/first-setup/code</c>：<c>{"code":…}</c>。成功 204＋Cookie、失敗 400 <c>invalid-code</c>、429 <c>rate-limited</c>。</item>
 /// <item><c>POST /api/first-setup/code/renew</c>：<c>{}</c>。常に 202（発行したか・抑止したかを区別しない）。</item>
+/// <item><c>POST /api/first-setup/storage</c>：セッション必須（<see cref="SessionPost"/>）。<c>{"operationId":"&lt;32桁の16進&gt;"}</c>。段階Aだけ。
+/// 成功 200 <c>{"stage":"admin"}</c>、確定前の失敗 500 <c>{"stage":"failed","step":…,"retryLeft":n}</c>、停止 500 <c>{"stage":"stopped"}</c>、
+/// 409 <c>busy</c>（作成中・CLIが実行中）／<c>state</c>（段階Aでない）／拒否語（<c>database-present</c> など）。</item>
 /// </list>
 /// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
-/// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
+/// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。作成中の <c>/health/ready</c> は <c>setup-applying</c>、停止状態は <c>setup-failed</c>。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
 /// <b>プロセス内の一時鍵</b>（ディスクへ書かない Data Protection）で保護する。<c>/health/ready</c> は 503 <c>{"status":"setup-pending"}</c>、
 /// それ以外の <c>/api/**</c>・他メソッドは 503 <c>{"reason":"maintenance"}</c>、画面は汎用の固定文1枚（専用画面は PR⑤）。
 /// 初期化済みの配置ではこのホストを立てないので、<c>/api/first-setup/*</c> は存在しない。拒否は <c>SEM_SETUP_UNAVAILABLE reason=&lt;語&gt;</c> を1行加えて従来どおり
@@ -42,18 +46,20 @@ internal static class FirstSetupHost
     public const string CsrfRoute = "/api/first-setup/csrf";
     public const string CodeRoute = "/api/first-setup/code";
     public const string RenewRoute = "/api/first-setup/code/renew";
+    public const string StorageRoute = "/api/first-setup/storage";
     public const string SessionCookie = "__Host-SEM-FirstSetup";
     public const string CsrfCookie = "__Host-SEM-FirstSetup-CSRF";
     public const int BodyLimit = 1024;
     const string BindingItem = "sem-first-setup-binding";
     static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    static readonly Regex Hex32 = new("\\A[0-9a-f]{32}\\z", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// 判定（<paramref name="plan"/>）から初期化待ちホストの生存までを行う。戻り値が真なら次の起動処理へ進む（この判定が関与しない）。
     /// 偽なら終わる：起動を拒否した（<c>SEM_PRODUCT_STARTUP_REJECTED</c>・終了コード1）か、初期化待ちホストが停止要求で止まった（終了コード0）。
     /// </summary>
     /// <param name="stop">検査用：in-process の検査がホストを止める口（製品は渡さない。停止要求は SIGTERM など通常の経路）。</param>
-    /// <param name="routes">検査用：セッション必須の POST の境界（<see cref="SessionPost"/>）を使う経路を足す口（製品は渡さない。PR③④の作成操作が同じ境界を使う）。</param>
+    /// <param name="routes">検査用：セッション必須の POST の境界（<see cref="SessionPost"/>）を使う経路を足す口（製品は渡さない。PR③④の作成操作も同じ境界を使う）。</param>
     public static async Task<bool> RunStartupAsync(string[] args, FirstSetupStartup startup, Func<Task<FirstSetupPlan>> plan, Func<string?, object> version, TextWriter error,
         CancellationToken stop = default, Action<WebApplication, SessionPost>? routes = null)
     {
@@ -67,22 +73,29 @@ internal static class FirstSetupHost
         var lease = startup.TryHoldLease(stage);
         if (lease is null) return Reject(error, "busy");
         WebApplication? app = null;
+        FirstSetupStorage? storage = null;
         try {
             // lease を取った後に同じ判定をやり直す（TOCTOU）。初期化済みになっていれば lease を手放して既存の起動へ進む。
             var again = startup.RecheckUnderLease(stage);
             if (again.Path == FirstSetupPath.NotApplicable) { lease.Dispose(); lease = null; return true; }
             if (again.Path == FirstSetupPath.Rejected) return Reject(error, again.Reason);
             var gate = new FirstSetupGate(startup.Clock, error);
-            try { app = Build(args, startup.Product, version, gate, again.StageWord, routes); await app.StartAsync(); }
+            // lease は作成操作（PR③）へ渡す：作成の間だけ手放し、終わったら持ち直す（設計 3.3）。
+            storage = new FirstSetupStorage(startup, again.Stage!.Value, lease, error); lease = null;
+            try { app = Build(args, startup.Product, version, gate, storage, routes); await app.StartAsync(); }
             catch (Exception) { return Reject(error, null); }
             error.WriteLine("SEM_SETUP_WAITING stage=" + again.StageWord);
             gate.Start(); // SEM_SETUP_CODE（コードを含む唯一の行）
             var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+            storage.Attach(lifetime);
             using var stopping = stop.Register(lifetime.StopApplication);
-            // 作成操作（PR③④）はまだ無いので、停止要求まで lease を持ったまま待つだけ（再起動の繰り返しにしない。QSETUP10）。
+            // 停止要求まで lease を持ったまま待つ（再起動の繰り返しにしない。QSETUP10）。作成の結果で初期化待ちを終えた（database-present など）ときは、
+            // 従来どおり起動を拒否して終わる（再起動で段階Bか通常起動）。管理者の作成と通常起動への移行は PR④。
             await app.WaitForShutdownAsync();
+            if (storage.Ended is { } ended) { await storage.DisposeAsync(); return Reject(error, ended); }
             return false;
         } finally {
+            if (storage is not null) await storage.DisposeAsync();
             lease?.Dispose();
             if (app is not null) await app.DisposeAsync();
         }
@@ -101,7 +114,7 @@ internal static class FirstSetupHost
     /// </summary>
     internal delegate Task<Dictionary<string, string>?> SessionPost(HttpContext c, string[] names);
 
-    static WebApplication Build(string[] args, ProductSettings product, Func<string?, object> version, FirstSetupGate gate, string stageWord, Action<WebApplication, SessionPost>? routes)
+    static WebApplication Build(string[] args, ProductSettings product, Func<string?, object> version, FirstSetupGate gate, FirstSetupStorage storage, Action<WebApplication, SessionPost>? routes)
     {
         var builder = WebApplication.CreateBuilder(args);
         // 配置URL・DB／鍵パスを起動ログや例外へ出さない（製品の実認証モードと同じ）。
@@ -109,7 +122,7 @@ internal static class FirstSetupHost
         var settings = product.Authentication;
         // 信頼プロキシ1段だけの X-Forwarded-*（製品・MaintenanceAdmin と共通の TrustedProxyList.Apply）。未設定なら接続そのもので判断する。
         builder.Services.Configure<ForwardedHeadersOptions>(o => TrustedProxyList.Apply(o, settings));
-        // 製品の鍵はまだ無い（作るのは PR③）。限定セッションの Cookie と Antiforgery は、プロセス内の一時鍵（ディスクへ書かない）で保護する。
+        // 製品の鍵は待機の開始時点では無い（作るのは PR③の作成操作。作成後もこのホストでは使わない）。限定セッションの Cookie と Antiforgery は、プロセス内の一時鍵（ディスクへ書かない）で保護する。
         // アプリ名も製品と分け、この鍵で守った値が製品側で意味を持たないようにする。プロセスが落ちればセッションも消える（設計 3.4）。
         builder.Services.AddDataProtection().SetApplicationName("Sem.FirstSetup").UseEphemeralDataProtectionProvider();
         builder.Services.AddAntiforgery(o => {
@@ -129,16 +142,17 @@ internal static class FirstSetupHost
             await next();
         });
         app.MapGet("/health/live", () => Results.Json(new { status = "live" }));
-        app.MapGet("/health/ready", (HttpContext c) => !Probe(c, out _) ? Results.BadRequest() : Results.Json(new { status = FirstSetupStartup.Pending }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        app.MapGet("/health/ready", (HttpContext c) => !Probe(c, out _) ? Results.BadRequest() : Results.Json(new { status = storage.Ready }, statusCode: StatusCodes.Status503ServiceUnavailable));
         app.MapGet("/api/version", (HttpContext c) => Probe(c, out var p) ? Results.Json(version(p)) : Results.BadRequest());
 
-        // 状態（段階語だけ）。セッションの有無は段階語で表す（storage／admin＝この要求のセッションが有効、busy-elsewhere＝他が保持、code＝セッション前）。
+        // 状態（段階語だけ）。セッションの有無は段階語で表す（storage／applying／failed／stopped／admin＝この要求のセッションが有効、busy-elsewhere＝他が保持、
+        // code＝セッション前）。failed だけは失敗した段階の固定語と残りの再試行回数を添える（設計 7章）。
         app.MapGet(StateRoute, Guard(async c => {
             if (!SameOrigin(c.Request, settings.PublicOrigin) || c.Request.QueryString.HasValue) { NotFound(c); return; }
-            var stage = gate.Access(ReadSession(c, protector)) switch {
-                FirstSetupAccess.Verified => stageWord, FirstSetupAccess.BusyElsewhere => "busy-elsewhere", _ => "code",
+            var state = gate.Access(ReadSession(c, protector)) switch {
+                FirstSetupAccess.Verified => storage.State(), FirstSetupAccess.BusyElsewhere => new { stage = "busy-elsewhere" }, _ => (object)new { stage = "code" },
             };
-            await c.Response.WriteAsJsonAsync(new { stage });
+            await c.Response.WriteAsJsonAsync(state);
         }));
         // CSRF トークン（セッション必須）。トークンはこのセッションに束縛する（SessionBinding）。
         app.MapGet(CsrfRoute, Guard(async c => {
@@ -171,8 +185,8 @@ internal static class FirstSetupHost
             gate.Renew();
             c.Response.StatusCode = StatusCodes.Status202Accepted;
         }));
-        // セッション必須の操作（DB・鍵の作成＝PR③、管理者の作成＝PR④）はまだ無い。境界だけを用意し、検査が同じ境界を通す経路を足せるようにする。
-        routes?.Invoke(app, async (c, names) => {
+        // セッション必須の操作の境界（DB・鍵の作成＝PR③、管理者の作成＝PR④）。検査も同じ境界を通す経路を足せる。
+        SessionPost sessionPost = async (c, names) => {
             if (!await PreconditionsAsync(c, settings)) return null;
             var session = ReadSession(c, protector);
             if (gate.Access(session) != FirstSetupAccess.Verified) { await Code(c, StatusCodes.Status403Forbidden, "session"); return null; }
@@ -181,7 +195,16 @@ internal static class FirstSetupHost
             try { await c.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(c); }
             catch (AntiforgeryValidationException) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return null; }
             return await JsonAsync(c, names);
-        });
+        };
+        // DB・鍵の作成（PR③。設計 3.3・4.4）：段階Aだけ。作成は要求から切り離して1つだけ実行し、この要求はその結果を待つ（切断しても作成は止めない）。
+        app.MapPost(StorageRoute, Guard(async c => {
+            if (await sessionPost(c, ["operationId"]) is not { } values) return;
+            if (!Hex32.IsMatch(values["operationId"])) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; }
+            var reply = await storage.StartAsync(values["operationId"]).WaitAsync(c.RequestAborted);
+            c.Response.StatusCode = reply.Status;
+            await c.Response.WriteAsJsonAsync(reply.Body);
+        }));
+        routes?.Invoke(app, sessionPost);
         // それ以外は全て 503（どのメソッドも）。APIは固定のJSON、画面はメンテナンスホストと同じ汎用の固定文1枚（未初期化であることも、パス・理由も出さない）。
         app.MapFallback("{*path}", async (HttpContext c) => {
             c.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
