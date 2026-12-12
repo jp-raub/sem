@@ -191,6 +191,10 @@ for source in (root/'src').rglob('*.cs'):
     assert 'Bootstrap = true' not in text or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 特権アカウントの作成は運用者コマンドだけ
     assert 'PrivilegedSetupService' not in text or '/Sem.Authentication/' in path or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 運用者はトークンのハッシュ関数だけを共有する
 assert 'dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release' in workflow
+# 初回設定のWeb化 PR④（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.4・5章）：初期化待ちホストがブラウザーへ渡すトークンの行ID接頭辞 psw: は、公開API側と運用者側で同じ値。
+# 公開API側は確認だけ（psw: を端末表示と同じ pstg: のグラントへ）。発行は運用者側の PrivilegedSetupOperator（web: true）だけで、初期化待ちホスト（Sem.Hosting の FirstSetupStartup）から呼ぶ。
+assert 'public const string WebTicketPrefix = "psw:";' in setup_service and 'public const string WebTicketPrefix = "psw:";' in (root/'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
+assert 'StartsWith(WebTicketPrefix, StringComparison.Ordinal)' in setup_service and 'PrivilegedSetupService.WebTicketPrefix' in setup_operator
 # 新規インストールの初期化（init-storage）。DB・鍵を新規に作る処理は ProductStorageInitializer.cs だけ。
 init_storage=(root/'src/Sem.Hosting/ProductStorageInitializer.cs').read_text()
 for source in (root/'src').rglob('*.cs'):

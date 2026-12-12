@@ -138,7 +138,7 @@ assert all(w not in program for w in ('MigrationApplier', 'MigrationTrigger', 'M
 assert program.index('MaintenanceHost.RunStartupAsync(') < program.index('product is null ? null : await ProductStorage.OpenAsync(product)')
 # 初回設定のWeb化 PR①（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1）：段階A（DBなし）は migration判定の前、段階B（管理者なし）は migration判定の後・ストレージを開く前。
 # 判定は作成操作を持たない（初期化器は前提検査だけ）。PR③で、DB・鍵の作成は CLI と同じ初期化器の本実行1か所（CreateStorageAsync）だけを足し、
-# 初期化待ちホストからは限定セッション必須の POST（FirstSetupStorage）経由でだけ呼ぶ。特権アカウントの作成（PR④）・DBの直接作成・migration の直接適用は持たない。
+# 初期化待ちホストからは限定セッション必須の POST（FirstSetupStorage）経由でだけ呼ぶ。DBの直接作成・migration の直接適用は持たない。
 _first = (root / 'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
 _first_host = (root / 'src/Sem.Web/Runtime/FirstSetupHost.cs').read_text()
 assert program.index('firstSetup.PlanBeforeMigrationAsync()') < program.index('MaintenanceHost.RunStartupAsync(') < program.index('firstSetup.PlanAfterMigrationAsync()') < program.index('product is null ? null : await ProductStorage.OpenAsync(product)')
@@ -146,11 +146,20 @@ _first_storage = (root / 'src/Sem.Web/Runtime/FirstSetupStorage.cs').read_text()
 assert 'checkOnly: true' in _first and 'checkOnly: false' in _first and _first.count('InitializeAsync(') == 2 and 'SqliteOpenMode.ReadOnly' in _first
 assert _first.count('ProductStorageInitializer.InitializeAsync(product, InitHooks, checkOnly: false') == 1 and 'public async Task<StorageInitResult> CreateStorageAsync(' in _first
 assert _first_storage.count('CreateStorageAsync(') == 1 and 'CreateStorageAsync' not in _first_host and 'InitializeAsync(' not in _first_storage + _first_host
-assert all(w not in _first + _first_host + _first_storage for w in ('PrivilegedSetupOperator', 'IssueAsync', 'ReadWriteCreate', 'EnsureCreated', 'Migrate', 'SqliteStorageInitializer'))
-# PR②（設計 4.1〜4.6）：POST はコードの照合と再発行（PR③で DB・鍵の作成を足して3つ。管理者の作成は PR④）。コードは RandomNumberGenerator で生成し、照合は SHA-256＋定数時間比較だけ。
+assert all(w not in _first + _first_host + _first_storage for w in ('ReadWriteCreate', 'EnsureCreated', 'Migrate', 'SqliteStorageInitializer'))
+# PR④（設計 3.2④⑤・3.4・5章）：特権アカウントの作成は CLI と同じ PrivilegedSetupOperator の1か所（CreateAdminAsync。製品と同じ OpenAsync で lease・検証・起動保全の後）だけ。
+# 初期化待ちホスト（Sem.Web 側）は運用者の処理を直接持たず、限定セッション必須の POST（FirstSetupStorage）経由でだけ呼ぶ。作成後は同じプロセスで通常起動へ渡す（続きの段階Bの判定は HandedOff で関与しない）。
+assert _first.count('new PrivilegedSetupOperator(') == 1 and _first.count('.IssueAsync(') == 2 and _first.index('ProductStorage.OpenAsync(product, ct)') < _first.index('new PrivilegedSetupOperator(')
+assert 'public async Task<FirstSetupAdminResult> CreateAdminAsync(' in _first and '|| HandedOff) return' in _first
+assert all(w not in _first_host + _first_storage for w in ('PrivilegedSetupOperator', 'IssueAsync', 'ProductStorage.OpenAsync'))
+assert _first_storage.count('CreateAdminAsync(') == 1 and 'CreateAdminAsync' not in _first_host
+assert _first_storage.index('async Task<Reply> ExecuteAdminAsync(') < _first_storage.index('startup.CreateAdminAsync(') < _first_storage.index('startup.TryHoldLease(FirstSetupStage.Admin)')
+assert "await sessionPost(c, [\"operationId\", \"email\", \"displayName\"])" in _first_host and 'FirstSetupStartup.ValidAdminInput(' in _first_host
+assert 'startup.HandedOff = true; error.WriteLine("SEM_SETUP_DONE");' in _first_host and 'await app.StopAsync();' in _first_host
+# PR②（設計 4.1〜4.6）：POST はコードの照合と再発行（PR③で DB・鍵の作成、PR④で管理者の作成を足して4つ）。コードは RandomNumberGenerator で生成し、照合は SHA-256＋定数時間比較だけ。
 # 限定セッションの Cookie・CSRF は一時鍵（ディスクへ書かない）で保護し、製品の鍵（PersistKeysToFileSystem）を使わない。
 _gate = (root / 'src/Sem.Web/Runtime/FirstSetupGate.cs').read_text()
-assert _first_host.count('app.MapPost(') == 3 and 'app.MapPost(CodeRoute' in _first_host and 'app.MapPost(RenewRoute' in _first_host and 'app.MapPost(StorageRoute' in _first_host
+assert _first_host.count('app.MapPost(') == 4 and 'app.MapPost(CodeRoute' in _first_host and 'app.MapPost(RenewRoute' in _first_host and 'app.MapPost(StorageRoute' in _first_host and 'app.MapPost(AdminRoute' in _first_host
 # PR③（設計 3.3・4.4）：作成は限定セッション必須の境界（sessionPost）を通った後だけ。再試行は2回まで、lease は作成の間だけ手放す。
 assert "await sessionPost(c, [\"operationId\"])" in _first_host and 'public const int RetryLimit = 2;' in _first_storage
 assert _first_storage.index('held?.Dispose(); held = null;') < _first_storage.index('startup.CreateStorageAsync(') < _first_storage.index('startup.TryHoldLease(FirstSetupStage.Storage)')

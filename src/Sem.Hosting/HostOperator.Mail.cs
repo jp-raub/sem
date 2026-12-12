@@ -15,7 +15,7 @@ public static partial class HostOperator
 
     // ストレージを開く前の確認（保全スナップショットを作らない）。環境変数があれば従来どおり。無ければDBの状態表だけを読み取り専用で見る。
     // DB無し・表無し（未適用migration）・読めない＝有効設定なし（従来どおり mail-not-configured）。値は読まず、出力もしない。
-    static async Task<bool> MailMaybeConfiguredAsync(ProductSettings product, CancellationToken ct)
+    internal static async Task<bool> MailMaybeConfiguredAsync(ProductSettings product, CancellationToken ct)
     {
         if (product.Mail is not null) return true;
         if (!File.Exists(product.Database)) return false;
@@ -31,7 +31,7 @@ public static partial class HostOperator
     }
 
     // ストレージを開いた後の送信器。製品と同じ鍵リング（アプリ名・保存先。鍵は作らない）とDBで ConfiguredEmailSender を作る。
-    static ServiceProvider OperatorMailServices(ProductSettings product)
+    internal static ServiceProvider OperatorMailServices(ProductSettings product)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -43,7 +43,7 @@ public static partial class HostOperator
     }
 
     // DBの有効設定と環境変数の両方があればDBを使い、固定語を1行だけ出す（値は出さない）。検査の差し込み口は解決済みの送信器を受け取って差し替える。
-    static async Task<ISemEmailSender> OperatorMailAsync(ServiceProvider services, ProductSettings product, HostOperatorEnvironment? hooks, TextWriter error, CancellationToken ct)
+    internal static async Task<ISemEmailSender> OperatorMailAsync(ServiceProvider services, ProductSettings product, HostOperatorEnvironment? hooks, TextWriter error, CancellationToken ct)
     {
         var configured = new ConfiguredEmailSender(services, product.Mail);
         if (product.Mail is not null && await configured.DatabaseActiveAsync(ct)) error.WriteLine(ConfiguredEmailSender.EnvironmentIgnoredNotice);

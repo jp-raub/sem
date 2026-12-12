@@ -315,10 +315,12 @@ static class FirstSetupChecks
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute, https: false)).Status == 404, "state：平文HTTP（直接の接続）には存在を示さない（404）");
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute, host: "evil.invalid")).Status == 404, "state：公開Originでない Host は 404");
             Check((await h.Send(HttpMethod.Get, FirstSetupHost.StateRoute + "?x=1")).Status == 404, "state：クエリつきは 404");
-            // コード検証・CSRF・再発行（PR②）は FirstSetupCodeChecks.cs、DB・鍵の作成（PR③）は FirstSetupStorageChecks.cs。管理者の作成（PR④）・通常APIはまだ無い。
+            // コード検証・CSRF・再発行（PR②）は FirstSetupCodeChecks.cs、DB・鍵の作成（PR③）は FirstSetupStorageChecks.cs、管理者の作成（PR④）は FirstSetupAdminChecks.cs。通常APIは無い。
             var storageWithoutSession = await h.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body: "{\"operationId\":\"" + new string('a', 32) + "\"}");
             Check(storageWithoutSession.Status == 403 && storageWithoutSession.Body == "{\"code\":\"session\"}", "DB・鍵の作成（PR③）は限定セッション必須（なしは 403 session）");
-            foreach (var (method, path) in new[] { (HttpMethod.Post, "/api/first-setup/admin"),
+            var adminWithoutSession = await h.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body: "{\"operationId\":\"" + new string('a', 32) + "\",\"email\":\"x@example.invalid\",\"displayName\":\"x\"}");
+            Check(adminWithoutSession.Status == 403 && adminWithoutSession.Body == "{\"code\":\"session\"}", "管理者の作成（PR④）は限定セッション必須（なしは 403 session）");
+            foreach (var (method, path) in new[] { (HttpMethod.Get, FirstSetupHost.AdminRoute),
                          (HttpMethod.Post, FirstSetupHost.StateRoute), (HttpMethod.Get, FirstSetupHost.CodeRoute), (HttpMethod.Post, FirstSetupHost.CsrfRoute), (HttpMethod.Get, "/api/events"), (HttpMethod.Post, "/api/setup/confirm") }) {
                 var r = await h.Send(method, path, body: method == HttpMethod.Post ? "{}" : null);
                 Check(r.Status == 503 && r.Body == "{\"reason\":\"maintenance\"}", "作成操作・通常API・別メソッドは無い（" + method + " " + path + " は 503 maintenance）");

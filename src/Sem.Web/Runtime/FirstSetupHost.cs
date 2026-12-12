@@ -21,8 +21,8 @@ namespace Sem.Web.Runtime;
 /// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1・3.2・4章・8章）。明示の実認証モードで、配置が未初期化
 /// （段階A：DBなしで配置が空／段階B：DBはあるが管理者なし）のときだけ立てる最小のWebホスト。メンテナンスホスト（<see cref="MaintenanceHost"/>）と同じく
 /// 通常のサービス登録（認証・業務API・ワーカー）をせず、待機中は lease を保持する（運用者コマンドは busy）。
-/// PR①＝骨組み、PR②＝一回限りのコード（<see cref="FirstSetupGate"/>）と検証済み限定セッション、<b>PR③＝DB・鍵の作成（<see cref="FirstSetupStorage"/>）</b>。
-/// 管理者の作成（PR④）と専用画面（PR⑤）は持たない。
+/// PR①＝骨組み、PR②＝一回限りのコード（<see cref="FirstSetupGate"/>）と検証済み限定セッション、PR③＝DB・鍵の作成（<see cref="FirstSetupStorage"/>）、
+/// <b>PR④＝初期管理者の作成と、同じプロセスでの通常起動への移行</b>。専用画面（PR⑤）は持たない。
 /// <list type="bullet">
 /// <item><c>GET /api/first-setup/state</c>：<c>{"stage":…}</c>。セッション前は <c>code</c>、他のブラウザーが保持中は <c>busy-elsewhere</c>、
 /// この要求のセッションが有効なら段階語（<c>storage</c>／<c>admin</c>）＝限定セッションの有無。</item>
@@ -31,7 +31,11 @@ namespace Sem.Web.Runtime;
 /// <item><c>POST /api/first-setup/code/renew</c>：<c>{}</c>。常に 202（発行したか・抑止したかを区別しない）。</item>
 /// <item><c>POST /api/first-setup/storage</c>：セッション必須（<see cref="SessionPost"/>）。<c>{"operationId":"&lt;32桁の16進&gt;"}</c>。段階Aだけ。
 /// 成功 200 <c>{"stage":"admin"}</c>、確定前の失敗 500 <c>{"stage":"failed","step":…,"retryLeft":n}</c>、停止 500 <c>{"stage":"stopped"}</c>、
-/// 409 <c>busy</c>（作成中・CLIが実行中）／<c>state</c>（段階Aでない）／拒否語（<c>database-present</c> など）。</item>
+/// 409 <c>busy</c>（作成中・CLIが実行中）／<c>state</c>（段階Aでない）／拒否語（<c>database-present</c> など。この場合は初期化待ちを終えて次の起動判定へ進む）。</item>
+/// <item><c>POST /api/first-setup/admin</c>：セッション必須。<c>{"operationId":…,"email":…,"displayName":…}</c>。段階Bだけ。確認メールを送れる配置は 200 <c>{"stage":"mail-sent","mail":"sent"}</c>、
+/// メール未設定の配置は 200 <c>{"stage":"handoff","mail":"browser","token":…}</c>（トークンはこの1回だけ。ブラウザーは通常起動後に <c>#/account/setup?mode=terminal&amp;token=…</c> へ渡す）。
+/// どちらも、応答を返し終えたらこのホストを止めて同じプロセスで通常起動へ移る（<c>SEM_SETUP_DONE</c>）。400 <c>invalid-input</c>（形式・長さ）、502 <c>mail-failed</c>（作成したが送れない。
+/// そのリンクは無効にし、再試行は再発行）、409 <c>busy</c>／<c>state</c>／拒否語（<c>pending-exists</c>・<c>email-in-use</c>・<c>already-initialized</c>・<c>admin-exists</c> など）、500 <c>failed</c>。</item>
 /// </list>
 /// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
 /// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。作成中の <c>/health/ready</c> は <c>setup-applying</c>、停止状態は <c>setup-failed</c>。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
@@ -47,6 +51,7 @@ internal static class FirstSetupHost
     public const string CodeRoute = "/api/first-setup/code";
     public const string RenewRoute = "/api/first-setup/code/renew";
     public const string StorageRoute = "/api/first-setup/storage";
+    public const string AdminRoute = "/api/first-setup/admin";
     public const string SessionCookie = "__Host-SEM-FirstSetup";
     public const string CsrfCookie = "__Host-SEM-FirstSetup-CSRF";
     public const int BodyLimit = 1024;
@@ -87,13 +92,21 @@ internal static class FirstSetupHost
             error.WriteLine("SEM_SETUP_WAITING stage=" + again.StageWord);
             gate.Start(); // SEM_SETUP_CODE（コードを含む唯一の行）
             var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
-            storage.Attach(lifetime);
             using var stopping = stop.Register(lifetime.StopApplication);
-            // 停止要求まで lease を持ったまま待つ（再起動の繰り返しにしない。QSETUP10）。作成の結果で初期化待ちを終えた（database-present など）ときは、
-            // 従来どおり起動を拒否して終わる（再起動で段階Bか通常起動）。管理者の作成と通常起動への移行は PR④。
-            await app.WaitForShutdownAsync();
-            if (storage.Ended is { } ended) { await storage.DisposeAsync(); return Reject(error, ended); }
-            return false;
+            // 停止要求まで lease を持ったまま待つ（再起動の繰り返しにしない。QSETUP10）。
+            var shutdown = app.WaitForShutdownAsync();
+            if (await Task.WhenAny(shutdown, storage.Finished) != storage.Finished) return false;
+            // 作成の結果で初期化待ちを終えた：このホストを止め（処理中の要求＝作成の応答は返し終えるまで待つ）、ポートと lease を手放してから進む
+            // （メンテナンスホストの Applied と同じ経路。設計 3.2⑤）。停止要求（SIGTERM など）を先に受けていたら、通常起動へは進まずに終わる。
+            var requested = lifetime.ApplicationStopping.IsCancellationRequested;
+            await app.StopAsync();
+            await storage.DisposeAsync();
+            if (storage.Rejected is { } rejected) return Reject(error, rejected); // 作成後に lease を持ち直せない（他のプロセスが同じ配置を使っている）
+            if (requested) return false;
+            // 初期管理者を作成した（確認メール／ブラウザーへトークン）：同じプロセスで通常起動へ渡す。続きの段階Bの判定は関与しない（Web 発行の待機中を再開待ちと取り違えない）。
+            // database-present・already-initialized など：同じプロセスで次の起動判定（migration 判定→段階Bか通常起動）へ進む。
+            if (storage.HandedOff) { startup.HandedOff = true; error.WriteLine("SEM_SETUP_DONE"); }
+            return true;
         } finally {
             if (storage is not null) await storage.DisposeAsync();
             lease?.Dispose();
@@ -196,6 +209,16 @@ internal static class FirstSetupHost
             catch (AntiforgeryValidationException) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return null; }
             return await JsonAsync(c, names);
         };
+        // 初期管理者の作成（PR④。設計 3.2④・3.4・5章）：段階B（段階Aで作成した後を含む）だけ。入力はメールアドレスと表示名だけ（setup-privileged と同じ検証）。
+        // 応答は固定語だけで、入力の値を返さない。メール未設定の配置だけ、作成したトークンを最初の応答の本文で1回だけ返す。成功したら同じプロセスで通常起動へ移る。
+        app.MapPost(AdminRoute, Guard(async c => {
+            if (await sessionPost(c, ["operationId", "email", "displayName"]) is not { } values) return;
+            if (!Hex32.IsMatch(values["operationId"])) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; }
+            if (!FirstSetupStartup.ValidAdminInput(values["email"], values["displayName"])) { await Code(c, StatusCodes.Status400BadRequest, "invalid-input"); return; }
+            var reply = await storage.StartAdminAsync(values["operationId"], values["email"], values["displayName"]).WaitAsync(c.RequestAborted);
+            c.Response.StatusCode = reply.Status;
+            await c.Response.WriteAsJsonAsync(reply.Body);
+        }));
         // DB・鍵の作成（PR③。設計 3.3・4.4）：段階Aだけ。作成は要求から切り離して1つだけ実行し、この要求はその結果を待つ（切断しても作成は止めない）。
         app.MapPost(StorageRoute, Guard(async c => {
             if (await sessionPost(c, ["operationId"]) is not { } values) return;

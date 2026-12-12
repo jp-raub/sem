@@ -130,4 +130,5 @@ try {
  await FirstSetupChecks.RunAsync(); // 初回設定のWeb化 PR①：起動判定と初期化待ちホスト（作成操作なし）
  await FirstSetupCodeChecks.RunAsync(); // 初回設定のWeb化 PR②：一回限りのコードと限定セッション
  await FirstSetupStorageChecks.RunAsync(); // 初回設定のWeb化 PR③：DB・鍵の作成
+ await FirstSetupAdminChecks.RunAsync(); // 初回設定のWeb化 PR④：初期管理者の作成と通常起動への移行
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
