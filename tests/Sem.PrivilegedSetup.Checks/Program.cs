@@ -824,6 +824,58 @@ await using (var h = await Harness.StartAsync(mailSettings: false, startHost: fa
 }
 
 // ======================================================================================
+// 16. 初回設定のWeb化 PR④（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.4・5章）：初期化待ちホストがブラウザーへ渡したトークン（psw:）
+//     確認後は端末表示と同じ限定セッション（pstg:・メール送信設定の初回設定→UV必須のパスキー登録）になり、complete で初めて Initialized=1。
+//     発行は初期化待ちホストが呼ぶのと同じ PrivilegedSetupOperator（web: true）。Web からの再発行は、Web 発行以外の有効なリンクを無効にしない。
+// ======================================================================================
+await using (var h = await Harness.StartAsync(mailSettings: false))
+{
+    async Task<PrivilegedSetupIssue> Web(string email, bool reissue, bool terminal = true)
+    {
+        using var scope = h.Svc.CreateScope();
+        return await new PrivilegedSetupOperator(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), h.Clock, new PrivilegedSetupOptions()).IssueAsync(email, "合成 初期管理者", reissue, default, terminal: terminal, web: true);
+    }
+    var email = T.Email("web");
+    var issued = await Web(email, false); collected.Add(issued.Token!);
+    var t0 = (await Tickets(h)).Single();
+    Check(issued.Result == PrivilegedSetupIssueResult.Created && t0.Id.StartsWith(PrivilegedSetupService.WebTicketPrefix) && t0.Hash == PrivilegedSetupService.TokenHash(issued.Token!) && t0.Expires == h.Clock.Unix + 900 &&
+          (await Site(h))!.PendingUntil == h.Clock.Unix + 3600 && h.Mail.All.Length == 0, "Web 発行（psw:）：ハッシュだけ・端末表示と同じ15分（全体1時間）・メールは送らない");
+    // Web からの再発行（再開）：psw: だけが残る待機中は同じ利用者行を更新し、旧トークンを無効にする。
+    var stamp = (await UserById(h, issued.UserId!)).SecurityStamp;
+    var again = await Web(email, true); collected.Add(again.Token!);
+    Check(again.Result == PrivilegedSetupIssueResult.Reissued && again.UserId == issued.UserId && (await UserById(h, issued.UserId!)).SecurityStamp != stamp &&
+          (await Tickets(h)).Count(t => !t.Used) == 1 && (await Confirm(h.NewClient(), issued.Token!)).Code == 400, "Web からの再発行：同じ行を更新・旧トークンは使えない");
+    var c = h.NewClient();
+    var conf = await Confirm(c, again.Token!); bodies.Add(conf.Body);
+    Check(conf.Code == 200 && conf.Json().GetProperty("stage").GetString() == PrivilegedSetupService.MailStage, "psw: のトークンの確認後は端末表示と同じ mail-pending の段階");
+    var grant = (await Tickets(h)).Single(x => !x.Used);
+    Check(grant.Id.StartsWith(PrivilegedSetupService.TerminalGrantPrefix) && grant.Expires == h.Clock.Unix + 2700, "確認後は pstg: の限定セッション（メール送信設定の初回設定を許す・45分）");
+    // 確認後の限定セッション（pstg:）が有効な間は、Web からの再発行で無効にしない（ブラウザーの初期設定を横取りしない）。
+    var blocked = await Web(T.Email("web-other"), true);
+    Check(blocked.Result == PrivilegedSetupIssueResult.PendingExists && (await Tickets(h)).Single(x => !x.Used).Id == grant.Id, "Web 発行以外の有効なグラントがあれば Web からの再発行は pending-exists");
+    var early = await c.Post(R + "passkey-options", new { }); bodies.Add(early.Body);
+    Check(early.Code == 409 && !(await Site(h))!.Initialized, "メール送信設定が有効になるまで最初のキー登録へ進めない（Initialized=0 のまま）");
+    await SeedActiveVerifiedBy(h, issued.UserId!);
+    var opt = await Options(c); Check(opt.Resp.Code == 200, "キー登録の開始（UV必須）");
+    collected.Add("newcred-web");
+    var done = await CompleteWith(c, opt.Options, "newcred-web"); bodies.Add(done.Body);
+    var after = await UserById(h, issued.UserId!);
+    Check(done.Code == 200 && after.Enabled && after.IsAdmin && after.EmailConfirmed && (await Site(h)) is { Initialized: true, PendingAdminId: null }, "パスキー登録の完了で初めて Initialized=1・全体管理者");
+    Check((await Web(T.Email("web-late"), false)).Result == PrivilegedSetupIssueResult.AlreadyInitialized && (await Web(T.Email("web-late"), true)).Result == PrivilegedSetupIssueResult.AlreadyInitialized,
+        "初期化済みなら Web からの作成・再発行は already-initialized");
+    Check(!h.Logs.Text.Contains(issued.Token!) && !h.Logs.Text.Contains(again.Token!), "トークンはログへ出ない");
+}
+await using (var h = await Harness.StartAsync(startHost: false))
+{
+    // CLI のメールのリンク（接頭辞なし）が有効な待機中：Web からの再発行はそのリンクを無効にしない。
+    var cli = await h.Setup(T.Email("web-cli"));
+    Check(cli.Code == 0, "CLI のメール発行");
+    using var scope = h.Svc.CreateScope();
+    var r = await new PrivilegedSetupOperator(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), h.Clock, new PrivilegedSetupOptions()).IssueAsync(T.Email("web-cli2"), "合成", true, default, terminal: false, web: true);
+    Check(r.Result == PrivilegedSetupIssueResult.PendingExists && (await Tickets(h)).Single() is { Used: false } t && !t.Id.StartsWith("ps"), "有効な CLI のメールのリンクがあれば Web からの再発行は pending-exists（リンクは有効のまま）");
+}
+
+// ======================================================================================
 // 14. 平文・秘密がDB・応答・ログ・コマンド出力に無い
 // ======================================================================================
 await using (var h = await Harness.StartAsync())

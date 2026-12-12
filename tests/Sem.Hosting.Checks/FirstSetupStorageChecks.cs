@@ -207,7 +207,7 @@ static class FirstSetupStorageChecks
         Check(other.Status == 409 && other.Body == "{\"code\":\"state\"}" && StorageLines(r).Length == 1, "作成後の別の operationId は 409 state（段階Bでは作成を受け付けない）");
         var cli = await Cli(l);
         Check(cli.Code != 0 && cli.Err.Contains("reason=busy", StringComparison.Ordinal), "作成後の待機中も CLI の init-storage は busy");
-        Check(!r.Task.IsCompleted, "作成後も初期化待ちホストは生存（管理者の作成は PR④）");
+        Check(!r.Task.IsCompleted, "作成後も初期化待ちホストは生存（管理者の作成を待つ）");
         r.Stop.Cancel(); Check(!await r.Task.WaitAsync(TimeSpan.FromSeconds(60)), "停止要求で終わる");
         Check(await Opens(l), "作った DB・鍵を製品と同じ OpenAsync で開ける（合成配置）");
         var plan = await new FirstSetupStartup(l.Product, false).PlanAfterMigrationAsync();
@@ -409,10 +409,13 @@ static class FirstSetupStorageChecks
         var x = await r.Storage(Op());
         Check(x.Status == 409 && x.Body == "{\"code\":\"database-present\"}", "既に初期化済み（CLI が先に確定）は 409 database-present");
         Check(before is not null && Tree(l.Data) + Tree(l.Backup) == before, "既存の DB・鍵・保全先に触れない（上書き・追加なし）");
-        var ended = await r.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        var proceeded = await r.Task.WaitAsync(TimeSpan.FromSeconds(60));
         var lines = Lines(r.Err);
-        Check(!ended && Environment.ExitCode == 1 && lines[^3..].SequenceEqual(["SEM_SETUP_STORAGE result=rejected reason=database-present", "SEM_SETUP_UNAVAILABLE reason=database-present", "SEM_PRODUCT_STARTUP_REJECTED"]),
-            "初期化待ちを終え、従来どおり起動を拒否（再起動で段階Bか通常起動）");
+        // PR④：起動拒否（再起動待ち）ではなく、同じプロセスで次の起動判定（migration 判定→段階Bか通常起動）へ進む。
+        Check(proceeded && Environment.ExitCode == exit && lines[^1] == "SEM_SETUP_STORAGE result=rejected reason=database-present" && !lines.Any(x => x.StartsWith("SEM_PRODUCT_STARTUP_REJECTED", StringComparison.Ordinal)),
+            "初期化待ちを終え、起動を拒否せずに同じプロセスで次の起動判定へ進む（PR④）");
+        var next = await new FirstSetupStartup(l.Product, false).PlanAfterMigrationAsync();
+        Check(next.Path == FirstSetupPath.Waiting && next.Stage == FirstSetupStage.Admin, "続きの判定は段階B（CLI が DB・鍵だけを作った配置）");
         Environment.ExitCode = exit;
         using (StorageLease.Acquire(l.Data)) Check(true, "終了後は lease を手放す");
     }

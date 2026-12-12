@@ -40,6 +40,12 @@ public sealed class PrivilegedSetupService(
     /// 確認後のグラントは <see cref="TerminalGrantPrefix"/> の行になり、この限定セッションだけが「メール未設定の間の初回のメール送信設定」を許される（MAIL-SETTINGS-WEB-DESIGN 4.1 案A・4.2）。
     /// </summary>
     public const string TerminalTicketPrefix = "pst:", TerminalGrantPrefix = "pstg:";
+    /// <summary>
+    /// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.4・5章。メール未設定の配置）が検証済み限定セッションのブラウザーへ1回だけ渡した確認トークンの行ID接頭辞。
+    /// 起動ログの一回限りのコードの検証が「端末表示を見た」ことの代わりになるので、確認後は端末表示と同じく <see cref="TerminalGrantPrefix"/> のグラント（メール送信設定の初回設定を許す）になる。
+    /// この接頭辞だけが残る待機中は、次の起動で「再開待ち」（段階B）と判定される（ブラウザーのメモリだけにあったトークンは失われ得るため）。
+    /// </summary>
+    public const string WebTicketPrefix = "psw:";
     public const string MailStage = "mail-pending", PasskeyStage = "passkey-pending";
 
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
@@ -90,8 +96,8 @@ public sealed class PrivilegedSetupService(
                 if (pending is null) return (null, false); // 状態が合わなければ消費も取り消す（巻き戻し）
                 var site = await db.SiteStates.AsNoTracking().Where(s => s.Id == 1).Select(s => s.PendingUntil).SingleAsync(ct);
                 var nonce = NewToken();
-                // 端末表示のリンクから確認した場合だけ、グラントを端末表示の行（メール送信設定の初回設定を許す）にする。どちらかはDBの行IDだけで決め、要求の入力では決めない。
-                var terminal = ticket.Id.StartsWith(TerminalTicketPrefix, StringComparison.Ordinal);
+                // 端末表示のリンク（またはWeb初期設定でブラウザーへ渡したトークン）から確認した場合だけ、グラントを端末表示の行（メール送信設定の初回設定を許す）にする。どちらかはDBの行IDだけで決め、要求の入力では決めない。
+                var terminal = ticket.Id.StartsWith(TerminalTicketPrefix, StringComparison.Ordinal) || ticket.Id.StartsWith(WebTicketPrefix, StringComparison.Ordinal);
                 var lifetime = terminal ? options.Value.TerminalGrantLifetime : options.Value.GrantLifetime;
                 var expires = Math.Min(site, now + (long)lifetime.TotalSeconds);
                 db.EmailTickets.Add(new EmailTicket { Id = terminal ? TerminalGrantPrefix + Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString(), UserId = userId, Hash = Hash(GrantPurpose, nonce), Expires = expires });

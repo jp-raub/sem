@@ -28,8 +28,9 @@ try {
 } catch (Exception) {
     Console.Error.WriteLine("SEM_PRODUCT_STARTUP_REJECTED"); Environment.ExitCode = 1; return;
 }
-// 初期化待ちホスト（同 3.1。PR①＝判定と最小ホストだけで作成操作なし）。段階A：DBが無く、init-storage --check と同じ前提検査が通る配置だけ。
+// 初期化待ちホスト（同 3.1）。段階A：DBが無く、init-storage --check と同じ前提検査が通る配置だけ。
 // 前提検査の拒否は SEM_SETUP_UNAVAILABLE reason=<語> を1行加えて従来どおり拒否。DBがあればここは関与せず、migration判定の後で段階Bを判定する。
+// 検証済み限定セッションから DB・鍵（PR③）と初期管理者（PR④）を作ったら、そのホストを止めて同じプロセスで続きの起動へ進む（SEM_SETUP_DONE。続きの段階Bの判定は関与しない）。
 if (firstSetup is not null && !await FirstSetupHost.RunStartupAsync(args, firstSetup, () => firstSetup.PlanBeforeMigrationAsync(), p => RuntimeBuildInfo.Current.Payload(p), Console.Error)) return;
 // migrationの起動統合（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1③）。明示の実認証モードだけ。demoでは何もしない。
 // 未適用なし＝そのまま通常起動。台帳で未適用分が全て auto＝メンテナンスホスト（503）で自動適用し、成功したら同じプロセスで通常起動へ進む。

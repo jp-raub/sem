@@ -149,7 +149,7 @@ public static partial class HostOperator
         return e is not null && n is not null;
     }
 
-    static string Body(string link) =>
+    internal static string Body(string link) =>
         "SEM の初期設定（最初の管理者の登録）をご案内します。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認と最初のパスキーの登録を進めてください。\n" +
         link + "\n\nこのリンクは発行から1時間で無効になります。心当たりがない場合は、このメールを破棄してください。\n";
 }
