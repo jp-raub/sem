@@ -113,7 +113,13 @@ async function screen(label){
  // 4. 配置の誤り（DBなし）：従来どおり起動を拒否して終了する（メンテナンスホストへ進まない・DBを作らない）。
  {const dir=await layout('missing','prior');const db=path.join(dir,'data','sem.sqlite');fs.rmSync(db);
   const host=start(web,productEnv(dir));const {code}=await host.exited;children.delete(host);
-  check(code===1&&lines(host.err).join('|')==='SEM_PRODUCT_STARTUP_REJECTED'&&!fs.existsSync(db),'DBなし：従来どおり SEM_PRODUCT_STARTUP_REJECTED・終了コード1・DBを作らない');}
+  // 初回設定のWeb化（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.1）：DBが無く鍵が残る配置は初期化待ちにせず、拒否語（値・パスなし）を1行加えて従来どおり拒否する。
+  // root で実行すると前提検査は root-not-allowed を先に返す（CIは非rootで keys-present）。
+  const setupReason=process.getuid&&process.getuid()===0?'root-not-allowed':'keys-present';
+  check(code===1&&lines(host.err).join('|')==='SEM_SETUP_UNAVAILABLE reason='+setupReason+'|SEM_PRODUCT_STARTUP_REJECTED'&&!fs.existsSync(db),'DBなし：SEM_SETUP_UNAVAILABLE と SEM_PRODUCT_STARTUP_REJECTED・終了コード1・DBを作らない');
+  // SEM_SETUP_WEB=disabled：従来と同じ1行だけ（QSETUP1）。
+  const off=start(web,{...productEnv(dir),SEM_SETUP_WEB:'disabled'});const offExit=await off.exited;children.delete(off);
+  check(offExit.code===1&&lines(off.err).join('|')==='SEM_PRODUCT_STARTUP_REJECTED'&&!fs.existsSync(db),'DBなし・SEM_SETUP_WEB=disabled：従来どおり SEM_PRODUCT_STARTUP_REJECTED だけ・終了コード1・DBを作らない');}
 
  // 5. 自動適用（合成の台帳で最後の1件だけauto）：適用中は 503 migration-applying → 同じプロセスで通常へ。
  {const dir=await layout('auto','prior');

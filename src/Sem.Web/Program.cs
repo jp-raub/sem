@@ -19,16 +19,24 @@ if (args.Length > 0 && args[0] == "--host-operator") {
 ProductSettings? product;
 BackupSettings? backup;
 ProductStorage? storage;
+FirstSetupStartup? firstSetup;
 try {
     product = ProductSettings.Load(Environment.GetEnvironmentVariable);
     backup = BackupSettings.Load(Environment.GetEnvironmentVariable, product); // 未設定なら null＝バックアップ機能なし。demoで設定があれば混在として拒否
+    // 初回設定のWeb化（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md）。実認証モードだけ。SEM_SETUP_WEB=disabled で無効（QSETUP1）。demoでは読まない。
+    firstSetup = product is null ? null : new FirstSetupStartup(product, FirstSetupStartup.LoadDisabled(Environment.GetEnvironmentVariable));
 } catch (Exception) {
     Console.Error.WriteLine("SEM_PRODUCT_STARTUP_REJECTED"); Environment.ExitCode = 1; return;
 }
+// 初期化待ちホスト（同 3.1。PR①＝判定と最小ホストだけで作成操作なし）。段階A：DBが無く、init-storage --check と同じ前提検査が通る配置だけ。
+// 前提検査の拒否は SEM_SETUP_UNAVAILABLE reason=<語> を1行加えて従来どおり拒否。DBがあればここは関与せず、migration判定の後で段階Bを判定する。
+if (firstSetup is not null && !await FirstSetupHost.RunStartupAsync(args, firstSetup, () => firstSetup.PlanBeforeMigrationAsync(), p => RuntimeBuildInfo.Current.Payload(p), Console.Error)) return;
 // migrationの起動統合（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1③）。明示の実認証モードだけ。demoでは何もしない。
 // 未適用なし＝そのまま通常起動。台帳で未適用分が全て auto＝メンテナンスホスト（503）で自動適用し、成功したら同じプロセスで通常起動へ進む。
 // 保留・失敗・migrationの拒否＝メンテナンスホストのまま生存（プロセスを落とさない）。配置の誤り・稼働中は従来どおり SEM_PRODUCT_STARTUP_REJECTED。
 if (product is not null && !await MaintenanceHost.RunStartupAsync(args, new MigrationStartup(product, backup), p => RuntimeBuildInfo.Current.Payload(p), Console.Error)) return;
+// 段階B：DBがあり migration が最新（または適用済み）で、管理者がいない（待機中の再開待ちを含む）配置だけ。初期化済みなら決して立てない。
+if (firstSetup is not null && !await FirstSetupHost.RunStartupAsync(args, firstSetup, () => firstSetup.PlanAfterMigrationAsync(), p => RuntimeBuildInfo.Current.Payload(p), Console.Error)) return;
 try {
     storage = product is null ? null : await ProductStorage.OpenAsync(product);
 } catch (Exception) {
