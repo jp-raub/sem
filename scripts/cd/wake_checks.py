@@ -134,6 +134,11 @@ class CandidateChecks(unittest.TestCase):
                 eligible.side_effect = wake_candidate.ObservationError('NO_ELIGIBLE_CURRENT_CANDIDATE')
                 self.assertEqual(wake_candidate.main(), 1)
                 self.assertEqual(output.read_text(), '')
+                for reason in ('INTEGRATION_PENDING', 'INTEGRATION_NOT_SUCCESSFUL', 'PUBLICATION_PENDING'):
+                    eligible.side_effect = wake_candidate.DeferredObservation(reason)
+                    self.assertEqual(wake_candidate.main(), 0)
+                    self.assertEqual(output.read_text(), 'decision=deferred\n')
+                    output.write_text('')
 
     def test_real_validation_skips_old_event_but_rejects_invalid_and_api_errors(self):
         import wake_candidate

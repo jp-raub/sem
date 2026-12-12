@@ -11,7 +11,7 @@ workflowは「いつ起動するか」で分ける。ファイル名は `<区分
 | PR・main push（自動） | CI | `CI / 統合検証` | `main-integration.yml` | main向けPR、mainへのpush、手動実行。全体に共通する検証を実施し、変更範囲に応じて一部検査を選ぶ。 |
 | PR・main push（関連ファイル変更時のみ） | CI | `CI / CD通知の安全性検証` | `ci-cd-wake.yml` | 通知機能や関連workflowの変更時に、通知コード・systemd連携を検証する。 |
 | mainの統合検証が成功した後（連鎖） | CD | `CD / 検証済みイメージの公開` | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
-| イメージ公開が成功した後（連鎖・手動） | CD | `CD / 公開版の通知・稼働確認` | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。 |
+| イメージ公開が成功した後（連鎖・手動） | CD | `CD / 公開版の通知・稼働確認` | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。現在のmainの統合・公開が未完了または非成功で候補がまだ無い場合は `deferred`（失敗にせず通知もしない。固定語 `INTEGRATION_PENDING`／`INTEGRATION_NOT_SUCCESSFUL`／`PUBLICATION_PENDING`）とし、次の公開周期が観測する。 |
 | 人の操作（コメント・issue） | 運用 | `運用 / Claudeへの作業依頼` | `ops-claude.yml` | コメント等での明示的な `@claude` 指示に応じて起動する。 |
 | 人の操作（ラベル付け） | 運用 | `運用 / ClaudeによるPRレビュー` | `ops-claude-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。 |
 

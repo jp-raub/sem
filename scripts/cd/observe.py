@@ -15,12 +15,56 @@ import urllib.error
 import urllib.request
 import urllib.parse
 
-from updater import CDException, GitHub, NoRedirect, candidate
+from updater import CDException, GitHub, NoRedirect, REPOSITORY, candidate
 
 KEYS = {'schema', 'application', 'channel', 'commit', 'buildId', 'publicationRun', 'publicationAttempt', 'probe'}
 
 class ObservationError(Exception):
     """Fixed diagnostics only, never remote response bodies or headers."""
+
+
+class DeferredObservation(ObservationError):
+    """まだ観測できないだけの状態（失敗ではない）。固定語のみ。次の公開周期が観測する。"""
+
+
+# 完了していない実行の状態。これらは「まだ結果が無い」だけで失敗ではない。
+UNFINISHED = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
+DEFERRED_TEXT = {
+    'INTEGRATION_PENDING': '現在のmainの統合検証が未完了です。',
+    'INTEGRATION_NOT_SUCCESSFUL': '現在のmainの統合検証が成功していません（CI側が通知します）。',
+    'PUBLICATION_PENDING': '現在のmainの公開処理が未完了です。',
+}
+
+
+def _runs_for(github, workflow, sha, event):
+    # head_sha は起動元ではなく「現在のmain HEAD」。応答本文は読み取るだけで出力しない。
+    data = github.get(f'/repos/{REPOSITORY}/actions/workflows/{workflow}/runs'
+                      f'?head_sha={sha}&event={event}&per_page=20')
+    runs = data['workflow_runs']
+    if not isinstance(runs, list):
+        raise ValueError()
+    return [r for r in runs if isinstance(r, dict) and r.get('head_sha') == sha and r.get('event') == event]
+
+
+def deferral_reason(github):
+    """候補が無いとき、現在のmain HEADが「まだ観測できない」状態なら固定語を返す。
+
+    本物の欠落（実行が一つも見つからない等）は None。API失敗は例外のまま伝える。
+    """
+    sha = github.current_main()
+    if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError()
+    integration = _runs_for(github, 'main-integration.yml', sha, 'push')
+    if not integration:
+        return None
+    if any(r.get('status') in UNFINISHED for r in integration):
+        return 'INTEGRATION_PENDING'
+    if not any(r.get('status') == 'completed' and r.get('conclusion') == 'success' for r in integration):
+        return 'INTEGRATION_NOT_SUCCESSFUL'
+    publication = _runs_for(github, 'cd-image.yml', sha, 'workflow_run')
+    if any(r.get('status') in UNFINISHED for r in publication):
+        return 'PUBLICATION_PENDING'
+    return None
 
 
 def configured_origin(value=None):
@@ -155,6 +199,9 @@ def eligible(github, event):
     run = validate_trigger(event) if event is not None else None
     c = github.latest() # Same formal eligibility / current-main / release / run checks as updater.
     if c is None:
+        reason = deferral_reason(github)
+        if reason is not None:
+            raise DeferredObservation(reason)
         raise ObservationError('NO_ELIGIBLE_CURRENT_CANDIDATE')
     if run is not None and (run['id'] != c['publication_run']
         or run['run_attempt'] != c['publication_attempt'] or run['head_sha'] != c['commit']):
@@ -231,14 +278,24 @@ def main():
         origin = configured_origin() # 設定なしで別の既定ホストへ送信しない。
         gh = GitHub(os.environ.get('GH_TOKEN'))
         stage = 'initial_candidate'
-        c = eligible(gh, None)
+        try:
+            c = eligible(gh, None)
+        except DeferredObservation as error:
+            report.update(state='deferred', reason=str(error))
+            raise
         report.update(expected=expected_identity(c), image=c['image'])
         print('Image publication verified; waiting for public runtime (up to 12 minutes).')
         stage = 'runtime_observation'
         report.update(observe(c, fetch=lambda path, probe: fresh_json(path, probe, origin=origin)))
         stage = 'final_candidate'
-        if report['state'] == 'runtime-match' and eligible(gh, None) != c:
+        try:
+            final = eligible(gh, None) if report['state'] == 'runtime-match' else c
+        except DeferredObservation:
+            final = None
+        if final != c:
             raise ObservationError('CANDIDATE_CHANGED_DURING_OBSERVATION')
+    except DeferredObservation:
+        pass # 上で state=deferred を記録済み。失敗にしない。
     except ObservationError as error:
         report.update(state='unconfirmed', reason=str(error))
     except (CDException, KeyError, TypeError, ValueError, OSError) as error:
@@ -247,8 +304,11 @@ def main():
     Path('verification').mkdir(exist_ok=True)
     Path('verification/runtime-observation.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     matched = report['state'] == 'runtime-match'
+    deferred = report['state'] == 'deferred'
     text = ('公開URLで稼働ビルドとreadinessが3回連続で一致しました。' if matched else
         '公開URLでの反映は未確認です。一時停止・更新待ち・通信経路等を含み、配備破損とは断定しません。')
+    if deferred:
+        text = DEFERRED_TEXT[report['reason']] + '公開された配布候補がまだ無いため、今回は観測しません。次の公開周期が観測します。'
     if report.get('verification_stage') == 'final_candidate' and report['samples'] == 3:
         text = '公開URLの稼働ビルドとreadinessは3回一致しましたが、配布候補の最終再確認に失敗したため、配備の最終確認は未完了です。'
     summary = '## SEM 公開URLの稼働確認\n\n' + text + '\n\n状態: `' + report['state'] + '` / 分類: `' + report['reason'] + '`\n\n'
@@ -263,7 +323,7 @@ def main():
     print(text + ' [' + report['reason'] + ']')
     if 'verification_stage' in report:
         print('Verification stage: ' + report['verification_stage'] + '; error category: ' + report['verification_error'])
-    return 0 if matched else 1
+    return 0 if (matched or deferred) else 1
 
 if __name__ == '__main__':
     raise SystemExit(main())
