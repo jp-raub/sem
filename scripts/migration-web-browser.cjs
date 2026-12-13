@@ -42,11 +42,13 @@ async function context(dir,who){
 }
 async function newPage(c){const page=await c.newPage();page.on('pageerror',e=>c.errors.push(e.message));return page;}
 // 管理者以外（未ログイン・一般）には保留の存在・理由を示さない：汎用メンテナンス画面（scriptなし）と、APIは本文なしの404。
-async function generic(dir,who,label,applying=false){
+// codePage＝コードの経路がある配置（製品）：同じ文の画面にコードの入力欄だけが加わる（状態・理由は示さない）。
+async function generic(dir,who,label,applying=false,codePage=false){
  const c=await context(dir,who);const page=await newPage(c);
  const r=await page.goto(base+'/');
  const html=await page.content();
- check(r.status()===503&&(await page.locator('h1').innerText())==='メンテナンス中です'&&await page.locator('script').count()===0,label+'：汎用メンテナンス画面（503・scriptなし）');
+ if(codePage)check(r.status()===503&&(await page.locator('h1').innerText())==='メンテナンス中です'&&await page.locator('#mc-code').count()===1&&await page.locator('script').count()===1,label+'：メンテナンス画面とコードの入力欄（503・scriptは1つ）');
+ else check(r.status()===503&&(await page.locator('h1').innerText())==='メンテナンス中です'&&await page.locator('script').count()===0,label+'：汎用メンテナンス画面（503・scriptなし）');
  check(!/migration|保留|manual|backup|\d{14}_/i.test(html)&&!leak(html,dir),label+'：保留・理由・migration名・利用者情報を出さない');
  // 汎用画面はCSPで通信できないので、同じCookieを持つ文脈の要求で確かめる。
  // 適用中はDBを読まないので、Cookieのある要求（実行を受け付けた本人以外）は利用者を確かめず汎用の 503 maintenance（保留の有無・理由は示さない）。
@@ -132,10 +134,34 @@ async function runAndWait(page,label){
   check(!leak(host.out+host.err,dir),'合成：ホストの出力に利用者情報・例外本文なし');
   await c.close();await stop(host);}
 
+ // 1b. 合成ホスト（認証に関わる更新＝authSafe=false）：管理者のログインだけでは実行できない画面から、起動ログのコードへ進んで適用する。
+ {const dir=await layout('unsafe');fs.writeFileSync(path.join(dir,'auth-unsafe'),'');
+  const host=start(synthetic,{SEM_MIGRATION_STARTUP_DIRECTORY:dir},['--migration-web-host','host']);await live(host);
+  const c=await context(dir,'admin');const page=await newPage(c);
+  await heldScreen(page,dir,'認証の更新・全体管理者');
+  await until(()=>page.locator('#mg-code').isVisible(),'コードの入力欄');
+  check(await page.locator('#mg-form').isHidden()&&(await page.locator('#mg-guide').innerText()).includes('起動ログのコードを確認すると実行できます'),'認証の更新：実行欄の代わりにコードの入力欄');
+  await layoutChecks(page,'認証の更新・入力欄');
+  const code=()=>/^SEM_MAINTENANCE_CODE code=([0-9A-Z-]{19}) /m.exec(host.err)?.[1];
+  await until(()=>!!code(),'コードの行');
+  await page.fill('#mc-code','0000-0000-0000-0000');await page.click('#mc-submit');
+  await until(async()=>(await page.locator('#mc-error').innerText())!=='','誤ったコードの表示');
+  await page.fill('#mc-code',code());await page.click('#mc-submit');
+  await until(()=>page.locator('#mg-form').isVisible(),'コード確認後の実行欄');
+  check(await page.locator('#mg-code').isHidden(),'認証の更新：コード確認後は実行欄だけ');
+  await runAndWait(page,'認証の更新');
+  await until(async()=>(await liveText(page)).includes('データベースの更新を適用しました'),'認証の更新：成功の表示');
+  check(c.runs===1&&status(dir).state==='applied'&&status(dir).trigger==='web'&&await page.locator('#mg-done').isVisible(),'認証の更新：取り直したCSRFで適用し、成功を表示');
+  await until(async()=>{try{return JSON.parse((await get('/health/ready')).body).status==='fixture-normal';}catch{return false;}},'適用後の通常ホスト');
+  await page.click('#mg-reload');await until(async()=>(await page.locator('h1').innerText())==='通常の画面（合成）','通常の画面');
+  check(c.errors.length===0&&c.external.length===0&&!leak(host.out,dir),'認証の更新：例外・外部通信0・出力に秘密なし');
+  await c.close();await stop(host);}
+
  // 2. 実製品ホスト：同じ合成配置で保留画面。root では人が解消できない理由（backup-unavailable）＝固定の運用者コマンドの案内だけ。
  {const dir=await layout('product');
   const host=start(web,productEnv(dir));await live(host);
-  await generic(dir,null,'製品・未ログイン');await generic(dir,'general','製品・一般');
+  await until(()=>/^SEM_MAINTENANCE_CODE /m.test(host.err),'製品のコードの行');
+  await generic(dir,null,'製品・未ログイン',false,true);await generic(dir,'general','製品・一般',false,true);
   const c=await context(dir,'privileged');const page=await newPage(c);
   await heldScreen(page,dir,'製品・特権管理者');
   // 起動直後は判定の準備中（unavailable）で、画面が読み直して確定した表示へ進む。

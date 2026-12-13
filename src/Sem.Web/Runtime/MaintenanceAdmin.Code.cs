@@ -31,6 +31,7 @@ internal sealed partial class MaintenanceAdmin
     public const string RenewCodeRoute = "/api/maintenance/code/renew";
     public const string CodeCookie = "__Host-SEM-Maintenance";
     public const string CodeLineName = "SEM_MAINTENANCE_CODE";
+    public const string CodeScriptRoute = "/assets/maintenance-view.js";
 
     // null＝コードの経路なし（SEM_SETUP_WEB=disabled、または検査が指定しない）。
     readonly FirstSetupGate? codes = codeLog is null ? null : new FirstSetupGate(TimeProvider.System, codeLog, CodeLineName);
@@ -45,6 +46,18 @@ internal sealed partial class MaintenanceAdmin
             codes.Start();
             codeStarted = true;
         }
+    }
+
+    /// <summary>
+    /// 管理者でない要求の画面。コードの経路がある保留中で、公開Originの HTTPS なら、コードの入力欄を持つ画面（またはそのスクリプト）を返して真。
+    /// それ以外は偽（呼び出し側が汎用画面を返す）。画面は固定で、状態・理由・未適用の名前を持たない。
+    /// </summary>
+    public async Task<bool> TryCodeScreenAsync(HttpContext c)
+    {
+        bool open;
+        lock (gate) open = codeStarted;
+        if (!open || !SameOrigin(c.Request)) return false;
+        return await SendScreenAsync(c, c.Request.Path.Equals(CodeScriptRoute, StringComparison.Ordinal) ? "maintenance-view.js" : "maintenance.html");
     }
 
     void MapCode(WebApplication app)

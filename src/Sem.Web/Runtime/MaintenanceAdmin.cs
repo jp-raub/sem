@@ -254,14 +254,22 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
 
     // ---- 画面 --------------------------------------------------------------------------------------------------------
 
-    /// <summary>管理者なら保留画面（HTML）またはそのスクリプトを返して真。管理者以外・ファイルが無いときは偽（呼び出し側が汎用画面を返す）。</summary>
+    /// <summary>管理者なら保留画面（HTML）またはそのスクリプト（保留画面内のコードの入力欄の分も）を返して真。管理者以外・ファイルが無いときは偽。</summary>
     public async Task<bool> TryScreenAsync(HttpContext c)
     {
-        var script = c.Request.Path.Equals(ScriptRoute, StringComparison.Ordinal);
-        var file = Path.Combine(ui, script ? "migration-view.js" : "migration-view.html");
-        if ((await CheckAsync(c)).Item1 != Access.Admin || !File.Exists(file)) return false;
+        if ((await CheckAsync(c)).Item1 != Access.Admin) return false;
+        var path = c.Request.Path;
+        return await SendScreenAsync(c, path.Equals(ScriptRoute, StringComparison.Ordinal) ? "migration-view.js"
+            : path.Equals(CodeScriptRoute, StringComparison.Ordinal) ? "maintenance-view.js" : "migration-view.html");
+    }
+
+    // ProductUI の画面（503）またはスクリプト（200）を返す。ファイルが無ければ偽。
+    async Task<bool> SendScreenAsync(HttpContext c, string name)
+    {
+        var file = Path.Combine(ui, name);
+        if (!File.Exists(file)) return false;
         c.Response.Headers["Content-Security-Policy"] = ContentSecurityPolicy;
-        if (script) {
+        if (name.EndsWith(".js", StringComparison.Ordinal)) {
             c.Response.StatusCode = StatusCodes.Status200OK;
             c.Response.ContentType = "text/javascript; charset=utf-8";
         } else {
@@ -323,6 +331,8 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
             var blocked = Blocked(a, s, status, admin.ByCode);
             var active = run is { Active: true };
             var now = TimeProvider.System.GetUtcNow();
+            // 管理者のログインだけでは越えられず、起動ログのコードなら越えられる（画面がコードの入力欄を出す）。
+            var codeEntry = codeStarted && !admin.ByCode && blocked is not null && Blocked(a, s, status, byCode: true) is null;
             return new {
                 state = Phase(status),
                 reason = a?.Reason,
@@ -331,6 +341,7 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
                 confirmWord = a is null ? null : ConfirmWord(a.Pending.Count),
                 runnable = blocked is null && !active && status is MigrationStartup.Held or MigrationStartup.Failed,
                 blocked,
+                codeEntry,
                 attempts = s?.Attempts ?? 0,
                 attemptLimit = MigrationWeb.AttemptLimit,
                 last = s is null ? null : new { state = s.State, stage = s.Stage, trigger = s.Trigger, backup = s.Backup, finishedAt = s.FinishedAt, rollback = s.Rollback },

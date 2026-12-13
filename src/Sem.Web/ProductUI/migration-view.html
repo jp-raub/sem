@@ -1,5 +1,5 @@
 <!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>データベースの更新 — SEM</title>
-<!-- 保留時の Web（docs/runtime/MIGRATION-WEB-CONNECTION.ja.md）。メンテナンスホストが特権管理者・全体管理者にだけ返す1画面（QMIG9）。採用mockに無い画面なので wwwroot ではなく ProductUI に置く。
+<!-- 保留時の Web（docs/runtime/MIGRATION-WEB-CONNECTION.ja.md）。メンテナンスホストが特権管理者・全体管理者と、起動ログのコードを確認したブラウザーにだけ返す1画面（QMIG9）。採用mockに無い画面なので wwwroot ではなく ProductUI に置く。
      内容（状態・未適用の更新・理由・前回の結果）は migration-view.js が管理者用API（/api/maintenance/migrations）から読み、textContent だけで描く。 -->
 <style>
 :root{color-scheme:light dark}
@@ -17,14 +17,15 @@ input[aria-invalid=true]{border-color:#b3261e}
 button{font:inherit;margin-top:.75rem;padding:.55rem 1.1rem;border-radius:8px;border:1px solid #176859;background:#176859;color:#fff;cursor:pointer}
 button[disabled]{opacity:.55;cursor:not-allowed}
 :focus-visible{outline:3px solid #f0a500;outline-offset:2px}
-#mg-error{color:#b3261e;min-height:1.7em;margin:.5rem 0 0}
+#mg-error,#mc-error{color:#b3261e;min-height:1.7em;margin:.5rem 0 0}
+#mc-live{font-weight:bold}#mc-renew{margin-left:.5rem}
 li[aria-current=step]{font-weight:bold}
 @media(max-width:480px){main{margin:0;padding:.5rem}section.panel{padding:1rem}dl{grid-template-columns:1fr}dd{margin-bottom:.5rem}}
-@media(prefers-color-scheme:dark){body{background:#13221e;color:#e4ede8}section.panel{background:#20322a;border-color:#3a554a}.note{background:#1b2b25;border-left-color:#7cc7b2}.warn{background:#2d2219;border-left-color:#e3a06a}input{background:#13221e;border-color:#7d9a90}button{background:#7cc7b2;border-color:#7cc7b2;color:#10201b}#mg-error{color:#ffb4ab}input[aria-invalid=true]{border-color:#ffb4ab}}
+@media(prefers-color-scheme:dark){body{background:#13221e;color:#e4ede8}section.panel{background:#20322a;border-color:#3a554a}.note{background:#1b2b25;border-left-color:#7cc7b2}.warn{background:#2d2219;border-left-color:#e3a06a}input{background:#13221e;border-color:#7d9a90}button{background:#7cc7b2;border-color:#7cc7b2;color:#10201b}#mg-error,#mc-error{color:#ffb4ab}input[aria-invalid=true]{border-color:#ffb4ab}}
 </style></head>
 <body><main><section class="panel" aria-labelledby="mg-title">
 <h1 id="mg-title" tabindex="-1">データベースの更新が保留されています</h1>
-<p>新しい版に必要なデータベースの更新が、自動では適用されませんでした。利用者にはメンテナンス中と表示しています。この画面は特権管理者と全体管理者にだけ表示しています。</p>
+<p>新しい版に必要なデータベースの更新が、自動では適用されませんでした。利用者にはメンテナンス中と表示しています。この画面は、管理者と、起動ログのコードを確認したブラウザーにだけ表示しています。</p>
 <p id="mg-live" role="status" aria-live="polite">状態を確認しています…</p>
 <dl id="mg-facts"></dl>
 <h2>未適用の更新</h2>
@@ -38,8 +39,18 @@ li[aria-current=step]{font-weight:bold}
 <button id="mg-run" type="submit">適用を実行</button>
 <p id="mg-error" role="alert"></p>
 </form>
+<section id="mg-code" hidden aria-labelledby="mg-code-title">
+<h2 id="mg-code-title">起動ログのコードで実行する</h2>
+<form id="mc-form" novalidate>
+<label for="mc-code">サーバーの起動ログに出ている SEM_MAINTENANCE_CODE のコードを入力してください</label>
+<input id="mc-code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="64" aria-describedby="mc-error">
+<div><button id="mc-submit" type="submit">確認する</button><button id="mc-renew" type="button">新しいコードを発行</button></div>
+<p id="mc-live" role="status" aria-live="polite"></p>
+<p id="mc-error" role="alert"></p>
+</form>
+</section>
 <section id="mg-progress" hidden aria-labelledby="mg-progress-title"><h2 id="mg-progress-title">進行状況</h2><ol id="mg-stages"></ol></section>
 <p id="mg-done" hidden><button id="mg-reload" type="button">再読み込み</button></p>
 <noscript><p>この画面の表示には JavaScript が必要です。</p></noscript>
 </section></main>
-<script src="/assets/migration-view.js"></script></body></html>
+<script src="/assets/migration-view.js"></script><script src="/assets/maintenance-view.js"></script></body></html>
