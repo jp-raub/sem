@@ -121,7 +121,7 @@ def main():
         stage='failed-health stop and no replay'
         # Simulated post-start failure must stop and block candidate; never replay on tick.
         class FailedHealth(LocalImageEngine):
-            def healthy(self,c):return False
+            def healthy(self,c,progress=None):return False
         # Avoid timestamp-directory collision while running a second synthetic update.
         time.sleep(1.1)
         updater.docker=FailedHealth(config,control)
