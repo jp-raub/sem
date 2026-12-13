@@ -18,11 +18,12 @@ namespace Sem.Web.Runtime;
 /// <item>管理者の結果：確認メールを送った（<c>mail-sent</c>）・メール未設定でトークンをブラウザーへ渡す（<c>handoff</c>。トークンは最初の応答の1回だけ）＝初期化待ちを終え、
 /// 同じプロセスで通常起動へ渡す（⑤。以後は既存の <c>/api/setup/*</c> で確認→〔メール設定〕→UV必須のパスキー登録→complete で <c>Initialized=1</c>）。
 /// 送信失敗（<c>mail-failed</c>）・拒否・想定外は②（<c>admin</c>）へ戻る（再試行は再発行）。初期化済み・管理者ありは拒否し、初期化待ちを終えて次の起動判定へ進む。</item>
+/// <item>③（<see cref="FirstSetupMail"/>）で確認済みのメール設定は、管理者の作成と一緒に有効化する。確認メールを送れたら③の保持を捨て、失敗なら残して再試行できる。</item>
 /// <item>出力は固定語だけ：標準エラーへ <c>SEM_SETUP_STORAGE result=…</c>／<c>SEM_SETUP_ADMIN result=…</c> を1行。応答も固定語・数だけで、パス・例外本文・メールアドレス・表示名を出さない
 /// （トークンを含むのは、メール未設定の配置で作成した要求への応答本文の1回だけ）。</item>
 /// </list>
 /// </summary>
-internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupStage stage, IDisposable? lease, TextWriter log) : IAsyncDisposable
+internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupStage stage, IDisposable? lease, TextWriter log, FirstSetupMail mail) : IAsyncDisposable
 {
     /// <summary>確定前の失敗（巻き戻し完了）の後に Web から再試行できる回数（QSETUP7。QMIG8 と同じ）。</summary>
     public const int RetryLimit = 2;
@@ -53,6 +54,12 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
 
     /// <summary>初期管理者を作成し、通常起動へ渡す（⑤）。</summary>
     public bool HandedOff { get { lock (gate) return handedOff; } }
+
+    /// <summary>③（メール設定の保存）を受け付ける段階か（段階B）。</summary>
+    public bool AcceptsMail { get { lock (gate) return phase == Phase.Admin; } }
+
+    /// <summary>作成（②④）の実行中か。</summary>
+    public bool Applying { get { lock (gate) return phase == Phase.Applying; } }
 
     /// <summary>限定セッションを持つ要求へ返す状態（<c>GET /api/first-setup/state</c>）。</summary>
     public object State()
@@ -133,12 +140,15 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     async Task<Reply> ExecuteAdminAsync(string email, string displayName)
     {
         lock (gate) { held?.Dispose(); held = null; }
+        // ③で受信を確認した設定があれば、作成と同じトランザクションで有効化する。
+        var activation = mail.Verified;
         FirstSetupAdminResult r;
-        try { r = await startup.CreateAdminAsync(email, displayName, log, CancellationToken.None); }
+        try { r = await startup.CreateAdminAsync(email, displayName, log, CancellationToken.None, activation); }
         catch (Exception) { r = new(FirstSetupAdminOutcome.Failed, "unexpected"); }
         var reissued = r.Reissued ? " reissued=yes" : "";
         switch (r.Outcome) {
             case FirstSetupAdminOutcome.MailSent:
+                mail.Clear();
                 lock (gate) {
                     log.WriteLine("SEM_SETUP_ADMIN result=pending mail=sent" + reissued);
                     phase = Phase.MailSent; Proceed(handoff: true);

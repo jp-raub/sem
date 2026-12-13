@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
+using Sem.Authentication.Mail;
+using Sem.Web.Core;
 using Sem.Web.Data;
 using Sem.Web.Runtime;
 namespace Sem.Hosting;
@@ -20,6 +22,12 @@ public enum PrivilegedSetupIssueResult
 }
 
 public sealed record PrivilegedSetupIssue(PrivilegedSetupIssueResult Result, string? UserId = null, string? TicketId = null, string? Token = null);
+
+/// <summary>初回設定の③で受信を確認したメール設定（FIRST-SETUP-MAIL-FIRST-DESIGN 4.3）。パスワードは製品の鍵で保護した値だけ。</summary>
+public sealed record SetupMailActivation(string Host, int Port, MailSecurity Security, string? Username, byte[]? ProtectedPassword, string FromAddress, string FromDisplayName)
+{
+    public override string ToString() => "SetupMailActivation(redacted)";
+}
 
 /// <summary>
 /// 特権アカウント（<c>Bootstrap=1</c>）の作成と、確認トークンの発行（WP05 PR③a）。<b>ホスト運用者のコマンド（<see cref="HostOperator"/>）と、
@@ -42,7 +50,10 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
     /// （行ID接頭辞 <see cref="PrivilegedSetupService.WebTicketPrefix"/>。期限は端末表示と同じ）。再発行は、Web 発行（<c>psw:</c>）以外の有効な確認トークン・限定セッション
     /// （CLI・メールのリンク、確認後のグラント）が残っていれば <see cref="PrivilegedSetupIssueResult.PendingExists"/> で拒否する（それらを Web から無効にしない。起動判定の再開規則と同じ条件）。
     /// </param>
-    public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct, bool terminal = false, bool web = false)
+    /// <param name="mail">
+    /// 受信を確認済みのメール設定。あれば、発行と<b>同じトランザクション</b>で作成する利用者を作成者・検証者にして有効化する（どれか1つでも失敗すれば全部巻き戻す）。
+    /// </param>
+    public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct, bool terminal = false, bool web = false, SetupMailActivation? mail = null)
     {
         var normalized = new UpperInvariantLookupNormalizer().NormalizeEmail(email)!;
         await db.Database.OpenConnectionAsync(ct);
@@ -106,6 +117,11 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
                 };
                 db.EmailTickets.Add(ticket);
                 await db.SaveChangesAsync(ct);
+                if (mail is not null)
+                {
+                    await ActivateMailAsync(mail, user.Id, now, ct);
+                    await db.SaveChangesAsync(ct);
+                }
                 await transaction.CommitAsync(ct);
                 return new PrivilegedSetupIssue(reissue ? PrivilegedSetupIssueResult.Reissued : PrivilegedSetupIssueResult.Created, user.Id, ticket.Id, token);
             }
@@ -125,5 +141,37 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
             db.ChangeTracker.Clear();
             await db.Database.CloseConnectionAsync();
         }
+    }
+
+    // 呼び出し側のトランザクション内。以前の改訂（有効・直前・候補）は全て Superseded にし、直前を空にする
+    // （確認し直す前の設定へ「直前へ戻す」で戻れないようにする）。監査は固定語と変更項目名だけ。
+    async Task ActivateMailAsync(SetupMailActivation mail, string userId, long now, CancellationToken ct)
+    {
+        var state = await db.MailSettingsStates.SingleOrDefaultAsync(s => s.Id == 1, ct);
+        var activeId = state?.ActiveRevisionId;
+        var old = activeId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == activeId, ct);
+        await db.MailSettingsRevisions.Where(r => r.State != "Superseded")
+            .ExecuteUpdateAsync(u => u.SetProperty(r => r.State, "Superseded").SetProperty(r => r.RowVersion, r => r.RowVersion + 1), ct);
+        var security = mail.Security == MailSecurity.SslOnConnect ? 1 : 0;
+        var revision = new MailSettingsRevision
+        {
+            Host = mail.Host, Port = mail.Port, Security = security, Username = mail.Username, ProtectedPassword = mail.ProtectedPassword,
+            FromAddress = mail.FromAddress, FromDisplayName = mail.FromDisplayName,
+            CreatedAt = now, CreatedBy = userId, VerifiedAt = now, VerifiedBy = userId, State = "Verified", RowVersion = 1
+        };
+        db.MailSettingsRevisions.Add(revision);
+        if (state is null) db.MailSettingsStates.Add(state = new MailSettingsState { Id = 1, Epoch = 1 });
+        else state.Epoch++;
+        state.ActiveRevisionId = revision.Id; state.PreviousRevisionId = null; state.ChangedAt = now; state.ChangedBy = userId;
+        var changed = new (string Name, bool Changed)[]
+        {
+            ("host", old?.Host != mail.Host), ("port", old?.Port != mail.Port), ("security", old?.Security != security), ("username", old is null || old.Username != mail.Username),
+            ("password", mail.ProtectedPassword is not null), ("fromAddress", old?.FromAddress != mail.FromAddress), ("fromDisplayName", old?.FromDisplayName != mail.FromDisplayName),
+        }.Where(f => f.Changed).Select(f => f.Name).ToArray();
+        db.Audits.Add(new Audit
+        {
+            ActorId = userId, Action = MailSettingsService.ActivatedAction, EntityId = revision.Id, At = now,
+            Detail = "初回設定の切替：変更項目=" + (changed.Length == 0 ? "なし" : string.Join(",", changed))
+        });
     }
 }

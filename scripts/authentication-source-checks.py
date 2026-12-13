@@ -2294,6 +2294,17 @@ assert 'first-setup' not in program.replace('FirstSetupHost','').replace('firstS
 assert all(w in _fsh for w in ('ScriptRoute','ScreenContentSecurityPolicy',"script-src 'self'","connect-src 'self'",'first-setup-view.js','first-setup.html','SameOrigin(c.Request, settings.PublicOrigin) && File.Exists(file)'))  # 公開OriginのHTTPSだけ画面とscript・CSP
 assert all(w not in _fsj for w in ('innerHTML','outerHTML','insertAdjacentHTML','document.write','eval(','new Function','localStorage','sessionStorage','http://','https://','console.')) and 'textContent' in _fsj and "'/api/first-setup/code'" in _fsj and "'/api/first-setup/storage'" in _fsj and "'/api/first-setup/admin'" in _fsj and 'X-CSRF-TOKEN' in _fsj  # 文字として表示・端末ストレージなし・外部通信なし・console出力なし・CSRFトークン付きのPOST
 assert 'role="status"' in _fsv and 'role="alert"' in _fsv and '<script src="/assets/first-setup-view.js"></script>' in _fsv and 'prefers-color-scheme:dark' in _fsv and 'autocomplete="one-time-code"' in _fsv and 'http' not in _fsv.replace('http-equiv','')  # live region・同一オリジンのscriptだけ・明暗
+# 初回設定のメール先行 PR②（FIRST-SETUP-MAIL-FIRST-DESIGN 4章）：③の保存・確認の経路と、④の一括有効化。
+assert all(w in _fsh for w in ('"/api/first-setup/mail"','"/api/first-setup/mail/verify"','MailBodyLimit = 8 * 1024','MailSettingsRules.ParseFirstSetup','gate.SessionEnded'))
+_fsm=(web/'Runtime/FirstSetupMail.cs').read_text(); _fss=(root/'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
+assert all(w in _fsm for w in ('SEM_SETUP_MAIL result=','SEM_SETUP_MAIL_VERIFIED','CreateMailProtector()','FixedTimeEquals'))
+assert all(w not in _fsm for w in ('.Message','Console.','ILogger','PrivilegedSetup'))  # 固定語だけ・例外本文を出さない・作成操作を持たない
+assert 'DisableAutomaticKeyGeneration()' in _fss and 'ConfiguredEmailSender.ProtectionPurpose' in _fss  # 製品の鍵で保護し、鍵は作らない
+assert 'PreviousRevisionId = null' in setup_operator and 'MailSettingsService.ActivatedAction' in setup_operator
+assert 'FirstSetupMailChecks.RunAsync' in (root/'tests/Sem.Hosting.Checks/Program.cs').read_text()
+for _src in (root/'src/Sem.Web').rglob('*.cs'):
+    assert 'SetupMailProbeHooks' not in _src.read_text() or _src.name in ('FirstSetupHost.cs','FirstSetupMail.cs'), _src  # 製品は差し込み口を渡さない
+assert 'mailProbe' not in program
 assert all(w in (root/'scripts/first-setup-browser.cjs').read_text() for w in ('SEM_FOCUSED_FIRST_SETUP','SEM_SETUP_CODE','busy-elsewhere','rate-limited' if False else '試行回数が多すぎます','SEM_SETUP_DONE','#setup-confirm'))  # 検査：コード（誤り・試行制限）→作成→管理者→通常起動→既存の初期設定への引き継ぎ
 # 更新の流れの見直し PR②：起動ログの一回限りコードで保留画面のAPIへ入る経路。DBを読まないセッション・固定の識別子・中断と台帳の不一致はCLIだけ・SEM_SETUP_WEB=disabled で出さない。
 _madcode=(web/'Runtime/MaintenanceAdmin.Code.cs').read_text(); _madc=_mad+_madcode
@@ -2442,8 +2453,8 @@ for source in (root/'src').rglob('*.cs'):
     text=source.read_text(); path=str(source)
     if '/Sem.Storage/' in path: continue
     # 改訂・状態の表に触れるのは送信器（読むだけ）・運用者コマンドの事前確認（読むだけ）・③の設定API（MailSettingsService。書込みはここだけ）。
-    assert not _re_mail.search(r'\bMailSettingsRevisions?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Authentication/MailSettingsService.cs')), source
-    assert not _re_mail.search(r'\bMailSettingsStates?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs','/Sem.Authentication/MailSettingsService.cs')), source
+    assert not _re_mail.search(r'\bMailSettingsRevisions?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Authentication/MailSettingsService.cs','/Sem.Hosting/PrivilegedSetupOperator.cs')), source
+    assert not _re_mail.search(r'\bMailSettingsStates?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs','/Sem.Authentication/MailSettingsService.cs','/Sem.Hosting/PrivilegedSetupOperator.cs')), source
     assert 'not DisabledEmailSender' not in text and 'null or DisabledEmailSender)' not in text, source  # 型ではなく SemMail.IsAvailable で判定する
 
 # メール設定のWeb UI化 ③（10章③）：設定API。実認証モード（MapSemNativeAuthentication）だけ・全体管理者以外は404・候補保存／切替／巻き戻しは再認証（UV）・
@@ -2455,7 +2466,10 @@ assert pipeline.index('MailSettingsEndpoints.Route') > pipeline.index('MapSemNat
 assert 'MailProbeOverride' not in pipeline and 'internal sealed class MailProbeOverride' in _ms_probe  # 検査用の差し込み口は internal・製品は登録しない
 for source in (root/'src').rglob('*.cs'):
     if '/obj/' in str(source) or '/bin/' in str(source): continue
-    assert 'new MailProbeOverride' not in source.read_text(), source  # 製品コードは差し込み口を作らない（testsだけ）
+    # 製品コードは差し込み口を作らない（testsだけ）。例外：初回設定の公開の窓口 SetupMailProbe は、tests が渡した SetupMailProbeHooks を写すだけ（下で製品が渡さないことを確かめる）。
+    assert 'new MailProbeOverride' not in source.read_text() or source.name == 'SetupMailProbe.cs', source
+    assert 'new SetupMailProbeHooks' not in source.read_text(), source
+assert 'var hooks = test is null ? null : new MailProbeOverride' in (root/'src/Sem.Authentication/Mail/SetupMailProbe.cs').read_text()
 assert 'MailSettingsStatus.Forbidden => (StatusCodes.Status404NotFound' in _ms_ep and 'LimitedSession.PresentAsync' in _ms_ep and 'Status403Forbidden' in _ms_ep  # 非管理者は404・限定セッションは403
 assert _ms_ep.index('SessionAsync(context, Diagnose, service)') < _ms_ep.index('MailSettingsRules.ParseDraft(root, InSetup(context))') and 'JsonPostBoundary.ReadAsync(context, settings, antiforgery, bodyLimit, Diagnose)' in _ms_ep  # 権限を入力検査より先に・CSRF／Origin／本文上限の共通境界
 assert 'CacheControl = "no-store"' in _ms_ep and 'password' not in _ms_ep.split('static object RevisionBody',1)[1].split('};',1)[0].replace('passwordSet','')  # no-store・応答にパスワードを含めない（有無だけ）

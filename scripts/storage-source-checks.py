@@ -160,10 +160,10 @@ assert _first_storage.count('CreateAdminAsync(') == 1 and 'CreateAdminAsync' not
 assert _first_storage.index('async Task<Reply> ExecuteAdminAsync(') < _first_storage.index('startup.CreateAdminAsync(') < _first_storage.index('startup.TryHoldLease(FirstSetupStage.Admin)')
 assert "await sessionPost(c, [\"operationId\", \"email\", \"displayName\"])" in _first_host and 'FirstSetupStartup.ValidAdminInput(' in _first_host
 assert 'startup.HandedOff = true; error.WriteLine("SEM_SETUP_DONE");' in _first_host and 'await app.StopAsync();' in _first_host
-# PR②（設計 4.1〜4.6）：POST はコードの照合と再発行（PR③で DB・鍵の作成、PR④で管理者の作成を足して4つ）。コードは RandomNumberGenerator で生成し、照合は SHA-256＋定数時間比較だけ。
+# PR②（設計 4.1〜4.6）：POST はコードの照合と再発行（PR③で DB・鍵の作成、PR④で管理者の作成を足して4つ、メール先行 PR②で③の保存と確認を足して6つ）。コードは RandomNumberGenerator で生成し、照合は SHA-256＋定数時間比較だけ。
 # 限定セッションの Cookie・CSRF は一時鍵（ディスクへ書かない）で保護し、製品の鍵（PersistKeysToFileSystem）を使わない。
 _gate = (root / 'src/Sem.Web/Runtime/FirstSetupGate.cs').read_text()
-assert _first_host.count('app.MapPost(') == 4 and 'app.MapPost(CodeRoute' in _first_host and 'app.MapPost(RenewRoute' in _first_host and 'app.MapPost(StorageRoute' in _first_host and 'app.MapPost(AdminRoute' in _first_host
+assert _first_host.count('app.MapPost(') == 6 and 'app.MapPost(MailRoute' in _first_host and 'app.MapPost(MailVerifyRoute' in _first_host and 'app.MapPost(CodeRoute' in _first_host and 'app.MapPost(RenewRoute' in _first_host and 'app.MapPost(StorageRoute' in _first_host and 'app.MapPost(AdminRoute' in _first_host
 # PR③（設計 3.3・4.4）：作成は限定セッション必須の境界（sessionPost）を通った後だけ。再試行は2回まで、lease は作成の間だけ手放す。
 assert "await sessionPost(c, [\"operationId\"])" in _first_host and 'public const int RetryLimit = 2;' in _first_storage
 assert _first_storage.index('held?.Dispose(); held = null;') < _first_storage.index('startup.CreateStorageAsync(') < _first_storage.index('startup.TryHoldLease(FirstSetupStage.Storage)')
