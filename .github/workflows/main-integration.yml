@@ -68,8 +68,8 @@ jobs:
   # 保存基盤の集中回帰のうち後半を並列に実行する（所要の均等化）。integration-checks と同じ判定・同じ実行コマンド。
   integration-checks-dotnet:
     runs-on: ubuntu-latest
-    # 後半の実測が約10〜12分で12分に近く、時間切れで取消された（#290・#295）ため16分。
-    timeout-minutes: 16
+    # 後半の実測が伸び、成功でも約14〜17分で16分を超えて取消された（#290・#295・#399）ため25分。
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
