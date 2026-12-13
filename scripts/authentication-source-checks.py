@@ -2324,7 +2324,9 @@ assert 'await CliCommand();' in (root/'tests/Sem.Hosting.Checks/MigrationApplier
 _brt=(root/'src/Sem.Hosting/BackupRetention.cs').read_text()
 _brt_daily=_brt[_brt.index('public static RetentionResult Apply(string root'):_brt.index('public static RetentionResult ApplyPreMigrate(')]
 _brt_pre=_brt[_brt.index('public static RetentionResult ApplyPreMigrate('):_brt.index('private static int Delete(')]
-assert 'CreatePreMigrateAsync' in _bkr and 'PreMigrateKeep = 3' in _bkr and 'ApplyPreMigrate(root, progress.Name!' in _bkr and 'PreMigrate.IsMatch(name)' in _bkr  # pre-migrate-* は復元できる名前・作成後に新しい3件を残す
+assert 'CreatePreMigrateAsync' in _bkr and 'PreMigrateKeep = 3' in _bkr and 'ApplyPreMigrate(' not in _bkr and 'PreMigrate.IsMatch(name)' in _bkr  # pre-migrate-* は復元できる名前・作成だけでは整理しない
+_ma_pre=(root/'src/Sem.Hosting/MigrationApplier.cs').read_text()
+assert _ma_pre.count('BackupRetention.ApplyPreMigrate(') == 1 and _ma_pre.count('PrunePreMigrate(preName!)') == 1 and _ma_pre.index('committed = true;') < _ma_pre.index('PrunePreMigrate(preName!)') < _ma_pre.index('catch (SimulatedCrashException) {\n            throw; // プロセス')  # 適用に成功した後にだけ新しい3件を残して整理する
 assert 'PreMigrate' not in _brt_daily and _brt_pre.count('BackupNames.PreMigrate') == _brt.count('BackupNames.PreMigrate') > 0  # 日次の保持は pre-migrate-* に触れず、整理は ApplyPreMigrate だけ
 assert 'await MigrationApplierChecks.RunAsync();' in (root/'tests/Sem.Hosting.Checks/Program.cs').read_text() and all(w in (root/'tests/Sem.Hosting.Checks/MigrationApplierChecks.cs').read_text() for w in ('SimulatedCrashException','previous-failed','interrupted','downgrade','unknown-history','integrity-failed','schema-mismatch','backup-not-configured','too-large','PreMigrateKeep','up-to-date','NoLeak'))  # 検査：成功・冪等・失敗注入・クラッシュ注入・拒否・保留・出力
 _rk=(root/'tests/Sem.Hosting.Checks/BackupRestoreChecks.cs').read_text()

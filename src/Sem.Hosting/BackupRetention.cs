@@ -89,7 +89,7 @@ public static class BackupRetention
     }
 
     /// <summary>
-    /// 今回の適用前バックアップ<paramref name="newName"/>が検証済みになった後に呼ぶ。検証済みの <c>pre-migrate-*</c> の実ディレクトリだけを名前の時刻の新しい順に
+    /// 適用に成功した後に、今回の適用前バックアップ<paramref name="newName"/>を指定して呼ぶ。検証済みの <c>pre-migrate-*</c> の実ディレクトリだけを名前の時刻の新しい順に
     /// <paramref name="keep"/>件残して消す（更新の流れの見直し 3.1）。他の接頭辞・形式外・未検証・リンク・通常ファイルは数えず、触れない。
     /// </summary>
     public static RetentionResult ApplyPreMigrate(string root, string newName, int keep, Action<string>? beforeDelete = null)

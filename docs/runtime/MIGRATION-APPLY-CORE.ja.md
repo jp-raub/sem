@@ -57,7 +57,7 @@
 
 ### QMIG3：`pre-migrate-*` を認識する版を先に配置する
 
-`BackupNames.IsRestorableName` は本PRから `pre-migrate-*` を受け付ける（復元の一覧では `kind=pre-migrate`、今のイメージでは `migrations=mismatch`）。**それより前のイメージの `restore-backup` は `pre-migrate-*` を `invalid-name` で拒否する。** 適用前バックアップを旧イメージで戻せるよう、本PRを含む版を **migration を含まない更新として先に配置**してから、migration を含む更新を当てる。`pre-migrate-*` は日次の保持（`auto-*`／`manual-*` の整理）・残骸の数の対象外。適用前バックアップを作って**検証できた後にだけ**、検証済みの `pre-migrate-*` を名前の日時の新しい順に3件残して古いものを自動削除する（自動・Web・CLI で共通。他の名前・未検証・リンクには触れない）。4回以上前の適用直前には戻せないので、残したいものは `pre-migrate-` 以外の名前で別の場所へ移す。削除に失敗しても適用は続け、`SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=<scan|delete>` を出す。空き容量は作成前に確かめるので、一時的に4件分が要る。
+`BackupNames.IsRestorableName` は本PRから `pre-migrate-*` を受け付ける（復元の一覧では `kind=pre-migrate`、今のイメージでは `migrations=mismatch`）。**それより前のイメージの `restore-backup` は `pre-migrate-*` を `invalid-name` で拒否する。** 適用前バックアップを旧イメージで戻せるよう、本PRを含む版を **migration を含まない更新として先に配置**してから、migration を含む更新を当てる。`pre-migrate-*` は日次の保持（`auto-*`／`manual-*` の整理）・残骸の数の対象外。**適用に成功した後にだけ**、検証済みの `pre-migrate-*` を名前の日時の新しい順に、今回分を含めて3件残して古いものを自動削除する（自動・Web・CLI で共通。他の名前・未検証・リンクには触れない）。失敗・巻き戻し・中断では何も削除せず、失敗分は次に成功するまでたまる。4回以上前の適用直前には戻せないので、残したいものは `pre-migrate-` 以外の名前で別の場所へ移す。削除に失敗しても適用の成功は取り消さず、`SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=<scan|delete|clock-rewind>` を出す。削除が途中で失敗して残った未検証の残骸には以後触れないので、人が確認して消す。
 
 ## 4. 記録と出力（設計 3.5）
 

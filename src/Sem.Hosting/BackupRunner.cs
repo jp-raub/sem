@@ -20,7 +20,7 @@ public static class BackupNames
     /// <summary>復元前の退避（設計10.3-2）。保持の対象外で、自動では消さない。</summary>
     public static readonly Regex PreRestore = new(@"^pre-restore-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     /// <summary>
-    /// migration適用前のバックアップ（自動適用の設計 3.1・QMIG3）。日次の保持・残骸の対象外。作成・検証の後に新しい<see cref="BackupRunner.PreMigrateKeep"/>件を残して消す
+    /// migration適用前のバックアップ（自動適用の設計 3.1・QMIG3）。日次の保持・残骸の対象外。適用に成功した後にだけ、新しい<see cref="BackupRunner.PreMigrateKeep"/>件を残して消す
     /// （<see cref="BackupRetention.ApplyPreMigrate"/>。4回以上前の適用の直前には戻せない）。
     /// 中身は適用<b>前</b>のDB（migration一覧は旧イメージと同じ）なので、戻すときは<b>旧イメージ</b>の <c>restore-backup</c> で復元する。
     /// そのため、この名前を認識する版（本PR以降）を、migrationを含まない更新として<b>先に</b>配置しておく必要がある（それより前のイメージは
@@ -133,29 +133,26 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     /// <summary>復元前の退避の上限。これ以上たまったら復元を拒否し、人の整理を求める（設計10.3-2）。</summary>
     public const int PreRestoreLimit = 3;
 
-    /// <summary>migration適用前のバックアップを残す件数（更新の流れの見直し 3.1）。作成・検証の後に、これより古いものを消す。</summary>
+    /// <summary>migration適用前のバックアップを残す件数（更新の流れの見直し 3.1）。適用に成功した後にだけ、これより古いものを消す。</summary>
     public const int PreMigrateKeep = 3;
 
     /// <summary>
     /// migration適用の直前に、今のDB＋鍵の検証済みコピー <c>pre-migrate-*</c> を作る（自動適用の設計 3.1 の <c>backup</c>）。呼び出し側が <c>backup.lock</c> を保持している前提で、
-    /// 状態・残骸上限は扱わない。検証済みになった後だけ <c>pre-migrate-*</c> の保持をする（作成に失敗したら何も消さず、結果は null）。DBは未適用migrationがある版なので、適用済み一覧が既知一覧の先頭一致であることだけを求める（<c>verified.json</c> の <c>migrations</c> は適用前の一覧）。
-    /// 失敗時の <see cref="BackupOutcome.Stage"/> は固定語（space／copy／verify／mark）。保持の失敗は作成の成功を取り消さない。
+    /// 保持・状態・残骸上限は扱わない（保持は適用に成功した後に <see cref="MigrationApplier"/> が行う）。DBは未適用migrationがある版なので、適用済み一覧が既知一覧の先頭一致であることだけを求める（<c>verified.json</c> の <c>migrations</c> は適用前の一覧）。
+    /// 失敗時の <see cref="BackupOutcome.Stage"/> は固定語（space／copy／verify／mark）。
     /// </summary>
-    internal async Task<(BackupOutcome Outcome, RetentionResult? Retention)> CreatePreMigrateAsync(string root, CancellationToken ct)
+    internal async Task<BackupOutcome> CreatePreMigrateAsync(string root, CancellationToken ct)
     {
         var watch = Stopwatch.StartNew();
         var progress = new Progress();
         try {
             await CreateSnapshotAsync(root, "pre-migrate", BackupNames.CreatePreMigrate, watch, progress, ct, allowPending: true);
+            return new(true, "ok", progress.Name, progress.Bytes, progress.Seconds);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            return (new(false, "cancelled", progress.Name, progress.Bytes, Seconds(watch)), null);
+            return new(false, "cancelled", progress.Name, progress.Bytes, Seconds(watch));
         } catch {
-            return (new(false, progress.Stage, progress.Name, progress.Bytes, Seconds(watch)), null);
+            return new(false, progress.Stage, progress.Name, progress.Bytes, Seconds(watch));
         }
-        RetentionResult retention;
-        try { retention = BackupRetention.ApplyPreMigrate(root, progress.Name!, PreMigrateKeep, RetentionDeleteHook); }
-        catch { retention = new("scan-failed", 0, 0, 0); }
-        return (new(true, "ok", progress.Name, progress.Bytes, progress.Seconds), retention);
     }
 
     // 1件の中身（DB・鍵のコピーと検証、verified.json）を作る。lockの保持・状態・保持整理は呼び出し側。段階・名前・バイト数は progress へ書く。

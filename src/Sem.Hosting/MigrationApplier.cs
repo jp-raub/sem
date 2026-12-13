@@ -105,6 +105,9 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     // 人の判断（Web・CLI）で越えてよい保留の理由。これ以外（バックアップ未設定・保存先不可・容量）はどの経路でも適用しない。
     static readonly HashSet<string> Overridable = new(StringComparer.Ordinal) { "manual", "too-large", "ledger-mismatch", "previous-failed", "interrupted", "staging-present", "status-unreadable" };
 
+    /// <summary>失敗注入（検査用）。適用前バックアップの整理が1件を削除する直前に、その名前で呼ぶ。</summary>
+    internal Action<string>? RetentionDeleteHook { get; set; }
+
     /// <summary>人の判断（Web・CLI）で越えてよい保留の理由か（運用者コマンドの <c>--check</c> が <c>--confirm</c> で適用できるかを示すのに使う）。</summary>
     public static bool HumanCanOverride(string reason) => Overridable.Contains(reason);
 
@@ -377,12 +380,9 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
         try {
             // backup：適用前バックアップ（DB＋鍵・verified.json）。作れなければ適用しない（何も変えていない）。
             Enter(status, stage);
-            var (pre, retention) = await Runner().CreatePreMigrateAsync(Path.GetFullPath(backup!.Directory), ct);
+            var pre = await Runner().CreatePreMigrateAsync(Path.GetFullPath(backup!.Directory), ct);
             preName = status.Backup = pre.Name;
             if (!pre.Succeeded) throw new InvalidOperationException();
-            // 古い適用前バックアップの整理に失敗しても、今回の検証済みがあるので適用は続ける。固定語だけを出す。
-            if (retention is { Failed: > 0 } or { Result: "scan-failed" })
-                Line("SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=" + (retention.Result == "scan-failed" ? "scan" : "delete"));
             await Hook("backup");
 
             // prepare：適用前バックアップのDBを、DBと同じファイルシステムの作業領域へ写す（記録どおりのSHA-256であること）。
@@ -442,6 +442,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
                 Directory.Delete(work, true); status.Work = null; WriteStatus(status);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { cleanup = false; }
             Line("SEM_MIGRATION_APPLIED count=" + pending.Length.ToString(CultureInfo.InvariantCulture) + " backup=" + preName + (cleanup ? "" : " cleanup=incomplete"));
+            PrunePreMigrate(preName!); // applied を記録した後だけ（失敗・巻き戻しでは何も消さない）。backup.lock は呼び出し元が持ったまま。
             return new(cleanup ? "applied" : "partial", null, cleanup ? null : "done", pending.Length, pending.Length, preName, true, runId);
         } catch (SimulatedCrashException) {
             throw; // プロセスが落ちた場合と同じ：巻き戻しも状態の更新もしない（次回 interrupted）
@@ -458,6 +459,16 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             Line("SEM_MIGRATION_FAILED stage=" + stage + " rollback=" + (complete ? "complete" : "incomplete"));
             return new("failed", complete ? null : "rollback-failed", stage, pending.Length, 0, preName, complete, runId);
         }
+    }
+
+    // 適用前バックアップの整理（新しい3件を残す）。どの失敗も適用の成功は取り消さず、整理できなかったことを固定語1行で出す。
+    void PrunePreMigrate(string newName)
+    {
+        string result;
+        try { result = BackupRetention.ApplyPreMigrate(Path.GetFullPath(backup!.Directory), newName, BackupRunner.PreMigrateKeep, RetentionDeleteHook).Result; }
+        catch (Exception) { result = "scan-failed"; }
+        if (result != "ok")
+            Line("SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=" + (result == "scan-failed" ? "scan" : result == "delete-failed" ? "delete" : "clock-rewind"));
     }
 
     // 巻き戻し：置いた新しいDB（と付随ファイル）を作業領域へ移し、退避を逆順に戻す。何も消さない（作業領域は人が確認する）。

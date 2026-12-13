@@ -376,27 +376,13 @@ static partial class BackupRunnerChecks
         await RetPreMigrateCreate();
     }
 
-    // 作成（CreatePreMigrateAsync）：検証できた後にだけ整理する。整理の失敗は作成の成功を取り消さない。
+    // 作成（CreatePreMigrateAsync）だけでは何も消さない。整理は適用に成功した後に適用コアが行う（MigrationApplierChecks）。
     static async Task RetPreMigrateCreate()
     {
-        foreach (var stage in new[] { "copy", "verify", "mark" }) {
-            var f = await NewAsync("ret-pre-create-" + stage);
-            for (int i = 0; i < 5; i++) Pre(f, i);
-            var verifiedBefore = Verified(f, "pre-migrate-");
-            var failing = f.Runner(RetBase.AddDays(10)); failing.StageHook = s => s == stage ? throw new IOException("x") : Task.CompletedTask;
-            var deletes = 0; failing.RetentionDeleteHook = _ => deletes++;
-            var bad = await failing.CreatePreMigrateAsync(f.Bk, CancellationToken.None);
-            Check(!bad.Outcome.Succeeded && bad.Outcome.Stage == stage && bad.Retention is null && deletes == 0 && Verified(f, "pre-migrate-").SequenceEqual(verifiedBefore), "適用前バックアップの " + stage + " が失敗すれば何も消さない");
-        }
         var l = await NewAsync("ret-pre-create");
         var olds = new List<string>(); for (int i = 0; i < 5; i++) olds.Add(Pre(l, i));
-        var made = await l.Runner(RetBase.AddDays(10)).CreatePreMigrateAsync(l.Bk, CancellationToken.None);
-        Check(made.Outcome.Succeeded && made.Retention is { Result: "ok", Deleted: 3 } && Verified(l, "pre-migrate-").Order(StringComparer.Ordinal).SequenceEqual(new[] { olds[3], olds[4], made.Outcome.Name! }.Order(StringComparer.Ordinal)), "適用前バックアップ：件数で保留せず、作成・検証の後に新しい3件を残す");
-        var runner = l.Runner(RetBase.AddDays(11)); runner.RetentionDeleteHook = _ => throw new IOException("x");
-        var kept = await runner.CreatePreMigrateAsync(l.Bk, CancellationToken.None);
-        Check(kept.Outcome.Succeeded && kept.Retention is { Result: "delete-failed", Failed: 1 }, "適用前バックアップ：削除の失敗は作成の成功を取り消さない");
-        runner = l.Runner(RetBase.AddDays(12)); runner.RetentionDeleteHook = _ => throw new NotSupportedException("x");
-        kept = await runner.CreatePreMigrateAsync(l.Bk, CancellationToken.None);
-        Check(kept.Outcome.Succeeded && kept.Retention is { Result: "scan-failed" }, "適用前バックアップ：保持の想定外の例外も作成の成功を取り消さない");
+        var deletes = 0; var runner = l.Runner(RetBase.AddDays(10)); runner.RetentionDeleteHook = _ => deletes++;
+        var made = await runner.CreatePreMigrateAsync(l.Bk, CancellationToken.None);
+        Check(made.Succeeded && deletes == 0 && Verified(l, "pre-migrate-").Length == 6 && olds.All(n => Has(l, n)), "適用前バックアップ：件数で保留せず、作成だけでは何も消さない");
     }
 }
