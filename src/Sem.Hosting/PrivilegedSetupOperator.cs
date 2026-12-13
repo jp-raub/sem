@@ -46,8 +46,8 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
     /// 端末表示のリンクまたはその限定セッションが有効な間は、端末表示での再発行（2回目の表示）を拒否する。
     /// </param>
     /// <param name="web">
-    /// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.4・5章）からの発行。<paramref name="terminal"/> と併せると、トークンを検証済み限定セッションのブラウザーへ渡す経路
-    /// （行ID接頭辞 <see cref="PrivilegedSetupService.WebTicketPrefix"/>。期限は端末表示と同じ）。再発行は、Web 発行（<c>psw:</c>）以外の有効な確認トークン・限定セッション
+    /// 初期化待ちホスト（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.4・5章）からの発行（メールのリンク）。<paramref name="terminal"/> とは併用できない（<see cref="ArgumentException"/>）。
+    /// 再発行は、旧版の Web 発行（<see cref="PrivilegedSetupService.WebTicketPrefix"/>）以外の有効な確認トークン・限定セッション
     /// （CLI・メールのリンク、確認後のグラント）が残っていれば <see cref="PrivilegedSetupIssueResult.PendingExists"/> で拒否する（それらを Web から無効にしない。起動判定の再開規則と同じ条件）。
     /// </param>
     /// <param name="mail">
@@ -55,6 +55,7 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
     /// </param>
     public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct, bool terminal = false, bool web = false, SetupMailActivation? mail = null)
     {
+        if (terminal && web) throw new ArgumentException("Web からの端末表示の発行はできません。", nameof(terminal));
         var normalized = new UpperInvariantLookupNormalizer().NormalizeEmail(email)!;
         await db.Database.OpenConnectionAsync(ct);
         try
@@ -85,7 +86,7 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
                     // Web からの再発行（再開）：Web 発行以外の有効なリンク・グラントがあれば、そのリンク・セッションで続けられるので触れない。
                     if (web && await db.EmailTickets.AnyAsync(t => t.UserId == user.Id && !t.Used && t.Expires > now && !t.Id.StartsWith(PrivilegedSetupService.WebTicketPrefix), ct))
                         return await Reject(PrivilegedSetupIssueResult.PendingExists);
-                    if (terminal && !web && await db.EmailTickets.AnyAsync(t => t.UserId == user.Id && t.Expires > now &&
+                    if (terminal && await db.EmailTickets.AnyAsync(t => t.UserId == user.Id && t.Expires > now &&
                             (t.Id.StartsWith(PrivilegedSetupService.TerminalTicketPrefix) || t.Id.StartsWith(PrivilegedSetupService.TerminalGrantPrefix)), ct))
                         return await Reject(PrivilegedSetupIssueResult.TerminalLinkActive);
                     await db.EmailTickets.Where(t => t.UserId == user.Id && !t.Used).ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true), ct);
@@ -112,7 +113,7 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
                 var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
                 var ticket = new EmailTicket
                 {
-                    Id = terminal ? (web ? PrivilegedSetupService.WebTicketPrefix : PrivilegedSetupService.TerminalTicketPrefix) + Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString(),
+                    Id = terminal ? PrivilegedSetupService.TerminalTicketPrefix + Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString(),
                     UserId = user.Id, Hash = PrivilegedSetupService.TokenHash(token), Expires = expires
                 };
                 db.EmailTickets.Add(ticket);

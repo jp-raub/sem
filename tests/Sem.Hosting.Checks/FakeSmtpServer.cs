@@ -11,6 +11,7 @@ sealed class FakeSmtpServer : IAsyncDisposable
     readonly string mode;
     public int Connections;
     public readonly List<string> Messages = new();
+    public Action<string>? Received; // 受信した本文（250 を返す前。合成ホストがファイルへ書く）
     public string? AuthUser, AuthPassword;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
@@ -60,6 +61,7 @@ sealed class FakeSmtpServer : IAsyncDisposable
                     var body = new StringBuilder();
                     while (await reader.ReadLineAsync(stop.Token) is { } data && data != ".") body.Append(data).Append('\n');
                     lock (Messages) Messages.Add(body.ToString());
+                    Received?.Invoke(body.ToString());
                     await writer.WriteLineAsync("250 queued"); continue;
                 }
                 if (verb == "QUIT") { await writer.WriteLineAsync("221 bye"); return; }

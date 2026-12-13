@@ -26,20 +26,19 @@ namespace Sem.Web.Runtime;
 /// <b>PR④＝初期管理者の作成と、同じプロセスでの通常起動への移行</b>。専用画面（PR⑤）は <c>ProductUI/first-setup.html</c>・<c>first-setup-view.js</c> を公開Originの HTTPS にだけ配る。
 /// <list type="bullet">
 /// <item><c>GET /api/first-setup/state</c>：<c>{"stage":…}</c>。セッション前は <c>code</c>、他のブラウザーが保持中は <c>busy-elsewhere</c>、
-/// この要求のセッションが有効なら段階語（<c>storage</c>／<c>admin</c>）＝限定セッションの有無。</item>
+/// この要求のセッションが有効なら段階語（<c>storage</c>、段階B は <c>mail</c>／<c>mail-sent-verify</c>／<c>admin</c>）＝限定セッションの有無。</item>
 /// <item><c>GET /api/first-setup/csrf</c>：セッション必須。<c>{"token":…}</c>（セッションに束縛した Antiforgery）。</item>
 /// <item><c>POST /api/first-setup/code</c>：<c>{"code":…}</c>。成功 204＋Cookie、失敗 400 <c>invalid-code</c>、429 <c>rate-limited</c>。</item>
 /// <item><c>POST /api/first-setup/code/renew</c>：<c>{}</c>。常に 202（発行したか・抑止したかを区別しない）。</item>
 /// <item><c>POST /api/first-setup/storage</c>：セッション必須（<see cref="SessionPost"/>）。<c>{"operationId":"&lt;32桁の16進&gt;"}</c>。段階Aだけ。
-/// 成功 200 <c>{"stage":"admin"}</c>、確定前の失敗 500 <c>{"stage":"failed","step":…,"retryLeft":n}</c>、停止 500 <c>{"stage":"stopped"}</c>、
+/// 成功 200 <c>{"stage":…}</c>（段階Bの段階語。上の <c>state</c> と同じ）、確定前の失敗 500 <c>{"stage":"failed","step":…,"retryLeft":n}</c>、停止 500 <c>{"stage":"stopped"}</c>、
 /// 409 <c>busy</c>（作成中・CLIが実行中）／<c>state</c>（段階Aでない）／拒否語（<c>database-present</c> など。この場合は初期化待ちを終えて次の起動判定へ進む）。</item>
-/// <item><c>POST /api/first-setup/admin</c>：セッション必須。<c>{"operationId":…,"email":…,"displayName":…}</c>。段階Bだけ。確認メールを送れる配置は 200 <c>{"stage":"mail-sent","mail":"sent"}</c>、
-/// メール未設定の配置は 200 <c>{"stage":"handoff","mail":"browser","token":…}</c>（トークンはこの1回だけ。ブラウザーは通常起動後に <c>#/account/setup?mode=terminal&amp;token=…</c> へ渡す）。
-/// どちらも、応答を返し終えたらこのホストを止めて同じプロセスで通常起動へ移る（<c>SEM_SETUP_DONE</c>）。400 <c>invalid-input</c>（形式・長さ）、502 <c>mail-failed</c>（作成したが送れない。
+/// <item><c>POST /api/first-setup/admin</c>：セッション必須。<c>{"operationId":…,"email":…,"displayName":…}</c>。段階Bだけ。③が必要な配置で未確認なら 409 <c>mail-required</c>。
+/// 成功は 200 <c>{"stage":"mail-sent","mail":"sent"}</c>で、応答を返し終えたらこのホストを止めて同じプロセスで通常起動へ移る（<c>SEM_SETUP_DONE</c>）。400 <c>invalid-input</c>（形式・長さ）、502 <c>mail-failed</c>（作成したが送れない。
 /// そのリンクは無効にし、再試行は再発行）、409 <c>busy</c>／<c>state</c>／拒否語（<c>pending-exists</c>・<c>email-in-use</c>・<c>already-initialized</c>・<c>admin-exists</c> など）、500 <c>failed</c>。</item>
 /// <item><c>POST /api/first-setup/mail</c>（本文上限 8KiB）・<c>POST /api/first-setup/mail/verify</c>：セッション必須。③のメール設定の保存・確認メールの送信と受信確認
-/// （docs/auth/FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md 4章。<see cref="FirstSetupMail"/>。画面はまだ使わない）。段階Bだけ（それ以外は 409 <c>state</c>、作成中は <c>busy</c>）。
-/// 200 <c>{"stage":"mail-sent-verify"|"mail","result":"&lt;結果コード&gt;"}</c>／確認は 200 <c>{"stage":"admin"}</c>・400 <c>verification</c>。400 <c>invalid-input</c>＋<c>field</c>、429 <c>rate-limited</c>。</item>
+/// （docs/auth/FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md 4章。<see cref="FirstSetupMail"/>）。③が必要なのは、環境変数 <c>SEM_MAIL_*</c> が無いか DB に有効設定がある配置。段階Bだけ（それ以外は 409 <c>state</c>、作成中は <c>busy</c>）。
+/// 200 <c>{"stage":"mail-sent-verify"|"mail","result":"&lt;結果コード&gt;"}</c>／確認は 200 <c>{"stage":"admin"}</c>・400 <c>verification</c>。400 <c>invalid-input</c>＋<c>field</c>、429 <c>rate-limited</c>（1分以内）／<c>send-limit</c>（1プロセス10回を使い切った）。</item>
 /// </list>
 /// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
 /// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。作成中の <c>/health/ready</c> は <c>setup-applying</c>、停止状態は <c>setup-failed</c>。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
@@ -259,7 +258,7 @@ internal static class FirstSetupHost
             await c.Response.WriteAsJsonAsync(reply.Body);
         }));
         // 初期管理者の作成（PR④。設計 3.2④・3.4・5章）：段階B（段階Aで作成した後を含む）だけ。入力はメールアドレスと表示名だけ（setup-privileged と同じ検証）。
-        // 応答は固定語だけで、入力の値を返さない。メール未設定の配置だけ、作成したトークンを最初の応答の本文で1回だけ返す。成功したら同じプロセスで通常起動へ移る。
+        // 応答は固定語だけで、入力の値を返さない。成功したら同じプロセスで通常起動へ移る。
         app.MapPost(AdminRoute, Guard(async c => {
             if (await sessionPost(c, ["operationId", "email", "displayName"]) is not { } values) return;
             if (!Hex32.IsMatch(values["operationId"])) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; }

@@ -32,7 +32,7 @@ static class FirstSetupMailChecks
     const string From = "sender-fsm@example.invalid", Recipient = "recipient-fsm@example.invalid";
     static readonly Regex CodeLine = new("^SEM_SETUP_CODE code=(?<c>[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}) generation=[0-9]+ expiresInMinutes=30$", RegexOptions.CultureInvariant);
     static readonly Regex Fixed = new("^(SEM_SETUP_WAITING stage=(storage|admin)|SEM_SETUP_CODE_ACCEPTED generation=[0-9]+|SEM_SETUP_CODE_INVALIDATED generation=[0-9]+ reason=(expired|attempts|session-ended)" +
-        "|SEM_SETUP_STORAGE result=initialized migrations=[0-9]+ snapshot=[A-Za-z0-9-]+|SEM_SETUP_ADMIN result=pending mail=(sent|browser|failed)( reissued=yes)?|SEM_SETUP_ADMIN result=failed" +
+        "|SEM_SETUP_STORAGE result=initialized migrations=[0-9]+ snapshot=[A-Za-z0-9-]+|SEM_SETUP_ADMIN result=pending mail=(sent|failed)( reissued=yes)?|SEM_SETUP_ADMIN result=failed" +
         "|SEM_SETUP_MAIL result=(accepted|address-rejected|connect-failed|tls-failed|auth-failed|rejected|timeout)|SEM_SETUP_MAIL_VERIFIED|SEM_SETUP_DONE)$", RegexOptions.CultureInvariant);
     static readonly Regex Link = new("https://localhost:19876/#mail-verify=(?<t>[A-Za-z0-9_-]+)", RegexOptions.CultureInvariant);
     static readonly UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -68,7 +68,7 @@ static class FirstSetupMailChecks
             await AdminBundleExisting();
             await AdminBundleRollback();
             await AdminMailFailed();
-            await AdminWithoutMail();
+            await EnvSkipOnlyWithoutDbActive();
             await RestartLosesMail();
             NoLeak();
         } finally {
@@ -383,7 +383,7 @@ static class FirstSetupMailChecks
         Check(links.Count == 1 && links[0].Groups["t"].Value.Length == 43 && message.TextBody!.Contains("30分以内に1回だけ有効", StringComparison.Ordinal), "本文にリンクが1つ（43字）と期限の説明");
         r.LastToken();
         Check(MailLines(r).SequenceEqual(["SEM_SETUP_MAIL result=accepted"]), "ログは SEM_SETUP_MAIL result=accepted が1行");
-        Check(await r.State() == "{\"stage\":\"admin\"}" && r.Held.Stage == "mail-sent-verify" && r.Held.Verified is null, "画面の段階語は変えない（admin）・確認前は有効化の対象にしない");
+        Check(await r.State() == "{\"stage\":\"mail-sent-verify\"}" && r.Held.Stage == "mail-sent-verify" && r.Held.Verified is null, "画面の段階語は mail-sent-verify・確認前は有効化の対象にしない");
         var s = await Read(l);
         Check(s.Revisions.Length == 0 && s.State is null && s.Users.Length == 0, "③は DB へ何も書かない");
         var ready = await r.Send(HttpMethod.Get, "/health/ready");
@@ -432,9 +432,9 @@ static class FirstSetupMailChecks
         Check(Is(await r.Save(), 200, Accepted), "1分後は送れる");
         for (var i = 2; i < FirstSetupMail.SendLimit; i++) { r.Clock.Advance(FirstSetupMail.SendInterval); Check(Is(await r.Save(), 200, Accepted), "合計10回まで"); }
         r.Clock.Advance(FirstSetupMail.SendInterval);
-        Check(FirstSetupMail.SendLimit == 10 && Is(await r.Save(), 429, "{\"code\":\"rate-limited\"}") && r.Smtp.Messages.Count == 10, "11回目は 429");
+        Check(FirstSetupMail.SendLimit == 10 && Is(await r.Save(), 429, "{\"code\":\"send-limit\"}") && r.Smtp.Messages.Count == 10, "11回目は 429 send-limit（待っても送れないので1分の制限と区別する）");
         r.Held.Clear();
-        Check(Is(await r.Save(), 429, "{\"code\":\"rate-limited\"}"), "保持を捨てても回数の上限は戻らない");
+        Check(Is(await r.Save(), 429, "{\"code\":\"send-limit\"}"), "保持を捨てても回数の上限は戻らない");
     }
 
     static async Task KeysUnreadable()
@@ -493,7 +493,7 @@ static class FirstSetupMailChecks
         await using var r = await Start(l);
         Check(Is(await r.Save(), 200, Accepted), "送信");
         var token = r.LastToken();
-        for (var i = 0; i < 2; i++) { r.Clock.Advance(TimeSpan.FromMinutes(10)); Check(await r.State() == "{\"stage\":\"admin\"}", "確認待ちの読取でセッションが延びる"); }
+        for (var i = 0; i < 2; i++) { r.Clock.Advance(TimeSpan.FromMinutes(10)); Check(await r.State() == "{\"stage\":\"mail-sent-verify\"}", "確認待ちの読取でセッションが延びる"); }
         Check(Is(await r.Verify(token), 200, VerifiedBody), "無操作15分を超えて待っても、読取を続けていれば確認できる");
         for (var i = 0; i < 3; i++) { r.Clock.Advance(TimeSpan.FromMinutes(10)); await r.State(); }
         Check(r.Held.Verified is not null, "50分：確認済みは残る");
@@ -566,7 +566,7 @@ static class FirstSetupMailChecks
         await reached;
         var admin = await r.Admin(Email("during"));
         release(); // ④でホストを止める前に、処理中の③を終わらせる
-        Check(admin.Status == 200 && admin.Body.StartsWith("{\"stage\":\"handoff\"", StringComparison.Ordinal), "保存し直しの送信中の④は、前の確認済みの設定を使わない");
+        Check(Is(admin, 409, "{\"code\":\"mail-required\"}"), "保存し直しの送信中の④は、前の確認済みの設定を使わない（409 mail-required）");
         await pending;
         var s = await Read(l);
         Check(s.Revisions.Length == 0 && s.State is null && s.Audits.Length == 0 && r.Mail.Sent.Count == 0, "古い設定は有効化せず、その設定で送らない");
@@ -618,7 +618,9 @@ static class FirstSetupMailChecks
     static async Task VerifiedRun(Run r)
     {
         Check(Is(await r.Save(), 200, Accepted), "③送信");
+        Check(await r.State() == "{\"stage\":\"mail-sent-verify\"}", "送信後の state は mail-sent-verify");
         Check(Is(await r.Verify(r.LastToken()), 200, VerifiedBody), "③確認");
+        Check(await r.State() == VerifiedBody, "確認後の state は admin");
     }
 
     const string SentBody = "{\"stage\":\"mail-sent\",\"mail\":\"sent\"}";
@@ -649,7 +651,7 @@ static class FirstSetupMailChecks
         var l = await NewStageB("bundle-existing");
         // 前の試行（送信失敗の後など）の合成：特権アカウント・有効設定（Epoch=1）・迷子の Draft。
         await using (var db = Db(l)) {
-            var issued = await new PrivilegedSetupOperator(db, TimeProvider.System, new PrivilegedSetupOptions()).IssueAsync(Email("existing"), DisplayName, false, default, web: true, terminal: true);
+            var issued = await new PrivilegedSetupOperator(db, TimeProvider.System, new PrivilegedSetupOptions()).IssueAsync(Email("existing"), DisplayName, false, default, web: true);
             var old = new MailSettingsRevision { Host = "old.example.invalid", Port = 465, Security = 1, FromAddress = From, FromDisplayName = "SEM 合成", CreatedAt = 1, VerifiedAt = 1, CreatedBy = issued.UserId!, VerifiedBy = issued.UserId, State = "Verified", RowVersion = 1 };
             var stray = new MailSettingsRevision { Host = "stray.example.invalid", Port = 587, FromAddress = From, FromDisplayName = "SEM 合成", CreatedAt = 2, CreatedBy = issued.UserId!, State = "Draft", RowVersion = 1 };
             db.MailSettingsRevisions.AddRange(old, stray);
@@ -657,6 +659,7 @@ static class FirstSetupMailChecks
             await db.SaveChangesAsync();
         }
         SqliteConnection.ClearAllPools();
+        Sql(l, "UPDATE \"EmailTickets\" SET \"Id\" = 'psw:' || \"Id\";");
         await using var r = await Start(l);
         await VerifiedRun(r);
         Check(Is(await r.Admin(Email("existing")), 200, SentBody), "④（再発行）");
@@ -684,7 +687,7 @@ static class FirstSetupMailChecks
         l = await NewStageB("bundle-rollback-host");
         string userId;
         await using (var db = Db(l)) {
-            var issued = await new PrivilegedSetupOperator(db, TimeProvider.System, new PrivilegedSetupOptions()).IssueAsync(Email("before"), DisplayName, false, default, web: true, terminal: true);
+            var issued = await new PrivilegedSetupOperator(db, TimeProvider.System, new PrivilegedSetupOptions()).IssueAsync(Email("before"), DisplayName, false, default, web: true);
             userId = issued.UserId!;
             var old = new MailSettingsRevision { Host = "old.example.invalid", Port = 465, Security = 1, FromAddress = From, FromDisplayName = "SEM 合成", CreatedAt = 1, VerifiedAt = 1, CreatedBy = userId, VerifiedBy = userId, State = "Verified", RowVersion = 1 };
             db.MailSettingsRevisions.Add(old);
@@ -692,6 +695,7 @@ static class FirstSetupMailChecks
             await db.SaveChangesAsync();
         }
         SqliteConnection.ClearAllPools();
+        Sql(l, "UPDATE \"EmailTickets\" SET \"Id\" = 'psw:' || \"Id\";");
         var before = await Read(l);
         await using var r = await Start(l);
         await VerifiedRun(r);
@@ -713,24 +717,35 @@ static class FirstSetupMailChecks
         Check(Is(await r.Admin(Email("failed")), 502, "{\"code\":\"mail-failed\"}"), "④の送信失敗は 502 mail-failed");
         var s = await Read(l);
         Check(s.State is { Epoch: 1 } && s.State.ActiveRevisionId == s.Revisions.Single().Id && s.Tickets.Single().Used && r.Held.Verified is not null, "有効設定は残り、リンクは無効・③の内容は残る");
+        Check(await r.State() == VerifiedBody, "送信失敗の後も state は admin（確認済みが残る）");
         r.Mail.Outcome = EmailSendOutcome.Accepted;
         Check(Is(await r.Admin(Email("failed")), 200, SentBody), "もう一度の④は成功");
         s = await Read(l);
         Check(s.Users.Length == 1 && s.State is { Epoch: 2, PreviousRevisionId: null } && s.Revisions.Count(x => x.State == "Verified") == 1, "同じ利用者行の再発行");
     }
 
-    static async Task AdminWithoutMail()
+    // ③を飛ばすのは、環境変数 SEM_MAIL_* があり DB に有効設定が無い配置だけ。
+    static async Task EnvSkipOnlyWithoutDbActive()
     {
-        foreach (var environment in new[] { false, true }) {
-            var l = await NewStageB("without-" + environment, environment);
-            await using var r = await Start(l);
-            // 確認前の③は④に影響しない。
-            if (!environment) Check(Is(await r.Save(), 200, Accepted), "③送信だけ（未確認）");
-            var x = await r.Admin(Email("without"));
-            Check(x.Status == 200 && (environment ? x.Body == SentBody : x.Body.StartsWith("{\"stage\":\"handoff\",\"mail\":\"browser\",\"token\":", StringComparison.Ordinal)),
-                environment ? "SEM_MAIL_* ありは mail-sent（現行どおり）" : "確認していなければ handoff（現行どおり）");
+        var l = await NewStageB("env-skip", environmentMail: true);
+        await using (var r = await Start(l)) {
+            Check(await r.State() == VerifiedBody, "SEM_MAIL_* あり・DB の有効設定なし：state は admin（③を飛ばす）");
+            Check(Is(await r.Admin(Email("env")), 200, SentBody) && r.Mail.Sent.Count == 1, "④は環境変数の設定で送る");
             var s = await Read(l);
             Check(s.Revisions.Length == 0 && s.State is null && s.Audits.Length == 0, "メール設定の行は書かない");
+        }
+        l = await NewStageB("env-db-active", environmentMail: true);
+        await using (var db = Db(l)) {
+            var user = new ApplicationUser { Id = "synthetic-old", UserName = Email("old"), Email = Email("old"), SecurityStamp = "synthetic-stamp", DisplayName = "合成" };
+            var revision = new MailSettingsRevision { Host = "old.example.invalid", Port = 465, Security = 1, FromAddress = From, FromDisplayName = "SEM 合成", CreatedAt = 1, VerifiedAt = 1, CreatedBy = user.Id, VerifiedBy = user.Id, State = "Verified", RowVersion = 1 };
+            db.Users.Add(user); db.MailSettingsRevisions.Add(revision);
+            db.MailSettingsStates.Add(new MailSettingsState { Id = 1, ActiveRevisionId = revision.Id, Epoch = 1, ChangedAt = 1, ChangedBy = user.Id });
+            await db.SaveChangesAsync();
+        }
+        SqliteConnection.ClearAllPools();
+        await using (var r = await Start(l)) {
+            Check(await r.State() == "{\"stage\":\"mail\"}", "SEM_MAIL_* ありでも DB に有効設定があれば③（mail）");
+            Check(Is(await r.Admin(Email("env-db")), 409, "{\"code\":\"mail-required\"}") && r.Mail.Sent.Count == 0 && (await Read(l)).Users.Length == 1, "未確認の④は 409 mail-required・作成しない");
         }
     }
 
@@ -740,7 +755,7 @@ static class FirstSetupMailChecks
         await using (var r = await Start(l)) await VerifiedRun(r);
         var s = await Read(l);
         Check(s.Revisions.Length == 0 && s.State is null, "再起動の前：DB にメール設定は無い");
-        await using (var r = await Start(l)) Check(r.Held.Stage == "mail" && r.Held.Verified is null, "再起動の後は③からやり直し");
+        await using (var r = await Start(l)) Check(r.Held.Stage == "mail" && r.Held.Verified is null && await r.State() == "{\"stage\":\"mail\"}", "再起動の後は③からやり直し（state は mail）");
     }
 
     // ---- 漏えい --------------------------------------------------------------------------------------------------------

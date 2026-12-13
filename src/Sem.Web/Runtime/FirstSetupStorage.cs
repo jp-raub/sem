@@ -15,19 +15,19 @@ namespace Sem.Web.Runtime;
 /// <item>DB・鍵の結果：<c>Initialized</c>＝段階B（<c>admin</c>）へ。<c>Rejected</c>＝何も作っていない（②へ。<c>database-present</c> なら初期化待ちを終え、同じプロセスで次の起動判定へ進む
 /// ＝migration 判定→段階Bか通常起動）。<c>Failed</c>＋巻き戻し完了＝②へ戻り、Webからの再試行は2回まで（QSETUP7。3回目の失敗で停止状態）。<c>Failed</c>＋巻き戻し不完全・
 /// <c>Partial</c>（確定後の検証・後片付けの失敗）・想定外の例外＝⑥停止状態（<c>stopped</c>。Webからは何もしない。CLI・手動確認へ）。</item>
-/// <item>管理者の結果：確認メールを送った（<c>mail-sent</c>）・メール未設定でトークンをブラウザーへ渡す（<c>handoff</c>。トークンは最初の応答の1回だけ）＝初期化待ちを終え、
-/// 同じプロセスで通常起動へ渡す（⑤。以後は既存の <c>/api/setup/*</c> で確認→〔メール設定〕→UV必須のパスキー登録→complete で <c>Initialized=1</c>）。
+/// <item>段階B の段階語は、③が必要な配置（<see cref="FirstSetupStartup.MailStepRequired"/>）で未確認なら <c>mail</c>／<c>mail-sent-verify</c>、それ以外は <c>admin</c>。未確認の管理者の作成は 409 <c>mail-required</c>。</item>
+/// <item>管理者の結果：確認メールを送った（<c>mail-sent</c>）＝初期化待ちを終え、
+/// 同じプロセスで通常起動へ渡す（⑤。以後は既存の <c>/api/setup/*</c> で確認→UV必須のパスキー登録→complete で <c>Initialized=1</c>）。
 /// 送信失敗（<c>mail-failed</c>）・拒否・想定外は②（<c>admin</c>）へ戻る（再試行は再発行）。初期化済み・管理者ありは拒否し、初期化待ちを終えて次の起動判定へ進む。</item>
 /// <item>③（<see cref="FirstSetupMail"/>）で確認済みのメール設定は、管理者の作成と一緒に有効化する。確認メールを送れたら③の保持を捨て、失敗なら残して再試行できる。</item>
-/// <item>出力は固定語だけ：標準エラーへ <c>SEM_SETUP_STORAGE result=…</c>／<c>SEM_SETUP_ADMIN result=…</c> を1行。応答も固定語・数だけで、パス・例外本文・メールアドレス・表示名を出さない
-/// （トークンを含むのは、メール未設定の配置で作成した要求への応答本文の1回だけ）。</item>
+/// <item>出力は固定語だけ：標準エラーへ <c>SEM_SETUP_STORAGE result=…</c>／<c>SEM_SETUP_ADMIN result=…</c> を1行。応答も固定語・数だけで、パス・例外本文・メールアドレス・表示名・トークンを出さない。</item>
 /// </list>
 /// </summary>
 internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupStage stage, IDisposable? lease, TextWriter log, FirstSetupMail mail) : IAsyncDisposable
 {
     /// <summary>確定前の失敗（巻き戻し完了）の後に Web から再試行できる回数（QSETUP7。QMIG8 と同じ）。</summary>
     public const int RetryLimit = 2;
-    enum Phase { Storage, Applying, Failed, Stopped, Admin, MailSent, HandOff, Ended }
+    enum Phase { Storage, Applying, Failed, Stopped, Admin, MailSent, Ended }
 
     /// <summary>応答（状態コードと固定語だけの本文）。</summary>
     public sealed record Reply(int Status, object Body);
@@ -43,7 +43,6 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     Task<Reply>? current;
     string? rejected;
     bool handedOff;
-    string? token; // メール未設定の配置で作成したトークン（最初の応答で1回だけ渡し、渡したら消す）
     readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>初期化待ちを終えたら完了する。完了後、ホストを止めて <see cref="Rejected"/>（起動拒否）か次の起動判定・通常起動（<see cref="HandedOff"/>）へ進む。</summary>
@@ -64,15 +63,16 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     /// <summary>限定セッションを持つ要求へ返す状態（<c>GET /api/first-setup/state</c>）。</summary>
     public object State()
     {
-        lock (gate) return phase switch {
-            Phase.Storage => new { stage = "storage" },
-            Phase.Applying => new { stage = "applying" },
-            Phase.Failed => new { stage = "failed", step, retryLeft = RetryLeft() },
-            Phase.Admin => new { stage = "admin" },
-            Phase.MailSent => new { stage = "mail-sent" },
-            Phase.HandOff => new { stage = "handoff" },
-            _ => (object)new { stage = "stopped" },
-        };
+        lock (gate) {
+            if (phase != Phase.Admin) return phase switch {
+                Phase.Storage => new { stage = "storage" },
+                Phase.Applying => new { stage = "applying" },
+                Phase.Failed => new { stage = "failed", step, retryLeft = RetryLeft() },
+                Phase.MailSent => new { stage = "mail-sent" },
+                _ => (object)new { stage = "stopped" },
+            };
+        }
+        return new { stage = AdminWord() }; // 段階Bだけ DB を読む（ロックの外で）
     }
 
     /// <summary><c>/health/ready</c> の 503 の固定語（設計 3.2）。</summary>
@@ -80,7 +80,7 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     {
         get {
             lock (gate) return phase switch {
-                Phase.Applying or Phase.MailSent or Phase.HandOff or Phase.Ended => "setup-applying",
+                Phase.Applying or Phase.MailSent or Phase.Ended => "setup-applying",
                 Phase.Stopped => "setup-failed",
                 _ => FirstSetupStartup.Pending,
             };
@@ -88,6 +88,16 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     }
 
     int RetryLeft() => RetryLimit + 1 - failures;
+
+    // ③が必要で未確認なら、管理者の作成には進めない。
+    bool MailMissing() => mail.Verified is null && startup.MailStepRequired();
+
+    // 段階B の段階語（FIRST-SETUP-MAIL-FIRST-DESIGN 4.2）。
+    string AdminWord()
+    {
+        var word = mail.Stage;
+        return word == "verified" || !startup.MailStepRequired() ? "admin" : word;
+    }
 
     /// <summary>
     /// 作成の受付（限定セッション・CSRF・厳格JSON の境界を通った後に呼ぶ）。同じ <c>operationId</c> は同じ結果、作成中の別の <c>operationId</c> は 409 <c>busy</c>、
@@ -107,35 +117,22 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     }
 
     /// <summary>
-    /// 初期管理者の作成の受付（PR④。境界を通り、入力の形式を確かめた後に呼ぶ）。同じ <c>operationId</c> は同じ結果（トークンは最初に受け取った応答だけ）、
-    /// 作成中の別の <c>operationId</c> は 409 <c>busy</c>、段階B（<c>admin</c>）以外は 409 <c>state</c>。作成は要求から切り離して実行する。
+    /// 初期管理者の作成の受付（PR④。境界を通り、入力の形式を確かめた後に呼ぶ）。同じ <c>operationId</c> は同じ結果、
+    /// 作成中の別の <c>operationId</c> は 409 <c>busy</c>、段階B以外は 409 <c>state</c>、③が必要で未確認なら 409 <c>mail-required</c>。作成は要求から切り離して実行する。
     /// </summary>
-    public async Task<Reply> StartAdminAsync(string id, string email, string displayName)
+    public Task<Reply> StartAdminAsync(string id, string email, string displayName)
     {
-        Task<Reply> run;
         lock (gate) {
-            if (current is not null && currentAdmin && string.Equals(operationId, id, StringComparison.Ordinal)) run = current;
-            else if (phase == Phase.Applying) return new(StatusCodes.Status409Conflict, new { code = "busy" });
-            else if (phase != Phase.Admin) return new(StatusCodes.Status409Conflict, new { code = "state" });
-            else {
-                resume = Phase.Admin;
-                phase = Phase.Applying;
-                operationId = id; currentAdmin = true;
-                run = current = Task.Run(() => ExecuteAdminAsync(email, displayName));
-            }
+            if (current is not null && currentAdmin && string.Equals(operationId, id, StringComparison.Ordinal)) return current;
+            if (phase == Phase.Applying) return Task.FromResult(new Reply(StatusCodes.Status409Conflict, new { code = "busy" }));
+            if (phase != Phase.Admin) return Task.FromResult(new Reply(StatusCodes.Status409Conflict, new { code = "state" }));
+            if (MailMissing()) return Task.FromResult(new Reply(StatusCodes.Status409Conflict, new { code = "mail-required" }));
+            resume = Phase.Admin;
+            phase = Phase.Applying;
+            operationId = id; currentAdmin = true;
+            return current = Task.Run(() => ExecuteAdminAsync(email, displayName));
         }
-        var reply = await run;
-        // トークンは1回だけ：最初にこの結果を受け取った応答だけが本文に含める（同じ operationId の再送・同時の要求には含めない）。
-        if (reply.Body is BrowserBody) {
-            lock (gate) {
-                var once = token; token = null;
-                return once is null ? new(reply.Status, new { stage = "handoff", mail = "browser" }) : new(reply.Status, new { stage = "handoff", mail = "browser", token = once });
-            }
-        }
-        return reply;
     }
-
-    sealed class BrowserBody;
 
     async Task<Reply> ExecuteAdminAsync(string email, string displayName)
     {
@@ -146,20 +143,13 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
         try { r = await startup.CreateAdminAsync(email, displayName, log, CancellationToken.None, activation); }
         catch (Exception) { r = new(FirstSetupAdminOutcome.Failed, "unexpected"); }
         var reissued = r.Reissued ? " reissued=yes" : "";
-        switch (r.Outcome) {
-            case FirstSetupAdminOutcome.MailSent:
-                mail.Clear();
-                lock (gate) {
-                    log.WriteLine("SEM_SETUP_ADMIN result=pending mail=sent" + reissued);
-                    phase = Phase.MailSent; Proceed(handoff: true);
-                    return new(StatusCodes.Status200OK, new { stage = "mail-sent", mail = "sent" });
-                }
-            case FirstSetupAdminOutcome.Browser:
-                lock (gate) {
-                    log.WriteLine("SEM_SETUP_ADMIN result=pending mail=browser" + reissued);
-                    phase = Phase.HandOff; token = r.Token; Proceed(handoff: true);
-                    return new(StatusCodes.Status200OK, new BrowserBody());
-                }
+        if (r.Outcome == FirstSetupAdminOutcome.MailSent) {
+            mail.Clear();
+            lock (gate) {
+                log.WriteLine("SEM_SETUP_ADMIN result=pending mail=sent" + reissued);
+                phase = Phase.MailSent; Proceed(handoff: true);
+                return new(StatusCodes.Status200OK, new { stage = "mail-sent", mail = "sent" });
+            }
         }
         // 作成しなかった・送れなかった：lease を持ち直して②（admin）へ戻る。持ち直せない＝他のプロセスが同じ配置を使っている：生存を続けず起動を拒否して終わる。
         var again = startup.TryHoldLease(FirstSetupStage.Admin);
@@ -212,7 +202,7 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
                     phase = Phase.Admin;
                     // 作成後に lease を持ち直せない：生存を続けず、従来どおり起動を拒否して終わる（再起動で段階Bか通常起動）。
                     if (again is null) End("busy");
-                    return new(StatusCodes.Status200OK, new { stage = "admin" });
+                    break; // 段階語はロックの外で決める
                 case { Outcome: StorageInitOutcome.Rejected }:
                     var reason = r.Reason ?? "invalid-layout";
                     log.WriteLine("SEM_SETUP_STORAGE result=rejected reason=" + reason);
@@ -237,6 +227,7 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
                     return Stop();
             }
         }
+        return new(StatusCodes.Status200OK, new { stage = AdminWord() });
     }
 
     // ⑥停止状態（ロック内）：Webからは何もしない。残骸の扱いは人の判断（INIT-STORAGE の手動確認）。
@@ -268,6 +259,6 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
         Task? running;
         lock (gate) running = current;
         if (running is not null) { try { await running; } catch (Exception) { } }
-        lock (gate) { held?.Dispose(); held = null; token = null; }
+        lock (gate) { held?.Dispose(); held = null; }
     }
 }
