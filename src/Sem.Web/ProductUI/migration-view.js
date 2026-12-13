@@ -170,8 +170,14 @@
 
  function schedule() { clearTimeout(timer); timer = setTimeout(load, 2000); }
 
- async function readyNormal() {
-  try { const r = await fetch('/health/ready', { cache: 'no-store', credentials: 'same-origin' }); return r.status === 200; } catch { return false; }
+ // /health/ready：200 なら 'ready'、メンテナンス中（503）なら固定語（migration-*）、分からなければ null。
+ async function readiness() {
+  try {
+   const r = await fetch('/health/ready', { cache: 'no-store', credentials: 'same-origin' });
+   if (r.status === 200) return 'ready';
+   const status = r.status === 503 ? (await r.json()).status : null;
+   return typeof status === 'string' ? status : null;
+  } catch { return null; }
  }
 
  async function load() {
@@ -188,7 +194,10 @@
   // 追跡していないのに 404：セッションが終わった（コードの期限切れ・再起動）。読み直して、サーバーが出す画面（コードの入力欄など）へ戻る。
   // 適用の成功後はメンテナンスホストが止まり、通常の起動へ進む（このAPIは無くなる）。追跡中に読めなくなったら準備状態で確かめる。
   if (tracking && (!r || r.status === 404 || r.status === 502)) {
-   if (await readyNormal()) return success(null);
+   const ready = await readiness();
+   if (ready === 'ready') return success(null);
+   // 適用中ではないメンテナンス（再起動で中断した等）：何も実行されていないので待ち続けず、読み直してサーバーが出す画面へ戻る。
+   if (ready && ready !== 'migration-applying') return location.reload();
    live(MSG.running); schedule(); return;
   }
   if (!r || r.status === 503) { live(r ? MSG.maintenance : MSG.network); schedule(); return; }

@@ -157,6 +157,35 @@ async function runAndWait(page,label){
   check(c.errors.length===0&&c.external.length===0&&!leak(host.out,dir),'認証の更新：例外・外部通信0・出力に秘密なし');
   await c.close();await stop(host);}
 
+ // 1c. 合成ホスト：コードのセッションの適用中。実行者でない確認済みの管理者には処理中の固定文。適用中の再起動（中断）では、追跡中の画面が待ち続けずに入力欄へ戻る。
+ {const dir=await layout('restart');fs.writeFileSync(path.join(dir,'auth-unsafe'),'');
+  const env={SEM_MIGRATION_STARTUP_DIRECTORY:dir},args=['--migration-web-host','host'];
+  let host=start(synthetic,env,args);await live(host);
+  const code=()=>/^SEM_MAINTENANCE_CODE code=([0-9A-Z-]{19}) /m.exec(host.err)?.[1];
+  const BUSY='別の操作を処理中です。時間をおいて再読み込みしてください。';
+  const a=await context(dir,'admin');const adminPage=await newPage(a);
+  await heldScreen(adminPage,dir,'処理中・管理者');await until(()=>adminPage.locator('#mg-code').isVisible(),'コードの入力欄');
+  const c=await context(dir,null);const page=await newPage(c);
+  await until(()=>!!code(),'コードの行');await page.goto(base+'/');
+  await page.fill('#mc-code',code());await page.click('#mc-submit');
+  await until(()=>page.locator('#mg-form').isVisible(),'コード確認後の実行欄');
+  fs.writeFileSync(path.join(dir,'hold-backup'),'');
+  await runAndWait(page,'再起動');
+  await until(async()=>(await liveText(page)).includes('更新を適用しています'),'適用中の表示');
+  await adminPage.fill('#mc-code','0000-0000-0000-0000');await adminPage.click('#mc-submit');
+  await until(async()=>(await adminPage.locator('#mc-error').innerText())!=='','処理中の表示');
+  check((await adminPage.locator('#mc-error').innerText())===BUSY,'処理中：確認済みの管理者の送信は固定文（コードの誤りと表示しない）');
+  await adminPage.goto(base+'/');
+  check((await adminPage.locator('body').innerText()).includes(BUSY)&&await adminPage.locator('#mc-code').count()===0,'処理中：開き直した画面も固定文（入力欄なし）');
+  // 適用中のまま強制終了して再起動する（中断）。
+  host.kill('SIGKILL');await host.exited;children.delete(host);fs.rmSync(path.join(dir,'hold-backup'));
+  host=start(synthetic,env,args);await live(host);
+  // 読み直しが起動の準備中に当たった場合は、汎用画面が自分で読み直して入力欄になる。
+  await until(async()=>(await page.locator('h1').innerText())==='メンテナンス中です'&&await page.locator('#mc-code').count()===1,'再起動の後は追跡中の画面が入力欄へ戻る',150);
+  check(await page.locator('#mc-code').count()===1,'再起動：適用中と表示し続けず、コードの入力欄へ戻る');
+  check(a.errors.length===0&&a.external.length===0&&c.errors.length===0&&c.external.length===0,'再起動：例外・外部通信0');
+  await a.close();await c.close();await stop(host);}
+
  // 2. 実製品ホスト：同じ合成配置で保留画面。root では人が解消できない理由（backup-unavailable）＝固定の運用者コマンドの案内だけ。
  {const dir=await layout('product');
   const host=start(web,productEnv(dir));await live(host);

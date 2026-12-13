@@ -70,6 +70,8 @@ internal sealed partial class MaintenanceAdmin
     async Task VerifyCodeAsync(HttpContext c)
     {
         if (await CodeBodyAsync(c, ["code"]) is not { } values) return;
+        // 適用中に、確認できた本人（実行者でない）が送ったコードは確かめない（使用済みのコードを「誤り」と表示しない）。それ以外の応答は変えない。
+        if (state.Status == MigrationStartup.Applying && (await CheckAsync(c)).Item1 == Access.Busy) { await Code(c, StatusCodes.Status409Conflict, "busy"); return; }
         // 先に製品の鍵が使えることを確かめる（使えないのにコードだけ消費しない。例外は Guard が 503 maintenance にする）。
         codeProtector!.Protect("probe");
         var ip = c.Connection.RemoteIpAddress; // 流量計算だけに使う接続元（信頼プロキシ1段を適用した後）。ログ・応答へ出さない。

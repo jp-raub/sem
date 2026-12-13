@@ -7,6 +7,7 @@
   invalid: 'コードが違うか、期限切れです。',
   throttled: '試行回数が多すぎます。しばらく待ってからお試しください。',
   failed: '確認できませんでした。',
+  busy: '別の操作を処理中です。時間をおいて再読み込みしてください。',
   renewed: '新しいコードを発行しました（有効なコードやセッションがある間は発行されません）。サーバーの起動ログを確認してください。',
  };
  const $ = id => document.getElementById(id);
@@ -37,7 +38,7 @@
   if (status === 204) return location.reload(); // 読み直すまで送信中のまま
   lock(false);
   if (status === 400) return reject(MSG.invalid);
-  show(status === 429 ? MSG.throttled : MSG.failed);
+  show(status === 409 ? MSG.busy : status === 429 ? MSG.throttled : MSG.failed);
  });
  renew.addEventListener('click', async () => {
   if (busy) return;

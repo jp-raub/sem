@@ -129,6 +129,8 @@ internal static class MaintenanceHost
                 return;
             }
             c.Response.ContentType = "text/html; charset=utf-8";
+            // 保留の固定語は、画面の準備（判定・lease・コードの発行）より先に出る。その間に開いた画面は自分で読み直す（適用中は付けない）。
+            if (admin is { Ready: false } && state.Status != MigrationStartup.Applying) c.Response.Headers["Refresh"] = "3";
             await c.Response.WriteAsync(Page);
         });
         return app;
