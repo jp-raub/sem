@@ -28,6 +28,10 @@ OP_KIND = {
     'AddPrimaryKey': 'key-change', 'DropPrimaryKey': 'key-change', 'AddUniqueConstraint': 'key-change', 'DropUniqueConstraint': 'key-change',
     'InsertData': 'data-change', 'UpdateData': 'data-change', 'DeleteData': 'data-change',
 }
+# 許可一覧：ここに無い操作は unlisted-op として manual にする
+KNOWN_OPS = set(OP_KIND) | {'AddColumn', 'Sql', 'AddCheckConstraint', 'DropCheckConstraint'}
+# これ以前の ID は manual 固定（自動適用の方針を変える前の既存分）
+FROZEN_MANUAL_LAST = '20261209172009_AddMailSettings'
 AUTH_TABLE = re.compile(r'\b(?:table|name):\s*"(AspNet\w*)"')  # 変更対象としての認証表（principalTable＝参照だけは含めない）
 OP_CALL = re.compile(r'migrationBuilder\s*\.\s*(\w+)\s*(?:<[^>]*>)?\s*\(')
 IN_LIST = re.compile(r"IN\s*\(([^)]*)\)")
@@ -84,6 +88,9 @@ def analyze_up(up_source, down_source=''):
     for op in ops:
         if op in OP_KIND:
             kinds.add(OP_KIND[op])
+        elif op not in KNOWN_OPS:
+            kinds.add('unlisted-op')
+            banned.add(op + '(未許可の操作)')
     if 'Sql' in ops:
         kinds.add('raw-sql')
         banned.add('Sql(')
@@ -98,6 +105,10 @@ def analyze_up(up_source, down_source=''):
         else:
             kinds.add('add-required-column')
     created = {arg(b, 'name') for b in call_blocks(up, 'CreateTable')}
+    # 既存の表への一意 index は実データで失敗しうる。kinds は create-index のまま、禁止側にだけ足す（既存の宣言と一致させる）
+    for block in call_blocks(up, 'CreateIndex'):
+        if re.search(r'unique:\s*true', block) and arg(block, 'table') not in created:
+            banned.add('CreateIndex(unique・既存の表)')
     added_scope = created | {arg(b, 'table') for b in call_blocks(up, 'AddColumn')}
     drops = {(arg(b, 'name'), arg(b, 'table')): b for b in call_blocks(up, 'DropCheckConstraint')}
     adds = {(arg(b, 'name'), arg(b, 'table')): b for b in call_blocks(up, 'AddCheckConstraint')}
@@ -171,7 +182,7 @@ def check_entry(entry, analysis):
         errors.append(f"{mid}: rebuildTables が不一致（宣言 {sorted(entry.get('rebuildTables', []))} / 検出 {analysis['rebuildTables']}）")
     if entry.get('authSafe') is not analysis['authSafe']:
         errors.append(f"{mid}: authSafe が不一致（検出 {analysis['authSafe']}、認証表 {analysis['authTables']}）")
-    if entry.get('class') == 'auto':
+    if entry.get('class') == 'auto' and classify(analysis) != 'auto':
         if analysis['banned']:
             errors.append(f"{mid}: auto なのに禁止操作 {analysis['banned']}")
         extra = set(analysis['kinds']) - AUTO_KINDS
@@ -179,9 +190,36 @@ def check_entry(entry, analysis):
             errors.append(f'{mid}: auto なのに許可外の種類 {sorted(extra)}')
         if not analysis['authSafe']:
             errors.append(f"{mid}: auto なのに認証表 {analysis['authTables']} を変更する")
-        if not entry.get('kinds'):
+        if not analysis['kinds']:
             errors.append(f'{mid}: auto なのに kinds が空')
     return errors
+
+
+def classify(analysis):
+    """静的検査の結果。auto は、許す種類だけ・禁止操作なし・認証表に触れない場合に限る。"""
+    kinds = set(analysis['kinds'])
+    return 'auto' if kinds and kinds <= AUTO_KINDS and not analysis['banned'] and analysis['authSafe'] else 'manual'
+
+
+def check_policy_with(entries, analyses):
+    """区分の方針の検査（解析結果を引数で受ける版）。問題の一覧を返す（空なら合格）。"""
+    errors = []
+    for e in entries:
+        mid = e['id']
+        if mid <= FROZEN_MANUAL_LAST:
+            if e.get('class') != 'manual':
+                errors.append(f'{mid}: 既存分（〜AddMailSettings）は manual のまま')
+            continue
+        if e.get('class') == 'auto' and classify(analyses[mid]) != 'auto':
+            errors.append(f'{mid}: class が検査結果（manual）と不一致')
+        if 'autoCandidate' in e:
+            errors.append(f'{mid}: autoCandidate は既存分の記録だけ')
+    return errors
+
+
+def check_policy(entries):
+    """区分の方針の検査。慎重を期して manual にするのは、いつでも可。"""
+    return check_policy_with(entries, {e['id']: analyze_file(e['id']) for e in entries})
 
 
 def check_ledger(known_ids):
@@ -267,15 +305,43 @@ def selftest():
     errs, _ = run(negatives['DropColumn'][0], **{'class': 'manual', 'kinds': ['drop-column'], 'rebuildTables': ['T']})
     assert errs == [], errs
 
+    # 許可一覧：知らない操作は manual（禁止を見つける方式では見落とす）
+    for up in ['migrationBuilder.RenameIndex(name: "IX_A", table: "T", newName: "IX_B");',
+               'migrationBuilder.AlterTable(name: "T").Annotation("x", 1);',
+               'migrationBuilder.EnsureSchema(name: "s");']:
+        a = analyze_up(up)
+        assert 'unlisted-op' in a['kinds'] and a['banned'] and classify(a) == 'manual', (up, a)
+    # 既存の表への一意 index は manual、同じ migration で作る表への一意 index と非一意 index は auto
+    uq_existing = 'migrationBuilder.CreateIndex(name: "IX", table: "T", column: "X", unique: true);'
+    a = analyze_up(uq_existing)
+    assert a['kinds'] == ['create-index'] and a['banned'] and classify(a) == 'manual', a
+    uq_created = ('migrationBuilder.CreateTable(name: "N", columns: table => new { }, constraints: table => { });'
+                  'migrationBuilder.CreateIndex(name: "IX", table: "N", column: "X", unique: true);')
+    assert classify(analyze_up(uq_created)) == 'auto'
+    assert classify(analyze_up('migrationBuilder.CreateIndex(name: "IX", table: "T", column: "X");')) == 'auto'
+    assert classify(analyze_up(ok_up)) == 'auto'
+    assert classify(analyze_up(auth_up)) == 'manual'
+    assert classify(analyze_up('')) == 'manual'  # kinds が空なら auto にしない
+    # 方針：凍結済みは manual、以後の auto は classify が auto のときだけ（manual はいつでも可）、autoCandidate は凍結済みだけ
+    frozen = {'id': FROZEN_MANUAL_LAST, 'class': 'auto'}
+    assert any('manual' in e for e in check_policy_with([frozen], {FROZEN_MANUAL_LAST: analyze_up(ok_up)}))
+    careful = {'id': '20991231000000_X', 'class': 'manual'}
+    assert check_policy_with([careful], {careful['id']: analyze_up(ok_up)}) == []
+    unsafe = {'id': '20991231000000_X', 'class': 'auto'}
+    assert any('検査結果' in e for e in check_policy_with([unsafe], {unsafe['id']: analyze_up(auth_up)}))
+    later_ok = {'id': '20991231000000_X', 'class': 'auto'}
+    assert check_policy_with([later_ok], {later_ok['id']: analyze_up(ok_up)}) == []
+    assert any('autoCandidate' in e for e in check_policy_with([dict(later_ok, autoCandidate=True)], {later_ok['id']: analyze_up(ok_up)}))
+
 
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         mid = sys.argv[1]
         a = analyze_file(mid)
-        print(json.dumps({'id': mid, 'class': 'auto' if not a['banned'] and set(a['kinds']) <= AUTO_KINDS and a['authSafe'] else 'manual',
+        print(json.dumps({'id': mid, 'class': classify(a),
                           'kinds': a['kinds'], 'rebuildTables': a['rebuildTables'], 'authSafe': a['authSafe'], 'sha256': sha256(mid)},
                          ensure_ascii=False, indent=2))
-        print('# class は案。auto にするには承認が要る（既定は manual）。禁止操作:', a['banned'] or 'なし', file=sys.stderr)
+        print('# class は静的検査の結果。auto と書けるのはこれが auto のときだけ。禁止操作:', a['banned'] or 'なし', file=sys.stderr)
     else:
         selftest()
         print('migration分類の検査部品: セルフテスト合格')

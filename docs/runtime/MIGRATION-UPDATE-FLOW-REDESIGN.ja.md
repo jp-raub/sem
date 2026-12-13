@@ -1,6 +1,6 @@
 # 更新時の migration の流れの見直し（設計）
 
-**状態：承認済み（2026-12-13）。実装は未着手。**
+**状態：承認済み（2026-12-13）。Task 1 実装済み（6章の1）。2以降は未着手。**
 
 [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATION-DESIGN.ja.md)（承認済み・実装済み）と [MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md) への差分だけを書く。
 
