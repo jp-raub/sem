@@ -1,5 +1,5 @@
 'use strict';
-// 保留時の Web（docs/runtime/MIGRATION-WEB-CONNECTION.ja.md・設計 MIGRATION-AUTOMATION-DESIGN 4章）。メンテナンスホストが特権管理者・全体管理者にだけ返す
+// 保留時の Web（docs/runtime/MIGRATION-WEB-CONNECTION.ja.md・設計 MIGRATION-AUTOMATION-DESIGN 4章）。メンテナンスホストが特権管理者・全体管理者と、起動ログのコードを確認したブラウザーにだけ返す
 // 保留画面（migration-view.html）のスクリプト。管理者用API（GET /api/maintenance/migrations・GET /api/maintenance/csrf・POST /api/maintenance/migrations/runs）だけを呼ぶ。
 // 表示は固定文と応答の固定語・migration ID・件数・バックアップ名・UTC時刻だけで、textContent でだけ描く（HTML文字列として挿入しない）。端末へ何も保存しない。
 // 実行は確認語の入力だけで受け付け（QMIG7）、202 の後は数秒おきに状態を読み、段階（固定語）→成功で再読み込みの案内／失敗の固定文を出す。
@@ -32,13 +32,14 @@
  const BLOCKED = {
   precondition: 'この理由はWebからは解消できません。サーバーの運用者が環境を整えてから、運用者コマンドで適用してください。',
   'auth-unsafe': 'ログインに使う情報を変更する更新が含まれるため、Webからは実行できません。',
-  'cli-only': '中断した更新、または更新の一覧の不一致があるため、Webからは実行できません。',
+  'cli-only': '中断した更新（適用の記録を読めない・作業領域が残っている場合を含みます）、または更新の一覧の不一致があるため、Webからは実行できません。',
   attempts: 'Webからの再実行の上限（失敗後2回）に達しました。原因を確認してから、運用者コマンドで適用してください。',
   refused: 'この状態では更新を適用できません。新しい版のイメージへ戻すか、サーバーの運用者が状況を確認してください（自動で元の版へは戻しません）。',
   state: 'いまは実行できる状態ではありません。',
   busy: '別の処理がデータベースを使用中です。',
   unavailable: '状態を確認できませんでした。',
  };
+ const CODE_ENTRY = 'ログインに使う情報を変更する更新が含まれるため、管理者のログインだけでは実行できません。サーバーの起動ログのコードを確認すると実行できます。';
  const RECOVERY = '元の版へ戻すときは、サーバーの運用者が前の版のイメージで restore-backup を実行し、適用前バックアップを復元します。原因を確認してから、もう一度実行することもできます。';
  const MSG = {
   loading: '状態を確認しています…',
@@ -55,7 +56,6 @@
   conflict: 'いまは実行できない状態になりました。表示を更新しました。',
   reload: 'ページを再読み込みしてからお試しください。',
   origin: 'この送信元からの操作は許可されていません。',
-  forbidden: '管理者として確認できませんでした。ページを再読み込みしてください。',
   throttled: '操作が多すぎます。しばらく待ってからお試しください。',
   maintenance: 'サーバーの状態を確認しています。しばらく待ってからお試しください。',
   network: '通信できませんでした。結果を確認しています。同じ操作をもう一度押しても二重には実行されません。',
@@ -70,8 +70,8 @@
  const time = v => v === null || (typeof v === 'string' && TIME.test(v));
  const backup = v => v === null || (typeof v === 'string' && BACKUP.test(v));
  function valid(v) {
-  if (!keys(v, 'attemptLimit,attempts,blocked,confirmWord,last,pending,pendingDigest,reason,run,runnable,state')) return false;
-  if (!(v.state in STATE) || !word(v.reason) || !word(v.blocked) || typeof v.runnable !== 'boolean') return false;
+  if (!keys(v, 'attemptLimit,attempts,blocked,codeEntry,confirmWord,last,pending,pendingDigest,reason,run,runnable,state')) return false;
+  if (!(v.state in STATE) || !word(v.reason) || !word(v.blocked) || typeof v.runnable !== 'boolean' || typeof v.codeEntry !== 'boolean') return false;
   if (!Number.isSafeInteger(v.attempts) || v.attempts < 0 || !Number.isSafeInteger(v.attemptLimit)) return false;
   if (!Array.isArray(v.pending) || !v.pending.every(p => keys(p, 'class,id') && typeof p.id === 'string' && ID.test(p.id) && p.class in CLASS)) return false;
   if (!(v.pendingDigest === null || HEX64.test(v.pendingDigest)) || !(v.confirmWord === null || (typeof v.confirmWord === 'string' && v.confirmWord.length <= 32))) return false;
@@ -99,7 +99,10 @@
   for (const p of v.pending) { const li = text('li', ''); li.append(text('span', p.id, 'id'), document.createTextNode('（' + CLASS[p.class] + '）')); list.append(li); }
   if (!v.pending.length) list.append(text('li', '確認できる未適用の更新はありません。'));
   const guide = $('mg-guide'); guide.replaceChildren();
-  if (v.blocked) {
+  $('mg-code').hidden = !v.codeEntry;
+  if (v.codeEntry) {
+   guide.append(text('p', CODE_ENTRY, 'note warn'));
+  } else if (v.blocked) {
    guide.append(text('p', BLOCKED[v.blocked] || BLOCKED.state, 'note warn'));
    if (v.blocked !== 'busy' && v.blocked !== 'unavailable') guide.append(text('p', CLI, 'note'));
   } else if (v.state === 'held' || v.state === 'failed') {
@@ -167,8 +170,14 @@
 
  function schedule() { clearTimeout(timer); timer = setTimeout(load, 2000); }
 
- async function readyNormal() {
-  try { const r = await fetch('/health/ready', { cache: 'no-store', credentials: 'same-origin' }); return r.status === 200; } catch { return false; }
+ // /health/ready：200 なら 'ready'、メンテナンス中（503）なら固定語（migration-*）、分からなければ null。
+ async function readiness() {
+  try {
+   const r = await fetch('/health/ready', { cache: 'no-store', credentials: 'same-origin' });
+   if (r.status === 200) return 'ready';
+   const status = r.status === 503 ? (await r.json()).status : null;
+   return typeof status === 'string' ? status : null;
+  } catch { return null; }
  }
 
  async function load() {
@@ -182,14 +191,18 @@
    if (!valid(v)) { live(MSG.shape); return; }
    render(v); return;
   }
+  // 追跡していないのに 404：セッションが終わった（コードの期限切れ・再起動）。読み直して、サーバーが出す画面（コードの入力欄など）へ戻る。
   // 適用の成功後はメンテナンスホストが止まり、通常の起動へ進む（このAPIは無くなる）。追跡中に読めなくなったら準備状態で確かめる。
   if (tracking && (!r || r.status === 404 || r.status === 502)) {
-   if (await readyNormal()) return success(null);
+   const ready = await readiness();
+   if (ready === 'ready') return success(null);
+   // 適用中ではないメンテナンス（再起動で中断した等）：何も実行されていないので待ち続けず、読み直してサーバーが出す画面へ戻る。
+   if (ready && ready !== 'migration-applying') return location.reload();
    live(MSG.running); schedule(); return;
   }
   if (!r || r.status === 503) { live(r ? MSG.maintenance : MSG.network); schedule(); return; }
   if (r.status === 429) { live(MSG.throttled); schedule(); return; }
-  if (r.status === 404) { live(MSG.forbidden); $('mg-form').hidden = true; return; }
+  if (r.status === 404) return location.reload();
   live(MSG.shape);
  }
 
@@ -207,7 +220,8 @@
   try {
    const t = await fetch('/api/maintenance/csrf', { cache: 'no-store', credentials: 'same-origin' });
    const token = t.status === 200 ? (await t.json()).token : null;
-   if (typeof token !== 'string' || !token) { busy = false; error.textContent = t.status === 429 ? MSG.throttled : t.status === 404 ? MSG.forbidden : MSG.reload; $('mg-run').disabled = false; return; }
+   if (t.status === 404) return location.reload();
+   if (typeof token !== 'string' || !token) { busy = false; error.textContent = t.status === 429 ? MSG.throttled : MSG.reload; $('mg-run').disabled = false; return; }
    r = await fetch('/api/maintenance/migrations/runs', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body });
    try { v = await r.json(); } catch { v = null; }
   } catch { r = null; }
@@ -216,10 +230,11 @@
   const accepted = (r.status === 202 || r.status === 200) && keys(v, 'runId,state') && HEX32.test(v.runId) && WORD.test(v.state);
   if (accepted) { tracking = true; input.value = ''; live(MSG.queued); return load(); }
   operation = null;
+  if (r.status === 404) return location.reload();
   const code = keys(v, 'code') ? v.code : null;
   if (r.status === 400 && code === 'confirm') { error.textContent = MSG.confirm; input.setAttribute('aria-invalid', 'true'); input.focus(); $('mg-run').disabled = false; return; }
   error.textContent = r.status === 409 ? (code === 'stale' ? MSG.stale : code === 'busy' ? MSG.busy : MSG.conflict)
-   : r.status === 403 ? MSG.origin : r.status === 404 ? MSG.forbidden : r.status === 429 ? MSG.throttled : r.status === 503 ? MSG.maintenance : r.status === 400 ? MSG.reload : MSG.shape;
+   : r.status === 403 ? MSG.origin : r.status === 429 ? MSG.throttled : r.status === 503 ? MSG.maintenance : r.status === 400 ? MSG.reload : MSG.shape;
   if (r.status === 409) { if (code === 'busy') tracking = true; return load(); }
   $('mg-run').disabled = false;
  }

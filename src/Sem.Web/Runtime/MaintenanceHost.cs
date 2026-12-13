@@ -17,7 +17,7 @@ namespace Sem.Web.Runtime;
 /// 画面は汎用の固定文1枚（QMIG9）、<c>/api/**</c> は 503 <c>{"reason":"maintenance"}</c>、<c>/health/ready</c> は 503 <c>{"status":"migration-*"}</c>。
 /// 自動適用が成功したら止めて、同じプロセスで通常起動へ進む。保留・失敗・拒否は lease を持ったまま生存する（プロセスを落とさない）。
 /// 特権管理者・全体管理者にだけ、保留画面とWebからの実行API（PR⑤。<see cref="MaintenanceAdmin"/>。W2の最小の認証）を出す。それ以外の人には汎用画面のまま。
-/// 生存を始めたら起動ログへ一回限りのコードを出し（<c>maintenanceCode</c>）、コードを知る人にも同じ画面・APIを出す。
+/// 生存を始めたら起動ログへ一回限りのコードを出し（<c>maintenanceCode</c>）、コードを知る人にも同じ画面・APIを出す。その間、管理者以外の画面はコードの入力欄を持つ固定の画面。
 /// 製品の Program.cs と合成の検査ホスト（tests/Sem.Hosting.Checks の MigrationStartupHost.cs・MigrationWebHost.cs）が同じソースを使う。
 /// </summary>
 internal static class MaintenanceHost
@@ -121,7 +121,7 @@ internal static class MaintenanceHost
         // それ以外は全て 503（どのメソッドも）。通常APIは固定のJSON、画面は汎用の固定文1枚。
         app.MapFallback("{*path}", async (HttpContext c) => {
             if (admin is not null && (HttpMethods.IsGet(c.Request.Method) || HttpMethods.IsHead(c.Request.Method)) && !c.Request.Path.StartsWithSegments("/api")
-                && await admin.TryScreenAsync(c)) return;
+                && (await admin.TryScreenAsync(c) || await admin.TryCodeScreenAsync(c))) return;
             c.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             c.Response.Headers.RetryAfter = RetryAfterSeconds;
             if (c.Request.Path.StartsWithSegments("/api") || !(HttpMethods.IsGet(c.Request.Method) || HttpMethods.IsHead(c.Request.Method))) {
@@ -129,6 +129,8 @@ internal static class MaintenanceHost
                 return;
             }
             c.Response.ContentType = "text/html; charset=utf-8";
+            // 保留の固定語は、画面の準備（判定・lease・コードの発行）より先に出る。その間に開いた画面は自分で読み直す（適用中は付けない）。
+            if (admin is { Ready: false } && state.Status != MigrationStartup.Applying) c.Response.Headers["Refresh"] = "3";
             await c.Response.WriteAsync(Page);
         });
         return app;

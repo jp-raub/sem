@@ -55,6 +55,8 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
     readonly string ui = Path.Combine(AppContext.BaseDirectory, "ProductUI");
     readonly object gate = new();
     readonly Dictionary<string, (long Window, int Count)> counts = new(StringComparer.Ordinal);
+    // このプロセスでDBと照合して管理者と確認できたログイン（利用者とセッション）。適用中はDBを読めないので、固定文を出してよい相手の判断にだけ使う。
+    readonly HashSet<(string UserId, string SessionHash)> confirmed = [];
     readonly TaskCompletionSource applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
     MigrationWebAssessment? assessment;
     Run? run;
@@ -75,11 +77,14 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
         public bool Active => State is "queued" or "running";
     }
 
-    enum Access { None, Unavailable, Admin }
+    // Busy＝適用中で、本人は確認できるが実行者ではない（APIは Unavailable と同じ 503。画面とコードの送信だけが固定文を出す）。
+    enum Access { None, Unavailable, Busy, Admin }
     sealed record Admin(string UserId, string SessionHash, bool ByCode = false);
 
     /// <summary>Webからの適用に成功したら完了する（メンテナンスホストを止めて同じプロセスで通常起動へ進む合図）。</summary>
     public Task Applied => applied.Task;
+    /// <summary>生存を始めて（<see cref="Hold"/>）画面・APIを受け付けられる。</summary>
+    public bool Ready { get { lock (gate) return ready; } }
     /// <summary>失敗後に lease を持ち直せなかった（他のプロセスが同じ配置を使い始めた）。従来どおり起動を拒否して終わる。</summary>
     public bool LeaseLost { get; private set; }
 
@@ -175,7 +180,7 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
             if (state.Status == MigrationStartup.Applying) {
                 // 適用中は、実行を受け付けた本人だけを通す（どちらの識別でも）。
                 if (IsRunner(code!.UserId, code.SessionHash)) return (Access.Admin, code);
-                if (admin is null || !IsRunner(admin.UserId, admin.SessionHash)) return (Access.Unavailable, null);
+                if (admin is null || !IsRunner(admin.UserId, admin.SessionHash)) return (Access.Busy, null);
             } else if (admin is null || Blocked(assessment, s, state.Status, admin.ByCode) is not null && Blocked(assessment, s, state.Status, code!.ByCode) is null) {
                 return (Access.Admin, code);
             }
@@ -204,7 +209,7 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
             // 適用中は原DBが退避・入れ替えされるので読まない。実行を受け付けた管理者の同じセッションだけを通す（受付時にDBで確認済み）。
             if (state.Status == MigrationStartup.Applying) {
                 if (IsRunner(id, hash)) { c.User = principal; return (Access.Admin, new(id, hash)); }
-                return (Access.Unavailable, null);
+                return (confirmed.Contains((id, hash)) ? Access.Busy : Access.Unavailable, null);
             }
         }
         try {
@@ -227,6 +232,7 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
             }
         } catch (SqliteException) { return (Access.Unavailable, null); }
         c.User = principal;
+        lock (gate) confirmed.Add((id, hash));
         return (Access.Admin, new(id, hash));
     }
 
@@ -247,21 +253,40 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
     {
         var (access, admin) = await CheckAsync(c);
         if (access == Access.None) { await NotFound(c); return null; }
-        if (access == Access.Unavailable) { await Maintenance(c); return null; }
+        if (access is Access.Unavailable or Access.Busy) { await Maintenance(c); return null; }
         if (!Allow(kind + ":" + admin!.UserId, permit)) { await Code(c, StatusCodes.Status429TooManyRequests, "throttled"); return null; }
         return admin;
     }
 
     // ---- 画面 --------------------------------------------------------------------------------------------------------
 
-    /// <summary>管理者なら保留画面（HTML）またはそのスクリプトを返して真。管理者以外・ファイルが無いときは偽（呼び出し側が汎用画面を返す）。</summary>
+    // 適用中に、本人は確認できるが実行者ではない人へ返す固定の画面（汎用画面の文だけを差し替える。scriptなし）。
+    static readonly string BusyPage = MaintenanceHost.Page.Replace("しばらくお待ちください。時間をおいて再読み込みしてください。", "別の操作を処理中です。時間をおいて再読み込みしてください。", StringComparison.Ordinal);
+
+    /// <summary>管理者なら保留画面（HTML）またはそのスクリプト（保留画面内のコードの入力欄の分も）を返して真。管理者以外・ファイルが無いときは偽。</summary>
     public async Task<bool> TryScreenAsync(HttpContext c)
     {
-        var script = c.Request.Path.Equals(ScriptRoute, StringComparison.Ordinal);
-        var file = Path.Combine(ui, script ? "migration-view.js" : "migration-view.html");
-        if ((await CheckAsync(c)).Item1 != Access.Admin || !File.Exists(file)) return false;
+        var access = (await CheckAsync(c)).Item1;
+        var path = c.Request.Path;
+        if (access == Access.Busy && !path.Equals(CodeScriptRoute, StringComparison.Ordinal)) {
+            c.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            c.Response.Headers.RetryAfter = MaintenanceHost.RetryAfterSeconds;
+            c.Response.ContentType = "text/html; charset=utf-8";
+            await c.Response.WriteAsync(BusyPage);
+            return true;
+        }
+        if (access != Access.Admin) return false;
+        return await SendScreenAsync(c, path.Equals(ScriptRoute, StringComparison.Ordinal) ? "migration-view.js"
+            : path.Equals(CodeScriptRoute, StringComparison.Ordinal) ? "maintenance-view.js" : "migration-view.html");
+    }
+
+    // ProductUI の画面（503）またはスクリプト（200）を返す。ファイルが無ければ偽。
+    async Task<bool> SendScreenAsync(HttpContext c, string name)
+    {
+        var file = Path.Combine(ui, name);
+        if (!File.Exists(file)) return false;
         c.Response.Headers["Content-Security-Policy"] = ContentSecurityPolicy;
-        if (script) {
+        if (name.EndsWith(".js", StringComparison.Ordinal)) {
             c.Response.StatusCode = StatusCodes.Status200OK;
             c.Response.ContentType = "text/javascript; charset=utf-8";
         } else {
@@ -323,6 +348,8 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
             var blocked = Blocked(a, s, status, admin.ByCode);
             var active = run is { Active: true };
             var now = TimeProvider.System.GetUtcNow();
+            // 管理者のログインだけでは越えられず、起動ログのコードなら越えられる（画面がコードの入力欄を出す）。
+            var codeEntry = codeStarted && !admin.ByCode && blocked is not null && Blocked(a, s, status, byCode: true) is null;
             return new {
                 state = Phase(status),
                 reason = a?.Reason,
@@ -331,6 +358,7 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
                 confirmWord = a is null ? null : ConfirmWord(a.Pending.Count),
                 runnable = blocked is null && !active && status is MigrationStartup.Held or MigrationStartup.Failed,
                 blocked,
+                codeEntry,
                 attempts = s?.Attempts ?? 0,
                 attemptLimit = MigrationWeb.AttemptLimit,
                 last = s is null ? null : new { state = s.State, stage = s.Stage, trigger = s.Trigger, backup = s.Backup, finishedAt = s.FinishedAt, rollback = s.Rollback },

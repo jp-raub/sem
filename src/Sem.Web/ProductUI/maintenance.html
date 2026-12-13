@@ -1,0 +1,35 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>メンテナンス中 — SEM</title>
+<!-- 起動ログの一回限りコードを入力する画面（docs/runtime 配下の接続文書の7章）。サインインしていない人にも返すので、状態・理由・更新の名前は書かない。 -->
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.7 system-ui,sans-serif;margin:0;background:#f4f7f3;color:#193a34}
+main{max-width:36rem;margin:3rem auto;padding:1rem}
+section{padding:1.5rem;background:#fff;border:1px solid #cad9d2;border-radius:12px}
+h1{font-size:1.5rem;margin:0 0 .5rem}h2{font-size:1.15rem;margin:1.5rem 0 .5rem;padding-top:1rem;border-top:1px solid #cad9d2}
+p{margin:0;overflow-wrap:anywhere}
+label{display:block;font-weight:bold;margin:.75rem 0 .25rem}
+input{font:inherit;font-family:ui-monospace,monospace;width:100%;max-width:22rem;box-sizing:border-box;padding:.5rem .6rem;border:1px solid #6b8a80;border-radius:8px;background:#fff;color:inherit}
+input[aria-invalid=true]{border-color:#b3261e}
+button{font:inherit;margin:.75rem .5rem 0 0;padding:.55rem 1.1rem;border-radius:8px;border:1px solid #176859;background:#176859;color:#fff;cursor:pointer}
+button[type=button]{background:transparent;color:inherit}
+button[disabled]{opacity:.55;cursor:not-allowed}
+:focus-visible{outline:3px solid #f0a500;outline-offset:2px}
+#mc-live{margin-top:.75rem;font-weight:bold}
+#mc-error{color:#b3261e;margin-top:.5rem}
+@media(max-width:480px){main{margin:0;padding:.5rem}section{padding:1rem}}
+@media(prefers-color-scheme:dark){body{background:#13221e;color:#e4ede8}section{background:#20322a;border-color:#3a554a}h2{border-top-color:#3a554a}input{background:#13221e;border-color:#7d9a90}button{background:#7cc7b2;border-color:#7cc7b2;color:#10201b}button[type=button]{background:transparent;color:inherit}#mc-error{color:#ffb4ab}input[aria-invalid=true]{border-color:#ffb4ab}}
+</style></head>
+<body><main><section>
+<h1>メンテナンス中です</h1>
+<p>しばらくお待ちください。時間をおいて再読み込みしてください。</p>
+<h2>管理者の方</h2>
+<form id="mc-form" novalidate>
+<label for="mc-code">サーバーの起動ログに出ている SEM_MAINTENANCE_CODE のコードを入力してください</label>
+<input id="mc-code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="64" aria-describedby="mc-error">
+<div><button id="mc-submit" type="submit">確認する</button><button id="mc-renew" type="button">新しいコードを発行</button></div>
+<p id="mc-live" role="status" aria-live="polite"></p>
+<p id="mc-error" role="alert"></p>
+</form>
+<noscript><p>コードの入力には JavaScript が必要です。</p></noscript>
+</section></main>
+<script src="/assets/maintenance-view.js"></script></body></html>

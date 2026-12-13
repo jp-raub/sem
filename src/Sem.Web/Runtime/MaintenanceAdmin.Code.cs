@@ -31,6 +31,7 @@ internal sealed partial class MaintenanceAdmin
     public const string RenewCodeRoute = "/api/maintenance/code/renew";
     public const string CodeCookie = "__Host-SEM-Maintenance";
     public const string CodeLineName = "SEM_MAINTENANCE_CODE";
+    public const string CodeScriptRoute = "/assets/maintenance-view.js";
 
     // null＝コードの経路なし（SEM_SETUP_WEB=disabled、または検査が指定しない）。
     readonly FirstSetupGate? codes = codeLog is null ? null : new FirstSetupGate(TimeProvider.System, codeLog, CodeLineName);
@@ -47,6 +48,18 @@ internal sealed partial class MaintenanceAdmin
         }
     }
 
+    /// <summary>
+    /// 管理者でない要求の画面。コードの経路がある保留中で、公開Originの HTTPS なら、コードの入力欄を持つ画面（またはそのスクリプト）を返して真。
+    /// それ以外は偽（呼び出し側が汎用画面を返す）。画面は固定で、状態・理由・未適用の名前を持たない。
+    /// </summary>
+    public async Task<bool> TryCodeScreenAsync(HttpContext c)
+    {
+        bool open;
+        lock (gate) open = codeStarted;
+        if (!open || !SameOrigin(c.Request)) return false;
+        return await SendScreenAsync(c, c.Request.Path.Equals(CodeScriptRoute, StringComparison.Ordinal) ? "maintenance-view.js" : "maintenance.html");
+    }
+
     void MapCode(WebApplication app)
     {
         if (codes is not null) codeProtector = app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("Sem.Maintenance.CodeSession");
@@ -57,6 +70,8 @@ internal sealed partial class MaintenanceAdmin
     async Task VerifyCodeAsync(HttpContext c)
     {
         if (await CodeBodyAsync(c, ["code"]) is not { } values) return;
+        // 適用中に、確認できた本人（実行者でない）が送ったコードは確かめない（使用済みのコードを「誤り」と表示しない）。それ以外の応答は変えない。
+        if (state.Status == MigrationStartup.Applying && (await CheckAsync(c)).Item1 == Access.Busy) { await Code(c, StatusCodes.Status409Conflict, "busy"); return; }
         // 先に製品の鍵が使えることを確かめる（使えないのにコードだけ消費しない。例外は Guard が 503 maintenance にする）。
         codeProtector!.Protect("probe");
         var ip = c.Connection.RemoteIpAddress; // 流量計算だけに使う接続元（信頼プロキシ1段を適用した後）。ログ・応答へ出さない。

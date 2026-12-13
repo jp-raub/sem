@@ -24,6 +24,7 @@ using Sem.Web.Runtime;
 // layout：前版まで適用した合成DB＋合成鍵・起動時保全先・バックアップ先に合成の利用者（全体管理者・特権管理者・一般）を入れ、
 //   それぞれのログインCookie（製品と同じ鍵・同じ Identity のCookie形式）を cookies.json（0600）へ書いて終わる。
 // host：製品と同じメンテナンスホスト（MaintenanceHost.cs・MaintenanceAdmin.cs を同じソースでコンパイル）を製品の台帳（全件 manual）で起動する（信頼プロキシ 127.0.0.1）。
+//   ディレクトリに auth-unsafe があれば、最後の1件を authSafe=false にした台帳でコードの経路を有効にする（管理者の画面からコードで進む検査）。
 //   検査側の合図（ディレクトリ内のファイル）で、適用前バックアップの直後に待つ（hold-backup）・検証で失敗する（fail-verify）。成功したら同じプロセス・同じURLで最小の通常ホストへ進む。
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 static class MigrationWebHost
@@ -58,7 +59,10 @@ static class MigrationWebHost
         if (mode != "host") throw new InvalidOperationException("未知の検査モード");
         if (!File.Exists(Path.Combine(directory, "synthetic-migration-web.marker")) || File.ReadAllText(Path.Combine(directory, "synthetic-migration-web.marker")) != Marker)
             throw new InvalidOperationException("明示作成済みの合成領域だけを指定してください");
+        var authUnsafe = File.Exists(Path.Combine(directory, "auth-unsafe"));
+        var embedded = MigrationLedger.LoadEmbedded().Migrations;
         var startup = new MigrationStartup(product, backup, new MigrationApplierOptions(RefuseRoot: false)) {
+            LedgerOverride = authUnsafe ? new MigrationLedger(embedded.Select((m, i) => i == embedded.Count - 1 ? m with { AuthSafe = false } : m).ToList()) : null,
             StageHook = async stage => {
                 if (stage == "backup") {
                     for (var n = 0; n < 600 && File.Exists(Path.Combine(directory, "hold-backup")); n++) await Task.Delay(100);
@@ -66,7 +70,7 @@ static class MigrationWebHost
                 if (stage == "verify" && File.Exists(Path.Combine(directory, "fail-verify"))) throw new InvalidOperationException("synthetic failure");
             },
         };
-        if (!await MaintenanceHost.RunStartupAsync(args, startup, p => new { schema = 1, application = "SEM", channel = "development", probe = p }, Console.Error)) return Environment.ExitCode;
+        if (!await MaintenanceHost.RunStartupAsync(args, startup, p => new { schema = 1, application = "SEM", channel = "development", probe = p }, Console.Error, maintenanceCode: authUnsafe)) return Environment.ExitCode;
         var builder = WebApplication.CreateBuilder(args); builder.Logging.ClearProviders();
         var app = builder.Build();
         app.MapGet("/health/live", () => Results.Json(new { status = "live" }));

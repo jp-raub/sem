@@ -58,6 +58,19 @@ static partial class MigrationApplierChecks
         Check(log.Lines.All(t => !t.Contains(Sentinel) && !t.Contains(l.Dir) && !t.Contains(Root) && !t.Contains("Exception")), label + "：ログに配置パス・例外なし");
     }
 
+    const string CodeScript = "/assets/maintenance-view.js";
+
+    static bool Csp(Resp r, string expected) => r.Headers.TryGetValues("Content-Security-Policy", out var v) && v.Single() == expected;
+
+    // コードの入力欄を持つ画面（誰にでも同じ）。状態・理由・未適用の名前は出さない。
+    static bool CodePage(Resp r) => r.Status == 503 && Csp(r, MaintenanceAdmin.ContentSecurityPolicy) && r.Body.Contains("<script src=\"" + CodeScript + "\"></script>")
+        && r.Body.Contains("autocomplete=\"one-time-code\"") && !Regex.IsMatch(r.Body, "migration|保留|manual|backup|\\d{14}_", RegexOptions.IgnoreCase);
+
+    // 適用中の固定文（確認できた本人で、実行者でないときだけ）。状態・理由・入力欄は出さない。
+    const string BusyText = "別の操作を処理中です。時間をおいて再読み込みしてください。";
+    static bool BusyPage(Resp r) => r.Status == 503 && r.Body.Contains(BusyText) && !r.Body.Contains("<script") && !r.Body.Contains("<input")
+        && !Regex.IsMatch(r.Body, "migration|保留|manual|backup|\\d{14}_", RegexOptions.IgnoreCase);
+
     static async Task<bool> Finished(WebHostRun h) => await h.Run.WaitAsync(TimeSpan.FromSeconds(60));
 
     static long CodeAudits(Layout l) => Scalar(l.Db, "SELECT COUNT(*) FROM Audits WHERE Action='MigrationApplied' AND ActorId='maintenance-code' AND Detail LIKE '%trigger=web'");
@@ -85,6 +98,16 @@ static partial class MigrationApplierChecks
                 && !lines.Any(x => x.Contains("SEM_SETUP_CODE")), "CodeLine：保留の固定語の後にコードの行が1行だけ");
             var code = log.Codes[0].Code;
             var admin = Cookie(l, "web-admin"); var before = Original(l);
+
+            // CodePageServed・CodeScriptServed・CodePageGenericWhenOff
+            Check(CodePage(await h.Send(HttpMethod.Get, "/")), "CodePageServed：Cookie なしの HTTPS の画面はコードの入力欄");
+            Check(CodePage(await h.Send(HttpMethod.Get, "/events/x", Cookie(l, "synthetic"))), "CodePageServed：一般の Cookie も同じ画面");
+            var codeScript = await h.Send(HttpMethod.Get, CodeScript);
+            Check(codeScript.Status == 200 && codeScript.Content?.ContentType?.MediaType == "text/javascript" && codeScript.Body.Contains("/api/maintenance/code"), "CodeScriptServed：画面のスクリプトは 200 text/javascript");
+            foreach (var path in new[] { "/", CodeScript }) {
+                Check(await h.Send(HttpMethod.Get, path, https: false) is { Status: 503 } plain && plain.Body == MaintenanceHost.Page, "CodePageGenericWhenOff：平文HTTPは汎用画面");
+                Check(await h.Send(HttpMethod.Get, path, host: "evil.example:19879") is { Status: 503 } other && other.Body == MaintenanceHost.Page, "CodePageGenericWhenOff：別のHostは汎用画面");
+            }
 
             // CodeBoundary
             Check((await PostCode(h, CodeBody(code), https: false)).Status == 404, "CodeBoundary：平文HTTPは 404");
@@ -124,7 +147,8 @@ static partial class MigrationApplierChecks
                 "CodeSessionStatus：コードのセッションは 200（held・manual・pending 1件・実行可）");
             var codeCsrf = await Csrf(h, null, session);
             var page = await h.Send(HttpMethod.Get, "/", codeCookie: session);
-            Check(page.Status == 503 && page.Body.Contains("<script src=\"/assets/migration-view.js\"></script>"), "CodeSessionStatus：コードのセッションには保留画面");
+            Check(page.Status == 503 && page.Body.Contains("<script src=\"/assets/migration-view.js\"></script>") && page.Body.Contains("データベースの更新が保留されています"), "CodeSessionGetsHeldScreen：コードのセッションには保留画面");
+            Check(!v.GetProperty("codeEntry").GetBoolean(), "CodeEntry：コードのセッションには入力欄を重ねて出さない");
             Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.ScriptRoute, codeCookie: session)).Status == 200, "CodeSessionStatus：コードのセッションには保留画面のスクリプト");
             Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, https: false, codeCookie: session)).Status == 404, "コード：平文HTTPの Cookie は 404");
             Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, host: "evil.example:19879", codeCookie: session)).Status == 404, "コード：別のHostの Cookie は 404");
@@ -155,6 +179,13 @@ static partial class MigrationApplierChecks
             Check(Str(during.GetProperty("run"), "runId") == Str(run.Json, "runId"), "CodeApplyingOnlyRunner：実行したコードのセッションは 200 で進捗");
             Check(await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin) is { Status: 503, Body: "{\"reason\":\"maintenance\"}" }, "CodeApplyingOnlyRunner：管理者 Cookie は 503 maintenance");
             Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin, codeCookie: session)).Status == 200, "CodeApplyingOnlyRunner：実行していない管理者の Cookie があっても、実行したコードのセッションは進捗を読める");
+            // Busy：適用前に確認した管理者には固定文。確認していないブラウザーには何も変えない。
+            Check(BusyPage(await h.Send(HttpMethod.Get, "/", admin)), "Busy：実行者でない確認済みの管理者には処理中の固定文");
+            Check(await PostCode(h, CodeBody(WrongCode), "203.0.113.9") is { Status: 400, Code: "invalid-code" }, "Busy：サインインしていない送信の応答は変えない");
+            Check(await h.Send(HttpMethod.Post, MaintenanceAdmin.CodeRoute, admin, CodeBody(WrongCode), forwardedFor: "203.0.113.9") is { Status: 409, Code: "busy" }, "Busy：確認済みの管理者のコード送信は 409 busy");
+            foreach (var (other, who) in new[] { ((string?)null, "Cookie なし"), (Cookie(l, "synthetic"), "一般"), (Cookie(l, "web-privileged"), "適用前に確認していない管理者") })
+                Check(CodePage(await h.Send(HttpMethod.Get, "/", other)), "Busy：" + who + "には固定文を出さない");
+            Check((await h.Send(HttpMethod.Get, "/", codeCookie: session)).Body.Contains("データベースの更新が保留されています"), "Busy：実行者は従来どおりの画面");
             release.SetResult();
             Check(await SeesApplied(h, null, session), "CodeRun：成功の直後、実行したコードのセッションは run.state=applied を読める");
             Check(await Finished(h), "CodeRun：適用に成功して通常起動へ進む");
@@ -170,12 +201,17 @@ static partial class MigrationApplierChecks
             var (h, log) = await StartCodeWeb(l, ledger, async s => { if (s == "backup") await release.Task; });
             await using var _ = h;
             var admin = Cookie(l, "web-admin");
-            Check(Str(await Status(h, admin), "blocked") == "auth-unsafe", "CodeAuthUnsafe：管理者 Cookie は auth-unsafe");
+            var onlyAdmin = await Status(h, admin);
+            Check(Str(onlyAdmin, "blocked") == "auth-unsafe", "CodeAuthUnsafe：管理者 Cookie は auth-unsafe");
+            Check(onlyAdmin.GetProperty("codeEntry").GetBoolean(), "CodeEntry：コードで越えられる保留は、管理者にコードの入力を案内する");
+            var adminPage = await h.Send(HttpMethod.Get, "/", admin);
+            Check(adminPage.Body.Contains("id=\"mc-code\"") && adminPage.Body.Contains("<script src=\"" + CodeScript + "\"></script>"), "CodeEntry：管理者の保留画面にコードの入力欄がある");
+            Check(await h.Send(HttpMethod.Get, CodeScript, admin) is { Status: 200 } adminScript && adminScript.Content?.ContentType?.MediaType == "text/javascript", "CodeEntry：管理者にも入力欄のスクリプトを返す");
             var session = await CodeSession(h, log);
             var v = await Status(h, null, session);
             Check(Str(v, "blocked") == "" && v.GetProperty("runnable").GetBoolean(), "CodeAuthUnsafe：コードのセッションは実行できる");
             var both = await Status(h, admin, session);
-            Check(Str(both, "blocked") == "" && both.GetProperty("runnable").GetBoolean(), "両方の Cookie：authSafe=false はコードの識別を使い実行できる");
+            Check(Str(both, "blocked") == "" && both.GetProperty("runnable").GetBoolean() && !both.GetProperty("codeEntry").GetBoolean(), "両方の Cookie：authSafe=false はコードの識別を使い実行できる");
             var adminCsrf = await Csrf(h, admin);
             Check(await Post(h, admin, RunBody(Op(), digest, word), adminCsrf, session) is { Status: 400, Code: "csrf" }, "両方の Cookie：authSafe=false では管理者だけで得た CSRF は通らない");
             var bothCsrf = await Csrf(h, admin, session);
@@ -229,6 +265,8 @@ static partial class MigrationApplierChecks
             var session = await CodeSession(h, log);
             var v = await Status(h, null, session);
             Check(Str(v, "reason") == "previous-failed" && Str(v, "blocked") == "auth-unsafe" && !v.GetProperty("runnable").GetBoolean(), "CodeLedgerMismatch：台帳の不一致が隠れた場合も実行不可");
+            var adminView = await Status(h, Cookie(l, "web-admin"));
+            Check(Str(adminView, "blocked") == "auth-unsafe" && !adminView.GetProperty("codeEntry").GetBoolean(), "CodeEntry：コードでも越えられないときは入力を案内しない");
         }
         // 状態を読めない・作業領域の残りは、中断した適用を隠しうるので、コードのセッションは CLI だけ。管理者の Cookie は従来どおり。
         foreach (var reason in new[] { "status-unreadable", "staging-present" }) {
@@ -258,8 +296,13 @@ static partial class MigrationApplierChecks
         {
             var l = New("code-disabled"); AddWebUsers(l);
             var log = new CodeLog();
-            await using var h = await StartWeb(WebStartup(l, err: log.Writer), Cookie(l, "web-admin"), code: false, log.Writer);
+            var unsafeLedger = new MigrationLedger(Embedded.Migrations.Select((m, i) => i == Embedded.Migrations.Count - 1 ? m with { AuthSafe = false } : m).ToList());
+            await using var h = await StartWeb(WebStartup(l, unsafeLedger, err: log.Writer), Cookie(l, "web-admin"), code: false, log.Writer);
             await Task.Delay(300);
+            foreach (var path in new[] { "/", CodeScript })
+                Check(await h.Send(HttpMethod.Get, path) is { Status: 503 } off && off.Body == MaintenanceHost.Page, "CodePageGenericWhenOff：コード無効は汎用画面");
+            var adminView = await Status(h, Cookie(l, "web-admin"));
+            Check(Str(adminView, "blocked") == "auth-unsafe" && !adminView.GetProperty("codeEntry").GetBoolean(), "CodeDisabled：コードの入力を案内しない");
             Check(!log.Lines.Any(x => x.Contains("SEM_MAINTENANCE_CODE")), "CodeDisabled：コードの行を出さない");
             Check((await PostCode(h, CodeBody(WrongCode))).Status == 404, "CodeDisabled：コードの受付は 404");
             Check((await PostCode(h, "{}", path: MaintenanceAdmin.RenewCodeRoute)).Status == 404, "CodeDisabled：再発行は 404");
@@ -300,6 +343,8 @@ static partial class MigrationApplierChecks
             await Until(h2, admin, j => Str(j, "state") == "applying", "適用中（管理者）");
             Check(await h2.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, codeCookie: session) is { Status: 503, Body: "{\"reason\":\"maintenance\"}" }, "CodeApplyingOnlyRunner：実行していないコードのセッションは 503");
             Check((await h2.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin, codeCookie: session)).Status == 200, "CodeApplyingOnlyRunner：同じブラウザーの管理者の実行は、コードの Cookie があっても進捗を読める");
+            Check(BusyPage(await h2.Send(HttpMethod.Get, "/", codeCookie: session)), "Busy：実行者でないコードのセッションには、入力欄ではなく処理中の固定文");
+            Check(await h2.Send(HttpMethod.Post, MaintenanceAdmin.CodeRoute, body: CodeBody(WrongCode), codeCookie: session) is { Status: 409, Code: "busy" }, "Busy：実行者でないコードのセッションの送信は 409 busy");
             release.SetResult();
             Check(await Finished(h2), "管理者の適用は従来どおり完了");
             CodeNoLeak(h2, log2, l, "CodeNoLeak 再起動");
