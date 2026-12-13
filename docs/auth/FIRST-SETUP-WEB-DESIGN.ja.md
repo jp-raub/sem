@@ -82,11 +82,14 @@
      ③ DB・鍵の作成（ProductStorageInitializer。lease→作業領域→検証→鍵→DB＝確定点）
            │ 成功                         │ 確定前の失敗：巻き戻し済みなら②へ戻る（再試行2回まで）
            ▼                              │ 巻き戻し不完全・確定後の検証失敗：⑥へ
-     ④ 初期管理者の作成（PrivilegedSetupOperator。1トランザクション）
-           │ 成功（メールあり＝確認メール送信／メールなし＝ブラウザーへトークン）
+     ③' メール設定の確認（保存して確認メール→同じブラウザーでリンクを開き受信確認。FIRST-SETUP-MAIL-FIRST-DESIGN 4章）
+           │ 確認済み（SEM_MAIL_* があり DB に有効設定が無い配置は飛ばす）
+           ▼
+     ④ 初期管理者の作成（PrivilegedSetupOperator。確認したメール設定と1トランザクション）
+           │ 成功（確認メール送信）
            ▼
      ⑤ 初期化待ちホストを止め、同じプロセスで通常起動へ（メンテナンスホストの Applied と同じ経路）
-           │ 以後は既存の /api/setup/*（確認→〔メール設定〕→パスキー登録→complete で Initialized=1）
+           │ 以後は既存の /api/setup/*（確認→パスキー登録→complete で Initialized=1）
            ▼
          通常運用
 
@@ -120,13 +123,14 @@
 | ①・②（コード・セッション） | 新しいコードで①からやり直し | 全てメモリ上。何も残らない |
 | ③の確定前（作業領域が残る） | `staging-present` で拒否（`SEM_SETUP_UNAVAILABLE reason=staging-present`） | 現行どおり自動清掃しない。手動確認→再起動で段階A |
 | ③の確定後・④の前 | 段階B（新しいコードで④から） | DBはあるが管理者がいない |
-| ④の後・ブラウザーがトークンを使う前 | 段階B（**再発行**として④をやり直す） | トークンはブラウザーのメモリだけで失われ得る。【判断】Web発行の行は接頭辞 `psw:` で区別し、`psw:` だけが残る待機中は「再開待ち」と判定する。再発行は `--reissue` と同じく同じ利用者行を更新し、旧トークンを無効化・SecurityStampを更新する |
+| ③'の確認後・④の前（再起動・セッション切れ） | 段階B（新しいコードで③'から） | メール設定はメモリだけに持つ |
+| 旧版が残した `psw:` の待機中 | 段階B（**再発行**として④をやり直す） | 【判断】`psw:` はもう発行しないが、`psw:` だけが残る待機中は「再開待ち」と判定する。再発行は `--reissue` と同じく同じ利用者行を更新し、旧トークンを無効化・SecurityStampを更新する |
 | 確認後（`pstg:` が有効）・complete 前 | 通常起動 | 限定Cookie（製品の鍵で保護・DBに行あり）で既存の `#/account/setup` から続けられる |
 | CLIで作った待機中（`pst:` が有効・確認メールのリンクが有効） | 通常起動 | 運用者の端末・メールにリンクがあり、Webは関与しない |
 | 待機中の期限切れ（どの経路でも） | 段階B（再発行） | 端末・メールのリンクは使えない。CLIの `--reissue` も引き続き使える |
 | complete 済み（`Initialized=1`） | 通常起動。初期化待ちホストは立たない | — |
 
-- 【実装（PR④）】`psw:` はメール未設定の配置でブラウザーへ渡すトークンだけに付ける。確認メールを送る配置では CLI のメールと同じ接頭辞なしの行（メールにリンクが残るので、落ちても通常起動で続けられる）。送信に失敗したらその行を無効（`Used`）にし、再試行・次の起動は段階Bの再発行になる。Web からの再発行は、`psw:` 以外の有効なリンク・グラントがあれば `pending-exists` で拒否する（起動判定と同じ条件をトランザクション内でも確かめる）。作成した同じプロセスでは、`psw:` だけが残っていても続きの段階Bの判定をせず通常起動へ渡す（`SEM_SETUP_DONE`）。
+- 【実装（メール先行 PR③）】④は確認メールの行（CLI のメールと同じ接頭辞なし）だけを作る。`psw:` は発行しない（`PrivilegedSetupOperator` は端末表示と Web の併用を拒否する）。送信に失敗したらその行を無効（`Used`）にし、再試行・次の起動は段階Bの再発行になる。Web からの再発行は、`psw:` 以外の有効なリンク・グラントがあれば `pending-exists` で拒否する（起動判定と同じ条件をトランザクション内でも確かめる）。
 - 【判断】「既に初期化済み」の拒否は二重にする：起動判定（3.1）で立てない、かつ④のトランザクション内で既存の `already-initialized`／`admin-exists`／`pending-exists`（再発行以外）を返す。③では既存の `database-present`。Web経路のAPIは通常ホストに登録しない（通常起動後は404）。
 
 ## 4. 脅威モデル
@@ -166,7 +170,8 @@
 | `SEM_SETUP_CODE_ACCEPTED generation=<n>` | コード一致・セッション発行 |
 | `SEM_SETUP_CODE_INVALIDATED generation=<n> reason=expired｜attempts｜session-ended` | 失効 |
 | `SEM_SETUP_STORAGE result=initialized migrations=<件数> snapshot=<ID>` ／ `result=failed stage=<段階> rollback=complete｜incomplete` | ③の結果 |
-| `SEM_SETUP_ADMIN result=pending mail=sent｜browser｜failed` | ④の結果（メール・表示名・利用者IDは出さない） |
+| `SEM_SETUP_MAIL result=<結果コード>` ／ `SEM_SETUP_MAIL_VERIFIED` | ③'の送信結果と受信確認（ホスト・アドレス・トークンは出さない） |
+| `SEM_SETUP_ADMIN result=pending mail=sent｜failed` | ④の結果（メール・表示名・利用者IDは出さない） |
 | `SEM_SETUP_DONE` | ⑤通常起動へ移る |
 
 - 出さないもの：IPアドレス、メールアドレス、表示名、セッションID、確認トークン、パス、例外本文、入力された誤りコード。
@@ -203,15 +208,16 @@
 
 - 【判断】コード：メモリのみ（ハッシュだけ保持）。出すのは起動ログの1行だけ。API応答・画面・監査・Notion・PR・台帳・検査の出力には出さない。検査では合成のコードを使い、ログ・応答に**出ないこと**を検査で固定する（ログの1行を除く）。
 - 【判断】セッションID・CSRFトークン：メモリのみ（ハッシュ）。Cookie・ヘッダー以外へ出さない。
-- 【判断】Webで受け取る入力は**特権アカウントのメールアドレスと表示名だけ**（`setup-privileged` の `--email`・`--display-name` と同じ検証：`JoinService.ValidEmail`、表示名1〜60字・制御文字なし）。DB・鍵のパス、公開Origin、SMTPの値（初期化待ちホストでは）は受け取らない。メールアドレスはログ・応答に出さない（応答は「確認メールを送りました」「入力したアドレス宛て」程度で、値を返さない）。
-- 【判断】④でメールなし（`mail=browser`）の場合に限り、確認トークン（`psw:` 行のハッシュの元）を**検証済みセッションへの応答本文で1回だけ**返す。ブラウザーはそれをメモリだけで持ち、通常起動後に既存の `#/account/setup?mode=terminal&token=…` へ `location.replace` で渡す（既存の `setup-view.js` がURLから消す。`setup-view.js:206-217`）。トークンの寿命・一回限りは端末表示と同じ（15分・確認後45分）。
+- 【判断】Webで受け取る入力は**特権アカウントのメールアドレス・表示名**（`setup-privileged` の `--email`・`--display-name` と同じ検証：`JoinService.ValidEmail`、表示名1〜60字・制御文字なし）と、**メール送信設定と確認メールの送り先**（③'。[FIRST-SETUP-MAIL-FIRST-DESIGN](FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md) 4章。保持はメモリだけ・パスワードは製品の鍵で保護）。DB・鍵のパス、公開Originは受け取らない。メールアドレスはログ・応答に出さない（応答は固定語だけで、値を返さない）。
+- 【判断】④の応答はトークンを返さない（確認トークンはメールの中だけ）。③'の確認トークンはリンク `<公開Origin>/#mail-verify=<token>` で届き、画面はURLから消してからメモリに持つ。
 - 【事実】パスキーは既存の `IPasskeyEnrollment`（標準Identity・UV必須）で登録する。本設計で緩めない。
 
-### 5.1 メールが未設定の場合
+### 5.1 メールの確認の順番（[FIRST-SETUP-MAIL-FIRST-DESIGN](FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md) 4章で変更。実装済み）
 
-- 【判断】`SEM_MAIL_*` があり（またはDBにメール有効設定があり）、確認メールを送れる配置：④は通常の `setup-privileged` と同じく**確認メール**を送る（`mail=sent`）。画面は「確認メールを送りました。届いたリンクを開いてください」を出し、通常起動へ移る。**メールの所有確認**は確認リンクで行われる。
-- 【判断】メールが未設定の配置：④は `--link-to-terminal` と同じ端末相当の経路（`mail=browser`）。トークンは検証済みセッションのブラウザーへ渡す（コードの検証が「端末表示を見た」ことの代わりになる）。続く既存の段階（MAIL-SETTINGS-WEB-DESIGN 10章⑤）で、**メール送信設定の初回設定と、特権アカウント自身のアドレスへのテスト送信・到達確認**が終わるまでパスキーを登録できない。よって、どちらの場合も「メール確認＋パスキー登録」を経て初めて `Initialized=1` になる。
-- 【判断】メール送信設定は初期化待ちホストでは扱わない（SMTPの値を受ける画面を、DBも鍵も無い最小ホストに増やさない）。既存の `#/account/setup` 内の段階（`mail-settings-view.js` の初期設定用表示）をそのまま使う。
+- 【判断】メールが届くことを確かめてから管理者を作る。③'でメール設定を入力して確認メールを送り、同じブラウザーでリンクを開いて受信を確認する。未確認の④は409 `mail-required`。
+- 【判断】③'を飛ばすのは、`SEM_MAIL_*` があり DB にメールの有効設定が無い配置だけ。④は確認メールを送る（`mail=sent`）。**特権アカウントのメールの所有確認**は確認リンクで行われる。
+- 【判断】メールなしでブラウザーへトークンを渡す経路（`mail=browser`・`handoff`）は削除した。Web経路にはSMTPが要る。SMTPを使えない配置は CLI の `setup-privileged --link-to-terminal` を使う。
+- 【判断】どちらの場合も「メール確認＋パスキー登録」を経て初めて `Initialized=1` になる。
 
 ## 6. 既存CLIとの関係
 
@@ -225,7 +231,7 @@
 
 - 【事実】採用mock（`wwwroot` の171資産、`mock-manifest.json`）に初回設定の画面は無い。メンテナンス画面も `MaintenanceHost.Page`（C#の固定文）と `ProductUI/migration-view.*` で作り、mockを変えていない（[MIGRATION-WEB-CONNECTION](../runtime/MIGRATION-WEB-CONNECTION.ja.md) 1章）。
 - 【判断】CLAUDE.md 規則1に従い、**`wwwroot/` と `mock-manifest.json` は変更しない**。初期化待ちホスト専用の `ProductUI/first-setup.html`・`first-setup-view.js` を置き、**初期化待ちホストだけが配る**（通常ホスト・demoでは404）。見た目は保留画面と同じ最小の文書（固定のインラインstyle、ライト／ダーク）。mockの既存画面の要素・文言は一切使い回さない（存在しない機能の追加にあたるため、文言は本書の案を実装PRで承認を得る）。
-- 【判断】通常起動へ移った後は、既存の `#/account/setup`（`setup-view.js`）へ遷移し、以降は既存の画面だけを使う。
+- 【判断】通常起動へ移った後は、確認メールのリンク（`#/account/setup`。`setup-view.js`）から既存の画面だけを使う。
 
 画面の最小構成と文言案（`data-state` で区別し、未完了を成功表示にしない）：
 
@@ -234,10 +240,13 @@
 | `code`（①） | 見出し「SEM の初期設定」。本文「このサーバーはまだ初期設定されていません。サーバーの起動ログ（`docker logs`）に表示された初期設定コードを入力してください。」入力欄「初期設定コード」（`autocomplete=one-time-code`）。ボタン「確認する」。補足「コードは30分で無効になります。無効になった場合は『新しいコードを発行』を押し、起動ログの新しいコードを使ってください。」ボタン「新しいコードを発行」 |
 | `busy-elsewhere`（②を他が保持） | 「別のブラウザーで初期設定が進行中です。心当たりがない場合は、サーバーを停止して管理者に連絡してください。」 |
 | `storage`（②段階A） | 「コードを確認しました。データベースと暗号鍵を作成します。」説明「作成先はサーバーの設定で決まっています。この画面では変更できません。」ボタン「作成する」 |
-| `admin`（②段階B、または③成功後） | 「最初の管理者を登録します。」入力「メールアドレス」「表示名」。ボタン「登録を始める」 |
+| `mail`（③'入力） | SMTPの項目と確認メールの送り先。ボタン「保存して確認メールを送る」。失敗は結果コードの日本語と次の操作 |
+| `mail-sent-verify`（③'確認待ち） | 「<宛先>に確認メールを送りました。届いたメールのリンクをこのブラウザーで開いてください（30分以内）。」ボタン「確認メールを再送」「入力をやり直す」 |
+| `mail-confirm`（リンクを開いたタブ） | ボタン「受信を確認して設定する」 |
+| `admin`（③'の確認後。③'を飛ばす配置は②の直後） | 「最初の管理者を登録します。」入力「メールアドレス」（③'の送り先が初期値）「表示名」。ボタン「登録を始める」「メール設定をやり直す」 |
 | `applying`（③④） | 「作成しています。画面を閉じずにお待ちください。」 |
 | `mail-sent`（④・メールあり） | 「確認メールを送りました。届いたメールのリンクを開き、最初のパスキーを登録してください。」 |
-| `handoff`（④・メールなし→⑤） | 「サーバーを通常の状態で起動し直しています…」→準備できたら既存の初期設定画面へ自動で移動 |
+| `handoff`（通常起動を待つ） | 「サーバーを通常の状態で起動し直しています…」 |
 | `failed`（③の確定前失敗） | 「作成に失敗しました（段階：<固定語>）。作りかけのものは取り消しました。もう一度試せます（残り<n>回）。」 |
 | `stopped`（⑥） | 「作成を完了できませんでした。サーバーの運用者がログの `SEM_SETUP_STORAGE` の行を確認してください。」 |
 | `invalid` | 入力誤り：「コードが正しくないか、有効期限が切れています。」／流量：「試行回数が多すぎます。しばらくしてからやり直してください。」 |
@@ -250,12 +259,13 @@
 |---|---|
 | `GET /`・その他の画面GET | `first-setup.html`（503・`Retry-After`・no-store。CSPは4.6） |
 | `GET /assets/first-setup-view.js` | 画面のscript |
-| `GET /api/first-setup/state` | `{stage, retryLeft?}`。`stage`＝`code`／`busy-elsewhere`／`storage`／`admin`／`applying`／`mail-sent`／`handoff`／`failed`／`stopped`。セッション前は `code`／`busy-elsewhere` だけ |
+| `GET /api/first-setup/state` | `{stage, retryLeft?}`。`stage`＝`code`／`busy-elsewhere`／`storage`／`mail`／`mail-sent-verify`／`admin`／`applying`／`mail-sent`／`failed`／`stopped`。セッション前は `code`／`busy-elsewhere` だけ |
 | `GET /api/first-setup/csrf` | セッション必須。`{token}` |
 | `POST /api/first-setup/code` | `{code}`。成功204＋Cookie、失敗400 `invalid-code`、429 `rate-limited` |
 | `POST /api/first-setup/code/renew` | `{}`。常に202（発行したか・抑止したかを区別しない） |
 | `POST /api/first-setup/storage` | セッション必須。`{operationId}`。段階Aだけ |
-| `POST /api/first-setup/admin` | セッション必須。`{operationId, email, displayName}`。応答 `{mail:"sent"}` または `{mail:"browser", token}` |
+| `POST /api/first-setup/mail`・`/mail/verify` | セッション必須。③'の保存・送信と受信確認（[FIRST-SETUP-MAIL-FIRST-DESIGN](FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md) 4.2） |
+| `POST /api/first-setup/admin` | セッション必須。`{operationId, email, displayName}`。成功は `{stage:"mail-sent", mail:"sent"}`、③'未確認は409 `mail-required` |
 | `GET /health/live`・`/api/version` | 既存どおり |
 | `GET /health/ready` | 503 `{"status":"setup-pending｜setup-applying｜setup-failed"}` |
 | その他の `/api/**`・他メソッド | 503 `{"reason":"maintenance"}` |

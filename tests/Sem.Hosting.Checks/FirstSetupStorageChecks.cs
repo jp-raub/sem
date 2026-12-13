@@ -194,13 +194,13 @@ static class FirstSetupStorageChecks
         Check(await r.State() == "{\"stage\":\"storage\"}" && OnlyLock(l) && LeaseHeld(l), "作成前：state は storage、data には lock だけ、lease を保持");
         var op = Op();
         var ok = await r.Storage(op);
-        Check(ok.Status == 200 && ok.Body == "{\"stage\":\"admin\"}", "段階Aで作成：200 {\"stage\":\"admin\"}");
+        Check(ok.Status == 200 && ok.Body == "{\"stage\":\"mail\"}", "段階Aで作成：200 {\"stage\":\"mail\"}（メール未設定の配置は③が先）");
         Check(File.Exists(l.Db) && Directory.GetFiles(l.Keys, "*.xml").Length == 1 && Directory.GetFileSystemEntries(l.Keys).Length == 1 && Directory.GetDirectories(l.Backup).Length == 1 && !Residue(l),
             "DB・鍵1本・保全先（起動保全1件）を作り、作業領域を残さない");
         Check(StorageLines(r) is [var line] && Regex.IsMatch(line, "^SEM_SETUP_STORAGE result=initialized migrations=[1-9][0-9]* snapshot=startup-[0-9A-Za-z-]+$"),
             "ログ：SEM_SETUP_STORAGE result=initialized migrations=<件数> snapshot=<ID> を1行");
         Check(LeaseHeld(l), "作成後に lease を持ち直す（待機中は保持）");
-        Check(await r.State() == "{\"stage\":\"admin\"}" && (await r.Ready()).Contains("\"setup-pending\"", StringComparison.Ordinal), "作成後：state は admin（段階B）、/health/ready は setup-pending");
+        Check(await r.State() == "{\"stage\":\"mail\"}" && (await r.Ready()).Contains("\"setup-pending\"", StringComparison.Ordinal), "作成後：state は mail（段階B）、/health/ready は setup-pending");
         var again = await r.Storage(op);
         Check(again.Status == 200 && again.Body == ok.Body && StorageLines(r).Length == 1, "同じ operationId の再送は同じ結果（2回作らない）");
         var other = await r.Storage(Op());
@@ -274,7 +274,7 @@ static class FirstSetupStorageChecks
         }
         r.Fault = null;
         var ok = await r.Storage(Op());
-        Check(ok.Status == 200 && ok.Body == "{\"stage\":\"admin\"}" && await r.State() == "{\"stage\":\"admin\"}", "Webからの再試行（2回目）で作成できる");
+        Check(ok.Status == 200 && ok.Body == "{\"stage\":\"mail\"}" && await r.State() == "{\"stage\":\"mail\"}", "Webからの再試行（2回目）で作成できる");
         Check(Directory.GetFiles(l.Keys, "*.xml").Length == 1 && !Residue(l), "再試行の成功で鍵は1本だけ・作業領域なし");
     }
 
@@ -376,7 +376,7 @@ static class FirstSetupStorageChecks
         Check(!resend.IsCompleted, "作成中の同じ operationId の再送は結果を待つ（新しく始めない）");
         release.SetResult();
         var first = await sends[index]; var second = await resend;
-        Check(first.Status == 200 && first.Body == "{\"stage\":\"admin\"}" && second.Status == 200 && second.Body == first.Body, "作成した要求と同じ operationId の再送は同じ結果（200 admin）");
+        Check(first.Status == 200 && first.Body == "{\"stage\":\"mail\"}" && second.Status == 200 && second.Body == first.Body, "作成した要求と同じ operationId の再送は同じ結果（200 mail）");
         Check(StorageLines(r).Length == 1 && Directory.GetFiles(l.Keys, "*.xml").Length == 1 && !Residue(l), "作成は1回だけ（ログ1行・鍵1本・作業領域なし）");
     }
 
@@ -434,7 +434,7 @@ static class FirstSetupStorageChecks
         SqliteConnection.ClearAllPools();
         var before = Tree(l.Data) + Tree(l.Backup);
         await using var r = await Start(l, stageB: true);
-        Check(await r.State() == "{\"stage\":\"admin\"}", "段階B：state は admin");
+        Check(await r.State() == "{\"stage\":\"mail\"}", "段階B：state は mail（メール未設定の配置）");
         var x = await r.Storage(Op());
         Check(x.Status == 409 && x.Body == "{\"code\":\"state\"}" && StorageLines(r).Length == 0, "段階Bでは作成操作を受け付けない（409 state・初期化器を呼ばない）");
         Check(Tree(l.Data) + Tree(l.Backup) == before, "段階Bの拒否で DB・鍵・保全先は不変");

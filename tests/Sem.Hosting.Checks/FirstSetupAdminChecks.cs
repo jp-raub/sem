@@ -29,24 +29,24 @@ static class FirstSetupAdminChecks
     static readonly Regex CodeLine = new("^SEM_SETUP_CODE code=(?<c>[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}) generation=[0-9]+ expiresInMinutes=30$", RegexOptions.CultureInvariant);
     // ログの行は固定語だけ（コードの行を除く）。PR④で SEM_SETUP_ADMIN と SEM_SETUP_DONE の行が加わる。
     static readonly Regex Fixed = new("^(SEM_SETUP_WAITING stage=(storage|admin)|SEM_SETUP_CODE_ACCEPTED generation=[0-9]+|SEM_SETUP_CODE_INVALIDATED generation=[0-9]+ reason=(expired|attempts|session-ended)" +
-        "|SEM_SETUP_STORAGE result=initialized migrations=[0-9]+ snapshot=[A-Za-z0-9-]+|SEM_SETUP_ADMIN result=pending mail=(sent|browser|failed)( reissued=yes)?" +
+        "|SEM_SETUP_STORAGE result=initialized migrations=[0-9]+ snapshot=[A-Za-z0-9-]+|SEM_SETUP_ADMIN result=pending mail=(sent|failed)( reissued=yes)?" +
         "|SEM_SETUP_ADMIN result=rejected reason=[a-z-]+|SEM_SETUP_ADMIN result=failed|SEM_SETUP_DONE|SEM_SETUP_UNAVAILABLE reason=[a-z-]+|SEM_PRODUCT_STARTUP_REJECTED)$", RegexOptions.CultureInvariant);
     static readonly Regex Token = new("^[A-Za-z0-9_-]{43}$", RegexOptions.CultureInvariant);
     static readonly UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     static int checks;
     static string root = "";
-    static readonly List<string> AllOutput = [];   // 全ての応答本文・ログ（漏えいの検査用。トークンを返した応答は TokenBodies へ分ける）
-    static readonly List<string> TokenBodies = [];  // トークンを返した応答本文（このトークンは1回だけ返してよい）
+    static readonly List<string> AllOutput = [];   // 全ての応答本文・ログ（漏えいの検査用）
     static readonly List<string> Secrets = [];      // 入力したメールアドレス・発行されたトークン
     static void Check(bool ok, string label) { if (!ok) throw new Exception("first-setup-admin: " + label); checks++; }
 
     public static async Task RunAsync()
     {
-        checks = 0; AllOutput.Clear(); TokenBodies.Clear(); Secrets.Clear();
+        checks = 0; AllOutput.Clear(); Secrets.Clear();
         root = Path.Combine(Path.GetTempPath(), "sem-first-setup-admin-" + Sentinel + "-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root, Dir700);
         var exitCode = Environment.ExitCode;
         try {
-            await StageABrowser();
+            await StageAMailRequired();
+            await LegacyWebTicket();
             await Boundary();
             await MailSent();
             await MailFailure();
@@ -127,7 +127,7 @@ static class FirstSetupAdminChecks
             using var response = await http.SendAsync(request);
             var text = await response.Content.ReadAsStringAsync();
             lock (AllOutput) {
-                if (text.Contains("\"token\":", StringComparison.Ordinal) && path == FirstSetupHost.AdminRoute) TokenBodies.Add(text); else AllOutput.Add(text);
+                AllOutput.Add(text);
                 AllOutput.AddRange(response.Headers.Where(h => h.Key != "Set-Cookie").SelectMany(h => h.Value));
             }
             return new((int)response.StatusCode, text, response.Headers.TryGetValues("Set-Cookie", out var v) ? v.ToArray() : []);
@@ -222,56 +222,42 @@ static class FirstSetupAdminChecks
         return done;
     }
 
-    // ---- 段階A→DB・鍵→管理者（メール未設定＝ブラウザーへトークン）→通常起動へ／落ちた後の再開 --------------------------------------
+    // ---- 段階A→DB・鍵：メール未設定の配置は③（メール設定の確認）が先。確認していなければ管理者を作らない ----------------------------
 
-    static async Task StageABrowser()
+    static async Task StageAMailRequired()
     {
-        var l = New("stage-a-browser");
-        string token, userId, stamp;
-        await using (var r = await Start(l, stageB: false)) {
-            var early = await r.Admin(Email("early"));
-            Check(early.Status == 409 && early.Body == "{\"code\":\"state\"}" && !File.Exists(l.Db), "段階A（DB・鍵の作成前）では管理者の作成を受け付けない（409 state）");
-            Check((await r.Storage()).Status == 200 && await r.State() == "{\"stage\":\"admin\"}", "DB・鍵を作ると段階B（admin）");
-            var exit = Environment.ExitCode;
-            var ok = await r.Admin("  First-Setup-Browser@Example.Invalid ", "  " + DisplayName + "  ");
-            var json = JsonDocument.Parse(ok.Body).RootElement;
-            token = json.GetProperty("token").GetString()!; lock (Secrets) Secrets.Add(token);
-            Check(ok.Status == 200 && json.EnumerateObject().Select(p => p.Name).SequenceEqual(["stage", "mail", "token"]) && json.GetProperty("stage").GetString() == "handoff" &&
-                json.GetProperty("mail").GetString() == "browser" && Token.IsMatch(token), "メール未設定：200 handoff・mail=browser・トークン（この1回だけ）");
-            Check(r.Mail.Sent.Count == 0, "メール未設定ではメールを送らない");
-            Check(await Proceeds(r) && Environment.ExitCode == exit, "初期化待ちホストを止めて、起動を拒否せずに続きの起動へ進む（RunStartupAsync が真）");
-            var lines = Lines(r.Err);
-            Check(lines[^2..].SequenceEqual(["SEM_SETUP_ADMIN result=pending mail=browser", "SEM_SETUP_DONE"]), "ログ：SEM_SETUP_ADMIN result=pending mail=browser → SEM_SETUP_DONE");
-            Check(r.Startup.HandedOff && (await r.Startup.PlanAfterMigrationAsync()).Path == FirstSetupPath.NotApplicable,
-                "同じプロセスの続きの段階Bの判定は関与しない（通常起動へ渡す）");
-            Check(PortFree(r.Port) && !LeaseHeld(l), "ポートと lease を手放している（製品ホストが同じポート・lease を使える）");
-            Check(await Opens(l), "製品と同じ ProductStorage.OpenAsync で開ける（通常起動の前提）");
-            var s = await Read(l);
-            var u = s.Users.Single();
-            userId = u.Id; stamp = u.SecurityStamp!;
-            Check(u.Bootstrap && !u.IsAdmin && !u.Enabled && !u.EmailConfirmed && u.Email == "first-setup-browser@example.invalid" && u.NormalizedEmail == "FIRST-SETUP-BROWSER@EXAMPLE.INVALID" &&
-                u.DisplayName == DisplayName, "特権アカウント（未有効・未確認・Bootstrap）を作る。メールは前後の空白を除き小文字へ正規化、表示名は前後の空白を除く");
-            Check(s.Site is { Initialized: false } site && site.PendingAdminId == u.Id, "Initialized=0 のまま（パスキー登録の完了まで初期化済みにしない）・PendingAdminId");
-            var t = s.Tickets.Single();
-            Check(t.Id.StartsWith(PrivilegedSetupService.WebTicketPrefix, StringComparison.Ordinal) && !t.Used && t.Hash == PrivilegedSetupService.TokenHash(token) && !t.Id.Contains(token) && t.Hash != token,
-                "Web 発行（psw:）の行にトークンのハッシュだけを保存");
-            Check(t.Expires - DateTimeOffset.UtcNow.ToUnixTimeSeconds() is > 840 and <= 900 && s.Site!.PendingUntil - t.Expires == 2700, "トークンは端末表示と同じ15分・待機全体は＋45分");
-            Check(Lines(r.Err).All(x => !x.Contains(token, StringComparison.Ordinal)), "トークンはログへ出ない（応答本文の1回だけ）");
+        var l = New("stage-a-mail-required");
+        await using var r = await Start(l, stageB: false);
+        var early = await r.Admin(Email("early"));
+        Check(early.Status == 409 && early.Body == "{\"code\":\"state\"}" && !File.Exists(l.Db), "段階A（DB・鍵の作成前）では管理者の作成を受け付けない（409 state）");
+        var made = await r.Storage();
+        Check(made.Status == 200 && made.Body == "{\"stage\":\"mail\"}" && await r.State() == "{\"stage\":\"mail\"}", "DB・鍵を作ると③（mail）");
+        var x = await r.Admin(Email("unverified"));
+        Check(x.Status == 409 && x.Body == "{\"code\":\"mail-required\"}", "メール送信の確認前の④は 409 mail-required");
+        var s = await Read(l);
+        Check(s.Users.Length == 0 && s.Site is null && s.Tickets.Length == 0 && r.Mail.Sent.Count == 0 && AdminLines(r).Length == 0 && LeaseHeld(l) && !r.Task.IsCompleted,
+            "利用者・待機・トークンを作らず、ログも出さず、待機を続ける");
+    }
+
+    // ---- 旧版が残した psw: の行：再開待ち（段階B）の判定は残し、④は同じ利用者行の再発行 ------------------------------------------
+
+    static async Task LegacyWebTicket()
+    {
+        var l = await NewStageB("legacy-web-ticket", mail: true);
+        string userId;
+        await using (var db = Db(l)) {
+            var issued = await new PrivilegedSetupOperator(db, TimeProvider.System, new PrivilegedSetupOptions()).IssueAsync(Email("legacy"), "合成 旧版", false, default, web: true);
+            userId = issued.UserId!;
         }
-        // ④の後・ブラウザーがトークンを使う前に落ちた：次の起動は段階B（再開待ち）。再発行として同じ利用者行を更新し、旧トークンを無効にする。
-        var next = await new FirstSetupStartup(l.Product, false).PlanAfterMigrationAsync();
-        Check(next.Path == FirstSetupPath.Waiting && next.Stage == FirstSetupStage.Admin, "落ちた後の次の起動：Web 発行（psw:）だけが残る待機中は段階B（再開待ち）");
-        await using (var r = await Start(l, stageB: true)) {
-            var ok = await r.Admin(Email("resumed"), "合成 再開");
-            var token2 = JsonDocument.Parse(ok.Body).RootElement.GetProperty("token").GetString()!; lock (Secrets) Secrets.Add(token2);
-            Check(ok.Status == 200 && token2 != token && await Proceeds(r), "再開：再発行して新しいトークンを1回だけ渡し、通常起動へ進む");
-            Check(Lines(r.Err)[^2..].SequenceEqual(["SEM_SETUP_ADMIN result=pending mail=browser reissued=yes", "SEM_SETUP_DONE"]), "ログ：reissued=yes");
-            var s = await Read(l);
-            var u = s.Users.Single();
-            Check(u.Id == userId && u.SecurityStamp != stamp && u.Email == Email("resumed") && u.DisplayName == "合成 再開" && !u.Enabled, "同じ利用者行を更新（SecurityStamp を更新、宛先・表示名を差し替え）");
-            Check(s.Tickets.Single(x => x.Hash == PrivilegedSetupService.TokenHash(token)).Used && s.Tickets.Count(x => !x.Used) == 1 &&
-                s.Tickets.Single(x => !x.Used).Hash == PrivilegedSetupService.TokenHash(token2), "旧トークンは無効（Used）・有効なのは新しいトークンだけ");
-        }
+        SqliteConnection.ClearAllPools();
+        using (var c = new SqliteConnection(ProductStorage.ConnectionString(l.Db))) { c.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "UPDATE \"EmailTickets\" SET \"Id\" = 'psw:' || \"Id\";"; cmd.ExecuteNonQuery(); }
+        SqliteConnection.ClearAllPools();
+        Check((await new FirstSetupStartup(l.Product, false).PlanAfterMigrationAsync()) is { Path: FirstSetupPath.Waiting, Stage: FirstSetupStage.Admin }, "psw: だけが残る待機中は段階B（再開待ち）");
+        await using var r = await Start(l, stageB: true);
+        var ok = await r.Admin(Email("legacy"));
+        Check(ok.Status == 200 && ok.Body == "{\"stage\":\"mail-sent\",\"mail\":\"sent\"}" && await Proceeds(r) && AdminLines(r).SequenceEqual(["SEM_SETUP_ADMIN result=pending mail=sent reissued=yes"]), "再開：再発行して確認メール");
+        var s = await Read(l);
+        Check(s.Users.Single().Id == userId && s.Tickets.Count(t => !t.Used) == 1 && !s.Tickets.Single(t => !t.Used).Id.StartsWith("ps", StringComparison.Ordinal), "旧 psw: は無効・新しいリンクはメールの行（psw: を作らない）");
     }
 
     // ---- 限定セッション・CSRF・入力の境界 ----------------------------------------------------------------------------------
@@ -322,7 +308,7 @@ static class FirstSetupAdminChecks
         var l = await NewStageB("mail-sent", mail: true);
         await using var r = await Start(l, stageB: true);
         var op = Op();
-        var ok = await r.Admin(Email("mail"), op: op);
+        var ok = await r.Admin("  " + Email("mail").ToUpperInvariant() + " ", "  " + DisplayName + "  ", op: op);
         Check(ok.Status == 200 && ok.Body == "{\"stage\":\"mail-sent\",\"mail\":\"sent\"}", "メールあり：200 mail-sent（トークン・宛先を返さない）");
         Check(await Proceeds(r) && Lines(r.Err)[^2..].SequenceEqual(["SEM_SETUP_ADMIN result=pending mail=sent", "SEM_SETUP_DONE"]) && r.Startup.HandedOff,
             "確認メールを送ったら通常起動へ進む（SEM_SETUP_ADMIN mail=sent → SEM_SETUP_DONE）");
@@ -337,7 +323,11 @@ static class FirstSetupAdminChecks
         Check(s.Users.Single() is { Bootstrap: true, Enabled: false, IsAdmin: false } && s.Site is { Initialized: false }, "Initialized=0 のまま（確認＋パスキー登録で初めて初期化済み）");
         Check((await new FirstSetupStartup(l.Product, false).PlanAfterMigrationAsync()).Path == FirstSetupPath.NotApplicable,
             "次の起動でも、有効なメールのリンクがある間は通常起動（初期化待ちホストを立てない）");
-        Check(!LeaseHeld(l) && await Opens(l), "lease を手放し、製品の OpenAsync で開ける");
+        Check(s.Users.Single() is { DisplayName: DisplayName } u && u.Email == Email("mail") && u.NormalizedEmail == Email("mail").ToUpperInvariant() && s.Site!.PendingAdminId == u.Id,
+            "メールは前後の空白を除き小文字へ正規化、表示名は前後の空白を除く・PendingAdminId");
+        Check((await r.Startup.PlanAfterMigrationAsync()).Path == FirstSetupPath.NotApplicable, "同じプロセスの続きの段階Bの判定は関与しない（通常起動へ渡す）");
+        Check(PortFree(r.Port) && !LeaseHeld(l) && await Opens(l), "ポートと lease を手放し、製品の OpenAsync で開ける");
+        Check(Lines(r.Err).All(x => !x.Contains(token, StringComparison.Ordinal)), "トークンはログへ出ない");
     }
 
     // ---- 送信失敗：そのリンクを無効にして②へ戻り、再試行は再発行 ------------------------------------------------------------------
@@ -390,7 +380,7 @@ static class FirstSetupAdminChecks
 
     static async Task PendingElsewhere()
     {
-        var l = await NewStageB("pending-elsewhere");
+        var l = await NewStageB("pending-elsewhere", mail: true);
         await using var r = await Start(l, stageB: true);
         // 待機の開始後に CLI 相当の発行（端末表示 pst:）が入った状態を合成する（製品では lease で排他されるので、二重の拒否の確認）。
         await using (var db = Db(l)) {
@@ -407,11 +397,11 @@ static class FirstSetupAdminChecks
         Check(await r.State() == "{\"stage\":\"admin\"}" && LeaseHeld(l) && !r.Task.IsCompleted, "②へ戻り、待機を続ける");
     }
 
-    // ---- 同時要求：作成は1件だけ・トークンは1回だけ --------------------------------------------------------------------------------
+    // ---- 同時要求：作成は1件だけ --------------------------------------------------------------------------------
 
     static async Task Concurrency()
     {
-        var l = await NewStageB("concurrency");
+        var l = await NewStageB("concurrency", mail: true);
         await using var r = await Start(l, stageB: true);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -431,18 +421,15 @@ static class FirstSetupAdminChecks
         Check(!resend.IsCompleted, "作成中の同じ operationId の再送は結果を待つ（新しく始めない）");
         release.SetResult();
         var first = await sends[index]; var second = await resend;
-        var withToken = new[] { first, second }.Where(x => x.Body.Contains("\"token\":", StringComparison.Ordinal)).ToArray();
-        foreach (var w in withToken) lock (Secrets) Secrets.Add(JsonDocument.Parse(w.Body).RootElement.GetProperty("token").GetString()!);
-        Check(first.Status == 200 && second.Status == 200 && withToken.Length == 1 && new[] { first, second }.Count(x => x.Body == "{\"stage\":\"handoff\",\"mail\":\"browser\"}") == 1,
-            "同じ operationId の2件はどちらも 200 だが、トークンを含むのは1件だけ");
-        Check(await Proceeds(r) && AdminLines(r).Length == 1 && (await Read(l)).Users.Length == 1 && (await Read(l)).Tickets.Length == 1, "作成は1回だけ（ログ1行・利用者1人・トークン1つ）");
+        Check(new[] { first, second }.All(x => x.Status == 200 && x.Body == "{\"stage\":\"mail-sent\",\"mail\":\"sent\"}"), "同じ operationId の2件はどちらも 200 mail-sent");
+        Check(await Proceeds(r) && AdminLines(r).Length == 1 && (await Read(l)).Users.Length == 1 && (await Read(l)).Tickets.Length == 1 && r.Mail.Sent.Count == 1, "作成は1回だけ（ログ1行・利用者1人・トークン1つ・メール1通）");
     }
 
     // ---- 既に管理者がいる・初期化済み：必ず拒否（起動判定に加えた二重の拒否）し、Web 経路を閉じて次の起動判定へ --------------------------------------
 
     static async Task AlreadyAdmin()
     {
-        var l = await NewStageB("already-admin");
+        var l = await NewStageB("already-admin", mail: true);
         await using var r = await Start(l, stageB: true);
         await using (var db = Db(l)) {
             db.Users.Add(new ApplicationUser { Id = "existing-admin", UserName = Email("admin"), Email = Email("admin"), SecurityStamp = "synthetic-stamp", DisplayName = "合成", Enabled = true, EmailConfirmed = true, IsAdmin = true });
@@ -459,7 +446,7 @@ static class FirstSetupAdminChecks
 
     static async Task AlreadyInitialized()
     {
-        var l = await NewStageB("already-initialized");
+        var l = await NewStageB("already-initialized", mail: true);
         await using var r = await Start(l, stageB: true);
         await using (var db = Db(l)) {
             db.SiteStates.Add(new SiteState { Id = 1, Name = PrivilegedSetupOperator.DefaultSiteName, Initialized = true });
@@ -475,8 +462,8 @@ static class FirstSetupAdminChecks
 
     static void NoLeak()
     {
-        string[] texts; string[] tokenBodies; string[] secrets;
-        lock (AllOutput) { texts = AllOutput.ToArray(); tokenBodies = TokenBodies.ToArray(); }
+        string[] texts; string[] secrets;
+        lock (AllOutput) texts = AllOutput.ToArray();
         lock (Secrets) secrets = Secrets.Where(x => x.Length > 0).Distinct().ToArray();
         var lines = texts.SelectMany(t => t.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Where(x => x.StartsWith("SEM_", StringComparison.Ordinal)).ToArray();
         Check(lines.Length > 0 && lines.All(x => CodeLine.IsMatch(x) || Fixed.IsMatch(x)), "ログはコードの行と固定語の行だけ");
@@ -485,8 +472,6 @@ static class FirstSetupAdminChecks
         Check(rest.All(t => !t.Contains(Sentinel, StringComparison.Ordinal) && !t.Contains(root, StringComparison.Ordinal) && !t.Contains("Exception", StringComparison.Ordinal) &&
                 !t.Contains("@example.invalid", StringComparison.OrdinalIgnoreCase) && !t.Contains("合成", StringComparison.Ordinal) && !t.Contains("198.51.100.", StringComparison.Ordinal) &&
                 secrets.All(x => !t.Contains(x, StringComparison.OrdinalIgnoreCase)) && codes.All(c => !t.Contains(c, StringComparison.Ordinal) && !t.Contains(c.Replace("-", ""), StringComparison.Ordinal))),
-            "応答・ログ（コード行とトークンを返した応答を除く）にメールアドレス・表示名・トークン・パス・番兵・例外本文・IP・コードが無い");
-        Check(tokenBodies.Length >= 2 && tokenBodies.All(t => !t.Contains("@", StringComparison.Ordinal) && !t.Contains("合成", StringComparison.Ordinal) && !t.Contains(Sentinel, StringComparison.Ordinal)),
-            "トークンを返した応答にも入力（メールアドレス・表示名）・パスは無い");
+            "応答・ログ（コード行を除く）にメールアドレス・表示名・トークン・パス・番兵・例外本文・IP・コードが無い");
     }
 }

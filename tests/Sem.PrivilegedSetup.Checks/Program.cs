@@ -830,23 +830,40 @@ await using (var h = await Harness.StartAsync(mailSettings: false, startHost: fa
 // ======================================================================================
 await using (var h = await Harness.StartAsync(mailSettings: false))
 {
-    async Task<PrivilegedSetupIssue> Web(string email, bool reissue, bool terminal = true)
+    async Task<PrivilegedSetupIssue> Web(string email, bool reissue, bool terminal = false)
     {
         using var scope = h.Svc.CreateScope();
         return await new PrivilegedSetupOperator(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), h.Clock, new PrivilegedSetupOptions()).IssueAsync(email, "合成 初期管理者", reissue, default, terminal: terminal, web: true);
     }
+    // 旧版が残した psw: の行（発行はもうしない）：15分のトークン・待機全体は＋60分を合成で置く。
+    async Task<string> LegacyTicket(string userId)
+    {
+        var token = "legacy-" + Guid.NewGuid().ToString("N"); collected.Add(token);
+        await h.Db(async d => {
+            await d.EmailTickets.Where(t => t.UserId == userId && !t.Used).ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true));
+            d.EmailTickets.Add(new EmailTicket { Id = "psw:" + Guid.NewGuid().ToString("N"), UserId = userId, Hash = PrivilegedSetupService.TokenHash(token), Expires = h.Clock.Unix + 900 });
+            (await d.SiteStates.SingleAsync()).PendingUntil = h.Clock.Unix + 3600;
+            await d.SaveChangesAsync();
+        });
+        return token;
+    }
     var email = T.Email("web");
+    var threw = false;
+    try { await Web(email, false, terminal: true); } catch (ArgumentException) { threw = true; }
+    Check(threw && await UserCount(h) == 0, "Web からの端末表示の発行（psw:）はできない（ArgumentException・何も作らない）");
     var issued = await Web(email, false); collected.Add(issued.Token!);
     var t0 = (await Tickets(h)).Single();
-    Check(issued.Result == PrivilegedSetupIssueResult.Created && t0.Id.StartsWith(PrivilegedSetupService.WebTicketPrefix) && t0.Hash == PrivilegedSetupService.TokenHash(issued.Token!) && t0.Expires == h.Clock.Unix + 900 &&
-          (await Site(h))!.PendingUntil == h.Clock.Unix + 3600 && h.Mail.All.Length == 0, "Web 発行（psw:）：ハッシュだけ・端末表示と同じ15分（全体1時間）・メールは送らない");
+    Check(issued.Result == PrivilegedSetupIssueResult.Created && !t0.Id.StartsWith("ps") && t0.Hash == PrivilegedSetupService.TokenHash(issued.Token!) && t0.Expires == h.Clock.Unix + 3600 &&
+          (await Site(h))!.PendingUntil == t0.Expires && h.Mail.All.Length == 0, "Web の発行はメールのリンクの行（psw: を作らない）");
+    var legacy = await LegacyTicket(issued.UserId!);
     // Web からの再発行（再開）：psw: だけが残る待機中は同じ利用者行を更新し、旧トークンを無効にする。
     var stamp = (await UserById(h, issued.UserId!)).SecurityStamp;
     var again = await Web(email, true); collected.Add(again.Token!);
     Check(again.Result == PrivilegedSetupIssueResult.Reissued && again.UserId == issued.UserId && (await UserById(h, issued.UserId!)).SecurityStamp != stamp &&
-          (await Tickets(h)).Count(t => !t.Used) == 1 && (await Confirm(h.NewClient(), issued.Token!)).Code == 400, "Web からの再発行：同じ行を更新・旧トークンは使えない");
+          (await Tickets(h)).Count(t => !t.Used) == 1 && (await Confirm(h.NewClient(), legacy)).Code == 400, "Web からの再発行：同じ行を更新・旧トークンは使えない");
+    legacy = await LegacyTicket(issued.UserId!);
     var c = h.NewClient();
-    var conf = await Confirm(c, again.Token!); bodies.Add(conf.Body);
+    var conf = await Confirm(c, legacy); bodies.Add(conf.Body);
     Check(conf.Code == 200 && conf.Json().GetProperty("stage").GetString() == PrivilegedSetupService.MailStage, "psw: のトークンの確認後は端末表示と同じ mail-pending の段階");
     var grant = (await Tickets(h)).Single(x => !x.Used);
     Check(grant.Id.StartsWith(PrivilegedSetupService.TerminalGrantPrefix) && grant.Expires == h.Clock.Unix + 2700, "確認後は pstg: の限定セッション（メール送信設定の初回設定を許す・45分）");
@@ -863,7 +880,7 @@ await using (var h = await Harness.StartAsync(mailSettings: false))
     Check(done.Code == 200 && after.Enabled && after.IsAdmin && after.EmailConfirmed && (await Site(h)) is { Initialized: true, PendingAdminId: null }, "パスキー登録の完了で初めて Initialized=1・全体管理者");
     Check((await Web(T.Email("web-late"), false)).Result == PrivilegedSetupIssueResult.AlreadyInitialized && (await Web(T.Email("web-late"), true)).Result == PrivilegedSetupIssueResult.AlreadyInitialized,
         "初期化済みなら Web からの作成・再発行は already-initialized");
-    Check(!h.Logs.Text.Contains(issued.Token!) && !h.Logs.Text.Contains(again.Token!), "トークンはログへ出ない");
+    Check(!h.Logs.Text.Contains(issued.Token!) && !h.Logs.Text.Contains(again.Token!) && !h.Logs.Text.Contains(legacy), "トークンはログへ出ない");
 }
 await using (var h = await Harness.StartAsync(startHost: false))
 {

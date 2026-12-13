@@ -1,6 +1,8 @@
 # 初回設定でメール設定を先に行う（設計）
 
-**状態：承認済み（2026-12-13）。Task 1・Task 2 実装済み。**
+**状態：承認済み（2026-12-13）。実装済み（Task 1〜3）。**
+
+検証の区分（2026-12-14、Task 3）：ローカルは合成データ・偽SMTP・合成HTTPSの検査のみ。CI は PR で確認する。実機（実SMTP・実メール・パスキー・公開環境）と人の受入は未実施。
 
 [FIRST-SETUP-WEB-DESIGN](FIRST-SETUP-WEB-DESIGN.ja.md)・[MAIL-SETTINGS-WEB-DESIGN](../runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md) への差分だけを書く。書いていない事項は元の設計のまま。
 

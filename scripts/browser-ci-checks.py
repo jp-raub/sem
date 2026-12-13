@@ -257,12 +257,14 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertEqual(self.job.count('SEM_FOCUSED_MIGRATION_WEB'), 1)
 
     def test_first_setup_screen_stage_bounded(self):
-        # 初回設定の画面（FIRST-SETUP-WEB-DESIGN PR⑤）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実製品ホストを合成の空の一時配置で起動する（合成ホストの発行物は使わない）。
+        # 初回設定の画面（FIRST-SETUP-WEB-DESIGN PR⑤）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。実製品ホストを合成の空の一時配置で起動し、③以降は検査プロジェクトの合成ホスト（偽SMTP）で起動する。
         stage = self.job_focused.split('      - name: 初回設定の画面（', 1)[1].split('      - name: ', 1)[0]
         self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
         self.assertIn("SEM_FOCUSED_FIRST_SETUP: '1'", stage)
         self.assertIn('SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll', stage)
         self.assertIn('run: node scripts/first-setup-browser.cjs', stage)
+        self.assertIn('SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll', stage)
+        self.assertLess(self.job_focused.index('dotnet publish tests/Sem.Hosting.Checks'), self.job_focused.index('run: node scripts/first-setup-browser.cjs'))
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job.count('SEM_FOCUSED_FIRST_SETUP'), 1)
         self.assertEqual(self.job.count('run: node scripts/first-setup-browser.cjs'), 1)
