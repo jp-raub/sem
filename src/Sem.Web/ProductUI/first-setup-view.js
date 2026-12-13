@@ -17,9 +17,10 @@
  const UNREACHABLE = 'サーバーに接続できません。自動で確認し直します。';
  const SESSION_LOST = '確認の期限が切れました。コードの入力からやり直してください。「新しいコードを発行」を押すと、起動ログに新しいコードが表示されます。';
  const INVALID_LINK = 'このリンクは使えません（期限切れ・使用済み、または新しい確認メールを送った後の古いリンクです）。新しい確認メールのリンクを開いてください。';
+ const BAD_LINK = '確認メールのリンクを読み取れませんでした（文字が余分に付いたか、欠けています）。メールのリンク全体をコピーして、初期設定を始めたブラウザーのアドレス欄に貼り付けてください。';
  let csrf = null, busy = false, offline = false, pollTimer = null, sequence = 0;
  let serverStage = null; // 最後に読んだサーバーの段階語（表示中の区画 main.dataset.state とは別。「やり直し」で違うことがある）
- let mailToken = null, recipient = '', prefilled = '', sentHere = false;
+ let mailToken = null, badLink = false, recipient = '', prefilled = '', sentHere = false;
 
  function say(message) { live.textContent = message; }
  function fail(message, field) {
@@ -89,6 +90,9 @@
   serverStage = stage;
   clearError();
   render(r.json, previous, focus, poll);
+  // 壊れたリンクの案内は、期限切れなど他の案内が無いときに出す。
+  if (badLink && !errorLine.textContent) fail(BAD_LINK);
+  badLink = false;
   schedule();
  }
  function render(state, previous, focus, poll) {
@@ -248,7 +252,8 @@
   fromDisplayName: ['fs-mail-from-name', '差出人名を確認してください（1〜64字。改行・制御文字は使えません）。'],
   recipient: ['fs-mail-recipient', '確認メールの送り先のアドレスを確認してください。'],
  };
- const RATE = '送信は1分に1回までです。少し待ってから送ってください。（起動してから10回を超えた場合は、サーバーを再起動し、コードの入力からやり直してください。）';
+ const RATE = '送信は1分に1回までです。少し待ってから送ってください。';
+ const LIMIT = '送信の上限（起動してから10回）に達しました。待っても送れません。サーバーを再起動してコードの入力からやり直すか、SEM_SETUP_WEB=disabled にしてコマンドで初期設定してください（docs/auth/INIT-STORAGE-DEPLOY.ja.md）。';
  async function sendMail(button) {
   if (busy) return;
   const value = id => $(id).value;
@@ -280,7 +285,7 @@
    const [id, message] = FIELDS[r.json.field] ?? [null, '入力内容を確認してください。'];
    show('mail'); fail(message, id ? $(id) : null); schedule(); return;
   }
-  if (r.status === 429) { fail(RATE); schedule(); return; }
+  if (r.status === 429) { fail(code === 'send-limit' ? LIMIT : RATE); schedule(); return; }
   if (r.status === 503) { fail('確認メールを送る準備ができませんでした（サーバーの暗号鍵を読めません）。サーバーの運用者に連絡してください。'); schedule(); return; }
   if (r.status === 0 || r.status === 502 || r.status === 504) { await refresh({ focus: false }); fail('サーバーとの接続が切れました。現在の状態を表示しています。確認メールが届かない場合は、1分たってから送り直してください。'); return; }
   if (r.status === 409 || sessionGone(r)) {
@@ -351,9 +356,9 @@
 
  // 確認メールのリンク（#mail-verify=…）：トークンはメモリへ移してすぐURLから消す。同じタブへ貼り付けた場合（ハッシュだけの移動）も受け取る。
  function takeToken() {
+  if (!location.hash.startsWith('#mail-verify=')) return false;
   const match = /^#mail-verify=([A-Za-z0-9_-]{43})$/.exec(location.hash);
-  if (!match) return false;
-  mailToken = match[1];
+  if (match) mailToken = match[1]; else badLink = true; // 形が違う値は使わないが、黙って無視もしない
   history.replaceState(null, '', location.pathname);
   return true;
  }

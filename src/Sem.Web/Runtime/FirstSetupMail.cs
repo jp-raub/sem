@@ -54,7 +54,9 @@ internal sealed class FirstSetupMail(FirstSetupStartup startup, TextWriter log, 
             if (sending) return Code(StatusCodes.Status409Conflict, "busy");
             if (last is { } previous && string.Equals(previous.OperationId, operationId, StringComparison.Ordinal) && CryptographicOperations.FixedTimeEquals(previous.Input, fingerprint))
                 return previous.Reply;
-            if (sent >= SendLimit || sent > 0 && startup.Clock.GetUtcNow() - lastSent < SendInterval) return Code(StatusCodes.Status429TooManyRequests, "rate-limited");
+            // 上限は待っても回復しないので、1分の制限と別の固定語にする（画面が次の操作を言い分ける）。
+            if (sent >= SendLimit) return Code(StatusCodes.Status429TooManyRequests, "send-limit");
+            if (sent > 0 && startup.Clock.GetUtcNow() - lastSent < SendInterval) return Code(StatusCodes.Status429TooManyRequests, "rate-limited");
             sending = true; started = epoch;
         }
         try {

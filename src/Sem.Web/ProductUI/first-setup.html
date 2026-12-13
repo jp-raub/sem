@@ -91,6 +91,7 @@ button[disabled]{opacity:.55;cursor:not-allowed}
 <p id="fs-mail-hint" class="hint">送信は1分に1回、サーバーの起動から10回までです。入力した内容は登録を終えるまで保存されないため、サーバーを再起動した場合は入力し直してください。</p>
 <button id="fs-mail-submit" type="submit">保存して確認メールを送る</button><button id="fs-mail-back" type="button" class="secondary" hidden>管理者の登録へ戻る</button>
 </form>
+<p class="hint">この画面でメール送信を設定できない場合は、<code>SEM_SETUP_WEB=disabled</code> にして、コマンドで初期設定できます（<code>docs/auth/INIT-STORAGE-DEPLOY.ja.md</code>。コマンドでも、確認メールを送れるSMTPは必要です）。</p>
 </div>
 
 <div data-panel="mail-sent-verify" hidden>

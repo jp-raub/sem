@@ -38,7 +38,7 @@ namespace Sem.Web.Runtime;
 /// そのリンクは無効にし、再試行は再発行）、409 <c>busy</c>／<c>state</c>／拒否語（<c>pending-exists</c>・<c>email-in-use</c>・<c>already-initialized</c>・<c>admin-exists</c> など）、500 <c>failed</c>。</item>
 /// <item><c>POST /api/first-setup/mail</c>（本文上限 8KiB）・<c>POST /api/first-setup/mail/verify</c>：セッション必須。③のメール設定の保存・確認メールの送信と受信確認
 /// （docs/auth/FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md 4章。<see cref="FirstSetupMail"/>）。③が必要なのは、環境変数 <c>SEM_MAIL_*</c> が無いか DB に有効設定がある配置。段階Bだけ（それ以外は 409 <c>state</c>、作成中は <c>busy</c>）。
-/// 200 <c>{"stage":"mail-sent-verify"|"mail","result":"&lt;結果コード&gt;"}</c>／確認は 200 <c>{"stage":"admin"}</c>・400 <c>verification</c>。400 <c>invalid-input</c>＋<c>field</c>、429 <c>rate-limited</c>。</item>
+/// 200 <c>{"stage":"mail-sent-verify"|"mail","result":"&lt;結果コード&gt;"}</c>／確認は 200 <c>{"stage":"admin"}</c>・400 <c>verification</c>。400 <c>invalid-input</c>＋<c>field</c>、429 <c>rate-limited</c>（1分以内）／<c>send-limit</c>（1プロセス10回を使い切った）。</item>
 /// </list>
 /// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
 /// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。作成中の <c>/health/ready</c> は <c>setup-applying</c>、停止状態は <c>setup-failed</c>。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので

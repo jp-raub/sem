@@ -214,6 +214,8 @@ async function enterCode(page) {
   check(fs.existsSync(db) && fs.existsSync(keys) && /SEM_SETUP_STORAGE result=initialized/.test(host.err), '作成：実際にDB・鍵を一時配置へ作る（SEM_SETUP_STORAGE result=initialized）');
   check(await a.page.locator('[data-panel=mail]').isVisible() && await a.page.locator('[data-panel=admin]').isHidden(), '順番：作成の次はメール送信の設定で、管理者の入力は出さない');
   check(await a.page.locator('#fs-mail-password').getAttribute('autocomplete') === 'new-password' && (await a.page.locator('#fs-mail-port option').allInnerTexts()).join() === '587,465,2525', '③：パスワードは new-password・ポートは587／465／2525');
+  const mailText = await a.page.locator('[data-panel=mail]').innerText();
+  check(mailText.includes('SEM_SETUP_WEB=disabled') && mailText.includes('docs/auth/INIT-STORAGE-DEPLOY.ja.md') && mailText.includes('SMTPは必要'), '③：画面で設定できない場合の次の操作（コマンド。SMTPは同じく必要）');
   await fillMail(a.page, { host: 'localhost' });
   await sendButton(a.page).click();
   await hasError(a.page, '内部ネットワーク');
@@ -254,8 +256,12 @@ async function enterCode(page) {
   await sendButton(s1.page).click(); await hasError(s1.page, '内部ネットワーク');
   check(await stateOf(s1.page) === 'mail' && await s1.page.locator('#fs-mail-password').inputValue() === SMTP_PASSWORD, '③：送信の失敗は mail のまま・入力を残す');
   await s1.page.locator('#fs-mail-host').fill('smtp.example.invalid');
-  await sendButton(s1.page).click(); await hasError(s1.page, '送信は1分に1回までです。少し待ってから送ってください。');
-  check(await stateOf(s1.page) === 'mail', '③：1分以内の送り直しは待つように示す');
+  await sendButton(s1.page).click(); await hasError(s1.page, '送信は1分に1回まで');
+  check(await alertText(s1.page) === '送信は1分に1回までです。少し待ってから送ってください。' && await stateOf(s1.page) === 'mail', '③：1分以内の送り直しは待つように示す');
+  await s1.page.route('**/api/first-setup/mail', r => r.fulfill({ status: 429, contentType: 'application/json', body: '{"code":"send-limit"}' }), { times: 1 });
+  await sendButton(s1.page).click(); await hasError(s1.page, '上限');
+  const limit = await alertText(s1.page);
+  check(limit.includes('待っても送れません') && limit.includes('再起動') && limit.includes('SEM_SETUP_WEB=disabled') && !limit.includes('少し待って'), '③：上限（send-limit。応答の注入）は待っても送れないことと次の操作を示す');
   advance(main, 61);
   const posts = count(s1, '/api/first-setup/mail');
   await sendButton(s1.page).dblclick(); await waitState(s1.page, 'mail-sent-verify');
@@ -279,6 +285,15 @@ async function enterCode(page) {
   check(await stateOf(stale) === 'mail-sent-verify' && (await alertText(stale)) === 'このリンクは使えません（期限切れ・使用済み、または新しい確認メールを送った後の古いリンクです）。新しい確認メールのリンクを開いてください。' && !/SEM_SETUP_MAIL_VERIFIED/.test(main.err), '古いリンク：400 の文言で、確認済みにしない');
   check(await stale.getByRole('button', { name: '確認メールを再送' }).isHidden() && await stale.getByRole('button', { name: '入力をやり直す' }).isVisible(), '入力の無いタブ：再送は出さず、入力のやり直しを出す');
   await stale.close();
+
+  // メールソフトが文字を足した・欠けたリンク：黙って無視せず、URLから消して次の操作を示す。
+  for (const [fragment, label] of [[token + '.', '余分な文字'], [token.slice(0, 20), '欠け']]) {
+   const broken = await s1.context.newPage(); broken.setDefaultTimeout(10000);
+   await broken.goto(base + '/#mail-verify=' + fragment); await waitState(broken, 'mail-sent-verify');
+   await hasError(broken, 'リンクを読み取れませんでした');
+   check(broken.url() === base + '/' && (await alertText(broken)).includes('リンク全体をコピー') && !/SEM_SETUP_MAIL_VERIFIED/.test(main.err), `壊れたリンク（${label}）：URLから消し、貼り直しを示し、確認しない`);
+   await broken.close();
+  }
 
   // 別のブラウザーで開く：案内だけで、トークンは送らない。
   const elsewhere = await client(12);

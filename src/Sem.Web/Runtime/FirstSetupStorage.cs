@@ -63,15 +63,16 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     /// <summary>限定セッションを持つ要求へ返す状態（<c>GET /api/first-setup/state</c>）。</summary>
     public object State()
     {
-        var admin = AdminWord(); // DB の読取を含むのでロックの外で
-        lock (gate) return phase switch {
-            Phase.Storage => new { stage = "storage" },
-            Phase.Applying => new { stage = "applying" },
-            Phase.Failed => new { stage = "failed", step, retryLeft = RetryLeft() },
-            Phase.Admin => new { stage = admin },
-            Phase.MailSent => new { stage = "mail-sent" },
-            _ => (object)new { stage = "stopped" },
-        };
+        lock (gate) {
+            if (phase != Phase.Admin) return phase switch {
+                Phase.Storage => new { stage = "storage" },
+                Phase.Applying => new { stage = "applying" },
+                Phase.Failed => new { stage = "failed", step, retryLeft = RetryLeft() },
+                Phase.MailSent => new { stage = "mail-sent" },
+                _ => (object)new { stage = "stopped" },
+            };
+        }
+        return new { stage = AdminWord() }; // 段階Bだけ DB を読む（ロックの外で）
     }
 
     /// <summary><c>/health/ready</c> の 503 の固定語（設計 3.2）。</summary>

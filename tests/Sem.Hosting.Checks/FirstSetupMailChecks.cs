@@ -432,9 +432,9 @@ static class FirstSetupMailChecks
         Check(Is(await r.Save(), 200, Accepted), "1分後は送れる");
         for (var i = 2; i < FirstSetupMail.SendLimit; i++) { r.Clock.Advance(FirstSetupMail.SendInterval); Check(Is(await r.Save(), 200, Accepted), "合計10回まで"); }
         r.Clock.Advance(FirstSetupMail.SendInterval);
-        Check(FirstSetupMail.SendLimit == 10 && Is(await r.Save(), 429, "{\"code\":\"rate-limited\"}") && r.Smtp.Messages.Count == 10, "11回目は 429");
+        Check(FirstSetupMail.SendLimit == 10 && Is(await r.Save(), 429, "{\"code\":\"send-limit\"}") && r.Smtp.Messages.Count == 10, "11回目は 429 send-limit（待っても送れないので1分の制限と区別する）");
         r.Held.Clear();
-        Check(Is(await r.Save(), 429, "{\"code\":\"rate-limited\"}"), "保持を捨てても回数の上限は戻らない");
+        Check(Is(await r.Save(), 429, "{\"code\":\"send-limit\"}"), "保持を捨てても回数の上限は戻らない");
     }
 
     static async Task KeysUnreadable()

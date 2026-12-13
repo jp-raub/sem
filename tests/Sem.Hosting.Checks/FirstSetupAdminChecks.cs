@@ -47,6 +47,7 @@ static class FirstSetupAdminChecks
         try {
             await StageAMailRequired();
             await LegacyWebTicket();
+            await CreateAdminRequiresMail();
             await Boundary();
             await MailSent();
             await MailFailure();
@@ -237,6 +238,20 @@ static class FirstSetupAdminChecks
         var s = await Read(l);
         Check(s.Users.Length == 0 && s.Site is null && s.Tickets.Length == 0 && r.Mail.Sent.Count == 0 && AdminLines(r).Length == 0 && LeaseHeld(l) && !r.Task.IsCompleted,
             "利用者・待機・トークンを作らず、ログも出さず、待機を続ける");
+    }
+
+    // ---- 作成の処理そのものも③を必須にする（ホストの受付の検査が抜けても作らない） ----------------------------------------------
+
+    static async Task CreateAdminRequiresMail()
+    {
+        var l = await NewStageB("create-requires-mail");
+        var mail = new FakeMail();
+        var startup = new FirstSetupStartup(l.Product, false) { InitHooks = new StorageInitHooks(TreatAsRoot: false), MailFactory = _ => mail };
+        var result = await startup.CreateAdminAsync(Email("direct"), DisplayName, TextWriter.Null);
+        SqliteConnection.ClearAllPools();
+        var s = await Read(l);
+        Check(result is { Outcome: FirstSetupAdminOutcome.Rejected, Reason: "mail-required" } && s.Users.Length == 0 && s.Site is null && s.Tickets.Length == 0 && mail.Sent.Count == 0,
+            "CreateAdminAsync：確認済みのメール設定が無ければ mail-required で、何も作らず送らない");
     }
 
     // ---- 旧版が残した psw: の行：再開待ち（段階B）の判定は残し、④は同じ利用者行の再発行 ------------------------------------------

@@ -41,7 +41,7 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 3. ブラウザーで公開Origin（`SEM_AUTH_ORIGIN`）を開き（直接の `http://…:8080` では画面は出ない）、コードを入力する。誤り・期限切れは区別なく拒否される。期限が切れたら画面の「新しいコードを発行」か再起動で新しいコードを得る。
 4. 画面の指示に従い、DB・鍵を作成する（`SEM_SETUP_STORAGE result=initialized …`）。失敗は自動で巻き戻され、再試行は2回まで。巻き戻せない・上限超過のときは `setup-failed` で止まるので、ログの `SEM_SETUP_STORAGE` の行を見て CLI で復旧する。
 5. メール送信（SMTP）を設定して確認する。**Web経路にはSMTPの入力が要る**：ホスト・ポート（587／465／2525）・接続方式・認証情報・差出人・確認メールの送り先を入力して「保存して確認メールを送る」、届いたリンクを**同じブラウザー**で開いて「受信を確認して設定する」（`SEM_SETUP_MAIL result=accepted`→`SEM_SETUP_MAIL_VERIFIED`。送信は1分に1回・起動から10回まで。入力は登録を終えるまで保存されず、再起動・セッション切れでは入れ直し）。`SEM_MAIL_*` があり DB にメールの有効設定が無い配置だけ、この手順を飛ばす。
-6. 初期管理者のメールアドレスと表示名を入力する（`SEM_SETUP_ADMIN result=pending mail=sent｜failed`）。確認メールが送られ、そのリンク（`#/account/setup`）でパスキーを登録すると `Initialized=1` になる。Web経路はブラウザーへトークンを渡さない（SMTPを使えない配置は CLI の `--link-to-terminal`）。
+6. 初期管理者のメールアドレスと表示名を入力する（`SEM_SETUP_ADMIN result=pending mail=sent｜failed`）。確認メールが送られ、そのリンク（`#/account/setup`）でパスキーを登録すると `Initialized=1` になる。Web経路はブラウザーへトークンを渡さない。画面でメール送信を設定できない場合は CLI を使う（`SEM_MAIL_*` を与えるか、`--link-to-terminal` の後にメール送信設定を行う。どちらもSMTPは必要）。
 7. 通常起動へ同じプロセスで移る（`SEM_SETUP_DONE`）。`/health/ready` が 200 になったら、手順の案の 8（`sudo sem-cd resume`）へ進む。sem-cd は初期化待ちの間 `phase=setup-pending`（`blocked=true`。失敗ではない）を示すので、`pause`→`acknowledge-failure`→`resume` で解く（[DAILY-BACKUP-DEPLOY](../runtime/DAILY-BACKUP-DEPLOY.ja.md) 7.4）。
 
 - **CLIは復旧手段として残す**。Web経路が使えない（ログを読めない・`SEM_SETUP_WEB=disabled`・`setup-failed` で停止）ときは、アプリを停止して「手順の案」の 4〜6 を使う。初期化待ちホストの稼働中は lease を持つので、CLI は `busy`（`storage-not-ready`）で拒否される。
