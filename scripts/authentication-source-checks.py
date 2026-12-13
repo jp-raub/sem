@@ -2482,9 +2482,17 @@ assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' 
 assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','reauth-options','draft','test-send','verify','activate','rollback'))
 _ms_plain=_ms_view.replace('localStorage／sessionStorage','')
 assert 'localStorage' not in _ms_plain and 'sessionStorage' not in _ms_plain and 'console.' not in _ms_plain and 'innerHTML' not in _ms_view  # 秘密値を保存領域・console・innerHTMLへ出さない（動的な文字列は textContent だけ）
-assert 'history.replaceState' in _ms_view and "'#/admin/mail'" in _ms_view and "call('verify'" not in _ms_view.split('function verify()')[0]  # 検証リンクのトークンはURLから消し、確認はボタン操作でだけ
+assert 'history.replaceState' in _ms_view and "'#/admin/mail'" in _ms_view and "call('verify'" not in _ms_view.split('function confirmAndActivate()')[0]  # 検証リンクのトークンはURLから消し、確認はボタン操作でだけ
 assert "type: 'password'" in _ms_view and "autocomplete: 'new-password'" in _ms_view and 'password.value' not in _ms_view.replace("root.querySelector('#mail-password').value","")  # パスワードは入力欄だけ・保存済みの値を表示しない
 assert 'expectedEpoch' in _ms_view and 'operationId' in _ms_view and 'randomUUID' in _ms_view and 'parseRequestOptionsFromJSON' in _ms_view and "reauthenticate('draft'" in _ms_view and "reauthenticate('activate'" in _ms_view and "reauthenticate('rollback'" in _ms_view  # 再認証・expectedEpoch・operationId
+# 保存で確認メールを送り、受信の確認で有効にする（FIRST-SETUP-MAIL-FIRST-DESIGN 3章）。画面が既存の操作を順に呼ぶ。
+assert 'function saveAndSend()' in _ms_view and 'function confirmAndActivate()' in _ms_view
+def _ms_order(name, *steps):
+    body = _ms_view.split(f'function {name}()', 1)[1].split('\n }\n', 1)[0]
+    at = [body.index(step) for step in steps]
+    assert at == sorted(at), (name, steps)
+_ms_order('saveAndSend', "send('draft'", "send('test-send'")
+_ms_order('confirmAndActivate', "send('verify'", 'loadState(', "reauthenticate('activate'", "send('activate'")
 assert 'SemMailSettingsView' in adapter and 'SemMailSettingsView.active()' in adapter and 'SemMailSettingsView.reset()' in adapter  # 画面の入口・フォーカス復帰での再読込の抑止・離脱での破棄
 assert 'SEM_MAIL_SETTINGS_FIXTURE' in fixture_host and 'MailProbeOverride' in fixture_host+(root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text() and 'InternalsVisibleTo Include="Sem.Authentication.Fixture"' in auth_project  # テスト送信の差し込み口は検査projectだけが登録（製品は登録しない。上の検査で確認済み）
 # 10章⑥ 環境変数の警告：起動時の固定語は送信器の1か所（IGNORED＝DB有効、IN_USE＝環境変数のみ）、画面は状態APIの既存項目だけで判定し値を出さない
