@@ -117,16 +117,27 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   const apiPosts = (action, client) => posts.filter(x => x.path === '/api/admin/mail-settings/' + action && (client === undefined || x.client === client));
   const whole = c => c.page.evaluate(() => document.documentElement.outerHTML + '\n' + location.href + '\n' + document.title);
   const storageClean = c => c.page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1'));
-  async function saveDraft(c, v) {
+  // 「保存して確認メールを送る」1回で draft→test-send まで進む。
+  async function saveAndSend(c, v) {
    await fillForm(c, v);
    await c.page.click('#mail-save');
-   await waitStatus(c, 'ok', '候補を保存しました');
+   await waitStatus(c, 'ok', '確認メールを送りました');
   }
-  async function sendTest(c) {
+  // 送信に失敗する（または通知がエラーになる）保存。
+  async function saveFailing(c, v, t) {
+   await fillForm(c, v);
+   await c.page.click('#mail-save');
+   await waitStatus(c, 'error', t);
+  }
+  // 「確認メールを再送」。
+  async function resendMail(c) {
+   const before = apiPosts('test-send', c.id).length;
    await c.page.click('#mail-test-send');
-   await c.page.waitForSelector('#mail-test-result');
+   for (let n = 0; n < 60 && apiPosts('test-send', c.id).length === before; n++) await sleep(100);
    await waitIdle(c);
   }
+  // 操作1回で出たメール設定APIの呼び出し順（GET の state を含む）。
+  const apiSequence = from => requestUrls.slice(from).map(u => new URL(u).pathname).filter(p => p.startsWith('/api/admin/mail-settings/')).map(p => p.slice('/api/admin/mail-settings/'.length)).join();
   async function verifyViaLink(c, link) {
    await c.page.goto(link);
    await c.page.waitForSelector('#mail-verify-box');
@@ -219,41 +230,52 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await admin.page.locator('#mail-password').inputValue() === PASSWORD, '拒否時は入力を保ち、再入力を求めすぎない');
   }
 
-  // ---- 4. 候補A（smtp-a:587）の保存（パスキー再認証）と、未検証の切替拒否 ----
-  const draftsBefore = apiPosts('draft').length;
-  await saveDraft(admin, { host: 'smtp-a.example.test', port: 587, security: 'starttls', username: USER, password: PASSWORD });
-  check(apiPosts('draft').length === draftsBefore + 1 && JSON.parse(apiPosts('draft').at(-1).body).credential.length > 100, '候補の保存は再認証のassertion付きで1回送る');
-  check(await stateOf(admin, '#mail-candidate') === 'draft' && (await text(admin, '#mail-candidate')).includes('未確認') && await stateOf(admin, '#mail-current') === 'unset', '保存した候補は未確認で、有効設定は変わらない');
+  // ---- 4. 候補A（smtp-a:587）：保存1回でパスキー再認証→候補保存→確認メール送信（二重クリックでも各1回） ----
+  const before = { d: apiPosts('draft').length, t: apiPosts('test-send').length, r: apiPosts('reauth-options').length };
+  check(before.t === 0, '保存が拒否されたときは確認メールを送らない');
+  check(await text(admin, '#mail-save') === '保存して確認メールを送る（パスキーで確認）', '保存ボタンは確認メールを送ることを示す');
+  await fillForm(admin, { host: 'smtp-a.example.test', port: 587, security: 'starttls', username: USER, password: PASSWORD });
+  await admin.page.dblclick('#mail-save');
+  await waitStatus(admin, 'ok', '確認メールを送りました');
+  check(apiPosts('draft').length === before.d + 1 && apiPosts('test-send').length === before.t + 1, '保存1回で draft→test-send を1回ずつ（二重クリックでも各1回）');
+  check(apiPosts('reauth-options').length === before.r + 1 && JSON.parse(apiPosts('draft').at(-1).body).credential.length > 100, '保存と送信で再認証は1回（保存にassertionを付ける）');
+  check((await text(admin, '#mail-status')).includes('「受信を確認して有効にする」'), '成功の通知は次の操作（受信を確認して有効にする）を示す');
+  check(await stateOf(admin, '#mail-candidate') === 'sent' && (await text(admin, '#mail-candidate')).includes('確認待ち') && await stateOf(admin, '#mail-test-result') === 'sent' && await stateOf(admin, '#mail-current') === 'unset', '受理されたら「確認待ち」（確認済みとは表示しない）で、有効設定は変わらない');
   check(await admin.page.locator('#mail-password').inputValue() === '' && !(await whole(admin)).includes(PASSWORD), '保存後はパスワード欄を空にし、画面に残さない');
   check((await text(admin, '#mail-candidate')).includes('パスワード：設定済み（表示しません）') && (await text(admin, '#mail-candidate')).includes('****1234'), '候補はパスワードの有無とユーザー名の伏せ字だけを表示');
   check(!(await enabled(admin, '#mail-activate')) && await stateOf(admin, '#mail-switch') === 'blocked', '未検証の候補は切り替えられない');
-  const opId = JSON.parse(apiPosts('draft').at(-1).body).operationId;
-  check(/^[0-9a-f-]{36}$/.test(opId), '候補の保存は operationId（GUID）を付ける');
-
-  // ---- 5. テスト送信（二重クリックでPOST1回・宛先は本人だけ・結果の表示） ----
+  check(/^[0-9a-f-]{36}$/.test(JSON.parse(apiPosts('draft').at(-1).body).operationId), '候補の保存は operationId（GUID）を付ける');
+  check(Object.keys(JSON.parse(apiPosts('test-send').at(-1).body)).sort().join() === 'operationId,revisionId', 'テスト送信の本文は宛先を含まない（operationId・revisionIdだけ）');
   {
-   check((await text(admin, '#mail-test-send')).includes('m***@example.invalid') || (await text(admin, '#mail-test-send')).includes('***@example.invalid'), 'テスト送信の宛先は伏せた本人のアドレスで、入力欄はない');
-   check(await admin.page.locator('#mail-candidate input, #mail-candidate textarea').count() === 0, 'テスト送信に宛先の入力欄がない');
-   const sendsBefore = apiPosts('test-send').length;
-   await admin.page.dblclick('#mail-test-send');
-   await admin.page.waitForSelector('#mail-test-result');
-   await waitIdle(admin);
-   check(apiPosts('test-send').length === sendsBefore + 1, 'テスト送信の二重クリックでもPOSTは1回');
-   check(await stateOf(admin, '#mail-test-result') === 'sent' && await stateOf(admin, '#mail-candidate') === 'sent' && (await text(admin, '#mail-candidate')).includes('確認待ち'), '受理されたら「確認待ち」（確認済みとは表示しない）');
-   check(Object.keys(JSON.parse(apiPosts('test-send').at(-1).body)).sort().join() === 'operationId,revisionId', 'テスト送信の本文は宛先を含まない（operationId・revisionIdだけ）');
    const mail = await waitMail('a', 1);
    check(mail.to === addr(ADMIN), '偽SMTPが受け取った宛先は操作者本人だけ');
    const auth = await fixtureJson(`/fixture/mail-settings/auth?server=a&expectUser=${USER}&expectPassword=${PASSWORD}`);
    check(auth.userMatches && auth.passwordMatches, '入力したユーザー名・パスワードで偽SMTPへ認証（保存・復号経路）');
-   check(!(await enabled(admin, '#mail-activate')), '確認前はまだ切り替えられない');
+  }
+
+  // ---- 5. 確認メールの再送（二重クリックでPOST1回・宛先は本人だけ）・再送の上限 ----
+  {
+   const label = await text(admin, '#mail-test-send');
+   check(label.startsWith('確認メールを再送（') && label.includes('***@example.invalid') && label.endsWith(' 宛）'), '再送ボタンの宛先は伏せた本人のアドレス');
+   check(await admin.page.locator('#mail-candidate input, #mail-candidate textarea').count() === 0, '再送に宛先の入力欄がない');
+   const sendsBefore = apiPosts('test-send').length;
+   await admin.page.dblclick('#mail-test-send');
+   await waitStatus(admin, 'ok', '確認メールを送りました');
+   await waitMail('a', 2);
+   check(apiPosts('test-send').length === sendsBefore + 1 && (await lastMail('a')).count === 2, '再送の二重クリックでもPOSTは1回・メールは1通');
+   await admin.page.route('**/api/admin/mail-settings/test-send', route => route.fulfill({ status: 429, contentType: 'application/json', body: '{}' }));
+   await admin.page.click('#mail-test-send');
+   await waitStatus(admin, 'error', 'テスト送信の上限（1時間に5回）に達しました');
+   await admin.page.unroute('**/api/admin/mail-settings/test-send');
+   check(await stateOf(admin, '#mail-candidate') === 'sent' && (await lastMail('a')).count === 2, '上限の表示では候補はそのままで、メールは増えない');
    await admin.page.reload();
    await admin.page.waitForSelector('#mail-settings');
    await admin.page.waitForFunction(() => document.querySelector('#mail-current')?.dataset.state !== 'loading');
    check(await stateOf(admin, '#mail-candidate') === 'sent', '再読込しても候補は確認待ちのまま（サーバーの状態を表示）');
   }
 
-  // ---- 6. 検証リンク：他の管理者は確認できない・リンクを開いただけでは確認されない・URLからトークンを消す ----
-  const link1 = (await waitMail('a', 1)).link;
+  // ---- 6. 検証リンク：他の管理者は確認できない・開いただけでは確認されない・本人はボタン1回で確認と有効化 ----
+  const link1 = (await waitMail('a', 2)).link;
   const token1 = new URL(link1).hash.split('verify=')[1];
   secrets.push(token1);
   const peer = await client();
@@ -267,51 +289,51 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await peer.page.click('#mail-verify');
    await waitStatus(peer, 'error', 'テスト送信した本人');
    check(await peer.page.locator('#mail-verify-box').count() === 0 && await stateOf(peer, '#mail-candidate') !== 'verified', '別の管理者の確認は拒否され、確認済みにならない（リンクは画面から消える）');
+   check(apiPosts('activate').length === 0 && apiPosts('reauth-options', peer.id).length === 0, '確認に失敗したら再認証も有効化も始めない');
   }
   {
    await verifyViaLink(admin, link1);
    check(await admin.page.evaluate(() => location.hash) === '#/admin/mail' && !(await whole(admin)).includes(token1), '本人のブラウザーでもURL・DOMにトークンを残さない');
-   const state1 = await admin.page.evaluate(async () => (await (await fetch('/api/admin/mail-settings/state')).json()).candidate.revision.state);
-   check(state1 === 'draft', 'リンクを開いただけでは候補は確認済みにならない');
+   const state1 = await admin.page.evaluate(async () => (await (await fetch('/api/admin/mail-settings/state')).json()));
+   check(state1.candidate.revision.state === 'draft', 'リンクを開いただけでは候補は確認済みにならない');
+   check(await text(admin, '#mail-verify') === '受信を確認して有効にする（パスキーで確認）', '確認ボタンは有効化まで行うことを示す');
+   const from = requestUrls.length;
    await admin.page.dblclick('#mail-verify');
-   await waitStatus(admin, 'ok', '確認しました');
-   check(apiPosts('verify').filter(x => x.client === admin.id).length === 1, '確認ボタンの二重クリックでもPOSTは1回');
-   check(await stateOf(admin, '#mail-candidate') === 'verified' && await stateOf(admin, '#mail-switch') === 'ready' && await enabled(admin, '#mail-activate'), '確認後は「確認済み」になり、切替が有効になる');
+   await waitStatus(admin, 'ok', '設定を切り替えました');
+   check(apiSequence(from) === 'verify,state,reauth-options,activate', '確認ボタン1回で verify→state→reauth-options→activate の順（二重クリックでも各1回）');
+   check(JSON.parse(apiPosts('reauth-options', admin.id).at(-1).body).purpose === 'activate', '有効化の再認証は activate の用途');
+   const act = apiPosts('activate'), body = JSON.parse(act.at(-1).body);
+   check(act.length === 1 && body.expectedEpoch === state1.epoch && /^[0-9a-f-]{36}$/.test(body.operationId) && body.credential.length > 100, '有効化は再認証のassertion・operationId・expectedEpoch付きでPOST1回');
+   check(await stateOf(admin, '#mail-current') === 'active' && (await text(admin, '#mail-current')).includes('smtp-a.example.test') && (await text(admin, '#mail-current')).includes('****1234') && (await text(admin, '#mail-current')).includes('設定済み（表示しません）'), '有効設定にホスト・伏せたユーザー名・パスワードは「設定済み」だけを表示');
+   check(!(await whole(admin)).includes(PASSWORD) && await stateOf(admin, '#mail-candidate') === 'none' && await stateOf(admin, '#mail-rollback') === 'none', '切替後は候補が空・履歴なし・パスワードは画面のどこにも無い');
+   check((await text(admin, '#mail-current')).includes('epoch）：' + (state1.epoch + 1)), '設定の版（epoch）が1進む');
    check(await admin.page.locator('#mail-verify-box').count() === 0, '確認後は確認ボタンを出さない');
    // 同じリンクは一回限り。
-   await admin.page.goto(link1.replace('#/admin/mail', '#/admin/mail'));
+   await admin.page.goto(link1);
    await admin.page.waitForSelector('#mail-verify-box');
    await admin.page.click('#mail-verify');
    await waitStatus(admin, 'error', '使用済み');
   }
 
-  // ---- 7. 切替A（再認証・expectedEpoch・二重クリック1回） ----
+  // ---- 8. 候補B（smtp-b:2525）：パスワードは引き継ぐ → 確認後の再認証の取消 → 「この候補を有効にする」でやり直す ----
   {
    await open(admin);
-   const epoch0 = await admin.page.evaluate(async () => (await (await fetch('/api/admin/mail-settings/state')).json()).epoch);
-   await admin.page.dblclick('#mail-activate');
-   await waitStatus(admin, 'ok', '設定を切り替えました');
-   const act = apiPosts('activate');
-   const body = JSON.parse(act.at(-1).body);
-   check(act.length === 1 && body.expectedEpoch === epoch0 && /^[0-9a-f-]{36}$/.test(body.operationId) && body.credential.length > 100, '切替は再認証のassertion・operationId・expectedEpoch付きでPOST1回');
-   check(await stateOf(admin, '#mail-current') === 'active' && (await text(admin, '#mail-current')).includes('smtp-a.example.test') && (await text(admin, '#mail-current')).includes('****1234') && (await text(admin, '#mail-current')).includes('設定済み（表示しません）'), '有効設定にホスト・伏せたユーザー名・パスワードは「設定済み」だけを表示');
-   check(!(await whole(admin)).includes(PASSWORD) && await stateOf(admin, '#mail-candidate') === 'none' && await stateOf(admin, '#mail-rollback') === 'none', '切替後は候補が空・履歴なし・パスワードは画面のどこにも無い');
-   check((await text(admin, '#mail-current')).includes('epoch）：' + (epoch0 + 1)), '設定の版（epoch）が1進む');
-  }
-
-  // ---- 8. 候補B（smtp-b:2525）：ユーザー名だけ入れ直してパスワードは引き継ぐ → 検証 → 切替 ----
-  {
-   await saveDraft(admin, { host: 'smtp-b.example.test', port: 2525, security: 'starttls', username: USER, password: '' });
+   await saveAndSend(admin, { host: 'smtp-b.example.test', port: 2525, security: 'starttls', username: USER, password: '' });
    check(JSON.parse(apiPosts('draft').at(-1).body).password === '', 'パスワード空欄は「引き継ぐ」として空のまま送る');
-   check(await stateOf(admin, '#mail-candidate') === 'draft', '候補Bは未確認');
-   await sendTest(admin);
    const mailB = await waitMail('b', 1);
    const authB = await fixtureJson(`/fixture/mail-settings/auth?server=b&expectUser=${USER}&expectPassword=${PASSWORD}`);
    check(authB.userMatches && authB.passwordMatches, '引き継いだパスワードで偽SMTP Bへ認証（平文を再入力・再表示していない）');
    secrets.push(new URL(mailB.link).hash.split('verify=')[1]);
    await verifyViaLink(admin, mailB.link);
+   await admin.page.evaluate(() => { navigator.credentials.get = () => Promise.reject(new DOMException('cancelled', 'NotAllowedError')); });
+   const activations = apiPosts('activate').length;
    await admin.page.click('#mail-verify');
-   await waitStatus(admin, 'ok', '確認しました');
+   await waitStatus(admin, 'error', '受信は確認済みです');
+   check(await stateOf(admin, '#mail-candidate') === 'verified' && await stateOf(admin, '#mail-switch') === 'ready' && await enabled(admin, '#mail-activate'), '再認証を取り消しても候補は「確認済み」のままで、後から有効にできる');
+   check(apiPosts('activate').length === activations && (await text(admin, '#mail-current')).includes('smtp-a.example.test'), '取り消したときは有効化を送らず、現在の設定は変わらない');
+   await admin.page.reload(); // 差し替えた navigator.credentials.get を戻す
+   await admin.page.waitForSelector('#mail-settings');
+   await admin.page.waitForFunction(() => document.querySelector('#mail-current')?.dataset.state !== 'loading');
    await admin.page.click('#mail-activate');
    await waitStatus(admin, 'ok', '設定を切り替えました');
    check((await text(admin, '#mail-current')).includes('smtp-b.example.test') && await stateOf(admin, '#mail-rollback') === 'ready', 'Bが有効になり、履歴に直前の設定（A）が出る');
@@ -343,37 +365,89 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(JSON.parse(apiPosts('rollback').at(-1).body).expectedEpoch < epochNow, '古い画面は古い expectedEpoch を送り、サーバーが拒否した');
   }
 
+  // ---- 9b. 切替の競合：確認の後、有効化の前に別の管理者が切り替えると409で反映せず、候補は確認済みのまま ----
+  {
+   await open(admin);
+   const count = (await lastMail('a')).count;
+   await saveAndSend(admin, { host: 'smtp-a.example.test', port: 587, security: 'starttls', username: USER, password: PASSWORD, fromDisplayName: 'SEM 競合' });
+   const mail = await waitMail('a', count + 1);
+   secrets.push(new URL(mail.link).hash.split('verify=')[1]);
+   await verifyViaLink(admin, mail.link);
+   let interrupted = false;
+   await admin.page.route('**/api/admin/mail-settings/activate', async route => {
+    if (!interrupted) {
+     interrupted = true;
+     await open(peer);
+     await peer.page.click('#mail-rollback-open');
+     await peer.page.click('#mail-rollback-run');
+     await waitStatus(peer, 'ok', '直前の設定へ戻しました');
+    }
+    return route.continue();
+   });
+   await admin.page.click('#mail-verify');
+   await waitStatus(admin, 'error', '他の操作で更新されています');
+   await admin.page.unroute('**/api/admin/mail-settings/activate');
+   check(interrupted && await stateOf(admin, '#mail-candidate') === 'verified' && await enabled(admin, '#mail-activate'), '409のあとは最新の状態を表示し、候補は「確認済み」のまま');
+   check((await text(admin, '#mail-current')).split('直前の設定（履歴）')[0].includes('smtp-b.example.test'), '別の管理者が戻した設定（B）が有効のままで、候補は反映していない');
+  }
+
   // ---- 10. テスト送信の結果コード：宛先拒否・内部ネットワークの拒否は成功にしない ----
   {
    await open(admin);
-   await saveDraft(admin, { host: 'smtp-c.example.test', port: 465, security: 'ssl', username: '', password: '' });
-   await sendTest(admin);
+   await saveFailing(admin, { host: 'smtp-c.example.test', port: 465, security: 'ssl', username: '', password: '' }, '候補は保存しました。「確認メールを再送」で送り直せます。');
+   check((await text(admin, '#mail-status')).includes('拒否されました'), '送信失敗の通知は固定の結果コードの日本語');
    check(await stateOf(admin, '#mail-test-result') === 'error' && (await text(admin, '#mail-test-result')).includes('拒否されました') && (await text(admin, '#mail-test-result')).includes('確認メールは送られていない'), 'SMTPサーバーの拒否は固定の結果コードを日本語で、確認できない旨を表示');
    check(await stateOf(admin, '#mail-candidate') === 'draft' && !(await enabled(admin, '#mail-activate')), '失敗した候補は「未確認」のままで切り替えられない');
-   await saveDraft(admin, { host: 'smtp-private.example.test', port: 587, security: 'starttls', username: '', password: '' });
-   await sendTest(admin);
+   check((await text(admin, '#mail-test-send')).startsWith('確認メールを再送') && await enabled(admin, '#mail-test-send'), '失敗した候補は「確認メールを再送」で送り直せる');
+   const sends = apiPosts('test-send').length;
+   await resendMail(admin);
+   check(apiPosts('test-send').length === sends + 1 && await stateOf(admin, '#mail-test-result') === 'error', '再送の失敗も成功にしない');
+   await saveFailing(admin, { host: 'smtp-private.example.test', port: 587, security: 'starttls', username: '', password: '' }, '許可されないアドレス');
    check(await stateOf(admin, '#mail-test-result') === 'error' && (await text(admin, '#mail-test-result')).includes('許可されないアドレス') && (await lastMail('c')).count === 0, '内部ネットワークのアドレスは接続を許可せず、固定の結果コードで失敗を表示（偽SMTPへは届かない）');
    const raw = bodies.join('\n');
    check(!raw.includes('10.0.0.5') && !raw.includes('fake.invalid') && !raw.includes('no such user'), 'テスト送信の応答にSMTPの応答本文・解決したIPを含まない');
   }
 
-  // ---- 11. 結果不明の再送：同じ operationId・同じ本文で送り直し、二重には反映しない ----
+  // ---- 11. 結果不明の再送：同じ operationId・同じ本文で送り直し、続きの操作まで進む。二重には反映しない ----
   {
-   await saveDraft(admin, { host: 'smtp-a.example.test', port: 587, security: 'starttls', username: USER, password: PASSWORD });
-   let aborted = 0;
-   await admin.page.route('**/api/admin/mail-settings/test-send', route => { if (aborted++ === 0) return route.abort('failed'); return route.continue(); });
-   const mailsBefore = (await lastMail('a')).count;
+   const abortOnce = async action => { let aborted = 0; await admin.page.route('**/api/admin/mail-settings/' + action, route => aborted++ === 0 ? route.abort('failed') : route.continue()); };
+   const unrouteAll = action => admin.page.unroute('**/api/admin/mail-settings/' + action);
+   // 候補保存の通信断 → 再送で保存し、続けて確認メールを1回送る。
+   await abortOnce('draft');
+   let sends = apiPosts('test-send').length, mails = (await lastMail('a')).count;
+   await saveFailing(admin, { host: 'smtp-a.example.test', port: 587, security: 'starttls', username: USER, password: PASSWORD }, '結果を確認できませんでした');
+   check(apiPosts('test-send').length === sends && await admin.page.locator('#mail-retry').isVisible(), '保存の結果が不明なら確認メールを送らず、「同じ操作をもう一度送る」を出す');
+   const firstDraft = JSON.parse(apiPosts('draft').at(-1).body), reauths = apiPosts('reauth-options').length;
+   await admin.page.click('#mail-retry');
+   await waitStatus(admin, 'ok', '確認メールを送りました');
+   await unrouteAll('draft');
+   check(JSON.stringify(JSON.parse(apiPosts('draft').at(-1).body)) === JSON.stringify(firstDraft) && apiPosts('reauth-options').length === reauths, '保存の再送は同じ本文（同じoperationId）で、再認証を重ねない');
+   check(apiPosts('test-send').length === sends + 1 && (await waitMail('a', mails + 1)).count === mails + 1, '再送の後に確認メールを1回だけ送る');
+   // 確認メール送信の通信断 → 再送は同じ operationId。
+   await abortOnce('test-send');
+   mails = (await lastMail('a')).count;
    await admin.page.click('#mail-test-send');
    await waitStatus(admin, 'error', '結果を確認できませんでした');
-   check(await admin.page.locator('#mail-retry').isVisible() && apiPosts('test-send').at(-1).body !== undefined, '通信失敗は成功にせず、「同じ操作をもう一度送る」を出す');
+   check(await admin.page.locator('#mail-retry').isVisible(), '通信失敗は成功にせず、「同じ操作をもう一度送る」を出す');
    const first = JSON.parse(apiPosts('test-send').at(-1).body);
    await admin.page.click('#mail-retry');
-   await admin.page.waitForSelector('#mail-test-result');
-   await waitIdle(admin);
+   await waitStatus(admin, 'ok', '確認メールを送りました');
+   await unrouteAll('test-send');
    const second = JSON.parse(apiPosts('test-send').at(-1).body);
    check(first.operationId === second.operationId && first.revisionId === second.revisionId && await stateOf(admin, '#mail-test-result') === 'sent', '再送は同じoperationId・同じ本文で、結果を表示');
-   check((await lastMail('a')).count === mailsBefore + 1, '偽SMTPへのメールは1通だけ');
-   await admin.page.unroute('**/api/admin/mail-settings/test-send');
+   const mail = await waitMail('a', mails + 1);
+   check(mail.count === mails + 1, '偽SMTPへのメールは1通だけ');
+   // 確認の通信断 → 再送の後に有効化へ続く。
+   secrets.push(new URL(mail.link).hash.split('verify=')[1]);
+   await verifyViaLink(admin, mail.link);
+   await abortOnce('verify');
+   await admin.page.click('#mail-verify');
+   await waitStatus(admin, 'error', '結果を確認できませんでした');
+   const firstVerify = apiPosts('verify').at(-1).body, activations = apiPosts('activate').length;
+   await admin.page.click('#mail-retry');
+   await waitStatus(admin, 'ok', '設定を切り替えました');
+   await unrouteAll('verify');
+   check(apiPosts('verify').at(-1).body === firstVerify && apiPosts('activate').length === activations + 1 && await stateOf(admin, '#mail-candidate') === 'none', '確認の再送は同じ本文で、続けて有効化する');
   }
 
   // ---- 12. 形式違いの応答は成功にしない ----
@@ -473,14 +547,13 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
 
     await fillForm(s, { host: 'smtp-a.example.test', port: 587, username: USER, password: PASSWORD, fromAddress: 'noreply@example.invalid', fromDisplayName: 'SEM 合成' });
     const reauthBefore = setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length; // 上の範囲外の検査で1回送っている
-    check(await text(s, '#mail-save') === '候補として保存', '初期設定の保存ボタンにパスキー確認の表記が無い');
+    check(await text(s, '#mail-save') === '保存して確認メールを送る', '初期設定の保存ボタンにパスキー確認の表記が無い');
     await s.page.click('#mail-save');
-    await waitStatus(s, 'ok', '候補を保存しました');
+    await waitStatus(s, 'ok', '確認メールを送りました');
     const drafts = setupPosts().filter(x => x.path === '/api/admin/mail-settings/draft');
     check(drafts.length === 1 && !JSON.parse(drafts[0].body).hasOwnProperty('credential'), '初期設定の候補保存は再認証なし（本文に credential が無い）で1回だけ送る');
-    check(setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length === reauthBefore, '初期設定の画面は再認証の要求を送らない');
+    check(setupPosts().filter(x => x.path === '/api/admin/mail-settings/test-send').length === 1, '保存に続けて確認メールを1回送る');
 
-    await sendTest(s);
     let mail = null;
     for (let n = 0; n < 60 && !(mail && mail.link); n++) { mail = await last2(); if (!mail.link) await sleep(100); }
     check(mail.count === 1 && mail.to === BOOT && mail.link.startsWith(origin2 + '/#/account/setup?revision='), 'テストメールは初期設定中のアカウントの宛先へ届き、リンクは初期設定の画面へ戻る');
@@ -489,11 +562,11 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     await s.page.goto(mail.link);
     await s.page.waitForSelector('#setup-mail #mail-verify-box');
     check(await s.page.evaluate(() => location.hash) === '#/account/setup' && !(await whole(s)).includes(verifyToken), '確認リンクのトークンはURL・DOMから消える');
+    check(await text(s, '#mail-verify') === '受信を確認して有効にする', '初期設定の確認ボタンにパスキー確認の表記が無い');
+    const from = setupPosts().length;
     await s.page.click('#mail-verify');
-    await waitStatus(s, 'ok', '確認しました');
-    check(await enabled(s, '#mail-activate') && await text(s, '#mail-activate') === 'この候補を有効にする', '確認済みの候補を再認証なしで有効にできる');
-    await s.page.click('#mail-activate');
     await s.page.waitForSelector('#setup-passkey');
+    check(setupPosts().slice(from).filter(x => x.path.startsWith('/api/admin/mail-settings/')).map(x => x.path.split('/').at(-1)).join() === 'verify,activate' && setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length === reauthBefore, '確認ボタン1回で verify→activate（再認証なし）');
     check(await stateOf(s, '#setup-state') === 'passkey' && await s.page.locator('#mail-settings').count() === 0, '有効にすると、最初のキー登録の段階へ進む');
     const after = await s.page.evaluate(async () => {
      const token = (await (await fetch('/api/auth/csrf')).json()).token;

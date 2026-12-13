@@ -159,9 +159,9 @@ migration 方針：
 
 画面構成案（`#/admin/mail`）：
 1. **現在の設定**（読取）：状態（未設定／有効／環境変数で動作中）、ホスト（全体表示するか伏せるかは QMAIL12。既定は表示）、ポート・方式、ユーザー名（末尾4字以外を伏せる）、パスワード「設定済み」、差出人名・アドレス、最終切替日時と操作者の表示名。
-2. **候補の編集**：3.1 の項目。パスワード欄は常に空で表示し「空欄なら変更しない」。保存で再認証。
-3. **テスト送信と検証**：宛先は自分のアドレス（伏せて表示）。結果コードの日本語表示。「受信したメールのリンクを開いて確認してください」。
-4. **切り替え**：検証済みのときだけ有効。再認証。
+2. **候補の編集**：3.1 の項目。パスワード欄は常に空で表示し「空欄なら変更しない」。「保存して確認メールを送る」で再認証し、保存に続けてテスト送信する。
+3. **テスト送信と検証**：宛先は自分のアドレス（伏せて表示）。結果コードの日本語表示と「確認メールを再送」。メールのリンクを開いた画面の「受信を確認して有効にする」で、確認に続けて切り替える（切り替え用の再認証を1回。[FIRST-SETUP-MAIL-FIRST-DESIGN](../auth/FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md) 3章）。
+4. **切り替え**：検証済みのときだけ有効。再認証。確認後の再認証を取り消した・失敗した場合のやり直し口（確認から30分以内）。
 5. **直前の設定へ戻す**：直前の改訂があるときだけ。再認証・確認ダイアログ。
 
 状態表示は既存の接続文書と同じく `data-state`（`unset`／`env`／`active`／`draft`／`sent`／`verified`／`error`）で区別し、未検証・送信失敗を成功表示にしない。
@@ -192,7 +192,7 @@ migration 方針：
 | ① migration | `MailSettingsRevisions`・`MailSettingsState`、分類台帳の宣言（`/sem-migration`） | `storage-source-checks.py`、`Sem.Storage` 系検査、`model-provenance` 差分 | — |
 | ② 送信器の動的化 | `ConfiguredEmailSender`（DB有効設定→無ければ環境変数→無ければ `NotConfigured`）、Epoch による再読込、差出人名の付与、運用者コマンドの読み先変更。画面なし | 偽SMTP（loopback）で：DB優先、環境変数のみで現行と同一、設定なしで `NotConfigured`、差出人名の符号化・注入拒否、ログに秘密なし | TLS経路・実SMTP（利用者） |
 | ③ 設定API | 読取・候補保存・テスト送信・検証・切替・巻き戻しのAPI、再認証、流量制限、SSRF対策、監査 | 合成認証ホスト＋偽SMTP 2台：権限（404/403）、再認証なし拒否、未検証の切替拒否、期限切れ、`expectedEpoch` 競合、private IP 拒否、パスワードが応答・DB平文・ログに無い | — |
-| ④ 管理画面 | `ProductUI/mail-settings-view.js`・入口・配布許可リスト | 集中ブラウザー検査（`SEM_FOCUSED_MAIL_SETTINGS`）：一連の流れ・巻き戻し演習・4幅×ライト/ダーク・DOM/URL/consoleに秘密なし・demoで無効・`mock-checks.py` | — |
+| ④ 管理画面 | `ProductUI/mail-settings-view.js`・入口・配布許可リスト | 集中ブラウザー検査（`SEM_FOCUSED_MAIL_SETTINGS`）：一連の流れ（保存＝確認メール送信、受信確認＝有効化、再認証の取消・競合）・巻き戻し演習・4幅×ライト/ダーク・DOM/URL/consoleに秘密なし・demoで無効・`mock-checks.py` | — |
 | ⑤ 特権設定への組込み | `--link-to-terminal`、`#/account/setup` のメール設定段階、`complete` の条件追加 | `Sem.PrivilegedSetup.Checks`・`privileged-setup-browser.cjs` の拡張 | 運用者コマンドの実行（利用者） |
 | ⑥ 環境変数の警告 | 6章③ | 起動時の固定語・状態API・集中ブラウザー検査 | — |
 | ⑦ 環境変数の廃止 | 6章④、文書の更新 | 起動拒否の検査 | 実配置で環境変数を削除（利用者） |
@@ -227,6 +227,7 @@ migration 方針：
   - 検証リンクのトークンは受け取った時点でURLから消し、ボタン操作でだけ `verify` を呼ぶ。保存・切替・巻き戻しはパスキー再認証、`operationId` は操作ごと、結果不明は同じ本文で再送、切替・巻き戻しは読込時点の `epoch` を `expectedEpoch` に付け、409なら最新を表示する。
   - エラーは固定の結果コード・HTTP状態から日本語へ写す（サーバーの本文は表示しない）。`address-rejected` は「宛先の拒否、または接続先として許可されないアドレス」と表示する。
   - 検証（ローカル・合成のみ）：集中ブラウザー検査 `scripts/mail-settings-browser.cjs`（`SEM_FOCUSED_MAIL_SETTINGS`。合成認証ホスト＋偽SMTP 3台＋仮想認証器。CIは `acceptance-browser-focused`）。A有効→B候補→検証→切替→Bを停止→Aへ戻す演習（画面操作）、他の管理者の確認拒否、古い画面の409、通信断の再送、二重クリックでPOST1回、4幅×ライト/ダーク、DOM／URL／consoleに秘密なし、demoで無効。静的検査 `authentication-source-checks.py`・`browser-ci-checks.py`・`mock-checks.py`。TLS経路・実SMTP・実メール・実機・人の受入は未確認（下の利用者作業）。
+  - 画面の流れの変更（初回設定のメール先行 PR①。APIは変えない）：保存に続けて `test-send`、確認（`verify`）に続けて `state` の読み直しと `activate` を呼ぶ。⑤の初期設定の画面も同じ（再認証なし）。
 - **⑥実装済み**（ブランチ `claude/mail-settings-env-warning`。migration・送信の読み先・API の項目は変えない。6章③の具体化）：環境変数 `SEM_MAIL_*` が残っている間の警告を、起動時と管理画面に出す。環境変数の廃止（⑦）・特権設定への組込み（⑤）・QMAIL1の例外には触れていない。
   - 起動時（`Program.cs`。`ConfiguredEmailSender.EnvironmentNoticeAsync`）：環境変数の設定があるときだけ、標準エラーへ固定語を1行。DBに有効設定がある＝`SEM_MAIL_ENV_IGNORED`（環境変数は使われていない。削除してよい）、無い＝`SEM_MAIL_ENV_IN_USE`（環境変数で動作中。画面でDB設定へ置き換え可能）。ホスト・アドレス・ユーザー名・パスワードファイルのパスは出さない。運用者コマンド（`setup-privileged`・緊急復旧）の出力は変えない（②の `SEM_MAIL_ENV_IGNORED` のまま）。
   - 管理画面 `#/admin/mail`：状態APIの既存項目（`status`＝`env`／`active`、`environmentConfigured`）だけで判定し、**APIへ項目は足していない**。`env` なら `#mail-env-warning`（`data-state="in-use"`）に「環境変数の設定が使われています。DB設定に置き換えられます」、`active` かつ `environmentConfigured` なら `data-state="ignored"` に「環境変数の設定が残っていますが使われていません。削除してください」を出す。値は一切出さない。

@@ -1,6 +1,6 @@
 # 初回設定でメール設定を先に行う（設計）
 
-**状態：承認済み（2026-12-13）。実装は未着手。**
+**状態：承認済み（2026-12-13）。Task 1 実装済み。**
 
 [FIRST-SETUP-WEB-DESIGN](FIRST-SETUP-WEB-DESIGN.ja.md)・[MAIL-SETTINGS-WEB-DESIGN](../runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md) への差分だけを書く。書いていない事項は元の設計のまま。
 
