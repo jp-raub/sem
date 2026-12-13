@@ -32,14 +32,15 @@ static partial class MigrationApplierChecks
         public readonly List<string> Bodies = [];
 
         public async Task<Resp> Send(HttpMethod method, string path, string? auth = null, string? body = null, bool https = true, string? host = null,
-            string? origin = WebOrigin, string? csrf = null, string? csrfCookie = null, string contentType = "application/json")
+            string? origin = WebOrigin, string? csrf = null, string? csrfCookie = null, string contentType = "application/json", string forwardedFor = "127.0.0.1", string? codeCookie = null)
         {
             using var request = new HttpRequestMessage(method, $"http://127.0.0.1:{Port}{path}");
             request.Headers.Host = host ?? "localhost:19879";
-            if (https) { request.Headers.Add("X-Forwarded-Proto", "https"); request.Headers.Add("X-Forwarded-For", "127.0.0.1"); }
+            if (https) { request.Headers.Add("X-Forwarded-Proto", "https"); request.Headers.Add("X-Forwarded-For", forwardedFor); }
             var cookies = new List<string>();
             if (auth is not null) cookies.Add(MaintenanceAdmin.AuthCookie + "=" + auth);
             if (csrfCookie is not null) cookies.Add(csrfCookie);
+            if (codeCookie is not null) cookies.Add(codeCookie);
             if (cookies.Count > 0) request.Headers.Add("Cookie", string.Join("; ", cookies));
             if (origin is not null && method == HttpMethod.Post) request.Headers.Add("Origin", origin);
             if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
@@ -63,19 +64,26 @@ static partial class MigrationApplierChecks
     // 信頼プロキシ 127.0.0.1 を持つ配置（製品の実認証モードの配置と同じ形）。
     static ProductSettings WebProduct(Layout l) => new(l.Db, l.Startup, new AuthenticationSettings(WebOrigin, l.Keys, [IPAddress.Loopback]));
 
-    static MigrationStartup WebStartup(Layout l, MigrationLedger? ledger = null, bool withBackup = true, Func<string, Task>? hook = null) =>
+    static MigrationStartup WebStartup(Layout l, MigrationLedger? ledger = null, bool withBackup = true, Func<string, Task>? hook = null, TextWriter? err = null) =>
         new(WebProduct(l), withBackup ? new BackupSettings(l.Bk) : null,
-            new MigrationApplierOptions(null, l.Err, RefuseRoot: false, FreeSpaceMarginBytes: 1024 * 1024)) { LedgerOverride = ledger, StageHook = hook };
+            new MigrationApplierOptions(null, err ?? l.Err, RefuseRoot: false, FreeSpaceMarginBytes: 1024 * 1024)) { LedgerOverride = ledger, StageHook = hook };
 
-    static async Task<WebHostRun> StartWeb(MigrationStartup startup, string admin)
+    // code＝起動ログの一回限りコードの経路を有効にする（製品の maintenanceCode）。log＝ホストの標準エラー。
+    static async Task<WebHostRun> LaunchWeb(MigrationStartup startup, bool code = false, TextWriter? log = null)
     {
         var h = new WebHostRun { Port = FreePort() };
-        h.Run = Task.Run(() => MaintenanceHost.RunStartupAsync(["--urls", $"http://127.0.0.1:{h.Port}"], startup, p => new { schema = 1, probe = p }, TextWriter.Null, h.Stop.Token));
+        h.Run = Task.Run(() => MaintenanceHost.RunStartupAsync(["--urls", $"http://127.0.0.1:{h.Port}"], startup, p => new { schema = 1, probe = p }, log ?? TextWriter.Null, h.Stop.Token, maintenanceCode: code));
         for (var n = 0; n < 200; n++) {
             if (h.Run.IsCompleted) throw new Exception("migration web: ホストが起動しません");
             try { if ((await h.Send(HttpMethod.Get, "/health/live", https: false)).Status == 200) break; } catch (HttpRequestException) { }
             await Task.Delay(50);
         }
+        return h;
+    }
+
+    static async Task<WebHostRun> StartWeb(MigrationStartup startup, string admin, bool code = false, TextWriter? log = null)
+    {
+        var h = await LaunchWeb(startup, code, log);
         // 起動時の自動の経路・保留画面の判定が終わり、lease を持って生存を始めるまで待つ（それまでは blocked unavailable）。
         for (var n = 0; n < 400; n++) {
             var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin);
@@ -106,9 +114,9 @@ static partial class MigrationApplierChecks
     static string Cookie(Layout l, string id, string? stamp = null, string session = "web-session", TimeSpan? life = null, DateTimeOffset? at = null) =>
         MigrationWebHost.Mint(l.Keys, id, stamp ?? id + "-stamp", session + "-" + id, at ?? DateTimeOffset.UtcNow, life);
 
-    static async Task<(string Token, string Cookie)> Csrf(WebHostRun h, string auth)
+    static async Task<(string Token, string Cookie)> Csrf(WebHostRun h, string? auth, string? codeCookie = null)
     {
-        var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.CsrfRoute, auth);
+        var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.CsrfRoute, auth, codeCookie: codeCookie);
         Check(r.Status == 200 && r.Json.GetProperty("token").GetString() is { Length: > 0 } && r.SetCookie(MaintenanceAdmin.CsrfCookie) is not null, "Web：管理者は CSRF トークンを得る");
         return (r.Json.GetProperty("token").GetString()!, r.SetCookie(MaintenanceAdmin.CsrfCookie)!);
     }
@@ -116,25 +124,38 @@ static partial class MigrationApplierChecks
     static string RunBody(string op, string digest, string confirm) => JsonSerializer.Serialize(new { operationId = op, pendingDigest = digest, confirm });
     static string Op() => Guid.NewGuid().ToString("N");
 
-    static async Task<Resp> Post(WebHostRun h, string auth, string body, (string Token, string Cookie) csrf) =>
-        await h.Send(HttpMethod.Post, MaintenanceAdmin.RunsRoute, auth, body, csrf: csrf.Token, csrfCookie: csrf.Cookie);
+    static async Task<Resp> Post(WebHostRun h, string? auth, string body, (string Token, string Cookie) csrf, string? codeCookie = null) =>
+        await h.Send(HttpMethod.Post, MaintenanceAdmin.RunsRoute, auth, body, csrf: csrf.Token, csrfCookie: csrf.Cookie, codeCookie: codeCookie);
 
-    static async Task<JsonElement> Status(WebHostRun h, string auth)
+    static async Task<JsonElement> Status(WebHostRun h, string? auth, string? codeCookie = null)
     {
-        var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, auth);
+        var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, auth, codeCookie: codeCookie);
         Check(r.Status == 200, "Web：管理者の状態取得は200");
         return r.Json;
     }
 
-    static async Task<JsonElement> Until(WebHostRun h, string auth, Func<JsonElement, bool> done, string label)
+    static async Task<JsonElement> Until(WebHostRun h, string? auth, Func<JsonElement, bool> done, string label, string? codeCookie = null)
     {
         // 管理者ごとの読取の流量（1分120回）に収まる間隔で読む（画面は2秒ごと）。
         for (var n = 0; n < 200; n++) {
-            var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, auth);
+            var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, auth, codeCookie: codeCookie);
             if (r.Status == 200 && done(r.Json)) return r.Json;
             await Task.Delay(300);
         }
         throw new Exception("migration web: 待ち上限 " + label);
+    }
+
+    // 成功の直後（ホストが止まるまでの短い間）に、実行した本人が run.state=applied を読める。
+    static async Task<bool> SeesApplied(WebHostRun h, string? auth, string? codeCookie = null)
+    {
+        for (var n = 0; n < 300 && !h.Run.IsCompleted; n++) {
+            try {
+                var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, auth, codeCookie: codeCookie);
+                if (r.Status == 200 && r.Json.GetProperty("run") is { ValueKind: JsonValueKind.Object } run && Str(run, "state") == "applied") return true;
+            } catch (HttpRequestException) { break; }
+            await Task.Delay(200);
+        }
+        return false;
     }
 
     static string Str(JsonElement e, string name) => e.GetProperty(name).ValueKind == JsonValueKind.Null ? "" : e.GetProperty(name).ToString();
@@ -244,6 +265,7 @@ static partial class MigrationApplierChecks
             var retry = await Post(h, admin, RunBody(op2, digest, word), csrf2);
             Check(retry.Status == 202, "Web：失敗後の再試行は新しい operationId で 202");
             var run2 = Str(retry.Json, "runId");
+            Check(await SeesApplied(h, admin), "Web：成功の直後、実行した管理者は run.state=applied を読める");
             Check(await h.Run.WaitAsync(TimeSpan.FromSeconds(60)), "Web：適用に成功したらメンテナンスホストを止め、通常起動へ進む（true）");
             Check(Applied(l.Db).SequenceEqual(Known) && PreMigrates(l).Length == 2 && StatusField(l, "state") == "applied" && StatusField(l, "trigger") == "web"
                 && StatusField(l, "runId") == run2 && StatusField(l, "operationId") == op2 && StatusField(l, "attempts") == "0", "Web：適用済み・適用前バックアップ2件・状態 applied（web・runId・operationId・試行0）");

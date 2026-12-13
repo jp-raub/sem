@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Sem.Web.Runtime;
 
@@ -24,9 +25,12 @@ internal enum FirstSetupAccess { Code, BusyElsewhere, Verified }
 /// </list>
 /// 全ての状態は1つのロックで守り、遷移は一度だけ行う（同時に正しいコードを送っても成功は1件）。時計は注入する（検査は偽の時計）。
 /// ログへ出すのは固定語・世代番号だけで、IP・セッション・入力値は出さない。
+/// 行の名前（<c>lineName</c>。既定は <c>SEM_SETUP_CODE</c>）は引数：メンテナンスホストは同じ部品を <c>SEM_MAINTENANCE_CODE</c> で使う。
 /// </summary>
-internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log)
+internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log, string lineName = "SEM_SETUP_CODE")
 {
+    // ログ行の名前は固定語の形だけ（値の混入を許さない）。
+    readonly string line = Regex.IsMatch(lineName, "^SEM_[A-Z_]+\\z", RegexOptions.CultureInvariant) ? lineName : throw new ArgumentException("lineName", nameof(lineName));
     public const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     public const int CodeLength = 16;
     public const int IssueLimit = 20, PerIpFailureLimit = 5, GenerationFailureLimit = 50;
@@ -80,7 +84,7 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log)
                 sessionHash = SHA256.HashData(bytes);
                 CryptographicOperations.ZeroMemory(bytes);
                 sessionCreated = sessionSeen = now;
-                log.WriteLine("SEM_SETUP_CODE_ACCEPTED generation=" + Num(generation));
+                log.WriteLine(line + "_ACCEPTED generation=" + Num(generation));
                 return FirstSetupVerify.Accepted;
             }
             if (codeHash is not null) {
@@ -128,20 +132,20 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log)
         var code = RandomNumberGenerator.GetItems<char>(Alphabet, CodeLength);
         codeHash = SHA256.HashData(Encoding.ASCII.GetBytes(code));
         // コードを含む唯一の行。平文は文字配列で組み立て、書いた直後に消す（string を作らない）。
-        var head = "SEM_SETUP_CODE code=";
+        var head = line + " code=";
         var tail = " generation=" + Num(generation) + " expiresInMinutes=" + Num((int)CodeLifetime.TotalMinutes);
-        var line = new char[head.Length + CodeLength + 3 + tail.Length];
-        head.CopyTo(line); var p = head.Length;
-        for (var i = 0; i < CodeLength; i++) { if (i > 0 && i % 4 == 0) line[p++] = '-'; line[p++] = code[i]; }
-        tail.CopyTo(line.AsSpan(p));
-        log.WriteLine(line);
-        Array.Clear(code); Array.Clear(line);
+        var text = new char[head.Length + CodeLength + 3 + tail.Length];
+        head.CopyTo(text); var p = head.Length;
+        for (var i = 0; i < CodeLength; i++) { if (i > 0 && i % 4 == 0) text[p++] = '-'; text[p++] = code[i]; }
+        tail.CopyTo(text.AsSpan(p));
+        log.WriteLine(text);
+        Array.Clear(code); Array.Clear(text);
     }
 
     void Invalidate(string reason)
     {
         if (codeHash is not null) { CryptographicOperations.ZeroMemory(codeHash); codeHash = null; }
-        log.WriteLine("SEM_SETUP_CODE_INVALIDATED generation=" + Num(generation) + " reason=" + reason);
+        log.WriteLine(line + "_INVALIDATED generation=" + Num(generation) + " reason=" + reason);
     }
 
     void Expire(DateTimeOffset now)
@@ -149,7 +153,7 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log)
         if (codeHash is not null && now >= codeExpires) Invalidate("expired");
         if (sessionHash is not null && (now - sessionSeen >= SessionIdle || now - sessionCreated >= SessionAbsolute)) {
             CryptographicOperations.ZeroMemory(sessionHash); sessionHash = null;
-            log.WriteLine("SEM_SETUP_CODE_INVALIDATED generation=" + Num(generation) + " reason=session-ended");
+            log.WriteLine(line + "_INVALIDATED generation=" + Num(generation) + " reason=session-ended");
         }
     }
 

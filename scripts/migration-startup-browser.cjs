@@ -31,6 +31,9 @@ function productEnv(dir){return {SEM_APPLICATION_MODE:'authenticated',SEM_AUTH_O
 const hash=f=>crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const status=dir=>JSON.parse(fs.readFileSync(path.join(dir,'data','migration-status.json'),'utf8'));
 const lines=s=>s.split('\n').map(x=>x.trim()).filter(Boolean);
+// 保留・拒否で生存を始めたら、固定語の行の後に起動ログのコードの行が1行だけ出る（docs/runtime/MIGRATION-UPDATE-FLOW-REDESIGN.ja.md 4.2）。
+const codeLine=/^SEM_MAINTENANCE_CODE code=[0-9A-Z-]{19} generation=1 expiresInMinutes=30$/;
+const heldLines=(err,first)=>{const l=lines(err);return l.length===2&&l[0]===first&&codeLine.test(l[1]);};
 // 出力・応答に合成配置のパス・利用者情報・例外本文を出さない。
 function noLeak(text,label){check(!text.includes(root)&&!text.includes('example.invalid')&&!text.includes('synthetic-stamp')&&!/Exception|   at /.test(text),label+'：パス・利用者情報・例外本文なし');}
 
@@ -91,8 +94,8 @@ async function screen(label){
   const host=start(web,productEnv(dir));await live(host);
   await maintenance('migration-held','保留');await screen('保留');
   // 起動時の適用（判定→標準エラーの固定語）はメンテナンスホストの起動（live）より後に走るので、固定語の出現を待つ（負荷下で固定の待ちを超えて散発的に落ちていた）。
-  await until(()=>lines(host.err).length>0,'保留の固定語',150);await new Promise(r=>setTimeout(r,500));check(host.exitCode===null,'保留：プロセスは終了しない');
-  check(lines(host.err).join('|')==='SEM_MIGRATION_HELD reason='+heldReason+' pending=1','保留：標準エラーは固定語1行（'+heldReason+'。SEM_PRODUCT_STARTUP_REJECTEDなし）');noLeak(host.out+host.err,'保留の出力');
+  await until(()=>lines(host.err).length>1,'保留の固定語とコードの行',150);await new Promise(r=>setTimeout(r,500));check(host.exitCode===null,'保留：プロセスは終了しない');
+  check(heldLines(host.err,'SEM_MIGRATION_HELD reason='+heldReason+' pending=1'),'保留：標準エラーは固定語とコードの行の2行（'+heldReason+'。SEM_PRODUCT_STARTUP_REJECTEDなし）');noLeak(host.out+host.err,'保留の出力');
   check(status(dir).state==='held'&&status(dir).reason===heldReason,'保留：状態ファイル held '+heldReason);
   check(hash(db)===before&&fs.readdirSync(path.join(dir,'backup')).length===0&&fs.readdirSync(path.join(dir,'startup')).length===0,'保留：原DB不変・バックアップも起動時保全も作らない');
   // 2つ目の起動（同じ配置）は lease を取れず、従来どおり起動拒否（終了コード1）。
@@ -105,8 +108,8 @@ async function screen(label){
  {const dir=await layout('refused','downgrade');const db=path.join(dir,'data','sem.sqlite');const before=hash(db);
   const host=start(web,productEnv(dir));await live(host);
   await maintenance('migration-refused','拒否');
-  await until(()=>lines(host.err).length>0,'拒否の固定語',150);await new Promise(r=>setTimeout(r,500));check(host.exitCode===null,'拒否：プロセスは終了しない');
-  check(lines(host.err).join('|')==='SEM_MIGRATION_REFUSED reason=downgrade','拒否：標準エラーは固定語1行');
+  await until(()=>lines(host.err).length>1,'拒否の固定語とコードの行',150);await new Promise(r=>setTimeout(r,500));check(host.exitCode===null,'拒否：プロセスは終了しない');
+  check(heldLines(host.err,'SEM_MIGRATION_REFUSED reason=downgrade'),'拒否：標準エラーは固定語とコードの行の2行');
   check(status(dir).state==='refused'&&status(dir).reason==='downgrade'&&hash(db)===before,'拒否：状態ファイル refused・原DB不変');
   await stop(host);}
 
