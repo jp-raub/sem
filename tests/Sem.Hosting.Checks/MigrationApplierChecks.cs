@@ -53,6 +53,7 @@ static partial class MigrationApplierChecks
             await StageFailures();
             await Crashes();
             await RollbackFailed();
+            await LeftoverWork();
             await Refusals();
             await Holds();
             await Busy();
@@ -272,6 +273,7 @@ static partial class MigrationApplierChecks
                 // 人の判断（CLI）なら、中断・作業領域の残りを越えて適用できる。
                 var cli = await l.Applier(ledger).RunAsync(MigrationTrigger.Cli);
                 Check(cli.State == "applied" && Applied(l.Db).SequenceEqual(Known) && StatusField(l, "state") == "applied", "中断の後に CLI で適用できる");
+                Check(Staging(l).Length == 1 && File.Exists(Path.Combine(Staging(l)[0], "interrupted-database.sqlite")), "中断の戻しで退けたDBのある作業領域は、成功しても残す");
             }
         }
     }
@@ -292,6 +294,63 @@ static partial class MigrationApplierChecks
             Check((await l.Applier(ledger).RunAsync(trigger)).Reason == "rollback-failed", "戻せない中断の後は " + trigger + " でも進めない（人の確認）");
         Check((await l.Applier(ledger).AssessAsync()).Reason == "rollback-failed", "判定も rollback-failed");
         NoLeak(l, "戻せない中断");
+    }
+
+    // ---- 成功した適用は、以前の失敗した実行の作業領域を片付ける（残すと次の更新が staging-present で止まり続ける） ---------------------
+
+    static string FakeWork(Layout l, char c, params string[] files)
+    {
+        var work = Path.Combine(l.Data, MigrationApplier.WorkPrefix + new string(c, 32)); Directory.CreateDirectory(Path.Combine(work, "old"), Dir700);
+        foreach (var f in files) File.WriteAllText(Path.Combine(work, f), "synthetic");
+        return work;
+    }
+
+    static async Task LeftoverWork()
+    {
+        foreach (var point in new[] { "prepare", "verify", "swap-moved", "post-verify" }) {
+            var l = New("leftover-" + point); var ledger = LastAuto();
+            await l.Applier(ledger, hook: s => s == point ? throw new IOException("x") : Task.CompletedTask).RunAsync(MigrationTrigger.Auto);
+            Check(Staging(l).Length == 1, "失敗した適用（" + point + "）の作業領域は残る");
+            var again = await l.Applier(ledger, hook: s => s == "verify" ? throw new IOException("x") : Task.CompletedTask).RunAsync(MigrationTrigger.Web, "synthetic");
+            Check(again.State == "failed" && Staging(l).Length == 2, "失敗した適用（" + point + "）は以前の作業領域を消さない");
+            l.Err.GetStringBuilder().Clear();
+            var r = await l.Applier(ledger).RunAsync(MigrationTrigger.Web, "synthetic");
+            Check(r.State == "applied" && Staging(l).Length == 0, "成功した適用は以前の失敗（" + point + "）の作業領域を片付ける");
+            Check(l.Err.ToString().Trim() == "SEM_MIGRATION_APPLIED count=1 backup=" + r.Backup, "片付けた場合の出力は成功の1行だけ（" + point + "）");
+        }
+
+        // 消すのは、形式どおりの実ディレクトリで、中身が作業コピーと空の old/ だけのもの。
+        var keep = New("leftover-keep");
+        var outside = Path.Combine(keep.Dir, "outside"); Directory.CreateDirectory(Path.Combine(outside, "old"), Dir700); File.WriteAllText(Path.Combine(outside, "database.sqlite"), "synthetic");
+        var disposable = FakeWork(keep, '1', "database.sqlite", "failed-database.sqlite");
+        var interrupted = FakeWork(keep, '2', "database.sqlite", "interrupted-database.sqlite");
+        var setAside = FakeWork(keep, '3'); File.WriteAllText(Path.Combine(setAside, "old", "sem.sqlite"), "synthetic");
+        var linkInside = FakeWork(keep, '4'); File.CreateSymbolicLink(Path.Combine(linkInside, "database.sqlite"), Path.Combine(outside, "database.sqlite"));
+        var linkedOld = FakeWork(keep, '5'); Directory.Delete(Path.Combine(linkedOld, "old")); Directory.CreateSymbolicLink(Path.Combine(linkedOld, "old"), Path.Combine(outside, "old"));
+        var unknownDir = FakeWork(keep, '6'); Directory.CreateDirectory(Path.Combine(unknownDir, "other"), Dir700);
+        var linked = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + new string('7', 32)); Directory.CreateSymbolicLink(linked, outside);
+        var shortName = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + "manual"); Directory.CreateDirectory(shortName, Dir700);
+        var upper = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + new string('A', 32)); Directory.CreateDirectory(upper, Dir700);
+        var plainFile = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + new string('8', 32)); File.WriteAllText(plainFile, "synthetic");
+        var outsideTree = Tree(outside);
+        var kr = await keep.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+        Check(kr.State == "applied" && !Directory.Exists(disposable), "作業コピーだけの残りは消す");
+        foreach (var (path, label) in new[] { (interrupted, "中断の戻しで退けたDB"), (setAside, "退避したDB"), (linkInside, "中のリンク"), (linkedOld, "old がリンク"), (unknownDir, "想定外のディレクトリ"), (linked, "リンクの作業領域"), (shortName, "形式外の名前"), (upper, "大文字の名前") })
+            Check(Directory.Exists(path), "残す：" + label);
+        Check(File.Exists(plainFile) && Tree(outside) == outsideTree, "残す：通常ファイル。リンク先は変えない");
+        Check(RetentionLines(keep).Length == 0 && keep.Err.ToString().Contains("SEM_MIGRATION_LEFTOVER kept=9"), "残した作業領域の数を固定語で出す");
+        NoLeak(keep, "作業領域を残す");
+
+        if (Environment.IsPrivilegedProcess) Console.WriteLine("未実施：root では権限で削除を失敗させられないため、作業領域の削除失敗の検査を飛ばした");
+        else {
+            var stuck = New("leftover-delete-fail"); var work = FakeWork(stuck, '1', "database.sqlite");
+            File.SetUnixFileMode(work, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try {
+                var sr = await stuck.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+                Check(sr.State == "applied" && StatusField(stuck, "state") == "applied" && Directory.Exists(work) && stuck.Err.ToString().Contains("SEM_MIGRATION_LEFTOVER kept=1"), "作業領域の削除に失敗しても適用は成功のまま");
+                NoLeak(stuck, "作業領域の削除失敗");
+            } finally { File.SetUnixFileMode(work, Dir700); }
+        }
     }
 
     // ---- 拒否：未知履歴・ダウングレード・整合性破損・schema不一致（auto の台帳でも適用しない） --------------------------------------

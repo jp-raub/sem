@@ -202,6 +202,21 @@ sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定
    - 同じ版を配置し直したくないときは、**main が修正版へ進むまで sem-cd を `pause` のままにする**（`resume` しない）。
 4. `cd-observe`（公開後照合）は保留中は `/health/ready` が200でないため失敗する。これは「準備できていない」を正しく示すので変えない。
 
+**前提：migration を含む最初の更新より前に、下の `updater.py` の差し替えを済ませる。** 古い `updater.py` は `migration-failed` でコンテナを止め、自動では再開せず、`acknowledge-failure` の後は同じ候補を配置し直す。
+
+**保留中の注意**：
+
+- 失敗の回数は適用が成功するまで戻らない。失敗を重ねた後は、修正したイメージでも CLI だけになる。
+- 保留画面の Cookie を失うと、無操作15分が過ぎるまで新しいコードは出せない（コンテナの再起動でもよい）。
+- コンテナが止まっている間、`sem-cd` は再開しない。
+
+**作業領域が残ったとき（`staging-present`）**：後の適用が成功すれば、以前の失敗の作業領域は自動で消える。次のものは残る（`SEM_MIGRATION_LEFTOVER kept=<n>`、`apply-migrations --check` の `staging=<件数>`）：中断の戻しで退けたDB（`interrupted-database.sqlite*`）や退避したDB（`old/` の中）があるもの、リンクや想定外の中身があるもの、削除に失敗したもの。残っていると次の更新は `staging-present` で保留になる（コードでは実行できず、管理者の Cookie か CLI の `--confirm` で越える）。人が次の順で片付ける。
+
+1. `data/migration-status.json` の `state` が `applied` で、`/health/ready` が 200、ログインと内容に問題がないことを確かめる。`rollback-failed` の場合は `old/` が唯一の原DBのことがあるので、この手順では扱わない（[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 4章）。
+2. `sudo sem-cd pause` → アプリのコンテナを停止する。
+3. data の volume の `.sem-migrate-<32桁の16進>` を、volume の外の運用者だけが読める場所へ移す（DB と利用者情報を含む）。volume の操作方法は【未確認】。
+4. アプリを起動し、`/health/ready` が 200 なら `sudo sem-cd resume`。移したものは、不要と確認してから消す。
+
 **`/opt/sem-cd` の差し替え**（利用者の作業。NAS の `/opt/sem-cd` は自動では入れ替わらない。`install.sh` は**再実行しない**）。内容を確認した固定の版を取得したディレクトリで：
 
 ```sh

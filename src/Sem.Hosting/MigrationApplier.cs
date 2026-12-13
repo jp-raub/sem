@@ -441,6 +441,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
                 setLease(StorageLease.Acquire(Data));
                 Directory.Delete(work, true); status.Work = null; WriteStatus(status);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { cleanup = false; }
+            if (getLease() is not null) RemoveLeftovers(work); // lease と backup.lock を持っている間だけ
             Line("SEM_MIGRATION_APPLIED count=" + pending.Length.ToString(CultureInfo.InvariantCulture) + " backup=" + preName + (cleanup ? "" : " cleanup=incomplete"));
             PrunePreMigrate(preName!); // applied を記録した後だけ（失敗・巻き戻しでは何も消さない）。backup.lock は呼び出し元が持ったまま。
             return new(cleanup ? "applied" : "partial", null, cleanup ? null : "done", pending.Length, pending.Length, preName, true, runId);
@@ -470,6 +471,30 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
         if (result != "ok")
             Line("SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=" + (result == "scan-failed" ? "scan" : result == "delete-failed" ? "delete" : "clock-rewind"));
     }
+
+    // 適用の成功後に、以前の失敗した実行の作業領域を片付ける（残すと次の更新が staging-present で止まり続ける）。
+    // どの失敗も適用の成功は取り消さない。残した（消せなかった場合を含む）件数は固定語で出す。
+    void RemoveLeftovers(string ownWork)
+    {
+        var kept = 0;
+        try {
+            foreach (var path in Directory.GetFileSystemEntries(Data, WorkPrefix + "*")) { // staging の件数と同じ数え方
+                if (path == ownWork) continue; // 今回分の削除失敗は partial として報告済み
+                try {
+                    var work = new DirectoryInfo(path);
+                    if (WorkName.IsMatch(work.Name) && work.Exists && work.LinkTarget is null && Disposable(work)) work.Delete(true);
+                    else kept++;
+                } catch (Exception) { kept++; }
+            }
+        } catch (Exception) { return; }
+        if (kept > 0) Line("SEM_MIGRATION_LEFTOVER kept=" + kept.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // 消してよい中身は、通常ファイル（作業コピー・巻き戻しで退けた適用後のコピー）と空の old/ だけ。
+    // リンク、中断の戻しで退けたDB、old/ に残る退避した原DB、想定外のディレクトリがあれば人が確認する。
+    static bool Disposable(DirectoryInfo work) => work.EnumerateFileSystemInfos().All(e =>
+        e.LinkTarget is null && !e.Name.StartsWith("interrupted-database.sqlite", StringComparison.Ordinal)
+        && (e is FileInfo || (e is DirectoryInfo { Name: "old" } old && !old.EnumerateFileSystemInfos().Any())));
 
     // 巻き戻し：置いた新しいDB（と付随ファイル）を作業領域へ移し、退避を逆順に戻す。何も消さない（作業領域は人が確認する）。
     bool Rollback(string work, List<(string From, string To)> moves, bool placed)

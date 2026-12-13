@@ -50,9 +50,10 @@
 | `verify` | 作業コピーへ監査 `MigrationApplied`（ActorId：自動 `host-migration`／CLI `host-operator`／Web は管理者ID、Detail：件数・バックアップ名・経路）を書き、整合性・既知一覧との完全一致・鍵リングを検証 | 同上 |
 | `swap` | 原DB（`-wal`・`-shm`・`-journal` も。**DB本体を最初に**）を作業領域の `old/` へ退避し、作業コピーを上書きなしで置く | 置いたDBを作業領域へ移し、退避を逆順に戻す（`rolled-back`。戻せなければ `rollback-failed`） |
 | `post-verify` | lease を手放し、製品と同じ `ProductStorage.OpenAsync`（起動時保全を含む）。その lease を持ったまま `applied` を記録して確定 | 同上 |
-| `done` | 作業領域（退避した原DBを含む）を削除 | 成功は取り消さず `partial` |
+| `done` | 今回の作業領域（退避した原DBを含む）を削除し、以前の失敗した実行の作業領域を片付ける（下の条件） | 成功は取り消さず `partial`（以前の分が残っても `applied` のまま） |
 
 - 置いたDBは rollback journal（`DELETE`）形式になる（復元・バックアップのコピーと同じ）。
+- 失敗した実行の作業領域は、人が調べられるようにその時点では残す。後の適用が成功したら（lock を持ったまま）片付ける。残すと次の更新が `staging-present` で止まり続けるため。消すのは、名前が `.sem-migrate-<32桁の16進>` の実ディレクトリで、中身が通常ファイルと空の `old/` だけのもの。リンク（中のリンクを含む）はたどらず残す。中断の戻しで退けたDB（`interrupted-database.sqlite*`）、退避したDB（`old/` が空でない）、想定外の中身があるものも残す。残した（消せなかった場合を含む）ときは `SEM_MIGRATION_LEFTOVER kept=<n>` を出す。片付け方は [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md) 7.3。
 - 自動ダウングレードはしない。戻すときは**旧イメージ**で `restore-backup --confirm <pre-migrate-*>`（`migrations` が旧イメージと一致するので通る）。
 
 ### QMIG3：`pre-migrate-*` を認識する版を先に配置する
@@ -72,7 +73,7 @@
 - 巻き戻しが完了しなかった（`rollback=rollback-failed`）記録があれば、どの経路でも `refused reason=rollback-failed`。人がDB・作業領域を確かめてから状態ファイルを退避する。
 - `failed`・`interrupted` は人が確認するまで残す（次の自動判定は `previous-failed`／`interrupted` で保留）。人の判断での成功で `applied` に変わる。
 - **中断**（`applying` のまま残っている）：次の `RunAsync` は再開せず、退避（`old/`）にDB本体があれば、置かれた新しいDB（あれば）を作業領域へ移してから退避を戻す。結果は `held reason=interrupted`。戻せなければ `refused reason=rollback-failed`。作業領域は削除しない。
-- 標準エラー（1行・固定語だけ。パス・例外本文・SQL・鍵・利用者情報を出さない）：`SEM_MIGRATION_APPLIED count=<n> backup=<名前>[ cleanup=incomplete]`、`SEM_MIGRATION_HELD reason=<語> pending=<n>`、`SEM_MIGRATION_FAILED stage=<語> rollback=complete|incomplete`、`SEM_MIGRATION_REFUSED reason=<語>`、`SEM_MIGRATION_INTERRUPTED stage=<語> rollback=complete`。`up-to-date`・`busy` は何も出さない。
+- 標準エラー（1行・固定語だけ。パス・例外本文・SQL・鍵・利用者情報を出さない）：`SEM_MIGRATION_APPLIED count=<n> backup=<名前>[ cleanup=incomplete]`、`SEM_MIGRATION_HELD reason=<語> pending=<n>`、`SEM_MIGRATION_FAILED stage=<語> rollback=complete|incomplete`、`SEM_MIGRATION_REFUSED reason=<語>`、`SEM_MIGRATION_INTERRUPTED stage=<語> rollback=complete`、`SEM_MIGRATION_LEFTOVER kept=<n>`。`up-to-date`・`busy` は何も出さない。
 
 ## 5. 検証
 
