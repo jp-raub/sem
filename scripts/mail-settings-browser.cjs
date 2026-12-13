@@ -201,6 +201,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   }
   await admin.page.setViewportSize({ width: 1280, height: 900 }); await appearanceReady(admin.page, 'light');
   await open(admin);
+  check((await text(admin, '#mail-settings .preview-notice')).includes('保存すると') && (await text(admin, '#mail-settings .preview-notice')).includes('受信を確認すると、パスキーで本人確認のうえ切り替わります'), '画面上部の説明は「保存で確認メール→受信の確認で切替（パスキー）」');
   check(await stateOf(admin, '#mail-current') === 'unset' && (await text(admin, '#mail-current')).includes('メール送信設定がありません'), '未設定は「設定がありません」と表示（成功・有効に見せない）');
   {
    // 10章⑥：環境変数（SEM_MAIL_*）の設定で動作中なら、DB設定へ置き換えられることを案内する（値は出さない）。
@@ -450,6 +451,75 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(apiPosts('verify').at(-1).body === firstVerify && apiPosts('activate').length === activations + 1 && await stateOf(admin, '#mail-candidate') === 'none', '確認の再送は同じ本文で、続けて有効化する');
   }
 
+  // ---- 11b. 確認の後で続きが止まる場合：受信は確認済みと示し、自動では有効にせず、後から有効にできる ----
+  {
+   // CSRFトークンの取得はIP別に1分60回まで（製品の上限）。この節は通信が多いので、候補ごとに合成の接続元を分ける。
+   let source = 0;
+   const candidate = async name => {
+    await admin.context.setExtraHTTPHeaders({ 'X-Forwarded-For': `203.0.119.${++source}` });
+    await open(admin);
+    const count = (await lastMail('a')).count;
+    await saveAndSend(admin, { host: 'smtp-a.example.test', port: 587, security: 'starttls', username: USER, password: PASSWORD, fromDisplayName: name });
+    const mail = await waitMail('a', count + 1);
+    secrets.push(new URL(mail.link).hash.split('verify=')[1]);
+    await verifyViaLink(admin, mail.link);
+   };
+   const confirmed = async label => check(await stateOf(admin, '#mail-candidate') === 'verified' && await enabled(admin, '#mail-activate'), label);
+   const activateLater = async label => {
+    await admin.page.click('#mail-activate');
+    await waitStatus(admin, 'ok', '設定を切り替えました');
+    check(await stateOf(admin, '#mail-candidate') === 'none', label);
+   };
+
+   // サーバーは確認を処理したが応答が失われた → 再送は一回限りのトークンで400 → 状態を読み直して確認済みと示す。
+   await candidate('SEM 応答消失');
+   let lost = 0;
+   await admin.page.route('**/api/admin/mail-settings/verify', async route => {
+    if (lost++ > 0) return route.continue();
+    await route.fetch();
+    return route.abort('failed');
+   });
+   await admin.page.click('#mail-verify');
+   await waitStatus(admin, 'error', '結果を確認できませんでした');
+   const activations = apiPosts('activate').length, reauths = apiPosts('reauth-options').length;
+   await admin.page.click('#mail-retry');
+   await waitStatus(admin, 'error', '受信は確認済みです');
+   await admin.page.unroute('**/api/admin/mail-settings/verify');
+   await confirmed('確認の応答が失われても、再送の400の後に状態を読み直して「確認済み」を表示し、有効にできる');
+   check(apiPosts('activate').length === activations && apiPosts('reauth-options').length === reauths && !(await text(admin, '#mail-status')).includes('テスト送信からやり直'), '自動では有効化せず、やり直しを求めない');
+   await activateLater('「この候補を有効にする」で切り替えられる');
+
+   // 再認証の失敗（取消以外）：options の500と通信断。
+   for (const [name, label, handler, reason] of [
+    ['SEM 再認証500', 'reauth-optionsの500', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }), '時間をおいて'],
+    ['SEM 再認証断', 'reauth-optionsの通信断', route => route.abort('failed'), '通信できませんでした']
+   ]) {
+    await candidate(name);
+    await admin.page.route('**/api/admin/mail-settings/reauth-options', handler);
+    const before = apiPosts('activate').length;
+    await admin.page.click('#mail-verify');
+    await waitStatus(admin, 'error', '受信は確認済みです');
+    await admin.page.unroute('**/api/admin/mail-settings/reauth-options');
+    check((await text(admin, '#mail-status')).includes(reason) && (await text(admin, '#mail-status')).includes('この候補を有効にする'), `${label}でも、確認済みで後から有効にできることと理由を表示`);
+    await confirmed(`${label}の後も候補は「確認済み」のまま`);
+    check(apiPosts('activate').length === before, `${label}では有効化を送らない`);
+    await activateLater(`${label}の後、後から有効にできる`);
+   }
+
+   // 確認は成功したが、状態の読み直しに失敗。
+   await candidate('SEM 読み直し失敗');
+   await admin.page.route('**/api/admin/mail-settings/state', route => route.abort('failed'));
+   const before = apiPosts('activate').length;
+   await admin.page.click('#mail-verify');
+   await waitStatus(admin, 'error', '受信は確認済みですが、最新の状態を読み込めませんでした');
+   check(apiPosts('activate').length === before, '状態を読み直せなければ有効化を送らない');
+   await admin.page.unroute('**/api/admin/mail-settings/state');
+   await admin.page.click('#mail-reload');
+   await waitStatus(admin, 'ok', '最新の状態を表示しました');
+   await confirmed('更新すると候補は「確認済み」');
+   await activateLater('更新の後、後から有効にできる');
+  }
+
   // ---- 12. 形式違いの応答は成功にしない ----
   {
    await admin.page.route('**/api/admin/mail-settings/state', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'active', epoch: 1 }) }));
@@ -528,6 +598,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     await s.page.waitForSelector('#setup-mail #mail-settings');
     await s.page.waitForFunction(() => document.querySelector('#mail-current')?.dataset.state !== 'loading');
     check(await stateOf(s, '#setup-state') === 'mail' && await stateOf(s, '#mail-current') === 'unset' && await attr(s, '#mail-settings', 'data-mode') === 'setup', '確認後はメール送信設定の段階になり、未設定の状態を表示');
+    check((await text(s, '#mail-settings .notice')).includes('保存すると') && (await text(s, '#mail-settings .notice')).includes('受信を確認すると、設定が切り替わります') && !(await text(s, '#mail-settings .notice')).includes('パスキー'), '初期設定の説明も新しい流れ（パスキー確認は書かない）');
     check(await s.page.locator('#mail-rollback').count() === 0 && await s.page.locator('#setup-passkey').count() === 0, '初期設定の段階には巻き戻しの区画もキー登録のボタンも無い');
 
     // 限定セッションで許さない操作（再認証・巻き戻し・キー登録の先行・他の管理画面）

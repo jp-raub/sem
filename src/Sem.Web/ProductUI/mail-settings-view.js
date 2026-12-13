@@ -23,6 +23,8 @@
  const FORBIDDEN = 'メール送信設定を表示できません。全体管理者の権限が必要です。';
  const SHAPE = '応答の形式を確認できませんでした。成功としては扱いません。開き直してください。';
  const SWITCHED = '設定を切り替えました。以後のメールはこの設定で送られます。';
+ const CONFIRMED = '受信は確認済みです。「この候補を有効にする」から確認後30分以内に有効にできます。';
+ const BAD_AUTHENTICATOR = 'この認証器では本人確認できませんでした。別の認証器でお試しください。';
  const UNSUPPORTED = 'この環境ではパスキーによる再認証ができません。対応するブラウザー・端末で、HTTPS接続の画面を開いてください。';
 
  let generation = 0, controller = null, busy = false, shown = false;
@@ -271,7 +273,7 @@
    el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/users', text: 'サービス管理' }), ' / メール送信設定'),
    el('section', { class: 'panel' },
     el('h1', { text: 'メール送信設定' }),
-    el('div', { class: 'notice preview-notice' }, el('p', { text: 'サービスがメールを送るSMTPサーバーの設定です。候補を保存し、あなた自身のアドレスへテスト送信して届いたことを確認してから切り替えます。いつでも直前の設定へ戻せます。パスワードは保存後に表示できません。' })),
+    el('div', { class: 'notice preview-notice' }, el('p', { text: 'サービスがメールを送るSMTPサーバーの設定です。候補を保存すると、あなた自身のアドレスへ確認メールを送ります。メールのリンク先のボタンで受信を確認すると、パスキーで本人確認のうえ切り替わります。いつでも直前の設定へ戻せます。パスワードは保存後に表示できません。' })),
     el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    el('section', { class: 'panel' }, el('h2', { text: '現在の設定と履歴' }), el('div', { id: 'mail-current', 'data-state': 'loading' }),
     el('p', {}, el('button', { id: 'mail-reload', type: 'button', class: 'compact', text: '最新の状態に更新', 'data-act': '1', 'data-off': 'false', onclick: () => loadState(true) }))),
@@ -286,7 +288,7 @@
   root = el('div', { id: 'mail-settings', 'data-busy': 'false', 'data-mode': 'setup' },
    el('section', { class: 'panel' },
     el('h2', { text: 'メール送信設定' }),
-    el('div', { class: 'notice' }, el('p', { text: '確認メールなどを送るSMTPサーバーを設定します。この設定が有効になるまで、最初の管理者を有効にできません。候補を保存し、初期設定中のアカウントのアドレスへテスト送信して、届いたメールのリンクをこのブラウザーで開いて確認してから有効にします。パスワードは保存後に表示できません。' })),
+    el('div', { class: 'notice' }, el('p', { text: '確認メールなどを送るSMTPサーバーを設定します。この設定が有効になるまで、最初の管理者を有効にできません。候補を保存すると、初期設定中のアカウントのアドレスへ確認メールを送ります。メールのリンクをこのブラウザーで開き、ボタンで受信を確認すると、設定が切り替わります。パスワードは保存後に表示できません。' })),
     el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    el('section', { class: 'panel' }, el('h2', { text: '現在の設定' }), el('div', { id: 'mail-current', 'data-state': 'loading' }),
     el('p', {}, el('button', { id: 'mail-reload', type: 'button', class: 'compact', text: '最新の状態に更新', 'data-act': '1', 'data-off': 'false', onclick: () => loadState(true) }))),
@@ -330,7 +332,7 @@
    if (g !== generation) return;
    if (e && e.fail) setNotice('error', e.fail);
    else if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) setNotice('error', '本人確認を中断しました。もう一度お試しください。');
-   else if (e && e.name === 'InvalidStateError') setNotice('error', 'この認証器では本人確認できませんでした。別の認証器でお試しください。');
+   else if (e && e.name === 'InvalidStateError') setNotice('error', BAD_AUTHENTICATOR);
    else setNotice('error', FAIL);
   } finally {
    if (g === generation) { busy = false; if (controller === c) controller = null; if (root) paintAll(); }
@@ -430,20 +432,27 @@
    if (r.status !== 200) {
     // リンクは無効・期限切れ・使用済み・別の操作者のどれでも同じ扱い。429以外は再利用できない。
     if (r.status !== 429) pendingVerify = null;
-    await afterConflict(r, g);
+    if (r.status === 400) {
+     // 応答が失われた後の再送などで、実は確認済みのことがある（トークンは一回限り）。読み直して確かめる。自動では有効にしない。
+     await loadState(false, signal);
+     const done = S?.candidate;
+     if (done?.revision.id === sent.revision && activatable(done)) { testResult = null; throw fail(CONFIRMED); }
+    } else await afterConflict(r, g);
     throw fail(explain(r, 'verify'));
    }
    if (!keys(r.json, 'candidate') || !isRevision(r.json.candidate)) throw fail(SHAPE);
    pendingVerify = null; testResult = null;
-   if (!await loadState(false, signal)) throw fail('確認しましたが、最新の状態を読み込めませんでした。「最新の状態に更新」を押してください。');
+   if (!await loadState(false, signal)) throw fail('受信は確認済みですが、最新の状態を読み込めませんでした。「最新の状態に更新」を押してから、「この候補を有効にする」で有効にできます（確認後30分以内）。');
    const c = S.candidate;
    if (c?.revision.id !== sent.revision || !activatable(c)) throw fail('確認しましたが、有効にできる候補が見つからないため、切り替えていません。現在の設定と候補を確認してください。');
    const epoch = S.epoch;
    let credential;
    try { credential = await reauthenticate('activate', signal); }
    catch (e) {
-    if (e?.name === 'NotAllowedError') throw fail('受信は確認済みです。「この候補を有効にする」から確認後30分以内に有効にできます。');
-    throw e;
+    if (g !== generation || e?.fail === '') throw e; // 画面の離脱・ログアウト
+    // 取消・失敗のどちらでも確認は済んでいる。取消以外は理由も添える。
+    const why = e?.name === 'NotAllowedError' ? '' : e?.name === 'InvalidStateError' ? BAD_AUTHENTICATOR : e?.fail ?? FAIL;
+    throw fail(why ? CONFIRMED + '（' + why + '）' : CONFIRMED);
    }
    if (g !== generation) return;
    setNotice('info', '切り替えています。');
