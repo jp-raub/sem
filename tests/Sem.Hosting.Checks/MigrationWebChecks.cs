@@ -145,6 +145,19 @@ static partial class MigrationApplierChecks
         throw new Exception("migration web: 待ち上限 " + label);
     }
 
+    // 成功の直後（ホストが止まるまでの短い間）に、実行した本人が run.state=applied を読める。
+    static async Task<bool> SeesApplied(WebHostRun h, string? auth, string? codeCookie = null)
+    {
+        for (var n = 0; n < 300 && !h.Run.IsCompleted; n++) {
+            try {
+                var r = await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, auth, codeCookie: codeCookie);
+                if (r.Status == 200 && r.Json.GetProperty("run") is { ValueKind: JsonValueKind.Object } run && Str(run, "state") == "applied") return true;
+            } catch (HttpRequestException) { break; }
+            await Task.Delay(200);
+        }
+        return false;
+    }
+
     static string Str(JsonElement e, string name) => e.GetProperty(name).ValueKind == JsonValueKind.Null ? "" : e.GetProperty(name).ToString();
 
     static void WebNoLeak(WebHostRun h, Layout l, string label) =>
@@ -252,6 +265,7 @@ static partial class MigrationApplierChecks
             var retry = await Post(h, admin, RunBody(op2, digest, word), csrf2);
             Check(retry.Status == 202, "Web：失敗後の再試行は新しい operationId で 202");
             var run2 = Str(retry.Json, "runId");
+            Check(await SeesApplied(h, admin), "Web：成功の直後、実行した管理者は run.state=applied を読める");
             Check(await h.Run.WaitAsync(TimeSpan.FromSeconds(60)), "Web：適用に成功したらメンテナンスホストを止め、通常起動へ進む（true）");
             Check(Applied(l.Db).SequenceEqual(Known) && PreMigrates(l).Length == 2 && StatusField(l, "state") == "applied" && StatusField(l, "trigger") == "web"
                 && StatusField(l, "runId") == run2 && StatusField(l, "operationId") == op2 && StatusField(l, "attempts") == "0", "Web：適用済み・適用前バックアップ2件・状態 applied（web・runId・operationId・試行0）");

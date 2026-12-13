@@ -130,6 +130,11 @@ static partial class MigrationApplierChecks
             Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, host: "evil.example:19879", codeCookie: session)).Status == 404, "コード：別のHostの Cookie は 404");
             Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, codeCookie: session[..^4] + "AAAA")).Status == 404, "コード：改ざんした Cookie は 404");
 
+            // 同じ名前のコードの Cookie が2つある要求は、どちらが有効でもセッションなし。
+            var junk = MaintenanceAdmin.CodeCookie + "=junk";
+            foreach (var pair in new[] { junk + "; " + session, session + "; " + junk, session + "; " + session, session + "; " + junk.ToLowerInvariant() })
+                Check(await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, codeCookie: pair) is { Status: 404, Body: "" }, "コード：重複した Cookie は 404");
+
             // CodeCsrfBound
             var adminCsrf = await Csrf(h, admin);
             Check(await Post(h, admin, RunBody(Op(), digest, word), codeCsrf) is { Status: 400, Code: "csrf" }, "CodeCsrfBound：コードのトークンを管理者 Cookie に付けると 400");
@@ -144,7 +149,9 @@ static partial class MigrationApplierChecks
             var during = await Until(h, null, j => Str(j, "state") == "applying" && Str(j.GetProperty("run"), "stage") == "backup", "適用中（コード）", session);
             Check(Str(during.GetProperty("run"), "runId") == Str(run.Json, "runId"), "CodeApplyingOnlyRunner：実行したコードのセッションは 200 で進捗");
             Check(await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin) is { Status: 503, Body: "{\"reason\":\"maintenance\"}" }, "CodeApplyingOnlyRunner：管理者 Cookie は 503 maintenance");
+            Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin, codeCookie: session)).Status == 200, "CodeApplyingOnlyRunner：実行していない管理者の Cookie があっても、実行したコードのセッションは進捗を読める");
             release.SetResult();
+            Check(await SeesApplied(h, null, session), "CodeRun：成功の直後、実行したコードのセッションは run.state=applied を読める");
             Check(await Finished(h), "CodeRun：適用に成功して通常起動へ進む");
             Check(Applied(l.Db).SequenceEqual(Known) && StatusField(l, "state") == "applied" && CodeAudits(l) == 1, "CodeRun：適用済み・監査の ActorId は maintenance-code・trigger=web");
             CodeNoLeak(h, log, l, "CodeNoLeak 保留");
@@ -177,6 +184,13 @@ static partial class MigrationApplierChecks
             var v = await Status(h, null, session);
             Check(Str(v, "reason") == "interrupted" && Str(v, "blocked") == "cli-only" && !v.GetProperty("runnable").GetBoolean(), "CodeInterrupted：コードのセッションは cli-only");
             Check(await Post(h, null, RunBody(Op(), digest, word), await Csrf(h, null, session), session) is { Status: 409, Code: "blocked" } && PreMigrates(l).Length == 0, "CodeInterrupted：実行は 409 blocked");
+            // 両方の Cookie：管理者の Cookie が優先し、従来どおり実行できる。
+            var admin = Cookie(l, "web-admin");
+            var both = await Status(h, admin, session);
+            Check(Str(both, "blocked") == "" && both.GetProperty("runnable").GetBoolean(), "両方の Cookie：中断でも管理者の経路が優先し実行できる");
+            Check((await Post(h, admin, RunBody(Op(), digest, word), await Csrf(h, admin, session), session)).Status == 202, "両方の Cookie：実行は 202");
+            Check(await Finished(h) && Applied(l.Db).SequenceEqual(Known) && CodeAudits(l) == 0
+                && Scalar(l.Db, "SELECT COUNT(*) FROM Audits WHERE Action='MigrationApplied' AND ActorId='web-admin'") == 1, "両方の Cookie：監査の ActorId は管理者");
             CodeNoLeak(h, log, l, "CodeNoLeak interrupted");
         }
         {
@@ -197,6 +211,20 @@ static partial class MigrationApplierChecks
             var session = await CodeSession(h, log);
             var v = await Status(h, null, session);
             Check(Str(v, "reason") == "previous-failed" && Str(v, "blocked") == "auth-unsafe" && !v.GetProperty("runnable").GetBoolean(), "CodeLedgerMismatch：台帳の不一致が隠れた場合も実行不可");
+        }
+        // 状態を読めない・作業領域の残りは、中断した適用を隠しうるので、コードのセッションは CLI だけ。管理者の Cookie は従来どおり。
+        foreach (var reason in new[] { "status-unreadable", "staging-present" }) {
+            var l = New("code-" + reason); AddWebUsers(l);
+            if (reason == "status-unreadable") File.WriteAllText(Path.Combine(l.Data, MigrationApplier.StatusFileName), "{bad");
+            else Directory.CreateDirectory(Path.Combine(l.Data, MigrationApplier.WorkPrefix + new string('0', 32)), Dir700);
+            var (h, log) = await StartCodeWeb(l);
+            await using var _ = h;
+            var a = await Status(h, Cookie(l, "web-admin"));
+            Check(Str(a, "reason") == reason && Str(a, "blocked") == "" && a.GetProperty("runnable").GetBoolean(), reason + "：管理者 Cookie の経路は従来どおり実行できる");
+            var session = await CodeSession(h, log);
+            var v = await Status(h, null, session);
+            Check(Str(v, "reason") == reason && Str(v, "blocked") == "cli-only" && !v.GetProperty("runnable").GetBoolean(), reason + "：コードのセッションは cli-only");
+            Check(await Post(h, null, RunBody(Op(), digest, word), await Csrf(h, null, session), session) is { Status: 409, Code: "blocked" } && PreMigrates(l).Length == 0, reason + "：コードの実行は 409 blocked");
         }
         {
             var l = New("code-refused", full: true); AddWebUsers(l);

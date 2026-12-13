@@ -104,14 +104,15 @@ W2（設計 4.2）：ログイン Cookie（`__Host-SEM-Auth`）を製品と同�
 ### 7.2 セッションでできること
 
 - 確認は DB を読まない。`GET /api/maintenance/migrations`・`GET /api/maintenance/csrf`・`POST …/runs` と保留画面を使える。CSRF トークンはこのセッションに束縛する（管理者 Cookie のトークンとは互いに使えない）。
-- 両方の Cookie があるブラウザーではコードのセッションを優先する（適用中に、実行を始めたのが管理者 Cookie の側なら、その進捗を見せる）。
-- 未適用分が認証の表に触れる（`authSafe=false`）場合も、台帳がこの版と一致していれば実行できる。中断（`interrupted`）と台帳の不一致（`ledger-mismatch`）は `blocked=cli-only`。拒否・バックアップ先なし・試行上限などは管理者 Cookie と同じ。
-- 実行の条件（Origin・CSRF・確認語・`pendingDigest`・試行2回・単一実行器）は同じ。適用中は、実行を受け付けたコードのセッションにだけ進捗を見せる。監査の `ActorId` は固定の `maintenance-code`。
+- 管理者のログイン Cookie が有効なら、そちらを優先する（Cookie の経路の動きは変えない）。コードのセッションは、Cookie で管理者と確かめられないときだけ使う。両方を持つ場合の `blocked` は Cookie の経路のもの（`authSafe=false` は `auth-unsafe`）。
+- 同じ名前のコードの Cookie が2つ以上ある要求は、セッションなしにする。
+- 未適用分が認証の表に触れる（`authSafe=false`）場合も、台帳がこの版と一致していれば実行できる。中断（`interrupted`）・台帳の不一致（`ledger-mismatch`）・状態の読取不能（`status-unreadable`）・作業領域の残り（`staging-present`）は `blocked=cli-only`（後の2つは中断した適用を隠しうるため）。拒否・バックアップ先なし・試行上限などは管理者 Cookie と同じ。
+- 実行の条件（Origin・CSRF・確認語・`pendingDigest`・試行2回・単一実行器）は同じ。適用中は、実行を受け付けたコードのセッションにだけ進捗を見せる（成功の直後、ホストが止まるまでの間も、本人は `run.state=applied` を読める。Cookie の経路も同じ）。監査の `ActorId` は固定の `maintenance-code`。
 
 ### 7.3 検証
 
 | 区分 | 内容 | 状態 |
 |---|---|---|
-| ローカル | `tests/Sem.Hosting.Checks`（`MigrationWebCodeChecks.cs`：ログの行・境界・接続元ごとの試行制限・入力の正規化・一回限り・CSRF の束縛・実行・`authSafe=false`・中断・台帳の不一致・拒否・無効化・鍵なし・再起動・適用中・出力にコードなし／`FirstSetupCodeChecks.cs`：行の名前） | 実施（合成DB・合成鍵・文書用アドレス） |
+| ローカル | `tests/Sem.Hosting.Checks`（`MigrationWebCodeChecks.cs`：ログの行・境界・接続元ごとの試行制限・入力の正規化・一回限り・CSRF の束縛・実行・`authSafe=false`・中断・状態の読取不能・作業領域の残り・台帳の不一致・両方の Cookie・重複した Cookie・成功直後の結果・拒否・無効化・鍵なし・再起動・適用中・出力にコードなし／`FirstSetupCodeChecks.cs`：行の名前） | 実施（合成DB・合成鍵・文書用アドレス） |
 | CI | `main-integration.yml` の同じ検査と `migration-startup-browser.cjs` | 未実施（PR の CI で確認する） |
 | 実機・実DB・公開HTTPS・人の受入（`cli-only` の文言の承認を含む） | — | 未実施 |

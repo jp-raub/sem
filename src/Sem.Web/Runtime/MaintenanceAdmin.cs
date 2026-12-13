@@ -161,20 +161,23 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
     bool SameOrigin(HttpRequest r) =>
         r.IsHttps && string.Equals("https://" + r.Host.ToUriComponent(), product.Authentication.PublicOrigin, StringComparison.OrdinalIgnoreCase);
 
-    // 起動ログのコードのセッション（DBを読まない）が有効ならそれを使う。無ければログインCookie（W2）。
+    // ログインCookie（W2）の確認を先にし、管理者でないときだけ起動ログのコードのセッション（DBを読まない）を使う（Cookie の経路の動きは変えない）。
     async Task<(Access, Admin?)> CheckAsync(HttpContext c)
     {
+        var cookie = await CheckCookieAsync(c);
+        if (cookie.Item1 == Access.Admin) return cookie;
         var (codeAccess, code) = CheckCode(c);
-        if (codeAccess != Access.Admin) return await CheckCookieAsync(c);
+        if (codeAccess != Access.Admin) return cookie;
         lock (gate) {
             // 適用中は、実行を受け付けたコードのセッションだけを通す（Cookie の経路と同じ扱い）。
-            if (state.Status != MigrationStartup.Applying || run is { Active: true } r && r.ActorId == code!.UserId && r.SessionHash == code.SessionHash)
-                return (Access.Admin, code);
+            if (state.Status != MigrationStartup.Applying || IsRunner(code!.UserId, code.SessionHash)) return (Access.Admin, code);
         }
-        // 実行したのが同じブラウザーの管理者 Cookie なら進捗を見せる。それ以外は適用中の表示（503）。
-        var cookie = await CheckCookieAsync(c);
-        return cookie.Item1 == Access.Admin ? cookie : (Access.Unavailable, null);
+        return (Access.Unavailable, null);
     }
+
+    // 実行を受け付けた本人か（gate の中で呼ぶ）。成功の直後は、ホストが止まるまでの間も本人には結果（applied）を読ませる。
+    bool IsRunner(string actorId, string sessionHash) =>
+        run is { } r && (r.Active || r.State == "applied") && r.ActorId == actorId && r.SessionHash == sessionHash;
 
     async Task<(Access, Admin?)> CheckCookieAsync(HttpContext c)
     {
@@ -191,7 +194,7 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
         lock (gate) {
             // 適用中は原DBが退避・入れ替えされるので読まない。実行を受け付けた管理者の同じセッションだけを通す（受付時にDBで確認済み）。
             if (state.Status == MigrationStartup.Applying) {
-                if (run is { Active: true } r && r.ActorId == id && r.SessionHash == hash) { c.User = principal; return (Access.Admin, new(id, hash)); }
+                if (IsRunner(id, hash)) { c.User = principal; return (Access.Admin, new(id, hash)); }
                 return (Access.Unavailable, null);
             }
         }
@@ -294,8 +297,8 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
         if (a is null) return "unavailable";
         if (a.Decision is not ("held" or "auto")) return a.Decision == "busy" ? "busy" : "state";
         if (a.Decision == "held" && !MigrationWeb.Overridable(a.Reason)) return "precondition"; // backup-not-configured など（QMIG10）：CLIも含め環境の用意が先
-        // コードのセッションでは、中断と台帳の不一致は CLI だけ（docs/runtime/MIGRATION-UPDATE-FLOW-REDESIGN.ja.md 4.2）。
-        if (byCode && a.Reason is "interrupted" or "ledger-mismatch") return "cli-only";
+        // コードのセッションでは、中断と台帳の不一致は CLI だけ（docs/runtime/MIGRATION-UPDATE-FLOW-REDESIGN.ja.md 4.2）。状態を読めない・作業領域の残りは、中断した適用を隠しうるので同じ扱い。
+        if (byCode && a.Reason is "interrupted" or "ledger-mismatch" or "status-unreadable" or "staging-present") return "cli-only";
         // 認証に使う表・列へ触れる未適用分は、W2（ログインCookie）では確かめられないので CLI だけ。コードのセッションはDBを読まないので、台帳が一致していれば実行できる。
         if (!a.AuthSafe && !(byCode && a.LedgerMatched)) return "auth-unsafe";
         if ((s?.Attempts ?? 0) > MigrationWeb.AttemptLimit) return "attempts"; // QMIG8：失敗後のWeb再実行は2回まで

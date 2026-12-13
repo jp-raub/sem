@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using CookieHeaderValue = Microsoft.Net.Http.Headers.CookieHeaderValue;
 using Sem.Authentication;
 using Sem.Hosting;
 
@@ -112,7 +113,9 @@ internal sealed partial class MaintenanceAdmin
     // コードのセッションの確認（DBを読まない）。通ったら c.User をこのセッションの識別にする（Antiforgery をセッションに束縛するため）。
     (Access, Admin?) CheckCode(HttpContext c)
     {
-        if (codes is null || codeProtector is null || !SameOrigin(c.Request) || c.Request.Cookies.Keys.Count(k => k == CodeCookie) != 1
+        // 同じ名前の Cookie が2つ以上ある要求は使わない。Request.Cookies は同じ名前をまとめてしまうので、ヘッダーから数える。
+        if (codes is null || codeProtector is null || !SameOrigin(c.Request)
+            || !CookieHeaderValue.TryParseList(c.Request.Headers.Cookie, out var sent) || sent.Count(x => x.Name.Equals(CodeCookie, StringComparison.OrdinalIgnoreCase)) != 1
             || c.Request.Cookies[CodeCookie] is not { Length: > 0 and <= 512 } raw) return (Access.None, null);
         string session;
         try { session = codeProtector.Unprotect(raw); }
