@@ -264,6 +264,9 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
     }
 
+    /// <summary>このイメージが持つ migration の ID（順序つき）。台帳との一致の確認（<see cref="MigrationWeb"/>）に使う。</summary>
+    internal static string[] KnownMigrationIds() => KnownMigrations();
+
     static string[] KnownMigrations()
     {
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite("Data Source=:memory:").Options);

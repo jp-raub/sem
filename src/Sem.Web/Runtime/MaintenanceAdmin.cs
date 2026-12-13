@@ -28,10 +28,11 @@ namespace Sem.Web.Runtime;
 /// 再認証は確認語の入力だけ（QMIG7）。実行は 202 で受け付けてバックグラウンドの単一実行器で適用コア（<see cref="MigrationWeb"/>、trigger=web）を呼ぶ。
 /// 適用中は原DBが入れ替わるのでDBを読まず、実行を受け付けた管理者のセッション（同じ利用者・同じセッション）だけを通す。
 /// 管理者以外（未ログイン・一般・担当管理者・停止・失効・平文HTTP）には存在を示さない：APIは 404、画面は汎用メンテナンス画面のまま。
-/// 応答は固定語・migration ID・件数・バックアップ名・UTC時刻だけで、パス・例外本文・利用者情報を出さない。ログは出さない。
+/// ログインできなくても、起動ログの一回限りコードのセッション（MaintenanceAdmin.Code.cs）で同じ画面・APIを使える。
+/// 応答は固定語・migration ID・件数・バックアップ名・UTC時刻だけで、パス・例外本文・利用者情報を出さない。ログはコードの経路の固定語の行だけ。
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost.State state) : IDisposable
+internal sealed partial class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost.State state, TextWriter? codeLog) : IDisposable
 {
     public const string AuthCookie = "__Host-SEM-Auth";
     public const string CsrfCookie = "__Host-SEM-CSRF";
@@ -75,7 +76,7 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
     }
 
     enum Access { None, Unavailable, Admin }
-    sealed record Admin(string UserId, string SessionHash);
+    sealed record Admin(string UserId, string SessionHash, bool ByCode = false);
 
     /// <summary>Webからの適用に成功したら完了する（メンテナンスホストを止めて同じプロセスで通常起動へ進む合図）。</summary>
     public Task Applied => applied.Task;
@@ -106,6 +107,7 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
         app.MapGet(CsrfRoute, Guard(CsrfAsync));
         app.MapGet(StatusRoute, Guard(StatusAsync));
         app.MapPost(RunsRoute, Guard(RunAsync));
+        MapCode(app);
     }
 
     // 応答を書き始める前の想定外（鍵・DBの読込など）は 503 maintenance（汎用と同じ形）。例外本文は出さない。
@@ -159,7 +161,22 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
     bool SameOrigin(HttpRequest r) =>
         r.IsHttps && string.Equals("https://" + r.Host.ToUriComponent(), product.Authentication.PublicOrigin, StringComparison.OrdinalIgnoreCase);
 
+    // 起動ログのコードのセッション（DBを読まない）が有効ならそれを使う。無ければログインCookie（W2）。
     async Task<(Access, Admin?)> CheckAsync(HttpContext c)
+    {
+        var (codeAccess, code) = CheckCode(c);
+        if (codeAccess != Access.Admin) return await CheckCookieAsync(c);
+        lock (gate) {
+            // 適用中は、実行を受け付けたコードのセッションだけを通す（Cookie の経路と同じ扱い）。
+            if (state.Status != MigrationStartup.Applying || run is { Active: true } r && r.ActorId == code!.UserId && r.SessionHash == code.SessionHash)
+                return (Access.Admin, code);
+        }
+        // 実行したのが同じブラウザーの管理者 Cookie なら進捗を見せる。それ以外は適用中の表示（503）。
+        var cookie = await CheckCookieAsync(c);
+        return cookie.Item1 == Access.Admin ? cookie : (Access.Unavailable, null);
+    }
+
+    async Task<(Access, Admin?)> CheckCookieAsync(HttpContext c)
     {
         if (!SameOrigin(c.Request) || !c.Request.Cookies.Keys.Any(k => k.StartsWith(AuthCookie, StringComparison.Ordinal))) return (Access.None, null);
         AuthenticateResult result;
@@ -257,9 +274,9 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
 
     async Task StatusAsync(HttpContext c)
     {
-        if (await AdminOrRejectAsync(c, "read", ReadPermit) is null) return;
+        if (await AdminOrRejectAsync(c, "read", ReadPermit) is not { } admin) return;
         if (c.Request.QueryString.HasValue || c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; }
-        await c.Response.WriteAsJsonAsync(Body());
+        await c.Response.WriteAsJsonAsync(Body(admin));
     }
 
     static string Phase(string status) => status switch {
@@ -270,25 +287,28 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
     public static string ConfirmWord(int pending) => pending.ToString(System.Globalization.CultureInfo.InvariantCulture) + "件を適用する";
 
     // Web から実行できない理由（固定語）。null なら実行できる（適用中・実行中は別に判定する）。
-    string? Blocked(MigrationWebAssessment? a, MigrationStatusSummary? s, string status)
+    string? Blocked(MigrationWebAssessment? a, MigrationStatusSummary? s, string status, bool byCode)
     {
         if (!ready) return "unavailable";
         if (status == MigrationStartup.Refused || a?.Decision == "refused") return "refused";
         if (a is null) return "unavailable";
         if (a.Decision is not ("held" or "auto")) return a.Decision == "busy" ? "busy" : "state";
         if (a.Decision == "held" && !MigrationWeb.Overridable(a.Reason)) return "precondition"; // backup-not-configured など（QMIG10）：CLIも含め環境の用意が先
-        if (!a.AuthSafe) return "auth-unsafe"; // 認証に使う表・列へ触れる未適用分（W2で確かめられない）：CLIだけ
+        // コードのセッションでは、中断と台帳の不一致は CLI だけ（docs/runtime/MIGRATION-UPDATE-FLOW-REDESIGN.ja.md 4.2）。
+        if (byCode && a.Reason is "interrupted" or "ledger-mismatch") return "cli-only";
+        // 認証に使う表・列へ触れる未適用分は、W2（ログインCookie）では確かめられないので CLI だけ。コードのセッションはDBを読まないので、台帳が一致していれば実行できる。
+        if (!a.AuthSafe && !(byCode && a.LedgerMatched)) return "auth-unsafe";
         if ((s?.Attempts ?? 0) > MigrationWeb.AttemptLimit) return "attempts"; // QMIG8：失敗後のWeb再実行は2回まで
         return null;
     }
 
-    object Body()
+    object Body(Admin admin)
     {
         var s = web.Status();
         lock (gate) {
             var status = state.Status;
             var a = assessment;
-            var blocked = Blocked(a, s, status);
+            var blocked = Blocked(a, s, status, admin.ByCode);
             var active = run is { Active: true };
             var now = TimeProvider.System.GetUtcNow();
             return new {
@@ -363,7 +383,7 @@ internal sealed class MaintenanceAdmin(MigrationStartup startup, MaintenanceHost
         if (run is { } same && same.OperationId == operationId) return (StatusCodes.Status200OK, new { runId = same.RunId, state = same.State });
         if (s?.OperationId == operationId && s.RunId is not null) return (StatusCodes.Status200OK, new { runId = s.RunId, state = s.State == "applying" ? "running" : s.State ?? "unknown" });
         if (run is { Active: true } || state.Status == MigrationStartup.Applying) return (StatusCodes.Status409Conflict, new { code = "busy" });
-        var blocked = Blocked(assessment, s, state.Status);
+        var blocked = Blocked(assessment, s, state.Status, admin.ByCode);
         if (blocked is not null) return (StatusCodes.Status409Conflict, new { code = blocked switch { "refused" or "state" => "state", "attempts" => "attempts", "busy" => "busy", _ => "blocked" } });
         if (state.Status is not (MigrationStartup.Held or MigrationStartup.Failed)) return (StatusCodes.Status409Conflict, new { code = "state" });
         var a = assessment!;

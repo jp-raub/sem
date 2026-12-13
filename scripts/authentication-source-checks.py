@@ -292,7 +292,7 @@ assert 'type="password"' not in setup_view and "type='password'" not in setup_vi
 assert 'history.replaceState' in setup_view and "post('confirm'" in setup_view and "'/api/setup/'" in setup_view and "post('passkey-options'" in setup_view and "post('complete'" in setup_view  # トークンはURLから消し、確認はボタン操作でだけ
 for forbidden in ("post('create'", "post('issue'", "post('start'", "post('begin'", 'Bootstrap', '<input', '<form'):
     assert forbidden not in setup_view, forbidden  # 画面から初期設定（特権アカウントの作成・発行）を開始できない
-assert '/assets/setup-view.js' in program and '"setup-view.js"' in program and 'setup' not in program.split('if (product is not null)')[0]  # demoでは配らない
+assert '/assets/setup-view.js' in program and '"setup-view.js"' in program and 'setup' not in program.split('if (product is not null)')[0].replace('setupWebDisabled','')  # demoでは配らない（SEM_SETUP_WEB の指定を持つ変数名は除く）
 assert 'SemSetupView' in adapter and 'SemRecoveryView' in adapter  # 初期設定用のCookieでも通常画面に入れない（セッション確認の前に振り分ける）
 for source in (root/'src').rglob('*.cs'):
     assert 'SetupFixture' not in source.read_text(), source  # 合成の未初期設定環境・検査専用操作は検査projectだけ
@@ -2295,6 +2295,14 @@ assert all(w in _fsh for w in ('ScriptRoute','ScreenContentSecurityPolicy',"scri
 assert all(w not in _fsj for w in ('innerHTML','outerHTML','insertAdjacentHTML','document.write','eval(','new Function','localStorage','sessionStorage','http://','https://','console.')) and 'textContent' in _fsj and "'/api/first-setup/code'" in _fsj and "'/api/first-setup/storage'" in _fsj and "'/api/first-setup/admin'" in _fsj and 'X-CSRF-TOKEN' in _fsj  # 文字として表示・端末ストレージなし・外部通信なし・console出力なし・CSRFトークン付きのPOST
 assert 'role="status"' in _fsv and 'role="alert"' in _fsv and '<script src="/assets/first-setup-view.js"></script>' in _fsv and 'prefers-color-scheme:dark' in _fsv and 'autocomplete="one-time-code"' in _fsv and 'http' not in _fsv.replace('http-equiv','')  # live region・同一オリジンのscriptだけ・明暗
 assert all(w in (root/'scripts/first-setup-browser.cjs').read_text() for w in ('SEM_FOCUSED_FIRST_SETUP','SEM_SETUP_CODE','busy-elsewhere','rate-limited' if False else '試行回数が多すぎます','SEM_SETUP_DONE','#setup-confirm'))  # 検査：コード（誤り・試行制限）→作成→管理者→通常起動→既存の初期設定への引き継ぎ
+# 更新の流れの見直し PR②：起動ログの一回限りコードで保留画面のAPIへ入る経路。DBを読まないセッション・固定の識別子・中断と台帳の不一致はCLIだけ・SEM_SETUP_WEB=disabled で出さない。
+_madcode=(web/'Runtime/MaintenanceAdmin.Code.cs').read_text(); _madc=_mad+_madcode
+assert all(w in _madc+_mw for w in ('CheckCode(','"SEM_MAINTENANCE_CODE"','"maintenance-code"','"cli-only"','Sem.Maintenance.CodeSession'))
+_checkcode=_madcode[_madcode.index('(Access, Admin?) CheckCode(HttpContext c)'):]
+assert 'Sqlite' not in _checkcode and 'ProductStorage' not in _checkcode and 'Database' not in _checkcode and 'ByCode: true' in _checkcode  # コードのセッションの確認はDBを読まない
+assert all(w not in _madc for w in ('AddSemNativeAuthentication','UseSemNativeAuthentication','AddDbContext','ApplicationDbContext','MigrationApplier','MigrationTrigger','UseStaticFiles','ReadWriteCreate','.Message','Console.','CreateNewKey'))
+assert 'await WebCode();' in (root/'tests/Sem.Hosting.Checks/MigrationApplierChecks.cs').read_text() and 'MaintenanceAdmin.Code.cs' in (root/'tests/Sem.Hosting.Checks/Sem.Hosting.Checks.csproj').read_text()
+assert 'SEM_MAINTENANCE_CODE' in (root/'scripts/migration-startup-browser.cjs').read_text() and 'maintenanceCode: !setupWebDisabled' in program
 assert 'migration-view' not in program and 'MaintenanceAdmin' not in program  # 通常ホストは保留画面を配らない（メンテナンスホストの中だけ）
 assert all(w not in _mvj for w in ('innerHTML','outerHTML','insertAdjacentHTML','document.write','eval(','new Function','localStorage','sessionStorage','http://','https://')) and 'textContent' in _mvj and 'aria-current' in _mvj and "'/api/maintenance/migrations/runs'" in _mvj  # 文字として表示・端末ストレージなし・外部通信なし・進捗の支援技術向け表示
 assert 'role="status"' in _mvh and 'role="alert"' in _mvh and '<script src="/assets/migration-view.js"></script>' in _mvh and 'prefers-color-scheme:dark' in _mvh and 'http' not in _mvh.replace('http-equiv','')  # live region・同一オリジンのスクリプトだけ・明暗

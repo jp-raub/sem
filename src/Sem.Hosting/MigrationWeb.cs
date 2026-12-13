@@ -2,8 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 namespace Sem.Hosting;
 
-/// <summary>Web の保留画面に出す判定（<see cref="MigrationWeb.AssessAsync"/>）。未適用の ID と台帳の区分（auto／manual／unlisted）だけを持つ。</summary>
-public sealed record MigrationWebAssessment(string Decision, string? Reason, IReadOnlyList<(string Id, string Class)> Pending, bool AuthSafe, string PendingDigest);
+/// <summary>Web の保留画面に出す判定（<see cref="MigrationWeb.AssessAsync"/>）。未適用の ID と台帳の区分（auto／manual／unlisted）だけを持つ。
+/// <c>LedgerMatched</c>＝台帳の ID 列がこのイメージの migration と順序まで一致する（読めなければ偽）。</summary>
+public sealed record MigrationWebAssessment(string Decision, string? Reason, IReadOnlyList<(string Id, string Class)> Pending, bool AuthSafe, string PendingDigest, bool LedgerMatched);
 
 /// <summary>
 /// 保留時の Web 実行（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 4章・5.1⑤）の Sem.Hosting 側。メンテナンスホスト（Sem.Web の MaintenanceAdmin）から呼ぶ。
@@ -18,16 +19,24 @@ public sealed class MigrationWeb(MigrationStartup startup)
     /// <summary>QMIG8：試行回数の上限（既定2回）。<c>attempts</c> がこれを超えたら Web からは実行しない（409 <c>attempts</c>）。</summary>
     public const int AttemptLimit = 2;
 
+    /// <summary>起動ログの一回限りコードのセッションで実行したときの監査の ActorId（個人は特定しない固定の識別子）。</summary>
+    public const string CodeActorId = "maintenance-code";
+
     /// <summary>読み取り専用の判定（DB・鍵・保存先・状態ファイルへ何も書かず、lockも作らない。lease を自分が持っている間は busy になるので、手放してから呼ぶ）。</summary>
     public async Task<MigrationWebAssessment> AssessAsync(CancellationToken ct = default)
     {
         var applier = startup.Applier();
         var a = await applier.AssessAsync(ct);
         Dictionary<string, string> classes;
-        try { classes = (startup.LedgerOverride ?? MigrationLedger.LoadEmbedded()).Migrations.GroupBy(m => m.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Class, StringComparer.Ordinal); }
+        var matched = false;
+        try {
+            var ledger = (startup.LedgerOverride ?? MigrationLedger.LoadEmbedded()).Migrations;
+            classes = ledger.GroupBy(m => m.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Class, StringComparer.Ordinal);
+            matched = ledger.Select(m => m.Id).SequenceEqual(MigrationApplier.KnownMigrationIds(), StringComparer.Ordinal);
+        }
         catch (InvalidOperationException) { classes = new(StringComparer.Ordinal); }
         var pending = a.Pending.Select(id => (id, classes.GetValueOrDefault(id, "unlisted"))).ToArray();
-        return new(a.Decision, a.Reason, pending, a.AuthSafe, Digest(a.Pending));
+        return new(a.Decision, a.Reason, pending, a.AuthSafe, Digest(a.Pending), matched);
     }
 
     /// <summary>画面に出した未適用一覧の hash（表示と実行の対象のずれを防ぐ。設計 4.3）。ID の順序つき連結の SHA-256（16進小文字）。</summary>

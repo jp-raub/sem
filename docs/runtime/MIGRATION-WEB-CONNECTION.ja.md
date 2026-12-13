@@ -7,6 +7,7 @@ migration 自動適用の設計 [MIGRATION-AUTOMATION-DESIGN](MIGRATION-AUTOMATI
 | 場所 | 役割 |
 |---|---|
 | `src/Sem.Web/Runtime/MaintenanceAdmin.cs` | メンテナンスホストの中だけで動く、保留画面・状態API・実行API・W2 の管理者確認 |
+| `src/Sem.Web/Runtime/MaintenanceAdmin.Code.cs` | 起動ログの一回限りコードの経路（コード・限定セッション・2つの POST。7章）。部品は `FirstSetupGate.cs` を共用 |
 | `src/Sem.Web/Runtime/MaintenanceHost.cs` | 起動統合（③）のメンテナンスホスト。Linux では `MaintenanceAdmin` を組み込み、Web 実行の成功で同じプロセスの通常起動へ進む |
 | `src/Sem.Hosting/MigrationWeb.cs` | 判定（Web から実行できるか・未適用一覧の digest）と、適用コアの Web 経路（`MigrationTrigger.Web`）。Web の経路はここだけ |
 | `src/Sem.Web/ProductUI/migration-view.html`・`migration-view.js` | 保留画面（採用mockに無い画面なので `wwwroot` ではなく ProductUI）。通常ホストでは配らない |
@@ -40,6 +41,8 @@ W2（設計 4.2）：ログイン Cookie（`__Host-SEM-Auth`）を製品と同�
 
 成功（`applied`）：応答を返し終えるまで少し待ってからメンテナンスホストを止め、同じプロセスで通常起動（起動時検証を含む）へ進む。画面は `run.state=applied`、または API が無くなった後に `/health/ready` が 200 になったことで成功を表示する。失敗：再判定して保留へ戻る（lease を取り直せなければ従来どおり起動拒否）。
 
+同じ画面・API は、起動ログの一回限りコードのセッションでも使える（7章）。コードのセッションでは、実行の検査の「管理者」がこのセッション、流量の単位が `maintenance-code` になる。
+
 ## 4. 保留画面の文言（QMIG9。承認を求める提案）
 
 | 場所 | 文言 |
@@ -55,6 +58,7 @@ W2（設計 4.2）：ログイン Cookie（`__Host-SEM-Auth`）を製品と同�
 | Web から越えられない理由 | この理由はWebからは解消できません。サーバーの運用者が環境を整えてから、運用者コマンドで適用してください。／サーバーの運用者が、アプリを停止してから運用者コマンド apply-migrations を実行してください（--check で確認し、--confirm で適用します）。 |
 | 再実行の上限 | Webからの再実行の上限（失敗後2回）に達しました。原因を確認してから、運用者コマンドで適用してください。 |
 | 認証に関わる更新 | ログインに使う情報を変更する更新が含まれるため、Webからは実行できません。 |
+| コードでは実行できない（`cli-only`） | 中断した更新、または更新の一覧の不一致があるため、Webからは実行できません。（続けて運用者コマンドの案内） |
 | 拒否 | この状態では更新を適用できません。新しい版のイメージへ戻すか、サーバーの運用者が状況を確認してください（自動で元の版へは戻しません）。 |
 | 確認語の不一致 | 確認の文字列が一致しません。表示どおりに入力してください。 |
 | 一覧のずれ | 未適用の更新の一覧が変わりました。内容を確認してから、もう一度実行してください。 |
@@ -78,3 +82,36 @@ W2（設計 4.2）：ログイン Cookie（`__Host-SEM-Auth`）を製品と同�
 | ローカル | `scripts/migration-startup-browser.cjs`（管理者向け API は未ログインに 404・Origin なしの実行は 403）、`authentication-source-checks.py`・`storage-source-checks.py`・`browser-ci-checks.py`・`mock-checks.py` | 実施 |
 | CI | `main-integration.yml` の `acceptance-browser-focused` に専用 step（上限3分） | 未実施（PR の CI で確認する） |
 | 実機・実DB・実volume・公開HTTPS・人の受入（文言の承認を含む） | — | 未実施 |
+
+## 7. 起動ログの一回限りコードの経路
+
+設計は [MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) の4章。ログインしていなくても、サーバーの起動ログを読める人が保留画面と実行APIを使える。コードの入力欄を持つ画面は未実装（次の PR）で、この版ではAPIだけ。
+
+### 7.1 コードとセッション
+
+- メンテナンスホストが `held`・`failed`・`refused` で生存を始めたときに、`SEM_MAINTENANCE_CODE code=XXXX-XXXX-XXXX-XXXX generation=<n> expiresInMinutes=30` を1行出す（受理 `SEM_MAINTENANCE_CODE_ACCEPTED`、失効 `SEM_MAINTENANCE_CODE_INVALIDATED … reason=<expired|attempts|session-ended>`）。起動時の判定・自動適用の間は出さない。
+- 形式・期限（30分）・試行制限（接続元ごとに15分5回・1世代50回）・再発行の制限・セッションの期限（無操作15分・絶対60分）は初回設定と同じ部品（`FirstSetupGate`）。接続元は信頼プロキシ1段の `X-Forwarded-For` を適用した後。
+- セッションはプロセス内にだけ持つ（コンテナの再起動で消える）。Cookie `__Host-SEM-Maintenance`（Secure・HttpOnly・SameSite=Strict）は製品の鍵で守る。鍵を読めなければ 503 で、コードは消費しない（CLI だけ）。
+- `SEM_SETUP_WEB=disabled` の配置では、コードの行を出さず、下記の POST は 404。
+
+| API | 内容 |
+|---|---|
+| `POST /api/maintenance/code` | `{code}`。204＋Cookie／400 `invalid-code`／429 `rate-limited`／503（鍵を読めない） |
+| `POST /api/maintenance/code/renew` | `{}`。常に 202（有効なコードやセッションがある間などは発行しない。区別しない） |
+
+検査の順：HTTPS・公開Origin の Host・経路が有効（以外は 404）→ 本文上限（413）→ Content-Type・圧縮（415）→ Origin 完全一致（403）→ クエリ（400）→ 厳格 JSON（400 `input`）。
+
+### 7.2 セッションでできること
+
+- 確認は DB を読まない。`GET /api/maintenance/migrations`・`GET /api/maintenance/csrf`・`POST …/runs` と保留画面を使える。CSRF トークンはこのセッションに束縛する（管理者 Cookie のトークンとは互いに使えない）。
+- 両方の Cookie があるブラウザーではコードのセッションを優先する（適用中に、実行を始めたのが管理者 Cookie の側なら、その進捗を見せる）。
+- 未適用分が認証の表に触れる（`authSafe=false`）場合も、台帳がこの版と一致していれば実行できる。中断（`interrupted`）と台帳の不一致（`ledger-mismatch`）は `blocked=cli-only`。拒否・バックアップ先なし・試行上限などは管理者 Cookie と同じ。
+- 実行の条件（Origin・CSRF・確認語・`pendingDigest`・試行2回・単一実行器）は同じ。適用中は、実行を受け付けたコードのセッションにだけ進捗を見せる。監査の `ActorId` は固定の `maintenance-code`。
+
+### 7.3 検証
+
+| 区分 | 内容 | 状態 |
+|---|---|---|
+| ローカル | `tests/Sem.Hosting.Checks`（`MigrationWebCodeChecks.cs`：ログの行・境界・接続元ごとの試行制限・入力の正規化・一回限り・CSRF の束縛・実行・`authSafe=false`・中断・台帳の不一致・拒否・無効化・鍵なし・再起動・適用中・出力にコードなし／`FirstSetupCodeChecks.cs`：行の名前） | 実施（合成DB・合成鍵・文書用アドレス） |
+| CI | `main-integration.yml` の同じ検査と `migration-startup-browser.cjs` | 未実施（PR の CI で確認する） |
+| 実機・実DB・公開HTTPS・人の受入（`cli-only` の文言の承認を含む） | — | 未実施 |

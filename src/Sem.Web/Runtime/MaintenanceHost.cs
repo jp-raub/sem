@@ -17,6 +17,7 @@ namespace Sem.Web.Runtime;
 /// 画面は汎用の固定文1枚（QMIG9）、<c>/api/**</c> は 503 <c>{"reason":"maintenance"}</c>、<c>/health/ready</c> は 503 <c>{"status":"migration-*"}</c>。
 /// 自動適用が成功したら止めて、同じプロセスで通常起動へ進む。保留・失敗・拒否は lease を持ったまま生存する（プロセスを落とさない）。
 /// 特権管理者・全体管理者にだけ、保留画面とWebからの実行API（PR⑤。<see cref="MaintenanceAdmin"/>。W2の最小の認証）を出す。それ以外の人には汎用画面のまま。
+/// 生存を始めたら起動ログへ一回限りのコードを出し（<c>maintenanceCode</c>）、コードを知る人にも同じ画面・APIを出す。
 /// 製品の Program.cs と合成の検査ホスト（tests/Sem.Hosting.Checks の MigrationStartupHost.cs・MigrationWebHost.cs）が同じソースを使う。
 /// </summary>
 internal static class MaintenanceHost
@@ -39,14 +40,15 @@ internal static class MaintenanceHost
     /// 偽なら終わる：起動を拒否した（<c>SEM_PRODUCT_STARTUP_REJECTED</c>・終了コード1。従来と同じ）か、メンテナンスホストが停止要求で止まった（終了コード0）。
     /// </summary>
     /// <param name="stop">検査用：in-process の検査がホストを止める口（製品は渡さない。停止要求は SIGTERM など通常の経路）。</param>
-    public static async Task<bool> RunStartupAsync(string[] args, MigrationStartup startup, Func<string?, object> version, TextWriter error, CancellationToken stop = default)
+    /// <param name="maintenanceCode">起動ログの一回限りコードの経路を出す（製品は <c>SEM_SETUP_WEB=disabled</c> でなければ真）。</param>
+    public static async Task<bool> RunStartupAsync(string[] args, MigrationStartup startup, Func<string?, object> version, TextWriter error, CancellationToken stop = default, bool maintenanceCode = false)
     {
         var plan = await startup.PlanAsync();
         if (plan.Path == MigrationStartupPath.Normal) return true;
         if (plan.Path == MigrationStartupPath.Rejected) return Reject(error);
 
         var state = new State(plan.Status!);
-        var admin = OperatingSystem.IsLinux() ? new MaintenanceAdmin(startup, state) : null;
+        var admin = OperatingSystem.IsLinux() ? new MaintenanceAdmin(startup, state, maintenanceCode ? error : null) : null;
         WebApplication app;
         try { app = Build(args, state, version, admin); await app.StartAsync(); }
         catch (Exception) { admin?.Dispose(); return Reject(error); }
@@ -72,6 +74,7 @@ internal static class MaintenanceHost
             if (admin is null) { await app.WaitForShutdownAsync(); return false; }
             // 以後の lease は保留画面の実行が持つ（Webからの適用の間だけ手放し、失敗したら持ち直す）。
             admin.Hold(lease, lifetime); lease = null;
+            admin.StartCode(); // SEM_MAINTENANCE_CODE（コードを含む唯一の行）。起動時の判定・自動適用の間は出さない。
             var shutdown = app.WaitForShutdownAsync();
             if (await Task.WhenAny(shutdown, admin.Applied) == admin.Applied) {
                 // Webからの適用に成功：メンテナンスホストを止め、同じプロセスで通常起動へ進む（自動適用の成功と同じ経路。設計 4.4）。

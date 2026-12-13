@@ -50,6 +50,7 @@ static class FirstSetupCodeChecks
         Attempts();
         Renewal();
         Sessions();
+        LineName();
         await Http();
         await Untrusted();
         Console.WriteLine($"初回設定のコードと限定セッション（PR②） {checks}検査: 成功（合成のみ・コードは出力しない）");
@@ -84,6 +85,25 @@ static class FirstSetupCodeChecks
     }
 
     static string Ip(int n) => "198.51.100." + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    // ---- ログ行の名前（メンテナンスホストと共用。docs/runtime/MIGRATION-UPDATE-FLOW-REDESIGN.ja.md 4.2） -------------
+
+    static void LineName()
+    {
+        var mlog = new StringWriter(); var clock = new ManualClock(T0); var mg = new FirstSetupGate(clock, mlog, "SEM_MAINTENANCE_CODE"); mg.Start();
+        Check(Regex.IsMatch(Lines(mlog)[0], "^SEM_MAINTENANCE_CODE code=[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3} generation=1 expiresInMinutes=30$") && !mlog.ToString().Contains("SEM_SETUP_CODE"), "行の名前を引数にできる");
+        clock.Advance(FirstSetupGate.CodeLifetime); mg.Access(null);
+        Check(Lines(mlog).Contains("SEM_MAINTENANCE_CODE_INVALIDATED generation=1 reason=expired"), "失効の行も同じ名前（expired）");
+        Check(mg.Renew(), "行の名前の検査：再発行");
+        var code = Lines(mlog)[^1].Split("code=")[1].Split(' ')[0];
+        Check(mg.Verify(code, Ip(1), out _) == FirstSetupVerify.Accepted && Lines(mlog)[^1] == "SEM_MAINTENANCE_CODE_ACCEPTED generation=2", "受理の行も同じ名前");
+        clock.Advance(FirstSetupGate.SessionIdle); mg.Access(null);
+        Check(Lines(mlog)[^1] == "SEM_MAINTENANCE_CODE_INVALIDATED generation=2 reason=session-ended" && !mlog.ToString().Contains("SEM_SETUP_CODE"), "失効の行も同じ名前（session-ended）");
+        foreach (var bad in new[] { "bad name", "SEM_", "SEM_X\n", "OTHER_CODE", "SEM_code" }) {
+            var threw = false; try { new FirstSetupGate(new ManualClock(T0), new StringWriter(), bad); } catch (ArgumentException) { threw = true; }
+            Check(threw, "形式外の行の名前は拒否");
+        }
+    }
 
     // ---- 一回限り・照合 ----------------------------------------------------------------------------------------------
 
