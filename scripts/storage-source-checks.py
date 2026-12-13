@@ -117,9 +117,13 @@ errors = mcl.check_ledger(ids)
 assert not errors, errors
 sources = sorted(p.stem for p in (storage / 'Data/Migrations').glob('*.cs') if not p.name.endswith('.Designer.cs') and p.name != 'ApplicationDbContextModelSnapshot.cs')
 assert sources == sorted(ids + ledger['unregisteredFiles']), set(sources) ^ set(ids + ledger['unregisteredFiles'])  # 台帳にも有効一覧にも無いmigrationファイルを許さない
-assert all(e['class'] == 'manual' for e in ledger['migrations'])  # QMIG2：既存分は全件 manual（auto への変更は別承認）
-candidates = [e['id'] for e in ledger['migrations'] if e.get('autoCandidate')]
-assert candidates == ids[ids.index(next(i for i in ids if i.endswith('_AddNotificationPreferences'))):] and len(candidates) == 6  # auto候補の明記（区分は変えない）
+policy_errors = mcl.check_policy(ledger['migrations'])  # 既存分は manual、以後の auto は検査が許す場合だけ（manual はいつでも可）
+assert not policy_errors, policy_errors
+frozen_ids = [i for i in ids if i <= mcl.FROZEN_MANUAL_LAST]
+candidates = [e['id'] for e in ledger['migrations'] if e.get('autoCandidate') and e['id'] <= mcl.FROZEN_MANUAL_LAST]
+assert candidates == frozen_ids[frozen_ids.index(next(i for i in frozen_ids if i.endswith('_AddNotificationPreferences'))):] and len(candidates) == 6  # 既存分の auto候補の記録（区分は変えない）
+if any(e['class'] == 'auto' for e in ledger['migrations']):  # 適用前バックアップの保持が入るまで auto を登録させない
+    assert mcl.mentions_call((root / 'src/Sem.Hosting/BackupRetention.cs').read_text(), 'ApplyPreMigrate'), 'auto の migration は適用前バックアップの保持の後に登録する'
 assert mcl.LEDGER.relative_to(root).as_posix() == 'src/Sem.Hosting/migration-classes.json'
 assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 起動経路は台帳を直接読まない（起動統合 PR③ も MigrationApplier の埋め込みの台帳だけを使う）
 assert '<EmbeddedResource Include="migration-classes.json" LogicalName="Sem.Hosting.migration-classes.json" />' in (root / 'src/Sem.Hosting/Sem.Hosting.csproj').read_text()  # 実行時は埋め込みリソースとして MigrationApplier（PR②）が読む
@@ -166,4 +170,4 @@ assert _first_storage.index('held?.Dispose(); held = null;') < _first_storage.in
 assert 'UseEphemeralDataProtectionProvider()' in _first_host and 'PersistKeysToFileSystem' not in _first_host and 'TrustedProxyList.Apply(' in _first_host
 assert 'RandomNumberGenerator.GetItems<char>(Alphabet, CodeLength)' in _gate and _gate.count('CryptographicOperations.FixedTimeEquals(') == 2 and 'SHA256.HashData(' in _gate
 assert all(w not in _gate for w in ('SequenceEqual', 'string.Equals', 'new Random', 'Random.Shared', 'PrivilegedSetupOperator', 'Sqlite', 'File.'))
-print('保存基盤: 81モデル・49有効migration・保存ファイル103件を保持。migration分類台帳49件（全件manual・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+print('保存基盤: 81モデル・49有効migration・保存ファイル103件を保持。migration分類台帳49件（既存49件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
