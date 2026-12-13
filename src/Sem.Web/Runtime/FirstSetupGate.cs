@@ -49,19 +49,23 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log, string 
 
     public int Generation { get { lock (gate) return generation; } }
 
+    /// <summary>限定セッションが無操作・絶対期限で終わったときに呼ぶ（ロックの外で1回）。期限に気付くのは次の操作（状態の読取・照合・発行）のとき。</summary>
+    public Action? SessionEnded { get; set; }
+
     /// <summary>起動時の最初の発行。</summary>
     public void Start() { lock (gate) Issue(clock.GetUtcNow()); }
 
     /// <summary>要求のセッション値（Cookie から復号したもの。無ければ null）から見た状態。有効なら無操作の期限を延ばす。</summary>
     public FirstSetupAccess Access(string? session)
     {
-        lock (gate) {
+        var ended = false;
+        try { lock (gate) {
             var now = clock.GetUtcNow();
-            Expire(now);
+            ended = Expire(now);
             if (sessionHash is null) return FirstSetupAccess.Code;
             if (session is not null && Matches(session)) { sessionSeen = now; return FirstSetupAccess.Verified; }
             return FirstSetupAccess.BusyElsewhere;
-        }
+        } } finally { if (ended) SessionEnded?.Invoke(); }
     }
 
     /// <summary>コードを照合する。成功なら <paramref name="session"/> に新しいセッション値（256bit の Base64url）を返す。</summary>
@@ -70,9 +74,10 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log, string 
         session = null;
         // 入力の正規化とハッシュは状態に依らず必ず行う（形式の誤りも同じ経路）。
         var candidate = SHA256.HashData(Encoding.ASCII.GetBytes(Normalize(input)));
-        lock (gate) {
+        var ended = false;
+        try { lock (gate) {
             var now = clock.GetUtcNow();
-            Expire(now);
+            ended = Expire(now);
             var list = Failures(client, now);
             if (list is { Count: >= PerIpFailureLimit }) return FirstSetupVerify.RateLimited;
             var expected = codeHash ?? new byte[candidate.Length];
@@ -93,7 +98,7 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log, string 
                 if (++generationFailures >= GenerationFailureLimit) Invalidate("attempts");
             }
             return FirstSetupVerify.Invalid;
-        }
+        } } finally { if (ended) SessionEnded?.Invoke(); }
     }
 
     /// <summary>
@@ -102,13 +107,14 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log, string 
     /// </summary>
     public bool Renew()
     {
-        lock (gate) {
+        var ended = false;
+        try { lock (gate) {
             var now = clock.GetUtcNow();
-            Expire(now);
+            ended = Expire(now);
             if (codeHash is not null || sessionHash is not null || issued >= IssueLimit || now - lastIssued < IssueInterval) return false;
             Issue(now);
             return true;
-        }
+        } } finally { if (ended) SessionEnded?.Invoke(); }
     }
 
     /// <summary>正規化（読み違いを減らす）。形式外でも例外にせず、そのままの文字列をハッシュの元にする。</summary>
@@ -148,13 +154,16 @@ internal sealed class FirstSetupGate(TimeProvider clock, TextWriter log, string 
         log.WriteLine(line + "_INVALIDATED generation=" + Num(generation) + " reason=" + reason);
     }
 
-    void Expire(DateTimeOffset now)
+    // 戻り値はこの呼び出しで限定セッションを終えたか（通知は呼び出し側がロックを出てから）。
+    bool Expire(DateTimeOffset now)
     {
         if (codeHash is not null && now >= codeExpires) Invalidate("expired");
         if (sessionHash is not null && (now - sessionSeen >= SessionIdle || now - sessionCreated >= SessionAbsolute)) {
             CryptographicOperations.ZeroMemory(sessionHash); sessionHash = null;
             log.WriteLine(line + "_INVALIDATED generation=" + Num(generation) + " reason=session-ended");
+            return true;
         }
+        return false;
     }
 
     bool Matches(string session)

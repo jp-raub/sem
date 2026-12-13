@@ -50,6 +50,7 @@ static class FirstSetupCodeChecks
         Attempts();
         Renewal();
         Sessions();
+        SessionEndedNotice();
         LineName();
         await Http();
         await Untrusted();
@@ -239,6 +240,29 @@ static class FirstSetupCodeChecks
             for (var i = 0; i < 5; i++) { clock.Advance(TimeSpan.FromMinutes(10)); Check(g.Access(s) == FirstSetupAccess.Verified, "発行から60分未満は有効"); }
             clock.Advance(TimeSpan.FromMinutes(10));
             Check(g.Access(s) == FirstSetupAccess.Code, "発行から60分で終了（操作していても延長しない）");
+        }
+    }
+
+    // ---- 限定セッションの終了の通知（初回設定のメール先行：③の保持内容を捨てる） --------------------------------------
+
+    static void SessionEndedNotice()
+    {
+        var g = New(out var log, out var clock);
+        var ended = 0; g.SessionEnded = () => ended++;
+        g.Verify(Last(log), Ip(42), out var s);
+        clock.Advance(FirstSetupGate.SessionIdle); g.Access(s);
+        Check(ended == 1, "無操作で終わったら SessionEnded を1回");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Check(g.Renew() && ended == 1, "終了の通知の後は再発行できる（通知は増えない）");
+        g.Verify(Last(log), Ip(42), out s);
+        for (var i = 0; i < 6; i++) { clock.Advance(TimeSpan.FromMinutes(10)); g.Access(s); }
+        Check(ended == 2, "絶対期限でも1回");
+        g.Access(null); g.Access(s); Check(ended == 2, "終わった後の読取では呼ばない");
+        // 期限に気付くのが発行・照合でも通知する。
+        foreach (var path in new Action<FirstSetupGate>[] { x => x.Renew(), x => x.Verify("WRONG", Ip(43), out _) }) {
+            var h = New(out var hlog, out var hclock); var n = 0; h.SessionEnded = () => n++;
+            h.Verify(Last(hlog), Ip(42), out _); hclock.Advance(FirstSetupGate.SessionAbsolute); path(h);
+            Check(n == 1, "Renew・Verify が期限に気付いた場合も1回");
         }
     }
 

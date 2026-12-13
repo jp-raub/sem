@@ -78,6 +78,30 @@ public static class MailSettingsRules
             : Exactly(root, "operationId", "credential", "host", "port", "security", "username", "password", "fromAddress", "fromDisplayName");
         var operationId = Guid36(p, "operationId");
         var credential = setup ? "" : Text(p, "credential", MaxCredentialLength);
+        var x = Server(p);
+        return new(operationId, credential, x.Host, x.Port, x.Security, x.Username, x.Password, x.FromAddress, x.FromDisplayName);
+    }
+
+    /// <summary>
+    /// 初回設定（初期化待ちホスト）の③の入力（FIRST-SETUP-MAIL-FIRST-DESIGN 4.2）。規則は <see cref="ParseDraft"/> と同じで、違いは
+    /// <c>operationId</c> が32桁の16進、宛先 <c>recipient</c> を持つこと、引き継ぐ有効設定が無いのでユーザー名ありのパスワード空欄は拒否すること。
+    /// </summary>
+    public static (string OperationId, SetupMailInput Input) ParseFirstSetup(JsonElement root)
+    {
+        var p = Exactly(root, "operationId", "host", "port", "security", "username", "password", "fromAddress", "fromDisplayName", "recipient");
+        var id = P(p, "operationId");
+        if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 32 } operationId || !operationId.All(char.IsAsciiHexDigitLower))
+            throw new MailSettingsInputException("operationId");
+        var x = Server(p);
+        if (x.Username is not null && x.Password is null) throw new MailSettingsInputException("password");
+        var recipient = Text(p, "recipient", 254);
+        if (!ConfiguredEmailSender.ValidAddress(recipient)) throw new MailSettingsInputException("recipient");
+        return (operationId, new(x.Host, x.Port, x.Security, x.Username, x.Password, x.FromAddress, x.FromDisplayName, recipient));
+    }
+
+    // 接続と差出人の項目（管理画面の候補と初回設定で同じ規則）。
+    static (string Host, int Port, MailSecurity Security, string? Username, string? Password, string FromAddress, string FromDisplayName) Server(JsonProperty[] p)
+    {
         var host = Text(p, "host", 253).ToLowerInvariant();
         if (!ValidHost(host)) throw new MailSettingsInputException("host");
         var portElement = P(p, "port");
@@ -95,7 +119,7 @@ public static class MailSettingsRules
         if (!ConfiguredEmailSender.ValidAddress(from)) throw new MailSettingsInputException("fromAddress");
         var name = Text(p, "fromDisplayName", 64);
         if (!ConfiguredEmailSender.ValidDisplayName(name)) throw new MailSettingsInputException("fromDisplayName");
-        return new(operationId, credential, host, port, security, username.Length == 0 ? null : username, password.Length == 0 ? null : password, from, name);
+        return (host, port, security, username.Length == 0 ? null : username, password.Length == 0 ? null : password, from, name);
     }
 
     /// <summary>ASCIIのDNS名だけ（IDNは punycode で入力する）。IPリテラル（IPv4・IPv6・数値だけのラベル列）は拒否する（設計 3.1・7.1）。</summary>

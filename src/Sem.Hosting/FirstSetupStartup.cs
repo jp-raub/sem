@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -102,6 +103,15 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
     public bool HandedOff { get; set; }
 
     /// <summary>
+    /// 初回設定の③がSMTPパスワードを保護する器（FIRST-SETUP-MAIL-FIRST-DESIGN 4.2）。初期化待ちホスト自身の一時鍵ではなく<b>製品の鍵</b>
+    /// （製品と同じアプリ名・鍵ディレクトリ・purpose。鍵は作らない）。呼ぶたびに作る（②で作った鍵をそのまま読む）。
+    /// </summary>
+    public IDataProtector CreateMailProtector() =>
+        DataProtectionProvider.Create(new DirectoryInfo(product.Authentication.KeysDirectory),
+                b => b.SetApplicationName(AuthenticationPipeline.ProtectionApplicationName).DisableAutomaticKeyGeneration())
+            .CreateProtector(ConfiguredEmailSender.ProtectionPurpose);
+
+    /// <summary>
     /// 初期管理者（特権アカウント）の入力検証。運用者コマンド <c>setup-privileged</c> と同じ：メールは <see cref="JoinService.ValidEmail"/>、表示名は1〜60字・制御文字なし
     /// （どちらも前後の空白を除いてから）。値はどこへも出さない。
     /// </summary>
@@ -116,7 +126,8 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
     /// CLI の <c>setup-privileged</c> と同じく <see cref="ProductStorage.OpenAsync"/>（lease の取得・検証・起動保全）→<see cref="PrivilegedSetupOperator"/>（1つの BEGIN IMMEDIATE）で作り、
     /// 戻る前に lease を手放す（呼び出し側が持ち直すか、通常起動へ渡す）。
     /// <list type="bullet">
-    /// <item>確認メールを送れる配置（環境変数 <c>SEM_MAIL_*</c> か DB の有効設定）：通常の発行（メールのリンク）。送信はコミット後。送れなければそのトークンを無効にして <c>MailFailed</c>
+    /// <item><paramref name="mail"/>（③で受信を確認した設定）があれば、発行と同じトランザクションで有効化し、確認メールはその設定で送る。</item>
+    /// <item>確認メールを送れる配置（<paramref name="mail"/>・環境変数 <c>SEM_MAIL_*</c>・DB の有効設定のいずれか）：通常の発行（メールのリンク）。送信はコミット後。送れなければそのトークンを無効にして <c>MailFailed</c>
     /// （次の再試行・次の起動の段階Bは再発行になる）。</item>
     /// <item>メール未設定の配置：端末表示と同じ短寿命のトークンを Web 発行（<c>psw:</c>）で作り、<c>Browser</c> で返す（呼び出し側が限定セッションの応答で1回だけ渡す）。</item>
     /// <item>待機中（<c>PendingAdminId</c>）があれば再発行（同じ利用者行の更新・旧トークンの無効化・SecurityStamp の更新）。ただし Web 発行以外の有効なリンク・グラントがあれば
@@ -124,7 +135,7 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
     /// </list>
     /// 結果・ログ・例外にメールアドレス・表示名・トークン・パス・例外本文を出さない。
     /// </summary>
-    public async Task<FirstSetupAdminResult> CreateAdminAsync(string email, string displayName, TextWriter log, CancellationToken ct = default)
+    public async Task<FirstSetupAdminResult> CreateAdminAsync(string email, string displayName, TextWriter log, CancellationToken ct = default, SetupMailActivation? mail = null)
     {
         if (!OperatingSystem.IsLinux() || webDisabled) return new(FirstSetupAdminOutcome.Rejected, "unsupported-platform");
         email = email.Trim(); displayName = displayName.Trim();
@@ -132,7 +143,7 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
         email = email.ToLowerInvariant();
         try {
             if (AfterLeaseReleased is { } hook) await hook();
-            var mail = product.Mail is not null || await HostOperator.MailMaybeConfiguredAsync(product, ct);
+            var ready = mail is not null || product.Mail is not null || await HostOperator.MailMaybeConfiguredAsync(product, ct);
             ProductStorage storage;
             try { storage = await ProductStorage.OpenAsync(product, ct); }
             catch (InvalidOperationException) { return LeaseBusy() ? new(FirstSetupAdminOutcome.Busy, "busy") : new(FirstSetupAdminOutcome.Rejected, "storage-not-ready"); }
@@ -144,9 +155,9 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
                 await using (var provider = services.BuildServiceProvider()) {
                     await using var scope = provider.CreateAsyncScope();
                     var op = new PrivilegedSetupOperator(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock, new PrivilegedSetupOptions());
-                    issued = await op.IssueAsync(email, displayName, false, ct, terminal: !mail, web: true);
+                    issued = await op.IssueAsync(email, displayName, false, ct, terminal: !ready, web: true, mail);
                     // 待機中（落ちた後の再開・期限切れ・送信失敗の後）：再発行として同じ行を更新する。Web 発行以外の有効なリンク・グラントがあれば拒否のまま。
-                    if (issued.Result == PrivilegedSetupIssueResult.PendingExists) issued = await op.IssueAsync(email, displayName, true, ct, terminal: !mail, web: true);
+                    if (issued.Result == PrivilegedSetupIssueResult.PendingExists) issued = await op.IssueAsync(email, displayName, true, ct, terminal: !ready, web: true, mail);
                 }
                 var reason = issued.Result switch {
                     PrivilegedSetupIssueResult.AlreadyInitialized => "already-initialized",
@@ -160,7 +171,7 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
                 if (issued.Result is not (PrivilegedSetupIssueResult.Created or PrivilegedSetupIssueResult.Reissued) || issued.Token is null || issued.TicketId is null)
                     return new(FirstSetupAdminOutcome.Failed, "transaction");
                 var reissued = issued.Result == PrivilegedSetupIssueResult.Reissued;
-                if (!mail) return new(FirstSetupAdminOutcome.Browser, Token: issued.Token, Reissued: reissued);
+                if (!ready) return new(FirstSetupAdminOutcome.Browser, Token: issued.Token, Reissued: reissued);
                 // 送信はコミット後。リンクは設定済みOriginだけから作る（要求のHostは使わない）。本文・件名は運用者コマンドと同じ。
                 var sent = false;
                 try {

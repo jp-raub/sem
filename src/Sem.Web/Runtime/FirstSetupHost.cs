@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Sem.Authentication;
+using Sem.Authentication.Mail;
 using Sem.Hosting;
 
 namespace Sem.Web.Runtime;
@@ -36,6 +37,9 @@ namespace Sem.Web.Runtime;
 /// メール未設定の配置は 200 <c>{"stage":"handoff","mail":"browser","token":…}</c>（トークンはこの1回だけ。ブラウザーは通常起動後に <c>#/account/setup?mode=terminal&amp;token=…</c> へ渡す）。
 /// どちらも、応答を返し終えたらこのホストを止めて同じプロセスで通常起動へ移る（<c>SEM_SETUP_DONE</c>）。400 <c>invalid-input</c>（形式・長さ）、502 <c>mail-failed</c>（作成したが送れない。
 /// そのリンクは無効にし、再試行は再発行）、409 <c>busy</c>／<c>state</c>／拒否語（<c>pending-exists</c>・<c>email-in-use</c>・<c>already-initialized</c>・<c>admin-exists</c> など）、500 <c>failed</c>。</item>
+/// <item><c>POST /api/first-setup/mail</c>（本文上限 8KiB）・<c>POST /api/first-setup/mail/verify</c>：セッション必須。③のメール設定の保存・確認メールの送信と受信確認
+/// （docs/auth/FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md 4章。<see cref="FirstSetupMail"/>。画面はまだ使わない）。段階Bだけ（それ以外は 409 <c>state</c>、作成中は <c>busy</c>）。
+/// 200 <c>{"stage":"mail-sent-verify"|"mail","result":"&lt;結果コード&gt;"}</c>／確認は 200 <c>{"stage":"admin"}</c>・400 <c>verification</c>。400 <c>invalid-input</c>＋<c>field</c>、429 <c>rate-limited</c>。</item>
 /// </list>
 /// これらは HTTPS かつ Host が公開Originの要求だけ（直接の <c>http://…:8080</c> には存在を示さず 404）。POST は本文上限（1KiB）・JSON限定・圧縮拒否→
 /// Origin完全一致（403）→厳格JSON の順に検査する（設計 4.6）。作成中の <c>/health/ready</c> は <c>setup-applying</c>、停止状態は <c>setup-failed</c>。セッションの Cookie（<c>__Host-SEM-FirstSetup</c>）と Antiforgery は、鍵がまだ無いので
@@ -52,6 +56,9 @@ internal static class FirstSetupHost
     public const string RenewRoute = "/api/first-setup/code/renew";
     public const string StorageRoute = "/api/first-setup/storage";
     public const string AdminRoute = "/api/first-setup/admin";
+    public const string MailRoute = "/api/first-setup/mail";
+    public const string MailVerifyRoute = "/api/first-setup/mail/verify";
+    public const int MailBodyLimit = 8 * 1024;
     public const string SessionCookie = "__Host-SEM-FirstSetup";
     public const string CsrfCookie = "__Host-SEM-FirstSetup-CSRF";
     public const int BodyLimit = 1024;
@@ -69,8 +76,9 @@ internal static class FirstSetupHost
     /// </summary>
     /// <param name="stop">検査用：in-process の検査がホストを止める口（製品は渡さない。停止要求は SIGTERM など通常の経路）。</param>
     /// <param name="routes">検査用：セッション必須の POST の境界（<see cref="SessionPost"/>）を使う経路を足す口（製品は渡さない。PR③④の作成操作も同じ境界を使う）。</param>
+    /// <param name="mailProbe">検査用：③の試し送信の差し込み口（偽SMTP。製品は渡さない）。</param>
     public static async Task<bool> RunStartupAsync(string[] args, FirstSetupStartup startup, Func<Task<FirstSetupPlan>> plan, Func<string?, object> version, TextWriter error,
-        CancellationToken stop = default, Action<WebApplication, SessionPost>? routes = null)
+        CancellationToken stop = default, Action<WebApplication, SessionPost>? routes = null, SetupMailProbeHooks? mailProbe = null)
     {
         FirstSetupPlan first;
         try { first = await plan(); }
@@ -83,15 +91,19 @@ internal static class FirstSetupHost
         if (lease is null) return Reject(error, "busy");
         WebApplication? app = null;
         FirstSetupStorage? storage = null;
+        FirstSetupMail? mail = null;
         try {
             // lease を取った後に同じ判定をやり直す（TOCTOU）。初期化済みになっていれば lease を手放して既存の起動へ進む。
             var again = startup.RecheckUnderLease(stage);
             if (again.Path == FirstSetupPath.NotApplicable) { lease.Dispose(); lease = null; return true; }
             if (again.Path == FirstSetupPath.Rejected) return Reject(error, again.Reason);
             var gate = new FirstSetupGate(startup.Clock, error);
+            // ③のメール設定はメモリだけに持つ。限定セッションが終われば捨てる。
+            mail = new FirstSetupMail(startup, error, mailProbe);
+            gate.SessionEnded = mail.Clear;
             // lease は作成操作（PR③）へ渡す：作成の間だけ手放し、終わったら持ち直す（設計 3.3）。
-            storage = new FirstSetupStorage(startup, again.Stage!.Value, lease, error); lease = null;
-            try { app = Build(args, startup.Product, version, gate, storage, routes); await app.StartAsync(); }
+            storage = new FirstSetupStorage(startup, again.Stage!.Value, lease, error, mail); lease = null;
+            try { app = Build(args, startup.Product, version, gate, storage, mail, routes); await app.StartAsync(); }
             catch (Exception) { return Reject(error, null); }
             error.WriteLine("SEM_SETUP_WAITING stage=" + again.StageWord);
             gate.Start(); // SEM_SETUP_CODE（コードを含む唯一の行）
@@ -112,6 +124,7 @@ internal static class FirstSetupHost
             if (storage.HandedOff) { startup.HandedOff = true; error.WriteLine("SEM_SETUP_DONE"); }
             return true;
         } finally {
+            mail?.Clear();
             if (storage is not null) await storage.DisposeAsync();
             lease?.Dispose();
             if (app is not null) await app.DisposeAsync();
@@ -131,7 +144,8 @@ internal static class FirstSetupHost
     /// </summary>
     internal delegate Task<Dictionary<string, string>?> SessionPost(HttpContext c, string[] names);
 
-    static WebApplication Build(string[] args, ProductSettings product, Func<string?, object> version, FirstSetupGate gate, FirstSetupStorage storage, Action<WebApplication, SessionPost>? routes)
+    static WebApplication Build(string[] args, ProductSettings product, Func<string?, object> version, FirstSetupGate gate, FirstSetupStorage storage, FirstSetupMail mail,
+        Action<WebApplication, SessionPost>? routes)
     {
         var builder = WebApplication.CreateBuilder(args);
         // 配置URL・DB／鍵パスを起動ログや例外へ出さない（製品の実認証モードと同じ）。
@@ -147,6 +161,7 @@ internal static class FirstSetupHost
             o.Cookie.SecurePolicy = CookieSecurePolicy.Always; o.Cookie.HttpOnly = true; o.Cookie.Path = "/"; o.Cookie.SameSite = SameSiteMode.Strict;
         });
         builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, SessionBinding>();
+        builder.Services.AddSingleton(mail); // 経路は引数の mail を使う（登録は検査がホストの保持を読むため）
         var app = builder.Build();
         var protector = app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("Sem.FirstSetup.Session");
         app.UseForwardedHeaders();
@@ -203,16 +218,46 @@ internal static class FirstSetupHost
             c.Response.StatusCode = StatusCodes.Status202Accepted;
         }));
         // セッション必須の操作の境界（DB・鍵の作成＝PR③、管理者の作成＝PR④）。検査も同じ境界を通す経路を足せる。
-        SessionPost sessionPost = async (c, names) => {
-            if (!await PreconditionsAsync(c, settings)) return null;
+        async Task<bool> SessionBoundaryAsync(HttpContext c, int limit)
+        {
+            if (!await PreconditionsAsync(c, settings, limit)) return false;
             var session = ReadSession(c, protector);
-            if (gate.Access(session) != FirstSetupAccess.Verified) { await Code(c, StatusCodes.Status403Forbidden, "session"); return null; }
+            if (gate.Access(session) != FirstSetupAccess.Verified) { await Code(c, StatusCodes.Status403Forbidden, "session"); return false; }
             c.Items[BindingItem] = Binding(session!);
-            if (!c.Request.Headers.TryGetValue("X-CSRF-TOKEN", out var csrf) || csrf.Count != 1 || string.IsNullOrWhiteSpace(csrf[0])) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return null; }
+            if (!c.Request.Headers.TryGetValue("X-CSRF-TOKEN", out var csrf) || csrf.Count != 1 || string.IsNullOrWhiteSpace(csrf[0])) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return false; }
             try { await c.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(c); }
-            catch (AntiforgeryValidationException) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return null; }
-            return await JsonAsync(c, names);
-        };
+            catch (AntiforgeryValidationException) { await Code(c, StatusCodes.Status400BadRequest, "csrf"); return false; }
+            return true;
+        }
+        SessionPost sessionPost = async (c, names) => await SessionBoundaryAsync(c, BodyLimit) ? await JsonAsync(c, names) : null;
+        // ③メール設定の保存と確認メールの送信。同じ境界で、本文上限だけ 8KiB・型のある解析（port は数値）。
+        app.MapPost(MailRoute, Guard(async c => {
+            if (!await SessionBoundaryAsync(c, MailBodyLimit)) return;
+            using var document = await DocumentAsync(c, MailBodyLimit);
+            if (document is null) return;
+            // 本文を読む間に限定セッションが終わっていれば受け付けない（終了で保持を捨てた後に、古いセッションの値を残さない）。
+            if (gate.Access(ReadSession(c, protector)) != FirstSetupAccess.Verified) { await Code(c, StatusCodes.Status403Forbidden, "session"); return; }
+            if (!storage.AcceptsMail) { await Code(c, StatusCodes.Status409Conflict, storage.Applying ? "busy" : "state"); return; }
+            string operationId; SetupMailInput input;
+            try { (operationId, input) = MailSettingsRules.ParseFirstSetup(document.RootElement); }
+            catch (MailSettingsInputException e) when (e.Code != "body") {
+                c.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await c.Response.WriteAsJsonAsync(new { code = "invalid-input", field = e.Code });
+                return;
+            }
+            catch (Exception e) when (e is MailSettingsInputException or InvalidOperationException) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; } // InvalidOperation＝不正なサロゲート
+            // 送信は要求から切り離す（切断しても途中で止めない。送信自体の期限は SetupMailProbe.Timeout）。
+            var reply = await mail.SaveAndSendAsync(operationId, input, CancellationToken.None).WaitAsync(c.RequestAborted);
+            c.Response.StatusCode = reply.Status;
+            await c.Response.WriteAsJsonAsync(reply.Body);
+        }));
+        // ③受信確認（一回限り）。
+        app.MapPost(MailVerifyRoute, Guard(async c => {
+            if (await sessionPost(c, ["token"]) is not { } values) return;
+            var reply = mail.Verify(values["token"]);
+            c.Response.StatusCode = reply.Status;
+            await c.Response.WriteAsJsonAsync(reply.Body);
+        }));
         // 初期管理者の作成（PR④。設計 3.2④・3.4・5章）：段階B（段階Aで作成した後を含む）だけ。入力はメールアドレスと表示名だけ（setup-privileged と同じ検証）。
         // 応答は固定語だけで、入力の値を返さない。メール未設定の配置だけ、作成したトークンを最初の応答の本文で1回だけ返す。成功したら同じプロセスで通常起動へ移る。
         app.MapPost(AdminRoute, Guard(async c => {
@@ -313,10 +358,10 @@ internal static class FirstSetupHost
     static async Task<Dictionary<string, string>?> BoundaryAsync(HttpContext c, AuthenticationSettings settings, string[] names) =>
         await PreconditionsAsync(c, settings) ? await JsonAsync(c, names) : null;
 
-    static async Task<bool> PreconditionsAsync(HttpContext c, AuthenticationSettings settings)
+    static async Task<bool> PreconditionsAsync(HttpContext c, AuthenticationSettings settings, int limit = BodyLimit)
     {
         if (!SameOrigin(c.Request, settings.PublicOrigin)) { NotFound(c); return false; }
-        if (c.Request.ContentLength is long length && length > BodyLimit) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return false; }
+        if (c.Request.ContentLength is long length && length > limit) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return false; }
         if (!JsonContentType(c.Request.ContentType)) { await Code(c, StatusCodes.Status415UnsupportedMediaType, "input"); return false; }
         var encoding = c.Request.Headers.ContentEncoding;
         if (encoding.Count > 1 || encoding.Count == 1 && !string.Equals(encoding[0]?.Trim(), "identity", StringComparison.OrdinalIgnoreCase)) { await Code(c, StatusCodes.Status415UnsupportedMediaType, "input"); return false; }
@@ -327,17 +372,28 @@ internal static class FirstSetupHost
 
     static async Task<Dictionary<string, string>?> JsonAsync(HttpContext c, string[] names)
     {
-        var size = c.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if (size is { IsReadOnly: false }) size.MaxRequestBodySize = BodyLimit;
+        using var doc = await DocumentAsync(c, BodyLimit);
+        if (doc is null) return null;
         try {
-            var body = await ReadBodyAsync(c.Request, c.RequestAborted);
-            if (body is null) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return null; }
-            using var doc = JsonDocument.Parse(StrictUtf8.GetString(body), new JsonDocumentOptions { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 2 });
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
             var props = doc.RootElement.EnumerateObject().ToArray();
             if (props.Length != names.Length || props.Any(p => p.Value.ValueKind != JsonValueKind.String) ||
                 !props.Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal), StringComparer.Ordinal)) throw new JsonException();
             return props.ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
+        } catch (Exception e) when (e is JsonException or ArgumentException) { await Code(c, StatusCodes.Status400BadRequest, "input"); return null; }
+    }
+
+    // 本文（上限つき・BOMなしの UTF-8）を厳格JSONのオブジェクトとして読む。応答を書いたら null。
+    static async Task<JsonDocument?> DocumentAsync(HttpContext c, int limit)
+    {
+        var size = c.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (size is { IsReadOnly: false }) size.MaxRequestBodySize = limit;
+        try {
+            var body = await ReadBodyAsync(c.Request, limit, c.RequestAborted);
+            if (body is null) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return null; }
+            var doc = JsonDocument.Parse(StrictUtf8.GetString(body), new JsonDocumentOptions { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 2 });
+            if (doc.RootElement.ValueKind == JsonValueKind.Object) return doc;
+            doc.Dispose();
+            throw new JsonException();
         } catch (Exception e) when (e is JsonException or DecoderFallbackException or ArgumentException) { await Code(c, StatusCodes.Status400BadRequest, "input"); return null; }
         catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge) { await Code(c, StatusCodes.Status413PayloadTooLarge, "input"); return null; }
     }
@@ -350,7 +406,7 @@ internal static class FirstSetupHost
             && string.Equals(parameters[0].Value?.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase);
     }
 
-    static async Task<byte[]?> ReadBodyAsync(HttpRequest request, CancellationToken ct)
+    static async Task<byte[]?> ReadBodyAsync(HttpRequest request, int limit, CancellationToken ct)
     {
         using var output = new MemoryStream();
         var buffer = new byte[1024];
@@ -358,7 +414,7 @@ internal static class FirstSetupHost
             var read = await request.Body.ReadAsync(buffer, ct);
             if (read == 0) break;
             output.Write(buffer, 0, read);
-            if (output.Length > BodyLimit) return null;
+            if (output.Length > limit) return null;
         }
         var bytes = output.ToArray();
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) throw new JsonException();
