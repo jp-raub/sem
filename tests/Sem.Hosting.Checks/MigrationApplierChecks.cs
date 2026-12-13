@@ -53,6 +53,7 @@ static partial class MigrationApplierChecks
             await StageFailures();
             await Crashes();
             await RollbackFailed();
+            await LeftoverWork();
             await Refusals();
             await Holds();
             await Busy();
@@ -132,7 +133,7 @@ static partial class MigrationApplierChecks
         var texts = new List<string> { l.Err.ToString() };
         if (File.Exists(Path.Combine(l.Data, MigrationApplier.StatusFileName))) texts.Add(Status(l));
         Check(texts.All(t => !t.Contains(Sentinel) && !t.Contains(l.Dir) && !t.Contains(Root) && !t.Contains("example.invalid") && !t.Contains("synthetic-stamp") && !t.Contains("<key") && !t.Contains("Exception") && !t.Contains("SELECT")), label + "：出力・状態ファイルにパス・秘密・例外本文なし");
-        Check(l.Err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).All(x => x.StartsWith("SEM_MIGRATION_", StringComparison.Ordinal)), label + "：標準エラーは固定語の行だけ");
+        Check(l.Err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).All(x => x.StartsWith("SEM_MIGRATION_", StringComparison.Ordinal) || x.TrimEnd('\r') is "SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=delete" or "SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=scan" or "SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=clock-rewind"), label + "：標準エラーは固定語の行だけ");
     }
 
     static MigrationLedger Embedded => MigrationLedger.LoadEmbedded();
@@ -157,7 +158,7 @@ static partial class MigrationApplierChecks
     static void Names()
     {
         var name = BackupNames.CreatePreMigrate(DateTimeOffset.UtcNow);
-        Check(BackupNames.PreMigrate.IsMatch(name) && BackupNames.IsRestorableName(name) && !BackupNames.IsBackupName(name), "pre-migrate-* は復元できる名前（QMIG3）で、保持・残骸の対象外");
+        Check(BackupNames.PreMigrate.IsMatch(name) && BackupNames.IsRestorableName(name) && !BackupNames.IsBackupName(name), "pre-migrate-* は復元できる名前（QMIG3）で、日次の保持・残骸の対象外");
         Check(!BackupNames.IsRestorableName("pre-migrate-x") && !BackupNames.IsRestorableName(name + "/") && !BackupNames.IsRestorableName("PRE-MIGRATE-" + name[12..]), "形式外の pre-migrate は拒否");
     }
 
@@ -272,6 +273,7 @@ static partial class MigrationApplierChecks
                 // 人の判断（CLI）なら、中断・作業領域の残りを越えて適用できる。
                 var cli = await l.Applier(ledger).RunAsync(MigrationTrigger.Cli);
                 Check(cli.State == "applied" && Applied(l.Db).SequenceEqual(Known) && StatusField(l, "state") == "applied", "中断の後に CLI で適用できる");
+                Check(Staging(l).Length == 1 && File.Exists(Path.Combine(Staging(l)[0], "interrupted-database.sqlite")), "中断の戻しで退けたDBのある作業領域は、成功しても残す");
             }
         }
     }
@@ -292,6 +294,63 @@ static partial class MigrationApplierChecks
             Check((await l.Applier(ledger).RunAsync(trigger)).Reason == "rollback-failed", "戻せない中断の後は " + trigger + " でも進めない（人の確認）");
         Check((await l.Applier(ledger).AssessAsync()).Reason == "rollback-failed", "判定も rollback-failed");
         NoLeak(l, "戻せない中断");
+    }
+
+    // ---- 成功した適用は、以前の失敗した実行の作業領域を片付ける（残すと次の更新が staging-present で止まり続ける） ---------------------
+
+    static string FakeWork(Layout l, char c, params string[] files)
+    {
+        var work = Path.Combine(l.Data, MigrationApplier.WorkPrefix + new string(c, 32)); Directory.CreateDirectory(Path.Combine(work, "old"), Dir700);
+        foreach (var f in files) File.WriteAllText(Path.Combine(work, f), "synthetic");
+        return work;
+    }
+
+    static async Task LeftoverWork()
+    {
+        foreach (var point in new[] { "prepare", "verify", "swap-moved", "post-verify" }) {
+            var l = New("leftover-" + point); var ledger = LastAuto();
+            await l.Applier(ledger, hook: s => s == point ? throw new IOException("x") : Task.CompletedTask).RunAsync(MigrationTrigger.Auto);
+            Check(Staging(l).Length == 1, "失敗した適用（" + point + "）の作業領域は残る");
+            var again = await l.Applier(ledger, hook: s => s == "verify" ? throw new IOException("x") : Task.CompletedTask).RunAsync(MigrationTrigger.Web, "synthetic");
+            Check(again.State == "failed" && Staging(l).Length == 2, "失敗した適用（" + point + "）は以前の作業領域を消さない");
+            l.Err.GetStringBuilder().Clear();
+            var r = await l.Applier(ledger).RunAsync(MigrationTrigger.Web, "synthetic");
+            Check(r.State == "applied" && Staging(l).Length == 0, "成功した適用は以前の失敗（" + point + "）の作業領域を片付ける");
+            Check(l.Err.ToString().Trim() == "SEM_MIGRATION_APPLIED count=1 backup=" + r.Backup, "片付けた場合の出力は成功の1行だけ（" + point + "）");
+        }
+
+        // 消すのは、形式どおりの実ディレクトリで、中身が作業コピーと空の old/ だけのもの。
+        var keep = New("leftover-keep");
+        var outside = Path.Combine(keep.Dir, "outside"); Directory.CreateDirectory(Path.Combine(outside, "old"), Dir700); File.WriteAllText(Path.Combine(outside, "database.sqlite"), "synthetic");
+        var disposable = FakeWork(keep, '1', "database.sqlite", "failed-database.sqlite");
+        var interrupted = FakeWork(keep, '2', "database.sqlite", "interrupted-database.sqlite");
+        var setAside = FakeWork(keep, '3'); File.WriteAllText(Path.Combine(setAside, "old", "sem.sqlite"), "synthetic");
+        var linkInside = FakeWork(keep, '4'); File.CreateSymbolicLink(Path.Combine(linkInside, "database.sqlite"), Path.Combine(outside, "database.sqlite"));
+        var linkedOld = FakeWork(keep, '5'); Directory.Delete(Path.Combine(linkedOld, "old")); Directory.CreateSymbolicLink(Path.Combine(linkedOld, "old"), Path.Combine(outside, "old"));
+        var unknownDir = FakeWork(keep, '6'); Directory.CreateDirectory(Path.Combine(unknownDir, "other"), Dir700);
+        var linked = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + new string('7', 32)); Directory.CreateSymbolicLink(linked, outside);
+        var shortName = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + "manual"); Directory.CreateDirectory(shortName, Dir700);
+        var upper = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + new string('A', 32)); Directory.CreateDirectory(upper, Dir700);
+        var plainFile = Path.Combine(keep.Data, MigrationApplier.WorkPrefix + new string('8', 32)); File.WriteAllText(plainFile, "synthetic");
+        var outsideTree = Tree(outside);
+        var kr = await keep.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+        Check(kr.State == "applied" && !Directory.Exists(disposable), "作業コピーだけの残りは消す");
+        foreach (var (path, label) in new[] { (interrupted, "中断の戻しで退けたDB"), (setAside, "退避したDB"), (linkInside, "中のリンク"), (linkedOld, "old がリンク"), (unknownDir, "想定外のディレクトリ"), (linked, "リンクの作業領域"), (shortName, "形式外の名前"), (upper, "大文字の名前") })
+            Check(Directory.Exists(path), "残す：" + label);
+        Check(File.Exists(plainFile) && Tree(outside) == outsideTree, "残す：通常ファイル。リンク先は変えない");
+        Check(RetentionLines(keep).Length == 0 && keep.Err.ToString().Contains("SEM_MIGRATION_LEFTOVER kept=9"), "残した作業領域の数を固定語で出す");
+        NoLeak(keep, "作業領域を残す");
+
+        if (Environment.IsPrivilegedProcess) Console.WriteLine("未実施：root では権限で削除を失敗させられないため、作業領域の削除失敗の検査を飛ばした");
+        else {
+            var stuck = New("leftover-delete-fail"); var work = FakeWork(stuck, '1', "database.sqlite");
+            File.SetUnixFileMode(work, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try {
+                var sr = await stuck.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+                Check(sr.State == "applied" && StatusField(stuck, "state") == "applied" && Directory.Exists(work) && stuck.Err.ToString().Contains("SEM_MIGRATION_LEFTOVER kept=1"), "作業領域の削除に失敗しても適用は成功のまま");
+                NoLeak(stuck, "作業領域の削除失敗");
+            } finally { File.SetUnixFileMode(work, Dir700); }
+        }
     }
 
     // ---- 拒否：未知履歴・ダウングレード・整合性破損・schema不一致（auto の台帳でも適用しない） --------------------------------------
@@ -321,7 +380,7 @@ static partial class MigrationApplierChecks
         Check((await missing.Applier(LastAuto()).RunAsync(MigrationTrigger.Auto)).Reason == "database-missing" && !File.Exists(missing.Db), "DBが無ければ作らずに拒否");
     }
 
-    // ---- 保留：バックアップ先未設定（QMIG10）・規模（QMIG4）・台帳の不一致・適用前バックアップの上限 ----------------------------------
+    // ---- 保留：バックアップ先未設定（QMIG10）・規模（QMIG4）・台帳の不一致・適用前バックアップの保持 ----------------------------------
 
     static async Task Holds()
     {
@@ -342,12 +401,85 @@ static partial class MigrationApplierChecks
         var ledger = new MigrationLedger(LastAuto().Migrations.Take(Known.Length - 1).ToList());
         Check((await big.Applier(ledger).AssessAsync()).Reason == "ledger-mismatch", "台帳に無いIDがあれば保留");
 
-        var limit = New("hold-limit");
-        for (var i = 0; i < BackupRunner.PreMigrateLimit; i++) Directory.CreateDirectory(Path.Combine(limit.Bk, BackupNames.CreatePreMigrate(DateTimeOffset.UtcNow)), Dir700);
-        var lr = await limit.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
-        Check(lr.State == "held" && lr.Reason == "pre-migrate-limit" && PreMigrates(limit).Length == 3, "適用前バックアップが3件あれば人の整理まで適用しない（QMIG3）");
-        NoLeak(l, "保留"); NoLeak(big, "規模"); NoLeak(limit, "上限");
+        // 適用前バックアップは件数で保留しない。適用に成功した後に新しい3件を残す（更新の流れの見直し 3.1）。
+        var keep = New("retain-keep"); var olds = OldPreMigrates(keep);
+        var kr = await keep.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+        Check(kr.State == "applied" && PreMigrates(keep).Length == BackupRunner.PreMigrateKeep && PreMigrates(keep).Contains(kr.Backup!) && !PreMigrates(keep).Contains(olds[0]), "3件あっても適用し、今回を含む新しい3件を残して最古を消す");
+        Check(!keep.Err.ToString().Contains("SEM_BACKUP_RETENTION_FAILED"), "保持の成功は何も出さない");
+
+        var stuck = New("retain-delete-fail"); olds = OldPreMigrates(stuck);
+        if (Environment.IsPrivilegedProcess) Console.WriteLine("未実施：root では権限で削除を失敗させられないため、適用前バックアップの削除失敗の検査を飛ばした");
+        else {
+            var locked = Path.Combine(stuck.Bk, olds[0], "locked"); Directory.CreateDirectory(locked, Dir700); File.WriteAllText(Path.Combine(locked, "f"), "f");
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try {
+                var sr = await stuck.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+                Check(sr.State == "applied" && File.Exists(Path.Combine(locked, "f")) && RetentionLines(stuck).SequenceEqual(["SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=delete"]), "削除に失敗しても適用は続け、固定語を1行出す");
+                NoLeak(stuck, "保持の削除失敗");
+            } finally { File.SetUnixFileMode(locked, Dir700); }
+
+            var blind = New("retain-scan-fail"); OldPreMigrates(blind);
+            File.SetUnixFileMode(blind.Bk, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            try {
+                var br = await blind.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+                Check(br.State == "applied" && RetentionLines(blind).SequenceEqual(["SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=scan"]), "列挙に失敗しても適用は続け、固定語を1行出す");
+                NoLeak(blind, "保持の列挙失敗");
+            } finally { File.SetUnixFileMode(blind.Bk, Dir700); }
+            Check(PreMigrates(blind).Length == 4, "列挙に失敗したら何も消さない");
+        }
+        await RetentionAfterApply();
+        NoLeak(l, "保留"); NoLeak(big, "規模"); NoLeak(keep, "保持");
     }
+
+    // 適用前バックアップの整理は、適用に成功した（applied を記録した）後にだけ、backup.lock を持ったまま行う。
+    static async Task RetentionAfterApply()
+    {
+        foreach (var stage in new[] { "backup", "prepare", "apply", "verify", "swap-moved", "swap", "post-verify" }) {
+            var f = New("retain-failed-" + stage); var old = OldPreMigrates(f); var deletes = 0;
+            var applier = f.Applier(LastAuto(), hook: s => s == stage ? throw new IOException("x") : Task.CompletedTask);
+            applier.RetentionDeleteHook = _ => deletes++;
+            var r = await applier.RunAsync(MigrationTrigger.Cli);
+            Check(r.State == "failed" && deletes == 0 && PreMigrates(f).Length == 4 && old.All(PreMigrates(f).Contains) && RetentionLines(f).Length == 0, stage + " で失敗した適用は適用前バックアップを1件も消さない");
+        }
+        var crashed = New("retain-crash"); var kept = OldPreMigrates(crashed);
+        try { await crashed.Applier(LastAuto(), hook: s => s == "post-verify" ? throw new SimulatedCrashException() : Task.CompletedTask).RunAsync(MigrationTrigger.Cli); Check(false, "クラッシュ注入"); }
+        catch (SimulatedCrashException) { }
+        Check(PreMigrates(crashed).Length == 4 && kept.All(PreMigrates(crashed).Contains), "中断した適用は何も消さない");
+
+        // 失敗の分はたまり、次に成功した適用でまとめて整理される。
+        var later = New("retain-later"); kept = OldPreMigrates(later);
+        var failed = await later.Applier(LastAuto(), hook: s => s == "verify" ? throw new IOException("x") : Task.CompletedTask).RunAsync(MigrationTrigger.Cli);
+        var states = new List<string>(); var locked = true;
+        var retry = later.Applier(LastAuto());
+        retry.RetentionDeleteHook = _ => { states.Add(StatusField(later, "state")); using var other = BackupRunner.TryLock(later.Bk); locked &= other is null; };
+        var done = await retry.RunAsync(MigrationTrigger.Cli);
+        Check(failed.State == "failed" && done.State == "applied" && PreMigrates(later).Length == BackupRunner.PreMigrateKeep && PreMigrates(later).Contains(done.Backup!) && PreMigrates(later).Contains(failed.Backup!) && PreMigrates(later).Contains(kept[2]), "成功した適用で、今回を含む新しい3件を残して整理する");
+        Check(states.Count == 2 && states.All(s => s == "applied") && locked, "整理は applied の記録後、backup.lock を持ったまま");
+
+        // 整理の失敗は適用の成功を取り消さない（想定外の例外も同じ）。
+        foreach (var (tag, error, line) in new (string, Exception, string)[] { ("io", new IOException("x"), "delete"), ("unexpected", new NotSupportedException("x"), "scan") }) {
+            var f = New("retain-hook-" + tag); OldPreMigrates(f);
+            var applier = f.Applier(LastAuto()); applier.RetentionDeleteHook = _ => throw error;
+            var r = await applier.RunAsync(MigrationTrigger.Cli);
+            Check(r.State == "applied" && StatusField(f, "state") == "applied" && PreMigrates(f).Length == 4 && RetentionLines(f).SequenceEqual(["SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=" + line]), "整理の失敗（" + tag + "）でも適用は成功のまま、固定語を1行");
+            NoLeak(f, "整理の失敗 " + tag);
+        }
+
+        // 時計の巻き戻り：何も消さず、固定語で見えるようにする。
+        var rewound = New("retain-rewind");
+        var future = OldPreMigrates(rewound, month: 12, firstDay: 20);
+        var rr = await rewound.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+        Check(rr.State == "applied" && PreMigrates(rewound).Length == 4 && future.All(PreMigrates(rewound).Contains) && RetentionLines(rewound).SequenceEqual(["SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=clock-rewind"]), "時計の巻き戻りでは整理せず stage=clock-rewind を1行出す");
+        NoLeak(rewound, "時計の巻き戻り");
+    }
+
+    // 検証済みを装う古い適用前バックアップ3件（古い順）。
+    static string[] OldPreMigrates(Layout l, int month = 11, int firstDay = 1) => Enumerable.Range(firstDay, 3).Select(day => {
+        var name = BackupNames.CreatePreMigrate(new(2026, month, day, 0, 0, 0, TimeSpan.Zero)); var dir = Path.Combine(l.Bk, name);
+        Directory.CreateDirectory(dir, Dir700); File.WriteAllText(Path.Combine(dir, "verified.json"), "{\"files\":[]}");
+        return name;
+    }).ToArray();
+    static string[] RetentionLines(Layout l) => l.Err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(x => x.TrimEnd('\r')).Where(x => x.StartsWith("SEM_BACKUP_", StringComparison.Ordinal)).ToArray();
 
     // ---- 排他：稼働中（lease保持）は何も変えず busy ------------------------------------------------------------------------
 

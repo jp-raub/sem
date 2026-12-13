@@ -102,8 +102,11 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     static readonly string[] Sidecars = ["-wal", "-shm", "-journal"];
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal) { "backup", "prepare", "apply", "verify", "swap", "post-verify", "done" };
 
-    // 人の判断（Web・CLI）で越えてよい保留の理由。これ以外（バックアップ未設定・保存先不可・容量・適用前バックアップの上限）はどの経路でも適用しない。
+    // 人の判断（Web・CLI）で越えてよい保留の理由。これ以外（バックアップ未設定・保存先不可・容量）はどの経路でも適用しない。
     static readonly HashSet<string> Overridable = new(StringComparer.Ordinal) { "manual", "too-large", "ledger-mismatch", "previous-failed", "interrupted", "staging-present", "status-unreadable" };
+
+    /// <summary>失敗注入（検査用）。適用前バックアップの整理が1件を削除する直前に、その名前で呼ぶ。</summary>
+    internal Action<string>? RetentionDeleteHook { get; set; }
 
     /// <summary>人の判断（Web・CLI）で越えてよい保留の理由か（運用者コマンドの <c>--check</c> が <c>--confirm</c> で適用できるかを示すのに使う）。</summary>
     public static bool HumanCanOverride(string reason) => Overridable.Contains(reason);
@@ -196,13 +199,11 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             ? ledger.Migrations.ToDictionary(m => m.Id, StringComparer.Ordinal) : null;
         var authSafe = byId is not null && pending.All(p => byId[p].AuthSafe);
 
-        // 物理的な前提（どの経路でも越えない）：バックアップ先（QMIG10）・保存先の実体・適用前バックアップの上限（QMIG3）・容量。
+        // 物理的な前提（どの経路でも越えない）：バックアップ先（QMIG10）・保存先の実体・容量。
         if (backup is null) return new("held", "backup-not-configured", pending, authSafe, staging);
         string root;
         try { root = Runner().CheckRoot(); } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return new("held", "backup-unavailable", pending, authSafe, staging); }
         try {
-            if (Directory.EnumerateDirectories(root).Count(d => BackupNames.PreMigrate.IsMatch(Path.GetFileName(d))) >= BackupRunner.PreMigrateLimit)
-                return new("held", "pre-migrate-limit", pending, authSafe, staging);
             var size = new FileInfo(Db).Length + Sidecars.Where(s => File.Exists(Db + s)).Sum(s => new FileInfo(Db + s).Length);
             if (new DriveInfo(Data).AvailableFreeSpace < size * 2 + margin || new DriveInfo(root).AvailableFreeSpace < size * 2 + margin)
                 return new("held", "space", pending, authSafe, staging);
@@ -381,7 +382,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             Enter(status, stage);
             var pre = await Runner().CreatePreMigrateAsync(Path.GetFullPath(backup!.Directory), ct);
             preName = status.Backup = pre.Name;
-            if (!pre.Succeeded) throw new StageFailed(pre.Stage == "pre-migrate-limit" ? "pre-migrate-limit" : null);
+            if (!pre.Succeeded) throw new InvalidOperationException();
             await Hook("backup");
 
             // prepare：適用前バックアップのDBを、DBと同じファイルシステムの作業領域へ写す（記録どおりのSHA-256であること）。
@@ -440,17 +441,14 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
                 setLease(StorageLease.Acquire(Data));
                 Directory.Delete(work, true); status.Work = null; WriteStatus(status);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { cleanup = false; }
+            if (getLease() is not null) RemoveLeftovers(work); // lease と backup.lock を持っている間だけ
             Line("SEM_MIGRATION_APPLIED count=" + pending.Length.ToString(CultureInfo.InvariantCulture) + " backup=" + preName + (cleanup ? "" : " cleanup=incomplete"));
+            PrunePreMigrate(preName!); // applied を記録した後だけ（失敗・巻き戻しでは何も消さない）。backup.lock は呼び出し元が持ったまま。
             return new(cleanup ? "applied" : "partial", null, cleanup ? null : "done", pending.Length, pending.Length, preName, true, runId);
         } catch (SimulatedCrashException) {
             throw; // プロセスが落ちた場合と同じ：巻き戻しも状態の更新もしない（次回 interrupted）
-        } catch (Exception e) when (!committed) {
+        } catch (Exception) when (!committed) {
             SqliteConnection.ClearAllPools();
-            if (e is StageFailed { Reason: "pre-migrate-limit" }) {
-                status.State = "held"; status.Reason = "pre-migrate-limit"; status.FinishedAt = Now(); status.Attempts--; WriteStatus(status);
-                Line("SEM_MIGRATION_HELD reason=pre-migrate-limit pending=" + pending.Length.ToString(CultureInfo.InvariantCulture));
-                return new("held", "pre-migrate-limit", null, pending.Length, 0, null, true, runId);
-            }
             var complete = false;
             try {
                 if (getLease() is null) setLease(StorageLease.Acquire(Data));
@@ -464,7 +462,39 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
         }
     }
 
-    sealed class StageFailed(string? reason) : Exception { public string? Reason { get; } = reason; }
+    // 適用前バックアップの整理（新しい3件を残す）。どの失敗も適用の成功は取り消さず、整理できなかったことを固定語1行で出す。
+    void PrunePreMigrate(string newName)
+    {
+        string result;
+        try { result = BackupRetention.ApplyPreMigrate(Path.GetFullPath(backup!.Directory), newName, BackupRunner.PreMigrateKeep, RetentionDeleteHook).Result; }
+        catch (Exception) { result = "scan-failed"; }
+        if (result != "ok")
+            Line("SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=" + (result == "scan-failed" ? "scan" : result == "delete-failed" ? "delete" : "clock-rewind"));
+    }
+
+    // 適用の成功後に、以前の失敗した実行の作業領域を片付ける（残すと次の更新が staging-present で止まり続ける）。
+    // どの失敗も適用の成功は取り消さない。残した（消せなかった場合を含む）件数は固定語で出す。
+    void RemoveLeftovers(string ownWork)
+    {
+        var kept = 0;
+        try {
+            foreach (var path in Directory.GetFileSystemEntries(Data, WorkPrefix + "*")) { // staging の件数と同じ数え方
+                if (path == ownWork) continue; // 今回分の削除失敗は partial として報告済み
+                try {
+                    var work = new DirectoryInfo(path);
+                    if (WorkName.IsMatch(work.Name) && work.Exists && work.LinkTarget is null && Disposable(work)) work.Delete(true);
+                    else kept++;
+                } catch (Exception) { kept++; }
+            }
+        } catch (Exception) { return; }
+        if (kept > 0) Line("SEM_MIGRATION_LEFTOVER kept=" + kept.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // 消してよい中身は、通常ファイル（作業コピー・巻き戻しで退けた適用後のコピー）と空の old/ だけ。
+    // リンク、中断の戻しで退けたDB、old/ に残る退避した原DB、想定外のディレクトリがあれば人が確認する。
+    static bool Disposable(DirectoryInfo work) => work.EnumerateFileSystemInfos().All(e =>
+        e.LinkTarget is null && !e.Name.StartsWith("interrupted-database.sqlite", StringComparison.Ordinal)
+        && (e is FileInfo || (e is DirectoryInfo { Name: "old" } old && !old.EnumerateFileSystemInfos().Any())));
 
     // 巻き戻し：置いた新しいDB（と付随ファイル）を作業領域へ移し、退避を逆順に戻す。何も消さない（作業領域は人が確認する）。
     bool Rollback(string work, List<(string From, string To)> moves, bool placed)

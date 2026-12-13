@@ -220,9 +220,12 @@ def check_sql(block):
 
 
 def only_positive(skeleton):
-    """全ての IN が「列 IN (…)」の形で、AND・OR・括弧だけを通って条件になること（否定・比較・CASE・関数の中は不可）。"""
+    """全ての IN が「列 IN (…)」の形で、AND・OR・括弧だけを通って条件になること（否定・比較・関数の中は不可。CASE・BETWEEN を含む条件も不可）。"""
     tokens = [None] + [t.upper() for t in SQL_TOKEN.findall(skeleton)] + [None]
     before, after = (None, '(', 'AND', 'OR'), (None, ')', 'AND', 'OR')
+    # CASE の条件や BETWEEN の上限の AND は論理の AND ではないので、あれば拡大とみなさない
+    if 'CASE' in tokens or 'BETWEEN' in tokens:
+        return False
     opened = []
     for i, token in enumerate(tokens[1:-1], 1):
         if token == '(':
@@ -484,6 +487,10 @@ def selftest():
         'CASE の中': ("CASE WHEN K IN ('A') THEN 0 ELSE 1 END", "CASE WHEN K IN ('A','B') THEN 0 ELSE 1 END"),
         '関数の引数': ("abs(K IN ('A'))", "abs(K IN ('A','B'))"),
         '文字列内の IN': ("K = 'IN (1)'", "K = 'IN (1,2)'"),
+        'CASE の条件の途中': ("CASE WHEN X AND K IN (1) AND Y THEN 0 ELSE 1 END", "CASE WHEN X AND K IN (1,2) AND Y THEN 0 ELSE 1 END"),
+        '小文字の case': ("case when X or (K IN (1)) or Y then 0 else 1 end", "case when X or (K IN (1,2)) or Y then 0 else 1 end"),
+        'BETWEEN の上限': ("N BETWEEN 0 AND K IN (1)", "N BETWEEN 0 AND K IN (1,2)"),
+        'NOT BETWEEN の上限': ("N NOT BETWEEN 0 AND K IN (1)", "N NOT BETWEEN 0 AND K IN (1,2)"),
         '副問合せ': ("K IN (SELECT A FROM U)", "K IN (SELECT A, B FROM U)"),
     }
     for label, (old, new) in not_widening.items():
@@ -497,6 +504,7 @@ def selftest():
     assert a['kinds'] == ['check-change'], ('連結した sql', a)
     for old, new in [("\"S\" IN ('A') AND \"V\">0", "\"S\" IN ('A','B') AND \"V\">0"),
                      ("R IN (0,1) AND C IN ('s')", "R IN (0,1,2) AND C IN ('s','m')"),
+                     ("S <> 'CASE BETWEEN' AND K IN (1)", "S <> 'CASE BETWEEN' AND K IN (1,2)"),
                      ("X IS NOT NULL AND (K IN ('A') OR (N IN (1) AND M > 0))", "X IS NOT NULL AND (K IN ('A','B') OR (N IN (1,2) AND M > 0))")]:
         a = widen_kinds(old, new)
         assert a['kinds'] == ['check-widen-rebuild'] and classify(a) == 'auto', (old, a)

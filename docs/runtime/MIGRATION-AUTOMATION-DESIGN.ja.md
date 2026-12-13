@@ -141,7 +141,7 @@
 - 段階の開始ごとに `migration-status.json` を**先に**書く（sem-cd の「破壊的操作の前に意図を永続化」と同じ作法。`updater.py:494-498`）。
 - 起動時に状態が `backup`〜`swap` のまま残っていれば **`interrupted`** とし、**自動再開しない**（`held`）。判定：
   - 原DBが退避されたまま配置されていない → 退避を戻す処理だけは自動で行う（原DBの状態に戻すだけで、適用は進めない）。戻せなければ `refused`（人の判断）。
-  - 作業領域が残っている → 削除せず残し、件数だけ表示（`BackupRestorer` の `staging-present` と同じ扱い）。
+  - 作業領域が残っている → 削除せず残し、件数だけ表示（`BackupRestorer` の `staging-present` と同じ扱い）。その後の適用が成功したら、以前の失敗の作業領域は片付ける（退けたDB・退避したDBがあるものは残す。[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 3章）。
 - 【推測】EF Core の `MigrateAsync` は migration ごとにトランザクションで包むが、作業コピー方式なので途中の中間状態は原DBに出ない。
 
 ### 3.3 適用中・保留中の公開状態
@@ -164,7 +164,7 @@
 |---|---|
 | `migration-applying` | 失敗扱いにしない。ヘルス待ちを延長（上限は【判断】QMIG5。既定 30分）し、`phase=migrating` を記録 |
 | `migration-held` | 新しい phase **`migration-held`**（`blocked=true`、旧イメージへ戻さない、`failed` ではない）。メッセージは「Web の管理画面または `apply-migrations` で適用が必要」 |
-| `migration-failed`／`migration-refused` | `failed-after-start` と同じ扱い（`blocked=true`、人の確認） |
+| `migration-failed`／`migration-refused` | `failed-after-start` と同じ扱い（`blocked=true`、人の確認）（改定：MIGRATION-UPDATE-FLOW-REDESIGN。`migration-failed` は `migration-held` と同じ人の作業待ちで、止めない。[MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 5章） |
 | 適用成功後 | 通常の `ready` 判定（現状どおり） |
 
 - sem-cd は `/health/ready` の本文の `status` を読むだけ（固定語）。本文の他の値は読まない・記録しない。
@@ -290,10 +290,10 @@
 |---|---|---|
 | QMIG1 | 方式：起動時の条件付き自動適用＋保留時の Web 実行（本書）を採るか | 採る。CLI（W4）も必ず作る |
 | QMIG2 | 既存47件の分類 | 全件 `manual`。ただし `AddNotificationPreferences` 以降の4件は `auto` 候補として個別に確認 |
-| QMIG3 | 適用前バックアップの名前 | `pre-migrate-*`（新接頭辞）。認識する版を migration なしで先に配置。保持は自動では消さず、3件で人の整理を求める（`pre-restore-*` と同じ） |
+| QMIG3 | 適用前バックアップの名前 | `pre-migrate-*`（新接頭辞）。認識する版を migration なしで先に配置。適用に成功した後にだけ、新しい3件を残して自動削除。4回以上前の適用直前には戻せない。残したいものは `pre-migrate-` 以外の名前で別の場所へ（[更新の流れの見直し](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 3.1 で改定） |
 | QMIG4 | 自動適用の規模上限 | 再作成する表の行数10万行以下、DB 1GiB以下 |
 | QMIG5 | sem-cd の適用中の待ち時間上限 | 30分 |
-| QMIG6 | Web で適用後の sem-cd の `blocked` の解き方 | 人の `acknowledge-failure`（自動では解かない） |
+| QMIG6 | Web で適用後の sem-cd の `blocked` の解き方 | 人の `acknowledge-failure`（自動では解かない）（改定：MIGRATION-UPDATE-FLOW-REDESIGN。条件を満たせば sem-cd が自動で解く。[MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 5章） |
 | QMIG7 | 保留中の実行に再認証を求めるか | 確認語の入力のみ（パスキー再認証は保留中に動く保証がないため） |
 | QMIG8 | 失敗後の Web 再実行回数 | 2回まで。超えたら CLI のみ |
 | QMIG9 | メンテナンス画面・保留画面の文言と置き場所（採用mockに無い） | 汎用画面は1枚の固定文。保留画面は管理者だけに出す1画面。文言は実装PR⑤で提示して承認を得る |
@@ -314,7 +314,7 @@
 | ④ CLI | **実装**（`src/Sem.Hosting/HostOperator.ApplyMigrations.cs`。`--host-operator apply-migrations --check｜--confirm`。処理は②のコア。`Program.cs` は既存の `--host-operator` 分岐のまま変えていない） | 8.1 |
 | ③ 起動統合 | **実装**（`src/Sem.Hosting/MigrationStartup.cs`＝判定と自動の経路、`src/Sem.Web/Runtime/MaintenanceHost.cs`＝メンテナンスホスト、`Program.cs` から呼ぶ） | 8.2 |
 | ⑤ Web の保留画面と実行API | **実装**（`src/Sem.Web/Runtime/MaintenanceAdmin.cs`＝W2の管理者確認・保留画面・状態／実行API、`src/Sem.Hosting/MigrationWeb.cs`＝Webの経路〔`trigger=web`〕、`src/Sem.Web/ProductUI/migration-view.html`・`.js`＝保留画面。QMIG7＝確認語だけ・QMIG8＝失敗後の再実行2回・QMIG9＝管理者だけの1画面〔文言はPRで承認待ち〕・QMIG10＝バックアップ先なしは実行不可） | [MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)・8.3 |
-| ⑥ sem-cd 連携・runbook | **実装**（`scripts/cd/updater.py`：`migration-applying`→`phase=migrating`・待ち最大30分〔QMIG5〕、`migration-held`→`phase=migration-held`〔`blocked=true`・止めない・戻さない・自動では解かない＝QMIG6〕、`migration-failed`／`migration-refused`→`failed-after-start`。`updater_checks.py`・`docker_updater_checks.py`） | [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md) 7.3 |
+| ⑥ sem-cd 連携・runbook | **実装**（`scripts/cd/updater.py`：`migration-applying`→`phase=migrating`・待ち最大30分〔QMIG5〕、`migration-held`→`phase=migration-held`〔`blocked=true`・止めない・戻さない・自動では解かない＝QMIG6〕、`migration-failed`／`migration-refused`→`failed-after-start`。`updater_checks.py`・`docker_updater_checks.py`） | [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md) 7.3（改定：MIGRATION-UPDATE-FLOW-REDESIGN。`migration-failed` は `phase=migration-held` で止めず、条件を満たせば自動再開する。[MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 5章） |
 
 - ②③④⑥の検証は合成DB・合成鍵・合成配置・偽の時計とプローブのローカル実行とCIまで。実機の sem-cd・実コンテナ・30分待ち・実DB・実volume・人の受入は未実施。⑤の検証は合成DB・合成鍵・合成Cookie・合成HTTPSのローカル実行まで（CIはPRで確認。実機・実DB・実volume・公開HTTPS・文言の承認を含む人の受入は未実施）。
 - ⑥が読む `/health/ready` の `status` 語（`migration-applying`／`migration-held`／`migration-failed`／`migration-refused`）は、③の実装と一致していることを確認済み。
@@ -327,7 +327,7 @@
 | 引数 | 動作 |
 |---|---|
 | `--check` | 読み取り専用の判定（②の `AssessAsync`）。DB・鍵・保存先・状態ファイルへ何も書かず、lockも作らない。未適用の ID と台帳の区分を `SEM_APPLY_MIGRATIONS_PENDING id=<ID> class=<auto|manual|unlisted>` で、判定を `result=<up-to-date|auto|held|refused|busy> reason=<固定語> pending=<件数> authSafe=<yes|no> staging=<件数> next=<none|confirm>` で表示する |
-| `--confirm` | 運用者の明示の指示として適用する（②の `RunAsync(Cli)`）。方針上の保留（`manual`・`too-large`・`ledger-mismatch`・`previous-failed`・`interrupted`・`staging-present`・`status-unreadable`）は越える。拒否（`unknown-history`・`downgrade`・`integrity-failed`・`schema-mismatch`・`no-history`・`rollback-failed` など）と物理的な前提の保留（`backup-not-configured`・`backup-unavailable`・`space`・`pre-migrate-limit`）は適用しない |
+| `--confirm` | 運用者の明示の指示として適用する（②の `RunAsync(Cli)`）。方針上の保留（`manual`・`too-large`・`ledger-mismatch`・`previous-failed`・`interrupted`・`staging-present`・`status-unreadable`）は越える。拒否（`unknown-history`・`downgrade`・`integrity-failed`・`schema-mismatch`・`no-history`・`rollback-failed` など）と物理的な前提の保留（`backup-not-configured`・`backup-unavailable`・`space`）は適用しない |
 
 手順（案）：
 1. `sudo sem-cd pause` → アプリのコンテナを停止（稼働中は `result=busy reason=busy` で何も変わらない）。
@@ -335,7 +335,7 @@
    ```
    docker run --rm --user app -v <dataのvolume>:/data -v <backupの保存先>:/backup --env-file <一時の環境ファイル> <新しいイメージのdigest> --host-operator apply-migrations --check
    ```
-   `next=confirm` なら次へ。終了コード1（`result=refused`・物理的な前提の `held`）なら適用できないので、理由の固定語に従う（`downgrade` は新しいイメージへ戻す、`backup-not-configured` は `SEM_BACKUP_DIRECTORY` を設定、`pre-migrate-limit` は古い `pre-migrate-*` を人が整理）。
+   `next=confirm` なら次へ。終了コード1（`result=refused`・物理的な前提の `held`）なら適用できないので、理由の固定語に従う（`downgrade` は新しいイメージへ戻す、`backup-not-configured` は `SEM_BACKUP_DIRECTORY` を設定）。`pre-migrate-*` は適用に成功した後にだけ新しい3件を残して自動削除するので件数では止まらない（4回以上前の適用直前には戻せない。残したいものは `pre-migrate-` 以外の名前で別の場所へ）。
 3. 同じ形で `--confirm`。成功は `result=applied count=<件数> backup=<pre-migrate-名>`。適用前バックアップの名前を記録する。
 4. 新しいイメージで起動し、`/health/ready` と起動ログに `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確かめる → `sudo sem-cd resume`。
 5. 戻すとき（自動ダウングレードはしない）：**旧イメージ**で `restore-backup --confirm <pre-migrate-名>`（[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 3章の配置順の注意を守る）。
@@ -386,5 +386,5 @@
 ### 8.3 保留時の Web（⑤）
 
 - 保留中（`held`・`failed`）のメンテナンスホストで、特権管理者・全体管理者が通常どおりログインしたブラウザーで開くと、汎用画面の代わりに保留画面（状態・理由・未適用の一覧・前回の結果・失敗の回数）を出す。人が越えられる保留（`manual`・`previous-failed` など）だけ「`<件数>件を適用する`」の入力で実行できる（QMIG7）。実行は適用コア（`trigger=web`）で、成功すれば同じプロセスで通常起動へ進む。
-- 実行できないとき（`SEM_BACKUP_DIRECTORY` なし〔QMIG10〕・バックアップ先を使えない・`authSafe=false`・失敗後の再実行が2回を超えた〔QMIG8〕・`refused`）は、実行欄を出さず 8.1 の運用者コマンドの案内だけを出す。それ以外の利用者には③と同じ汎用画面（APIは 404）。
+- 実行できないとき（`SEM_BACKUP_DIRECTORY` なし〔QMIG10〕・バックアップ先を使えない・`authSafe=false`・失敗後の再実行が2回を超えた〔QMIG8〕・`refused`）は、実行欄を出さず 8.1 の運用者コマンドの案内だけを出す。それ以外の利用者には③と同じ汎用画面（APIは 404）。（改定：MIGRATION-UPDATE-FLOW-REDESIGN。`authSafe=false` でも、起動ログのコードなら Web から実行できる。[MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 4章）
 - API・検査の順・文言・検証は [MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)。

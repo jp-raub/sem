@@ -18,7 +18,6 @@
   'status-unreadable': '前回の適用の記録を読めません。',
   'backup-not-configured': 'バックアップ先（SEM_BACKUP_DIRECTORY）が設定されていません。',
   'backup-unavailable': 'バックアップ先を使用できません。',
-  'pre-migrate-limit': '適用前バックアップ（pre-migrate-*）が上限の3件に達しています。',
   space: '空き容量が足りません。',
   downgrade: 'このデータベースは新しい版で更新済みです。この版のアプリでは使えません。',
   'unknown-history': 'データベースの更新履歴がこの版と一致しません。',
