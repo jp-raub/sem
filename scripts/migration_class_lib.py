@@ -32,7 +32,7 @@ OP_KIND = {
 KNOWN_OPS = set(OP_KIND) | {'AddColumn', 'Sql', 'AddCheckConstraint', 'DropCheckConstraint'}
 # これ以前の ID は manual 固定（自動適用の方針を変える前の既存分）
 FROZEN_MANUAL_LAST = '20261209172009_AddMailSettings'
-AUTH_TABLE = re.compile(r'\b(?:table|name):\s*"(AspNet\w*)"')  # 変更対象としての認証表（principalTable＝参照だけは含めない）
+AUTH_TABLE = re.compile(r'\b(?:table|name)\s*:\s*"(AspNet\w*)"', re.I)  # 変更対象としての認証表（principalTable＝参照だけは含めない）
 OP_CALL = re.compile(r'\bmigrationBuilder\s*\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(')  # 型引数は入れ子も可（丸括弧を含むものは認識しない）
 BUILDER = re.compile(r'\bmigrationBuilder\b')
 # コメントと文字列／文字リテラル（raw・逐語・補間を含む）を左から順に切り分ける
@@ -41,7 +41,10 @@ UP_SIGNATURE = re.compile(r'protected\s+override\s+void\s+Up\s*\(')
 DOWN_SIGNATURE = re.compile(r'protected\s+override\s+void\s+Down\s*\(')
 # 引数まで確かめる許可の操作 → 変更先の表名を渡す引数（素の文字列リテラルでなければ、認証表かを判定できない）
 TARGET_ARG = {'CreateTable': 'name', 'AddColumn': 'table', 'CreateIndex': 'table', 'AddCheckConstraint': 'table', 'DropCheckConstraint': 'table'}
-IN_LIST = re.compile(r"IN\s*\(([^)]*)\)")
+# CHECK の SQL：文字列リテラルはそのまま、値がリテラルだけの IN (...) は一覧として取り出す
+SQL_VALUE = r"(?:'(?:[^']|'')*'|-?\d+)"
+SQL_IN_LIST = re.compile(r"(?P<literal>'(?:[^']|'')*')|\bIN\s*\(\s*(?P<values>" + SQL_VALUE + r"(?:\s*,\s*" + SQL_VALUE + r")*)\s*\)", re.I)
+SQL_TOKEN = re.compile(r"""\x00|'(?:[^']|'')*'|"[^"]*"|\w+|[^\s\w]""")
 
 
 def strip_comments(text):
@@ -107,8 +110,18 @@ def unreadable_args(op, block):
 
 
 def arg(block, key):
-    m = re.search(r'\b' + key + r':\s*"((?:[^"\\]|\\.)*)"', block)
+    m = re.search(r'\b' + key + r'\s*:\s*"((?:[^"\\]|\\.)*)"', block)
     return m.group(1) if m else None
+
+
+def has_default(value):
+    """既定値の指定が実質 NULL でないこと（null・default・SQL の NULL は既定値なしと扱う）。"""
+    return value is not None and not re.search(r'\b(?:null|default)\b', mask_strings(value)) and value.strip('"() ').upper() != 'NULL'
+
+
+def mentions_call(source, name):
+    """C# のコード（コメントと文字列を除く）に name( が現れるか。"""
+    return re.search(r'\b' + name + r'\s*\(', mask_strings(strip_comments(source))) is not None
 
 
 def analyze_up(up_source, down_source=''):
@@ -144,16 +157,17 @@ def analyze_up(up_source, down_source=''):
         kinds.add('raw-sql')
         banned.add('PRAGMA')
     for block in call_blocks(up, 'AddColumn'):
-        if re.search(r'nullable:\s*true', block):
+        named = dict(split_args(block))
+        if named.get('nullable') == 'true':
             kinds.add('add-nullable-column')
-        elif re.search(r'defaultValue(?:Sql)?:', block):
+        elif has_default(named.get('defaultValue')) or has_default(named.get('defaultValueSql')):
             kinds.add('add-defaulted-column')
         else:
             kinds.add('add-required-column')
     created = {arg(b, 'name') for b in call_blocks(up, 'CreateTable')}
     # 既存の表への一意 index は実データで失敗しうる。kinds は create-index のまま、禁止側にだけ足す（既存の宣言と一致させる）
     for block in call_blocks(up, 'CreateIndex'):
-        if re.search(r'unique:\s*true', block) and arg(block, 'table') not in created:
+        if dict(split_args(block)).get('unique') == 'true' and arg(block, 'table') not in created:
             banned.add('CreateIndex(unique・既存の表)')
     added_scope = created | {arg(b, 'table') for b in call_blocks(up, 'AddColumn')}
     drops = {(arg(b, 'name'), arg(b, 'table')): b for b in call_blocks(up, 'DropCheckConstraint')}
@@ -189,18 +203,55 @@ def analyze_up(up_source, down_source=''):
     return {'kinds': sorted(kinds), 'rebuildTables': sorted(rebuild), 'authSafe': not auth, 'authTables': auth, 'banned': sorted(banned)}
 
 
+def check_sql(block):
+    """AddCheckConstraint の sql を、(IN の一覧を伏せた骨格, 一覧の値の集合の列) にする。1つの文字列リテラルでなければ None。"""
+    literal = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', dict(split_args(block)).get('sql', ''))
+    if not literal:
+        return None
+    lists = []
+
+    def blank(m):
+        if m.group('literal'):
+            return m.group(0)
+        lists.append(set(re.findall(SQL_VALUE, m.group('values'))))
+        return ' \x00 '
+
+    return SQL_IN_LIST.sub(blank, re.sub(r'\\(.)', r'\1', literal.group(1))), lists
+
+
+def only_positive(skeleton):
+    """全ての IN が「列 IN (…)」の形で、AND・OR・括弧だけを通って条件になること（否定・比較・CASE・関数の中は不可）。"""
+    tokens = [None] + [t.upper() for t in SQL_TOKEN.findall(skeleton)] + [None]
+    before, after = (None, '(', 'AND', 'OR'), (None, ')', 'AND', 'OR')
+    opened = []
+    for i, token in enumerate(tokens[1:-1], 1):
+        if token == '(':
+            opened.append((i, False))
+        elif token == ')':
+            if not opened:
+                return False
+            start, has_list = opened.pop()
+            if has_list and (tokens[start - 1] not in before or tokens[i + 1] not in after):
+                return False
+        elif token == '\x00':
+            if tokens[i - 1] in (None, 'NOT', ')') or tokens[i - 2] not in before or tokens[i + 1] not in after:
+                return False
+            opened = [(start, True) for start, _ in opened]
+    return not opened
+
+
 def widened(add_block, down_source, key):
-    """新しい許可値（IN (...)）が旧（Down 側で復元される定義）の上位集合か。判定不能は False。"""
-    new = IN_LIST.search(arg(add_block, 'sql') or '')
-    old_sql = None
+    """新しい CHECK が、旧（Down 側で復元される定義）の IN の一覧を広げただけか。判定不能は False。"""
+    old_block = None
     for b in call_blocks(strip_comments(down_source), 'AddCheckConstraint'):
         if (arg(b, 'name'), arg(b, 'table')) == key:
-            old_sql = arg(b, 'sql')
-    old = IN_LIST.search(old_sql or '')
-    if not new or not old:
+            old_block = b
+    if None in key or old_block is None:
         return False
-    vals = lambda m: {v.strip() for v in m.group(1).split(',') if v.strip()}
-    return vals(old) <= vals(new)
+    new, old = check_sql(add_block), check_sql(old_block)
+    if not new or not old or new[0] != old[0] or not new[1] or len(new[1]) != len(old[1]):
+        return False
+    return only_positive(new[0]) and all(o <= n for o, n in zip(old[1], new[1]))
 
 
 def migration_path(mid):
@@ -412,6 +463,61 @@ def selftest():
     drop_t = 'migrationBuilder.DropTable(name: "T");'
     up, down = split_up_down('void H() { ' + ok_up + ' }\n' + sig.format('Down', ok_up) + sig.format('Up', drop_t))
     assert 'DropTable' in up and 'DropTable' not in down, (up, down)
+
+    # CHECK の拡大は、IN の一覧を伏せた残りが同一で、全ての一覧が上位集合で、否定などを通らない場合だけ
+    def chk_sql(sql):
+        return 'migrationBuilder.AddCheckConstraint(name: "CK", table: "T", sql: ' + sql + ');'
+
+    def widen_kinds(old, new, quote=True):
+        q = json.dumps if quote else str
+        return analyze_up(drop + chk_sql(q(new)), drop + chk_sql(q(old)))
+
+    not_widening = {
+        '2つ目の一覧の縮小': ("R IN (0,1) AND C IN ('seconds','minutes')", "R IN (0,1,2) AND C IN ('seconds')"),
+        '条件の追加': ("K IN ('A','B')", "K IN ('A','B','C') AND N > 0"),
+        'NOT IN': ("K NOT IN ('A','B')", "K NOT IN ('A','B','C')"),
+        '小文字の not in': ("K not in ('A')", "K not in ('A','B')"),
+        '列の入れ替え': ("K IN ('A','B')", "Other IN ('A','B')"),
+        'NOT で囲む': ("NOT (K IN ('A'))", "NOT (K IN ('A','B'))"),
+        'IN の結果を比較': ("(K IN ('A')) = 0", "(K IN ('A','B')) = 0"),
+        '比較が先行': ("0 = (K IN ('A'))", "0 = (K IN ('A','B'))"),
+        'CASE の中': ("CASE WHEN K IN ('A') THEN 0 ELSE 1 END", "CASE WHEN K IN ('A','B') THEN 0 ELSE 1 END"),
+        '関数の引数': ("abs(K IN ('A'))", "abs(K IN ('A','B'))"),
+        '文字列内の IN': ("K = 'IN (1)'", "K = 'IN (1,2)'"),
+        '副問合せ': ("K IN (SELECT A FROM U)", "K IN (SELECT A, B FROM U)"),
+    }
+    for label, (old, new) in not_widening.items():
+        a = widen_kinds(old, new)
+        assert a['kinds'] == ['check-change'] and classify(a) == 'manual', (label, a)
+    named = 'migrationBuilder.{}CheckConstraint(name: {}, table: "T"{});'
+    a = analyze_up(named.format('Drop', 'A', '') + named.format('Add', 'B', ', sql: "K IN (1,2)"'),
+                   named.format('Add', 'A', ', sql: "K IN (1)"'))
+    assert classify(a) == 'manual', ('制約名が定数', a)
+    a = widen_kinds('"K IN (\'A\')"', '"K IN (\'A\',\'B\')" + " AND N > 0"', quote=False)
+    assert a['kinds'] == ['check-change'], ('連結した sql', a)
+    for old, new in [("\"S\" IN ('A') AND \"V\">0", "\"S\" IN ('A','B') AND \"V\">0"),
+                     ("R IN (0,1) AND C IN ('s')", "R IN (0,1,2) AND C IN ('s','m')"),
+                     ("X IS NOT NULL AND (K IN ('A') OR (N IN (1) AND M > 0))", "X IS NOT NULL AND (K IN ('A','B') OR (N IN (1,2) AND M > 0))")]:
+        a = widen_kinds(old, new)
+        assert a['kinds'] == ['check-widen-rebuild'] and classify(a) == 'auto', (old, a)
+    # 認証表は `table :` でも大文字小文字が違っても検出する
+    for up in [auth_up.replace('table:', 'table :'), auth_up.replace('AspNetUsers', 'aspnetusers')]:
+        a = analyze_up(up)
+        assert not a['authSafe'] and classify(a) == 'manual', (up, a)
+    a = analyze_up(uq_existing.replace('unique:', 'unique :'))
+    assert 'CreateIndex(unique・既存の表)' in a['banned'] and classify(a) == 'manual', a
+    # NOT NULL で実質の既定値が無い列は auto にしない（文字列の中の語は見ない）
+    for extra in ['nullable: false, defaultValue: null', 'nullable : false, defaultValue : (string)null',
+                  'nullable: false, defaultValue: default', 'nullable: false, defaultValueSql: "NULL"',
+                  'nullable: false, comment: "nullable: true"', 'nullable: false, comment: "defaultValue: 0"']:
+        a = analyze_up('migrationBuilder.AddColumn<string>(name: "X", table: "T", ' + extra + ');')
+        assert a['kinds'] == ['add-required-column'] and classify(a) == 'manual', (extra, a)
+    for extra in ['nullable : true', 'nullable: false, defaultValue: ""', 'nullable: false, defaultValueSql: "0"']:
+        assert classify(analyze_up('migrationBuilder.AddColumn<string>(name: "X", table: "T", ' + extra + ');')) == 'auto', extra
+    # 呼び出しの存在確認はコメントと文字列を数えない
+    assert mentions_call('x.ApplyPreMigrate(a);', 'ApplyPreMigrate')
+    for text in ['// ApplyPreMigrate(a)', '/* ApplyPreMigrate( */', 'var s = "ApplyPreMigrate(";', 'NoApplyPreMigrate(a);']:
+        assert not mentions_call(text, 'ApplyPreMigrate'), text
 
 
 if __name__ == '__main__':

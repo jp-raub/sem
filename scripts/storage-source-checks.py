@@ -123,7 +123,7 @@ frozen_ids = [i for i in ids if i <= mcl.FROZEN_MANUAL_LAST]
 candidates = [e['id'] for e in ledger['migrations'] if e.get('autoCandidate') and e['id'] <= mcl.FROZEN_MANUAL_LAST]
 assert candidates == frozen_ids[frozen_ids.index(next(i for i in frozen_ids if i.endswith('_AddNotificationPreferences'))):] and len(candidates) == 6  # 既存分の auto候補の記録（区分は変えない）
 if any(e['class'] == 'auto' for e in ledger['migrations']):  # 適用前バックアップの保持が入るまで auto を登録させない
-    assert 'ApplyPreMigrate(' in (root / 'src/Sem.Hosting/BackupRetention.cs').read_text(), 'auto の migration は適用前バックアップの保持の後に登録する'
+    assert mcl.mentions_call((root / 'src/Sem.Hosting/BackupRetention.cs').read_text(), 'ApplyPreMigrate'), 'auto の migration は適用前バックアップの保持の後に登録する'
 assert mcl.LEDGER.relative_to(root).as_posix() == 'src/Sem.Hosting/migration-classes.json'
 assert 'migration-classes' not in (root / 'src/Sem.Web/Program.cs').read_text()  # 起動経路は台帳を直接読まない（起動統合 PR③ も MigrationApplier の埋め込みの台帳だけを使う）
 assert '<EmbeddedResource Include="migration-classes.json" LogicalName="Sem.Hosting.migration-classes.json" />' in (root / 'src/Sem.Hosting/Sem.Hosting.csproj').read_text()  # 実行時は埋め込みリソースとして MigrationApplier（PR②）が読む
