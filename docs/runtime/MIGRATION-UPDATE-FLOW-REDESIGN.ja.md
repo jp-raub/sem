@@ -32,7 +32,7 @@
 - 適用コアの自動適用条件（元の設計2.2の A1〜A7）は変えない。
 - **分類の方針だけ変える**：これから追加する migration は、静的検査が許す追加系だけなら `auto` で登録する。許す種類は `scripts/migration_class_lib.py` の `AUTO_KINDS`（表の追加、NULL可・既定値ありの列の追加、index、CHECK の追加・拡大）。
 - 静的検査は「禁止を見つける」方式から**許す操作の一覧**方式に変える（一覧にない操作は `manual`。現行は `RenameIndex`・`AlterTable` などを見落とす）。同じ migration で作る表以外への一意 index は、実データで失敗しうるので `manual`。それ以外（削除・名前変更・データ変換・生SQLなど）は `manual`。
-- 既存49件は `manual` のまま。`scripts/storage-source-checks.py` の「全件 manual」（と `autoCandidate` が6件という表明）を「既存49件は manual、以後は検査結果と一致」に変える。`/sem-migration` の手順も合わせる。
+- 既存49件は `manual` のまま。`scripts/storage-source-checks.py` の「全件 manual」（と `autoCandidate` が6件という表明）を「既存49件は manual、以後の `auto` は検査が許す場合だけ（慎重を期して `manual` にするのは可）」に変える。`/sem-migration` の手順も合わせる。
 - 適用が実データで失敗した場合は、現行どおり原DBを変えずに `failed` となり、保留画面に出る（`sem-cd` 配下での扱いは5章）。
 - 注意：自動適用された後は、旧イメージへそのまま戻せない。戻すには適用前バックアップ `pre-migrate-*` の復元が要る（現行の手順）。適用前バックアップの保持は 3.1 で変える。
 
@@ -58,7 +58,7 @@
 - `FirstSetupGate` を共用し、ログの行の名前を引数にする：`SEM_MAINTENANCE_CODE code=… generation=… expiresInMinutes=30`。形式・期限・試行制限・再発行の制限・セッションの期限（無操作15分・絶対60分）は初回設定と同じ。
 - コードを出すのは、メンテナンスホストが `held`・`failed`・`refused` で生存を始めたときと、画面の「新しいコードを発行」。自動適用中・起動時の判定中は出さない。
 - コードのセッションは DB を読まずに確かめる。そのため、認証の表が変わる migration（`authSafe=false`）でも使える。CSRF などの保護は現行どおり製品の鍵を使うので、鍵が読めない場合は CLI だけ。
-- コードのセッションに限り Web 実行を許すのは、止めている理由が「台帳にある未適用分が認証の表に触れる」だけの場合。中断（`interrupted`）と台帳の不一致（`ledger-mismatch`）は、現行どおり CLI だけ。
+- コードのセッションに限り Web 実行を許すのは、止めている理由が「台帳にある未適用分が認証の表に触れる」だけの場合。中断（`interrupted`）と台帳の不一致（`ledger-mismatch`）は、コードのセッションでは CLI だけ。管理者の Cookie の経路は変えない（復旧後の中断は、現行どおり Web から実行できる）。
 - 適用の条件は現行のまま：Origin 完全一致、CSRF、確認語、未適用一覧の digest、試行回数の上限（2回）、単一実行器。
 - 適用中は、実行を受け付けたコードのセッションだけに進捗を見せる（Cookie の経路と同じ扱い）。
 - 監査の `ActorId` は固定の識別子 `maintenance-code`（個人は特定しない）。コードで実行できるのは、そのイメージに入っている未適用分だけで、任意の変更はできない。
