@@ -104,7 +104,8 @@ W2（設計 4.2）：ログイン Cookie（`__Host-SEM-Auth`）を製品と同�
 ### 7.2 セッションでできること
 
 - 確認は DB を読まない。`GET /api/maintenance/migrations`・`GET /api/maintenance/csrf`・`POST …/runs` と保留画面を使える。CSRF トークンはこのセッションに束縛する（管理者 Cookie のトークンとは互いに使えない）。
-- 管理者のログイン Cookie が有効なら、そちらを優先する（Cookie の経路の動きは変えない）。コードのセッションは、Cookie で管理者と確かめられないときだけ使う。両方を持つ場合の `blocked` は Cookie の経路のもの（`authSafe=false` は `auth-unsafe`）。
+- 管理者のログイン Cookie とコードのセッションの両方が有効な要求は、いまの判定で止められていない方の識別を使う（どちらも止まる・どちらも止まらないときは Cookie）。`authSafe=false` はコードのセッション（監査は `maintenance-code`）、中断などは Cookie になる。CSRF の発行・状態・実行は同じ選び方を通る。片方だけ有効ならそれを使う。適用中は、実行を受け付けた方にだけ進捗を見せる。
+- 判定が変わって選ばれる識別が替わると、前に得た CSRF トークンは 400 `csrf` になる（取り直せば通る）。
 - 同じ名前のコードの Cookie が2つ以上ある要求は、セッションなしにする。
 - 未適用分が認証の表に触れる（`authSafe=false`）場合も、台帳がこの版と一致していれば実行できる。中断（`interrupted`）・台帳の不一致（`ledger-mismatch`）・状態の読取不能（`status-unreadable`）・作業領域の残り（`staging-present`）は `blocked=cli-only`（後の2つは中断した適用を隠しうるため）。拒否・バックアップ先なし・試行上限などは管理者 Cookie と同じ。
 - 実行の条件（Origin・CSRF・確認語・`pendingDigest`・試行2回・単一実行器）は同じ。適用中は、実行を受け付けたコードのセッションにだけ進捗を見せる（成功の直後、ホストが止まるまでの間も、本人は `run.state=applied` を読める。Cookie の経路も同じ）。監査の `ActorId` は固定の `maintenance-code`。

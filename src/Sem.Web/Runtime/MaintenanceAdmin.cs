@@ -161,18 +161,27 @@ internal sealed partial class MaintenanceAdmin(MigrationStartup startup, Mainten
     bool SameOrigin(HttpRequest r) =>
         r.IsHttps && string.Equals("https://" + r.Host.ToUriComponent(), product.Authentication.PublicOrigin, StringComparison.OrdinalIgnoreCase);
 
-    // ログインCookie（W2）の確認を先にし、管理者でないときだけ起動ログのコードのセッション（DBを読まない）を使う（Cookie の経路の動きは変えない）。
+    // ログインCookie（W2）と起動ログのコードのセッション（DBを読まない）のうち、この要求で使う識別を決める。片方だけ有効ならそれ。
+    // 両方有効なら、いまの判定で止められていない方（どちらも止まる・どちらも止まらないときは Cookie）。CSRF の発行・状態・実行は全てこの選び方を通る。
     async Task<(Access, Admin?)> CheckAsync(HttpContext c)
     {
         var cookie = await CheckCookieAsync(c);
-        if (cookie.Item1 == Access.Admin) return cookie;
-        var (codeAccess, code) = CheckCode(c);
+        var cookieUser = c.User;
+        var (codeAccess, code) = CheckCode(c); // 通ると c.User をコードのセッションの識別にする
         if (codeAccess != Access.Admin) return cookie;
+        var admin = cookie.Item1 == Access.Admin ? cookie.Item2 : null;
+        var s = admin is null ? null : web.Status();
         lock (gate) {
-            // 適用中は、実行を受け付けたコードのセッションだけを通す（Cookie の経路と同じ扱い）。
-            if (state.Status != MigrationStartup.Applying || IsRunner(code!.UserId, code.SessionHash)) return (Access.Admin, code);
+            if (state.Status == MigrationStartup.Applying) {
+                // 適用中は、実行を受け付けた本人だけを通す（どちらの識別でも）。
+                if (IsRunner(code!.UserId, code.SessionHash)) return (Access.Admin, code);
+                if (admin is null || !IsRunner(admin.UserId, admin.SessionHash)) return (Access.Unavailable, null);
+            } else if (admin is null || Blocked(assessment, s, state.Status, admin.ByCode) is not null && Blocked(assessment, s, state.Status, code!.ByCode) is null) {
+                return (Access.Admin, code);
+            }
         }
-        return (Access.Unavailable, null);
+        c.User = cookieUser;
+        return cookie;
     }
 
     // 実行を受け付けた本人か（gate の中で呼ぶ）。成功の直後は、ホストが止まるまでの間も本人には結果（applied）を読ませる。

@@ -143,6 +143,11 @@ static partial class MigrationApplierChecks
             Check(await Post(h, null, RunBody(Op(), digest, "適用する"), codeCsrf, session) is { Status: 400, Code: "confirm" }, "コード：実行も確認語");
             Check(Original(l) == before && PreMigrates(l).Length == 0, "コード：受け付けなかった要求は何も変えない");
 
+            // 両方の Cookie で、どちらも止まらない：管理者の Cookie の識別を使う（CSRF も同じ識別）。
+            Check(await Post(h, admin, RunBody(Op(), new string('0', 64), word), adminCsrf, session) is { Status: 409, Code: "stale" }, "両方の Cookie：どちらも止まらないときは管理者の CSRF が通る");
+            Check(await Post(h, admin, RunBody(Op(), digest, word), codeCsrf, session) is { Status: 400, Code: "csrf" }, "両方の Cookie：どちらも止まらないときはコードの CSRF は通らない");
+            Check(Original(l) == before && PreMigrates(l).Length == 0, "両方の Cookie：受け付けなかった要求は何も変えない");
+
             // CodeRun・CodeApplyingOnlyRunner
             var run = await Post(h, null, RunBody(Op(), digest, word), codeCsrf, session);
             Check(run.Status == 202 && Str(run.Json, "state") == "queued", "CodeRun：コードのセッションの実行は 202");
@@ -161,15 +166,25 @@ static partial class MigrationApplierChecks
         {
             var l = New("code-authunsafe"); AddWebUsers(l);
             var ledger = new MigrationLedger(Embedded.Migrations.Select((m, i) => i == Embedded.Migrations.Count - 1 ? m with { AuthSafe = false } : m).ToList());
-            var (h, log) = await StartCodeWeb(l, ledger);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var (h, log) = await StartCodeWeb(l, ledger, async s => { if (s == "backup") await release.Task; });
             await using var _ = h;
             var admin = Cookie(l, "web-admin");
             Check(Str(await Status(h, admin), "blocked") == "auth-unsafe", "CodeAuthUnsafe：管理者 Cookie は auth-unsafe");
             var session = await CodeSession(h, log);
             var v = await Status(h, null, session);
             Check(Str(v, "blocked") == "" && v.GetProperty("runnable").GetBoolean(), "CodeAuthUnsafe：コードのセッションは実行できる");
-            Check((await Post(h, null, RunBody(Op(), digest, word), await Csrf(h, null, session), session)).Status == 202, "CodeAuthUnsafe：実行は 202");
-            Check(await Finished(h) && Applied(l.Db).SequenceEqual(Known) && CodeAudits(l) == 1, "CodeAuthUnsafe：適用済み");
+            var both = await Status(h, admin, session);
+            Check(Str(both, "blocked") == "" && both.GetProperty("runnable").GetBoolean(), "両方の Cookie：authSafe=false はコードの識別を使い実行できる");
+            var adminCsrf = await Csrf(h, admin);
+            Check(await Post(h, admin, RunBody(Op(), digest, word), adminCsrf, session) is { Status: 400, Code: "csrf" }, "両方の Cookie：authSafe=false では管理者だけで得た CSRF は通らない");
+            var bothCsrf = await Csrf(h, admin, session);
+            Check((await Post(h, admin, RunBody(Op(), digest, word), bothCsrf, session)).Status == 202, "両方の Cookie：authSafe=false の実行は 202");
+            await Until(h, admin, j => Str(j, "state") == "applying", "適用中（両方の Cookie）", session);
+            Check((await h.Send(HttpMethod.Get, MaintenanceAdmin.StatusRoute, admin)).Status == 503, "両方の Cookie：実行者はコードのセッションなので、管理者 Cookie だけでは 503");
+            release.SetResult();
+            Check(await SeesApplied(h, admin, session), "両方の Cookie：実行者は結果を読める");
+            Check(await Finished(h) && Applied(l.Db).SequenceEqual(Known) && CodeAudits(l) == 1, "両方の Cookie：authSafe=false を適用し、監査は maintenance-code");
             CodeNoLeak(h, log, l, "CodeNoLeak authSafe=false");
         }
 
@@ -188,6 +203,8 @@ static partial class MigrationApplierChecks
             var admin = Cookie(l, "web-admin");
             var both = await Status(h, admin, session);
             Check(Str(both, "blocked") == "" && both.GetProperty("runnable").GetBoolean(), "両方の Cookie：中断でも管理者の経路が優先し実行できる");
+            var codeOnly = await Csrf(h, null, session);
+            Check(await Post(h, admin, RunBody(Op(), digest, word), codeOnly, session) is { Status: 400, Code: "csrf" }, "両方の Cookie：中断ではコードだけで得た CSRF は通らない");
             Check((await Post(h, admin, RunBody(Op(), digest, word), await Csrf(h, admin, session), session)).Status == 202, "両方の Cookie：実行は 202");
             Check(await Finished(h) && Applied(l.Db).SequenceEqual(Known) && CodeAudits(l) == 0
                 && Scalar(l.Db, "SELECT COUNT(*) FROM Audits WHERE Action='MigrationApplied' AND ActorId='web-admin'") == 1, "両方の Cookie：監査の ActorId は管理者");
@@ -200,6 +217,7 @@ static partial class MigrationApplierChecks
             var session = await CodeSession(h, log);
             var v = await Status(h, null, session);
             Check(Str(v, "reason") == "ledger-mismatch" && Str(v, "blocked") == "cli-only" && !v.GetProperty("runnable").GetBoolean(), "CodeLedgerMismatch：コードのセッションは cli-only");
+            Check(Str(await Status(h, Cookie(l, "web-admin"), session), "blocked") == "auth-unsafe", "両方の Cookie：どちらも止まるときは管理者の Cookie の理由");
             Check(await Post(h, null, RunBody(Op(), digest, word), await Csrf(h, null, session), session) is { Status: 409, Code: "blocked" } && PreMigrates(l).Length == 0, "CodeLedgerMismatch：実行は 409 blocked");
         }
         {
