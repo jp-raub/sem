@@ -59,6 +59,11 @@ static class FirstSetupMailChecks
             await VerifyTokens();
             await SessionTime();
             await SessionEndDuringSend();
+            await ResaveDuringSend();
+            await AdminDuringResave();
+            await SameOperationDifferentInput();
+            await SessionEndWhileReadingBody();
+            await VerifiedIsCopy();
             await AdminBundle();
             await AdminBundleExisting();
             await AdminBundleRollback();
@@ -127,6 +132,7 @@ static class FirstSetupMailChecks
         public FakeSmtpServer Smtp = null!;
         public FirstSetupMail Held = null!;               // ホストが持つ③の保持（routes の口から取り出す）
         public Func<Task>? Resolving;                     // 名前解決の直前（送信中の保持・割り込みの模擬）
+        public Func<Task>? ReadingBody;                   // ③の本文を読み始める直前（境界の検査の後。割り込みの模擬）
         public int Port;
         public string Auth = "", Csrf = "";
         readonly HttpClient http = new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
@@ -194,6 +200,36 @@ static class FirstSetupMailChecks
         }
     }
 
+    /// <summary>最初の読取の前に待つ本文。</summary>
+    sealed class HeldBody(Stream inner, Func<Task> wait) : Stream
+    {
+        bool waited;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (!waited) { waited = true; await wait(); }
+            return await inner.ReadAsync(buffer, ct);
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>以後の割り込み口を1回分だけ止める。戻り値は「到達」と「解放」。</summary>
+    static (Task Reached, Action Release) Hold(Action<Func<Task>> set)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        set(async () => { reached.TrySetResult(); await release.Task; });
+        return (reached.Task.WaitAsync(TimeSpan.FromSeconds(30)), () => release.TrySetResult());
+    }
+
     static string Settings(string? op = null, string host = SmtpHost, object? port = null, string? username = SmtpUser, string? password = SmtpPassword, string recipient = Recipient) =>
         JsonSerializer.Serialize(new { operationId = op ?? Op(), host, port = port ?? 587, security = "starttls", username = username ?? "", password = password ?? "", fromAddress = From, fromDisplayName = "SEM 合成", recipient });
 
@@ -225,7 +261,13 @@ static class FirstSetupMailChecks
         var err = TextWriter.Synchronized(r.Err);
         r.Task = Task.Run(() => FirstSetupHost.RunStartupAsync(["--urls", $"http://127.0.0.1:{r.Port}"], startup,
             () => stageB ? startup.PlanAfterMigrationAsync() : startup.PlanBeforeMigrationAsync(), p => new { schema = 1, probe = p }, err, r.Stop.Token,
-            routes: (app, _) => r.Held = app.Services.GetRequiredService<FirstSetupMail>(), mailProbe: hooks));
+            routes: (app, _) => {
+                r.Held = app.Services.GetRequiredService<FirstSetupMail>();
+                app.Use(async (c, next) => {
+                    if (r.ReadingBody is { } wait && c.Request.Path == FirstSetupHost.MailRoute) c.Request.Body = new HeldBody(c.Request.Body, wait);
+                    await next(c);
+                });
+            }, mailProbe: hooks));
         for (var n = 0; ; n++) {
             if (r.Task.IsCompleted) throw new Exception("first-setup-mail: 初期化待ちホストが終了しました");
             if (r.Err.ToString().Contains("SEM_SETUP_CODE code=", StringComparison.Ordinal)) break;
@@ -485,6 +527,90 @@ static class FirstSetupMailChecks
         Check(Is(await r.Verify(token), 400, Verification), "そのリンクは新しいセッションでも無効");
         r.Clock.Advance(FirstSetupMail.SendInterval);
         Check(Is(await r.Save(op), 200, Accepted) && r.Smtp.Messages.Count == 2, "直前の結果の記憶も捨てる（同じ operationId は新しい送信）");
+    }
+
+    // ---- 保存し直しは送信の開始で前のリンクと確認済みを捨てる -----------------------------------------------------------
+
+    static async Task ResaveDuringSend()
+    {
+        var l = await NewStageB("resave-send");
+        await using var r = await Start(l);
+        Check(Is(await r.Save(), 200, Accepted), "送信");
+        var old = r.LastToken();
+        r.Clock.Advance(FirstSetupMail.SendInterval);
+        var (reached, release) = Hold(f => r.Resolving = f);
+        var pending = r.Save();
+        await reached;
+        Check(Is(await r.Verify(old), 400, Verification) && r.Held.Stage == "mail" && r.Held.Verified is null, "保存し直しの送信中は前のリンクを受け付けない");
+        release();
+        Check(Is(await pending, 200, Accepted), "送信は成功");
+        r.Resolving = null;
+        Check(Is(await r.Verify(r.LastToken()), 200, VerifiedBody), "新しいリンクで確認");
+        r.Clock.Advance(FirstSetupMail.SendInterval);
+        (reached, release) = Hold(f => r.Resolving = f);
+        pending = r.Save();
+        await reached;
+        Check(r.Held.Verified is null && r.Held.Stage == "mail", "確認済みの後の保存し直しは、送信の開始で確認済みが消える");
+        release();
+        Check(Is(await pending, 200, Accepted), "送信は成功");
+    }
+
+    static async Task AdminDuringResave()
+    {
+        var l = await NewStageB("admin-during-resave");
+        await using var r = await Start(l);
+        await VerifiedRun(r);
+        r.Clock.Advance(FirstSetupMail.SendInterval);
+        var (reached, release) = Hold(f => r.Resolving = f);
+        var pending = r.Save(recipient: "another-fsm@example.invalid");
+        await reached;
+        var admin = await r.Admin(Email("during"));
+        release(); // ④でホストを止める前に、処理中の③を終わらせる
+        Check(admin.Status == 200 && admin.Body.StartsWith("{\"stage\":\"handoff\"", StringComparison.Ordinal), "保存し直しの送信中の④は、前の確認済みの設定を使わない");
+        await pending;
+        var s = await Read(l);
+        Check(s.Revisions.Length == 0 && s.State is null && s.Audits.Length == 0 && r.Mail.Sent.Count == 0, "古い設定は有効化せず、その設定で送らない");
+    }
+
+    static async Task SameOperationDifferentInput()
+    {
+        var l = await NewStageB("same-operation");
+        await using var r = await Start(l);
+        var op = Op();
+        Check(Is(await r.Save(op), 200, Accepted), "送信");
+        Check(Is(await r.Verify(r.LastToken()), 200, VerifiedBody), "確認");
+        Check(Is(await r.Save(op, recipient: "another-fsm@example.invalid"), 429, "{\"code\":\"rate-limited\"}") && r.Held.Stage == "verified", "同じ operationId でも内容が違えば直前の結果を返さない（新しい保存として間隔の制限を受ける）");
+        r.Clock.Advance(FirstSetupMail.SendInterval);
+        Check(Is(await r.Save(op, recipient: "another-fsm@example.invalid"), 200, Accepted) && r.Smtp.Messages.Count == 2 && r.Held.Stage == "mail-sent-verify" &&
+            r.LastMessage().To.Mailboxes.Single().Address == "another-fsm@example.invalid", "宛先が違えば新しい送信になり、確認済みは消える");
+        r.Clock.Advance(FirstSetupMail.SendInterval);
+        Check(Is(await r.Save(op, recipient: "another-fsm@example.invalid", password: "changed-synthetic"), 200, Accepted) && r.Smtp.Messages.Count == 3, "パスワードだけが違っても新しい送信");
+        Check(Is(await r.Save(op, recipient: "another-fsm@example.invalid", password: "changed-synthetic"), 200, Accepted) && r.Smtp.Messages.Count == 3, "同じ内容の再送は直前の結果");
+    }
+
+    static async Task SessionEndWhileReadingBody()
+    {
+        var l = await NewStageB("reading-body");
+        await using var r = await Start(l);
+        var (reached, release) = Hold(f => r.ReadingBody = f);
+        var pending = r.Save();
+        await reached;
+        r.Clock.Advance(FirstSetupGate.SessionIdle);
+        release();
+        Check(Is(await pending, 403, "{\"code\":\"session\"}"), "本文を読む間にセッションが終われば 403 session");
+        Check(r.Smtp.Connections == 0 && r.Held.Stage == "mail" && MailLines(r).Length == 0, "送信も保持もしない");
+    }
+
+    static async Task VerifiedIsCopy()
+    {
+        var l = await NewStageB("copy");
+        await using var r = await Start(l);
+        await VerifiedRun(r);
+        var activation = r.Held.Verified!;
+        Array.Clear(r.Held.Verified!.ProtectedPassword!);
+        Check(Unprotect(l, r.Held.Verified!.ProtectedPassword!) == SmtpPassword, "返した値を書き換えても保持は変わらない");
+        r.Held.Clear();
+        Check(Unprotect(l, activation.ProtectedPassword!) == SmtpPassword, "保持を捨てても、④へ渡した保護済みパスワードは消えない");
     }
 
     // ---- ④の一括有効化 --------------------------------------------------------------------------------------------------

@@ -2297,14 +2297,26 @@ assert 'role="status"' in _fsv and 'role="alert"' in _fsv and '<script src="/ass
 # 初回設定のメール先行 PR②（FIRST-SETUP-MAIL-FIRST-DESIGN 4章）：③の保存・確認の経路と、④の一括有効化。
 assert all(w in _fsh for w in ('"/api/first-setup/mail"','"/api/first-setup/mail/verify"','MailBodyLimit = 8 * 1024','MailSettingsRules.ParseFirstSetup','gate.SessionEnded'))
 _fsm=(web/'Runtime/FirstSetupMail.cs').read_text(); _fss=(root/'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
+import re as _rh
+_re_mail_hooks=_rh.compile(r'SetupMailProbeHooks\??[^\n,]*?\)')  # 型名の後から引数列の終わりまで
 assert all(w in _fsm for w in ('SEM_SETUP_MAIL result=','SEM_SETUP_MAIL_VERIFIED','CreateMailProtector()','FixedTimeEquals'))
 assert all(w not in _fsm for w in ('.Message','Console.','ILogger','PrivilegedSetup'))  # 固定語だけ・例外本文を出さない・作成操作を持たない
 assert 'DisableAutomaticKeyGeneration()' in _fss and 'ConfiguredEmailSender.ProtectionPurpose' in _fss  # 製品の鍵で保護し、鍵は作らない
 assert 'PreviousRevisionId = null' in setup_operator and 'MailSettingsService.ActivatedAction' in setup_operator
 assert 'FirstSetupMailChecks.RunAsync' in (root/'tests/Sem.Hosting.Checks/Program.cs').read_text()
-for _src in (root/'src/Sem.Web').rglob('*.cs'):
-    assert 'SetupMailProbeHooks' not in _src.read_text() or _src.name in ('FirstSetupHost.cs','FirstSetupMail.cs'), _src  # 製品は差し込み口を渡さない
-assert 'mailProbe' not in program
+# 製品は差し込み口を作らず渡さない。型名は宣言・受け渡しの3ファイルだけに現れ、そこでは引数の型として（省略時 null）だけ。型名を書かない作り方（target-typed new・位置引数）は呼び出しの形で止める。
+_hook_files={root/'src/Sem.Authentication/Mail/SetupMailProbe.cs',web/'Runtime/FirstSetupHost.cs',web/'Runtime/FirstSetupMail.cs'}
+for _src in (root/'src').rglob('*.cs'):
+    if '/obj/' in str(_src) or '/bin/' in str(_src): continue
+    _t=_src.read_text()
+    assert 'SetupMailProbeHooks' not in _t or _src in _hook_files, _src
+    assert 'SetupMailProbe.SendAsync(' not in _t or _src==web/'Runtime/FirstSetupMail.cs', _src
+    assert 'new FirstSetupMail(' not in _t or _src==web/'Runtime/FirstSetupHost.cs', _src
+assert _re_mail_hooks.findall(_fsh)==['SetupMailProbeHooks? mailProbe = null)'] and _re_mail_hooks.findall(_fsm)==['SetupMailProbeHooks? probe = null)']
+assert _fsh.count('mailProbe')==3 and 'new FirstSetupMail(startup, error, mailProbe);' in _fsh and '<param name="mailProbe">' in _fsh  # 引数・説明・受け渡しだけ
+assert len(_rh.findall(r'\bprobe\b', _fsm))==2 and 'SetupMailProbe.SendAsync(input, mail, probe, ct)' in _fsm
+_calls=[_l.strip() for _l in program.splitlines() if 'FirstSetupHost.RunStartupAsync(' in _l]
+assert len(_calls)==2 and program.count('FirstSetupHost.RunStartupAsync(')==2 and all(_rh.search(r'FirstSetupHost\.RunStartupAsync\(args, firstSetup, \(\) => firstSetup\.Plan(Before|After)MigrationAsync\(\), p => RuntimeBuildInfo\.Current\.Payload\(p\), Console\.Error\)\) return', _l) for _l in _calls)  # 検査用の引数（stop・routes・mailProbe）を渡さない
 assert all(w in (root/'scripts/first-setup-browser.cjs').read_text() for w in ('SEM_FOCUSED_FIRST_SETUP','SEM_SETUP_CODE','busy-elsewhere','rate-limited' if False else '試行回数が多すぎます','SEM_SETUP_DONE','#setup-confirm'))  # 検査：コード（誤り・試行制限）→作成→管理者→通常起動→既存の初期設定への引き継ぎ
 # 更新の流れの見直し PR②：起動ログの一回限りコードで保留画面のAPIへ入る経路。DBを読まないセッション・固定の識別子・中断と台帳の不一致はCLIだけ・SEM_SETUP_WEB=disabled で出さない。
 _madcode=(web/'Runtime/MaintenanceAdmin.Code.cs').read_text(); _madc=_mad+_madcode

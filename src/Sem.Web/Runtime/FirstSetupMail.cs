@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Sem.Authentication.Mail;
 using Sem.Hosting;
@@ -11,8 +12,8 @@ namespace Sem.Web.Runtime;
 /// （④の管理者の作成が、確認済みの内容を同じトランザクションで有効化する）。
 /// <list type="bullet">
 /// <item>保持するのは、接続の設定（パスワードは製品の鍵で保護した値だけ）・確認トークンの SHA-256・期限・確認済みの印。平文のパスワードと宛先は送信の間だけ。</item>
-/// <item>送信は同時に1件、1分に1回・1プロセス10回まで。同じ <c>operationId</c> の再送は直前の結果を返す。</item>
-/// <item>トークンは256bit・一回限り・30分。保存し直すと前のリンクは無効（送信に失敗した場合は確認済みも消える）。</item>
+/// <item>送信は同時に1件、1分に1回・1プロセス10回まで。同じ <c>operationId</c>・同じ内容の再送は直前の結果を返す（内容が違えば新しい保存）。</item>
+/// <item>トークンは256bit・一回限り・30分。保存し直すと、送信の開始で前のリンクは無効になり、確認済みも消える。</item>
 /// <item>限定セッションが終われば <see cref="Clear"/> で全部捨てる（送信中だった結果も反映しない）。送信の回数は戻さない。</item>
 /// </list>
 /// 出力は固定語だけ：<c>SEM_SETUP_MAIL result=&lt;結果コード&gt;</c>・<c>SEM_SETUP_MAIL_VERIFIED</c>。ホスト・ユーザー名・パスワード・アドレス・トークン・例外本文は出さない。
@@ -28,7 +29,8 @@ internal sealed class FirstSetupMail(FirstSetupStartup startup, TextWriter log, 
     DateTimeOffset tokenExpires, lastSent;
     bool verified, sending;
     int sent, epoch; // epoch：Clear のたびに進める（送信中に保持を捨てたら、その結果を反映しない）
-    (string OperationId, FirstSetupStorage.Reply Reply)? last;
+    (string OperationId, byte[] Input, FirstSetupStorage.Reply Reply)? last; // Input：入力の MAC（平文もパスワードのハッシュも残さない）
+    readonly byte[] inputKey = RandomNumberGenerator.GetBytes(32);
 
     /// <summary>確認済みの内容（④が有効化する）。未確認なら null。保護済みパスワードは写しを返す（<see cref="Clear"/> で消されない）。</summary>
     public SetupMailActivation? Verified
@@ -45,9 +47,13 @@ internal sealed class FirstSetupMail(FirstSetupStartup startup, TextWriter log, 
     public async Task<FirstSetupStorage.Reply> SaveAndSendAsync(string operationId, SetupMailInput input, CancellationToken ct)
     {
         int started;
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(input);
+        var fingerprint = HMACSHA256.HashData(inputKey, serialized);
+        CryptographicOperations.ZeroMemory(serialized);
         lock (gate) {
             if (sending) return Code(StatusCodes.Status409Conflict, "busy");
-            if (last is { } previous && string.Equals(previous.OperationId, operationId, StringComparison.Ordinal)) return previous.Reply;
+            if (last is { } previous && string.Equals(previous.OperationId, operationId, StringComparison.Ordinal) && CryptographicOperations.FixedTimeEquals(previous.Input, fingerprint))
+                return previous.Reply;
             if (sent >= SendLimit || sent > 0 && startup.Clock.GetUtcNow() - lastSent < SendInterval) return Code(StatusCodes.Status429TooManyRequests, "rate-limited");
             sending = true; started = epoch;
         }
@@ -64,7 +70,8 @@ internal sealed class FirstSetupMail(FirstSetupStartup startup, TextWriter log, 
             var hash = Hash(token);
             var mail = new OutgoingEmail(SemMessageId.For("first-setup-mail", Convert.ToHexStringLower(hash)), input.Recipient, "SEM 初期設定：メール送信の確認",
                 Body(startup.Product.Authentication.PublicOrigin + "/#mail-verify=" + token));
-            lock (gate) { sent++; lastSent = startup.Clock.GetUtcNow(); }
+            // 保存し直しは送信の開始で前のリンク・確認済み・直前の結果を捨てる（送信中に古いリンクや古い設定が使われないように）。
+            lock (gate) { sent++; lastSent = startup.Clock.GetUtcNow(); last = null; Discard(); }
             var result = await SetupMailProbe.SendAsync(input, mail, probe, ct);
             log.WriteLine("SEM_SETUP_MAIL result=" + result);
             var accepted = result == "accepted";
@@ -74,7 +81,7 @@ internal sealed class FirstSetupMail(FirstSetupStartup startup, TextWriter log, 
                 held = new(input.Host, input.Port, input.Security, input.Username, protectedPassword, input.FromAddress, input.FromDisplayName);
                 if (accepted) { tokenHash = hash; tokenExpires = startup.Clock.GetUtcNow() + TokenLifetime; }
                 var reply = new FirstSetupStorage.Reply(StatusCodes.Status200OK, new { stage = accepted ? "mail-sent-verify" : "mail", result });
-                last = (operationId, reply);
+                last = (operationId, fingerprint, reply);
                 return reply;
             }
         } finally {
