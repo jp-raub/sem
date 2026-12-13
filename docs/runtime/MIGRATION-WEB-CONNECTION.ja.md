@@ -38,7 +38,7 @@ W2（設計 4.2）：ログイン Cookie（`__Host-SEM-Auth`）を製品と同�
 - 確認語は「`<未適用件数>件を適用する`」（NFKC で正規化して比較。QMIG7：パスキー再認証はしない）。
 - `pendingDigest`＝`SHA-256("sem-migration-pending-v1\n" + 未適用IDを改行で連結)`。
 - 失敗後の Web 再実行は2回まで（状態ファイルの `attempts` が3以上で 409 `attempts`。QMIG8）。越えたら運用者コマンド（`apply-migrations --confirm`）で適用する。
-- `SEM_BACKUP_DIRECTORY` がない（`backup-not-configured`）・バックアップ先を使えない・`pre-migrate-*` の上限・空き容量などの人が Web から越えられない理由は実行欄を出さず、固定の運用者コマンドの案内だけ（QMIG10）。
+- `SEM_BACKUP_DIRECTORY` がない（`backup-not-configured`）・バックアップ先を使えない・空き容量などの人が Web から越えられない理由は実行欄を出さず、固定の運用者コマンドの案内だけ（QMIG10）。
 - 流量は管理者ごと1分あたり 読取120・CSRF 60・書込20。
 - CLI・自動・日次バックアップが DB を使用中なら、実行の結果は `busy` で保留のまま（DB は変えない）。
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 namespace Sem.Hosting;
 
 /// <summary>保持の結果。<see cref="Result"/>は固定語（ok／clock-rewind／delete-failed／scan-failed）。パス・例外本文は含めない。</summary>
@@ -8,6 +9,7 @@ public sealed record RetentionResult(string Result, int Deleted, int Failed, int
 /// バックアップ先の保持（設計7章）。自動は検証済みの新しい7件を残す。手動は別枠で件数上限を持たず、作成から<see cref="DefaultManualRetentionDays"/>日を超えた検証済みだけを消す（最新の検証済み1件は期限後も残す）。
 /// 対象は保存先直下の実ディレクトリで、名前が自動／手動の形式に一致し、<c>verified.json</c>（JSONで<c>files</c>あり）を持つものだけ。
 /// 未検証の残骸・形式外・リンク・通常ファイル・<c>pre-restore-*</c>は数えず、触れない。<see cref="BackupRunner"/>が<c>backup.lock</c>を保持している間に呼ぶ。
+/// migration適用前の <c>pre-migrate-*</c> は別の入口 <see cref="ApplyPreMigrate"/> だけが扱う（<see cref="Apply"/> は触れない）。
 /// </summary>
 public static class BackupRetention
 {
@@ -78,7 +80,32 @@ public static class BackupRetention
             }
             foreach (var name in expired) {
                 if (name == newName) continue;
-                switch (Delete(root, name, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
+                switch (Delete(root, name, regex, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return new("scan-failed", deleted, failed, skipped);
+        }
+        return new(failed > 0 ? "delete-failed" : "ok", deleted, failed, skipped);
+    }
+
+    /// <summary>
+    /// 今回の適用前バックアップ<paramref name="newName"/>が検証済みになった後に呼ぶ。検証済みの <c>pre-migrate-*</c> の実ディレクトリだけを名前の時刻の新しい順に
+    /// <paramref name="keep"/>件残して消す（更新の流れの見直し 3.1）。他の接頭辞・形式外・未検証・リンク・通常ファイルは数えず、触れない。
+    /// </summary>
+    public static RetentionResult ApplyPreMigrate(string root, string newName, int keep, Action<string>? beforeDelete = null)
+    {
+        int deleted = 0, failed = 0, skipped = 0;
+        try {
+            root = Path.GetFullPath(root);
+            StorageLease.RejectLinks(root);
+            var verified = Directory.EnumerateDirectories(root)
+                .Select(p => Path.GetFileName(p)).Where(n => BackupNames.PreMigrate.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)))
+                .OrderByDescending(n => Stamp(n), StringComparer.Ordinal).ThenByDescending(n => n, StringComparer.Ordinal).ToList();
+            if (!verified.Contains(newName)) return new("ok", 0, 0, 0); // 今回分が検証済みでなければ何も消さない
+            if (verified.Any(n => n != newName && string.CompareOrdinal(Stamp(n), Stamp(newName)) > 0)) return new("clock-rewind", 0, 0, 0);
+            foreach (var name in verified.Skip(Math.Max(1, keep))) {
+                if (name == newName) continue;
+                switch (Delete(root, name, BackupNames.PreMigrate, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
             }
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
             return new("scan-failed", deleted, failed, skipped);
@@ -87,12 +114,12 @@ public static class BackupRetention
     }
 
     // 1：削除した　0：リンクを含む／実体が変わっていて触れなかった　-1：削除に失敗
-    private static int Delete(string root, string name, Action<string>? beforeDelete)
+    private static int Delete(string root, string name, Regex shape, Action<string>? beforeDelete)
     {
         try {
             var path = Path.GetFullPath(Path.Combine(root, name));
             // 保存先の直下の実ディレクトリ（リンクなし・範囲内）であることを、削除の直前にもう一度確かめる。
-            if (Path.GetDirectoryName(path) != root || Path.GetFileName(path) != name || !BackupNames.IsBackupName(name)) return 0;
+            if (Path.GetDirectoryName(path) != root || Path.GetFileName(path) != name || !shape.IsMatch(name)) return 0;
             StorageLease.RejectLinks(path);
             if (!IsRealDirectory(path) || ContainsLink(path)) return 0;
             beforeDelete?.Invoke(name);

@@ -102,7 +102,7 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     static readonly string[] Sidecars = ["-wal", "-shm", "-journal"];
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal) { "backup", "prepare", "apply", "verify", "swap", "post-verify", "done" };
 
-    // 人の判断（Web・CLI）で越えてよい保留の理由。これ以外（バックアップ未設定・保存先不可・容量・適用前バックアップの上限）はどの経路でも適用しない。
+    // 人の判断（Web・CLI）で越えてよい保留の理由。これ以外（バックアップ未設定・保存先不可・容量）はどの経路でも適用しない。
     static readonly HashSet<string> Overridable = new(StringComparer.Ordinal) { "manual", "too-large", "ledger-mismatch", "previous-failed", "interrupted", "staging-present", "status-unreadable" };
 
     /// <summary>人の判断（Web・CLI）で越えてよい保留の理由か（運用者コマンドの <c>--check</c> が <c>--confirm</c> で適用できるかを示すのに使う）。</summary>
@@ -196,13 +196,11 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             ? ledger.Migrations.ToDictionary(m => m.Id, StringComparer.Ordinal) : null;
         var authSafe = byId is not null && pending.All(p => byId[p].AuthSafe);
 
-        // 物理的な前提（どの経路でも越えない）：バックアップ先（QMIG10）・保存先の実体・適用前バックアップの上限（QMIG3）・容量。
+        // 物理的な前提（どの経路でも越えない）：バックアップ先（QMIG10）・保存先の実体・容量。
         if (backup is null) return new("held", "backup-not-configured", pending, authSafe, staging);
         string root;
         try { root = Runner().CheckRoot(); } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return new("held", "backup-unavailable", pending, authSafe, staging); }
         try {
-            if (Directory.EnumerateDirectories(root).Count(d => BackupNames.PreMigrate.IsMatch(Path.GetFileName(d))) >= BackupRunner.PreMigrateLimit)
-                return new("held", "pre-migrate-limit", pending, authSafe, staging);
             var size = new FileInfo(Db).Length + Sidecars.Where(s => File.Exists(Db + s)).Sum(s => new FileInfo(Db + s).Length);
             if (new DriveInfo(Data).AvailableFreeSpace < size * 2 + margin || new DriveInfo(root).AvailableFreeSpace < size * 2 + margin)
                 return new("held", "space", pending, authSafe, staging);
@@ -379,9 +377,12 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
         try {
             // backup：適用前バックアップ（DB＋鍵・verified.json）。作れなければ適用しない（何も変えていない）。
             Enter(status, stage);
-            var pre = await Runner().CreatePreMigrateAsync(Path.GetFullPath(backup!.Directory), ct);
+            var (pre, retention) = await Runner().CreatePreMigrateAsync(Path.GetFullPath(backup!.Directory), ct);
             preName = status.Backup = pre.Name;
-            if (!pre.Succeeded) throw new StageFailed(pre.Stage == "pre-migrate-limit" ? "pre-migrate-limit" : null);
+            if (!pre.Succeeded) throw new InvalidOperationException();
+            // 古い適用前バックアップの整理に失敗しても、今回の検証済みがあるので適用は続ける。固定語だけを出す。
+            if (retention is { Failed: > 0 } or { Result: "scan-failed" })
+                Line("SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=" + (retention.Result == "scan-failed" ? "scan" : "delete"));
             await Hook("backup");
 
             // prepare：適用前バックアップのDBを、DBと同じファイルシステムの作業領域へ写す（記録どおりのSHA-256であること）。
@@ -444,13 +445,8 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             return new(cleanup ? "applied" : "partial", null, cleanup ? null : "done", pending.Length, pending.Length, preName, true, runId);
         } catch (SimulatedCrashException) {
             throw; // プロセスが落ちた場合と同じ：巻き戻しも状態の更新もしない（次回 interrupted）
-        } catch (Exception e) when (!committed) {
+        } catch (Exception) when (!committed) {
             SqliteConnection.ClearAllPools();
-            if (e is StageFailed { Reason: "pre-migrate-limit" }) {
-                status.State = "held"; status.Reason = "pre-migrate-limit"; status.FinishedAt = Now(); status.Attempts--; WriteStatus(status);
-                Line("SEM_MIGRATION_HELD reason=pre-migrate-limit pending=" + pending.Length.ToString(CultureInfo.InvariantCulture));
-                return new("held", "pre-migrate-limit", null, pending.Length, 0, null, true, runId);
-            }
             var complete = false;
             try {
                 if (getLease() is null) setLease(StorageLease.Acquire(Data));
@@ -463,8 +459,6 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
             return new("failed", complete ? null : "rollback-failed", stage, pending.Length, 0, preName, complete, runId);
         }
     }
-
-    sealed class StageFailed(string? reason) : Exception { public string? Reason { get; } = reason; }
 
     // 巻き戻し：置いた新しいDB（と付随ファイル）を作業領域へ移し、退避を逆順に戻す。何も消さない（作業領域は人が確認する）。
     bool Rollback(string work, List<(string From, string To)> moves, bool placed)

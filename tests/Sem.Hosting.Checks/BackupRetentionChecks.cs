@@ -30,6 +30,7 @@ static partial class BackupRunnerChecks
         await RetConcurrent();
         await RetLatestProtected();
         await RetFailures();
+        await RetPreMigrate();
     }
 
     // 自動：7回分。8回目で最古の1件だけが消える。日数は使わない（間が何日空いても7件残る）。
@@ -247,5 +248,155 @@ static partial class BackupRunnerChecks
         // 保存先が壊れて列挙できない場合（保存先の実体確認で拒否）は消さずscan-failed。
         var blocked = BackupRetention.Apply(Path.Combine(l.Dir, "no-such-dir"), "auto-x", BackupKind.Auto, 7, 180, RetBase.AddDays(30));
         Check(blocked.Result == "scan-failed" && blocked.Deleted == 0, "保持：保存先を列挙できなければ何も消さず scan-failed");
+    }
+
+    // ---- 適用前バックアップ（pre-migrate-*）の保持：検証後に新しい3件を残す（更新の流れの見直し 3.1） ----------------------------
+
+    static string FakeNamed(Layout l, string name, bool verified = true)
+    {
+        var dir = Path.Combine(l.Bk, name); Directory.CreateDirectory(dir, Dir700); File.WriteAllText(Path.Combine(dir, "database.sqlite"), name);
+        if (verified) File.WriteAllText(Path.Combine(dir, "verified.json"), "{\"files\":[]}");
+        return name;
+    }
+    static string Pre(Layout l, int day, bool verified = true) => FakeNamed(l, BackupNames.CreatePreMigrate(RetBase.AddDays(day)), verified);
+    static bool Has(Layout l, string name) => Directory.Exists(Path.Combine(l.Bk, name));
+    // リンクを辿らずに、保存先の1項目の実体と中身を表す。
+    static string Item(Layout l, string name)
+    {
+        var path = Path.Combine(l.Bk, name);
+        if (new DirectoryInfo(path).LinkTarget is { } target) return "link:" + target;
+        if (File.Exists(path)) return "file:" + Hash(path);
+        return Directory.Exists(path) ? "dir:" + Tree(path) : "gone";
+    }
+
+    static async Task RetPreMigrate()
+    {
+        // KeepNewestThree
+        var l = await NewAsync("ret-pre");
+        var olds = new List<string>(); for (int i = 0; i < 5; i++) olds.Add(Pre(l, i));
+        var newest = Pre(l, 10);
+        var r = BackupRetention.ApplyPreMigrate(l.Bk, newest, BackupRunner.PreMigrateKeep);
+        Check(BackupRunner.PreMigrateKeep == 3 && r is { Result: "ok", Deleted: 3, Failed: 0, Skipped: 0 }, "KeepNewestThree：3件削除して ok");
+        Check(Snapshots(l).SequenceEqual(new[] { olds[3], olds[4], newest }.Order(StringComparer.Ordinal)), "KeepNewestThree：今回を含む新しい3件だけが残る");
+
+        // OthersUntouched：対象外は、古くても新しくても（時刻の枠を取らず）件数も中身も変わらない。
+        var o = await NewAsync("ret-pre-others");
+        var mine = new List<string>(); for (int i = 0; i < 4; i++) mine.Add(Pre(o, i * 2));
+        var now = Pre(o, 20);
+        var others = new List<string>();
+        foreach (var day in new[] { -30, 3, 5, 40 }) {
+            others.Add(FakeNamed(o, BackupNames.Create(BackupKind.Auto, RetBase.AddDays(day))));
+            others.Add(FakeNamed(o, BackupNames.Create(BackupKind.Manual, RetBase.AddDays(day))));
+            others.Add(FakeNamed(o, BackupNames.CreatePreRestore(RetBase.AddDays(day))));
+        }
+        var shaped = BackupNames.CreatePreMigrate(RetBase.AddDays(41));
+        others.Add(FakeNamed(o, "pre-migrate-x"));
+        others.Add(FakeNamed(o, shaped + "-old"));
+        others.Add(FakeNamed(o, "PRE-MIGRATE-" + shaped[12..]));
+        others.Add(Pre(o, -20, verified: false)); others.Add(Pre(o, 1, verified: false)); others.Add(Pre(o, 30, verified: false));
+        var broken = Pre(o, -19, verified: false); File.WriteAllText(Path.Combine(o.Bk, broken, "verified.json"), "{not json"); others.Add(broken);
+        var noFiles = Pre(o, -18, verified: false); File.WriteAllText(Path.Combine(o.Bk, noFiles, "verified.json"), "{\"schema\":1}"); others.Add(noFiles);
+        var outside = Path.Combine(o.Dir, "outside"); Directory.CreateDirectory(outside); File.WriteAllText(Path.Combine(outside, "verified.json"), "{\"files\":[]}"); File.WriteAllText(Path.Combine(outside, "keep.txt"), "k");
+        var markerLink = Pre(o, -17, verified: false); File.CreateSymbolicLink(Path.Combine(o.Bk, markerLink, "verified.json"), Path.Combine(outside, "verified.json")); others.Add(markerLink);
+        foreach (var day in new[] { -10, 7, 50 }) {
+            var link = BackupNames.CreatePreMigrate(RetBase.AddDays(day)); Directory.CreateSymbolicLink(Path.Combine(o.Bk, link), outside); others.Add(link);
+        }
+        var file = BackupNames.CreatePreMigrate(RetBase.AddDays(8)); File.WriteAllText(Path.Combine(o.Bk, file), "f"); others.Add(file);
+        var before = others.Select(n => Item(o, n)).ToArray(); var outsideTree = Tree(outside);
+        r = BackupRetention.ApplyPreMigrate(o.Bk, now, 3);
+        Check(r is { Result: "ok", Deleted: 2, Failed: 0, Skipped: 0 }, "OthersUntouched：数えるのは検証済みの pre-migrate-* の実ディレクトリだけ");
+        Check(!Has(o, mine[0]) && !Has(o, mine[1]) && Has(o, mine[2]) && Has(o, mine[3]) && Has(o, now), "OthersUntouched：対象の新しい3件が残る");
+        Check(others.Select(n => Item(o, n)).SequenceEqual(before) && Tree(outside) == outsideTree, "OthersUntouched：auto・manual・pre-restore・形式外・未検証・通常ファイル・リンクは不変");
+
+        // UnverifiedNewDeletesNothing
+        var u = await NewAsync("ret-pre-unverified");
+        for (int i = 0; i < 5; i++) Pre(u, i);
+        var ghost = Pre(u, 10, verified: false); var all = Snapshots(u);
+        foreach (var name in new[] { ghost, BackupNames.CreatePreMigrate(RetBase.AddDays(11)), FakeNamed(u, BackupNames.Create(BackupKind.Manual, RetBase.AddDays(12))) }) {
+            r = BackupRetention.ApplyPreMigrate(u.Bk, name, 3);
+            Check(r is { Result: "ok", Deleted: 0, Failed: 0 } && all.All(n => Has(u, n)), "UnverifiedNewDeletesNothing：今回分が検証済みの pre-migrate-* でなければ何も消さない");
+        }
+
+        // ClockRewind
+        var c = await NewAsync("ret-pre-rewind");
+        for (int i = 0; i < 5; i++) Pre(c, 10 + i);
+        var past = Pre(c, 1); all = Snapshots(c);
+        r = BackupRetention.ApplyPreMigrate(c.Bk, past, 3);
+        Check(r is { Result: "clock-rewind", Deleted: 0, Failed: 0 } && Snapshots(c).SequenceEqual(all), "ClockRewind：今回より新しい時刻があれば何も消さない");
+
+        // 同じ時刻で名前順が後ろの3件があっても、枠を0にしても、今回分は消さない。
+        var t = await NewAsync("ret-pre-tie");
+        var stamp = "pre-migrate-20261210T000000000-";
+        var same = FakeNamed(t, stamp + new string('0', 32));
+        foreach (var ch in "def") FakeNamed(t, stamp + new string(ch, 32));
+        r = BackupRetention.ApplyPreMigrate(t.Bk, same, 3);
+        Check(r is { Result: "ok", Failed: 0 } && Has(t, same), "同じ時刻でも今回分は消さない");
+        var z = await NewAsync("ret-pre-zero");
+        Pre(z, 0); var latest = Pre(z, 1);
+        r = BackupRetention.ApplyPreMigrate(z.Bk, latest, 0);
+        Check(r.Deleted == 1 && Snapshots(z).SequenceEqual(new[] { latest }), "枠を0にしても今回分は残る");
+
+        // DeleteFailureContinues
+        var d = await NewAsync("ret-pre-fail");
+        olds.Clear(); for (int i = 0; i < 5; i++) olds.Add(Pre(d, i));
+        newest = Pre(d, 10); var calls = 0;
+        r = BackupRetention.ApplyPreMigrate(d.Bk, newest, 3, _ => { if (++calls == 1) throw new IOException("x"); });
+        Check(r is { Result: "delete-failed", Failed: 1, Deleted: 2 } && Has(d, olds[2]) && File.Exists(Path.Combine(d.Bk, olds[2], "verified.json")) && !Has(d, olds[1]) && !Has(d, olds[0]), "DeleteFailureContinues：1件目の失敗は残し、他は削除する");
+
+        // LinkInside
+        var n = await NewAsync("ret-pre-inner");
+        var linked = Pre(n, 0); var target = Path.Combine(n.Dir, "target"); Directory.CreateDirectory(target); File.WriteAllText(Path.Combine(target, "keep.txt"), "k");
+        Directory.CreateDirectory(Path.Combine(n.Bk, linked, "keys")); Directory.CreateSymbolicLink(Path.Combine(n.Bk, linked, "keys", "inner"), target);
+        for (int i = 1; i < 4; i++) Pre(n, i);
+        newest = Pre(n, 10); var kept = Item(n, linked);
+        r = BackupRetention.ApplyPreMigrate(n.Bk, newest, 3);
+        Check(r is { Result: "ok", Deleted: 1, Skipped: 1, Failed: 0 } && Item(n, linked) == kept && File.Exists(Path.Combine(target, "keep.txt")), "LinkInside：中にリンクを含む古いコピーは残す");
+
+        // 一覧を作った後にリンクへ差し替わっても、削除の直前の確認で辿らない。
+        var s = await NewAsync("ret-pre-swapped");
+        olds.Clear(); for (int i = 0; i < 5; i++) olds.Add(Pre(s, i));
+        newest = Pre(s, 10);
+        outside = Path.Combine(s.Dir, "outside"); Directory.CreateDirectory(outside); File.WriteAllText(Path.Combine(outside, "verified.json"), "{\"files\":[]}"); File.WriteAllText(Path.Combine(outside, "keep.txt"), "k");
+        outsideTree = Tree(outside); var swapped = false;
+        r = BackupRetention.ApplyPreMigrate(s.Bk, newest, 3, name => {
+            if (swapped) return;
+            swapped = true; var victim = name == olds[1] ? olds[0] : olds[1];
+            Directory.Delete(Path.Combine(s.Bk, victim), true); Directory.CreateSymbolicLink(Path.Combine(s.Bk, victim), outside);
+        });
+        Check(swapped && r.Deleted == 2 && r.Failed + r.Skipped == 1 && Tree(outside) == outsideTree && new DirectoryInfo(Path.Combine(s.Bk, olds[1])).LinkTarget is not null, "差し替わったリンクは辿らず残す");
+
+        // 保存先がリンクなら列挙も削除もしない。
+        var k = await NewAsync("ret-pre-rootlink");
+        for (int i = 0; i < 4; i++) Pre(k, i);
+        newest = Pre(k, 10); all = Snapshots(k);
+        var alias = Path.Combine(k.Dir, "alias"); Directory.CreateSymbolicLink(alias, k.Bk);
+        r = BackupRetention.ApplyPreMigrate(alias, newest, 3);
+        Check(r is { Result: "scan-failed", Deleted: 0 } && Snapshots(k).SequenceEqual(all), "保存先がリンクなら scan-failed で何も消さない");
+
+        await RetPreMigrateCreate();
+    }
+
+    // 作成（CreatePreMigrateAsync）：検証できた後にだけ整理する。整理の失敗は作成の成功を取り消さない。
+    static async Task RetPreMigrateCreate()
+    {
+        foreach (var stage in new[] { "copy", "verify", "mark" }) {
+            var f = await NewAsync("ret-pre-create-" + stage);
+            for (int i = 0; i < 5; i++) Pre(f, i);
+            var verifiedBefore = Verified(f, "pre-migrate-");
+            var failing = f.Runner(RetBase.AddDays(10)); failing.StageHook = s => s == stage ? throw new IOException("x") : Task.CompletedTask;
+            var deletes = 0; failing.RetentionDeleteHook = _ => deletes++;
+            var bad = await failing.CreatePreMigrateAsync(f.Bk, CancellationToken.None);
+            Check(!bad.Outcome.Succeeded && bad.Outcome.Stage == stage && bad.Retention is null && deletes == 0 && Verified(f, "pre-migrate-").SequenceEqual(verifiedBefore), "適用前バックアップの " + stage + " が失敗すれば何も消さない");
+        }
+        var l = await NewAsync("ret-pre-create");
+        var olds = new List<string>(); for (int i = 0; i < 5; i++) olds.Add(Pre(l, i));
+        var made = await l.Runner(RetBase.AddDays(10)).CreatePreMigrateAsync(l.Bk, CancellationToken.None);
+        Check(made.Outcome.Succeeded && made.Retention is { Result: "ok", Deleted: 3 } && Verified(l, "pre-migrate-").Order(StringComparer.Ordinal).SequenceEqual(new[] { olds[3], olds[4], made.Outcome.Name! }.Order(StringComparer.Ordinal)), "適用前バックアップ：件数で保留せず、作成・検証の後に新しい3件を残す");
+        var runner = l.Runner(RetBase.AddDays(11)); runner.RetentionDeleteHook = _ => throw new IOException("x");
+        var kept = await runner.CreatePreMigrateAsync(l.Bk, CancellationToken.None);
+        Check(kept.Outcome.Succeeded && kept.Retention is { Result: "delete-failed", Failed: 1 }, "適用前バックアップ：削除の失敗は作成の成功を取り消さない");
+        runner = l.Runner(RetBase.AddDays(12)); runner.RetentionDeleteHook = _ => throw new NotSupportedException("x");
+        kept = await runner.CreatePreMigrateAsync(l.Bk, CancellationToken.None);
+        Check(kept.Outcome.Succeeded && kept.Retention is { Result: "scan-failed" }, "適用前バックアップ：保持の想定外の例外も作成の成功を取り消さない");
     }
 }

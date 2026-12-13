@@ -132,7 +132,7 @@ static partial class MigrationApplierChecks
         var texts = new List<string> { l.Err.ToString() };
         if (File.Exists(Path.Combine(l.Data, MigrationApplier.StatusFileName))) texts.Add(Status(l));
         Check(texts.All(t => !t.Contains(Sentinel) && !t.Contains(l.Dir) && !t.Contains(Root) && !t.Contains("example.invalid") && !t.Contains("synthetic-stamp") && !t.Contains("<key") && !t.Contains("Exception") && !t.Contains("SELECT")), label + "：出力・状態ファイルにパス・秘密・例外本文なし");
-        Check(l.Err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).All(x => x.StartsWith("SEM_MIGRATION_", StringComparison.Ordinal)), label + "：標準エラーは固定語の行だけ");
+        Check(l.Err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).All(x => x.StartsWith("SEM_MIGRATION_", StringComparison.Ordinal) || x.TrimEnd('\r') is "SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=delete" or "SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=scan"), label + "：標準エラーは固定語の行だけ");
     }
 
     static MigrationLedger Embedded => MigrationLedger.LoadEmbedded();
@@ -157,7 +157,7 @@ static partial class MigrationApplierChecks
     static void Names()
     {
         var name = BackupNames.CreatePreMigrate(DateTimeOffset.UtcNow);
-        Check(BackupNames.PreMigrate.IsMatch(name) && BackupNames.IsRestorableName(name) && !BackupNames.IsBackupName(name), "pre-migrate-* は復元できる名前（QMIG3）で、保持・残骸の対象外");
+        Check(BackupNames.PreMigrate.IsMatch(name) && BackupNames.IsRestorableName(name) && !BackupNames.IsBackupName(name), "pre-migrate-* は復元できる名前（QMIG3）で、日次の保持・残骸の対象外");
         Check(!BackupNames.IsRestorableName("pre-migrate-x") && !BackupNames.IsRestorableName(name + "/") && !BackupNames.IsRestorableName("PRE-MIGRATE-" + name[12..]), "形式外の pre-migrate は拒否");
     }
 
@@ -321,7 +321,7 @@ static partial class MigrationApplierChecks
         Check((await missing.Applier(LastAuto()).RunAsync(MigrationTrigger.Auto)).Reason == "database-missing" && !File.Exists(missing.Db), "DBが無ければ作らずに拒否");
     }
 
-    // ---- 保留：バックアップ先未設定（QMIG10）・規模（QMIG4）・台帳の不一致・適用前バックアップの上限 ----------------------------------
+    // ---- 保留：バックアップ先未設定（QMIG10）・規模（QMIG4）・台帳の不一致・適用前バックアップの保持 ----------------------------------
 
     static async Task Holds()
     {
@@ -342,12 +342,42 @@ static partial class MigrationApplierChecks
         var ledger = new MigrationLedger(LastAuto().Migrations.Take(Known.Length - 1).ToList());
         Check((await big.Applier(ledger).AssessAsync()).Reason == "ledger-mismatch", "台帳に無いIDがあれば保留");
 
-        var limit = New("hold-limit");
-        for (var i = 0; i < BackupRunner.PreMigrateLimit; i++) Directory.CreateDirectory(Path.Combine(limit.Bk, BackupNames.CreatePreMigrate(DateTimeOffset.UtcNow)), Dir700);
-        var lr = await limit.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
-        Check(lr.State == "held" && lr.Reason == "pre-migrate-limit" && PreMigrates(limit).Length == 3, "適用前バックアップが3件あれば人の整理まで適用しない（QMIG3）");
-        NoLeak(l, "保留"); NoLeak(big, "規模"); NoLeak(limit, "上限");
+        // 適用前バックアップは件数で保留しない。作成・検証の後に新しい3件を残す（更新の流れの見直し 3.1）。
+        var keep = New("retain-keep"); var olds = OldPreMigrates(keep);
+        var kr = await keep.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+        Check(kr.State == "applied" && PreMigrates(keep).Length == BackupRunner.PreMigrateKeep && PreMigrates(keep).Contains(kr.Backup!) && !PreMigrates(keep).Contains(olds[0]), "3件あっても適用し、今回を含む新しい3件を残して最古を消す");
+        Check(!keep.Err.ToString().Contains("SEM_BACKUP_RETENTION_FAILED"), "保持の成功は何も出さない");
+
+        var stuck = New("retain-delete-fail"); olds = OldPreMigrates(stuck);
+        if (Environment.IsPrivilegedProcess) Console.WriteLine("未実施：root では権限で削除を失敗させられないため、適用前バックアップの削除失敗の検査を飛ばした");
+        else {
+            var locked = Path.Combine(stuck.Bk, olds[0], "locked"); Directory.CreateDirectory(locked, Dir700); File.WriteAllText(Path.Combine(locked, "f"), "f");
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try {
+                var sr = await stuck.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+                Check(sr.State == "applied" && File.Exists(Path.Combine(locked, "f")) && RetentionLines(stuck).SequenceEqual(["SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=delete"]), "削除に失敗しても適用は続け、固定語を1行出す");
+                NoLeak(stuck, "保持の削除失敗");
+            } finally { File.SetUnixFileMode(locked, Dir700); }
+
+            var blind = New("retain-scan-fail"); OldPreMigrates(blind);
+            File.SetUnixFileMode(blind.Bk, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            try {
+                var br = await blind.Applier(LastAuto()).RunAsync(MigrationTrigger.Cli);
+                Check(br.State == "applied" && RetentionLines(blind).SequenceEqual(["SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=scan"]), "列挙に失敗しても適用は続け、固定語を1行出す");
+                NoLeak(blind, "保持の列挙失敗");
+            } finally { File.SetUnixFileMode(blind.Bk, Dir700); }
+            Check(PreMigrates(blind).Length == 4, "列挙に失敗したら何も消さない");
+        }
+        NoLeak(l, "保留"); NoLeak(big, "規模"); NoLeak(keep, "保持");
     }
+
+    // 検証済みを装う古い適用前バックアップ3件（古い順）。
+    static string[] OldPreMigrates(Layout l) => Enumerable.Range(1, 3).Select(day => {
+        var name = BackupNames.CreatePreMigrate(new(2026, 11, day, 0, 0, 0, TimeSpan.Zero)); var dir = Path.Combine(l.Bk, name);
+        Directory.CreateDirectory(dir, Dir700); File.WriteAllText(Path.Combine(dir, "verified.json"), "{\"files\":[]}");
+        return name;
+    }).ToArray();
+    static string[] RetentionLines(Layout l) => l.Err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(x => x.TrimEnd('\r')).Where(x => x.StartsWith("SEM_BACKUP_", StringComparison.Ordinal)).ToArray();
 
     // ---- 排他：稼働中（lease保持）は何も変えず busy ------------------------------------------------------------------------
 

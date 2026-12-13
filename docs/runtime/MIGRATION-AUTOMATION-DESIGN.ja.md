@@ -290,7 +290,7 @@
 |---|---|---|
 | QMIG1 | 方式：起動時の条件付き自動適用＋保留時の Web 実行（本書）を採るか | 採る。CLI（W4）も必ず作る |
 | QMIG2 | 既存47件の分類 | 全件 `manual`。ただし `AddNotificationPreferences` 以降の4件は `auto` 候補として個別に確認 |
-| QMIG3 | 適用前バックアップの名前 | `pre-migrate-*`（新接頭辞）。認識する版を migration なしで先に配置。保持は自動では消さず、3件で人の整理を求める（`pre-restore-*` と同じ） |
+| QMIG3 | 適用前バックアップの名前 | `pre-migrate-*`（新接頭辞）。認識する版を migration なしで先に配置。検証後に新しい3件を残して自動削除。4回以上前の適用直前には戻せない。残したいものは `pre-migrate-` 以外の名前で別の場所へ（[更新の流れの見直し](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 3.1 で改定） |
 | QMIG4 | 自動適用の規模上限 | 再作成する表の行数10万行以下、DB 1GiB以下 |
 | QMIG5 | sem-cd の適用中の待ち時間上限 | 30分 |
 | QMIG6 | Web で適用後の sem-cd の `blocked` の解き方 | 人の `acknowledge-failure`（自動では解かない） |
@@ -327,7 +327,7 @@
 | 引数 | 動作 |
 |---|---|
 | `--check` | 読み取り専用の判定（②の `AssessAsync`）。DB・鍵・保存先・状態ファイルへ何も書かず、lockも作らない。未適用の ID と台帳の区分を `SEM_APPLY_MIGRATIONS_PENDING id=<ID> class=<auto|manual|unlisted>` で、判定を `result=<up-to-date|auto|held|refused|busy> reason=<固定語> pending=<件数> authSafe=<yes|no> staging=<件数> next=<none|confirm>` で表示する |
-| `--confirm` | 運用者の明示の指示として適用する（②の `RunAsync(Cli)`）。方針上の保留（`manual`・`too-large`・`ledger-mismatch`・`previous-failed`・`interrupted`・`staging-present`・`status-unreadable`）は越える。拒否（`unknown-history`・`downgrade`・`integrity-failed`・`schema-mismatch`・`no-history`・`rollback-failed` など）と物理的な前提の保留（`backup-not-configured`・`backup-unavailable`・`space`・`pre-migrate-limit`）は適用しない |
+| `--confirm` | 運用者の明示の指示として適用する（②の `RunAsync(Cli)`）。方針上の保留（`manual`・`too-large`・`ledger-mismatch`・`previous-failed`・`interrupted`・`staging-present`・`status-unreadable`）は越える。拒否（`unknown-history`・`downgrade`・`integrity-failed`・`schema-mismatch`・`no-history`・`rollback-failed` など）と物理的な前提の保留（`backup-not-configured`・`backup-unavailable`・`space`）は適用しない |
 
 手順（案）：
 1. `sudo sem-cd pause` → アプリのコンテナを停止（稼働中は `result=busy reason=busy` で何も変わらない）。
@@ -335,7 +335,7 @@
    ```
    docker run --rm --user app -v <dataのvolume>:/data -v <backupの保存先>:/backup --env-file <一時の環境ファイル> <新しいイメージのdigest> --host-operator apply-migrations --check
    ```
-   `next=confirm` なら次へ。終了コード1（`result=refused`・物理的な前提の `held`）なら適用できないので、理由の固定語に従う（`downgrade` は新しいイメージへ戻す、`backup-not-configured` は `SEM_BACKUP_DIRECTORY` を設定、`pre-migrate-limit` は古い `pre-migrate-*` を人が整理）。
+   `next=confirm` なら次へ。終了コード1（`result=refused`・物理的な前提の `held`）なら適用できないので、理由の固定語に従う（`downgrade` は新しいイメージへ戻す、`backup-not-configured` は `SEM_BACKUP_DIRECTORY` を設定）。`pre-migrate-*` は検証後に新しい3件を残して自動削除するので件数では止まらない（4回以上前の適用直前には戻せない。残したいものは `pre-migrate-` 以外の名前で別の場所へ）。
 3. 同じ形で `--confirm`。成功は `result=applied count=<件数> backup=<pre-migrate-名>`。適用前バックアップの名前を記録する。
 4. 新しいイメージで起動し、`/health/ready` と起動ログに `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確かめる → `sudo sem-cd resume`。
 5. 戻すとき（自動ダウングレードはしない）：**旧イメージ**で `restore-backup --confirm <pre-migrate-名>`（[MIGRATION-APPLY-CORE](MIGRATION-APPLY-CORE.ja.md) 3章の配置順の注意を守る）。

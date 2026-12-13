@@ -29,7 +29,7 @@
 | `refused` | `no-history`／`unknown-history`／`downgrade` | 履歴が無い・既知一覧の先頭一致でない・既知より多い（新しいイメージで適用済み） | いいえ |
 | `refused` | `integrity-failed`／`legacy-events`／`schema-mismatch` | `integrity_check`・`foreign_key_check`、旧テストイベント残り、schema不一致 | いいえ |
 | `held` | `backup-not-configured` | `SEM_BACKUP_DIRECTORY` 未設定（QMIG10） | いいえ |
-| `held` | `backup-unavailable`／`pre-migrate-limit`／`space` | 保存先が使えない・`pre-migrate-*` が3件以上（QMIG3）・DB約2倍＋余裕の空きが無い | いいえ |
+| `held` | `backup-unavailable`／`space` | 保存先が使えない・DB約2倍＋余裕の空きが無い（`pre-migrate-*` の件数では保留しない。3章） | いいえ |
 | `held` | `interrupted`／`previous-failed`／`status-unreadable` | 前回が中断・失敗、状態ファイルが読めない（A4） | はい |
 | `held` | `staging-present` | `.sem-migrate-*` が残っている | はい |
 | `held` | `ledger-mismatch`／`manual` | 台帳と既知一覧が全件・同順で一致しない、未適用分に `manual` がある（A1） | はい |
@@ -57,7 +57,7 @@
 
 ### QMIG3：`pre-migrate-*` を認識する版を先に配置する
 
-`BackupNames.IsRestorableName` は本PRから `pre-migrate-*` を受け付ける（復元の一覧では `kind=pre-migrate`、今のイメージでは `migrations=mismatch`）。**それより前のイメージの `restore-backup` は `pre-migrate-*` を `invalid-name` で拒否する。** 適用前バックアップを旧イメージで戻せるよう、本PRを含む版を **migration を含まない更新として先に配置**してから、migration を含む更新を当てる。`pre-migrate-*` は保持（`auto-*`／`manual-*` の整理）・残骸の数の対象外で、自動では消さない（3件で `pre-migrate-limit`。人が整理する）。
+`BackupNames.IsRestorableName` は本PRから `pre-migrate-*` を受け付ける（復元の一覧では `kind=pre-migrate`、今のイメージでは `migrations=mismatch`）。**それより前のイメージの `restore-backup` は `pre-migrate-*` を `invalid-name` で拒否する。** 適用前バックアップを旧イメージで戻せるよう、本PRを含む版を **migration を含まない更新として先に配置**してから、migration を含む更新を当てる。`pre-migrate-*` は日次の保持（`auto-*`／`manual-*` の整理）・残骸の数の対象外。適用前バックアップを作って**検証できた後にだけ**、検証済みの `pre-migrate-*` を名前の日時の新しい順に3件残して古いものを自動削除する（自動・Web・CLI で共通。他の名前・未検証・リンクには触れない）。4回以上前の適用直前には戻せないので、残したいものは `pre-migrate-` 以外の名前で別の場所へ移す。削除に失敗しても適用は続け、`SEM_BACKUP_RETENTION_FAILED kind=pre-migrate stage=<scan|delete>` を出す。空き容量は作成前に確かめるので、一時的に4件分が要る。
 
 ## 4. 記録と出力（設計 3.5）
 
