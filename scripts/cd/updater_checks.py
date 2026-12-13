@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from updater import (Updater, Docker, GitHub, CDException, candidate, atomic_json, read_json,
                      locked, secure_path, IMAGE, REPOSITORY, CANDIDATE_KEYS,
-                     MIGRATION_HELD, MIGRATION_WAIT_SECONDS, SETUP_HELD, ready_status)
+                     MIGRATION_HELD, MIGRATION_FAILED, MIGRATION_WAIT_SECONDS, SETUP_HELD, ready_status)
 import updater as updater_module
 
 
@@ -44,6 +44,11 @@ class Engine:
         self.fail = None
         self.healthy_result = True
         self.migrating = False
+        self.ready = False
+
+    def candidate_ready(self, commit, image):
+        self.call('candidate_ready')
+        return self.ready
 
     def call(self, name):
         self.calls.append(name)
@@ -242,9 +247,11 @@ class ControllerChecks(unittest.TestCase):
         self.assertNotIn('restart_old', self.engine.calls)
         self.assertNotEqual(state['phase'], 'failed-after-start')
         calls = self.engine.calls.copy()
-        self.updater.tick()  # QMIG6: stays blocked, no replay, no automatic release
-        self.assertEqual(self.engine.calls, calls)
+        self.updater.tick()  # まだ ready でない：blocked のまま、再配置もしない
+        for name in ('pull', 'stop', 'activate'):
+            self.assertEqual(self.engine.calls.count(name), calls.count(name), name)
         self.assertEqual(self.updater.state()['phase'], 'migration-held')
+        self.assertTrue(self.updater.state()['blocked'])
 
     def test_setup_pending_is_not_failure_and_not_rolled_back(self):
         self.setUp_new_state()
@@ -261,13 +268,86 @@ class ControllerChecks(unittest.TestCase):
         self.assertEqual(self.engine.calls, calls)
         self.assertEqual(self.updater.state()['phase'], 'setup-pending')
 
-    def test_migration_held_released_only_by_acknowledge(self):
+    def test_migration_held_can_still_be_released_by_acknowledge(self):
         self.setUp_new_state()
         self.engine.healthy_result = MIGRATION_HELD
         self.updater.tick()
         self.updater.save(self.updater.state(), paused=True)
         self.updater.save(self.updater.state(), blocked=False, phase='acknowledged')
         self.assertFalse(self.updater.state()['blocked'])
+
+    OLD_IMAGE = IMAGE + '@sha256:' + 'd'*64
+
+    def held_state(self, **kw):
+        # current_* は candidate と違う値にする（同じだと「candidate を書いた」ことを確かめられない）。
+        c = good()
+        s = dict(paused=False, blocked=True, phase='migration-held', candidate_commit=c['commit'], candidate_image=c['image'],
+                 current_commit='e'*40, current_image=self.OLD_IMAGE)
+        s.update(kw); atomic_json(self.updater.path, s); return c
+
+    def test_resume_when_candidate_running_and_ready(self):
+        c = self.held_state(); self.engine.ready = True
+        self.updater.tick()
+        s = self.updater.state()
+        self.assertEqual((s['phase'], s['blocked'], s['current_commit'], s['current_image']), ('ready', False, c['commit'], c['image']))
+        self.assertEqual(s['message'], 'Migration completed; update resumed automatically')
+        self.assertEqual(self.engine.calls, ['candidate_ready'])  # 再開した tick では更新の確認へ進まない
+        self.assertEqual(self.source.reads, 0)
+
+    def test_resume_never_redeploys_on_following_ticks(self):
+        self.held_state(); self.engine.ready = True
+        self.updater.tick()
+        self.updater.tick()
+        self.updater.tick()
+        self.assertEqual(self.engine.calls, ['candidate_ready'])
+        self.assertEqual(self.source.reads, 0)
+        self.assertEqual(self.updater.state()['phase'], 'up-to-date')
+
+    def test_resume_tick_does_not_start_a_newer_update(self):
+        self.held_state(); self.engine.ready = True; self.source.current = 'f'*40
+        self.updater.tick()
+        self.assertEqual(self.engine.calls, ['candidate_ready'])
+        self.assertEqual((self.source.reads, self.updater.state()['phase']), (0, 'ready'))
+
+    def test_resume_negatives_leave_state_untouched(self):
+        for label, kw, ready in [('not ready', {}, False), ('paused', {'paused': True}, True),
+                                 ('setup-pending', {'phase': 'setup-pending'}, True),
+                                 ('failed-after-start', {'phase': 'failed-after-start'}, True),
+                                 ('failed-before-start', {'phase': 'failed-before-start'}, True),
+                                 ('interrupted', {'phase': 'interrupted'}, True), ('migrating', {'phase': 'migrating'}, True),
+                                 ('no commit', {'candidate_commit': None}, True), ('bad commit', {'candidate_commit': 'main'}, True),
+                                 ('no image', {'candidate_image': None}, True), ('bad digest', {'candidate_image': 'sem:latest'}, True)]:
+            with self.subTest(label):
+                self.held_state(**kw); self.engine.ready = ready; before = self.updater.path.read_bytes()
+                self.updater.tick()
+                self.assertEqual(self.updater.path.read_bytes(), before)
+                self.assertEqual(self.source.reads, 0)
+
+    def test_resume_requires_blocked(self):
+        self.held_state(blocked=False); self.engine.ready = True; before = self.updater.path.read_bytes()
+        self.assertIs(self.updater.resume_if_ready(self.updater.state()), False)
+        self.assertEqual(self.updater.path.read_bytes(), before)
+        self.assertEqual(self.engine.calls, [])
+
+    def test_resume_docker_error_is_silent(self):
+        self.held_state(); self.engine.fail = 'candidate_ready'; before = self.updater.path.read_bytes()
+        self.updater.tick(); self.assertEqual(self.updater.path.read_bytes(), before)
+
+    def test_resume_unexpected_error_is_silent(self):
+        self.held_state(); before = self.updater.path.read_bytes()
+        def broken(commit, image): raise RuntimeError('SMTP_PASSWORD=private')
+        self.engine.candidate_ready = broken
+        self.updater.tick(); self.assertEqual(self.updater.path.read_bytes(), before)
+
+    def test_migration_failed_is_held_not_stopped(self):
+        self.setUp_new_state(); self.engine.healthy_result = MIGRATION_FAILED
+        self.updater.tick(); s = self.updater.state()
+        self.assertEqual((s['phase'], s['blocked']), ('migration-held', True))
+        self.assertEqual((s['candidate_commit'], s['candidate_image']), (good()['commit'], good()['image']))
+        self.assertNotIn('stop_failed', self.engine.calls); self.assertNotIn('restart_old', self.engine.calls)
+        self.assertIn('failed', s['message'])
+        self.engine.ready = True; self.updater.tick()  # 再試行で適用できたら自動再開
+        self.assertEqual((self.updater.state()['phase'], self.updater.state()['blocked']), ('ready', False))
 
     def test_migrating_phase_recorded_then_ready_on_success(self):
         self.setUp_new_state()
@@ -655,13 +735,80 @@ class HealthChecks(unittest.TestCase):
         for word in ('setup-pending', 'setup-applying', 'setup-failed'):
             self.assertEqual(ready_status(('{"status":"%s","x":"y"}' % word).encode()), word)
 
-    def test_failed_and_refused_are_failures(self):
-        for word in ('migration-failed', 'migration-refused'):
+    def test_refused_is_failure(self):
+        for word in ('migration-refused',):
             self.assertIs(self.run_health(lambda n, t, w=word: (False, w))[0], False)
+
+    def test_migration_failed_is_returned_as_held_wait(self):
+        result, _, count = self.run_health(lambda n, t: (False, 'migration-failed'))
+        self.assertEqual(result, MIGRATION_FAILED)
+        self.assertEqual(count, 1)
 
     def test_not_running_is_failure(self):
         with patch.object(updater_module, 'run', return_value=json.dumps([{'State': {'Running': False}}])):
             self.assertIs(Docker({'service': 'sem'}, Path('.')).healthy({'Id': 'c'*64}), False)
+
+
+class CandidateReadyChecks(unittest.TestCase):
+    """Docker.candidate_ready with a fake `docker`/`compose` (no Docker, no network)."""
+    ID = 'sha256:' + '1'*64
+
+    def setUp(self):
+        c = good()
+        self.commit, self.ref = c['commit'], c['image']
+        self.container = {'Id': 'c'*64, 'Image': self.ID, 'State': {'Running': True},
+                          'Config': {'Labels': {'com.docker.compose.project': 'sem-test', 'com.docker.compose.service': 'sem'}},
+                          'Mounts': [{'Destination': '/data', 'Type': 'volume', 'Name': 'existing', 'RW': True}],
+                          'NetworkSettings': {'Networks': {'n': {'IPAddress': '10.0.0.2'}}}}
+        self.image = dict(Id=self.ID, Os='linux', Architecture='amd64', RepoDigests=[self.ref],
+                          Config={'User': 'app', 'Labels': {'org.opencontainers.image.revision': self.commit,
+                                  'org.opencontainers.image.source': 'https://github.com/' + REPOSITORY}})
+        self.answer = (True, None)
+        self.probed = []
+
+    def ready(self):
+        engine = Docker({'project': 'sem-test', 'service': 'sem', 'data_type': 'volume', 'data_source': 'existing'}, Path('.'))
+        engine.compose = lambda *a, **kw: ('c'*64 + '\n').encode()
+        def execute(args, output=None, timeout=900):
+            if args == ['docker', 'inspect', 'c'*64]:
+                return json.dumps([self.container]).encode()
+            # candidate の参照を調べる（稼働中の image ID を調べ直すと、一致が常に成り立ってしまう）。
+            self.assertEqual(args, ['docker', 'image', 'inspect', self.ref])
+            return json.dumps([self.image]).encode()
+        def probe(address):
+            self.probed.append(address)
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+        with patch.object(updater_module, 'run', execute), patch.object(Docker, 'probe', staticmethod(probe)):
+            return engine.candidate_ready(self.commit, self.ref)
+
+    def test_candidate_ready_requires_running_same_image_and_200(self):
+        self.assertIs(self.ready(), True)
+        self.assertEqual(self.probed, ['10.0.0.2'])
+        labels = 'org.opencontainers.image.revision'
+        for name, change in [
+                ('stopped', lambda: self.container['State'].update(Running=False)),
+                ('other image', lambda: self.container.update(Image='sha256:' + '2'*64)),
+                ('revision', lambda: self.image['Config']['Labels'].update({labels: 'f'*40})),
+                ('digest', lambda: self.image.update(RepoDigests=[])),
+                ('compose identity', lambda: self.container['Config']['Labels'].update({'com.docker.compose.project': 'other'})),
+                ('data mount', lambda: self.container['Mounts'][0].update(Name='empty-new-volume')),
+                ('no address', lambda: self.container['NetworkSettings'].update(Networks={})),
+                ('held', lambda: setattr(self, 'answer', (False, 'migration-held'))),
+                ('failed', lambda: setattr(self, 'answer', (False, 'migration-failed'))),
+                ('unready', lambda: setattr(self, 'answer', (False, None)))]:
+            with self.subTest(name):
+                self.setUp(); change()
+                self.assertIs(self.ready(), False)
+
+    def test_resume_waits_while_applying_or_unreachable(self):
+        import urllib.error
+        for answer in [(False, 'migration-applying'), OSError('refused'), urllib.error.URLError('refused'),
+                       CDException('Unexpected HTTP redirect')]:
+            with self.subTest(answer=answer):
+                self.answer = answer
+                self.assertIs(self.ready(), False)
 
 
 if __name__=='__main__': unittest.main()

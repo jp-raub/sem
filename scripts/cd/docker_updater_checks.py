@@ -121,7 +121,7 @@ def main():
         stage='failed-health stop and no replay'
         # Simulated post-start failure must stop and block candidate; never replay on tick.
         class FailedHealth(LocalImageEngine):
-            def healthy(self,c):return False
+            def healthy(self,c,progress=None):return False
         # Avoid timestamp-directory collision while running a second synthetic update.
         time.sleep(1.1)
         updater.docker=FailedHealth(config,control)
@@ -135,6 +135,13 @@ def main():
         stage='migration-held is blocked but not failed, candidate stays running'
         class HeldHealth(LocalImageEngine):
             def healthy(self,c,progress=None):return MIGRATION_HELD
+            # The candidate digest is synthetic: resolve it to the PR-local image (metadata is checked in updater_checks).
+            check_image=staticmethod(lambda inspected,c:None)
+            def candidate_ready(self,commit,ref):
+                assert ref==Source().c['image']
+                return super().candidate_ready(commit,image)
+        class NotReadyHeld(HeldHealth):
+            def candidate_ready(self,commit,ref):return False
         time.sleep(1.1)
         # The failed-health scenario above stopped the candidate; preflight requires a running existing SEM.
         run(['docker','start',engine.container()['Id']])
@@ -145,9 +152,22 @@ def main():
         held=updater.state()
         assert held['phase']=='migration-held' and held['blocked'],held['phase']
         assert engine.container()['State']['Running'],'Held candidate must not be stopped or rolled back'
+        held_id=engine.container()['Id']
+        stage='migration-held stays blocked while the candidate is not ready'
+        updater.docker=NotReadyHeld(config,control)
         previous=updater.path.read_bytes()
         updater.tick()
-        assert updater.path.read_bytes()==previous,'Held deployment was replayed or auto-released'
+        assert updater.path.read_bytes()==previous,'Held deployment was replayed or released while not ready'
+        stage='migration-held auto-resumes once the running candidate is ready'
+        assert engine.healthy(engine.container()),'Held synthetic application not ready'
+        updater.docker=HeldHealth(config,control)
+        updater.tick()
+        resumed=updater.state()
+        assert resumed['phase']=='ready' and not resumed['blocked'],resumed['phase']
+        assert resumed['current_commit']==Source().c['commit'] and resumed['current_image']==Source().c['image']
+        updater.tick()
+        assert engine.container()['Id']==held_id,'Resumed deployment was replayed'
+        assert updater.state()['phase']=='up-to-date' and not updater.state()['blocked']
         stage='setup-pending is blocked but not failed, candidate stays running'
         class SetupHeldHealth(LocalImageEngine):
             def healthy(self,c,progress=None):return SETUP_HELD
@@ -161,7 +181,7 @@ def main():
         previous=updater.path.read_bytes()
         updater.tick()
         assert updater.path.read_bytes()==previous,'Setup-pending deployment was replayed or auto-released'
-        print('Real Docker: container regeneration, volume/key retention, archive hashes/ownership, isolated restore, failed-health stop/block, migration-held (blocked, running, no auto-release), no replay: passed')
+        print('Real Docker: container regeneration, volume/key retention, archive hashes/ownership, isolated restore, failed-health stop/block, migration-held (blocked, running, auto-resume only when the candidate is running and ready), no replay: passed')
     except Exception as error:
         # Fixed stage and exception type only; no environment, logs or config.
         print('::error::Synthetic Docker fixture failed at '+stage+' ('+type(error).__name__+')'+(': '+str(error) if isinstance(error, __import__('updater').CDException) else ''),flush=True)

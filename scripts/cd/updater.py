@@ -38,6 +38,7 @@ CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 
 
 
 MIGRATION_HELD = 'migration-held'
+MIGRATION_FAILED = 'migration-failed'  # 原DBは不変。保留と同じ人の作業待ち（コンテナは止めない）。
 MIGRATION_WAIT_SECONDS = 30 * 60  # QMIG5
 # 初回設定のWeb化（FIRST-SETUP-WEB-DESIGN 3.2・QSETUP8）：初期化待ち（setup-pending／setup-applying）は人の作業待ちで、migration-held と同じく失敗にしない。setup-failed は失敗。
 SETUP_HELD = 'setup-pending'
@@ -472,7 +473,7 @@ class Docker:
         return True, None
 
     def healthy(self, current, progress=None):
-        """True=ready, False=failed, MIGRATION_HELD／SETUP_HELD=held (not a failure; a person decides).
+        """True=ready, False=failed, MIGRATION_HELD／MIGRATION_FAILED／SETUP_HELD=held (a person decides; keep running).
 
         Only the fixed `status` word of /health/ready is read (MIGRATION-AUTOMATION-DESIGN 3.4).
         While `migration-applying` the wait is extended (QMIG5: 30 minutes from the first sighting).
@@ -505,9 +506,11 @@ class Docker:
                 return True
             if status == 'migration-held':
                 return MIGRATION_HELD
+            if status == 'migration-failed':
+                return MIGRATION_FAILED
             if status in SETUP_HELD_STATUSES:
                 return SETUP_HELD
-            if status in ('migration-failed', 'migration-refused', 'setup-failed'):
+            if status in ('migration-refused', 'setup-failed'):
                 return False
             if status == 'migration-applying':
                 now = time.monotonic()
@@ -520,6 +523,21 @@ class Docker:
                 attempts = 0  # extended while migrating; the 30 minute cap above is absolute
             time.sleep(2)
         return False
+
+    def candidate_ready(self, commit, image):
+        """True only if the running SEM container is exactly the candidate image and answers ready. Read-only."""
+        try:
+            current = self.container()
+            if not current['State']['Running']:
+                return False
+            inspected = json.loads(run(['docker', 'image', 'inspect', image]))[0]
+            if inspected['Id'] != current['Image']:
+                return False
+            self.check_image(inspected, {'commit': commit, 'image': image})
+            addresses = [n.get('IPAddress') for n in current['NetworkSettings']['Networks'].values() if n.get('IPAddress')]
+            return bool(addresses) and self.probe(addresses[0]) == (True, None)
+        except (CDException, OSError, urllib.error.URLError, ValueError, KeyError):
+            return False
 
     def stop_failed(self):
         # Stop the candidate even when a restart policy would otherwise loop it.
@@ -545,7 +563,11 @@ class Updater:
 
     def tick(self):
         state = self.state()
-        if state['paused'] or state['blocked']:
+        if state['paused']:
+            return
+        if state['blocked']:
+            # 再開した tick では更新の確認へ進まない。
+            self.resume_if_ready(state)
             return
         # A process killed/power lost after intent-to-stop must never automatically
         # replay the deployment. Durable write precedes any destructive operation.
@@ -575,6 +597,25 @@ class Updater:
         except Exception as error:
             # Never log subprocess output, HTTP response bodies or arbitrary exceptions.
             self.save(state, phase='preflight-failed', message=str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld')
+
+    def resume_if_ready(self, state):
+        """Clear `blocked` only for a migration wait whose candidate is now running and ready (QMIG6, narrowed).
+
+        current_* must be written together: otherwise the next tick redeploys the same candidate.
+        """
+        commit, image = state.get('candidate_commit'), state.get('candidate_image')
+        if not (state['blocked'] and state.get('phase') == 'migration-held'
+                and type(commit) is str and SHA.fullmatch(commit)
+                and type(image) is str and DIGEST.fullmatch(image)):
+            return False
+        try:
+            if self.docker.candidate_ready(commit, image) is not True:
+                return False
+        except Exception:
+            return False  # 読み取りだけ。次の tick で再判定する。
+        self.save(state, phase='ready', blocked=False, current_commit=commit, current_image=image,
+                  message='Migration completed; update resumed automatically')
+        return True
 
     def note_waiting(self, state):
         # Make 'no deployable candidate yet' visible (and distinct from failure) without
@@ -614,10 +655,13 @@ class Updater:
             self.save(state, phase='health')
             result = self.docker.healthy(current, lambda: self.save(
                 state, phase='migrating', message='Database migration in progress; waiting (max 30 minutes)'))
-            if result == MIGRATION_HELD:
-                # Not a failure: the new image stays running for the Web/CLI apply. No rollback, no auto-unblock (QMIG6).
+            if result in (MIGRATION_HELD, MIGRATION_FAILED):
+                # The new image stays running for the Web/CLI apply. No rollback; resume_if_ready unblocks once ready.
+                message = ('Migration held; apply via the maintenance screen (log code) or apply-migrations; sem-cd resumes automatically when ready'
+                           if result == MIGRATION_HELD else
+                           'Migration failed without changing the database; retry via the maintenance screen or apply-migrations; sem-cd resumes automatically when ready')
                 self.save(state, phase='migration-held', blocked=True, candidate_commit=c['commit'], candidate_image=c['image'],
-                          message='Migration held; apply via the admin screen or apply-migrations, then acknowledge-failure')
+                          message=message)
                 return
             if result == SETUP_HELD:
                 # 初回設定のWeb化：初期化待ちは失敗ではない。新イメージは止めず戻さず、自動では解かない（QSETUP8）。

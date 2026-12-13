@@ -159,11 +159,11 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 | `failed-before-start` | 新イメージの起動前に失敗。旧コンテナの再開を試みる。`blocked=true`。**自動ダウングレードはしない** |
 | `failed-after-start` | 新イメージを起動した後（ヘルス失敗を含む）の失敗。失敗したコンテナを止めて `blocked=true`。**旧イメージへ自動で戻さない**（新プロセスが DB を触った可能性があるため） |
 | `migrating` | 新イメージが `/health/ready` で `migration-applying` を返している間（起動時の migration 適用中）。**失敗扱いにしない**。ヘルス待ちを最大30分（QMIG5）まで延長する。`blocked=true` のまま。30分を超えると `failed-after-start` |
-| `migration-held` | 新イメージが `migration-held` を返した（適用が保留）。**失敗ではない**。`blocked=true`。新イメージは**止めず**、旧イメージへも戻さない。人が適用するまで続く（7.3） |
+| `migration-held` | 新イメージが `migration-held`（適用が保留）か `migration-failed`（適用に失敗。原DBは不変）を返した。`blocked=true`。新イメージは**止めず**、旧イメージへも戻さない。候補が稼働中で ready になるまで続き、なれば sem-cd が自動で解く（7.3） |
 | `setup-pending` | 新イメージが `/health/ready` で 503 `setup-pending`／`setup-applying`（初回設定のWeb化の初期化待ち）を返した。**失敗ではない**（QSETUP8）。`blocked=true`。新イメージは**止めず**、旧イメージへも戻さない。人が初回設定を終えるまで続く（7.4） |
 | `interrupted` | 更新の途中で止まった（`migrating` の最中の中断を含む）。**自動で再実行しない**。`blocked=true` |
 | `manual-required` | 手動確認が要る更新。`paused=true`。アプリは変わらない |
-| `blocked=true` | 人が確認するまで更新を進めない。`sem-cd resume` では解けない。`paused` にして局所確認・復旧のうえ `sem-cd acknowledge-failure` で解く |
+| `blocked=true` | 人が確認するまで更新を進めない。`sem-cd resume` では解けない。`paused` にして局所確認・復旧のうえ `sem-cd acknowledge-failure` で解く（例外は `migration-held` の自動再開だけ。7.3） |
 
 - `failed-after-start`・`interrupted` の後にデータを戻すかどうかは**人の判断**。使える手段は、(a) sem-cd の更新前バックアップ（`data.tar`。復元手順は**【未確認】**）と、(b) 日次バックアップ（5章。**今のイメージと migration が一致するものだけ**）。旧イメージへ戻す運用（巻き戻し）は既存文書でも**未決**。
 - `sem-cd pause` 中は更新が進まない。復元の前後は 5.2 のとおり `pause`→作業→`resume` を守る。`resume` は blocked を解かないので、失敗で止まっているときは先に原因を解消して `acknowledge-failure` が要る。
@@ -179,36 +179,51 @@ sem-cd は更新時にアプリを**停止**し、`/data` 全体の tar（`data.
 
 ### 7.3 sem-cd 側の運用（保留・適用中・復旧）【③の実装後に有効】
 
-sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定語だけ。他の値は読まない・記録しない）を次のとおり扱う（設計 3.4。QMIG5・QMIG6）。**③（起動統合）が未配置の間は、このステータス語がまだ返らない**ので、新しい migration を含む更新は 7.2 のとおり `failed-after-start` になりうる。
+sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定語だけ。他の値は読まない・記録しない）を次のとおり扱う（設計 3.4。QMIG5・QMIG6。失敗の扱いと自動再開は [MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 5章）。**③（起動統合）が未配置の間は、このステータス語がまだ返らない**ので、新しい migration を含む更新は 7.2 のとおり `failed-after-start` になりうる。`migration-failed` の扱いと自動再開は、`/opt/sem-cd` の `updater.py` を差し替えた後に有効になる（下の手順）。
 
 | 新イメージの `/health/ready` | `sem-cd status` の `phase` | 見え方・人の作業 |
 |---|---|---|
 | 200 | `ready` | 通常どおり（`blocked=false`） |
 | 503 `migration-applying` | `migrating`（`blocked=true`、message「Database migration in progress…」） | 待つ。30分（QMIG5）を超えたら `failed-after-start`（7.1）。適用中は `sem-cd` がコンテナを止めない |
-| 503 `migration-held` | `migration-held`（`blocked=true`、message「Migration held; apply via the admin screen or apply-migrations, then acknowledge-failure」） | 失敗ではない。下の復旧手順 |
-| 503 `migration-failed`／`migration-refused` | `failed-after-start` | 7.1 と同じ（失敗コンテナを止め、人が確認） |
+| 503 `migration-held` | `migration-held`（`blocked=true`、message「Migration held; apply via the maintenance screen (log code) or apply-migrations; sem-cd resumes automatically when ready」） | 失敗ではない。下の復旧手順 |
+| 503 `migration-failed` | `migration-held`（`blocked=true`、message「Migration failed without changing the database; retry via the maintenance screen or apply-migrations; sem-cd resumes automatically when ready」） | 失敗からの待ち。原DBは不変で公開は503のまま、コンテナは**動いたまま**。下の復旧手順で再試行する |
+| 503 `migration-refused` | `failed-after-start` | 7.1 と同じ（失敗コンテナを止め、人が確認） |
 | 503 `setup-pending`／`setup-applying` | `setup-pending`（`blocked=true`、message「Initial setup pending; complete it in the browser or with init-storage, then acknowledge-failure」） | 失敗ではない。7.4 |
 | 503 `setup-failed` | `failed-after-start` | 初期化待ちホストが作成に失敗して停止した状態。失敗として扱い、コンテナを止めて人が確認（7.4） |
 
 `sudo sem-cd status` は上の `phase`・`blocked`・`message`・`candidate_commit`・`candidate_image` を表示する（`observed_running` は新イメージが動いていれば `true`。保留中も `true`）。
 
-**保留（`migration-held`）からの復旧**（QMIG6：Web で適用しても sem-cd の `blocked` は**自動では解けない**。人が `acknowledge-failure` する）：
+**保留（`migration-held`。失敗からの待ちを含む）からの復旧**（QMIG6 は、次の条件の範囲で自動再開に改めた）：
 
-1. 適用する。(a) 管理者が Web の保留画面から実行する（⑤。**特権管理者・全体管理者のみ**。[MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)）か、(b) 運用者が `apply-migrations --check`→`--confirm`（7.2、設計 8.1）。適用前バックアップ `pre-migrate-*` が `/backup` に作られる。
-2. `/health/ready` が 200 になったことを確認する（`curl` が無いイメージなので、7.2 と同じく運用者が使う確認手順で）。
-3. `sudo sem-cd pause` → `sudo sem-cd acknowledge-failure`（`paused` のときだけ受け付ける）→ `sudo sem-cd resume`。`resume` だけでは `blocked` は解けない。
-4. 次の `tick` で、同じ候補は「更新なし」として扱われ、再実行されない。`cd-observe`（公開後照合）は保留中は `/health/ready` が200でないため失敗する。これは「準備できていない」を正しく示すので変えない。
+1. 適用する。(a) 保留画面を開き、`docker logs` の `SEM_MAINTENANCE_CODE` 行のコードを入れて実行する（管理者のログイン済み Cookie でもよい。[MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)）か、(b) 運用者が `apply-migrations --check`→`--confirm`（7.2、設計 8.1）。適用前バックアップ `pre-migrate-*` が `/backup` に作られる。コードで実行できない理由（中断・台帳の不一致など）が画面に出た場合は (b)。
+2. `/health/ready` が 200 になれば、次の `tick`（前回の実行が終わってから約5分後）で sem-cd が自動で `blocked` を解き、`phase=ready`・`current_commit`／`current_image`＝候補になる（message「Migration completed; update resumed automatically」）。同じ版は配置し直さない。
+3. 自動で解くのは、`blocked=true`・`phase=migration-held`・`paused=false` で、稼働中コンテナのイメージが `candidate_image` と一致し、`/health/ready` が 200 のときだけ。解けない場合（`setup-pending`・`failed-after-start`・`interrupted` など、または別のイメージで起動し直した場合）は人が `sudo sem-cd pause` → 原因の確認・復旧 → `sudo sem-cd acknowledge-failure`（`paused` のときだけ受け付ける）で `blocked` を解く。`resume` だけでは `blocked` は解けない。
+   - **`acknowledge-failure` の後に `resume` すると、同じ候補をもう一度配置する**。`acknowledge-failure` は `current_commit`／`current_image` を書かないので、次の `tick` は未配置の候補とみなし、コンテナの停止→`/data` の保全→配置をやり直す。
+   - 同じ版を配置し直したくないときは、**main が修正版へ進むまで sem-cd を `pause` のままにする**（`resume` しない）。
+4. `cd-observe`（公開後照合）は保留中は `/health/ready` が200でないため失敗する。これは「準備できていない」を正しく示すので変えない。
+
+**`/opt/sem-cd` の差し替え**（利用者の作業。NAS の `/opt/sem-cd` は自動では入れ替わらない。`install.sh` は**再実行しない**）。内容を確認した固定の版を取得したディレクトリで：
+
+```sh
+sudo sem-cd status   # 差し替え前の paused の値を控える
+sudo sem-cd pause
+sudo install -o root -g root -m 0644 scripts/cd/updater.py /opt/sem-cd/updater.py
+sudo sem-cd status   # 読めることを確認
+sudo sem-cd resume   # 差し替え前が paused=false だった場合だけ実行する
+```
+
+差し替え前から `paused=true` だった場合は `resume` しない（止めた理由が残っている）。
 
 **旧イメージへ戻す必要が出たとき（QMIG3）**：適用前バックアップ `pre-migrate-*` を旧イメージで `restore-backup --confirm` して戻す。ただし**旧イメージの復元コマンドは `pre-migrate-*` の名前を知らない版がある**（`auto`／`manual`／`pre-restore` だけ）。`pre-migrate-*` を認識する版を、**migration を含まない更新として先に配置しておく**こと。配置していない場合は `pre-migrate-*` を旧イメージで復元できない。
 
-- 実機（実際の sem-cd の更新・コンテナの停止・起動・30分待ち・保留表示）での確認は**未実施**（8章の15）。ここまでの検査は合成（`scripts/cd/updater_checks.py`）だけ。
+- 実機（実際の sem-cd の更新・コンテナの停止・起動・30分待ち・保留表示・`/opt/sem-cd` の差し替え・**自動再開**）での確認は**未実施**（8章の15）。ここまでの検査は合成（`scripts/cd/updater_checks.py`。実 Docker の `docker_updater_checks.py` は CI だけ）。
 
 ### 7.4 初回設定のWeb化（初期化待ち）との関係
 
-空の配置（DB・鍵なし）で起動した新イメージは、初期化待ちホストとして 503 `setup-pending`（作成中は `setup-applying`）を返し続ける（[FIRST-SETUP-WEB-DESIGN](../auth/FIRST-SETUP-WEB-DESIGN.ja.md) 3.2）。これは人がブラウザーで入力する待ちなので、sem-cd は `migration-held` と同じく**失敗にせず、止めず、戻さず、自動では解かない**（QSETUP8）。`/health/ready` の固定語 `status` だけを読み、他の値は記録しない。
+空の配置（DB・鍵なし）で起動した新イメージは、初期化待ちホストとして 503 `setup-pending`（作成中は `setup-applying`）を返し続ける（[FIRST-SETUP-WEB-DESIGN](../auth/FIRST-SETUP-WEB-DESIGN.ja.md) 3.2）。これは人がブラウザーで入力する待ちなので、sem-cd は `migration-held` と同じく**失敗にせず、止めず、戻さない**。`migration-held` と違い、**自動では解かない**（QSETUP8）。`/health/ready` の固定語 `status` だけを読み、他の値は記録しない。
 
 1. `sudo sem-cd status` が `phase=setup-pending`・`blocked=true`・`observed_running=true` を示す間に、運用者が [INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md) の「Web経路」で初回設定を完了する。
-2. `/health/ready` が 200 になったことを確認し、`sudo sem-cd pause` → `sudo sem-cd acknowledge-failure` → `sudo sem-cd resume`（7.3 の復旧と同じ。`resume` だけでは `blocked` は解けない）。
+2. `/health/ready` が 200 になったことを確認し、`sudo sem-cd pause` → `sudo sem-cd acknowledge-failure` → `sudo sem-cd resume`（`setup-pending` は自動再開の対象外。`resume` だけでは `blocked` は解けない）。`acknowledge-failure` は `current_*` を書かないので、`resume` の次の `tick` は同じ候補をもう一度配置する（7.3 の手順3）。
 3. `setup-failed`（作成に失敗して停止）は失敗として `failed-after-start` になり、失敗コンテナは止まる。原因は起動ログの `SEM_SETUP_STORAGE`／`SEM_SETUP_ADMIN` の行で確認し、CLI（`init-storage`・`setup-privileged`）で復旧する。
 4. 実機（実際の sem-cd の更新で初期化待ちを経て完了後に `observed_running=true` になること）の確認は**未実施**。ここまでの検査は合成（`scripts/cd/updater_checks.py`）だけ。
 
@@ -232,7 +247,7 @@ sem-cd（`updater.py`）は `/health/ready` の503の本文の `status`（固定
 | 12 | 復元後の確認：全員の再ログイン、権限・招待コードの見直し、`lastRestore.result=ok`、時刻設定が戻ること | 未実施 |
 | 13 | 復元失敗時の `rollback=incomplete`／`staging-present` の人の確認手順 | 未実施 |
 | 14 | sem-cd の更新失敗（`failed-after-start`）後にデータを戻す手順（`data.tar` と日次バックアップの使い分け）。旧イメージへ戻す運用 | 未実施 |
-| 15 | sem-cd の `migrating`／`migration-held` の表示と復旧手順（7.3）・migration を含む更新が既存 DB で拒否されるときの挙動（`SEM_PRODUCT_STORAGE_NOT_READY`）と `apply-migrations --check`／`--confirm` の手順（MIGRATION-AUTOMATION-DESIGN 8.1）・旧イメージでの `pre-migrate-*` の復元 | 未実施 |
+| 15 | sem-cd の `migrating`／`migration-held` の表示・復旧手順・自動再開と `/opt/sem-cd` の差し替え（7.3）・migration を含む更新が既存 DB で拒否されるときの挙動（`SEM_PRODUCT_STORAGE_NOT_READY`）と `apply-migrations --check`／`--confirm` の手順（MIGRATION-AUTOMATION-DESIGN 8.1）・旧イメージでの `pre-migrate-*` の復元 | 未実施 |
 | 16 | NAS 外への退避と暗号化の運用（アプリの責任外）。バックアップ全体を秘密として扱えていること | 未実施 |
 
 頻度の提案（設計11.3）：**導入直後に1回**、その後**月1回**（少なくとも3か月に1回）、**migration を含む更新の後**・**復元手順やバックアップ先を変えた後**に臨時で1回。実施日・使ったバックアップ名・結果（固定語）を台帳に記録する。「合成で実施／実機で未実施」を混ぜない。
