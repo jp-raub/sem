@@ -29,6 +29,9 @@ public static class EventListReader
                 p.ActivateAt is not null && p.DeactivateAt is not null && Instant(p.DeactivateAt) <= Instant(p.ActivateAt))) return null;
         if (e.ManualPhaseOverride) return phases.Count(p => p.IsActive) == 1 && !e.Phases.Any(p => p.DeletedAt is not null && p.IsActive) ? phases.Single(p => p.IsActive) : null;
         var start = Instant(e.ScheduledDate); if (start is null) return null;
+        // 終了予定（PlannedEndAt）を過ぎた自動判定は、カスタムフェーズの期間中でも既定で閲覧へ切り替える。
+        // 手動上書きは上で先に返すため影響しない。終了予定が未設定・不正・開始より前なら何もしない（推測しない）。
+        if (Instant(e.PlannedEndAt) is { } end && end >= start && now >= end) return phases.Single(p => p.Kind == "View");
         return phases.Where(p => p.Kind == "Custom" && Instant(p.ActivateAt) is { } at && at <= now &&
                 (p.DeactivateAt is null || Instant(p.DeactivateAt) > now))
             .OrderByDescending(p => Instant(p.ActivateAt)).ThenBy(p => p.SortOrder).ThenBy(p => p.Id, StringComparer.Ordinal).FirstOrDefault()

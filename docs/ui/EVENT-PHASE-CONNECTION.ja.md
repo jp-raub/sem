@@ -11,8 +11,8 @@
 ## 判定規則（`EventListReader.Effective`）
 
 - 手動上書き（`ManualPhaseOverride=true`）：削除されていない `IsActive` の1行。
-- 自動判定：読み取るたびに計算する。`ActivateAt ≦ 現在 < DeactivateAt` のカスタムが候補で、複数なら有効化日時が新しいもの→`SortOrder` が小さいもの→IDの昇順。候補が無ければ `現在 ≧ ScheduledDate` なら View、前なら Hidden。
-- 境界：有効化日時ちょうどは有効、無効化日時ちょうどは無効、開始日時ちょうどは View。比較は絶対時刻（`+09:00` 表記と `Z` 表記は同じ時刻）。`OpensAt`・`PlannedEndAt` は判定に使わない。
+- 自動判定：読み取るたびに計算する。`ActivateAt ≦ 現在 < DeactivateAt` のカスタムが候補で、複数なら有効化日時が新しいもの→`SortOrder` が小さいもの→IDの昇順。候補が無ければ `現在 ≧ ScheduledDate` なら View、前なら Hidden。**終了予定（`PlannedEndAt`）が有効で `ScheduledDate` 以後なら、`現在 ≧ PlannedEndAt` の自動判定は、カスタムの期間中でも View にする**（2026-12-15 ユーザー指示「終了時刻を過ぎたら、フェーズは既定で閲覧」。手動上書きは対象外で、終了予定が未設定・不正・開始より前なら何もしない）。
+- 境界：有効化日時ちょうどは有効、無効化日時ちょうどは無効、開始日時ちょうどは View。比較は絶対時刻（`+09:00` 表記と `Z` 表記は同じ時刻）。`OpensAt` は判定に使わない。
 - `IsActive`・`PhaseKind` は**保存時にだけ書き直すキャッシュ列**。時刻経過で更新する常駐処理は作らない。
 
 ## API（実認証モードだけ）
@@ -118,7 +118,7 @@
 
 ## 検証経路
 
-- `tests/Sem.EventAdmin.Checks`（CIの `integration-checks-dotnet`。`PhaseChecks.cs`）：未認証401・限定Cookie403・失効／SecurityStamp／停止中401・他イベントの管理者／一般利用者／権限の外れた管理者／不明IDが同じ404・フェーズ不整合422／全体管理者は全イベント可／境界時刻（開始・有効化・無効化の ±1ミリ秒・同時刻のSortOrder・ID順・offset表記・開場と終了予定が判定に影響しない）／手動切替・自動判定へ戻す（`ManualPhaseOverride`・有効行1つ・`PhaseKind`・`HasEverRegistrationPhase`）／有効中の削除409／固定フェーズの変更・削除400／論理削除と既存割当の保持／概要・配色・担当・`RowVersion` の不変／版競合409・概要保存との非干渉／冪等（再送200・内容違い409・複数行の監査）／同時保存（複数ラウンドで成功1件・有効行は常に1つ）／途中失敗のロールバック（トリガー注入）／検証400（各項目・境界値・全件一覧）／CSRF・Origin・クエリ・本文上限・Content-Type・method・流量制限429／ログ・応答・Auditsの `Id`／`Action`／`EntityId` に入力値を出さない／`Detail` の期待文言（追加・名称変更・削除・自動→手動・手動→自動・有効フェーズの旧→新）・長大名称の40字切り詰め・冪等再送で `Detail` が増えない・監査閲覧APIが `detail` を返す／保存後の既存の一覧・詳細の読取への反映。
+- `tests/Sem.EventAdmin.Checks`（CIの `integration-checks-dotnet`。`PhaseChecks.cs`）：未認証401・限定Cookie403・失効／SecurityStamp／停止中401・他イベントの管理者／一般利用者／権限の外れた管理者／不明IDが同じ404・フェーズ不整合422／全体管理者は全イベント可／境界時刻（開始・有効化・無効化の ±1ミリ秒・同時刻のSortOrder・ID順・offset表記・開場は判定に影響しない・終了予定後は既定で閲覧）／手動切替・自動判定へ戻す（`ManualPhaseOverride`・有効行1つ・`PhaseKind`・`HasEverRegistrationPhase`）／有効中の削除409／固定フェーズの変更・削除400／論理削除と既存割当の保持／概要・配色・担当・`RowVersion` の不変／版競合409・概要保存との非干渉／冪等（再送200・内容違い409・複数行の監査）／同時保存（複数ラウンドで成功1件・有効行は常に1つ）／途中失敗のロールバック（トリガー注入）／検証400（各項目・境界値・全件一覧）／CSRF・Origin・クエリ・本文上限・Content-Type・method・流量制限429／ログ・応答・Auditsの `Id`／`Action`／`EntityId` に入力値を出さない／`Detail` の期待文言（追加・名称変更・削除・自動→手動・手動→自動・有効フェーズの旧→新）・長大名称の40字切り詰め・冪等再送で `Detail` が増えない・監査閲覧APIが `detail` を返す／保存後の既存の一覧・詳細の読取への反映。
 - `scripts/authentication-source-checks.py`：実認証モードだけで登録・`IsAdmin`／`Admins` をDBで再確認・`Effective` の再利用・物理削除をしない・`RowVersion` を扱わない・IDをクライアントから受けない・Auditsの列へ生の入力を書かない（`Detail` はサーバー組立の要約だけ）・ログを書かない。
 
 ## UI接続（WP10 PR②）
