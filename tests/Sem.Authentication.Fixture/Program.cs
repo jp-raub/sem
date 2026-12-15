@@ -54,6 +54,8 @@ builder.Logging.ClearProviders();
 if(mailFx is not null){
  builder.Services.AddSingleton(mailFx.Probe);
  builder.Services.AddTransient(typeof(MailSettings),_=>mailFx.EnvironmentSettings()!); // 環境変数の設定の有無（10章⑥）。検査から /fixture/mail-settings/environment で切り替える
+ // Push推奨の案内（画面の読込ごとに状態確認を1回読む）で集中操作の検査が読取制限へ当たらないよう、検査用ホストだけ読取の上限を緩める（2026-12-16 利用者判断：検査側を引き上げ、実機で確かめる）。製品の既定値は変えない。
+ builder.Services.Configure<Sem.Web.Runtime.EventAdminOptions>(o=>{o.IpPermitLimit=100000;o.PushStatusUserPermitLimit=100000;});
  // 検査用に回数の上限だけを緩める（暫定値そのものの検査は tests/Sem.MailSettings.Checks）。期限は暫定値のまま。
  builder.Services.Configure<MailSettingsOptions>(o=>{o.IpPermitLimit=100000;o.UserPermitLimit=100000;o.TestSendUserLimit=100000;o.TestSendIpLimit=100000;o.VerifyUserLimit=100000;o.TestSendTimeout=TimeSpan.FromSeconds(5);});
 }
