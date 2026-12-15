@@ -7,7 +7,7 @@
 | 部品 | 内容 |
 |---|---|
 | `Runtime/BusinessMail.cs` の `BusinessMailOutbox` | 通知を積む**唯一の経路**。登録（`EventEntryService`）・解除（`EventReleaseService`）の BEGIN IMMEDIATE のトランザクション内で、操作記録・監査と**同じ `SaveChanges`** に載せる（確定しなければ消える）。payload を Data Protection（purpose `SEM.BusinessMail.v1`）で保護して保存する |
-| `Runtime/BusinessMail.cs` の `BusinessMailComposer` | 件名・本文の組み立て（送信時）。固定の日本語＋イベント名＋開催日時（日本時間）＋（解除は理由）。Message-ID は `SemMessageId.For("sem-business-mail", 通知Id)` |
+| `Runtime/BusinessMail.cs` の `BusinessMailComposer` | 件名・本文の組み立て（送信時）。固定の日本語＋イベント名＋開催日時（日本時間）＋曲とパート＋（解除は理由）。Message-ID は `SemMessageId.For("sem-business-mail", 通知Id)` |
 | `Runtime/Delivery/NotificationWorker.Mail.cs` | 送信。`NotificationWorker.RunOnceAsync` の周期（既定30秒。Push・予約の後ろ）の末尾で、claim／lease／再確認／確定を行う（新しいタイマーなし）。`ISemEmailSender` は DI（`AddSemMail`）で受け取り、登録が無ければ `DisabledEmailSender`（常に `NotConfigured`） |
 
 ## 積む条件（outbox）
@@ -22,15 +22,18 @@
 
 ## ProtectedPayload と平文の扱い
 
-宛先メール・イベント名・開催日時（ISO）・解除の理由を JSON にして Data Protection で保護し `ProtectedPayload` へ入れる。**件名・本文は保存しない**（送信時に固定文言から組み立てる）。DB列（`Error` を含む）・監査・操作記録・ログへ、宛先・イベント名・理由・本文を平文で出さない（`Error` は `NotConfigured`／`Transient`／`Permanent`／`RetryLimit`／`Expired`／`User`／`EmailChanged`／`Operation`／`Payload`／`LeaseExpired` の固定語だけ）。送信は監査行を増やさない。ワーカーはログを書かない。イベント名の制御文字（改行など）は空白にして積む。鍵は既存の Data Protection の鍵（登録した配置の鍵置き場。[メール送信基盤](../runtime/MAIL.ja.md)のSMTP設定とは別）。**Data Protection の鍵を失うと未送信の通知は復号できず `Failed`（`Payload`）になる**。
+宛先メール・イベント名・開催日時（ISO）・解除の理由・曲とパートの行を JSON にして Data Protection で保護し `ProtectedPayload` へ入れる。**件名・本文は保存しない**（送信時に固定文言から組み立てる）。DB列（`Error` を含む）・監査・操作記録・ログへ、宛先・イベント名・理由・曲名・パート名・本文を平文で出さない（`Error` は `NotConfigured`／`Transient`／`Permanent`／`RetryLimit`／`Expired`／`User`／`EmailChanged`／`Operation`／`Payload`／`LeaseExpired` の固定語だけ）。送信は監査行を増やさない。ワーカーはログを書かない。イベント名の制御文字（改行など）は空白にして積む。鍵は既存の Data Protection の鍵（登録した配置の鍵置き場。[メール送信基盤](../runtime/MAIL.ja.md)のSMTP設定とは別）。**Data Protection の鍵を失うと未送信の通知は復号できず `Failed`（`Payload`）になる**。
 
 ## 文面
 
 mock（`wwwroot`）に登録・解除メールの文面のプレビューは無く、本人宛のメール文面の指定も見つからなかったため、固定文言で組み立てた（**仮判断**。差し替えは `BusinessMailComposer` だけ）。
 
 - 件名：`【SEM】演奏登録を受け付けました：{イベント名}`／`【SEM】演奏登録を解除しました：{イベント名}`
-- 本文：「SEM（Session Event Manager）です。」＋ 登録／解除の一文 ＋ `イベント：…` ＋ `開催日時：2026年10月25日（日）09:00（日本時間）`（日時が読めなければ欄ごと省く）＋（解除で理由があれば `解除の理由：` と本文）＋ 心当たりがない場合の案内・送信専用の注意。
-- 含めない：URL・本人の氏名・他の利用者の名前・曲名・パート名・メールアドレス（個人情報の混入を最小に）。登録の連絡に曲・パートの内訳は入れない（複数枠の1通のため。後続で要る場合は payload に足す）。
+- 本文：「SEM（Session Event Manager）です。」＋ 登録／解除の一文 ＋ `イベント：…` ＋ `開催日時：2026年10月25日（日）09:00（日本時間）`（日時が読めなければ欄ごと省く）＋`登録した曲とパート：`／`解除された曲とパート：`（下記）＋（解除で理由があれば `解除の理由：` と本文）＋ 心当たりがない場合の案内・送信専用の注意。
+- 曲とパート（2026-12 ユーザー要望。本人の登録・代理登録・解除の3つ。代理の回答更新には無い）：その操作で**実際に登録・解除した本人の枠だけ**を、曲ごとに1行 `曲名：ボーカル、ギター`。曲はタイムテーブルの順、パートは列の順。`already`・`taken`・残っている登録は出さない。値は積込み時に固定して payload（`Songs`・`More`）にだけ置く（DB列・監査・ログへ出さない。件名は変えない）。
+  - 整形と上限：曲名・パート名は制御文字・書式文字・行区切りを除き各40字（超過は「…」、曲名が空なら「（無題）」）。1行のパートは10まで（超過は「ほかN件」）、曲の行は50まで（超過は「ほかN曲は省略しました。」）。
+  - 項目の無い積み済み payload は従来どおりの本文で送る。
+- 含めない：こちらで付けるURL・本人の氏名・他の利用者の名前・メールアドレス（曲名・イベント名は入力された値をそのまま使う）。
 
 ## 送信（claim／lease／再確認／確定）
 

@@ -466,7 +466,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## 登録・解除メールのoutboxと送信（WP25 PR⑩）
 
-[登録・解除メールの接続](BUSINESS-MAIL-CONNECTION.ja.md)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。演奏登録（`EventEntryService`）と管理者の解除（`EventReleaseService`）が確定する**同じ BEGIN IMMEDIATE のトランザクション内**で、休眠していた `BusinessNotifications`（`Id`＝`RegistrationOperation.Id`・`Kind`＝`Register`／`Release`）へ本人宛の1通を積む（`BusinessMailOutbox`。実際に状態が変わった操作だけ・再送・already・全件拒否・観覧は積まない・宛先は有効かつメール確認済みの本人・解除は理由つき）。宛先・イベント名・日時・理由は Data Protection（`SEM.BusinessMail.v1`）で保護して保存し、`NotificationWorker.RunOnceAsync` の周期の末尾で claim／lease／送信直前の再確認（利用者・宛先メール・操作）／確定を行い `ISemEmailSender` へ送る（Accepted＝`Sent`／NotConfigured＝成功にせず `Pending` のまま24時間で打切り／Transient＝1・5・15・60分後・5回で `Failed`／Permanent＝`Failed`。Message-ID は再試行でも一定）。検査は偽の送信器・loopbackの偽SMTPだけで、**Brevo SMTP資格情報・送信ドメイン・実メールの到達確認はユーザー作業（未実施）**。UIの文言（メールは送らない等）は未更新。
+[登録・解除メールの接続](BUSINESS-MAIL-CONNECTION.ja.md)。**サーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。演奏登録（`EventEntryService`）と管理者の解除（`EventReleaseService`）が確定する**同じ BEGIN IMMEDIATE のトランザクション内**で、休眠していた `BusinessNotifications`（`Id`＝`RegistrationOperation.Id`・`Kind`＝`Register`／`Release`）へ本人宛の1通を積む（`BusinessMailOutbox`。実際に状態が変わった操作だけ・再送・already・全件拒否・観覧は積まない・宛先は有効かつメール確認済みの本人・解除は理由つき）。宛先・イベント名・日時・理由・曲とパートの行は Data Protection（`SEM.BusinessMail.v1`）で保護して保存し、`NotificationWorker.RunOnceAsync` の周期の末尾で claim／lease／送信直前の再確認（利用者・宛先メール・操作）／確定を行い `ISemEmailSender` へ送る（Accepted＝`Sent`／NotConfigured＝成功にせず `Pending` のまま24時間で打切り／Transient＝1・5・15・60分後・5回で `Failed`／Permanent＝`Failed`。Message-ID は再試行でも一定）。検査は偽の送信器・loopbackの偽SMTPだけで、**Brevo SMTP資格情報・送信ドメイン・実メールの到達確認はユーザー作業（未実施）**。UIの文言（メールは送らない等）は未更新。
 
 ## 管理者向け日次ダイジェスト（WP25 PR⑪）
 

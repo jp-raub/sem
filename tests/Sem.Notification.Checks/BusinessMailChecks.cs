@@ -92,7 +92,22 @@ static class BusinessMailChecks
         Check(BusinessMailComposer.Compose("a", "Register", p with { At = "broken" }).TextBody.Contains("開催日時") == false, "日時が読めなければ日時の欄を出さない（誤った日時を出さない）");
         try { BusinessMailComposer.Compose("a", "Register", p with { Title = "a\r\nBcc: x@example.invalid" }); Check(false, "件名の改行は拒否される"); } catch (ArgumentException) { Check(true, "件名の改行（ヘッダー注入）は OutgoingEmail が拒否する"); }
         Check(BusinessMailOutbox.Clean("a\r\nb\tc ") == "a  b c", "積む時にイベント名の制御文字は空白にする");
+
+        // 曲とパート：本文だけ（件名は変えない）。行が無ければ節を作らない
+        var songs = p with { Songs = ["合成の曲1：ボーカル、ギター", "合成の曲2：ギター"] };
+        var withSongs = BusinessMailComposer.Compose("reg:x", "Register", songs);
+        Check(withSongs.Subject == reg.Subject && withSongs.TextBody.Contains("\n登録した曲とパート：\n合成の曲1：ボーカル、ギター\n合成の曲2：ギター\n\n現在の登録状況") && !withSongs.TextBody.Contains("省略"), "登録メール：曲ごとに1行（件名は従来どおり）");
+        Check(BusinessMailComposer.Compose("rel:x/0", "Release", songs with { Reason = "理由" }).TextBody.Contains("\n解除された曲とパート：\n合成の曲1：ボーカル、ギター\n合成の曲2：ギター\n\n解除の理由：\n理由\n"), "解除メール：解除された曲とパートの節");
+        Check(BusinessMailComposer.Compose("a", "Register", songs with { More = 3 }).TextBody.Contains("合成の曲2：ギター\nほか3曲は省略しました。\n"), "省略した曲数を示す");
+        Check(!reg.TextBody.Contains("曲とパート") && !rel.TextBody.Contains("曲とパート"), "曲の行が無い payload は従来の本文のまま");
+        Check(!BusinessMailComposer.Compose("a", "Answers", songs with { Op = "ProxyAnswers", By = "合成管理者" }).TextBody.Contains("曲とパート"), "回答更新のメールは変えない");
+
         await using var e = await Env.StartAsync();
+        BusinessMailOutbox.Payload? Stored(string json) => BusinessMailOutbox.Open(Protector(e), Protector(e).Protect(json));
+        const string old = "{\"V\":1,\"To\":\"someone@example.invalid\",\"Title\":\"t\",\"At\":\"2026-10-25T00:00:00Z\",\"Reason\":\"\"";
+        Check(Stored(old + "}") is { Songs: null, More: 0 }, "曲の項目が無い積み済み payload は従来どおり読める");
+        Check(Stored(old + ",\"Songs\":[\"a：b\"],\"More\":1}") is { More: 1, Songs.Length: 1 }, "曲の項目を持つ payload は読める");
+        Check(Stored(old + ",\"Songs\":[\"a\\nb\"]}") is null && Stored(old + ",\"Songs\":[null]}") is null && Stored(old + ",\"More\":-1}") is null, "改行・null を含む行や負の件数は壊れた payload");
         Check(BusinessMailOutbox.Open(Protector(e), "garbage") is null, "壊れた payload は null");
     }
 

@@ -296,27 +296,27 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         var at = now.ToUnixTimeSeconds();
         var n = 0;
         var changed = new List<string>();
-        var mails = new List<(string OperationId, string Subject, string Reason)>();
-        void Add(string kind, string subject, string reason)
+        var mails = new List<(string OperationId, string Subject, string Reason, string[] Slots)>();
+        void Add(string kind, string subject, string reason, string[]? slots = null)
         {
             db.RegistrationOperations.Add(new RegistrationOperation
             {
                 Id = prefix + "/" + n, EventId = eventId, ActorId = me, SubjectId = subject, PhaseId = phase.Id, Kind = kind, Reason = reason, At = stamp,
                 RequestHash = hash, ResultJson = n == 0 ? resultJson : "[]"
             });
-            if (mail && kind == "Release") mails.Add((prefix + "/" + n, subject, reason));
+            if (mail && kind == "Release") mails.Add((prefix + "/" + n, subject, reason, slots ?? []));
             n++;
             changed.Add(subject);
         }
         foreach (var batch in input.Batches)
         {
-            foreach (var group in batch.Slots.Where(x => slotOutcome[x.SlotId] == Released).GroupBy(x => x.UserId, StringComparer.Ordinal)) Add("Release", group.Key, batch.Reason);
+            foreach (var group in batch.Slots.Where(x => slotOutcome[x.SlotId] == Released).GroupBy(x => x.UserId, StringComparer.Ordinal)) Add("Release", group.Key, batch.Reason, group.Select(x => x.SlotId).ToArray());
             foreach (var userId in batch.Spectators.Where(u => spectatorOutcome[u] == Removed)) Add("RemoveSpectator", userId, batch.Reason);
         }
 
         // 8b 解除メール（本人宛。対象者が有効・メール確認済みのときだけ。同じコミット）
         var protector = protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose);
-        foreach (var (operationId, subject, reason) in mails) await BusinessMailOutbox.AddAsync(db, protector, e, BusinessMailOutbox.Release, operationId, subject, reason, now, ct);
+        foreach (var (operationId, subject, reason, slots) in mails) await BusinessMailOutbox.AddAsync(db, protector, e, BusinessMailOutbox.Release, operationId, subject, reason, now, ct, slotIds: slots);
 
         // 9 参加状態（対象者ごとに行版を進める。無ければ作る）。
         foreach (var userId in changed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
