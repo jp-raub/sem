@@ -422,6 +422,18 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await ovOpen(); await ovFill({ Title: NAME + '-全体管理者', Location: '全体管理者の会場' }); await ovApply(); await page.locator('#commit-edit').click();
  await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
  check(ovRow(createdId).Title === NAME + '-全体管理者' && ovRow(createdId).RowVersion === createdBefore + 1 && get('SELECT COUNT(*) AS c FROM EventAdmins WHERE EventId = ?', createdId).c === 0, '全体管理者は担当でなくても概要を保存できる（担当管理者は増えない）');
+ // 場所は任意（作成モーダルに入力欄が無いため、空のままでも概要を保存できる）。空の場所で区切りや空欄の行を残さない。
+ await ovOpen();
+ const venue = page.locator('#dialog-body [name=Location]');
+ check(await venue.getAttribute('required') === null && await venue.evaluate(e => e.closest('label').querySelector('.field-status').textContent) === '任意', '概要編集の場所は任意');
+ await ovFill({ Location: '' }); await ovApply(); await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
+ check(ovRow(createdId).Location === '' && ovRow(createdId).RowVersion === createdBefore + 2, '空の場所を保存できる');
+ await page.waitForFunction(() => !document.querySelector('.hero .subtitle')?.textContent.includes('全体管理者の会場'));
+ check(!/\/\s*$/.test(await page.locator('.hero .subtitle').textContent()), '場所が空のイベント見出しに区切りを残さない');
+ await home();
+ const venueRow = page.locator('a.event-link[href="#/events/' + createdId + '"]').locator('xpath=..');
+ check(await venueRow.count() === 1 && await venueRow.locator('small').count() === 0, '場所が空の一覧の行に空の場所欄を出さない');
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
 
  // 14) demoには保存APIも製品UIも無い・入力値を画面外へ漏らさない
