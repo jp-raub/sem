@@ -74,12 +74,14 @@
  // 保存は成功時、削除は明示ログアウト成功時と自動確認が成功しなかったとき（取消・失敗・拒否。通信・429は削除しない）。保存領域が使えなければ目印なしの従来動作。
  // Push通知のすすめ（1日1回・日本時間）。出すかどうかは SemNotificationView.deviceState()。ここでは表示と、最後に出した日付（個人情報なし）の記録だけを行う。
  const nudgeKey='sem.push-nudge-day';
+ let nudgeProbed=false; // 状態確認のAPIは1ページ読込につき1回まで（画面遷移のたびに呼ばない）
  async function pushNudge(){
   try{
+   if(nudgeProbed)return;
    if(document.querySelector('#push-nudge')||['#/notifications/manage','#/account/notifications'].includes(location.hash))return;
    const day=new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
    if(localStorage.getItem(nudgeKey)===day)return;
-   const st=await window.SemNotificationView.deviceState();if(!st.show||document.querySelector('#push-nudge')||localStorage.getItem(nudgeKey)===day)return;
+   nudgeProbed=true;const st=await window.SemNotificationView.deviceState();if(!st.show||document.querySelector('#push-nudge')||localStorage.getItem(nudgeKey)===day)return;
    localStorage.setItem(nudgeKey,day);
    const box=document.createElement('section');box.id='push-nudge';box.setAttribute('role','region');box.setAttribute('aria-label','Push通知のおすすめ');
    box.setAttribute('style','position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:480px;margin:0 auto;padding:14px 16px;background:#fff;color:#222;border:1px solid #999;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25)');
