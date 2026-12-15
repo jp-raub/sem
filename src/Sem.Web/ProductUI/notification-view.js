@@ -302,34 +302,19 @@ window.SemNotificationView=(()=>{
  const pr=app.querySelector('#notification-preferences');pr.onchange=()=>editPref(v);pr.querySelector('#save-notification-preferences').onclick=()=>savePref(v,ctx);
  bindPush(v,ctx);
  }
- // ---- Push通知のすすめ（1日1回）。ログイン後の通常の読込（ページ全体の再読込）のあと、この端末でPushが有効でないときだけ、案内を1つ出す。 ----
- // 有効でない＝端末の許可が granted でない、または購読がない、またはサーバー側で未登録。対応していないブラウザー・状態を確認できないとき（通信失敗など）は出さない。
- // 日付（日本時間）だけを localStorage に残して1日1回にする。個人情報・購読情報は残さない。通知の設定画面を開いているときは出さない。
- const NUDGE_KEY='sem-push-nudge-day';
- const jstDay=()=>new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
- async function nudge(){
+ // Push通知のすすめを出すべきかの判定だけを返す（表示と「1日1回」の記録は authentication.js）。保存・画面への書込みは無い。
+ // 出す＝サイトでPushが使え、この端末で許可・購読・サーバー登録のいずれかが欠ける。対応外・確認できないとき（通信失敗など）は出さない。
+ async function deviceState(){
   try{
-   if(document.querySelector('#push-nudge'))return;
-   if(['#/notifications/manage','#/account/notifications'].includes(location.hash))return;
-   const d=permission();if(!d.supported)return;
-   const day=jstDay();if(localStorage.getItem(NUDGE_KEY)===day)return;
-   const cfg=await config();if(cfg.status!==200||!cfg.available)return; // サイトでPushが使えない・確認できないときは出さない
+   const d=permission();if(!d.supported)return {show:false};
+   const cfg=await config();if(cfg.status!==200||!cfg.available)return {show:false};
    if(d.state==='granted'){
-    if(!swOk())return;
+    if(!swOk())return {show:false};
     const {sub}=await localRead();
-    if(sub){const b=bodyOf(sub);if(!b)return;const r=await api('/api/ui/push/current/status',b);if(r.status!==200||!r.json)return;if(r.json.state==='bound')return;}
+    if(sub){const b=bodyOf(sub);if(!b)return {show:false};const r=await api('/api/ui/push/current/status',b);if(r.status!==200||!r.json||r.json.state==='bound')return {show:false};}
    }
-   if(document.querySelector('#push-nudge')||localStorage.getItem(NUDGE_KEY)===day)return;
-   localStorage.setItem(NUDGE_KEY,day);
-   const box=document.createElement('section');box.id='push-nudge';box.setAttribute('role','region');box.setAttribute('aria-label','Push通知のおすすめ');
-   box.setAttribute('style','position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:480px;margin:0 auto;padding:14px 16px;background:#fff;color:#222;border:1px solid #999;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25)');
-   const p=document.createElement('p');p.style.margin='0 0 10px';
-   p.textContent=d.state==='denied'?'この端末では通知がブラウザーでブロックされています。開催や曲の準備をお知らせするPush通知を使うには、ブラウザーの設定で通知を許可してから、通知の設定を開いてください。':'開催や曲の準備をお知らせするPush通知を、この端末で有効にしませんか。通知の設定から、いつでも切り替えられます。';
-   const row=document.createElement('div');row.style.display='flex';row.style.gap='8px';row.style.justifyContent='flex-end';
-   const open=document.createElement('button');open.type='button';open.id='push-nudge-open';open.className='primary';open.textContent='通知の設定を開く';open.onclick=()=>{box.remove();location.hash='#/notifications/manage';};
-   const later=document.createElement('button');later.type='button';later.id='push-nudge-later';later.textContent='あとで';later.onclick=()=>box.remove();
-   row.append(later,open);box.append(p,row);document.body.append(box);
-  }catch{/* 出せないときは何も出さない */}
+   return {show:true,denied:d.state==='denied'};
+  }catch{return {show:false};}
  }
- return Object.freeze({valid,render,permission,leave,signOut,afterLogin,sessionLost,nudge});
+ return Object.freeze({valid,render,permission,leave,signOut,afterLogin,sessionLost,deviceState});
 })();
