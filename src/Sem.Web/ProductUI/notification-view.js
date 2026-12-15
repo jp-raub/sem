@@ -302,5 +302,19 @@ window.SemNotificationView=(()=>{
  const pr=app.querySelector('#notification-preferences');pr.onchange=()=>editPref(v);pr.querySelector('#save-notification-preferences').onclick=()=>savePref(v,ctx);
  bindPush(v,ctx);
  }
- return Object.freeze({valid,render,permission,leave,signOut,afterLogin,sessionLost});
+ // Push通知のすすめを出すべきかの判定だけを返す（表示と「1日1回」の記録は authentication.js）。保存・画面への書込みは無い。
+ // 出す＝サイトでPushが使え、この端末で許可・購読・サーバー登録のいずれかが欠ける。対応外・確認できないとき（通信失敗など）は出さない。
+ async function deviceState(){
+  try{
+   const d=permission();if(!d.supported)return {show:false};
+   const cfg=await config();if(cfg.status!==200||!cfg.available)return {show:false};
+   if(d.state==='granted'){
+    if(!swOk())return {show:false};
+    const {sub}=await localRead();
+    if(sub){const b=bodyOf(sub);if(!b)return {show:false};const r=await api('/api/ui/push/current/status',b);if(r.status!==200||!r.json||r.json.state==='bound')return {show:false};}
+   }
+   return {show:true,denied:d.state==='denied'};
+  }catch{return {show:false};}
+ }
+ return Object.freeze({valid,render,permission,leave,signOut,afterLogin,sessionLost,deviceState});
 })();

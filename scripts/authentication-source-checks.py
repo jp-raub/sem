@@ -12,7 +12,7 @@ assert 'mode is null or "demo"' in settings and 'SEM_PRODUCT_MIXED_CONFIGURATION
 adapter=(web/'ProductUI/authentication.js').read_text()
 assert 'navigator.credentials.get' in adapter and 'PublicKeyCredential.parseRequestOptionsFromJSON' in adapter
 # 例外は「過去ログインの目印」（固定値'1'の1キーだけ・ヒント）の3関数のみ（PR③）。
-assert adapter.count('localStorage')==4 and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
+assert adapter.count('localStorage')==7 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
 assert 'sessionStorage' not in adapter
 for project in (root/'src').glob('*/*.csproj'):
     # 例外：メール送信設定の検査（10章④）が internal の差し込み口（MailProbeOverride）を登録できるよう、Sem.Authentication だけが InternalsVisibleTo でFixtureへ内部を見せる（依存・参照ではない。下で名指しで確認する）。
