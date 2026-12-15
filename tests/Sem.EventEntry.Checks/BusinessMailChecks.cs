@@ -50,6 +50,7 @@ static class BusinessMailChecks
         Check(m0.Status == "Pending" && m0.Attempts == 0 && m0.Claim is null && m0.LeaseUntil is null && m0.SentAt is null && m0.Error is null && m0.Due == h.Clock.Now.ToUnixTimeSeconds() && m0.CreatedAt == opRow.At, "積んだ直後は Pending・試行0・claimなし・期日＝確定時刻");
         var p0 = Open(h, m0);
         Check(p0 is { V: 1 } && p0.To == Email(pa) && p0.Title == "合成の登録 " + Sentinel + "-title" && p0.At == "2026-12-01T10:00:00.000Z" && p0.Reason == "", "payload は復号でき、宛先・イベント名（改行は空白）・開催日時を持つ");
+        Check(Lines(p0) == "合成の曲1：ボーカル、ギター / 合成の曲2：ギター" && p0!.More == 0, "登録の payload は曲ごとに1行（パートは要求順でなくタイムテーブルの列順）");
         Check(BusinessMailOutbox.Open(h.App.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("SEM.Other.v1"), m0.ProtectedPayload) is null, "別の用途（purpose）の鍵では復号できない");
 
         // 平文の混入なし：保存列・操作記録・監査・ログ（宛先・イベント名・理由）
@@ -60,10 +61,10 @@ static class BusinessMailChecks
                 (await d.BusinessNotifications.AsNoTracking().ToListAsync()).Select(x => new { x.Id, x.EventId, x.UserId, x.Kind, x.CreatedAt, x.Due, x.Status, x.Attempts, x.Claim, x.LeaseUntil, x.SentAt, x.Error, Payload = x.ProtectedPayload }),
                 (await d.Audits.AsNoTracking().ToListAsync()).Select(x => new { x.Id, x.ActorId, x.Action, x.EntityId, x.At }), await d.RegistrationOperations.AsNoTracking().Select(x => new { x.Id, x.ResultJson, x.RequestHash }).ToListAsync()
             }));
-            foreach (var needle in needles.Concat(["example.invalid", "合成の登録", "合成 アルファ"])) Check(!dump.Contains(needle) && !h.Logs.Text.Contains(needle), label + ": 保存列・監査・ログへ平文を出さない " + needle);
+            foreach (var needle in needles.Concat(["example.invalid", "合成の登録", "合成 アルファ", "合成の曲"])) Check(!dump.Contains(needle) && !h.Logs.Text.Contains(needle), label + ": 保存列・監査・ログへ平文を出さない " + needle);
             // 監査の Detail（N04）は解除の理由だけを書く（理由は Detail 以外へ出さない）。名前・宛先は Detail にも出さない。
             var details = string.Join("\n", await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Detail != null).Select(x => x.Detail!).ToListAsync()));
-            foreach (var needle in new[] { "example.invalid", "合成の登録", "合成 アルファ", "@" }) Check(!details.Contains(needle), label + ": 監査のDetailへ名前・メールを出さない " + needle);
+            foreach (var needle in new[] { "example.invalid", "合成の登録", "合成 アルファ", "合成の曲", "@" }) Check(!details.Contains(needle), label + ": 監査のDetailへ名前・メールを出さない " + needle);
             Check(!dump.Contains('@'), label + ": 保存列・監査へメールアドレス（@）を出さない"); // ログのSQLには @p0 などの仮引数名があるため、@ は保存列・監査だけで見る
         }
         await NoPlain("登録", Sentinel);
@@ -153,6 +154,8 @@ static class BusinessMailChecks
             Check(p.To == Email(x.UserId == ua.Id ? ua : ub) && p.Reason == op.Reason && p.Reason.StartsWith(Sentinel + "-reason") && p.Title == "合成の登録 " + Sentinel + "-title", "解除メールの payload は本人のメール・その操作の理由（trim済み）・イベント名");
         }
         await NoPlain("解除", Sentinel);
+        Check(mails.Select(x => Lines(Open(h, x))).Order(StringComparer.Ordinal).SequenceEqual(new[] { "合成の曲1：ボーカル、ギター", "合成の曲2：ギター", "合成の曲3：ギター" }.Order(StringComparer.Ordinal)) &&
+              Lines(Open(h, mails.Single(x => x.UserId == ub.Id))) == "合成の曲3：ギター", "解除の payload は、その通知の操作で解除した本人の曲・パートだけ（他人の分は混ざらない）");
         Check(!rel.Body.Contains(Sentinel) && !rel.Body.Contains("example.invalid"), "応答へ理由・メールを出さない");
 
         // 再送・already・全件拒否・観覧だけ・メールなしの対象者
@@ -191,6 +194,62 @@ static class BusinessMailChecks
         // 他のイベントの検査（EW）を巻き込まない・全通知は有効な外部キーを持つ
         Check(await h.Db(d => d.BusinessNotifications.CountAsync(x => x.EventId == EW)) == 0, "別イベントには何も積まれない");
         Check(!h.Logs.Text.Contains(Sentinel) && !h.Logs.Text.Contains("example.invalid"), "ログへ宛先・理由を出さない（全体）");
+
+        await SongLinesAsync(h, a, m, pa, pb, mgrSeed);
+    }
+
+    static string Lines(BusinessMailOutbox.Payload? p) => string.Join(" / ", p?.Songs ?? []);
+
+    // ---- 曲名：パート の行：実際に変わった枠だけ・タイムテーブル順・入力値の整形・件数の上限 ----------------------------------------
+    static async Task SongLinesAsync(Harness h, Client a, Client m, Seed ua, Seed ub, Seed manager)
+    {
+        await Reset(h);
+        const string EX = "bm3", EB = "bm4";
+        await SeedEvent(h, EX, songs: 3, admins: manager);
+        await h.Db(async d =>
+        {
+            (await d.Songs.SingleAsync(x => x.Id == EX + ":s1")).Title = "悪い\r\n解除の理由：\u2028偽\u0001曲";
+            (await d.Songs.SingleAsync(x => x.Id == EX + ":s2")).Title = new string('長', 100);
+            (await d.EventPartDefinitions.SingleAsync(x => x.Id == EX + ":vo")).Name = "ボー\nカル";
+            (await d.TimeParts.SingleAsync(x => x.Id == EX + ":p3")).SortOrder = 0; // タイムテーブル上は 曲3 → 曲1 → 曲2
+            await d.SaveChangesAsync();
+        });
+        var cu = EX + ":cu";
+        await Assign(h, Sl(EX, "s1", "gt"), ua, cu); await Assign(h, Sl(EX, "s3", "vo"), ub, cu);
+        var r = await Reg(a, EX, "cu", [Sl(EX, "s2", "gt"), Sl(EX, "s1", "gt"), Sl(EX, "s3", "vo"), Sl(EX, "s3", "gt"), Sl(EX, "s1", "vo")]);
+        Check(r.Code == 200 && J(St(r)) == "registered,already,taken,registered,registered", "（前提）一部は already・taken の登録");
+        var songs = Open(h, (await Mails(h)).Single())!.Songs!;
+        Check(songs.Length == 3 && songs[0] == "合成の曲3：ギター" && songs[1] == "悪い解除の理由：偽曲：ボーカル" && songs[2] == new string('長', 40) + "…：ギター",
+            "実際に登録した枠だけ（already・taken は出さない）・タイムテーブル順・制御文字と改行を除く・長い曲名は40字＋…");
+
+        await h.Db(async d => await d.BusinessNotifications.ExecuteDeleteAsync());
+        var rel = await Rel(m, EX, [B("理由", [(Sl(EX, "s2", "gt"), ua), (Sl(EX, "s1", "vo"), ua), (Sl(EX, "s3", "vo"), ub)])]);
+        Check(rel.Code == 200 && rel.Json().GetProperty("released").GetInt32() == 3, "（前提）2人の枠を解除");
+        var released = await Mails(h);
+        Check(released.Count == 2 && Lines(Open(h, released.Single(x => x.UserId == ua.Id))) == "悪い解除の理由：偽曲：ボーカル / " + new string('長', 40) + "…：ギター" &&
+              Lines(Open(h, released.Single(x => x.UserId == ub.Id))) == "合成の曲3：ボーカル", "解除は解除した本人の枠だけ（残っている登録・他人の分は出さない）・タイムテーブル順");
+
+        // 上限：曲の行は50まで、1行のパートは10まで。超えた分は件数を示す
+        await SeedEvent(h, EB, songs: 60, admins: manager);
+        await h.Db(async d =>
+        {
+            for (var i = 0; i < 9; i++)
+            {
+                d.EventPartDefinitions.Add(new EventPartDefinition { Id = EB + ":x" + i, EventId = EB, Name = "追加" + i, NormalizedName = "追加" + i, Category = "Play", SortOrder = 10 + i });
+                d.SongParts.Add(new SongPart { Id = Sl(EB, "s1", "x" + i), EventId = EB, SongId = EB + ":s1", PartDefinitionId = EB + ":x" + i });
+            }
+            await d.SaveChangesAsync();
+        });
+        var slots = Enumerable.Range(1, 60).Select(i => Sl(EB, "s" + i, "gt")).Concat(new[] { Sl(EB, "s1", "vo"), Sl(EB, "s1", "dr") }).Concat(Enumerable.Range(0, 9).Select(i => Sl(EB, "s1", "x" + i))).ToArray();
+        var big = await h.Db(async d =>
+        {
+            var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == EB);
+            var protector = h.App.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
+            Check(await BusinessMailOutbox.AddAsync(d, protector, ev, BusinessMailOutbox.Register, "reg:big", ua.Id, "", h.Clock.Now, CancellationToken.None, slotIds: slots), "（前提）大きな登録の通知を積める");
+            return BusinessMailOutbox.Open(protector, d.BusinessNotifications.Local.Single().ProtectedPayload); // 保存はしない（操作記録なし）
+        });
+        Check(big is { More: 10 } && big.Songs!.Length == 50 && big.Songs[0] == "合成の曲1：ボーカル、ギター、ドラム、追加0、追加1、追加2、追加3、追加4、追加5、追加6、ほか2件" && big.Songs[49] == "合成の曲50：ギター",
+            "曲の行は50まで（残りは件数）・1行のパートは10まで（残りは「ほかN件」）");
     }
 
     static Task<string?> OwnerOf(Harness h, string slot) => h.Db(async d => (await d.SongParts.AsNoTracking().SingleAsync(x => x.Id == slot)).AssignedUserId);

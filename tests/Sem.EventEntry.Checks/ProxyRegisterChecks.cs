@@ -171,8 +171,9 @@ static class ProxyRegisterChecks
         Check(mail1.Subject == "【SEM】管理者があなたの演奏登録を行いました：合成の代理 " + E1 && mail1.Recipient == Email(sa), "件名は代理用・宛先は本人");
         Check(mail1.TextBody.Contains("合成 全体管理者 さん（管理者）が、あなたの代わりに演奏登録を行いました。") && mail1.TextBody.Contains("種類：代理による演奏登録") && mail1.TextBody.Contains("イベント：合成の代理 " + E1) &&
               mail1.TextBody.Contains("操作日時：2026年10月26日（") && mail1.TextBody.Contains("09:00（日本時間）") && mail1.TextBody.Contains("開催日時：2026年12月1日（"), "本文は変更者の表示名・種別・操作日時・イベントを示す");
-        Check(mail1.TextBody.Contains("\n管理者が入力した理由：\n" + ReasonSentinel + "\n") && !mail1.Subject.Contains(ReasonSentinel) && !mail1.TextBody.Contains("http") && !mail1.TextBody.Contains('@') && !mail1.TextBody.Contains("対象アルファ") && !mail1.TextBody.Contains("ギター") && !mail1.TextBody.Contains("合成の曲"),
-            "本文へ理由の本文を出す（件名には出さない）。URL・メール・本人名・曲・パートは出さない");
+        Check(mail1.TextBody.Contains("\n管理者が入力した理由：\n" + ReasonSentinel + "\n") && !mail1.Subject.Contains(ReasonSentinel) && !mail1.TextBody.Contains("http") && !mail1.TextBody.Contains('@') && !mail1.TextBody.Contains("対象アルファ") && !mail1.Subject.Contains("合成の曲"),
+            "本文へ理由の本文を出す（件名には出さない）。URL・メール・本人名は出さない");
+        Check(mail1.TextBody.Contains("\n登録した曲とパート：\n合成の曲1：ボーカル、ギター\n合成の曲2："), "代理登録の本文は、登録した曲とパートを曲ごとに1行で示す");
         // 理由はプレーンテキストの本文にそのまま入る（HTMLとして解釈されない）。改行は \n へ揃え、件名・宛先（ヘッダー）へは入らない。
         var odd = BusinessMailComposer.Compose(mails[0].Id, mails[0].Kind, p1! with { Reason = "<b>x</b> & \"q\"\r\nBcc: evil@example.invalid\rline3" });
         Check(odd.TextBody.Contains("<b>x</b> & \"q\"\nBcc: evil@example.invalid\nline3") && !odd.TextBody.Contains('\r') && odd.Subject == mail1.Subject && odd.Recipient == Email(sa) && !odd.Subject.Contains("evil") && !odd.Subject.Contains('\n'),
