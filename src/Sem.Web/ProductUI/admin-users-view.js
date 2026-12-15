@@ -495,7 +495,7 @@ window.SemAdminUsers=(()=>{
  const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':p.deliveryRetentionDays?'deliveryRetentionDays':'';};
  function ssBlock(code){const t=site.ss;t.errors=ssProblems(t.draft);toast(code==='deliveryRetentionDays'?SF.deliveryRetentionDays:SITE_TOAST);}
  function ssField(code){if(code==='name'||code==='description'||code==='deliveryRetentionDays')site.ss.errors={[code]:SF[code]};}
- function toast(message){const t=$('#toast');if(!t)return;t.textContent=message;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>{t.style.display='none';},4000);}
+ function toast(message){const t=$('#toast');if(!t)return;t.textContent=message;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>{t.style.display='none';},3000);}
  // 成功応答の検査：送った名前・説明と同じ値で、版が進んだ応答だけを受け入れる。違う形の200は結果不明として扱う。
  function ssApply(r){
   const t=site.ss;let sent;try{sent=JSON.parse(t.pending);}catch{return false;}
