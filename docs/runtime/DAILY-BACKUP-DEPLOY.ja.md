@@ -55,7 +55,7 @@
 | `retention` | 保持の結果：`kind`・`result`（`ok`／`clock-rewind`／`delete-failed`／`scan-failed`）・削除数・失敗数・触れなかった数 |
 | `lastRestore` | 復元の結果：`result`（`ok`／`partial`／`rolled-back`／`rollback-failed`／`refused`／`failed`）・復元元と退避の名前・段階。バックアップの更新でも消えない |
 
-画面（PR6）は未実装なので、現状この状態ファイルと標準エラーが失敗に気づく**主な場所**である（通知は作らない。確定事項）。`/health/ready` にはバックアップの結果を反映しない。
+管理画面（イベント詳細の運営タブ「バックアップ」。[BACKUP-SCREEN-CONNECTION](../ui/BACKUP-SCREEN-CONNECTION.ja.md)）で、実行時刻の設定・手動実行・保管一覧・自動バックアップの最終結果を確認できる。ただし画面で分かるのは段階の固定語までで、原因の詳細はこの状態ファイルと標準エラーで見る（通知は作らない。確定事項）。`/health/ready` にはバックアップの結果を反映しない。
 
 ### 2.3 標準エラーの固定語
 
@@ -72,7 +72,7 @@
 
 - 管理者が指定できる時刻の保存先は DB の `BackupSchedules`（唯一の行、`TimeOfDayMinutesJst`）【事実：PR3 の API。実装記録は [BACKUP-SCHEDULE-CONNECTION](../ui/BACKUP-SCHEDULE-CONNECTION.ja.md)】。**行が無い・読めない・範囲外のときの既定は 03:30 JST**。JST はコードで固定でコンテナの TZ に依存しない。
 - ワーカーは**毎周期（60秒）DB から読み直す**ので、再起動は不要。その JST 日付の検証済み自動コピーが無く、現在が指定時刻以降なら1件作る（**1 JST 日に1件**。手動は数えない。過去の日へは遡らない）。
-- 時刻の設定画面（PR6）は未実装。設定 API は全体管理者だけ。**復元すると時刻設定もバックアップ時点の値に戻る**。
+- 時刻は管理画面の「バックアップ」タブで設定する（[BACKUP-SCHEDULE-CONNECTION](../ui/BACKUP-SCHEDULE-CONNECTION.ja.md)）。設定 API は全体管理者だけ。**復元すると時刻設定もバックアップ時点の値に戻る**。
 
 ## 3. 失敗時の見方
 
@@ -91,7 +91,7 @@
 2. 原因を `backup-status.json` の `lastAuto`／`lastManual` の stage と標準エラーで見極める（空き容量・権限・保存先の不調が多い想定。**実際の原因分布は【未確認】**）。
 3. 原因を直したうえで、残骸を**人が**削除する（アプリは残骸を自動で消さない。検証済みのコピー・`startup-*`・人のファイルは消さない）。残骸が3件未満になれば、**自動は翌日の指定時刻以降**に再開し、手動は直ちに取れる。
 4. 残骸の削除はファイルシステム上の操作で、実環境のため利用者作業。**どのコマンドで消すかは環境依存でここには書かない**。
-5. 手動 API では、現状 `failed-attempts-limit` が固定語 `failed`（500）に丸められる（PR4 仮決定3。画面（PR6）と一緒に直す予定）。
+5. 手動 API では、現状 `failed-attempts-limit` が固定語 `failed`（500）に丸められる（PR4 仮決定3。画面接続後も同じ。保管一覧の最終結果（`BackupListService`）では `failed-attempts-limit` のまま見える）。
 
 ## 4. 保持の規則（確認用）
 
@@ -272,4 +272,4 @@ sudo sem-cd resume   # 差し替え前が paused=false だった場合だけ実�
 - この文書は**手順の記述だけ**。コード・mock・migration・workflow は変更していない。**実DB・実鍵・実volume・実NAS には触れていない**。
 - 実施したのは docs の静的検査（相対リンクの存在確認と `scripts/` の静的検査）だけ。CI（必須6ジョブ）・実機・実NAS/volume・実バックアップの復元・人の受入は**未実施**。
 - 未確定のまま残した事項：コンテナの停止・起動・ログの具体的な方法、固定設定へ環境変数を渡す方法、固定 compose への `/backup` 追加、sem-cd の更新失敗後の復元手順、旧イメージへ戻す運用。これらは INIT-STORAGE-DEPLOY の「要確認」と同じく、**実機での確認後に追記する**。
-- 後続：画面（PR6）、復元 第2段階（Web UI。PR9以降）、migration の適用（`apply-migrations`）。
+- 実装済み：管理画面（時刻設定・手動実行・保管一覧と最終結果）、migration の適用（`apply-migrations`・保留画面）。後続：復元 第2段階（Web UI。PR9以降）。
