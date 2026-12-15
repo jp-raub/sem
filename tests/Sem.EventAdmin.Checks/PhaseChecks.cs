@@ -494,7 +494,7 @@ static class PhaseChecks
             Check((await m.Post(Path(E1), Req(Ver(cur), custom: Existing(cur)))).Code == 200, "（後始末）自動へ戻す");
         }
 
-        // ---- 境界時刻（要件F04）：開始・有効化・無効化の境界、同時刻、開場・終了予定の無関係 ---------------------------------------
+        // ---- 境界時刻（要件F04）：開始・有効化・無効化の境界、同時刻、開場は無関係・終了予定後は既定で閲覧 ---------------------------------------
         await SeedEvent(h, EB, "2030-01-01T00:00:00Z");
         var ebEd = await Ed(a, EB);
         var seedBoundary = await a.Post(Path(EB), Req(Ver(ebEd), custom:
@@ -506,8 +506,8 @@ static class PhaseChecks
         ]));
         Check(seedBoundary.Code == 200, "（前提）境界用のカスタム4件 " + seedBoundary.Body);
         var sb = seedBoundary.Json(); string A = IdOf(sb, "A"), B = IdOf(sb, "B"), C = IdOf(sb, "C"), D = IdOf(sb, "D"); string hid = EB + ":hidden", vw = EB + ":view";
-        // 開場・終了予定は判定に使わない。
-        await h.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE SessionEvents SET OpensAt = '2029-12-31T00:00:00.000Z', PlannedEndAt = '2030-01-01T06:00:00.000Z' WHERE Id = 'ph-boundary'"));
+        // 開場は判定に使わない。終了予定は、すべてのカスタムより後に置き、後で個別に検査する。
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE SessionEvents SET OpensAt = '2029-12-31T00:00:00.000Z', PlannedEndAt = '2031-01-01T00:00:00.000Z' WHERE Id = 'ph-boundary'"));
         async Task At(string time, string expected, string label)
         {
             await SetNow(DateTimeOffset.Parse(time, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal));
@@ -517,11 +517,16 @@ static class PhaseChecks
         await At("2029-12-31T12:00:00.000Z", hid, "開場後でも開始前は非表示（OpensAtは判定に使わない）");
         await At("2029-12-31T23:59:59.999Z", hid, "開始の1ミリ秒前");
         await At("2030-01-01T00:00:00.000Z", vw, "開始日時ちょうどは閲覧");
-        await At("2030-01-01T12:00:00.000Z", vw, "終了予定を過ぎても閲覧のまま（PlannedEndAtは判定に使わない）");
+        await At("2030-01-01T12:00:00.000Z", vw, "終了予定の前は閲覧のまま");
         await At("2030-05-31T23:59:59.999Z", vw, "有効化の1ミリ秒前");
         await At("2030-06-01T00:00:00.000Z", A, "有効化日時ちょうどは有効（+09:00表記と同じ絶対時刻）");
         await At("2030-06-14T23:59:59.999Z", A, "Bの有効化の1ミリ秒前");
         await At("2030-06-15T00:00:00.000Z", B, "有効化が新しいカスタムが選ばれる");
+        // 終了予定を過ぎた自動判定は、カスタムの期間中でも既定で閲覧にする（手動上書きは対象外）。
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE SessionEvents SET PlannedEndAt = '2030-06-20T00:00:00.000Z' WHERE Id = 'ph-boundary'"));
+        await At("2030-06-19T23:59:59.999Z", B, "終了予定の1ミリ秒前はカスタムのまま");
+        await At("2030-06-20T00:00:00.000Z", vw, "終了予定ちょうどから既定で閲覧（カスタムの期間中でも）");
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE SessionEvents SET PlannedEndAt = '2031-01-01T00:00:00.000Z' WHERE Id = 'ph-boundary'"));
         await At("2030-06-30T23:59:59.999Z", B, "Aの無効化の1ミリ秒前");
         await At("2030-07-01T00:00:00.000Z", B, "Aの無効化日時ちょうどでAは無効（Bが続く）");
         await At("2030-07-31T23:59:59.999Z", B, "Bの無効化の1ミリ秒前");
