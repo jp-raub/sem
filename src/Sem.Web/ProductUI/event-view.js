@@ -189,7 +189,7 @@ window.SemEventView=(()=>{
   if(status===429)return '操作が多すぎます。しばらく待ってからもう一度お試しください。';
   return 'サーバーでエラーが発生しました。何も投稿していない場合と、投稿済みの場合があります。画面を更新して確認してください。';}
  let toastTimer=null;
- function toast(text){const t=document.querySelector('#toast');if(!t)return;t.textContent=text;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display='none';},4000);}
+ function toast(text){const t=document.querySelector('#toast');if(!t)return;t.textContent=text;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display='none';},3000);}
  function commentBusyNow(){return !!commentEditor?.busy;}
  function commentSetBusy(editor,on){editor.busy=on;editor.field.readOnly=on;const submit=document.querySelector('#modal-submit'),n=enCount(editor.field.value.trim());submit.disabled=on||editor.dead||n<3||n>2000;document.querySelector('#cancel').disabled=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));}
  // 独立モーダルの「コメントを投稿」。本文は {operationId, comment} だけ。結果不明は同じ本文・同じ operationId で再送する（本文を変えたら新しい operationId）。
