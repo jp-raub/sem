@@ -92,6 +92,16 @@ public sealed class EventAdminOptions
     public int EventSnapshotManualUserPermitLimit { get; set; } = 5;
     /// <summary>ロールバックの影響プレビュー（T57 PR②）：ユーザー別の1窓あたりの回数（暫定値。差分計算が重いので小さく）。</summary>
     public int EventRollbackPreviewUserPermitLimit { get; set; } = 6;
+    /// <summary>ロールバックの再認証のoptions発行（T57 PR③a）：ユーザー別の1窓あたりの回数（暫定値。設計 EVENT-ROLLBACK-EXECUTE-DESIGN 3.7）。</summary>
+    public int EventRollbackReauthUserPermitLimit { get; set; } = 10;
+    /// <summary>ロールバックの実行（T57 PR③c）：ユーザー別の1窓あたりの回数（暫定値。③aでは調整値だけ置き、実行APIはまだ無い）。</summary>
+    public int EventRollbackRunUserPermitLimit { get; set; } = 3;
+    /// <summary>ロールバックの再認証の失敗がこの回数に達した利用者は、<see cref="EventRollbackReauthFailureWindow"/> の間、options・実行とも 429 reauth-locked（暫定値）。</summary>
+    public int EventRollbackReauthFailureLimit { get; set; } = 5;
+    /// <summary>失敗を数える窓、および上限到達後のロック時間（暫定値）。</summary>
+    public TimeSpan EventRollbackReauthFailureWindow { get; set; } = TimeSpan.FromMinutes(15);
+    /// <summary>ロールバックの実行系API（再認証のoptions・実行）を有効にするか。<b>既定 false</b>（false の間は両方がイベント不明と同じ404。設計 4.11。既定を true にするのはPR⑤。検査ハーネスだけが true にする）。</summary>
+    public bool EventRollbackExecuteEnabled { get; set; }
     /// <summary>本人の通知オプトアウトの保存：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int NotificationPreferenceUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
@@ -146,6 +156,7 @@ public static class EventCreationEndpoints
         services.AddScoped<BackupManualStore>();
         services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<BackupListService>();
+        services.AddSingleton<EventRollbackReauthLock>(); // ロールバックの再認証の失敗ロック（メモリ上・有界。T57 PR③a）
         services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
         services.AddScoped<NotificationPreferenceService>();
         services.AddScoped<ProfileQuestionEditService>();

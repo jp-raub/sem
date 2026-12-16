@@ -9,13 +9,15 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public enum SnapshotStatus { Ok, Unauthorized, NotFound, Disabled, Unavailable, Busy, OperationConflict, Incompatible, Failed }
+public enum SnapshotStatus { Ok, Unauthorized, NotFound, Disabled, Unavailable, Busy, OperationConflict, Incompatible, Failed, Throttled }
 
 /// <summary>1件の表示用の値。パス・ディレクトリ名は持たない。<see cref="At"/> はUNIX秒。<see cref="TakenBy"/> は現在の表示名（自動・不明は null）。</summary>
 public sealed record SnapshotItem(string SnapshotId, string Kind, long At, bool Restorable, string? Reason, string? TakenBy, long Bytes);
 public sealed record SnapshotListView(string State, IReadOnlyList<SnapshotItem> Items, bool Truncated);
 public sealed record SnapshotListResult(SnapshotStatus Status, SnapshotListView? View = null);
 public sealed record SnapshotTakeResult(SnapshotStatus Status, string? Code = null, SnapshotItem? Item = null, bool Replayed = false);
+public sealed record RollbackReauthInput(string OperationId, string SnapshotId, string PreviewFingerprint);
+public sealed record SnapshotReauthResult(SnapshotStatus Status, string? OptionsJson = null, DateTimeOffset ExpiresAt = default, string? Code = null);
 public sealed record SnapshotPreviewResult(SnapshotStatus Status, SnapshotItem? Snapshot = null, RollbackPreviewResult? Preview = null);
 
 /// <summary>手動取得の検証済み入力。<see cref="Reason"/> は前後の空白を除いた1〜200コードポイント。</summary>
@@ -57,6 +59,21 @@ public static class EventSnapshotRules
         return new(guid.ToString("D"), reason);
     }
 
+    static bool LowerHex(string text, int length) => text.Length == length && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    /// <summary>本文は <c>{operationId, snapshotId, previewFingerprint}</c> だけ（T57 PR③a。ちょうどこの3項目）。operationId はGUID36字、snapshotId は32桁、previewFingerprint は64桁の小文字16進。</summary>
+    public static RollbackReauthInput ParseRollbackReauth(JsonElement root)
+    {
+        var p = Exact(root, ["operationId", "snapshotId", "previewFingerprint"]);
+        var id = p.Single(x => x.Name == "operationId").Value;
+        if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 36 } text || !Guid.TryParseExact(text, "D", out var guid) || guid == Guid.Empty) throw new SnapshotInputException("operationId");
+        var snapshot = p.Single(x => x.Name == "snapshotId").Value;
+        if (snapshot.ValueKind != JsonValueKind.String || snapshot.GetString() is not { } sid || !LowerHex(sid, 32)) throw new SnapshotInputException("snapshotId");
+        var fingerprint = p.Single(x => x.Name == "previewFingerprint").Value;
+        if (fingerprint.ValueKind != JsonValueKind.String || fingerprint.GetString() is not { } fp || !LowerHex(fp, 64)) throw new SnapshotInputException("previewFingerprint");
+        return new(guid.ToString("D"), sid, fp);
+    }
+
     /// <summary>本文は <c>{snapshotId}</c> だけ。32桁の小文字16進。</summary>
     public static string ParsePreview(JsonElement root)
     {
@@ -96,6 +113,35 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             return e is null || !user.IsAdmin && !e.Admin ? SnapshotStatus.NotFound : SnapshotStatus.Ok;
         }
         catch (Exception e) when (e is SqliteException or InvalidOperationException) { return SnapshotStatus.Failed; }
+    }
+
+    /// <summary>ロールバックの再認証の束縛値（設計 3.4）。URLのイベントIDと本文の値から毎回作り直す。JSON配列で直列化してからSHA-256（小文字16進）。</summary>
+    public static string RollbackBinding(string eventId, string snapshotId, string previewFingerprint, string operationId) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { "event-rollback/v1", eventId, snapshotId, previewFingerprint, operationId }))));
+
+    /// <summary>
+    /// ロールバックの再認証のoptionsを発行する（設計 3.5。③a：消費は実行API（③c）が <see cref="BoundActionReauthentication.ConsumeAsync"/> で行う）。<paramref name="locked"/> は失敗ロック中かの判定（429 reauth-locked）。
+    /// 権限（担当管理者または全体管理者）は発行前とトランザクション内で確かめる。外れたら <c>NotFound</c>。<c>BackupSettings</c> が未登録なら <c>Disabled</c>。
+    /// スナップショットの存在・指紋の一致はここでは確かめない（束縛に入っているので別の対象には使えない）。
+    /// </summary>
+    public async Task<SnapshotReauthResult> RollbackReauthOptionsAsync(AccountPasskeySession s, string eventId, RollbackReauthInput input, Func<bool> locked, CancellationToken ct)
+    {
+        var auth = await AuthorizeAsync(s, eventId, ct);
+        if (auth != SnapshotStatus.Ok) return new(auth);
+        if (Settings is null || !OperatingSystem.IsLinux()) return new(SnapshotStatus.Disabled);
+        if (locked()) return new(SnapshotStatus.Throttled, Code: "reauth-locked"); // 失敗ロック（設計 3.7）。発行より前
+        try
+        {
+            var issued = await services.GetRequiredService<BoundActionReauthentication>().IssueAsync(s, BoundActionReauthentication.EventRollbackPurpose,
+                RollbackBinding(eventId, input.SnapshotId, input.PreviewFingerprint, input.OperationId), ct, async c => await AuthorizeAsync(s, eventId, c) == SnapshotStatus.Ok);
+            return issued.Status switch
+            {
+                BoundReauthStatus.Ok => new(SnapshotStatus.Ok, issued.OptionsJson, issued.ExpiresAt),
+                BoundReauthStatus.Throttled => new(SnapshotStatus.Throttled, Code: "throttled"),
+                _ => new(SnapshotStatus.NotFound)
+            };
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException or JsonException) { return new(SnapshotStatus.Failed); }
     }
 
     string LiveDb() => Path.GetFullPath(db.Database.GetDbConnection().DataSource);
