@@ -191,7 +191,7 @@ public static class NotificationScheduler
         return (desired, undesired);
     }
 
-    /// <summary>受信対象：開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者。有効・メール確認済みの利用者だけ。</summary>
+    /// <summary>受信対象：開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者。有効・メール確認済みの利用者だけ。本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のPushがOFFの人は除く（設定の行がなければ除かない）。</summary>
     public static async Task<List<string>> RecipientsAsync(ApplicationDbContext db, string eventId, string kind, string? songId, CancellationToken ct)
     {
         var performers = db.SongParts.AsNoTracking().Where(p => p.EventId == eventId && p.AssignedUserId != null && (kind == Opening || p.SongId == songId) &&
@@ -199,7 +199,11 @@ public static class NotificationScheduler
                 db.EventPartDefinitions.Any(d => d.Id == p.PartDefinitionId && d.EventId == eventId && d.DeletedAt == null))
             .Select(p => p.AssignedUserId!);
         var people = kind == Opening ? performers.Union(db.EventSpectators.AsNoTracking().Where(x => x.EventId == eventId).Select(x => x.UserId)) : performers;
-        return await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && people.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
+        // 本人のイベントごとのPush設定（T64-1）：行があり、その種別のPushがOFFの利用者は除く（管理者のルールの内側で効く）。行がない利用者・イベントは現在の規則のまま（行は作らない）。
+        var off = kind == Opening
+            ? db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && !x.PushOpening).Select(x => x.UserId)
+            : db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && !x.PushPreparation).Select(x => x.UserId);
+        return await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && people.Contains(u.Id) && !off.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
     }
 
     static async Task ExpandAsync(ApplicationDbContext db, SessionEvent ev, NotificationReservation r, long ruleVersion, long expires, DateTimeOffset now, CancellationToken ct)

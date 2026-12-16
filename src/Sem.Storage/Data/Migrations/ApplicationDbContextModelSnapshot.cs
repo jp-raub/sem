@@ -507,6 +507,57 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventNotificationSetting", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("CopiedFromDefaultAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailOpening")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailPartStart")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailPreparation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushOpening")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushPartStart")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushPreparation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("EventId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("EventNotificationSettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventNotificationSetting_Copied", "\"CopiedFromDefaultAt\" IS NULL OR \"CopiedFromDefaultAt\">0");
+
+                            t.HasCheckConstraint("CK_EventNotificationSetting_Flags", "\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_EventNotificationSetting_Version", "\"Version\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventPartDefinition", b =>
                 {
                     b.Property<string>("Id")
@@ -2490,6 +2541,47 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.UserEventNotificationDefault", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailOpening")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailPartStart")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailPreparation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushOpening")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushPartStart")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushPreparation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserEventNotificationDefaults", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserEventNotificationDefault_Flags", "\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_UserEventNotificationDefault_Version", "\"Version\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>
                 {
                     b.Property<string>("UserId")
@@ -3806,6 +3898,21 @@ namespace Sem.Web.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventNotificationSetting", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventPartDefinition", b =>
                 {
                     b.HasOne("Sem.Web.Core.SessionEvent", null)
@@ -4388,6 +4495,15 @@ namespace Sem.Web.Data.Migrations
                         .HasForeignKey("EventId", "SongId")
                         .HasPrincipalKey("EventId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserEventNotificationDefault", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>

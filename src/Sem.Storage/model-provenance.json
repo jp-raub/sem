@@ -192,10 +192,12 @@
       "sha256": "90e0e801401d718b838a5127091ef1d3d3deb088ee35bc1252b300fa95385b8a",
       "models": [
         "PartStartPreference",
-        "UserNotificationPreference"
+        "UserNotificationPreference",
+        "UserEventNotificationDefault",
+        "EventNotificationSetting"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "fd3f9fb32189f828339510eacf89fef88fbe36374ce9c7758c518159e7204d79"
+      "outputSha256": "9ca3ae12b0933a9147a2ebfdf9a4e11c33ba0f76119e6b7cd8274440bdd35a44"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -335,7 +337,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "58b4df1eb36bb335d0c7e196c774777ee93f7d4d615e99a20c55cc58dff941a0"
+      "sha256": "db314c1d8a1f38298582bb504d3b66ccffd6ee5588ff28bc7c190324e29f9578"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -840,7 +842,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "a6db12f3ef748e7ce86789c16d52d6fd21963cd83870c4b30534b46b0e360952"
+      "sha256": "6c8a6fab0e211ae9e4f6aa974039cca744d4ac78f4084c1bfcda77f0e80fbc48"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -856,6 +858,16 @@
       "path": "Data/Migrations/20261216044350_AddDailyDigestHour.cs",
       "source": "Data/Migrations/20261216044350_AddDailyDigestHour.cs",
       "sha256": "a0e0043c61cf2eb2de1c3727aaea34a6b9d95ec1a9cf49552e4ddef232c482ef"
+    },
+    {
+      "path": "Data/Migrations/20261216153905_AddNotificationSettings.Designer.cs",
+      "source": "Data/Migrations/20261216153905_AddNotificationSettings.Designer.cs",
+      "sha256": "ec64a661c558aea49912ebfcc2277890bf07a3a998f7ecd5270ea5cb638df2ad"
+    },
+    {
+      "path": "Data/Migrations/20261216153905_AddNotificationSettings.cs",
+      "source": "Data/Migrations/20261216153905_AddNotificationSettings.cs",
+      "sha256": "3c61292991b0352b08c181b6cad49dd9649cf237602ac1ba303920018068ef1a"
     }
   ],
   "migrationIds": [
@@ -908,7 +920,8 @@
     "20261208124027_AddProxyAnswersNotificationKind",
     "20261209043412_AddEventSelfReleaseSetting",
     "20261209172009_AddMailSettings",
-    "20261216044350_AddDailyDigestHour"
+    "20261216044350_AddDailyDigestHour",
+    "20261216153905_AddNotificationSettings"
   ],
   "postBaselineChanges": [
     {
@@ -996,6 +1009,20 @@
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261216153905_AddNotificationSettings",
+      "reason": "通知のメール／Push独立有効化と既定値の保存基盤（要件F13・T64-1・docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md）。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。行も作らない）。",
+      "added": [
+        "表 UserEventNotificationDefaults（主キー UserId。利用者ごとの「イベントの既定」＝開催・曲準備・曲開始 × Push・メールの6つのbool、Version、ChangedAt。行なし＝コード上の既定値）",
+        "表 EventNotificationSettings（主キー EventId・UserId。イベント×利用者の同じ6つのbool、Version、ChangedAt、CopiedFromDefaultAt〔既定をコピーした時刻。NULL可〕。行なし＝設定なし）",
+        "CHECK：Version>0、6つのboolは0／1、CopiedFromDefaultAt はNULLか正。FK：AspNetUsers・SessionEvents へ Restrict。索引：IX_EventNotificationSettings_UserId"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartStartPreferences.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

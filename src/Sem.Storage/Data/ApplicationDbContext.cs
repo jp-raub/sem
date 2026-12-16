@@ -33,6 +33,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<RevokedAuthSession> RevokedAuthSessions => Set<RevokedAuthSession>();
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
+    public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
+    public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailSettingsRevision> MailSettingsRevisions => Set<MailSettingsRevision>();
     public DbSet<MailSettingsState> MailSettingsStates => Set<MailSettingsState>();
@@ -310,6 +312,25 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserNotificationPreference>().ToTable("UserNotificationPreferences",t=>{
             t.HasCheckConstraint("CK_UserNotificationPreference_Version","\"Version\">0");
             t.HasCheckConstraint("CK_UserNotificationPreference_Flags","\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1)");
+        });
+        // 通知の既定とイベントごとの設定（T64）。削除の挙動は既存の通知設定と同じ Restrict：利用者・イベントは物理削除せず（無効化・論理削除）、設定の行を巻き込んで消さない（誤って消えると本人の選択が失われるため）。
+        b.Entity<UserEventNotificationDefault>().HasKey(x=>x.UserId);
+        b.Entity<UserEventNotificationDefault>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<UserEventNotificationDefault>().Property(x=>x.Version).IsConcurrencyToken();
+        b.Entity<UserEventNotificationDefault>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<UserEventNotificationDefault>().ToTable("UserEventNotificationDefaults",t=>{
+            t.HasCheckConstraint("CK_UserEventNotificationDefault_Version","\"Version\">0");
+            t.HasCheckConstraint("CK_UserEventNotificationDefault_Flags","\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
+        });
+        b.Entity<EventNotificationSetting>().HasKey(x=>new{x.EventId,x.UserId});
+        b.Entity<EventNotificationSetting>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<EventNotificationSetting>().Property(x=>x.Version).IsConcurrencyToken();
+        b.Entity<EventNotificationSetting>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventNotificationSetting>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventNotificationSetting>().ToTable("EventNotificationSettings",t=>{
+            t.HasCheckConstraint("CK_EventNotificationSetting_Version","\"Version\">0");
+            t.HasCheckConstraint("CK_EventNotificationSetting_Flags","\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
+            t.HasCheckConstraint("CK_EventNotificationSetting_Copied","\"CopiedFromDefaultAt\" IS NULL OR \"CopiedFromDefaultAt\">0");
         });
         b.Entity<NotificationScheduleState>().HasKey(x=>x.EventId);
         b.Entity<NotificationScheduleState>().Property(x=>x.Version).IsConcurrencyToken();

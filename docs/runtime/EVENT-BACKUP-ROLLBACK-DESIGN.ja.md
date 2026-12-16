@@ -99,7 +99,7 @@
 | 操作記録：`RegistrationOperations`・`CommentOperations`・`ProgressOperations`・`ShorteningOperations`・`EventQrOperations`・`ReceptionOperations`・`EventImportOperations` | 冪等照合と履歴。戻すと冪等キーが再利用され、二重処理を招く【私の判断】 |
 | 送信済み・送信待ちの通知：`ManualNotificationOperations`/`Recipients`/Push表、`BusinessNotifications`、`EventPushDeliveries`、`Messages` | 既に送った事実。送信待ちは6.5で扱う |
 | 予約：`NotificationScheduleStates`・`NotificationReservations` | 現在の登録から周期ごとに再計算される派生状態【事実】`NotificationScheduler.cs:43-58` |
-| `PartStartPreferences` | 本人の個人設定【私の判断】 |
+| `PartStartPreferences`・`UserEventNotificationDefaults`・`EventNotificationSettings` | 本人の個人設定【私の判断】（後者2表は T64-1 で追加。戻さない） |
 | 受付・QR：`EventReceptionStates`・`EventReceptions`・`EventParticipantQrs`・`EventQrReads` | 当日の物理的な事実。`EventParticipantQrs` は `TokenHash`・`ProtectedToken`（秘密）を持つ【事実】`Models/Core/EventParticipantQr.cs` 【要確認 Q1】 |
 | 当日進行：`EventProgressStates`・`ProgressMarks`・`ProgressEstimates` | 当日の記録。`ProgressMarks` は保持する `ProgressOperations` を参照【要確認 Q1】 |
 | `TestEvent`（`Events`）・`Participation` | 旧モデルの表。製品の画面・APIから使われていない【未確認：書込み元の有無を実装PRで grep】 |

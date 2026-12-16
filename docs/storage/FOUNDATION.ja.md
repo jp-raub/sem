@@ -150,8 +150,23 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## 日次ダイジェストの送信時刻（migration `AddDailyDigestHour`。T50）
 
-有効migrationは**50件**。既存の表 `ServiceSettings` へ列 `DailyDigestHourJst`（INTEGER NOT NULL・既定8・CHECK `CK_ServiceSettings_DailyDigestHourJst` で0〜23）を足しただけで、既存行は既定の8時（JST）になり、動作は変わらない（前例：`DeliveryRetentionDays`）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`）。分類台帳には `manual` で足した（`autoCandidate` は付けない）。
+有効migrationは**50件**（当時）。既存の表 `ServiceSettings` へ列 `DailyDigestHourJst`（INTEGER NOT NULL・既定8・CHECK `CK_ServiceSettings_DailyDigestHourJst` で0〜23）を足しただけで、既存行は既定の8時（JST）になり、動作は変わらない（前例：`DeliveryRetentionDays`）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`）。分類台帳には `manual` で足した（`autoCandidate` は付けない）。
 
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 使い方：日次ダイジェストの作成（`DailyDigestPlanner`）が、周期ごとに `ServiceSettings.DailyDigestHourJst`（行がなければ8）を読み、その時刻以降に前日分を作る。送信予定（`Due`）は作成時点の設定で固定する。**変更する画面・APIはこの変更に含めない**（次のPR）。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存行が8になること・範囲外の拒否・他の表の行とFKの不変）、`tests/Sem.Notification.Checks`（送信時刻を変えたときの対象日と送信予定）。実DBへの適用は未実施。
+
+## 通知のメール／Push独立有効化と既定値（migration `AddNotificationSettings`。T64-1）
+
+有効migrationは**51件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない。行なし＝既定値／設定なし）。設計は [NOTIFICATION-CHANNELS-DESIGN.ja.md](../runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md)（要件F13・Q20=A）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/PartStartPreferences.cs`・`Data/ApplicationDbContext.cs`。モデルは `models` 一覧へ2件を追記）。分類台帳へは `manual` で足した（`auto` へ上げる別承認は未実施）。
+
+| 追加 | 内容 |
+| --- | --- |
+| `UserEventNotificationDefaults` | 主キー `UserId`。利用者ごとの「イベントの既定」。`PushOpening`・`PushPreparation`・`PushPartStart`・`MailOpening`・`MailPreparation`・`MailPartStart`（INTEGER NOT NULL。0／1）、`Version`（>0）、`ChangedAt`。FK `UserId`→`AspNetUsers`（Restrict）。 |
+| `EventNotificationSettings` | 主キー `EventId, UserId`。イベント×利用者の同じ6つの値、`Version`（>0）、`ChangedAt`、`CopiedFromDefaultAt`（NULL可。NULLか正。既定をコピーした時刻）。FK `EventId`→`SessionEvents`・`UserId`→`AspNetUsers`（Restrict）。索引 `IX_EventNotificationSettings_UserId`。 |
+
+- 削除の挙動：どちらも Restrict（`PartStartPreferences`・`UserNotificationPreferences` と同じ）。利用者・イベントは物理削除せず、本人の選択を巻き込んで消さない。
+- 既定値（Push＝開催ON・準備ON・開始OFF／メール＝3種類ともOFF）は**表のDEFAULTにせず**、コードの1か所（`NotificationDefaults`。`Runtime/NotificationSettingsService.cs`）に置く。行は保存時・遅延コピー時に値を明示して作る。
+- 使い方：本人の既定の読み書き（`GET/POST /api/ui/notification-defaults`。実認証モードだけ。版による条件付き更新）。イベント単位は、初めて読むときに本人の現在の既定をコピーする遅延コピーと、「デフォルトに戻す」のサービス関数まで（画面・イベント作成時のコピーは T62／T65）。開催・準備のPush宛先判定（`NotificationScheduler.RecipientsAsync`）は、本人の行があり該当のPushがOFFの人を除く。行がなければ現在の規則のまま（判定は行を作らない）。開始通知は曲ごとの本人の設定を優先したまま変えない。メール配信はこの変更に含めない（T64-2）。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引だけの追加、CHECK・主キー・FK・Restrict）、`tests/Sem.EventAdmin.Checks`（読み書き・権限・版競合・他人の設定が読めない・遅延コピー・デフォルトに戻す・巻き戻し）、`tests/Sem.Notification.Checks`（宛先判定への反映・既存動作の維持）。実DBへの適用は未実施。
