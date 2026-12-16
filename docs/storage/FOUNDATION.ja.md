@@ -198,3 +198,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 分類：`EventSnapshotCatalog.Excluded` へ2表を足し、イベントのロールバックでは戻さない（戻すと冪等キーと履歴が壊れる）。`BackupRestorer.Adjust` は送信待ちを持たないため変更しない。
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引3件だけの追加、各CHECK・主キー・FK・Restrict・既定値）、`scripts/storage-source-checks.py`（Up／Downの内容・新表を読み書きするコードが無いこと）、`tests/Sem.Hosting.Checks`（分類の網羅）。実DBへの適用は未実施。
+
+## ロールバック後の知らせのメール配信（migration `AddEventRollbackMails`。T57 PR⑤）
+
+有効migrationは**54件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない）。設計は [EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md](../runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md) 8章・[EVENT-BACKUP-ROLLBACK-DESIGN.ja.md](../runtime/EVENT-BACKUP-ROLLBACK-DESIGN.ja.md) 9・10.2章。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`。モデルは `models` 一覧へ1件を追記）。分類台帳へは `manual` で足した（利用者回答 Q29=A。`autoCandidate` なし。`auto` へ上げる別承認は未実施）。
+
+| 追加 | 内容 |
+| --- | --- |
+| `EventRollbackMails` | ロールバック後の参加登録変更の知らせのメール配信。主キー `Id`（64文字。`(OperationId, UserId)` から決まる）。`OperationId`（EventRollbackOperations）・`EventId`（SessionEvents）・`UserId`（AspNetUsers）・`ChangedAt`（実行の時刻＝本文の日時）・`Due`・`Expires`（実行から24時間）・`Status`（`Pending`／`Sending`／`Sent`／`Cancelled`／`Failed`）・`Attempts`（0〜5）・`Claim`・`LeaseUntil`・`SentAt`・`Error`（固定語だけ）。**宛先メール・件名・本文・理由・操作者は持たない**（送信時点の本人の確認済みアドレスへ、固定文＋イベント名＋日時だけで組み立てる）。索引：`OperationId+UserId`（一意。同じ実行・同じ人へは一度だけ）・`Status+Due`・`EventId`・`UserId` |
+
+- 削除：FK はすべて Restrict（Cascade／SetNull なし）。送信記録なので、保持日数による削除（`ServiceSettings.DeliveryRetentionDays`。完了状態かつ `Expires` が cutoff 以前の行だけ、500件まで）の対象にする。操作記録（EventRollbackOperations）は消さない。
+- 分類：`EventSnapshotCatalog` では送信記録（`Sent`）に分類し、イベントのロールバックでは戻さない。バックアップの復元（`BackupRestorer.Adjust`）では、未送信（Pending・Sending）を `Cancelled` にして復元後に送らない。
+- 作る側：`EventRollbackRunner`（Sem.Hosting）が、ロールバックの実行トランザクションの中の SAVEPOINT で、受信箱・強制Push（`EventRollbackNotice`）と一緒にこの表の行を作る。知らせの作成だけが失敗したら SAVEPOINT へ戻し、実行は成功のまま `NotificationState`＝`Unconnected`・`NoticeState`＝`Pending` を残す（送られていない）。送る側は `NotificationWorker.RollbackMail.cs`（本人のオプトアウト・全体スイッチを見ない強制）。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、1表と索引4件だけの追加、各CHECK・一意索引・FK・Restrict、宛先・本文の列を持たないこと）、`scripts/storage-source-checks.py`、`tests/Sem.Notification.Checks`・`tests/Sem.EventAdmin.Checks`・`tests/Sem.Hosting.Checks`（宛先・強制・重複防止・再試行と期限・復元での取消・保持日数削除・本文）。実DBへの適用・実メール・実Pushの送信は未実施。

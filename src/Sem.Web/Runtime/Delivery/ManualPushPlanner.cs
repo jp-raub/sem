@@ -44,7 +44,22 @@ public static class ManualPushPlanner
         db.Set<ManualNotificationPushAdmission>().Add(new ManualNotificationPushAdmission { OperationId = operationId, Epoch = activation.Epoch, AcceptedAt = now, ExpiresAt = now + AdmissionSeconds });
         if (await db.SaveChangesAsync(ct) != 1) throw new InvalidOperationException("admission");
         db.ChangeTracker.Clear();
+        await PrepareAsync(db, operationId, recipients, forced, now, ct);
+    }
 
+    /// <summary>
+    /// ロールバック後の参加登録変更の知らせ（T57 PR⑤）専用のPush受付。<b>全体スイッチ（Activation）・Epoch・Admission を見ない</b>（Q26=B：全体スイッチがOFFでも送る）。オプトアウトも無視する（強制）。
+    /// 任意通知（<see cref="AdmitAsync"/>）の既存の規則は変えない：この入口は <c>mrb:</c> で始まる操作Id（<see cref="EventRollbackNotice.OperationPrefix"/>）だけに使う。
+    /// 端末が無い・通知許可が無い人へは送れない（Preparation の結果が NoDevice）。VAPID未設定は送信器の側で未設定として扱われ、期限で Expired になる（成功に見せない）。
+    /// </summary>
+    internal static async Task AdmitRollbackAsync(ApplicationDbContext db, string operationId, string[] recipients, long now, CancellationToken ct)
+    {
+        if (!operationId.StartsWith(EventRollbackNotice.OperationPrefix, StringComparison.Ordinal)) throw new InvalidOperationException("operation");
+        await PrepareAsync(db, operationId, recipients, forced: true, now, ct);
+    }
+
+    static async Task PrepareAsync(ApplicationDbContext db, string operationId, string[] recipients, bool forced, long now, CancellationToken ct)
+    {
         // 任意通知のPushをオプトアウトした利用者（UserNotificationPreferences.ManualPushOptedOut）へは端末を作らない（受信箱への配信は別で影響しない）。行が無い＝受け取る。
         // PushMode=Forced（強制）はオプトアウトを無視する。ただし端末が無い・端末の通知許可が無い利用者へは送れない（下の端末の絞り込みはそのまま）。
         var optedOut = forced ? new HashSet<string>(StringComparer.Ordinal)

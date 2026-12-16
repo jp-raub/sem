@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.Extensions.Options;
 using Sem.Authentication;
+using Sem.Hosting;
 namespace Sem.Web.Runtime;
 
 /// <summary>
@@ -12,7 +13,7 @@ namespace Sem.Web.Runtime;
 /// <c>POST /api/ui/events/{id}/rollback-previews</c>（{snapshotId}）＝影響ユーザー一覧と previewFingerprint（何も保存しない）。409 incompatible（保存モデルの版が違う）。
 /// <c>POST /api/ui/events/{id}/rollback-reauth-options</c>（{operationId, snapshotId, previewFingerprint}）＝ロールバックの再認証のoptions（T57 PR③a）。200 {options, expiresAt}／429（流量・未使用の上限）・reauth-locked／503 disabled。
 /// <c>POST /api/ui/events/{id}/rollbacks</c>（{operationId, snapshotId, previewFingerprint, reason, checks[{key, changeHash}], credential}）＝ロールバックの実行（T57 PR③c）。
-/// 200 {state:"completed", replayed, rollback:{…, notification:{state:"not-connected"}}}（通知はPR⑤まで未接続）／400（入力・checks・reauthentication）／409 busy・operationId・changed・incompatible・conflict・too-many-users・
+/// 200 {state:"completed", replayed, rollback:{…, notification:{state:"queued"｜"not-required"｜"not-connected"}}}（通知＝PR⑤。queued は積んだだけで送信済みではない。not-connected は積めておらず送られていない）／400（入力・checks・reauthentication）／409 busy・operationId・changed・incompatible・conflict・too-many-users・
 /// reception-exists（受付の記録が1件でもあるイベントは戻せない。Q30=C。プレビューでも同じ409）／429／500 failed・space・copy・verify・mark・remnant-limit。
 /// <c>EventRollbackExecuteEnabled</c>（既定 false）が false の間は、入力検査の後に不明イベントと同じ404（再認証のoptionsと実行の両方）。
 /// 権限は担当管理者（そのイベント）または全体管理者だけ。それ以外・不明イベント・別イベントの snapshotId は区別せず同じ本文の404。未認証は401。権限は入力検査（400）より先に確認する。
@@ -72,6 +73,9 @@ public static class EventSnapshotEndpoints
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
+
+    /// <summary>保存値（Unconnected／Queued／NotRequired）を応答の語彙へ。未知の値は送られていない側（not-connected）。</summary>
+    static string NotificationWire(string stored) => stored switch { EventRollbackRunner.NotificationQueued => "queued", EventRollbackRunner.NotificationNotRequired => "not-required", _ => "not-connected" };
 
     static async Task Write(HttpContext c, int status, object body)
     {
@@ -240,8 +244,8 @@ public static class EventSnapshotEndpoints
                             users = d.Counts.Users, answersChangedUsers = d.Counts.AnswersChangedUsers, commentsAdded = d.Counts.CommentsAdded, commentsRemoved = d.Counts.CommentsRemoved,
                             commentsChanged = d.Counts.CommentsChanged, songsAdded = d.Counts.SongsAdded, songsRemoved = d.Counts.SongsRemoved
                         },
-                        // 通知はPR⑤で接続する。送信済みに見せない（常に not-connected）。
-                        notification = new { state = "not-connected" }
+                        // 通知（PR⑤）：queued＝知らせ（受信箱・強制Push・メール）を積んだ（送信済みではない）／not-required＝宛先なし／not-connected＝積めていない（送られていない）。
+                        notification = new { state = NotificationWire(d.NotificationState) }
                     }
                 });
                 break;

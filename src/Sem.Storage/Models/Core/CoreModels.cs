@@ -191,3 +191,24 @@ public sealed class EventRollbackAffectedUser
     // Pending／Skipped／Queued。
     public string NoticeState { get; set; } = "Pending";
 }
+
+// ロールバック後の参加登録変更の知らせのメール配信（docs/runtime/EVENT-BACKUP-ROLLBACK-DESIGN.ja.md 9・10.2、EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md 8章。T57 PR⑤）。
+// 宛先メール・本文・件名は保存しない（送信時点の本人の確認済みアドレスへ、固定文＋イベント名＋日時だけで組み立てる）。理由・操作者・他人の情報は持たない。
+// Id は (OperationId, UserId) から決まる値（同じ実行・同じ人は一度だけ。一意索引も同じ組）。ChangedAt は実行の時刻（本文の日時）。Error は固定語だけ。
+public sealed class EventRollbackMail
+{
+    public string Id { get; set; } = "";
+    public string OperationId { get; set; } = "";
+    public string EventId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public long ChangedAt { get; set; }
+    public long Due { get; set; }
+    public long Expires { get; set; }
+    // Pending／Sending／Sent／Cancelled／Failed。
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public string? Claim { get; set; }
+    public long? LeaseUntil { get; set; }
+    public long? SentAt { get; set; }
+    public string? Error { get; set; }
+}

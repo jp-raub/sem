@@ -325,7 +325,7 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             var input = new RollbackExecuteInput(key, requestHash, eventId, new RollbackActor(s.UserId, s.Stamp, s.SessionHash), req.Reason, req.PreviewFingerprint, req.Checks, SnapshotLabel(entry.Kind, entry.At));
             var hook = services.GetService<EventRollbackStageHook>()?.OnStage;
             var live = LiveDb();
-            var run = await Task.Run(() => OperatingSystem.IsLinux() ? new EventRollbackRunner(clock, hook).RunAsync(settings.Directory, live, entry, input, BackupRetention.DefaultRemnantLimit, BackupRetention.DefaultManualRetentionDays)
+            var run = await Task.Run(() => OperatingSystem.IsLinux() ? new EventRollbackRunner(clock, hook, notifier: (c, tx, req, token) => EventRollbackNotice.NotifyAsync(services, c, tx, req, token)).RunAsync(settings.Directory, live, entry, input, BackupRetention.DefaultRemnantLimit, BackupRetention.DefaultManualRetentionDays)
                 : Task.FromResult(new RollbackRunResult("failed")), CancellationToken.None);
             return run.Status switch
             {

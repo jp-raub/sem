@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
+using Sem.Web.Runtime;
 namespace Sem.Web.Runtime.PushDelivery;
 
 /// <summary>
@@ -18,6 +19,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 登録・解除メール（<c>BusinessNotifications</c>。WP25 PR⑩）は同じ周期の末尾で、同じ流儀の claim／lease／再確認／確定で <see cref="ISemEmailSender"/> へ送る（<c>NotificationWorker.Mail.cs</c>）。
 /// 管理者向け日次ダイジェスト（<c>DailyDigestMails</c>。WP25 PR⑪）は同じ周期の最後で、送信日 08:00 JST 以降に作成し、同じ流儀で送る（<c>NotificationWorker.Digest.cs</c>）。
 /// 開催・準備・開始のメール（<c>EventMailDeliveries</c>。T64-2）は、同じ周期の日次ダイジェストの後で、同じ流儀の claim／lease／再確認／確定で送る（<c>NotificationWorker.EventMail.cs</c>）。
+/// ロールバック後の参加登録変更の知らせのメール（<c>EventRollbackMails</c>。T57 PR⑤）は、その後で同じ流儀（強制＝本人のオプトアウト・全体スイッチを見ない）で送る（<c>NotificationWorker.RollbackMail.cs</c>）。
 /// 送信記録の保持日数による削除は同じ周期の最後（<c>NotificationWorker.Retention.cs</c>）。
 /// endpoint・鍵・JWT・応答本文・件名・本文はログ・監査・例外へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
@@ -63,7 +65,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
             await using var scope = scopes.CreateAsyncScope();
             await ProcessAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), item.Id, item.Claim, token);
         });
-        var total = claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct) + await RunDigestAsync(ct) + await RunEventMailAsync(ct); // 登録・解除メール（WP25 PR⑩。.Mail.cs）・管理者向け日次ダイジェスト（PR⑪。.Digest.cs）
+        var total = claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct) + await RunDigestAsync(ct) + await RunEventMailAsync(ct) + await RunRollbackMailAsync(ct); // 登録・解除メール（WP25 PR⑩。.Mail.cs）・管理者向け日次ダイジェスト（PR⑪。.Digest.cs）
         await RunRetentionAsync(ct); // 送信記録の保持日数による削除（1時間に1回まで。.Retention.cs）
         return total;
     }
@@ -142,8 +144,13 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         var activation = await db.Set<ManualNotificationPushActivation>().AsNoTracking().SingleOrDefaultAsync(a => a.Id == 1, ct);
         var recipient = await db.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == row.RecipientId).Select(r => new { r.UserId, r.OperationId, r.EventId }).SingleOrDefaultAsync(ct);
         if (recipient is null) return new(Suppressed, "Recipient");
-        var admission = await db.Set<ManualNotificationPushAdmission>().AsNoTracking().SingleOrDefaultAsync(a => a.OperationId == recipient.OperationId, ct);
-        if (activation is not { Enabled: true } || admission is null || admission.Epoch != activation.Epoch) return new(Suppressed, "Deactivated");
+        // ロールバックの知らせ（T57 PR⑤。操作Idが mrb:）は全体スイッチ（Activation）・Epoch・Admission を見ない強制の知らせ（Q26=B）。他の任意通知は従来どおり。
+        var rollbackNotice = recipient.OperationId.StartsWith(EventRollbackNotice.OperationPrefix, StringComparison.Ordinal);
+        if (!rollbackNotice)
+        {
+            var admission = await db.Set<ManualNotificationPushAdmission>().AsNoTracking().SingleOrDefaultAsync(a => a.OperationId == recipient.OperationId, ct);
+            if (activation is not { Enabled: true } || admission is null || admission.Epoch != activation.Epoch) return new(Suppressed, "Deactivated");
+        }
         var operation = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId).Select(o => new { o.PushMode, o.ActorId }).SingleOrDefaultAsync(ct);
         if (operation is null) return new(Suppressed, "Recipient");
         // 配信優先：全体スイッチ／Epoch（上）→ Push指定 Off → 期限（先頭）→ 利用者の有効性 → オプトアウト（強制を除く）→ 端末 → 送信器の設定（送信時）。
@@ -152,7 +159,8 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Suppressed, "User");
         // 送信直前の再確認：任意通知のPushをオプトアウトした利用者へは送らない（受付後にオプトアウトした場合も止める。受信箱は影響なし）。
         // 強制（Forced）は、強制した管理者が送信時点でも権限を持つ間だけオプトアウトを無視する（権限を失っていれば本人の選択を尊重する）。
-        var overrideOptOut = operation.PushMode == ManualNotificationRules.ModeForced && await ManualPushPlanner.ActorMayForceAsync(db, operation.ActorId, recipient.EventId, ct);
+        // ロールバックの知らせは操作者の権限に関わらず（実行の時点で確認済み）オプトアウトを無視する。
+        var overrideOptOut = rollbackNotice || operation.PushMode == ManualNotificationRules.ModeForced && await ManualPushPlanner.ActorMayForceAsync(db, operation.ActorId, recipient.EventId, ct);
         if (!overrideOptOut && await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualPushOptedOut, ct)) return new(Suppressed, ManualPushPlanner.OptedOut);
         var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).SingleOrDefaultAsync(ct);
         if (device is null) return new(Suppressed, "NoDevice");

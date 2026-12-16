@@ -16,7 +16,7 @@ public sealed record RollbackCheck(string Key, string ChangeHash);
 public sealed record RollbackExecuteInput(string OperationKey, string RequestHash, string EventId, RollbackActor Actor, string Reason, string PreviewFingerprint,
     IReadOnlyList<RollbackCheck> Checks, string SnapshotLabel);
 
-/// <summary>実行（または保存済みの再送）の結果。<see cref="NotificationState"/> は <c>Unconnected</c>（通知はPR⑤で接続する）。</summary>
+/// <summary>実行（または保存済みの再送）の結果。<see cref="NotificationState"/> は <c>Queued</c>（知らせを積んだ）／<c>NotRequired</c>（宛先なし）／<c>Unconnected</c>（積めなかった・接続なし。送られていない）。</summary>
 public sealed record RollbackDone(string OperationKey, long AcceptedAt, string SnapshotId, string SnapshotKind, long SnapshotAt, string PreRollbackSnapshotId, long PreRollbackAt,
     int AffectedUsers, RollbackCounts Counts, string NotificationState);
 
@@ -27,18 +27,37 @@ public sealed record RollbackDone(string OperationKey, long AcceptedAt, string S
 public sealed record RollbackRunResult(string Status, RollbackDone? Done = null, bool Replayed = false);
 
 /// <summary>
+/// 知らせの作成を依頼する内容（T57 PR⑤）。<see cref="UserIds"/> は実行時点で有効かつメール確認済みの影響ユーザー（<c>NoticeState = Pending</c> の人だけ）。
+/// 理由・操作者名・個人情報は持たない（<see cref="ActorId"/> は内部の操作記録のためだけ。本人への知らせには出さない）。
+/// </summary>
+public sealed record RollbackNoticeRequest(string OperationKey, string EventId, string ActorId, long AcceptedAt, long SnapshotAt, IReadOnlyList<string> UserIds);
+
+/// <summary>
+/// 受信箱・強制Pushの行を、実行のトランザクション（<paramref name="connection"/>・<paramref name="transaction"/>）の中で作る。例外を投げたら、知らせの行はすべて巻き戻される（実行は成功のまま）。
+/// メールの配信行（<c>EventRollbackMails</c>）は <see cref="EventRollbackRunner"/> が同じSAVEPOINTの中で作る。
+/// </summary>
+public delegate Task RollbackNotifier(SqliteConnection connection, SqliteTransaction transaction, RollbackNoticeRequest request, CancellationToken ct);
+
+/// <summary>
 /// イベント単位ロールバックの実行（設計 EVENT-ROLLBACK-EXECUTE-DESIGN 4章・T57 PR③c）。呼び出し側が再認証の消費を終えた後に呼ぶ。
 /// <c>backup.lock</c>（終わりまで保持）→ <c>verified.json</c> のsha256 → migration一覧の一致 → 読み取りだけの事前照合（指紋）→ 直前の退避 <c>event-prerb-*</c> →
 /// 専用接続（稼働中DB＝<c>main</c>、対象のスナップショット＝<c>snap</c>、退避＝<c>pre</c> を読み取り専用でATTACH）→ <c>BEGIN IMMEDIATE</c> の1トランザクションで置き換える。
 /// <c>SessionEvents</c> は <c>REPLACE</c>せずUPDATE。論理削除列のある表は物理削除せず論理削除。版（RowVersion／Version）は戻さず <c>max(現在,スナップショット)+1</c>。
 /// 受付・QR・当日進行・権限・個人設定・監査は触れない（Q24）。受付（チェックイン）の記録が1件でもあれば実行しない（Q30=C。<c>reception-exists</c>）。
+/// 参加登録が変わった人への知らせ（受信箱・強制Push・メール。T57 PR⑤）は、同じトランザクションの <c>SAVEPOINT</c> の中で作る（<see cref="RollbackNotifier"/>）：実行が失敗すれば知らせも残らず、知らせの作成だけが失敗しても実行は成功のまま（<c>NotificationState</c>＝<c>Unconnected</c>・<c>NoticeState</c>＝<c>Pending</c> が残り、送られていない）。
 /// 途中のどの失敗も全体を <c>ROLLBACK</c>（DBは実行前のまま）。例外本文・SQL・パス・表名・値は結果へ出さない。トランザクション以降は中断を無視して最後まで行う。
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? stageHook = null, long marginBytes = 64L * 1024 * 1024)
+public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? stageHook = null, long marginBytes = 64L * 1024 * 1024, RollbackNotifier? notifier = null)
 {
     public const int MaxUsers = 2000;
-    public const string NotificationUnconnected = "Unconnected";
+    public const string NotificationUnconnected = "Unconnected", NotificationQueued = "Queued", NotificationNotRequired = "NotRequired";
+    /// <summary>メール配信の期限（実行から24時間。登録・解除メールと同じ）。</summary>
+    public const long MailWindowSeconds = 24 * 3600;
+    // 知らせの行を書く表。SAVEPOINTの中で外部キー違反が無いことを確かめる（違反が残ると、実行そのものがコミット時に失敗してしまうため）。表名は定数。
+    static readonly string[] NoticeTables = ["Messages", "ManualNotificationOperations", "ManualNotificationRecipients", "ManualNotificationPushPreparations", "ManualNotificationPushDeliveries", "EventRollbackMails"];
+
+    static string MailId(string operationKey, string userId) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("erm|" + operationKey + "|" + userId)));
 
     sealed record Spec(string Table, string Mode, string[] Keys, string? Version = null);
 
@@ -249,6 +268,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                     ("$id", input.OperationKey), ("$e", eventId), ("$a", input.Actor.UserId), ("$rh", input.RequestHash), ("$sid", entry.SnapshotId), ("$sk", entry.Kind), ("$sat", entry.At),
                     ("$pid", pre.SnapshotId), ("$pat", pre.At), ("$pf", input.PreviewFingerprint), ("$reason", input.Reason), ("$n", recomputed.Users.Count), ("$ns", NotificationUnconnected), ("$at", accepted), ("$rj", resultJson));
                 await Hook("operation");
+                var pending = new List<string>();
                 foreach (var u in recomputed.Users)
                 {
                     long enabled, confirmed;
@@ -260,12 +280,51 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                     }
                     Exec(c, tx, "INSERT INTO main.\"EventRollbackAffectedUsers\" (\"OperationId\",\"UserId\",\"Change\",\"UserStatus\",\"ChangeHash\",\"NoticeState\") VALUES ($o,$u,$ch,$st,$h,$ns)",
                         ("$o", input.OperationKey), ("$u", u.UserId), ("$ch", u.Change), ("$st", enabled != 0 ? "active" : "disabled"), ("$h", u.ChangeHash), ("$ns", enabled != 0 && confirmed != 0 ? "Pending" : "Skipped"));
+                    if (enabled != 0 && confirmed != 0) pending.Add(u.UserId);
                 }
                 await Hook("affected-users");
                 Exec(c, tx, "INSERT INTO main.\"Audits\" (\"Id\",\"ActorId\",\"Action\",\"EntityId\",\"At\",\"Detail\") VALUES ($id,$a,$action,$e,$at,$d)",
                     ("$id", input.OperationKey), ("$a", input.Actor.UserId), ("$action", "EventRolledBack"), ("$e", eventId), ("$at", accepted),
                     ("$d", "ロールバック：" + input.SnapshotLabel + "の時点へ；参加登録の変更 " + recomputed.Users.Count.ToString(CultureInfo.InvariantCulture) + " 人"));
                 await Hook("audit");
+
+                // 17-9b：参加登録が変わった人への知らせ（受信箱・強制Push・メール。PR⑤）。同じトランザクションの SAVEPOINT の中で作る：
+                // 実行が失敗すればこのトランザクションごと消える（知らせも残らない）。知らせの作成だけが失敗したら SAVEPOINT へ戻し、実行は成功のまま、状態（NotificationState／NoticeState）は
+                // Unconnected／Pending のまま残る（送られていない）。宛先は NoticeState=Pending の人だけ（有効かつメール確認済み。Skipped は送らない）。
+                var notification = NotificationUnconnected;
+                if (pending.Count == 0)
+                {
+                    Exec(c, tx, "UPDATE main.\"EventRollbackOperations\" SET \"NotificationState\" = 'NotRequired' WHERE \"Id\" = $id", ("$id", input.OperationKey));
+                    notification = NotificationNotRequired;
+                }
+                else if (notifier is not null)
+                {
+                    Exec(c, tx, "SAVEPOINT rb_notice");
+                    try
+                    {
+                        await Hook("notice");
+                        await notifier(c, tx, new RollbackNoticeRequest(input.OperationKey, eventId, input.Actor.UserId, accepted, entry.At, pending), CancellationToken.None);
+                        foreach (var userId in pending)
+                            Exec(c, tx, "INSERT INTO main.\"EventRollbackMails\" (\"Id\",\"OperationId\",\"EventId\",\"UserId\",\"ChangedAt\",\"Due\",\"Expires\",\"Status\",\"Attempts\") VALUES ($id,$o,$e,$u,$at,$at,$ex,'Pending',0)",
+                                ("$id", MailId(input.OperationKey, userId)), ("$o", input.OperationKey), ("$e", eventId), ("$u", userId), ("$at", accepted), ("$ex", accepted + MailWindowSeconds));
+                        if (Exec(c, tx, "UPDATE main.\"EventRollbackAffectedUsers\" SET \"NoticeState\" = 'Queued' WHERE \"OperationId\" = $o AND \"NoticeState\" = 'Pending'", ("$o", input.OperationKey)) != pending.Count) throw new InvalidOperationException();
+                        if (Exec(c, tx, "UPDATE main.\"EventRollbackOperations\" SET \"NotificationState\" = 'Queued' WHERE \"Id\" = $o", ("$o", input.OperationKey)) != 1) throw new InvalidOperationException();
+                        foreach (var table in NoticeTables)
+                            using (var fk = Cmd(c, tx, $"PRAGMA main.foreign_key_check(\"{table}\")"))
+                            using (var r = fk.ExecuteReader())
+                                if (r.Read()) throw new InvalidOperationException();
+                        await Hook("notice-written");
+                        Exec(c, tx, "RELEASE rb_notice");
+                        notification = NotificationQueued;
+                    }
+                    catch (Exception)
+                    {
+                        Exec(c, tx, "ROLLBACK TO rb_notice"); // ここで失敗したら外側の catch（全体を巻き戻して failed）
+                        Exec(c, tx, "RELEASE rb_notice");
+                        Console.Error.WriteLine("SEM_EVENT_ROLLBACK_NOTICE_FAILED"); // 固定語だけ（例外本文・値は出さない）
+                    }
+                }
+                await Hook("notice-done");
 
                 // 17-10：FK違反が残っていないこと。
                 // 対象15表と操作記録の表だけを調べる（範囲外の既存の不整合で全ロールバックが止まらないようにする）。表名は定数。
@@ -275,7 +334,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                         if (r.Read()) return new("conflict");
                 await Hook("before-commit");
                 tx.Commit(); // 17-11
-                return new("ok", new RollbackDone(input.OperationKey, accepted, entry.SnapshotId, entry.Kind, entry.At, pre.SnapshotId, pre.At, recomputed.Users.Count, counts, NotificationUnconnected));
+                return new("ok", new RollbackDone(input.OperationKey, accepted, entry.SnapshotId, entry.Kind, entry.At, pre.SnapshotId, pre.At, recomputed.Users.Count, counts, notification));
             }
             catch (SqliteException e) when (e.SqliteErrorCode == 19) { return new("conflict"); } // 一意・CHECK・FK違反。トランザクションは破棄＝ROLLBACK
             catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy"); }

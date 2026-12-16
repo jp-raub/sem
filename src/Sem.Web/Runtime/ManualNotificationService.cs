@@ -188,7 +188,7 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
             var rows = await db.Database.SqlQuery<HistoryRaw>($"""
                 SELECT o."Id" AS "Id", o."Subject" AS "Subject", o."Body" AS "Body", o."RecipientCount" AS "RecipientCount", o."AcceptedAt" AS "AcceptedAt", o."PushMode" AS "PushMode"
                 FROM "ManualNotificationOperations" AS o
-                WHERE o."EventId" = {eventId}
+                WHERE o."EventId" = {eventId} AND substr(o."Id", 1, 4) <> 'mrb:'
                 ORDER BY o."AcceptedAt" DESC, o.rowid DESC
                 LIMIT {take}
                 """).ToListAsync(ct);
@@ -249,9 +249,9 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         {
             // 強制送信：権限（全体管理者または担当管理者。上の AuthorizeCoreAsync と同じ規則を保存トランザクション内で確認済み）。理由は入力検査済みだが、サービスを直接呼ぶ経路でも1〜200字（前後の空白なし）を必須とする。
             if (input.ForceReason is not { } reason || reason != reason.Trim() || reason.EnumerateRunes().Count() is < 1 or > ManualNotificationRules.ForceReasonMax) throw new Abort(new(ManualNotificationStatus.Failed));
-            // 流量制限：同じ操作者の直近24時間の強制送信（再送で返した分は数えない。上で返している）。
+            // 流量制限：同じ操作者の直近24時間の強制送信（再送で返した分は数えない。上で返している）。ロールバックの知らせ（T57 PR⑤。操作Idが mrb:）は数えない。
             var since = now - ManualNotificationService.ForceWindowSeconds;
-            if (await db.Set<ManualNotificationOperation>().AsNoTracking().CountAsync(o => o.ActorId == s.UserId && o.PushMode == ManualNotificationRules.ModeForced && o.AcceptedAt > since, ct) >= ManualNotificationService.ForceLimit)
+            if (await db.Set<ManualNotificationOperation>().AsNoTracking().CountAsync(o => o.ActorId == s.UserId && o.PushMode == ManualNotificationRules.ModeForced && o.AcceptedAt > since && !o.Id.StartsWith(EventRollbackNotice.OperationPrefix), ct) >= ManualNotificationService.ForceLimit)
                 throw new Abort(new(ManualNotificationStatus.ForceLimited));
         }
 
