@@ -10,7 +10,7 @@ public sealed record EventSnapshotEntry(string SnapshotId, string Kind, long At,
 
 /// <summary>
 /// イベント単位のスナップショットの一覧・検索・手動取得（設計 EVENT-BACKUP-ROLLBACK-DESIGN 4.5・5章・T57 PR②）。
-/// 保存先の直下だけを見る：<c>event-auto-*</c>／<c>event-manual-*</c> の名前形式に一致し、リンクでない実ディレクトリで、<c>verified.json</c> を持ち、
+/// 保存先の直下だけを見る：<c>event-auto-*</c>／<c>event-manual-*</c>／<c>event-prerb-*</c>（ロールバック直前の退避）の名前形式に一致し、リンクでない実ディレクトリで、<c>verified.json</c> を持ち、
 /// そのイベントのファイル（<c>events/&lt;sha256(eventId)&gt;.sqlite</c>）が実ファイルで存在するものだけが対象。形式外・リンク・未検証は一覧に出さず辿らない。
 /// 一覧・検索は読み取り専用（何も書かない）。手動取得だけが書き、<c>backup.lock</c> を取れなければ <c>busy</c>。パス・例外本文は返さない。
 /// </summary>
@@ -40,6 +40,11 @@ public static class EventSnapshotStore
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return false; }
     }
 
+    /// <summary>一覧・検索の対象の名前（自動・手動・ロールバック直前の退避）。</summary>
+    public static bool IsEventName(string name) => BackupNames.EventAuto.IsMatch(name) || BackupNames.EventManual.IsMatch(name) || BackupNames.EventPreRollback.IsMatch(name);
+
+    static string? KindOf(string name) => BackupNames.EventAuto.IsMatch(name) ? "auto" : BackupNames.EventManual.IsMatch(name) ? "manual" : BackupNames.EventPreRollback.IsMatch(name) ? "prerb" : null;
+
     // 名前の時刻部（yyyyMMddTHHmmssfff）をUTCとして読む。
     static long? StampSeconds(string name)
     {
@@ -58,7 +63,7 @@ public static class EventSnapshotStore
             foreach (var d in Directory.EnumerateDirectories(usable)) {
                 if (++scanned > ScanLimit) { truncated = true; break; }
                 var n = Path.GetFileName(d);
-                if (BackupNames.EventAuto.IsMatch(n) || BackupNames.EventManual.IsMatch(n)) names.Add(n);
+                if (IsEventName(n)) names.Add(n);
             }
             names.Sort((a, b) => { var c = string.CompareOrdinal(Stamp(b), Stamp(a)); return c != 0 ? c : string.CompareOrdinal(b, a); });
             var items = new List<EventSnapshotEntry>();
@@ -79,7 +84,7 @@ public static class EventSnapshotStore
             foreach (var d in Directory.EnumerateDirectories(usable)) {
                 if (++scanned > ScanLimit) return null;
                 var n = Path.GetFileName(d);
-                if (!(BackupNames.EventAuto.IsMatch(n) || BackupNames.EventManual.IsMatch(n)) || SnapshotIdFor(n, eventId) != snapshotId) continue;
+                if (!IsEventName(n) || SnapshotIdFor(n, eventId) != snapshotId) continue;
                 return Read(usable, n, eventId);
             }
             return null;
@@ -107,7 +112,7 @@ public static class EventSnapshotStore
             using var m = q.ExecuteReader();
             if (!m.Read() || m.GetInt32(0) != EventSnapshotWriter.SchemaVersion || m.GetString(1) != eventId) return null;
             var kind = m.GetString(2);
-            if (kind is not ("auto" or "manual") || (kind == "auto") != BackupNames.EventAuto.IsMatch(name)) return null;
+            if (kind is not ("auto" or "manual" or "prerb") || KindOf(name) != kind) return null;
             var migrations = JsonSerializer.Deserialize<string[]>(m.GetString(3)) ?? [];
             var actor = m.IsDBNull(4) ? null : m.GetString(4); var reason = m.IsDBNull(5) ? null : m.GetString(5);
             return new(SnapshotIdFor(name, eventId), kind, at, name, file.FullName, migrations, actor, reason, file.Length);

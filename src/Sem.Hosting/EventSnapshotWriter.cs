@@ -96,19 +96,29 @@ public sealed class EventSnapshotWriter(TimeProvider clock, long marginBytes = 6
     /// 手動のスナップショット（設計4.5）：稼働中DB <paramref name="liveDb"/> から1イベント分を読み取り専用の <c>ATTACH</c> で取り出し、<c>event-manual-*</c> に1ファイルだけ作る。
     /// <c>backup.lock</c> を保持したまま呼ぶ（<see cref="EventSnapshotStore.TakeManualAsync"/>）。理由と操作者は <c>SnapshotMeta</c> にだけ書く。失敗したコピーは消さず、<c>verified.json</c> が無いので検証済みとは扱わない。
     /// </summary>
-    public async Task<EventSnapshotOutcome> WriteManualAsync(string root, string liveDb, string eventId, string actorId, string reason, int remnantLimit, CancellationToken ct = default)
+    public Task<EventSnapshotOutcome> WriteManualAsync(string root, string liveDb, string eventId, string actorId, string reason, int remnantLimit, CancellationToken ct = default) =>
+        WriteLiveAsync("manual", BackupNames.EventManual, root, liveDb, eventId, actorId, reason, remnantLimit, ct);
+
+    /// <summary>
+    /// ロールバック直前の退避（EVENT-ROLLBACK-EXECUTE 4.3）：手動と同じ書き方で <c>event-prerb-*</c> に1ファイルだけ作る（<c>SnapshotMeta.Kind="prerb"</c>、<c>verified.json</c> の kind は <c>event-prerb</c>）。
+    /// 理由は入力のロールバック理由。<c>backup.lock</c> を呼び出し側が保持したまま呼ぶ。
+    /// </summary>
+    public Task<EventSnapshotOutcome> WritePreRollbackAsync(string root, string liveDb, string eventId, string actorId, string reason, int remnantLimit, CancellationToken ct = default) =>
+        WriteLiveAsync("prerb", BackupNames.EventPreRollback, root, liveDb, eventId, actorId, reason, remnantLimit, ct);
+
+    async Task<EventSnapshotOutcome> WriteLiveAsync(string kind, System.Text.RegularExpressions.Regex shape, string root, string liveDb, string eventId, string actorId, string reason, int remnantLimit, CancellationToken ct)
     {
         var stage = "copy"; string? name = null; long bytes = 0;
         try {
             stage = "remnant-limit";
-            if (BackupRetention.CountEventRemnants(root, BackupNames.EventManual) >= remnantLimit) throw new InvalidOperationException();
+            if (BackupRetention.CountEventRemnants(root, shape) >= remnantLimit) throw new InvalidOperationException();
             StorageLease.RejectLinks(liveDb);
             stage = "space";
             if (new DriveInfo(root).AvailableFreeSpace < new FileInfo(liveDb).Length * 2 + marginBytes) throw new InvalidOperationException();
 
             stage = "copy";
             var now = clock.GetUtcNow();
-            name = "event-manual-" + now.UtcDateTime.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
+            name = "event-" + kind + "-" + now.UtcDateTime.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
             var dir = Path.Combine(root, name);
             Directory.CreateDirectory(dir, SnapshotParts.PrivateDirectory);
             var eventsDir = Path.Combine(dir, "events");
@@ -122,7 +132,7 @@ public sealed class EventSnapshotWriter(TimeProvider clock, long marginBytes = 6
             var file = Path.Combine(eventsDir, FileNameFor(eventId));
             using (SnapshotParts.CreateNew(file)) { }
             var createdAt = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
-            var counts = WriteOne(liveDb, file, eventId, "manual", createdAt, null, migrations, actorId, reason);
+            var counts = WriteOne(liveDb, file, eventId, kind, createdAt, null, migrations, actorId, reason);
             if (counts["SessionEvents"] != 1) throw new InvalidOperationException(); // 同時にイベントが消えた
 
             stage = "verify";
@@ -131,7 +141,7 @@ public sealed class EventSnapshotWriter(TimeProvider clock, long marginBytes = 6
 
             stage = "mark";
             await Hook(stage, ct);
-            bytes = await Mark(dir, "event-manual", createdAt, migrations, 1, ct);
+            bytes = await Mark(dir, "event-" + kind, createdAt, migrations, 1, ct);
             return new("ok", name, 1, bytes);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;

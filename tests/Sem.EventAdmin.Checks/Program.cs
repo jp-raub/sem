@@ -9,6 +9,10 @@ if (args.Length == 1 && args[0] == "--event-rollback-reauth") {
     await EventRollbackReauthChecks.RunAsync(); // ロールバックの再認証（T57 PR③a。反復用）
     Console.WriteLine($"ロールバックの再認証 {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
 }
+if (args.Length == 1 && args[0] == "--event-rollback") {
+    await EventRollbackChecks.RunAsync(); // ロールバックの実行（T57 PR③c。反復用）
+    Console.WriteLine($"ロールバックの実行 {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
+}
 if (args.Length == 1 && args[0] == "--event-snapshot") {
     await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショット（T57 PR②。反復用）
     Console.WriteLine($"イベント単位スナップショット {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
@@ -63,6 +67,7 @@ await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章
 await BackupListChecks.RunAsync(); // 保管一覧の読取（設計書8.2）
 await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショットの一覧・手動取得・差分プレビュー（T57 PR②）
 await EventRollbackReauthChecks.RunAsync(); // ロールバックの再認証のoptions発行と消費（T57 PR③a）
+await EventRollbackChecks.RunAsync(); // ロールバックの実行（T57 PR③c。直前の退避・1トランザクションの置き換え・冪等・巻き戻し・Q30の拒否）
 await BackupWorkerChecks.RunAsync(); // 日次バックアップの自動実行（設計書3・4.4章・PR4）
 await NotificationPreferenceChecks.RunAsync();
 await NotificationSettingsChecks.RunAsync(); // T64-1：通知の既定・イベントごとの設定（遅延コピー・デフォルトに戻す）

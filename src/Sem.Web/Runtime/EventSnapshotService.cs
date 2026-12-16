@@ -9,7 +9,7 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public enum SnapshotStatus { Ok, Unauthorized, NotFound, Disabled, Unavailable, Busy, OperationConflict, Incompatible, Failed, Throttled }
+public enum SnapshotStatus { Ok, Unauthorized, NotFound, Disabled, Unavailable, Busy, OperationConflict, Incompatible, Failed, Throttled, ReceptionExists, ReauthFailed, Changed, Conflict, ChecksInvalid, TooManyUsers }
 
 /// <summary>1件の表示用の値。パス・ディレクトリ名は持たない。<see cref="At"/> はUNIX秒。<see cref="TakenBy"/> は現在の表示名（自動・不明は null）。</summary>
 public sealed record SnapshotItem(string SnapshotId, string Kind, long At, bool Restorable, string? Reason, string? TakenBy, long Bytes);
@@ -18,10 +18,18 @@ public sealed record SnapshotListResult(SnapshotStatus Status, SnapshotListView?
 public sealed record SnapshotTakeResult(SnapshotStatus Status, string? Code = null, SnapshotItem? Item = null, bool Replayed = false);
 public sealed record RollbackReauthInput(string OperationId, string SnapshotId, string PreviewFingerprint);
 public sealed record SnapshotReauthResult(SnapshotStatus Status, string? OptionsJson = null, DateTimeOffset ExpiresAt = default, string? Code = null);
+/// <summary>ロールバック実行の入力（検証済み）。<see cref="Reason"/> は前後の空白を除いた1〜200コードポイント。<see cref="Credential"/> は秘密値（<c>ToString()</c>・ログへ出さない）。</summary>
+public sealed record RollbackExecuteRequest(string OperationId, string SnapshotId, string PreviewFingerprint, string Reason, IReadOnlyList<RollbackCheck> Checks, string Credential)
+{
+    public override string ToString() => nameof(RollbackExecuteRequest);
+}
+public sealed record SnapshotRollbackResult(SnapshotStatus Status, string? Code = null, RollbackDone? Done = null, SnapshotItem? Snapshot = null, bool Replayed = false);
 public sealed record SnapshotPreviewResult(SnapshotStatus Status, SnapshotItem? Snapshot = null, RollbackPreviewResult? Preview = null);
 
 /// <summary>手動取得の検証済み入力。<see cref="Reason"/> は前後の空白を除いた1〜200コードポイント。</summary>
 public sealed record SnapshotTakeInput(string OperationId, string Reason);
+/// <summary>検査専用の差し込み（段階ごとの例外注入・トランザクション直前の変更）。製品では登録しない（登録がなければ何もしない）。</summary>
+public sealed class EventRollbackStageHook { public Func<string, Task>? OnStage { get; set; } }
 public sealed class SnapshotInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
 public static class EventSnapshotRules
@@ -74,6 +82,55 @@ public static class EventSnapshotRules
         return new(guid.ToString("D"), sid, fp);
     }
 
+    public const int ChecksMax = 2000, CredentialMax = 50_000;
+
+    /// <summary>
+    /// 本文は <c>{operationId, snapshotId, previewFingerprint, reason, checks, credential}</c> だけ（T57 PR③c。ちょうどこの6項目）。<c>checks</c> は <c>{key（32桁16進）, changeHash（64桁16進）}</c> の配列で、
+    /// 要素の項目はちょうど2つ・<c>key</c> の重複なし・最大2000件（外れたら <c>checks</c>）。<c>credential</c> は1〜50,000字の文字列。
+    /// </summary>
+    public static RollbackExecuteRequest ParseRollback(JsonElement root)
+    {
+        var p = Exact(root, ["operationId", "snapshotId", "previewFingerprint", "reason", "checks", "credential"]);
+        JsonElement F(string n) => p.Single(x => x.Name == n).Value;
+        var id = F("operationId");
+        if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 36 } text || !Guid.TryParseExact(text, "D", out var guid) || guid == Guid.Empty) throw new SnapshotInputException("operationId");
+        var snapshot = F("snapshotId");
+        if (snapshot.ValueKind != JsonValueKind.String || snapshot.GetString() is not { } sid || !LowerHex(sid, 32)) throw new SnapshotInputException("snapshotId");
+        var fingerprint = F("previewFingerprint");
+        if (fingerprint.ValueKind != JsonValueKind.String || fingerprint.GetString() is not { } fp || !LowerHex(fp, 64)) throw new SnapshotInputException("previewFingerprint");
+        var r = F("reason");
+        if (r.ValueKind != JsonValueKind.String) throw new SnapshotInputException("reason");
+        string reason;
+        try { reason = r.GetString()!; }
+        catch (InvalidOperationException) { throw new SnapshotInputException("body"); }
+        if (!SiteSettingsEditRules.Clean(reason)) throw new SnapshotInputException("reason");
+        reason = reason.Trim();
+        var points = reason.EnumerateRunes().Count();
+        if (points < 1 || points > ReasonMax) throw new SnapshotInputException("reason");
+        var list = F("checks");
+        if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > ChecksMax) throw new SnapshotInputException("checks");
+        var checks = new List<RollbackCheck>(); var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) throw new SnapshotInputException("checks");
+            var props = item.EnumerateObject().ToArray();
+            if (props.Length != 2 || props.Select(x => x.Name).Distinct(StringComparer.Ordinal).Count() != 2 || !props.Any(x => x.Name == "key") || !props.Any(x => x.Name == "changeHash")) throw new SnapshotInputException("checks");
+            var key = props.Single(x => x.Name == "key").Value; var hash = props.Single(x => x.Name == "changeHash").Value;
+            string? k, h;
+            try { k = key.ValueKind == JsonValueKind.String ? key.GetString() : null; h = hash.ValueKind == JsonValueKind.String ? hash.GetString() : null; }
+            catch (InvalidOperationException) { throw new SnapshotInputException("checks"); }
+            if (k is null || h is null || !LowerHex(k, 32) || !LowerHex(h, 64) || !seen.Add(k)) throw new SnapshotInputException("checks");
+            checks.Add(new(k, h));
+        }
+        var cred = F("credential");
+        if (cred.ValueKind != JsonValueKind.String) throw new SnapshotInputException("credential");
+        string credential;
+        try { credential = cred.GetString()!; }
+        catch (InvalidOperationException) { throw new SnapshotInputException("body"); }
+        if (credential.Length < 1 || credential.Length > CredentialMax) throw new SnapshotInputException("credential");
+        return new(guid.ToString("D"), sid, fp, reason, checks, credential);
+    }
+
     /// <summary>本文は <c>{snapshotId}</c> だけ。32桁の小文字16進。</summary>
     public static string ParsePreview(JsonElement root)
     {
@@ -91,11 +148,14 @@ public static class EventSnapshotRules
 /// 非担当・不明イベント・別イベントの snapshotId は区別せず同じ <c>NotFound</c>。
 /// 一覧・プレビューは読み取りだけ（業務行・監査・ファイルを書かない）。手動取得はファイルを作り、検証済みになった後に監査 <c>EventSnapshotTaken</c> を書く
 /// （<c>Id = "esn:" + H(操作者|イベント|operationId) + ":" + H(理由)</c> で冪等。理由・パス・名前は監査に書かない）。理由は <c>SnapshotMeta</c> にだけ残る。
-/// ロールバックの実行は含めない。
+/// ロールバックの実行（T57 PR③c。<see cref="RollbackAsync"/>）は検証順を設計 4.2 のとおりに行う：権限→冪等の事前照合→受付の有無（Q30）→失敗ロック→再認証の消費→スナップショット→
+/// <see cref="EventRollbackRunner"/>（ロック・検証・事前照合・退避・1トランザクションの置き換え）。
 /// </summary>
 public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider clock, IServiceProvider services)
 {
     public const string TakenAction = "EventSnapshotTaken";
+    public const string RolledBackAction = "EventRolledBack";
+    const string Jst = "M'月'd'日' HH:mm";
     const string KeyPrefix = "esn:";
     const string TakenDetail = "手動スナップショットの取得";
     static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
@@ -150,7 +210,7 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
 
     SnapshotItem ToItem(EventSnapshotEntry e, string[] current, IReadOnlyDictionary<string, string> names) =>
         new(e.SnapshotId, e.Kind, e.At, e.Migrations.Order(StringComparer.Ordinal).SequenceEqual(current, StringComparer.Ordinal),
-            e.Kind == "manual" ? SafeReason(e.Reason) : null,
+            e.Kind is "manual" or "prerb" ? SafeReason(e.Reason) : null,
             e.ActorId is not null && names.TryGetValue(e.ActorId, out var n) && n.Length > 0 ? n : null, e.Bytes);
 
     // ファイル内の理由は書込み時に検査済みだが、読むときにも制御文字・長さを確かめ、外れたものは出さない。
@@ -221,6 +281,76 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
         catch (Exception e) when (e is SqliteException or InvalidOperationException or IOException) { return new(SnapshotStatus.Failed); }
     }
 
+    static string Sha(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    static string SnapshotLabel(string kind, long at) =>
+        DateTimeOffset.FromUnixTimeSeconds(at).ToOffset(TimeSpan.FromHours(9)).ToString(Jst, System.Globalization.CultureInfo.InvariantCulture)
+        + "（" + (kind switch { "auto" => "自動", "manual" => "手動", _ => "直前の退避" }) + "）";
+
+    /// <summary>
+    /// ロールバックの実行（設計 EVENT-ROLLBACK-EXECUTE-DESIGN 4.2）。検証順：権限→冪等の事前照合（再送は再認証を消費しない）→受付（チェックイン）の記録の有無（Q30=C。1件でもあれば拒否）→失敗ロック→
+    /// 再認証の消費（束縛はURLと本文から作り直す）→スナップショット→<see cref="EventRollbackRunner"/>。再認証に失敗したら失敗ロック（<see cref="EventRollbackReauthLock"/>）に数える。
+    /// 再認証を終えてから後は、要求の中断を無視して最後まで行う（半端に止めない）。
+    /// </summary>
+    public async Task<SnapshotRollbackResult> RollbackAsync(AccountPasskeySession s, string eventId, RollbackExecuteRequest req, CancellationToken ct)
+    {
+        var auth = await AuthorizeAsync(s, eventId, ct);
+        if (auth != SnapshotStatus.Ok) return new(auth);
+        if (Settings is not { } settings || !OperatingSystem.IsLinux()) return new(SnapshotStatus.Disabled);
+        try
+        {
+            var key = "erb:" + Sha(JsonSerializer.Serialize(new[] { s.UserId, eventId, req.OperationId }));
+            var requestHash = Sha(JsonSerializer.Serialize(new object[] { req.SnapshotId, req.PreviewFingerprint, req.Reason, req.Checks.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new[] { x.Key, x.ChangeHash }).ToArray() }));
+            // 7：冪等の事前照合（同じ内容の再送は保存済みの結果。再認証は求めない・消費しない）。
+            var existing = await db.EventRollbackOperations.AsNoTracking().Where(x => x.Id == key).SingleOrDefaultAsync(ct);
+            if (existing is not null)
+            {
+                if (existing.ActorId != s.UserId || existing.RequestHash != requestHash) return new(SnapshotStatus.OperationConflict, "operationId");
+                var replay = EventRollbackRunner.DoneFromRow(existing.Id, existing.AcceptedAt, existing.SnapshotId, existing.SnapshotKind, existing.SnapshotAt, existing.PreRollbackSnapshotId, existing.PreRollbackAt, existing.AffectedUsers, existing.NotificationState, existing.ResultJson);
+                return new(SnapshotStatus.Ok, Done: replay, Replayed: true);
+            }
+            // Q30=C：受付（チェックイン）の記録が1件でもあれば、再認証を消費する前に拒否する。
+            if (await db.EventReceptions.AsNoTracking().AnyAsync(r => r.EventId == eventId, ct)) return new(SnapshotStatus.ReceptionExists, "reception-exists");
+            // 8：失敗ロック。9：再認証の消費・検証（成功してから先へ進む。失敗は理由を区別せず数える）。
+            var gate = services.GetRequiredService<EventRollbackReauthLock>();
+            var now = clock.GetUtcNow();
+            if (gate.IsLocked(s.UserId, now)) return new(SnapshotStatus.Throttled, "reauth-locked");
+            var consumed = await services.GetRequiredService<BoundActionReauthentication>().ConsumeAsync(s, BoundActionReauthentication.EventRollbackPurpose,
+                RollbackBinding(eventId, req.SnapshotId, req.PreviewFingerprint, req.OperationId), req.Credential, ct);
+            if (!consumed) { gate.RecordFailure(s.UserId, clock.GetUtcNow()); return new(SnapshotStatus.ReauthFailed, "reauthentication"); }
+
+            // ここから先は中断しない。
+            var entry = await Task.Run(() => OperatingSystem.IsLinux() ? EventSnapshotStore.Find(settings.Directory, eventId, req.SnapshotId) : null, CancellationToken.None);
+            if (entry is null) return new(SnapshotStatus.NotFound);
+            var input = new RollbackExecuteInput(key, requestHash, eventId, new RollbackActor(s.UserId, s.Stamp, s.SessionHash), req.Reason, req.PreviewFingerprint, req.Checks, SnapshotLabel(entry.Kind, entry.At));
+            var hook = services.GetService<EventRollbackStageHook>()?.OnStage;
+            var live = LiveDb();
+            var run = await Task.Run(() => OperatingSystem.IsLinux() ? new EventRollbackRunner(clock, hook).RunAsync(settings.Directory, live, entry, input, BackupRetention.DefaultRemnantLimit, BackupRetention.DefaultManualRetentionDays)
+                : Task.FromResult(new RollbackRunResult("failed")), CancellationToken.None);
+            return run.Status switch
+            {
+                "ok" => new(SnapshotStatus.Ok, Done: run.Done, Replayed: run.Replayed),
+                "busy" => new(SnapshotStatus.Busy),
+                "unavailable" => new(SnapshotStatus.Unavailable),
+                "notfound" => new(SnapshotStatus.NotFound),
+                "incompatible" => new(SnapshotStatus.Incompatible),
+                "changed" => new(SnapshotStatus.Changed, "changed"),
+                "checks" => new(SnapshotStatus.ChecksInvalid, "checks"),
+                "too-many-users" => new(SnapshotStatus.TooManyUsers, "too-many-users"),
+                "reception-exists" => new(SnapshotStatus.ReceptionExists, "reception-exists"),
+                "operationId" => new(SnapshotStatus.OperationConflict, "operationId"),
+                "conflict" => new(SnapshotStatus.Conflict, "conflict"),
+                var other => new(SnapshotStatus.Failed, other is "verify" or "space" or "copy" or "mark" or "remnant-limit" ? other : "failed"),
+            };
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // 想定外（UnauthorizedAccessException など）も固定語の失敗に丸める。例外本文・パスはログへ出さない（段階だけを標準エラーへ）。
+            Console.Error.WriteLine("SEM_EVENT_ROLLBACK_FAILED stage=service");
+            return new(SnapshotStatus.Failed, "failed");
+        }
+    }
+
     /// <summary>ロールバックの影響プレビュー。何も保存しない（ファイル・DB・監査を書かない）。別イベントの snapshotId・存在しないIDは <c>NotFound</c>。</summary>
     public async Task<SnapshotPreviewResult> PreviewAsync(AccountPasskeySession s, string eventId, string snapshotId, CancellationToken ct)
     {
@@ -229,6 +359,8 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
         if (Settings is not { } settings || !OperatingSystem.IsLinux()) return new(SnapshotStatus.Disabled);
         try
         {
+            // Q30=C：受付（チェックイン）の記録が1件でもあるイベントはロールバックできない。実行より前（プレビューの時点）で示す。
+            if (await db.EventReceptions.AsNoTracking().AnyAsync(r => r.EventId == eventId, ct)) return new(SnapshotStatus.ReceptionExists);
             var entry = await Task.Run(() => OperatingSystem.IsLinux() ? EventSnapshotStore.Find(settings.Directory, eventId, snapshotId) : null, ct);
             if (entry is null) return new(SnapshotStatus.NotFound);
             var live = LiveDb();

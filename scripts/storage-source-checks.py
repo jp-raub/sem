@@ -163,8 +163,14 @@ for banned in ['DropTable', 'AddColumn', 'DropColumn', 'AlterColumn', 'RenameCol
 assert down.count('DropTable(') == 2 and 'AspNet' not in down
 _cat = (root / 'src/Sem.Hosting/EventSnapshotCatalog.cs').read_text()
 assert '["EventRollbackOperations"] =' in _cat and '["EventRollbackAffectedUsers"] =' in _cat  # 戻さない表（操作記録）に分類する
-for _t in ('EventRollbackOperation', 'EventRollbackAffectedUser'):  # 新表を読み書きするコードはまだ無い（実行は③c）
-    assert not [f for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts and f.name not in ('CoreModels.cs', 'ApplicationDbContext.cs') and ('.' + _t) in f.read_text()], _t
+# 新表を扱うコード（③c）：読むのは冪等の事前照合の EventSnapshotService.cs だけ（EFのAsNoTrackingの読取。Add／Remove／Update しない）。書くのは EventRollbackRunner.cs の生SQL（1トランザクション）だけ。
+_allowed_readers = {'CoreModels.cs', 'ApplicationDbContext.cs', 'EventSnapshotService.cs'}
+for _t in ('EventRollbackOperation', 'EventRollbackAffectedUser'):
+    assert not [f for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts and f.name not in _allowed_readers and ('.' + _t) in f.read_text()], _t
+_svc = (root / 'src/Sem.Web/Runtime/EventSnapshotService.cs').read_text()
+assert 'db.EventRollbackOperations.AsNoTracking()' in _svc and not re.search(r'EventRollback(Operations|AffectedUsers)\.(Add|Remove|Update|AddRange|RemoveRange|Attach)', _svc) and 'EventRollbackAffectedUsers' not in _svc
+_run = (root / 'src/Sem.Hosting/EventRollbackRunner.cs').read_text()
+assert 'INSERT INTO main.\\"EventRollbackOperations\\"' in _run and 'INSERT INTO main.\\"EventRollbackAffectedUsers\\"' in _run and 'tx.Commit()' in _run and 'BeginTransaction(deferred: false)' in _run
 # migration分類台帳（自動適用の設計 2.4・PR①）：全件一致・hash一致・Up()の操作との整合・禁止操作の検出。実行時の挙動は変えない。
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import migration_class_lib as mcl

@@ -373,9 +373,9 @@ static class EventSnapshotChecks
             var tampered = await Preview(ca, E1, tamperId);
             Check(tampered.Code == 500 && !tampered.Body.Contains("users"), "ファイルがverified.jsonの記録と合わなければ500（差分を返さない）。実際：" + tampered.Code);
 
-            // ---- 最後の確認：実行系の経路が無い（このPRはロールバックを実行しない） ------------------------------------------------------------------
+            // ---- 最後の確認：実行API（T57 PR③c。検査は EventRollbackChecks）は、このハーネスでは無効（EventRollbackExecuteEnabled=false）で何も実行しない ----------------------
             var rb = await ca.Post($"/api/ui/events/{E1}/rollbacks", new { });
-            Check(rb.Code is 404 or 405, "ロールバックの実行API（.../rollbacks）はまだ無い。実際：" + rb.Code);
+            Check(rb.Code == 400 && Code(rb) == "body", "ロールバックの実行APIは入力検査で止まる（本文が不正）。実際：" + rb.Code);
             // 監査：イベント監査の読取に日本語ラベルで出る。
             var audit = (await ca.Get($"/api/ui/events/{E1}/audit")).Json().GetProperty("rows").EnumerateArray().ToArray();
             Check(audit.Any(r => r.GetProperty("action").GetString() == "スナップショットの取得"), "イベント監査の読取に「スナップショットの取得」が出る");

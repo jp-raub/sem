@@ -113,10 +113,16 @@ public static class BackupRetention
     /// イベント単位の手動スナップショット <c>event-manual-*</c> の保持（Q25=A）。件数上限なし。名前の時刻から<paramref name="days"/>日を超えた検証済みだけを消し、最新の検証済み1件は期限後も残す。
     /// 時計の巻き戻り・リンク拒否は <see cref="ApplyEventAuto"/> と同じ。<c>manual-*</c> など他の名前には触れない。
     /// </summary>
-    public static RetentionResult ApplyEventManual(string root, string newName, int days, DateTimeOffset now, Action<string>? beforeDelete = null)
+    public static RetentionResult ApplyEventManual(string root, string newName, int days, DateTimeOffset now, Action<string>? beforeDelete = null) =>
+        ApplyEventDays(root, newName, days, now, BackupNames.EventManual, beforeDelete);
+
+    /// <summary>ロールバック直前の退避 <c>event-prerb-*</c> の保持（設計 EVENT-ROLLBACK-EXECUTE 4.3）。手動と同じ規則（作成から<paramref name="days"/>日・最新の検証済み1件は残す）。</summary>
+    public static RetentionResult ApplyEventPreRollback(string root, string newName, int days, DateTimeOffset now, Action<string>? beforeDelete = null) =>
+        ApplyEventDays(root, newName, days, now, BackupNames.EventPreRollback, beforeDelete);
+
+    static RetentionResult ApplyEventDays(string root, string newName, int days, DateTimeOffset now, Regex shape, Action<string>? beforeDelete)
     {
         int deleted = 0, failed = 0, skipped = 0;
-        var shape = BackupNames.EventManual;
         try {
             root = Path.GetFullPath(root);
             StorageLease.RejectLinks(root);
