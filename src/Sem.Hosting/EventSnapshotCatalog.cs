@@ -39,6 +39,7 @@ public static class EventSnapshotCatalog
         ["Audits"] = "監査は追記のみ",
         ["RegistrationOperations"] = Ops, ["CommentOperations"] = Ops, ["ProgressOperations"] = Ops, ["ShorteningOperations"] = Ops,
         ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
+        ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
         ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
         ["EventProgressStates"] = Reception, ["ProgressMarks"] = Reception, ["ProgressEstimates"] = Reception,
         ["PartStartPreferences"] = "本人の個人設定",

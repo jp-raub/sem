@@ -184,3 +184,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 分類：`EventSnapshotCatalog` では送信記録（`Sent`）に分類し、イベントのロールバックでは戻さない。バックアップの復元（`BackupRestorer.Adjust`）では、未送信（Pending・Sending）を `Cancelled` にして復元後に送らない。
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、1表と索引3件だけの追加、CHECK・一意索引・FK・Restrict）、`tests/Sem.Notification.Checks`（`EventMailChecks`：宛先判定・重複送信防止・送信直前の再確認・再試行と期限・本文の個人情報・保持日数・既存配信の不変）、`tests/Sem.Hosting.Checks`（分類・復元の抑止）。実DBへの適用・実メールの送信は未実施。
+
+## イベント単位ロールバックの実行記録（migration `AddEventRollbackOperations`。T57 PR③b）
+
+有効migrationは**53件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない）。設計は [EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md](../runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md) 5章。**この変更ではどのコードも新しい表を読み書きしない**（実行API・サービスは PR③c）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`。モデルは `models` 一覧へ2件を追記）。分類台帳へは `manual` で足した（利用者回答 Q29=A。`auto` へ上げる別承認は未実施）。
+
+| 追加 | 内容 |
+| --- | --- |
+| `EventRollbackOperations` | 実行1回＝1行。主キー `Id`（`erb:`＋64文字）。`EventId`（SessionEvents）・`ActorId`（AspNetUsers）・`RequestHash`・`SnapshotId`（32文字）・`SnapshotKind`（`auto`／`manual`／`prerb`）・`SnapshotAt`・`PreRollbackSnapshotId`・`PreRollbackAt`・`PreviewFingerprint`・`Reason`（1〜200字）・`AffectedUsers`・`NotificationState`（`Unconnected`／`Queued`／`NotRequired`。既定 `Unconnected`）・`AcceptedAt`・`ResultJson`（妥当なJSONで16384字以内）。索引：`EventId+AcceptedAt`・`ActorId` |
+| `EventRollbackAffectedUsers` | 参加登録が変わった人。主キー `OperationId+UserId`。`Change`（`added`／`removed`／`changed`）・`UserStatus`（`active`／`disabled`）・`ChangeHash`（64文字）・`NoticeState`（`Pending`／`Skipped`／`Queued`。既定 `Pending`）。索引：`UserId` |
+
+- 削除：FK はすべて Restrict（Cascade／SetNull なし）。両表とも操作記録なので保持日数による削除の対象にしない。
+- 分類：`EventSnapshotCatalog.Excluded` へ2表を足し、イベントのロールバックでは戻さない（戻すと冪等キーと履歴が壊れる）。`BackupRestorer.Adjust` は送信待ちを持たないため変更しない。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引3件だけの追加、各CHECK・主キー・FK・Restrict・既定値）、`scripts/storage-source-checks.py`（Up／Downの内容・新表を読み書きするコードが無いこと）、`tests/Sem.Hosting.Checks`（分類の網羅）。実DBへの適用は未実施。

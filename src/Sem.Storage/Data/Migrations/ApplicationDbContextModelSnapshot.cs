@@ -1175,6 +1175,149 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventRollbackAffectedUser", b =>
+                {
+                    b.Property<string>("OperationId")
+                        .HasMaxLength(68)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Change")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ChangeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NoticeState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<string>("UserStatus")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("OperationId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("EventRollbackAffectedUsers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Change", "\"Change\" IN ('added','removed','changed')");
+
+                            t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Hash", "length(\"ChangeHash\") = 64");
+
+                            t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Notice", "\"NoticeState\" IN ('Pending','Skipped','Queued')");
+
+                            t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Status", "\"UserStatus\" IN ('active','disabled')");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventRollbackOperation", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(68)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("AcceptedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AffectedUsers")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NotificationState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Unconnected");
+
+                    b.Property<long>("PreRollbackAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PreRollbackSnapshotId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PreviewFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SnapshotAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SnapshotId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SnapshotKind")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("EventId", "AcceptedAt");
+
+                    b.ToTable("EventRollbackOperations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Affected", "\"AffectedUsers\" >= 0");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Hashes", "length(\"RequestHash\") = 64 AND length(\"PreviewFingerprint\") = 64");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Id", "length(\"Id\") = 68 AND substr(\"Id\", 1, 4) = 'erb:'");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Notification", "\"NotificationState\" IN ('Unconnected','Queued','NotRequired')");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Reason", "length(\"Reason\") BETWEEN 1 AND 200");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Result", "json_valid(\"ResultJson\") AND length(\"ResultJson\") <= 16384");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Snapshot", "length(\"SnapshotId\") = 32 AND length(\"PreRollbackSnapshotId\") = 32 AND \"SnapshotKind\" IN ('auto','manual','prerb')");
+
+                            t.HasCheckConstraint("CK_EventRollbackOperations_Times", "\"SnapshotAt\" >= 0 AND \"PreRollbackAt\" >= 0 AND \"AcceptedAt\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventShorteningPolicy", b =>
                 {
                     b.Property<string>("EventId")
@@ -4189,6 +4332,36 @@ namespace Sem.Web.Data.Migrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventRollbackAffectedUser", b =>
+                {
+                    b.HasOne("Sem.Web.Core.EventRollbackOperation", null)
+                        .WithMany()
+                        .HasForeignKey("OperationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventRollbackOperation", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
