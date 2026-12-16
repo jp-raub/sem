@@ -78,7 +78,12 @@ async function body({ page, context, base, check, database, errors }) {
   const editor = await apiGet('/api/ui/event-creation/editor');
   const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   if (created.status() !== 200 && created.status() !== 201) throw Error('イベントの用意に失敗 ' + created.status());
-  return (await created.json()).id;
+  const E = (await created.json()).id;
+  // 作成直後のイベントは非表示フェーズで、一般の利用者には404。一般の利用者の画面も確かめるため、受付フェーズを有効にして見える状態にする（backup-screen-browser.cjs と同じ手順）
+  const ed = await apiGet('/api/ui/events/' + E + '/phases/editor');
+  const r = await apiPost('/api/ui/events/' + E + '/phases', { operationId: crypto.randomUUID(), expectedVersion: ed.phaseVersion, mode: 'manual', activePhaseId: null, activePhaseKey: 'p0', custom: [{ key: 'p0', name: '受付', maxPicks: 2, activateAt: null, deactivateAt: null }], deleted: [] });
+  if (r.status() !== 200) throw Error('フェーズの用意に失敗 ' + r.status());
+  return E;
  };
  const asGlobal = () => { run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME); run('DELETE FROM EventAdmins WHERE UserId = ?', ME); };
  const asEventAdmin = E => { run('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?', ME); run('DELETE FROM EventAdmins WHERE UserId = ?', ME); run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)', E, ME, '2031-01-01T00:00:00.000Z'); };
