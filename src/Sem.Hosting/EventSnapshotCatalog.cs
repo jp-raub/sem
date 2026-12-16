@@ -1,0 +1,65 @@
+using System.Text.RegularExpressions;
+namespace Sem.Hosting;
+
+/// <summary>スナップショットに入れる表。<see cref="Where"/> は元DB（別名 <c>src</c>）の行を選ぶ条件で、パラメーター <c>$e</c> がイベントID。</summary>
+public sealed record EventSnapshotTable(string Name, string Where);
+
+/// <summary>
+/// イベント単位のスナップショットの対象／対象外の分類（設計 EVENT-BACKUP-ROLLBACK-DESIGN 3章・T57）。表の分類はここ1か所だけに置く。
+/// 全モデルの表は必ず「対象」か「対象外（理由つき）」のどちらかに分類されなければならず、検査（<see cref="Unclassified"/>）が未分類の表を見つけたら落ちる。
+/// 受付（チェックイン・QR）と当日進行の記録は対象外（Q24回答）。パスワード・トークンのハッシュ・鍵・QRトークン等の秘密値を持つ表は対象にしない。
+/// 並びは親→子。
+/// </summary>
+public static class EventSnapshotCatalog
+{
+    static EventSnapshotTable T(string name, string where = "\"EventId\" = $e") => new(name, where);
+
+    /// <summary>対象の表（設計3.1）。</summary>
+    public static readonly IReadOnlyList<EventSnapshotTable> Included =
+    [
+        T("SessionEvents", "\"Id\" = $e"), T("Phases"), T("EventPartDefinitions"), T("Songs"), T("TimeParts"), T("SongParts"),
+        T("EventShorteningPolicies"), T("EventQuestions"),
+        T("EventQuestionAnswers", "\"QuestionId\" IN (SELECT \"Id\" FROM src.\"EventQuestions\" WHERE \"EventId\" = $e)"),
+        T("EventSpectators"), T("EventParticipantStates"), T("EventComments"), T("EventPushRules"), T("EventHeaderImages"), T("EventThemePreferences"),
+    ];
+
+    const string Auth = "利用者・認証・本人の設定・プロフィールは戻さない（設計1.3）。秘密値を含みうる";
+    const string Ops = "操作記録（冪等照合と履歴）。戻すと冪等キーが再利用され二重処理を招く";
+    const string Sent = "送信済み・送信待ちの通知（既に送った事実）";
+    const string Site = "サイト全体の設定・状態・共通の一覧（イベントに属さない）";
+    const string Reception = "受付・QR・当日進行は当日の事実として残す（Q24）。QRトークンは秘密値";
+
+    /// <summary>対象外の表と理由（設計3.2）。</summary>
+    public static readonly IReadOnlyDictionary<string, string> Excluded = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["__EFMigrationsHistory"] = "migration履歴（スナップショット側は SnapshotMeta.Migrations に記録する）",
+        ["AspNetUsers"] = Auth, ["AspNetRoles"] = Auth, ["AspNetUserRoles"] = Auth, ["AspNetUserClaims"] = Auth, ["AspNetUserLogins"] = Auth,
+        ["AspNetUserTokens"] = Auth, ["AspNetRoleClaims"] = Auth, ["AspNetUserPasskeys"] = Auth,
+        ["EventAdmins"] = "権限。戻すと解除済みの担当管理者が復活しうる",
+        ["Audits"] = "監査は追記のみ",
+        ["RegistrationOperations"] = Ops, ["CommentOperations"] = Ops, ["ProgressOperations"] = Ops, ["ShorteningOperations"] = Ops,
+        ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
+        ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
+        ["EventProgressStates"] = Reception, ["ProgressMarks"] = Reception, ["ProgressEstimates"] = Reception,
+        ["PartStartPreferences"] = "本人の個人設定",
+        ["NotificationScheduleStates"] = "周期ごとに現在の登録から再計算される派生状態", ["NotificationReservations"] = "周期ごとに再計算される派生状態",
+        ["EventPushDeliveries"] = Sent, ["BusinessNotifications"] = Sent, ["Messages"] = Sent, ["Deliveries"] = Sent,
+        ["BackupSchedules"] = Site, ["MailSettingsRevisions"] = Site, ["MailSettingsState"] = Site, ["ServiceSettings"] = Site, ["SiteStates"] = Site, ["SiteThemePreferences"] = Site, ["ThemeCatalogEntries"] = Site, ["PartPresetStates"] = Site, ["PartPresets"] = Site, ["__EFMigrationsLock"] = Site,
+        ["DailyDigestMails"] = Sent, ["DailyDigestRuns"] = Sent, ["EmailChangeMails"] = Sent, ["EmailTickets"] = Sent, ["PasskeyRecoveryMails"] = Sent, ["ManualNotificationOperations"] = Sent, ["ManualNotificationPushActivationOperations"] = Sent, ["ManualNotificationPushActivations"] = Sent, ["ManualNotificationPushAdmissions"] = Sent, ["ManualNotificationPushDeliveries"] = Sent, ["ManualNotificationPushPreparations"] = Sent, ["ManualNotificationRecipients"] = Sent, ["PushDevices"] = Sent,
+        ["EmailChangeOperations"] = Auth, ["EmailChangeRateStates"] = Auth, ["InvitationRequests"] = Auth, ["Invitations"] = Auth, ["PasskeyAdditions"] = Auth, ["PasskeyDeletionProofs"] = Auth, ["PasskeyRecoveryAdminChallenges"] = Auth, ["PasskeyRecoveryAudits"] = Auth, ["PasskeyRecoveryOperations"] = Auth, ["PasskeyRecoveryRateStates"] = Auth, ["RevokedAuthSessions"] = Auth, ["UserNotificationPreferences"] = Auth, ["ProfileAnswers"] = Auth, ["ProfileImages"] = Auth, ["ProfileQrCredentials"] = Auth, ["ProfileQuestions"] = Auth, ["UserProfiles"] = Auth, ["UserThemePreferences"] = Auth,
+        ["Events"] = "旧モデルの表（製品から使われない）", ["Participations"] = "旧モデルの表（製品から使われない）",
+    };
+
+    /// <summary>
+    /// 分類されていない表の名前（昇順）。<paramref name="tables"/> は元DBの表名（<c>sqlite_master</c>）か EF モデルの表名。
+    /// <c>sqlite_*</c> は内部表として除く。空でなければ、新しい表を足したPRが分類を忘れている。
+    /// </summary>
+    public static string[] Unclassified(IEnumerable<string> tables)
+    {
+        var included = Included.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        return tables.Where(t => !t.StartsWith("sqlite_", StringComparison.Ordinal) && !included.Contains(t) && !Excluded.ContainsKey(t)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>対象の表に置いてはならない秘密値らしい列名（ハッシュ・トークン・パスワード・鍵・保護済み値）。</summary>
+    public static readonly Regex ForbiddenColumn = new("hash|token|password|secret|stamp|protected|credential|passkey|key", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+}

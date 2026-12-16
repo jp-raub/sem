@@ -77,7 +77,8 @@ static partial class BackupRunnerChecks
         using var cmd = c.CreateCommand(); cmd.CommandText = sql; return Convert.ToString(cmd.ExecuteScalar())!;
     }
     static string Hash(string file) { using var s = File.OpenRead(file); return Convert.ToHexStringLower(SHA256.HashData(s)); }
-    static string[] Snapshots(Layout l) => Directory.GetDirectories(l.Bk).Select(Path.GetFileName).Select(n => n!).Order(StringComparer.Ordinal).ToArray();
+    // 全体のバックアップ項目だけ（イベント単位の event-* は別枠。EventSnapshotChecks が見る）。
+    static string[] Snapshots(Layout l) => Directory.GetDirectories(l.Bk).Select(Path.GetFileName).Select(n => n!).Where(n => !n.StartsWith("event-", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
     static bool Private(string path) => (File.GetUnixFileMode(path) & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) == 0;
     static string Tree(string dir) => string.Join("|", Directory.GetFileSystemEntries(dir, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(p => Path.GetRelativePath(dir, p) + (File.Exists(p) ? ":" + Hash(p) : "")));
     static bool NoLeak(Layout l, params string[] outputs) =>
@@ -99,6 +100,7 @@ static partial class BackupRunnerChecks
             await Isolation();
             await RetentionAsync(); // 日次バックアップPR2：保持
             await RemnantLimitAsync(); // 日次バックアップPR4：failed-attempts-limit
+            await EventSnapshotsAsync(); // イベント単位のスナップショット T57 PR①：保存・自動取得
             await RestoreAsync(); // 日次バックアップPR7：復元 第1段階（--host-operator restore-backup）
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
         Console.WriteLine($"バックアップ作成・検証部品 {checks}検査: 成功（合成DB／鍵のみ）");
@@ -395,9 +397,9 @@ static partial class BackupRunnerChecks
             Check(startupMarker.GetProperty("files").EnumerateArray().Count() == 1 + Directory.GetFiles(l.Keys).Length, "起動時保全のファイル一覧は不変（DB＋鍵）");
             var startupBefore = Directory.GetDirectories(l.Startup).Length;
             for (int i = 0; i < 20; i++) Check((await l.Runner().RunAsync(BackupKind.Manual)).Succeeded, "稼働中（lease保持）でも作成できる");
-            Check(Directory.GetDirectories(l.Startup).Length == startupBefore && Directory.GetDirectories(l.Bk).Length == 20, "バックアップは起動時保全の件数に影響しない（別の場所。手動は180日以内なので20件残る）");
+            Check(Directory.GetDirectories(l.Startup).Length == startupBefore && Snapshots(l).Length == 20, "バックアップは起動時保全の件数に影響しない（別の場所。手動は180日以内なので20件残る）");
         }
         using (var again = await ProductStorage.OpenAsync(l.Product)) Check(Directory.GetDirectories(l.Startup).Length == 2, "バックアップが何件あっても起動時保全は従来どおり増える・拒否されない");
-        Check(Directory.GetDirectories(l.Bk).Length == 20, "起動時保全はバックアップに触れない");
+        Check(Snapshots(l).Length == 20, "起動時保全はバックアップに触れない");
     }
 }
