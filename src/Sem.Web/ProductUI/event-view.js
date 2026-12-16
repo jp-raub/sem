@@ -2132,14 +2132,14 @@ window.SemEventView=(()=>{
  const bkLastAutoOk=a=>a===null||ckKeys(a,'at,bytes,result,seconds')&&typeof a.result==='string'&&Object.hasOwn(BK_AUTO_WORDS,a.result)&&bkInt(a.at,0,4102444800)&&(a.bytes===null||bkInt(a.bytes,0,Number.MAX_SAFE_INTEGER))&&(a.seconds===null||Number.isFinite(a.seconds)&&a.seconds>=0&&a.seconds<=86400);
  const bkNextOk=n=>ckKeys(n,'at,timeOfDayMinutesJst,todayDone')&&bkInt(n.at,0,4102444800)&&bkInt(n.timeOfDayMinutesJst,0,1439)&&typeof n.todayDone==='boolean';
  const bkListOk=b=>!!b&&typeof b==='object'&&!Array.isArray(b)&&(ckKeys(b,'consecutiveFailures,items,lastAuto,state,truncated')||ckKeys(b,'consecutiveFailures,items,lastAuto,nextAuto,state,truncated')&&bkNextOk(b.nextAuto))&&['disabled','unavailable','ready'].includes(b.state)&&Array.isArray(b.items)&&b.items.length<=100&&b.items.every(bkItemOk)&&typeof b.truncated==='boolean'&&bkLastAutoOk(b.lastAuto)&&bkInt(b.consecutiveFailures,0,1000000);
- async function bkFetch(path,body,signal){
+ async function bkFetch(path,body,signal,limit=65536){
   try{
    const init={cache:'no-store',credentials:'same-origin',signal};
    if(body!==undefined){const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};init.method='POST';init.headers={'Content-Type':'application/json','X-CSRF-TOKEN':j.token};init.body=JSON.stringify(body);}
-   const res=await fetch(path,init);let parsed=null;try{const t=await res.text();parsed=t.length<=65536?JSON.parse(t):null;}catch{parsed=null;}return{status:res.status,body:parsed};
+   const res=await fetch(path,init);let parsed=null;try{const t=await res.text();parsed=t.length<=limit?JSON.parse(t):null;}catch{parsed=null;}return{status:res.status,body:parsed};
   }catch{return{status:0};}}
  function bkReset(drop){clearInterval(bkTick);bkTick=0;if(bk){bkSess=drop||!(bk.hidden||bk.runs&&bk.runs.state!=='running')?null:{user:bk.user,hidden:bk.hidden,runs:bk.runs,cooldownUntil:bk.cooldownUntil,list:bk.list,listAt:bk.listAt};bk.controller.abort();clearInterval(bk.poll);bk.tab?.remove();bk.pane?.remove();bk=null;}}
- function bkHold(){if(!bk)return false;if(bk.runBusy||bk.schedBusy)return true;const a=document.activeElement;return !!a&&a.id==='backup-time'&&Date.now()-bk.touched<EN_IDLE;}
+ function bkHold(){if(!bk)return false;if(bk.runBusy||bk.schedBusy||bk.sn?.runBusy||bk.sn?.takeBusy)return true;const a=document.activeElement;return !!a&&a.id==='backup-time'&&Date.now()-bk.touched<EN_IDLE;}
  function bkSnap(){const a=document.activeElement;if(!bk||!a||a.id!=='backup-time')return null;return{sel:'#backup-time',bk:true};}
  function bkMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
@@ -2178,7 +2178,7 @@ window.SemEventView=(()=>{
   nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(bk===c&&c.active)bkShow(false);});
   opsKeys(app);
-  tab.onclick=()=>{bkShow(true);if(c.options.isAdmin&&!c.loadedSched)bkLoadSchedule();if(!c.listBusy&&(c.listState==='idle'||c.listState==='ready'&&Date.now()-c.listAt>BK_LIST_TTL))bkLoadList();};
+  tab.onclick=()=>{bkShow(true);if(c.options.isAdmin&&!c.loadedSched)bkLoadSchedule();if(!c.listBusy&&(c.listState==='idle'||c.listState==='ready'&&Date.now()-c.listAt>BK_LIST_TTL))bkLoadList();const sc=snBox(c)&&c.sn;if(!sc.listBusy&&!sc.runBusy&&(sc.listState==='idle'||sc.listState==='ready'&&Date.now()-sc.listAt>BK_LIST_TTL))snLoad(c);};
   bkPaint();if(c.active)bkShow(true);}
  function bkShow(on){
   const c=bk;if(!c||!c.tab)return;
@@ -2225,6 +2225,192 @@ window.SemEventView=(()=>{
   if(L.truncated)box.append(el('p',{role:'status',id:'backup-list-truncated',class:'tiny'},'新しい順に上限まで表示しています。これより古いコピーは表示されていません。'));
   const b=el('button',{type:'button',id:'reload-backup-list'},c.listBusy?'読み込んでいます':'一覧を再読み込み');if(c.listBusy)b.disabled=true;b.onclick=()=>{if(bk===c&&!c.listBusy)bkLoadList();};box.append(b);
   return {auto,box};}
+ // ---- このイベントのスナップショットとロールバック（T57 PR④。docs/runtime/EVENT-BACKUP-ROLLBACK-DESIGN.ja.md 12章・EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md）。 ----
+ // 「バックアップ」タブの末尾の区画。API：GET／POST /api/ui/events/{id}/snapshots、POST …/rollback-previews、…/rollback-reauth-options、…/rollbacks。
+ // 実行系（再認証のoptionsと実行）は EventRollbackExecuteEnabled（既定 false）の間、サーバーが404を返す。404は「失敗」ではなく「無効（または権限なし）」として表示し、実行済みに見せない。
+ // 影響ユーザーにメールアドレスは含まれない（表示名だけ）。外部の値はすべて textContent で出す。入力・選択・操作番号は閉じたクロージャのメモリだけに置く（Web Storage には置かない）。
+ const SN_KIND={auto:'自動',manual:'手動',prerb:'直前の退避'};
+ const SN_ERR='スナップショットの一覧を読み込めませんでした。ないとは限りません。通信状態を確認して、もう一度お試しください。';
+ const SN_OFF='ロールバックは現在無効です。サーバーの設定で実行が有効になっていないか、このイベントを扱う権限がありません。何も実行していません。';
+ const SN_TAKE_CODE={busy:'別のバックアップを実行中です。終わってから、もう一度お試しください。保存していません。',operationId:'この操作番号は別の内容で使用済みです。保存していません。もう一度押すと新しい操作として扱います。',cooldown:'このイベントのスナップショットは1分に1件までです。保存していません。',disabled:'バックアップ先が設定されていません。保存していません。',unavailable:'バックアップ先を使用できません。保存していません。',reason:'理由を確認してください。保存していません。'};
+ const SN_RUN_CODE={busy:'別のバックアップまたはロールバックを実行中です。何も実行していません。しばらくしてから、もう一度お試しください。',operationId:'この操作番号は別の内容で使用済みです。何も実行していません。もう一度「影響を確認」から始めてください。',incompatible:'このスナップショットは保存モデルの版が異なるため戻せません。何も実行していません。',conflict:'現在のイベントの内容と衝突するため、戻せませんでした。何も実行していません。',
+  'too-many-users':'影響を受ける人が多すぎるため戻せません。何も実行していません。','reception-exists':'このイベントには受付（チェックイン）の記録があるため戻せません。何も実行していません。',disabled:'バックアップ先が設定されていません。何も実行していません。',unavailable:'バックアップ先を使用できません。何も実行していません。',
+  'reauth-locked':'本人確認の失敗が続いたため、しばらくロックされています。時間をおいて、もう一度お試しください。何も実行していません。',reauthentication:'パスキーの本人確認を確認できませんでした。何も実行していません。もう一度お試しください。',checks:'確認の内容がプレビューと一致しません。何も実行していません。もう一度「影響を確認」からやり直してください。',
+  space:'失敗しました（保存先の空き容量が足りません）。戻していません。',copy:'失敗しました（直前の状態を退避できませんでした）。戻していません。',verify:'失敗しました（退避の検証に通りませんでした）。戻していません。',mark:'失敗しました（完了の記録を残せませんでした）。戻していません。','remnant-limit':'失敗しました（作成途中の退避が残っています）。戻していません。',failed:'ロールバックに失敗しました。戻していません。時間をおいて、もう一度お試しください。'};
+ const SN_NOTIFY={queued:'影響を受けた人への知らせ（受信箱・Push・メール）を積みました。積んだだけで、送信の完了や到達を意味しません。',
+  'not-required':'知らせる相手がいなかったため、通知は積んでいません。','not-connected':'通知を積めませんでした。影響を受けた人へは知らせが送られていません。必要なら別の手段で知らせてください。'};
+ const SN_HEX=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$/.test(v);
+ const snItemOk=i=>ckKeys(i,'at,bytes,kind,reason,restorable,snapshotId,takenBy')&&SN_HEX(i.snapshotId,32)&&Object.hasOwn(SN_KIND,i.kind)&&bkInt(i.at,0,4102444800)&&typeof i.restorable==='boolean'&&(i.reason===null||typeof i.reason==='string'&&i.reason.length<=1000)&&(i.takenBy===null||typeof i.takenBy==='string'&&i.takenBy.length<=1000)&&(i.bytes===null||bkInt(i.bytes,0,Number.MAX_SAFE_INTEGER));
+ const snListOk=b=>ckKeys(b,'snapshots,state,truncated')&&['disabled','unavailable','idle','busy'].includes(b.state)&&Array.isArray(b.snapshots)&&b.snapshots.length<=1000&&b.snapshots.every(snItemOk)&&typeof b.truncated==='boolean';
+ const snSlotOk=s=>ckKeys(s,'kind,part,phase,song')&&(s.kind==='part'||s.kind==='spectator')&&['part','phase','song'].every(k=>s[k]===null||typeof s[k]==='string'&&s[k].length<=1000);
+ const snUserOk=u=>ckKeys(u,'after,before,change,changeHash,displayName,key,profileId,status')&&SN_HEX(u.key,32)&&SN_HEX(u.changeHash,64)&&['added','removed','changed'].includes(u.change)&&['active','disabled','missing'].includes(u.status)&&typeof u.profileId==='string'&&(u.displayName===null||typeof u.displayName==='string'&&u.displayName.length<=1000)&&[u.before,u.after].every(a=>Array.isArray(a)&&a.length<=200&&a.every(snSlotOk));
+ const snPreviewOk=b=>ckKeys(b,'counts,previewFingerprint,snapshot,users')&&SN_HEX(b.previewFingerprint,64)&&snItemOk(b.snapshot)&&Array.isArray(b.users)&&b.users.length<=2000&&b.users.every(snUserOk)&&new Set(b.users.map(u=>u.key)).size===b.users.length&&ckKeys(b.counts,'answersChangedUsers,commentsAdded,commentsChanged,commentsRemoved,songsAdded,songsRemoved,users')&&Object.values(b.counts).every(n=>bkInt(n,0,1000000));
+ const snDoneOk=b=>ckKeys(b,'replayed,rollback,state')&&b.state==='completed'&&typeof b.replayed==='boolean'&&ckKeys(b.rollback,'affectedUsers,at,counts,notification,operationId,preRollback,snapshot')&&bkInt(b.rollback.affectedUsers,0,1000000)&&bkInt(b.rollback.at,0,4102444800)&&ckKeys(b.rollback.notification,'state')&&Object.hasOwn(SN_NOTIFY,b.rollback.notification.state)&&ckKeys(b.rollback.preRollback,'at,snapshotId')&&ckKeys(b.rollback.snapshot,'at,kind,snapshotId')&&ckKeys(b.rollback.counts,'answersChangedUsers,commentsAdded,commentsChanged,commentsRemoved,songsAdded,songsRemoved,users');
+ const snReasonOk=t=>{const s=t.trim();return s.length>0&&[...s].length<=200&&!/[\u0000-\u001f\u007f-\u009f]/.test(s);};
+ const snSlot=s=>s.kind==='spectator'?'観覧'+(s.phase?'（'+s.phase+'）':''):(s.song||'（曲名なし）')+'・'+(s.part||'（パートなし）')+(s.phase?'（'+s.phase+'）':'');
+ const snSlots=a=>a.length?a.map(snSlot).join('、'):'なし';
+ const SN_CHANGE={added:'参加登録が増えます',removed:'参加登録が減ります',changed:'参加登録が入れ替わります'};
+ const snBase=c=>'/api/ui/events/'+encodeURIComponent(c.eventId);
+ const snInit=()=>({list:null,listState:'idle',listAt:0,listBusy:false,takeReason:'',takeOp:null,takeSig:'',takeBusy:false,takeNote:'',takeKind:'',pv:null,runBusy:false,runNote:'',runKind:'',off:false,done:null,focus:null,box:null});
+ function snBox(c){const s=c.sn||(c.sn=snInit());if(!s.box){s.box=rqEl('div',{id:'snapshot-section'});snPaint(c);}return s.box;}
+ async function snLoad(c){
+  const s=c.sn;if(!s||s.listBusy)return;s.listBusy=true;s.listState='loading';snPaint(c);
+  const r=await bkFetch(snBase(c)+'/snapshots',undefined,c.controller.signal);if(bk!==c)return;
+  s.listBusy=false;
+  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
+  if(r.status===200&&snListOk(r.body)){s.list=r.body;s.listState='ready';s.listAt=Date.now();}
+  else{s.list=null;s.listAt=0;s.listState=r.status===403||r.status===404?'forbidden':r.status===429?'throttled':'error';}
+  snPaint(c);}
+ function snFail(c,r){if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return true;}return false;}
+ async function snTake(c){
+  const s=c.sn;if(!s||s.takeBusy||s.runBusy||!snReasonOk(s.takeReason))return;
+  const reason=s.takeReason.trim();if(!s.takeOp||s.takeSig!==reason){s.takeOp=crypto.randomUUID();s.takeSig=reason;}
+  s.takeBusy=true;s.takeNote='';s.takeKind='';snPaint(c);
+  const r=await bkFetch(snBase(c)+'/snapshots',{operationId:s.takeOp,reason},c.controller.signal);if(bk!==c)return;
+  s.takeBusy=false;if(snFail(c,r))return;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
+  const end=(note,kind,clear)=>{if(clear){s.takeOp=null;s.takeSig='';}s.takeNote=note;s.takeKind=kind;s.focus='snap-take-note';snPaint(c);};
+  if(r.status===200&&b&&b.state==='completed'&&snItemOk(b.snapshot)&&typeof b.replayed==='boolean'){s.takeOp=null;s.takeSig='';s.takeReason='';s.takeNote=(b.replayed?'同じ操作として記録済みです（二重には保存していません）。':'今の状態を保存しました（検証済み）。')+'一覧に追加しました。';s.takeKind='ok';s.focus='snap-take-note';snPaint(c);toast('スナップショットを保存しました');snLoad(c);return;}
+  if(r.status===404){end('このイベントのスナップショットを扱う権限がありません。保存していません。','error',true);return;}
+  if(r.status===429)return end((code==='cooldown'?SN_TAKE_CODE.cooldown:BK_THROTTLE+'保存していません。'),'error',false);
+  if(r.status===400)return end(SN_TAKE_CODE.reason,'error',true);
+  if((r.status===409||r.status===503)&&Object.hasOwn(SN_TAKE_CODE,code))return end(SN_TAKE_CODE[code],'error',code==='operationId');
+  if(r.status===500&&b&&b.state==='failed'){const w={space:'保存先の空き容量が足りません',copy:'コピーを作れませんでした',verify:'作成後の検証に通りませんでした',mark:'完了の記録を残せませんでした','remnant-limit':'作成途中の残りが多すぎます',audit:'監査の記録を残せませんでした'}[code]||'処理できませんでした';return end('保存に失敗しました（'+w+'）。時間をおいて、もう一度お試しください。','error',true);}
+  end((r.status===0?BK_FAIL:'サーバーの応答を確認できませんでした。')+'保存されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には保存されません）。入力は残してあります。','error',false);}
+ async function snPreview(c,item){
+  const s=c.sn;if(!s||s.runBusy||s.takeBusy)return;
+  s.done=null;s.runNote='';s.runKind='';s.pv={snapshot:item,state:'loading',note:'',fp:'',users:[],counts:null,checked:new Set(),reason:s.pv&&s.pv.snapshot.snapshotId===item.snapshotId?s.pv.reason:'',op:null,opSig:'',confirm:false};s.focus='snap-preview-title';snPaint(c);
+  const p=s.pv,r=await bkFetch(snBase(c)+'/rollback-previews',{snapshotId:item.snapshotId},c.controller.signal,4194304);if(bk!==c||s.pv!==p)return;
+  if(snFail(c,r))return;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
+  if(r.status===200&&snPreviewOk(b)&&b.snapshot.snapshotId===item.snapshotId){p.state='ready';p.fp=b.previewFingerprint;p.users=b.users;p.counts=b.counts;}
+  else if(r.status===409&&code==='reception-exists'){p.state='blocked';p.note=SN_RUN_CODE['reception-exists'];}
+  else if(r.status===409&&code==='incompatible'){p.state='blocked';p.note=SN_RUN_CODE.incompatible;}
+  else if(r.status===503){p.state='blocked';p.note='バックアップ先を使用できません。影響を確認できませんでした。';}
+  else if(r.status===404){p.state='blocked';p.note='このスナップショットまたはイベントを扱う権限がありません。影響を確認できませんでした。';}
+  else{p.state='error';p.note=r.status===429?BK_THROTTLE:r.status===0?BK_FAIL:'影響を確認できませんでした。変更はありません。もう一度お試しください。';}
+  snPaint(c);}
+ // 実行：パスキー再認証のoptions→navigator.credentials.get（UV必須はサーバーが要求）→実行API。操作番号は同じ内容の間は固定し、結果が不明なときの再送を冪等にする（再認証は毎回やり直す）。
+ async function snRun(c){
+  const s=c.sn,p=s&&s.pv;if(!s||!p||p.state!=='ready'||s.runBusy||s.takeBusy||p.users.some(u=>!p.checked.has(u.key))||!snReasonOk(p.reason))return;
+  const sup=window.isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function';
+  const end=(note,kind)=>{s.runBusy=false;s.runNote=note;s.runKind=kind;p.confirm=false;s.focus='snap-run-note';snPaint(c);};
+  if(!sup)return end('この端末・ブラウザーではパスキーの本人確認を使えないため、実行できません。何も実行していません。','error');
+  const reason=p.reason.trim(),sig=p.snapshot.snapshotId+'|'+p.fp+'|'+reason;if(!p.op||p.opSig!==sig){p.op=crypto.randomUUID();p.opSig=sig;}
+  const ident={operationId:p.op,snapshotId:p.snapshot.snapshotId,previewFingerprint:p.fp};
+  s.runBusy=true;s.runNote='パスキーで本人確認をします。ブラウザーの案内に従ってください。';s.runKind='';p.confirm=false;snPaint(c);
+  const o=await bkFetch(snBase(c)+'/rollback-reauth-options',ident,c.controller.signal);if(bk!==c)return;
+  if(snFail(c,o))return;const ob=o.body,oc=ob&&typeof ob.code==='string'?ob.code:'';
+  if(o.status===404){s.off=true;p.op=null;return end(SN_OFF,'error');}
+  if(o.status===429)return end(oc==='reauth-locked'?SN_RUN_CODE['reauth-locked']:BK_THROTTLE+'何も実行していません。','error');
+  if(o.status===503)return end(SN_RUN_CODE[oc==='unavailable'?'unavailable':'disabled'],'error');
+  if(o.status===400){p.op=null;return end('入力を受け付けられませんでした。何も実行していません。もう一度「影響を確認」からやり直してください。','error');}
+  if(!(o.status===200&&ckKeys(ob,'expiresAt,options')&&ob.options&&typeof ob.options==='object'))return end((o.status===0?BK_FAIL:'サーバーの応答を確認できませんでした。')+'何も実行していません。もう一度お試しください。','error');
+  let credential;
+  try{credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(ob.options),signal:c.controller.signal});}
+  catch(e){if(bk!==c)return;return end('本人確認を完了できなかったため、実行していません。もう一度お試しください。','error');}
+  if(bk!==c)return;
+  const text=credential?JSON.stringify(credential.toJSON()):'';
+  if(!text||text.length>50000)return end('本人確認を完了できなかったため、実行していません。もう一度お試しください。','error');
+  s.runNote='ロールバックを実行しています。画面を閉じずにお待ちください。';snPaint(c);
+  const r=await bkFetch(snBase(c)+'/rollbacks',{...ident,reason,checks:p.users.map(u=>({key:u.key,changeHash:u.changeHash})),credential:text},c.controller.signal);if(bk!==c)return;
+  if(snFail(c,r))return;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
+  if(r.status===200&&snDoneOk(b)&&b.rollback.operationId===p.op&&b.rollback.snapshot.snapshotId===p.snapshot.snapshotId){
+   s.runBusy=false;s.runNote='';s.runKind='';s.done={...b.rollback,replayed:b.replayed};s.pv=null;s.focus='snap-run-result';snPaint(c);toast('ロールバックを実行しました');snLoad(c);return;}
+  if(r.status===404){s.off=true;p.op=null;return end(SN_OFF,'error');}
+  if(r.status===409&&code==='changed'){p.op=null;p.state='stale';p.note='その間に登録が変わりました。何も実行していません。もう一度確認してください。';return end(p.note,'error');}
+  if(r.status===409||r.status===503||r.status===400||r.status===429){
+   if(code==='operationId'||code==='checks'||r.status===400&&code!=='reauthentication')p.op=null;
+   if(r.status===429&&code!=='reauth-locked')return end(BK_THROTTLE+'何も実行していません。','error');
+   if(Object.hasOwn(SN_RUN_CODE,code))return end(SN_RUN_CODE[code],'error');
+   return end('入力を受け付けられませんでした。何も実行していません。もう一度「影響を確認」からやり直してください。','error');}
+  if(r.status===500&&b&&b.state==='failed')return end(SN_RUN_CODE[Object.hasOwn(SN_RUN_CODE,code)?code:'failed'],'error');
+  // 通信失敗・形式違いの200・その他：実行されたかどうかを確認できない。もう一度押すと、同じ操作番号で（再認証をやり直して）再送する。
+  end((r.status===0?BK_FAIL:'サーバーの応答を確認できませんでした。')+'ロールバックが実行されたかどうかを確認できません。一覧と登録の状態を確認してください。もう一度「実行する」を押すと、同じ操作として再送します（二重には実行されません）。','error');}
+ function snSync(c){
+  const s=c.sn;if(!s?.box)return;const p=s.pv,box=s.box;
+  const take=box.querySelector('#snap-take');if(take)take.disabled=s.takeBusy||s.runBusy||!snReasonOk(s.takeReason);
+  const run=box.querySelector('#snap-rb-run');
+  if(run&&p){const miss=p.users.filter(u=>!p.checked.has(u.key)).length,ok=miss===0&&snReasonOk(p.reason)&&!s.runBusy&&!s.takeBusy&&!s.off;run.disabled=!ok;
+   const hint=box.querySelector('#snap-rb-hint');if(hint)hint.textContent=s.off?'ロールバックは現在無効です。':miss>0?'まだ確認していない人が '+miss+' 人います。全員を1人ずつ確認すると押せます。':!snReasonOk(p.reason)?'操作の理由（200字まで）を入力してください。':'実行すると、パスキーでの本人確認を求めます。';
+   const cnt=box.querySelector('#snap-rb-count');if(cnt)cnt.textContent=p.users.length-miss+'人を確認済み（全 '+p.users.length+' 人）';
+   const rc=box.querySelector('#snap-rb-reason-count');if(rc)rc.textContent=[...p.reason.trim()].length+' 字（200字まで）';}}
+ function snPaint(c){
+  const s=c.sn;if(!s?.box)return;const h=rqEl,box=s.box,a=document.activeElement,keep=a&&box.contains(a)&&a.id?a.id:null,n=[];
+  n.push(h('h3',{id:'snap-title'},'このイベントのスナップショット'));
+  n.push(h('p',{class:'tiny muted',id:'snap-intro'},'このイベントだけを以前の時点へ戻すためのコピーです。戻せるのは、担当管理者と全体管理者です。'));
+  n.push(h('p',{class:'tiny',id:'snap-reception-note'},'このイベントに受付（チェックイン）の記録が1件でもあると、ロールバックはできません。'));
+  n.push(h('p',{class:'tiny muted',id:'snap-enable-note'},'ロールバックの実行は、サーバーの設定で有効になっているときだけ行えます。無効のときは、実行を押した時点でその旨を表示し、何も実行しません。'));
+  if(s.off)n.push(h('p',{role:'alert',id:'snap-off'},SN_OFF));
+  const L=s.list,retry=()=>{const b=h('button',{type:'button',id:'snap-retry'},'再読み込み');b.onclick=()=>{if(bk===c&&!s.listBusy)snLoad(c);};return b;};
+  if(!L){
+   if(s.listState==='forbidden')n.push(h('p',{role:'alert',id:'snap-forbidden'},'スナップショットを扱う権限がありません。'));
+   else if(s.listState==='error'||s.listState==='throttled')n.push(h('p',{role:'alert',id:'snap-error'},s.listState==='throttled'?BK_THROTTLE:SN_ERR),retry());
+   else n.push(h('p',{role:'status',id:'snap-loading'},s.listState==='loading'?'スナップショットを読み込んでいます。':'「バックアップ」を開くと読み込みます。'));
+  }else if(L.state==='disabled')n.push(h('p',{role:'status',id:'snap-disabled'},'バックアップ先が未構成のため、スナップショットを扱えません（保存・ロールバックはできません）。'));
+  else if(L.state==='unavailable')n.push(h('p',{role:'alert',id:'snap-unavailable'},'バックアップ先を読めません。スナップショットを確認できません。保存先の状態を確認してください。'),retry());
+  else{
+   // 手動取得（理由つき）
+   const f=h('div',{id:'snap-take-form',class:'form-grid'}),lab=h('label'),cap=h('span',{class:'compact-caption'},'今の状態を保存する理由（必須・200字まで）'),inp=h('input',{id:'snap-take-reason',name:'SnapshotReason',type:'text',autocomplete:'off',maxlength:'200',required:'required'});inp.value=s.takeReason;if(s.takeBusy)inp.disabled=true;
+   inp.addEventListener('input',()=>{s.takeReason=inp.value;if(s.takeNote){s.takeNote='';s.takeKind='';const q=box.querySelector('#snap-take-note');if(q){q.textContent='';q.className='';}}snSync(c);});
+   inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();snTake(c);}});
+   lab.append(cap,inp);const tb=h('button',{type:'button',id:'snap-take',class:'primary'},s.takeBusy?'保存しています':'今の状態を保存');tb.onclick=()=>snTake(c);const act=h('div',{class:'actions'});act.append(tb);f.append(lab,act);
+   const tn=h('p',{id:'snap-take-note','aria-live':'polite',tabindex:'-1'},s.takeNote);tn.className=s.takeKind==='error'?'error':'tiny muted';tn.setAttribute('role',s.takeKind==='error'?'alert':'status');
+   n.push(f,tn);
+   if(L.state==='busy')n.push(h('p',{role:'status',id:'snap-busy',class:'tiny muted'},'別のバックアップを実行中です。終わるまで保存・ロールバックは受け付けられないことがあります。'));
+   if(L.snapshots.length===0)n.push(h('p',{id:'snap-empty'},'このイベントのスナップショットはまだありません。'));
+   else{
+    const ul=h('ul',{id:'snap-items',tabindex:'-1'});
+    for(const i of L.snapshots){
+     const li=h('li',{'data-snapshot-kind':i.kind,'data-restorable':String(i.restorable)});
+     li.append(h('span',{},SN_KIND[i.kind]+'　'+bkAt(i.at)+(i.bytes!==null?'　'+bkBytes(i.bytes):'')+(i.takenBy?'　取得者：'+i.takenBy:'')+(i.reason?'　理由：'+i.reason:'')));
+     if(i.restorable){const b=h('button',{type:'button','data-snap-preview':i.snapshotId,'aria-label':SN_KIND[i.kind]+' '+bkAt(i.at)+' の影響を確認'},'影響を確認');if(s.runBusy||s.takeBusy||s.pv?.state==='loading')b.disabled=true;b.onclick=()=>snPreview(c,i);li.append(' ',b);}
+     else li.append(h('span',{class:'tiny muted'},'　この版では戻せません（保存モデルの版が異なります）'));
+     ul.append(li);}
+    n.push(ul);}
+   if(L.truncated)n.push(h('p',{role:'status',class:'tiny',id:'snap-truncated'},'新しい順に上限まで表示しています。これより古いものは表示されていません。'));
+   const rb=h('button',{type:'button',id:'snap-reload'},s.listBusy?'読み込んでいます':'スナップショットを再読み込み');if(s.listBusy)rb.disabled=true;rb.onclick=()=>{if(bk===c&&!s.listBusy)snLoad(c);};n.push(rb);}
+  if(s.done)n.push(snDoneNode(c,s.done));
+  if(s.pv)n.push(snPreviewNode(c,s,s.pv));
+  box.replaceChildren(...n);snSync(c);
+  const want=s.focus;s.focus=null;const t=box.querySelector('#'+(want||keep||'x-none'));if(t&&!t.disabled){const tt=c.touched;t.focus({preventScroll:!want});c.touched=tt;}}
+ function snDoneNode(c,d){
+  const h=rqEl,w=h('div',{id:'snap-run-result',role:'status',tabindex:'-1',class:'panel'});
+  w.append(h('h4',{},'ロールバックを実行しました'));
+  w.append(h('p',{},(d.replayed?'同じ操作の結果を再表示しています（二重には実行していません）。':'')+'参加登録が変わった人：'+d.affectedUsers+'人。'+'　実行：'+bkAt(d.at)+'。'));
+  w.append(h('p',{},'直前の状態を保存しました（一覧の「直前の退避」を選ぶと元に戻せます）。'));
+  w.append(h('p',{id:'snap-run-notify','data-notification':d.notification.state,class:d.notification.state==='not-connected'?'error':''},SN_NOTIFY[d.notification.state]));
+  w.append(h('p',{class:'tiny muted'},'画面の登録状況は、このページを読み込み直すと最新になります。'));
+  const b=h('button',{type:'button',id:'snap-run-reload'},'このページを読み込み直す');b.onclick=()=>location.reload();w.append(b);return w;}
+ function snPreviewNode(c,s,p){
+  const h=rqEl,w=h('div',{id:'snap-preview',class:'panel'});
+  w.append(h('h4',{id:'snap-preview-title',tabindex:'-1'},'影響の確認：'+SN_KIND[p.snapshot.kind]+'　'+bkAt(p.snapshot.at)));
+  const close=h('button',{type:'button',id:'snap-preview-close'},'閉じる');close.disabled=s.runBusy;close.onclick=()=>{if(s.runBusy)return;s.pv=null;s.runNote='';s.runKind='';s.focus='snap-items';snPaint(c);};
+  if(p.state==='loading'){w.append(h('p',{role:'status',id:'snap-preview-loading'},'影響を確認しています。何も変更しません。'));return w;}
+  if(p.state==='blocked'||p.state==='error'){w.append(h('p',{role:'alert',id:'snap-preview-blocked','data-state':p.state},p.note),close);return w;}
+  if(p.state==='stale'){const b=h('button',{type:'button',id:'snap-preview-again'},'もう一度影響を確認する');b.onclick=()=>snPreview(c,p.snapshot);w.append(h('p',{role:'alert',id:'snap-preview-stale'},p.note),b,' ',close);return w;}
+  const ct=p.counts;
+  w.append(h('p',{id:'snap-counts'},'参加登録が変わる人：'+ct.users+'人　回答だけが変わる人：'+ct.answersChangedUsers+'人　コメント：追加'+ct.commentsAdded+'件・削除'+ct.commentsRemoved+'件・変更'+ct.commentsChanged+'件　曲：追加'+ct.songsAdded+'曲・削除'+ct.songsRemoved+'曲'));
+  w.append(h('p',{class:'tiny muted'},'メールアドレスは表示しません。停止中の人には通知しません。イベント全体の設定（曲・フェーズ・設問など）もこの時点へ戻ります。'));
+  if(p.users.length===0)w.append(h('p',{id:'snap-no-users'},'参加登録が変わる人はいません。'));
+  else{
+   w.append(h('p',{id:'snap-rb-count',role:'status'}));
+   const ul=h('ul',{id:'snap-users'});
+   p.users.forEach((u,k)=>{
+    const li=h('li',{'data-change':u.change,'data-status':u.status}),lab=h('label'),cb=h('input',{type:'checkbox',id:'snap-chk-'+k});cb.checked=p.checked.has(u.key);
+    cb.onchange=()=>{if(cb.checked)p.checked.add(u.key);else p.checked.delete(u.key);snSync(c);};
+    lab.append(cb,h('strong',{},' '+(u.displayName||'（表示名なし）')),h('span',{class:'tiny muted'},'　'+SN_CHANGE[u.change]+(u.status==='active'?'':u.status==='disabled'?'（停止中のため通知しません）':'（アカウントがないため通知しません）')));
+    li.append(lab,h('div',{class:'tiny'},'今：'+snSlots(u.before)),h('div',{class:'tiny'},'戻した後：'+snSlots(u.after)));ul.append(li);});
+   w.append(ul);}
+  const f=h('div',{class:'form-grid'}),lab=h('label'),cap=h('span',{class:'compact-caption'},'操作の理由（必須・200字まで。監査に残ります）'),inp=h('input',{id:'snap-rb-reason',name:'RollbackReason',type:'text',autocomplete:'off',maxlength:'200',required:'required'});inp.value=p.reason;if(s.runBusy)inp.disabled=true;
+  inp.addEventListener('input',()=>{p.reason=inp.value;snSync(c);});lab.append(cap,inp);f.append(lab);w.append(f,h('p',{class:'tiny muted',id:'snap-rb-reason-count'}));
+  const act=h('div',{class:'actions'}),run=h('button',{type:'button',id:'snap-rb-run',class:'primary'},s.runBusy?'実行しています':'この時点へ戻す');
+  run.onclick=()=>{if(run.disabled)return;p.confirm=true;s.focus='snap-rb-confirm-yes';snPaint(c);};act.append(run);if(!s.runBusy)act.append(' ',close);w.append(act,h('p',{class:'tiny muted',id:'snap-rb-hint'}));
+  if(p.confirm&&!s.runBusy){
+   const cf=h('div',{id:'snap-rb-confirm',role:'group','aria-labelledby':'snap-rb-confirm-text',class:'notice'});
+   cf.append(h('p',{id:'snap-rb-confirm-text'},p.users.length===0?'この時点へ戻します。参加登録が変わる人はいません。パスキーでの本人確認を求めます。':p.users.length+'人の参加登録が変わり、メールとPushと受信箱で知らせます（通知の設定にかかわらず送ります）。パスキーでの本人確認を求めます。'));
+   const y=h('button',{type:'button',id:'snap-rb-confirm-yes',class:'primary'},'実行する（パスキーで確認）'),no=h('button',{type:'button',id:'snap-rb-confirm-no'},'やめる');
+   y.onclick=()=>snRun(c);no.onclick=()=>{p.confirm=false;s.focus='snap-rb-run';snPaint(c);};cf.append(y,' ',no);w.append(cf);}
+  const rn=h('p',{id:'snap-run-note','aria-live':'polite',tabindex:'-1'},s.runNote);rn.className=s.runKind==='error'?'error':'tiny muted';rn.setAttribute('role',s.runKind==='error'?'alert':'status');w.append(rn);
+  return w;}
  const bkCooldownLeft=c=>Math.max(0,Math.ceil((c.cooldownUntil-Date.now())/1000));
  const bkLeftText=s=>Math.floor(s/60)+'分'+String(s%60).padStart(2,'0')+'秒';
  const bkRunBlocked=c=>c.runBusy||c.runs?.state==='running'||bkCooldownLeft(c)>0;
@@ -2258,7 +2444,7 @@ window.SemEventView=(()=>{
   if(c.runs.state==='running'||c.stale){const re=el('button',{type:'button',id:'refresh-backup'},'状態を再確認');re.onclick=()=>{if(bk!==c)return;c.stale=false;bkRefresh(c,false);if(c.runs?.state==='running')bkWatch(c);};man.append(re);}
   const m=c.runs.lastManual;
   man.append(el('p',{id:'backup-last'},m?'最後の手動バックアップ：'+BK_WORDS[m.result]+'　'+bkAt(m.at)+(m.result==='ok'&&m.seconds!==null?'　所要 '+Math.round(m.seconds)+'秒':'')+(m.result==='ok'&&m.bytes!==null?'　'+(m.bytes/1048576).toFixed(1)+' MB':''):'最後の手動バックアップ：記録はありません。'),el('p',{class:'tiny muted'},'手動バックアップは10分に1回までです（失敗した場合も数えます）。実行中に画面を離れても実行は続き、戻ると結果を確認できます。'));
-  pane.replaceChildren(...nodes,auto,ln.box,man);
+  pane.replaceChildren(...nodes,auto,ln.box,man,snBox(c));
   bkNote();bkTickSet();
   if(keep){const f=pane.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}
  function bkNote(){
