@@ -92,20 +92,34 @@ public static class BackupRetention
     /// 適用に成功した後に、今回の適用前バックアップ<paramref name="newName"/>を指定して呼ぶ。検証済みの <c>pre-migrate-*</c> の実ディレクトリだけを名前の時刻の新しい順に
     /// <paramref name="keep"/>件残して消す（更新の流れの見直し 3.1）。他の接頭辞・形式外・未検証・リンク・通常ファイルは数えず、触れない。
     /// </summary>
-    public static RetentionResult ApplyPreMigrate(string root, string newName, int keep, Action<string>? beforeDelete = null)
+    public static RetentionResult ApplyPreMigrate(string root, string newName, int keep, Action<string>? beforeDelete = null) =>
+        KeepNewest(root, newName, keep, BackupNames.PreMigrate, beforeDelete);
+
+    /// <summary>
+    /// イベント単位の自動スナップショット <c>event-auto-*</c>（設計 EVENT-BACKUP-ROLLBACK-DESIGN 4.4-5）の保持。検証済みの新しい<paramref name="keep"/>件（全体の <c>auto-*</c> と同じ世代数）を残す。
+    /// 時計の巻き戻り・最新保護・リンク拒否は <see cref="ApplyPreMigrate"/> と同じ規則。<c>auto-*</c> など他の名前には触れない。
+    /// </summary>
+    public static RetentionResult ApplyEventAuto(string root, string newName, int keep, Action<string>? beforeDelete = null) =>
+        KeepNewest(root, newName, keep, BackupNames.EventAuto, beforeDelete);
+
+    /// <summary>イベント単位の自動スナップショットの残骸（名前形式に一致し、リンクでなく、検証済みでないディレクトリ）。全体の残骸（<see cref="CountRemnants"/>）には含めない。</summary>
+    public static int CountEventRemnants(string root) =>
+        Directory.EnumerateDirectories(root).Count(d => BackupNames.EventAuto.IsMatch(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !IsVerified(d));
+
+    private static RetentionResult KeepNewest(string root, string newName, int keep, Regex shape, Action<string>? beforeDelete)
     {
         int deleted = 0, failed = 0, skipped = 0;
         try {
             root = Path.GetFullPath(root);
             StorageLease.RejectLinks(root);
             var verified = Directory.EnumerateDirectories(root)
-                .Select(p => Path.GetFileName(p)).Where(n => BackupNames.PreMigrate.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)))
+                .Select(p => Path.GetFileName(p)).Where(n => shape.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)))
                 .OrderByDescending(n => Stamp(n), StringComparer.Ordinal).ThenByDescending(n => n, StringComparer.Ordinal).ToList();
             if (!verified.Contains(newName)) return new("ok", 0, 0, 0); // 今回分が検証済みでなければ何も消さない
             if (verified.Any(n => n != newName && string.CompareOrdinal(Stamp(n), Stamp(newName)) > 0)) return new("clock-rewind", 0, 0, 0);
             foreach (var name in verified.Skip(Math.Max(1, keep))) {
                 if (name == newName) continue;
-                switch (Delete(root, name, BackupNames.PreMigrate, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
+                switch (Delete(root, name, shape, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
             }
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
             return new("scan-failed", deleted, failed, skipped);

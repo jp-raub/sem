@@ -27,6 +27,10 @@ public static class BackupNames
     /// <c>pre-migrate-*</c> を <c>invalid-name</c> で拒否する）。
     /// </summary>
     public static readonly Regex PreMigrate = new(@"^pre-migrate-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    /// <summary>イベント単位のスナップショット（設計 EVENT-BACKUP-ROLLBACK-DESIGN 4.2）。自動は全体の <c>auto-*</c> と同じ時刻部。全体の一覧・復元・残骸の数には含めない（<see cref="IsBackupName"/> は見ない）。</summary>
+    public static readonly Regex EventAuto = new(@"^event-auto-[0-9]{8}-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    public static readonly Regex EventManual = new(@"^event-manual-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    public static readonly Regex EventPreRollback = new(@"^event-prerb-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     public static bool IsBackupName(string name) => Auto.IsMatch(name) || Manual.IsMatch(name);
     /// <summary>復元の対象にできる名前（自動・手動・復元前の退避・migration適用前）。</summary>
     public static bool IsRestorableName(string name) => IsBackupName(name) || PreRestore.IsMatch(name) || PreMigrate.IsMatch(name);
@@ -69,7 +73,7 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
         var watch = Stopwatch.StartNew();
         var progress = new Progress();
         FileStream? held = null;
-        BackupOutcome? success = null; RetentionResult? retention = null;
+        BackupOutcome? success = null; RetentionResult? retention = null; string? eventResult = null;
         try {
             ct.ThrowIfCancellationRequested();
             if (!OperatingSystem.IsLinux()) throw new InvalidOperationException();
@@ -84,6 +88,8 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
             success = new BackupOutcome(true, "ok", progress.Name, progress.Bytes, progress.Seconds);
             // 今回が検証済みになった後だけ、同じ種類の枠を整理する（7.2-1）。失敗しても今回の成功は取り消さない。
             retention = BackupRetention.Apply(root, progress.Name!, kind, keepAuto, manualRetentionDays, clock.GetUtcNow(), RetentionDeleteHook);
+            // 自動のときだけ、検証済みになった全体バックアップから同じ時点のイベント単位のスナップショットを作る（設計4.4）。失敗しても全体の成功は取り消さない。
+            if (kind == BackupKind.Auto) eventResult = await WriteEventSnapshotsAsync(root, progress.Name!, ct);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             progress.Stage = "cancelled";
         } catch {
@@ -92,11 +98,23 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
         var stage = progress.Stage; var name = progress.Name; var bytes = progress.Bytes;
         var outcome = success ?? new BackupOutcome(false, stage, name, bytes, Seconds(watch));
         // 状態の記録はlockを手放す前に行う。
-        if (held is not null) { Record(Path.GetDirectoryName(held.Name)!, kind, outcome, retention); held.Dispose(); }
+        if (held is not null) { Record(Path.GetDirectoryName(held.Name)!, kind, outcome, retention, eventResult); held.Dispose(); }
         // 失敗時だけ標準エラーへ固定語1行（kindとstageだけ）。成功は書かない。
         if (retention is { Failed: > 0 } or { Result: "scan-failed" }) try { error.WriteLine("SEM_BACKUP_RETENTION_FAILED kind=" + (kind == BackupKind.Auto ? "auto" : "manual") + " stage=" + (retention.Result == "scan-failed" ? "scan" : "delete")); } catch (IOException) { }
         if (!outcome.Succeeded) try { error.WriteLine("SEM_BACKUP_FAILED kind=" + (kind == BackupKind.Auto ? "auto" : "manual") + " stage=" + stage); } catch (IOException) { }
         return outcome;
+    }
+
+    /// <summary>検査用：イベント書き出しの失敗注入（段階名で呼ぶ）。</summary>
+    internal Func<string, Task>? EventStageHook { get; set; }
+
+    // 固定語（ok／space／copy／verify／mark／remnant-limit）を返す。例外本文・パスは出さない。失敗時は標準エラーへ固定語1行。
+    private async Task<string> WriteEventSnapshotsAsync(string root, string fullName, CancellationToken ct)
+    {
+        var result = await new EventSnapshotWriter(clock, margin, EventStageHook).WriteAutoAsync(root, fullName, remnantLimit, ct);
+        if (result.Stage == "ok") BackupRetention.ApplyEventAuto(root, result.Name!, keepAuto, RetentionDeleteHook);
+        else try { error.WriteLine("SEM_EVENT_SNAPSHOT_FAILED stage=" + result.Stage); } catch (IOException) { }
+        return result.Stage;
     }
 
     private sealed class Progress { public string Stage = "unavailable"; public string? Name; public long Bytes; public double Seconds; }
@@ -265,12 +283,12 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
     }
 
     // 状態ファイル：固定語・名前・時刻・件数・バイト数・所要秒だけ。lock保持中に一時ファイル経由で置き換える。失敗しても本体の結果は変えない。
-    private void Record(string root, BackupKind kind, BackupOutcome outcome, RetentionResult? retention)
+    private void Record(string root, BackupKind kind, BackupOutcome outcome, RetentionResult? retention, string? eventResult)
     {
         try {
             var path = Path.Combine(root, StatusFileName);
             StorageLease.RejectLinks(path);
-            int failures = 0; JsonElement? lastAuto = null, lastManual = null, lastRetention = null, lastRestore = null;
+            int failures = 0; JsonElement? lastAuto = null, lastManual = null, lastRetention = null, lastRestore = null, lastEvent = null;
             try {
                 if (File.Exists(path)) {
                     using var old = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -278,20 +296,23 @@ public sealed class BackupRunner(ProductSettings product, BackupSettings backup,
                     if (old.RootElement.TryGetProperty("lastAuto", out var a)) lastAuto = a.Clone();
                     if (old.RootElement.TryGetProperty("lastManual", out var m)) lastManual = m.Clone();
                     if (old.RootElement.TryGetProperty("retention", out var rt)) lastRetention = rt.Clone();
+                    if (old.RootElement.TryGetProperty("eventSnapshots", out var es)) lastEvent = es.Clone();
                     if (old.RootElement.TryGetProperty("lastRestore", out var lr)) lastRestore = lr.Clone(); // 復元の記録（BackupRestorer）は消さない
                 }
-            } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { failures = 0; lastAuto = lastManual = lastRetention = lastRestore = null; }
+            } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { failures = 0; lastAuto = lastManual = lastRetention = lastRestore = lastEvent = null; }
             var entry = new { kind = kind == BackupKind.Auto ? "auto" : "manual", result = outcome.Stage, name = outcome.Name, at = clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), bytes = outcome.Bytes, seconds = outcome.Seconds };
             var entryJson = JsonSerializer.SerializeToElement(entry);
             if (kind == BackupKind.Auto) lastAuto = entryJson; else lastManual = entryJson;
             // 保持の最後の結果（固定語と件数）。この実行で保持をしなかった（失敗）ときは前回の記録を残す。
             if (retention is not null) lastRetention = JsonSerializer.SerializeToElement(new { kind = entry.kind, result = retention.Result, deleted = retention.Deleted, failed = retention.Failed, skipped = retention.Skipped, at = entry.at });
+            // イベント単位のスナップショットの最後の結果（固定語と時刻だけ）。この実行で作らなかった（全体が失敗）ときは前回の記録を残す。
+            if (eventResult is not null) lastEvent = JsonSerializer.SerializeToElement(new { result = eventResult, name = outcome.Name is null ? null : "event-" + outcome.Name, at = entry.at });
             failures = outcome.Succeeded ? 0 : failures + 1;
             var remnants = BackupRetention.CountRemnants(root);
             var temp = path + ".tmp";
             File.Delete(temp);
             using (var output = SnapshotParts.CreateNew(temp)) {
-                JsonSerializer.Serialize(output, new { schema = 1, lastAuto, lastManual, consecutiveFailures = failures, remnants, retention = lastRetention, lastRestore });
+                JsonSerializer.Serialize(output, new { schema = 1, lastAuto, lastManual, consecutiveFailures = failures, remnants, retention = lastRetention, lastRestore, eventSnapshots = lastEvent });
                 output.Flush(true);
             }
             File.Move(temp, path, true);
