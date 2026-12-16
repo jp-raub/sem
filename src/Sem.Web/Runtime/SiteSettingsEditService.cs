@@ -9,8 +9,8 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>検証済みのサイト設定保存の入力。名前・説明は前後の空白を除いた値。</summary>
-public sealed record SiteSettingsInput(string OperationId, long ExpectedVersion, string Name, string Description, int? DeliveryRetentionDays = null);
-public sealed record SiteSettingsView(string Name, string Description, long Version, int DeliveryRetentionDays = SiteSettingsEditService.DefaultRetentionDays);
+public sealed record SiteSettingsInput(string OperationId, long ExpectedVersion, string Name, string Description, int? DeliveryRetentionDays = null, int? DailyDigestHourJst = null);
+public sealed record SiteSettingsView(string Name, string Description, long Version, int DeliveryRetentionDays = SiteSettingsEditService.DefaultRetentionDays, int DailyDigestHourJst = SiteSettingsEditService.DefaultDigestHour);
 public sealed record SiteSettingsResult(EventAdminStatus Status, SiteSettingsView? View = null, string? Code = null, long CurrentVersion = 0);
 
 public sealed class SiteSettingsInputException(string code) : Exception(code) { public string Code { get; } = code; }
@@ -23,7 +23,7 @@ public static class SiteSettingsEditRules
 {
     public const int NameMax = 60, DescriptionMax = 80;
     static readonly string[] Fields = ["operationId", "expectedVersion", "name", "description"];
-    const string RetentionField = "deliveryRetentionDays";
+    const string RetentionField = "deliveryRetentionDays", DigestHourField = "dailyDigestHourJst";
 
     internal static bool Clean(string s)
     {
@@ -46,7 +46,9 @@ public static class SiteSettingsEditRules
         var properties = root.EnumerateObject().ToArray();
         // 送信記録の保持日数は任意項目（無い旧本文は現在値を保つ）。
         var hasRetention = properties.Any(p => p.Name == RetentionField);
-        var expectedCount = Fields.Length + (hasRetention ? 1 : 0);
+        // 日次ダイジェストの送信時刻（JSTの0〜23時）も任意項目（無い本文は現在値を保つ）。
+        var hasDigestHour = properties.Any(p => p.Name == DigestHourField);
+        var expectedCount = Fields.Length + (hasRetention ? 1 : 0) + (hasDigestHour ? 1 : 0);
         if (properties.Length != expectedCount || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != expectedCount ||
             !Fields.All(f => properties.Any(p => p.Name == f))) throw new SiteSettingsInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
@@ -76,7 +78,15 @@ public static class SiteSettingsEditRules
             if (days.ValueKind != JsonValueKind.Number || !days.TryGetInt32(out var d) || d < -1) throw new SiteSettingsInputException(RetentionField);
             retention = d;
         }
-        return new SiteSettingsInput(opGuid.ToString("D"), expected, nameText, descriptionText, retention);
+        int? digestHour = null;
+        if (hasDigestHour)
+        {
+            // 整数の 0〜23。小数・指数表記・文字列・nullは不可。
+            var hour = P(DigestHourField);
+            if (hour.ValueKind != JsonValueKind.Number || !hour.TryGetInt32(out var h) || h is < 0 or > 23) throw new SiteSettingsInputException(DigestHourField);
+            digestHour = h;
+        }
+        return new SiteSettingsInput(opGuid.ToString("D"), expected, nameText, descriptionText, retention, digestHour);
     }
 }
 
@@ -90,18 +100,20 @@ public static class SiteSettingsEditRules
 /// </summary>
 public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvider clock)
 {
-    public const string AuditAction = "SiteSettingsUpdated", RetentionAuditAction = "DeliveryRetentionChanged", AuditEntity = "site", DefaultName = "SESSION ROOM";
-    public const int DefaultRetentionDays = 90;
-    const string KeyPrefix = "sst:", RetentionKeyPrefix = "ssr:";
+    public const string AuditAction = "SiteSettingsUpdated", RetentionAuditAction = "DeliveryRetentionChanged", DigestHourAuditAction = "DailyDigestHourChanged", AuditEntity = "site", DefaultName = "SESSION ROOM";
+    public const int DefaultRetentionDays = 90, DefaultDigestHour = 8;
+    const string KeyPrefix = "sst:", RetentionKeyPrefix = "ssr:", DigestHourKeyPrefix = "ssh:";
 
     sealed class Abort(SiteSettingsResult result) : Exception { public SiteSettingsResult Result { get; } = result; }
 
     static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
 
     // 保持日数の項目が無い旧本文は従来の正規形のまま（既存の記録と再送が一致する）。ある本文は値を含める。
-    static string Canonical(SiteSettingsInput i) => i.DeliveryRetentionDays is { } d
-        ? JsonSerializer.Serialize(new object[] { i.ExpectedVersion, i.Name, i.Description, d })
-        : JsonSerializer.Serialize(new object[] { i.ExpectedVersion, i.Name, i.Description });
+    static string Canonical(SiteSettingsInput i) => i.DailyDigestHourJst is { } h
+        ? JsonSerializer.Serialize(new object?[] { i.ExpectedVersion, i.Name, i.Description, i.DeliveryRetentionDays, h })
+        : i.DeliveryRetentionDays is { } d
+            ? JsonSerializer.Serialize(new object[] { i.ExpectedVersion, i.Name, i.Description, d })
+            : JsonSerializer.Serialize(new object[] { i.ExpectedVersion, i.Name, i.Description });
 
     // 通常セッションの再確認（Enabled・メール確認・SecurityStamp・失効）。全体管理者かどうかは Admin に返す。
     async Task<(EventAdminStatus Status, bool Admin)> SessionCoreAsync(AccountPasskeySession s, CancellationToken ct)
@@ -120,10 +132,10 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
 
     async Task<SiteSettingsView> ViewAsync(CancellationToken ct)
     {
-        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Name, x.Description, x.RowVersion, x.DeliveryRetentionDays }).SingleOrDefaultAsync(ct);
-        if (row is not null) return new(row.Name, row.Description, row.RowVersion, row.DeliveryRetentionDays);
+        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Name, x.Description, x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst }).SingleOrDefaultAsync(ct);
+        if (row is not null) return new(row.Name, row.Description, row.RowVersion, row.DeliveryRetentionDays, row.DailyDigestHourJst);
         var legacy = await db.SiteStates.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Name).SingleOrDefaultAsync(ct);
-        return new(legacy ?? DefaultName, "", 0, DefaultRetentionDays);
+        return new(legacy ?? DefaultName, "", 0, DefaultRetentionDays, DefaultDigestHour);
     }
 
     async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> body, T failed, CancellationToken ct)
@@ -200,26 +212,29 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
             throw new Abort(new(EventAdminStatus.Conflict, Code: "operationId"));
         }
 
-        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.RowVersion, x.DeliveryRetentionDays }).SingleOrDefaultAsync(ct);
+        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst }).SingleOrDefaultAsync(ct);
         long? current = row?.RowVersion;
         var currentVersion = current ?? 0;
         var currentDays = row?.DeliveryRetentionDays ?? DefaultRetentionDays;
         var days = input.DeliveryRetentionDays ?? currentDays; // 項目が無い旧本文は現在値を保つ
         var retentionChanged = days != currentDays;
+        var currentHour = row?.DailyDigestHourJst ?? DefaultDigestHour;
+        var hour = input.DailyDigestHourJst ?? currentHour; // 項目が無い本文は現在値を保つ
+        var hourChanged = hour != currentHour;
         if (currentVersion != input.ExpectedVersion) throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: currentVersion));
 
         var expected = input.ExpectedVersion; var name = input.Name; var description = input.Description;
-        var expectedWrites = retentionChanged ? 2 : 1;
+        var expectedWrites = 1 + (retentionChanged ? 1 : 0) + (hourChanged ? 1 : 0);
         if (current is null)
         {
-            db.ServiceSettings.Add(new ServiceSettings { Id = 1, Name = name, Description = description, RowVersion = 1, DeliveryRetentionDays = days });
+            db.ServiceSettings.Add(new ServiceSettings { Id = 1, Name = name, Description = description, RowVersion = 1, DeliveryRetentionDays = days, DailyDigestHourJst = hour });
             expectedWrites++;
         }
         else
         {
             var next = expected + 1;
             var changed = await db.ServiceSettings.Where(x => x.Id == 1 && x.RowVersion == expected)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Name, name).SetProperty(x => x.Description, description).SetProperty(x => x.DeliveryRetentionDays, days).SetProperty(x => x.RowVersion, next), ct);
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Name, name).SetProperty(x => x.Description, description).SetProperty(x => x.DeliveryRetentionDays, days).SetProperty(x => x.DailyDigestHourJst, hour).SetProperty(x => x.RowVersion, next), ct);
             if (changed != 1)
                 throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.RowVersion).SingleOrDefaultAsync(ct)));
         }
@@ -229,6 +244,9 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
         // 保持日数が変わったときだけ、同じコミットで別の監査を足す（値そのものは書かない）。Idは冪等照合の範囲（sst:）の外。
         if (retentionChanged)
             db.Audits.Add(new Audit { Id = RetentionKeyPrefix + key[KeyPrefix.Length..], ActorId = s.UserId, Action = RetentionAuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds() });
+        // 日次ダイジェストの送信時刻が変わったときだけ、同じコミットで別の監査を足す（値そのものは書かない）。
+        if (hourChanged)
+            db.Audits.Add(new Audit { Id = DigestHourKeyPrefix + key[KeyPrefix.Length..], ActorId = s.UserId, Action = DigestHourAuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds() });
         if (await db.SaveChangesAsync(ct) != expectedWrites) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, await ViewAsync(ct));

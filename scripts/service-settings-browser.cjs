@@ -361,8 +361,8 @@ async function siteSection(c) {
  // ---- 1 骨格：見出しの直後・固定mockと同じDOM。閲覧では無効（行なしは保存済みの名前・説明は空） ----
  await visit();
  const skeleton = await page.evaluate(() => {
-  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので骨格の比較から除く
-  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].filter(e => e.id !== 'site-retention').map(e => e.tagName + '.' + e.className).join('|'),
+  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention, #site-digest')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので骨格の比較から除く
+  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].filter(e => e.id !== 'site-retention' && e.id !== 'site-digest').map(e => e.tagName + '.' + e.className).join('|'),
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
@@ -384,8 +384,8 @@ async function siteSection(c) {
  const siteStyle = p => p.evaluate(() => {
   const sec = document.querySelector('#app > section.site-identity');
   const pick = el => { if (!el) return null; const s = getComputedStyle(el), r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontWeight, s.padding, s.margin, s.borderRadius, s.backgroundColor, s.color, s.display, s.borderTopWidth, Math.round(r.width), Math.round(r.height)]; };
-  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので比較から除く
-  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].filter(e => e.id !== 'site-retention').map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
+  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention, #site-digest')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので比較から除く
+  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].filter(e => e.id !== 'site-retention' && e.id !== 'site-digest').map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
    labels: labels.map(l => [...l.children].map(e => e.tagName + '.' + e.className + (e.hidden ? '!' : '') + (e.disabled ? '#' : '') + ':' + (e.matches('.compact-caption') ? e.textContent : '')).join('+')),
    inputs: labels.map(l => { const i = l.querySelector('input'); return [i.id, i.name, i.required, i.maxLength, i.disabled].join('/'); }),
    style: [sec, q('h2'), q('.form-grid'), labels[0], labels[1], labels[0].querySelector('.compact-caption'), labels[0].querySelector('.field-status'), labels[1].querySelector('.field-status'), labels[0].querySelector('.field-help'), labels[0].querySelector('.help-button'), labels[0].querySelector('input'), labels[1].querySelector('input'), q('p.tiny')].map(pick).map((x, i) => i === 0 && x ? x.slice(0, 11) : x) }; // 区画の高さは保持日数の欄（固定mockに無い）を含むため、区画だけ高さを比較から除く
@@ -540,7 +540,7 @@ async function siteSection(c) {
  };
  const u1 = await unknownCase('500', { status: 500, body: { error: 'x' } });
  const u2 = await unknownCase('通信失敗', 'abort');
- const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1, deliveryRetentionDays: 90 };
+ const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1, deliveryRetentionDays: 90, dailyDigestHourJst: 8 };
  const u3 = await unknownCase('形式違いの200（名前が違う）', { status: 200, body: { ...okBody, name: '別名' } });
  const u4 = await unknownCase('形式違いの200（版が進まない）', { status: 200, body: { ...okBody, version: cur.RowVersion } });
  const u5 = await unknownCase('形式違いの200（項目が多い）', { status: 200, body: { ...okBody, extra: 1 } });
@@ -853,7 +853,7 @@ async function retentionSection(c) {
  await fail('429', { status: 429, body: { error: 'x' } }, '操作が多すぎます');
  { const i = c.readLimits.lastIndexOf('/api/ui/site-settings'); if (i >= 0) c.readLimits.splice(i, 1); } // 注入した429はサーバーの制限ではない
  // 形式違いの200（送った値と違う保持日数）は結果不明として扱う
- splan.push({ status: 200, body: { name: await page.locator('#site-name').inputValue(), description: '', version: days().v + 1, deliveryRetentionDays: 99 } });
+ splan.push({ status: 200, body: { name: await page.locator('#site-name').inputValue(), description: '', version: days().v + 1, deliveryRetentionDays: 99, dailyDigestHourJst: 8 } });
  await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok'); await page.locator('#site-retention-confirm-ok').click(); await waitStatus('保存できたかどうか');
  check(days().d === 30 && await commitBtn().textContent() === '保存結果を確認する' && await page.locator('#admin-site-settings-notice').count() === 0, '送った値と違う保持日数の200は結果不明として扱い、成功と表示しない');
  await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
@@ -877,10 +877,42 @@ async function retentionSection(c) {
  lap('保持日数：幅・明暗');
 }
 
+// ============ セクション：日次ダイジェストの送信時刻（dailyDigestHourJst。T50）の欄 ============
+// 実API（POST /api/ui/site-settings）を合成DBで確認する。読取は少なく保つ（IP別180回/分）。
+async function digestSection(c) {
+ const { page, context, check, run, one, asAdmin, visit, lap, base } = c;
+ run('DELETE FROM ServiceSettings'); // 「行なし（既定8）」から始める（合成DB）
+ asAdmin();
+ const posts = [];
+ context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && u.pathname === '/api/ui/site-settings') posts.push(JSON.parse(r.postData())); });
+ const row = () => one('SELECT DailyDigestHourJst AS h, RowVersion AS v FROM ServiceSettings WHERE Id = 1');
+ const sel = () => page.locator('#site-digest-hour'), commitBtn = () => page.locator('#commit-edit');
+ const saved = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-site-settings-notice'); };
+
+ await visit();
+ const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), d = sec.querySelector(':scope > #site-digest'), s = d?.querySelector('select'); return { before: d?.nextElementSibling?.id, tag: s?.tagName, value: s?.value, disabled: s?.disabled, name: s?.name, options: s?.options.length, help: d?.querySelector('p')?.textContent ?? '' }; });
+ check(shape.before === 'site-retention' && shape.tag === 'SELECT' && shape.value === '8' && shape.disabled && shape.name === 'DailyDigestHourJst' && shape.options === 24, '閲覧：日次ダイジェストの送信時刻の欄（0〜23時の選択）が現在値（行なしは既定8）で出て、操作できない');
+ check(shape.help.includes('既定は8時'), '説明文：既定は8時');
+
+ await c.enter();
+ check(await sel().isEnabled() && await sel().inputValue() === '8' && await commitBtn().isDisabled(), '編集モード：欄が有効で現在値（8）。変更がなければ保存は無効');
+ await sel().selectOption('9');
+ check((await page.locator('#dirty-label').textContent()).includes('サイト設定') && await commitBtn().isEnabled() && posts.length === 0 && !row(), '値を変えると下書き（サイト設定）になり、POST 0・DB不変');
+ await sel().selectOption('8'); check(await commitBtn().isDisabled(), '元の値へ戻すと変更なし（保存は無効）');
+ await sel().selectOption('9');
+ let k = posts.length; await commitBtn().click(); await saved();
+ check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description,dailyDigestHourJst' && posts[k].dailyDigestHourJst === 9 && row()?.h === 9, '9時へ変える保存は項目つきで送られ、DBも9になる');
+ check(await sel().inputValue() === '9' && await sel().isDisabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（9）を示す');
+ // 名前だけ変えた保存は、送信時刻の項目を送らない（サーバーは現在値を保つ）
+ await c.enter(); await page.locator('#site-name').fill('合成送信時刻の名'); k = posts.length; await commitBtn().click(); await saved();
+ check(posts.length === k + 1 && !('dailyDigestHourJst' in posts[k]) && row()?.h === 9, '名前だけの保存は送信時刻を送らず、DBの値（9）は変わらない');
+ lap('送信時刻');
+}
+
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection], ['送信記録の保持日数の欄', retentionSection]];
+const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {
