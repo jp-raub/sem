@@ -38,12 +38,24 @@ public static class EventRollbackPreview
                 attach.ExecuteNonQuery();
             }
             using var tx = c.BeginTransaction();
-            var live = Strings(c, tx, "SELECT \"MigrationId\" FROM src.\"__EFMigrationsHistory\" ORDER BY \"MigrationId\"", eventId, false);
-            if (!live.SequenceEqual(entry.Migrations.Order(StringComparer.Ordinal), StringComparer.Ordinal)) return new("incompatible");
+            return ComputeOn(c, tx, "src", "main", entry.SnapshotId, entry.Migrations, eventId);
+        } catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException) {
+            return new("failed");
+        }
+    }
 
-            var stateFingerprint = StateFingerprint(c, tx, eventId);
-            var before = Registrations(c, tx, "src", eventId); // 現在
-            var after = Registrations(c, tx, "main", eventId); // 戻した後（スナップショット）
+    /// <summary>
+    /// 比較の本体。<paramref name="liveSchema"/> が稼働中（現在）、<paramref name="snapSchema"/> が戻す先（スナップショット）。プレビューは live=<c>src</c>・snap=<c>main</c>、
+    /// ロールバックの実行は live=<c>main</c>・snap=<c>snap</c>。同じ状態からは同じ <c>previewFingerprint</c>・<c>key</c>・<c>changeHash</c> になる（検査 E-2）。何も書かない。
+    /// </summary>
+    public static RollbackPreviewResult ComputeOn(SqliteConnection c, SqliteTransaction tx, string liveSchema, string snapSchema, string snapshotId, IReadOnlyList<string> migrations, string eventId)
+    {
+            var live = Strings(c, tx, $"SELECT \"MigrationId\" FROM {liveSchema}.\"__EFMigrationsHistory\" ORDER BY \"MigrationId\"", eventId, false);
+            if (!live.SequenceEqual(migrations.Order(StringComparer.Ordinal), StringComparer.Ordinal)) return new("incompatible");
+
+            var stateFingerprint = StateFingerprint(c, tx, liveSchema, eventId);
+            var before = Registrations(c, tx, liveSchema, eventId); // 現在
+            var after = Registrations(c, tx, snapSchema, eventId); // 戻した後（スナップショット）
             var changes = new List<(string UserId, string Change, List<RollbackSlot> Before, List<RollbackSlot> After, string Hash)>();
             foreach (var userId in before.Keys.Union(after.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal)) {
                 var b = before.GetValueOrDefault(userId) ?? []; var a = after.GetValueOrDefault(userId) ?? [];
@@ -55,21 +67,18 @@ public static class EventRollbackPreview
                 changes.Add((userId, change, beforeList.Select(x => x.Value).ToList(), afterList.Select(x => x.Value).ToList(), hash));
             }
 
-            var counts = Counts(c, tx, eventId, changes.Count);
-            var fingerprintText = new StringBuilder(entry.SnapshotId).Append('\n').Append(stateFingerprint).Append('\n');
+            var counts = Counts(c, tx, liveSchema, snapSchema, eventId, changes.Count);
+            var fingerprintText = new StringBuilder(snapshotId).Append('\n').Append(stateFingerprint).Append('\n');
             foreach (var x in changes) fingerprintText.Append(x.UserId).Append('|').Append(x.Change).Append('|').Append(x.Hash).Append('\n');
             fingerprintText.Append(string.Join(",", counts.Users, counts.AnswersChangedUsers, counts.CommentsAdded, counts.CommentsRemoved, counts.CommentsChanged, counts.SongsAdded, counts.SongsRemoved));
             var fingerprint = Hex(fingerprintText.ToString());
 
             var users = new List<RollbackUserChange>();
             foreach (var x in changes) {
-                var (name, status) = User(c, tx, x.UserId);
+                var (name, status) = User(c, tx, liveSchema, x.UserId);
                 users.Add(new(x.UserId, Hex(fingerprint + "|" + x.UserId)[..32], name, status, x.Change, x.Before, x.After, x.Hash));
             }
             return new("ok", fingerprint, users, counts);
-        } catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException) {
-            return new("failed");
-        }
     }
 
     static string Hex(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -100,7 +109,7 @@ public static class EventRollbackPreview
         return result;
     }
 
-    static RollbackCounts Counts(SqliteConnection c, SqliteTransaction tx, string eventId, int users)
+    static RollbackCounts Counts(SqliteConnection c, SqliteTransaction tx, string liveSchema, string snapSchema, string eventId, int users)
     {
         static Dictionary<string, string> Map(SqliteConnection c, SqliteTransaction tx, string sql, string eventId, int keyColumns)
         {
@@ -113,21 +122,21 @@ public static class EventRollbackPreview
         string Answers(string s) => $"SELECT \"QuestionId\", \"UserId\", \"Value\" FROM {s}.\"EventQuestionAnswers\" WHERE \"QuestionId\" IN (SELECT \"Id\" FROM {s}.\"EventQuestions\" WHERE \"EventId\" = $e)";
         string Comments(string s) => $"SELECT \"Id\", \"Body\" FROM {s}.\"EventComments\" WHERE \"EventId\" = $e";
         string Songs(string s) => $"SELECT \"Id\", '' FROM {s}.\"Songs\" WHERE \"EventId\" = $e AND \"DeletedAt\" IS NULL";
-        var answersNow = Map(c, tx, Answers("src"), eventId, 2); var answersThen = Map(c, tx, Answers("main"), eventId, 2);
+        var answersNow = Map(c, tx, Answers(liveSchema), eventId, 2); var answersThen = Map(c, tx, Answers(snapSchema), eventId, 2);
         var answerUsers = answersNow.Keys.Union(answersThen.Keys, StringComparer.Ordinal)
             .Where(k => answersNow.GetValueOrDefault(k, "") != answersThen.GetValueOrDefault(k, "")).Select(k => k.Split('|')[1]).Distinct(StringComparer.Ordinal).Count();
-        var commentsNow = Map(c, tx, Comments("src"), eventId, 1); var commentsThen = Map(c, tx, Comments("main"), eventId, 1);
-        var songsNow = Map(c, tx, Songs("src"), eventId, 1); var songsThen = Map(c, tx, Songs("main"), eventId, 1);
+        var commentsNow = Map(c, tx, Comments(liveSchema), eventId, 1); var commentsThen = Map(c, tx, Comments(snapSchema), eventId, 1);
+        var songsNow = Map(c, tx, Songs(liveSchema), eventId, 1); var songsThen = Map(c, tx, Songs(snapSchema), eventId, 1);
         return new(users, answerUsers, commentsThen.Keys.Except(commentsNow.Keys, StringComparer.Ordinal).Count(), commentsNow.Keys.Except(commentsThen.Keys, StringComparer.Ordinal).Count(),
             commentsNow.Keys.Intersect(commentsThen.Keys, StringComparer.Ordinal).Count(k => commentsNow[k] != commentsThen[k]),
             songsThen.Keys.Except(songsNow.Keys, StringComparer.Ordinal).Count(), songsNow.Keys.Except(songsThen.Keys, StringComparer.Ordinal).Count());
     }
 
     // 利用者表からは Id・DisplayName・Enabled だけを選ぶ（メール・認証情報は選択しない）。
-    static (string? Name, string Status) User(SqliteConnection c, SqliteTransaction tx, string userId)
+    static (string? Name, string Status) User(SqliteConnection c, SqliteTransaction tx, string liveSchema, string userId)
     {
         using var q = c.CreateCommand(); q.Transaction = tx;
-        q.CommandText = "SELECT \"DisplayName\", \"Enabled\" FROM src.\"AspNetUsers\" WHERE \"Id\" = $u";
+        q.CommandText = $"SELECT \"DisplayName\", \"Enabled\" FROM {liveSchema}.\"AspNetUsers\" WHERE \"Id\" = $u";
         q.Parameters.AddWithValue("$u", userId);
         using var r = q.ExecuteReader();
         if (!r.Read()) return (null, "missing");
@@ -142,21 +151,21 @@ public static class EventRollbackPreview
         return list.ToArray();
     }
 
-    /// <summary>稼働中DB（<c>src</c>）のこのイベントの対象表の行を、表の順・全列の昇順で並べたsha256。型の区別（NULL・整数・実数・文字列・BLOB）を含め、値の長さで区切る。</summary>
-    static string StateFingerprint(SqliteConnection c, SqliteTransaction tx, string eventId)
+    /// <summary>指定スキーマ（プレビューでは稼働中DBの <c>src</c>、実行では <c>main</c>／退避の <c>pre</c>）のこのイベントの対象表の行を、表の順・全列の昇順で並べたsha256。型の区別（NULL・整数・実数・文字列・BLOB）を含め、値の長さで区切る。</summary>
+    public static string StateFingerprint(SqliteConnection c, SqliteTransaction tx, string schema, string eventId)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string s) { var b = Encoding.UTF8.GetBytes(s); hash.AppendData(BitConverter.GetBytes(b.Length)); hash.AppendData(b); }
         foreach (var table in EventSnapshotCatalog.Included) {
             int columns;
             using (var n = c.CreateCommand()) {
-                n.Transaction = tx; n.CommandText = "SELECT COUNT(*) FROM pragma_table_info($t, 'src')"; n.Parameters.AddWithValue("$t", table.Name);
+                n.Transaction = tx; n.CommandText = "SELECT COUNT(*) FROM pragma_table_info($t, $schema)"; n.Parameters.AddWithValue("$schema", schema); n.Parameters.AddWithValue("$t", table.Name);
                 columns = Convert.ToInt32(n.ExecuteScalar(), CultureInfo.InvariantCulture);
             }
             if (columns == 0) throw new InvalidOperationException();
             Add("table:" + table.Name);
             using var q = c.CreateCommand(); q.Transaction = tx;
-            q.CommandText = $"SELECT * FROM src.\"{table.Name}\" WHERE {table.Where} ORDER BY {string.Join(",", Enumerable.Range(1, columns))}";
+            q.CommandText = $"SELECT * FROM {schema}.\"{table.Name}\" WHERE {table.WhereFor(schema)} ORDER BY {string.Join(",", Enumerable.Range(1, columns))}";
             q.Parameters.AddWithValue("$e", eventId);
             using var r = q.ExecuteReader();
             while (r.Read()) {

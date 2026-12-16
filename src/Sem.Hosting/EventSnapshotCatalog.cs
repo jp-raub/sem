@@ -1,8 +1,15 @@
 using System.Text.RegularExpressions;
 namespace Sem.Hosting;
 
-/// <summary>スナップショットに入れる表。<see cref="Where"/> は元DB（別名 <c>src</c>）の行を選ぶ条件で、パラメーター <c>$e</c> がイベントID。</summary>
-public sealed record EventSnapshotTable(string Name, string Where);
+/// <summary>
+/// スナップショットに入れる表。<see cref="Template"/> は行を選ぶ条件で、パラメーター <c>$e</c> がイベントID、<c>{s}</c> が表のあるスキーマ名。
+/// <see cref="Where"/> は元DB（別名 <c>src</c>）向け、<see cref="WhereFor"/> は任意のスキーマ向け（ロールバックの実行では稼働中DBの <c>main</c>・退避の <c>pre</c> に使う）。
+/// </summary>
+public sealed record EventSnapshotTable(string Name, string Template)
+{
+    public string Where => WhereFor("src");
+    public string WhereFor(string schema) => Template.Replace("{s}", schema, StringComparison.Ordinal);
+}
 
 /// <summary>
 /// イベント単位のスナップショットの対象／対象外の分類（設計 EVENT-BACKUP-ROLLBACK-DESIGN 3章・T57）。表の分類はここ1か所だけに置く。
@@ -19,7 +26,7 @@ public static class EventSnapshotCatalog
     [
         T("SessionEvents", "\"Id\" = $e"), T("Phases"), T("EventPartDefinitions"), T("Songs"), T("TimeParts"), T("SongParts"),
         T("EventShorteningPolicies"), T("EventQuestions"),
-        T("EventQuestionAnswers", "\"QuestionId\" IN (SELECT \"Id\" FROM src.\"EventQuestions\" WHERE \"EventId\" = $e)"),
+        T("EventQuestionAnswers", "\"QuestionId\" IN (SELECT \"Id\" FROM {s}.\"EventQuestions\" WHERE \"EventId\" = $e)"),
         T("EventSpectators"), T("EventParticipantStates"), T("EventComments"), T("EventPushRules"), T("EventHeaderImages"), T("EventThemePreferences"),
     ];
 
