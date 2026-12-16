@@ -1279,3 +1279,50 @@ window.SemAdminUsers=(()=>{
  function discard(){previewFn?.(null,null);window.SemAppearanceView?.restore();enterController?.abort();enterController=null;hideSiteHelp();if(site){site=null;presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';}pmodal=null;}
  return Object.freeze({valid,read,readSiteSettings,readManualPush,readPresets,readQuestions,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
 })();
+
+// 全体管理者の「全体の監査履歴」（#/admin/audit。T63）。GET /api/ui/admin/audit（読取専用・新しい順に最大200件・イベントをまたぐ）へ接続する。
+// 表示は textContent だけで組み立てる（サーバーが整形した短い文字列のみ）。自動再取得はせず、手動の「最新を取得」だけ。
+window.SemGlobalAuditView=(()=>{
+ const ROUTE='#/admin/audit',NO_DETAIL='変更内容は記録していません';
+ let gen=0,ctl=null;
+ const route=hash=>hash===ROUTE;
+ function el(tag,attrs,text){const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{}))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
+ function valid(v){return !!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=200&&typeof v.truncated==='boolean'&&v.rows.every(r=>r&&['at','actorDisplayName','eventTitle','entityKind','entityLabel','action'].every(k=>typeof r[k]==='string')&&(r.detail===null||typeof r.detail==='string'));}
+ function reset(){gen++;ctl?.abort();ctl=null;}
+ function render(app,options){
+  reset();const g=gen,c=ctl=new AbortController();
+  app.replaceChildren();
+  const head=el('div',{class:'heading'});head.append(el('h1',{},'全体の監査履歴'));
+  const section=el('section',{class:'panel',id:'global-audit'});
+  app.append(head,section);
+  if(!options.isAdmin){section.append(el('p',{role:'alert'},'全体管理者の権限が必要です。'),Object.assign(el('a',{href:'#/'},'イベント一覧へ戻る')));return;}
+  const paint=(status,v,error)=>{
+   section.replaceChildren(el('h2',{},'操作の記録'));
+   if(status==='loading'){section.append(el('p',{id:'global-audit-status',class:'tiny muted',role:'status'},'監査履歴を読み込んでいます。'));return;}
+   if(status==='error'){const p=el('p',{id:'global-audit-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:'global-audit-retry',class:'compact'},'再試行');b.onclick=load;p.append(b);section.append(p);return;}
+   const note=el('p',{class:'tiny muted'},'すべてのイベントの操作を新しい順に最大200件表示します。変更内容は一部の操作だけ記録します。 ');
+   const reload=el('button',{type:'button',id:'global-audit-reload',class:'compact'},'最新を取得');reload.onclick=load;note.append(reload);section.append(note);
+   if(v.truncated)section.append(el('p',{id:'global-audit-truncated',class:'tiny muted'},'古い記録は表示していません（最新200件のみ）。'));
+   if(!v.rows.length){section.append(el('p',{id:'global-audit-empty',class:'muted tiny'},'操作記録はまだありません。'));return;}
+   const wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'全体の監査履歴。枠内でスクロール'}),table=el('table',{class:'audit-table'});
+   const hr=el('tr');for(const h of['時刻','操作者','イベント','対象','操作内容','詳細'])hr.append(el('th',{},h));
+   table.append(el('thead').appendChild(hr).parentNode);
+   const body=el('tbody');
+   for(const r of v.rows){const tr=el('tr');
+    tr.append(el('td',{},options.dateText(r.at)),el('td',{},r.actorDisplayName),el('td',{},r.eventTitle||'—'),el('td',{},r.entityKind+'：'+r.entityLabel),el('td',{},r.action));
+    const d=r.detail===null?NO_DETAIL:r.detail,td=el('td'),box=el('div',{class:'audit-detail',title:d},d);td.append(box);tr.append(td);body.append(tr);}
+   table.append(body);wrap.append(table);section.append(wrap);};
+  async function load(){
+   ctl?.abort();const cc=ctl=new AbortController();paint('loading');
+   try{
+    const r=await fetch('/api/ui/admin/audit',{cache:'no-store',credentials:'same-origin',signal:cc.signal});if(g!==gen||cc!==ctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    if(!r.ok){paint('error',null,r.status===404?'全体の監査履歴を表示できません。全体管理者の権限がなくなった可能性があります。':'監査履歴を読み込めませんでした。');return;}
+    const text=await r.text();if(text.length>1048576)throw Error('audit');const v=JSON.parse(text);if(g!==gen||cc!==ctl)return;
+    if(!valid(v)){paint('error',null,'監査履歴の形式が正しくないため表示できません。再読み込みしてください。');return;}
+    paint('ready',v);
+   }catch{if(g!==gen||cc!==ctl)return;paint('error',null,'監査履歴を読み込めませんでした。');}}
+  void c;load();
+ }
+ return Object.freeze({route,render,reset});
+})();
