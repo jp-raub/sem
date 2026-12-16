@@ -1,0 +1,185 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Extensions.Options;
+using Sem.Authentication;
+namespace Sem.Web.Runtime;
+
+/// <summary>
+/// イベント単位のスナップショットのAPI（T57 PR②。UIは未接続・ロールバックの実行は含めない）。実認証モード（<c>MapSemEventCreation</c> 経由）だけに登録され、demoには存在しない。
+/// <c>GET /api/ui/events/{id}/snapshots</c>＝{state（disabled／unavailable／idle／busy）, snapshots[{snapshotId, kind（auto／manual）, at, restorable, reason, takenBy, bytes}], truncated}。
+/// <c>POST /api/ui/events/{id}/snapshots</c>（{operationId, reason}）＝手動取得。200 completed／409 busy・operationId／429 cooldown／503 disabled・unavailable／500 failed。
+/// <c>POST /api/ui/events/{id}/rollback-previews</c>（{snapshotId}）＝影響ユーザー一覧と previewFingerprint（何も保存しない）。409 incompatible（保存モデルの版が違う）。
+/// 権限は担当管理者（そのイベント）または全体管理者だけ。それ以外・不明イベント・別イベントの snapshotId は区別せず同じ本文の404。未認証は401。権限は入力検査（400）より先に確認する。
+/// 応答へメールアドレス・パス・ディレクトリ名・内部の秘密値・入力値を出さない（利用者は表示名と公開プロフィールのID <c>profileId</c> だけ）。no-store。
+/// </summary>
+public static class EventSnapshotEndpoints
+{
+    public const int BodyLimit = 2 * 1024;
+    const string Unauthenticated = "ログインしてください。";
+    const string NotFound = "イベントがないか、スナップショットを扱う権限がありません。";
+    const string Throttled = "時間をおいてお試しください。";
+    const string Failed = "スナップショットを処理できませんでした。時間をおいて再度お試しください。";
+    const string Busy = "別のバックアップを実行中です。終わってから再度お試しください。";
+    const string Cooldown = "このイベントのスナップショットは1分に1件までです。";
+    const string Disabled = "バックアップ先が設定されていません。";
+    const string Unavailable = "バックアップ先を使用できません。";
+    const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直してください。";
+    const string Incompatible = "このスナップショットは、保存モデルの版が異なるため戻せません。";
+
+    public static void MapSemEventSnapshots(this WebApplication app)
+    {
+        app.MapGet("/api/ui/events/{id}/snapshots", async (HttpContext c, string id, EventSnapshotService service) =>
+        {
+            try { await List(c, id, service); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
+        app.MapPost("/api/ui/events/{id}/snapshots", async (HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await Take(c, id, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapPost("/api/ui/events/{id}/rollback-previews", async (HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await Preview(c, id, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+    }
+
+    static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
+
+    static async Task Write(HttpContext c, int status, object body)
+    {
+        c.Response.StatusCode = status;
+        await c.Response.WriteAsJsonAsync(body, c.RequestAborted);
+    }
+
+    static bool UserAllowed(HttpContext c, AccountPasskeySession s, string kind, int limit)
+    {
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        return c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("event-snapshot-" + kind + ":" + s.UserId,
+            c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), limit, o.Window);
+    }
+
+    /// <summary>権限だけの拒否（401／404／500）。通れば false。</summary>
+    static async Task<bool> Reject(HttpContext c, SnapshotStatus status)
+    {
+        switch (status)
+        {
+            case SnapshotStatus.Ok: return false;
+            case SnapshotStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); return true;
+            case SnapshotStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); return true;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); return true;
+        }
+    }
+
+    static object ItemBody(SnapshotItem i) => new { snapshotId = i.SnapshotId, kind = i.Kind, at = i.At, restorable = i.Restorable, reason = i.Reason, takenBy = i.TakenBy, bytes = i.Bytes };
+
+    static async Task List(HttpContext c, string id, EventSnapshotService service)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        if (!UserAllowed(c, session, "read", o.EventSnapshotReadUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        var r = await service.ListAsync(session, id, c.RequestAborted);
+        if (await Reject(c, r.Status)) return;
+        await c.Response.WriteAsJsonAsync(new { state = r.View!.State, snapshots = r.View.Items.Select(ItemBody).ToArray(), truncated = r.View.Truncated }, c.RequestAborted);
+    }
+
+    static async Task<JsonDocument?> ReadBody(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        try { return await JsonPostBoundary.ReadAsync(c, settings, antiforgery, BodyLimit, static (_, _) => { }); }
+        catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException)
+        {
+            await WriteInvalid(c, "body");
+            return null;
+        }
+    }
+
+    static async Task Take(HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        using var document = await ReadBody(c, antiforgery, settings);
+        if (document is null) return;
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        if (!UserAllowed(c, session, "manual", o.EventSnapshotManualUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        // 入力の検査より先に権限を確認する（非管理者へ項目の検査結果を返さない）。
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) return;
+        SnapshotTakeInput input;
+        try { input = EventSnapshotRules.ParseTake(document.RootElement); }
+        catch (SnapshotInputException e) { await WriteInvalid(c, e.Code); return; }
+        catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+        // 同じイベントでは1分に1件（新しく作る場合だけ数える。同じ操作の再送は数えない）。
+        var now = c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        var limiter = c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>();
+        var r = await service.TakeAsync(session, id, input, () => limiter.TryEnter("event-snapshot-event:" + id, now, 1, o.Window), c.RequestAborted);
+        switch (r.Status)
+        {
+            case SnapshotStatus.Ok:
+                await Write(c, StatusCodes.Status200OK, new { state = "completed", replayed = r.Replayed, snapshot = r.Item is null ? null : ItemBody(r.Item) });
+                break;
+            case SnapshotStatus.Unauthorized: case SnapshotStatus.NotFound: await Reject(c, r.Status); break;
+            case SnapshotStatus.Busy: await Write(c, StatusCodes.Status409Conflict, new { error = Busy, code = "busy" }); break;
+            case SnapshotStatus.OperationConflict: await Write(c, StatusCodes.Status409Conflict, new { error = OperationConflict, code = "operationId" }); break;
+            case SnapshotStatus.Disabled: await Write(c, StatusCodes.Status503ServiceUnavailable, new { error = Disabled, code = "disabled" }); break;
+            case SnapshotStatus.Unavailable: await Write(c, StatusCodes.Status503ServiceUnavailable, new { error = Unavailable, code = "unavailable" }); break;
+            case SnapshotStatus.Failed when r.Code == "cooldown": await Write(c, StatusCodes.Status429TooManyRequests, new { error = Cooldown, code = "cooldown" }); break;
+            // 失敗を成功として返さない。固定語（段階）だけ。
+            default: await Write(c, StatusCodes.Status500InternalServerError, new { error = Failed, code = r.Code is "space" or "copy" or "verify" or "mark" or "remnant-limit" or "audit" ? r.Code : "failed", state = "failed" }); break;
+        }
+    }
+
+    static async Task Preview(HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        using var document = await ReadBody(c, antiforgery, settings);
+        if (document is null) return;
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        if (!UserAllowed(c, session, "preview", o.EventRollbackPreviewUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) return;
+        string snapshotId;
+        try { snapshotId = EventSnapshotRules.ParsePreview(document.RootElement); }
+        catch (SnapshotInputException e) { await WriteInvalid(c, e.Code); return; }
+        catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+        var r = await service.PreviewAsync(session, id, snapshotId, c.RequestAborted);
+        switch (r.Status)
+        {
+            case SnapshotStatus.Ok:
+                var p = r.Preview!;
+                await Write(c, StatusCodes.Status200OK, new
+                {
+                    snapshot = ItemBody(r.Snapshot!), previewFingerprint = p.PreviewFingerprint,
+                    users = p.Users!.Select(u => new
+                    {
+                        key = u.Key, profileId = u.UserId, displayName = AuditDetailText.Name(u.DisplayName, "") is { Length: > 0 } n ? n : null, status = u.Status, change = u.Change,
+                        before = u.Before.Select(SlotBody).ToArray(), after = u.After.Select(SlotBody).ToArray(), changeHash = u.ChangeHash
+                    }).OrderBy(u => u.displayName is null).ThenBy(u => u.displayName, StringComparer.Ordinal).ThenBy(u => u.profileId, StringComparer.Ordinal).ToArray(),
+                    counts = new
+                    {
+                        users = p.Counts!.Users, answersChangedUsers = p.Counts.AnswersChangedUsers, commentsAdded = p.Counts.CommentsAdded, commentsRemoved = p.Counts.CommentsRemoved,
+                        commentsChanged = p.Counts.CommentsChanged, songsAdded = p.Counts.SongsAdded, songsRemoved = p.Counts.SongsRemoved
+                    }
+                });
+                break;
+            case SnapshotStatus.Unauthorized: case SnapshotStatus.NotFound: await Reject(c, r.Status); break;
+            case SnapshotStatus.Incompatible: await Write(c, StatusCodes.Status409Conflict, new { error = Incompatible, code = "incompatible" }); break;
+            case SnapshotStatus.Disabled: await Write(c, StatusCodes.Status503ServiceUnavailable, new { error = Disabled, code = "disabled" }); break;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
+        }
+    }
+
+    static object SlotBody(Sem.Hosting.RollbackSlot s) => new { kind = s.Kind, song = Text(s.Song), part = Text(s.Part), phase = Text(s.Phase) };
+    static string? Text(string? v) => v is null ? null : AuditDetailText.Name(v, "");
+
+    /// <summary>項目別の固定コードだけを返す。入力値・例外本文は含めない。</summary>
+    static Task WriteInvalid(HttpContext c, string code) => Write(c, StatusCodes.Status400BadRequest, new { error = JsonPostBoundary.InvalidInput, code });
+}

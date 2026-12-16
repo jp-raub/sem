@@ -86,6 +86,12 @@ public sealed class EventAdminOptions
     public int BackupManualUserPermitLimit { get; set; } = 30;
     /// <summary>手動バックアップの実行要求が完了を待つ時間（暫定値）。超えたら 202 running を返し、実行は続く（結果はGETで取る）。</summary>
     public TimeSpan BackupManualWait { get; set; } = TimeSpan.FromSeconds(5);
+    /// <summary>イベント単位スナップショットの一覧の読取（T57 PR②）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int EventSnapshotReadUserPermitLimit { get; set; } = 30;
+    /// <summary>イベント単位スナップショットの手動取得（T57 PR②）：ユーザー別の1窓あたりの回数（暫定値。同じイベントは別に1分1件）。</summary>
+    public int EventSnapshotManualUserPermitLimit { get; set; } = 5;
+    /// <summary>ロールバックの影響プレビュー（T57 PR②）：ユーザー別の1窓あたりの回数（暫定値。差分計算が重いので小さく）。</summary>
+    public int EventRollbackPreviewUserPermitLimit { get; set; } = 6;
     /// <summary>本人の通知オプトアウトの保存：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int NotificationPreferenceUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
@@ -140,6 +146,7 @@ public static class EventCreationEndpoints
         services.AddScoped<BackupManualStore>();
         services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<BackupListService>();
+        services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
         services.AddScoped<NotificationPreferenceService>();
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
@@ -185,6 +192,7 @@ public static class EventCreationEndpoints
         // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupManual();
         app.MapSemBackupList(); // 保管一覧の読取（GETだけ。画面は別PR）
+        app.MapSemEventSnapshots(); // イベント単位のスナップショットの一覧・手動取得・ロールバックのプレビュー（T57 PR②。実行は別PR）
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemThemes();
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。
