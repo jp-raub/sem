@@ -65,6 +65,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<RegistrationOperation> RegistrationOperations => Set<RegistrationOperation>();
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
+    public DbSet<EventRollbackMail> EventRollbackMails => Set<EventRollbackMail>();
     public DbSet<EventProgressState> EventProgressStates => Set<EventProgressState>();
     public DbSet<ProgressMark> ProgressMarks => Set<ProgressMark>();
     public DbSet<ProgressEstimate> ProgressEstimates => Set<ProgressEstimate>();
@@ -443,6 +444,28 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Status", "\"UserStatus\" IN ('active','disabled')");
             t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Hash", "length(\"ChangeHash\") = 64");
             t.HasCheckConstraint("CK_EventRollbackAffectedUsers_Notice", "\"NoticeState\" IN ('Pending','Skipped','Queued')");
+        });
+        b.Entity<EventRollbackMail>().HasKey(x => x.Id);
+        b.Entity<EventRollbackMail>().Property(x => x.Id).HasMaxLength(64);
+        b.Entity<EventRollbackMail>().Property(x => x.OperationId).HasMaxLength(68);
+        b.Entity<EventRollbackMail>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<EventRollbackMail>().Property(x => x.Status).HasMaxLength(16).HasDefaultValue("Pending");
+        b.Entity<EventRollbackMail>().Property(x => x.Claim).HasMaxLength(64);
+        b.Entity<EventRollbackMail>().Property(x => x.Error).HasMaxLength(32);
+        b.Entity<EventRollbackMail>().HasOne<EventRollbackOperation>().WithMany().HasForeignKey(x => x.OperationId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventRollbackMail>().HasOne<SessionEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventRollbackMail>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventRollbackMail>().HasIndex(x => new { x.OperationId, x.UserId }).IsUnique();
+        b.Entity<EventRollbackMail>().HasIndex(x => new { x.Status, x.Due });
+        b.Entity<EventRollbackMail>().HasIndex(x => x.EventId);
+        b.Entity<EventRollbackMail>().HasIndex(x => x.UserId);
+        b.Entity<EventRollbackMail>().ToTable("EventRollbackMails", t => {
+            t.HasCheckConstraint("CK_EventRollbackMails_Id", "length(\"Id\") = 64");
+            t.HasCheckConstraint("CK_EventRollbackMails_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+            t.HasCheckConstraint("CK_EventRollbackMails_Attempts", "\"Attempts\" BETWEEN 0 AND 5");
+            t.HasCheckConstraint("CK_EventRollbackMails_Times", "\"ChangedAt\" >= 0 AND \"Due\" >= 0 AND \"Expires\" >= 0");
+            t.HasCheckConstraint("CK_EventRollbackMails_Claim", "(\"Status\" = 'Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\" <> 'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+            t.HasCheckConstraint("CK_EventRollbackMails_Sent", "(\"Status\" = 'Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\" <> 'Sent' AND \"SentAt\" IS NULL)");
         });
         b.Entity<MailSettingsRevision>().Property(x => x.Id).HasMaxLength(36);
         b.Entity<MailSettingsRevision>().Property(x => x.Host).HasMaxLength(253);

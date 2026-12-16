@@ -583,3 +583,16 @@ PR③をそのまま1本にすると、認証・保存・ファイル・トラ�
 - `scripts/storage-source-checks.py`（全文）、`scripts/authentication-source-checks.py`（grep・78-86・140-147行）、`scripts/migration_class_lib.py`（grep）、`src/Sem.Hosting/migration-classes.json`（末尾2件）、`src/Sem.Storage/model-provenance.json`（構造と末尾）
 - `tests/Sem.EventAdmin.Checks/Harness.cs`（55-175行）、`EventSnapshotChecks.cs`（1-60行）、`tests/Sem.MailSettings.Checks/Harness.cs`（25-60・149-178行）、`tests/Sem.Authentication.Checks/EmaillessLogin.cs`（grep・320-345行）、`scripts/account-passkey-browser.cjs`（grep）
 - 読んでいないもの：`*.Designer.cs`、`ApplicationDbContextModelSnapshot.cs`、`wwwroot/qa/`、`wwwroot/*.md`
+
+## 15. PR⑤の実装メモ（強制通知。設計からの具体化・食い違い）
+
+【事実】実装したこと：実行トランザクションの `SAVEPOINT` の中で、受信箱（`Messages`）・強制Push（任意通知の表 `ManualNotificationOperation`／`Recipient`／`PushPreparation`／`PushDelivery` を、操作Id `mrb:` ＋ 64桁で再利用）・メール配信行（新表 `EventRollbackMails`）を作る。宛先は `EventRollbackAffectedUsers.NoticeState = 'Pending'`（実行時点で有効かつメール確認済み）の人だけで、積めたら `Queued`、`Pending` が0人なら操作記録を `NotRequired`。知らせの作成だけが失敗したら `SAVEPOINT` へ戻し、実行は成功のまま `Unconnected`／`Pending` を残す（応答の `notification.state` は `not-connected`）。実行が失敗すれば知らせも残らない。
+
+- 強制Push：`ManualPushPlanner.AdmitRollbackAsync`（全体スイッチ・Epoch・Admission を見ない）と、`NotificationWorker` の送信直前の再確認での `mrb:` 判定だけを足した。任意通知（`AdmitAsync`・従来の再確認）の規則は変えていない。任意通知の履歴・強制回数の制限（24時間に3回）には `mrb:` の操作を数えない。
+- 【私の判断】メール配信行は宛先・本文・件名を保存せず、送信時点の確認済みアドレスへ、固定文＋イベント名＋実行の日時（日本時間）＋オプトアウトを無視している旨だけで組み立てる。設計9.2の「現在の登録（曲・パート）」の列挙・「スナップショットの時刻」は本文に入れていない（個人の登録内容を保存・複製しないため。イベントのページで確認できる旨だけ案内する）。
+- 【私の判断】メール・Pushは、送信時点で利用者が有効かつメール確認済みで、イベントが利用者に見える（`NotificationReader.IsVisible`）ことも再確認する。見えないイベントの名前は送らない。
+- 【食い違い・制約】設計8章の「Pushの通知本文にオプトアウト無視の明記」：既存のPush送信はペイロードなし（`push-worker.js` の固定文「SEMからの通知があります」）のため、Push自体の表示には載せられない。明記は受信箱の本文とメール本文に入れた。Push本文への明記にはペイロード暗号化の追加が要る（未実施・別判断）。
+- 【食い違い】設計10.2の `Change`・`ProtectedPayload` 列は持たない（本文を保存しないため）。代わりに `ChangedAt`（本文の日時）を持つ。
+- 【私の判断】受信箱・Push・メールは1つの `SAVEPOINT` にまとめた（どれかが失敗したら全部積まない）。個別の失敗状態を持つ列が無い（`NotificationState` は `Unconnected`／`Queued`／`NotRequired` だけ）ため。
+- `EventRollbackExecuteEnabled` の既定は false のまま（有効化・画面PR④との同時統合は運用の判断）。
+

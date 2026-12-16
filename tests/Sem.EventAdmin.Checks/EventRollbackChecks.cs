@@ -16,7 +16,7 @@ using static Checks;
 /// 実HTTP経路・合成データ・一時SQLite・偽の時計・一時ディレクトリ・検査用の固定再認証（発行したchallengeだけを成功にする）だけ（実DB・実鍵・実volumeには触れない）。
 /// 標準Identityの暗号検証（署名・UV・他人の鍵）は tests/Sem.Authentication.Checks（BoundActionReauthChecks）で確かめる。通知はPR⑤で、ここでは「未接続」の明示だけを確かめる。
 /// </summary>
-static class EventRollbackChecks
+static partial class EventRollbackChecks
 {
     const string E1 = "rb-e1", E2 = "rb-e2", E3 = "rb-e3";
     const string Sentinel = "SENTINEL-ROLLBACK-REASON-7c1f";
@@ -37,7 +37,8 @@ static class EventRollbackChecks
         ("EventQuestionAnswers", ["QuestionId", "UserId"], null, false), ("EventSpectators", ["EventId", "UserId"], null, false), ("EventParticipantStates", ["EventId", "UserId"], "RowVersion", false),
         ("EventComments", ["Id"], null, false), ("EventPushRules", ["EventId", "Kind"], "Version", false), ("EventHeaderImages", ["EventId"], null, false), ("EventThemePreferences", ["EventId"], "RowVersion", false),
     ];
-    static readonly string[] AllowedChanged = [.. Tables.Select(t => t.T), "EventRollbackOperations", "EventRollbackAffectedUsers", "Audits", "EmailTickets"];
+    static readonly string[] AllowedChanged = [.. Tables.Select(t => t.T), "EventRollbackOperations", "EventRollbackAffectedUsers", "Audits", "EmailTickets",
+        "EventRollbackMails", "Messages", "ManualNotificationOperations", "ManualNotificationRecipients", "ManualNotificationPushPreparations", "ManualNotificationPushDeliveries"]; // 知らせ（T57 PR⑤）。同じトランザクションで作る
 
     sealed record Pv(string SnapshotId, string Fingerprint, (string Key, string Hash)[] Checks, string[] Users);
 
@@ -293,6 +294,7 @@ static class EventRollbackChecks
         await RunMainAsync();
         await RunFaultsAsync();
         await RunLimitsAsync();
+        await RunNoticeAsync(); // 知らせ（T57 PR⑤）：EventRollbackNoticeChecks.cs
         var leaked = Bodies.FirstOrDefault(b => b.Contains(Sentinel) || b.Contains("/tmp") || b.Contains("sem-rollback") || b.Contains("event-prerb") || b.Contains("@") || b.Contains("Exception") || b.Contains("SELECT "));
         if (leaked is not null) throw new Exception("検査失敗: 応答に出てはならない値：" + leaked[..Math.Min(300, leaked.Length)]);
         Check(Bodies.Count > 100 && Bodies.All(b => !b.Contains(Sentinel) && !b.Contains("/tmp") && !b.Contains("sem-rollback") && !b.Contains("event-prerb") && !b.Contains("event-manual") && !b.Contains(".sqlite") && !b.Contains("SnapshotMeta") &&
@@ -598,7 +600,7 @@ static class EventRollbackChecks
                   rb.GetProperty("at").GetInt64() == h.Clock.Now.ToUnixTimeSeconds() && rb.GetProperty("snapshot").GetProperty("snapshotId").GetString() == snapA && rb.GetProperty("snapshot").GetProperty("kind").GetString() == "manual" &&
                   Keys(rb.GetProperty("counts")).SequenceEqual(["answersChangedUsers", "commentsAdded", "commentsChanged", "commentsRemoved", "songsAdded", "songsRemoved", "users"]) && rb.GetProperty("counts").GetProperty("users").GetInt32() == 4,
                 "応答のキー・値（4人・manual・counts）");
-            Check(rb.GetProperty("notification").GetProperty("state").GetString() == "not-connected" && Keys(rb.GetProperty("notification")).SequenceEqual(["state"]), "通知は「未接続（not-connected）」と明示し、成功に見せない");
+            Check(rb.GetProperty("notification").GetProperty("state").GetString() == "queued" && Keys(rb.GetProperty("notification")).SequenceEqual(["state"]), "通知は「積んだ（queued）」。送信済みとは言わない（送信は別の周期）");
             var preId = rb.GetProperty("preRollback").GetProperty("snapshotId").GetString()!;
             var preDirs = Dirs(x.Root, BackupNames.EventPreRollback);
             Check(preDirs.Length == preBase + 1 && preDirs.Any(d => EventSnapshotStore.SnapshotIdFor(d, E1) == preId) && rb.GetProperty("preRollback").GetProperty("at").GetInt64() > 0, "直前の退避（event-prerb-*）が1件でき、応答のIDと一致する");
@@ -636,11 +638,11 @@ static class EventRollbackChecks
             var op = await h.Db(d => d.EventRollbackOperations.AsNoTracking().SingleAsync());
             var affected = await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().ToListAsync());
             Check(op.EventId == E1 && op.ActorId == x.Admin.Id && op.SnapshotId == snapA && op.SnapshotKind == "manual" && op.PreRollbackSnapshotId == preId && op.PreviewFingerprint == pv.Fingerprint && op.Reason == reasonOk &&
-                  op.AffectedUsers == 4 && op.NotificationState == "Unconnected" && op.AcceptedAt == nowSec && op.Id.StartsWith("erb:") && op.Id.Length == 68 && op.RequestHash.Length == 64,
-                "EventRollbackOperations に1行（値・NotificationState=Unconnected）");
+                  op.AffectedUsers == 4 && op.NotificationState == "Queued" && op.AcceptedAt == nowSec && op.Id.StartsWith("erb:") && op.Id.Length == 68 && op.RequestHash.Length == 64,
+                "EventRollbackOperations に1行（値・NotificationState=Queued）");
             Check(op.ResultJson.Contains("\"counts\"") && op.ResultJson.Contains("\"tables\"") && !op.ResultJson.Contains(x.Admin.Id) && x.U.All(u => !op.ResultJson.Contains(u.Id)) && !op.ResultJson.Contains(Sentinel), "ResultJson は件数だけ（利用者ID・理由を含まない）");
-            Check(affected.Count == 4 && affected.All(a => a.OperationId == op.Id && a.NoticeState == "Pending" && a.UserStatus == "active") && affected.Select(a => a.UserId).ToHashSet().SetEquals(pv.Users) &&
-                  affected.Single(a => a.UserId == x.U[0].Id).Change == "added" && affected.Single(a => a.UserId == x.U[3].Id).Change == "removed", "EventRollbackAffectedUsers が影響一覧と一致（added／removed・Pending）");
+            Check(affected.Count == 4 && affected.All(a => a.OperationId == op.Id && a.NoticeState == "Queued" && a.UserStatus == "active") && affected.Select(a => a.UserId).ToHashSet().SetEquals(pv.Users) &&
+                  affected.Single(a => a.UserId == x.U[0].Id).Change == "added" && affected.Single(a => a.UserId == x.U[3].Id).Change == "removed", "EventRollbackAffectedUsers が影響一覧と一致（added／removed・Queued）");
             var audit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == "EventRolledBack").ToListAsync());
             Check(audit.Count == 1 && audit[0].Id == op.Id && audit[0].EntityId == E1 && audit[0].ActorId == x.Admin.Id && audit[0].At == nowSec &&
                   audit[0].Detail!.StartsWith("ロールバック：") && audit[0].Detail!.EndsWith("（手動）の時点へ；参加登録の変更 4 人") && !audit[0].Detail!.Contains(Sentinel) && !audit[0].Detail!.Contains("理由") && !audit[0].Detail!.Contains(snapA) &&
@@ -671,8 +673,8 @@ static class EventRollbackChecks
             Check(Dirs(x.Root, BackupNames.EventPreRollback).Length == preBase + 2 && await OpCount(h) == 2, "往復でも直前の退避ができ、操作記録は2件");
             Check((await Preview(x, E1, preId)).Checks.Length == 0, "往復の後、prerb との差（参加登録）は0人");
             var emptyRound = await Rb(x, x.Ca, x.Admin, E1, await Preview(x, E1, preId));
-            Check(emptyRound.Code == 200 && emptyRound.Json().GetProperty("rollback").GetProperty("affectedUsers").GetInt32() == 0, "影響0人（チェックなし）でも実行でき、affectedUsers=0・通知は未接続のまま。実際：" + emptyRound.Body);
-            Check(emptyRound.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "not-connected", "影響0人でも通知は not-connected");
+            Check(emptyRound.Code == 200 && emptyRound.Json().GetProperty("rollback").GetProperty("affectedUsers").GetInt32() == 0, "影響0人（チェックなし）でも実行でき、affectedUsers=0・通知は不要（not-required）。実際：" + emptyRound.Body);
+            Check(emptyRound.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "not-required", "影響0人の通知は not-required（宛先なし。送るものがない）");
 
             // ---- 並行（E-11）：同時の2実行のうち実行できるのは1つだけ ---------------------------------------------------------------------------------
             await Apply(x, true);
@@ -730,7 +732,7 @@ static class EventRollbackChecks
             var oldErr = Console.Error; var err = new StringWriter(); Console.SetError(err);
             try {
             var stages = new[] { "prerb-written", "before-begin", "begin", "table:SessionEvents", "table:Phases", "table:Songs", "table:SongParts", "table:EventQuestionAnswers", "table:EventParticipantStates", "table:EventPushRules",
-                "table:EventThemePreferences", "push-rules", "operation", "affected-users", "audit", "before-commit" };
+                "table:EventThemePreferences", "push-rules", "operation", "affected-users", "audit", "notice-done", "before-commit" };
             foreach (var stage in stages)
             {
                 x.Hook.OnStage = s => s == stage ? throw new InvalidOperationException("注入した失敗 " + stage) : Task.CompletedTask;

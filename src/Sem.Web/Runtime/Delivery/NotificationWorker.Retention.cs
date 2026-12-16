@@ -34,6 +34,7 @@ public sealed partial class NotificationWorker
             if (days < 0) return; // -1＝無制限
             await PurgeAsync(db, now - days * 86400L, ct);
             await PurgeEventMailAsync(db, now - days * 86400L, ct); // 開催・準備・開始のメール（T64-2）。PurgeAsync の戻り値は変えない
+            await PurgeRollbackMailAsync(db, now - days * 86400L, ct); // ロールバック後の知らせのメール（T57 PR⑤）
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { /* 次の実行でやり直す。例外の内容（SQL・値）は記録しない。 */ }
@@ -63,5 +64,12 @@ public sealed partial class NotificationWorker
     {
         var pick = EventMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch);
         return await EventMails(db).Where(d => pick.Contains(d.Id)).ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>ロールバック後の知らせのメール（<c>EventRollbackMails</c>。T57 PR⑤）の完了状態（Sent／Cancelled／Failed）かつ <c>Expires &lt;= cutoff</c> の行を、500件まで削除する。戻り値は削除件数。末端の表なので外部キー違反は起きない。操作記録（<c>EventRollbackOperations</c>）・受信箱・Push行は消さない。</summary>
+    internal static async Task<int> PurgeRollbackMailAsync(ApplicationDbContext db, long cutoff, CancellationToken ct)
+    {
+        var pick = RollbackMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch);
+        return await RollbackMails(db).Where(d => pick.Contains(d.Id)).ExecuteDeleteAsync(ct);
     }
 }
