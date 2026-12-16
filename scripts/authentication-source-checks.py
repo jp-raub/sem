@@ -2546,3 +2546,12 @@ assert 'setupMode' in _ms_view and "if (setupMode) return null;" in _ms_view and
 assert '/fixture/setup-issue-terminal' in fixture_host and 'setupMail' in fixture_host  # 端末表示の模擬は検査専用projectだけ
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
+
+# 全体管理者の全体の監査履歴（T63）：読取専用API・全体管理者だけ・画面は textContent だけで組み立てる。
+_ga = (web/'Runtime/GlobalAuditReader.cs').read_text()
+assert '"/api/ui/admin/audit"' in _ga and 'MapSemGlobalAudit' in (web/'Runtime/EventOverviewReader.cs').read_text()
+assert 'if (!user.IsAdmin) return new(EventAdminAssignStatus.NotFound)' in _ga and 'Max = 200' in _ga and 'MapGet(' in _ga and 'MapPost' not in _ga
+assert 'window.SemGlobalAuditView' in admin_view and "'#/admin/audit'" in admin_view and 'innerHTML' not in admin_view.split('window.SemGlobalAuditView')[1]
+_auth_js = (web/'ProductUI/authentication.js').read_text()
+assert "'#/admin/audit'" in _auth_js and 'SemGlobalAuditView.render' in _auth_js
+print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。')
