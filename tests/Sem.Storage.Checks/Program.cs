@@ -43,7 +43,7 @@ await Run(async db=>{
  await SqliteStorageInitializer.InitializeAsync(db);
  var known=db.Database.GetMigrations().ToArray();
  Check(known.First()==SqliteStorageInitializer.BaselineId,"既知baseline先頭");
- Check(known.Length==49,"旧43 migration＋通知設定拡張・監査詳細・バックアップ時刻設定・代理の回答更新の通知種別・本人取消の許可設定・メール設定の49件を全保持");
+ Check(known.Length==50,"旧43 migration＋通知設定拡張・監査詳細・バックアップ時刻設定・代理の回答更新の通知種別・本人取消の許可設定・メール設定の49件を全保持");
  Check((await db.Database.GetAppliedMigrationsAsync()).SequenceEqual(known),"全migration適用");
  await SeedIdentity(db);
  db.RevokedAuthSessions.Add(new Sem.Web.Core.RevokedAuthSession { TokenHash=new string('a',64),UserId="synthetic-user",RevokedAt="2026-01-01T00:00:00Z" });
@@ -60,7 +60,7 @@ await Run(async db=>{
  await Execute(db,"DROP TABLE __EFMigrationsHistory");
  await SqliteStorageInitializer.InitializeAsync(db);
  Check((await db.Users.SingleAsync()).SecurityStamp=="synthetic-security-stamp","履歴なし既知baselineからstamp保持");
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"既知baseline採用後の全migration");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"既知baseline採用後の全migration");
  using var cmd=db.Database.GetDbConnection().CreateCommand();cmd.CommandText="SELECT COUNT(*) FROM AspNetUserPasskeys WHERE UserId='synthetic-user' AND CredentialId=X'010203' AND Data='{\"synthetic\":true}'";
  Check(Convert.ToInt64(await cmd.ExecuteScalarAsync())==1,"baseline更新でpasskeyストア保持");
 });
@@ -84,7 +84,7 @@ try{
  await Run(async db=>{
   await SqliteStorageInitializer.InitializeAsync(db);
   Check((await db.Users.SingleAsync()).Email=="synthetic@example.invalid","隔離コピー更新でメール保持");
-  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"隔離コピーを最新へ更新");
+  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"隔離コピーを最新へ更新");
  },"Data Source="+copy+";Pooling=False");
  var after=SHA256.HashData(await File.ReadAllBytesAsync(original));
  Check(before.SequenceEqual(after),"コピー更新が元DBを変更しない");
@@ -108,8 +108,9 @@ async Task Insert(ApplicationDbContext db,string table,Dictionary<string,string>
 string[] MailKeys=["index:IX_MailSettingsRevisions_CreatedBy","index:IX_MailSettingsRevisions_VerifiedBy","index:IX_MailSettingsState_ActiveRevisionId","index:IX_MailSettingsState_ChangedBy","index:IX_MailSettingsState_PreviousRevisionId","table:MailSettingsRevisions","table:MailSettingsState"];
 bool NotMail(string key)=>!MailKeys.Contains(key);
 bool NotMailFk(string[] row)=>row[0]!="MailSettingsRevisions"&&row[0]!="MailSettingsState";
-async Task<Dictionary<string,string>> SchemaMap(ApplicationDbContext db)=>(await Rows(db,"SELECT type||':'||name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory')")).ToDictionary(r=>r[0],r=>r[1]);
-string[] NewColumns=["PushMode","ForceReason","DeliveryRetentionDays","Detail","SelfReleaseAllowed"];
+// 表 ServiceSettings は以後のmigration（AddDailyDigestHour）で列とCHECKが加わる。過去のmigrationの更新検査では比べず、専用の検査（（日次ダイジェスト時刻））で確認する。
+async Task<Dictionary<string,string>> SchemaMap(ApplicationDbContext db)=>(await Rows(db,"SELECT type||':'||name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory','ServiceSettings')")).ToDictionary(r=>r[0],r=>r[1]);
+string[] NewColumns=["PushMode","ForceReason","DeliveryRetentionDays","Detail","SelfReleaseAllowed","DailyDigestHourJst"];
 // 追加列を除いた全列の行を、列名・行文字列の順序に依存せず比較用に直す。
 async Task<Dictionary<string,string>> TableData(ApplicationDbContext db,IEnumerable<string> tables){
  var map=new Dictionary<string,string>();
@@ -138,7 +139,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  var changed=new HashSet<string>{"table:ManualNotificationOperations","table:ServiceSettings","table:Audits","table:BusinessNotifications","table:SessionEvents"}; // BusinessNotifications は以後の AddProxyAnswersNotificationKind（Kind のCHECKだけ）、SessionEvents は以後の AddEventSelfReleaseSetting（列の追加だけ）
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(new[]{"index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules","table:UserNotificationPreferences"})&&MailKeys.All(schemaAfter.ContainsKey),"追加は新表だけ（通知設定表と、以後に追加したバックアップ時刻設定表・メール設定表とその索引）");
@@ -206,7 +207,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"（監査）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"（監査）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(new[]{"index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules"})&&!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"（監査）増えたのは以後に追加したバックアップ時刻設定表・メール設定表とその索引だけ");
  Check(schemaBefore.Keys.Where(k=>k!="table:Audits"&&k!="table:BusinessNotifications"&&k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（監査）Audits以外のschemaが一致（BusinessNotifications・SessionEvents は以後の通知種別・本人取消の許可設定の追加で別に検査）");
@@ -245,7 +246,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=await Rows(db,fkSql);
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"（バックアップ時刻）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"（バックアップ時刻）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.Where(k=>k!="table:BusinessNotifications"&&k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（バックアップ時刻）既存のschema（表・索引・CHECK・FK）が一致（BusinessNotifications・SessionEvents は以後の通知種別・本人取消の許可設定の追加で別に検査）");
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(["index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules"]),"（バックアップ時刻）増えたのは表 BackupSchedules とその索引だけ（以後のメール設定表を除く）");
@@ -302,7 +303,7 @@ await Run(async db=>{
  const string colSql="SELECT name,type,\"notnull\",dflt_value,pk FROM pragma_table_info('BusinessNotifications') ORDER BY name";
  var colsBefore=FkList(await Rows(db,colSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"（通知種別）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"（通知種別）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(schemaAfter.Keys.Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal)),"（通知種別）表・索引の集合が不変（増減なし。以後のメール設定表を除く）");
  Check(schemaBefore.Keys.Where(k=>k!="table:BusinessNotifications"&&k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（通知種別）BusinessNotifications 以外のschema（索引の定義を含む）が全て一致（SessionEvents は以後の本人取消の許可設定の列追加で別に検査）");
@@ -357,7 +358,7 @@ await Run(async db=>{
  const string colSql="SELECT name,type,\"notnull\",dflt_value,pk FROM pragma_table_info('SessionEvents') WHERE name<>'SelfReleaseAllowed' ORDER BY name";
  var colsBefore=FkList(await Rows(db,colSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"（本人取消の設定）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"（本人取消の設定）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(schemaAfter.Keys.Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal)),"（本人取消の設定）表・索引の集合が不変（増減なし。以後のメール設定表を除く）");
  Check(schemaBefore.Keys.Where(k=>k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（本人取消の設定）SessionEvents 以外のschema（索引・CHECK・FK）が全て一致");
@@ -398,7 +399,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"（メール設定）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"（メール設定）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.All(k=>schemaAfter.ContainsKey(k)&&schemaBefore[k]==schemaAfter[k]),"（メール設定）既存のschema（表・索引・CHECK・FK）が全て一致");
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(MailKeys),"（メール設定）増えたのは表 MailSettingsRevisions・MailSettingsState と外部キー列の索引5件だけ");
@@ -486,5 +487,30 @@ await Run(async db=>{
  }finally{File.Delete(dump);}
  var fingerprint=await Fingerprint(db);await SqliteStorageInitializer.InitializeAsync(db);
  Check(await Fingerprint(db)==fingerprint,"（メール設定）更新後の再初期化で全schema・全行が不変");
+});
+// 日次ダイジェストの送信時刻（migration AddDailyDigestHour。T50）：直前migration（AddMailSettings）の隔離合成DBに既存の ServiceSettings 行がある状態で更新し、
+// 既存行が既定の8時（JST）になること、列は INTEGER NOT NULL で CHECK（0〜23）が効くこと、他の表の行・外部キーが変わらないことを確認する。
+await Run(async db=>{
+ const string previous="20261209172009_AddMailSettings";
+ db.GetService<IMigrator>().Migrate(previous);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==49,"（日次ダイジェスト時刻）更新前は直前migrationまで");
+ await SeedIdentity(db);
+ await Insert(db,"ServiceSettings",new(){["Id"]="1",["Name"]="'SEM'"});
+ var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory','ServiceSettings') ORDER BY name")).Select(r=>r[0]).ToArray();
+ var dataBefore=await TableData(db,tablesBefore);
+ const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
+ var fkBefore=FkList(await Rows(db,fkSql));
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==50,"（日次ダイジェスト時刻）直前から最新へ更新");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM ServiceSettings")==1&&await Scalar(db,"SELECT DailyDigestHourJst FROM ServiceSettings WHERE Id=1")==8,"（日次ダイジェスト時刻）既存の行は既定の8時になる");
+ var col=(await Rows(db,"SELECT type,\"notnull\",dflt_value FROM pragma_table_info('ServiceSettings') WHERE name='DailyDigestHourJst'")).Single();
+ Check(col[0]=="INTEGER"&&col[1]=="1"&&col[2]=="8","（日次ダイジェスト時刻）列は INTEGER NOT NULL 既定8");
+ var dataAfter=await TableData(db,tablesBefore);
+ Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（日次ダイジェスト時刻）ServiceSettings 以外の全表の行が一致");
+ Check(FkList(await Rows(db,fkSql))==fkBefore,"（日次ダイジェスト時刻）FKが一致");
+ Check(await Rejects(db,"UPDATE ServiceSettings SET DailyDigestHourJst=24")&&await Rejects(db,"UPDATE ServiceSettings SET DailyDigestHourJst=-1"),"（日次ダイジェスト時刻）範囲外（24・-1）を拒否");
+ await Execute(db,"UPDATE ServiceSettings SET DailyDigestHourJst=0");await Execute(db,"UPDATE ServiceSettings SET DailyDigestHourJst=23");
+ Check(await Scalar(db,"SELECT DailyDigestHourJst FROM ServiceSettings WHERE Id=1")==23,"（日次ダイジェスト時刻）0と23は受け付ける");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（日次ダイジェスト時刻）外部キー違反なし・整合性検査OK");
 });
 Console.WriteLine(JsonSerializer.Serialize(new{checks,scope="合成メモリDBの互換・保護検証。実DB・実鍵・実認証・PostgreSQLの検証ではない。"},new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));

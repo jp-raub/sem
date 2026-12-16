@@ -74,6 +74,9 @@ static class DailyDigestChecks
         Check(DailyDigestComposer.Compose("dd:2026-10-25:u", Day, "to@example.invalid", lines).MessageId == m.MessageId, "同じ入力は同じMessage-ID");
         Check(DailyDigestPlanner.DueOf(Day) == DateTimeOffset.Parse("2026-10-25T23:00:00Z").ToUnixTimeSeconds() && DailyDigestPlanner.DeadlineOf(Day) == DateTimeOffset.Parse("2026-10-26T15:00:00Z").ToUnixTimeSeconds(), "送信予定＝翌日08:00 JST・期限＝翌々日00:00 JST");
         Check(DailyDigestPlanner.TargetDay(At0759) is null && DailyDigestPlanner.TargetDay(At0800) == Day && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T14:59:59Z")) == Day && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T15:00:00Z")) is null, "対象日は送信日の08:00〜24:00 JSTだけ");
+        // 送信時刻は全体管理者が変えられる（ServiceSettings.DailyDigestHourJst。T50）。9時なら送信予定は翌日09:00 JST、08:00台は作らない。
+        Check(DailyDigestPlanner.DueOf(Day, 9) == DateTimeOffset.Parse("2026-10-26T00:00:00Z").ToUnixTimeSeconds() && DailyDigestPlanner.TargetDay(At0800, 9) is null && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T00:00:00Z"), 9) == Day, "送信時刻を9時にすると、送信予定は翌日09:00 JST・08時台は対象日を作らない");
+        Check(DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T13:59:59Z"), 23) is null && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T14:00:00Z"), 23) == Day, "送信時刻を23時にすると、23時台だけが対象日を作れる");
     }
 
     // ---- 作成：08:00 JST 前は作らない・以後1日1通・遡及しない ----

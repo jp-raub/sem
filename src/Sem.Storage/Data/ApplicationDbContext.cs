@@ -353,8 +353,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<ServiceSettings>().ToTable("ServiceSettings", t => {
             t.HasCheckConstraint("CK_ServiceSettings_Id", "\"Id\" = 1");
             t.HasCheckConstraint("CK_ServiceSettings_DeliveryRetentionDays", "\"DeliveryRetentionDays\" >= -1");
+            t.HasCheckConstraint("CK_ServiceSettings_DailyDigestHourJst", "\"DailyDigestHourJst\" BETWEEN 0 AND 23");
         });
         b.Entity<ServiceSettings>().Property(x => x.DeliveryRetentionDays).HasDefaultValue(90);
+        b.Entity<ServiceSettings>().Property(x => x.DailyDigestHourJst).HasDefaultValue(8);
         b.Entity<ServiceSettings>().Property(x => x.RowVersion).IsConcurrencyToken();
         b.Entity<BackupSchedule>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<BackupSchedule>().Property(x => x.Version).IsConcurrencyToken();

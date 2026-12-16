@@ -15,7 +15,7 @@ namespace Sem.Web.Data.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.12");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
                 {
@@ -2074,6 +2074,11 @@ namespace Sem.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("DailyDigestHourJst")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(8);
+
                     b.Property<int>("DeliveryRetentionDays")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -2095,6 +2100,8 @@ namespace Sem.Web.Data.Migrations
 
                     b.ToTable("ServiceSettings", null, t =>
                         {
+                            t.HasCheckConstraint("CK_ServiceSettings_DailyDigestHourJst", "\"DailyDigestHourJst\" BETWEEN 0 AND 23");
+
                             t.HasCheckConstraint("CK_ServiceSettings_DeliveryRetentionDays", "\"DeliveryRetentionDays\" >= -1");
 
                             t.HasCheckConstraint("CK_ServiceSettings_Id", "\"Id\" = 1");
@@ -3638,7 +3645,7 @@ namespace Sem.Web.Data.Migrations
 
                             b1.Property<string>("Name");
 
-                            b1.Property<byte[]>("PublicKey")
+                            b1.Property<string>("PublicKey")
                                 .IsRequired();
 
                             b1.Property<uint>("SignCount");

@@ -20,15 +20,15 @@ public static class DailyDigestPlanner
     static readonly TimeSpan Jst = TimeSpan.FromHours(9);
 
     /// <summary>送信日（JST）の 08:00〜24:00 だけ作る対象日（前日）。範囲外は null。</summary>
-    public static string? TargetDay(DateTimeOffset now)
+    public static string? TargetDay(DateTimeOffset now, int hour = SendHourJst)
     {
         var jst = now.ToOffset(Jst);
-        return jst.Hour < SendHourJst ? null : jst.Date.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return jst.Hour < hour ? null : jst.Date.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     static DateTimeOffset StartOf(string day) => new(DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture), Jst);
-    /// <summary>送信予定（翌日 08:00 JST）の Unix 秒。</summary>
-    public static long DueOf(string day) => StartOf(day).AddHours(24 + SendHourJst).ToUnixTimeSeconds();
+    /// <summary>送信予定（翌日の送信時刻〔既定 08:00 JST。全体管理者が変更できる〕）の Unix 秒。</summary>
+    public static long DueOf(string day, int hour = SendHourJst) => StartOf(day).AddHours(24 + hour).ToUnixTimeSeconds();
     /// <summary>期限（送信日の終わり＝翌々日 00:00 JST）の Unix 秒。</summary>
     public static long DeadlineOf(string day) => StartOf(day).AddHours(48).ToUnixTimeSeconds();
     public static string MailId(string day, string userId) => "dd:" + day + ":" + userId;
@@ -64,9 +64,11 @@ public static class DailyDigestPlanner
     public static async Task RunAsync(IServiceScopeFactory scopes, TimeProvider clock, CancellationToken ct)
     {
         var nowAt = clock.GetUtcNow();
-        if (TargetDay(nowAt) is not { } day) return;
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        // 送信時刻は全体管理者が変えられる設定（ServiceSettings.DailyDigestHourJst。行がなければ既定の8時）。
+        var hour = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => (int?)x.DailyDigestHourJst).SingleOrDefaultAsync(ct) ?? SendHourJst;
+        if (TargetDay(nowAt, hour) is not { } day) return;
         if (await db.DailyDigestRuns.AsNoTracking().AnyAsync(r => r.Day == day, ct)) return;
         await db.Database.OpenConnectionAsync(ct);
         try
@@ -82,6 +84,7 @@ public static class DailyDigestPlanner
     static async Task CoreAsync(ApplicationDbContext db, string day, DateTimeOffset nowAt, CancellationToken ct)
     {
         if (await db.DailyDigestRuns.AsNoTracking().AnyAsync(r => r.Day == day, ct)) return; // 待たされている間に別ワーカーが作った
+        var hour = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => (int?)x.DailyDigestHourJst).SingleOrDefaultAsync(ct) ?? SendHourJst; // 送信予定の時刻（作成時点の設定を Due に固定する）
         db.DailyDigestRuns.Add(new DailyDigestRun { Day = day, CreatedAt = nowAt.ToUnixTimeSeconds() });
         var tally = await TallyAsync(db, day, ct);
         if (tally.Count > 0)
@@ -89,7 +92,7 @@ public static class DailyDigestPlanner
             var candidates = await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && u.Email != null && u.Email != "").Select(u => new { u.Id, u.IsAdmin }).ToListAsync(ct);
             foreach (var u in candidates.OrderBy(u => u.Id, StringComparer.Ordinal))
                 if ((await LinesAsync(db, tally, u.Id, u.IsAdmin, ct)).Count > 0)
-                    db.DailyDigestMails.Add(new DailyDigestMail { Id = MailId(day, u.Id), Day = day, UserId = u.Id, Due = DueOf(day), Status = "Pending" });
+                    db.DailyDigestMails.Add(new DailyDigestMail { Id = MailId(day, u.Id), Day = day, UserId = u.Id, Due = DueOf(day, hour), Status = "Pending" });
         }
         await db.SaveChangesAsync(ct);
     }
