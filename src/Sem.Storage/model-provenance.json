@@ -37,7 +37,7 @@
         "ProfileImage"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "e8d3ad868469b6c5df7d404278e2e4e4c002ff3594031ee9f1efe5dbb51eb421"
+      "outputSha256": "3a79148b8e95ef8e7536a38a5a7dce65591b155fe3eb4d74cd4aced8d065924a"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -335,7 +335,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "8d92d0332870d3305c79d54b750349ada62c48cfc84345a3f5e34ba82d319cbb"
+      "sha256": "58b4df1eb36bb335d0c7e196c774777ee93f7d4d615e99a20c55cc58dff941a0"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -840,12 +840,22 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "7824906a0df04a1d6cf44538280fdeca800033510f5c5d1234f86721675c6724"
+      "sha256": "a6db12f3ef748e7ce86789c16d52d6fd21963cd83870c4b30534b46b0e360952"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
       "source": "Data/SqliteStorageInitializer.cs",
       "sha256": "aa990b166d7197f059d1d8a2e573d21dc22f949f884d228d66d13bae2d8e1790"
+    },
+    {
+      "path": "Data/Migrations/20261216044350_AddDailyDigestHour.Designer.cs",
+      "source": "Data/Migrations/20261216044350_AddDailyDigestHour.Designer.cs",
+      "sha256": "fd9c62ff8fffb442559b09d344b9bf83ce04461e63f2317f90af0c5899fa3088"
+    },
+    {
+      "path": "Data/Migrations/20261216044350_AddDailyDigestHour.cs",
+      "source": "Data/Migrations/20261216044350_AddDailyDigestHour.cs",
+      "sha256": "a0e0043c61cf2eb2de1c3727aaea34a6b9d95ec1a9cf49552e4ddef232c482ef"
     }
   ],
   "migrationIds": [
@@ -897,7 +907,8 @@
     "20261208033409_AddBackupSchedule",
     "20261208124027_AddProxyAnswersNotificationKind",
     "20261209043412_AddEventSelfReleaseSetting",
-    "20261209172009_AddMailSettings"
+    "20261209172009_AddMailSettings",
+    "20261216044350_AddDailyDigestHour"
   ],
   "postBaselineChanges": [
     {
@@ -970,6 +981,18 @@
         "表 MailSettingsRevisions（追記で積むSMTP設定の改訂。Id＝GUID 36字、Host 1〜253字、Port は 587/465/2525、Security は 0=StartTls/1=SslOnConnect、Username 1〜256字かNULL、ProtectedPassword＝Data Protection（目的 SEM.MailSettings.v1）で保護したBLOBかNULL〔平文の列は無い。CHECKで BLOB 型・長さ36〜8192・保護済みペイロードの先頭 09F0C9F0 を要求〕、Username と ProtectedPassword は両方NULLか両方非NULL、FromAddress 3〜254字、FromDisplayName 1〜64字、CreatedAt/CreatedBy〔AspNetUsersへRestrict〕、VerifiedAt/VerifiedBy〔両方NULLか両方非NULL・AspNetUsersへRestrict〕、State は Draft/Verified/Superseded〔Verified は検証日時必須・Draft は検証日時なし〕、RowVersion>0）",
         "表 MailSettingsState（唯一の行 Id=1。ActiveRevisionId・PreviousRevisionId〔MailSettingsRevisionsへRestrict。直前は有効があるときだけで有効と異なる〕、Epoch>0〔切替ごとに+1・並行トークン〕、ChangedAt、ChangedBy〔AspNetUsersへRestrict〕）",
         "索引 IX_MailSettingsRevisions_CreatedBy／IX_MailSettingsRevisions_VerifiedBy／IX_MailSettingsState_ActiveRevisionId／IX_MailSettingsState_PreviousRevisionId／IX_MailSettingsState_ChangedBy（外部キー列）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261216044350_AddDailyDigestHour",
+      "reason": "日次ダイジェスト（管理者向けメール）の送信時刻を全体管理者が変更できるようにする保存基盤（要件F11・T50）。既存の表への列とCHECKの追加のみ。既存行は既定の8時（JST）になり、動作は変わらない。",
+      "added": [
+        "列 ServiceSettings.DailyDigestHourJst（INTEGER NOT NULL、既定8、CHECK CK_ServiceSettings_DailyDigestHourJst で 0〜23。日次ダイジェストを送り始める時刻〔JST〕。既存行は8になる）"
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",

@@ -126,7 +126,7 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## メール設定の表（migration `AddMailSettings`。メール設定のWeb UI化 ①）
 
-有効migrationは**49件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない。行なし＝未設定）。`model-provenance.json` の `postBaselineChanges` に差分を記録し（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`）、適用済みmigrationと既存の由来は変更していない。設計は [メール設定のWeb UI化](../runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md) 3.2・10章。**送信経路は変えていない**（どのコードも新表を読まない。送信器の動的化は②）。
+有効migrationは**49件**（当時）。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない。行なし＝未設定）。`model-provenance.json` の `postBaselineChanges` に差分を記録し（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`）、適用済みmigrationと既存の由来は変更していない。設計は [メール設定のWeb UI化](../runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md) 3.2・10章。**送信経路は変えていない**（どのコードも新表を読まない。送信器の動的化は②）。
 
 | 追加 | 内容 |
 | --- | --- |
@@ -147,3 +147,11 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 各項目：`kinds`（`Up()` から検出した操作の種類）、`rebuildTables`（SQLiteで表が作り直される既存表）、`authSafe`（`AspNet*` 表を変更しない。FKの参照先は変更に数えない）、`sha256`（`<id>.cs` のバイト列。`.Designer.cs` は含めない）。`[Migration]` 属性の無い旧ファイル `00000000000000_CreateIdentitySchema` は有効一覧にないため対象外（`unregisteredFiles`）。
 - `scripts/storage-source-checks.py`（部品は `scripts/migration_class_lib.py`）が、台帳と有効migrationの全件一致、hash一致、宣言と `Up()` の整合、区分の方針（既存49件は `manual`。以後の `auto` は検査が許す場合だけで、慎重を期して `manual` にするのは可）を検査する。検査は許す操作の一覧方式で、`auto` は表の追加・NULL可／既定値ありの列の追加・index・CHECK の追加／拡大だけ。一覧にない操作、`migrationBuilder` の認識できない使い方（別名・helper への受け渡し・呼び出し以外の参照）、補間文字列、静的に読めない引数（位置引数、リテラルでない表名・`unique`）、既存の表への一意 index、禁止操作（`DropTable`・`DropColumn`・`RenameColumn`・`RenameTable`・`AlterColumn`・`Sql(`・`PRAGMA`・データ変更・NOT NULLで既定値なしの列追加・CHECKの縮小・認証表の変更）は `manual` になる。一覧外の操作や禁止語を含む合成migrationで失敗することもセルフテストする。
 - 新しいmigrationを足すときは `/sem-migration` の手順3aで台帳へ項目を足す。`auto` と書けるのは `python3 scripts/migration_class_lib.py <ID>` が `auto` を出す場合だけで、最初の `auto` は適用前バックアップの保持（[更新の流れの見直し](../runtime/MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 3.1）の後に限る（`storage-source-checks.py` が強制する）。
+
+## 日次ダイジェストの送信時刻（migration `AddDailyDigestHour`。T50）
+
+有効migrationは**50件**。既存の表 `ServiceSettings` へ列 `DailyDigestHourJst`（INTEGER NOT NULL・既定8・CHECK `CK_ServiceSettings_DailyDigestHourJst` で0〜23）を足しただけで、既存行は既定の8時（JST）になり、動作は変わらない（前例：`DeliveryRetentionDays`）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`）。分類台帳には `manual` で足した（`autoCandidate` は付けない）。
+
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 使い方：日次ダイジェストの作成（`DailyDigestPlanner`）が、周期ごとに `ServiceSettings.DailyDigestHourJst`（行がなければ8）を読み、その時刻以降に前日分を作る。送信予定（`Due`）は作成時点の設定で固定する。**変更する画面・APIはこの変更に含めない**（次のPR）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存行が8になること・範囲外の拒否・他の表の行とFKの不変）、`tests/Sem.Notification.Checks`（送信時刻を変えたときの対象日と送信予定）。実DBへの適用は未実施。

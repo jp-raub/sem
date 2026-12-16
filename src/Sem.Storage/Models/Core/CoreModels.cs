@@ -10,6 +10,8 @@ public sealed class ServiceSettings
     public long RowVersion { get; set; }
     // Retention days for finished delivery records (Push, business mail, daily digest): -1 unlimited, 0 keep none, n>=1 days. Deletion job is a later change.
     public int DeliveryRetentionDays { get; set; } = 90;
+    // 日次ダイジェスト（管理者向けメール）を送り始める時刻（JST、0〜23時）。既定は8時。全体管理者が変更できる（T50）。
+    public int DailyDigestHourJst { get; set; } = 8;
 }
 
 // 日次バックアップの実行時刻（唯一の行 Id=1。行なし＝既定の 03:30 JST・版0）。JST固定で、コンテナのTZに依存しない。
