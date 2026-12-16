@@ -38,6 +38,7 @@ await ImportChecks.RunLimitsAsync();
 await AuditChecks.RunAsync(h);
 await AuditChecks.RunLimitAsync(h);
 await GlobalAuditChecks.RunAsync(h);
+await PrivateLeakChecks.RunAsync(h);
 await RoleChecks.RunAsync();
 await SiteSettingsChecks.RunAsync();
 await ThemeChecks.RunAsync();
