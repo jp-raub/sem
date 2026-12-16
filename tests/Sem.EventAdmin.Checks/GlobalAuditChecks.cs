@@ -26,8 +26,8 @@ static class GlobalAuditChecks
                     Phases = [new EventPhase { Id = id + ":hidden", EventId = id, Kind = "Hidden", Name = "非表示", MaxPicks = 0, IsActive = true, SortOrder = 0 }],
                     Admins = [new EventAdmin { EventId = id, UserId = mgr, GrantedAt = "2026-01-01T00:00:00.000Z" }]
                 });
-            d.Audits.Add(new Audit { Id = "ga-a1", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E1, At = 1_800_000_100 });
-            d.Audits.Add(new Audit { Id = "ga-a2", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E2, At = 1_800_000_200 });
+            d.Audits.Add(new Audit { Id = "ga-a1", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E1, At = 4_100_000_100 });
+            d.Audits.Add(new Audit { Id = "ga-a2", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E2, At = 4_100_000_200 });
             await d.SaveChangesAsync();
         });
         var anon = h.NewClient();
