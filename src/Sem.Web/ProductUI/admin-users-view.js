@@ -237,7 +237,7 @@ window.SemAdminUsers=(()=>{
   if(site!==s||enterController!==controller||s.editing||dialog().open){if(site===s&&enterController===controller){enterController=null;s.entering=false;const again=$('#begin-site');if(again)again.disabled=false;}return;}
   enterController=null;s.entering=false;
   Object.assign(s,{editing:true,draft:toDraft(s.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';
-  Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
+  Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays),hour:String(s.ss.base.dailyDigestHourJst)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   Object.assign(s.mp,{draft:{enabled:s.mp.base.enabled},unknown:false,conflict:false,pending:null,confirming:false,confirmed:false});
   s.th=Object.assign(tfresh(),{base:themes,draft:tDraftOf(themes),personal});
   Object.assign(s.q,{draft:toQDraft(s.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
@@ -352,8 +352,8 @@ window.SemAdminUsers=(()=>{
   return [
    // サイト設定は最初（保存順：サイト設定→プリセット→プロフィールの追加設問→権限）。送るのは名前・説明だけ（trim後）。期待値は編集モードの読込時の版。
    {label:'サイト設定',st:s.ss,dirty:ssDirty,check:ssCheck,messages:SF,
-    build:()=>JSON.stringify({operationId:uuid(),expectedVersion:s.ss.base.version,...ssWire(s.ss.draft),...ssDaysWire()}),post:b=>postJson('/api/ui/site-settings',b),
-    apply:ssApply,onBlock:ssBlock,onField:ssField,focus:code=>code==='name'?'#site-name':code==='deliveryRetentionDays'?'#site-retention-days':'#site-subtitle',
+    build:()=>JSON.stringify({operationId:uuid(),expectedVersion:s.ss.base.version,...ssWire(s.ss.draft),...ssDaysWire(),...ssHourWire()}),post:b=>postJson('/api/ui/site-settings',b),
+    apply:ssApply,onBlock:ssBlock,onField:ssField,focus:code=>code==='name'?'#site-name':code==='deliveryRetentionDays'?'#site-retention-days':code==='dailyDigestHourJst'?'#site-digest-hour':'#site-subtitle',
     conflict:r=>r.json?.code==='siteVersion'?SF.siteVersion:null},
    // 任意通知のPush配信はサイト設定の直後（保存順：サイト設定→Push配信→テーマ→プリセット→…）。変更したときだけ送る。
    {label:'Push配信',st:s.mp,dirty:mpDirty,check:()=>'',messages:MF,
@@ -470,6 +470,7 @@ window.SemAdminUsers=(()=>{
  const SITE_TOAST='サイト名は必須です（60文字以内）。表示説明は80文字以内です。';
  const SF={
   name:'サイト名は必須です（60文字以内）。使えない文字（制御文字など）は入力できません。',description:'表示説明は80文字以内です。使えない文字（制御文字など）は入力できません。',
+  dailyDigestHourJst:'日次ダイジェストの送信時刻は、0〜23時の整数で選んでください。',
   deliveryRetentionDays:'送信記録の保持日数は、-1以上の整数で入力してください（-1＝無制限、0＝残さない）。',
   body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',
   siteVersion:'サイト設定は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。'
@@ -481,28 +482,32 @@ window.SemAdminUsers=(()=>{
  const ssDays=d=>{const t=String(d?.days??'').trim();if(!/^-?\d{1,12}$/.test(t))return null;const n=Number(t)+0;return n>=-1&&n<=DAYS_MAX?n:null;};
  const ssDaysDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&ssDays(t.draft)!==t.base.deliveryRetentionDays;};
  const ssDaysWire=()=>ssDaysDirty()?{deliveryRetentionDays:ssDays(site.ss.draft)}:{};
+ const ssHour=d=>{const t=String(d?.hour??'').trim();if(!/^\d{1,2}$/.test(t))return null;const n=Number(t);return n>=0&&n<=23?n:null;};
+ const ssHourDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&ssHour(t.draft)!==t.base.dailyDigestHourJst;};
+ const ssHourWire=()=>ssHourDirty()?{dailyDigestHourJst:ssHour(site.ss.draft)}:{};
  const ssRank=n=>n===-1?Infinity:n;
  const ssNeedsConfirm=()=>{const t=site?.ss,n=t?.draft?ssDays(t.draft):null;return n!==null&&!t.pending&&ssRank(n)<ssRank(t.base.deliveryRetentionDays);};
- const ssDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(t.draft.name.trim()!==t.base.name||t.draft.description.trim()!==t.base.description||ssDaysDirty());};
+ const ssDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(t.draft.name.trim()!==t.base.name||t.draft.description.trim()!==t.base.description||ssDaysDirty()||ssHourDirty());};
  // 保存前の事前検査（サーバーが最終判断）。項目別の問題。
  function ssProblems(d){
   const n=d.name.trim(),m=d.description.trim(),r={};
   if(n.length===0||points(n)>SITE_NAME_MAX||BADCHAR.test(n)||LONE.test(n))r.name=SF.name;
   if(points(m)>SITE_DESC_MAX||BADCHAR.test(m)||LONE.test(m))r.description=SF.description;
   if(ssDays(d)===null)r.deliveryRetentionDays=SF.deliveryRetentionDays;
+  if(ssHour(d)===null)r.dailyDigestHourJst=SF.dailyDigestHourJst;
   return r;
  }
- const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':p.deliveryRetentionDays?'deliveryRetentionDays':'';};
- function ssBlock(code){const t=site.ss;t.errors=ssProblems(t.draft);toast(code==='deliveryRetentionDays'?SF.deliveryRetentionDays:SITE_TOAST);}
- function ssField(code){if(code==='name'||code==='description'||code==='deliveryRetentionDays')site.ss.errors={[code]:SF[code]};}
+ const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':p.deliveryRetentionDays?'deliveryRetentionDays':p.dailyDigestHourJst?'dailyDigestHourJst':'';};
+ function ssBlock(code){const t=site.ss;t.errors=ssProblems(t.draft);toast(code==='deliveryRetentionDays'?SF.deliveryRetentionDays:code==='dailyDigestHourJst'?SF.dailyDigestHourJst:SITE_TOAST);}
+ function ssField(code){if(code==='name'||code==='description'||code==='deliveryRetentionDays'||code==='dailyDigestHourJst')site.ss.errors={[code]:SF[code]};}
  function toast(message){const t=$('#toast');if(!t)return;t.textContent=message;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>{t.style.display='none';},3000);}
  // 成功応答の検査：送った名前・説明と同じ値で、版が進んだ応答だけを受け入れる。違う形の200は結果不明として扱う。
  function ssApply(r){
   const t=site.ss;let sent;try{sent=JSON.parse(t.pending);}catch{return false;}
   const v=r.json;
-  if(!(r.status===200&&keys(v,'deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.deliveryRetentionDays<=DAYS_MAX&&(sent.deliveryRetentionDays===undefined||v.deliveryRetentionDays===sent.deliveryRetentionDays)&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
-  const saved={name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays};
-  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description,days:String(saved.deliveryRetentionDays)},pending:null,unknown:false,conflict:false,errors:{},confirming:false,confirmed:false});
+  if(!(r.status===200&&keys(v,'dailyDigestHourJst,deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.dailyDigestHourJst)&&v.dailyDigestHourJst>=0&&v.dailyDigestHourJst<=23&&(sent.dailyDigestHourJst===undefined||v.dailyDigestHourJst===sent.dailyDigestHourJst)&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.deliveryRetentionDays<=DAYS_MAX&&(sent.deliveryRetentionDays===undefined||v.deliveryRetentionDays===sent.deliveryRetentionDays)&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
+  const saved={name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays,dailyDigestHourJst:v.dailyDigestHourJst};
+  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description,days:String(saved.deliveryRetentionDays),hour:String(saved.dailyDigestHourJst)},pending:null,unknown:false,conflict:false,errors:{},confirming:false,confirmed:false});
   siteNotice='サイトの基本設定を保存しました。';previewFn?.({name:saved.name||SITE_DEFAULT,description:saved.description},saved);return true;
  }
  async function readSiteSettings(signal){
@@ -511,8 +516,8 @@ window.SemAdminUsers=(()=>{
   if(!r.ok)throw Error('site-settings');
   const t=await r.text();if(t.length>4096)throw Error('site-settings');
   const v=JSON.parse(t);
-  if(!keys(v,'deliveryRetentionDays,description,name,version')||!Number.isSafeInteger(v.deliveryRetentionDays)||v.deliveryRetentionDays<-1||v.deliveryRetentionDays>DAYS_MAX||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
-  return {name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays};
+  if(!keys(v,'dailyDigestHourJst,deliveryRetentionDays,description,name,version')||!Number.isSafeInteger(v.dailyDigestHourJst)||v.dailyDigestHourJst<0||v.dailyDigestHourJst>23||!Number.isSafeInteger(v.deliveryRetentionDays)||v.deliveryRetentionDays<-1||v.deliveryRetentionDays>DAYS_MAX||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
+  return {name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays,dailyDigestHourJst:v.dailyDigestHourJst};
  }
  // 下書きをヘッダーのブランドへ重ねる（サーバーへは送らない・保存しない）。編集中でなければ何もしない。
  function previewNow(confirmed){
@@ -526,9 +531,16 @@ window.SemAdminUsers=(()=>{
    const err=editing?t.errors[key]:'';
    return `<label data-field-extra="${esc(SITE_HELP[key])}" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status${required?' required':''}"${off?' hidden':''}>${required?'必須':'任意'}</span></span><span class="field-help" data-extra-text="${esc(SITE_HELP[key])}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><input id="${id}" name="${name}"${required?' required':''} maxlength="${max}" value="${esc(d[key])}" ${off?'disabled':''}${err?` aria-invalid="true" aria-describedby="site-error-${key}"`:''}>${err?`<span class="error tiny" id="site-error-${key}" data-site-error="${key}" role="alert">${esc(err)}</span>`:''}</label>`;
   };
-  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p>${retentionBlock(t,editing,lock,d,off)}</section>`;
+  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p>${digestBlock(t,editing,off,d)}${retentionBlock(t,editing,lock,d,off)}</section>`;
  }
  // 送信記録の保持日数。固定mockに無い欄なので、固定mockの骨格（見出し→form-grid→説明文）の後ろへ1つの塊（#site-retention）として足す。
+ // 日次ダイジェスト（管理者向けメール）の送信時刻。保持日数の塊（#site-retention。常に最後）の直前へ、同じ作りの塊（#site-digest）として足す。
+ function digestBlock(t,editing,off,d){
+  const {esc}=env,err=editing?t.errors.dailyDigestHourJst:'';
+  const val=editing&&d.hour!==undefined?d.hour:String(d.dailyDigestHourJst);
+  const opts=Array.from({length:24},(_,h)=>`<option value="${h}"${String(h)===val?' selected':''}>${h}時</option>`).join('');
+  return `<div id="site-digest"><div class="form-grid"><label><span class="compact-caption">日次ダイジェストの送信時刻（日本時間）</span><select id="site-digest-hour" name="DailyDigestHourJst" aria-describedby="site-digest-help${err?' site-error-dailyDigestHourJst':''}"${err?' aria-invalid="true"':''} ${off?'disabled':''}>${opts}</select>${err?`<span class="error tiny" id="site-error-dailyDigestHourJst" data-site-error="dailyDigestHourJst" role="alert">${esc(err)}</span>`:''}</label></div><p class="tiny muted" id="site-digest-help">管理者向けの日次ダイジェストメールを、前日分の集計としてこの時刻以降に送ります。既定は8時です。</p></div>`;
+ }
  function retentionBlock(t,editing,lock,d,off){
   const {esc}=env,err=editing?t.errors.deliveryRetentionDays:'';
   const confirm=editing&&t.confirming&&ssNeedsConfirm()?`<div class="notice" id="site-retention-confirm" role="alertdialog" aria-labelledby="site-retention-confirm-text"><p id="site-retention-confirm-text">${esc(SITE_RET_CONFIRM)}</p><div class="actions"><button type="button" id="site-retention-confirm-ok" class="primary" ${lock?'disabled':''}>減らして保存</button><button type="button" id="site-retention-confirm-cancel" ${lock?'disabled':''}>戻る</button></div></div>`:'';
@@ -555,6 +567,13 @@ window.SemAdminUsers=(()=>{
   };
   name.oninput=input('name');desc.oninput=input('description');
   const days=$('#site-retention-days'),ok=$('#site-retention-confirm-ok'),no=$('#site-retention-confirm-cancel');
+  const hourSel=$('#site-digest-hour');
+  if(hourSel)hourSel.onchange=()=>{
+   const t=site.ss;if(!site.editing||locked()||!t.draft)return;
+   t.draft.hour=hourSel.value;
+   if(t.errors.dailyDigestHourJst){delete t.errors.dailyDigestHourJst;$('#site-error-dailyDigestHourJst')?.remove();hourSel.removeAttribute('aria-invalid');}
+   paintBar();
+  };
   if(days)days.oninput=()=>{
    const t=site.ss;if(!site.editing||locked()||!t.draft)return;
    t.draft.days=days.value;t.confirming=false;t.confirmed=false;
@@ -575,7 +594,7 @@ window.SemAdminUsers=(()=>{
   }
   if(site!==s||!s.editing)return;
   const t=s.ss,b=t.base,d=t.draft;
-  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description,days:d.days===String(b.deliveryRetentionDays)?String(latest.deliveryRetentionDays):d.days},conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
+  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description,days:d.days===String(b.deliveryRetentionDays)?String(latest.deliveryRetentionDays):d.days,hour:d.hour===String(b.dailyDigestHourJst)?String(latest.dailyDigestHourJst):d.hour},conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   Object.assign(s,{busy:false,note:{text:'最新のサイト設定を読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
   sync('#site-name');previewNow(latest);
  }

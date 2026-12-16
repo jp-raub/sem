@@ -27,6 +27,7 @@ static class SiteSettingsChecks
     {
         await RunMainAsync();
         await RunRetentionAsync();
+        await RunDigestHourAsync();
         await RunRollbackAsync();
         await RunLimitsAsync();
     }
@@ -88,7 +89,7 @@ static class SiteSettingsChecks
         var e0 = (await ca.Get(Editor)); var p0 = await cg.Get(Site);
         Check(e0.Code == 200 && Str(e0.Json(), "name") == "SESSION ROOM" && Str(e0.Json(), "description") == "" && Ver(e0.Json()) == 0, "行なしでSiteStatesもなければ \"SESSION ROOM\"・説明は空・版0");
         Check(p0.Code == 200 && Str(p0.Json(), "name") == "SESSION ROOM" && p0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["description", "name"]), "公開用はname・descriptionだけ（版を返さない）");
-        Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["deliveryRetentionDays", "description", "name", "version"]) && e0.Json().GetProperty("deliveryRetentionDays").GetInt32() == 90, "編集用のキーはdeliveryRetentionDays（既定90）・name・description・version");
+        Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["dailyDigestHourJst", "deliveryRetentionDays", "description", "name", "version"]) && e0.Json().GetProperty("deliveryRetentionDays").GetInt32() == 90 && e0.Json().GetProperty("dailyDigestHourJst").GetInt32() == 8, "編集用のキーはdailyDigestHourJst（既定8）・deliveryRetentionDays（既定90）・name・description・version");
         await h.Db(async d => { d.SiteStates.Add(new SiteState { Id = 1, Name = "合成旧サイト名" }); await d.SaveChangesAsync(); });
         var e1 = await ca.Get(Editor);
         Check(Str(e1.Json(), "name") == "合成旧サイト名" && Ver(e1.Json()) == 0 && Str((await cg.Get(Site)).Json(), "name") == "合成旧サイト名", "行なしならSiteStatesの名前（版0・説明は空）");
@@ -272,6 +273,52 @@ static class SiteSettingsChecks
         var text = string.Join("\n", retentionRows.Select(x => x.Id + "|" + x.ActorId + "|" + x.Action + "|" + x.EntityId + "|" + x.At));
         Check(retentionRows.Count == 5 && retentionRows.All(x => x.EntityId == "site" && x.ActorId == admin.Id && x.Id.StartsWith("ssr:") && !x.Id.StartsWith("sst:")) && !text.Contains("2147483647"), "DeliveryRetentionChanged は EntityId=site・Idは ssr: で、値を含まない（5回の変更）");
         Check(rows.Count(x => x.Action == "SiteSettingsUpdated") == (int)Ver((await ca.Get(Editor)).Json()), "SiteSettingsUpdated は保存の数（版）と一致");
+    }
+
+    // 日次ダイジェストの送信時刻（dailyDigestHourJst。T50）。権限・範囲・型・旧本文互換・値変更時のみの監査（値は書かない）・公開GETに出ない。
+    static async Task RunDigestHourAsync()
+    {
+        await using var h = await Harness.StartAsync();
+        var admin = await RoleChecks.Admin(h, "sh-admin"); var general = await h.SeedUser("sh-general");
+        var (ca, _) = await h.Login(admin); var (cg, _) = await h.Login(general);
+        var anon = h.NewClient();
+        Dictionary<string, object?> R(long expected, object? hour, string? op = null) { var r = Req(expected, "送信時刻検査", "", op); r["dailyDigestHourJst"] = hour; return r; }
+        static int Hour(Resp r) => r.Json().GetProperty("dailyDigestHourJst").GetInt32();
+        async Task<int> Stored() => await h.Db(d => d.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.DailyDigestHourJst).SingleAsync());
+        async Task<List<string>> HourAudits() => await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "DailyDigestHourChanged").Select(x => x.Id).ToListAsync());
+
+        var snapshot = await RoleChecks.All(h);
+        Check((await anon.Post(Save, R(0, 9))).Code == 401 && (await cg.Post(Save, R(0, 9))).Code == 403 && (await cg.Post(Save, R(0, "x"))).Code == 403, "未認証401・一般403（送信時刻の入力検査より先）");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "権限で拒否したら何も書かない");
+
+        var bad = new (string Label, string Json)[] { ("-1", "-1"), ("24", "24"), ("小数", "9.5"), ("小数の整数値", "9.0"), ("指数", "1e1"), ("文字列", "\"9\""), ("null", "null"), ("真偽", "true") };
+        foreach (var (label, json) in bad)
+        {
+            var r = await ca.Send(HttpMethod.Post, Save, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"name\":\"送信時刻検査\",\"description\":\"\",\"dailyDigestHourJst\":" + json + "}");
+            Check(r.Code == 400 && Code(r) == "dailyDigestHourJst" && (json.Length < 3 || !r.Body.Contains(json.Trim('"'))), $"送信時刻 {label} は400 dailyDigestHourJst（入力を反響しない）。実際：{r.Code}");
+        }
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "不正な送信時刻では何も書かない");
+
+        // 旧本文（項目なし）：行なしは既定8でINSERT。送信時刻の監査は出ない。
+        var legacy = await ca.Post(Save, Req(0, "送信時刻検査", ""));
+        Check(legacy.Code == 200 && Hour(legacy) == 8 && await Stored() == 8 && (await HourAudits()).Count == 0, "旧本文（項目なし）は既定8のまま・送信時刻の監査なし");
+        var first = await ca.Post(Save, R(1, 9));
+        Check(first.Code == 200 && Hour(first) == 9 && await Stored() == 9 && (await HourAudits()).Count == 1, "9時に変えると保存され、DailyDigestHourChanged が1件");
+        var same = await ca.Post(Save, R(2, 9));
+        Check(same.Code == 200 && Hour(same) == 9 && (await HourAudits()).Count == 1, "同じ値なら版は進むが DailyDigestHourChanged は増えない");
+        var keep = await ca.Post(Save, Req(3, "送信時刻検査", ""));
+        Check(keep.Code == 200 && Hour(keep) == 9 && await Stored() == 9, "項目のない本文は現在値（9）を保つ");
+        foreach (var v in new[] { 0, 23, 8 })
+        {
+            var cur = Ver((await ca.Get(Editor)).Json());
+            var r = await ca.Post(Save, R(cur, v));
+            Check(r.Code == 200 && Hour(r) == v && await Stored() == v, $"送信時刻 {v} を保存できる");
+        }
+        Check((await HourAudits()).Count == 4, "値が変わった回数（9,0,23,8）だけ DailyDigestHourChanged");
+        var editor = await ca.Get(Editor); var pub = await ca.Get("/api/ui/site");
+        Check(editor.Code == 200 && Hour(editor) == 8 && !pub.Body.Contains("Digest"), "編集用GETに出て、公開のサイト情報には出ない");
+        var audits = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "DailyDigestHourChanged").ToListAsync());
+        Check(audits.All(x => x.EntityId == "site" && x.ActorId == admin.Id && x.Id.StartsWith("ssh:") && !x.Id.StartsWith("sst:") && x.Detail is null), "監査は操作の事実だけ（値は書かない）");
     }
 
     // 途中失敗の巻き戻し（トリガー注入）。行なし（INSERT）と行あり（UPDATE）の両方。
