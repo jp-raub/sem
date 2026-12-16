@@ -343,7 +343,12 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
                 var other => new(SnapshotStatus.Failed, other is "verify" or "space" or "copy" or "mark" or "remnant-limit" ? other : "failed"),
             };
         }
-        catch (Exception e) when (e is SqliteException or InvalidOperationException or IOException or JsonException or DbUpdateException) { return new(SnapshotStatus.Failed, "failed"); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // 想定外（UnauthorizedAccessException など）も固定語の失敗に丸める。例外本文・パスはログへ出さない（段階だけを標準エラーへ）。
+            Console.Error.WriteLine("SEM_EVENT_ROLLBACK_FAILED stage=service");
+            return new(SnapshotStatus.Failed, "failed");
+        }
     }
 
     /// <summary>ロールバックの影響プレビュー。何も保存しない（ファイル・DB・監査を書かない）。別イベントの snapshotId・存在しないIDは <c>NotFound</c>。</summary>

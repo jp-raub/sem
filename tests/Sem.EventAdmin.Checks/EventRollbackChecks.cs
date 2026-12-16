@@ -111,7 +111,7 @@ static class EventRollbackChecks
                 Check(live[t].TryGetValue(key, out var lrow), $"{label}：{t} にスナップショットの行がある（{key[..Math.Min(40, key.Length)]}）");
                 foreach (var (col, value) in srow)
                 {
-                    if (col == version || t == "EventPushRules" && col is "ArmedAt" or "ArmedProgressVersion") continue;
+                    if (col == version || t == "EventPushRules" && col is "ArmedAt" or "ArmedProgressVersion" || t == "SessionEvents" && col is "HasEverRegistrationPhase" or "ImportHistoryKnown") continue; // 一度 true になった値は戻さない（D2）
                     Check(lrow![col] == value, $"{label}：{t}.{col} がスナップショットと一致");
                 }
                 if (version is not null)
@@ -143,59 +143,59 @@ static class EventRollbackChecks
     static string Q(string s) => "'" + s.Replace("'", "''") + "'";
 
     // E1 の対象表の内容を、状態 S0（スナップショットの時点）または S1（その後の変更後）へ作り直す。SessionEvents 以外は全削除→全挿入（子→親の順）。
-    static async Task Apply(Ctx x, bool changed)
+    static async Task Apply(Ctx x, bool changed, string ev = E1, string p = "rb-")
     {
         var u = x.U.Select(s => s.Id).ToArray(); // u1..u7
-        var h = x.H; var e = Q(E1);
+        var h = x.H; var e = Q(ev);
         var stmts = new List<string>
         {
             $"DELETE FROM EventQuestionAnswers WHERE QuestionId IN (SELECT Id FROM EventQuestions WHERE EventId={e})", $"DELETE FROM EventQuestions WHERE EventId={e}",
             $"DELETE FROM EventShorteningPolicies WHERE EventId={e}", $"DELETE FROM SongParts WHERE EventId={e}", $"DELETE FROM TimeParts WHERE EventId={e}", $"DELETE FROM Songs WHERE EventId={e}",
             $"DELETE FROM EventPartDefinitions WHERE EventId={e}", $"DELETE FROM EventSpectators WHERE EventId={e}", $"DELETE FROM EventParticipantStates WHERE EventId={e}", $"DELETE FROM EventComments WHERE EventId={e}",
-            $"DELETE FROM EventPushRules WHERE EventId={e}", $"DELETE FROM EventHeaderImages WHERE EventId={e}", $"DELETE FROM EventThemePreferences WHERE EventId={e}", $"DELETE FROM Phases WHERE EventId={e} AND Id <> {Q(E1 + ":hidden")}",
-            $"UPDATE SessionEvents SET Title={Q(changed ? "変更後のタイトル" : "元のタイトル")}, Location={Q(changed ? "変更後の会場" : "合成会場")}, RowVersion={(changed ? 5 : 1)} WHERE Id={e}",
-            $"UPDATE Phases SET IsActive={(changed ? 0 : 1)} WHERE Id={Q(E1 + ":hidden")}",
-            $"INSERT INTO Phases (Id,EventId,Kind,Name,MaxPicks,IsActive,SortOrder) VALUES ({Q(E1 + ":c1")},{e},'Custom','募集',3,{(changed ? 1 : 0)},1)",
-            $"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('rb-d1',{e},{Q(changed ? "ギター改" : "ギター")},{Q(changed ? "ぎたーかい" : "ぎたー")},'Play',1)",
-            $"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('rb-d2',{e},'ドラム','どらむ','Play',2)",
-            $"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder,DeletedAt) VALUES ('rb-d4',{e},'予備','よび','Play',4,{(changed ? Q("2026-10-05T00:00:00.000Z") : "NULL")})",
-            $"INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('rb-s1',{e},{Q(changed ? "曲一改" : "曲一")},'合成',270,1)",
-            $"INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('rb-s2',{e},'曲二','合成',270,2)",
-            $"INSERT INTO TimeParts (Id,EventId,Kind,Name,DurationSeconds,SortOrder) VALUES ('rb-t1',{e},'Transition',{Q(changed ? "転換改" : "転換")},60,1)",
-            $"INSERT INTO EventShorteningPolicies (EventId,PartId,Scope,AllowPrep,MinPrepSeconds,AllowDuration,MinDurationSeconds) VALUES ({e},'rb-t1','Plan',0,0,1,{(changed ? 45 : 30)})",
-            $"INSERT INTO EventQuestions (Id,EventId,Text,Type,Required,Disabled,Public,PublicText,SortOrder) VALUES ('rb-q1',{e},'参加できますか','YesNo',0,0,0,0,1)",
-            $"INSERT INTO EventQuestionAnswers (QuestionId,UserId,Value,UpdatedAt) VALUES ('rb-q1',{Q(u[0])},{Q(changed ? "NO" : "YES")},'2026-10-02T00:00:00.000Z')",
+            $"DELETE FROM EventPushRules WHERE EventId={e}", $"DELETE FROM EventHeaderImages WHERE EventId={e}", $"DELETE FROM EventThemePreferences WHERE EventId={e}", $"DELETE FROM Phases WHERE EventId={e} AND Id <> {Q(ev + ":hidden")}",
+            $"UPDATE SessionEvents SET Title={Q(changed ? "変更後のタイトル" : "元のタイトル")}, Location={Q(changed ? "変更後の会場" : "合成会場")}, RowVersion={(changed ? 5 : 1)}, HasEverRegistrationPhase={(changed ? 1 : 0)}, ImportHistoryKnown={(changed ? 1 : 0)} WHERE Id={e}",
+            $"UPDATE Phases SET IsActive={(changed ? 0 : 1)} WHERE Id={Q(ev + ":hidden")}",
+            $"INSERT INTO Phases (Id,EventId,Kind,Name,MaxPicks,IsActive,SortOrder) VALUES ({Q(ev + ":c1")},{e},'Custom','募集',3,{(changed ? 1 : 0)},1)",
+            $"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('{p}d1',{e},{Q(changed ? "ギター改" : "ギター")},{Q(changed ? "ぎたーかい" : "ぎたー")},'Play',1)",
+            $"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('{p}d2',{e},'ドラム','どらむ','Play',2)",
+            $"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder,DeletedAt) VALUES ('{p}d4',{e},'予備','よび','Play',4,{(changed ? Q("2026-10-05T00:00:00.000Z") : "NULL")})",
+            $"INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('{p}s1',{e},{Q(changed ? "曲一改" : "曲一")},'合成',270,1)",
+            $"INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('{p}s2',{e},'曲二','合成',270,2)",
+            $"INSERT INTO TimeParts (Id,EventId,Kind,Name,DurationSeconds,SortOrder) VALUES ('{p}t1',{e},'Transition',{Q(changed ? "転換改" : "転換")},60,1)",
+            $"INSERT INTO EventShorteningPolicies (EventId,PartId,Scope,AllowPrep,MinPrepSeconds,AllowDuration,MinDurationSeconds) VALUES ({e},'{p}t1','Plan',0,0,1,{(changed ? 45 : 30)})",
+            $"INSERT INTO EventQuestions (Id,EventId,Text,Type,Required,Disabled,Public,PublicText,SortOrder) VALUES ('{p}q1',{e},'参加できますか','YesNo',0,0,0,0,1)",
+            $"INSERT INTO EventQuestionAnswers (QuestionId,UserId,Value,UpdatedAt) VALUES ('{p}q1',{Q(u[0])},{Q(changed ? "NO" : "YES")},'2026-10-02T00:00:00.000Z')",
             $"INSERT INTO EventSpectators (EventId,UserId,RegisteredAt,RegisteredBy) VALUES ({e},{Q(u[changed ? 6 : 2])},'2026-10-01T00:00:00.000Z',{Q(u[changed ? 6 : 2])})",
             $"INSERT INTO EventSpectators (EventId,UserId,RegisteredAt,RegisteredBy) VALUES ({e},{Q(u[5])},'2026-10-01T00:00:00.000Z',{Q(u[5])})",
             $"INSERT INTO EventParticipantStates (EventId,UserId,RowVersion) VALUES ({e},{Q(u[0])},{(changed ? 7 : 1)})",
-            $"INSERT INTO EventComments (Id,EventId,UserId,Body,CreatedAt) VALUES ('rb-c1',{e},{Q(u[0])},{Q("最初のコメント " + Sentinel)},'2026-10-02T00:00:00.000Z')",
+            $"INSERT INTO EventComments (Id,EventId,UserId,Body,CreatedAt) VALUES ('{p}c1',{e},{Q(u[0])},{Q("最初のコメント " + Sentinel)},'2026-10-02T00:00:00.000Z')",
             $"INSERT INTO EventPushRules (EventId,Kind,Enabled,Version,ArmedAt,ArmedProgressVersion,ChangedAt) VALUES ({e},'OpeningReminder',{(changed ? 0 : 1)},{(changed ? 3 : 2)},{(changed ? "NULL" : "100")},{(changed ? "NULL" : "0")},50)",
             $"INSERT INTO EventPushRules (EventId,Kind,Enabled,Version,ArmedAt,ArmedProgressVersion,ChangedAt) VALUES ({e},'SongPreparation',0,{(changed ? 5 : 1)},NULL,NULL,50)",
             $"INSERT INTO EventHeaderImages (EventId,Data,Width,Height) VALUES ({e},x'89504e470d0a1a0a{(changed ? "ff" : "00")}',10,10)",
             $"INSERT INTO EventThemePreferences (EventId,ThemeId,Mode,RowVersion) VALUES ({e},{Q(x.ThemeId)},{(changed ? 2 : 1)},{(changed ? 6 : 2)})",
         };
         // 演奏枠（参加登録）。S0：u1=p1, u2=p2, 空き=p3, u5=p4。S1：p1 は空き（u1 の登録が消えている）、p3 は u4、p5（余剰の曲 s3）は u4。
-        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('rb-p1',{e},'rb-s1','rb-d1',{(changed ? "NULL" : Q(u[0]))},{(changed ? "NULL" : Q(E1 + ":hidden"))},{(changed ? 3 : 1)})");
-        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('rb-p2',{e},'rb-s1','rb-d2',{Q(u[1])},{Q(E1 + ":hidden")},1)");
-        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('rb-p3',{e},'rb-s2','rb-d1',{(changed ? Q(u[3]) : "NULL")},{(changed ? Q(E1 + ":hidden") : "NULL")},1)");
-        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('rb-p4',{e},'rb-s2','rb-d2',{Q(u[4])},{Q(E1 + ":hidden")},1)");
+        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('{p}p1',{e},'{p}s1','{p}d1',{(changed ? "NULL" : Q(u[0]))},{(changed ? "NULL" : Q(ev + ":hidden"))},{(changed ? 3 : 1)})");
+        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('{p}p2',{e},'{p}s1','{p}d2',{Q(u[1])},{Q(ev + ":hidden")},1)");
+        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('{p}p3',{e},'{p}s2','{p}d1',{(changed ? Q(u[3]) : "NULL")},{(changed ? Q(ev + ":hidden") : "NULL")},1)");
+        stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('{p}p4',{e},'{p}s2','{p}d2',{Q(u[4])},{Q(ev + ":hidden")},1)");
         if (changed)
         {
-            stmts.Add($"INSERT INTO Phases (Id,EventId,Kind,Name,MaxPicks,IsActive,SortOrder) VALUES ({Q(E1 + ":c2")},{e},'Custom','余剰のフェーズ',2,0,5)");
-            stmts.Add($"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('rb-d3',{e},'余剰のパート','よじょう','Play',3)");
-            stmts.Add($"INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('rb-s3',{e},'余剰の曲','合成',270,3)");
-            stmts.Add($"INSERT INTO TimeParts (Id,EventId,Kind,Name,DurationSeconds,SortOrder) VALUES ('rb-t2',{e},'Transition','余剰の転換',30,2)");
-            stmts.Add($"INSERT INTO EventShorteningPolicies (EventId,PartId,Scope,AllowPrep,MinPrepSeconds,AllowDuration,MinDurationSeconds) VALUES ({e},'rb-t1','Live',0,0,1,10)");
-            stmts.Add($"INSERT INTO EventQuestions (Id,EventId,Text,Type,Required,Disabled,Public,PublicText,SortOrder) VALUES ('rb-q2',{e},'余剰の設問','YesNo',0,0,0,0,2)");
-            stmts.Add($"INSERT INTO EventQuestionAnswers (QuestionId,UserId,Value,UpdatedAt) VALUES ('rb-q2',{Q(u[0])},'YES','2026-10-03T00:00:00.000Z')");
-            stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('rb-p5',{e},'rb-s3','rb-d1',{Q(u[3])},{Q(E1 + ":hidden")},1)");
+            stmts.Add($"INSERT INTO Phases (Id,EventId,Kind,Name,MaxPicks,IsActive,SortOrder) VALUES ({Q(ev + ":c2")},{e},'Custom','余剰のフェーズ',2,0,5)");
+            stmts.Add($"INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('{p}d3',{e},'余剰のパート','よじょう','Play',3)");
+            stmts.Add($"INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('{p}s3',{e},'余剰の曲','合成',270,3)");
+            stmts.Add($"INSERT INTO TimeParts (Id,EventId,Kind,Name,DurationSeconds,SortOrder) VALUES ('{p}t2',{e},'Transition','余剰の転換',30,2)");
+            stmts.Add($"INSERT INTO EventShorteningPolicies (EventId,PartId,Scope,AllowPrep,MinPrepSeconds,AllowDuration,MinDurationSeconds) VALUES ({e},'{p}t1','Live',0,0,1,10)");
+            stmts.Add($"INSERT INTO EventQuestions (Id,EventId,Text,Type,Required,Disabled,Public,PublicText,SortOrder) VALUES ('{p}q2',{e},'余剰の設問','YesNo',0,0,0,0,2)");
+            stmts.Add($"INSERT INTO EventQuestionAnswers (QuestionId,UserId,Value,UpdatedAt) VALUES ('{p}q2',{Q(u[0])},'YES','2026-10-03T00:00:00.000Z')");
+            stmts.Add($"INSERT INTO SongParts (Id,EventId,SongId,PartDefinitionId,AssignedUserId,PhaseId,RowVersion) VALUES ('{p}p5',{e},'{p}s3','{p}d1',{Q(u[3])},{Q(ev + ":hidden")},1)");
             stmts.Add($"INSERT INTO EventParticipantStates (EventId,UserId,RowVersion) VALUES ({e},{Q(u[3])},1)");
-            stmts.Add($"INSERT INTO EventComments (Id,EventId,UserId,Body,CreatedAt) VALUES ('rb-c2',{e},{Q(u[1])},'余剰のコメント','2026-10-04T00:00:00.000Z')");
+            stmts.Add($"INSERT INTO EventComments (Id,EventId,UserId,Body,CreatedAt) VALUES ('{p}c2',{e},{Q(u[1])},'余剰のコメント','2026-10-04T00:00:00.000Z')");
         }
         else
         {
             stmts.Add($"INSERT INTO EventParticipantStates (EventId,UserId,RowVersion) VALUES ({e},{Q(u[1])},1)");
-            stmts.Add($"INSERT INTO EventComments (Id,EventId,UserId,Body,CreatedAt) VALUES ('rb-c3',{e},{Q(u[1])},'あとで消えるコメント','2026-10-02T00:00:00.000Z')");
+            stmts.Add($"INSERT INTO EventComments (Id,EventId,UserId,Body,CreatedAt) VALUES ('{p}c3',{e},{Q(u[1])},'あとで消えるコメント','2026-10-02T00:00:00.000Z')");
         }
         await Sql(h, [.. stmts]);
     }
@@ -339,8 +339,10 @@ static class EventRollbackChecks
             await Apply(x, false);
             var anon = h.NewClient();
             // 他イベント E2（受付・進行の記録は別イベント。ロールバックの対象外であり、E1 のロールバックで一切変わらない）。
-            await Sql(h, "INSERT INTO Songs (Id,EventId,Title,Artist,PerformanceSeconds,SortOrder) VALUES ('rb-s9','rb-e2','他イベントの曲','合成',270,1)",
-                $"INSERT INTO EventProgressStates (EventId,RowVersion,SourceVersion,PlanJson,CreatedAt) VALUES ('rb-e1',3,1,'{{}}','2026-10-01T00:00:00.000Z')");
+            await Apply(x, true, E2, "r2-"); // E2 には対象15表すべての行を入れる（E1 のロールバックの DELETE／UPSERT が範囲外へ及ばないことの検査。T1）
+            var e2Rows = Load(h.DbPath, E2);
+            Check(e2Rows.All(t => t.Value.Count > 0) && e2Rows.Count == 15, "（前提）E2 に対象15表すべての行がある。空の表：" + string.Join(",", e2Rows.Where(t => t.Value.Count == 0).Select(t => t.Key)));
+            await Sql(h, $"INSERT INTO EventProgressStates (EventId,RowVersion,SourceVersion,PlanJson,CreatedAt) VALUES ('rb-e1',3,1,'{{}}','2026-10-01T00:00:00.000Z')");
             var snapA = await TakeSnapshot(x, E1);
             Check(snapA.Length == 32, "（前提）基準点のスナップショットを取得した");
 
@@ -534,6 +536,55 @@ static class EventRollbackChecks
             Check(Canon(Load(h.DbPath, E1)) == Canon(prevState), "（前提）S1 に戻した");
             pv = await Preview(x, E1, snapA);
 
+            // ---- トランザクション内の再確認（T2）：サービス側の事前照合の後に状況を作り、トランザクション内の判定だけが捕まえる -------------------------------------------
+            // (a) 受付の記録（Q30=C）：事前照合の後（before-begin）に入れる → 409 reception-exists。
+            x.Hook.OnStage = async st => { if (st == "before-begin") await Exec(h, $"INSERT INTO EventReceptions (Id,EventId,UserId,At,ActorId,Method,Note) VALUES ('rb-rc3','rb-e1',{Q(x.U[0].Id)},'2026-10-05T00:00:00.000Z',{Q(x.Manager.Id)},'Manual','')"); };
+            var recTx = await Rb(x, x.Ca, x.Admin, E1, pv);
+            x.Hook.OnStage = null;
+            await Sql(h, "DELETE FROM EventReceptions WHERE Id='rb-rc3'");
+            Check(recTx.Code == 409 && Code(recTx) == "reception-exists" && Canon(Load(h.DbPath, E1)) == Canon(prevState) && await OpCount(h) == 0, "(a) トランザクション内の受付の再確認：409 reception-exists・何も変わらない。実際：" + recTx.Code + " " + recTx.Body);
+            // (b) 冪等の再照合（17-2）：同じ operationId の完了済み記録が、サービスの事前照合の後に現れる。同じ内容は保存済みの結果（replayed:true）、内容違いは409 operationId。
+            static string Sha(string v) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(v)));
+            async Task<Resp> Injected(string requestHash)
+            {
+                var opB = Op(); const string reasonB = "冪等の再照合の検査";
+                var keyB = "erb:" + Sha(JsonSerializer.Serialize(new[] { x.Admin.Id, E1, opB }));
+                var ownHash = Sha(JsonSerializer.Serialize(new object[] { snapA, pv.Fingerprint, reasonB, pv.Checks.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => new[] { c.Key, c.Hash }).ToArray() }));
+                x.Hook.OnStage = async st =>
+                {
+                    if (st == "before-begin")
+                        await Exec(h, "INSERT INTO EventRollbackOperations (Id,EventId,ActorId,RequestHash,SnapshotId,SnapshotKind,SnapshotAt,PreRollbackSnapshotId,PreRollbackAt,PreviewFingerprint,Reason,AffectedUsers,NotificationState,AcceptedAt,ResultJson) " +
+                            $"VALUES ({Q(keyB)},'rb-e1',{Q(x.Admin.Id)},{Q(requestHash == "" ? ownHash : requestHash)},{Q(snapA)},'manual',1,{Q(new string('f', 32))},1,{Q(pv.Fingerprint)},'事前の記録',99,'Unconnected',1234," +
+                            "'{\"counts\":{\"users\":99,\"answersChangedUsers\":0,\"commentsAdded\":0,\"commentsRemoved\":0,\"commentsChanged\":0,\"songsAdded\":0,\"songsRemoved\":0},\"tables\":{}}')");
+                };
+                var r = await Rb(x, x.Ca, x.Admin, E1, pv, op: opB, reason: reasonB);
+                x.Hook.OnStage = null;
+                return r;
+            }
+            var idemSame = await Injected("");
+            var idemJ = idemSame.Json();
+            Check(idemSame.Code == 200 && idemJ.GetProperty("replayed").GetBoolean() && idemJ.GetProperty("rollback").GetProperty("affectedUsers").GetInt32() == 99 && idemJ.GetProperty("rollback").GetProperty("at").GetInt64() == 1234 &&
+                  Canon(Load(h.DbPath, E1)) == Canon(prevState) && await OpCount(h) == 1 && !await h.Db(d => d.Audits.AnyAsync(a => a.Action == "EventRolledBack")),
+                "(b) トランザクション内の冪等の再照合（同じ内容）：200 replayed:true・保存済みの値（99人・at=1234）・何も変えない。実際：" + idemSame.Code + " " + idemSame.Body);
+            await Sql(h, "DELETE FROM EventRollbackOperations");
+            var idemOther = await Injected(new string('e', 64));
+            Check(idemOther.Code == 409 && Code(idemOther) == "operationId" && Canon(Load(h.DbPath, E1)) == Canon(prevState) && await OpCount(h) == 1, "(b) トランザクション内の冪等の再照合（内容違い）：409 operationId・何も変えない。実際：" + idemOther.Code + " " + idemOther.Body);
+            await Sql(h, "DELETE FROM EventRollbackOperations");
+            // (c) 退避と稼働中DBの照合（17-4）：退避の読み取り中だけ稼働中の状態が違い、トランザクションの時点では元に戻っている。
+            //     （17-3 の指紋は現在の状態が元どおりなので一致し、退避だけが違う＝17-4 だけが捕まえる）。
+            x.Hook.OnStage = async st =>
+            {
+                if (st == "prerb-copy") await Exec(h, $"UPDATE SongParts SET AssignedUserId={Q(x.U[4].Id)} WHERE Id='rb-p3'");
+                if (st == "prerb-written") await Exec(h, $"UPDATE SongParts SET AssignedUserId={Q(x.U[3].Id)} WHERE Id='rb-p3'");
+            };
+            var preFp = await Rb(x, x.Ca, x.Admin, E1, pv);
+            x.Hook.OnStage = null;
+            Check(preFp.Code == 409 && Code(preFp) == "changed" && Canon(Load(h.DbPath, E1)) == Canon(prevState) && await OpCount(h) == 0, "(c) 退避が今の状態と違えば409 changed（17-4）・何も変えない。実際：" + preFp.Code + " " + preFp.Body);
+            // D1：範囲外の既存の不整合（FK違反）があっても、ロールバックは止まらない（foreign_key_check は対象表と操作記録だけ）。
+            await Exec(h, $"PRAGMA foreign_keys=OFF; INSERT INTO PartStartPreferences (EventId,UserId,PartId,Enabled,Version,ChangedAt) VALUES ('no-such-event',{Q(x.U[0].Id)},'x',0,1,1)");
+            Check(await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM PartStartPreferences WHERE EventId = 'no-such-event'").SingleAsync()) == 1, "（前提）範囲外の不整合な行を入れた");
+            preBase = Dirs(x.Root, BackupNames.EventPreRollback).Length;
+
             // ---- 成功 ------------------------------------------------------------------------------------------------------------------------------
             var tablesBefore = await RoleChecks.All(h);
             var ticketsBefore = await h.Db(d => d.EmailTickets.CountAsync());
@@ -561,6 +612,9 @@ static class EventRollbackChecks
             // E-1：戻した後の15表がスナップショットと一致。E-6：版。E-7：EventPushRules。
             AssertRestored(h, EventSnapshotStore.Find(x.Root, E1, snapA)!.FilePath, E1, prevState, "ロールバック後");
             var after = Load(h.DbPath, E1);
+            Check(after["SessionEvents"].Values.Single()["HasEverRegistrationPhase"] == "I1" && after["SessionEvents"].Values.Single()["ImportHistoryKnown"] == "I1" &&
+                  Load(EventSnapshotStore.Find(x.Root, E1, snapA)!.FilePath, null)["SessionEvents"].Values.Single()["HasEverRegistrationPhase"] == "I0", "D2：一度 true になった HasEverRegistrationPhase・ImportHistoryKnown は、スナップショットが false でも true のまま残る");
+            Check(await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM PartStartPreferences WHERE EventId = 'no-such-event'").SingleAsync()) == 1, "D1：範囲外の不整合な行があっても成功し、その行には触れない");
             var rules = after["EventPushRules"];
             Check(rules.Values.All(r => r["Enabled"] != "I0" || r["ArmedAt"] == "NULL" && r["ArmedProgressVersion"] == "NULL"), "無効の行は ArmedAt・ArmedProgressVersion が空");
             var nowSec = h.Clock.Now.ToUnixTimeSeconds();
@@ -653,8 +707,9 @@ static class EventRollbackChecks
             Task<Resp> Fire2(string cred) => x.Ca.Post(RbRoute(E1), new Dictionary<string, object?> { ["operationId"] = sameOp, ["snapshotId"] = snapA, ["previewFingerprint"] = pvD.Fingerprint, ["reason"] = "並行（同じ操作）", ["checks"] = CheckObjects(pvD.Checks), ["credential"] = cred });
             var same = await Task.WhenAll(Fire2(cr1), Fire2(cr2));
             foreach (var r in same) Bodies.Add(r.Body);
-            Check(await OpCount(h) == opsD + 1 && same.Any(r => r.Code == 200 && !r.Json().GetProperty("replayed").GetBoolean()) && same.All(r => r.Code == 200 || r.Code == 409 || r.Code == 400),
+            Check(await OpCount(h) == opsD + 1 && same.Count(r => r.Code == 200 && !r.Json().GetProperty("replayed").GetBoolean()) == 1,
                 "同じ operationId の同時送信は1回分だけ実行される。実際：" + string.Join(",", same.Select(r => r.Code + Code(r))));
+            Check(Canon(Load(h.DbPath, E2)) == e2Before, "（最後）E2 の対象15表すべてが、全てのロールバックの後も不変（T1）");
         }
         finally { await Stop(x); }
     }
@@ -672,6 +727,8 @@ static class EventRollbackChecks
             h.Clock.Advance(TimeSpan.FromSeconds(2));
             var pv = await Preview(x, E1, snapA);
             var s0 = await RoleChecks.All(h); var state0 = Canon(Load(h.DbPath, E1));
+            var oldErr = Console.Error; var err = new StringWriter(); Console.SetError(err);
+            try {
             var stages = new[] { "prerb-written", "before-begin", "begin", "table:SessionEvents", "table:Phases", "table:Songs", "table:SongParts", "table:EventQuestionAnswers", "table:EventParticipantStates", "table:EventPushRules",
                 "table:EventThemePreferences", "push-rules", "operation", "affected-users", "audit", "before-commit" };
             foreach (var stage in stages)
@@ -685,6 +742,15 @@ static class EventRollbackChecks
                 Check(Canon(Load(h.DbPath, E1)) == state0 && await OpCount(h) == 0 && !await h.Db(d => d.Audits.AnyAsync(a => a.Action == "EventRolledBack")), $"段階 {stage} の失敗後、対象表・操作記録・監査が増えない");
                 s0 = await RoleChecks.All(h);
             }
+            // L1：想定外の例外（パスを含む UnauthorizedAccessException）も固定語の失敗に丸め、応答にも標準エラーにも出さない。
+            x.Hook.OnStage = st => st == "begin" ? throw new UnauthorizedAccessException("/secret/path/" + Sentinel) : Task.CompletedTask;
+            var ua = await Rb(x, x.Ca, x.Admin, E1, pv);
+            x.Hook.OnStage = null;
+            Check(ua.Code == 500 && Code(ua) == "failed" && !ua.Body.Contains("/secret") && err.ToString().Split('\n').Count(l => l.StartsWith("SEM_EVENT_ROLLBACK_FAILED stage=failed")) >= stages.Length + 1, "L1：失敗の段階（固定語）が標準エラーに1行ずつ出る。実際：" + ua.Code);
+            var errText = err.ToString();
+            Check(!errText.Contains("/secret") && !errText.Contains(Sentinel) && !errText.Contains("/tmp") && !errText.Contains("注入した") && !errText.Contains("Exception") && !errText.Contains("@") &&
+                  errText.Split('\n', StringSplitOptions.RemoveEmptyEntries).All(l => l.StartsWith("SEM_EVENT_ROLLBACK_FAILED stage=") || l.StartsWith("SEM_EVENT_SNAPSHOT_FAILED stage=")), "L1：標準エラーには固定語の段階だけ（パス・理由・例外本文を出さない）。実際：" + errText[..Math.Min(300, errText.Length)]);
+            Check(!h.Logs.Text.Contains("/secret/path") && !h.Logs.Text.Contains(Sentinel), "L1：アプリのログにパス・理由が出ない");
             Check(Dirs(x.Root, BackupNames.EventPreRollback).Length >= 1, "（参考）退避ファイルは残る（保持で消える）");
             var good = await Rb(x, x.Ca, x.Admin, E1, pv);
             Check(good.Code == 200, "失敗の後、同じ状態で再実行すると成功する。実際：" + good.Code + " " + good.Body);
@@ -701,6 +767,7 @@ static class EventRollbackChecks
             Check(conflict.Code == 409 && Code(conflict) == "conflict", "一意索引の衝突は409 conflict。実際：" + conflict.Code + " " + conflict.Body);
             var changedC = RoleChecks.Changed(s1, await RoleChecks.All(h));
             Check(changedC is "" or "EmailTickets" && await h.Db(d => d.EventPartDefinitions.CountAsync(p => p.EventId == E3 && p.NormalizedName == "b" && p.Id == "rb-x1")) == 1, "衝突では全体を巻き戻す（DBは実行前のまま）。実際：" + changedC);
+            } finally { Console.SetError(oldErr); }
         }
         finally { await Stop(x); }
     }

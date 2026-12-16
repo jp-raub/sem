@@ -65,7 +65,15 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
     /// <summary>対象表の仕様がカタログ（<see cref="EventSnapshotCatalog.Included"/>）と同じ表・同じ順であること（検査用）。</summary>
     public static bool SpecsMatchCatalog() => Specs.Select(s => s.Table).SequenceEqual(EventSnapshotCatalog.Included.Select(t => t.Name), StringComparer.Ordinal);
 
+    /// <summary>実行。失敗した結果は、固定語の段階だけを標準エラーへ1行で出す（<c>SEM_EVENT_ROLLBACK_FAILED stage=…</c>。理由・パス・例外本文は出さない）。</summary>
     public async Task<RollbackRunResult> RunAsync(string root, string liveDb, EventSnapshotEntry entry, RollbackExecuteInput input, int remnantLimit, int preRollbackRetentionDays)
+    {
+        var result = await RunCoreAsync(root, liveDb, entry, input, remnantLimit, preRollbackRetentionDays);
+        if (result.Status is "failed" or "verify" or "space" or "copy" or "mark" or "remnant-limit" or "conflict") Console.Error.WriteLine("SEM_EVENT_ROLLBACK_FAILED stage=" + result.Status);
+        return result;
+    }
+
+    async Task<RollbackRunResult> RunCoreAsync(string root, string liveDb, EventSnapshotEntry entry, RollbackExecuteInput input, int remnantLimit, int preRollbackRetentionDays)
     {
         if (EventSnapshotStore.UsableRoot(root) is not { } usable) return new("unavailable");
         FileStream? held;
@@ -85,7 +93,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                 if (preview.Status != "ok") return new("failed");
                 if (!string.Equals(preview.PreviewFingerprint, input.PreviewFingerprint, StringComparison.Ordinal)) return new("changed");
                 // 15：直前の退避（検証済みになるまで。失敗の段階は固定語）。
-                var outcome = await new EventSnapshotWriter(clock, marginBytes).WritePreRollbackAsync(usable, liveDb, input.EventId, input.Actor.UserId, input.Reason, remnantLimit, CancellationToken.None);
+                var outcome = await new EventSnapshotWriter(clock, marginBytes, stage => Hook("prerb-" + stage)).WritePreRollbackAsync(usable, liveDb, input.EventId, input.Actor.UserId, input.Reason, remnantLimit, CancellationToken.None);
                 if (outcome.Stage != "ok" || outcome.Name is null) return new(outcome.Stage);
                 preName = outcome.Name;
                 var pre = EventSnapshotStore.Find(usable, input.EventId, EventSnapshotStore.SnapshotIdFor(preName, input.EventId));
@@ -260,9 +268,11 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                 await Hook("audit");
 
                 // 17-10：FK違反が残っていないこと。
-                using (var fk = Cmd(c, tx, "PRAGMA foreign_key_check"))
-                using (var r = fk.ExecuteReader())
-                    if (r.Read()) return new("conflict");
+                // 対象15表と操作記録の表だけを調べる（範囲外の既存の不整合で全ロールバックが止まらないようにする）。表名は定数。
+                foreach (var table in Specs.Select(x => x.Table).Concat(["EventRollbackOperations", "EventRollbackAffectedUsers"]))
+                    using (var fk = Cmd(c, tx, $"PRAGMA main.foreign_key_check(\"{table}\")"))
+                    using (var r = fk.ExecuteReader())
+                        if (r.Read()) return new("conflict");
                 await Hook("before-commit");
                 tx.Commit(); // 17-11
                 return new("ok", new RollbackDone(input.OperationKey, accepted, entry.SnapshotId, entry.Kind, entry.At, pre.SnapshotId, pre.At, recomputed.Users.Count, counts, NotificationUnconnected));
@@ -288,7 +298,10 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
 
         if (spec.Mode == "update")
         {
-            var set = string.Join(", ", mainColumns.Where(x => !spec.Keys.Contains(x) && x != spec.Version).Select(x => $"{Q(x)} = (SELECT s.{Q(x)} FROM snap.{t} AS s WHERE s.\"Id\" = $e)"));
+            // 一度 true になったら戻さない値は max(現在, スナップショット)。
+            var set = string.Join(", ", mainColumns.Where(x => !spec.Keys.Contains(x) && x != spec.Version).Select(x => x is "HasEverRegistrationPhase" or "ImportHistoryKnown"
+                ? $"{Q(x)} = max({Q(x)}, (SELECT s.{Q(x)} FROM snap.{t} AS s WHERE s.\"Id\" = $e))"
+                : $"{Q(x)} = (SELECT s.{Q(x)} FROM snap.{t} AS s WHERE s.\"Id\" = $e)"));
             var version = $"{Q(spec.Version!)} = max({Q(spec.Version!)}, (SELECT s.{Q(spec.Version!)} FROM snap.{t} AS s WHERE s.\"Id\" = $e)) + 1";
             var changed = Exec(c, tx, $"UPDATE main.{t} SET {(set.Length > 0 ? set + ", " : "")}{version} WHERE \"Id\" = $e AND EXISTS (SELECT 1 FROM snap.{t} AS s WHERE s.\"Id\" = $e)", eventParam);
             if (changed != 1) throw new InvalidOperationException();
@@ -311,7 +324,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
         var onConflict = updatable.Count == 0
             ? "DO NOTHING"
             : "DO UPDATE SET " + string.Join(", ", updatable.Select(x => x == spec.Version ? $"{Q(x)} = max({t}.{Q(x)}, excluded.{Q(x)} - 1) + 1" : $"{Q(x)} = excluded.{Q(x)}"));
-        counts["upserted"] = Exec(c, tx, $"INSERT INTO main.{t} ({insertColumns}) SELECT {select} FROM snap.{t} AS s WHERE 1 ON CONFLICT ({string.Join(", ", spec.Keys.Select(Q))}) {onConflict}");
+        counts["upserted"] = Exec(c, tx, $"INSERT INTO main.{t} ({insertColumns}) SELECT {select} FROM snap.{t} AS s WHERE ({table.WhereFor("snap")}) ON CONFLICT ({string.Join(", ", spec.Keys.Select(Q))}) {onConflict}", eventParam);
         return counts;
     }
 
