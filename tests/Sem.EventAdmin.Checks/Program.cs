@@ -65,4 +65,5 @@ await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショ
 await EventRollbackReauthChecks.RunAsync(); // ロールバックの再認証のoptions発行と消費（T57 PR③a）
 await BackupWorkerChecks.RunAsync(); // 日次バックアップの自動実行（設計書3・4.4章・PR4）
 await NotificationPreferenceChecks.RunAsync();
+await NotificationSettingsChecks.RunAsync(); // T64-1：通知の既定・イベントごとの設定（遅延コピー・デフォルトに戻す）
 Console.WriteLine($"イベント管理API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");

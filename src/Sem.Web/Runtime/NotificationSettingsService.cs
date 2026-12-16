@@ -1,0 +1,189 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Sem.Authentication;
+using Sem.Web.Core;
+using Sem.Web.Data;
+namespace Sem.Web.Runtime;
+
+/// <summary>開催・曲準備・曲開始 × Push・メールの6つの設定値。</summary>
+public readonly record struct NotificationFlags(bool PushOpening, bool PushPreparation, bool PushPartStart, bool MailOpening, bool MailPreparation, bool MailPartStart);
+
+/// <summary>既定値の置き場（唯一）。表のDEFAULTにはしない（行なし＝この値。Q20=A：Push＝開催ON・準備ON・開始OFF／メール＝3種類ともOFF）。</summary>
+public static class NotificationDefaults
+{
+    public static readonly NotificationFlags Value = new(PushOpening: true, PushPreparation: true, PushPartStart: false, MailOpening: false, MailPreparation: false, MailPartStart: false);
+}
+
+public enum NotificationSettingsStatus { Ok, Unauthorized, NotFound, Conflict, Failed }
+
+/// <summary>保存後・読取後の設定。<c>Version</c> 0＝行なし（既定値をそのまま返している）。<c>CopiedFromDefaultAt</c> はイベント単位だけ（Unix秒）。</summary>
+public sealed record NotificationSettingsView(NotificationFlags Flags, long Version, long? CopiedFromDefaultAt = null);
+public sealed record NotificationSettingsResult(NotificationSettingsStatus Status, NotificationSettingsView? View = null, string? Code = null);
+public sealed record NotificationDefaultsInput(long ExpectedVersion, NotificationFlags Flags);
+
+public sealed class NotificationSettingsInputException(string code) : Exception(code) { public string Code { get; } = code; }
+
+/// <summary>入力検査。項目は expectedVersion と6つのbool（pushOpening・pushPreparation・pushPartStart・mailOpening・mailPreparation・mailPartStart）のちょうど7つ。過不足・重複・型違いは固定語で拒否し、入力値は返さない。</summary>
+public static class NotificationSettingsRules
+{
+    static readonly string[] Fields = ["expectedVersion", "pushOpening", "pushPreparation", "pushPartStart", "mailOpening", "mailPreparation", "mailPartStart"];
+
+    public static NotificationDefaultsInput Parse(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new NotificationSettingsInputException("body");
+        var properties = root.EnumerateObject().ToArray();
+        if (properties.Length != Fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Length ||
+            !Fields.All(f => properties.Any(p => p.Name == f))) throw new NotificationSettingsInputException("body");
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var version = P("expectedVersion");
+        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt64(out var expected) || expected is < 0 or > (1L << 53)) throw new NotificationSettingsInputException("expectedVersion");
+        bool B(string name)
+        {
+            var kind = P(name).ValueKind;
+            return kind is JsonValueKind.True or JsonValueKind.False ? kind == JsonValueKind.True : throw new NotificationSettingsInputException(name);
+        }
+        return new(expected, new(B("pushOpening"), B("pushPreparation"), B("pushPartStart"), B("mailOpening"), B("mailPreparation"), B("mailPartStart")));
+    }
+}
+
+/// <summary>
+/// 本人の通知の既定（<c>UserEventNotificationDefaults</c>）とイベントごとの設定（<c>EventNotificationSettings</c>）の読み書き（T64-1。画面は T62／T65）。通常セッションの本人だけ（毎回DBで確認）で、他人の行は読み書きしない（キーは常にセッションの利用者）。
+/// 既定：行なし＝<see cref="NotificationDefaults.Value"/>・Version 0（行は作らない）。保存：BEGIN IMMEDIATE の1トランザクションで版を照合（期待版≠現在版は Conflict／version）し、行なしは INSERT（期待版0→Version 1）／行ありは <c>UPDATE ... WHERE Version = 期待版</c> の行数を確認（Version+1）。
+/// イベント単位：<see cref="GetEventSettingAsync"/> は行がなければ、その時点の本人の既定（行なしなら既定値）を <c>CopiedFromDefaultAt</c> つきでコピーして行を作る（遅延コピー）。<see cref="ResetEventSettingAsync"/>（デフォルトに戻す）は行を現在の既定で上書きする（版を照合）。
+/// 見えないイベントと存在しないイベントは区別せず NotFound。監査行は作らない（本人の好みの変更で、管理者向けの履歴に載せない）。メール配信・イベント作成時のコピーはこのサービスの範囲外。
+/// </summary>
+public sealed class NotificationSettingsService(ApplicationDbContext db, TimeProvider clock)
+{
+    sealed class Abort(NotificationSettingsResult result) : Exception { public NotificationSettingsResult Result { get; } = result; }
+
+    async Task<NotificationSettingsResult> InTransactionAsync(Func<Task<NotificationSettingsResult>> core, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            // deferred:false = BEGIN IMMEDIATE。書込み側を直列化し、版の照合と更新の間に他の変更が割り込まない。
+            using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
+            try
+            {
+                var result = await core();
+                await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch (Abort abort) { await transaction.RollbackAsync(ct); return abort.Result; }
+            catch (Exception e) when (e is DbUpdateException or SqliteException or InvalidOperationException)
+            {
+                await transaction.RollbackAsync(ct); // 失敗の詳細（SQL・値）は返さず記録もしない。
+                return new(NotificationSettingsStatus.Failed);
+            }
+        }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    // 通常セッションの再確認。無効・メール未確認・SecurityStamp不一致・失効済みは Unauthorized。
+    async Task<bool> AuthorizeAsync(AccountPasskeySession s, CancellationToken ct, Action<bool>? admin = null)
+    {
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp).Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
+        if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return false;
+        admin?.Invoke(user.IsAdmin);
+        return true;
+    }
+
+    static NotificationFlags Flags(UserEventNotificationDefault r) => new(r.PushOpening, r.PushPreparation, r.PushPartStart, r.MailOpening, r.MailPreparation, r.MailPartStart);
+    static NotificationFlags Flags(EventNotificationSetting r) => new(r.PushOpening, r.PushPreparation, r.PushPartStart, r.MailOpening, r.MailPreparation, r.MailPartStart);
+
+    async Task<NotificationFlags> CurrentDefaultAsync(string userId, CancellationToken ct)
+    {
+        var row = await db.Set<UserEventNotificationDefault>().AsNoTracking().SingleOrDefaultAsync(d => d.UserId == userId, ct);
+        return row is null ? NotificationDefaults.Value : Flags(row);
+    }
+
+    // ---- 本人の既定 ----
+    public async Task<NotificationSettingsResult> GetDefaultsAsync(AccountPasskeySession s, CancellationToken ct)
+    {
+        try
+        {
+            if (!await AuthorizeAsync(s, ct)) return new(NotificationSettingsStatus.Unauthorized);
+            var row = await db.Set<UserEventNotificationDefault>().AsNoTracking().SingleOrDefaultAsync(d => d.UserId == s.UserId, ct);
+            return new(NotificationSettingsStatus.Ok, row is null ? new(NotificationDefaults.Value, 0) : new(Flags(row), row.Version));
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(NotificationSettingsStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); }
+    }
+
+    public Task<NotificationSettingsResult> SaveDefaultsAsync(AccountPasskeySession s, NotificationDefaultsInput input, CancellationToken ct) => InTransactionAsync(async () =>
+    {
+        if (!await AuthorizeAsync(s, ct)) throw new Abort(new(NotificationSettingsStatus.Unauthorized));
+        var current = await db.Set<UserEventNotificationDefault>().AsNoTracking().Where(d => d.UserId == s.UserId).Select(d => new { d.Version }).SingleOrDefaultAsync(ct);
+        var currentVersion = current?.Version ?? 0;
+        if (currentVersion != input.ExpectedVersion) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version")); // 現在値は返さない（再読込を促す）
+        var f = input.Flags; var now = clock.GetUtcNow().ToUnixTimeSeconds(); var next = currentVersion + 1; var userId = s.UserId;
+        if (current is null)
+            db.Set<UserEventNotificationDefault>().Add(new UserEventNotificationDefault { UserId = userId, PushOpening = f.PushOpening, PushPreparation = f.PushPreparation, PushPartStart = f.PushPartStart, MailOpening = f.MailOpening, MailPreparation = f.MailPreparation, MailPartStart = f.MailPartStart, Version = next, ChangedAt = now });
+        else
+        {
+            var rows = await db.Set<UserEventNotificationDefault>().Where(d => d.UserId == userId && d.Version == currentVersion).ExecuteUpdateAsync(u => u
+                .SetProperty(d => d.PushOpening, f.PushOpening).SetProperty(d => d.PushPreparation, f.PushPreparation).SetProperty(d => d.PushPartStart, f.PushPartStart)
+                .SetProperty(d => d.MailOpening, f.MailOpening).SetProperty(d => d.MailPreparation, f.MailPreparation).SetProperty(d => d.MailPartStart, f.MailPartStart)
+                .SetProperty(d => d.Version, next).SetProperty(d => d.ChangedAt, now), ct);
+            if (rows != 1) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
+        }
+        if (await db.SaveChangesAsync(ct) != (current is null ? 1 : 0)) throw new Abort(new(NotificationSettingsStatus.Failed));
+        db.ChangeTracker.Clear();
+        return new(NotificationSettingsStatus.Ok, new(f, next));
+    }, ct);
+
+    // ---- イベントごとの設定 ----
+    // イベントが本人に見えるか（見えない・存在しない・不整合は区別しない）。
+    async Task<bool> VisibleAsync(string userId, bool isAdmin, string eventId, CancellationToken ct)
+    {
+        var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == eventId, ct);
+        return ev is not null && NotificationReader.IsVisible(ev, userId, isAdmin, clock.GetUtcNow());
+    }
+
+    /// <summary>そのイベントの本人の設定。行がなければ、その時点の本人の既定をコピーして行を作る（遅延コピー。Version 1・CopiedFromDefaultAt＝コピーした時刻）。</summary>
+    public Task<NotificationSettingsResult> GetEventSettingAsync(AccountPasskeySession s, string eventId, CancellationToken ct) => InTransactionAsync(async () =>
+    {
+        var admin = false;
+        if (!await AuthorizeAsync(s, ct, a => admin = a)) throw new Abort(new(NotificationSettingsStatus.Unauthorized));
+        if (!await VisibleAsync(s.UserId, admin, eventId, ct)) throw new Abort(new(NotificationSettingsStatus.NotFound));
+        var row = await db.Set<EventNotificationSetting>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == eventId && r.UserId == s.UserId, ct);
+        if (row is not null) return new(NotificationSettingsStatus.Ok, new(Flags(row), row.Version, row.CopiedFromDefaultAt));
+        var f = await CurrentDefaultAsync(s.UserId, ct); var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        db.Set<EventNotificationSetting>().Add(New(eventId, s.UserId, f, now));
+        if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(NotificationSettingsStatus.Failed));
+        db.ChangeTracker.Clear();
+        return new(NotificationSettingsStatus.Ok, new(f, 1, now));
+    }, ct);
+
+    static EventNotificationSetting New(string eventId, string userId, NotificationFlags f, long now) => new()
+    {
+        EventId = eventId, UserId = userId, PushOpening = f.PushOpening, PushPreparation = f.PushPreparation, PushPartStart = f.PushPartStart,
+        MailOpening = f.MailOpening, MailPreparation = f.MailPreparation, MailPartStart = f.MailPartStart, Version = 1, ChangedAt = now, CopiedFromDefaultAt = now
+    };
+
+    /// <summary>「デフォルトに戻す」：そのイベントの本人の行を、本人の現在の既定で上書きする。期待版が現在版と違えば Conflict（version）。行なしは期待版0のときだけ（遅延コピーと同じ結果）。</summary>
+    public Task<NotificationSettingsResult> ResetEventSettingAsync(AccountPasskeySession s, string eventId, long expectedVersion, CancellationToken ct) => InTransactionAsync(async () =>
+    {
+        var admin = false;
+        if (!await AuthorizeAsync(s, ct, a => admin = a)) throw new Abort(new(NotificationSettingsStatus.Unauthorized));
+        if (!await VisibleAsync(s.UserId, admin, eventId, ct)) throw new Abort(new(NotificationSettingsStatus.NotFound));
+        var current = await db.Set<EventNotificationSetting>().AsNoTracking().Where(r => r.EventId == eventId && r.UserId == s.UserId).Select(r => new { r.Version }).SingleOrDefaultAsync(ct);
+        var currentVersion = current?.Version ?? 0;
+        if (currentVersion != expectedVersion) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
+        var f = await CurrentDefaultAsync(s.UserId, ct); var now = clock.GetUtcNow().ToUnixTimeSeconds(); var userId = s.UserId; var next = currentVersion + 1;
+        if (current is null) { db.Set<EventNotificationSetting>().Add(New(eventId, userId, f, now)); }
+        else
+        {
+            var rows = await db.Set<EventNotificationSetting>().Where(r => r.EventId == eventId && r.UserId == userId && r.Version == currentVersion).ExecuteUpdateAsync(u => u
+                .SetProperty(r => r.PushOpening, f.PushOpening).SetProperty(r => r.PushPreparation, f.PushPreparation).SetProperty(r => r.PushPartStart, f.PushPartStart)
+                .SetProperty(r => r.MailOpening, f.MailOpening).SetProperty(r => r.MailPreparation, f.MailPreparation).SetProperty(r => r.MailPartStart, f.MailPartStart)
+                .SetProperty(r => r.Version, next).SetProperty(r => r.ChangedAt, now).SetProperty(r => r.CopiedFromDefaultAt, (long?)now), ct);
+            if (rows != 1) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
+        }
+        if (await db.SaveChangesAsync(ct) != (current is null ? 1 : 0)) throw new Abort(new(NotificationSettingsStatus.Failed));
+        db.ChangeTracker.Clear();
+        return new(NotificationSettingsStatus.Ok, new(f, next, now));
+    }, ct);
+}

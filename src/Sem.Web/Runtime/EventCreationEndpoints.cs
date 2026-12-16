@@ -104,6 +104,8 @@ public sealed class EventAdminOptions
     public bool EventRollbackExecuteEnabled { get; set; }
     /// <summary>本人の通知オプトアウトの保存：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int NotificationPreferenceUserPermitLimit { get; set; } = 30;
+    /// <summary>本人の通知の既定（メール／Push × 開催・準備・開始）の読取・保存：ユーザー別の1窓あたりの回数（暫定値。T64-1）。</summary>
+    public int NotificationDefaultsUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -159,6 +161,7 @@ public static class EventCreationEndpoints
         services.AddSingleton<EventRollbackReauthLock>(); // ロールバックの再認証の失敗ロック（メモリ上・有界。T57 PR③a）
         services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
         services.AddScoped<NotificationPreferenceService>();
+        services.AddScoped<NotificationSettingsService>(); // 通知の既定とイベントごとの設定（T64-1。画面は T62／T65）
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
@@ -216,6 +219,7 @@ public static class EventCreationEndpoints
         app.MapSemStartNotifications();
         // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）の保存。同じ登録に載せる（実認証モードだけ）。
         app.MapSemNotificationPreferences();
+        app.MapSemNotificationDefaults(); // 本人の通知の既定（メール／Push × 開催・準備・開始。T64-1）
         app.MapSemEventPushRules();
         // 管理者の任意通知（WP25 PR③。受信箱のみ・Pushなし）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemManualNotifications();

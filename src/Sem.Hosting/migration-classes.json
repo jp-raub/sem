@@ -617,6 +617,18 @@
    "authSafe": true,
    "sha256": "a0e0043c61cf2eb2de1c3727aaea34a6b9d95ec1a9cf49552e4ddef232c482ef",
    "note": "日次ダイジェストの送信時刻（ServiceSettings.DailyDigestHourJst、既定8、CHECK 0〜23）の追加のみ（T50）。区分は manual（auto への変更は別承認）"
+  },
+  {
+   "id": "20261216153905_AddNotificationSettings",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "3c61292991b0352b08c181b6cad49dd9649cf237602ac1ba303920018068ef1a",
+   "note": "通知の既定（UserEventNotificationDefaults）とイベントごとの設定（EventNotificationSettings）の表の追加のみ（T64-1）。区分は manual（auto への変更は別承認）"
   }
  ]
 }

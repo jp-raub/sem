@@ -60,7 +60,7 @@ static class SchedulerChecks
         });
     }
 
-    static async Task<(U User, string DeviceId, string Endpoint)> Spectator(Env e, string eventId, string tag, bool device = true)
+    internal static async Task<(U User, string DeviceId, string Endpoint)> Spectator(Env e, string eventId, string tag, bool device = true)
     {
         var u = await e.SeedUser(tag);
         await e.Db(async d => { d.EventSpectators.Add(new EventSpectator { EventId = eventId, UserId = u.Id, RegisteredAt = "2026-01-01T00:00:00.000Z", RegisteredBy = u.Id }); await d.SaveChangesAsync(); });
@@ -69,7 +69,7 @@ static class SchedulerChecks
         return (u, id, endpoint);
     }
 
-    static async Task<(U User, string DeviceId, string Endpoint)> Performer(Env e, string eventId, int song, string tag)
+    internal static async Task<(U User, string DeviceId, string Endpoint)> Performer(Env e, string eventId, int song, string tag)
     {
         var u = await e.SeedUser(tag);
         await e.Db(async d => { d.SongParts.Add(new SongPart { Id = $"{eventId}:sp{song}-{tag}", EventId = eventId, SongId = $"{eventId}:s{song}", PartDefinitionId = eventId + ":def", AssignedUserId = u.Id, PhaseId = eventId + ":view" }); await d.SaveChangesAsync(); });
@@ -77,7 +77,7 @@ static class SchedulerChecks
         return (u, id, endpoint);
     }
 
-    static async Task<EventPushRuleResult> Rule(Env e, string eventId, string kind, bool on)
+    internal static async Task<EventPushRuleResult> Rule(Env e, string eventId, string kind, bool on)
     {
         using var scope = e.Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -317,7 +317,7 @@ static class SchedulerChecks
     }
 
     // ---- 送信直前の再確認：満たさなければ送らず Cancelled ----
-    static async Task<(Env Env, (U User, string DeviceId, string Endpoint) A, int Calls)> PendingOne(string eventId = "evk")
+    internal static async Task<(Env Env, (U User, string DeviceId, string Endpoint) A, int Calls)> PendingOne(string eventId = "evk")
     {
         var e = await Env.StartAsync();
         await SeedEventAsync(e, eventId, T("10:00:00"), T("09:00:00"), 1);
@@ -329,7 +329,7 @@ static class SchedulerChecks
         return (e, a, e.Sender.Count);
     }
 
-    static async Task ExpectCancelled(Env e, int calls, string error, string label)
+    internal static async Task ExpectCancelled(Env e, int calls, string error, string label)
     {
         At(e, "07:01:01"); await Run(e);
         var row = (await Deliveries(e)).Single();
