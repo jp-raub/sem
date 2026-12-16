@@ -340,6 +340,7 @@ public static class BackupRestorer
             Run("UPDATE DailyDigestMails SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE BusinessNotifications SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventPushDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
+            Run("UPDATE EventMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE ManualNotificationPushDeliveries SET State='Suppressed', Claim=NULL, LeaseUntil=NULL WHERE State IN ('Pending','Claimed');");
         Run("INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, 'BackupRestored', $entity, $at, $detail);", cmd => {
             cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());

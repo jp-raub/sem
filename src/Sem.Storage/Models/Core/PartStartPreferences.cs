@@ -32,3 +32,12 @@ public sealed class EventNotificationSetting {
  public bool MailOpening {get;set;} public bool MailPreparation {get;set;} public bool MailPartStart {get;set;}
  public long Version {get;set;} public long ChangedAt {get;set;} public long? CopiedFromDefaultAt {get;set;}
 }
+
+// 開催・準備・開始のメール配信（T64-2。docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md）。宛先メールは持たず、送信時点の本人の確認済みアドレスへ送る（保存列に個人情報を置かない）。
+// Id は (EventId, EntryId, UserId) から決まる値で、同じ人・同じ通知は一度だけ（一意索引も同じ組）。EntryId は opening／prep:{partId}／start:{partId}。
+// SourceFingerprint と RuleVersion は EventPushDelivery と同じ意味（予約・本人の開始設定の内容の指紋と版）。Error は固定語だけ。
+public sealed class EventMailDelivery {
+ public string Id {get;set;}=""; public string EventId {get;set;}=""; public string EntryId {get;set;}=""; public string Kind {get;set;}=""; public string UserId {get;set;}="";
+ public string SourceFingerprint {get;set;}=""; public long RuleVersion {get;set;} public long Due {get;set;} public long Expires {get;set;}
+ public string Status {get;set;}="Pending"; public int Attempts {get;set;} public string? Claim {get;set;} public long? LeaseUntil {get;set;} public long? SentAt {get;set;} public string? Error {get;set;}
+}

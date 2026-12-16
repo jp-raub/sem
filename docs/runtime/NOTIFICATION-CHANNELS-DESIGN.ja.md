@@ -36,6 +36,7 @@
 - **Push：** 既存の `EventPushDelivery` の宛先判定に、上の5を加える。
 - **メール：** 開催・準備・開始のメール配信を新設する（`BusinessNotifications` とは別の配信表と、`NotificationWorker` の周期の末尾の処理。再確認・期限切れ・再試行は既存の流儀に合わせる）。受信箱（アプリ内）は常に配信。
 - 本人のメールが未確認の場合はメールを送らない。
+- **T64-2 の実装（migration `AddNotificationMailDelivery`。配信表 `EventMailDeliveries`）：** 宛先は「`EventPushRule` が有効（開始は曲ごとの `PartStartPreference` がON）」かつ「本人の `EventNotificationSetting` の該当メールがON」かつ「有効・メール確認済みでアドレスがある」利用者。**行がない利用者・既存イベントには送らない。** 開始メールは曲ごとの指定を起点にし、イベント単位の `MailPartStart` はその指定がある曲に対してメールでも受けるかを決める（イベント単位の開始設定だけでは送らない。Pushの開始通知と同じ扱い）。送信直前に同じ条件を再確認し、宛先は送信時点のアドレス。期限・再試行は既存のPushと同じ（開催＝期日＋60分・準備＝＋10分・開始＝実開始＋5分）。本文は固定文言＋イベント名＋曲名＋日時だけで、通知設定でオフにできる案内を付ける。詳細は `docs/storage/FOUNDATION.ja.md`。
 
 ## 画面
 

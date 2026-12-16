@@ -19,6 +19,7 @@
 | `ManualNotificationPushDeliveries`（任意通知Push） | Accepted／Expired／Suppressed／Failed | `ExpiresAt <= cutoff` |
 | `BusinessNotifications`（登録・解除メール） | Sent／Cancelled／Failed | `Due + MailWindowSeconds（24時間） <= cutoff` |
 | `DailyDigestMails`（日次ダイジェスト） | Sent／Cancelled／Failed | `DeadlineOf(Day) <= cutoff`（`Day` の翌々日 00:00 JST。`Day <= JSTの日付(cutoff−48時間)` と同値） |
+| `EventMailDeliveries`（開催・準備・開始のメール。T64-2） | Sent／Cancelled／Failed | `Expires <= cutoff` |
 
 - Pending／再試行待ち／Sending／Claimed、任意通知の `Unknown`（結果不明）は、期限が過ぎていても消さない。
 - **期限超過だけ**を消す理由：予約・開始通知の照合（`NotificationScheduler`／`StartNotificationScheduler`）は期限内の配信行が無ければ作り直す。期限が切れた行は照合が作り直さない（`now >= expires` は展開しない）ので、再送されない。日次ダイジェストは `DailyDigestRuns` を残すので、同じ日を作り直さない。

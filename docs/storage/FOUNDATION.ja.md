@@ -170,3 +170,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 使い方：本人の既定の読み書き（`GET/POST /api/ui/notification-defaults`。実認証モードだけ。版による条件付き更新）。イベント単位は、初めて読むときに本人の現在の既定をコピーする遅延コピーと、「デフォルトに戻す」のサービス関数まで（画面・イベント作成時のコピーは T62／T65）。開催・準備のPush宛先判定（`NotificationScheduler.RecipientsAsync`）は、本人の行があり該当のPushがOFFの人を除く。行がなければ現在の規則のまま（判定は行を作らない）。開始通知は曲ごとの本人の設定を優先したまま変えない。メール配信はこの変更に含めない（T64-2）。
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引だけの追加、CHECK・主キー・FK・Restrict）、`tests/Sem.EventAdmin.Checks`（読み書き・権限・版競合・他人の設定が読めない・遅延コピー・デフォルトに戻す・巻き戻し）、`tests/Sem.Notification.Checks`（宛先判定への反映・既存動作の維持）。実DBへの適用は未実施。
+
+## 開催・準備・開始のメール配信（migration `AddNotificationMailDelivery`。T64-2）
+
+有効migrationは**52件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない＝既存イベント・既存利用者へはメールを送らない）。設計は [NOTIFICATION-CHANNELS-DESIGN.ja.md](../runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md)。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/PartStartPreferences.cs`・`Data/ApplicationDbContext.cs`。モデルは `models` 一覧へ1件を追記）。分類台帳へは `manual` で足した（`auto` へ上げる別承認は未実施）。
+
+| 追加 | 内容 |
+| --- | --- |
+| `EventMailDeliveries` | 主キー `Id`（`EventId, EntryId, UserId` から決まるハッシュ）。`EventId`・`EntryId`（`opening`／`prep:{partId}`／`start:{partId}`）・`Kind`（`OpeningReminder`／`SongPreparation`／`PartStart`）・`UserId`・`SourceFingerprint`・`RuleVersion`（>0）・`Due`・`Expires`・`Status`（`Pending`／`Sending`／`Sent`／`Cancelled`／`Failed`）・`Attempts`（0〜5）・`Claim`・`LeaseUntil`・`SentAt`・`Error`（固定語）。**宛先メール・件名・本文は持たない**（送信時点の本人の確認済みアドレスへ送る）。FK `EventId`→`SessionEvents`・`UserId`→`AspNetUsers`（Restrict）。索引：`(EventId, EntryId, UserId)` 一意（同じ人・同じ通知は一度だけ）・`(Status, Due)`・`UserId`。CHECK：Status／Kindの許可値、Version・Attemptsの範囲、`Sending` のときだけ `Claim`・`LeaseUntil`、`Sent` のときだけ `SentAt`。 |
+
+- 使い方：`NotificationScheduler`（開催・準備）と `StartNotificationScheduler`（開始）が、Pushと同じ判断で配信行を作り、`NotificationWorker`（`NotificationWorker.EventMail.cs`）が登録・解除メールと同じ流儀（claim／lease／再確認／再試行／期限切れ）で `ISemEmailSender` へ送る。宛先は「管理者の `EventPushRule` がON（開始は曲ごとの本人の指定）」かつ「本人の `EventNotificationSettings` の該当メールがON」かつ「有効・メール確認済みでアドレスがある利用者」。行がない人には送らない（メール既定OFF）。送信直前にも同じ条件を再確認する。
+- 期限：開催＝期日＋60分（開場／開始より後にしない）・準備＝期日＋10分・開始＝実開始＋5分（Pushと同じ。期限を過ぎたら送らず `Cancelled`＝`Expired`）。保持日数による削除は他の送信記録と同じ（完了状態かつ `Expires` 超過）。
+- 分類：`EventSnapshotCatalog` では送信記録（`Sent`）に分類し、イベントのロールバックでは戻さない。バックアップの復元（`BackupRestorer.Adjust`）では、未送信（Pending・Sending）を `Cancelled` にして復元後に送らない。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、1表と索引3件だけの追加、CHECK・一意索引・FK・Restrict）、`tests/Sem.Notification.Checks`（`EventMailChecks`：宛先判定・重複送信防止・送信直前の再確認・再試行と期限・本文の個人情報・保持日数・既存配信の不変）、`tests/Sem.Hosting.Checks`（分類・復元の抑止）。実DBへの適用・実メールの送信は未実施。

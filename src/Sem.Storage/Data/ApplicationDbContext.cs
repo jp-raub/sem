@@ -286,6 +286,19 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_EventPushDelivery_Claim","(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
             t.HasCheckConstraint("CK_EventPushDelivery_Accepted","(\"Status\"='Accepted' AND \"AcceptedAt\" IS NOT NULL) OR (\"Status\"<>'Accepted' AND \"AcceptedAt\" IS NULL)");
         });
+        b.Entity<EventMailDelivery>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<EventMailDelivery>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventMailDelivery>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventMailDelivery>().HasIndex(x=>new{x.EventId,x.EntryId,x.UserId}).IsUnique();
+        b.Entity<EventMailDelivery>().HasIndex(x=>new{x.Status,x.Due});
+        b.Entity<EventMailDelivery>().HasIndex(x=>x.UserId);
+        b.Entity<EventMailDelivery>().ToTable("EventMailDeliveries",t=>{
+            t.HasCheckConstraint("CK_EventMailDelivery_Status","\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+            t.HasCheckConstraint("CK_EventMailDelivery_Kind","\"Kind\" IN ('OpeningReminder','SongPreparation','PartStart')");
+            t.HasCheckConstraint("CK_EventMailDelivery_Version","\"RuleVersion\">0 AND \"Attempts\" BETWEEN 0 AND 5");
+            t.HasCheckConstraint("CK_EventMailDelivery_Claim","(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+            t.HasCheckConstraint("CK_EventMailDelivery_Sent","(\"Status\"='Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\"<>'Sent' AND \"SentAt\" IS NULL)");
+        });
         b.Entity<EventPushRule>().HasKey(x=>new{x.EventId,x.Kind});
         b.Entity<EventPushRule>().Property(x=>x.Version).IsConcurrencyToken();
         b.Entity<EventPushRule>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
