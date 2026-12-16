@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Sem.Web.Core;
 using Sem.Web.Data;
+using Sem.Web.Runtime;
 using static Checks;
 
 /// <summary>全体管理者向けの全体の監査履歴API（GET /api/ui/admin/audit。T63）の検査。実HTTP経路・合成DB。読取専用（何も書かない）。</summary>
@@ -25,8 +26,8 @@ static class GlobalAuditChecks
                     Phases = [new EventPhase { Id = id + ":hidden", EventId = id, Kind = "Hidden", Name = "非表示", MaxPicks = 0, IsActive = true, SortOrder = 0 }],
                     Admins = [new EventAdmin { EventId = id, UserId = mgr, GrantedAt = "2026-01-01T00:00:00.000Z" }]
                 });
-            d.Audits.Add(new Audit { Id = "ga-a1", ActorId = manager.Id, Action = Sem.Web.Runtime.EventCreationService.AuditAction, EntityId = E1, At = 1_800_000_100 });
-            d.Audits.Add(new Audit { Id = "ga-a2", ActorId = manager.Id, Action = Sem.Web.Runtime.EventCreationService.AuditAction, EntityId = E2, At = 1_800_000_200 });
+            d.Audits.Add(new Audit { Id = "ga-a1", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E1, At = 1_800_000_100 });
+            d.Audits.Add(new Audit { Id = "ga-a2", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E2, At = 1_800_000_200 });
             await d.SaveChangesAsync();
         });
         var anon = h.NewClient();
