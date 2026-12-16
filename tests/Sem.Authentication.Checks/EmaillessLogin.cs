@@ -446,6 +446,7 @@ sealed class Host : IAsyncDisposable
     public string Dir = "", Origin = "", CertHash = "";
     public WebApplication App = null!;
     public readonly CaptureLogs Logs = new();
+    public readonly FakeClock Clock = new();
 
     public static async Task<Host> StartAsync(int? discoverablePermit = null)
     {
@@ -474,6 +475,21 @@ sealed class Host : IAsyncDisposable
         h.App.MapSemNativeAuthentication();
         // 検査専用：現在のセッションのユーザーIDを返す（未認証は401）。
         h.App.MapGet("/test/whoami", (ClaimsPrincipal p) => Results.Text(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? "")).RequireAuthorization();
+        // 検査専用：BoundActionReauthentication（T57 PR③a）を標準Identityの実装のまま呼ぶ。操作者のセッションは本文で渡す（HTTP経路・Cookieは標準Identityのassertion状態にだけ使う）。時計は偽。
+        BoundActionReauthentication Bound(HttpContext c) => new(c.RequestServices.GetRequiredService<ApplicationDbContext>(), c.RequestServices.GetRequiredService<IPasskeyReauthentication>(),
+            h.Clock, Microsoft.Extensions.Options.Options.Create(new BoundActionReauthenticationOptions()));
+        h.App.MapPost("/test/bound/issue", async (HttpContext c) =>
+        {
+            var b = (await c.Request.ReadFromJsonAsync<Dictionary<string, string>>())!;
+            var r = await Bound(c).IssueAsync(new AccountPasskeySession(b["userId"], b["sessionHash"], b["stamp"]), BoundActionReauthentication.EventRollbackPurpose, b["binding"], default);
+            return r.Status == BoundReauthStatus.Ok ? Results.Text(r.OptionsJson!, "application/json") : Results.StatusCode(r.Status == BoundReauthStatus.Throttled ? 429 : 403);
+        });
+        h.App.MapPost("/test/bound/consume", async (HttpContext c) =>
+        {
+            var b = (await c.Request.ReadFromJsonAsync<Dictionary<string, string>>())!;
+            var ok = await Bound(c).ConsumeAsync(new AccountPasskeySession(b["userId"], b["sessionHash"], b["stamp"]), BoundActionReauthentication.EventRollbackPurpose, b["binding"], b["credential"], default);
+            return Results.Text(ok ? "true" : "false");
+        });
         await h.App.StartAsync();
         return h;
     }

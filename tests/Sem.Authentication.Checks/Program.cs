@@ -179,6 +179,7 @@ clock.Now+=LoginAttemptStore.Lifetime;Check(attempts.Issue("after-expiration") i
 try{Directory.Delete(dir,true);}catch(IOException){}
 checks+=await EmaillessLoginChecks.RunAsync();
 checks+=await LoginOptionsNoEnumerationChecks.RunAsync();
+checks+=await BoundActionReauthChecks.RunAsync(); // 対象に束縛するパスキー再認証（T57 PR③a）
 Console.WriteLine($"認証基盤: {checks}検査成功。合成メモリDBのみ・実配置の有効化を示す検査ではありません。");
 sealed class TestClock : TimeProvider {
  public DateTimeOffset Now {get;set;}=DateTimeOffset.Parse("2026-01-01T00:00:00Z");

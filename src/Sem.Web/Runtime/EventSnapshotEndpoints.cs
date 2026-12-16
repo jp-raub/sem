@@ -10,6 +10,8 @@ namespace Sem.Web.Runtime;
 /// <c>GET /api/ui/events/{id}/snapshots</c>＝{state（disabled／unavailable／idle／busy）, snapshots[{snapshotId, kind（auto／manual）, at, restorable, reason, takenBy, bytes}], truncated}。
 /// <c>POST /api/ui/events/{id}/snapshots</c>（{operationId, reason}）＝手動取得。200 completed／409 busy・operationId／429 cooldown／503 disabled・unavailable／500 failed。
 /// <c>POST /api/ui/events/{id}/rollback-previews</c>（{snapshotId}）＝影響ユーザー一覧と previewFingerprint（何も保存しない）。409 incompatible（保存モデルの版が違う）。
+/// <c>POST /api/ui/events/{id}/rollback-reauth-options</c>（{operationId, snapshotId, previewFingerprint}）＝ロールバックの再認証のoptions（T57 PR③a）。200 {options, expiresAt}／429（流量・未使用の上限）・reauth-locked／503 disabled。
+/// <c>EventRollbackExecuteEnabled</c>（既定 false）が false の間は、入力検査の後に不明イベントと同じ404。実行API（…/rollbacks）はまだ無い。
 /// 権限は担当管理者（そのイベント）または全体管理者だけ。それ以外・不明イベント・別イベントの snapshotId は区別せず同じ本文の404。未認証は401。権限は入力検査（400）より先に確認する。
 /// 応答へメールアドレス・パス・ディレクトリ名・内部の秘密値・入力値を出さない（利用者は表示名と公開プロフィールのID <c>profileId</c> だけ）。no-store。
 /// </summary>
@@ -42,6 +44,12 @@ public static class EventSnapshotEndpoints
         app.MapPost("/api/ui/events/{id}/rollback-previews", async (HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         {
             try { await Preview(c, id, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        // ロールバックの再認証のoptions発行（T57 PR③a）。実行API（…/rollbacks）は別PR。EventRollbackExecuteEnabled が false の間は不明イベントと同じ404。
+        app.MapPost("/api/ui/events/{id}/rollback-reauth-options", async (HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await ReauthOptions(c, id, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
     }
@@ -173,6 +181,41 @@ public static class EventSnapshotEndpoints
             case SnapshotStatus.Unauthorized: case SnapshotStatus.NotFound: await Reject(c, r.Status); break;
             case SnapshotStatus.Incompatible: await Write(c, StatusCodes.Status409Conflict, new { error = Incompatible, code = "incompatible" }); break;
             case SnapshotStatus.Disabled: await Write(c, StatusCodes.Status503ServiceUnavailable, new { error = Disabled, code = "disabled" }); break;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
+        }
+    }
+
+    static async Task ReauthOptions(HttpContext c, string id, EventSnapshotService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        using var document = await ReadBody(c, antiforgery, settings);
+        if (document is null) return;
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        if (!UserAllowed(c, session, "reauth", o.EventRollbackReauthUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        // 入力の検査より先に権限を確認する（非管理者へ項目の検査結果を返さない）。
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) return;
+        RollbackReauthInput input;
+        try { input = EventSnapshotRules.ParseRollbackReauth(document.RootElement); }
+        catch (SnapshotInputException e) { await WriteInvalid(c, e.Code); return; }
+        catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+        // 通知が無い期間は実行系を無効にする（不明イベントと同じ404。存在を出さない）。
+        if (!o.EventRollbackExecuteEnabled) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+        var now = c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        var gate = c.RequestServices.GetRequiredService<EventRollbackReauthLock>();
+        var r = await service.RollbackReauthOptionsAsync(session, id, input, () => gate.IsLocked(session.UserId, now), c.RequestAborted);
+        switch (r.Status)
+        {
+            case SnapshotStatus.Ok:
+                using (var parsed = JsonDocument.Parse(r.OptionsJson!))
+                    await Write(c, StatusCodes.Status200OK, new { options = parsed.RootElement.Clone(), expiresAt = r.ExpiresAt });
+                break;
+            case SnapshotStatus.Unauthorized: case SnapshotStatus.NotFound: await Reject(c, r.Status); break;
+            case SnapshotStatus.Disabled: await Write(c, StatusCodes.Status503ServiceUnavailable, new { error = Disabled, code = "disabled" }); break;
+            case SnapshotStatus.Throttled when r.Code == "reauth-locked": await Write(c, StatusCodes.Status429TooManyRequests, new { error = Throttled, code = "reauth-locked" }); break;
+            case SnapshotStatus.Throttled: await Error(c, StatusCodes.Status429TooManyRequests, Throttled); break;
             default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
         }
     }

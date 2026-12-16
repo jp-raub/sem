@@ -2555,3 +2555,16 @@ assert 'window.SemGlobalAuditView' in admin_view and "'#/admin/audit'" in admin_
 _auth_js = (web/'ProductUI/authentication.js').read_text()
 assert "'#/admin/audit'" in _auth_js and 'SemGlobalAuditView.render' in _auth_js
 print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。')
+
+# 対象に束縛するパスキー再認証（T57 PR③a）：Sem.Authentication に閉じ、標準Identityの境界（IPasskeyReauthentication）を使う。保存は EmailTickets（接頭辞 arq:）でmigrationなし。
+_bound = (root/'src/Sem.Authentication/BoundActionReauthentication.cs').read_text()
+assert 'IPasskeyReauthentication' in _bound and 'PasskeySignInAsync' not in _bound.replace('<c>PasskeySignInAsync</c>', '') and 'verified.UserVerified' in _bound and 'verified.UserId == s.UserId' in _bound  # 暗号検証は標準Identity・UV必須・本人一致
+assert 'BeginTransaction(deferred: false)' in _bound and 'ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true)' in _bound and '!t.Used && t.Expires > now' in _bound  # 発行はIMMEDIATE・消費は条件付きUPDATE（一度だけ）
+assert 'TicketPrefix = "arq:"' in _bound and 'JsonSerializer.Serialize(new[] { purpose, sessionHash, binding, challenge })' in _bound and 'EventRollbackPurpose = "event-rollback"' in _bound  # 束縛ハッシュ（JSON配列）・用途は固定語だけ
+assert 'ILogger' not in _bound and 'Console.' not in _bound and 'db.Audits' not in _bound  # 秘密値を出さない・監査は書かない
+assert 'AddScoped<BoundActionReauthentication>' in pipeline and 'AddOptions<BoundActionReauthenticationOptions>' in pipeline
+for source in (root/'src').rglob('*.cs'):
+    text = source.read_text()
+    assert 'BoundActionReauthentication' not in text or '/Sem.Authentication/' in str(source) or str(source).endswith('/Sem.Web/Runtime/EventSnapshotService.cs'), source  # 呼ぶのは EventSnapshotService だけ
+    assert '"arq:"' not in text or str(source).endswith('/Sem.Authentication/BoundActionReauthentication.cs'), source  # arq: の行を書くのはこのクラスだけ
+print('束縛つき再認証: Sem.Authenticationに閉じ・標準Identity・UV必須・条件付きUPDATEで一度だけ・ハッシュだけ保存。')

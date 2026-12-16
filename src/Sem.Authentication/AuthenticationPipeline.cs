@@ -66,6 +66,9 @@ public static class AuthenticationPipeline
         services.AddOptions<MailSettingsOptions>();
         services.AddSingleton<MailSettingsLimiter>();
         services.AddScoped<MailSettingsService>();
+        // 対象に束縛するパスキー再認証（T57 PR③a。EVENT-ROLLBACK-EXECUTE-DESIGN 3.4）。assertionはIPasskeyReauthenticationの既定（標準Identity）を再利用する。保存は EmailTickets（接頭辞 arq:）。調整値は他フローと共有しない。
+        services.AddOptions<BoundActionReauthenticationOptions>();
+        services.AddScoped<BoundActionReauthentication>();
         services.AddDataProtection().SetApplicationName(ProtectionApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(settings.KeysDirectory));
         services.Configure<ForwardedHeadersOptions>(o => TrustedProxyList.Apply(o, settings));
