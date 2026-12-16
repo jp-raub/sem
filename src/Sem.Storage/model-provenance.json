@@ -34,10 +34,12 @@
         "SessionEvent",
         "EventAdmin",
         "RevokedAuthSession",
-        "ProfileImage"
+        "ProfileImage",
+        "EventRollbackOperation",
+        "EventRollbackAffectedUser"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "3a79148b8e95ef8e7536a38a5a7dce65591b155fe3eb4d74cd4aced8d065924a"
+      "outputSha256": "4f714774b31365b2d87a513f83c889c03658e21377d7c9fc3ff819edfffbf16b"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -338,7 +340,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "4efdd4c8e0f3234d8dd250547fe7b69a2978176b297109f9f18d7c657a1fb8b1"
+      "sha256": "4dc82eecd1413dfa4ec8a14a04f46bb769896447f8dc4563d89cb2abd4605ace"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -843,7 +845,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "2b680fe5621943905224143049a8c838095752a2b813b8f6d2bcdd7782360bfa"
+      "sha256": "76383018dd35cca31690295ae9cf400fdf2f55fa3ab58394db3a3346b93220a4"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -879,6 +881,16 @@
       "path": "Data/Migrations/20261216170927_AddNotificationMailDelivery.cs",
       "source": "Data/Migrations/20261216170927_AddNotificationMailDelivery.cs",
       "sha256": "f474d29867aa6578201db5e5ba3c24277f5114eb4a68439d2fae000e32cd6d30"
+    },
+    {
+      "path": "Data/Migrations/20261216183809_AddEventRollbackOperations.Designer.cs",
+      "source": "Data/Migrations/20261216183809_AddEventRollbackOperations.Designer.cs",
+      "sha256": "9dbd8c6a3b75517d87214077be243e49609eaf884754be4d2d476695a60e6187"
+    },
+    {
+      "path": "Data/Migrations/20261216183809_AddEventRollbackOperations.cs",
+      "source": "Data/Migrations/20261216183809_AddEventRollbackOperations.cs",
+      "sha256": "5c07282a36fe0912f8eabf56c051829f1f9782d89d9303945e9d1cdf2c12935a"
     }
   ],
   "migrationIds": [
@@ -933,7 +945,8 @@
     "20261209172009_AddMailSettings",
     "20261216044350_AddDailyDigestHour",
     "20261216153905_AddNotificationSettings",
-    "20261216170927_AddNotificationMailDelivery"
+    "20261216170927_AddNotificationMailDelivery",
+    "20261216183809_AddEventRollbackOperations"
   ],
   "postBaselineChanges": [
     {
@@ -1048,6 +1061,20 @@
       ],
       "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261216183809_AddEventRollbackOperations",
+      "reason": "イベント単位ロールバックの実行記録の保存（T57 PR③b・docs/runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md 5章）。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。行も作らない）。",
+      "added": [
+        "表 EventRollbackOperations（主キー Id=erb:＋64文字。EventId・ActorId・RequestHash・SnapshotId・SnapshotKind・SnapshotAt・PreRollbackSnapshotId・PreRollbackAt・PreviewFingerprint・Reason・AffectedUsers・NotificationState〔既定 Unconnected〕・AcceptedAt・ResultJson。実行1回＝1行）",
+        "表 EventRollbackAffectedUsers（主キー OperationId+UserId。Change・UserStatus・ChangeHash・NoticeState〔既定 Pending〕。参加登録が変わった人の一覧）",
+        "CHECK：Id形式・各ハッシュ長・SnapshotId長・SnapshotKind／NotificationState／Change／UserStatus／NoticeState の許可値・時刻と件数が0以上・Reason 1〜200字・ResultJson が妥当なJSONで16384字以内。FK：SessionEvents・AspNetUsers・EventRollbackOperations へ Restrict。索引：EventId+AcceptedAt・ActorId・UserId"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

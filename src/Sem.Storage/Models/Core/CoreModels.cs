@@ -154,3 +154,40 @@ public sealed class ProfileImage
     public int Height { get; set; }
     public long RowVersion { get; set; }
 }
+
+// イベント単位ロールバックの実行記録（実行1回＝1行。docs/runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md 5.1）。操作記録なので削除しない。
+public sealed class EventRollbackOperation
+{
+    public string Id { get; set; } = "";
+    public string EventId { get; set; } = "";
+    public string ActorId { get; set; } = "";
+    public string RequestHash { get; set; } = "";
+    public string SnapshotId { get; set; } = "";
+    // auto／manual／prerb。
+    public string SnapshotKind { get; set; } = "";
+    public long SnapshotAt { get; set; }
+    public string PreRollbackSnapshotId { get; set; } = "";
+    public long PreRollbackAt { get; set; }
+    public string PreviewFingerprint { get; set; } = "";
+    public string Reason { get; set; } = "";
+    public int AffectedUsers { get; set; }
+    // Unconnected／Queued／NotRequired（通知はPR⑤で接続する）。
+    public string NotificationState { get; set; } = "Unconnected";
+    public long AcceptedAt { get; set; }
+    // 表ごとの件数だけ（利用者ID・名前・理由は入れない）。
+    public string ResultJson { get; set; } = "";
+}
+
+// ロールバックで参加登録が変わった人（実行時点の影響一覧。docs/runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md 5.2）。
+public sealed class EventRollbackAffectedUser
+{
+    public string OperationId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    // added／removed／changed。
+    public string Change { get; set; } = "";
+    // active／disabled（実行時点）。
+    public string UserStatus { get; set; } = "";
+    public string ChangeHash { get; set; } = "";
+    // Pending／Skipped／Queued。
+    public string NoticeState { get; set; } = "Pending";
+}

@@ -641,6 +641,18 @@
    "authSafe": true,
    "sha256": "f474d29867aa6578201db5e5ba3c24277f5114eb4a68439d2fae000e32cd6d30",
    "note": "開催・準備・開始のメール配信の表（EventMailDeliveries）の追加のみ（T64-2）。区分は manual（auto への変更は別承認）"
+  },
+  {
+   "id": "20261216183809_AddEventRollbackOperations",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "5c07282a36fe0912f8eabf56c051829f1f9782d89d9303945e9d1cdf2c12935a",
+   "note": "イベント単位ロールバックの実行記録2表（EventRollbackOperations・EventRollbackAffectedUsers）の追加のみ（T57 PR③b）。区分は manual（利用者回答 Q29=A。auto への変更は別承認）"
   }
  ]
 }
