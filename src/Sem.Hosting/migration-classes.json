@@ -629,6 +629,18 @@
    "authSafe": true,
    "sha256": "3c61292991b0352b08c181b6cad49dd9649cf237602ac1ba303920018068ef1a",
    "note": "通知の既定（UserEventNotificationDefaults）とイベントごとの設定（EventNotificationSettings）の表の追加のみ（T64-1）。区分は manual（auto への変更は別承認）"
+  },
+  {
+   "id": "20261216170927_AddNotificationMailDelivery",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "f474d29867aa6578201db5e5ba3c24277f5114eb4a68439d2fae000e32cd6d30",
+   "note": "開催・準備・開始のメール配信の表（EventMailDeliveries）の追加のみ（T64-2）。区分は manual（auto への変更は別承認）"
   }
  ]
 }

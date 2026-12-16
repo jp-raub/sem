@@ -43,7 +43,7 @@ await Run(async db=>{
  await SqliteStorageInitializer.InitializeAsync(db);
  var known=db.Database.GetMigrations().ToArray();
  Check(known.First()==SqliteStorageInitializer.BaselineId,"既知baseline先頭");
- Check(known.Length==51,"旧43 migration＋通知設定拡張・監査詳細・バックアップ時刻設定・代理の回答更新の通知種別・本人取消の許可設定・メール設定の49件を全保持");
+ Check(known.Length==52,"旧43 migration＋通知設定拡張・監査詳細・バックアップ時刻設定・代理の回答更新の通知種別・本人取消の許可設定・メール設定の49件を全保持");
  Check((await db.Database.GetAppliedMigrationsAsync()).SequenceEqual(known),"全migration適用");
  await SeedIdentity(db);
  db.RevokedAuthSessions.Add(new Sem.Web.Core.RevokedAuthSession { TokenHash=new string('a',64),UserId="synthetic-user",RevokedAt="2026-01-01T00:00:00Z" });
@@ -60,7 +60,7 @@ await Run(async db=>{
  await Execute(db,"DROP TABLE __EFMigrationsHistory");
  await SqliteStorageInitializer.InitializeAsync(db);
  Check((await db.Users.SingleAsync()).SecurityStamp=="synthetic-security-stamp","履歴なし既知baselineからstamp保持");
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"既知baseline採用後の全migration");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"既知baseline採用後の全migration");
  using var cmd=db.Database.GetDbConnection().CreateCommand();cmd.CommandText="SELECT COUNT(*) FROM AspNetUserPasskeys WHERE UserId='synthetic-user' AND CredentialId=X'010203' AND Data='{\"synthetic\":true}'";
  Check(Convert.ToInt64(await cmd.ExecuteScalarAsync())==1,"baseline更新でpasskeyストア保持");
 });
@@ -84,7 +84,7 @@ try{
  await Run(async db=>{
   await SqliteStorageInitializer.InitializeAsync(db);
   Check((await db.Users.SingleAsync()).Email=="synthetic@example.invalid","隔離コピー更新でメール保持");
-  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"隔離コピーを最新へ更新");
+  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"隔離コピーを最新へ更新");
  },"Data Source="+copy+";Pooling=False");
  var after=SHA256.HashData(await File.ReadAllBytesAsync(original));
  Check(before.SequenceEqual(after),"コピー更新が元DBを変更しない");
@@ -108,10 +108,13 @@ async Task Insert(ApplicationDbContext db,string table,Dictionary<string,string>
 string[] MailKeys=["index:IX_MailSettingsRevisions_CreatedBy","index:IX_MailSettingsRevisions_VerifiedBy","index:IX_MailSettingsState_ActiveRevisionId","index:IX_MailSettingsState_ChangedBy","index:IX_MailSettingsState_PreviousRevisionId","table:MailSettingsRevisions","table:MailSettingsState"];
 // 以後のmigration（AddNotificationSettings）で増える表・索引。同様に除いて比べる。
 string[] NotifKeys=["index:IX_EventNotificationSettings_UserId","table:EventNotificationSettings","table:UserEventNotificationDefaults"];
-bool NotMail(string key)=>!MailKeys.Contains(key)&&!NotifKeys.Contains(key);
+// 以後のmigration（AddNotificationMailDelivery。T64-2）で増える表・索引。同様に除いて比べる。
+string[] MailDeliveryKeys=["index:IX_EventMailDeliveries_EventId_EntryId_UserId","index:IX_EventMailDeliveries_Status_Due","index:IX_EventMailDeliveries_UserId","table:EventMailDeliveries"];
+bool NotMail(string key)=>!MailKeys.Contains(key)&&!NotifKeys.Contains(key)&&!MailDeliveryKeys.Contains(key);
 bool IsNotifFk(string[] row)=>row[0]=="EventNotificationSettings"||row[0]=="UserEventNotificationDefaults";
 bool IsMailFk(string[] row)=>row[0]=="MailSettingsRevisions"||row[0]=="MailSettingsState";
-bool NotMailFk(string[] row)=>!IsMailFk(row)&&!IsNotifFk(row);
+bool IsMailDeliveryFk(string[] row)=>row[0]=="EventMailDeliveries";
+bool NotMailFk(string[] row)=>!IsMailFk(row)&&!IsNotifFk(row)&&!IsMailDeliveryFk(row);
 // 表 ServiceSettings は以後のmigration（AddDailyDigestHour）で列とCHECKが加わる。過去のmigrationの更新検査では比べず、専用の検査（（日次ダイジェスト時刻））で確認する。
 async Task<Dictionary<string,string>> SchemaMap(ApplicationDbContext db)=>(await Rows(db,"SELECT type||':'||name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory','ServiceSettings')")).ToDictionary(r=>r[0],r=>r[1]);
 string[] NewColumns=["PushMode","ForceReason","DeliveryRetentionDays","Detail","SelfReleaseAllowed","DailyDigestHourJst"];
@@ -143,7 +146,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  var changed=new HashSet<string>{"table:ManualNotificationOperations","table:ServiceSettings","table:Audits","table:BusinessNotifications","table:SessionEvents"}; // BusinessNotifications は以後の AddProxyAnswersNotificationKind（Kind のCHECKだけ）、SessionEvents は以後の AddEventSelfReleaseSetting（列の追加だけ）
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(new[]{"index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules","table:UserNotificationPreferences"})&&MailKeys.All(schemaAfter.ContainsKey),"追加は新表だけ（通知設定表と、以後に追加したバックアップ時刻設定表・メール設定表とその索引）");
@@ -211,7 +214,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（監査）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（監査）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(new[]{"index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules"})&&!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"（監査）増えたのは以後に追加したバックアップ時刻設定表・メール設定表とその索引だけ");
  Check(schemaBefore.Keys.Where(k=>k!="table:Audits"&&k!="table:BusinessNotifications"&&k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（監査）Audits以外のschemaが一致（BusinessNotifications・SessionEvents は以後の通知種別・本人取消の許可設定の追加で別に検査）");
@@ -250,7 +253,7 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=await Rows(db,fkSql);
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（バックアップ時刻）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（バックアップ時刻）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.Where(k=>k!="table:BusinessNotifications"&&k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（バックアップ時刻）既存のschema（表・索引・CHECK・FK）が一致（BusinessNotifications・SessionEvents は以後の通知種別・本人取消の許可設定の追加で別に検査）");
  Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(["index:IX_BackupSchedules_UpdatedBy","table:BackupSchedules"]),"（バックアップ時刻）増えたのは表 BackupSchedules とその索引だけ（以後のメール設定表を除く）");
@@ -307,7 +310,7 @@ await Run(async db=>{
  const string colSql="SELECT name,type,\"notnull\",dflt_value,pk FROM pragma_table_info('BusinessNotifications') ORDER BY name";
  var colsBefore=FkList(await Rows(db,colSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（通知種別）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（通知種別）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(schemaAfter.Keys.Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal)),"（通知種別）表・索引の集合が不変（増減なし。以後のメール設定表を除く）");
  Check(schemaBefore.Keys.Where(k=>k!="table:BusinessNotifications"&&k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（通知種別）BusinessNotifications 以外のschema（索引の定義を含む）が全て一致（SessionEvents は以後の本人取消の許可設定の列追加で別に検査）");
@@ -362,7 +365,7 @@ await Run(async db=>{
  const string colSql="SELECT name,type,\"notnull\",dflt_value,pk FROM pragma_table_info('SessionEvents') WHERE name<>'SelfReleaseAllowed' ORDER BY name";
  var colsBefore=FkList(await Rows(db,colSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（本人取消の設定）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（本人取消の設定）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(schemaAfter.Keys.Where(NotMail).OrderBy(k=>k,StringComparer.Ordinal)),"（本人取消の設定）表・索引の集合が不変（増減なし。以後のメール設定表を除く）");
  Check(schemaBefore.Keys.Where(k=>k!="table:SessionEvents").All(k=>schemaBefore[k]==schemaAfter[k]),"（本人取消の設定）SessionEvents 以外のschema（索引・CHECK・FK）が全て一致");
@@ -403,10 +406,10 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（メール設定）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（メール設定）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
  Check(schemaBefore.Keys.All(k=>schemaAfter.ContainsKey(k)&&schemaBefore[k]==schemaAfter[k]),"（メール設定）既存のschema（表・索引・CHECK・FK）が全て一致");
- Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(k=>!NotifKeys.Contains(k)).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(MailKeys),"（メール設定）増えたのは表 MailSettingsRevisions・MailSettingsState と外部キー列の索引5件だけ");
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(k=>!NotifKeys.Contains(k)&&!MailDeliveryKeys.Contains(k)).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(MailKeys),"（メール設定）増えたのは表 MailSettingsRevisions・MailSettingsState と外部キー列の索引5件だけ");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t])&&dataBefore["Audits"].Length>0,"（メール設定）既存の全表の行が一致");
  Check(await Scalar(db,"SELECT COUNT(*) FROM MailSettingsRevisions")==0&&await Scalar(db,"SELECT COUNT(*) FROM MailSettingsState")==0,"（メール設定）新しい表は空（行なし＝未設定。既存DBへ行を作らない）");
@@ -505,13 +508,13 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（日次ダイジェスト時刻）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（日次ダイジェスト時刻）直前から最新へ更新");
  Check(await Scalar(db,"SELECT COUNT(*) FROM ServiceSettings")==1&&await Scalar(db,"SELECT DailyDigestHourJst FROM ServiceSettings WHERE Id=1")==8,"（日次ダイジェスト時刻）既存の行は既定の8時になる");
  var col=(await Rows(db,"SELECT type,\"notnull\",dflt_value FROM pragma_table_info('ServiceSettings') WHERE name='DailyDigestHourJst'")).Single();
  Check(col[0]=="INTEGER"&&col[1]=="1"&&col[2]=="8","（日次ダイジェスト時刻）列は INTEGER NOT NULL 既定8");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（日次ダイジェスト時刻）ServiceSettings 以外の全表の行が一致");
- Check(FkList((await Rows(db,fkSql)).Where(r=>!IsNotifFk(r)))==fkBefore,"（日次ダイジェスト時刻）FKが一致（以後の通知設定表を除く）");
+ Check(FkList((await Rows(db,fkSql)).Where(r=>!IsNotifFk(r)&&!IsMailDeliveryFk(r)))==fkBefore,"（日次ダイジェスト時刻）FKが一致（以後の通知設定表を除く）");
  Check(await Rejects(db,"UPDATE ServiceSettings SET DailyDigestHourJst=24")&&await Rejects(db,"UPDATE ServiceSettings SET DailyDigestHourJst=-1"),"（日次ダイジェスト時刻）範囲外（24・-1）を拒否");
  await Execute(db,"UPDATE ServiceSettings SET DailyDigestHourJst=0");await Execute(db,"UPDATE ServiceSettings SET DailyDigestHourJst=23");
  Check(await Scalar(db,"SELECT DailyDigestHourJst FROM ServiceSettings WHERE Id=1")==23,"（日次ダイジェスト時刻）0と23は受け付ける");
@@ -531,14 +534,14 @@ await Run(async db=>{
  const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
  var fkBefore=FkList(await Rows(db,fkSql));
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（通知設定）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（通知設定）直前から最新へ更新");
  var schemaAfter=await SchemaMap(db);
- Check(schemaAfter.Keys.Except(schemaBefore.Keys).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(NotifKeys)&&!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"（通知設定）増えたのは2表と外部キー列の索引1件だけ");
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).Where(k=>!MailDeliveryKeys.Contains(k)).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(NotifKeys)&&!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"（通知設定）増えたのは2表と外部キー列の索引1件だけ");
  Check(schemaBefore.Keys.All(k=>schemaBefore[k]==schemaAfter[k]),"（通知設定）既存のschema（表・索引・CHECK・FK）が一致");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t])&&dataBefore["SessionEvents"].Length>0,"（通知設定）既存の全表の行が一致");
  Check(await Scalar(db,"SELECT COUNT(*) FROM UserEventNotificationDefaults")==0&&await Scalar(db,"SELECT COUNT(*) FROM EventNotificationSettings")==0,"（通知設定）新しい表は空（行なし＝既定値／設定なし。既存DBへ行を作らない）");
- Check(FkList((await Rows(db,fkSql)).Where(r=>!IsNotifFk(r)))==fkBefore&&(await Rows(db,fkSql)).Where(IsNotifFk).Select(r=>string.Join(",",r)).SequenceEqual([
+ Check(FkList((await Rows(db,fkSql)).Where(r=>!IsNotifFk(r)&&!IsMailDeliveryFk(r)))==fkBefore&&(await Rows(db,fkSql)).Where(IsNotifFk).Select(r=>string.Join(",",r)).SequenceEqual([
   "EventNotificationSettings,AspNetUsers,UserId,Id,RESTRICT","EventNotificationSettings,SessionEvents,EventId,Id,RESTRICT","UserEventNotificationDefaults,AspNetUsers,UserId,Id,RESTRICT"]),"（通知設定）既存のFKが一致し、新しいFKは利用者・イベントへRestrictだけ");
  Check((await Rows(db,"SELECT name,type,\"notnull\",dflt_value FROM pragma_table_info('UserEventNotificationDefaults') WHERE name LIKE 'Push%' OR name LIKE 'Mail%'")).All(r=>r[1]=="INTEGER"&&r[2]=="1"&&r[3]=="<null>")&&
   (await Rows(db,"SELECT name,type,\"notnull\" FROM pragma_table_info('EventNotificationSettings') WHERE name='CopiedFromDefaultAt'")).Single().SequenceEqual(["CopiedFromDefaultAt","INTEGER","0"]),"（通知設定）6つのフラグは INTEGER NOT NULL（既定値は表に持たずコードの1か所）・CopiedFromDefaultAt はNULL可");
@@ -549,5 +552,37 @@ await Run(async db=>{
  Check(await Rejects(db,"INSERT INTO UserEventNotificationDefaults (UserId,PushOpening,PushPreparation,PushPartStart,MailOpening,MailPreparation,MailPartStart,Version,ChangedAt) VALUES ('missing-user',1,1,0,0,0,0,1,1)")&&await Rejects(db,"INSERT INTO EventNotificationSettings (EventId,UserId,PushOpening,PushPreparation,PushPartStart,MailOpening,MailPreparation,MailPartStart,Version,ChangedAt) VALUES ('missing-event','synthetic-user',1,1,0,0,0,0,1,1)")&&await Rejects(db,"INSERT INTO EventNotificationSettings (EventId,UserId,PushOpening,PushPreparation,PushPartStart,MailOpening,MailPreparation,MailPartStart,Version,ChangedAt) VALUES ('synthetic-event','missing-user',1,1,0,0,0,0,1,1)"),"（通知設定）存在しない利用者・イベントへの行はFKで拒否");
  Check(await Rejects(db,"DELETE FROM AspNetUsers WHERE Id='synthetic-user'")&&await Rejects(db,"DELETE FROM SessionEvents WHERE Id='synthetic-event'"),"（通知設定）設定の行がある利用者・イベントの削除はRestrict");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（通知設定）外部キー違反なし・整合性検査OK");
+});
+// 開催・準備・開始のメール配信（migration AddNotificationMailDelivery。T64-2）：直前migration（AddNotificationSettings）の隔離合成DBを更新し、
+// 表 EventMailDeliveries とその索引の追加以外が変わらないこと、各CHECK・PK・一意索引・FK（Restrict）、既存DBへ行を作らないことを確認する。
+await Run(async db=>{
+ const string previous="20261216153905_AddNotificationSettings";
+ db.GetService<IMigrator>().Migrate(previous);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==51,"（メール配信）更新前は直前migrationまで");
+ await SeedIdentity(db);
+ await Insert(db,"SessionEvents",new(){["Id"]="'synthetic-event'",["Title"]="'合成イベント'",["PhaseKind"]="'Hidden'",["ScheduledDate"]="'2026-01-01'",["CreatedAt"]="'2026-01-01T00:00:00Z'"});
+ var schemaBefore=await SchemaMap(db);
+ var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ var dataBefore=await TableData(db,tablesBefore);
+ const string fkSql="SELECT m.name,f.\"table\",f.\"from\",f.\"to\",f.on_delete FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' ORDER BY 1,2,3,4,5";
+ var fkBefore=FkList(await Rows(db,fkSql));
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==52,"（メール配信）直前から最新へ更新");
+ var schemaAfter=await SchemaMap(db);
+ Check(schemaAfter.Keys.Except(schemaBefore.Keys).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(MailDeliveryKeys)&&!schemaBefore.Keys.Except(schemaAfter.Keys).Any(),"（メール配信）増えたのは表 EventMailDeliveries と索引3件だけ");
+ Check(schemaBefore.Keys.All(k=>schemaBefore[k]==schemaAfter[k]),"（メール配信）既存のschema（表・索引・CHECK・FK）が一致");
+ var dataAfter=await TableData(db,tablesBefore);
+ Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t])&&dataBefore["SessionEvents"].Length>0,"（メール配信）既存の全表の行が一致");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM EventMailDeliveries")==0,"（メール配信）新しい表は空（既存DBへ行を作らない＝既存イベント・既存利用者へは送らない）");
+ Check(FkList((await Rows(db,fkSql)).Where(r=>!IsMailDeliveryFk(r)))==fkBefore&&(await Rows(db,fkSql)).Where(IsMailDeliveryFk).Select(r=>string.Join(",",r)).SequenceEqual([
+  "EventMailDeliveries,AspNetUsers,UserId,Id,RESTRICT","EventMailDeliveries,SessionEvents,EventId,Id,RESTRICT"]),"（メール配信）既存のFKが一致し、新しいFKは利用者・イベントへRestrictだけ");
+ Check((await Rows(db,"SELECT name FROM pragma_table_info('EventMailDeliveries') ORDER BY name")).Select(r=>r[0]).SequenceEqual(["Attempts","Claim","Due","EntryId","Error","EventId","Expires","Id","Kind","LeaseUntil","RuleVersion","SentAt","SourceFingerprint","Status","UserId"]),"（メール配信）列は配信の状態だけ（宛先メール・本文・件名を持たない）");
+ async Task<bool> R(string id,string status="'Pending'",string kind="'OpeningReminder'",string version="1",string attempts="0",string claim="NULL",string lease="NULL",string sentAt="NULL",string entry="'opening'",string user="'synthetic-user'")=>await Rejects(db,"INSERT INTO EventMailDeliveries (Id,EventId,EntryId,Kind,UserId,SourceFingerprint,RuleVersion,Due,Expires,Status,Attempts,Claim,LeaseUntil,SentAt,Error) VALUES ('"+id+"','synthetic-event',"+entry+","+kind+","+user+",'f',"+version+",1,2,"+status+","+attempts+","+claim+","+lease+","+sentAt+",NULL)");
+ Check(await R("x1","'Done'")&&await R("x2",kind:"'Other'")&&await R("x3",version:"0")&&await R("x4",attempts:"6")&&await R("x5",attempts:"-1")&&await R("x6","'Sending'")&&await R("x7",claim:"'c'",lease:"9")&&await R("x8","'Sent'")&&await R("x9",sentAt:"1")&&await R("xa","'Sent'",sentAt:"1",claim:"'c'",lease:"9"),"（メール配信）状態・種別・版・試行・claim・送信時刻のCHECKが不正な組を拒否");
+ Check(!await R("ok-pending")&&!await R("ok-sending","'Sending'",entry:"'prep:p'",claim:"'c'",lease:"9",attempts:"1",kind:"'SongPreparation'")&&!await R("ok-sent","'Sent'",entry:"'start:p'",sentAt:"1",attempts:"1",kind:"'PartStart'")&&!await R("ok-cancelled","'Cancelled'",entry:"'prep:q'")&&!await R("ok-failed","'Failed'",entry:"'prep:r'"),"（メール配信）正しい行は入る（Pending・Sending・Sent・Cancelled・Failed）");
+ Check(await R("ok-pending")&&await R("dup-key",entry:"'opening'"),"（メール配信）同じ主キー・同じ (EventId,EntryId,UserId) の重複は拒否（同じ人・同じ通知は一度だけ）");
+ Check(await R("m1",user:"'missing-user'")&&await Rejects(db,"INSERT INTO EventMailDeliveries (Id,EventId,EntryId,Kind,UserId,SourceFingerprint,RuleVersion,Due,Expires,Status,Attempts) VALUES ('m2','missing-event','opening','OpeningReminder','synthetic-user','f',1,1,2,'Pending',0)"),"（メール配信）存在しない利用者・イベントは拒否");
+ Check(await Rejects(db,"DELETE FROM AspNetUsers WHERE Id='synthetic-user'")&&await Rejects(db,"DELETE FROM SessionEvents WHERE Id='synthetic-event'"),"（メール配信）配信の行がある利用者・イベントの削除はRestrict");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（メール配信）外部キー違反なし・整合性検査OK");
 });
 Console.WriteLine(JsonSerializer.Serialize(new{checks,scope="合成メモリDBの互換・保護検証。実DB・実鍵・実認証・PostgreSQLの検証ではない。"},new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));

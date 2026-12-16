@@ -415,20 +415,22 @@ static partial class BackupRunnerChecks
         Check(Fingerprint(a.Db) == expected, "drill：元の配置は書き換わらない");
     }
 
-    // 配信の抑止：DailyDigestMails 以外の3表（BusinessNotifications・EventPushDeliveries・ManualNotificationPushDeliveries）も、実スキーマの制約を満たして止まる。
+    // 配信の抑止：DailyDigestMails 以外の4表（BusinessNotifications・EventPushDeliveries・EventMailDeliveries・ManualNotificationPushDeliveries）も、実スキーマの制約を満たして止まる。
     static async Task RestAdjustTables()
     {
         var l = await NewAsync("rest-adjust"); var scratch = Path.Combine(l.Dir, "scratch.sqlite"); File.Copy(l.Db, scratch);
         var sql = new[] {
             "INSERT INTO BusinessNotifications (Id,EventId,UserId,Kind,CreatedAt,ProtectedPayload,Due,Status,Attempts,Claim,LeaseUntil,SentAt,Error) VALUES ('b1','e','synthetic','Register','x','p',1,'Pending',0,NULL,NULL,NULL,NULL),('b2','e','synthetic','Register','x','p',1,'Sending',1,'c',9,NULL,NULL),('b3','e','synthetic','Release','x','p',1,'Sent',1,NULL,NULL,5,NULL),('b4','e','synthetic','Release','x','p',1,'Failed',5,NULL,NULL,NULL,'x');",
             "INSERT INTO EventPushDeliveries (Id,EventId,EntryId,Kind,UserId,DeviceId,DeviceFingerprint,SourceFingerprint,RuleVersion,Due,Expires,Status,Attempts,Claim,LeaseUntil,AcceptedAt,Error) VALUES ('p1','e','n','PartStart','synthetic','d1','f','s',1,1,9,'Pending',0,NULL,NULL,NULL,NULL),('p2','e','n','PartStart','synthetic','d2','f','s',1,1,9,'Sending',1,'c',9,NULL,NULL),('p3','e','n','PartStart','synthetic','d3','f','s',1,1,9,'Accepted',1,NULL,NULL,5,NULL);",
+            "INSERT INTO EventMailDeliveries (Id,EventId,EntryId,Kind,UserId,SourceFingerprint,RuleVersion,Due,Expires,Status,Attempts,Claim,LeaseUntil,SentAt,Error) VALUES ('m1','e','opening','OpeningReminder','synthetic','s',1,1,9,'Pending',0,NULL,NULL,NULL,NULL),('m2','e','prep:p','SongPreparation','synthetic','s',1,1,9,'Sending',1,'c',9,NULL,NULL),('m3','e','start:p','PartStart','synthetic','s',1,1,9,'Sent',1,NULL,NULL,5,NULL),('m4','e','opening','OpeningReminder','synthetic2','s',1,1,9,'Failed',5,NULL,NULL,NULL,'x');",
             "INSERT INTO ManualNotificationPushDeliveries (Id,RecipientId,DeviceId,BindingFingerprint,ExpiresAt,DueAt,State,Reason,Attempts,Claim,LeaseUntil,ProviderAcceptedAt) VALUES ('" + new string('1', 64) + "','r1','d1','" + new string('a', 64) + "',100,1,'Pending','Prepared',0,NULL,NULL,NULL),('" + new string('2', 64) + "','r1','d2','" + new string('a', 64) + "',100,1,'Claimed','Prepared',1,'c',50,NULL),('" + new string('3', 64) + "','r1','d3','" + new string('a', 64) + "',100,1,'Accepted','Prepared',1,NULL,NULL,5),('" + new string('4', 64) + "','r1','d4','" + new string('a', 64) + "',100,1,'Unknown','Prepared',1,NULL,NULL,NULL);" };
         foreach (var s in sql) Exec(scratch, s, foreignKeys: false);
         var (users, suppressed) = BackupRestorer.Adjust(scratch, "manual-x", "pre-restore-x", RestBase);
         SqliteConnection.ClearAllPools();
-        Check(users == 1 && suppressed == 2 + 2 + 2, "復元：配信の抑止の件数（未送信・送信中だけ）");
+        Check(users == 1 && suppressed == 2 + 2 + 2 + 2, "復元：配信の抑止の件数（未送信・送信中だけ）");
         Check(Scalar(scratch, "SELECT count(*) FROM BusinessNotifications WHERE Status='Cancelled'") == 2 && Text(scratch, "SELECT Status FROM BusinessNotifications WHERE Id='b3'") == "Sent" && Text(scratch, "SELECT Status FROM BusinessNotifications WHERE Id='b4'") == "Failed", "復元：業務通知メールの抑止");
         Check(Scalar(scratch, "SELECT count(*) FROM EventPushDeliveries WHERE Status='Cancelled' AND Claim IS NULL AND LeaseUntil IS NULL") == 2 && Text(scratch, "SELECT Status FROM EventPushDeliveries WHERE Id='p3'") == "Accepted", "復元：イベントPushの抑止");
+        Check(Scalar(scratch, "SELECT count(*) FROM EventMailDeliveries WHERE Status='Cancelled' AND Claim IS NULL AND LeaseUntil IS NULL") == 2 && Text(scratch, "SELECT Status FROM EventMailDeliveries WHERE Id='m3'") == "Sent" && Text(scratch, "SELECT Status FROM EventMailDeliveries WHERE Id='m4'") == "Failed", "復元：開催・準備・開始のメールの抑止（T64-2）");
         Check(Scalar(scratch, "SELECT count(*) FROM ManualNotificationPushDeliveries WHERE State='Suppressed' AND Claim IS NULL AND LeaseUntil IS NULL") == 2 && Text(scratch, "SELECT State FROM ManualNotificationPushDeliveries WHERE Id='" + new string('3', 64) + "'") == "Accepted" && Text(scratch, "SELECT State FROM ManualNotificationPushDeliveries WHERE Id='" + new string('4', 64) + "'") == "Unknown", "復元：手動通知Pushの抑止（送信済み・結果不明には触れない）");
     }
 }

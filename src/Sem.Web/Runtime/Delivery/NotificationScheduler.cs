@@ -137,12 +137,20 @@ public static class NotificationScheduler
         foreach (var chunk in stale.Chunk(400))
             await db.Set<EventPushDelivery>().Where(d => chunk.Contains(d.Id) && d.Status == "Pending").ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "Cancelled").SetProperty(d => d.Error, "Changed"), ct);
 
+        // ---- メール配信（T64-2）も同じ規則で、予約・ルールと食い違う Pending を取り消す（開始通知は StartNotificationScheduler が扱う）。
+        var pendingMail = await db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.Kind != StartNotificationScheduler.Kind && d.Status == "Pending").Select(d => new { d.Id, d.EntryId, d.Kind, d.SourceFingerprint, d.RuleVersion }).ToListAsync(ct);
+        var staleMail = pendingMail.Where(d => !(reservations.TryGetValue(d.EntryId, out var r) && r.State == Due && r.Kind == d.Kind && Fingerprint(r) == d.SourceFingerprint &&
+            rules.TryGetValue(d.Kind, out var rule) && rule.Enabled && rule.Version == d.RuleVersion)).Select(d => d.Id).ToList();
+        foreach (var chunk in staleMail.Chunk(400))
+            await db.Set<EventMailDelivery>().Where(d => chunk.Contains(d.Id) && d.Status == "Pending").ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "Cancelled").SetProperty(d => d.Error, "Changed"), ct);
+
         // ---- Due の予約を配信へ展開する。
         foreach (var r in existing.Where(r => r.State == Due && r.DueAt is not null && rules.TryGetValue(r.Kind, out var rule) && rule.Enabled).OrderBy(r => r.Id, StringComparer.Ordinal))
         {
             var expires = ExpiresAt(r.Kind, r.DueAt!.Value, r.ReferenceAt);
             if (now >= expires) continue; // 期限を過ぎた予約は送らない（遅れて送らない）
             await ExpandAsync(db, ev, r, rules[r.Kind].Version, expires, nowAt, ct);
+            await ExpandMailAsync(db, ev, r, rules[r.Kind].Version, expires, nowAt, ct); // メール（本人の設定で該当のメールがONの人だけ。行がなければ送らない）
         }
     }
 
@@ -191,14 +199,69 @@ public static class NotificationScheduler
         return (desired, undesired);
     }
 
-    /// <summary>受信対象：開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者。有効・メール確認済みの利用者だけ。本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のPushがOFFの人は除く（設定の行がなければ除かない）。</summary>
-    public static async Task<List<string>> RecipientsAsync(ApplicationDbContext db, string eventId, string kind, string? songId, CancellationToken ct)
+    // 開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者（Push・メール共通。利用者の有効性・本人の設定は呼び出し側で絞る）。
+    static IQueryable<string> People(ApplicationDbContext db, string eventId, string kind, string? songId)
     {
         var performers = db.SongParts.AsNoTracking().Where(p => p.EventId == eventId && p.AssignedUserId != null && (kind == Opening || p.SongId == songId) &&
                 db.Songs.Any(x => x.Id == p.SongId && x.EventId == eventId && x.DeletedAt == null) &&
                 db.EventPartDefinitions.Any(d => d.Id == p.PartDefinitionId && d.EventId == eventId && d.DeletedAt == null))
             .Select(p => p.AssignedUserId!);
-        var people = kind == Opening ? performers.Union(db.EventSpectators.AsNoTracking().Where(x => x.EventId == eventId).Select(x => x.UserId)) : performers;
+        return kind == Opening ? performers.Union(db.EventSpectators.AsNoTracking().Where(x => x.EventId == eventId).Select(x => x.UserId)) : performers;
+    }
+
+    /// <summary>メールの受信対象（T64-2）：<see cref="RecipientsAsync"/> と同じ対象のうち、本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のメール（開催＝MailOpening／準備＝MailPreparation）が<b>ON</b>の人だけ。
+    /// 行がない人は含めない（メール既定OFF＝オプトイン。既存イベント・既存利用者へは送らない）。有効・メール確認済みで、メールアドレスがある利用者だけ。</summary>
+    public static async Task<List<string>> MailRecipientsAsync(ApplicationDbContext db, string eventId, string kind, string? songId, CancellationToken ct)
+    {
+        var people = People(db, eventId, kind, songId);
+        var on = kind == Opening
+            ? db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.MailOpening).Select(x => x.UserId)
+            : db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.MailPreparation).Select(x => x.UserId);
+        return await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && u.Email != null && u.Email != "" && people.Contains(u.Id) && on.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
+    }
+
+    public static string MailDeliveryId(string eventId, string entryId, string userId) => Hex("emd|" + eventId + "|" + entryId + "|" + userId);
+
+    /// <summary>メール配信（<c>EventMailDeliveries</c>）の行を作る。Id は (EventId, EntryId, UserId) から決まるので、同じ人・同じ通知は一度だけ（一意索引も同じ組）。既存の行は、予定が変わって取消された未送信のものだけ新しい予定で再び Pending にする
+    /// （受理済み・失敗・同じ予定で取消済みの行は触らない＝二重に送らない）。呼び出し側のトランザクション（BEGIN IMMEDIATE）の中で呼ぶ。</summary>
+    internal static async Task ExpandMailRowsAsync(ApplicationDbContext db, string eventId, string entryId, string kind, IReadOnlyList<(string UserId, long Version, string Fingerprint)> targets, long due, long expires, CancellationToken ct)
+    {
+        if (targets.Count == 0) return;
+        var rows = await db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.EntryId == entryId).Select(d => new { d.Id, d.Status, d.SourceFingerprint }).ToDictionaryAsync(d => d.Id, StringComparer.Ordinal, ct);
+        var added = 0;
+        foreach (var t in targets.OrderBy(t => t.UserId, StringComparer.Ordinal))
+        {
+            var id = MailDeliveryId(eventId, entryId, t.UserId);
+            if (rows.TryGetValue(id, out var old))
+            {
+                if (old.Status == "Cancelled" && old.SourceFingerprint != t.Fingerprint)
+                    await db.Set<EventMailDelivery>().Where(x => x.Id == id && x.Status == "Cancelled" && x.SourceFingerprint != t.Fingerprint).ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.Status, "Pending").SetProperty(x => x.SourceFingerprint, t.Fingerprint).SetProperty(x => x.RuleVersion, t.Version)
+                        .SetProperty(x => x.Due, due).SetProperty(x => x.Expires, expires).SetProperty(x => x.Attempts, 0).SetProperty(x => x.Error, (string?)null), ct);
+                continue;
+            }
+            db.Set<EventMailDelivery>().Add(new EventMailDelivery { Id = id, EventId = eventId, EntryId = entryId, Kind = kind, UserId = t.UserId, SourceFingerprint = t.Fingerprint, RuleVersion = t.Version, Due = due, Expires = expires, Status = "Pending", Attempts = 0 });
+            added++;
+        }
+        if (added > 0 && await db.SaveChangesAsync(ct) != added) throw new InvalidOperationException("delivery");
+        db.ChangeTracker.Clear();
+    }
+
+    static async Task ExpandMailAsync(ApplicationDbContext db, SessionEvent ev, NotificationReservation r, long ruleVersion, long expires, DateTimeOffset now, CancellationToken ct)
+    {
+        var songId = r.PartId is null ? null : await db.TimeParts.AsNoTracking().Where(p => p.Id == r.PartId && p.EventId == ev.Id && p.DeletedAt == null).Select(p => p.SongId).SingleOrDefaultAsync(ct);
+        var users = await MailRecipientsAsync(db, ev.Id, r.Kind, songId, ct);
+        if (users.Count == 0) return;
+        var admins = await db.Users.AsNoTracking().Where(u => users.Contains(u.Id)).Select(u => new { u.Id, u.IsAdmin }).ToDictionaryAsync(u => u.Id, u => u.IsAdmin, StringComparer.Ordinal, ct);
+        var fingerprint = Fingerprint(r);
+        var targets = users.Where(u => NotificationReader.IsVisible(ev, u, admins[u], now)).Select(u => (u, ruleVersion, fingerprint)).ToList();
+        await ExpandMailRowsAsync(db, ev.Id, r.Id, r.Kind, targets, r.DueAt!.Value, expires, ct);
+    }
+
+    /// <summary>受信対象：開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者。有効・メール確認済みの利用者だけ。本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のPushがOFFの人は除く（設定の行がなければ除かない）。</summary>
+    public static async Task<List<string>> RecipientsAsync(ApplicationDbContext db, string eventId, string kind, string? songId, CancellationToken ct)
+    {
+        var people = People(db, eventId, kind, songId);
         // 本人のイベントごとのPush設定（T64-1）：行があり、その種別のPushがOFFの利用者は除く（管理者のルールの内側で効く）。行がない利用者・イベントは現在の規則のまま（行は作らない）。
         var off = kind == Opening
             ? db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && !x.PushOpening).Select(x => x.UserId)

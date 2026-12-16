@@ -7,7 +7,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 送信記録の保持日数による削除（<c>ServiceSettings.DeliveryRetentionDays</c>。既定90、-1＝無制限＝何もしない、0＝残さない。行が無ければ90）。<see cref="RunOnceAsync"/> の最後で呼ばれ、前回の実行から1時間以上たったときだけ動く（状態はワーカーのメモリ。再起動後は最初の周期で動く）。
 /// 判定時刻 cutoff＝現在 − 日数×86400秒。<b>完了状態かつ期限超過</b>の行だけを行ごと削除する（Pending／再試行待ち／Sending／Claimed／Unknown は消さない）：
 /// <c>EventPushDeliveries</c>（Accepted／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>）・<c>ManualNotificationPushDeliveries</c>（Accepted／Expired／Suppressed／Failed かつ <c>ExpiresAt &lt;= cutoff</c>）・
-/// <c>BusinessNotifications</c>（Sent／Cancelled／Failed かつ <c>Due + MailWindowSeconds &lt;= cutoff</c>）・<c>DailyDigestMails</c>（Sent／Cancelled／Failed かつ <c>DeadlineOf(Day) &lt;= cutoff</c>）。
+/// <c>BusinessNotifications</c>（Sent／Cancelled／Failed かつ <c>Due + MailWindowSeconds &lt;= cutoff</c>）・<c>DailyDigestMails</c>（Sent／Cancelled／Failed かつ <c>DeadlineOf(Day) &lt;= cutoff</c>）・<c>EventMailDeliveries</c>（Sent／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>。T64-2）。
 /// 期限超過だけを消すので、予約・開始通知の照合（期限内の行が無ければ作り直す）は削除済みの行を作り直さない。日次ダイジェストは <c>DailyDigestRuns</c> が残るので同じ日を作り直さない。
 /// 消さないもの：DailyDigestRuns・ManualNotificationOperations／Recipients／PushAdmissions／PushPreparations・PushActivations・Audits・RegistrationOperations・NotificationReservations／ScheduleStates・ForceReason（保持日数では消さない）。
 /// 1回あたり各表500件まで、<c>IN (SELECT … LIMIT 500)</c> の1文（＝表ごとの短い暗黙トランザクション）。どの表も他の表から参照されない末端なので、削除順による外部キー違反は起きない。残りは次回以降。
@@ -33,6 +33,7 @@ public sealed partial class NotificationWorker
             var days = await db.ServiceSettings.AsNoTracking().Where(s => s.Id == 1).Select(s => (int?)s.DeliveryRetentionDays).SingleOrDefaultAsync(ct) ?? DefaultRetentionDays;
             if (days < 0) return; // -1＝無制限
             await PurgeAsync(db, now - days * 86400L, ct);
+            await PurgeEventMailAsync(db, now - days * 86400L, ct); // 開催・準備・開始のメール（T64-2）。PurgeAsync の戻り値は変えない
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { /* 次の実行でやり直す。例外の内容（SQL・値）は記録しない。 */ }
@@ -56,4 +57,11 @@ public sealed partial class NotificationWorker
 
     internal static string DigestDayLimit(long cutoff) =>
         DateTimeOffset.FromUnixTimeSeconds(cutoff - 48 * 3600).ToOffset(TimeSpan.FromHours(9)).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>開催・準備・開始のメール（<c>EventMailDeliveries</c>。T64-2）の完了状態（Sent／Cancelled／Failed）かつ <c>Expires &lt;= cutoff</c> の行を、500件まで削除する。戻り値は削除件数。他の表と同じく末端なので外部キー違反は起きない。</summary>
+    internal static async Task<int> PurgeEventMailAsync(ApplicationDbContext db, long cutoff, CancellationToken ct)
+    {
+        var pick = EventMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch);
+        return await EventMails(db).Where(d => pick.Contains(d.Id)).ExecuteDeleteAsync(ct);
+    }
 }

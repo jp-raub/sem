@@ -36,7 +36,8 @@ public static class StartNotificationScheduler
             var started = db.Set<PartStartPreference>().AsNoTracking().Where(p => p.Enabled &&
                 db.ProgressMarks.Any(m => m.EventId == p.EventId && m.PartId == p.PartId && m.Point == "Start" && m.At.CompareTo(cutoff) >= 0)).Select(p => p.EventId);
             var pending = db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.Kind == Kind && d.Status == "Pending").Select(d => d.EventId);
-            ids = await started.Union(pending).OrderBy(x => x).Take(NotificationScheduler.EventsPerCycle).ToListAsync(ct);
+            var pendingMail = db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.Kind == Kind && d.Status == "Pending").Select(d => d.EventId); // 取消・期限切れの照合のため（T64-2）
+            ids = await started.Union(pending).Union(pendingMail).OrderBy(x => x).Take(NotificationScheduler.EventsPerCycle).ToListAsync(ct);
         }
         foreach (var id in ids)
         {
@@ -86,6 +87,8 @@ public static class StartNotificationScheduler
         foreach (var chunk in stale.Chunk(400))
             await db.Set<EventPushDelivery>().Where(d => chunk.Contains(d.Id) && d.Status == "Pending").ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "Cancelled").SetProperty(d => d.Error, Changed), ct);
 
+        await ExpandMailAsync(db, ev, eventId, wanted, now, nowAt, ct);
+
         // 期限内の通知だけ、設定した本人の端末へ展開する。
         var live = wanted.Where(w => now < w.ActualAt + WindowSeconds).ToList();
         if (live.Count == 0) return;
@@ -131,5 +134,31 @@ public static class StartNotificationScheduler
         }
         if (added > 0 && await db.SaveChangesAsync(ct) != added) throw new InvalidOperationException("delivery");
         db.ChangeTracker.Clear();
+    }
+
+    // 開始通知のメール（T64-2）。曲ごとの本人の指定（PartStartPreference がON・ON後の実開始）があるときだけ、さらに本人のイベント設定でメールの開始（MailPartStart）がONの人へ送る。
+    // イベント単位のメール開始設定だけでは送らない（Push の開始通知と同じく曲ごとの指定を起点にする）。行がない人には送らない。Push の端末の有無とは独立。
+    static async Task ExpandMailAsync(ApplicationDbContext db, SessionEvent ev, string eventId, List<Wanted> wanted, long now, DateTimeOffset nowAt, CancellationToken ct)
+    {
+        var on = (await db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.MailPartStart).Select(x => x.UserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var wantedMail = wanted.Where(w => on.Contains(w.UserId)).ToList();
+        var byKeyMail = wantedMail.ToDictionary(w => (w.UserId, EntryId(w.PartId)));
+
+        // 設定・実開始・本人のメール設定と食い違う Pending を取り消す（送信中の行は送信直前の再確認で止まる）。
+        var pending = await db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.Kind == Kind && d.Status == "Pending").Select(d => new { d.Id, d.UserId, d.EntryId, d.SourceFingerprint, d.RuleVersion }).ToListAsync(ct);
+        var stale = pending.Where(d => !(byKeyMail.TryGetValue((d.UserId, d.EntryId), out var w) && w.Version == d.RuleVersion && Fingerprint(eventId, w.PartId, w.UserId, w.ActualAt) == d.SourceFingerprint)).Select(d => d.Id).ToList();
+        foreach (var chunk in stale.Chunk(400))
+            await db.Set<EventMailDelivery>().Where(d => chunk.Contains(d.Id) && d.Status == "Pending").ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "Cancelled").SetProperty(d => d.Error, Changed), ct);
+
+        var live = wantedMail.Where(w => now < w.ActualAt + WindowSeconds).ToList();
+        if (live.Count == 0) return;
+        var userIds = live.Select(w => w.UserId).Distinct().ToList();
+        var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.Enabled && u.EmailConfirmed && u.Email != null && u.Email != "").Select(u => new { u.Id, u.IsAdmin }).ToListAsync(ct);
+        var visible = users.Where(u => NotificationReader.IsVisible(ev, u.Id, u.IsAdmin, nowAt)).Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var group in live.Where(w => visible.Contains(w.UserId)).GroupBy(w => w.PartId, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var targets = group.Select(w => (w.UserId, w.Version, Fingerprint(eventId, w.PartId, w.UserId, w.ActualAt))).ToList();
+            await NotificationScheduler.ExpandMailRowsAsync(db, eventId, EntryId(group.Key), Kind, targets, group.First().ActualAt, group.First().ActualAt + WindowSeconds, ct);
+        }
     }
 }
