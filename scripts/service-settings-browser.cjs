@@ -897,7 +897,7 @@ async function digestSection(c) {
  await c.enter();
  check(await sel().isEnabled() && await sel().inputValue() === '8' && await commitBtn().isDisabled(), '編集モード：欄が有効で現在値（8）。変更がなければ保存は無効');
  await sel().selectOption('9');
- check((await page.locator('#dirty-label').textContent()).includes('サイト設定') && await commitBtn().isEnabled() && posts.length === 0 && row() === null, '値を変えると下書き（サイト設定）になり、POST 0・DB不変');
+ check((await page.locator('#dirty-label').textContent()).includes('サイト設定') && await commitBtn().isEnabled() && posts.length === 0 && !row(), '値を変えると下書き（サイト設定）になり、POST 0・DB不変');
  await sel().selectOption('8'); check(await commitBtn().isDisabled(), '元の値へ戻すと変更なし（保存は無効）');
  await sel().selectOption('9');
  let k = posts.length; await commitBtn().click(); await saved();
