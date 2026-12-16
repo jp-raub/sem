@@ -103,8 +103,38 @@ public static class BackupRetention
         KeepNewest(root, newName, keep, BackupNames.EventAuto, beforeDelete);
 
     /// <summary>イベント単位の自動スナップショットの残骸（名前形式に一致し、リンクでなく、検証済みでないディレクトリ）。全体の残骸（<see cref="CountRemnants"/>）には含めない。</summary>
-    public static int CountEventRemnants(string root) =>
-        Directory.EnumerateDirectories(root).Count(d => BackupNames.EventAuto.IsMatch(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !IsVerified(d));
+    public static int CountEventRemnants(string root) => CountEventRemnants(root, BackupNames.EventAuto);
+
+    /// <summary>指定した形式（<c>event-auto-*</c>／<c>event-manual-*</c>）の残骸の件数。</summary>
+    public static int CountEventRemnants(string root, Regex shape) =>
+        Directory.EnumerateDirectories(root).Count(d => shape.IsMatch(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget is null && !IsVerified(d));
+
+    /// <summary>
+    /// イベント単位の手動スナップショット <c>event-manual-*</c> の保持（Q25=A）。件数上限なし。名前の時刻から<paramref name="days"/>日を超えた検証済みだけを消し、最新の検証済み1件は期限後も残す。
+    /// 時計の巻き戻り・リンク拒否は <see cref="ApplyEventAuto"/> と同じ。<c>manual-*</c> など他の名前には触れない。
+    /// </summary>
+    public static RetentionResult ApplyEventManual(string root, string newName, int days, DateTimeOffset now, Action<string>? beforeDelete = null)
+    {
+        int deleted = 0, failed = 0, skipped = 0;
+        var shape = BackupNames.EventManual;
+        try {
+            root = Path.GetFullPath(root);
+            StorageLease.RejectLinks(root);
+            var verified = Directory.EnumerateDirectories(root)
+                .Select(p => Path.GetFileName(p)).Where(n => shape.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)))
+                .OrderByDescending(n => Stamp(n), StringComparer.Ordinal).ThenByDescending(n => n, StringComparer.Ordinal).ToList();
+            if (!verified.Contains(newName)) return new("ok", 0, 0, 0);
+            if (verified.Any(n => n != newName && string.CompareOrdinal(Stamp(n), Stamp(newName)) > 0)) return new("clock-rewind", 0, 0, 0);
+            var limit = TimeSpan.FromDays(Math.Max(1, days));
+            foreach (var name in verified.Skip(1)) {
+                if (name == newName || StampTime(name) is not { } t || now - t <= limit) continue;
+                switch (Delete(root, name, shape, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return new("scan-failed", deleted, failed, skipped);
+        }
+        return new(failed > 0 ? "delete-failed" : "ok", deleted, failed, skipped);
+    }
 
     private static RetentionResult KeepNewest(string root, string newName, int keep, Regex shape, Action<string>? beforeDelete)
     {

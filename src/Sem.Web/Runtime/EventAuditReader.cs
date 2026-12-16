@@ -70,6 +70,7 @@ public static class EventAuditReader
         [EventEntryService.CommentDeletedAction] = "コメント削除",
         [EventEntryService.CommentOwnDeletedAction] = "コメント削除（本人）",
         [EventEntryService.SpectatorAction] = "観覧申込み",
+        [EventSnapshotService.TakenAction] = "スナップショットの取得",
         // サイト設定（全体の監査履歴で表示する。サイト設定サービスの定数と同じ文字列。サービスは直接参照しない）
         ["SiteSettingsUpdated"] = "サイト設定の変更",
         ["DeliveryRetentionChanged"] = "送信記録の保持日数の変更",

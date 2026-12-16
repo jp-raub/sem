@@ -92,8 +92,70 @@ public sealed class EventSnapshotWriter(TimeProvider clock, long marginBytes = 6
         }
     }
 
+    /// <summary>
+    /// 手動のスナップショット（設計4.5）：稼働中DB <paramref name="liveDb"/> から1イベント分を読み取り専用の <c>ATTACH</c> で取り出し、<c>event-manual-*</c> に1ファイルだけ作る。
+    /// <c>backup.lock</c> を保持したまま呼ぶ（<see cref="EventSnapshotStore.TakeManualAsync"/>）。理由と操作者は <c>SnapshotMeta</c> にだけ書く。失敗したコピーは消さず、<c>verified.json</c> が無いので検証済みとは扱わない。
+    /// </summary>
+    public async Task<EventSnapshotOutcome> WriteManualAsync(string root, string liveDb, string eventId, string actorId, string reason, int remnantLimit, CancellationToken ct = default)
+    {
+        var stage = "copy"; string? name = null; long bytes = 0;
+        try {
+            stage = "remnant-limit";
+            if (BackupRetention.CountEventRemnants(root, BackupNames.EventManual) >= remnantLimit) throw new InvalidOperationException();
+            StorageLease.RejectLinks(liveDb);
+            stage = "space";
+            if (new DriveInfo(root).AvailableFreeSpace < new FileInfo(liveDb).Length * 2 + marginBytes) throw new InvalidOperationException();
+
+            stage = "copy";
+            var now = clock.GetUtcNow();
+            name = "event-manual-" + now.UtcDateTime.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
+            var dir = Path.Combine(root, name);
+            Directory.CreateDirectory(dir, SnapshotParts.PrivateDirectory);
+            var eventsDir = Path.Combine(dir, "events");
+            Directory.CreateDirectory(eventsDir, SnapshotParts.PrivateDirectory);
+            await Hook(stage, ct);
+            string[] migrations;
+            using (var src = new SqliteConnection(ProductStorage.ConnectionString(liveDb, SqliteOpenMode.ReadOnly))) {
+                src.Open();
+                migrations = Query(src, "SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\"");
+            }
+            var file = Path.Combine(eventsDir, FileNameFor(eventId));
+            using (SnapshotParts.CreateNew(file)) { }
+            var createdAt = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            var counts = WriteOne(liveDb, file, eventId, "manual", createdAt, null, migrations, actorId, reason);
+            if (counts["SessionEvents"] != 1) throw new InvalidOperationException(); // 同時にイベントが消えた
+
+            stage = "verify";
+            await Hook(stage, ct);
+            Verify(file, eventId, counts, migrations);
+
+            stage = "mark";
+            await Hook(stage, ct);
+            bytes = await Mark(dir, "event-manual", createdAt, migrations, 1, ct);
+            return new("ok", name, 1, bytes);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
+        } catch {
+            return new(stage, name, name is null ? 0 : 1, bytes);
+        }
+    }
+
+    // verified.json を最後に作る。manifest は全ファイルのsha256。合計バイト数を返す。
+    static async Task<long> Mark(string dir, string kind, string createdAt, string[] migrations, int events, CancellationToken ct)
+    {
+        var manifest = Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(p => new { file = Path.GetRelativePath(dir, p).Replace('\\', '/'), sha256 = SnapshotParts.HashFile(p), size = new FileInfo(p).Length }).ToArray();
+        var bytes = manifest.Sum(m => m.size);
+        await using var output = SnapshotParts.CreateNew(Path.Combine(dir, "verified.json"));
+        await JsonSerializer.SerializeAsync(output, new {
+            schema = SchemaVersion, files = manifest.Select(m => new { m.file, m.sha256 }).ToArray(), kind, createdAt, migrations, events, bytes
+        }, cancellationToken: ct);
+        output.Flush(true);
+        return bytes;
+    }
+
     // 1イベント分：対象表のDDL（表・索引）を元DBから写し、そのイベントの行だけを入れる。表ごとの行数を返す。
-    static Dictionary<string, long> WriteOne(string source, string file, string eventId, string kind, string createdAt, string sourceName, string[] migrations)
+    static Dictionary<string, long> WriteOne(string source, string file, string eventId, string kind, string createdAt, string? sourceName, string[] migrations, string? actorId = null, string? reason = null)
     {
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = new Uri(file).AbsoluteUri, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = false, DefaultTimeout = 5, Pooling = false }.ToString());
@@ -128,12 +190,13 @@ public sealed class EventSnapshotWriter(TimeProvider clock, long marginBytes = 6
             insert.Parameters.AddWithValue("$e", eventId);
             counts[table.Name] = insert.ExecuteNonQuery();
         }
-        Exec(c, "CREATE TABLE \"SnapshotMeta\" (\"Schema\" INTEGER NOT NULL, \"EventId\" TEXT NOT NULL, \"Kind\" TEXT NOT NULL, \"CreatedAt\" TEXT NOT NULL, \"SourceName\" TEXT NULL, \"Migrations\" TEXT NOT NULL, \"RowCounts\" TEXT NOT NULL)", tx);
+        Exec(c, "CREATE TABLE \"SnapshotMeta\" (\"Schema\" INTEGER NOT NULL, \"EventId\" TEXT NOT NULL, \"Kind\" TEXT NOT NULL, \"CreatedAt\" TEXT NOT NULL, \"SourceName\" TEXT NULL, \"Migrations\" TEXT NOT NULL, \"RowCounts\" TEXT NOT NULL, \"ActorId\" TEXT NULL, \"Reason\" TEXT NULL)", tx);
         using (var meta = c.CreateCommand()) {
             meta.Transaction = tx;
-            meta.CommandText = "INSERT INTO \"SnapshotMeta\" VALUES ($s,$e,$k,$c,$n,$m,$r)";
+            meta.CommandText = "INSERT INTO \"SnapshotMeta\" (\"Schema\",\"EventId\",\"Kind\",\"CreatedAt\",\"SourceName\",\"Migrations\",\"RowCounts\",\"ActorId\",\"Reason\") VALUES ($s,$e,$k,$c,$n,$m,$r,$a,$x)";
             meta.Parameters.AddWithValue("$s", SchemaVersion); meta.Parameters.AddWithValue("$e", eventId); meta.Parameters.AddWithValue("$k", kind);
-            meta.Parameters.AddWithValue("$c", createdAt); meta.Parameters.AddWithValue("$n", sourceName);
+            meta.Parameters.AddWithValue("$c", createdAt); meta.Parameters.AddWithValue("$n", (object?)sourceName ?? DBNull.Value);
+            meta.Parameters.AddWithValue("$a", (object?)actorId ?? DBNull.Value); meta.Parameters.AddWithValue("$x", (object?)reason ?? DBNull.Value);
             meta.Parameters.AddWithValue("$m", JsonSerializer.Serialize(migrations)); meta.Parameters.AddWithValue("$r", JsonSerializer.Serialize(counts));
             meta.ExecuteNonQuery();
         }
