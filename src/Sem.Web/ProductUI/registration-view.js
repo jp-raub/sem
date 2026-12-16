@@ -85,6 +85,21 @@ ${statusLine}</form>`);
      // どの場合も同じ表示。送信できたとも、アカウントが存在するとも言わない。
      document.querySelector('.flow-steps li.active')?.classList.remove('active');
      document.querySelectorAll('.flow-steps li')[1]?.classList.add('active');
+     // 入力欄を隠し、メールを確認する案内に切り替える（受付表示 #registration-status はそのまま残す）。
+     form.querySelectorAll(':scope > *:not(#registration-status)').forEach(node => { node.hidden = true; });
+     const guide = document.createElement('div');
+     guide.className = 'sent-guide';
+     const heading = document.createElement('h2');
+     heading.tabIndex = -1;
+     heading.textContent = 'メールをご確認ください';
+     const lead = document.createElement('p');
+     lead.textContent = '登録できる場合は、確認メールをお送りします。届いたメールのリンクを開き、メールアドレスの確認と初回パスキーの登録に進んでください。';
+     const hint = document.createElement('p');
+     hint.className = 'tiny muted';
+     hint.textContent = 'メールが届かないときは、迷惑メールフォルダーを確認してください。時間をおいても届かない場合は、招待した管理者へ連絡してください。';
+     guide.append(heading, lead, hint);
+     form.insertBefore(guide, document.querySelector('#registration-status'));
+     heading.focus();
      setStatus('accepted', ACCEPTED);
     } else if (response.status === 503) setStatus('error', 'メール送信が未設定のため、登録を開始できません。管理者へ連絡してください。');
     else if (response.status === 400) setStatus('error', await serverMessage(response, '入力内容または招待を確認してください。'));

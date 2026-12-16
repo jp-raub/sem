@@ -62,6 +62,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function submitStart(c, { invite, email, name = '合成 太郎', reading = 'ごうせい たろう' }) {
    const page = c.page;
    await page.goto(`${origin}/#/register?invite=${encodeURIComponent(invite)}`);
+   if (await page.locator('#register-form .sent-guide').count()) await page.reload(); // 直前の受付で案内に切り替わっていれば、入力欄を出し直す（同じURLだと再描画されない）
    await page.waitForSelector('#register-form');
    await page.fill('#register-form [name=code]', invite);
    await page.fill('#register-form [name=name]', name);
