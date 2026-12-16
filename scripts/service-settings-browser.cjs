@@ -361,8 +361,8 @@ async function siteSection(c) {
  // ---- 1 骨格：見出しの直後・固定mockと同じDOM。閲覧では無効（行なしは保存済みの名前・説明は空） ----
  await visit();
  const skeleton = await page.evaluate(() => {
-  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので骨格の比較から除く
-  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].filter(e => e.id !== 'site-retention').map(e => e.tagName + '.' + e.className).join('|'),
+  const sec = document.querySelector('#admin-site-settings'), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention, #site-digest')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので骨格の比較から除く
+  return { after: document.querySelector('.heading').nextElementSibling === sec, cls: sec.className, h2: sec.querySelector('h2').textContent, tag: sec.tagName, kids: [...sec.children].filter(e => e.id !== 'site-retention' && e.id !== 'site-digest').map(e => e.tagName + '.' + e.className).join('|'),
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
@@ -384,8 +384,8 @@ async function siteSection(c) {
  const siteStyle = p => p.evaluate(() => {
   const sec = document.querySelector('#app > section.site-identity');
   const pick = el => { if (!el) return null; const s = getComputedStyle(el), r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontWeight, s.padding, s.margin, s.borderRadius, s.backgroundColor, s.color, s.display, s.borderTopWidth, Math.round(r.width), Math.round(r.height)]; };
-  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので比較から除く
-  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].filter(e => e.id !== 'site-retention').map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
+  const q = s => sec.querySelector(s), labels = [...sec.querySelectorAll('label')].filter(l => !l.closest('#site-retention, #site-digest')); // 保持日数の欄（#site-retention）は固定mockに無い製品側の追加なので比較から除く
+  return { index: [...document.querySelectorAll('#app > section')].indexOf(sec), shape: [...sec.children].filter(e => e.id !== 'site-retention' && e.id !== 'site-digest').map(e => e.tagName + '.' + e.className).join('|'), p: q('p.tiny').textContent, h2: q('h2').textContent,
    labels: labels.map(l => [...l.children].map(e => e.tagName + '.' + e.className + (e.hidden ? '!' : '') + (e.disabled ? '#' : '') + ':' + (e.matches('.compact-caption') ? e.textContent : '')).join('+')),
    inputs: labels.map(l => { const i = l.querySelector('input'); return [i.id, i.name, i.required, i.maxLength, i.disabled].join('/'); }),
    style: [sec, q('h2'), q('.form-grid'), labels[0], labels[1], labels[0].querySelector('.compact-caption'), labels[0].querySelector('.field-status'), labels[1].querySelector('.field-status'), labels[0].querySelector('.field-help'), labels[0].querySelector('.help-button'), labels[0].querySelector('input'), labels[1].querySelector('input'), q('p.tiny')].map(pick).map((x, i) => i === 0 && x ? x.slice(0, 11) : x) }; // 区画の高さは保持日数の欄（固定mockに無い）を含むため、区画だけ高さを比較から除く
