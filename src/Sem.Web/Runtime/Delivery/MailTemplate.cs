@@ -77,9 +77,9 @@ public static class MailTemplateRenderer
 
     static Result Fail(IReadOnlyList<string> errors) => new(false, "", "", errors);
 
-    static string CleanLine(string v) => string.Concat(v.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c)).Trim();
+    internal static string CleanLine(string v) => string.Concat(v.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c)).Trim();
 
-    static string CleanBlock(string v) => string.Concat(v.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n').Where(c => c == '\n' || !char.IsControl(c)));
+    internal static string CleanBlock(string v) => string.Concat(v.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n').Where(c => c == '\n' || !char.IsControl(c)));
 
     // 1回だけの置換。値は走査しない（値の中の {{…}} は再展開されない）。検証済みの文字列だけが入る。
     static string Expand(string template, Dictionary<string, string> values)
@@ -190,7 +190,7 @@ public static class MailTemplateCatalog
         => Definitions.FirstOrDefault(d => d.Id == id) ?? (NonEditableKinds.Contains(id) ? new MailTemplateDefinition(id, false, false, new Dictionary<string, MailTemplateItem>(), "", "", "") : null);
 }
 
-/// <summary>送信データ（現行の組み立ての入力）から差し込み値を作る。第1段は検査（既定文面が現行と同一出力）のための接続口で、送信経路からはまだ呼ばない。</summary>
+/// <summary>送信データ（現行の組み立ての入力）から差し込み値を作る。送信経路（第2段）が <see cref="MailTemplateComposition"/> 経由で使う本番の接続口。</summary>
 public static class MailTemplateValues
 {
     const string Default = "SEM";
@@ -266,5 +266,57 @@ public static class MailTemplateValues
     {
         var jst = at.ToOffset(TimeSpan.FromHours(9));
         return jst.ToString("yyyy年M月d日", CultureInfo.InvariantCulture) + "（" + "日月火水木金土"[(int)jst.DayOfWeek] + "）" + jst.ToString("HH:mm", CultureInfo.InvariantCulture) + "（日本時間）";
+    }
+}
+
+/// <summary>送信経路へ渡す編集文面（件名・本文のテンプレート）。保存の仕組みは次段以降。null＝既定文面。</summary>
+public sealed record MailTemplateOverride(string Subject, string Body);
+
+/// <summary>
+/// 送信経路とレンダラーの接続（T30 第2段）。件名・本文を作る。次の順に安全側へ倒し、どの場合も送信は止めない。
+/// (1) 編集文面があればそれを展開（安全の一文は常に付く）、(2) 展開できない・編集文面が無ければ既定文面、(3) 既定文面でも展開できない（空のイベント名・値の長さ超過・無害化で値が変わる等）ときは現行の直書き文面（<paramref name="legacy"/>）。
+/// 既定文面は「値が無害化で変わらない」ときだけレンダラーを通す（変わるなら現行の直書き出力を保つため退避）。記録は固定語だけ（理由・個人情報・メールアドレスは出さない）。
+/// </summary>
+public static class MailTemplateComposition
+{
+    public static (string Subject, string Body) Build(string kindId, IReadOnlyDictionary<string, string> values, MailTemplateOverride? template, Func<(string Subject, string Body)> legacy)
+    {
+        if (template is not null)
+        {
+            if (TryRender(kindId, values, template, out var custom)) return custom;
+            Console.Error.WriteLine("メール文面テンプレート：編集文面を展開できないため既定の文面で送ります（" + kindId + "）");
+        }
+        if (TryRender(kindId, values, null, out var normal)) return normal;
+        if (template is null) Console.Error.WriteLine("メール文面テンプレート：既定の文面を展開できないため現行の文面で送ります（" + kindId + "）");
+        return legacy();
+    }
+
+    static bool TryRender(string kindId, IReadOnlyDictionary<string, string> values, MailTemplateOverride? template, out (string Subject, string Body) result)
+    {
+        result = default;
+        try
+        {
+            if (template is null && !Unaltered(kindId, values)) return false;
+            var r = template is null ? MailTemplateRenderer.RenderDefault(kindId, values) : MailTemplateRenderer.Render(kindId, template.Subject, template.Body, values);
+            if (!r.Ok) return false;
+            result = (r.Subject, r.Body);
+            return true;
+        }
+        catch (Exception) { return false; } // 想定外でも送信を止めない（理由は記録しない）
+    }
+
+    // 既定文面は現行の直書きと同一出力でなければならない。値がレンダラーの無害化・長さ制限で変わるなら、現行の出力を保つため直書きへ退避する。
+    static bool Unaltered(string kindId, IReadOnlyDictionary<string, string> values)
+    {
+        var def = MailTemplateCatalog.Find(kindId);
+        if (def is null) return false;
+        foreach (var (name, v) in values)
+        {
+            if (!def.Items.TryGetValue(name, out var item)) continue;
+            var clean = item.Block ? MailTemplateRenderer.CleanBlock(v) : MailTemplateRenderer.CleanLine(v);
+            if (!string.Equals(clean, v, StringComparison.Ordinal)) return false;
+            if (v.Length > (item.Block ? MailTemplateRenderer.BlockValueMax : MailTemplateRenderer.LineValueMax)) return false;
+        }
+        return true;
     }
 }

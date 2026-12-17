@@ -15,6 +15,7 @@ static class MailTemplateChecks
     public static Task RunAsync()
     {
         Golden();
+        Wired();
         Rejections();
         Sanitizing();
         FixedTrailer();
@@ -46,16 +47,74 @@ static class MailTemplateChecks
             ("代理の回答更新・日時なし", "Answers", Base with { Op = "ProxyAnswers", By = "管理者A", At = "x" }, MailTemplateCatalog.ProxyAnswers),
         };
         foreach (var c in cases)
-            Same(c.Id, BusinessMailComposer.Compose("n1", c.Kind, c.P), MailTemplateValues.ForBusiness(c.Kind, c.P), c.Label);
+            Same(c.Id, BusinessMailComposer.ComposeLegacy("n1", c.Kind, c.P), MailTemplateValues.ForBusiness(c.Kind, c.P), c.Label);
 
         var at = new DateTimeOffset(2026, 10, 25, 9, 30, 0, TimeSpan.Zero);
         foreach (var (kind, id, part) in new[] { (NotificationScheduler.Opening, MailTemplateCatalog.EventOpening, (string?)null), (NotificationScheduler.Preparation, MailTemplateCatalog.EventPreparation, "A曲"), (StartNotificationScheduler.Kind, MailTemplateCatalog.EventStart, "A曲・ギター"), (StartNotificationScheduler.Kind, MailTemplateCatalog.EventStart, (string?)null) })
-            Same(id, EventMailComposer.Compose("d1", kind, "to@example.invalid", "合成イベント", part, at), MailTemplateValues.ForEvent(kind, "合成イベント", part, at), "イベントメール " + kind);
+            Same(id, EventMailComposer.ComposeLegacy("d1", kind, "to@example.invalid", "合成イベント", part, at), MailTemplateValues.ForEvent(kind, "合成イベント", part, at), "イベントメール " + kind);
 
         var lines = new List<DailyDigestPlanner.Line> { new("e1", "合成イベント", 2, 1), new("e2", "別の合成イベント", 0, 3) };
-        Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.Compose("dd:2026-10-25:u", "2026-10-25", "to@example.invalid", lines), MailTemplateValues.ForDigest("2026-10-25", lines.Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト");
-        Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.Compose("dd:2026-10-05:u", "2026-10-05", "to@example.invalid", lines.Take(1).ToList()), MailTemplateValues.ForDigest("2026-10-05", lines.Take(1).Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト・1件");
+        Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-25:u", "2026-10-25", "to@example.invalid", lines), MailTemplateValues.ForDigest("2026-10-25", lines.Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト");
+        Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-05:u", "2026-10-05", "to@example.invalid", lines.Take(1).ToList()), MailTemplateValues.ForDigest("2026-10-05", lines.Take(1).Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト・1件");
         Check(MailTemplateCatalog.Editable.Count == 8, "定義表は業務通知8種");
+    }
+
+    static bool Throws(Action a) { try { a(); return false; } catch (ArgumentException) { return true; } }
+
+    static void Eq(OutgoingEmail a, OutgoingEmail b, string label)
+        => Check(a.Subject == b.Subject && a.TextBody == b.TextBody && a.Recipient == b.Recipient && a.MessageId == b.MessageId, label);
+
+    // 第2段：送信経路（Compose）の出力が現行の直書き（ComposeLegacy）とバイト一致し、編集文面の差し込み口・フォールバックが働く。
+    static void Wired()
+    {
+        var songs = new[] { "A曲：ギター、ベース", "B曲：ドラム" };
+        var at = new DateTimeOffset(2026, 10, 25, 9, 30, 0, TimeSpan.Zero);
+        var lines = new List<DailyDigestPlanner.Line> { new("e1", "合成イベント", 2, 1) };
+        var payloads = new (string Kind, BusinessMailOutbox.Payload P)[]
+        {
+            ("Register", Base with { Songs = songs, More = 3 }), ("Release", Base with { Songs = songs, Reason = "出演者都合\n二行目" }),
+            ("Register", Base with { Op = "ProxyRegister", By = "管理者A", On = "2026-10-20T11:00:00Z", Songs = songs, Reason = "依頼\r\n二行目" }), ("Answers", Base with { Op = "ProxyAnswers", By = "管理者A" }),
+        };
+        foreach (var (k, p) in payloads) Eq(BusinessMailComposer.Compose("n1", k, p), BusinessMailComposer.ComposeLegacy("n1", k, p), "送信経路の出力が現行と一致：" + k + (p.Op ?? ""));
+        foreach (var k in new[] { NotificationScheduler.Opening, NotificationScheduler.Preparation, StartNotificationScheduler.Kind })
+            Eq(EventMailComposer.Compose("d1", k, "to@example.invalid", "合成イベント", "A曲", at), EventMailComposer.ComposeLegacy("d1", k, "to@example.invalid", "合成イベント", "A曲", at), "送信経路の出力が現行と一致：" + k);
+        Eq(DailyDigestComposer.Compose("dd:x", "2026-10-25", "to@example.invalid", lines), DailyDigestComposer.ComposeLegacy("dd:x", "2026-10-25", "to@example.invalid", lines), "送信経路の出力が現行と一致：ダイジェスト");
+
+        // (3) 空のイベント名・無害化で値が変わるデータ（現行の出力を保つ）
+        Eq(BusinessMailComposer.Compose("n1", "Register", Base with { Title = "" }), BusinessMailComposer.ComposeLegacy("n1", "Register", Base with { Title = "" }), "空のイベント名でも現行と同じ出力（登録）");
+        Eq(EventMailComposer.Compose("d1", NotificationScheduler.Opening, "to@example.invalid", "", null, at), EventMailComposer.ComposeLegacy("d1", NotificationScheduler.Opening, "to@example.invalid", "", null, at), "空のイベント名でも現行と同じ出力（開催）");
+        Eq(DailyDigestComposer.Compose("dd:x", "2026-10-25", "to@example.invalid", [new("e1", "", 1, 0)]), DailyDigestComposer.ComposeLegacy("dd:x", "2026-10-25", "to@example.invalid", [new("e1", "", 1, 0)]), "空のイベント名でも現行と同じ出力（ダイジェスト）");
+        var raw = Base with { Reason = "a\rb\u2028c" };
+        Eq(BusinessMailComposer.Compose("n1", "Release", raw), BusinessMailComposer.ComposeLegacy("n1", "Release", raw), "無害化で値が変わる理由でも現行と同じ出力");
+        var longTitle = Base with { Title = new string('あ', 250) };
+        Eq(BusinessMailComposer.Compose("n1", "Register", longTitle), BusinessMailComposer.ComposeLegacy("n1", "Register", longTitle), "長すぎるイベント名でも現行と同じ出力");
+
+        // (1) 編集文面を渡すと件名・本文が置換され、安全の一文が必ず付く
+        var t = new MailTemplateOverride("【{{service_name}}】編集済み：{{event_title}}", "編集済みの本文です。{{event_title}}\n{{songs_block}}");
+        var custom = BusinessMailComposer.Compose("n1", "Register", Base with { Songs = songs }, t);
+        Check(custom.Subject == "【SEM】編集済み：合成イベント" && custom.TextBody.StartsWith("編集済みの本文です。合成イベント\n") && custom.TextBody.Contains("登録した曲とパート：") && custom.TextBody.EndsWith("このメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n", StringComparison.Ordinal), "編集文面で件名・本文が置換され、安全の一文が付く（登録）");
+        var customProxy = BusinessMailComposer.Compose("n2", "Answers", Base with { Op = "ProxyAnswers", By = "管理者A" }, new MailTemplateOverride("件名 {{event_title}}", "{{actor_name}}：{{event_title}}"));
+        Check(customProxy.Subject == "件名 合成イベント" && customProxy.TextBody.EndsWith("この操作に心当たりがない場合は、イベントの主催者へご連絡ください。\nこのメールは送信専用です。\n", StringComparison.Ordinal) && customProxy.TextBody.StartsWith("管理者A：合成イベント"), "編集文面（代理）にも主催者連絡の一文が付く");
+        var customEvent = EventMailComposer.Compose("d1", StartNotificationScheduler.Kind, "to@example.invalid", "合成イベント", "A曲", at, new MailTemplateOverride("始まり {{part_title}}", "{{event_title}} {{at_when}}"));
+        Check(customEvent.Subject == "始まり A曲" && customEvent.TextBody.EndsWith("このメールは送信専用です。\n", StringComparison.Ordinal) && customEvent.MessageId == EventMailComposer.ComposeLegacy("d1", StartNotificationScheduler.Kind, "to@example.invalid", "合成イベント", "A曲", at).MessageId, "編集文面（開始）・Message-ID は不変");
+        var customDigest = DailyDigestComposer.Compose("dd:x", "2026-10-25", "to@example.invalid", lines, new MailTemplateOverride("日次 {{digest_day}}", "{{digest_date}}\n{{digest_lines}}"));
+        Check(customDigest.Subject == "日次 10月25日" && customDigest.TextBody.Contains("■ 合成イベント") && customDigest.TextBody.EndsWith("このメールは送信専用です。\n", StringComparison.Ordinal), "編集文面（ダイジェスト）");
+
+        // (2) 不正なテンプレートは既定へフォールバックし、送信は続く（標準エラーへは固定語だけ）
+        var err = new StringWriter(); var old = Console.Error; Console.SetError(err);
+        try
+        {
+            foreach (var bad in new[] { new MailTemplateOverride("件名", "{{unknown}}{{event_title}}"), new MailTemplateOverride("", "{{event_title}}"), new MailTemplateOverride("x {{event_title", "{{event_title}}"), new MailTemplateOverride("件名", "必須項目が無い本文") })
+                Eq(BusinessMailComposer.Compose("n1", "Register", Base, bad), BusinessMailComposer.ComposeLegacy("n1", "Register", Base), "不正な編集文面は既定の文面へフォールバックして送信が続く");
+            Eq(EventMailComposer.Compose("d1", NotificationScheduler.Opening, "to@example.invalid", "合成イベント", null, at, new MailTemplateOverride("件名", "{{x}}")), EventMailComposer.ComposeLegacy("d1", NotificationScheduler.Opening, "to@example.invalid", "合成イベント", null, at), "不正な編集文面（イベント）も既定へ");
+            Eq(BusinessMailComposer.Compose("n1", "Register", Base with { Title = "" }, new MailTemplateOverride("件名", "{{unknown}}")), BusinessMailComposer.ComposeLegacy("n1", "Register", Base with { Title = "" }), "不正な編集文面かつ空のイベント名でも現行の文面で送る");
+        }
+        finally { Console.SetError(old); }
+        var log = err.ToString();
+        Check(log.Contains("メール文面テンプレート") && !log.Contains("someone@example.invalid") && !log.Contains("合成イベント") && !log.Contains("unknown"), "標準エラーの記録は固定語だけ（宛先・イベント名・テンプレートの内容を含まない）");
+
+        // 種別と代理の印が合わなければ、現行どおり ArgumentException（送信側が Failed にする）
+        Check(Throws(() => BusinessMailComposer.Compose("x", "Answers", Base)) && Throws(() => EventMailComposer.Compose("x", "bogus", "to@example.invalid", "t", null, at)), "種別の不一致は現行どおり例外");
     }
 
     static Dictionary<string, string> V(params (string, string)[] kv) { var d = new Dictionary<string, string>(StringComparer.Ordinal) { ["service_name"] = "SEM", ["event_title"] = "合成イベント" }; foreach (var (k, v) in kv) d[k] = v; return d; }

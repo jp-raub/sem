@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
+using Sem.Web.Runtime.PushDelivery;
 namespace Sem.Web.Runtime;
 
 /// <summary>
@@ -104,7 +105,16 @@ public static class BusinessMailComposer
 {
     public const string MessagePurpose = "sem-business-mail";
 
-    public static OutgoingEmail Compose(string notificationId, string kind, BusinessMailOutbox.Payload p)
+    /// <summary>既定文面（<paramref name="template"/>＝null）または渡された編集文面をレンダラー（T30）で展開する。展開できなければ既定文面→現行の直書き文面へ安全側に倒す（送信は止めない）。</summary>
+    public static OutgoingEmail Compose(string notificationId, string kind, BusinessMailOutbox.Payload p, MailTemplateOverride? template = null)
+    {
+        var (id, values) = MailTemplateValues.ForBusiness(kind, p); // 種別と代理の印の組が合わなければ ArgumentException（現行どおり）
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p); return (l.Subject, l.TextBody); });
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
+    }
+
+    /// <summary>現行の直書き文面（レンダラーが使えないときの退避先、および既定文面の同一出力を確かめる検査の基準）。</summary>
+    public static OutgoingEmail ComposeLegacy(string notificationId, string kind, BusinessMailOutbox.Payload p)
     {
         if (kind == BusinessMailOutbox.Register && p.Op == BusinessMailOutbox.ProxyRegister) return ComposeProxy(notificationId, p, "演奏登録を行いました", "演奏登録を行いました", "代理による演奏登録", "現在の登録状況は SEM のイベントページで確認できます。");
         if (kind == BusinessMailOutbox.Answers && p.Op == BusinessMailOutbox.ProxyAnswers) return ComposeProxy(notificationId, p, "回答を更新しました", "設問への回答を更新しました", "代理による回答の更新", "回答の内容は SEM のイベントページで確認できます。");
