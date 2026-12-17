@@ -11,6 +11,10 @@ namespace Sem.Web.Runtime;
 public enum PushRegisterOutcome { Registered, Unchanged, Rebound }
 public sealed record PushRegisterResult(EventAdminStatus Status, PushRegisterOutcome Outcome = PushRegisterOutcome.Registered, string? Code = null);
 public sealed record PushStatusResult(EventAdminStatus Status, bool Bound = false);
+/// <summary>端末一覧の1行（T40 PR-1）。endpoint・鍵・SessionHash・SecurityStamp は持たない。</summary>
+public sealed record PushDeviceListItem(string Id, bool Current, string Service, string? RegisteredAt, bool Active);
+public sealed record PushDeviceListResult(EventAdminStatus Status, IReadOnlyList<PushDeviceListItem>? Devices = null);
+public sealed record PushRemoveOthersResult(EventAdminStatus Status, int Removed = 0);
 
 /// <summary>
 /// Push購読の登録と状態確認（WP24 PR①。UIは未接続）。<c>PushDevices</c> を書く経路はこのサービスだけ（ログアウト・認証復旧の削除は認証側の既存経路）。
@@ -27,7 +31,7 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
 {
     public const string ProtectorPurpose = "Sem.Push.Subscription.v1";
     public const string AuditRegistered = "PushDeviceRegistered", AuditRebound = "PushDeviceRebound",
-        AuditUnregistered = "PushDeviceUnregistered", AuditReleased = "PushDeviceReleased";
+        AuditUnregistered = "PushDeviceUnregistered", AuditReleased = "PushDeviceReleased", AuditRemoved = "PushDeviceRemoved";
     public const int DeviceLimit = 20;
     const int SqliteConstraintUnique = 2067; // SQLITE_CONSTRAINT_UNIQUE
 
@@ -217,5 +221,85 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
             }
         }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    // ---- T40 PR-1：本人の購読端末の一覧・個別解除・ほかの端末の一括解除。対象は常に UserId == s.UserId の行だけ（管理者でも他人の行は見えない・触れない）。 ----
+
+    // endpoint のホストから通知サービスの種類（3値）。endpoint 自体は返さない。許可ホスト以外（旧データ）は "unknown"。
+    static string ServiceOf(string endpoint) =>
+        Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ? uri.Host switch
+        {
+            "fcm.googleapis.com" => "fcm", "updates.push.services.mozilla.com" => "mozilla", "web.push.apple.com" => "apple", _ => "unknown"
+        } : "unknown";
+
+    /// <summary>
+    /// 本人の購読端末の一覧（読取専用）。<c>current</c>＝行の SessionHash が現セッションと一致、<c>active</c>＝SecurityStamp が現在値と一致し、セッションが失効記録に無い。
+    /// 登録時刻は監査（PushDeviceRegistered／PushDeviceRebound。ActorId＝本人・EntityId＝端末Id）の最新の At。無ければ null（推測で埋めない）。
+    /// 並び：current が先頭、次に登録時刻の新しい順（null は最後）、同じなら Id。
+    /// </summary>
+    public async Task<PushDeviceListResult> ListAsync(AccountPasskeySession s, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var auth = await SessionCoreAsync(s, ct);
+            if (auth != EventAdminStatus.Ok) { await snapshot.CommitAsync(ct); return new(auth); }
+            var rows = await db.PushDevices.AsNoTracking().Where(d => d.UserId == s.UserId)
+                .Select(d => new { d.Id, d.Endpoint, d.SecurityStamp, d.SessionHash, Revoked = d.SessionHash != null && db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash) }).ToListAsync(ct);
+            var ids = rows.Select(r => r.Id).ToList();
+            var times = ids.Count == 0 ? [] : (await db.Audits.AsNoTracking().Where(a => a.ActorId == s.UserId && ids.Contains(a.EntityId) && (a.Action == AuditRegistered || a.Action == AuditRebound))
+                .Select(a => new { a.EntityId, a.At }).ToListAsync(ct)).GroupBy(a => a.EntityId).ToDictionary(g => g.Key, g => g.Max(x => x.At));
+            await snapshot.CommitAsync(ct);
+            var items = rows.Select(r => (Item: new PushDeviceListItem(r.Id, r.SessionHash is not null && r.SessionHash == s.SessionHash, ServiceOf(r.Endpoint),
+                    times.TryGetValue(r.Id, out var at) ? DateTimeOffset.FromUnixTimeSeconds(at).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture) : null,
+                    r.SecurityStamp is not null && r.SecurityStamp == s.Stamp && r.SessionHash is not null && !r.Revoked),
+                At: times.TryGetValue(r.Id, out var t) ? (long?)t : null))
+                .OrderByDescending(x => x.Item.Current).ThenBy(x => x.At is null).ThenByDescending(x => x.At ?? 0).ThenBy(x => x.Item.Id, StringComparer.Ordinal)
+                .Select(x => x.Item).ToList();
+            return new(EventAdminStatus.Ok, items);
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(EventAdminStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    /// <summary>
+    /// 個別解除（T40 PR-1）。条件は Id と UserId の一致だけ（失効した自分の行も消せる）。存在しない・他人・既に消えた Id でも成功（冪等）で、削除したかどうかは返さない。
+    /// 監査 PushDeviceRemoved は削除した場合だけ（ActorId＝本人・EntityId＝端末Id・Detail なし）。
+    /// </summary>
+    public Task<EventAdminStatus> RemoveByIdAsync(AccountPasskeySession s, string id, CancellationToken ct) =>
+        RemoveAsync(s, async () =>
+        {
+            var row = await db.PushDevices.SingleOrDefaultAsync(d => d.Id == id && d.UserId == s.UserId, ct);
+            if (row is null) return;
+            db.PushDevices.Remove(row);
+            db.Audits.Add(new Audit {
+                Id = "psh:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, EntityId = row.Id, At = clock.GetUtcNow().ToUnixTimeSeconds(), Action = AuditRemoved
+            });
+            if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
+        }, ct);
+
+    /// <summary>
+    /// ほかの端末をすべて解除（T40 PR-1）。本人の行のうち SessionHash が現セッションと一致しないもの（SessionHash なしを含む）を1トランザクションで削除し、削除した行ごとに PushDeviceRemoved を残す。
+    /// 現セッションの行は残す。件数は本人の行だけの数なので存在の漏えいにならない。
+    /// </summary>
+    public async Task<PushRemoveOthersResult> RemoveOthersAsync(AccountPasskeySession s, CancellationToken ct)
+    {
+        var removed = 0;
+        var status = await RemoveAsync(s, async () =>
+        {
+            var rows = await db.PushDevices.Where(d => d.UserId == s.UserId && (d.SessionHash == null || d.SessionHash != s.SessionHash)).ToListAsync(ct);
+            if (rows.Count == 0) return;
+            var at = clock.GetUtcNow().ToUnixTimeSeconds();
+            db.PushDevices.RemoveRange(rows);
+            foreach (var row in rows)
+                db.Audits.Add(new Audit {
+                    Id = "psh:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, EntityId = row.Id, At = at, Action = AuditRemoved
+                });
+            if (await db.SaveChangesAsync(ct) != rows.Count * 2) throw new Abort(new(EventAdminStatus.Failed));
+            removed = rows.Count;
+        }, ct);
+        return new(status, status == EventAdminStatus.Ok ? removed : 0);
     }
 }
