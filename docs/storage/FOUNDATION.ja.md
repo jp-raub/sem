@@ -227,3 +227,21 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 分類：`EventSnapshotCatalog.Excluded` へ2表を `Site`（サイト全体の設定）として足し、イベント単位のスナップショットの対象外にした。`BackupRestorer` は変更しない（DB全体を置き換えるので新表も一緒に戻り、文面の表は送信待ちを持たない）。
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引2件だけの追加、KindId形式・件名と本文のNULLの対・長さ・版のCHECK、主キー・重複拒否、FK・Restrict、共通項目の既定値と Id=1、既定に戻す＝NULL化＋版+1の表現）、`scripts/storage-source-checks.py`（Up／Downの内容）、`tests/Sem.Hosting.Checks`（分類の網羅）。実DBへの適用は未実施（manual のため運用者が手動で行う）。
+
+## 任意通知のメール送付の保存モデル（migration `AddManualNotificationMail`。T58 PR-1）
+
+有効migrationは**56件**。この変更は**新表2つの追加**と、`UserNotificationPreferences` への**既定0の列1つ**の追加で、既存の行・値は変更しない（既存DBへ行も作らない。`ManualMailOptedIn` は既存の行も0＝受け取らない）。設計は [MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md](../runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md) 3章・4.2（利用者回答 Q41=A）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/ManualNotifications.cs`・`Models/Core/PartStartPreferences.cs`・`Data/ApplicationDbContext.cs`。モデルは `models` 一覧へ2件を追記）。分類台帳へは `manual` で足した（利用者回答 Q29=A。`autoCandidate` なし）。
+
+| 追加 | 内容 |
+| --- | --- |
+| `ManualNotificationMailAdmissions` | 任意通知でメールを選んだ操作ごとの受付記録（1操作1行・保持日数では消さない）。主キー `OperationId`（`ManualNotificationOperations(Id)` へ Restrict・CHECK で `mno:` だけ）。`Mode`（`On`／`Forced`。`Forced` は T59 のために先に許可）、`AcceptedAt`（0以上）、`ExpiresAt`（`AcceptedAt` より後。運用は受付から24時間） |
+| `ManualNotificationMailDeliveries` | 宛先ごとの配信行（保持日数で消す）。主キー `RecipientId`（`ManualNotificationRecipients(Id)` へ Restrict。主キーなので同じ宛先へ二重に行を作れない）。`Due`・`Expires`・`Status`（`Pending`／`Sending`／`Sent`／`Cancelled`／`Failed`）・`Attempts`（0〜5）・`Claim`・`LeaseUntil`（`Sending` のときだけ）・`SentAt`（`Sent` のときだけ）・`Error`（固定語・32字）。宛先メール・件名・本文・理由・操作者・ペイロードの列は持たない（送信時に操作行と本人の確認済みアドレスから組み立てる） |
+| `UserNotificationPreferences.ManualMailOptedIn` | 管理者の任意通知をメールでも受け取るオプトイン（INTEGER・既定0）。`CK_UserNotificationPreference_Flags` へ `IN (0,1)` を追加 |
+
+- **作り直し（rebuild）**：CHECK の置き換え（DropCheckConstraint→AddCheckConstraint）を伴うため、SQLite では `UserNotificationPreferences` が作り直される（`migration_class_lib.py` の出力で `check-change`・`rebuildTables: ["UserNotificationPreferences"]` を確認し、台帳へ明示した。前例 `AddDailyDigestHour` の `ServiceSettings`）。この表は他の表から参照されない末端の表で、`Sem.Storage.Checks` で既存の行・値が保たれることを確かめた。manual の適用時に作り直しが入る。
+- 索引：`IX_ManualNotificationMailDeliveries_Status_Due`。`ManualNotificationMailAdmissions` の外部キー列は主キーなので追加の索引なし。
+- 削除：FK はすべて Restrict（Cascade／SetNull なし）。
+- 分類：`EventSnapshotCatalog.Excluded` へ2表を `Sent`（送信記録として戻さない）で足した。`BackupRestorer` は `ManualNotificationMailDeliveries` の `Pending`／`Sending` を `Cancelled` にする（復元後に古い任意通知のメールを送らない）。
+- **このPRでは、どのコードも新表・新列を読み書きしない**（API・ワーカー・画面は PR-2〜4）。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引1件だけの追加、`UserNotificationPreferences` の既存の行・値の保持と `ManualMailOptedIn`＝0、各CHECK・主キー・FK・Restrict、宛先・本文の列を持たないこと）、`scripts/storage-source-checks.py`（Up／Downの内容・新表を書くファイルの限定）、`tests/Sem.Hosting.Checks`（復元での取消・分類の網羅）。実DBへの適用は未実施（manual のため運用者が手動で行う）。

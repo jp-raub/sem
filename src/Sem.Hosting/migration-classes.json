@@ -677,6 +677,22 @@
    "authSafe": true,
    "sha256": "5eb78d0a161149376c5564e62c29376658fd7b6882632ff7980318d4f33ef0c9",
    "note": "メール文面テンプレートの保存表（MailTemplates・MailTemplateSettings）の追加のみ（T30 第3段 ③-1）。区分は manual（利用者回答 Q29=A。auto への変更は別承認）"
+  },
+  {
+   "id": "20261217203847_AddManualNotificationMail",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column",
+    "check-change",
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [
+    "UserNotificationPreferences"
+   ],
+   "authSafe": true,
+   "sha256": "b020e4a803a32579a6dab7e8f44d794ec66bbd4852271a006e4b68c7b1f97dd1",
+   "note": "任意通知のメール送付の保存表（ManualNotificationMailAdmissions・ManualNotificationMailDeliveries）の追加と、UserNotificationPreferences.ManualMailOptedIn（既定0）の追加（T58 PR-1。CHECK 変更のため UserNotificationPreferences は作り直しになる〔他表から参照されない末端の表〕）。区分は manual（利用者回答 Q29=A。auto への変更は別承認）"
   }
  ]
 }
