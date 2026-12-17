@@ -139,7 +139,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   // 承認の理由を入れる。同じ画面でハッシュだけが変わるリンクを開くと、直後の再描画で入力が消えることがある。値が保たれていることを確かめてから押す。
   async function fillReason(c, value) {
    for (let i = 0; i < 6; i++) {
-    await fillReason(c, value);
+    await c.page.fill('#mail-approve-reason', value);
     await c.page.waitForTimeout(250);
     if (await c.page.inputValue('#mail-approve-reason') === value) return;
    }
