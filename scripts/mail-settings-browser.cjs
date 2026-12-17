@@ -522,18 +522,18 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     check((await text(s, '#mail-settings .notice')).includes('SMTP接続を確認し（メールは送りません）') && (await text(s, '#mail-settings .notice')).includes('ボタンで承認すると、設定が切り替わります') && !(await text(s, '#mail-settings .notice')).includes('パスキー'), '初期設定の説明も新しい流れ（パスキー確認は書かない）');
     check(await s.page.locator('#mail-rollback, #mail-current, #mail-candidate, #mail-switch').count() === 0 && await s.page.locator('#setup-passkey').count() === 0, '初期設定の段階には巻き戻し・現在値・切替の区画もキー登録のボタンも無い');
 
-    // 限定セッションで許さない操作（再認証・巻き戻し・キー登録の先行・他の管理画面）
+    // 限定セッションで許さない操作（再認証・撤去した旧操作・キー登録の先行・他の管理画面）
     const outOfScope = await s.page.evaluate(async () => {
      const token = (await (await fetch('/api/auth/csrf')).json()).token, headers = { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token };
      const p = async (u, b) => (await fetch(u, { method: 'POST', headers, body: JSON.stringify(b) })).status;
      return {
       reauth: await p('/api/admin/mail-settings/reauth-options', { purpose: 'submit' }),
-      rollback: await p('/api/admin/mail-settings/rollback', { operationId: crypto.randomUUID(), expectedEpoch: 0 }),
+      removed: await Promise.all(['draft', 'test-send', 'verify', 'activate', 'rollback'].map(a => p('/api/admin/mail-settings/' + a, { operationId: crypto.randomUUID(), expectedEpoch: 0 }))),
       passkey: await p('/api/setup/passkey-options', {}),
       users: (await fetch('/api/admin/users')).status
      };
     });
-    check(outOfScope.reauth === 403 && outOfScope.rollback === 403, '限定セッションでは再認証・巻き戻しは403');
+    check(outOfScope.reauth === 403 && outOfScope.removed.every(x => x === 404), '限定セッションでは再認証は403、撤去した旧操作（draft・test-send・verify・activate・rollback）は404（T61 PR-3）');
     check(outOfScope.passkey === 409, 'メール送信設定が有効になるまで最初のキー登録は始められない（409）');
     check(outOfScope.users !== 200, '限定セッションで他の管理画面のAPIは使えない');
 

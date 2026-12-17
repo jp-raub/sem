@@ -36,8 +36,9 @@ ConfiguredEmailSender WithEnv(Harness h, MailSettings? e) => new(h.App.Services.
     Check(services.All(x => x.ServiceType != typeof(MailProbeOverride)), "製品は検査用の差し込み口（MailProbeOverride）を登録しない");
     Check(services.Single(x => x.ServiceType == typeof(IPasskeyReauthentication)).ImplementationType == typeof(IdentityPasskeyReauthentication), "再認証の既定は標準Identity");
     var o = new MailSettingsOptions();
-    Check(o.ChallengeLifetime == TimeSpan.FromMinutes(5) && o.VerificationLifetime == TimeSpan.FromMinutes(30) && o.ActivationWindow == TimeSpan.FromMinutes(30) &&
-          o.TestSendUserLimit == 5 && o.TestSendIpLimit == 10 && o.TestSendWindow == TimeSpan.FromHours(1) && o.ApprovalLifetime == TimeSpan.FromMinutes(30), "既定値：challenge5分・検証リンク30分・切替猶予30分・変更承認リンク30分・テスト送信5回/時（IP10回/時）");
+    Check(o.ChallengeLifetime == TimeSpan.FromMinutes(5) &&
+          o.TestSendUserLimit == 5 && o.TestSendIpLimit == 10 && o.TestSendWindow == TimeSpan.FromHours(1) && o.ApprovalLifetime == TimeSpan.FromMinutes(30), "既定値：challenge5分・変更承認リンク30分・確認メール送信5回/時（IP10回/時）");
+    Check(typeof(MailSettingsOptions).GetProperty("VerificationLifetime") is null && typeof(MailSettingsOptions).GetProperty("ActivationWindow") is null, "旧の検証リンク・切替猶予の調整値は撤去した（T61 PR-3）");
     // 承認の理由（T61・Q48=A）：前後の空白を除いて1〜500字。制御・書式・行／段落区切り・未割当・私用・孤立サロゲートは不可。AuditDetailText と同じ除外カテゴリ。
     static bool ReasonOk(string? r) { try { MailSettingsRules.Reason(r); return true; } catch (MailSettingsInputException e) when (e.Code == "reason") { return false; } }
     Check(ReasonOk("費用の変更に伴う切替") && ReasonOk("  前後の空白は除く  ") && ReasonOk(new string('あ', 500)) && ReasonOk("絵文字😀を含む"), "理由：1〜500字は受ける");
@@ -45,6 +46,9 @@ ConfiguredEmailSender WithEnv(Harness h, MailSettings? e) => new(h.App.Services.
     Check(!ReasonOk("a\nb") && !ReasonOk("a\tb") && !ReasonOk("a\u0000b") && !ReasonOk("a\u202Eb") && !ReasonOk("a\u200Bb") && !ReasonOk("a\u2028b") && !ReasonOk("a\u2029b") && !ReasonOk("a\uD800b") && !ReasonOk("a\uDC00b") && !ReasonOk("a\uE000b") && !ReasonOk("a\u0378b"),
           "理由：制御・書式・行／段落区切り・孤立サロゲート・私用・未割当は拒否");
     Check(MailSettingsRules.AuditReason("  理由 😀 ") == "理由 😀", "監査へ書く理由は入力（前後の空白を除く）と同一");
+    // 監査 Detail の区切り語を理由に入れると「；理由=」「；変更項目=」の表示を偽装できる（独立レビューの指摘）ので拒否する。単独の語・全角セミコロンだけは受ける。
+    Check(!ReasonOk("問題なし；変更項目=なし；理由=偽") && !ReasonOk("x；理由=y") && !ReasonOk("；変更項目=なし") && !ReasonOk("a；段階=check") && !ReasonOk("a；結果=accepted") &&
+          ReasonOk("理由=は単独なら可") && ReasonOk("費用；契約の都合") && ReasonOk("a;理由=ASCIIのセミコロンは区切りではない"), "理由：監査の区切り語（；理由=・；変更項目=・；段階=・；結果=）を含むものは拒否");
     foreach (var addr in new[] { "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255",
                  "198.18.0.1", "192.0.2.1", "::1", "::", "fe80::1", "fd00::1", "fd00:ec2::254", "fc00::1", "fec0::1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1",
                  "64:ff9b::a00:1", "2002:a00:1::1", "2001::1", "2001:db8::1", "::10.0.0.1" })
@@ -67,37 +71,31 @@ async Task<string> Options(Client c, Seed u, string purpose)
 }
 object DraftBody(string credential, string host, int port, string username, string password, string operationId = "", string fromName = "合成 送信者", string security = "starttls", string from = "sender@example.invalid") =>
     new { operationId = operationId.Length == 0 ? Guid.NewGuid().ToString() : operationId, credential, host, port, security, username, password, fromAddress = from, fromDisplayName = fromName };
-async Task<string> Draft(Client c, Seed u, string host, int port, string username, string password)
-{
-    var r = await c.Post("draft", DraftBody(await Options(c, u, "draft"), host, port, username, password));
-    Check(r.Code == 200, $"draft {r.Code} {r.Body}");
-    return r.Json().GetProperty("candidate").GetProperty("id").GetString()!;
-}
-async Task<string> TestSend(Client c, string revisionId, string expected = "accepted")
-{
-    var r = await c.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId });
-    Check(r.Code == 200 && r.Str("result") == expected, $"test-send 期待={expected} {r.Code} {r.Body}");
-    return r.Str("result")!;
-}
-string LastToken(FakeSmtpServer s, string revisionId)
+async Task<Resp> Submit(Client c, Seed u, string host, int port, string username, string password, string operationId = "", string fromName = "合成 送信者", string security = "starttls") =>
+    await c.Post("submit", DraftBody(await Options(c, u, "submit"), host, port, username, password, operationId: operationId, fromName: fromName, security: security));
+async Task<Resp> Approve(Client c, Seed u, string revisionId, string token, long epoch, string reason = "合成の承認理由", string? operationId = null, string? credential = null) =>
+    await c.Post("approve", new { operationId = operationId ?? Guid.NewGuid().ToString(), credential = credential ?? await Options(c, u, "approve"), revisionId, token, reason, expectedEpoch = epoch });
+string LastApprove(FakeSmtpServer s, string revisionId)
 {
     var m = Parse(Received(s)[^1]);
-    Check(RevisionOf(m.TextBody ?? "") == revisionId, "検証メールのリンクは候補の改訂を指す");
-    var token = TokenOf(m.TextBody ?? "");
-    Check(token.Length == 43, "検証メールに256bitのトークン");
+    Check(RevisionOf(m.TextBody ?? "") == revisionId && (m.TextBody ?? "").Contains("/#/admin/mail?revision=" + revisionId + "&approve="), "確認メールの変更承認URLは候補の改訂を指す（#/admin/mail?revision=…&approve=…）");
+    var token = ApproveOf(m.TextBody ?? "");
+    Check(token.Length == 43, "確認メールに256bitの承認トークン");
     secrets.Add(token);
     return token;
 }
-async Task<Resp> Verify(Client c, string revisionId, string token) => await c.Post("verify", new { revisionId, token });
-async Task<Resp> Activate(Client c, Seed u, string revisionId, long epoch, string? operationId = null, string? credential = null) =>
-    await c.Post("activate", new { operationId = operationId ?? Guid.NewGuid().ToString(), credential = credential ?? await Options(c, u, "activate"), revisionId, expectedEpoch = epoch });
-async Task<Resp> Rollback(Client c, Seed u, long epoch, string? operationId = null, string? credential = null) =>
-    await c.Post("rollback", new { operationId = operationId ?? Guid.NewGuid().ToString(), credential = credential ?? await Options(c, u, "rollback"), expectedEpoch = epoch });
+async Task<long> EpochOf(Client c) => (await c.State()).Json().GetProperty("epoch").GetInt64();
+async Task<int> TicketCount(Harness h, string prefix) => await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith(prefix)));
+async Task<MailSettingsState> StateRow(Harness h) => await h.Db(d => d.MailSettingsStates.AsNoTracking().SingleAsync(x => x.Id == 1));
 async Task<EmailSendOutcome> SendVia(Harness h, string tag) =>
     await h.Sender.SendAsync(new OutgoingEmail(SemMessageId.For("mail-settings-check", tag + Guid.NewGuid()), Email("recipient-" + tag), "合成 件名", "合成 本文 " + tag), CancellationToken.None);
+// 旧の API（PR-3 で撤去）。管理者でも404（操作名の検査が権限・入力検査より先）。
+string[] RemovedActions = ["draft", "test-send", "verify", "activate", "rollback"];
+async Task<bool> AllRemoved(Client c) { foreach (var x in RemovedActions) if ((await c.Post(x, new { operationId = Guid.NewGuid().ToString(), revisionId = Guid.NewGuid().ToString(), expectedEpoch = 0 })).Code != 404 || (await c.Get(T.Base + x)).Code != 404) return false; return true; }
 
 await using var a = new FakeSmtpServer("accept");
 await using var b = new FakeSmtpServer("accept");
+
 
 // ======================================================================================
 // 1. 権限（401／403／404）と境界
@@ -109,17 +107,17 @@ await using (var h = await Harness.StartAsync())
     var bootstrap = await h.SeedUser("perm-bootstrap", admin: true, bootstrap: true);
     var anon = h.NewClient();
     Check((await anon.State()).Code == 401 && (await anon.Get(T.Base + "pending")).Code == 401 && (await anon.Post("submit", new { nonsense = 1 })).Code == 401, "未認証の読取・新しい操作は401");
-    Check((await anon.Post("reauth-options", new { purpose = "draft" })).Code == 401, "未認証の操作は401");
+    Check((await anon.Post("reauth-options", new { purpose = "submit" })).Code == 401, "未認証の操作は401");
     var limited = h.NewClient();
     await limited.Get("/test/enrollment-cookie/" + member.Id); limited.ResetCsrf();
-    Check((await limited.State()).Code == 403 && (await limited.Post("reauth-options", new { purpose = "draft" })).Code == 403 && (await limited.Get(T.Base + "pending")).Code == 403 &&
+    Check((await limited.State()).Code == 403 && (await limited.Post("reauth-options", new { purpose = "submit" })).Code == 403 && (await limited.Get(T.Base + "pending")).Code == 403 &&
           (await limited.Post("approve", new { nonsense = 1 })).Code == 403, "限定セッション（登録用Cookie）は403（新しい操作・pending も）");
     var mc = await h.Login(member);
     var memberCodes = new List<int> { (await mc.State()).Code };
     memberCodes.Add((await mc.Get(T.Base + "pending")).Code);
-    foreach (var action in new[] { "reauth-options", "draft", "test-send", "verify", "activate", "rollback", "submit", "resend", "approve" })
+    foreach (var action in new[] { "reauth-options", "submit", "resend", "approve", "draft", "test-send", "verify", "activate", "rollback" })
         memberCodes.Add((await mc.Post(action, new { nonsense = 1 })).Code);
-    Check(memberCodes.All(x => x == 404), $"全体管理者以外は読取・全操作で404（入力検査より先。{string.Join(',', memberCodes)}）");
+    Check(memberCodes.All(x => x == 404), $"全体管理者以外は読取・全操作（撤去した旧操作の名前も）で404（入力検査より先。{string.Join(',', memberCodes)}）");
     var bc = await h.Login(bootstrap);
     Check((await bc.State()).Code == 200 && (await bc.Get(T.Base + "pending")).Code == 200, "特権アカウント（全体管理者）は読取できる（pending も）");
     var c = await h.Login(admin);
@@ -137,14 +135,19 @@ await using (var h = await Harness.StartAsync())
     Check(s.Str("operatorAddress") == "m***@example.invalid" && !s.Body.Contains(Sentinel), "操作者のアドレスは伏せて返す");
     Check((await c.Send(HttpMethod.Get, Base + "state?x=1", sendOrigin: false, csrfHeader: false)).Code == 400, "クエリ文字列は400");
     Check((await c.Send(HttpMethod.Post, Base + "state", "{}")).Code == 405, "stateはGETだけ");
-    Check((await c.Send(HttpMethod.Get, Base + "draft", sendOrigin: false, csrfHeader: false)).Code == 405, "操作はPOSTだけ");
+    Check((await c.Send(HttpMethod.Get, Base + "submit", sendOrigin: false, csrfHeader: false)).Code == 405, "操作はPOSTだけ");
     Check((await c.Send(HttpMethod.Post, Base + "nope", "{}")).Code == 404, "未知の操作は404");
-    Check((await c.Send(HttpMethod.Post, Base + "reauth-options", "{\"purpose\":\"draft\"}", origin: "https://evil.example.invalid")).Code == 403, "Origin不一致は403");
-    Check((await c.Send(HttpMethod.Post, Base + "reauth-options", "{\"purpose\":\"draft\"}", sendOrigin: false)).Code == 403, "Originなしは403");
-    Check((await c.Send(HttpMethod.Post, Base + "reauth-options", "{\"purpose\":\"draft\"}", csrfHeader: false)).Code == 400, "CSRFトークンなしは400");
-    Check((await c.Send(HttpMethod.Post, Base + "test-send", "{\"operationId\":\"" + new string('a', 2000) + "\"}")).Code == 413, "本文の上限（1KiB）を超えると413");
-    Check((await c.Send(HttpMethod.Post, Base + "draft", "{\"x\":\"" + new string('a', 70_000) + "\"}")).Code == 413, "本文の上限（64KiB）を超えると413");
+    Check((await c.Send(HttpMethod.Post, Base + "reauth-options", "{\"purpose\":\"submit\"}", origin: "https://evil.example.invalid")).Code == 403, "Origin不一致は403");
+    Check((await c.Send(HttpMethod.Post, Base + "reauth-options", "{\"purpose\":\"submit\"}", sendOrigin: false)).Code == 403, "Originなしは403");
+    Check((await c.Send(HttpMethod.Post, Base + "reauth-options", "{\"purpose\":\"submit\"}", csrfHeader: false)).Code == 400, "CSRFトークンなしは400");
+    Check((await c.Send(HttpMethod.Post, Base + "submit", "{\"x\":\"" + new string('a', 70_000) + "\"}")).Code == 413, "本文の上限（64KiB）を超えると413");
     Check((await c.Post("reauth-options", new { purpose = "delete" })).Code == 400, "未知の再認証用途は400");
+    Check((await c.Post("reauth-options", new { purpose = "draft" })).Code == 400 && (await c.Post("reauth-options", new { purpose = "activate" })).Code == 400 && (await c.Post("reauth-options", new { purpose = "rollback" })).Code == 400,
+          "旧の再認証用途（draft・activate・rollback）は400（理由なしの入れ替えに使える challenge を発行しない）");
+    Check(await AllRemoved(c) && await AllRemoved(bc), "旧操作（draft・test-send・verify・activate・rollback）は管理者でも POST・GET とも404（撤去）");
+    var stateKeys = s.Json().EnumerateObject().Select(x => x.Name).Order(StringComparer.Ordinal).ToArray();
+    Check(stateKeys.SequenceEqual(["active", "changedAt", "environmentConfigured", "epoch", "operatorAddress", "status"]) && !s.Body.Contains("candidate") && !s.Body.Contains("previous") && !s.Body.Contains("changedBy"),
+          "状態APIは status・epoch・environmentConfigured・active・changedAt・operatorAddress だけ（candidate・previous・changedBy を返さない。Q49）");
     Check((await c.Post("reauth-options", new { purpose = "submit" })).Code == 200 && (await c.Post("reauth-options", new { purpose = "approve" })).Code == 200, "再認証の用途に submit・approve を追加");
     Check((await c.Send(HttpMethod.Post, Base + "approve", "{\"x\":\"" + new string('a', 70_000) + "\"}")).Code == 413 && (await c.Send(HttpMethod.Post, Base + "resend", "{\"operationId\":\"" + new string('a', 2000) + "\"}")).Code == 413, "新しい操作の本文上限（approve は64KiB・resend は1KiB）");
     var pend0 = await c.Get(T.Base + "pending");
@@ -163,35 +166,35 @@ await using (var h = await Harness.StartAsync())
     async Task<int> RevisionCount() => await h.Db(d => d.MailSettingsRevisions.CountAsync());
     // 再認証なし（発行していないchallenge）
     var fake = Cred.Assertion(JsonSerializer.Serialize(new { challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }), admin.Key);
-    var r = await c.Post("draft", DraftBody(fake, HostA, 587, UserA, PasswordA));
+    var r = await c.Post("submit", DraftBody(fake, HostA, 587, UserA, PasswordA));
     Check(r.Code == 400 && r.Str("code") == "reauthentication" && await RevisionCount() == 0, "再認証なしの候補保存は拒否・改訂を作らない");
-    Check((await c.Post("draft", DraftBody("{}", HostA, 587, UserA, PasswordA))).Code == 400 && await RevisionCount() == 0, "credentialが不正なら拒否");
-    // 用途違い（切替用のchallengeで候補保存）
-    var activateCred = await Options(c, admin, "activate");
-    Check((await c.Post("draft", DraftBody(activateCred, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "別用途のchallengeは使えない");
+    Check((await c.Post("submit", DraftBody("{}", HostA, 587, UserA, PasswordA))).Code == 400 && await RevisionCount() == 0, "credentialが不正なら拒否");
+    // 用途違い（承認用のchallengeで保存）
+    var activateCred = await Options(c, admin, "approve");
+    Check((await c.Post("submit", DraftBody(activateCred, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "別用途のchallengeは使えない");
     // 他人のchallenge
-    var otherCred = await Options(oc, other, "draft");
-    Check((await c.Post("draft", DraftBody(otherCred, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "他人（別セッション）のchallengeは使えない");
+    var otherCred = await Options(oc, other, "submit");
+    Check((await c.Post("submit", DraftBody(otherCred, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "他人（別セッション）のchallengeは使えない");
     // UVなし・別ユーザー
     h.Reauth.NotUserVerified = true;
-    Check((await c.Post("draft", DraftBody(await Options(c, admin, "draft"), HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "UVなしは拒否");
+    Check((await c.Post("submit", DraftBody(await Options(c, admin, "submit"), HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "UVなしは拒否");
     h.Reauth.NotUserVerified = false; h.Reauth.WrongUser = true;
-    Check((await c.Post("draft", DraftBody(await Options(c, admin, "draft"), HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "本人以外の鍵は拒否");
+    Check((await c.Post("submit", DraftBody(await Options(c, admin, "submit"), HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "本人以外の鍵は拒否");
     h.Reauth.WrongUser = false;
     // 一回限り・期限
-    var once = await Options(c, admin, "draft");
-    Check((await c.Post("draft", DraftBody(once, HostA, 587, UserA, PasswordA))).Code == 200, "正しい再認証で候補を保存");
-    Check((await c.Post("draft", DraftBody(once, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "同じchallengeは2回使えない");
-    var late = await Options(c, admin, "draft");
+    var once = await Options(c, admin, "submit");
+    Check((await c.Post("submit", DraftBody(once, HostA, 587, UserA, PasswordA))).Code == 200, "正しい再認証で候補を保存");
+    Check((await c.Post("submit", DraftBody(once, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "同じchallengeは2回使えない");
+    var late = await Options(c, admin, "submit");
     h.Clock.Advance(TimeSpan.FromMinutes(6));
-    Check((await c.Post("draft", DraftBody(late, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "期限切れ（5分）のchallengeは使えない");
+    Check((await c.Post("submit", DraftBody(late, HostA, 587, UserA, PasswordA))).Str("code") == "reauthentication", "期限切れ（5分）のchallengeは使えない");
     // 入力検査（入力値は応答に出さない）。再認証は消費されない（入力検査が先）。
     async Task Bad(object body, string code, string label)
     {
-        var x = await c.Post("draft", body);
+        var x = await c.Post("submit", body);
         Check(x.Code == 400 && x.Str("code") == code && !x.Body.Contains(Sentinel), label + $"（{x.Body}）");
     }
-    var cred = await Options(c, admin, "draft");
+    var cred = await Options(c, admin, "submit");
     await Bad(DraftBody(cred, "127.0.0.1", 587, UserA, PasswordA), "host", "IPリテラルのホストは拒否");
     await Bad(DraftBody(cred, "[::1]", 587, UserA, PasswordA), "host", "IPv6リテラルのホストは拒否");
     await Bad(DraftBody(cred, HostA, 25, UserA, PasswordA), "port", "許可リスト外のポートは拒否");
@@ -205,14 +208,14 @@ await using (var h = await Harness.StartAsync())
     await Bad(DraftBody(cred, HostA, 587, UserA, "pass\u0000word"), "password", "パスワードの制御文字を拒否");
     await Bad(new { operationId = Guid.NewGuid().ToString(), credential = cred, host = HostA, port = 587, security = "starttls", username = UserA, password = PasswordA, fromAddress = "sender@example.invalid", fromDisplayName = "x", replyTo = "r@example.invalid" }, "body", "Reply-To等の余分な項目は拒否");
     await Bad(DraftBody(cred, HostA, 587, UserA, PasswordA, operationId: "not-a-guid"), "operationId", "operationIdはGUIDだけ");
-    Check((await c.Post("draft", DraftBody(cred, HostA, 587, "", ""))).Code == 200, "入力検査の失敗ではchallengeを消費しない（同じchallengeで保存できる）");
+    Check((await c.Post("submit", DraftBody(cred, HostA, 587, "", ""))).Code == 200, "入力検査の失敗ではchallengeを消費しない（同じchallengeで保存できる）");
     // 新規の改訂で「引き継ぐ」パスワードが無い
-    var noInherit = await c.Post("draft", DraftBody(await Options(c, admin, "draft"), HostA, 587, UserA, ""));
+    var noInherit = await c.Post("submit", DraftBody(await Options(c, admin, "submit"), HostA, 587, UserA, ""));
     Check(noInherit.Code == 400 && noInherit.Str("code") == "password", "有効な改訂が無いときパスワード空欄（引き継ぎ）は拒否");
 }
 
 // ======================================================================================
-// 3. 一連の流れ：A候補→テスト送信→検証→切替→B候補（パスワード引き継ぎ）→同時切替→B停止→巻き戻し→Aで送れる
+// 3. 一連の流れ：A保存→確認メール→承認→B（パスワード引き継ぎ）→承認→B停止→Aの設定を新しい変更として承認（旧の巻き戻しは撤去。理由は必須）
 // ======================================================================================
 await using (var h = await Harness.StartAsync())
 {
@@ -223,29 +226,25 @@ await using (var h = await Harness.StartAsync())
     var c = await h.Login(admin); var c2 = await h.Login(admin2);
     Check(await SendVia(h, "before") == EmailSendOutcome.NotConfigured, "設定が無い間の送信器は NotConfigured");
 
-    var revA = await Draft(c, admin, HostA, 587, UserA, PasswordA);
-    var st = (await c.State()).Json();
-    var cand = st.GetProperty("candidate").GetProperty("revision");
-    Check(st.GetProperty("status").GetString() == "unset" && cand.GetProperty("state").GetString() == "draft" && cand.GetProperty("host").GetString() == HostA &&
-          cand.GetProperty("username").GetString() == "****" + UserA[^4..] && cand.GetProperty("passwordSet").GetBoolean() && !cand.TryGetProperty("password", out _), "候補は Draft・ホストは表示・ユーザー名は伏せる・パスワードは有無だけ");
-    Check((await Activate(c, admin, revA, 0)).Str("code") == "not-verified", "未検証の候補は切り替えられない（409）");
     var before = Received(a).Length;
-    await TestSend(c, revA);
-    Check(Received(a).Length == before + 1 && a.AuthUser == UserA && a.AuthPassword == PasswordA, "テスト送信は候補の設定（ユーザー名・パスワード）で送る");
+    var sA = await Submit(c, admin, HostA, 587, UserA, PasswordA);
+    var revA = sA.Str("revisionId")!;
+    Check(sA.Code == 200 && sA.Str("stage") == "send" && sA.Str("result") == "accepted", $"A を保存：接続確認→確認メール {sA.Body}");
+    var revRow = await h.Db(d => d.MailSettingsRevisions.AsNoTracking().SingleAsync(x => x.Id == revA));
+    Check(revRow.State == "Draft" && revRow.Host == HostA && revRow.ProtectedPassword is not null, "候補は Draft・パスワードは保護したBLOBだけ");
+    var stA = await c.State(); var stA2 = await c2.State();
+    Check(stA.Str("status") == "unset" && stA.Json().GetProperty("active").ValueKind == JsonValueKind.Null && !stA.Body.Contains("candidate") && !stA.Body.Contains(HostA) && !stA.Body.Contains(UserA[^4..]), "承認前の状態APIは候補の接続先・ユーザー名を返さない（保存した本人にも）");
+    Check(!stA2.Body.Contains("candidate") && !stA2.Body.Contains(HostA) && !stA2.Body.Contains("sender@example.invalid") && !stA2.Body.Contains(UserA[^4..]), "他の管理者の状態APIにも、承認待ちの候補の host・ユーザー名・差出人は出ない（Q49）");
+    Check(Received(a).Length == before + 1 && a.AuthUser == UserA && a.AuthPassword == PasswordA, "確認メールは候補の設定（ユーザー名・パスワード）で送る");
     var msg = Parse(Received(a)[^1]);
     Check(msg.To.Mailboxes.Single().Address == admin.Email && msg.From.Mailboxes.Single().Name == "合成 送信者" && msg.From.Mailboxes.Single().Address == "sender@example.invalid", "宛先は操作者本人だけ・差出人名つき");
-    var tokenA = LastToken(a, revA);
-    Check((await c.State()).Json().GetProperty("candidate").GetProperty("verificationPending").GetBoolean(), "テスト送信後は確認待ち");
-    Check((await Verify(c, revA, tokenA[..^1] + (tokenA[^1] == 'A' ? 'B' : 'A'))).Code == 400, "誤ったトークンは拒否");
-    Check((await Verify(c2, revA, tokenA)).Code == 400, "テスト送信した本人以外（別の管理者）では確認できない");
-    Check((await Activate(c, admin, revA, 0)).Str("code") == "not-verified", "確認前は切り替えられない");
-    var v = await Verify(c, revA, tokenA);
-    Check(v.Code == 200 && v.Json().GetProperty("candidate").GetProperty("state").GetString() == "verified", "ボタン操作で確認すると Verified");
-    Check((await Verify(c, revA, tokenA)).Code == 400, "確認リンクは一回限り");
-    Check((await Activate(c, admin, revA, 5)).Str("code") == "expectedEpoch", "expectedEpoch が違えば409");
-    var act = await Activate(c, admin, revA, 0);
-    Check(act.Code == 200 && act.Str("status") == "active" && act.Json().GetProperty("epoch").GetInt64() == 1 && act.Json().GetProperty("active").GetProperty("id").GetString() == revA, "切り替え（Epoch 1）");
-    Check(await SendVia(h, "a1") == EmailSendOutcome.Accepted && Received(a).Length == before + 2, "切り替え後は送信器がDBの有効設定（A）で送る");
+    var tokenA = LastApprove(a, revA);
+    Check((await Approve(c, admin, revA, tokenA[..^1] + (tokenA[^1] == 'A' ? 'B' : 'A'), 0)).Code == 400, "誤ったトークンは拒否");
+    Check((await Approve(c2, admin2, revA, tokenA, 0)).Code == 400, "保存した本人以外（別の管理者）は承認できない");
+    Check((await Approve(c, admin, revA, tokenA, 5)).Str("code") == "expectedEpoch", "expectedEpoch が違えば409");
+    var act = await Approve(c, admin, revA, tokenA, 0, reason: "初回の切替");
+    Check(act.Code == 200 && act.Str("status") == "active" && act.Json().GetProperty("epoch").GetInt64() == 1 && act.Json().GetProperty("active").GetProperty("id").GetString() == revA, "承認で有効（Epoch 1）");
+    Check(await SendVia(h, "a1") == EmailSendOutcome.Accepted && Received(a).Length == before + 2, "承認後は送信器がDBの有効設定（A）で送る");
     h.EnvironmentConfigured = true;
     var sBoth = await c.State();
     Check(sBoth.Str("status") == "active" && sBoth.Json().GetProperty("environmentConfigured").GetBoolean() && !sBoth.Body.Contains("env-smtp") && !sBoth.Body.Contains("env-sender"),
@@ -258,56 +257,51 @@ await using (var h = await Harness.StartAsync())
     var revisionsBefore = await h.Db(d => d.MailSettingsRevisions.CountAsync());
     foreach (var (name, hh, pp, uu, sec) in new[] { ("ホストだけ変更", HostB, 587, UserA, "starttls"), ("ポートだけ変更", HostA, 2525, UserA, "starttls"), ("ユーザー名だけ変更", HostA, 587, UserB, "starttls"), ("暗号化方式だけ変更", HostA, 587, UserA, "ssl") })
     {
-        var rej = await c.Post("draft", DraftBody(await Options(c, admin, "draft"), hh, pp, uu, "", security: sec));
-        Check(rej.Code == 400 && rej.Str("code") == "password" && !rej.Body.Contains(HostA) && !rej.Body.Contains(PasswordA), "旧の保存：" + name + "＋空パスワードは拒否（password）");
+        var rej = await Submit(c, admin, hh, pp, uu, "", security: sec);
+        Check(rej.Code == 400 && rej.Str("code") == "password" && !rej.Body.Contains(HostA) && !rej.Body.Contains(PasswordA), "保存：" + name + "＋空パスワードは拒否（password）");
     }
     Check(await h.Db(d => d.MailSettingsRevisions.CountAsync()) == revisionsBefore, "引き継ぎを拒否したときは改訂を作らない");
-    var inherit = await c.Post("draft", DraftBody(await Options(c, admin, "draft"), HostA, 587, UserA, "", fromName: "合成 送信者2"));
-    var revInherit = inherit.Json().GetProperty("candidate").GetProperty("id").GetString()!;
+    var inherit = await Submit(c, admin, HostA, 587, UserA, "", fromName: "合成 送信者2");
+    var revInherit = inherit.Str("revisionId")!;
     var protectedA = await h.Db(d => d.MailSettingsRevisions.AsNoTracking().Where(x => x.Id == revA).Select(x => x.ProtectedPassword).SingleAsync());
     var protectedI = await h.Db(d => d.MailSettingsRevisions.AsNoTracking().Where(x => x.Id == revInherit).Select(x => x.ProtectedPassword).SingleAsync());
     Check(inherit.Code == 200 && protectedI is not null && protectedA!.SequenceEqual(protectedI), "host・port・方式・username がすべて同じなら、パスワード空欄は有効な改訂の保護済みの値を引き継ぐ");
-    // B候補：別ホスト・別ユーザーはパスワードも入力する
-    var revB = await Draft(c, admin, HostB, 2525, UserB, PasswordB);
+    // B：別ホスト・別ユーザーはパスワードも入力する（新しい保存で revInherit は Superseded になり、リンクも消える）
+    var sB = await Submit(c, admin, HostB, 2525, UserB, PasswordB);
+    var revB = sB.Str("revisionId")!;
     var protectedB = await h.Db(d => d.MailSettingsRevisions.AsNoTracking().Where(x => x.Id == revB).Select(x => x.ProtectedPassword).SingleAsync());
-    Check(protectedB is not null && !protectedA!.SequenceEqual(protectedB), "別の接続先は入力したパスワードで保護する");
-    await TestSend(c, revB);
-    Check(b.AuthUser == UserB && b.AuthPassword == PasswordB, "Bの接続先へは入力したパスワードで送る");
-    var tokenB = LastToken(b, revB);
-    Check((await Verify(c, revB, tokenB)).Code == 200, "Bを確認");
-    // 同時要求：2人の管理者が同じ expectedEpoch で切り替え→成功は1件だけ
-    var credA = await Options(c, admin, "activate"); var credB = await Options(c2, admin2, "activate");
-    var both = await Task.WhenAll(Activate(c, admin, revB, 1, credential: credA), Activate(c2, admin2, revB, 1, credential: credB));
-    Check(both.Count(x => x.Code == 200) == 1 && both.Count(x => x.Code == 409) == 1, $"同時の切り替えは1件だけ成功し、他方は409（{both[0].Code},{both[1].Code}）");
-    var st2 = (await c.State()).Json();
-    Check(st2.GetProperty("epoch").GetInt64() == 2 && st2.GetProperty("active").GetProperty("id").GetString() == revB && st2.GetProperty("previous").GetProperty("id").GetString() == revA, "有効＝B・直前＝A・Epoch 2");
+    Check(sB.Str("result") == "accepted" && protectedB is not null && !protectedA!.SequenceEqual(protectedB) && b.AuthUser == UserB && b.AuthPassword == PasswordB, "別の接続先は入力したパスワードで保護し、その設定で接続確認・送信する");
+    Check(await h.Db(d => d.MailSettingsRevisions.AsNoTracking().Where(x => x.Id == revInherit).Select(x => x.State).SingleAsync()) == "Superseded", "新しい保存で前の候補は Superseded");
+    var tokenB = LastApprove(b, revB);
+    var apB = await Approve(c, admin, revB, tokenB, 1, reason: "Bへ切替");
+    var rowB = await StateRow(h);
+    Check(apB.Code == 200 && apB.Json().GetProperty("epoch").GetInt64() == 2 && rowB.ActiveRevisionId == revB && rowB.PreviousRevisionId == revA, "B を承認：有効＝B・直前＝A・Epoch 2");
     var aCount = Received(a).Length;
     Check(await SendVia(h, "b1") == EmailSendOutcome.Accepted && Received(b).Count(m => Parse(m).Subject == "合成 件名") == 1 && Received(a).Length == aCount, "Epochの変化で送信器が読み直し、Bで送る");
 
-    // 巻き戻し演習：Bを停止→送れない→Aへ戻す→Aで送れる
+    // 「巻き戻し」演習：Bを停止→送れない→旧の rollback は無い→Aの設定を新しい変更として保存し、理由つきで承認する
     await b.DisposeAsync();
     Check(await SendVia(h, "b-down") != EmailSendOutcome.Accepted, "Bを停止すると送れない（成功扱いにしない）");
-    var noCred = Cred.Assertion(JsonSerializer.Serialize(new { challenge = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" }), admin.Key);
-    Check((await Rollback(c, admin, 2, credential: noCred)).Str("code") == "reauthentication", "再認証なしの巻き戻しは拒否");
-    Check((await Rollback(c, admin, 1)).Str("code") == "expectedEpoch", "巻き戻しも expectedEpoch 条件付き");
-    var rbOp = Guid.NewGuid().ToString();
-    var rb = await Rollback(c, admin, 2, operationId: rbOp);
-    Check(rb.Code == 200 && rb.Json().GetProperty("epoch").GetInt64() == 3 && rb.Json().GetProperty("active").GetProperty("id").GetString() == revA &&
-          rb.Json().GetProperty("previous").GetProperty("id").GetString() == revB, "巻き戻しは有効と直前を入れ替える（再検証なし・Epoch 3）");
-    Check(await SendVia(h, "a2") == EmailSendOutcome.Accepted && Received(a).Length == aCount + 1, "巻き戻し後はAで送れる");
-    // 冪等：同じ operationId の再送は2回目の入れ替えをしない
-    var replay = await Rollback(c, admin, 2, operationId: rbOp);
-    Check(replay.Code == 200 && replay.Json().GetProperty("epoch").GetInt64() == 3 && replay.Json().GetProperty("active").GetProperty("id").GetString() == revA, "巻き戻しの再送は同じ結果（入れ替えを繰り返さない）");
-    Check((await Activate(c, admin, revB, 3, operationId: rbOp)).Str("code") == "operationId", "同じ operationId を別の操作に使うと409");
-    // 監査：固定語の Action・改訂ID・項目名と結果コードだけ
+    var rb = await c.Post("rollback", new { operationId = Guid.NewGuid().ToString(), credential = "{}", expectedEpoch = 2 });
+    Check(rb.Code == 404 && await EpochOf(c) == 2 && (await StateRow(h)).ActiveRevisionId == revB, "旧の rollback は無い（404）。理由なしで有効設定を入れ替える手段が無い");
+    var sA2 = await Submit(c, admin, HostA, 587, UserA, PasswordA);
+    var revA2 = sA2.Str("revisionId")!; var tokenA2 = LastApprove(a, revA2);
+    Check(sA2.Str("result") == "accepted" && revA2 != revA, "Aの設定は新しい改訂として保存・確認する");
+    Check((await Approve(c, admin, revA2, tokenA2, 2, reason: "   ")).Str("code") == "reason" && (await Approve(c, admin, revA2, tokenA2, 2, reason: "x；理由=偽の理由")).Str("code") == "reason" && await EpochOf(c) == 2, "理由なし・区切り語を含む理由では切り替わらない");
+    var apA2 = await Approve(c, admin, revA2, tokenA2, 2, reason: "Bの障害のためAへ戻す");
+    var rowA2 = await StateRow(h);
+    Check(apA2.Code == 200 && apA2.Json().GetProperty("epoch").GetInt64() == 3 && rowA2.ActiveRevisionId == revA2 && rowA2.PreviousRevisionId == revB, "理由つきの承認で A の設定へ戻る（Epoch 3）");
+    Check(await SendVia(h, "a2") == EmailSendOutcome.Accepted && Received(a).Length >= aCount + 1, "戻したあとはAで送れる");
+    // 監査：固定語の Action・改訂ID・項目名と結果コード（承認は理由）だけ。旧操作の Action は書かない
     var audits = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action.StartsWith("mail-settings.")).ToListAsync());
-    Check(audits.Count(x => x.Action == MailSettingsService.DraftAction) == 3 && audits.Count(x => x.Action == MailSettingsService.TestSentAction) == 2 &&
-          audits.Count(x => x.Action == MailSettingsService.VerifiedAction) == 2 && audits.Count(x => x.Action == MailSettingsService.ActivatedAction) == 2 &&
-          audits.Count(x => x.Action == MailSettingsService.RolledBackAction) == 1, "監査は候補保存・テスト送信・検証・切替・巻き戻しを1件ずつ記録");
-    Check(audits.Single(x => x.EntityId == revA && x.Action == MailSettingsService.DraftAction).Detail == "候補の保存：変更項目=host,port,security,username,password,fromAddress,fromDisplayName" &&
-          audits.Single(x => x.EntityId == revB && x.Action == MailSettingsService.DraftAction).Detail == "候補の保存：変更項目=host,port,username,password" &&
-          audits.Single(x => x.EntityId == revInherit && x.Action == MailSettingsService.DraftAction).Detail == "候補の保存：変更項目=fromDisplayName" &&
-          audits.Where(x => x.Action == MailSettingsService.TestSentAction).All(x => x.Detail == "テスト送信：結果=accepted"), "監査の詳細は項目名と結果コードだけ");
+    Check(audits.Count(x => x.Action == MailSettingsService.SubmittedAction) == 4 && audits.Count(x => x.Action == MailSettingsService.ApprovedAction) == 3 && audits.All(x => x.Action is MailSettingsService.SubmittedAction or MailSettingsService.ApprovedAction),
+          "監査は保存4件・承認3件だけ（旧の draft・test-sent・verified・activated・rolled-back は書かない）");
+    Check(audits.Single(x => x.EntityId == revA && x.Action == MailSettingsService.SubmittedAction).Detail == "保存：変更項目=host,port,security,username,password,fromAddress,fromDisplayName；段階=send；結果=accepted" &&
+          audits.Single(x => x.EntityId == revB && x.Action == MailSettingsService.SubmittedAction).Detail == "保存：変更項目=host,port,username,password；段階=send；結果=accepted" &&
+          audits.Single(x => x.EntityId == revInherit && x.Action == MailSettingsService.SubmittedAction).Detail == "保存：変更項目=fromDisplayName；段階=send；結果=accepted", "保存の監査の詳細は項目名と段階・結果コードだけ");
+    Check(audits.Single(x => x.EntityId == revA && x.Action == MailSettingsService.ApprovedAction).Detail == "承認：変更項目=host,port,security,username,password,fromAddress,fromDisplayName；理由=初回の切替" &&
+          audits.Single(x => x.EntityId == revA2 && x.Action == MailSettingsService.ApprovedAction).Detail == "承認：変更項目=host,port,username,password；理由=Bの障害のためAへ戻す" &&
+          audits.Where(x => x.Action == MailSettingsService.ApprovedAction).All(x => x.Detail!.Split("；理由=").Length == 2), "承認の監査は変更項目と理由。区切り語（；理由=）は1回だけ（理由で偽装できない）");
     var auditText = JsonSerializer.Serialize(audits);
     foreach (var secret in secrets.Concat([HostA, HostB, UserA, UserB, Sentinel, "sender@example.invalid"]))
         Check(!auditText.Contains(secret, StringComparison.Ordinal), "監査にパスワード・ホスト・ユーザー名・アドレス・トークンを書かない");
@@ -328,61 +322,11 @@ await using (var h = await Harness.StartAsync())
     foreach (var body in Bodies) Check(secrets.All(x => !body.Contains(x, StringComparison.Ordinal)), "応答にパスワード・トークンを出さない");
 }
 
-// ======================================================================================
-// 4. 期限切れ・古い候補・冪等の再送
-// ======================================================================================
-await using (var h = await Harness.StartAsync())
-{
-    await using var c1 = new FakeSmtpServer("accept");
-    h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = c1.Port;
-    var admin = await h.SeedUser("expiry-admin", admin: true);
-    var c = await h.Login(admin);
-    // 検証リンクの期限（30分）
-    var r1 = await Draft(c, admin, HostA, 587, UserA, PasswordA);
-    await TestSend(c, r1);
-    var t1 = LastToken(c1, r1);
-    h.Clock.Advance(TimeSpan.FromMinutes(31));
-    Check((await Verify(c, r1, t1)).Str("code") == "verification", "期限切れ（30分）の検証リンクは拒否");
-    // 再送で前のリンクは無効
-    await TestSend(c, r1);
-    var t2 = LastToken(c1, r1);
-    await TestSend(c, r1);
-    var t3 = LastToken(c1, r1);
-    Check((await Verify(c, r1, t2)).Code == 400, "テスト送信をやり直すと前のリンクは無効");
-    Check((await Verify(c, r1, t3)).Code == 200, "最新のリンクで確認できる");
-    // 検証から切替までの猶予（30分）
-    h.Clock.Advance(TimeSpan.FromMinutes(31));
-    Check((await Activate(c, admin, r1, 0)).Str("code") == "verification-expired", "検証から30分を過ぎた候補は切り替えられない");
-    // 新しい候補で古い候補は無効（リンク・テスト送信・切替とも）
-    var r2 = await Draft(c, admin, HostA, 587, UserA, PasswordA);
-    await TestSend(c, r2);
-    var t4 = LastToken(c1, r2);
-    var r3 = await Draft(c, admin, HostA, 587, UserA, PasswordB);
-    Check((await Verify(c, r2, t4)).Code == 400, "別の候補を保存すると前の候補の検証リンクは無効");
-    var stale = await c.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = r2 });
-    Check(stale.Code == 409 && stale.Str("code") == "not-candidate", "前の候補へはテスト送信できない");
-    Check(await h.Db(d => d.MailSettingsRevisions.Where(x => x.Id == r1 || x.Id == r2).AllAsync(x => x.State == "Superseded")), "前の候補は Superseded");
-    // 冪等：候補保存の再送
-    var op = Guid.NewGuid().ToString();
-    var first = await c.Post("draft", DraftBody(await Options(c, admin, "draft"), HostA, 587, UserA, PasswordA, operationId: op));
-    var count = await h.Db(d => d.MailSettingsRevisions.CountAsync());
-    var again = await c.Post("draft", DraftBody("{\"not\":\"used\"}", HostA, 587, UserA, PasswordA, operationId: op));
-    Check(first.Code == 200 && again.Code == 200 && again.Json().GetProperty("candidate").GetProperty("id").GetString() == first.Json().GetProperty("candidate").GetProperty("id").GetString() &&
-          await h.Db(d => d.MailSettingsRevisions.CountAsync()) == count, "同じ operationId・同じ内容の再送は同じ候補を返し、改訂を増やさない");
-    Check((await c.Post("draft", DraftBody("{}", HostA, 465, UserA, PasswordA, operationId: op))).Str("code") == "operationId", "同じ operationId で内容が違えば409");
-    Check((await c.Post("draft", DraftBody("{}", HostA, 587, UserA, PasswordB, operationId: op))).Str("code") == "operationId", "同じ operationId でパスワードが違えば409");
-    // 冪等：テスト送信の再送は2通目を送らない
-    var revNow = first.Json().GetProperty("candidate").GetProperty("id").GetString()!;
-    var top = Guid.NewGuid().ToString();
-    var n0 = Received(c1).Length;
-    var s1 = await c.Post("test-send", new { operationId = top, revisionId = revNow });
-    var s2 = await c.Post("test-send", new { operationId = top, revisionId = revNow });
-    Check(s1.Str("result") == "accepted" && s2.Code == 200 && s2.Str("result") == "accepted" && Received(c1).Length == n0 + 1, "同じ operationId のテスト送信の再送は送り直さない");
-    _ = r3;
-}
+// 4. 期限切れ・古い候補・冪等の再送は、下の 8 章（承認リンクの30分・resend・submit／resend／approve の同じ operationId）で行う。
+
 
 // ======================================================================================
-// 5. SSRF：内部向けアドレスへ接続しない・テスト送信の結果コード
+// 5. SSRF：内部向けアドレスへ接続しない・接続確認と確認メール送信の結果コード
 // ======================================================================================
 await using (var h = await Harness.StartAsync())
 {
@@ -390,41 +334,41 @@ await using (var h = await Harness.StartAsync())
     h.Ports[587] = trap.Port; h.Ports[465] = trap.Port; h.Ports[2525] = trap.Port;
     var admin = await h.SeedUser("ssrf-admin", admin: true);
     var c = await h.Login(admin);
+    async Task Expect(string label, Resp r, string stage, string result)
+    {
+        Check(r.Code == 200 && r.Str("stage") == stage && r.Str("result") == result && r.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null, $"{label}（期待 {stage}/{result}）{r.Code} {r.Body}");
+        Check((await c.Get(T.Base + "pending")).Json().GetProperty("pending").ValueKind == JsonValueKind.Null, label + "：失敗した候補は承認待ちに出ない");
+    }
     foreach (var (name, addrs) in new (string, string[])[] {
         ("private.mailsettings.invalid", ["10.0.0.5"]), ("metadata.mailsettings.invalid", ["169.254.169.254"]), ("ula.mailsettings.invalid", ["fd00:ec2::254"]),
         ("mixed.mailsettings.invalid", ["93.184.216.34", "192.168.1.10"]), ("mapped.mailsettings.invalid", ["::ffff:10.0.0.1"]), ("empty.mailsettings.invalid", []) })
     {
         h.Names[name] = addrs.Select(IPAddress.Parse).ToArray();
-        var rev = await Draft(c, admin, name, 587, "", "");
         var before = trap.Connections;
-        await TestSend(c, rev, "address-rejected");
+        await Expect("内部向けアドレスを含む名前 " + name, await Submit(c, admin, name, 587, "", ""), "check", "address-rejected");
         Check(trap.Connections == before, "内部向けアドレスを含む名前へは接続しない " + name);
     }
     // 検査用の差し込み口でも、ループバックを許さなければ拒否（製品の規則）
     h.Names[HostA] = [IPAddress.Loopback];
     h.Probe.AllowLoopback = false;
-    var loop = await Draft(c, admin, HostA, 587, "", "");
-    await TestSend(c, loop, "address-rejected");
+    await Expect("ループバックを許さない構成", await Submit(c, admin, HostA, 587, "", ""), "check", "address-rejected");
     h.Probe.AllowLoopback = true;
     // 名前解決できない・接続拒否・認証失敗・宛先拒否・TLS非対応・応答なし
-    var unresolved = await Draft(c, admin, "unknown.mailsettings.invalid", 587, "", "");
-    await TestSend(c, unresolved, "connect-failed");
+    await Expect("名前解決の失敗", await Submit(c, admin, "unknown.mailsettings.invalid", 587, "", ""), "check", "connect-failed");
     h.Ports[465] = 1;
-    var refused = await Draft(c, admin, HostA, 465, "", "");
-    await TestSend(c, refused, "connect-failed");
+    await Expect("接続拒否", await Submit(c, admin, HostA, 465, "", ""), "check", "connect-failed");
     await using var authfail = new FakeSmtpServer("authfail");
     h.Ports[2525] = authfail.Port;
-    var auth = await Draft(c, admin, HostA, 2525, UserA, PasswordA);
-    var authResp = await c.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = auth });
+    var authResp = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
     Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && !authResp.Body.Contains("535") && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない）");
-    Check(!(await c.State()).Json().GetProperty("candidate").GetProperty("verificationPending").GetBoolean(), "送信に失敗したら検証リンクは無効");
+    Check(await TicketCount(h, "msp:") == 0 && Received(authfail).Length == 0, "接続確認に失敗したら承認トークンを作らず、メールも送らない");
     await using var rcpt = new FakeSmtpServer("rcpt550");
     h.Ports[2525] = rcpt.Port;
-    await TestSend(c, await Draft(c, admin, HostA, 2525, "", ""), "rejected");
+    await Expect("宛先拒否", await Submit(c, admin, HostA, 2525, "", ""), "send", "rejected");
     await using var silent = new FakeSmtpServer("silent");
     h.Ports[2525] = silent.Port;
     h.Options.TestSendTimeout = TimeSpan.FromSeconds(2);
-    await TestSend(c, await Draft(c, admin, HostA, 2525, "", ""), "timeout");
+    await Expect("応答なし", await Submit(c, admin, HostA, 2525, "", ""), "check", "timeout");
     Check(trap.Connections == 0, "SSRFの検査で偽SMTPへ一度も接続していない");
 }
 // STARTTLS 非対応のサーバーは tls-failed（差し込み口で平文を指定しない構成）
@@ -432,19 +376,18 @@ await using (var h = await Harness.StartAsync())
 {
     await using var plain = new FakeSmtpServer("accept");
     var admin = await h.SeedUser("tls-admin", admin: true);
-    var c = await h.Login(admin);
     var probe = h.App.Services.GetRequiredService<MailProbeOverride>();
     h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = plain.Port;
-    var rev = await Draft(c, admin, HostA, 587, "", "");
-    // 平文を指定しない差し込み口（ループバック・ポート写像・名前解決だけ）で、候補と同じ接続先へテスト送信の本体を直接呼ぶ。
-    var result = await MailProbe.SendAsync(new MailProbeTarget(HostA, 587, MailSecurity.StartTls, null, null, "sender@example.invalid", "合成"),
-        new OutgoingEmail(SemMessageId.For("tls-check", rev), admin.Email, "件名", "本文"), TimeSpan.FromSeconds(5),
-        new MailProbeOverride { AllowLoopback = true, PortMap = probe.PortMap, Resolve = probe.Resolve }, CancellationToken.None);
-    Check(result == MailProbeResult.TlsFailed && Received(plain).Length == 0, "STARTTLS を広告しないサーバーへは平文で送らない（tls-failed）");
+    // 平文を指定しない差し込み口（ループバック・ポート写像・名前解決だけ）で、接続確認と確認メール送信の本体を直接呼ぶ。
+    var target = new MailProbeTarget(HostA, 587, MailSecurity.StartTls, null, null, "sender@example.invalid", "合成");
+    var noPlain = new MailProbeOverride { AllowLoopback = true, PortMap = probe.PortMap, Resolve = probe.Resolve };
+    var result = await MailProbe.SendAsync(target, new OutgoingEmail(SemMessageId.For("tls-check", Guid.NewGuid().ToString()), admin.Email, "件名", "本文"), TimeSpan.FromSeconds(5), noPlain, CancellationToken.None);
+    var check = await MailProbe.CheckAsync(target, TimeSpan.FromSeconds(5), noPlain, CancellationToken.None);
+    Check(result == MailProbeResult.TlsFailed && check == MailProbeResult.TlsFailed && Received(plain).Length == 0, "STARTTLS を広告しないサーバーへは平文で送らない・接続確認も通らない（tls-failed）");
 }
 
 // ======================================================================================
-// 6. 流量制限
+// 6. 流量制限（確認メールを送る submit・resend は合計で数える。上限超過では再認証の消費・保存・送信より前に429）
 // ======================================================================================
 await using (var h = await Harness.StartAsync(o => { o.TestSendUserLimit = 2; o.TestSendIpLimit = 3; o.VerifyUserLimit = 2; }))
 {
@@ -452,19 +395,17 @@ await using (var h = await Harness.StartAsync(o => { o.TestSendUserLimit = 2; o.
     h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = s1.Port;
     var u1 = await h.SeedUser("rate-1", admin: true); var u2 = await h.SeedUser("rate-2", admin: true);
     var c1 = await h.Login(u1); var c2 = await h.Login(u2);
-    var rev = await Draft(c1, u1, HostA, 587, "", "");
-    var codes = new List<int>();
-    for (var i = 0; i < 3; i++) codes.Add((await c1.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code);
-    Check(codes.SequenceEqual([200, 200, 429]), $"テスト送信の利用者別上限（{string.Join(',', codes)}）");
-    var ip1 = (await c2.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code;
-    var ip2 = (await c2.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code;
-    Check(ip1 == 200 && ip2 == 429, $"テスト送信のIP別上限（{ip1},{ip2}）");
+    var first = await Submit(c1, u1, HostA, 587, "", "");
+    var rev = first.Str("revisionId")!;
+    var codes = new List<int> { first.Code };
+    for (var i = 0; i < 2; i++) codes.Add((await c1.Post("resend", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code);
+    Check(codes.SequenceEqual([200, 200, 429]), $"確認メール送信（submit・resend）の利用者別上限（{string.Join(',', codes)}）");
+    var ip1 = (await Submit(c2, u2, HostA, 587, "", "")).Code;
+    var ip2 = (await Submit(c2, u2, HostA, 587, "", "")).Code;
+    Check(ip1 == 200 && ip2 == 429, $"確認メール送信のIP別上限（{ip1},{ip2}）");
     Check(Received(s1).Length == 3, "上限を超えた要求では送らない");
-    var v = new List<int>();
-    for (var i = 0; i < 3; i++) v.Add((await c1.Post("verify", new { revisionId = rev, token = new string('A', 43) })).Code);
-    Check(v.SequenceEqual([400, 400, 429]), $"検証の利用者別上限（{string.Join(',', v)}）");
     h.Clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
-    Check((await c1.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code == 200, "窓が明けると再び送れる");
+    Check((await Submit(c1, u1, HostA, 587, "", "")).Code == 200, "窓が明けると再び送れる");
 }
 await using (var h = await Harness.StartAsync(o => o.UserPermitLimit = 3))
 {
@@ -480,8 +421,9 @@ await using (var h = await Harness.StartAsync(o => o.IpPermitLimit = 3))
     Check(codes.Take(3).All(x => x == 401) && codes.Skip(3).All(x => x == 429), $"IP別の上限（sem-admin-mail-settings。{string.Join(',', codes)}）");
 }
 
+
 // ======================================================================================
-// 7. 初期設定の中のメール送信設定（10章⑤・QMAIL1 案A）：端末表示のリンクから確認した限定セッションだけに、メール未設定の間の初回設定を許す
+// 7. 初期設定の中のメール送信設定（10章⑤・QMAIL1 案A）：端末表示のリンクから確認した限定セッションだけに、メール未設定の間の初回設定を許す（新しい流れは 8c）
 // ======================================================================================
 // 運用者コマンド（--link-to-terminal）が作るのと同じ行（特権アカウント・SiteState・端末表示の確認チケット）を合成し、公開API /api/setup/confirm で限定セッションを得る。
 async Task<(Client C, string UserId, string Email)> SetupSession(Harness h, string tag, bool terminal = true)
@@ -507,62 +449,16 @@ object SetupDraft(string host, int port, string username, string password) =>
     new { operationId = Guid.NewGuid().ToString(), host, port, security = "starttls", username, password, fromAddress = "sender@example.invalid", fromDisplayName = "合成 送信者" };
 await using (var h = await Harness.StartAsync())
 {
-    h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = a.Port;
-    var (s, uid, mail) = await SetupSession(h, "setup-boot");
-    var st = await s.State();
-    Check(st.Code == 200 && st.Str("status") == "unset" && st.Json().GetProperty("previous").ValueKind == JsonValueKind.Null, "端末表示から始めた初期設定の限定セッションは、メール未設定の状態を読める");
-    var outCodes = new[] { (await s.Post("reauth-options", new { purpose = "draft" })).Code, (await s.Post("rollback", new { operationId = Guid.NewGuid().ToString(), expectedEpoch = 0 })).Code };
-    Check(outCodes.All(x => x == 403), $"初期設定の限定セッションでは再認証・巻き戻しは403（{string.Join(',', outCodes)}）");
-    Check((await s.Get("/test/business")).Code is 401 or 403 or 404, "初期設定の限定セッションは他の管理・業務APIへ入れない");
-    Check((await s.Post("draft", DraftBody("{}", HostA, 587, UserA, PasswordA))).Code == 400, "初期設定の候補保存に credential を付けると400（再認証の経路と混ぜない）");
-    var d = await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA));
-    Check(d.Code == 200 && !d.Body.Contains(PasswordA), $"初期設定の候補保存（再認証なし） {d.Code} {d.Body}");
-    var rev = d.Json().GetProperty("candidate").GetProperty("id").GetString()!;
-    Check((await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = rev, expectedEpoch = 0 })).Str("code") == "not-verified", "確認前の候補は有効にできない（409）");
-    // 他の利用者が確認した候補は、初期設定の限定セッションからは有効にできない（自分で確認した候補だけ）
-    var other = await h.SeedUser("setup-other", admin: false);
-    var foreignRev = Guid.NewGuid().ToString();
-    await h.Db(async x =>
-    {
-        x.MailSettingsRevisions.Add(new MailSettingsRevision { Id = foreignRev, Host = HostA, Port = 587, Security = 0, FromAddress = "sender@example.invalid", FromDisplayName = "合成 送信者",
-            CreatedAt = h.Clock.Now.ToUnixTimeSeconds(), CreatedBy = other.Id, VerifiedAt = h.Clock.Now.ToUnixTimeSeconds(), VerifiedBy = other.Id, State = "Verified", RowVersion = 1 });
-        await x.SaveChangesAsync();
-    });
-    Check((await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = foreignRev, expectedEpoch = 0 })).Str("code") == "not-verified", "初期設定中のアカウント以外が確認した候補は有効にできない");
-    var before = Received(a).Length;
-    await TestSend(s, rev);
-    var m = Parse(Received(a)[^1]);
-    Check(Received(a).Length == before + 1 && m.To.Mailboxes.Single().Address == mail && (m.TextBody ?? "").Contains(h.Origin + "/#/account/setup?revision=" + rev + "&verify="),
-        "テスト送信は初期設定中のアカウントの宛先へ・確認リンクは初期設定の画面（#/account/setup）");
-    var tok = LastToken(a, rev);
-    var v = await Verify(s, rev, tok);
-    Check(v.Code == 200 && v.Json().GetProperty("candidate").GetProperty("state").GetString() == "verified", "初期設定の限定セッションで確認できる");
-    Check((await Verify(s, rev, tok)).Code == 400, "確認リンクは使い回せない");
-    Check((await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), credential = "{}", revisionId = rev, expectedEpoch = 0 })).Code == 400, "初期設定の切替に credential を付けると400");
-    var act = await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = rev, expectedEpoch = 0 });
-    Check(act.Code == 200 && act.Str("status") == "active" && act.Json().GetProperty("active").GetProperty("id").GetString() == rev, "自分で確認した候補を再認証なしで有効にできる");
-    Check(await SendVia(h, "setup") == EmailSendOutcome.Accepted, "有効にした設定で送信器が送れる");
-    var after = new[] { (await s.State()).Code, (await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA))).Code,
-        (await s.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code, (await s.Post("activate", new { operationId = Guid.NewGuid().ToString(), revisionId = rev, expectedEpoch = 1 })).Code };
-    Check(after.All(x => x == 403), $"メール送信設定が有効になると、限定セッションのメール設定操作はすべて403（例外は無効。{string.Join(',', after)}）");
-    var stage = await s.Get("/api/setup/status");
-    Check(stage.Code == 200 && stage.Str("stage") == "passkey-pending", "有効になったら最初のキー登録の段階へ進む");
-    var audits = await h.Db(async x => JsonSerializer.Serialize(await x.Audits.AsNoTracking().ToListAsync()) + JsonSerializer.Serialize(await x.MailSettingsRevisions.AsNoTracking().Select(r => new { r.Host, r.Username, r.CreatedBy }).ToListAsync()));
-    foreach (var secret in secrets) Check(!audits.Contains(secret, StringComparison.Ordinal) && !h.Logs.Text.Contains(secret, StringComparison.Ordinal), "監査・ログに初期設定のトークン・検証トークン・パスワードが出ない");
-    Check(h.Logs.Text.Contains("setup-session-out-of-scope"), "範囲外の操作の拒否は固定語で記録される");
-}
-await using (var h = await Harness.StartAsync())
-{
     // 確認メールから始めた（端末表示ではない）初期設定の限定セッションには、例外を与えない
     var (s, _, _) = await SetupSession(h, "setup-email", terminal: false);
-    Check((await s.State()).Code == 403 && (await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "確認メールから始めた初期設定の限定セッションは403（③のまま）");
+    Check((await s.State()).Code == 403 && (await s.Post("submit", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "確認メールから始めた初期設定の限定セッションは403（③のまま）");
 }
 await using (var h = await Harness.StartAsync())
 {
     // 環境変数で設定済み：例外は無効
     var (s, _, _) = await SetupSession(h, "setup-env");
     h.EnvironmentConfigured = true;
-    Check((await s.State()).Code == 403 && (await s.Post("draft", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "環境変数でメール設定済みなら初期設定の限定セッションは403");
+    Check((await s.State()).Code == 403 && (await s.Post("submit", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "環境変数でメール設定済みなら初期設定の限定セッションは403");
 }
 await using (var h = await Harness.StartAsync())
 {
@@ -577,21 +473,6 @@ await using (var h = await Harness.StartAsync())
 // ======================================================================================
 // 8. 新しい流れ（T61 PR-1）：保存→接続確認（メールは送らない）→確認メール（変更承認URL）→承認＝有効化（理由つき・1トランザクション）
 // ======================================================================================
-async Task<Resp> Submit(Client c, Seed u, string host, int port, string username, string password, string operationId = "", string fromName = "合成 送信者", string security = "starttls") =>
-    await c.Post("submit", DraftBody(await Options(c, u, "submit"), host, port, username, password, operationId: operationId, fromName: fromName, security: security));
-async Task<Resp> Approve(Client c, Seed u, string revisionId, string token, long epoch, string reason = "合成の承認理由", string? operationId = null, string? credential = null) =>
-    await c.Post("approve", new { operationId = operationId ?? Guid.NewGuid().ToString(), credential = credential ?? await Options(c, u, "approve"), revisionId, token, reason, expectedEpoch = epoch });
-string LastApprove(FakeSmtpServer s, string revisionId)
-{
-    var m = Parse(Received(s)[^1]);
-    Check(RevisionOf(m.TextBody ?? "") == revisionId && (m.TextBody ?? "").Contains("/#/admin/mail?revision=" + revisionId + "&approve="), "確認メールの変更承認URLは候補の改訂を指す（#/admin/mail?revision=…&approve=…）");
-    var token = ApproveOf(m.TextBody ?? "");
-    Check(token.Length == 43, "確認メールに256bitの承認トークン");
-    secrets.Add(token);
-    return token;
-}
-async Task<long> EpochOf(Client c) => (await c.State()).Json().GetProperty("epoch").GetInt64();
-async Task<int> TicketCount(Harness h, string prefix) => await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith(prefix)));
 
 await using (var h = await Harness.StartAsync())
 {
@@ -665,15 +546,14 @@ await using (var h = await Harness.StartAsync())
     Check(foreignResend.Code == 409 && foreignResend.Str("code") == "not-candidate" && Received(ok).Length == m0 && ok.Connections == conn0, "別の管理者の候補への resend は拒否（接続も送信もしない）");
     var foreignToken = await Approve(c2, admin2, rev2, tok2, 0);
     Check(foreignToken.Code == 400 && foreignToken.Str("code") == "approval" && await EpochOf(c) == 0, "別の管理者は、リンクを受け取っても承認できない（保存した本人だけ）");
-    // 旧操作は新しい流れの候補を扱えない（12章 3点目）
-    var oldTest = await c.Post("test-send", new { operationId = Guid.NewGuid().ToString(), revisionId = rev2 });
-    Check(oldTest.Code == 409 && oldTest.Str("code") == "not-candidate" && Received(ok).Length == m0, "旧の test-send は新しい流れの候補を扱えない（メールも送らない）");
-    Check((await Verify(c, rev2, tok2)).Code == 400, "新しい承認トークンは旧の verify に使えない");
-    Check((await Activate(c, admin, rev2, 0)).Str("code") == "not-verified", "旧の activate は新しい流れの候補を有効にできない");
+    // 旧操作（draft／test-send／verify／activate／rollback）は撤去済み（PR-3）：管理者でも404。新しい承認トークンも旧の操作では使えない（そもそも存在しない）。
+    Check(await AllRemoved(c) && Received(ok).Length == m0 && await h.Db(d => d.EmailTickets.CountAsync(t => t.Id == "msp:" + rev2 && !t.Used)) == 1, "旧操作は404で、メールも送らず承認トークンも消費しない");
     // 承認の入力・再認証・競合
     Check((await Approve(c, admin, rev2, tok2, 0, reason: "", credential: "{}")).Str("code") == "reason" && (await Approve(c, admin, rev2, tok2, 0, reason: "   ", credential: "{}")).Str("code") == "reason" &&
           (await Approve(c, admin, rev2, tok2, 0, reason: new string('あ', 501), credential: "{}")).Str("code") == "reason" && (await Approve(c, admin, rev2, tok2, 0, reason: "a\nb", credential: "{}")).Str("code") == "reason" &&
           (await Approve(c, admin, rev2, tok2, 0, reason: "a\u202Eb", credential: "{}")).Str("code") == "reason", "理由なし・空白だけ・501字・改行・書式文字は拒否（reason）");
+    Check((await Approve(c, admin, rev2, tok2, 0, reason: "問題なし；変更項目=なし；理由=偽", credential: "{}")).Str("code") == "reason" && (await Approve(c, admin, rev2, tok2, 0, reason: "a；理由=b", credential: "{}")).Str("code") == "reason",
+          "理由に監査の区切り語（；理由=・；変更項目=）を入れると拒否（表示の偽装を防ぐ）");
     Check((await c.Post("approve", new { operationId = Guid.NewGuid().ToString(), credential = "{}", revisionId = rev2, token = tok2, expectedEpoch = 0 })).Str("code") == "body", "理由の項目が無い承認は拒否");
     Check((await Approve(c, admin, rev2, tok2, 0, credential: await Options(c, admin, "submit"))).Str("code") == "reauthentication" &&
           (await Approve(c, admin, rev2, tok2, 0, credential: Cred.Assertion(JsonSerializer.Serialize(new { challenge = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC" }), admin.Key))).Str("code") == "reauthentication", "承認も再認証が必要（別用途・未発行のchallengeは拒否）");
@@ -696,7 +576,7 @@ await using (var h = await Harness.StartAsync())
     Check((await Approve(c, admin, rev2, tok2, 1)).Code == 400, "承認リンクは一回限り（承認済みは再利用できない）");
     var approveAudit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == MailSettingsService.ApprovedAction).ToListAsync());
     Check(approveAudit.Count == 1 && approveAudit[0].EntityId == rev2 && approveAudit[0].ActorId == admin.Id &&
-          approveAudit[0].Detail == "承認：変更項目=host,port,security,username,password,fromAddress,fromDisplayName；理由=" + longReason && approveAudit[0].Detail!.Length <= 1000, "監査 mail-settings.approved に変更項目と理由（500字まで）を記録（1000字以内）");
+          approveAudit[0].Detail == "承認：変更項目=host,port,security,username,password,fromAddress,fromDisplayName；理由=" + longReason && approveAudit[0].Detail!.Length <= 1000 && approveAudit[0].Detail.Split("；理由=").Length == 2, "監査 mail-settings.approved に変更項目と理由（500字まで）を記録（1000字以内）");
     // 冪等：同じ operationId の再送
     Check(await h.Db(d => d.MailSettingsRevisions.AsNoTracking().CountAsync(r => r.State == "Verified")) == 1, "Verified は承認した1件だけ");
 
@@ -729,7 +609,7 @@ await using (var h = await Harness.StartAsync())
     var rs2 = await c.Post("resend", new { operationId = rsOp, revisionId = rev3 });
     Check(rs1.Code == 200 && rs2.Code == 200 && rs2.Str("result") == "accepted" && Received(ok).Length == m2 + 1, "resend の同じ operationId の再送は送り直さない");
     var ap3 = await Approve(c, admin, rev3, tok3c, 1);
-    Check(ap3.Code == 200 && ap3.Json().GetProperty("epoch").GetInt64() == 2 && ap3.Json().GetProperty("active").GetProperty("id").GetString() == rev3 && ap3.Json().GetProperty("previous").GetProperty("id").GetString() == rev2, "最新のリンクで承認：有効＝新・直前＝旧・Epoch 2");
+    Check(ap3.Code == 200 && ap3.Json().GetProperty("epoch").GetInt64() == 2 && ap3.Json().GetProperty("active").GetProperty("id").GetString() == rev3 && (await StateRow(h)).PreviousRevisionId == rev2 && !ap3.Body.Contains("previous"), "最新のリンクで承認：有効＝新・直前＝旧（DB）・Epoch 2。応答に直前は出ない");
     Check((await h.Db(d => d.Audits.AsNoTracking().SingleAsync(a => a.EntityId == rev3 && a.Action == MailSettingsService.ApprovedAction))).Detail == "承認：変更項目=fromDisplayName；理由=合成の承認理由", "監査の変更項目は有効な改訂との差（引き継いだパスワードは変更なし）");
     // 冪等の承認
     var apOp = Guid.NewGuid().ToString();
@@ -750,22 +630,16 @@ await using (var h = await Harness.StartAsync())
     var s6 = await Submit(c, admin, HostA, 587, UserA, "", fromName: "合成 送信者6"); var rev7 = s6.Str("revisionId")!; var tok7 = LastApprove(ok, rev7);
     Check((await Approve(c, admin, rev6, tok6, 4)).Str("code") == "approval" && await h.Db(d => d.MailSettingsRevisions.AllAsync(r => r.Id != rev6 || r.State == "Superseded")), "新しい保存で前の候補のリンクは無効（Superseded）");
     Check((await c.Post("resend", new { operationId = Guid.NewGuid().ToString(), revisionId = rev6 })).Str("code") == "not-candidate", "古い候補への resend は拒否");
-    // 旧の保存（draft）も新しいトークン（msp:）を消し、候補を Superseded にする（12章 3点目）
-    var oldDraft = await Draft(c, admin, HostA, 587, UserA, "");
-    Check(await TicketCount(h, "msp:") == 0 && (await Approve(c, admin, rev7, tok7, 4)).Str("code") == "approval" && (await c.Post("resend", new { operationId = Guid.NewGuid().ToString(), revisionId = rev7 })).Str("code") == "not-candidate",
-          "旧の draft は新しい流れの承認トークン（msp:）を消し、その候補を Superseded にする");
-    // 新しい保存は旧の検証トークン（msv:）を消す
-    await TestSend(c, oldDraft); var oldTok = LastToken(ok, oldDraft);
-    Check(await TicketCount(h, "msv:") == 1, "旧のテスト送信は検証トークン（msv:）を作る");
+    // 新しい保存で前の候補（rev7）のリンクは無効になる（msp: は常に最新の候補の1行だけ）
     var s7 = await Submit(c, admin, HostA, 587, UserA, "", fromName: "合成 送信者7"); var rev8 = s7.Str("revisionId")!; var tok8 = LastApprove(ok, rev8);
-    Check(await TicketCount(h, "msv:") == 0 && (await Verify(c, oldDraft, oldTok)).Code == 400, "新しい submit は旧の検証トークン（msv:）も消す（旧リンクは使えない）");
-    Check((await Approve(c, admin, oldDraft, oldTok, 4)).Str("code") == "approval", "旧の検証トークンは承認に使えない（接頭辞・用途が別）");
+    Check(await TicketCount(h, "msp:") == 1 && (await Approve(c, admin, rev7, tok7, 4)).Str("code") == "approval" && (await c.Post("resend", new { operationId = Guid.NewGuid().ToString(), revisionId = rev7 })).Str("code") == "not-candidate",
+          "新しい submit は前の候補の承認トークン（msp:）を消し、その候補を Superseded にする");
     // 承認時に Draft・最新を確かめる：承認済みの改訂（Previous など）は承認できない
     Check((await Approve(c, admin, rev2, tok2, 4)).Code == 400, "承認済みの古い改訂は承認できない");
     var ap8 = await Approve(c, admin, rev8, tok8, 4);
     Check(ap8.Code == 200 && ap8.Json().GetProperty("epoch").GetInt64() == 5, "最新の候補は承認できる（Epoch 5）");
-    // 旧の activate は、承認済みの直前の改訂を理由なしで再有効化できない
-    Check((await Activate(c, admin, rev5, 5)).Str("code") == "not-verified", "旧の activate は新しい流れで承認された改訂（直前など）を扱えない");
+    // 旧の activate・rollback は無い（404）ので、承認済みの直前の改訂を理由なしで再有効化する手段が無い
+    Check(await AllRemoved(c) && await EpochOf(c) == 5 && (await StateRow(h)).ActiveRevisionId == rev8 && (await StateRow(h)).PreviousRevisionId == rev5, "旧の activate・rollback は無い：直前の改訂（rev5）を理由なしで有効にできない");
 
     // ---- 秘密：応答・監査・DB・ログに平文が無い ----
     var audits = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action.StartsWith("mail-settings.")).ToListAsync());
@@ -814,6 +688,11 @@ await using (var h = await Harness.StartAsync())
     await using var bad = new FakeSmtpServer("authfail");
     h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = ok.Port; h.Ports[2525] = bad.Port;
     var (s, uid, mailAddr) = await SetupSession(h, "n-setup");
+    var stSetup = await s.State();
+    Check(stSetup.Code == 200 && stSetup.Str("status") == "unset" && !stSetup.Body.Contains("previous") && !stSetup.Body.Contains("candidate"), "端末表示から始めた初期設定の限定セッションは、メール未設定の状態を読める（旧項目なし）");
+    Check((await s.Post("reauth-options", new { purpose = "submit" })).Code == 403, "初期設定の限定セッションでは再認証の発行は403");
+    Check(await AllRemoved(s), "初期設定の限定セッションからも旧操作（draft・test-send・verify・activate・rollback）は404");
+    Check((await s.Get("/test/business")).Code is 401 or 403 or 404, "初期設定の限定セッションは他の管理・業務APIへ入れない");
     Check((await s.Get(T.Base + "pending")).Code == 200, "初期設定の限定セッションは pending を読める");
     Check((await s.Post("submit", DraftBody("{}", HostA, 587, UserA, PasswordA))).Code == 400 && (await s.Post("approve", new { operationId = Guid.NewGuid().ToString(), credential = "{}", revisionId = Guid.NewGuid().ToString(), token = new string('A', 43), reason = "x", expectedEpoch = 0 })).Code == 400,
           "初期設定の submit・approve に credential・reason を付けると400（再認証の経路と混ぜない）");
@@ -835,6 +714,17 @@ await using (var h = await Harness.StartAsync())
     Check(await SendVia(h, "n-setup") == EmailSendOutcome.Accepted, "承認後は送信器が新しい設定で送る");
     var after = new[] { (await s.Get(T.Base + "pending")).Code, (await s.Post("submit", SetupDraft(HostA, 587, UserA, PasswordA))).Code, (await s.Post("resend", new { operationId = Guid.NewGuid().ToString(), revisionId = rev })).Code };
     Check(after.All(x => x == 403), $"メール送信設定が有効になると、限定セッションの新しい操作もすべて403（{string.Join(',', after)}）");
+    var stage = await s.Get("/api/setup/status");
+    Check(stage.Code == 200 && stage.Str("stage") == "passkey-pending", "有効になったら最初のキー登録の段階へ進む");
+    // 初期設定（8c）のログ・監査・DBに、初期設定のトークン・承認トークン・確認リンク・パスワードが出ない
+    var setupLink = (m.TextBody ?? "");
+    var linkBit = setupLink[setupLink.IndexOf("/#/account/setup", StringComparison.Ordinal)..].Split('\n')[0].Trim();
+    var setupDb = await h.Db(async x => JsonSerializer.Serialize(await x.Audits.AsNoTracking().ToListAsync()) + JsonSerializer.Serialize(await x.MailSettingsRevisions.AsNoTracking().Select(r => new { r.Host, r.Username, r.CreatedBy }).ToListAsync()) + JsonSerializer.Serialize(await x.EmailTickets.AsNoTracking().ToListAsync()));
+    foreach (var secret in secrets.Concat([tok, linkBit, PasswordA]))
+        Check(!h.Logs.Text.Contains(secret, StringComparison.Ordinal) && !setupDb.Contains(secret, StringComparison.Ordinal), "初期設定のログ・監査・DBに、トークン・確認リンク・パスワードが出ない");
+    Check(!h.Logs.Text.Contains("&approve=") && !h.Logs.Text.Contains("approve=" + tok), "ログに承認URL（&approve=…）を出さない");
+    Check(h.Logs.Text.Contains("setup-session-out-of-scope") && h.Logs.Text.Contains("action=submit") && h.Logs.Text.Contains("action=approve"), "初期設定の操作・範囲外の拒否は固定語で記録される");
+    foreach (var body in Bodies) Check(!body.Contains(tok, StringComparison.Ordinal) && !body.Contains(PasswordA, StringComparison.Ordinal), "初期設定の応答に承認トークン・パスワードを出さない");
 }
 await using (var h = await Harness.StartAsync())
 {
@@ -843,4 +733,47 @@ await using (var h = await Harness.StartAsync())
 }
 
 Console.WriteLine($"メール送信設定（API）: {checks}検査成功（{watch.Elapsed.TotalSeconds:F0}秒）。合成データ・一時SQLite・使い捨て鍵・loopbackの偽SMTPのみ。");
+
+// ---- 8d. 移行期：旧の draft／test-send が残した行（msv: トークン・Draft・検証済みで未切替の Verified）があっても安全に無視され、新しい保存で掃除される ----
+await using (var h = await Harness.StartAsync())
+{
+    await using var ok = new FakeSmtpServer("accept");
+    h.Names[HostA] = [IPAddress.Loopback]; h.Ports[587] = ok.Port;
+    var admin = await h.SeedUser("n-legacy", admin: true);
+    var c = await h.Login(admin);
+    var now = h.Clock.Now.ToUnixTimeSeconds();
+    var legacyDraft = Guid.NewGuid().ToString(); var legacyVerified = Guid.NewGuid().ToString();
+    var legacyToken = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)); secrets.Add(legacyToken);
+    var legacyVerifiedToken = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)); secrets.Add(legacyVerifiedToken);
+    await h.Db(async d =>
+    {
+        d.MailSettingsRevisions.Add(new MailSettingsRevision { Id = legacyVerified, Host = HostA, Port = 587, Security = 0, FromAddress = "sender@example.invalid", FromDisplayName = "旧の検証済み",
+            CreatedAt = now - 120, CreatedBy = admin.Id, VerifiedAt = now - 100, VerifiedBy = admin.Id, State = "Verified", RowVersion = 1 });
+        d.MailSettingsRevisions.Add(new MailSettingsRevision { Id = legacyDraft, Host = HostA, Port = 587, Security = 0, FromAddress = "sender@example.invalid", FromDisplayName = "旧の候補",
+            CreatedAt = now - 60, CreatedBy = admin.Id, State = "Draft", RowVersion = 1 });
+        // 旧の用途・接頭辞（msv:／mail-settings-verify:）のトークン行。旧の test-send が作ったものと同じ形。
+        d.EmailTickets.Add(new Sem.Web.Runtime.EmailTicket { Id = "msv:" + legacyDraft, UserId = admin.Id, Hash = AuthenticationSession.Hash("mail-settings-verify:" + legacyDraft + ":" + legacyToken), Expires = now + 1800 });
+        d.EmailTickets.Add(new Sem.Web.Runtime.EmailTicket { Id = "msv:" + legacyVerified, UserId = admin.Id, Hash = AuthenticationSession.Hash("mail-settings-verify:" + legacyVerified + ":" + legacyVerifiedToken), Expires = now + 1800 });
+        await d.SaveChangesAsync();
+    });
+    var st = await c.State(); var pend = await c.Get(T.Base + "pending");
+    Check(st.Code == 200 && st.Str("status") == "unset" && !st.Body.Contains("candidate") && pend.Code == 200 && pend.Json().GetProperty("pending").ValueKind == JsonValueKind.Null, "旧の行が残っていても状態・pending は読める（承認待ちには出ない）");
+    // msv: トークンで承認を試みる（用途・接頭辞が違うので通らない。再認証は有効なものを使う）
+    var legacyTry = await Approve(c, admin, legacyDraft, legacyToken, 0);
+    Check(legacyTry.Code == 400 && legacyTry.Str("code") == "approval" && await EpochOf(c) == 0 && !await h.Db(d => d.MailSettingsStates.AnyAsync()), "旧の検証トークン（msv:）の行が残っていても承認は拒否される（有効設定は変わらない）");
+    var legacyTry2 = await Approve(c, admin, legacyVerified, legacyVerifiedToken, 0);
+    Check(legacyTry2.Str("code") == "approval", "旧の検証済み（Verified）の改訂へも msv: トークンでは承認できない");
+    Check(await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith("msv:") && !t.Used)) == 2 && await AllRemoved(c), "旧の行は消費されず・旧操作は404のまま");
+    // 新しい保存で旧の行（msv:・Draft・Verified）は掃除され、旧のトークンは新しい候補の承認にも使えない
+    var m0 = Received(ok).Length;
+    var sub = await Submit(c, admin, HostA, 587, "", "");
+    var rev = sub.Str("revisionId")!; var tok = LastApprove(ok, rev);
+    Check(sub.Str("result") == "accepted" && Received(ok).Length == m0 + 1 && await TicketCount(h, "msv:") == 0 && await TicketCount(h, "msp:") == 1, "新しい submit は旧の msv: 行を消す（msp: は新しい候補の1行だけ）");
+    Check(await h.Db(d => d.MailSettingsRevisions.Where(r => r.Id == legacyDraft || r.Id == legacyVerified).AllAsync(r => r.State == "Superseded")), "旧の Draft・Verified の改訂は Superseded になる");
+    Check((await Approve(c, admin, rev, legacyToken, 0)).Str("code") == "approval" && (await Approve(c, admin, legacyDraft, tok, 0)).Str("code") == "approval", "旧のトークンは新しい候補の承認に使えない・新しいトークンは旧の改訂に使えない");
+    var good = await Approve(c, admin, rev, tok, 0);
+    Check(good.Code == 200 && good.Str("status") == "active", "新しい流れの承認は通る");
+}
+
+
 Console.WriteLine("注意: パスキーの暗号検証は固定結果の差し替え境界で代替した。TLS経路（証明書検証）・実SMTP・実メールの到達は未確認。");
