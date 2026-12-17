@@ -316,14 +316,14 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await waitStatus(admin, 'error', '使用済み');
   }
 
-  // ---- 8. 候補B（smtp-b:2525）：パスワードは引き継ぐ → 確認後の再認証の取消 → 「この候補を有効にする」でやり直す ----
+  // ---- 8. 候補B（smtp-b:2525）：別ホストのためパスワードも入力する（空欄の引き継ぎは接続先が同じときだけ。T61 12章） → 確認後の再認証の取消 → 「この候補を有効にする」でやり直す ----
   {
    await open(admin);
-   await saveAndSend(admin, { host: 'smtp-b.example.test', port: 2525, security: 'starttls', username: USER, password: '' });
-   check(JSON.parse(apiPosts('draft').at(-1).body).password === '', 'パスワード空欄は「引き継ぐ」として空のまま送る');
+   await saveAndSend(admin, { host: 'smtp-b.example.test', port: 2525, security: 'starttls', username: USER, password: PASSWORD });
+   check(JSON.parse(apiPosts('draft').at(-1).body).password === PASSWORD, '別ホストはパスワードを空にせず入力して送る（引き継ぎは接続先が同じときだけ）');
    const mailB = await waitMail('b', 1);
    const authB = await fixtureJson(`/fixture/mail-settings/auth?server=b&expectUser=${USER}&expectPassword=${PASSWORD}`);
-   check(authB.userMatches && authB.passwordMatches, '引き継いだパスワードで偽SMTP Bへ認証（平文を再入力・再表示していない）');
+   check(authB.userMatches && authB.passwordMatches, '入力したパスワードで偽SMTP Bへ認証（画面に平文を再表示していない）');
    secrets.push(new URL(mailB.link).hash.split('verify=')[1]);
    await verifyViaLink(admin, mailB.link);
    await admin.page.evaluate(() => { navigator.credentials.get = () => Promise.reject(new DOMException('cancelled', 'NotAllowedError')); });

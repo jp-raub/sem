@@ -67,6 +67,8 @@ public static class MailSettingsRules
             "draft" => MailSettingsPurpose.Draft,
             "activate" => MailSettingsPurpose.Activate,
             "rollback" => MailSettingsPurpose.Rollback,
+            "submit" => MailSettingsPurpose.Submit,
+            "approve" => MailSettingsPurpose.Approve,
             _ => throw new MailSettingsInputException("purpose")
         };
     }
@@ -132,6 +134,74 @@ public static class MailSettingsRules
         return !labels[^1].All(char.IsAsciiDigit); // 最上位ラベルが数字だけ＝IPv4の省略形などは拒否
     }
 
+    /// <summary>
+    /// 保存して接続を確認する <c>submit</c>（T61）。項目と規則は <see cref="ParseDraft"/> と同じで、加えて差出人名の書式文字（一般カテゴリ Cf。右から左への上書き・ゼロ幅文字など）も拒否する
+    /// （設計6章。見た目の偽装の抑止。既存の有効改訂は送信側で弾かない）。
+    /// </summary>
+    public static MailSettingsDraftInput ParseSubmit(JsonElement root, bool setup = false)
+    {
+        var input = ParseDraft(root, setup);
+        if (input.FromDisplayName.Any(c => char.GetUnicodeCategory(c) == UnicodeCategory.Format)) throw new MailSettingsInputException("fromDisplayName");
+        return input;
+    }
+
+    /// <summary>承認の理由の上限（UTF-16の文字数。Q48=A）。監査 Detail（1000字）へ切り詰めなしで入る長さ。</summary>
+    public const int ReasonMax = 500;
+
+    /// <summary>
+    /// 監査の整形（<c>Sem.Web.Runtime.AuditDetailText</c> は Sem.Web の internal で参照できないため、同じ除外カテゴリの規則をここへ写した。
+    /// 静的検査 <c>authentication-source-checks.py</c> が両方の式の一致を固定する）。除外対象の文字は理由として受け付けない＝監査へ書く文字列は入力と同一になる。
+    /// </summary>
+    internal static bool Excluded(UnicodeCategory cat) =>
+        cat is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate;
+
+    /// <summary>理由の検査：前後の空白を除いて1〜500字・制御／書式／行・段落区切り／未割当／私用／孤立サロゲートを含まない。外れたら <c>reason</c>。</summary>
+    internal static string Reason(string? raw)
+    {
+        var value = (raw ?? "").Trim();
+        if (value.Length is 0 or > ReasonMax) throw new MailSettingsInputException("reason");
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) { if (Excluded(System.Text.Rune.GetUnicodeCategory(new System.Text.Rune(c, value[i + 1])))) throw new MailSettingsInputException("reason"); i++; continue; }
+            if (char.IsSurrogate(c) || Excluded(char.GetUnicodeCategory(c))) throw new MailSettingsInputException("reason");
+        }
+        return value;
+    }
+
+    /// <summary>監査へ書く理由。検査済みの理由は除外カテゴリを含まないので入力と同一（<c>AuditDetailText.Reason</c> と同じ整形の安全網。長さだけ500字）。</summary>
+    internal static string AuditReason(string reason)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var r in reason.EnumerateRunes())
+            if (!Excluded(System.Text.Rune.GetUnicodeCategory(r))) sb.Append(r.ToString());
+        var clean = sb.ToString().Trim();
+        return clean.Length == 0 ? "（理由なし）" : clean.Length > ReasonMax ? clean[..ReasonMax] : clean;
+    }
+
+    static string Token(JsonProperty[] p)
+    {
+        var token = Text(p, "token", 128);
+        if (token.Length != 43 || !token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) throw new MailSettingsInputException("token");
+        return token;
+    }
+
+    /// <summary>
+    /// 承認 <c>approve</c>（T61）。通常は <c>credential</c>（再認証）と <c>reason</c>（1〜500字）が要る。初期設定の限定セッションは再認証せず理由を持たない（理由は固定文「初期設定」。Q46）。
+    /// </summary>
+    public static MailSettingsApproveInput ParseApprove(JsonElement root, bool setup = false)
+    {
+        var p = setup ? Exactly(root, "operationId", "revisionId", "token", "expectedEpoch")
+            : Exactly(root, "operationId", "credential", "revisionId", "token", "reason", "expectedEpoch");
+        var operationId = Guid36(p, "operationId");
+        var credential = setup ? "" : Text(p, "credential", MaxCredentialLength);
+        var revisionId = Guid36(p, "revisionId");
+        var token = Token(p);
+        var reasonElement = setup ? default : P(p, "reason");
+        var reason = setup ? MailSettingsService.SetupReason : reasonElement.ValueKind == JsonValueKind.String ? Reason(reasonElement.GetString()) : throw new MailSettingsInputException("reason");
+        return new(operationId, credential, revisionId, token, reason, Epoch(p));
+    }
+
     public static MailSettingsTestInput ParseTest(JsonElement root)
     {
         var p = Exactly(root, "operationId", "revisionId");
@@ -187,9 +257,10 @@ public static class MailSettingsEndpoints
     const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直して最新の状態を確認してください。";
     const string StateConflict = "この候補は切り替えできる状態ではありません。テスト送信と確認をやり直してください。";
 
-    static readonly string[] Actions = ["state", "reauth-options", "draft", "test-send", "verify", "activate", "rollback"];
-    /// <summary>初期設定（端末表示）の限定セッションに許す操作。巻き戻し・再認証の発行は含めない。</summary>
-    static readonly string[] SetupActions = ["state", "draft", "test-send", "verify", "activate"];
+    static readonly string[] Actions = ["state", "pending", "reauth-options", "draft", "test-send", "verify", "activate", "rollback", "submit", "resend", "approve"];
+    /// <summary>初期設定（端末表示）の限定セッションに許す操作。巻き戻し・再認証の発行は含めない。新しい流れ（<c>submit</c>・<c>resend</c>・<c>approve</c>・<c>pending</c>）は再認証なし・理由は固定文「初期設定」（Q46）。
+    /// 旧操作（<c>draft</c>・<c>test-send</c>・<c>verify</c>・<c>activate</c>）は画面の移行（PR-2）まで残し、PR-3 で外す。</summary>
+    static readonly string[] SetupActions = ["state", "pending", "draft", "test-send", "verify", "activate", "submit", "resend", "approve"];
     const string SetupItem = "sem.mail-settings.setup";
     static bool InSetup(HttpContext c) => c.Items.ContainsKey(SetupItem);
 
@@ -209,7 +280,7 @@ public static class MailSettingsEndpoints
         if (context.Request.QueryString.HasValue) { await JsonPostBoundary.WriteError(context, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
         var service = context.RequestServices.GetRequiredService<MailSettingsService>();
         var ct = context.RequestAborted;
-        if (action == "state")
+        if (action is "state" or "pending")
         {
             if (!HttpMethods.IsGet(context.Request.Method))
             {
@@ -224,11 +295,12 @@ public static class MailSettingsEndpoints
             }
             var s0 = await SessionAsync(context, Diagnose, service);
             if (s0 is null) return;
-            await context.Response.WriteAsJsonAsync(StateBody(await service.ReadAsync(s0, ct)), ct);
+            if (action == "pending") await context.Response.WriteAsJsonAsync(PendingBody(await service.ReadPendingAsync(s0, ct)), ct);
+            else await context.Response.WriteAsJsonAsync(StateBody(await service.ReadAsync(s0, ct)), ct);
             return;
         }
 
-        var bodyLimit = action is "draft" or "activate" or "rollback" ? LargeBodyLimit : SmallBodyLimit;
+        var bodyLimit = action is "draft" or "activate" or "rollback" or "submit" or "approve" ? LargeBodyLimit : SmallBodyLimit;
         using var document = await JsonPostBoundary.ReadAsync(context, settings, antiforgery, bodyLimit, Diagnose);
         if (document is null) return;
         var session = await SessionAsync(context, Diagnose, service);
@@ -275,6 +347,38 @@ public static class MailSettingsEndpoints
                 case "activate":
                 {
                     var r = await service.ActivateAsync(session, MailSettingsRules.ParseActivate(root, InSetup(context)), ct);
+                    if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
+                    await context.Response.WriteAsJsonAsync(StateBody(r.Value!), ct);
+                    break;
+                }
+                case "submit":
+                {
+                    var input = MailSettingsRules.ParseSubmit(root, InSetup(context));
+                    // 流量制限は再認証の消費・保存より前（テスト送信と同じ利用者別・IP別。submit と resend の合計）。
+                    if (!SendAllowed(context, session)) { Diagnose("rejected", "send-throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
+                    var r = await service.SubmitAsync(session, input, ct);
+                    if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
+                    Diagnose("submit", r.Value!.Stage + "-" + r.Value.Result);
+                    await context.Response.WriteAsJsonAsync(SubmitBody(r.Value), ct);
+                    break;
+                }
+                case "resend":
+                {
+                    var input = MailSettingsRules.ParseTest(root);
+                    if (!SendAllowed(context, session)) { Diagnose("rejected", "send-throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
+                    var r = await service.ResendAsync(session, input, ct);
+                    if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
+                    Diagnose("resend", r.Value!.Stage + "-" + r.Value.Result);
+                    await context.Response.WriteAsJsonAsync(SubmitBody(r.Value), ct);
+                    break;
+                }
+                case "approve":
+                {
+                    var input = MailSettingsRules.ParseApprove(root, InSetup(context));
+                    // 承認の流量制限（利用者別。検証の窓と同じ上限・別のキー）。再認証の消費より前。
+                    if (!Limiter(context).Verifications.TryEnter("approve|" + session.UserId, Clock(context), Options(context).VerifyUserLimit))
+                    { Diagnose("rejected", "approve-throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
+                    var r = await service.ApproveAsync(session, input, ct);
                     if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
                     await context.Response.WriteAsJsonAsync(StateBody(r.Value!), ct);
                     break;
@@ -387,6 +491,18 @@ public static class MailSettingsEndpoints
             verificationExpiresAt = v.Candidate.VerificationExpiresAt, activatableUntil = v.Candidate.ActivatableUntil
         },
         changedAt = v.ChangedAt, changedBy = v.ChangedBy, operatorAddress = v.OperatorAddress
+    };
+
+    static object SubmitBody(MailSettingsSubmitView v) => new { revisionId = v.RevisionId, stage = v.Stage, result = v.Result, recipient = v.Recipient, expiresAt = v.ExpiresAt };
+
+    /// <summary>承認待ちの状態（T61）。変更内容の要約（ホスト・ポート・方式・差出人。パスワード・ユーザー名は含めない）は、保存した本人にだけ返す（Q49）。他の管理者の分は <c>state=other</c> だけ。</summary>
+    static object PendingBody(MailSettingsPendingView? v) => new
+    {
+        pending = v is null ? null : new
+        {
+            state = v.State, revisionId = v.RevisionId, expiresAt = v.ExpiresAt,
+            summary = v.Summary is null ? null : new { host = v.Summary.Host, port = v.Summary.Port, security = v.Summary.Security, fromAddress = v.Summary.FromAddress, fromDisplayName = v.Summary.FromDisplayName }
+        }
     };
 
     static object RevisionBody(MailSettingsRevisionView r) => new

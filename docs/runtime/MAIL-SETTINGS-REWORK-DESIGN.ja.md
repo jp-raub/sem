@@ -148,6 +148,23 @@ draft（再認証）──► Draft ──test-send──► Draft＋検証ト�
 - 【事実】`AuditDetailText` は `Sem.Web` の internal で、`MailSettingsService` のある `Sem.Authentication` からは参照できない（`Sem.Authentication.csproj` は `Sem.Storage` だけを参照）。【判断】同じ整形規則を `Sem.Authentication` 側に置くか、`Sem.Storage` へ移して共有する（実装PRで決める。規則を変えないこと）。
 - 【判断】画面には「理由は監査記録に残り、全体管理者が閲覧できます。パスワードなどの秘密は書かないでください」と表示する（入力の中身はサーバーで判定できないため）。
 
+### 2.8 PR-1 で確定した実装（12.1〜12.2 の反映。2.1〜2.7 と食い違う点はこちらを正とする）
+
+【事実】実装は `MailSettingsService.SubmitAsync`・`ResendAsync`・`ApproveAsync`・`ReadPendingAsync` と `MailProbe.CheckAsync`。旧操作（`draft`／`test-send`／`verify`／`activate`／`rollback`）と状態APIの形は PR-3／PR-2 まで変えない。回答は Q46=A・Q47=C（画面。PR-2）・Q48=A・Q49=A・Q50=A・Q51=A。
+
+- **実行単位（12.2 の4）**：2.1 の「1回のSMTPセッションで続けて行う」は採らない。**接続確認と確認メール送信は別々のSMTP接続**で、どちらも `MailEndpointGuard` を通す（接続確認＝接続・TLS・ログインで止めて QUIT、メールは送らない）。各段階の上限は `TestSendTimeout`（15秒）で、最大30秒。結果コードは既存の語（`address-rejected`／`connect-failed`／`tls-failed`／`auth-failed`／`timeout`、送信は `accepted`／`rejected` ほか）。
+- **`submit` の処理順**：①流量制限（利用者別・IP別。`submit` と `resend` の合計。再認証の消費・保存より前）→②再認証（用途 `submit`。初期設定の限定セッションは不要）→③**トランザクション1**（`BEGIN IMMEDIATE`）：権限・冪等の再確認→パスワード引き継ぎの判定（12.1）→古い候補を Superseded・旧新両方の確認リンク行（`msv:`・`msp:`）を全削除→改訂を `Draft` で追加→冪等用の監査行（`msa:`、Action `mail-settings.submitted`）を `…；段階=check；結果=checking` で作る→④接続確認→失敗なら監査行を `段階=check；結果=<コード>` にして応答（**トークンは作らない**）→⑤**トランザクション2**：権限・「`State=Draft`・最新の候補・`CreatedBy`＝操作者」を再確認してから承認トークン行（`msp:`＋改訂ID、ハッシュのみ・30分）を作る。外れたら `not-candidate` でメールは送らない→⑥確認メール送信（候補の設定・操作者本人だけ）→監査行を `段階=send；結果=<コード>`。送信が `accepted` 以外ならトークンを使用済みにする。
+- **`awaiting` に見える時間**：トークンは接続確認の成功後にだけ作るので、接続確認中・接続確認の失敗では承認待ちに出ない。残るのは⑤〜⑥の送信中（最大15秒）で、この間に届いていないリンクは誰も持っていないので承認できない。
+- **冪等**：`submit`／`resend` の結果（段階・結果コード）は `msa:` の監査行 Detail の末尾 `；段階=…；結果=…` に残す。同じ `operationId`・同じ内容の再送は、この値と（`accepted` かつ未使用・未期限切れなら）トークンの期限を返し、接続確認も送信も繰り返さない。内容が違えば 409（`operationId`）。接続確認・送信の途中で止まった要求の再送は `checking`／`sending` を返す（再実行はしない。やり直しは `resend`）。
+- **`resend`**：`State=Draft`・最新の候補・**`CreatedBy`＝操作者**のときだけ（他人の改訂は `not-candidate`）。トランザクション1で前の `msp:` 行を消し、同じ手順で接続確認→トークン→送信。再認証は不要。
+- **`approve`**：再認証（用途 `approve`。初期設定は不要）→1トランザクション：権限・冪等・`expectedEpoch`→トークンを `Used=0→1`（行ID・ハッシュ・`UserId`＝操作者・期限内）→`State=Draft`・最新の候補・`CreatedBy`＝操作者・有効／直前でないことを確認→改訂を `Verified`（`VerifiedAt`・`VerifiedBy`）→状態表を切替（Epoch+1。旧の有効→直前、旧の直前→Superseded）→監査 `mail-settings.approved`（`EntityId`＝改訂ID、Detail＝`承認：変更項目=<項目名>；理由=<理由>`）。途中で外れたら全体を巻き戻し、トークンの消費も戻る。承認の流量制限は利用者別（`VerifyUserLimit`・`VerifyWindow` を `approve|` キーで別に数える）で再認証の消費より前。
+- **理由**：前後の空白を除き 1〜**500字**（UTF-16の文字数。1000字の監査 Detail に切り詰めなしで入る長さ）。`AuditDetailText` と同じ除外カテゴリ（制御・書式・行／段落区切り・未割当・私用・孤立サロゲート）を含む文字は**受け付けない**ので、監査へ書く文字列は入力と同一。`AuditDetailText` は `Sem.Web` の internal のため、同じ除外式を `MailSettingsRules.Excluded` へ写し、`authentication-source-checks.py` が両方の式の一致を固定する。初期設定は固定文「初期設定」。
+- **パスワード引き継ぎ（12.1）**：host・port・暗号化方式・username のすべてが有効改訂と同じときだけ（`InheritPassword`）。旧 `draft` と新 `submit` の両方に適用。違えば `password` の入力エラー（400・改訂を作らず接続もしない）。
+- **旧操作との並存（12.2 の3）**：旧新どちらの保存も `msv:`・`msp:` の両方を消す。旧 `test-send`・`activate` は、監査に `submitted`／`resent`／`approved` のある改訂（＝新しい流れの候補・承認済みの改訂）を扱えない（`not-candidate`／`not-verified`）。旧 `rollback` は PR-3 まで残る（理由の記録なし。PR-3 で撤去）。
+- **状態API `pending`（GET）**：`{pending: null | {state: 'awaiting'|'expired'|'other', revisionId, expiresAt, summary}}`。`summary`（ホスト・ポート・方式・差出人アドレス・差出人名。パスワード・ユーザー名なし。Q49）は**保存した本人にだけ**。他の管理者の承認待ちは `{state:'other'}` だけ。接続確認・送信に失敗した候補（有効なリンクが無い）は null。既存の `state` の形は変えない。
+- **初期設定（12.2 の5・Q46=A）**：`SetupActions` に `pending`・`submit`・`resend`・`approve` を追加（旧操作は PR-3 で外す）。`submit`（`credential` なし）・`approve`（`credential`・`reason` なし。理由は固定文「初期設定」）。確認メールのリンクは `#/account/setup?revision=…&approve=…`。完了条件 `VerifiedBySetupUserAsync`（`VerifiedBy`＝特権アカウント）は、`approve` が `VerifiedBy` に操作者を書くのでそのまま満たされる。
+- **差出人名**：`submit` の入力検査で書式文字（Cf）も拒否（6章）。旧 `draft` は変えない。
+
 ## 3. 保存モデル・秘密値
 
 ### 3.1 migration の要否
@@ -198,6 +215,7 @@ draft（再認証）──► Draft ──test-send──► Draft＋検証ト�
 - `stage`／`result`：`stage='check'` の失敗は `address-rejected`／`connect-failed`／`tls-failed`／`auth-failed`／`timeout`、`stage='send'` は `accepted`／`rejected`／`timeout`／`connect-failed`。`recipient` は本人のアドレスの伏せ表示（現行 `MaskAddress`）。
 - エラー：入力400（項目別 `code`）、再認証失敗400（`reauthentication`）、承認の拒否400（`approval`。期限・使用済み・他人を区別しない）、`expectedEpoch` 409、`operationId` 409、候補でない409（`not-candidate`）、流量429。権限は現行どおり（401／403／404）。
 - 冪等：`submit`／`resend`／`approve` は `operationId`。`submit` の再送は保存済みの改訂と内容が同じなら元の結果を返し、接続確認・送信を繰り返さない（現行の `test-send` の再送と同じ）。
+- 【PR-1で確定】承認待ちの読取は、既存 `state` の形を変えずに別の GET `pending` で返す（形と返す相手は 2.8）。`submit`／`approve` の本文・応答・エラーは上の表のとおり（`approve` の失敗は固定の `approval`、`reason` の入力エラーは項目別コード `reason`）。
 - 削除する操作：`draft`・`test-send`・`verify`・`activate`・`rollback`（撤去PR）。状態APIから削除する項目：`active`・`previous`・`candidate`・`changedBy`・`environmentConfigured`（T31）。
 
 ### 4.2 画面 `#/admin/mail`（製品側のみ。固定mockは変えない）
@@ -357,14 +375,3 @@ draft（再認証）──► Draft ──test-send──► Draft＋検証ト�
 承認トークンの再利用・同時承認・期限直前（`Used=0→1` の条件付きUPDATEと期限判定が `BEGIN IMMEDIATE` 内）／別ユーザーによる承認（`t.UserId == s.UserId` と毎回の全体管理者確認。12.2 の2を除く）／CSRF・リンクプレビュー（トークンはURLのフラグメント、承認はPOSTで Origin 完全一致・Antiforgery・本人のセッション・パスキー再認証）／接頭辞変更による旧リンクの失効／SSRF（`MailEndpointGuard` が名前解決した全アドレスを検査し、検査したIPへ直接接続。IPリテラル拒否・ポート3つ・証明書検証は緩めない）／応答・ログ・監査への秘密値（固定語だけ・静的検査 `:2497-2499` が固定）。設計書が引く行番号10件以上の抜き取りは、すべて一致した。
 
 注：レビュアーは「設計書が main に入っていない」と報告したが、これは squash マージで履歴が分岐しているための誤りで、`origin/main` にこの設計書が存在し、`2fd177e` の内容と差分が無いことを確認した。
-
-## 付録A. 利用者の回答（2026-12-17）
-
-- **Q45=A**：環境変数 `SEM_MAIL_*` が残っていても起動は続け、値は読まずに1行だけ通知する。**補足：可能なら、管理者の設定画面にも通知を出す。**
-- **Q46=A**：初期設定にも SMTP 接続確認を足し、理由は固定語「初期設定」で記録する。
-- **Q47=C**：入力欄には、秘密でない現在値（ホスト・ポート・暗号化方式・ユーザー名・送信元）を入れておく。パスワードは入れない。**12章の規則（ホスト・ポート・暗号化方式・ユーザー名のどれかが変わったら、空のパスワードは引き継がない）は、これまでどおり必須。**「現在の設定値」の表示エリア（T60）を外すこととは、入力欄の初期値としてだけ残す形で両立させる。
-- **Q48=A**：承認の理由は監査ログにだけ記録し、migration なし。**補足：文字数は 1〜500字（100字では少ないため）。**
-- **Q49=A**：承認画面に、これから有効になる変更内容（ホスト・ポート・送信元。パスワードは出さない）を表示する（作成者本人だけに返す。12.3 参照）。
-- **Q50=A**：パスキーの確認は、保存時と承認時の2回。
-- **Q51=A**：承認できるのは、保存して確認メールを受け取った本人だけ。
-- 未回答：なし（Q45〜Q51 すべて回答済み）。
