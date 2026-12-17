@@ -665,6 +665,18 @@
    "authSafe": true,
    "sha256": "68a19625a0676120d03b719b2f70d55d1ffe0d4b17bdc7e7c4d5a2201f35f187",
    "note": "ロールバック後の参加登録変更の知らせのメール配信の表（EventRollbackMails）の追加のみ（T57 PR⑤）。区分は manual（利用者回答 Q29=A。auto への変更は別承認）"
+  },
+  {
+   "id": "20261217101735_AddMailTemplates",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "5eb78d0a161149376c5564e62c29376658fd7b6882632ff7980318d4f33ef0c9",
+   "note": "メール文面テンプレートの保存表（MailTemplates・MailTemplateSettings）の追加のみ（T30 第3段 ③-1）。区分は manual（利用者回答 Q29=A。auto への変更は別承認）"
   }
  ]
 }

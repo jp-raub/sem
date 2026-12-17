@@ -25,6 +25,29 @@ public sealed class BackupSchedule
     public string UpdatedBy { get; set; } = "";
 }
 
+// メール文面テンプレート（業務通知）。種類IDごとに1行・履歴なし（docs/runtime/MAIL-TEMPLATE-STORAGE-DESIGN.ja.md 1.2）。
+// 行なし＝一度も編集していない＝既定文面。「既定に戻す」は行を消さず件名・本文を NULL にして版を+1する（ABA対策）。
+public sealed class MailTemplate
+{
+    public string KindId { get; set; } = "";
+    public string? SubjectTemplate { get; set; }
+    public string? BodyTemplate { get; set; }
+    public long Version { get; set; } = 1;
+    public long UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
+// メール文面の共通項目（サービス名・署名）。唯一の行 Id=1（行なし＝SEM・署名なし・版0）。同 1.3。
+public sealed class MailTemplateSettings
+{
+    public int Id { get; set; } = 1;
+    public string ServiceName { get; set; } = "SEM";
+    public string Signature { get; set; } = "";
+    public long Version { get; set; } = 1;
+    public long UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
 // メール送信設定（SMTP）の改訂。追記で積み、上書き保存しない（docs/runtime/MAIL-SETTINGS-WEB-DESIGN.ja.md 3.2）。
 // 秘密はパスワードだけで、平文の列は持たない：Data Protection（目的 SEM.MailSettings.v1）の Protect(byte[]) の出力をそのまま BLOB で置く。
 public sealed class MailSettingsRevision

@@ -37,10 +37,12 @@
         "ProfileImage",
         "EventRollbackOperation",
         "EventRollbackAffectedUser",
-        "EventRollbackMail"
+        "EventRollbackMail",
+        "MailTemplate",
+        "MailTemplateSettings"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "cd8a48cd63351c734bcef48cfa6a18d5059abe1cbecaa576164b32b5794f5f72"
+      "outputSha256": "76cf7f964a835227f275880f105c8bd253a279f928479fc2f369181a8d9d0ad5"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -341,7 +343,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "c3df955bcc4b063a98aa0b151fb2d659cb9cb84b105020c8afa7b0e7bb865cfc"
+      "sha256": "6cb6a22225e4066dc58255649e0d2a86e1cb5e6796ae4ff9d43ae09f335c1065"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -846,7 +848,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "15efc3e80c7c20416d88889200b8120a44f49a1f3649ea4cff265d992e063eed"
+      "sha256": "f3f31a5b43834d3ea57e2c2c36ba65cdb3b45489d7816b54482ab849b706a096"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -902,6 +904,16 @@
       "path": "Data/Migrations/20261216214051_AddEventRollbackMails.cs",
       "source": "Data/Migrations/20261216214051_AddEventRollbackMails.cs",
       "sha256": "68a19625a0676120d03b719b2f70d55d1ffe0d4b17bdc7e7c4d5a2201f35f187"
+    },
+    {
+      "path": "Data/Migrations/20261217101735_AddMailTemplates.Designer.cs",
+      "source": "Data/Migrations/20261217101735_AddMailTemplates.Designer.cs",
+      "sha256": "7a8ca1140af87295e9fb9afe33a8cf010b7ed68443f8d26e9c12a55d6acb17be"
+    },
+    {
+      "path": "Data/Migrations/20261217101735_AddMailTemplates.cs",
+      "source": "Data/Migrations/20261217101735_AddMailTemplates.cs",
+      "sha256": "5eb78d0a161149376c5564e62c29376658fd7b6882632ff7980318d4f33ef0c9"
     }
   ],
   "migrationIds": [
@@ -958,7 +970,8 @@
     "20261216153905_AddNotificationSettings",
     "20261216170927_AddNotificationMailDelivery",
     "20261216183809_AddEventRollbackOperations",
-    "20261216214051_AddEventRollbackMails"
+    "20261216214051_AddEventRollbackMails",
+    "20261217101735_AddMailTemplates"
   ],
   "postBaselineChanges": [
     {
@@ -1097,6 +1110,20 @@
       "added": [
         "表 EventRollbackMails（主キー Id＝64文字。OperationId・EventId・UserId・ChangedAt・Due・Expires・Status・Attempts・Claim・LeaseUntil・SentAt・Error。宛先メール・件名・本文・理由・操作者は持たない。重複送信防止は一意索引 OperationId・UserId）",
         "CHECK：Id長・Status の許可値・Attempts 0〜5・時刻が0以上・Sending のときだけ Claim・LeaseUntil・Sent のときだけ SentAt。FK：AspNetUsers・SessionEvents・EventRollbackOperations へ Restrict。索引：OperationId+UserId（一意）・Status+Due・EventId・UserId"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261217101735_AddMailTemplates",
+      "reason": "メール文面テンプレートの保存（T30 第3段 ③-1・docs/runtime/MAIL-TEMPLATE-STORAGE-DESIGN.ja.md 1章。利用者回答 Q37=B）。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。行も作らない）。",
+      "added": [
+        "表 MailTemplates（主キー KindId＝種類ID形式のみCHECK・最大64。SubjectTemplate・BodyTemplate〔両方NULL＝既定文面、片方だけは不可。件名1〜120字・本文1〜4000字〕・Version〔楽観排他。1以上〕・UpdatedAt・UpdatedBy）。履歴は持たない。「既定に戻す」は行を消さず件名・本文をNULLにして版を+1する",
+        "表 MailTemplateSettings（主キー Id＝1の唯一の行。ServiceName〔既定 SEM・1〜30字〕・Signature〔既定 空・200字以内〕・Version・UpdatedAt・UpdatedBy）",
+        "CHECK：KindId形式・件名と本文のNULLの対・長さ・Version1以上・UpdatedAt0以上・Id=1・ServiceName／Signature長。FK：AspNetUsers（UpdatedBy）へ Restrict。索引：UpdatedBy（各表）"
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",

@@ -1614,6 +1614,91 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.MailTemplate", b =>
+                {
+                    b.Property<string>("KindId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BodyTemplate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectTemplate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("KindId");
+
+                    b.HasIndex("UpdatedBy");
+
+                    b.ToTable("MailTemplates", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MailTemplates_Content", "(\"SubjectTemplate\" IS NULL AND \"BodyTemplate\" IS NULL) OR (\"SubjectTemplate\" IS NOT NULL AND \"BodyTemplate\" IS NOT NULL AND length(\"SubjectTemplate\") BETWEEN 1 AND 120 AND length(\"BodyTemplate\") BETWEEN 1 AND 4000)");
+
+                            t.HasCheckConstraint("CK_MailTemplates_KindId", "length(\"KindId\") BETWEEN 1 AND 64 AND \"KindId\" GLOB '[a-z]*' AND \"KindId\" NOT GLOB '*[^a-z0-9._]*'");
+
+                            t.HasCheckConstraint("CK_MailTemplates_Version", "\"Version\" >= 1 AND \"UpdatedAt\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.MailTemplateSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ServiceName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("SEM");
+
+                    b.Property<string>("Signature")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedBy");
+
+                    b.ToTable("MailTemplateSettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MailTemplateSettings_Id", "\"Id\" = 1");
+
+                            t.HasCheckConstraint("CK_MailTemplateSettings_ServiceName", "length(\"ServiceName\") BETWEEN 1 AND 30");
+
+                            t.HasCheckConstraint("CK_MailTemplateSettings_Signature", "length(\"Signature\") <= 200");
+
+                            t.HasCheckConstraint("CK_MailTemplateSettings_Version", "\"Version\" >= 1 AND \"UpdatedAt\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.ManualNotificationOperation", b =>
                 {
                     b.Property<string>("Id")
@@ -4543,6 +4628,24 @@ namespace Sem.Web.Data.Migrations
                         .WithMany()
                         .HasForeignKey("PreviousRevisionId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.MailTemplate", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.MailTemplateSettings", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Sem.Web.Core.ManualNotificationOperation", b =>
