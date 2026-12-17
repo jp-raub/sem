@@ -100,7 +100,11 @@ public sealed partial class NotificationWorker
         if (await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == row.UserId && p.DailyDigestOptedOut, ct)) return (Cancelled, "OptedOut", null);
         var lines = await DailyDigestPlanner.LinesAsync(db, await DailyDigestPlanner.TallyAsync(db, row.Day, ct), row.UserId, user.IsAdmin, ct);
         if (lines.Count == 0) return (Cancelled, "Empty", null);
-        try { return (null, "Send", DailyDigestComposer.Compose(row.Id, row.Day, user.Email, lines)); }
+        try
+        {
+            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateCatalog.DigestDaily, ct); // 読取だけ。読めなければ既定
+            return (null, "Send", DailyDigestComposer.Compose(row.Id, row.Day, user.Email, lines, template, common));
+        }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }
 

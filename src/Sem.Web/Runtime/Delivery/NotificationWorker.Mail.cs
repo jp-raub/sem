@@ -109,7 +109,11 @@ public sealed partial class NotificationWorker
         var payload = BusinessMailOutbox.Open(protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), row.ProtectedPayload);
         if (payload is null) return (Failed, "Payload", null);
         if (!string.Equals(payload.To, user.Email, StringComparison.OrdinalIgnoreCase)) return (Cancelled, "EmailChanged", null);
-        try { return (null, "Send", BusinessMailComposer.Compose(row.Id, row.Kind, payload)); }
+        try
+        {
+            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateValues.ForBusiness(row.Kind, payload).KindId, ct); // 読取だけ。読めなければ既定
+            return (null, "Send", BusinessMailComposer.Compose(row.Id, row.Kind, payload, template, common));
+        }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }
 

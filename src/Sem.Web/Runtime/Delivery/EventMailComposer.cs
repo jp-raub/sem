@@ -15,10 +15,10 @@ public static class EventMailComposer
     /// <param name="partTitle">準備・開始の対象の名前（曲名など）。開催では使わない。</param>
     /// <param name="at">開催＝開場（開催）日時、準備＝その曲の開始予定、開始＝実際の開始。</param>
     /// <param name="template">省略（null）＝既定文面。渡された編集文面はレンダラー（T30）で展開し、展開できなければ既定文面→現行の直書き文面へ安全側に倒す（送信は止めない）。</param>
-    public static OutgoingEmail Compose(string deliveryId, string kind, string to, string eventTitle, string? partTitle, DateTimeOffset at, MailTemplateOverride? template = null)
+    public static OutgoingEmail Compose(string deliveryId, string kind, string to, string eventTitle, string? partTitle, DateTimeOffset at, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
     {
         var (id, values) = MailTemplateValues.ForEvent(kind, eventTitle, partTitle, at); // 未知の種別は ArgumentException（現行どおり）
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(deliveryId, kind, to, eventTitle, partTitle, at); return (l.Subject, l.TextBody); });
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(deliveryId, kind, to, eventTitle, partTitle, at); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, deliveryId), to, subject, body);
     }
 
