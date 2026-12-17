@@ -152,20 +152,35 @@ public static class MailSettingsRules
     internal static bool Excluded(UnicodeCategory cat) =>
         cat is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate;
 
-    /// <summary>監査 Detail の区切り語。理由に入れると「承認：変更項目=…；理由=…」の表示を偽装できる（例：「；変更項目=なし」）ので、理由には含められない。</summary>
-    static readonly string[] AuditSeparators = ["；理由=", "；変更項目=", "；段階=", "；結果="];
+    /// <summary>
+    /// 見えない結合文字：結合文字（U+034F）・異体字選択子（U+FE00〜FE0F、U+E0100〜E01EF）・囲み記号（Me）。区切り語の途中に挟んで表示を紛らわしくできるので、理由として受け付けない
+    /// （濁点など通常の結合文字 Mn は受ける）。<c>AuditDetailText.Hidden</c> と同じ式で、静的検査が両方の式の一致を固定する。
+    /// </summary>
+    internal static bool Hidden(System.Text.Rune r) =>
+        r.Value == 0x34F || r.Value is >= 0xFE00 and <= 0xFE0F || r.Value is >= 0xE0100 and <= 0xE01EF || System.Text.Rune.GetUnicodeCategory(r) == UnicodeCategory.EnclosingMark;
 
-    /// <summary>理由の検査：前後の空白を除いて1〜500字・制御／書式／行・段落区切り／未割当／私用／孤立サロゲートを含まず、監査 Detail の区切り語（<c>AuditSeparators</c>）を含まない。外れたら <c>reason</c>。</summary>
+    /// <summary>
+    /// 理由の検査：前後の空白を除いて1〜500字・制御／書式／行・段落区切り／未割当／私用／孤立サロゲート／見えない結合文字（<see cref="Hidden"/>）を含まない。
+    /// さらに、監査 Detail の区切り「；」を作れる文字を一切受けない：NFKC で「;」になる文字（U+003B・U+FF1B「；」・U+FE54「﹔」・U+037E など）を含めば拒否。
+    /// 区切り語（「；理由=」など）は「；」を含むのでこれで必ず拒否される＝承認の監査の表示（変更項目・理由）を理由で偽装できない。保証するのは「理由が区切りを含まない」ことだけで、
+    /// 理由の文面の真偽や、紛らわしい別の文字（例：「:」）までは防がない。外れたら <c>reason</c>。
+    /// </summary>
     internal static string Reason(string? raw)
     {
         var value = (raw ?? "").Trim();
-        if (value.Length is 0 or > ReasonMax || AuditSeparators.Any(s => value.Contains(s, StringComparison.Ordinal))) throw new MailSettingsInputException("reason");
+        if (value.Length is 0 or > ReasonMax) throw new MailSettingsInputException("reason");
         for (var i = 0; i < value.Length; i++)
         {
             var c = value[i];
-            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) { if (Excluded(System.Text.Rune.GetUnicodeCategory(new System.Text.Rune(c, value[i + 1])))) throw new MailSettingsInputException("reason"); i++; continue; }
-            if (char.IsSurrogate(c) || Excluded(char.GetUnicodeCategory(c))) throw new MailSettingsInputException("reason");
+            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                var pair = new System.Text.Rune(c, value[i + 1]);
+                if (Excluded(System.Text.Rune.GetUnicodeCategory(pair)) || Hidden(pair)) throw new MailSettingsInputException("reason");
+                i++; continue;
+            }
+            if (char.IsSurrogate(c) || Excluded(char.GetUnicodeCategory(c)) || Hidden(new System.Text.Rune(c))) throw new MailSettingsInputException("reason");
         }
+        if (value.Normalize(System.Text.NormalizationForm.FormKC).Contains(';')) throw new MailSettingsInputException("reason"); // 孤立サロゲートは上で拒否済みなので Normalize は例外にならない
         return value;
     }
 
@@ -174,7 +189,7 @@ public static class MailSettingsRules
     {
         var sb = new System.Text.StringBuilder();
         foreach (var r in reason.EnumerateRunes())
-            if (!Excluded(System.Text.Rune.GetUnicodeCategory(r))) sb.Append(r.ToString());
+            if (!Excluded(System.Text.Rune.GetUnicodeCategory(r)) && !Hidden(r)) sb.Append(r.ToString());
         var clean = sb.ToString().Trim();
         return clean.Length == 0 ? "（理由なし）" : clean.Length > ReasonMax ? clean[..ReasonMax] : clean;
     }
@@ -231,7 +246,7 @@ public static class MailSettingsEndpoints
     const string Rejected = "操作を完了できませんでした。最初からやり直してください。";
     const string VersionConflict = "設定は他の操作で更新されています。開き直して最新の状態を確認してください。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直して最新の状態を確認してください。";
-    const string StateConflict = "この候補は切り替えできる状態ではありません。テスト送信と確認をやり直してください。";
+    const string StateConflict = "この候補は承認できる状態ではありません。もう一度保存して確認メールを受け取り、承認をやり直してください。";
 
     static readonly string[] Actions = ["state", "pending", "reauth-options", "submit", "resend", "approve"];
     /// <summary>初期設定（端末表示）の限定セッションに許す操作。巻き戻し・再認証の発行は含めない。新しい流れ（<c>submit</c>・<c>resend</c>・<c>approve</c>・<c>pending</c>）は再認証なし・理由は固定文「初期設定」（Q46）。
@@ -314,7 +329,7 @@ public static class MailSettingsEndpoints
                     await context.Response.WriteAsJsonAsync(SubmitBody(r.Value), ct);
                     break;
                 }
-                default: // approve
+                case "approve":
                 {
                     var input = MailSettingsRules.ParseApprove(root, InSetup(context));
                     // 承認の流量制限（利用者別。検証の窓と同じ上限・別のキー）。再認証の消費より前。
@@ -325,6 +340,9 @@ public static class MailSettingsEndpoints
                     await context.Response.WriteAsJsonAsync(StateBody(r.Value!), ct);
                     break;
                 }
+                default: // 到達しない（Actions に無い操作は上で404）。将来 Actions へ足して case を忘れても成功にしない
+                    await JsonPostBoundary.WriteError(context, StatusCodes.Status404NotFound, "操作が見つかりません。");
+                    return;
             }
         }
         catch (MailSettingsInputException e)

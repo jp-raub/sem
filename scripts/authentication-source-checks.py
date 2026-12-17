@@ -2594,7 +2594,10 @@ assert all(w not in _state_body for w in ('candidate','Candidate','previous','Pr
 assert 'MailSettingsRevisionView? Active, DateTimeOffset? ChangedAt, string OperatorAddress)' in _ms_svc and 'Previous' not in _ms_svc.split('public sealed record MailSettingsView(',1)[1].split(';',1)[0]
 assert "keys(v, 'status,epoch,environmentConfigured,active,changedAt,operatorAddress')" in _ms_view and 'isCandidate' not in _ms_view and 'v.previous' not in _ms_view and 'v.candidate' not in _ms_view and 'v.changedBy' not in _ms_view
 # 監査の理由の区切り語：「；理由=」「；変更項目=」などを理由に入れると表示を偽装できるので、サーバーも画面も受け付けない。
-assert 'AuditSeparators = ["；理由=", "；変更項目=", "；段階=", "；結果="]' in _ms_ep and 'AuditSeparators.Any(' in _ms_ep.split('internal static string Reason(',1)[1].split('}',1)[0] and '；(?:理由|変更項目|段階|結果)=' in _ms_view.split('REASON_BAD',1)[1].split('\n',1)[0]
+assert 'AuditSeparators' not in _ms_ep and "Normalize(System.Text.NormalizationForm.FormKC).Contains(';')" in _ms_ep.split('internal static string Reason(',1)[1].split('internal static string AuditReason',1)[0] and 'Hidden(pair)' in _ms_ep and 'Hidden(new System.Text.Rune(c))' in _ms_ep and "REASON_SEMI = s => s.normalize('NFKC').includes(';')" in _ms_view and 'REASON_SEMI(reason)' in _ms_view and all(w in _ms_view.split('const REASON_BAD',1)[1].split('\n',1)[0] for w in ('\\p{Me}','\\u034F','\\uFE00-\\uFE0F','\\u{E0100}-\\u{E01EF}'))  # 理由は「；」を作れる文字（NFKC で ; になるもの）を全面拒否・見えない結合文字を除外（サーバーと画面）
+_hid=lambda s: _re_mail.search(r'r\.Value == 0x34F \|\| r\.Value is >= 0xFE00 and <= 0xFE0F \|\| r\.Value is >= 0xE0100 and <= 0xE01EF \|\| (?:System\.Text\.)?Rune\.GetUnicodeCategory\(r\) == UnicodeCategory\.EnclosingMark', s)
+assert _hid(_ms_ep) and _hid(_audit_text) and 'Hidden(r)' in _audit_text  # 見えない結合文字の式は AuditDetailText と一致
+assert 'default: // 到達しない' in _ms_ep and 'case "approve":' in _ms_ep and 'default: // approve' not in _ms_ep  # 承認は case で明示・default は404
 _ms_checks=(root/'tests/Sem.MailSettings.Checks/Program.cs').read_text()
 assert 'AllRemoved' in _ms_checks and '"mail-settings-verify:"' in _ms_checks and 'msv:' in _ms_checks and '8d.' in _ms_checks and '初期設定のログ・監査・DBに、トークン・確認リンク・パスワードが出ない' in _ms_checks  # 検査：旧操作は404・msv: の既存行が残っても承認は拒否される・初期設定のログにトークンが出ない
 

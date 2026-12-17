@@ -46,9 +46,12 @@ ConfiguredEmailSender WithEnv(Harness h, MailSettings? e) => new(h.App.Services.
     Check(!ReasonOk("a\nb") && !ReasonOk("a\tb") && !ReasonOk("a\u0000b") && !ReasonOk("a\u202Eb") && !ReasonOk("a\u200Bb") && !ReasonOk("a\u2028b") && !ReasonOk("a\u2029b") && !ReasonOk("a\uD800b") && !ReasonOk("a\uDC00b") && !ReasonOk("a\uE000b") && !ReasonOk("a\u0378b"),
           "理由：制御・書式・行／段落区切り・孤立サロゲート・私用・未割当は拒否");
     Check(MailSettingsRules.AuditReason("  理由 😀 ") == "理由 😀", "監査へ書く理由は入力（前後の空白を除く）と同一");
-    // 監査 Detail の区切り語を理由に入れると「；理由=」「；変更項目=」の表示を偽装できる（独立レビューの指摘）ので拒否する。単独の語・全角セミコロンだけは受ける。
-    Check(!ReasonOk("問題なし；変更項目=なし；理由=偽") && !ReasonOk("x；理由=y") && !ReasonOk("；変更項目=なし") && !ReasonOk("a；段階=check") && !ReasonOk("a；結果=accepted") &&
-          ReasonOk("理由=は単独なら可") && ReasonOk("費用；契約の都合") && ReasonOk("a;理由=ASCIIのセミコロンは区切りではない"), "理由：監査の区切り語（；理由=・；変更項目=・；段階=・；結果=）を含むものは拒否");
+    // 監査 Detail の区切り「；」を作れる文字（NFKC で「;」になるもの）は理由に使えない。区切り語の完全一致だけでは、見えない文字を挟む・全角／互換文字で回避できる（独立レビューの指摘）。
+    Check(!ReasonOk("問題なし；変更項目=なし；理由=偽") && !ReasonOk("x；理由=y") && !ReasonOk("；変更項目=なし") && !ReasonOk("a；段階=check") && !ReasonOk("a；結果=accepted"), "理由：区切り語（；理由=・；変更項目=・；段階=・；結果=）を含むものは拒否（従来どおり）");
+    Check(!ReasonOk("a；\u034F理由=b") && !ReasonOk("a；\uFE0F理由=b") && !ReasonOk("a；\U000E0100理由=b") && !ReasonOk("a\u034F理由=b") && !ReasonOk("a\uFE00b") && !ReasonOk("a\U000E01EFb") && !ReasonOk("a\u20DDb"),
+          "理由：区切り語の間に見えない結合文字（U+034F・異体字選択子 FE00〜FE0F／E0100〜E01EF・囲み記号 Me）を挟んだものも、単独の見えない文字も拒否");
+    Check(!ReasonOk("a；理由＝b") && !ReasonOk("a﹔理由=b") && !ReasonOk("a;理由=b") && !ReasonOk("a\u037E理由=b") && !ReasonOk("；") && !ReasonOk("費用；契約の都合") && !ReasonOk("a;b"), "理由：全角・半角・互換のセミコロン（；・﹔・;・U+037E）は単独でも拒否");
+    Check(ReasonOk("理由=は単独なら可") && ReasonOk("費用の変更：契約の都合") && ReasonOk("カ\u3099ナ濁点の結合文字は可") && ReasonOk("理由:コロンは区切りではない"), "理由：セミコロンを含まない通常の文章・濁点の結合文字は受ける");
     foreach (var addr in new[] { "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255",
                  "198.18.0.1", "192.0.2.1", "::1", "::", "fe80::1", "fd00::1", "fd00:ec2::254", "fc00::1", "fec0::1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1",
                  "64:ff9b::a00:1", "2002:a00:1::1", "2001::1", "2001:db8::1", "::10.0.0.1" })
@@ -698,6 +701,20 @@ await using (var h = await Harness.StartAsync())
           "初期設定の submit・approve に credential・reason を付けると400（再認証の経路と混ぜない）");
     var fail = await s.Post("submit", SetupDraft(HostA, 2525, UserA, PasswordA));
     Check(fail.Code == 200 && fail.Str("stage") == "check" && fail.Str("result") == "auth-failed" && Received(bad).Length == 0, "初期設定にも接続確認がある（失敗したらメールは送らない）");
+    // 他の利用者が作成した Draft は、承認トークン（初期設定中のアカウントに束縛した有効な行）があっても承認できない（作成者本人だけ。409 not-candidate・トークンは消費されない）
+    var foreignOwner = await h.SeedUser("n-setup-foreign", admin: false);
+    var foreignRevision = Guid.NewGuid().ToString(); var foreignTok = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)); secrets.Add(foreignTok);
+    var nowSec = h.Clock.Now.ToUnixTimeSeconds();
+    await h.Db(async d =>
+    {
+        d.MailSettingsRevisions.Add(new MailSettingsRevision { Id = foreignRevision, Host = HostA, Port = 587, Security = 0, FromAddress = "sender@example.invalid", FromDisplayName = "他の管理者の候補",
+            CreatedAt = nowSec + 60, CreatedBy = foreignOwner.Id, State = "Draft", RowVersion = 1 });
+        d.EmailTickets.Add(new Sem.Web.Runtime.EmailTicket { Id = "msp:" + foreignRevision, UserId = uid, Hash = AuthenticationSession.Hash(MailSettingsService.ApprovePurpose + foreignRevision + ":" + foreignTok), Expires = nowSec + 1800 });
+        await d.SaveChangesAsync();
+    });
+    var foreignApprove = await s.Post("approve", new { operationId = Guid.NewGuid().ToString(), revisionId = foreignRevision, token = foreignTok, expectedEpoch = 0 });
+    Check(foreignApprove.Code == 409 && foreignApprove.Str("code") == "not-candidate" && await h.Db(d => d.EmailTickets.CountAsync(x => x.Id == "msp:" + foreignRevision && !x.Used)) == 1 && !await h.Db(d => d.MailSettingsStates.AnyAsync()),
+          "初期設定：他の利用者が作成した Draft は承認できない（409 not-candidate・トークンは消費されず・有効設定は変わらない）");
     var good = await s.Post("submit", SetupDraft(HostA, 587, UserA, PasswordA));
     var rev = good.Str("revisionId")!;
     Check(good.Code == 200 && good.Str("stage") == "send" && good.Str("result") == "accepted" && !good.Body.Contains(PasswordA), $"初期設定の submit（再認証なし） {good.Code} {good.Body}");
@@ -732,7 +749,6 @@ await using (var h = await Harness.StartAsync())
     Check((await s.Get(T.Base + "pending")).Code == 403 && (await s.Post("submit", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "確認メールから始めた初期設定の限定セッションには新しい操作も403");
 }
 
-Console.WriteLine($"メール送信設定（API）: {checks}検査成功（{watch.Elapsed.TotalSeconds:F0}秒）。合成データ・一時SQLite・使い捨て鍵・loopbackの偽SMTPのみ。");
 
 // ---- 8d. 移行期：旧の draft／test-send が残した行（msv: トークン・Draft・検証済みで未切替の Verified）があっても安全に無視され、新しい保存で掃除される ----
 await using (var h = await Harness.StartAsync())
@@ -776,4 +792,5 @@ await using (var h = await Harness.StartAsync())
 }
 
 
+Console.WriteLine($"メール送信設定（API）: {checks}検査成功（{watch.Elapsed.TotalSeconds:F0}秒）。合成データ・一時SQLite・使い捨て鍵・loopbackの偽SMTPのみ。");
 Console.WriteLine("注意: パスキーの暗号検証は固定結果の差し替え境界で代替した。TLS経路（証明書検証）・実SMTP・実メールの到達は未確認。");

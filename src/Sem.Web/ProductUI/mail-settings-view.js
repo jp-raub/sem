@@ -22,7 +22,8 @@
  const API = '/api/admin/mail-settings/';
  const PORTS = [587, 465, 2525];
  const REASON_MAX = 500;
- const REASON_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]|；(?:理由|変更項目|段階|結果)=/u; // サーバー（MailSettingsRules.Reason）が受け付けない文字と、監査の区切り語（表示の偽装になる）
+ const REASON_SEMI = s => s.normalize('NFKC').includes(';'); // 監査の区切り「；」を作れる文字（；・﹔・; など）。区切り語の偽装を防ぐ
+ const REASON_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Me}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u; // サーバー（MailSettingsRules.Reason）が受け付けない文字（見えない結合文字を含む）。「；」とNFKCで「;」になる文字は下の REASON_SEMI で拒否
  const FAIL = '通信できませんでした。接続を確認して、もう一度お試しください。';
  const THROTTLED = '操作が多すぎます。しばらく待ってからお試しください。';
  const FORBIDDEN = 'メール送信設定を表示できません。全体管理者の権限が必要です。';
@@ -118,7 +119,7 @@
   host: 'ホスト名を確認してください（ASCIIのDNS名。IPアドレスは使えません）。', port: 'ポートは 587・465・2525 から選んでください。', security: '接続方式を選んでください。',
   username: 'ユーザー名を確認してください（256字以内）。', password: PASSWORD_RULE + '（1024字以内）',
   fromAddress: '差出人のアドレスを確認してください（表示名を含まないアドレス）。', fromDisplayName: '差出人名を確認してください（1〜64字。改行・制御文字・書式文字は使えません）。',
-  reason: '理由を確認してください（1〜' + REASON_MAX + '字。改行・制御文字・書式文字、「；理由=」などの区切りは使えません）。',
+  reason: '理由を確認してください（1〜' + REASON_MAX + '字。改行・制御文字・書式文字、セミコロン（；）は使えません）。',
   body: '入力内容を確認してください。', operationId: '操作番号を確認できませんでした。開き直してください。', credential: '本人確認（パスキー）を確認できませんでした。もう一度お試しください。',
   revisionId: '対象の候補を確認できませんでした。最新の状態を確認してください。', token: '承認リンクが正しくありません。保存または再送をやり直してください。', expectedEpoch: '設定の版を確認できませんでした。最新の状態を確認してください。',
   purpose: '本人確認の用途を確認できませんでした。'
@@ -463,7 +464,7 @@
   if (!setupMode) {
    reason = (root.querySelector('#mail-approve-reason')?.value ?? '').trim();
    if (!reason) { setNotice('error', '承認の理由を入力してください。'); return; }
-   if (reason.length > REASON_MAX || REASON_BAD.test(reason)) { setNotice('error', FIELD.reason); return; }
+   if (reason.length > REASON_MAX || REASON_BAD.test(reason) || REASON_SEMI(reason)) { setNotice('error', FIELD.reason); return; }
   }
   return run('承認の本人確認をしています。', async (g, signal) => {
    const credential = await reauthenticate('approve', signal);
