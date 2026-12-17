@@ -342,6 +342,7 @@ public static class BackupRestorer
             Run("UPDATE EventPushDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventRollbackMails SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T57 PR⑤：ロールバック後の知らせのメール（復元後に送らない）
+            Run("UPDATE ManualNotificationMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T58 PR-1：任意通知のメール（復元後に古い任意通知を送らない）
             Run("UPDATE ManualNotificationPushDeliveries SET State='Suppressed', Claim=NULL, LeaseUntil=NULL WHERE State IN ('Pending','Claimed');");
         Run("INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, 'BackupRestored', $entity, $at, $detail);", cmd => {
             cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());

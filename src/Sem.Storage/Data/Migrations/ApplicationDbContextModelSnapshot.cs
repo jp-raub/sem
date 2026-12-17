@@ -1699,6 +1699,90 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.ManualNotificationMailAdmission", b =>
+                {
+                    b.Property<string>("OperationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("AcceptedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ExpiresAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("On");
+
+                    b.HasKey("OperationId");
+
+                    b.ToTable("ManualNotificationMailAdmissions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ManualMailAdmission_Mode", "\"Mode\" IN ('On','Forced')");
+
+                            t.HasCheckConstraint("CK_ManualMailAdmission_Operation", "substr(\"OperationId\",1,4)='mno:'");
+
+                            t.HasCheckConstraint("CK_ManualMailAdmission_Time", "\"AcceptedAt\" >= 0 AND \"ExpiresAt\" > \"AcceptedAt\"");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.ManualNotificationMailDelivery", b =>
+                {
+                    b.Property<string>("RecipientId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Claim")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Due")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Expires")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LeaseUntil")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("SentAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Pending");
+
+                    b.HasKey("RecipientId");
+
+                    b.HasIndex("Status", "Due");
+
+                    b.ToTable("ManualNotificationMailDeliveries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ManualMailDelivery_Attempts", "\"Attempts\" BETWEEN 0 AND 5");
+
+                            t.HasCheckConstraint("CK_ManualMailDelivery_Claim", "(\"Status\" = 'Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\" <> 'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_ManualMailDelivery_Sent", "(\"Status\" = 'Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\" <> 'Sent' AND \"SentAt\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_ManualMailDelivery_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+
+                            t.HasCheckConstraint("CK_ManualMailDelivery_Times", "\"Due\" >= 0 AND \"Expires\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.ManualNotificationOperation", b =>
                 {
                     b.Property<string>("Id")
@@ -2979,6 +3063,11 @@ namespace Sem.Web.Data.Migrations
                     b.Property<bool>("DailyDigestOptedOut")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("ManualMailOptedIn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("ManualPushOptedOut")
                         .HasColumnType("INTEGER");
 
@@ -2990,7 +3079,7 @@ namespace Sem.Web.Data.Migrations
 
                     b.ToTable("UserNotificationPreferences", null, t =>
                         {
-                            t.HasCheckConstraint("CK_UserNotificationPreference_Flags", "\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1)");
+                            t.HasCheckConstraint("CK_UserNotificationPreference_Flags", "\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1) AND \"ManualMailOptedIn\" IN (0,1)");
 
                             t.HasCheckConstraint("CK_UserNotificationPreference_Version", "\"Version\">0");
                         });
@@ -4644,6 +4733,24 @@ namespace Sem.Web.Data.Migrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.ManualNotificationMailAdmission", b =>
+                {
+                    b.HasOne("Sem.Web.Core.ManualNotificationOperation", null)
+                        .WithOne()
+                        .HasForeignKey("Sem.Web.Core.ManualNotificationMailAdmission", "OperationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.ManualNotificationMailDelivery", b =>
+                {
+                    b.HasOne("Sem.Web.Core.ManualNotificationRecipient", null)
+                        .WithOne()
+                        .HasForeignKey("Sem.Web.Core.ManualNotificationMailDelivery", "RecipientId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

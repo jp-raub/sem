@@ -68,6 +68,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
     public DbSet<EventRollbackMail> EventRollbackMails => Set<EventRollbackMail>();
+    public DbSet<ManualNotificationMailAdmission> ManualNotificationMailAdmissions => Set<ManualNotificationMailAdmission>();
+    public DbSet<ManualNotificationMailDelivery> ManualNotificationMailDeliveries => Set<ManualNotificationMailDelivery>();
     public DbSet<EventProgressState> EventProgressStates => Set<EventProgressState>();
     public DbSet<ProgressMark> ProgressMarks => Set<ProgressMark>();
     public DbSet<ProgressEstimate> ProgressEstimates => Set<ProgressEstimate>();
@@ -209,6 +211,31 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_ManualPushAdmission_Time", "\"AcceptedAt\">=0 AND \"AcceptedAt\"<=9223372036854775207 AND \"ExpiresAt\"=\"AcceptedAt\"+600");
             t.HasCheckConstraint("CK_ManualPushAdmission_Epoch", "\"Epoch\">0");
         });
+        // 任意通知のメール送付（T58 PR-1）。受付記録（操作ごと1行）と宛先ごとの配信行。FK は Restrict だけ。
+        b.Entity<ManualNotificationMailAdmission>().HasKey(x => x.OperationId);
+        b.Entity<ManualNotificationMailAdmission>().Property(x => x.Mode).HasMaxLength(8).HasDefaultValue("On");
+        b.Entity<ManualNotificationMailAdmission>().HasOne<ManualNotificationOperation>().WithOne()
+            .HasForeignKey<ManualNotificationMailAdmission>(x => x.OperationId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<ManualNotificationMailAdmission>().ToTable("ManualNotificationMailAdmissions", t => {
+            t.HasCheckConstraint("CK_ManualMailAdmission_Operation", "substr(\"OperationId\",1,4)='mno:'");
+            t.HasCheckConstraint("CK_ManualMailAdmission_Mode", "\"Mode\" IN ('On','Forced')");
+            t.HasCheckConstraint("CK_ManualMailAdmission_Time", "\"AcceptedAt\" >= 0 AND \"ExpiresAt\" > \"AcceptedAt\"");
+        });
+        b.Entity<ManualNotificationMailDelivery>().HasKey(x => x.RecipientId);
+        b.Entity<ManualNotificationMailDelivery>().Property(x => x.RecipientId).HasMaxLength(64);
+        b.Entity<ManualNotificationMailDelivery>().Property(x => x.Status).HasMaxLength(16).HasDefaultValue("Pending");
+        b.Entity<ManualNotificationMailDelivery>().Property(x => x.Claim).HasMaxLength(64);
+        b.Entity<ManualNotificationMailDelivery>().Property(x => x.Error).HasMaxLength(32);
+        b.Entity<ManualNotificationMailDelivery>().HasOne<ManualNotificationRecipient>().WithOne()
+            .HasForeignKey<ManualNotificationMailDelivery>(x => x.RecipientId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<ManualNotificationMailDelivery>().HasIndex(x => new { x.Status, x.Due });
+        b.Entity<ManualNotificationMailDelivery>().ToTable("ManualNotificationMailDeliveries", t => {
+            t.HasCheckConstraint("CK_ManualMailDelivery_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+            t.HasCheckConstraint("CK_ManualMailDelivery_Attempts", "\"Attempts\" BETWEEN 0 AND 5");
+            t.HasCheckConstraint("CK_ManualMailDelivery_Times", "\"Due\" >= 0 AND \"Expires\" >= 0");
+            t.HasCheckConstraint("CK_ManualMailDelivery_Claim", "(\"Status\" = 'Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\" <> 'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+            t.HasCheckConstraint("CK_ManualMailDelivery_Sent", "(\"Status\" = 'Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\" <> 'Sent' AND \"SentAt\" IS NULL)");
+        });
         b.Entity<ManualNotificationOperation>().HasAlternateKey(x => new { x.EventId, x.Id });
         b.Entity<ManualNotificationOperation>().HasIndex(x => new { x.EventId, x.ActorId, x.AcceptedAt, x.Id });
         b.Entity<ManualNotificationOperation>().HasOne<SessionEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
@@ -324,12 +351,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<Audit>().Property(x => x.Detail).HasMaxLength(1000);
         b.Entity<Audit>().ToTable("Audits", t => t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000"));
         b.Entity<UserNotificationPreference>().HasKey(x=>x.UserId);
+        b.Entity<UserNotificationPreference>().Property(x=>x.ManualMailOptedIn).HasDefaultValue(false);
         b.Entity<UserNotificationPreference>().Property(x=>x.UserId).HasMaxLength(450);
         b.Entity<UserNotificationPreference>().Property(x=>x.Version).IsConcurrencyToken();
         b.Entity<UserNotificationPreference>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserNotificationPreference>().ToTable("UserNotificationPreferences",t=>{
             t.HasCheckConstraint("CK_UserNotificationPreference_Version","\"Version\">0");
-            t.HasCheckConstraint("CK_UserNotificationPreference_Flags","\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1)");
+            t.HasCheckConstraint("CK_UserNotificationPreference_Flags","\"ManualPushOptedOut\" IN (0,1) AND \"DailyDigestOptedOut\" IN (0,1) AND \"ManualMailOptedIn\" IN (0,1)");
         });
         // 通知の既定とイベントごとの設定（T64）。削除の挙動は既存の通知設定と同じ Restrict：利用者・イベントは物理削除せず（無効化・論理削除）、設定の行を巻き込んで消さない（誤って消えると本人の選択が失われるため）。
         b.Entity<UserEventNotificationDefault>().HasKey(x=>x.UserId);
