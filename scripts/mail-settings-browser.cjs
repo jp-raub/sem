@@ -136,6 +136,15 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await c.page.waitForSelector('#mail-approve-panel:not([hidden])');
    await c.page.waitForFunction(() => document.querySelector('#mail-approve')?.dataset.state !== 'loading' && document.querySelector('#mail-approve')?.dataset.state !== 'none');
   }
+  // 承認の理由を入れる。同じ画面でハッシュだけが変わるリンクを開くと、直後の再描画で入力が消えることがある。値が保たれていることを確かめてから押す。
+  async function fillReason(c, value) {
+   for (let i = 0; i < 6; i++) {
+    await c.page.fill('#mail-approve-reason', value);
+    await c.page.waitForTimeout(250);
+    if (await c.page.inputValue('#mail-approve-reason') === value) return;
+   }
+   throw new Error('承認の理由の入力が保たれません');
+  }
   const tokenOf = link => new URL(link.replace('#/admin/mail?', '?')).searchParams.get('approve');
   // ---- 0. 配布の許可リスト・demoでは有効にならない・未ログインは401 ----
   {
@@ -286,11 +295,11 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.click('#mail-approve-run');
    await waitStatus(admin, 'error', '理由を入力してください');
    check(apiPosts('reauth-options').length === reauths && apiPosts('approve').length === approvesBefore, '理由なしは再認証も承認も始めない');
-   await admin.page.fill('#mail-approve-reason', '   ');
+   await fillReason(admin, '   ');
    await admin.page.click('#mail-approve-run');
    await waitStatus(admin, 'error', '理由を入力してください');
    check(apiPosts('approve').length === approvesBefore, '空白だけの理由も受け付けない');
-   await admin.page.fill('#mail-approve-reason', '合成の検査：送信元を切り替える');
+   await fillReason(admin, '合成の検査：送信元を切り替える');
    await admin.page.dblclick('#mail-approve-run');
    await waitStatus(admin, 'ok', '変更を承認しました');
    check(apiPosts('approve').length === approvesBefore + 1 && purposes(admin.id).at(-1) === 'approve' && oldCalls() === 0, '承認は1回（二重クリックでも1回）で、再認証の用途は approve。旧操作は呼ばない');
@@ -343,12 +352,12 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    secrets.push(tokenOf(mailB2.link));
    // 前のリンクは使えない：画面は承認待ちと見えるが、承認は拒否される（approval）。承認しても有効にならない。
    await openLink(admin, mailB1.link);
-   await admin.page.fill('#mail-approve-reason', '古いリンクの確認');
+   await fillReason(admin, '古いリンクの確認');
    await admin.page.click('#mail-approve-run');
    await waitStatus(admin, 'error', '承認リンクが無効・期限切れ・使用済み');
    check(await stateOf(admin, '#mail-approve') === 'rejected' && await admin.page.locator('#mail-approve-run').count() === 0 && await stateOf(admin, '#mail-summary') === 'active', 'やり直し前のリンクは承認できず、承認の操作を閉じる。今の設定は変わらない');
    await openLink(admin, mailB2.link);
-   await admin.page.fill('#mail-approve-reason', '合成の検査：送信元をBへ切り替える');
+   await fillReason(admin, '合成の検査：送信元をBへ切り替える');
    await admin.page.click('#mail-approve-run');
    await waitStatus(admin, 'ok', '変更を承認しました');
    check(await stateOf(admin, '#mail-summary') === 'active' && await stateOf(admin, '#mail-approve') === 'done', '新しいリンクで承認すると有効になる');
