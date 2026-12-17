@@ -9,6 +9,7 @@ await EventMailChecks.RunAsync(); // T64-2：開催・準備・開始のメー�
 await RollbackNoticeChecks.RunAsync(); // T57 PR⑤：ロールバック後の知らせ（強制メール・強制Push・本文・他の通知の抑止規則の不変）
 await BusinessMailChecks.RunAsync(); // WP25 PR⑩：登録・解除メールの送信（偽の送信器・loopbackの偽SMTP）
 await DailyDigestChecks.RunAsync(); // WP25 PR⑪：管理者向け日次ダイジェストの作成と送信（偽の送信器）
+await MailTemplateChecks.RunAsync(); // T30 第1段：メール文面テンプレートのレンダラー（純粋関数。既定文面が現行と同一出力）
 await RetentionChecks.RunAsync(); // 送信記録の保持日数による削除（NotificationWorker.Retention.cs）
 Env.CleanupTemplate();
 Console.WriteLine($"Push送信・任意通知・開催通知・準備通知・本人の開始通知のPush配信・登録解除メール・開催準備開始のメール・管理者向け日次ダイジェストの送信・保持日数による削除 {Checks.Count}検査: 成功（合成データ・一時SQLite・偽の送信器・loopbackの偽サーバーのみ。実Push・実メール送信なし）");

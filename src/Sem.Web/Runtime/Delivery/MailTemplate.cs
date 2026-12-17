@@ -1,0 +1,270 @@
+using System.Globalization;
+using System.Text;
+namespace Sem.Web.Runtime.PushDelivery;
+
+/// <summary>
+/// メール文面テンプレート（T30 第1段）のレンダラーと、メール種類ごとの定義表。純粋関数だけ（保存・API・画面・送信経路への接続は無い）。
+/// 設計：docs/runtime/MAIL-TEMPLATE-PLACEHOLDERS.ja.md。記法は <c>{{name}}</c>（<c>[a-z][a-z0-9_]{0,31}</c>）の単純置換を1回だけ（値の中の <c>{{…}}</c> は再展開しない。条件分岐・繰り返し・関数なし）。
+/// 許可リストに無い名前・書式の誤り・必須項目の欠落・長さ超過は拒否する。値は項目ごとに無害化する（1行の項目は制御文字・改行を空白へ。ブロックの項目は改行以外の制御文字を除き CR／U+2028／U+2029 を LF へ）。
+/// 安全の一文（<see cref="MailTemplateDefinition.FixedTrailer"/>）は編集できる本文とは別の固定部品で、検証・プレビュー・展開のどれでも常に本文の末尾へ付く（Q34=A。テンプレートの記述では消せない・変えられない）。
+/// </summary>
+public static class MailTemplateRenderer
+{
+    public const int SubjectTemplateMax = 120, BodyTemplateMax = 4000, PlaceholderMax = 50, LineValueMax = 200, BlockValueMax = 20000, SubjectMax = 400, BodyMax = 24000;
+
+    public sealed record Result(bool Ok, string Subject, string Body, IReadOnlyList<string> Errors);
+
+    /// <summary>テンプレート（件名・本文）だけを検証する。誤りの原因コードを返す（入力の文字は返さない）。空＝受け付けられる。</summary>
+    public static IReadOnlyList<string> Validate(string kindId, string subjectTemplate, string bodyTemplate)
+    {
+        var errors = new List<string>();
+        var def = MailTemplateCatalog.Find(kindId);
+        if (def is null) return ["unknown-kind"];
+        if (!def.Editable) return ["not-editable"];
+        subjectTemplate ??= ""; bodyTemplate ??= "";
+        if (subjectTemplate.Length is 0 or > SubjectTemplateMax) errors.Add("subject-length");
+        if (subjectTemplate.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) errors.Add("subject-control-char");
+        if (bodyTemplate.Length is 0 or > BodyTemplateMax) errors.Add("body-length");
+        if (bodyTemplate.Any(c => (char.IsControl(c) && c is not ('\n' or '\r' or '\t')) || c is '\u2028' or '\u2029')) errors.Add("body-control-char");
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var count = 0;
+        foreach (var (text, isSubject) in new[] { (subjectTemplate, true), (bodyTemplate, false) })
+        {
+            if (!Scan(text, out var names)) { errors.Add(isSubject ? "subject-syntax" : "body-syntax"); continue; }
+            foreach (var n in names)
+            {
+                count++;
+                if (!def.Items.TryGetValue(n, out var item)) { errors.Add("unknown-placeholder"); continue; }
+                if (isSubject && !item.SubjectOk) errors.Add("placeholder-not-allowed-in-subject");
+                found.Add(n);
+            }
+        }
+        if (count > PlaceholderMax) errors.Add("too-many-placeholders");
+        foreach (var (name, item) in def.Items) if (item.Required && !found.Contains(name)) errors.Add("missing-required");
+        return errors.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>展開する。検証→置換→（HTMLメールなら値をHTMLエスケープ）→固定部品の付加→展開後の再検証。プレビュー（合成値）も同じ経路で副作用なし。</summary>
+    public static Result Render(string kindId, string subjectTemplate, string bodyTemplate, IReadOnlyDictionary<string, string> values)
+    {
+        var errors = Validate(kindId, subjectTemplate, bodyTemplate);
+        if (errors.Count > 0) return Fail(errors);
+        var def = MailTemplateCatalog.Find(kindId)!;
+        var clean = new Dictionary<string, string>(StringComparer.Ordinal);
+        var bad = new List<string>();
+        foreach (var (name, item) in def.Items)
+        {
+            if (!values.TryGetValue(name, out var raw)) { if (item.Required) bad.Add("missing-value"); clean[name] = ""; continue; }
+            var v = item.Block ? CleanBlock(raw) : CleanLine(raw);
+            if (v.Length > (item.Block ? BlockValueMax : LineValueMax)) { bad.Add("value-too-long"); continue; }
+            if (item.Required && v.Length == 0) { bad.Add("missing-value"); continue; }
+            clean[name] = def.Html ? System.Net.WebUtility.HtmlEncode(v) : v;
+        }
+        if (bad.Count > 0) return Fail(bad.Distinct(StringComparer.Ordinal).ToArray());
+        var subject = Expand(subjectTemplate, clean);
+        var body = Expand(bodyTemplate.Replace("\r\n", "\n").Replace('\r', '\n'), clean);
+        if (body.Length > 0 && !body.EndsWith('\n')) body += "\n";
+        body += def.FixedTrailer; // 安全の一文（編集不可）
+        var after = new List<string>();
+        if (subject.Length is 0 or > SubjectMax || subject.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) after.Add("subject-result-invalid");
+        if (body.Length > BodyMax) after.Add("body-result-too-long");
+        return after.Count > 0 ? Fail(after) : new Result(true, subject, body, []);
+    }
+
+    /// <summary>既定の件名・本文で展開する（現行の直書き文面と同一出力であることを検査で確かめる）。</summary>
+    public static Result RenderDefault(string kindId, IReadOnlyDictionary<string, string> values)
+        => MailTemplateCatalog.Find(kindId) is { Editable: true } d ? Render(kindId, d.DefaultSubject, d.DefaultBody, values) : Fail(["not-editable"]);
+
+    static Result Fail(IReadOnlyList<string> errors) => new(false, "", "", errors);
+
+    static string CleanLine(string v) => string.Concat(v.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c)).Trim();
+
+    static string CleanBlock(string v) => string.Concat(v.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n').Where(c => c == '\n' || !char.IsControl(c)));
+
+    // 1回だけの置換。値は走査しない（値の中の {{…}} は再展開されない）。検証済みの文字列だけが入る。
+    static string Expand(string template, Dictionary<string, string> values)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < template.Length; i++)
+        {
+            if (template[i] == '{' && i + 1 < template.Length && template[i + 1] == '{')
+            {
+                var end = template.IndexOf("}}", i + 2, StringComparison.Ordinal);
+                sb.Append(values[template[(i + 2)..end]]);
+                i = end + 1;
+            }
+            else sb.Append(template[i]);
+        }
+        return sb.ToString();
+    }
+
+    // 書式の検査。「{{name}}」の完全な形だけを許す。{{{x}}}・{{ x }}・{{}}・閉じない {{・単独の }} は誤り。単独の { または } は文字として許す。
+    static bool Scan(string t, out List<string> names)
+    {
+        names = [];
+        for (var i = 0; i < t.Length; i++)
+        {
+            if (t[i] == '{' && i + 1 < t.Length && t[i + 1] == '{')
+            {
+                var j = i + 2;
+                if (j >= t.Length || t[j] is < 'a' or > 'z') return false;
+                var start = j;
+                while (j < t.Length && (t[j] is >= 'a' and <= 'z' || t[j] is >= '0' and <= '9' || t[j] == '_')) j++;
+                if (j - start > 32 || j + 1 >= t.Length || t[j] != '}' || t[j + 1] != '}') return false;
+                names.Add(t[start..j]);
+                i = j + 1;
+            }
+            else if (t[i] == '}' && i + 1 < t.Length && t[i + 1] == '}') return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>差し込み項目1つの定義。<c>Block</c>＝省略可能な複数行の部分（コード側が改行込みで返す。空なら空文字）。</summary>
+public sealed record MailTemplateItem(bool SubjectOk, bool Required, bool Block = false);
+
+/// <summary>メール種類の定義。<c>Editable=false</c> は編集不可（コード固定の文言のまま。テンプレート機構を通さない）。<c>FixedTrailer</c>＝必須かつ文言変更不可の固定部品（安全の一文＋送信専用の案内）。</summary>
+public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html, IReadOnlyDictionary<string, MailTemplateItem> Items, string DefaultSubject, string DefaultBody, string FixedTrailer);
+
+/// <summary>メール種類の定義表（第1段＝業務通知8種。設計書の分類の編集不可5種は編集不可として明示）。認証・通知10種は次段で追加する。</summary>
+public static class MailTemplateCatalog
+{
+    public const string RegistrationAccepted = "registration.accepted", RegistrationReleased = "registration.released", ProxyRegister = "proxy.register", ProxyAnswers = "proxy.answers",
+        DigestDaily = "digest.daily", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start";
+
+    /// <summary>編集不可の5種（設計書2章。メール送信設定が未完・DBが空・ホスト運用者のCLIから送るため、DBのテンプレートに依存しない）。</summary>
+    public static readonly IReadOnlyList<string> NonEditableKinds = ["setup.guide", "recovery.emergency", "setup.mailprobe", "mailsettings.verify", "mailsettings.verify.setup"];
+
+    const string Intro = "{{service_name}}（Session Event Manager）です。\n\n";
+    const string Safety = "このメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n";
+    const string ProxySafety = "この操作に心当たりがない場合は、イベントの主催者へご連絡ください。\nこのメールは送信専用です。\n";
+
+    static MailTemplateItem Line(bool subjectOk = false, bool required = false) => new(subjectOk, required);
+    static MailTemplateItem Block() => new(false, false, true);
+
+    static Dictionary<string, MailTemplateItem> Common() => new(StringComparer.Ordinal) { ["service_name"] = Line(subjectOk: true), ["signature"] = Block() };
+
+    static MailTemplateDefinition Def(string id, Dictionary<string, MailTemplateItem> extra, string subject, string body, string trailer)
+    {
+        foreach (var (k, v) in Common()) extra.TryAdd(k, v);
+        return new MailTemplateDefinition(id, true, false, extra, subject, body, trailer);
+    }
+
+    static Dictionary<string, MailTemplateItem> Items(params (string Name, MailTemplateItem Item)[] items) => items.ToDictionary(x => x.Name, x => x.Item, StringComparer.Ordinal);
+
+    static readonly MailTemplateItem EventTitle = Line(subjectOk: true, required: true);
+
+    static readonly IReadOnlyList<MailTemplateDefinition> Definitions =
+    [
+        Def(RegistrationAccepted, Items(("event_title", EventTitle), ("event_when_line", Block()), ("songs_block", Block())),
+            "【{{service_name}}】演奏登録を受け付けました：{{event_title}}",
+            Intro + "次のイベントへの演奏登録を受け付けました。\n\nイベント：{{event_title}}\n{{event_when_line}}{{songs_block}}\n現在の登録状況は {{service_name}} のイベントページで確認できます。\n", Safety),
+        Def(RegistrationReleased, Items(("event_title", EventTitle), ("event_when_line", Block()), ("songs_block", Block()), ("reason_block", Block())),
+            "【{{service_name}}】演奏登録を解除しました：{{event_title}}",
+            Intro + "次のイベントの演奏登録が解除されました。\n\nイベント：{{event_title}}\n{{event_when_line}}{{songs_block}}{{reason_block}}\n現在の登録状況は {{service_name}} のイベントページで確認できます。\n", Safety),
+        Def(ProxyRegister, Items(("event_title", EventTitle), ("actor_name", Line(required: true)), ("kind_label", Line()), ("event_when_line", Block()), ("done_line", Block()), ("songs_block", Block()), ("reason_block", Block())),
+            "【{{service_name}}】管理者があなたの演奏登録を行いました：{{event_title}}",
+            Intro + "{{actor_name}} さん（管理者）が、あなたの代わりに演奏登録を行いました。\n\n種類：{{kind_label}}\nイベント：{{event_title}}\n{{event_when_line}}{{done_line}}{{songs_block}}{{reason_block}}\n現在の登録状況は {{service_name}} のイベントページで確認できます。\n", ProxySafety),
+        Def(ProxyAnswers, Items(("event_title", EventTitle), ("actor_name", Line(required: true)), ("kind_label", Line()), ("event_when_line", Block()), ("done_line", Block())),
+            "【{{service_name}}】管理者があなたの回答を更新しました：{{event_title}}",
+            Intro + "{{actor_name}} さん（管理者）が、あなたの代わりに設問への回答を更新しました。\n\n種類：{{kind_label}}\nイベント：{{event_title}}\n{{event_when_line}}{{done_line}}\n回答の内容は {{service_name}} のイベントページで確認できます。\n", ProxySafety),
+        // 設計書は digest_date を件名（M月d日）・本文（yyyy年M月d日（曜））の両用としたが、整形が違うため件名用に digest_day を分けた（食い違い）。
+        Def(DigestDaily, Items(("digest_date", Line(required: true)), ("digest_day", Line(subjectOk: true)), ("digest_lines", new MailTemplateItem(false, true, true)), ("digest_total", Line())),
+            "【{{service_name}}】日次ダイジェスト：{{digest_day}}の演奏登録・解除",
+            Intro + "{{digest_date}}（日本時間）に確定した演奏登録・解除の件数です。成功した操作だけを数えています。\n\n{{digest_lines}}\n合計：{{digest_total}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\n", Safety),
+        Def(EventOpening, Items(("event_title", EventTitle), ("at_label", Line()), ("at_when", Line(required: true))),
+            "【{{service_name}}】まもなく開催です：{{event_title}}",
+            Intro + "次のイベントの開催が近づいています。\n\nイベント：{{event_title}}\n{{at_label}}{{at_when}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\nこの通知のメールは、{{service_name}} の通知設定でいつでもオフにできます。\n", Safety),
+        Def(EventPreparation, Items(("event_title", EventTitle), ("part_title", Line(subjectOk: true, required: true)), ("at_label", Line()), ("at_when", Line(required: true))),
+            "【{{service_name}}】演奏の準備をお願いします：{{event_title}}",
+            Intro + "あなたが演奏登録している曲の準備の時間が近づいています。\n\nイベント：{{event_title}}\n曲：{{part_title}}\n{{at_label}}{{at_when}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\nこの通知のメールは、{{service_name}} の通知設定でいつでもオフにできます。\n", Safety),
+        Def(EventStart, Items(("event_title", EventTitle), ("part_title", Line(subjectOk: true, required: true)), ("at_label", Line()), ("at_when", Line(required: true))),
+            "【{{service_name}}】演奏が始まりました：{{event_title}}",
+            Intro + "あなたが通知を希望した曲・パートが始まりました。\n\nイベント：{{event_title}}\n曲・パート：{{part_title}}\n{{at_label}}{{at_when}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\nこの通知のメールは、{{service_name}} の通知設定でいつでもオフにできます。\n", Safety),
+    ];
+
+    /// <summary>編集可能な種類の定義表（編集不可の5種は載らない）。</summary>
+    public static IReadOnlyList<MailTemplateDefinition> Editable => Definitions;
+
+    public static MailTemplateDefinition? Find(string id)
+        => Definitions.FirstOrDefault(d => d.Id == id) ?? (NonEditableKinds.Contains(id) ? new MailTemplateDefinition(id, false, false, new Dictionary<string, MailTemplateItem>(), "", "", "") : null);
+}
+
+/// <summary>送信データ（現行の組み立ての入力）から差し込み値を作る。第1段は検査（既定文面が現行と同一出力）のための接続口で、送信経路からはまだ呼ばない。</summary>
+public static class MailTemplateValues
+{
+    const string Default = "SEM";
+
+    public static (string KindId, Dictionary<string, string> Values) ForBusiness(string kind, BusinessMailOutbox.Payload p)
+    {
+        var values = Base(p.Title);
+        if (kind == BusinessMailOutbox.Register && p.Op == BusinessMailOutbox.ProxyRegister) return (MailTemplateCatalog.ProxyRegister, Proxy(values, p, "代理による演奏登録", "登録した曲とパート："));
+        if (kind == BusinessMailOutbox.Answers && p.Op == BusinessMailOutbox.ProxyAnswers) return (MailTemplateCatalog.ProxyAnswers, Proxy(values, p, "代理による回答の更新", null));
+        if (p.Op is not null || kind == BusinessMailOutbox.Answers) throw new ArgumentException("kind");
+        var release = kind == BusinessMailOutbox.Release;
+        if (When(p.At) is { } when) values["event_when_line"] = "開催日時：" + when + "\n";
+        values["songs_block"] = Songs(p, release ? "解除された曲とパート：" : "登録した曲とパート：");
+        if (release && p.Reason.Length > 0) values["reason_block"] = "\n解除の理由：\n" + p.Reason + "\n";
+        return (release ? MailTemplateCatalog.RegistrationReleased : MailTemplateCatalog.RegistrationAccepted, values);
+    }
+
+    static Dictionary<string, string> Proxy(Dictionary<string, string> values, BusinessMailOutbox.Payload p, string kindLabel, string? songsHeading)
+    {
+        values["actor_name"] = p.By ?? "";
+        values["kind_label"] = kindLabel;
+        if (When(p.At) is { } when) values["event_when_line"] = "開催日時：" + when + "\n";
+        if (p.On is not null && When(p.On) is { } done) values["done_line"] = "操作日時：" + done + "\n";
+        if (songsHeading is not null) values["songs_block"] = Songs(p, songsHeading);
+        if (songsHeading is not null && p.Reason.Length > 0) values["reason_block"] = "\n管理者が入力した理由：\n" + p.Reason.Replace("\r\n", "\n").Replace('\r', '\n') + "\n";
+        return values;
+    }
+
+    public static (string KindId, Dictionary<string, string> Values) ForEvent(string kind, string eventTitle, string? partTitle, DateTimeOffset at)
+    {
+        var values = Base(BusinessMailOutbox.Clean(eventTitle));
+        values["at_when"] = Jst(at);
+        string id;
+        switch (kind)
+        {
+            case NotificationScheduler.Opening: id = MailTemplateCatalog.EventOpening; values["at_label"] = "開催日時："; break;
+            case NotificationScheduler.Preparation: id = MailTemplateCatalog.EventPreparation; values["at_label"] = "開始予定："; values["part_title"] = AuditDetailText.Name(partTitle, "（名称なし）"); break;
+            case StartNotificationScheduler.Kind: id = MailTemplateCatalog.EventStart; values["at_label"] = "開始時刻："; values["part_title"] = AuditDetailText.Name(partTitle, "（名称なし）"); break;
+            default: throw new ArgumentException("kind");
+        }
+        return (id, values);
+    }
+
+    public static (string KindId, Dictionary<string, string> Values) ForDigest(string day, IReadOnlyList<(string Title, int Registered, int Released)> lines)
+    {
+        var date = DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var sb = new StringBuilder();
+        foreach (var l in lines) sb.Append("■ ").Append(l.Title).Append("\n  登録 ").Append(l.Registered).Append("件・解除 ").Append(l.Released).Append("件\n");
+        return (MailTemplateCatalog.DigestDaily, new(StringComparer.Ordinal)
+        {
+            ["service_name"] = Default,
+            ["digest_date"] = date.ToString("yyyy年M月d日", CultureInfo.InvariantCulture) + "（" + "日月火水木金土"[(int)date.DayOfWeek] + "）",
+            ["digest_day"] = date.ToString("M月d日", CultureInfo.InvariantCulture),
+            ["digest_lines"] = sb.ToString(),
+            ["digest_total"] = "登録 " + lines.Sum(l => l.Registered) + "件・解除 " + lines.Sum(l => l.Released) + "件"
+        });
+    }
+
+    static Dictionary<string, string> Base(string title) => new(StringComparer.Ordinal) { ["service_name"] = Default, ["event_title"] = title };
+
+    static string Songs(BusinessMailOutbox.Payload p, string heading)
+    {
+        if (p.Songs is not { Length: > 0 }) return "";
+        var sb = new StringBuilder("\n").Append(heading).Append('\n');
+        foreach (var line in p.Songs) sb.Append(line).Append('\n');
+        if (p.More > 0) sb.Append("ほか").Append(p.More.ToString(CultureInfo.InvariantCulture)).Append("曲は省略しました。\n");
+        return sb.ToString();
+    }
+
+    static string? When(string at) => EventListReader.Instant(at) is { } i ? Jst(i) : null;
+
+    static string Jst(DateTimeOffset at)
+    {
+        var jst = at.ToOffset(TimeSpan.FromHours(9));
+        return jst.ToString("yyyy年M月d日", CultureInfo.InvariantCulture) + "（" + "日月火水木金土"[(int)jst.DayOfWeek] + "）" + jst.ToString("HH:mm", CultureInfo.InvariantCulture) + "（日本時間）";
+    }
+}
