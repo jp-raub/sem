@@ -202,6 +202,22 @@ assert 'OptOutNotice' in _mc and all(w not in _mc for w in ['Reason', 'ActorId',
 # 強制Push（Q26=B）：全体スイッチ・Admission を見ないのは操作Idが mrb: の知らせだけ。任意通知の既存の受付（AdmitAsync）の規則は変えない。
 _pl = (root / 'src/Sem.Web/Runtime/Delivery/ManualPushPlanner.cs').read_text()
 assert 'AdmitRollbackAsync' in _pl and _pl.count('ManualNotificationPushActivation>().AsNoTracking()') == 1  # Activation を読むのは従来の AdmitAsync だけ
+# 強制Pushの判定は操作Idの接頭辞 mrb: だけ。AdmitRollbackAsync（internal）の呼び出し・mrb: の生成（OperationIdFor／OperationPrefix）・mrb: の直書きが現れてよい場所を、少数のファイルに縛る。
+_src_cs = [(f.relative_to(root).as_posix(), f.read_text()) for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts]
+_rb_allowed = {
+    'AdmitRollbackAsync': {'src/Sem.Web/Runtime/Delivery/ManualPushPlanner.cs', 'src/Sem.Web/Runtime/EventRollbackNotice.cs'},  # 定義と、知らせを積む唯一の呼び出し
+    'mrb:': {'src/Sem.Web/Runtime/EventRollbackNotice.cs', 'src/Sem.Web/Runtime/Delivery/ManualPushPlanner.cs', 'src/Sem.Web/Runtime/Delivery/NotificationWorker.cs', 'src/Sem.Web/Runtime/ManualNotificationService.cs'},  # 定義・コメント・履歴／回数からの除外・送信直前の判定
+    'EventRollbackNotice.OperationIdFor': {'src/Sem.Web/Runtime/EventRollbackNotice.cs'},  # 知らせの操作Id（mrb:）を作れるのは知らせの作成だけ
+    'OperationIdFor(': {'src/Sem.Web/Runtime/EventRollbackNotice.cs'},
+}
+for _word, _files in _rb_allowed.items():
+    _found = {n for n, t in _src_cs if _word in t}
+    assert _found <= _files, (_word, sorted(_found - _files))
+_calls = [n for n, t in _src_cs if re.search(r'(?<!\bstatic async Task )\bAdmitRollbackAsync\(', t) and 'internal static async Task AdmitRollbackAsync(' not in t]
+assert _calls == ['src/Sem.Web/Runtime/EventRollbackNotice.cs'], _calls  # 呼び出しは EventRollbackNotice.NotifyAsync だけ
+assert (root / 'src/Sem.Web/Runtime/EventRollbackNotice.cs').read_text().count('AdmitRollbackAsync(db,') == 1
+# 接頭辞（操作Id）の参照も、強制Pushの送信直前（NotificationWorker）・受付（ManualPushPlanner）・任意通知の履歴／回数からの除外（ManualNotificationService）だけ
+assert {n for n, t in _src_cs if 'EventRollbackNotice.OperationPrefix' in t} == {'src/Sem.Web/Runtime/Delivery/NotificationWorker.cs', 'src/Sem.Web/Runtime/Delivery/ManualPushPlanner.cs', 'src/Sem.Web/Runtime/ManualNotificationService.cs'}
 # migration分類台帳（自動適用の設計 2.4・PR①）：全件一致・hash一致・Up()の操作との整合・禁止操作の検出。実行時の挙動は変えない。
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import migration_class_lib as mcl
