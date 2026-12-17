@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
+using Sem.Web.Runtime.PushDelivery;
 namespace Sem.Web.Runtime;
 
 /// <summary>
@@ -103,7 +104,16 @@ public static class DailyDigestComposer
 {
     public const string MessagePurpose = "sem-daily-digest";
 
-    public static OutgoingEmail Compose(string mailId, string day, string to, IReadOnlyList<DailyDigestPlanner.Line> lines)
+    /// <summary>既定文面（<paramref name="template"/>＝null）または渡された編集文面をレンダラー（T30）で展開する。展開できなければ既定文面→現行の直書き文面へ安全側に倒す（送信は止めない）。</summary>
+    public static OutgoingEmail Compose(string mailId, string day, string to, IReadOnlyList<DailyDigestPlanner.Line> lines, MailTemplateOverride? template = null)
+    {
+        var (id, values) = MailTemplateValues.ForDigest(day, lines.Select(l => (l.Title, l.Registered, l.Released)).ToList());
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(mailId, day, to, lines); return (l.Subject, l.TextBody); });
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, mailId), to, subject, body);
+    }
+
+    /// <summary>現行の直書き文面（レンダラーが使えないときの退避先、および既定文面の同一出力を確かめる検査の基準）。</summary>
+    public static OutgoingEmail ComposeLegacy(string mailId, string day, string to, IReadOnlyList<DailyDigestPlanner.Line> lines)
     {
         var date = DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         var label = date.ToString("yyyy年M月d日", CultureInfo.InvariantCulture) + "（" + "日月火水木金土"[(int)date.DayOfWeek] + "）";
