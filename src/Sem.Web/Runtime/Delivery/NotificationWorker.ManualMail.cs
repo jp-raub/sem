@@ -9,7 +9,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 1件ずつ条件付きUPDATEで claim（Sending・乱数Claim・lease120秒〔期限を超えない〕・Attempts＋1）→ トランザクションの外で最大5並列に再確認＋送信 → claim が一致する行だけを確定。
 /// 件名・本文は送信時に操作行（受付時に固定済み）から、宛先は送信時点の確認済みアドレスから組み立てる（保存しない）。Status は Pending／Sending／Sent／Cancelled／Failed、理由は <c>Error</c> の固定語だけ。期限は受付から24時間。
 /// <b>再確認</b>（読取だけ。満たさなければ送らず Cancelled）：期限内（<c>Expired</c>）／宛先行・操作行・Admission が現在もあり、操作Idが <c>mno:</c>（<c>Recipient</c>）／利用者が有効・メール確認済み・アドレスあり（<c>User</c>）／
-/// 本人が<b>送信時点でも</b>受け取りを有効にしている（<c>OptedOut</c>。強制送付（Admission の Mode＝Forced）は、強制した管理者が送信時点でも権限を持つ間だけ受け取りの設定を無視する）／イベントがあり本人に見える（<c>NotVisible</c>）。
+/// 本人が<b>送信時点でも</b>受け取りを有効にしている（<c>OptedOut</c>。強制送付でも同じ。強制のメールは T59）／イベントがあり本人に見える（<c>NotVisible</c>）。
 /// 結果：Accepted＝Sent／NotConfigured＝試行を消費せず1分後へ（成功にしない。期限で Cancelled＝<c>Expired</c>）／Transient＝1・5・15・60分後へ再試行（試行5回で Failed＝<c>RetryLimit</c>、期限を超えるなら Cancelled＝<c>RetryWindow</c>）／Permanent＝Failed。
 /// 結果不明（lease切れ）は再送を許容する（Message-ID は同じ）。宛先・件名・本文はログ・監査・例外・保存列へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
@@ -102,17 +102,16 @@ public sealed partial class NotificationWorker
         if (unix >= row.Expires) return (Cancelled, Expired, null);
         var recipient = await db.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == row.RecipientId).Select(r => new { r.UserId, r.OperationId, r.EventId }).SingleOrDefaultAsync(ct);
         if (recipient is null || !recipient.OperationId.StartsWith("mno:", StringComparison.Ordinal)) return (Cancelled, "Recipient", null); // ロールバックの知らせの操作には行を作らない設計。念のため送らない
-        var operation = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId).Select(o => new { o.Subject, o.Body, o.ActorId }).SingleOrDefaultAsync(ct);
+        var operation = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId).Select(o => new { o.Subject, o.Body }).SingleOrDefaultAsync(ct);
         var admission = await db.Set<ManualNotificationMailAdmission>().AsNoTracking().Where(a => a.OperationId == recipient.OperationId).Select(a => a.Mode).SingleOrDefaultAsync(ct);
-        if (operation is null || admission is null) return (Cancelled, "Recipient", null);
+        if (operation is null || admission != ManualMailPlanner.ModeOn) return (Cancelled, "Recipient", null); // Admission が無い、または On 以外（このPRでは作らない）は送らない
         var user = await db.Users.AsNoTracking().Where(u => u.Id == recipient.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.Email, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed || !ManualMailPlanner.UsableAddress(user.Email)) return (Cancelled, "User", null);
-        // 本人が送信時点でも受け取りを有効にしていること（受付後に無効にした人へは送らない）。強制送付は、強制した管理者が今も権限を持つ間だけ本人の設定を無視する（権限を失っていれば本人の選択を尊重する）。
-        var forced = admission == ManualMailPlanner.ModeForced && await ManualPushPlanner.ActorMayForceAsync(db, operation.ActorId, recipient.EventId, ct);
-        if (!forced && !await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualMailOptedIn, ct)) return (Cancelled, ManualPushPlanner.OptedOut, null);
+        // 本人が送信時点でも受け取りを有効にしていること（受付後に無効にした人へは送らない）。強制送付でも本人の設定を尊重する（強制のメールは T59）。
+        if (!await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualMailOptedIn, ct)) return (Cancelled, ManualPushPlanner.OptedOut, null);
         var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == recipient.EventId, ct);
         if (ev is null || !NotificationReader.IsVisible(ev, recipient.UserId, user.IsAdmin, now)) return (Cancelled, "NotVisible", null);
-        try { return (null, "Send", ManualNotificationMailComposer.Compose(row.RecipientId, user.Email!, ev.Title, operation.Subject, operation.Body, forced)); }
+        try { return (null, "Send", ManualNotificationMailComposer.Compose(row.RecipientId, user.Email!, ev.Title, operation.Subject, operation.Body)); }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }
 

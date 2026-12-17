@@ -288,7 +288,7 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         // ---- Push配信の受付（WP25 PR⑤）：Activation が ON のときだけ、同じトランザクション内で Admission・Preparation・Delivery を作る（OFFなら何も作らない）。
         await ManualPushPlanner.AdmitAsync(db, operationId, recipients, input.PushMode, now, ct);
         // ---- メール配信の受付（T58 PR-3）：mail が true のときだけ、同じトランザクション内で Admission と宛先ごとの配信行を作る（応答には出さない）。
-        await ManualMailPlanner.AdmitAsync(db, operationId, recipients, input.Mail, input.PushMode == ManualNotificationRules.ModeForced, now, ct);
+        await ManualMailPlanner.AdmitAsync(db, operationId, recipients, input.Mail, now, ct);
         var admitted = (await ManualPushPlanner.AdmittedAsync(db, [operationId], ct)).Contains(operationId);
         return new(ManualNotificationStatus.Ok, recipients.Length, new ManualNotificationSent(operationId, recipients.Length, Iso(now), ManualNotificationRules.ModeWire(input.PushMode), admitted));
     }

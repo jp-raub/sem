@@ -104,9 +104,9 @@ static class ManualNotificationMailChecks
         var forcedBefore = await MailRows(h);
         var forced = await ca.Post(Url(E1), Body("強制", mail: true, mode: "force", reason: Reason));
         var forcedAdm = await h.Db(d => d.Set<ManualNotificationMailAdmission>().AsNoTracking().SingleAsync(a => a.OperationId == forced.Json().GetProperty("id").GetString()!));
-        Check(forced.Code == 200 && forcedAdm.Mode == "Forced" && await MailRows(h) == forcedBefore + 2, "強制送付＋mail:true：Admission は Forced。受け取りの設定を見ず、宛先の全員（2人）に配信行を作る");
+        Check(forced.Code == 200 && forced.Json().GetProperty("pushMode").GetString() == "force" && forcedAdm.Mode == "On" && await MailRows(h) == forcedBefore + 1 && await h.Db(d => d.Set<ManualNotificationMailAdmission>().CountAsync(a => a.Mode != "On")) == 0, "force＋mail:true：Push だけが強制で、メールは受け取りを有効にした1人にだけ（Admission は On。Forced を作らない）");
         var forcedNoMail = await ca.Post(Url(E1), Body("強制のみ", mode: "force", reason: Reason));
-        Check(forcedNoMail.Code == 200 && await Admissions(h) == 4 && await MailRows(h) == forcedBefore + 2, "強制Pushだけ（mail なし）はメールの行を作らない");
+        Check(forcedNoMail.Code == 200 && await Admissions(h) == 4 && await MailRows(h) == forcedBefore + 1, "強制Pushだけ（mail なし）はメールの行を作らない");
 
         // ---- 強制の流量（24時間に3回）は mail の有無・メールだけの送信で変わらない ----------------------------------------------------------
         var limitOne = await ca.Post(Url(E1), Body("強制3", mail: true, mode: "force", reason: Reason));

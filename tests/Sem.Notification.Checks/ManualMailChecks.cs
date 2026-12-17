@@ -60,10 +60,11 @@ static class ManualMailChecks
         await e.MailOptIn(a, false); await e.MailOptIn(dup, false);
         var r2 = await e.Send(mail: true);
         Check(r2.Status == ManualNotificationStatus.Ok && (await Admissions(e)).Count == 2 && (await Rows(e)).Count == 2, "受け取る人が0人でも Admission は作り、配信行は作らない（失敗にしない）");
-        // 強制送付：受け取りの設定を見ず、有効な宛先の全員に行を作る（Mode＝Forced）。
+        // 強制送付（pushMode=force）はメールに効かない（強制のメールは T59）：受け取りを有効にした人だけに行を作り、Admission は On のまま。
+        var before = (await Rows(e)).Count;
         var r3 = await e.Send(pushMode: ManualNotificationRules.ModeForced, forceReason: ReasonSentinel, mail: true);
-        var forced = (await Rows(e)).Where(x => x.RecipientId.Length > 0).ToList();
-        Check((await Admissions(e)).Single(x => x.OperationId == OpId(r3)).Mode == "Forced" && forced.Count == 2 + 3, "強制送付：Mode＝Forced。受け取りの設定を見ず有効な宛先の全員（3人）に配信行を作る");
+        var forcedRows = (await Rows(e)).Where(x => x.RecipientId.Length > 0).ToList();
+        Check((await Admissions(e)).Single(x => x.OperationId == OpId(r3)).Mode == "On" && forcedRows.Count == before && (await Admissions(e)).All(x => x.Mode == "On"), "強制送付＋mail:true：Admission は On のまま。受け取りを有効にした人がいなければ配信行は作らない（強制でも増えない）");
         // pushMode off でもメールだけは作れる（旧形式の「受信箱のみ」と組み合わせても矛盾しない）。
         await e.MailOptIn(a);
         var r4 = await e.Send(pushMode: ManualNotificationRules.ModeOff, mail: true);
@@ -111,33 +112,34 @@ static class ManualMailChecks
         Check(dropped, "配信行がある宛先行は外部キー（Restrict）で消せない");
     }
 
-    // ---- 強制送付（Q44=A） ----
+    // ---- 強制送付（pushMode=force）はメールに効かない（強制のメールと Q44=A の適用は T59） ----
     static async Task ForcedAsync()
     {
         await using var e = await Env.StartAsync();
         var no = (await e.SeedAttendee("no", device: false)).User; var yes = (await e.SeedAttendee("yes", device: false)).User;
         await e.MailOptIn(yes);
         var evAdmin = await e.SeedEventAdmin("eva");
-        var r = await e.Send(pushMode: ManualNotificationRules.ModeForced, forceReason: ReasonSentinel, mail: true, actor: evAdmin, body: "強制の本文");
+        var r = await e.Send(pushMode: ManualNotificationRules.ModeForced, forceReason: ReasonSentinel, mail: true, actor: evAdmin, body: "連絡の本文");
+        var rows0 = await Rows(e);
+        Check(rows0.Count == 1 && rows0[0].RecipientId == RecipientId(OpId(r), yes) && (await Admissions(e)).Single().Mode == "On", "force＋mail:true：メールは受け取りを有効にした人（1人）だけに受け付ける。Admission は On");
         var m = new FakeMailSender();
         await Cycle(e, m);
-        Check(m.Count == 2 && (await Rows(e)).All(x => x.Status == "Sent"), "強制送付：受け取りを有効にしていない人にも送る（担当管理者が送り、宛先は2人）");
-        var forcedBody = m.Calls.Single(x => x.To == Addr(no)).Body;
-        Check(forcedBody.Contains(ManualNotificationMailComposer.ForcedNotice) && !forcedBody.Contains("設定はいつでも変えられます"), "強制の本文には、受け取らない設定でも送っている旨を書く（通常の説明は書かない）");
-        Check(m.Calls.All(x => !(x.Subject + x.Body).Contains(ReasonSentinel)), "強制の理由はメールへ出さない");
-        // 強制した管理者が権限を失った後は、本人の設定を尊重する（受け取りが無効な人へは送らない）。
+        Check(m.Count == 1 && m.Calls.Single().To == Addr(yes), "受け取りを有効にしていない人（no）へは、強制送付でもメールを送らない");
+        var body = m.Calls.Single().Body;
+        Check(body.Contains("設定はいつでも変えられます") && !body.Contains("強制") && !body.Contains(ReasonSentinel) && !m.Calls.Single().Subject.Contains(ReasonSentinel), "本文に強制の注記・強制の理由を出さない（通常の説明のまま）");
+        // 受付後に受け取りを無効にすれば、強制でも送らない。
         var r2 = await e.Send(pushMode: ManualNotificationRules.ModeForced, forceReason: ReasonSentinel, mail: true, actor: evAdmin);
-        await e.Sql("DELETE FROM \"EventAdmins\" WHERE \"UserId\"={0}", evAdmin.Id);
+        await e.MailOptIn(yes, false);
         var m2 = new FakeMailSender();
         await Cycle(e, m2);
-        var rows = (await Rows(e)).Where(x => x.RecipientId == RecipientId(OpId(r2), no) || x.RecipientId == RecipientId(OpId(r2), yes)).ToDictionary(x => x.RecipientId);
-        Check(rows[RecipientId(OpId(r2), no)] is { Status: "Cancelled", Error: "OptedOut" } && rows[RecipientId(OpId(r2), yes)].Status == "Sent", "強制した管理者が送信時点で権限を失っていれば、受け取りを無効にした人へは送らない（有効な人へは送る）");
-        // 強制でない送信は、強制の注記を付けない。
-        var r3 = await e.Send(mail: true);
-        var m3 = new FakeMailSender();
-        await Cycle(e, m3);
-        Check(m3.Count == 1 && m3.Calls.Single().To == Addr(yes) && m3.Calls.Single().Body.Contains("設定はいつでも変えられます") && !m3.Calls.Single().Body.Contains(ManualNotificationMailComposer.ForcedNotice), "通常の送信は受け取りを有効にした人だけ。本文に設定の説明があり、強制の注記はない");
-        _ = r3;
+        Check(m2.Count == 0 && (await Rows(e)).Single(x => x.RecipientId == RecipientId(OpId(r2), yes)) is { Status: "Cancelled", Error: "OptedOut" }, "強制でも、送信時点で受け取りを無効にした人へは送らない");
+        // Forced の Admission が（手で）作られても、送信しない（このPRでは作る経路が無い。来ても安全側）。
+        await e.MailOptIn(yes);
+        var r4 = await e.Send(mail: true);
+        await e.Sql("UPDATE \"ManualNotificationMailAdmissions\" SET \"Mode\"='Forced' WHERE \"OperationId\"={0}", OpId(r4));
+        var m4 = new FakeMailSender();
+        await Cycle(e, m4);
+        Check(m4.Count == 0 && (await Rows(e)).Single(x => x.RecipientId == RecipientId(OpId(r4), yes)) is { Status: "Cancelled", Error: "Recipient" }, "Mode が On 以外の Admission の行は送らない（Forced を扱う経路は T59）");
     }
 
     // ---- 結果：再試行・期限・恒久失敗・未設定・lease切れ ----
@@ -241,7 +243,7 @@ static class ManualMailChecks
         var m = new FakeMailSender();
         await Cycle(e, m);
         var call = m.Calls.Single();
-        Check(call.Subject == "【SEM】件名" + Sentinel && call.Body.Contains("本文 " + Sentinel) && call.Body.Contains("合成イベント") && call.To == Addr(a), "件名・本文（Q43=A）・イベント名が載る");
+        Check(!call.Body.Contains("強制") && call.Subject == "【SEM】件名" + Sentinel && call.Body.Contains("本文 " + Sentinel) && call.Body.Contains("合成イベント") && call.To == Addr(a), "件名・本文（Q43=A）・イベント名が載る");
         Check(!call.Body.Contains(ReasonSentinel) && !call.Body.Contains(e.Admin.Id) && !call.Body.Contains("合成 admin") && !call.Body.Contains(OpId(r)) && !call.Body.Contains("mno:") && !call.Body.Contains(a.Id) && !call.Body.Contains("合成 sec") && !call.Subject.Contains(ReasonSentinel), "強制の理由・操作者・内部ID・宛先本人の氏名・IDは文面に含めない");
         Check(!call.Body.Replace("https://example.invalid/x", "").Contains("http"), "固定文にURL（SEMのアドレス）を含めない（管理者が書いた本文のURLだけがそのまま残る）");
         var stored = await e.Db(async d =>
@@ -258,9 +260,9 @@ static class ManualMailChecks
         Check(!System.Text.Json.JsonSerializer.Serialize(r.Sent).Contains("mail", StringComparison.OrdinalIgnoreCase) && !System.Text.Json.JsonSerializer.Serialize(r.Sent).Contains("example.invalid"), "送信の結果（応答の元）にメールの情報（宛先・人数）を含めない");
         // 文面の直接検査：件名に制御文字があれば例外（送信時は Failed＝Payload になる）。
         var threw = false;
-        try { ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "a\nb", "body", false); } catch (ArgumentException) { threw = true; }
+        try { ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "a\nb", "body"); } catch (ArgumentException) { threw = true; }
         Check(threw, "件名に改行があれば文面を作らない（ヘッダー注入の防止）");
-        Check(ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "s", "b", false).MessageId == ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "s", "b", true).MessageId, "Message-ID は配信行のIdだけで決まる（再試行・文面の違いで変わらない）");
+        Check(ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "s", "b").MessageId == ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "s", "b").MessageId, "Message-ID は配信行のIdだけで決まる（再試行・文面の違いで変わらない）");
     }
 
     // ---- 他の通知経路（Push・業務メール・開始通知・ロールバックの知らせ）への非影響 ----
