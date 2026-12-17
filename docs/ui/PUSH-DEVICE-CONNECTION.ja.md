@@ -225,3 +225,20 @@ manifest・iOSホーム画面、開始通知の予約・配信、実Push送信�
 ### 未接続・未実施
 
 manifest・iOSホーム画面、通知の中身（Pushはpayloadなし）は未接続。開始通知・開催／準備通知・任意通知のPush配信はサーバー側で接続済み（UIの文言は更新済み）だが、実Pushサービスへの送信は未確認。実機・公開環境・人の受入は未実施（ユーザー作業）。
+
+## 本人の購読端末の管理API（T40 PR-1）
+
+設計は `docs/runtime/DEVICE-PUSH-DESIGN.ja.md`。サーバーのみ（UI・テスト送信・migrationなし）。実認証モードだけ（`MapSemEventCreation` 経由）。通常セッションの本人だけ。管理者でも他人の端末は一覧・解除とも扱えない。パスキー再認証は求めない（確定回答 Q67＝A）。新しい経路は `PushDeviceEndpoints.cs`（`PushEndpoints.cs` の固定構成を変えない）。
+
+| 経路 | 内容 |
+|---|---|
+| `GET /api/ui/push/devices` | `{limit, devices:[{id, current, service, registeredAt, active}]}`。本人の行だけ。`no-store`。クエリ・本文は400 |
+| `POST /api/ui/push/devices/remove` | 本文 `{id}`（小文字・ハイフン付きのGuidだけ）。条件は Id と UserId の一致だけ。存在しない・他人・既に消えた Id でも常に同一の `{state:"unbound"}`（冪等） |
+| `POST /api/ui/push/devices/remove-others` | 本文 `{}` だけ。現在のセッション以外の本人の行（SessionHash なしを含む）を1トランザクションで削除し `{removed:件数}`。現在の端末の行は残す（確定回答 Q65＝A。現在の端末を含める選択肢は持たない） |
+
+- 項目：`current`＝行の SessionHash が現セッションと一致／`service`＝endpoint のホストから `fcm`・`mozilla`・`apple`（それ以外は `unknown`）／`registeredAt`＝本人の監査 `PushDeviceRegistered`・`PushDeviceRebound` の最新の時刻（UTC・秒。無ければ `null`で推測しない）／`active`＝SecurityStamp が現在値と一致しセッションが失効していない（`false` の行には通知が届かない）。並びは current が先頭、次に registeredAt の新しい順（null は最後）、同じなら Id。
+- 出さないもの：endpoint・p256dh・auth・SessionHash・SecurityStamp。応答・監査・ログへも出さない。
+- 境界・順序は既存の登録系と同じ（クエリ → 4KiB・Origin・CSRF → セッション → ユーザー別の流量 → 入力検査 → BEGIN IMMEDIATE の書込み）。流量は `EventAdminOptions` の `PushDeviceListUserPermitLimit`・`PushDeviceRemoveUserPermitLimit`・`PushDeviceRemoveOthersUserPermitLimit`（各30回/分・暫定値・互いに別の枠）。
+- 監査：削除した行ごとに `PushDeviceRemoved`（`ActorId`＝本人・`EntityId`＝端末Id・Detail なし）。削除しなかった呼び出しは何も書かない。
+- 解除は `PushDevices` と `Audits` だけを変える。配信の表は変えないので、他の通知の重複抑止・試行回数・保持日数には影響しない。解除した端末へ予約済みの配信は、送信直前の再確認で止まる（既存の動作）。
+- 検査：`tests/Sem.Push.Checks/PushChecks.Devices.cs`。静的検査は `scripts/authentication-source-checks.py`。

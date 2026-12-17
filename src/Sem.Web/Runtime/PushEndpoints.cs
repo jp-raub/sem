@@ -69,15 +69,15 @@ public static class PushEndpoints
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
     }
 
-    static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
+    internal static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 
-    static bool UserAllowed(HttpContext c, AccountPasskeySession s, string kind, Func<EventAdminOptions, int> limit)
+    internal static bool UserAllowed(HttpContext c, AccountPasskeySession s, string kind, Func<EventAdminOptions, int> limit)
     {
         var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
         return c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("push-" + kind + ":" + s.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), limit(o), o.Window);
     }
 
-    static async Task WriteInvalid(HttpContext c, string code)
+    internal static async Task WriteInvalid(HttpContext c, string code)
     {
         c.Response.StatusCode = StatusCodes.Status400BadRequest;
         await c.Response.WriteAsJsonAsync(new { error = JsonPostBoundary.InvalidInput, code }, c.RequestAborted);
@@ -97,7 +97,7 @@ public static class PushEndpoints
     }
 
     // 共通の流れ：クエリ → 境界 → セッション → 流量 → 入力検査。検査に通った入力だけを run へ渡す。
-    static async Task Post<T>(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, string kind, Func<EventAdminOptions, int> limit,
+    internal static async Task Post<T>(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, string kind, Func<EventAdminOptions, int> limit,
         Func<JsonElement, T> parse, Func<AccountPasskeySession, T, Task> run)
     {
         c.Response.Headers.CacheControl = "no-store";

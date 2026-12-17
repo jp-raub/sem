@@ -68,6 +68,12 @@ public sealed class EventAdminOptions
     public int PushUnregisterUserPermitLimit { get; set; } = 30;
     /// <summary>Push購読の切り離し（release）（WP24 PR②）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int PushReleaseUserPermitLimit { get; set; } = 30;
+    /// <summary>本人の購読端末の一覧（T40 PR-1）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushDeviceListUserPermitLimit { get; set; } = 30;
+    /// <summary>本人の購読端末の個別解除（T40 PR-1）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushDeviceRemoveUserPermitLimit { get; set; } = 30;
+    /// <summary>本人の「ほかの端末をすべて解除」（T40 PR-1）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
+    public int PushDeviceRemoveOthersUserPermitLimit { get; set; } = 30;
     /// <summary>本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int PushStartSaveUserPermitLimit { get; set; } = 60;
     /// <summary>管理者の任意通知の送信（WP25 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
@@ -215,6 +221,8 @@ public static class EventCreationEndpoints
         app.MapSemInvitationLinks();
         // Push購読の登録・状態確認・設定取得（WP24 PR①）。同じ登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemPush();
+        // 本人の購読端末の一覧・個別解除・ほかの端末の一括解除（T40 PR-1）。同じ登録に載せる（実認証モードだけ）。
+        app.MapSemPushDevices();
         // 本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemStartNotifications();
         // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）の保存。同じ登録に載せる（実認証モードだけ）。
