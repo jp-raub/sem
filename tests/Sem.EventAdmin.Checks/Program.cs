@@ -65,6 +65,7 @@ await InvitationRevokeChecks.RunAsync();
 await InvitationLinkChecks.RunAsync();
 await ManualNotificationChecks.RunAsync();
 await ManualPushModeChecks.RunAsync(); // 通知ごとのPush指定・強制送信（pushMode／forceReason）
+await ManualNotificationMailChecks.RunAsync(); // 任意通知のメール送付の受付（T58 PR-3。mail・冪等・Admission・配信行・書く表の限定・巻き戻し）
 await EventPushRuleChecks.RunAsync();
 await ManualPushActivationChecks.RunAsync();
 await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
