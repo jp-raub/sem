@@ -76,6 +76,11 @@ public static class EventAuditReader
         ["SiteSettingsUpdated"] = "サイト設定の変更",
         ["DeliveryRetentionChanged"] = "送信記録の保持日数の変更",
         ["DailyDigestHourChanged"] = "日次ダイジェストの送信時刻の変更",
+        // メール文面（メール文面サービスの定数と同じ文字列。サービスは直接参照しない）
+        ["MailTemplateUpdated"] = "メール文面の変更",
+        ["MailTemplateReset"] = "メール文面を既定に戻す",
+        ["MailTemplateSettingsUpdated"] = "メール文面の共通項目の変更",
+        ["MailTemplateSettingsReset"] = "メール文面の共通項目を既定に戻す",
     };
 
     public static string ActionLabel(string action) => ActionLabels.GetValueOrDefault(action, OtherAction);

@@ -1,0 +1,373 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Sem.Authentication;
+using Sem.Web.Core;
+using Sem.Web.Data;
+using Sem.Web.Runtime.PushDelivery;
+namespace Sem.Web.Runtime;
+
+/// <summary>メール文面（業務通知8種）の画面用の名前。コード定数（migrationなし）。</summary>
+public static class MailTemplateLabels
+{
+    public const string Group = "business";
+
+    static readonly Dictionary<string, string> Kinds = new(StringComparer.Ordinal)
+    {
+        [MailTemplateCatalog.RegistrationAccepted] = "演奏登録の受付", [MailTemplateCatalog.RegistrationReleased] = "演奏登録の解除",
+        [MailTemplateCatalog.ProxyRegister] = "代理による演奏登録", [MailTemplateCatalog.ProxyAnswers] = "代理による回答の更新",
+        [MailTemplateCatalog.DigestDaily] = "日次ダイジェスト", [MailTemplateCatalog.EventOpening] = "開催通知",
+        [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知"
+    };
+
+    static readonly Dictionary<string, string> Items = new(StringComparer.Ordinal)
+    {
+        ["service_name"] = "サービス名", ["signature"] = "署名", ["event_title"] = "イベント名", ["event_when_line"] = "開催日時の行", ["songs_block"] = "曲とパートの一覧",
+        ["reason_block"] = "理由", ["actor_name"] = "操作した管理者の名前", ["kind_label"] = "操作の種類", ["done_line"] = "操作日時の行", ["part_title"] = "曲・パート名",
+        ["at_label"] = "日時の見出し", ["at_when"] = "日時", ["digest_date"] = "対象日（年月日・曜日）", ["digest_day"] = "対象日（月日）", ["digest_lines"] = "イベントごとの件数",
+        ["digest_total"] = "合計"
+    };
+
+    public static string Kind(string id) => Kinds.GetValueOrDefault(id, "メール文面");
+    public static string Item(string name) => Items.GetValueOrDefault(name, name);
+}
+
+/// <summary>保存時の試し展開・見本表示に使う合成の見本値（実在の利用者・イベントのデータは使わない）。</summary>
+public static class MailTemplateSamples
+{
+    static readonly Dictionary<string, string> Values = new(StringComparer.Ordinal)
+    {
+        ["service_name"] = "SEM", ["signature"] = "", ["event_title"] = "秋のセッション", ["event_when_line"] = "開催日時：2026年11月3日（火）19:00（日本時間）\n",
+        ["songs_block"] = "\n登録した曲とパート：\n・見本の曲／ギター\n", ["reason_block"] = "\n解除の理由：\n見本の理由\n", ["actor_name"] = "見本の管理者",
+        ["kind_label"] = "代理による演奏登録", ["done_line"] = "操作日時：2026年11月1日（日）12:00（日本時間）\n", ["part_title"] = "見本の曲", ["at_label"] = "開催日時：",
+        ["at_when"] = "2026年11月3日（火）19:00（日本時間）", ["digest_date"] = "2026年11月1日（日）", ["digest_day"] = "11月1日",
+        ["digest_lines"] = "■ 秋のセッション\n  登録 2件・解除 1件\n", ["digest_total"] = "登録 2件・解除 1件"
+    };
+
+    public static Dictionary<string, string> For(string kindId)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (MailTemplateCatalog.Find(kindId) is { } def)
+            foreach (var name in def.Items.Keys) result[name] = Values.GetValueOrDefault(name, "見本");
+        return result;
+    }
+}
+
+public sealed class MailTemplateInputException(string code) : Exception(code) { public string Code { get; } = code; }
+
+public sealed record MailTemplateSaveInput(string OperationId, long ExpectedVersion, string Subject, string Body);
+public sealed record MailTemplateResetInput(string OperationId, long ExpectedVersion);
+public sealed record MailTemplateCommonInput(string OperationId, long ExpectedVersion, string ServiceName, string Signature);
+
+/// <summary>1種類の現在の文面（行なし・NULLは既定）。<c>Valid</c>＝保存済みの文面が今のカタログで検証を通るか。</summary>
+public sealed record MailTemplateKindView(MailTemplateDefinition Definition, bool Customized, long Version, long? UpdatedAt, bool Valid, string Subject, string Body);
+public sealed record MailTemplateCommonView(string ServiceName, string Signature, long Version, long? UpdatedAt);
+public sealed record MailTemplateList(IReadOnlyList<MailTemplateKindView> Items, MailTemplateCommonView Common);
+public sealed record MailTemplateResult<T>(EventAdminStatus Status, T? View = default, string? Code = null, long CurrentVersion = 0, bool Replayed = false);
+
+/// <summary>
+/// メール文面の保存API（T30 ③-3）の入力検査。余分・重複・欠落・型違いは固定語 <c>body</c>。入力値は応答・ログへ含めない。
+/// テンプレートは <see cref="MailTemplateRenderer.Validate"/> と合成見本値での試し展開を通し、URL（Q38=A）は保存時に拒否する。
+/// </summary>
+public static class MailTemplateEditRules
+{
+    public const int ServiceNameMax = 30, SignatureMax = 200;
+    public const string UrlError = "url-not-allowed";
+    static readonly string[] SaveFields = ["operationId", "expectedVersion", "subject", "body"], ResetFields = ["operationId", "expectedVersion"],
+        CommonFields = ["operationId", "expectedVersion", "serviceName", "signature"];
+
+    // http(s)／ftp／file／javascript／vbscript／data／mailto／blob の「名前:」、"://" を含む形、"www."、パスつきのホスト名（example.com/…）。大文字小文字・全角・ゼロ幅文字・空白の挿入は正規化して見る。
+    static readonly Regex Scheme = new(@"(?<![a-z0-9])(https?|ftps?|sftp|file|javascript|vbscript|data|mailto|blob)\s*:", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    static readonly Regex Www = new(@"(?<![a-z0-9])www\s*\.", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    static readonly Regex HostPath = new(@"(?<![a-z0-9@._-])[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,}/", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>URL（リンクになり得る記述）を含むか。</summary>
+    public static bool ContainsUrl(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        foreach (var c in text.Normalize(NormalizationForm.FormKC))
+        {
+            var category = char.GetUnicodeCategory(c);
+            if (category is UnicodeCategory.Format or UnicodeCategory.Control && c is not ('\n' or '\r' or '\t')) continue; // ゼロ幅文字などの挿入で回避させない
+            sb.Append(char.ToLowerInvariant(c));
+        }
+        var s = sb.ToString();
+        return s.Contains("://", StringComparison.Ordinal) || Scheme.IsMatch(s) || Www.IsMatch(s) || HostPath.IsMatch(s);
+    }
+
+    /// <summary>テンプレートの検査（原因コードの配列。空＝保存できる）。<paramref name="body"/> は LF 正規化済みであること。</summary>
+    public static IReadOnlyList<string> CheckTemplate(string kindId, string subject, string body)
+    {
+        var errors = MailTemplateRenderer.Validate(kindId, subject, body).ToList();
+        if (ContainsUrl(subject) || ContainsUrl(body)) errors.Add(UrlError);
+        if (errors.Count == 0)
+        {
+            var r = MailTemplateRenderer.Render(kindId, subject, body, MailTemplateSamples.For(kindId));
+            if (!r.Ok) errors.AddRange(r.Errors);
+        }
+        return errors.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    public static string NormalizeLf(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n');
+
+    static JsonProperty[] Properties(JsonElement root, string[] fields)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new MailTemplateInputException("body");
+        var properties = root.EnumerateObject().ToArray();
+        if (properties.Length != fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != fields.Length || !fields.All(f => properties.Any(p => p.Name == f)))
+            throw new MailTemplateInputException("body");
+        return properties;
+    }
+
+    static (string Op, long Expected) Header(JsonProperty[] properties)
+    {
+        var op = properties.Single(p => p.Name == "operationId").Value;
+        if (op.ValueKind != JsonValueKind.String || op.GetString() is not { Length: 36 } opText || !Guid.TryParseExact(opText, "D", out var guid) || guid == Guid.Empty) throw new MailTemplateInputException("operationId");
+        var version = properties.Single(p => p.Name == "expectedVersion").Value;
+        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt64(out var expected) || expected is < 0 or > (1L << 53)) throw new MailTemplateInputException("expectedVersion");
+        return (guid.ToString("D"), expected);
+    }
+
+    static string Text(JsonProperty[] properties, string name, string code)
+    {
+        var value = properties.Single(p => p.Name == name).Value;
+        if (value.ValueKind != JsonValueKind.String) throw new MailTemplateInputException(code);
+        try { return value.GetString()!; }
+        catch (InvalidOperationException) { throw new MailTemplateInputException("body"); } // 変換できない文字列（孤立サロゲート等）
+    }
+
+    /// <summary>形だけの検査（テンプレートの中身は <see cref="CheckTemplate"/>）。本文は LF に正規化する。</summary>
+    public static MailTemplateSaveInput ParseSave(JsonElement root)
+    {
+        var p = Properties(root, SaveFields);
+        var (op, expected) = Header(p);
+        return new(op, expected, Text(p, "subject", "body"), NormalizeLf(Text(p, "body", "body")));
+    }
+
+    public static MailTemplateResetInput ParseReset(JsonElement root)
+    {
+        var (op, expected) = Header(Properties(root, ResetFields));
+        return new(op, expected);
+    }
+
+    public static MailTemplateCommonInput ParseCommon(JsonElement root)
+    {
+        var p = Properties(root, CommonFields);
+        var (op, expected) = Header(p);
+        var name = Text(p, "serviceName", "serviceName").Trim();
+        var signature = NormalizeLf(Text(p, "signature", "signature"));
+        // 送信側（MailTemplateCommon.From）の規則と同じ：外れた値は送信時に既定へ戻されるため、保存の時点で拒否する。
+        if (name.Length is 0 or > ServiceNameMax || !SiteSettingsEditRules.Clean(name) || name.Contains("{{", StringComparison.Ordinal) || name.Contains("}}", StringComparison.Ordinal) || ContainsUrl(name)) throw new MailTemplateInputException("serviceName");
+        if (signature.Length > SignatureMax || signature.Any(c => (char.IsControl(c) && c != '\n') || c is '\u2028' or '\u2029') || signature.Contains("{{", StringComparison.Ordinal) || signature.Contains("}}", StringComparison.Ordinal) || ContainsUrl(signature))
+            throw new MailTemplateInputException("signature");
+        return new(op, expected, name, signature);
+    }
+}
+
+/// <summary>
+/// 全体管理者によるメール文面（<c>MailTemplates</c>）と共通項目（<c>MailTemplateSettings</c>）の読取・保存・既定へ戻す（T30 ③-3。UIは未接続）。
+/// この2表を書く経路はこのサービスだけ。権限は毎回DBで確認し、書込みは BEGIN IMMEDIATE の1トランザクション：操作者の再確認 → 冪等照合（<c>mtp:</c>）→ 版の照合 → 版つき条件付きUPDATE（行数確認）／INSERT → 監査 → コミット。
+/// 「既定に戻す」は行を消さず件名・本文を NULL にして版を+1する（ABA対策）。変化が無いときは何も書かず監査もしない。
+/// 監査は操作の事実と短い要約（種類・版・文字数・内容のSHA-256先頭12字）だけで、件名・本文・署名・サービス名の文字は書かない。
+/// </summary>
+public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvider clock)
+{
+    public const string UpdatedAction = "MailTemplateUpdated", ResetAction = "MailTemplateReset", CommonUpdatedAction = "MailTemplateSettingsUpdated", CommonResetAction = "MailTemplateSettingsReset",
+        EntityPrefix = "mail-template:", CommonEntity = "mail-template:common";
+    const string KeyPrefix = "mtp:";
+
+    sealed class Abort(EventAdminStatus status, string? code = null, long currentVersion = 0) : Exception { public EventAdminStatus Status { get; } = status; public string? Code { get; } = code; public long CurrentVersion { get; } = currentVersion; }
+
+    static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
+    static string Short(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..12];
+
+    async Task<EventAdminStatus> AdminCoreAsync(AccountPasskeySession s, CancellationToken ct)
+    {
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
+            .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);
+        if (user is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct)) return EventAdminStatus.Unauthorized;
+        return user.IsAdmin ? EventAdminStatus.Ok : EventAdminStatus.Forbidden;
+    }
+
+    static MailTemplateKindView KindView(MailTemplateDefinition def, string? subject, string? body, long? version, long? updatedAt)
+    {
+        var customized = subject is not null && body is not null;
+        var valid = !customized || MailTemplateRenderer.Validate(def.Id, subject!, body!).Count == 0;
+        return new(def, customized, version ?? 0, updatedAt, valid, customized ? subject! : def.DefaultSubject, customized ? body! : def.DefaultBody);
+    }
+
+    async Task<MailTemplateKindView> KindAsync(MailTemplateDefinition def, CancellationToken ct)
+    {
+        var row = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => new { x.SubjectTemplate, x.BodyTemplate, x.Version, x.UpdatedAt }).SingleOrDefaultAsync(ct);
+        return row is null ? KindView(def, null, null, null, null) : KindView(def, row.SubjectTemplate, row.BodyTemplate, row.Version, row.UpdatedAt);
+    }
+
+    async Task<MailTemplateCommonView> CommonViewAsync(CancellationToken ct)
+    {
+        var row = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.ServiceName, x.Signature, x.Version, x.UpdatedAt }).SingleOrDefaultAsync(ct);
+        return row is null ? new("SEM", "", 0, null) : new(row.ServiceName, row.Signature, row.Version, row.UpdatedAt);
+    }
+
+    async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> body, T failed, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var result = await body(ct);
+            await snapshot.CommitAsync(ct);
+            return result;
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return failed; }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    /// <summary>入力検査の前に呼ぶ権限確認（401／403の優先のため）。</summary>
+    public Task<EventAdminStatus> AuthorizeAsync(AccountPasskeySession s, CancellationToken ct) => ReadAsync(c => AdminCoreAsync(s, c), EventAdminStatus.Failed, ct);
+
+    public Task<MailTemplateResult<MailTemplateList>> ListAsync(AccountPasskeySession s, CancellationToken ct) => ReadAsync(async c =>
+    {
+        var auth = await AdminCoreAsync(s, c);
+        if (auth != EventAdminStatus.Ok) return new MailTemplateResult<MailTemplateList>(auth);
+        var rows = (await db.MailTemplates.AsNoTracking().Select(x => new { x.KindId, x.SubjectTemplate, x.BodyTemplate, x.Version, x.UpdatedAt }).ToListAsync(c)).ToDictionary(x => x.KindId, StringComparer.Ordinal);
+        var items = MailTemplateCatalog.Editable.Select(d => rows.TryGetValue(d.Id, out var r) ? KindView(d, r.SubjectTemplate, r.BodyTemplate, r.Version, r.UpdatedAt) : KindView(d, null, null, null, null)).ToArray();
+        return new(EventAdminStatus.Ok, new MailTemplateList(items, await CommonViewAsync(c)));
+    }, new MailTemplateResult<MailTemplateList>(EventAdminStatus.Failed), ct);
+
+    public Task<MailTemplateResult<MailTemplateKindView>> GetAsync(AccountPasskeySession s, MailTemplateDefinition def, CancellationToken ct) => ReadAsync(async c =>
+    {
+        var auth = await AdminCoreAsync(s, c);
+        return auth != EventAdminStatus.Ok ? new MailTemplateResult<MailTemplateKindView>(auth) : new(EventAdminStatus.Ok, await KindAsync(def, c));
+    }, new MailTemplateResult<MailTemplateKindView>(EventAdminStatus.Failed), ct);
+
+    public Task<MailTemplateResult<MailTemplateKindView>> SaveAsync(AccountPasskeySession s, MailTemplateDefinition def, MailTemplateSaveInput input, CancellationToken ct)
+        => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "save", def.Id, input.ExpectedVersion, input.Subject, input.Body }), () => KindAsync(def, ct),
+            async key =>
+            {
+                var cur = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => (long?)x.Version).SingleOrDefaultAsync(ct);
+                if ((cur ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", cur ?? 0);
+                var now = clock.GetUtcNow().ToUnixTimeSeconds();
+                var writes = 1;
+                if (cur is null)
+                {
+                    db.MailTemplates.Add(new MailTemplate { KindId = def.Id, SubjectTemplate = input.Subject, BodyTemplate = input.Body, Version = 1, UpdatedAt = now, UpdatedBy = s.UserId });
+                    writes++;
+                }
+                else
+                {
+                    var expected = input.ExpectedVersion; var next = expected + 1; var subject = input.Subject; var body = input.Body; var user = s.UserId;
+                    var changed = await db.MailTemplates.Where(x => x.KindId == def.Id && x.Version == expected)
+                        .ExecuteUpdateAsync(u => u.SetProperty(x => x.SubjectTemplate, subject).SetProperty(x => x.BodyTemplate, body).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
+                    if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => x.Version).SingleOrDefaultAsync(ct));
+                }
+                var detail = "種類：" + MailTemplateLabels.Kind(def.Id) + "／版 " + (cur ?? 0) + "→" + (input.ExpectedVersion + 1) + "／件名 " + input.Subject.Length + "字・本文 " + input.Body.Length + "字／内容 " + Short(JsonSerializer.Serialize(new[] { input.Subject, input.Body }));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = UpdatedAction, EntityId = EntityPrefix + def.Id, Detail = detail, At = now });
+                if (await db.SaveChangesAsync(ct) != writes) throw new Abort(EventAdminStatus.Failed);
+            }, ct);
+
+    public Task<MailTemplateResult<MailTemplateKindView>> ResetAsync(AccountPasskeySession s, MailTemplateDefinition def, MailTemplateResetInput input, CancellationToken ct)
+        => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "reset", def.Id, input.ExpectedVersion }), () => KindAsync(def, ct),
+            async key =>
+            {
+                var row = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => new { x.Version, Custom = x.SubjectTemplate != null && x.BodyTemplate != null }).SingleOrDefaultAsync(ct);
+                if ((row?.Version ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", row?.Version ?? 0);
+                if (row is not { Custom: true }) return; // 変化が無い：何も書かず監査もしない
+                var now = clock.GetUtcNow().ToUnixTimeSeconds();
+                var expected = input.ExpectedVersion; var next = expected + 1; var user = s.UserId;
+                var changed = await db.MailTemplates.Where(x => x.KindId == def.Id && x.Version == expected)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.SubjectTemplate, (string?)null).SetProperty(x => x.BodyTemplate, (string?)null).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
+                if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => x.Version).SingleOrDefaultAsync(ct));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = ResetAction, EntityId = EntityPrefix + def.Id, Detail = "種類：" + MailTemplateLabels.Kind(def.Id) + "／版 " + expected + "→" + next + "／既定に戻した", At = now });
+                if (await db.SaveChangesAsync(ct) != 1) throw new Abort(EventAdminStatus.Failed);
+            }, ct);
+
+    public Task<MailTemplateResult<MailTemplateCommonView>> SaveCommonAsync(AccountPasskeySession s, MailTemplateCommonInput input, CancellationToken ct)
+        => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "common", input.ExpectedVersion, input.ServiceName, input.Signature }), () => CommonViewAsync(ct),
+            async key =>
+            {
+                var cur = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => (long?)x.Version).SingleOrDefaultAsync(ct);
+                if ((cur ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", cur ?? 0);
+                var now = clock.GetUtcNow().ToUnixTimeSeconds();
+                var writes = 1;
+                if (cur is null)
+                {
+                    db.MailTemplateSettings.Add(new MailTemplateSettings { Id = 1, ServiceName = input.ServiceName, Signature = input.Signature, Version = 1, UpdatedAt = now, UpdatedBy = s.UserId });
+                    writes++;
+                }
+                else
+                {
+                    var expected = input.ExpectedVersion; var next = expected + 1; var name = input.ServiceName; var signature = input.Signature; var user = s.UserId;
+                    var changed = await db.MailTemplateSettings.Where(x => x.Id == 1 && x.Version == expected)
+                        .ExecuteUpdateAsync(u => u.SetProperty(x => x.ServiceName, name).SetProperty(x => x.Signature, signature).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
+                    if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Version).SingleOrDefaultAsync(ct));
+                }
+                var detail = "共通項目／版 " + (cur ?? 0) + "→" + (input.ExpectedVersion + 1) + "／サービス名 " + input.ServiceName.Length + "字・署名 " + input.Signature.Length + "字／内容 " + Short(JsonSerializer.Serialize(new[] { input.ServiceName, input.Signature }));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonUpdatedAction, EntityId = CommonEntity, Detail = detail, At = now });
+                if (await db.SaveChangesAsync(ct) != writes) throw new Abort(EventAdminStatus.Failed);
+            }, ct);
+
+    public Task<MailTemplateResult<MailTemplateCommonView>> ResetCommonAsync(AccountPasskeySession s, MailTemplateResetInput input, CancellationToken ct)
+        => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "common-reset", input.ExpectedVersion }), () => CommonViewAsync(ct),
+            async key =>
+            {
+                var row = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Version, x.ServiceName, x.Signature }).SingleOrDefaultAsync(ct);
+                if ((row?.Version ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", row?.Version ?? 0);
+                if (row is null || row.ServiceName == "SEM" && row.Signature.Length == 0) return; // 変化が無い：何も書かず監査もしない
+                var now = clock.GetUtcNow().ToUnixTimeSeconds();
+                var expected = input.ExpectedVersion; var next = expected + 1; var user = s.UserId;
+                var changed = await db.MailTemplateSettings.Where(x => x.Id == 1 && x.Version == expected)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.ServiceName, "SEM").SetProperty(x => x.Signature, "").SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
+                if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Version).SingleOrDefaultAsync(ct));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonResetAction, EntityId = CommonEntity, Detail = "共通項目／版 " + expected + "→" + next + "／既定に戻した", At = now });
+                if (await db.SaveChangesAsync(ct) != 1) throw new Abort(EventAdminStatus.Failed);
+            }, ct);
+
+    async Task<MailTemplateResult<T>> TxAsync<T>(AccountPasskeySession s, string operationId, string canonical, Func<Task<T>> view, Func<string, Task> write, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            // deferred:false = BEGIN IMMEDIATE。書込み側を直列化し、版の照合と更新の間に他の保存が割り込まない。
+            using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
+            try
+            {
+                var auth = await AdminCoreAsync(s, ct);
+                if (auth != EventAdminStatus.Ok) throw new Abort(auth);
+                // 冪等再送：同じ（操作者, operationId）の記録があれば、要求の正規形が一致するときだけ現在の状態を返す。
+                var prefix = KeyPrefix + H(s.UserId + "|" + operationId) + ":";
+                var key = prefix + H(canonical);
+                var upper = prefix[..^1] + ";"; // ':'の次の文字。BINARY照合の範囲検索で主キー索引を使う。
+                var previous = await db.Audits.AsNoTracking().Where(a => a.Id.CompareTo(prefix) >= 0 && a.Id.CompareTo(upper) < 0).Select(a => a.Id).ToListAsync(ct);
+                previous = previous.Where(a => a.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                bool replayed = false;
+                if (previous.Count > 0)
+                {
+                    if (!previous.Contains(key)) throw new Abort(EventAdminStatus.Conflict, "operationId");
+                    replayed = true;
+                }
+                else
+                {
+                    await write(key);
+                    db.ChangeTracker.Clear();
+                }
+                var result = new MailTemplateResult<T>(EventAdminStatus.Ok, await view(), Replayed: replayed);
+                await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch (Abort abort) { await transaction.RollbackAsync(ct); return new(abort.Status, Code: abort.Code, CurrentVersion: abort.CurrentVersion); }
+            catch (Exception e) when (e is DbUpdateException or SqliteException or InvalidOperationException)
+            {
+                // 失敗の詳細（SQL・値）は返さず記録もしない。全体を巻き戻す。
+                await transaction.RollbackAsync(ct);
+                return new(EventAdminStatus.Failed);
+            }
+        }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+}

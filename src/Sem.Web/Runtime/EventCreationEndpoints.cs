@@ -48,6 +48,8 @@ public sealed class EventAdminOptions
     public int AdminRoleUserPermitLimit { get; set; } = 10;
     /// <summary>サイト設定の保存（WP22 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int SiteSettingsUserPermitLimit { get; set; } = 30;
+    /// <summary>メール文面・共通項目の保存と既定へ戻す（T30 ③-3）：ユーザー別の1窓あたりの回数（暫定値。保存と既定へ戻すで同じ枠を共有する）。</summary>
+    public int MailTemplateSaveUserPermitLimit { get; set; } = 10;
     /// <summary>テーマの保存（WP22 PR⑤）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int ThemeSaveUserPermitLimit { get; set; } = 30;
     /// <summary>招待依頼の送信（WP23 PR①）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
@@ -149,6 +151,7 @@ public static class EventCreationEndpoints
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<AdminRoleEditService>();
         services.AddScoped<SiteSettingsEditService>();
+        services.AddScoped<MailTemplateEditService>();
         services.AddScoped<ThemeEditService>();
         services.AddScoped<InvitationRequestService>();
         services.AddScoped<InvitationIssueService>();
@@ -205,6 +208,8 @@ public static class EventCreationEndpoints
         app.MapSemAdminRoles();
         // サイト設定（サイト名・説明）の読取・保存（WP22 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemSiteSettings();
+        // メール文面（業務通知8種）と共通項目の読取・保存・既定へ戻す（T30 ③-3）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        app.MapSemMailTemplates();
         // 任意通知のPush全体スイッチ（WP25 PR⑩）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemManualPushActivation();
         // 日次バックアップの実行時刻設定（PR3）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
