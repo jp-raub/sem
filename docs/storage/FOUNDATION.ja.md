@@ -212,3 +212,18 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 作る側：`EventRollbackRunner`（Sem.Hosting）が、ロールバックの実行トランザクションの中の SAVEPOINT で、受信箱・強制Push（`EventRollbackNotice`）と一緒にこの表の行を作る。知らせの作成だけが失敗したら SAVEPOINT へ戻し、実行は成功のまま `NotificationState`＝`Unconnected`・`NoticeState`＝`Pending` を残す（送られていない）。送る側は `NotificationWorker.RollbackMail.cs`（本人のオプトアウト・全体スイッチを見ない強制）。
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、1表と索引4件だけの追加、各CHECK・一意索引・FK・Restrict、宛先・本文の列を持たないこと）、`scripts/storage-source-checks.py`、`tests/Sem.Notification.Checks`・`tests/Sem.EventAdmin.Checks`・`tests/Sem.Hosting.Checks`（宛先・強制・重複防止・再試行と期限・復元での取消・保持日数削除・本文）。実DBへの適用・実メール・実Pushの送信は未実施。
+
+## メール文面テンプレートの保存表（migration `AddMailTemplates`。T30 第3段 ③-1）
+
+有効migrationは**55件**。この変更は**表の追加だけ**で、既存の表・列・行・索引・CHECK・FKは変更しない（既存DBへ行も作らない。行なし＝既定文面・サービス名 SEM・署名なし）。設計は [MAIL-TEMPLATE-STORAGE-DESIGN.ja.md](../runtime/MAIL-TEMPLATE-STORAGE-DESIGN.ja.md) 1章（利用者回答 Q37=B）。`model-provenance.json` の `postBaselineChanges` に差分を記録した（変更したモデルファイルは `Models/Core/CoreModels.cs`・`Data/ApplicationDbContext.cs`。モデルは `models` 一覧へ2件を追記）。分類台帳へは `manual` で足した（利用者回答 Q29=A。`autoCandidate` なし。`auto` へ上げる別承認は未実施）。この段は保存モデルだけで、読み書きするコード（Store・API・送信ワーカーの読み出し）は後続の段（③-2・③-3）。
+
+| 追加 | 内容 |
+| --- | --- |
+| `MailTemplates` | 業務通知の文面テンプレート。種類IDごとに1行・履歴なし。主キー `KindId`（最大64。CHECK は**形式のみ**：先頭 a-z・`a-z0-9._` のみ。許可リストはコードの `MailTemplateCatalog`）。`SubjectTemplate`・`BodyTemplate`（両方NULL＝既定文面。片方だけは不可。件名1〜120字・本文1〜4000字）、`Version`（楽観排他の同時実行トークン。1以上）、`UpdatedAt`（0以上）、`UpdatedBy`（AspNetUsers へ Restrict）。「既定に戻す」は行を消さず件名・本文を NULL にして版を+1する（削除すると版が0へ戻り、古い版での保存が他人の内容を黙って上書きするため） |
+| `MailTemplateSettings` | 文面の共通項目。`Id`＝1の唯一の行（CHECK）。`ServiceName`（既定 `SEM`・1〜30字）、`Signature`（既定 空・200字以内）、`Version`・`UpdatedAt`・`UpdatedBy`（同上） |
+
+- 索引：`IX_MailTemplates_UpdatedBy`・`IX_MailTemplateSettings_UpdatedBy`（FK。EF が作る）。
+- 削除：FK はすべて Restrict（Cascade／SetNull なし）。送信記録ではなく設定なので、保持日数による削除の対象にしない（`NotificationWorker.Retention.cs` の「消さないもの」に注記した）。
+- 分類：`EventSnapshotCatalog.Excluded` へ2表を `Site`（サイト全体の設定）として足し、イベント単位のスナップショットの対象外にした。`BackupRestorer` は変更しない（DB全体を置き換えるので新表も一緒に戻り、文面の表は送信待ちを持たない）。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存schema・行・FKの不変、2表と索引2件だけの追加、KindId形式・件名と本文のNULLの対・長さ・版のCHECK、主キー・重複拒否、FK・Restrict、共通項目の既定値と Id=1、既定に戻す＝NULL化＋版+1の表現）、`scripts/storage-source-checks.py`（Up／Downの内容）、`tests/Sem.Hosting.Checks`（分類の網羅）。実DBへの適用は未実施（manual のため運用者が手動で行う）。

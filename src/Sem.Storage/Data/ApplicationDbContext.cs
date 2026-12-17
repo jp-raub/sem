@@ -36,6 +36,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
+    public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
+    public DbSet<MailTemplateSettings> MailTemplateSettings => Set<MailTemplateSettings>();
     public DbSet<MailSettingsRevision> MailSettingsRevisions => Set<MailSettingsRevision>();
     public DbSet<MailSettingsState> MailSettingsStates => Set<MailSettingsState>();
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
@@ -466,6 +468,28 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_EventRollbackMails_Times", "\"ChangedAt\" >= 0 AND \"Due\" >= 0 AND \"Expires\" >= 0");
             t.HasCheckConstraint("CK_EventRollbackMails_Claim", "(\"Status\" = 'Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\" <> 'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
             t.HasCheckConstraint("CK_EventRollbackMails_Sent", "(\"Status\" = 'Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\" <> 'Sent' AND \"SentAt\" IS NULL)");
+        });
+        b.Entity<MailTemplate>().HasKey(x => x.KindId);
+        b.Entity<MailTemplate>().Property(x => x.KindId).HasMaxLength(64).ValueGeneratedNever();
+        b.Entity<MailTemplate>().Property(x => x.Version).IsConcurrencyToken();
+        b.Entity<MailTemplate>().Property(x => x.UpdatedBy).HasMaxLength(450);
+        b.Entity<MailTemplate>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailTemplate>().ToTable("MailTemplates", t => {
+            t.HasCheckConstraint("CK_MailTemplates_KindId", "length(\"KindId\") BETWEEN 1 AND 64 AND \"KindId\" GLOB '[a-z]*' AND \"KindId\" NOT GLOB '*[^a-z0-9._]*'");
+            t.HasCheckConstraint("CK_MailTemplates_Content", "(\"SubjectTemplate\" IS NULL AND \"BodyTemplate\" IS NULL) OR (\"SubjectTemplate\" IS NOT NULL AND \"BodyTemplate\" IS NOT NULL AND length(\"SubjectTemplate\") BETWEEN 1 AND 120 AND length(\"BodyTemplate\") BETWEEN 1 AND 4000)");
+            t.HasCheckConstraint("CK_MailTemplates_Version", "\"Version\" >= 1 AND \"UpdatedAt\" >= 0");
+        });
+        b.Entity<MailTemplateSettings>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<MailTemplateSettings>().Property(x => x.ServiceName).HasMaxLength(30).HasDefaultValue("SEM");
+        b.Entity<MailTemplateSettings>().Property(x => x.Signature).HasMaxLength(200).HasDefaultValue("");
+        b.Entity<MailTemplateSettings>().Property(x => x.Version).IsConcurrencyToken();
+        b.Entity<MailTemplateSettings>().Property(x => x.UpdatedBy).HasMaxLength(450);
+        b.Entity<MailTemplateSettings>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<MailTemplateSettings>().ToTable("MailTemplateSettings", t => {
+            t.HasCheckConstraint("CK_MailTemplateSettings_Id", "\"Id\" = 1");
+            t.HasCheckConstraint("CK_MailTemplateSettings_ServiceName", "length(\"ServiceName\") BETWEEN 1 AND 30");
+            t.HasCheckConstraint("CK_MailTemplateSettings_Signature", "length(\"Signature\") <= 200");
+            t.HasCheckConstraint("CK_MailTemplateSettings_Version", "\"Version\" >= 1 AND \"UpdatedAt\" >= 0");
         });
         b.Entity<MailSettingsRevision>().Property(x => x.Id).HasMaxLength(36);
         b.Entity<MailSettingsRevision>().Property(x => x.Host).HasMaxLength(253);

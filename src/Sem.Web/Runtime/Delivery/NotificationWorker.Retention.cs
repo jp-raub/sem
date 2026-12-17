@@ -9,7 +9,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// <c>EventPushDeliveries</c>（Accepted／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>）・<c>ManualNotificationPushDeliveries</c>（Accepted／Expired／Suppressed／Failed かつ <c>ExpiresAt &lt;= cutoff</c>）・
 /// <c>BusinessNotifications</c>（Sent／Cancelled／Failed かつ <c>Due + MailWindowSeconds &lt;= cutoff</c>）・<c>DailyDigestMails</c>（Sent／Cancelled／Failed かつ <c>DeadlineOf(Day) &lt;= cutoff</c>）・<c>EventMailDeliveries</c>（Sent／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>。T64-2）。
 /// 期限超過だけを消すので、予約・開始通知の照合（期限内の行が無ければ作り直す）は削除済みの行を作り直さない。日次ダイジェストは <c>DailyDigestRuns</c> が残るので同じ日を作り直さない。
-/// 消さないもの：DailyDigestRuns・ManualNotificationOperations／Recipients／PushAdmissions／PushPreparations・PushActivations・Audits・RegistrationOperations・NotificationReservations／ScheduleStates・ForceReason（保持日数では消さない）。
+/// 消さないもの：DailyDigestRuns・ManualNotificationOperations／Recipients／PushAdmissions／PushPreparations・PushActivations・Audits・RegistrationOperations・NotificationReservations／ScheduleStates・MailTemplates／MailTemplateSettings（メール文面の設定。送信記録ではない）・ForceReason（保持日数では消さない）。
 /// 1回あたり各表500件まで、<c>IN (SELECT … LIMIT 500)</c> の1文（＝表ごとの短い暗黙トランザクション）。どの表も他の表から参照されない末端なので、削除順による外部キー違反は起きない。残りは次回以降。
 /// ログ・Console は使わず、時刻は <see cref="TimeProvider"/> だけ。失敗しても配信の周期を止めない（内容は記録しない）。
 /// </summary>
