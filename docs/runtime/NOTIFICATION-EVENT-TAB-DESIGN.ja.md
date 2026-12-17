@@ -310,3 +310,8 @@ db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.
 - 文書：`docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md`・`NOTIFICATION-INVENTORY.ja.md`・`EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md`（Q26）、`docs/storage/FOUNDATION.ja.md`（T64 の節）、`.claude/skills/sem-migration`・`sem-verify`・`sem-ui-connect`。
 
 本書の作成にあたって、検査・ビルドは実行していません（4.1 の不具合は読んだコードからの推測で、再現は PR-0 の検査で行います）。
+
+## 付録A. 利用者の回答（2026-12-17）
+
+- **Q39=A**：イベント作成後に登録を終えた人は、その人が自分で保存するまで、その人の「現在の既定」に従う。**補足：保存前の既定値（利用者の既定の行が無いとき）は、システムの既定（組み込みの初期値）でよい。**
+- **Q40=B**：イベント別の「曲開始Push」設定は、曲開始Pushの条件に加えない（現状どおり、曲ごとの指定だけで送る）。**補足（新しい要望）：曲の開始通知は「全曲一括」か「曲単位」の2択にする。全曲一括を選んだ場合は、曲単位の指定は選べないようにする。** この2択の置き場所（イベント別設定か、曲ごとの指定の画面か）と、既存の曲ごとの指定との関係は、T66 の設計で決める（未確定。確認が必要なら新しい質問にする）。
