@@ -2578,20 +2578,38 @@ assert _cat_rules and _cat_audit and _cat_rules.group(1) == _cat_audit.group(1) 
 # メール送信設定の管理画面（#/admin/mail。MAIL-SETTINGS-WEB-DESIGN 10章④）。専用ビュー（mail-settings-view.js）は /api/admin/mail-settings/* だけを呼び、実認証モードだけに配る（demoには配らない）。
 _ms_view=(web/'ProductUI/mail-settings-view.js').read_text()
 assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' in program and 'mail-settings' not in program.split('if (product is not null)')[0]  # demoでは配らない
-assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','reauth-options','draft','test-send','verify','activate','rollback'))
+assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','pending','reauth-options','submit','resend','approve'))
+# 新しい流れ（T61 PR-2）：旧操作（draft／test-send／verify／activate／rollback）は画面から呼ばない。呼ぶのは call('…') と send(…, '…') の引数だけで、コメントの語は対象外
+_ms_calls=set(_re_mail.findall(r"(?:call|send)\((?:'[a-z-]+', )?'([a-z-]+)'", _ms_view))
+assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve'}, _ms_calls
+assert not any(w in _ms_view for w in ("'test-send'","'verify', 'verify'","'activate'","'rollback'","reauthenticate('activate'","reauthenticate('rollback'","reauthenticate('draft'","send('draft'"))
 _ms_plain=_ms_view.replace('localStorage／sessionStorage','')
 assert 'localStorage' not in _ms_plain and 'sessionStorage' not in _ms_plain and 'console.' not in _ms_plain and 'innerHTML' not in _ms_view  # 秘密値を保存領域・console・innerHTMLへ出さない（動的な文字列は textContent だけ）
-assert 'history.replaceState' in _ms_view and "'#/admin/mail'" in _ms_view and "call('verify'" not in _ms_view.split('function confirmAndActivate()')[0]  # 検証リンクのトークンはURLから消し、確認はボタン操作でだけ
+assert 'history.replaceState' in _ms_view and "'#/admin/mail'" in _ms_view and "approveLink = revision && token && GUID.test(revision) && TOKEN.test(token)" in _ms_view and "call('approve'" not in _ms_view and "'approve', 'approve'" in _ms_view.split('function approve()')[1]  # 承認リンクのトークンはURLから消し、承認はボタン操作（approve()）でだけ
 assert "type: 'password'" in _ms_view and "autocomplete: 'new-password'" in _ms_view and 'password.value' not in _ms_view.replace("root.querySelector('#mail-password').value","")  # パスワードは入力欄だけ・保存済みの値を表示しない
-assert 'expectedEpoch' in _ms_view and 'operationId' in _ms_view and 'randomUUID' in _ms_view and 'parseRequestOptionsFromJSON' in _ms_view and "reauthenticate('draft'" in _ms_view and "reauthenticate('activate'" in _ms_view and "reauthenticate('rollback'" in _ms_view  # 再認証・expectedEpoch・operationId
-# 保存で確認メールを送り、受信の確認で有効にする（FIRST-SETUP-MAIL-FIRST-DESIGN 3章）。画面が既存の操作を順に呼ぶ。
-assert 'function saveAndSend()' in _ms_view and 'function confirmAndActivate()' in _ms_view
+assert 'expectedEpoch' in _ms_view and 'operationId' in _ms_view and 'randomUUID' in _ms_view and 'parseRequestOptionsFromJSON' in _ms_view and "reauthenticate('submit'" in _ms_view and "reauthenticate('approve'" in _ms_view  # 再認証（用途 submit／approve）・expectedEpoch・operationId
+assert "reauthenticate('resend'" not in _ms_view and 'reauthenticate(' not in _ms_view.split('function resendMail(')[1].split('\n }\n',1)[0]  # 再送は再認証なし
+# 保存（submit）は接続確認と確認メールをサーバーが続けて行う。画面は submit を1回だけ送り、続けて旧 test-send 等は呼ばない。承認は理由→再認証→approve の順
+assert 'function saveAndSubmit()' in _ms_view and 'function approve()' in _ms_view and 'function resendMail(' in _ms_view and 'function finishSubmit(' in _ms_view and 'function finishApprove(' in _ms_view
 def _ms_order(name, *steps):
-    body = _ms_view.split(f'function {name}()', 1)[1].split('\n }\n', 1)[0]
+    body = _ms_view.split(f'function {name}(', 1)[1].split('\n }\n', 1)[0]
     at = [body.index(step) for step in steps]
     assert at == sorted(at), (name, steps)
-_ms_order('saveAndSend', "send('draft'", "send('test-send'")
-_ms_order('confirmAndActivate', "send('verify'", 'loadState(', "reauthenticate('activate'", "send('activate'")
+_ms_order('saveAndSubmit', "reauthenticate('submit'", "send('submit', 'submit'")
+_ms_order('approve', "approveKind() !== 'ready'", "reason", "reauthenticate('approve'", "send('approve', 'approve'")
+_ms_approve=_ms_view.split('function approve()',1)[1].split('\n }\n',1)[0]
+assert 'REASON_MAX' in _ms_view and 'REASON_BAD' in _ms_view and '承認の理由を入力してください' in _ms_approve and 'if (!setupMode)' in _ms_approve  # 理由は必須（1〜500字）・初期設定は固定語なので送らない
+assert "ctxRef.activated?.()" in _ms_view.split('function finishApprove(')[1]  # 初期設定は承認（有効化）で次の段階へ
+# T60：現在の設定値・履歴・巻き戻し・切替・テスト送信の区画は無い。状態は有無と最終確認日時だけ。秘密でない値だけを入力欄の初期値へ入れ、パスワード・ユーザー名は入れない
+assert all(f"'{i}'" in _ms_view for i in ('mail-summary','mail-form','mail-pending','mail-approve','mail-status')) and not any(f"'{i}'" in _ms_view for i in ('mail-current','mail-candidate','mail-switch','mail-rollback','mail-activate','mail-verify','mail-test-send'))
+assert 'summary(' not in _ms_view.replace('summaryList(','') and 'S.previous' not in _ms_view and 'S.candidate' not in _ms_view and 'S.changedBy' not in _ms_view and 'S.active.' not in _ms_view.replace('const r = S.active;','') and 'passwordSet' not in _ms_view.split('function paintSummary')[1]
+_ms_prefill=_ms_view.split('function prefill()',1)[1].split('\n }\n',1)[0]
+assert 'S.active' in _ms_prefill and 'r.host' in _ms_prefill and 'r.fromAddress' in _ms_prefill and 'r.username' not in _ms_prefill and 'password' not in _ms_prefill.lower().replace('mail-password','')  # Q47=C：入力欄の初期値は秘密でない値だけ。ユーザー名（応答は伏せ字）・パスワードは入れない
+# パスワード引き継ぎの規則（設計 12.1）：4項目（ホスト・ポート・暗号化方式・ユーザー名）のどれかが違えば空パスワードは引き継がれない。説明文と 400 password の表示に反映（旧規則の説明文『ユーザー名を入れてパスワードを空にすると…引き継ぎます』は無い）
+assert 'ホスト名・ポート・暗号化方式・ユーザー名のどれかを変えるときは、パスワードも必ず入力してください' in _ms_view and 'この4つがすべて現在の設定と同じで' in _ms_view and 'PASSWORD_RULE' in _ms_view and 'password: PASSWORD_RULE' in _ms_view
+assert 'ユーザー名を入れてパスワードを空にすると' not in _ms_view
+# pending の要約はパスワード・ユーザー名の項目を持たない形だけを受ける（isSummary）。承認画面にだけ要約を出す
+assert "keys(s, 'host,port,security,fromAddress,fromDisplayName')" in _ms_view and 'P.summary' in _ms_view.split('function paintApprove()')[1]
 assert 'SemMailSettingsView' in adapter and 'SemMailSettingsView.active()' in adapter and 'SemMailSettingsView.reset()' in adapter  # 画面の入口・フォーカス復帰での再読込の抑止・離脱での破棄
 assert 'SEM_MAIL_SETTINGS_FIXTURE' in fixture_host and 'MailProbeOverride' in fixture_host+(root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text() and 'InternalsVisibleTo Include="Sem.Authentication.Fixture"' in auth_project  # テスト送信の差し込み口は検査projectだけが登録（製品は登録しない。上の検査で確認済み）
 # 10章⑥ 環境変数の警告：起動時の固定語は送信器の1か所（IGNORED＝DB有効、IN_USE＝環境変数のみ）、画面は状態APIの既存項目だけで判定し値を出さない

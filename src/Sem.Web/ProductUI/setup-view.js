@@ -7,7 +7,7 @@
 // 初期設定の完了ではログインCookieは発行されない。完了したら通常のログイン画面へ戻し、新しいパスキーでログインしてもらう。
 // メール未設定の配置（10章⑤・QMAIL1 案A）：運用者コマンド（--link-to-terminal）が運用者の端末へだけ表示したリンク（mode=terminal）から始める。
 // 確認後の段階 mail-pending では、同じ限定セッションでメール送信設定の初回設定（mail-settings-view.js を setup=true で埋め込む）を済ませ、
-// 有効になってから最初のパスキー登録へ進む。テスト送信の確認リンク（#/account/setup?revision=…&verify=…）もここで受け取り、URLから消してメモリだけで渡す。
+// 有効になってから最初のパスキー登録へ進む。変更承認の確認リンク（#/account/setup?revision=…&approve=…）もここで受け取り、URLから消してメモリだけで渡す。
 (() => {
  const TOKEN = /^[A-Za-z0-9_-]{1,128}$/;
  const FAIL = '通信できませんでした。接続を確認して、もう一度お試しください。';
@@ -204,10 +204,10 @@
   render(app, hash, ctx) {
    generation++; controller?.abort(); controller = null; busy = false; last = ctx; leaveMail();
    const q = query(hash), supplied = q.get('token');
-   if (q.has('revision') || q.has('verify')) {
-    // メール送信設定のテスト送信の確認リンク。URLから消し、メール送信設定の段階へメモリだけで渡す（ここでは消費しない）。
+   if (q.has('revision') || q.has('approve') || q.has('verify')) {
+    // メール送信設定の変更承認の確認リンク（旧形式の verify も受けて、メール送信設定の段階で古い形式として断る）。URLから消し、メール送信設定の段階へメモリだけで渡す（ここでは承認しない）。
     try { history.replaceState(history.state, '', location.pathname + location.search + '#/account/setup'); } catch { /* 消せない環境でもトークンは表示しない */ }
-    const v = new URLSearchParams(); v.set('revision', q.get('revision') ?? ''); v.set('verify', q.get('verify') ?? '');
+    const v = new URLSearchParams(); v.set('revision', q.get('revision') ?? ''); if (q.has('approve')) v.set('approve', q.get('approve') ?? ''); else v.set('verify', q.get('verify') ?? '');
     mailLink = '#/account/setup?' + v.toString();
    }
    if (supplied !== null) {
