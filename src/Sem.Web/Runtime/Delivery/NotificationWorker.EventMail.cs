@@ -150,7 +150,11 @@ public sealed partial class NotificationWorker
                 partTitle = part.Title; at = part.Start;
             }
         }
-        try { return (null, "Send", EventMailComposer.Compose(row.Id, row.Kind, user.Email, ev.Title, partTitle, at)); }
+        try
+        {
+            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateValues.ForEvent(row.Kind, ev.Title, partTitle, at).KindId, ct); // 読取だけ。読めなければ既定
+            return (null, "Send", EventMailComposer.Compose(row.Id, row.Kind, user.Email, ev.Title, partTitle, at, template, common));
+        }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }
 

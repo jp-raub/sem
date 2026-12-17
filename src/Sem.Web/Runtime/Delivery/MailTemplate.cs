@@ -147,7 +147,7 @@ public static class MailTemplateCatalog
     static MailTemplateDefinition Def(string id, Dictionary<string, MailTemplateItem> extra, string subject, string body, string trailer)
     {
         foreach (var (k, v) in Common()) extra.TryAdd(k, v);
-        return new MailTemplateDefinition(id, true, false, extra, subject, body, trailer);
+        return new MailTemplateDefinition(id, true, false, extra, subject, body + "{{signature}}", trailer); // 署名は既定では空（出力は現行と同じ）。あれば本文の末尾（安全の一文の直前）に入る
     }
 
     static Dictionary<string, MailTemplateItem> Items(params (string Name, MailTemplateItem Item)[] items) => items.ToDictionary(x => x.Name, x => x.Item, StringComparer.Ordinal);
@@ -269,7 +269,7 @@ public static class MailTemplateValues
     }
 }
 
-/// <summary>送信経路へ渡す編集文面（件名・本文のテンプレート）。保存の仕組みは次段以降。null＝既定文面。</summary>
+/// <summary>送信経路へ渡す編集文面（件名・本文のテンプレート）。保存表 <c>MailTemplates</c> から <see cref="MailTemplateStore"/> が読む。null＝既定文面。</summary>
 public sealed record MailTemplateOverride(string Subject, string Body);
 
 /// <summary>
@@ -279,8 +279,13 @@ public sealed record MailTemplateOverride(string Subject, string Body);
 /// </summary>
 public static class MailTemplateComposition
 {
-    public static (string Subject, string Body) Build(string kindId, IReadOnlyDictionary<string, string> values, MailTemplateOverride? template, Func<(string Subject, string Body)> legacy)
+    public static (string Subject, string Body) Build(string kindId, IReadOnlyDictionary<string, string> values, MailTemplateOverride? template, Func<(string Subject, string Body)> legacy, MailTemplateCommon? common = null)
     {
+        if (common is not null) // 共通項目（サービス名・署名）は全文面へ同じ規則で差し込む（値は項目の無害化を通る）。既定の共通項目なら値は現行と同じ
+        {
+            var merged = new Dictionary<string, string>(values, StringComparer.Ordinal) { ["service_name"] = common.ServiceName, ["signature"] = common.SignatureBlock };
+            values = merged;
+        }
         if (template is not null)
         {
             if (TryRender(kindId, values, template, out var custom)) return custom;

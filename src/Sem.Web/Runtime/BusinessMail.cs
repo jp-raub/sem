@@ -106,10 +106,10 @@ public static class BusinessMailComposer
     public const string MessagePurpose = "sem-business-mail";
 
     /// <summary>既定文面（<paramref name="template"/>＝null）または渡された編集文面をレンダラー（T30）で展開する。展開できなければ既定文面→現行の直書き文面へ安全側に倒す（送信は止めない）。</summary>
-    public static OutgoingEmail Compose(string notificationId, string kind, BusinessMailOutbox.Payload p, MailTemplateOverride? template = null)
+    public static OutgoingEmail Compose(string notificationId, string kind, BusinessMailOutbox.Payload p, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
     {
         var (id, values) = MailTemplateValues.ForBusiness(kind, p); // 種別と代理の印の組が合わなければ ArgumentException（現行どおり）
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p); return (l.Subject, l.TextBody); });
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
     }
 
