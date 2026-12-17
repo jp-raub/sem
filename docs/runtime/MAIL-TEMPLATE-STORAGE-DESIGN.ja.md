@@ -371,3 +371,8 @@ migration は1本（仮名 `AddMailTemplates`）。表の追加だけで、既�
 - `src/Sem.Hosting/EventSnapshotCatalog.cs`（全文）、`BackupRestorer.cs:1-130`・grep、`migration-classes.json`（末尾）
 - `src/Sem.Storage/Models/Core/CoreModels.cs:1-90`、`Models/Runtime/Models.cs:24-26`、`Data/ApplicationDbContext.cs`（grep・該当行）、`scripts/storage-source-checks.py`（grep・該当行）
 - 読まなかったもの：`*.Designer.cs`、`ApplicationDbContextModelSnapshot.cs`、`wwwroot/qa/`、`wwwroot/*.md`、Notion台帳
+
+## 付録A. 利用者の回答（2026-12-17）
+
+- **Q37=B**：サービス名・署名の共通項目を、同じ migration の `MailTemplateSettings`（既定は「SEM」・署名なしで、出力は今と同じ）として保存できるようにする。
+- **Q38=A**：業務通知8種の本文に URL（リンク）を書くことは、保存時に拒否する。

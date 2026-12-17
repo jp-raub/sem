@@ -387,3 +387,10 @@ T58 では、強制は Push だけに効く今の形のままにします。T59 
 - `scripts/storage-source-checks.py`（15-32・170-220行）・`authentication-source-checks.py`（grep）・`manual-notification-browser.cjs`（grep）・`migration_class_lib.py`（grep）・`browser-ci-checks.py`（grep）
 - `docs/runtime/NOTIFICATION-INVENTORY.ja.md`・`NOTIFICATION-CHANNELS-DESIGN.ja.md`・`MAIL-TEMPLATE-STORAGE-DESIGN.ja.md`（見出しと grep）・`EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md`（8-15章）・`NOTIFICATION-EVENT-TAB-DESIGN.ja.md`（2.4・3.2・7-9章。Q39・Q40 が使用済みであることの確認）、`docs/ui/MANUAL-PUSH-MODE-CONNECTION.ja.md`・`NOTIFICATION-OPTOUT-CONNECTION.ja.md`（grep）
 - 読んでいないもの：`*.Designer.cs`、`ApplicationDbContextModelSnapshot.cs`、`wwwroot/qa/`、`wwwroot/*.md`
+
+## 付録A. 利用者の回答（2026-12-17）
+
+- **Q41=A**：新しい本人の設定「管理者からのお知らせをメールでも受け取る」（既定オフ）を通知管理に置き、オンの人にだけ送る。
+- **Q42=A**：画面の選択肢はメール／プッシュ／両方の3つ。API は旧形式（受信箱だけ）も受け付けたままにする。
+- **Q43=A**：メールに件名と本文を載せ、管理者の送信画面に「メールに本文が載る」注意文を出す。
+- **Q44=A**：強制送付（T59）では、メールの受け取りを無効にしている人にもメールを送る（ロールバックの知らせと同じ扱い。オプトアウトを無視する旨を本文に明記）。
