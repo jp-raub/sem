@@ -2833,7 +2833,8 @@ window.SemEventView=(()=>{
   const key=options.userId+'|'+v.id;
   if(!pm||pm.key!==key)pm={key,on:false,picked:new Set(),notice:'',v:null,options:null};
   pm.v=v;pm.options=options;
-  if(!v.canManage||editing||!px||px.hidden){pm.on=false;pm.picked.clear();pm.notice='';return;}
+  const wasOn=pm.on; // ONのまま編集モード等へ入ったとき、先に表へ付いた代理モードの枠の見た目（enPaintのpmCells）を残さないよう、OFFで描き直す
+  if(!v.canManage||editing||!px||px.hidden){pm.on=false;pm.picked.clear();pm.notice='';if(wasOn)render(v,options);return;}
   const panel=options.app.querySelector('.event-layout > div > section.panel'),head=panel?.querySelector('.toolbar');if(!panel||!head)return;
   const btn=rqEl('button',{type:'button',id:'proxy-mode',class:'compact','aria-pressed':String(pm.on)},pm.on?'代理操作を終了':'代理で操作');btn.onclick=()=>pmToggle();head.append(btn);
   if(!pm.on)return;
