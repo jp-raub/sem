@@ -30,7 +30,7 @@ public sealed record RollbackRunResult(string Status, RollbackDone? Done = null,
 /// 知らせの作成を依頼する内容（T57 PR⑤）。<see cref="UserIds"/> は実行時点で有効かつメール確認済みの影響ユーザー（<c>NoticeState = Pending</c> の人だけ）。
 /// 理由・操作者名・個人情報は持たない（<see cref="ActorId"/> は内部の操作記録のためだけ。本人への知らせには出さない）。
 /// </summary>
-public sealed record RollbackNoticeRequest(string OperationKey, string EventId, string ActorId, long AcceptedAt, long SnapshotAt, IReadOnlyList<string> UserIds);
+public sealed record RollbackNoticeRequest(string OperationKey, string EventId, string ActorId, long AcceptedAt, long SnapshotAt, IReadOnlyList<string> UserIds, long? QueuedAt = null);
 
 /// <summary>
 /// 受信箱・強制Pushの行を、実行のトランザクション（<paramref name="connection"/>・<paramref name="transaction"/>）の中で作る。例外を投げたら、知らせの行はすべて巻き戻される（実行は成功のまま）。
@@ -316,28 +316,8 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                 }
                 else if (notifier is not null)
                 {
-                    Exec(c, tx, "SAVEPOINT rb_notice");
-                    try
-                    {
-                        var baseline = FkViolations(c, tx, NoticeTables); // 知らせを書く前から在る違反（範囲外の既存の不整合）。今回の知らせの失敗にはしない
-                        await Hook("notice");
-                        await notifier(c, tx, new RollbackNoticeRequest(input.OperationKey, eventId, input.Actor.UserId, accepted, entry.At, pending), CancellationToken.None);
-                        foreach (var userId in pending)
-                            Exec(c, tx, "INSERT INTO main.\"EventRollbackMails\" (\"Id\",\"OperationId\",\"EventId\",\"UserId\",\"ChangedAt\",\"Due\",\"Expires\",\"Status\",\"Attempts\") VALUES ($id,$o,$e,$u,$at,$at,$ex,'Pending',0)",
-                                ("$id", MailId(input.OperationKey, userId)), ("$o", input.OperationKey), ("$e", eventId), ("$u", userId), ("$at", accepted), ("$ex", accepted + MailWindowSeconds));
-                        if (Exec(c, tx, "UPDATE main.\"EventRollbackAffectedUsers\" SET \"NoticeState\" = 'Queued' WHERE \"OperationId\" = $o AND \"NoticeState\" = 'Pending'", ("$o", input.OperationKey)) != pending.Count) throw new InvalidOperationException();
-                        if (Exec(c, tx, "UPDATE main.\"EventRollbackOperations\" SET \"NotificationState\" = 'Queued' WHERE \"Id\" = $o", ("$o", input.OperationKey)) != 1) throw new InvalidOperationException();
-                        if (HasNewFkViolation(baseline, FkViolations(c, tx, NoticeTables))) throw new InvalidOperationException(); // 今回の知らせで増えた違反だけを失敗にする
-                        await Hook("notice-written");
-                        Exec(c, tx, "RELEASE rb_notice");
+                    if (await WriteNoticeAsync(c, tx, new RollbackNoticeRequest(input.OperationKey, eventId, input.Actor.UserId, accepted, entry.At, pending), accepted, accepted + MailWindowSeconds))
                         notification = NotificationQueued;
-                    }
-                    catch (Exception)
-                    {
-                        Exec(c, tx, "ROLLBACK TO rb_notice"); // ここで失敗したら外側の catch（全体を巻き戻して failed）
-                        Exec(c, tx, "RELEASE rb_notice");
-                        Console.Error.WriteLine("SEM_EVENT_ROLLBACK_NOTICE_FAILED"); // 固定語だけ（例外本文・値は出さない）
-                    }
                 }
                 await Hook("notice-done");
 
@@ -355,6 +335,88 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
             catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy"); }
             catch (Exception) { return new("failed"); } // 想定外も失敗側（トランザクションは破棄＝ROLLBACK。例外本文は返さない）
         }
+    }
+
+    /// <summary>
+    /// 知らせ（受信箱・強制Push・メール配信行）を SAVEPOINT の中で積む。成功したら <c>NoticeState</c>／<c>NotificationState</c> を <c>Queued</c> にして true。
+    /// 失敗したら SAVEPOINT へ戻して false（呼び出し側のトランザクションは続行できる。固定語だけを標準エラーへ出す）。<paramref name="request"/>.UserIds は <c>NoticeState = Pending</c> の人だけ。
+    /// </summary>
+    async Task<bool> WriteNoticeAsync(SqliteConnection c, SqliteTransaction tx, RollbackNoticeRequest request, long mailDue, long mailExpires)
+    {
+        Exec(c, tx, "SAVEPOINT rb_notice");
+        try
+        {
+            var baseline = FkViolations(c, tx, NoticeTables); // 知らせを書く前から在る違反（範囲外の既存の不整合）。今回の知らせの失敗にはしない
+            await Hook("notice");
+            await notifier!(c, tx, request, CancellationToken.None);
+            foreach (var userId in request.UserIds)
+                Exec(c, tx, "INSERT INTO main.\"EventRollbackMails\" (\"Id\",\"OperationId\",\"EventId\",\"UserId\",\"ChangedAt\",\"Due\",\"Expires\",\"Status\",\"Attempts\") VALUES ($id,$o,$e,$u,$at,$due,$ex,'Pending',0)",
+                    ("$id", MailId(request.OperationKey, userId)), ("$o", request.OperationKey), ("$e", request.EventId), ("$u", userId), ("$at", request.AcceptedAt), ("$due", mailDue), ("$ex", mailExpires));
+            if (Exec(c, tx, "UPDATE main.\"EventRollbackAffectedUsers\" SET \"NoticeState\" = 'Queued' WHERE \"OperationId\" = $o AND \"NoticeState\" = 'Pending'", ("$o", request.OperationKey)) != request.UserIds.Count) throw new InvalidOperationException();
+            if (Exec(c, tx, "UPDATE main.\"EventRollbackOperations\" SET \"NotificationState\" = 'Queued' WHERE \"Id\" = $o", ("$o", request.OperationKey)) != 1) throw new InvalidOperationException();
+            if (HasNewFkViolation(baseline, FkViolations(c, tx, NoticeTables))) throw new InvalidOperationException(); // 今回の知らせで増えた違反だけを失敗にする
+            await Hook("notice-written");
+            Exec(c, tx, "RELEASE rb_notice");
+            return true;
+        }
+        catch (Exception)
+        {
+            Exec(c, tx, "ROLLBACK TO rb_notice");
+            Exec(c, tx, "RELEASE rb_notice");
+            Console.Error.WriteLine("SEM_EVENT_ROLLBACK_NOTICE_FAILED"); // 固定語だけ（例外本文・値は出さない）
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 知らせの再積み（M2）。実行は成功したが知らせの作成に失敗した（<c>NotificationState = Unconnected</c>）操作について、保存済みの影響者一覧（<c>NoticeState = Pending</c>）から知らせを積み直す。
+    /// 影響ユーザーは再計算しない（スナップショット・稼働中の参加登録に触れない）。<c>BEGIN IMMEDIATE</c> の1トランザクションの中で、操作の存在・イベント・操作者・<c>Unconnected</c> を確かめてから積むので、
+    /// 同時の再送でも1回だけ積まれる（二重の行は決定的Id・一意索引でも防ぐ）。<c>Unconnected</c> 以外・別イベント・別操作者・通知器なしでは何もしない。
+    /// 宛先は今も有効かつメール確認済みの人だけ（外れた人は <c>Skipped</c>）。受信箱・Push・メールの時刻と期限は今から数える（本文の変更日時は元の実行の時刻）。
+    /// 戻り値は積み直した後の <c>NotificationState</c>（<c>Queued</c>／<c>NotRequired</c>）。何もしなかったら（積めなかった場合も含め）null。
+    /// </summary>
+    public async Task<string?> RequeueNoticeAsync(string liveDb, string operationKey, string eventId, string actorId)
+    {
+        if (notifier is null) return null;
+        try
+        {
+            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = new Uri(liveDb).AbsoluteUri, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, DefaultTimeout = 5, Pooling = false }.ToString());
+            c.Open();
+            SqliteTransaction tx;
+            try { tx = c.BeginTransaction(deferred: false); }
+            catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return null; }
+            using (tx)
+            {
+                long acceptedAt, snapshotAt;
+                using (var q = Cmd(c, tx, "SELECT \"AcceptedAt\", \"SnapshotAt\" FROM main.\"EventRollbackOperations\" WHERE \"Id\" = $id AND \"EventId\" = $e AND \"ActorId\" = $a AND \"NotificationState\" = 'Unconnected'",
+                           ("$id", operationKey), ("$e", eventId), ("$a", actorId)))
+                using (var r = q.ExecuteReader())
+                {
+                    if (!r.Read()) return null;
+                    acceptedAt = r.GetInt64(0); snapshotAt = r.GetInt64(1);
+                }
+                var now = clock.GetUtcNow().ToUnixTimeSeconds();
+                // 今も有効かつメール確認済みの人だけ。外れた人は送らない（Skipped）。
+                Exec(c, tx, "UPDATE main.\"EventRollbackAffectedUsers\" SET \"NoticeState\" = 'Skipped' WHERE \"OperationId\" = $o AND \"NoticeState\" = 'Pending' " +
+                    "AND NOT EXISTS (SELECT 1 FROM main.\"AspNetUsers\" u WHERE u.\"Id\" = \"EventRollbackAffectedUsers\".\"UserId\" AND u.\"Enabled\" = 1 AND u.\"EmailConfirmed\" = 1)", ("$o", operationKey));
+                var pending = new List<string>();
+                using (var q = Cmd(c, tx, "SELECT \"UserId\" FROM main.\"EventRollbackAffectedUsers\" WHERE \"OperationId\" = $o AND \"NoticeState\" = 'Pending' ORDER BY \"UserId\"", ("$o", operationKey)))
+                using (var r = q.ExecuteReader())
+                    while (r.Read()) pending.Add(r.GetString(0));
+                string state;
+                if (pending.Count == 0)
+                {
+                    if (Exec(c, tx, "UPDATE main.\"EventRollbackOperations\" SET \"NotificationState\" = 'NotRequired' WHERE \"Id\" = $id", ("$id", operationKey)) != 1) return null;
+                    state = NotificationNotRequired;
+                }
+                else if (await WriteNoticeAsync(c, tx, new RollbackNoticeRequest(operationKey, eventId, actorId, acceptedAt, snapshotAt, pending, now), now, now + MailWindowSeconds)) state = NotificationQueued;
+                else return null; // 積めなかった：Unconnected のまま（Skipped への変更も含め、このトランザクションごと破棄）
+                tx.Commit();
+                return state;
+            }
+        }
+        catch (SqliteException) { return null; }
+        catch (InvalidOperationException) { return null; }
     }
 
     /// <summary>1表の置き換え（設計 4.6・4.7）。件数（upserted／softDeleted／deleted）を返す。列の名前・順序・主キーが想定と違えば例外（全体を巻き戻す）。</summary>

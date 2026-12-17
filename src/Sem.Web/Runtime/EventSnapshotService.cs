@@ -306,6 +306,13 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             if (existing is not null)
             {
                 if (existing.ActorId != s.UserId || existing.RequestHash != requestHash) return new(SnapshotStatus.OperationConflict, "operationId");
+                // M2：実行は成功したが知らせを積めなかった（Unconnected）操作は、同じ operationId の再送で、保存済みの影響者一覧から知らせを積み直す（再認証・影響の再計算なし。Unconnected 以外では何もしない）。
+                if (existing.NotificationState == EventRollbackRunner.NotificationUnconnected && existing.EventId == eventId && OperatingSystem.IsLinux())
+                {
+                    var hook0 = services.GetService<EventRollbackStageHook>()?.OnStage;
+                    var requeued = await Task.Run(() => new EventRollbackRunner(clock, hook0, notifier: (c, tx, r, token) => EventRollbackNotice.NotifyAsync(services, c, tx, r, token)).RequeueNoticeAsync(LiveDb(), existing.Id, eventId, s.UserId), CancellationToken.None);
+                    if (requeued is not null) existing.NotificationState = requeued;
+                }
                 var replay = EventRollbackRunner.DoneFromRow(existing.Id, existing.AcceptedAt, existing.SnapshotId, existing.SnapshotKind, existing.SnapshotAt, existing.PreRollbackSnapshotId, existing.PreRollbackAt, existing.AffectedUsers, existing.NotificationState, existing.ResultJson);
                 return new(SnapshotStatus.Ok, Done: replay, Replayed: true);
             }

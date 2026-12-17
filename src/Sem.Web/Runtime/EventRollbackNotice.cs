@@ -58,18 +58,19 @@ public static class EventRollbackNotice
         var recipients = request.UserIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var title = await db.SessionEvents.AsNoTracking().Where(e => e.Id == request.EventId).Select(e => e.Title).SingleAsync(ct);
         var operationId = OperationIdFor(request.OperationKey);
-        var body = Body(title, request.AcceptedAt);
+        var body = Body(title, request.AcceptedAt); // 本文の変更日時は元の実行の時刻
+        var queuedAt = request.QueuedAt ?? request.AcceptedAt; // 受信箱・Pushの時刻と期限は積んだ時刻（再積みでは今）
         db.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation
         {
             Id = operationId, EventId = request.EventId, ActorId = request.ActorId, RequestHash = request.OperationKey[4..], PreviewFingerprint = Hex(string.Join("\n", recipients)),
-            Subject = Subject, Body = body, RecipientCount = recipients.Length, AcceptedAt = request.AcceptedAt, PushMode = ManualNotificationRules.ModeForced, ForceReason = ForceReasonWord
+            Subject = Subject, Body = body, RecipientCount = recipients.Length, AcceptedAt = queuedAt, PushMode = ManualNotificationRules.ModeForced, ForceReason = ForceReasonWord
         });
         if (await db.SaveChangesAsync(ct) != 1) throw new InvalidOperationException("operation");
         db.ChangeTracker.Clear();
         // 受信箱（Messages。決定的Id）。1回の上限（1000）ごとに分けて積む。
         foreach (var chunk in recipients.Chunk(ChunkMax))
         {
-            await InboxNotifications.AddAsync(db, ManualNotificationService.NotificationKind, operationId, chunk, Subject, body, request.AcceptedAt, ct, ChunkMax);
+            await InboxNotifications.AddAsync(db, ManualNotificationService.NotificationKind, operationId, chunk, Subject, body, queuedAt, ct, ChunkMax);
             db.ChangeTracker.Clear();
         }
         foreach (var userId in recipients)
@@ -77,6 +78,6 @@ public static class EventRollbackNotice
         if (await db.SaveChangesAsync(ct) != recipients.Length) throw new InvalidOperationException("recipients");
         db.ChangeTracker.Clear();
         // 強制Push（全体スイッチ・オプトアウトを見ない）。
-        await ManualPushPlanner.AdmitRollbackAsync(db, operationId, recipients, request.AcceptedAt, ct);
+        await ManualPushPlanner.AdmitRollbackAsync(db, operationId, recipients, queuedAt, ct);
     }
 }

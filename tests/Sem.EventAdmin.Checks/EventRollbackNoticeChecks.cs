@@ -50,6 +50,7 @@ static partial class EventRollbackChecks
         await RunNoticeFailureAsync();
         await RunNoticeFkAsync();
         await RunNoticeHiddenAsync();
+        await RunNoticeRequeueAsync();
     }
 
     // 外部キー違反の扱い（M3）：知らせの表に「実行前から在る」違反があっても知らせは成功する（今回増えた違反だけを失敗にする）。
@@ -129,6 +130,77 @@ static partial class EventRollbackChecks
             Check(ds.Count == 2 && ds.All(d => d.State == "Accepted") && push.Endpoints.Count == 2, "Hidden へ戻しても、強制Pushは端末へ送る（Suppressed／NotVisible にならない）。実際：" + string.Join(",", ds.Select(d => d.State + "/" + d.Reason)));
         }
         finally { await Stop(x); }
+    }
+
+    // M2：知らせの再積み。実行は成功したが知らせを積めなかった（Unconnected）操作は、同じ operationId の再送で、保存済みの影響者一覧から積み直す。
+    // 失敗する間は Unconnected のまま・二重に積まない・Unconnected 以外では何もしない・権限のない人／別イベントでは何もしない。再認証は求めない（再送は消費しない）。
+    static async Task RunNoticeRequeueAsync()
+    {
+        var x = await Start(o => o.EventRollbackReauthFailureLimit = 100000);
+        var oldErr = Console.Error; Console.SetError(new StringWriter());
+        try
+        {
+            var h = x.H;
+            await Apply(x, false);
+            await Sql(h, $"INSERT INTO Phases (Id,EventId,Kind,Name,MaxPicks,IsActive,SortOrder) VALUES ({Q(E1 + ":view")},{Q(E1)},'View','閲覧',0,0,9)");
+            var snapA = await TakeSnapshot(x, E1);
+            await Apply(x, true);
+            await AddDevice(x, x.U[0], "q1");
+            await h.Db(async d => { await d.Users.Where(u => u.Id == x.U[2].Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Enabled, false)); });
+            h.Clock.Advance(TimeSpan.FromSeconds(2));
+            var pv = await Preview(x, E1, snapA);
+            var opId = Op();
+            x.Hook.OnStage = s => s == "notice" ? throw new InvalidOperationException("注入した失敗") : Task.CompletedTask;
+            var r = await Rb(x, x.Ca, x.Admin, E1, pv, op: opId);
+            Check(r.Code == 200 && r.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "not-connected", "（前提）知らせが積めず not-connected。実際：" + r.Code + " " + r.Body);
+            var pendingBefore = await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().CountAsync(a => a.NoticeState == "Pending"));
+            string[] zero = ["0", "0", "0", "0", "0", "0"];
+            Check((await Counts(h)).SequenceEqual(zero), "（前提）知らせの行は無い");
+            string StateOf() => h.Db(d => d.EventRollbackOperations.AsNoTracking().Select(o => o.NotificationState).SingleAsync()).GetAwaiter().GetResult();
+
+            // (1) まだ積めない（注入が続く）：再送しても Unconnected のまま・行は増えない。
+            var again = await Rb(x, x.Ca, x.Admin, E1, pv, op: opId, withOptions: false);
+            Check(again.Code == 200 && again.Json().GetProperty("replayed").GetBoolean() && again.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "not-connected" && (await Counts(h)).SequenceEqual(zero) && StateOf() == "Unconnected",
+                "積み直しも失敗する間は not-connected のまま、行は1つも残らない。実際：" + again.Code + " " + again.Body);
+            Check(await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().CountAsync(a => a.NoticeState == "Pending")) == pendingBefore, "失敗した積み直しは影響者の状態を変えない");
+
+            // (2) 権限のない人（担当でも全体管理者でもない）・別イベントでは何もしない。
+            var noAuth = await Rb(x, x.Co, x.Other, E1, pv, op: opId, withOptions: false);
+            Check(noAuth.Code != 200 && StateOf() == "Unconnected" && (await Counts(h)).SequenceEqual(zero), "権限のない人の再送では何も積まない。実際：" + noAuth.Code);
+            x.Hook.OnStage = null;
+            var noAuth2 = await Rb(x, x.Co, x.Other, E1, pv, op: opId, withOptions: false);
+            Check(noAuth2.Code != 200 && StateOf() == "Unconnected" && (await Counts(h)).SequenceEqual(zero), "（注入なしでも）権限のない人の再送では積まない。実際：" + noAuth2.Code);
+            var otherEvent = await Rb(x, x.Ca, x.Admin, E2, pv, op: opId, withOptions: false);
+            Check(otherEvent.Code != 200 && StateOf() == "Unconnected" && (await Counts(h)).SequenceEqual(zero), "別イベントのURLに同じ operationId を送っても積まない（別の操作として扱われ、E1 の操作は変わらない）。実際：" + otherEvent.Code);
+            var otherBody = await Rb(x, x.Ca, x.Admin, E1, pv, op: opId, reason: "別の理由", withOptions: false);
+            Check(otherBody.Code != 200 && StateOf() == "Unconnected" && (await Counts(h)).SequenceEqual(zero), "内容の違う再送（operationId の衝突）では積まない。実際：" + otherBody.Code);
+
+            // (3) 積める：同じ内容の再送で積み直す（再認証なし）。有効な1人（U1）と、メール確認済みの人だけ。
+            var expected = await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().Where(a => a.NoticeState == "Pending").Select(a => a.UserId).ToListAsync());
+            Check(expected.Count >= 2, "（前提）Pending は2人以上");
+            var ok = await Rb(x, x.Ca, x.Admin, E1, pv, op: opId, withOptions: false);
+            Check(ok.Code == 200 && ok.Json().GetProperty("replayed").GetBoolean() && ok.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "queued", "同じ内容の再送で知らせを積み直す（queued）。実際：" + ok.Code + " " + ok.Body);
+            var n = expected.Count.ToString();
+            var counts = await Counts(h);
+            Check(counts.SequenceEqual([n, "1", n, n, "1", n]) && StateOf() == "Queued", "受信箱・操作・宛先・準備・メールが宛先数、配信（端末1台）が1。実際：" + string.Join("/", counts));
+            Check(await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().CountAsync(a => a.NoticeState == "Queued")) == expected.Count && await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().CountAsync(a => a.NoticeState == "Pending")) == 0, "宛先は Queued、Pending は残らない");
+            var mails = await h.Db(d => d.Set<EventRollbackMail>().AsNoTracking().ToListAsync());
+            var op = await h.Db(d => d.EventRollbackOperations.AsNoTracking().SingleAsync());
+            var queuedAt = h.Clock.GetUtcNow().ToUnixTimeSeconds();
+            Check(mails.All(m => m.ChangedAt == op.AcceptedAt && m.Due == queuedAt && m.Expires == queuedAt + 24 * 3600 && m.Status == "Pending"), "メールの期限は積み直した時刻から24時間（本文の日時は元の実行の時刻）");
+            Check((await h.Db(d => d.Set<ManualNotificationOperation>().AsNoTracking().SingleAsync())).Body.Contains(EventRollbackNotice.Jst(op.AcceptedAt)), "本文の変更日時は元の実行の時刻");
+
+            // (4) Unconnected 以外では何もしない（二重送信しない）：もう一度再送しても行は増えない。
+            var third = await Rb(x, x.Ca, x.Admin, E1, pv, op: opId, withOptions: false);
+            Check(third.Code == 200 && third.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "queued" && (await Counts(h)).SequenceEqual(counts), "Queued の再送では何も積まない（二重送信なし）");
+
+            // 送信：積み直した知らせも送られる（Push1台・メール）。
+            var push = new CapturePush(); var mail = new CaptureMail();
+            h.Clock.Advance(TimeSpan.FromSeconds(5));
+            await new NotificationWorker(h.App.Services.GetRequiredService<IServiceScopeFactory>(), h.Clock, push, mail).RunOnceAsync(CancellationToken.None);
+            Check(push.Endpoints.Count == 1 && mail.Mails.Count == expected.Count, "積み直した知らせも送信される。Push " + push.Endpoints.Count + " メール " + mail.Mails.Count);
+        }
+        finally { Console.SetError(oldErr); x.Hook.OnStage = null; await Stop(x); }
     }
 
     // 宛先・強制・本文・送信。影響ユーザー4人（U1＝追加・U4＝削除・U3＝観覧の追加・U7＝観覧の削除）のうち、U3 は無効・U7 はメール未確認にして Skipped にする。
