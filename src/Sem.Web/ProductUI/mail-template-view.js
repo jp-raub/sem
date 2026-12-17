@@ -1,0 +1,485 @@
+'use strict';
+// メール文面の編集画面（#/admin/mail-templates。全体管理者のみ。設計：docs/runtime/MAIL-TEMPLATE-STORAGE-DESIGN.ja.md 3章・Q37=B・Q38=A。T30 第4段）。
+// 固定mockに該当画面は無いため、mockの既存DOM（breadcrumb・panel・notice・form-grid・compact・primary・badge・error・tiny・table-wrap）だけで構成する（mail-settings-view.js と同じ方針）。
+// 呼ぶAPIは /api/ui/admin/mail-templates の GET 一覧・GET {kindId}・POST {kindId}（保存）・POST {kindId}/reset・POST common・POST common/reset だけ。プレビューAPIは無いので、プレビューは出さない。
+// 守ること：
+// - 件名・本文・署名・サービス名は textContent／value だけで扱い、console・URL・端末保存へ出さない。localStorage／sessionStorage・mockの模擬動作は使わない。
+// - 保存・既定へ戻す（共通項目も）は確認を挟む。成功は形式検査済みの200だけ。形式が違う応答・未接続・失敗を成功表示しない。
+// - 版の競合（409 version）は上書きしない。入力欄はそのまま残し、保存・既定へ戻すを止めて、「最新を読み直す」（入力中の内容は破棄）だけを出す。
+// - 結果不明（通信断）は入力を固定して同じ操作番号・同じ本文で再送する（二重には反映されない）。
+// - URLの直書きは保存時に拒否される（Q38=A）。理由とともに入力欄の近くへ常に示し、拒否された（url-not-allowed）ときは入力欄に結び付けて知らせる。
+// - 文字数はUTF-16の単位数（JSの length）で数える（サーバーのレンダラーと同じ数え方）。
+(() => {
+ const ROUTE = /^#\/admin\/mail-templates(?:\?|$)/;
+ const API = '/api/ui/admin/mail-templates';
+ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ const KIND = /^[a-z][a-z0-9]*(?:\.[a-z0-9-]+)+$/;
+ const NAME = /^[a-z][a-z0-9_]{0,40}$/;
+ const CODE = /^[a-z][A-Za-z-]{0,40}$/;
+ const NAME_MAX = 30, SIGNATURE_MAX = 200;
+ const FAIL = '通信できませんでした。接続を確認して、もう一度お試しください。';
+ const SHAPE = '応答の形式を確認できませんでした。成功としては扱いません。開き直してください。';
+ const FORBIDDEN = 'メール文面を表示できません。全体管理者の権限が必要です。';
+ const THROTTLED = '操作が多すぎます。しばらく待ってからお試しください。';
+ const UNCERTAIN = '結果を確認できませんでした。反映済みかもしれません。入力は固定しています。「同じ操作をもう一度送る」を押すと、同じ操作番号で送り直します（二重には反映されません）。';
+ const URL_WHY = 'URL（http:// や https:// で始まる文字列、www. で始まる文字列、javascript: などの書き方）は書けません。全体管理者のアカウントが乗っ取られたとき、正規の送信元から偽のリンクの入ったメールが参加者へ届くのを防ぐためです。サイトのアドレスなどは、文面には書かず、メールの案内に任せてください。';
+ const URL_SHORT = 'URLを含む文面は保存できません。http:// や https:// などの書き方・www. で始まる文字列・「example.com/…」のような形を取り除いてください（全体管理者のアカウントが乗っ取られたときに、偽のリンクが参加者へ届くのを防ぐためです）。';
+ // レンダラー（MailTemplateRenderer）の固定語を日本語にする。入力の文字・位置はサーバーも返さない。
+ const TEMPLATE_ERRORS = {
+  'url-not-allowed': URL_SHORT,
+  'missing-required': '必須のプレースホルダが入っていません。下の一覧で「必須」の項目をすべて、件名か本文のどちらかに入れてください。',
+  'subject-length': '件名は1字以上、上限の字数以内にしてください。', 'body-length': '本文は1字以上、上限の字数以内にしてください。',
+  'subject-control-char': '件名に改行や制御文字は使えません。', 'body-control-char': '本文に使えない制御文字が含まれています（改行とタブは使えます）。',
+  'subject-syntax': '件名のプレースホルダの書き方が正しくありません。{{名前}} の形で、閉じ忘れや余分な波かっこがないようにしてください。',
+  'body-syntax': '本文のプレースホルダの書き方が正しくありません。{{名前}} の形で、閉じ忘れや余分な波かっこがないようにしてください。',
+  'unknown-placeholder': 'この種類で使えないプレースホルダが含まれています。下の一覧にある名前だけを使えます。',
+  'placeholder-not-allowed-in-subject': '件名に使えないプレースホルダが含まれています（複数行の項目などは本文だけで使えます）。',
+  'too-many-placeholders': 'プレースホルダの数が上限を超えています。',
+  'missing-value': '見本の値で文面を展開できませんでした。プレースホルダを確認してください。', 'value-too-long': '見本の値で展開すると長すぎます。プレースホルダの使い方を確認してください。',
+  'subject-result-invalid': '展開した件名が長すぎるか、使えない文字を含みます。', 'body-result-too-long': '展開した本文が長すぎます。'
+ };
+ const FIELD = {
+  serviceName: 'サービス名を確認してください（前後の空白を除いて1〜' + NAME_MAX + '字。改行・制御文字・{{ }}・URLは使えません）。',
+  signature: '署名を確認してください（' + SIGNATURE_MAX + '字以内。改行は使えます。制御文字・{{ }}・URLは使えません）。',
+  body: '入力内容を確認してください。', operationId: '操作番号を確認できませんでした。開き直してください。', expectedVersion: '版を確認できませんでした。最新を読み直してください。'
+ };
+ const CONFLICT_VERSION = '他の操作で更新されています。上書きはしていません。入力中の内容はこの画面に残していますので、必要なら控えてから「最新を読み直す」を押してください（読み直すと入力中の内容は破棄されます）。';
+ const CONFLICT_OPERATION = 'この操作番号は別の内容で使用済みです。上書きはしていません。必要なら入力中の内容を控えてから「最新を読み直す」を押してください（入力中の内容は破棄されます）。';
+
+ let generation = 0, listCtl = null, kindCtl = null, opCtl = null, busy = false, shown = false, root = null, ctxRef = null;
+ let L = null, listFailed = false; // 一覧 {items:[…], common:{serviceName, signature, version}}（検証済みの形だけ）
+ let D = null, detail = 'none', selected = null; // 選択中の種類の現在の文面（検証済み）／ none|loading|ready|error
+ let dirtyKind = false, dirtyCommon = false;
+ let uncertain = null; // 結果不明の操作 {scope, action, path, body}：同じ本文で再送する
+ let conflict = null; // 'kind'|'common'：版の競合（上書きしない）
+ let notice = null, askState = null;
+
+ const route = hash => ROUTE.test(hash);
+ function reset() {
+  generation++; listCtl?.abort(); kindCtl?.abort(); opCtl?.abort(); listCtl = kindCtl = opCtl = null; busy = false; shown = false; root = null; ctxRef = null;
+  L = null; listFailed = false; D = null; detail = 'none'; selected = null; dirtyKind = false; dirtyCommon = false; uncertain = null; conflict = null; notice = null; askState = null;
+ }
+
+ // ---- DOM補助（動的な文字列は textContent だけで入れる） ----
+ const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+   if (v === false || v === null || v === undefined) continue;
+   if (k === 'text') e.textContent = v; else if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
+  return e;
+ };
+ const q = sel => root?.querySelector(sel);
+ const when = sec => ctxRef.dateText(sec * 1000);
+
+ // ---- 形式の検査（違えば成功にしない） ----
+ const keys = (o, k) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join(',') === k.split(',').sort().join(',');
+ const uint = v => Number.isSafeInteger(v) && v >= 0;
+ const text = (v, max) => typeof v === 'string' && v.length <= max;
+ const isSummary = i => keys(i, 'kindId,label,group,customized,version,updatedAt,valid') && typeof i.kindId === 'string' && KIND.test(i.kindId) && text(i.label, 60) && i.label.length > 0 && i.group === 'business' &&
+  typeof i.customized === 'boolean' && uint(i.version) && (i.updatedAt === null || uint(i.updatedAt)) && typeof i.valid === 'boolean';
+ const isCommon = (c, written) => keys(c, written ? 'serviceName,signature,version,updatedAt,replayed' : 'serviceName,signature,version') && text(c.serviceName, 200) && text(c.signature, 2000) && uint(c.version) &&
+  (!written || ((c.updatedAt === null || uint(c.updatedAt)) && typeof c.replayed === 'boolean'));
+ const isItem = i => keys(i, 'name,label,required,subjectOk,block') && typeof i.name === 'string' && NAME.test(i.name) && text(i.label, 80) && typeof i.required === 'boolean' && typeof i.subjectOk === 'boolean' && typeof i.block === 'boolean';
+ const isKind = (k, written) => {
+  const { replayed, ...rest } = k ?? {};
+  if (written ? typeof replayed !== 'boolean' : 'replayed' in (k ?? {})) return false;
+  return keys(rest, 'kindId,label,group,version,customized,updatedAt,valid,subject,body,defaultSubject,defaultBody,fixedTrailer,items,limits') && typeof k.kindId === 'string' && KIND.test(k.kindId) && text(k.label, 60) && k.group === 'business' &&
+   uint(k.version) && typeof k.customized === 'boolean' && (k.updatedAt === null || uint(k.updatedAt)) && typeof k.valid === 'boolean' && text(k.subject, 1000) && text(k.body, 40000) && text(k.defaultSubject, 1000) && text(k.defaultBody, 40000) &&
+   text(k.fixedTrailer, 2000) && Array.isArray(k.items) && k.items.length <= 60 && k.items.every(isItem) && keys(k.limits, 'subject,body,placeholders') && uint(k.limits.subject) && uint(k.limits.body) && uint(k.limits.placeholders) &&
+   k.limits.subject > 0 && k.limits.body > 0;
+ };
+ const isList = v => keys(v, 'items,common') && Array.isArray(v.items) && v.items.length > 0 && v.items.length <= 30 && v.items.every(isSummary) && new Set(v.items.map(i => i.kindId)).size === v.items.length && isCommon(v.common, false);
+
+ // ---- 通信 ----
+ async function csrf(signal) {
+  const response = await fetch('/api/auth/csrf', { cache: 'no-store', credentials: 'same-origin', signal });
+  if (!response.ok) throw Error('csrf');
+  const value = await response.json();
+  if (typeof value.token !== 'string') throw Error('csrf');
+  return value.token;
+ }
+ // 本文があればPOST。返すのは {status, json}（形式が読めなければ json は null）。通信そのものの失敗は例外。
+ async function call(path, body, signal) {
+  const init = { cache: 'no-store', credentials: 'same-origin', signal };
+  let response;
+  if (body === undefined) response = await fetch(path, init);
+  else {
+   const token = await csrf(signal);
+   response = await fetch(path, { ...init, method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: JSON.stringify(body) });
+  }
+  const raw = await response.text();
+  let json = null;
+  if (raw.length <= 262144) { try { json = JSON.parse(raw); } catch { json = null; } }
+  return { status: response.status, json };
+ }
+ const codeOf = r => (r.json && typeof r.json.code === 'string' && CODE.test(r.json.code)) ? r.json.code : null;
+ const errorsOf = r => (r.json && Array.isArray(r.json.errors) && r.json.errors.length <= 20 && r.json.errors.every(e => typeof e === 'string' && /^[a-z-]{1,40}$/.test(e))) ? r.json.errors : null;
+ const newOperation = () => crypto.randomUUID();
+
+ // ---- 表示：通知・確認 ----
+ function setNotice(kind, message) { notice = message ? { kind, text: message } : null; paintNotice(); }
+ function paintNotice() {
+  const p = q('#mt-status');
+  if (!p) return;
+  p.hidden = !notice; p.textContent = notice?.text ?? '';
+  p.dataset.state = notice?.kind ?? 'idle';
+  p.className = notice?.kind === 'error' ? 'error' : 'tiny muted';
+  p.setAttribute('role', notice?.kind === 'error' ? 'alert' : 'status');
+  const area = q('#mt-retry-area');
+  area.replaceChildren();
+  if (uncertain) area.append(el('button', { id: 'mt-retry', type: 'button', class: 'compact', text: '同じ操作をもう一度送る', onclick: retry }));
+  paintLocks();
+ }
+ // 確認（保存・既定へ戻す・破棄）。画面の入力を消さない、ページ内の確認欄。
+ function ask(message, okLabel, run, back) {
+  askState = { message, okLabel, run, back };
+  const box = q('#mt-confirm');
+  box.replaceChildren(
+   el('p', { id: 'mt-confirm-text', text: message }),
+   el('p', { class: 'actions' },
+    el('button', { id: 'mt-confirm-ok', type: 'button', class: 'primary', text: okLabel, onclick: () => { const s = askState; closeAsk(false); s?.run(); } }),
+    el('button', { id: 'mt-confirm-cancel', type: 'button', text: 'やめる', onclick: () => closeAsk(true) })));
+  box.hidden = false;
+  box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-labelledby', 'mt-confirm-text');
+  paintLocks();
+  q('#mt-confirm-cancel').focus();
+ }
+ function closeAsk(restore) {
+  const s = askState; askState = null;
+  const box = q('#mt-confirm');
+  if (box) { box.hidden = true; box.replaceChildren(); box.removeAttribute('role'); }
+  paintLocks();
+  if (restore && s?.back) s.back()?.focus();
+ }
+ // 操作できる範囲（処理中・結果不明・競合・確認中は入力を固定し、押せる操作を絞る）。
+ function paintLocks() {
+  if (!root) return;
+  root.dataset.busy = busy ? 'true' : 'false';
+  const kindLocked = busy || !!uncertain || conflict === 'kind' || !!askState, commonLocked = busy || !!uncertain || conflict === 'common' || !!askState;
+  for (const id of ['#mt-subject', '#mt-body']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
+  for (const id of ['#mt-common-name', '#mt-common-signature']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
+  const set = (id, off) => { const e = q(id); if (e) e.disabled = off; };
+  set('#mt-save', kindLocked); set('#mt-reset', kindLocked || !D?.customized); set('#mt-load-default', busy || !!uncertain || !!askState);
+  set('#mt-common-save', commonLocked); set('#mt-common-reset', commonLocked || !L || (L.common.serviceName === 'SEM' && L.common.signature === ''));
+  set('#mt-reload', busy || !!askState);
+  for (const b of root.querySelectorAll('#mt-list button[data-kind]')) b.disabled = busy || !!askState;
+  const retryButton = q('#mt-retry'); if (retryButton) retryButton.disabled = busy || !!askState;
+  for (const b of root.querySelectorAll('.mt-reload-latest')) b.disabled = busy || !!askState;
+  const dirty = q('#mt-dirty'); if (dirty) dirty.textContent = !D ? '' : dirtyKind ? '未保存の変更があります' : '変更はありません';
+  const cdirty = q('#mt-common-dirty'); if (cdirty) cdirty.textContent = dirtyCommon ? '未保存の変更があります' : '変更はありません';
+ }
+ // 入力欄の近くのエラー（kind: 件名・本文／common: サービス名・署名）。aria-invalid・aria-describedby で結び付ける。
+ function setFieldError(scope, messages) {
+  const box = q(scope === 'kind' ? '#mt-field-error' : '#mt-common-error');
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = messages.length === 0;
+  if (messages.length === 1) box.append(el('span', { text: messages[0] }));
+  else if (messages.length > 1) box.append(el('ul', {}, messages.map(m => el('li', { text: m }))));
+  for (const id of scope === 'kind' ? ['#mt-subject', '#mt-body'] : ['#mt-common-name', '#mt-common-signature']) { const e = q(id); if (e) { if (messages.length) e.setAttribute('aria-invalid', 'true'); else e.removeAttribute('aria-invalid'); } }
+ }
+
+ // ---- 一覧 ----
+ function paintList() {
+  const box = q('#mt-list');
+  box.replaceChildren();
+  if (!L) {
+   box.dataset.state = listFailed ? 'error' : 'loading';
+   box.append(listFailed ? el('p', { class: 'error', role: 'alert', text: '一覧を読み込めませんでした。「最新の一覧に更新」を押してください。' }) : el('p', { class: 'tiny muted', role: 'status', text: '読み込んでいます。' }));
+   return;
+  }
+  box.dataset.state = 'ready';
+  const rows = L.items.map(i => el('tr', { 'data-kind-row': i.kindId },
+   el('th', { scope: 'row', text: i.label }),
+   el('td', {}, el('span', { class: 'badge' + (i.customized ? '' : ' view'), 'data-customized': String(i.customized), text: i.customized ? '編集済み' : '既定' }),
+    !i.valid && el('p', { class: 'error tiny', 'data-valid': 'false', text: 'この文面は今の仕様では使えないため、実際には既定の文面で送っています。直して保存するか、既定に戻してください。' })),
+   el('td', { text: i.updatedAt === null ? '—' : when(i.updatedAt) }),
+   el('td', {}, el('button', { type: 'button', class: 'compact', 'data-kind': i.kindId, 'aria-label': '「' + i.label + '」の文面を編集', 'aria-current': selected === i.kindId ? 'true' : null, text: selected === i.kindId ? '編集中' : '編集', onclick: () => select(i.kindId) }))));
+  box.append(el('div', { class: 'table-wrap' }, el('table', { id: 'mt-table' },
+   el('caption', { class: 'tiny muted', text: '編集できるメール文面の種類（' + L.items.length + '種類）' }),
+   el('thead', {}, el('tr', {}, ['種類', '状態', '最終更新', '操作'].map(h => el('th', { scope: 'col', text: h })))),
+   el('tbody', {}, rows))));
+  paintLocks();
+ }
+ function paintCommon() {
+  if (!L || dirtyCommon) return;
+  const n = q('#mt-common-name'), s = q('#mt-common-signature');
+  n.value = L.common.serviceName; s.value = L.common.signature;
+  countCommon();
+ }
+ const countCommon = () => { q('#mt-common-count').textContent = '署名 ' + q('#mt-common-signature').value.length + ' / ' + SIGNATURE_MAX + '字・サービス名 ' + q('#mt-common-name').value.trim().length + ' / ' + NAME_MAX + '字'; };
+ async function loadList(manual, discardCommon) {
+  const g = generation, c = new AbortController();
+  listCtl?.abort(); listCtl = c;
+  if (manual) setNotice('info', '最新の一覧を確認しています。');
+  try {
+   const r = await call(API, undefined, c.signal);
+   if (g !== generation) return false;
+   if (r.status === 401) { ctxRef.unauthorized(); return false; }
+   if (r.status === 403 || r.status === 404) { listFailed = !L; paintList(); setNotice('error', FORBIDDEN); return false; }
+   if (r.status === 429) { listFailed = !L; paintList(); setNotice('error', THROTTLED); return false; }
+   if (r.status !== 200 || !isList(r.json)) { listFailed = !L; paintList(); setNotice('error', r.status === 200 ? SHAPE : '一覧を読み込めませんでした。時間をおいてお試しください。'); return false; }
+   L = r.json; listFailed = false;
+   if (discardCommon) { dirtyCommon = false; setFieldError('common', []); }
+   paintList(); paintCommon();
+   if (manual) setNotice('ok', '最新の一覧を表示しました。');
+   return true;
+  } catch (e) {
+   if (g === generation && e.name !== 'AbortError') { listFailed = !L; paintList(); setNotice('error', '一覧を読み込めませんでした。' + FAIL); }
+   return false;
+  } finally { if (listCtl === c) listCtl = null; }
+ }
+
+ // ---- 種類の選択・読み込み ----
+ function select(kindId) {
+  if (busy || askState) return;
+  const go = () => loadKind(kindId, true);
+  if (dirtyKind || uncertain) ask('編集中の内容' + (uncertain ? '（結果が確認できていない操作を含みます）' : '') + 'を破棄して、別の種類を開きますか？', '破棄して開く', () => { uncertain = uncertain?.scope === 'kind' ? null : uncertain; go(); }, () => q('#mt-list button[data-kind="' + kindId + '"]'));
+  else go();
+ }
+ async function loadKind(kindId, focusAfter) {
+  const g = generation, c = new AbortController();
+  kindCtl?.abort(); kindCtl = c;
+  selected = kindId; D = null; detail = 'loading'; dirtyKind = false; conflict = conflict === 'kind' ? null : conflict;
+  paintList(); paintEditor();
+  try {
+   const r = await call(API + '/' + encodeURIComponent(kindId), undefined, c.signal);
+   if (g !== generation) return false;
+   if (r.status === 401) { ctxRef.unauthorized(); return false; }
+   if (r.status !== 200 || !isKind(r.json, false) || r.json.kindId !== kindId) {
+    detail = 'error'; paintEditor();
+    setNotice('error', r.status === 200 ? SHAPE : r.status === 404 ? 'この種類のメール文面は見つかりません。' : r.status === 403 ? FORBIDDEN : r.status === 429 ? THROTTLED : '文面を読み込めませんでした。時間をおいてお試しください。');
+    return false;
+   }
+   D = r.json; detail = 'ready'; paintEditor(); setNotice(null);
+   if (focusAfter) q('#mt-editor-heading')?.focus();
+   return true;
+  } catch (e) {
+   if (g === generation && e.name !== 'AbortError') { detail = 'error'; paintEditor(); setNotice('error', '文面を読み込めませんでした。' + FAIL); }
+   return false;
+  } finally { if (kindCtl === c) kindCtl = null; }
+ }
+
+ // ---- 編集欄（種類を開いた・保存した・読み直したときだけ作り直す） ----
+ const count = (id, value, max) => { const e = q(id); if (e) { e.textContent = value.length + ' / ' + max + '字'; e.dataset.over = String(value.length > max); } };
+ function paintEditor() {
+  const box = q('#mt-editor');
+  box.replaceChildren();
+  box.dataset.state = detail; box.dataset.kind = selected ?? '';
+  if (detail === 'none') { box.append(el('p', { class: 'tiny muted', id: 'mt-editor-empty', text: '上の一覧から、編集する種類を選んでください。' })); paintLocks(); return; }
+  if (detail === 'loading') { box.append(el('p', { class: 'tiny muted', role: 'status', text: '文面を読み込んでいます。' })); paintLocks(); return; }
+  if (detail === 'error' || !D) {
+   box.append(el('p', { class: 'error', role: 'alert', text: '文面を表示できません。' }), el('p', {}, el('button', { id: 'mt-editor-retry', type: 'button', class: 'compact', text: 'もう一度読み込む', onclick: () => { if (!busy && selected) loadKind(selected, true); } })));
+   paintLocks(); return;
+  }
+  const subject = el('input', { id: 'mt-subject', name: 'Subject', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-url-note mt-field-error mt-subject-count' });
+  const body = el('textarea', { id: 'mt-body', name: 'Body', rows: 12, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-url-note mt-field-error mt-body-count' });
+  subject.value = D.subject; body.value = D.body;
+  const edited = () => { dirtyKind = true; setFieldError('kind', []); count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body); paintLocks(); };
+  subject.addEventListener('input', edited); body.addEventListener('input', edited);
+  const ph = D.items.map(i => el('li', { 'data-placeholder': i.name },
+   el('code', { text: '{{' + i.name + '}}' }), ' ' + i.label + ' ',
+   el('span', { class: 'badge' + (i.required ? '' : ' view'), text: i.required ? '必須' : '任意' }), ' ',
+   el('span', { class: 'tiny muted', text: (i.subjectOk ? '件名・本文で使えます' : '本文だけで使えます') + (i.block ? '（複数行になることがあります）' : '') })));
+  box.append(
+   el('h3', { id: 'mt-editor-heading', tabindex: '-1', text: '「' + D.label + '」の文面' }),
+   el('p', {}, el('span', { class: 'badge' + (D.customized ? '' : ' view'), id: 'mt-kind-state', text: D.customized ? '編集済み' : '既定の文面' }), ' ',
+    el('span', { class: 'tiny muted', id: 'mt-kind-updated', text: D.updatedAt === null ? '' : '最終更新：' + when(D.updatedAt) })),
+   !D.valid && el('div', { class: 'notice', id: 'mt-invalid', role: 'status' }, el('p', { text: '保存済みの文面は今の仕様では使えないため、実際には既定の文面で送っています。直して保存するか、「既定に戻す」を押してください。' })),
+   el('p', { class: 'tiny', id: 'mt-url-note', text: URL_WHY }),
+   el('form', { id: 'mt-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startSave(); } },
+    el('label', { for: 'mt-subject' }, el('span', { class: 'compact-caption' }, '件名', el('span', { class: 'field-status required', text: '必須' })), subject),
+    el('p', { class: 'tiny muted', id: 'mt-subject-count', 'aria-live': 'off' }),
+    el('label', { for: 'mt-body' }, el('span', { class: 'compact-caption' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
+    el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }),
+    el('div', { class: 'error', id: 'mt-field-error', role: 'alert', hidden: true }),
+    el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' }),
+    el('pre', { id: 'mt-trailer', 'aria-labelledby': 'mt-trailer-label', text: D.fixedTrailer }),
+    el('p', { class: 'actions' },
+     el('button', { id: 'mt-save', type: 'submit', class: 'primary', text: '保存する' }),
+     el('button', { id: 'mt-reset', type: 'button', class: 'danger', text: '既定に戻す', onclick: startReset }),
+     el('button', { id: 'mt-load-default', type: 'button', class: 'compact', text: '既定の文面を入力欄へ読み込む（保存はしません）', onclick: loadDefault })),
+    el('p', { class: 'tiny muted', id: 'mt-dirty', role: 'status' }),
+    conflict === 'kind' && conflictBox('kind'),
+    el('p', { class: 'tiny muted', text: '保存するとプレビューなしで反映されます。保存の前に、使えるプレースホルダ（下の一覧）と上のURLの注意を確かめてください。保存した文面は、以後に送るメールから使われます（送信済みのメールは変わりません）。' })),
+   el('h3', { text: '使えるプレースホルダ' }),
+   el('p', { class: 'tiny muted', text: '文面の中に {{名前}} の形で書くと、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
+   el('ul', { id: 'mt-placeholders' }, ph),
+   el('details', { id: 'mt-default' }, el('summary', { text: '既定の文面を見る' }),
+    el('p', { class: 'tiny muted', text: '件名' }), el('pre', { id: 'mt-default-subject', text: D.defaultSubject }),
+    el('p', { class: 'tiny muted', text: '本文' }), el('pre', { id: 'mt-default-body', text: D.defaultBody })));
+  count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body);
+  paintLocks();
+ }
+ function conflictBox(scope) {
+  return el('div', { class: 'notice mt-conflict', id: scope === 'kind' ? 'mt-conflict' : 'mt-common-conflict', role: 'alert' },
+   el('p', { text: scope === 'kind' ? '版が古くなっています。' : '共通項目の版が古くなっています。' }),
+   el('p', { class: 'actions' }, el('button', { type: 'button', class: 'compact mt-reload-latest', id: scope === 'kind' ? 'mt-reload-latest' : 'mt-common-reload-latest', text: '最新を読み直す（入力中の内容は破棄）', onclick: () => reloadLatest(scope) })));
+ }
+ function reloadLatest(scope) {
+  if (busy) return;
+  conflict = null; uncertain = null; setNotice(null);
+  if (scope === 'kind') { setFieldError('kind', []); if (selected) loadKind(selected, true); }
+  else { q('#mt-common-conflict')?.remove(); loadList(true, true); }
+ }
+ function loadDefault() {
+  if (busy || !D || askState || uncertain) return;
+  q('#mt-subject').value = D.defaultSubject; q('#mt-body').value = D.defaultBody;
+  dirtyKind = true; setFieldError('kind', []);
+  count('#mt-subject-count', q('#mt-subject').value, D.limits.subject); count('#mt-body-count', q('#mt-body').value, D.limits.body);
+  paintLocks(); setNotice('info', '既定の文面を入力欄へ読み込みました。まだ保存していません。');
+ }
+
+ // ---- 操作（保存・既定へ戻す・共通項目） ----
+ function startSave() {
+  if (busy || !D || askState || uncertain || conflict === 'kind') return;
+  const subject = q('#mt-subject').value, body = q('#mt-body').value;
+  const problems = [];
+  if (subject.length === 0 || subject.length > D.limits.subject) problems.push('件名は1〜' + D.limits.subject + '字で入力してください。');
+  if (body.length === 0 || body.length > D.limits.body) problems.push('本文は1〜' + D.limits.body + '字で入力してください。');
+  if (problems.length) { setFieldError('kind', problems); return; }
+  setFieldError('kind', []);
+  const label = D.label, version = D.version;
+  ask('「' + label + '」の文面を、この内容で保存します。以後に送るメールからこの文面が使われます。よろしいですか？', '保存する',
+   () => submit({ scope: 'kind', action: 'save', path: API + '/' + encodeURIComponent(D.kindId), body: { operationId: newOperation(), expectedVersion: version, subject, body } }), () => q('#mt-save'));
+ }
+ function startReset() {
+  if (busy || !D || askState || uncertain || conflict === 'kind' || !D.customized) return;
+  const version = D.version;
+  ask('「' + D.label + '」の文面を、既定の文面へ戻します。編集した件名・本文は残りません（入力中の内容も破棄されます）。よろしいですか？', '既定に戻す',
+   () => submit({ scope: 'kind', action: 'reset', path: API + '/' + encodeURIComponent(D.kindId) + '/reset', body: { operationId: newOperation(), expectedVersion: version } }), () => q('#mt-reset'));
+ }
+ function startCommonSave() {
+  if (busy || !L || askState || uncertain || conflict === 'common') return;
+  const name = q('#mt-common-name').value.trim(), signature = q('#mt-common-signature').value;
+  const problems = [];
+  if (name.length === 0 || name.length > NAME_MAX) problems.push('サービス名は1〜' + NAME_MAX + '字で入力してください。');
+  if (signature.length > SIGNATURE_MAX) problems.push('署名は' + SIGNATURE_MAX + '字以内で入力してください。');
+  if (problems.length) { setFieldError('common', problems); return; }
+  setFieldError('common', []);
+  const version = L.common.version;
+  ask('共通項目（サービス名・署名）を、この内容で保存します。8種類すべてのメールの「{{service_name}}」「{{signature}}」に反映されます。よろしいですか？', '保存する',
+   () => submit({ scope: 'common', action: 'save', path: API + '/common', body: { operationId: newOperation(), expectedVersion: version, serviceName: name, signature } }), () => q('#mt-common-save'));
+ }
+ function startCommonReset() {
+  if (busy || !L || askState || uncertain || conflict === 'common') return;
+  const version = L.common.version;
+  ask('共通項目（サービス名・署名）を、初期値（サービス名「SEM」・署名なし）へ戻します。入力中の内容も破棄されます。よろしいですか？', '初期値に戻す',
+   () => submit({ scope: 'common', action: 'reset', path: API + '/common/reset', body: { operationId: newOperation(), expectedVersion: version } }), () => q('#mt-common-reset'));
+ }
+ function retry() { if (busy || askState || !uncertain) return; submit(uncertain); }
+
+ const MESSAGE = {
+  429: THROTTLED, 403: '全体管理者の権限が必要です。権限が変わった可能性があります。画面を開き直してください。', 404: '対象のメール文面が見つかりません。画面を開き直してください。'
+ };
+ async function submit(op) {
+  if (busy) return;
+  const g = generation, c = new AbortController();
+  opCtl?.abort(); opCtl = c; busy = true; paintLocks(); setNotice('info', '送信しています。');
+  let r;
+  try { r = await call(op.path, op.body, c.signal); }
+  catch (e) {
+   if (g !== generation || e.name === 'AbortError') return;
+   busy = false; uncertain = op; setNotice('error', UNCERTAIN); return;
+  } finally { if (g === generation && opCtl === c) opCtl = null; }
+  if (g !== generation) return;
+  busy = false; uncertain = null;
+  if (r.status === 401) { ctxRef.unauthorized(); return; }
+  if (r.status === 200) { finish(op, r); return; }
+  const code = codeOf(r);
+  if (r.status === 409 && (code === 'version' || code === 'operationId')) {
+   conflict = op.scope;
+   const box = q(op.scope === 'kind' ? '#mt-form' : '#mt-common-panel-body');
+   if (box && !q(op.scope === 'kind' ? '#mt-conflict' : '#mt-common-conflict')) box.append(conflictBox(op.scope));
+   setNotice('error', code === 'version' ? CONFLICT_VERSION : CONFLICT_OPERATION);
+   q(op.scope === 'kind' ? '#mt-reload-latest' : '#mt-common-reload-latest')?.focus();
+   return;
+  }
+  if (r.status === 400) {
+   if (code === 'template') {
+    const list = errorsOf(r);
+    const messages = (list && list.length ? list : ['?']).map(e => TEMPLATE_ERRORS[e] ?? 'メール文面を確認してください。');
+    setFieldError('kind', [...new Set(messages)]);
+    setNotice('error', list?.includes('url-not-allowed') ? URL_SHORT : '保存していません。入力欄の近くの案内を確認してください。');
+    (list?.includes('url-not-allowed') ? q('#mt-body') : q('#mt-subject'))?.focus();
+    return;
+   }
+   if (op.scope === 'common' && (code === 'serviceName' || code === 'signature')) { setFieldError('common', [FIELD[code]]); setNotice('error', '保存していません。' + FIELD[code]); return; }
+   setNotice('error', '保存していません。' + (code && FIELD[code] ? FIELD[code] : '入力内容を確認してください。')); return;
+  }
+  setNotice('error', MESSAGE[r.status] ?? '操作を完了できませんでした。時間をおいてお試しください。');
+ }
+ // 成功（200・形式検査済み）だけを反映する。形式が違えば成功にしない。
+ function finish(op, r) {
+  if (op.scope === 'kind') {
+   if (!isKind(r.json, true) || r.json.kindId !== D?.kindId) { setNotice('error', SHAPE); return; }
+   const { replayed, ...view } = r.json;
+   D = view; dirtyKind = false; conflict = null;
+   if (L) L.items = L.items.map(i => i.kindId === D.kindId ? { kindId: D.kindId, label: D.label, group: D.group, customized: D.customized, version: D.version, updatedAt: D.updatedAt, valid: D.valid } : i);
+   paintList(); paintEditor();
+   setNotice('ok', replayed ? '前回と同じ操作の結果を表示しました（二重には反映していません）。' : op.action === 'reset' ? '既定の文面へ戻しました。以後に送るメールは既定の文面です。' : '保存しました。以後に送るメールからこの文面が使われます（送信済みのメールは変わりません）。');
+   q('#mt-editor-heading')?.focus();
+  } else {
+   if (!isCommon(r.json, true) || !L) { setNotice('error', SHAPE); return; }
+   const { updatedAt, replayed, ...view } = r.json;
+   L.common = view; dirtyCommon = false; conflict = null; q('#mt-common-conflict')?.remove(); setFieldError('common', []);
+   paintCommon(); paintLocks();
+   setNotice('ok', replayed ? '前回と同じ操作の結果を表示しました（二重には反映していません）。' : op.action === 'reset' ? '共通項目を初期値へ戻しました。' : '共通項目を保存しました。以後に送るメールから使われます（送信済みのメールは変わりません）。');
+  }
+ }
+
+ // ---- 画面の骨格 ----
+ function frame(app) {
+  const name = el('input', { id: 'mt-common-name', name: 'ServiceName', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-common-help mt-common-error mt-common-count' });
+  const signature = el('textarea', { id: 'mt-common-signature', name: 'Signature', rows: 3, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-common-help mt-common-error mt-common-count' });
+  const edited = () => { dirtyCommon = true; setFieldError('common', []); countCommon(); paintLocks(); };
+  name.addEventListener('input', edited); signature.addEventListener('input', edited);
+  root = el('div', { class: 'preview-page', id: 'mail-templates', 'data-busy': 'false' },
+   el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/users', text: 'サービス管理' }), ' / メール文面'),
+   el('section', { class: 'panel' },
+    el('h1', { id: 'mt-heading', text: 'メール文面' }),
+    el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
+    el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' }),
+    el('div', { id: 'mt-confirm', class: 'notice', hidden: true })),
+   el('section', { class: 'panel' }, el('h2', { text: '編集できる文面の一覧' }), el('div', { id: 'mt-list', 'data-state': 'loading' }),
+    el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } }))),
+   el('section', { class: 'panel', id: 'mt-editor-panel' }, el('h2', { text: '文面の編集' }), el('div', { id: 'mt-editor', 'data-state': 'none' })),
+   el('section', { class: 'panel', id: 'mt-common-panel' }, el('h2', { text: '共通項目（サービス名・署名）' }),
+    el('div', { id: 'mt-common-panel-body' },
+     el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}}、署名は {{signature}} に入ります。8種類すべてのメールに反映されます。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません）です。{{ }} とURLは使えません。' }),
+     el('form', { id: 'mt-common-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startCommonSave(); } },
+      el('label', { for: 'mt-common-name' }, el('span', { class: 'compact-caption' }, 'サービス名', el('span', { class: 'field-status required', text: '必須' })), name),
+      el('label', { for: 'mt-common-signature' }, el('span', { class: 'compact-caption' }, '署名', el('span', { class: 'field-status', text: '任意' })), signature),
+      el('p', { class: 'tiny muted', id: 'mt-common-count', 'aria-live': 'off' }),
+      el('div', { class: 'error', id: 'mt-common-error', role: 'alert', hidden: true }),
+      el('p', { class: 'actions' },
+       el('button', { id: 'mt-common-save', type: 'submit', class: 'primary', text: '共通項目を保存する' }),
+       el('button', { id: 'mt-common-reset', type: 'button', class: 'danger', text: '初期値に戻す', onclick: startCommonReset })),
+      el('p', { class: 'tiny muted', id: 'mt-common-dirty', role: 'status' })))));
+  app.replaceChildren(root);
+  paintList(); paintEditor(); countCommon(); paintLocks();
+ }
+
+ window.SemMailTemplateView = {
+  route,
+  // 表示中は、フォーカス復帰などの自動の再読込で入力中の内容を消さない（authentication.js が参照）。
+  active: () => shown,
+  busy: () => busy,
+  reset,
+  // ctx: { dateText, isAdmin, unauthorized() }
+  render(app, hash, ctx) {
+   reset();
+   ctxRef = ctx;
+   if (!ctx.isAdmin) {
+    app.replaceChildren(el('section', { class: 'panel', id: 'mt-forbidden' }, el('h1', { text: 'メール文面を表示できません' }), el('p', { role: 'alert', text: FORBIDDEN }), el('a', { href: '#/', text: 'イベント一覧へ戻る' })));
+    ctxRef = null;
+    return;
+   }
+   shown = true;
+   frame(app);
+   loadList(false, false);
+  }
+ };
+})();

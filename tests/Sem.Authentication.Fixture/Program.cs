@@ -96,7 +96,7 @@ else{
  var wwwroot=Path.Combine(ui,"wwwroot");var productUi=Path.Combine(ui,"ProductUI");
  if(!File.Exists(Path.Combine(wwwroot,"index.html"))||!Directory.Exists(productUi))throw new InvalidOperationException("製品UIの配布物が見つかりません");
  // 製品Program.csのIndex()と同じ変換（demo scriptとdemo-barを除き、ProductUIのscriptを足す）。同一性はブラウザー検査が製品ホストの出力と比べる。
- string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","setup-view","mail-settings-view","authentication"];
+ string[] scripts=["admin-users-view","invitation-administration-view","notification-view","invitation-view","message-view","appearance-view","account-view","profile-view","event-view","registration-view","recovery-view","setup-view","mail-settings-view","mail-template-view","authentication"];
  string Index(){
   var html=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(wwwroot,"index.html")),"<script\\b[^>]*>.*?</script>","",System.Text.RegularExpressions.RegexOptions.Singleline|System.Text.RegularExpressions.RegexOptions.IgnoreCase);
   html=System.Text.RegularExpressions.Regex.Replace(html,"<div class=\"demo-bar\">.*?</div>","",System.Text.RegularExpressions.RegexOptions.Singleline);

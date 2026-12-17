@@ -142,7 +142,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    const product = await getText(base + '/'), asset = await getText(base + '/assets/mail-settings-view.js'), mine = await getText(origin + '/');
    const sources = html => [...html.matchAll(/<script src="([^"]+)">/g)].map(m => m[1]);
    check(asset.status === 200 && asset.headers['content-type'].startsWith('text/javascript') && /SemMailSettingsView/.test(asset.body) && asset.body.includes('/api/admin/mail-settings/'), '製品ホストは新JSを許可リスト経由で配布');
-   check(sources(product.body).join() === sources(mine.body).join() && sources(product.body).at(-2) === '/assets/mail-settings-view.js' && sources(product.body).at(-1) === '/assets/authentication.js', '合成ホストのscript一覧が製品ホストの出力と一致');
+   check(sources(product.body).join() === sources(mine.body).join() && sources(product.body).at(-3) === '/assets/mail-settings-view.js' && sources(product.body).at(-2) === '/assets/mail-template-view.js' && sources(product.body).at(-1) === '/assets/authentication.js', '合成ホストのscript一覧が製品ホストの出力と一致');
    const demoOrigin = new URL(reference.url()).origin;
    check((await getText(demoOrigin + '/assets/mail-settings-view.js')).status === 404, 'demo配置では新JSを配らない');
    check([404, 405].includes((await getText(demoOrigin + '/api/admin/mail-settings/state')).status) && [404, 405].includes(await post(demoOrigin + '/api/admin/mail-settings/draft')), 'demo配置ではメール設定APIが有効にならない');
