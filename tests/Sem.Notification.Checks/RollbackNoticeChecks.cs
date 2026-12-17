@@ -150,13 +150,13 @@ static class RollbackNoticeChecks
         var m = new FakeMailSender();
         await Cycle(e, m);
         Check(m.Count == 0 && (await Mails(e)).Single() is { Status: "Cancelled", Error: "Expired" }, "期限切れの Pending は送らず Cancelled（Expired）");
-        // 非公開（開催前でフェーズが Hidden）のイベントは、管理者以外へはイベント名を送らない。
+        // Q36=A：非公開（開催前でフェーズが Hidden）のイベントでも、ロールバックの知らせは影響を受けた人（管理者以外）へ送る（公開前へ戻した結果も知らせる）。
         await e.Sql("UPDATE \"SessionEvents\" SET \"ScheduledDate\"={0} WHERE \"Id\"={1}", "2031-01-01T00:00:00Z", Env.EventId);
         await AddMail(e, Op('3'), b.Id);
         var hidden = new FakeMailSender();
         await Cycle(e, hidden);
         var row = (await Mails(e)).Single(x => x.UserId == b.Id);
-        Check(hidden.Count == 0 && row is { Status: "Cancelled", Error: "NotVisible" }, "利用者に見えないイベントの名前はメールに書かない（NotVisible）");
+        Check(hidden.Count == 1 && row is { Status: "Sent" }, "利用者に見えない（Hidden）イベントでも、ロールバックの知らせのメールは送る（NotVisible で落とさない）。実際：" + row.Status + "/" + row.Error);
     }
 
     // ---- 保持日数による削除（完了状態かつ期限超過だけ。Pending・Sending・期限内は残る。操作記録・受信箱は消さない） ----
@@ -210,6 +210,15 @@ static class RollbackNoticeChecks
         var ds = await e.Deliveries();
         Check(e.Sender.Count == 2 && ds.All(x => x.State == "Accepted"), "全体スイッチがOFFでも、オプトアウト中でも、強制Pushを送る（Q26=B）。実際：" + e.Sender.Count + " " + string.Join(",", ds.Select(x => x.State + "/" + x.Reason)));
         Check(e.Sender.Calls.Select(x => x.Endpoint).Order().SequenceEqual(new[] { a.Endpoint, b.Endpoint }.Order()), "送った先は端末のある2人だけ");
+
+        // Q36=A：イベントが一般の参加者に見えなくなっても（Hidden）、ロールバックの知らせの強制Pushは送る（表示権限は見ない）。
+        await e.Sql("UPDATE \"SessionEvents\" SET \"ScheduledDate\"={0} WHERE \"Id\"={1}", "2031-01-01T00:00:00Z", Env.EventId);
+        await e.Sql("UPDATE \"ManualNotificationPushDeliveries\" SET \"State\"='Pending',\"Attempts\"=0,\"ProviderAcceptedAt\"=NULL,\"Reason\"='Prepared',\"DueAt\"={0}", e.Clock.Unix);
+        var beforeHidden = e.Sender.Count;
+        await e.NewWorker().RunOnceAsync(CancellationToken.None);
+        var hiddenDs = await e.Deliveries();
+        Check(e.Sender.Count == beforeHidden + 2 && hiddenDs.All(x => x.State == "Accepted"), "イベントが Hidden でも、ロールバックの知らせの強制Pushは送る（NotVisible で抑止しない）。実際：" + string.Join(",", hiddenDs.Select(x => x.State + "/" + x.Reason)));
+        await e.Sql("UPDATE \"SessionEvents\" SET \"ScheduledDate\"={0} WHERE \"Id\"={1}", "2026-10-25T00:00:00Z", Env.EventId);
 
         // 送信直前の再確認：無効になった人・期限切れ・stamp変更へは送らない（強制でも本人の安全は守る）。
         await e.Sql("UPDATE \"ManualNotificationPushDeliveries\" SET \"State\"='Pending',\"Attempts\"=0,\"ProviderAcceptedAt\"=NULL,\"DueAt\"={0}", e.Clock.Unix);

@@ -57,6 +57,23 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
     // 知らせの行を書く表。SAVEPOINTの中で外部キー違反が無いことを確かめる（違反が残ると、実行そのものがコミット時に失敗してしまうため）。表名は定数。
     static readonly string[] NoticeTables = ["Messages", "ManualNotificationOperations", "ManualNotificationRecipients", "ManualNotificationPushPreparations", "ManualNotificationPushDeliveries", "EventRollbackMails"];
 
+    // 外部キー違反の一覧（表|rowid|親表|fkid ごとの件数）。対象の表だけを調べる（表名は定数）。SAVEPOINT内の読み取りで、書き込みロックは延びない（既に保持中のトランザクション内）。
+    static Dictionary<string, int> FkViolations(SqliteConnection c, SqliteTransaction tx, IEnumerable<string> tables)
+    {
+        var found = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var table in tables)
+            using (var fk = Cmd(c, tx, $"PRAGMA main.foreign_key_check(\"{table}\")"))
+            using (var r = fk.ExecuteReader())
+                while (r.Read())
+                {
+                    var key = table + "|" + (r.IsDBNull(1) ? "-" : r.GetInt64(1).ToString(CultureInfo.InvariantCulture)) + "|" + r.GetString(2) + "|" + r.GetInt64(3).ToString(CultureInfo.InvariantCulture);
+                    found[key] = found.GetValueOrDefault(key) + 1;
+                }
+        return found;
+    }
+
+    static bool HasNewFkViolation(Dictionary<string, int> before, Dictionary<string, int> after) => after.Any(kv => kv.Value > before.GetValueOrDefault(kv.Key));
+
     static string MailId(string operationKey, string userId) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("erm|" + operationKey + "|" + userId)));
 
     sealed record Spec(string Table, string Mode, string[] Keys, string? Version = null);
@@ -302,6 +319,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                     Exec(c, tx, "SAVEPOINT rb_notice");
                     try
                     {
+                        var baseline = FkViolations(c, tx, NoticeTables); // 知らせを書く前から在る違反（範囲外の既存の不整合）。今回の知らせの失敗にはしない
                         await Hook("notice");
                         await notifier(c, tx, new RollbackNoticeRequest(input.OperationKey, eventId, input.Actor.UserId, accepted, entry.At, pending), CancellationToken.None);
                         foreach (var userId in pending)
@@ -309,10 +327,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
                                 ("$id", MailId(input.OperationKey, userId)), ("$o", input.OperationKey), ("$e", eventId), ("$u", userId), ("$at", accepted), ("$ex", accepted + MailWindowSeconds));
                         if (Exec(c, tx, "UPDATE main.\"EventRollbackAffectedUsers\" SET \"NoticeState\" = 'Queued' WHERE \"OperationId\" = $o AND \"NoticeState\" = 'Pending'", ("$o", input.OperationKey)) != pending.Count) throw new InvalidOperationException();
                         if (Exec(c, tx, "UPDATE main.\"EventRollbackOperations\" SET \"NotificationState\" = 'Queued' WHERE \"Id\" = $o", ("$o", input.OperationKey)) != 1) throw new InvalidOperationException();
-                        foreach (var table in NoticeTables)
-                            using (var fk = Cmd(c, tx, $"PRAGMA main.foreign_key_check(\"{table}\")"))
-                            using (var r = fk.ExecuteReader())
-                                if (r.Read()) throw new InvalidOperationException();
+                        if (HasNewFkViolation(baseline, FkViolations(c, tx, NoticeTables))) throw new InvalidOperationException(); // 今回の知らせで増えた違反だけを失敗にする
                         await Hook("notice-written");
                         Exec(c, tx, "RELEASE rb_notice");
                         notification = NotificationQueued;

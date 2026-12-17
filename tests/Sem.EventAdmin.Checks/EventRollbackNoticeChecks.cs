@@ -48,6 +48,87 @@ static partial class EventRollbackChecks
     {
         await RunNoticeMainAsync();
         await RunNoticeFailureAsync();
+        await RunNoticeFkAsync();
+        await RunNoticeHiddenAsync();
+    }
+
+    // 外部キー違反の扱い（M3）：知らせの表に「実行前から在る」違反があっても知らせは成功する（今回増えた違反だけを失敗にする）。
+    // 今回の知らせで違反が増えたら（DBトリガーで作る）、知らせだけを SAVEPOINT へ巻き戻し、実行は成功のまま（Unconnected・行は残らない）。
+    static async Task RunNoticeFkAsync()
+    {
+        var x = await Start(o => o.EventRollbackReauthFailureLimit = 100000);
+        var oldErr = Console.Error; var err = new StringWriter(); Console.SetError(err);
+        try
+        {
+            var h = x.H;
+            await Apply(x, false);
+            var snapA = await TakeSnapshot(x, E1);
+
+            // (1) 実行前から在る違反（知らせの表 EventRollbackMails に、親の無い行。FK検査をOFFにして作る）。知らせは成功する。
+            await Apply(x, true);
+            await h.Db(async d =>
+            {
+                var cn = d.Database.GetDbConnection(); await cn.OpenAsync();
+                try
+                {
+                    foreach (var sql in new[] { "PRAGMA foreign_keys=OFF", "INSERT INTO EventRollbackMails (Id,OperationId,EventId,UserId,ChangedAt,Due,Expires,Status,Attempts) VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','erb:9999999999999999999999999999999999999999999999999999999999999999','gone-event','gone-user',1,1,2,'Pending',0)", "PRAGMA foreign_keys=ON" })
+                    { using var cmd = cn.CreateCommand(); cmd.CommandText = sql; await cmd.ExecuteNonQueryAsync(); }
+                }
+                finally { await cn.CloseAsync(); }
+            });
+            h.Clock.Advance(TimeSpan.FromSeconds(2));
+            var pv = await Preview(x, E1, snapA);
+            var r = await Rb(x, x.Ca, x.Admin, E1, pv);
+            Check(r.Code == 200 && r.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "queued",
+                "知らせの表に実行前からの外部キー違反があっても、知らせは作られる（queued）。実際：" + r.Code + " " + r.Body);
+            Check((await Counts(h))[5] != "0", "（範囲外の既存の不整合があっても）知らせの行が残る");
+
+            // (2) 今回の知らせで違反が増える（メール行の挿入直後に、その行の EventId を存在しない値へ書き換えるトリガー）。知らせだけが巻き戻り、実行は成功のまま。
+            var countsBefore = await Counts(h);
+            await Apply(x, true);
+            await Sql(h, "CREATE TRIGGER rb_fk_break AFTER INSERT ON EventRollbackMails WHEN NEW.Id <> 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' BEGIN UPDATE EventRollbackMails SET EventId='gone-event' WHERE Id=NEW.Id; END");
+            h.Clock.Advance(TimeSpan.FromSeconds(2));
+            var pv2 = await Preview(x, E1, snapA);
+            var stateBefore = Load(h.DbPath, E1);
+            var r2 = await Rb(x, x.Ca, x.Admin, E1, pv2);
+            Check(r2.Code == 200 && r2.Json().GetProperty("state").GetString() == "completed" && r2.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "not-connected",
+                "知らせで外部キー違反が増えたら、知らせだけを巻き戻し、実行は成功（not-connected）。実際：" + r2.Code + " " + r2.Body);
+            AssertRestored(h, EventSnapshotStore.Find(x.Root, E1, snapA)!.FilePath, E1, stateBefore, "外部キー違反の後");
+            var counts = await Counts(h);
+            Check(counts.SequenceEqual(countsBefore), "今回の知らせの行は1つも残らない（SAVEPOINTで巻き戻した）。実際：" + string.Join("/", counts) + " 前：" + string.Join("/", countsBefore));
+            Check(err.ToString().Contains("SEM_EVENT_ROLLBACK_NOTICE_FAILED"), "標準エラーには固定語を出す");
+        }
+        finally { Console.SetError(oldErr); await Stop(x); }
+    }
+
+    // Q36=A：公開前（Hidden）のスナップショットへ戻した結果、イベントが一般の参加者に見えなくなっても、影響を受けた人（管理者以外）へ受信箱・メール・強制Pushが届く。
+    static async Task RunNoticeHiddenAsync()
+    {
+        var x = await Start(o => o.EventRollbackReauthFailureLimit = 100000);
+        try
+        {
+            var h = x.H;
+            await Apply(x, false);
+            var snapA = await TakeSnapshot(x, E1); // 合成イベントは Hidden だけ（誰にも見えない）。そのまま戻す
+            await Apply(x, true);
+            await AddDevice(x, x.U[0], "h1"); await AddDevice(x, x.U[3], "h4");
+            h.Clock.Advance(TimeSpan.FromSeconds(2));
+            var pv = await Preview(x, E1, snapA);
+            var r = await Rb(x, x.Ca, x.Admin, E1, pv);
+            Check(r.Code == 200 && r.Json().GetProperty("rollback").GetProperty("notification").GetProperty("state").GetString() == "queued", "（前提）知らせは queued。実際：" + r.Code + " " + r.Body);
+            var users = await h.Db(d => d.EventRollbackAffectedUsers.AsNoTracking().Where(a => a.NoticeState == "Queued").Select(a => a.UserId).ToListAsync());
+            Check(users.Count >= 2 && !users.Contains(x.Admin.Id), "（前提）宛先は管理者以外の影響ユーザー");
+            var push = new CapturePush(); var mail = new CaptureMail();
+            h.Clock.Advance(TimeSpan.FromSeconds(5));
+            await new NotificationWorker(h.App.Services.GetRequiredService<IServiceScopeFactory>(), h.Clock, push, mail).RunOnceAsync(CancellationToken.None);
+            var inbox = await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Title == EventRollbackNotice.Subject).Select(m => m.UserId).ToListAsync());
+            Check(inbox.Count == users.Count, "Hidden へ戻しても受信箱は宛先全員へ届く");
+            var mails = await h.Db(d => d.Set<EventRollbackMail>().AsNoTracking().ToListAsync());
+            Check(mails.Count == users.Count && mails.All(m => m.Status == "Sent") && mail.Mails.Count == users.Count, "Hidden へ戻しても、メールは宛先全員へ送る（Cancelled／NotVisible にならない）。実際：" + string.Join(",", mails.Select(m => m.Status + "/" + m.Error)));
+            var ds = await h.Db(d => d.Set<ManualNotificationPushDelivery>().AsNoTracking().ToListAsync());
+            Check(ds.Count == 2 && ds.All(d => d.State == "Accepted") && push.Endpoints.Count == 2, "Hidden へ戻しても、強制Pushは端末へ送る（Suppressed／NotVisible にならない）。実際：" + string.Join(",", ds.Select(d => d.State + "/" + d.Reason)));
+        }
+        finally { await Stop(x); }
     }
 
     // 宛先・強制・本文・送信。影響ユーザー4人（U1＝追加・U4＝削除・U3＝観覧の追加・U7＝観覧の削除）のうち、U3 は無効・U7 はメール未確認にして Skipped にする。

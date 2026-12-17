@@ -10,7 +10,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 1件ずつ条件付きUPDATEで claim（Sending・乱数Claim・lease120秒〔期限を超えない〕・Attempts＋1）→ トランザクションの外で最大5並列に再確認＋送信 → claim が一致する行だけを確定。
 /// Status は Pending／Sending／Sent／Cancelled／Failed、理由は <c>Error</c> の固定語だけ。期限は実行から24時間（<see cref="EventRollbackRunner.MailWindowSeconds"/>）。
 /// <b>強制の知らせ</b>：本人のメール設定・Push設定・オプトアウト・全体スイッチを見ない（業務メールと同じ）。見るのは、期限内（<c>Expired</c>）／利用者が<b>送信時点でも</b>有効かつメール確認済みでアドレスがある（<c>User</c>）／
-/// <see cref="NotificationReader.IsVisible"/>（<c>NotVisible</c>）だけ。満たさなければ送らず Cancelled。宛先は<b>送信時点の</b>確認済みアドレス（保存しない）。
+/// イベントの存在だけ（<c>NotVisible</c>。表示権限は見ない：Q36=A）。満たさなければ送らず Cancelled。宛先は<b>送信時点の</b>確認済みアドレス（保存しない）。
 /// 結果：Accepted＝Sent／NotConfigured＝試行を消費せず1分後へ（成功にしない。SMTP未設定の間は期限まで繰り返し、期限で Cancelled＝<c>Expired</c>）／Transient＝1・5・15・60分後へ再試行（試行5回で Failed＝<c>RetryLimit</c>、期限を超えるなら Cancelled＝<c>RetryWindow</c>）／Permanent＝Failed。
 /// 結果不明（lease切れ）は再送を許容する（受理の重複はあり得る。Message-ID は同じ）。宛先・件名・本文・理由はログ・監査・例外・保存列へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
@@ -103,7 +103,9 @@ public sealed partial class NotificationWorker
         var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.Email, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed || string.IsNullOrWhiteSpace(user.Email)) return (Cancelled, "User", null);
         var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == row.EventId, ct);
-        if (ev is null || !NotificationReader.IsVisible(ev, row.UserId, user.IsAdmin, now)) return (Cancelled, "NotVisible", null);
+        // Q36=A：ロールバックの知らせは、結果としてイベントが一般の参加者に見えなくなる場合（公開前へ戻す等）も影響を受けた人へ送る。表示権限（IsVisible）は見ない（イベントが無ければ送らない）。
+        // イベント名は EventRollbackMailComposer が CleanTitle（制御文字除去・40字）で整える。
+        if (ev is null) return (Cancelled, "NotVisible", null);
         try { return (null, "Send", EventRollbackMailComposer.Compose(row.Id, user.Email, ev.Title, row.ChangedAt)); }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }

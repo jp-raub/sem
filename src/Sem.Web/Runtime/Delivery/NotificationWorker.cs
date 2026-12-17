@@ -168,7 +168,8 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         if (device.SecurityStamp is null || device.SecurityStamp != user.SecurityStamp) return new(Suppressed, "Stamp");
         if (device.SessionHash is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == device.SessionHash, ct)) return new(Suppressed, "Session");
         var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == recipient.EventId, ct);
-        if (ev is null || !NotificationReader.IsVisible(ev, recipient.UserId, user.IsAdmin, now)) return new(Suppressed, "NotVisible");
+        // ロールバックの知らせ（mrb:）は表示権限を見ない（Q36=A：公開前へ戻した結果も影響を受けた人へ送る）。他の通知は従来どおり。
+        if (ev is null || !rollbackNotice && !NotificationReader.IsVisible(ev, recipient.UserId, user.IsAdmin, now)) return new(Suppressed, "NotVisible");
         return new(null, "Send", device.Endpoint);
     }
 
