@@ -10,6 +10,8 @@ public sealed class MailSettingsOptions
     public TimeSpan ChallengeLifetime { get; set; } = TimeSpan.FromMinutes(5);
     /// <summary>検証メールのリンクの有効期間（設計5章: 30分）。一回限り。</summary>
     public TimeSpan VerificationLifetime { get; set; } = TimeSpan.FromMinutes(30);
+    /// <summary>変更承認URL（確認メールのリンク。T61）の有効期間（30分）。一回限り。旧の検証リンク（<see cref="VerificationLifetime"/>）とは別の接頭辞で、旧リンクは承認に使えない。</summary>
+    public TimeSpan ApprovalLifetime { get; set; } = TimeSpan.FromMinutes(30);
     /// <summary>検証から切り替えまでの猶予（設計5章: 30分）。過ぎたら検証し直す。</summary>
     public TimeSpan ActivationWindow { get; set; } = TimeSpan.FromMinutes(30);
     /// <summary>テスト送信のSMTP接続・送信全体の上限時間（暫定: 15秒。送信器と同じ）。</summary>

@@ -18,7 +18,7 @@ public enum MailSettingsStatus { Ok, Unauthorized, Forbidden, Rejected, Invalid,
 public sealed record MailSettingsOutcome<T>(MailSettingsStatus Status, T? Value = default, string? Code = null);
 
 /// <summary>再認証の用途。候補の保存・切り替え・巻き戻しの直前にだけ要求する（QMAIL3）。</summary>
-public enum MailSettingsPurpose { Draft, Activate, Rollback }
+public enum MailSettingsPurpose { Draft, Activate, Rollback, Submit, Approve }
 
 /// <summary>検査済みの候補入力。パスワードは平文のため <see cref="ToString"/> で伏せ、保存前に保護する。</summary>
 public sealed record MailSettingsDraftInput(string OperationId, string Credential, string Host, int Port, MailSecurity Security, string? Username, string? Password, string FromAddress, string FromDisplayName)
@@ -36,6 +36,14 @@ public sealed record MailSettingsCandidateView(MailSettingsRevisionView Revision
 public sealed record MailSettingsView(string Status, long Epoch, bool EnvironmentConfigured, MailSettingsRevisionView? Active, MailSettingsRevisionView? Previous,
     MailSettingsCandidateView? Candidate, DateTimeOffset? ChangedAt, string? ChangedBy, string OperatorAddress);
 public sealed record MailSettingsTestView(string Result, string Recipient, DateTimeOffset? ExpiresAt);
+/// <summary>承認の入力（T61）。<c>Reason</c> は検査済み（1〜500字）。初期設定の限定セッションは固定文 <see cref="MailSettingsService.SetupReason"/>。</summary>
+public sealed record MailSettingsApproveInput(string OperationId, string Credential, string RevisionId, string Token, string Reason, long ExpectedEpoch);
+/// <summary><c>submit</c>・<c>resend</c> の結果。<c>Stage</c> は <c>check</c>（接続確認）／<c>send</c>（確認メールの送信）、<c>Result</c> は固定の結果コード。</summary>
+public sealed record MailSettingsSubmitView(string RevisionId, string Stage, string Result, string Recipient, DateTimeOffset? ExpiresAt);
+/// <summary>承認前の変更内容の要約（Q49）。パスワード・ユーザー名は含めない。</summary>
+public sealed record MailSettingsSummaryView(string Host, int Port, string Security, string FromAddress, string FromDisplayName);
+/// <summary>承認待ち。<c>State</c> は <c>awaiting</c>／<c>expired</c>／<c>other</c>（他の管理者の分。値・IDを持たない）。</summary>
+public sealed record MailSettingsPendingView(string State, string? RevisionId, DateTimeOffset? ExpiresAt, MailSettingsSummaryView? Summary);
 
 /// <summary>
 /// メール送信設定の変更（MAIL-SETTINGS-WEB-DESIGN 4・5・9章、10章③）。全体管理者（<c>IsAdmin</c>。特権アカウントを含む）だけ・毎回DBで確認する。
@@ -60,11 +68,16 @@ public sealed class MailSettingsService(
     IServiceProvider services)
 {
     public const string DraftAction = "mail-settings.draft", TestSentAction = "mail-settings.test-sent", VerifiedAction = "mail-settings.verified",
-        ActivatedAction = "mail-settings.activated", RolledBackAction = "mail-settings.rolled-back";
+        ActivatedAction = "mail-settings.activated", RolledBackAction = "mail-settings.rolled-back",
+        SubmittedAction = "mail-settings.submitted", ResentAction = "mail-settings.resent", ApprovedAction = "mail-settings.approved";
+    /// <summary>初期設定（端末表示の限定セッション）の承認の理由（固定文。Q46）。</summary>
+    public const string SetupReason = "初期設定";
+    /// <summary>変更承認トークンの用途接頭辞（T61）。旧の <see cref="VerifyPurpose"/> とは別で、旧リンクは承認に使えない。</summary>
+    public const string ApprovePurpose = "mail-settings-approve:";
     /// <summary>検証トークンの用途接頭辞（設計3.2）。改訂IDを含めてハッシュする。</summary>
     public const string VerifyPurpose = "mail-settings-verify:";
     const string ReauthPurpose = "mail-settings-reauth:";
-    const string IdempotencyPrefix = "msa:", ReauthTicketPrefix = "msr:", VerifyTicketPrefix = "msv:";
+    const string IdempotencyPrefix = "msa:", ReauthTicketPrefix = "msr:", VerifyTicketPrefix = "msv:", ApproveTicketPrefix = "msp:";
     const int MaxOutstandingChallenges = 10;
 
     readonly IDataProtector protector = protection.CreateProtector(ConfiguredEmailSender.ProtectionPurpose);
@@ -81,6 +94,7 @@ public sealed class MailSettingsService(
     static string IdempotencyKey(string actor, string operationId) => IdempotencyPrefix + AuthenticationSession.Hash(actor + "|" + operationId);
     static string ReauthHash(MailSettingsPurpose purpose, string sessionHash, string challenge) => Hash(ReauthPurpose, purpose + ":" + sessionHash + ":" + challenge);
     static string VerifyHash(string revisionId, string token) => Hash(VerifyPurpose, revisionId + ":" + token);
+    static string ApproveHash(string revisionId, string token) => Hash(ApprovePurpose, revisionId + ":" + token);
     public static string SecurityName(int security) => security == 1 ? "ssl" : "starttls";
 
     // ---- 権限 ------------------------------------------------------------------------------
@@ -234,18 +248,10 @@ public sealed class MailSettingsService(
             if (await PriorAsync(key, s.UserId, ct) is { } prior) return (await ReplayDraftAsync(prior, input, ct), false);
             var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
             var active = state?.ActiveRevisionId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == state.ActiveRevisionId, ct);
-            var password = protectedPassword;
-            if (input.Username is not null && password is null)
-            {
-                // パスワード空欄は「有効な改訂から引き継ぐ」。保護済みの値を複製し、平文へ戻さない。
-                if (active?.ProtectedPassword is null) return (new(MailSettingsStatus.Invalid, Code: "password"), false);
-                password = active.ProtectedPassword.ToArray();
-            }
-            // 古い候補（有効・直前以外の Draft／Verified）は無効にし、その検証リンクも消す。
-            var activeId = state?.ActiveRevisionId; var previousId = state?.PreviousRevisionId;
-            await db.MailSettingsRevisions.Where(r => (r.State == "Draft" || r.State == "Verified") && r.Id != activeId && r.Id != previousId)
-                .ExecuteUpdateAsync(u => u.SetProperty(r => r.State, "Superseded").SetProperty(r => r.RowVersion, r => r.RowVersion + 1), ct);
-            await db.EmailTickets.Where(t => t.Id.StartsWith(VerifyTicketPrefix)).ExecuteDeleteAsync(ct);
+            var password = InheritPassword(active, input, protectedPassword);
+            if (input.Username is not null && password is null) return (new(MailSettingsStatus.Invalid, Code: "password"), false);
+            // 古い候補（有効・直前以外の Draft／Verified）は無効にし、旧（msv:）・新（msp:）どちらの確認リンクも消す（12章 2点目）。
+            await SupersedeCandidatesAsync(state, ct);
             var revision = new MailSettingsRevision
             {
                 Host = input.Host, Port = input.Port, Security = input.Security == MailSecurity.SslOnConnect ? 1 : 0,
@@ -259,6 +265,27 @@ public sealed class MailSettingsService(
             await db.SaveChangesAsync(ct);
             return (new(MailSettingsStatus.Ok, View(revision)), true);
         }, ct);
+    }
+
+    /// <summary>
+    /// パスワード空欄の引き継ぎ（12章 1点目）：host・port・暗号化方式・username の<b>すべて</b>が有効な改訂と同じときだけ、保護済みの値を複製する（平文へ戻さない）。
+    /// 1つでも違えば引き継がない（null＝呼び出し側が <c>password</c> の入力エラーにする）。新旧どちらの保存経路にも適用する（既存のパスワードを別ホストへ送らせない）。
+    /// </summary>
+    static byte[]? InheritPassword(MailSettingsRevision? active, MailSettingsDraftInput input, byte[]? given)
+    {
+        if (given is not null || input.Username is null) return given;
+        if (active?.ProtectedPassword is null || active.Host != input.Host || active.Port != input.Port ||
+            active.Security != (input.Security == MailSecurity.SslOnConnect ? 1 : 0) || !string.Equals(active.Username, input.Username, StringComparison.Ordinal)) return null;
+        return active.ProtectedPassword.ToArray();
+    }
+
+    /// <summary>古い候補（有効・直前以外の Draft／Verified）を Superseded にし、旧（<c>msv:</c>）・新（<c>msp:</c>）の確認リンクの行をすべて消す。新旧どちらの保存でも同じ。</summary>
+    async Task SupersedeCandidatesAsync(MailSettingsState? state, CancellationToken ct)
+    {
+        var activeId = state?.ActiveRevisionId; var previousId = state?.PreviousRevisionId;
+        await db.MailSettingsRevisions.Where(r => (r.State == "Draft" || r.State == "Verified") && r.Id != activeId && r.Id != previousId)
+            .ExecuteUpdateAsync(u => u.SetProperty(r => r.State, "Superseded").SetProperty(r => r.RowVersion, r => r.RowVersion + 1), ct);
+        await db.EmailTickets.Where(t => t.Id.StartsWith(VerifyTicketPrefix) || t.Id.StartsWith(ApproveTicketPrefix)).ExecuteDeleteAsync(ct);
     }
 
     /// <summary>有効な改訂と比べて変わった項目名だけ（値は書かない）。</summary>
@@ -280,11 +307,13 @@ public sealed class MailSettingsService(
     {
         if (prior.Action != DraftAction) return new(MailSettingsStatus.Conflict, Code: "operationId");
         var r = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == prior.EntityId, ct);
-        if (r is null || r.Host != i.Host || r.Port != i.Port || r.Security != (i.Security == MailSecurity.SslOnConnect ? 1 : 0) || r.Username != i.Username ||
-            r.FromAddress != i.FromAddress || r.FromDisplayName != i.FromDisplayName || i.Password is not null && !SamePassword(r.ProtectedPassword, i.Password))
-            return new(MailSettingsStatus.Conflict, Code: "operationId");
-        return new(MailSettingsStatus.Ok, View(r));
+        if (!SameInput(r, i)) return new(MailSettingsStatus.Conflict, Code: "operationId");
+        return new(MailSettingsStatus.Ok, View(r!));
     }
+
+    bool SameInput(MailSettingsRevision? r, MailSettingsDraftInput i) =>
+        r is not null && r.Host == i.Host && r.Port == i.Port && r.Security == (i.Security == MailSecurity.SslOnConnect ? 1 : 0) && r.Username == i.Username &&
+        r.FromAddress == i.FromAddress && r.FromDisplayName == i.FromDisplayName && (i.Password is null || SamePassword(r.ProtectedPassword, i.Password));
 
     bool SamePassword(byte[]? stored, string candidate)
     {
@@ -318,7 +347,7 @@ public sealed class MailSettingsService(
             if (!await IsAdminAsync(s, ct)) return (new(MailSettingsStatus.Forbidden), false);
             if (await PriorAsync(key, s.UserId, ct) is { } prior) return (ReplayTest(prior, input, email), false);
             revision = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == input.RevisionId && r.State == "Draft", ct);
-            if (revision is null) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            if (revision is null || await IsNewFlowAsync(revision.Id, ct)) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false); // 新しい流れの候補は旧操作で扱えない（理由の記録を回避させない）
             expires = now + (long)Options.VerificationLifetime.TotalSeconds;
             await db.EmailTickets.Where(t => t.Id == VerifyTicketPrefix + input.RevisionId).ExecuteDeleteAsync(ct);
             db.EmailTickets.Add(new EmailTicket { Id = VerifyTicketPrefix + input.RevisionId, UserId = s.UserId, Hash = hash, Expires = expires });
@@ -343,19 +372,25 @@ public sealed class MailSettingsService(
         return new(MailSettingsStatus.Ok, new(code, MaskAddress(email), null));
     }
 
-    async Task<MailProbeResult> ProbeAsync(MailSettingsRevision r, string recipient, string revisionId, string token, CancellationToken ct)
+    /// <summary>改訂の保護済みパスワードを復号して接続先を作る。復号できない（鍵の喪失・改ざん）なら null＝資格情報を使えない（成功扱いにしない）。</summary>
+    MailProbeTarget? TargetOf(MailSettingsRevision r)
     {
         string? password = null;
         if (r.ProtectedPassword is not null)
         {
             byte[] plain;
             try { plain = protector.Unprotect(r.ProtectedPassword); }
-            catch (CryptographicException) { return MailProbeResult.AuthFailed; } // 鍵の喪失・改ざん：資格情報を使えない（成功扱いにしない）
+            catch (CryptographicException) { return null; }
             try { password = new UTF8Encoding(false, true).GetString(plain); }
-            catch (DecoderFallbackException) { return MailProbeResult.AuthFailed; }
+            catch (DecoderFallbackException) { return null; }
             finally { CryptographicOperations.ZeroMemory(plain); }
         }
-        var target = new MailProbeTarget(r.Host, r.Port, r.Security == 1 ? MailSecurity.SslOnConnect : MailSecurity.StartTls, r.Username, password, r.FromAddress, r.FromDisplayName);
+        return new MailProbeTarget(r.Host, r.Port, r.Security == 1 ? MailSecurity.SslOnConnect : MailSecurity.StartTls, r.Username, password, r.FromAddress, r.FromDisplayName);
+    }
+
+    async Task<MailProbeResult> ProbeAsync(MailSettingsRevision r, string recipient, string revisionId, string token, CancellationToken ct)
+    {
+        if (TargetOf(r) is not { } target) return MailProbeResult.AuthFailed;
         // 初期設定では、確認は初期設定の画面（同じブラウザーの限定セッション）で行う。
         var link = settings.PublicOrigin + (SetupMode ? "/#/account/setup?revision=" : "/#/admin/mail?revision=") + revisionId + "&verify=" + token;
         var mail = new OutgoingEmail(SemMessageId.For("mail-settings-verify", VerifyHash(revisionId, token)), recipient, "SEM メール送信設定の確認", SetupMode ? SetupVerifyBody(link) : VerifyBody(link));
@@ -425,7 +460,7 @@ public sealed class MailSettingsService(
             if (purpose == MailSettingsPurpose.Activate)
             {
                 var r = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.RevisionId, ct);
-                if (r is null || r.Id == state?.ActiveRevisionId || r.State != "Verified" || r.VerifiedAt is null) return (new(MailSettingsStatus.Conflict, Code: "not-verified"), false);
+                if (r is null || r.Id == state?.ActiveRevisionId || r.State != "Verified" || r.VerifiedAt is null || await IsNewFlowAsync(r.Id, ct)) return (new(MailSettingsStatus.Conflict, Code: "not-verified"), false);
                 if (SetupMode && r.VerifiedBy != s.UserId) return (new(MailSettingsStatus.Conflict, Code: "not-verified"), false); // 初期設定では特権アカウント自身が検証した候補だけ
                 if (r.VerifiedAt.Value + (long)Options.ActivationWindow.TotalSeconds <= now) return (new(MailSettingsStatus.Conflict, Code: "verification-expired"), false);
                 newActive = r.Id; newPrevious = state?.ActiveRevisionId;
@@ -463,6 +498,265 @@ public sealed class MailSettingsService(
     {
         if (prior.Action != action || action == ActivatedAction && prior.EntityId != i.RevisionId) return new(MailSettingsStatus.Conflict, Code: "operationId");
         return new(MailSettingsStatus.Ok, await ReadAsync(s, ct));
+    }
+
+    // ---- 6. 新しい流れ（T61 PR-1）：保存→接続確認→確認メール（変更承認URL）→承認＝有効化 --------------------------------
+
+    /// <summary>この改訂が新しい流れ（<c>submit</c>・<c>resend</c>・<c>approve</c>）で扱われたか（監査の Action で判定。migrationなし）。旧の test-send／activate は扱えない。</summary>
+    Task<bool> IsNewFlowAsync(string revisionId, CancellationToken ct) =>
+        db.Audits.AsNoTracking().AnyAsync(a => a.EntityId == revisionId && (a.Action == SubmittedAction || a.Action == ResentAction || a.Action == ApprovedAction), ct);
+
+    /// <summary>候補（有効・直前以外の Draft）のうち最新が <paramref name="revisionId"/> か。承認・トークン発行の直前に同じトランザクション内で確かめる。</summary>
+    async Task<bool> IsLatestDraftAsync(MailSettingsState? state, string revisionId, CancellationToken ct)
+    {
+        var latest = await CandidateQuery(state).AsNoTracking().Where(r => r.State == "Draft").OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Select(r => r.Id).FirstOrDefaultAsync(ct);
+        return latest == revisionId;
+    }
+
+    /// <summary>
+    /// 保存して、接続を確認し、確認メールを送る（PR-1の実行単位。設計書2.8）。順序：
+    /// ①流量制限（呼び出し側）→②再認証の消費（初期設定は不要）→③<b>トランザクション1</b>：改訂を Draft で追加・古い候補と旧新の確認リンクを無効化・冪等の監査行（<c>msa:</c>）を「段階=check；結果=checking」で作る
+    /// →④接続確認（接続・TLS・ログイン。メールは送らない。<see cref="MailEndpointGuard"/> を通す）→失敗ならトークンを作らず結果コードを返す→
+    /// ⑤<b>トランザクション2</b>：Draft・最新の候補・作成者本人をもう一度確かめてトークン（<c>msp:</c>）を作る→⑥確認メールを候補の設定で操作者本人へ送る→失敗ならトークンを使用済みにする。有効設定（<c>MailSettingsState</c>）は変えない。
+    /// </summary>
+    public async Task<MailSettingsOutcome<MailSettingsSubmitView>> SubmitAsync(AccountPasskeySession s, MailSettingsDraftInput input, CancellationToken ct)
+    {
+        var key = IdempotencyKey(s.UserId, input.OperationId);
+        var email = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId).Select(u => u.Email).SingleOrDefaultAsync(ct);
+        if (string.IsNullOrEmpty(email)) return new(MailSettingsStatus.Rejected);
+        if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplaySubmitAsync(prior0, input, email, ct);
+        if (!SetupMode && !await ConsumeReauthAsync(s, MailSettingsPurpose.Submit, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
+
+        byte[]? protectedPassword = null;
+        if (input.Password is not null)
+        {
+            var plain = Encoding.UTF8.GetBytes(input.Password);
+            try { protectedPassword = protector.Protect(plain); } finally { CryptographicOperations.ZeroMemory(plain); }
+        }
+        MailSettingsRevision? revision = null;
+        var written = await WriteAsync<MailSettingsOutcome<MailSettingsSubmitView>?>(async () =>
+        {
+            var now = Now;
+            if (!await IsAdminAsync(s, ct)) return (new(MailSettingsStatus.Forbidden), false);
+            if (await PriorAsync(key, s.UserId, ct) is { } prior) return (await ReplaySubmitAsync(prior, input, email, ct), false);
+            var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+            var active = state?.ActiveRevisionId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == state.ActiveRevisionId, ct);
+            var password = InheritPassword(active, input, protectedPassword);
+            if (input.Username is not null && password is null) return (new(MailSettingsStatus.Invalid, Code: "password"), false);
+            await SupersedeCandidatesAsync(state, ct);
+            revision = new MailSettingsRevision
+            {
+                Host = input.Host, Port = input.Port, Security = input.Security == MailSecurity.SslOnConnect ? 1 : 0,
+                Username = input.Username, ProtectedPassword = input.Username is null ? null : password,
+                FromAddress = input.FromAddress, FromDisplayName = input.FromDisplayName,
+                CreatedAt = now, CreatedBy = s.UserId, State = "Draft", RowVersion = 1
+            };
+            db.MailSettingsRevisions.Add(revision);
+            var detail = "保存：変更項目=" + ChangedFields(active, input) + "；段階=check；結果=checking";
+            db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = SubmittedAction, EntityId = revision.Id, At = now, Detail = detail });
+            await db.SaveChangesAsync(ct);
+            return (null, true);
+        }, ct);
+        if (written is not null) return written;
+        return await CheckAndSendAsync(s, revision!, email, key, ct);
+    }
+
+    /// <summary>
+    /// 同じ候補（Draft）について、接続確認からやり直して新しいトークンで確認メールを送る（前のリンクは無効）。<b>保存した本人（<c>CreatedBy</c>）だけ</b>（他の管理者の候補は <c>not-candidate</c>）。
+    /// 再認証は求めない（保存時に済み・宛先は本人だけ）。流量制限は呼び出し側（<c>submit</c> と合計）。
+    /// </summary>
+    public async Task<MailSettingsOutcome<MailSettingsSubmitView>> ResendAsync(AccountPasskeySession s, MailSettingsTestInput input, CancellationToken ct)
+    {
+        var key = IdempotencyKey(s.UserId, input.OperationId);
+        var email = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId).Select(u => u.Email).SingleOrDefaultAsync(ct);
+        if (string.IsNullOrEmpty(email)) return new(MailSettingsStatus.Rejected);
+        if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplayResendAsync(prior0, input, email, ct);
+        MailSettingsRevision? revision = null;
+        var written = await WriteAsync<MailSettingsOutcome<MailSettingsSubmitView>?>(async () =>
+        {
+            var now = Now;
+            if (!await IsAdminAsync(s, ct)) return (new(MailSettingsStatus.Forbidden), false);
+            if (await PriorAsync(key, s.UserId, ct) is { } prior) return (await ReplayResendAsync(prior, input, email, ct), false);
+            var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+            revision = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == input.RevisionId && r.State == "Draft" && r.CreatedBy == s.UserId, ct);
+            if (revision is null || !await IsLatestDraftAsync(state, revision.Id, ct)) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            await db.EmailTickets.Where(t => t.Id == ApproveTicketPrefix + revision.Id).ExecuteDeleteAsync(ct); // 前のリンクを無効にする
+            db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = ResentAction, EntityId = revision.Id, At = now, Detail = "再送：段階=check；結果=checking" });
+            await db.SaveChangesAsync(ct);
+            return (null, true);
+        }, ct);
+        if (written is not null) return written;
+        return await CheckAndSendAsync(s, revision!, email, key, ct);
+    }
+
+    async Task<MailSettingsOutcome<MailSettingsSubmitView>> CheckAndSendAsync(AccountPasskeySession s, MailSettingsRevision revision, string email, string key, CancellationToken ct)
+    {
+        var mask = MaskAddress(email);
+        var probe = services.GetService<MailProbeOverride>();
+        // 接続確認（メールは送らない）。トークンはまだ作らない＝確認中・失敗時は承認できない。
+        var target = TargetOf(revision);
+        var check = target is null ? MailProbeResult.AuthFailed : await MailProbe.CheckAsync(target, Options.TestSendTimeout, probe, ct);
+        if (check != MailProbeResult.Accepted)
+        {
+            await SetOutcomeAsync(key, "check", MailProbe.Code(check));
+            return new(MailSettingsStatus.Ok, new(revision.Id, "check", MailProbe.Code(check), mask, null));
+        }
+
+        // トークンを作る時点：候補がまだ Draft・最新・保存した本人のものかを、同じトランザクション内で確かめる。
+        var token = NewToken(); var hash = ApproveHash(revision.Id, token); long expires = 0;
+        var gate = await WriteAsync<MailSettingsOutcome<MailSettingsSubmitView>?>(async () =>
+        {
+            var now = Now;
+            if (!await IsAdminAsync(s, ct)) return (new(MailSettingsStatus.Forbidden), false);
+            var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+            var current = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == revision.Id && r.State == "Draft" && r.CreatedBy == s.UserId, ct);
+            if (current is null || !await IsLatestDraftAsync(state, current.Id, ct)) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            expires = now + (long)Options.ApprovalLifetime.TotalSeconds;
+            await db.EmailTickets.Where(t => t.Id == ApproveTicketPrefix + revision.Id).ExecuteDeleteAsync(ct);
+            db.EmailTickets.Add(new EmailTicket { Id = ApproveTicketPrefix + revision.Id, UserId = s.UserId, Hash = hash, Expires = expires });
+            await db.SaveChangesAsync(ct);
+            return (null, true);
+        }, ct);
+        if (gate is not null) return gate;
+        await SetOutcomeAsync(key, "send", "sending");
+
+        var link = settings.PublicOrigin + (SetupMode ? "/#/account/setup?revision=" : "/#/admin/mail?revision=") + revision.Id + "&approve=" + token;
+        var mail = new OutgoingEmail(SemMessageId.For("mail-settings-approve", hash), email, "SEM メール送信設定の変更承認", ApproveBody(link, SetupMode));
+        var sent = await MailProbe.SendAsync(target!, mail, Options.TestSendTimeout, probe, ct);
+        var code = MailProbe.Code(sent);
+        await SetOutcomeAsync(key, "send", code);
+        if (sent != MailProbeResult.Accepted)
+            await db.EmailTickets.Where(t => t.Id == ApproveTicketPrefix + revision.Id && t.Hash == hash).ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true), CancellationToken.None);
+        return new(MailSettingsStatus.Ok, new(revision.Id, "send", code, mask, sent == MailProbeResult.Accepted ? At(expires) : null));
+    }
+
+    /// <summary>冪等用の監査行（<c>msa:</c>）の Detail の末尾（段階・結果コード）を更新する。再送（同じ operationId）はこの値を返し、接続確認・送信を繰り返さない。</summary>
+    async Task SetOutcomeAsync(string key, string stage, string result)
+    {
+        var detail = await db.Audits.AsNoTracking().Where(a => a.Id == key).Select(a => a.Detail).SingleOrDefaultAsync(CancellationToken.None);
+        if (detail is null) return;
+        var head = detail.Contains("；段階=") ? detail[..detail.IndexOf("；段階=", StringComparison.Ordinal)] : detail;
+        var next = head + "；段階=" + stage + "；結果=" + result;
+        await db.Audits.Where(a => a.Id == key).ExecuteUpdateAsync(u => u.SetProperty(a => a.Detail, next), CancellationToken.None);
+    }
+
+    async Task<MailSettingsOutcome<MailSettingsSubmitView>> OutcomeOfAsync(string revisionId, string? detail, string email, CancellationToken ct)
+    {
+        string stage = "check", result = "checking";
+        foreach (var part in (detail ?? "").Split('；'))
+        {
+            if (part.StartsWith("段階=", StringComparison.Ordinal)) stage = part[3..];
+            else if (part.StartsWith("結果=", StringComparison.Ordinal)) result = part[3..];
+        }
+        var now = Now;
+        var expires = result == "accepted"
+            ? await db.EmailTickets.AsNoTracking().Where(t => t.Id == ApproveTicketPrefix + revisionId && !t.Used && t.Expires > now).Select(t => (long?)t.Expires).SingleOrDefaultAsync(ct)
+            : null;
+        return new(MailSettingsStatus.Ok, new(revisionId, stage, result, MaskAddress(email), expires is long e ? At(e) : null));
+    }
+
+    async Task<MailSettingsOutcome<MailSettingsSubmitView>> ReplaySubmitAsync(Prior prior, MailSettingsDraftInput i, string email, CancellationToken ct)
+    {
+        if (prior.Action != SubmittedAction) return new(MailSettingsStatus.Conflict, Code: "operationId");
+        var r = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == prior.EntityId, ct);
+        if (!SameInput(r, i)) return new(MailSettingsStatus.Conflict, Code: "operationId");
+        return await OutcomeOfAsync(prior.EntityId, prior.Detail, email, ct);
+    }
+
+    async Task<MailSettingsOutcome<MailSettingsSubmitView>> ReplayResendAsync(Prior prior, MailSettingsTestInput i, string email, CancellationToken ct) =>
+        prior.Action != ResentAction || prior.EntityId != i.RevisionId ? new(MailSettingsStatus.Conflict, Code: "operationId") : await OutcomeOfAsync(prior.EntityId, prior.Detail, email, ct);
+
+    static string ApproveBody(string link, bool setup) =>
+        (setup ? "SEM の初期設定で、メール送信設定（候補）の変更承認を依頼しました。\n\n初期設定を進めているブラウザーで次のリンクを開き、画面のボタンで承認してください。\n"
+               : "SEM のメール送信設定（候補）の変更承認を依頼しました。接続の確認は済んでいます。\n\n変更を依頼した管理者のアカウントでログインした状態で次のリンクを開き、画面で理由を入力して承認すると、メール送信設定が切り替わります。リンクを開くだけでは何も変わりません。\n") +
+        link + "\n\nこのリンクは送信から30分以内に限り、1回だけ有効です。心当たりがない場合は、このメールを破棄してください。\n";
+
+    /// <summary>
+    /// 変更の承認＝有効化（1トランザクション。T61）。再認証（初期設定は不要）→<c>BEGIN IMMEDIATE</c> 内で：権限・冪等・<c>expectedEpoch</c>・承認トークンの消費（保存した本人・期限内・一回限り）・
+    /// 候補が <c>State=Draft</c> かつ最新・保存した本人のものであること→改訂を Verified・状態表の切替（Epoch+1。旧の有効は直前へ、旧の直前は Superseded）→監査 <c>mail-settings.approved</c>（変更項目と理由）。
+    /// どこかで外れたら全体を巻き戻す（トークンの消費も戻り、期限内なら同じリンクで承認し直せる）。
+    /// </summary>
+    public async Task<MailSettingsOutcome<MailSettingsView>> ApproveAsync(AccountPasskeySession s, MailSettingsApproveInput input, CancellationToken ct)
+    {
+        var key = IdempotencyKey(s.UserId, input.OperationId);
+        if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplayApproveAsync(s, prior0, input, ct);
+        if (!SetupMode && !await ConsumeReauthAsync(s, MailSettingsPurpose.Approve, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
+        var reason = SetupMode ? SetupReason : input.Reason; // 検査済み（MailSettingsRules.ParseApprove）。初期設定は固定文
+        var hash = ApproveHash(input.RevisionId, input.Token);
+
+        var outcome = await WriteAsync<MailSettingsOutcome<MailSettingsView>?>(async () =>
+        {
+            var now = Now;
+            if (!await IsAdminAsync(s, ct)) return (new(MailSettingsStatus.Forbidden), false);
+            if (await PriorAsync(key, s.UserId, ct) is { } prior) return (await ReplayApproveAsync(s, prior, input, ct), false);
+            var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+            if ((state?.Epoch ?? 0) != input.ExpectedEpoch) return (new(MailSettingsStatus.Conflict, Code: "expectedEpoch"), false);
+            // 一回限り：Used=0→1 の条件付き更新が1行のときだけ続行（同時承認は1件だけ通る）。トランザクションごと巻き戻れば消費も戻る。
+            var used = await db.EmailTickets.Where(t => t.Id == ApproveTicketPrefix + input.RevisionId && t.Hash == hash && t.UserId == s.UserId && !t.Used && t.Expires > now)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.Used, true), ct);
+            if (used != 1) return (new(MailSettingsStatus.Rejected, Code: "approval"), false);
+            var r = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.RevisionId, ct);
+            if (r is null || r.State != "Draft" || r.CreatedBy != s.UserId || r.Id == state?.ActiveRevisionId || r.Id == state?.PreviousRevisionId || !await IsLatestDraftAsync(state, r.Id, ct))
+                return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            var active = state?.ActiveRevisionId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == state.ActiveRevisionId, ct);
+            var changed = await db.MailSettingsRevisions.Where(x => x.Id == r.Id && x.State == "Draft" && x.VerifiedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.State, "Verified").SetProperty(x => x.VerifiedAt, (long?)now).SetProperty(x => x.VerifiedBy, s.UserId)
+                    .SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct);
+            if (changed != 1) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            string? dropped = state?.PreviousRevisionId is { } old && old != r.Id ? old : null;
+            if (state is null)
+                db.MailSettingsStates.Add(new MailSettingsState { Id = 1, ActiveRevisionId = r.Id, PreviousRevisionId = null, Epoch = 1, ChangedAt = now, ChangedBy = s.UserId });
+            else
+            {
+                var expected = input.ExpectedEpoch; var previousId = state.ActiveRevisionId;
+                var moved = await db.MailSettingsStates.Where(x => x.Id == 1 && x.Epoch == expected)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.ActiveRevisionId, r.Id).SetProperty(x => x.PreviousRevisionId, previousId)
+                        .SetProperty(x => x.Epoch, x => x.Epoch + 1).SetProperty(x => x.ChangedAt, now).SetProperty(x => x.ChangedBy, s.UserId), ct);
+                if (moved != 1) return (new(MailSettingsStatus.Conflict, Code: "expectedEpoch"), false);
+            }
+            if (dropped is not null)
+                await db.MailSettingsRevisions.Where(x => x.Id == dropped && x.State != "Superseded")
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.State, "Superseded").SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct);
+            var detail = "承認：変更項目=" + ChangedFields(active, r) + "；理由=" + MailSettingsRules.AuditReason(reason);
+            db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = ApprovedAction, EntityId = r.Id, At = now, Detail = detail });
+            await db.SaveChangesAsync(ct);
+            return (null, true);
+        }, ct);
+        return outcome ?? new(MailSettingsStatus.Ok, await ReadAsync(s, ct));
+    }
+
+    async Task<MailSettingsOutcome<MailSettingsView>> ReplayApproveAsync(AccountPasskeySession s, Prior prior, MailSettingsApproveInput i, CancellationToken ct) =>
+        prior.Action != ApprovedAction || prior.EntityId != i.RevisionId ? new(MailSettingsStatus.Conflict, Code: "operationId") : new(MailSettingsStatus.Ok, await ReadAsync(s, ct));
+
+    /// <summary>承認した改訂と有効な改訂の変更項目名だけ（値は書かない）。パスワードは保護済みの値が違うときだけ（引き継ぎは同じバイト列）。</summary>
+    static string ChangedFields(MailSettingsRevision? active, MailSettingsRevision r)
+    {
+        var fields = new List<string>();
+        if (active is null || active.Host != r.Host) fields.Add("host");
+        if (active is null || active.Port != r.Port) fields.Add("port");
+        if (active is null || active.Security != r.Security) fields.Add("security");
+        if (active is null || active.Username != r.Username) fields.Add("username");
+        if (r.ProtectedPassword is not null && (active?.ProtectedPassword is null || !active.ProtectedPassword.SequenceEqual(r.ProtectedPassword))) fields.Add("password");
+        if (active is null || active.FromAddress != r.FromAddress) fields.Add("fromAddress");
+        if (active is null || active.FromDisplayName != r.FromDisplayName) fields.Add("fromDisplayName");
+        return fields.Count == 0 ? "なし" : string.Join(",", fields);
+    }
+
+    /// <summary>
+    /// 承認待ちの状態（T61）。最新の候補（Draft）について：保存した本人には <c>awaiting</c>（有効な承認リンクあり）／<c>expired</c>（期限切れ）と、変更内容の要約（Q49。パスワード・ユーザー名は含めない）。
+    /// 他の管理者の承認待ちは <c>other</c> だけ（値・IDを返さない）。接続確認・送信に失敗した候補（有効なリンクが無い）は null。
+    /// </summary>
+    public async Task<MailSettingsPendingView?> ReadPendingAsync(AccountPasskeySession s, CancellationToken ct)
+    {
+        var now = Now;
+        var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+        var candidate = await CandidateQuery(state).AsNoTracking().Where(r => r.State == "Draft").OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).FirstOrDefaultAsync(ct);
+        if (candidate is null) return null;
+        var ticket = await db.EmailTickets.AsNoTracking().Where(t => t.Id == ApproveTicketPrefix + candidate.Id && !t.Used).Select(t => new { t.Expires }).SingleOrDefaultAsync(ct);
+        if (ticket is null) return null;
+        if (candidate.CreatedBy != s.UserId) return ticket.Expires > now ? new("other", null, null, null) : null;
+        return new(ticket.Expires > now ? "awaiting" : "expired", candidate.Id, At(ticket.Expires),
+            new(candidate.Host, candidate.Port, SecurityName(candidate.Security), candidate.FromAddress, candidate.FromDisplayName));
     }
 
     // ---- IMMEDIATE トランザクション ------------------------------------------------------------

@@ -2505,6 +2505,47 @@ assert 'MailboxAddress(target.FromDisplayName, target.FromAddress)' in _ms_probe
 assert 'Select(u => u.Email).SingleOrDefaultAsync(ct)' in _ms_svc and '"operationId", "revisionId")' in _ms_ep  # テスト送信の宛先は入力から受けない（操作者本人のアドレスをDBから取る）
 assert 'dotnet run --project tests/Sem.MailSettings.Checks -c Release' in workflow
 
+# T61 PR-1（docs/runtime/MAIL-SETTINGS-REWORK-DESIGN.ja.md 2.8・12章）：新しい流れ（submit＝保存→接続確認→確認メール／resend／approve＝承認と有効化／pending）。旧操作は PR-3 まで残す。
+_ms_opt=(root/'src/Sem.Authentication/MailSettingsOptions.cs').read_text(); _audit_text=(web/'Runtime/AuditDetailText.cs').read_text()
+assert 'ApproveTicketPrefix = "msp:"' in _ms_svc and 'ApprovePurpose = "mail-settings-approve:"' in _ms_svc and 'VerifyPurpose = "mail-settings-verify:"' in _ms_svc and 'SetupReason = "初期設定"' in _ms_svc  # 新しい接頭辞・用途（旧リンクは承認に使えない）・初期設定の理由は固定文
+assert 'ApprovalLifetime { get; set; } = TimeSpan.FromMinutes(30)' in _ms_opt
+_ms_helper=lambda name,end: _ms_svc.split(name,1)[1].split(end,1)[0]
+# 12章1点目：パスワード空欄の引き継ぎは host・port・暗号化方式・username がすべて同じときだけ（新旧どちらの保存経路にも）
+_inherit=_ms_helper('static byte[]? InheritPassword(','    /// <summary>古い候補')
+assert all(w in _inherit for w in ('active.Host != input.Host','active.Port != input.Port','active.Security != (input.Security == MailSecurity.SslOnConnect ? 1 : 0)','input.Username, StringComparison.Ordinal')) and _ms_svc.count('InheritPassword(active, input, protectedPassword)') == 2
+assert 'password = active.ProtectedPassword.ToArray();' not in _ms_svc  # 旧の無条件の複製を戻さない
+# 12章3点目：新旧どちらの保存でも msv: と msp: の両方を消す。承認は Draft かつ最新の候補を同じトランザクション内で確かめる。旧の test-send／activate は新しい流れの候補を扱わない
+assert 'Id.StartsWith(VerifyTicketPrefix) || t.Id.StartsWith(ApproveTicketPrefix)' in _ms_svc and _ms_svc.count('SupersedeCandidatesAsync(state, ct)') == 2
+assert 'await IsNewFlowAsync(revision.Id, ct)' in _ms_helper('TestSendAsync(AccountPasskeySession','MailSettingsOutcome<MailSettingsTestView> ReplayTest(') and 'await IsNewFlowAsync(r.Id, ct)' in _ms_helper('async Task<MailSettingsOutcome<MailSettingsView>> SwitchAsync','async Task<MailSettingsOutcome<MailSettingsView>> ReplaySwitchAsync(')
+_approve=_ms_helper('public async Task<MailSettingsOutcome<MailSettingsView>> ApproveAsync(','async Task<MailSettingsOutcome<MailSettingsView>> ReplayApproveAsync')
+assert _approve.count('WriteAsync<') == 1 and 'ConsumeReauthAsync(s, MailSettingsPurpose.Approve' in _approve  # 承認は再認証＋1トランザクション
+assert all(w in _approve for w in ('t.UserId == s.UserId && !t.Used && t.Expires > now','SetProperty(t => t.Used, true)','r.State != "Draft"','r.CreatedBy != s.UserId','IsLatestDraftAsync(state, r.Id, ct)','"expectedEpoch"','Action = ApprovedAction'))  # 本人・期限・一回限り・Draft・最新・Epoch・理由の監査
+assert _approve.index('(state?.Epoch ?? 0) != input.ExpectedEpoch') < _approve.index('SetProperty(t => t.Used, true)') < _approve.index('IsLatestDraftAsync(state, r.Id, ct)') < _approve.index('SetProperty(x => x.State, "Verified")') < _approve.index('Action = ApprovedAction')
+assert '"；理由=" + MailSettingsRules.AuditReason(reason)' in _approve and 'MailSettingsRules.Reason(' not in _approve  # 理由は監査にだけ記録（検査済みの文字列）
+# 12章2点目：resend と要約は保存した本人だけ
+assert 'r.State == "Draft" && r.CreatedBy == s.UserId' in _ms_helper('public async Task<MailSettingsOutcome<MailSettingsSubmitView>> ResendAsync(','async Task<MailSettingsOutcome<MailSettingsSubmitView>> CheckAndSendAsync')
+_pending=_ms_helper('public async Task<MailSettingsPendingView?> ReadPendingAsync(','    // ---- IMMEDIATE')
+assert _pending.index('candidate.CreatedBy != s.UserId') < _pending.index('candidate.Host') and 'new("other", null, null, null)' in _pending and 'Username' not in _pending and 'Password' not in _pending
+# 12章4点目：接続確認（メールなし・MailEndpointGuard）→トークンは同じ要求の別トランザクションで Draft・最新・本人を再確認して作る→送信→結果を msa: の監査行へ
+_cas=_ms_helper('async Task<MailSettingsOutcome<MailSettingsSubmitView>> CheckAndSendAsync(','/// <summary>冪等用の監査行')
+assert _cas.index('MailProbe.CheckAsync(') < _cas.index('IsLatestDraftAsync(state, current.Id, ct)') < _cas.index('new EmailTicket { Id = ApproveTicketPrefix') < _cas.index('MailProbe.SendAsync(') and 'r.CreatedBy == s.UserId' in _cas and 'SetOutcomeAsync(key, "check"' in _cas and 'SetOutcomeAsync(key, "send"' in _cas
+_chk=_ms_probe.split('public static Task<MailProbeResult> CheckAsync(',1)[1].split('public static Task<MailProbeResult> SendAsync(',1)[0]
+assert 'SendAsync(' not in _chk and 'MimeMessage' not in _chk and 'RunAsync(' in _chk and 'MailEndpointGuard.ConnectAsync(target.Host, port' in _ms_probe  # 接続確認はメールを送らず、同じ接続口（SSRF対策）を通る
+_ms_submit=_ms_helper('public async Task<MailSettingsOutcome<MailSettingsSubmitView>> SubmitAsync(','public async Task<MailSettingsOutcome<MailSettingsSubmitView>> ResendAsync(')
+assert _ms_submit.index('ConsumeReauthAsync(s, MailSettingsPurpose.Submit') < _ms_submit.index('WriteAsync<') < _ms_submit.index('CheckAndSendAsync(') and 'Action = SubmittedAction' in _ms_submit
+# 5点目：初期設定の限定セッションの新しい操作（再認証なし・理由は固定文）と SetupActions
+assert all(f'"{a}"' in _ms_ep.split('static readonly string[] SetupActions',1)[1].split(';',1)[0] for a in ('state','pending','submit','resend','approve')) and 'ParseSubmit(root, InSetup(context))' in _ms_ep and 'ParseApprove(root, InSetup(context))' in _ms_ep
+assert 'Exactly(root, "operationId", "revisionId", "token", "expectedEpoch")' in _ms_ep and 'MailSettingsService.SetupReason' in _ms_ep
+# エンドポイント：流量制限は再認証の消費・保存より前。pending の応答にパスワード・ユーザー名を含めない。承認はPOST（共通境界）
+assert _ms_ep.index('SendAllowed(context, session)', _ms_ep.index('case "submit"')) < _ms_ep.index('service.SubmitAsync(') and _ms_ep.index('"approve|"') < _ms_ep.index('service.ApproveAsync(')
+_pb=_ms_ep.split('static object PendingBody(',1)[1].split('static object RevisionBody',1)[0]
+assert 'password' not in _pb.lower() and 'username' not in _pb.lower()
+assert '"submit" => MailSettingsPurpose.Submit' in _ms_ep and '"approve" => MailSettingsPurpose.Approve' in _ms_ep and '== UnicodeCategory.Format)) throw new MailSettingsInputException("fromDisplayName")' in _ms_ep  # 再認証の用途・差出人名の書式文字（Cf）の拒否
+# 理由の整形：AuditDetailText（Sem.Web の internal。Sem.Authentication から参照できない）と同じ除外カテゴリの式を写し、両方の一致を固定する。長さは500字（Q48=A）
+_cat=_re_mail.compile(r'cat is (UnicodeCategory\.\w+(?: or UnicodeCategory\.\w+)*)')
+_cat_rules=_re_mail.search(r'cat is (UnicodeCategory\.\w+(?: or UnicodeCategory\.\w+)*)', _ms_ep); _cat_audit=_cat.search(_audit_text)
+assert _cat_rules and _cat_audit and _cat_rules.group(1) == _cat_audit.group(1) and 'ReasonMax = 500' in _ms_ep and 'ReasonMax = 100' in _audit_text
+
 # メール送信設定の管理画面（#/admin/mail。MAIL-SETTINGS-WEB-DESIGN 10章④）。専用ビュー（mail-settings-view.js）は /api/admin/mail-settings/* だけを呼び、実認証モードだけに配る（demoには配らない）。
 _ms_view=(web/'ProductUI/mail-settings-view.js').read_text()
 assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' in program and 'mail-settings' not in program.split('if (product is not null)')[0]  # demoでは配らない

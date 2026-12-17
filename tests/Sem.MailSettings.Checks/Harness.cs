@@ -280,5 +280,6 @@ static class T
     public static readonly ConcurrentBag<string> Bodies = new();
     public static string Email(string tag) => $"{Sentinel}-{tag}@example.invalid";
     public static string TokenOf(string message) => Regex.Match(message, @"verify=([A-Za-z0-9_\-]{43})").Groups[1].Value;
+    public static string ApproveOf(string message) => Regex.Match(message, @"approve=([A-Za-z0-9_\-]{43})").Groups[1].Value;
     public static string RevisionOf(string message) => Regex.Match(message, @"revision=([0-9a-f\-]{36})").Groups[1].Value;
 }

@@ -106,7 +106,35 @@ internal static class MailProbe
         _ => "timeout",
     };
 
-    public static async Task<MailProbeResult> SendAsync(MailProbeTarget target, OutgoingEmail mail, TimeSpan timeout, MailProbeOverride? test, CancellationToken ct)
+    /// <summary>
+    /// 接続確認だけ（接続・TLS・ログイン。<b>メールは送らない</b>。T61）。結果は <see cref="MailProbeResult.Accepted"/>（確認できた）か失敗の固定コード。
+    /// 接続先は送信と同じ <see cref="MailEndpointGuard"/> を通す（SSRF対策）。
+    /// </summary>
+    public static Task<MailProbeResult> CheckAsync(MailProbeTarget target, TimeSpan timeout, MailProbeOverride? test, CancellationToken ct) =>
+        RunAsync(target, timeout, test, async (client, token) =>
+        {
+            try { await client.DisconnectAsync(true, CancellationToken.None); } catch (Exception e) when (e is not OperationCanceledException) { }
+            return MailProbeResult.Accepted;
+        }, ct);
+
+    public static Task<MailProbeResult> SendAsync(MailProbeTarget target, OutgoingEmail mail, TimeSpan timeout, MailProbeOverride? test, CancellationToken ct) =>
+        RunAsync(target, timeout, test, async (client, token) =>
+        {
+            var message = new MimeMessage();
+            message.From.Add(new MailboxAddress(target.FromDisplayName, target.FromAddress));
+            message.To.Add(MailboxAddress.Parse(mail.Recipient));
+            message.Subject = mail.Subject;
+            message.MessageId = mail.MessageId.Trim('<', '>');
+            message.Body = new TextPart("plain") { Text = mail.TextBody };
+            try { await client.SendAsync(message, token); }
+            catch (SmtpCommandException) { return MailProbeResult.Rejected; }
+            try { await client.DisconnectAsync(true, CancellationToken.None); } catch (Exception e) when (e is not OperationCanceledException) { }
+            return MailProbeResult.Accepted;
+        }, ct);
+
+    /// <summary>接続（<see cref="MailEndpointGuard"/>）→TLS→ログイン（ユーザー名があるとき）まで行い、<paramref name="session"/> へ渡す。結果コードは接続確認と送信で共通。</summary>
+    static async Task<MailProbeResult> RunAsync(MailProbeTarget target, TimeSpan timeout, MailProbeOverride? test,
+        Func<SmtpClient, CancellationToken, Task<MailProbeResult>> session, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeout);
@@ -131,16 +159,7 @@ internal static class MailProbe
                 try { await client.AuthenticateAsync(target.Username, target.Password ?? "", deadline.Token); }
                 catch (Exception e) when (e is AuthenticationException or NotSupportedException or SmtpCommandException) { return MailProbeResult.AuthFailed; }
             }
-            var message = new MimeMessage();
-            message.From.Add(new MailboxAddress(target.FromDisplayName, target.FromAddress));
-            message.To.Add(MailboxAddress.Parse(mail.Recipient));
-            message.Subject = mail.Subject;
-            message.MessageId = mail.MessageId.Trim('<', '>');
-            message.Body = new TextPart("plain") { Text = mail.TextBody };
-            try { await client.SendAsync(message, deadline.Token); }
-            catch (SmtpCommandException) { return MailProbeResult.Rejected; }
-            try { await client.DisconnectAsync(true, CancellationToken.None); } catch (Exception e) when (e is not OperationCanceledException) { }
-            return MailProbeResult.Accepted;
+            return await session(client, deadline.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { return MailProbeResult.Timeout; }
