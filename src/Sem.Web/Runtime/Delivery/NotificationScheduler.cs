@@ -130,8 +130,8 @@ public static class NotificationScheduler
         await db.SaveChangesAsync(ct);
         var reservations = existing.ToDictionary(r => r.Id, StringComparer.Ordinal);
 
-        // ---- 予約・ルールと食い違う Pending の配信を取り消す（送信中の行は送信直前の再確認で止まる）。
-        var pending = await db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.Status == "Pending").Select(d => new { d.Id, d.EntryId, d.Kind, d.SourceFingerprint, d.RuleVersion }).ToListAsync(ct);
+        // ---- 予約・ルールと食い違う Pending の配信を取り消す（送信中の行は送信直前の再確認で止まる。開始通知は StartNotificationScheduler が扱う）。
+        var pending = await db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.Kind != StartNotificationScheduler.Kind && d.Status == "Pending").Select(d => new { d.Id, d.EntryId, d.Kind, d.SourceFingerprint, d.RuleVersion }).ToListAsync(ct);
         var stale = pending.Where(d => !(reservations.TryGetValue(d.EntryId, out var r) && r.State == Due && r.Kind == d.Kind && Fingerprint(r) == d.SourceFingerprint &&
             rules.TryGetValue(d.Kind, out var rule) && rule.Enabled && rule.Version == d.RuleVersion)).Select(d => d.Id).ToList();
         foreach (var chunk in stale.Chunk(400))
