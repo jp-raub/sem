@@ -96,7 +96,7 @@ async function body(args) {
  const confirmCancel = async () => { await page.locator('#mt-confirm-cancel').click(); await page.waitForSelector('#mt-confirm', { state: 'hidden' }); };
  const apiGet = path => page.evaluate(async p => { const r = await fetch(p, { credentials: 'same-origin' }); return { status: r.status, json: await r.json().catch(() => null) }; }, path);
  const apiPost = (path, data) => page.evaluate(async ([p, b]) => { const t = (await (await fetch('/api/auth/csrf')).json()).token; const r = await fetch(p, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': t }, body: JSON.stringify(b) }); return { status: r.status, json: await r.json().catch(() => null) }; }, [path, data]);
- const fits = () => page.evaluate(() => { const b = document.querySelector('#mt-body'), s = document.querySelector('#mt-subject'), r = b?.getBoundingClientRect(), q = s?.getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth, body: !r || (r.left >= 0 && r.right <= innerWidth + 1), subject: !q || (q.left >= 0 && q.right <= innerWidth + 1), table: (() => { const w = document.querySelector('#mt-list .table-wrap'); return !w || w.getBoundingClientRect().right <= innerWidth + 1; })() }; });
+ const fits = () => page.evaluate(() => { const b = document.querySelector('#mt-body'), s = document.querySelector('#mt-subject'), r = b?.getBoundingClientRect(), q = s?.getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth + 1, body: !r || (r.left >= 0 && r.right <= innerWidth + 1), subject: !q || (q.left >= 0 && q.right <= innerWidth + 1), table: (() => { const w = document.querySelector('#mt-list .table-wrap'); return !w || w.getBoundingClientRect().right <= innerWidth + 1; })() }; });
  const opIds = ms => ms.map(m => m.body.operationId);
 
  // ---- demo：製品APIも新JSも持たない ----
@@ -348,7 +348,7 @@ async function body(args) {
   for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
    await page.setViewportSize({ width, height: 900 }); await appearanceReady(page, scheme);
    const f = await fits();
-   check(f.page && f.body && f.subject && f.table, `横にはみ出さず、入力欄・一覧が画面内に収まる ${width}px ${scheme}`);
+   check(f.page && f.body && f.subject && f.table, `横にはみ出さず、入力欄・一覧が画面内に収まる ${width}px ${scheme}` + ((f.page && f.body && f.subject && f.table) ? '' : ' 診断:' + JSON.stringify({ f, sw: await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, ...[...document.querySelectorAll('#mt-body,#mt-subject,#mt-list .table-wrap,#mt-list table')].map(e => Math.round(e.getBoundingClientRect().right))]) })));
   }
   await page.setViewportSize({ width: 390, height: 900 }); await appearanceReady(page, 'dark');
   await fillHold('#mt-subject', SUBJECT_1);
