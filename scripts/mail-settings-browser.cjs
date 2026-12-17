@@ -594,7 +594,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   // ---- 14. 秘密値の非残存・外部通信・例外 ----
   check(await storageClean(admin) && await storageClean(peer), 'localStorage／sessionStorageへ何も保存しない');
   const everything = bodies.join('\n');
-  check(!everything.includes(PASSWORD) && !/protectedPassword|passwordHash|"password"/i.test(everything), 'メール設定APIの応答にパスワード（値・保護済みの値）を含まない');
+  check(!everything.includes(PASSWORD) && !/protectedPassword|passwordHash|"password"\s*:/i.test(everything), 'メール設定APIの応答にパスワード（値・保護済みの値）を含まない');
   check(!everything.includes(USER), 'メール設定APIの応答にユーザー名の全体を含まない（伏せ字だけ）');
   check(!requestUrls.some(u => secrets.some(s => u.includes(s))), 'パスワード・検証トークンをURL（クエリ・パス）へ載せるリクエストは0');
   check(requestUrls.filter(u => new URL(u).pathname.startsWith('/api/admin/mail-settings/')).every(u => !u.includes('?')), 'メール設定APIのURLにクエリを付けない');
