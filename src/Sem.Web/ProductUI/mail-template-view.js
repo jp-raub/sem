@@ -71,6 +71,8 @@
   return e;
  };
  const q = sel => root?.querySelector(sel);
+ // 長い行（既定の文面・安全の文・プレースホルダ名）で画面幅をはみ出さないよう、折り返しをCSSOMで指定する（インラインstyle属性は使わない）。
+ const wrapped = e => { e.style.whiteSpace = 'pre-wrap'; e.style.overflowWrap = 'anywhere'; e.style.maxWidth = '100%'; e.style.margin = '0 0 12px'; e.style.minWidth = '0'; return e; };
  const when = sec => ctxRef.dateText(sec * 1000);
 
  // ---- 形式の検査（違えば成功にしない） ----
@@ -280,7 +282,7 @@
   const edited = () => { dirtyKind = true; setFieldError('kind', []); count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body); paintLocks(); };
   subject.addEventListener('input', edited); body.addEventListener('input', edited);
   const ph = D.items.map(i => el('li', { 'data-placeholder': i.name },
-   el('code', { text: '{{' + i.name + '}}' }), ' ' + i.label + ' ',
+   (() => { const c = el('code', { text: '{{' + i.name + '}}' }); c.style.overflowWrap = 'anywhere'; return c; })(), ' ' + i.label + ' ',
    el('span', { class: 'badge' + (i.required ? '' : ' view'), text: i.required ? '必須' : '任意' }), ' ',
    el('span', { class: 'tiny muted', text: (i.subjectOk ? '件名・本文で使えます' : '本文だけで使えます') + (i.block ? '（複数行になることがあります）' : '') })));
   box.append(
@@ -296,7 +298,7 @@
     el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }),
     el('div', { class: 'error', id: 'mt-field-error', role: 'alert', hidden: true }),
     el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' }),
-    el('pre', { id: 'mt-trailer', 'aria-labelledby': 'mt-trailer-label', text: D.fixedTrailer }),
+    wrapped(el('pre', { id: 'mt-trailer', 'aria-labelledby': 'mt-trailer-label', text: D.fixedTrailer })),
     el('p', { class: 'actions' },
      el('button', { id: 'mt-save', type: 'submit', class: 'primary', text: '保存する' }),
      el('button', { id: 'mt-reset', type: 'button', class: 'danger', text: '既定に戻す', onclick: startReset }),
@@ -308,8 +310,8 @@
    el('p', { class: 'tiny muted', text: '文面の中に {{名前}} の形で書くと、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
    el('ul', { id: 'mt-placeholders' }, ph),
    el('details', { id: 'mt-default' }, el('summary', { text: '既定の文面を見る' }),
-    el('p', { class: 'tiny muted', text: '件名' }), el('pre', { id: 'mt-default-subject', text: D.defaultSubject }),
-    el('p', { class: 'tiny muted', text: '本文' }), el('pre', { id: 'mt-default-body', text: D.defaultBody })));
+    el('p', { class: 'tiny muted', text: '件名' }), wrapped(el('pre', { id: 'mt-default-subject', text: D.defaultSubject })),
+    el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody }))));
   count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body);
   paintLocks();
  }
