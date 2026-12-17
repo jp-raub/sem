@@ -27,6 +27,7 @@ static class StartDeliveryChecks
         await ConcurrencyAsync();
         await DeterministicAsync();
         await LeakAsync();
+        await ScheduleReconcileKeepsStartAsync();
     }
 
     static async Task<(U User, string DeviceId, string Endpoint)> Member(Env e, string tag)
@@ -377,5 +378,31 @@ static class StartDeliveryChecks
         Check(tokens.All(t => !stored.Contains(t, StringComparison.OrdinalIgnoreCase)), "監査・配信・設定に endpoint・鍵・vapid が出ない");
         Check(tokens.All(t => !e.Logs.Text.Contains(t, StringComparison.OrdinalIgnoreCase)), "ログ（EFを含む全カテゴリ）に endpoint・鍵が出ない");
         Check(await e.Db(d => d.Audits.CountAsync()) == 0, "開始通知の配信は監査行を増やさない");
+    }
+
+    // ---- 開催・準備のルールが有効でも、予約と照合する取消（NotificationScheduler）は曲開始（PartStart）のPushを取り消さない（T65 PR-0）----
+    static async Task ScheduleReconcileKeepsStartAsync()
+    {
+        var (e, a, _) = await PendingOne("evq"); await using var _ = e;
+        // 開催・準備のルールを有効にする（予約は開始通知の行に対応しない＝以前はここで「食い違い」と判定された）。
+        At(e, "10:00:30");
+        await Rule(e, "evq", "OpeningReminder", true); await Rule(e, "evq", "SongPreparation", true);
+        // 開催・準備のPush（予約が無い＝食い違い）を直接積み、従来どおり取り消されることも確かめる。
+        await e.Db(async d =>
+        {
+            foreach (var kind in new[] { "OpeningReminder", "SongPreparation" })
+                d.Set<EventPushDelivery>().Add(new EventPushDelivery { Id = "stale-" + kind, EventId = "evq", EntryId = "gone:" + kind, Kind = kind, UserId = a.User.Id, DeviceId = a.DeviceId, DeviceFingerprint = "df", SourceFingerprint = "sf", RuleVersion = 1, Due = e.Clock.Unix, Expires = e.Clock.Unix + 600, Status = "Pending" });
+            await d.SaveChangesAsync();
+        });
+        e.Sender.Behavior = _ => PushSendOutcome.NotConfigured;
+        await Run(e);
+        var start = (await Starts(e)).Single();
+        Check(start.Status == "Pending" && start.Error != "Changed", "開催・準備のルールが有効でも、曲開始のPushのPendingは取り消されない");
+        var all = await Deliveries(e, "evq");
+        Check(all.Where(x => x.Id.StartsWith("stale-")).All(x => x.Status == "Cancelled" && x.Error == "Changed") && all.Count(x => x.Id.StartsWith("stale-")) == 2, "予約と食い違う開催・準備のPushは従来どおり Cancelled（Changed）");
+        await Run(e);
+        Check((await Starts(e)).Single().Status == "Pending", "次の周期でも曲開始のPushは Pending のまま");
+        e.Sender.Behavior = _ => PushSendOutcome.Accepted; At(e, "10:01:10"); await Run(e);
+        Check((await Starts(e)).Single().Status == "Accepted", "送信設定が戻れば曲開始のPushは受理される（取り消されていない）");
     }
 }
