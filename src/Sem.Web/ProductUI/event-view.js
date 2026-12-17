@@ -47,7 +47,7 @@ window.SemEventView=(()=>{
   const buttons=[...app.querySelectorAll('[data-event-tab]')];function activate(value,save){for(const b of buttons){const active=b.dataset.eventTab===value;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;const panel=document.getElementById(b.getAttribute('aria-controls'));panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));}if(save)remember(userId,v.id,value);}
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key;const people=[...v.participants].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th></tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a></td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${people.length?'':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}roster();
-  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);pxMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);pxMount(v,options,editingOverview,cks);pmMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -100,6 +100,7 @@ window.SemEventView=(()=>{
  // 選択した曲のうち、本人の枠がまだない曲の数（確実な超過だけ警告する。兼務違反などの最終判定はサーバーの409）。
  function enOver(v){if(v.maxPicks<0)return false;const own=new Set(v.slots.filter(x=>x.isOwn).map(x=>x.songId)),add=new Set();for(const id of en.selected){const x=v.slots.find(y=>y.id===id);if(x&&!own.has(x.songId))add.add(x.songId);}return v.ownPhaseSongs+add.size>v.maxPicks;}
  function enButtonState(v){const s=en,pending=enCount(s.comment.trim())>=3;
+  if(pmOn())return{text:'代理で操作中は自分の登録はできません',disabled:true,mode:'parts'};
   if(s.editing)return{text:'編集を保存してから参加登録',disabled:true,mode:'parts'};
   if(!s.selected.size&&s.form&&v.phaseKind==='Custom'&&v.selfState==='none'){
    if(enFull(v))return{text:'参加人数上限に達しています',disabled:true,mode:'spectator'};
@@ -108,14 +109,14 @@ window.SemEventView=(()=>{
   if(!s.selected.size&&pending&&v.canComment)return{text:'コメントを投稿',disabled:s.busy,mode:'comment'};
   const text='選択したパートに参加登録'+(v.selfState==='spectator'?'（観覧から変更）':'')+(pending?'・コメント投稿':'');
   return{text,disabled:!s.open||s.busy||!s.selected.size||enOver(v),mode:'parts'};}
- function enPanel(v,esc){const s=en,qs=s.open?v.entryQuestions:(Array.isArray(v.entryQuestions)?v.entryQuestions:[]),dis=s.form&&!s.busy?'':' disabled',btn=enButtonState(v);
-  const chips=[...s.selected].map(id=>`<div class="chip">${esc(enLabel(v,id))}<button type="button" data-remove="${esc(id)}" aria-label="選択解除"${s.busy?' disabled':''}>×</button></div>`).join('')||'<p class="muted tiny">空き枠を選択すると<br>ここに候補が表示されます。</p>';
+ function enPanel(v,esc){const s=en,qs=s.open?v.entryQuestions:(Array.isArray(v.entryQuestions)?v.entryQuestions:[]),dis=s.form&&!s.busy&&!pmOn()?'':' disabled',btn=enButtonState(v);
+  const chips=[...s.selected].map(id=>`<div class="chip">${esc(enLabel(v,id))}<button type="button" data-remove="${esc(id)}" aria-label="選択解除"${s.busy||pmOn()?' disabled':''}>×</button></div>`).join('')||'<p class="muted tiny">空き枠を選択すると<br>ここに候補が表示されます。</p>';
   const form=qs.length?`<div id="questionnaire"><h3>イベントの設問</h3>${qs.map(q=>`<label>${esc(q.text)}${q.required?' <span class="error">必須</span>':' <span class="tiny muted">任意</span>'}${q.type==='YesNo'?`<select data-answer="${esc(q.id)}" aria-label="${esc(q.text)}"${dis}><option value="">未回答</option><option value="YES">YES</option><option value="NO">NO</option></select>`:`<textarea data-answer="${esc(q.id)}" maxlength="2000" aria-label="${esc(q.text)}"${dis}></textarea>`}</label>`).join('')}</div>`:'';
   const commentOn=v.canComment&&!s.editing&&!s.busy;
   const result=s.result?`<div class="result" role="status"><strong>処理結果</strong><ul>${s.result.map(x=>`<li class="${x.ok?'':'error'}">${esc(x.text)}</li>`).join('')}</ul></div>`:'';
-  return `<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&btn.mode==='spectator'&&!btn.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}${form}<label>コメント（3文字以上）<textarea id="comment-input" maxlength="2000" placeholder="よろしくお願いします！"${commentOn?'':' disabled'}></textarea></label><button id="submit-entry" class="primary" type="button" data-entry-mode="${btn.mode}"${btn.disabled?' disabled':''}>${esc(btn.text)}</button>${s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者は編集モードから行えます）。${v.selfReleaseAllowed===true?'自分の登録は、受付中に「自分の登録」欄から取り消せます':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
+  return `${pmOn()?'<p class="tiny error" id="proxy-own-note" role="status">代理で操作中は自分の登録はできません（代理モードを終了すると戻ります）。</p>':''}<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&btn.mode==='spectator'&&!btn.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}${form}<label>コメント（3文字以上）<textarea id="comment-input" maxlength="2000" placeholder="よろしくお願いします！"${commentOn&&!pmOn()?'':' disabled'}></textarea></label><button id="submit-entry" class="primary" type="button" data-entry-mode="${btn.mode}"${btn.disabled?' disabled':''}>${esc(btn.text)}</button>${s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者は編集モードから行えます）。${v.selfReleaseAllowed===true?'自分の登録は、受付中に「自分の登録」欄から取り消せます':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
  function enPaint(v,options){const root=options.app.querySelector('#entry-panel');if(!root||!en)return;root.innerHTML=enPanel(v,options.esc);enBind(root,v,options);
-  for(const b of options.app.querySelectorAll('.cell.empty[data-slot]')){const on=en.selected.has(b.dataset.slot);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!(en.open&&!en.busy);}}
+  for(const b of options.app.querySelectorAll('.cell.empty[data-slot]')){const on=en.selected.has(b.dataset.slot);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!(en.open&&!en.busy);}pmCells();}
  function enBind(root,v,options){const s=en;if(!s)return;
   for(const f of root.querySelectorAll('[data-answer]')){f.value=s.answers[f.dataset.answer]||'';f.oninput=f.onchange=()=>{s.touched=Date.now();s.answers[f.dataset.answer]=f.value;if(s.error){s.error=null;root.querySelector('#entry-error')?.remove();}};}
   const c=root.querySelector('#comment-input');c.value=s.comment;c.oninput=()=>{s.touched=Date.now();s.comment=c.value;const b=enButtonState(v),btn=root.querySelector('#submit-entry');btn.textContent=b.text;btn.disabled=b.disabled;btn.dataset.entryMode=b.mode;};
@@ -2518,10 +2519,10 @@ window.SemEventView=(()=>{
  const pxSubjectOk=(b,id)=>ckKeys(b,'displayName,maxPicks,ownPhaseSongs,phaseId,questions,selfState,slots,userId')&&b.userId===id&&pxStr(b.displayName,200)&&b.displayName!==''&&typeof b.selfState==='string'&&Object.hasOwn(PX_PART,b.selfState)&&pxStr(b.phaseId,128)&&pxInt(b.ownPhaseSongs,0,100000)&&pxInt(b.maxPicks,0,100000)&&Array.isArray(b.slots)&&b.slots.length<=2000&&b.slots.every(pxSlotOk)&&Array.isArray(b.questions)&&b.questions.length<=50&&b.questions.every(pxQuestionOk);
  // 検索語の送信前検査（サーバーと同じ範囲：trim後2〜50字・制御文字・孤立サロゲートなし）。
  const pxQueryOk=q=>{const n=[...q].length;return n>=2&&n<=50&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(q)&&!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(q);};
- function pxReset(){pxModClose(true);if(px){px.sCtl?.abort();px.rCtl?.abort();px.tab?.remove();px.pane?.remove();px=null;}}
+ function pxReset(){pxModClose(true);if(px){px.sCtl?.abort();px.rCtl?.abort();px.tab?.remove();px.pane?.remove();px=null;}pm=null;}
  function pxBusy(){return !!px&&(px.searching||px.reading);}
- function pxHold(){if(!px)return false;if(pxBusy())return true;const a=document.activeElement;return !!a&&(a.id==='proxy-query'||a.id.startsWith('proxy-ans-'))&&Date.now()-px.touched<EN_IDLE;}
- function pxSnap(){const a=document.activeElement;if(!px||!a)return null;if(a.id==='proxy-query'||a.id.startsWith('proxy-ans-'))return{sel:'#'+a.id,px:true};return null;}
+ function pxHold(){if(!px)return false;if(pxBusy())return true;const a=document.activeElement;return !!a&&(a.id==='proxy-query'||a.id==='pm-query'||a.id.startsWith('proxy-ans-')||a.id.startsWith('pm-ans-'))&&Date.now()-px.touched<EN_IDLE;}
+ function pxSnap(){const a=document.activeElement;if(!px||!a)return null;if(a.id==='proxy-query'||a.id==='pm-query'||a.id.startsWith('proxy-ans-')||a.id.startsWith('pm-ans-'))return{sel:'#'+a.id,px:true};return null;}
  function pxMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){pxReset();return;}
@@ -2531,7 +2532,7 @@ window.SemEventView=(()=>{
   pxBuild(options.app);
   if(c.tab){c.tab.disabled=c.editing;if(c.editing)c.tab.title='編集中は使用できません';else c.tab.removeAttribute('title');}
   if(snap&&snap.px){const f=options.app.querySelector(snap.sel);if(f){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}
- function pxGone(c){pxModClose(true);const was=c.active,app=c.options.app;c.hidden=true;c.active=false;c.sCtl?.abort();c.rCtl?.abort();c.subject=null;c.ans=null;c.pending=null;c.candidates=[];c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ function pxGone(c){pxModClose(true);const was=c.active,app=c.options.app;c.hidden=true;c.active=false;c.sCtl?.abort();c.rCtl?.abort();c.subject=null;c.ans=null;c.pending=null;c.candidates=[];c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}pmEnd();}
  function pxUnauth(c){const o=c.options;pxReset();o.unauthorized?.();}
  function pxBuild(app){
   const c=px,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!c||!nav||!layout||c.tab?.isConnected&&c.pane?.isConnected)return;
@@ -2613,7 +2614,7 @@ window.SemEventView=(()=>{
   for(const x of c.candidates){const li=el('li'),b=el('button',{type:'button','data-proxy-user':x.userId,'aria-pressed':String(c.selectedId===x.userId)},x.displayName+'（'+PX_PART[x.participation]+'）');if(c.editing)b.disabled=true;b.onclick=()=>pxSelect(x.userId);li.append(b);list.append(li);}
   const sec=el('div',{id:'proxy-search-box'});sec.append(el('h3',{},'1. 対象の参加者'),form,status,list);
   pane.replaceChildren(el('h2',{},'代理登録'),el('p',{class:'tiny muted',id:'proxy-intro'},PX_INTRO),el('p',{class:'tiny muted',id:'proxy-scope'},PX_NOTE_SCOPE),sec,pxSubjectNodes(c));
-  if(keep){const f=pane.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});if(pos&&f.setSelectionRange)f.setSelectionRange(pos[0],pos[1]);c.touched=t;}}}
+  if(keep){const f=pane.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});if(pos&&f.setSelectionRange)f.setSelectionRange(pos[0],pos[1]);c.touched=t;}}pmPaint();}
   // ---- 代理登録・登録の削除（代理登録の設計書 6.3 PR⑦）。選んだ対象者の現状の「[＋ パートを代理登録]」「[削除]」から、確認ダイアログ（#dialog）で理由を入れて送る。 ----
  // 登録＝POST /proxy/registrations（operationId・subjectId・phaseId・reason・slotIds。本人へ通知を強制。積めなければ409 notifyUnavailableで何も保存しない）。
  // 削除＝既存 POST /releases（1まとまり・枠1つ。表の登録者＝画面が見ていた対象者）。回答の更新はこのPRに無い（次のPR）。
@@ -2626,10 +2627,10 @@ window.SemEventView=(()=>{
  function pxFreeSlots(c){const v=c.v;if(!v||!Array.isArray(v.slots))return [];const defs=new Map((v.definitions||[]).map(d=>[d.id,d.name])),rank=new Map([...c.songs.keys()].map((id,i)=>[id,i]));
   return v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string'&&rank.has(s.songId)).sort((a,b)=>rank.get(a.songId)-rank.get(b.songId)).map(s=>({slotId:s.id,songId:s.songId,title:c.songs.get(s.songId),partName:defs.get(s.definitionId)||'パート'}));}
  const pxCanRegister=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.maxPicks!==0;
- function pxRegOpen(){
+ function pxRegOpen(preset){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
   const s=c.subject;c.options.notice('パートを代理登録','');
-  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='register';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
@@ -2811,6 +2812,109 @@ window.SemEventView=(()=>{
   m.error=PX_ANS.conflict;pxModFill(m);}
  window.addEventListener('pagehide',()=>pxReset());
  window.addEventListener('hashchange',()=>{if(px&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(px.eventId))pxReset();});
+ // ---- 代理で操作（タイムテーブル。T28 PR28-1〜3。docs/ui/PROXY-TIMETABLE-CONNECTION.ja.md・docs/ui/EVENT-TABS-MERGE-DESIGN.ja.md 2章）。 ----
+ // mockに無い追加（wwwroot は変更しない）。イベント詳細の「タイムテーブル」区画の見出し行へ「代理で操作」を足し、押すと表の上に対象者のバー（#proxy-bar）が出て、表の枠から代理登録・代理の削除・対象者の切替ができる。回答の更新はバーの中。
+ // 既定はOFF。OFFのときは入口のボタンを足すだけで、表・本人の登録欄のDOMは今と同じ。入口は canManage（全体管理者・担当管理者）で編集モード外のときだけ作る。編集モード・権限喪失（404）・利用者変更・画面離脱でモードは終わる。
+ // 対象者・現状・回答の下書き・確認ダイアログ・送信は、代理登録タブと同じ状態（px）と同じ関数を使う（同じAPI・同じ通知・同じ監査。ここでは通信先を増やさない）。読むのは「検索」「対象者を選ぶ」「最新を取得」だけ。モードをONにしただけ・定期再取得では読まない。
+ // モード中の本人の登録は無効にする（enButtonState／enPanel）。本人の選択（en.selected）は消さず、モードを終えれば元に戻る。代理の選択（pm.picked）は本人の選択とは別の集合で、本人の登録へは送らない。
+ // 状態はこのページのメモリだけ。端末へ保存せず、URL・DOM属性へ対象者のIDを出さない（枠のIDは詳細で既に公開されている値）。表示文は textContent だけで挿入する。
+ let pm=null;
+ const pmOn=()=>!!pm&&pm.on===true;
+ const PM_INTRO='対象の参加者を探すか、表の登録済みの枠を押して選んでください。空き枠（＋ 代理で選択）を選んで「選んだ枠を代理で登録」を押すと、確認のうえ登録します。対象者の枠の「✕」は登録の削除です（理由つき・すぐに反映・本人へ通知）。';
+ const PM_CELL_FREE='＋ 代理で選択';
+ function pmCanPick(c){return !!c&&!!c.subject&&!c.reading&&!c.ans&&!pxModal&&pxCanRegister(c);}
+ // 終了（権限喪失・404など）。表を元の状態へ戻すため描き直す。
+ function pmEnd(){if(!pm||!pm.on)return;pm.on=false;pm.picked.clear();pm.notice='';if(pm.v&&pm.options)render(pm.v,pm.options);}
+ function pmToggle(){
+  const c=px;if(!pm||!c||c.hidden||c.editing||pxModal||!pm.v||!pm.options)return;
+  pm.on=!pm.on;pm.picked.clear();pm.notice='';
+  render(pm.v,pm.options);document.querySelector('#proxy-mode')?.focus();}
+ function pmMount(v,options,editing,snap){
+  const key=options.userId+'|'+v.id;
+  if(!pm||pm.key!==key)pm={key,on:false,picked:new Set(),notice:'',v:null,options:null};
+  pm.v=v;pm.options=options;
+  if(!v.canManage||editing||!px||px.hidden){pm.on=false;pm.picked.clear();pm.notice='';return;}
+  const panel=options.app.querySelector('.event-layout > div > section.panel'),head=panel?.querySelector('.toolbar');if(!panel||!head)return;
+  const btn=rqEl('button',{type:'button',id:'proxy-mode',class:'compact','aria-pressed':String(pm.on)},pm.on?'代理操作を終了':'代理で操作');btn.onclick=()=>pmToggle();head.append(btn);
+  if(!pm.on)return;
+  const hint=panel.querySelector('.mobile-hint');if(!hint){pm.on=false;return;}
+  hint.before(rqEl('section',{id:'proxy-bar','aria-label':'代理で操作'}));
+  // 他の人に取られた・無くなった枠は選択から外して知らせる（対象者本人が登録した枠は黙って外す）。
+  const free=new Set(v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string').map(s=>s.id)),sid=px.subject?.userId;let lost=0;
+  for(const id of [...pm.picked])if(!free.has(id)){pm.picked.delete(id);const s=v.slots.find(x=>x.id===id);if(!(s&&sid&&s.userId===sid))lost++;}
+  if(lost)pm.notice=lost+'枠は他の人に取られたか無くなったため、選択から外しました。';
+  pmPaint();
+  if(snap&&snap.px&&snap.sel.startsWith('#pm-')){const f=options.app.querySelector(snap.sel);if(f&&!f.disabled){const t=px.touched;f.focus({preventScroll:true});px.touched=t;}}}
+ // 表の枠を状態に合わせる。表のDOMは描き直さず、モード中だけ各枠のボタンの表示・動作を差し替える（OFFのDOMは変えない）。
+ function pmCellMap(v,app){
+  const trs=[...app.querySelectorAll('.event-layout table.board tbody tr')];if(trs.length!==v.timetable.rows.length)return null;
+  const out=[];
+  v.timetable.rows.forEach((row,i)=>{if(row.kind!=='Song')return;v.definitions.forEach((d,k)=>{
+   const td=trs[i].children[5+k],slots=v.slots.filter(s=>s.songId===row.songId&&s.definitionId===d.id);if(!td)return;
+   const btns=[...td.querySelectorAll('button.cell')];if(btns.length!==slots.length)return;
+   slots.forEach((s,j)=>out.push({s,b:btns[j]}));});});
+  return out;}
+ function pmCells(){
+  const c=px;if(!pmOn()||!c||c.hidden||!pm.v||!pm.options)return;
+  const map=pmCellMap(pm.v,pm.options.app);if(!map)return;
+  const sid=c.subject?c.subject.userId:null,can=pmCanPick(c),idle=!c.reading&&!pxModal;
+  for(const {s,b} of map){
+   b.dataset.pmSlot=s.id;
+   if(s.displayName===null){const on=pm.picked.has(s.id);b.className='cell empty'+(on?' selected':'');b.setAttribute('aria-pressed',String(on));b.textContent=PM_CELL_FREE;b.disabled=!can;b.onclick=()=>pmPick(s.id);}
+   else if(typeof s.userId!=='string'){b.disabled=true;}
+   else if(s.isOwn){b.disabled=true;b.title='自分自身は代理の対象にできません';b.onclick=null;}
+   else if(sid!==null&&s.userId===sid){b.classList.add('proxy-target');b.textContent=s.displayName+' ✕';b.setAttribute('aria-label',s.displayName+' さんの登録を代理で削除');b.disabled=!idle||!!c.ans;b.onclick=()=>pxRelOpen(s.id);}
+   else{b.setAttribute('aria-label',s.displayName+' さんを代理の対象にする');b.disabled=!idle;b.onclick=()=>pxSelect(s.userId);}}}
+ function pmPick(id){const c=px;if(!pmOn()||!pmCanPick(c))return;if(pm.picked.has(id))pm.picked.delete(id);else pm.picked.add(id);pm.notice='';pmCells();pmPaint();}
+ function pmAnsForm(c){
+  const el=rqEl,a=c.ans,box=el('div',{id:'pm-answers-form'});
+  c.subject.questions.forEach((q,i)=>{
+   const f=el('fieldset',{class:'proxy-ans-q','data-qtype':q.type});f.append(el('legend',{},q.text+(q.required?'（必須）':'（任意）')));
+   const cur=a.drafts.get(q.id)??'';
+   if(q.type==='YesNo'){for(const [v,t] of [['','未回答'],['YES','YES'],['NO','NO']]){const l=el('label',{class:'inline'}),r=el('input',{type:'radio',name:'PmAns'+i,value:v,id:'pm-ans-'+i+'-'+(v||'none')});r.checked=cur===v;r.onchange=()=>{if(px===c&&c.ans===a){a.drafts.set(q.id,v);a.error='';c.touched=Date.now();}};l.append(r,t);f.append(l);}}
+   else{const ta=el('textarea',{id:'pm-ans-'+i,name:'PmAns'+i,maxlength:'2000',rows:'3'});ta.value=cur;ta.oninput=()=>{if(px===c&&c.ans===a){a.drafts.set(q.id,ta.value);a.error='';c.touched=Date.now();}};for(const t of ['focus','keydown'])ta.addEventListener(t,()=>{if(px===c)c.touched=Date.now();});f.append(ta);}
+   box.append(f);});
+  const review=el('button',{type:'button',id:'pm-answers-review',class:'primary'},'回答の変更を確認'),drop=el('button',{type:'button',id:'pm-answers-discard'},'下書きを破棄');
+  review.onclick=()=>pxAnsOpen();drop.onclick=()=>{if(px===c&&c.ans===a){c.ans=null;c.pending=null;pxPaint();document.querySelector('#pm-answers-edit')?.focus();}};
+  box.append(el('p',{class:a.error?'error':'tiny muted',id:'pm-answers-error',role:a.error?'alert':'status'},a.error||'変更した設問だけが更新されます。確認画面で変更前と変更後を見比べてから送信します。'),review,drop);return box;}
+ function pmPaint(){
+  const c=px,bar=document.querySelector('#proxy-bar');if(!pmOn()||!c||c.hidden||!bar){pmCells();return;}
+  const el=rqEl,a=document.activeElement,keep=a&&bar.contains(a)&&a.id?a.id:null,pos=keep==='pm-query'||(keep&&a.tagName==='TEXTAREA')?[a.selectionStart,a.selectionEnd]:null;
+  const title=el('p',{id:'pm-title'},'代理で操作中'),intro=el('p',{class:'tiny muted',id:'pm-intro'},PM_INTRO);title.style.fontWeight='700';
+  const form=el('form',{id:'pm-search-form',novalidate:'novalidate',autocomplete:'off'}),label=el('label'),cap=el('span',{class:'compact-caption'},'対象の参加者（表示名またはメールアドレス・2文字以上）');
+  const input=el('input',{id:'pm-query',name:'PmQuery',type:'text',maxlength:'50',autocomplete:'off'});input.value=c.query;
+  input.addEventListener('input',()=>{if(px===c){c.query=input.value;c.touched=Date.now();}});
+  for(const t of ['focus','keydown'])input.addEventListener(t,()=>{if(px===c)c.touched=Date.now();});
+  label.append(cap,input);
+  const go=el('button',{type:'submit',id:'pm-search',class:'primary'},c.searching?'検索しています':'検索');if(c.searching)go.disabled=true;
+  form.onsubmit=e=>{e.preventDefault();pxSearch();};form.append(label,go);
+  const status=el('p',{id:'pm-search-status',class:c.searchErr?'error':'tiny muted',role:c.searchErr?'alert':'status','aria-live':'polite'},c.searchMsg),list=el('ul',{id:'pm-candidates'});
+  for(const x of c.candidates){const li=el('li'),b=el('button',{type:'button','data-pm-user':x.userId,'aria-pressed':String(c.selectedId===x.userId)},x.displayName+'（'+PX_PART[x.participation]+'）');b.onclick=()=>pxSelect(x.userId);li.append(b);list.append(li);}
+  const sub=el('div',{id:'pm-subject'});
+  if(c.selectedId===null)sub.append(el('p',{class:c.subjectErr?'error':'tiny muted',id:'pm-subject-empty',role:c.subjectErr?'alert':'status'},c.subjectErr?c.subjectMsg:'対象の参加者を選ぶと、現在の登録パートと回答を表示します。'));
+  else if(c.reading)sub.append(el('p',{role:'status',id:'pm-subject-status'},c.subjectMsg));
+  else{
+   const reload=el('button',{type:'button',id:'pm-reload'},'最新を取得');reload.onclick=()=>{if(px===c&&!c.reading&&c.selectedId!==null)pxSelect(c.selectedId);};
+   if(c.pending!==null){const d=el('div',{id:'pm-discard',role:'alert',class:'notice'});d.append(el('p',{},'回答の下書きがあります。切り替える（または最新を取得する）と、入力中の回答は破棄されます。'));const yes=el('button',{type:'button',id:'pm-discard-yes',class:'danger'},'破棄して切り替える'),no=el('button',{type:'button',id:'pm-discard-no'},'このまま続ける');yes.onclick=()=>{if(px!==c||c.pending===null)return;const id=c.pending;c.pending=null;pxSelect(id,true);};no.onclick=()=>{if(px!==c)return;c.pending=null;pxPaint();document.querySelector('#pm-answers-review')?.focus();};d.append(yes,no);sub.append(d);}
+   if(c.subject===null)sub.append(el('p',{role:'alert',class:'error',id:'pm-subject-error'},c.subjectMsg),reload);
+   else{
+    const s=c.subject,n=pm.picked.size,can=pmCanPick(c);
+    sub.append(el('p',{id:'pm-subject-name'},s.displayName+' さん：'+PX_PART[s.selfState]+'・現在のフェーズで登録している曲数 '+s.ownPhaseSongs+'曲（上限 '+s.maxPicks+'曲）'),el('p',{class:'tiny muted',id:'pm-slots'},s.slots.length?'登録中のパート：'+s.slots.length+'件（表の「名前 ✕」を押すと、理由つきで削除します）':'登録しているパートはありません。'));
+    const reg=el('button',{type:'button',id:'pm-register',class:'primary'},'選んだ枠を代理で登録');if(!can||n===0)reg.disabled=true;reg.onclick=()=>pxRegOpen([...pm.picked]);
+    sub.append(el('p',{id:'pm-picked',role:'status'},'選んだ空き枠：'+n),reg);
+    if(c.ans&&!c.editing)sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'回答の下書き中は、パートの登録・削除はできません。'));
+    else if(!pxCanRegister(c))sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'現在は代理登録を受け付けていません（受付中のフェーズではないか、選べる曲数が0です）。登録の削除はできます。'));
+    const qs=s.questions;sub.append(el('h4',{id:'pm-answers-title'},'設問への回答（'+qs.length+'）'));
+    if(qs.length===0)sub.append(el('p',{id:'pm-questions-empty'},'使用中の設問はありません。'));
+    else if(c.ans)sub.append(pmAnsForm(c));
+    else{const ul=el('ul',{id:'pm-questions'});for(const q of qs){const li=el('li',{'data-answered':String(q.value!=='')});li.append(el('strong',{},q.text),el('span',{class:'tiny muted'},q.required?'（必須）':'（任意）'),el('br'),el('span',{class:'proxy-answer'},pxAnswer(q)));ul.append(li);}sub.append(ul);
+     const ok=pxCanAnswer(c),ed=el('button',{type:'button',id:'pm-answers-edit'},'回答を変更');if(!ok)ed.disabled=true;ed.onclick=()=>{pxAnsStart();document.querySelector('#pm-ans-0, #pm-ans-0-none')?.focus();};sub.append(ed);
+     if(!ok)sub.append(el('p',{class:'tiny muted',id:'pm-answers-note'},s.selfState==='none'?'参加登録のない参加者の回答は更新できません。先にパートを登録してください。':'現在は代理で回答を更新できません（受付中のフェーズではありません）。'));}
+    sub.append(reload);}}
+  const nodes=[title,intro,form,status,list];if(pm.notice)nodes.push(el('p',{class:'tiny error',id:'pm-notice',role:'status'},pm.notice));nodes.push(sub);
+  bar.replaceChildren(...nodes);
+  if(keep){const f=bar.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});if(pos&&f.setSelectionRange)f.setSelectionRange(pos[0],pos[1]);c.touched=t;}}
+  pmCells();}
  // ---- 管理者の受付取消（WP19 PR⑩）。チェックインタブの受付済み行の「受付を取消」から POST /api/ui/events/{id}/receptions/cancel へ接続する。 ----
  // 既存の確認モーダル（#dialog。理由入力なし）で確認してから送る。入力は operationId・receptionId・expectedVersion（行のreception.version）の3項目だけ。取消しても受付行・QR読取りは消えず、取消済みとして残る。取消後は手動受付・QRの再受付ができる（新しい受付行）。
  // operationId はモーダルごとに作り、結果不明（通信失敗・500・形式違いの200）の再送だけ同じ値を再利用する（サーバーが冪等に扱う）。成功を応答で確認するまで成功とは表示しない。取消済みの再取消（status already）は中立表示。
