@@ -33,6 +33,7 @@ static class NotificationPreferenceChecks
     public static async Task RunAsync()
     {
         await RunMainAsync();
+        await RunMailAsync();
         await RunRollbackAsync();
         await RunLimitsAsync();
     }
@@ -78,7 +79,7 @@ static class NotificationPreferenceChecks
 
         // ---- 読取：行なしは両方受け取る（版0）。dailyDigest は全体管理者・担当管理者だけ（一般は null）------------------------------------
         var r0 = await cg.Get(Read);
-        Check(r0.Code == 200 && r0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["actorId", "dailyDigest", "events", "manualPush", "selected", "siteName"]) &&
+        Check(r0.Code == 200 && r0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["actorId", "dailyDigest", "events", "manualMail", "manualPush", "selected", "siteName"]) && !r0.Json().GetProperty("manualMail").GetBoolean() &&
               r0.Json().GetProperty("manualPush").EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["optedOut", "version"]), "読取のキーに manualPush{optedOut,version}・dailyDigest を含む");
         Check(await Seen(cg) == "False:0/-" && await Seen(ca) == "False:0/False" && await Seen(cm) == "False:0/False", "行なしは両方受け取る（版0）。一般は dailyDigest=null、全体管理者・担当管理者は表示対象");
 
@@ -104,7 +105,7 @@ static class NotificationPreferenceChecks
         snapshot = await RoleChecks.All(h);
         var first = await cg.Post(Route, Req(0, true, false));
         Check(first.Code == 200 && first.Headers.Contains("no-store", StringComparison.OrdinalIgnoreCase) &&
-              first.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["dailyDigest", "manualPush"]) && first.Json().GetProperty("manualPush").GetProperty("optedOut").GetBoolean() &&
+              first.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["dailyDigest", "manualMail", "manualPush"]) && !first.Json().GetProperty("manualMail").GetBoolean() && first.Json().GetProperty("manualPush").GetProperty("optedOut").GetBoolean() &&
               first.Json().GetProperty("manualPush").GetProperty("version").GetInt64() == 1 && first.Json().GetProperty("dailyDigest").ValueKind == JsonValueKind.Null, "行なしの初回作成は版1・no-store。一般の dailyDigest は null");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Tables("Audits", Prefs), "初回作成で変わる表は監査と本人の設定行だけ。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var audit = await h.Db(d => d.Audits.AsNoTracking().SingleAsync(a => a.Action == NotificationPreferenceService.ChangedAction));
@@ -147,6 +148,68 @@ static class NotificationPreferenceChecks
     }
 
     // 途中失敗の巻き戻し（トリガー注入）。行なし（INSERT）と行あり（UPDATE）。
+    // ---- T58 PR-2：任意通知メールの受け取り（manualMail。既定 false・任意の4項目目・省略は据え置き）--------------------------------------
+    static string RawMail(string expected, string mail) => "{\"expectedVersion\":" + expected + ",\"manualPushOptedOut\":false,\"dailyDigestOptedOut\":false,\"manualMail\":" + mail + "}";
+    static Dictionary<string, object?> ReqMail(long expected, bool push, bool digest, bool mail) { var d = Req(expected, push, digest); d["manualMail"] = mail; return d; }
+    static async Task<bool> MailRead(Client c) => (await c.Get(Read)).Json().GetProperty("manualMail").GetBoolean();
+    static async Task<bool?> MailRow(Harness h, string userId) =>
+        (await h.Db(d => d.Set<UserNotificationPreference>().AsNoTracking().Where(p => p.UserId == userId).Select(p => (bool?)p.ManualMailOptedIn).SingleOrDefaultAsync()));
+
+    static async Task RunMailAsync()
+    {
+        await using var h = await Harness.StartAsync();
+        var a = await h.SeedUser("nm-a"); var b = await h.SeedUser("nm-b");
+        var (ca, _) = await h.Login(a); var (cb, _) = await h.Login(b);
+
+        // 既定：行なしは false。読取に出る。
+        Check(!await MailRead(ca) && await MailRow(h, a.Id) is null, "（メール）行なしの既定は manualMail=false");
+        // 旧形式（3項目）の初回保存：行が作られ、ManualMailOptedIn は false のまま。
+        var legacy = await ca.Post(Route, Req(0, true, false));
+        Check(legacy.Code == 200 && !legacy.Json().GetProperty("manualMail").GetBoolean() && await MailRow(h, a.Id) == false && !await MailRead(ca), "（メール）旧形式の初回保存は manualMail=false（既定オフ）");
+
+        // 保存して true（版+1・応答と読取に反映）。
+        var on = await ca.Post(Route, ReqMail(1, true, false, true));
+        Check(on.Code == 200 && on.Json().GetProperty("manualMail").GetBoolean() && on.Json().GetProperty("manualPush").GetProperty("version").GetInt64() == 2 && await MailRow(h, a.Id) == true && await MailRead(ca), "（メール）manualMail:true を保存でき、版+1・読取へ反映");
+
+        // 旧形式（3項目だけ）で保存しても manualMail は変わらない（Push側は変わる）。
+        var legacy2 = await ca.Post(Route, Req(2, false, false));
+        var row = await h.Db(d => d.Set<UserNotificationPreference>().AsNoTracking().SingleAsync(p => p.UserId == a.Id));
+        Check(legacy2.Code == 200 && legacy2.Json().GetProperty("manualMail").GetBoolean() && row.ManualMailOptedIn && !row.ManualPushOptedOut && row.Version == 3 && await MailRead(ca), "（メール）旧形式（3項目）の保存は manualMail を変えない（省略＝据え置き）");
+
+        // 明示の false で戻せる。他の項目を同時に変えても独立。
+        var off = await ca.Post(Route, ReqMail(3, true, false, false));
+        Check(off.Code == 200 && !off.Json().GetProperty("manualMail").GetBoolean() && await MailRow(h, a.Id) == false && !await MailRead(ca), "（メール）manualMail:false で戻せる");
+        // メールを true にしても Push・日次の値は保存した値のまま。
+        var push = await h.Db(d => d.Set<UserNotificationPreference>().AsNoTracking().Where(p => p.UserId == a.Id).Select(p => p.ManualPushOptedOut).SingleAsync());
+        Check(push, "（メール）manualMail の保存は Push の値と独立");
+
+        // 不正な型は400（何も書かない）。
+        var snapshot = await RoleChecks.All(h);
+        var bad = new (string Label, Resp R)[]
+        {
+            ("文字列", await ca.Send(HttpMethod.Post, Route, RawMail("4", "\"true\""))), ("数値", await ca.Send(HttpMethod.Post, Route, RawMail("4", "1"))),
+            ("null", await ca.Send(HttpMethod.Post, Route, RawMail("4", "null"))), ("オブジェクト", await ca.Send(HttpMethod.Post, Route, RawMail("4", "{}"))),
+            ("重複", await ca.Send(HttpMethod.Post, Route, "{\"expectedVersion\":4,\"manualPushOptedOut\":false,\"dailyDigestOptedOut\":false,\"manualMail\":true,\"manualMail\":false}")),
+            ("大文字小文字違い", await ca.Send(HttpMethod.Post, Route, "{\"expectedVersion\":4,\"manualPushOptedOut\":false,\"dailyDigestOptedOut\":false,\"ManualMail\":true}"))
+        };
+        foreach (var (label, r) in bad) Check(r.Code == 400 && (Code(r) == "manualMail" || Code(r) == "body"), $"（メール）manualMail が{label}は400。実際：{r.Code} {Code(r)}");
+        Check(bad.Take(4).All(x => Code(x.R) == "manualMail") && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "（メール）型違いは code=manualMail・何も書かない");
+
+        // 他人の設定に触れない。b は行なし→ b 自身の保存だけ b の行を作る。
+        Check(await MailRow(h, b.Id) is null && !await MailRead(cb), "（メール）他人（b）の行・読取は a の保存の影響を受けない");
+        var bOn = await cb.Post(Route, ReqMail(0, false, false, true));
+        Check(bOn.Code == 200 && await MailRow(h, b.Id) == true && await MailRow(h, a.Id) == false && !await MailRead(ca) && await MailRead(cb), "（メール）b の保存は b の行だけ（a は false のまま）");
+
+        // 版の競合：古い版は409・manualMail は変わらない。
+        snapshot = await RoleChecks.All(h);
+        var stale = await ca.Post(Route, ReqMail(0, false, false, true));
+        Check(stale.Code == 409 && Code(stale) == "version" && await MailRow(h, a.Id) == false && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "（メール）古い版は409 version・manualMail を書かない");
+
+        // 監査は既存と同じ（種別と self だけ。設定値を含めない）。
+        var audits = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == NotificationPreferenceService.ChangedAction).ToListAsync());
+        Check(audits.Count == 5 && audits.All(x => x.EntityId == "self" && x.Id.StartsWith("unp:")), "（メール）監査は保存ごとに1件・kind と self だけ");
+    }
+
     static async Task RunRollbackAsync()
     {
         await using var h = await Harness.StartAsync();

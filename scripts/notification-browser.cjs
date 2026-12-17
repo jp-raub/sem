@@ -139,7 +139,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const prefWatch=r=>{const u=new URL(r.url());if(u.origin!==base)return;if(u.pathname===PU)prefPosts.push(r.method()+' '+r.postData());};page.on('request',prefWatch);
  const serverPref=async()=>(await context.request.get(base+'/api/ui/notifications')).json();
  const p0=await serverPref();
- check(Object.keys(p0).sort().join(',')==='actorId,dailyDigest,events,manualPush,selected,siteName'&&p0.manualPush.optedOut===false&&p0.manualPush.version===0&&p0.dailyDigest!==null&&p0.dailyDigest.optedOut===false&&Object.keys(p0.dailyDigest).join(',')==='optedOut','読取の応答は manualPush{optedOut,version}・dailyDigest{optedOut} を含み、行なしは両方受け取る（版0）');
+ check(Object.keys(p0).sort().join(',')==='actorId,dailyDigest,events,manualMail,manualPush,selected,siteName'&&p0.manualMail===false&&p0.manualPush.optedOut===false&&p0.manualPush.version===0&&p0.dailyDigest!==null&&p0.dailyDigest.optedOut===false&&Object.keys(p0.dailyDigest).join(',')==='optedOut','読取の応答は manualPush{optedOut,version}・dailyDigest{optedOut} を含み、行なしは両方受け取る（版0）');
  await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-preferences');
  const pm=page.locator('#pref-manual-push'),pd=page.locator('#pref-daily-digest'),psave=page.locator('#save-notification-preferences'),pmsg=page.locator('#pref-message');
  check(await pm.isChecked()&&await pd.isChecked()&&await psave.isDisabled()&&!await pmsg.isVisible()&&prefPosts.length===0&&(await page.locator('#notification-preferences').textContent()).includes('受信箱）への配信には影響しません'),'行なしは両方「受け取る」・未変更の保存は押せず、画面を開くだけでは保存しない');
@@ -155,7 +155,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   await page.unroute(PURL);
  }
  await page.route(PURL,route=>route.abort('failed'));await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('通信できず'));check(!await pm.isChecked()&&await psave.isEnabled(),'通信不能は成功扱いにせず下書きを保つ');await page.unroute(PURL);
- for(const [body,label]of[[{manualPush:{optedOut:true,version:1}},'dailyDigest欠落'],[{manualPush:{optedOut:false,version:1},dailyDigest:{optedOut:false}},'要求と違う値'],[{manualPush:{optedOut:true,version:5},dailyDigest:{optedOut:false}},'版が飛ぶ'],[{manualPush:{optedOut:true,version:1},dailyDigest:null},'対象なのにnull'],[{manualPush:{optedOut:true,version:1},dailyDigest:{optedOut:false},extra:1},'余分な項目']]){
+ for(const [body,label]of[[{manualMail:false,manualPush:{optedOut:true,version:1}},'dailyDigest欠落'],[{manualMail:false,manualPush:{optedOut:false,version:1},dailyDigest:{optedOut:false}},'要求と違う値'],[{manualMail:false,manualPush:{optedOut:true,version:5},dailyDigest:{optedOut:false}},'版が飛ぶ'],[{manualMail:false,manualPush:{optedOut:true,version:1},dailyDigest:null},'対象なのにnull'],[{manualMail:false,manualPush:{optedOut:true,version:1},dailyDigest:{optedOut:false},extra:1},'余分な項目']]){
   await page.route(PURL,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)}));await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('形式を確認できませんでした'));
   check(!await pm.isChecked()&&await psave.isEnabled()&&!(await pmsg.textContent()).includes('保存しました'),'形式不正の成功応答（'+label+'）は成功扱いにせず下書きを保つ');await page.unroute(PURL);
  }
