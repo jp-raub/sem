@@ -19,4 +19,5 @@ await StartNotificationChecks.RunBoundaryAsync();
 await StartNotificationChecks.RunConcurrencyAsync();
 await StartNotificationChecks.RunRollbackAsync();
 await StartNotificationChecks.RunLimitsAsync();
+PushPayloadEncryptionChecks.Run();
 Console.WriteLine($"Push購読API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ。外部通信なし）");
