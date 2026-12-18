@@ -585,12 +585,16 @@ await using (var h = await Harness.StartAsync())
 
     // ---- 12章 1点目：承認後の保存でパスワード空欄の引き継ぎは、接続先がすべて同じときだけ ----
     var countBefore = await h.Db(d => d.MailSettingsRevisions.CountAsync());
+    var unusedBefore = await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith("msr:") && !t.Used));
+    var rejections = 0;
     foreach (var (name, hh, pp, uu, sec) in new[] { ("ホストだけ変更", HostB, 587, UserA, "starttls"), ("ポートだけ変更", HostA, 2525, UserA, "starttls"), ("ユーザー名だけ変更", HostA, 587, UserB, "starttls"), ("暗号化方式だけ変更", HostA, 587, UserA, "ssl") })
     {
         var conns = ok.Connections + authfail.Connections;
         var rej = await Submit(c, admin, hh, pp, uu, "", security: sec);
         Check(rej.Code == 400 && rej.Str("code") == "password" && ok.Connections + authfail.Connections == conns && !rej.Body.Contains(PasswordA), "submit：" + name + "＋空パスワードは拒否（接続もしない）");
+        rejections++;
     }
+    Check(await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith("msr:") && !t.Used)) == unusedBefore + rejections, "パスワード不足で拒否しても、パスキーの再認証は使い切らない（取り直し不要）");
     Check(await h.Db(d => d.MailSettingsRevisions.CountAsync()) == countBefore, "拒否したときは改訂を作らない");
     Check((await Submit(c, admin, HostA, 587, UserA, "", fromName: "名前\u202E偽装")).Str("code") == "fromDisplayName", "差出人名の書式文字（Cf。U+202E）は submit で拒否");
     // ---- 引き継ぎ（同じ接続先・差出人名だけ変更）→resend→旧リンクは無効→承認 ----

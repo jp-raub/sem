@@ -296,6 +296,14 @@ public sealed class MailSettingsService(
         var email = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId).Select(u => u.Email).SingleOrDefaultAsync(ct);
         if (string.IsNullOrEmpty(email)) return new(MailSettingsStatus.Rejected);
         if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplaySubmitAsync(prior0, input, email, ct);
+        // 入力だけで決まる失敗（パスワードの不足）は、パスキー確認を消費する前に返す。入力の誤りでパスキーの確認を使い切らせない（Graphify指摘）。
+        // トランザクション内の同じ確認は、同時に有効な設定が変わった場合のため、そのまま残す。
+        if (input.Username is not null && input.Password is null)
+        {
+            var state0 = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+            var active0 = state0?.ActiveRevisionId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == state0.ActiveRevisionId, ct);
+            if (InheritPassword(active0, input, null) is null) return new(MailSettingsStatus.Invalid, Code: "password");
+        }
         if (!SetupMode && !await ConsumeReauthAsync(s, MailSettingsPurpose.Submit, input.Credential, ct)) return new(MailSettingsStatus.Rejected, Code: "reauthentication");
 
         byte[]? protectedPassword = null;
