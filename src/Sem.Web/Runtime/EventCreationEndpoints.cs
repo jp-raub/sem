@@ -76,6 +76,14 @@ public sealed class EventAdminOptions
     public int PushDeviceRemoveUserPermitLimit { get; set; } = 30;
     /// <summary>本人の「ほかの端末をすべて解除」（T40 PR-1）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int PushDeviceRemoveOthersUserPermitLimit { get; set; } = 30;
+    /// <summary>端末別のテスト送信（T71 PR-T3a。T40 PR-2）：ユーザー別の1窓あたりの回数（暫定値。本人あたり1時間の上限とは別）。</summary>
+    public int PushDeviceTestUserPermitLimit { get; set; } = 30;
+    /// <summary>端末別のテスト送信：本人あたりの上限（暫定値。専用の制限器で数える）。</summary>
+    public int PushDeviceTestHourlyLimit { get; set; } = 10;
+    /// <summary><see cref="PushDeviceTestHourlyLimit"/> の窓（暫定値）。</summary>
+    public TimeSpan PushDeviceTestHourlyWindow { get; set; } = TimeSpan.FromHours(1);
+    /// <summary>端末別のテスト送信：同じ端末へ続けて送れない間隔（暫定値）。</summary>
+    public TimeSpan PushDeviceTestCooldown { get; set; } = TimeSpan.FromMinutes(1);
     /// <summary>本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int PushStartSaveUserPermitLimit { get; set; } = 60;
     /// <summary>管理者の任意通知の送信（WP25 PR③）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
@@ -159,6 +167,8 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationLinkService>();
         services.AddScoped<ManualNotificationService>();
         services.AddScoped<PushDeviceService>();
+        services.AddScoped<PushDeviceTestService>(); // 端末別テスト送信（T71 PR-T3a）
+        services.AddSingleton<PushTestLimiter>();
         services.AddScoped<StartNotificationService>();
         services.AddScoped<EventPushRuleService>();
         services.AddScoped<ManualPushActivationService>();
@@ -228,6 +238,7 @@ public static class EventCreationEndpoints
         app.MapSemPush();
         // 本人の購読端末の一覧・個別解除・ほかの端末の一括解除（T40 PR-1）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemPushDevices();
+        app.MapSemPushDeviceTest(); // 端末別のテスト送信（T71 PR-T3a。T40 PR-2）
         // 本人の開始通知（パートごとON/OFF）の保存（WP24 PR③）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemStartNotifications();
         // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）の保存。同じ登録に載せる（実認証モードだけ）。

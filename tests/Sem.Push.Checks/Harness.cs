@@ -62,7 +62,7 @@ sealed class Harness : IAsyncDisposable
     public string CertHash = "";
     public string DbPath => Path.Combine(Dir, "push.db");
 
-    public static async Task<Harness> StartAsync(Action<EventAdminOptions>? options = null, string? vapidKey = null, bool productReadLimit = false)
+    public static async Task<Harness> StartAsync(Action<EventAdminOptions>? options = null, string? vapidKey = null, bool productReadLimit = false, Sem.Web.Runtime.PushDelivery.IPushSender? sender = null)
     {
         var h = new Harness { Dir = Path.Combine(Path.GetTempPath(), "sem-push-checks-" + Guid.NewGuid().ToString("N")) };
         Directory.CreateDirectory(h.Dir);
@@ -85,6 +85,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite("Data Source=" + h.DbPath));
         builder.Services.AddSemNativeAuthentication(new AuthenticationSettings(h.Origin, Path.Combine(h.Dir, "keys")));
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
+        if (sender is not null) builder.Services.AddSingleton(sender); // 端末別テスト送信（T71 PR-T3a）の偽の送信器。実Pushへは送らない
         builder.Configuration["SEM_PUSH_VAPID_PUBLIC_KEY"] = vapidKey; // 合成の公開鍵（実行ごとに生成）。null＝未設定（環境変数も隠す）
         // 読取用の流量制限（製品は固定窓180/分・AddSemEventReads）。多数の読取を行う検査のため既定では同じ政策名の緩い制限に置き換え、productReadLimit のときだけ製品の制限を使う。
         if (productReadLimit) builder.Services.AddSemEventReads();
