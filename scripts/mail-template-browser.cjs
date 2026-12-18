@@ -386,5 +386,8 @@ module.exports = async args => {
   console.log('診断(メール文面) 状態=' + await pick('#mt-status') + ' / 確認=' + await pick('#mt-confirm') + ' / エディタ=' + await page.locator('#mt-editor').evaluate(el => el.dataset.state + ':' + el.dataset.kind).catch(() => '(なし)') + ' / 欄エラー=' + await pick('#mt-field-error') + ' / 共通エラー=' + await pick('#mt-common-error') + ' / URL=' + page.url());
   console.log(String(e.stack).split('\n').slice(0, 6).join('\n'));
   throw e;
+ } finally {
+  // 合成ユーザーを管理者のまま残さない（途中で失敗しても元の状態に戻す）。
+  try { const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(args.database); d.exec('PRAGMA busy_timeout=5000'); d.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME); d.close(); } catch { /* 復元の失敗で元の失敗を隠さない */ }
  }
 };
