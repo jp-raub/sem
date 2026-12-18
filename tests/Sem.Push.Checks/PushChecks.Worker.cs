@@ -23,8 +23,13 @@ static partial class PushChecks
         // ---- 内容：最小（pushで固定文言・notificationclickで/を開く）。キャッシュ・fetch横取り・通信・保存・秘密を持たない ----
         Check(expected.Contains("addEventListener('push'") && expected.Contains("addEventListener('notificationclick'") && expected.Contains("SEMからの通知があります") && expected.Contains("openWindow('/')"),
             "push と notificationclick だけを扱い、固定の汎用文言を表示して / を開く");
-        foreach (var forbidden in new[] { "'fetch'", "fetch(", "caches", "importScripts", "localStorage", "indexedDB", "console.", "event.data", "XMLHttpRequest", "WebSocket", "skipWaiting", "'sync'", "'message'" })
-            Check(!expected.Contains(forbidden), "Service Workerはキャッシュ・fetch・通信・保存・payload解釈・ログを持たない: " + forbidden);
+        foreach (var forbidden in new[] { "'fetch'", "fetch(", "caches", "importScripts", "localStorage", "indexedDB", "console.", "XMLHttpRequest", "WebSocket", "skipWaiting", "'sync'", "'message'" })
+            Check(!expected.Contains(forbidden), "Service Workerはキャッシュ・fetch・通信・保存・ログを持たない: " + forbidden);
+        // T71 PR②：本文は event.data.json() の1か所だけで読み（try の中）、text・arrayBuffer・blob は使わない。形の判定の詳細は scripts/push-worker-checks.cjs。
+        var code = System.Text.RegularExpressions.Regex.Replace(expected, "//.*", "");
+        Check(System.Text.RegularExpressions.Regex.Matches(code, "event\\.data").Count == 1 && code.Contains("event.data.json()") && !code.Contains("payload"), "本文の読み取りは event.data.json() の1か所だけ");
+        Check(code.IndexOf("try {", StringComparison.Ordinal) is var t and >= 0 && t < code.IndexOf("event.data.json()", StringComparison.Ordinal) && code.IndexOf("event.data.json()", StringComparison.Ordinal) < code.IndexOf("catch", StringComparison.Ordinal), "event.data.json() は try の中（失敗は固定文へ戻る）");
+        Check(code.Contains("tag: 'sem-push'") && code.Contains("'sem-push-test'") && code.Contains("MAX_TITLE = 40") && code.Contains("MAX_BODY = 120") && code.Contains("message.v !== 1") && code.Contains("openWindow('/')"), "既定の固定文・テスト用の別tag・件名40／本文120文字・v＝1・クリックは常に / ");
 
         // ---- 他の経路：GET以外・.js拡張子つきは配らない ----
         var post = await h.NewClient().Send(HttpMethod.Post, "/push-worker", "{}");
