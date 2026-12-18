@@ -275,7 +275,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   const listCalls = () => devNet.filter(x => x.e === 'GET /api/ui/push/devices').length;
   const devPosts = name => devNet.filter(x => x.e === 'POST /api/ui/push/devices/' + name);
   const items = () => page.locator('[data-push-device]');
-  const waitItems = n => page.waitForFunction(k => document.querySelectorAll('[data-push-device]').length === k, n);
+  const waitItems = async n => { try { await page.waitForFunction(k => document.querySelectorAll('[data-push-device]').length === k, n); } catch (e) { console.log('診断(13b) 一覧の件数待ちが時間切れ 期待=' + n + ' 実際=' + await page.locator('[data-push-device]').count() + ' DB行=' + rows().length + ' 表示=' + String(await page.locator('#push-devices-message').textContent().catch(() => '(なし)')).replace(/\s+/g, ' ').slice(0, 120) + ' 一覧GET累計=' + devNet.filter(x => x.e === 'GET /api/ui/push/devices').length); throw e; } };
   const other = stamp => { const b = sql.prepare('SELECT * FROM PushDevices LIMIT 1').get(); const id = crypto.randomUUID(); const ep = FCM + 'other-' + crypto.randomBytes(8).toString('hex'); seen.add(ep); sql.prepare('INSERT INTO PushDevices (Id, UserId, Endpoint, P256dh, Auth, SessionHash, SecurityStamp) VALUES (?,?,?,?,?,?,?)').run(id, ME, ep, b.P256dh, b.Auth, 'synthetic-other-' + crypto.randomBytes(6).toString('hex'), stamp === undefined ? b.SecurityStamp : stamp); return id; };
   const activeOther = () => items().filter({ hasNotText: 'このブラウザー' }).filter({ has: page.locator('.badge', { hasText: '通知を受け取れる状態' }) }).first();
   const inactiveRow = () => items().filter({ has: page.locator('.badge', { hasText: 'このログインは終了しています' }) }).first();
@@ -291,7 +291,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
    if (delay) await sleep(delay);
    const r = replies.shift();
    if (r === 'abort') return route.abort();
-   if (r.deleteId) sql.prepare('DELETE FROM PushDevices WHERE Id = ?').run(r.deleteId);
+   if (r.deleteId) { try { const d = sql.prepare('DELETE FROM PushDevices WHERE Id = ?').run(r.deleteId); console.log('診断(13b) gone：検査側の削除 changes=' + d.changes); } catch (e) { console.log('診断(13b) gone：検査側の削除が失敗 ' + String(e && e.code) + ' ' + String(e && e.message).slice(0, 120)); throw e; } }
    return route.fulfill({ status: r.status, contentType: 'application/json', body: JSON.stringify(r.body) });
   });
 
