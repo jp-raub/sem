@@ -113,6 +113,7 @@ static class PushPayloadEncryptionChecks
         var theo = PushPayloadEncryption.EncryptDeterministic(new byte[3993], uaPub, auth, B(AsPrivate), B(AsPublic), B(Salt), 0);
         Check(theo.Length == 4096, "理論上の上限（3993バイト）は全体4096ちょうど");
         Check(Throws<ArgumentException>(() => PushPayloadEncryption.EncryptDeterministic(new byte[3994], uaPub, auth, B(AsPrivate), B(AsPublic), B(Salt), 0), "payload-too-large"), "理論上の上限を超えると固定語の例外");
+        Check(Throws<ArgumentException>(() => PushPayloadEncryption.EncryptDeterministic(new byte[10], uaPub, auth, B(AsPrivate), B(AsPublic), B(Salt), int.MaxValue), "payload-too-large"), "巨大なパディング長でも桁あふれせず固定語の例外");
 
         // 不正入力：固定語・値を含まない
         Check(Throws<ArgumentException>(() => PushPayloadEncryption.Encrypt(msg, uaPubX[..64], authX), "invalid-input"), "ua_public の長さ違いは固定語の例外");

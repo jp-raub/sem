@@ -46,7 +46,7 @@ public static class PushPayloadEncryption
     static byte[] EncryptCore(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> uaPublic, ReadOnlySpan<byte> authSecret, ReadOnlySpan<byte> asPrivate, ReadOnlySpan<byte> asPublic, ReadOnlySpan<byte> salt, int padLength)
     {
         if (uaPublic.Length != KeyIdLength || uaPublic[0] != 0x04 || authSecret.Length != AuthSecretLength || padLength < 0) throw new ArgumentException("invalid-input");
-        if (plaintext.Length + 1 + padLength > RecordSize - HeaderLength - TagLength) throw new ArgumentException("payload-too-large");
+        if ((long)plaintext.Length + 1 + padLength > RecordSize - HeaderLength - TagLength) throw new ArgumentException("payload-too-large");
         if (!AesGcm.IsSupported) throw new CryptographicException("unsupported");
 
         Span<byte> ecdh = stackalloc byte[32], prkKey = stackalloc byte[32], ikm = stackalloc byte[32], prk = stackalloc byte[32], cek = stackalloc byte[16], nonce = stackalloc byte[12];
@@ -83,12 +83,14 @@ public static class PushPayloadEncryption
 
     static byte[] DeriveSharedSecret(ReadOnlySpan<byte> asPrivate, ReadOnlySpan<byte> asPublic, ReadOnlySpan<byte> uaPublic)
     {
+        var d = asPrivate.ToArray(); // 秘密鍵の複製。使い終えたら必ず消す
         try
         {
-            using var mine = ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, D = asPrivate.ToArray(), Q = new ECPoint { X = asPublic[1..33].ToArray(), Y = asPublic[33..].ToArray() } });
+            using var mine = ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, D = d, Q = new ECPoint { X = asPublic[1..33].ToArray(), Y = asPublic[33..].ToArray() } });
             using var theirs = ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = uaPublic[1..33].ToArray(), Y = uaPublic[33..].ToArray() } });
             return mine.DeriveRawSecretAgreement(theirs.PublicKey);
         }
         catch (CryptographicException) { throw new CryptographicException("invalid-key"); }
+        finally { CryptographicOperations.ZeroMemory(d); }
     }
 }
