@@ -304,8 +304,10 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   check((await currentRow().textContent()).includes('Chrome・Edge・Android など') && /\d{4}\/\d{2}\/\d{2}/.test(await currentRow().textContent()) && (await activeOther().textContent()).includes('登録：不明') && (await inactiveRow().textContent()).includes('通知は届きません'), 'ブラウザーの種類の固定語・登録日時（記録が無ければ「不明」）・ログイン終了の行は通知が届かない旨');
   check(!(await currentRow().locator('[data-push-test]').isDisabled()) && !(await activeOther().locator('[data-push-test]').isDisabled()) && await inactiveRow().locator('[data-push-test]').isDisabled(), 'テストボタンは有効な端末の行だけ押せる（ログイン終了の行は押せない）');
   await residual('一覧表示後'); await idLeak('一覧表示後');
-  g = listCalls(); const reads0 = notifyReads; await page.waitForTimeout(8600);
-  check(notifyReads > reads0 && listCalls() === g, '7.5秒の自動再取得（通知の読取は増える）で端末一覧は読み直さない');
+  // ログイン後の画面の自動再取得は /api/ui/notifications を読む（公開側の /api/ui/events/public/notifications ではない）。
+  let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/notifications') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
+  g = listCalls(); await page.waitForTimeout(8600); page.off('request', onReq);
+  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（通知の読取は増える）で端末一覧は読み直さない');
   check(count(since(m), 'update') === 0 && count(since(m), 'unsubscribe') === 0 && devPosts('test').length === 0 && sent.length === 0, '一覧を見ただけでは Service Worker の更新確認・テスト送信・購読の解除をしない');
   lap('端末一覧');
 
