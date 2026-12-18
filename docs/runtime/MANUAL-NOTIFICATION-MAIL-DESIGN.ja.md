@@ -307,6 +307,8 @@ T58 が T59 の前提を壊さないこと：プレビューの値・強制の�
 | **PR-3 受付と配信（サーバー）** | `mail` の入力・正規形、`ManualMailPlanner`、`NotificationWorker.ManualMail.cs`、`ManualNotificationMailComposer`、Retention。**応答・履歴の形は変えない**（1.6。UI が送らない間は行が作られない） | なし | PR-1（PR-2 が無いと Q41=A では宛先が0人のまま） |
 | **PR-4 画面（任意通知）** | 応答・履歴に `mail` を足す変更と、`event-view.js` の送付方法（メール／Push／両方、既定は両方）・確認モーダル・成功文・履歴の列・文言の更新を同じPRで | なし | PR-3 |
 
+> **PR-3 の実装確認**：強制のメールは T59。Q44=A の適用も T59。PR-3 では `pushMode:"force"` はメールに効かず（Push だけが強制）、`Mode='Forced'` の Admission を作る経路も強制の再確認もコードに無い。`force`＋`mail:true` でも、メールは受け取りを有効にした人にだけ送る。
+
 各PRの検査観点（合成データ・一時SQLite・偽の時計・偽の送信器。実メール・実SMTP・実DBは使わない）：
 
 - **PR-1**：`storage-source-checks.py`（表・CHECK・FK Restrict・禁止列・分類・復元の UPDATE・件数）、`Sem.Storage.Checks`（新規DB・データ入りの旧版からの適用で既存行が変わらない。Q41=A なら `UserNotificationPreferences` の作り直しで既存の行・値が保たれる）、`Sem.Hosting.Checks`（復元で Pending／Sending が Cancelled、`Unclassified` が空）、`migration_class_lib.py` の台帳検査。

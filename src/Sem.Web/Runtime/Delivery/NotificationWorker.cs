@@ -20,6 +20,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 管理者向け日次ダイジェスト（<c>DailyDigestMails</c>。WP25 PR⑪）は同じ周期の最後で、送信日 08:00 JST 以降に作成し、同じ流儀で送る（<c>NotificationWorker.Digest.cs</c>）。
 /// 開催・準備・開始のメール（<c>EventMailDeliveries</c>。T64-2）は、同じ周期の日次ダイジェストの後で、同じ流儀の claim／lease／再確認／確定で送る（<c>NotificationWorker.EventMail.cs</c>）。
 /// ロールバック後の参加登録変更の知らせのメール（<c>EventRollbackMails</c>。T57 PR⑤）は、その後で同じ流儀（強制＝本人のオプトアウト・全体スイッチを見ない）で送る（<c>NotificationWorker.RollbackMail.cs</c>）。
+/// 任意通知のメール（T58 PR-3）は、その後で同じ流儀（本人の受け取り設定を送信時点でも確認。強制送付は設定を無視）で送る（<c>NotificationWorker.ManualMail.cs</c>）。
 /// 送信記録の保持日数による削除は同じ周期の最後（<c>NotificationWorker.Retention.cs</c>）。
 /// endpoint・鍵・JWT・応答本文・件名・本文はログ・監査・例外へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
@@ -65,7 +66,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
             await using var scope = scopes.CreateAsyncScope();
             await ProcessAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), item.Id, item.Claim, token);
         });
-        var total = claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct) + await RunDigestAsync(ct) + await RunEventMailAsync(ct) + await RunRollbackMailAsync(ct); // 登録・解除メール（WP25 PR⑩。.Mail.cs）・管理者向け日次ダイジェスト（PR⑪。.Digest.cs）
+        var total = claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct) + await RunDigestAsync(ct) + await RunEventMailAsync(ct) + await RunRollbackMailAsync(ct) + await RunManualMailAsync(ct); // 登録・解除メール（WP25 PR⑩。.Mail.cs）・管理者向け日次ダイジェスト（PR⑪。.Digest.cs）
         await RunRetentionAsync(ct); // 送信記録の保持日数による削除（1時間に1回まで。.Retention.cs）
         return total;
     }

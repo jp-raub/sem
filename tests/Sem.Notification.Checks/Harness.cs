@@ -177,12 +177,12 @@ sealed class Env : IAsyncDisposable
     }
 
     /// <summary>管理者が任意通知を送る（製品のサービスをそのまま通す。送信Tx内で Admission 等が作られる）。</summary>
-    public async Task<ManualNotificationResult> Send(string title = "合成の通知", string? requestId = null, string pushMode = ManualNotificationRules.ModeOn, string? forceReason = null, U? actor = null)
+    public async Task<ManualNotificationResult> Send(string title = "合成の通知", string? requestId = null, string pushMode = ManualNotificationRules.ModeOn, string? forceReason = null, U? actor = null, bool mail = false, string body = "合成の本文")
     {
         using var scope = Provider.CreateScope();
         var service = new ManualNotificationService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock);
         var who = actor ?? Admin;
-        return await service.SendAsync(new AccountPasskeySession(who.Id, AdminSession, who.Stamp), EventId, new ManualNotificationInput(requestId ?? Guid.NewGuid().ToString("D"), title, "合成の本文", pushMode, forceReason), CancellationToken.None);
+        return await service.SendAsync(new AccountPasskeySession(who.Id, AdminSession, who.Stamp), EventId, new ManualNotificationInput(requestId ?? Guid.NewGuid().ToString("D"), title, body, pushMode, forceReason, mail), CancellationToken.None);
     }
 
     /// <summary>イベントの担当管理者（全体管理者ではない）を作る。</summary>
@@ -192,6 +192,9 @@ sealed class Env : IAsyncDisposable
         await Db(async d => { d.EventAdmins.Add(new EventAdmin { EventId = EventId, UserId = u.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }); await d.SaveChangesAsync(); });
         return u;
     }
+
+    /// <summary>任意通知のメールの受け取りを有効にする（T58 Q41=A。行なし→行を作る／ある→更新。Push のオプトアウトは変えない）。</summary>
+    public Task MailOptIn(U u, bool on = true) => Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"ManualMailOptedIn\",\"Version\",\"ChangedAt\") VALUES ({0},0,0,{1},1,0) ON CONFLICT(\"UserId\") DO UPDATE SET \"ManualMailOptedIn\"={1}", u.Id, on ? 1 : 0);
 
     public Task OptOut(U u) => Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", u.Id);
 
