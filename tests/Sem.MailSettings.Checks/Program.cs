@@ -121,6 +121,7 @@ await using (var h = await Harness.StartAsync())
     foreach (var action in new[] { "reauth-options", "submit", "resend", "approve", "draft", "test-send", "verify", "activate", "rollback" })
         memberCodes.Add((await mc.Post(action, new { nonsense = 1 })).Code);
     Check(memberCodes.All(x => x == 404), $"全体管理者以外は読取・全操作（撤去した旧操作の名前も）で404（入力検査より先。{string.Join(',', memberCodes)}）");
+    Check((await mc.Post("submit", new { operationId = Guid.NewGuid().ToString(), credential = "x", host = HostA, port = 587, security = "starttls", username = UserA, password = "", fromAddress = "sender@example.invalid", fromDisplayName = "合成" })).Code == 404, "全体管理者以外は、パスワード不足の入力でも404（有効な設定の有無を答えない）");
     var bc = await h.Login(bootstrap);
     Check((await bc.State()).Code == 200 && (await bc.Get(T.Base + "pending")).Code == 200, "特権アカウント（全体管理者）は読取できる（pending も）");
     var c = await h.Login(admin);

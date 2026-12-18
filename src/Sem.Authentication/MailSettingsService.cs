@@ -300,6 +300,7 @@ public sealed class MailSettingsService(
         // トランザクション内の同じ確認は、同時に有効な設定が変わった場合のため、そのまま残す。
         if (input.Username is not null && input.Password is null)
         {
+            if (!await IsAdminAsync(s, ct)) return new(MailSettingsStatus.Forbidden); // 非管理者に、有効な設定の有無を答えない（404と同じ）
             var state0 = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
             var active0 = state0?.ActiveRevisionId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == state0.ActiveRevisionId, ct);
             if (InheritPassword(active0, input, null) is null) return new(MailSettingsStatus.Invalid, Code: "password");
