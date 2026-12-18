@@ -132,7 +132,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  let s = since(m);
  check(JSON.stringify(s) === JSON.stringify(['GET /api/ui/push/config', 'getRegistration']) && SECRET.every(n => count(s, n) === 0), '画面に入った時だけ設定取得1回と購読の読取（getRegistration）。許可要求・SW登録・購読の生成・POSTは0。購読が無いので状態確認も送らない');
  check(await bindingText() === '未登録' && !(await page.locator('#enable-push').isDisabled()) && await page.locator('#disable-push').isDisabled() && await messageText() === '', '購読なし：未登録・有効化は押せる・解除は押せない');
- check(await page.locator('#test-push,#deny-push,#mock-push-state').count() === 0 && !(await page.locator('#app').textContent()).includes('テスト通知'), 'テストボタン・模擬の拒否ボタン・模擬状態がない');
+ check(await page.locator('#test-push,#deny-push,#mock-push-state').count() === 0 && await page.locator('[data-push-test]').count() === 0, 'mockのテストボタン・模擬の拒否ボタン・模擬状態がない。購読のない端末には、端末別テストの操作も出ない（T40 PR-4：本物のテスト送信は登録済みの端末の行だけ）');
  m = sim.log.length;
  await page.locator('#notification-event').selectOption('public'); await page.waitForSelector('[data-notification-part]');
  const reads0 = notifyReads;
