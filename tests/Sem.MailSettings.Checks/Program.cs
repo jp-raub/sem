@@ -121,6 +121,7 @@ await using (var h = await Harness.StartAsync())
     foreach (var action in new[] { "reauth-options", "submit", "resend", "approve", "draft", "test-send", "verify", "activate", "rollback" })
         memberCodes.Add((await mc.Post(action, new { nonsense = 1 })).Code);
     Check(memberCodes.All(x => x == 404), $"全体管理者以外は読取・全操作（撤去した旧操作の名前も）で404（入力検査より先。{string.Join(',', memberCodes)}）");
+    Check((await mc.Post("submit", new { operationId = Guid.NewGuid().ToString(), credential = "x", host = HostA, port = 587, security = "starttls", username = UserA, password = "", fromAddress = "sender@example.invalid", fromDisplayName = "合成" })).Code == 404, "全体管理者以外は、パスワード不足の入力でも404（有効な設定の有無を答えない）");
     var bc = await h.Login(bootstrap);
     Check((await bc.State()).Code == 200 && (await bc.Get(T.Base + "pending")).Code == 200, "特権アカウント（全体管理者）は読取できる（pending も）");
     var c = await h.Login(admin);
@@ -585,12 +586,16 @@ await using (var h = await Harness.StartAsync())
 
     // ---- 12章 1点目：承認後の保存でパスワード空欄の引き継ぎは、接続先がすべて同じときだけ ----
     var countBefore = await h.Db(d => d.MailSettingsRevisions.CountAsync());
+    var unusedBefore = await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith("msr:") && !t.Used));
+    var rejections = 0;
     foreach (var (name, hh, pp, uu, sec) in new[] { ("ホストだけ変更", HostB, 587, UserA, "starttls"), ("ポートだけ変更", HostA, 2525, UserA, "starttls"), ("ユーザー名だけ変更", HostA, 587, UserB, "starttls"), ("暗号化方式だけ変更", HostA, 587, UserA, "ssl") })
     {
         var conns = ok.Connections + authfail.Connections;
         var rej = await Submit(c, admin, hh, pp, uu, "", security: sec);
         Check(rej.Code == 400 && rej.Str("code") == "password" && ok.Connections + authfail.Connections == conns && !rej.Body.Contains(PasswordA), "submit：" + name + "＋空パスワードは拒否（接続もしない）");
+        rejections++;
     }
+    Check(await h.Db(d => d.EmailTickets.CountAsync(t => t.Id.StartsWith("msr:") && !t.Used)) == unusedBefore + rejections, "パスワード不足で拒否しても、パスキーの再認証は使い切らない（取り直し不要）");
     Check(await h.Db(d => d.MailSettingsRevisions.CountAsync()) == countBefore, "拒否したときは改訂を作らない");
     Check((await Submit(c, admin, HostA, 587, UserA, "", fromName: "名前\u202E偽装")).Str("code") == "fromDisplayName", "差出人名の書式文字（Cf。U+202E）は submit で拒否");
     // ---- 引き継ぎ（同じ接続先・差出人名だけ変更）→resend→旧リンクは無効→承認 ----

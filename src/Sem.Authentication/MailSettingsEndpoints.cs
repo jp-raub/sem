@@ -160,7 +160,7 @@ public static class MailSettingsRules
         r.Value == 0x34F || r.Value is >= 0xFE00 and <= 0xFE0F || r.Value is >= 0xE0100 and <= 0xE01EF || System.Text.Rune.GetUnicodeCategory(r) == UnicodeCategory.EnclosingMark;
 
     /// <summary>
-    /// 理由の検査：前後の空白を除いて1〜500字・制御／書式／行・段落区切り／未割当／私用／孤立サロゲート／見えない結合文字（<see cref="Hidden"/>）を含まない。
+    /// 理由の検査：前後の空白を除いて1〜500字（UTF-16の単位で数える＝絵文字や一部の漢字は2字。監査 Detail の上限1000字に必ず収めるため、画面の案内にも書く）・制御／書式／行・段落区切り／未割当／私用／孤立サロゲート／見えない結合文字（<see cref="Hidden"/>）を含まない。
     /// さらに、監査 Detail の区切り「；」を作れる文字を一切受けない：NFKC で「;」になる文字（U+003B・U+FF1B「；」・U+FE54「﹔」・U+037E など）を含めば拒否。
     /// 区切り語（「；理由=」など）は「；」を含むのでこれで必ず拒否される＝承認の監査の表示（変更項目・理由）を理由で偽装できない。保証するのは「理由が区切りを含まない」ことだけで、
     /// 理由の文面の真偽や、紛らわしい別の文字（例：「:」）までは防がない。外れたら <c>reason</c>。
