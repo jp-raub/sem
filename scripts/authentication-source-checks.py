@@ -489,7 +489,7 @@ assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in
 assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
 assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
 assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
-assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','first-setup-view.js','invitation-administration-view.js','invitation-view.js','mail-settings-view.js','maintenance-view.js','message-view.js','migration-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る。初回設定Web化 PR⑤の first-setup-view.js は通常ホストでは配らず、初期化待ちホスト（FirstSetupHost）だけが公開OriginのHTTPSに配る。migration自動適用 PR⑤の migration-view.js は通常ホストでは配らず、メンテナンスホストの MaintenanceAdmin が管理者にだけ配る。更新の流れの見直し PR③の maintenance-view.js は通常ホストでは配らず、MaintenanceAdmin がコードの経路のある保留中（と管理者の保留画面）だけ配る
+assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','event-view.js','first-setup-view.js','invitation-administration-view.js','invitation-view.js','mail-settings-view.js','mail-template-view.js','maintenance-view.js','message-view.js','migration-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る。初回設定Web化 PR⑤の first-setup-view.js は通常ホストでは配らず、初期化待ちホスト（FirstSetupHost）だけが公開OriginのHTTPSに配る。migration自動適用 PR⑤の migration-view.js は通常ホストでは配らず、メンテナンスホストの MaintenanceAdmin が管理者にだけ配る。更新の流れの見直し PR③の maintenance-view.js は通常ホストでは配らず、MaintenanceAdmin がコードの経路のある保留中（と管理者の保留画面）だけ配る
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
 qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント設問の回答一覧（管理者のみ）",1)[0].splitlines(True) if not l.strip().startswith('//'))
@@ -2704,6 +2704,29 @@ assert 'setupMode' in _ms_view and "if (setupMode) return null;" in _ms_view and
 assert '/fixture/setup-issue-terminal' in fixture_host and 'setupMail' in fixture_host  # 端末表示の模擬は検査専用projectだけ
 
 print('認証配置: 明示モードだけ接続、demoと実認証を分離、登録fixtureはtests内のみ。')
+
+# メール文面の編集画面（T30 第4段。#/admin/mail-templates）。専用ビュー（mail-template-view.js）は /api/ui/admin/mail-templates の編集API（MailTemplateEditEndpoints）だけを呼び、実認証モードだけに配る（demoには配らない）。
+_mt_view=(web/'ProductUI/mail-template-view.js').read_text()
+_mt_ep=(web/'Runtime/MailTemplateEditEndpoints.cs').read_text()
+assert '/assets/mail-template-view.js' in program and '"mail-template-view.js"' in program and 'mail-template' not in program.split('if (product is not null)')[0]  # demoでは配らない（許可リストへ追加。固定mockは変更しない）
+assert "const API = '/api/ui/admin/mail-templates'" in _mt_view and 'Prefix = "/api/ui/admin/mail-templates"' in _mt_ep  # 画面が呼ぶ接頭辞はAPIの接頭辞と同じ
+# 呼ぶAPIの集合：一覧・取得・保存・既定へ戻す・共通項目の保存／戻すだけ（プレビュー・テスト送信・旧メール設定のAPIは呼ばない）
+for _frag in ("path: API + '/common'", "path: API + '/common/reset'", "API + '/' + encodeURIComponent(D.kindId) + '/reset'", "API + '/' + encodeURIComponent(kindId)", "call(API, undefined"):
+ assert _frag in _mt_view, _frag
+assert '/preview' not in _mt_view and 'test-send' not in _mt_view and '/api/admin/mail-settings' not in _mt_view and 'PUT' not in _mt_view and "method: 'DELETE'" not in _mt_view  # プレビューAPIは無い（設計3.5は別PR）。書込みはPOSTだけ
+assert 'operationId: newOperation(), expectedVersion: version, subject, body }' in _mt_view and 'operationId: newOperation(), expectedVersion: version }' in _mt_view and 'serviceName: name, signature }' in _mt_view  # 送る本文はAPIの契約どおりの項目だけ
+# 画面の構造：一覧→種類の選択→件名・本文・プレースホルダ・共通項目、保存・既定へ戻すは確認を挟む、競合は上書きしない、結果不明は同じ操作番号で再送
+for _id in ('mt-list', 'mt-editor', 'mt-subject', 'mt-body', 'mt-placeholders', 'mt-trailer', 'mt-url-note', 'mt-field-error', 'mt-save', 'mt-reset', 'mt-confirm', 'mt-confirm-ok', 'mt-confirm-cancel', 'mt-conflict', 'mt-reload-latest', 'mt-retry', 'mt-common-name', 'mt-common-signature', 'mt-common-save', 'mt-common-reset', 'mt-status'):
+ assert f"'{_id}'" in _mt_view, _id
+assert 'ask(' in _mt_view.split('function startSave()')[1].split('function startReset()')[0] and 'ask(' in _mt_view.split('function startReset()')[1].split('function startCommonSave()')[0] and 'ask(' in _mt_view.split('function startCommonSave()')[1].split('function startCommonReset()')[0] and 'ask(' in _mt_view.split('function startCommonReset()')[1].split('function retry()')[0]  # 保存・既定へ戻す（共通項目も）は確認を挟む
+assert _mt_view.count('newOperation()') == 4 and 'uncertain = op' in _mt_view and 'submit(uncertain)' in _mt_view  # 操作番号は確認後の操作ごとに1回だけ作り、結果不明の再送は同じ本文
+assert "code === 'version'" in _mt_view and "'url-not-allowed'" in _mt_view and 'URL_WHY' in _mt_view and 'aria-describedby' in _mt_view and "'aria-invalid'" in _mt_view  # 409 version は上書きしない・URL拒否の理由を入力欄の近くへ
+assert 'localStorage' not in _mt_view.replace('localStorage／sessionStorage', '') and 'sessionStorage' not in _mt_view.replace('localStorage／sessionStorage', '') and 'innerHTML' not in _mt_view and 'console.' not in _mt_view and 'location.hash =' not in _mt_view  # 端末保存・innerHTML・console出力を使わない
+assert 'password' not in _mt_view.lower() and 'credential:' not in _mt_view and 'navigator.credentials' not in _mt_view and 'reauth' not in _mt_view  # 秘密値・再認証を扱わない画面
+assert 'SemMailTemplateView' in adapter and 'SemMailTemplateView.active()' in adapter and 'SemMailTemplateView.reset()' in adapter and "'#/admin/mail-templates'" in adapter and 'SemMailTemplateView.render' in adapter  # 入口・フォーカス復帰での再読込の抑止・離脱での破棄・全体管理者のメニュー
+assert 'isAdmin' in _mt_view and 'FORBIDDEN' in _mt_view  # 全体管理者でなければフォームを出さない
+assert "SEM_FOCUSED_MAIL_TEMPLATES: '1'" in workflow and './mail-template-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/mail-template-browser.cjs').exists()  # 専用stepとブラウザー検査
+print('メール文面の編集画面: 編集APIだけを呼ぶ・確認を挟む・競合は上書きしない・URL拒否の理由を表示・秘密値なし。')
 
 # 全体管理者の全体の監査履歴（T63）：読取専用API・全体管理者だけ・画面は textContent だけで組み立てる。
 _ga = (web/'Runtime/GlobalAuditReader.cs').read_text()
