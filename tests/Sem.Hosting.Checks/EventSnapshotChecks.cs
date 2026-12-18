@@ -63,6 +63,7 @@ static partial class BackupRunnerChecks
         Check(EventSnapshotCatalog.Unclassified(tables.Concat(["NewFutureTable"])).SequenceEqual(["NewFutureTable"]), "未分類の表が増えたら検出する");
         Check(EventSnapshotCatalog.Unclassified(["sqlite_sequence"]).Length == 0, "sqlite_* は内部表として除く");
         Check(EventSnapshotCatalog.Excluded.ContainsKey("EventRollbackMails") && !EventSnapshotCatalog.Included.Any(t => t.Name == "EventRollbackMails") && EventSnapshotCatalog.Excluded["EventRollbackMails"] == EventSnapshotCatalog.Excluded["EventMailDeliveries"], "ロールバック後の知らせのメール（EventRollbackMails）は送信記録として分類し、戻さない（T57 PR⑤）");
+        Check(new[] { "ManualNotificationMailAdmissions", "ManualNotificationMailDeliveries" }.All(t => EventSnapshotCatalog.Excluded.ContainsKey(t) && !EventSnapshotCatalog.Included.Any(i => i.Name == t) && EventSnapshotCatalog.Excluded[t] == EventSnapshotCatalog.Excluded["EventMailDeliveries"]), "任意通知のメール送付の2表は送信記録として分類し、戻さない（T58 PR-1）");
         var included = EventSnapshotCatalog.Included.Select(t => t.Name).ToArray();
         Check(included.Distinct().Count() == included.Length && !included.Any(EventSnapshotCatalog.Excluded.ContainsKey), "対象と対象外は重ならない");
         Check(included.All(tables.Contains) && EventSnapshotCatalog.Excluded.Keys.All(tables.Contains), "分類した表が実在する（古い名前が残らない）");

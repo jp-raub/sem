@@ -9,7 +9,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// <c>EventPushDeliveries</c>（Accepted／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>）・<c>ManualNotificationPushDeliveries</c>（Accepted／Expired／Suppressed／Failed かつ <c>ExpiresAt &lt;= cutoff</c>）・
 /// <c>BusinessNotifications</c>（Sent／Cancelled／Failed かつ <c>Due + MailWindowSeconds &lt;= cutoff</c>）・<c>DailyDigestMails</c>（Sent／Cancelled／Failed かつ <c>DeadlineOf(Day) &lt;= cutoff</c>）・<c>EventMailDeliveries</c>（Sent／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>。T64-2）。
 /// 期限超過だけを消すので、予約・開始通知の照合（期限内の行が無ければ作り直す）は削除済みの行を作り直さない。日次ダイジェストは <c>DailyDigestRuns</c> が残るので同じ日を作り直さない。
-/// 消さないもの：DailyDigestRuns・ManualNotificationOperations／Recipients／PushAdmissions／PushPreparations・PushActivations・Audits・RegistrationOperations・NotificationReservations／ScheduleStates・MailTemplates／MailTemplateSettings（メール文面の設定。送信記録ではない）・ForceReason（保持日数では消さない）。
+/// 消さないもの：DailyDigestRuns・ManualNotificationOperations／Recipients／PushAdmissions／PushPreparations／MailAdmissions・PushActivations・Audits・RegistrationOperations・NotificationReservations／ScheduleStates・MailTemplates／MailTemplateSettings（メール文面の設定。送信記録ではない）・ForceReason（保持日数では消さない）。
 /// 1回あたり各表500件まで、<c>IN (SELECT … LIMIT 500)</c> の1文（＝表ごとの短い暗黙トランザクション）。どの表も他の表から参照されない末端なので、削除順による外部キー違反は起きない。残りは次回以降。
 /// ログ・Console は使わず、時刻は <see cref="TimeProvider"/> だけ。失敗しても配信の周期を止めない（内容は記録しない）。
 /// </summary>
@@ -35,6 +35,7 @@ public sealed partial class NotificationWorker
             await PurgeAsync(db, now - days * 86400L, ct);
             await PurgeEventMailAsync(db, now - days * 86400L, ct); // 開催・準備・開始のメール（T64-2）。PurgeAsync の戻り値は変えない
             await PurgeRollbackMailAsync(db, now - days * 86400L, ct); // ロールバック後の知らせのメール（T57 PR⑤）
+            await PurgeManualMailAsync(db, now - days * 86400L, ct); // 任意通知のメール（T58 PR-3）
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { /* 次の実行でやり直す。例外の内容（SQL・値）は記録しない。 */ }
@@ -71,5 +72,12 @@ public sealed partial class NotificationWorker
     {
         var pick = RollbackMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch);
         return await RollbackMails(db).Where(d => pick.Contains(d.Id)).ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>任意通知のメール（<c>ManualNotificationMailDeliveries</c>。T58 PR-3）の完了状態（Sent／Cancelled／Failed）かつ <c>Expires &lt;= cutoff</c> の行を、500件まで削除する。戻り値は削除件数。末端の表なので外部キー違反は起きない。Admission・操作行・宛先行・受信箱は消さない。</summary>
+    internal static async Task<int> PurgeManualMailAsync(ApplicationDbContext db, long cutoff, CancellationToken ct)
+    {
+        var pick = ManualMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.RecipientId).Select(d => d.RecipientId).Take(RetentionBatch);
+        return await ManualMails(db).Where(d => pick.Contains(d.RecipientId)).ExecuteDeleteAsync(ct);
     }
 }

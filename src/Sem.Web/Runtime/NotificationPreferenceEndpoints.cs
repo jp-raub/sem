@@ -7,9 +7,9 @@ namespace Sem.Web.Runtime;
 
 /// <summary>
 /// 本人の通知オプトアウトの保存API（UIは <c>notification-view.js</c>）。実認証モード（<c>MapSemEventCreation</c> 経由）だけに登録され、demoには存在しない。
-/// <c>POST /api/ui/notification-preferences</c>：本文は <c>{expectedVersion, manualPushOptedOut, dailyDigestOptedOut}</c> だけ（過不足・型違い・重複は400）。通常セッション（未認証401・用途限定403）の本人だけ。
-/// 順序：クエリ → 境界（1KiB・Origin・CSRF）→ セッション → IP＋ユーザー別の流量 → 入力検査 → 保存（トランザクション内で再確認）。応答は <c>{manualPush:{optedOut,version}, dailyDigest:{optedOut}|null}</c> だけ（入力値は反響しない）。
-/// 期待版が現在の版と違えば409（code=version）。読取は既存の <c>GET /api/ui/notifications</c> の <c>manualPush</c>／<c>dailyDigest</c>。
+/// <c>POST /api/ui/notification-preferences</c>：本文は <c>{expectedVersion, manualPushOptedOut, dailyDigestOptedOut}</c> と任意の <c>manualMail</c>（bool。省略は変更なし）だけ（過不足・型違い・重複は400）。通常セッション（未認証401・用途限定403）の本人だけ。
+/// 順序：クエリ → 境界（1KiB・Origin・CSRF）→ セッション → IP＋ユーザー別の流量 → 入力検査 → 保存（トランザクション内で再確認）。応答は <c>{manualPush:{optedOut,version}, dailyDigest:{optedOut}|null, manualMail}</c> だけ（入力値は反響しない）。
+/// 期待版が現在の版と違えば409（code=version）。読取は既存の <c>GET /api/ui/notifications</c> の <c>manualPush</c>／<c>dailyDigest</c>／<c>manualMail</c>。
 /// </summary>
 public static class NotificationPreferenceEndpoints
 {
@@ -69,7 +69,8 @@ public static class NotificationPreferenceEndpoints
                     await c.Response.WriteAsJsonAsync(new
                     {
                         manualPush = new { optedOut = r.View!.ManualPushOptedOut, version = r.View.Version },
-                        dailyDigest = r.View.DailyDigestOptedOut is { } d ? new { optedOut = d } : null
+                        dailyDigest = r.View.DailyDigestOptedOut is { } d ? new { optedOut = d } : null,
+                        manualMail = r.View.ManualMailOptedIn
                     }, c.RequestAborted);
                     break;
                 case EventAdminStatus.Conflict:

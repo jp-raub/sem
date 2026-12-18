@@ -166,10 +166,12 @@
       "sha256": "fd25bdebd898dbeb422d2dbaf523b5e2082f14038c0dc1281d610d0a7f666b58",
       "models": [
         "ManualNotificationOperation",
-        "ManualNotificationRecipient"
+        "ManualNotificationRecipient",
+        "ManualNotificationMailAdmission",
+        "ManualNotificationMailDelivery"
       ],
       "output": "Models/Core/ManualNotifications.cs",
-      "outputSha256": "9fd1008c4f84d3c7a76481ae366b432d126a8bf0cfd2bf17e4c527d8ad20bfb0"
+      "outputSha256": "e1d962fcfa09ed4a1c37b3a77725f203bdde33240f2e1869798a3bbbfc252b4c"
     },
     {
       "source": "Core/NotificationReservations.cs",
@@ -203,7 +205,7 @@
         "EventMailDelivery"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "fe750e601c91612027ab6a05434ee9d3c5aa1f82398420c504790c8dbe9fe36b"
+      "outputSha256": "dcdc1c07e455c3d8dd1fa2b86ed8a684de79e80c1b518d2f028d0b102d295e43"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -343,7 +345,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "6cb6a22225e4066dc58255649e0d2a86e1cb5e6796ae4ff9d43ae09f335c1065"
+      "sha256": "ea237a3b7e9eca54642aacb3c0056cfd677c3f066f8d168dd7519c4c1705739b"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -848,7 +850,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "f3f31a5b43834d3ea57e2c2c36ba65cdb3b45489d7816b54482ab849b706a096"
+      "sha256": "c1e5c19ac263b13f540365e6bb4008f961a83f237b5d492bb047332ad29a8300"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -914,6 +916,16 @@
       "path": "Data/Migrations/20261217101735_AddMailTemplates.cs",
       "source": "Data/Migrations/20261217101735_AddMailTemplates.cs",
       "sha256": "5eb78d0a161149376c5564e62c29376658fd7b6882632ff7980318d4f33ef0c9"
+    },
+    {
+      "path": "Data/Migrations/20261217203847_AddManualNotificationMail.Designer.cs",
+      "source": "Data/Migrations/20261217203847_AddManualNotificationMail.Designer.cs",
+      "sha256": "a42e5fe89e5fc1929c653207a14292a33d26ec28da7a56aeb0ad59b43167adbc"
+    },
+    {
+      "path": "Data/Migrations/20261217203847_AddManualNotificationMail.cs",
+      "source": "Data/Migrations/20261217203847_AddManualNotificationMail.cs",
+      "sha256": "b020e4a803a32579a6dab7e8f44d794ec66bbd4852271a006e4b68c7b1f97dd1"
     }
   ],
   "migrationIds": [
@@ -971,7 +983,8 @@
     "20261216170927_AddNotificationMailDelivery",
     "20261216183809_AddEventRollbackOperations",
     "20261216214051_AddEventRollbackMails",
-    "20261217101735_AddMailTemplates"
+    "20261217101735_AddMailTemplates",
+    "20261217203847_AddManualNotificationMail"
   ],
   "postBaselineChanges": [
     {
@@ -1127,6 +1140,21 @@
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261217203847_AddManualNotificationMail",
+      "reason": "任意通知のメール送付の保存モデル（T58 PR-1・docs/runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md 3章・4.2。利用者回答 Q41=A）。新表2つの追加と、UserNotificationPreferences への既定0の列1つ（CHECK の置き換えを伴うため同表の作り直しになる。区分は manual）。既存の表・行・値は変更しない。読み書きするコードは後続PR",
+      "added": [
+        "表 ManualNotificationMailAdmissions（主キー OperationId＝ManualNotificationOperations(Id)への1対1・Restrict・mno:のみ。Mode〔On／Forced。Forced は T59 のために先に許可〕・AcceptedAt・ExpiresAt〔AcceptedAt より後〕）。保持日数では消さない",
+        "表 ManualNotificationMailDeliveries（主キー RecipientId＝ManualNotificationRecipients(Id)への1対1・Restrict。Due・Expires・Status〔Pending／Sending／Sent／Cancelled／Failed〕・Attempts〔0〜5〕・Claim・LeaseUntil・SentAt・Error〔固定語・32字〕）。宛先メール・件名・本文・理由・操作者・ペイロードの列は持たない。索引：Status・Due",
+        "列 UserNotificationPreferences.ManualMailOptedIn（INTEGER・既定0＝受け取らない。既存の行は0）。CK_UserNotificationPreference_Flags に ManualMailOptedIn IN (0,1) を追加（DropCheckConstraint→AddCheckConstraint のため SQLite では同表の作り直し）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ManualNotifications.cs",
+        "Models/Core/PartStartPreferences.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
