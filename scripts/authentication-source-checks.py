@@ -2083,6 +2083,14 @@ assert _http.index('policy.AllowsEndpoint(target.Endpoint)')<_http.index('http.S
 assert 'PushDeviceRules.IsAllowedEndpoint(endpoint)' in _http and 'public static bool IsAllowedEndpoint(string text) => Endpoint(text);' in (web/'Runtime/PushDeviceRules.cs').read_text()  # 登録時と同じ許可規則
 assert 'PushTarget(redacted)' in _c['IPushSender.cs'] and 'PushVapidSettings(redacted)' in _c['PushVapid.cs'] and 'FixedTimeEquals' in _c['PushVapid.cs'] and 'DSASignatureFormat.IeeeP1363FixedFieldConcatenation' in _c['PushVapid.cs'] and 'ES256' in _c['PushVapid.cs'] and 'JwtLifetimeSeconds = 3600' in _c['PushVapid.cs']  # 値を出さない・ES256・exp≤12時間
 _srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix()]
+_enc=_strip(_dl/'PushPayloadEncryption.cs')  # T71 PR①：Push本文の暗号化（純粋関数。送信・ログ・時計・設定・保存を持たない）
+assert all(w in _enc for w in ('ECDiffieHellman','DeriveRawSecretAgreement','HKDF.Extract','HKDF.Expand','AesGcm','RandomNumberGenerator.Fill','"WebPush: info\\0"u8','"Content-Encoding: aes128gcm\\0"u8','"Content-Encoding: nonce\\0"u8','HeaderLength = SaltLength + 4 + 1 + KeyIdLength','RecordSize = 4096','TagLength = 16','0x02','MaxAppPlaintextLength = 1024','payload-too-large','CryptographicOperations.ZeroMemory'))
+assert all(w not in _enc for w in ('ILogger','Console.','Debug.Write','Trace.Write','DateTime','TimeProvider','Task.Delay','HttpClient','HttpRequestMessage','SocketsHttpHandler','DbContext','IConfiguration','Environment.','File.','PushVapid','migrationBuilder','static byte[] _','ToString()'))  # 通信・時計・設定・保存・ログなし／鍵を静的に保持しない
+assert 'new ArgumentException("' in _enc and '+ e' not in _enc and 'Message' not in _enc  # 例外は固定語だけ（値を連結しない）
+_det=[p.relative_to(root).as_posix() for p in _srcs if 'EncryptDeterministic' in p.read_text()]
+assert _det==['src/Sem.Web/Runtime/Delivery/PushPayloadEncryption.cs']  # 決定的な版は暗号化のファイル自身だけ（本番の呼び出しなし。検査はtests内）
+_use=[p.relative_to(root).as_posix() for p in _srcs if 'PushPayloadEncryption.' in p.read_text() and p.name!='PushPayloadEncryption.cs']
+assert _use==[]  # PR①では呼び出し元なし（送信器への接続はPR②）
 _http_users=[p.relative_to(root).as_posix() for p in _srcs if any(w in p.read_text() for w in ('HttpClient','SocketsHttpHandler','HttpRequestMessage','WebRequest','TcpClient'))]
 assert _http_users==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs']  # 外部送信は HttpPushSender だけ（Runtimeの他の場所からHTTP送信しない）
 _impls=[p.relative_to(root).as_posix() for p in _srcs if ': IPushEndpointPolicy' in p.read_text()]
