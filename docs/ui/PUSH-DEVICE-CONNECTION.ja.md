@@ -251,3 +251,15 @@ manifest・iOSホーム画面、通知の中身（Pushはpayloadなし）は未�
 - 本文：サーバーの固定のテスト文だけ（任意の文字列を受ける入口はない）。本人の端末の行から購読の鍵（p256dh・auth）を送信の直前だけ復号し、RFC 8291 で暗号化して送る。鍵・平文・暗号文・endpoint を応答・監査・ログに出さない。送信後（例外・中断でも）鍵と平文の配列を消す。
 - 冪等：同じ `operationId` の再送は送らず、記録した結果を返す。端末別 cooldown（1分）と本人の1時間上限（暫定値）。送信は1回だけ（再試行しない）。Gone のときは本人のその端末の行だけ削除する。
 - 実機の確認（受信・表示・古い Service Worker の端末）は `verifications` の V12（仮）。
+
+## 通知を受け取る端末の画面（T40 PR-4）
+
+製品側 `ProductUI/notification-view.js` の「この端末の通知」区画の下に「通知を受け取る端末」を足した（新しいJSファイル・migration・`wwwroot` の変更なし。実認証モードだけ）。T62（マイアカウント）の切替は未着手のため、今は `#/notifications/manage` の `#push-device` の中に置く（T62 側で `renderDevice()` へ移す）。
+
+- 一覧：`GET /api/ui/push/devices` を、区画を表示したときと、解除・テスト・この端末の有効化／解除の直後だけ読む。7.5秒の自動再取得・Push推奨の案内からは読まない。応答の形は厳密に検査し（項目・端末Idの形・`service` の3値と `unknown`・`registeredAt` は日時または `null`・`current` は最大1件）、合わなければ区画の中だけに固定語を出す（上の「この端末の通知」は壊さない）。401 はログインへ戻る。
+- 表示：「このブラウザー」の印・ブラウザーなどの種類の固定語（Chrome・Edge・Android など／Firefox／Safari／不明）・登録日時（記録が無ければ「不明」）・状態（通知を受け取れる状態／このログインは終了しています）。endpoint・鍵・端末Idは画面・属性・consoleへ出さない（表示は `textContent` だけ。端末Idは関数の変数だけ）。
+- 個別解除：行の「解除」→同じ行の確認（解除する／やめる。`confirm()` は使わない）。このブラウザーの行は既存の「解除」（unregister→unsubscribe）へ渡す。別の端末は `POST /api/ui/push/devices/remove {id}`。通信できなかったときは成功にせず、固定語を出して一覧を読み直す。
+- 他端末の一括解除：「ほかの端末をすべて解除」→件数つきの確認→`POST /api/ui/push/devices/remove-others {}`（このブラウザーは解除しない。確定回答 Q65＝A）。
+- 端末別テスト：有効な端末の行だけ押せる。押すたびに新しい `operationId`（32桁の小文字16進）。通信断・結果不明・`sending` だけ、同じ `operationId` で「結果を確認」できる（自動では送り直さない）。`retry` は送信を試みた結果なので、次に押すと新しい送信になる。`accepted` は到達を保証しない文言（「テスト通知です」または古い版の固定文が出るか確認。出ない場合の案内つき）、`gone` は「登録は無効になったため、一覧から削除しました」（一覧とこのブラウザーの状態表示を読み直す）。409（`device`／`inactive`／`operationId`）・429（`cooldown`／`throttled`）・400 は固定語。
+- Q71＝B：テストを新しく押したときだけ、送信の前に Service Worker の更新確認（`registration.update()`）を1回（scope `/sem-push/` の登録。失敗・3秒で打ち切り・送信は止めない）。「結果を確認」では繰り返さない。案内文（通知が古い表示のとき）を区画に常設した。
+- 検査：静的検査は `scripts/authentication-source-checks.py`。実ブラウザー検査は `scripts/push-browser.cjs` の「13b」（`SEM_FOCUSED_PUSH=1`。実サーバー・合成DBで一覧と解除、テスト送信APIだけ `page.route` の合成応答。ローカルでは未実施・CIで実行）。実機での受信・表示は `verifications` の V12（仮）。

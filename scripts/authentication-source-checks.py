@@ -1987,13 +1987,24 @@ assert 'SemNotificationView' not in _tick and 'push' not in _tick.lower()  # 7.5
 assert 'requestPermission' not in adapter and 'pushManager' not in adapter and 'subscribe' not in adapter
 # notification-view.js：読取（画面に入った時と操作直後だけ）・送信先はPush APIだけ・購読の値を画面・保存・ログへ出さない
 assert all(s in _nv for s in ("'/api/ui/push/config'","'/api/ui/push/current/status'","'/api/ui/push/current'","'/api/ui/push/current/unregister'","'/api/ui/push/current/release'","'/sem-push/'","'/push-worker'","userVisibleOnly:true"))
-assert set(_re.findall(r"'/api/ui/push/[a-z/]+'",_nv))=={"'/api/ui/push/config'","'/api/ui/push/current/status'","'/api/ui/push/current'","'/api/ui/push/current/unregister'","'/api/ui/push/current/release'"} and 'applicationServerKey:cfg.key' in _nv  # 送信先はPush APIだけ
+assert set(_re.findall(r"'/api/ui/push/[a-z/-]+'",_nv))=={"'/api/ui/push/config'","'/api/ui/push/current/status'","'/api/ui/push/current'","'/api/ui/push/current/unregister'","'/api/ui/push/current/release'","'/api/ui/push/devices'","'/api/ui/push/devices/remove'","'/api/ui/push/devices/remove-others'","'/api/ui/push/devices/test'"} and 'applicationServerKey:cfg.key' in _nv  # 送信先はPush APIだけ
 assert 'getRegistration(SCOPE)' in _nv and _nv.count('getRegistration(')==1 and _nv.replace(_enable,'').count('getSubscription(')==1  # 読取は localRead（scope限定）経由。enable の中の確認・再試行以外に購読の取得は無い
 for _bad in ('localStorage','sessionStorage','indexedDB','document.cookie','console.','window.name','location.hash','location.search','alert(','prompt(','confirm('):
     assert _bad not in _re.sub(r'(?m)^\s*//.*$','',_nv), _bad
 assert _nv.count('.endpoint')==3 and 'innerHTML' not in _nv[_nv.index('// ---- この端末のPush購読'):_nv.index(' function permission(){')]  # endpoint・鍵は通信の本文だけ。購読まわりのDOM書込みはtextContentだけ
 assert "m.textContent=note" in _nv and "textContent=!d.supported?'非対応'" in _nv.replace("\n","")
-assert 'test-push' not in _nv and 'deny-push' not in _nv and 'mock-push' not in _nv and 'テスト通知' not in _nv and 'new Notification(' not in _nv and 'showNotification' not in _nv  # テストボタン・模擬状態・ローカル通知を置かない
+assert 'test-push' not in _nv and 'deny-push' not in _nv and 'mock-push' not in _nv and 'new Notification(' not in _nv and 'showNotification' not in _nv  # mockの #test-push 等の模擬・ローカル通知を置かない（T40 PR-4：端末別テストはサーバーが送る製品の操作で、mockのボタンとは別）
+# 通知を受け取る端末（T40 PR-4）。読取は loadDevices の1か所（GET）・書込みは removeOne／removeOthers／runTest の各1か所（api() 経由）。DOMは textContent と createElement だけ・端末Idは属性へ出さない・confirm() なし・自動再取得やPush推奨の案内からは呼ばない。
+_dv=_nv[_nv.index(' // ---- 通知を受け取る端末（T40 PR-4）'):_nv.index(' // ---- 本人のイベント別開始通知（WP24 PR⑤）')]
+_dvc=_re.sub(r'(?m)^\s*//.*$','',_dv)
+assert _nv.count("fetch('/api/ui/push/devices'")==1 and _dvc.count('fetch(')==1 and _dvc.count("api('/api/ui/push/devices/remove',{id:x.id})")==1 and _dvc.count("api('/api/ui/push/devices/remove-others',{})")==1 and _dvc.count("api('/api/ui/push/devices/test',{operationId:t.op,id:x.id})")==1 and _dvc.count('api(')==3  # 通信は各1か所
+assert 'innerHTML' not in _dv and 'dataset' not in _dv and 'outerHTML' not in _dv and set(_re.findall(r"setAttribute\('([^']+)'",_dv))=={'data-push-device','data-current','role','data-push-test-message'} and 'setAttribute(attr,' in _dv  # DOM書込みは textContent／createElement だけ・属性は固定名の印だけ（端末Id・endpointを属性へ出さない）
+assert all(w in _dv for w in ("keys(x,'active,current,id,registeredAt,service')","DEV_ID.test(x.id)","removeOthers","解除する","やめる","結果を確認","d.confirm={kind:'one',id:x.id}","d.confirm={kind:'others'}")) and 'confirm(' not in _dv.replace('d.confirm','')  # 厳密な形の検査・確認は画面内（解除する／やめる）
+assert _dv.count('newOp()')==1 and 'resume?prev.op:newOp()' in _dv and 'prev.pending===true' in _dv and "if(r.json.result==='sending'){t.pending=true;reload=false;}" in _dv and "else{t.msg=TEST_MSG.unknown;t.pending=true;reload=false;}" in _dv and 'if(!resume){await refreshWorker();' in _dv  # 押すたびに新しい operationId・通信断と sending だけ同じ operationId・Service Workerの更新確認は新しく押したときだけ（Q71＝B）
+assert _dv.count('.update()')==1 and _dv.count('getRegistration(')==0 and 'localRead()' in _dv and 'Promise.race([reg.update(),sleep(3000)])' in _dv and _nv.replace(_enable,'').count('.update()')==1  # Q71＝B：registration.update() は1か所だけ・失敗しても送信は止めない
+assert all(w in _dv for w in ('TEST_MSG.cooldown','TEST_MSG.throttled','TEST_MSG.inactive','TEST_MSG.device','TEST_MSG.operation','TEST_MSG.badRequest','この端末に「テスト通知です」と表示されるか確認','表示・到達は保証されません','この端末の登録は無効になったため、一覧から削除しました')) and not any(w in _dv for w in ('必ず届','届きました','送信しました。','成功しました'))  # 固定語・到達を保証しない
+assert 'readState(true)' in _dv and "gone&&x.current" in _dv and 'st.ctx?.unauthorized()' in _dv  # gone で一覧と状態表示を読み直す・401はログインへ
+assert 'loadDevices()' in _nv[_nv.index(' function bindPush('):_nv.index(' // ---- 本人の通知オプトアウト')] and _nv.count('loadDevices()')>=4 and 'loadDevices' not in adapter and 'paintDevices' not in adapter  # 区画を開いた時（bindPush の !st.shown）と操作の直後だけ。アダプターの自動再取得・案内は呼ばない
 # 開始通知のチェックボックス（PR⑤）：送信先は /notifications/starts/ だけを saveStart の中の1か所から（本文は {enabled} だけ）。保存中は無効化・失敗/競合/429/404は元へ戻す・401はログインへ。サーバー列（PartStartPreference）・Armed・Versionの送信はクライアントに持たない。
 _ss=_nv[_nv.index(' async function saveStart('):_nv.index(' // ---- 管理者のイベント別ルール（WP25 PR⑦）')]
 _sr=_nv[_nv.index(' async function saveRule('):_nv.index(' function bindPush(')]
