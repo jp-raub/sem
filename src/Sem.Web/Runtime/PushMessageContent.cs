@@ -1,0 +1,26 @@
+using System.Text.Json;
+namespace Sem.Web.Runtime;
+
+/// <summary>
+/// Push本文の組み立て（T71 PR-T3a。設計 PUSH-PAYLOAD-ENCRYPTION-DESIGN 4章）。<c>{"v":1,"kind":"test","title":…,"body":…}</c> の UTF-8 JSON だけを作る。
+/// サーバーのコードに書いた固定文からだけ作り、任意の文字列を受け取る公開の入口は持たない（利用者の入力・イベント名・利用者名・URL・Id を載せない）。
+/// 呼び出し側は送信後に返した配列を消す。
+/// </summary>
+public static class PushMessageContent
+{
+    public const string TestTitle = "SEM", TestBody = "テスト通知です。この端末で通知を受け取れます。";
+
+    /// <summary>端末別のテスト通知の本文。呼び出しごとに新しい配列を返す。</summary>
+    public static byte[] Test() => Build("test", TestTitle, TestBody);
+
+    static byte[] Build(string kind, string title, string body)
+    {
+        if (title.Length is < 1 or > 40 || body.Length is < 1 or > 120) throw new ArgumentException("Invalid push message."); // プログラムの誤り（固定文の長さ）
+        using var stream = new MemoryStream();
+        using (var w = new Utf8JsonWriter(stream))
+        {
+            w.WriteStartObject(); w.WriteNumber("v", 1); w.WriteString("kind", kind); w.WriteString("title", title); w.WriteString("body", body); w.WriteEndObject();
+        }
+        return stream.ToArray();
+    }
+}

@@ -242,3 +242,12 @@ manifest・iOSホーム画面、通知の中身（Pushはpayloadなし）は未�
 - 監査：削除した行ごとに `PushDeviceRemoved`（`ActorId`＝本人・`EntityId`＝端末Id・Detail なし）。削除しなかった呼び出しは何も書かない。
 - 解除は `PushDevices` と `Audits` だけを変える。配信の表は変えないので、他の通知の重複抑止・試行回数・保持日数には影響しない。解除した端末へ予約済みの配信は、送信直前の再確認で止まる（既存の動作）。
 - 検査：`tests/Sem.Push.Checks/PushChecks.Devices.cs`。静的検査は `scripts/authentication-source-checks.py`。
+
+## 端末別テスト送信API（T40 PR-2＋T71 PR③a）
+
+設計は `docs/runtime/DEVICE-PUSH-DESIGN.ja.md` 5章と `docs/runtime/PUSH-PAYLOAD-ENCRYPTION-DESIGN.ja.md`。サーバーのみ（画面は T40 PR-4。migrationなし）。実認証モードだけ・通常セッションの本人だけ。
+
+- 経路：`POST /api/ui/push/devices/test`（`PushDeviceTestEndpoints.cs`）。本文 `{operationId, id}`。応答は固定語だけ：200 `{result: accepted|gone|retry|failed|not-configured|sending}`、400（`body`・`operationId`・`id`）、409（`device`・`inactive`・`operationId`）、429（`cooldown`・`throttled`）。他人の端末と存在しない端末は同じ 409 `device`。
+- 本文：サーバーの固定のテスト文だけ（任意の文字列を受ける入口はない）。本人の端末の行から購読の鍵（p256dh・auth）を送信の直前だけ復号し、RFC 8291 で暗号化して送る。鍵・平文・暗号文・endpoint を応答・監査・ログに出さない。送信後（例外・中断でも）鍵と平文の配列を消す。
+- 冪等：同じ `operationId` の再送は送らず、記録した結果を返す。端末別 cooldown（1分）と本人の1時間上限（暫定値）。送信は1回だけ（再試行しない）。Gone のときは本人のその端末の行だけ削除する。
+- 実機の確認（受信・表示・古い Service Worker の端末）は `verifications` の V12（仮）。

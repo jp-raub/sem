@@ -13,6 +13,8 @@ await PushChecks.RunDevicesAsync();
 await PushChecks.RunDevicesConcurrencyAsync();
 await PushChecks.RunDevicesRollbackAsync();
 await PushChecks.RunDevicesLimitsAsync();
+await PushChecks.RunDeviceTestAsync();
+await PushChecks.RunDeviceTestLimitsAsync();
 await PushChecks.RunWorkerAsync();
 await StartNotificationChecks.RunAsync();
 await StartNotificationChecks.RunBoundaryAsync();

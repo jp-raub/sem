@@ -31,7 +31,7 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
 {
     public const string ProtectorPurpose = "Sem.Push.Subscription.v1";
     public const string AuditRegistered = "PushDeviceRegistered", AuditRebound = "PushDeviceRebound",
-        AuditUnregistered = "PushDeviceUnregistered", AuditReleased = "PushDeviceReleased", AuditRemoved = "PushDeviceRemoved";
+        AuditUnregistered = "PushDeviceUnregistered", AuditReleased = "PushDeviceReleased", AuditRemoved = "PushDeviceRemoved", AuditGone = "PushDeviceGone";
     public const int DeviceLimit = 20;
     const int SqliteConstraintUnique = 2067; // SQLITE_CONSTRAINT_UNIQUE
 
@@ -39,7 +39,7 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
     sealed class Abort(PushRegisterResult result) : Exception { public PushRegisterResult Result { get; } = result; }
 
     // 通常セッションの再確認（Enabled・メール確認・SecurityStamp・失効）。
-    async Task<EventAdminStatus> SessionCoreAsync(AccountPasskeySession s, CancellationToken ct)
+    internal async Task<EventAdminStatus> SessionCoreAsync(AccountPasskeySession s, CancellationToken ct)
     {
         var ok = await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp, ct);
         return !ok || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct) ? EventAdminStatus.Unauthorized : EventAdminStatus.Ok;
@@ -302,4 +302,43 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
         }, ct);
         return new(status, status == EventAdminStatus.Ok ? removed : 0);
     }
+
+    // ---- T71 PR-T3a：テスト送信のための鍵の復号と、失効（Gone）した端末行の削除。 ----
+
+    /// <summary>
+    /// 本人（<paramref name="userId"/>）の端末の行から p256dh・auth を復号して検査済みの鍵として返す（テスト送信の直前だけ。呼び出し側は使い終えたら <see cref="PushSubscriptionKeys.Clear"/>）。
+    /// 他人の行・復号できない（鍵束の喪失・旧形式）・長さ違い・点が不正は null（固定の失敗。鍵の中身は出さない・端末行は消さない）。
+    /// 注意：<c>Unprotect</c> が返す string は消去できない（GC まで残る）。
+    /// </summary>
+    internal PushSubscriptionKeys? OpenKeys(string userId, PushDevice row)
+    {
+        if (row.UserId != userId) return null;
+        byte[]? p = null, a = null;
+        try
+        {
+            var protector = protection.CreateProtector(ProtectorPurpose);
+            p = PushDeviceRules.DecodeBase64Url(protector.Unprotect(row.P256dh));
+            a = PushDeviceRules.DecodeBase64Url(protector.Unprotect(row.Auth));
+            if (p is not null && a is not null && a.Length == PushDeviceRules.AuthLength && PushDeviceRules.IsValidP256Point(p)) return new PushSubscriptionKeys(p, a);
+        }
+        catch (CryptographicException) { }
+        if (p is not null) CryptographicOperations.ZeroMemory(p);
+        if (a is not null) CryptographicOperations.ZeroMemory(a);
+        return null;
+    }
+
+    /// <summary>
+    /// 送信で購読が失効（404／410）と分かった本人の端末行を削除する（ワーカーと同じく Id と endpoint の一致だけ。監査 PushDeviceGone）。セッションが無効なら何もしない。
+    /// </summary>
+    public Task<EventAdminStatus> RemoveGoneAsync(AccountPasskeySession s, string deviceId, string endpoint, CancellationToken ct) =>
+        RemoveAsync(s, async () =>
+        {
+            var row = await db.PushDevices.SingleOrDefaultAsync(d => d.Id == deviceId && d.UserId == s.UserId && d.Endpoint == endpoint, ct);
+            if (row is null) return;
+            db.PushDevices.Remove(row);
+            db.Audits.Add(new Audit {
+                Id = "psg:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, EntityId = row.Id, At = clock.GetUtcNow().ToUnixTimeSeconds(), Action = AuditGone
+            });
+            if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
+        }, ct);
 }
