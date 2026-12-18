@@ -360,11 +360,11 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   await waitRowMsg(activeOther(), '送信を受け付けました'); delay = 0;
   check(sent.length === n0 + 1, '連打しても同じ行へは1回だけ送る');
   // gone：一覧から消える
-  replies.push({ status: 200, body: { result: 'gone', deleteId: o1 } }); await press(activeOther()); await waitItems(2);
+  replies.push({ status: 200, body: { result: 'gone' }, deleteId: o1 }); await press(activeOther()); await waitItems(2);
   check(!rows().some(r => r.Id === o1) && (await items().count()) === 2, 'gone：一覧から削除した端末の行が消える');
   lap('端末別テスト');
   // このブラウザー自身が gone：状態表示も読み直す
-  replies.push({ status: 200, body: { result: 'gone', deleteId: curId } }); await press(currentRow()); await waitBinding('未登録（このブラウザーに購読が残っています）');
+  replies.push({ status: 200, body: { result: 'gone' }, deleteId: curId }); await press(currentRow()); await waitBinding('未登録（このブラウザーに購読が残っています）');
   check((await items().count()) === 1 && await page.locator('#enable-push').isEnabled(), 'このブラウザー自身が gone：一覧と「この端末の通知」の状態表示も読み直す');
   await page.click('#enable-push'); await waitBinding('登録済み'); await waitItems(2);
   await page.unroute('**/api/ui/push/devices/test');
