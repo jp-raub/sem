@@ -267,6 +267,11 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  {
   let dialogs = 0; const onDialog = d => { dialogs++; d.dismiss(); }; page.on('dialog', onDialog);
   devNet.length = 0;
+  // 明示の窓待ち（429を避けるための意図した待ち）。画面に入るたびに約10件のAPIを呼ぶ。IP単位の上限は1分に60件なので、直近61秒の件数が余裕を超えるなら待つ。
+  const apiTimes = []; page.on('request', r => { try { if (new URL(r.url()).pathname.startsWith('/api/')) apiTimes.push(Date.now()); } catch { /* 無視 */ } });
+  const apiBudget = async (n = 20) => { for (;;) { const now = Date.now(), recent = apiTimes.filter(t => now - t < 61000); if (recent.length + n <= 45) return; await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
+  const enterScreen13 = async () => { await apiBudget(); await enterScreen(); };
+  await sleep(61500); // 13b より前の検査が使った上限の窓を空ける（ここから先の件数だけを数えるため）
   const listCalls = () => devNet.filter(x => x.e === 'GET /api/ui/push/devices').length;
   const devPosts = name => devNet.filter(x => x.e === 'POST /api/ui/push/devices/' + name);
   const items = () => page.locator('[data-push-device]');
@@ -291,9 +296,9 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   });
 
   // ---- 準備：このブラウザーを有効化し、別の端末を足す（有効・ログイン終了）----
-  await enterScreen(); await page.click('#enable-push'); await waitBinding('登録済み');
+  await enterScreen13(); await page.click('#enable-push'); await waitBinding('登録済み');
   const curId = rows()[0].Id, o1 = other(), o2 = other('synthetic-stale-stamp');
-  let g = listCalls(); m = sim.log.length; await enterScreen(); await waitItems(3);
+  let g = listCalls(); m = sim.log.length; await enterScreen13(); await waitItems(3);
   check(listCalls() - g === 1, '画面に入った時に端末一覧を1回だけ読む（GET /api/ui/push/devices）');
   check(await currentRow().count() === 1 && await items().first().getAttribute('data-current') === 'true' && (await items().first().textContent()).includes('このブラウザー'), '「このブラウザー」の印が1件だけ付き、先頭に並ぶ');
   check((await currentRow().textContent()).includes('Chrome・Edge・Android など') && /\d{4}\/\d{2}\/\d{2}/.test(await currentRow().textContent()) && (await activeOther().textContent()).includes('登録：不明') && (await inactiveRow().textContent()).includes('通知は届きません'), 'ブラウザーの種類の固定語・登録日時（記録が無ければ「不明」）・ログイン終了の行は通知が届かない旨');
@@ -396,11 +401,11 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
   // ---- 読取の失敗・401 は区画の中だけ ----
   await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '' }) : route.continue());
-  await enterScreen();
+  await enterScreen13();
   check((await page.locator('#push-devices-status').textContent()).includes('読み込めませんでした') && await page.locator('#enable-push').isEnabled() && await bindingText() === '未登録' && await items().count() === 0, '一覧の読取失敗：区画の中だけで固定語。「この端末の通知」は壊れない');
   await page.unroute('**/api/ui/push/devices');
   await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ limit: 20, devices: [{ id: 'x', current: false, service: 'fcm', registeredAt: null, active: true }] }) }) : route.continue());
-  await enterScreen();
+  await enterScreen13();
   check((await page.locator('#push-devices-status').textContent()).includes('読み込めませんでした') && await items().count() === 0, '一覧の形が不正（id が不正）：表示せず固定語');
   await page.unroute('**/api/ui/push/devices');
   await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 401, body: '' }) : route.continue());
