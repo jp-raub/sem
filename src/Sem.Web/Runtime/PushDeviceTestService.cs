@@ -53,7 +53,7 @@ public sealed class PushDeviceTestService(ApplicationDbContext db, TimeProvider 
             {
                 (done, endpoint, keys) = await PrepareAsync(s, key, deviceId, ct);
                 if (done is not null && done.Result != "failed") { await transaction.RollbackAsync(ct); return done; }
-                await transaction.CommitAsync(ct);
+                await transaction.CommitAsync(CancellationToken.None); // 準備は済んでいる。中断でコミットだけ外れると、鍵を消す経路から漏れる
             }
             catch (Abort abort) { await transaction.RollbackAsync(ct); keys?.Clear(); return abort.Result; }
             catch (Exception e) when (e is DbUpdateException or SqliteException or InvalidOperationException)
@@ -61,6 +61,7 @@ public sealed class PushDeviceTestService(ApplicationDbContext db, TimeProvider 
                 await transaction.RollbackAsync(ct); keys?.Clear();
                 return new(PushTestStatus.Failed); // 失敗の詳細（SQL・値）は返さず記録もしない
             }
+            catch (Exception) { keys?.Clear(); throw; } // 想定外の例外・要求の中断でも鍵は消す（Tx は破棄で巻き戻る）
         }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
         if (done is not null) return done; // 鍵を開けなかった（failed。送らない・監査へ記録済み）
@@ -70,7 +71,7 @@ public sealed class PushDeviceTestService(ApplicationDbContext db, TimeProvider 
         var plaintext = PushMessageContent.Test();
         try
         {
-            outcome = (await sender.SendAsync(new PushTarget(endpoint!, 60, "normal", new PushContent(plaintext, keys!.P256dh, keys.Auth)), ct)).Outcome;
+            outcome = (await sender.SendAsync(new PushTarget(endpoint!, 60, "normal", new PushContent(plaintext, keys!.P256dh, keys.Auth)), CancellationToken.None)).Outcome; // 準備（監査の sending）まで済んだ送信は、要求が切れても最後まで行い結果を記録する（結果不明の retry を作らない）
         }
         catch (Exception) { outcome = PushSendOutcome.Transient; } // 想定外の例外（暗号化の PlatformNotSupportedException・要求の中断を含む）。値は記録しない
         finally { CryptographicOperations.ZeroMemory(plaintext); keys!.Clear(); }
