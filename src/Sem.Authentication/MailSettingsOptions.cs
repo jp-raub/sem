@@ -6,22 +6,18 @@ namespace Sem.Authentication;
 /// </summary>
 public sealed class MailSettingsOptions
 {
-    /// <summary>再認証（UV）のchallengeの有効期間（暫定: 5分）。一回限り・用途（候補保存／切替／巻き戻し）とセッションに束縛。</summary>
+    /// <summary>再認証（UV）のchallengeの有効期間（暫定: 5分）。一回限り・用途（submit／approve）とセッションに束縛。</summary>
     public TimeSpan ChallengeLifetime { get; set; } = TimeSpan.FromMinutes(5);
-    /// <summary>検証メールのリンクの有効期間（設計5章: 30分）。一回限り。</summary>
-    public TimeSpan VerificationLifetime { get; set; } = TimeSpan.FromMinutes(30);
-    /// <summary>変更承認URL（確認メールのリンク。T61）の有効期間（30分）。一回限り。旧の検証リンク（<see cref="VerificationLifetime"/>）とは別の接頭辞で、旧リンクは承認に使えない。</summary>
+    /// <summary>変更承認URL（確認メールのリンク。T61）の有効期間（30分）。一回限り。旧の検証リンク（<c>msv:</c>。PR-3 で撤去）とは別の接頭辞で、旧リンクは承認に使えない。</summary>
     public TimeSpan ApprovalLifetime { get; set; } = TimeSpan.FromMinutes(30);
-    /// <summary>検証から切り替えまでの猶予（設計5章: 30分）。過ぎたら検証し直す。</summary>
-    public TimeSpan ActivationWindow { get; set; } = TimeSpan.FromMinutes(30);
-    /// <summary>テスト送信のSMTP接続・送信全体の上限時間（暫定: 15秒。送信器と同じ）。</summary>
+    /// <summary>接続確認・確認メール送信それぞれの上限時間（暫定: 15秒。送信器と同じ）。</summary>
     public TimeSpan TestSendTimeout { get; set; } = TimeSpan.FromSeconds(15);
-    /// <summary>テスト送信の利用者別上限（暫定: 1時間に5回）。踏み台化・ポートスキャナー化の抑止。</summary>
+    /// <summary>確認メール送信（submit・resend）の利用者別上限（暫定: 1時間に5回）。踏み台化・ポートスキャナー化の抑止。</summary>
     public int TestSendUserLimit { get; set; } = 5;
-    /// <summary>テスト送信のIP別上限（暫定: 1時間に10回）。</summary>
+    /// <summary>確認メール送信のIP別上限（暫定: 1時間に10回）。</summary>
     public int TestSendIpLimit { get; set; } = 10;
     public TimeSpan TestSendWindow { get; set; } = TimeSpan.FromHours(1);
-    /// <summary>検証（リンクの確認）の利用者別上限（暫定: 15分に5回。成功も数える）。</summary>
+    /// <summary>承認（approve）の利用者別上限（暫定: 15分に5回。成功も数える）。</summary>
     public int VerifyUserLimit { get; set; } = 5;
     public TimeSpan VerifyWindow { get; set; } = TimeSpan.FromMinutes(15);
     /// <summary>APIのIP別上限（暫定: 1分あたり60回）。レート制限ポリシー<c>sem-admin-mail-settings</c>。</summary>

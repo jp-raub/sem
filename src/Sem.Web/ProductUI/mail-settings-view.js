@@ -22,7 +22,8 @@
  const API = '/api/admin/mail-settings/';
  const PORTS = [587, 465, 2525];
  const REASON_MAX = 500;
- const REASON_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/u; // サーバー（MailSettingsRules.Reason）が受け付けない文字
+ const REASON_SEMI = s => s.normalize('NFKC').includes(';'); // 監査の区切り「；」を作れる文字（；・﹔・; など）。区切り語の偽装を防ぐ
+ const REASON_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Me}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u; // サーバー（MailSettingsRules.Reason）が受け付けない文字（見えない結合文字を含む）。「；」とNFKCで「;」になる文字は下の REASON_SEMI で拒否
  const FAIL = '通信できませんでした。接続を確認して、もう一度お試しください。';
  const THROTTLED = '操作が多すぎます。しばらく待ってからお試しください。';
  const FORBIDDEN = 'メール送信設定を表示できません。全体管理者の権限が必要です。';
@@ -71,15 +72,14 @@
  // ---- 形式の検査（違えば成功にしない） ----
  const keys = (o, k) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join(',') === k.split(',').sort().join(',');
  const isDate = v => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
- // state API の形（PR-3 までは旧項目も返る。画面は status・epoch・environmentConfigured・changedAt・operatorAddress だけを使い、値は出さない）。
+ // state API の形（PR-3 で previous・candidate・changedBy は返らなくなった。画面は status・epoch・environmentConfigured・changedAt・operatorAddress と active（入力欄の初期値）だけを使う）。
  const isRevision = r => keys(r, 'id,state,host,port,security,username,passwordSet,fromAddress,fromDisplayName,createdAt,verifiedAt') && typeof r.id === 'string' && GUID.test(r.id) &&
   ['draft', 'verified', 'superseded'].includes(r.state) && typeof r.host === 'string' && r.host.length <= 253 && PORTS.includes(r.port) && ['starttls', 'ssl'].includes(r.security) &&
   (r.username === null || (typeof r.username === 'string' && r.username.length <= 256)) && typeof r.passwordSet === 'boolean' &&
   typeof r.fromAddress === 'string' && r.fromAddress.length <= 254 && typeof r.fromDisplayName === 'string' && r.fromDisplayName.length <= 64 && typeof r.createdAt === 'string' && isDate(r.createdAt) && isDate(r.verifiedAt);
- const isCandidate = c => keys(c, 'revision,verificationPending,verificationExpiresAt,activatableUntil') && isRevision(c.revision) && typeof c.verificationPending === 'boolean' && isDate(c.verificationExpiresAt) && isDate(c.activatableUntil);
- const isState = v => keys(v, 'status,epoch,environmentConfigured,active,previous,candidate,changedAt,changedBy,operatorAddress') && ['active', 'env', 'unset'].includes(v.status) &&
-  Number.isSafeInteger(v.epoch) && v.epoch >= 0 && typeof v.environmentConfigured === 'boolean' && (v.active === null || isRevision(v.active)) && (v.previous === null || isRevision(v.previous)) &&
-  (v.candidate === null || isCandidate(v.candidate)) && isDate(v.changedAt) && (v.changedBy === null || (typeof v.changedBy === 'string' && v.changedBy.length <= 200)) && typeof v.operatorAddress === 'string' && v.operatorAddress.length <= 320;
+ const isState = v => keys(v, 'status,epoch,environmentConfigured,active,changedAt,operatorAddress') && ['active', 'env', 'unset'].includes(v.status) &&
+  Number.isSafeInteger(v.epoch) && v.epoch >= 0 && typeof v.environmentConfigured === 'boolean' && (v.active === null || isRevision(v.active)) &&
+  isDate(v.changedAt) && typeof v.operatorAddress === 'string' && v.operatorAddress.length <= 320;
  const isSummary = s => keys(s, 'host,port,security,fromAddress,fromDisplayName') && typeof s.host === 'string' && s.host.length <= 253 && PORTS.includes(s.port) && ['starttls', 'ssl'].includes(s.security) &&
   typeof s.fromAddress === 'string' && s.fromAddress.length <= 254 && typeof s.fromDisplayName === 'string' && s.fromDisplayName.length <= 64;
  // pending API の形：{pending: null | {state, revisionId, expiresAt, summary}}。other は値もIDも持たない。
@@ -119,7 +119,7 @@
   host: 'ホスト名を確認してください（ASCIIのDNS名。IPアドレスは使えません）。', port: 'ポートは 587・465・2525 から選んでください。', security: '接続方式を選んでください。',
   username: 'ユーザー名を確認してください（256字以内）。', password: PASSWORD_RULE + '（1024字以内）',
   fromAddress: '差出人のアドレスを確認してください（表示名を含まないアドレス）。', fromDisplayName: '差出人名を確認してください（1〜64字。改行・制御文字・書式文字は使えません）。',
-  reason: '理由を確認してください（1〜' + REASON_MAX + '字。改行・制御文字・書式文字は使えません）。',
+  reason: '理由を確認してください（1〜' + REASON_MAX + '字。改行・制御文字・書式文字、セミコロン（；）は使えません）。',
   body: '入力内容を確認してください。', operationId: '操作番号を確認できませんでした。開き直してください。', credential: '本人確認（パスキー）を確認できませんでした。もう一度お試しください。',
   revisionId: '対象の候補を確認できませんでした。最新の状態を確認してください。', token: '承認リンクが正しくありません。保存または再送をやり直してください。', expectedEpoch: '設定の版を確認できませんでした。最新の状態を確認してください。',
   purpose: '本人確認の用途を確認できませんでした。'
@@ -464,7 +464,7 @@
   if (!setupMode) {
    reason = (root.querySelector('#mail-approve-reason')?.value ?? '').trim();
    if (!reason) { setNotice('error', '承認の理由を入力してください。'); return; }
-   if (reason.length > REASON_MAX || REASON_BAD.test(reason)) { setNotice('error', FIELD.reason); return; }
+   if (reason.length > REASON_MAX || REASON_BAD.test(reason) || REASON_SEMI(reason)) { setNotice('error', FIELD.reason); return; }
   }
   return run('承認の本人確認をしています。', async (g, signal) => {
    const credential = await reauthenticate('approve', signal);

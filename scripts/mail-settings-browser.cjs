@@ -531,28 +531,29 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     check((await text(s, '#mail-settings .notice')).includes('SMTP接続を確認し（メールは送りません）') && (await text(s, '#mail-settings .notice')).includes('ボタンで承認すると、設定が切り替わります') && !(await text(s, '#mail-settings .notice')).includes('パスキー'), '初期設定の説明も新しい流れ（パスキー確認は書かない）');
     check(await s.page.locator('#mail-rollback, #mail-current, #mail-candidate, #mail-switch').count() === 0 && await s.page.locator('#setup-passkey').count() === 0, '初期設定の段階には巻き戻し・現在値・切替の区画もキー登録のボタンも無い');
 
-    // 限定セッションで許さない操作（再認証・巻き戻し・キー登録の先行・他の管理画面）
+    // 限定セッションで許さない操作（再認証・撤去した旧操作・キー登録の先行・他の管理画面）
     const outOfScope = await s.page.evaluate(async () => {
      const token = (await (await fetch('/api/auth/csrf')).json()).token, headers = { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token };
      const p = async (u, b) => (await fetch(u, { method: 'POST', headers, body: JSON.stringify(b) })).status;
      return {
       reauth: await p('/api/admin/mail-settings/reauth-options', { purpose: 'submit' }),
-      rollback: await p('/api/admin/mail-settings/rollback', { operationId: crypto.randomUUID(), expectedEpoch: 0 }),
+      removed: await Promise.all(['draft', 'test-send', 'verify', 'activate', 'rollback'].map(a => p('/api/admin/mail-settings/' + a, { operationId: crypto.randomUUID(), expectedEpoch: 0 }))),
       passkey: await p('/api/setup/passkey-options', {}),
       users: (await fetch('/api/admin/users')).status
      };
     });
-    check(outOfScope.reauth === 403 && outOfScope.rollback === 403, '限定セッションでは再認証・巻き戻しは403');
+    check(outOfScope.reauth === 403 && outOfScope.removed.every(x => x === 404), '限定セッションでは再認証は403、撤去した旧操作（draft・test-send・verify・activate・rollback）は404（T61 PR-3）');
     check(outOfScope.passkey === 409, 'メール送信設定が有効になるまで最初のキー登録は始められない（409）');
     check(outOfScope.users !== 200, '限定セッションで他の管理画面のAPIは使えない');
 
     await fillForm(s, { host: 'smtp-a.example.test', port: 587, username: USER, password: PASSWORD, fromAddress: 'noreply@example.invalid', fromDisplayName: 'SEM 合成' });
     const reauthBefore = setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length; // 上の範囲外の検査で1回送っている
     check(await text(s, '#mail-save') === '保存して接続を確認する', '初期設定の保存ボタンにパスキー確認の表記が無い');
+    const savedFrom = setupPosts().length; // 範囲外の検査で自分が送った撤去済み旧操作のPOSTは数えない（保存ボタン以降だけを見る）
     await s.page.click('#mail-save');
     await waitPending(s, 'awaiting');
-    const submits = setupPosts().filter(x => x.path === '/api/admin/mail-settings/submit');
-    check(submits.length === 1 && !JSON.parse(submits[0].body).hasOwnProperty('credential') && setupPosts().filter(x => /\/(draft|test-send|verify|activate)$/.test(x.path)).length === 0, '初期設定の保存は再認証なし（本文に credential が無い）で submit を1回だけ送る（旧操作は呼ばない）');
+    const submits = setupPosts().slice(savedFrom).filter(x => x.path === '/api/admin/mail-settings/submit');
+    check(submits.length === 1 && !JSON.parse(submits[0].body).hasOwnProperty('credential') && setupPosts().slice(savedFrom).filter(x => /\/(draft|test-send|verify|activate|rollback)$/.test(x.path)).length === 0, '初期設定の保存は再認証なし（本文に credential が無い）で submit を1回だけ送る（旧操作は呼ばない）');
 
     let mail = null;
     for (let n = 0; n < 60 && !(mail && mail.link); n++) { mail = await last2(); if (!mail.link) await sleep(100); }
