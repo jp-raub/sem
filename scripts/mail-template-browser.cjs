@@ -300,12 +300,14 @@ async function body(args) {
   await askOpen('#mt-save'); await confirmOk();
   await waitStatus('error', '成功としては扱いません');
   check(since(m).length === 1 && (await page.locator('#mt-subject').inputValue()).includes('失敗の確認') && await page.locator('#mt-kind-state').textContent() === '編集済み' && row(KIND).Version === 4 && await page.locator('#mt-retry').count() === 0, '形式が違う200は成功にしない（入力は残り、再送ボタンも出さない。実サーバーへは送っていない）');
+  const injected429 = readLimits.length; // 下で意図して注入する429（エラー案内の確認）は、流量制限の記録から除く
   for (const [status, fragment] of [[429, '操作が多すぎます'], [403, '権限が必要'], [500, '完了できませんでした']]) {
    plan.push({ status, body: { error: 'x' } });
    await askOpen('#mt-save'); await confirmOk();
    await waitStatus('error', fragment);
    check((await page.locator('#mt-subject').inputValue()).includes('失敗の確認') && await page.locator('#mt-save').isEnabled(), `HTTP ${status} は日本語で案内し、入力を残して再操作できる`);
   }
+  readLimits.length = injected429;
   plan.push({ status: 400, body: { error: 'x', code: 'template', errors: ['missing-required'] } });
   await askOpen('#mt-save'); await confirmOk();
   await page.waitForFunction(() => { const e = document.querySelector('#mt-field-error'); return !e.hidden && e.textContent.includes('必須のプレースホルダ') && document.querySelector('#mail-templates').dataset.busy === 'false'; });
