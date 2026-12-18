@@ -39,7 +39,7 @@ public static class PushPayloadEncryption
     /// <summary>付録Aのベクター照合専用。as_private・as_public・salt・パディング長を外から渡す。本番のコードから呼ばない（静的検査で固定）。</summary>
     public static byte[] EncryptDeterministic(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> uaPublic, ReadOnlySpan<byte> authSecret, ReadOnlySpan<byte> asPrivate, ReadOnlySpan<byte> asPublic, ReadOnlySpan<byte> salt, int padLength)
     {
-        if (asPrivate.Length != PrivateKeyLength || asPublic.Length != KeyIdLength || salt.Length != SaltLength) throw new ArgumentException("invalid-input");
+        if (asPrivate.Length != PrivateKeyLength || asPublic.Length != KeyIdLength || asPublic[0] != 0x04 || salt.Length != SaltLength) throw new ArgumentException("invalid-input");
         return EncryptCore(plaintext, uaPublic, authSecret, asPrivate, asPublic, salt, padLength);
     }
 
