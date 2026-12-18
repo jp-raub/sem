@@ -37,6 +37,7 @@ jobs:
           python3 scripts/mock-checks.py
           python3 scripts/ui-inventory-checks.py
           python3 scripts/authentication-source-checks.py
+          node scripts/push-worker-checks.cjs
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
             python3 scripts/storage-source-checks.py
             dotnet run --project tests/Sem.Storage.Checks -c Release

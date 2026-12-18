@@ -1923,7 +1923,7 @@ _pw_code=_re.sub(r'//.*','',_pw)
 for _bad in ('fetch','caches','importScripts','localStorage','sessionStorage','indexedDB','console.','XMLHttpRequest','WebSocket','skipWaiting','postMessage','sync','payload','event.data.text','event.data.arrayBuffer','event.data.blob','.data.url','openWindow(m','openWindow(e'):
     assert _bad not in _pw_code, _bad  # キャッシュ・fetch横取り・通信・保存・ログを持たない。本文は json() 以外で読まない・本文のURLを開かない（T71で event.data の全面禁止を json() 1か所へ変更）
 assert _pw_code.count('event.data')==1 and _pw_code.count('event.data.json()')==1 and _pw_code.index('try {')<_pw_code.index('event.data.json()')<_pw_code.index('catch')  # 本文の読み取りは event.data.json() の1か所だけ・try内（失敗は固定文へ戻る）
-assert all(w in _pw_code for w in ('MAX_TITLE = 40','MAX_BODY = 120','message.v !== 1',"'sem-push-test'","tag: 'sem-push'",'|| FALLBACK')) and _pw_code.count('showNotification(')==1 and _pw_code.count("openWindow('/')")==1  # 形・長さの検査・テスト用の別tag・既定の固定文・通知は必ず1つ・クリックは常に /
+assert all(w in _pw_code for w in ('MAX_TITLE = 40','MAX_BODY = 120','message.v !== 1',"'sem-push-test'","tag: 'sem-push'",'|| FALLBACK')) and _pw_code.count('showNotification(')==1 and _pw_code.count("openWindow('/')")==1 and _pw_code.count('openWindow(')==1 and not any(w in _pw_code for w in ('icon:','actions:','requireInteraction','data:','image:'))  # 形・長さの検査・テスト用の別tag・既定の固定文・通知は必ず1つ・クリックは常に /
 assert (root/'scripts/push-worker-checks.cjs').exists()  # 判定の検査（Nodeのvm。ブラウザー不要）
 # 許可要求・SW登録・購読の生成の呼び出しはクリック処理（enable）の中だけ。他のProductUIには出ない
 _enable=_nv[_nv.index(' async function enable('):_nv.index(' async function disable(')]

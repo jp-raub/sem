@@ -54,7 +54,7 @@ static partial class HttpSenderChecks
         Check(!seen.Headers.ContainsKey("Topic") && !seen.Headers.ContainsKey("Crypto-Key") && !seen.Headers.ContainsKey("Encryption"), "Topic・Crypto-Key・Encryption は付けない（旧方式のヘッダーを使わない）");
         var authz = seen.Headers["Authorization"];
         Check(authz.StartsWith("vapid t=") && authz.Contains(", k=" + settings.PublicKey) && authz.Count(c => c == ',') == 1, "Authorization（VAPID）は従来どおり");
-        Check(seen.Body[..16].Length == 16 && BinaryPrimitives.ReadUInt32BigEndian(seen.Body.AsSpan(16)) == 4096 && seen.Body[20] == 65 && seen.Body[21] == 0x04, "見出し：salt16・rs=4096・idlen=65・keyidは非圧縮点");
+        Check(seen.Body.Length > 86 + 16 && BinaryPrimitives.ReadUInt32BigEndian(seen.Body.AsSpan(16)) == 4096 && seen.Body[20] == 65 && seen.Body[21] == 0x04, "見出し：salt16・rs=4096・idlen=65・keyidは非圧縮点");
         Check(ReceiverDecrypt(seen.Body, uaParams, auth).SequenceEqual(plain), "受けた本文を検査側の受信者で復号すると、送った平文に戻る");
         Check(!Encoding.UTF8.GetString(seen.Body).Contains("テスト通知") && !Encoding.UTF8.GetString(seen.Body).Contains("kind"), "送信される本文に平文が現れない（暗号化されている）");
 

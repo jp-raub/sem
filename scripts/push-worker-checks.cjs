@@ -61,6 +61,7 @@ expectFallback(ok({ title: 1 }), 'title が数値');
 expectFallback(ok({ body: null }), 'body が null');
 expectFallback(ok({ title: 'a\nb' }), '件名に改行');
 expectFallback(ok({ body: 'a\u0000b' }), '本文に制御文字');
+for (const [c, label] of [['\u202e', '双方向制御（U+202E）'], ['\u2066', '双方向の分離（U+2066）'], ['\u200b', 'ゼロ幅（U+200B）'], ['\ufeff', 'BOM（U+FEFF）'], ['\u061c', 'アラビア文字マーク（U+061C）'], ['\u200f', '右から左マーク（U+200F）'], ['\ud800', '孤立サロゲート']]) { expectFallback(ok({ title: 'a' + c + 'b' }), '件名に' + label); expectFallback(ok({ body: 'a' + c + 'b' }), '本文に' + label); }
 // 余計な項目（url・data等）は無視され、通知の引数へ入らない
 r = run(ok({ url: 'https://evil.example/', data: { a: 1 } }));
 check(r.shown.length === 1 && Object.keys(r.shown[0].o).sort().join() === 'body,tag', '本文のurl等は通知へ引き継がない');

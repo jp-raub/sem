@@ -6,7 +6,7 @@
 const FALLBACK = { title: 'SEM', body: 'SEMからの通知があります', tag: 'sem-push' };
 const MAX_TITLE = 40, MAX_BODY = 120; // 文字数（コードポイント）。サーバー側の固定文はこの範囲に収める
 const KIND = /^[a-z][a-z0-9-]{0,19}$/;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u; // 制御・書式（双方向制御・ゼロ幅・BOM）・行／段落区切り・孤立サロゲートを含む文字列は表示しない
 function text(v, max) {
   return typeof v === 'string' && !CONTROL.test(v) && v.trim().length > 0 && Array.from(v).length <= max ? v : null;
 }
