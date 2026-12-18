@@ -98,8 +98,8 @@ static class PushPayloadEncryptionChecks
         Check(b1[20] == 65 && b1[21] == 0x04 && BinaryPrimitives.ReadUInt32BigEndian(b1.AsSpan(16)) == 4096 && b1.Length <= 4096, "本番用：見出し（rs=4096・idlen=65・keyid＝非圧縮点）と全体長が4096以下");
         Check((b1.Length - 86 - 16) % 64 == 0 && b1.Length == 86 + 16 + (msg.Length + 1 + 63) / 64 * 64, "本番用：平文＋区切りが64の倍数へパディングされる");
         var wrongAuth = RandomNumberGenerator.GetBytes(16);
-        Check(Throws<AuthenticationTagMismatchException>(() => Decrypt(b1, up.D!, uaPubX, wrongAuth), "The computed authentication tag did not match the input authentication tag.") || ThrowsAny(() => Decrypt(b1, up.D!, uaPubX, wrongAuth)), "別のauth_secretでは復号できない");
-        var tampered = (byte[])b1.Clone(); tampered[^1] ^= 1; Check(ThrowsAny(() => Decrypt(tampered, up.D!, uaPubX, authX)), "改ざんすると復号できない（タグ検査）");
+        Check(ThrowsType<AuthenticationTagMismatchException>(() => Decrypt(b1, up.D!, uaPubX, wrongAuth)), "別のauth_secretでは復号できない（タグの不一致）");
+        var tampered = (byte[])b1.Clone(); tampered[^1] ^= 1; Check(ThrowsType<AuthenticationTagMismatchException>(() => Decrypt(tampered, up.D!, uaPubX, authX)), "改ざんすると復号できない（タグの不一致）");
 
         // パディング：決定的な版で pad を指定
         var padded = PushPayloadEncryption.EncryptDeterministic(plain, uaPub, auth, B(AsPrivate), B(AsPublic), B(Salt), 10);
@@ -126,5 +126,6 @@ static class PushPayloadEncryptionChecks
         Check(!leak.Contains(Base64Url.EncodeToString(authX)) && !leak.Contains(Convert.ToHexString(uaPubX)) && !leak.Contains("テスト通知"), "例外に鍵・平文が含まれない");
     }
 
+    static bool ThrowsType<T>(Action a) where T : Exception { try { a(); return false; } catch (T) { return true; } catch { return false; } } // 例外の型だけを確かめる（文面はOSで違う）
     static bool ThrowsAny(Action a) { try { a(); return false; } catch { return true; } }
 }
