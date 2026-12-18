@@ -549,10 +549,11 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     await fillForm(s, { host: 'smtp-a.example.test', port: 587, username: USER, password: PASSWORD, fromAddress: 'noreply@example.invalid', fromDisplayName: 'SEM 合成' });
     const reauthBefore = setupPosts().filter(x => x.path === '/api/admin/mail-settings/reauth-options').length; // 上の範囲外の検査で1回送っている
     check(await text(s, '#mail-save') === '保存して接続を確認する', '初期設定の保存ボタンにパスキー確認の表記が無い');
+    const savedFrom = setupPosts().length; // 範囲外の検査で自分が送った撤去済み旧操作のPOSTは数えない（保存ボタン以降だけを見る）
     await s.page.click('#mail-save');
     await waitPending(s, 'awaiting');
-    const submits = setupPosts().filter(x => x.path === '/api/admin/mail-settings/submit');
-    check(submits.length === 1 && !JSON.parse(submits[0].body).hasOwnProperty('credential') && setupPosts().filter(x => /\/(draft|test-send|verify|activate)$/.test(x.path)).length === 0, '初期設定の保存は再認証なし（本文に credential が無い）で submit を1回だけ送る（旧操作は呼ばない）');
+    const submits = setupPosts().slice(savedFrom).filter(x => x.path === '/api/admin/mail-settings/submit');
+    check(submits.length === 1 && !JSON.parse(submits[0].body).hasOwnProperty('credential') && setupPosts().slice(savedFrom).filter(x => /\/(draft|test-send|verify|activate|rollback)$/.test(x.path)).length === 0, '初期設定の保存は再認証なし（本文に credential が無い）で submit を1回だけ送る（旧操作は呼ばない）');
 
     let mail = null;
     for (let n = 0; n < 60 && !(mail && mail.link); n++) { mail = await last2(); if (!mail.link) await sleep(100); }
