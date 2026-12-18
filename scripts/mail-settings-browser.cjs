@@ -295,7 +295,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.click('#mail-approve-run');
    await waitStatus(admin, 'error', '理由を入力してください');
    check(apiPosts('reauth-options').length === reauths && apiPosts('approve').length === approvesBefore, '理由なしは再認証も承認も始めない');
-   await admin.page.fill('#mail-approve-reason', '   ');
+   await fillReason(admin, '   ');
    await admin.page.click('#mail-approve-run');
    await waitStatus(admin, 'error', '理由を入力してください');
    check(apiPosts('approve').length === approvesBefore, '空白だけの理由も受け付けない');

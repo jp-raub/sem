@@ -15,7 +15,7 @@ public sealed record NotificationSelection(string Id,string Title,bool CanManage
 public sealed record ManualPushPreference(bool OptedOut,long Version);
 public sealed record DailyDigestPreference(bool OptedOut);
 /// <summary>本人の通知オプトアウト。<c>ManualPush</c> は常に、<c>DailyDigest</c> は日次ダイジェストの受信対象（全体管理者・担当管理者）だけ（対象外は null）。行が無い＝両方受け取る（Version 0）。2つは同じ版で管理する。</summary>
-public sealed record NotificationView(string ActorId,string SiteName,NotificationEvent[] Events,NotificationSelection? Selected,ManualPushPreference ManualPush,DailyDigestPreference? DailyDigest);
+public sealed record NotificationView(string ActorId,string SiteName,NotificationEvent[] Events,NotificationSelection? Selected,ManualPushPreference ManualPush,DailyDigestPreference? DailyDigest,bool ManualMail);
 public sealed record NotificationReadResult(string State,NotificationView? View=null);
 public static class NotificationReader {
  /// <summary>本人に見えるイベントか。参加／演奏の有無は条件にせず、現在の実効フェーズ・開始時刻の妥当性・担当権限だけで判定する（開始通知の保存APIと共通）。</summary>
@@ -35,7 +35,7 @@ public static class NotificationReader {
    if(!await AuthenticationSession.ValidAsync(db,principal,identity,ct))return new("unauthorized");
    var actor=AuthenticationSession.SingleClaim(principal,identity.ClaimsIdentity.UserIdClaimType)!;
    var admin=await db.Users.AsNoTracking().Where(u=>u.Id==actor).Select(u=>u.IsAdmin).SingleAsync(ct);
-   var pref=await db.Set<UserNotificationPreference>().AsNoTracking().Where(p=>p.UserId==actor).Select(p=>new{p.ManualPushOptedOut,p.DailyDigestOptedOut,p.Version}).SingleOrDefaultAsync(ct);
+   var pref=await db.Set<UserNotificationPreference>().AsNoTracking().Where(p=>p.UserId==actor).Select(p=>new{p.ManualPushOptedOut,p.DailyDigestOptedOut,p.ManualMailOptedIn,p.Version}).SingleOrDefaultAsync(ct);
    var digest=await NotificationPreferenceService.DigestEligibleAsync(db,actor,admin,ct);
    var events=await db.SessionEvents.AsNoTracking().Include(e=>e.Phases).Include(e=>e.Admins).ToArrayAsync(ct);
    // 参加／演奏の有無は条件にしない。現在の実効フェーズと担当権限を毎回判定する。
@@ -52,7 +52,7 @@ public static class NotificationReader {
     selected=new(e.Id,e.Title,admin||e.Admins.Any(a=>a.UserId==actor),timetable.Rows.Select(p=>new NotificationPart(p.Id,p.Kind,p.Title,p.Start.ToUniversalTime().ToString("O"),preferences.GetValueOrDefault(p.Id))).ToArray(),new[]{"OpeningReminder","SongPreparation"}.Select(k=>new NotificationRule(k,rules.ContainsKey(k),rules.GetValueOrDefault(k).Enabled,rules.GetValueOrDefault(k).Version)).ToArray());
    }
    var site=await db.ServiceSettings.AsNoTracking().Where(s=>s.Id==1).Select(s=>s.Name).SingleOrDefaultAsync(ct)??await db.SiteStates.AsNoTracking().Where(s=>s.Id==1).Select(s=>s.Name).SingleOrDefaultAsync(ct)??"SESSION ROOM";
-   await snapshot.CommitAsync(ct);return new("ok",new(actor,site,visible.Select(e=>new NotificationEvent(e.Id,e.Title)).ToArray(),selected,new(pref?.ManualPushOptedOut??false,pref?.Version??0),digest?new(pref?.DailyDigestOptedOut??false):null));
+   await snapshot.CommitAsync(ct);return new("ok",new(actor,site,visible.Select(e=>new NotificationEvent(e.Id,e.Title)).ToArray(),selected,new(pref?.ManualPushOptedOut??false,pref?.Version??0),digest?new(pref?.DailyDigestOptedOut??false):null,pref?.ManualMailOptedIn??false));
   }finally{await db.Database.CloseConnectionAsync();}
  }
 }

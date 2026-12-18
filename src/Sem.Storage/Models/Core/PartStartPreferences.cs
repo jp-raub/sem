@@ -11,8 +11,9 @@ public sealed class PartStartPreference {
 }
 
 // Personal opt-out of optional notifications. No row means the user receives both (opt-out model).
+// ManualMailOptedIn（T58 Q41=A）は管理者の任意通知をメールでも受け取るオプトイン。既定 false（行なし・既存の行とも受け取らない）。
 public sealed class UserNotificationPreference {
- public string UserId {get;set;}=""; public bool ManualPushOptedOut {get;set;} public bool DailyDigestOptedOut {get;set;} public long Version {get;set;} public long ChangedAt {get;set;}
+ public string UserId {get;set;}=""; public bool ManualPushOptedOut {get;set;} public bool DailyDigestOptedOut {get;set;} public bool ManualMailOptedIn {get;set;} public long Version {get;set;} public long ChangedAt {get;set;}
 }
 
 // 利用者ごとの「イベントの既定」（開催・曲準備・曲開始 × Push・メール。T64・docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md）。

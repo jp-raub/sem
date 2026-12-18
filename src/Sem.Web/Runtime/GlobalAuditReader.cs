@@ -68,6 +68,8 @@ public static class GlobalAuditReader
 
             (string EventTitle, string Kind, string Label) Entity(string entityId)
             {
+                if (entityId == "mail-template:common") return ("", "メール文面", "共通項目（サービス名・署名）");
+                if (entityId.StartsWith("mail-template:", StringComparison.Ordinal)) return ("", "メール文面", MailTemplateLabels.Kind(entityId["mail-template:".Length..]));
                 if (events.FirstOrDefault(x => x.Id == entityId) is { } ev) return (Title(ev.Id), "イベント", Title(ev.Id) is { Length: > 0 } t ? t : "イベント");
                 var slash = entityId.IndexOf('/');
                 if (slash > 0 && titles.ContainsKey(entityId[..slash])) return (Title(entityId[..slash]), "担当管理者", Person(entityId[(slash + 1)..]));

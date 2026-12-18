@@ -18,16 +18,16 @@ for entry in v['entries']:
     assert hashlib.sha256((storage / path).read_bytes()).hexdigest() == entry['outputSha256'], path
     expected.add(path)
     models += entry['models']
-assert len(models) == len(set(models)) == 89
+assert len(models) == len(set(models)) == 91
 for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v['unchangedFiles']) == 115
+assert len(v['unchangedFiles']) == 117
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 55
+assert ids == v['migrationIds'] and len(ids) == 56
 assert ids[0] == '20261012082319_ExternalTestBaseline'
 # 通知設定拡張：差分記録・新表・新列・CHECK・既定値（既存行は90／On／NULL）
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddNotificationPreferences')]
@@ -41,24 +41,24 @@ for needle in ['"UserNotificationPreferences"', 'defaultValue: 90', 'defaultValu
 assert 'AspNetUserPasskeys' not in mig and 'DropTable(\n                name: "AspNet' not in mig
 # 監査の変更内容列（N04の第1段階）：列追加のみ（既存行はNULL）。書込みは後続PRで1サービスずつ
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddAuditDetail')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] in ids and ids[-11] == change[0]['migration']  # 後続のmigrationが10件（AddBackupSchedule・AddProxyAnswersNotificationKind・AddEventSelfReleaseSetting・AddMailSettings・AddDailyDigestHour・AddNotificationSettings・AddNotificationMailDelivery・AddEventRollbackOperations・AddEventRollbackMails・AddMailTemplates）
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] in ids and ids[-12] == change[0]['migration']  # 後続のmigrationが11件（AddBackupSchedule・AddProxyAnswersNotificationKind・AddEventSelfReleaseSetting・AddMailSettings・AddDailyDigestHour・AddNotificationSettings・AddNotificationMailDelivery・AddEventRollbackOperations・AddEventRollbackMails・AddMailTemplates・AddManualNotificationMail）
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddAuditDetail.cs'))
 for needle in ['name: "Detail"', 'table: "Audits"', 'maxLength: 1000', 'nullable: true', 'CK_Audit_Detail', 'IS NULL OR length(\\"Detail\\") BETWEEN 1 AND 1000']:
     assert needle in mig, needle
 assert 'DropTable' not in mig.split('protected override void Down')[0] and 'AspNetUserPasskeys' not in mig and 'defaultValue' not in mig and 'UpdateData' not in mig and 'Sql(' not in mig
 # バックアップ時刻設定の表（設計書4章・PR3）：表の追加のみ（既存の表・列・行は変更しない。行は作らない）
-assert ids[-10].endswith('_AddBackupSchedule')
+assert ids[-11].endswith('_AddBackupSchedule')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddBackupSchedule')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-10]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-11]
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddBackupSchedule.cs'))
 up = mig.split('protected override void Down')[0]
 for needle in ['name: "BackupSchedules"', 'CK_BackupSchedule_Id', 'CK_BackupSchedule_Time', 'BETWEEN 0 AND 1439', 'CK_BackupSchedule_Version', 'ReferentialAction.Restrict', 'principalTable: "AspNetUsers"']:
     assert needle in up, needle
 assert up.count('CreateTable') == 1 and 'AddColumn' not in up and 'DropTable' not in up and 'AlterColumn' not in up and 'InsertData' not in up and 'UpdateData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in up
 # 代理の回答更新の通知種別（代理登録の設計書 PR④）：BusinessNotifications.Kind のCHECKに Answers を足すだけ。プロバイダー共通の Drop／AddCheckConstraint で書き、SQLite固有の生SQLを足さない。
-assert ids[-9].endswith('_AddProxyAnswersNotificationKind')
+assert ids[-10].endswith('_AddProxyAnswersNotificationKind')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddProxyAnswersNotificationKind')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-9] and change[0]['changedModelFiles'] == ['Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-10] and change[0]['changedModelFiles'] == ['Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddProxyAnswersNotificationKind.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['DropCheckConstraint(', 'AddCheckConstraint(', 'name: "CK_BusinessNotifications_Kind"', 'table: "BusinessNotifications"', "IN ('Register','Release','Answers')"]:
@@ -71,9 +71,9 @@ assert ctx.count('CK_BusinessNotifications_Kind') == 1 and "t.HasCheckConstraint
 assert "\"Kind\\\" IN ('Register','Spectate','Answers','Release','RemoveSpectator')" in ctx  # 操作記録側の Kind は不変（Answers は既にある）
 # 本人による登録の取り消しのイベントごとの許可設定（オーナー決定・PR #355）：SessionEvents へ bool 列を足すだけ（既定0＝許可しない。既存行も0）。
 # ALTER TABLE ADD COLUMN だけで表の作り直し（CHECK追加・列変更）をしない。製品側は列の値だけを読み書きする。
-assert ids[-8].endswith('_AddEventSelfReleaseSetting')
+assert ids[-9].endswith('_AddEventSelfReleaseSetting')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddEventSelfReleaseSetting')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-8] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-9] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddEventSelfReleaseSetting.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['AddColumn<bool>(', 'name: "SelfReleaseAllowed"', 'table: "SessionEvents"', 'type: "INTEGER"', 'nullable: false', 'defaultValue: false']:
@@ -86,9 +86,9 @@ assert core.count('public bool SelfReleaseAllowed { get; set; }') == 1 and 'Self
 assert 'SelfReleaseAllowed' not in (storage / 'Data/ApplicationDbContext.cs').read_text()  # 既定値は列の既定（0）とCLRの既定（false）だけ。HasDefaultValue は使わない
 # メール設定のWeb UI化（MAIL-SETTINGS-WEB-DESIGN 3.2・10章①）：表 MailSettingsRevisions・MailSettingsState の追加のみ（既存の表・列・行は変更しない。行は作らない）。
 # 秘密（SMTPパスワード）は保護済みのBLOB列だけで、平文の列を持たない。②（送信器の動的化）で読むのは ConfiguredEmailSender だけ（書かない）。
-assert ids[-7].endswith('_AddMailSettings')
+assert ids[-8].endswith('_AddMailSettings')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddMailSettings')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-7] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-8] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddMailSettings.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['name: "MailSettingsRevisions"', 'name: "MailSettingsState"', 'ProtectedPassword = table.Column<byte[]>(type: "BLOB", nullable: true)',
@@ -110,9 +110,9 @@ _cfg = (root / 'src/Sem.Authentication/Mail/ConfiguredEmailSender.cs').read_text
 assert 'MailSettingsStates.AsNoTracking()' in _cfg and 'MailSettingsRevisions.AsNoTracking()' in _cfg and all(w not in _cfg for w in ['SaveChanges', 'ExecuteUpdate', 'ExecuteDelete', '.Add(', 'ExecuteSql'])  # 読取のみ
 # 通知のメール／Push独立有効化と既定値（T64-1・docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md）：表 UserEventNotificationDefaults・EventNotificationSettings の追加のみ（既存の表・列・行は変更しない。行は作らない）。
 # 既定値（Push＝開催ON・準備ON・開始OFF／メール＝すべてOFF）は表のDEFAULTではなくコード（NotificationDefaults）の1か所だけに置く。削除はRestrictだけ（Cascade／SetNullなし）。
-assert ids[-5].endswith('_AddNotificationSettings')
+assert ids[-6].endswith('_AddNotificationSettings')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddNotificationSettings')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-5] and change[0]['changedModelFiles'] == ['Models/Core/PartStartPreferences.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-6] and change[0]['changedModelFiles'] == ['Models/Core/PartStartPreferences.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddNotificationSettings.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['name: "UserEventNotificationDefaults"', 'name: "EventNotificationSettings"', 'CK_UserEventNotificationDefault_Version', 'CK_UserEventNotificationDefault_Flags',
@@ -129,9 +129,9 @@ _nd = (root / 'src/Sem.Web/Runtime/NotificationSettingsService.cs').read_text()
 assert _nd.count('public static class NotificationDefaults') == 1 and 'PushOpening: true, PushPreparation: true, PushPartStart: false, MailOpening: false, MailPreparation: false, MailPartStart: false' in _nd  # 既定値の置き場は1か所
 # 開催・準備・開始のメール配信（T64-2・docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md）：表 EventMailDeliveries の追加のみ（既存の表・列・行は変更しない。行は作らない）。
 # 宛先メール・本文は持たない（送信時点の確認済みアドレスへ送る）。重複送信は一意索引 EventId・EntryId・UserId で防ぐ。削除はRestrictだけ。
-assert ids[-4].endswith('_AddNotificationMailDelivery')
+assert ids[-5].endswith('_AddNotificationMailDelivery')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddNotificationMailDelivery')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-4] and change[0]['changedModelFiles'] == ['Models/Core/PartStartPreferences.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-5] and change[0]['changedModelFiles'] == ['Models/Core/PartStartPreferences.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddNotificationMailDelivery.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['name: "EventMailDeliveries"', 'CK_EventMailDelivery_Status', 'CK_EventMailDelivery_Kind', 'CK_EventMailDelivery_Version', 'CK_EventMailDelivery_Claim', 'CK_EventMailDelivery_Sent',
@@ -146,9 +146,9 @@ assert '["EventMailDeliveries"] = Sent' in (root / 'src/Sem.Hosting/EventSnapsho
 assert "UPDATE EventMailDeliveries SET Status='Cancelled'" in (root / 'src/Sem.Hosting/BackupRestorer.cs').read_text()  # 復元後に未送信のメールを送らない
 # イベント単位ロールバックの実行記録（T57 PR③b・docs/runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md 5章）：表 EventRollbackOperations・EventRollbackAffectedUsers の追加のみ（既存の表・列・行は変更しない。行は作らない）。
 # このPRではどのコードも新表を読み書きしない（実行APIは③c）。削除はRestrictだけ。
-assert ids[-3].endswith('_AddEventRollbackOperations')
+assert ids[-4].endswith('_AddEventRollbackOperations')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddEventRollbackOperations')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-3] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-4] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddEventRollbackOperations.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['name: "EventRollbackOperations"', 'name: "EventRollbackAffectedUsers"', 'CK_EventRollbackOperations_Id', 'CK_EventRollbackOperations_Hashes', 'CK_EventRollbackOperations_Snapshot', 'CK_EventRollbackOperations_Times',
@@ -173,9 +173,9 @@ _run = (root / 'src/Sem.Hosting/EventRollbackRunner.cs').read_text()
 assert 'INSERT INTO main.\\"EventRollbackOperations\\"' in _run and 'INSERT INTO main.\\"EventRollbackAffectedUsers\\"' in _run and 'tx.Commit()' in _run and 'BeginTransaction(deferred: false)' in _run
 # ロールバック後の参加登録変更の知らせのメール配信（T57 PR⑤・docs/runtime/EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md 8章）：表 EventRollbackMails の追加のみ（既存の表・列・行は変更しない。行は作らない）。
 # 宛先メール・件名・本文・理由・操作者は持たない（送信時点の確認済みアドレスへ送る）。重複送信は一意索引 OperationId・UserId で防ぐ。削除はRestrictだけ。区分は manual（Q29=A）。
-assert ids[-2].endswith('_AddEventRollbackMails')
+assert ids[-3].endswith('_AddEventRollbackMails')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddEventRollbackMails')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-2] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-3] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddEventRollbackMails.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['name: "EventRollbackMails"', 'CK_EventRollbackMails_Id', 'CK_EventRollbackMails_Status', 'CK_EventRollbackMails_Attempts', 'CK_EventRollbackMails_Times', 'CK_EventRollbackMails_Claim', 'CK_EventRollbackMails_Sent',
@@ -192,9 +192,9 @@ assert "UPDATE EventRollbackMails SET Status='Cancelled'" in (root / 'src/Sem.Ho
 _ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddEventRollbackMails')]
 assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and not _ledger_new[0].get('autoCandidate')  # Q29=A：manual・autoCandidate なし
 # メール文面テンプレートの保存表（T30 第3段 ③-1・docs/runtime/MAIL-TEMPLATE-STORAGE-DESIGN.ja.md 1章）：表の追加のみ。読み書きするコードは後続PR。
-assert ids[-1].endswith('_AddMailTemplates')
+assert ids[-2].endswith('_AddMailTemplates')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddMailTemplates')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-1] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-2] and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddMailTemplates.cs'))
 up, down = mig.split('protected override void Down')
 for needle in ['name: "MailTemplates"', 'name: "MailTemplateSettings"', 'CK_MailTemplates_KindId', 'CK_MailTemplates_Content', 'CK_MailTemplates_Version', 'CK_MailTemplateSettings_Id',
@@ -208,6 +208,44 @@ assert down.count('DropTable(') == 2 and 'AspNet' not in down
 assert '["MailTemplates"] = Site' in _cat and '["MailTemplateSettings"] = Site' in _cat  # イベント単位スナップショットの対象外（サイト全体の設定）
 _ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddMailTemplates')]
 assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and not _ledger_new[0].get('autoCandidate')  # Q29=A：manual・autoCandidate なし
+# 任意通知のメール送付の保存モデル（T58 PR-1・docs/runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md 3章・4.2。Q41=A）：新表2つの追加と UserNotificationPreferences.ManualMailOptedIn（既定0）の追加。読み書きするコードは後続PR。
+# CHECK の置き換えを伴うため UserNotificationPreferences は作り直しになる（台帳の rebuildTables）。既存のロールバック・メール文面の検査（前の2ブロック）は ids[-k] を1つずらして保つ。
+assert ids[-1].endswith('_AddManualNotificationMail')
+change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddManualNotificationMail')]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-1] and change[0]['changedModelFiles'] == ['Models/Core/ManualNotifications.cs', 'Models/Core/PartStartPreferences.cs', 'Data/ApplicationDbContext.cs']
+mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddManualNotificationMail.cs'))
+up, down = mig.split('protected override void Down')
+for needle in ['name: "ManualNotificationMailAdmissions"', 'name: "ManualNotificationMailDeliveries"', 'CK_ManualMailAdmission_Operation', 'CK_ManualMailAdmission_Mode', 'CK_ManualMailAdmission_Time', "IN ('On','Forced')",
+               'CK_ManualMailDelivery_Status', 'CK_ManualMailDelivery_Attempts', 'CK_ManualMailDelivery_Times', 'CK_ManualMailDelivery_Claim', 'CK_ManualMailDelivery_Sent', "IN ('Pending','Sending','Sent','Cancelled','Failed')",
+               'principalTable: "ManualNotificationOperations"', 'principalTable: "ManualNotificationRecipients"', 'ReferentialAction.Restrict', 'name: "IX_ManualNotificationMailDeliveries_Status_Due"',
+               'name: "ManualMailOptedIn"', 'table: "UserNotificationPreferences"', 'defaultValue: false', 'CK_UserNotificationPreference_Flags', '\\"ManualMailOptedIn\\" IN (0,1)']:
+    assert needle in up, needle
+assert up.count('CreateTable') == 2 and up.count('CreateIndex') == 1 and up.count('AddColumn') == 1 and 'ReferentialAction.Cascade' not in up and 'ReferentialAction.SetNull' not in up
+for banned in ['DropTable', 'DropColumn', 'AlterColumn', 'RenameColumn', 'DropIndex', 'InsertData', 'UpdateData', 'DeleteData', 'Sql(', 'PRAGMA', 'AspNetUserPasskeys', 'name: "AspNet',
+               'Email', 'Subject', 'Body', 'Reason', 'ActorId', 'Payload']:
+    assert banned not in up, banned  # 宛先メール・件名・本文・理由・操作者・保護済みペイロードの列を持たない（CHECK の置き換えは UserNotificationPreferences の1つだけ）
+assert up.count('DropCheckConstraint') == 1 and up.count('AddCheckConstraint') == 1  # 置き換えるのは CK_UserNotificationPreference_Flags だけ
+assert down.count('DropTable(') == 2 and 'AspNet' not in down
+assert '["ManualNotificationMailAdmissions"] = Sent' in _cat and '["ManualNotificationMailDeliveries"] = Sent' in _cat  # 送信記録として戻さない表に分類する
+assert "UPDATE ManualNotificationMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending')" in (root / 'src/Sem.Hosting/BackupRestorer.cs').read_text()  # 復元後に古い任意通知のメールを送らない
+_ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddManualNotificationMail')]
+assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and not _ledger_new[0].get('autoCandidate') and _ledger_new[0]['rebuildTables'] == ['UserNotificationPreferences']  # Q29=A：manual・autoCandidate なし。作り直しを明示
+# 新表を扱うコード（T58 PR-3）：モデル・DbContext・復元の取消・スナップショット分類に加え、受付（ManualMailPlanner。送信Txの中）・送信ワーカー（ManualMail。状態の更新）・保持日数削除（Retention）だけ。サービス・エンドポイント・他のワーカーは直接触れない。
+_manual_mail_files = {'ManualNotifications.cs', 'ApplicationDbContext.cs', 'BackupRestorer.cs', 'EventSnapshotCatalog.cs', 'ManualMailPlanner.cs', 'NotificationWorker.ManualMail.cs', 'NotificationWorker.Retention.cs'}
+assert not [f.name for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts and f.name not in _manual_mail_files and ('ManualNotificationMailAdmission' in f.read_text() or 'ManualNotificationMailDeliver' in f.read_text())], 'ManualNotificationMail'
+assert not [f.name for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts and f.name not in {'PartStartPreferences.cs', 'ApplicationDbContext.cs', 'NotificationPreferenceService.cs', 'NotificationReader.cs', 'NotificationPreferenceEndpoints.cs', 'ManualMailPlanner.cs', 'NotificationWorker.ManualMail.cs'} and 'ManualMailOptedIn' in f.read_text()], 'ManualMailOptedIn'  # 本人の受け取り設定の読取（NotificationReader）・保存（NotificationPreferenceService）・応答（NotificationPreferenceEndpoints）と、T58 PR-3 の受付（ManualMailPlanner）・送信直前の再確認（NotificationWorker.ManualMail）だけ
+_mm = {n: (root / 'src/Sem.Web/Runtime/Delivery' / n).read_text() for n in ['ManualMailPlanner.cs', 'NotificationWorker.ManualMail.cs', 'ManualNotificationMailComposer.cs', 'NotificationWorker.Retention.cs']}
+_mm_code = {n: ''.join(l for l in t.splitlines(True) if not l.strip().startswith('//')) for n, t in _mm.items()}
+for n in ['ManualMailPlanner.cs', 'NotificationWorker.ManualMail.cs', 'ManualNotificationMailComposer.cs']:  # ログ・時計の直読・宛先メールの保存・Pushの受付／ロールバックの強制の入口に触れない
+    assert all(w not in _mm_code[n] for w in ('ILogger', 'Console.', 'DateTime.Now', 'DateTime.UtcNow', 'DateTimeOffset.Now', 'DateTimeOffset.UtcNow', 'AdmitRollbackAsync', 'ManualNotificationPushActivation', 'EventRollbackMail', 'BusinessNotification', 'ProtectedPayload', 'mrb:')), n
+assert 'Email =' not in _mm_code['ManualMailPlanner.cs'] and 'Recipient =' not in _mm_code['ManualMailPlanner.cs'] and 'Subject =' not in _mm_code['ManualMailPlanner.cs'] and 'Body =' not in _mm_code['ManualMailPlanner.cs']  # 配信行へ宛先・件名・本文を複製しない
+assert 'if (!mail) return;' in _mm_code['ManualMailPlanner.cs'] and 'db.Set<UserNotificationPreference>().Any(p => p.UserId == u.Id && p.ManualMailOptedIn)' in _mm_code['ManualMailPlanner.cs'] and 'forced' not in _mm_code['ManualMailPlanner.cs'] and 'Mode = ModeOn' in _mm_code['ManualMailPlanner.cs'] and 'WindowSeconds = 24 * 3600' in _mm_code['ManualMailPlanner.cs']  # 受付：mail なしは何もしない・受け取り有効な人（強制は設定を見ない）・期限24時間
+assert '"mno:"' in _mm_code['NotificationWorker.ManualMail.cs'] and 'p.ManualMailOptedIn' in _mm_code['NotificationWorker.ManualMail.cs'] and 'ActorMayForceAsync' not in _mm_code['NotificationWorker.ManualMail.cs'] and 'NotificationReader.IsVisible' in _mm_code['NotificationWorker.ManualMail.cs'] and 'Claim == claim' in _mm_code['NotificationWorker.ManualMail.cs']  # 送信直前：mno: だけ・受け取りの再確認・強制は管理者の権限を再確認・表示権限・claim 一致の行だけ確定
+assert 'PurgeManualMailAsync' in _mm_code['NotificationWorker.Retention.cs'] and 'ManualMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff)' in _mm_code['NotificationWorker.Retention.cs']  # 保持日数削除は完了状態かつ期限超過だけ
+for n in ['ManualMailPlanner.cs', 'NotificationWorker.ManualMail.cs', 'ManualNotificationMailComposer.cs']:  # PR-3 ではメールに強制が無い：Forced を作る経路・強制の再確認・強制の注記を持たない（強制のメールと Q44=A の適用は T59）
+    assert 'Forced' not in _mm_code[n] and 'forced' not in _mm_code[n] and 'ModeForced' not in _mm_code[n] and 'ForcedNotice' not in _mm_code[n] and 'ForceReason' not in _mm_code[n], n
+assert 'ManualMailPlanner.AdmitAsync(db, operationId, recipients, input.Mail, now, ct)' in (root / 'src/Sem.Web/Runtime/ManualNotificationService.cs').read_text()  # 強制かどうかを渡さない
+assert 'Mail' not in ''.join(re.findall(r'ManualNotificationMail\w*', (root / 'src/Sem.Web/Runtime/ManualNotificationService.cs').read_text())) and 'ManualNotificationMail' not in (root / 'src/Sem.Web/Runtime/ManualNotificationEndpoints.cs').read_text()  # サービス・エンドポイントは配信表を直接触らない（Planner 経由）
 # 新表（EventRollbackMails）を扱うコード：書くのは EventRollbackRunner.cs の生SQL（実行と同じトランザクションの SAVEPOINT の中）と、送信ワーカー（状態の更新・保持日数削除）だけ。ほかのコードは触れない。
 _mail_writers = {'CoreModels.cs', 'ApplicationDbContext.cs', 'EventRollbackRunner.cs', 'NotificationWorker.RollbackMail.cs', 'NotificationWorker.Retention.cs', 'BackupRestorer.cs', 'EventSnapshotCatalog.cs'}
 assert not [f.name for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts and f.name not in _mail_writers and 'EventRollbackMail' in f.read_text() and not f.name.startswith('EventRollbackMailComposer') and f.name != 'NotificationWorker.cs'], 'EventRollbackMails'
@@ -297,4 +335,4 @@ assert _first_storage.index('held?.Dispose(); held = null;') < _first_storage.in
 assert 'UseEphemeralDataProtectionProvider()' in _first_host and 'PersistKeysToFileSystem' not in _first_host and 'TrustedProxyList.Apply(' in _first_host
 assert 'RandomNumberGenerator.GetItems<char>(Alphabet, CodeLength)' in _gate and _gate.count('CryptographicOperations.FixedTimeEquals(') == 2 and 'SHA256.HashData(' in _gate
 assert all(w not in _gate for w in ('SequenceEqual', 'string.Equals', 'new Random', 'Random.Shared', 'PrivilegedSetupOperator', 'Sqlite', 'File.'))
-print('保存基盤: 89モデル・55有効migration・保存ファイル115件を保持。migration分類台帳55件（既存55件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+print('保存基盤: 91モデル・56有効migration・保存ファイル117件を保持。migration分類台帳56件（既存56件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')

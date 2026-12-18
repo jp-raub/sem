@@ -34,3 +34,29 @@ public sealed class ManualNotificationRecipient
     public string UserId { get; set; } = "";
     public string PushState { get; set; } = "Pending";
 }
+
+// 任意通知のメール送付の受付記録（T58 PR-1・docs/runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md 3.1）。操作ごと1行。保持日数では消さない。
+// Mode は On／Forced（Forced は T59 のために先に許可）。ExpiresAt は受付から24時間。このPRではどのコードも読み書きしない。
+public sealed class ManualNotificationMailAdmission
+{
+    public string OperationId { get; set; } = "";
+    public string Mode { get; set; } = "On";
+    public long AcceptedAt { get; set; }
+    public long ExpiresAt { get; set; }
+}
+
+// 任意通知のメール送付の宛先ごとの配信行（同 3.1）。RecipientId は宛先行（受信箱のメッセージIdと同じ値）で、主キーなので同じ宛先へ二重に行を作れない。
+// 宛先メール・件名・本文・理由・操作者・保護済みペイロードは持たない（送信時に操作行と本人の確認済みアドレスから組み立てる）。Error は固定語だけ。
+public sealed class ManualNotificationMailDelivery
+{
+    public string RecipientId { get; set; } = "";
+    public long Due { get; set; }
+    public long Expires { get; set; }
+    // Pending／Sending／Sent／Cancelled／Failed。
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public string? Claim { get; set; }
+    public long? LeaseUntil { get; set; }
+    public long? SentAt { get; set; }
+    public string? Error { get; set; }
+}
