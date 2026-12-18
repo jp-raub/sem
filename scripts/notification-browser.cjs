@@ -163,7 +163,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // 実サーバーでの保存：任意通知Pushだけオプトアウト。送信本文は版0・両項目。
  prefPosts.length=0;await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('保存しました'));
  let sp=await serverPref();
- check(prefPosts.length===1&&prefPosts[0]==='POST {"expectedVersion":0,"manualPushOptedOut":true,"dailyDigestOptedOut":false}'&&sp.manualPush.optedOut&&sp.manualPush.version===1&&!sp.dailyDigest.optedOut&&!await pm.isChecked()&&await pd.isChecked()&&await psave.isDisabled()&&!await page.locator('#pref-state').isVisible(),'保存は版0で送り、サーバーの値（版1）と一致して表示・下書きを解く（日次ダイジェストは変えない）');
+ check(prefPosts.length===1&&prefPosts[0]==='POST {"expectedVersion":0,"manualPushOptedOut":true,"dailyDigestOptedOut":false,"manualMail":false}'&&sp.manualPush.optedOut&&sp.manualPush.version===1&&!sp.dailyDigest.optedOut&&!await pm.isChecked()&&await pd.isChecked()&&await psave.isDisabled()&&!await page.locator('#pref-state').isVisible(),'保存は版0で送り、サーバーの値（版1）と一致して表示・下書きを解く（日次ダイジェストは変えない）');
  // 実サーバーの版競合：別の操作が先に保存した後、古い版のまま押す。
  await page.evaluate(async()=>{const t=(await(await fetch('/api/auth/csrf',{cache:'no-store'})).json()).token;const r=await fetch('/api/ui/notification-preferences',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify({expectedVersion:1,manualPushOptedOut:true,dailyDigestOptedOut:true})});if(!r.ok)throw Error('先行保存失敗');});
  await pd.click();await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('他の操作で更新されています'));
@@ -173,7 +173,16 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  prefPosts.length=0;await page.reload();await page.waitForSelector('#notification-preferences');
  check(!await pm.isChecked()&&!await pd.isChecked()&&await psave.isDisabled(),'開き直すと保存済みの値（両方オプトアウト・版2）を表示する');
  await pd.click();await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('保存しました'));
- sp=await serverPref();check(prefPosts[0]==='POST {"expectedVersion":2,"manualPushOptedOut":true,"dailyDigestOptedOut":false}'&&sp.manualPush.version===3&&!sp.dailyDigest.optedOut&&sp.manualPush.optedOut,'最新の版（2）で再保存でき、日次ダイジェストだけを受け取りに戻せる');
+ sp=await serverPref();check(prefPosts[0]==='POST {"expectedVersion":2,"manualPushOptedOut":true,"dailyDigestOptedOut":false,"manualMail":false}'&&sp.manualPush.version===3&&!sp.dailyDigest.optedOut&&sp.manualPush.optedOut,'最新の版（2）で再保存でき、日次ダイジェストだけを受け取りに戻せる');
+ // 任意通知メールの受け取り（T58 Q41=A：オプトイン。行なしは未チェック）。チェック＝受け取る。保存まで送信しない。
+ const pmail=page.locator('#pref-manual-mail');
+ check(!await pmail.isChecked()&&(await page.locator('#notification-preferences').textContent()).includes('メールでも受け取る')&&sp.manualMail===false,'任意通知メールは初期オフ（オプトイン）で、画面にも出る');
+ prefPosts.length=0;await pmail.click();check(await pmail.isChecked()&&await psave.isEnabled()&&prefPosts.length===0,'メールをオンにしても保存まで送信しない');
+ await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('保存しました'));
+ sp=await serverPref();check(prefPosts.length===1&&prefPosts[0]==='POST {"expectedVersion":3,"manualPushOptedOut":true,"dailyDigestOptedOut":false,"manualMail":true}'&&sp.manualMail===true&&sp.manualPush.version===4&&await pmail.isChecked()&&await psave.isDisabled(),'メールの受け取りを保存でき、サーバーの値と画面が一致する');
+ await page.reload();await page.waitForSelector('#notification-preferences');check(await pmail.isChecked(),'開き直してもメールの受け取り（オン）を保つ');
+ await pmail.click();await psave.click();await page.waitForFunction(()=>document.querySelector('#pref-message')?.textContent.includes('保存しました'));
+ sp=await serverPref();check(sp.manualMail===false&&sp.manualPush.version===5&&!await pmail.isChecked(),'メールの受け取りをオフに戻せる');
  // 日次ダイジェストは受信対象（dailyDigest が null でない）だけに表示。
  await page.route('**/api/ui/notifications',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...sp,dailyDigest:null})}));await page.reload();await page.waitForSelector('#notification-preferences');
  check(await page.locator('#pref-manual-push').count()===1&&await page.locator('#pref-daily-digest').count()===0&&!(await page.locator('#notification-preferences').textContent()).includes('日次ダイジェスト'),'受信対象でない利用者には日次ダイジェストの項目を出さない');await page.unroute('**/api/ui/notifications');
@@ -181,7 +190,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.reload();await page.waitForSelector('#notification-preferences');
  // 401：ログインへ戻り設定を残さない。
  await pm.click();await page.route(PURL,route=>route.fulfill({status:401,body:''}));await psave.click();await page.waitForSelector('#login-form');check(await page.locator('#notification-preferences').count()===0,'保存の401でログインへ戻り、通知設定を残さない');await page.unroute(PURL);
- check(prefPosts.every(w=>/^POST \{"expectedVersion":\d+,"manualPushOptedOut":(true|false),"dailyDigestOptedOut":(true|false)\}$/.test(w)),'非GETの保存は本文3項目だけ');
+ check(prefPosts.every(w=>/^POST \{"expectedVersion":\d+,"manualPushOptedOut":(true|false),"dailyDigestOptedOut":(true|false),"manualMail":(true|false)\}$/.test(w)),'非GETの保存は本文4項目だけ');
  page.off('request',prefWatch);
  await page.reload();await page.waitForSelector('#notification-event');
  await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
