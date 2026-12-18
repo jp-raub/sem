@@ -348,7 +348,7 @@ async function body(args) {
   for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
    await page.setViewportSize({ width, height: 900 }); await appearanceReady(page, scheme);
    const f = await fits();
-   check(f.page && f.body && f.subject && f.table, `横にはみ出さず、入力欄・一覧が画面内に収まる ${width}px ${scheme}` + ((f.page && f.body && f.subject && f.table) ? '' : ' 診断:' + JSON.stringify({ f, sw: await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, ...[...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1 && !e.closest('.table-wrap')).slice(0, 8).map(e => (e.id ? '#' + e.id : e.tagName.toLowerCase() + (e.className ? '.' + String(e.className).split(' ')[0] : '')) + ':' + Math.round(e.getBoundingClientRect().right))]) })));
+   check(f.page && f.body && f.subject && f.table, `横にはみ出さず、入力欄・一覧が画面内に収まる ${width}px ${scheme}` + ((f.page && f.body && f.subject && f.table) ? '' : ' 診断:' + JSON.stringify({ f, sw: await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, ...[...document.querySelectorAll('body *')].filter(e => !e.closest('.table-wrap') && (e.getBoundingClientRect().right > innerWidth + 1 || (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible' && e.clientWidth > 0))).slice(0, 8).map(e => (e.id ? '#' + e.id : e.tagName.toLowerCase() + (e.className ? '.' + String(e.className).split(' ')[0] : '')) + ' 右端' + Math.round(e.getBoundingClientRect().right) + ' 内容幅' + e.scrollWidth + '/枠' + e.clientWidth)]) })));
   }
   await page.setViewportSize({ width: 390, height: 900 }); await appearanceReady(page, 'dark');
   await fillHold('#mt-subject', SUBJECT_1);
