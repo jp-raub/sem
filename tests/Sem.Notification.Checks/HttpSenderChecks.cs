@@ -17,7 +17,7 @@ sealed class LoopbackTestPolicy(int port, bool hostName = false) : IPushEndpoint
     public bool AllowsAddress(IPAddress address) => hostName ? ProductionPushEndpointPolicy.Instance.AllowsAddress(address) : IPAddress.IsLoopback(address);
 }
 
-sealed record Seen(string Method, string Path, Dictionary<string, string> Headers, long BodyLength);
+sealed record Seen(string Method, string Path, Dictionary<string, string> Headers, long BodyLength, byte[] Body);
 
 /// <summary>loopbackの偽HTTPサーバー（HttpListener）。受けた要求を記録し、指定の状態コード・遅延・リダイレクトで応答する。</summary>
 sealed class FakePushServer : IDisposable
@@ -46,7 +46,7 @@ sealed class FakePushServer : IDisposable
                 {
                     var headers = c.Request.Headers.AllKeys.ToDictionary(k => k!, k => c.Request.Headers[k]!, StringComparer.OrdinalIgnoreCase);
                     using var ms = new MemoryStream(); await c.Request.InputStream.CopyToAsync(ms);
-                    Requests.Enqueue(new Seen(c.Request.HttpMethod, c.Request.Url!.AbsolutePath, headers, ms.Length));
+                    Requests.Enqueue(new Seen(c.Request.HttpMethod, c.Request.Url!.AbsolutePath, headers, ms.Length, ms.ToArray()));
                     if (Delay > TimeSpan.Zero) await Task.Delay(Delay);
                     if (RedirectTo is not null) { c.Response.StatusCode = 302; c.Response.RedirectLocation = RedirectTo; }
                     else c.Response.StatusCode = Status;
@@ -62,7 +62,7 @@ sealed class FakePushServer : IDisposable
 }
 
 /// <summary>HttpPushSender／VAPID／SSRFの検査。loopbackの偽サーバーと合成鍵だけ（実Pushサービスへは接続しない）。</summary>
-static class HttpSenderChecks
+static partial class HttpSenderChecks
 {
     static (PushVapidSettings Settings, ECDsa Key, string KeyFile, string Dir) NewSettings(string subject = "mailto:ops@example.invalid")
     {
@@ -87,6 +87,7 @@ static class HttpSenderChecks
             await RedirectTimeoutAsync(settings);
             await NotConfiguredAsync(settings, dir);
             await SsrfAsync(settings);
+            await PayloadAsync(settings, dir); // T71 PR②：本文あり（暗号化）の経路。上の検査は本文なしの従来経路
         }
         finally { key.Dispose(); try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
@@ -113,7 +114,7 @@ static class HttpSenderChecks
         Check(result.Outcome == PushSendOutcome.Accepted && server.Requests.Count == 1, "201 は Accepted（要求は1回）");
         var seen = server.Requests.Single();
         Check(seen.Method == "POST" && seen.Path == "/wpush/token-123", "POST・endpointのパス");
-        Check(seen.BodyLength == 0 && seen.Headers.GetValueOrDefault("Content-Length") == "0" && !seen.Headers.ContainsKey("Content-Encoding"), "payloadなし（本文0バイト・Content-Length 0・暗号化なし）");
+        Check(seen.BodyLength == 0 && seen.Headers.GetValueOrDefault("Content-Length") == "0" && !seen.Headers.ContainsKey("Content-Encoding") && !seen.Headers.ContainsKey("Content-Type") && !seen.Headers.ContainsKey("Topic"), "本文なし（本文0バイト・Content-Length 0・暗号化なし。T71後も本文なしの経路は従来どおり）");
         Check(seen.Headers["TTL"] == "120" && seen.Headers["Urgency"] == "high", "TTL・Urgency ヘッダー");
         var auth = seen.Headers["Authorization"];
         Check(auth.StartsWith("vapid t=") && auth.Contains(", k=" + settings.PublicKey) && auth.Count(c => c == ',') == 1, "Authorization は vapid t=<JWT>, k=<公開鍵>");

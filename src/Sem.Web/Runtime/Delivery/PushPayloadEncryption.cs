@@ -17,6 +17,9 @@ public static class PushPayloadEncryption
     public const int MaxAppPlaintextLength = 1024;
     public const int PadMultiple = 64;
 
+    /// <summary>この環境で AES-GCM が使えるか。偽なら暗号化できない（呼び出し側は成功にせず NotConfigured とする）。</summary>
+    public static bool IsSupported => AesGcm.IsSupported;
+
     static readonly byte[] KeyInfoPrefix = "WebPush: info\0"u8.ToArray(), CekInfo = "Content-Encoding: aes128gcm\0"u8.ToArray(), NonceInfo = "Content-Encoding: nonce\0"u8.ToArray();
 
     /// <summary>本番用。使い捨て鍵と乱数saltを作る。平文＋区切りを64の倍数へ切り上げるパディングを付ける。</summary>

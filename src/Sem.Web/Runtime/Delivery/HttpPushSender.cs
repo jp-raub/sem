@@ -38,7 +38,9 @@ public sealed class ProductionPushEndpointPolicy : IPushEndpointPolicy
 sealed class PushAddressBlockedException : Exception { }
 
 /// <summary>
-/// Web Push（VAPID。RFC 8030／8292）の送信（WP25 PR⑤）。<b>payloadなし</b>（暗号化は実装しない。空本文のPOST）。
+/// Web Push（VAPID。RFC 8030／8292）の送信（WP25 PR⑤）。本文は <see cref="PushTarget.Content"/> があるときだけ <see cref="PushPayloadEncryption"/>（RFC 8291 aes128gcm）で暗号化して載せる（T71 PR②）。
+/// 無いときは従来どおり空本文のPOST（ヘッダーも従来のまま）。本文あり：<c>Content-Encoding: aes128gcm</c>・<c>Content-Type: application/octet-stream</c>。<c>Topic</c>・<c>Crypto-Key</c>・<c>Encryption</c> は付けない。
+/// 暗号化は送信のたびにやり直す（saltと使い捨て鍵を再利用しない）。AES-GCMが使えない環境は NotConfigured、鍵の形の誤りは Permanent。
 /// <c>Authorization: vapid t=&lt;ES256 JWT&gt;, k=&lt;公開鍵&gt;</c>（aud＝endpointのorigin・exp＝1時間）・<c>TTL</c>・<c>Urgency</c>。
 /// HttpClient はタイムアウト付き・リダイレクト不追従・プロキシ／Cookie不使用。endpoint は送信直前にも規則で再検証し、接続先アドレスも接続時に検査する。
 /// 鍵・endpoint・JWT・応答本文は例外・戻り値へ出さない（応答本文は読まない）。公開鍵が秘密鍵と一致しない・鍵が読めない場合は NotConfigured。
@@ -101,9 +103,21 @@ public sealed class HttpPushSender : IPushSender, IDisposable
     {
         if (Signer() is not { } sign) return new(PushSendOutcome.NotConfigured);
         if (!policy.AllowsEndpoint(target.Endpoint) || !Uri.TryCreate(target.Endpoint, UriKind.Absolute, out var uri)) return new(PushSendOutcome.Permanent);
+        byte[]? encrypted = null;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = new ByteArrayContent([]) };
+            ByteArrayContent content;
+            if (target.Content is { } payload)
+            {
+                if (!PushPayloadEncryption.IsSupported) return new(PushSendOutcome.NotConfigured); // 暗号化できないのに成功にしない
+                try { encrypted = PushPayloadEncryption.Encrypt(payload.Plaintext, payload.P256dh, payload.Auth); }
+                catch (Exception e) when (e is ArgumentException or System.Security.Cryptography.CryptographicException) { return new(PushSendOutcome.Permanent); } // 鍵の形の誤り（値は出さない）
+                content = new ByteArrayContent(encrypted);
+                content.Headers.ContentEncoding.Add("aes128gcm");
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            }
+            else content = new ByteArrayContent([]);
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
             var jwt = sign.CreateJwt(uri.GetLeftPart(UriPartial.Authority), settings.Subject, clock.GetUtcNow());
             request.Headers.TryAddWithoutValidation("Authorization", "vapid t=" + jwt + ", k=" + sign.PublicKey);
             request.Headers.TryAddWithoutValidation("TTL", target.TtlSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -115,6 +129,7 @@ public sealed class HttpPushSender : IPushSender, IDisposable
         catch (OperationCanceledException) { return new(PushSendOutcome.Transient); } // タイムアウト
         catch (HttpRequestException e) { return new(e.InnerException is PushAddressBlockedException ? PushSendOutcome.Permanent : PushSendOutcome.Transient); }
         catch (PushAddressBlockedException) { return new(PushSendOutcome.Permanent); }
+        finally { if (encrypted is not null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(encrypted); }
     }
 
     /// <summary>応答コードの分類。2xx＝Accepted、404／410＝Gone、408／429／5xx＝Transient、その他（3xxを含む）＝Permanent。</summary>

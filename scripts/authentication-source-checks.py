@@ -1917,11 +1917,14 @@ _wk=_pe_code[_pe_code.index('app.MapGet(WorkerPath'):_pe_code.index('app.MapGet(
 assert 'text/javascript; charset=utf-8' in _wk and '"no-cache"' in _wk and '"nosniff"' in _wk and 'Service-Worker-Allowed' in _wk and 'WorkerScope' in _wk and 'RequireAuthorization' not in _wk and 'Session(' not in _wk and 'IConfiguration' not in _wk  # 配信は認証不要・秘密を含まない固定ファイル
 assert 'push-worker' not in program and 'WorkerPath' not in program  # Program.cs不変（.js遮断は拡張子なしの経路で通す）
 assert 'ProductUI/**' in (web/'Sem.Web.csproj').read_text()  # 製品UIのコピー規則に含まれる（個別の変更なし）
-# Service Worker：push と notificationclick だけ。固定文言・payloadを解釈しない・キャッシュ／fetch／通信／保存／ログなし
+# Service Worker：push と notificationclick だけ。固定文言が既定。T71 PR②で本文は event.data.json() の1か所だけ（try内）で読み、形と長さを検査して表示する。キャッシュ／fetch／通信／保存／ログなし
 assert _pw.count('addEventListener(')==2 and "addEventListener('push'" in _pw and "addEventListener('notificationclick'" in _pw and 'SEMからの通知があります' in _pw and "openWindow('/')" in _pw
 _pw_code=_re.sub(r'//.*','',_pw)
-for _bad in ('fetch','caches','importScripts','localStorage','sessionStorage','indexedDB','console.','event.data','XMLHttpRequest','WebSocket','skipWaiting','postMessage','sync','payload'):
-    assert _bad not in _pw_code, _bad  # キャッシュ・fetch横取り・通信・保存・payload解釈・ログを持たない
+for _bad in ('fetch','caches','importScripts','localStorage','sessionStorage','indexedDB','console.','XMLHttpRequest','WebSocket','skipWaiting','postMessage','sync','payload','event.data.text','event.data.arrayBuffer','event.data.blob','.data.url','openWindow(m','openWindow(e'):
+    assert _bad not in _pw_code, _bad  # キャッシュ・fetch横取り・通信・保存・ログを持たない。本文は json() 以外で読まない・本文のURLを開かない（T71で event.data の全面禁止を json() 1か所へ変更）
+assert _pw_code.count('event.data')==1 and _pw_code.count('event.data.json()')==1 and _pw_code.index('try {')<_pw_code.index('event.data.json()')<_pw_code.index('catch')  # 本文の読み取りは event.data.json() の1か所だけ・try内（失敗は固定文へ戻る）
+assert all(w in _pw_code for w in ('MAX_TITLE = 40','MAX_BODY = 120','message.v !== 1',"'sem-push-test'","tag: 'sem-push'",'|| FALLBACK')) and _pw_code.count('showNotification(')==1 and _pw_code.count("openWindow('/')")==1 and _pw_code.count('openWindow(')==1 and not any(w in _pw_code for w in ('icon:','actions:','requireInteraction','data:','image:'))  # 形・長さの検査・テスト用の別tag・既定の固定文・通知は必ず1つ・クリックは常に /
+assert (root/'scripts/push-worker-checks.cjs').exists()  # 判定の検査（Nodeのvm。ブラウザー不要）
 # 許可要求・SW登録・購読の生成の呼び出しはクリック処理（enable）の中だけ。他のProductUIには出ない
 _enable=_nv[_nv.index(' async function enable('):_nv.index(' async function disable(')]
 _rest=_nv.replace(_enable,'')
@@ -2077,12 +2080,16 @@ _all=''.join(_c.values())
 assert all(w not in _all for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder'))  # ログ・出力なし／時刻はTimeProviderだけ／設定はIConfiguration経由
 assert 'TimeProvider clock' in _c['NotificationWorker.cs'] and 'clock.GetUtcNow()' in _c['NotificationWorker.cs'] and 'new PeriodicTimer(TimeSpan.FromSeconds(Period), clock)' in _c['NotificationWorker.cs'] and 'TimeProvider clock' in _c['HttpPushSender.cs'] and 'clock.GetUtcNow()' in _c['HttpPushSender.cs']
 _http=_c['HttpPushSender.cs']
-assert all(w in _http for w in ('AllowAutoRedirect = false','UseProxy = false','UseCookies = false','ConnectTimeout','Timeout = timeout','ConnectCallback = ConnectAsync','HttpCompletionOption.ResponseHeadersRead','new ByteArrayContent([])','"vapid t="','"TTL"','"Urgency"','CreateJwt(uri.GetLeftPart(UriPartial.Authority)'))  # 不追従・タイムアウト・payloadなし・VAPID形式
-assert all(w not in _http for w in ('ReadAsString','ReadAsByteArray','ReadAsStream','.Content.Read','ServerCertificateCustomValidationCallback','DangerousAccept','IPAddress.Loopback','Aes','HKDF','ECDiffieHellman','Encrypt'))  # 応答本文は読まない・証明書検証を外さない・暗号化（payload）は実装しない
+assert all(w in _http for w in ('AllowAutoRedirect = false','UseProxy = false','UseCookies = false','ConnectTimeout','Timeout = timeout','ConnectCallback = ConnectAsync','HttpCompletionOption.ResponseHeadersRead','new ByteArrayContent([])','PushPayloadEncryption.Encrypt(payload.Plaintext, payload.P256dh, payload.Auth)','PushPayloadEncryption.IsSupported','"aes128gcm"','"application/octet-stream"','"vapid t="','"TTL"','"Urgency"','CreateJwt(uri.GetLeftPart(UriPartial.Authority)'))  # 不追従・タイムアウト・本文なしの経路（空本文）・本文ありは暗号化ファイル経由・VAPID形式
+assert all(w not in _http for w in ('ReadAsString','ReadAsByteArray','ReadAsStream','.Content.Read','ServerCertificateCustomValidationCallback','DangerousAccept','IPAddress.Loopback','Aes','HKDF','ECDiffieHellman','RandomNumberGenerator','"Topic"','Crypto-Key','"Encryption"'))  # 応答本文は読まない・証明書検証を外さない・暗号の実装は PushPayloadEncryption.cs だけ（送信器は呼ぶだけ）・Topic／旧方式のヘッダーを付けない
+assert _http.index('policy.AllowsEndpoint(target.Endpoint)')<_http.index('PushPayloadEncryption.Encrypt(')<_http.index('http.SendAsync(') and 'CryptographicOperations.ZeroMemory(encrypted)' in _http and 'PushSendOutcome.NotConfigured' in _http[_http.index('PushPayloadEncryption.IsSupported'):_http.index('PushPayloadEncryption.Encrypt(')]  # 規則の確認→暗号化→送信の順・暗号化できない環境は NotConfigured・暗号文は使い終えたら消す
 assert _http.index('policy.AllowsEndpoint(target.Endpoint)')<_http.index('http.SendAsync(') and 'policy.AllowsAddress(a)' in _http and 'PushAddressBlockedException' in _http  # 送信直前にendpointを再検証・接続先アドレスも検査（SSRF）
 assert 'PushDeviceRules.IsAllowedEndpoint(endpoint)' in _http and 'public static bool IsAllowedEndpoint(string text) => Endpoint(text);' in (web/'Runtime/PushDeviceRules.cs').read_text()  # 登録時と同じ許可規則
+assert 'PushContent(redacted)' in _c['IPushSender.cs'] and 'Invalid push content.' in _c['IPushSender.cs']  # 本文・鍵の型も値を出さない
 assert 'PushTarget(redacted)' in _c['IPushSender.cs'] and 'PushVapidSettings(redacted)' in _c['PushVapid.cs'] and 'FixedTimeEquals' in _c['PushVapid.cs'] and 'DSASignatureFormat.IeeeP1363FixedFieldConcatenation' in _c['PushVapid.cs'] and 'ES256' in _c['PushVapid.cs'] and 'JwtLifetimeSeconds = 3600' in _c['PushVapid.cs']  # 値を出さない・ES256・exp≤12時間
 _srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix()]
+_content_users=[p.relative_to(root).as_posix() for p in _srcs if 'new PushContent(' in p.read_text()]
+assert _content_users==[]  # PR②では本文を載せる呼び出し元なし（PR③）
 _enc=_strip(_dl/'PushPayloadEncryption.cs')  # T71 PR①：Push本文の暗号化（純粋関数。送信・ログ・時計・設定・保存を持たない）
 assert all(w in _enc for w in ('ECDiffieHellman','DeriveRawSecretAgreement','HKDF.Extract','HKDF.Expand','AesGcm','RandomNumberGenerator.Fill','"WebPush: info\\0"u8','"Content-Encoding: aes128gcm\\0"u8','"Content-Encoding: nonce\\0"u8','HeaderLength = SaltLength + 4 + 1 + KeyIdLength','RecordSize = 4096','TagLength = 16','0x02','MaxAppPlaintextLength = 1024','payload-too-large','CryptographicOperations.ZeroMemory'))
 assert all(w not in _enc for w in ('ILogger','Console.','Debug.Write','Trace.Write','DateTime','TimeProvider','Task.Delay','HttpClient','HttpRequestMessage','SocketsHttpHandler','DbContext','IConfiguration','Environment.','File.','PushVapid','migrationBuilder','static byte[] _','ToString()'))  # 通信・時計・設定・保存・ログなし／鍵を静的に保持しない
@@ -2090,7 +2097,7 @@ assert 'new ArgumentException("' in _enc and '+ e' not in _enc and 'Message' not
 _det=[p.relative_to(root).as_posix() for p in _srcs if 'EncryptDeterministic' in p.read_text()]
 assert _det==['src/Sem.Web/Runtime/Delivery/PushPayloadEncryption.cs']  # 決定的な版は暗号化のファイル自身だけ（本番の呼び出しなし。検査はtests内）
 _use=[p.relative_to(root).as_posix() for p in _srcs if 'PushPayloadEncryption.' in p.read_text() and p.name!='PushPayloadEncryption.cs']
-assert _use==[]  # PR①では呼び出し元なし（送信器への接続はPR②）
+assert _use==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs','src/Sem.Web/Runtime/Delivery/IPushSender.cs']  # T71 PR②：呼び出しは送信器（暗号化の実行）と PushContent（定数の参照）だけ。PushTarget に Content を載せて送る呼び出し元（ワーカー・端末サービス）はPR③
 _http_users=[p.relative_to(root).as_posix() for p in _srcs if any(w in p.read_text() for w in ('HttpClient','SocketsHttpHandler','HttpRequestMessage','WebRequest','TcpClient'))]
 assert _http_users==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs']  # 外部送信は HttpPushSender だけ（Runtimeの他の場所からHTTP送信しない）
 _impls=[p.relative_to(root).as_posix() for p in _srcs if ': IPushEndpointPolicy' in p.read_text()]

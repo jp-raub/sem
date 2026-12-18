@@ -18,8 +18,27 @@ public enum PushSendOutcome
 public readonly record struct PushSendResult(PushSendOutcome Outcome);
 
 /// <summary>
+/// 本文（平文）と購読の鍵（p256dh＝65バイトの非圧縮点・auth＝16バイト）の組（T71 PR②）。<see cref="HttpPushSender"/> が RFC 8291 で暗号化して送る。
+/// 平文は UTF-8 の1〜1024バイト。値（平文・鍵）は <see cref="ToString"/>・例外へ出さない。呼び出し側は送信の間だけ持ち、使い終えたら破棄する。
+/// </summary>
+public sealed class PushContent
+{
+    public byte[] Plaintext { get; }
+    public byte[] P256dh { get; }
+    public byte[] Auth { get; }
+    public PushContent(byte[] plaintext, byte[] p256dh, byte[] auth)
+    {
+        if (plaintext is null || plaintext.Length is 0 or > PushPayloadEncryption.MaxAppPlaintextLength ||
+            p256dh is null || p256dh.Length != PushPayloadEncryption.KeyIdLength || p256dh[0] != 0x04 ||
+            auth is null || auth.Length != PushPayloadEncryption.AuthSecretLength) throw new ArgumentException("Invalid push content.");
+        Plaintext = plaintext; P256dh = p256dh; Auth = auth;
+    }
+    public override string ToString() => "PushContent(redacted)";
+}
+
+/// <summary>
 /// 送信先。endpoint を含むため <see cref="ToString"/> では内容を出さない（ログ・例外への混入防止）。
-/// payloadは持たない（暗号化は実装しない。受け取ったService Workerは固定文言を表示する）。
+/// <see cref="Content"/> が null のときは本文なし（空本文。受け取ったService Workerは固定文言を表示する）。あるときは暗号化した本文を載せる（T71）。
 /// </summary>
 public sealed class PushTarget
 {
@@ -27,10 +46,11 @@ public sealed class PushTarget
     public string Endpoint { get; }
     public int TtlSeconds { get; }
     public string Urgency { get; }
-    public PushTarget(string endpoint, int ttlSeconds, string urgency = "normal")
+    public PushContent? Content { get; }
+    public PushTarget(string endpoint, int ttlSeconds, string urgency = "normal", PushContent? content = null)
     {
         if (string.IsNullOrEmpty(endpoint) || ttlSeconds is < 0 or > 86400 || !Urgencies.Contains(urgency, StringComparer.Ordinal)) throw new ArgumentException("Invalid push target.");
-        Endpoint = endpoint; TtlSeconds = ttlSeconds; Urgency = urgency;
+        Endpoint = endpoint; TtlSeconds = ttlSeconds; Urgency = urgency; Content = content;
     }
     public override string ToString() => "PushTarget(redacted)";
 }
