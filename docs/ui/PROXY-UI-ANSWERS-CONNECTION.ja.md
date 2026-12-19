@@ -1,5 +1,7 @@
 # 代理登録UIの第3段（回答の更新）の接続
 
+> **画面は T28 PR28-4 でタイムテーブルの「代理で操作」へ移った。運営タブ「代理登録」は廃止し、この接続書が書く画面（タブ・`#proxy-*` の要素）は無い。** 状態・関数・API・確認ダイアログは同じものを代理モードが使う（[代理で操作（タイムテーブル）の接続](PROXY-TIMETABLE-CONNECTION.ja.md)）。この文書は当時の接続の記録として残し、タブの集中検査（`proxy-ui-*-browser.cjs`・`SEM_FOCUSED_PROXY_UI*`）は廃止した（観点は `proxy-timetable-browser.cjs` が引き継ぐ。EVENT-TABS-MERGE-DESIGN 5.2）。
+
 [代理登録・代理の回答更新の設計書](PROXY-REGISTRATION-DESIGN.ja.md) 2.3・2.4・2.5・6.3のPR⑧。**製品側 `ProductUI/event-view.js` と検査・docsだけ**で、サーバー・`wwwroot`・migration・`authentication.js` は変更しない（確認ダイアログの送信・破棄は第2段の `data-proxy-edit` の配線をそのまま使う）。画面は第1段（[検索と現状の表示](PROXY-UI-SEARCH-CONNECTION.ja.md)）の「設問への回答」に、第2段（[登録・削除](PROXY-UI-REGISTER-CONNECTION.ja.md)）と同じ型の更新操作を足す。
 
 ## 接続するAPI（既存。サーバーは変更しない）

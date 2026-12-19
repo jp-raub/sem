@@ -110,9 +110,9 @@ class BrowserCiChecks(unittest.TestCase):
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
-        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'PROXY_UI', 'PROXY_UI_REGISTER', 'PROXY_UI_ANSWERS', 'PROXY_TIMETABLE', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'MANUAL_NOTIFY', 'BACKUP_SCREEN', 'EVENT_ROLLBACK', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH', 'MAIL_SETTINGS', 'MAIL_TEMPLATES'):
+        for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'PROXY_TIMETABLE', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'MANUAL_NOTIFY', 'BACKUP_SCREEN', 'EVENT_ROLLBACK', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH', 'MAIL_SETTINGS', 'MAIL_TEMPLATES'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 42)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 39)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -301,36 +301,6 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_EVENT_ROLLBACK'), 1)
         self.assertNotIn('SEM_FOCUSED_EVENT_ROLLBACK', self.job_main + self.job_progress + self.job_events)
-
-    def test_focused_proxy_ui_stage_bounded(self):
-        # 代理登録UIの第1段（PR⑥）も acceptance-browser-focused の専用stepで実行し、個別の上限（3分。実測は約30秒）を持つ。他のjob・既存stepへは混ぜない。
-        stage = self.job_focused.split("      - name: 代理登録UIの第1段", 1)[1].split('      - name: ', 1)[0]
-        self.assertIn("SEM_FOCUSED_PROXY_UI: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
-        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
-        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_focused.count("SEM_FOCUSED_PROXY_UI: '1'"), 1)
-        self.assertNotIn('SEM_FOCUSED_PROXY_UI', self.job_main + self.job_progress + self.job_events)
-
-    def test_focused_proxy_ui_register_stage_bounded(self):
-        # 代理登録UIの第2段（PR⑦：登録・削除）も acceptance-browser-focused の専用stepで実行し、個別の上限（4分）を持つ。他のjob・第1段のstepへは混ぜない。
-        stage = self.job_focused.split("      - name: 代理登録UIの第2段", 1)[1].split('      - name: ', 1)[0]
-        self.assertIn("SEM_FOCUSED_PROXY_UI_REGISTER: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 4\n')
-        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
-        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_focused.count('SEM_FOCUSED_PROXY_UI_REGISTER'), 1)
-        self.assertNotIn('SEM_FOCUSED_PROXY_UI_REGISTER', self.job_main + self.job_progress + self.job_events)
-
-    def test_focused_proxy_ui_answers_stage_bounded(self):
-        # 代理登録UIの第3段（PR⑧：回答の更新）も acceptance-browser-focused の専用stepで実行し、個別の上限（4分）を持つ。他のjob・第1・2段のstepへは混ぜない。
-        stage = self.job_focused.split("      - name: 代理登録UIの第3段", 1)[1].split('      - name: ', 1)[0]
-        self.assertIn("SEM_FOCUSED_PROXY_UI_ANSWERS: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 4\n')
-        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
-        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
-        self.assertEqual(self.job_focused.count('SEM_FOCUSED_PROXY_UI_ANSWERS'), 1)
-        self.assertNotIn('SEM_FOCUSED_PROXY_UI_ANSWERS', self.job_main + self.job_progress + self.job_events)
 
     def test_focused_proxy_timetable_stage_bounded(self):
         # タイムテーブルの「代理で操作」モード（T28 PR28-1〜3）も acceptance-browser-focused の専用stepで実行し、個別の上限（5分）を持つ。他のjob・既存の代理登録UIのstepへは混ぜない。
