@@ -35,7 +35,7 @@ function init() {
  };
  const pm = Object.create(PM.prototype);
  const reg = Object.create(SWR.prototype);
- Object.defineProperties(reg, { scope: { value: location.origin + '/sem-push/' }, active: { value: { state: 'activated' } }, installing: { value: null }, waiting: { value: null }, pushManager: { value: pm } });
+ Object.defineProperties(reg, { scope: { value: location.origin + '/sem-push/' }, active: { value: { state: 'activated' } }, installing: { value: null }, waiting: { value: null }, pushManager: { value: pm }, update: { value: async () => { await window.__sim('update'); } } });
  PM.prototype.subscribe = async function (o) { const d = await window.__sim('subscribe', { key: b64(o.applicationServerKey), userVisibleOnly: o.userVisibleOnly === true }); if (d.error) throw new DOMException(d.message || 'x', d.error); return subFrom(d); };
  PM.prototype.getSubscription = async function () { const d = await window.__sim('getSubscription'); return d ? subFrom(d) : null; };
  PS.prototype.unsubscribe = async function () { return await window.__sim('unsubscribe', this.endpoint); };
@@ -72,6 +72,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   if (name === 'register') { check(arg.url === '/push-worker' && arg.scope === '/sem-push/', 'Service Workerは /push-worker を scope /sem-push/ で登録する'); sim.reg = true; return true; }
   if (name === 'getRegistration') { check(arg.scope === '/sem-push/', 'getRegistration は scope /sem-push/ だけを見る'); return sim.reg; }
   if (name === 'getSubscription') return sim.sub;
+  if (name === 'update') return true; // Service Worker の更新確認（T40 PR-4：テスト送信の前に1回だけ）
   if (name === 'subscribe') {
    check(arg.userVisibleOnly === true, 'subscribe は userVisibleOnly:true');
    if (sim.sub && sim.sub.key !== arg.key) return { error: 'InvalidStateError', message: '鍵が違います' };
@@ -88,11 +89,12 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  await context.addInitScript(init);
 
  // ---- 通信の記録（順序つき）。外部通信は0でなければならない ----
- const net = [], statuses = [], ext = [];
+ const net = [], statuses = [], ext = [], devNet = [];
  context.on('request', r => {
   const u = new URL(r.url());
   if (u.hostname !== 'localhost') { ext.push(u.hostname); return; }
   const e = r.method() + ' ' + u.pathname;
+  if (u.pathname.startsWith('/api/ui/push/devices')) { devNet.push({ e, body: r.postData() }); return; } // 端末の一覧・解除・テスト（T40 PR-4）は別に数える（既存の「Push系通信が0」等の判定を変えない）
   if (u.pathname.startsWith('/api/ui/push/') || u.pathname === '/api/auth/logout' || u.pathname === '/api/auth/login') { net.push({ e, body: r.postData() }); sim.log.push(e); }
  });
  context.on('response', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/ui/push/')) statuses.push({ e: r.request().method() + ' ' + u.pathname, status: r.status() }); });
@@ -130,7 +132,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  let s = since(m);
  check(JSON.stringify(s) === JSON.stringify(['GET /api/ui/push/config', 'getRegistration']) && SECRET.every(n => count(s, n) === 0), '画面に入った時だけ設定取得1回と購読の読取（getRegistration）。許可要求・SW登録・購読の生成・POSTは0。購読が無いので状態確認も送らない');
  check(await bindingText() === '未登録' && !(await page.locator('#enable-push').isDisabled()) && await page.locator('#disable-push').isDisabled() && await messageText() === '', '購読なし：未登録・有効化は押せる・解除は押せない');
- check(await page.locator('#test-push,#deny-push,#mock-push-state').count() === 0 && !(await page.locator('#app').textContent()).includes('テスト通知'), 'テストボタン・模擬の拒否ボタン・模擬状態がない');
+ check(await page.locator('#test-push,#deny-push,#mock-push-state').count() === 0 && await page.locator('[data-push-test]').count() === 0, 'mockのテストボタン・模擬の拒否ボタン・模擬状態がない。購読のない端末には、端末別テストの操作も出ない（T40 PR-4：本物のテスト送信は登録済みの端末の行だけ）');
  m = sim.log.length;
  await page.locator('#notification-event').selectOption('public'); await page.waitForSelector('[data-notification-part]');
  const reads0 = notifyReads;
@@ -258,6 +260,165 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  check(count(since(m), 'unsubscribe') >= 1 && (await page.locator('#auth-status').textContent()).includes('セッションが終了') && await page.locator('#enable-push').count() === 0, '401：ログイン画面へ戻り、ブラウザー側の購読を残さない');
  await page.unroute('**/api/ui/push/current'); await login();
  lap('401');
+
+ // ================= 13b. 通知を受け取る端末（T40 PR-4）：一覧・個別解除・一括解除・端末別テスト =================
+ // 一覧・解除は実サーバー（合成DB）。「別の端末」は合成DBへ本人の行を足して作る（鍵は暗号文の複製で、一覧・解除では復号しない）。テスト送信APIだけは page.route で合成応答を返す
+ // （実のPushサービスへ送らないため。サーバー側の網羅は tests/Sem.Push.Checks）。画面の判定（押すたび新しい operationId・通信断と sending は同じ operationId・429／409／gone の固定語）を確かめる。
+ {
+  let dialogs = 0; const onDialog = d => { dialogs++; d.dismiss(); }; page.on('dialog', onDialog);
+  devNet.length = 0;
+  // 明示の窓待ち（429を避けるための意図した待ち）。画面に入るたびに約10件のAPIを呼ぶ。IP単位の上限は1分に60件なので、直近61秒の件数が余裕を超えるなら待つ。
+  const apiTimes = []; page.on('request', r => { try { if (new URL(r.url()).pathname.startsWith('/api/')) apiTimes.push(Date.now()); } catch { /* 無視 */ } });
+  const apiBudget = async (n = 20) => { for (;;) { const now = Date.now(), recent = apiTimes.filter(t => now - t < 61000); if (recent.length + n <= 45) return; await page.goto('about:blank'); await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
+  const enterScreen13 = async () => { await apiBudget(); await enterScreen(); };
+  await sleep(61500); // 13b より前の検査が使った上限の窓を空ける（ここから先の件数だけを数えるため）
+  const listCalls = () => devNet.filter(x => x.e === 'GET /api/ui/push/devices').length;
+  const devPosts = name => devNet.filter(x => x.e === 'POST /api/ui/push/devices/' + name);
+  const items = () => page.locator('[data-push-device]');
+  const waitItems = async n => { try { await page.waitForFunction(k => document.querySelectorAll('[data-push-device]').length === k, n); } catch (e) { console.log('診断(13b) 一覧の件数待ちが時間切れ 期待=' + n + ' 実際=' + await page.locator('[data-push-device]').count() + ' DB行=' + rows().length + ' 表示=' + String(await page.locator('#push-devices-message').textContent().catch(() => '(なし)')).replace(/\s+/g, ' ').slice(0, 120) + ' 一覧GET累計=' + devNet.filter(x => x.e === 'GET /api/ui/push/devices').length); throw e; } };
+  const other = stamp => { const b = sql.prepare('SELECT * FROM PushDevices WHERE SessionHash NOT LIKE \'synthetic-%\' ORDER BY rowid LIMIT 1').get(); const id = crypto.randomUUID(); const ep = FCM + 'other-' + crypto.randomBytes(8).toString('hex'); seen.add(ep); sql.prepare('INSERT INTO PushDevices (Id, UserId, Endpoint, P256dh, Auth, SessionHash, SecurityStamp) VALUES (?,?,?,?,?,?,?)').run(id, ME, ep, b.P256dh, b.Auth, 'synthetic-other-' + crypto.randomBytes(6).toString('hex'), stamp === undefined ? b.SecurityStamp : stamp); return id; };
+  const activeOther = () => items().filter({ hasNotText: 'このブラウザー' }).filter({ has: page.locator('.badge', { hasText: '通知を受け取れる状態' }) }).first();
+  const inactiveRow = () => items().filter({ has: page.locator('.badge', { hasText: 'このログインは終了しています' }) }).first();
+  const currentRow = () => items().filter({ hasText: 'このブラウザー' }).first();
+  const rowMsg = r => r.locator('[data-push-test-message]');
+  const waitRowMsg = (r, t) => r.locator('[data-push-test-message]', { hasText: t }).waitFor();
+  const devMsg = () => page.locator('#push-devices-message');
+  const waitDevMsg = t => page.waitForFunction(x => (document.querySelector('#push-devices-message')?.textContent || '').includes(x), t);
+  const idLeak = async label => { const html = await page.evaluate(() => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })); const hit = rows().map(r => r.Id).find(i => html.includes(i)); check(!hit, label + '：端末Idがdom・属性・URL・storageに出ない'); };
+  const replies = []; const sent = []; let delay = 0, onGone = null;
+  await page.route('**/api/ui/push/devices/test', async route => {
+   const b = JSON.parse(route.request().postData()); sent.push(b); sim.log.push('POST test');
+   if (delay) await sleep(delay);
+   const r = replies.shift();
+   if (r === 'abort') return route.abort();
+   if (r.deleteId) { try { const d = sql.prepare('DELETE FROM PushDevices WHERE Id = ?').run(r.deleteId); console.log('診断(13b) gone：検査側の削除 changes=' + d.changes); } catch (e) { console.log('診断(13b) gone：検査側の削除が失敗 ' + String(e && e.code) + ' ' + String(e && e.message).slice(0, 120)); throw e; } }
+   return route.fulfill({ status: r.status, contentType: 'application/json', body: JSON.stringify(r.body) });
+  });
+
+  // ---- 準備：このブラウザーを有効化し、別の端末を足す（有効・ログイン終了）----
+  await enterScreen13(); await page.click('#enable-push'); await waitBinding('登録済み');
+  const curId = rows()[0].Id, o1 = other(), o2 = other('synthetic-stale-stamp');
+  let g = listCalls(); m = sim.log.length; await enterScreen13(); await waitItems(3);
+  check(listCalls() - g === 1, '画面に入った時に端末一覧を1回だけ読む（GET /api/ui/push/devices）');
+  check(await currentRow().count() === 1 && await items().first().getAttribute('data-current') === 'true' && (await items().first().textContent()).includes('このブラウザー'), '「このブラウザー」の印が1件だけ付き、先頭に並ぶ');
+  check((await currentRow().textContent()).includes('Chrome・Edge・Android など') && /\d{4}\/\d{2}\/\d{2}/.test(await currentRow().textContent()) && (await activeOther().textContent()).includes('登録：不明') && (await inactiveRow().textContent()).includes('通知は届きません'), 'ブラウザーの種類の固定語・登録日時（記録が無ければ「不明」）・ログイン終了の行は通知が届かない旨');
+  check(!(await currentRow().locator('[data-push-test]').isDisabled()) && !(await activeOther().locator('[data-push-test]').isDisabled()) && await inactiveRow().locator('[data-push-test]').isDisabled(), 'テストボタンは有効な端末の行だけ押せる（ログイン終了の行は押せない）');
+  await residual('一覧表示後'); await idLeak('一覧表示後');
+  // ログイン後の画面の自動再取得は /api/ui/notifications を読む（公開側の /api/ui/events/public/notifications ではない）。
+  let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/notifications') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
+  g = listCalls(); await page.waitForTimeout(8600); page.off('request', onReq);
+  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（通知の読取は増える）で端末一覧は読み直さない');
+  check(count(since(m), 'update') === 0 && count(since(m), 'unsubscribe') === 0 && devPosts('test').length === 0 && sent.length === 0, '一覧を見ただけでは Service Worker の更新確認・テスト送信・購読の解除をしない');
+  lap('端末一覧');
+
+  // ---- テスト送信（個別）----
+  const press = async (row, label) => { await row.locator('[data-push-test]', { hasText: label || 'テスト通知を送る' }).click(); };
+  m = sim.log.length; replies.push({ status: 200, body: { result: 'accepted' } });
+  await press(activeOther()); await waitRowMsg(activeOther(), '送信を受け付けました'); s = since(m);
+  check(count(s, 'update') === 1 && inOrder(s, 'update', 'POST test') && sent.length === 1 && Object.keys(sent[0]).sort().join() === 'id,operationId' && /^[0-9a-f]{32}$/.test(sent[0].operationId) && sent[0].id === o1, '押すと Service Worker の更新確認（update）を1回してから、{operationId（32桁16進）, id} を1回送る');
+  const accepted = await rowMsg(activeOther()).textContent();
+  check(accepted.includes('テスト通知です') && accepted.includes('表示・到達は保証されません') && !/必ず|届きました|成功しました/.test(accepted), 'accepted は到達を保証しない固定語（出ない場合の案内つき）');
+  check(listCalls() === g + 1 && count(s, 'POST /api/ui/push/current/status') === 0, '結果の直後に一覧を1回だけ読み直す');
+  m = sim.log.length; replies.push({ status: 200, body: { result: 'accepted' } }); await press(activeOther()); await until(() => sent.length === 2, '2回目の送信');
+  check(sent[1].operationId !== sent[0].operationId && count(since(m), 'update') === 1, '押し直すたびに新しい operationId・更新確認も押すたびに1回');
+  // 通信断：同じ operationId で「結果を確認」
+  await waitRowMsg(activeOther(), '送信を受け付けました'); m = sim.log.length;
+  replies.push('abort'); await press(activeOther()); await waitRowMsg(activeOther(), '通信できず');
+  const abortedOp = sent[2].operationId; g = listCalls();
+  check(await activeOther().locator('[data-push-test]').textContent() === '結果を確認' && !(await activeOther().locator('[data-push-test]').isDisabled()), '通信断：結果不明の固定語・成功にしない・ボタンは「結果を確認」');
+  m = sim.log.length; replies.push({ status: 200, body: { result: 'accepted' } }); await press(activeOther(), '結果を確認'); await waitRowMsg(activeOther(), '送信を受け付けました');
+  check(sent[3].operationId === abortedOp && count(since(m), 'update') === 0 && await activeOther().locator('[data-push-test]').textContent() === 'テスト通知を送る', '「結果を確認」は同じ operationId で送り、更新確認は繰り返さない。確認できたらボタンは元に戻る');
+  // sending：自動で送り直さない・同じ operationId
+  replies.push({ status: 200, body: { result: 'sending' } }); await press(activeOther()); await waitRowMsg(activeOther(), '前回の送信の結果を確認できませんでした');
+  const sendOp = sent[4].operationId; g = listCalls(); await page.waitForTimeout(500);
+  check(sent.length === 5 && listCalls() === g && await activeOther().locator('[data-push-test]').textContent() === '結果を確認', 'sending：自動で送り直さず、ボタンは「結果を確認」');
+  replies.push({ status: 200, body: { result: 'accepted' } }); await press(activeOther(), '結果を確認'); await waitRowMsg(activeOther(), '送信を受け付けました');
+  check(sent[5].operationId === sendOp, 'sending の確認も同じ operationId');
+  // retry は新しい送信（次に押すと新しい operationId）
+  replies.push({ status: 200, body: { result: 'retry' } }); await press(activeOther()); await waitRowMsg(activeOther(), '一時的に受け付けませんでした');
+  check(await activeOther().locator('[data-push-test]').textContent() === 'テスト通知を送る', 'retry：時間をおいて押し直す案内・ボタンは「テスト通知を送る」のまま');
+  replies.push({ status: 200, body: { result: 'accepted' } }); await press(activeOther()); await waitRowMsg(activeOther(), '送信を受け付けました');
+  check(sent[7].operationId !== sent[6].operationId, 'retry の後に押すと新しい operationId');
+  // 固定語の表
+  const table = [
+   [{ status: 200, body: { result: 'failed' } }, '一度解除し、もう一度有効にしてください'],
+   [{ status: 200, body: { result: 'not-configured' } }, 'Push送信設定がありません'],
+   [{ status: 429, body: { error: 'x', code: 'cooldown' } }, '1分ほど待ってから'],
+   [{ status: 429, body: { error: 'x', code: 'throttled' } }, '回数が上限'],
+   [{ status: 409, body: { error: 'x', code: 'operationId' } }, 'もう一度「テスト通知を送る」を押してください'],
+   [{ status: 400, body: { error: 'x', code: 'id' } }, '画面を開き直して']
+  ];
+  for (const [reply, text] of table) { replies.push(reply); await press(activeOther()); await waitRowMsg(activeOther(), text); check(await activeOther().locator('[data-push-test]').textContent() === 'テスト通知を送る', '固定語：' + text); }
+  // 409 inactive / device：一覧を読み直す
+  g = listCalls(); replies.push({ status: 409, body: { error: 'x', code: 'inactive' } }); await press(activeOther()); await waitRowMsg(activeOther(), 'ログインは終了しているため');
+  await until(() => listCalls() > g, '409後の一覧');
+  check(await activeOther().locator('[data-push-test]').isEnabled(), '409 inactive の固定語を出し、一覧を読み直す（この行の状態は一覧の値に従う）');
+  // 押している間は無効・連打しても1回だけ
+  delay = 700; const n0 = sent.length; replies.push({ status: 200, body: { result: 'accepted' } });
+  await activeOther().locator('[data-push-test]').dblclick({ force: true }).catch(() => {});
+  check(await activeOther().locator('[data-push-test]').isDisabled(), '送信中はボタンが無効');
+  await waitRowMsg(activeOther(), '送信を受け付けました'); delay = 0;
+  check(sent.length === n0 + 1, '連打しても同じ行へは1回だけ送る');
+  // gone：一覧から消える
+  replies.push({ status: 200, body: { result: 'gone' }, deleteId: o1 }); await press(activeOther()); await waitItems(2);
+  check(!rows().some(r => r.Id === o1) && (await items().count()) === 2, 'gone：一覧から削除した端末の行が消える');
+  lap('端末別テスト');
+  // このブラウザー自身が gone：状態表示も読み直す
+  replies.push({ status: 200, body: { result: 'gone' }, deleteId: curId }); await press(currentRow()); await waitBinding('未登録（このブラウザーに購読が残っています）');
+  check((await items().count()) === 1 && await page.locator('#enable-push').isEnabled(), 'このブラウザー自身が gone：一覧と「この端末の通知」の状態表示も読み直す');
+  await page.click('#enable-push'); await waitBinding('登録済み'); await waitItems(2);
+  await page.unroute('**/api/ui/push/devices/test');
+  await sleep(300); const mine = readLimits.filter(x => x === '/api/ui/push/devices/test'); for (let i = readLimits.length - 1; i >= 0; i--) if (readLimits[i] === '/api/ui/push/devices/test') readLimits.splice(i, 1);
+  check(mine.length === 2, '読取429として数えられたのは、検査側が合成した429（cooldown・throttled）の2件だけ（実サーバーの429ではない）');
+  lap('gone');
+
+  // ---- 解除（個別・確認つき）----
+  other();
+  await page.reload(); await page.waitForSelector('#notification-event'); await waitItems(3);
+  check(await page.locator('[data-push-remove-confirm]').count() === 0 && devPosts('remove').length === 0, '（前提）解除は押すだけでは実行されない');
+  await activeOther().locator('[data-push-remove]').click();
+  check(await page.locator('[data-push-remove-confirm]').count() === 1 && (await activeOther().textContent()).includes('よろしいですか') && devPosts('remove').length === 0 && dialogs === 0, '「解除」は同じ行に確認（解除する／やめる）を出すだけ。通信なし・ブラウザー標準のダイアログなし');
+  await page.locator('[data-push-remove-cancel]').click();
+  check(await page.locator('[data-push-remove-confirm]').count() === 0 && devPosts('remove').length === 0 && rows().length === 3, '「やめる」では何も送らず行も残る');
+  await page.route('**/api/ui/push/devices/remove', route => route.abort());
+  await activeOther().locator('[data-push-remove]').click(); await page.locator('[data-push-remove-confirm]').click(); await waitDevMsg('確認できませんでした');
+  check(rows().length === 3 && (await items().count()) === 3 && !(await devMsg().textContent()).includes('解除しました'), '解除が通信断：成功にせず、一覧を読み直しても行は残る');
+  await page.unroute('**/api/ui/push/devices/remove');
+  m = sim.log.length; await activeOther().locator('[data-push-remove]').click(); await page.locator('[data-push-remove-confirm]').click(); await waitItems(2); await waitDevMsg('端末の通知を解除しました');
+  const rem1 = devPosts('remove').length;
+  check(JSON.stringify(Object.keys(JSON.parse(devPosts('remove').pop().body))) === '["id"]' && rows().length === 2 && count(since(m), 'unsubscribe') === 0, '別の端末の解除：{id} だけを送り、DBから消える。このブラウザーの購読は外さない');
+  // 一括（ほかの端末）
+  other(); other();
+  await page.reload(); await page.waitForSelector('#notification-event'); await waitItems(4);
+  await page.click('#push-remove-others');
+  check((await page.locator('#push-others-confirm').textContent()).includes('3件の端末') && devPosts('remove-others').length === 0, '「ほかの端末をすべて解除」は件数つきの確認を出すだけ');
+  await page.locator('[data-push-remove-others-cancel]').click(); check(devPosts('remove-others').length === 0 && rows().length === 4, '「やめる」では何も送らない');
+  m = sim.log.length; await page.click('#push-remove-others'); await page.locator('[data-push-remove-others-confirm]').click(); await waitItems(1); await waitDevMsg('3件の端末の通知を解除しました');
+  check(devPosts('remove-others').length === 1 && devPosts('remove-others')[0].body === '{}' && rows().length === 1 && rows()[0].SessionHash && count(since(m), 'unsubscribe') === 0 && sim.sub !== null && await page.locator('#push-remove-others').isDisabled(), '一括解除：本文は {}・このブラウザーの行と購読は残る・残りが無ければボタンは押せない');
+  // このブラウザーの行の解除：既存の解除（unregister→unsubscribe）へ
+  m = sim.log.length; await currentRow().locator('[data-push-remove]').click(); await page.locator('[data-push-remove-confirm]').click(); await waitBinding('未登録'); await waitItems(0);
+  s = since(m);
+  check(inOrder(s, 'POST /api/ui/push/current/unregister', 'unsubscribe') && devPosts('remove').length === rem1 && rows().length === 0 && sim.sub === null && (await page.locator('#push-devices-status').textContent()).includes('端末はありません'), 'このブラウザーの行の解除は既存の解除（unregister→unsubscribe）と同じ処理。0件は固定語');
+  lap('解除');
+
+  // ---- 読取の失敗・401 は区画の中だけ ----
+  await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '' }) : route.continue());
+  await enterScreen13();
+  check((await page.locator('#push-devices-status').textContent()).includes('読み込めませんでした') && await page.locator('#enable-push').isEnabled() && await bindingText() === '未登録' && await items().count() === 0, '一覧の読取失敗：区画の中だけで固定語。「この端末の通知」は壊れない');
+  await page.unroute('**/api/ui/push/devices');
+  await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ limit: 20, devices: [{ id: 'x', current: false, service: 'fcm', registeredAt: null, active: true }] }) }) : route.continue());
+  await enterScreen13();
+  check((await page.locator('#push-devices-status').textContent()).includes('読み込めませんでした') && await items().count() === 0, '一覧の形が不正（id が不正）：表示せず固定語');
+  await page.unroute('**/api/ui/push/devices');
+  await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 401, body: '' }) : route.continue());
+  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/notifications/manage'); await page.waitForSelector('#login-form');
+  check((await page.locator('#auth-status').textContent()).includes('セッションが終了') && await page.locator('#push-devices').count() === 0, '一覧の読取が401：ログイン画面へ戻る');
+  await page.unroute('**/api/ui/push/devices'); await login();
+  await residual('端末管理後'); await idLeak('端末管理後');
+  check(dialogs === 0 && !logs.some(l => [...seen].some(x => l.includes(x))), '全体：ブラウザー標準のダイアログ・consoleへの秘密値の出力なし');
+  page.off('dialog', onDialog);
+  lap('端末管理（T40 PR-4）');
+ }
 
  // ================= 14. 設定が無い・不正な環境：有効にできない（許可要求へ進まない） =================
  for (const [label, value] of [['VAPID公開鍵が未設定', ''], ['VAPID公開鍵が不正（P-256の点ではない）', 'AAAA']]) {

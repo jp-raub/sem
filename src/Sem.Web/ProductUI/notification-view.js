@@ -2,7 +2,7 @@
 // 通知管理の表示と、この端末（現在のブラウザー）のPush購読の操作（WP24 PR④）。本人の開始通知（パートごとON/OFF）の保存は saveStart（WP24 PR⑤）、管理者のイベント別ルール（開催通知・準備通知）の保存は saveRule（WP25 PR⑦）だけが行う。
 // 許可要求（Notification.requestPermission）・Service Worker登録・購読の生成（pushManager.subscribe）は「このブラウザーの通知を有効にする」を押した処理（enable）だけが呼ぶ。
 // 画面を開く・イベント選択・7.5秒の自動再取得・ログインでは呼ばない（購読の「読取」だけ、画面に入った時と操作直後に1回：getRegistration→getSubscription→購読があればPOST status）。
-// 状態はこのスクリプトのメモリだけ（localStorage等・console・DOMへ endpoint／鍵を残さない）。テストボタンはない。Push送信はサーバー側（WP25）で、端末登録とサーバーの送信設定がある場合だけ行われ、到達は保証されない。
+// 状態はこのスクリプトのメモリだけ（localStorage等・console・DOMへ endpoint／鍵を残さない）。端末別テストは押した端末へ固定のテスト通知をサーバーが1回送るだけ（T40 PR-4）。Push送信はサーバー側（WP25）で、端末登録とサーバーの送信設定がある場合だけ行われ、到達は保証されない。
 window.SemNotificationView=(()=>{
  const keys=(v,s)=>v&&Object.keys(v).sort().join(',')===s;
  const id=v=>typeof v==='string'&&v.length>0&&v.length<=128;
@@ -27,7 +27,8 @@ window.SemNotificationView=(()=>{
   subscribe:'このブラウザーの通知登録に失敗しました。ブラウザーの通知設定と通信状態を確認してから、もう一度お試しください。',
   browser:'サーバー側の登録は解除しましたが、ブラウザー側の解除を確認できませんでした。もう一度押してください。'
  };
- const st={saving:new Set(),prefDraft:null,prefSaved:null,prefMsg:'',startMsg:null,ruleMsg:null,ruleSaved:new Map(),actor:null,ctx:null,epoch:0,shown:false,busy:false,holds:false,cfg:null,local:null,bound:null,checking:true,msg:''};
+ const newDev=()=>({state:'loading',list:[],limit:0,msg:'',confirm:null,busy:false,focus:null,tests:new Map()});
+ const st={dev:newDev(),saving:new Set(),prefDraft:null,prefSaved:null,prefMsg:'',startMsg:null,ruleMsg:null,ruleSaved:new Map(),actor:null,ctx:null,epoch:0,shown:false,busy:false,holds:false,cfg:null,local:null,bound:null,checking:true,msg:''};
  let cleanup=Promise.resolve();
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  const swOk=()=>{try{return isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window;}catch{return false;}};
@@ -134,7 +135,7 @@ window.SemNotificationView=(()=>{
   st.busy=false;
   if(expired){if(e===st.epoch)st.ctx?.unauthorized();return;}
   if(e!==st.epoch)return;
-  st.msg=msg;paint();await readState(true);
+  st.msg=msg;paint();await readState(true);await loadDevices();
  }
  // 「解除」：登録API（unregister）→ ブラウザー側の unsubscribe。結果不明のときはブラウザー側の購読を残して再実行できるようにする。
  async function disable(){
@@ -155,7 +156,165 @@ window.SemNotificationView=(()=>{
   st.busy=false;
   if(expired){if(e===st.epoch)st.ctx?.unauthorized();return;}
   if(e!==st.epoch)return;
-  st.msg=msg;paint();await readState(true);
+  st.msg=msg;paint();await readState(true);await loadDevices();
+ }
+ // ---- 通知を受け取る端末（T40 PR-4）。一覧 GET /api/ui/push/devices・個別解除 POST …/devices/remove・他端末の一括解除 POST …/devices/remove-others・端末別テスト送信 POST …/devices/test。
+ // 一覧の読取は区画を表示したときと、解除・テストの直後だけ（7.5秒の自動再取得・Push推奨の案内からは呼ばない）。応答に endpoint・鍵・SessionHash は無い。表示は textContent だけで、端末Idは関数の変数だけに持ちDOM属性へ出さない。
+ // 解除・テストの結果は固定語で出し、成功と確認できないもの（通信断・結果不明）を成功にしない。テスト送信はサーバーが固定のテスト文をこの端末へ1回送るだけで、ローカルで通知は作らない。到達・表示は保証しない。
+ const DEV_SERVICE={fcm:'Chrome・Edge・Android など',mozilla:'Firefox',apple:'Safari（iPhone・iPad・Mac）',unknown:'不明'};
+ const DEV_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ const DEV_MSG={
+  loading:'端末の一覧を読み込んでいます。',
+  empty:'通知を受け取る端末はありません。',
+  loadFailed:'端末の一覧を読み込めませんでした。時間をおいて、もう一度お試しください。',
+  removed:'端末の通知を解除しました。',
+  removeUnknown:'通信できず、解除できたかを確認できませんでした。一覧を確認してから、必要ならもう一度操作してください。',
+  removeFailed:'解除できませんでした。時間をおいて、もう一度お試しください。',
+  throttled:'操作が多すぎます。しばらく待ってからお試しください。',
+  none:'解除する端末はありません。'
+ };
+ const TEST_MSG={
+  accepted:'送信を受け付けました。この端末に「テスト通知です」と表示されるか確認してください。「SEMからの通知があります」と表示された場合も受信できています（その端末の通知の仕組みが古い版のため）。何も出ない場合は、端末の通知設定を確認してください。表示・到達は保証されません。',
+  gone:'この端末の登録は無効になったため、一覧から削除しました。',
+  retry:'Pushサービスが一時的に受け付けませんでした。時間をおいて、もう一度お試しください。',
+  failed:'この端末へは送れませんでした。その端末で通知を一度解除し、もう一度有効にしてください。',
+  'not-configured':'サーバーのPush送信設定がありません。管理者に連絡してください（送信していません）。',
+  sending:'前回の送信の結果を確認できませんでした。「結果を確認」を押すと、同じ送信の結果を確認します（自動では送り直しません）。',
+  unknown:'通信できず、送信できたかを確認できませんでした。「結果を確認」を押すと、同じ送信の結果を確認します（二重には送りません）。',
+  badRequest:'送信できませんでした。画面を開き直して、もう一度お試しください。',
+  device:'この端末は一覧に見つかりません。一覧を更新しました。',
+  inactive:'この端末のログインは終了しているため、通知は届きません（送信していません）。',
+  operation:'前の送信の記録と重なったため送っていません。もう一度「テスト通知を送る」を押してください。',
+  cooldown:'同じ端末へは、1分ほど待ってからお試しください（送信していません）。',
+  throttled:'テスト送信の回数が上限に達しました。しばらく待ってからお試しください（送信していません）。'
+ };
+ const TEST_RESULT=new Set(['accepted','gone','retry','failed','not-configured','sending']);
+ const newOp=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');
+ function devicesOf(j){
+  if(!keys(j,'devices,limit')||!Number.isInteger(j.limit)||j.limit<1||j.limit>100||!Array.isArray(j.devices)||j.devices.length>j.limit)return null;
+  const ids=new Set();
+  for(const x of j.devices){
+   if(!keys(x,'active,current,id,registeredAt,service')||typeof x.id!=='string'||!DEV_ID.test(x.id)||ids.has(x.id)||typeof x.active!=='boolean'||typeof x.current!=='boolean'||!Object.hasOwn(DEV_SERVICE,x.service)||!(x.registeredAt===null||typeof x.registeredAt==='string'&&x.registeredAt.length<=40&&Number.isFinite(Date.parse(x.registeredAt))))return null;
+   ids.add(x.id);
+  }
+  return j.devices.filter(x=>x.current).length<=1?{list:j.devices.map(x=>({id:x.id,current:x.current,service:x.service,registeredAt:x.registeredAt,active:x.active})),limit:j.limit}:null;
+ }
+ async function loadDevices(){
+  const e=st.epoch,d=st.dev;
+  if(d.state!=='ok'){d.state='loading';paintDevices();}
+  let r;
+  try{
+   const res=await fetch('/api/ui/push/devices',{cache:'no-store',credentials:'same-origin'});
+   if(res.status===401)r={status:401};
+   else{let j=null;try{const t=await res.text();if(res.ok&&t.length<=16384)j=JSON.parse(t);}catch{j=null;}r={status:res.status,json:j};}
+  }catch{r={status:0};}
+  if(e!==st.epoch)return;
+  if(r.status===401){st.ctx?.unauthorized();return;}
+  const v=r.status===200?devicesOf(r.json):null;
+  if(v){d.state='ok';d.list=v.list;d.limit=v.limit;for(const k of [...d.tests.keys()])if(!v.list.some(x=>x.id===k))d.tests.delete(k);}
+  else{d.state='error';d.list=[];}
+  paintDevices();
+ }
+ const setDevMsg=t=>{st.dev.msg=t||'';const m=document.querySelector('#push-devices-message');if(m){m.textContent=st.dev.msg;m.hidden=!st.dev.msg;}};
+ // 古い Service Worker が残る端末向け（Q71＝B）：テストを新しく押したときだけ、送信の前に Service Worker の更新確認を1回（失敗・遅延しても送信は止めない）。
+ async function refreshWorker(){
+  if(!swOk())return;
+  try{
+   const {reg}=await Promise.race([localRead(),sleep(3000).then(()=>({reg:null}))]);
+   if(reg&&typeof reg.update==='function')await Promise.race([reg.update(),sleep(3000)]);
+  }catch{/* 更新確認の失敗では送信を止めない */}
+ }
+ async function removeOne(x){
+  const d=st.dev;if(d.busy||st.busy)return;
+  const e=st.epoch;d.busy=true;d.confirm=null;setDevMsg('');paintDevices();
+  let msg='';
+  if(x.current&&st.local===true){
+   // このブラウザーの行は、既存の「解除」（unregister→unsubscribe）と同じ処理へ渡す。
+   d.busy=false;await disable();
+   if(e!==st.epoch)return;
+   setDevMsg(st.msg);return;
+  }else{
+   const r=await api('/api/ui/push/devices/remove',{id:x.id});
+   if(e!==st.epoch)return;
+   if(r.status===401){st.ctx?.unauthorized();return;}
+   msg=r.status===200&&keys(r.json,'state')&&r.json.state==='unbound'?DEV_MSG.removed:r.status===429?DEV_MSG.throttled:r.status===400?DEV_MSG.removeFailed:DEV_MSG.removeUnknown;
+   if(x.current){await readState(true);if(e!==st.epoch)return;}
+  }
+  d.busy=false;setDevMsg(msg);await loadDevices();
+ }
+ async function removeOthers(){
+  const d=st.dev;if(d.busy||st.busy)return;
+  const e=st.epoch;d.busy=true;d.confirm=null;setDevMsg('');paintDevices();
+  const r=await api('/api/ui/push/devices/remove-others',{});
+  if(e!==st.epoch)return;
+  if(r.status===401){st.ctx?.unauthorized();return;}
+  const ok=r.status===200&&keys(r.json,'removed')&&Number.isInteger(r.json.removed)&&r.json.removed>=0&&r.json.removed<=100;
+  d.busy=false;
+  setDevMsg(ok?(r.json.removed===0?DEV_MSG.none:r.json.removed+'件の端末の通知を解除しました。'):r.status===429?DEV_MSG.throttled:r.status===400?DEV_MSG.removeFailed:DEV_MSG.removeUnknown);
+  await loadDevices();
+ }
+ // テスト送信：押すたびに新しい operationId。通信断・結果不明（sending）だけ同じ operationId で「結果を確認」できる。retry は送信を試みた結果なので、次に押すと新しい送信になる。
+ async function runTest(x){
+  const d=st.dev,prev=d.tests.get(x.id)||{};
+  if(d.busy||prev.busy||!x.active)return;
+  const e=st.epoch,resume=prev.pending===true&&typeof prev.op==='string',t={op:resume?prev.op:newOp(),busy:true,pending:false,msg:''};
+  d.tests.set(x.id,t);paintDevices();
+  if(!resume){await refreshWorker();if(e!==st.epoch)return;}
+  const r=await api('/api/ui/push/devices/test',{operationId:t.op,id:x.id});
+  if(e!==st.epoch)return;
+  if(r.status===401){st.ctx?.unauthorized();return;}
+  t.busy=false;
+  let reload=true,gone=false;
+  const code=r.json&&typeof r.json.code==='string'?r.json.code:'';
+  if(r.status===200&&keys(r.json,'result')&&TEST_RESULT.has(r.json.result)){t.msg=TEST_MSG[r.json.result];if(r.json.result==='sending'){t.pending=true;reload=false;}gone=r.json.result==='gone';}
+  else if(r.status===400)t.msg=TEST_MSG.badRequest;
+  else if(r.status===409)t.msg=code==='inactive'?TEST_MSG.inactive:code==='operationId'?TEST_MSG.operation:TEST_MSG.device;
+  else if(r.status===429)t.msg=code==='cooldown'?TEST_MSG.cooldown:TEST_MSG.throttled;
+  else{t.msg=TEST_MSG.unknown;t.pending=true;reload=false;}
+  paintDevices();
+  if(reload){await loadDevices();if(e!==st.epoch)return;if(gone&&x.current)await readState(true);}
+ }
+ function paintDevices(){
+  const root=document.querySelector('#push-devices');if(!root)return;
+  const d=st.dev,ul=root.querySelector('#push-device-list'),stat=root.querySelector('#push-devices-status');
+  const mk=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n;};
+  const btn=(txt,attr,off,fn)=>{const b=mk('button',txt);b.type='button';b.setAttribute(attr,'');b.disabled=!!off;b.onclick=fn;return b;};
+  const note=d.state==='loading'?DEV_MSG.loading:d.state==='error'?DEV_MSG.loadFailed:d.list.length?'':DEV_MSG.empty;
+  stat.textContent=note;stat.hidden=!note;
+  ul.replaceChildren();
+  let focus=null;
+  for(const x of d.list){
+   const li=mk('li');li.setAttribute('data-push-device','');if(x.current)li.setAttribute('data-current','true');
+   const head=mk('p');
+   if(x.current)head.append(mk('strong','このブラウザー'),' ');
+   head.append(DEV_SERVICE[x.service]+' / 登録：'+(x.registeredAt?st.ctx.dateText(x.registeredAt):'不明')+' / ');
+   head.append(mk('span',x.active?'通知を受け取れる状態':'このログインは終了しています（通知は届きません）','badge'));
+   li.append(head);
+   const t=d.tests.get(x.id)||{},off=d.busy||st.busy;
+   const row=mk('div','','actions');
+   if(d.confirm?.kind==='one'&&d.confirm.id===x.id){
+    row.append(mk('span',x.current?'このブラウザーの通知を解除します。よろしいですか。':'この端末の通知を解除します。その端末でもう一度有効にすれば、再び受け取れます。よろしいですか。','tiny muted'));
+    const ok=btn('解除する','data-push-remove-confirm',off,()=>removeOne(x)),no=btn('やめる','data-push-remove-cancel',false,()=>{d.confirm=null;paintDevices();});
+    row.append(ok,no);if(d.focus==='cancel')focus=no;
+   }else{
+    row.append(btn(t.pending?'結果を確認':'テスト通知を送る','data-push-test',!x.active||off||t.busy,()=>runTest(x)));
+    row.append(btn('解除','data-push-remove',off||t.busy,()=>{d.confirm={kind:'one',id:x.id};d.focus='cancel';paintDevices();}));
+   }
+   li.append(row);
+   if(t.busy)li.append(mk('p',t.pending?'同じ送信の結果を確認しています。':'送信しています。','tiny muted'));
+   else if(t.msg){const p=mk('p',t.msg,'tiny muted');p.setAttribute('role','status');p.setAttribute('data-push-test-message','');li.append(p);}
+   ul.append(li);
+  }
+  const others=d.list.filter(x=>!x.current).length,box=root.querySelector('#push-others-confirm'),ob=root.querySelector('#push-remove-others');
+  ob.disabled=d.busy||st.busy||d.state!=='ok'||!others;ob.onclick=()=>{d.confirm={kind:'others'};d.focus='cancel';paintDevices();};
+  box.replaceChildren();box.hidden=!(d.confirm?.kind==='others'&&others);
+  if(!box.hidden){
+   box.append(mk('span',others+'件の端末の通知を解除します。このブラウザーは解除しません。よろしいですか。','tiny muted'));
+   const ok=btn('解除する','data-push-remove-others-confirm',d.busy||st.busy,removeOthers),no=btn('やめる','data-push-remove-others-cancel',false,()=>{d.confirm=null;paintDevices();});
+   box.append(ok,no);if(d.focus==='cancel')focus=no;
+  }
+  const m=root.querySelector('#push-devices-message');m.textContent=d.msg;m.hidden=!d.msg;
+  if(focus){d.focus=null;focus.focus();}
  }
  // ---- 本人のイベント別開始通知（WP24 PR⑤）。POST /api/ui/events/{id}/notifications/starts/{rowId} {enabled}。表示は既存の通知読取（parts[].enabled）を使い、新しいGETは増やさない。 ----
  const START_MSG={
@@ -222,11 +381,11 @@ window.SemNotificationView=(()=>{
  }
 
  function bindPush(v,ctx){
-  if(st.actor!==v.actorId){st.epoch++;st.actor=v.actorId;st.shown=false;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
+  if(st.actor!==v.actorId){st.epoch++;st.actor=v.actorId;st.shown=false;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';st.dev=newDev();}
   st.ctx=ctx;
   document.querySelector('#enable-push').onclick=enable;document.querySelector('#disable-push').onclick=disable;
-  paint();
-  if(!st.shown){st.shown=true;st.checking=true;paint();enter();}
+  paint();paintDevices();
+  if(!st.shown){st.shown=true;st.checking=true;paint();enter();loadDevices();}
  }
  // ---- 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）と任意通知メールの受け取り（T58 PR-2 画面。オプトイン＝チェックで受け取る）。POST /api/ui/notification-preferences {expectedVersion,manualPushOptedOut,dailyDigestOptedOut,manualMail}。表示は既存の通知読取（manualPush／dailyDigest）を使い、新しいGETは増やさない。
  // 画面の「受け取る」は optedOut の反対。保存するまで下書き（st.prefDraft）として保持し、失敗しても下書きは消さない。日次ダイジェストは受信対象（dailyDigest が null でない管理者）だけに表示する。受信箱への配信は影響を受けない。 ----
@@ -280,7 +439,7 @@ window.SemNotificationView=(()=>{
   paintPref(v);
  }
  // 通知画面を離れたら、次に入ったときに読取し直す（定期再取得・イベント選択・フォーカス復帰では読み直さない）。進行中の操作の結果は画面へ適用しない。
- function leave(){st.prefDraft=null;st.prefSaved=null;st.prefMsg='';st.ruleSaved.clear();st.ruleMsg=null;st.epoch++;st.shown=false;st.ctx=null;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';}
+ function leave(){st.prefDraft=null;st.prefSaved=null;st.prefMsg='';st.ruleSaved.clear();st.ruleMsg=null;st.epoch++;st.shown=false;st.ctx=null;st.cfg=null;st.local=null;st.bound=null;st.checking=true;st.msg='';st.dev=newDev();}
  // ログアウト：サーバーのログアウトの前にブラウザー側の購読を解除する（2秒で打ち切り、失敗しても続行）。自動で再購読しない。
  async function signOut(){
   let timer;
@@ -297,7 +456,7 @@ window.SemNotificationView=(()=>{
  function permission(){try{const supported=isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&typeof Notification!=='undefined';const p=typeof Notification==='undefined'?'unsupported':Notification.permission;return{supported,state:['granted','denied','default'].includes(p)?p:'unsupported'};}catch{return{supported:false,state:'unsupported'};}}
  function render(v,ctx){const {app,esc,dateText,select}=ctx,device=permission(),value=v.selected,pv=prefView(v);
  if(value)for(const r of value.rules){const o=st.ruleSaved.get(value.id+'/'+r.kind);if(o&&o.version>r.version)Object.assign(r,o);}
- app.innerHTML=`<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / この端末の通知設定</div><section class="panel notification-device" id="push-device"><h1>通知管理</h1><h2>通知許可設定</h2><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details open><summary>スマートフォンでの利用</summary><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p></section></div><section class="panel" id="notification-preferences"><h2>通知の受け取り設定</h2><p class="tiny muted">本人の設定です。チェックを外した通知は、あなたへは送られません。メッセージボックス（受信箱）への配信には影響しません。</p><label class="inline"><input type="checkbox" id="pref-manual-push" ${pv.push?'':'checked'} ${st.saving.has('pref')?'disabled':''}><span>管理者からの任意通知をPushで受け取る</span></label><label class="inline"><input type="checkbox" id="pref-manual-mail" ${pv.mail?'checked':''} ${st.saving.has('pref')?'disabled':''}><span>管理者からの任意通知をメールでも受け取る</span></label><p class="tiny muted">メールは、あなたが選んだ場合だけ届きます（初期はオフ）。管理者がメールを選んで送ったお知らせだけが対象で、開催・曲準備・曲開始のメール設定とは別です。</p>${v.dailyDigest?`<label class="inline"><input type="checkbox" id="pref-daily-digest" ${pv.digest?'':'checked'} ${st.saving.has('pref')?'disabled':''}><span>日次ダイジェスト（管理者向けのメール）を受け取る</span></label>`:''}<div class="actions"><button id="save-notification-preferences" class="primary" ${pv.draft&&!st.saving.has('pref')?'':'disabled'}>保存</button></div><p id="pref-state" class="tiny muted" role="status" aria-live="polite" ${pv.draft?'':'hidden'}>${pv.draft?'未保存の変更があります。「保存」を押すまで反映されません。':''}</p><p id="pref-message" class="tiny muted" role="status" aria-live="polite" ${st.prefMsg?'':'hidden'}>${esc(st.prefMsg)}</p><p class="tiny muted">保存しても、Pushの到達やメールの送信を保証するものではありません。メールは送信設定がある場合だけ送られます。</p></section><section class="panel notification-definitions" data-actor="${esc(v.actorId)}"><h2>通知事項の定義</h2><p class="tiny muted">通知許可はこの端末の設定、通知事項はイベント管理者が定義する内容です。既存メール通知は置き換えません。</p><ul><li>開催通知：開場日時があれば開場、なければ開始の120分前</li><li>準備通知：直前パートの実開始時。直前パートがない場合は準備開始の10分前</li><li>管理者からの任意通知：参加登録者のメッセージボックスへ</li></ul><h2>本人のイベント別開始通知</h2><p>閲覧できる曲・進行・開場の実開始を知らせる本人設定です。参加登録や端末の通知許可とは別で、既定はOFFです。ONにした後の実開始から、通知を送ります（過去の開始は送りません）。</p><label>イベント<select id="notification-event"><option value="">イベントを選択</option>${v.events.map(e=>`<option value="${esc(e.id)}" ${value?.id===e.id?'selected':''}>${esc(e.title)}</option>`).join('')}</select></label>${v.events.length?'':'<p id="notification-empty">閲覧できるイベントはありません。</p>'}<div id="notification-selection">${value?`<article class="notification-event-definition"><h3>${esc(value.title)}</h3>${value.rules.map(r=>`<p data-notification-rule="${r.kind}"><strong>${r.kind==='OpeningReminder'?'開催通知':'曲準備通知'}</strong> <span class="badge">${ruleBadge(r)}</span>${value.canManage?` <label class="inline"><input type="checkbox" data-rule-event="${esc(value.id)}" data-rule-kind="${r.kind}" ${r.enabled?'checked':''} ${st.saving.has('rule/'+value.id+'/'+r.kind)?'disabled':''}><span>${RULE_NAME[r.kind]}をONにする</span></label>`:''}</p>`).join('')}<p class="tiny muted">上は保存済み管理ルールの有効状態です。配信・予約の稼働確認ではありません。</p>${value.canManage?`<p id="rule-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.ruleMsg?.eventId===value.id?'':'hidden'}>${st.ruleMsg?.eventId===value.id?esc(st.ruleMsg.text):''}</p><p class="tiny muted" id="rule-notification-note">チェックを切り替えると、このイベントのルールとして保存します（保存中は操作できません）。ONにした時点以降の予定だけが対象で、過去の予定は送りません。Push通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけ送られます。到達は保証されません。</p>`:''}<h3>本人の開始通知</h3>${value.parts.map(p=>`<label class="inline" data-notification-part="${esc(p.id)}"><input type="checkbox" data-start-event="${esc(value.id)}" data-start-part="${esc(p.id)}" ${p.enabled?'checked':''} ${st.saving.has(value.id+'/'+p.id)?'disabled':''}><span>${esc(p.title)} <small>${esc(dateText(p.start))}（予定） / ${p.enabled?'ON':'OFF'}</small></span></label>`).join('')||'<p>開始通知の対象パートはありません。</p>'}<p id="start-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.startMsg?.eventId===value.id?'':'hidden'}>${st.startMsg?.eventId===value.id?esc(st.startMsg.text):''}</p><p class="tiny muted">チェックを切り替えると、本人の設定として保存します（保存中は操作できません）。ONにした後の実開始から、通知を送ります（過去の開始は送りません）。実開始の記録から5分以内に、端末の登録とサーバーの送信設定がある場合だけPush通知を送ります。保存は送信を意味せず、到達は保証されません。予定時刻の表示は実開始・送信実績ではありません。</p></article>`:'<p>イベントを選択すると本人の保存済み設定を表示します。</p>'}</div></section>`;
+ app.innerHTML=`<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / この端末の通知設定</div><section class="panel notification-device" id="push-device"><h1>通知管理</h1><h2>通知許可設定</h2><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details open><summary>スマートフォンでの利用</summary><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p><section id="push-devices"><h2>通知を受け取る端末</h2><p class="tiny muted">このアカウントで通知を有効にした端末です（最大20件）。端末の名前は表示できません。表示できるのは、登録した時刻・ブラウザーなどの種類・通知を受け取れる状態だけです。</p><p id="push-devices-status" class="tiny muted" role="status" aria-live="polite" hidden></p><ul id="push-device-list"></ul><div class="actions"><button id="push-remove-others" type="button" disabled>ほかの端末をすべて解除</button></div><div id="push-others-confirm" class="actions" role="group" aria-label="ほかの端末の解除の確認" hidden></div><p id="push-devices-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「テスト通知を送る」は、選んだ端末へ固定のテスト通知を1回だけ送ります。この端末に「テスト通知です」と表示されれば成功です。「SEMからの通知があります」と表示された場合も受信できています（その端末の通知の仕組みが古い版のためで、SEMを開き直すと新しくなります）。表示・到達は保証されません。ログアウトせずに使わなくなった端末も表示されることがあります。</p></section></section></div><section class="panel" id="notification-preferences"><h2>通知の受け取り設定</h2><p class="tiny muted">本人の設定です。チェックを外した通知は、あなたへは送られません。メッセージボックス（受信箱）への配信には影響しません。</p><label class="inline"><input type="checkbox" id="pref-manual-push" ${pv.push?'':'checked'} ${st.saving.has('pref')?'disabled':''}><span>管理者からの任意通知をPushで受け取る</span></label><label class="inline"><input type="checkbox" id="pref-manual-mail" ${pv.mail?'checked':''} ${st.saving.has('pref')?'disabled':''}><span>管理者からの任意通知をメールでも受け取る</span></label><p class="tiny muted">メールは、あなたが選んだ場合だけ届きます（初期はオフ）。管理者がメールを選んで送ったお知らせだけが対象で、開催・曲準備・曲開始のメール設定とは別です。</p>${v.dailyDigest?`<label class="inline"><input type="checkbox" id="pref-daily-digest" ${pv.digest?'':'checked'} ${st.saving.has('pref')?'disabled':''}><span>日次ダイジェスト（管理者向けのメール）を受け取る</span></label>`:''}<div class="actions"><button id="save-notification-preferences" class="primary" ${pv.draft&&!st.saving.has('pref')?'':'disabled'}>保存</button></div><p id="pref-state" class="tiny muted" role="status" aria-live="polite" ${pv.draft?'':'hidden'}>${pv.draft?'未保存の変更があります。「保存」を押すまで反映されません。':''}</p><p id="pref-message" class="tiny muted" role="status" aria-live="polite" ${st.prefMsg?'':'hidden'}>${esc(st.prefMsg)}</p><p class="tiny muted">保存しても、Pushの到達やメールの送信を保証するものではありません。メールは送信設定がある場合だけ送られます。</p></section><section class="panel notification-definitions" data-actor="${esc(v.actorId)}"><h2>通知事項の定義</h2><p class="tiny muted">通知許可はこの端末の設定、通知事項はイベント管理者が定義する内容です。既存メール通知は置き換えません。</p><ul><li>開催通知：開場日時があれば開場、なければ開始の120分前</li><li>準備通知：直前パートの実開始時。直前パートがない場合は準備開始の10分前</li><li>管理者からの任意通知：参加登録者のメッセージボックスへ</li></ul><h2>本人のイベント別開始通知</h2><p>閲覧できる曲・進行・開場の実開始を知らせる本人設定です。参加登録や端末の通知許可とは別で、既定はOFFです。ONにした後の実開始から、通知を送ります（過去の開始は送りません）。</p><label>イベント<select id="notification-event"><option value="">イベントを選択</option>${v.events.map(e=>`<option value="${esc(e.id)}" ${value?.id===e.id?'selected':''}>${esc(e.title)}</option>`).join('')}</select></label>${v.events.length?'':'<p id="notification-empty">閲覧できるイベントはありません。</p>'}<div id="notification-selection">${value?`<article class="notification-event-definition"><h3>${esc(value.title)}</h3>${value.rules.map(r=>`<p data-notification-rule="${r.kind}"><strong>${r.kind==='OpeningReminder'?'開催通知':'曲準備通知'}</strong> <span class="badge">${ruleBadge(r)}</span>${value.canManage?` <label class="inline"><input type="checkbox" data-rule-event="${esc(value.id)}" data-rule-kind="${r.kind}" ${r.enabled?'checked':''} ${st.saving.has('rule/'+value.id+'/'+r.kind)?'disabled':''}><span>${RULE_NAME[r.kind]}をONにする</span></label>`:''}</p>`).join('')}<p class="tiny muted">上は保存済み管理ルールの有効状態です。配信・予約の稼働確認ではありません。</p>${value.canManage?`<p id="rule-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.ruleMsg?.eventId===value.id?'':'hidden'}>${st.ruleMsg?.eventId===value.id?esc(st.ruleMsg.text):''}</p><p class="tiny muted" id="rule-notification-note">チェックを切り替えると、このイベントのルールとして保存します（保存中は操作できません）。ONにした時点以降の予定だけが対象で、過去の予定は送りません。Push通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけ送られます。到達は保証されません。</p>`:''}<h3>本人の開始通知</h3>${value.parts.map(p=>`<label class="inline" data-notification-part="${esc(p.id)}"><input type="checkbox" data-start-event="${esc(value.id)}" data-start-part="${esc(p.id)}" ${p.enabled?'checked':''} ${st.saving.has(value.id+'/'+p.id)?'disabled':''}><span>${esc(p.title)} <small>${esc(dateText(p.start))}（予定） / ${p.enabled?'ON':'OFF'}</small></span></label>`).join('')||'<p>開始通知の対象パートはありません。</p>'}<p id="start-notification-message" class="tiny muted" role="status" aria-live="polite" ${st.startMsg?.eventId===value.id?'':'hidden'}>${st.startMsg?.eventId===value.id?esc(st.startMsg.text):''}</p><p class="tiny muted">チェックを切り替えると、本人の設定として保存します（保存中は操作できません）。ONにした後の実開始から、通知を送ります（過去の開始は送りません）。実開始の記録から5分以内に、端末の登録とサーバーの送信設定がある場合だけPush通知を送ります。保存は送信を意味せず、到達は保証されません。予定時刻の表示は実開始・送信実績ではありません。</p></article>`:'<p>イベントを選択すると本人の保存済み設定を表示します。</p>'}</div></section>`;
  app.querySelector('#notification-event').onchange=e=>select(e.target.value||null);
  const box=app.querySelector('#notification-selection');if(box)box.onchange=e=>{const i=e.target;if(i?.matches?.('input[data-start-part]'))saveStart(i,value?.parts.find(p=>p.id===i.dataset.startPart),ctx);else if(i?.matches?.('input[data-rule-kind]')&&value?.canManage)saveRule(i,value.rules.find(r=>r.kind===i.dataset.ruleKind),ctx);};
  const pr=app.querySelector('#notification-preferences');pr.onchange=()=>editPref(v);pr.querySelector('#save-notification-preferences').onclick=()=>savePref(v,ctx);

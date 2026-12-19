@@ -397,7 +397,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 実Pushサービス（FCM等）へは接続しない（ブラウザーのPush APIは差し替えで数え、外部通信0を検査する）。VAPID公開鍵は実行ごとに検査側で合成して環境変数で渡し、固定鍵を持たない。
         stage = self.job_progress.split("      - name: Push許可UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_PUSH: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: 6\n')  # T40 PR-4：端末管理（13b）は意図した窓待ち（約1分＋入室ごと）を含むため3分→6分
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertNotIn('SEM_PUSH_VAPID_PUBLIC_KEY', self.job)
