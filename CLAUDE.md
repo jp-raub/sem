@@ -36,7 +36,7 @@
 - **出力は末尾だけ**：検証・ビルドは `set -o pipefail; <コマンド> 2>&1 | tail -n 80`（終了コードを失わない）。全接続回帰（約290秒）は区切りだけで、日常は対象検査と該当の集中ブラウザー検査（`SEM_FOCUSED_*`）を使う。
 - **モデル**：既定はSonnet。認証・権限・保存の設計は `/model opusplan`。探索・ログ要約はサブエージェント（Haiku、`.claude/settings.json`で設定）。1PRごとに`/clear`。
 - **モデル割当**：探索・要約・ログ抽出＝Haiku（読み取りのみ）／通常実装＝Sonnet／認証・権限・保存・migration・競合の計画＝Opus（実装はSonnet）。Sonnetで2回失敗した場合だけ上位へ上げる。完了報告は証跡コマンドで裏取りする。
-- 検証の手順は `/sem-verify`、mock→製品UIの接続手順は `/sem-ui-connect`。
+- 検証の手順は `/sem-verify`、mock→製品UIの接続手順は `/sem-ui-connect`。PRの流れ・報告の書き方は `docs/testing/PR-FLOW.ja.md`、ブラウザー検査の書き方は `docs/testing/BROWSER-CHECK-WRITING.ja.md`。
 
 ## 自律サイクル（承認済み）
 
@@ -48,7 +48,8 @@
 - 対象外：ヘッダー画像10MiB（保留）、メールなしログイン・PostgreSQL・日次バックアップ・配布準備（後続）、実volume接続・公開実認証・実機確認（ユーザー作業）。
 - 詳細・根拠は Notion「SEM｜開発・運用方針」。進捗・証跡は台帳へ記録し、通常の途中経過はチャットへ出さない。
 
-## 状況ダッシュボード（作業の前後に更新）
+## 状況ダッシュボード（進捗の置き場所は1つ）
 
-- 開発状況の一覧は Artifact「SEM 開発ダッシュボード」（https://claude.ai/artifact/SLRAQZGpHZVWMkh2kSVW1q ）。内容の正本は台帳で、ここには複製しない（要約表示のみ）。
-- 作業（PR・WP単位）の開始前と完了後に、`tasks`／`questions`／`kpi`／`verifications` の各JSON（タスク表・未回答の質問表・指標カード・実機検証の依頼表）を更新して `Artifact`（`asset: true`）で上げ直し、`datasets/<id>` の `source.url` と `updated.at` を `ArtifactData` で書き換える。実機・実メール・実端末でしか確かめられない項目は、質問ではなく `verifications`（ID・関連タスク・期待する動作状態・回答フォーマット）へ載せる。実施済みと未実施（ローカル・CI・実環境・人の受入）を混ぜない。
+- 開発状況の一覧は Artifact「SEM 開発ダッシュボード」（https://claude.ai/artifact/WwKpybkLVHACsm6Ngtuagc ）。旧版（SLRAQZGpHZVWMkh2kSVW1q）は更新しない。
+- タスクの状態・質問・実機検証の依頼の書き手は担当スレッド（コーディネーター）だけ。作業スレッドは返信で結果・実施／未実施を報告し、ダッシュボード・台帳へ状態を直接書かない。詳細は `docs/testing/PR-FLOW.ja.md`。
+- 実機・実メール・実端末でしか確かめられない項目は、質問ではなく実機検証の依頼（ID・関連タスク・期待する動作状態・回答フォーマット）として載せる。実施済みと未実施（ローカル・CI・実環境・人の受入）を混ぜない。

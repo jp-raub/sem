@@ -32,8 +32,11 @@ for p in Storage Authentication Hosting EventList EventDetail Profile Account Pu
 - 認証が絡む場合：`dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture`。`SEM_PRODUCT_DLL=/tmp/sem/Sem.Web.dll SEM_AUTH_FIXTURE_DLL=/tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll` を付けて `node scripts/authentication-native-browser.cjs`、`node scripts/product-authentication-browser.cjs`。
 - **日常は集中実行**：`product-authentication-browser.cjs`は `SEM_FOCUSED_MESSAGES=1`、`SEM_FOCUSED_APPEARANCE=1`、`SEM_FOCUSED_NOTIFICATIONS=1`、`SEM_FOCUSED_INVITATIONS=1`、`SEM_FOCUSED_INVITATION_ADMIN=1`、`SEM_FOCUSED_MENU=1`、`SEM_FOCUSED_COMMENT_EDITOR=1`、`SEM_FOCUSED_PROFILE_EDITOR=1`、`SEM_FOCUSED_ACCOUNT_INPUT=1` のどれか1つで該当区画だけ走る。全接続回帰（約290秒）は機能の区切り・認証／権限／保存の変更・公開前だけ。
 
+ブラウザー検査（`*-browser.cjs`）の書き方と、CIが初めての区画の扱いは `docs/testing/BROWSER-CHECK-WRITING.ja.md`。ローカルで動かしていない検査は「未実施（CIで確認）」と書く。
+
 ## 4. 報告の書き方
 
 - 実行した検査と結果（件数・成功／失敗）を書く。**実行していないものは「未実施」と明記**し、理由（例：`dotnet`がない環境）を添える。
 - ローカル成功とCI成功、合成HTTPSと実機・公開応答、局所成功と全体成功を混ぜない。
+- PR本文の型・CI失敗時の止め方は `docs/testing/PR-FLOW.ja.md`。
 - 失敗した試行は原因・修正・再実行結果を残し、成功へ流用しない。
