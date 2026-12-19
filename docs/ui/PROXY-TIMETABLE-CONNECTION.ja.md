@@ -1,6 +1,6 @@
 # 代理で操作（タイムテーブル）の接続
 
-[イベント詳細のタブ整理の設計書](EVENT-TABS-MERGE-DESIGN.ja.md) 2章（T28）の PR28-1〜3（確定回答：Q52＝A、Q53＝A）。イベント詳細の「タイムテーブル」区画に **「代理で操作」モード**を足し、表の枠から代理登録・代理の削除・回答の更新ができるようにする。**製品側 `ProductUI/event-view.js` と検査・docsだけ**で、サーバー・`wwwroot`・migration・`authentication.js` は変更しない。**既存の「代理登録」タブは残す**（廃止は PR28-4。タブの3段は [検索と現状](PROXY-UI-SEARCH-CONNECTION.ja.md)・[登録と削除](PROXY-UI-REGISTER-CONNECTION.ja.md)・[回答の更新](PROXY-UI-ANSWERS-CONNECTION.ja.md)）。
+[イベント詳細のタブ整理の設計書](EVENT-TABS-MERGE-DESIGN.ja.md) 2章（T28）の PR28-1〜3（確定回答：Q52＝A、Q53＝A）。イベント詳細の「タイムテーブル」区画に **「代理で操作」モード**を足し、表の枠から代理登録・代理の削除・回答の更新ができるようにする。**製品側 `ProductUI/event-view.js` と検査・docsだけ**で、サーバー・`wwwroot`・migration・`authentication.js` は変更しない。**既存の「代理登録」タブは PR28-4 で廃止した**（案内文は「タイムテーブルの『代理で操作』から」へ直し、既存の部分文字列は保つ。タブの3検査と3つのCI stepは削除。タブの3段は [検索と現状](PROXY-UI-SEARCH-CONNECTION.ja.md)・[登録と削除](PROXY-UI-REGISTER-CONNECTION.ja.md)・[回答の更新](PROXY-UI-ANSWERS-CONNECTION.ja.md)）。
 
 ## 接続するAPI（既存。増やさない）
 
