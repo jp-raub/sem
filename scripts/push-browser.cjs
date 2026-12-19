@@ -269,7 +269,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   devNet.length = 0;
   // 明示の窓待ち（429を避けるための意図した待ち）。画面に入るたびに約10件のAPIを呼ぶ。IP単位の上限は1分に60件なので、直近61秒の件数が余裕を超えるなら待つ。
   const apiTimes = []; page.on('request', r => { try { if (new URL(r.url()).pathname.startsWith('/api/')) apiTimes.push(Date.now()); } catch { /* 無視 */ } });
-  const apiBudget = async (n = 20) => { for (;;) { const now = Date.now(), recent = apiTimes.filter(t => now - t < 61000); if (recent.length + n <= 45) return; await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
+  const apiBudget = async (n = 20) => { for (;;) { const now = Date.now(), recent = apiTimes.filter(t => now - t < 61000); if (recent.length + n <= 45) return; await page.goto('about:blank'); await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
   const enterScreen13 = async () => { await apiBudget(); await enterScreen(); };
   await sleep(61500); // 13b より前の検査が使った上限の窓を空ける（ここから先の件数だけを数えるため）
   const listCalls = () => devNet.filter(x => x.e === 'GET /api/ui/push/devices').length;
