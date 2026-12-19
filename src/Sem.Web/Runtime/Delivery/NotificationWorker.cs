@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -31,7 +32,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
     public static readonly int[] BackoffSeconds = [60, 300, 900, 3600];
     const string Pending = "Pending", Claimed = "Claimed", Accepted = "Accepted", Expired = "Expired", Suppressed = "Suppressed", Failed = "Failed";
 
-    sealed record Verdict(string? State, string Reason, string? Endpoint = null);
+    sealed record Verdict(string? State, string Reason, string? Endpoint = null, string? Message = null, SealedKeys? Keys = null);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -64,7 +65,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         await Parallel.ForEachAsync(claimed, new ParallelOptions { MaxDegreeOfParallelism = SendConcurrency, CancellationToken = ct }, async (item, token) =>
         {
             await using var scope = scopes.CreateAsyncScope();
-            await ProcessAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), item.Id, item.Claim, token);
+            await ProcessAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), scope.ServiceProvider.GetService<IDataProtectionProvider>(), item.Id, item.Claim, token);
         });
         var total = claimed.Count + await RunScheduledAsync(ct) + await RunMailAsync(ct) + await RunDigestAsync(ct) + await RunEventMailAsync(ct) + await RunRollbackMailAsync(ct) + await RunManualMailAsync(ct); // 登録・解除メール（WP25 PR⑩。.Mail.cs）・管理者向け日次ダイジェスト（PR⑪。.Digest.cs）
         await RunRetentionAsync(ct); // 送信記録の保持日数による削除（1時間に1回まで。.Retention.cs）
@@ -103,7 +104,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         return result;
     }
 
-    async Task ProcessAsync(ApplicationDbContext db, string id, string claim, CancellationToken ct)
+    async Task ProcessAsync(ApplicationDbContext db, IDataProtectionProvider? protection, string id, string claim, CancellationToken ct)
     {
         var row = await Rows(db).AsNoTracking().SingleOrDefaultAsync(d => d.Id == id && d.State == Claimed && d.Claim == claim, ct);
         if (row is null) return; // lease切れで他へ移った
@@ -113,9 +114,11 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
 
         var ttl = (int)Math.Clamp(row.ExpiresAt - now.ToUnixTimeSeconds(), 0, 600);
         PushSendResult result;
-        try { result = await sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl), ct); }
+        var content = BuildContent(protection, verdict.Message, verdict.Keys); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
+        try { result = await sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl, "normal", content), ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; } // claimは残り、lease切れで回復する
         catch (Exception) { result = new(PushSendOutcome.Transient); } // 送信器の想定外の失敗は再試行できる失敗として扱う（内容は記録しない）
+        finally { Wipe(content); }
 
         var after = clock.GetUtcNow().ToUnixTimeSeconds();
         switch (result.Outcome)
@@ -163,7 +166,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         // ロールバックの知らせは操作者の権限に関わらず（実行の時点で確認済み）オプトアウトを無視する。
         var overrideOptOut = rollbackNotice || operation.PushMode == ManualNotificationRules.ModeForced && await ManualPushPlanner.ActorMayForceAsync(db, operation.ActorId, recipient.EventId, ct);
         if (!overrideOptOut && await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualPushOptedOut, ct)) return new(Suppressed, ManualPushPlanner.OptedOut);
-        var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).SingleOrDefaultAsync(ct);
+        var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash, d.P256dh, d.Auth }).SingleOrDefaultAsync(ct);
         if (device is null) return new(Suppressed, "NoDevice");
         if (device.UserId != recipient.UserId || ManualPushPlanner.Fingerprint(device.Id, device.Endpoint, device.SecurityStamp, device.SessionHash) != row.BindingFingerprint) return new(Suppressed, "DeviceChanged");
         if (device.SecurityStamp is null || device.SecurityStamp != user.SecurityStamp) return new(Suppressed, "Stamp");
@@ -171,7 +174,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == recipient.EventId, ct);
         // ロールバックの知らせ（mrb:）は表示権限を見ない（Q36=A：公開前へ戻した結果も影響を受けた人へ送る）。他の通知は従来どおり。
         if (ev is null || !rollbackNotice && !NotificationReader.IsVisible(ev, recipient.UserId, user.IsAdmin, now)) return new(Suppressed, "NotVisible");
-        return new(null, "Send", device.Endpoint);
+        return new(null, "Send", device.Endpoint, rollbackNotice ? "rollback" : "manual", new SealedKeys(device.P256dh, device.Auth));
     }
 
     // claim が一致する行だけを確定する。0行（lease切れで他へ移った）は何もしない。

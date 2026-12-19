@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Web.Core;
@@ -31,7 +32,7 @@ public sealed partial class NotificationWorker
         await Parallel.ForEachAsync(claimed, new ParallelOptions { MaxDegreeOfParallelism = SendConcurrency, CancellationToken = ct }, async (item, token) =>
         {
             await using var scope = scopes.CreateAsyncScope();
-            await ProcessScheduledAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), item.Id, item.Claim, token);
+            await ProcessScheduledAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), scope.ServiceProvider.GetService<IDataProtectionProvider>(), item.Id, item.Claim, token);
         });
         return claimed.Count;
     }
@@ -65,7 +66,7 @@ public sealed partial class NotificationWorker
         return result;
     }
 
-    async Task ProcessScheduledAsync(ApplicationDbContext db, string id, string claim, CancellationToken ct)
+    async Task ProcessScheduledAsync(ApplicationDbContext db, IDataProtectionProvider? protection, string id, string claim, CancellationToken ct)
     {
         var row = await Scheduled(db).AsNoTracking().SingleOrDefaultAsync(d => d.Id == id && d.Status == Sending && d.Claim == claim, ct);
         if (row is null) return; // lease切れで他へ移った
@@ -75,9 +76,11 @@ public sealed partial class NotificationWorker
 
         var ttl = (int)Math.Clamp(row.Expires - now.ToUnixTimeSeconds(), 0, 600);
         PushSendResult result;
-        try { result = await sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl), ct); }
+        var content = BuildContent(protection, verdict.Message, verdict.Keys); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
+        try { result = await sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl, "normal", content), ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; } // claimは残り、lease切れで回復する
         catch (Exception) { result = new(PushSendOutcome.Transient); } // 内容は記録しない
+        finally { Wipe(content); }
 
         var after = clock.GetUtcNow().ToUnixTimeSeconds();
         switch (result.Outcome)
@@ -109,7 +112,7 @@ public sealed partial class NotificationWorker
         if (reservation is null || reservation.State != NotificationScheduler.Due || reservation.Kind != row.Kind || NotificationScheduler.Fingerprint(reservation) != row.SourceFingerprint) return new(Cancelled, "Changed");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Cancelled, "User");
-        var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).SingleOrDefaultAsync(ct);
+        var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash, d.P256dh, d.Auth }).SingleOrDefaultAsync(ct);
         if (device is null) return new(Cancelled, "NoDevice");
         if (device.UserId != row.UserId || ManualPushPlanner.Fingerprint(device.Id, device.Endpoint, device.SecurityStamp, device.SessionHash) != row.DeviceFingerprint) return new(Cancelled, "DeviceChanged");
         if (device.SecurityStamp is null || device.SecurityStamp != user.SecurityStamp) return new(Cancelled, "Stamp");
@@ -118,7 +121,7 @@ public sealed partial class NotificationWorker
         if (ev is null || !NotificationReader.IsVisible(ev, row.UserId, user.IsAdmin, now)) return new(Cancelled, "NotVisible");
         var songId = reservation.PartId is null ? null : await db.TimeParts.AsNoTracking().Where(p => p.Id == reservation.PartId && p.EventId == row.EventId && p.DeletedAt == null).Select(p => p.SongId).SingleOrDefaultAsync(ct);
         if (!(await NotificationScheduler.RecipientsAsync(db, row.EventId, row.Kind, songId, ct)).Contains(row.UserId)) return new(Cancelled, "Recipient");
-        return new(null, "Send", device.Endpoint);
+        return new(null, "Send", device.Endpoint, MessageOf(row.Kind), new SealedKeys(device.P256dh, device.Auth));
     }
 
     static Task<int> FinishScheduledAsync(ApplicationDbContext db, EventPushDelivery row, string claim, string status, string? error, long due, long? acceptedAt, int attemptsDelta, CancellationToken ct) =>

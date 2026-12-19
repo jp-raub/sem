@@ -458,3 +458,81 @@ T40 PR-4 のマージ後、`DEVICE-PUSH-DESIGN.ja.md` 6.2節の V12 の手順3�
 | as_public／as_private | 送信側（アプリケーションサーバー）が送信ごとに作る使い捨ての P-256 鍵 |
 | rs | レコードサイズ（見出しの4バイト） |
 | 固定文 | 今の Service Worker が出す「SEMからの通知があります」 |
+
+---
+
+## 11. PR③b：既存の通知（任意・開催・準備・開始）へ本文を載せる設計（Q73=B）
+
+PR①（部品）・PR②（送信器と Service Worker）・PR③a（端末別テスト）はマージ済み。ここは残りの PR③b の設計で、9.2.1節の「ワーカーでの鍵の復号と、既存の呼び出しへの本文の付与」を具体化する。コード・migration・mock は、この文書の更新では変えていない。
+
+### 11.1 対象と、載せる文
+
+送信器を呼ぶのは次の2か所で、どちらも今は `new PushTarget(endpoint, ttl)`（本文なし）。
+
+| 経路 | 場所 | 種類の判定 | 載せる文（title は常に `SEM`） | `kind` |
+|---|---|---|---|---|
+| 任意通知（手動） | `NotificationWorker.cs` の `ProcessAsync` | 操作Idが `mrb:`（ロールバックの知らせ）か、それ以外 | 通常：「お知らせが届いています。」／ロールバック：「参加登録の変更のお知らせが届いています。」 | `manual`／`rollback` |
+| 開催・準備・開始 | `NotificationWorker.Scheduled.cs` の `ProcessScheduledAsync`（行の `Kind`） | `OpeningReminder`／`SongPreparation`／`PartStart` | 「開催のお知らせが届いています。」「曲の準備のお知らせが届いています。」「曲の開始のお知らせが届いています。」 | `opening`／`preparation`／`start` |
+
+- 文は `PushMessageContent` の固定の種類別メソッド（`Manual()`・`Rollback()`・`Opening()`・`Preparation()`・`Start()`）にだけ置く。任意の文字列を受け取る入口は作らない（4.1・4.2節のまま）。イベント名・曲名・利用者名・日時・URL・Id は載せない。
+- 文言は仮。最終の言い回しは実装PRで確定し、実機（V12 の手順）で見て直せる（文字列の変更だけで済む）。
+- 管理者向け日次ダイジェスト・登録解除メールなどのメールは対象外（Push ではない）。
+
+### 11.2 鍵の復号の置き場所（9.2.1節の未決の解決）
+
+案：(A) 配信表に暗号化済みの鍵を複製する／(B) 送信直前に端末行を読み直して復号する。**B を採る。** 配信表（`ManualNotificationPushDelivery`・`EventPushDelivery`）と束縛の指紋は鍵を含まない設計（2.2節）のまま、migration も要らない。
+
+- 再確認（`VerifyAsync`・`VerifyScheduledAsync`）が既に端末行を読む（`Id`・`UserId`・`Endpoint`・`SecurityStamp`・`SessionHash`）。同じ読取で保護済みの `P256dh`・`Auth`（Data Protection の暗号文）も選び、`Verdict` に載せて返す。読取と送信の間の競合は起きない：束縛の指紋は鍵を含まないが、同じ endpoint で鍵が違う登録は 409 `binding` で拒否される（2.2節）ため、行の鍵は行の寿命の間は不変（鍵は endpoint と同じ行・同じ読取のもの）。
+- 復号は `PushDeviceService` の1か所のまま（用途名 `ProtectorPurpose` を知るのはこのクラスだけ）。`OpenKeys(userId, row)` の本体を `internal static` の `OpenProtected(IDataProtectionProvider, userId, ownerUserId, p256dh, auth)` に出し、`OpenKeys` とワーカーの両方がそれを呼ぶ。ワーカーは `IDataProtectionProvider` をスコープから取得する（無ければ本文なしで送る）。
+- 鍵と平文は**送信1回分だけ**持つ：`ProcessAsync` の中で `PushContent` を作り、`SendAsync` の後（成功・失敗・例外のどれでも）`finally` で `PushSubscriptionKeys.Clear()` と平文の `ZeroMemory` を行う。**`PushContent` を再試行や次の周期へ使い回さない**（再試行は行を再度 claim して最初から読み直す＝毎回新しい鍵・平文・salt・使い捨て鍵）。フィールド・キャッシュ・`Verdict` の生存を超える場所へ置かない。
+- 並列（最大20）でも、`PushContent` は各送信の中の局所変数で、共有しない。
+
+### 11.3 復号できないとき（判断）
+
+復号に失敗（鍵束の喪失・旧形式・長さ違い・点が不正）、または `IDataProtectionProvider` が無いときは、**本文なしで送る**（従来の固定文「SEMからの通知があります」が出る）。理由：
+
+- 本文は付加情報で、届くこと自体のほうが重要。鍵の問題で通知そのものを落とすと、利用者の損失が大きい（テスト送信は「送れるか」を確かめる目的なので `failed` にした。目的が違う）。
+- 端末行は消さない・配信の状態を失敗にしない（3.5節と同じ）。成功を偽装しない点は変わらない：送信の結果は Pushサービスの応答どおりに記録する。
+- 本文の有無は記録に残さない（ログ・監査・配信表へ新しい列・理由を増やさない。migration なし）。復号できない行が続くかは、実機の観察（V12）とテスト送信の `failed` で分かる。
+
+暗号化の段階の失敗は送信器が結果で返す（`AesGcm` 不可＝`NotConfigured`＝試行を消費せず1分後に再試行し、期限が来れば Expired）。**暗号化の想定外の例外**（`PlatformNotSupportedException` など。PR③a の指摘）は、`HttpPushSender` で `Permanent`（本文付きで再試行しても直らない失敗）に変える：今は `ArgumentException`・`CryptographicException` だけを `Permanent` にしており、それ以外は呼び出し側の `catch (Exception)`＝`Transient` に落ち、5回再試行してから失敗になる。キャンセルは従来どおり通す。
+
+### 11.4 Service Worker と静的検査
+
+- `push-worker.js` の `readMessage` は `kind` の形（`^[a-z][a-z0-9-]{0,19}$`）だけを見るので、新しい `kind` は変更なしで表示される。`tag` は `test` 以外は `sem-push`（新しい通知が前の表示を置き換える。今の固定文と同じ）。**Service Worker は変えない**（変更が要るのは古い版の端末の遅れの扱いだけで、Q71=B で済んでいる。既存の通知は注意書きなしで、古い版なら固定文が出る）。
+- 静的検査（`scripts/authentication-source-checks.py` 1910・2139・2148行付近）：鍵の型の使用者に `NotificationWorker.cs`・`NotificationWorker.Scheduled.cs`（復号の結果を持つため）を加える、`new PushContent(` の使用者にワーカー2か所を加える、`Unprotect` は `PushDeviceService.cs` だけ（ワーカーに `Unprotect`・`ProtectorPurpose`・`IDataProtector` の語を置かない。`IDataProtectionProvider` は受け渡しだけ）、送信器の呼び出し回数は各ワーカーで1、本文は `PushMessageContent` の固定メソッドだけ（`PushMessageContent.` の呼び出しの種類を列挙して固定）を確かめる。
+
+### 11.5 検査
+
+`Sem.Notification.Checks`（CI で動く）に、実際に Data Protection で保護した購読の鍵を持つ端末行と、受け取った `PushTarget` を記録する偽送信器を使って足す。既存の端末行（`P256dh = "x"`）は復号できない行として、本文なしの経路の検査を兼ねる。
+
+- 任意通知・ロールバックの知らせ・開催・準備・開始の各送信で、`PushTarget.Content` があり、平文を受信側の復号（検査の復号器。6.2節）で戻すと期待の種類（`kind`）と固定文になる。**平文にイベント名・利用者名・Id・endpoint が含まれない**（種類ごとに合成データで確認）。
+- 鍵が復号できない行（`"x"`）・他人の鍵ではなく壊れた暗号文・`IDataProtectionProvider` なし：`Content` が null で送られ、配信の状態は通常どおり Accepted（偽送信器の結果どおり）になる。端末行は残る。
+- 送信ごとに新しい `PushContent`（同じ配信を再試行したとき、前回の鍵・平文の配列が消去済みで、新しい配列が使われる）。送信後に鍵の配列が全ゼロ。
+- `HttpPushSender`：暗号化の想定外の例外を `Permanent` にする（検査用に暗号化を失敗させる経路。`AesGcm` 不可は環境で再現できないので、`PlatformNotSupportedException` を投げる注入点が要る場合は検査用のコンストラクターの引数で足す）。
+- 本文なしの既存の検査（`HttpSenderChecks`・`WorkerChecks` ほか）は、そのまま通る。
+
+### 11.6 実機・範囲外
+
+- 実 Push サービス・実ブラウザーでの本文の表示は CI で確かめられない（6.4節）。既存の実機検証 V12 に、開催・準備・開始・任意通知の本文の確認を足す依頼を、完了後にコーディネーターへ伝える（作業スレッドはダッシュボードを書かない）。
+- 本文の URL・クリック先の出し分け、通知ごとの `tag` の細分化、`kind` ごとのアイコンは扱わない。
+- 失敗が2回続いたら止めて通知する（運用方針）。
+
+### 11.7 PR分割
+
+1本の PR（PR③b）にする：変更は「ワーカー2か所（読取と送信）・`PushDeviceService` の静的メソッド化・`PushMessageContent` の固定文・`HttpPushSender` の例外の分類・検査」で、migration・UI・Service Worker を含まず、1つの接続（既存の通知の本文）として小さい。
+
+### 11.8 独立レビュー（別のサブエージェント）を受けた確定事項
+
+実装前に、設計を実コードと突き合わせるレビューを受け、次を設計へ反映した。
+
+1. **復号・本文の組み立ての想定外の例外**（高）：`OpenKeys` は `CryptographicException` だけを捕まえる。ワーカーは「鍵の復号〜`PushContent` の生成」を `catch (Exception)`（キャンセルを除く）で包み、失敗は `content = null`（本文なし）にして送る。例外を `ProcessAsync` の外へ出さない（出すと `Parallel.ForEachAsync` 全体が止まる）。
+2. **`AesGcm` 不可**（中）：本文ありで送ると `NotConfigured` になり全通知が届かなくなる。ワーカーは `PushPayloadEncryption.IsSupported` が偽なら本文なしで送る（届くことを優先。テスト送信は従来どおり `NotConfigured`）。静的検査の `PushPayloadEncryption.` の使用者一覧にワーカーを加える。
+3. **Permanent への変更は暗号化呼び出しの中だけ**（中）：`HttpPushSender` の既存の `catch` に `PlatformNotSupportedException` を型で足すだけにする（`catch (Exception)` にしない。キャンセル・`OutOfMemoryException` を飲まない）。11.5の「注入点」は不要（型の列挙だけの変更。検査は静的検査）。
+4. **復号失敗が見えない**（中）：本文なしで送る判断は変えない。リスクとして明記する：鍵束を失った環境では全端末で本文が永久に出ず、固定文のまま Accepted になる。発見手段は端末別テスト送信（`failed`）と実機確認（V12）。ログ・監査・列は増やさない。検査で「本番と同じ DI 構成でワーカーのスコープから `IDataProtectionProvider` が解決できる」ことを確かめる。
+5. **`Verdict`**（中）：`record` の自動 `ToString` に鍵の暗号文が出ないよう、鍵の暗号文は `ToString` を伏せ字にした別の小さな型（`SealedKeys`）に入れる。種類（`kind`）は再確認の中（任意通知は `recipient.OperationId` の `mrb:`、開催等は行の `Kind`）で決めて `Verdict.Message`（`manual`／`rollback`／`opening`／`preparation`／`start`、無ければ null）で返す。未知の `Kind` は本文なし。
+6. **静的検査**（中）：`OpenKeys` の本体の検査（1904〜1905行）は、移した `OpenProtected` へ付け替える（`OpenKeys` は委譲だけ。`protection.CreateProtector(ProtectorPurpose)` と `.Unprotect(` 4回の期待は保つ）。ワーカー用の禁止語検査（`_all`。2125行付近）の対象に `NotificationWorker.Scheduled.cs`・`.Start.cs` を加える。送信呼び出し・`new PushTarget(` は各ファイルで1回。
+7. **`tag` の置き換え**（中）：テスト以外は同じ `sem-push` のため、近接して届く別の通知は前の表示を置き換える（今の固定文でも同じだが、種類別の文だと前の内容が消える）。今回は Service Worker を変えず、種類別の `tag` は別判断として残す（実機の観察後）。
+8. **検査**（低）：送信後に鍵・平文の配列は消去されるため、偽送信器は `SendAsync` の中で受信側の復号を行って結果を保存する。保護した鍵の端末行は `PushDeviceService.ProtectorPurpose` と Harness の `EphemeralDataProtectionProvider` で作る。「プロバイダーなし」は別のサービスコレクションで確かめる。
+9. **文言の秘匿**（低）：ロック画面に「曲の開始」「参加登録の変更」の種類が出る。許容する（種類だけで、イベント名・人名は出さない）。
+10. **消去の範囲**（低）：消せるのは配列だけ。`Unprotect` が返す `string` は GC まで残る（3.5節）。

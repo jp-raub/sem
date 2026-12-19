@@ -1853,7 +1853,7 @@ for _f in sorted(web.rglob('*.cs')):
     if any(part in ('bin','obj') for part in _f.parts) or _f.name=='PushDeviceService.cs': continue
     _t=_f.read_text()
     assert not _rre.search(r'PushDevices\s*\.\s*(Add|AddAsync|AddRange|Update|Remove|RemoveRange|ExecuteUpdate|ExecuteDelete)|new\s+PushDevice\b|(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?PushDevices',_t), _f  # Sem.Webで端末行を書く経路は登録サービスだけ（ログアウト・認証復旧の削除はSem.Authentication側の既存経路）
-    assert 'PushDeviceService' not in _t or _f.name in ('EventCreationEndpoints.cs','PushEndpoints.cs','PushDeviceEndpoints.cs','PushDeviceTestService.cs'), _f  # サービスの利用箇所は登録とエンドポイント（T40 PR-1の端末管理を含む）だけ
+    assert 'PushDeviceService' not in _t or _f.name in ('EventCreationEndpoints.cs','PushEndpoints.cs','PushDeviceEndpoints.cs','PushDeviceTestService.cs','NotificationWorker.Content.cs'), _f  # サービスの利用箇所（ワーカーは静的な OpenProtected だけ。T71 PR③b）は登録とエンドポイント（T40 PR-1の端末管理を含む）だけ
 assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync','RunRemovalAsync','RunRemovalConcurrencyAsync','RunRemovalRollbackAsync','RunRemovalLimitsAsync')) and 'tests/Sem.Push.Checks' in (root/'.github/workflows/main-integration.yml').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '## Push購読の解除とrelease（WP24 PR②）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の解除とrelease（WP24 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and (root/'tests/Sem.Push.Checks/PushChecks.Removal.cs').exists()  # 検査・CI・文書が追随している
 assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync')) and 'tests/Sem.Push.Checks' in (root/'.github/workflows/main-integration.yml').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・CI・文書が追随している
 # 本人の購読端末の管理API（T40 PR-1。サーバーのみ・UI未接続・migrationなし）。一覧（GET）・個別解除・ほかの端末の一括解除（POST）の3本を別ファイル PushDeviceEndpoints.cs に置く（PushEndpoints.cs の固定構成を変えない）。
@@ -1902,12 +1902,15 @@ _pt_audit=pt_sv.split('new Audit {',1)[1].split('});',1)[0]
 assert pt_sv.count('new Audit {')==1 and all(w not in _pt_audit for w in ('Endpoint','P256dh','Auth','keys.','SessionHash','Stamp','plaintext')) and 'Detail = DetailPrefix +' in _pt_audit and 'static string Key(string userId, string operationId) => "pst:" + Convert.ToHexStringLower(SHA256.HashData(' in pt_sv  # 監査は ActorId・端末Id・結果の固定語だけ・冪等の鍵は利用者Idと operationId のSHA256
 assert pt_sv.count('.Unprotect(')==0 and pt_sv.count('IDataProtect')==0 and 'ProtectorPurpose' not in pt_sv  # 復号は登録サービスだけ
 _ok=ps_code.split('internal PushSubscriptionKeys? OpenKeys',1)[1].split('public Task<EventAdminStatus> RemoveGoneAsync',1)[0]
-assert 'row.UserId != userId' in _ok and _ok.count('.Unprotect(')==2 and 'IsValidP256Point(p)' in _ok and 'a.Length == PushDeviceRules.AuthLength' in _ok and 'catch (CryptographicException)' in _ok and 'ZeroMemory' in _ok and 'Remove' not in _ok and 'SaveChanges' not in _ok  # 本人の行だけ・長さと点を検査・失敗は null（鍵の中身を出さない・行は消さない）
+_ok_head,_ok_body=_ok.split('internal static PushSubscriptionKeys? OpenProtected',1)
+assert 'row.UserId != userId' in _ok_head and 'OpenProtected(protection, row.P256dh, row.Auth)' in _ok_head and '.Unprotect(' not in _ok_head  # OpenKeys は本人の行の確認と委譲だけ（T71 PR③b）
+_ok=_ok_body
+assert _ok.count('.Unprotect(')==2 and 'IsValidP256Point(p)' in _ok and 'a.Length == PushDeviceRules.AuthLength' in _ok and 'catch (CryptographicException)' in _ok and 'ZeroMemory' in _ok and 'Remove' not in _ok and 'SaveChanges' not in _ok  # 本人の行だけ・長さと点を検査・失敗は null（鍵の中身を出さない・行は消さない）
 _rg=ps_code.split('public Task<EventAdminStatus> RemoveGoneAsync',1)[1]
 assert 'd.Id == deviceId && d.UserId == s.UserId && d.Endpoint == endpoint' in _rg and 'AuditGone' in _rg and 'RemoveAsync(s,' in _rg and 'AuditGone = "PushDeviceGone"' in ps_code  # Gone の削除はIdとendpointの一致（ワーカーと同じ）＋本人・監査 PushDeviceGone
 assert 'PushSubscriptionKeys(redacted)' in pt_keys and 'internal PushSubscriptionKeys(' in pt_keys and 'ZeroMemory' in pt_keys and all(w not in pt_keys for w in ('ILogger','Console.','static byte[]'))  # 値を出さない・作れるのは同じアセンブリだけ・消せる
 _keys_users=sorted(p.relative_to(root).as_posix() for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix() and 'PushSubscriptionKeys' in p.read_text())
-assert _keys_users==['src/Sem.Web/Runtime/PushDeviceService.cs','src/Sem.Web/Runtime/PushDeviceTestService.cs','src/Sem.Web/Runtime/PushSubscriptionKeys.cs']  # 鍵の型を使うのは登録サービス・テスト送信・型自身だけ（ワーカーは含まない）
+assert _keys_users==['src/Sem.Web/Runtime/Delivery/NotificationWorker.Content.cs','src/Sem.Web/Runtime/PushDeviceService.cs','src/Sem.Web/Runtime/PushDeviceTestService.cs','src/Sem.Web/Runtime/PushSubscriptionKeys.cs']  # 鍵の型を使うのは登録サービス・テスト送信・型自身と、ワーカーの本文の組み立て（NotificationWorker.Content.cs。T71 PR③b）だけ
 assert '"test"' in pt_msg and 'Test()' in pt_msg and 'title.Length is < 1 or > 40' in pt_msg and 'body.Length is < 1 or > 120' in pt_msg and all(w not in pt_msg for w in ('public static byte[] Build','HttpClient','ILogger','DateTime','UserId','Email','Endpoint'))  # 本文は固定文だけ（任意の文字列を受ける公開の入口なし）・件名1〜40字・本文1〜120字
 for _name,_src in (('device-test-endpoints',pt_ep),('device-test-service',pt_sv),('push-message',pt_msg)):
     assert 'ILogger' not in _src and 'LogInformation' not in _src and 'LogWarning' not in _src and 'LogError' not in _src and 'Console.' not in _src and 'Debug.Write' not in _src, _name  # ログへ入力値・鍵を書かない
@@ -2122,7 +2125,7 @@ assert '# 管理者の任意通知の接続' in (root/'docs/ui/MANUAL-NOTIFICATI
 def _strip(path):
     return ''.join(l for l in path.read_text().splitlines(True) if not l.strip().startswith('//'))
 _dl=web/'Runtime/Delivery'
-_names=('IPushSender.cs','PushVapid.cs','HttpPushSender.cs','ManualPushPlanner.cs','NotificationWorker.cs','PushDeliveryServiceCollectionExtensions.cs')
+_names=('IPushSender.cs','PushVapid.cs','HttpPushSender.cs','ManualPushPlanner.cs','NotificationWorker.cs','NotificationWorker.Content.cs','NotificationWorker.Scheduled.cs','NotificationWorker.Start.cs','PushDeliveryServiceCollectionExtensions.cs')
 _c={n:_strip(_dl/n) for n in _names}
 _all=''.join(_c.values())
 assert all(w not in _all for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder'))  # ログ・出力なし／時刻はTimeProviderだけ／設定はIConfiguration経由
@@ -2137,7 +2140,7 @@ assert 'PushContent(redacted)' in _c['IPushSender.cs'] and 'Invalid push content
 assert 'PushTarget(redacted)' in _c['IPushSender.cs'] and 'PushVapidSettings(redacted)' in _c['PushVapid.cs'] and 'FixedTimeEquals' in _c['PushVapid.cs'] and 'DSASignatureFormat.IeeeP1363FixedFieldConcatenation' in _c['PushVapid.cs'] and 'ES256' in _c['PushVapid.cs'] and 'JwtLifetimeSeconds = 3600' in _c['PushVapid.cs']  # 値を出さない・ES256・exp≤12時間
 _srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix()]
 _content_users=[p.relative_to(root).as_posix() for p in _srcs if 'new PushContent(' in p.read_text()]
-assert _content_users==['src/Sem.Web/Runtime/PushDeviceTestService.cs']  # T71 PR-T3a：本文を載せる呼び出し元は端末別テスト送信だけ（既存の通知＝ワーカーはPR-T3b以降）
+assert sorted(_content_users)==['src/Sem.Web/Runtime/Delivery/NotificationWorker.Content.cs','src/Sem.Web/Runtime/PushDeviceTestService.cs']  # 本文（PushContent）を作る呼び出し元は端末別テスト送信と、ワーカーの本文の組み立て（T71 PR③b）だけ
 _enc=_strip(_dl/'PushPayloadEncryption.cs')  # T71 PR①：Push本文の暗号化（純粋関数。送信・ログ・時計・設定・保存を持たない）
 assert all(w in _enc for w in ('ECDiffieHellman','DeriveRawSecretAgreement','HKDF.Extract','HKDF.Expand','AesGcm','RandomNumberGenerator.Fill','"WebPush: info\\0"u8','"Content-Encoding: aes128gcm\\0"u8','"Content-Encoding: nonce\\0"u8','HeaderLength = SaltLength + 4 + 1 + KeyIdLength','RecordSize = 4096','TagLength = 16','0x02','MaxAppPlaintextLength = 1024','payload-too-large','CryptographicOperations.ZeroMemory'))
 assert all(w not in _enc for w in ('ILogger','Console.','Debug.Write','Trace.Write','DateTime','TimeProvider','Task.Delay','HttpClient','HttpRequestMessage','SocketsHttpHandler','DbContext','IConfiguration','Environment.','File.','PushVapid','migrationBuilder','static byte[] _','ToString()'))  # 通信・時計・設定・保存・ログなし／鍵を静的に保持しない
@@ -2145,7 +2148,7 @@ assert 'new ArgumentException("' in _enc and '+ e' not in _enc and 'Message' not
 _det=[p.relative_to(root).as_posix() for p in _srcs if 'EncryptDeterministic' in p.read_text()]
 assert _det==['src/Sem.Web/Runtime/Delivery/PushPayloadEncryption.cs']  # 決定的な版は暗号化のファイル自身だけ（本番の呼び出しなし。検査はtests内）
 _use=[p.relative_to(root).as_posix() for p in _srcs if 'PushPayloadEncryption.' in p.read_text() and p.name!='PushPayloadEncryption.cs']
-assert _use==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs','src/Sem.Web/Runtime/Delivery/IPushSender.cs']  # T71 PR②：呼び出しは送信器（暗号化の実行）と PushContent（定数の参照）だけ。PushTarget に Content を載せて送る呼び出し元（ワーカー・端末サービス）はPR③
+assert sorted(_use)==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs','src/Sem.Web/Runtime/Delivery/IPushSender.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Content.cs']  # T71 PR②：呼び出しは送信器（暗号化の実行）と PushContent（定数の参照）だけ。PushTarget に Content を載せて送る呼び出し元（ワーカー・端末サービス）はPR③
 _http_users=[p.relative_to(root).as_posix() for p in _srcs if any(w in p.read_text() for w in ('HttpClient','SocketsHttpHandler','HttpRequestMessage','WebRequest','TcpClient'))]
 assert _http_users==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs']  # 外部送信は HttpPushSender だけ（Runtimeの他の場所からHTTP送信しない）
 _impls=[p.relative_to(root).as_posix() for p in _srcs if ': IPushEndpointPolicy' in p.read_text()]
@@ -2219,7 +2222,7 @@ assert '# 管理ルールの接続' in (root/'docs/ui/PUSH-RULE-CONNECTION.ja.md
 # WP25 PR⑧：開催通知・準備通知の予約の照合と配信（サーバーのみ・Program.cs／UI／wwwroot／migrationは変更なし）。外部送信は IPushSender の背後だけ。ログ・Consoleなし・時刻はTimeProviderだけ。
 _s8=_strip(_dl/'NotificationScheduler.cs'); _w8=_strip(_dl/'NotificationWorker.Scheduled.cs'); _all8=_s8+_w8
 assert all(w not in _all8 for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder','HttpClient','HttpRequestMessage','HttpPushSender','new DisabledPushSender','ManualNotificationPushActivation'))  # ログ・出力なし／時刻はTimeProviderだけ／HTTPを直接使わない／任意通知の全体設定（Activation）に依らない
-assert 'TimeProvider clock' in _s8 and 'clock.GetUtcNow()' in _s8 and 'sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl), ct)' in _w8 and _w8.count('sender.SendAsync(')==1  # 送信は IPushSender の背後（注入された送信器）の1か所だけ
+assert 'TimeProvider clock' in _s8 and 'clock.GetUtcNow()' in _s8 and 'sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl, "normal", content), ct)' in _w8 and _w8.count('sender.SendAsync(')==1  # 送信は IPushSender の背後（注入された送信器）の1か所だけ
 assert 'await NotificationScheduler.RunAsync(scopes, clock, ct);' in _c['NotificationWorker.cs'] and 'RunScheduledAsync(ct)' in _c['NotificationWorker.cs'] and 'partial class NotificationWorker' in _c['NotificationWorker.cs']  # 周期（RunOnceAsync）の中で照合→送信
 assert 'BeginTransaction(deferred: false)' in _s8 and 'Set<EventPushRule>().AsNoTracking()' in _s8  # 照合はイベントごとのBEGIN IMMEDIATE。ルールは読むだけ（書く経路は EventPushRuleService のみ＝PR⑥の検査）
 assert all(w in _s8 for w in ('OpeningLeadSeconds = 120 * 60','PreparationLeadSeconds = 10 * 60','due >= opening.ArmedAt','version > prep.ArmedProgressVersion','actual >= armedAt','"PreviousStart"','"PrepStart"','TargetStarted','PartRemoved','Hex("epd|"'))  # 120分前・10分前・有効化前を遡及しない・実開始が起点
@@ -2812,3 +2815,9 @@ for source in (root/'src').rglob('*.cs'):
     assert 'BoundActionReauthentication' not in text or '/Sem.Authentication/' in str(source) or str(source).endswith('/Sem.Web/Runtime/EventSnapshotService.cs'), source  # 呼ぶのは EventSnapshotService だけ
     assert '"arq:"' not in text or str(source).endswith('/Sem.Authentication/BoundActionReauthentication.cs'), source  # arq: の行を書くのはこのクラスだけ
 print('束縛つき再認証: Sem.Authenticationに閉じ・標準Identity・UV必須・条件付きUPDATEで一度だけ・ハッシュだけ保存。')
+# T71 PR③b：既存の通知の本文。復号は登録サービスの1か所（ワーカーに Unprotect・用途名・IDataProtector を置かない）・本文は固定の種類別文だけ・失敗は本文なしで送る・送信後に配列を消す・使い回さない。
+_wc=_strip(web/'Runtime/Delivery/NotificationWorker.Content.cs'); _w0=_strip(web/'Runtime/Delivery/NotificationWorker.cs'); _w1=_strip(web/'Runtime/Delivery/NotificationWorker.Scheduled.cs')
+assert all(w not in (_wc+_w0+_w1+_strip(web/'Runtime/Delivery/NotificationWorker.Start.cs')) for w in ('.Unprotect(','ProtectorPurpose','IDataProtector ','CreateProtector'))
+assert 'PushDeviceService.OpenProtected(' in _wc and 'PushMessageContent.ForKind(' in _wc and 'catch (Exception)' in _wc and 'PushPayloadEncryption.IsSupported' in _wc and 'SealedKeys(redacted)' in _wc and 'ZeroMemory(content.Plaintext)' in _wc and 'static PushContent? BuildContent' in _wc
+assert _w0.count('BuildContent(')==1 and _w1.count('BuildContent(')==1 and _w0.count('finally { Wipe(content); }')==1 and _w1.count('finally { Wipe(content); }')==1 and _w0.count('sender.SendAsync(')==1 and _w1.count('sender.SendAsync(')==1  # 送信1回ごとに本文を作り、必ず消す
+print('既存の通知の本文: 復号は登録サービスだけ・固定の種類別文・失敗は本文なし・送信後に消去。')

@@ -313,12 +313,21 @@ public sealed class PushDeviceService(ApplicationDbContext db, TimeProvider cloc
     internal PushSubscriptionKeys? OpenKeys(string userId, PushDevice row)
     {
         if (row.UserId != userId) return null;
+        return OpenProtected(protection, row.P256dh, row.Auth);
+    }
+
+    /// <summary>
+    /// 保護済みの p256dh・auth（端末行の列の値）を復号して検査済みの鍵として返す（T71 PR③b。ワーカーも送信直前に使う）。失敗は null（鍵の中身を出さない）。
+    /// 本人確認は呼び出し側の責任（<see cref="OpenKeys"/> は行の持ち主を確かめる。ワーカーは配信の束縛の指紋で確かめた行だけを渡す）。
+    /// </summary>
+    internal static PushSubscriptionKeys? OpenProtected(IDataProtectionProvider protection, string p256dh, string auth)
+    {
         byte[]? p = null, a = null;
         try
         {
             var protector = protection.CreateProtector(ProtectorPurpose);
-            p = PushDeviceRules.DecodeBase64Url(protector.Unprotect(row.P256dh));
-            a = PushDeviceRules.DecodeBase64Url(protector.Unprotect(row.Auth));
+            p = PushDeviceRules.DecodeBase64Url(protector.Unprotect(p256dh));
+            a = PushDeviceRules.DecodeBase64Url(protector.Unprotect(auth));
             if (p is not null && a is not null && a.Length == PushDeviceRules.AuthLength && PushDeviceRules.IsValidP256Point(p)) return new PushSubscriptionKeys(p, a);
         }
         catch (CryptographicException) { }
