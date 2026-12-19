@@ -58,7 +58,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
   if (fakePreview && !a) return answer(route, { status: 200, body: { recipientCount: 4, recipientMax: 1000 } });
   return route.fallback();
  });
- const fakeSent = (count = 4, pushMode = 'on', pushAdmitted = false) => ({ status: 200, body: { id: 'mno:' + crypto.randomBytes(8).toString('hex'), recipientCount: count, sentAt: new Date().toISOString(), pushMode, pushAdmitted } });
+ const fakeSent = (count = 4, pushMode = 'on', pushAdmitted = false, mail = true) => ({ status: 200, body: { id: 'mno:' + crypto.randomBytes(8).toString('hex'), recipientCount: count, sentAt: new Date().toISOString(), pushMode, pushAdmitted, mail } });
 
  // ---- 合成データ ----
  const mkEvent = async title => {
@@ -124,7 +124,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await openTab();
  check(histories.length === 1 && histories[0].endsWith('/notifications/manual') && (await page.locator('#manual-notify-history').textContent()).includes('送信履歴はまだありません'), 'タブを開くと履歴を1回だけ読み、0件は「まだありません」（偽の成功・件数を出さない）');
  const pane = await page.locator(PANE).innerText();
- check(/受信箱へ届けます/.test(pane) && /Push通知は下の指定に従い、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り送られます/.test(pane) && /メールは送りません/.test(pane) && /既読や到達は保証しません/.test(pane) && !/デモ|模擬|必ず届|既読になります|Push通知は送りません|Push通知・メールは送りません/.test(pane) && /通知ルール（ON\/OFF）は「通知管理」画面で設定します/.test(pane) && /予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）/.test(pane) && !/順次接続/.test(pane), '文言は受信箱へ届けることを述べ、Pushは条件付きで別途送られ得る・メールは送らない・既読や到達は保証しない・ルールがONの開催・準備の通知は予約に基づき条件付きでPush通知が送られる旨を明示（旧「Push通知は送りません」を出さない。デモ・模擬を出さない）');
+ check(/受信箱へ届けます/.test(pane) && /Push通知は下の指定に従い、受信者が端末を登録し、サイト全体のPush配信が有効な場合に限り送られます/.test(pane) && /メールは、下の指定でオンにしたときだけ、受け取りを有効にしている宛先に送られます/.test(pane) && /既読や到達は保証しません/.test(pane) && !/デモ|模擬|必ず届|既読になります|Push通知は送りません|Push通知・メールは送りません/.test(pane) && /通知ルール（ON\/OFF）は「通知管理」画面で設定します/.test(pane) && /予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）/.test(pane) && !/順次接続/.test(pane), '文言は受信箱へ届けることを述べ、Pushは条件付きで別途送られ得る・メールは送らない・既読や到達は保証しない・ルールがONの開催・準備の通知は予約に基づき条件付きでPush通知が送られる旨を明示（旧「Push通知は送りません」を出さない。デモ・模擬を出さない）');
  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
  check(histories.length === 1, 'タブの切替・再選択では履歴を取り直さない（画面表示ごとの新規GETは1回）');
  lap('タブ');
@@ -151,7 +151,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const t4 = await dialogText();
  check(previews.length === 2 && previews[1] === '{}', '確認を開いたときだけ宛先人数のプレビューを送る（本文は {} だけ）');
  check(t4.includes('宛先：4人') && m.strong === EVIL && m.imgs === 0 && !m.xss && t4.includes('1行目') && t4.includes('2行目'), '宛先は4人（停止中・メール未確認・非参加者を含めない）。件名は前後の空白を除いた文字として表示（HTMLを実行しない）');
- check(/メールは送りません/.test(m.whole) && /Push通知：オン。受信者が端末を登録し、オプトアウトしておらず、サイト全体のPush配信が有効な場合に限り、別途送られることがあります/.test(m.whole) && !/Push通知・メールは送りません/.test(m.whole) && /既読や到達は保証しません/.test(m.whole) && m.cancel === '戻る' && m.attr === 'confirm' && (await submitText()) === '受信箱へ送る', 'モーダルは受信箱へ届けるだけと明示し、既読・到達を保証しない。「戻る」「受信箱へ送る」');
+ check(/メール：送る。件名と本文がそのままメールに載ります/.test(m.whole) && /Push通知：オン。受信者が端末を登録し、オプトアウトしておらず、サイト全体のPush配信が有効な場合に限り、別途送られることがあります/.test(m.whole) && !/Push通知・メールは送りません/.test(m.whole) && /既読や到達は保証しません/.test(m.whole) && m.cancel === '戻る' && m.attr === 'confirm' && (await submitText()) === '受信箱へ送る', 'モーダルは受信箱へ届けるだけと明示し、既読・到達を保証しない。「戻る」「受信箱へ送る」');
  lap('確認');
 
  // ---- 5 送信：二重クリックでPOST1回・requestId・トースト・履歴へ即時反映・入力のクリア ----
@@ -160,10 +160,10 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await page.waitForFunction(() => !document.querySelector('#dialog').open);
  await page.waitForFunction(() => document.querySelectorAll('#manual-notify-table tbody tr').length === 1);
  const s1 = lastSend();
- check(sends.length === 1 && Object.keys(s1).sort().join() === 'body,pushMode,requestId,title' && s1.pushMode === 'on' && GUID.test(s1.requestId) && s1.title === EVIL && s1.body === '1行目\n2行目', '二重クリックでもPOSTは1回。本文は {title, body, requestId, pushMode:on}（前後の空白を除く・requestIdはGUID）');
+ check(sends.length === 1 && Object.keys(s1).sort().join() === 'body,mail,pushMode,requestId,title' && s1.pushMode === 'on' && s1.mail === true && GUID.test(s1.requestId) && s1.title === EVIL && s1.body === '1行目\n2行目', '二重クリックでもPOSTは1回。本文は {title, body, requestId, pushMode:on}（前後の空白を除く・requestIdはGUID）');
  check(ops(E) === before.ops + 1 && recips(E) === before.rec + 4, '実サーバーに保存されたのは1件・宛先4人');
  const tst = await page.evaluate(() => ({ t: document.querySelector('#toast').textContent, d: getComputedStyle(document.querySelector('#toast')).display }));
- check(tst.t === '4人の受信箱へ届けました' && tst.d !== 'none' && (await status()).includes('メールは送っていません') && (await status()).includes('Pushの配信は受け付けていません') && !(await status()).includes('Push通知・メールは送っていません') && (await fields()).every(x => x === ''), '成功を応答で確認してからトースト・状態を表示し、入力を空に戻す');
+ check(tst.t === '4人の受信箱へ届けました' && tst.d !== 'none' && (await status()).includes('メールの配信を受け付けました') && (await status()).includes('Pushの配信は受け付けていません') && !(await status()).includes('Push通知・メールは送っていません') && (await fields()).every(x => x === ''), '成功を応答で確認してからトースト・状態を表示し、入力を空に戻す');
  const r1 = await rows();
  check(r1.length === 1 && r1[0].includes(EVIL) && r1[0].includes('4人') && histories.length === before.hist && await page.evaluate(() => !window.__xss && document.querySelectorAll('#manual-notify-table img').length === 0), '履歴へ応答から即時に反映（履歴の再取得なし・HTMLは文字として表示）');
  lap('送信');
@@ -273,7 +273,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const ns10 = sends.length; fakePreview = true; await page.locator('#manual-notify-open').click(); await submitLabelWait('強制して送る'); sendPlan.push(fakeSent(4, 'force', false));
  await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
  const f1 = lastSend();
- check(sends.length === ns10 + 1 && Object.keys(f1).sort().join() === 'body,forceReason,pushMode,requestId,title' && f1.pushMode === 'force' && f1.forceReason === '合成の強制理由 緊急の連絡', '強制の送信本文は pushMode:force と前後の空白を除いた forceReason を含む');
+ check(sends.length === ns10 + 1 && Object.keys(f1).sort().join() === 'body,forceReason,mail,pushMode,requestId,title' && f1.pushMode === 'force' && f1.forceReason === '合成の強制理由 緊急の連絡', '強制の送信本文は pushMode:force と前後の空白を除いた forceReason を含む');
  const fRow = (await rows())[0];
  check(fRow.includes('強制の件名') && fRow.includes('強制（Push未受付）') && !fRow.includes('緊急の連絡') && (await status()).includes('Pushの配信は受け付けていません') && (await modeRadio('on').isChecked()) && !(await visible('#manual-notify-force')) && (await page.locator('#manual-notify-force-reason').inputValue()) === '', '成功後：履歴に「強制（Push未受付）」（理由は出さない）・状態に未受付を明示し、指定はオンへ・理由は空に戻る');
  // 全体スイッチをONにして（合成DBのActivation）、実サーバーへ強制を送る（実送信はこの1回だけ）
@@ -294,11 +294,24 @@ async function body({ page, context, base, check, database, errors, readLimits }
  fakePreview = true; await open(E, NAME); await openTab(); await modeRadio('off').check(); await field('オフの件名', 'オフの本文'); await ready();
  sendPlan.push(fakeSent(4, 'off', false)); await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
  const fo = lastSend();
- check(Object.keys(fo).sort().join() === 'body,pushMode,requestId,title' && fo.pushMode === 'off' && (await rows())[0].includes('オフ') && (await status()).includes('Pushは送りません（オフ）'), 'オフ：本文は pushMode:off だけ（forceReason なし）。履歴は「オフ」');
+ check(Object.keys(fo).sort().join() === 'body,mail,pushMode,requestId,title' && fo.pushMode === 'off' && (await rows())[0].includes('オフ') && (await status()).includes('Pushは送りません（オフ）'), 'オフ：本文は pushMode:off だけ（forceReason なし）。履歴は「オフ」');
  // 確認モーダルの文言（オフ）
  await modeRadio('off').check(); await field('オフ確認', '本文'); await page.locator('#manual-notify-open').click(); await submitLabelWait('受信箱へ送る');
  check((await dialogText()).includes('Push通知：オフ（Pushは送りません。受信箱へだけ届けます）'), '確認モーダル（オフ）：Pushを送らず受信箱へだけ届けると明示する');
  await closeDialog();
+ // メールの選択（T58 PR-4）：初期オン（既定は「両方」）。外すと mail:false を送り、確認・成功・履歴に「送らない」と出る（注入した成功応答。実メールは送らない）
+ check(await page.locator('#manual-notify-mail').isChecked() && /メールでも送る/.test(await page.locator(PANE).innerText()), 'メールの選択は初期オンで、画面にも出る');
+ await modeRadio('on').check(); await page.locator('#manual-notify-mail').uncheck(); await field('メールなしの件名', 'メールなしの本文');
+ await page.locator('#manual-notify-open').click(); await submitLabelWait('受信箱へ送る');
+ check((await dialogText()).includes('メール：送りません。') && !(await dialogText()).includes('メール：送る。'), '確認モーダル：メールを外すと「メール：送りません」と明示する');
+ sendPlan.push(fakeSent(4, 'on', false, false)); await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
+ const fn = lastSend();
+ check(Object.keys(fn).sort().join() === 'body,mail,pushMode,requestId,title' && fn.mail === false && (await rows())[0].includes('送らない') && (await status()).includes('メールは送りません。') && await page.locator('#manual-notify-mail').isChecked(), 'メールを外すと本文は mail:false。履歴は「送らない」、成功後は初期（オン）へ戻る');
+ // 要求と違う mail の成功応答は成功扱いにしない
+ await field('メール不一致', '本文'); await ready(); sendPlan.push(fakeSent(4, 'on', false, false)); await page.locator('#modal-submit').click(); await errWait();
+ check((await submitText()) === '結果を確認して再送する' && (await err()).includes('送信されたかどうかを確認できません') && (await fields()).join() === 'メール不一致,本文', '要求（mail:true）と違う mail の200は成功扱いにしない（結果不明・入力を残す）');
+ await closeDialog();
+ await field('', ''); await page.locator('#manual-notify-title').fill(''); await page.locator('#manual-notify-body').fill('');
  // 強制の流量制限（429 forceLimit）：専用の文言・入力を残す・成功扱いにしない
  await modeRadio('force').check(); await field('流量の件名', '流量の本文'); await reason('流量の理由'); await page.locator('#manual-notify-open').click(); await submitLabelWait('強制して送る');
  sendPlan.push({ status: 429, body: { error: 'x', code: 'forceLimit' } }); const ns429 = ops(E);
@@ -311,7 +324,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check((await submitText()) === '結果を確認して再送する' && (await err()).includes('送信されたかどうかを確認できません') && (await fields()).join() === '流量の件名,流量の本文', '要求（force）と違う pushMode の200は成功扱いにしない（結果不明・入力を残す）');
  await closeDialog();
  // 履歴の形：pushAdmitted 欠落・pushMode 不明・off なのに受付済みは履歴の読取失敗にする
- for (const bad of [{ pushMode: 'on' }, { pushMode: 'x', pushAdmitted: false }, { pushMode: 'off', pushAdmitted: true }, { pushMode: 'on', pushAdmitted: 1 }]) {
+ for (const bad of [{ pushMode: 'on', mail: false }, { pushMode: 'x', pushAdmitted: false, mail: false }, { pushMode: 'off', pushAdmitted: true, mail: false }, { pushMode: 'on', pushAdmitted: 1, mail: false }, { pushMode: 'on', pushAdmitted: false }, { pushMode: 'on', pushAdmitted: false, mail: 1 }]) {
   histPlan.push({ status: 200, body: { notifications: [{ id: 'h1', title: '件名', body: '本文', recipientCount: 2, sentAt: new Date().toISOString(), ...bad }], truncated: false } });
   await open(E, NAME); await page.locator(TAB).click(); await page.waitForSelector('#retry-manual-notify-history');
   check(await page.locator('#manual-notify-table').count() === 0, '履歴の形が不正（' + JSON.stringify(bad) + '）なら失敗として扱う');
@@ -337,7 +350,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check((await page.locator('#manual-notify-history').textContent()).includes('空とは限りません') && histories.length === h0 + 1 && await page.locator('#manual-notify-table').count() === 0, '履歴の取得に失敗したら偽の空を出さず再読み込みを出す');
  await page.locator('#retry-manual-notify-history').click(); await page.waitForSelector('#manual-notify-table');
  check(histories.length === h0 + 2 && (await rows()).length >= 2, '再読み込みで履歴が出る（GETは操作ごとに1回）');
- const many = Array.from({ length: 50 }, (_, i) => ({ id: 'h' + i, title: '件名' + i, body: '本文', recipientCount: 2, sentAt: new Date(Date.now() - i * 1000).toISOString(), pushMode: 'on', pushAdmitted: false }));
+ const many = Array.from({ length: 50 }, (_, i) => ({ id: 'h' + i, title: '件名' + i, body: '本文', recipientCount: 2, sentAt: new Date(Date.now() - i * 1000).toISOString(), pushMode: 'on', pushAdmitted: false, mail: false }));
  histPlan.push({ status: 200, body: { notifications: many, truncated: true } });
  await open(E, NAME); await page.locator(TAB).click(); await page.waitForFunction(() => document.querySelectorAll('#manual-notify-table tbody tr').length === 50);
  check((await page.locator('#manual-notify-history').textContent()).includes('最大50件'), '履歴が50件のときは「最大50件」の注記を出す');

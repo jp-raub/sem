@@ -54,7 +54,7 @@ static class ManualNotificationMailChecks
         var legacy = await cm.Post(Url(E1), Body("旧形式", legacyId));
         Check(legacy.Code == 200 && await Admissions(h) == 0 && await MailRows(h) == 0 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Tables("Audits", "ManualNotificationOperations", "ManualNotificationRecipients", "Messages"), "mail なしの送信は、メールの表を書かない（従来と同じ表だけ）");
         var legacyKeys = string.Join(",", legacy.Json().EnumerateObject().Select(p => p.Name).Order());
-        Check(legacyKeys == "id,pushAdmitted,pushMode,recipientCount,sentAt", "応答の形は変えない（mail を足さない。画面と同時に PR-4 で足す）。実際：" + legacyKeys);
+        Check(legacyKeys == "id,mail,pushAdmitted,pushMode,recipientCount,sentAt" && !legacy.Json().GetProperty("mail").GetBoolean(), "応答に mail（メールを受け付けたか）を足した（T58 PR-4）。旧形式（mail なし）は false。実際：" + legacyKeys);
         var legacyAgain = await cm.Post(Url(E1), Body("旧形式", legacyId, mail: false));
         Check(legacyAgain.Code == 200 && legacyAgain.Json().GetProperty("id").GetString() == legacy.Json().GetProperty("id").GetString(), "mail:false は省略と同じ正規形（旧キーの再送が409にならず、同じ結果）");
 
@@ -80,6 +80,7 @@ static class ManualNotificationMailChecks
         var opId = on.Json().GetProperty("id").GetString()!;
         Check(on.Code == 200 && string.Join(",", on.Json().EnumerateObject().Select(p => p.Name).Order()) == legacyKeys && on.Json().GetProperty("recipientCount").GetInt32() == 2, "mail:true でも応答の形・宛先人数（受信箱の宛先）は同じ");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Tables("Audits", "ManualNotificationMailAdmissions", "ManualNotificationMailDeliveries", "ManualNotificationOperations", "ManualNotificationRecipients", "Messages"), "mail:true が書く表は従来の表＋メールの2表だけ（Push・他の通知の表は書かない）");
+        Check(on.Json().GetProperty("mail").GetBoolean(), "mail:true の応答は mail:true（メールを受け付けた）");
         var adm = await h.Db(d => d.Set<ManualNotificationMailAdmission>().AsNoTracking().SingleAsync());
         var rows = await h.Db(d => d.Set<ManualNotificationMailDelivery>().AsNoTracking().ToListAsync());
         var optedRecipient = await h.Db(d => d.Set<ManualNotificationRecipient>().AsNoTracking().SingleAsync(r => r.OperationId == opId && r.UserId == optedIn.Id));
@@ -89,6 +90,7 @@ static class ManualNotificationMailChecks
 
         // 冪等：同じ内容の再送は保存済みの結果。mail だけ違う再送は409（mail が増えても受付を作らない）。
         var again = await cm.Post(Url(E1), Body("メール", id, mail: true, body: Sentinel));
+        Check(again.Json().GetProperty("mail").GetBoolean(), "冪等の再送でも mail は保存済みの結果（true）");
         Check(again.Code == 200 && again.Json().GetProperty("id").GetString() == opId && await Admissions(h) == 1 && await MailRows(h) == 1, "同じ内容の再送は同じ結果で、Admission・配信行は増えない");
         var flip = await cm.Post(Url(E1), Body("メール", id, mail: false, body: Sentinel));
         var flipOn = await cm.Post(Url(E1), Body("旧形式", legacyId, mail: true));
@@ -119,7 +121,10 @@ static class ManualNotificationMailChecks
         // ---- 履歴・プレビューの形は変えない ----------------------------------------------------------------------------------------------
         var history = await cm.Get(Url(E1));
         var hk = string.Join(",", history.Json().GetProperty("notifications").EnumerateArray().First().EnumerateObject().Select(p => p.Name).Order());
-        Check(history.Code == 200 && hk == "body,id,pushAdmitted,pushMode,recipientCount,sentAt,title", "履歴の各行の形は変えない（mail を足さない）。実際：" + hk);
+        Check(history.Code == 200 && hk == "body,id,mail,pushAdmitted,pushMode,recipientCount,sentAt,title", "履歴の各行に mail を足した（T58 PR-4）。実際：" + hk);
+        var histItems = history.Json().GetProperty("notifications").EnumerateArray().ToArray();
+        bool MailOf(string opId2) => histItems.First(i => i.GetProperty("id").GetString() == opId2).GetProperty("mail").GetBoolean();
+        Check(MailOf(opId) && !MailOf(legacy.Json().GetProperty("id").GetString()!), "履歴の mail は、メールを受け付けた操作だけ true");
         var preview = await cm.Post(Url(E1) + "/preview", new Dictionary<string, object?>());
         Check(preview.Code == 200 && string.Join(",", preview.Json().EnumerateObject().Select(p => p.Name).Order()) == "recipientCount,recipientMax" && preview.Json().GetProperty("recipientCount").GetInt32() == 2, "プレビューの形・人数（受け取りの有無に関わらない宛先全員）は変えない");
 

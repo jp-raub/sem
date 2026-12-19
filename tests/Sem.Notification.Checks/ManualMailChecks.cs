@@ -257,7 +257,7 @@ static class ManualMailChecks
         });
         foreach (var needle in new[] { "example.invalid", Sentinel, ReasonSentinel, "合成イベント" })
             Check(!stored.Contains(needle) && !e.Logs.Text.Contains(needle), "配信行・Admission・監査・ログへ宛先・件名・本文・理由・イベント名を出さない: " + needle);
-        Check(!System.Text.Json.JsonSerializer.Serialize(r.Sent).Contains("mail", StringComparison.OrdinalIgnoreCase) && !System.Text.Json.JsonSerializer.Serialize(r.Sent).Contains("example.invalid"), "送信の結果（応答の元）にメールの情報（宛先・人数）を含めない");
+        Check(r.Sent!.Mail && !System.Text.Json.JsonSerializer.Serialize(r.Sent).Contains("example.invalid") && System.Text.Json.JsonSerializer.Serialize(r.Sent).Split('"').Count(x => x.Contains("ail", StringComparison.OrdinalIgnoreCase)) == 1, "送信の結果（応答の元）のメール情報は mail（受け付けたか）の真偽だけで、宛先・人数を含めない（T58 PR-4）");
         // 文面の直接検査：件名に制御文字があれば例外（送信時は Failed＝Payload になる）。
         var threw = false;
         try { ManualNotificationMailComposer.Compose("x", "to@example.invalid", "t", "a\nb", "body"); } catch (ArgumentException) { threw = true; }

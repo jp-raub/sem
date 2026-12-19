@@ -14,10 +14,10 @@ public enum ManualNotificationStatus { Ok, Unauthorized, NotFound, NoRecipients,
 /// <summary>検証済みの送信入力。件名・本文は正規化済み（前後の空白除去・CRLF→LF）。</summary>
 /// <param name="PushMode">"Off"／"On"（既定）／"Forced"。保存値と同じ綴り。</param>
 /// <param name="ForceReason">Forced のときだけ（前後の空白除去後1〜200字）。他は null。</param>
-/// <param name="Mail">メールでも送るか（T58 PR-3。省略＝false＝従来と同じ）。応答・履歴の形は変えない（PR-4で画面と同時に足す）。</param>
+/// <param name="Mail">メールでも送るか（T58 PR-3。省略＝false＝従来と同じ）。応答・履歴の <c>mail</c>（メールを受け付けたか）は T58 PR-4 で画面と同時に足した。</param>
 public sealed record ManualNotificationInput(string RequestId, string Title, string Body, string PushMode = ManualNotificationRules.ModeOn, string? ForceReason = null, bool Mail = false);
-public sealed record ManualNotificationSent(string Id, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted);
-public sealed record ManualNotificationHistoryItem(string Id, string Title, string Body, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted);
+public sealed record ManualNotificationSent(string Id, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted, bool Mail);
+public sealed record ManualNotificationHistoryItem(string Id, string Title, string Body, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted, bool Mail);
 public sealed record ManualNotificationResult(ManualNotificationStatus Status, int RecipientCount = 0, ManualNotificationSent? Sent = null,
     ManualNotificationHistoryItem[]? History = null, bool Truncated = false, string? Code = null);
 
@@ -201,8 +201,10 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
                 ORDER BY o."AcceptedAt" DESC, o.rowid DESC
                 LIMIT {take}
                 """).ToListAsync(ct);
-            var admitted = await ManualPushPlanner.AdmittedAsync(db, rows.Select(o => o.Id).ToArray(), ct);
-            var items = rows.Take(HistoryMax).Select(o => new ManualNotificationHistoryItem(o.Id, o.Subject, o.Body, o.RecipientCount, Iso(o.AcceptedAt), ManualNotificationRules.ModeWire(o.PushMode), admitted.Contains(o.Id))).ToArray();
+            var ids = rows.Select(o => o.Id).ToArray();
+            var admitted = await ManualPushPlanner.AdmittedAsync(db, ids, ct);
+            var mailAdmitted = await ManualMailPlanner.AdmittedAsync(db, ids, ct);
+            var items = rows.Take(HistoryMax).Select(o => new ManualNotificationHistoryItem(o.Id, o.Subject, o.Body, o.RecipientCount, Iso(o.AcceptedAt), ManualNotificationRules.ModeWire(o.PushMode), admitted.Contains(o.Id), mailAdmitted.Contains(o.Id))).ToArray();
             return new ManualNotificationResult(ManualNotificationStatus.Ok, History: items, Truncated: rows.Count > HistoryMax);
         }, ct);
 
@@ -250,7 +252,7 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
             var stored = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == operationId && o.EventId == eventId && o.ActorId == s.UserId)
                 .Select(o => new { o.Id, o.RecipientCount, o.AcceptedAt, o.PushMode }).SingleOrDefaultAsync(ct);
             if (stored is null) throw new Abort(new(ManualNotificationStatus.Failed));
-            return new(ManualNotificationStatus.Ok, stored.RecipientCount, new ManualNotificationSent(stored.Id, stored.RecipientCount, Iso(stored.AcceptedAt), ManualNotificationRules.ModeWire(stored.PushMode), (await ManualPushPlanner.AdmittedAsync(db, [stored.Id], ct)).Contains(stored.Id)));
+            return new(ManualNotificationStatus.Ok, stored.RecipientCount, new ManualNotificationSent(stored.Id, stored.RecipientCount, Iso(stored.AcceptedAt), ManualNotificationRules.ModeWire(stored.PushMode), (await ManualPushPlanner.AdmittedAsync(db, [stored.Id], ct)).Contains(stored.Id), (await ManualMailPlanner.AdmittedAsync(db, [stored.Id], ct)).Contains(stored.Id)));
         }
 
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
@@ -290,6 +292,6 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         // ---- メール配信の受付（T58 PR-3）：mail が true のときだけ、同じトランザクション内で Admission と宛先ごとの配信行を作る（応答には出さない）。
         await ManualMailPlanner.AdmitAsync(db, operationId, recipients, input.Mail, now, ct);
         var admitted = (await ManualPushPlanner.AdmittedAsync(db, [operationId], ct)).Contains(operationId);
-        return new(ManualNotificationStatus.Ok, recipients.Length, new ManualNotificationSent(operationId, recipients.Length, Iso(now), ManualNotificationRules.ModeWire(input.PushMode), admitted));
+        return new(ManualNotificationStatus.Ok, recipients.Length, new ManualNotificationSent(operationId, recipients.Length, Iso(now), ManualNotificationRules.ModeWire(input.PushMode), admitted, (await ManualMailPlanner.AdmittedAsync(db, [operationId], ct)).Contains(operationId)));
     }
 }
