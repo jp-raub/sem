@@ -14,6 +14,20 @@
 
 自分のPC（作業用の安全な場所）で作る。サーバー上でも可。
 
+1回で済ませる場合は、補助スクリプト（値は表示しない。出すのは公開鍵だけ）を使える。`openssl` と `bash` だけで動く。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | bash -s -- vapid "$HOME/sem-secrets"
+```
+
+配置先の環境変数を入れたあと、形・鍵の一致・SMTPへのTLS接続（認証・送信は試さない）を確かめるには：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | bash -s -- check
+```
+
+手で行う場合は次のとおり。
+
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out vapid-ec.pem
 openssl pkcs8 -topk8 -nocrypt -in vapid-ec.pem -out vapid-private.pem
