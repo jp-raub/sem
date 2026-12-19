@@ -2,6 +2,7 @@
 // 合成データ・一時SQLite・偽の送信器・loopbackの偽HTTPサーバーだけ。実VAPID鍵・実Pushサービス・実端末へは接続しない。HostedServiceは登録せず RunOnceAsync を直接呼ぶ。
 await HttpSenderChecks.RunAsync();
 await WorkerChecks.RunAsync();
+await ContentChecks.RunAsync(); // T71 PR③b：既存の通知（任意・開催）の本文（保護した鍵の復号・固定文・消去・復号できない行は本文なし）
 await SchedulerChecks.RunAsync(); // WP25 PR⑧：開催通知・準備通知の予約の照合と配信
 await StartDeliveryChecks.RunAsync(); // WP25 PR⑨：本人の開始通知（PartStart）の配信
 await NotificationSettingsDeliveryChecks.RunAsync(); // T64-1：イベントごとの通知設定（EventNotificationSettings）のPush宛先判定への反映

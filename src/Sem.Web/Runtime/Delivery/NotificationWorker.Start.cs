@@ -29,11 +29,11 @@ public sealed partial class NotificationWorker
         try { table = await NotificationReader.LoadTimetableAsync(db, ev, ct); }
         catch (System.ComponentModel.DataAnnotations.ValidationException) { table = null; }
         if (table is null || !table.Rows.Any(r => r.Id == partId)) return new(Cancelled, "Part");
-        var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash }).SingleOrDefaultAsync(ct);
+        var device = await db.PushDevices.AsNoTracking().Where(d => d.Id == row.DeviceId).Select(d => new { d.Id, d.UserId, d.Endpoint, d.SecurityStamp, d.SessionHash, d.P256dh, d.Auth }).SingleOrDefaultAsync(ct);
         if (device is null) return new(Cancelled, "NoDevice");
         if (device.UserId != row.UserId || ManualPushPlanner.Fingerprint(device.Id, device.Endpoint, device.SecurityStamp, device.SessionHash) != row.DeviceFingerprint) return new(Cancelled, "DeviceChanged");
         if (device.SecurityStamp is null || device.SecurityStamp != user.SecurityStamp) return new(Cancelled, "Stamp");
         if (device.SessionHash is null || await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == device.SessionHash, ct)) return new(Cancelled, "Session");
-        return new(null, "Send", device.Endpoint);
+        return new(null, "Send", device.Endpoint, MessageOf(row.Kind), new SealedKeys(device.P256dh, device.Auth));
     }
 }

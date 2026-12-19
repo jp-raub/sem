@@ -111,7 +111,7 @@ public sealed class HttpPushSender : IPushSender, IDisposable
             {
                 if (!PushPayloadEncryption.IsSupported) return new(PushSendOutcome.NotConfigured); // 暗号化できないのに成功にしない
                 try { encrypted = PushPayloadEncryption.Encrypt(payload.Plaintext, payload.P256dh, payload.Auth); }
-                catch (Exception e) when (e is ArgumentException or System.Security.Cryptography.CryptographicException) { return new(PushSendOutcome.Permanent); } // 鍵の形の誤り（値は出さない）
+                catch (Exception e) when (e is ArgumentException or System.Security.Cryptography.CryptographicException or PlatformNotSupportedException) { return new(PushSendOutcome.Permanent); } // 鍵の形の誤り（値は出さない）
                 content = new ByteArrayContent(encrypted);
                 content.Headers.ContentEncoding.Add("aes128gcm");
                 content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");

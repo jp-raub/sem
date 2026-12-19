@@ -1,5 +1,8 @@
 # Push配信の接続
 
+> **T71 PR③b（本文）**：下の「payloadなし」の記述は PR⑤・⑧・⑨の時点のもの。現在は、任意通知・開催・準備・開始の送信直前に、ワーカーが端末行の保護済みの鍵を `PushDeviceService.OpenProtected` で復号し、サーバーの固定の種類別文（`PushMessageContent.ForKind`。イベント名・利用者名・Id・URL を含まない）を暗号化して載せる（`NotificationWorker.Content.cs`）。復号できない・暗号化が使えない・種類が未知なら本文なしで送る（固定の汎用文が出る。端末行も配信の状態も変えない）。鍵と平文は送信1回分だけで、送信後に消す。設計は [PUSH-PAYLOAD-ENCRYPTION-DESIGN](../runtime/PUSH-PAYLOAD-ENCRYPTION-DESIGN.ja.md) 11章。実Pushサービス・実ブラウザーでの表示は未確認（実機）。
+
+
 管理者の任意通知（[MANUAL-NOTIFICATION-CONNECTION](MANUAL-NOTIFICATION-CONNECTION.ja.md)）を、購読済みの端末（[PUSH-DEVICE-CONNECTION](PUSH-DEVICE-CONNECTION.ja.md)）へWeb Pushで届ける送信基盤。**WP25 PR⑤はサーバーのみ**（UI・`wwwroot`・`Program.cs`・migrationは変更しない）。休眠していた `ManualNotificationPushActivation`／`Admission`／`Preparation`／`Delivery` を使う。**本物のPushサービスへの送信は検査していない**（偽の送信器とloopbackの偽HTTPサーバーだけ）。
 
 ## 構成

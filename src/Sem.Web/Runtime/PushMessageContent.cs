@@ -13,6 +13,17 @@ public static class PushMessageContent
     /// <summary>端末別のテスト通知の本文。呼び出しごとに新しい配列を返す。</summary>
     public static byte[] Test() => Build("test", TestTitle, TestBody);
 
+    /// <summary>種類別の固定文（T71 PR③b。既存の通知。イベント名・曲名・利用者名・日時・URL・Id は載せない）。未知の種類は null（本文なし）。</summary>
+    public static byte[]? ForKind(string? kind) => kind switch
+    {
+        "manual" => Build("manual", "SEM", "お知らせが届いています。"),
+        "rollback" => Build("rollback", "SEM", "参加登録の変更のお知らせが届いています。"),
+        "opening" => Build("opening", "SEM", "開催のお知らせが届いています。"),
+        "preparation" => Build("preparation", "SEM", "曲の準備のお知らせが届いています。"),
+        "start" => Build("start", "SEM", "曲の開始のお知らせが届いています。"),
+        _ => null
+    };
+
     static byte[] Build(string kind, string title, string body)
     {
         if (title.Length is < 1 or > 40 || body.Length is < 1 or > 120) throw new ArgumentException("Invalid push message."); // プログラムの誤り（固定文の長さ）

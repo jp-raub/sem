@@ -46,11 +46,14 @@ sealed class FakeSender : IPushSender
 {
     public Func<string, PushSendOutcome> Behavior = _ => PushSendOutcome.Accepted;
     public Func<string, Task>? Hook;
+    /// <summary>送信の中（送信後は鍵・平文の配列が消される）で本文を調べる（T71 PR③b）。</summary>
+    public Action<PushTarget>? Inspect;
     public readonly ConcurrentQueue<(string Endpoint, int Ttl, string Urgency)> Calls = new();
     public int Count => Calls.Count;
     public async Task<PushSendResult> SendAsync(PushTarget target, CancellationToken ct)
     {
         Calls.Enqueue((target.Endpoint, target.TtlSeconds, target.Urgency));
+        Inspect?.Invoke(target);
         if (Hook is not null) await Hook(target.Endpoint);
         return new(Behavior(target.Endpoint));
     }
