@@ -106,3 +106,13 @@ Push配信の実端末への到達（PR⑤でサーバー側は接続済み。�
 ## 通知ごとのPush指定・強制送信
 
 作成API・送信履歴・UIに `pushMode`（off／on／force）・`forceReason`・`pushAdmitted` を追加した。契約は [MANUAL-PUSH-MODE-CONNECTION](MANUAL-PUSH-MODE-CONNECTION.ja.md)。`pushMode` 省略は on で、旧3項目の本文・冪等キーは互換のまま。
+
+## メールの選択（T58 PR-4）
+
+設計は [MANUAL-NOTIFICATION-MAIL-DESIGN](../runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md)。サーバーの受付・配信は PR-3（#454）で実装済み。本PRは**応答・履歴の `mail` と画面**を同時に足す（UIが応答の項目を厳密に検査するため、同じPRにする）。migrationなし。
+
+- **応答**：作成応答（再送を含む）と履歴の各行に `mail`（真偽）を足した。値は「メールの Admission があるか」だけで、宛先・件数は返さない。
+- **画面**：「参加者への通知」に「メールでも送る」（既定オン＝既定は「両方」）を追加。送信本文は常に `mail` を明示（`true`／`false`）。確認モーダルに「メール：送る／送りません」、履歴に「メール」列（受付済み／送らない）、成功文を追加。応答の `mail` が要求と違えば成功扱いにしない（結果不明として同じ `requestId` で再送）。
+- **強制**：強制は Push だけ（T59 で扱う）。画面にも「メールの受け取り設定は上書きしません」と明示。
+- **判断（覆せる）**：設計書 Q42（「受信箱のみ」を出さない）の推奨どおりにせず、既存の Push 指定（オフ／オン／強制）を残したままメールのチェックを足した。メール・Push ともにオフ（受信箱のみ）も選べる。選択肢の整理は T59 で強制をサブメニューへ移すときに行う。
+- **検査**：`ManualNotificationMailChecks`・`ManualNotificationChecks`（応答・履歴の形と値）、`manual-notification-browser.cjs`（`SEM_FOCUSED_MANUAL_NOTIFY=1`。メールの初期オン・外した送信・不一致応答・履歴列）、`authentication-source-checks.py`。実メール・実機・人の受入は未実施。

@@ -116,7 +116,7 @@ public static class ManualNotificationEndpoints
             catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
             var r = await service.SendAsync(session, id, input, c.RequestAborted);
             if (await Reject(c, r)) return;
-            await c.Response.WriteAsJsonAsync(new { id = r.Sent!.Id, recipientCount = r.Sent.RecipientCount, sentAt = r.Sent.SentAt, pushMode = r.Sent.PushMode, pushAdmitted = r.Sent.PushAdmitted }, c.RequestAborted);
+            await c.Response.WriteAsJsonAsync(new { id = r.Sent!.Id, recipientCount = r.Sent.RecipientCount, sentAt = r.Sent.SentAt, pushMode = r.Sent.PushMode, pushAdmitted = r.Sent.PushAdmitted, mail = r.Sent.Mail }, c.RequestAborted);
         }
     }
 
@@ -132,7 +132,7 @@ public static class ManualNotificationEndpoints
         if (await Reject(c, r)) return;
         await c.Response.WriteAsJsonAsync(new
         {
-            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted }),
+            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted, mail = x.Mail }),
             truncated = r.Truncated
         }, c.RequestAborted);
     }
