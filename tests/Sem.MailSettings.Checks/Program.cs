@@ -364,7 +364,7 @@ await using (var h = await Harness.StartAsync())
     await using var authfail = new FakeSmtpServer("authfail");
     h.Ports[2525] = authfail.Port;
     var authResp = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
-    Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && !authResp.Body.Contains("535") && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない）");
+    Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && !authResp.Body.Contains("535") && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない） result=" + authResp.Str("result"));
     Check(await TicketCount(h, "msp:") == 0 && Received(authfail).Length == 0, "接続確認に失敗したら承認トークンを作らず、メールも送らない");
     await using var rcpt = new FakeSmtpServer("rcpt550");
     h.Ports[2525] = rcpt.Port;

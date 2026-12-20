@@ -141,7 +141,7 @@ sealed class Harness : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, h.Port, l => l.UseHttps(certificate)));
         builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite("Data Source=" + Path.Combine(h.Dir, "mail-settings.db")));
         builder.Services.AddSemNativeAuthentication(new AuthenticationSettings(h.Origin, Path.Combine(h.Dir, "keys")));
-        builder.Services.Configure<MailSettingsOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; o.TestSendUserLimit = 100000; o.TestSendIpLimit = 100000; o.VerifyUserLimit = 100000; o.TestSendTimeout = TimeSpan.FromSeconds(5); options?.Invoke(o); });
+        builder.Services.Configure<MailSettingsOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; o.TestSendUserLimit = 100000; o.TestSendIpLimit = 100000; o.VerifyUserLimit = 100000; o.TestSendTimeout = TimeSpan.FromSeconds(15); /* 並列実行のCPU負荷で5秒を超え得るため製品の既定（15秒）にする。応答なしの検査は個別に2秒へ絞る */ options?.Invoke(o); });
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
         builder.Services.AddTransient(typeof(MailSettings), _ => h.EnvironmentConfigured ? new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", null, null) : null!);
         // 検査ホストだけの差し込み口（製品は登録しない）。
