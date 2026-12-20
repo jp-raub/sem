@@ -90,7 +90,7 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         return true;
     }
 
-    static NotificationFlags Flags(UserEventNotificationDefault r) => new(r.PushOpening, r.PushPreparation, r.PushPartStart, r.MailOpening, r.MailPreparation, r.MailPartStart);
+    internal static NotificationFlags Flags(UserEventNotificationDefault r) => new(r.PushOpening, r.PushPreparation, r.PushPartStart, r.MailOpening, r.MailPreparation, r.MailPartStart);
     static NotificationFlags Flags(EventNotificationSetting r) => new(r.PushOpening, r.PushPreparation, r.PushPartStart, r.MailOpening, r.MailPreparation, r.MailPartStart);
 
     async Task<NotificationFlags> CurrentDefaultAsync(string userId, CancellationToken ct)
@@ -150,6 +150,7 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         if (!await VisibleAsync(s.UserId, admin, eventId, ct)) throw new Abort(new(NotificationSettingsStatus.NotFound));
         var row = await db.Set<EventNotificationSetting>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == eventId && r.UserId == s.UserId, ct);
         if (row is not null) return new(NotificationSettingsStatus.Ok, new(Flags(row), row.Version, row.CopiedFromDefaultAt));
+        if (!await IsNewStyleAsync(eventId, ct)) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "legacy"));
         var f = await CurrentDefaultAsync(s.UserId, ct); var now = clock.GetUtcNow().ToUnixTimeSeconds();
         db.Set<EventNotificationSetting>().Add(New(eventId, s.UserId, f, now));
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(NotificationSettingsStatus.Failed));
@@ -157,7 +158,11 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         return new(NotificationSettingsStatus.Ok, new(f, 1, now));
     }, ct);
 
-    static EventNotificationSetting New(string eventId, string userId, NotificationFlags f, long now) => new()
+    /// <summary>新方式のイベントか。＝そのイベントの行が1つ以上ある（作成時のコピーが作る。T65）。従来のイベント（行が1つもない）には、遅延コピー・「デフォルトに戻す」でも行を作らない（作成済みのイベントは今の動作のまま）。</summary>
+    async Task<bool> IsNewStyleAsync(string eventId, CancellationToken ct) => await db.Set<EventNotificationSetting>().AsNoTracking().AnyAsync(r => r.EventId == eventId, ct);
+
+    /// <summary>イベントごとの行を、指定の値・時刻で作る（Version 1・CopiedFromDefaultAt＝時刻）。遅延コピーとイベント作成時のコピーが共有する。</summary>
+    internal static EventNotificationSetting New(string eventId, string userId, NotificationFlags f, long now) => new()
     {
         EventId = eventId, UserId = userId, PushOpening = f.PushOpening, PushPreparation = f.PushPreparation, PushPartStart = f.PushPartStart,
         MailOpening = f.MailOpening, MailPreparation = f.MailPreparation, MailPartStart = f.MailPartStart, Version = 1, ChangedAt = now, CopiedFromDefaultAt = now
@@ -172,6 +177,7 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         var current = await db.Set<EventNotificationSetting>().AsNoTracking().Where(r => r.EventId == eventId && r.UserId == s.UserId).Select(r => new { r.Version }).SingleOrDefaultAsync(ct);
         var currentVersion = current?.Version ?? 0;
         if (currentVersion != expectedVersion) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
+        if (current is null && !await IsNewStyleAsync(eventId, ct)) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "legacy"));
         var f = await CurrentDefaultAsync(s.UserId, ct); var now = clock.GetUtcNow().ToUnixTimeSeconds(); var userId = s.UserId; var next = currentVersion + 1;
         if (current is null) { db.Set<EventNotificationSetting>().Add(New(eventId, userId, f, now)); }
         else
