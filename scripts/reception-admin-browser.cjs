@@ -193,7 +193,6 @@ check(head.h2 === '参加者' && head.scan === 'QRリンクを読み取る' && !
  await reference.goto(demoBase + '/#/'); await reference.waitForSelector('[data-demo=u1]'); await reference.evaluate(() => login('u3'));
  const demoCalls = []; reference.on('request', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) demoCalls.push(r.method() + ' ' + u.pathname); });
  await reference.goto(demoBase + '/#/events/e1'); await reference.waitForSelector('[data-ops-tab="checkin"]'); await reference.locator('[data-ops-tab="checkin"]').click(); await reference.waitForSelector('.reception-search');
- await reference.goto(demoBase + '/#/events/e1'); await reference.waitForSelector('[data-ops-tab="checkin"]'); await reference.locator('[data-ops-tab="checkin"]').click(); await reference.waitForSelector('.reception-search');
  await page.locator('#reception-search').fill('');
  for (const width of [390, 1440]) for (const colorScheme of ['light', 'dark']) {
   await page.setViewportSize({ width, height: 900 }); await appearanceReady(page, colorScheme); await page.waitForTimeout(80);
@@ -291,7 +290,7 @@ check((await vis()).roster && await page.locator('#reception-search').inputValue
  // 新しい参加者の取消・受付の変化がフォーカスなしで反映される
  run('UPDATE EventReceptions SET CancelledAt = ?, CancelledBy = ? WHERE Id = ?', '2031-06-01T03:00:00.000Z', OTHER, 'rc-o'); rstate(E, OTHER, 2);
  await nudge();
- await page.waitForFunction(() => (tr => tr?.children[[...tr.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent === '未受付')([...document.querySelectorAll('.checkin-table tbody tr, [data-participants-reception] table tbody tr')].find(tr => tr.children[0].textContent.startsWith('合成参加者'))));
+ await page.waitForFunction(() => (tr => tr?.children[[...tr.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent === '未受付')([...document.querySelectorAll('#roster-content tbody tr')].find(tr => tr.children[0].textContent.startsWith('合成参加者'))));
  check((await rowsText()).find(r => r[0].startsWith('合成参加者'))[2] === '未受付', '再取得で受付の取消が反映される（チェックイン済み→未受付）');
  // 自然なタイマー（7.5秒）でも取得される（検査が許したときだけ動かす）
  await skew(31000); ng = rxGets.length; await xbudget(); await page.evaluate(() => { window.__timerOn = true; });
