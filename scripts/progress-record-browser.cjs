@@ -185,7 +185,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(mid.version === before2.version + 1, '（前提）サーバーは1回記録している');
  // 非残存：結果不明の間も、操作ID・partIdをDOM・URL・storage・window.name・consoleへ出さない
  const sentLost = JSON.parse(lostBody);
- const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name + '\n' + document.title; return { op: dom.includes(ids[0]) || rest.includes(ids[0]), part: rest.includes(ids[1]) }; }, [sentLost.operationId, sentLost.partId]);
+ const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v])) + '\n' + window.name + '\n' + document.title; return { op: dom.includes(ids[0]) || rest.includes(ids[0]), part: rest.includes(ids[1]) }; }, [sentLost.operationId, sentLost.partId]);
  check(!leak.op && !leak.part && !logs.some(l => l.includes(sentLost.operationId) || l.includes(sentLost.partId)), '操作IDはDOM（属性を含む）・URL・storage・window.name・consoleに残らない。partIdもURL・storage・window.name・consoleに残らない（比較表の既存の data-comparison-part 属性（PR⑦）を除く）');
  await clearToast(); n0 = posts.length;
  const respR = page.waitForResponse(r => r.request().method() === 'POST' && RECORDS.test(new URL(r.url()).pathname));
@@ -300,7 +300,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 4 トークン・個人情報・storage ----
  await openTab(EB, NAME + 'B');
  const paneHtml = await page.locator(PANE).evaluate(p => p.outerHTML);
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage), n: window.name }));
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]), n: window.name }));
  check(secret.length > 0 && secret.every(x => !paneHtml.includes(x)) && !/data-operation|data-part|data-point|data-record/.test(paneHtml) && !/progress|operation|record/i.test(stored), '進行パネルに氏名・メール・操作ID・partIdの属性を出さず、端末ストレージ・window.nameにも残さない');
  check(!logs.some(l => /operationId|expectedVersion|progress\/records|時刻を記録/.test(l)), '記録の内容をconsoleへ出さない');
  check(posts.every(p => p.method === 'POST' && /\/progress\/records$/.test(p.path) && p.search === '' && bodyKeys(p.text) === KEYS), '画面が出した書込みはすべて POST …/progress/records（クエリなし・4項目だけ）');

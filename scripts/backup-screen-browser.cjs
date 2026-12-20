@@ -92,7 +92,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const stored = () => get('SELECT TimeOfDayMinutesJst AS m, Version AS v FROM BackupSchedules WHERE Id = 1');
 
  // ---- 画面操作 ----
- const open = async E => { await rbudget(); if (page.url().endsWith('#/events/' + E)) await page.reload(); else await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(250); };
+ const open = async E => { await rbudget(); await page.evaluate(() => { try { sessionStorage.removeItem('sem-event-tabs-v1'); } catch {} }); /* 運営タブの選択の記憶（T53）が読込み時にタブを開いて失敗の注入を消費しないよう、毎回消す */ if (page.url().endsWith('#/events/' + E)) await page.reload(); else await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(250); };
  const openTab = async () => { await page.locator(TAB).click(); await page.waitForSelector(PANE + ':not([hidden])'); };
  const openTabAdmin = async () => { await openTab(); await page.waitForFunction(() => document.querySelector('#backup-schedule-form,#retry-backup-schedule,#backup-schedule-forbidden')); };
  const text = sel => page.locator(sel).first().evaluate(e => e.textContent.replace(/\s+/g, ' ').trim());
