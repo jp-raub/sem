@@ -20,6 +20,9 @@ public enum NotificationSettingsStatus { Ok, Unauthorized, NotFound, Conflict, F
 /// <summary>保存後・読取後の設定。<c>Version</c> 0＝行なし（既定値をそのまま返している）。<c>CopiedFromDefaultAt</c> はイベント単位だけ（Unix秒）。</summary>
 public sealed record NotificationSettingsView(NotificationFlags Flags, long Version, long? CopiedFromDefaultAt = null);
 public sealed record NotificationSettingsResult(NotificationSettingsStatus Status, NotificationSettingsView? View = null, string? Code = null);
+/// <summary>イベントごとの設定の読取結果。<c>Legacy</c>＝従来のイベント（行が1つもない）。<c>FromEvent</c>＝本人の行がある。行がなければ <c>Setting</c> は本人の現在の既定（Version 0）。<c>RuleOpening／RulePreparation</c>＝管理者のルールの ON／OFF。</summary>
+public sealed record EventNotificationState(bool Legacy, NotificationSettingsView Setting, NotificationSettingsView Defaults, bool FromEvent, long? ChangedAt, bool RuleOpening, bool RulePreparation);
+public sealed record EventNotificationResult(NotificationSettingsStatus Status, EventNotificationState? State = null);
 public sealed record NotificationDefaultsInput(long ExpectedVersion, NotificationFlags Flags);
 
 public sealed class NotificationSettingsInputException(string code) : Exception(code) { public string Code { get; } = code; }
@@ -50,7 +53,7 @@ public static class NotificationSettingsRules
 /// <summary>
 /// 本人の通知の既定（<c>UserEventNotificationDefaults</c>）とイベントごとの設定（<c>EventNotificationSettings</c>）の読み書き（T64-1。画面は T62／T65）。通常セッションの本人だけ（毎回DBで確認）で、他人の行は読み書きしない（キーは常にセッションの利用者）。
 /// 既定：行なし＝<see cref="NotificationDefaults.Value"/>・Version 0（行は作らない）。保存：BEGIN IMMEDIATE の1トランザクションで版を照合（期待版≠現在版は Conflict／version）し、行なしは INSERT（期待版0→Version 1）／行ありは <c>UPDATE ... WHERE Version = 期待版</c> の行数を確認（Version+1）。
-/// イベント単位：<see cref="GetEventSettingAsync"/> は行がなければ、その時点の本人の既定（行なしなら既定値）を <c>CopiedFromDefaultAt</c> つきでコピーして行を作る（遅延コピー）。<see cref="ResetEventSettingAsync"/>（デフォルトに戻す）は行を現在の既定で上書きする（版を照合）。
+/// イベント単位：<see cref="ReadEventAsync"/> は書かない（行がなければ本人の現在の既定を返す）。<see cref="SaveEventAsync"/> は新方式のイベントだけ版つきで保存する。<see cref="ResetEventSettingAsync"/>（デフォルトに戻す）は行を現在の既定で上書きする（版を照合）。
 /// 見えないイベントと存在しないイベントは区別せず NotFound。監査行は作らない（本人の好みの変更で、管理者向けの履歴に載せない）。メール配信・イベント作成時のコピーはこのサービスの範囲外。
 /// </summary>
 public sealed class NotificationSettingsService(ApplicationDbContext db, TimeProvider clock)
@@ -142,20 +145,60 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         return ev is not null && NotificationReader.IsVisible(ev, userId, isAdmin, clock.GetUtcNow());
     }
 
-    /// <summary>そのイベントの本人の設定。行がなければ、その時点の本人の既定をコピーして行を作る（遅延コピー。Version 1・CopiedFromDefaultAt＝コピーした時刻）。</summary>
-    public Task<NotificationSettingsResult> GetEventSettingAsync(AccountPasskeySession s, string eventId, CancellationToken ct) => InTransactionAsync(async () =>
+    /// <summary>
+    /// そのイベントの本人の設定の読取（書かない。T65 PR-3）。従来のイベント（行が1つもない）は <c>Legacy</c>＝true だけ。新方式で本人の行がなければ、本人の現在の既定をそのまま返す（<c>FromEvent</c>＝false・Version 0）。
+    /// 管理者のルール（<c>EventPushRule</c>）の ON／OFF と、本人の現在の既定（「デフォルトに戻す」で何が変わるかの表示用）を添える。見えない／存在しないイベントは区別せず NotFound。
+    /// </summary>
+    public async Task<EventNotificationResult> ReadEventAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        try
+        {
+            var admin = false;
+            if (!await AuthorizeAsync(s, ct, a => admin = a)) return new(NotificationSettingsStatus.Unauthorized);
+            if (!await VisibleAsync(s.UserId, admin, eventId, ct)) return new(NotificationSettingsStatus.NotFound);
+            var defaultRow = await db.Set<UserEventNotificationDefault>().AsNoTracking().SingleOrDefaultAsync(d => d.UserId == s.UserId, ct);
+            var defaults = defaultRow is null ? new NotificationSettingsView(NotificationDefaults.Value, 0) : new(Flags(defaultRow), defaultRow.Version);
+            var rules = await db.Set<EventPushRule>().AsNoTracking().Where(r => r.EventId == eventId).ToDictionaryAsync(r => r.Kind, r => r.Enabled, ct);
+            var ruleOpening = rules.GetValueOrDefault("OpeningReminder"); var rulePreparation = rules.GetValueOrDefault("SongPreparation");
+            if (!await IsNewStyleAsync(eventId, ct)) return new(NotificationSettingsStatus.Ok, new(true, defaults, defaults, false, null, ruleOpening, rulePreparation));
+            var row = await db.Set<EventNotificationSetting>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == eventId && r.UserId == s.UserId, ct);
+            return new(NotificationSettingsStatus.Ok, row is null
+                ? new(false, defaults, defaults, false, null, ruleOpening, rulePreparation)
+                : new(false, new(Flags(row), row.Version, row.CopiedFromDefaultAt), defaults, true, row.ChangedAt, ruleOpening, rulePreparation));
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(NotificationSettingsStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); }
+    }
+
+    /// <summary>
+    /// そのイベントの本人の設定の保存。新方式のイベントだけ（従来のイベントは Conflict／legacy）。版を照合し（不一致は Conflict／version。現在値は返さない）、行なしは期待版0のときだけ INSERT（Version 1・CopiedFromDefaultAt なし）、行ありは版つき UPDATE（CopiedFromDefaultAt は変えない）。
+    /// </summary>
+    public Task<NotificationSettingsResult> SaveEventAsync(AccountPasskeySession s, string eventId, NotificationDefaultsInput input, CancellationToken ct) => InTransactionAsync(async () =>
     {
         var admin = false;
         if (!await AuthorizeAsync(s, ct, a => admin = a)) throw new Abort(new(NotificationSettingsStatus.Unauthorized));
         if (!await VisibleAsync(s.UserId, admin, eventId, ct)) throw new Abort(new(NotificationSettingsStatus.NotFound));
-        var row = await db.Set<EventNotificationSetting>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == eventId && r.UserId == s.UserId, ct);
-        if (row is not null) return new(NotificationSettingsStatus.Ok, new(Flags(row), row.Version, row.CopiedFromDefaultAt));
         if (!await IsNewStyleAsync(eventId, ct)) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "legacy"));
-        var f = await CurrentDefaultAsync(s.UserId, ct); var now = clock.GetUtcNow().ToUnixTimeSeconds();
-        db.Set<EventNotificationSetting>().Add(New(eventId, s.UserId, f, now));
-        if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(NotificationSettingsStatus.Failed));
+        var current = await db.Set<EventNotificationSetting>().AsNoTracking().Where(r => r.EventId == eventId && r.UserId == s.UserId).Select(r => new { r.Version }).SingleOrDefaultAsync(ct);
+        var currentVersion = current?.Version ?? 0;
+        if (currentVersion != input.ExpectedVersion) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
+        var f = input.Flags; var now = clock.GetUtcNow().ToUnixTimeSeconds(); var next = currentVersion + 1; var userId = s.UserId;
+        if (current is null)
+        {
+            var created = New(eventId, userId, f, now); created.CopiedFromDefaultAt = null;
+            db.Set<EventNotificationSetting>().Add(created);
+        }
+        else
+        {
+            var rows = await db.Set<EventNotificationSetting>().Where(r => r.EventId == eventId && r.UserId == userId && r.Version == currentVersion).ExecuteUpdateAsync(u => u
+                .SetProperty(r => r.PushOpening, f.PushOpening).SetProperty(r => r.PushPreparation, f.PushPreparation).SetProperty(r => r.PushPartStart, f.PushPartStart)
+                .SetProperty(r => r.MailOpening, f.MailOpening).SetProperty(r => r.MailPreparation, f.MailPreparation).SetProperty(r => r.MailPartStart, f.MailPartStart)
+                .SetProperty(r => r.Version, next).SetProperty(r => r.ChangedAt, now), ct);
+            if (rows != 1) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
+        }
+        if (await db.SaveChangesAsync(ct) != (current is null ? 1 : 0)) throw new Abort(new(NotificationSettingsStatus.Failed));
         db.ChangeTracker.Clear();
-        return new(NotificationSettingsStatus.Ok, new(f, 1, now));
+        return new(NotificationSettingsStatus.Ok, new(f, next));
     }, ct);
 
     /// <summary>新方式のイベントか。＝そのイベントの行が1つ以上ある（作成時のコピーが作る。T65）。従来のイベント（行が1つもない）には、遅延コピー・「デフォルトに戻す」でも行を作らない（作成済みのイベントは今の動作のまま）。</summary>

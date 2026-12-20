@@ -35,6 +35,7 @@ static class NotificationSettingsChecks
     {
         await RunApiAsync();
         await RunEventAsync();
+        await RunTabApiAsync();
         await RunRollbackAsync();
         await RunLimitsAsync();
     }
@@ -153,12 +154,12 @@ static class NotificationSettingsChecks
 
         // ---- 見えないイベント（Hidden）・存在しないイベントは区別せず NotFound。行は作らない ----
         var snapshot = await RoleChecks.All(h);
-        Check((await gsvc.GetEventSettingAsync(gs, eventId, default)).Status == NotificationSettingsStatus.NotFound && (await gsvc.GetEventSettingAsync(gs, "no-such-event", default)).Status == NotificationSettingsStatus.NotFound &&
+        Check((await gsvc.ReadEventAsync(gs, eventId, default)).Status == NotificationSettingsStatus.NotFound && (await gsvc.ReadEventAsync(gs, "no-such-event", default)).Status == NotificationSettingsStatus.NotFound &&
               (await gsvc.ResetEventSettingAsync(gs, eventId, 0, default)).Status == NotificationSettingsStatus.NotFound, "本人に見えないイベント・存在しないイベントは NotFound（区別しない）");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "NotFound では何も書かない");
         // 認可：SecurityStamp が違うセッションは Unauthorized。行は作らない。
         var bad = new AccountPasskeySession(general.Id, "ns-bad", "wrong-stamp");
-        Check((await gsvc.GetEventSettingAsync(bad, eventId, default)).Status == NotificationSettingsStatus.Unauthorized && (await gsvc.SaveDefaultsAsync(bad, new(0, NotificationDefaults.Value), default)).Status == NotificationSettingsStatus.Unauthorized &&
+        Check((await gsvc.ReadEventAsync(bad, eventId, default)).Status == NotificationSettingsStatus.Unauthorized && (await gsvc.SaveDefaultsAsync(bad, new(0, NotificationDefaults.Value), default)).Status == NotificationSettingsStatus.Unauthorized &&
               (await gsvc.GetDefaultsAsync(bad, default)).Status == NotificationSettingsStatus.Unauthorized && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "認可に通らないセッションは Unauthorized で何も書かない");
 
         // 一般の利用者へ見えるようにする（手動フェーズ上書き＝View）。
@@ -169,22 +170,25 @@ static class NotificationSettingsChecks
             await d.SaveChangesAsync();
         });
 
-        // ---- 遅延コピー：初めて読むとき、その時点の本人の既定（行なし＝既定値）をコピーして行を作る ----
+        // ---- 読取は書かない：行がなければ本人の現在の既定を返す（版0・本人の行なし）。行は「戻す（期待版0）」か保存で初めて作る（T65 PR-3。遅延コピーは廃止） ----
         snapshot = await RoleChecks.All(h);
-        var lazy = await gsvc.GetEventSettingAsync(gs, eventId, default);
+        var read0 = await gsvc.ReadEventAsync(gs, eventId, default);
+        Check(read0.Status == NotificationSettingsStatus.Ok && !read0.State!.Legacy && !read0.State.FromEvent && read0.State.Setting.Flags == NotificationDefaults.Value && read0.State.Setting.Version == 0 && read0.State.Defaults.Version == 0 &&
+              !read0.State.RuleOpening && !read0.State.RulePreparation && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "読取は何も書かない（行なしは本人の現在の既定・版0・管理者ルールはOFF）");
+        var lazy = await gsvc.ResetEventSettingAsync(gs, eventId, 0, default);
         var now = h.Clock.Now.ToUnixTimeSeconds();
-        Check(lazy.Status == NotificationSettingsStatus.Ok && lazy.View!.Flags == NotificationDefaults.Value && lazy.View.Version == 1 && lazy.View.CopiedFromDefaultAt == now, "初めて読むと既定値をコピーして行を作る（版1・コピー時刻）");
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Settings, "遅延コピーで変わる表はイベント設定の行だけ（本人の既定の行は作らない）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
-        var again = await gsvc.GetEventSettingAsync(gs, eventId, default);
-        Check(again.View!.Version == 1 && again.View.CopiedFromDefaultAt == now && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 2, "2回目の読取は同じ行を返し、増やさない（管理者の行＋本人の行）");
+        Check(lazy.Status == NotificationSettingsStatus.Ok && lazy.View!.Flags == NotificationDefaults.Value && lazy.View.Version == 1 && lazy.View.CopiedFromDefaultAt == now, "行なしで期待版0の「戻す」は既定をコピーして行を作る（版1・コピー時刻）");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Settings, "行を作ったとき変わる表はイベント設定の行だけ（本人の既定の行は作らない）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
+        var again = await gsvc.ReadEventAsync(gs, eventId, default);
+        Check(again.State!.FromEvent && again.State.Setting.Version == 1 && again.State.Setting.CopiedFromDefaultAt == now && again.State.ChangedAt == now && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 2, "作成後の読取は同じ行を返し、増やさない（管理者の行＋本人の行）");
 
         // ---- 既定を変えても、作成済みの（コピー済みの）設定は変わらない。あとから読む別の利用者は、その時点の既定をコピーする ----
         var changed = await cg.Post(Route, Req(0, false, false, true, true, true, true));
         Check(changed.Code == 200 && Seen(changed) == "001111/1", "本人の既定を変更する");
-        var kept = await gsvc.GetEventSettingAsync(gs, eventId, default);
-        Check(kept.View!.Flags == NotificationDefaults.Value && kept.View.Version == 1, "既定の変更はコピー済みのイベント設定に影響しない");
+        var kept = await gsvc.ReadEventAsync(gs, eventId, default);
+        Check(kept.State!.Setting.Flags == NotificationDefaults.Value && kept.State.Setting.Version == 1 && kept.State.Defaults.Flags == new NotificationFlags(false, false, true, true, true, true) && kept.State.Defaults.Version == 1, "既定の変更はコピー済みのイベント設定に影響しない");
         h.Clock.Advance(TimeSpan.FromMinutes(5));
-        var otherFirst = await osvc.GetEventSettingAsync(os, eventId, default);
+        var otherFirst = await osvc.ResetEventSettingAsync(os, eventId, 0, default);
         Check(otherFirst.View!.Flags == NotificationDefaults.Value && otherFirst.View.Version == 1 && otherFirst.View.CopiedFromDefaultAt == h.Clock.Now.ToUnixTimeSeconds() && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 3, "別の利用者は自分の既定（行なし＝既定値）をコピーする。他人の既定は使わない");
         // 他人の設定は読み書きできない（行はキー＝セッションの利用者だけ。生成された行を確認）。
         var rows = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().OrderBy(x => x.UserId).ToListAsync());
@@ -205,7 +209,7 @@ static class NotificationSettingsChecks
         // 利用者の個別の変更（直接書換え）のあとでも、戻すと既定に揃う。
         await h.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE EventNotificationSettings SET PushOpening=1, MailOpening=0, Version=7 WHERE UserId={0}", general.Id));
         Check((await gsvc.ResetEventSettingAsync(gs, eventId, 6, default)).Status == NotificationSettingsStatus.Conflict && (await gsvc.ResetEventSettingAsync(gs, eventId, 7, default)).View!.Version == 8 &&
-              (await gsvc.GetEventSettingAsync(gs, eventId, default)).View!.Flags == new NotificationFlags(false, false, true, true, true, true), "個別に変えた設定も、戻すと現在の既定に揃う（版は照合して+1）");
+              (await gsvc.ReadEventAsync(gs, eventId, default)).State!.Setting.Flags == new NotificationFlags(false, false, true, true, true, true), "個別に変えた設定も、戻すと現在の既定に揃う（版は照合して+1）");
 
         // ---- 行なしの利用者が「戻す」：期待版0のときだけ。遅延コピーと同じ結果 ----
         var third = await h.SeedUser("nse-third"); var (ts, tsvc, tscope) = await ServiceFor(h, third); using var _t = tscope;
@@ -214,7 +218,7 @@ static class NotificationSettingsChecks
         Check(thirdReset.Status == NotificationSettingsStatus.Ok && thirdReset.View!.Version == 1 && thirdReset.View.Flags == NotificationDefaults.Value, "行なしで期待版0の「戻す」は既定をコピーして行を作る");
 
         // ---- 管理者（全体管理者）は Hidden のイベントでも自分の設定を持てる。本人以外の行は作らない ----
-        var adminSetting = await (await ServiceFor(h, admin)).Service.GetEventSettingAsync(new AccountPasskeySession(admin.Id, "ns-admin", await h.Db(d => d.Users.Where(x => x.Id == admin.Id).Select(x => x.SecurityStamp!).SingleAsync())), eventId, default);
+        var adminSetting = await (await ServiceFor(h, admin)).Service.ReadEventAsync(new AccountPasskeySession(admin.Id, "ns-admin", await h.Db(d => d.Users.Where(x => x.Id == admin.Id).Select(x => x.SecurityStamp!).SingleAsync())), eventId, default);
         Check(adminSetting.Status == NotificationSettingsStatus.Ok && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync(x => x.UserId == admin.Id)) == 1, "全体管理者の設定も本人の行だけ");
 
         // ---- 従来のイベント（行が1つもない）には、読取・「戻す」でも行を作らない（T65。作成済みのイベントは今の動作のまま） ----
@@ -227,9 +231,73 @@ static class NotificationSettingsChecks
             await d.SaveChangesAsync();
         });
         var legacyBefore = await RoleChecks.All(h);
-        var legacyGet = await gsvc.GetEventSettingAsync(gs, legacyId, default); var legacyReset = await gsvc.ResetEventSettingAsync(gs, legacyId, 0, default);
-        Check(legacyGet.Status == NotificationSettingsStatus.Conflict && legacyGet.Code == "legacy" && legacyReset.Status == NotificationSettingsStatus.Conflict && legacyReset.Code == "legacy" &&
-              RoleChecks.Changed(legacyBefore, await RoleChecks.All(h)) == "" && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync(x => x.EventId == legacyId)) == 0, "従来のイベント（行が1つもない）は、読取・「戻す」とも legacy で、行を作らない");
+        var legacyGet = await gsvc.ReadEventAsync(gs, legacyId, default); var legacyReset = await gsvc.ResetEventSettingAsync(gs, legacyId, 0, default);
+        Check(legacyGet.Status == NotificationSettingsStatus.Ok && legacyGet.State!.Legacy && legacyReset.Status == NotificationSettingsStatus.Conflict && legacyReset.Code == "legacy" &&
+              RoleChecks.Changed(legacyBefore, await RoleChecks.All(h)) == "" && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync(x => x.EventId == legacyId)) == 0, "従来のイベント（行が1つもない）は、読取が legacy・「戻す」が Conflict／legacy で、行を作らない");
+    }
+
+    // イベントごとの設定のHTTP API（T65 PR-3）：読取は書かない・保存・デフォルトに戻す・従来のイベント・認可・形。
+    static async Task RunTabApiAsync()
+    {
+        await using var h = await Harness.StartAsync();
+        var admin = await RoleChecks.Admin(h, "nst-admin"); var general = await h.SeedUser("nst-general");
+        var (ca, _) = await h.Login(admin); var (cg, _) = await h.Login(general); var anon = h.NewClient();
+        var eventId = await CreateEvent(h, ca, "タブAPI検査イベント");
+        var late = await h.SeedUser("nst-late"); var (cl, _) = await h.Login(late); // 作成後に登録を終えた人（行なし）
+        string P(string id) => $"/api/ui/events/{id}/notification-settings";
+        var Full = new[] { "changedAt", "copiedFromDefaultAt", "defaults", "mailOpening", "mailPartStart", "mailPreparation", "mode", "pushOpening", "pushPartStart", "pushPreparation", "rules", "source", "version" };
+
+        Check((await anon.Get(P(eventId))).Code == 401 && (await anon.Post(P(eventId), Req(0, true, true, false, false, false, false))).Code == 401 && (await anon.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 0 })).Code == 401, "未認証は読取・保存・戻すとも401");
+        // 見えない（Hidden）イベントは一般の利用者に404、存在しないIDと同じ。管理者には見える。
+        var hidden = await cg.Get(P(eventId)); var missing = await cg.Get(P("no-such-event")); var longId = await cg.Get(P(new string('x', 101)));
+        Check(hidden.Code == 404 && missing.Code == 404 && longId.Code == 404 && hidden.Body == missing.Body && (await ca.Get(P(eventId))).Code == 200, "見えない・存在しない・長すぎるIDは区別しない404（管理者には見える）");
+        await h.Db(async d =>
+        {
+            foreach (var p in await d.Set<EventPhase>().Where(x => x.EventId == eventId).ToListAsync()) p.IsActive = p.Kind == "View";
+            (await d.SessionEvents.SingleAsync(x => x.Id == eventId)).ManualPhaseOverride = true;
+            await d.SaveChangesAsync();
+        });
+
+        // ---- 読取：作成時のコピー（行あり）と、作成後に登録した人（行なし＝本人の現在の既定） ----
+        var snapshot = await RoleChecks.All(h);
+        var g1 = await cg.Get(P(eventId)); var l1 = await cl.Get(P(eventId));
+        Check(g1.Code == 200 && l1.Code == 200 && g1.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(Full) && g1.Json().GetProperty("mode").GetString() == "event" && g1.Json().GetProperty("source").GetString() == "event" && g1.Json().GetProperty("version").GetInt64() == 1 &&
+              g1.Json().GetProperty("copiedFromDefaultAt").ValueKind == JsonValueKind.String && g1.Json().GetProperty("defaults").EnumerateObject().Select(x => x.Name).Order().SequenceEqual(Keys) && g1.Json().GetProperty("rules").EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["opening", "preparation"]), "作成時にコピーされた人は source=event・版1・応答の鍵は固定集合");
+        Check(l1.Json().GetProperty("source").GetString() == "default" && l1.Json().GetProperty("version").GetInt64() == 0 && l1.Json().GetProperty("copiedFromDefaultAt").ValueKind == JsonValueKind.Null && l1.Json().GetProperty("changedAt").ValueKind == JsonValueKind.Null && Seen(l1) == "110000/0", "作成後に登録した人は source=default・版0（本人の現在の既定）");
+        Check(g1.Headers.Contains("no-store", StringComparison.OrdinalIgnoreCase) && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "読取は no-store で何も書かない");
+        Check((await cg.Get(P(eventId) + "?x=1")).Code == 400 && (await cg.Send(HttpMethod.Get, P(eventId), "{}", sendOrigin: false, csrfHeader: false)).Code == 400, "読取はクエリ・本文を拒否");
+
+        // ---- 保存：版の照合・期待版0で行を作る・応答は保存後の値 ----
+        var save = await cl.Post(P(eventId), Req(0, false, true, false, true, false, false));
+        var lrow = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().SingleAsync(x => x.EventId == eventId && x.UserId == late.Id));
+        Check(save.Code == 200 && Seen(save) == "010100/1" && save.Json().GetProperty("source").GetString() == "event" && lrow.Version == 1 && lrow.CopiedFromDefaultAt is null && lrow.MailOpening && !lrow.PushOpening, "行なしの人の期待版0の保存は行を作る（版1・コピー時刻なし）");
+        var stale = await cl.Post(P(eventId), Req(0, true, true, false, false, false, false));
+        Check(stale.Code == 409 && Code(stale) == "version" && !stale.Body.Contains("pushOpening"), "期待版の不一致は409 version（現在値を返さない）");
+        var next = await cl.Post(P(eventId), Req(1, true, true, true, true, true, true));
+        Check(next.Code == 200 && Seen(next) == "111111/2" && (await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().SingleAsync(x => x.EventId == eventId && x.UserId == late.Id))).CopiedFromDefaultAt is null, "行ありの保存は版+1・コピー時刻は変えない");
+        var gOther = await cg.Get(P(eventId));
+        Check(Seen(gOther) == "110000/1", "他の人の設定は変わらない");
+        Check((await cl.Post(P(eventId), new Dictionary<string, object?> { ["expectedVersion"] = 2, ["pushOpening"] = true })).Code == 400 && (await cl.Post(P(eventId), Req(2, true, true, true, true, true, true).Concat(new[] { new KeyValuePair<string, object?>("userId", "x") }).ToDictionary(x => x.Key, x => x.Value))).Code == 400, "項目の過不足・他人を指す項目は400");
+
+        // ---- デフォルトに戻す：現在の既定で上書き。期待版の照合 ----
+        var defaults = await cl.Post("/api/ui/notification-defaults", Req(0, false, false, true, false, false, false));
+        var resetStale = await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 1 });
+        var reset = await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 2 });
+        Check(defaults.Code == 200 && resetStale.Code == 409 && Code(resetStale) == "version" && reset.Code == 200 && Seen(reset) == "001000/3" && reset.Json().GetProperty("copiedFromDefaultAt").ValueKind == JsonValueKind.String, "「戻す」は現在の既定で上書きし、版を照合する（版+1・コピー時刻を更新）");
+        Check((await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 3, ["x"] = 1 })).Code == 400 && (await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?>())).Code == 400, "「戻す」の本文は expectedVersion だけ");
+
+        // ---- 従来のイベント（行が1つもない）：読取は mode だけ・書込みは409 legacy・行を作らない ----
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("DELETE FROM EventNotificationSettings WHERE EventId={0}", eventId));
+        snapshot = await RoleChecks.All(h);
+        var legacy = await cg.Get(P(eventId)); var legacySave = await cg.Post(P(eventId), Req(0, true, true, false, false, false, false)); var legacyReset = await cg.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 0 });
+        Check(legacy.Code == 200 && legacy.Json().EnumerateObject().Select(x => x.Name).SequenceEqual(["mode"]) && legacy.Json().GetProperty("mode").GetString() == "legacy" && legacySave.Code == 409 && Code(legacySave) == "legacy" && legacyReset.Code == 409 && Code(legacyReset) == "legacy" && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "従来のイベントは読取が mode=legacy だけ・書込みは409 legacy・行を作らない");
+
+        // ---- 管理者のルール（rules）：管理者が有効にしたルールを本人にも示す ----
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("INSERT INTO EventNotificationSettings (EventId, UserId, PushOpening, PushPreparation, PushPartStart, MailOpening, MailPreparation, MailPartStart, Version, ChangedAt) VALUES ({0}, {1}, 1, 1, 0, 0, 0, 0, 1, 1)", eventId, general.Id));
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("INSERT INTO EventPushRules (EventId, Kind, Enabled, Version, ArmedAt, ArmedProgressVersion, ChangedAt) VALUES ({0}, 'OpeningReminder', 1, 1, 1, 0, 1)", eventId));
+        var ruled = (await cg.Get(P(eventId))).Json().GetProperty("rules");
+        Check(ruled.GetProperty("opening").GetBoolean() && !ruled.GetProperty("preparation").GetBoolean(), "管理者のルールの ON／OFF を返す");
+        Check(!h.Logs.Text.Contains("SENTINEL"), "ログへ入力値を出さない");
     }
 
     // 途中失敗の巻き戻し（トリガー注入）。
@@ -255,10 +323,10 @@ static class NotificationSettingsChecks
         Check((await c.Post(Route, Req(1, false, true, false, false, false, false))).Code == 500 && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "既定の更新の失敗は500で全テーブル不変");
         await Drop("ns_fail_default_update");
         await Trigger(Settings, "INSERT", "ns_fail_setting_insert");
-        Check((await svc.GetEventSettingAsync(s, eventId, default)).Status == NotificationSettingsStatus.Failed && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "遅延コピーの失敗は Failed で行を残さない");
+        Check((await svc.SaveEventAsync(s, eventId, new(0, NotificationDefaults.Value), default)).Status == NotificationSettingsStatus.Failed && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "保存（行なし）の失敗は Failed で行を残さない");
         Check((await svc.ResetEventSettingAsync(s, eventId, 0, default)).Status == NotificationSettingsStatus.Failed && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "戻す（行なし）の失敗は Failed で行を残さない");
         await Drop("ns_fail_setting_insert");
-        Check((await svc.GetEventSettingAsync(s, eventId, default)).View!.Version == 1, "失敗後に同じ操作をやり直せる");
+        Check((await svc.SaveEventAsync(s, eventId, new(0, NotificationDefaults.Value), default)).View!.Version == 1, "失敗後に同じ操作をやり直せる");
         await Trigger(Settings, "UPDATE", "ns_fail_setting_update");
         before = await RoleChecks.All(h);
         Check((await svc.ResetEventSettingAsync(s, eventId, 1, default)).Status == NotificationSettingsStatus.Failed && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "戻す（行あり）の失敗は Failed で全テーブル不変");
@@ -278,6 +346,15 @@ static class NotificationSettingsChecks
             limited.Clock.Advance(TimeSpan.FromMinutes(2));
             Check((await c.Get(Route)).Code == 200, "窓が過ぎれば再び通る");
             Check(new EventAdminOptions().NotificationDefaultsUserPermitLimit == 30, "既定は30回/分（暫定値）");
+        }
+        // イベントごとの設定（T65 PR-3）：読取・保存・戻すで共通の利用者別の枠。
+        await using (var limited = await Harness.StartAsync(o => o.NotificationEventSettingsUserPermitLimit = 3))
+        {
+            var a = await limited.SeedUser("nsl-e-a"); var (c, _) = await limited.Login(a);
+            var codes = new List<int>();
+            for (var i = 0; i < 5; i++) codes.Add((await c.Get("/api/ui/events/no-such/notification-settings")).Code);
+            Check(codes.Take(3).All(x => x == 404) && codes.Skip(3).All(x => x == 429), "イベントごとの設定も利用者別の流量制限（上限を超えると429）。実際：" + string.Join(",", codes));
+            Check(new EventAdminOptions().NotificationEventSettingsUserPermitLimit == 30, "既定は30回/分（暫定値）");
         }
     }
 }
