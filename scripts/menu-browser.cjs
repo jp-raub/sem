@@ -4,7 +4,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  console.log('共通メニュー: 最終mockの項目順・幅・明暗・フォーカス');
  const real=await(await context.request.get(base+'/api/auth/session')).json();
  const writes=[],calls=[];const watch=r=>{const u=new URL(r.url());if(u.origin!==base)return;if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method());if(u.pathname.startsWith('/api/ui/'))calls.push(u.pathname);};context.on('request',watch);
- const expected=['イベント一覧ページ','プロフィール管理','アカウント管理','通知管理','招待管理','ログアウト'];
+ const expected=['イベント一覧ページ','マイアカウント','通知管理','招待管理','ログアウト'];/* 製品は「プロフィール管理」「アカウント管理」を「マイアカウント」1項目へまとめた（T62 PR-3。Q60=A）。固定mockは変えないため、比較では製品の1項目をmockの2項目へ読み替える。 */const asMock=l=>l.flatMap(t=>t==='マイアカウント'?['プロフィール管理','アカウント管理']:[t]);
  const style=p=>p.evaluate(()=>['#header-drawer','#header-drawer>a','#logout','#header-drawer .menu-utilities'].map(s=>{const e=document.querySelector(s),c=getComputedStyle(e);return[s,c.width,c.padding,c.borderRadius,c.fontFamily,c.fontSize,c.backgroundColor,c.color,c.display,c.gap];}));
  for(const admin of[false,true]){
   if(admin)await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:true})}));
@@ -13,7 +13,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   const labels=admin?['サービス管理','メール送信設定','メール文面','全体の監査履歴',...expected]:expected;
   check(JSON.stringify(await page.locator('#header-drawer > [data-management-menu]').allTextContents())===JSON.stringify(labels),'実認証の役割別メニュー順 '+admin);
   // 実認証だけの追加項（メール送信設定・全体の監査履歴。demoのmockには出さない）を除いて最終mockと比較する
-  check(JSON.stringify((await page.locator('#header-drawer > [data-management-menu]').allTextContents()).filter(t=>t!=='メール送信設定'&&t!=='メール文面'&&t!=='全体の監査履歴'))===JSON.stringify(await reference.locator('#header-drawer > [data-management-menu]').allTextContents()),'最終mockの主項目・文言と完全一致 '+admin);
+  check(JSON.stringify(asMock((await page.locator('#header-drawer > [data-management-menu]').allTextContents()).filter(t=>t!=='メール送信設定'&&t!=='メール文面'&&t!=='全体の監査履歴')))===JSON.stringify(await reference.locator('#header-drawer > [data-management-menu]').allTextContents()),'最終mockの主項目・文言と完全一致 '+admin);
   check(await page.locator('#header-drawer .menu-utilities #appearance').count()===1&&await page.locator('#persona,#reset,[data-demo]').count()===0,'表示設定は補助区画、デモロール切替を持ち込まない');
   for(const width of[320,390,768,1440])for(const mode of['light','dark']){
    for(const p of[page,reference]){await p.setViewportSize({width,height:900});await appearanceReady(p,mode);await p.locator('#menu').click();}
