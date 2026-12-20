@@ -3,16 +3,19 @@
 // プロフィールQRの発行・再発行（本人の aside.profile-qr）とQRからの未ログイン閲覧（#/profile-qr）はWP07 PR②（下の「プロフィールQR」部）。
 window.SemProfileView=(()=>{
  const valid=v=>v&&['id','siteName','displayName','reading','callName','icon'].every(k=>typeof v[k]==='string')&&typeof v.own==='boolean'&&typeof v.hasImage==='boolean'&&Array.isArray(v.social)&&v.social.every(s=>typeof s.service==='string'&&typeof s.url==='string')&&Array.isArray(v.answers)&&v.answers.every(a=>typeof a.id==='string'&&typeof a.text==='string'&&['Text','YesNo'].includes(a.type)&&(a.value===null||typeof a.value==='string'))&&Array.isArray(v.registrations)&&v.registrations.every(e=>['id','title','phaseName','scheduledDate'].every(k=>typeof e[k]==='string')&&Number.isFinite(Date.parse(e.scheduledDate))&&typeof e.spectator==='boolean'&&Array.isArray(e.songs)&&e.songs.every(s=>['id','title','artist'].every(k=>typeof s[k]==='string')&&Array.isArray(s.parts)&&s.parts.every(p=>typeof p==='string')));
- function content(v,{esc,dateText,ownPage=false},compact=false){
-  const own=ownPage&&v.own;qr.fmt=dateText;
+ // 本人のプロフィールを表示している経路（単独画面の #/profile と、統合画面の #/account）の判定は、ここ1か所にまとめる。
+ const ownHash=()=>location.hash==='#/profile'||location.hash==='#/account';
+ function content(v,{esc,dateText,ownPage=false,embedded=false},compact=false){
+  const own=ownPage&&v.own;qr.fmt=dateText;const emb=own&&embedded===true,H=emb?'h4':'h2',G=emb?'h3':'h2',ANS=emb?'h5':'h3',EV=emb?'h4':'h3';
   const avatar=`<div class="profile-avatar${compact?' compact-avatar':''}">${v.hasImage?`<img src="/api/ui/profiles/${esc(encodeURIComponent(v.id))}/image" alt="プロフィールアイコン">`:esc(v.icon||'♬')}</div>`;
   const social=v.social.map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.service)}${compact?'':' ↗'}</a>`).join('');
-  const answers=v.answers.map(a=>`${compact?'':'<div class="profile-answer">'}<h3>${esc(a.text)}</h3><p>${esc(a.value||'未回答').replace(/\n/g,'<br>')}</p>${compact?'':'</div>'}`).join('');
+  const answers=v.answers.map(a=>`${compact?'':'<div class="profile-answer">'}<${compact?'h3':ANS}>${esc(a.text)}</${compact?'h3':ANS}><p>${esc(a.value||'未回答').replace(/\n/g,'<br>')}</p>${compact?'':'</div>'}`).join('');
   if(compact)return `<section class="profile-card">${avatar}<h2>${esc(v.displayName)}</h2><p>${esc(v.reading)}</p><p>対面での呼び方：${esc(v.callName||v.displayName)}</p><div class="profile-socials">${social}</div>${answers}</section><div class="actions"><button type="button" id="profile-detail" data-profile-id="${esc(v.id)}" class="primary">詳細プロフィールへ</button></div>`;
-  const card=`<section class="panel profile-card">${own?'':avatar}<p class="eyebrow">PLAYER PROFILE</p>${own?avatar:''}<p class="muted">${esc(v.reading||(own?'読み方未設定':''))}</p><h1>${esc(v.displayName)}</h1>${own?`<p>対面では <strong>${esc(v.callName||v.displayName)}</strong> と呼んでください</p><button id="edit-profile" class="primary">プロフィールを編集</button>`:`<p>対面での呼び方：${esc(v.callName||v.displayName)}</p>`}<h2>SNSアカウント</h2><div class="profile-socials">${social||(own?'<p class="tiny muted">SNSは未登録です。編集からサービスを選んで追加できます。</p>':'')}</div><h2>自己紹介</h2>${answers}${own?`<p><a id="member-profile-link" href="#/profiles/${esc(encodeURIComponent(v.id))}">公開時の表示を確認</a></p>`:''}</section>`;
-  const history=`<section class="panel" id="profile-history"><h2>参加登録したイベント・曲・パート</h2><p class="tiny muted">演奏参加と観覧のみの申込みをまとめて表示しています。実際の出席・演奏を証明する履歴ではありません。閲覧できないイベントは表示しません。</p>${v.registrations.map(e=>`<article class="profile-event"><h3><a href="#/events/${esc(encodeURIComponent(e.id))}">${esc(e.title)}</a></h3><p class="tiny muted">${dateText(e.scheduledDate)} · ${esc(e.phaseName)}</p>${e.spectator?'<p><span class="badge">観覧のみ</span></p>':e.songs.map(s=>`<div class="profile-song"><strong>${esc(s.title)}</strong><span class="muted">${esc(s.artist)}</span><span>${s.parts.map(p=>`<span class="badge">${esc(p)}</span>`).join(' ')}</span></div>`).join('')}</article>`).join('')||'<p class="muted">表示できる参加登録履歴はありません。</p>'}</section>`;
+  const card=`<section class="panel profile-card">${own?'':avatar}<p class="eyebrow">PLAYER PROFILE</p>${own?avatar:''}<p class="muted">${esc(v.reading||(own?'読み方未設定':''))}</p><${emb?'h3':'h1'}>${esc(v.displayName)}</${emb?'h3':'h1'}>${own?`<p>対面では <strong>${esc(v.callName||v.displayName)}</strong> と呼んでください</p><button id="edit-profile" class="primary">プロフィールを編集</button>`:`<p>対面での呼び方：${esc(v.callName||v.displayName)}</p>`}<${H}>SNSアカウント</${H}><div class="profile-socials">${social||(own?'<p class="tiny muted">SNSは未登録です。編集からサービスを選んで追加できます。</p>':'')}</div><${H}>自己紹介</${H}>${answers}${own?`<p><a id="member-profile-link" href="#/profiles/${esc(encodeURIComponent(v.id))}">公開時の表示を確認</a></p>`:''}</section>`;
+  const history=`<section class="panel" id="profile-history"><${G}>参加登録したイベント・曲・パート</${G}><p class="tiny muted">演奏参加と観覧のみの申込みをまとめて表示しています。実際の出席・演奏を証明する履歴ではありません。閲覧できないイベントは表示しません。</p>${v.registrations.map(e=>`<article class="profile-event"><${EV}><a href="#/events/${esc(encodeURIComponent(e.id))}">${esc(e.title)}</a></${EV}><p class="tiny muted">${dateText(e.scheduledDate)} · ${esc(e.phaseName)}</p>${e.spectator?'<p><span class="badge">観覧のみ</span></p>':e.songs.map(s=>`<div class="profile-song"><strong>${esc(s.title)}</strong><span class="muted">${esc(s.artist)}</span><span>${s.parts.map(p=>`<span class="badge">${esc(p)}</span>`).join(' ')}</span></div>`).join('')}</article>`).join('')||'<p class="muted">表示できる参加登録履歴はありません。</p>'}</section>`;
   const intro=`<div class="breadcrumb"><a href="#/">イベント一覧</a> / ${own?'自分のプロフィール':'メンバープロフィール'}</div><div class="notice tiny">ログインユーザー向けのプロフィール参照です。メール・認証情報は表示しません。本人画面では「プロフィールを編集」から文面の保存と画像の更新ができます。プロフィールQR（24時間有効の専用リンク）は右（狭い画面では上）の欄から発行・再発行できます。</div>`;
-  return intro+(own?`<div class="profile-layout"><div>${card}${history}</div><aside class="panel profile-qr"><h2>プロフィールQR</h2><p class="tiny muted" role="status">QRの状態を確認しています。</p></aside></div>`:card+history)+`<p id="profile-scope" class="tiny muted">現在の登録候補を開催日時順で最大100件選び、閲覧権を確認して表示します。全履歴や出席実績の証明ではありません。参照だけで保存データは変更しません。</p><p id="auth-status" role="alert" hidden></p>`;
+  const tail=emb?'<p id="auth-status" role="alert" hidden></p>':`<p id="profile-scope" class="tiny muted">現在の登録候補を開催日時順で最大100件選び、閲覧権を確認して表示します。全履歴や出席実績の証明ではありません。参照だけで保存データは変更しません。</p><p id="auth-status" role="alert" hidden></p>`;
+  return (emb?'':intro)+(own?`<div class="profile-layout"><div>${card}${history}</div><aside class="panel profile-qr"><${G}>プロフィールQR</${G}><p class="tiny muted" role="status">QRの状態を確認しています。</p></aside></div>`:card+history)+tail;
  }
  function bind(root,edit){qrBind(root);if(edit&&root.querySelector('#edit-profile')){const b=root.querySelector('#edit-profile');b.onclick=edit;if(working>0){b.disabled=true;b.title='保存中です。完了後に開けます。';}}root.querySelectorAll('.profile-avatar img').forEach(i=>i.onerror=()=>{i.removeAttribute('src');i.alt='画像を表示できません';});}
  // ---- 編集モーダル（WP06 PR③）----
@@ -48,7 +51,7 @@ window.SemProfileView=(()=>{
   if(e.key!=='Tab')return;
   const controls=[...d.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length>0),index=controls.indexOf(document.activeElement);if(!controls.length){e.preventDefault();return;}if(index<0||!e.shiftKey&&index===controls.length-1||e.shiftKey&&index===0){e.preventDefault();controls[e.shiftKey?controls.length-1:0].focus();}
  });
- window.addEventListener('hashchange',()=>{notice=null;if(location.hash!=='#/profile')qrReset();});
+ window.addEventListener('hashchange',()=>{notice=null;if(!ownHash())qrReset();});
 
  const EDITOR_NOTE='文面は「プロフィールを保存」を押したときだけ保存されます。キャンセル・閉じる・Escape・背景操作では文面の入力を破棄します。画像の選択・削除は選んだ時点で即時に保存され、文面の保存／取消とは別です。QRの発行・再発行はプロフィール画面のQR欄から行い、この保存とは別です。';
  const ICON_NOTE='JPEG・PNG・GIF・WebP、10MiBまで。選択するとすぐに保存し、中央を正方形に切り出して512px以下に縮小します。「既定アイコンに戻す」は保存済みの画像を即時に削除します。絵文字は文面と一緒に保存されます。';
@@ -72,7 +75,7 @@ window.SemProfileView=(()=>{
   if(ctx.actor()!==actor)return;
   notice={actor,text,at:Date.now()};
   const p=q('#auth-status');
-  if(location.hash==='#/profile'&&p){p.textContent=text;p.hidden=false;}
+  if(ownHash()&&p){p.textContent=text;p.hidden=false;}
   else if(!dlg().open)ctx.dialogNotice('プロフィール',text);
  }
  const takeNotice=actor=>notice&&notice.actor===actor&&Date.now()-notice.at<60000?notice.text:'';
@@ -92,7 +95,7 @@ window.SemProfileView=(()=>{
  function begin(s,kind){if(kind==='text')s.textBusy=true;else s.imageBusy=true;working++;lock(s);}
  function end(s,kind){if(kind==='text')s.textBusy=false;else s.imageBusy=false;working--;lock(s);const edit=q('#edit-profile');if(working===0&&edit?.disabled&&edit.title){edit.disabled=false;edit.removeAttribute('title');}}
  // 結果の通知：プロフィール画面なら最新の表示へ更新してから通知する（更新前の表示と食い違う通知を出さない）。
- const settle=async(actor,text)=>{notice={actor,text,at:Date.now()};if(ctx.actor()===actor&&location.hash==='#/profile'&&!dlg().open){try{await ctx.reload();}catch{/* 通知は続ける */}}announce(actor,text);};
+ const settle=async(actor,text)=>{notice={actor,text,at:Date.now()};if(ctx.actor()===actor&&ownHash()&&!dlg().open){try{await ctx.reload();}catch{/* 通知は続ける */}}announce(actor,text);};
  async function readEditor(){
   try{const r=await fetch('/api/ui/profile/editor',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return{status:r.status,view:null};const t=await r.text();if(t.length>1048576)return{status:200,view:null};return{status:200,view:JSON.parse(t)};}catch{return{status:0,view:null};}
  }
@@ -270,7 +273,7 @@ window.SemProfileView=(()=>{
   qr.timer=setTimeout(()=>{if(epoch!==qr.epoch)return;if(Date.parse(s.expiresAt)>Date.now()){qrArm();return;}qr.state={...s,expired:true};qr.secret=null;qrPaint();},Math.max(wait,0));
  }
  function qrPaint(){
-  const aside=q('aside.profile-qr');if(!aside||location.hash!=='#/profile'||qr.actor!==ctx.actor())return;
+  const aside=q('aside.profile-qr');if(!aside||!ownHash()||qr.actor!==ctx.actor())return;
   const focus=document.activeElement?.id,selection=focus==='profile-qr-url'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
   const nodes=[mk('h2',{},'プロフィールQR')],s=qr.state,fmt=qr.fmt||(x=>x);
   if(!qr.loaded){

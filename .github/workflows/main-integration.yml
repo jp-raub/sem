@@ -394,6 +394,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_MANUAL_NOTIFY: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: マイアカウント（#/account：プロフィール枠とアカウント管理枠・区画ごとの読取と失敗表示（プロフィールが503でもメール・パスキー・端末の通知は出る）・401で全区画を消してログインへ・本人以外の応答は拒否・開くだけでは許可要求・Service Worker登録・購読・書込みが0・パスキー追加の手続きと戻り・受け取り設定は通知管理に残す・幅320〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（応答の差し替えは画面の失敗表示の確認だけ。実機のOS許可ダイアログ・実Push・実メール・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_MY_ACCOUNT: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: 日次バックアップの管理画面（イベント詳細の運営タブ「バックアップ」：全体管理者・担当管理者にだけ出す・バックアップ先が未構成（disabled）や403／404なら出さない・時刻設定は全体管理者だけが実サーバー・合成DBへ保存（409 version・結果不明の再送は同じoperationId・各エラーで成功と表示しない）・手動実行は成功／失敗の固定語／10分の冷却／429／busy／202実行中／通信失敗・形式違いの200・二重クリックでPOST1回・削除・復元・停止の操作なし・demoにタブなし・幅320〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（実バックアップの作成・実volume・NAS・実機・公開環境・人の受入は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 4
