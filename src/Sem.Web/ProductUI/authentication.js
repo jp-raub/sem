@@ -16,7 +16,7 @@
   const nav=$('#nav');nav.replaceChildren();
   if(person){const messages=document.createElement('a');messages.href='#/messages';messages.innerHTML='通知 <span class="badge" id="unread-count" aria-label="未読数未確認">—</span>';nav.append(messages);}
   $('#header-drawer')?.remove();const drawer=document.createElement('nav');drawer.id='header-drawer';drawer.className='header-drawer';drawer.hidden=true;drawer.setAttribute('aria-label','サイトメニュー');
-  const items=person?[...(person.isAdmin?[['サービス管理','#/admin/users'],['メール送信設定','#/admin/mail'],['メール文面','#/admin/mail-templates'],['全体の監査履歴','#/admin/audit']]:[]),['イベント一覧ページ','#/'],['プロフィール管理','#/profile'],['アカウント管理','#/account/manage'],['通知管理','#/notifications/manage'],['招待管理','#/invitations/manage']]:[['ログイン','#/login']];
+  const items=person?[...(person.isAdmin?[['サービス管理','#/admin/users'],['メール送信設定','#/admin/mail'],['メール文面','#/admin/mail-templates'],['全体の監査履歴','#/admin/audit']]:[]),['イベント一覧ページ','#/'],['マイアカウント','#/account'],['通知管理','#/notifications/manage'],['招待管理','#/invitations/manage']]:[['ログイン','#/login']];
   for(const[text,href]of items){const link=document.createElement('a');link.href=href;link.textContent=text;if(person)link.dataset.managementMenu='true';drawer.append(link);}
   if(person){
    const button=document.createElement('button');button.id='logout';button.className='compact';button.dataset.managementMenu='true';button.textContent='ログアウト';button.onclick=logout;drawer.append(button);
@@ -88,7 +88,7 @@
    const p=document.createElement('p');p.style.margin='0 0 10px';
    p.textContent=st.denied?'この端末では通知がブラウザーでブロックされています。開催や曲の準備をお知らせするPush通知を使うには、ブラウザーの設定で通知を許可してから、通知の設定を開いてください。':'開催や曲の準備をお知らせするPush通知を、この端末で有効にしませんか。通知の設定から、いつでも切り替えられます。';
    const row=document.createElement('div');row.style.display='flex';row.style.gap='8px';row.style.justifyContent='flex-end';
-   const open=document.createElement('button');open.type='button';open.id='push-nudge-open';open.className='primary';open.textContent='通知の設定を開く';open.onclick=()=>{box.remove();location.hash='#/notifications/manage';};
+   const open=document.createElement('button');open.type='button';open.id='push-nudge-open';open.className='primary';open.textContent='通知の設定を開く';open.onclick=()=>{box.remove();location.hash='#/account';};
    const later=document.createElement('button');later.type='button';later.id='push-nudge-later';later.textContent='あとで';later.onclick=()=>box.remove();
    row.append(later,open);box.append(p,row);document.body.append(box);
   }catch{/* 出せないときは何も出さない */}
