@@ -76,11 +76,11 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const all = (E, user) => get('SELECT COUNT(*) AS n FROM EventReceptions WHERE EventId = ? AND UserId = ?', E, user).n;
 
  // ---- 画面操作 ----
- const TAB = '[data-ops-tab="checkin"]', PANE = '[data-ops-pane="checkin"], [data-participants-reception]', TITLE = '受付の取消の確認', ROWS = '[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr';
+ const TAB = '[data-event-tab="roster"]', PANE = '[data-participants-reception]', TITLE = '受付の取消の確認', ROWS = '#roster-content tbody tr';
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
- const clickTab = async () => { const old = await page.locator('[data-ops-tab="checkin"]').count(); await page.locator(old ? '[data-ops-tab="checkin"]' : '[data-event-tab="roster"]').click(); };
- const receptionGone = async () => (await page.locator('[data-ops-tab="checkin"]').count()) === 0 && (await page.locator('[data-participants-reception]').count()) === 0;
- const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr') || (rows => rows.length > 0 && !rows.some(r => /読み込み中/.test(r.textContent)))([...document.querySelectorAll('[data-participants-reception] #roster-content tbody tr')])); };
+ const clickTab = async () => { await page.locator('[data-event-tab="roster"]').click(); };
+ const receptionGone = async () => (await page.locator('[data-participants-reception]').count()) === 0;
+ const openTab = async () => { await clickTab(); await page.waitForFunction(() => (rows => rows.length > 0 && !rows.some(r => /読み込み中/.test(r.textContent)))([...document.querySelectorAll('[data-participants-reception] #roster-content tbody tr')])); };
  const rowOf = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return tr ? (a => a.length === 7 ? [a[0], a[1] + ' ' + a[2], ...a.slice(3)] : a)([...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim())) : null; }, [name, ROWS]);
  const btns = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); const c = tr?.querySelector('[data-cancel-reception]'), m = tr?.querySelector('[data-manual-checkin]'); return { cancel: c ? { text: c.textContent, off: c.disabled, id: c.dataset.cancelReception, inActions: !!c.closest('.reception-actions') } : null, manual: m ? { off: m.disabled } : null }; }, [name, ROWS]);
  const waitCell = (name, idx, text) => page.waitForFunction(([n, i, t, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return !!tr && !!tr.children[i + (tr.closest('table').tHead.rows[0].cells.length === 7 ? 1 : 0)]?.textContent.includes(t); }, [name, idx, text, ROWS]);
@@ -256,7 +256,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await page.locator('#modal-submit').click(); await errWait();
  check((await err()).includes('操作できなくなりました') && (await err()).includes('実行していません') && get('SELECT COUNT(*) AS n FROM EventReceptions WHERE EventId = ? AND CancelledAt IS NULL', E).n === liveBefore && cancelPosts().length === dn + 1, '権限を失った後：404を「操作できなくなりました」と案内（取消は実行しない）');
  await closeDialog();
- await page.waitForFunction(() => !document.querySelector('[data-ops-tab="checkin"], [data-participants-reception]'), null, { timeout: 25000 });
+ await page.waitForFunction(() => !document.querySelector('[data-participants-reception]'), null, { timeout: 25000 });
  check(await receptionGone(), '閉じると画面を更新し、権限のないタブは消える');
  run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
  lap('権限');
@@ -270,7 +270,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
 module.exports = async args => {
  try { await body(args); } catch (e) {
   const { page } = args; const pick = async sel => String(await page.locator(sel).first().evaluate(el => el.textContent).catch(() => '(なし)')).replace(/\s+/g, ' ').slice(0, 260);
-  console.log('診断(受付取消) ダイアログ=' + await page.evaluate(() => document.querySelector('#dialog')?.open).catch(() => '?') + ' / タイトル=' + await pick('#dialog-title') + ' / 本文=' + await pick('#dialog-body') + ' / エラー=' + await pick('#modal-error') + ' / 一覧=' + await pick('[data-ops-pane="checkin"] .checkin-table') + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
+  console.log('診断(受付取消) ダイアログ=' + await page.evaluate(() => document.querySelector('#dialog')?.open).catch(() => '?') + ' / タイトル=' + await pick('#dialog-title') + ' / 本文=' + await pick('#dialog-body') + ' / エラー=' + await pick('#modal-error') + ' / 一覧=' + await pick('#roster-content table') + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
   console.log(String(e.stack).split('\n').slice(0, 6).join('\n'));
   throw e;
  }
