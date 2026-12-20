@@ -79,6 +79,17 @@ window.SemAdminUsers=(()=>{
   mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,manualPush,manualPushFailed);
  }
 
+ // ユーザー一覧ページ（#/admin/accounts。T29 PR-5）：サービス管理と同じ表・行のモーダル（プロフィール閲覧・認証の復旧の開始）を、サービス管理とは別の画面へ描く。
+ // 権限の編集モード（このページだけの下書き）は次の段階で接続する。それまで権限の変更は、今までどおりサービス管理の編集モードで行う。
+ function mountAccounts({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized}){
+  env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};notice='';
+  const slot=app.querySelector('#admin-accounts-slot');if(!slot)return;
+  slot.innerHTML=failed||!v?failedPanel():panel(v).replace('全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。','全体管理者の権限の変更は、当面サービス管理の編集モード（「✎ サービス設定を編集」）で行います。このページでの権限の編集は、次の段階で接続します。');
+  slot.querySelector('#retry-admin-users')?.addEventListener('click',()=>reload());
+  bindAccounts(slot);
+  const prev=slot.querySelector('#admin-users-prev'),next=slot.querySelector('#admin-users-next');
+  if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
+ }
  function bindAccounts(root){root.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});}
 
  // ---- 演奏パートのプリセット（WP11 PR②） ----
@@ -1296,7 +1307,7 @@ window.SemAdminUsers=(()=>{
  function reset(){previewFn?.(null,null);window.SemAppearanceView?.restore();enterController?.abort();enterController=null;hideSiteHelp();gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';questionNotice='';themeNotice='';themeError='';helpTip?.remove();helpTip=null;}
  // サービス管理を離れたとき（別の経路への移動）。編集中の下書きと保存の状態を捨てる。
  function discard(){previewFn?.(null,null);window.SemAppearanceView?.restore();enterController?.abort();enterController=null;hideSiteHelp();if(site){site=null;presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';}pmodal=null;}
- return Object.freeze({valid,read,readSiteSettings,readManualPush,readPresets,readQuestions,mount,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
+ return Object.freeze({valid,read,readSiteSettings,readManualPush,readPresets,readQuestions,mount,mountAccounts,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
 })();
 
 // 全体管理者の「全体の監査履歴」（#/admin/audit。T63）。GET /api/ui/admin/audit（読取専用・新しい順に最大200件・イベントをまたぐ）へ接続する。

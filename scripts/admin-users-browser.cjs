@@ -184,6 +184,33 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await status(['/api/ui/admin/users', 'POST']) === 405 && await status(['/api/ui/admin/users?x=1', 'GET']) === 400 && await status(['/api/ui/admin/users/page/-1', 'GET']) === 400, '読み取りAPIはPOST拒否・query拒否・不正ページ拒否');
   }
 
+  // ---- 1b. 新ルート #/admin/accounts（ユーザー一覧） ----
+  for (const [id, label] of [['au-plain', '一般利用者'], ['au-event', 'イベント管理者']]) {
+   const U = await client(); await seedKey(U, id); await loginAs(U, id);
+   await U.page.goto(origin + '/#/admin/accounts');
+   await U.page.waitForFunction(() => document.querySelector('#app h1')?.textContent === 'ユーザー一覧を表示できません');
+   check(await U.page.locator('#admin-accounts-slot,#admin-users,table').count() === 0, `${label}には新ルートでもアカウント表が出ない`);
+  }
+  {
+   const A = await client();
+   await A.page.goto(origin + '/#/login'); await A.page.waitForSelector('#login-form');
+   await A.page.goto(origin + '/#/admin/accounts'); await A.page.waitForSelector('#login-form');
+   check(await A.page.locator('#admin-accounts-slot,table').count() === 0, '未ログインで #/admin/accounts を開いてもログイン画面だけ');
+  }
+  await admin.page.goto(origin + '/#/admin/accounts');
+  await admin.page.waitForSelector('#admin-accounts-slot table.account-table');
+  {
+   const h1 = await admin.page.locator('#app h1').first().textContent();
+   check(h1.trim() === 'ユーザー一覧' && await admin.page.locator('#admin-accounts-slot tbody tr').count() === 100 && await admin.page.locator('#admin-users-next').isEnabled(), '全体管理者には新ルートで100件ずつの表が出る');
+   await admin.page.click('#admin-users-next');
+   await admin.page.waitForFunction(() => document.querySelectorAll('#admin-accounts-slot tbody tr').length > 0 && document.querySelector('#admin-users-prev:not([disabled])'));
+   await admin.page.click('#admin-users-prev');
+   await admin.page.waitForSelector('#admin-users-next:not([disabled])');
+   await openModal(admin, 'au-plain');
+   check(await admin.page.locator('#account-start-recovery').count() === 1, '新ルートの行から詳細と認証リセット開始が開ける');
+   await closeModal(admin);
+  }
+
   // ---- 2. 全体管理者のアカウント表（閲覧専用） ----
   await openUsers(admin);
   {
