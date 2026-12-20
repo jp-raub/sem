@@ -2339,10 +2339,11 @@ window.SemEventView=(()=>{
   const text=credential?JSON.stringify(credential.toJSON()):'';
   if(!text||text.length>50000)return end('本人確認を完了できなかったため、実行していません。もう一度お試しください。','error');
   s.runNote='ロールバックを実行しています。画面を閉じずにお待ちください。';snPaint(c);
-  const r=await bkFetch(snBase(c)+'/rollbacks',{...ident,reason,checks:p.users.map(u=>({key:u.key,changeHash:u.changeHash})),credential:text},c.controller.signal);if(bk!==c)return;
+  const reqBody={...ident,reason,checks:p.users.map(u=>({key:u.key,changeHash:u.changeHash})),credential:text};
+  const r=await bkFetch(snBase(c)+'/rollbacks',reqBody,c.controller.signal);if(bk!==c)return;
   if(snFail(c,r))return;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
   if(r.status===200&&snDoneOk(b)&&b.rollback.operationId===p.op&&b.rollback.snapshot.snapshotId===p.snapshot.snapshotId){
-   s.runBusy=false;s.runNote='';s.runKind='';s.done={...b.rollback,replayed:b.replayed};s.pv=null;s.focus='snap-run-result';snPaint(c);toast('ロールバックを実行しました');snLoad(c);return;}
+   s.runBusy=false;s.runNote='';s.runKind='';s.done={...b.rollback,replayed:b.replayed,resend:b.rollback.notification.state==='not-connected'?reqBody:null,resendBusy:false,resendNote:''};s.pv=null;s.focus='snap-run-result';snPaint(c);toast('ロールバックを実行しました');snLoad(c);return;}
   if(r.status===404){s.off=true;p.op=null;return end(SN_OFF,'error');}
   if(r.status===409&&code==='changed'){p.op=null;p.state='stale';p.note='その間に登録が変わりました。何も実行していません。もう一度確認してください。';return end(p.note,'error');}
   if(r.status===409||r.status===503||r.status===400||r.status===429){
@@ -2353,6 +2354,17 @@ window.SemEventView=(()=>{
   if(r.status===500&&b&&b.state==='failed')return end(SN_RUN_CODE[Object.hasOwn(SN_RUN_CODE,code)?code:'failed'],'error');
   // 通信失敗・形式違いの200・その他：実行されたかどうかを確認できない。もう一度押すと、同じ操作番号で（再認証をやり直して）再送する。
   end((r.status===0?BK_FAIL:'サーバーの応答を確認できませんでした。')+'ロールバックが実行されたかどうかを確認できません。一覧と登録の状態を確認してください。もう一度「実行する」を押すと、同じ操作として再送します（二重には実行されません）。','error');}
+ async function snRequeue(c){
+  const s=c.sn,d=s&&s.done;if(!d||!d.resend||d.resendBusy)return;
+  d.resendBusy=true;d.resendNote='';snPaint(c);
+  const r=await bkFetch(snBase(c)+'/rollbacks',d.resend,c.controller.signal);if(bk!==c)return;
+  if(snFail(c,r))return;d.resendBusy=false;const b=r.body;
+  if(r.status===200&&snDoneOk(b)&&b.rollback.operationId===d.operationId){
+   d.notification=b.rollback.notification;d.replayed=true;
+   if(d.notification.state!=='not-connected'){d.resend=null;d.resendNote='';s.focus='snap-run-notify';toast('通知を積み直しました');}
+   else d.resendNote='通知をまだ積めませんでした。しばらくしてからもう一度お試しください。';
+   return snPaint(c);}
+  d.resendNote=(r.status===0?BK_FAIL:'サーバーの応答を確認できませんでした。')+'通知を積み直せたかどうか確認できません。もう一度押しても二重には実行されません。';snPaint(c);}
  function snSync(c){
   const s=c.sn;if(!s?.box)return;const p=s.pv,box=s.box;
   const take=box.querySelector('#snap-take');if(take)take.disabled=s.takeBusy||s.runBusy||!snReasonOk(s.takeReason);
@@ -2406,6 +2418,10 @@ window.SemEventView=(()=>{
   w.append(h('p',{},(d.replayed?'同じ操作の結果を再表示しています（二重には実行していません）。':'')+'参加登録が変わった人：'+d.affectedUsers+'人。'+'　実行：'+bkAt(d.at)+'。'));
   w.append(h('p',{},'直前の状態を保存しました（一覧の「直前の退避」を選ぶと元に戻せます）。'));
   w.append(h('p',{id:'snap-run-notify','data-notification':d.notification.state,class:d.notification.state==='not-connected'?'error':''},SN_NOTIFY[d.notification.state]));
+  if(d.resend){
+   // 実行は成功したが知らせを積めなかった（not-connected）。同じ操作番号で再送すると、サーバーが保存済みの影響者一覧から知らせだけを積み直す（再認証・再実行なし。メモリ上の本文だけを使い、端末の保存先へは置かない）。
+   const rq=h('button',{type:'button',id:'snap-run-requeue'},d.resendBusy?'積み直しています':'通知を積み直す');rq.disabled=!!d.resendBusy;rq.onclick=()=>snRequeue(c);
+   w.append(rq,h('p',{id:'snap-run-requeue-note',role:'status','aria-live':'polite',class:d.resendNote?'error':'tiny muted'},d.resendNote||'ロールバックは実行済みです。押すと、通知だけを積み直します（二重には実行されません）。'));}
   w.append(h('p',{class:'tiny muted'},'画面の登録状況は、このページを読み込み直すと最新になります。'));
   const b=h('button',{type:'button',id:'snap-run-reload'},'このページを読み込み直す');b.onclick=()=>location.reload();w.append(b);return w;}
  function snPreviewNode(c,s,p){
