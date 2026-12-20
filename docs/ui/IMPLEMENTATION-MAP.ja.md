@@ -293,6 +293,8 @@ node scripts/ui-inventory-browser.cjs
 
 ## 管理者の「チェックイン」タブUI（WP19 PR⑦）
 
+> **T55 PR55-2で統合済み**：このタブは廃止し、受付の部分は「参加者」タブの名簿へ移った（[RECEPTION-CONNECTION](RECEPTION-CONNECTION.ja.md#ui統合t55-pr55-2チェックインタブを参加者タブへ統合)）。以下は統合前の記録。
+
 [受付（チェックイン）の接続](RECEPTION-CONNECTION.ja.md#ui接続wp19-pr⑦管理者のチェックインタブ一覧検索読取履歴読取専用)。**UIだけの変更**（サーバー・保存モデル・`Program.cs`・`wwwroot`・`tests/Sem.Authentication.Fixture` は変更しない）。全体管理者または担当管理者（詳細の `canManage`）のイベント詳細に、mockと同じ `data-ops-tab="checkin"`「チェックイン」タブと `[data-ops-pane="checkin"]`（`h2`「QRチェックイン」・無効の `#scan-checkin`・`label.reception-search`／`#reception-search`・`table.checkin-table`・`details.reception-history`）を、`GET /api/ui/events/{id}/receptions` の結果で表示する（**読取専用**）。一覧（表示名・読み・申込状況・受付・直近QR読取り・受付完了の記録・取消済み・メモ）と読取履歴（新しい順）を秒まで日本時間で出し、検索は表示名・読みをNFKC・小文字・空白除去・カタカナ→ひらがなで絞る。応答は厳格に検証し（形式違いの200は失敗）、401は再ログイン、403／404は何も出さず、429・500・通信失敗は「読み込めませんでした。空とは限りません」と再読込みを出す。取得はタブを開いたときと開いている間の自動再取得（WP18と同じ保留条件・間隔。検索語・フォーカス・カーソルを保持）で、検索語・タブ状態・取得結果はメモリだけ。QRリンクの読取・手動受付・受付の取消は未接続のため無効で、成功を表示しない（PR⑧〜⑩）。一般ユーザー・非担当管理者にはタブもAPI呼出しも出さず、demoは製品APIを呼ばない。検査は `scripts/reception-admin-browser.cjs`（`SEM_FOCUSED_RECEPTION_ADMIN=1`。CIは `acceptance-browser-focused` の専用step）。実機・複数端末・実volume・公開環境・人の受入は未確認。
 
 ## 管理者のQR読取り→受付完了UI（WP19 PR⑧）

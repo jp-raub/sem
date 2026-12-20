@@ -469,3 +469,16 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 1. 取消の確認モーダルは、開いた時点の行の版で送る。版違い・受付の変更は案内して一覧を取り直す（自動で再送しない）。
 2. 取消済みの再取消（`already`）はエラーにせず中立のトーストで知らせる。
 3. 取消の理由は入力・保存しない（PR④の仕様どおり）。
+
+## UI統合（T55 PR55-2）：「チェックイン」タブを「参加者」タブへ統合
+
+設計は [EVENT-TABS-MERGE-DESIGN](EVENT-TABS-MERGE-DESIGN.ja.md) の3。**UIだけの変更**（サーバー・保存モデル・migration・`wwwroot`のmockは変えない）。
+
+- 管理者の「チェックイン」タブ（`data-ops-tab="checkin"`）は廃止した。タブ名「名簿」を「**参加者**」へ改め、`data-event-tab="roster"`・`.roster-panel`・`sem-event-tabs-v1` は不変。
+- 全体管理者・担当管理者（`canManage`）だけ、名簿のパネルへ受付の部分を足し、パネルに `data-participants-reception` を付ける：表の上に `#scan-checkin`（QRリンクを読み取る）と `#reception-search`、表（`table.roster-table` を7列：表示名・参加種類・参加する曲と演奏パート・受付・直近QR読取り・受付完了の記録・操作）、表の下に `details.reception-history`。一般参加者は従来どおり3列で、受付のAPIも呼ばない。
+- 行の元は詳細の参加者。受付一覧（`GET /api/ui/events/{id}/receptions`）を `userId` で突き合わせる。受付一覧にだけ居る人も行に出す。取得前は受付の列を「読み込み中」、失敗は「取得できませんでした」とし、**「未受付」とは出さない**。
+- 受付一覧は、「参加者」タブが選ばれたとき（クリックと、再読込みでの選択の復元）と、選ばれている間の再描画（5秒以上あけ・編集modeでは取らない）に取得する。他のタブを選ぶと取らない。
+- 権限喪失（403／404）：タブは残し、受付の部分（列・読取ボタン・検索・履歴・`data-participants-reception`）を取り除いて一般の名簿表示に戻す。401は再ログイン。
+- 受付の書込み（QR読取り・手動受付・受付の取消）の契機・API・モーダルは変えない（フック `#scan-checkin`・`[data-manual-checkin]`・`[data-cancel-reception]` も同名）。
+- 検査：`reception-admin／manual／scan／cancel-browser.cjs`・`progress-participant／admin-browser.cjs` を新UIへ合わせた（mockのチェックインタブとの寸法比較は、狭幅・明暗の検査へ置き換え。U01の方針変更）。`authentication-source-checks.py` の ck 節の個数・区切りを更新。
+
