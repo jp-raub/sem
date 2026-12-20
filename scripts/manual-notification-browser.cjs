@@ -243,7 +243,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const FORCE_NOTE = '利用者がオプトアウトしていても送ります。実行理由は記録されます。';
  const reason = v => page.locator('#manual-notify-force-reason').fill(v);
  // T59：強制送付は送信ボタンの下のサブメニュー（details）。メニューを開く→理由→専用ボタン→確認モーダルで対象人数を入力。
- const forceMenu = async () => { if (!(await page.locator('#manual-notify-force-menu').evaluate(d => d.open))) await page.locator('#manual-notify-force-menu summary').click(); };
+ const forceMenu = async () => { if (!(await page.locator('#manual-notify-force-menu').evaluate(d => d.open))) await page.locator('#manual-notify-force-menu summary').click(); await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); };
  const forceOpen = () => page.locator('#manual-notify-force-open').click();
  const typeCount = async () => { await page.waitForFunction(() => /宛先：\d+人/.test(document.querySelector('#manual-notify-count')?.textContent || '') && document.querySelector('#manual-notify-force-count')); const n = (await page.locator('#manual-notify-count').textContent()).match(/宛先：(\d+)人/)[1]; await page.locator('#manual-notify-force-count').fill(n); await submitLabelWait('強制して送る'); };
  const forceReady = async () => { await forceOpen(); await typeCount(); };
