@@ -275,7 +275,7 @@ window.SemProfileView=(()=>{
  function qrPaint(){
   const aside=q('aside.profile-qr');if(!aside||!ownHash()||qr.actor!==ctx.actor())return;
   const focus=document.activeElement?.id,selection=focus==='profile-qr-url'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
-  const nodes=[mk('h2',{},'プロフィールQR')],s=qr.state,fmt=qr.fmt||(x=>x);
+  const nodes=[mk(aside.closest('#my-profile-slot')?'h3':'h2',{},'プロフィールQR')],s=qr.state,fmt=qr.fmt||(x=>x);
   if(!qr.loaded){
    nodes.push(qr.error?mk('p',{class:'tiny muted',role:'alert'},qr.error):mk('p',{class:'tiny muted',role:'status'},'QRの状態を確認しています。'));
    const issue=mk('button',{id:'issue-profile-qr',disabled:''},'QR専用リンクを発行');nodes.push(issue);

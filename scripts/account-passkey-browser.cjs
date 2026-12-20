@@ -204,17 +204,14 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await openList(a);
    check(JSON.stringify(await a.page.locator('#app tbody tr td:first-child').allTextContents()) === JSON.stringify(['最初の鍵']) && await a.page.locator('#account-delete-0').isDisabled(), '一覧は /api/account/passkeys/state のキー（名前・登録日時）から描画し、最後の1本は削除不可');
    check((await a.page.locator('#account-scope').textContent()).includes('管理者が復旧を始める操作は全体管理者のサービス管理から行い'), '管理者の復旧開始はサービス管理（全体管理者）で行うと画面に示す（メール変更は接続済み）');
-   // ⑧ 一覧（account hub・旧入口）とmock
+   // ⑧ 古い入口（#/account/manage・トークンなしの #/account/passkeys）はマイアカウント（#/account）へ置き換わる（T62 PR-4）。
+   //   一覧そのものの固定mockとの見た目比較は、統合画面になったため外した（Q60=A）。製品だけの検査（置き換え・幅・明暗・はみ出し・パスキー表）を行う。
    for (const hash of ['#/account/manage', '#/account/passkeys']) {
     await openList(a, hash);
-    await reference.evaluate(([h, a]) => { db.users = [{ Id: a.id, DisplayName: a.displayName, Email: a.email, IsAdmin: false, Profile: {} }]; current = a.id; db.SiteTheme = {}; db.MockSecurity ??= {}; db.MockSecurity[a.id] = { Recovery: false, Keys: [{ Id: 'key1', Name: '最初の鍵', CreatedAt: a.createdAt }] }; location.hash = h; render(); }, [hash, { ...me, email: email('main'), createdAt: (await stateApi(a.page)).json.keys[0].createdAt }]);
-    await reference.waitForSelector('#add-passkey');
-    const listStyle = p => p.evaluate(() => { const st = s => { const e = document.querySelector(s), c = getComputedStyle(e); return [c.fontFamily, c.fontSize, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.width]; }; return { panel: st('#app section.panel'), heading: st('#app h1'), table: st('#app table'), headers: [...document.querySelectorAll('#app th')].map(e => e.textContent), cells: [...document.querySelectorAll('#app tbody td')].map(e => { const c = getComputedStyle(e); return [c.padding, c.fontSize, c.color, e.textContent]; }) }; });
+    check(a.page.url().endsWith('/#/account') && await a.page.locator('#my-account-security #add-passkey').count() === 1 && await a.page.locator('#my-account-security table').count() === 1, `古い入口 ${hash} はマイアカウントへ置き換わり、パスキー表と追加がある`);
     for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
-     for (const q of [reference, a.page]) await q.setViewportSize({ width, height: 900 });
-     await appearanceReady(reference, scheme); await appearanceReady(a.page, scheme);
-     check(JSON.stringify(await listStyle(reference)) === JSON.stringify(await listStyle(a.page)), `接続後の一覧（${hash}）が固定mockと同じ骨格・寸法・配色（${width}px／${scheme}）`);
-     check(await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `接続後の一覧の横はみ出しなし（${width}px／${scheme}）`);
+     await a.page.setViewportSize({ width, height: 900 }); await appearanceReady(a.page, scheme);
+     check(await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `マイアカウントのパスキー表の横はみ出しなし（${hash}から。${width}px／${scheme}）`);
     }
    }
    await a.page.setViewportSize({ width: 1440, height: 900 });

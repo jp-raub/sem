@@ -1263,7 +1263,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const pqEditorJson = async () => (await context.request.get(base + '/api/ui/profile-questions/editor')).json();
  const pqApi = async body => context.request.post(base + '/api/ui/profile-questions', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
  const pqBodyOf = async (edit = l => l, deleted = []) => { const e = await pqEditorJson(); return { operationId: crypto.randomUUID(), expectedVersion: e.profileQuestionVersion, questions: edit(e.questions.map(q => ({ id: q.id, text: q.text, type: q.type, enabled: q.enabled }))), deleted }; };
- const pqProfileTitles = async () => { await page.goto(base + '/#/profile'); await page.waitForSelector('#edit-profile'); return page.locator('.profile-answer h3').allTextContents(); };
+ const pqProfileTitles = async () => { await page.goto(base + '/#/profile'); await page.waitForSelector('#edit-profile'); return page.locator('.profile-answer h5').allTextContents(); };
  const pqRemoveRl = () => { for (let i = readLimits.length - 1; i >= 0; i--) if (readLimits[i] === '/api/ui/profile-questions') readLimits.splice(i, 1); }; // 合成の429応答は製品の読取制限ではない
  const pqSeed = { text: '好きな曲 <script>', no: '経験あり', empty: '任意の自己紹介', disabled: 'PRIVATE_DISABLED_QUESTION' };
 
