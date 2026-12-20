@@ -210,6 +210,23 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await admin.page.locator('#account-start-recovery').count() === 1, '新ルートの行から詳細と認証リセット開始が開ける');
    await closeModal(admin);
   }
+  // 権限の編集モード（このページだけの下書き。サービス管理の編集モードとは別）
+  {
+   const pg = admin.page, posts = [];
+   const watch = r => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/ui/admin/users/roles') posts.push(r.postData()); };
+   pg.on('request', watch);
+   check(await pg.locator('#acct-roles-edit').count() === 1 && await pg.locator('[data-acct-role]').count() === 0, '編集モードに入る前は権限のチェックが出ない');
+   await pg.click('#acct-roles-edit');
+   await pg.waitForSelector('#acct-roles-save');
+   check(await pg.locator('#acct-roles-save').isDisabled() && await pg.locator('#admin-users-next').isDisabled() && await pg.locator('[data-acct-role]').count() === 100, '編集中は変更がなければ保存できず、ページ送りは止まる');
+   check(await pg.locator('[data-acct-role="au-priv"]').isDisabled() && await pg.locator('[data-acct-role="au-priv"]').evaluate(n => n.closest('td').textContent.includes('特権アカウントは全体管理権限')), '特権アカウントは権限を変更できず、理由を示す');
+   await pg.locator('[data-acct-role="au-plain"]').check();
+   check((await pg.locator('#acct-roles-state').textContent()).includes('権限の下書き 1件') && await pg.locator(`[data-account-row="au-plain"] [data-role-draft="grant"]`).count() === 1 && await pg.locator('#acct-roles-save').isEnabled() && posts.length === 0, '付与を下書きにしても、保存するまで送らない');
+   await pg.click('#acct-roles-cancel');
+   await pg.waitForSelector('#acct-roles-edit');
+   check(await pg.locator('[data-acct-role]').count() === 0 && (await rowOf(admin, 'au-plain').locator('td').nth(1).innerText()).replace(/\s+/g, ' ').trim() === 'ユーザー' && posts.length === 0, '取消で下書きを捨て、何も送らない');
+   pg.off('request', watch);
+  }
 
   // ---- 2. 全体管理者のアカウント表（閲覧専用） ----
   await openUsers(admin);
