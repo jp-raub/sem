@@ -143,7 +143,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const p0=await serverPref();
  check(Object.keys(p0).sort().join(',')==='actorId,dailyDigest,events,manualMail,manualPush,selected,siteName'&&p0.manualMail===false&&p0.manualPush.optedOut===false&&p0.manualPush.version===0&&p0.dailyDigest!==null&&p0.dailyDigest.optedOut===false&&Object.keys(p0.dailyDigest).join(',')==='optedOut','読取の応答は manualPush{optedOut,version}・dailyDigest{optedOut} を含み、行なしは両方受け取る（版0）');
  // 固定mockとの比較（各幅の待ち）を外して検査が速くなった分、読取制限（IPごと180件/分）の窓が詰まるため、受け取り設定の節の前に読取の窓を空ける。
- await page.waitForTimeout(30000);
+ await page.waitForTimeout(60000);
  await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-preferences');
  const pm=page.locator('#pref-manual-push'),pd=page.locator('#pref-daily-digest'),psave=page.locator('#save-notification-preferences'),pmsg=page.locator('#pref-message');
  check(await pm.isChecked()&&await pd.isChecked()&&await psave.isDisabled()&&!await pmsg.isVisible()&&prefPosts.length===0&&(await page.locator('#notification-preferences').textContent()).includes('受信箱）への配信には影響しません'),'行なしは両方「受け取る」・未変更の保存は押せず、画面を開くだけでは保存しない');
