@@ -99,8 +99,8 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   }
   const apiStatus = (d, p) => d.page.evaluate(async p => (await fetch(p, { credentials: 'same-origin', cache: 'no-store' })).status, p);
   async function openUsers(c) {
-   await c.page.goto(origin + '/#/admin/users');
-   await c.page.waitForSelector('#admin-users table.account-table');
+   await c.page.goto(origin + '/#/admin/accounts');
+   await c.page.waitForSelector('#admin-accounts-slot table.account-table');
   }
   const rowOf = (c, id) => c.page.locator(`[data-account-row="${id}"]`);
   const openModal = async (c, id) => { await c.page.click(`#account-open-${id}`); await c.page.waitForSelector('#admin-users-recovery-state'); };
@@ -224,7 +224,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check((await pg.locator('#acct-roles-state').textContent()).includes('権限の下書き 1件') && await pg.locator(`[data-account-row="au-plain"] [data-role-draft="grant"]`).count() === 1 && await pg.locator('#acct-roles-save').isEnabled() && posts.length === 0, '付与を下書きにしても、保存するまで送らない');
    await pg.click('#acct-roles-cancel');
    await pg.waitForSelector('#acct-roles-edit');
-   check(await pg.locator('[data-acct-role]').count() === 0 && (await rowOf(admin, 'au-plain').locator('td').nth(1).innerText()).replace(/\s+/g, ' ').trim() === 'ユーザー' && posts.length === 0, '取消で下書きを捨て、何も送らない');
+   check(await pg.locator('[data-acct-role],.acct-role').count() === 0 && (await rowOf(admin, 'au-plain').locator('td').nth(1).innerText()).replace(/\s+/g, ' ').trim() === 'ユーザー' && posts.length === 0, '取消で下書きを捨て、何も送らない');
    pg.off('request', watch);
   }
 
@@ -238,12 +238,12 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    const row = id => rowOf(admin, id);
    const cells = async id => (await row(id).locator('td').allTextContents()).map(s => s.replace(/\s+/g, ' ').trim());
    check((await cells(ADMIN))[1] === '全体管理者 ユーザー' && (await cells(ADMIN))[2] === '不明', '全体管理者のタグと、最終ログイン「不明」（記録の列が無いため推測しない）');
-   check((await cells('au-priv'))[1] === '特権アカウント 全体管理者 ユーザー', '特権アカウントのタグ');
+   { const t = (await cells('au-priv'))[1]; check(t === '特権アカウント 全体管理者 ユーザー', '特権アカウントのタグ ' + t); }
    check((await cells('au-event'))[1] === 'イベント管理者 ユーザー' && (await cells('au-plain'))[1] === 'ユーザー', 'イベント管理者・一般利用者のタグ');
    check((await admin.page.locator('#admin-users tbody tr td:nth-child(3)').allTextContents()).every(t => t === '不明'), '全員の最終ログインが「不明」で、記録なしの過去値を推測しない');
    const evil = row('au-evil');
    check(await evil.locator('.account-name').textContent() === '合成 <img src=x onerror=alert(1)> "evil"' && await admin.page.locator('#admin-users img').count() === 0, '表示名のHTMLは実行せず文字として表示');
-   check(!(await admin.page.locator('#admin-users').innerHTML()).includes('@example.invalid') && await admin.page.locator('#admin-users button').count() === 100 + 2, '表にメールを出さず、操作は表示名ボタンと前後ページだけ');
+   check(!(await admin.page.locator('#admin-users').innerHTML()).includes('@example.invalid') && await admin.page.locator('#admin-users button:not(#acct-roles-edit)').count() === 100 + 2, '表にメールを出さず、操作は表示名ボタン・前後ページ・権限の編集の入口だけ');
    // 次のページ（合成の一括行）と戻る。
    await admin.page.click('#admin-users-next');
    await admin.page.waitForFunction(() => document.querySelector('#admin-users tbody tr')?.dataset.accountRow?.startsWith('au-bulk-') || document.querySelectorAll('#admin-users tbody tr').length < 100);
@@ -251,16 +251,19 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.click('#admin-users-prev');
    await admin.page.waitForSelector(`[data-account-row="${ADMIN}"]`);
    check(await admin.page.locator('#admin-users tbody tr').count() === 100, '前のページへ戻れる');
-   // 既存の招待台帳（同じ画面）を壊さない。
+   // サービス管理（旧ルート）：アカウント表は出さず、ユーザー一覧への案内を出す。既存の招待台帳（同じ画面）を壊さない。
+   await admin.page.goto(origin + '/#/admin/users'); await admin.page.waitForSelector('.invitation-admin-ledger'); try { await admin.page.waitForSelector('#admin-presets #retry-admin-presets'); } catch (e) { throw Error('旧ルートの描画: ' + (await admin.page.locator('#app').innerText()).replace(/\s+/g, ' ').slice(500, 1500)); } await admin.page.waitForSelector('#admin-profile-questions #retry-admin-profile-questions');
+   check(await admin.page.locator('#admin-users-moved a[href="#/admin/accounts"]').count() === 1 && await admin.page.locator('#admin-users table,[data-account-id]').count() === 0, 'サービス管理にはアカウント表を出さず、ユーザー一覧への案内だけを出す');
    check(await admin.page.locator('.invitation-admin-ledger').count() === 1 && await admin.page.locator('#unconnected-scope').textContent().then(t => t.includes('アカウント表の閲覧') && t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('まだ接続していません')), '同じ画面の招待台帳と未接続範囲の案内が残る（プリセットは接続済みの表記）');
    // 合成認証ホストにはプリセットのAPIが無いため、プリセット区画は0件ではなく読込失敗として示し、編集入口を出さない（実製品ホストでの動作は event-admin-browser.cjs で確認）。
    check(await admin.page.locator('#admin-presets #retry-admin-presets').count() === 1 && (await admin.page.locator('#admin-presets [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#begin-site').count() === 0, 'プリセット区画は取得失敗を0件と偽らず、編集入口を出さない（合成ホストにAPIなし）');
    // プロフィールの追加設問も同様（合成認証ホストにAPIが無い）。読取失敗は区画だけの失敗表示で、アカウント表・招待台帳・プリセット区画を消さない。
-   check(await admin.page.locator('#admin-profile-questions #retry-admin-profile-questions').count() === 1 && (await admin.page.locator('#admin-profile-questions [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#admin-profile-questions article,#add-profile-question,#begin-site').count() === 0 && await admin.page.locator('#admin-users table.account-table').count() === 1, 'プロフィールの追加設問区画は取得失敗を0件と偽らず、編集入口を出さず、他の区画を消さない（合成ホストにAPIなし）');
+   check(await admin.page.locator('#admin-profile-questions #retry-admin-profile-questions').count() === 1 && (await admin.page.locator('#admin-profile-questions [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#admin-profile-questions article,#add-profile-question,#begin-site').count() === 0 && await admin.page.locator('#admin-users-moved').count() === 1 && await admin.page.locator('.invitation-admin-ledger').count() === 1, 'プロフィールの追加設問区画は取得失敗を0件と偽らず、編集入口を出さず、他の区画を消さない（合成ホストにAPIなし）');
   }
 
   // ---- 3. 復旧が不可能な対象の入口は無効（特権・自分自身・停止中・メール未確認） ----
   {
+   await openUsers(admin);
    const cases = [['au-priv', '運用者', '特権アカウント'], [ADMIN, '自分自身', '自分自身'], ['au-disabled', '復旧の再開始の対象ではありません', '停止中'], ['au-unconfirmed', 'メールアドレスが未確認', 'メール未確認']];
    for (const [id, text, label] of cases) {
     await openModal(admin, id);
@@ -491,7 +494,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     const st = (e, dims) => { if (!e) return null; const c = getComputedStyle(e); return [c.fontFamily, c.fontSize, c.fontWeight, c.lineHeight, c.padding, c.margin, c.borderRadius, c.borderTopWidth, c.backgroundColor, c.color, c.display, dims ? Math.round(e.getBoundingClientRect().width) : '']; };
     const q = (root, s, dims) => st(root.querySelector(s), dims);
     if (stage === 'table') {
-     const panel = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === 'ユーザーアカウント');
+     const panel = document.querySelector('#admin-users') || [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === 'ユーザーアカウント');
      return { panel: st(panel, true), h2: q(panel, 'h2'), note: q(panel, 'p.tiny.muted'), wrap: q(panel, '.table-wrap', true), table: q(panel, 'table.account-table'), th: q(panel, 'th'), td: q(panel, 'td'), name: q(panel, '.account-name'), tags: q(panel, '.role-tags'), badge: q(panel, '.badge') };
     }
     const d = document.querySelector('#dialog');
@@ -500,6 +503,11 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     return { ...common, notice: q(d, '.notice'), caption: q(d, '.compact-caption'), required: q(d, '.field-status.required'), textarea: q(d, 'textarea', true), cancel: q(d, '#cancel'), inline: q(d, 'label.inline'), tiny: q(d, '.tiny.muted') };
    }, dialogStage);
    const compare = async (stage, label, width, scheme) => {
+    if (stage === 'table') { // Q60=A：ユーザー一覧は権限の編集の操作列を持ち、固定mockと食い違ってよい。製品だけの検査（はみ出し・表が画面内）に置き換える
+     check(await admin.page.evaluate(() => { const t = document.querySelector('#admin-users table.account-table'), r = t.closest('.table-wrap').getBoundingClientRect(); return !!t && r.left >= 0 && r.right <= innerWidth + 1; }), `${label}の表が画面内に収まる（${width}px／${scheme}）`);
+     check(await admin.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}の横はみ出しなし（${width}px／${scheme}）`);
+     return;
+    }
     const mock = await geometry(reference, stage), actual = await geometry(admin.page, stage);
     for (const key of Object.keys(mock)) if (JSON.stringify(mock[key]) !== JSON.stringify(actual[key])) console.error(`差分 ${key}（${label}・${width}px／${scheme}）\n mock=${JSON.stringify(mock[key])}\n 製品=${JSON.stringify(actual[key])}`);
     check(JSON.stringify(mock) === JSON.stringify(actual), `${label}が固定mockと同じ寸法・字体・配色（${width}px／${scheme}）`);
