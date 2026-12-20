@@ -96,7 +96,7 @@
   }
   const note=f.stage==='start'?'既存パスキーの再認証と、その時点のメール確認が両方必要です。過去の確認済みフラグだけでは追加できません。':f.stage==='create'?`作成できる期限：${esc(dateText(f.registrationUntil||f.expiresAt))}。端末の本人確認（生体認証・PIN等）が求められます。追加が完了すると、${NOTIFY}`:'パスキーの追加は、本人確認とメール確認が両方そろうまで保存されません。';
   const s=f.status,warn=!supported()&&f.stage!=='invalid'?UNSUPPORTED:'';
-  return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / パスキー追加</div><section class="panel"><h1>パスキー追加</h1><ol class="flow-steps">${labels.map((l,i)=>`<li${i===step?' class="active"':''}>${l}</li>`).join('')}</ol><p>対象：${esc(displayName||'本人')} / ${esc(v.email)}</p><p id="flow-message">${esc(text)}</p>${extra}${action}<button id="cancel-account-flow">アカウント管理へ戻る</button><p id="account-flow-status" class="${s?.kind==='error'||warn?'error':'tiny muted'}" role="${s?.kind==='error'||warn?'alert':'status'}" aria-live="polite" data-state="${esc(s?.kind||(warn?'error':''))}" ${s||warn?'':'hidden'}>${esc(s?.text||warn)}</p><p class="tiny muted">${note}</p></section></div>`;
+  return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / パスキー追加</div><section class="panel"><h1>パスキー追加</h1><ol class="flow-steps">${labels.map((l,i)=>`<li${i===step?' class="active"':''}>${l}</li>`).join('')}</ol><p>対象：${esc(displayName||'本人')} / ${esc(v.email)}</p><p id="flow-message">${esc(text)}</p>${extra}${action}<button id="cancel-account-flow">マイアカウントへ戻る</button><p id="account-flow-status" class="${s?.kind==='error'||warn?'error':'tiny muted'}" role="${s?.kind==='error'||warn?'alert':'status'}" aria-live="polite" data-state="${esc(s?.kind||(warn?'error':''))}" ${s||warn?'':'hidden'}>${esc(s?.text||warn)}</p><p class="tiny muted">${note}</p></section></div>`;
  }
  function status(kind,text){
   const f=cur();if(f)f.status=text?{kind,text}:null;
@@ -395,6 +395,6 @@
  }
  document.querySelector('#dialog').addEventListener('close',()=>{if(stale){stale=false;hooks?.reload();}});
  document.querySelector('#dialog').addEventListener('keydown',e=>{const d=e.currentTarget;if(e.key!=='Tab'||!d.open||d.dataset.accountEditor!=='true')return;const c=[...d.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length),i=c.indexOf(document.activeElement);if(c.length&&(i<0||!e.shiftKey&&i===c.length-1||e.shiftKey&&i===0)){e.preventDefault();c[e.shiftKey?c.length-1:0].focus();}});
- const flowing=()=>flow!==null;
- window.SemAccountView={valid,combine,route,accept,active,flowing,content,bind,reset,startAddition,confirmation,submit,closeEditor};
+ const flowing=()=>flow!==null,noticed=()=>notice!==null;
+ window.SemAccountView={valid,combine,route,accept,active,flowing,noticed,content,bind,reset,startAddition,confirmation,submit,closeEditor};
 })();

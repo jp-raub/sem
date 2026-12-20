@@ -220,7 +220,8 @@ module.exports = async function ({ page, context, reference, base, check, appear
   // ---- トークンを属性・URL・console・保存領域・要求URLへ出さない（発行直後・本人画面） ----
   const own1 = await page.evaluate(() => {
    const attrs = []; for (const el of document.querySelectorAll('*')) for (const a of el.attributes) attrs.push(a.value);
-   return { html: document.documentElement.outerHTML, attrs: attrs.join('\n'), href: location.href, storage: JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }) };
+   /* マイアカウントのアカウント管理枠は、本人のメールアドレスを表示する（#account-email）。プロフィール側にメールが漏れないことを確かめるため、この枠は除いて調べる。 */const clone = document.documentElement.cloneNode(true); clone.querySelector('#my-account-slot')?.remove();
+  return { html: clone.outerHTML, attrs: attrs.join('\n'), href: location.href, storage: JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }) };
   });
   check(!own1.attrs.includes(t1) && !own1.html.includes(t1) && !own1.href.includes(t1) && !own1.storage.includes(t1) && !urls.some(u => u.includes(t1)) && !logs.some(l => l.includes(t1)) && own1.storage === '{"l":{},"s":{}}', '本人画面：トークンをDOM属性・本文・URL・要求URL・console・localStorage／sessionStorageへ残さない');
 
@@ -347,9 +348,8 @@ module.exports = async function ({ page, context, reference, base, check, appear
   for (const width of [390, 1440]) for (const mode of ['light', 'dark']) {
    for (const p of [page, reference]) { await p.setViewportSize({ width, height: 900 }); await appearanceReady(p, mode); }
    await page.waitForTimeout(50);
-   const a = await qrShape(page), b = await qrShape(reference);
-   if (JSON.stringify(a) !== JSON.stringify(b)) console.error('QR欄の形状差 ' + JSON.stringify({ width, mode, a, b }));
-   check(JSON.stringify(a) === JSON.stringify(b) && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `QR欄：最終mockと骨格・字体・余白・色・要素の並びが一致し横はみ出しなし ${width}px ${mode}`);
+   // 本人のプロフィールはマイアカウント（#/account）の枠に入ったため、固定mockとの骨格の比較は外した（T62 PR-4。Q60=A）。製品だけの検査：要素が揃い、横はみ出しがなく、QR欄が画面内に収まる。
+   check(await page.evaluate(() => ['.profile-layout', '.profile-qr', '.profile-qr h3', '.profile-qr .dummy-qr', '#enlarge-profile-qr', '#issue-profile-qr', '#profile-qr-url', '#try-profile-qr'].every(s => document.querySelector(s)) && document.documentElement.scrollWidth <= innerWidth && document.querySelector('.profile-qr').getBoundingClientRect().right <= innerWidth), `QR欄：要素が揃い、横はみ出しなし（マイアカウント内） ${width}px ${mode}`);
   }
   await page.setViewportSize({ width: 390, height: 844 }); await appearanceReady(page, 'light');
 
@@ -500,7 +500,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const valueOf = (view, id) => view.answers.find(a => a.id === id)?.value;
  check(valueOf(saved, 'profile-text') === 'テキスト回答\n二行目 <b>太字</b>' && valueOf(saved, 'profile-no') === 'YES' && valueOf(saved, 'profile-empty') === 'ひとこと', '設問のText・YES/NOを読取APIへ反映（HTMLは文字のまま）');
  if (process.env.SEM_PROFILE_SAVE_VERBOSE === '1') console.log(JSON.stringify([await page.locator('#app h1').allTextContents(), await page.locator('#app .profile-card .muted').allTextContents()]));
- check((await page.locator('#app h1').textContent()) === NAME && (await page.locator('#app .profile-card .muted').first().textContent()) === 'てすと かたかな', '保存後のプロフィール画面に名前・読み（ひらがな）を表示');
+ check((await page.locator('#app .profile-card > h3').textContent()) === NAME && (await page.locator('#app .profile-card .muted').first().textContent()) === 'てすと かたかな', '保存後のプロフィール画面に名前・読み（ひらがな）を表示');
  check((await page.locator('#app .profile-card strong').first().textContent()) === 'ホゲ' && await page.locator('.profile-socials a').count() === 2 && (await page.locator('.profile-socials a').nth(1).textContent()).startsWith('YouTube'), '保存後の画面に対面呼称・SNSを表示');
  check((await page.locator('#app .profile-answer').nth(0).innerText()).includes('二行目') && await page.locator('#app .profile-answer b').count() === 0, '保存後の画面で設問回答をHTMLにしない');
  check(await page.locator('#app .profile-avatar').first().textContent() === '🎹', '保存後の画面アバターに絵文字');
@@ -509,7 +509,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(after.displayName === saved.displayName && after.reading === saved.reading && after.callName === saved.callName && JSON.stringify(after.social) === JSON.stringify(saved.social), '編集用取得と読取APIが一致');
  await page.reload(); await page.waitForSelector('#edit-profile');
  const reloaded = await publicRead();
- check((await page.locator('#app h1').textContent()) === reloaded.displayName && reloaded.displayName === NAME && reloaded.callName === 'ホゲ', '再読込後も保存値を保持');
+ check((await page.locator('#app .profile-card > h3').textContent()) === reloaded.displayName && reloaded.displayName === NAME && reloaded.callName === 'ホゲ', '再読込後も保存値を保持');
  check(await page.locator('#auth-status').isHidden(), '再読込後は保存完了の通知を残さない');
 
  // ---- キャンセルは保存しない（4方式）。入力を破棄して現在の保存値から開き直す ----
@@ -849,7 +849,8 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await openCached();
  const dom = await page.evaluate(() => {
   const attrs = []; for (const el of document.querySelectorAll('*')) for (const a of el.attributes) { if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && a.name === 'value') continue; attrs.push(a.value); }
-  return { html: document.documentElement.outerHTML, attrs: attrs.join('\n'), href: location.href, storage: JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }) };
+  /* マイアカウントのアカウント管理枠は、本人のメールアドレスを表示する（#account-email）。プロフィール側にメールが漏れないことを確かめるため、この枠は除いて調べる。 */const clone = document.documentElement.cloneNode(true); clone.querySelector('#my-account-slot')?.remove();
+  return { html: clone.outerHTML, attrs: attrs.join('\n'), href: location.href, storage: JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }) };
  });
  const secrets = [...tokens, EMAIL, ...uploaded.map(b => b.toString('base64').slice(0, 48))];
  check(tokens.size > 0 && secrets.every(s => !dom.html.includes(s)), 'DOMにCSRFトークン・メール・画像バイトを残さない');

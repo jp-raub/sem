@@ -33,6 +33,14 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  check(await page.evaluate(() => window.__calls) === 0 && (writes.filter(w => !/\/api\/ui\/push\/(config|current\/status|devices)$/.test(w)).length === 0), '画面を開くだけでは、許可要求・Service Worker登録・購読を呼ばず、書込み（POST等）も0');
  check(await page.evaluate(() => document.querySelector('#notification-preferences,.notification-definitions,#notification-event') === null), '受け取り設定・イベント別の通知は通知管理に残し、ここへ出さない（PR-1では移さない）');
 
+ // 古い入口は、読取の前にマイアカウントへ置き換わる（履歴に古い経路を残さない）。手続きの経路（トークン付きの追加・#/account/email）は置き換えない。
+ for (const legacy of ['#/profile', '#/account/manage', '#/account/passkeys', '#/account/notifications']) {
+  await page.goto('about:blank'); await page.goto(base + '/' + legacy); await page.waitForSelector('.my-account');
+  check(page.url() === base + '/#/account', '古い入口 ' + legacy + ' はマイアカウントへ置き換わる');
+ }
+ await page.goto('about:blank'); await page.goto(base + '/#/account/email'); await page.waitForSelector('#new-email');
+ check(page.url() === base + '/#/account/email' && await page.locator('.my-account').count() === 0, '手続きの画面（#/account/email）は置き換えない');
+ await open(); await ready();
  // 区画ごとの失敗：プロフィールが503でも、メール・パスキー・端末の通知は出る。逆も同じ。
  const failProfile = r => r.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
  await page.route('**/api/ui/profiles/*', failProfile);
