@@ -274,12 +274,14 @@
   if(actor!==v.actorId||routeKey!==routeHash){reset();actor=v.actorId;routeKey=routeHash;}
   if(flow)return additionPage(v,{esc,dateText,displayName});
   if(emailFlow&&routeHash==='#/account/email')return emailPage(v,{esc,dateText,displayName});
-  const hub=routeHash==='#/account/manage',email=routeHash==='#/account/email',title=email?'メールアドレス変更':hub?'アカウント管理':'パスキー管理';
+  const mine=routeHash==='#/account',hub=routeHash==='#/account/manage'||mine,email=routeHash==='#/account/email',title=email?'メールアドレス変更':hub?'アカウント管理':'パスキー管理';
   const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認を経て確定します（メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める操作は、全体管理者のサービス管理から行います。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除・メールアドレスの変更は、既存パスキーでの本人確認を経て保存します（追加・メール変更はメール確認も必要で、メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める操作は全体管理者のサービス管理から行い、ここでは何も変更しません。</div>';
   const mail=hub?`<section class="account-email-summary"><h2>メールアドレス</h2><p id="account-email">${esc(v.email)}</p><a id="manage-email" href="#/account/email">メールアドレスを変更</a><h2>パスキー</h2></section>`:'';
   const note=notice?`<p id="account-notice" class="tiny muted" role="status" aria-live="polite">${esc(notice.text)}</p>`:'';
   const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td><button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加・削除では既存パスキーでの本人確認が求められ、完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<details><summary>運用者の緊急復旧</summary><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></details>`;
   const change=note+'<p>既存パスキーの再認証→新アドレス確認→変更完了。旧アドレスにも通知します。復旧とは別の操作です。変更を確定すると、このアカウントのすべてのログインが失効するため、新しいアドレスでログインし直してください。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">新しいメールアドレス<span class="field-status">任意</span></span><input id="new-email" type="email" maxlength="254" autocomplete="off" placeholder="新しいメールアドレス"></label><button id="email-preview" aria-describedby="account-scope">メール変更を始める</button><p class="tiny muted">入力はこのページのメモリ内だけです。画面移動・再読み込み・ログアウトでは破棄します。</p>';
+  // 統合画面（#/account）：見出し・パンくずは持たず、メールアドレスとパスキーの区画だけを返す（運用者の緊急復旧は置かない。Q55=B）。
+  if(mine)return `<section class="panel account-management-hub" id="my-account-security"><h2>メールアドレスとパスキー</h2>${scope}${mail.replace(/<h2>/g,'<h3>').replace(/<\/h2>/g,'</h3>')}${keys.replace(/<details>.*<\/details>/,'')}</section>`;
   return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / ${title}</div><section class="panel${hub?' account-management-hub':''}">${scope}<h1>${title}</h1>${mail}${email?change:keys}</section></div>`;
  }
  function bind(v,ctx){
@@ -393,5 +395,6 @@
  }
  document.querySelector('#dialog').addEventListener('close',()=>{if(stale){stale=false;hooks?.reload();}});
  document.querySelector('#dialog').addEventListener('keydown',e=>{const d=e.currentTarget;if(e.key!=='Tab'||!d.open||d.dataset.accountEditor!=='true')return;const c=[...d.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length),i=c.indexOf(document.activeElement);if(c.length&&(i<0||!e.shiftKey&&i===c.length-1||e.shiftKey&&i===0)){e.preventDefault();c[e.shiftKey?c.length-1:0].focus();}});
- window.SemAccountView={valid,combine,route,accept,active,content,bind,reset,startAddition,confirmation,submit,closeEditor};
+ const flowing=()=>flow!==null;
+ window.SemAccountView={valid,combine,route,accept,active,flowing,content,bind,reset,startAddition,confirmation,submit,closeEditor};
 })();

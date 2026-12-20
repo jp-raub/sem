@@ -411,3 +411,16 @@ T36 のうちサーバーの変更が要るもの（パスキーの名前変更�
 - **Q61=A（追記）**：T36 は古い「未接続」の文言の整理だけを扱う。パスキーの名前変更（新しいAPI）と最終ログインの記録（migration）は別タスクに起こす。
 - **Q62=A（追記）**：招待台帳はサービス管理に残す。
 - 上の「未回答：Q61・Q62」は解消した。
+
+---
+
+## 付録B. 実装状況
+
+- **T62 PR-1（実装）**：`#/account`（マイアカウント）を追加した。メニュー・既存の経路は変えていない（URLを直接開くと入れる）。
+  - 構成（Q55=B）：h1「マイアカウント」→ 枠①「プロフィール」（`SemProfileView.content(…,{embedded:true})`。参加登録の履歴・プロフィールQRを含む）→ 枠②「アカウント管理」（`SemAccountView.content(…,'#/account')` のメールアドレス・パスキー、`SemNotificationView.renderDevice()` の端末の通知許可）。「運用者の緊急復旧」は置かない。受け取り設定・イベント別の開始通知は通知管理に残している（Q57=B の移行は PR-3 以降）。
+  - 区画ごとに読み、失敗は区画ごとに表示する（`authentication.js` の `loadMyAccount`）。401だけは全体をログインへ戻す。本人以外の応答は拒否する。
+  - 本人のプロフィール経路の判定は `profile-view.js` の `ownHash()`（`#/profile` または `#/account`）の1か所にまとめた。
+  - 端末の通知は `renderDevice` が描画だけを足し、許可要求・登録・購読は既存の `bindPush`／`enable` のまま。開くだけでは許可を要求しない。自動再取得では端末の通知の区画を描き直さない。
+  - パスキー追加は今の手続き画面（画面全体の置き換え）を使い、戻ると `#/account` へ復帰する。
+  - 検査：`scripts/my-account-browser.cjs`（`SEM_FOCUSED_MY_ACCOUNT=1`。CIは `acceptance-browser-focused` の専用step）。
+- 未実施：実機のOS許可ダイアログ、実Push、人の受入。PR-2 以降（両対応化・切替・後片付け）は未着手。
