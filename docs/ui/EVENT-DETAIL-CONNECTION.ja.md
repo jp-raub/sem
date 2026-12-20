@@ -35,3 +35,7 @@ Notionの要件正本を変更せず、採用mock `9cf8b031258fa1c9afe9668f54e61
 ## 案内文の更新：接続済みの管理機能を未接続と案内しない
 
 `ProductUI/event-view.js` の `#detail-scope` は「管理者の受付・通知・当日進行はまだ接続していません」と案内していたが、チェックインタブ（[RECEPTION-CONNECTION](RECEPTION-CONNECTION.ja.md)）・参加者への通知タブ（[MANUAL-NOTIFICATION-CONNECTION](MANUAL-NOTIFICATION-CONNECTION.ja.md)）・当日進行タブ（[EVENT-PROGRESS-CONNECTION](EVENT-PROGRESS-CONNECTION.ja.md)）は接続済みである。案内文を「それぞれのタブから接続済み」へ改め、未接続として残すのは「ヘッダー画像の操作」と「本人のコメントの編集」だけにした。UI文言のみの変更で、API・保存・権限は変えない。検査は `scripts/event-entry-browser.cjs`（旧文言が無いこと・新文言と未接続範囲があること）と `scripts/authentication-source-checks.py`。
+
+## タブ構成（T55 PR55-2）
+
+管理者のタブ列は「イベント／参加者／（当日進行）／参加者への通知／（バックアップ）」。受付（QR読取り・手動受付・取消）は「参加者」タブの名簿に統合した。詳細は [RECEPTION-CONNECTION](RECEPTION-CONNECTION.ja.md#ui統合t55-pr55-2チェックインタブを参加者タブへ統合)。

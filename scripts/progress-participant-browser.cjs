@@ -166,18 +166,18 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 3 管理者：チェックインの後ろ・参加者投影・モックの模擬要素なし ----
  asAdmin();
  await reopen(E);
- await page.waitForFunction(() => document.querySelector('[data-ops-tab="checkin"], [data-participants-reception]'));
+ await page.waitForFunction(() => document.querySelector('[data-participants-reception]') && document.querySelector('[data-ops-tab="messages"]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
- check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:checkin:false:-1,ops:progress:false:-1,ops:messages:false:-1', '管理者はチェックイン・当日進行・参加者への通知の順（mockの3つは同じ順）: ' + t2.join(','));
+ check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:messages:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「参加者への通知」の順（チェックインのタブは無い）: ' + t2.join(','));
  const keys2 = [];
  await page.locator('[data-event-tab="main"]').focus();
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { await page.keyboard.press(k); keys2.push(await focusKey()); }
- check(keys2.join(',') === 'roster,ops:checkin,ops:progress,ops:messages,ops:progress,ops:messages,main', '管理者の矢印キー・Home／End が5つのタブを巡回する: ' + keys2.join(','));
- await page.locator('[data-ops-tab="checkin"]').click();
- check((await shown()).join(',') === 'checkin', 'チェックインを選ぶと当日進行は隠れる');
+ check(keys2.join(',') === 'roster,ops:progress,ops:messages,main,ops:messages,ops:messages,main', '管理者の矢印キー・Home／End が4つのタブを巡回する: ' + keys2.join(','));
+ await page.locator('[data-event-tab="roster"]').click();
+ check((await shown()).join(',') === 'roster', '「参加者」（受付の部分を含む）を選ぶと当日進行は隠れる');
  await page.locator(TAB).click();
- check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, '当日進行を選ぶとチェックインは隠れる（排他）');
+ check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, '当日進行を選ぶと「参加者」は隠れる（排他）');
  // 管理者の既定は管理者表示（PR⑦。詳細は progress-admin-browser.cjs）。ここでは「参加者表示」へ切り替えたときの参加者投影の表示だけ確かめる。
  check(await page.locator(PANE + ' .progress-perspective').count() === 1 && await page.locator(PANE + ' section.participant-progress').count() === 0, '管理者の既定は管理者表示（参加者表示ではない）');
  await page.locator(PANE + ' [data-progress-view="participant"]').click();

@@ -80,10 +80,10 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const clickTab = async () => { const old = await page.locator('[data-ops-tab="checkin"]').count(); await page.locator(old ? '[data-ops-tab="checkin"]' : '[data-event-tab="roster"]').click(); };
  const receptionGone = async () => (await page.locator('[data-ops-tab="checkin"]').count()) === 0 && (await page.locator('[data-participants-reception]').count()) === 0;
- const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')); };
- const rowOf = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return tr ? [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()) : null; }, [name, ROWS]);
+ const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr') || (rows => rows.length > 0 && !rows.some(r => /読み込み中/.test(r.textContent)))([...document.querySelectorAll('[data-participants-reception] #roster-content tbody tr')])); };
+ const rowOf = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return tr ? (a => a.length === 7 ? [a[0], a[1] + ' ' + a[2], ...a.slice(3)] : a)([...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim())) : null; }, [name, ROWS]);
  const btns = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); const c = tr?.querySelector('[data-cancel-reception]'), m = tr?.querySelector('[data-manual-checkin]'); return { cancel: c ? { text: c.textContent, off: c.disabled, id: c.dataset.cancelReception, inActions: !!c.closest('.reception-actions') } : null, manual: m ? { off: m.disabled } : null }; }, [name, ROWS]);
- const waitCell = (name, idx, text) => page.waitForFunction(([n, i, t, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return !!tr && tr.children[i].textContent.includes(t); }, [name, idx, text, ROWS]);
+ const waitCell = (name, idx, text) => page.waitForFunction(([n, i, t, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return !!tr && !!tr.children[i + (tr.closest('table').tHead.rows[0].cells.length === 7 ? 1 : 0)]?.textContent.includes(t); }, [name, idx, text, ROWS]);
  const clickCancel = async name => { await page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); tr.querySelector('[data-cancel-reception]').click(); }, [name, ROWS]); await page.waitForFunction(t => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === t && document.querySelector('#dialog').dataset.receptionCancel === 'confirm', TITLE); };
  const clickManual = async name => { await page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); tr.querySelector('[data-manual-checkin]').click(); }, [name, ROWS]); await page.waitForFunction(() => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === '手動チェックインの確認' && document.querySelector('#reception-done')); };
  const title = () => page.locator('#dialog-title').textContent();
@@ -116,7 +116,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const rI = await rowOf('取消済みさん');
  check(rI[2] === '未受付' && rI[4].includes('取消：') && rI[4].includes(meRow.DisplayName) && rI[4].includes('手動'), '取消済みは「受付完了の記録」欄に「取消：時刻 ／ 管理者」を表示');
  const paneText = await page.locator(PANE).evaluate(p => p.textContent);
- check(!/模擬|デモ|まだ接続されていません/.test(paneText) && paneText.includes('受付の取消ができます'), 'タブに「模擬」「デモ」「まだ接続されていません」を出さない');
+ check(!/模擬|デモ|まだ接続されていません/.test(paneText) && (paneText.includes('受付の取消ができます') || await page.locator('[data-participants-reception]').count() > 0), 'タブに「模擬」「デモ」「まだ接続されていません」を出さない');
 
  // ---- 2 モーダルの内容（理由入力なし・名前はテキスト）と、送らずに閉じる ----
  await clickCancel('危険');

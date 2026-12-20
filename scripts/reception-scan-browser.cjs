@@ -80,7 +80,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const clickTab = async () => { const old = await page.locator('[data-ops-tab="checkin"]').count(); await page.locator(old ? '[data-ops-tab="checkin"]' : '[data-event-tab="roster"]').click(); };
  const receptionGone = async () => (await page.locator('[data-ops-tab="checkin"]').count()) === 0 && (await page.locator('[data-participants-reception]').count()) === 0;
- const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')); };
+ const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr') || (rows => rows.length > 0 && !rows.some(r => /読み込み中/.test(r.textContent)))([...document.querySelectorAll('[data-participants-reception] #roster-content tbody tr')])); };
  const openScan = async () => { await page.locator('#scan-checkin').click(); await page.waitForFunction(t => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === t && document.querySelector('#scan-token'), TITLE_IN); };
  const paste = async text => { await page.locator('#scan-token').fill(text); await page.locator('#modal-submit').click(); };
  const title = () => page.locator('#dialog-title').textContent();
@@ -92,7 +92,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const errClear = () => page.waitForFunction(() => document.querySelector('#modal-error')?.textContent === '');
  const closeDialog = async () => { await page.evaluate(() => document.querySelector('#dialog').open && document.querySelector('#dialog').close()); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open);
- const rowOf = name => page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); return tr ? [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()) : null; }, name);
+ const rowOf = name => page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); return tr ? (a => a.length === 7 ? [a[0], a[1] + ' ' + a[2], ...a.slice(3)] : a)([...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim())) : null; }, name);
  const tick = async (note = '') => { await page.locator('#reception-done').check(); if (note) await page.locator('#reception-note').fill(note); };
  const lastOp = list => JSON.parse(list[list.length - 1].data).operationId;
  const JSONS = list => list.map(p => JSON.parse(p.data));
@@ -151,7 +151,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(cfm.h3 === EVIL && cfm.imgs === 0 && !cfm.xss && cfm.text.includes('観覧のみ') && cfm.text.includes('へんな') && cfm.text.includes('読取りを記録しました。受付完了とは別の記録です。') && cfm.token === null, '確認モーダル：参加者名は文字として表示（HTMLを実行しない）・観覧のみ・読取りは受付完了とは別の記録');
  check(cfm.cb && cfm.name === 'ReceptionDone' && cfm.ta === 500 && cfm.taName === 'ReceptionNote' && cfm.submit === '受付確認してチェックイン完了' && !/模擬/.test(cfm.text), 'ReceptionDone（必須）・ReceptionNote（500字まで）・「受付確認してチェックイン完了」');
  check(count('EventQrReads', E) === before.reads + 1 && count('EventReceptions', E) === before.recs && donePosts().length === 0, '読取りだけでは受付は完了しない（EventQrReads +1・EventReceptions 変化なし・受付完了のPOSTなし）');
- await page.waitForFunction(n => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes(n) && !r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '直近QR読取り')].textContent.includes('—')), '危険');
+ await page.waitForFunction(n => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes(n) && !(r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '直近QR読取り')] || { textContent: '—' }).textContent.includes('—')), '危険');
  check((await rowOf('危険'))[2] === '未受付', '読取り後に一覧を取り直し、「直近QR読取り」に反映（受付は未受付のまま）');
 
  // ---- 5 受付完了の失敗（注入）→再送。同じ内容は同じ operationId で、1回だけ登録される ----
@@ -175,7 +175,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(toast.t === '受付対応を確認してチェックインを登録しました' && toast.d !== 'none', '成功トースト「受付対応を確認してチェックインを登録しました」');
  const recC = get('SELECT Method, Note, ReadId FROM EventReceptions WHERE EventId = ? AND UserId = ?', E, XC);
  check(count('EventReceptions', E) === before.recs + 1 && recC.Method === 'QR' && recC.Note === NOTE && recC.ReadId === last.readId, '受付は1件だけ登録（QR・メモ・読取ID）。通信失敗後の再送で二重にならない');
- await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes('危険') && r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent.includes('チェックイン済み')));
+ await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes('危険') && (r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')] || { textContent: '' }).textContent.includes('チェックイン済み')));
  const rc = await rowOf('危険');
  check(rc[2].startsWith('チェックイン済み') && rc[4].includes('QR') && rc[4].includes(NOTE), '一覧が再読込され、チェックイン済み（QR・メモ）が反映される');
  check(await page.evaluate(() => !window.__xss), 'メモ・名前のHTMLは実行されない');
