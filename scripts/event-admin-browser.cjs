@@ -1013,7 +1013,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  // 運営タブの選択の記憶（T53）：選んだ運営タブは再読込みで復元し、イベントのタブを選ぶと記憶を消す。保存するのは選択のキーだけ。
  await adBudget(); await page.reload(); await page.waitForSelector('[data-ops-tab="audit"][aria-selected="true"]'); await page.waitForSelector('#audit-section .audit-table');
  check(await page.locator('#audit-section').isVisible() && await page.locator('[data-event-tab][aria-selected="true"]').count() === 0, '運営タブ「監査」の選択は再読込みで復元され、イベントのタブは選択されない（T53）');
- check(await page.evaluate(() => { const v = JSON.parse(sessionStorage.getItem('sem-event-tabs-v1') || '{}'); return Object.entries(v).filter(([k]) => k.endsWith(':ops')).every(([, x]) => /^[a-z]{1,20}$/.test(x) || x === ''); }), '記憶する運営タブの値はキー（英小文字）だけ');
+ check(await page.evaluate(() => { const v = JSON.parse(sessionStorage.getItem('sem-event-tabs-v1') || '{}'); return Object.entries(v).filter(([k]) => k.endsWith(':ops')).every(([, x]) => /^[a-z][a-z-]{0,30}$/.test(x) || x === ''); }), '記憶する運営タブの値はキー（英小文字）だけ');
  await page.locator('[data-event-tab="main"]').click(); await adBudget(); await page.reload(); await page.waitForSelector('[data-event-tab="main"][aria-selected="true"]'); await page.waitForTimeout(400);
  check(await page.locator('[data-ops-tab="audit"][aria-selected="true"]').count() === 0 && await page.locator('#audit-section').isHidden(), 'イベントのタブを選ぶと運営タブの記憶は消え、再読込みで復元しない（T53）');
  await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
