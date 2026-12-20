@@ -988,6 +988,9 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await adEnter(ADEVT);
  await page.locator('#event-admin-email').fill('合成');
  check(await page.locator('[data-ops-tab="audit"]').count() === 1 && await page.locator('#audit-section').isHidden(), '監査は閲覧・編集の運営タブ「監査」に置き、開くまで取得も表示もしない（T56）');
+ // 管理者だけのタブの見分け（T27）：印は製品側の<style>だけで付け、タブの属性・文言は変えない。
+ const adminMark = await page.evaluate(() => ['audit', 'messages', 'backup', 'progress'].map(k => { const b = document.querySelector('[data-ops-tab="' + k + '"]'); return b ? k + ':' + getComputedStyle(b, '::after').content + ':' + b.textContent : k + ':none'; }).join('|'));
+ check(adminMark.includes('audit:"管理":監査') && !/progress:"管理"/.test(adminMark) && (await page.locator('#product-ops-style').count()) === 1, '管理者だけのタブ（監査・参加者への通知・バックアップ）に「管理」の印があり、誰でも使う当日進行には無い。文言は変えない（T27）: ' + adminMark);
  await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-retry');
  check((await page.locator('#audit-status').textContent()).includes('読み込めませんでした') && await page.locator('#audit-status').getAttribute('role') === 'alert' && await page.locator('#audit-retry').count() === 1 && await page.locator('#add-admin').count() === 1 && await page.locator('#phase-settings #new-phase').count() === 1, '監査ログの取得失敗は区画だけ失敗表示（再試行つき。他の編集区画は使える）');
  await page.unroute('**/api/ui/events/*/audit');

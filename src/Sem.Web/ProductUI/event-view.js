@@ -26,8 +26,10 @@ window.SemEventView=(()=>{
  let opsCtx=null;const opsSeen=new WeakSet(),opsRestored=new Set();
  function opsGet(user,id){try{const v=JSON.parse(sessionStorage.getItem(preferences)||'{}')[user+':'+id+':ops'];return typeof v==='string'&&/^[a-z]{1,20}$/.test(v)?v:'';}catch{return '';}}
  function opsPut(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id+':ops']:value}));}catch{}}
+ // 管理者だけのタブ（参加者への通知・バックアップ・監査）には印を付けて、誰でも使うタブと見分けがつくようにする（T27）。mockのCSSは固定なので、製品側で1回だけ<style>を足す（CSPは style-src 'unsafe-inline' を許可済み）。
+ function opsStyle(){if(document.getElementById('product-ops-style'))return;const st=document.createElement('style');st.id='product-ops-style';st.textContent='.event-tabs[role=tablist]>[role=tab]:is([data-ops-tab=messages],[data-ops-tab=backup],[data-ops-tab=audit]):not([aria-selected=true]){background:var(--soft)}.event-tabs[role=tablist]>[role=tab]:is([data-ops-tab=messages],[data-ops-tab=backup],[data-ops-tab=audit]):after{content:"管理";margin-left:8px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:11px;font-weight:600;color:var(--muted);vertical-align:2px}';document.head.append(st);}
  function opsTrack(app){
-  const ctx=opsCtx;if(!ctx)return;
+  const ctx=opsCtx;if(!ctx)return;opsStyle();
   for(const b of app.querySelectorAll('[data-ops-tab]')){
    if(opsSeen.has(b))continue;opsSeen.add(b);const k=b.dataset.opsTab;
    b.addEventListener('click',()=>opsPut(ctx.user,ctx.id,k));
