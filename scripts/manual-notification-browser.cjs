@@ -239,38 +239,46 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const switchGets = [];
  context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && u.pathname === '/api/ui/admin/manual-push' && r.method() === 'GET') switchGets.push(u.pathname); });
  const modeRadio = v => page.locator('#manual-notify-push-' + v);
- const visible = sel => page.locator(sel).evaluate(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden').catch(() => false);
+ const visible = sel => page.locator(sel).evaluate(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && el.checkVisibility()).catch(() => false);
  const FORCE_NOTE = '利用者がオプトアウトしていても送ります。実行理由は記録されます。';
  const reason = v => page.locator('#manual-notify-force-reason').fill(v);
+ // T59：強制送付は送信ボタンの下のサブメニュー（details）。メニューを開く→理由→専用ボタン→確認モーダルで対象人数を入力。
+ const forceMenu = async () => { if (!(await page.locator('#manual-notify-force-menu').evaluate(d => d.open))) await page.locator('#manual-notify-force-menu summary').click(); };
+ const forceOpen = () => page.locator('#manual-notify-force-open').click();
+ const typeCount = async () => { await page.waitForFunction(() => /宛先：\d+人/.test(document.querySelector('#manual-notify-count')?.textContent || '') && document.querySelector('#manual-notify-force-count')); const n = (await page.locator('#manual-notify-count').textContent()).match(/宛先：(\d+)人/)[1]; await page.locator('#manual-notify-force-count').fill(n); await submitLabelWait('強制して送る'); };
+ const forceReady = async () => { await forceOpen(); await typeCount(); };
  await page.setViewportSize({ width: 1440, height: 900 }); await page.emulateMedia({ colorScheme: 'light' });
  fakePreview = false; switchGets.length = 0;
  await open(E, NAME); await openTab();
- check(await modeRadio('on').isChecked() && !(await modeRadio('off').isChecked()) && !(await modeRadio('force').isChecked()) && (await page.locator('input[name="manual-notify-push-mode"]').count()) === 3, 'Push通知の選択は オフ／オン／強制 の3つで、既定は「オン」');
- check(!(await visible('#manual-notify-force')) && !(await visible('#manual-notify-force-notice')), '強制を選ぶまで、理由の入力と注意文は出さない');
+ check(await modeRadio('on').isChecked() && !(await modeRadio('off').isChecked()) && (await page.locator('#manual-notify-push-force').count()) === 0 && (await page.locator('input[name="manual-notify-push-mode"]').count()) === 2, 'Push通知の選択は オフ／オン の2つで、既定は「オン」（強制は送信ボタンの下のサブメニューへ移した）');
+ check(!(await visible('#manual-notify-force')) && !(await visible('#manual-notify-force-notice')), '強制送付のメニューを開くまで、理由の入力と注意文は出さない');
  await page.waitForFunction(() => document.querySelector('#manual-notify-push-switch') !== null);
  check(switchGets.length === 1 && await visible('#manual-notify-push-switch') && (await page.locator('#manual-notify-push-switch').textContent()).includes('Pushは送られません'), '全体管理者：全体スイッチがOFF（実サーバーは行なし＝OFF）なら、Pushが送られない旨を表示する（既存のGETを1回だけ読む）');
  await modeRadio('off').check();
  check(!(await visible('#manual-notify-push-switch')) && !(await visible('#manual-notify-force')), 'オフを選ぶと、全体スイッチの注意は出さない（Pushを送らないため）');
- await modeRadio('force').check();
- check(await visible('#manual-notify-force') && (await page.locator('#manual-notify-force-notice').textContent()) === FORCE_NOTE && await visible('#manual-notify-push-switch'), '強制を選ぶと、理由の入力と注意文「' + FORCE_NOTE + '」が出る');
+ await forceMenu();
+ check(await visible('#manual-notify-force') && (await page.locator('#manual-notify-force-notice').textContent()) === FORCE_NOTE && await visible('#manual-notify-push-switch') && await visible('#manual-notify-force-open'), '強制送付のメニューを開くと、理由の入力と注意文「' + FORCE_NOTE + '」と専用ボタンが出る（全体スイッチOFFの注意も出る）');
  await page.locator(TAB).click(); await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
  check(switchGets.length === 1, 'タブの切替では全体スイッチを読み直さない（読取枠を使わない）');
  // 強制の入力検査（理由が空・空白・201字は送らず、理由の欄へ案内。プレビューも送らない）
  const np = previews.length;
- await field('強制の件名', '強制の本文'); await reason(''); await page.locator('#manual-notify-open').click(); await page.waitForTimeout(120);
+ await field('強制の件名', '強制の本文'); await reason(''); await forceOpen(); await page.waitForTimeout(120);
  check((await status()).includes('強制送信の理由を入力') && previews.length === np && await page.evaluate(() => document.activeElement.id) === 'manual-notify-force-reason', '強制：理由が空なら送らず、理由の欄へ案内する');
- await reason('   '); await page.locator('#manual-notify-open').click(); await page.waitForTimeout(120);
+ await reason('   '); await forceOpen(); await page.waitForTimeout(120);
  check((await status()).includes('強制送信の理由を入力') && previews.length === np, '強制：空白だけの理由は送らない');
- await reason('あ'.repeat(201)); await page.locator('#manual-notify-open').click(); await page.waitForTimeout(120);
+ await reason('あ'.repeat(201)); await forceOpen(); await page.waitForTimeout(120);
  check((await status()).includes('200文字まで') && previews.length === np && (await page.locator('#manual-notify-force-reason-count').textContent()).startsWith('201 / 200'), '強制：理由201字は送らず案内する（文字数表示つき）');
  // 強制の確認モーダル（理由・注意文・送信ボタン・全体スイッチOFFの旨）。ここでは送らない（実サーバーへの送信は後段の1回だけ。送信の流量制限5回/分を超えないため）
- await reason('  合成の強制理由 緊急の連絡  '); await page.locator('#manual-notify-open').click();
- await page.waitForFunction(() => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === '参加者への通知の確認' && document.querySelector('#modal-submit').textContent === '強制して送る' && !document.querySelector('#modal-submit').disabled);
+ await reason('  合成の強制理由 緊急の連絡  '); await forceOpen();
+ await page.waitForFunction(() => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === '参加者への通知の確認' && document.querySelector('#modal-submit').textContent === '強制して送る' && document.querySelector('#manual-notify-force-count'));
  const fm = await dialogText();
  check(fm.includes('Push通知：強制。' + FORCE_NOTE) && fm.includes('強制の理由：合成の強制理由 緊急の連絡') && fm.includes('サイト全体のPush配信が停止中のため、Pushは送られません') && fm.includes('宛先：4人'), '確認モーダルに 強制・注意文・理由（前後の空白を除く）・全体スイッチOFFの旨・宛先人数を出す');
+ check(await page.locator('#modal-submit').isDisabled() && (await dialogText()).includes('対象人数（4人。Pushをオプトアウトした人を含みます）と同じ数字を入力'), '強制の確認モーダル：対象人数の入力が空のあいだは送れない');
+ await page.locator('#manual-notify-force-count').fill('3'); check(await page.locator('#modal-submit').isDisabled(), '強制の確認モーダル：違う数字（3）では送れない');
+ await page.locator('#manual-notify-force-count').fill('4'); check(await page.locator('#modal-submit').isEnabled(), '強制の確認モーダル：宛先と同じ数字（4）で送れる');
  await closeDialog();
  // 受付なしの成功応答（注入）：履歴は「強制（Push未受付）」・理由は出さず、状態に未受付を明示し、指定はオンへ戻る
- const ns10 = sends.length; fakePreview = true; await page.locator('#manual-notify-open').click(); await submitLabelWait('強制して送る'); sendPlan.push(fakeSent(4, 'force', false));
+ const ns10 = sends.length; fakePreview = true; await forceReady(); sendPlan.push(fakeSent(4, 'force', false));
  await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
  const f1 = lastSend();
  check(sends.length === ns10 + 1 && Object.keys(f1).sort().join() === 'body,forceReason,mail,pushMode,requestId,title' && f1.pushMode === 'force' && f1.forceReason === '合成の強制理由 緊急の連絡', '強制の送信本文は pushMode:force と前後の空白を除いた forceReason を含む');
@@ -278,10 +286,10 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(fRow.includes('強制の件名') && fRow.includes('強制（Push未受付）') && !fRow.includes('緊急の連絡') && (await status()).includes('Pushの配信は受け付けていません') && (await modeRadio('on').isChecked()) && !(await visible('#manual-notify-force')) && (await page.locator('#manual-notify-force-reason').inputValue()) === '', '成功後：履歴に「強制（Push未受付）」（理由は出さない）・状態に未受付を明示し、指定はオンへ・理由は空に戻る');
  // 全体スイッチをONにして（合成DBのActivation）、実サーバーへ強制を送る（実送信はこの1回だけ）
  run("INSERT INTO ManualNotificationPushActivations (Id, Enabled, Epoch) VALUES (1, 1, 1)");
- fakePreview = false; await open(E, NAME); await openTab(); await modeRadio('force').check();
+ fakePreview = false; await open(E, NAME); await openTab(); await forceMenu();
  await page.waitForTimeout(300);
  check(!(await visible('#manual-notify-push-switch')), '全体スイッチがONなら、Pushが送られない旨を出さない');
- await field('強制ONの件名', '強制ONの本文'); await reason('  スイッチON中の強制  '); await page.locator('#manual-notify-open').click(); await submitLabelWait('強制して送る');
+ await field('強制ONの件名', '強制ONの本文'); await reason('  スイッチON中の強制  '); await forceReady();
  await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
  await page.waitForFunction(() => /強制（受付済み）/.test(document.querySelector('#manual-notify-table tbody tr td:nth-child(3)')?.textContent || ''));
  const stored = get("SELECT PushMode, ForceReason FROM ManualNotificationOperations WHERE Subject = '強制ONの件名'");
@@ -313,13 +321,13 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await closeDialog();
  await field('', ''); await page.locator('#manual-notify-title').fill(''); await page.locator('#manual-notify-body').fill('');
  // 強制の流量制限（429 forceLimit）：専用の文言・入力を残す・成功扱いにしない
- await modeRadio('force').check(); await field('流量の件名', '流量の本文'); await reason('流量の理由'); await page.locator('#manual-notify-open').click(); await submitLabelWait('強制して送る');
+ await forceMenu(); await field('流量の件名', '流量の本文'); await reason('流量の理由'); await forceReady();
  sendPlan.push({ status: 429, body: { error: 'x', code: 'forceLimit' } }); const ns429 = ops(E);
  await page.locator('#modal-submit').click(); await errWait();
  check((await err()).includes('強制送信は24時間に3回まで') && (await err()).includes('送信していません') && (await fields()).join() === '流量の件名,流量の本文' && (await page.locator('#manual-notify-force-reason').inputValue()) === '流量の理由' && ops(E) === ns429, '429 forceLimit：専用の案内・入力と理由を残す・何も送らない');
  await closeDialog();
  // 要求と違う指定の成功応答は成功扱いにしない（結果不明として再送を案内）
- await page.locator('#manual-notify-open').click(); await submitLabelWait('強制して送る'); sendPlan.push(fakeSent(4, 'on', true));
+ await forceReady(); sendPlan.push(fakeSent(4, 'on', true));
  await page.locator('#modal-submit').click(); await errWait();
  check((await submitText()) === '結果を確認して再送する' && (await err()).includes('送信されたかどうかを確認できません') && (await fields()).join() === '流量の件名,流量の本文', '要求（force）と違う pushMode の200は成功扱いにしない（結果不明・入力を残す）');
  await closeDialog();
@@ -331,7 +339,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  }
  // 担当管理者（全体管理者ではない）：全体スイッチのGETを呼ばず、注意も出さない。強制の入力は使える
  run('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?', ME); run("INSERT OR IGNORE INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)", E, ME, '2031-01-01T00:00:00.000Z');
- switchGets.length = 0; await open(E, NAME); await openTab(); await modeRadio('force').check(); await page.waitForTimeout(300);
+ switchGets.length = 0; await open(E, NAME); await openTab(); await forceMenu(); await page.waitForTimeout(300);
  check(switchGets.length === 0 && !(await visible('#manual-notify-push-switch')) && await visible('#manual-notify-force'), '担当管理者（全体管理者ではない）は全体スイッチを読まず（権限がないため）、注意も出さない。強制の入力は使える');
  run("DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?", E, ME); run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
  fakePreview = false;
