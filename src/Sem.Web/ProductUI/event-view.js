@@ -445,7 +445,7 @@ window.SemEventView=(()=>{
   if(q)qsFetch(q,{keep:true,quiet:true});
   if(r&&tt&&tt.status==='ready')ttFetch(tt,{keep:true,quiet:true}); // 解除で登録済みの枠が空いた。編集用タイムテーブルの登録済み表示も取り直す
   if(a)adFetch(a,{keep:true,quiet:true});
-  if(au)auFetch(au,{keep:true}); // 監査ログは読取専用。保存で増えた行を取り直す（失敗しても表示中の行を残す）
+  if(au&&au.status==='ready')auFetch(au,{keep:true}); // 監査ログは読取専用。保存で増えた行を取り直す（失敗しても表示中の行を残す）
  }
  // ---- フェーズ設定（WP10 PR②）。採用mockのフェーズ設定区画（有効ラジオ・カスタム作成／編集モーダル）の最終DOMだけを使い、保存は製品API（GET/POST .../phases）だけ。
  // 操作はすべてメモリ上の下書きで、確定は編集barの「変更を保存」（概要を先に、次にフェーズ）。mockの「日時で再評価」はデモ時計の機能なので、製品では「自動判定に戻す」（保存後にサーバー時刻で判定）へ置き換える。

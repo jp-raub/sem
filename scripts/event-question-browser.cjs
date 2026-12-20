@@ -120,7 +120,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await enter(E1);
  check(urls.slice(getsBefore).some(u => u.endsWith('/api/ui/events/' + E1 + '/questions/editor')), '編集modeでイベント設問の編集用取得（GET .../questions/editor）を使う');
  const sections = await page.locator('.event-layout > div > section').evaluateAll(ss => ss.map(s => s.querySelector('h2')?.textContent));
- check(sections.slice(0, 2).join(',') === 'フェーズ設定,タイムテーブル' && sections.at(-3) === 'イベント設問' && sections.at(-2) === 'イベント限定管理者設定' && sections.at(-1) === '監査ログ' && sections.indexOf('コメント') < sections.indexOf('イベント設問'), 'イベント設問の区画が編集modeに出る（採用mockと同じ並び：タイムテーブル・コメントの後。次がイベント限定管理者設定→監査ログ）');
+ check(sections.slice(0, 2).join(',') === 'フェーズ設定,タイムテーブル' && sections.at(-2) === 'イベント設問' && sections.at(-1) === 'イベント限定管理者設定' && sections.indexOf('コメント') < sections.indexOf('イベント設問'), 'イベント設問の区画が編集modeに出る（採用mockと同じ並び：タイムテーブル・コメントの後。次がイベント限定管理者設定。監査ログは「監査」タブ）');
  check((await texts()).join(',') === ['A', 'B', 'C', 'D'].map(x => SECRET + x).join(','), '編集用取得の設問（保存順）を描画する');
  const smalls = await page.locator('#question-section .question-definition small').allTextContents();
  check(smalls[0].includes('YES / NO') && smalls[0].includes('必須') && smalls[0].includes('使用中') && smalls[0].includes('非公開') && smalls[1].includes('自由記述') && smalls[1].includes('任意') && smalls[1].includes('集計を公開') && smalls[2].includes('回答あり'), '形式・必須・使用状況・公開設定・回答の有無を表示');
