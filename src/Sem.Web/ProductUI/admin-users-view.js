@@ -71,11 +71,7 @@ window.SemAdminUsers=(()=>{
  function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,preview,siteSettings,siteSettingsFailed,manualPush,manualPushFailed,presets,presetsFailed,questions,questionsFailed}){
   env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};previewFn=typeof preview==='function'?preview:null;
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
-  anchor.insertAdjacentHTML('afterend',failed||!v?failedPanel():panel(v));notice='';
-  app.querySelector('#retry-admin-users')?.addEventListener('click',()=>reload());
-  bindAccounts(app);
-  const prev=app.querySelector('#admin-users-prev'),next=app.querySelector('#admin-users-next');
-  if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
+  anchor.insertAdjacentHTML('afterend','<section class="panel" id="admin-users-moved"><h2>ユーザーアカウント</h2><p>アカウントの一覧・権限の変更・認証の復旧は、メニューの「ユーザー一覧」に移りました。</p><p><a href="#/admin/accounts" id="open-admin-accounts">ユーザー一覧を開く</a></p></section>');notice='';
   mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,manualPush,manualPushFailed);
  }
 
@@ -121,7 +117,7 @@ window.SemAdminUsers=(()=>{
    const u=(acct?acct.rows.get(tr.dataset.accountRow):env.users.find(x=>x.id===tr.dataset.accountRow));if(!u)return;
    const cell=tr.querySelector('.role-tags');if(!cell)return;
    cell.innerHTML=tags(u,esc,editing?acctEff(u):undefined,editing&&acct.draft.has(u.id));
-   cell.parentElement.querySelector('.acct-role')?.remove();
+   cell.parentElement.querySelectorAll('.acct-role').forEach(n=>n.remove());
    if(editing){
     const st=acctState(u),lock=acct.busy||acct.unknown||!st.can;
     cell.insertAdjacentHTML('afterend',`<label class="inline acct-role"${st.reason?` title="${esc(st.reason)}"`:''}><input type="checkbox" data-acct-role="${esc(u.id)}"${acctEff(u)?' checked':''}${lock?' disabled':''}> 全体管理者</label>${st.reason&&!st.can?`<span class="tiny muted acct-role">${esc(st.reason)}</span>`:''}`);
@@ -239,7 +235,7 @@ window.SemAdminUsers=(()=>{
    const q=site.q;q.base=questions||null;q.failed=questionsFailed===true||!questions;q.draft=null;q.deleted=[];
    site.th=tfresh(); // テーマは編集モードに入るときだけ読む（閲覧では案内だけ）
   }
-  const users=app.querySelector('#admin-users');if(!users)return;
+  const users=app.querySelector('#admin-users-moved');if(!users)return;
   users.insertAdjacentHTML('afterend',(site.failed?presetFailedPanel():presetPanel())+(site.q.failed?questionFailedPanel():questionPanel()));
   const heading=app.querySelector('.heading');
   /* サイトの基本設定は固定mockと同じく見出しの直後。 */

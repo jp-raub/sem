@@ -81,7 +81,7 @@ async function body(args) {
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
  const css = () => page.evaluate(() => { const r = document.documentElement; return JSON.stringify(['--green', '--hero', '--paper', '--surface', '--ink'].map(v => r.style.getPropertyValue(v).toLowerCase()).concat([r.dataset.mode, r.dataset.palette])); });
  const sent = i => JSON.parse(posts[i]);
- const visit = async () => { await readBudget(25); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-users tbody tr'); await page.waitForSelector('#begin-site'); };
+ const visit = async () => { await readBudget(25); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-users-moved'); await page.waitForSelector('#begin-site'); };
  const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForSelector('#add-system-theme'); };
  const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site'); };
  // 画面が管理画面の閲覧（編集の入口あり）のままなら読み直さない（テーマの編集用GETは編集モードに入るたびに最新を読む）。
