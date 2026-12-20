@@ -16,6 +16,7 @@
 | 影響の確認 | `POST …/rollback-previews` | 影響ユーザー（表示名・変更・今→戻した後。メールは出ない）。`reception-exists`・`incompatible` は一覧も実行も出さない |
 | 再認証 | `POST …/rollback-reauth-options` → `navigator.credentials.get`（UV必須はサーバー） | 実行の直前に毎回行う |
 | 実行 | `POST …/rollbacks` | 6項目・全員分の `checks`・`credential`。結果の `notification.state`（queued／not-required／not-connected）を正直に表示 |
+| 通知の積み直し | `POST …/rollbacks`（同じ本文） | 結果が `not-connected`（実行は成功・知らせを積めなかった）のときだけ「通知を積み直す」を出す。同じ `operationId`・同じ本文を再認証なしで再送すると、サーバーが保存済みの影響者一覧から知らせだけを積み直す（実行は二重にならない）。本文（credential込み）は画面のメモリにだけ置き、端末の保存先・URL・consoleへは置かない。まだ積めなければ `not-connected` のまま積んだように見せない |
 
 ## 「実行が無効」の扱い
 

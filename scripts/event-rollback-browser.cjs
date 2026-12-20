@@ -192,6 +192,19 @@ async function body({ page, context, base, check, database, errors }) {
   check(rec.rollbacks.length === 1 && Object.keys(rb).sort().join() === 'checks,credential,operationId,previewFingerprint,reason,snapshotId' && rb.operationId === ra.operationId && rb.reason === '合成の戻し理由' && rb.checks.length === 3 && rb.checks.every((c, i) => c.key === USERS[i].key && c.changeHash === USERS[i].changeHash) && cred && typeof cred.id === 'string' && cred.response && cred.response.authenticatorData && cred.response.signature, '実行は6項目・全員分の checks（key と changeHash）・仮想認証器の assertion（credential）を同じ操作番号で送る');
   check(re.test(await text('#snap-run-notify')) && (await text('#snap-run-result')).includes('参加登録が変わった人：3人') && /直前の状態を保存しました/.test(await text('#snap-run-result')) && (await page.locator('#snap-run-notify').getAttribute('data-notification')) === notify && ((await page.locator('#snap-run-notify').getAttribute('class')) || '') === cls, '結果に通知の状況（' + notify + '）を正直に出す。' + (notify === 'not-connected' ? '積めなかったと明示' : ''));
   check(await page.locator('#snap-preview').count() === 0, '実行後はプレビューを閉じ、同じ内容を再実行できない');
+  check(await page.locator('#snap-run-requeue').count() === (notify === 'not-connected' ? 1 : 0), '「通知を積み直す」は積めなかった（not-connected）ときだけ出す（' + notify + '）');
+  if (notify === 'not-connected') {
+   // 積み直し：同じ本文を再送（再認証なし）。1回目は失敗（500でなく通信不能）→ 同じ画面に残る、2回目は成功。
+   const first = JSON.stringify(rb), nReauth = rec.reauth.length, nRb = rec.rollbacks.length;
+   plans.rollbacks.push(doneOk('not-connected', { replayed: true }));
+   await page.locator('#snap-run-requeue').click();
+   await page.waitForFunction(() => /まだ積めませんでした/.test(document.querySelector('#snap-run-requeue-note')?.textContent || ''));
+   check(rec.rollbacks.length === nRb + 1 && JSON.stringify(rec.rollbacks[nRb]) === first && rec.reauth.length === nReauth && await page.locator('#snap-run-requeue').count() === 1 && (await page.locator('#snap-run-notify').getAttribute('data-notification')) === 'not-connected', '積み直しは同じ本文を再認証なしで再送し、まだ積めなければ積んだように見せない');
+   plans.rollbacks.push(doneOk('queued', { replayed: true }));
+   await page.locator('#snap-run-requeue').click();
+   await page.waitForFunction(() => document.querySelector('#snap-run-notify')?.getAttribute('data-notification') === 'queued');
+   check(rec.rollbacks.length === nRb + 2 && JSON.stringify(rec.rollbacks[nRb + 1]) === first && /積みました/.test(await text('#snap-run-notify')) && await page.locator('#snap-run-requeue').count() === 0 && rec.reauth.length === nReauth, '積み直しに成功したら通知の状況を「積みました」へ更新し、ボタンを消す（再認証・再実行なし）');
+  }
  }
  check(rec.snapGet >= 3, '実行後に一覧を読み直す（直前の退避が出る）');
  lap('実行');
