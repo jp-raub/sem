@@ -178,6 +178,7 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         var admin = false;
         if (!await AuthorizeAsync(s, ct, a => admin = a)) throw new Abort(new(NotificationSettingsStatus.Unauthorized));
         if (!await VisibleAsync(s.UserId, admin, eventId, ct)) throw new Abort(new(NotificationSettingsStatus.NotFound));
+<<<<<<< HEAD
         if (!await IsNewStyleAsync(eventId, ct)) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "legacy"));
         var current = await db.Set<EventNotificationSetting>().AsNoTracking().Where(r => r.EventId == eventId && r.UserId == s.UserId).Select(r => new { r.Version }).SingleOrDefaultAsync(ct);
         var currentVersion = current?.Version ?? 0;
@@ -197,6 +198,14 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
             if (rows != 1) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
         }
         if (await db.SaveChangesAsync(ct) != (current is null ? 1 : 0)) throw new Abort(new(NotificationSettingsStatus.Failed));
+=======
+        var row = await db.Set<EventNotificationSetting>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == eventId && r.UserId == s.UserId, ct);
+        if (row is not null) return new(NotificationSettingsStatus.Ok, new(Flags(row), row.Version, row.CopiedFromDefaultAt));
+        if (!await IsNewStyleAsync(eventId, ct)) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "legacy"));
+        var f = await CurrentDefaultAsync(s.UserId, ct); var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        db.Set<EventNotificationSetting>().Add(New(eventId, s.UserId, f, now));
+        if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(NotificationSettingsStatus.Failed));
+>>>>>>> origin/main
         db.ChangeTracker.Clear();
         return new(NotificationSettingsStatus.Ok, new(f, next));
     }, ct);
