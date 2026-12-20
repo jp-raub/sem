@@ -73,6 +73,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
   const editor = await apiGet('/api/ui/event-creation/editor');
   const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   const E = (await created.json()).id;
+  run('DELETE FROM EventNotificationSettings WHERE EventId = ?', E); // このスクリプトは「あなたへの通知」タブの検査ではない。旧方式（行なし）にしてタブ列を従来どおりにする
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
   const song = (key, t) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo']] });
   const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: [song('k0', 'A'), song('k1', 'B')], deleted: [] });
