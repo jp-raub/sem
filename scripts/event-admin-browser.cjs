@@ -1012,6 +1012,16 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(!auHtml.includes('example.invalid') && !auHtml.includes('ad-user-') && !auHtml.includes(ME) && !auHtml.includes('@'), '監査ログの表示にメール・利用者IDを出さない');
  check(urls.some(u => u.endsWith('/api/ui/events/' + ADEVT + '/audit')) && !writes.some(w => /\/audit$/.test(w)), '取得は GET .../audit だけ（書込みなし）');
  check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/' + ADEVT + '/audit')).status()), 'demoに監査ログ閲覧APIは存在しない');
+ // T56 PR-2：操作の種類での絞り込み（サーバーが付けた分類を使い、取得済みの行だけを画面側で絞る。追加の取得はしない）
+ const auGets = () => urls.filter(u => u.endsWith('/api/ui/events/' + ADEVT + '/audit')).length, auGets0 = auGets();
+ const auOpts = await page.locator('#audit-filter option').evaluateAll(o => o.map(x => x.value + ':' + x.textContent));
+ const auAll = await page.locator('#audit-section tbody tr').count();
+ check(auOpts[0].startsWith(':すべて（' + auAll + '件）') && auOpts.some(o => o.startsWith('設定の変更:設定の変更（')) && auOpts.every(o => !/（0件）/.test(o)), '種類の絞り込みは「すべて」と、件数が1以上の分類だけを出す: ' + auOpts.join(' / '));
+ await page.locator('#audit-filter').selectOption('設定の変更');
+ const auSet = await page.locator('#audit-section tbody tr td:nth-child(4)').allTextContents();
+ check(auSet.length > 0 && auSet.length <= auAll && await page.locator('#audit-filter').inputValue() === '設定の変更' && await page.evaluate(() => document.activeElement && document.activeElement.id === 'audit-filter') && auGets() === auGets0, '分類を選ぶと取得済みの行だけを絞り、追加の取得をせず、選択欄にフォーカスが残る');
+ await page.locator('#audit-filter').selectOption('');
+ check(await page.locator('#audit-section tbody tr').count() === auAll, '「すべて」へ戻すと全行が出る');
  await page.locator('#audit-reload').click(); await page.waitForSelector('#audit-section .audit-table');
 
  // 12) demoには管理APIも製品UIも無い・入力値や識別子を画面外へ漏らさない・Web Storageを使わない

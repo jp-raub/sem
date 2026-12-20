@@ -581,7 +581,7 @@ au_ui=''.join(l for l in view.split('イベント監査ログの閲覧（WP14 PR
 assert "'/audit'" in au_ui and 'esc(r.actorDisplayName)' in au_ui and 'esc(r.entityLabel)' in au_ui and "'rows,truncated'" in au_ui and 'method' not in au_ui and 'localStorage' not in au_ui and 'sessionStorage' not in au_ui and 'innerText' not in au_ui and 'Email' not in au_ui and 'auReset()' in view and 'auMount(v,options)' in view  # 取得はGETだけ・文字として表示・端末ストレージを使わない
 assert (root/'docs/ui/EVENT-AUDIT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AuditChecks.cs').exists()
 assert 'a."Detail"' in au_reader and 'CleanDetail(f.Detail)' in au_reader and 'detail = x.Detail' in au_reader and 'DetailMax = 1000' in au_reader and 'Audits.Add' not in au_reader  # 変更内容（N04の第1段階）：読取だけ（書込みは後続）・読取時にも制御文字と長さを防御
-assert "esc(r.detail===null?auNoDetail:r.detail)" in au_ui and "'action,actorDisplayName,at,detail,entityKind,entityLabel'" in au_ui  # nullなら固定文言・あれば esc 経由で表示
+assert "esc(r.detail===null?auNoDetail:r.detail)" in au_ui and "'action,actorDisplayName,at,category,detail,entityKind,entityLabel'" in au_ui and 'AU_CATS' in au_ui and 'audit-filter' in au_ui  # nullなら固定文言・あれば esc 経由で表示
 # イベント設問の回答一覧（管理者のみ）のAPI。読取のGET 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・BEGIN IMMEDIATE（読取でも監査を書く）・閲覧は種類＋イベントIDと件数だけを Audits へ・10分デデュープ・メール／内部IDを選択・返却しない・回答テーブルへ書かない。
 al_service=(web/'Runtime/EventAnswerListService.cs').read_text()
 al_endpoints=(web/'Runtime/EventAnswerListEndpoints.cs').read_text()
