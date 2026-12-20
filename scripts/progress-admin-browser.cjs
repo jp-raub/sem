@@ -241,7 +241,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.locator(PANE + ' [data-progress-view="manager"]').click();
  s = await snap();
  check(!s.participant && s.plan.expanded === 'true' && await page.locator(PANE).evaluate(p => p.classList.contains('show-plan')), '「管理者表示」へ戻すと管理者表示（開閉の選択は保つ）');
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage) }));
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
  check(!/progress|perspective|参加者表示|管理者表示|show-plan/i.test(stored), '表示切替・開閉の選択は端末ストレージへ書かない');
  await clickPlan(); // 閉じる
  await page.locator(PANE + ' details summary').click();

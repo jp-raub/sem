@@ -241,7 +241,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   check(s.note.includes('承認されたかどうかを確認できません。') && s.note.includes('同じ操作番号で再送します（二重には承認されません）') && s.role === 'alert' && (await toastText()) !== OK_TOAST, label + '：成功と表示せず、結果不明として「結果を確認する」を出す');
  }
  check(bodies.size === 1 && posts.length === n0 + bogus.length && bodyKeys([...bodies][0]) === KEYS && nOps(ED) === 0 && dbState(ED).RowVersion === lead.ed.RowVersion, '結果不明の再送は毎回同じ operationId・同じ内容（自動再送はしない：POST ' + (posts.length - n0) + '回）。サーバーの保存は増えていない');
- const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name + '\n' + document.title; return ids.map(x => dom.includes(x) || rest.includes(x)); }, [JSON.parse([...bodies][0]).operationId, JSON.parse([...bodies][0]).proposalToken]);
+ const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v])) + '\n' + window.name + '\n' + document.title; return ids.map(x => dom.includes(x) || rest.includes(x)); }, [JSON.parse([...bodies][0]).operationId, JSON.parse([...bodies][0]).proposalToken]);
  check(leak.every(x => !x) && !logs.some(l => l.includes(JSON.parse([...bodies][0]).operationId) || l.includes(JSON.parse([...bodies][0]).proposalToken)), '結果不明の間も、操作IDとトークンはDOM（属性を含む）・URL・storage・window.name・consoleに残らない');
  const lostText = [...bodies][0];
  await approveGate(); const resp4 = page.waitForResponse(r => r.request().method() === 'POST' && APPROVE.test(new URL(r.url()).pathname));
@@ -333,7 +333,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   check(fit.sec && fit.btn && fit.page && fit.tbl, '幅' + w + 'px：短縮案と承認ボタンは画面に収まり、ページが横にはみ出さない');
  }
  await page.setViewportSize({ width: 1440, height: 900 }); await sleep(250);
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage), n: window.name }));
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]), n: window.name }));
  const paneHtml = await page.locator(PANE).evaluate(p => p.outerHTML);
  check(secret.length > 0 && secret.every(x => !paneHtml.includes(x)) && !paneHtml.includes(shown.token) && !/data-operation|data-token|data-proposal/.test(paneHtml) && !/proposal|token|shortening|operation|短縮/i.test(stored) && !page.url().includes(shown.token), '画面に氏名・メール・トークン・操作ID（属性を含む）を出さず、URL・端末ストレージ・window.nameにも残さない');
  plan.push({ status: 401, body: { error: 'x' } }); n0 = posts.length; await clearToast(); await clickApprove();

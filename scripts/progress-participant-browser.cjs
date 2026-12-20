@@ -122,8 +122,8 @@ async function body({ page, context, reference, base, check, database, errors, r
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home', 'ArrowLeft']) { await page.keyboard.press(k); keys.push(await focusKey()); }
  check(keys.join(',') === 'roster,ops:progress,main,ops:progress,ops:progress,main,ops:progress', '矢印キー・Home／End が元のタブと当日進行を巡回する: ' + keys.join(','));
  check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, 'キー操作の後も選択は1つだけ');
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage) }));
- check(!/ops:|progress|当日進行/.test(stored), '選択・応答はメモリだけ（端末ストレージへ書かない）');
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
+ check(!/ops:|progress|当日進行/.test(stored), '選択・応答はメモリだけ（端末ストレージへ書かない。T53で運営タブの選択のキーだけは sessionStorage に記憶する）');
  lap('タブ');
 
  // ---- 2 実サーバー：未開始→記録を進める→終了。表示が投影と一致する ----
@@ -165,6 +165,7 @@ async function body({ page, context, reference, base, check, database, errors, r
 
  // ---- 3 管理者：チェックインの後ろ・参加者投影・モックの模擬要素なし ----
  asAdmin();
+ await page.evaluate(() => sessionStorage.clear()); // タブ列の並びの検査。運営タブの選択の記憶（T53）は別の検査で確かめる
  await reopen(E);
  await page.waitForFunction(() => document.querySelector('[data-participants-reception]') && document.querySelector('[data-ops-tab="messages"]'));
  await page.waitForSelector(TAB);
