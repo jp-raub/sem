@@ -169,11 +169,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.waitForFunction(() => document.querySelector('[data-participants-reception]') && document.querySelector('[data-ops-tab="messages"]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
- check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:messages:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「参加者への通知」の順（チェックインのタブは無い）: ' + t2.join(','));
+ check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:messages:false:-1,ops:audit:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t2.join(','));
  const keys2 = [];
  await page.locator('[data-event-tab="main"]').focus();
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { await page.keyboard.press(k); keys2.push(await focusKey()); }
- check(keys2.join(',') === 'roster,ops:progress,ops:messages,main,ops:messages,ops:messages,main', '管理者の矢印キー・Home／End が4つのタブを巡回する: ' + keys2.join(','));
+ check(keys2.join(',') === 'roster,ops:progress,ops:messages,ops:audit,ops:messages,ops:audit,main', '管理者の矢印キー・Home／End が5つのタブを巡回する: ' + keys2.join(','));
  await page.locator('[data-event-tab="roster"]').click();
  check((await shown()).join(',') === 'roster', '「参加者」（受付の部分を含む）を選ぶと当日進行は隠れる');
  await page.locator(TAB).click();
