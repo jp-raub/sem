@@ -76,9 +76,11 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const all = (E, user) => get('SELECT COUNT(*) AS n FROM EventReceptions WHERE EventId = ? AND UserId = ?', E, user).n;
 
  // ---- 画面操作 ----
- const TAB = '[data-ops-tab="checkin"]', PANE = '[data-ops-pane="checkin"]', TITLE = '受付の取消の確認', ROWS = '[data-ops-pane="checkin"] .checkin-table tbody tr';
+ const TAB = '[data-ops-tab="checkin"]', PANE = '[data-ops-pane="checkin"], [data-participants-reception]', TITLE = '受付の取消の確認', ROWS = '[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr';
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
- const openTab = async () => { await page.locator(TAB).click(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr')); };
+ const clickTab = async () => { const old = await page.locator('[data-ops-tab="checkin"]').count(); await page.locator(old ? '[data-ops-tab="checkin"]' : '[data-event-tab="roster"]').click(); };
+ const receptionGone = async () => (await page.locator('[data-ops-tab="checkin"]').count()) === 0 && (await page.locator('[data-participants-reception]').count()) === 0;
+ const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')); };
  const rowOf = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return tr ? [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()) : null; }, [name, ROWS]);
  const btns = name => page.evaluate(([n, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); const c = tr?.querySelector('[data-cancel-reception]'), m = tr?.querySelector('[data-manual-checkin]'); return { cancel: c ? { text: c.textContent, off: c.disabled, id: c.dataset.cancelReception, inActions: !!c.closest('.reception-actions') } : null, manual: m ? { off: m.disabled } : null }; }, [name, ROWS]);
  const waitCell = (name, idx, text) => page.waitForFunction(([n, i, t, s]) => { const tr = [...document.querySelectorAll(s)].find(r => r.children[0]?.textContent.includes(n)); return !!tr && tr.children[i].textContent.includes(t); }, [name, idx, text, ROWS]);
@@ -227,7 +229,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  receive(E, XH);
  await open(E, NAME); await openTab(); await waitCell('未受付さん', 2, 'チェックイン済み');
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#cancel-edit'); await page.waitForTimeout(300);
- await page.locator(TAB).click(); await page.waitForTimeout(400);
+ await clickTab(); await page.waitForTimeout(400);
  const ed = await page.evaluate(() => [...document.querySelectorAll('[data-cancel-reception]')].map(b => b.disabled));
  check(ed.length > 0 && ed.every(x => x), '編集mode中は取消ボタンがすべて無効');
  const nEd = cancelPosts().length;
@@ -254,8 +256,8 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await page.locator('#modal-submit').click(); await errWait();
  check((await err()).includes('操作できなくなりました') && (await err()).includes('実行していません') && get('SELECT COUNT(*) AS n FROM EventReceptions WHERE EventId = ? AND CancelledAt IS NULL', E).n === liveBefore && cancelPosts().length === dn + 1, '権限を失った後：404を「操作できなくなりました」と案内（取消は実行しない）');
  await closeDialog();
- await page.waitForFunction(() => !document.querySelector('[data-ops-tab="checkin"]'), null, { timeout: 25000 });
- check(await page.locator(TAB).count() === 0, '閉じると画面を更新し、権限のないタブは消える');
+ await page.waitForFunction(() => !document.querySelector('[data-ops-tab="checkin"], [data-participants-reception]'), null, { timeout: 25000 });
+ check(await receptionGone(), '閉じると画面を更新し、権限のないタブは消える');
  run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
  lap('権限');
 

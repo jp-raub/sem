@@ -6,6 +6,7 @@
 
 - ブラウザー検査は、実製品ホスト＋合成DB＋仮想認証器を `product-authentication-browser.cjs` が起動し、`SEM_FOCUSED_*` で区画を選んで各 `*-browser.cjs` を呼ぶ。区画ごとに `acceptance-browser`／`-focused`／`-progress`／`-events` のいずれかのCIジョブへ割り当てる（`scripts/browser-ci-checks.py` が契約を検査）。
 - 作業環境（クラウド）でブラウザー検査が動くかは T72 の調査結果に従う。**動かして確かめていない検査を「ローカルで成功」と書かない**（CLAUDE.md 守ること5）。
+- **クラウド作業環境でもローカル実行できた（2026-12-20確認）**：`dotnet-install.sh --channel 10.0`（builds.dotnet.microsoft.com）でSDKを入れ、`dotnet publish src/Sem.Web -c Release -o /tmp/sem` と `dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture` の後、`SEM_PRODUCT_DLL=/tmp/sem/Sem.Web.dll SEM_AUTH_FIXTURE_DLL=/tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll SEM_FOCUSED_<区画>=1 node scripts/product-authentication-browser.cjs`（reception系は1本10〜30秒）。T72の正式な結論ではなく、この手順で動いた事実のみ。
 - 失敗時は `diagnose()` が、直前に成功した検査名・待ちの位置・直近のAPI応答・画面状態・サーバーログの固定語行を出す。新しい区画もこの出力で原因が分かるように書く。
 
 ## 書き方の規約

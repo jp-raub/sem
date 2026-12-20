@@ -166,7 +166,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 3 管理者：チェックインの後ろ・参加者投影・モックの模擬要素なし ----
  asAdmin();
  await reopen(E);
- await page.waitForFunction(() => document.querySelector('[data-ops-tab="checkin"]'));
+ await page.waitForFunction(() => document.querySelector('[data-ops-tab="checkin"], [data-participants-reception]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
  check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:checkin:false:-1,ops:progress:false:-1,ops:messages:false:-1', '管理者はチェックイン・当日進行・参加者への通知の順（mockの3つは同じ順）: ' + t2.join(','));
