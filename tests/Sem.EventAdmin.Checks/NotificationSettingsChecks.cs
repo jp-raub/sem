@@ -146,6 +146,8 @@ static class NotificationSettingsChecks
         var admin = await RoleChecks.Admin(h, "nse-admin"); var general = await h.SeedUser("nse-general"); var other = await h.SeedUser("nse-other");
         var (ca, _) = await h.Login(admin); var (cg, _) = await h.Login(general); var (co, _) = await h.Login(other);
         var eventId = await CreateEvent(h, ca, "通知設定検査イベント");
+        // 作成時のコピー（T65）で全員分の行ができるので、この節（遅延コピー・戻す）の前提に合わせ、新方式の印（行が1つ以上）として管理者の行だけ残す。
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("DELETE FROM EventNotificationSettings WHERE EventId={0} AND UserId <> {1}", eventId, admin.Id));
         var (gs, gsvc, gscope) = await ServiceFor(h, general); using var _g = gscope;
         var (os, osvc, oscope) = await ServiceFor(h, other); using var _o = oscope;
 
@@ -174,7 +176,7 @@ static class NotificationSettingsChecks
         Check(lazy.Status == NotificationSettingsStatus.Ok && lazy.View!.Flags == NotificationDefaults.Value && lazy.View.Version == 1 && lazy.View.CopiedFromDefaultAt == now, "初めて読むと既定値をコピーして行を作る（版1・コピー時刻）");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == Settings, "遅延コピーで変わる表はイベント設定の行だけ（本人の既定の行は作らない）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var again = await gsvc.GetEventSettingAsync(gs, eventId, default);
-        Check(again.View!.Version == 1 && again.View.CopiedFromDefaultAt == now && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 1, "2回目の読取は同じ行を返し、増やさない");
+        Check(again.View!.Version == 1 && again.View.CopiedFromDefaultAt == now && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 2, "2回目の読取は同じ行を返し、増やさない（管理者の行＋本人の行）");
 
         // ---- 既定を変えても、作成済みの（コピー済みの）設定は変わらない。あとから読む別の利用者は、その時点の既定をコピーする ----
         var changed = await cg.Post(Route, Req(0, false, false, true, true, true, true));
@@ -183,10 +185,10 @@ static class NotificationSettingsChecks
         Check(kept.View!.Flags == NotificationDefaults.Value && kept.View.Version == 1, "既定の変更はコピー済みのイベント設定に影響しない");
         h.Clock.Advance(TimeSpan.FromMinutes(5));
         var otherFirst = await osvc.GetEventSettingAsync(os, eventId, default);
-        Check(otherFirst.View!.Flags == NotificationDefaults.Value && otherFirst.View.Version == 1 && otherFirst.View.CopiedFromDefaultAt == h.Clock.Now.ToUnixTimeSeconds() && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 2, "別の利用者は自分の既定（行なし＝既定値）をコピーする。他人の既定は使わない");
+        Check(otherFirst.View!.Flags == NotificationDefaults.Value && otherFirst.View.Version == 1 && otherFirst.View.CopiedFromDefaultAt == h.Clock.Now.ToUnixTimeSeconds() && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == 3, "別の利用者は自分の既定（行なし＝既定値）をコピーする。他人の既定は使わない");
         // 他人の設定は読み書きできない（行はキー＝セッションの利用者だけ。生成された行を確認）。
         var rows = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().OrderBy(x => x.UserId).ToListAsync());
-        Check(rows.Count == 2 && rows.Select(x => x.UserId).Order().SequenceEqual(new[] { general.Id, other.Id }.Order()) && rows.All(x => x.EventId == eventId), "行は本人×イベントごとに別（互いの行は変えない）");
+        Check(rows.Count == 3 && rows.Select(x => x.UserId).Order().SequenceEqual(new[] { admin.Id, general.Id, other.Id }.Order()) && rows.All(x => x.EventId == eventId), "行は本人×イベントごとに別（互いの行は変えない）");
 
         // ---- デフォルトに戻す：現在の既定で上書き。期待版の照合・Version+1・コピー時刻の更新 ----
         snapshot = await RoleChecks.All(h);
@@ -214,6 +216,20 @@ static class NotificationSettingsChecks
         // ---- 管理者（全体管理者）は Hidden のイベントでも自分の設定を持てる。本人以外の行は作らない ----
         var adminSetting = await (await ServiceFor(h, admin)).Service.GetEventSettingAsync(new AccountPasskeySession(admin.Id, "ns-admin", await h.Db(d => d.Users.Where(x => x.Id == admin.Id).Select(x => x.SecurityStamp!).SingleAsync())), eventId, default);
         Check(adminSetting.Status == NotificationSettingsStatus.Ok && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync(x => x.UserId == admin.Id)) == 1, "全体管理者の設定も本人の行だけ");
+
+        // ---- 従来のイベント（行が1つもない）には、読取・「戻す」でも行を作らない（T65。作成済みのイベントは今の動作のまま） ----
+        var legacyId = await CreateEvent(h, ca, "従来イベント");
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("DELETE FROM EventNotificationSettings WHERE EventId={0}", legacyId));
+        await h.Db(async d =>
+        {
+            foreach (var p in await d.Set<EventPhase>().Where(x => x.EventId == legacyId).ToListAsync()) p.IsActive = p.Kind == "View";
+            (await d.SessionEvents.SingleAsync(x => x.Id == legacyId)).ManualPhaseOverride = true;
+            await d.SaveChangesAsync();
+        });
+        var legacyBefore = await RoleChecks.All(h);
+        var legacyGet = await gsvc.GetEventSettingAsync(gs, legacyId, default); var legacyReset = await gsvc.ResetEventSettingAsync(gs, legacyId, 0, default);
+        Check(legacyGet.Status == NotificationSettingsStatus.Conflict && legacyGet.Code == "legacy" && legacyReset.Status == NotificationSettingsStatus.Conflict && legacyReset.Code == "legacy" &&
+              RoleChecks.Changed(legacyBefore, await RoleChecks.All(h)) == "" && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync(x => x.EventId == legacyId)) == 0, "従来のイベント（行が1つもない）は、読取・「戻す」とも legacy で、行を作らない");
     }
 
     // 途中失敗の巻き戻し（トリガー注入）。
@@ -223,6 +239,8 @@ static class NotificationSettingsChecks
         var admin = await RoleChecks.Admin(h, "nsr-admin"); var (ca, _) = await h.Login(admin);
         var user = await h.SeedUser("nsr-user"); var (c, _) = await h.Login(user);
         var eventId = await CreateEvent(h, ca, "巻き戻し検査イベント");
+        // 作成時のコピー（T65）の行のうち、新方式の印として別の利用者の行だけ残す（この節は管理者・本人の行がない状態から遅延コピーを失敗させる）。
+        await h.Db(d => d.Database.ExecuteSqlRawAsync("DELETE FROM EventNotificationSettings WHERE EventId={0} AND UserId <> {1}", eventId, user.Id));
         var (s, svc, scope) = await ServiceFor(h, admin); using var _s = scope;
         async Task Trigger(string table, string kind, string name) => await h.Db(d => d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {name} BEFORE {kind} ON {table} BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
         async Task Drop(string name) => await h.Db(d => d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {name};"));
