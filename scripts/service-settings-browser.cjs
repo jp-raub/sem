@@ -304,6 +304,52 @@ async function rolesSection(c) {
  lap('demo');
 }
 
+// ============ セクション：ユーザー一覧ページの権限編集（T29 PR-5。#/admin/accounts） ============
+async function accountsRolesSection(c) {
+ const { page, check, sleep, one, all, run, asAdmin, asNormal, bodies, readBudget, users, admin, closed } = c;
+ asAdmin(); run('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?', 'ss-a'); run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', 'ss-c'); // 前の節の結果に左右されないよう、この節の前提を置く
+ const visitAccounts = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/accounts'); await page.reload(); await page.waitForSelector('#admin-accounts-slot tbody tr'); await page.waitForSelector('#acct-roles-edit'); };
+ const base0 = () => new URL(page.url()).origin;
+ const box = id => page.locator(`[data-acct-role="${id}"]`);
+ const rowTags = id => page.locator(`[data-account-row="${id}"] .role-tags`).textContent();
+ const waitSaved = () => page.waitForFunction(() => document.querySelector('#admin-users-notice')?.textContent.includes('全体管理者の権限を保存しました') && !document.querySelector('[data-acct-role]'));
+ const n0 = bodies.length, snap0 = users();
+ await visitAccounts();
+ check(await page.locator('[data-acct-role]').count() === 0, '編集モードに入る前は権限のチェックが出ない');
+ await page.click('#acct-roles-edit'); await page.waitForSelector('#acct-roles-save');
+ check(await page.locator('#acct-roles-save').isDisabled() && await page.locator('#admin-users-next, #admin-users-prev').evaluateAll(bs => bs.every(b => b.disabled)), '編集中は変更がなければ保存できず、ページ送りは止まる');
+ for (const [id, fragment] of [['ss-priv', '全体管理権限の解除・付与ができません'], ['ss-off', '停止中'], ['ss-unc', 'メールアドレスが未確認'], ['ss-rec', '復旧が進行中']]) {
+  check(await box(id).isDisabled() && (await page.locator(`[data-account-row="${id}"]`).textContent()).includes(fragment), `${id}：権限を変更できず、理由を示す`);
+ }
+ check(await box('ss-a').isEnabled() && await box('ss-c').isEnabled(), '付与できる行と、解除できる行はチェックが有効');
+ await box('ss-a').check(); await box('ss-c').uncheck();
+ { const parts = [(await page.locator('#acct-roles-state').textContent()).includes('権限の下書き 2件'), (await rowTags('ss-a')).includes('権限付与（下書き）'), (await rowTags('ss-c')).includes('権限解除（下書き）'), bodies.length === n0, users() === snap0]; check(parts.every(Boolean), '下書きにしても、保存するまでPOSTせずDBも変わらない' + (parts.every(Boolean) ? '' : ' ' + JSON.stringify(parts))); }
+ await box('ss-a').uncheck();
+ check((await page.locator('#acct-roles-state').textContent()).includes('権限の下書き 1件') && !(await rowTags('ss-a')).includes('下書き'), '同じ値へ戻すと下書きから外れる');
+ await page.click('#acct-roles-cancel'); await page.waitForSelector('#acct-roles-edit');
+ check(await page.locator('[data-acct-role]').count() === 0 && (await rowTags('ss-c')).includes('全体管理者') && !(await rowTags('ss-c')).includes('下書き') && bodies.length === n0 && users() === snap0, '取消で下書きを捨て、表は保存済みへ戻る（POST 0・DB不変）');
+ // 自己降格は追加の確認がないと送らない
+ await page.click('#acct-roles-edit'); await page.waitForSelector('#acct-roles-save');
+ await box(ME).uncheck();
+ check(await page.locator('#acct-self-confirm').count() === 1, '自分自身の解除を下書きにすると、追加の確認が出る');
+ await page.click('#acct-roles-save');
+ check(await page.locator('#acct-roles-message').textContent().then(t => t.includes('確認のチェックが必要')) && bodies.length === n0 && admin(ME) === 1, '確認なしでは送らず、権限も変わらない');
+ await page.click('#acct-roles-cancel'); await page.waitForSelector('#acct-roles-edit');
+ // 保存（付与→解除で元へ戻す）。変更した行だけを1回で送る
+ for (const want of [true, false]) {
+  await page.click('#acct-roles-edit'); await page.waitForSelector('#acct-roles-save');
+  await box('ss-a')[want ? 'check' : 'uncheck']();
+  await page.click('#acct-roles-save'); await waitSaved();
+  const sent = JSON.parse(bodies[bodies.length - 1]);
+  check(bodies.length === n0 + (want ? 1 : 2) && Object.keys(sent).sort().join(',') === 'changes,operationId' && sent.changes.length === 1 && sent.changes[0].userId === 'ss-a' && sent.changes[0].expectedIsAdmin === !want && sent.changes[0].isAdmin === want && admin('ss-a') === (want ? 1 : 0), `権限の保存は変更した行だけの1回の要求で確定する（${want ? '付与' : '解除'}）`);
+  check((await rowTags('ss-a')).includes('全体管理者') === want, `保存後の表に反映される（${want ? '付与' : '解除'}）`);
+ }
+ // 非管理者には入口がない
+ asNormal(); await readBudget(20); await page.reload(); await page.waitForSelector('#app h1');
+ check(await page.locator('#app h1').textContent() === 'ユーザー一覧を表示できません' && await page.locator('#acct-roles-edit,[data-acct-role],table').count() === 0, '全体管理者でなくなると、権限編集の入口も表も出ない');
+ asAdmin();
+}
+
 // ============ セクション：サイト設定（サイト名・説明）（WP22 PR④） ============
 async function siteSection(c) {
  const { page, context, reference, base, check, readLimits, sleep, run, one, all, asAdmin, asNormal, logs, readBudget, closed, visit, enter, lap, demoBase, appearanceReady } = c;
@@ -912,7 +958,7 @@ async function digestSection(c) {
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection]];
+const SECTIONS = [['全体管理者の権限の変更（WP22 PR②）', rolesSection], ['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['任意通知のPush配信（全体スイッチ）', manualPushSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {
