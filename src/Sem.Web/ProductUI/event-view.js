@@ -1983,7 +1983,7 @@ window.SemEventView=(()=>{
    i.addEventListener('input',()=>{if(nx!==c)return;if(id===NX_FIELDS[0])c.title=i.value;else c.body=i.value;if(c.note){c.note='';c.noteKind='';}nxNote();nxCount();});
    l.append(cap,i,el('small',{class:'tiny muted',id:id+'-count'}));return l;};
   const push=el('fieldset',{id:'manual-notify-push'});push.append(el('legend',{},'Push通知'));
-  for(const[value,label]of[['off','オフ（受信箱のみ。Pushは送りません）'],['on','オン（受信者の設定に従います）'],['force','強制（受信者がオプトアウトしていても送ります）']]){
+  for(const[value,label]of[['off','オフ（受信箱のみ。Pushは送りません）'],['on','オン（受信者の設定に従います）']]){
    const l=el('label',{class:'inline'}),r=el('input',{type:'radio',name:'manual-notify-push-mode',id:'manual-notify-push-'+value,value});r.checked=c.mode===value;
    r.addEventListener('change',()=>{if(nx!==c||!r.checked)return;c.mode=value;if(c.note){c.note='';c.noteKind='';}nxNote();nxPushPaint();});l.append(r,el('span',{},label));push.append(l);}
   const reasonWrap=el('div',{id:'manual-notify-force'}),reasonLabel=el('label'),reasonCap=el('span',{class:'compact-caption'},'強制送信の理由');reasonCap.append(el('span',{class:'field-status required'},'必須'));
@@ -1992,15 +1992,20 @@ window.SemEventView=(()=>{
   reasonInput.addEventListener('input',()=>{if(nx!==c)return;c.reason=reasonInput.value;if(c.note){c.note='';c.noteKind='';}nxNote();nxPushPaint();});
   reasonLabel.append(reasonCap,reasonInput,el('small',{class:'tiny muted',id:'manual-notify-force-reason-count'}));
   reasonWrap.append(reasonLabel,el('p',{class:'notice',id:'manual-notify-force-notice',role:'note'},NX_FORCE_NOTICE),el('p',{class:'tiny muted'},'端末の登録や端末の通知許可がない利用者へは、強制しても送れません。強制送信は24時間に3回までです。'));
-  push.append(reasonWrap,el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
+  push.append(el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
   const mailBox=el('fieldset',{id:'manual-notify-mail-group'});mailBox.append(el('legend',{},'メール'));
   const mailLabel=el('label',{class:'inline'}),mailInput=el('input',{type:'checkbox',id:'manual-notify-mail',name:'manual-notify-mail'});mailInput.checked=c.mail;
   mailInput.addEventListener('change',()=>{if(nx!==c)return;c.mail=mailInput.checked;if(c.note){c.note='';c.noteKind='';}nxNote();});
   mailLabel.append(mailInput,el('span',{},'メールでも送る（受信箱へは常に届けます）'));
   mailBox.append(mailLabel,el('p',{class:'tiny muted',id:'manual-notify-mail-note'},'メールは、宛先のうち「管理者からの任意通知をメールでも受け取る」を有効にしている利用者にだけ送られます（初期はオフのため、届く人が少ないことがあります）。件名と本文はそのままメールに載ります。個人情報を書かないでください。強制はPushだけに効き、メールの受け取り設定は上書きしません。'));
-  const open=el('button',{type:'button',id:'manual-notify-open'},'内容を確認して送信');open.onclick=nxOpen;if(c.editing){open.disabled=true;open.title='編集中は使用できません';}
+  const open=el('button',{type:'button',id:'manual-notify-open'},'内容を確認して送信');open.onclick=()=>nxOpen(false);if(c.editing){open.disabled=true;open.title='編集中は使用できません';}
+  // T59：強制送付は送信ボタンの下のサブメニュー（details）へ置く。選ぶ指定（オフ／オン）は変えず、強制は専用ボタンの確認だけで送る。確認モーダルで対象人数の入力が要る。
+  const forceMenu=el('details',{id:'manual-notify-force-menu',class:'force-menu'}),forceSummary=el('summary',{},'強制送付（受信者のPushオプトアウトを上書きする）');
+  const forceOpen=el('button',{type:'button',id:'manual-notify-force-open'},'強制送付の内容を確認');forceOpen.onclick=()=>nxOpen(true);if(c.editing){forceOpen.disabled=true;forceOpen.title='編集中は使用できません';}
+  forceMenu.open=c.forceMenu===true;forceMenu.addEventListener('toggle',()=>{if(nx!==c)return;c.forceMenu=forceMenu.open;nxPushPaint();});
+  reasonWrap.append(forceOpen);forceMenu.append(forceSummary,reasonWrap);
   const form=el('div',{id:'manual-notify-form'}),actions=el('div',{class:'actions'});actions.append(open);
-  form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),mailBox,push,actions,el('p',{id:'manual-notify-status','aria-live':'polite'}));
+  form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),mailBox,push,actions,forceMenu,el('p',{id:'manual-notify-status','aria-live':'polite'}));
   pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の通知ルール（ON/OFF）は「通知管理」画面で設定します。ルールがONの開催・準備の通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}));
   nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(nx===c&&c.active)nxShow(false);});
@@ -2015,14 +2020,14 @@ window.SemEventView=(()=>{
  function nxCount(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#manual-notify-title-count'),b=c.pane.querySelector('#manual-notify-body-count');if(t)t.textContent=nxLen(c.title.trim())+' / 80文字';if(b)b.textContent=nxLen(c.body.replace(/\r\n/g,'\n').trim())+' / 2000文字';}
  function nxPushPaint(){
   const c=nx;if(!c?.pane)return;const w=c.pane.querySelector('#manual-notify-force'),sw=c.pane.querySelector('#manual-notify-push-switch'),n=c.pane.querySelector('#manual-notify-force-reason-count');
-  if(w)w.hidden=c.mode!=='force';if(n)n.textContent=nxLen(c.reason.trim())+' / 200文字';if(sw)sw.hidden=!(c.switchOn===false&&c.mode!=='off');}
+  if(n)n.textContent=nxLen(c.reason.trim())+' / 200文字';if(sw)sw.hidden=!(c.switchOn===false&&(c.mode!=='off'||c.forceMenu===true));}
  // 全体スイッチの状態は、全体管理者（options.isAdmin）だけが既存の GET /api/ui/admin/manual-push で1回だけ確認する。権限がない・失敗・形式違いのときは何も表示しない（OFFと断定できないため）。
  async function nxSwitch(){
   const c=nx;if(!c||c.switchTried||!c.options.isAdmin)return;c.switchTried=true;
   let r;try{const res=await fetch('/api/ui/admin/manual-push',{cache:'no-store',credentials:'same-origin'});r={status:res.status};if(res.status===200){const t=await res.text();const b=t.length<=1000?JSON.parse(t):null;r.data=ckKeys(b,'enabled,epoch,senderConfigured')&&typeof b.enabled==='boolean'&&Number.isSafeInteger(b.epoch)&&typeof b.senderConfigured==='boolean'?b:null;}}catch{r={status:0};}
   if(nx!==c)return;if(r.status===200&&r.data){c.switchOn=r.data.enabled;nxPushPaint();}}
  function nxNote(){const c=nx;const p=c?.pane?.querySelector('#manual-notify-status');if(!p)return;p.textContent=c.note;p.className=c.noteKind==='error'?'error':'tiny muted';p.setAttribute('role',c.noteKind==='error'?'alert':'status');}
- function nxSync(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#'+NX_FIELDS[0]),b=c.pane.querySelector('#'+NX_FIELDS[1]),r=c.pane.querySelector('#'+NX_FIELDS[2]);if(t&&t.value!==c.title)t.value=c.title;if(b&&b.value!==c.body)b.value=c.body;if(r&&r.value!==c.reason)r.value=c.reason;for(const x of c.pane.querySelectorAll('input[name=manual-notify-push-mode]'))x.checked=x.value===c.mode;const mb=c.pane.querySelector('#manual-notify-mail');if(mb)mb.checked=c.mail;nxNote();nxCount();nxPushPaint();nxPaint();}
+ function nxSync(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#'+NX_FIELDS[0]),b=c.pane.querySelector('#'+NX_FIELDS[1]),r=c.pane.querySelector('#'+NX_FIELDS[2]);if(t&&t.value!==c.title)t.value=c.title;if(b&&b.value!==c.body)b.value=c.body;if(r&&r.value!==c.reason)r.value=c.reason;for(const x of c.pane.querySelectorAll('input[name=manual-notify-push-mode]'))x.checked=x.value===c.mode;const mb=c.pane.querySelector('#manual-notify-mail');if(mb)mb.checked=c.mail;const fm=c.pane.querySelector('#manual-notify-force-menu');if(fm&&fm.open!==(c.forceMenu===true))fm.open=c.forceMenu===true;nxNote();nxCount();nxPushPaint();nxPaint();}
  const nxPushLabel=x=>x.pushMode==='off'?'オフ':(x.pushMode==='force'?'強制':'オン')+(x.pushAdmitted?'（受付済み）':'（Push未受付）');
  function nxPaint(){
   const c=nx;if(!c?.pane)return;const box=c.pane.querySelector('#manual-notify-history');if(!box)return;const el=rqEl,nodes=[];
@@ -2045,9 +2050,9 @@ window.SemEventView=(()=>{
   if(r.status===403||r.status===404){nxGone(c);return;}
   if(r.status===200&&r.data){c.items=r.data.notifications;c.truncated=r.data.truncated;c.error=false;}else c.error=true;
   nxPaint();}
- function nxOpen(){
+ function nxOpen(forced){
   const c=nx,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!d||d.open||nxm||mnModal||scModal||cnModal||rqModal||peModal||overviewSave.busy)return;
-  const v=nxCheck(c.title,c.body,c.mode,c.reason);
+  const v=nxCheck(c.title,c.body,forced===true?'force':c.mode,c.reason);
   if(v.error){c.note=v.error;c.noteKind='error';nxNote();const f=c.pane.querySelector('#'+(v.error.startsWith('件名')?NX_FIELDS[0]:v.error.startsWith('強制')?NX_FIELDS[2]:NX_FIELDS[1]));f?.focus();return;}
   c.note='';c.noteKind='';nxNote();
   c.options.notice('参加者への通知の確認','');
@@ -2072,6 +2077,11 @@ window.SemEventView=(()=>{
   if(m.mode==='force')nodes.push(el('p',{id:'manual-notify-confirm-reason'},'強制の理由：'+m.reason));
   if(m.mode!=='off'&&m.ctx.switchOn===false)nodes.push(el('p',{class:'notice',id:'manual-notify-confirm-switch'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
   nodes.push(el('p',{id:'manual-notify-count',role:'status'},count),el('p',{class:'tiny muted'},'受信箱へは常に届けます。既読や到達は保証しません。人数は確認時点のもので、送信時に改めて決まります。'));
+  // T59（Q13=A）：強制送付は、対象人数（オプトアウトした人を含む宛先全員）と同じ数字を入力しないと送れない。
+  const needCount=m.mode==='force'&&m.phase==='ready'&&!m.dead;
+  if(needCount){const l=el('label'),cap=el('span',{class:'compact-caption'},'対象人数（'+m.count+'人。Pushをオプトアウトした人を含みます）と同じ数字を入力');cap.append(el('span',{class:'field-status required'},'必須'));
+   const inp=el('input',{id:'manual-notify-force-count',name:'OpsForceCount',inputmode:'numeric',autocomplete:'off'});inp.value=m.typed||'';inp.disabled=m.busy;
+   inp.addEventListener('input',()=>{if(nxm!==m)return;m.typed=inp.value;submit.disabled=m.busy||inp.value.trim()!==String(m.count);});l.append(cap,inp);nodes.push(l);off=off||m.typed===undefined||m.typed.trim()!==String(m.count);}
   body.replaceChildren(...nodes);submit.textContent=label;submit.disabled=off;cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));}
  async function nxPreview(m){
   const c=m.ctx;if(nxm!==m||nx!==c)return;m.error='';m.busy=true;m.phase='preview';nxFill(m);
@@ -2085,7 +2095,7 @@ window.SemEventView=(()=>{
   const m=nxm;if(!m||m.busy)return;
   if(m.dead||m.phase==='blocked'){document.querySelector('#dialog').close();return;}
   if(m.phase==='previewFailed'){nxPreview(m);return;}
-  if(m.phase==='ready')nxSend(m);}
+  if(m.phase==='ready'){if(m.mode==='force'&&(m.typed||'').trim()!==String(m.count))return;nxSend(m);}}
  async function nxSend(m){
   const c=m.ctx;if(nxm!==m||nx!==c||m.busy)return;
   if(!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.mail!==m.mail||c.req.reason!==m.reason)c.req={id:crypto.randomUUID(),title:m.title,body:m.body,mode:m.mode,mail:m.mail,reason:m.reason};
@@ -2093,7 +2103,7 @@ window.SemEventView=(()=>{
   let r;try{r=await overviewSend(c.eventId,JSON.stringify(m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail}),'notifications/manual',{});}catch{r={status:0};}
   if(nxm!==m||nx!==c)return;m.busy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
   if(r.status===200&&nxSentOk(b,m.mode,m.mail)){
-   c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.mail=true;c.note='受信箱へ届けました（'+b.recipientCount+'人）。'+(b.pushMode==='off'?'Pushは送りません（オフ）。':b.pushAdmitted?'Pushの配信を受け付けました（端末への到達は保証しません）。':'Pushの配信は受け付けていません（サイト全体のPush配信が停止中などの場合）。')+(b.mail?'メールの配信を受け付けました（受け取りを有効にしている宛先にだけ送られます。到達は保証しません）。':'メールは送りません。');c.noteKind='ok';
+   c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.forceMenu=false;c.mail=true;c.note='受信箱へ届けました（'+b.recipientCount+'人）。'+(b.pushMode==='off'?'Pushは送りません（オフ）。':b.pushAdmitted?'Pushの配信を受け付けました（端末への到達は保証しません）。':'Pushの配信は受け付けていません（サイト全体のPush配信が停止中などの場合）。')+(b.mail?'メールの配信を受け付けました（受け取りを有効にしている宛先にだけ送られます。到達は保証しません）。':'メールは送りません。');c.noteKind='ok';
    if(c.items!==null){c.items=[{id:b.id,title:m.title,body:m.body,recipientCount:b.recipientCount,sentAt:b.sentAt,pushMode:b.pushMode,pushAdmitted:b.pushAdmitted,mail:b.mail},...c.items.filter(x=>x.id!==b.id)];if(c.items.length>50){c.items.length=50;c.truncated=true;}}
    nxClose(true);nxSync();toast(b.recipientCount+'人の受信箱へ届けました');if(c.items===null&&!c.loading)nxLoad();return;}
   if(r.status===401){c.options.unauthorized?.();return;}
