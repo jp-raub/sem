@@ -1080,13 +1080,13 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await prGo();
  check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'サイトの基本設定|任意通知のPush配信|ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧'), 'サービス管理の区画順はサイトの基本設定→Push配信→ユーザー→プリセット→プロフィールの追加設問→テーマ→招待');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
- check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('まだ接続していません')), '案内文はプリセット接続済み・その他は未接続');
+ check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('他の人のプロフィールの編集は提供しません') && !t.includes('まだ接続していません')), '案内文はプリセット接続済み・他の人のプロフィール編集は「提供しません」（古い「未接続」を残さない）');
 
  // 3) 編集モード：追加・改名・分類変更・↑↓・ドラッグ・削除は下書き（POST 0・DB不変）。未接続区画は無効
  const prBase = dbNames(), prP0 = prPosts(), prV0 = prVersion(), prEv0 = evGuard(), prG1 = prGuard();
  await prEnter();
  check(await page.locator('#begin-site').count() === 0 && await page.locator('#commit-edit').isDisabled() && await prDirty() === '変更はありません' && await page.locator('#add-part-definition').isEnabled(), '編集モードに入ると編集barと追加入口が出て、保存は無効');
- check(await page.locator('.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('未接続') && (await prStatus()).includes('未接続'), '招待台帳のページ送りは無効にし「未接続」を明示（アカウント表はユーザー一覧へ移った）');
+ check(await page.locator('.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('招待の緊急失効などは招待管理で行います') && (await prStatus()).includes('招待の緊急失効などは招待管理で行います'), '招待台帳のページ送りは無効にし、招待の操作は招待管理へ案内する（アカウント表はユーザー一覧へ移った）');
  await prAdd('PSETアコ', 'Play');
  check((await uiNames()).at(-1) === 'PSETアコ:楽器パート' && await page.locator('#commit-edit').isEnabled() && (await prDirty()).includes('未保存'), '追加は下書きに入り、未保存を表示');
  await prRename('Vo', 'PSET改名', 'Play');

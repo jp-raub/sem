@@ -63,7 +63,7 @@ window.SemAdminUsers=(()=>{
  function panel(v){
   const {esc}=env;
   const rows=rowsHtml(v.users);
-  return `<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。プロフィールの編集はまだ接続していません。アカウントの削除は提供しません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
+  return `<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。他の人のプロフィールの編集は提供しません（本人だけが自分のプロフィールを編集できます）。アカウントの削除は提供しません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
  }
  function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
  // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
@@ -288,7 +288,7 @@ window.SemAdminUsers=(()=>{
   replacePanels();paintAccounts();paintBar();themePreview();
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
  }
- const IDLE='サイト名・説明の入力、任意通知のPush配信のON/OFF、サイトの既定テーマの選択、テーマ定義の追加・編集・削除、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替え、全体管理者の権限の付与・解除は下書きです。「変更を保存」で、サイト設定、Push配信、テーマ、プリセット、プロフィールの追加設問、権限の順に確定します。招待の無効化・メンバー編集は未接続です。';
+ const IDLE='サイト名・説明の入力、任意通知のPush配信のON/OFF、サイトの既定テーマの選択、テーマ定義の追加・編集・削除、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替え、全体管理者の権限の付与・解除は下書きです。「変更を保存」で、サイト設定、Push配信、テーマ、プリセット、プロフィールの追加設問、権限の順に確定します。招待の緊急失効などは招待管理で行います。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
   const bar=document.createElement('div');bar.className='edit-bar';
@@ -308,7 +308,7 @@ window.SemAdminUsers=(()=>{
   const root=env.app;
   root.querySelectorAll('#admin-users button:not(.account-name),.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
   const scope=root.querySelector('#unconnected-scope');
-  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、サイト名・説明・任意通知のPush配信・テーマ・プリセット・プロフィールの追加設問・全体管理者の権限だけを下書きにできます。アカウントの復旧・ページ送りと招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。招待の無効化・メンバー編集は未接続です。</p>');
+  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、サイト名・説明・任意通知のPush配信・テーマ・プリセット・プロフィールの追加設問・全体管理者の権限だけを下書きにできます。アカウントの復旧・ページ送りと招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。招待の緊急失効などは招待管理で行います。</p>');
  }
  // 編集モードに入る。テーマの編集用GETと本人の編集用GETを、ここで1回だけ読む（失敗したら入らない）。
  async function enter(){
