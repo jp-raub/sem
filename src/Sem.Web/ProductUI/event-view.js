@@ -1182,9 +1182,6 @@ window.SemEventView=(()=>{
   if(status===429)return{text:'操作が多すぎます。しばらく待ってからもう一度お試しください。下書きは保持しています。'};
   return{unknown:true,text:'担当管理者を保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
  // 自己解除で管理権限を失った保存の後：編集modeを閉じ、閲覧表示へ戻して理由を示す（最新の状態は再取得で確認する。非公開のイベントは閲覧権限も無いので詳細が表示できない）。
- // ---- イベント監査ログの閲覧（WP14 PR③）。T56で閲覧モードの運営タブ「監査」へ移設。採用mockの「監査ログ」区画（.audit-scroll／.audit-table）の骨格だけを使い、取得は製品API（GET .../audit）だけ。読取専用で、編集中の下書きには触れない。
- // 担当管理者・全体管理者（canManage）だけにタブを出し、初めてタブを開いたときに取得する（約60秒を過ぎて開き直したときは表示を残したまま取り直す）。
- // 表示は日時・操作者の現在の表示名・種別と名称・操作名・詳細だけ（メール・内部IDはAPIが返さない）。詳細は nullable の短い要約（N04の第1段階。書込みは後続）で、nullなら固定文言、あれば textContent で表示する。全ての文字は textContent 相当（esc）で表示し、端末ストレージは使わない。
  // ---- あなたへの通知（T65 PR-4）。イベント詳細の運営タブ（mockの data-ops-tab 規約と同じDOM）へ「あなたへの通知」タブを足し、GET／POST /api/ui/events/{id}/notification-settings（と /reset）だけへ接続する。 ----
  // 出す条件：GETが200で mode=event（新方式のイベント）のときだけ。従来のイベント（legacy）・404・未接続・失敗ではタブもパネルも出さない。状態はこのクロージャのメモリだけ（Web Storageへ保存しない）。
  // 許可要求・購読の操作はしない（端末のPush登録はマイアカウント）。送信は版つきで、結果不明は自動で再送せず、読み直して版・値が一致すれば成功とみなす。
@@ -1296,6 +1293,9 @@ window.SemEventView=(()=>{
   const s=mn;if(!s||s.busy)return;
   const expectedValues=Object.fromEntries(mnKeys().map(k=>[k,s.data.defaults[k]]));
   mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings/reset',{expectedVersion:s.data.version},MN_MSG.reset,j=>mnKeys().every(k=>j[k]===expectedValues[k]));}
+ // ---- イベント監査ログの閲覧（WP14 PR③）。T56で閲覧モードの運営タブ「監査」へ移設。採用mockの「監査ログ」区画（.audit-scroll／.audit-table）の骨格だけを使い、取得は製品API（GET .../audit）だけ。読取専用で、編集中の下書きには触れない。
+ // 担当管理者・全体管理者（canManage）だけにタブを出し、初めてタブを開いたときに取得する（約60秒を過ぎて開き直したときは表示を残したまま取り直す）。
+ // 表示は日時・操作者の現在の表示名・種別と名称・操作名・詳細だけ（メール・内部IDはAPIが返さない）。詳細は nullable の短い要約（N04の第1段階。書込みは後続）で、nullなら固定文言、あれば textContent で表示する。全ての文字は textContent 相当（esc）で表示し、端末ストレージは使わない。
  let au=null,auOptions=null;
  const AU_TTL=60000;
  const auKeys='rows,truncated',auRowKeys='action,actorDisplayName,at,detail,entityKind,entityLabel',auStrKeys='action,actorDisplayName,at,entityKind,entityLabel';
