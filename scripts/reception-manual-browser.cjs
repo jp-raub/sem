@@ -76,12 +76,14 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const count = (table, E) => get('SELECT COUNT(*) AS n FROM ' + table + ' WHERE EventId = ?', E).n;
 
  // ---- 画面操作 ----
- const TAB = '[data-ops-tab="checkin"]', PANE = '[data-ops-pane="checkin"]', TITLE = '手動チェックインの確認';
+ const TAB = '[data-ops-tab="checkin"]', PANE = '[data-ops-pane="checkin"], [data-participants-reception]', TITLE = '手動チェックインの確認';
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
- const openTab = async () => { await page.locator(TAB).click(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr')); };
- const rowOf = name => page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); return tr ? [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()) : null; }, name);
- const btnOf = name => page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); const b = tr?.querySelector('[data-manual-checkin]'); return b ? { text: b.textContent, off: b.disabled, id: b.dataset.manualCheckin } : null; }, name);
- const clickRow = async name => { await page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); tr.querySelector('[data-manual-checkin]').click(); }, name); await page.waitForFunction(t => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === t && document.querySelector('#reception-done'), TITLE); };
+ const clickTab = async () => { const old = await page.locator('[data-ops-tab="checkin"]').count(); await page.locator(old ? '[data-ops-tab="checkin"]' : '[data-event-tab="roster"]').click(); };
+ const receptionGone = async () => (await page.locator('[data-ops-tab="checkin"]').count()) === 0 && (await page.locator('[data-participants-reception]').count()) === 0;
+ const openTab = async () => { await clickTab(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')); };
+ const rowOf = name => page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); return tr ? [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()) : null; }, name);
+ const btnOf = name => page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); const b = tr?.querySelector('[data-manual-checkin]'); return b ? { text: b.textContent, off: b.disabled, id: b.dataset.manualCheckin } : null; }, name);
+ const clickRow = async name => { await page.evaluate(n => { const tr = [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].find(r => r.children[0]?.textContent.includes(n)); tr.querySelector('[data-manual-checkin]').click(); }, name); await page.waitForFunction(t => document.querySelector('#dialog').open && document.querySelector('#dialog-title').textContent === t && document.querySelector('#reception-done'), TITLE); };
  const title = () => page.locator('#dialog-title').textContent();
  const err = () => page.locator('#modal-error').textContent();
  const dialogText = () => page.locator('#dialog-body').evaluate(b => b.innerText.replace(/\s+/g, ' ').trim());
@@ -147,7 +149,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(toast.t === '受付対応を確認してチェックインを登録しました' && toast.d !== 'none', '成功トースト「受付対応を確認してチェックインを登録しました」');
  const recC = get('SELECT Method, Note, ReadId FROM EventReceptions WHERE EventId = ? AND UserId = ?', E, XC);
  check(count('EventReceptions', E) === before.recs + 1 && recC.Method === 'Manual' && recC.Note === NOTE && recC.ReadId === null && count('EventQrReads', E) === before.reads, '受付は1件だけ登録（Manual・メモ・読取IDなし）。読取りは作らない');
- await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].some(r => r.children[0].textContent.includes('危険') && r.children[2].textContent.includes('チェックイン済み')));
+ await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes('危険') && r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent.includes('チェックイン済み')));
  const rc = await rowOf('危険'), bc = await btnOf('危険');
  check(rc[2].startsWith('チェックイン済み') && rc[4].includes('手動') && rc[4].includes(NOTE) && bc.off, '一覧が再読込され、チェックイン済み（手動・メモ）が反映され、手動ボタンは無効になる');
  check(await page.evaluate(() => !window.__xss), 'メモ・名前のHTMLは実行されない');
@@ -161,7 +163,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const nDone = donePosts().length;
  await page.locator('#modal-submit').dblclick(); await closed(); await page.waitForTimeout(200);
  check(donePosts().length === nDone + 1 && count('EventReceptions', E) === before.recs + 2 && JSONS(donePosts()).slice(-1)[0].note === '', '二重クリックでもPOSTは1回（登録は1件・メモなしは空文字）');
- await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].some(r => r.children[0].textContent.includes('ＡＢＣ') && r.children[2].textContent.includes('チェックイン済み')));
+ await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes('ＡＢＣ') && r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent.includes('チェックイン済み')));
  lap('演奏者');
 
  // ---- 6 メモの検査（長すぎる・制御文字は送らない） ----
@@ -185,12 +187,12 @@ async function body({ page, context, base, check, database, errors, readLimits }
  };
  await stale('二重受付さん', 'alreadyReceived', 'すでに受付済みです', () => { run('INSERT INTO EventReceptions (Id, ActorId, At, CancelledAt, CancelledBy, EventId, Method, Note, ReadId, UserId) VALUES (?,?,?,?,?,?,?,?,?,?)', 'mn-rc-d', ME, new Date().toISOString(), null, null, E, 'Manual', '', null, XD); run('INSERT OR REPLACE INTO EventReceptionStates (EventId, UserId, RowVersion) VALUES (?,?,1)', E, XD); });
  check(count('EventReceptions', E) === before.recs + 3, 'alreadyReceived：二重登録されない');
- await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].some(r => r.children[0].textContent.includes('二重受付') && r.children[2].textContent.includes('チェックイン済み')));
+ await page.waitForFunction(() => [...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes('二重受付') && r.children[[...r.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent.includes('チェックイン済み')));
  check((await btnOf('二重受付さん')).off, 'alreadyReceived の後、一覧を取り直して行の手動ボタンも無効になる');
  await stale('版違いさん', 'versionChanged', '他の操作で更新されています', () => { run('INSERT OR REPLACE INTO EventReceptionStates (EventId, UserId, RowVersion) VALUES (?,?,3)', E, XE); });
  check(count('EventReceptions', E) === before.recs + 3 && JSONS(donePosts()).slice(-1)[0].expectedVersion === 0, 'versionChanged：登録しない（送った版は一覧の版）');
  await stale('解除さん', 'notParticipant', '参加者ではなくなっています', () => { run('DELETE FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, XF); });
- await page.waitForFunction(() => ![...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr')].some(r => r.children[0].textContent.includes('解除さん')));
+ await page.waitForFunction(() => ![...document.querySelectorAll('[data-ops-pane="checkin"] .checkin-table tbody tr, [data-participants-reception] table tbody tr')].some(r => r.children[0].textContent.includes('解除さん')));
  check(count('EventReceptions', E) === before.recs + 3, 'notParticipant：登録しない。一覧から参加者が消える');
  lap('競合');
 
@@ -219,7 +221,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  // ---- 11 編集mode中は無効 ----
  await open(E, NAME); await openTab();
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#cancel-edit'); await page.waitForTimeout(300);
- await page.locator(TAB).click(); await page.waitForTimeout(400);
+ await clickTab(); await page.waitForTimeout(400);
  const ed = await page.evaluate(() => [...document.querySelectorAll('[data-manual-checkin]')].map(b => b.disabled));
  check(ed.length > 0 && ed.every(x => x), '編集mode中は手動受付ボタンがすべて無効');
  const nEd = donePosts().length;
@@ -249,8 +251,8 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await page.locator('#modal-submit').click(); await errWait();
  check((await err()).includes('操作できなくなりました') && (await err()).includes('登録していません') && count('EventReceptions', E) === nrec && donePosts().length === dn + 1, '権限を失った後：404を「操作できなくなりました」と案内（受付は登録しない）');
  await closeDialog();
- await page.waitForFunction(() => !document.querySelector('[data-ops-tab="checkin"]'), null, { timeout: 25000 });
- check(await page.locator(TAB).count() === 0, '閉じると画面を更新し、権限のないタブは消える');
+ await page.waitForFunction(() => !document.querySelector('[data-ops-tab="checkin"], [data-participants-reception]'), null, { timeout: 25000 });
+ check(await receptionGone(), '閉じると画面を更新し、権限のないタブは消える');
  run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
  lap('権限');
 
