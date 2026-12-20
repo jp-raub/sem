@@ -99,7 +99,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  });
  context.on('response', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/ui/push/')) statuses.push({ e: r.request().method() + ' ' + u.pathname, status: r.status() }); });
  const logs = []; page.on('console', m => logs.push(m.text()));
- let notifyReads = 0; page.on('request', r => { if (new URL(r.url()).pathname === '/api/ui/events/public/notifications') notifyReads++; });
+ let notifyReads = 0, profileReads = 0; page.on('request', r => { const path = new URL(r.url()).pathname; if (path === '/api/ui/events/public/notifications') notifyReads++; if (path === '/api/ui/profiles/synthetic-user') profileReads++; });
  const since = m => sim.log.slice(m);
  const count = (a, name) => a.filter(x => x === name).length;
  const inOrder = (a, ...names) => { let at = -1; for (const n of names) { const i = a.indexOf(n, at + 1); if (i < 0) return false; at = i; } return true; };
@@ -109,7 +109,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
  // ---- 画面の操作 ----
  const entered = () => page.waitForFunction(() => document.querySelector('#push-binding') && document.querySelector('#push-binding').textContent !== '確認しています');
- const enterScreen = async () => { await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/notifications/manage'); await page.waitForSelector('#notification-event'); await entered(); };
+ const enterScreen = async () => { await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered(); };
  const bindingText = () => page.locator('#push-binding').textContent();
  const messageText = async () => (await page.locator('#push-message').isHidden()) ? '' : await page.locator('#push-message').textContent();
  const waitBinding = text => page.waitForFunction(t => document.querySelector('#push-binding')?.textContent === t, text);
@@ -134,12 +134,11 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  check(await bindingText() === '未登録' && !(await page.locator('#enable-push').isDisabled()) && await page.locator('#disable-push').isDisabled() && await messageText() === '', '購読なし：未登録・有効化は押せる・解除は押せない');
  check(await page.locator('#test-push,#deny-push,#mock-push-state').count() === 0 && await page.locator('[data-push-test]').count() === 0, 'mockのテストボタン・模擬の拒否ボタン・模擬状態がない。購読のない端末には、端末別テストの操作も出ない（T40 PR-4：本物のテスト送信は登録済みの端末の行だけ）');
  m = sim.log.length;
- await page.locator('#notification-event').selectOption('public'); await page.waitForSelector('[data-notification-part]');
- const reads0 = notifyReads;
+ const reads0 = profileReads;
  await page.waitForTimeout(8600); // 7.5秒の自動再取得を1回以上またぐ
- check(notifyReads > reads0 && since(m).length === 0, 'イベント選択と7.5秒の自動再取得（通知の読取は増える）ではPush API・Push系GET/POSTが増えない');
+ check(profileReads > reads0 && since(m).length === 0, '7.5秒の自動再取得（プロフィールの読取は増える）では、端末の通知の区画を描き直さず、Push API・Push系GET/POSTが増えない');
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); m = sim.log.length;
- await page.goto(base + '/#/notifications/manage'); await page.waitForSelector('#notification-event'); await entered();
+ await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered();
  check(JSON.stringify(since(m)) === JSON.stringify(['GET /api/ui/push/config', 'getRegistration']), '画面から出て再び入ると読取し直す（画面に入った時だけ）');
  lap('押すまで何も呼ばない');
 
@@ -158,7 +157,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  lap('有効化');
 
  // ================= 3. 再読込：状態の読取だけ（許可・登録・購読は呼ばない） =================
- m = sim.log.length; await page.reload(); await page.waitForSelector('#notification-event'); await waitBinding('登録済み'); s = since(m);
+ m = sim.log.length; await page.reload(); await page.waitForSelector('#push-device #enable-push'); await waitBinding('登録済み'); s = since(m);
  check(JSON.stringify(s) === JSON.stringify(['GET /api/ui/push/config', 'getRegistration', 'getSubscription', 'POST /api/ui/push/current/status']) && SECRET.every(n => count(s, n) === 0), '再読込の読取は 設定→getRegistration→getSubscription→status だけ（許可要求・SW登録・購読の生成は0）');
 
  // ================= 4. 解除（unregister→unsubscribe） =================
@@ -172,7 +171,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  await page.click('#enable-push'); await waitBinding('登録済み');
  const old = sim.sub; check(old.key === vapidKey && rows().length === 1, '（前提）現在の鍵で購読・登録済み');
  const k2 = synthVapid();
- await restart({ SEM_PUSH_VAPID_PUBLIC_KEY: k2 }); await page.reload(); await page.waitForSelector('#notification-event'); await waitBinding('登録済み');
+ await restart({ SEM_PUSH_VAPID_PUBLIC_KEY: k2 }); await page.reload(); await page.waitForSelector('#push-device #enable-push'); await waitBinding('登録済み');
  m = sim.log.length; await page.click('#enable-push'); await waitMessage('有効にしました'); await waitBinding('登録済み'); s = since(m);
  check(inOrder(s, 'requestPermission', 'register', 'getSubscription', 'POST /api/ui/push/current/release', 'unsubscribe', 'subscribe', 'POST /api/ui/push/current') && count(s, 'subscribe') === 1, 'applicationServerKeyが既存購読と違うときは 古い購読のrelease→unsubscribe→新しい鍵でsubscribe→登録');
  db = rows();
@@ -180,9 +179,9 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  lap('鍵の更新');
 
  // ================= 6. 許可の状態：拒否・未選択・クリックでの拒否 =================
- await setFlags({ perm: 'denied' }); m = sim.log.length; await page.reload(); await page.waitForSelector('#notification-event'); await entered();
+ await setFlags({ perm: 'denied' }); m = sim.log.length; await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered();
  check(await page.locator('#browser-notification-permission').textContent() === '拒否' && await page.locator('#enable-push').isDisabled() && !(await page.locator('#push-denied').isHidden()) && (await page.locator('#push-denied').textContent()).includes('ブラウザー／OSの設定') && count(since(m), 'requestPermission') === 0, '許可が拒否：有効化は押せず、ブラウザー設定での解除案内を表示（許可要求は0）');
- await setFlags({ perm: 'default' }); sim.choice = 'default'; await page.reload(); await page.waitForSelector('#notification-event'); await entered();
+ await setFlags({ perm: 'default' }); sim.choice = 'default'; await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered();
  check(await page.locator('#browser-notification-permission').textContent() === '未確認（未選択）' && !(await page.locator('#enable-push').isDisabled()), '未選択：押せる');
  m = sim.log.length; await page.click('#enable-push'); await waitMessage('許可が選ばれませんでした'); s = since(m);
  check(count(s, 'requestPermission') === 1 && count(s, 'register') === 0 && count(s, 'subscribe') === 0 && count(s, 'POST /api/ui/push/current') === 0, '許可が選ばれなかったとき（ダイアログを閉じた）はSW登録・購読・登録APIへ進まない');
@@ -192,18 +191,18 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  lap('許可の状態');
 
  // ================= 7. 非対応・設定なし =================
- await setFlags({ unsupported: true }); m = sim.log.length; await page.reload(); await page.waitForSelector('#notification-event'); await entered();
+ await setFlags({ unsupported: true }); m = sim.log.length; await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered();
  check(await bindingText() === '非対応' && await page.locator('#enable-push').isDisabled() && await page.locator('#disable-push').isDisabled() && (await messageText()).includes('対応していません') && since(m).length === 0, 'Push非対応：両方押せず案内を表示。Push API・Push系通信は0');
- await setFlags({}); await page.reload(); await page.waitForSelector('#notification-event'); await entered();
+ await setFlags({}); await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered();
  await page.route('**/api/ui/push/config', route => route.fulfill({ status: 503, body: '' }));
- await page.reload(); await page.waitForSelector('#notification-event'); await entered(); m = sim.log.length;
+ await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered(); m = sim.log.length;
  await page.click('#enable-push'); await waitMessage('結果を確認できませんでした'); await page.waitForFunction(() => !document.querySelector('#enable-push').disabled); s = since(m);
  check(count(s, 'requestPermission') === 0 && count(s, 'register') === 0 && count(s, 'subscribe') === 0 && !(await page.locator('#enable-push').isDisabled()), '設定の取得に失敗（503）：許可要求へ進まず、固定語で案内して再実行できる');
  await page.unroute('**/api/ui/push/config');
  lap('非対応・設定取得失敗');
 
  // ================= 8. 結果不明（通信断・503）：購読を残して再実行でき、二重にならない =================
- await page.reload(); await page.waitForSelector('#notification-event'); await entered();
+ await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered();
  await page.click('#disable-push'); await waitBinding('未登録'); check(rows().length === 0 && sim.sub === null, '（前提）解除して購読なし');
  await page.route('**/api/ui/push/current', route => route.request().method() === 'POST' ? route.abort() : route.continue());
  await page.click('#enable-push'); await waitMessage('結果を確認できませんでした'); await waitBinding('未登録（このブラウザーに購読が残っています）');
@@ -221,7 +220,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  sql.prepare('UPDATE PushDevices SET UserId = ?').run(OTHER); // 同じendpoint（kept）の行は別の合成利用者のもの
  const ownerRow = rows()[0];
  sim.sub = null; sim.fixedEndpoint = kept.endpoint; // 同じendpointで鍵だけ違う購読
- await page.reload(); await page.waitForSelector('#notification-event'); await entered();
+ await page.reload(); await page.waitForSelector('#push-device #enable-push'); await entered();
  m = sim.log.length; const st0 = statuses.length; await page.click('#enable-push'); await waitMessage(BINDING); s = since(m);
  check(statuses.slice(st0).some(x => x.e === 'POST /api/ui/push/current' && x.status === 409) && (await messageText()) === BINDING, 'endpointだけが一致する登録は409で、画面は固定語（endpoint・鍵を表示しない）');
  db = rows(); check(db.length === 1 && db[0].UserId === OTHER && db[0].Endpoint === ownerRow.Endpoint && db[0].P256dh === ownerRow.P256dh && db[0].Auth === ownerRow.Auth && sim.sub === null, '他人の行は不変（移管されない）・拒否された購読はブラウザーから外す');
@@ -304,10 +303,10 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   check((await currentRow().textContent()).includes('Chrome・Edge・Android など') && /\d{4}\/\d{2}\/\d{2}/.test(await currentRow().textContent()) && (await activeOther().textContent()).includes('登録：不明') && (await inactiveRow().textContent()).includes('通知は届きません'), 'ブラウザーの種類の固定語・登録日時（記録が無ければ「不明」）・ログイン終了の行は通知が届かない旨');
   check(!(await currentRow().locator('[data-push-test]').isDisabled()) && !(await activeOther().locator('[data-push-test]').isDisabled()) && await inactiveRow().locator('[data-push-test]').isDisabled(), 'テストボタンは有効な端末の行だけ押せる（ログイン終了の行は押せない）');
   await residual('一覧表示後'); await idLeak('一覧表示後');
-  // ログイン後の画面の自動再取得は /api/ui/notifications を読む（公開側の /api/ui/events/public/notifications ではない）。
-  let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/notifications') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
+  // マイアカウントの自動再取得は、本人のプロフィール（/api/ui/profiles/{本人}）とアカウント（/api/ui/account）を読み直す。端末の通知の区画は描き直さない。
+  let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/profiles/synthetic-user') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
   g = listCalls(); await page.waitForTimeout(8600); page.off('request', onReq);
-  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（通知の読取は増える）で端末一覧は読み直さない');
+  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（プロフィールの読取は増える）で端末一覧は読み直さない');
   check(count(since(m), 'update') === 0 && count(since(m), 'unsubscribe') === 0 && devPosts('test').length === 0 && sent.length === 0, '一覧を見ただけでは Service Worker の更新確認・テスト送信・購読の解除をしない');
   lap('端末一覧');
 
@@ -374,7 +373,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
   // ---- 解除（個別・確認つき）----
   other();
-  await page.reload(); await page.waitForSelector('#notification-event'); await waitItems(3);
+  await page.reload(); await page.waitForSelector('#push-device #enable-push'); await waitItems(3);
   check(await page.locator('[data-push-remove-confirm]').count() === 0 && devPosts('remove').length === 0, '（前提）解除は押すだけでは実行されない');
   await activeOther().locator('[data-push-remove]').click();
   check(await page.locator('[data-push-remove-confirm]').count() === 1 && (await activeOther().textContent()).includes('よろしいですか') && devPosts('remove').length === 0 && dialogs === 0, '「解除」は同じ行に確認（解除する／やめる）を出すだけ。通信なし・ブラウザー標準のダイアログなし');
@@ -389,7 +388,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   check(JSON.stringify(Object.keys(JSON.parse(devPosts('remove').pop().body))) === '["id"]' && rows().length === 2 && count(since(m), 'unsubscribe') === 0, '別の端末の解除：{id} だけを送り、DBから消える。このブラウザーの購読は外さない');
   // 一括（ほかの端末）
   other(); other();
-  await page.reload(); await page.waitForSelector('#notification-event'); await waitItems(4);
+  await page.reload(); await page.waitForSelector('#push-device #enable-push'); await waitItems(4);
   await page.click('#push-remove-others');
   check((await page.locator('#push-others-confirm').textContent()).includes('3件の端末') && devPosts('remove-others').length === 0, '「ほかの端末をすべて解除」は件数つきの確認を出すだけ');
   await page.locator('[data-push-remove-others-cancel]').click(); check(devPosts('remove-others').length === 0 && rows().length === 4, '「やめる」では何も送らない');
@@ -411,7 +410,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   check((await page.locator('#push-devices-status').textContent()).includes('読み込めませんでした') && await items().count() === 0, '一覧の形が不正（id が不正）：表示せず固定語');
   await page.unroute('**/api/ui/push/devices');
   await page.route('**/api/ui/push/devices', route => route.request().method() === 'GET' ? route.fulfill({ status: 401, body: '' }) : route.continue());
-  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/notifications/manage'); await page.waitForSelector('#login-form');
+  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/account'); await page.waitForSelector('#login-form');
   check((await page.locator('#auth-status').textContent()).includes('セッションが終了') && await page.locator('#push-devices').count() === 0, '一覧の読取が401：ログイン画面へ戻る');
   await page.unroute('**/api/ui/push/devices'); await login();
   await residual('端末管理後'); await idLeak('端末管理後');
@@ -422,7 +421,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
  // ================= 14. 設定が無い・不正な環境：有効にできない（許可要求へ進まない） =================
  for (const [label, value] of [['VAPID公開鍵が未設定', ''], ['VAPID公開鍵が不正（P-256の点ではない）', 'AAAA']]) {
-  await restart({ SEM_PUSH_VAPID_PUBLIC_KEY: value }); await page.reload(); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.waitForTimeout(400); m = sim.log.length; await page.goto(base + '/#/notifications/manage'); await page.waitForSelector('#notification-event'); await entered();
+  await restart({ SEM_PUSH_VAPID_PUBLIC_KEY: value }); await page.reload(); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.waitForTimeout(400); m = sim.log.length; await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered();
   check(await page.locator('#enable-push').isDisabled() && (await messageText()).includes('設定が完了していない') && count(since(m), 'requestPermission') === 0 && count(since(m), 'subscribe') === 0, label + '：有効化は押せず、固定語で案内（許可要求は0）');
  }
  check(!(await page.locator('#app').textContent()).includes(vapidKey) && !logs.some(l => [...seen].some(x => l.includes(x))), '設定が無くても鍵・購読値を画面・consoleへ出さない');
