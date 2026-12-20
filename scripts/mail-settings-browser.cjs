@@ -196,7 +196,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.locator('#menu').click();
    await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer > a[data-management-menu]')].some(a => a.textContent === 'メール送信設定'));
    const labels = await admin.page.locator('#header-drawer > a[data-management-menu]').allTextContents();
-   check(labels.indexOf('メール送信設定') === labels.indexOf('サービス管理') + 1 && labels.filter(t => t === 'メール送信設定').length === 1, `全体管理者のメニューにサービス管理の直後へ項が1つ出る ${width}px ${scheme}`);
+   check(labels.indexOf('ユーザー一覧') === labels.indexOf('サービス管理') + 1 && labels.indexOf('メール送信設定') === labels.indexOf('ユーザー一覧') + 1 && labels.filter(t => t === 'メール送信設定').length === 1, `全体管理者のメニューにサービス管理の直後へ項が1つ出る ${width}px ${scheme}`);
    const inside = await admin.page.evaluate(() => { const r = document.querySelector('#header-drawer a[href="#/admin/mail"]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
    check(inside, `項が画面内に収まり横スクロールしない ${width}px ${scheme}`);
    await admin.page.locator('#header-drawer a[href="#/admin/mail"]').click();
