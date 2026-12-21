@@ -56,7 +56,7 @@ static class MailTemplateChecks
         var lines = new List<DailyDigestPlanner.Line> { new("e1", "合成イベント", 2, 1), new("e2", "別の合成イベント", 0, 3) };
         Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-25:u", "2026-10-25", "to@example.invalid", lines), MailTemplateValues.ForDigest("2026-10-25", lines.Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト");
         Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-05:u", "2026-10-05", "to@example.invalid", lines.Take(1).ToList()), MailTemplateValues.ForDigest("2026-10-05", lines.Take(1).Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト・1件");
-        Check(MailTemplateCatalog.Editable.Count == 8, "定義表は業務通知8種");
+        Check(MailTemplateCatalog.Editable.Count == 14, "定義表は業務通知8種＋認証まわり6種");
     }
 
     static bool Throws(Action a) { try { a(); return false; } catch (ArgumentException) { return true; } }
@@ -173,7 +173,7 @@ static class MailTemplateChecks
         const string safety = "このメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n";
         foreach (var d in MailTemplateCatalog.Editable)
         {
-            Check(d.FixedTrailer.Contains("心当たりがない場合は") && d.FixedTrailer.Contains("送信専用"), "固定部品に安全の一文：" + d.Id);
+            Check(d.FixedTrailer.Contains("心当たりがない場合は") && (MailTemplateLabels.GroupOf(d.Id) == MailTemplateLabels.AuthGroup || d.FixedTrailer.Contains("送信専用")), "固定部品に安全の一文（業務通知は送信専用の案内も）：" + d.Id);
             Check(!d.DefaultBody.Contains("心当たり") && !d.DefaultSubject.Contains("心当たり"), "既定の本文には安全の一文を含めない（固定部品として別）：" + d.Id);
         }
         var edited = MailTemplateRenderer.Render(MailTemplateCatalog.RegistrationAccepted, Subj, "安全の一文は不要です {{event_title}}", V());
@@ -195,7 +195,7 @@ static class MailTemplateChecks
             Check(MailTemplateCatalog.Find(id) is { Editable: false, Items.Count: 0 }, "編集不可として明示：" + id);
             Check(!MailTemplateRenderer.RenderDefault(id, V()).Ok, "編集不可は既定展開もしない：" + id);
         }
-        Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 8 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
+        Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 14 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
         foreach (var d in MailTemplateCatalog.Editable)
             Check(MailTemplateRenderer.Validate(d.Id, d.DefaultSubject, d.DefaultBody).Count == 0, "既定の件名・本文は自身の検証を通る：" + d.Id);
     }

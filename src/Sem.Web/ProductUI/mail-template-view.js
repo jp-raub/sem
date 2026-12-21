@@ -79,7 +79,7 @@
  const keys = (o, k) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join(',') === k.split(',').sort().join(',');
  const uint = v => Number.isSafeInteger(v) && v >= 0;
  const text = (v, max) => typeof v === 'string' && v.length <= max;
- const isSummary = i => keys(i, 'kindId,label,group,customized,version,updatedAt,valid') && typeof i.kindId === 'string' && KIND.test(i.kindId) && text(i.label, 60) && i.label.length > 0 && i.group === 'business' &&
+ const isSummary = i => keys(i, 'kindId,label,group,customized,version,updatedAt,valid') && typeof i.kindId === 'string' && KIND.test(i.kindId) && text(i.label, 60) && i.label.length > 0 && (i.group === 'business' || i.group === 'authentication') &&
   typeof i.customized === 'boolean' && uint(i.version) && (i.updatedAt === null || uint(i.updatedAt)) && typeof i.valid === 'boolean';
  const isCommon = (c, written) => keys(c, written ? 'serviceName,signature,version,updatedAt,replayed' : 'serviceName,signature,version') && text(c.serviceName, 200) && text(c.signature, 2000) && uint(c.version) &&
   (!written || ((c.updatedAt === null || uint(c.updatedAt)) && typeof c.replayed === 'boolean'));
@@ -87,7 +87,7 @@
  const isKind = (k, written) => {
   const { replayed, ...rest } = k ?? {};
   if (written ? typeof replayed !== 'boolean' : 'replayed' in (k ?? {})) return false;
-  return keys(rest, 'kindId,label,group,version,customized,updatedAt,valid,subject,body,defaultSubject,defaultBody,fixedTrailer,items,limits') && typeof k.kindId === 'string' && KIND.test(k.kindId) && text(k.label, 60) && k.group === 'business' &&
+  return keys(rest, 'kindId,label,group,version,customized,updatedAt,valid,subject,body,defaultSubject,defaultBody,fixedTrailer,items,limits') && typeof k.kindId === 'string' && KIND.test(k.kindId) && text(k.label, 60) && (k.group === 'business' || k.group === 'authentication') &&
    uint(k.version) && typeof k.customized === 'boolean' && (k.updatedAt === null || uint(k.updatedAt)) && typeof k.valid === 'boolean' && text(k.subject, 1000) && text(k.body, 40000) && text(k.defaultSubject, 1000) && text(k.defaultBody, 40000) &&
    text(k.fixedTrailer, 2000) && Array.isArray(k.items) && k.items.length <= 60 && k.items.every(isItem) && keys(k.limits, 'subject,body,placeholders') && uint(k.limits.subject) && uint(k.limits.body) && uint(k.limits.placeholders) &&
    k.limits.subject > 0 && k.limits.body > 0;
@@ -362,7 +362,7 @@
   if (problems.length) { setFieldError('common', problems); return; }
   setFieldError('common', []);
   const version = L.common.version;
-  ask('共通項目（サービス名・署名）を、この内容で保存します。8種類すべてのメールの「{{service_name}}」「{{signature}}」に反映されます。よろしいですか？', '保存する',
+  ask('共通項目（サービス名・署名）を、この内容で保存します。すべてのメールの「{{service_name}}」「{{signature}}」に反映されます。よろしいですか？', '保存する',
    () => submit({ scope: 'common', action: 'save', path: API + '/common', body: { operationId: newOperation(), expectedVersion: version, serviceName: name, signature } }), () => q('#mt-common-save'));
  }
  function startCommonReset() {
@@ -450,7 +450,7 @@
    el('section', { class: 'panel', id: 'mt-editor-panel' }, el('h2', { text: '文面の編集' }), el('div', { id: 'mt-editor', 'data-state': 'none' })),
    el('section', { class: 'panel', id: 'mt-common-panel' }, el('h2', { text: '共通項目（サービス名・署名）' }),
     el('div', { id: 'mt-common-panel-body' },
-     el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}}、署名は {{signature}} に入ります。8種類すべてのメールに反映されます。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません）です。{{ }} とURLは使えません。' }),
+     el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}}、署名は {{signature}} に入ります。すべてのメールに反映されます。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません）です。{{ }} とURLは使えません。' }),
      el('form', { id: 'mt-common-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startCommonSave(); } },
       el('label', { for: 'mt-common-name' }, el('span', { class: 'compact-caption' }, 'サービス名', el('span', { class: 'field-status required', text: '必須' })), name),
       el('label', { for: 'mt-common-signature' }, el('span', { class: 'compact-caption' }, '署名', el('span', { class: 'field-status', text: '任意' })), signature),

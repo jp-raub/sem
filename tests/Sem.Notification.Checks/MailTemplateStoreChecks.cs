@@ -28,6 +28,7 @@ static class MailTemplateStoreChecks
         await UnreadableAsync();
         await WorkerAsync();
         PureCommon();
+        await AuthKindsAsync();
     }
 
     static Task PutTemplate(Env e, string kind, string? subject, string? body, bool ignoreChecks = false) => PutRaw(e, "INSERT OR REPLACE INTO \"MailTemplates\" (\"KindId\",\"SubjectTemplate\",\"BodyTemplate\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES ({0},{1},{2},1,0,{3})", ignoreChecks, kind, subject!, body!, e.Admin.Id);
@@ -249,6 +250,50 @@ static class MailTemplateStoreChecks
     }
 
     // 共通項目の正規化（純粋）。
+    // 認証まわりの通知6種（T30 ⑤）：現行の直書き文面（各サービスの文面をここへ写した期待値）と、行なし・既定値の設定行・NULL行で1文字も違わない。編集・共通項目・壊れた行・読めない表は業務通知と同じ経路。
+    static readonly (string Kind, string Subject, string Body, Dictionary<string, string> Values)[] AuthLegacy =
+    [
+        (MailTemplateCatalog.JoinNotice, "SEM 登録済みのメールアドレスで登録が試みられました",
+            "このメールアドレスは SEM にすでに登録されています。\n\n登録のお手続きが試みられましたが、新しいアカウントは作成していません。ご自身の操作であれば、次のアドレスからパスキーでログインしてください。\nhttps://sem.example.invalid/\n\n心当たりがない場合は、何もする必要はありません。\n",
+            new() { ["site_url"] = "https://sem.example.invalid/" }),
+        (MailTemplateCatalog.PasskeyAdded, "SEM パスキーが追加されました", "SEM のアカウントにパスキーが追加されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n", []),
+        (MailTemplateCatalog.PasskeyDeleted, "SEM パスキーが削除されました", "SEM のアカウントからパスキーが削除されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n", []),
+        (MailTemplateCatalog.EmailChangeUnavailable, "SEM メールアドレス変更について", "SEM のアカウントのメールアドレスをこのアドレスへ変更する操作が行われましたが、このアドレスへは変更できません。\n\n心当たりがない場合は、このメールを破棄してください。\n", []),
+        (MailTemplateCatalog.EmailChanged, "SEM メールアドレスが変更されました", "SEM のアカウントのメールアドレスが変更されました。以後、ログインには新しいメールアドレスを使用してください。\n\n心当たりがない場合は、管理者へ連絡してください。\n", []),
+        (MailTemplateCatalog.RecoveryCompleted, "SEM パスキーの復旧が完了しました", "SEM のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n\n心当たりがない場合は、すぐに管理者へ連絡してください。\n", []),
+    ];
+
+    static async Task<(string Subject, string Body)> AuthComposeAsync(Env e, string kind, Dictionary<string, string> values, string legacySubject, string legacyBody)
+        => await e.Db(d => new AuthMailTemplates(d).ComposeAsync(kind, values, () => (legacySubject, legacyBody), CancellationToken.None));
+
+    static async Task AuthKindsAsync()
+    {
+        await using var e = await Env.StartAsync();
+        async Task AllSame(string when) { foreach (var (k, s, b, v) in AuthLegacy) { var r = await AuthComposeAsync(e, k, v, "L件名", "L本文"); Check(r.Subject == s && r.Body == b, when + "：現行の文面とバイト一致：" + k); } }
+        await AllSame("行なし");
+        foreach (var (k, _, _, _) in AuthLegacy) await PutTemplate(e, k, null, null);
+        await AllSame("件名・本文NULL");
+        await PutSettings(e, "SEM", "");
+        await AllSame("設定行が既定値");
+        // 編集文面・共通項目・安全の一文（種類ごとの固定部品）
+        await PutSettings(e, "合成バンド", "運営事務局");
+        await PutTemplate(e, MailTemplateCatalog.PasskeyAdded, "【{{service_name}}】鍵を追加しました", "追加しました。{{signature}}");
+        var edited = await AuthComposeAsync(e, MailTemplateCatalog.PasskeyAdded, [], "L件名", "L本文");
+        Check(edited.Subject == "【合成バンド】鍵を追加しました" && edited.Body == "追加しました。\n運営事務局\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n", "編集文面・共通項目が入り、固定の安全の一文が末尾に付く");
+        var other = await AuthComposeAsync(e, MailTemplateCatalog.PasskeyDeleted, [], "L件名", "L本文");
+        Check(other.Subject == "合成バンド パスキーが削除されました" && other.Body.StartsWith("合成バンド のアカウントから") && other.Body.Contains("\n運営事務局\n"), "編集していない種類も共通項目（サービス名・署名）が入る");
+        // 登録済み通知のURLは「値」として入る（テンプレートの記述には書けない）
+        var notice = await AuthComposeAsync(e, MailTemplateCatalog.JoinNotice, AuthLegacy[0].Values, "L件名", "L本文");
+        Check(notice.Body.Contains("https://sem.example.invalid/\n"), "ログイン画面のアドレスは値として本文へ入る");
+        // 検証を通らない編集文面（必須でない項目の誤記・未知の項目）は既定へ落ちる
+        await PutTemplate(e, MailTemplateCatalog.EmailChanged, "件名 {{unknown_item}}", "本文");
+        var fallback = await AuthComposeAsync(e, MailTemplateCatalog.EmailChanged, [], "L件名", "L本文");
+        Check(fallback.Subject == "合成バンド メールアドレスが変更されました" && fallback.Body.Contains("変更されました。以後、ログインには"), "展開できない編集文面は既定の文面へ落ちる");
+        // 保存表に無い種類・編集不可は現行へ（既定でも展開しない）
+        var unknown = await AuthComposeAsync(e, "auth.unknown", [], "L件名", "L本文");
+        Check(unknown == ("L件名", "L本文"), "未知の種類は現行の直書きへ");
+    }
+
     static void PureCommon()
     {
         Check(MailTemplateCommon.From("合成", "署名").ServiceName == "合成" && MailTemplateCommon.From("  合成  ", "").ServiceName == "合成", "前後の空白は除く");

@@ -54,6 +54,7 @@ if (product is not null) {
     builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(product.Database)));
     builder.Services.AddSemNativeAuthentication(product.Authentication);
     builder.Services.AddSemMail(product.Mail);
+    builder.Services.AddSemAuthMailTemplates(); // 認証まわりの通知メールの文面（T30 ⑤）
     builder.Services.AddSemEventReads();
     builder.Services.AddSemProfileEdit();
     builder.Services.AddSemBackup(product, backup); // 保存先が明示されたときだけ、自動実行と手動の実行部を登録

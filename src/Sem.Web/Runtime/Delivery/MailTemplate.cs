@@ -126,11 +126,15 @@ public sealed record MailTemplateItem(bool SubjectOk, bool Required, bool Block 
 /// <summary>メール種類の定義。<c>Editable=false</c> は編集不可（コード固定の文言のまま。テンプレート機構を通さない）。<c>FixedTrailer</c>＝必須かつ文言変更不可の固定部品（安全の一文＋送信専用の案内）。</summary>
 public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html, IReadOnlyDictionary<string, MailTemplateItem> Items, string DefaultSubject, string DefaultBody, string FixedTrailer);
 
-/// <summary>メール種類の定義表（第1段＝業務通知8種。設計書の分類の編集不可5種は編集不可として明示）。認証・通知10種は次段で追加する。</summary>
+/// <summary>メール種類の定義表（業務通知8種＋認証まわりのリンクなし6種。設計書の分類の編集不可5種は編集不可として明示）。リンクつき4種は再認証つきの次段で追加する。</summary>
 public static class MailTemplateCatalog
 {
     public const string RegistrationAccepted = "registration.accepted", RegistrationReleased = "registration.released", ProxyRegister = "proxy.register", ProxyAnswers = "proxy.answers",
         DigestDaily = "digest.daily", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start";
+
+    /// <summary>認証まわりの通知（リンクなしの本人宛の知らせ）6種。リンクつき4種（join.verify・passkey.add.verify・email.change.verify・recovery.link）は再認証つきの次段で追加する。</summary>
+    public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
+        EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed";
 
     /// <summary>編集不可の5種（設計書2章。メール送信設定が未完・DBが空・ホスト運用者のCLIから送るため、DBのテンプレートに依存しない）。</summary>
     public static readonly IReadOnlyList<string> NonEditableKinds = ["setup.guide", "recovery.emergency", "setup.mailprobe", "mailsettings.verify", "mailsettings.verify.setup"];
@@ -153,6 +157,9 @@ public static class MailTemplateCatalog
     static Dictionary<string, MailTemplateItem> Items(params (string Name, MailTemplateItem Item)[] items) => items.ToDictionary(x => x.Name, x => x.Item, StringComparer.Ordinal);
 
     static readonly MailTemplateItem EventTitle = Line(subjectOk: true, required: true);
+
+    // 認証の知らせは「SEM（Session Event Manager）です。」の導入と送信専用の案内を持たない（現行の文面と同じ）。安全の一文は種類ごとの固定部品（先頭に空行）。
+    static MailTemplateDefinition Auth(string id, Dictionary<string, MailTemplateItem> extra, string subject, string body, string trailer) => Def(id, extra, subject, body, "\n" + trailer);
 
     static readonly IReadOnlyList<MailTemplateDefinition> Definitions =
     [
@@ -181,6 +188,31 @@ public static class MailTemplateCatalog
         Def(EventStart, Items(("event_title", EventTitle), ("part_title", Line(subjectOk: true, required: true)), ("at_label", Line()), ("at_when", Line(required: true))),
             "【{{service_name}}】演奏が始まりました：{{event_title}}",
             Intro + "あなたが通知を希望した曲・パートが始まりました。\n\nイベント：{{event_title}}\n曲・パート：{{part_title}}\n{{at_label}}{{at_when}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\nこの通知のメールは、{{service_name}} の通知設定でいつでもオフにできます。\n", Safety),
+        // 認証まわりの通知（T30 ⑤・リンクなし6種）。既定の件名・本文は現行の直書きと同一出力（サービス名が既定の「SEM」のとき）。
+        Auth(JoinNotice, Items(("site_url", Line())),
+            "{{service_name}} 登録済みのメールアドレスで登録が試みられました",
+            "このメールアドレスは {{service_name}} にすでに登録されています。\n\n登録のお手続きが試みられましたが、新しいアカウントは作成していません。ご自身の操作であれば、次のアドレスからパスキーでログインしてください。\n{{site_url}}\n",
+            "心当たりがない場合は、何もする必要はありません。\n"),
+        Auth(PasskeyAdded, Items(),
+            "{{service_name}} パスキーが追加されました",
+            "{{service_name}} のアカウントにパスキーが追加されました。\n",
+            "心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n"),
+        Auth(PasskeyDeleted, Items(),
+            "{{service_name}} パスキーが削除されました",
+            "{{service_name}} のアカウントからパスキーが削除されました。\n",
+            "心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n"),
+        Auth(EmailChangeUnavailable, Items(),
+            "{{service_name}} メールアドレス変更について",
+            "{{service_name}} のアカウントのメールアドレスをこのアドレスへ変更する操作が行われましたが、このアドレスへは変更できません。\n",
+            "心当たりがない場合は、このメールを破棄してください。\n"),
+        Auth(EmailChanged, Items(),
+            "{{service_name}} メールアドレスが変更されました",
+            "{{service_name}} のアカウントのメールアドレスが変更されました。以後、ログインには新しいメールアドレスを使用してください。\n",
+            "心当たりがない場合は、管理者へ連絡してください。\n"),
+        Auth(RecoveryCompleted, Items(),
+            "{{service_name}} パスキーの復旧が完了しました",
+            "{{service_name}} のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n",
+            "心当たりがない場合は、すぐに管理者へ連絡してください。\n"),
     ];
 
     /// <summary>編集可能な種類の定義表（編集不可の5種は載らない）。</summary>

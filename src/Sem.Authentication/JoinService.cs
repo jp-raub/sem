@@ -91,7 +91,8 @@ public sealed class JoinService(
     IOptions<JoinOptions> options,
     JoinNoticeThrottle throttle,
     ILogger<JoinService> logger,
-    ISemEmailSender? mail = null)
+    ISemEmailSender? mail = null,
+    IAuthMailTemplates? templates = null)
 {
     public const string EmailPurpose = "join-email:";
     public const string EnrollmentPurpose = "join-enroll:";
@@ -123,6 +124,7 @@ public sealed class JoinService(
             return JoinStartResult.InvalidInput;
 
         OutgoingEmail? outgoing = null;
+        string? noticeId = null; // 登録済みアドレス宛の通知は、コミット後に文面を作る（保存済みの編集文面を読むため）
         JoinStartResult result;
         try { result = await StartCoreAsync(); }
         catch (DbUpdateException) { return JoinStartResult.Accepted; } // 同時開始の一意制約競合など。何も作らず同一応答。
@@ -141,8 +143,7 @@ public sealed class JoinService(
                 // 登録済みのアドレス。何も作らず、本人宛に通知だけ送る（同一応答のため呼び出し側へは違いを出さない）。
                 var owner = candidates.First(u => u.Enabled && u.EmailConfirmed);
                 if (throttle.TryEnter(owner.Id, clock.GetUtcNow(), options.Value.NoticeInterval))
-                    outgoing = new OutgoingEmail(SemMessageId.For("join-notice", Guid.NewGuid().ToString("N")), email,
-                        "SEM 登録済みのメールアドレスで登録が試みられました", NoticeBody());
+                    noticeId = SemMessageId.For("join-notice", Guid.NewGuid().ToString("N"));
                 return (JoinStartResult.Accepted, false);
             }
 
@@ -184,6 +185,13 @@ public sealed class JoinService(
                 "SEM メールアドレスの確認", VerifyBody(settings.PublicOrigin + "/#/account/enrollment?token=" + token));
             return (JoinStartResult.Accepted, true);
         }, ct);
+
+        if (noticeId is not null && mail is not null)
+        {
+            var (subject, body) = await AuthMailComposer.ComposeAsync(templates, AuthMailKinds.JoinNotice,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["site_url"] = settings.PublicOrigin + "/" }, "SEM 登録済みのメールアドレスで登録が試みられました", NoticeBody(), ct);
+            outgoing = new OutgoingEmail(noticeId, email, subject, body);
+        }
 
         // 送信はコミット後。失敗しても登録途中の状態は取り消さない（利用者は時間をおいて再試行できる）。
         if (outgoing is not null && mail is not null)

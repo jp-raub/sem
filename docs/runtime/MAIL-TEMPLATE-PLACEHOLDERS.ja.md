@@ -264,3 +264,7 @@ CHECK 制約：`Kind` は許可リストの値、長さ上限、`RowVersion >= 1
 - `src/Sem.Hosting/HostOperator.cs`、`HostOperator.Emergency.cs`、`FirstSetupStartup.cs`（grepのみ）
 - `docs/runtime/MAIL.ja.md`、`docs/runtime/NOTIFICATION-INVENTORY.ja.md`
 - 読まなかったもの：`*.Designer.cs`、`ApplicationDbContextModelSnapshot.cs`、`wwwroot/qa/`、`wwwroot/*.md`、Notion台帳（本案の前提は依頼文の要約に依拠。**Notion側の方針案との差異は未確認**）。
+
+## 付記（T30 ⑤ 段階A）
+
+認証・通知10種のうち、リンクなしの6種（`join.notice`・`passkey.added`・`passkey.deleted`・`email.change.unavailable`・`email.changed`・`recovery.completed`）を実装した。詳細は `MAIL-TEMPLATE-STORAGE-DESIGN.ja.md` の付記B。リンクつき4種は段階Bで再認証とあわせて足す。

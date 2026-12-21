@@ -81,7 +81,7 @@ public static class MailTemplateEditEndpoints
         var limits = new { subject = MailTemplateRenderer.SubjectTemplateMax, body = MailTemplateRenderer.BodyTemplateMax, placeholders = MailTemplateRenderer.PlaceholderMax };
         var body = new Dictionary<string, object?>
         {
-            ["kindId"] = v.Definition.Id, ["label"] = MailTemplateLabels.Kind(v.Definition.Id), ["group"] = MailTemplateLabels.Group, ["version"] = v.Version, ["customized"] = v.Customized,
+            ["kindId"] = v.Definition.Id, ["label"] = MailTemplateLabels.Kind(v.Definition.Id), ["group"] = MailTemplateLabels.GroupOf(v.Definition.Id), ["version"] = v.Version, ["customized"] = v.Customized,
             ["updatedAt"] = v.UpdatedAt, ["valid"] = v.Valid, ["subject"] = v.Subject, ["body"] = v.Body, ["defaultSubject"] = v.Definition.DefaultSubject, ["defaultBody"] = v.Definition.DefaultBody,
             ["fixedTrailer"] = v.Definition.FixedTrailer, ["items"] = items, ["limits"] = limits
         };
@@ -104,7 +104,7 @@ public static class MailTemplateEditEndpoints
         if (session is null) return;
         var r = await service.ListAsync(session, c.RequestAborted);
         if (await Reject(c, r.Status)) return;
-        var items = r.View!.Items.Select(v => new { kindId = v.Definition.Id, label = MailTemplateLabels.Kind(v.Definition.Id), group = MailTemplateLabels.Group, customized = v.Customized, version = v.Version, updatedAt = v.UpdatedAt, valid = v.Valid }).ToArray();
+        var items = r.View!.Items.Select(v => new { kindId = v.Definition.Id, label = MailTemplateLabels.Kind(v.Definition.Id), group = MailTemplateLabels.GroupOf(v.Definition.Id), customized = v.Customized, version = v.Version, updatedAt = v.UpdatedAt, valid = v.Valid }).ToArray();
         await c.Response.WriteAsJsonAsync(new { items, common = Common(r.View.Common) }, c.RequestAborted);
     }
 
