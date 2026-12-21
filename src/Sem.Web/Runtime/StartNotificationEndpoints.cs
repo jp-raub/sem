@@ -19,12 +19,62 @@ public static class StartNotificationEndpoints
     const string NotFound = "通知の対象が見つかりません。";
     const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
 
-    public static void MapSemStartNotifications(this WebApplication app) =>
+    public static void MapSemStartNotifications(this WebApplication app)
+    {
         app.MapPost("/api/ui/events/{id}/notifications/starts/{rowId}", async (HttpContext c, string id, string rowId, StartNotificationService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         {
             try { await Save(c, id, rowId, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        // 一括設定（T66）：本文は {"mode":"All"|"Mine"} だけ。各曲の設定をその場で書き換える（状態は保存しない）。
+        app.MapPost("/api/ui/events/{id}/notifications/starts", async (HttpContext c, string id, StartNotificationService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await SaveBulk(c, id, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+    }
+
+    static bool TryParseMode(JsonElement root, out string mode)
+    {
+        mode = "";
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        var properties = root.EnumerateObject().ToArray();
+        if (properties.Length != 1 || properties[0].Name != "mode" || properties[0].Value.ValueKind != JsonValueKind.String) return false;
+        var v = properties[0].Value.GetString();
+        if (v is not (StartNotificationService.ModeAll or StartNotificationService.ModeMine)) return false;
+        mode = v;
+        return true;
+    }
+
+    static async Task SaveBulk(HttpContext c, string id, StartNotificationService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        JsonDocument? document;
+        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, BodyLimit, static (_, _) => { }); }
+        catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException)
+        {
+            await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput);
+            return;
+        }
+        if (document is null) return;
+        using (document)
+        {
+            var session = await ProfileEditEndpoints.Session(c);
+            if (session is null) return;
+            if (!UserAllowed(c, session)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+            if (!TryParseMode(document.RootElement, out var mode)) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
+            if (id.Length is < 1 or > StartNotificationService.EventIdMax) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+            var r = await service.SaveBulkAsync(session, id, mode, c.RequestAborted);
+            switch (r.Status)
+            {
+                case StartPreferenceStatus.Ok: await c.Response.WriteAsJsonAsync(new { mode, parts = r.Parts!.Select(p => new { id = p.Key, enabled = p.Value }) }, c.RequestAborted); break;
+                case StartPreferenceStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
+                case StartPreferenceStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); break;
+                default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
+            }
+        }
+    }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 

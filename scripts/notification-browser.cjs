@@ -100,6 +100,24 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.route(START_URL,route=>route.fulfill({status:401,body:''}));await box.click();await page.waitForSelector('#login-form');check(await page.locator('#notification-event,[data-notification-part]').count()===0,'保存の401でログインへ戻り、私有設定を残さない');await page.unroute(START_URL);
  page.off('request',startWatch);await page.reload();await page.waitForSelector('#notification-event');
  check(writes.length===startPosts.length&&writes.every(m=>m==='POST')&&JSON.stringify(await(await context.request.get(base+'/api/ui/events/public/notifications')).json())===before,'非GETは本人の開始通知POSTだけ（ON・OFF・失敗の試行分。実保存は2回）・保存値は最終的に元と同じ');context.off('request',watch);
+
+ // 一括ボタン（T66）：「全曲」「自分が演奏者」は押した時点で各曲の設定を書き換える（ボタン自体は状態を持たない）。「個別に指定」は何も送らない。送信は POST …/notifications/starts {mode} だけ。
+ console.log('通知管理: 開始通知の一括ボタン');
+ await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-event');await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
+ const bulkPosts=[],bulkWatch=r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/ui/events/public/notifications/starts')bulkPosts.push(r.postData());};page.on('request',bulkWatch);
+ const serverParts=async()=>(await(await context.request.get(base+'/api/ui/events/public/notifications')).json()).selected.parts;
+ const uiMatches=async sp=>{for(const p of sp){if(await page.locator('[data-notification-part="'+p.id+'"] input').isChecked()!==p.enabled)return false;}return true;};
+ check(await page.locator('#start-bulk button').count()===3&&(await page.locator('#start-bulk').textContent()).replace(/\s/g,'')==='全曲自分が演奏者個別に指定','一括の3ボタン（全曲・自分が演奏者・個別に指定）を出す');
+ await page.locator('[data-start-bulk-mode="Individual"]').click();
+ {const t=await page.locator('#start-notification-message').textContent();check(bulkPosts.length===0&&/曲ごとのチェック/.test(t),'「個別に指定」は何も送らず、曲ごとのチェックで指定する案内を出す。実際：'+bulkPosts.length+'/'+t);}
+ await page.locator('[data-start-bulk-mode="All"]').click();await page.waitForFunction(()=>/全曲の開始通知をONにしました/.test(document.querySelector('#start-notification-message')?.textContent||''));
+ {const sp=await serverParts();check(bulkPosts.length===1&&bulkPosts[0]==='{"mode":"All"}'&&sp.filter(p=>p.kind==='Song').length>0&&sp.filter(p=>p.kind==='Song').every(p=>p.enabled)&&await uiMatches(sp),'「全曲」：本文は {mode:"All"} だけ・全曲がONになり、画面とサーバーの値が一致');}
+ await page.locator('[data-start-bulk-mode="Mine"]').click();await page.waitForFunction(()=>/あなたが演奏者の曲だけONにし/.test(document.querySelector('#start-notification-message')?.textContent||''));
+ const keep=await serverParts();check(bulkPosts.length===2&&bulkPosts[1]==='{"mode":"Mine"}'&&await uiMatches(keep),'「自分が演奏者」：本文は {mode:"Mine"} だけ・画面とサーバーの値が一致');
+ {await page.route('**/api/ui/events/public/notifications/starts',route=>route.fulfill({status:500,contentType:'application/json',body:'{"error":"x"}'}));
+  await page.locator('[data-start-bulk-mode="All"]').click();await page.waitForFunction(()=>/保存できませんでした/.test(document.querySelector('#start-notification-message')?.textContent||''));
+  check(await uiMatches(keep)&&await page.locator('#start-bulk button:disabled').count()===0,'一括が失敗（500）のときは表示を変えず、案内を出し、ボタンを再び押せる');await page.unroute('**/api/ui/events/public/notifications/starts');}
+ page.off('request',bulkWatch);
  // 管理ルール（WP25 PR⑦）：開催通知・準備通知のON/OFF。保存は POST …/notifications/rules/{opening|preparation} {enabled,expectedVersion} だけ。保存と配信は別（配信は次PR）。
  console.log('通知管理: 管理ルール（開催通知・準備通知）の保存');
  const ruleWrites=[],ruleGets=[],ruleWatch=r=>{const u=new URL(r.url());if(u.origin!==base)return;if(!['GET','HEAD','OPTIONS'].includes(r.method()))ruleWrites.push(r.method()+' '+u.pathname+' '+r.postData());else if(u.pathname.includes('/notifications/rules'))ruleGets.push(u.pathname);};
