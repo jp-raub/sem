@@ -284,10 +284,11 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   const devMsg = () => page.locator('#push-devices-message');
   const waitDevMsg = t => page.waitForFunction(x => (document.querySelector('#push-devices-message')?.textContent || '').includes(x), t);
   const idLeak = async label => { const html = await page.evaluate(() => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })); const hit = rows().map(r => r.Id).find(i => html.includes(i)); check(!hit, label + '：端末Idがdom・属性・URL・storageに出ない'); };
-  const replies = []; const sent = []; let delay = 0, onGone = null;
+  const replies = []; const sent = []; let delay = 0, onGone = null, gate = null; // gate：応答を検査側が解放するまで保留する（時間待ちではなく順序で「送信中」を固定し、負荷で窓が閉じるflakyを避ける）
   await page.route('**/api/ui/push/devices/test', async route => {
    const b = JSON.parse(route.request().postData()); sent.push(b); sim.log.push('POST test');
    if (delay) await sleep(delay);
+   if (gate) await gate.promise;
    const r = replies.shift();
    if (r === 'abort') return route.abort();
    if (r.deleteId) { try { const d = sql.prepare('DELETE FROM PushDevices WHERE Id = ?').run(r.deleteId); console.log('診断(13b) gone：検査側の削除 changes=' + d.changes); } catch (e) { console.log('診断(13b) gone：検査側の削除が失敗 ' + String(e && e.code) + ' ' + String(e && e.message).slice(0, 120)); throw e; } }
@@ -353,10 +354,11 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   await until(() => listCalls() > g, '409後の一覧');
   check(await activeOther().locator('[data-push-test]').isEnabled(), '409 inactive の固定語を出し、一覧を読み直す（この行の状態は一覧の値に従う）');
   // 押している間は無効・連打しても1回だけ
-  delay = 700; const n0 = sent.length; replies.push({ status: 200, body: { result: 'accepted' } });
+  const n0 = sent.length; replies.push({ status: 200, body: { result: 'accepted' } });
+  let release; gate = { promise: new Promise(r => { release = r; }) };
   await activeOther().locator('[data-push-test]').dblclick({ force: true }).catch(() => {});
-  check(await activeOther().locator('[data-push-test]').isDisabled(), '送信中はボタンが無効');
-  await waitRowMsg(activeOther(), '送信を受け付けました'); delay = 0;
+  try { check(await activeOther().locator('[data-push-test]').isDisabled(), '送信中はボタンが無効'); } finally { gate = null; release(); }
+  await waitRowMsg(activeOther(), '送信を受け付けました');
   check(sent.length === n0 + 1, '連打しても同じ行へは1回だけ送る');
   // gone：一覧から消える
   replies.push({ status: 200, body: { result: 'gone' }, deleteId: o1 }); await press(activeOther()); await waitItems(2);
