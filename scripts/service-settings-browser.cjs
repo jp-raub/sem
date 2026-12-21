@@ -550,8 +550,10 @@ async function manualPushSection(c) {
   await page.emulateMedia({ colorScheme: 'light' });
  }
  const same = async (label, act, fragment, unknown, mid) => {
+  // 応答の計画は最初のクリックより前に積む。結果不明の再送（「保存結果を確認する」）はクリックの直後にPOSTが飛ぶため、後で積むと計画なしで実サーバーへ通って保存が成功し、待ちが時間切れになる（負荷が高いCIで落ちた原因）。
+  const n = posts.length; postPlan.push(act);
   await commitBtn().click(); if (!unknown || !(await commitBtn().textContent()).includes('確認する')) await page.waitForSelector('#manual-push-confirm');
-  const n = posts.length; postPlan.push(act); if (await page.locator('#manual-push-confirm-ok').count()) await page.locator('#manual-push-confirm-ok').click(); await waitStatus(fragment);
+  if (await page.locator('#manual-push-confirm-ok').count()) await page.locator('#manual-push-confirm-ok').click(); await waitStatus(fragment);
   const ok = posts.length === n + 1 && rowText() === '{"Enabled":0,"Epoch":5}' && (await box().isChecked()) && (unknown ? (await dirtyT()).includes('保存結果を確認できていません') : (await dirtyT()).includes('Push配信')) && !(await page.locator('#admin-manual-push-notice').count()) && (await stateText()).includes('現在の状態：OFF') && (mid ? await mid() : true);
   check(ok, label);
  };
