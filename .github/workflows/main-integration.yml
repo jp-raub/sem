@@ -111,7 +111,8 @@ jobs:
               Sem.Profile.Checks \
               Sem.PublicAnswer.Checks \
               Sem.Message.Checks \
-              Sem.AdminUsers.Checks
+              Sem.AdminUsers.Checks \
+              Sem.Authorization.Checks
           fi
   acceptance-browser:
     runs-on: ubuntu-24.04

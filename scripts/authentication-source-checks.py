@@ -23,6 +23,11 @@ workflow=(root/'.github/workflows/main-integration.yml').read_text()
 def ci_runs(project):
     return ('dotnet run --project tests/%s -c Release'%project in workflow) or bool(re.search(r'run-dotnet-checks\.sh [^\n]*(?:\\\n[^\n]*)*?\b%s\b'%re.escape(project),workflow))
 assert ci_runs('Sem.Authentication.Checks')
+# 認可の既定拒否検査：製品の MapSem*() 登録と同じ一覧を持つ（登録を増やしたら検査側も足す）。
+_prog_maps=set(re.findall(r'app\.(MapSem\w+)\(\)',(root/'src/Sem.Web/Program.cs').read_text()))
+_auth_maps=set(re.findall(r'app\.(MapSem\w+)\(\)',(root/'tests/Sem.Authorization.Checks/Program.cs').read_text()))
+assert _prog_maps and _prog_maps<=_auth_maps, sorted(_prog_maps-_auth_maps)
+assert ci_runs('Sem.Authorization.Checks')
 assert 'run: node scripts/authentication-native-browser.cjs' in workflow
 assert "if: steps.auth-scope.outputs.storage != 'false'" in workflow
 assert 'SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll' in workflow

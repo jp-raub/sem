@@ -44,7 +44,7 @@ class BrowserCiChecks(unittest.TestCase):
         # EventAdmin は独立した3区画（core・admin・notify）に分けて並列に流す（手順3）。3区画が揃っていること。
         self.assertEqual(sorted(r for r in runs if 'EventAdmin' in r), ['tests/Sem.EventAdmin.Checks@admin', 'tests/Sem.EventAdmin.Checks@core', 'tests/Sem.EventAdmin.Checks@notify'])
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 34)  # WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
+        self.assertEqual(len(runs), 35)  # 認可の既定拒否検査 Sem.Authorization.Checks を追加。 WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 for marker in ('dotnet run --project', 'scripts/run-dotnet-checks.sh'):
