@@ -133,8 +133,8 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("SEM_FOCUSED_EVENT_RELEASE: '1'", self.job_progress)  # 手順5：focused から progress へ移した
         self.assertNotIn("SEM_FOCUSED_EVENT_RELEASE: '1'", self.job_events + self.job_focused)
         # 設問回答だけの更新UI（EVENT_ANSWER_COMMENT。WP17 PR②。PR④のコメント投稿も同じ検査へ追記した。PR⑥のコメント削除は別step）も events の所要を増やさないよう focused に置く。
-        self.assertIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", self.job_progress)  # 手順5：focused から progress へ移した
-        self.assertNotIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", self.job_events + self.job_focused)
+        self.assertIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", self.job_focused)  # 手順5：progress が最長（21分）になったため focused へ戻した
+        self.assertNotIn("SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'", self.job_events + self.job_progress)
         # 管理者によるコメント削除UI（EVENT_COMMENT_DELETE。WP17 PR⑥）は、回答更新・コメント投稿の step が読取の流量待ちで3分の上限に近いため別stepに分け、同じく focused に置く。
         self.assertIn("SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'", self.job_focused)
         self.assertNotIn("SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'", self.job_events)
@@ -557,10 +557,10 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('    timeout-minutes: 30\n', self.job_progress)
         self.assertNotIn('needs:', self.job_progress)
         self.assertNotIn('continue-on-error', self.job_progress)
-        self.assertEqual(self.job_progress.count('run: node scripts/product-authentication-browser.cjs'), 12)
+        self.assertEqual(self.job_progress.count('run: node scripts/product-authentication-browser.cjs'), 11)
         # 進行系ジョブの検査stepは当日進行の5つと、Push許可UI（WP24 PR④。所要約50秒で、focused・events の上限に余裕が無いためここへ置く）だけ（順序は 参加者表示→管理者表示→記録→当日見積→短縮案の承認→Push許可UI）。
         keys = re.findall(r"SEM_FOCUSED_(\w+): '1'", self.job_progress)
-        self.assertEqual(keys, ['PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'PUSH', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_REFRESH', 'RECEPTION_QR', 'BACKUP_SCREEN', 'EVENT_ROLLBACK'])  # 手順5：focusedから6 stepを移した
+        self.assertEqual(keys, ['PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'PUSH', 'EVENT_RELEASE', 'EVENT_REFRESH', 'RECEPTION_QR', 'BACKUP_SCREEN', 'EVENT_ROLLBACK'])  # 手順5：focusedから6 stepを移した
         self.assertNotIn('PROGRESS', self.job_focused + self.job_events + self.job_main)
 
     def test_cleanup_diagnostics_no_secret(self):
