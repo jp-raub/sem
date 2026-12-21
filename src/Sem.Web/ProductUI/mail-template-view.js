@@ -1,12 +1,13 @@
 'use strict';
 // メール文面の編集画面（#/admin/mail-templates。全体管理者のみ。設計：docs/runtime/MAIL-TEMPLATE-STORAGE-DESIGN.ja.md 3章・Q37=B・Q38=A。T30 第4段）。
 // 固定mockに該当画面は無いため、mockの既存DOM（breadcrumb・panel・notice・form-grid・compact・primary・badge・error・tiny・table-wrap）だけで構成する（mail-settings-view.js と同じ方針）。
-// 呼ぶAPIは /api/ui/admin/mail-templates の GET 一覧・GET {kindId}・POST {kindId}（保存）・POST {kindId}/reset・POST common・POST common/reset だけ。プレビューAPIは無いので、プレビューは出さない。
+// 呼ぶAPIは /api/ui/admin/mail-templates の GET 一覧・GET {kindId}・POST {kindId}（保存）・POST {kindId}/reauth-options（リンクつき認証メールだけ）・POST {kindId}/reset・POST common・POST common/reset だけ。プレビューAPIは無いので、プレビューは出さない。
 // 守ること：
 // - 件名・本文・署名・サービス名は textContent／value だけで扱い、console・URL・端末保存へ出さない。localStorage／sessionStorage・mockの模擬動作は使わない。
 // - 保存・既定へ戻す（共通項目も）は確認を挟む。成功は形式検査済みの200だけ。形式が違う応答・未接続・失敗を成功表示しない。
 // - 版の競合（409 version）は上書きしない。入力欄はそのまま残し、保存・既定へ戻すを止めて、「最新を読み直す」（入力中の内容は破棄）だけを出す。
 // - 結果不明（通信断）は入力を固定して同じ操作番号・同じ本文で再送する（二重には反映されない）。
+// - リンクつき認証メール（requiresReauth）の保存は、パスキーによる本人確認（options→assertion。UV必須はサーバー側）を挟む。assertionは1回の送信にだけ使い、保持・表示しない。再送は本人確認からやり直す。
 // - URLの直書きは保存時に拒否される（Q38=A）。理由とともに入力欄の近くへ常に示し、拒否された（url-not-allowed）ときは入力欄に結び付けて知らせる。
 // - 文字数はUTF-16の単位数（JSの length）で数える（サーバーのレンダラーと同じ数え方）。
 (() => {
@@ -16,6 +17,10 @@
  const KIND = /^[a-z][a-z0-9]*(?:\.[a-z0-9-]+)+$/;
  const NAME = /^[a-z][a-z0-9_]{0,40}$/;
  const CODE = /^[a-z][A-Za-z-]{0,40}$/;
+ const UNSUPPORTED = 'この環境ではパスキーによる本人確認ができません。対応するブラウザー・端末で、HTTPS接続の画面を開いてください。';
+ const REAUTH_FAILED = 'パスキーによる本人確認を確認できませんでした。保存していません。もう一度お試しください。';
+ const REAUTH_LOCKED = '本人確認の失敗が続いたため、しばらく操作できません。時間をおいてお試しください。';
+ const REAUTH_CANCELLED = '本人確認を完了できませんでした。保存していません。もう一度お試しください。';
  const NAME_MAX = 30, SIGNATURE_MAX = 200;
  const FAIL = '通信できませんでした。接続を確認して、もう一度お試しください。';
  const SHAPE = '応答の形式を確認できませんでした。成功としては扱いません。開き直してください。';
@@ -87,7 +92,7 @@
  const isKind = (k, written) => {
   const { replayed, ...rest } = k ?? {};
   if (written ? typeof replayed !== 'boolean' : 'replayed' in (k ?? {})) return false;
-  return keys(rest, 'kindId,label,group,version,customized,updatedAt,valid,subject,body,defaultSubject,defaultBody,fixedTrailer,items,limits') && typeof k.kindId === 'string' && KIND.test(k.kindId) && text(k.label, 60) && (k.group === 'business' || k.group === 'authentication') &&
+  return keys(rest, 'kindId,label,group,version,customized,updatedAt,valid,subject,body,defaultSubject,defaultBody,fixedTrailer,requiresReauth,items,limits') && typeof k.requiresReauth === 'boolean' && typeof k.kindId === 'string' && KIND.test(k.kindId) && text(k.label, 60) && (k.group === 'business' || k.group === 'authentication') &&
    uint(k.version) && typeof k.customized === 'boolean' && (k.updatedAt === null || uint(k.updatedAt)) && typeof k.valid === 'boolean' && text(k.subject, 1000) && text(k.body, 40000) && text(k.defaultSubject, 1000) && text(k.defaultBody, 40000) &&
    text(k.fixedTrailer, 2000) && Array.isArray(k.items) && k.items.length <= 60 && k.items.every(isItem) && keys(k.limits, 'subject,body,placeholders') && uint(k.limits.subject) && uint(k.limits.body) && uint(k.limits.placeholders) &&
    k.limits.subject > 0 && k.limits.body > 0;
@@ -297,7 +302,8 @@
     el('label', { for: 'mt-body' }, el('span', { class: 'compact-caption' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
     el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }),
     el('div', { class: 'error', id: 'mt-field-error', role: 'alert', hidden: true }),
-    el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' }),
+    el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' + (D.requiresReauth ? '「{{valid_for}}」は、リンクの実際の有効期間に置き換わります。' : '') }),
+    D.requiresReauth && el('p', { class: 'tiny', id: 'mt-reauth-note', text: 'この種類の文面は、アカウントの安全に関わるメールです。保存するときに、パスキーによる本人確認が必要です。' }),
     wrapped(el('pre', { id: 'mt-trailer', 'aria-labelledby': 'mt-trailer-label', text: D.fixedTrailer })),
     el('p', { class: 'actions' },
      el('button', { id: 'mt-save', type: 'submit', class: 'primary', text: '保存する' }),
@@ -344,8 +350,9 @@
   if (problems.length) { setFieldError('kind', problems); return; }
   setFieldError('kind', []);
   const label = D.label, version = D.version;
-  ask('「' + label + '」の文面を、この内容で保存します。以後に送るメールからこの文面が使われます。よろしいですか？', '保存する',
-   () => submit({ scope: 'kind', action: 'save', path: API + '/' + encodeURIComponent(D.kindId), body: { operationId: newOperation(), expectedVersion: version, subject, body } }), () => q('#mt-save'));
+  const reauth = D.requiresReauth;
+  ask('「' + label + '」の文面を、この内容で保存します。以後に送るメールからこの文面が使われます。' + (reauth ? 'この種類はアカウントの安全に関わるため、保存の前にパスキーによる本人確認を行います。' : '') + 'よろしいですか？', reauth ? '本人確認して保存する' : '保存する',
+   () => submit({ scope: 'kind', action: 'save', reauth, path: API + '/' + encodeURIComponent(D.kindId), body: { operationId: newOperation(), expectedVersion: version, subject: subject, body: body.replace(/\r\n?/g, '\n') } }), () => q('#mt-save'));
  }
  function startReset() {
   if (busy || !D || askState || uncertain || conflict === 'kind' || !D.customized) return;
@@ -376,12 +383,46 @@
  const MESSAGE = {
   429: THROTTLED, 403: '全体管理者の権限が必要です。権限が変わった可能性があります。画面を開き直してください。', 404: '対象のメール文面が見つかりません。画面を開き直してください。'
  };
+ const supported = () => isSecureContext && !!window.PublicKeyCredential && typeof PublicKeyCredential.parseRequestOptionsFromJSON === 'function' && !!navigator.credentials;
+ const fail = text => Object.assign(Error('fail'), { fail: text });
+ const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+ // 文面の内容ハッシュ＝SHA-256(UTF-8(件名 + NUL + 本文))。サーバー（MailTemplateEditRules.ContentHash）と同じ式。再認証の束縛に入り、本人確認のあとで文面をすり替えられない。
+ const contentHash = async (subject, body) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(subject + '\0' + body)));
+ // 本人確認：reauth-options → assertion。assertionは1回の送信にだけ使い、保持しない。再送でも本人確認からやり直す。
+ async function reauthenticate(op, signal) {
+  if (!supported()) throw fail(UNSUPPORTED);
+  const o = await call(op.path + '/reauth-options', { operationId: op.body.operationId, expectedVersion: op.body.expectedVersion, contentHash: await contentHash(op.body.subject, op.body.body) }, signal);
+  if (o.status === 401) { ctxRef.unauthorized(); throw fail(''); }
+  if (o.status === 429) throw fail(codeOf(o) === 'reauth-locked' ? REAUTH_LOCKED : THROTTLED);
+  if (o.status === 403) throw fail(MESSAGE[403]);
+  if (o.status !== 200) throw fail('本人確認を始められませんでした。保存していません。時間をおいてお試しください。');
+  if (!keys(o.json, 'options,expiresAt') || !o.json.options || typeof o.json.options !== 'object') throw fail(SHAPE);
+  setNotice('info', '端末でパスキーによる本人確認を行ってください。');
+  let credential;
+  try { credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(o.json.options), signal }); }
+  catch (e) { if (e.name === 'AbortError') throw e; throw fail(REAUTH_CANCELLED); }
+  if (!credential) throw fail(REAUTH_CANCELLED);
+  return JSON.stringify(credential.toJSON());
+ }
  async function submit(op) {
   if (busy) return;
   const g = generation, c = new AbortController();
-  opCtl?.abort(); opCtl = c; busy = true; paintLocks(); setNotice('info', '送信しています。');
+  opCtl?.abort(); opCtl = c; busy = true; paintLocks(); setNotice('info', op.reauth ? '本人確認を始めています。' : '送信しています。');
   let r;
-  try { r = await call(op.path, op.body, c.signal); }
+  try {
+   let body = op.body;
+   if (op.reauth) {
+    try { body = { ...op.body, credential: await reauthenticate(op, c.signal) }; }
+    catch (e) {
+     if (g !== generation || e.name === 'AbortError') return;
+     busy = false; if (opCtl === c) opCtl = null; paintLocks();
+     if (e.fail !== undefined) { if (e.fail) setNotice('error', e.fail); return; }
+     setNotice('error', '本人確認を始められませんでした。' + FAIL); return;
+    }
+    setNotice('info', '送信しています。');
+   }
+   r = await call(op.path, body, c.signal);
+  }
   catch (e) {
    if (g !== generation || e.name === 'AbortError') return;
    busy = false; uncertain = op; setNotice('error', UNCERTAIN); return;
@@ -399,7 +440,9 @@
    q(op.scope === 'kind' ? '#mt-reload-latest' : '#mt-common-reload-latest')?.focus();
    return;
   }
+  if (r.status === 429 && code === 'reauth-locked') { setNotice('error', REAUTH_LOCKED); return; }
   if (r.status === 400) {
+   if (code === 'reauthentication') { setNotice('error', REAUTH_FAILED); return; }
    if (code === 'template') {
     const list = errorsOf(r);
     const messages = (list && list.length ? list : ['?']).map(e => TEMPLATE_ERRORS[e] ?? 'メール文面を確認してください。');

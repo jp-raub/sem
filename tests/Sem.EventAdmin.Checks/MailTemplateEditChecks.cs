@@ -75,7 +75,7 @@ static class MailTemplateEditChecks
         // ---- 一覧・取得：行なしは既定 -------------------------------------------------------------------------------------------------
         var list = await ca.Get(Root);
         var items = list.Json().GetProperty("items").EnumerateArray().ToArray();
-        Check(list.Code == 200 && items.Length == 14 && items.All(i => !i.GetProperty("customized").GetBoolean() && i.GetProperty("version").GetInt64() == 0 && i.GetProperty("updatedAt").ValueKind == JsonValueKind.Null && i.GetProperty("valid").GetBoolean()), "一覧は14種・行なしは customized:false・版0・updatedAt:null・valid:true");
+        Check(list.Code == 200 && items.Length == 18 && items.All(i => !i.GetProperty("customized").GetBoolean() && i.GetProperty("version").GetInt64() == 0 && i.GetProperty("updatedAt").ValueKind == JsonValueKind.Null && i.GetProperty("valid").GetBoolean()), "一覧は18種・行なしは customized:false・版0・updatedAt:null・valid:true");
         Check(items.Select(i => i.GetProperty("kindId").GetString()).SequenceEqual(MailTemplateCatalog.Editable.Select(d => d.Id)) && items.All(i => i.GetProperty("label").GetString()!.Length > 0 && i.GetProperty("group").GetString() == MailTemplateLabels.GroupOf(i.GetProperty("kindId").GetString()!)), "一覧の並びはカタログ順・日本語名とgroupつき");
         var common0 = list.Json().GetProperty("common");
         Check(common0.GetProperty("serviceName").GetString() == "SEM" && common0.GetProperty("signature").GetString() == "" && common0.GetProperty("version").GetInt64() == 0, "共通項目は行なしで SEM・署名なし・版0");
@@ -257,9 +257,9 @@ static class MailTemplateEditChecks
         var key = await EventRollbackChecks.AddKey(h, admin); var key2 = await EventRollbackChecks.AddKey(h, admin2);
         var (ca, _) = await h.Login(admin); var (cb, _) = await h.Login(admin2); var (cg, _) = await h.Login(general); var anon = h.NewClient();
         var def = MailTemplateCatalog.Find(K)!;
-        Check(!MailTemplateCatalog.Editable.Any(d => d.Id == K) && (await ca.Get(Root)).Json().GetProperty("items").EnumerateArray().All(i => i.GetProperty("kindId").GetString() != K), "一覧（画面用）にはまだ出さない");
+        Check(MailTemplateCatalog.Editable.Any(d => d.Id == K) && (await ca.Get(Root)).Json().GetProperty("items").EnumerateArray().Any(i => i.GetProperty("kindId").GetString() == K && i.GetProperty("group").GetString() == "authentication"), "一覧（画面用）に出る（group: authentication）");
         var got = await ca.Get(Url(K));
-        Check(got.Code == 200 && got.Json().GetProperty("defaultBody").GetString() == def.DefaultBody && got.Json().GetProperty("fixedTrailer").GetString()!.Contains("{{valid_for}}") && got.Json().GetProperty("items").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "link" && i.GetProperty("required").GetBoolean()), "GET：既定の文面・固定部品・{{link}}（必須）を返す");
+        Check(got.Code == 200 && got.Json().GetProperty("requiresReauth").GetBoolean() && got.Json().GetProperty("defaultBody").GetString() == def.DefaultBody && got.Json().GetProperty("fixedTrailer").GetString()!.Contains("{{valid_for}}") && got.Json().GetProperty("items").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "link" && i.GetProperty("required").GetBoolean()), "GET：既定の文面・固定部品・{{link}}（必須）を返す");
         string Hash(string subject, string body) => MailTemplateEditRules.ContentHash(subject, body);
         async Task<Resp> Options(Client c, long expected, string op, string hash, string kind = K) => await c.Post(Root + "/" + kind + "/reauth-options", new Dictionary<string, object?> { ["operationId"] = op, ["expectedVersion"] = expected, ["contentHash"] = hash });
         Dictionary<string, object?> SaveCred(long expected, string op, string subject, string body, string cred) => new() { ["operationId"] = op, ["expectedVersion"] = expected, ["subject"] = subject, ["body"] = body, ["credential"] = cred };

@@ -137,9 +137,9 @@ async function body(args) {
  await visit();
  {
   const api = await apiGet(LIST_PATH);
-  check(api.status === 200 && api.json.items.length === 14, '合成DBの一覧APIは14種を返す');
+  check(api.status === 200 && api.json.items.length === 18, '合成DBの一覧APIは18種を返す');
   const rows = await page.locator('#mt-table tbody tr').count();
-  check(rows === 14 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は14種で、未編集の種類はすべて「既定」と表示する');
+  check(rows === 18 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は18種で、未編集の種類はすべて「既定」と表示する');
   const labels = await page.locator('#mt-table tbody th').allTextContents();
   check(JSON.stringify(labels) === JSON.stringify(api.json.items.map(i => i.label)) && labels.includes('開催通知') && labels.includes('演奏登録の受付'), '種類名はAPIの並び・日本語名どおり');
   check(await page.locator('#mt-common-name').inputValue() === 'SEM' && await page.locator('#mt-common-signature').inputValue() === '', '共通項目の初期値はサービス名「SEM」・署名なし');
@@ -344,6 +344,36 @@ async function body(args) {
   lap('共通項目');
  }
 
+ // ---- 11b リンクつき認証メール：パスキーの再認証つきで保存・再認証なしで戻す ----
+ {
+  const LK = 'join.verify';
+  await visit();
+  await openKind(LK);
+  const api = (await apiGet(LIST_PATH + '/' + LK)).json;
+  check(api.requiresReauth === true && (await text('#mt-reauth-note')).includes('パスキー'), 'リンクつきの種類は再認証が要ると示す（APIと画面の注記）');
+  const body = api.defaultBody + '\n合成の追記行';
+  await fillHold('#mt-body', body);
+  const m = mark();
+  await budget(4);
+  await askOpen('#mt-save');
+  check(since(m).length === 0 && (await text('#mt-confirm-text')).includes('本人確認'), '確認の文面にパスキーでの本人確認を含み、確認の前はPOSTしない');
+  await confirmOk();
+  await waitStatus('ok', '保存しました');
+  const s = sent(m);
+  check(s.length === 2 && s[0].path === LIST_PATH + '/' + LK + '/reauth-options' && Object.keys(s[0].body).join() === 'operationId,expectedVersion,contentHash' && /^[0-9a-f]{64}$/.test(s[0].body.contentHash), '再認証の開始：固定の3項目（内容のハッシュを含む）を送る');
+  check(s[1].path === LIST_PATH + '/' + LK && Object.keys(s[1].body).join() === 'operationId,expectedVersion,subject,body,credential' && s[1].body.operationId === s[0].body.operationId && typeof s[1].body.credential === 'string' && s[1].body.credential.length > 0, '保存：固定の5項目（再認証の結果を含む）を送る');
+  const r = row(LK);
+  check(r && r.Version === 1 && r.BodyTemplate === body.replace(/\r\n?/g, '\n') && audits().includes('MailTemplateUpdated'), 'DBに版1で保存され、監査にも残る');
+  check(!(await page.content()).includes(s[1].body.credential.slice(0, 40)), '再認証の結果（credential）は画面に残らない');
+  const m2 = mark(); await budget(2);
+  await askOpen('#mt-reset'); await confirmOk();
+  await waitStatus('ok', '既定の文面へ戻しました');
+  const t = sent(m2);
+  check(t.length === 1 && t[0].path === LIST_PATH + '/' + LK + '/reset' && Object.keys(t[0].body).join() === 'operationId,expectedVersion' && row(LK)?.Version === 2 && row(LK).BodyTemplate === null, '既定に戻すのは再認証なしで（固定の2項目・POST1回）、文面はNULL・版2になる');
+  await visit(); await openKind(KIND);
+  lap('リンクつき・再認証');
+ }
+
  // ---- 12 幅390／1440×明暗：崩れない。操作系はキーボードで届く ----
  {
   await page.waitForFunction(k => document.querySelector('#mt-editor')?.dataset.kind === k && document.querySelector('#mt-editor').dataset.state === 'ready' && !!document.querySelector('#mt-subject'), KIND);
@@ -374,7 +404,7 @@ async function body(args) {
   check(logs.every(l => !l.includes(SENTINEL) && !l.includes('合成署名') && !ops.some(o => l.includes(o)) && !/operationId|expectedVersion/.test(l)), '文面・署名・操作番号をconsoleへ出さない');
   const urlsSeen = (await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name))).join('\n');
   check(!urlsSeen.includes(SENTINEL) && !urlsSeen.includes(encodeURIComponent(SENTINEL)) && !ops.some(o => urlsSeen.includes(o)), '通信先のURLへ文面・操作番号を出さない（POST本文だけ）');
-  check(posts.every(p => /^\/api\/ui\/admin\/mail-templates(\/event\.opening|\/event\.start|\/common)?(\/reset)?$/.test(p.path)) && listGets.every(p => p.startsWith(LIST_PATH)), '送信先はメール文面のAPIだけ（プレビュー・テスト送信・旧メール設定のAPIを呼ばない）');
+  check(posts.every(p => /^\/api\/ui\/admin\/mail-templates(\/event\.opening|\/event\.start|\/join\.verify|\/common)?(\/reset|\/reauth-options)?$/.test(p.path)) && listGets.every(p => p.startsWith(LIST_PATH)), '送信先はメール文面のAPIだけ（プレビュー・テスト送信・旧メール設定のAPIを呼ばない）');
   check(readLimits.length === 0, '読取・書込みの流量制限（429）は意図した注入以外で出ていない');
   check(errors.length === 0 && (await page.evaluate(() => window.__csp.length)) === 0, 'ページ例外・CSP違反なし');
   console.log('  （メール文面のPOST ' + posts.length + '（うち実サーバー ' + served.length + '）・読取GET ' + gets.length + '・合成データだけ・メール送信なし）');

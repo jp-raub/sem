@@ -89,7 +89,7 @@ public static class MailTemplateEditEndpoints
         {
             ["kindId"] = v.Definition.Id, ["label"] = MailTemplateLabels.Kind(v.Definition.Id), ["group"] = MailTemplateLabels.GroupOf(v.Definition.Id), ["version"] = v.Version, ["customized"] = v.Customized,
             ["updatedAt"] = v.UpdatedAt, ["valid"] = v.Valid, ["subject"] = v.Subject, ["body"] = v.Body, ["defaultSubject"] = v.Definition.DefaultSubject, ["defaultBody"] = v.Definition.DefaultBody,
-            ["fixedTrailer"] = v.Definition.FixedTrailer, ["items"] = items, ["limits"] = limits
+            ["fixedTrailer"] = v.Definition.FixedTrailer, ["requiresReauth"] = v.Definition.RequiresReauth, ["items"] = items, ["limits"] = limits
         };
         if (replayed is { } r) body["replayed"] = r;
         return body;

@@ -56,7 +56,7 @@ static class MailTemplateChecks
         var lines = new List<DailyDigestPlanner.Line> { new("e1", "合成イベント", 2, 1), new("e2", "別の合成イベント", 0, 3) };
         Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-25:u", "2026-10-25", "to@example.invalid", lines), MailTemplateValues.ForDigest("2026-10-25", lines.Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト");
         Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-05:u", "2026-10-05", "to@example.invalid", lines.Take(1).ToList()), MailTemplateValues.ForDigest("2026-10-05", lines.Take(1).Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト・1件");
-        Check(MailTemplateCatalog.Editable.Count == 14, "定義表は業務通知8種＋認証まわり6種");
+        Check(MailTemplateCatalog.Editable.Count == 18, "定義表は業務通知8種＋認証まわり10種");
     }
 
     static bool Throws(Action a) { try { a(); return false; } catch (ArgumentException) { return true; } }
@@ -195,7 +195,7 @@ static class MailTemplateChecks
             Check(MailTemplateCatalog.Find(id) is { Editable: false, Items.Count: 0 }, "編集不可として明示：" + id);
             Check(!MailTemplateRenderer.RenderDefault(id, V()).Ok, "編集不可は既定展開もしない：" + id);
         }
-        Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 14 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
+        Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 18 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
         foreach (var d in MailTemplateCatalog.Editable)
             Check(MailTemplateRenderer.Validate(d.Id, d.DefaultSubject, d.DefaultBody).Count == 0, "既定の件名・本文は自身の検証を通る：" + d.Id);
         // リンクつき4種（再認証つき編集の前段）：リンクは本文に1〜2回必須・件名不可。有効期間の文は固定部品へシステムが入れる値

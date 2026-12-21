@@ -179,8 +179,11 @@ public static class MailTemplateEditRules
         return new(op, expected, hash);
     }
 
-    /// <summary>文面（件名・本文）の内容ハッシュ。再認証の束縛へ入れ、再認証のあとで文面をすり替えられないようにする。</summary>
-    public static string ContentHash(string subject, string body) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { subject, body }))));
+    /// <summary>
+    /// 文面（件名・本文）の内容ハッシュ＝SHA-256(UTF-8(件名 + NUL + 本文（LF）))の小文字16進。再認証の束縛へ入れ、再認証のあとで文面をすり替えられないようにする。
+    /// 件名・本文は制御文字（NUL含む）を検証で拒否するため区切りは曖昧にならない。ブラウザー側は同じ式で作る（JSON直列化の違いによる食い違いを避ける）。
+    /// </summary>
+    public static string ContentHash(string subject, string body) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(subject + "\0" + body)));
 
     /// <summary>再認証の束縛。サーバーは保存要求の本文から <paramref name="contentHash"/> を作り直す。</summary>
     public static string ReauthBinding(string kindId, long expectedVersion, string operationId, string contentHash)

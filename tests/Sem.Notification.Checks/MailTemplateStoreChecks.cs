@@ -304,10 +304,10 @@ static class MailTemplateStoreChecks
         // 保存表に無い種類・編集不可は現行へ（既定でも展開しない）
         var unknown = await AuthComposeAsync(e, "auth.unknown", [], "L件名", "L本文");
         Check(unknown == ("L件名", "L本文"), "未知の種類は現行の直書きへ");
-        // リンクつき4種：APIの編集対象だが一覧（画面）にはまだ出さない。保存された行（再認証つきの保存でだけ作られる）は他の種類と同じ経路で使われる。{{link}} は値として入り、有効期間と安全の一文は固定部品
+        // リンクつき4種：再認証つきの保存の対象（一覧にも出る）。保存された行（再認証つきの保存でだけ作られる）は他の種類と同じ経路で使われる。{{link}} は値として入り、有効期間と安全の一文は固定部品
         foreach (var k in new[] { MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink })
         {
-            Check(MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(k)) && MailTemplateCatalog.Find(k) is { RequiresReauth: true, Editable: true } && MailTemplateCatalog.Editable.All(d => d.Id != k), "リンクつきは再認証つきの保存の対象で、一覧にはまだ出さない：" + k);
+            Check(MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(k)) && MailTemplateCatalog.Find(k) is { RequiresReauth: true, Editable: true } && MailTemplateCatalog.Editable.Any(d => d.Id == k), "リンクつきは再認証つきの保存の対象で、一覧に出る：" + k);
             var v = AuthLegacy.First(x => x.Kind == k);
             await PutTemplate(e, k, "【改】{{service_name}}", "{{link}} 差し替え");
             var r = await AuthComposeAsync(e, k, v.Values, "L件名", "L本文");

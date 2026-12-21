@@ -2794,7 +2794,7 @@ assert "const API = '/api/ui/admin/mail-templates'" in _mt_view and 'Prefix = "/
 for _frag in ("path: API + '/common'", "path: API + '/common/reset'", "API + '/' + encodeURIComponent(D.kindId) + '/reset'", "API + '/' + encodeURIComponent(kindId)", "call(API, undefined"):
  assert _frag in _mt_view, _frag
 assert '/preview' not in _mt_view and 'test-send' not in _mt_view and '/api/admin/mail-settings' not in _mt_view and 'PUT' not in _mt_view and "method: 'DELETE'" not in _mt_view  # プレビューAPIは無い（設計3.5は別PR）。書込みはPOSTだけ
-assert 'operationId: newOperation(), expectedVersion: version, subject, body }' in _mt_view and 'operationId: newOperation(), expectedVersion: version }' in _mt_view and 'serviceName: name, signature }' in _mt_view  # 送る本文はAPIの契約どおりの項目だけ
+assert 'operationId: newOperation(), expectedVersion: version, subject: subject, body: body.replace' in _mt_view and "'/reauth-options'" in _mt_view and 'operationId: newOperation(), expectedVersion: version }' in _mt_view and 'serviceName: name, signature }' in _mt_view  # 送る本文はAPIの契約どおりの項目だけ
 # 画面の構造：一覧→種類の選択→件名・本文・プレースホルダ・共通項目、保存・既定へ戻すは確認を挟む、競合は上書きしない、結果不明は同じ操作番号で再送
 for _id in ('mt-list', 'mt-editor', 'mt-subject', 'mt-body', 'mt-placeholders', 'mt-trailer', 'mt-url-note', 'mt-field-error', 'mt-save', 'mt-reset', 'mt-confirm', 'mt-confirm-ok', 'mt-confirm-cancel', 'mt-conflict', 'mt-reload-latest', 'mt-retry', 'mt-common-name', 'mt-common-signature', 'mt-common-save', 'mt-common-reset', 'mt-status'):
  assert f"'{_id}'" in _mt_view, _id
@@ -2802,7 +2802,7 @@ assert 'ask(' in _mt_view.split('function startSave()')[1].split('function start
 assert _mt_view.count('newOperation()') == 4 and 'uncertain = op' in _mt_view and 'submit(uncertain)' in _mt_view  # 操作番号は確認後の操作ごとに1回だけ作り、結果不明の再送は同じ本文
 assert "code === 'version'" in _mt_view and "'url-not-allowed'" in _mt_view and 'URL_WHY' in _mt_view and 'aria-describedby' in _mt_view and "'aria-invalid'" in _mt_view  # 409 version は上書きしない・URL拒否の理由を入力欄の近くへ
 assert 'localStorage' not in _mt_view.replace('localStorage／sessionStorage', '') and 'sessionStorage' not in _mt_view.replace('localStorage／sessionStorage', '') and 'innerHTML' not in _mt_view and 'console.' not in _mt_view and 'location.hash =' not in _mt_view  # 端末保存・innerHTML・console出力を使わない
-assert 'password' not in _mt_view.lower() and 'credential:' not in _mt_view and 'navigator.credentials' not in _mt_view and 'reauth' not in _mt_view  # 秘密値・再認証を扱わない画面
+assert 'password' not in _mt_view.lower() and 'setItem' not in _mt_view and 'navigator.credentials.get(' in _mt_view  # 秘密値を保存せず、再認証はパスキー（credentials.get）だけ
 assert 'SemMailTemplateView' in adapter and 'SemMailTemplateView.active()' in adapter and 'SemMailTemplateView.reset()' in adapter and "'#/admin/mail-templates'" in adapter and 'SemMailTemplateView.render' in adapter  # 入口・フォーカス復帰での再読込の抑止・離脱での破棄・全体管理者のメニュー
 assert 'isAdmin' in _mt_view and 'FORBIDDEN' in _mt_view  # 全体管理者でなければフォームを出さない
 assert "SEM_FOCUSED_MAIL_TEMPLATES: '1'" in workflow and './mail-template-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/mail-template-browser.cjs').exists()  # 専用stepとブラウザー検査

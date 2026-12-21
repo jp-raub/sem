@@ -142,8 +142,8 @@ public static class MailTemplateCatalog
     /// <summary>認証まわりのリンクつき4種（T30 ⑤ 段階B）。文面の編集には再認証を要する（Q33=A）。編集には再認証つきの保存（<c>credential</c>）を要し、画面の一覧には <see cref="ListReauthKinds"/> が true になるまで出さない。</summary>
     public const string JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link";
 
-    /// <summary>リンクつき4種を一覧（編集画面）に出すか。再認証つきの保存API（段階B-2a）は入ったが、画面（段階B-2b）が入るまで false。</summary>
-    public const bool ListReauthKinds = false;
+    /// <summary>リンクつき4種を一覧（編集画面）に出すか。再認証つきの保存API・画面（段階B）が入ったので true。</summary>
+    public const bool ListReauthKinds = true;
 
     /// <summary>APIで編集できる種類か（編集可能な種類。再認証を要する種類は、保存に再認証の資格情報を要する）。</summary>
     public static bool UserEditable(MailTemplateDefinition? d) => d is { Editable: true };
