@@ -24,6 +24,7 @@ public static class MailTemplateEditEndpoints
     const string VersionConflict = "メール文面は他の操作で更新されています。開き直して最新の内容を確認してください。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直して最新の内容を確認してください。";
     const string TemplateInvalid = "メール文面を確認してください。";
+    const string ReauthFailed = "パスキーの再認証を確認できませんでした。もう一度お試しください。";
 
     public static void MapSemMailTemplates(this WebApplication app)
     {
@@ -51,6 +52,11 @@ public static class MailTemplateEditEndpoints
         app.MapPost(Prefix + "/{kindId}", async (HttpContext c, MailTemplateEditService service, IAntiforgery antiforgery, AuthenticationSettings settings, string kindId) =>
         {
             try { await Write(c, service, antiforgery, settings, kindId, Operation.Save); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapPost(Prefix + "/{kindId}/reauth-options", async (HttpContext c, MailTemplateEditService service, IAntiforgery antiforgery, AuthenticationSettings settings, string kindId) =>
+        {
+            try { await ReauthOptions(c, service, antiforgery, settings, kindId); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
         app.MapPost(Prefix + "/{kindId}/reset", async (HttpContext c, MailTemplateEditService service, IAntiforgery antiforgery, AuthenticationSettings settings, string kindId) =>
@@ -121,6 +127,42 @@ public static class MailTemplateEditEndpoints
         await c.Response.WriteAsJsonAsync(Kind(r.View!), c.RequestAborted);
     }
 
+    static async Task ReauthOptions(HttpContext c, MailTemplateEditService service, IAntiforgery antiforgery, AuthenticationSettings settings, string kindId)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        JsonDocument? document;
+        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, BodyLimit, static (_, _) => { }); }
+        catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException) { await WriteInvalid(c, "body"); return; }
+        if (document is null) return;
+        using (document)
+        {
+            var session = await ProfileEditEndpoints.Session(c);
+            if (session is null) return;
+            var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+            var now = c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+            if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("mail-template-reauth:" + session.UserId, now, o.MailTemplateReauthUserPermitLimit, o.Window))
+            { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+            // 入力の検査より先に権限を確認する（非管理者へ検査の結果を返さない）。再認証を要しない種類は404。
+            if (await Reject(c, await service.AuthorizeAsync(session, c.RequestAborted))) return;
+            var def = MailTemplateCatalog.Find(kindId);
+            if (def is not { Editable: true, RequiresReauth: true }) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+            MailTemplateReauthInput input;
+            try { input = MailTemplateEditRules.ParseReauth(document.RootElement); }
+            catch (MailTemplateInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.ReauthOptionsAsync(session, def, input, c.RequestServices.GetRequiredService<BoundActionReauthentication>(), c.RequestServices.GetRequiredService<MailTemplateReauthLock>(), c.RequestAborted);
+            if (r.Status == EventAdminStatus.Ok)
+            {
+                using var parsed = JsonDocument.Parse(r.OptionsJson!);
+                await c.Response.WriteAsJsonAsync(new { options = parsed.RootElement.Clone(), expiresAt = r.ExpiresAt }, c.RequestAborted);
+            }
+            else if (r.Code == MailTemplateEditService.ReauthLockedCode) { c.Response.StatusCode = StatusCodes.Status429TooManyRequests; await c.Response.WriteAsJsonAsync(new { error = Throttled, code = MailTemplateEditService.ReauthLockedCode }, c.RequestAborted); }
+            else if (r.Code == "throttled") await Error(c, StatusCodes.Status429TooManyRequests, Throttled);
+            else await Reject(c, r.Status);
+        }
+    }
+
     static async Task<bool> Preflight(HttpContext c)
     {
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return true; }
@@ -163,10 +205,17 @@ public static class MailTemplateEditEndpoints
                 {
                     case Operation.Save:
                     {
-                        var input = MailTemplateEditRules.ParseSave(document.RootElement);
-                        var errors = MailTemplateEditRules.CheckTemplate(def!.Id, input.Subject, input.Body);
+                        // リンクつき認証メールは再認証の資格情報つき（Q33=A）。それ以外へ credential を付けると余分な項目として400。
+                        string? credential = null; MailTemplateSaveInput input;
+                        if (def!.RequiresReauth) (input, credential) = MailTemplateEditRules.ParseSaveWithCredential(document.RootElement);
+                        else input = MailTemplateEditRules.ParseSave(document.RootElement);
+                        var errors = MailTemplateEditRules.CheckTemplate(def.Id, input.Subject, input.Body);
                         if (errors.Count > 0) { await WriteTemplateInvalid(c, errors); return; }
-                        var r = await service.SaveAsync(session, def, input, ct);
+                        var r = credential is null
+                            ? await service.SaveAsync(session, def, input, ct)
+                            : await service.SaveWithReauthAsync(session, def, input, credential, c.RequestServices.GetRequiredService<BoundActionReauthentication>(), c.RequestServices.GetRequiredService<MailTemplateReauthLock>(), ct);
+                        if (r.Code == MailTemplateEditService.ReauthLockedCode) { c.Response.StatusCode = StatusCodes.Status429TooManyRequests; await c.Response.WriteAsJsonAsync(new { error = Throttled, code = MailTemplateEditService.ReauthLockedCode }, ct); return; }
+                        if (r.Code == MailTemplateEditService.ReauthFailedCode) { c.Response.StatusCode = StatusCodes.Status400BadRequest; await c.Response.WriteAsJsonAsync(new { error = ReauthFailed, code = MailTemplateEditService.ReauthFailedCode }, ct); return; }
                         await Finish(c, r.Status, r.Code, r.CurrentVersion, () => Kind(r.View!, r.Replayed));
                         break;
                     }

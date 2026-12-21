@@ -304,14 +304,17 @@ static class MailTemplateStoreChecks
         // 保存表に無い種類・編集不可は現行へ（既定でも展開しない）
         var unknown = await AuthComposeAsync(e, "auth.unknown", [], "L件名", "L本文");
         Check(unknown == ("L件名", "L本文"), "未知の種類は現行の直書きへ");
-        // リンクつき4種は、再認証つきの保存が入るまで編集できない：保存された行は無視され、既定文面（現行と同一）で送る
+        // リンクつき4種：APIの編集対象だが一覧（画面）にはまだ出さない。保存された行（再認証つきの保存でだけ作られる）は他の種類と同じ経路で使われる。{{link}} は値として入り、有効期間と安全の一文は固定部品
         foreach (var k in new[] { MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink })
         {
-            Check(!MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(k)) && MailTemplateCatalog.Find(k) is { RequiresReauth: true, Editable: true } && MailTemplateCatalog.Editable.All(d => d.Id != k), "リンクつきは画面・APIの編集対象にしない（再認証が要る）：" + k);
-            await PutTemplate(e, k, "【勝手な件名】{{link}}", "{{link}} 差し替え");
+            Check(MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(k)) && MailTemplateCatalog.Find(k) is { RequiresReauth: true, Editable: true } && MailTemplateCatalog.Editable.All(d => d.Id != k), "リンクつきは再認証つきの保存の対象で、一覧にはまだ出さない：" + k);
             var v = AuthLegacy.First(x => x.Kind == k);
+            await PutTemplate(e, k, "【改】{{service_name}}", "{{link}} 差し替え");
             var r = await AuthComposeAsync(e, k, v.Values, "L件名", "L本文");
-            Check(r.Subject.StartsWith("合成バンド ") && r.Body.Contains(v.Values["link"] + "\n") && !r.Body.Contains("差し替え"), "保存された行があっても無視して既定文面で送る：" + k);
+            Check(r.Subject == "【改】合成バンド" && r.Body.StartsWith(v.Values["link"] + " 差し替え\n") && r.Body.Contains(v.Values["valid_for"]) && r.Body.Contains("心当たりがない場合は"), "保存された文面で送り、有効期間と安全の一文は固定部品として付く：" + k);
+            await PutTemplate(e, k, "件名 {{link}}", "{{link}}"); // 件名に {{link}} は入れられない（壊れた行）→ 既定の文面へ落ちる
+            var broken = await AuthComposeAsync(e, k, v.Values, "L件名", "L本文");
+            Check(broken.Subject.StartsWith("合成バンド ") && broken.Body.Contains(v.Values["link"] + "\n"), "検証を通らない行は既定の文面へ落ちる：" + k);
         }
     }
 

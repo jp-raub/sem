@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Sem.Authentication;
 using Sem.Web.Core;
 using Sem.Web.Data;
@@ -32,6 +33,8 @@ static class MailTemplateEditChecks
     {
         await RunMainAsync();
         await RunLimitsAsync();
+        await RunReauthAsync();
+        await RunReauthLockAsync();
     }
 
     static async Task RunMainAsync()
@@ -81,7 +84,7 @@ static class MailTemplateEditChecks
         Check(g0.Code == 200 && g0.Json().GetProperty("subject").GetString() == def.DefaultSubject && g0.Json().GetProperty("body").GetString() == def.DefaultBody && g0.Json().GetProperty("fixedTrailer").GetString() == def.FixedTrailer
             && g0.Json().GetProperty("items").GetArrayLength() == def.Items.Count && g0.Json().GetProperty("limits").GetProperty("subject").GetInt32() == 120 && g0.Json().GetProperty("limits").GetProperty("body").GetInt32() == 4000, "取得（行なし）は既定の件名・本文・固定の一文・項目・上限");
         Check(!g0.Json().TryGetProperty("updatedBy", out _) && !g0.Body.Contains(admin.Id) && !g0.Body.Contains("@"), "取得の応答に利用者ID・メールアドレスを出さない");
-        var notFound = new[] { "unknown.kind", "setup.guide", "recovery.emergency", "mailsettings.verify", "auth.passkey", "join.verify", "passkey.add.verify", "email.change.verify", "recovery.link", "Event.Opening", "a%2Fb", "common2" };
+        var notFound = new[] { "unknown.kind", "setup.guide", "recovery.emergency", "mailsettings.verify", "auth.passkey", "Event.Opening", "a%2Fb", "common2" };
         var nf = new List<Resp>();
         foreach (var k in notFound) nf.Add(await ca.Get(Url(k)));
         Check(nf.All(r => r.Code == 404) && nf.Select(r => r.Body).Distinct().Count() == 1, "未知・編集不可・形式違いの種類IDは404（同じ本文）");
@@ -241,6 +244,129 @@ static class MailTemplateEditChecks
     static async Task<MailTemplateOverride?> MailTemplateStoreSnapshot(Harness h, string kind)
     {
         return await h.Db(d => MailTemplateStore.FindAsync(d, kind, CancellationToken.None));
+    }
+
+    // ---- リンクつき認証メール4種：再認証つきの保存（T30 ⑤ 段階B-2a）。固定結果の再認証（標準Identityの暗号検証はAuthentication側の検査） ----
+    static async Task RunReauthAsync()
+    {
+        const string K = "join.verify", Reauth = Root + "/" + K + "/reauth-options";
+        const string Subj = "【{{service_name}}】確認のお願い", Body = "SENTINEL-LINK-本文\n次のリンクから進めてください。\n{{link}}\n";
+        var state = new RollbackFixedReauthState();
+        await using var h = await Harness.StartAsync(o => { o.MailTemplateReauthFailureLimit = 100000; o.MailTemplateReauthUserPermitLimit = 100000; }, services: s => { s.Configure<BoundActionReauthenticationOptions>(b => b.MaxOutstandingChallenges = 1000); s.AddSingleton(state); s.AddScoped<IPasskeyReauthentication, RollbackFixedReauth>(); });
+        var admin = await RoleChecks.Admin(h, "mtr-admin"); var admin2 = await RoleChecks.Admin(h, "mtr-admin2"); var general = await h.SeedUser("mtr-general");
+        var key = await EventRollbackChecks.AddKey(h, admin); var key2 = await EventRollbackChecks.AddKey(h, admin2);
+        var (ca, _) = await h.Login(admin); var (cb, _) = await h.Login(admin2); var (cg, _) = await h.Login(general); var anon = h.NewClient();
+        var def = MailTemplateCatalog.Find(K)!;
+        Check(!MailTemplateCatalog.Editable.Any(d => d.Id == K) && (await ca.Get(Root)).Json().GetProperty("items").EnumerateArray().All(i => i.GetProperty("kindId").GetString() != K), "一覧（画面用）にはまだ出さない");
+        var got = await ca.Get(Url(K));
+        Check(got.Code == 200 && got.Json().GetProperty("defaultBody").GetString() == def.DefaultBody && got.Json().GetProperty("fixedTrailer").GetString()!.Contains("{{valid_for}}") && got.Json().GetProperty("items").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "link" && i.GetProperty("required").GetBoolean()), "GET：既定の文面・固定部品・{{link}}（必須）を返す");
+        string Hash(string subject, string body) => MailTemplateEditRules.ContentHash(subject, body);
+        async Task<Resp> Options(Client c, long expected, string op, string hash, string kind = K) => await c.Post(Root + "/" + kind + "/reauth-options", new Dictionary<string, object?> { ["operationId"] = op, ["expectedVersion"] = expected, ["contentHash"] = hash });
+        Dictionary<string, object?> SaveCred(long expected, string op, string subject, string body, string cred) => new() { ["operationId"] = op, ["expectedVersion"] = expected, ["subject"] = subject, ["body"] = body, ["credential"] = cred };
+        async Task<string> Cred(Client c, string id, long expected, string op, string subject, string body)
+        {
+            var o = await Options(c, expected, op, Hash(subject, body));
+            if (o.Code != 200) throw new Exception("検査失敗: options発行 " + o.Code + " " + o.Body);
+            return RollbackCred.Assertion(o.Json().GetProperty("options").GetRawText(), id);
+        }
+        async Task<(long Rows, long Audits)> Counts() => await h.Db(async d => (await d.MailTemplates.LongCountAsync(), await d.Audits.LongCountAsync(a => a.Action == MailTemplateEditService.UpdatedAction)));
+
+        // 認可・形
+        Check((await Options(anon, 0, Guid.NewGuid().ToString(), Hash(Subj, Body))).Code == 401 && (await Options(cg, 0, Guid.NewGuid().ToString(), Hash(Subj, Body))).Code == 403, "options：未認証401・一般403");
+        Check((await Options(ca, 0, Guid.NewGuid().ToString(), Hash(Subj, Body), Kind)).Code == 404 && (await Options(ca, 0, Guid.NewGuid().ToString(), Hash(Subj, Body), "setup.guide")).Code == 404 && (await Options(ca, 0, Guid.NewGuid().ToString(), Hash(Subj, Body), "unknown.kind")).Code == 404, "options：再認証を要しない種類・編集不可・未知は404");
+        foreach (var (label, body) in new (string, Dictionary<string, object?>)[]
+        {
+            ("contentHash が大文字", new() { ["operationId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = 0, ["contentHash"] = new string('A', 64) }),
+            ("contentHash が短い", new() { ["operationId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = 0, ["contentHash"] = "abc" }),
+            ("項目の不足", new() { ["operationId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = 0 }),
+            ("余分な項目", new() { ["operationId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = 0, ["contentHash"] = Hash(Subj, Body), ["x"] = 1 }),
+        })
+            Check((await ca.Post(Reauth, body)).Code == 400, "options：形の不正は400（" + label + "）");
+
+        // 再認証なし・不正は保存されない
+        var op1 = Guid.NewGuid().ToString();
+        var before = await Counts();
+        Check((await ca.Post(Url(K), Save(0, Subj, Body, op1))).Code == 400, "credential なしの保存は400（形が違う）");
+        Check((await ca.Post(Url(Kind), SaveCred(0, Guid.NewGuid().ToString(), Subject, BodyText, "{}"))).Code == 400, "再認証を要しない種類へ credential を付けると400（余分な項目）");
+        Check((await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, "{}"))).Code == 400 && await Counts() == before, "壊れた credential は400 reauthentication で何も書かない");
+        var c1 = await Cred(ca, key, 0, op1, Subj, Body);
+        var r1 = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body + "すり替え", c1));
+        Check(r1.Code == 400 && Code(r1) == "reauthentication" && await Counts() == before, "再認証のあとで文面をすり替えると通らない（束縛が文面のハッシュを含む）");
+        var cWrongOp = await Cred(ca, key, 0, Guid.NewGuid().ToString(), Subj, Body);
+        Check((await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, cWrongOp))).Code == 400, "別の操作番号の再認証では通らない");
+        var cWrongVer = await Cred(ca, key, 5, op1, Subj, Body);
+        Check((await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, cWrongVer))).Code == 400, "別の版の再認証では通らない");
+        var cOther = await Cred(cb, key2, 0, op1, Subj, Body);
+        Check((await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, cOther))).Code == 400, "他の管理者の再認証では通らない（セッションに束縛）");
+        var cNoUv = await Cred(ca, key, 0, op1, Subj, Body); state.NotUserVerified = true;
+        var rNoUv = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, cNoUv)); state.NotUserVerified = false;
+        Check(rNoUv.Code == 400, "ユーザー確認（UV）なしでは通らない");
+        var cWrongUser = await Cred(ca, key, 0, op1, Subj, Body); state.WrongUser = true;
+        var rWrongUser = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, cWrongUser)); state.WrongUser = false;
+        Check(rWrongUser.Code == 400 && await Counts() == before, "本人でない鍵の結果では通らない");
+
+        // 内容の検査は再認証より前（資格情報を無駄に消費しない）・URLは拒否
+        var badBody = "{{link}} {{nope}}";
+        var cBad = await Cred(ca, key, 0, op1, Subj, badBody);
+        var rBad = await ca.Post(Url(K), SaveCred(0, op1, Subj, badBody, cBad));
+        Check(rBad.Code == 400 && Errors(rBad).Contains("unknown-placeholder"), "未知の項目は400（再認証より前に検査）");
+        var urlBody = "https://example.invalid/x {{link}}";
+        var rUrl = await ca.Post(Url(K), SaveCred(0, op1, Subj, urlBody, await Cred(ca, key, 0, op1, Subj, urlBody)));
+        Check(rUrl.Code == 400 && Errors(rUrl).Contains("url-not-allowed"), "本文のURLの直書きは拒否");
+        var rNoLink = await ca.Post(Url(K), SaveCred(0, op1, Subj, "リンクなし", await Cred(ca, key, 0, op1, Subj, "リンクなし")));
+        Check(rNoLink.Code == 400 && Errors(rNoLink).Contains("missing-required"), "{{link}} の無い本文は拒否");
+        var rSubj = await ca.Post(Url(K), SaveCred(0, op1, "{{link}}", Body, await Cred(ca, key, 0, op1, "{{link}}", Body)));
+        Check(rSubj.Code == 400 && Errors(rSubj).Contains("placeholder-not-allowed-in-subject"), "件名の {{link}} は拒否");
+
+        // 成功：保存・版・監査（文面そのものは監査に書かない）
+        var good = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, c1 = await Cred(ca, key, 0, op1, Subj, Body)));
+        Check(good.Code == 200 && Ver(good) == 1 && !good.Json().GetProperty("replayed").GetBoolean() && good.Json().GetProperty("subject").GetString() == Subj, "再認証つきの保存が通る（版1）");
+        Check((await Counts()) == (before.Rows + 1, before.Audits + 1), "行1・監査1");
+        var audit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == MailTemplateEditService.UpdatedAction).Select(a => a.Detail).SingleAsync());
+        Check(!audit.Contains("SENTINEL-LINK") && !audit.Contains(c1), "監査へ文面・資格情報を書かない");
+        // 一度きり：同じ資格情報の使い回しは通らない。再送（同じ操作番号）は再認証を消費せず保存済みの結果
+        var replay = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, "{}"));
+        Check(replay.Code == 200 && replay.Json().GetProperty("replayed").GetBoolean() && Ver(replay) == 1, "同じ操作番号の再送は再認証なしで保存済みの結果（replayed）");
+        var reuse = await ca.Post(Url(K), SaveCred(1, Guid.NewGuid().ToString(), Subj, Body + "二回目", c1));
+        Check(reuse.Code == 400, "使用済みの資格情報は再利用できない");
+        var conflict = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body + "別内容", "{}"));
+        Check(conflict.Code == 409 && Code(conflict) == "operationId", "同じ操作番号で別内容は409");
+        var op2 = Guid.NewGuid().ToString();
+        var stale = await ca.Post(Url(K), SaveCred(0, op2, Subj, Body + "古い版", await Cred(ca, key, 0, op2, Subj, Body + "古い版")));
+        Check(stale.Code == 409 && Code(stale) == "version", "版の食い違いは409");
+
+        // 既定へ戻す：再認証なし。保存された行は送信側が使う
+        var composed = await h.Db(async d => await new Sem.Web.Runtime.PushDelivery.AuthMailTemplates(d).ComposeAsync(K, new Dictionary<string, string> { ["link"] = "https://sem.example.invalid/x", ["valid_for"] = "1時間" }, () => ("L", "L"), CancellationToken.None));
+        Check(composed.Subject == "【SEM】確認のお願い" && composed.Body.StartsWith("SENTINEL-LINK-本文\n次のリンクから進めてください。\nhttps://sem.example.invalid/x\n") && composed.Body.EndsWith("このメールを破棄してください。\n", StringComparison.Ordinal) && composed.Body.Contains("1時間"), "保存した文面で送られ、有効期間と安全の一文は固定部品として付く");
+        var reset = await ca.Post(Url(K) + "/reset", Reset(1));
+        Check(reset.Code == 200 && Ver(reset) == 2 && !reset.Json().GetProperty("customized").GetBoolean(), "既定へ戻すは再認証なしで通る");
+    }
+
+
+    // 失敗ロック（上限3）：数えるのは再認証の失敗だけ。ロック中はoptionsも保存も429。他の管理者・保存済みの再送には影響しない
+    static async Task RunReauthLockAsync()
+    {
+        const string K = "join.verify";
+        const string Subj = "【{{service_name}}】確認のお願い", Body = "次のリンクから進めてください。\n{{link}}\n";
+        var state = new RollbackFixedReauthState();
+        await using var h = await Harness.StartAsync(o => { o.MailTemplateReauthFailureLimit = 3; }, services: s => { s.AddSingleton(state); s.AddScoped<IPasskeyReauthentication, RollbackFixedReauth>(); });
+        var admin = await RoleChecks.Admin(h, "mtl-admin"); var admin2 = await RoleChecks.Admin(h, "mtl-admin2");
+        var key = await EventRollbackChecks.AddKey(h, admin);
+        var (ca, _) = await h.Login(admin); var (cb, _) = await h.Login(admin2);
+        Dictionary<string, object?> SaveCred(long expected, string op, string cred) => new() { ["operationId"] = op, ["expectedVersion"] = expected, ["subject"] = Subj, ["body"] = Body, ["credential"] = cred };
+        var op1 = Guid.NewGuid().ToString();
+        var o1 = await ca.Post(Root + "/" + K + "/reauth-options", new Dictionary<string, object?> { ["operationId"] = op1, ["expectedVersion"] = 0, ["contentHash"] = MailTemplateEditRules.ContentHash(Subj, Body) });
+        var good = await ca.Post(Url(K), SaveCred(0, op1, RollbackCred.Assertion(o1.Json().GetProperty("options").GetRawText(), key)));
+        Check(o1.Code == 200 && good.Code == 200, "（前提）再認証つきの保存が通る");
+        // 失敗ロック（上限3）：数えるのは再認証の失敗だけ。ロック中はoptionsも保存も429
+        for (var i = 0; i < 3; i++) Check((await ca.Post(Url(K), SaveCred(1, Guid.NewGuid().ToString(), "{}"))).Code == 400, "失敗 " + (i + 1));
+        var lockedSave = await ca.Post(Url(K), SaveCred(1, Guid.NewGuid().ToString(), "{}"));
+        Task<Resp> Opt(Client c, long expected) => c.Post(Root + "/" + K + "/reauth-options", new Dictionary<string, object?> { ["operationId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = expected, ["contentHash"] = MailTemplateEditRules.ContentHash(Subj, Body) });
+        var lockedOpt = await Opt(ca, 1);
+        Check(lockedSave.Code == 429 && Code(lockedSave) == "reauth-locked" && lockedOpt.Code == 429 && Code(lockedOpt) == "reauth-locked", "上限に達するとロック（optionsも保存も429 reauth-locked）");
+        Check((await Opt(cb, 1)).Code == 200, "他の管理者はロックされない");
+        var lockedReplay = await ca.Post(Url(K), SaveCred(0, op1, "{}"));
+        Check(lockedReplay.Code == 200, "ロック中でも保存済みの操作の再送は結果を返す（消費しない）");
     }
 
     static async Task RunLimitsAsync()

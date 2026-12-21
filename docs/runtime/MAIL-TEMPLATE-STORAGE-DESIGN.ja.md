@@ -388,5 +388,13 @@ migration は1本（仮名 `AddMailTemplates`）。表の追加だけで、既�
 
 - 対象：`join.verify`・`passkey.add.verify`・`email.change.verify`・`recovery.link`。送信側は4サービスとも保存表・共通項目を通す（編集文面→既定→現行の直書き）。既定の出力は現行と同一（検査で1文字違わず一致）。
 - 差し込み値：`{{link}}`（本文に1〜2回必須・件名不可。値として入るのでURLは本文の記述に書かない）、`{{valid_for}}`（有効期間の文言。固定部品の中だけで使う）。有効期間の文と安全の一文は、一体の固定部品（`FixedTrailer`）としてシステムが付ける。テンプレートの記述では消せず、実際の期限と食い違わない。レンダラーは固定部品の中の `{{…}}` だけをシステムの値で展開する。
-- **この段では編集できない**：`MailTemplateDefinition.RequiresReauth=true` の種類は `MailTemplateCatalog.UserEditable` が false（`ReauthEditingEnabled=false`）で、画面・一覧・保存・既定へ戻すAPIは404、保存された行は送信側が無視する。再認証つきの保存（6.2 の2）が入る次のPRで有効にする。
+- この段（B-1）ではAPIも編集できなかった（`UserEditable=false`）。B-2a で下の付記Dのとおり再認証つきの保存を入れた。
 
+## 付記D. リンクつき4種の再認証つき保存API（T30 ⑤ 段階B-2a、実装済み。画面は B-2b）
+
+- 用途 `mail-template` を `BoundActionReauthentication` に追加（Sem.Authentication の変更。呼べるのは `EventSnapshotService` と `MailTemplateEditService`／`MailTemplateEditEndpoints` だけ。`authentication-source-checks.py` が確かめる）。
+- `POST /api/ui/admin/mail-templates/{kindId}/reauth-options`：本文 `{operationId, expectedVersion, contentHash}`（`contentHash`＝`SHA-256(JSON配列[subject, body])` の小文字16進64字）。`RequiresReauth` でない・未知・編集不可の種類は404。応答 `{options, expiresAt}`。
+- 束縛 `sha256hex(JSON配列["mail-template/v1", kindId, expectedVersion, operationId, contentHash])`。保存要求の本文からサーバーが作り直すので、再認証のあとで文面をすり替えると通らない。操作者（セッション）にも束縛される。
+- 保存（`POST …/{kindId}`）：`RequiresReauth` の種類は本文 `{operationId, expectedVersion, subject, body, credential}` のちょうど5項目（それ以外の種類へ `credential` を付けると余分な項目として400）。順序は「入力・文面の検査（失敗は資格情報を消費しない）→ 冪等照合（同じ操作番号の記録があれば再認証を消費せず、保存済みの結果／操作番号の衝突）→ 失敗ロック → 再認証の消費（BEGIN IMMEDIATE の前）→ 通常の保存」。失敗は理由を区別せず 400 `reauthentication`。
+- 失敗ロック `MailTemplateReauthLock`（ロールバックとは別の計数・調整値 `MailTemplateReauthFailureLimit`＝5・`…Window`＝15分）。上限でoptions・保存とも 429 `reauth-locked`。options発行は利用者別 `MailTemplateReauthUserPermitLimit`＝10回/窓。
+- 「既定に戻す」は再認証を求めない（6.2）。`GET …/{kindId}` は4種も返す。一覧（`GET …/`）には画面（B-2b）が入るまで出さない（`MailTemplateCatalog.ListReauthKinds=false`）。

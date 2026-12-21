@@ -28,8 +28,10 @@ public sealed class BoundActionReauthenticationOptions
 /// </summary>
 public sealed class BoundActionReauthentication(ApplicationDbContext db, IPasskeyReauthentication reauthentication, TimeProvider clock, IOptions<BoundActionReauthenticationOptions> options)
 {
-    /// <summary>PR③で受け付ける用途は <see cref="EventRollbackPurpose"/> だけ。</summary>
+    /// <summary>受け付ける用途は <see cref="EventRollbackPurpose"/> と <see cref="MailTemplatePurpose"/> だけ。</summary>
     public const string EventRollbackPurpose = "event-rollback";
+    /// <summary>リンクつき認証メールの文面の保存（T30 ⑤ 段階B-2）。束縛は種類・版・操作番号・文面のハッシュ。</summary>
+    public const string MailTemplatePurpose = "mail-template";
     const string TicketPrefix = "arq:";
 
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
@@ -37,7 +39,7 @@ public sealed class BoundActionReauthentication(ApplicationDbContext db, IPasske
 
     static void RequirePurpose(string purpose)
     {
-        if (purpose != EventRollbackPurpose) throw new ArgumentException("purpose", nameof(purpose));
+        if (purpose is not (EventRollbackPurpose or MailTemplatePurpose)) throw new ArgumentException("purpose", nameof(purpose));
     }
 
     // 区切り文字の衝突を避けるため、JSON配列で直列化してからハッシュする（束縛はイベントIDなど任意文字列を含む）。

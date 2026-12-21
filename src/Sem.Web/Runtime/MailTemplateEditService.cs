@@ -68,6 +68,7 @@ public sealed class MailTemplateInputException(string code) : Exception(code) { 
 
 public sealed record MailTemplateSaveInput(string OperationId, long ExpectedVersion, string Subject, string Body);
 public sealed record MailTemplateResetInput(string OperationId, long ExpectedVersion);
+public sealed record MailTemplateReauthInput(string OperationId, long ExpectedVersion, string ContentHash);
 public sealed record MailTemplateCommonInput(string OperationId, long ExpectedVersion, string ServiceName, string Signature);
 
 /// <summary>1種類の現在の文面（行なし・NULLは既定）。<c>Valid</c>＝保存済みの文面が今のカタログで検証を通るか。</summary>
@@ -85,7 +86,8 @@ public static class MailTemplateEditRules
     public const int ServiceNameMax = 30, SignatureMax = 200;
     public const string UrlError = "url-not-allowed";
     static readonly string[] SaveFields = ["operationId", "expectedVersion", "subject", "body"], ResetFields = ["operationId", "expectedVersion"],
-        CommonFields = ["operationId", "expectedVersion", "serviceName", "signature"];
+        CommonFields = ["operationId", "expectedVersion", "serviceName", "signature"],
+        SaveWithCredentialFields = ["operationId", "expectedVersion", "subject", "body", "credential"], ReauthFields = ["operationId", "expectedVersion", "contentHash"];
 
     // http(s)／ftp／file／javascript／vbscript／data／mailto／blob の「名前:」、"://" を含む形、"www."、パスつきのホスト名（example.com/…）。大文字小文字・全角・ゼロ幅文字・空白の挿入は正規化して見る。
     static readonly Regex Scheme = new(@"(?<![a-z0-9])(https?|ftps?|sftp|file|javascript|vbscript|data|mailto|blob)\s*:", RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -154,6 +156,35 @@ public static class MailTemplateEditRules
         var (op, expected) = Header(p);
         return new(op, expected, Text(p, "subject", "body"), NormalizeLf(Text(p, "body", "body")));
     }
+
+    public const int CredentialMax = 20_000;
+
+    /// <summary>再認証つき（リンクつき認証メール）の保存の形検査。本文は <c>{operationId, expectedVersion, subject, body, credential}</c> のちょうど5項目。</summary>
+    public static (MailTemplateSaveInput Input, string Credential) ParseSaveWithCredential(JsonElement root)
+    {
+        var p = Properties(root, SaveWithCredentialFields);
+        var (op, expected) = Header(p);
+        var credential = Text(p, "credential", "credential");
+        if (credential.Length is 0 or > CredentialMax) throw new MailTemplateInputException("credential");
+        return (new(op, expected, Text(p, "subject", "body"), NormalizeLf(Text(p, "body", "body"))), credential);
+    }
+
+    /// <summary>再認証のoptions発行の形検査。本文は <c>{operationId, expectedVersion, contentHash}</c>（contentHash＝小文字16進64字）。</summary>
+    public static MailTemplateReauthInput ParseReauth(JsonElement root)
+    {
+        var p = Properties(root, ReauthFields);
+        var (op, expected) = Header(p);
+        var hash = Text(p, "contentHash", "contentHash");
+        if (hash.Length != 64 || !hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) throw new MailTemplateInputException("contentHash");
+        return new(op, expected, hash);
+    }
+
+    /// <summary>文面（件名・本文）の内容ハッシュ。再認証の束縛へ入れ、再認証のあとで文面をすり替えられないようにする。</summary>
+    public static string ContentHash(string subject, string body) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { subject, body }))));
+
+    /// <summary>再認証の束縛。サーバーは保存要求の本文から <paramref name="contentHash"/> を作り直す。</summary>
+    public static string ReauthBinding(string kindId, long expectedVersion, string operationId, string contentHash)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new object[] { "mail-template/v1", kindId, expectedVersion, operationId, contentHash }))));
 
     public static MailTemplateResetInput ParseReset(JsonElement root)
     {
@@ -276,6 +307,57 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
                 db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = UpdatedAction, EntityId = EntityPrefix + def.Id, Detail = detail, At = now });
                 if (await db.SaveChangesAsync(ct) != writes) throw new Abort(EventAdminStatus.Failed);
             }, ct);
+
+    public const string ReauthFailedCode = "reauthentication", ReauthLockedCode = "reauth-locked";
+
+    /// <summary>
+    /// 再認証つきの保存（リンクつき認証メール。Q33=A）。順序は「冪等照合（同じ操作番号の記録があれば再認証を消費せず、保存済みの結果／操作番号の衝突を返す）→ 失敗ロック → 再認証の消費
+    /// （束縛は種類・版・操作番号・文面のハッシュから作り直す）→ 通常の保存（BEGIN IMMEDIATE）」。消費は署名カウンターをDBへ書くため、書込みトランザクションを開く前に行う。
+    /// 失敗は理由を区別せず <see cref="ReauthFailedCode"/>（失敗を数え、上限でロック）。
+    /// </summary>
+    public async Task<MailTemplateResult<MailTemplateKindView>> SaveWithReauthAsync(AccountPasskeySession s, MailTemplateDefinition def, MailTemplateSaveInput input, string credential,
+        BoundActionReauthentication reauthentication, MailTemplateReauthLock gate, CancellationToken ct)
+    {
+        if (await HasOperationAsync(s, input.OperationId, ct)) return await SaveAsync(s, def, input, ct);
+        var now = clock.GetUtcNow();
+        if (gate.IsLocked(s.UserId, now)) return new(EventAdminStatus.Failed, Code: ReauthLockedCode);
+        var binding = MailTemplateEditRules.ReauthBinding(def.Id, input.ExpectedVersion, input.OperationId, MailTemplateEditRules.ContentHash(input.Subject, input.Body));
+        bool ok;
+        try { ok = await reauthentication.ConsumeAsync(s, BoundActionReauthentication.MailTemplatePurpose, binding, credential, ct); }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(EventAdminStatus.Failed); }
+        if (!ok) { gate.RecordFailure(s.UserId, clock.GetUtcNow()); return new(EventAdminStatus.Failed, Code: ReauthFailedCode); }
+        return await SaveAsync(s, def, input, ct);
+    }
+
+    /// <summary>再認証のoptions発行。権限は書込みトランザクション内でも再確認する。</summary>
+    public async Task<(EventAdminStatus Status, string? Code, string? OptionsJson, DateTimeOffset ExpiresAt)> ReauthOptionsAsync(AccountPasskeySession s, MailTemplateDefinition def, MailTemplateReauthInput input,
+        BoundActionReauthentication reauthentication, MailTemplateReauthLock gate, CancellationToken ct)
+    {
+        var auth = await AuthorizeAsync(s, ct);
+        if (auth != EventAdminStatus.Ok) return (auth, null, null, default);
+        if (gate.IsLocked(s.UserId, clock.GetUtcNow())) return (EventAdminStatus.Failed, ReauthLockedCode, null, default);
+        try
+        {
+            var issued = await reauthentication.IssueAsync(s, BoundActionReauthentication.MailTemplatePurpose, MailTemplateEditRules.ReauthBinding(def.Id, input.ExpectedVersion, input.OperationId, input.ContentHash), ct,
+                async c => await AdminCoreAsync(s, c) == EventAdminStatus.Ok);
+            return issued.Status switch
+            {
+                BoundReauthStatus.Ok => (EventAdminStatus.Ok, null, issued.OptionsJson, issued.ExpiresAt),
+                BoundReauthStatus.Throttled => (EventAdminStatus.Failed, "throttled", null, default),
+                _ => (EventAdminStatus.Unauthorized, null, null, default)
+            };
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException or JsonException) { return (EventAdminStatus.Failed, null, null, default); }
+    }
+
+    // 同じ（操作者, 操作番号）の保存記録（監査 mtp:）があるか。あれば再認証を消費しない（再送・操作番号の衝突は通常の保存が判定する）。
+    async Task<bool> HasOperationAsync(AccountPasskeySession s, string operationId, CancellationToken ct) => await ReadAsync(async c =>
+    {
+        var prefix = KeyPrefix + H(s.UserId + "|" + operationId) + ":";
+        var upper = prefix[..^1] + ";";
+        var ids = await db.Audits.AsNoTracking().Where(a => a.Id.CompareTo(prefix) >= 0 && a.Id.CompareTo(upper) < 0).Select(a => a.Id).ToListAsync(c);
+        return ids.Any(a => a.StartsWith(prefix, StringComparison.Ordinal));
+    }, false, ct);
 
     public Task<MailTemplateResult<MailTemplateKindView>> ResetAsync(AccountPasskeySession s, MailTemplateDefinition def, MailTemplateResetInput input, CancellationToken ct)
         => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "reset", def.Id, input.ExpectedVersion }), () => KindAsync(def, ct),

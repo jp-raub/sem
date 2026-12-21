@@ -50,6 +50,11 @@ public sealed class EventAdminOptions
     public int SiteSettingsUserPermitLimit { get; set; } = 30;
     /// <summary>メール文面・共通項目の保存と既定へ戻す（T30 ③-3）：ユーザー別の1窓あたりの回数（暫定値。保存と既定へ戻すで同じ枠を共有する）。</summary>
     public int MailTemplateSaveUserPermitLimit { get; set; } = 10;
+    /// <summary>リンクつき認証メールの文面の保存の再認証（T30 ⑤ 段階B-2）：options発行のユーザー別の1窓あたりの回数。</summary>
+    public int MailTemplateReauthUserPermitLimit { get; set; } = 10;
+    /// <summary>その再認証の失敗がこの回数に達した利用者は、<see cref="MailTemplateReauthFailureWindow"/> の間、options・保存とも 429 reauth-locked。</summary>
+    public int MailTemplateReauthFailureLimit { get; set; } = 5;
+    public TimeSpan MailTemplateReauthFailureWindow { get; set; } = TimeSpan.FromMinutes(15);
     /// <summary>テーマの保存（WP22 PR⑤）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
     public int ThemeSaveUserPermitLimit { get; set; } = 30;
     /// <summary>招待依頼の送信（WP23 PR①）：ユーザー別の1窓あたりの回数（暫定値）。</summary>
@@ -179,6 +184,7 @@ public static class EventCreationEndpoints
         services.AddScoped<BackupManualStore>();
         services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<BackupListService>();
+        services.AddSingleton<MailTemplateReauthLock>(); // リンクつき認証メールの文面の保存の再認証の失敗ロック（メモリ上・有界。T30 ⑤ 段階B-2）
         services.AddSingleton<EventRollbackReauthLock>(); // ロールバックの再認証の失敗ロック（メモリ上・有界。T57 PR③a）
         services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
         services.AddScoped<NotificationPreferenceService>();
