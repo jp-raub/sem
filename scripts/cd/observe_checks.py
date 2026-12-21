@@ -249,6 +249,50 @@ class Checks(unittest.TestCase):
         self.assertEqual((code,report['state'],report['reason']),(1,'unconfirmed','CANDIDATE_VERIFICATION_UNAVAILABLE'))
         self.assertEqual(report['verification_error'],'GITHUB_REQUEST_FAILED')
         self.assertNotIn('http 502',text)
+    def test_human_wait_requires_candidate_version_and_three_same_words(self):
+        for word in ('migration-held','migration-failed','migration-applying','setup-pending'):
+            def fetch(p,n,word=word):
+                if p=='/api/version':return self.good(p,n)
+                raise observe.HumanWait(word)
+            r=self.run_observation(fetch)
+            self.assertEqual((r['state'],r['reason'],r['samples']),('human-wait',word,3))
+        def old_build(p,n):
+            if p=='/api/version':raise observe.ObservationError('RUNTIME_BUILD_MISMATCH')
+            raise observe.HumanWait('migration-held')
+        self.assertEqual(self.run_observation(old_build)['state'],'unconfirmed')
+        seq=iter(['migration-held','migration-failed']*20)
+        def mixed(p,n):
+            if p=='/api/version':return self.good(p,n)
+            raise observe.HumanWait(next(seq))
+        self.assertEqual(self.run_observation(mixed)['state'],'unconfirmed')
+    def test_ready_503_fixed_words_only(self):
+        probe='a'*32
+        def run(body,code=503):
+            err=urllib.error.HTTPError(TEST_ORIGIN,code,'x',Message(),io.BytesIO(body))
+            with patch('observe.urllib.request.build_opener') as make:
+                make.return_value.open.side_effect=err
+                return observe.fresh_json('/health/ready',probe,origin=TEST_ORIGIN)
+        with self.assertRaises(observe.HumanWait) as cm:run(b'{"status":"migration-held"}')
+        self.assertEqual(cm.exception.status,'migration-held')
+        for body,code in [(b'{"status":"migration-refused"}',503),(b'{"status":"setup-failed"}',503),(b'{"status":"x","a":1}',503),(b'<html>',503),(b'{"status":"migration-held"}',500)]:
+            with self.assertRaises(observe.ObservationError) as cm:run(body,code)
+            self.assertNotIsInstance(cm.exception,observe.HumanWait)
+    def test_main_human_wait_exits_zero_with_warning(self):
+        tick=[0]
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch','SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                out=io.StringIO()
+                with patch.dict(os.environ,env,clear=True), patch('observe.GitHub'), \
+                     patch('observe.eligible',return_value=C), \
+                     patch('observe.observe',return_value={'state':'human-wait','samples':3,'reason':'migration-held'}), \
+                     contextlib.redirect_stdout(out):
+                    self.assertEqual(observe.main(),0)
+                self.assertIn('::warning',out.getvalue())
+                self.assertEqual(json.loads(Path('verification/runtime-observation.json').read_text())['state'],'human-wait')
+            finally:os.chdir(before)
     def test_final_stage_deferral_is_not_success(self):
         with tempfile.TemporaryDirectory() as folder:
             before=os.getcwd()

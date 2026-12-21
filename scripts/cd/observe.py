@@ -23,6 +23,13 @@ class ObservationError(Exception):
     """Fixed diagnostics only, never remote response bodies or headers."""
 
 
+class HumanWait(ObservationError):
+    """公開版は候補どおり起動しているが、人の作業（migration適用・初回設定）待ちで ready ではない。固定語のみ。"""
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
+# updater.py の人の作業待ちと同じ範囲。migration-refused／setup-failed は失敗のまま。
+HUMAN_WAIT_STATUSES = {'migration-held', 'migration-failed', 'migration-applying', 'setup-pending', 'setup-applying'}
 class DeferredObservation(ObservationError):
     """まだ観測できないだけの状態（失敗ではない）。固定語のみ。次の公開周期が観測する。"""
 
@@ -131,6 +138,17 @@ def fresh_json(path, probe, *, origin=None):
                     result[key] = value
                 return result
             return json.loads(body, object_pairs_hook=pairs)
+    except urllib.error.HTTPError as error:
+        # メンテナンス・初回設定ホストの /health/ready は 503 {"status":"migration-*"}。固定語だけ読む。
+        if path == '/health/ready' and error.code == 503:
+            try:
+                value = json.loads(error.read(8193)[:8192])
+            except (ValueError, UnicodeError, OSError):
+                value = None
+            status = value.get('status') if type(value) is dict and set(value) == {'status'} else None
+            if status in HUMAN_WAIT_STATUSES:
+                raise HumanWait(status) from None
+        raise ObservationError('HTTPS_OR_INVALID_RESPONSE') from None
     except (urllib.error.URLError, CDException, ValueError, UnicodeError, OSError):
         raise ObservationError('HTTPS_OR_INVALID_RESPONSE') from None
 
@@ -146,7 +164,7 @@ def one_sample(c, fetch=fresh_json, nonce=secrets.token_hex):
     if any(type(version[k]) is not type(v) or version[k] != v for k, v in expected.items()):
         raise ObservationError('RUNTIME_BUILD_MISMATCH')
     probe = nonce(16) # Independent freshness evidence for readiness, too.
-    ready = fetch('/health/ready', probe)
+    ready = fetch('/health/ready', probe)  # 人の作業待ちは HumanWait（版は上で候補と一致済み）
     if type(ready) is not dict or set(ready) != {'status', 'probe'} or ready != dict(status='mock-ui-ready', probe=probe):
         raise ObservationError('NOT_FRESH_READY')
 
@@ -156,17 +174,29 @@ def observe(c, fetch=fresh_json, clock=time.monotonic, wait=time.sleep, budget=7
     expected_identity(c)
     deadline = clock() + budget
     consecutive = 0
+    waiting = 0
+    wait_status = None
     last = 'NO_RESPONSE'
     while clock() < deadline:
         try:
             one_sample(c, fetch, nonce)
             consecutive += 1
+            waiting = 0
             last = 'FRESH_MATCH'
+        except HumanWait as error:
+            # 候補の版は一致し、実機が人の作業待ち。同じ固定語が3回続いたときだけ。
+            waiting = waiting + 1 if wait_status == error.status else 1
+            wait_status = error.status
+            consecutive = 0
+            last = error.status
         except ObservationError as error:
             last = str(error)
             consecutive = 0
+            waiting = 0
         if consecutive == 3 and clock() < deadline:
             return {'state': 'runtime-match', 'samples': 3, 'reason': 'FRESH_BUILD_AND_READY'}
+        if waiting == 3 and clock() < deadline:
+            return {'state': 'human-wait', 'samples': 3, 'reason': wait_status}
         remaining = deadline - clock()
         if remaining > 0:
             wait(min(interval, remaining))
@@ -289,7 +319,7 @@ def main():
         report.update(observe(c, fetch=lambda path, probe: fresh_json(path, probe, origin=origin)))
         stage = 'final_candidate'
         try:
-            final = eligible(gh, None) if report['state'] == 'runtime-match' else c
+            final = eligible(gh, None) if report['state'] in ('runtime-match', 'human-wait') else c
         except DeferredObservation:
             final = None
         if final != c:
@@ -305,12 +335,17 @@ def main():
     Path('verification/runtime-observation.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     matched = report['state'] == 'runtime-match'
     deferred = report['state'] == 'deferred'
+    human_wait = report['state'] == 'human-wait'
     text = ('公開URLで稼働ビルドとreadinessが3回連続で一致しました。' if matched else
         '公開URLでの反映は未確認です。一時停止・更新待ち・通信経路等を含み、配備破損とは断定しません。')
     if deferred:
         text = DEFERRED_TEXT[report['reason']] + '公開された配布候補がまだ無いため、今回は観測しません。次の公開周期が観測します。'
     if report.get('verification_stage') == 'final_candidate' and report['samples'] == 3:
         text = '公開URLの稼働ビルドとreadinessは3回一致しましたが、配布候補の最終再確認に失敗したため、配備の最終確認は未完了です。'
+    if human_wait:
+        text = ('公開版は今回の候補の版で起動していますが、人の作業待ち（' + report['reason'] + '）で ready ではありません。'
+                'メンテナンス画面または apply-migrations で適用してください。適用後の公開周期で稼働確認が成功に変わります。')
+        print('::warning title=SEM 人の作業待ち::' + text)
     summary = '## SEM 公開URLの稼働確認\n\n' + text + '\n\n状態: `' + report['state'] + '` / 分類: `' + report['reason'] + '`\n\n'
     if 'verification_stage' in report:
         summary += '確認段階: `' + report['verification_stage'] + '` / エラー分類: `' + report['verification_error'] + '`\n\n'
@@ -323,7 +358,7 @@ def main():
     print(text + ' [' + report['reason'] + ']')
     if 'verification_stage' in report:
         print('Verification stage: ' + report['verification_stage'] + '; error category: ' + report['verification_error'])
-    return 0 if (matched or deferred) else 1
+    return 0 if (matched or deferred or human_wait) else 1
 
 if __name__ == '__main__':
     raise SystemExit(main())
