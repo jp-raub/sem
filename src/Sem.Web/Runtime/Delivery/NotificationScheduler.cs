@@ -210,14 +210,14 @@ public static class NotificationScheduler
     }
 
     /// <summary>メールの受信対象（T64-2）：<see cref="RecipientsAsync"/> と同じ対象のうち、本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のメール（開催＝MailOpening／準備＝MailPreparation）が<b>ON</b>の人だけ。
-    /// 行がない人は含めない（メール既定OFF＝オプトイン。既存イベント・既存利用者へは送らない）。有効・メール確認済みで、メールアドレスがある利用者だけ。</summary>
+    /// 従来のイベント（行が1つもない）には送らない。新方式のイベントでは、本人の行、無ければ本人の現在の既定で決める（Q39=A）。有効・メール確認済みで、メールアドレスがある利用者だけ。</summary>
     public static async Task<List<string>> MailRecipientsAsync(ApplicationDbContext db, string eventId, string kind, string? songId, CancellationToken ct)
     {
         var people = People(db, eventId, kind, songId);
-        var on = kind == Opening
-            ? db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.MailOpening).Select(x => x.UserId)
-            : db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.MailPreparation).Select(x => x.UserId);
-        return await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && u.Email != null && u.Email != "" && people.Contains(u.Id) && on.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
+        var effective = await EventNotificationResolver.LoadAsync(db, eventId, ct);
+        if (effective.Legacy) return []; // 従来のイベントへはメールを送らない
+        var ids = await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && u.Email != null && u.Email != "" && people.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
+        return ids.Where(id => kind == Opening ? effective.For(id).MailOpening : effective.For(id).MailPreparation).ToList(); // 本人の行、無ければ本人の現在の既定（Q39=A）
     }
 
     public static string MailDeliveryId(string eventId, string entryId, string userId) => Hex("emd|" + eventId + "|" + entryId + "|" + userId);
@@ -258,15 +258,15 @@ public static class NotificationScheduler
         await ExpandMailRowsAsync(db, ev.Id, r.Id, r.Kind, targets, r.DueAt!.Value, expires, ct);
     }
 
-    /// <summary>受信対象：開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者。有効・メール確認済みの利用者だけ。本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のPushがOFFの人は除く（設定の行がなければ除かない）。</summary>
+    /// <summary>受信対象：開催通知＝そのイベントの現在の参加登録者（演奏登録者または観覧者）、準備通知＝その曲の演奏登録者。有効・メール確認済みの利用者だけ。本人のイベントごとの設定（<c>EventNotificationSettings</c>）で該当のPushがOFFの人は除く（従来のイベントは除かない。新方式のイベントで本人の行がなければ、本人の現在の既定で決める）。</summary>
     public static async Task<List<string>> RecipientsAsync(ApplicationDbContext db, string eventId, string kind, string? songId, CancellationToken ct)
     {
         var people = People(db, eventId, kind, songId);
         // 本人のイベントごとのPush設定（T64-1）：行があり、その種別のPushがOFFの利用者は除く（管理者のルールの内側で効く）。行がない利用者・イベントは現在の規則のまま（行は作らない）。
-        var off = kind == Opening
-            ? db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && !x.PushOpening).Select(x => x.UserId)
-            : db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && !x.PushPreparation).Select(x => x.UserId);
-        return await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && people.Contains(u.Id) && !off.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
+        var ids = await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && people.Contains(u.Id)).Select(u => u.Id).OrderBy(x => x).ToListAsync(ct);
+        var effective = await EventNotificationResolver.LoadAsync(db, eventId, ct);
+        if (effective.Legacy) return ids; // 従来のイベントは除かない
+        return ids.Where(id => kind == Opening ? effective.For(id).PushOpening : effective.For(id).PushPreparation).ToList(); // 本人の行、無ければ本人の現在の既定（Q39=A）
     }
 
     static async Task ExpandAsync(ApplicationDbContext db, SessionEvent ev, NotificationReservation r, long ruleVersion, long expires, DateTimeOffset now, CancellationToken ct)
