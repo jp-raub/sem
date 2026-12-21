@@ -42,8 +42,11 @@ jobs:
             python3 scripts/storage-source-checks.py
             # ビルド1回→3並列（長い順）。各検査は一時SQLite・ランダムportで独立。
             scripts/run-dotnet-checks.sh 3 \
-              Sem.Hosting.Checks \
-              Sem.EventEntry.Checks \
+              Sem.Hosting.Checks@migration \
+              Sem.EventEntry.Checks@a \
+              Sem.Hosting.Checks@core \
+              Sem.Hosting.Checks@backup \
+              Sem.EventEntry.Checks@b \
               Sem.EmailChange.Checks \
               Sem.AccountPasskey.Checks \
               Sem.PasskeyRecovery.Checks \
@@ -66,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
-            dotnet run --project tests/Sem.Notification.Checks -c Release
+            scripts/run-dotnet-checks.sh 2 Sem.Notification.Checks@a Sem.Notification.Checks@b
           fi
   # 保存基盤の集中回帰のうち後半を並列に実行する（所要の均等化）。integration-checks と同じ判定・同じ実行コマンド。
   integration-checks-dotnet:
@@ -90,7 +93,8 @@ jobs:
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
             # ビルド1回→3並列（長い順）。EventAdmin（逐次約6分）は独立した3区画（各約2分）に分けて並列にする。
             scripts/run-dotnet-checks.sh 3 \
-              Sem.Push.Checks \
+              Sem.Push.Checks@a \
+              Sem.Push.Checks@b \
               Sem.EventAdmin.Checks@notify \
               Sem.EventAdmin.Checks@admin \
               Sem.EventAdmin.Checks@core \

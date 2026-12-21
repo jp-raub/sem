@@ -43,8 +43,11 @@ class BrowserCiChecks(unittest.TestCase):
             runs += ['tests/' + n for n in re.findall(r'Sem\.[A-Za-z.]+\.Checks(?:@\w+)?', block)]
         # EventAdmin は独立した3区画（core・admin・notify）に分けて並列に流す（手順3）。3区画が揃っていること。
         self.assertEqual(sorted(r for r in runs if 'EventAdmin' in r), ['tests/Sem.EventAdmin.Checks@admin', 'tests/Sem.EventAdmin.Checks@core', 'tests/Sem.EventAdmin.Checks@notify'])
+        # 重い検査の区画分割（手順3・追加）。区画が欠けると検査が黙って減るため、一覧を固定する。
+        for project, parts in {'Hosting': ['backup', 'core', 'migration'], 'EventEntry': ['a', 'b'], 'Push': ['a', 'b']}.items():
+            self.assertEqual(sorted(r for r in runs if '.%s.' % project in r), sorted('tests/Sem.%s.Checks@%s' % (project, x) for x in parts))
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 35)  # 認可の既定拒否検査 Sem.Authorization.Checks を追加。 WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
+        self.assertEqual(len(runs), 38)  # 認可の既定拒否検査 Sem.Authorization.Checks を追加。 WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 for marker in ('dotnet run --project', 'scripts/run-dotnet-checks.sh'):
@@ -59,12 +62,12 @@ class BrowserCiChecks(unittest.TestCase):
     def test_notification_checks_have_own_timeboxed_step(self):
         # WP25 PR⑤：Push送信・任意通知のPush配信の検査は integration-checks の専用stepで実行し、3分の上限を持つ。保存基盤の判定（storage）に従い、常時実行の領域へは置かない。
         main = self.workflow.split('  integration-checks-dotnet:\n', 1)[0]
-        stages = [x for x in main.split('      - name: ')[1:] if 'tests/Sem.Notification.Checks' in x]
+        stages = [x for x in main.split('      - name: ')[1:] if 'Sem.Notification.Checks' in x]
         self.assertEqual(len(stages), 1)
         self.assertIn('        timeout-minutes: 3\n', stages[0])  # WP25 PR⑪：日次ダイジェストの検査を足してローカル約70秒になったため、2分→3分
-        self.assertEqual(stages[0].count('dotnet run --project'), 1)
+        self.assertEqual(stages[0].count('scripts/run-dotnet-checks.sh 2 Sem.Notification.Checks@a Sem.Notification.Checks@b'), 1)  # 2区画を別プロセスで並列に実行する
         self.assertIn('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', stages[0])
-        self.assertEqual(self.workflow.count('tests/Sem.Notification.Checks'), 1)
+        self.assertEqual(self.workflow.count('Sem.Notification.Checks'), 2)
 
     def test_pinned_matching_browser(self):
         images = set()
