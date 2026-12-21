@@ -137,9 +137,9 @@ async function body(args) {
  await visit();
  {
   const api = await apiGet(LIST_PATH);
-  check(api.status === 200 && api.json.items.length === 8, '合成DBの一覧APIは8種を返す');
+  check(api.status === 200 && api.json.items.length === 14, '合成DBの一覧APIは14種を返す');
   const rows = await page.locator('#mt-table tbody tr').count();
-  check(rows === 8 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は8種で、未編集の種類はすべて「既定」と表示する');
+  check(rows === 14 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は14種で、未編集の種類はすべて「既定」と表示する');
   const labels = await page.locator('#mt-table tbody th').allTextContents();
   check(JSON.stringify(labels) === JSON.stringify(api.json.items.map(i => i.label)) && labels.includes('開催通知') && labels.includes('演奏登録の受付'), '種類名はAPIの並び・日本語名どおり');
   check(await page.locator('#mt-common-name').inputValue() === 'SEM' && await page.locator('#mt-common-signature').inputValue() === '', '共通項目の初期値はサービス名「SEM」・署名なし');

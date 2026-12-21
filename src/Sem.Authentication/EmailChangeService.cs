@@ -35,7 +35,8 @@ public sealed class EmailChangeService(
     TimeProvider clock,
     IOptions<EmailChangeOptions> options,
     ILogger<EmailChangeService> logger,
-    ISemEmailSender? mail = null)
+    ISemEmailSender? mail = null,
+    IAuthMailTemplates? templates = null)
 {
     public const string TokenPurpose = "email-change-token:";
     const string OriginalPurpose = "email-change-original:";
@@ -264,7 +265,7 @@ public sealed class EmailChangeService(
         d.Token is not null
             ? await SendAsync(d.Address!, SemMessageId.For("email-change-verify", Hash(TokenPurpose, d.Token)), "SEM メールアドレス変更の確認",
                 VerifyBody(settings.PublicOrigin + "/#/account/email?change=" + d.Token), ct)
-            : await SendAsync(d.Address!, SemMessageId.For("email-change-unavailable", d.OperationId + ":" + d.SentAt), "SEM メールアドレス変更について", UnavailableBody(), ct);
+            : await SendNoticeAsync(d.Address!, SemMessageId.For("email-change-unavailable", d.OperationId + ":" + d.SentAt), AuthMailKinds.EmailChangeUnavailable, "SEM メールアドレス変更について", UnavailableBody(), ct);
 
     // ---- 4. confirm ------------------------------------------------------------------------
 
@@ -337,7 +338,7 @@ public sealed class EmailChangeService(
         if (result != AccountPasskeyStatus.Ok || completedOwner is null) return new(result);
 
         // 旧アドレスへの通知（リンク無し・新アドレスは書かない）。配送失敗でも確定は取り消さない。コミット後の直接送信で、再送の仕組みは無い。
-        await SendAsync(completedOwner.Email, SemMessageId.For("email-change-notice", operationId!), "SEM メールアドレスが変更されました", ChangedBody(), ct);
+        await SendNoticeAsync(completedOwner.Email, SemMessageId.For("email-change-notice", operationId!), AuthMailKinds.EmailChanged, "SEM メールアドレスが変更されました", ChangedBody(), ct);
         return new(AccountPasskeyStatus.Ok, true);
     }
 
@@ -359,6 +360,14 @@ public sealed class EmailChangeService(
 
     static string ChangedBody() =>
         "SEM のアカウントのメールアドレスが変更されました。以後、ログインには新しいメールアドレスを使用してください。\n\n心当たりがない場合は、管理者へ連絡してください。\n";
+
+    /// <summary>本人宛の知らせ（リンクなし）。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
+    async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct)
+    {
+        if (mail is null) return false;
+        var (s, b) = await AuthMailComposer.ComposeAsync(templates, kindId, AuthMailComposer.NoValues, subject, body, ct);
+        return await SendAsync(recipient, messageId, s, b, ct);
+    }
 
     /// <summary>送信はコミット後。失敗しても業務を取り消さず、結果の種別だけを記録する（宛先・本文・トークンは出さない）。</summary>
     async Task<bool> SendAsync(string recipient, string messageId, string subject, string body, CancellationToken ct)

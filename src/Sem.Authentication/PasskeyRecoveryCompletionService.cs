@@ -33,7 +33,8 @@ public sealed class PasskeyRecoveryCompletionService(
     IOptions<PasskeyRecoveryOptions> options,
     IOptions<HostEmergencyRecoveryOptions> hostOptions,
     ILogger<PasskeyRecoveryCompletionService> logger,
-    ISemEmailSender? mail = null)
+    ISemEmailSender? mail = null,
+    IAuthMailTemplates? templates = null)
 {
     public const string GrantPurpose = "passkey-recovery-grant:";
     public const string CreationPurpose = "passkey-recovery-creation:";
@@ -259,7 +260,7 @@ public sealed class PasskeyRecoveryCompletionService(
             catch (Exception e) when (e is DbUpdateException or SqliteException) { return (false, false); } // 例外本文（Credential ID等）は記録しない。全体を巻き戻す。
         }, ct);
         if (!ok || address is null) return false;
-        await SendAsync(address, SemMessageId.For("passkey-recovery-completed", c.OperationId), "SEM パスキーの復旧が完了しました", CompletedBody(), ct);
+        await SendNoticeAsync(address, SemMessageId.For("passkey-recovery-completed", c.OperationId), "SEM パスキーの復旧が完了しました", CompletedBody(), ct);
         return true;
     }
 
@@ -306,6 +307,14 @@ public sealed class PasskeyRecoveryCompletionService(
     static string CompletedBody() =>
         "SEM のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n\n" +
         "心当たりがない場合は、すぐに管理者へ連絡してください。\n";
+
+    /// <summary>本人宛の知らせ（リンクなし）。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
+    async Task SendNoticeAsync(string recipient, string messageId, string subject, string body, CancellationToken ct)
+    {
+        if (!SemMail.IsAvailable(mail)) return;
+        var (s, b) = await AuthMailComposer.ComposeAsync(templates, AuthMailKinds.RecoveryCompleted, AuthMailComposer.NoValues, subject, body, ct);
+        await SendAsync(recipient, messageId, s, b, ct);
+    }
 
     /// <summary>送信はコミット後。失敗しても確定を取り消さず、結果の種別だけを記録する（宛先・本文・トークンは出さない）。</summary>
     async Task SendAsync(string recipient, string messageId, string subject, string body, CancellationToken ct)

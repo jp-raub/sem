@@ -52,7 +52,8 @@ public sealed class AccountPasskeyService(
     IOptions<PasskeyAdditionOptions> options,
     PasskeyAdditionResendThrottle resendThrottle,
     ILogger<AccountPasskeyService> logger,
-    ISemEmailSender? mail = null)
+    ISemEmailSender? mail = null,
+    IAuthMailTemplates? templates = null)
 {
     public const string EmailTokenPurpose = "passkey-add-email:";
     const string AddressPurpose = "passkey-add-address:";
@@ -365,7 +366,7 @@ public sealed class AccountPasskeyService(
         }, ct);
         if (status != AccountPasskeyStatus.Ok || owner is null) return new(AccountPasskeyStatus.Rejected);
 
-        await SendAsync(owner.Email!, SemMessageId.For("passkey-added", row0.Id), "SEM パスキーが追加されました", AddedBody(), ct);
+        await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-added", row0.Id), AuthMailKinds.PasskeyAdded, "SEM パスキーが追加されました", AddedBody(), ct);
         return new(AccountPasskeyStatus.Ok, true);
     }
 
@@ -469,7 +470,7 @@ public sealed class AccountPasskeyService(
         }, ct);
         if (status == AccountPasskeyStatus.Conflict) return new(AccountPasskeyStatus.Conflict);
         if (status != AccountPasskeyStatus.Ok || owner is null) return new(AccountPasskeyStatus.Rejected);
-        await SendAsync(owner.Email!, SemMessageId.For("passkey-deleted", proofId), "SEM パスキーが削除されました", DeletedBody(), ct);
+        await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-deleted", proofId), AuthMailKinds.PasskeyDeleted, "SEM パスキーが削除されました", DeletedBody(), ct);
         return new(AccountPasskeyStatus.Ok, true);
     }
 
@@ -488,6 +489,14 @@ public sealed class AccountPasskeyService(
 
     string DeletedBody() =>
         "SEM のアカウントからパスキーが削除されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n";
+
+    /// <summary>本人宛の知らせ（リンクなし）。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
+    async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct)
+    {
+        if (mail is null) return false;
+        var (s, b) = await AuthMailComposer.ComposeAsync(templates, kindId, AuthMailComposer.NoValues, subject, body, ct);
+        return await SendAsync(recipient, messageId, s, b, ct);
+    }
 
     /// <summary>送信はコミット後。失敗しても業務を取り消さず、結果の種別だけを記録する（宛先・本文・トークンは出さない）。</summary>
     async Task<bool> SendAsync(string recipient, string messageId, string subject, string body, CancellationToken ct)

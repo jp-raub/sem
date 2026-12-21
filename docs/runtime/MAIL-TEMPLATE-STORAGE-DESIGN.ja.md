@@ -376,3 +376,10 @@ migration は1本（仮名 `AddMailTemplates`）。表の追加だけで、既�
 
 - **Q37=B**：サービス名・署名の共通項目を、同じ migration の `MailTemplateSettings`（既定は「SEM」・署名なしで、出力は今と同じ）として保存できるようにする。
 - **Q38=A**：業務通知8種の本文に URL（リンク）を書くことは、保存時に拒否する。
+
+## 付記B. 認証まわりの通知6種（T30 ⑤ 段階A、実装済み）
+
+- 対象：`join.notice`・`passkey.added`・`passkey.deleted`・`email.change.unavailable`・`email.changed`・`recovery.completed`（リンクなしの本人宛の知らせ）。リンクつき4種（`join.verify`・`passkey.add.verify`・`email.change.verify`・`recovery.link`）は再認証（`mail-template` 用途）とあわせた段階Bで足す。この段で `MailTemplateCatalog.Editable` は14種、編集画面・APIの一覧にも載る（`group` は業務通知＝`business`、認証まわり＝`authentication`）。
+- 既定の件名・本文は現行の直書きと同一出力（サービス名が既定「SEM」のとき。検査で6種ともバイト一致を確かめる）。安全の一文は種類ごとの固定部品（`FixedTrailer`、先頭に空行つき）で、業務通知のような導入文・「送信専用」の案内は持たない（現行の文面と同じ）。`join.notice` のログイン画面のアドレスはシステムが入れる値 `{{site_url}}`（URLは「値」としては入るが、テンプレートの記述に書くことは Q38=A のとおり拒否）。
+- 送信側：`Sem.Authentication` は Sem.Web の型を参照できないため、差し込み口 `IAuthMailTemplates`（`Sem.Authentication.Mail`）を置き、実装 `AuthMailTemplates`（Sem.Web）が `MailTemplateStore`＋`MailTemplateComposition.Build` で作る。登録は実配置の `AddSemAuthMailTemplates()` だけ。口が無い・失敗したときは各サービスの直書き文面で送る（送信は止めない）。`join.notice` はコミット後に文面を作る（トランザクションの中で表を読まない）。
+- migration は無し（`KindId` の CHECK は形式だけ）。共通項目（サービス名・署名）はこの6種にも入る。
