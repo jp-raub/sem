@@ -554,10 +554,14 @@ class BrowserCiChecks(unittest.TestCase):
         def body(job):
             return job.split('    steps:\n', 1)[1]
         def head(job):
-            return job.split('    steps:\n', 1)[0].split('    container:\n', 1)[1]
+            h = job.split('    steps:\n', 1)[0].split('    container:\n', 1)[1]
+            return re.sub(r"      # 後ろの区画[^\n]*\n      # 該当step[^\n]*\n      SEM_BROWSER_BACKGROUND: '[^']*'\n", '', h)  # 背景レーンの指定だけはジョブごとに違う
         self.assertEqual(head(self.job_progress), head(self.job_focused))
-        focused_prep = body(self.job_focused).split('      - name: パスキー追加・削除UI', 1)[0]
-        progress_prep = body(self.job_progress).split('      - name: 当日進行の参加者表示UI', 1)[0]
+        def first_section_prep(job):  # 最初の集中検査step（SEM_FOCUSED_ を持つ最初のstep）の手前まで＝共通の準備手順
+            b = body(job)
+            return b[:b.rfind('      - name: ', 0, b.index('SEM_FOCUSED_'))]
+        focused_prep = first_section_prep(self.job_focused)
+        progress_prep = first_section_prep(self.job_progress)
         self.assertEqual(progress_prep, focused_prep)
         self.assertIn('    timeout-minutes: 30\n', self.job_progress)
         self.assertNotIn('needs:', self.job_progress)
@@ -565,8 +569,40 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertEqual(self.job_progress.count('run: node scripts/product-authentication-browser.cjs'), 11)
         # 進行系ジョブの検査stepは当日進行の5つと、Push許可UI（WP24 PR④。所要約50秒で、focused・events の上限に余裕が無いためここへ置く）だけ（順序は 参加者表示→管理者表示→記録→当日見積→短縮案の承認→Push許可UI）。
         keys = re.findall(r"SEM_FOCUSED_(\w+): '1'", self.job_progress)
-        self.assertEqual(keys, ['PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'PUSH', 'EVENT_RELEASE', 'EVENT_REFRESH', 'RECEPTION_QR', 'BACKUP_SCREEN', 'EVENT_ROLLBACK'])  # 手順5：focusedから6 stepを移した
+        self.assertEqual(sorted(keys), sorted(['PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'PUSH', 'EVENT_RELEASE', 'EVENT_REFRESH', 'RECEPTION_QR', 'BACKUP_SCREEN', 'EVENT_ROLLBACK']))  # 手順5：focusedから6 stepを移した
         self.assertNotIn('PROGRESS', self.job_focused + self.job_events + self.job_main)
+
+    def test_background_lanes_are_consistent(self):
+        # ジョブ内の背景レーン（scripts/browser-lane.cjs）。区画を黙って落とさず、前景の検査が終わった後ろに待ちstepを置く。
+        script = (Path(__file__).resolve().parent / 'product-authentication-browser.cjs').read_text()
+        self.assertIn("require('./browser-lane.cjs').handle()", script)
+        for job in (self.job_focused, self.job_progress, self.job_events):
+            spec = re.search(r"SEM_BROWSER_BACKGROUND: '([A-Z_;,]+)'", job)
+            self.assertIsNotNone(spec)
+            lanes = [lane.split(',') for lane in spec.group(1).split(';')]
+            self.assertLessEqual(len(lanes), 2)  # 背景レーンは2本まで（前景と合わせて3並列。4 vCPU）
+            background = [k for lane in lanes for k in lane]
+            self.assertEqual(len(background), len(set(background)))
+            keys = re.findall(r"SEM_FOCUSED_(\w+): '1'", job)
+            product_keys = [k for k in keys if k not in ('SETUP', 'MIGRATION_STARTUP', 'MIGRATION_WEB', 'FIRST_SETUP')]
+            for k in background:
+                self.assertEqual(keys.count(k), 1, k)
+            # 背景の区画のstepはジョブの後ろに固めて置く（待ちstepが背景の完了前に始まって上限に触れないように）。
+            positions = [i for i, k in enumerate(keys) if k in background]
+            self.assertEqual(positions, list(range(len(keys) - len(background), len(keys))), '背景の区画は最後に置く')
+            self.assertGreaterEqual(len(keys) - len(background), 1)
+            # レーンを引き継ぐ検査stepは product-authentication-browser.cjs のもの（port移動量に対応するスクリプト）だけ。
+            self.assertTrue(all(k in product_keys for k in background))
+
+    def test_browser_ports_are_offsettable(self):
+        # 検査を同じジョブで並列に流すため、固定portは必ず port移動量（PO＝SEM_BROWSER_PORT_OFFSET）を足して使う。足し忘れは並列時の衝突になる。
+        for f in sorted((Path(__file__).resolve().parent).glob('*.cjs')):
+            if f.name in ('appearance-editor-browser.cjs',):  # 色コード（#18312E）など、portでない数字
+                continue
+            for n, line in enumerate(f.read_text().split('\n'), 1):
+                code = re.sub(r'(^|\s)//.*$', '', line)
+                for m in re.finditer(r'(?<![\d.#A-Za-z])(1[89]\d{3})(?!\d)', code):
+                    self.assertTrue(code[m.end():m.end() + 4] == '+PO)', '%s:%d %s にport移動量がない' % (f.name, n, m.group(1)))
 
     def test_cleanup_diagnostics_no_secret(self):
         self.assertIn('if: always()', self.job_main)

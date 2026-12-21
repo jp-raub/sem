@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 保留時のWeb（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1⑤・docs/runtime/MIGRATION-WEB-CONNECTION.ja.md）の集中検査。SEM_FOCUSED_MIGRATION_WEB=1 のときだけ実行する。
 // 合成の一時ディレクトリ・合成DB・合成鍵・合成Cookie・合成HTTPS（自己署名の一時証明書の中継）だけを使い、実DB・鍵・volumeには触れない。
 // 合成ホスト（SEM_HOSTING_CHECKS_DLL の --migration-web-host）：製品と同じメンテナンスホスト・保留画面（同じソース）で、保留→実行→進捗→失敗（注入）→固定語→再実行→成功→同じプロセスで通常へ。
@@ -11,7 +12,7 @@ if(process.env.SEM_FOCUSED_MIGRATION_WEB!=='1'){console.log('保留時のWebの�
 const {chromium}=require('playwright');
 const web=process.env.SEM_PRODUCT_DLL,synthetic=process.env.SEM_HOSTING_CHECKS_DLL;
 assert(web&&synthetic&&path.basename(web)==='Sem.Web.dll'&&path.basename(synthetic)==='Sem.Hosting.Checks.dll');
-const dotnet=process.env.DOTNET_COMMAND||'dotnet',base='https://localhost:19876',upstream='http://127.0.0.1:19877';
+const dotnet=process.env.DOTNET_COMMAND||'dotnet',base='https://localhost:'+(19876+PO)+'',upstream='http://127.0.0.1:'+(19877+PO)+'';
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'sem-migration-web-'));fs.chmodSync(root,0o700);
 const children=new Set();let browser,proxy,checks=0,lastCheck='';
 const check=(value,label)=>{assert(value,label);lastCheck=label;checks++;};
@@ -83,8 +84,8 @@ async function runAndWait(page,label){
 
 (async()=>{try{
  const cert=path.join(root,'proxy.crt'),key=path.join(root,'proxy.key');execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost'],{stdio:'ignore'});fs.chmodSync(key,0o600);
- proxy=https.createServer({cert:fs.readFileSync(cert),key:fs.readFileSync(key)},(req,res)=>{const q=http.request({hostname:'127.0.0.1',port:19877,path:req.url,method:req.method,headers:{...req.headers,'x-forwarded-proto':'https','x-forwarded-for':'127.0.0.1'}},up=>{res.writeHead(up.statusCode,up.headers);up.pipe(res);});q.on('error',()=>{res.writeHead(502);res.end();});req.pipe(q);});
- await new Promise(resolve=>proxy.listen(19876,'127.0.0.1',resolve));
+ proxy=https.createServer({cert:fs.readFileSync(cert),key:fs.readFileSync(key)},(req,res)=>{const q=http.request({hostname:'127.0.0.1',port:(19877+PO),path:req.url,method:req.method,headers:{...req.headers,'x-forwarded-proto':'https','x-forwarded-for':'127.0.0.1'}},up=>{res.writeHead(up.statusCode,up.headers);up.pipe(res);});q.on('error',()=>{res.writeHead(502);res.end();});req.pipe(q);});
+ await new Promise(resolve=>proxy.listen((19876+PO),'127.0.0.1',resolve));
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
 
  // 1. 合成ホスト：保留→実行→進捗→失敗（検証で注入）→固定語→再実行→成功→同じプロセスで通常へ。

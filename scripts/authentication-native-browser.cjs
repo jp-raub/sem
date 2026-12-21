@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // localhost合成DB＋CDP仮想認証器だけを使用。認証状態・credentialをファイル保存しない。
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
@@ -25,7 +26,7 @@ async function startFixture(resume=false,trustProxy=false){
  }
  throw Error('合成ホストの起動上限を超えました');
 }
-const base=process.env.SEM_AUTH_FIXTURE_URL||'https://localhost:18766';
+const base=process.env.SEM_AUTH_FIXTURE_URL||'https://localhost:'+(18766+PO)+'';
 const origin=new URL(base);
 assert(origin.protocol==='https:'&&['localhost','127.0.0.1','[::1]'].includes(origin.hostname)&&origin.pathname==='/'&&!origin.search&&!origin.hash&&!origin.username&&!origin.password,'隔離したHTTPSホストだけを指定してください');
 (async()=>{

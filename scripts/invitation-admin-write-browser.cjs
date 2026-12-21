@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 管理者の招待管理画面（#/invitations/manage・#/admin/users の台帳）の書込み・リンク表示UIの実ブラウザー検査（WP23 PR⑥）。SEM_FOCUSED_INVITATION_ADMIN_WRITE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。合成利用者を検査の間だけ全体管理者にし、終了時に戻す（検査専用の状態操作は合成DBへ node:sqlite だけで行う）。
 // 対象API：POST /api/ui/administration/invitations/{direct,requests/{id}/decision,{id}/revoke}・GET /api/ui/administration/invitations/{id}/link（PR②③④）。
@@ -9,7 +10,7 @@ const UUID = /^[0-9a-f-]{36}$/;
 const ADMIN_POST = /\/api\/ui\/administration\/invitations\/(direct|requests\/[^/]+\/decision|[^/]+\/revoke)$/;
 const LINK = /\/api\/ui\/administration\/invitations\/[^/]+\/link$/;
 const LIST = /^\/api\/ui\/administration\/invitations$/;
-const LINK_URL = /^https:\/\/localhost:19876\/#\/register\?invite=[A-Za-z0-9_-]{43}$/;
+const LINK_URL = new RegExp('^https://localhost:'+(19876+PO)+'/#/register\\?invite=[A-Za-z0-9_-]{43}$');
 const MANAGE = '#/invitations/manage', LEDGER = '#/admin/users';
 
 module.exports = async function ({ page, context, base, check, database, errors, readLimits, appearanceReady }) {
@@ -87,6 +88,9 @@ module.exports = async function ({ page, context, base, check, database, errors,
    for (const t of all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(x => x.name).filter(n => n !== 'Invitations' && n !== 'Audits')) h.update(t + JSON.stringify(all(`SELECT * FROM "${t}" ORDER BY rowid`)));
    return h.digest('hex');
   };
+  // 差が出たときにどの表かが分かるよう、表ごとの要約も取る（失敗時の診断にだけ使う）。
+  const perTable = () => Object.fromEntries(all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(x => x.name).filter(n => n !== 'Invitations' && n !== 'Audits').map(t => [t, crypto.createHash('sha256').update(JSON.stringify(all(`SELECT * FROM "${t}" ORDER BY rowid`))).digest('hex').slice(0, 8)]));
+  const changedTables = (a, b) => Object.keys(b).filter(t => a[t] !== b[t]).join(',');
   const leak = token => page.evaluate(t => ({ dom: document.documentElement.outerHTML.includes(t) || document.body.innerText.includes(t), rest: location.href.includes(t) || JSON.stringify(Object.entries(localStorage)).includes(t) || JSON.stringify(Object.entries(sessionStorage)).includes(t) || document.cookie.includes(t) || window.name.includes(t) || performance.getEntriesByType('resource').some(e => e.name.includes(t)), ls: Object.keys(localStorage).filter(k => k !== 'sem.passkey-hint').length, ss: sessionStorage.length }), token);
 
   // ================= 入口・文言 =================
@@ -279,7 +283,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
    check((await modalError()).includes(needle) && (await page.locator('[name=RevocationReason]').inputValue()) === '合成の失効理由' && await page.locator('#dialog').evaluate(d => d.open), label + '：固定文言・入力は保持・再送できる');
   }
   check(one('SELECT Disabled FROM Invitations WHERE Id = ?', directId).Disabled === 0 && auditCount('ivr:') === 0, '拒否された送信では失効されない');
-  const before = { fp: fingerprint(), hash: one('SELECT TokenHash FROM Invitations WHERE Id = ?', directId).TokenHash, users: all('SELECT Id, SecurityStamp, IsAdmin FROM AspNetUsers ORDER BY Id') };
+  const before = { fp: fingerprint(), tables: perTable(), hash: one('SELECT TokenHash FROM Invitations WHERE Id = ?', directId).TokenHash, users: all('SELECT Id, SecurityStamp, IsAdmin FROM AspNetUsers ORDER BY Id') };
   plan.push({ status: 500, body: { error: 'x' } }, 'passThenAbort', 'pass');
   await page.locator('#modal-submit').click(); await page.waitForFunction(() => document.querySelector('#modal-submit').textContent === '結果を確認する');
   await page.locator('#modal-submit').click(); await page.waitForFunction(() => document.querySelector('#modal-error').textContent.includes('通信できませんでした'));
@@ -290,7 +294,8 @@ module.exports = async function ({ page, context, base, check, database, errors,
   const inv = one('SELECT * FROM Invitations WHERE Id = ?', directId);
   check(inv.Disabled === 1 && inv.RevokedBy === ME && inv.RevocationReason === '合成の失効理由' && inv.RevokedAt > 0 && inv.ProtectedToken === '' && inv.TokenHash === before.hash, '失効：理由・操作者・日時を記録し、暗号化トークンは消し、ハッシュは残す');
   check(revNote.includes('新規登録だけを停止し、登録済みのユーザーには影響しません') && await row(directId).locator('[data-emergency-revoke]').isDisabled() && (await row(directId).textContent()).includes('無効') && (await row(directId).textContent()).includes('合成の失効理由'), '台帳に失効（無効・理由）が反映され、再失効の操作はできない');
-  check(fingerprint() === before.fp && JSON.stringify(all('SELECT Id, SecurityStamp, IsAdmin FROM AspNetUsers ORDER BY Id')) === JSON.stringify(before.users), '緊急失効で変わるのは招待と監査だけ（利用者・SecurityStamp・失効済みセッション・認証情報など他のテーブルは不変）');
+  const afterFp = fingerprint(); if (afterFp !== before.fp) console.error('診断: 緊急失効の前後で変わった表 = ' + changedTables(before.tables, perTable()));
+  check(afterFp === before.fp && JSON.stringify(all('SELECT Id, SecurityStamp, IsAdmin FROM AspNetUsers ORDER BY Id')) === JSON.stringify(before.users), '緊急失効で変わるのは招待と監査だけ（利用者・SecurityStamp・失効済みセッション・認証情報など他のテーブルは不変）');
   const sess = await rawGet('/api/auth/session');
   await page.reload(); await page.waitForSelector('.invitation-admin-ledger');
   check(sess.status === 200 && sess.json?.id === ME && sess.json?.isAdmin === true && await page.locator('.invitation-admin-ledger').count() === 1 && await page.locator('#login-form').count() === 0, '失効後も既存ユーザーのセッションは有効（ログイン状態のまま画面を使える）');
