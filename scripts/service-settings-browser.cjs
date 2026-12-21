@@ -71,21 +71,18 @@ async function body(args) {
  const admin = id => one('SELECT IsAdmin FROM AspNetUsers WHERE Id = ?', id).IsAdmin;
  const roleAudits = () => all("SELECT Id, Action, EntityId, ActorId FROM Audits WHERE Id LIKE 'adr:%' ORDER BY rowid");
  const tagsOf = id => page.locator(`[data-account-row="${id}"] .role-tags`).textContent();
- const draftOf = id => page.evaluate(i => [...document.querySelectorAll('[data-account-row]')].find(r => r.dataset.accountRow === i)?.querySelector('[data-role-draft]')?.dataset.roleDraft ?? null, id);
  const dirtyText = () => page.locator('#dirty-label').textContent();
  const statusText = () => page.locator('#edit-status').textContent();
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
  const visit = async () => { await readBudget(20); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-users-moved'); await page.waitForSelector('#begin-site'); };
  const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForFunction(() => document.querySelector('#add-part-definition')); };
- const openRow = async id => { await page.locator(`[data-account-id="${id}"]`).click(); await page.waitForSelector('#dialog[open] input[name=IsAdmin]'); };
  const apply = async () => { await page.locator('#modal-submit').click(); await closed(); };
- const draft = async (id, want) => { await openRow(id); const box = page.locator('#dialog-body input[name=IsAdmin]'); if (want) await box.check(); else await box.uncheck(); await apply(); };
  const escape = async () => { await page.keyboard.press('Escape'); await closed(); };
  const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
  const sent = i => JSON.parse(bodies[i]);
  const relogin = async () => { tokenText = null; await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person'); };
  const fits = () => page.evaluate(() => { const d = document.querySelector('#dialog'), r = d.getBoundingClientRect(), s = document.querySelector('#modal-submit').getBoundingClientRect(); return { dlg: r.left >= 0 && r.right <= innerWidth + 1, hs: d.scrollWidth <= d.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth + 1, sub: s.right <= innerWidth + 1 && s.width > 0 }; });
- const ctx = { appearanceReady, page, context, reference, base, check, errors, readLimits, demoBase, sql, run, one, all, sleep, asAdmin, asNormal, logs, gets, writes, bodies, served, plan, budget, readBudget, users, admin, roleAudits, tagsOf, draftOf, dirtyText, statusText, closed, visit, enter, openRow, apply, draft, escape, waitStatus, sent, relogin, fits, lap, setToken: v => { tokenText = v; } };
+ const ctx = { appearanceReady, page, context, reference, base, check, errors, readLimits, demoBase, sql, run, one, all, sleep, asAdmin, asNormal, logs, gets, writes, bodies, served, plan, budget, readBudget, users, admin, roleAudits, tagsOf, dirtyText, statusText, closed, visit, enter, apply, escape, waitStatus, sent, relogin, fits, lap, setToken: v => { tokenText = v; } };
 
  const only = process.env.SEM_SERVICE_SETTINGS_ONLY; // 手元の切り分け用（CIでは未設定＝全節）。節の名前に含まれる語で絞る
  for (const [name, section] of SECTIONS) { if (only && !name.includes(only)) continue; console.log(' ' + name); await section(ctx); }
