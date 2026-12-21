@@ -37,17 +37,21 @@ class BrowserCiChecks(unittest.TestCase):
             self.assertNotIn('download-artifact', job)
         self.assertNotIn('upload-artifact', head)
         runs = re.findall(r'dotnet run --project (tests/Sem\.[A-Za-z.]+\.Checks) -c Release', head)
+        # scripts/run-dotnet-checks.sh（ビルド1回→並列）へ渡した検査名も、従来の `dotnet run` と同じく1回ずつ数える。
+        for block in re.findall(r'scripts/run-dotnet-checks\.sh \d+ \\\n((?:\s+Sem\.[A-Za-z.]+\.Checks(?: \\)?\n)+)', head):
+            runs += ['tests/' + n for n in re.findall(r'Sem\.[A-Za-z.]+\.Checks', block)]
         self.assertEqual(len(runs), len(set(runs)))
         self.assertEqual(len(runs), 32)  # WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
-                if 'dotnet run --project' in stage:
+                for marker in ('dotnet run --project', 'scripts/run-dotnet-checks.sh'):
+                  if marker in stage:
                     self.assertIn('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', stage)
                     before, after = stage.split('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', 1)
-                    self.assertNotIn('dotnet run --project', before)
+                    self.assertNotIn(marker, before)
                     self.assertIn('\n          fi\n', after)
-                    # fi の後ろ（常時実行の領域）に dotnet run を置かない。
-                    self.assertNotIn('dotnet run --project', after.split('\n          fi\n', 1)[1])
+                    # fi の後ろ（常時実行の領域）に検査を置かない。
+                    self.assertNotIn(marker, after.split('\n          fi\n', 1)[1])
 
     def test_notification_checks_have_own_timeboxed_step(self):
         # WP25 PR⑤：Push送信・任意通知のPush配信の検査は integration-checks の専用stepで実行し、3分の上限を持つ。保存基盤の判定（storage）に従い、常時実行の領域へは置かない。
