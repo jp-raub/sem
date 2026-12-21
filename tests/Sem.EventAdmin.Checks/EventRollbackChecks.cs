@@ -201,7 +201,7 @@ static partial class EventRollbackChecks
         await Sql(h, [.. stmts]);
     }
 
-    static async Task<string> AddKey(Harness h, Seed u)
+    internal static async Task<string> AddKey(Harness h, Seed u)
     {
         var credentialId = Encoding.UTF8.GetBytes("key-of-" + u.Id);
         using var scope = h.App.Services.CreateScope();
