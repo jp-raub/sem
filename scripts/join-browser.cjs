@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 招待登録（WP02 PR②）の実ブラウザー検査。SEM_FOCUSED_JOIN=1 で product-authentication-browser.cjs から呼ぶ。
 // 合成認証ホスト（SEM_JOIN_FIXTURE=1。合成招待・記録用メール送信器・製品UI配布物の静的配信）を別portで起動し、
 // Chromiumの仮想認証器（CDP WebAuthn）で実際のattestation・assertionをIdentityに検証させる。実SMTP・実メール・実鍵は使わない。
@@ -6,7 +7,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), https = require('node:https'), http = require('node:http');
 
 const ACCEPTED = '受け付けました。届かない場合は時間をおいて再試行してください。';
-const PORT = 18780;
+const PORT = (18780+PO);
 const origin = `https://localhost:${PORT}`;
 
 function getText(url) {

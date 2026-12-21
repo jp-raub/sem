@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 本人の「自分のチェックインQR」UI（WP19 PR⑥）の実ブラウザー検査。SEM_FOCUSED_RECEPTION_QR=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（GET／POST /api/ui/events/{id}/checkin-qr）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機・実カメラは使わない。
 // 検査専用の状態操作（イベント・参加者・受付済みの用意）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
@@ -69,7 +70,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  const issuedAudits = E => rows("SELECT Action, EntityId, ActorId FROM Audits WHERE EntityId = ? AND Action = 'CheckinQrIssued'", E).length;
  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  const QR = '**/api/ui/events/*/checkin-qr';
- const URLRE = /^https:\/\/localhost:19876\/#\/checkin\?token=([A-Za-z0-9_-]{43})$/;
+ const URLRE = new RegExp('^https://localhost:'+(19876+PO)+'/#/checkin\\?token=([A-Za-z0-9_-]{43})$');
 
  // ---- 画面操作 ----
  const open = async (E, title, block = true) => { await rbudget(); await qbudget(); await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); if (block) await page.waitForSelector('#my-checkin-qr'); };
@@ -236,11 +237,11 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  check((await bodyText()).includes('期限（2020/01/01 09:00）を過ぎています') && (await bodyText()).includes('手動での受付を依頼') && await page.locator('#reissue-checkin, #checkin-link').count() === 0, '期限切れ：再発行はサーバーが拒否するため、手動受付の依頼を案内（再発行ボタンは出さない）');
  await closeQr(); await unstub();
  const fake = 'A'.repeat(43);
- await stub('GET', 200, { issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, url: 'https://localhost:19876/#/checkin?token=' + fake, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', reception: 'none' });
+ await stub('GET', 200, { issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, url: 'https://localhost:'+(19876+PO)+'/#/checkin?token=' + fake, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', reception: 'none' });
  await qbudget(); await page.locator('#my-checkin-qr').click(); await settled();
- check(await page.locator('#dialog-body img').count() === 0 && (await bodyText()).includes('QR画像を表示できませんでした') && await link() === 'https://localhost:19876/#/checkin?token=' + fake, '異常なSVG（<script>）は画像にせず、受付リンクだけ表示する');
+ check(await page.locator('#dialog-body img').count() === 0 && (await bodyText()).includes('QR画像を表示できませんでした') && await link() === 'https://localhost:'+(19876+PO)+'/#/checkin?token=' + fake, '異常なSVG（<script>）は画像にせず、受付リンクだけ表示する');
  await closeQr(); await unstub();
- for (const bad of [{ issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, url: 'https://localhost:19876/#/checkin?token=short', qrSvg: '<svg></svg>', reception: 'none' }, { issued: false, version: 3, expiresAt: iso, expired: false, displayable: false, reception: 'none' }, { issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, reception: 'none' }]) {
+ for (const bad of [{ issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, url: 'https://localhost:'+(19876+PO)+'/#/checkin?token=short', qrSvg: '<svg></svg>', reception: 'none' }, { issued: false, version: 3, expiresAt: iso, expired: false, displayable: false, reception: 'none' }, { issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, reception: 'none' }]) {
   await stub('GET', 200, bad); await qbudget(); await page.locator('#my-checkin-qr').click(); await page.waitForSelector('#retry-checkin-qr');
   check(await page.locator('#checkin-link, #issue-checkin, #reissue-checkin').count() === 0 && (await bodyText()).includes('受付QRを読み込めませんでした'), '形式違いのGET応答（URLのトークン長・未発行なのに版あり・必須項目欠落）は表示せず再読込を案内');
   await mSubmit.click(); await closed(); await unstub();

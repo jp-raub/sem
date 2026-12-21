@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 本人側の復旧（WP05 PR④a）の実ブラウザー検査。SEM_FOCUSED_RECOVERY=1 で product-authentication-browser.cjs から呼ぶ。
 // 合成認証ホスト（SEM_RECOVERY_FIXTURE=1。合成利用者・記録用メール送信器・製品UI配布物の静的配信）を別portで起動し、
 // Chromiumの仮想認証器（CDP WebAuthn）で実際のattestation／assertionをIdentityに検証させる。実SMTP・実メール・実鍵は使わない。
@@ -8,7 +9,7 @@
 // 確認できること／できないことは docs/ui/ACCOUNT-RECOVERY-CONNECTION.ja.md に記す。
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), https = require('node:https'), http = require('node:http');
 
-const PORT = 18800;
+const PORT = (18800+PO);
 const origin = `https://localhost:${PORT}`;
 const addr = id => `${id}@example.invalid`;
 const ADMIN = 'rc-admin';

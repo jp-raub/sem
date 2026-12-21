@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // サービス管理 #/admin/users のアカウント表（閲覧専用）と、管理者が復旧を始める画面（WP05 PR④b）の実ブラウザー検査。
 // SEM_FOCUSED_ADMIN_USERS=1 で product-authentication-browser.cjs から呼ぶ。
 // 合成認証ホスト（SEM_ADMIN_USERS_FIXTURE=1。合成利用者・記録用メール送信器・製品の読み取り投影 AdminUsersReader と同じソース・製品UI配布物の静的配信）を別portで起動し、
@@ -6,7 +7,7 @@
 // 確認できること／できないことは docs/ui/ADMIN-USERS-CONNECTION.ja.md に記す。
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), https = require('node:https'), http = require('node:http');
 
-const PORT = 18810;
+const PORT = (18810+PO);
 const origin = `https://localhost:${PORT}`;
 const addr = id => `${id}@example.invalid`;
 const ADMIN = 'au-admin';

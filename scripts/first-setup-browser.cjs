@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 初回設定のWeb化 PR⑤（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 7・8章）の集中検査。SEM_FOCUSED_FIRST_SETUP=1 のときだけ実行する。
 // 1. 実製品ホスト（SEM_PRODUCT_DLL）を、合成の空の一時配置・明示の実認証モード・メール未設定で起動し、標準エラーの SEM_SETUP_CODE 行から合成コードを取る（実DB・実鍵・実volumeには触れない）。
 //    流れ：誤りコード・試行制限→正しいコード→別ブラウザー（busy-elsewhere）→DB・鍵の作成（注入した失敗・停止の表示→実際の作成）→③メール設定（接続先の拒否。確認前の④は 409 mail-required）。
@@ -16,7 +17,7 @@ const web = process.env.SEM_PRODUCT_DLL;
 assert(web && path.basename(web) === 'Sem.Web.dll', 'SEM_PRODUCT_DLL（Sem.Web.dll）が必要です');
 const checksDll = process.env.SEM_HOSTING_CHECKS_DLL;
 assert(checksDll && path.basename(checksDll) === 'Sem.Hosting.Checks.dll', 'SEM_HOSTING_CHECKS_DLL（Sem.Hosting.Checks.dll）が必要です');
-const dotnet = process.env.DOTNET_COMMAND || 'dotnet', base = 'https://localhost:19876', upstreamPort = 19877;
+const dotnet = process.env.DOTNET_COMMAND || 'dotnet', base = 'https://localhost:'+(19876+PO)+'', upstreamPort = (19877+PO);
 const shots = process.env.SEM_FIRST_SETUP_SHOTS || '';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sem-first-setup-'));
 const asRoot = process.getuid && process.getuid() === 0;
@@ -59,7 +60,8 @@ async function client(n) {
  return { context, page, external, logs, errors, urls };
 }
 const stateOf = page => page.locator('main').getAttribute('data-state');
-async function waitState(page, name) { await page.waitForFunction(n => document.querySelector('main')?.dataset.state === n, name); }
+// 状態の到達を待つ（時間ではなく状態）。「作成する」はDB作成と全migrationの適用を含み、CPUが混む（同じジョブの背景レーン実行中など）と10秒を超えるため、待ちの上限は60秒にする。
+async function waitState(page, name) { await page.waitForFunction(n => document.querySelector('main')?.dataset.state === n, name, { timeout: 60000 }); }
 async function shoot(page, name) {
  if (!shots) return;
  fs.mkdirSync(shots, { recursive: true });
@@ -100,7 +102,7 @@ const advance = (p, seconds) => { p.offset = (p.offset ?? 0) + seconds; fs.write
 const read = (p, file) => fs.readFileSync(path.join(p.dir, file), 'utf8');
 async function mailToken(p, n) {
  await until(() => fs.existsSync(path.join(p.dir, `mail-${n}.txt`)), `確認メール${n}通目`, 50);
- const m = /https:\/\/localhost:19876\/#mail-verify=([A-Za-z0-9_-]{43})\n/.exec(read(p, `mail-${n}.txt`));
+ const m = new RegExp('https://localhost:'+(19876+PO)+'/#mail-verify=([A-Za-z0-9_-]{43})\\n').exec(read(p, `mail-${n}.txt`));
  assert(m, '確認メールにリンクがありません');
  secrets.push(m[1]); return m[1];
 }
@@ -118,7 +120,7 @@ async function enterCode(page) {
    const q = http.request({ hostname: '127.0.0.1', port: upstreamPort, path: req.url, method: req.method, headers }, up => { res.writeHead(up.statusCode, up.headers); up.pipe(res); });
    q.on('error', () => { res.writeHead(502); res.end(); }); req.pipe(q);
   });
-  await new Promise(resolve => proxy.listen(19876, '127.0.0.1', resolve));
+  await new Promise(resolve => proxy.listen((19876+PO), '127.0.0.1', resolve));
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] });
 
   // ---- 空の配置で製品ホストを起動（段階A：DBなし）----

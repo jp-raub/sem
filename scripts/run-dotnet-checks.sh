@@ -14,16 +14,27 @@ for item in "$@"; do
   built="${built:-} $p"
   dotnet build "tests/$p" -c Release -v q -nologo >"$out/build.log" 2>&1 || { echo "ビルド失敗: $p"; grep -E "error" "$out/build.log" | head -n 30; exit 1; }
 done
-run_one() {
-  item=$1; p=${item%%@*}; s=$(date +%s)
+run_once() {
+  item=$1; p=${item%%@*}
   if [[ "$item" == *@* ]]; then
     dotnet run --no-build --project "tests/$p" -c Release -- --part "${item#*@}" >"$out/$item.log" 2>&1
   else
     dotnet run --no-build --project "tests/$p" -c Release >"$out/$item.log" 2>&1
   fi
-  echo $? >"$out/$item.rc"; echo $(( $(date +%s) - s )) >"$out/$item.sec"
 }
-export -f run_one
+run_one() {
+  item=$1; s=$(date +%s)
+  run_once "$item"; rc=$?
+  # 検査ごとの空きport選び（bind→解放→再bind）は、並列の別プロセスの通信と同じ番号に当たると「Address already in use」で起動に失敗する。
+  # この起動失敗（AddressInUseException）だけは、検査の判定ではなく環境の競合なので1回だけやり直す（それ以外の失敗は再実行しない）。
+  if [ "$rc" != 0 ] && grep -q "AddressInUseException" "$out/$item.log"; then
+    cp "$out/$item.log" "$out/$item.first.log"; echo "[再実行] $item: 起動時のport競合（AddressInUse）を検知したため1回だけやり直す" >&2
+    run_once "$item"; rc=$?
+    { echo "[再実行] 1回目はport競合で起動に失敗したためやり直した"; } >>"$out/$item.log"
+  fi
+  echo $rc >"$out/$item.rc"; echo $(( $(date +%s) - s )) >"$out/$item.sec"
+}
+export -f run_once run_one
 printf '%s\n' "$@" | xargs -P "$parallel" -I{} bash -c 'run_one {}'
 failed=0
 for p in "$@"; do

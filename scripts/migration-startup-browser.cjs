@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // migration起動統合（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1③）の集中検査。合成の一時ディレクトリ・合成DB・合成鍵だけを使い、実DB・鍵・volumeには触れない。
 // 実製品ホスト（SEM_PRODUCT_DLL）：demo（回帰）・保留（製品の台帳＝全件manualで前版DB）・拒否（ダウングレード）・配置の誤り（DBなし）・最新（通常起動）。
 // 合成ホスト（SEM_HOSTING_CHECKS_DLL＝tests/Sem.Hosting.Checks の --migration-startup-host）：配置の作成と、製品と同じメンテナンスホスト（同じソース）を
@@ -10,7 +11,7 @@ const {spawn,execFileSync}=require('node:child_process');
 const {chromium}=require('playwright');
 const web=process.env.SEM_PRODUCT_DLL,synthetic=process.env.SEM_HOSTING_CHECKS_DLL;
 assert(web&&synthetic&&path.basename(web)==='Sem.Web.dll'&&path.basename(synthetic)==='Sem.Hosting.Checks.dll');
-const dotnet=process.env.DOTNET_COMMAND||'dotnet',port=19876,base=`http://127.0.0.1:${port}`;
+const dotnet=process.env.DOTNET_COMMAND||'dotnet',port=(19876+PO),base=`http://127.0.0.1:${port}`;
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'sem-migration-startup-'));
 const children=new Set();let browser,proxy,checks=0,lastCheck='';
 const check=(value,label)=>{assert(value,label);lastCheck=label;checks++;};
@@ -28,7 +29,7 @@ function request(pathname,{method='GET',body}={}){return new Promise((resolve,re
 async function live(p){for(let n=0;n<150;n++){assert(p.exitCode===null&&p.signalCode===null,'ホストが起動できません');try{if((await request('/health/live')).status===200)return;}catch{}await new Promise(r=>setTimeout(r,200));}throw Error('ホスト起動上限');}
 async function until(fn,label,limit=600){for(let n=0;n<limit;n++){if(await fn())return;await new Promise(r=>setTimeout(r,200));}throw Error('待ち上限: '+label);}
 function layout(name,mode){const dir=path.join(root,name);const p=spawn(dotnet,[synthetic,'--migration-startup-host',mode],{cwd:path.dirname(synthetic),stdio:['ignore','pipe','pipe'],env:{...process.env,SEM_MIGRATION_STARTUP_DIRECTORY:dir}});let err='';p.stderr.on('data',c=>{err+=c;});return new Promise((resolve,reject)=>p.once('exit',code=>code===0?resolve(dir):reject(Error('合成配置の作成に失敗: '+mode+' '+err.slice(0,300)))));}
-function productEnv(dir){return {SEM_APPLICATION_MODE:'authenticated',SEM_AUTH_ORIGIN:'https://localhost:19876',SEM_AUTH_DATABASE:path.join(dir,'data','sem.sqlite'),SEM_AUTH_KEYS_DIRECTORY:path.join(dir,'data','keys'),SEM_AUTH_BACKUP_DIRECTORY:path.join(dir,'startup'),SEM_BACKUP_DIRECTORY:path.join(dir,'backup')};}
+function productEnv(dir){return {SEM_APPLICATION_MODE:'authenticated',SEM_AUTH_ORIGIN:'https://localhost:'+(19876+PO)+'',SEM_AUTH_DATABASE:path.join(dir,'data','sem.sqlite'),SEM_AUTH_KEYS_DIRECTORY:path.join(dir,'data','keys'),SEM_AUTH_BACKUP_DIRECTORY:path.join(dir,'startup'),SEM_BACKUP_DIRECTORY:path.join(dir,'backup')};}
 const hash=f=>crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const status=dir=>JSON.parse(fs.readFileSync(path.join(dir,'data','migration-status.json'),'utf8'));
 const lines=s=>s.split('\n').map(x=>x.trim()).filter(Boolean);
@@ -82,13 +83,13 @@ async function screen(label){
 }
 
 // ---- 起動ログのコードの画面（HTTPS） ----
-const codeBase='https://localhost:19878',TITLE='データベースの更新が保留されています';
+const codeBase='https://localhost:'+(19878+PO)+'',TITLE='データベースの更新が保留されています';
 const codeOf=p=>[...p.err.matchAll(/^SEM_MAINTENANCE_CODE code=([0-9A-Z-]{19}) /gm)].at(-1)?.[1];
 async function startProxy(){
  const cert=path.join(root,'proxy.crt'),key=path.join(root,'proxy.key');execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost'],{stdio:'ignore'});fs.chmodSync(key,0o600);
  proxy=https.createServer({cert:fs.readFileSync(cert),key:fs.readFileSync(key)},(req,res)=>{const headers={...req.headers,'x-forwarded-proto':'https','x-forwarded-for':req.headers['x-test-client']||'127.0.0.1'};delete headers['x-test-client'];
   const q=http.request({hostname:'127.0.0.1',port,path:req.url,method:req.method,headers},up=>{res.writeHead(up.statusCode,up.headers);up.pipe(res);});q.on('error',()=>{res.writeHead(502);res.end();});req.pipe(q);});
- await new Promise(resolve=>proxy.listen(19878,'127.0.0.1',resolve));
+ await new Promise(resolve=>proxy.listen((19878+PO),'127.0.0.1',resolve));
 }
 async function codeContext(){
  const context=await browser.newContext({ignoreHTTPSErrors:true});context.errors=[];context.external=[];
@@ -137,7 +138,7 @@ async function codeHost(env){
   check(status(dir).state==='held'&&status(dir).reason===heldReason,'保留：状態ファイル held '+heldReason);
   check(hash(db)===before&&fs.readdirSync(path.join(dir,'backup')).length===0&&fs.readdirSync(path.join(dir,'startup')).length===0,'保留：原DB不変・バックアップも起動時保全も作らない');
   // 2つ目の起動（同じ配置）は lease を取れず、従来どおり起動拒否（終了コード1）。
-  const second=spawn(dotnet,[web],{cwd:path.dirname(web),stdio:['ignore','pipe','pipe'],env:{...process.env,...productEnv(dir),ASPNETCORE_URLS:'http://127.0.0.1:19879'}});let err2='';second.stderr.on('data',c=>{err2+=c;});
+  const second=spawn(dotnet,[web],{cwd:path.dirname(web),stdio:['ignore','pipe','pipe'],env:{...process.env,...productEnv(dir),ASPNETCORE_URLS:'http://127.0.0.1:'+(19879+PO)+''}});let err2='';second.stderr.on('data',c=>{err2+=c;});
   const code=await new Promise(resolve=>second.once('exit',resolve));
   check(code===1&&lines(err2).join('|')==='SEM_PRODUCT_STARTUP_REJECTED','保留：稼働中の2つ目の起動は従来どおり SEM_PRODUCT_STARTUP_REJECTED');
   await stop(host);check(host.exitCode===0||host.signalCode==='SIGTERM','保留：停止要求で終わる');}
