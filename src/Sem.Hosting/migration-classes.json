@@ -708,6 +708,20 @@
    "authSafe": true,
    "sha256": "d1467b5f8b9d8481a684da0d58d1e0d978afe6b7a195e47d041c2f2a0296f5b9",
    "note": "EventNotificationSettings に曲の開始通知の範囲（PartStartScope 既定 PerSong・切替時の Armed 2列）と CHECK を追加（T66 PR-1）。CHECK 追加のため表の作り直しになる。区分は manual（Q29=A の前例どおり）"
+  },
+  {
+   "id": "20261221060133_DropPartStartScope",
+   "class": "manual",
+   "kinds": [
+    "check-change",
+    "drop-column"
+   ],
+   "rebuildTables": [
+    "EventNotificationSettings"
+   ],
+   "authSafe": true,
+   "sha256": "54f510be36f174c5c427fef850dac4d7e360d4cc1ca1f538491c3865e35a2b26",
+   "note": "AddPartStartScope で足した列3つとCHECKの削除（T66。状態を持つ設計から、ボタンで各曲を一括で書き換える設計へ変更）。CHECK削除のため表の作り直しになる。区分は manual"
   }
  ]
 }

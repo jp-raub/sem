@@ -112,11 +112,13 @@ public sealed partial class NotificationWorker
         {
             if (!row.EntryId.StartsWith(StartNotificationScheduler.EntryPrefix, StringComparison.Ordinal)) return (Cancelled, StartNotificationScheduler.Changed, null);
             var partId = row.EntryId[StartNotificationScheduler.EntryPrefix.Length..];
-            var (arm, reason) = await StartNotificationScheduler.ArmAsync(db, row.EventId, row.UserId, partId, row.RuleVersion, mail: true, ct); // 曲ごとの指定＋メール開始設定、または範囲「全曲一括」（T66）
-            if (arm is null) return (Cancelled, reason, null);
+            var pref = await db.Set<PartStartPreference>().AsNoTracking().Where(p => p.EventId == row.EventId && p.UserId == row.UserId && p.PartId == partId)
+                .Select(p => new { p.Enabled, p.Version, p.ArmedAt, p.ArmedProgressVersion }).SingleOrDefaultAsync(ct);
+            if (pref is not { Enabled: true } || pref.Version != row.RuleVersion || pref.ArmedAt is null) return (Cancelled, "Preference", null);
+            if (!await db.Set<EventNotificationSetting>().AsNoTracking().AnyAsync(x => x.EventId == row.EventId && x.UserId == row.UserId && x.MailPartStart, ct)) return (Cancelled, "Recipient", null);
             var progress = await db.EventProgressStates.AsNoTracking().Where(p => p.EventId == row.EventId).Select(p => (long?)p.RowVersion).SingleOrDefaultAsync(ct);
             var mark = await db.ProgressMarks.AsNoTracking().Where(m => m.EventId == row.EventId && m.PartId == partId && m.Point == "Start").Select(m => m.At).SingleOrDefaultAsync(ct);
-            if (ProgressCalculator.Parse(mark)?.ToUnixTimeSeconds() is not { } actual || progress is not { } version || version <= arm.ArmedProgressVersion || actual < arm.ArmedAt ||
+            if (ProgressCalculator.Parse(mark)?.ToUnixTimeSeconds() is not { } actual || progress is not { } version || version <= (pref.ArmedProgressVersion ?? 0) || actual < pref.ArmedAt ||
                 StartNotificationScheduler.Fingerprint(row.EventId, partId, row.UserId, actual) != row.SourceFingerprint) return (Cancelled, StartNotificationScheduler.Changed, null);
             CalculatedTimetable? table;
             try { table = await NotificationReader.LoadTimetableAsync(db, ev, ct); }

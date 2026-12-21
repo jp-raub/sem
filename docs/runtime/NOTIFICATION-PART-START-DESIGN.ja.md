@@ -1,6 +1,6 @@
 # 曲の開始通知：「全曲一括」と「曲単位」（T66 設計）
 
-状態：**設計。実装は PR-1（保存と配信。migration `AddPartStartScope`）まで済み、画面は PR-2**。根拠：[NOTIFICATION-EVENT-TAB-DESIGN.ja.md](NOTIFICATION-EVENT-TAB-DESIGN.ja.md) 4.3・付録A（Q40=B と補足）、[NOTIFICATION-CHANNELS-DESIGN.ja.md](NOTIFICATION-CHANNELS-DESIGN.ja.md)。実施：コードとdocsの読み取りだけ。実機・実配信は未確認。
+状態：**設計（実装前）**。根拠：[NOTIFICATION-EVENT-TAB-DESIGN.ja.md](NOTIFICATION-EVENT-TAB-DESIGN.ja.md) 4.3・付録A（Q40=B と補足）、[NOTIFICATION-CHANNELS-DESIGN.ja.md](NOTIFICATION-CHANNELS-DESIGN.ja.md)。実施：コードとdocsの読み取りだけ。実機・実配信は未確認。
 
 ## 1. 現状【事実】
 
@@ -45,3 +45,13 @@
 
 - Q: 全曲一括のとき、通知の対象は「本人が演奏者として割り当てられた曲」でよいか（見学登録だけの曲は含めない）。
 - Q: `All` の切り替え時、すでに始まった曲・直近の曲はどう扱うか（推奨：切り替え時刻より後の開始だけ）。
+
+## 設計変更（2026-12-21 利用者回答 QT66a・QT66b）
+
+- 「全曲一括」を**設定の状態（範囲）として持つ設計をやめる**。曲の開始通知の保存先は、これまでどおり曲ごとの `PartStartPreferences` だけ。状態を持つ範囲（`PartStartScope`）は実装済みだったが、新migration `DropPartStartScope` で撤去した（PR-A）。
+- 代わりに、画面に「全曲」「自分が演奏者」「個別に指定」のボタンを置く。ボタン自体は選択を持たず、押すと各曲の設定がその場で書き換わる（PR-B）。
+  - 全曲：タイムテーブルの全曲をONにする。
+  - 自分が演奏者：本人が演奏者として割り当てられた曲だけON、ほかの曲はOFFにする（見学登録だけの曲は含めない。QT66a=A）。
+  - 個別に指定：何も書き換えず、曲ごとのチェックで指定する。
+- ONにした時点より後に始まる曲だけが対象（すでに始まった曲は通知しない。QT66b=A）。これは曲ごとのONと同じ「ONにした時刻以降」の既存の扱い。
+- 後から追加された曲は、ボタンでは自動では対象にならない（押し直すか、個別に指定する）。

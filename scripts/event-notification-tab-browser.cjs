@@ -54,7 +54,6 @@ async function body({ page, context, base, check, database, errors }) {
  check(/既定からコピー/.test(await page.locator('#my-notification-source').textContent()), '既定からコピーした旨を表示');
  check(await page.locator('#save-my-notifications').isDisabled() && await page.locator('#reset-my-notifications').isDisabled(), '変更なし・既定どおりなら保存と「デフォルトに戻す」は押せない');
 
- check((await apiGet('/api/ui/events/' + E1 + '/notification-settings')).partStartScope === 'PerSong', '応答に曲の開始通知の範囲（既定は曲単位）を含む。画面は範囲を変えず、保存でも省略する（PR-2で画面を足す）');
  // ---- 保存 ----
  await page.locator('#my-mail-Opening').check();
  check(await page.locator('#save-my-notifications').isEnabled(), '変更すると保存が押せる');
@@ -63,7 +62,7 @@ async function body({ page, context, base, check, database, errors }) {
  const r1 = row(E1);
  check(r1.MailOpening === 1 && r1.Version === 2, '保存: DBのメール開催がオン・版が+1');
  const p1 = JSON.parse(posts[posts.length - 1].data);
- check(Object.keys(p1).sort().join(',') === 'expectedVersion,mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation' && !('partStartScope' in p1) && p1.expectedVersion === 1 && p1.mailOpening === true, '保存のPOSTは7項目（版＋6つの真偽）');
+ check(Object.keys(p1).sort().join(',') === 'expectedVersion,mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation' && p1.expectedVersion === 1 && p1.mailOpening === true, '保存のPOSTは7項目（版＋6つの真偽）');
  check(await page.locator('#reset-my-notifications').isEnabled(), '既定と違えば「デフォルトに戻す」が押せる');
 
  // ---- 既定に戻す（確認つき） ----
@@ -107,29 +106,6 @@ async function body({ page, context, base, check, database, errors }) {
  check(row(E1).PushPartStart === 1, '反映済みで応答だけ失われた場合は、読み直して一致を確認して成功にする');
  mode = null;
 
- // ---- 曲開始通知の対象（曲単位／全曲一括） ----
- check(await page.locator('#my-scope-PerSong').isChecked() && !(await page.locator('#my-scope-All').isChecked()), '対象は既定で「曲ごとに選ぶ」');
- await page.locator('#my-push-PartStart').uncheck(); if (await page.locator('#my-mail-PartStart').isChecked()) await page.locator('#my-mail-PartStart').uncheck();
- await page.locator('#my-scope-All').check();
- check(await page.locator('#save-my-notifications').isEnabled() && await page.locator('#my-scope-warn').count() === 1 && /どちらもオフ/.test(await page.locator('#my-scope-box').textContent()), '全曲一括を選ぶと保存が押せ、曲開始のPush・メールがどちらもオフなら何も届かない旨を出す');
- await page.locator('#my-push-PartStart').check();
- check(await page.locator('#my-scope-warn').count() === 0, '曲開始のPushをオンにすると警告は消える');
- const nS = posts.length;
- await page.locator('#save-my-notifications').click();
- await page.waitForFunction(() => /保存しました/.test(document.querySelector('#my-notification-status')?.textContent || ''));
- const rS = row(E1), pS = JSON.parse(posts[posts.length - 1].data);
- check(posts.length === nS + 1 && pS.partStartScope === 'All' && rS.PartStartScope === 'All' && rS.PartStartScopeArmedAt > 0 && rS.PushPartStart === 1 && await page.locator('#my-scope-All').isChecked(), '保存: 範囲を送り（8項目）、DBは All・切替時刻つき');
- await page.locator('#my-mail-Preparation').check().catch(() => {});
- const nT = posts.length;
- await page.locator('#my-mail-Opening').check(); await page.locator('#save-my-notifications').click();
- await page.waitForFunction(() => /保存しました/.test(document.querySelector('#my-notification-status')?.textContent || ''));
- check(!('partStartScope' in JSON.parse(posts[posts.length - 1].data)) && posts.length === nT + 1 && row(E1).PartStartScopeArmedAt === rS.PartStartScopeArmedAt, '範囲を変えない保存は範囲を送らず、切替時刻も動かない');
- await page.locator('#reset-my-notifications').click(); await page.waitForSelector('#confirm-reset-my'); await page.locator('#confirm-reset-my').click();
- await page.waitForFunction(() => /既定に戻しました/.test(document.querySelector('#my-notification-status')?.textContent || ''));
- check(row(E1).PartStartScope === 'PerSong' && row(E1).PartStartScopeArmedAt === null && await page.locator('#my-scope-PerSong').isChecked(), '「デフォルトに戻す」は対象も「曲ごとに選ぶ」へ戻す');
- // 全曲一括の間、曲ごとの指定のAPIは409（通知管理の画面の文言は NOTIFICATIONS の検査）。
- await page.locator('#my-scope-All').check(); await page.locator('#my-push-PartStart').check(); await page.locator('#save-my-notifications').click();
- await page.waitForFunction(() => /保存しました/.test(document.querySelector('#my-notification-status')?.textContent || ''));
  // ---- 本人の行がない新方式 ----
  await open(E3, '合成通知タブ既定'); await openTab();
  check(/あなたの既定に従っています/.test(await page.locator('#my-notification-source').textContent()) && await page.locator('#reset-my-notifications').isDisabled(), '行なしは「既定に従っている」と表示（まだ保存していない）');

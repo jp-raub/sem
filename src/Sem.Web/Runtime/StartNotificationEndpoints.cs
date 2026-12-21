@@ -71,7 +71,6 @@ public static class StartNotificationEndpoints
                 case StartPreferenceStatus.Ok: await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version }, c.RequestAborted); break;
                 case StartPreferenceStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
                 case StartPreferenceStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); break;
-                case StartPreferenceStatus.ScopeAll: c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = "このイベントは「全曲一括」で受け取る設定のため、曲ごとには選べません。", code = "scopeAll" }, c.RequestAborted); break;
                 default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
             }
         }

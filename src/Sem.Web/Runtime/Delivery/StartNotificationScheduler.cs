@@ -23,38 +23,7 @@ public static class StartNotificationScheduler
     public static string EntryId(string partId) => EntryPrefix + partId;
     public static string Fingerprint(string eventId, string partId, string userId, long actualAt) => NotificationScheduler.Hex(string.Join("|", "psf", eventId, partId, userId, actualAt));
 
-    sealed record Wanted(string UserId, string PartId, long Version, long ActualAt, bool Push = true);
-
-    /// <summary>通知を送る基準（ON／全曲にした時刻と、そのときの進行の版）。実開始がこれより後のものだけ通知する（遡及しない）。</summary>
-    internal sealed record Arm(long ArmedAt, long ArmedProgressVersion);
-
-    /// <summary>本人がその曲を担当しているか（現在のタイムテーブルの曲の行＝TimePart の曲に、本人が割り当てられた SongPart がある）。</summary>
-    internal static Task<bool> AssignedAsync(ApplicationDbContext db, string eventId, string userId, string partId, CancellationToken ct) =>
-        db.Set<TimePart>().AsNoTracking().AnyAsync(t => t.EventId == eventId && t.Id == partId && t.Kind == "Song" && t.DeletedAt == null &&
-            db.Set<SongPart>().Any(sp => sp.EventId == eventId && sp.SongId == t.SongId && sp.AssignedUserId == userId), ct);
-
-    /// <summary>
-    /// 本人・曲の開始通知を送ってよいかの判定と基準（送信直前の再確認〔Push・メール〕で共通）。理由は固定語。
-    /// 範囲 All（全曲一括）：設定の切替時刻が配信の RuleVersion と一致し、送る方法（Push／メール）の開始設定がONで、本人がその曲を担当している。曲ごとの指定は見ない（All の間は無効）。
-    /// 範囲 PerSong（従来）：曲ごとの指定がONで Version が一致。メールはさらに本人のメール開始設定がON。
-    /// </summary>
-    internal static async Task<(Arm? Arm, string Reason)> ArmAsync(ApplicationDbContext db, string eventId, string userId, string partId, long ruleVersion, bool mail, CancellationToken ct)
-    {
-        var set = await db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.UserId == userId)
-            .Select(x => new { x.PartStartScope, x.PushPartStart, x.MailPartStart, x.PartStartScopeArmedAt, x.PartStartScopeArmedProgressVersion }).SingleOrDefaultAsync(ct);
-        if (set is { PartStartScope: "All" })
-        {
-            if (set.PartStartScopeArmedAt is not { } at || at != ruleVersion) return (null, "Preference");
-            if (!(mail ? set.MailPartStart : set.PushPartStart)) return (null, mail ? "Recipient" : "Preference");
-            if (!await AssignedAsync(db, eventId, userId, partId, ct)) return (null, "Part");
-            return (new(at, set.PartStartScopeArmedProgressVersion ?? 0), "");
-        }
-        var pref = await db.Set<PartStartPreference>().AsNoTracking().Where(p => p.EventId == eventId && p.UserId == userId && p.PartId == partId)
-            .Select(p => new { p.Enabled, p.Version, p.ArmedAt, p.ArmedProgressVersion }).SingleOrDefaultAsync(ct);
-        if (pref is not { Enabled: true } || pref.Version != ruleVersion || pref.ArmedAt is null) return (null, "Preference");
-        if (mail && set is not { MailPartStart: true }) return (null, "Recipient");
-        return (new(pref.ArmedAt.Value, pref.ArmedProgressVersion ?? 0), "");
-    }
+    sealed record Wanted(string UserId, string PartId, long Version, long ActualAt);
 
     /// <summary>全対象イベントを照合する（1周期）。1イベントの失敗は他へ波及させない。</summary>
     public static async Task RunAsync(IServiceScopeFactory scopes, TimeProvider clock, CancellationToken ct)
@@ -68,9 +37,7 @@ public static class StartNotificationScheduler
                 db.ProgressMarks.Any(m => m.EventId == p.EventId && m.PartId == p.PartId && m.Point == "Start" && m.At.CompareTo(cutoff) >= 0)).Select(p => p.EventId);
             var pending = db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.Kind == Kind && d.Status == "Pending").Select(d => d.EventId);
             var pendingMail = db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.Kind == Kind && d.Status == "Pending").Select(d => d.EventId); // 取消・期限切れの照合のため（T64-2）
-            var startedAll = db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.PartStartScope == "All" &&
-                db.ProgressMarks.Any(m => m.EventId == x.EventId && m.Point == "Start" && m.At.CompareTo(cutoff) >= 0)).Select(x => x.EventId); // 全曲一括（T66）
-            ids = await started.Union(startedAll).Union(pending).Union(pendingMail).OrderBy(x => x).Take(NotificationScheduler.EventsPerCycle).ToListAsync(ct);
+            ids = await started.Union(pending).Union(pendingMail).OrderBy(x => x).Take(NotificationScheduler.EventsPerCycle).ToListAsync(ct);
         }
         foreach (var id in ids)
         {
@@ -109,28 +76,10 @@ public static class StartNotificationScheduler
             if (ProgressCalculator.Parse(m.At) is { } at) starts[m.PartId] = at.ToUnixTimeSeconds();
         var prefs = await db.Set<PartStartPreference>().AsNoTracking().Where(p => p.EventId == eventId && p.Enabled).Select(p => new { p.UserId, p.PartId, p.Version, p.ArmedAt, p.ArmedProgressVersion }).ToListAsync(ct);
 
-        // 範囲「全曲一括」（All）の人は曲ごとの指定を見ず、本人が担当する全曲を対象にする（切替より後の実開始だけ）。送る方法は本人の開始設定（Push／メール）。
-        var allSettings = await db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.PartStartScope == "All" && x.PartStartScopeArmedAt != null)
-            .Select(x => new { x.UserId, x.PushPartStart, x.MailPartStart, ArmedAt = x.PartStartScopeArmedAt!.Value, Progress = x.PartStartScopeArmedProgressVersion ?? 0 }).ToListAsync(ct);
-        var allUsers = allSettings.Select(x => x.UserId).ToHashSet(StringComparer.Ordinal);
-        prefs = prefs.Where(p => !allUsers.Contains(p.UserId)).ToList();
-        var wantedAll = new List<Wanted>();
-        if (allSettings.Count > 0 && progress is { } pv)
-        {
-            var allIds = allUsers.ToList();
-            var assigned = await db.Set<TimePart>().AsNoTracking().Where(t => t.EventId == eventId && t.Kind == "Song" && t.DeletedAt == null)
-                .Join(db.Set<SongPart>().AsNoTracking().Where(sp => sp.EventId == eventId && sp.AssignedUserId != null && allIds.Contains(sp.AssignedUserId)), t => t.SongId, sp => sp.SongId, (t, sp) => new { PartId = t.Id, UserId = sp.AssignedUserId! }).Distinct().ToListAsync(ct);
-            foreach (var st in allSettings.Where(x => x.PushPartStart || x.MailPartStart))
-                foreach (var a in assigned.Where(a => a.UserId == st.UserId && partIds.Contains(a.PartId) && starts.ContainsKey(a.PartId)))
-                    if (pv > st.Progress && starts[a.PartId] >= st.ArmedAt) wantedAll.Add(new Wanted(st.UserId, a.PartId, st.ArmedAt, starts[a.PartId], st.PushPartStart));
-        }
-
         // あるべき通知：ONにした時点より後の実開始だけ（ArmedAt より前・有効化時の進行版以下は遡及しない）。
         var wanted = prefs.Where(p => partIds.Contains(p.PartId) && starts.ContainsKey(p.PartId) && p.ArmedAt is not null && progress is { } v && v > (p.ArmedProgressVersion ?? 0) && starts[p.PartId] >= p.ArmedAt)
             .Select(p => new Wanted(p.UserId, p.PartId, p.Version, starts[p.PartId])).OrderBy(w => w.PartId, StringComparer.Ordinal).ThenBy(w => w.UserId, StringComparer.Ordinal).ToList();
-        wanted.AddRange(wantedAll);
-        wanted = wanted.OrderBy(w => w.PartId, StringComparer.Ordinal).ThenBy(w => w.UserId, StringComparer.Ordinal).ToList();
-        var byKey = wanted.Where(w => w.Push).ToDictionary(w => (w.UserId, EntryId(w.PartId)));
+        var byKey = wanted.ToDictionary(w => (w.UserId, EntryId(w.PartId)));
 
         // 設定・実開始と食い違う Pending を取り消す（送信中の行は送信直前の再確認で止まる）。
         var pending = await db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.Kind == Kind && d.Status == "Pending").Select(d => new { d.Id, d.UserId, d.EntryId, d.SourceFingerprint, d.RuleVersion }).ToListAsync(ct);
@@ -141,7 +90,7 @@ public static class StartNotificationScheduler
         await ExpandMailAsync(db, ev, eventId, wanted, now, nowAt, ct);
 
         // 期限内の通知だけ、設定した本人の端末へ展開する。
-        var live = wanted.Where(w => w.Push && now < w.ActualAt + WindowSeconds).ToList();
+        var live = wanted.Where(w => now < w.ActualAt + WindowSeconds).ToList();
         if (live.Count == 0) return;
         var userIds = live.Select(w => w.UserId).Distinct().ToList();
         var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.Enabled && u.EmailConfirmed).Select(u => new { u.Id, u.IsAdmin }).ToListAsync(ct);
