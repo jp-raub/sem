@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // メール送信設定の管理画面 #/admin/mail（MAIL-SETTINGS-REWORK-DESIGN 2.8・4章。T61 PR-2：保存→接続確認→確認メール→理由を書いて承認）の実ブラウザー検査。
 // SEM_FOCUSED_MAIL_SETTINGS=1 で product-authentication-browser.cjs から呼ぶ。
 // 合成認証ホスト（SEM_MAIL_SETTINGS_FIXTURE=1。合成の全体管理者2人・一般1人、loopbackの偽SMTP 3台、合成の名前解決表、テスト送信の差し込み口、製品UI配布物の静的配信）を別portで起動し、
@@ -6,7 +7,7 @@
 // 実SMTP・実メール・実DNS・TLS経路・実鍵は使わない（偽SMTPは平文。TLS・実メールの到達は利用者作業）。確認できること／できないことは docs/ui/MAIL-SETTINGS-CONNECTION.ja.md に記す。
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), https = require('node:https'), http = require('node:http');
 
-const PORT = 18811;
+const PORT = (18811+PO);
 const origin = `https://localhost:${PORT}`;
 const ADMIN = 'ms-admin', PEER = 'ms-peer', PLAIN = 'ms-plain';
 const addr = id => `${id}@example.invalid`;
@@ -500,7 +501,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   // 利用者0人・メール未設定の別ホスト（SEM_SETUP_FIXTURE＋SEM_MAIL_SETTINGS_FIXTURE）。運用者コマンドの --link-to-terminal は端末へリンクを出すだけなので、
   // その発行（PrivilegedSetupOperator.IssueAsync(terminal)）を検査専用の操作で呼び、返ったリンクを開く。TTY判定・コマンド本体は tests/Sem.PrivilegedSetup.Checks で確かめる。
   {
-   const PORT2 = 18815, origin2 = `https://localhost:${PORT2}`, BOOT = 'sx-boot@example.invalid';
+   const PORT2 = (18815+PO), origin2 = `https://localhost:${PORT2}`, BOOT = 'sx-boot@example.invalid';
    const fixture2 = start(fixtureDll, {
     SEM_AUTH_FIXTURE_DIRECTORY: path.join(root, 'setup-state'), SEM_AUTH_FIXTURE_PORT: String(PORT2), SEM_AUTH_FIXTURE_RESUME: '0', SEM_AUTH_FIXTURE_TRUST_LOOPBACK: '1',
     SEM_SETUP_FIXTURE: '1', SEM_MAIL_SETTINGS_FIXTURE: '1', SEM_JOIN_FIXTURE: '1', SEM_JOIN_FIXTURE_UI: path.dirname(webDll)

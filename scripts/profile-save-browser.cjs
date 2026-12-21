@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // プロフィール編集モーダルの保存・画像の即時保存／削除（WP06 PR③）の実ブラウザー検査。
 // SEM_FOCUSED_PROFILE_SAVE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（PR①②の /api/ui/profile/* と同じ実装）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
@@ -157,7 +158,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const DENIED = '未ログイン閲覧には有効なQR専用リンクが必要です。リンクが不正または期限切れの場合は、再発行を依頼してください。';
   const PAST = '2000-01-01T00:00:00.000Z';
   const hashOf = t => crypto.createHash('sha256').update('profile-qr:' + t).digest('hex').toUpperCase();
-  const tokenOf = url => { const m = /^https:\/\/localhost:19876\/#\/profile-qr\?token=([A-Za-z0-9_-]{43})$/.exec(url); return m ? m[1] : null; };
+  const tokenOf = url => { const m = new RegExp('^https://localhost:'+(19876+PO)+'/#/profile-qr\\?token=([A-Za-z0-9_-]{43})$').exec(url); return m ? m[1] : null; };
   // 実サーバーへ届いたQR発行（POST）の数。fulfill／abortで作った応答は数えない。
   const serverPosts = [];
   context.on('response', async r => { try { if (r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/ui/profile/qr' && await r.serverAddr()) serverPosts.push(r.status()); } catch { /* 数えない */ } });
@@ -250,7 +251,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   // 4幅のうち2幅×明暗：固定mockの未ログイン閲覧と骨格・寸法・配色が一致（同じ合成値）
   const g2 = await openGuest('#/profile-qr?token=' + t1);
   const shown = (await (await context.request.get(base + '/api/ui/profile/editor')).json());
-  await reference.goto('http://localhost:19878/?qrProfile=ref#/profiles/' + ME);
+  await reference.goto('http://localhost:'+(19878+PO)+'/?qrProfile=ref#/profiles/' + ME);
   await reference.waitForSelector('#app');
   await reference.evaluate(v => {
    db.users = [{ Id: v.id, DisplayName: v.displayName, Email: 'synthetic@example.invalid', IsAdmin: false, Profile: { Reading: v.reading, CallName: v.callName, Icon: { Type: 'emoji', Value: v.icon }, Social: v.social.map(s => ({ Service: s.service, Url: s.url })), Answers: Object.fromEntries(v.answers.map(a => [a.id, a.value ?? ''])) } }];
@@ -331,7 +332,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   check(!!t3 && (await resolveApi(t3)).status === 200, '失効後に再発行した新リンクは有効');
 
   // ---- 発行直後の見た目：固定mockと同じ骨格（同じ合成値、2幅×明暗） ----
-  await reference.goto('http://localhost:19878/#/profile');
+  await reference.goto('http://localhost:'+(19878+PO)+'/#/profile');
   await reference.waitForSelector('#app');
   await reference.evaluate(({ v, url }) => {
    db.users = [{ Id: v.id, DisplayName: v.displayName, Email: 'synthetic@example.invalid', IsAdmin: false, Profile: { Reading: v.reading, CallName: v.callName, Icon: { Type: 'emoji', Value: v.icon }, Social: v.social.map(s => ({ Service: s.service, Url: s.url })), Answers: Object.fromEntries(v.answers.map(a => [a.id, a.value ?? ''])) } }];

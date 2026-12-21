@@ -1,4 +1,5 @@
 'use strict';
+const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 本人の招待画面（#/invitations/manage）の書込み・リンク表示UIの実ブラウザー検査（WP23 PR⑤）。SEM_FOCUSED_INVITATION_WRITE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 対象API：POST /api/ui/invitations/requests・GET /api/ui/invitations/{id}/link（PR①④）。管理者の許可・失効は、合成の管理者（検査用の同じ合成利用者）が製品APIを呼んで作る
@@ -8,7 +9,7 @@ const ME = 'synthetic-user';
 const UUID = /^[0-9a-f-]{36}$/;
 const REQUESTS = /\/api\/ui\/invitations\/requests$/;
 const LINK = /\/api\/ui\/invitations\/[^/]+\/link$/;
-const LINK_URL = /^https:\/\/localhost:19876\/#\/register\?invite=[A-Za-z0-9_-]{43}$/;
+const LINK_URL = new RegExp('^https://localhost:'+(19876+PO)+'/#/register\\?invite=[A-Za-z0-9_-]{43}$');
 
 module.exports = async function ({ page, context, base, check, database, errors, readLimits, appearanceReady }) {
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
