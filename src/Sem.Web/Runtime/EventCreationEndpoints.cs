@@ -122,6 +122,8 @@ public sealed class EventAdminOptions
     public int NotificationPreferenceUserPermitLimit { get; set; } = 30;
     /// <summary>本人の通知の既定（メール／Push × 開催・準備・開始）の読取・保存：ユーザー別の1窓あたりの回数（暫定値。T64-1）。</summary>
     public int NotificationDefaultsUserPermitLimit { get; set; } = 30;
+    /// <summary>本人のイベントごとの通知設定（読取・保存・戻す）の1窓あたりの上限（T65。既定のAPIと同じ暫定値）。</summary>
+    public int NotificationEventSettingsUserPermitLimit { get; set; } = 30;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -244,6 +246,7 @@ public static class EventCreationEndpoints
         // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）の保存。同じ登録に載せる（実認証モードだけ）。
         app.MapSemNotificationPreferences();
         app.MapSemNotificationDefaults(); // 本人の通知の既定（メール／Push × 開催・準備・開始。T64-1）
+        app.MapSemNotificationEventSettings(); // 本人のイベントごとの通知設定（「あなたへの通知」タブ。T65 PR-3）
         app.MapSemEventPushRules();
         // 管理者の任意通知（WP25 PR③。受信箱のみ・Pushなし）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemManualNotifications();

@@ -267,7 +267,14 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
             db.EventPartDefinitions.Add(new EventPartDefinition { Id = Guid.NewGuid().ToString(), EventId = eventId, SourcePresetId = null, Name = p.Name, NormalizedName = EventCreationRules.Normalize(p.Name), Category = p.Category, SortOrder = order++ });
         // 監査：作成したという事実と、Detail＝タイトル（制御文字を除き40字）だけ（N04。場所・日付・パート名は書かない）。IDは冪等キーを兼ねる。同じコミット。
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = eventId, Detail = AuditDetailText.Summary("イベント作成：" + AuditDetailText.Name(input.Title)), At = now.ToUnixTimeSeconds() });
-        var expected = 1 + created.Phases.Count + order + 1;
+        // 通知の既定のコピー（T65）：作成時点で有効・メール確認済みの全員へ、本人の既定（行がなければ組込みの既定）を、このイベントの「あなたへの通知」の行として同じ保存で足す。
+        // 新方式のイベント＝行が1つ以上あるイベント。作成者（有効・メール確認済みの全体管理者）が必ず含まれるので、新しいイベントには必ず1行以上できる。作成済みのイベントには行を作らない。
+        var recipients = await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync(ct);
+        var defaults = (await db.Set<UserEventNotificationDefault>().AsNoTracking().ToListAsync(ct)).ToDictionary(d => d.UserId, NotificationSettingsService.Flags);
+        var copiedAt = now.ToUnixTimeSeconds();
+        foreach (var userId in recipients)
+            db.Set<EventNotificationSetting>().Add(NotificationSettingsService.New(eventId, userId, defaults.TryGetValue(userId, out var f) ? f : NotificationDefaults.Value, copiedAt));
+        var expected = 1 + created.Phases.Count + order + 1 + recipients.Count;
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, eventId);
