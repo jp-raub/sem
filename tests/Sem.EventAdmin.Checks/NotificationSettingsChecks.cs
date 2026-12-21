@@ -245,7 +245,7 @@ static class NotificationSettingsChecks
         var eventId = await CreateEvent(h, ca, "タブAPI検査イベント");
         var late = await h.SeedUser("nst-late"); var (cl, _) = await h.Login(late); // 作成後に登録を終えた人（行なし）
         string P(string id) => $"/api/ui/events/{id}/notification-settings";
-        var Full = new[] { "changedAt", "copiedFromDefaultAt", "defaults", "mailOpening", "mailPartStart", "mailPreparation", "mode", "partStartScope", "pushOpening", "pushPartStart", "pushPreparation", "rules", "source", "version" };
+        var Full = new[] { "changedAt", "copiedFromDefaultAt", "defaults", "mailOpening", "mailPartStart", "mailPreparation", "mode", "pushOpening", "pushPartStart", "pushPreparation", "rules", "source", "version" };
 
         Check((await anon.Get(P(eventId))).Code == 401 && (await anon.Post(P(eventId), Req(0, true, true, false, false, false, false))).Code == 401 && (await anon.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 0 })).Code == 401, "未認証は読取・保存・戻すとも401");
         // 見えない（Hidden）イベントは一般の利用者に404、存在しないIDと同じ。管理者には見える。
@@ -285,30 +285,6 @@ static class NotificationSettingsChecks
         var reset = await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 2 });
         Check(defaults.Code == 200 && resetStale.Code == 409 && Code(resetStale) == "version" && reset.Code == 200 && Seen(reset) == "001000/3" && reset.Json().GetProperty("copiedFromDefaultAt").ValueKind == JsonValueKind.String, "「戻す」は現在の既定で上書きし、版を照合する（版+1・コピー時刻を更新）");
         Check((await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 3, ["x"] = 1 })).Code == 400 && (await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?>())).Code == 400, "「戻す」の本文は expectedVersion だけ");
-
-        // ---- 曲の開始通知の範囲（T66）：応答の partStartScope・省略は変えない・All への切替は基準を記録・不正は400・「戻す」は曲単位へ ----
-        Dictionary<string, object?> Scoped(long version, object? scope, bool omit = false) { var d = Req(version, true, true, false, false, false, false).ToDictionary(x => x.Key, x => x.Value); if (!omit) d["partStartScope"] = scope; return d; }
-        var sc0 = await cl.Post(P(eventId), Scoped(3, null, omit: true));
-        Check(sc0.Code == 200 && sc0.Json().GetProperty("partStartScope").GetString() == "PerSong" && Seen(sc0).EndsWith("/4"), "範囲を省略した保存は範囲を変えない（応答は PerSong）");
-        var scBad = new object?[] { "Some", "", "all", null, 1, true }.Select(async v => (await cl.Post(P(eventId), Scoped(4, v))).Code);
-        Check((await Task.WhenAll(scBad)).All(code => code == 400) && (await cl.Post(P(eventId), Scoped(4, "All").Concat(new[] { new KeyValuePair<string, object?>("x", 1) }).ToDictionary(x => x.Key, x => x.Value))).Code == 400, "不正な範囲（未知の語・空・大文字違い・null・数値・真偽）と余分な項目は400");
-        Check((await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().SingleAsync(x => x.EventId == eventId && x.UserId == late.Id))).Version == 4, "400の保存は行を変えない");
-        var scAll = await cl.Post(P(eventId), Scoped(4, "All"));
-        var allRow = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().SingleAsync(x => x.EventId == eventId && x.UserId == late.Id));
-        Check(scAll.Code == 200 && scAll.Json().GetProperty("partStartScope").GetString() == "All" && allRow.PartStartScope == "All" && allRow.PartStartScopeArmedAt > 0 && allRow.PartStartScopeArmedProgressVersion == 0 && allRow.Version == 5, "All へ切り替えると、切替時刻・進行の版を記録する（版+1）");
-        var scSame = await cl.Post(P(eventId), Scoped(5, "All"));
-        var sameRow = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().SingleAsync(x => x.EventId == eventId && x.UserId == late.Id));
-        Check(scSame.Code == 200 && sameRow.PartStartScopeArmedAt == allRow.PartStartScopeArmedAt && sameRow.Version == 6, "同じ範囲の再保存は切替時刻を動かさない");
-        var scOmit = await cl.Post(P(eventId), Scoped(6, null, omit: true));
-        Check(scOmit.Code == 200 && scOmit.Json().GetProperty("partStartScope").GetString() == "All", "省略した保存は All のまま");
-        var scBack = await cl.Post(P(eventId), Scoped(7, "PerSong"));
-        var backRow = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().SingleAsync(x => x.EventId == eventId && x.UserId == late.Id));
-        Check(scBack.Code == 200 && backRow.PartStartScope == "PerSong" && backRow.PartStartScopeArmedAt is null && backRow.PartStartScopeArmedProgressVersion is null, "曲単位へ戻すと基準を消す");
-        await cl.Post(P(eventId), Scoped(8, "All"));
-        var scReset = await cl.Post(P(eventId) + "/reset", new Dictionary<string, object?> { ["expectedVersion"] = 9 });
-        Check(scReset.Code == 200 && scReset.Json().GetProperty("partStartScope").GetString() == "PerSong" && scReset.Json().GetProperty("version").GetInt64() == 10, "「デフォルトに戻す」は範囲も曲単位へ戻す");
-        // 以降の検査は版3を前提にしないため、行を版3へ戻す。
-        await h.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE EventNotificationSettings SET Version=3 WHERE EventId={0} AND UserId={1}", eventId, late.Id));
 
         // ---- 従来のイベント（行が1つもない）：読取は mode だけ・書込みは409 legacy・行を作らない ----
         await h.Db(d => d.Database.ExecuteSqlRawAsync("DELETE FROM EventNotificationSettings WHERE EventId={0}", eventId));

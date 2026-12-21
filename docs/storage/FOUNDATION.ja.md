@@ -248,7 +248,7 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## 曲の開始通知の範囲（migration `AddPartStartScope`）
 
-有効migrationは**57件**。`EventNotificationSettings`（イベント×利用者の通知設定）に、曲の開始通知の範囲を表す列を3つ足す（設計：[NOTIFICATION-PART-START-DESIGN.ja.md](../runtime/NOTIFICATION-PART-START-DESIGN.ja.md)）。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。
+有効migrationは**57件**（のち撤去で58件。下の節）。`EventNotificationSettings`（イベント×利用者の通知設定）に、曲の開始通知の範囲を表す列を3つ足す（設計：[NOTIFICATION-PART-START-DESIGN.ja.md](../runtime/NOTIFICATION-PART-START-DESIGN.ja.md)）。`model-provenance.json` の `postBaselineChanges` に差分を記録し、適用済みmigrationと既存の由来は変更していない。
 
 | 変更 | 内容 |
 | --- | --- |
@@ -261,3 +261,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 生成：`dotnet ef` が使えない環境のため、`Microsoft.EntityFrameworkCore.Design` の `IMigrationsScaffolder` を、Identity スキーマ Version3 を渡す一時のコンソールから呼んで生成した（前例どおり。snapshotの差分は列3つとCHECKだけ）。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddManualNotificationMail`）の隔離合成DBへ設定の行を入れて更新し、既存の行・値、他の表・schema、FK、`PerSong`・Armed 2列NULL、CHECK（NULLを通さない・`All` の条件・他の語の拒否）を確認する。`storage-source-checks.py` はmigrationが列3つとCHECKの追加だけであること（禁止操作・生SQLなし）を確認する。
 - **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## 曲の開始通知の範囲の撤去（migration `DropPartStartScope`）
+
+有効migrationは**58件**。「全曲一括」の状態（範囲）をイベント設定に持つ設計をやめ、ボタンが各曲の設定（`PartStartPreferences`）を一括で書き換える設計へ変えた（利用者回答 QT66a 補足）ため、直前の `AddPartStartScope` で足した列3つとCHECKを落とす。適用済みmigrationは変更しない。
+
+- 削除：`EventNotificationSettings.PartStartScope`・`PartStartScopeArmedAt`・`PartStartScopeArmedProgressVersion`、CHECK `CK_EventNotificationSetting_PartStartScope`。
+- SQLiteでは同表の作り直し（行・FK・他のCHECKは保たれる）。区分は manual。
+- Down：列3つとCHECKを戻す（値は `PerSong` 既定）。
+- 検査：`tests/Sem.Storage.Checks` が直前migrationの隔離合成DBへ `All` の行を入れて更新し、列とCHECKだけが消え、他の値・表・FKが保たれることを見る。

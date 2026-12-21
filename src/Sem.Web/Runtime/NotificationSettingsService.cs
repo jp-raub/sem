@@ -21,16 +21,9 @@ public enum NotificationSettingsStatus { Ok, Unauthorized, NotFound, Conflict, F
 public sealed record NotificationSettingsView(NotificationFlags Flags, long Version, long? CopiedFromDefaultAt = null);
 public sealed record NotificationSettingsResult(NotificationSettingsStatus Status, NotificationSettingsView? View = null, string? Code = null);
 /// <summary>イベントごとの設定の読取結果。<c>Legacy</c>＝従来のイベント（行が1つもない）。<c>FromEvent</c>＝本人の行がある。行がなければ <c>Setting</c> は本人の現在の既定（Version 0）。<c>RuleOpening／RulePreparation</c>＝管理者のルールの ON／OFF。</summary>
-public sealed record EventNotificationState(bool Legacy, NotificationSettingsView Setting, NotificationSettingsView Defaults, bool FromEvent, long? ChangedAt, bool RuleOpening, bool RulePreparation, string PartStartScope = PartStartScopes.PerSong);
-
-/// <summary>曲の開始通知の範囲（T66）。PerSong＝曲ごとの指定がある曲だけ／All＝本人が担当する全曲（切替より後の実開始だけ）。</summary>
-public static class PartStartScopes
-{
-    public const string PerSong = "PerSong", All = "All";
-    public static bool Valid(string? v) => v is PerSong or All;
-}
+public sealed record EventNotificationState(bool Legacy, NotificationSettingsView Setting, NotificationSettingsView Defaults, bool FromEvent, long? ChangedAt, bool RuleOpening, bool RulePreparation);
 public sealed record EventNotificationResult(NotificationSettingsStatus Status, EventNotificationState? State = null);
-public sealed record NotificationDefaultsInput(long ExpectedVersion, NotificationFlags Flags, string? PartStartScope = null);
+public sealed record NotificationDefaultsInput(long ExpectedVersion, NotificationFlags Flags);
 
 public sealed class NotificationSettingsInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -39,18 +32,11 @@ public static class NotificationSettingsRules
 {
     static readonly string[] Fields = ["expectedVersion", "pushOpening", "pushPreparation", "pushPartStart", "mailOpening", "mailPreparation", "mailPartStart"];
 
-    public static NotificationDefaultsInput Parse(JsonElement root) => Parse(root, allowScope: false);
-
-    /// <summary>イベントごとの保存の本文：7項目に、任意で <c>partStartScope</c>（PerSong／All。省略なら今の範囲を変えない）を足せる（T66）。</summary>
-    public static NotificationDefaultsInput ParseEvent(JsonElement root) => Parse(root, allowScope: true);
-
-    static NotificationDefaultsInput Parse(JsonElement root, bool allowScope)
+    public static NotificationDefaultsInput Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new NotificationSettingsInputException("body");
         var properties = root.EnumerateObject().ToArray();
-        var hasScope = allowScope && properties.Any(p => p.Name == "partStartScope");
-        var expectedCount = Fields.Length + (hasScope ? 1 : 0);
-        if (properties.Length != expectedCount || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != expectedCount ||
+        if (properties.Length != Fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Length ||
             !Fields.All(f => properties.Any(p => p.Name == f))) throw new NotificationSettingsInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
         var version = P("expectedVersion");
@@ -60,14 +46,7 @@ public static class NotificationSettingsRules
             var kind = P(name).ValueKind;
             return kind is JsonValueKind.True or JsonValueKind.False ? kind == JsonValueKind.True : throw new NotificationSettingsInputException(name);
         }
-        string? scope = null;
-        if (hasScope)
-        {
-            var sv = P("partStartScope");
-            scope = sv.ValueKind == JsonValueKind.String ? sv.GetString() : null;
-            if (!PartStartScopes.Valid(scope)) throw new NotificationSettingsInputException("partStartScope");
-        }
-        return new(expected, new(B("pushOpening"), B("pushPreparation"), B("pushPartStart"), B("mailOpening"), B("mailPreparation"), B("mailPartStart")), scope);
+        return new(expected, new(B("pushOpening"), B("pushPreparation"), B("pushPartStart"), B("mailOpening"), B("mailPreparation"), B("mailPartStart")));
     }
 }
 
@@ -185,7 +164,7 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
             var row = await db.Set<EventNotificationSetting>().AsNoTracking().SingleOrDefaultAsync(r => r.EventId == eventId && r.UserId == s.UserId, ct);
             return new(NotificationSettingsStatus.Ok, row is null
                 ? new(false, defaults, defaults, false, null, ruleOpening, rulePreparation)
-                : new(false, new(Flags(row), row.Version, row.CopiedFromDefaultAt), defaults, true, row.ChangedAt, ruleOpening, rulePreparation, row.PartStartScope));
+                : new(false, new(Flags(row), row.Version, row.CopiedFromDefaultAt), defaults, true, row.ChangedAt, ruleOpening, rulePreparation));
         }
         catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(NotificationSettingsStatus.Failed); }
         finally { db.ChangeTracker.Clear(); }
@@ -200,19 +179,13 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         if (!await AuthorizeAsync(s, ct, a => admin = a)) throw new Abort(new(NotificationSettingsStatus.Unauthorized));
         if (!await VisibleAsync(s.UserId, admin, eventId, ct)) throw new Abort(new(NotificationSettingsStatus.NotFound));
         if (!await IsNewStyleAsync(eventId, ct)) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "legacy"));
-        var current = await db.Set<EventNotificationSetting>().AsNoTracking().Where(r => r.EventId == eventId && r.UserId == s.UserId).Select(r => new { r.Version, r.PartStartScope, r.PartStartScopeArmedAt, r.PartStartScopeArmedProgressVersion }).SingleOrDefaultAsync(ct);
+        var current = await db.Set<EventNotificationSetting>().AsNoTracking().Where(r => r.EventId == eventId && r.UserId == s.UserId).Select(r => new { r.Version }).SingleOrDefaultAsync(ct);
         var currentVersion = current?.Version ?? 0;
         if (currentVersion != input.ExpectedVersion) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
         var f = input.Flags; var now = clock.GetUtcNow().ToUnixTimeSeconds(); var next = currentVersion + 1; var userId = s.UserId;
-        // 範囲：省略なら今のまま。All へ切り替えた時点を基準に記録し（遡及しない）、PerSong へ戻せば基準を消す。同じ範囲の再保存は基準を動かさない。
-        var scope = input.PartStartScope ?? current?.PartStartScope ?? PartStartScopes.PerSong;
-        var keep = current is not null && current.PartStartScope == scope;
-        long? armedAt = keep ? current!.PartStartScopeArmedAt : scope == PartStartScopes.All ? now : null;
-        long? armedProgress = keep ? current!.PartStartScopeArmedProgressVersion : scope == PartStartScopes.All ? await ProgressVersionAsync(eventId, ct) : null;
         if (current is null)
         {
             var created = New(eventId, userId, f, now); created.CopiedFromDefaultAt = null;
-            created.PartStartScope = scope; created.PartStartScopeArmedAt = armedAt; created.PartStartScopeArmedProgressVersion = armedProgress;
             db.Set<EventNotificationSetting>().Add(created);
         }
         else
@@ -220,7 +193,6 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
             var rows = await db.Set<EventNotificationSetting>().Where(r => r.EventId == eventId && r.UserId == userId && r.Version == currentVersion).ExecuteUpdateAsync(u => u
                 .SetProperty(r => r.PushOpening, f.PushOpening).SetProperty(r => r.PushPreparation, f.PushPreparation).SetProperty(r => r.PushPartStart, f.PushPartStart)
                 .SetProperty(r => r.MailOpening, f.MailOpening).SetProperty(r => r.MailPreparation, f.MailPreparation).SetProperty(r => r.MailPartStart, f.MailPartStart)
-                .SetProperty(r => r.PartStartScope, scope).SetProperty(r => r.PartStartScopeArmedAt, armedAt).SetProperty(r => r.PartStartScopeArmedProgressVersion, armedProgress)
                 .SetProperty(r => r.Version, next).SetProperty(r => r.ChangedAt, now), ct);
             if (rows != 1) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
         }
@@ -228,10 +200,6 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
         db.ChangeTracker.Clear();
         return new(NotificationSettingsStatus.Ok, new(f, next));
     }, ct);
-
-    /// <summary>いまの進行の版（記録がなければ0）。「All」へ切り替えた時点の基準（その後の実開始だけを通知するため）。</summary>
-    async Task<long> ProgressVersionAsync(string eventId, CancellationToken ct) =>
-        await db.EventProgressStates.AsNoTracking().Where(p => p.EventId == eventId).Select(p => (long?)p.RowVersion).SingleOrDefaultAsync(ct) ?? 0;
 
     /// <summary>新方式のイベントか。＝そのイベントの行が1つ以上ある（作成時のコピーが作る。T65）。従来のイベント（行が1つもない）には、遅延コピー・「デフォルトに戻す」でも行を作らない（作成済みのイベントは今の動作のまま）。</summary>
     async Task<bool> IsNewStyleAsync(string eventId, CancellationToken ct) => await db.Set<EventNotificationSetting>().AsNoTracking().AnyAsync(r => r.EventId == eventId, ct);
@@ -260,7 +228,6 @@ public sealed class NotificationSettingsService(ApplicationDbContext db, TimePro
             var rows = await db.Set<EventNotificationSetting>().Where(r => r.EventId == eventId && r.UserId == userId && r.Version == currentVersion).ExecuteUpdateAsync(u => u
                 .SetProperty(r => r.PushOpening, f.PushOpening).SetProperty(r => r.PushPreparation, f.PushPreparation).SetProperty(r => r.PushPartStart, f.PushPartStart)
                 .SetProperty(r => r.MailOpening, f.MailOpening).SetProperty(r => r.MailPreparation, f.MailPreparation).SetProperty(r => r.MailPartStart, f.MailPartStart)
-                .SetProperty(r => r.PartStartScope, PartStartScopes.PerSong).SetProperty(r => r.PartStartScopeArmedAt, (long?)null).SetProperty(r => r.PartStartScopeArmedProgressVersion, (long?)null)
                 .SetProperty(r => r.Version, next).SetProperty(r => r.ChangedAt, now).SetProperty(r => r.CopiedFromDefaultAt, (long?)now), ct);
             if (rows != 1) throw new Abort(new(NotificationSettingsStatus.Conflict, Code: "version"));
         }

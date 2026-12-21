@@ -608,19 +608,6 @@ namespace Sem.Web.Data.Migrations
                     b.Property<bool>("MailPreparation")
                         .HasColumnType("INTEGER");
 
-                    b.Property<string>("PartStartScope")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(8)
-                        .HasColumnType("TEXT")
-                        .HasDefaultValue("PerSong");
-
-                    b.Property<long?>("PartStartScopeArmedAt")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long?>("PartStartScopeArmedProgressVersion")
-                        .HasColumnType("INTEGER");
-
                     b.Property<bool>("PushOpening")
                         .HasColumnType("INTEGER");
 
@@ -643,8 +630,6 @@ namespace Sem.Web.Data.Migrations
                             t.HasCheckConstraint("CK_EventNotificationSetting_Copied", "\"CopiedFromDefaultAt\" IS NULL OR \"CopiedFromDefaultAt\">0");
 
                             t.HasCheckConstraint("CK_EventNotificationSetting_Flags", "\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
-
-                            t.HasCheckConstraint("CK_EventNotificationSetting_PartStartScope", "(\"PartStartScope\"='PerSong' AND \"PartStartScopeArmedAt\" IS NULL AND \"PartStartScopeArmedProgressVersion\" IS NULL) OR (\"PartStartScope\"='All' AND \"PartStartScopeArmedAt\" IS NOT NULL AND \"PartStartScopeArmedAt\">0 AND \"PartStartScopeArmedProgressVersion\" IS NOT NULL AND \"PartStartScopeArmedProgressVersion\">=0)");
 
                             t.HasCheckConstraint("CK_EventNotificationSetting_Version", "\"Version\">0");
                         });

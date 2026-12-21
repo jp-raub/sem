@@ -14,15 +14,16 @@ public sealed partial class NotificationWorker
     {
         if (!row.EntryId.StartsWith(StartNotificationScheduler.EntryPrefix, StringComparison.Ordinal)) return new(Cancelled, StartNotificationScheduler.Changed);
         var partId = row.EntryId[StartNotificationScheduler.EntryPrefix.Length..];
-        var (arm, reason) = await StartNotificationScheduler.ArmAsync(db, row.EventId, row.UserId, partId, row.RuleVersion, mail: false, ct); // 曲ごとの指定、または範囲「全曲一括」（T66）
-        if (arm is null) return new(Cancelled, reason);
+        var pref = await db.Set<PartStartPreference>().AsNoTracking().Where(p => p.EventId == row.EventId && p.UserId == row.UserId && p.PartId == partId)
+            .Select(p => new { p.Enabled, p.Version, p.ArmedAt, p.ArmedProgressVersion }).SingleOrDefaultAsync(ct);
+        if (pref is not { Enabled: true } || pref.Version != row.RuleVersion || pref.ArmedAt is null) return new(Cancelled, "Preference");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Cancelled, "User");
         var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == row.EventId, ct);
         if (ev is null || !NotificationReader.IsVisible(ev, row.UserId, user.IsAdmin, now)) return new(Cancelled, "NotVisible");
         var progress = await db.EventProgressStates.AsNoTracking().Where(p => p.EventId == row.EventId).Select(p => (long?)p.RowVersion).SingleOrDefaultAsync(ct);
         var mark = await db.ProgressMarks.AsNoTracking().Where(m => m.EventId == row.EventId && m.PartId == partId && m.Point == "Start").Select(m => m.At).SingleOrDefaultAsync(ct);
-        if (ProgressCalculator.Parse(mark)?.ToUnixTimeSeconds() is not { } actual || progress is not { } version || version <= arm.ArmedProgressVersion || actual < arm.ArmedAt ||
+        if (ProgressCalculator.Parse(mark)?.ToUnixTimeSeconds() is not { } actual || progress is not { } version || version <= (pref.ArmedProgressVersion ?? 0) || actual < pref.ArmedAt ||
             StartNotificationScheduler.Fingerprint(row.EventId, partId, row.UserId, actual) != row.SourceFingerprint) return new(Cancelled, StartNotificationScheduler.Changed); // ON前の実開始・記録の変更は送らない
         CalculatedTimetable? table;
         try { table = await NotificationReader.LoadTimetableAsync(db, ev, ct); }

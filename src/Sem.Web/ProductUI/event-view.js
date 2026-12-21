@@ -1187,18 +1187,18 @@ window.SemEventView=(()=>{
  // 許可要求・購読の操作はしない（端末のPush登録はマイアカウント）。送信は版つきで、結果不明は自動で再送せず、読み直して版・値が一致すれば成功とみなす。
  const MN_KINDS=[['Opening','開催通知'],['Preparation','曲準備通知'],['PartStart','曲開始通知']],MN_CH=[['push','Push'],['mail','メール']];
  const mnKeys=()=>MN_CH.flatMap(([c])=>MN_KINDS.map(([k])=>c+k));
- const MN_FULL='changedAt,copiedFromDefaultAt,defaults,mailOpening,mailPartStart,mailPreparation,mode,partStartScope,pushOpening,pushPartStart,pushPreparation,rules,source,version';
+ const MN_FULL='changedAt,copiedFromDefaultAt,defaults,mailOpening,mailPartStart,mailPreparation,mode,pushOpening,pushPartStart,pushPreparation,rules,source,version';
  const MN_DEF='mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation,version';
  const MN_MSG={saved:'このイベントの通知設定を保存しました。',reset:'このイベントの通知設定を、あなたの既定に戻しました。',conflict:'設定は他の操作で更新されています。「開き直す」を押すと、入力中の内容を捨てて最新の状態を表示します。',invalid:'保存できない内容でした。開き直してからお試しください。',failed:'保存できませんでした。時間をおいて再度お試しください。',throttled:'操作が多すぎます。しばらく待ってからお試しください。',unknown:'通信できず、結果を確認できませんでした。もう一度押すと再実行します（同じ版の保存は二重には反映されません）。',legacy:'このイベントは以前からの通知方式のため、ここでは変更できません。'};
  let mn=null,mnOptions=null;
  const mnIso=v=>v===null||typeof v==='string'&&Number.isFinite(Date.parse(v));
  const mnBools=(o,names)=>names.every(k=>typeof o[k]==='boolean');
- function mnValid(v){return !!v&&typeof v==='object'&&v.mode==='event'&&Object.keys(v).sort().join(',')===MN_FULL&&(v.source==='event'||v.source==='default')&&(v.partStartScope==='PerSong'||v.partStartScope==='All')&&mnBools(v,mnKeys())&&Number.isInteger(v.version)&&v.version>=0&&mnIso(v.copiedFromDefaultAt)&&mnIso(v.changedAt)&&
+ function mnValid(v){return !!v&&typeof v==='object'&&v.mode==='event'&&Object.keys(v).sort().join(',')===MN_FULL&&(v.source==='event'||v.source==='default')&&mnBools(v,mnKeys())&&Number.isInteger(v.version)&&v.version>=0&&mnIso(v.copiedFromDefaultAt)&&mnIso(v.changedAt)&&
   !!v.defaults&&typeof v.defaults==='object'&&Object.keys(v.defaults).sort().join(',')===MN_DEF&&mnBools(v.defaults,mnKeys())&&Number.isInteger(v.defaults.version)&&v.defaults.version>=0&&
   !!v.rules&&typeof v.rules==='object'&&Object.keys(v.rules).sort().join(',')==='opening,preparation'&&typeof v.rules.opening==='boolean'&&typeof v.rules.preparation==='boolean'&&(v.source==='event'?v.version>=1:v.version===0);}
  function mnReset(){if(mn){mn.controller?.abort();mn.tab?.remove();mn.pane?.remove();}mn=null;mnOptions=null;}
- const mnDirty=s=>mnKeys().some(k=>s.draft[k]!==s.data[k])||s.draft.partStartScope!==s.data.partStartScope;
- const mnIsDefault=s=>s.data.source==='default'||(mnKeys().every(k=>s.data[k]===s.data.defaults[k])&&s.data.partStartScope==='PerSong');
+ const mnDirty=s=>mnKeys().some(k=>s.draft[k]!==s.data[k]);
+ const mnIsDefault=s=>s.data.source==='default'||mnKeys().every(k=>s.data[k]===s.data.defaults[k]);
  function mnMount(v,options){
   mnOptions=options;
   const key=options.userId+'|'+v.id;
@@ -1232,7 +1232,7 @@ window.SemEventView=(()=>{
   const r=await mnFetch(ctl.signal);if(!live())return;
   if(r.status===401){mnOptions?.unauthorized?.();return;}
   if(r.status!==200||r.legacy){c.status='hidden';return;}
-  c.data=r.json;c.draft=Object.fromEntries([...mnKeys(),'partStartScope'].map(k=>[k,r.json[k]]));c.status='ready';c.msg='';c.conflict=false;c.confirm=false;
+  c.data=r.json;c.draft=Object.fromEntries(mnKeys().map(k=>[k,r.json[k]]));c.status='ready';c.msg='';c.conflict=false;c.confirm=false;
   if(mnEnsure()){mnShow(c.active);mnPaint();opsKeys(mnOptions.app);}}
  function mnSourceText(s,dateText,esc){
   const d=s.data;
@@ -1247,19 +1247,15 @@ window.SemEventView=(()=>{
   const label=k=>{const c=k.startsWith('push')?'push':'mail',kind=k.slice(c.length);return names[kind]+'の'+names[c];};
   const confirmText=s.confirm?`<div id="my-reset-confirm" role="group" aria-label="既定に戻す確認"><p>${mnKeys().filter(k=>d[k]!==d.defaults[k]).map(k=>esc(label(k))+'：'+(d.defaults[k]?'オン':'オフ')+'へ').join('、')||'変わる項目はありません'}。</p><button type="button" id="confirm-reset-my">戻す</button> <button type="button" id="cancel-reset-my">やめる</button></div>`:'';
   void diff;
-  const scopeOpt=(v,t)=>`<label><input type="radio" name="my-scope" id="my-scope-${v}" value="${v}"${s.draft.partStartScope===v?' checked':''}${s.busy?' disabled':''}> ${t}</label>`;
-  const noWay=s.draft.partStartScope==='All'&&!s.draft.pushPartStart&&!s.draft.mailPartStart;
-  const scopeBox=`<fieldset id="my-scope-box" class="my-scope"><legend>曲開始通知の対象</legend>${scopeOpt('PerSong','曲ごとに選ぶ（<a href="#/notifications/manage">通知管理</a>の「イベント別の開始通知」）')}<br>${scopeOpt('All','全曲一括（あなたが担当する全曲。切り替えた後に始まる曲から）')}<p class="tiny muted">全曲一括にすると、曲ごとの指定は選べなくなります。上の「曲開始」のPush・メールのうち、オンにした方法で届きます。${noWay?'<br><strong id="my-scope-warn">いまは曲開始のPush・メールがどちらもオフのため、全曲一括にしても何も届きません。</strong>':''}</p></fieldset>`;
   return `<h2>あなたへの通知</h2><p class="tiny muted">このイベントだけの通知の受け取り方です。管理者がそのイベントで送らないと決めた通知は、ここがオンでも届きません。メールはアドレスが確認済みの場合だけ届きます。Pushを受けるには、この端末の登録が別に必要です（<a href="#/account">マイアカウント</a>）。管理者が手で送るお知らせの受け取り設定は<a href="#/notifications/manage">通知管理</a>にあります。</p>`+
    `<div class="table-wrap"><table class="my-notification-table"><thead><tr><th scope="col">通知</th><th scope="col">Push</th><th scope="col">メール</th></tr></thead><tbody id="my-notifications-body">${MN_KINDS.map(row).join('')}</tbody></table></div>`+
-   scopeBox+`<p id="my-notification-source" class="tiny muted">${mnSourceText(s,dateText,esc)}</p><div class="actions"><button type="button" id="save-my-notifications"${!mnDirty(s)||s.busy?' disabled':''}>変更を保存</button> <button type="button" id="reset-my-notifications"${mnIsDefault(s)||s.busy||s.confirm?' disabled':''}>デフォルトに戻す</button>${s.conflict?' <button type="button" id="reopen-my-notifications">開き直す</button>':''}</div>${confirmText}`+
+   `<p id="my-notification-source" class="tiny muted">${mnSourceText(s,dateText,esc)}</p><div class="actions"><button type="button" id="save-my-notifications"${!mnDirty(s)||s.busy?' disabled':''}>変更を保存</button> <button type="button" id="reset-my-notifications"${mnIsDefault(s)||s.busy||s.confirm?' disabled':''}>デフォルトに戻す</button>${s.conflict?' <button type="button" id="reopen-my-notifications">開き直す</button>':''}</div>${confirmText}`+
    `<p id="my-notification-status" role="status"${s.msg?'':' hidden'}>${s.msg?esc(s.msg):''}</p>`;}
  function mnPaint(){
   const s=mn;if(!s||s.status!=='ready'||!s.pane?.isConnected)return;
   const focus=s.pane.contains(document.activeElement)?document.activeElement.id:'';
   s.pane.innerHTML=mnInner();
-  s.pane.querySelectorAll('input[name="my-scope"]').forEach(i=>i.onchange=()=>{if(i.checked){s.draft.partStartScope=i.value;s.msg='';mnPaint();s.pane.querySelector('#my-scope-'+i.value)?.focus({preventScroll:true});}});
-  s.pane.querySelectorAll('input[data-my]').forEach(i=>i.onchange=()=>{s.draft[i.dataset.my]=i.checked;s.msg='';const save=s.pane.querySelector('#save-my-notifications');if(save)save.disabled=!mnDirty(s);const m=s.pane.querySelector('#my-notification-status');if(m)m.hidden=true;if(s.draft.partStartScope==='All')mnPaint();});
+  s.pane.querySelectorAll('input[data-my]').forEach(i=>i.onchange=()=>{s.draft[i.dataset.my]=i.checked;s.msg='';const save=s.pane.querySelector('#save-my-notifications');if(save)save.disabled=!mnDirty(s);const m=s.pane.querySelector('#my-notification-status');if(m)m.hidden=true;});
   s.pane.querySelector('#save-my-notifications').onclick=mnSave;
   s.pane.querySelector('#reset-my-notifications').onclick=()=>{s.confirm=true;s.msg='';mnPaint();s.pane.querySelector('#confirm-reset-my')?.focus();};
   const cf=s.pane.querySelector('#confirm-reset-my');if(cf){cf.onclick=mnReset2;s.pane.querySelector('#cancel-reset-my').onclick=()=>{s.confirm=false;mnPaint();s.pane.querySelector('#reset-my-notifications')?.focus();};}
@@ -1276,7 +1272,7 @@ window.SemEventView=(()=>{
   const c=mn;if(c.busy)return;c.busy=true;c.msg='';c.confirm=false;mnPaint();
   const ctl=c.controller=new AbortController(),live=()=>mn===c&&c.controller===ctl;
   const r=await mnSend(path,body,ctl.signal);if(!live())return;
-  const finish=(msg,ok)=>{c.busy=false;c.msg=msg;if(ok){c.data=ok;c.draft=Object.fromEntries([...mnKeys(),'partStartScope'].map(k=>[k,ok[k]]));c.conflict=false;}mnPaint();};
+  const finish=(msg,ok)=>{c.busy=false;c.msg=msg;if(ok){c.data=ok;c.draft=Object.fromEntries(mnKeys().map(k=>[k,ok[k]]));c.conflict=false;}mnPaint();};
   if(r.status===401){c.busy=false;mnOptions?.unauthorized?.();return;}
   if(r.status===200&&mnValid(r.json)){finish(done,r.json);return;}
   if(r.status===409){c.busy=false;c.conflict=r.json?.code==='version';c.msg=r.json?.code==='legacy'?MN_MSG.legacy:MN_MSG.conflict;mnPaint();return;}
@@ -1291,12 +1287,12 @@ window.SemEventView=(()=>{
   finish(MN_MSG.failed);}
  function mnSave(){
   const s=mn;if(!s||s.busy||!mnDirty(s))return;
-  const body={expectedVersion:s.data.version};for(const k of mnKeys())body[k]=s.draft[k];if(s.draft.partStartScope!==s.data.partStartScope)body.partStartScope=s.draft.partStartScope; // 範囲は変えたときだけ送る（省略は今のまま）
-  mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings',body,MN_MSG.saved,j=>mnKeys().every(k=>j[k]===body[k])&&(body.partStartScope===undefined||j.partStartScope===body.partStartScope));}
+  const body={expectedVersion:s.data.version};for(const k of mnKeys())body[k]=s.draft[k];
+  mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings',body,MN_MSG.saved,j=>mnKeys().every(k=>j[k]===body[k]));}
  function mnReset2(){
   const s=mn;if(!s||s.busy)return;
   const expectedValues=Object.fromEntries(mnKeys().map(k=>[k,s.data.defaults[k]]));
-  mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings/reset',{expectedVersion:s.data.version},MN_MSG.reset,j=>mnKeys().every(k=>j[k]===expectedValues[k])&&j.partStartScope==='PerSong');}
+  mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings/reset',{expectedVersion:s.data.version},MN_MSG.reset,j=>mnKeys().every(k=>j[k]===expectedValues[k]));}
  // ---- イベント監査ログの閲覧（WP14 PR③）。T56で閲覧モードの運営タブ「監査」へ移設。採用mockの「監査ログ」区画（.audit-scroll／.audit-table）の骨格だけを使い、取得は製品API（GET .../audit）だけ。読取専用で、編集中の下書きには触れない。
  // 担当管理者・全体管理者（canManage）だけにタブを出し、初めてタブを開いたときに取得する（約60秒を過ぎて開き直したときは表示を残したまま取り直す）。
  // 表示は日時・操作者の現在の表示名・種別と名称・操作名・詳細だけ（メール・内部IDはAPIが返さない）。詳細は nullable の短い要約（N04の第1段階。書込みは後続）で、nullなら固定文言、あれば textContent で表示する。全ての文字は textContent 相当（esc）で表示し、端末ストレージは使わない。

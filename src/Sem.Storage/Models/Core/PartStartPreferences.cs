@@ -32,9 +32,6 @@ public sealed class EventNotificationSetting {
  public bool PushOpening {get;set;} public bool PushPreparation {get;set;} public bool PushPartStart {get;set;}
  public bool MailOpening {get;set;} public bool MailPreparation {get;set;} public bool MailPartStart {get;set;}
  public long Version {get;set;} public long ChangedAt {get;set;} public long? CopiedFromDefaultAt {get;set;}
- // 曲の開始通知の範囲（T66）。"PerSong"＝曲ごとの指定（PartStartPreference）がある曲だけ、"All"＝本人が担当する全曲。"All" にした時点より後の実開始だけが対象（遡及しない）：
- // PartStartScopeArmedAt（切替時刻）・PartStartScopeArmedProgressVersion（切替時の進行の版）は "All" のときだけ値を持つ（PartStartPreference の ArmedAt／ArmedProgressVersion と同じ意味）。
- public string PartStartScope {get;set;}="PerSong"; public long? PartStartScopeArmedAt {get;set;} public long? PartStartScopeArmedProgressVersion {get;set;}
 }
 
 // 開催・準備・開始のメール配信（T64-2。docs/runtime/NOTIFICATION-CHANNELS-DESIGN.ja.md）。宛先メールは持たず、送信時点の本人の確認済みアドレスへ送る（保存列に個人情報を置かない）。
