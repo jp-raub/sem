@@ -23,6 +23,7 @@ await Step("b","StartNotificationChecks.RunAsync",()=>StartNotificationChecks.Ru
 await Step("b","StartNotificationChecks.RunBoundaryAsync",()=>StartNotificationChecks.RunBoundaryAsync());
 await Step("b","StartNotificationChecks.RunConcurrencyAsync",()=>StartNotificationChecks.RunConcurrencyAsync());
 await Step("b","StartNotificationChecks.RunRollbackAsync",()=>StartNotificationChecks.RunRollbackAsync());
+await Step("b","StartNotificationChecks.RunBulkAsync",()=>StartNotificationChecks.RunBulkAsync()); // T66：一括設定（全曲／自分が演奏者）
 await Step("b","StartNotificationChecks.RunLimitsAsync",()=>StartNotificationChecks.RunLimitsAsync());
 if (part is null || part == "b") PushPayloadEncryptionChecks.Run();
 Console.WriteLine($"Push購読API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ。外部通信なし）");

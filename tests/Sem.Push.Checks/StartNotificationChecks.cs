@@ -268,6 +268,64 @@ static class StartNotificationChecks
         Check(Leaks(h, alice.Id, "vis:p1").Count == 0, "失敗時もログへ利用者ID・パートIDを出さない（EF Core標準の失敗記録はSQL値を含まない）");
     }
 
+
+    // 一括設定（T66）：「全曲」「自分が演奏者」。状態は持たず、各曲の設定（PartStartPreferences）をその場で書き換える。
+    public static async Task RunBulkAsync()
+    {
+        await using var h = await Harness.StartAsync(Wide);
+        var alice = await h.SeedUser("sb-alice"); var bob = await h.SeedUser("sb-bob");
+        await SeedEvent(h, "vis", "2026-10-25T23:00:00.000Z"); await SeedEvent(h, "hid", "2026-10-26T05:00:00.000Z", bob);
+        await h.Db(async d =>
+        {
+            d.EventPartDefinitions.Add(new EventPartDefinition { Id = "vis:def", EventId = "vis", Name = "Vo", NormalizedName = "vo", Category = "Sing" });
+            await d.SaveChangesAsync();
+            d.SongParts.AddRange(new SongPart { Id = "vis:sp1", EventId = "vis", SongId = "vis:s1", PartDefinitionId = "vis:def", AssignedUserId = alice.Id, PhaseId = "vis:view" },
+                new SongPart { Id = "vis:sp2", EventId = "vis", SongId = "vis:s2", PartDefinitionId = "vis:def", AssignedUserId = bob.Id, PhaseId = "vis:view" });
+            await d.SaveChangesAsync();
+        });
+        var (ca, _) = await h.Login(alice); var (cb, _) = await h.Login(bob); var anon = h.NewClient();
+        const string bulk = "/api/ui/events/vis/notifications/starts";
+        static string Ids(Resp r) => string.Join(",", r.Json().GetProperty("parts").EnumerateArray().Select(p => p.GetProperty("id").GetString() + "=" + p.GetProperty("enabled").GetBoolean()));
+
+        // 自分が演奏者：担当の曲（p1）だけON、ほかの曲（p2）はOFF。曲以外の行（転換 t1）は触らない。
+        var before = await All(h);
+        var m = await ca.Post(bulk, new { mode = "Mine" });
+        var t0 = h.Clock.Now.ToUnixTimeSeconds();
+        var p1 = await Pref(h, alice.Id, "vis", "vis:p1");
+        Check(m.Code == 200 && Ids(m) == "vis:p1=True,vis:p2=False" && m.Json().GetProperty("mode").GetString() == "Mine" && m.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["mode", "parts"]), "自分が演奏者：担当の曲だけON・ほかはOFF。実際：" + m.Body);
+        Check(p1 is { Enabled: true, Version: 1 } && p1.ArmedAt == t0 && await Pref(h, alice.Id, "vis", "vis:p2") is null && await Pref(h, alice.Id, "vis", "vis:t1") is null, "ONの曲はその時刻を基準にし、OFFで行が無い曲・曲以外の行は何も作らない");
+        Check(Changed(before, await All(h)) == "PartStartPreferences", "一括で変わるのは PartStartPreferences だけ");
+        Check(ReadEnabled(await Notifications(ca, "vis"), "vis:p1") && !ReadEnabled(await Notifications(ca, "vis"), "vis:p2"), "通知の読取に反映される");
+
+        // 全曲：全曲がON。すでにONの曲は不変（Version据え置き）。
+        h.Clock.Advance(TimeSpan.FromMinutes(5));
+        var a = await ca.Post(bulk, new { mode = "All" });
+        var p1b = await Pref(h, alice.Id, "vis", "vis:p1"); var p2 = await Pref(h, alice.Id, "vis", "vis:p2");
+        Check(a.Code == 200 && Ids(a) == "vis:p1=True,vis:p2=True" && p1b is { Version: 1 } && p1b.ArmedAt == t0 && p2 is { Enabled: true, Version: 1 } && p2.ArmedAt == h.Clock.Now.ToUnixTimeSeconds() && await Pref(h, alice.Id, "vis", "vis:t1") is null, "全曲：全曲がON・すでにONの曲は不変・新しくONにした曲は現在時刻が基準。実際：" + a.Body);
+
+        // 個別の変更の後に押し直すと、ボタンの内容に揃う（自分が演奏者＝担当外はOFFへ戻る）。
+        h.Clock.Advance(TimeSpan.FromMinutes(1));
+        await ca.Post(Path("vis", "vis:p1"), Off);
+        var m2 = await ca.Post(bulk, new { mode = "Mine" });
+        var p1c = await Pref(h, alice.Id, "vis", "vis:p1"); var p2c = await Pref(h, alice.Id, "vis", "vis:p2");
+        Check(m2.Code == 200 && Ids(m2) == "vis:p1=True,vis:p2=False" && p1c is { Enabled: true, Version: 3 } && p2c is { Enabled: false, Version: 2, ArmedAt: null }, "押し直すと各曲が内容に揃う（p1：OFF→ON、p2：ON→OFF）。実際：" + m2.Body);
+
+        // 他人の設定は読まず・変えない。
+        var bobPrefs = await Prefs(h, bob.Id, "vis");
+        Check(bobPrefs.Count == 0, "他の利用者の設定は作られない");
+        var mb = await cb.Post(bulk, new { mode = "Mine" });
+        Check(mb.Code == 200 && Ids(mb) == "vis:p1=False,vis:p2=True" && (await Pref(h, alice.Id, "vis", "vis:p1"))!.Version == 3, "別の利用者の一括は本人の曲だけに効き、他人の行は変えない");
+
+        // 入力の検査：本文は {mode:"All"|"Mine"} だけ。見えないイベントは404・未認証は401。
+        var fp = await Fp(h, "PartStartPreferences");
+        var bad = new object[] { new { mode = "None" }, new { mode = 1 }, new { }, new { mode = "All", extra = 1 }, new { enabled = true } };
+        var codes = new List<int>(); foreach (var b in bad) codes.Add((await ca.Post(bulk, b)).Code);
+        Check(codes.All(x => x == 400) && await Fp(h, "PartStartPreferences") == fp, "不正な本文は400で何も書かない。実際：" + string.Join(",", codes));
+        Check((await ca.Post("/api/ui/events/hid/notifications/starts", new { mode = "All" })).Code == 404 && (await ca.Post("/api/ui/events/none/notifications/starts", new { mode = "All" })).Code == 404, "見えないイベント・不存在は同じ404");
+        Check((await anon.Post(bulk, new { mode = "All" })).Code is 401 or 403, "未認証は書けない");
+        Check(await Fp(h, "PartStartPreferences") == fp, "拒否では何も書かない");
+    }
+
     // 流量：ユーザー別（既定60回/分）。
     public static async Task RunLimitsAsync()
     {
