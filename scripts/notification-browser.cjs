@@ -81,6 +81,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  check(await box.isDisabled()&&startPosts.length===1&&startPosts[0].path==='/api/ui/events/public/notifications/starts/'+offId&&startPosts[0].body==='{"enabled":true}','送信中は無効化され、本文は {enabled:true} だけ・1回だけ送る');
  await box.click({force:true,timeout:1000}).catch(()=>{});check(startPosts.length===1,'送信中の連打は追加送信しない');
  await holdRoute.continue();await page.unroute(START_URL);await page.waitForFunction(id=>{const i=document.querySelector('[data-notification-part="'+id+'"] input');return i&&!i.disabled&&i.checked;},offId);
+ check(await page.locator('[data-start-scope-pointer] a[href^="#/events/"]').count()>=1,'通知管理の開始通知に、全曲一括の設定先（イベントページ）への案内を出す');
  check((await row.textContent()).includes('ON')&&!(await row.textContent()).includes('OFF')&&await serverOn()&&(await page.locator('#start-notification-message').isHidden()),'保存成功でON表示・サーバーの保存値もON・エラー表示なし');
  // OFFへ戻す
  await box.click();await page.waitForFunction(id=>{const i=document.querySelector('[data-notification-part="'+id+'"] input');return i&&!i.disabled&&!i.checked;},offId);
