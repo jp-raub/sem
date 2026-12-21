@@ -318,6 +318,7 @@ window.SemNotificationView=(()=>{
  }
  // ---- 本人のイベント別開始通知（WP24 PR⑤）。POST /api/ui/events/{id}/notifications/starts/{rowId} {enabled}。表示は既存の通知読取（parts[].enabled）を使い、新しいGETは増やさない。 ----
  const START_MSG={
+  scopeAll:'このイベントは「全曲一括」で受け取る設定のため、曲ごとには選べません。イベントページの「あなたへの通知」で範囲を変えられます。表示を元に戻しました。',
   throttled:'操作が多すぎます。しばらく待ってからお試しください。',
   notFound:'通知の対象が見つかりません。画面を開き直して最新の状態を確認してください。',
   conflict:'他の操作と重なったため保存できませんでした。表示を元に戻しました。もう一度お試しください。',
@@ -340,7 +341,7 @@ window.SemNotificationView=(()=>{
   if(ok){part.enabled=r.json.enabled;if(now){paintStart(now,r.json.enabled);now.disabled=false;}setStartMsg(eventId,r.json.enabled===want?'':START_MSG.conflict);return;}
   part.enabled=before;
   if(now){paintStart(now,before);now.disabled=false;}
-  setStartMsg(eventId,r.status===429?START_MSG.throttled:r.status===404?START_MSG.notFound:r.status===409?START_MSG.conflict:r.status===0?START_MSG.unknown:START_MSG.failed);
+  setStartMsg(eventId,r.status===429?START_MSG.throttled:r.status===404?START_MSG.notFound:r.status===409?(r.json?.code==='scopeAll'?START_MSG.scopeAll:START_MSG.conflict):r.status===0?START_MSG.unknown:START_MSG.failed);
  }
 
  // ---- 管理者のイベント別ルール（WP25 PR⑦）。POST /api/ui/events/{id}/notifications/rules/{opening|preparation} {enabled,expectedVersion}。表示は既存の通知読取（rules[]）を使い、新しいGETは増やさない。保存と配信は別：ここは設定の保存だけで、予約に基づく配信はサーバー側（WP25 PR⑧）が行う。 ----
