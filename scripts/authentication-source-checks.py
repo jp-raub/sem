@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """認証製品接続の配置境界。実HTTP・暗号検証の代用ではない。"""
 from pathlib import Path
+import re
 root=Path(__file__).resolve().parents[1]
 web=root/'src/Sem.Web'
 assert 'Sem.Hosting/Sem.Hosting.csproj' in (web/'Sem.Web.csproj').read_text()
@@ -18,7 +19,10 @@ for project in (root/'src').glob('*/*.csproj'):
     # 例外：メール送信設定の検査（10章④）が internal の差し込み口（MailProbeOverride）を登録できるよう、Sem.Authentication だけが InternalsVisibleTo でFixtureへ内部を見せる（依存・参照ではない。下で名指しで確認する）。
     assert 'Sem.Authentication.Fixture' not in project.read_text().replace('<InternalsVisibleTo Include="Sem.Authentication.Fixture" />',''), project
 workflow=(root/'.github/workflows/main-integration.yml').read_text()
-assert 'dotnet run --project tests/Sem.Authentication.Checks -c Release' in workflow
+# CIは scripts/run-dotnet-checks.sh（ビルド1回→並列）へ検査プロジェクト名を渡す。従来の `dotnet run` 直書きも許す。
+def ci_runs(project):
+    return ('dotnet run --project tests/%s -c Release'%project in workflow) or bool(re.search(r'run-dotnet-checks\.sh [^\n]*(?:\\\n[^\n]*)*?\b%s\b'%re.escape(project),workflow))
+assert ci_runs('Sem.Authentication.Checks')
 assert 'run: node scripts/authentication-native-browser.cjs' in workflow
 assert "if: steps.auth-scope.outputs.storage != 'false'" in workflow
 assert 'SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll' in workflow
@@ -50,7 +54,7 @@ endpoints=(root/'src/Sem.Authentication/ApplicationJoinEndpoints.cs').read_text(
 boundary=(root/'src/Sem.Authentication/JsonPostBoundary.cs').read_text()
 assert '__Host-SEM-Enrollment' in endpoints and 'SameSiteMode.Strict' in endpoints and 'JsonPostBoundary.ReadAsync' in endpoints
 assert 'PublicOrigin' in boundary and 'antiforgery.ValidateRequestAsync' in boundary and 'X-CSRF-TOKEN' in boundary and 'StrictUtf8' in boundary and 'HttpMethods.IsPost' in boundary
-assert 'dotnet run --project tests/Sem.Join.Checks -c Release' in workflow
+assert ci_runs('Sem.Join.Checks')
 # 招待登録画面（WP02 PR②）。模擬の成功・保存・パスコード欄を持たず、標準のWebAuthn APIで作る。製品配布は許可リストだけ。
 registration=(web/'ProductUI/registration-view.js').read_text()
 assert 'navigator.credentials.create' in registration and 'PublicKeyCredential.parseCreationOptionsFromJSON' in registration and 'toJSON()' in registration
@@ -81,7 +85,7 @@ for source in (root/'src').rglob('*.cs'):
     text=source.read_text()
     assert 'class FixedReauth' not in text, source  # 固定結果実装を製品へ置かない
     assert 'IPasskeyReauthentication' not in text or '/Sem.Authentication/' in str(source), source  # 境界はSem.Authenticationだけ
-assert 'dotnet run --project tests/Sem.AccountPasskey.Checks -c Release' in workflow
+assert ci_runs('Sem.AccountPasskey.Checks')
 # パスキー追加・削除の画面接続（WP03 PR②）。既存の account-view.js／authentication.js を接続するだけで、新しいJSファイル・製品Program.csの変更は無い。
 account_view=(web/'ProductUI/account-view.js').read_text()
 assert '/api/account/passkeys/' in account_view and 'navigator.credentials.create' in account_view and 'navigator.credentials.get' in account_view
@@ -112,7 +116,7 @@ assert 'PasskeyAdditionOptions' not in (root/'src/Sem.Authentication/EmailChange
 for source in (root/'src').rglob('*.cs'):
     text=source.read_text()
     assert 'EmailChangeService' not in text or '/Sem.Authentication/' in str(source), source  # メール変更のドメイン処理はSem.Authenticationだけ
-assert 'dotnet run --project tests/Sem.EmailChange.Checks -c Release' in workflow
+assert ci_runs('Sem.EmailChange.Checks')
 assert (root/'docs/auth/EMAIL-CHANGE.ja.md').exists()
 # メールアドレス変更の画面接続（WP04 PR②）。既存の account-view.js／authentication.js を接続するだけで、新しいJSファイル・製品Program.csの変更は無い。
 assert '/api/account/' in account_view and "post('confirm'" in account_view and "post('begin'" in account_view and "post('reauth'" in account_view and 'EMAIL_LINK' in account_view  # メール変更APIへ接続（確定はボタン操作でだけ）
@@ -143,7 +147,7 @@ for source in (root/'src').rglob('*.cs'):
     text=source.read_text()
     assert 'PasskeyRecoveryService' not in text or '/Sem.Authentication/' in str(source), source  # 復旧のドメイン処理はSem.Authenticationだけ
     assert 'IPasskeyReauthentication' not in text or '/Sem.Authentication/' in str(source), source  # 固定結果の実装はtests内だけ
-assert 'dotnet run --project tests/Sem.PasskeyRecovery.Checks -c Release' in workflow
+assert ci_runs('Sem.PasskeyRecovery.Checks')
 assert (root/'docs/auth/PASSKEY-RECOVERY.ja.md').exists()
 # 本人が復旧を完了する側（WP05 PR②：メール確認と新しいキーの登録）。これも実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
 assert pipeline.index('/api/recovery/{action}') > pipeline.index('MapSemNativeAuthentication') and 'RequireRateLimiting(RecoveryPolicy)' in pipeline and '"sem-recovery"' in pipeline
@@ -163,7 +167,7 @@ for source in (root/'src').rglob('*.cs'):
     text=source.read_text()
     assert 'IPasskeyEnrollment' not in text or '/Sem.Authentication/' in str(source), source  # 固定結果の実装はtests内だけ
     assert 'PasskeyRecoveryCompletion' not in text or '/Sem.Authentication/' in str(source), source
-assert 'dotnet run --project tests/Sem.PasskeyRecovery.Complete.Checks -c Release' in workflow
+assert ci_runs('Sem.PasskeyRecovery.Complete.Checks')
 # ホスト運用者限定の特権初期設定（WP05 PR③a：運用者コマンド＋発行済みトークンを消費するだけの公開API）。公開APIは実認証モード（MapSemNativeAuthentication）だけに登録し、demoには出さない。
 assert pipeline.index('/api/setup/{action}') > pipeline.index('MapSemNativeAuthentication') and 'RequireRateLimiting(SetupPolicy)' in pipeline and '"sem-setup"' in pipeline
 assert 'AddScoped<PrivilegedSetupService>' in pipeline and 'PrivilegedSetup' not in program and '/api/setup' not in program and 'Bootstrap' not in program  # 製品Program.csは公開APIの配線を持たない
@@ -190,7 +194,7 @@ for source in (root/'src').rglob('*.cs'):
     assert ('HostOperator.RunAsync' not in text and 'PrivilegedSetupOperator' not in text and 'HostOperatorEnvironment' not in text) or '/Sem.Hosting/' in path or path.endswith('/Sem.Web/Program.cs'), source  # 運用者コマンドはSem.Hostingと起動の分岐だけ
     assert 'Bootstrap = true' not in text or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 特権アカウントの作成は運用者コマンドだけ
     assert 'PrivilegedSetupService' not in text or '/Sem.Authentication/' in path or path.endswith('/Sem.Hosting/PrivilegedSetupOperator.cs'), source  # 運用者はトークンのハッシュ関数だけを共有する
-assert 'dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release' in workflow
+assert ci_runs('Sem.PrivilegedSetup.Checks')
 # 初回設定のWeb化 PR④（docs/auth/FIRST-SETUP-WEB-DESIGN.ja.md 3.4・5章）：初期化待ちホストがブラウザーへ渡すトークンの行ID接頭辞 psw: は、公開API側と運用者側で同じ値。
 # 公開API側は確認だけ（旧版が発行した psw: を端末表示と同じ pstg: のグラントへ）。psw: はもう発行しない（運用者側は再開判定にだけ使う）。
 assert 'public const string WebTicketPrefix = "psw:";' in setup_service and 'public const string WebTicketPrefix = "psw:";' in (root/'src/Sem.Hosting/FirstSetupStartup.cs').read_text()
@@ -231,7 +235,7 @@ for source in (root/'src').rglob('*.cs'):
     assert 'HostEmergencyOperator' not in text or '/Sem.Hosting/' in path, source  # 準備の処理はSem.Hostingだけ
     assert 'Status = HostEmergencyRecovery.PreparedStatus' not in text or path.endswith('/Sem.Hosting/HostEmergencyOperator.cs'), source  # HostPrepared行の作成は運用者コマンドだけ
     assert '"RecoveryHostPrepared"' not in text or path.endswith('/Sem.Hosting/HostEmergencyOperator.cs'), source
-assert 'dotnet run --project tests/Sem.HostEmergency.Checks -c Release' in workflow
+assert ci_runs('Sem.HostEmergency.Checks')
 assert (root/'docs/auth/PRIVILEGED-SETUP.ja.md').exists()
 # 本人側の復旧の画面接続（WP05 PR④a）。復旧用の別ビュー（recovery-view.js）が /api/recovery/* へ接続する。製品Program.csは配布の許可リストだけで、復旧固有の配線を持たない。
 recovery_view=(web/'ProductUI/recovery-view.js').read_text()
@@ -268,7 +272,7 @@ assert 'src/Sem.Web/Runtime/AdminUsersReader.cs' in fixture_project and 'Sem.Web
 for source in (root/'src').rglob('*.cs'):
     assert 'AdminUsersFixture' not in source.read_text(), source  # 合成利用者は検査projectだけ
 assert '/api/ui/admin/users' in fixture_host and 'SEM_ADMIN_USERS_FIXTURE' in fixture_host
-assert 'SEM_FOCUSED_ADMIN_USERS: ' in workflow and './admin-users-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and 'dotnet run --project tests/Sem.AdminUsers.Checks -c Release' in workflow
+assert 'SEM_FOCUSED_ADMIN_USERS: ' in workflow and './admin-users-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and ci_runs('Sem.AdminUsers.Checks')
 assert (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').exists()
 # 演奏パートのプリセット編集（WP11 PR②）：読取は既存の編集用GET、確定は全件置換の1要求（POST /api/ui/part-presets）。新しいJSファイルは作らず、下書きはメモリだけ。
 assert "'/api/ui/event-creation/editor'" in admin_view and "'/api/ui/part-presets'" in admin_view and 'operationId' in admin_view and 'SemEventView.createValid' in admin_view
@@ -318,7 +322,7 @@ for source in (edit_service, edit_endpoints, edit_rules):
 assert edit_service.count('db.ProfileImages')==1 and 'db.ProfileImages.AsNoTracking()' in edit_service  # 文面側の画像参照は編集用取得のimageVersion（読み取り専用）の1か所だけ
 auth_project=(root/'src/Sem.Authentication/Sem.Authentication.csproj').read_text()
 assert 'InternalsVisibleTo Include="Sem.Web"' in auth_project and 'Sem.Web/' not in ''.join(__import__('re').findall(r'<ProjectReference[^>]*>',auth_project))  # Sem.AuthenticationはSem.Webへ依存しない（InternalsVisibleToは依存ではない）
-assert 'dotnet run --project tests/Sem.ProfileEdit.Checks -c Release' in workflow and (root/'docs/ui/PROFILE-SAVE-CONNECTION.ja.md').exists()
+assert ci_runs('Sem.ProfileEdit.Checks') and (root/'docs/ui/PROFILE-SAVE-CONNECTION.ja.md').exists()
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.ProfileEdit' not in source.read_text(), source
 # 個人の配色保存API（WP08-A）。実認証モードだけ・本人の行だけ・IDを受け取らない・版はUserThemePreferences.RowVersion・Auditsとログへ書かない。サイト・イベントの層は含めない。
@@ -334,7 +338,7 @@ assert 'ExecuteDeleteAsync' not in appearance_service and 'Remove(' not in appea
 assert 'EventThemePreferences' not in appearance_service and 'SiteThemePreferences' not in appearance_service and 'ThemeCatalogEntries.Add' not in appearance_service  # 個人の層だけ。サイト・イベント・カタログは書かない
 for source in (appearance_service, appearance_endpoints):
     assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'Console.' not in source  # 監査・ログへ書かない
-assert 'dotnet run --project tests/Sem.AppearanceEdit.Checks -c Release' in workflow and (root/'docs/ui/APPEARANCE-SAVE-CONNECTION.ja.md').exists()
+assert ci_runs('Sem.AppearanceEdit.Checks') and (root/'docs/ui/APPEARANCE-SAVE-CONNECTION.ja.md').exists()
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.AppearanceEdit' not in source.read_text(), source
 assert "fetch('/api/ui/appearance/personal'" in (web/'ProductUI/appearance-view.js').read_text() and 'localStorage' not in (web/'ProductUI/appearance-view.js').read_text() and 'sessionStorage' not in (web/'ProductUI/appearance-view.js').read_text()  # 保存は製品APIだけ。Web Storageを使わない
@@ -352,7 +356,7 @@ assert 'BeginTransaction(deferred: false)' in read_service and 'SessionValidAsyn
 assert 'ReadAt, (long?)now' in read_service and 'SetProperty(m => m.ReadAt, (long?)null' not in read_service and 'ExecuteDeleteAsync' not in read_service and 'Remove(' not in read_service and 'Title' not in read_service and 'Body' not in read_service  # 既読時刻の設定だけ（未読へ戻さない・削除しない・件名／本文に触れない）
 for source in (read_service, read_endpoints):
     assert 'Audits' not in source and 'Audit(' not in source and 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'Console.' not in source and 'ReadAll' not in source and 'read-all' not in source  # 監査・ログへ書かない・一括既読なし
-assert 'dotnet run --project tests/Sem.MessageRead.Checks -c Release' in workflow and (root/'docs/ui/MESSAGE-READ-SAVE-CONNECTION.ja.md').exists()
+assert ci_runs('Sem.MessageRead.Checks') and (root/'docs/ui/MESSAGE-READ-SAVE-CONNECTION.ja.md').exists()
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.MessageRead' not in source.read_text(), source
 assert "'/read'" in adapter and 'sessionStorage' not in adapter and 'localStorage' not in (web/'ProductUI/message-view.js').read_text()  # 既読保存は製品APIだけ。Web Storageを使わない
@@ -375,7 +379,7 @@ assert 'rights="none" pattern="*"' in image_processor and 'Strip()' in image_pro
 assert 'tests/Sem.ProfileImage' not in ''.join(p.read_text() for p in (root/'src').rglob('*.cs'))
 sem_web_project=(web/'Sem.Web.csproj').read_text()
 assert 'Magick.NET-Q8-AnyCPU' in sem_web_project and all('Magick' not in (root/'src'/n/f'{n}.csproj').read_text() for n in ('Sem.Authentication','Sem.Storage','Sem.Hosting'))  # 画像ライブラリはSem.Webだけ
-assert 'dotnet run --project tests/Sem.ProfileImage.Checks -c Release' in workflow
+assert ci_runs('Sem.ProfileImage.Checks')
 # プロフィールQR（WP07 PR①）。実認証モードだけ・本人の行だけ・平文トークンを保存／記録しない・resolveは読み取り専用・QRライブラリは ProfileQr*.cs だけ。受付QR（WP19）とは共用しない。
 qr_service=(web/'Runtime/ProfileQrService.cs').read_text()
 qr_endpoints=(web/'Runtime/ProfileQrEndpoints.cs').read_text()
@@ -417,7 +421,7 @@ for forbidden in ('EventAdmins','EventThemePreferences','EventHeaderImages','Eve
     assert forbidden not in create_service, forbidden  # 担当管理者・テーマ・ヘッダー画像・各種状態行は作らず、既存行を更新・削除しない
 for source in (create_service, create_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
-assert 'dotnet run --project tests/Sem.EventAdmin.Checks -c Release' in workflow and (root/'docs/ui/EVENT-CREATE-CONNECTION.ja.md').exists() and "SEM_FOCUSED_EVENT_ADMIN: '1'" in workflow
+assert ci_runs('Sem.EventAdmin.Checks') and (root/'docs/ui/EVENT-CREATE-CONNECTION.ja.md').exists() and "SEM_FOCUSED_EVENT_ADMIN: '1'" in workflow
 for source in (root/'src').rglob('*.cs'):
     assert 'tests/Sem.EventAdmin' not in source.read_text(), source
 view=(web/'ProductUI/event-view.js').read_text()
@@ -441,7 +445,7 @@ for forbidden in ('.EventHeaderImages','.EventAdmins','db.Phases','ManualPhaseOv
     assert forbidden not in overview_code, forbidden  # 画像・担当・フェーズ・参加者・パート・手動切替を書かない・消さない
 for source in (overview_service, overview_endpoints):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
-assert 'dotnet run --project tests/Sem.EventAdmin.Checks -c Release' in workflow and (root/'docs/ui/EVENT-OVERVIEW-SAVE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/OverviewChecks.cs').exists()
+assert ci_runs('Sem.EventAdmin.Checks') and (root/'docs/ui/EVENT-OVERVIEW-SAVE-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/OverviewChecks.cs').exists()
 # 担当管理者によるフェーズ管理API（WP10 PR①）。実認証モード（MapSemEventOverview経由）だけ・担当／全体管理者をDBで毎回確認・非担当は404・Effectiveを再利用・IDをクライアントから受けない・概要の版を動かさない・Auditsへ内容を書かない。
 phase_service=(web/'Runtime/EventPhaseEditService.cs').read_text()
 phase_endpoints=(web/'Runtime/EventPhaseEditEndpoints.cs').read_text()
@@ -581,7 +585,7 @@ au_ui=''.join(l for l in view.split('イベント監査ログの閲覧（WP14 PR
 assert "'/audit'" in au_ui and 'esc(r.actorDisplayName)' in au_ui and 'esc(r.entityLabel)' in au_ui and "'rows,truncated'" in au_ui and 'method' not in au_ui and 'localStorage' not in au_ui and 'sessionStorage' not in au_ui and 'innerText' not in au_ui and 'Email' not in au_ui and 'auReset()' in view and 'auMount(v,options)' in view  # 取得はGETだけ・文字として表示・端末ストレージを使わない
 assert (root/'docs/ui/EVENT-AUDIT-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventAdmin.Checks/AuditChecks.cs').exists()
 assert 'a."Detail"' in au_reader and 'CleanDetail(f.Detail)' in au_reader and 'detail = x.Detail' in au_reader and 'DetailMax = 1000' in au_reader and 'Audits.Add' not in au_reader  # 変更内容（N04の第1段階）：読取だけ（書込みは後続）・読取時にも制御文字と長さを防御
-assert "esc(r.detail===null?auNoDetail:r.detail)" in au_ui and "'action,actorDisplayName,at,detail,entityKind,entityLabel'" in au_ui  # nullなら固定文言・あれば esc 経由で表示
+assert "esc(r.detail===null?auNoDetail:r.detail)" in au_ui and "'action,actorDisplayName,at,category,detail,entityKind,entityLabel'" in au_ui and 'AU_CATS' in au_ui and 'audit-filter' in au_ui  # nullなら固定文言・あれば esc 経由で表示
 # イベント設問の回答一覧（管理者のみ）のAPI。読取のGET 1本・実認証モード（MapSemEventOverview経由）だけ・権限をDBで毎回確認・非担当は404・BEGIN IMMEDIATE（読取でも監査を書く）・閲覧は種類＋イベントIDと件数だけを Audits へ・10分デデュープ・メール／内部IDを選択・返却しない・回答テーブルへ書かない。
 al_service=(web/'Runtime/EventAnswerListService.cs').read_text()
 al_endpoints=(web/'Runtime/EventAnswerListEndpoints.cs').read_text()
@@ -751,7 +755,7 @@ for source_file in web.rglob('*.cs'):
     text=source_file.read_text()
     assert not _re3.search(r'EventQuestionAnswers\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b|EventComments\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file  # 回答・コメントを書く経路は演奏登録だけ（設問管理は回答に書かない）
 assert (root/'tests/Sem.EventEntry.Checks/AnswerChecks.cs').exists()
-assert 'dotnet run --project tests/Sem.EventEntry.Checks -c Release' in workflow
+assert ci_runs('Sem.EventEntry.Checks')
 assert (root/'docs/ui/EVENT-ENTRY-CONNECTION.ja.md').exists() and (root/'tests/Sem.EventEntry.Checks/EntryChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/ConcurrencyChecks.cs').exists() and (root/'tests/Sem.EventEntry.Checks/EntryLimitChecks.cs').exists()
 # WP16 PR①：観覧申込みAPI（POST /api/ui/events/{id}/spectator）。登録と同じ境界・権限（入力検査より先）・BEGIN IMMEDIATE。回答・コメントの検査／保存は登録と共通の処理（重複実装しない）。
 # EventSpectators を書く経路は演奏登録サービス（登録＝観覧の解除、観覧申込み）だけ（上のループで検査。WP16 PR③の解除サービスはその時点で許可を足す）。内容は監査・ログ・応答へ出さない。新migrationなし。
@@ -1022,7 +1026,7 @@ for source_file in web.rglob('*.cs'):
         continue
     assert 'EventQrReads' not in source_file.read_text(), source_file  # EventQrReadsを書く経路は読取の記録サービスだけ（受付完了PR③で読取の参照を足すときは、このブロックを更新する）
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('ReadChecks.cs','ReadConcurrencyChecks.cs','ReadLimitChecks.cs'))  # 検査が追随している
-assert (root/'tests/Sem.Reception.Checks/QrChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrConcurrencyChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrLimitChecks.cs').exists() and (root/'docs/ui/RECEPTION-CONNECTION.ja.md').exists() and 'dotnet run --project tests/Sem.Reception.Checks -c Release' in workflow and 'RECEPTION-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
+assert (root/'tests/Sem.Reception.Checks/QrChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrConcurrencyChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrLimitChecks.cs').exists() and (root/'docs/ui/RECEPTION-CONNECTION.ja.md').exists() and ci_runs('Sem.Reception.Checks') and 'RECEPTION-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
 # 受付一覧・履歴の読取API（WP19 PR⑤）。GET1本・管理者（全体／担当）だけ・実認証モードだけ・読取専用・TokenHash／ProtectedTokenをSELECTしない・メールを返さない。
 rl_reader=(web/'Runtime/ReceptionListReader.cs').read_text()
 rl_endpoints=(web/'Runtime/ReceptionListEndpoints.cs').read_text()
@@ -1201,7 +1205,7 @@ for key in ('rows','nextAction','canRecord','artist','prepInput','shorten','esti
     assert key not in pg_common_code.split('var common =',1)[1], key  # 参加者にも出る共通の応答に管理者のキーを含めない（管理者のキーは if (b.Manager is { } m) の中だけ）
 assert 'EventShorteningPolicies.AsNoTracking()' in pg_reader_code and 'x.Scope == "Live"' in pg_reader_code and 'manage ?' in pg_reader_code  # 短縮方針は当日(Live)だけを管理者投影のときだけ読む
 assert 'migrationBuilder' not in pg_reader+pg_endpoints+pg_calc  # このPRはmigrationを持たない（Sem.Storageは変更しない）
-assert (root/'tests/Sem.Progress.Checks/ReadChecks.cs').exists() and (root/'tests/Sem.Progress.Checks/CalculatorChecks.cs').exists() and all(n in (root/'tests/Sem.Progress.Checks/Program.cs').read_text() for n in ('ReadChecks.RunAsync','CalculatorChecks.RunAsync')) and 'dotnet run --project tests/Sem.Progress.Checks -c Release' in workflow and (root/'docs/ui/EVENT-PROGRESS-CONNECTION.ja.md').exists() and 'EVENT-PROGRESS-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
+assert (root/'tests/Sem.Progress.Checks/ReadChecks.cs').exists() and (root/'tests/Sem.Progress.Checks/CalculatorChecks.cs').exists() and all(n in (root/'tests/Sem.Progress.Checks/Program.cs').read_text() for n in ('ReadChecks.RunAsync','CalculatorChecks.RunAsync')) and ci_runs('Sem.Progress.Checks') and (root/'docs/ui/EVENT-PROGRESS-CONNECTION.ja.md').exists() and 'EVENT-PROGRESS-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している
 # 当日進行の記録API（WP20 PR②）。POST1本・管理者（全体／担当）だけ・実認証モード（MapSemProgress経由）だけ・BEGIN IMMEDIATE・冪等・条件付き更新と行数確認・
 # EventProgressStates／ProgressMarks／ProgressOperationsを書く経路は記録サービス1つだけ・ProgressMarksはAddだけ（Update／Deleteなし）・入力に時刻項目なし・TimeProviderのみ・Auditsに内容なし。Sem.Storageは変更しない。
 pr_service=(web/'Runtime/ProgressRecordService.cs').read_text()
@@ -1854,8 +1858,8 @@ for _f in sorted(web.rglob('*.cs')):
     _t=_f.read_text()
     assert not _rre.search(r'PushDevices\s*\.\s*(Add|AddAsync|AddRange|Update|Remove|RemoveRange|ExecuteUpdate|ExecuteDelete)|new\s+PushDevice\b|(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?PushDevices',_t), _f  # Sem.Webで端末行を書く経路は登録サービスだけ（ログアウト・認証復旧の削除はSem.Authentication側の既存経路）
     assert 'PushDeviceService' not in _t or _f.name in ('EventCreationEndpoints.cs','PushEndpoints.cs','PushDeviceEndpoints.cs','PushDeviceTestService.cs','NotificationWorker.Content.cs'), _f  # サービスの利用箇所（ワーカーは静的な OpenProtected だけ。T71 PR③b）は登録とエンドポイント（T40 PR-1の端末管理を含む）だけ
-assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync','RunRemovalAsync','RunRemovalConcurrencyAsync','RunRemovalRollbackAsync','RunRemovalLimitsAsync')) and 'tests/Sem.Push.Checks' in (root/'.github/workflows/main-integration.yml').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '## Push購読の解除とrelease（WP24 PR②）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の解除とrelease（WP24 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and (root/'tests/Sem.Push.Checks/PushChecks.Removal.cs').exists()  # 検査・CI・文書が追随している
-assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync')) and 'tests/Sem.Push.Checks' in (root/'.github/workflows/main-integration.yml').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・CI・文書が追随している
+assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync','RunRemovalAsync','RunRemovalConcurrencyAsync','RunRemovalRollbackAsync','RunRemovalLimitsAsync')) and ci_runs('Sem.Push.Checks') and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '## Push購読の解除とrelease（WP24 PR②）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の解除とrelease（WP24 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and (root/'tests/Sem.Push.Checks/PushChecks.Removal.cs').exists()  # 検査・CI・文書が追随している
+assert (root/'tests/Sem.Push.Checks/PushChecks.cs').exists() and all(f'PushChecks.{n}()' in (root/'tests/Sem.Push.Checks/Program.cs').read_text() for n in ('RunAsync','RunConcurrencyAsync','RunRollbackAsync','RunLimitsAsync')) and ci_runs('Sem.Push.Checks') and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/PUSH-DEVICE-CONNECTION.ja.md').read_text() and '## Push購読の登録API（WP24 PR①）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・CI・文書が追随している
 # 本人の購読端末の管理API（T40 PR-1。サーバーのみ・UI未接続・migrationなし）。一覧（GET）・個別解除・ほかの端末の一括解除（POST）の3本を別ファイル PushDeviceEndpoints.cs に置く（PushEndpoints.cs の固定構成を変えない）。
 # 対象は常に UserId == s.UserId の行だけ・応答へ endpoint／鍵／SessionHash を出さない・監査は ActorId と端末Idだけ・ログ／Console／通信／生SQL／自前の時刻なし。
 pd_ep=_push_code((web/'Runtime/PushDeviceEndpoints.cs').read_text())
@@ -2192,7 +2196,7 @@ _t=(root/'tests/Sem.Notification.Checks/WorkerChecks.cs').read_text()+(root/'tes
 assert all(w in _t for w in ('Task.WhenAll','RetryLimit','Deactivated','NotVisible','Stamp','Session','DeviceChanged','PushSendOutcome.Gone','PushSendOutcome.NotConfigured','ON前に送られた通知','AllowAutoRedirect' if False else 'リダイレクトは追従せず','ES256','DNS rebinding','CREATE TRIGGER'))  # 検査の網羅
 assert 'HostedService' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'AddHostedService' not in (root/'tests/Sem.Notification.Checks/Harness.cs').read_text() and 'ILogger' not in _t  # 検査のHarnessはHostedServiceを登録せず RunOnceAsync を直接呼ぶ
 assert '# Push配信の接続' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text() and '## Push配信（WP25 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
-assert 'tests/Sem.Notification.Checks' in (root/'.github/workflows/main-integration.yml').read_text()
+assert ci_runs('Sem.Notification.Checks')
 # WP25 PR⑥：管理ルール（開催通知・準備通知）の保存API（サーバーのみ・UI／wwwroot／Program.cs／migrationは変更なし）。EventPushRulesを書く経路はこのサービスだけ。
 def _code(path):
     return ''.join(l for l in path.read_text().splitlines(True) if not l.strip().startswith('//'))
@@ -2644,7 +2648,7 @@ assert 'ServerCertificateValidationCallback' not in _ms_probe and 'CheckCertific
 assert 'connect: MailEndpointGuard.ConnectAsync' in _cfg  # 有効設定での送信（製品の経路）も接続先を検査する
 assert 'MailboxAddress(target.FromDisplayName, target.FromAddress)' in _ms_probe and 'message.To.Add(MailboxAddress.Parse(mail.Recipient))' in _ms_probe  # 差出人は MimeKit で符号化
 assert 'Select(u => u.Email).SingleOrDefaultAsync(ct)' in _ms_svc and '"operationId", "revisionId")' in _ms_ep  # テスト送信の宛先は入力から受けない（操作者本人のアドレスをDBから取る）
-assert 'dotnet run --project tests/Sem.MailSettings.Checks -c Release' in workflow
+assert ci_runs('Sem.MailSettings.Checks')
 
 # T61 PR-1（docs/runtime/MAIL-SETTINGS-REWORK-DESIGN.ja.md 2.8・12章）：新しい流れ（submit＝保存→接続確認→確認メール／resend／approve＝承認と有効化／pending）。旧操作は PR-3 で撤去した（下の PR-3 の節）。
 _ms_opt=(root/'src/Sem.Authentication/MailSettingsOptions.cs').read_text(); _audit_text=(web/'Runtime/AuditDetailText.cs').read_text()

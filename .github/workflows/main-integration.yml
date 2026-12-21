@@ -40,17 +40,19 @@ jobs:
           node scripts/push-worker-checks.cjs
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
             python3 scripts/storage-source-checks.py
-            dotnet run --project tests/Sem.Storage.Checks -c Release
-            dotnet run --project tests/Sem.Authentication.Checks -c Release
-            dotnet run --project tests/Sem.Hosting.Checks -c Release
-            dotnet run --project tests/Sem.Mail.Checks -c Release
-            dotnet run --project tests/Sem.Join.Checks -c Release
-            dotnet run --project tests/Sem.AccountPasskey.Checks -c Release
-            dotnet run --project tests/Sem.EmailChange.Checks -c Release
-            dotnet run --project tests/Sem.MailSettings.Checks -c Release
-            dotnet run --project tests/Sem.PasskeyRecovery.Checks -c Release
-            dotnet run --project tests/Sem.PasskeyRecovery.Complete.Checks -c Release
-            dotnet run --project tests/Sem.EventEntry.Checks -c Release
+            # ビルド1回→3並列（長い順）。各検査は一時SQLite・ランダムportで独立。
+            scripts/run-dotnet-checks.sh 3 \
+              Sem.Hosting.Checks \
+              Sem.EventEntry.Checks \
+              Sem.EmailChange.Checks \
+              Sem.AccountPasskey.Checks \
+              Sem.PasskeyRecovery.Checks \
+              Sem.PasskeyRecovery.Complete.Checks \
+              Sem.MailSettings.Checks \
+              Sem.Authentication.Checks \
+              Sem.Storage.Checks \
+              Sem.Join.Checks \
+              Sem.Mail.Checks
           fi
           python3 scripts/cd/release_gate_checks.py
           python3 scripts/cd/updater_checks.py
@@ -86,26 +88,28 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
-            dotnet run --project tests/Sem.PrivilegedSetup.Checks -c Release
-            dotnet run --project tests/Sem.HostEmergency.Checks -c Release
-            dotnet run --project tests/Sem.EventList.Checks -c Release
-            dotnet run --project tests/Sem.EventDetail.Checks -c Release
-            dotnet run --project tests/Sem.Profile.Checks -c Release
-            dotnet run --project tests/Sem.ProfileEdit.Checks -c Release
-            dotnet run --project tests/Sem.ProfileImage.Checks -c Release
-            dotnet run --project tests/Sem.Account.Checks -c Release
-            dotnet run --project tests/Sem.PublicAnswer.Checks -c Release
-            dotnet run --project tests/Sem.Appearance.Checks -c Release
-            dotnet run --project tests/Sem.AppearanceEdit.Checks -c Release
-            dotnet run --project tests/Sem.EventAdmin.Checks -c Release
-            dotnet run --project tests/Sem.Message.Checks -c Release
-            dotnet run --project tests/Sem.MessageRead.Checks -c Release
-            dotnet run --project tests/Sem.InvitationAdministration.Checks -c Release
-            dotnet run --project tests/Sem.AdminUsers.Checks -c Release
-            dotnet run --project tests/Sem.EventOverview.Checks -c Release
-            dotnet run --project tests/Sem.Reception.Checks -c Release
-            dotnet run --project tests/Sem.Progress.Checks -c Release
-            dotnet run --project tests/Sem.Push.Checks -c Release
+            # ビルド1回→3並列（長い順）。EventAdmin（約6分）が最長のため先頭。
+            scripts/run-dotnet-checks.sh 3 \
+              Sem.EventAdmin.Checks \
+              Sem.Push.Checks \
+              Sem.PrivilegedSetup.Checks \
+              Sem.Reception.Checks \
+              Sem.HostEmergency.Checks \
+              Sem.Progress.Checks \
+              Sem.ProfileEdit.Checks \
+              Sem.ProfileImage.Checks \
+              Sem.AppearanceEdit.Checks \
+              Sem.Appearance.Checks \
+              Sem.Account.Checks \
+              Sem.InvitationAdministration.Checks \
+              Sem.MessageRead.Checks \
+              Sem.EventDetail.Checks \
+              Sem.EventList.Checks \
+              Sem.EventOverview.Checks \
+              Sem.Profile.Checks \
+              Sem.PublicAnswer.Checks \
+              Sem.Message.Checks \
+              Sem.AdminUsers.Checks
           fi
   acceptance-browser:
     runs-on: ubuntu-24.04
@@ -306,22 +310,6 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_MAIL_TEMPLATES: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 登録の解除UI（演奏枠の解除・観覧申込みの削除・理由つき下書き・保存の連鎖・assignmentChanged・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（代理登録・登録者がいる曲の理由付き削除・通知は未接続。実機・実volume・公開環境は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_EVENT_RELEASE: '1'
-        run: node scripts/product-authentication-browser.cjs
-      - name: 設問回答だけの更新UI（枠を選ばない回答更新・必須ブロック・公開集計の即時再描画・未送信コメントの保持・409 notParticipant／phaseChanged／commentClosed・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（コメントのみの投稿はPR④で追記済み。管理者によるコメント削除は別step。代理登録・通知は未接続。実機・実volume・公開環境は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'
-        run: node scripts/product-authentication-browser.cjs
       - name: 管理者によるコメント削除UI（全体管理者・担当管理者だけに削除ボタン・確認モーダル・即時削除・結果不明の再送・already・権限のない人は404）を実製品ホスト・合成DB・仮想認証器で確認（理由入力・本人のコメントの編集と削除・通知は未接続。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
@@ -337,22 +325,6 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_SELF_RELEASE: '1'
-        run: node scripts/product-authentication-browser.cjs
-      - name: イベント詳細の自動再取得UI（5〜10秒間隔・非表示で停止／表示復帰で即時取得・選択と未送信入力の保持・他の人が確保した枠だけを解除してモーダル通知・失敗は黙って次回へ・編集modeでは停止）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境・複数端末の同時操作は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_EVENT_REFRESH: '1'
-        run: node scripts/product-authentication-browser.cjs
-      - name: 本人の「自分のチェックインQR」UI（参加者だけにボタン・発行／再表示／再発行の確認・二重クリックでPOST1回・409／401／404／429／500・通信失敗・形式違いの200・結果不明の再取得・トークンをURL／DOM属性／console／storageに残さない・mock骨格・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（管理者のQR読取り・受付完了はRECEPTION_SCAN、一覧はRECEPTION_ADMINの検査。手動受付・取消は未接続。実機・実カメラ・複数端末・実volume・公開環境は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_RECEPTION_QR: '1'
         run: node scripts/product-authentication-browser.cjs
       - name: 管理者の「チェックイン」タブUI（管理者だけにタブ・一覧・検索（かな／カナ／全角半角）・読取履歴・取消済み・メモ・401／403／404／429／500・通信失敗・形式違いの200・自動再取得で検索入力を保持・mock骨格・demoは製品APIを呼ばない。読取専用）を実製品ホスト・合成DB・仮想認証器で確認（QR読取り・受付完了はRECEPTION_SCANの検査。手動受付・取消は未接続。実機・複数端末・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
@@ -410,24 +382,6 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_MY_ACCOUNT: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 日次バックアップの管理画面（イベント詳細の運営タブ「バックアップ」：全体管理者・担当管理者にだけ出す・バックアップ先が未構成（disabled）や403／404なら出さない・時刻設定は全体管理者だけが実サーバー・合成DBへ保存（409 version・結果不明の再送は同じoperationId・各エラーで成功と表示しない）・手動実行は成功／失敗の固定語／10分の冷却／429／busy／202実行中／通信失敗・形式違いの200・二重クリックでPOST1回・削除・復元・停止の操作なし・demoにタブなし・幅320〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（実バックアップの作成・実volume・NAS・実機・公開環境・人の受入は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 4
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_BACKUP_SCREEN: '1'
-        run: node scripts/product-authentication-browser.cjs
-
-      - name: イベントのロールバック画面（イベント詳細の運営タブ「バックアップ」の「このイベントのスナップショット」：全体管理者・担当管理者にだけ出す・一覧（自動・手動・直前の退避・戻せない版は理由つき）・理由つきの手動取得・影響の確認（メールを出さず表示名だけ・全員を1人ずつチェックするまで実行不可・理由必須・「全員チェック」ボタンなし）・受付ありは409 reception-existsで実行を出さない・パスキー再認証（仮想認証器）つき実行・通知の状況queued／not-required／not-connected・実行系404は「無効」と表示して成功に見せない・各エラーは固定語・結果不明の再送は同じoperationId・二重クリックでAPI1回・幅320〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（応答は注入。実ロールバック・実メール・実Push・実volume・実機・公開環境・人の受入は未確認）
-        if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 4
-        env:
-          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
-          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
-          SEM_FOCUSED_EVENT_ROLLBACK: '1'
-        run: node scripts/product-authentication-browser.cjs
-
       - name: 代理で操作（イベント詳細のタイムテーブルの「代理で操作」モード：管理者だけに入口を出す・既定OFFでは表と本人の登録欄のDOMが変わらない・編集モード中は出さない・ONにしただけでは読まない・検索／登録済みの枠から対象者を選ぶ（実サーバー）・空き枠の代理選択→確認ダイアログ→代理登録（実サーバー・合成DBで枠・通知・監査）・対象者の枠の即時の代理解除・他の人の枠で対象者を切替・本人の登録の無効化と終了後の復元・回答の更新（下書き・差分・切替時の破棄確認）・404でモード終了・自動再取得でモード・対象者・選択を保つ・各エラーは応答の差し替えで成功に見せない・幅390〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（実機・実メール・公開環境・人の受入は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 5
@@ -476,7 +430,8 @@ jobs:
   acceptance-browser-progress:
     runs-on: ubuntu-24.04
     # 当日進行系の集中検査（WP20）。focusedの所要（実測15分31秒）を抑えるため別ジョブへ分けた。
-    timeout-minutes: 12
+    # テスト高速化 手順5：focused（実測29分）の6 step（登録の解除・設問回答の更新・自動再取得・チェックインQR・バックアップ・ロールバック。約10分）をここへ移し、3ジョブの所要を揃えた（約19分）。
+    timeout-minutes: 30
     # 集中検査のうち当日進行系を並列に実行する（acceptance-browser-focusedと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
@@ -562,6 +517,56 @@ jobs:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_PUSH: '1'
+        run: node scripts/product-authentication-browser.cjs
+
+      - name: 登録の解除UI（演奏枠の解除・観覧申込みの削除・理由つき下書き・保存の連鎖・assignmentChanged・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（代理登録・登録者がいる曲の理由付き削除・通知は未接続。実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_RELEASE: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 設問回答だけの更新UI（枠を選ばない回答更新・必須ブロック・公開集計の即時再描画・未送信コメントの保持・409 notParticipant／phaseChanged／commentClosed・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（コメントのみの投稿はPR④で追記済み。管理者によるコメント削除は別step。代理登録・通知は未接続。実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_ANSWER_COMMENT: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: イベント詳細の自動再取得UI（5〜10秒間隔・非表示で停止／表示復帰で即時取得・選択と未送信入力の保持・他の人が確保した枠だけを解除してモーダル通知・失敗は黙って次回へ・編集modeでは停止）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境・複数端末の同時操作は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_REFRESH: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 本人の「自分のチェックインQR」UI（参加者だけにボタン・発行／再表示／再発行の確認・二重クリックでPOST1回・409／401／404／429／500・通信失敗・形式違いの200・結果不明の再取得・トークンをURL／DOM属性／console／storageに残さない・mock骨格・demoは製品APIを呼ばない）を実製品ホスト・合成DB・仮想認証器で確認（管理者のQR読取り・受付完了はRECEPTION_SCAN、一覧はRECEPTION_ADMINの検査。手動受付・取消は未接続。実機・実カメラ・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_RECEPTION_QR: '1'
+        run: node scripts/product-authentication-browser.cjs
+      - name: 日次バックアップの管理画面（イベント詳細の運営タブ「バックアップ」：全体管理者・担当管理者にだけ出す・バックアップ先が未構成（disabled）や403／404なら出さない・時刻設定は全体管理者だけが実サーバー・合成DBへ保存（409 version・結果不明の再送は同じoperationId・各エラーで成功と表示しない）・手動実行は成功／失敗の固定語／10分の冷却／429／busy／202実行中／通信失敗・形式違いの200・二重クリックでPOST1回・削除・復元・停止の操作なし・demoにタブなし・幅320〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（実バックアップの作成・実volume・NAS・実機・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 4
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_BACKUP_SCREEN: '1'
+        run: node scripts/product-authentication-browser.cjs
+
+      - name: イベントのロールバック画面（イベント詳細の運営タブ「バックアップ」の「このイベントのスナップショット」：全体管理者・担当管理者にだけ出す・一覧（自動・手動・直前の退避・戻せない版は理由つき）・理由つきの手動取得・影響の確認（メールを出さず表示名だけ・全員を1人ずつチェックするまで実行不可・理由必須・「全員チェック」ボタンなし）・受付ありは409 reception-existsで実行を出さない・パスキー再認証（仮想認証器）つき実行・通知の状況queued／not-required／not-connected・実行系404は「無効」と表示して成功に見せない・各エラーは固定語・結果不明の再送は同じoperationId・二重クリックでAPI1回・幅320〜1440×明暗）を実製品ホスト・合成DB・仮想認証器で確認（応答は注入。実ロールバック・実メール・実Push・実volume・実機・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 4
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_ROLLBACK: '1'
         run: node scripts/product-authentication-browser.cjs
 
   acceptance-browser-events:

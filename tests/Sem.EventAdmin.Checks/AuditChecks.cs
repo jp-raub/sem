@@ -124,7 +124,7 @@ static class AuditChecks
 
         var r1 = await m.Get(Path(E1)); var j = r1.Json(); var rows = j.GetProperty("rows").EnumerateArray().ToArray();
         Check(r1.Code == 200 && rows.Length == 12 && !j.GetProperty("truncated").GetBoolean(), "このイベントの12行だけが返る（他イベント・接頭辞違い・大文字小文字違いは混ざらない）");
-        Check(rows.All(x => Keys(x).SequenceEqual(["action", "actorDisplayName", "at", "detail", "entityKind", "entityLabel"])), "各行の項目は at・actorDisplayName・entityKind・entityLabel・action・detail だけ");
+        Check(rows.All(x => Keys(x).SequenceEqual(["action", "actorDisplayName", "at", "category", "detail", "entityKind", "entityLabel"])), "各行の項目は at・actorDisplayName・entityKind・entityLabel・action・detail・category だけ");
         Check(rows.All(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null), "Detailを書いていない行（既存形）の detail は null");
         var times = rows.Select(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!)).ToArray();
         Check(times.SequenceEqual(times.OrderByDescending(x => x)) && times[0] == DateTimeOffset.FromUnixTimeSeconds(t + 12), "新しい順（先頭は最新）");
@@ -143,6 +143,8 @@ static class AuditChecks
         Check(Row(7, "entityKind") == "タイムパート" && Row(7, "entityLabel") == "現在のパート名" && Row(7, "action") == "曲の演奏パート変更", "SongPartsChanged はタイムパートのID・曲の演奏パート変更");
         Check(Row(8, "entityLabel") == "削除済みのタイムパート" && Row(8, "action") == "タイムパート削除" && Row(8, "actorDisplayName") == "監査 全体管理", "論理削除済みのタイムパートは固定文言");
         Check(Row(11, "action") == "イベント作成" && Row(10, "action") == "イベント概要変更", "既知の操作は日本語ラベル（EventCreated・EventOverviewSaved）");
+        Check(Row(11, "category") == "設定の変更" && Row(10, "category") == "設定の変更" && Row(2, "category") == "その他" && rows.All(x => EventAuditReader.Categories.Contains(x.GetProperty("category").GetString()!)), "各行に絞り込み用の分類（固定語7つのどれか）が付く。未知の操作は「その他」");
+        Check(EventAuditReader.ActionCategory("EventRolledBack") == "バックアップ・ロールバック" && EventAuditReader.ActionCategory("ManualNotificationSent") == "通知" && EventAuditReader.ActionCategory("SongPartReleased") == "参加登録・回答" && EventAuditReader.ActionCategory("ProgressRecorded") == "受付・当日進行" && EventAuditReader.ActionCategory("EventAnswersViewed") == "閲覧" && EventAuditReader.ActionCategory("ProxySubjectViewed") == "閲覧", "代表的な操作の分類（ロールバック・通知・解除・進行・閲覧）");
 
         // ---- 現在の名称・表示名の反映、論理削除済みフェーズ ---------------------------------------------------------
         await h.Db(async d =>
