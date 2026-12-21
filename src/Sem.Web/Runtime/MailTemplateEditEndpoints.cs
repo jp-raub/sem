@@ -115,7 +115,7 @@ public static class MailTemplateEditEndpoints
         var session = await ProfileEditEndpoints.Session(c);
         if (session is null) return;
         if (await Reject(c, await service.AuthorizeAsync(session, c.RequestAborted))) return;
-        if (MailTemplateCatalog.Find(kindId) is not { Editable: true } def) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+        if (MailTemplateCatalog.Find(kindId) is not { } def || !MailTemplateCatalog.UserEditable(def)) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
         var r = await service.GetAsync(session, def, c.RequestAborted);
         if (await Reject(c, r.Status)) return;
         await c.Response.WriteAsJsonAsync(Kind(r.View!), c.RequestAborted);
@@ -154,7 +154,7 @@ public static class MailTemplateEditEndpoints
             if (operation is Operation.Save or Operation.Reset)
             {
                 def = MailTemplateCatalog.Find(kindId ?? "");
-                if (def is not { Editable: true }) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+                if (!MailTemplateCatalog.UserEditable(def)) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
             }
             var ct = c.RequestAborted;
             try

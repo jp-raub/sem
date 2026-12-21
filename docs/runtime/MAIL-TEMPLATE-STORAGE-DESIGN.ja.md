@@ -383,3 +383,10 @@ migration は1本（仮名 `AddMailTemplates`）。表の追加だけで、既�
 - 既定の件名・本文は現行の直書きと同一出力（サービス名が既定「SEM」のとき。検査で6種ともバイト一致を確かめる）。安全の一文は種類ごとの固定部品（`FixedTrailer`、先頭に空行つき）で、業務通知のような導入文・「送信専用」の案内は持たない（現行の文面と同じ）。`join.notice` のログイン画面のアドレスはシステムが入れる値 `{{site_url}}`（URLは「値」としては入るが、テンプレートの記述に書くことは Q38=A のとおり拒否）。
 - 送信側：`Sem.Authentication` は Sem.Web の型を参照できないため、差し込み口 `IAuthMailTemplates`（`Sem.Authentication.Mail`）を置き、実装 `AuthMailTemplates`（Sem.Web）が `MailTemplateStore`＋`MailTemplateComposition.Build` で作る。登録は実配置の `AddSemAuthMailTemplates()` だけ。口が無い・失敗したときは各サービスの直書き文面で送る（送信は止めない）。`join.notice` はコミット後に文面を作る（トランザクションの中で表を読まない）。
 - migration は無し（`KindId` の CHECK は形式だけ）。共通項目（サービス名・署名）はこの6種にも入る。
+
+## 付記C. 認証まわりのリンクつき4種（T30 ⑤ 段階B-1、実装済み）
+
+- 対象：`join.verify`・`passkey.add.verify`・`email.change.verify`・`recovery.link`。送信側は4サービスとも保存表・共通項目を通す（編集文面→既定→現行の直書き）。既定の出力は現行と同一（検査で1文字違わず一致）。
+- 差し込み値：`{{link}}`（本文に1〜2回必須・件名不可。値として入るのでURLは本文の記述に書かない）、`{{valid_for}}`（有効期間の文言。固定部品の中だけで使う）。有効期間の文と安全の一文は、一体の固定部品（`FixedTrailer`）としてシステムが付ける。テンプレートの記述では消せず、実際の期限と食い違わない。レンダラーは固定部品の中の `{{…}}` だけをシステムの値で展開する。
+- **この段では編集できない**：`MailTemplateDefinition.RequiresReauth=true` の種類は `MailTemplateCatalog.UserEditable` が false（`ReauthEditingEnabled=false`）で、画面・一覧・保存・既定へ戻すAPIは404、保存された行は送信側が無視する。再認証つきの保存（6.2 の2）が入る次のPRで有効にする。
+

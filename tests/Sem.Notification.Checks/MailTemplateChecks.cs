@@ -198,5 +198,17 @@ static class MailTemplateChecks
         Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 14 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
         foreach (var d in MailTemplateCatalog.Editable)
             Check(MailTemplateRenderer.Validate(d.Id, d.DefaultSubject, d.DefaultBody).Count == 0, "既定の件名・本文は自身の検証を通る：" + d.Id);
+        // リンクつき4種（再認証つき編集の前段）：リンクは本文に1〜2回必須・件名不可。有効期間の文は固定部品へシステムが入れる値
+        foreach (var id in new[] { MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink })
+        {
+            var d = MailTemplateCatalog.Find(id)!;
+            Check(d.RequiresReauth && d.Editable && MailTemplateRenderer.Validate(id, d.DefaultSubject, d.DefaultBody).Count == 0, "リンクつきの既定は検証を通る：" + id);
+            Check(MailTemplateRenderer.Validate(id, d.DefaultSubject, "リンクなし").Contains("missing-required"), "本文に {{link}} が無ければ拒否：" + id);
+            Check(MailTemplateRenderer.Validate(id, "件名 {{link}}", d.DefaultBody).Contains("placeholder-not-allowed-in-subject"), "件名に {{link}} は入れられない：" + id);
+            Check(MailTemplateRenderer.Validate(id, d.DefaultSubject, "{{link}}{{link}}").Count == 0 && MailTemplateRenderer.Validate(id, d.DefaultSubject, "{{link}}{{link}}{{link}}").Contains("too-many-uses"), "{{link}} は1〜2回：" + id);
+            var r = MailTemplateRenderer.Render(id, d.DefaultSubject, "{{link}}", V(("link", "https://sem.example.invalid/x"), ("valid_for", "20分")));
+            Check(r.Ok && r.Body.StartsWith("https://sem.example.invalid/x\n\n") && r.Body.Contains("20分") && r.Body.Contains("心当たりがない場合は"), "編集しても有効期間と安全の一文は固定部品として付く：" + id);
+            Check(!d.DefaultBody.Contains("心当たり") && !d.DefaultBody.Contains("有効"), "既定の本文に有効期間・安全の一文を含めない：" + id);
+        }
     }
 }

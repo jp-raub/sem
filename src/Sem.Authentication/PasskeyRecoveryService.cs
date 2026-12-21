@@ -39,7 +39,8 @@ public sealed class PasskeyRecoveryService(
     TimeProvider clock,
     IOptions<PasskeyRecoveryOptions> options,
     ILogger<PasskeyRecoveryService> logger,
-    ISemEmailSender? mail = null)
+    ISemEmailSender? mail = null,
+    IAuthMailTemplates? templates = null)
 {
     public const string TokenPurpose = "passkey-recovery-email:";
     public const string OriginalPurpose = "passkey-recovery-original:";
@@ -333,7 +334,7 @@ public sealed class PasskeyRecoveryService(
         if (status != RecoveryStatus.Ok || view is null) return new(status);
 
         // 送信はコミット後の直接送信。配送失敗でも確定は取り消さない（管理者は再送できる）。開始した事実は復旧リンクのメール自体で兼ねる。
-        var accepted = await SendAsync(address!, SemMessageId.For("passkey-recovery", operationId + ":" + rowVersion), "SEM パスキーの復旧について", LinkBody(RecoveryLink(token!)), ct);
+        var accepted = await SendLinkAsync(address!, SemMessageId.For("passkey-recovery", operationId + ":" + rowVersion), token!, ct);
         return new(RecoveryStatus.Ok, new RecoveryDispatched(view, accepted));
     }
 
@@ -396,7 +397,7 @@ public sealed class PasskeyRecoveryService(
         }, ct);
         if (status != RecoveryStatus.Ok || view is null) return new(status);
 
-        var accepted = await SendAsync(address!, SemMessageId.For("passkey-recovery-resend", operationId + ":" + rowVersion + ":" + sentAt), "SEM パスキーの復旧について", LinkBody(RecoveryLink(token!)), ct);
+        var accepted = await SendLinkAsync(address!, SemMessageId.For("passkey-recovery-resend", operationId + ":" + rowVersion + ":" + sentAt), token!, ct);
         return new(RecoveryStatus.Ok, new RecoveryDispatched(view, accepted));
     }
 
@@ -426,6 +427,16 @@ public sealed class PasskeyRecoveryService(
         "SEM のアカウントのパスキーの復旧が開始されました。これまでのパスキーは無効になり、アカウントは一時的に停止されています。\n\n" +
         "次のリンクを開き、画面の案内に従って新しいパスキーを登録してください。\n" + link +
         "\n\nこのリンクは復旧の開始から" + (int)Options.RecoveryLifetime.TotalMinutes + "分以内に限り有効です。心当たりがない場合は、リンクを開かずに管理者へ連絡してください。\n";
+
+    /// <summary>復旧リンクのメール。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
+    async Task<bool> SendLinkAsync(string recipient, string messageId, string token, CancellationToken ct)
+    {
+        if (mail is null) return false;
+        var link = RecoveryLink(token);
+        var (subject, body) = await AuthMailComposer.ComposeAsync(templates, AuthMailKinds.RecoveryLink,
+            AuthMailComposer.LinkValues(link, (int)Options.RecoveryLifetime.TotalMinutes + "分"), "SEM パスキーの復旧について", LinkBody(link), ct);
+        return await SendAsync(recipient, messageId, subject, body, ct);
+    }
 
     /// <summary>送信はコミット後。失敗しても確定を取り消さず、結果の種別だけを記録する（宛先・本文・トークンは出さない）。</summary>
     async Task<bool> SendAsync(string recipient, string messageId, string subject, string body, CancellationToken ct)

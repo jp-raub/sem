@@ -263,8 +263,8 @@ public sealed class EmailChangeService(
 
     async Task<bool> SendDispatchAsync(Dispatch d, CancellationToken ct) =>
         d.Token is not null
-            ? await SendAsync(d.Address!, SemMessageId.For("email-change-verify", Hash(TokenPurpose, d.Token)), "SEM メールアドレス変更の確認",
-                VerifyBody(settings.PublicOrigin + "/#/account/email?change=" + d.Token), ct)
+            ? await SendNoticeAsync(d.Address!, SemMessageId.For("email-change-verify", Hash(TokenPurpose, d.Token)), AuthMailKinds.EmailChangeVerify, "SEM メールアドレス変更の確認",
+                VerifyBody(settings.PublicOrigin + "/#/account/email?change=" + d.Token), ct, AuthMailComposer.LinkValues(settings.PublicOrigin + "/#/account/email?change=" + d.Token, "15分"))
             : await SendNoticeAsync(d.Address!, SemMessageId.For("email-change-unavailable", d.OperationId + ":" + d.SentAt), AuthMailKinds.EmailChangeUnavailable, "SEM メールアドレス変更について", UnavailableBody(), ct);
 
     // ---- 4. confirm ------------------------------------------------------------------------
@@ -362,10 +362,10 @@ public sealed class EmailChangeService(
         "SEM のアカウントのメールアドレスが変更されました。以後、ログインには新しいメールアドレスを使用してください。\n\n心当たりがない場合は、管理者へ連絡してください。\n";
 
     /// <summary>本人宛の知らせ（リンクなし）。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
-    async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct)
+    async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct, IReadOnlyDictionary<string, string>? values = null)
     {
         if (mail is null) return false;
-        var (s, b) = await AuthMailComposer.ComposeAsync(templates, kindId, AuthMailComposer.NoValues, subject, body, ct);
+        var (s, b) = await AuthMailComposer.ComposeAsync(templates, kindId, values ?? AuthMailComposer.NoValues, subject, body, ct);
         return await SendAsync(recipient, messageId, s, b, ct);
     }
 

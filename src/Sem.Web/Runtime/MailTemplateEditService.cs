@@ -18,7 +18,7 @@ public static class MailTemplateLabels
 
     public static string GroupOf(string id) => AuthKinds.Contains(id) ? AuthGroup : Group;
 
-    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted];
+    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted];
 
     static readonly Dictionary<string, string> Kinds = new(StringComparer.Ordinal)
     {
@@ -27,7 +27,8 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.DigestDaily] = "日次ダイジェスト", [MailTemplateCatalog.EventOpening] = "開催通知",
         [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知",
         [MailTemplateCatalog.JoinNotice] = "登録済みアドレスでの登録通知", [MailTemplateCatalog.PasskeyAdded] = "パスキー追加の通知", [MailTemplateCatalog.PasskeyDeleted] = "パスキー削除の通知",
-        [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知"
+        [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知",
+        [MailTemplateCatalog.JoinVerify] = "登録のメール確認", [MailTemplateCatalog.PasskeyAddVerify] = "パスキー追加の確認", [MailTemplateCatalog.EmailChangeVerify] = "メール変更の確認", [MailTemplateCatalog.RecoveryLink] = "パスキー復旧の案内"
     };
 
     static readonly Dictionary<string, string> Items = new(StringComparer.Ordinal)
@@ -35,7 +36,7 @@ public static class MailTemplateLabels
         ["service_name"] = "サービス名", ["signature"] = "署名", ["event_title"] = "イベント名", ["event_when_line"] = "開催日時の行", ["songs_block"] = "曲とパートの一覧",
         ["reason_block"] = "理由", ["actor_name"] = "操作した管理者の名前", ["kind_label"] = "操作の種類", ["done_line"] = "操作日時の行", ["part_title"] = "曲・パート名",
         ["at_label"] = "日時の見出し", ["at_when"] = "日時", ["digest_date"] = "対象日（年月日・曜日）", ["digest_day"] = "対象日（月日）", ["digest_lines"] = "イベントごとの件数",
-        ["digest_total"] = "合計", ["site_url"] = "ログイン画面のアドレス"
+        ["digest_total"] = "合計", ["site_url"] = "ログイン画面のアドレス", ["link"] = "確認のリンク", ["valid_for"] = "リンクの有効期間"
     };
 
     public static string Kind(string id) => Kinds.GetValueOrDefault(id, "メール文面");
@@ -51,7 +52,7 @@ public static class MailTemplateSamples
         ["songs_block"] = "\n登録した曲とパート：\n・見本の曲／ギター\n", ["reason_block"] = "\n解除の理由：\n見本の理由\n", ["actor_name"] = "見本の管理者",
         ["kind_label"] = "代理による演奏登録", ["done_line"] = "操作日時：2026年11月1日（日）12:00（日本時間）\n", ["part_title"] = "見本の曲", ["at_label"] = "開催日時：",
         ["at_when"] = "2026年11月3日（火）19:00（日本時間）", ["digest_date"] = "2026年11月1日（日）", ["digest_day"] = "11月1日",
-        ["digest_lines"] = "■ 秋のセッション\n  登録 2件・解除 1件\n", ["digest_total"] = "登録 2件・解除 1件", ["site_url"] = "https://sem.example.invalid/"
+        ["digest_lines"] = "■ 秋のセッション\n  登録 2件・解除 1件\n", ["digest_total"] = "登録 2件・解除 1件", ["site_url"] = "https://sem.example.invalid/", ["link"] = "https://sem.example.invalid/#/example", ["valid_for"] = "15分"
     };
 
     public static Dictionary<string, string> For(string kindId)

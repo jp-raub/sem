@@ -124,6 +124,7 @@ public sealed class JoinService(
             return JoinStartResult.InvalidInput;
 
         OutgoingEmail? outgoing = null;
+        string? verifyId = null, verifyLink = null; // 確認メールも、コミット後に文面を作る
         string? noticeId = null; // 登録済みアドレス宛の通知は、コミット後に文面を作る（保存済みの編集文面を読むため）
         JoinStartResult result;
         try { result = await StartCoreAsync(); }
@@ -181,8 +182,8 @@ public sealed class JoinService(
             var ticket = new EmailTicket { UserId = user.Id, Hash = Hash(EmailPurpose, token), Expires = now + (long)options.Value.EmailTicketLifetime.TotalSeconds };
             db.EmailTickets.Add(ticket);
             await db.SaveChangesAsync(ct);
-            outgoing = new OutgoingEmail(SemMessageId.For("join-verify", ticket.Id), email,
-                "SEM メールアドレスの確認", VerifyBody(settings.PublicOrigin + "/#/account/enrollment?token=" + token));
+            verifyId = SemMessageId.For("join-verify", ticket.Id);
+            verifyLink = settings.PublicOrigin + "/#/account/enrollment?token=" + token;
             return (JoinStartResult.Accepted, true);
         }, ct);
 
@@ -191,6 +192,13 @@ public sealed class JoinService(
             var (subject, body) = await AuthMailComposer.ComposeAsync(templates, AuthMailKinds.JoinNotice,
                 new Dictionary<string, string>(StringComparer.Ordinal) { ["site_url"] = settings.PublicOrigin + "/" }, "SEM 登録済みのメールアドレスで登録が試みられました", NoticeBody(), ct);
             outgoing = new OutgoingEmail(noticeId, email, subject, body);
+        }
+
+        if (verifyId is not null && verifyLink is not null && mail is not null)
+        {
+            var (subject, body) = await AuthMailComposer.ComposeAsync(templates, AuthMailKinds.JoinVerify, AuthMailComposer.LinkValues(verifyLink, "1時間"),
+                "SEM メールアドレスの確認", VerifyBody(verifyLink), ct);
+            outgoing = new OutgoingEmail(verifyId, email, subject, body);
         }
 
         // 送信はコミット後。失敗しても登録途中の状態は取り消さない（利用者は時間をおいて再試行できる）。

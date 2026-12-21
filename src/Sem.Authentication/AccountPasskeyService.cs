@@ -226,8 +226,9 @@ public sealed class AccountPasskeyService(
         resendThrottle.Start(id, clock.GetUtcNow(), Options.ResendInterval, At(saved.Expires));
 
         // 送信はコミット後。失敗しても追加手続きは取り消さない（利用者は再送できる）。
-        var accepted = await SendAsync(owner.Email!, SemMessageId.For("passkey-add-verify", Hash(EmailTokenPurpose, token)),
-            "SEM パスキー追加の確認", VerifyBody(settings.PublicOrigin + "/#/account/passkeys?addition=" + token), ct);
+        var addLink = settings.PublicOrigin + "/#/account/passkeys?addition=" + token;
+        var accepted = await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-add-verify", Hash(EmailTokenPurpose, token)), AuthMailKinds.PasskeyAddVerify,
+            "SEM パスキー追加の確認", VerifyBody(addLink), ct, AuthMailComposer.LinkValues(addLink, "15分"));
         return new(AccountPasskeyStatus.Ok, new AccountPasskeyReauthenticated(View(saved), accepted));
     }
 
@@ -263,8 +264,9 @@ public sealed class AccountPasskeyService(
             return (AccountPasskeyStatus.Ok, true);
         }, ct);
         if (status != AccountPasskeyStatus.Ok || owner is null || saved is null) return new(AccountPasskeyStatus.Rejected);
-        var accepted = await SendAsync(owner.Email!, SemMessageId.For("passkey-add-verify", Hash(EmailTokenPurpose, token)),
-            "SEM パスキー追加の確認", VerifyBody(settings.PublicOrigin + "/#/account/passkeys?addition=" + token), ct);
+        var addLink = settings.PublicOrigin + "/#/account/passkeys?addition=" + token;
+        var accepted = await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-add-verify", Hash(EmailTokenPurpose, token)), AuthMailKinds.PasskeyAddVerify,
+            "SEM パスキー追加の確認", VerifyBody(addLink), ct, AuthMailComposer.LinkValues(addLink, "15分"));
         return new(AccountPasskeyStatus.Ok, new AccountPasskeyReauthenticated(View(saved), accepted));
     }
 
@@ -491,10 +493,10 @@ public sealed class AccountPasskeyService(
         "SEM のアカウントからパスキーが削除されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n";
 
     /// <summary>本人宛の知らせ（リンクなし）。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
-    async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct)
+    async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct, IReadOnlyDictionary<string, string>? values = null)
     {
         if (mail is null) return false;
-        var (s, b) = await AuthMailComposer.ComposeAsync(templates, kindId, AuthMailComposer.NoValues, subject, body, ct);
+        var (s, b) = await AuthMailComposer.ComposeAsync(templates, kindId, values ?? AuthMailComposer.NoValues, subject, body, ct);
         return await SendAsync(recipient, messageId, s, b, ct);
     }
 

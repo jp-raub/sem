@@ -261,6 +261,18 @@ static class MailTemplateStoreChecks
         (MailTemplateCatalog.EmailChangeUnavailable, "SEM メールアドレス変更について", "SEM のアカウントのメールアドレスをこのアドレスへ変更する操作が行われましたが、このアドレスへは変更できません。\n\n心当たりがない場合は、このメールを破棄してください。\n", []),
         (MailTemplateCatalog.EmailChanged, "SEM メールアドレスが変更されました", "SEM のアカウントのメールアドレスが変更されました。以後、ログインには新しいメールアドレスを使用してください。\n\n心当たりがない場合は、管理者へ連絡してください。\n", []),
         (MailTemplateCatalog.RecoveryCompleted, "SEM パスキーの復旧が完了しました", "SEM のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n\n心当たりがない場合は、すぐに管理者へ連絡してください。\n", []),
+        (MailTemplateCatalog.JoinVerify, "SEM メールアドレスの確認",
+            "SEM への登録を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認とパスキーの登録を進めてください。\nhttps://sem.example.invalid/#/account/enrollment?token=abc\n\nこのリンクは発行から1時間で無効になります。心当たりがない場合は、このメールを破棄してください。\n",
+            new() { ["link"] = "https://sem.example.invalid/#/account/enrollment?token=abc", ["valid_for"] = "1時間" }),
+        (MailTemplateCatalog.PasskeyAddVerify, "SEM パスキー追加の確認",
+            "SEM のアカウントへパスキーを追加する操作を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認を完了してください。\nhttps://sem.example.invalid/#/account/passkeys?addition=abc\n\nこのリンクは追加の操作を始めてから15分以内に限り有効です。心当たりがない場合は、このメールを破棄してください。\n",
+            new() { ["link"] = "https://sem.example.invalid/#/account/passkeys?addition=abc", ["valid_for"] = "15分" }),
+        (MailTemplateCatalog.EmailChangeVerify, "SEM メールアドレス変更の確認",
+            "SEM のアカウントのメールアドレスをこのアドレスへ変更する操作を受け付けました。\n\n次のリンクを開き、画面の案内に従って変更を完了してください。\nhttps://sem.example.invalid/#/account/email?change=abc\n\nこのリンクは確認の操作を始めてから15分以内に限り有効です。心当たりがない場合は、このメールを破棄してください。\n",
+            new() { ["link"] = "https://sem.example.invalid/#/account/email?change=abc", ["valid_for"] = "15分" }),
+        (MailTemplateCatalog.RecoveryLink, "SEM パスキーの復旧について",
+            "SEM のアカウントのパスキーの復旧が開始されました。これまでのパスキーは無効になり、アカウントは一時的に停止されています。\n\n次のリンクを開き、画面の案内に従って新しいパスキーを登録してください。\nhttps://sem.example.invalid/#/account/recovery?token=abc\n\nこのリンクは復旧の開始から60分以内に限り有効です。心当たりがない場合は、リンクを開かずに管理者へ連絡してください。\n",
+            new() { ["link"] = "https://sem.example.invalid/#/account/recovery?token=abc", ["valid_for"] = "60分" }),
     ];
 
     static async Task<(string Subject, string Body)> AuthComposeAsync(Env e, string kind, Dictionary<string, string> values, string legacySubject, string legacyBody)
@@ -292,6 +304,15 @@ static class MailTemplateStoreChecks
         // 保存表に無い種類・編集不可は現行へ（既定でも展開しない）
         var unknown = await AuthComposeAsync(e, "auth.unknown", [], "L件名", "L本文");
         Check(unknown == ("L件名", "L本文"), "未知の種類は現行の直書きへ");
+        // リンクつき4種は、再認証つきの保存が入るまで編集できない：保存された行は無視され、既定文面（現行と同一）で送る
+        foreach (var k in new[] { MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink })
+        {
+            Check(!MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(k)) && MailTemplateCatalog.Find(k) is { RequiresReauth: true, Editable: true } && MailTemplateCatalog.Editable.All(d => d.Id != k), "リンクつきは画面・APIの編集対象にしない（再認証が要る）：" + k);
+            await PutTemplate(e, k, "【勝手な件名】{{link}}", "{{link}} 差し替え");
+            var v = AuthLegacy.First(x => x.Kind == k);
+            var r = await AuthComposeAsync(e, k, v.Values, "L件名", "L本文");
+            Check(r.Subject.StartsWith("合成バンド ") && r.Body.Contains(v.Values["link"] + "\n") && !r.Body.Contains("差し替え"), "保存された行があっても無視して既定文面で送る：" + k);
+        }
     }
 
     static void PureCommon()
