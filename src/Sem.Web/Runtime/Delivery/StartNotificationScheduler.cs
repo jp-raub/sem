@@ -140,8 +140,8 @@ public static class StartNotificationScheduler
     // イベント単位のメール開始設定だけでは送らない（Push の開始通知と同じく曲ごとの指定を起点にする）。行がない人には送らない。Push の端末の有無とは独立。
     static async Task ExpandMailAsync(ApplicationDbContext db, SessionEvent ev, string eventId, List<Wanted> wanted, long now, DateTimeOffset nowAt, CancellationToken ct)
     {
-        var on = (await db.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == eventId && x.MailPartStart).Select(x => x.UserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
-        var wantedMail = wanted.Where(w => on.Contains(w.UserId)).ToList();
+        var effective = await EventNotificationResolver.LoadAsync(db, eventId, ct);
+        var wantedMail = effective.Legacy ? [] : wanted.Where(w => effective.For(w.UserId).MailPartStart).ToList(); // 従来のイベントへは送らない。行がない人は本人の現在の既定（Q39=A）
         var byKeyMail = wantedMail.ToDictionary(w => (w.UserId, EntryId(w.PartId)));
 
         // 設定・実開始・本人のメール設定と食い違う Pending を取り消す（送信中の行は送信直前の再確認で止まる）。

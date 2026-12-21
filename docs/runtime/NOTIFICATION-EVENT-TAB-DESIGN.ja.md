@@ -322,3 +322,11 @@ db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.EventId == eventId && d.
 - 新方式のイベント＝そのイベントの行が1つ以上ある。`NotificationSettingsService` の遅延コピー・「デフォルトに戻す」（行なし）は、従来のイベント（行が1つもない）には行を作らず `Conflict`（`Code="legacy"`）を返す。API への対応（GET は `mode`、POST は 409 `legacy`）は PR-3。
 - 未実施（後続）：2.3 の「行の無い人は現在の既定に従う」（Q39=A）と、配信側の判定の共通関数化。この PR では配信の判定は変えていない（行がなければ Push は除かない・メールは送らない）。
 - 検査：`Sem.EventAdmin.Checks`（`CreateChecks`・`NotificationSettingsChecks`）。実施：ローカルのみ。
+
+## 付記C（T64 配信側への反映：Q39=Aの共通関数）
+
+- `Runtime/Delivery/EventNotificationResolver.cs` を追加し、そのイベントでの本人の実効の設定を1か所で決める。従来のイベント（行が1つもない）は Push を除かず・メールは送らない。新方式のイベントは、本人の行があればその値、なければ本人の現在の既定（`UserEventNotificationDefaults`、無ければ組込みの既定）。読むだけで行は作らない。
+- 使う場所：`NotificationScheduler.RecipientsAsync`（Push）・`MailRecipientsAsync`（メール）、`StartNotificationScheduler.ExpandMailAsync`（開始のメール展開）、`NotificationWorker.EventMail` の開始メールの送信直前の再確認。開催・準備のメールの再確認は `MailRecipientsAsync` を再評価するので同じ規則になる。Push の送信直前の再確認も `RecipientsAsync` 経由。
+- 変えないもの：Q40=B（開始のPushは曲ごとの指定だけで決める）、migration、画面。
+- 検査：`Sem.Notification.Checks`（`NotificationSettingsDeliveryChecks.DefaultFollowAsync` を追加。1399検査成功・ローカルのみ）。未実施：CI・実メール・実Push・実機。
+

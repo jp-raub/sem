@@ -22,6 +22,7 @@ static class NotificationSettingsDeliveryChecks
         await RuleGateAsync();
         await RecheckAsync();
         await StartPriorityAsync();
+        await DefaultFollowAsync();
     }
 
     static Task Setting(Env e, string eventId, U u, bool pushOpening, bool pushPreparation, bool pushPartStart = false) => e.Db(async d =>
@@ -106,5 +107,31 @@ static class NotificationSettingsDeliveryChecks
                 .SaveAsync(new AccountPasskeySession(a.Id, "pref-" + a.Id, a.Stamp), "evt", "evt:t1", true, CancellationToken.None)).Status == StartPreferenceStatus.Ok, "（準備）aが1曲目の開始通知をONにする");
         At(e, "10:03:05"); await RecordStart(e, "evt", "evt:t1");
         Check(await Run(e) == 1 && (await Deliveries(e)).Single(x => x.Kind == "PartStart").UserId == a.Id && e.Sender.Count == 1, "曲ごとのONが優先：イベント単位の開始がOFFでも曲ごとにONなら送り、イベント単位がONだけの人（曲ごとの指定なし）へは送らない");
+    }
+
+    // ---- Q39=A：新方式のイベントで本人の行がない人は、本人の現在の既定に従う（従来のイベントは今までどおり） ----
+    static async Task DefaultFollowAsync()
+    {
+        await using var e = await Env.StartAsync();
+        await SeedEventAsync(e, "evd", T("10:00:00"), T("09:00:00"), 1);
+        var withRow = await Spectator(e, "evd", "row"); var noRowDefaultOff = await Spectator(e, "evd", "doff"); var noRowDefaultMail = await Spectator(e, "evd", "dmail"); var noRowBuiltIn = await Spectator(e, "evd", "built");
+        // 従来のイベント（行が1つもない）：Push は除かず、メールは送らない。本人の既定は見ない。
+        await e.Db(async d =>
+        {
+            d.Set<UserEventNotificationDefault>().Add(new UserEventNotificationDefault { UserId = noRowDefaultOff.User.Id, PushOpening = false, PushPreparation = true, MailOpening = false, Version = 1, ChangedAt = 1 });
+            d.Set<UserEventNotificationDefault>().Add(new UserEventNotificationDefault { UserId = noRowDefaultMail.User.Id, PushOpening = true, PushPreparation = true, MailOpening = true, Version = 1, ChangedAt = 1 });
+            await d.SaveChangesAsync();
+        });
+        var legacyPush = await e.Db(d => NotificationScheduler.RecipientsAsync(d, "evd", "OpeningReminder", null, default));
+        var legacyMail = await e.Db(d => NotificationScheduler.MailRecipientsAsync(d, "evd", "OpeningReminder", null, default));
+        Check(legacyPush.Count == 4 && legacyMail.Count == 0, "従来のイベント：Push は4人とも除かず、メールは送らない（本人の既定は見ない）");
+        // 新方式にする（誰か1人の行を作る）。
+        await Setting(e, "evd", withRow.User, pushOpening: true, pushPreparation: true);
+        var push = await e.Db(d => NotificationScheduler.RecipientsAsync(d, "evd", "OpeningReminder", null, default));
+        var mail = await e.Db(d => NotificationScheduler.MailRecipientsAsync(d, "evd", "OpeningReminder", null, default));
+        Check(push.Count == 3 && !push.Contains(noRowDefaultOff.User.Id) && push.Contains(withRow.User.Id) && push.Contains(noRowDefaultMail.User.Id) && push.Contains(noRowBuiltIn.User.Id),
+            "新方式：行のない人は本人の現在の既定に従う（既定で開催PushがOFFの人は除く。既定なしの人は組込みの既定でON）");
+        Check(mail.Count == 1 && mail[0] == noRowDefaultMail.User.Id, "新方式：メールは、行のない人でも本人の既定でメール開催がONの人だけへ送る（行ありでメールOFFの人・既定なしの人へは送らない）");
+        Check(await Settings(e) == 1, "判定は設定の行を作らない");
     }
 }

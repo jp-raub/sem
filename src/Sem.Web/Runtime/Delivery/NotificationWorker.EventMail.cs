@@ -115,7 +115,7 @@ public sealed partial class NotificationWorker
             var pref = await db.Set<PartStartPreference>().AsNoTracking().Where(p => p.EventId == row.EventId && p.UserId == row.UserId && p.PartId == partId)
                 .Select(p => new { p.Enabled, p.Version, p.ArmedAt, p.ArmedProgressVersion }).SingleOrDefaultAsync(ct);
             if (pref is not { Enabled: true } || pref.Version != row.RuleVersion || pref.ArmedAt is null) return (Cancelled, "Preference", null);
-            if (!await db.Set<EventNotificationSetting>().AsNoTracking().AnyAsync(x => x.EventId == row.EventId && x.UserId == row.UserId && x.MailPartStart, ct)) return (Cancelled, "Recipient", null);
+            if (await EventNotificationResolver.LoadAsync(db, row.EventId, ct) is var effective && (effective.Legacy || !effective.For(row.UserId).MailPartStart)) return (Cancelled, "Recipient", null);
             var progress = await db.EventProgressStates.AsNoTracking().Where(p => p.EventId == row.EventId).Select(p => (long?)p.RowVersion).SingleOrDefaultAsync(ct);
             var mark = await db.ProgressMarks.AsNoTracking().Where(m => m.EventId == row.EventId && m.PartId == partId && m.Point == "Start").Select(m => m.At).SingleOrDefaultAsync(ct);
             if (ProgressCalculator.Parse(mark)?.ToUnixTimeSeconds() is not { } actual || progress is not { } version || version <= (pref.ArmedProgressVersion ?? 0) || actual < pref.ArmedAt ||
