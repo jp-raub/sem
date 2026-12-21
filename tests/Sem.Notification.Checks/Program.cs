@@ -5,6 +5,7 @@ await WorkerChecks.RunAsync();
 await ContentChecks.RunAsync(); // T71 PR③b：既存の通知（任意・開催）の本文（保護した鍵の復号・固定文・消去・復号できない行は本文なし）
 await SchedulerChecks.RunAsync(); // WP25 PR⑧：開催通知・準備通知の予約の照合と配信
 await StartDeliveryChecks.RunAsync(); // WP25 PR⑨：本人の開始通知（PartStart）の配信
+await StartScopeChecks.RunAsync(); // T66：曲の開始通知の範囲（全曲一括／曲単位）
 await NotificationSettingsDeliveryChecks.RunAsync(); // T64-1：イベントごとの通知設定（EventNotificationSettings）のPush宛先判定への反映
 await EventMailChecks.RunAsync(); // T64-2：開催・準備・開始のメール配信（EventMailDeliveries。偽の送信器）
 await RollbackNoticeChecks.RunAsync(); // T57 PR⑤：ロールバック後の知らせ（強制メール・強制Push・本文・他の通知の抑止規則の不変）

@@ -57,7 +57,7 @@ public static class NotificationEventSettingsEndpoints
         ? new { mode = "legacy" }
         : new
         {
-            mode = "event", source = v.FromEvent ? "event" : "default",
+            mode = "event", source = v.FromEvent ? "event" : "default", partStartScope = v.PartStartScope,
             pushOpening = v.Setting.Flags.PushOpening, pushPreparation = v.Setting.Flags.PushPreparation, pushPartStart = v.Setting.Flags.PushPartStart,
             mailOpening = v.Setting.Flags.MailOpening, mailPreparation = v.Setting.Flags.MailPreparation, mailPartStart = v.Setting.Flags.MailPartStart,
             version = v.Setting.Version, copiedFromDefaultAt = Iso(v.Setting.CopiedFromDefaultAt), changedAt = Iso(v.ChangedAt),
@@ -129,7 +129,7 @@ public static class NotificationEventSettingsEndpoints
             if (session is null) return;
             if (!UserAllowed(c, session)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
             NotificationDefaultsInput input = default!; long expectedReset = 0;
-            try { if (reset) expectedReset = ParseReset(document.RootElement); else input = NotificationSettingsRules.Parse(document.RootElement); }
+            try { if (reset) expectedReset = ParseReset(document.RootElement); else input = NotificationSettingsRules.ParseEvent(document.RootElement); }
             catch (NotificationSettingsInputException e) { await WriteInvalid(c, e.Code); return; }
             if (id.Length is < 1 or > EventIdMax) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
             var r = reset ? await service.ResetEventSettingAsync(session, id, expectedReset, c.RequestAborted) : await service.SaveEventAsync(session, id, input, c.RequestAborted);

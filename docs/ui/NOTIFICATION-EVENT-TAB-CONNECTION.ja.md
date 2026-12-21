@@ -44,3 +44,19 @@ T64-1 の `GetEventSettingAsync`（読むと行を作る）は廃止した。読
 - 端末への保存：運用タブの選択の記憶（`sem-event-tabs-v1`）以外は保存しない。
 
 検査：`scripts/event-notification-tab-browser.cjs`（`SEM_FOCUSED_EVENT_NOTIFICATIONS=1`）。実施：ローカル（52検査、実製品ホスト・合成DB・仮想認証器）。CIは `acceptance-browser-focused`。**未実施：** 実Push・実メール・実機・複数端末・人の受入。
+
+## 曲の開始通知の範囲（T66 PR-1。APIと配信。画面は PR-2）
+
+設計：[NOTIFICATION-PART-START-DESIGN.ja.md](../runtime/NOTIFICATION-PART-START-DESIGN.ja.md)。保存は `EventNotificationSettings.PartStartScope`（`PerSong`／`All`。既定 `PerSong`）と、`All` にした時刻・そのときの進行の版（migration `AddPartStartScope`。[FOUNDATION](../storage/FOUNDATION.ja.md)）。
+
+- **読取**：応答の鍵に `partStartScope`（`PerSong`／`All`）を足した。行なしの人は `PerSong`。
+- **保存**：本文は従来の7項目に、任意で `partStartScope` を足せる（8項目）。省略は今の範囲を変えない。語が `PerSong`／`All` 以外・型違い・余分な項目は400。`All` へ切り替えた保存は、切替時刻と進行の版を記録する（その後の実開始だけが対象で、遡及しない）。同じ範囲の再保存は基準を動かさない。`PerSong` へ戻すと基準を消す。
+- **デフォルトに戻す**：範囲も `PerSong` へ戻す。
+- **曲ごとの指定の保存**（`POST /api/ui/events/{id}/notifications/starts/{rowId}`）：その人が `All` のイベントで ON にしようとすると 409（`code=scopeAll`）。OFF にする操作は通す。曲ごとの指定の行は残るが、`All` の間は配信に使わない。
+- **配信**（`StartNotificationScheduler`・送信直前の再確認は共通の `ArmAsync`）：
+  - `All` の人は、本人が担当する曲（現在のタイムテーブルの曲に、本人が割り当てられた担当がある）の実開始を、切替より後のものだけ通知する。配信の `RuleVersion` は切替時刻（他の設定を保存しても取り消されない）。
+  - 送る方法は本人の開始設定：Push は `PushPartStart` が ON のとき、メールは `MailPartStart` が ON のとき。`PerSong` の人は従来どおり（曲ごとの指定が起点。メールはさらに `MailPartStart`。Push は `PushPartStart` を見ない〔Q40=B〕）。
+  - 送信直前に範囲・切替時刻・担当・開始設定を読み直し、変わっていれば送らない（Cancelled）。
+- 画面（PR-2）では範囲の切替とタイムテーブルの列を足す。PR-1 の画面は応答の `partStartScope` を検証するだけで、範囲を変えない（保存でも省略する）。
+
+検査（実施：ローカルのみ）：`Sem.Storage.Checks`（migration）、`Sem.EventAdmin.Checks`（API）、`Sem.Notification.Checks/StartScopeChecks`（配信：担当・遡及・Push／メールの開始設定・曲ごとの指定の無視・曲単位へ戻す・再保存）、通知タブの専用ブラウザー検査。未実施：実Push・実メール・実機・人の受入。

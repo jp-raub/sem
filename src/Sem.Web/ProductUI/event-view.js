@@ -1187,13 +1187,13 @@ window.SemEventView=(()=>{
  // 許可要求・購読の操作はしない（端末のPush登録はマイアカウント）。送信は版つきで、結果不明は自動で再送せず、読み直して版・値が一致すれば成功とみなす。
  const MN_KINDS=[['Opening','開催通知'],['Preparation','曲準備通知'],['PartStart','曲開始通知']],MN_CH=[['push','Push'],['mail','メール']];
  const mnKeys=()=>MN_CH.flatMap(([c])=>MN_KINDS.map(([k])=>c+k));
- const MN_FULL='changedAt,copiedFromDefaultAt,defaults,mailOpening,mailPartStart,mailPreparation,mode,pushOpening,pushPartStart,pushPreparation,rules,source,version';
+ const MN_FULL='changedAt,copiedFromDefaultAt,defaults,mailOpening,mailPartStart,mailPreparation,mode,partStartScope,pushOpening,pushPartStart,pushPreparation,rules,source,version';
  const MN_DEF='mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation,version';
  const MN_MSG={saved:'このイベントの通知設定を保存しました。',reset:'このイベントの通知設定を、あなたの既定に戻しました。',conflict:'設定は他の操作で更新されています。「開き直す」を押すと、入力中の内容を捨てて最新の状態を表示します。',invalid:'保存できない内容でした。開き直してからお試しください。',failed:'保存できませんでした。時間をおいて再度お試しください。',throttled:'操作が多すぎます。しばらく待ってからお試しください。',unknown:'通信できず、結果を確認できませんでした。もう一度押すと再実行します（同じ版の保存は二重には反映されません）。',legacy:'このイベントは以前からの通知方式のため、ここでは変更できません。'};
  let mn=null,mnOptions=null;
  const mnIso=v=>v===null||typeof v==='string'&&Number.isFinite(Date.parse(v));
  const mnBools=(o,names)=>names.every(k=>typeof o[k]==='boolean');
- function mnValid(v){return !!v&&typeof v==='object'&&v.mode==='event'&&Object.keys(v).sort().join(',')===MN_FULL&&(v.source==='event'||v.source==='default')&&mnBools(v,mnKeys())&&Number.isInteger(v.version)&&v.version>=0&&mnIso(v.copiedFromDefaultAt)&&mnIso(v.changedAt)&&
+ function mnValid(v){return !!v&&typeof v==='object'&&v.mode==='event'&&Object.keys(v).sort().join(',')===MN_FULL&&(v.source==='event'||v.source==='default')&&(v.partStartScope==='PerSong'||v.partStartScope==='All')&&mnBools(v,mnKeys())&&Number.isInteger(v.version)&&v.version>=0&&mnIso(v.copiedFromDefaultAt)&&mnIso(v.changedAt)&&
   !!v.defaults&&typeof v.defaults==='object'&&Object.keys(v.defaults).sort().join(',')===MN_DEF&&mnBools(v.defaults,mnKeys())&&Number.isInteger(v.defaults.version)&&v.defaults.version>=0&&
   !!v.rules&&typeof v.rules==='object'&&Object.keys(v.rules).sort().join(',')==='opening,preparation'&&typeof v.rules.opening==='boolean'&&typeof v.rules.preparation==='boolean'&&(v.source==='event'?v.version>=1:v.version===0);}
  function mnReset(){if(mn){mn.controller?.abort();mn.tab?.remove();mn.pane?.remove();}mn=null;mnOptions=null;}
