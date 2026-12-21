@@ -88,10 +88,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
-            # ビルド1回→3並列（長い順）。EventAdmin（約6分）が最長のため先頭。
+            # ビルド1回→3並列（長い順）。EventAdmin（逐次約6分）は独立した3区画（各約2分）に分けて並列にする。
             scripts/run-dotnet-checks.sh 3 \
-              Sem.EventAdmin.Checks \
               Sem.Push.Checks \
+              Sem.EventAdmin.Checks@notify \
+              Sem.EventAdmin.Checks@admin \
+              Sem.EventAdmin.Checks@core \
               Sem.PrivilegedSetup.Checks \
               Sem.Reception.Checks \
               Sem.HostEmergency.Checks \

@@ -26,55 +26,71 @@ if (args.Length == 1 && args[0] == "--backup-worker") {
     await BackupWorkerChecks.RunAsync();
     Console.WriteLine($"バックアップ自動実行 {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
 }
-await using var h = await Harness.StartAsync();
-await CreateChecks.RunAsync(h);
-await CreateChecks.RunLimitsAsync();
-await OverviewChecks.RunAsync(h);
-await OverviewChecks.RunLimitsAsync();
-await PhaseChecks.RunAsync(h);
-await PhaseChecks.RunLimitsAsync();
-await PresetChecks.RunAsync(h);
-await PresetChecks.RunLimitsAsync();
-await TimetableChecks.RunAsync(h);
-await TimetableChecks.RunLimitsAsync();
-await QuestionChecks.RunAsync(h);
-await QuestionChecks.RunLimitsAsync();
-await AnswerListChecks.RunAsync(h);
-await AnswerListChecks.RunLimitsAsync();
-await ProfileQuestionChecks.RunAsync(h);
-await ProfileQuestionChecks.RunLimitsAsync();
-await AdminAssignChecks.RunAsync(h);
-await AdminAssignChecks.RunLimitsAsync();
-await ProxySubjectChecks.RunAsync(h); // 代理登録 PR②：対象者の検索・現状読取（読み取りのみ）
-await ProxySubjectChecks.RunLimitsAsync();
-await ImportChecks.RunAsync(h);
-await ImportChecks.RunEligibilityAsync(h);
-await ImportChecks.RunApplyAsync(h);
-await ImportChecks.RunLimitsAsync();
-await AuditChecks.RunAsync(h);
-await AuditChecks.RunLimitAsync(h);
-await GlobalAuditChecks.RunAsync(h);
-await PrivateLeakChecks.RunAsync(h);
-await RoleChecks.RunAsync();
-await SiteSettingsChecks.RunAsync();
-await MailTemplateEditChecks.RunAsync(); // メール文面API（T30 ③-3）
-await ThemeChecks.RunAsync();
-await InvitationRequestChecks.RunAsync();
-await InvitationIssueChecks.RunAsync();
-await InvitationRevokeChecks.RunAsync();
-await InvitationLinkChecks.RunAsync();
-await ManualNotificationChecks.RunAsync();
-await ManualPushModeChecks.RunAsync(); // 通知ごとのPush指定・強制送信（pushMode／forceReason）
-await ManualNotificationMailChecks.RunAsync(); // 任意通知のメール送付の受付（T58 PR-3。mail・冪等・Admission・配信行・書く表の限定・巻き戻し）
-await EventPushRuleChecks.RunAsync();
-await ManualPushActivationChecks.RunAsync();
-await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
-await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章・PR5）
-await BackupListChecks.RunAsync(); // 保管一覧の読取（設計書8.2）
-await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショットの一覧・手動取得・差分プレビュー（T57 PR②）
-await EventRollbackReauthChecks.RunAsync(); // ロールバックの再認証のoptions発行と消費（T57 PR③a）
-await EventRollbackChecks.RunAsync(); // ロールバックの実行（T57 PR③c。直前の退避・1トランザクションの置き換え・冪等・巻き戻し・Q30の拒否）
-await BackupWorkerChecks.RunAsync(); // 日次バックアップの自動実行（設計書3・4.4章・PR4）
-await NotificationPreferenceChecks.RunAsync();
-await NotificationSettingsChecks.RunAsync(); // T64-1：通知の既定・イベントごとの設定（遅延コピー・デフォルトに戻す）
-Console.WriteLine($"イベント管理API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");
+// 区画の分割（テスト高速化 手順3）：--part core|admin|notify で1区画だけ実行する。引数なしは全区画を順に実行する（従来どおり）。
+// 区画は互いに独立（各自の一時SQLite・ランダムport）。CIは3区画をプロセス並列で流す。実測の目安：core 約100秒・admin 約100秒・notify 約120秒（全体は約360秒）。
+var part = args.Length == 2 && args[0] == "--part" ? args[1] : args.Length == 0 ? "all" : throw new ArgumentException("--part core|admin|notify");
+if (part is not ("all" or "core" or "admin" or "notify")) throw new ArgumentException("--part core|admin|notify");
+async Task Core()
+{
+    await using var h = await Harness.StartAsync();
+    await CreateChecks.RunAsync(h);
+    await CreateChecks.RunLimitsAsync();
+    await OverviewChecks.RunAsync(h);
+    await OverviewChecks.RunLimitsAsync();
+    await PhaseChecks.RunAsync(h);
+    await PhaseChecks.RunLimitsAsync();
+    await PresetChecks.RunAsync(h);
+    await PresetChecks.RunLimitsAsync();
+    await TimetableChecks.RunAsync(h);
+    await TimetableChecks.RunLimitsAsync();
+    await QuestionChecks.RunAsync(h);
+    await QuestionChecks.RunLimitsAsync();
+    await AnswerListChecks.RunAsync(h);
+    await AnswerListChecks.RunLimitsAsync();
+    await ProfileQuestionChecks.RunAsync(h);
+    await ProfileQuestionChecks.RunLimitsAsync();
+    await AdminAssignChecks.RunAsync(h);
+    await AdminAssignChecks.RunLimitsAsync();
+    await ProxySubjectChecks.RunAsync(h); // 代理登録 PR②：対象者の検索・現状読取（読み取りのみ）
+    await ProxySubjectChecks.RunLimitsAsync();
+    await ImportChecks.RunAsync(h);
+    await ImportChecks.RunEligibilityAsync(h);
+    await ImportChecks.RunApplyAsync(h);
+    await ImportChecks.RunLimitsAsync();
+    await AuditChecks.RunAsync(h);
+    await AuditChecks.RunLimitAsync(h);
+    await GlobalAuditChecks.RunAsync(h);
+    await PrivateLeakChecks.RunAsync(h);
+    await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショットの一覧・手動取得・差分プレビュー（T57 PR②）
+    await EventRollbackReauthChecks.RunAsync(); // ロールバックの再認証のoptions発行と消費（T57 PR③a）
+}
+async Task Admin()
+{
+    await RoleChecks.RunAsync();
+    await SiteSettingsChecks.RunAsync();
+    await MailTemplateEditChecks.RunAsync(); // メール文面API（T30 ③-3）
+    await ThemeChecks.RunAsync();
+    await InvitationRequestChecks.RunAsync();
+    await InvitationIssueChecks.RunAsync();
+    await InvitationRevokeChecks.RunAsync();
+    await InvitationLinkChecks.RunAsync();
+    await BackupWorkerChecks.RunAsync(); // 日次バックアップの自動実行（設計書3・4.4章・PR4）
+    await NotificationPreferenceChecks.RunAsync();
+    await NotificationSettingsChecks.RunAsync(); // T64-1：通知の既定・イベントごとの設定（遅延コピー・デフォルトに戻す）
+}
+async Task Notify()
+{
+    await ManualNotificationChecks.RunAsync();
+    await ManualPushModeChecks.RunAsync(); // 通知ごとのPush指定・強制送信（pushMode／forceReason）
+    await ManualNotificationMailChecks.RunAsync(); // 任意通知のメール送付の受付（T58 PR-3。mail・冪等・Admission・配信行・書く表の限定・巻き戻し）
+    await EventPushRuleChecks.RunAsync();
+    await ManualPushActivationChecks.RunAsync();
+    await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
+    await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章・PR5）
+    await BackupListChecks.RunAsync(); // 保管一覧の読取（設計書8.2）
+    await EventRollbackChecks.RunAsync(); // ロールバックの実行（T57 PR③c。直前の退避・1トランザクションの置き換え・冪等・巻き戻し・Q30の拒否）
+}
+if (part is "all" or "core") await Core();
+if (part is "all" or "admin") await Admin();
+if (part is "all" or "notify") await Notify();
+Console.WriteLine($"イベント管理API{(part == "all" ? "" : "（区画 " + part + "）")} {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）");
