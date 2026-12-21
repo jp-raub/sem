@@ -60,7 +60,8 @@ async function client(n) {
  return { context, page, external, logs, errors, urls };
 }
 const stateOf = page => page.locator('main').getAttribute('data-state');
-async function waitState(page, name) { await page.waitForFunction(n => document.querySelector('main')?.dataset.state === n, name); }
+// 状態の到達を待つ（時間ではなく状態）。「作成する」はDB作成と全migrationの適用を含み、CPUが混む（同じジョブの背景レーン実行中など）と10秒を超えるため、待ちの上限は60秒にする。
+async function waitState(page, name) { await page.waitForFunction(n => document.querySelector('main')?.dataset.state === n, name, { timeout: 60000 }); }
 async function shoot(page, name) {
  if (!shots) return;
  fs.mkdirSync(shots, { recursive: true });
