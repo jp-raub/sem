@@ -225,7 +225,7 @@ check(m.prep.v === '1:00' && m.sh.v === true && m.min.v === '0:30' && m.min.dis 
  check(posts.length === n0 + 1 && m.err.includes('通信できませんでした。') && m.err.includes('保存されたかどうかを確認できません') && m.notice.includes('同じ操作番号・同じ内容で再送します') && m.prep.dis === true && !/保存しました/.test(await toastText()), '通信失敗（サーバーは保存済み）：成功とは表示せず「結果を確認して再送する」を出し、入力は固定');
  check(nOps(EB) === ops0 + 1 && dbState(EB).RowVersion === pb.version + 1, '（前提）サーバーは1回保存している');
  const sentLost = JSON.parse(lostText);
- const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)) + '\n' + window.name + '\n' + document.title; return { op: dom.includes(ids[0]) || rest.includes(ids[0]), part: rest.includes(ids[1]) }; }, [sentLost.operationId, sentLost.partId]);
+ const leak = await page.evaluate(ids => { const dom = document.documentElement.outerHTML, rest = location.href + '\n' + JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v])) + '\n' + window.name + '\n' + document.title; return { op: dom.includes(ids[0]) || rest.includes(ids[0]), part: rest.includes(ids[1]) }; }, [sentLost.operationId, sentLost.partId]);
  check(!leak.op && !leak.part && !logs.some(l => l.includes(sentLost.operationId) || l.includes(sentLost.partId)), '結果不明の間も、操作IDはDOM（属性を含む）・URL・storage・window.name・consoleに残らない。partIdもURL・storage・window.name・consoleに残らない');
  n0 = posts.length; await clearToast();
  const respR = page.waitForResponse(r => r.request().method() === 'POST' && ESTIMATES.test(new URL(r.url()).pathname));
@@ -370,7 +370,7 @@ check(m.prep.v === '1:00' && m.sh.v === true && m.min.v === '0:30' && m.min.dis 
  }
  await page.setViewportSize({ width: 1440, height: 900 }); await sleep(250);
  await openModal('A'); await setF('Prep', '0:50');
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage), n: window.name }));
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]), n: window.name }));
  const dlgHtml = await page.locator('#dialog').evaluate(d => d.outerHTML);
  check(secret.length > 0 && secret.every(x => !dlgHtml.includes(x)) && !/data-operation|data-part|data-point/.test(dlgHtml) && !/progress|estimate|operation|見積/i.test(stored), 'モーダルに氏名・メール・操作ID・partIdの属性を出さず、端末ストレージ・window.nameにも残さない');
  plan.push({ status: 401, body: { error: 'x' } }); n0 = posts.length; await clearToast(); await clickSubmit();

@@ -23,7 +23,7 @@ static class CreateChecks
         return result;
     });
     static string Diff(Dictionary<string, long> a, Dictionary<string, long> b) =>
-        string.Join(",", a.Keys.Where(k => k is not ("AspNetUsers" or "RevokedAuthSessions") && a[k] != b[k]).OrderBy(k => k).Select(k => $"{k}:{b[k] - a[k]:+0;-0}"));
+        string.Join(",", a.Keys.Where(k => k is not ("AspNetUsers" or "RevokedAuthSessions" or "EventNotificationSettings") && a[k] != b[k]).OrderBy(k => k).Select(k => $"{k}:{b[k] - a[k]:+0;-0}"));
 
     static async Task<long> PresetVersion(Harness h) => await h.Db(d => d.PartPresetStates.AsNoTracking().Select(x => x.RowVersion).SingleAsync());
 
@@ -98,6 +98,11 @@ static class CreateChecks
         var id = created.Json().GetProperty("id").GetString()!;
         Check(Guid.TryParse(id, out _), "イベントIDはサーバーが生成したGUID");
         Check(Diff(c0, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,Phases:+2,SessionEvents:+1", "増えた表は SessionEvents／Phases／EventPartDefinitions／Audits だけ");
+        // 通知の既定のコピー（T65）：作成時点で有効・メール確認済みの全員へ、そのイベントの「あなたへの通知」の行を同じ保存で足す（無効・メール未確認の人には作らない）。他のイベントの行は増やさない。
+        var copiedTo = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == id).Select(x => x.UserId).ToListAsync());
+        var eligible = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync());
+        Check(copiedTo.Count > 0 && copiedTo.Order().SequenceEqual(eligible.Order()) && await h.Db(d => d.Set<EventNotificationSetting>().CountAsync()) == copiedTo.Count, "作成時に、有効・メール確認済みの全員分の行を作る（他のイベント・他の人の行は増えない）");
+        Check(await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == id).AllAsync(x => x.Version == 1 && x.CopiedFromDefaultAt == x.ChangedAt && x.PushOpening && x.PushPreparation && !x.PushPartStart && !x.MailOpening && !x.MailPreparation && !x.MailPartStart)), "既定の行がない人には組込みの既定（Push＝開催・曲準備ON／メール＝すべてOFF）、Version 1・コピー時刻＝変更時刻");
         await h.Db(async d =>
         {
             var e = await d.SessionEvents.AsNoTracking().Include(x => x.Phases).SingleAsync(x => x.Id == id);
@@ -272,13 +277,13 @@ static class CreateChecks
         Check((await a.Send(HttpMethod.Put, Create, JsonSerializer.Serialize(Body(v0)))).Code == 405, "PUTは405");
 
         // ---- ロールバック（トリガー注入） -----------------------------------------------------------------------
-        foreach (var (table, trigger) in new[] { ("Audits", "fail_audit"), ("EventPartDefinitions", "fail_part"), ("Phases", "fail_phase") })
+        foreach (var (table, trigger) in new[] { ("Audits", "fail_audit"), ("EventPartDefinitions", "fail_part"), ("Phases", "fail_phase"), ("EventNotificationSettings", "fail_setting") })
         {
             var rb = await Counts(h);
             await h.Db(d => d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {trigger} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
             var rbOp = Guid.NewGuid().ToString();
             var failed = await a.Post(Create, Body(v0, b => { b["operationId"] = rbOp; b["title"] = Sentinel; }));
-            Check(failed.Code == 500 && Diff(rb, await Counts(h)) == "", $"{table}への書込み失敗は500で全表が不変（全体を巻き戻す）");
+            Check(failed.Code == 500 && Diff(rb, await Counts(h)) == "" && rb["EventNotificationSettings"] == (await Counts(h))["EventNotificationSettings"], $"{table}への書込み失敗は500で全表が不変（全体を巻き戻す）");
             Check(!failed.Body.Contains("synthetic-failure") && !failed.Body.Contains(Sentinel), "失敗の応答に例外本文・入力値を出さない");
             await h.Db(d => d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {trigger};"));
             var after = await a.Post(Create, Body(v0, b => { b["operationId"] = rbOp; b["title"] = Sentinel; }));

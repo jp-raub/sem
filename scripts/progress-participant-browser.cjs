@@ -63,6 +63,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: day + 'T12:00:00+09:00', opensAt: opens ? day + 'T' + opens + '+09:00' : null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   if (created.status() !== 200 && created.status() !== 201) throw Error('イベントの用意に失敗 ' + created.status() + ' ' + await created.text());
   const E = (await created.json()).id;
+  run('DELETE FROM EventNotificationSettings WHERE EventId = ?', E); // このスクリプトは「あなたへの通知」タブの検査ではない。旧方式（行なし）にしてタブ列を従来どおりにする
   run('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?', E, ME); // 作成者は担当管理者になるため外す（この検査の参加者表示は、管理者でない利用者のもの。管理者表示は progress-admin-browser.cjs）
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
   const song = (key, t, prep) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: prep, icon: null, parts: [D['Vo']] });
@@ -122,8 +123,8 @@ async function body({ page, context, reference, base, check, database, errors, r
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home', 'ArrowLeft']) { await page.keyboard.press(k); keys.push(await focusKey()); }
  check(keys.join(',') === 'roster,ops:progress,main,ops:progress,ops:progress,main,ops:progress', '矢印キー・Home／End が元のタブと当日進行を巡回する: ' + keys.join(','));
  check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, 'キー操作の後も選択は1つだけ');
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage) }));
- check(!/ops:|progress|当日進行/.test(stored), '選択・応答はメモリだけ（端末ストレージへ書かない）');
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
+ check(!/ops:|progress|当日進行/.test(stored), '選択・応答はメモリだけ（端末ストレージへ書かない。T53で運営タブの選択のキーだけは sessionStorage に記憶する）');
  lap('タブ');
 
  // ---- 2 実サーバー：未開始→記録を進める→終了。表示が投影と一致する ----
@@ -165,15 +166,16 @@ async function body({ page, context, reference, base, check, database, errors, r
 
  // ---- 3 管理者：チェックインの後ろ・参加者投影・モックの模擬要素なし ----
  asAdmin();
+ await page.evaluate(() => sessionStorage.clear()); // タブ列の並びの検査。運営タブの選択の記憶（T53）は別の検査で確かめる
  await reopen(E);
  await page.waitForFunction(() => document.querySelector('[data-participants-reception]') && document.querySelector('[data-ops-tab="messages"]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
- check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:messages:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「参加者への通知」の順（チェックインのタブは無い）: ' + t2.join(','));
+ check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:messages:false:-1,ops:audit:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t2.join(','));
  const keys2 = [];
  await page.locator('[data-event-tab="main"]').focus();
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { await page.keyboard.press(k); keys2.push(await focusKey()); }
- check(keys2.join(',') === 'roster,ops:progress,ops:messages,main,ops:messages,ops:messages,main', '管理者の矢印キー・Home／End が4つのタブを巡回する: ' + keys2.join(','));
+ check(keys2.join(',') === 'roster,ops:progress,ops:messages,ops:audit,ops:messages,ops:audit,main', '管理者の矢印キー・Home／End が5つのタブを巡回する: ' + keys2.join(','));
  await page.locator('[data-event-tab="roster"]').click();
  check((await shown()).join(',') === 'roster', '「参加者」（受付の部分を含む）を選ぶと当日進行は隠れる');
  await page.locator(TAB).click();

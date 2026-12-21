@@ -390,6 +390,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_CANCEL: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: イベントの「あなたへの通知」タブ（新方式のイベントだけに出す・既定の値と出典の表示・保存は版つきで7項目・既定に戻す前に変わる項目を示す・版の競合は入力を残して「開き直す」・結果不明は自動再送せず読み直して一致を確認・行なしは表示だけでは作らない・Web Storageに選択タブ以外を残さない）を実製品ホスト・合成DB・仮想認証器で確認（実Push・実メール・実機・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_EVENT_NOTIFICATIONS: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: 管理者の任意通知UI（イベント詳細の「参加者への通知」タブ：管理者だけに出す・件名80字／本文2000字の入力検査・確認モーダルで宛先人数を示してから送る・二重クリックでPOST1回・結果不明の再送は同じrequestIdで1件だけ・400／401／403／404／409／429／500・通信失敗・形式違いの200・入力を残す・履歴は応答から即時反映し履歴GETは1回・権限を失ったら404を案内・編集mode中は無効・受信箱へ届けるだけでPush・メール・既読・到達を断定しない）を実製品ホスト・合成DB・仮想認証器で確認（受信箱の到達・Push・メール・実機・実volume・公開環境・人の受入は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3

@@ -809,9 +809,9 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 区画の形（固定mockの最終DOM）・並び・0人・未接続の明記
  check(urls.some(u => u.endsWith('/api/ui/events/' + ADEVT + '/admins/editor')), '編集modeで担当管理者の編集用取得（GET .../admins/editor）を使う');
- check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.slice(-3).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定>監査ログ', '区画の並びは イベント設問 → イベント限定管理者設定 → 監査ログ');
+ check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.slice(-2).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定' && await page.locator('.event-layout > div > #audit-section').count() === 0, '区画の並びは イベント設問 → イベント限定管理者設定（監査ログは編集モード内に置かない。T56）');
  check(await page.locator('#admin-section').evaluate(s => [...s.children].map(c => c.tagName + '.' + c.className).join('|')) === 'H2.|DIV.admin-search-area|P.muted tiny' && (await adList()).join() === 'イベント限定管理者は未登録です。', '0人は mock と同じ骨格・文言（イベント限定管理者は未登録です。）');
- check(await page.locator('#admin-section h2').count() === 1 && await page.locator('.event-layout h2', { hasText: '監査ログ' }).count() === 1 && (await adStatus()).includes('監査ログは下の区画で閲覧できます') && (await adStatus()).includes('変更内容の記録は一部のみ接続') && (await adStatus()).includes('ヘッダー画像は未接続') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存'), '監査ログ区画を置き、案内文は閲覧可能・変更内容の記録は未接続と明記し、担当管理者は保存対象と明記');
+ check(await page.locator('#admin-section h2').count() === 1 && await page.locator('#audit-section h2', { hasText: '監査ログ' }).count() === 1 && (await adStatus()).includes('監査ログは「監査」タブで閲覧できます') && (await adStatus()).includes('変更内容の記録は一部のみ接続') && (await adStatus()).includes('ヘッダー画像は未接続') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存'), '監査ログは「監査」タブに置き、案内文は閲覧可能・変更内容の記録は未接続と明記し、担当管理者は保存対象と明記');
  check(await page.locator('#event-admin-email').getAttribute('type') === 'search' && await page.locator('#event-admin-email').getAttribute('placeholder') === '表示名またはメールアドレスで検索' && await page.locator('#add-admin').isDisabled() && await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません'), '検索欄は mock と同じ文言・追加は選ぶまで無効・変更なしなら保存は無効');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('担当管理者') && t.includes('監査ログの閲覧まで接続済み') && t.includes('監査ログの変更内容の記録は一部のみ接続') && !t.includes('担当管理者の割当')), '監査ログの閲覧は接続済み・変更内容の記録は未接続と明記し、担当管理者の割当は接続済みと明記');
 
@@ -985,25 +985,38 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.unroute('**/api/ui/events/*/audit');
  const auFail = () => page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
  await auFail();
- await adEnter(ADEVT); await page.waitForSelector('#audit-retry');
+ await adEnter(ADEVT);
  await page.locator('#event-admin-email').fill('合成');
+ check(await page.locator('[data-ops-tab="audit"]').count() === 1 && await page.locator('#audit-section').isHidden(), '監査は閲覧・編集の運営タブ「監査」に置き、開くまで取得も表示もしない（T56）');
+ // 管理者だけのタブの見分け（T27）：印は製品側の<style>だけで付け、タブの属性・文言は変えない。
+ const adminMark = await page.evaluate(() => ['audit', 'messages', 'backup', 'progress'].map(k => { const b = document.querySelector('[data-ops-tab="' + k + '"]'); return b ? k + ':' + getComputedStyle(b, '::after').content + ':' + b.textContent : k + ':none'; }).join('|'));
+ check(adminMark.includes('audit:"管理":監査') && !/progress:"管理"/.test(adminMark) && (await page.locator('#product-ops-style').count()) === 1, '管理者だけのタブ（監査・参加者への通知・バックアップ）に「管理」の印があり、誰でも使う当日進行には無い。文言は変えない（T27）: ' + adminMark);
+ await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-retry');
  check((await page.locator('#audit-status').textContent()).includes('読み込めませんでした') && await page.locator('#audit-status').getAttribute('role') === 'alert' && await page.locator('#audit-retry').count() === 1 && await page.locator('#add-admin').count() === 1 && await page.locator('#phase-settings #new-phase').count() === 1, '監査ログの取得失敗は区画だけ失敗表示（再試行つき。他の編集区画は使える）');
  await page.unroute('**/api/ui/events/*/audit');
  await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"rows":[],"truncated":false}' }));
  await page.locator('#audit-retry').click(); await page.waitForSelector('#audit-empty');
  check(await page.locator('#audit-empty').textContent() === 'このイベントの操作記録はまだありません。' && await page.locator('#event-admin-email').inputValue() === '合成', '0件は固定文言・再試行しても編集中の入力（担当管理者の検索語）を消さない');
  await page.unroute('**/api/ui/events/*/audit');
+ await page.locator('[data-event-tab="main"]').click();
  await page.locator('#event-admin-email').fill('');
  // 変更内容（Detail。N04の第1段階）：書込みは後続PRなので、合成のDetailを直接入れた行と、Detailのない既存形の行の両方の表示を確かめる
  const AU_DETAIL = '<img src=x onerror="window.__auXss=1">名称を「旧」から「新」へ & <b>太字</b>';
  const auNow = Math.floor(Date.now() / 1000) + 3600;
  sql.prepare('INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES (?, ?, ?, ?, ?, ?)').run('au-detail-1', ME, 'EventOverviewSaved', ADEVT, auNow, AU_DETAIL);
- await adBudget(); await page.goto(base + '/#/events/' + ADEVT); await page.reload(); await ovEnter(ADEVT); await page.waitForSelector('#audit-section .audit-table');
+ await adBudget(); await page.goto(base + '/#/events/' + ADEVT); await page.reload(); await ovEnter(ADEVT); await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
  const auShape = await page.locator('#audit-section').evaluate(sec => ({ kids: [...sec.children].map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), cells: [...sec.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => td.textContent)), scroll: (() => { const e = sec.querySelector('.audit-scroll'), st = getComputedStyle(e); return [e.getAttribute('tabindex'), st.height, st.overflowY, e.getAttribute('aria-label')].join('|'); })(), detail: sec.querySelector('.audit-detail')?.className }));
  const auDb = rows("SELECT Action, EntityId FROM Audits WHERE EntityId = ? OR EntityId LIKE ? ORDER BY At DESC, Id DESC", ADEVT, ADEVT + '/%');
  check(auShape.kids.startsWith('H2.|P.tiny muted|') && auShape.kids.endsWith('DIV.audit-scroll') && auShape.heads === '時刻,操作者,エンティティ,操作内容,詳細' && auShape.scroll === '0|266px|auto|監査ログ。5行分の枠内でスクロール' && auShape.detail === 'audit-detail', '監査ログ区画は固定mockの骨格（h2・.audit-scroll／.audit-table・列見出し・5行分の枠）');
  check(auDb.length >= 2 && auShape.cells.length === Math.min(100, auDb.length) && auShape.cells.every(c => c.length === 5 && c[4].length > 0 && c[4].length <= 1000 && c[0].length > 0) && auShape.cells.filter(c => c[4] === AU_DETAIL).length === 1 && auShape.cells[0][4] === AU_DETAIL && auShape.cells.slice(1).every(c => c[4] === '変更内容は記録していません' || /^(追加|解除)：|^(イベント作成：|プリセット |プロフィール設問 |システムテーマ |サイト既定変更|取込|コメント1件の削除|改名：)|^(概要変更|配色変更|有効フェーズ|モード|カスタム)|^(曲 |進行 |設問 |並べ替え|パートON\/OFF変更|基本設定変更|枠の解除：|観覧申込みの削除：)/.test(c[4])) && auShape.cells.some(c => c[3].startsWith('イベント管理者') && c[2].startsWith('担当管理者：')), '実サーバーの監査行を新しい順に表示する（担当管理者の割当の行・詳細はnullなら固定文言、あれば文字として表示）');
  check(await page.locator('#audit-section .audit-detail img, #audit-section .audit-detail b').count() === 0 && await page.evaluate(() => window.__auXss === undefined) && await page.locator('#audit-section .audit-detail').first().getAttribute('title') === AU_DETAIL, '詳細（Detail）はHTMLとして解釈せず textContent として表示する（img・b要素が生まれず、onerrorも走らない）');
+ // 運営タブの選択の記憶（T53）：選んだ運営タブは再読込みで復元し、イベントのタブを選ぶと記憶を消す。保存するのは選択のキーだけ。
+ await adBudget(); await page.reload(); await page.waitForSelector('[data-ops-tab="audit"][aria-selected="true"]'); await page.waitForSelector('#audit-section .audit-table');
+ check(await page.locator('#audit-section').isVisible() && await page.locator('[data-event-tab][aria-selected="true"]').count() === 0, '運営タブ「監査」の選択は再読込みで復元され、イベントのタブは選択されない（T53）');
+ check(await page.evaluate(() => { const v = JSON.parse(sessionStorage.getItem('sem-event-tabs-v1') || '{}'); return Object.entries(v).filter(([k]) => k.endsWith(':ops')).every(([, x]) => /^[a-z][a-z-]{0,30}$/.test(x) || x === ''); }), '記憶する運営タブの値はキー（英小文字）だけ');
+ await page.locator('[data-event-tab="main"]').click(); await adBudget(); await page.reload(); await page.waitForSelector('[data-event-tab="main"][aria-selected="true"]'); await page.waitForTimeout(400);
+ check(await page.locator('[data-ops-tab="audit"][aria-selected="true"]').count() === 0 && await page.locator('#audit-section').isHidden(), 'イベントのタブを選ぶと運営タブの記憶は消え、再読込みで復元しない（T53）');
+ await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
  sql.prepare('DELETE FROM Audits WHERE Id = ?').run('au-detail-1');
  const auHtml = await page.locator('#audit-section').innerHTML();
  check(!auHtml.includes('example.invalid') && !auHtml.includes('ad-user-') && !auHtml.includes(ME) && !auHtml.includes('@'), '監査ログの表示にメール・利用者IDを出さない');
@@ -1077,13 +1090,13 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await prGo();
  check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'サイトの基本設定|任意通知のPush配信|ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧'), 'サービス管理の区画順はサイトの基本設定→Push配信→ユーザー→プリセット→プロフィールの追加設問→テーマ→招待');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
- check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('まだ接続していません')), '案内文はプリセット接続済み・その他は未接続');
+ check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('他の人のプロフィールの編集は提供しません') && !t.includes('まだ接続していません')), '案内文はプリセット接続済み・他の人のプロフィール編集は「提供しません」（古い「未接続」を残さない）');
 
  // 3) 編集モード：追加・改名・分類変更・↑↓・ドラッグ・削除は下書き（POST 0・DB不変）。未接続区画は無効
  const prBase = dbNames(), prP0 = prPosts(), prV0 = prVersion(), prEv0 = evGuard(), prG1 = prGuard();
  await prEnter();
  check(await page.locator('#begin-site').count() === 0 && await page.locator('#commit-edit').isDisabled() && await prDirty() === '変更はありません' && await page.locator('#add-part-definition').isEnabled(), '編集モードに入ると編集barと追加入口が出て、保存は無効');
- check(await page.locator('#admin-users button:not(.account-name),.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && await page.locator('#admin-users .account-name').evaluateAll(bs => bs.length > 0 && bs.every(b => !b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('未接続') && (await prStatus()).includes('未接続'), '招待台帳とアカウント表のページ送りは無効にし「未接続」を明示（表示名は権限モーダルの入口として有効。WP22 PR②）');
+ check(await page.locator('.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('招待の緊急失効などは招待管理で行います') && (await prStatus()).includes('招待の緊急失効などは招待管理で行います'), '招待台帳のページ送りは無効にし、招待の操作は招待管理へ案内する（アカウント表はユーザー一覧へ移った）');
  await prAdd('PSETアコ', 'Play');
  check((await uiNames()).at(-1) === 'PSETアコ:楽器パート' && await page.locator('#commit-edit').isEnabled() && (await prDirty()).includes('未保存'), '追加は下書きに入り、未保存を表示');
  await prRename('Vo', 'PSET改名', 'Play');

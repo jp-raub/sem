@@ -481,8 +481,8 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check((await R.page.locator('#signed-in-person').textContent()).includes(NAME), '新しいパスキーで通常ログインできる（assertionの署名をIdentityが検証）');
    const session = await R.page.evaluate(async () => (await (await fetch('/api/auth/session', { cache: 'no-store' })).json()));
    check(session.isAdmin === true && session.id === ub_id(after) && await apiStatus(R, '/api/ui/events') === 200, '通常セッションで全体管理者として業務API（合成）に入れる');
-   await R.page.goto(origin + '/#/admin/users');
-   await R.page.waitForSelector('#admin-users table.account-table');
+   await R.page.goto(origin + '/#/admin/accounts');
+   await R.page.waitForSelector('#admin-accounts-slot table.account-table');
    const rowText = await R.page.locator('#admin-users table.account-table').innerText();
    check(rowText.includes(NAME) && rowText.includes('特権'), '全体管理者として #/admin/users（サービス管理）が開け、特権アカウントとして表示される');
    check(await apiStatus(R, '/api/ui/admin/users') === 200, '管理者の読み取り投影（アカウント表）が200');

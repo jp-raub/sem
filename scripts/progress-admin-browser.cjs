@@ -62,6 +62,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: day + 'T' + at + '+09:00', opensAt: opens ? day + 'T' + opens + '+09:00' : null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   if (created.status() !== 200 && created.status() !== 201) throw Error('イベントの用意に失敗 ' + created.status() + ' ' + await created.text());
   const E = (await created.json()).id;
+  run('DELETE FROM EventNotificationSettings WHERE EventId = ?', E); // このスクリプトは「あなたへの通知」タブの検査ではない。旧方式（行なし）にしてタブ列を従来どおりにする
   if (!keepAdmin) run('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?', E, ME); // 作成者は担当管理者になるため、参加者として見る event では外す
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
   const song = (key, t, prep) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: prep, icon: null, parts: [D['Vo']] });
@@ -189,7 +190,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  progressGets.length = 0;
  await openTab(E);
  const t1 = await tabs();
- check(t1.join(',') === 'event:main:false,event:roster:false,ops:progress:true,ops:messages:false', '管理者のタブ列は「概要」「参加者」「当日進行（選択中）」「参加者への通知」の順（チェックインのタブは無い）: ' + t1.join(','));
+ check(t1.join(',') === 'event:main:false,event:roster:false,ops:progress:true,ops:messages:false,ops:audit:false', '管理者のタブ列は「概要」「参加者」「当日進行（選択中）」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t1.join(','));
  let pj = await projection(E);
  check(pj.view === 'manager' && pj.eventDay === true && pj.started === false && pj.current?.phase === 'waiting', '（前提）実サーバーは管理者投影・開催日・未開始');
  let s = await compareAdmin('未開始', pj, sched);
@@ -241,7 +242,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.locator(PANE + ' [data-progress-view="manager"]').click();
  s = await snap();
  check(!s.participant && s.plan.expanded === 'true' && await page.locator(PANE).evaluate(p => p.classList.contains('show-plan')), '「管理者表示」へ戻すと管理者表示（開閉の選択は保つ）');
- const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage) }));
+ const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
  check(!/progress|perspective|参加者表示|管理者表示|show-plan/i.test(stored), '表示切替・開閉の選択は端末ストレージへ書かない');
  await clickPlan(); // 閉じる
  await page.locator(PANE + ' details summary').click();

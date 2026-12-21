@@ -73,6 +73,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
   const editor = await apiGet('/api/ui/event-creation/editor');
   const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   const E = (await created.json()).id;
+  run('DELETE FROM EventNotificationSettings WHERE EventId = ?', E); // このスクリプトは「あなたへの通知」タブの検査ではない。旧方式（行なし）にしてタブ列を従来どおりにする
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
   const song = (key, t) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo']] });
   const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: [song('k0', 'A'), song('k1', 'B')], deleted: [] });
@@ -204,13 +205,15 @@ check(head.h2 === '参加者' && head.scan === 'QRリンクを読み取る' && !
 
  // ---- 5 タブ操作：他のタブと排他・キーボード・状態はメモリだけ ----
  const vis = () => page.evaluate(() => ({ main: !document.querySelector('.event-layout').hidden, roster: !document.querySelector('.roster-panel').hidden, sel: [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => b.getAttribute('aria-selected')).join() }));
- check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: true, sel: 'false,true,false' }), '「参加者」タブを開いている間は、イベントのパネルを隠す（受付の部分は名簿のパネルの中）');
+ check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: true, sel: 'false,true,false,false' }), '「参加者」タブを開いている間は、イベントのパネルを隠す（受付の部分は名簿のパネルの中）');
  await toMain();
- check(JSON.stringify(await vis()) === JSON.stringify({ main: true, roster: false, sel: 'true,false,false' }), 'イベントへ切り替えると名簿のパネル（受付の部分も）を隠す');
+ check(JSON.stringify(await vis()) === JSON.stringify({ main: true, roster: false, sel: 'true,false,false,false' }), 'イベントへ切り替えると名簿のパネル（受付の部分も）を隠す');
  await page.locator(TAB).click(); await page.locator(TAB).focus(); await page.keyboard.press('ArrowRight');
  check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'messages'), '右矢印で「参加者」の次（参加者への通知）へ移る（タブ列に「チェックイン」は無い）');
  await page.keyboard.press('ArrowRight');
- check((await vis()).main && await page.evaluate(() => document.activeElement.dataset.eventTab === 'main'), '右矢印で最後のタブ（参加者への通知）から先頭のタブへ戻る');
+ check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'audit'), '右矢印で「参加者への通知」の次（監査）へ移る');
+ await page.keyboard.press('ArrowRight');
+ check((await vis()).main && await page.evaluate(() => document.activeElement.dataset.eventTab === 'main'), '右矢印で最後のタブ（監査）から先頭のタブへ戻る');
  await page.locator(TAB).click(); await page.waitForTimeout(500); g0 = rxGets.length;
  await toMain(); await page.locator(TAB).click(); await page.waitForTimeout(300);
  check(rxGets.length === g0 && (await vis()).roster, '切り替えを繰り返しても（5秒以内は）受付一覧を取り直さない');

@@ -22,12 +22,26 @@ window.SemEventView=(()=>{
  const preferences='sem-event-tabs-v1';const rosterSort=new Map();
  const valid=v=>v&&['id','siteName','title','icon','location','scheduledDate','descriptionHtml','announcementMessage','phaseKind','phaseName','clockFormat','durationFormat'].every(k=>typeof v[k]==='string')&&['Hidden','View','Custom'].includes(v.phaseKind)&&Number.isFinite(Date.parse(v.scheduledDate))&&['seconds','minutes'].includes(v.clockFormat)&&['units','colon'].includes(v.durationFormat)&&typeof v.canManage==='boolean'&&typeof v.canComment==='boolean'&&typeof v.hasHeader==='boolean'&&Number.isSafeInteger(v.maxPicks)&&Number.isSafeInteger(v.ownPhaseSongs)&&Number.isSafeInteger(v.defaultPrepSeconds)&&v.timetable&&Array.isArray(v.timetable.rows)&&v.timetable.rows.every(r=>['id','kind','title','artist','icon','start','end'].every(k=>typeof r[k]==='string')&&['Opening','Song','Transition'].includes(r.kind)&&Number.isFinite(Date.parse(r.start))&&Number.isFinite(Date.parse(r.end))&&Number.isSafeInteger(r.lengthSeconds))&&Array.isArray(v.definitions)&&v.definitions.every(d=>typeof d.id==='string'&&typeof d.name==='string')&&Array.isArray(v.slots)&&v.slots.every(s=>typeof s.id==='string'&&typeof s.songId==='string'&&typeof s.definitionId==='string'&&(s.displayName===null||typeof s.displayName==='string')&&typeof s.isOwn==='boolean'&&(s.userId===undefined||s.userId===null||typeof s.userId==='string'))&&Array.isArray(v.participants)&&v.participants.every(p=>typeof p.id==='string'&&typeof p.displayName==='string'&&typeof p.spectator==='boolean'&&Array.isArray(p.songs)&&p.songs.every(s=>typeof s.title==='string'&&Array.isArray(s.parts)&&s.parts.every(x=>typeof x==='string')))&&answersValid(v.publicAnswers)&&Array.isArray(v.comments)&&v.comments.every(c=>typeof c.id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(c.id)&&typeof c.displayName==='string'&&typeof c.body==='string'&&typeof c.isOwn==='boolean'&&(c.createdAt===null||Number.isFinite(Date.parse(c.createdAt))))&&(v.managedSpectators===undefined||v.managedSpectators===null||Array.isArray(v.managedSpectators)&&v.managedSpectators.every(m=>m&&typeof m.userId==='string'&&typeof m.registeredAt==='string'));
  function selected(user,id){try{const value=JSON.parse(sessionStorage.getItem(preferences)||'{}')[user+':'+id];return value==='roster'?'roster':'main';}catch{return 'main';}}
- function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value}));}catch{}}
+ // 運営タブ（data-ops-tab）の選択もイベント×本人×ブラウザータブ単位で記憶し、再読込みで復元する（T53）。保存するのは選択のキーだけ。
+ let opsCtx=null;const opsSeen=new WeakSet(),opsRestored=new Set();
+ function opsGet(user,id){try{const v=JSON.parse(sessionStorage.getItem(preferences)||'{}')[user+':'+id+':ops'];return typeof v==='string'&&/^[a-z][a-z-]{0,30}$/.test(v)?v:'';}catch{return '';}}
+ function opsPut(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id+':ops']:value}));}catch{}}
+ // 管理者だけのタブ（参加者への通知・バックアップ・監査）には印を付けて、誰でも使うタブと見分けがつくようにする（T27）。mockのCSSは固定なので、製品側で1回だけ<style>を足す（CSPは style-src 'unsafe-inline' を許可済み）。
+ function opsStyle(){if(document.getElementById('product-ops-style'))return;const st=document.createElement('style');st.id='product-ops-style';st.textContent='.event-tabs[role=tablist]>[role=tab]:is([data-ops-tab=messages],[data-ops-tab=backup],[data-ops-tab=audit]):not([aria-selected=true]){background:var(--soft)}.event-tabs[role=tablist]>[role=tab]:is([data-ops-tab=messages],[data-ops-tab=backup],[data-ops-tab=audit]):after{content:"管理";margin-left:8px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:11px;font-weight:600;color:var(--muted);vertical-align:2px}';document.head.append(st);}
+ function opsTrack(app){
+  const ctx=opsCtx;if(!ctx)return;opsStyle();
+  for(const b of app.querySelectorAll('[data-ops-tab]')){
+   if(opsSeen.has(b))continue;opsSeen.add(b);const k=b.dataset.opsTab;
+   b.addEventListener('click',()=>opsPut(ctx.user,ctx.id,k));
+   const scope=ctx.user+'|'+ctx.id;
+   if(!opsRestored.has(scope+'|'+k)&&opsGet(ctx.user,ctx.id)===k){opsRestored.add(scope+'|'+k);setTimeout(()=>{if(b.isConnected&&b.getAttribute('aria-selected')!=='true')b.click();},0);}}}
+ function remember(user,id,value){try{const previous=JSON.parse(sessionStorage.getItem(preferences)||'{}');sessionStorage.setItem(preferences,JSON.stringify({...previous,[user+':'+id]:value,[user+':'+id+':ops']:''}));}catch{}}
  const duration=(n,style)=>{if(style==='colon')return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;const m=Math.floor(n/60),s=n%60;return s?`${m}分${String(s).padStart(2,'0')}秒`:m>=60?`${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`:`${m}分`;};
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
+  opsCtx={user:userId,id:v.id};
   const snap=enSnap(),cks=ckSnap()||pgSnap()||nxSnap()||bkSnap()||pxSnap();clearTransient();
   if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
-  const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}else rlSync(v,options);
+  const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
   const clock=value=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',...(v.clockFormat==='seconds'?{second:'2-digit'}:{}),hourCycle:'h23'}).format(new Date(value));
   const badge=`<span class="badge ${v.phaseKind==='Hidden'?'hidden':v.phaseKind==='View'?'view':''}">${esc(v.phaseName)}</span>`,encode=encodeURIComponent(v.id),prefix='event-'+encode;
@@ -38,7 +52,7 @@ window.SemEventView=(()=>{
   app.querySelector('.rich-description').innerHTML=v.descriptionHtml;
   // 自分を担当管理者から外した保存の直後だけ、閲覧表示の先頭へ理由を示す（ナビゲーションで消える）。
   if(adLost&&adLost.id===v.id&&!v.canManage){const n=document.createElement('div');n.className='notice';n.id='admin-lost-notice';n.setAttribute('role','status');n.textContent=adLost.text;app.prepend(n);}
-  if(v.canManage){const edit=app.querySelector('#edit-event');if(editingOverview){edit.remove();const bar=document.createElement('div');bar.className='edit-bar';bar.innerHTML='<div><strong>✎ 編集モード</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';app.prepend(bar);const overview=document.createElement('button');overview.id='overview';overview.className='compact';overview.textContent='概要を編集';overview.onclick=()=>openOverview?.(v.id);app.querySelector('.hero').append(overview);app.querySelector('#cancel-edit').onclick=()=>{if(overviewSave.busy)return;overviewScope=null;overviewReset();render(v,options);app.querySelector('#edit-event')?.focus();};app.querySelector('#commit-edit').onclick=()=>overviewCommit(options);app.querySelector('#comment-only').disabled=true;phaseMount(v,options);ttMount(v,options);rlMount(v,options);qsMount(v,options);adMount(v,options);auMount(v,options);overviewPaint();}else edit.onclick=()=>{app.querySelector('[data-event-tab="main"]').click();overviewScope=userId+'|'+v.id;overviewReset();render(v,options);app.querySelector('#overview')?.focus();};}
+  if(v.canManage){const edit=app.querySelector('#edit-event');if(editingOverview){edit.remove();const bar=document.createElement('div');bar.className='edit-bar';bar.innerHTML='<div><strong>✎ 編集モード</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';app.prepend(bar);const overview=document.createElement('button');overview.id='overview';overview.className='compact';overview.textContent='概要を編集';overview.onclick=()=>openOverview?.(v.id);app.querySelector('.hero').append(overview);app.querySelector('#cancel-edit').onclick=()=>{if(overviewSave.busy)return;overviewScope=null;overviewReset();render(v,options);app.querySelector('#edit-event')?.focus();};app.querySelector('#commit-edit').onclick=()=>overviewCommit(options);app.querySelector('#comment-only').disabled=true;phaseMount(v,options);ttMount(v,options);rlMount(v,options);qsMount(v,options);adMount(v,options);overviewPaint();}else edit.onclick=()=>{app.querySelector('[data-event-tab="main"]').click();overviewScope=userId+'|'+v.id;overviewReset();render(v,options);app.querySelector('#overview')?.focus();};}
   bindAnswers(app,v.publicAnswers,esc);enBind(app.querySelector('#entry-panel'),v,options);enBindCells(v,options);rqMount(v,options,editingOverview);
   app.querySelector('#comment-only').onclick=()=>openComment?.(v.id);
   app.querySelectorAll('[data-delete-comment]').forEach(b=>{b.disabled=overviewSave.busy;b.onclick=()=>cdOpen(options,v.id,b.dataset.deleteComment,v.canManage?'comment-deletions':'my-comment-deletions');});
@@ -48,7 +62,7 @@ window.SemEventView=(()=>{
   for(const b of buttons){b.onclick=()=>activate(b.dataset.eventTab,true);b.onkeydown=e=>{const i=buttons.indexOf(b),next=e.key==='ArrowRight'?(i+1)%buttons.length:e.key==='ArrowLeft'?(i+buttons.length-1)%buttons.length:e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;if(next<0)return;e.preventDefault();buttons[next].click();buttons[next].focus();};}activate(selected(userId,v.id),false);
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key,adm=ckAdmin(v);const people=[...(adm?ckPeople(adm,v.participants):v.participants)].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';
    app.querySelector('#roster-content').innerHTML=`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th>${adm?ckHead():''}</tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a>${adm?ckReading(adm,p):''}</td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td>${adm?ckCells(adm,p):''}</tr>`).join('')}</tbody></table></div>${people.length?'':adm&&adm.query?'<p role="status">一致する参加登録者がいません。</p>':'<p role="status">現在の参加者はいません。</p>'}`;app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`[data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}rxRoster=roster;roster();
-  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);pxMount(v,options,editingOverview,cks);pmMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);auMount(v,options);mnMount(v,options);pxMount(v,options,editingOverview,cks);pmMount(v,options,editingOverview,cks);enRefocus(app,snap);enAnnounce(options,snap);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -176,7 +190,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();pxReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();srReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();pxReset();auReset();mnReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();srReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -346,7 +360,7 @@ window.SemEventView=(()=>{
  let overviewDraft=null,overviewBase=null,overviewNote=null;const overviewSave={busy:false,unknown:false};
  // フェーズ設定の状態（WP10 PR②）。phase＝編集用取得の値（base）と下書き（work）。phaseSave＝保存の再送用（結果不明のとき同じoperationId・同じ内容で確認する）。
  let phase=null,phaseOptions=null,phaseModal=null,phaseEpoch=0;const phaseSave={unknown:false,op:null,sig:null};
- function overviewReset(){overviewDraft=null;overviewBase=null;overviewNote=null;overviewSave.unknown=false;phaseReset();ttReset();qsReset();rlReset();adReset();auReset();}
+ function overviewReset(){overviewDraft=null;overviewBase=null;overviewNote=null;overviewSave.unknown=false;phaseReset();ttReset();qsReset();rlReset();adReset();if(au)au.at=0;}
  function resetOverview(){overviewScope=null;adLost=null;overviewReset();closeOverview();}
  function closeOverview(){overviewEpoch++;overviewBase=null;overviewTip?.remove();overviewTip=null;if(document.querySelector('#dialog')?.dataset.overviewEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#overview')?.focus();}}
  window.addEventListener('hashchange',resetOverview);window.addEventListener('pagehide',resetOverview);
@@ -386,7 +400,7 @@ window.SemEventView=(()=>{
   // 最新の取得値と違う項目だけを下書きの差分にする。差分が無ければ下書きは持たない。
   const edits={};for(const k of Object.keys(values))if(values[k]!==overviewBase[k])edits[k]=values[k];
   overviewDraft=Object.keys(edits).length?{scope:overviewScope,base:overviewBase,edits}:null;overviewNote=null;overviewSave.unknown=false;close();overviewPaint();}
- const overviewIdle='「変更を保存」は概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存します（概要→フェーズ→タイムテーブル→設問→登録の解除→担当管理者の順に別の通信で送ります）。監査ログは下の区画で閲覧できます（変更内容の記録は一部のみ接続）。ヘッダー画像は未接続です。';
+ const overviewIdle='「変更を保存」は概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存します（概要→フェーズ→タイムテーブル→設問→登録の解除→担当管理者の順に別の通信で送ります）。監査ログは「監査」タブで閲覧できます（変更内容の記録は一部のみ接続）。ヘッダー画像は未接続です。';
  function overviewPaint(){
   const label=document.querySelector('#dirty-label'),commit=document.querySelector('#commit-edit'),cancel=document.querySelector('#cancel-edit'),status=document.querySelector('#edit-status'),entry=document.querySelector('#overview');
   if(!label||!commit)return;const ov=!!overviewDraft&&overviewDraft.scope===overviewScope,ph=phaseDirty(),tm=ttDirty(),qd=qsDirty(),rd=rlDirty(),ad2=adDirty(),busy=overviewSave.busy,unknown=overviewSave.unknown||phaseSave.unknown||ttSave.unknown||qsSave.unknown||rlSave.unknown||adSave.unknown,names=[ov&&'概要',ph&&'フェーズ',tm&&'タイムテーブル',qd&&'設問',rd&&'登録の解除',ad2&&'担当管理者'].filter(Boolean);
@@ -445,7 +459,7 @@ window.SemEventView=(()=>{
   if(q)qsFetch(q,{keep:true,quiet:true});
   if(r&&tt&&tt.status==='ready')ttFetch(tt,{keep:true,quiet:true}); // 解除で登録済みの枠が空いた。編集用タイムテーブルの登録済み表示も取り直す
   if(a)adFetch(a,{keep:true,quiet:true});
-  if(au)auFetch(au,{keep:true}); // 監査ログは読取専用。保存で増えた行を取り直す（失敗しても表示中の行を残す）
+  if(au&&au.status==='ready')auFetch(au,{keep:true}); // 監査ログは読取専用。保存で増えた行を取り直す（失敗しても表示中の行を残す）
  }
  // ---- フェーズ設定（WP10 PR②）。採用mockのフェーズ設定区画（有効ラジオ・カスタム作成／編集モーダル）の最終DOMだけを使い、保存は製品API（GET/POST .../phases）だけ。
  // 操作はすべてメモリ上の下書きで、確定は編集barの「変更を保存」（概要を先に、次にフェーズ）。mockの「日時で再評価」はデモ時計の機能なので、製品では「自動判定に戻す」（保存後にサーバー時刻で判定）へ置き換える。
@@ -1168,17 +1182,147 @@ window.SemEventView=(()=>{
   if(status===429)return{text:'操作が多すぎます。しばらく待ってからもう一度お試しください。下書きは保持しています。'};
   return{unknown:true,text:'担当管理者を保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
  // 自己解除で管理権限を失った保存の後：編集modeを閉じ、閲覧表示へ戻して理由を示す（最新の状態は再取得で確認する。非公開のイベントは閲覧権限も無いので詳細が表示できない）。
- // ---- イベント監査ログの閲覧（WP14 PR③）。採用mockの「監査ログ」区画（.audit-scroll／.audit-table）の骨格だけを使い、取得は製品API（GET .../audit）だけ。読取専用で、編集中の下書きには触れない。
+ // ---- あなたへの通知（T65 PR-4）。イベント詳細の運営タブ（mockの data-ops-tab 規約と同じDOM）へ「あなたへの通知」タブを足し、GET／POST /api/ui/events/{id}/notification-settings（と /reset）だけへ接続する。 ----
+ // 出す条件：GETが200で mode=event（新方式のイベント）のときだけ。従来のイベント（legacy）・404・未接続・失敗ではタブもパネルも出さない。状態はこのクロージャのメモリだけ（Web Storageへ保存しない）。
+ // 許可要求・購読の操作はしない（端末のPush登録はマイアカウント）。送信は版つきで、結果不明は自動で再送せず、読み直して版・値が一致すれば成功とみなす。
+ const MN_KINDS=[['Opening','開催通知'],['Preparation','曲準備通知'],['PartStart','曲開始通知']],MN_CH=[['push','Push'],['mail','メール']];
+ const mnKeys=()=>MN_CH.flatMap(([c])=>MN_KINDS.map(([k])=>c+k));
+ const MN_FULL='changedAt,copiedFromDefaultAt,defaults,mailOpening,mailPartStart,mailPreparation,mode,pushOpening,pushPartStart,pushPreparation,rules,source,version';
+ const MN_DEF='mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation,version';
+ const MN_MSG={saved:'このイベントの通知設定を保存しました。',reset:'このイベントの通知設定を、あなたの既定に戻しました。',conflict:'設定は他の操作で更新されています。「開き直す」を押すと、入力中の内容を捨てて最新の状態を表示します。',invalid:'保存できない内容でした。開き直してからお試しください。',failed:'保存できませんでした。時間をおいて再度お試しください。',throttled:'操作が多すぎます。しばらく待ってからお試しください。',unknown:'通信できず、結果を確認できませんでした。もう一度押すと再実行します（同じ版の保存は二重には反映されません）。',legacy:'このイベントは以前からの通知方式のため、ここでは変更できません。'};
+ let mn=null,mnOptions=null;
+ const mnIso=v=>v===null||typeof v==='string'&&Number.isFinite(Date.parse(v));
+ const mnBools=(o,names)=>names.every(k=>typeof o[k]==='boolean');
+ function mnValid(v){return !!v&&typeof v==='object'&&v.mode==='event'&&Object.keys(v).sort().join(',')===MN_FULL&&(v.source==='event'||v.source==='default')&&mnBools(v,mnKeys())&&Number.isInteger(v.version)&&v.version>=0&&mnIso(v.copiedFromDefaultAt)&&mnIso(v.changedAt)&&
+  !!v.defaults&&typeof v.defaults==='object'&&Object.keys(v.defaults).sort().join(',')===MN_DEF&&mnBools(v.defaults,mnKeys())&&Number.isInteger(v.defaults.version)&&v.defaults.version>=0&&
+  !!v.rules&&typeof v.rules==='object'&&Object.keys(v.rules).sort().join(',')==='opening,preparation'&&typeof v.rules.opening==='boolean'&&typeof v.rules.preparation==='boolean'&&(v.source==='event'?v.version>=1:v.version===0);}
+ function mnReset(){if(mn){mn.controller?.abort();mn.tab?.remove();mn.pane?.remove();}mn=null;mnOptions=null;}
+ const mnDirty=s=>mnKeys().some(k=>s.draft[k]!==s.data[k]);
+ const mnIsDefault=s=>s.data.source==='default'||mnKeys().every(k=>s.data[k]===s.data.defaults[k]);
+ function mnMount(v,options){
+  mnOptions=options;
+  const key=options.userId+'|'+v.id;
+  if(!mn||mn.key!==key){mnReset();mnOptions=options;mn={key,eventId:v.id,status:'loading',data:null,draft:null,busy:false,msg:'',conflict:false,confirm:false,controller:null,active:false,tab:null,pane:null};mnLoad();return;}
+  if(mn.status!=='ready')return;
+  mnEnsure();mnShow(mn.active);mnPaint();}
+ function mnEnsure(){
+  const c=mn,app=mnOptions.app,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!nav||!layout)return false;
+  if(c.tab?.isConnected&&c.pane?.isConnected)return true;
+  const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
+  const tab=el('button',{type:'button',role:'tab','data-ops-tab':'my-notifications',id:prefix+'-my-notifications-tab','aria-controls':prefix+'-my-notifications-panel','aria-selected':'false'},'あなたへの通知');tab.tabIndex=-1;
+  const pane=el('section',{class:'panel operations-pane','data-ops-pane':'my-notifications',id:prefix+'-my-notifications-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
+  const roster=nav.querySelector('[data-event-tab="roster"]');nav.insertBefore(tab,roster?roster.nextSibling:nav.firstChild);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
+  for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(mn===c&&c.active)mnShow(false);});
+  tab.onclick=()=>mnShow(true);
+  opsKeys(app);return true;}
+ function mnShow(on){
+  const c=mn;if(!c||!c.tab)return;
+  if(on)opsDeactivate(mnOptions.app,c.tab);
+  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
+ // 取得。新方式（mode=event）だけタブを出す。失敗・legacy・404はタブなし（イベントを開き直すまで取り直さない）。
+ async function mnFetch(signal){
+  try{const r=await fetch('/api/ui/events/'+encodeURIComponent(mn.eventId)+'/notification-settings',{cache:'no-store',credentials:'same-origin',signal});
+   if(r.status!==200)return{status:r.status};
+   const t=await r.text();if(t.length>8192)return{status:0};const j=JSON.parse(t);
+   if(j&&j.mode==='legacy'&&Object.keys(j).length===1)return{status:200,legacy:true};
+   return mnValid(j)?{status:200,json:j}:{status:0};
+  }catch{return{status:0};}}
+ async function mnLoad(){
+  const c=mn;c.controller?.abort();const ctl=c.controller=new AbortController(),live=()=>mn===c&&c.controller===ctl;
+  const r=await mnFetch(ctl.signal);if(!live())return;
+  if(r.status===401){mnOptions?.unauthorized?.();return;}
+  if(r.status!==200||r.legacy){c.status='hidden';return;}
+  c.data=r.json;c.draft=Object.fromEntries(mnKeys().map(k=>[k,r.json[k]]));c.status='ready';c.msg='';c.conflict=false;c.confirm=false;
+  if(mnEnsure()){mnShow(c.active);mnPaint();opsKeys(mnOptions.app);}}
+ function mnSourceText(s,dateText,esc){
+  const d=s.data;
+  if(d.source==='default')return 'いまは、あなたの既定に従っています（このイベント用にはまだ保存していません）。';
+  const copied=d.copiedFromDefaultAt?esc(dateText(d.copiedFromDefaultAt)):null;
+  return copied?`既定からコピー：${copied}（その後、変更${d.changedAt&&d.changedAt!==d.copiedFromDefaultAt?'あり':'なし'}）。`:'このイベント用に保存した設定です。';}
+ function mnInner(){
+  const s=mn,esc=mnOptions.esc,dateText=mnOptions.dateText,d=s.data,off={Opening:!d.rules.opening,Preparation:!d.rules.preparation};
+  const row=([k,label])=>{const note=off[k]?'<small class="muted">このイベントでは管理者が送らない設定です。</small>':k==='PartStart'?'<small class="muted">曲ごとの指定（通知管理）がある曲だけが対象です。</small>':'';
+   return `<tr><th scope="row">${label}${note?'<br>'+note:''}</th>${MN_CH.map(([c,cl])=>`<td><label><input type="checkbox" id="my-${c}-${k}" data-my="${c}${k}"${s.draft[c+k]?' checked':''}${s.busy?' disabled':''} aria-label="${label}を${cl}で受け取る"> ${cl}</label></td>`).join('')}</tr>`;};
+  const diff=mnKeys().filter(k=>s.draft[k]!==d.defaults[k]),names={Opening:'開催',Preparation:'曲準備',PartStart:'曲開始',push:'Push',mail:'メール'};
+  const label=k=>{const c=k.startsWith('push')?'push':'mail',kind=k.slice(c.length);return names[kind]+'の'+names[c];};
+  const confirmText=s.confirm?`<div id="my-reset-confirm" role="group" aria-label="既定に戻す確認"><p>${mnKeys().filter(k=>d[k]!==d.defaults[k]).map(k=>esc(label(k))+'：'+(d.defaults[k]?'オン':'オフ')+'へ').join('、')||'変わる項目はありません'}。</p><button type="button" id="confirm-reset-my">戻す</button> <button type="button" id="cancel-reset-my">やめる</button></div>`:'';
+  void diff;
+  return `<h2>あなたへの通知</h2><p class="tiny muted">このイベントだけの通知の受け取り方です。管理者がそのイベントで送らないと決めた通知は、ここがオンでも届きません。メールはアドレスが確認済みの場合だけ届きます。Pushを受けるには、この端末の登録が別に必要です（<a href="#/account">マイアカウント</a>）。管理者が手で送るお知らせの受け取り設定は<a href="#/notifications/manage">通知管理</a>にあります。</p>`+
+   `<div class="table-wrap"><table class="my-notification-table"><thead><tr><th scope="col">通知</th><th scope="col">Push</th><th scope="col">メール</th></tr></thead><tbody id="my-notifications-body">${MN_KINDS.map(row).join('')}</tbody></table></div>`+
+   `<p id="my-notification-source" class="tiny muted">${mnSourceText(s,dateText,esc)}</p><div class="actions"><button type="button" id="save-my-notifications"${!mnDirty(s)||s.busy?' disabled':''}>変更を保存</button> <button type="button" id="reset-my-notifications"${mnIsDefault(s)||s.busy||s.confirm?' disabled':''}>デフォルトに戻す</button>${s.conflict?' <button type="button" id="reopen-my-notifications">開き直す</button>':''}</div>${confirmText}`+
+   `<p id="my-notification-status" role="status"${s.msg?'':' hidden'}>${s.msg?esc(s.msg):''}</p>`;}
+ function mnPaint(){
+  const s=mn;if(!s||s.status!=='ready'||!s.pane?.isConnected)return;
+  const focus=s.pane.contains(document.activeElement)?document.activeElement.id:'';
+  s.pane.innerHTML=mnInner();
+  s.pane.querySelectorAll('input[data-my]').forEach(i=>i.onchange=()=>{s.draft[i.dataset.my]=i.checked;s.msg='';const save=s.pane.querySelector('#save-my-notifications');if(save)save.disabled=!mnDirty(s);const m=s.pane.querySelector('#my-notification-status');if(m)m.hidden=true;});
+  s.pane.querySelector('#save-my-notifications').onclick=mnSave;
+  s.pane.querySelector('#reset-my-notifications').onclick=()=>{s.confirm=true;s.msg='';mnPaint();s.pane.querySelector('#confirm-reset-my')?.focus();};
+  const cf=s.pane.querySelector('#confirm-reset-my');if(cf){cf.onclick=mnReset2;s.pane.querySelector('#cancel-reset-my').onclick=()=>{s.confirm=false;mnPaint();s.pane.querySelector('#reset-my-notifications')?.focus();};}
+  const ro=s.pane.querySelector('#reopen-my-notifications');if(ro)ro.onclick=()=>{s.status='loading';s.conflict=false;mnLoad();};
+  if(focus&&focus!=='confirm-reset-my')s.pane.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});}
+ async function mnSend(path,body,signal){
+  try{const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};
+   const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':j.token},body:JSON.stringify(body),signal});
+   let json=null;try{const x=await r.text();if(x.length<=8192)json=JSON.parse(x);}catch{json=null;}
+   return{status:r.status,json};
+  }catch{return{status:0};}}
+ // 保存・戻すの共通の結果処理。expect：結果不明のとき、読み直した値が「成功した場合の値」かを確かめる関数。
+ async function mnApply(path,body,done,expect){
+  const c=mn;if(c.busy)return;c.busy=true;c.msg='';c.confirm=false;mnPaint();
+  const ctl=c.controller=new AbortController(),live=()=>mn===c&&c.controller===ctl;
+  const r=await mnSend(path,body,ctl.signal);if(!live())return;
+  const finish=(msg,ok)=>{c.busy=false;c.msg=msg;if(ok){c.data=ok;c.draft=Object.fromEntries(mnKeys().map(k=>[k,ok[k]]));c.conflict=false;}mnPaint();};
+  if(r.status===401){c.busy=false;mnOptions?.unauthorized?.();return;}
+  if(r.status===200&&mnValid(r.json)){finish(done,r.json);return;}
+  if(r.status===409){c.busy=false;c.conflict=r.json?.code==='version';c.msg=r.json?.code==='legacy'?MN_MSG.legacy:MN_MSG.conflict;mnPaint();return;}
+  if(r.status===400){finish(MN_MSG.invalid);return;}
+  if(r.status===429){finish(MN_MSG.throttled);return;}
+  if(r.status===0||r.status===200){
+   // 結果不明：自動で再送せず、読み直して期待どおりなら成功とみなす（失敗扱いにも、成功扱いにもしない）。
+   const chk=await mnFetch(ctl.signal);if(!live())return;
+   if(chk.status===200&&chk.json&&chk.json.version===body.expectedVersion+1&&expect(chk.json)){finish(done,chk.json);return;}
+   if(chk.status===401){c.busy=false;mnOptions?.unauthorized?.();return;}
+   finish(MN_MSG.unknown);return;}
+  finish(MN_MSG.failed);}
+ function mnSave(){
+  const s=mn;if(!s||s.busy||!mnDirty(s))return;
+  const body={expectedVersion:s.data.version};for(const k of mnKeys())body[k]=s.draft[k];
+  mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings',body,MN_MSG.saved,j=>mnKeys().every(k=>j[k]===body[k]));}
+ function mnReset2(){
+  const s=mn;if(!s||s.busy)return;
+  const expectedValues=Object.fromEntries(mnKeys().map(k=>[k,s.data.defaults[k]]));
+  mnApply('/api/ui/events/'+encodeURIComponent(s.eventId)+'/notification-settings/reset',{expectedVersion:s.data.version},MN_MSG.reset,j=>mnKeys().every(k=>j[k]===expectedValues[k]));}
+ // ---- イベント監査ログの閲覧（WP14 PR③）。T56で閲覧モードの運営タブ「監査」へ移設。採用mockの「監査ログ」区画（.audit-scroll／.audit-table）の骨格だけを使い、取得は製品API（GET .../audit）だけ。読取専用で、編集中の下書きには触れない。
+ // 担当管理者・全体管理者（canManage）だけにタブを出し、初めてタブを開いたときに取得する（約60秒を過ぎて開き直したときは表示を残したまま取り直す）。
  // 表示は日時・操作者の現在の表示名・種別と名称・操作名・詳細だけ（メール・内部IDはAPIが返さない）。詳細は nullable の短い要約（N04の第1段階。書込みは後続）で、nullなら固定文言、あれば textContent で表示する。全ての文字は textContent 相当（esc）で表示し、端末ストレージは使わない。
  let au=null,auOptions=null;
+ const AU_TTL=60000;
  const auKeys='rows,truncated',auRowKeys='action,actorDisplayName,at,detail,entityKind,entityLabel',auStrKeys='action,actorDisplayName,at,entityKind,entityLabel';
  const auNoDetail='変更内容は記録していません';
  function auValid(v){return !!v&&typeof v==='object'&&Object.keys(v).sort().join(',')===auKeys&&typeof v.truncated==='boolean'&&Array.isArray(v.rows)&&v.rows.length<=100&&
   v.rows.every(r=>!!r&&typeof r==='object'&&Object.keys(r).sort().join(',')===auRowKeys&&auStrKeys.split(',').every(k=>typeof r[k]==='string'&&r[k].length<=512)&&(r.detail===null||typeof r.detail==='string'&&r.detail.length>=1&&r.detail.length<=1000&&!/[\u0000-\u001f\u007f-\u009f]/.test(r.detail))&&Number.isFinite(Date.parse(r.at)));}
- function auReset(){if(au)au.controller?.abort();au=null;auOptions=null;}
- function auMount(v,options){auOptions=options;const left=document.querySelector('.event-layout > div');if(!left)return;
-  const section=document.createElement('section');section.className='panel';section.id='audit-section';left.append(section);
-  if(!au||au.scope!==overviewScope){const s=au={scope:overviewScope,eventId:v.id,status:'loading',rows:[],truncated:false,error:'',controller:null};auFetch(s);}else auPaint();}
+ function auReset(){if(au){au.controller?.abort();au.tab?.remove();au.pane?.remove();}au=null;auOptions=null;}
+ function auMount(v,options){
+  if(!v.canManage){auReset();return;}
+  const key=options.userId+'|'+v.id;
+  if(!au||au.key!==key){auReset();au={key,eventId:v.id,status:'idle',rows:[],truncated:false,error:'',controller:null,at:0,active:false,tab:null,pane:null};}
+  const c=au;auOptions=options;
+  const app=options.app,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!nav||!layout)return;
+  if(!(c.tab?.isConnected&&c.pane?.isConnected)){
+   const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
+   const tab=el('button',{type:'button',role:'tab','data-ops-tab':'audit',id:prefix+'-audit-tab','aria-controls':prefix+'-audit-panel','aria-selected':'false'},'監査');tab.tabIndex=-1;
+   const pane=el('section',{class:'panel operations-pane','data-ops-pane':'audit',id:prefix+'-audit-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
+   const section=el('section',{id:'audit-section'});pane.append(section);
+   nav.append(tab);([...app.querySelectorAll('.operations-pane')].pop()||layout).after(pane);c.tab=tab;c.pane=pane;
+   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(au===c&&c.active)auShow(false);});
+   opsKeys(app);
+   tab.onclick=()=>{auShow(true);if(c.status==='idle')auFetch(c);else if(c.status==='ready'&&Date.now()-c.at>AU_TTL)auFetch(c,{keep:true});else if(c.status==='error')auFetch(c);};}
+  auShow(c.active);auPaint();}
+ function auShow(on){
+  const c=au;if(!c||!c.tab)return;
+  if(on)opsDeactivate(auOptions.app,c.tab);
+  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
  async function auFetch(s,{keep=false}={}){
   s.controller?.abort();const c=s.controller=new AbortController(),live=()=>au===s&&s.controller===c;
   if(!keep){s.status='loading';auPaint();}
@@ -1188,10 +1332,10 @@ window.SemEventView=(()=>{
    if(!r.ok){fail(r.status===403||r.status===404?'監査ログを表示できません。イベントがないか、閲覧権限がなくなった可能性があります。':'監査ログを読み込めませんでした。');return;}
    const text=await r.text();if(text.length>262144)throw Error('audit');const v=JSON.parse(text);if(!live())return;
    if(!auValid(v)){fail('監査ログの形式が正しくないため表示できません。再読み込みしてください。');return;}
-   s.rows=v.rows;s.truncated=v.truncated;s.status='ready';auPaint();
+   s.rows=v.rows;s.truncated=v.truncated;s.status='ready';s.at=Date.now();auPaint();
   }catch{if(!live())return;fail('監査ログを読み込めませんでした。');}}
  function auInner(){const s=au,esc=auOptions.esc,head='<h2>監査ログ</h2>';
-  if(s.status==='loading')return head+'<p id="audit-status" class="tiny muted" role="status">監査ログを読み込んでいます。</p>';
+  if(s.status==='loading'||s.status==='idle')return head+'<p id="audit-status" class="tiny muted" role="status">監査ログを読み込んでいます。</p>';
   if(s.status==='error')return head+`<p id="audit-status" class="tiny muted" role="alert">${esc(s.error)} <button type="button" id="audit-retry" class="compact">再試行</button></p>`;
   const note='<p class="tiny muted">このイベントの操作を新しい順に最大100件表示します。変更内容は一部の操作だけ記録します（記録のない操作は「変更内容は記録していません」と表示）。 <button type="button" id="audit-reload" class="compact">最新を取得</button></p>';
   if(!s.rows.length)return head+note+'<p id="audit-empty" class="muted tiny">このイベントの操作記録はまだありません。</p>';
@@ -1358,8 +1502,9 @@ window.SemEventView=(()=>{
  // タブ・パネルの共通操作（チェックインのタブと同じ並びの中で、選択は常に1つだけ）。
  function opsDeactivate(app,keep){
   for(const b of app.querySelectorAll('[data-event-tab],[data-ops-tab]')){if(b===keep)continue;b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
-  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;if(bk&&bk.tab!==keep)bk.active=false;}
+  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;if(bk&&bk.tab!==keep)bk.active=false;if(au&&au.tab!==keep)au.active=false;if(mn&&mn.tab!==keep)mn.active=false;}
  function opsKeys(app){
+  opsTrack(app);
   const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
  function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.id==='approve-live-buffer')return{sel:'#approve-live-buffer'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
@@ -2539,8 +2684,8 @@ window.SemEventView=(()=>{
   if(r.status===400){done('操作を受け付けられませんでした。作成していません。画面を再読み込みしてください。','error');return;}
   // 通信失敗・その他の500・形式違いの応答：作成されたかどうかを確認できない。もう一度押すと同じ操作番号で再送する（二重には作られない）。
   c.runNote=(r.status===0?BK_FAIL:r.status===500?'サーバーでエラーが発生しました。':'サーバーの応答を確認できませんでした。')+'バックアップが作成されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には作られません）。';c.runKind='error';bkPaint();}
- window.addEventListener('pagehide',()=>bkReset());
- window.addEventListener('hashchange',()=>{if(bk&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(bk.eventId))bkReset();});
+ window.addEventListener('pagehide',()=>{bkReset();auReset();});
+ window.addEventListener('hashchange',()=>{if(bk&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(bk.eventId))bkReset();if(au&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(au.eventId))auReset();});
  // ---- 代理登録（PR⑥：対象者の検索と現状の表示。docs/ui/PROXY-UI-SEARCH-CONNECTION.ja.md・PROXY-SUBJECT-READ-CONNECTION.ja.md・PROXY-REGISTRATION-DESIGN.ja.md 2章）。 ----
  // 運営タブ「代理登録」は T28 PR28-4 で廃止した（画面はタイムテーブルの「代理で操作」＝下の節。深いリンク・保存済みのタブの値は無く、移行は不要）。ここには対象者・現状・回答の下書き・確認ダイアログ・送信の状態と関数（px）だけが残り、代理で操作のバー（pm）が使う。canManage のときだけ作る。
  // 検索 POST /api/ui/events/{id}/proxy/subjects/search と現状読取 POST /api/ui/events/{id}/proxy/subject は、サーバー側でユーザー別の専用の流量窓を使い、sem-event-read の共有窓を使わない。

@@ -14,7 +14,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const managed=await(await context.request.get(base+'/api/ui/events/managed/notifications')).json();check(managed.selected.canManage&&managed.selected.parts.length===0&&managed.selected.rules.every(r=>!r.configured&&!r.enabled),'担当非公開の参照と空パート・未設定OFF');
  const view=await(await context.request.get(base+'/api/ui/events/view/notifications')).json();check(view.selected.id==='view'&&view.selected.parts.length===0,'参加していない閲覧イベントも参照可能');
  for(const endpoint of['/api/ui/notifications','/api/ui/events/public/notifications']){check((await context.request.get(base+endpoint+'?user=other')).status()===400,'本人設定の対象ユーザー指定を拒否');check((await context.request.post(base+endpoint,{data:{enabled:true}})).status()===405,'通知参照で保存を受け付けない');}
- const writes=[];const watch=r=>{if(new URL(r.url()).origin===base&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method());};context.on('request',watch);
+ const writes=[];const watch=r=>{if(new URL(r.url()).origin===base&&new URL(r.url()).pathname!=='/api/ui/notification-defaults'&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method());};context.on('request',watch);
  // 画面を開く・選択・自動再取得では、ブラウザーAPIを「読む」だけ（WP24 PR④の契約）。許可要求・SW登録・購読の生成は「有効にする」を押したときだけで、この検査では押さない（押す検査は push-browser.cjs）。
  // 購読の取得（getSubscription）はService Workerの登録がある場合に画面へ入った時だけ呼ぶ。この検査の製品ホストにはVAPID鍵も登録もないため、ここでは0のまま。
  await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-event');
@@ -26,6 +26,26 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // 端末の通知（T62 PR-3：通知管理からマイアカウントへ移した）。VAPID鍵のない環境では有効化・解除とも押せず、購読が無いことを未登録と表示する。
  await page.goto(base+'/#/account');await page.waitForSelector('#push-device #enable-push');check(await page.locator('#test-push,#deny-push,#mock-push-state').count()===0&&await page.locator('#enable-push').isDisabled()&&await page.locator('#disable-push').isDisabled(),'マイアカウント：テスト・デモ操作なし、VAPID鍵のない環境では有効化・解除とも押せない');
  await page.waitForFunction(()=>document.querySelector('#push-binding').textContent!=='確認しています');check(await page.locator('#push-binding').textContent()==='未登録'&&(await page.locator('#push-message').textContent()).includes('設定が完了していない'),'マイアカウント：購読が無いことを未登録と表示し（登録済みと推測しない）、設定未完了の案内を出す');
+ // イベントの既定（T64-1の画面。マイアカウントの区画）：表示・保存・409・結果不明。
+ await page.waitForSelector('#def-push-Opening');
+ const defState=()=>page.evaluate(()=>[...document.querySelectorAll('input[data-def]')].map(i=>i.dataset.def+':'+(i.checked?1:0)).join(','));
+
+ check(await defState()==='pushOpening:1,mailOpening:0,pushPreparation:1,mailPreparation:0,pushPartStart:0,mailPartStart:0'&&await page.locator('#save-defaults').isDisabled(),'イベントの既定は既定値（Push＝開催・曲準備ON／曲開始OFF、メール＝すべてOFF）で表示し、変更がなければ保存できない（T64-1）');
+ check((await page.locator('#my-defaults-frame').textContent()).includes('作成済みのイベントには影響しません')&&await page.locator('#my-defaults-frame').evaluate(e=>!e.closest('[hidden]')),'作成済みイベントに影響しない旨と、メールはオプトインの説明を出す');
+ await page.locator('#def-mail-Opening').check();check(await page.locator('#save-defaults').isEnabled(),'変更すると保存できる');
+ await page.route('**/api/ui/notification-defaults',route=>route.request().method()==='POST'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"x","code":"version"}'}):route.continue());
+ await page.locator('#save-defaults').click();await page.waitForSelector('#reload-defaults');
+ check((await page.locator('#defaults-status').textContent()).includes('他の操作で更新されています')&&await page.locator('#def-mail-Opening').isChecked(),'409は下書きを残して「最新を読み込む」を出す');
+ await page.unroute('**/api/ui/notification-defaults');
+ await page.route('**/api/ui/notification-defaults',route=>route.request().method()==='POST'?route.abort():route.continue());
+ await page.locator('#save-defaults').click();await page.waitForFunction(()=>document.querySelector('#defaults-status')?.textContent.includes('結果を確認できませんでした'));
+ check(await page.locator('#def-mail-Opening').isChecked(),'結果不明は下書きを残し、自動では再送しない');
+ await page.unroute('**/api/ui/notification-defaults');
+ await page.locator('#save-defaults').click();await page.waitForFunction(()=>document.querySelector('#defaults-status')?.textContent.includes('保存しました'));
+ const defSaved=await(await context.request.get(base+'/api/ui/notification-defaults')).json();
+ check(defSaved.mailOpening===true&&defSaved.pushOpening===true&&defSaved.version>=1&&Object.keys(defSaved).length===7,'保存した既定をサーバーが返す（鍵は7つだけ）');
+ await page.locator('#def-mail-Opening').uncheck();await page.locator('#save-defaults').click();await page.waitForFunction(()=>document.querySelector('#defaults-status')?.textContent.includes('保存しました')&&!document.querySelector('#def-mail-Opening').checked);
+ check((await(await context.request.get(base+'/api/ui/notification-defaults')).json()).mailOpening===false,'元に戻した既定も保存される');
  await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-event');await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
  check(await page.locator('#app img,#app script').count()===0&&(await page.locator('#notification-selection').textContent()).includes('<img src=x>'),'イベント題名をHTML実行せず文字表示');
  // 端末の区画をマイアカウントへ移したため、固定mockとの2区画の見た目比較は外した（Q60=A）。製品だけの検査（幅・明暗・はみ出し）に置き換える。
