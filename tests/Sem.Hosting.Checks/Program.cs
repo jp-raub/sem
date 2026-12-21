@@ -20,7 +20,10 @@ if(args.Length==2&&args[0]=="--migration-web-host"){Environment.ExitCode=await M
 // 初回設定の画面の集中検査（scripts/first-setup-browser.cjs）用の合成ホスト。通常の検査は走らせない。
 if(args.Length==2&&args[0]=="--first-setup-mail-host"){Environment.ExitCode=await FirstSetupMailHost.RunAsync(args[1],[]);return;}
 var root=Path.Combine(Path.GetTempPath(),"sem-hosting-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+var part=args.Length==2&&args[0]=="--part"?args[1]:null;
+var sw=System.Diagnostics.Stopwatch.StartNew();
 try {
+ if(part is null or "core") {
  var data=Path.Combine(root,"data");var keys=Path.Combine(data,"keys");var backup=Path.Combine(root,"backup");Directory.CreateDirectory(data);Directory.CreateDirectory(keys);Directory.CreateDirectory(backup);
  var dbPath=Path.Combine(data,"synthetic.sqlite");var settings=new ProductSettings(dbPath,backup,new("https://localhost:19876",keys));
  var map=new Dictionary<string,string>{{"SEM_APPLICATION_MODE","authenticated"},{"SEM_AUTH_ORIGIN","https://localhost:19876"},{"SEM_AUTH_DATABASE",dbPath},{"SEM_AUTH_KEYS_DIRECTORY",keys},{"SEM_AUTH_BACKUP_DIRECTORY",backup}};
@@ -126,12 +129,13 @@ try {
   await Rejected(async()=>{using var runtime=await ProductStorage.OpenAsync(settings);},"形式外32件で保全数上限停止");Check(Directory.GetFileSystemEntries(backup,"startup-*").Length==count,"形式外項目は削除も増加もされない");
  }
  Console.WriteLine($"製品配置・保全 {checks}検査: 成功（合成DB／鍵のみ）");
- await InitStorageChecks.RunAsync(); // 運用者コマンド init-storage（新規インストール初期化）
- await BackupRunnerChecks.RunAsync(); // 日次バックアップの作成・検証部品（BackupRunner）
- await MigrationApplierChecks.RunAsync(); // migration自動適用の適用コア（MigrationApplier。設計PR②）
- await FirstSetupChecks.RunAsync(); // 初回設定のWeb化 PR①：起動判定と初期化待ちホスト（作成操作なし）
- await FirstSetupCodeChecks.RunAsync(); // 初回設定のWeb化 PR②：一回限りのコードと限定セッション
- await FirstSetupStorageChecks.RunAsync(); // 初回設定のWeb化 PR③：DB・鍵の作成
- await FirstSetupAdminChecks.RunAsync(); // 初回設定のWeb化 PR④：初期管理者の作成と通常起動への移行
- await FirstSetupMailChecks.RunAsync(); // 初回設定のメール先行 PR②：③のメール設定の保存・確認と、管理者作成での一括有効化
+ }
+ if(part is null||part=="backup"){var t=sw.Elapsed;await InitStorageChecks.RunAsync();Console.Error.WriteLine("  [InitStorageChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 運用者コマンド init-storage（新規インストール初期化）
+ if(part is null||part=="backup"){var t=sw.Elapsed;await BackupRunnerChecks.RunAsync();Console.Error.WriteLine("  [BackupRunnerChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 日次バックアップの作成・検証部品（BackupRunner）
+ if(part is null||part=="migration"){var t=sw.Elapsed;await MigrationApplierChecks.RunAsync();Console.Error.WriteLine("  [MigrationApplierChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // migration自動適用の適用コア（MigrationApplier。設計PR②）
+ if(part is null||part=="core"){var t=sw.Elapsed;await FirstSetupChecks.RunAsync();Console.Error.WriteLine("  [FirstSetupChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 初回設定のWeb化 PR①：起動判定と初期化待ちホスト（作成操作なし）
+ if(part is null||part=="core"){var t=sw.Elapsed;await FirstSetupCodeChecks.RunAsync();Console.Error.WriteLine("  [FirstSetupCodeChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 初回設定のWeb化 PR②：一回限りのコードと限定セッション
+ if(part is null||part=="core"){var t=sw.Elapsed;await FirstSetupStorageChecks.RunAsync();Console.Error.WriteLine("  [FirstSetupStorageChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 初回設定のWeb化 PR③：DB・鍵の作成
+ if(part is null||part=="core"){var t=sw.Elapsed;await FirstSetupAdminChecks.RunAsync();Console.Error.WriteLine("  [FirstSetupAdminChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 初回設定のWeb化 PR④：初期管理者の作成と通常起動への移行
+ if(part is null||part=="core"){var t=sw.Elapsed;await FirstSetupMailChecks.RunAsync();Console.Error.WriteLine("  [FirstSetupMailChecks] "+(sw.Elapsed-t).TotalSeconds.ToString("F0")+"s");} // 初回設定のメール先行 PR②：③のメール設定の保存・確認と、管理者作成での一括有効化
 } finally {SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
