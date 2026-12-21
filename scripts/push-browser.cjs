@@ -356,7 +356,13 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   // 押している間は無効・連打しても1回だけ
   const n0 = sent.length; replies.push({ status: 200, body: { result: 'accepted' } });
   let release; gate = { promise: new Promise(r => { release = r; }) };
-  await activeOther().locator('[data-push-test]').dblclick({ force: true }).catch(() => {});
+  // 直前の一覧の読み直しで行が描き直されると最初のクリックが空振りすることがある（CI負荷時）。送信が始まる（ボタンが無効になる）まで押し直し、その後に連打する。
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await activeOther().locator('[data-push-test]').click({ force: true, timeout: 2000 }).catch(() => {});
+    if (await activeOther().locator('[data-push-test]').isDisabled().catch(() => false)) break;
+    await sleep(200);
+  }
+  await activeOther().locator('[data-push-test]').dblclick({ force: true, timeout: 2000 }).catch(() => {});
   try { check(await activeOther().locator('[data-push-test]').isDisabled(), '送信中はボタンが無効'); } finally { gate = null; release(); }
   await waitRowMsg(activeOther(), '送信を受け付けました');
   check(sent.length === n0 + 1, '連打しても同じ行へは1回だけ送る');
