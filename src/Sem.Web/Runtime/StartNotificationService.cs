@@ -5,7 +5,7 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public enum StartPreferenceStatus { Ok, Unauthorized, NotFound, Failed }
+public enum StartPreferenceStatus { Ok, Unauthorized, NotFound, Failed, ScopeAll }
 
 /// <summary>開始通知の保存結果。<c>Version</c> は行が無い（OFFが既定値のまま）なら 0。</summary>
 public sealed record StartPreferenceResult(StartPreferenceStatus Status, bool Enabled = false, long Version = 0);
@@ -58,6 +58,8 @@ public sealed class StartNotificationService(ApplicationDbContext db, TimeProvid
         var timetable = await NotificationReader.LoadTimetableAsync(db, e, ct);
         if (timetable is null || !timetable.Rows.Any(r => r.Id == partId)) throw new Abort(new(StartPreferenceStatus.NotFound));
 
+        // 範囲「全曲一括」（T66）のイベントでは、曲ごとの指定は選べない（設定の範囲を曲単位へ戻してから）。OFFにする操作だけは通す。
+        if (enabled && await db.Set<EventNotificationSetting>().AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == s.UserId && x.PartStartScope == PartStartScopes.All, ct)) throw new Abort(new(StartPreferenceStatus.ScopeAll));
         var unix = now.ToUnixTimeSeconds();
         for (var attempt = 0; attempt < Attempts; attempt++)
         {

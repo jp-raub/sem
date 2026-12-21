@@ -205,7 +205,7 @@
         "EventMailDelivery"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "dcdc1c07e455c3d8dd1fa2b86ed8a684de79e80c1b518d2f028d0b102d295e43"
+      "outputSha256": "683b5ad76e6d0bb67be63165e2cd0d831c7ea8abda43a0c44ddf379d58cd5e14"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -345,7 +345,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "ea237a3b7e9eca54642aacb3c0056cfd677c3f066f8d168dd7519c4c1705739b"
+      "sha256": "e6a2c44065e89f968bb43edb56ef8afab490ef29d7959870a2c32b497c4f2409"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -850,7 +850,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "c1e5c19ac263b13f540365e6bb4008f961a83f237b5d492bb047332ad29a8300"
+      "sha256": "338f30b73ba38cf46a2861cd411231660d5898a9586986d64cc9eda1551a26e6"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -926,6 +926,16 @@
       "path": "Data/Migrations/20261217203847_AddManualNotificationMail.cs",
       "source": "Data/Migrations/20261217203847_AddManualNotificationMail.cs",
       "sha256": "b020e4a803a32579a6dab7e8f44d794ec66bbd4852271a006e4b68c7b1f97dd1"
+    },
+    {
+      "path": "Data/Migrations/20261221004104_AddPartStartScope.Designer.cs",
+      "source": "Data/Migrations/20261221004104_AddPartStartScope.Designer.cs",
+      "sha256": "d592f8c515ab324563deafa34e4f36cccf549e5ce2128f54739779d6da29f2bd"
+    },
+    {
+      "path": "Data/Migrations/20261221004104_AddPartStartScope.cs",
+      "source": "Data/Migrations/20261221004104_AddPartStartScope.cs",
+      "sha256": "d1467b5f8b9d8481a684da0d58d1e0d978afe6b7a195e47d041c2f2a0296f5b9"
     }
   ],
   "migrationIds": [
@@ -984,7 +994,8 @@
     "20261216183809_AddEventRollbackOperations",
     "20261216214051_AddEventRollbackMails",
     "20261217101735_AddMailTemplates",
-    "20261217203847_AddManualNotificationMail"
+    "20261217203847_AddManualNotificationMail",
+    "20261221004104_AddPartStartScope"
   ],
   "postBaselineChanges": [
     {
@@ -1154,6 +1165,20 @@
       ],
       "changedModelFiles": [
         "Models/Core/ManualNotifications.cs",
+        "Models/Core/PartStartPreferences.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261221004104_AddPartStartScope",
+      "reason": "曲の開始通知の範囲（T66 PR-1・docs/runtime/NOTIFICATION-PART-START-DESIGN.ja.md）。EventNotificationSettings に列3つを足す。既存の行は PerSong（従来どおり曲ごとの指定だけ）のまま。CHECK の追加のため SQLite では同表の作り直しになる。区分は manual。既存の表の他の列・行・値は変更しない",
+      "added": [
+        "列 EventNotificationSettings.PartStartScope（TEXT・NOT NULL・既定 PerSong。PerSong／All）",
+        "列 EventNotificationSettings.PartStartScopeArmedAt（INTEGER・NULL可。All にした時刻）と PartStartScopeArmedProgressVersion（INTEGER・NULL可。そのときの進行の版）",
+        "CHECK CK_EventNotificationSetting_PartStartScope（PerSong は Armed 2列が NULL、All は ArmedAt>0 かつ ArmedProgressVersion>=0）"
+      ],
+      "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",
         "Data/ApplicationDbContext.cs"
       ],

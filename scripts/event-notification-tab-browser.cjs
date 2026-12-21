@@ -54,6 +54,7 @@ async function body({ page, context, base, check, database, errors }) {
  check(/既定からコピー/.test(await page.locator('#my-notification-source').textContent()), '既定からコピーした旨を表示');
  check(await page.locator('#save-my-notifications').isDisabled() && await page.locator('#reset-my-notifications').isDisabled(), '変更なし・既定どおりなら保存と「デフォルトに戻す」は押せない');
 
+ check((await apiGet('/api/ui/events/' + E1 + '/notification-settings')).partStartScope === 'PerSong', '応答に曲の開始通知の範囲（既定は曲単位）を含む。画面は範囲を変えず、保存でも省略する（PR-2で画面を足す）');
  // ---- 保存 ----
  await page.locator('#my-mail-Opening').check();
  check(await page.locator('#save-my-notifications').isEnabled(), '変更すると保存が押せる');
@@ -62,7 +63,7 @@ async function body({ page, context, base, check, database, errors }) {
  const r1 = row(E1);
  check(r1.MailOpening === 1 && r1.Version === 2, '保存: DBのメール開催がオン・版が+1');
  const p1 = JSON.parse(posts[posts.length - 1].data);
- check(Object.keys(p1).sort().join(',') === 'expectedVersion,mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation' && p1.expectedVersion === 1 && p1.mailOpening === true, '保存のPOSTは7項目（版＋6つの真偽）');
+ check(Object.keys(p1).sort().join(',') === 'expectedVersion,mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation' && !('partStartScope' in p1) && p1.expectedVersion === 1 && p1.mailOpening === true, '保存のPOSTは7項目（版＋6つの真偽）');
  check(await page.locator('#reset-my-notifications').isEnabled(), '既定と違えば「デフォルトに戻す」が押せる');
 
  // ---- 既定に戻す（確認つき） ----

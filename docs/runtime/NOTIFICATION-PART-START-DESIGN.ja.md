@@ -1,6 +1,6 @@
 # 曲の開始通知：「全曲一括」と「曲単位」（T66 設計）
 
-状態：**設計（実装前）**。根拠：[NOTIFICATION-EVENT-TAB-DESIGN.ja.md](NOTIFICATION-EVENT-TAB-DESIGN.ja.md) 4.3・付録A（Q40=B と補足）、[NOTIFICATION-CHANNELS-DESIGN.ja.md](NOTIFICATION-CHANNELS-DESIGN.ja.md)。実施：コードとdocsの読み取りだけ。実機・実配信は未確認。
+状態：**設計。実装は PR-1（保存と配信。migration `AddPartStartScope`）まで済み、画面は PR-2**。根拠：[NOTIFICATION-EVENT-TAB-DESIGN.ja.md](NOTIFICATION-EVENT-TAB-DESIGN.ja.md) 4.3・付録A（Q40=B と補足）、[NOTIFICATION-CHANNELS-DESIGN.ja.md](NOTIFICATION-CHANNELS-DESIGN.ja.md)。実施：コードとdocsの読み取りだけ。実機・実配信は未確認。
 
 ## 1. 現状【事実】
 

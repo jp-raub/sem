@@ -370,6 +370,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<EventNotificationSetting>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventNotificationSetting>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<EventNotificationSetting>().Property(x=>x.PartStartScope).HasMaxLength(8).HasDefaultValue("PerSong");
         b.Entity<EventNotificationSetting>().Property(x=>x.Version).IsConcurrencyToken();
         b.Entity<EventNotificationSetting>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventNotificationSetting>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
@@ -377,6 +378,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_EventNotificationSetting_Version","\"Version\">0");
             t.HasCheckConstraint("CK_EventNotificationSetting_Flags","\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
             t.HasCheckConstraint("CK_EventNotificationSetting_Copied","\"CopiedFromDefaultAt\" IS NULL OR \"CopiedFromDefaultAt\">0");
+            t.HasCheckConstraint("CK_EventNotificationSetting_PartStartScope","(\"PartStartScope\"='PerSong' AND \"PartStartScopeArmedAt\" IS NULL AND \"PartStartScopeArmedProgressVersion\" IS NULL) OR (\"PartStartScope\"='All' AND \"PartStartScopeArmedAt\" IS NOT NULL AND \"PartStartScopeArmedAt\">0 AND \"PartStartScopeArmedProgressVersion\" IS NOT NULL AND \"PartStartScopeArmedProgressVersion\">=0)");
         });
         b.Entity<NotificationScheduleState>().HasKey(x=>x.EventId);
         b.Entity<NotificationScheduleState>().Property(x=>x.Version).IsConcurrencyToken();
