@@ -4,7 +4,7 @@ using Sem.Authentication;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public sealed record EventAuditRow(string At, string ActorDisplayName, string EntityKind, string EntityLabel, string Action, string? Detail);
+public sealed record EventAuditRow(string At, string ActorDisplayName, string EntityKind, string EntityLabel, string Action, string? Detail, string Category);
 public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditRow[]? Rows = null, bool Truncated = false);
 
 /// <summary>
@@ -84,6 +84,32 @@ public static class EventAuditReader
     };
 
     public static string ActionLabel(string action) => ActionLabels.GetValueOrDefault(action, OtherAction);
+
+    // 画面の絞り込み用の分類（T56 PR-2）。固定語の7つだけ。ActionLabels に無い操作・未知の操作は「その他」。
+    public const string CategorySettings = "設定の変更", CategoryEntry = "参加登録・回答", CategoryView = "閲覧", CategoryDay = "受付・当日進行", CategoryNotify = "通知", CategoryBackup = "バックアップ・ロールバック", CategoryOther = "その他";
+    public static readonly string[] Categories = [CategorySettings, CategoryEntry, CategoryView, CategoryDay, CategoryNotify, CategoryBackup, CategoryOther];
+    static readonly Dictionary<string, string> ActionCategories = new(StringComparer.Ordinal)
+    {
+        [EventCreationService.AuditAction] = CategorySettings, [EventOverviewEditService.AuditAction] = CategorySettings, [EventSelfReleaseSettingService.AuditAction] = CategorySettings,
+        [EventTimetableEditService.SettingsAction] = CategorySettings, [EventTimetableEditService.AddedAction] = CategorySettings, [EventTimetableEditService.EditedAction] = CategorySettings,
+        [EventTimetableEditService.MovedAction] = CategorySettings, [EventTimetableEditService.DeletedAction] = CategorySettings, [EventTimetableEditService.PartsAction] = CategorySettings,
+        [EventTimetableEditService.ImportedAction] = CategorySettings, [EventPhaseEditService.ActivatedAction] = CategorySettings, [EventPhaseEditService.EditedAction] = CategorySettings,
+        [EventPhaseEditService.DeletedAction] = CategorySettings, [EventPhaseEditService.AutoAction] = CategorySettings, [EventQuestionEditService.UpdatedAction] = CategorySettings,
+        [EventQuestionEditService.EnabledAction] = CategorySettings, [EventQuestionEditService.MovedAction] = CategorySettings, [EventQuestionEditService.DeletedAction] = CategorySettings,
+        [EventQuestionEditService.VisibilityAction] = CategorySettings, [EventQuestionEditService.BodyVisibilityAction] = CategorySettings,
+        [EventAdminAssignService.GrantedAction] = CategorySettings, [EventAdminAssignService.RevokedAction] = CategorySettings,
+        [EventAnswerListService.ViewedAction] = CategoryView, [ProxySubjectService.ViewedAction] = CategoryView,
+        [EventReleaseService.ReleasedAction] = CategoryEntry, [EventReleaseService.RemovedAction] = CategoryEntry,
+        [EventEntryService.RegisteredAction] = CategoryEntry, [EventEntryService.ConvertedAction] = CategoryEntry, [EventEntryService.ProxyRegisteredAction] = CategoryEntry,
+        [EventEntryService.ProxyConvertedAction] = CategoryEntry, [EventEntryService.ProxyAnswersAction] = CategoryEntry, [EventEntryService.AnswersAction] = CategoryEntry,
+        [EventEntryService.CommentAction] = CategoryEntry, [EventEntryService.CommentDeletedAction] = CategoryEntry, [EventEntryService.CommentOwnDeletedAction] = CategoryEntry,
+        [EventEntryService.SpectatorAction] = CategoryEntry,
+        [CheckinQrService.IssuedAction] = CategoryDay, [CheckinReadService.ReadAction] = CategoryDay, [ReceptionCompleteService.CompletedAction] = CategoryDay, [ReceptionCancelService.CancelledAction] = CategoryDay,
+        [ProgressRecordService.RecordedAction] = CategoryDay, [ProgressEstimateService.SavedAction] = CategoryDay, [ProgressShorteningService.ApprovedAction] = CategoryDay,
+        [ManualNotificationService.SentAction] = CategoryNotify, [EventPushRuleService.EnabledAction] = CategoryNotify, [EventPushRuleService.DisabledAction] = CategoryNotify,
+        [EventSnapshotService.TakenAction] = CategoryBackup, [EventSnapshotService.RolledBackAction] = CategoryBackup,
+    };
+    public static string ActionCategory(string action) => ActionCategories.GetValueOrDefault(action, CategoryOther);
 
     static string At(long seconds)
     {
@@ -166,7 +192,7 @@ public static class EventAuditReader
                 return ("その他", DeletedLabel);
             }
 
-            var rows = found.Select(f => { var (kind, label) = Entity(f.EntityId); return new EventAuditRow(At(f.At), Person(f.ActorId), kind, label, ActionLabel(f.Action), CleanDetail(f.Detail)); }).ToArray();
+            var rows = found.Select(f => { var (kind, label) = Entity(f.EntityId); return new EventAuditRow(At(f.At), Person(f.ActorId), kind, label, ActionLabel(f.Action), CleanDetail(f.Detail), ActionCategory(f.Action)); }).ToArray();
             await snapshot.CommitAsync(ct);
             return new(EventAdminAssignStatus.Ok, rows, truncated);
         }
@@ -202,7 +228,7 @@ public static class EventAuditEndpoints
             case EventAdminAssignStatus.Ok:
                 await c.Response.WriteAsJsonAsync(new
                 {
-                    rows = r.Rows!.Select(x => new { at = x.At, actorDisplayName = x.ActorDisplayName, entityKind = x.EntityKind, entityLabel = x.EntityLabel, action = x.Action, detail = x.Detail }),
+                    rows = r.Rows!.Select(x => new { at = x.At, actorDisplayName = x.ActorDisplayName, entityKind = x.EntityKind, entityLabel = x.EntityLabel, action = x.Action, detail = x.Detail, category = x.Category }),
                     truncated = r.Truncated
                 }, c.RequestAborted);
                 break;
