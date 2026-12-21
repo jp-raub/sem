@@ -27,6 +27,7 @@ public static class MailTemplateRenderer
         if (bodyTemplate.Length is 0 or > BodyTemplateMax) errors.Add("body-length");
         if (bodyTemplate.Any(c => (char.IsControl(c) && c is not ('\n' or '\r' or '\t')) || c is '\u2028' or '\u2029')) errors.Add("body-control-char");
         var found = new HashSet<string>(StringComparer.Ordinal);
+        var uses = new Dictionary<string, int>(StringComparer.Ordinal);
         var count = 0;
         foreach (var (text, isSubject) in new[] { (subjectTemplate, true), (bodyTemplate, false) })
         {
@@ -37,8 +38,10 @@ public static class MailTemplateRenderer
                 if (!def.Items.TryGetValue(n, out var item)) { errors.Add("unknown-placeholder"); continue; }
                 if (isSubject && !item.SubjectOk) errors.Add("placeholder-not-allowed-in-subject");
                 found.Add(n);
+                uses[n] = uses.GetValueOrDefault(n) + 1;
             }
         }
+        foreach (var (name, item) in def.Items) if (item.MaxUses > 0 && uses.GetValueOrDefault(name) > item.MaxUses) errors.Add("too-many-uses");
         if (count > PlaceholderMax) errors.Add("too-many-placeholders");
         foreach (var (name, item) in def.Items) if (item.Required && !found.Contains(name)) errors.Add("missing-required");
         return errors.Distinct(StringComparer.Ordinal).ToArray();
@@ -64,7 +67,7 @@ public static class MailTemplateRenderer
         var subject = Expand(subjectTemplate, clean);
         var body = Expand(bodyTemplate.Replace("\r\n", "\n").Replace('\r', '\n'), clean);
         if (body.Length > 0 && !body.EndsWith('\n')) body += "\n";
-        body += def.FixedTrailer; // 安全の一文（編集不可）
+        body += Expand(def.FixedTrailer, clean); // 安全の一文（編集不可）。有効期間などシステムが入れる値だけを差し込める
         var after = new List<string>();
         if (subject.Length is 0 or > SubjectMax || subject.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) after.Add("subject-result-invalid");
         if (body.Length > BodyMax) after.Add("body-result-too-long");
@@ -121,10 +124,10 @@ public static class MailTemplateRenderer
 }
 
 /// <summary>差し込み項目1つの定義。<c>Block</c>＝省略可能な複数行の部分（コード側が改行込みで返す。空なら空文字）。</summary>
-public sealed record MailTemplateItem(bool SubjectOk, bool Required, bool Block = false);
+public sealed record MailTemplateItem(bool SubjectOk, bool Required, bool Block = false, int MaxUses = 0);
 
 /// <summary>メール種類の定義。<c>Editable=false</c> は編集不可（コード固定の文言のまま。テンプレート機構を通さない）。<c>FixedTrailer</c>＝必須かつ文言変更不可の固定部品（安全の一文＋送信専用の案内）。</summary>
-public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html, IReadOnlyDictionary<string, MailTemplateItem> Items, string DefaultSubject, string DefaultBody, string FixedTrailer);
+public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html, IReadOnlyDictionary<string, MailTemplateItem> Items, string DefaultSubject, string DefaultBody, string FixedTrailer, bool RequiresReauth = false);
 
 /// <summary>メール種類の定義表（業務通知8種＋認証まわりのリンクなし6種。設計書の分類の編集不可5種は編集不可として明示）。リンクつき4種は再認証つきの次段で追加する。</summary>
 public static class MailTemplateCatalog
@@ -136,6 +139,15 @@ public static class MailTemplateCatalog
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
         EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed";
 
+    /// <summary>認証まわりのリンクつき4種（T30 ⑤ 段階B）。文面の編集には再認証を要する（Q33=A）。<see cref="ReauthEditingEnabled"/> が false の間は、送信側が既定文面で使うだけで、編集画面・APIには出さず、保存された行も無視する。</summary>
+    public const string JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link";
+
+    /// <summary>リンクつき4種を編集できるか。再認証つきの保存API（段階B の次のPR）が入るまで false。</summary>
+    public const bool ReauthEditingEnabled = false;
+
+    /// <summary>画面・APIで編集できる種類か（編集可能で、再認証を要する種類は再認証つきの保存が入ってから）。</summary>
+    public static bool UserEditable(MailTemplateDefinition? d) => d is { Editable: true } && (!d.RequiresReauth || ReauthEditingEnabled);
+
     /// <summary>編集不可の5種（設計書2章。メール送信設定が未完・DBが空・ホスト運用者のCLIから送るため、DBのテンプレートに依存しない）。</summary>
     public static readonly IReadOnlyList<string> NonEditableKinds = ["setup.guide", "recovery.emergency", "setup.mailprobe", "mailsettings.verify", "mailsettings.verify.setup"];
 
@@ -145,6 +157,7 @@ public static class MailTemplateCatalog
 
     static MailTemplateItem Line(bool subjectOk = false, bool required = false) => new(subjectOk, required);
     static MailTemplateItem Block() => new(false, false, true);
+    static MailTemplateItem LinkItem() => new(false, true, false, MaxUses: 2); // 本文に1〜2回必須・件名には入れられない
 
     static Dictionary<string, MailTemplateItem> Common() => new(StringComparer.Ordinal) { ["service_name"] = Line(subjectOk: true), ["signature"] = Block() };
 
@@ -153,6 +166,10 @@ public static class MailTemplateCatalog
         foreach (var (k, v) in Common()) extra.TryAdd(k, v);
         return new MailTemplateDefinition(id, true, false, extra, subject, body + "{{signature}}", trailer); // 署名は既定では空（出力は現行と同じ）。あれば本文の末尾（安全の一文の直前）に入る
     }
+
+    // リンクつきの認証メール。有効期間の文はシステムが入れる値（{{valid_for}}）で、安全の一文と同じ固定部品に入れる（テンプレートの記述では消せず、実際の期限と食い違わない）。
+    static MailTemplateDefinition Link(string id, string subject, string body, string trailer)
+        => Auth(id, Items(("link", LinkItem()), ("valid_for", Line())), subject, body, trailer) with { RequiresReauth = true };
 
     static Dictionary<string, MailTemplateItem> Items(params (string Name, MailTemplateItem Item)[] items) => items.ToDictionary(x => x.Name, x => x.Item, StringComparer.Ordinal);
 
@@ -213,10 +230,23 @@ public static class MailTemplateCatalog
             "{{service_name}} パスキーの復旧が完了しました",
             "{{service_name}} のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n",
             "心当たりがない場合は、すぐに管理者へ連絡してください。\n"),
+        // リンクつき4種（T30 ⑤ 段階B）。既定は現行の直書きと同一出力。
+        Link(JoinVerify, "{{service_name}} メールアドレスの確認",
+            "{{service_name}} への登録を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認とパスキーの登録を進めてください。\n{{link}}\n",
+            "このリンクは発行から{{valid_for}}で無効になります。心当たりがない場合は、このメールを破棄してください。\n"),
+        Link(PasskeyAddVerify, "{{service_name}} パスキー追加の確認",
+            "{{service_name}} のアカウントへパスキーを追加する操作を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認を完了してください。\n{{link}}\n",
+            "このリンクは追加の操作を始めてから{{valid_for}}以内に限り有効です。心当たりがない場合は、このメールを破棄してください。\n"),
+        Link(EmailChangeVerify, "{{service_name}} メールアドレス変更の確認",
+            "{{service_name}} のアカウントのメールアドレスをこのアドレスへ変更する操作を受け付けました。\n\n次のリンクを開き、画面の案内に従って変更を完了してください。\n{{link}}\n",
+            "このリンクは確認の操作を始めてから{{valid_for}}以内に限り有効です。心当たりがない場合は、このメールを破棄してください。\n"),
+        Link(RecoveryLink, "{{service_name}} パスキーの復旧について",
+            "{{service_name}} のアカウントのパスキーの復旧が開始されました。これまでのパスキーは無効になり、アカウントは一時的に停止されています。\n\n次のリンクを開き、画面の案内に従って新しいパスキーを登録してください。\n{{link}}\n",
+            "このリンクは復旧の開始から{{valid_for}}以内に限り有効です。心当たりがない場合は、リンクを開かずに管理者へ連絡してください。\n"),
     ];
 
     /// <summary>編集可能な種類の定義表（編集不可の5種は載らない）。</summary>
-    public static IReadOnlyList<MailTemplateDefinition> Editable => Definitions;
+    public static IReadOnlyList<MailTemplateDefinition> Editable => Definitions.Where(UserEditable).ToArray();
 
     public static MailTemplateDefinition? Find(string id)
         => Definitions.FirstOrDefault(d => d.Id == id) ?? (NonEditableKinds.Contains(id) ? new MailTemplateDefinition(id, false, false, new Dictionary<string, MailTemplateItem>(), "", "", "") : null);

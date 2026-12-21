@@ -81,7 +81,7 @@ static class MailTemplateEditChecks
         Check(g0.Code == 200 && g0.Json().GetProperty("subject").GetString() == def.DefaultSubject && g0.Json().GetProperty("body").GetString() == def.DefaultBody && g0.Json().GetProperty("fixedTrailer").GetString() == def.FixedTrailer
             && g0.Json().GetProperty("items").GetArrayLength() == def.Items.Count && g0.Json().GetProperty("limits").GetProperty("subject").GetInt32() == 120 && g0.Json().GetProperty("limits").GetProperty("body").GetInt32() == 4000, "取得（行なし）は既定の件名・本文・固定の一文・項目・上限");
         Check(!g0.Json().TryGetProperty("updatedBy", out _) && !g0.Body.Contains(admin.Id) && !g0.Body.Contains("@"), "取得の応答に利用者ID・メールアドレスを出さない");
-        var notFound = new[] { "unknown.kind", "setup.guide", "recovery.emergency", "mailsettings.verify", "auth.passkey", "Event.Opening", "a%2Fb", "common2" };
+        var notFound = new[] { "unknown.kind", "setup.guide", "recovery.emergency", "mailsettings.verify", "auth.passkey", "join.verify", "passkey.add.verify", "email.change.verify", "recovery.link", "Event.Opening", "a%2Fb", "common2" };
         var nf = new List<Resp>();
         foreach (var k in notFound) nf.Add(await ca.Get(Url(k)));
         Check(nf.All(r => r.Code == 404) && nf.Select(r => r.Body).Distinct().Count() == 1, "未知・編集不可・形式違いの種類IDは404（同じ本文）");

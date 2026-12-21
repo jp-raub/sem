@@ -14,7 +14,8 @@ public interface IAuthMailTemplates
 public static class AuthMailKinds
 {
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
-        EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed";
+        EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed",
+        JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link";
 }
 
 public static class AuthMailComposer
@@ -26,6 +27,9 @@ public static class AuthMailComposer
         try { return await templates.ComposeAsync(kindId, values, () => (subject, body), ct); }
         catch (Exception e) when (e is not OperationCanceledException) { return (subject, body); }
     }
+
+    /// <summary>リンクつきメールの差し込み値（リンクと有効期間の文言）。</summary>
+    public static IReadOnlyDictionary<string, string> LinkValues(string link, string validFor) => new Dictionary<string, string>(StringComparer.Ordinal) { ["link"] = link, ["valid_for"] = validFor };
 
     public static readonly IReadOnlyDictionary<string, string> NoValues = new Dictionary<string, string>(StringComparer.Ordinal);
 }

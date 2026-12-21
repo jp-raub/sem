@@ -37,7 +37,7 @@ public static class MailTemplateStore
 
     public static async Task<MailTemplateOverride?> FindAsync(ApplicationDbContext db, string kindId, CancellationToken ct)
     {
-        if (MailTemplateCatalog.Find(kindId) is not { Editable: true }) return null;
+        if (!MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(kindId))) return null;
         try
         {
             var row = await db.MailTemplates.AsNoTracking().Where(t => t.KindId == kindId).Select(t => new { t.SubjectTemplate, t.BodyTemplate }).SingleOrDefaultAsync(ct);
