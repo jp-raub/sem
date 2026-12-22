@@ -186,8 +186,8 @@ async function siteSection(c) {
  const svc = () => one('SELECT Name, Description, RowVersion FROM ServiceSettings WHERE Id = 1');
  const svcText = () => JSON.stringify(svc() ?? null);
  const siteAudits = () => all("SELECT Id, Action, EntityId, ActorId FROM Audits WHERE Id LIKE 'sst:%' ORDER BY rowid");
- // DailyDigestRuns は画面の操作と無関係に、背景の日次ダイジェストが日本時間の送信時刻（既定08:00）を過ぎた最初の周期で1行足す。保存の前後で変わる表の比較からは外す（時刻によって失敗する原因だった）。
- const tables = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> 'DailyDigestRuns' ORDER BY name").map(r => r.name);
+ // 背景のワーカーの表（DailyDigestRuns・NotificationReservations・NotificationScheduleStates）は画面の操作と無関係に書かれる（日次ダイジェストは日本時間の送信時刻（既定08:00）を過ぎた最初の周期で1行足す）。保存の前後で変わる表の比較からは外す（時刻によって失敗する原因だった）。
+ const tables = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(r => r.name).filter(n => !['DailyDigestRuns', 'NotificationReservations', 'NotificationScheduleStates'].includes(n));
  const fp = () => Object.fromEntries(tables.map(t => { let rows; try { rows = all('SELECT * FROM "' + t + '" ORDER BY rowid'); } catch { rows = all('SELECT * FROM "' + t + '"'); } return [t, JSON.stringify(rows)]; }));
  const changedTables = (a, b) => tables.filter(t => a[t] !== b[t]).join(',');
  const header = () => page.evaluate(() => { const s = document.querySelector('.brand span'); return { name: [...s.childNodes].find(n => n.nodeType === 3)?.textContent ?? '', small: s.querySelector('small')?.textContent ?? '' }; });
