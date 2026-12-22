@@ -300,6 +300,10 @@ public sealed class JoinService(
     /// 有効化・人数消費・パスキー保存を1つのIMMEDIATEトランザクションで行う。
     /// 条件付きUPDATEが1行でも0行ならすべて巻き戻す（容量1の招待へ同時に完了しても成功は1件だけ）。
     /// </summary>
+    /// <summary>監査の操作名・対象・変更内容（固定文。画面側の同じ文字列は <c>EventAuditReader</c> の表）。</summary>
+    public const string CompletedAction = "JoinCompleted", CompletedEntityPrefix = "invitation:",
+        CompletedDetail = "招待からの登録を完了（メール確認・パスキー登録・有効化・招待の人数を1人分消費）";
+
     public Task<bool> CompleteAsync(JoinEnrollmentClaims c, UserPasskeyInfo passkey, CancellationToken ct) =>
         WriteAsync(async () =>
         {
@@ -322,6 +326,8 @@ public sealed class JoinService(
                 // ④ パスキー（標準ストア経由）とプロフィール行
                 if (userStore is not IUserPasskeyStore<ApplicationUser> passkeys) return (false, false);
                 await passkeys.AddOrUpdatePasskeyAsync(new ApplicationUser { Id = c.UserId }, passkey, ct);
+                // ⑤ 監査（QN04＝A。同じトランザクション。操作者は登録した本人、対象は招待。メール・表示名・トークン・資格情報は書かない）
+                db.Audits.Add(new Audit { ActorId = c.UserId, Action = CompletedAction, EntityId = CompletedEntityPrefix + invitationId, At = now, Detail = CompletedDetail });
                 if (!await db.UserProfiles.AnyAsync(p => p.UserId == c.UserId, ct))
                     db.UserProfiles.Add(new UserProfile { UserId = c.UserId, Reading = "", RowVersion = 1 });
                 await db.SaveChangesAsync(ct);
