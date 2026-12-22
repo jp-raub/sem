@@ -34,6 +34,9 @@ CONFIG = Path('/etc/sem-cd/config.json')
 SHA = re.compile(r'[0-9a-f]{40}')
 # 1回の確認で検証する候補の上限（先頭から新しい順）。公開APIの回数制限（60回/時）を守るため。
 MAX_CANDIDATES = 3
+# 公開・統合の完了待ちのときの短い再確認（回数・間隔）。更新役がロックを持つのは最大でも約90秒。
+WAIT_RETRIES = 3
+WAIT_RETRY_SECONDS = 30
 DIGEST = re.compile(re.escape(IMAGE) + r'@sha256:[0-9a-f]{64}')
 CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 'platform', 'integration_run',
                   'integration_attempt', 'publication_run', 'publication_attempt'}
@@ -649,7 +652,8 @@ class Docker:
 
 
 class Updater:
-    def __init__(self, config, state, source=None, docker=None):
+    def __init__(self, config, state, source=None, docker=None, sleep=None):
+        self.sleep = sleep or time.sleep
         self.config, self.root = config, Path(state)
         self.source = source or GitHub()
         self.docker = docker or Docker(config, self.root)
@@ -689,7 +693,16 @@ class Updater:
                 self.docker.is_current({'commit': state['current_commit'], 'image': state['current_image']})
                 self.note_current(state)
                 return
-            c = self.source.latest(state.get('current_commit'))
+            deployed = state.get('current_commit')
+            c = self.source.latest(deployed)
+            # 公開の完了や統合検証の成功を、GitHub APIの古い応答（公開APIは最大60秒キャッシュされる）で見逃したまま
+            # 次のタイマー（約5分後）まで待たないよう、「公開・統合の完了待ち」のときだけ短く再確認する。
+            for _ in range(WAIT_RETRIES):
+                reason_text = str(getattr(self.source, 'wait_reason', None) or '')
+                if c is not None or not reason_text.startswith(('publication still running', 'integration of')):
+                    break
+                self.sleep(WAIT_RETRY_SECONDS)
+                c = self.source.latest(deployed)
             if c is None:
                 self.note_waiting(state)
                 return

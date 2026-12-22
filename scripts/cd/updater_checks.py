@@ -208,6 +208,30 @@ class ControllerChecks(unittest.TestCase):
         self.assertNotIn('stop', self.engine.calls)
         self.assertEqual(self.updater.state()['phase'], 'superseded')
 
+    def test_waiting_for_publication_rechecks_shortly_then_deploys(self):
+        # 公開完了の直後にAPIの古い応答を読んでも、次のタイマー（約5分後）まで待たずに、短い再確認で反映する。
+        sleeps = []
+        self.updater.sleep = sleeps.append
+        good_candidate = self.source.c
+        results = iter([None, None, good_candidate])
+        self.source.latest = lambda deployed=None: (setattr(self.source, 'wait_reason', 'publication still running for ' + 'a' * 12) or next(results))
+        self.updater.tick()
+        self.assertEqual(sleeps, [30, 30])
+        self.assertEqual(self.updater.state()['phase'], 'ready')
+
+    def test_waiting_recheck_is_bounded_and_only_for_publication_or_integration(self):
+        sleeps = []
+        self.updater.sleep = sleeps.append
+        self.source.c = None
+        self.source.wait_reason = 'publication still running for ' + 'a' * 12
+        self.updater.tick()
+        self.assertEqual(len(sleeps), 3)             # 最大3回（約90秒）
+        self.assertEqual(self.updater.state()['phase'], 'waiting')
+        sleeps.clear()
+        self.source.wait_reason = 'no candidate release for ' + 'a' * 12
+        self.updater.tick()
+        self.assertEqual(sleeps, [])                  # 候補が無いだけなら待たない
+
     def test_stage_timings_are_recorded_for_a_successful_update(self):
         import updater as mod
         ticks = iter(range(0, 10000, 7))   # 7秒ずつ進む偽の時計
