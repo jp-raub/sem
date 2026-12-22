@@ -11,13 +11,12 @@ namespace Sem.Hosting;
 public static partial class HostOperator
 {
     // 運用者コマンド（setup-privileged・緊急復旧）のメール設定の読み先（MAIL-SETTINGS-WEB-DESIGN 6章・10章②）：
-    // 製品と同じく「DBの有効設定→無ければ環境変数 SEM_MAIL_*」。どちらも無ければ従来どおり mail-not-configured で拒否する。
+    // 製品と同じくDBの有効設定だけを見る（環境変数 SEM_MAIL_* は読まない）。無ければ従来どおり mail-not-configured で拒否する。
 
-    // ストレージを開く前の確認（保全スナップショットを作らない）。環境変数があれば従来どおり。無ければDBの状態表だけを読み取り専用で見る。
+    // ストレージを開く前の確認（保全スナップショットを作らない）。DBの状態表だけを読み取り専用で見る。
     // DB無し・表無し（未適用migration）・読めない＝有効設定なし（従来どおり mail-not-configured）。値は読まず、出力もしない。
     internal static async Task<bool> MailMaybeConfiguredAsync(ProductSettings product, CancellationToken ct)
     {
-        if (product.Mail is not null) return true;
         if (!File.Exists(product.Database)) return false;
         try
         {
@@ -42,11 +41,11 @@ public static partial class HostOperator
         return services.BuildServiceProvider();
     }
 
-    // DBの有効設定と環境変数の両方があればDBを使い、固定語を1行だけ出す（値は出さない）。検査の差し込み口は解決済みの送信器を受け取って差し替える。
+    // 環境変数 SEM_MAIL_* が残っていれば固定語を1行だけ出す（値は読まず出さない）。検査の差し込み口は解決済みの送信器を受け取って差し替える。
     internal static async Task<ISemEmailSender> OperatorMailAsync(ServiceProvider services, ProductSettings product, HostOperatorEnvironment? hooks, TextWriter error, CancellationToken ct)
     {
-        var configured = new ConfiguredEmailSender(services, product.Mail);
-        if (product.Mail is not null && await configured.DatabaseActiveAsync(ct)) error.WriteLine(ConfiguredEmailSender.EnvironmentIgnoredNotice);
+        var configured = new ConfiguredEmailSender(services, null); // 環境変数は読まない（DBの有効設定だけ）
+        if (product.MailEnvironmentPresent) error.WriteLine(ConfiguredEmailSender.EnvironmentRetiredNotice);
         return hooks?.MailFactory?.Invoke(configured) ?? configured;
     }
 }

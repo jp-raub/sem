@@ -54,17 +54,15 @@ if (product is not null) {
     builder.Logging.ClearProviders();
     builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(product.Database)));
     builder.Services.AddSemNativeAuthentication(product.Authentication);
-    builder.Services.AddSemMail(product.Mail);
+    builder.Services.AddSemMail(null); // 送信はDBの有効設定だけ（環境変数 SEM_MAIL_* は読まない）
     builder.Services.AddSemAuthMailTemplates(); // 認証まわりの通知メールの文面（T30 ⑤）
     builder.Services.AddSemEventReads();
     builder.Services.AddSemProfileEdit();
     builder.Services.AddSemBackup(product, backup); // 保存先が明示されたときだけ、自動実行と手動の実行部を登録
 }
 var app = builder.Build();
-// メール設定はDBの有効設定を優先する（MAIL-SETTINGS-WEB-DESIGN 6章①③）。環境変数 SEM_MAIL_* が残っていれば、運用者向けの固定語を1行だけ出す（値は出さない）。
-// DBに有効設定がある＝SEM_MAIL_ENV_IGNORED（環境変数は使われていない。削除してよい）／無い＝SEM_MAIL_ENV_IN_USE（環境変数で動作中。画面でDB設定へ置き換え可能）。
-if (product?.Mail is not null && app.Services.GetRequiredService<ISemEmailSender>() is ConfiguredEmailSender configuredMail && await configuredMail.EnvironmentNoticeAsync(CancellationToken.None) is { } mailNotice)
-    Console.Error.WriteLine(mailNotice);
+// 送信はDBの有効設定だけ。環境変数 SEM_MAIL_* が残っていても起動は続け、値は読まず、運用者向けの固定語を1行だけ出す（Q45=A）。
+if (product?.MailEnvironmentPresent == true) Console.Error.WriteLine(ConfiguredEmailSender.EnvironmentRetiredNotice);
 if (product is not null) {
     app.UseSemNativeAuthentication();
     app.MapSemNativeAuthentication();

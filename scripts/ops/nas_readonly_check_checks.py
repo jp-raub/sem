@@ -25,7 +25,7 @@ def run(journal_body, extra_env=None, ls_body=None):
               *"image.revision"*) echo 0123456789abcdef ;;
               *"range .Config.Env"*) echo SEM_APPLICATION_MODE=authenticated ;;
               *"Destination"*) echo "$CHECK_BACKUP_SRC" ;;
-              logs*) echo SEM_MAIL_ENV_IGNORED ;;
+              logs*) echo "${CHECK_MAIL_WORD:-SEM_MAIL_ENV_IGNORED}" ;;
             esac
         ''')
         systemctl = shim(d, 'systemctl', 'printf "NEXT LEFT LAST PASSED UNIT ACTIVATES\\nTue 2026-12-22 21:10:00 JST 3min left Tue 2026-12-22 21:05:00 JST 1min ago sem-cd.timer sem-cd.service\\n"\n')
@@ -58,6 +58,10 @@ check('sem-cd の実行履歴' in out and '完了した起動：2回' in out, '�
 check('45秒  成功' in out and '810秒  成功' in out, '各回のかかった時間（45秒・810秒）が出る')
 check('最長 810秒' in out and '12分を超える更新があります' in out, '12分（720秒）を超える更新があれば、更新処理の長さが主因の可能性を示す')
 check('SECRET-BODY' not in out and 'registry.example.invalid' not in out and 'token=' not in out, 'sem-cd の本文（イメージ名・値）は出さない')
+
+# T31 段1：PR-4以降の版は固定語 SEM_MAIL_ENV_RETIRED を出す（環境変数は読まれていない）。以前の IGNORED と同じく OK 扱い。
+code, out = run(HISTORY, extra_env={'CHECK_MAIL_WORD': 'SEM_MAIL_ENV_RETIRED'})
+check('環境変数 SEM_MAIL_* は読まれていません' in out and '環境変数で動作中' not in out, '固定語 SEM_MAIL_ENV_RETIRED は「読まれていない（削除してよい）」として出る')
 check('次のタイマー起動の予定' in out and code == 0, '次のタイマー予定を出し、NGが無ければ終了コード0')
 
 code, out = run(HISTORY.replace('20:19:20+0900 nas systemd[1]: sem-cd.service: Deactivated successfully.', '20:19:20+0900 nas systemd[1]: sem-cd.service: Failed with result \'exit-code\'.').replace('20:19:20+0900 nas systemd[1]: Finished', '20:19:21+0900 nas systemd[1]: Failed to start'))

@@ -147,14 +147,11 @@ static class InitStorageChecks
             // 同じ環境で特権初期設定へ進める。利用者はまだ作られていない。
             await using (var db = Open(ok)) Check(!await db.Users.AnyAsync(), "初期化は利用者を作らない");
             var mail = new FakeMail();
+            // 初期化直後はDBにメールの有効設定が無い。環境変数 SEM_MAIL_* は読まないので、残っていても送らず拒否する（利用者・確認メールは作らない）。
             ok.Env["SEM_MAIL_SMTP_HOST"] = "mail.example.invalid"; ok.Env["SEM_MAIL_FROM"] = "sem@example.invalid";
             var setup = await Run(ok, ["setup-privileged", "--email", "operator-record@example.invalid", "--display-name", "合成運用者", "--confirm"], mail: mail);
-            Check(setup.Code == 0 && mail.Count == 1, "初期化直後にsetup-privilegedが終了0");
-            await using (var db = Open(ok))
-            {
-                var bootstrap = await db.Users.Where(u => u.Bootstrap).ToListAsync();
-                Check(bootstrap.Count == 1 && (await db.SiteStates.SingleAsync()).PendingAdminId == bootstrap[0].Id, "Bootstrap=1とSiteStates.PendingAdminId");
-            }
+            Check(setup.Code == 1 && mail.Count == 0 && setup.Err.Any(l => l.Contains("reason=mail-not-configured")), "初期化直後は、環境変数が残っていてもDBの有効設定が無ければ setup-privileged は mail-not-configured で拒否");
+            await using (var db = Open(ok)) Check(!await db.Users.AnyAsync(), "拒否のあとも利用者は作られない");
             ok.Env.Remove("SEM_MAIL_SMTP_HOST"); ok.Env.Remove("SEM_MAIL_FROM");
             // 再実行は拒否。DBのバイトは不変。
             var hashBefore = Tree(ok.Dir);

@@ -220,7 +220,7 @@ for required in ('StorageLease.Acquire','RejectLinks','ProtectionApplicationName
     assert required in init_storage, required  # 排他・リンク拒否・製品と同じ受入検査・上書き禁止・正規APIでの鍵作成
 for forbidden in ('Console.','File.Delete(settings.','Directory.Delete(settings.','SqliteOpenMode.ReadWriteCreate'):
     assert forbidden not in init_storage, forbidden  # 出力は運用者コマンド側だけ・配置値のパスを直接消さない
-assert 'InitStorageCommand' in hostop and 'InitStorageAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('InitStorageAsync') < hostop.index('product.Mail is null')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
+assert 'InitStorageCommand' in hostop and 'InitStorageAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('InitStorageAsync') < hostop.index('MailMaybeConfiguredAsync(product, ct)')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
 assert 'init-storage' in (root/'docs/auth/INIT-STORAGE.ja.md').read_text()
 # ホスト運用者限定の緊急復旧（WP05 PR③b）。HostPrepared行の作成は運用者コマンド（Sem.Hosting）だけ。公開APIは発行済みトークンの消費だけ。
 emergency_operator=(root/'src/Sem.Hosting/HostEmergencyOperator.cs').read_text()
@@ -2287,7 +2287,7 @@ _bu=sorted(p.relative_to(root).as_posix() for p in _srcs if 'BusinessNotificatio
 assert _bu==['src/Sem.Hosting/BackupRestorer.cs','src/Sem.Hosting/EventSnapshotCatalog.cs','src/Sem.Storage/Data/ApplicationDbContext.cs','src/Sem.Storage/Models/Core/BusinessNotifications.cs','src/Sem.Web/Runtime/BusinessMail.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Mail.cs','src/Sem.Web/Runtime/DeliveryFailureService.cs'], _bu  # 参照するのは モデル・outbox・送信ワーカーと、復元（PR7）が作業コピー上で未送信を Cancelled にする1文だけ（状態の更新は送信ワーカーの claim一致の条件付きUPDATEだけ。復元は稼働中のDBを書かない。送信失敗の画面（DeliveryFailureService）は件数と時刻・種類・固定語の理由を読むだけで書かない）
 assert _m10.count('ExecuteUpdateAsync')==4 and _m10.count('Mails(db)')>=4  # 送信ワーカーの更新は整理2・claim1・確定1の条件付きUPDATE
 assert _strip(web/'Runtime/BusinessMail.cs').count('new BusinessNotification')==1 and 'ExecuteDeleteAsync' not in _m10 and 'Remove(' not in _m10  # 追加は1か所・送信側は削除しない
-assert all(w not in program for w in ('BusinessMail','BusinessNotification','RunMailAsync')) and 'AddSemMail(product.Mail)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail）
+assert all(w not in program for w in ('BusinessMail','BusinessNotification','RunMailAsync')) and 'AddSemMail(null)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail。T31 段1で引数は null）
 _t10=(root/'tests/Sem.Notification.Checks/BusinessMailChecks.cs').read_text(); _e10=(root/'tests/Sem.EventEntry.Checks/BusinessMailChecks.cs').read_text()
 assert 'BusinessMailChecks.RunAsync()' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'BusinessMailChecks.RunAsync()' in (root/'tests/Sem.EventEntry.Checks/Program.cs').read_text() and 'ILogger' not in _t10+_e10 and 'AddHostedService' not in _t10 and 'ISemEmailSender' in _t10 and 'FakeSmtpServer' in _t10  # 偽の送信器・loopbackの偽SMTPだけ
 assert all(w in _t10 for w in ('NotConfigured','"Expired"','"RetryLimit"','"Permanent"','"EmailChanged"','"Operation"','"Payload"','Task.WhenAll','Message-ID','MimeMessage.Load','rcpt550','rcpt451','LeaseUntil','他のワーカー','DisabledEmailSender')) and all(w in _e10 for w in ('Task.WhenAll','fail_bm_notice','fail_bm_audit','fail_bm_rel','SpectatorChecks.Spec','平文','CreateProtector("SEM.Other.v1")','RemoveSpectator'))  # 検査の主な観点
@@ -2307,7 +2307,7 @@ _dw=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'DailyDigest(R
 assert _dw==['src/Sem.Web/Runtime/DailyDigest.cs'], _dw  # 行を足す経路は作成（DailyDigestPlanner）だけ。状態の更新は Digests(db)（送信ワーカー）の条件付きUPDATEだけ
 _du=sorted(p.relative_to(root).as_posix() for p in _srcs if 'DailyDigest' in _strip(p) and '/Migrations/' not in p.as_posix())
 assert _du==['src/Sem.Hosting/BackupRestorer.cs','src/Sem.Hosting/EventSnapshotCatalog.cs','src/Sem.Storage/Data/ApplicationDbContext.cs','src/Sem.Storage/Models/Core/CoreModels.cs','src/Sem.Storage/Models/Core/DailyDigestService.cs','src/Sem.Storage/Models/Core/PartStartPreferences.cs','src/Sem.Web/Runtime/DailyDigest.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Digest.cs','src/Sem.Web/Runtime/DeliveryFailureService.cs','src/Sem.Web/Runtime/EventAuditReader.cs','src/Sem.Web/Runtime/NotificationPreferenceEndpoints.cs','src/Sem.Web/Runtime/NotificationPreferenceService.cs','src/Sem.Web/Runtime/NotificationReader.cs','src/Sem.Web/Runtime/SiteSettingsEditEndpoints.cs','src/Sem.Web/Runtime/SiteSettingsEditService.cs'], _du  # 参照するのは モデル・作成・送信ワーカーと、本人のオプトアウト項目（DailyDigestOptedOut）の読取・保存と、復元（PR7）が作業コピー上で未送信を Cancelled にする1文と、送信時刻（ServiceSettings.DailyDigestHourJst。T50）の列・保存・監査ラベルだけ
-assert all(w not in program for w in ('DailyDigest','RunDigestAsync')) and 'AddSemMail(product.Mail)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail）
+assert all(w not in program for w in ('DailyDigest','RunDigestAsync')) and 'AddSemMail(null)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail。T31 段1で引数は null）
 _t11=(root/'tests/Sem.Notification.Checks/DailyDigestChecks.cs').read_text()
 assert 'DailyDigestChecks.RunAsync()' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'ILogger' not in _t11 and 'AddHostedService' not in _t11 and 'FakeMailSender' in _t11 and 'IncludeDigest' in _t11  # 偽の送信器だけ（実SMTPへは接続しない）
 assert all(w in _t11 for w in ('Task.WhenAll','遡及','At0759','NotConfigured','"Expired"','"RetryLimit"','"RetryWindow"','"Permanent"','"Role"','"Empty"','"User"','Spectate','Message-ID','DisabledEmailSender','Sentinel','DbUpdateException','.Order()'))  # 08:00前・並列・遡及なし・成功分だけ・権限外を含めない・0件は送らない・再確認・SMTP未設定・再試行・個人情報・一意制約
@@ -2407,7 +2407,7 @@ assert 'DefaultManualRetentionDays = 180' in (root/'src/Sem.Hosting/BackupRetent
 # 日次バックアップPR7：復元 第1段階（--host-operator restore-backup --list/--check/--confirm）。Sem.Hostingだけ・Program.cs/wwwroot/migration不変・Web UI復元（第2段階）なし。
 _rs=(root/'src/Sem.Hosting/BackupRestorer.cs').read_text()
 _rc=(root/'src/Sem.Hosting/HostOperator.RestoreBackup.cs').read_text()
-assert 'RestoreBackupCommand' in hostop and 'RestoreBackupAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('RestoreBackupAsync') < hostop.index('product.Mail is null')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
+assert 'RestoreBackupCommand' in hostop and 'RestoreBackupAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('RestoreBackupAsync') < hostop.index('MailMaybeConfiguredAsync(product, ct)')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
 assert 'BackupRestorer' not in program and 'restore-backup' not in program and 'RestoreBackup' not in program  # Program.csは--host-operatorの分岐だけ（復元の配線を持たない）
 for _src in (root/'src').rglob('*.cs'):
     _t=_src.read_text(); _p=str(_src)
@@ -2454,7 +2454,7 @@ assert all(w in _fsm for w in ('SEM_SETUP_MAIL result=','SEM_SETUP_MAIL_VERIFIED
 assert all(w not in _fsm for w in ('.Message','Console.','ILogger','PrivilegedSetup'))  # 固定語だけ・例外本文を出さない・作成操作を持たない
 assert 'DisableAutomaticKeyGeneration()' in _fss and 'ConfiguredEmailSender.ProtectionPurpose' in _fss  # 製品の鍵で保護し、鍵は作らない
 assert 'PreviousRevisionId = null' in setup_operator and 'MailSettingsService.ActivatedAction' in setup_operator
-assert _fss.count('MailSettingsState')==1 and 'SELECT COUNT(*) FROM \\"MailSettingsState\\"' in _fss
+assert 'MailSettingsState' not in _fss and 'public bool MailStepRequired() => !MailStepSkippedForChecks;' in _fss and 'internal bool MailStepSkippedForChecks' in _fss  # ③は常に通る（環境変数 SEM_MAIL_* もDBの状態も見ない。T31 段1）。飛ばせるのは検査の差し込み口だけ
 assert 'FirstSetupMailChecks.RunAsync' in (root/'tests/Sem.Hosting.Checks/Program.cs').read_text()
 # 製品は差し込み口を作らず渡さない。型名は宣言・受け渡しの3ファイルだけに現れ、そこでは引数の型として（省略時 null）だけ。型名を書かない作り方（target-typed new・位置引数）は呼び出しの形で止める。
 _hook_files={root/'src/Sem.Authentication/Mail/SetupMailProbe.cs',web/'Runtime/FirstSetupHost.cs',web/'Runtime/FirstSetupMail.cs'}
@@ -2491,7 +2491,7 @@ assert 'product is not null && !await MaintenanceHost.RunStartupAsync(args, new 
 assert 'MaintenanceHost.cs' in (root/'tests/Sem.Hosting.Checks/Sem.Hosting.Checks.csproj').read_text() and 'await StartupIntegration();' in (root/'tests/Sem.Hosting.Checks/MigrationApplierChecks.cs').read_text() and all(w in (root/'scripts/migration-startup-browser.cjs').read_text() for w in ('#mc-code','migration-held','migration-refused','migration-applying','SEM_PRODUCT_STARTUP_REJECTED',"SEM_APPLICATION_MODE:'demo'",'fixture-normal'))  # 検査：判定（合成DB）・実製品ホストの保留／拒否／DBなし／demo・合成ホストの自動適用→同じプロセスで通常へ
 # migration自動適用 PR④：CLI（--host-operator apply-migrations --check|--confirm）。処理は適用コア。--check は読み取り専用の判定だけ、--confirm は人の判断（Cli）で適用。
 _am=(root/'src/Sem.Hosting/HostOperator.ApplyMigrations.cs').read_text()
-assert 'ApplyMigrationsCommand = "apply-migrations"' in hostop and 'ApplyMigrationsAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('ApplyMigrationsAsync') < hostop.index('product.Mail is null')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
+assert 'ApplyMigrationsCommand = "apply-migrations"' in hostop and 'ApplyMigrationsAsync' in hostop and hostop.index('ProductSettings.Load') < hostop.index('ApplyMigrationsAsync') < hostop.index('MailMaybeConfiguredAsync(product, ct)')  # 振り分けは設定の読込・demo拒否の後、メール設定の要求より前
 assert all(w in _am for w in ('applier.AssessAsync(','applier.RunAsync(MigrationTrigger.Cli','MigrationApplier.HumanCanOverride(','BackupSettings.Load(env, product)','root-not-allowed','SEM_HOST_OPERATOR_REJECTED','SEM_HOST_OPERATOR_FAILED','SEM_HOST_OPERATOR_PARTIAL','SEM_APPLY_MIGRATIONS_PENDING','"--check"','"--confirm"','result=busy reason=busy'))  # 判定・適用・人が越えられる保留・root拒否・固定語・確認引数・busy
 assert 'RunAsync' not in _am[_am.index('static async Task<int> CheckMigrationsAsync'):_am.index('static async Task<int> ConfirmMigrationsAsync')]  # --check は適用（RunAsync）を呼ばない
 assert all(w not in _am for w in ('Console.','.Message','ReadWriteCreate','SqliteStorageInitializer','EnsureCreated','HttpContext','File.Delete','Directory.Delete','MigrationTrigger.Auto','MigrationTrigger.Web'))  # 出力は渡された書き手だけ・例外本文を出さない・DBを作らない・HTTPではない・何も消さない・経路は cli だけ
@@ -2615,11 +2615,11 @@ for _svc in ('AccountPasskeyService','EmailChangeService','JoinService','Passkey
     assert 'public bool MailAvailable => SemMail.IsAvailable(mail);' in (root/f'src/Sem.Authentication/{_svc}.cs').read_text(), _svc  # 「メールを使えるか」は設定の有無（DB／環境変数）で判定
 assert 'if (!SemMail.IsAvailable(mail)) return;' in (root/'src/Sem.Authentication/PasskeyRecoveryCompletionService.cs').read_text()
 assert 'new SmtpEmailSender' not in hostop and 'new SmtpEmailSender' not in emergency_command and 'OperatorMailAsync' in hostop and 'OperatorMailAsync' in emergency_command  # 運用者コマンドもDB優先の同じ送信器
-assert 'product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)' in hostop and 'product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)' in emergency_command  # 設定が無ければ従来どおり保全を作る前に mail-not-configured
-assert 'SqliteOpenMode.ReadOnly' in _hmail and 'DisableAutomaticKeyGeneration' in _hmail and 'ConfiguredEmailSender.EnvironmentIgnoredNotice' in _hmail and 'ProtectionApplicationName' in _hmail  # 事前確認は読み取り専用・鍵は作らない・製品と同じ鍵リング
+assert 'else if (!await MailMaybeConfiguredAsync(product, ct))' in hostop and 'if (!await MailMaybeConfiguredAsync(product, ct))' in emergency_command and 'product.Mail' not in hostop and 'product.Mail' not in emergency_command  # 設定が無ければ従来どおり保全を作る前に mail-not-configured（環境変数 SEM_MAIL_* は読まない。T31 段1）
+assert 'SqliteOpenMode.ReadOnly' in _hmail and 'DisableAutomaticKeyGeneration' in _hmail and 'ConfiguredEmailSender.EnvironmentRetiredNotice' in _hmail and 'ProtectionApplicationName' in _hmail  # 事前確認は読み取り専用・鍵は作らない・製品と同じ鍵リング
 for w in ('ReadWriteCreate','Migrate','EnsureCreated','CreateNewKey','SaveChanges','ExecuteUpdate','output.Write'):
     assert w not in _hmail, w
-assert program.count('configuredMail.EnvironmentNoticeAsync') == 1 and 'AddSemMail(product.Mail)' in program  # 起動時の固定語は1行（値は出さない）
+assert program.count('EnvironmentRetiredNotice') == 1 and 'AddSemMail(null)' in program and 'AddSemMail(product.Mail)' not in program and 'EnvironmentNoticeAsync' not in program  # 起動時の固定語は1行（値は出さない）。環境変数 SEM_MAIL_* は読まない（T31 段1・Q45=A）
 for source in (root/'src').rglob('*.cs'):
     text=source.read_text(); path=str(source)
     if '/Sem.Storage/' in path: continue
@@ -2767,7 +2767,7 @@ assert "keys(s, 'host,port,security,fromAddress,fromDisplayName')" in _ms_view a
 assert 'SemMailSettingsView' in adapter and 'SemMailSettingsView.active()' in adapter and 'SemMailSettingsView.reset()' in adapter  # 画面の入口・フォーカス復帰での再読込の抑止・離脱での破棄
 assert 'SEM_MAIL_SETTINGS_FIXTURE' in fixture_host and 'MailProbeOverride' in fixture_host+(root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text() and 'InternalsVisibleTo Include="Sem.Authentication.Fixture"' in auth_project  # テスト送信の差し込み口は検査projectだけが登録（製品は登録しない。上の検査で確認済み）
 # 10章⑥ 環境変数の警告：起動時の固定語は送信器の1か所（IGNORED＝DB有効、IN_USE＝環境変数のみ）、画面は状態APIの既存項目だけで判定し値を出さない
-assert 'EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE"' in _cfg and 'EnvironmentNoticeAsync' in _cfg and 'Console.Error.WriteLine(mailNotice)' in program
+assert 'EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE"' in _cfg and 'EnvironmentRetiredNotice = "SEM_MAIL_ENV_RETIRED"' in _cfg and 'Console.Error.WriteLine(ConfiguredEmailSender.EnvironmentRetiredNotice)' in program
 assert "'mail-env-warning'" in _ms_view and "'data-state': 'in-use'" in _ms_view and "'data-state': 'ignored'" in _ms_view and 'S.environmentConfigured' in _ms_view and 'environmentConfigured' in _ms_ep
 assert '/fixture/mail-settings/environment' in fixture_host and 'EnvironmentSettings' in (root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text()  # 検査専用の切替（製品に無い）
 assert 'SEM_FOCUSED_MAIL_SETTINGS: ' in workflow and './mail-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()

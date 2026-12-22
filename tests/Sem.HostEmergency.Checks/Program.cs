@@ -198,7 +198,7 @@ await using (var h = await Harness.StartAsync(startHost: false))
     var t = await h.SeedUser("nodb", 1, admin: true, bootstrap: true);
     h.Env["SEM_AUTH_DATABASE"] = Path.Combine(h.Data, "missing.sqlite");
     var r = await h.Emergency(t.Id);
-    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=storage-not-ready" && !File.Exists(Path.Combine(h.Data, "missing.sqlite")) && h.Mail.All.Length == 0, "DBが無ければ拒否し、DBを新規作成しない");
+    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-not-configured" && !File.Exists(Path.Combine(h.Data, "missing.sqlite")) && h.Mail.All.Length == 0, "DBが無ければ（メールの有効設定も読めないので）拒否し、DBを新規作成しない");
     Quiet(h, r, "DBなし");
     h.Env["SEM_AUTH_DATABASE"] = h.DbPath;
     using (StorageLease.Acquire(h.Data))

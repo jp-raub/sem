@@ -71,8 +71,7 @@ static class FirstSetupAdminChecks
     {
         public string Dir = "", Data = "", Keys = "", Backup = "", Db = "";
         public bool Mail;
-        public ProductSettings Product => new(Db, Backup, new AuthenticationSettings(Origin, Keys, [IPAddress.Loopback]),
-            Mail ? new MailSettings("smtp.example.invalid", 587, MailSecurity.StartTls, "sem@example.invalid", null, null) : null);
+        public ProductSettings Product => new(Db, Backup, new AuthenticationSettings(Origin, Keys, [IPAddress.Loopback]));
     }
 
     static Layout New(string tag, bool mail = false)
@@ -167,6 +166,7 @@ static class FirstSetupAdminChecks
             InitHooks = new StorageInitHooks(TreatAsRoot: false),
             AfterLeaseReleased = () => r.Released?.Invoke() ?? Task.CompletedTask,
             MailFactory = _ => r.Mail,
+            MailStepSkippedForChecks = l.Mail, // ④の振る舞いだけを見る検査（③は FirstSetupMailChecks）。環境変数 SEM_MAIL_* では③を飛ばせない
         };
         var startup = r.Startup;
         var err = TextWriter.Synchronized(r.Err);
