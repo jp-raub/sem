@@ -2,8 +2,12 @@
 // 固定mockのlogin section／header／dialogのDOM・CSSを採用。demo scriptやlocalStorageは実認証に使わない（例外：下の「過去ログインの目印」＝固定の真偽1つだけのヒント。認証・権限・セッションの根拠にしない）。
 (()=>{
  const $=s=>document.querySelector(s), app=$('#app'), dialog=$('#dialog');
- // 読み上げ（製品側だけ。固定mockは変えない）：ダイアログに名前（見出し）を付ける。
- dialog.setAttribute('aria-labelledby','dialog-title');
+ // 読み上げ・配色（製品側だけ。固定mockは変えない）：ダイアログに名前（見出し）を付ける。淡色モードの補助文字色（#6a7b77 は #f5f7f3 上で4.1:1）を4.5:1以上にし、淡色のフォーカスの輪郭（#a1cba4 は淡い地で1.7:1）を濃い緑＋白の縁にする。
+ dialog.setAttribute('aria-labelledby','dialog-title');document.head.append(Object.assign(document.createElement('style'),{id:'sem-product-a11y',textContent:':root:not([data-mode=dark]){--muted:#5a6b67}:root:not([data-mode=dark]) :focus-visible:not([role=tab]):not(input){outline:3px solid #1e6557;box-shadow:0 0 0 3px #fff}.skip-link{position:absolute;left:8px;top:-64px;z-index:1000;padding:10px 16px;border-radius:8px;background:var(--ink);color:var(--paper);font-weight:700;text-decoration:none}.skip-link:focus{top:8px}'}));
+ // 「本文へ移動」：Tabで最初に選ばれたときだけ見える。ハッシュ（画面遷移）は変えず、本文へフォーカスだけ移す。
+ {const skip=document.createElement('a');skip.id='skip-link';skip.className='skip-link';skip.href='#app';skip.textContent='本文へ移動';skip.onclick=e=>{e.preventDefault();app.tabIndex=-1;app.focus();};document.body.prepend(skip);}
+ // 入力欄の名前：<label>見出し ?ボタン <input></label> は、ラベルの対象が最初の操作（入力説明ボタン）になり入力欄とは結び付かない。見出しの文字を名前として付ける。
+ {const nameFields=()=>{for(const label of document.querySelectorAll('label')){const help=label.querySelector('.help-button');if(!help)continue;const ctl=label.querySelector('input:not([type=hidden]),select,textarea');if(!ctl||ctl.hasAttribute('aria-label')||ctl.hasAttribute('aria-labelledby'))continue;const clone=label.cloneNode(true);clone.querySelectorAll('.field-help,.field-status,input,select,textarea,button').forEach(e=>e.remove());const text=clone.textContent.replace(/\s+/g,' ').trim();if(!text)continue;ctl.setAttribute('aria-label',text);if(help.getAttribute('aria-label')==='入力説明を表示')help.setAttribute('aria-label',text+'の入力説明を表示');}};let pending=0;new MutationObserver(()=>{if(!pending)pending=requestAnimationFrame(()=>{pending=0;nameFields();});}).observe(document.body,{childList:true,subtree:true});nameFields();}
 
  let administrationPage=0,adminUsersPage=0,invitationPage=0,notificationEvent=null,notificationActor=null,loginNotice='';
  let generation=0, pending=null, person=null, profileGeneration=0, profilePending=null,messagePage=0,messageController=null,messageGeneration=0;
