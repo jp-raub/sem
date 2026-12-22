@@ -170,7 +170,7 @@ sealed class Harness : IAsyncDisposable
         // 合成の運用者環境（実配置値ではない）。メールの宛先設定はexample.invalidだけで、実SMTPへは出さない（送信器は検査が差し替える）。
         h.Env["SEM_APPLICATION_MODE"] = "authenticated"; h.Env["SEM_AUTH_ORIGIN"] = h.Origin; h.Env["SEM_AUTH_DATABASE"] = h.DbPath;
         h.Env["SEM_AUTH_KEYS_DIRECTORY"] = h.Keys; h.Env["SEM_AUTH_BACKUP_DIRECTORY"] = h.Backup;
-        if (mailSettings) { h.Env["SEM_MAIL_SMTP_HOST"] = "smtp.example.invalid"; h.Env["SEM_MAIL_FROM"] = "sem@example.invalid"; }
+        // メール設定はDBの有効設定だけが読み先（環境変数 SEM_MAIL_* は読まれない）。mailSettings=true は、DBに有効設定がある配置（作成者の外部キー用に、無効の合成利用者 synthetic-owner を1人入れる。検査の利用者数からは除く）。
         // 合成のDB（全migration適用済み）と鍵。実DB・実の鍵ではない。
         var seed = new ServiceCollection(); seed.AddLogging();
         seed.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(h.DbPath, Microsoft.Data.Sqlite.SqliteOpenMode.ReadWriteCreate)));
@@ -181,6 +181,16 @@ sealed class Harness : IAsyncDisposable
         {
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
             scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("fixture").Protect("synthetic-only");
+            if (mailSettings) {
+                var d = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                d.Users.Add(new ApplicationUser { Id = "synthetic-owner", UserName = "mail-owner@example.invalid", NormalizedUserName = "MAIL-OWNER@EXAMPLE.INVALID", Email = "mail-owner@example.invalid",
+                    NormalizedEmail = "MAIL-OWNER@EXAMPLE.INVALID", EmailConfirmed = true, Enabled = false, DisplayName = "合成 設定者", SecurityStamp = Guid.NewGuid().ToString("N"), ConcurrencyStamp = Guid.NewGuid().ToString("N") });
+                var rev = new Sem.Web.Core.MailSettingsRevision { Host = "smtp.example.invalid", Port = 587, Security = 0, FromAddress = "sem@example.invalid", FromDisplayName = "合成 送信者",
+                    CreatedAt = 1, CreatedBy = "synthetic-owner", VerifiedAt = 2, VerifiedBy = "synthetic-owner", State = "Verified", RowVersion = 1 };
+                d.MailSettingsRevisions.Add(rev);
+                d.MailSettingsStates.Add(new Sem.Web.Core.MailSettingsState { Id = 1, ActiveRevisionId = rev.Id, Epoch = 1, ChangedAt = 3, ChangedBy = "synthetic-owner" });
+                await d.SaveChangesAsync();
+            }
         }
         if (!startHost) return h;
         using var rsa = RSA.Create(2048);

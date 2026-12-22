@@ -23,7 +23,7 @@ public static partial class HostOperator
         if (confirmTarget != target) return Rejected("confirm-mismatch"); // 対象の取り違えを防ぐため、対象IDを二度入力させる
         var reason = HostEmergencyRecovery.NormalizeReason(rawReason);
         if (reason is null) return Rejected("invalid-input");
-        if (product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-not-configured"); // 復旧リンクを送れない配置では準備しない（DBの有効設定→環境変数。HostOperator.Mail.cs）
+        if (!await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-not-configured"); // 復旧リンクを送れない配置では準備しない（DBの有効設定→環境変数。HostOperator.Mail.cs）
 
         ProductStorage storage;
         try { storage = await ProductStorage.OpenAsync(product, ct); }

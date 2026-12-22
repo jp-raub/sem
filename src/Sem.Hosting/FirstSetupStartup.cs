@@ -112,19 +112,13 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
             .CreateProtector(ConfiguredEmailSender.ProtectionPurpose);
 
     /// <summary>
-    /// ③（メール設定の確認）が必要な配置か（FIRST-SETUP-MAIL-FIRST-DESIGN 4.1）。飛ばせるのは、環境変数 <c>SEM_MAIL_*</c> があり、かつ DB に有効設定が無いときだけ
-    /// （送信は DB の有効設定が優先されるため）。読み取り専用SQLで確かめ、読めなければ必要とみなす。
+    /// ③（メール設定の確認）が必要な配置か（FIRST-SETUP-MAIL-FIRST-DESIGN 4.1）。環境変数 <c>SEM_MAIL_*</c> は読まないので、常に必要
+    /// （MAIL-SETTINGS-REWORK-DESIGN 5.3。以前は環境変数があり DB に有効設定が無いときだけ飛ばせた）。
     /// </summary>
-    public bool MailStepRequired()
-    {
-        if (product.Mail is null) return true;
-        try {
-            using var c = new SqliteConnection(ProductStorage.ConnectionString(product.Database, SqliteOpenMode.ReadOnly)); c.Open();
-            return Long(c, "SELECT COUNT(*) FROM \"MailSettingsState\" WHERE \"ActiveRevisionId\" IS NOT NULL;") != 0;
-        } catch (Exception e) when (e is SqliteException or InvalidOperationException or InvalidCastException or FormatException or IOException or UnauthorizedAccessException) {
-            return true;
-        }
-    }
+    public bool MailStepRequired() => !MailStepSkippedForChecks;
+
+    /// <summary>検査専用：③を通らずに④を試す（④の振る舞いだけを見る検査用。製品の起動では設定しない）。</summary>
+    internal bool MailStepSkippedForChecks { get; set; }
 
     /// <summary>
     /// 初期管理者（特権アカウント）の入力検証。運用者コマンド <c>setup-privileged</c> と同じ：メールは <see cref="JoinService.ValidEmail"/>、表示名は1〜60字・制御文字なし

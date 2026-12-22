@@ -45,13 +45,17 @@ var product = new Dictionary<string, string> {
     ["SEM_APPLICATION_MODE"] = "authenticated", ["SEM_AUTH_ORIGIN"] = "https://localhost:19876", ["SEM_AUTH_DATABASE"] = "/srv/sem/data/sem.sqlite",
     ["SEM_AUTH_KEYS_DIRECTORY"] = "/srv/sem/keys", ["SEM_AUTH_BACKUP_DIRECTORY"] = "/srv/sem-backup",
 };
-Check(ProductSettings.Load(n => Env(product, n))!.Mail is null, "メール設定なしの実配置はMail=null");
+Check(ProductSettings.Load(n => Env(product, n))!.Mail is null && !ProductSettings.Load(n => Env(product, n))!.MailEnvironmentPresent, "メール設定なしの実配置はMail=null・環境変数なし");
 var withMail = new Dictionary<string, string>(product); foreach (var kv in mail) withMail[kv.Key] = kv.Value;
-Check(ProductSettings.Load(n => Env(withMail, n))!.Mail?.Host == "smtp.example.invalid", "実配置でメール設定を読取");
-var invalid = new Dictionary<string, string>(withMail) { ["SEM_MAIL_SMTP_PORT"] = "0" };
-Rejected(n => Env(invalid, n), "不正メール設定は起動拒否");
-var partialProduct = new Dictionary<string, string>(product) { ["SEM_MAIL_SMTP_HOST"] = "smtp.example.invalid" };
-Rejected(n => Env(partialProduct, n), "一部だけのメール設定は起動拒否");
+// 環境変数 SEM_MAIL_* は読まない（Q45=A）：値が正しくても、不正でも、一部だけでも、起動は止まらず、設定は取り込まれず、有無だけが分かる。
+foreach (var (name, map) in new (string, Dictionary<string, string>)[] {
+    ("完全指定", withMail),
+    ("不正値", new(withMail) { ["SEM_MAIL_SMTP_PORT"] = "0" }),
+    ("一部だけ", new(product) { ["SEM_MAIL_SMTP_HOST"] = "smtp.example.invalid" }),
+    ("存在しないパスワードファイル", new(withMail) { ["SEM_MAIL_SMTP_PASSWORD_FILE"] = "/nonexistent/sem-mail-secret" }) }) {
+    var loaded = ProductSettings.Load(n => Env(map, n))!;
+    Check(loaded.Mail is null && loaded.MailEnvironmentPresent && loaded.Database == "/srv/sem/data/sem.sqlite", $"環境変数のメール設定は読まず、有無だけを控える（{name}）");
+}
 var demoMixed = new Dictionary<string, string> { ["SEM_MAIL_FROM"] = "noreply@example.invalid" };
 Rejected(n => Env(demoMixed, n), "demoへメール設定を混在しない");
 var demoExplicit = new Dictionary<string, string>(demoMixed) { ["SEM_APPLICATION_MODE"] = "demo" };

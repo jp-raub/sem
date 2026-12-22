@@ -68,7 +68,7 @@ static class FirstSetupMailChecks
             await AdminBundleExisting();
             await AdminBundleRollback();
             await AdminMailFailed();
-            await EnvSkipOnlyWithoutDbActive();
+            await EnvDoesNotSkipMailStep();
             await RestartLosesMail();
             NoLeak();
         } finally {
@@ -93,7 +93,7 @@ static class FirstSetupMailChecks
         public string Dir = "", Data = "", Keys = "", Backup = "", Db = "";
         public bool EnvironmentMail;
         public ProductSettings Product => new(Db, Backup, new AuthenticationSettings(Origin, Keys, [IPAddress.Loopback]),
-            EnvironmentMail ? new MailSettings("smtp.example.invalid", 587, MailSecurity.StartTls, "sem@example.invalid", null, null) : null);
+            null, EnvironmentMail); // SEM_MAIL_* は読まない（有無だけ）
     }
 
     static Layout New(string tag, bool environmentMail = false)
@@ -724,13 +724,13 @@ static class FirstSetupMailChecks
         Check(s.Users.Length == 1 && s.State is { Epoch: 2, PreviousRevisionId: null } && s.Revisions.Count(x => x.State == "Verified") == 1, "同じ利用者行の再発行");
     }
 
-    // ③を飛ばすのは、環境変数 SEM_MAIL_* があり DB に有効設定が無い配置だけ。
-    static async Task EnvSkipOnlyWithoutDbActive()
+    // 環境変数 SEM_MAIL_* は読まないので、残っていても③は飛ばせない（DB に有効設定があってもなくても同じ）。
+    static async Task EnvDoesNotSkipMailStep()
     {
-        var l = await NewStageB("env-skip", environmentMail: true);
+        var l = await NewStageB("env-no-skip", environmentMail: true);
         await using (var r = await Start(l)) {
-            Check(await r.State() == VerifiedBody, "SEM_MAIL_* あり・DB の有効設定なし：state は admin（③を飛ばす）");
-            Check(Is(await r.Admin(Email("env")), 200, SentBody) && r.Mail.Sent.Count == 1, "④は環境変数の設定で送る");
+            Check(await r.State() == "{\"stage\":\"mail\"}", "SEM_MAIL_* ありでも③（mail）を飛ばさない");
+            Check(Is(await r.Admin(Email("env")), 409, "{\"code\":\"mail-required\"}") && r.Mail.Sent.Count == 0 && (await Read(l)).Users.Length == 0, "未確認の④は 409 mail-required・環境変数の設定では送らず、作成しない");
             var s = await Read(l);
             Check(s.Revisions.Length == 0 && s.State is null && s.Audits.Length == 0, "メール設定の行は書かない");
         }

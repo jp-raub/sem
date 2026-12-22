@@ -30,7 +30,7 @@ Task<ApplicationUser> UserById(Harness h, string id) => h.Db(d => d.Users.AsNoTr
 Task<int> KeyCount(Harness h, string userId) => h.Db(d => d.UserPasskeys.CountAsync(p => p.UserId == userId));
 Task<SiteState?> Site(Harness h) => h.Db(d => d.SiteStates.AsNoTracking().SingleOrDefaultAsync(s => s.Id == 1));
 Task<int> Specials(Harness h) => h.Db(d => d.Users.CountAsync(u => u.IsAdmin || u.Bootstrap));
-Task<int> UserCount(Harness h) => h.Db(d => d.Users.CountAsync());
+Task<int> UserCount(Harness h) => h.Db(d => d.Users.CountAsync(u => u.Id != "synthetic-owner")); // 合成の設定者（DBの有効設定の作成者）は数えない
 Task<List<EmailTicket>> Tickets(Harness h) => h.Db(d => d.EmailTickets.AsNoTracking().OrderBy(t => t.Hash).ToListAsync());
 async Task<string> Snap(Harness h, string userId) => await h.Db(async d =>
 {
@@ -38,7 +38,7 @@ async Task<string> Snap(Harness h, string userId) => await h.Db(async d =>
     var s = await d.SiteStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1);
     var tickets = await d.EmailTickets.AsNoTracking().OrderBy(t => t.Hash).ToListAsync();
     return string.Join("|", u.Enabled, u.EmailConfirmed, u.IsAdmin, u.Bootstrap, u.SecurityStamp, u.ConcurrencyStamp, u.Email, await d.UserPasskeys.CountAsync(p => p.UserId == userId),
-        s?.Initialized, s?.PendingAdminId, s?.PendingUntil, await d.Users.CountAsync(), string.Join(",", tickets.Select(t => $"{t.Hash}:{t.Used}:{t.Expires}")));
+        s?.Initialized, s?.PendingAdminId, s?.PendingUntil, await d.Users.CountAsync(u => u.Id != "synthetic-owner"), string.Join(",", tickets.Select(t => $"{t.Hash}:{t.Used}:{t.Expires}")));
 });
 IEnumerable<string> SetCookies(Resp r) => r.Raw.Headers.TryGetValues("Set-Cookie", out var v) ? v : [];
 string TokenFromLastMail(Harness h, string email) { var t = RecordingMail.TokenOf(h.Mail.All.Last(m => m.To == email && m.Body.Contains("token="))); collected.Add(t); return t; }
@@ -165,15 +165,18 @@ await using (var h = await Harness.StartAsync(mailSettings: false, startHost: fa
 }
 await using (var h = await Harness.StartAsync(startHost: false))
 {
-    await SeedActiveMail(h);
+    // DBの有効設定があり、環境変数 SEM_MAIL_* も残っている配置（Q45=A）：環境変数は読まず、固定語を1行だけ出して、DBの設定で送る。
+    h.Env["SEM_MAIL_SMTP_HOST"] = "smtp.example.invalid"; h.Env["SEM_MAIL_FROM"] = "sem@example.invalid";
     var r = await h.Setup(T.Email("dbenv"));
-    Check(r.Code == 0 && h.ResolvedMail == (true, true) && r.Err.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l.Trim() == ConfiguredEmailSender.EnvironmentIgnoredNotice) == 1, "DBと環境変数の両方があればDBを優先し、固定語を1行だけ出す");
+    Check(r.Code == 0 && h.ResolvedMail == (true, true) && h.Mail.All.Length == 1 && r.Err.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l.Trim() == ConfiguredEmailSender.EnvironmentRetiredNotice) == 1, "DBの有効設定があり環境変数も残っていれば、DBで送り、固定語 SEM_MAIL_ENV_RETIRED を1行だけ出す");
     Quiet(h, r, "DBと環境変数のメール設定", "synthetic-db-user", "合成 送信者");
 }
-await using (var h = await Harness.StartAsync(startHost: false))
+await using (var h = await Harness.StartAsync(mailSettings: false, startHost: false))
 {
+    // DBに有効設定が無く環境変数だけ：読まないので送らず、従来どおり拒否する（環境変数で動作させない）。
+    h.Env["SEM_MAIL_SMTP_HOST"] = "smtp.example.invalid"; h.Env["SEM_MAIL_FROM"] = "sem@example.invalid";
     var r = await h.Setup(T.Email("envonly"));
-    Check(r.Code == 0 && h.ResolvedMail == (true, false) && r.Err.Length == 0, "DBに有効設定が無ければ環境変数で送る（現行どおり・固定語も出さない）");
+    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-not-configured" && h.Mail.All.Length == 0 && await UserCount(h) == 0, "DBに有効設定が無ければ、環境変数が残っていても送らず mail-not-configured で拒否する（環境変数は読まない）");
 }
 await using (var h = await Harness.StartAsync(startHost: false))
 {
@@ -213,7 +216,7 @@ await using (var h = await Harness.StartAsync(startHost: false))
     // DBが無い新規インストール：新規作成しない。
     h.Env["SEM_AUTH_DATABASE"] = Path.Combine(h.Data, "missing.sqlite");
     var r = await h.Setup(T.Email("nodb"));
-    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=storage-not-ready" && !File.Exists(Path.Combine(h.Data, "missing.sqlite")) && h.Mail.All.Length == 0, "DBが無ければ拒否し、DBを新規作成しない");
+    Check(r.Code == 1 && r.Err.Trim() == "SEM_HOST_OPERATOR_REJECTED reason=mail-not-configured" && !File.Exists(Path.Combine(h.Data, "missing.sqlite")) && h.Mail.All.Length == 0, "DBが無ければ（メールの有効設定も読めないので）拒否し、DBを新規作成しない");
     Quiet(h, r, "DBなし");
     h.Env["SEM_AUTH_DATABASE"] = h.DbPath;
     // アプリ起動中（StorageLease保持）は動かない。
@@ -250,7 +253,7 @@ await using (var h = await Harness.StartAsync(startHost: false))
     Check(File.Exists(Path.Combine(snapDir, "verified.json")) && File.Exists(Path.Combine(snapDir, "database.sqlite")), "検証済み保全スナップショット（verified.json）が作られる");
     // 保全は変更の前に取る＝スナップショットの中にはまだ特権アカウントがいない。
     await using (var snap = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(ProductStorage.ConnectionString(Path.Combine(snapDir, "database.sqlite"))).Options))
-        Check(!await snap.Users.AnyAsync() && !await snap.EmailTickets.AnyAsync(), "保全スナップショットは変更の前の状態");
+        Check(!await snap.Users.AnyAsync(u => u.Id != "synthetic-owner") && !await snap.EmailTickets.AnyAsync(), "保全スナップショットは変更の前の状態");
     SqliteConnection.ClearAllPools();
 }
 

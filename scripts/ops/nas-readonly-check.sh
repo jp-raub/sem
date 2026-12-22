@@ -66,8 +66,9 @@ echo
 echo "== 起動ログの固定語（値は出さない）"
 logs=$("$docker" logs "$name" 2>&1)
 # A2：メール設定が、DBの設定で動いているか
-w=$(printf '%s\n' "$logs" | grep -o 'SEM_MAIL_ENV_IGNORED\|SEM_MAIL_ENV_IN_USE' | tail -n 1)
+w=$(printf '%s\n' "$logs" | grep -o 'SEM_MAIL_ENV_RETIRED\|SEM_MAIL_ENV_IGNORED\|SEM_MAIL_ENV_IN_USE' | tail -n 1)
 case "$w" in
+  SEM_MAIL_ENV_RETIRED) ok "メール：環境変数 SEM_MAIL_* は読まれていません（送信はDBの設定だけ。配置から削除してよい状態）" ;;
   SEM_MAIL_ENV_IGNORED) ok "メール：DBの設定で動作中（環境変数は使われていません。削除してよい状態）" ;;
   SEM_MAIL_ENV_IN_USE) bad "メール：環境変数で動作中。管理画面（#/admin/mail）でDBの設定を保存→承認→有効化し、再起動してから再実行してください" ;;
   *) unk "メール：固定語が見つかりません（ログが古い・メール設定なし・認証モードでない可能性。再起動後に再実行してください）" ;;

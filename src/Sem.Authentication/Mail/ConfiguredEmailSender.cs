@@ -29,7 +29,9 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
 {
     /// <summary>SMTPパスワードを保護する Data Protection の目的（設計 3.2・3.3）。</summary>
     public const string ProtectionPurpose = "SEM.MailSettings.v1";
-    /// <summary>DBの有効設定と環境変数の両方があるとき、起動時に1行だけ出す固定語（値は出さない）。</summary>
+    /// <summary>環境変数 SEM_MAIL_* が配置に残っているときの固定語（起動時に1行）。値は読まず、送信はDBの有効設定だけ（Q45=A）。</summary>
+    public const string EnvironmentRetiredNotice = "SEM_MAIL_ENV_RETIRED";
+    /// <summary>（PR-5で削除）DBの有効設定と環境変数の両方があるとき、起動時に1行だけ出す固定語（値は出さない）。</summary>
     public const string EnvironmentIgnoredNotice = "SEM_MAIL_ENV_IGNORED";
     /// <summary>環境変数の設定で送信していて、DBに有効設定が無いとき、起動時に1行だけ出す固定語（値は出さない。設計 6章③・10章⑥）。</summary>
     public const string EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE";

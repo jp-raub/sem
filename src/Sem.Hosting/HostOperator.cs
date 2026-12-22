@@ -53,11 +53,11 @@ public static partial class HostOperator
             if (toTerminal)
             {
                 // 例外の条件（ストレージを開く前＝保全も作らない）：メール送信設定が無いときだけ。設定済み（環境変数・DBの有効設定）なら例外は無効。
-                if (product.Mail is not null || await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-configured");
+                if (await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-configured");
                 // 標準出力が対話端末でなければ（パイプ・ファイル・コンテナのログへ流れる）、リンクを作らず表示もせず、従来どおりの拒否にする。
                 if (!(hooks?.Terminal ?? (() => ReferenceEquals(output, Console.Out) && !Console.IsOutputRedirected))()) return Rejected("mail-not-configured");
             }
-            else if (product.Mail is null && !await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-not-configured"); // 確認メールを送れない配置では作らない（DBの有効設定→環境変数。HostOperator.Mail.cs）
+            else if (!await MailMaybeConfiguredAsync(product, ct)) return Rejected("mail-not-configured"); // 確認メールを送れない配置では作らない（DBの有効設定→環境変数。HostOperator.Mail.cs）
             email = email.ToLowerInvariant();
 
             ProductStorage storage;

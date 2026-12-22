@@ -5,10 +5,10 @@
 ## 現在の範囲
 
 - 送信抽象 `ISemEmailSender`（`src/Sem.Authentication/Mail/`）。結果は `Accepted`／`NotConfigured`／`TransientFailure`／`PermanentFailure`。`Accepted` は送信側サーバーの受理だけで、受信・閲覧・exactly-onceは保証しない。
-- 設定の読み先（[MAIL-SETTINGS-WEB-DESIGN](MAIL-SETTINGS-WEB-DESIGN.ja.md) 10章②）：**DBの有効設定**（表 `MailSettingsState` が指す検証済みの改訂）→無ければ**環境変数**（`MailSettings`、下の設定キー）→無ければ `NotConfigured`。値は診断・ログ・例外へ出さない。DBの行を作る経路は設定API（③。[MAIL-SETTINGS-API](MAIL-SETTINGS-API.ja.md)）だけで、画面は管理画面 `#/admin/mail`（④）と、メール未設定の配置の初期設定 `#/account/setup`（⑤）。DBの有効設定で送るときは接続先アドレスを検査する（名前解決後の全アドレスが公開アドレスであること・検査したIPへ接続。`MailEndpointGuard`）。
-- 送信器は `ConfiguredEmailSender` を常に登録する。DBに有効設定が無い間は、環境変数があれば現行と同じ `SmtpEmailSender`（MailKit 4.18.2、タイムアウト15秒）で送り、無ければ常に `NotConfigured`（従来の `DisabledEmailSender` と同じ）。業務側の「メールを使えるか」は `SemMail.IsAvailable`（環境変数がある、またはDBに有効設定がある）。
+- 設定の読み先（[MAIL-SETTINGS-REWORK-DESIGN](MAIL-SETTINGS-REWORK-DESIGN.ja.md) 5.3 段1）：**DBの有効設定だけ**（表 `MailSettingsState` が指す検証済みの改訂）。無ければ `NotConfigured`。環境変数 `SEM_MAIL_*` は**読まない**（値も検査しない）。値は診断・ログ・例外へ出さない。
+- 送信器は `ConfiguredEmailSender` を常に登録する。DBに有効設定が無い間は常に `NotConfigured`（従来の `DisabledEmailSender` と同じ）。業務メール・認証メール・通知メールは同じ送信器を通る。（`MailSettings` 型・`SmtpEmailSender` の環境変数用の経路は、段2＝PR-5で削除する。）
 - DBの有効設定では、差出人名つき（`MailboxAddress(名前, アドレス)` で符号化。改行・制御文字の名前は送らない）で送り、パスワードは Data Protection（目的 `SEM.MailSettings.v1`）で保護済みの値を送信のたびに復号する。状態表の `Epoch`・有効改訂IDが変われば次の送信から読み直す（再起動不要）。有効設定が使えない（未検証・復号できない・値の不正）ときは環境変数へ戻らず `NotConfigured`。
-- DBの有効設定と `SEM_MAIL_*` の両方があればDBを使い、起動時に固定語 `SEM_MAIL_ENV_IGNORED` を1行だけ出す（値は出さない）。環境変数だけで動作中なら固定語 `SEM_MAIL_ENV_IN_USE` を1行だけ出す（DB設定へ置き換え可能。設計10章⑥）。運用者コマンド（`setup-privileged`・緊急復旧）も同じ読み先で、どちらも無ければ従来どおり `mail-not-configured`。どちらも無い配置に限り、`setup-privileged --link-to-terminal` で確認リンクを運用者の端末へ1回だけ表示し（標準出力が端末でなければ従来どおり拒否）、初期設定の中でメール送信設定を済ませられる（設計10章⑤・[PRIVILEGED-SETUP](../auth/PRIVILEGED-SETUP.ja.md)）。
+- 配置に `SEM_MAIL_*` が1つでも残っていれば、起動は続け、値は読まず、起動時に固定語 `SEM_MAIL_ENV_RETIRED` を1行だけ出す（Q45=A。自動更新で起動が止まらないため。値は出さない）。以前の版は DBの有効設定があるとき `SEM_MAIL_ENV_IGNORED`、環境変数だけで動作中のとき `SEM_MAIL_ENV_IN_USE` を出していた（`mail-env-check.sh` は3つとも読む）。
 - 失敗の分類：4xx・通信断・タイムアウト・接続拒否は `TransientFailure`、5xx・認証失敗・証明書検証失敗・宛先不正は `PermanentFailure`、パスワードファイルが読めない・空（DBの設定では復号できない）は接続せず `NotConfigured`。DBを読めないときも `NotConfigured`。呼び出し側のキャンセルだけは例外として伝播する。
 - 証明書は既定の検証を使う。STARTTLSまたは暗黙TLSのみで、環境変数・DBの設定から平文は指定できない。
 - ログは出さない。宛先・件名・本文・認証情報・ホストは結果コードにも含めない。
@@ -37,10 +37,10 @@
 
 ## 配置に残った `SEM_MAIL_*` とパスワードファイルの削除（T31の利用者作業）
 
-管理画面（`#/admin/mail`）の設定が有効なとき、`SEM_MAIL_*` は使われません（起動時に固定語 `SEM_MAIL_ENV_IGNORED` が1行出るだけ）。残っていても、起動も送信も止まりません（`tests/Sem.MailSettings.Checks` で、存在しないパスワードファイルを指す `SEM_MAIL_*` が残った状態でも、DBの有効設定で送信が成功することを確認）。ただし、紛らわしいので削除します。
+`SEM_MAIL_*` は使われません（PR-4以降は読まれません。起動時に固定語 `SEM_MAIL_ENV_RETIRED` が1行出るだけ。以前の版では管理画面の設定が有効なとき `SEM_MAIL_ENV_IGNORED`）。残っていても、起動も送信も止まりません（`tests/Sem.MailSettings.Checks` で、存在しないパスワードファイルを指す `SEM_MAIL_*` が残った状態でも、DBの有効設定で送信が成功することを確認）。ただし、紛らわしいので削除します。
 
-1. 事前確認：`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/mail-env-check.sh | bash`（`OK ... DBの設定で動作中（環境変数は使われていません。削除してよい状態）` が出ること。`NG ... 環境変数で動作中` なら削除してはいけない）。
+1. 事前確認：`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/mail-env-check.sh | bash`（`OK ... 環境変数 SEM_MAIL_* は読まれていません…` または `OK ... DBの設定で動作中（…削除してよい状態）` が出ること。`NG ... 環境変数で動作中` なら削除してはいけない）。
 2. 配置（Composeファイル・`.env`）から `SEM_MAIL_*` の行をすべて削除し、パスワードファイルのマウント指定（`volumes:` の該当行）と、ファイル本体（NAS上）を削除する。
 3. アプリを再作成する（更新役が管理するCompose配置の場合は、設定ファイルを直したあと、通常の手順でコンテナを作り直す）。
-4. 確認：もう一度 `mail-env-check.sh` を実行し、固定語が `SEM_MAIL_ENV_IGNORED` から、何も出ない状態（`??` の案内）に変わること。管理画面（`#/admin/mail`）が引き続き「設定されています」で、「環境変数の設定が残っています」の警告が消えること。
+4. 確認：もう一度 `mail-env-check.sh` を実行し、固定語が `SEM_MAIL_ENV_RETIRED`（以前の版では `SEM_MAIL_ENV_IGNORED`）から、何も出ない状態（`??` の案内）に変わること。管理画面（`#/admin/mail`）が引き続き「設定されています」で、「環境変数の設定が残っています」の警告が消えること。
 5. もし送信に問題が出たら、管理画面でDBの設定を確認する（環境変数へ戻す必要はない）。

@@ -367,25 +367,21 @@ async function enterCode(page) {
   check(await s2.page.locator('#fs-mail-host').inputValue() === 'smtp.example.invalid', '再起動の後：③からやり直せる（入力は残る）');
   await stop(again);
 
-  // ---- 合成ホスト：環境変数でメール設定済み（③を飛ばす）----
+  // ---- 合成ホスト：環境変数 SEM_MAIL_* が残っている配置（読まない。③を飛ばさない）----
   const env = await synthetic('env-mail', 'env-mail');
   const s3 = await client(14);
   await s3.page.goto(base + '/'); await waitState(s3.page, 'code');
-  await enterCode(s3.page); await waitState(s3.page, 'admin');
-  check(await s3.page.locator('[data-panel=mail]').isHidden(), 'SEM_MAIL_* あり：②を飛ばした段階Bで admin が直接出る');
-  await s3.page.getByRole('button', { name: 'メール設定をやり直す' }).click(); await waitState(s3.page, 'mail');
-  await s3.page.getByRole('button', { name: '管理者の登録へ戻る' }).click(); await waitState(s3.page, 'admin');
-  // 環境変数の設定で送れない場合に備え、この配置でも画面から設定し直して確認できる（段階は admin のまま）。
-  await s3.page.getByRole('button', { name: 'メール設定をやり直す' }).click(); await waitState(s3.page, 'mail');
+  await enterCode(s3.page); await waitState(s3.page, 'mail');
+  check(await s3.page.locator('[data-panel=mail]').isVisible(), 'SEM_MAIL_* あり：環境変数は読まないので、段階Bでも③（mail）が出る（飛ばさない）');
   await fillMail(s3.page); await sendButton(s3.page).click(); await waitState(s3.page, 'mail-sent-verify');
   const envToken = await mailToken(env, 1);
   await wake(s3.page); await s3.page.waitForTimeout(500);
-  check(await stateOf(s3.page) === 'mail-sent-verify' && await s3.page.getByRole('button', { name: '管理者の登録へ戻る' }).isVisible() && (await s3.page.locator('#fs-wait-next').innerText()).includes('その画面で登録を続けて'), 'SEM_MAIL_* あり：確認待ちは読み直しで消えず、戻る操作と続け方を示す');
+  check(await stateOf(s3.page) === 'mail-sent-verify', 'SEM_MAIL_* あり：確認待ちは読み直しで消えない');
   const envTab = await s3.context.newPage(); envTab.setDefaultTimeout(10000);
   await envTab.goto(base + '/#mail-verify=' + envToken); await waitState(envTab, 'mail-confirm');
   await envTab.getByRole('button', { name: '受信を確認して設定する' }).click(); await waitState(envTab, 'admin');
   check(/SEM_SETUP_MAIL_VERIFIED/.test(env.err), 'SEM_MAIL_* あり：受信を確認できる');
-  await s3.page.getByRole('button', { name: '管理者の登録へ戻る' }).click(); await waitState(s3.page, 'admin');
+  await waitState(s3.page, 'admin'); // 元のタブは定期読取で④へ（SEM_MAIL_* の有無に関わらず③を通る）
   await s3.page.getByLabel('メールアドレス').fill(EMAIL); await s3.page.getByLabel('表示名').fill(NAME);
   await s3.page.getByRole('button', { name: '登録を始める' }).click(); await waitState(s3.page, 'mail-sent');
   await until(() => env.exitCode !== null, '合成ホストの終了', 100);
