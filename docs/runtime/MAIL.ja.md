@@ -34,3 +34,13 @@
 - 再試行規則と、各WPでの用途別アウトボックス利用（既存の `EmailChangeMails` 等）は各WPで扱う。
 - 登録・解除メール（WP25 PR⑩。`BusinessNotifications` を `NotificationWorker` が送る）もこの送信口を使う。再試行・期限・未設定時の扱いは [登録・解除メールの接続](../ui/BUSINESS-MAIL-CONNECTION.ja.md)。
 - メール設定のWeb UI化（環境変数の廃止を含む）の設計：[MAIL-SETTINGS-WEB-DESIGN](MAIL-SETTINGS-WEB-DESIGN.ja.md)。①表の追加・②送信器の動的化・③設定API（[MAIL-SETTINGS-API](MAIL-SETTINGS-API.ja.md)）・画面（④）・特権設定への組込み（⑤）・環境変数の警告（⑥）は実装済み。環境変数の廃止（⑦）は未実装。
+
+## 配置に残った `SEM_MAIL_*` とパスワードファイルの削除（T31の利用者作業）
+
+管理画面（`#/admin/mail`）の設定が有効なとき、`SEM_MAIL_*` は使われません（起動時に固定語 `SEM_MAIL_ENV_IGNORED` が1行出るだけ）。残っていても、起動も送信も止まりません（`tests/Sem.MailSettings.Checks` で、存在しないパスワードファイルを指す `SEM_MAIL_*` が残った状態でも、DBの有効設定で送信が成功することを確認）。ただし、紛らわしいので削除します。
+
+1. 事前確認：`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/mail-env-check.sh | bash`（`OK ... DBの設定で動作中（環境変数は使われていません。削除してよい状態）` が出ること。`NG ... 環境変数で動作中` なら削除してはいけない）。
+2. 配置（Composeファイル・`.env`）から `SEM_MAIL_*` の行をすべて削除し、パスワードファイルのマウント指定（`volumes:` の該当行）と、ファイル本体（NAS上）を削除する。
+3. アプリを再作成する（更新役が管理するCompose配置の場合は、設定ファイルを直したあと、通常の手順でコンテナを作り直す）。
+4. 確認：もう一度 `mail-env-check.sh` を実行し、固定語が `SEM_MAIL_ENV_IGNORED` から、何も出ない状態（`??` の案内）に変わること。管理画面（`#/admin/mail`）が引き続き「設定されています」で、「環境変数の設定が残っています」の警告が消えること。
+5. もし送信に問題が出たら、管理画面でDBの設定を確認する（環境変数へ戻す必要はない）。
