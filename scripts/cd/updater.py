@@ -32,6 +32,13 @@ IMAGE = 'ghcr.io/jp-raub/sem'
 PUBLICATION_WORKFLOW = '.github/workflows/cd-image.yml'
 CONFIG = Path('/etc/sem-cd/config.json')
 SHA = re.compile(r'[0-9a-f]{40}')
+# 1回の確認で検証する候補の上限（先頭から新しい順）。公開APIの回数制限（60回/時）を守るため。
+MAX_CANDIDATES = 3
+# 公開・統合の完了待ちのときの短い再確認（回数・間隔）。更新役がロックを持つのは最大でも約90秒。
+WAIT_RETRIES = 3
+# docker pull の時間上限。NASの回線では15分を超えた実績があるため30分にする（sem-cd.service の TimeoutStartSec は45分）。
+PULL_TIMEOUT_SECONDS = 1800
+WAIT_RETRY_SECONDS = 30
 DIGEST = re.compile(re.escape(IMAGE) + r'@sha256:[0-9a-f]{64}')
 CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 'platform', 'integration_run',
                   'integration_attempt', 'publication_run', 'publication_attempt'}
@@ -63,6 +70,35 @@ class CDException(Exception):
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+# 更新の段階ごとの所要時間を status に残す（長い更新と、タイマー周期の取りこぼしを切り分けるため。値は固定語と秒数だけ）。
+STAGE_PHASES = ('pulling', 'stopping', 'backup', 'activating', 'health', 'migrating')
+RUN_END_PHASES = ('ready', 'failed-before-start', 'failed-after-start', 'migration-held', 'setup-pending', 'superseded', 'preflight-failed')
+
+
+def elapsed_seconds(start, end):
+    try:
+        return max(0, round((datetime.datetime.fromisoformat(end) - datetime.datetime.fromisoformat(start)).total_seconds()))
+    except (TypeError, ValueError):
+        return None
+
+
+def record_phase_change(state, new, stamp):
+    previous, started = state.get('phase'), state.get('phase_started_at')
+    if previous in STAGE_PHASES and started:
+        seconds = elapsed_seconds(started, stamp)
+        if seconds is not None:
+            state['timings'] = (state.get('timings') or [])[-11:] + [{'phase': previous, 'seconds': seconds}]
+    if new == 'pulling':
+        state['timings'] = []
+        state['run_started_at'] = stamp
+    if new in RUN_END_PHASES and state.get('run_started_at'):
+        total = elapsed_seconds(state['run_started_at'], stamp)
+        state['last_update'] = {'commit': state.get('candidate_commit'), 'started_at': state['run_started_at'], 'seconds': total,
+                                'result': new, 'stages': list(state.get('timings') or [])}
+        state.pop('run_started_at', None)
+    state['phase_started_at'] = stamp
 
 
 def atomic_json(path, value):
@@ -199,7 +235,7 @@ class GitHub:
     def current_main(self):
         return self.get('/repos/' + REPOSITORY + '/git/ref/heads/main')['object']['sha']
 
-    def verify(self, c, release):
+    def verify(self, c, release, main_sha=None):
         base = '/repos/' + REPOSITORY
         tag = f'sem-cd-{c["commit"]}-{c["publication_run"]}-{c["publication_attempt"]}'
         if release.get('tag_name') != tag or release.get('draft') or not release.get('prerelease'):
@@ -212,7 +248,9 @@ class GitHub:
             raise CDException('Truncated jobs')
         workflow = self.get(base + '/actions/workflows/main-integration.yml')
         try:
-            if not validate(integration, jobs['jobs'], workflow, self.current_main()):
+            # main_sha は「この候補が main の先頭か祖先か」を呼び出し側が確かめた後の自分自身のコミット。
+            # 既定（None）は従来どおり「現在の main の先頭であること」を要求する。
+            if not validate(integration, jobs['jobs'], workflow, main_sha or self.current_main()):
                 return False
         except ValueError:
             raise CDException('Integration is not eligible') from None
@@ -233,34 +271,105 @@ class GitHub:
             raise CDException('Candidate tag does not identify source commit')
         return True
 
-    def latest(self):
+    def compare(self, older, newer):
+        """older...newer の関係（'ahead'＝newer が older の子孫、'identical'、'behind'、'diverged'）。"""
+        if not SHA.fullmatch(older) or not SHA.fullmatch(newer):
+            raise CDException('Invalid commit for comparison')
+        return self.get(f'/repos/{REPOSITORY}/compare/{older}...{newer}?per_page=1').get('status')
+
+    def descends(self, commit):
+        """commit が今の main の先頭か祖先か（巻き戻し・別系統の版を反映しないための確認）。"""
+        return self.compare(commit, self.current_main()) in {'ahead', 'identical'}
+
+    def latest(self, deployed=None):
+        """反映してよい最新の候補。mainの先頭を優先し、先頭がまだ整っていなければ、
+        反映済み（deployed）より新しく、mainの祖先で、統合検証と公開が成功済みの最新の版を返す。
+        mainが約20分より密に進んでも、先頭の候補を待ち続けて反映が飛ばないようにするため。"""
         base = '/repos/' + REPOSITORY
-        current = self.current_main()
+        # 最新30件（新しい順）。main の先頭もここから得る（追加の読取を増やさない）。
+        order = [x.get('sha') for x in self.get(f'{base}/commits?sha=main&per_page=30') if isinstance(x, dict)]
+        order = [x for x in order if isinstance(x, str) and SHA.fullmatch(x)]
+        if not order:
+            raise CDException('Cannot read main history')
+        current = order[0]
         self.wait_reason = 'no candidate release for ' + current[:12]
+        deployed_listed = deployed in order
+        if deployed_listed:
+            order = order[:order.index(deployed)]   # 反映済みと、それより古い版は対象にしない
+        wanted = set(order)
+        releases = {}
         # Ignore normal human releases; bound both pages and frequency. No mutable latest tag.
         for page in range(1, 4):
-            releases = self.get(f'{base}/releases?per_page=30&page={page}')
-            for release in releases:
-                if not release.get('tag_name', '').startswith('sem-cd-' + current + '-') or release.get('draft'):
+            page_items = self.get(f'{base}/releases?per_page=30&page={page}')
+            for release in page_items:
+                tag = release.get('tag_name', '')
+                m = re.fullmatch(r'sem-cd-([0-9a-f]{40})-[0-9]+-[0-9]+', tag)
+                if not m or release.get('draft') or m.group(1) not in wanted or m.group(1) in releases:
                     continue
-                assets = [a for a in release.get('assets', []) if a.get('name') == 'candidate.json']
-                if len(assets) != 1 or assets[0].get('size', 8193) > 8192:
-                    raise CDException('Missing or invalid candidate asset')
-                c = self.download_candidate(assets[0]['browser_download_url'])
-                if c['commit'] != current:
-                    raise CDException('Candidate source mismatch')
-                # Publication may still be completing after release asset upload. Wait
-                # until the next timer tick, not an error or a deploy of a partial run.
-                pub = self.get(f'{base}/actions/runs/{c["publication_run"]}')
-                if pub.get('status') != 'completed':
-                    self.wait_reason = 'publication still running for ' + current[:12]
-                    return None
-                if self.verify(c, release):
-                    return c
-                self.wait_reason = 'integration of ' + current[:12] + ' not successful yet'
-                return None
-            if len(releases) < 30:
+                releases[m.group(1)] = release
+            if len(page_items) < 30 or (deployed and any(r.get('tag_name', '').startswith('sem-cd-' + deployed + '-') for r in page_items)):
                 break
+        head_error = None
+        evaluated = 0
+        for sha in order:
+            release = releases.get(sha)
+            if release is None:
+                continue
+            if evaluated >= MAX_CANDIDATES:
+                break
+            evaluated += 1
+            assets = [a for a in release.get('assets', []) if a.get('name') == 'candidate.json']
+            if len(assets) != 1 or assets[0].get('size', 8193) > 8192:
+                if sha == current:
+                    head_error = head_error or CDException('Missing or invalid candidate asset')
+                continue
+            c = self.download_candidate(assets[0]['browser_download_url'])
+            if c['commit'] != sha:
+                if sha == current:
+                    head_error = head_error or CDException('Candidate source mismatch')
+                continue
+            # Publication may still be completing after release asset upload. Wait
+            # until the next timer tick, not an error or a deploy of a partial run.
+            pub = self.get(f'{base}/actions/runs/{c["publication_run"]}')
+            if pub.get('status') != 'completed':
+                if sha == current:
+                    self.wait_reason = 'publication still running for ' + current[:12]
+                continue
+            try:
+                ok = self.verify(c, release, main_sha=sha)
+            except CDException as error:
+                if sha == current:
+                    head_error = head_error or error
+                continue
+            if not ok:
+                if sha == current:
+                    self.wait_reason = 'integration of ' + current[:12] + ' not successful yet'
+                continue
+            # 候補は main の履歴（commits?sha=main）に載っている版だけなので、mainの祖先であることは確か。
+            # 反映済みが最新30件に無いとき（長く止まっていた後など）だけ、比較で「反映済みより新しい」ことを確かめる。
+            if deployed and not deployed_listed and self.compare(deployed, sha) != 'ahead':
+                continue
+            if sha != current:
+                self.wait_reason = 'newest verified candidate is ' + sha[:12] + ' (main is ' + current[:12] + ' and not ready yet)'
+            # 飛ばす版に「人の確認が必要な特別な更新（manual）」があれば、それを先に返して止める。
+            for mid in order[order.index(sha) + 1:order.index(sha) + 11] if sha in order else []:
+                mid_release = releases.get(mid)
+                if mid_release is None:
+                    continue
+                mid_assets = [a for a in mid_release.get('assets', []) if a.get('name') == 'candidate.json']
+                if len(mid_assets) != 1 or mid_assets[0].get('size', 8193) > 8192:
+                    continue
+                m = self.download_candidate(mid_assets[0]['browser_download_url'])
+                if m['commit'] == mid and m.get('deployment_mode') == 'manual':
+                    try:
+                        if self.verify(m, mid_release, main_sha=mid):
+                            return m
+                    except CDException:
+                        pass
+            return c
+        if head_error is not None:
+            # 先頭の候補が不正・不成功で、他に反映できる版も無いときは、従来どおり見える形で失敗にする。
+            raise head_error
         return None
 
 
@@ -275,6 +384,10 @@ def run(args, output=None, timeout=900):
             subprocess.run(args, check=True, stdout=handle, stderr=subprocess.PIPE, timeout=timeout)
         os.chmod(output, 0o600)
         return b''
+    except subprocess.TimeoutExpired:
+        # 取得（pull）などが時間切れになったことを、固定語の操作名つきで残す（出力・引数・イメージ名は出さない）。
+        label = args[1] if len(args) > 1 and args[0] == 'docker' and re.fullmatch(r'[a-z-]{1,12}', str(args[1])) else 'command'
+        raise CDException('Local container operation timed out (' + label + ')') from None
     except (subprocess.SubprocessError, OSError):
         raise CDException('Local container operation failed (private output withheld)') from None
 
@@ -361,7 +474,7 @@ class Docker:
             raise CDException('Persistent data mount mismatch')
 
     def pull(self, c):
-        run(['docker', 'pull', '--platform', 'linux/amd64', c['image']])
+        run(['docker', 'pull', '--platform', 'linux/amd64', c['image']], timeout=PULL_TIMEOUT_SECONDS)
         image = json.loads(run(['docker', 'image', 'inspect', c['image']]))[0]
         self.check_image(image, c)
         return image
@@ -545,7 +658,8 @@ class Docker:
 
 
 class Updater:
-    def __init__(self, config, state, source=None, docker=None):
+    def __init__(self, config, state, source=None, docker=None, sleep=None):
+        self.sleep = sleep or time.sleep
         self.config, self.root = config, Path(state)
         self.source = source or GitHub()
         self.docker = docker or Docker(config, self.root)
@@ -558,7 +672,11 @@ class Updater:
         return value
 
     def save(self, state, **changes):
-        state.update(changes, updated_at=now())
+        stamp = now()
+        new = changes.get('phase')
+        if new is not None and new != state.get('phase'):
+            record_phase_change(state, new, stamp)
+        state.update(changes, updated_at=stamp)
         atomic_json(self.path, state)
 
     def tick(self):
@@ -581,7 +699,16 @@ class Updater:
                 self.docker.is_current({'commit': state['current_commit'], 'image': state['current_image']})
                 self.note_current(state)
                 return
-            c = self.source.latest()
+            deployed = state.get('current_commit')
+            c = self.source.latest(deployed)
+            # 公開の完了や統合検証の成功を、GitHub APIの古い応答（公開APIは最大60秒キャッシュされる）で見逃したまま
+            # 次のタイマー（約5分後）まで待たないよう、「公開・統合の完了待ち」のときだけ短く再確認する。
+            for _ in range(WAIT_RETRIES):
+                reason_text = str(getattr(self.source, 'wait_reason', None) or '')
+                if c is not None or not reason_text.startswith(('publication still running', 'integration of')):
+                    break
+                self.sleep(WAIT_RETRY_SECONDS)
+                c = self.source.latest(deployed)
             if c is None:
                 self.note_waiting(state)
                 return
@@ -596,7 +723,10 @@ class Updater:
             self.execute(c, state)
         except Exception as error:
             # Never log subprocess output, HTTP response bodies or arbitrary exceptions.
-            self.save(state, phase='preflight-failed', message=str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld')
+            text = str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld'
+            # 次の回の message で上書きされても、直近の失敗の理由が残るようにする（固定語だけ。時刻・段階・文言）。
+            self.save(state, phase='preflight-failed', message=text,
+                      last_failure={'at': now(), 'stage': state.get('phase'), 'message': text[:200]})
 
     def resume_if_ready(self, state):
         """Clear `blocked` only for a migration wait whose candidate is now running and ready (QMIG6, narrowed).
@@ -632,12 +762,14 @@ class Updater:
             self.save(state, phase='up-to-date', message=message)
 
     def execute(self, c, state):
+        # 取得（docker pull）から段階を記録する。まだ何も止めていないので、途中で止まっても自動で再試行できる（blockedにしない）。
+        self.save(state, phase='pulling', candidate_commit=c['commit'], candidate_image=c['image'])
         old = self.docker.container()
         image = self.docker.pull(c)
         root = Path(self.config['backup_root'])
         effective = self.docker.preflight(old, image, root)
         # Download may take minutes. Do not stop an app for a superseded candidate.
-        if self.source.current_main() != c['commit']:
+        if self.source.current_main() != c['commit'] and not self.source.descends(c['commit']):
             self.save(state, phase='superseded', candidate_commit=c['commit'])
             return
         directory = root / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + c['commit'][:12])
@@ -683,7 +815,8 @@ class Updater:
                 except Exception:
                     pass
             self.save(state, phase='failed-after-start' if activated else 'failed-before-start', blocked=True,
-                      message='Update failed; inspect locally before recovery; no automatic downgrade')
+                      message='Update failed; inspect locally before recovery; no automatic downgrade',
+                      last_failure={'at': now(), 'stage': state.get('phase'), 'message': 'Update failed (' + ('after start' if activated else 'before start') + ')'})
 
 
 def load_config(path):
@@ -704,6 +837,23 @@ def load_config(path):
         if Path(c['backup_root']).resolve().is_relative_to(Path(c['data_source']).resolve()):
             raise CDException('Backup must not be inside application data')
     return c
+
+
+STATUS_FIELDS = {'observed_running', 'observed_commit', 'paused', 'blocked', 'phase', 'updated_at', 'current_commit', 'current_image',
+                 'candidate_commit', 'candidate_image', 'message', 'in_progress', 'phase_started_at', 'phase_seconds', 'timings', 'last_update', 'last_failure'}
+
+
+def update_in_progress(root):
+    """別の更新・操作がロックを持っているか（取得できればすぐ手放す）。"""
+    fd = os.open(Path(root) / 'update.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
 
 
 @contextlib.contextmanager
@@ -728,6 +878,16 @@ def main():
     if os.geteuid() != 0:
         raise CDException('Run using the installed root-owned command')
     config = load_config(args.config)
+    if args.action == 'status' and update_in_progress(config['state_directory']):
+        # 更新の最中でもstatusは待たずに、いまの段階（phase）と経過を返す。Dockerには問い合わせない（読み取りだけ）。
+        updater = Updater(config, config['state_directory'])
+        safe = updater.state()
+        safe['in_progress'] = True
+        started = safe.get('phase_started_at')
+        if started:
+            safe['phase_seconds'] = elapsed_seconds(started, now())
+        print(json.dumps({k: v for k, v in safe.items() if k in STATUS_FIELDS}, indent=2))
+        return
     with locked(config['state_directory']):
         # The config may have been switched after the first read, before the lock.
         # Never operate on stale configuration while holding the wrong state lock.
@@ -752,8 +912,7 @@ def main():
             revision = (observed['Config'].get('Labels') or {}).get('org.opencontainers.image.revision', '')
             safe['observed_running'] = bool(observed['State']['Running'])
             safe['observed_commit'] = revision if SHA.fullmatch(revision) else None
-        fields = {'observed_running', 'observed_commit', 'paused', 'blocked', 'phase', 'updated_at', 'current_commit', 'current_image', 'candidate_commit', 'candidate_image', 'message'}
-        print(json.dumps({k: v for k, v in safe.items() if k in fields}, indent=2))
+        print(json.dumps({k: v for k, v in safe.items() if k in STATUS_FIELDS}, indent=2))
 
 
 if __name__ == '__main__':

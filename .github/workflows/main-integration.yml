@@ -61,6 +61,7 @@ jobs:
           python3 scripts/cd/updater_checks.py
           python3 scripts/cd/observe_checks.py
           python3 scripts/ops/nas_readonly_check_checks.py
+          python3 scripts/ops/upgrade_sem_cd_checks.py
           dotnet publish src/Sem.Web -c Release -o /tmp/sem -p:SemCommit="$GITHUB_SHA" -p:SemPublicationRun="$GITHUB_RUN_ID" -p:SemPublicationAttempt="$GITHUB_RUN_ATTEMPT"
           (cd /tmp/sem; dotnet Sem.Web.dll --urls http://127.0.0.1:8765 > /tmp/sem.log 2>&1) &
           for n in $(seq 1 40); do curl -fsS http://127.0.0.1:8765/health/live && break; sleep 1; done
@@ -121,7 +122,7 @@ jobs:
           fi
   acceptance-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 29
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
@@ -144,6 +145,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: 日本時間の0時またぎを避ける（0時の15分前以降に始まった実行は、0時を過ぎてから進める）
+        timeout-minutes: 17
+        run: node -e "require('./scripts/jst-midnight.cjs').waitForSafeStart()"
       - id: auth-scope
         run: python3 scripts/test-scope.py
       - name: Playwrightパッケージを準備（ブラウザー・OS依存はイメージ同梱）
@@ -231,7 +235,7 @@ jobs:
     # 複数PRの同時CIで負荷が高い時間帯に #317・#319・#329・#333 が上限で取り消された。実測最大の約1.5倍の30分にした。
     # その後 step が増え、#399 の成功runが29分11秒で余裕がなくなったため40分にする。
     # step個別のtimeoutは維持する（検査の無効化・スキップはしない）。ジョブ名（必須CI）は変えない。
-    timeout-minutes: 40
+    timeout-minutes: 57
     # 集中検査のうち認証・アカウント系を並列に実行する（acceptance-browserと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
@@ -258,6 +262,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: 日本時間の0時またぎを避ける（0時の15分前以降に始まった実行は、0時を過ぎてから進める）
+        timeout-minutes: 17
+        run: node -e "require('./scripts/jst-midnight.cjs').waitForSafeStart()"
       - id: auth-scope
         run: python3 scripts/test-scope.py
       - name: Playwrightパッケージを準備（ブラウザー・OS依存はイメージ同梱）
@@ -473,7 +480,7 @@ jobs:
     runs-on: ubuntu-24.04
     # 当日進行系の集中検査（WP20）。focusedの所要（実測15分31秒）を抑えるため別ジョブへ分けた。
     # テスト高速化 手順5：focused（実測29分）の5 step（登録の解除・自動再取得・チェックインQR・バックアップ・ロールバック。約8分）をここへ移し、3ジョブの所要を揃えた。設問回答の更新UIは progress が21分で最長になったため focused へ戻した。
-    timeout-minutes: 30
+    timeout-minutes: 47
     # 集中検査のうち当日進行系を並列に実行する（acceptance-browser-focusedと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
@@ -500,6 +507,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: 日本時間の0時またぎを避ける（0時の15分前以降に始まった実行は、0時を過ぎてから進める）
+        timeout-minutes: 17
+        run: node -e "require('./scripts/jst-midnight.cjs').waitForSafeStart()"
       - id: auth-scope
         run: python3 scripts/test-scope.py
       - name: Playwrightパッケージを準備（ブラウザー・OS依存はイメージ同梱）
@@ -606,7 +616,7 @@ jobs:
 
   acceptance-browser-events:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 37
     # 集中検査のうちイベント系・プロフィール保存系を第3の並列ジョブで実行する（acceptance-browser-focusedと同じ手順・同じ固定版）。
     # ブラウザーとOS依存を事前同梱。実行ごとのapt更新・ミラー待ちをなくす。
     container:
@@ -633,6 +643,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: 日本時間の0時またぎを避ける（0時の15分前以降に始まった実行は、0時を過ぎてから進める）
+        timeout-minutes: 17
+        run: node -e "require('./scripts/jst-midnight.cjs').waitForSafeStart()"
       - id: auth-scope
         run: python3 scripts/test-scope.py
       - name: Playwrightパッケージを準備（ブラウザー・OS依存はイメージ同梱）

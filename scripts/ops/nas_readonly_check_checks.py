@@ -85,6 +85,13 @@ with tempfile.TemporaryDirectory() as bk:
     code, out = run(HISTORY, {'CHECK_BACKUP_SRC': bk}, ls_body='#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in -*) ;; *) exit 2;; esac; done\n/bin/ls "$@"\n')
     code, out = run(HISTORY, {'CHECK_BACKUP_SRC': bk}, ls_body='for a in "$@"; do if [ "$a" = "' + bk + '" ]; then echo denied >&2; exit 2; fi; done\n/bin/ls "$@"\n')
     check('保管先の一覧を読めません' in out and '0件ではありません' in out and 'pre-migrate-*: 0件' not in out and code == 0, '保管先を読めない（権限）ときは「0件」と出さず「不明」と案内する（NGにはしない）')
+# 更新役のstatus：更新の最中の段階と、直近の更新の段階別の所要時間を出す（固定語と秒数だけ）
+with tempfile.TemporaryDirectory() as sd:
+    cd = Path(sd) / 'sem-cd'
+    cd.write_text('#!/usr/bin/env bash\ncat <<EOF\n{"phase": "backup", "paused": false, "blocked": false, "observed_running": true, "in_progress": true, "phase_seconds": 95, "message": "x",\n "last_update": {"commit": "' + 'a' * 40 + '", "seconds": 409, "result": "ready", "stages": [{"phase": "pulling", "seconds": 120}, {"phase": "backup", "seconds": 200}]}}\nEOF\n')
+    cd.chmod(0o755)
+    code, out = run(HISTORY, {'CHECK_SEMCD': str(cd)})
+    check('更新の最中です：段階=backup、この段階で95秒' in out and '直近の更新：aaaaaaaaaaaa 合計409秒（ready） pulling=120秒 backup=200秒' in out, '更新の最中の段階と、直近の更新の段階別の所要時間を出す')
 if failures:
     print('失敗:', len(failures)); sys.exit(1)
 print('nas-readonly-check 実行履歴の検査: 成功')

@@ -94,7 +94,7 @@ class BrowserCiChecks(unittest.TestCase):
             # 当日進行系は別ジョブ（progress）へ分けたため12分。
             # events もサイト設定UI（WP22 PR④）の読取増で step 合計が12分に届くため20分。
             # focused は直近12runの実測が最大19.4分で20分では負荷時に取り消されたため30分、#399で29分11秒に達したため40分。
-            limit = 40 if job is self.job_focused else 30 if job is self.job_progress else 20 if job is self.job_events else 12  # progress：手順5で focused の6 stepを受け持ち約19分のため30分
+            limit = 57 if job is self.job_focused else 47 if job is self.job_progress else 37 if job is self.job_events else 29  # 各ジョブに、日本時間の0時またぎの待ち（最大約15分）の17分を足している  # progress：手順5で focused の6 stepを受け持ち約19分のため30分
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
         self.assertEqual(self.job.count('run: node scripts/runtime-browser.cjs'), 1)
@@ -102,7 +102,8 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertNotIn('continue-on-error', self.job)
 
     def test_bounded_separate_stages(self):
-        stages = self.job_main.split('      - name: ')[1:6]
+        stages = [x for x in self.job_main.split('      - name: ')[1:7] if not x.startswith('日本時間の0時またぎ')][:5]   # 0時またぎの待ち（17分）は別枠
+        self.assertEqual(self.job_main.count('jst-midnight.cjs'), 1)
         self.assertEqual(len(stages), 5)
         for stage in stages:
             if 'dotnet publish' in stage:
@@ -273,7 +274,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_MAIL_SETTINGS'), 1)
         self.assertNotIn('SEM_FOCUSED_MAIL_SETTINGS', self.job_main + self.job_progress + self.job_events)
-        self.assertIn('    timeout-minutes: 40\n', self.job_focused)
+        self.assertIn('    timeout-minutes: 57\n', self.job_focused)
 
     def test_focused_mail_templates_stage_bounded(self):
         # メール文面の編集画面（T30 第4段）は acceptance-browser-focused の専用stepで実行し、個別の上限（4分）を持つ。実製品ホスト・合成DB・仮想認証器だけを使い、メールは送らない。ジョブ全体の上限（40分）は変えない。
@@ -285,7 +286,7 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_MAIL_TEMPLATES'), 1)
         self.assertNotIn('SEM_FOCUSED_MAIL_TEMPLATES', self.job_main + self.job_progress + self.job_events)
-        self.assertIn('    timeout-minutes: 40\n', self.job_focused)
+        self.assertIn('    timeout-minutes: 57\n', self.job_focused)
 
     def test_migration_startup_stage_bounded(self):
         # migration起動統合（自動適用の設計 PR③）は acceptance-browser-focused の専用stepで実行し、個別の上限（3分。ローカル実測は約35秒）を持つ。合成ホストは tests の Sem.Hosting.Checks を発行して使う。
@@ -590,7 +591,7 @@ class BrowserCiChecks(unittest.TestCase):
         focused_prep = first_section_prep(self.job_focused)
         progress_prep = first_section_prep(self.job_progress)
         self.assertEqual(progress_prep, focused_prep)
-        self.assertIn('    timeout-minutes: 30\n', self.job_progress)
+        self.assertIn('    timeout-minutes: 47\n', self.job_progress)
         self.assertNotIn('needs:', self.job_progress)
         self.assertNotIn('continue-on-error', self.job_progress)
         self.assertEqual(self.job_progress.count('run: node scripts/product-authentication-browser.cjs'), 11)
