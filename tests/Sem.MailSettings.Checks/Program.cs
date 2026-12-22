@@ -494,7 +494,7 @@ await using (var h = await Harness.StartAsync())
     // ---- 接続確認の失敗：メールを送らず・トークンを作らず・有効設定を変えない ----
     var f1 = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
     Check(f1.Code == 200 && f1.Str("stage") == "check" && f1.Str("result") == "auth-failed" && f1.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && Received(authfail).Length == 0 &&
-          !f1.Body.Contains("535") && !f1.Body.Contains(HostA) && !f1.Body.Contains(PasswordA) && f1.Str("recipient") == "m***@example.invalid", "接続確認の失敗（auth-failed）：段階=check・メールは送らない・SMTP応答とホストを返さない");
+          !f1.Body.Contains("535") && !f1.Body.Contains(HostA) && !f1.Body.Contains(PasswordA) && f1.Str("recipient") == "m***@example.invalid", "接続確認の失敗（auth-failed）：段階=check・メールは送らない・SMTP応答とホストを返さない（実際：" + f1.Code + " stage=" + f1.Str("stage") + " result=" + f1.Str("result") + " 受信=" + Received(authfail).Length + "）");
     Check(await TicketCount(h, "msp:") == 0 && (await c.State()).Json().GetProperty("status").GetString() == "unset" && await EpochOf(c) == 0 && await SendVia(h, "n-f1") == EmailSendOutcome.NotConfigured, "接続確認が失敗したら承認トークンを作らず、有効な設定は変わらない");
     var rev1 = f1.Str("revisionId")!;
     Check((await c.Get(T.Base + "pending")).Json().GetProperty("pending").ValueKind == JsonValueKind.Null, "接続確認に失敗した候補は承認待ちに出ない");

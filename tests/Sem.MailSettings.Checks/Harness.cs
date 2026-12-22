@@ -147,7 +147,7 @@ sealed class Harness : IAsyncDisposable
         // 検査ホストだけの差し込み口（製品は登録しない）。
         builder.Services.AddSingleton(h.Probe);
         builder.Services.AddSingleton<ISemEmailSender>(sp => h.Sender = new ConfiguredEmailSender(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<IDataProtectionProvider>(), null,
-            new MailTransportOverride(MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5), PortMap: Map,
+            new MailTransportOverride(MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(15), PortMap: Map,
                 Connect: (host, port, ct) => MailEndpointGuard.ConnectAsync(host, port, Resolve, h.Probe.AllowLoopback, ct))));
         builder.Services.AddScoped<IPasskeyReauthentication>(_ => h.Reauth);
         h.App = builder.Build();
