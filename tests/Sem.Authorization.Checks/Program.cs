@@ -141,6 +141,7 @@ try
         .Where(e => e.RoutePattern.RawText!.StartsWith("/api/ui/", StringComparison.Ordinal))
         .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["GET"]).Select(m => (Method: m, Pattern: e.RoutePattern.RawText!)))
         .Distinct().OrderBy(e => e.Pattern, StringComparer.Ordinal).ThenBy(e => e.Method, StringComparer.Ordinal).ToList();
+    if (Environment.GetEnvironmentVariable("SEM_LIST_ROUTES") == "1") foreach (var e in app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Where(e => !e.RoutePattern.RawText!.StartsWith("/api/ui/", StringComparison.Ordinal))) Console.WriteLine("ROUTE " + string.Join(",", e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["*"]) + " " + e.RoutePattern.RawText);
     Check(endpoints.Count >= 80, $"製品の /api/ui/** を列挙できる（{endpoints.Count}本）");
 
     var anonymous = NewClient();
@@ -169,6 +170,72 @@ try
     }
     foreach (var f in failures) Console.WriteLine("  不一致: " + f);
     Check(failures.Count == 0, $"認可の既定拒否（不一致 {failures.Count}件）");
+
+    // ---- /api/ui/** の外（認証・アカウント・管理の {action} 系）：未ログイン／参加者の拒否 ----
+    // 本文なしのGETと、CSRF・Origin つきの空JSON POST を、既知の動作名＋未知の動作名へ送る。
+    var actionRoutes = new (string Prefix, string[] Actions, bool NeedsLogin, bool AdminOnly)[]
+    {
+        ("/api/account/passkeys/", ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-reauth", "delete-confirm", "delete-complete", "zzz"], true, false),
+        ("/api/account/email/", ["state", "begin", "reauth", "resend", "confirm", "cancel", "zzz"], true, false),
+        ("/api/admin/recovery/", ["state", "begin", "start", "resend-begin", "resend", "zzz"], true, true),
+        ("/api/admin/mail-settings/", ["state", "pending", "reauth-options", "submit", "resend", "approve", "zzz"], true, true),
+        ("/api/auth/", ["login-options", "login", "logout", "passkey-options", "zzz"], false, false),
+        ("/api/join/", ["status", "start", "confirm", "passkey-options", "complete", "zzz"], false, false),
+        ("/api/recovery/", ["status", "confirm", "passkey-options", "complete", "zzz"], false, false),
+        ("/api/setup/", ["status", "confirm", "passkey-options", "complete", "zzz"], false, false),
+    };
+    var actionFailures = new List<string>();
+    foreach (var (prefix, actions, needsLogin, adminOnly) in actionRoutes)
+        foreach (var action in actions)
+            foreach (var method in new[] { "GET", "POST" })
+            {
+                var path = prefix + action;
+                var anon = await Call(anonymous, method, path);
+                var part = await Call(participant, method, path);
+                if (Environment.GetEnvironmentVariable("SEM_LIST_ROUTES") == "1") Console.WriteLine($"ACTION {method} {path} anon={(int)anon} participant={(int)part}");
+                if ((int)anon >= 500) actionFailures.Add($"未ログイン {method} {path} → {(int)anon}（5xx）");
+                else if (needsLogin && anon is not (HttpStatusCode.Unauthorized or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound)) actionFailures.Add($"未ログイン {method} {path} → {(int)anon}（ログインが要る経路は401（別メソッド405・未知の動作404は可）が必要）");
+                else checks++;
+                if ((int)part >= 500 && !(method == "POST" && path == "/api/account/passkeys/add-begin" && part == HttpStatusCode.ServiceUnavailable /* この検査のホストはメール未設定：固定の503（MailUnavailable） */)) actionFailures.Add($"参加者 {method} {path} → {(int)part}（5xx）");
+                else if (adminOnly && (int)part is >= 200 and < 300) actionFailures.Add($"参加者 {method} {path} → {(int)part}（管理系は成功してはいけない）");
+                else checks++;
+            }
+
+    // 管理系の POST は、本文の形式検査が権限判定より先に走る（形式不正は400）。形式の整った本文では、未ログインは401・参加者は401/403/404でなければならない。
+    var wellFormed = new (string Path, string Body)[]
+    {
+        ("/api/admin/recovery/begin", "{\"targetId\":\"administrator\",\"reason\":\"合成\"}"),
+        ("/api/admin/recovery/start", "{\"challengeId\":\"x\",\"targetId\":\"administrator\",\"reason\":\"合成\",\"credential\":\"{}\",\"confirm\":true}"),
+        ("/api/admin/recovery/resend-begin", "{\"operationId\":\"x\"}"),
+        ("/api/admin/recovery/resend", "{\"operationId\":\"x\",\"challengeId\":\"x\",\"credential\":\"{}\"}"),
+        ("/api/admin/recovery/cancel", "{\"operationId\":\"x\"}"),
+        ("/api/admin/mail-settings/reauth-options", "{\"purpose\":\"submit\"}"),
+        ("/api/admin/mail-settings/submit", "{}"),
+        ("/api/admin/mail-settings/resend", "{}"),
+        ("/api/admin/mail-settings/approve", "{}"),
+    };
+    async Task<HttpStatusCode> PostBody(HttpClient c, string path, string body)
+    {
+        using var doc = JsonDocument.Parse(await c.GetStringAsync("/test/csrf"));
+        using var message = new HttpRequestMessage(HttpMethod.Post, path);
+        message.Headers.TryAddWithoutValidation("Origin", origin);
+        message.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", doc.RootElement.GetProperty("token").GetString()!);
+        message.Content = new StringContent(body, new UTF8Encoding(false), "application/json");
+        using var response = await c.SendAsync(message);
+        return response.StatusCode;
+    }
+    foreach (var (path, body) in wellFormed)
+    {
+        var anon = await PostBody(anonymous, path, body);
+        var part = await PostBody(participant, path, body);
+        if (Environment.GetEnvironmentVariable("SEM_LIST_ROUTES") == "1") Console.WriteLine($"WELLFORMED {path} anon={(int)anon} participant={(int)part}");
+        if (anon != HttpStatusCode.Unauthorized) actionFailures.Add($"未ログイン POST {path}（整った本文）→ {(int)anon}（401が必要）"); else checks++;
+        if (part is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.BadRequest)) actionFailures.Add($"参加者 POST {path}（整った本文）→ {(int)part}"); else checks++;
+        var adm = await PostBody(administrator, path, body);
+        if ((int)adm >= 500 && adm != HttpStatusCode.ServiceUnavailable /* メール未設定の固定503 */) actionFailures.Add($"全体管理者 POST {path}（整った本文）→ {(int)adm}（5xx）"); else checks++;
+    }
+    foreach (var f in actionFailures) Console.WriteLine("  不一致: " + f);
+    Check(actionFailures.Count == 0, $"/api/ui/** 外の動作名系の認可（不一致 {actionFailures.Count}件）");
     Console.WriteLine($"認可の既定拒否 {endpoints.Count}エンドポイント・{checks}検査: 成功（合成データ・一時SQLiteのみ）");
 }
 finally
