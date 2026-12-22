@@ -144,6 +144,8 @@ import json, sys
 try: d = json.load(sys.stdin)
 except Exception: sys.exit(0)
 if d.get("in_progress"): print("更新の最中です：段階=%s、この段階で%s秒" % (d.get("phase"), d.get("phase_seconds")))
+f = d.get("last_failure")
+if isinstance(f, dict): print("直近の失敗：%s 段階=%s 理由=%s" % (f.get("at"), f.get("stage"), f.get("message")))
 u = d.get("last_update")
 if isinstance(u, dict):
     st = " ".join("%s=%s秒" % (x.get("phase"), x.get("seconds")) for x in u.get("stages", []) if isinstance(x, dict))

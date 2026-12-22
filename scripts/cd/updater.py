@@ -36,6 +36,8 @@ SHA = re.compile(r'[0-9a-f]{40}')
 MAX_CANDIDATES = 3
 # 公開・統合の完了待ちのときの短い再確認（回数・間隔）。更新役がロックを持つのは最大でも約90秒。
 WAIT_RETRIES = 3
+# docker pull の時間上限。NASの回線では15分を超えた実績があるため30分にする（sem-cd.service の TimeoutStartSec は45分）。
+PULL_TIMEOUT_SECONDS = 1800
 WAIT_RETRY_SECONDS = 30
 DIGEST = re.compile(re.escape(IMAGE) + r'@sha256:[0-9a-f]{64}')
 CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 'platform', 'integration_run',
@@ -382,6 +384,10 @@ def run(args, output=None, timeout=900):
             subprocess.run(args, check=True, stdout=handle, stderr=subprocess.PIPE, timeout=timeout)
         os.chmod(output, 0o600)
         return b''
+    except subprocess.TimeoutExpired:
+        # 取得（pull）などが時間切れになったことを、固定語の操作名つきで残す（出力・引数・イメージ名は出さない）。
+        label = args[1] if len(args) > 1 and args[0] == 'docker' and re.fullmatch(r'[a-z-]{1,12}', str(args[1])) else 'command'
+        raise CDException('Local container operation timed out (' + label + ')') from None
     except (subprocess.SubprocessError, OSError):
         raise CDException('Local container operation failed (private output withheld)') from None
 
@@ -468,7 +474,7 @@ class Docker:
             raise CDException('Persistent data mount mismatch')
 
     def pull(self, c):
-        run(['docker', 'pull', '--platform', 'linux/amd64', c['image']])
+        run(['docker', 'pull', '--platform', 'linux/amd64', c['image']], timeout=PULL_TIMEOUT_SECONDS)
         image = json.loads(run(['docker', 'image', 'inspect', c['image']]))[0]
         self.check_image(image, c)
         return image
@@ -717,7 +723,10 @@ class Updater:
             self.execute(c, state)
         except Exception as error:
             # Never log subprocess output, HTTP response bodies or arbitrary exceptions.
-            self.save(state, phase='preflight-failed', message=str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld')
+            text = str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld'
+            # 次の回の message で上書きされても、直近の失敗の理由が残るようにする（固定語だけ。時刻・段階・文言）。
+            self.save(state, phase='preflight-failed', message=text,
+                      last_failure={'at': now(), 'stage': state.get('phase'), 'message': text[:200]})
 
     def resume_if_ready(self, state):
         """Clear `blocked` only for a migration wait whose candidate is now running and ready (QMIG6, narrowed).
@@ -806,7 +815,8 @@ class Updater:
                 except Exception:
                     pass
             self.save(state, phase='failed-after-start' if activated else 'failed-before-start', blocked=True,
-                      message='Update failed; inspect locally before recovery; no automatic downgrade')
+                      message='Update failed; inspect locally before recovery; no automatic downgrade',
+                      last_failure={'at': now(), 'stage': state.get('phase'), 'message': 'Update failed (' + ('after start' if activated else 'before start') + ')'})
 
 
 def load_config(path):
@@ -830,7 +840,7 @@ def load_config(path):
 
 
 STATUS_FIELDS = {'observed_running', 'observed_commit', 'paused', 'blocked', 'phase', 'updated_at', 'current_commit', 'current_image',
-                 'candidate_commit', 'candidate_image', 'message', 'in_progress', 'phase_started_at', 'phase_seconds', 'timings', 'last_update'}
+                 'candidate_commit', 'candidate_image', 'message', 'in_progress', 'phase_started_at', 'phase_seconds', 'timings', 'last_update', 'last_failure'}
 
 
 def update_in_progress(root):

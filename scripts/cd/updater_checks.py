@@ -232,6 +232,28 @@ class ControllerChecks(unittest.TestCase):
         self.updater.tick()
         self.assertEqual(sleeps, [])                  # 候補が無いだけなら待たない
 
+    def test_pull_timeout_is_a_fixed_word_and_the_last_failure_survives_later_messages(self):
+        import updater as mod
+        # 取得の時間切れは「時間切れ（pull）」と残り、private な出力・引数は出ない。
+        with patch.object(mod.subprocess, 'run', side_effect=mod.subprocess.TimeoutExpired(['docker', 'pull', 'ghcr.io/secret@sha256:x'], 1)):
+            with self.assertRaises(CDException) as caught:
+                mod.run(['docker', 'pull', 'ghcr.io/secret@sha256:x'])
+        self.assertEqual(str(caught.exception), 'Local container operation timed out (pull)')
+        self.assertEqual(mod.PULL_TIMEOUT_SECONDS, 1800)
+        # 失敗の理由は、次の回の message（up-to-date など）で上書きされても last_failure に残る。
+        self.engine.fail = 'preflight'
+        self.updater.tick()
+        failure = self.updater.state()['last_failure']
+        self.assertEqual((failure['stage'], failure['message']), ('pulling', 'Synthetic failure'))
+        self.engine.fail = None
+        self.source.c = None
+        self.source.wait_reason = 'no candidate release for ' + 'a' * 12
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual(state['phase'], 'waiting')
+        self.assertEqual(state['last_failure'], failure)
+        self.assertIn('last_failure', mod.STATUS_FIELDS)
+
     def test_stage_timings_are_recorded_for_a_successful_update(self):
         import updater as mod
         ticks = iter(range(0, 10000, 7))   # 7秒ずつ進む偽の時計
