@@ -179,6 +179,7 @@ public static class EventCreationEndpoints
         services.AddScoped<StartNotificationService>();
         services.AddScoped<EventPushRuleService>();
         services.AddScoped<ManualPushActivationService>();
+        services.AddScoped<DeliveryFailureService>();
         services.AddScoped<BackupScheduleService>();
         // 手動バックアップ（PR5）。実行部（IBackupManualExecutor）は未登録＝無効（Program.csはPR4まで登録しない）。
         services.AddScoped<BackupManualStore>();
@@ -230,6 +231,8 @@ public static class EventCreationEndpoints
         app.MapSemMailTemplates();
         // 任意通知のPush全体スイッチ（WP25 PR⑩）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemManualPushActivation();
+        // メール・Pushの送信失敗の読取（読み取りだけ・移行なし）。同じ全体管理者向けの登録に載せる。
+        app.MapSemDeliveryFailures();
         // 日次バックアップの実行時刻設定（PR3）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupSchedule();
         // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。

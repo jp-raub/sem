@@ -241,6 +241,8 @@ window.SemAdminUsers=(()=>{
   heading?.insertAdjacentHTML('afterend',site.ss.failed?siteFailedPanel():sitePanel());
   /* 任意通知のPush配信は、サイトの基本設定の直後（保存順もサイト設定の直後）。 */
   app.querySelector('#admin-site-settings')?.insertAdjacentHTML('afterend',site.mp.failed?mpFailedPanel():mpPanel());
+  /* 送信の失敗（読み取りだけ）は、Push配信のスイッチの直後。読み込みはこの節だけが行い、自動更新では60秒以内なら読み直さない。 */
+  app.querySelector('#admin-manual-push')?.insertAdjacentHTML('afterend',dfPanel());dfBind();dfLoad(false);
   /* サイトの既定テーマ→テーマ定義の順で、追加設問の直後（固定mockと同じ順）。 */
   app.querySelector('#admin-profile-questions')?.insertAdjacentHTML('afterend',themeSitePanel()+themeDefsPanel());
   presetNotice='';questionNotice='';siteNotice='';mpNotice='';themeNotice='';themeError='';
@@ -714,6 +716,48 @@ window.SemAdminUsers=(()=>{
   return `<section class="panel" id="admin-manual-push"><h2>任意通知のPush配信</h2>${mpNotice?`<p id="admin-manual-push-notice" class="notice" role="status">${esc(mpNotice)}</p>`:''}${editing&&m.conflict?`<div class="actions"><button type="button" id="manual-push-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<p id="manual-push-state">現在の状態：<strong>${state(m.base)}</strong>。管理者が送る任意通知を、参加者の端末へPushでも届けるかどうかの全体スイッチです（受信箱への配信には影響しません）。</p>${m.base.senderConfigured?'':`<p class="notice" id="manual-push-no-sender" role="note">${esc(MP_NO_SENDER)}</p>`}<label class="inline"><input type="checkbox" id="manual-push-enabled" ${d.enabled?'checked':''} ${off?'disabled':''}><span>Push配信をONにする</span></label>${change}${confirm}<p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}OFFにすると未送信分は止まり、再びONにしても止めた分は送られません。送信中の数件は止まらない場合があります。</p></section>`;
  }
  const mpFailedPanel=()=>`<section class="panel" id="admin-manual-push"><h2>任意通知のPush配信</h2>${mpNotice?`<p id="admin-manual-push-notice" class="notice" role="status">${env.esc(mpNotice)}</p>`:''}<p role="alert">Push配信のスイッチを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。OFFという意味ではありません。</p><button type="button" id="retry-admin-manual-push">再読み込み</button></section>`;
+ // ---- 送信の失敗（読み取りだけ。GET /api/ui/admin/delivery-failures。メール・Pushの失敗／期限切れの件数と直近の失敗。宛先・本文は出ない） ----
+ const DF_KINDS={'push-manual':'任意通知（Push）','push-event':'開催・準備・開始の通知（Push）','mail-business':'登録・解除のメール','mail-digest':'日次ダイジェスト（メール）','mail-event':'開催・準備・開始のメール','mail-rollback':'ロールバックの知らせ（メール）','mail-manual':'任意通知（メール）'};
+ const DF_REASONS={Permanent:'送信先に恒久的に拒否された',RetryLimit:'再試行の上限（5回）に達した',RetryWindow:'再試行の期限を過ぎた',Expired:'期限を過ぎた',Gone:'端末の購読が失効していた',Payload:'本文を作れなかった',Other:'その他'};
+ const DF_TTL=60000;
+ let df={state:'idle',data:null,at:0,seq:0};
+ const dfAt=iso=>{const t=Date.parse(iso);if(!Number.isFinite(t))return '';return new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});};
+ const dfValid=v=>keys(v,'counts,recent')&&Array.isArray(v.counts)&&v.counts.length===7&&Object.keys(DF_KINDS).every((k,i)=>keys(v.counts[i],'expired,failed,kind')&&v.counts[i].kind===k&&Number.isSafeInteger(v.counts[i].failed)&&v.counts[i].failed>=0&&Number.isSafeInteger(v.counts[i].expired)&&v.counts[i].expired>=0)
+  &&Array.isArray(v.recent)&&v.recent.length<=10&&v.recent.every(r=>keys(r,'at,kind,reason,state')&&typeof r.at==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(r.at)&&DF_KINDS[r.kind]!==undefined&&(r.state==='failed'||r.state==='expired')&&typeof r.reason==='string'&&/^[A-Za-z]{1,24}$/.test(r.reason));
+ function dfPanel(){
+  const {esc}=env;
+  const head='<h2>送信の失敗</h2><p class="tiny muted">メール・Pushのうち、送れなかったもの（失敗）と、期限までに送れなかったもの（期限切れ）の件数です。記録が残っている範囲（古い記録は自動で消えます）の数で、宛先や本文は表示しません。時刻は最後の送信予定の時刻です。</p>';
+  if(df.state==='loading'&&!df.data)return `<section class="panel" id="admin-delivery-failures">${head}<p id="delivery-failures-status" role="status">読み込み中です。</p></section>`;
+  if(df.state==='error'&&!df.data)return `<section class="panel" id="admin-delivery-failures">${head}<p role="alert" id="delivery-failures-error">送信の失敗を読み込めませんでした。時間をおいて、もう一度お試しください。</p><div class="actions"><button type="button" id="delivery-failures-reload" class="compact">再読み込み</button></div></section>`;
+  if(!df.data)return `<section class="panel" id="admin-delivery-failures">${head}</section>`;
+  const c=df.data.counts,total=c.reduce((n,x)=>n+x.failed+x.expired,0);
+  const rows=c.map(x=>`<tr><th scope="row">${esc(DF_KINDS[x.kind])}</th><td>${x.failed}</td><td>${x.expired}</td></tr>`).join('');
+  const recent=df.data.recent.length?`<h3>直近の失敗</h3><div class="table-wrap"><table id="delivery-failures-recent"><thead><tr><th scope="col">時刻</th><th scope="col">種類</th><th scope="col">状態</th><th scope="col">理由</th></tr></thead><tbody>${df.data.recent.map(r=>`<tr><td>${esc(dfAt(r.at))}</td><td>${esc(DF_KINDS[r.kind])}</td><td>${r.state==='expired'?'期限切れ':'失敗'}</td><td>${esc(DF_REASONS[r.reason]||r.reason)}</td></tr>`).join('')}</tbody></table></div>`:'';
+  const note=df.state==='error'?'<p role="alert" id="delivery-failures-error" class="tiny error">更新できませんでした。表示は前回の読み込み時のものです。</p>':'';
+  return `<section class="panel" id="admin-delivery-failures">${head}${note}<p id="delivery-failures-summary" role="status">${total===0?'失敗・期限切れの記録はありません。':`失敗・期限切れの記録が合計${total}件あります。`}</p><div class="table-wrap"><table id="delivery-failures-counts"><thead><tr><th scope="col">種類</th><th scope="col">失敗</th><th scope="col">期限切れ</th></tr></thead><tbody>${rows}</tbody></table></div>${recent}<div class="actions"><button type="button" id="delivery-failures-reload" class="compact" ${df.state==='loading'?'disabled':''}>更新</button></div></section>`;
+ }
+ async function dfLoad(force){
+  if(df.state==='loading')return;
+  if(!force&&df.data&&Date.now()-df.at<DF_TTL)return;
+  const seq=++df.seq;df.state='loading';dfRender(false);
+  try{
+   const r=await fetch('/api/ui/admin/delivery-failures',{cache:'no-store',credentials:'same-origin'});
+   if(r.status===401){env.unauthorized();return;}
+   if(!r.ok)throw Error('delivery-failures');
+   const t=await r.text();if(t.length>8192)throw Error('delivery-failures');
+   const v=JSON.parse(t);if(!dfValid(v))throw Error('delivery-failures');
+   if(seq!==df.seq)return;df.data=v;df.at=Date.now();df.state='ok';
+  }catch{if(seq!==df.seq)return;df.state='error';}
+  dfRender(true);
+ }
+ // この節だけを描き直す（他の節・編集中の入力には触れない）。読み込み完了のときだけ、押したボタンへフォーカスを戻す。
+ function dfRender(restoreFocus){
+  const el=env.app?.querySelector('#admin-delivery-failures');if(!el)return;
+  const had=restoreFocus&&el.contains(document.activeElement);
+  el.outerHTML=dfPanel();dfBind();
+  if(had||restoreFocus&&document.activeElement===document.body)env.app.querySelector('#delivery-failures-reload')?.focus({preventScroll:true});
+ }
+ function dfBind(){env.app?.querySelector('#delivery-failures-reload')?.addEventListener('click',()=>dfLoad(true));}
  function bindManualPush(){
   const root=$('#admin-manual-push');if(!root||!site?.editing||site.mp.failed||!site.mp.base)return;
   const box=$('#manual-push-enabled'),reload=$('#manual-push-reload'),ok=$('#manual-push-confirm-ok'),no=$('#manual-push-confirm-cancel');

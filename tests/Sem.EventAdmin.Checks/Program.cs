@@ -90,6 +90,7 @@ async Task Notify()
     await ManualNotificationMailChecks.RunAsync(); // 任意通知のメール送付の受付（T58 PR-3。mail・冪等・Admission・配信行・書く表の限定・巻き戻し）
     await EventPushRuleChecks.RunAsync();
     await ManualPushActivationChecks.RunAsync();
+await DeliveryFailureChecks.RunAsync(); // 送信失敗の読取（読み取りだけ・移行なし）
     await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
     await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章・PR5）
     await BackupListChecks.RunAsync(); // 保管一覧の読取（設計書8.2）
