@@ -35,6 +35,7 @@ sealed class FakeMailSender : ISemEmailSender
 /// </summary>
 static class BusinessMailChecks
 {
+    const int LeaseSecondsForCheck = 120; // NotificationWorker.LeaseSeconds と同じ
     const string Sentinel = "BMSENDSENTINEL-4d1b";
     static readonly TimeSpan Day = TimeSpan.FromHours(24);
 
@@ -289,6 +290,25 @@ static class BusinessMailChecks
             await Run(e, w);
             var r = await Row(e, id);
             Check(r.Status == "Pending" && r.Error == "Transient" && r.Attempts == 1 && !e.Logs.Text.Contains("synthetic"), "送信器の例外は Transient として扱い、内容は記録しない");
+        }
+        {
+            // 送信器が受理した直後に、結果（Sent）の保存がDBの失敗（空き容量不足など）で通らない場合：結果不明として扱い、lease切れの後に同じ Message-ID で再送する。
+            // 受理の重複はあり得る（at-least-once。送信側で exactly-once にはできない）が、同じ Message-ID なので受信側は重複と判別できる。失われない・無限に送り続けない。
+            await using var e = await Env.StartAsync();
+            var ua = await e.SeedUser("mh"); var id = await Seed(e, ua);
+            var armed = false; var mail = new FakeMailSender { Behavior = _ => { if (!armed) { armed = true; e.Sql("CREATE TRIGGER fail_sent BEFORE UPDATE ON \"BusinessNotifications\" WHEN NEW.\"Status\"='Sent' BEGIN SELECT RAISE(ABORT, 'simulated disk full'); END;").GetAwaiter().GetResult(); } return EmailSendOutcome.Accepted; } };
+            var w = e.NewWorker(mail: mail);
+            var threw = false; try { await Run(e, w); } catch { threw = true; }
+            var stuck = await Row(e, id);
+            Check(threw && mail.Count == 1 && stuck.Status == "Sending" && stuck.SentAt is null && stuck.Attempts == 1, "受理後に結果を保存できないと、1通は送信済みだが記録は「送信中」のまま残る（周期の呼び出しは失敗し、次の周期でやり直す）");
+            e.Clock.Advance(TimeSpan.FromSeconds(LeaseSecondsForCheck - 1)); try { await Run(e, w); } catch { }
+            Check(mail.Count == 1, "lease内は再送しない（実行中の別ワーカーと二重にしない）");
+            await e.Sql("DROP TRIGGER fail_sent"); e.Clock.Advance(TimeSpan.FromSeconds(2));
+            await Run(e, w);
+            var done = await Row(e, id);
+            Check(mail.Count == 2 && done.Status == "Sent" && done.SentAt is not null && done.Attempts == 2 && mail.Calls.Select(c => c.MessageId).Distinct().Count() == 1 && mail.Calls.First().MessageId == SemMessageId.For("sem-business-mail", id), "保存の失敗が直った後、lease切れで再送され Sent になる（同じ Message-ID。受理の重複は1回だけ）");
+            e.Clock.Advance(Day); await Run(e, w);
+            Check(mail.Count == 2, "Sent になった後は再送しない");
         }
     }
 
