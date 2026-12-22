@@ -24,6 +24,7 @@ function start(dll,env){const p=spawn(dotnet,[dll],{cwd:path.dirname(dll),stdio:
 async function stop(p){if(!p||p.exitCode!==null||p.signalCode!==null||!p.pid)return;await new Promise(resolve=>{const timer=setTimeout(()=>p.kill('SIGKILL'),2000);p.once('exit',()=>{clearTimeout(timer);resolve();});p.kill('SIGTERM');});children.delete(p);}
 async function ready(url,child){for(let n=0;n<100;n++){assert(child.exitCode===null&&child.signalCode===null,'合成ホストが起動できません');const ok=await new Promise(resolve=>{const q=(url.startsWith('https:')?https:http).get(url,{rejectUnauthorized:false,timeout:400},r=>{r.resume();resolve(r.statusCode===200);});q.on('timeout',()=>q.destroy());q.on('error',()=>resolve(false));});if(ok)return;await new Promise(r=>setTimeout(r,200));}throw Error('合成ホスト起動上限');}
 (async()=>{
+await require('./jst-midnight.cjs').waitForSafeStart(); // 日本時間の0時またぎで日付が変わる検査を避ける（0時の直前に始まる実行は0時を過ぎてから）
  if(await require('./browser-lane.cjs').handle())return;try{
  // signalで既に終了した子を再度待って無出力exit0にしない。失敗経路そのものを毎回回帰する。
  const terminated=spawn(process.execPath,['-e','process.kill(process.pid,"SIGTERM")'],{stdio:'ignore'});await new Promise((resolve,reject)=>{terminated.once('exit',resolve);terminated.once('error',reject);});check(terminated.signalCode==='SIGTERM','検査用の子がsignal終了したことを確認');
