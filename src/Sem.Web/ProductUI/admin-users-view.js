@@ -58,7 +58,7 @@ window.SemAdminUsers=(()=>{
  function tags(u,esc,eff,draft){const admin=eff===undefined?u.isAdmin:eff;return `${u.privileged?'<span class="badge">特権アカウント</span> ':''}${admin?'<span class="badge">全体管理者</span> ':''}${draft?`<span class="badge" data-role-draft="${admin?'grant':'revoke'}">${admin?'権限付与（下書き）':'権限解除（下書き）'}</span> `:''}${u.eventAdmin?'<span class="badge">イベント管理者</span> ':''}<span class="badge">ユーザー</span>`;}
  function rowsHtml(users){
   const {esc,dateText}=env;
-  return users.map(u=>`<tr data-account-row="${esc(u.id)}"><td><button type="button" class="account-name" id="account-open-${esc(u.id)}" data-account-id="${esc(u.id)}">${esc(u.displayName||'（表示名なし）')}</button></td><td><div class="role-tags">${tags(u,esc)}</div></td><td>${u.lastLoginAt?esc(dateText(u.lastLoginAt)):'不明'}</td></tr>`).join('');
+  return users.map(u=>`<tr data-account-row="${esc(u.id)}"><td><button type="button" class="account-name" id="account-open-${esc(u.id)}" data-account-id="${esc(u.id)}" title="${esc(u.displayName||'')}" style="display:inline-block;max-width:10em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">${esc(u.displayName||'（表示名なし）')}</button></td><td><div class="role-tags">${tags(u,esc)}</div></td><td>${u.lastLoginAt?esc(dateText(u.lastLoginAt)):'不明'}</td></tr>`).join('');
  }
  function panel(v){
   const {esc}=env;

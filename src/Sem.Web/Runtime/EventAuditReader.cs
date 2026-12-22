@@ -205,7 +205,10 @@ public static class EventAuditReader
             // 種別・名称の解決（このイベントの行だけを、必要なIDで引く）。
             var ids = found.Select(f => f.EntityId).Distinct(StringComparer.Ordinal).ToArray();
             var phases = await db.Phases.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, p.Name, p.DeletedAt }).ToListAsync(ct);
-            var parts = await db.TimeParts.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, p.Name, p.DeletedAt }).ToListAsync(ct);
+            var parts = await db.TimeParts.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, p.Name, p.SongId, p.DeletedAt }).ToListAsync(ct);
+            // 曲のタイムパートは Name が空（曲名は Songs.Title）。名称が空のときは曲名で補う（空のまま「タイムパート：」と出さない）。
+            var partSongIds = parts.Where(p => string.IsNullOrWhiteSpace(p.Name) && p.SongId is not null).Select(p => p.SongId!).Distinct(StringComparer.Ordinal).ToArray();
+            var partSongTitles = partSongIds.Length == 0 ? new Dictionary<string, string>() : await db.Songs.AsNoTracking().Where(x => x.EventId == eventId && partSongIds.Contains(x.Id)).Select(x => new { x.Id, x.Title }).ToDictionaryAsync(x => x.Id, x => x.Title, StringComparer.Ordinal, ct);
             var songs = await db.Songs.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, Name = p.Title, p.DeletedAt }).ToListAsync(ct);
             var questions = await db.EventQuestions.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, Name = p.Text, p.DeletedAt }).ToListAsync(ct);
             var assigned = found.Where(f => f.EntityId.StartsWith(prefix, StringComparison.Ordinal)).Select(f => f.EntityId[prefix.Length..]).Distinct(StringComparer.Ordinal).ToArray();
@@ -219,7 +222,7 @@ public static class EventAuditReader
                 if (entityId == eventId) return ("イベント", string.IsNullOrWhiteSpace(e.Title) ? "イベント" : Short(e.Title));
                 if (entityId.StartsWith(prefix, StringComparison.Ordinal)) return ("担当管理者", Person(entityId[prefix.Length..]));
                 if (phases.FirstOrDefault(p => p.Id == entityId) is { } ph) return ("フェーズ", ph.DeletedAt is null ? Short(ph.Name) : DeletedLabel + "のフェーズ");
-                if (parts.FirstOrDefault(p => p.Id == entityId) is { } tp) return ("タイムパート", tp.DeletedAt is null ? Short(tp.Name) : DeletedLabel + "のタイムパート");
+                if (parts.FirstOrDefault(p => p.Id == entityId) is { } tp) return ("タイムパート", tp.DeletedAt is null ? Short(!string.IsNullOrWhiteSpace(tp.Name) ? tp.Name : tp.SongId is not null && partSongTitles.TryGetValue(tp.SongId, out var st) ? st : "") : DeletedLabel + "のタイムパート");
                 if (songs.FirstOrDefault(p => p.Id == entityId) is { } so) return ("曲", so.DeletedAt is null ? Short(so.Name) : DeletedLabel + "の曲");
                 if (questions.FirstOrDefault(p => p.Id == entityId) is { } q) return ("設問", q.DeletedAt is null ? Short(q.Name) : DeletedLabel + "の設問");
                 return ("その他", DeletedLabel);
