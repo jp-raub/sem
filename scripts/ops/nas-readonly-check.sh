@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NASで打つ実機確認のうち、読み取りだけで済むものを1回で行う補助（A1の手順1、A2、V1の手順1・5・6、V8の手順3、V9の手順1・2・3の観察）。
-# 何も変更しない：コンテナ・sem-cd・設定・データには書かない（docker inspect／docker logs／curl（GET）／ls／sem-cd status だけ）。
+# 何も変更しない：コンテナ・sem-cd・設定・データには書かない（docker inspect／docker logs／curl（GET）／ls／sem-cd status／journalctl（読み取り）だけ）。
 # 秘密値は出さない：環境変数は SEM_APPLICATION_MODE の値だけ、ログは固定語の有無と件数だけ（メンテナンス用コード・初回設定コードの行は件数だけで、コードは出ない）。
 #
 # 使い方（SEMを動かしているNASのホストで。sem-cd status は root が必要なため、sudo を使える場合だけ読む）:
@@ -8,11 +8,13 @@
 #   公開URLの応答も見る場合: ... | bash -s -- --url https://（sem-devまたは公開版のURL）
 #   コンテナ名が分かる場合: ... | bash -s -- --container <コンテナ名>
 #
+# sem-cd の実行履歴（journalctl）を読む権限がなくても、ほかの確認は続く（「??」で案内する）。
 # 終了コード: 0＝NG なし／1＝NG あり／2＝前提の誤り。「??」「--」は情報で、NG ではない。
 set -uo pipefail
 
 docker=${CHECK_DOCKER:-docker}
 semcd=${CHECK_SEMCD:-sem-cd}
+journal=${CHECK_JOURNALCTL:-journalctl}
 curlbin=${CHECK_CURL:-curl}
 url="" name=""
 while [ $# -gt 0 ]; do
@@ -135,6 +137,44 @@ else
     [ "$paused" = true ] && info "paused=true：sem-cd は一時停止中です（意図した停止でなければ sudo sem-cd resume）"
     [ "$running" = false ] && bad "sem-cd から見て、コンテナが動いていません（observed_running=false）"
   fi
+fi
+
+echo
+echo "== sem-cd の実行履歴（直近24時間。起動時刻・かかった時間・結果だけ。journalctl で読み取り）"
+# systemd が書く起動・終了の行だけを使い、sem-cd が出す本文（イメージ名・メッセージ等）は読まない・出さない。
+# 公開版の反映待ちが12分を超えた原因が「更新役の5分周期の取りこぼし」か「1回の更新処理の長さ」かを切り分けるための観察。
+jc=""
+if command -v "$journal" >/dev/null 2>&1; then
+  if "$journal" -u sem-cd.service -n 1 --no-pager >/dev/null 2>&1; then jc="$journal"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && sudo -n "$journal" -u sem-cd.service -n 1 --no-pager >/dev/null 2>&1; then jc="sudo -n $journal"
+  fi
+fi
+if [ -z "$jc" ]; then unk "実行履歴を読めません（journalctl が無いか、root・systemd-journal グループ・パスワード不要の sudo が必要。ここまでの確認には影響しません。手で: sudo journalctl -u sem-cd.service --since -24h）"
+else
+  hist=$($jc -u sem-cd.service --since "-24 hours" -o short-iso --no-pager 2>/dev/null | grep -E 'sem-cd\.service: (Deactivated successfully|Failed with result|Main process exited)|Starting |Started |Finished |Failed to start' )
+  if [ -z "$hist" ]; then info "直近24時間の起動の記録がありません（タイマーが動いていないか、ログが保持されていません。sudo systemctl list-timers sem-cd.timer）"
+  else
+    ticks=$(printf '%s\n' "$hist" | awk '
+      function epoch(t,   cmd, v) { cmd = "date -d \"" t "\" +%s 2>/dev/null"; cmd | getline v; close(cmd); return v + 0 }
+      /Starting / { st = $1; se = epoch($1); next }
+      /Deactivated successfully|Finished / { if (se) { printf "%s\t%d\tOK\n", st, epoch($1) - se; se = 0 } next }
+      /Failed with result|Failed to start|Main process exited/ { if (se) { printf "%s\t%d\tNG\n", st, epoch($1) - se; se = 0 } next }')
+    n=$(printf '%s\n' "$ticks" | grep -c .)
+    if [ "$n" = 0 ]; then info "直近24時間に完了した起動はありません（実行中、またはログの形式が想定と違います）"
+    else
+      info "完了した起動：${n}回（新しい順に最大12回。時刻はこのホストの時刻）"
+      printf '%s\n' "$ticks" | tail -n 12 | sort -r | while IFS=$'\t' read -r t d r; do
+        if [ "$r" = OK ]; then info "  ${t}  ${d}秒  成功"; else info "  ${t}  ${d}秒  失敗（systemdの結果。詳細は sudo journalctl -u sem-cd.service）"; fi
+      done
+      maxd=$(printf '%s\n' "$ticks" | cut -f2 | sort -n | tail -n 1)
+      failn=$(printf '%s\n' "$ticks" | grep -c "	NG$")
+      info "最長 ${maxd}秒（1回の更新が12分=720秒を超えていれば、待ち時間ではなく更新処理そのものが長引いています）／失敗 ${failn}回"
+      [ "${maxd:-0}" -gt 720 ] && info "  → 12分を超える更新があります。公開版の反映待ちの失敗は、5分周期の取りこぼしより更新の長さが主因の可能性が高いです"
+      [ "$failn" -gt 0 ] && bad "sem-cd の起動に失敗した記録があります（直近24時間に${failn}回）"
+    fi
+  fi
+  nextrun=$(systemctl list-timers sem-cd.timer --no-pager 2>/dev/null | sed -n '2p' | awk '{print $1" "$2" "$3}')
+  [ -n "$nextrun" ] && info "次のタイマー起動の予定: $nextrun"
 fi
 
 echo
