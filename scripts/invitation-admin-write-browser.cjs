@@ -85,7 +85,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   const sendOnce = async () => { await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#modal-submit').disabled && document.querySelector('#modal-error').textContent !== ''); };
   // 通知の予約・予定状態（NotificationReservations／NotificationScheduleStates）は、製品ホストの通知ワーカーが自分のタイマーで書く表で、失効の操作とは無関係に変わる
   // （CIの負荷で前後の取得の間にワーカーの周期が入り、原因の表としてこの2つだけが出た）。失効が触れないことの確認からは外す。
-  const WORKER_OWNED = new Set(['NotificationReservations', 'NotificationScheduleStates']);
+  const WORKER_OWNED = new Set(['DailyDigestRuns', 'DailyDigestMails', 'NotificationReservations', 'NotificationScheduleStates']); // 日次ダイジェストは JST 8時以降、ホスト起動後の最初の周期（約30秒）で自走して書く
   const fingerprint = () => { // 招待（Invitations）と監査（Audits）、および通知ワーカーが自走で書く表以外の全テーブルの内容
    const h = crypto.createHash('sha256');
    for (const t of all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(x => x.name).filter(n => n !== 'Invitations' && n !== 'Audits' && !WORKER_OWNED.has(n))) h.update(t + JSON.stringify(all(`SELECT * FROM "${t}" ORDER BY rowid`)));
