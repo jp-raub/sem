@@ -24,16 +24,29 @@ async function body(args) {
  const one = (q, ...a) => sql.prepare(q).get(...a);
  const all = (q, ...a) => sql.prepare(q).all(...a);
  const sleep = ms => new Promise(r => setTimeout(r, ms));
- const asAdmin = () => run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
- const asNormal = () => run('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?', ME);
+ // サービス設定と関係しない読取（見た目・未読数・他の管理画面の編集用データ）は、最初の成功応答を使い回す。管理画面1つの表示で約10本のGETが走り、
+ // 利用者別の読取の流量制限（150回／分）を避ける待ちが検査の大半（約250秒）を占めていたため。サイト名を含む応答（イベント一覧・招待の管理など）と、対象のAPI（サイト設定・Push配信・保持日数・送信時刻・ユーザー一覧）は常に実サーバーへ送る。
+ const SHARED_GET = new Set(['/api/ui/appearance', '/api/ui/appearance/editor', '/api/ui/themes/editor', '/api/ui/messages/unread', '/api/ui/profile-questions/editor', '/api/ui/event-creation/editor']);
+ const sharedGets = new Map();
+ const asAdmin = () => { sharedGets.clear(); return run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME); };
+ const asNormal = () => { sharedGets.clear(); return run('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?', ME); };
 
  // ---- 記録（読取の時刻・書込み・送信本文・画面のログ） ----
  const logs = [], gets = [], writes = [], bodies = [], served = [];
  page.on('console', m => logs.push(m.text()));
  context.on('request', r => {
   const u = new URL(r.url()); if (u.origin !== base) return;
-  if (r.method() === 'GET' && u.pathname.startsWith('/api/ui/')) gets.push(Date.now());
+  if (r.method() === 'GET' && u.pathname.startsWith('/api/ui/') && !(SHARED_GET.has(u.pathname) && !u.search && sharedGets.has(u.pathname))) gets.push(Date.now());
   if (!['GET', 'HEAD', 'OPTIONS'].includes(r.method())) { writes.push({ method: r.method(), path: u.pathname, search: u.search }); if (ROLES.test(u.pathname)) bodies.push(r.postData()); }
+ });
+ await context.route(base + '/api/ui/**', async route => {
+  const r = route.request(), u = new URL(r.url());
+  if (r.method() !== 'GET' || !SHARED_GET.has(u.pathname) || u.search) return route.fallback();
+  const hit = sharedGets.get(u.pathname);
+  if (hit) return route.fulfill(hit);
+  const res = await route.fetch(); const body = await res.text();
+  if (res.status() === 200) sharedGets.set(u.pathname, { status: 200, contentType: res.headers()['content-type'] || 'application/json', headers: { 'cache-control': 'no-store' }, body });
+  return route.fulfill({ response: res, body });
  });
  await context.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); });
  // 共通の流量制限（CSRF取得もIP別に数える）を避けるため、取得済みのCSRFトークン（同じCookie・同じ利用者で有効）を再利用する。再ログインでは取り直す。
@@ -80,7 +93,7 @@ async function body(args) {
  const escape = async () => { await page.keyboard.press('Escape'); await closed(); };
  const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
  const sent = i => JSON.parse(bodies[i]);
- const relogin = async () => { tokenText = null; await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person'); };
+ const relogin = async () => { tokenText = null; sharedGets.clear(); await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person'); };
  const fits = () => page.evaluate(() => { const d = document.querySelector('#dialog'), r = d.getBoundingClientRect(), s = document.querySelector('#modal-submit').getBoundingClientRect(); return { dlg: r.left >= 0 && r.right <= innerWidth + 1, hs: d.scrollWidth <= d.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth + 1, sub: s.right <= innerWidth + 1 && s.width > 0 }; });
  const ctx = { appearanceReady, page, context, reference, base, check, errors, readLimits, demoBase, sql, run, one, all, sleep, asAdmin, asNormal, logs, gets, writes, bodies, served, plan, budget, readBudget, users, admin, roleAudits, tagsOf, dirtyText, statusText, closed, visit, enter, apply, escape, waitStatus, sent, relogin, fits, lap, setToken: v => { tokenText = v; } };
 
