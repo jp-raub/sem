@@ -23,7 +23,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// ロールバック後の参加登録変更の知らせのメール（<c>EventRollbackMails</c>。T57 PR⑤）は、その後で同じ流儀（強制＝本人のオプトアウト・全体スイッチを見ない）で送る（<c>NotificationWorker.RollbackMail.cs</c>）。
 /// 任意通知のメール（T58 PR-3）は、その後で同じ流儀（本人の受け取り設定を送信時点でも確認。強制送付は設定を無視）で送る（<c>NotificationWorker.ManualMail.cs</c>）。
 /// 送信記録の保持日数による削除は同じ周期の最後（<c>NotificationWorker.Retention.cs</c>）。
-/// endpoint・鍵・JWT・応答本文・件名・本文はログ・監査・例外へ出さない（このクラスはログを書かない）。時刻は <see cref="TimeProvider"/> だけ。
+/// endpoint・鍵・JWT・応答本文・件名・本文はログ・監査・例外へ出さない（このクラスは通常のログを書かない。周期の失敗・回復だけ、固定語1行を標準エラーへ出す＝<see cref="NoteCycle"/>）。時刻は <see cref="TimeProvider"/> だけ。
 /// </summary>
 public sealed partial class NotificationWorker(IServiceScopeFactory scopes, TimeProvider clock, IPushSender sender, ISemEmailSender? mail = null) : BackgroundService
 {
@@ -31,6 +31,38 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
     public const string AuditGone = "PushDeviceGone";
     public static readonly int[] BackoffSeconds = [60, 300, 900, 3600];
     const string Pending = "Pending", Claimed = "Claimed", Accepted = "Accepted", Expired = "Expired", Suppressed = "Suppressed", Failed = "Failed";
+
+    public const string FailureNotice = "SEM_NOTIFICATION_WORKER_FAILED", RecoveredNotice = "SEM_NOTIFICATION_WORKER_RECOVERED";
+    public const int FailureNoticeIntervalSeconds = 600;
+    long lastFailureNoticeAt = long.MinValue; int suppressedFailures; bool failing;
+    readonly object noticeLock = new();
+
+    /// <summary>
+    /// 周期の結果を運用の記録（標準エラー）へ固定語の1行だけ残す。失敗は初回すぐ、同じ失敗が続くときは10分に1行（間の回数は repeated=N）、回復したら1行。
+    /// 例外の本文・SQL・宛先・値は出さない（種類も出さない）。この製品ホストは通常のログを出さないため、これが送信ワーカーの失敗の唯一の手掛かりになる。
+    /// </summary>
+    public void NoteCycle(bool failed)
+    {
+        lock (noticeLock)
+        {
+            var now = clock.GetUtcNow().ToUnixTimeSeconds();
+            if (failed)
+            {
+                failing = true;
+                if (lastFailureNoticeAt == long.MinValue || now - lastFailureNoticeAt >= FailureNoticeIntervalSeconds)
+                {
+                    Console.Error.WriteLine(suppressedFailures > 0 ? FailureNotice + " repeated=" + (suppressedFailures + 1) : FailureNotice);
+                    lastFailureNoticeAt = now; suppressedFailures = 0;
+                }
+                else suppressedFailures++;
+            }
+            else if (failing)
+            {
+                failing = false; suppressedFailures = 0; lastFailureNoticeAt = long.MinValue;
+                Console.Error.WriteLine(RecoveredNotice);
+            }
+        }
+    }
 
     sealed record Verdict(string? State, string Reason, string? Endpoint = null, string? Message = null, SealedKeys? Keys = null);
 
@@ -41,9 +73,9 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                try { await RunOnceAsync(stoppingToken); }
+                try { await RunOnceAsync(stoppingToken); NoteCycle(failed: false); }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-                catch (Exception) { /* 次の周期でやり直す。例外の内容（SQL・値）は記録しない。 */ }
+                catch (Exception) { NoteCycle(failed: true); /* 次の周期でやり直す。例外の内容（SQL・値）は記録しない（固定語の1行だけ）。 */ }
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
