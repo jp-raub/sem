@@ -20,7 +20,7 @@ public sealed record DeliveryFailureResult(EventAdminStatus Status, DeliveryFail
 /// 失敗の時刻は保存していないため、最後の試行の予定時刻（Due。期限切れは期限）で代用する（実際の失敗とは、周期の30秒＋送信の待ちまでの差）。
 /// 保持日数を過ぎた記録は送信記録の削除で消えるため、件数は「記録が残っている範囲」の数である。
 /// </summary>
-public sealed class DeliveryFailureService(ApplicationDbContext db, TimeProvider clock)
+public sealed class DeliveryFailureService(ApplicationDbContext db)
 {
     public const int RecentMax = 10;
     public static readonly string[] Kinds = ["push-manual", "push-event", "mail-business", "mail-digest", "mail-event", "mail-rollback", "mail-manual"];
