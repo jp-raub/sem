@@ -34,6 +34,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
+    public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -368,6 +369,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_UserEventNotificationDefault_Version","\"Version\">0");
             t.HasCheckConstraint("CK_UserEventNotificationDefault_Flags","\"PushOpening\" IN (0,1) AND \"PushPreparation\" IN (0,1) AND \"PushPartStart\" IN (0,1) AND \"MailOpening\" IN (0,1) AND \"MailPreparation\" IN (0,1) AND \"MailPartStart\" IN (0,1)");
         });
+        // 最終ログイン（要件F01）。利用者は物理削除しない（Restrict）。行なし＝不明。
+        b.Entity<UserLastLogin>().HasKey(x=>x.UserId);
+        b.Entity<UserLastLogin>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<UserLastLogin>().HasOne<ApplicationUser>().WithOne().HasForeignKey<UserLastLogin>(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<UserLastLogin>().ToTable("UserLastLogins",t=>t.HasCheckConstraint("CK_UserLastLogin_At","\"LastLoginAt\">0"));
         b.Entity<EventNotificationSetting>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventNotificationSetting>().Property(x=>x.UserId).HasMaxLength(450);
         b.Entity<EventNotificationSetting>().Property(x=>x.Version).IsConcurrencyToken();

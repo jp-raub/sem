@@ -722,6 +722,17 @@
    "authSafe": true,
    "sha256": "54f510be36f174c5c427fef850dac4d7e360d4cc1ca1f538491c3865e35a2b26",
    "note": "AddPartStartScope で足した列3つとCHECKの削除（T66。状態を持つ設計から、ボタンで各曲を一括で書き換える設計へ変更）。CHECK削除のため表の作り直しになる。区分は manual"
+  },
+  {
+   "id": "20261222011617_AddUserLastLogin",
+   "class": "manual",
+   "kinds": [
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "409746f0b3b2c73df0f994f4e88c60e9d45f5c68e99b26434387846991775dc2",
+   "note": "表 UserLastLogins（主キー UserId・LastLoginAt〔UTCのUnix秒・>0〕・FK AspNetUsers Restrict）の追加（要件F01 最終ログイン日時）。認証表（AspNetUsers）は変えない。区分は manual（Q29=A の前例どおり。auto への変更は別承認）"
   }
  ]
 }

@@ -270,3 +270,11 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - SQLiteでは同表の作り直し（行・FK・他のCHECKは保たれる）。区分は manual。
 - Down：列3つとCHECKを戻す（値は `PerSong` 既定）。
 - 検査：`tests/Sem.Storage.Checks` が直前migrationの隔離合成DBへ `All` の行を入れて更新し、列とCHECKだけが消え、他の値・表・FKが保たれることを見る。
+
+## 最終ログイン（migration `AddUserLastLogin`。要件F01）
+
+有効migrationは**59件**。**表 `UserLastLogins` の追加だけ**（主キー `UserId`・`LastLoginAt`＝UTCのUnix秒でCHECK >0・FK `AspNetUsers` Restrict）。認証表は変えず、既存DBへ行も作らない（行なし＝「不明」。作成日時などで推測しない）。分類台帳へは `manual`。`model-provenance.json` の `postBaselineChanges` に記録した。
+
+- 使い方：パスキーのログインでセッションを発行できたときだけ、`ApplicationLoginEndpoints` が現在時刻を記録する（時計が戻っても新しい方を保つ。記録の失敗はログインを取り消さない）。サービス管理のアカウント表（`AdminUsersReader`）が `lastLoginAt` として返す。
+- イベントのロールバックでは戻さない（`EventSnapshotCatalog` で認証区分）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationからの更新・他の表の不変・制約）、`Sem.Authentication.Checks`（成功時だけ記録・更新）、`Sem.AdminUsers.Checks`。実DBへの適用は未実施（公開版では「マイグレーション適用」の対応が要る）。

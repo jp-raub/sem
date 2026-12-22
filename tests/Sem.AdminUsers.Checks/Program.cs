@@ -37,7 +37,11 @@ try{
  Check(string.Join(",",names)=="canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self","項目は最小（メール・stamp・鍵・トークンを含まない）");
  Check(before.SequenceEqual(File.ReadAllBytes(file))&&wal.SequenceEqual(File.Exists(file+"-wal")?File.ReadAllBytes(file+"-wal"):[])&&!db.ChangeTracker.HasChanges(),"参照でDB・WAL・監査変更なし");
  AdminUserRow Row(string id)=>v.Users.Single(u=>u.Id==id);
- Check(v.Users.All(u=>u.LastLoginAt==null),"最終ログインの記録が無い（列が無い）ので全員「不明」（null）。作成日時などで推測しない");
+ Check(v.Users.All(u=>u.LastLoginAt==null),"最終ログインの記録（UserLastLogins）が無い人は「不明」（null）。作成日時などで推測しない");
+ db.UserLastLogins.Add(new UserLastLogin{UserId="peer",LastLoginAt=1_800_000_000});await db.SaveChangesAsync();
+ var recorded=(await Read()).View!;
+ Check(recorded.Users.Single(u=>u.Id=="peer").LastLoginAt==DateTimeOffset.FromUnixTimeSeconds(1_800_000_000).ToString("O")&&recorded.Users.Where(u=>u.Id!="peer").All(u=>u.LastLoginAt==null),"記録のある人だけ最終ログインを返し、他の人は「不明」のまま");
+ db.UserLastLogins.RemoveRange(db.UserLastLogins);await db.SaveChangesAsync();
  Check(Row("actor").DisplayName=="<b>合成管理者</b>","表示名はそのまま（HTMLは画面側で文字として表示）");
  Check(Row("actor").Self&&!Row("actor").CanRecover&&Row("actor").IsAdmin,"自分自身は復旧の対象にできない");
  Check(Row("priv").Privileged&&Row("priv").IsAdmin&&!Row("priv").CanRecover,"特権アカウントは復旧の対象にできない（運用者の手順）");

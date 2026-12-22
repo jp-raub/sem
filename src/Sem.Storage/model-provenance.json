@@ -202,10 +202,11 @@
         "UserNotificationPreference",
         "UserEventNotificationDefault",
         "EventNotificationSetting",
-        "EventMailDelivery"
+        "EventMailDelivery",
+        "UserLastLogin"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "dcdc1c07e455c3d8dd1fa2b86ed8a684de79e80c1b518d2f028d0b102d295e43"
+      "outputSha256": "77594c2567101cf197109d82e8d159291a5d8591debf6d23cf6c875e3fe7dbf3"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -345,7 +346,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "ea237a3b7e9eca54642aacb3c0056cfd677c3f066f8d168dd7519c4c1705739b"
+      "sha256": "964ca2c491fa13b66a35fbddffecaa89214660d1dd81c089d42c83184bc90e57"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -850,7 +851,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "c1e5c19ac263b13f540365e6bb4008f961a83f237b5d492bb047332ad29a8300"
+      "sha256": "a75194ef3b4995426d7409d42e70980752ce72c53356681fc9eba5eedb0c9373"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -946,6 +947,16 @@
       "path": "Data/Migrations/20261221060133_DropPartStartScope.cs",
       "source": "Data/Migrations/20261221060133_DropPartStartScope.cs",
       "sha256": "54f510be36f174c5c427fef850dac4d7e360d4cc1ca1f538491c3865e35a2b26"
+    },
+    {
+      "path": "Data/Migrations/20261222011617_AddUserLastLogin.Designer.cs",
+      "source": "Data/Migrations/20261222011617_AddUserLastLogin.Designer.cs",
+      "sha256": "b56ca4226be77185d79f8041516d02fa8c1c7b17bd82148fecde48a75af6c01f"
+    },
+    {
+      "path": "Data/Migrations/20261222011617_AddUserLastLogin.cs",
+      "source": "Data/Migrations/20261222011617_AddUserLastLogin.cs",
+      "sha256": "409746f0b3b2c73df0f994f4e88c60e9d45f5c68e99b26434387846991775dc2"
     }
   ],
   "migrationIds": [
@@ -1006,7 +1017,8 @@
     "20261217101735_AddMailTemplates",
     "20261217203847_AddManualNotificationMail",
     "20261221004104_AddPartStartScope",
-    "20261221060133_DropPartStartScope"
+    "20261221060133_DropPartStartScope",
+    "20261222011617_AddUserLastLogin"
   ],
   "postBaselineChanges": [
     {
@@ -1201,6 +1213,18 @@
       "removed": [
         "列 EventNotificationSettings.PartStartScope・PartStartScopeArmedAt・PartStartScopeArmedProgressVersion",
         "CHECK CK_EventNotificationSetting_PartStartScope"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartStartPreferences.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261222011617_AddUserLastLogin",
+      "reason": "サービス管理のアカウント表の「最終ログイン」を、認証成功の記録に基づいて表示するための保存（要件F01。記録がない過去の値は推測せず「不明」）。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 UserLastLogins（主キー UserId。LastLoginAt＝UTCのUnix秒でCHECK >0。FK AspNetUsers へ Restrict。行なし＝不明）"
       ],
       "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",

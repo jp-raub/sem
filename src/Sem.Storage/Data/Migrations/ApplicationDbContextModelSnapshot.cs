@@ -3051,6 +3051,23 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.UserLastLogin", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LastLoginAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserLastLogins", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserLastLogin_At", "\"LastLoginAt\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>
                 {
                     b.Property<string>("UserId")
@@ -5078,6 +5095,15 @@ namespace Sem.Web.Data.Migrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserLastLogin", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithOne()
+                        .HasForeignKey("Sem.Web.Core.UserLastLogin", "UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

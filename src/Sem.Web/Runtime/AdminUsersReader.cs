@@ -11,7 +11,7 @@ namespace Sem.Web.Runtime;
 // メール・SecurityStamp・パスキーの鍵情報・トークン・理由は返さない。このファイルは検査用の合成認証ホスト（tests/Sem.Authentication.Fixture）も
 // 同じソースをそのままコンパイルして使う（製品の読み取り処理を実HTTPSの検査で通すため。ルート登録とレート制限は AdminUsersEndpoints.cs に分けている）。
 public sealed record AdminUserRecovery(string OperationId,string Mode,string Status,string? ExpiresAt,bool EmailConfirmed);
-// LastLoginAt：認証成功の記録の列がまだ無いため、現在は常にnull（「不明」。推測や作成日時・更新日時で補わない）。
+// LastLoginAt：パスキーでのログイン成功時に記録した最終ログイン（UserLastLogins）。記録のない人（この記録を始める前の人）はnull＝「不明」（推測や作成日時・更新日時で補わない）。
 public sealed record AdminUserRow(string Id,string DisplayName,bool IsAdmin,bool Privileged,bool EventAdmin,string? LastLoginAt,bool Enabled,bool Self,bool EmailConfirmed,bool CanRecover,AdminUserRecovery? Recovery);
 public sealed record AdminUsers(string ActorId,string SiteName,int Page,bool More,AdminUserRow[] Users);
 public sealed record AdminUsersResult(string State,AdminUsers? View=null);
@@ -29,6 +29,7 @@ public static class AdminUsersReader {
     .Select(u=>new{u.Id,u.DisplayName,u.IsAdmin,u.Bootstrap,u.Enabled,u.EmailConfirmed,Complete=u.Email!=null&&u.Email!=""&&u.NormalizedEmail!=null&&u.NormalizedEmail!=""&&u.SecurityStamp!=null&&u.SecurityStamp!=""}).ToArrayAsync(ct);
    var shown=rows.Take(PageSize).ToArray();var ids=shown.Select(r=>r.Id).ToArray();
    if(shown.Any(r=>r.Id.Length is 0 or >128||r.DisplayName.Length>2000))return new("invalid");
+   var lastLogins=(await db.UserLastLogins.AsNoTracking().Where(l=>ids.Contains(l.UserId)).Select(l=>new{l.UserId,l.LastLoginAt}).ToArrayAsync(ct)).ToDictionary(l=>l.UserId,l=>l.LastLoginAt);
    var eventAdmins=(await db.EventAdmins.AsNoTracking().Where(a=>ids.Contains(a.UserId)).Select(a=>a.UserId).Distinct().ToArrayAsync(ct)).ToHashSet();
    var operations=(await db.PasskeyRecoveryOperations.AsNoTracking().Where(o=>ids.Contains(o.UserId)).Select(o=>new{o.Id,o.UserId,o.RecoveryMode,o.Status,o.ExpiresAt,o.EmailVerifiedAt,o.DisabledForRecovery}).ToArrayAsync(ct)).ToDictionary(o=>o.UserId);
    var site=await db.ServiceSettings.AsNoTracking().Where(s=>s.Id==1).Select(s=>s.Name).SingleOrDefaultAsync(ct)??await db.SiteStates.AsNoTracking().Where(s=>s.Id==1).Select(s=>s.Name).SingleOrDefaultAsync(ct)??"SESSION ROOM";
@@ -42,7 +43,7 @@ public static class AdminUsersReader {
     var can=!self&&!u.Bootstrap&&u.EmailConfirmed&&u.Complete&&!inProgress&&(u.Enabled||restartable);
     var status=op is null?null:op.Status=="Pending"&&op.ExpiresAt<=now?"Expired":op.Status;
     AdminUserRecovery? recovery=op is null||status=="Completed"?null:new(op.Id,op.RecoveryMode,status!,op.ExpiresAt>0?Stamp(op.ExpiresAt):null,op.EmailVerifiedAt is not null);
-    return new AdminUserRow(u.Id,u.DisplayName,u.IsAdmin,u.Bootstrap,eventAdmins.Contains(u.Id),null,u.Enabled,self,u.EmailConfirmed,can,recovery);
+    return new AdminUserRow(u.Id,u.DisplayName,u.IsAdmin,u.Bootstrap,eventAdmins.Contains(u.Id),lastLogins.TryGetValue(u.Id,out var login)?Stamp(login):null,u.Enabled,self,u.EmailConfirmed,can,recovery);
    }).ToArray();
    var view=new AdminUsers(id,site,page,rows.Length>PageSize,list);
    await snapshot.CommitAsync(ct);return new("ok",view);
