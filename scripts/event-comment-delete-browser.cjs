@@ -315,6 +315,9 @@ async function body({ page, context, reference, base, check, database, errors, r
   await page.locator('#comments-more').click();
   check(await articleCount() === TOTAL && await page.locator('#comments-more').count() === 0 && await page.locator('#comments-more-note').count() === 0, '全件を出すと、ボタンと件数の案内は消える');
   check(await delBtns.count() === TOTAL, '後から足したコメントにも削除の操作が付く');
+  await page.locator('#comment-only').focus(); await sleep(9500); // 7.5秒ごとの再取得を1回またぐ
+  check(await articleCount() === TOTAL && await page.evaluate(() => document.activeElement?.id) === 'comment-only', '定期の再取得で描き直しても、「さらに表示」の件数とキーボードの位置を保つ');
+  check(await page.evaluate(() => document.getElementById('dialog').getAttribute('aria-labelledby') === 'dialog-title'), '読み上げ：ダイアログに名前（見出し）を付ける');
   // 公開の設問回答（本文公開の設問に、回答の種類が60件ある）。1設問は20件ずつ、表は50行ずつ足す。
   const QN = 60, insUser = sql.prepare("INSERT INTO AspNetUsers (Id, DisplayName, Enabled, IsAdmin, Bootstrap, UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount) VALUES (?,?,1,0,0,?,?,?,?,1,'s','c',0,0,0,0)");
   sql.prepare("INSERT INTO EventQuestions (Id, EventId, Text, Type, Required, Disabled, Public, PublicText, SortOrder, DeletedAt) VALUES (?,?,?,'Text',0,0,1,1,0,NULL)").run('paging-q', eP.E, '回答が多い設問');
