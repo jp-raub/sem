@@ -88,7 +88,7 @@ async function body(args) {
  const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site'); };
  // 画面が管理画面の閲覧（編集の入口あり）のままなら読み直さない（テーマの編集用GETは編集モードに入るたびに最新を読む）。
  const ready = async () => { if ((await page.locator('#begin-site').count()) === 0) await visit(); else await readBudget(15); };
- const relogin = async () => { tokenText = null; await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person'); tokenText = null; };
+ const relogin = async () => { tokenText = null; await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#login-form', { state: 'detached' }); await page.goto(base + '/#/'); /* 再ログイン後は開いていた画面へ戻る。この検査は一覧から続ける */ await page.waitForSelector('#signed-in-person'); tokenText = null; };
  const rowOf = name => page.locator('.theme-definition').filter({ has: page.getByText(name, { exact: true }) });
  const names = () => page.locator('.theme-definition strong').allTextContents();
  const siteColor = () => page.locator('#site-theme-color'), siteMode = () => page.locator('#site-theme-mode');

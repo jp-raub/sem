@@ -863,7 +863,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await context.clearCookies(); adCsrfText = null;
  await page.goto(base + '/#/login'); await page.reload(); await page.waitForSelector('#login-form');
- await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person');
+ await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#login-form', { state: 'detached' }); await page.goto(base + '/#/'); /* 再ログイン後は開いていた画面へ戻る。この検査は一覧から続ける */ await page.waitForSelector('#signed-in-person');
  adCsrfText = null; // ログイン前に取得されたトークンはログイン後のセッションでは使えないので、取り直す
  await adEnter(ADEVT);
  check((await adList()).join() === '合成候補甲,合成管理者' && await page.locator('#commit-edit').isDisabled(), '追加された担当管理者でログインし直すと、同じイベントを編集できる（担当管理者の一覧を取得できる）');
