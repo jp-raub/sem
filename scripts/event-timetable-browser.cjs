@@ -488,7 +488,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
    const st = p => p.evaluate(() => ({ title: document.querySelector('#dialog-title').textContent, captions: [...document.querySelectorAll('#dialog-body > label .compact-caption')].map(c => c.firstChild.textContent + ':' + c.lastElementChild.textContent).join(','), h3: document.querySelector('#dialog-body h3')?.textContent, style: ['#dialog-body > label:nth-of-type(1)', '#dialog-body [name=end]', '#dialog-body [name=prep]', '#dialog-body h3', '#dialog-body [name=ClockFormat]', '#dialog-body label.inline', '#dialog-body [name=RoundStarts]', '#dialog-body [name=SongIcon]', '#modal-submit'].map(s => { const el = document.querySelector(s), c = getComputedStyle(el), r = el.getBoundingClientRect(); return [c.fontFamily, c.fontSize, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.display, Math.round(r.width), Math.round(r.height)]; }) }));
    const e1 = await st(reference), e2 = await st(page);
    e1.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(e2.style[i])) console.log('  差分 settings', i, JSON.stringify(x), JSON.stringify(e2.style[i])); }); if (e1.captions !== e2.captions) console.log('  差分 settings', e1.captions, e2.captions);
-   check(JSON.stringify(e1) === JSON.stringify(e2), 'タイムテーブル基本設定モーダル(1440px)の項目・字体・配色・寸法が固定mockと一致');
+   // チェック枠は製品側で最小24pxへ広げる（QA1）。mockの21pxとの差は許し、製品側が24px以上であることを確かめる。
+   const box = e => ({ ...e, style: e.style.map((x, i) => i === 6 ? [...x.slice(0, 7), Math.max(24, x[7]), Math.max(24, x[8])] : x) }); check(e2.style[6][7] >= 24 && e2.style[6][8] >= 24 && JSON.stringify(box(e1)) === JSON.stringify(box(e2)), 'タイムテーブル基本設定モーダル(1440px)の項目・字体・配色・寸法が固定mockと一致');
    await reference.locator('#dialog-close').click(); await page.locator('#dialog-close').click(); await closed();
   }
  }
