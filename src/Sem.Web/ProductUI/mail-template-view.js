@@ -204,7 +204,7 @@
     !i.valid && el('p', { class: 'error tiny', 'data-valid': 'false', text: 'この文面は今の仕様では使えないため、実際には既定の文面で送っています。直して保存するか、既定に戻してください。' })),
    el('td', { text: i.updatedAt === null ? '—' : when(i.updatedAt) }),
    el('td', {}, el('button', { type: 'button', class: 'compact', 'data-kind': i.kindId, 'aria-label': '「' + i.label + '」の文面を編集', 'aria-current': selected === i.kindId ? 'true' : null, text: selected === i.kindId ? '編集中' : '編集', onclick: () => select(i.kindId) }))));
-  box.append(el('div', { class: 'table-wrap' }, el('table', { id: 'mt-table' },
+  box.append(el('p', { class: 'mobile-hint', text: '表は左右にスクロールできます →' }), el('div', { class: 'table-wrap' }, el('table', { id: 'mt-table' },
    el('caption', { class: 'tiny muted', text: '編集できるメール文面の種類（' + L.items.length + '種類）' }),
    el('thead', {}, el('tr', {}, ['種類', '状態', '最終更新', '操作'].map(h => el('th', { scope: 'col', text: h })))),
    el('tbody', {}, rows))));

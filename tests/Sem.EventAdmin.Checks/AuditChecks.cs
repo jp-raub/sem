@@ -92,6 +92,7 @@ static class AuditChecks
         {
             d.TimeParts.Add(new TimePart { Id = "u-tp1", EventId = E1, Name = "現在のパート名", DurationSeconds = 60 });
             d.TimeParts.Add(new TimePart { Id = "u-tp-del", EventId = E1, Name = "削除パートの旧名", DurationSeconds = 60, DeletedAt = "2026-02-01T00:00:00.000Z" });
+            d.TimeParts.Add(new TimePart { Id = "u-tp-song", EventId = E1, Kind = "Song", SongId = "u-song1", Name = "", DurationSeconds = 0 }); // 曲のタイムパート（Name は空。曲名で補う）
             d.Songs.Add(new Song { Id = "u-song1", EventId = E1, Title = "現在の曲名", Artist = "合成" });
             d.EventQuestions.Add(new EventQuestion { Id = "u-q1", EventId = E1, Text = "現在の設問文" });
             d.EventQuestions.Add(new EventQuestion { Id = "u-q-del", EventId = E1, Text = "削除設問の旧文", DeletedAt = "2026-02-01T00:00:00.000Z" });
@@ -114,6 +115,7 @@ static class AuditChecks
         await Audit(h, "a12", manager.Id, "TimePartEdited", "u-song1", t + 12); // 曲のID（曲の種別になる）
         // 混ざってはならない行：他イベント・イベントと無関係・IDの接頭辞だけが近い行
         await Audit(h, "x1", other.Id, "EventCreated", E2, t + 20);
+        await Audit(h, "a40", manager.Id, "TimePartEdited", "u-tp-song", t - 100); // 最古（末尾）
         await Audit(h, "x2", other.Id, "TimePartEdited", "u-tp-e2", t + 21);
         await Audit(h, "x3", other.Id, "EventAdminGranted", E2 + "/" + target.Id, t + 22);
         await Audit(h, "x4", manager.Id, "ProfileQRLinkIssued", manager.Id, t + 23); // 利用者ID（イベントのIDではない）
@@ -123,12 +125,12 @@ static class AuditChecks
         await Audit(h, "x8", manager.Id, "EventAdminGranted", "U-E1/" + target.Id, t + 27);
 
         var r1 = await m.Get(Path(E1)); var j = r1.Json(); var rows = j.GetProperty("rows").EnumerateArray().ToArray();
-        Check(r1.Code == 200 && rows.Length == 12 && !j.GetProperty("truncated").GetBoolean(), "このイベントの12行だけが返る（他イベント・接頭辞違い・大文字小文字違いは混ざらない）");
+        Check(r1.Code == 200 && rows.Length == 13 && !j.GetProperty("truncated").GetBoolean(), "このイベントの13行だけが返る（他イベント・接頭辞違い・大文字小文字違いは混ざらない）");
         Check(rows.All(x => Keys(x).SequenceEqual(["action", "actorDisplayName", "at", "category", "detail", "entityKind", "entityLabel"])), "各行の項目は at・actorDisplayName・entityKind・entityLabel・action・detail・category だけ");
         Check(rows.All(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null), "Detailを書いていない行（既存形）の detail は null");
         var times = rows.Select(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!)).ToArray();
         Check(times.SequenceEqual(times.OrderByDescending(x => x)) && times[0] == DateTimeOffset.FromUnixTimeSeconds(t + 12), "新しい順（先頭は最新）");
-        Check((await a.Get(Path(E1))).Json().GetProperty("rows").GetArrayLength() == 12, "全体管理者も同じ行を閲覧できる（担当でなくても）");
+        Check((await a.Get(Path(E1))).Json().GetProperty("rows").GetArrayLength() == 13, "全体管理者も同じ行を閲覧できる（担当でなくても）");
         Check((await o.Get(Path(E2))).Json().GetProperty("rows").GetArrayLength() == 3, "他イベントの担当管理者は自分のイベントの行だけ（3行）");
 
         string Row(int i, string name) => rows[i].GetProperty(name).GetString()!;
@@ -141,6 +143,7 @@ static class AuditChecks
         Check(Row(5, "entityKind") == "設問" && Row(5, "entityLabel") == "削除済みの設問" && Row(5, "action") == "イベント設問削除", "論理削除済みの設問は固定文言（旧文を出さない）");
         Check(Row(6, "entityLabel") == "現在の設問文" && Row(6, "action") == "イベント設問変更", "設問は現在の文面");
         Check(Row(7, "entityKind") == "タイムパート" && Row(7, "entityLabel") == "現在のパート名" && Row(7, "action") == "曲の演奏パート変更", "SongPartsChanged はタイムパートのID・曲の演奏パート変更");
+        Check(Row(12, "entityKind") == "タイムパート" && Row(12, "entityLabel") == "現在の曲名", "名称が空の曲のタイムパートは曲名で表す（「タイムパート：」の空表示にしない）");
         Check(Row(8, "entityLabel") == "削除済みのタイムパート" && Row(8, "action") == "タイムパート削除" && Row(8, "actorDisplayName") == "監査 全体管理", "論理削除済みのタイムパートは固定文言");
         Check(Row(11, "action") == "イベント作成" && Row(10, "action") == "イベント概要変更", "既知の操作は日本語ラベル（EventCreated・EventOverviewSaved）");
         Check(Row(11, "category") == "設定の変更" && Row(10, "category") == "設定の変更" && Row(2, "category") == "その他" && rows.All(x => EventAuditReader.Categories.Contains(x.GetProperty("category").GetString()!)), "各行に絞り込み用の分類（固定語7つのどれか）が付く。未知の操作は「その他」");
@@ -176,7 +179,7 @@ static class AuditChecks
         string? Det(string action) => dj.Single(x => x.GetProperty("action").GetString() == action).GetProperty("detail").GetString();
         Check(Det("イベント作成") == DetailText, "Detailがある行は detail に文字列そのまま（HTML特殊文字も加工しない。表示側が textContent）");
         Check(Det("イベント概要変更") == "前半後反転終", "制御文字・改行・双方向制御・ゼロ幅・行区切りは読取時に除く");
-        Check(dj.Count(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null) == 9 && dj.Count(x => x.GetProperty("detail").ValueKind == JsonValueKind.String) == 3, "Detailのある3行だけ文字列・他9行はnull");
+        Check(dj.Count(x => x.GetProperty("detail").ValueKind == JsonValueKind.Null) == 10 && dj.Count(x => x.GetProperty("detail").ValueKind == JsonValueKind.String) == 3, "Detailのある3行だけ文字列・他10行はnull");
         Check(dj.Where(x => x.GetProperty("detail").ValueKind == JsonValueKind.String).All(x => x.GetProperty("detail").GetString()!.Length is >= 1 and <= 1000), "detail は1〜1000字");
         // 読取時の防御（保存側のCHECKを通らない値も、読取では無害化する）
         Check(EventAuditReader.CleanDetail(null) is null && EventAuditReader.CleanDetail("") is null && EventAuditReader.CleanDetail("  \t\n ") is null && EventAuditReader.CleanDetail("\u0000\u200B") is null, "空・空白・制御だけのDetailはnull");

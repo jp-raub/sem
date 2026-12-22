@@ -693,7 +693,7 @@ static class TimetableChecks
         Check(allDetails.Count > 0 && allDetails.All(x => !x.Contains(Sentinel) && !x.Contains("改題") && !x.Contains("新しい") && !x.Contains("冪等") && !x.Contains("合成") && !x.Contains('@') && x.Length <= 1000), "Detail（N04）へ曲名・進行名・アーティスト・メールを書かない");
         var auditApi = await m.Get($"/api/ui/events/{E1}/audit");
         var apiDetails = auditApi.Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("detail").GetString()).Where(x => x is not null).ToList();
-        Check(auditApi.Code == 200 && apiDetails.Any(x => x == "並べ替え") && apiDetails.Any(x => x!.StartsWith("曲 追加", StringComparison.Ordinal)) && !auditApi.Body.Contains(Sentinel), "GET /audit は detail に件数・種別の要約を返す（曲名は出ない）");
+        Check(auditApi.Code == 200 && apiDetails.Any(x => x == "並べ替え") && apiDetails.Any(x => x!.StartsWith("曲 追加", StringComparison.Ordinal)) && apiDetails.All(x => !x!.Contains(Sentinel)), "GET /audit は detail に件数・種別の要約を返す（detail に曲名は出ない。曲名は現在の名称としてエンティティ欄だけに出る）");
         Check(await h.Db(d => d.Audits.Where(x => x.Id.StartsWith("evt:")).AllAsync(x => x.Action == "TimetableSettingsUpdated" || x.Action == "TimePartAdded" || x.Action == "TimePartEdited" || x.Action == "TimePartMoved" || x.Action == "TimePartDeleted" || x.Action == "SongPartsChanged")), "タイムテーブル保存の監査はこの6種のActionだけ");
         Check(await h.Db(async d => await d.EventAdmins.CountAsync(x => x.EventId == E1) == 1 && await d.EventHeaderImages.CountAsync(x => x.EventId == E1) == 0), "担当管理者・ヘッダー画像は増減しない");
         Check(await h.Db(async d => (await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)).RowVersion == 7), "最後までタイムテーブル保存は概要の行版を進めない");
