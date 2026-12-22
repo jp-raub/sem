@@ -10,11 +10,12 @@ const http = require('node:http');
 const { execFileSync, spawnSync } = require('node:child_process');
 const ME = 'synthetic-user';
 
-function sh(cmd, args) { const r = spawnSync(cmd, args, { encoding: 'utf8' }); return r.status === 0; }
+const lastError = { text: '' };
+function sh(cmd, args) { const r = spawnSync(cmd, args, { encoding: 'utf8' }); if (r.status !== 0) lastError.text = ((r.stderr || '') + (r.error ? String(r.error.code || r.error.message) : '')).trim().split('\n')[0].slice(0, 160); return r.status === 0; }
 // 小さなtmpfs（空き容量不足の模擬）。rootまたは sudo -n が使えるときだけ。使えなければ null（未実施として報告する）。
 function mountTiny(dir, megabytes) {
  fs.mkdirSync(dir, { recursive: true });
- const opt = ['-t', 'tmpfs', '-o', 'size=' + megabytes + 'm,mode=0700', 'tmpfs', dir];
+ const opt = ['-t', 'tmpfs', '-o', 'size=' + megabytes + 'm,mode=0700,uid=' + process.getuid() + ',gid=' + process.getgid(), 'tmpfs', dir];
  if (process.getuid && process.getuid() === 0 && sh('mount', opt)) return { sudo: false };
  if (sh('sudo', ['-n', 'mount', ...opt])) return { sudo: true };
  return null;
@@ -29,6 +30,7 @@ function get(url) { return new Promise(resolve => { const q = http.get(url, { ti
 
 async function body({ page, context, base, database, check, start, stop, ready, web, env, getProduct, setProduct, local }) {
  page.setDefaultTimeout(15000);
+ const result = { diskSkipped: false };
  const { DatabaseSync } = require('node:sqlite');
  const open = file => { const d = new DatabaseSync(file); d.exec('PRAGMA busy_timeout=5000'); return d; };
  const csrf = async () => JSON.parse(await (await context.request.get(base + '/api/auth/csrf')).text()).token;
@@ -113,7 +115,7 @@ async function body({ page, context, base, database, check, start, stop, ready, 
  {
   const tiny = path.join(os.tmpdir(), 'sem-tiny-' + crypto.randomBytes(4).toString('hex'));
   const mounted = local ? null : mountTiny(tiny, 8);
-  if (!mounted) console.log('未実施：空き容量不足の模擬（小さなtmpfsを作れない環境）');
+  if (!mounted) { result.diskSkipped = true; console.log('未実施：空き容量不足の模擬（小さなtmpfsを作れない環境。mountの出力: ' + (local ? 'SEM_FAULT_NO_TMPFS指定' : lastError.text || '不明') + '）'); }
   else {
    try {
     sql.close();
@@ -173,5 +175,6 @@ async function body({ page, context, base, database, check, start, stop, ready, 
   check(verifyFile(database).integrity === 'ok', '自動回復の後もDBは整合している');
  }
  sql.close();
+ return result;
 }
 module.exports = body;
