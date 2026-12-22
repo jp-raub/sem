@@ -301,6 +301,24 @@ async function body({ page, context, reference, base, check, database, errors, r
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comment-deletions', { data: {} })).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/my-comment-deletions', { data: {} })).status()), 'demoにコメント削除API（管理者・本人）は存在しない');
 
 
+ // コメントが多いイベント（規模検査で、200件で画面高さ約2万px・2000件で約20万pxになると分かった）。新しい順に50件だけ描画し、押すと50件ずつ足す。
+ {
+  const T10 = NAME + '１０', eP = await mkEntry(T10), PAGE = 50, TOTAL = 120;
+  const ids = [];
+  for (let i = 0; i < TOTAL; i++) ids.push(seedComment(eP.E, i % 2 ? OTHER : ME, 'paging-comment-' + String(i).padStart(3, '0'), '2031-02-01T00:' + String(Math.floor(i / 60)).padStart(2, '0') + ':' + String(i % 60).padStart(2, '0') + '.000Z'));
+  makeAdmin(eP.E, ME); await rbudget(14); await open(eP.E, T10);
+  check(await articleCount() === PAGE, 'コメントが' + TOTAL + '件あっても、最初は新しい' + PAGE + '件だけを描画する');
+  check(await page.locator('#event-comments article.comment').first().textContent().then(t => t.includes('paging-comment-119')) && !(await page.locator('#event-comments').textContent()).includes('paging-comment-069') && (await page.locator('#event-comments').textContent()).includes('paging-comment-070'), '表示は新しい順で、' + PAGE + '件目（070）まで・それより古い（069）はまだ出さない');
+  check((await page.locator('#comments-more-note').textContent()).includes('全' + TOTAL + '件') && await page.locator('#comments-more').count() === 1, '全件数と「さらに' + PAGE + '件を表示」を出す');
+  await page.locator('#comments-more').click();
+  check(await articleCount() === PAGE * 2 && (await page.locator('#comments-more-note').textContent()).includes(PAGE * 2 + '件を表示') && (await page.locator('#event-comments').textContent()).includes('paging-comment-020'), '押すと、さらに' + PAGE + '件が古い方へ足される');
+  await page.locator('#comments-more').click();
+  check(await articleCount() === TOTAL && await page.locator('#comments-more').count() === 0 && await page.locator('#comments-more-note').count() === 0, '全件を出すと、ボタンと件数の案内は消える');
+  check(await delBtns.count() === TOTAL, '後から足したコメントにも削除の操作が付く');
+  await openDel(ids[0]); check(true, '最後に足した最古のコメントの削除確認も開ける'); await closeDel('cancel');
+  check(await articleCount() === TOTAL && dCmts(eP.E).length === TOTAL, '確認を閉じても、コメントは削除されない');
+ }
+
  check(readLimits.length === 0 && errors.length === 0, 'この検査の読取429・例外は0');
  lap('完了');
  console.log('  （削除の要求 ' + dbodies.length + '・書込み要求 ' + ipStamps.length + '）');
