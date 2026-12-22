@@ -54,7 +54,7 @@ if (product is not null) {
     builder.Logging.ClearProviders();
     builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(product.Database)));
     builder.Services.AddSemNativeAuthentication(product.Authentication);
-    builder.Services.AddSemMail(null); // 送信はDBの有効設定だけ（環境変数 SEM_MAIL_* は読まない）
+    builder.Services.AddSemMail(); // 送信はDBの有効設定だけ（環境変数 SEM_MAIL_* は読まない）
     builder.Services.AddSemAuthMailTemplates(); // 認証まわりの通知メールの文面（T30 ⑤）
     builder.Services.AddSemEventReads();
     builder.Services.AddSemProfileEdit();

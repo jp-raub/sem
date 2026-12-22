@@ -59,14 +59,8 @@ openssl ec -in vapid-ec.pem -pubout -outform DER 2>/dev/null | tail -c 65 | base
 | `SEM_PUSH_VAPID_PUBLIC_KEY` | §1の公開鍵（87文字） |
 | `SEM_PUSH_VAPID_PRIVATE_KEY_FILE` | `vapid-private.pem` の絶対パス |
 | `SEM_PUSH_VAPID_SUBJECT` | `mailto:`＋運用者の連絡先、または `https://` の自サイトURL |
-| `SEM_MAIL_SMTP_HOST` | Brevoが示すSMTPホスト（例：`smtp-relay.brevo.com`。画面の表示が正） |
-| `SEM_MAIL_SMTP_PORT` | `587`（STARTTLS。画面の表示が正） |
-| `SEM_MAIL_SMTP_SECURITY` | `StartTls`（既定。`SslOnConnect` も可。平文は指定不可） |
-| `SEM_MAIL_FROM` | §2の差出人アドレス（表示名なし） |
-| `SEM_MAIL_SMTP_USERNAME` | BrevoのSMTPユーザー名 |
-| `SEM_MAIL_SMTP_PASSWORD_FILE` | §2のパスワードファイルの絶対パス |
 
-一部だけ・不正な値は起動を拒否する。Pushの3つ（公開鍵・秘密鍵ファイル・subject）が揃わなければ、Pushは何も送らず成功にもしない（未送信のまま期限で取消）。メールのキーが全て未指定なら送らない。詳細は [メール設定キー](MAIL.ja.md#設定キー)、[Push配信の接続](../ui/PUSH-DELIVERY-CONNECTION.ja.md)。
+メールの送信設定は環境変数ではなく管理画面（`#/admin/mail`）で行う（`SEM_MAIL_*` は読まれない。T31 段2）。Pushの3つ（公開鍵・秘密鍵ファイル・subject）が揃わなければ、Pushは何も送らず成功にもしない（未送信のまま期限で取消）。メールの設定（管理画面）が無ければ送らない。詳細は [メール設定キー](MAIL.ja.md#設定キー)、[Push配信の接続](../ui/PUSH-DELIVERY-CONNECTION.ja.md)。
 
 ## 4. 起動後の確認
 

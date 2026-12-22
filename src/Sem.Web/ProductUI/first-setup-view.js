@@ -166,7 +166,7 @@
  function showWaiting(options) {
   $('fs-wait-text').textContent = (recipient ? recipient + 'に' : '') + '確認メールを送りました。届いたメールのリンクをこのブラウザーで開いてください（30分以内）。';
   $('fs-mail-resend').hidden = !sentHere; // このタブに入力が残っていなければ再送できない（「入力をやり直す」から）
-  // SEM_MAIL_* のある配置の「やり直し」はサーバーの段階が admin のまま：自動では進まないので、次の操作を言い分ける。
+  // 状態が admin のまま残る場合の「やり直し」：自動では進まないので、次の操作を言い分ける。
   $('fs-wait-next').textContent = serverStage === 'admin' ? '開いた画面で「受信を確認して設定する」を押した後は、その画面で登録を続けてください。' : '開いた画面で「受信を確認して設定する」を押すと、この画面は自動で管理者の登録へ進みます。';
   show('mail-sent-verify', '確認メールのリンクを待っています。', options);
  }
@@ -266,7 +266,7 @@
   };
   clearError(); setBusy(true, button); say('確認メールを送っています。画面を閉じずにお待ちください。');
   const r = await post('/api/first-setup/mail', body);
-  // 送信後の段階はサーバーに聞く（SEM_MAIL_* のある配置は、送っても admin のまま）。読み直しで画面を移さないために覚える。
+  // 送信後の段階はサーバーに聞く。読み直しで画面を移さないために覚える。
   const after = r.status === 200 ? (await api('GET', '/api/first-setup/state')).json?.stage : null;
   setBusy(false, button);
   if (r.status === 200 && typeof r.json?.result === 'string') {

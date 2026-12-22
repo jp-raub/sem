@@ -28,7 +28,7 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
    ```
    `ready-to-initialize` なら次へ。拒否の理由コードは [INIT-STORAGE](INIT-STORAGE.ja.md) の表に従う。環境ファイルは実行後に必ず消す（秘密を含めない設定だけにする）。
 5. **初期化**：同じ形で `--confirm` を付けて実行する（`--check` は外す）。成功は `result=initialized migrations=<件数> keys=1`。
-6. **特権初期設定**：続けて `setup-privileged`（メール送信設定が必要）を実行する。手順は [PRIVILEGED-SETUP](PRIVILEGED-SETUP.ja.md)。
+6. **特権初期設定**：続けて `setup-privileged`（DBにメールの有効設定が必要。空の配置では通らないので、Web経路を使う）を実行する。手順は [PRIVILEGED-SETUP](PRIVILEGED-SETUP.ja.md)。
 7. **実認証へ切り替えて起動**：sem-cdの固定設定（root管理）に上記の環境変数を反映して起動し、`/health/ready` と起動ログに `SEM_PRODUCT_STARTUP_REJECTED` が出ないことを確認する。**固定設定の編集とsem-cdの再開手順は、既存の再設定手順に従う**（installerの再実行はしない）。
 8. 確認後に `sudo sem-cd resume`。`blocked=false`、`observed_running=true` を確認する。
 
@@ -40,7 +40,7 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 2. 起動ログ（`docker logs <コンテナ>` など）を読み、`SEM_SETUP_WAITING stage=storage` と `SEM_SETUP_CODE code=XXXX-XXXX-XXXX-XXXX generation=<n> expiresInMinutes=30` の行を見つける。**コードを含むのはこの1行だけ**。コードは30分有効・一回限りで、起動のたびに作り直される。
 3. ブラウザーで公開Origin（`SEM_AUTH_ORIGIN`）を開き（直接の `http://…:8080` では画面は出ない）、コードを入力する。誤り・期限切れは区別なく拒否される。期限が切れたら画面の「新しいコードを発行」か再起動で新しいコードを得る。
 4. 画面の指示に従い、DB・鍵を作成する（`SEM_SETUP_STORAGE result=initialized …`）。失敗は自動で巻き戻され、再試行は2回まで。巻き戻せない・上限超過のときは `setup-failed` で止まるので、ログの `SEM_SETUP_STORAGE` の行を見て CLI で復旧する。
-5. メール送信（SMTP）を設定して確認する。**Web経路にはSMTPの入力が要る**：ホスト・ポート（587／465／2525）・接続方式・認証情報・差出人・確認メールの送り先を入力して「保存して確認メールを送る」、届いたリンクを**同じブラウザー**で開いて「受信を確認して設定する」（`SEM_SETUP_MAIL result=accepted`→`SEM_SETUP_MAIL_VERIFIED`。送信は1分に1回・起動から10回まで。入力は登録を終えるまで保存されず、再起動・セッション切れでは入れ直し）。`SEM_MAIL_*` があり DB にメールの有効設定が無い配置だけ、この手順を飛ばす。
+5. メール送信（SMTP）を設定して確認する。**Web経路にはSMTPの入力が要る**：ホスト・ポート（587／465／2525）・接続方式・認証情報・差出人・確認メールの送り先を入力して「保存して確認メールを送る」、届いたリンクを**同じブラウザー**で開いて「受信を確認して設定する」（`SEM_SETUP_MAIL result=accepted`→`SEM_SETUP_MAIL_VERIFIED`。送信は1分に1回・起動から10回まで。入力は登録を終えるまで保存されず、再起動・セッション切れでは入れ直し）。この手順は飛ばせない（環境変数 `SEM_MAIL_*` は読まれないため、常に通る）。
 6. 初期管理者のメールアドレスと表示名を入力する（`SEM_SETUP_ADMIN result=pending mail=sent｜failed`）。確認メールが送られ、そのリンク（`#/account/setup`）でパスキーを登録すると `Initialized=1` になる。Web経路はブラウザーへトークンを渡さない。画面でメール送信を設定できない場合は CLI を使う（`SEM_MAIL_*` を与えるか、`--link-to-terminal` の後にメール送信設定を行う。どちらもSMTPは必要）。
    - 登録後の確認メールを有効期間の1時間以内に使わなかった場合（管理者のメールアドレスの打ち間違いなど）は、1時間を過ぎてから再起動して設定をやり直し、SMTPパスワードを含むメール設定も入力し直す。
 7. 通常起動へ同じプロセスで移る（`SEM_SETUP_DONE`）。`/health/ready` が 200 になったら、手順の案の 8（`sudo sem-cd resume`）へ進む。sem-cd は初期化待ちの間 `phase=setup-pending`（`blocked=true`。失敗ではない）を示すので、`pause`→`acknowledge-failure`→`resume` で解く（[DAILY-BACKUP-DEPLOY](../runtime/DAILY-BACKUP-DEPLOY.ja.md) 7.4）。
@@ -57,9 +57,9 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 
 1. **「data」の意味**：`init-storage` が検査する「data」は `SEM_AUTH_DATABASE` の**親ディレクトリ**（上の案では `/data/db`）で、`/data` ではない。`/data/keys` と `/data/backup` はその外の別ディレクトリとして扱われる。
 2. **保全スナップショットは起動時に整理される**：コンテナ起動、`init-storage`、`setup-privileged` のたびに `startup-*` が1つ増えるが、起動時（リース取得後）に保全先直下の形式一致する `startup-<UTC時刻>-<GUID>` ディレクトリを新しい16件（今回分を含む）へ古い順に整理する。形式外の名前・通常ファイル・リンクは触れず、内部にリンクを含むものは残す。整理後も `startup-*` が32件以上になる場合（形式外の項目が多いとき）は従来どおり `SEM_PRODUCT_STARTUP_REJECTED` で拒否されるため、その場合は運用者が形式外項目を棚卸しする。整理は `backup/` 配下に限り、DB・鍵には触れない。
-3. **メールはTLS必須**：STARTTLSまたはSSL接続のみで、平文は選べず、証明書は既定で検証される。自己署名・私設CAのSMTPは使えない（公的に信頼された証明書が必要）。`SEM_MAIL_FROM` は `user@host` 形式のみ。
+3. **メールはTLS必須**：STARTTLSまたはSSL接続のみで、平文は選べず、証明書は既定で検証される。自己署名・私設CAのSMTPは使えない（公的に信頼された証明書が必要）。差出人は `user@host` 形式のアドレス（表示名は別の欄）。
 4. **メール送信失敗時**：`setup-privileged` は作成済みのまま `mail=failed`（終了コード2）になる。原因（証明書・接続・認証）は出力に出ないため、先にSMTP設定を確認し、直したら同じ引数に `--reissue` を付けて再実行する。確認リンクの有効期間は1時間。
-5. **環境変数**：必須は `SEM_APPLICATION_MODE=authenticated`・`SEM_AUTH_ORIGIN`（`https://host[:port]`）・`SEM_AUTH_DATABASE`・`SEM_AUTH_KEYS_DIRECTORY`・`SEM_AUTH_BACKUP_DIRECTORY`。プロキシ経由なら `SEM_AUTH_TRUSTED_PROXIES`（カンマ区切りのIPまたはCIDR。例 `172.18.0.0/16`・`fd00::/8`。多段プロキシは1段だけ信頼）。CIDRは /8 より広い範囲（IPv4・IPv6とも /0〜/7）、ホストビットが立った値（例 `172.18.0.1/16`）、不正なプレフィックス長、空要素、重複を `SEM_PRODUCT_INVALID_CONFIGURATION` で拒否する。メールは `SEM_MAIL_SMTP_HOST`・`SEM_MAIL_FROM`（必須）、`SEM_MAIL_SMTP_PORT`（既定587）・`SEM_MAIL_SMTP_SECURITY`（`StartTls`既定／`SslOnConnect`）・`SEM_MAIL_SMTP_USERNAME`＋`SEM_MAIL_SMTP_PASSWORD_FILE`（両方か両方なし）。`SEM_AUTH_*` と `SEM_MAIL_*` を `demo` のまま混在させると起動が拒否される。
+5. **環境変数**：必須は `SEM_APPLICATION_MODE=authenticated`・`SEM_AUTH_ORIGIN`（`https://host[:port]`）・`SEM_AUTH_DATABASE`・`SEM_AUTH_KEYS_DIRECTORY`・`SEM_AUTH_BACKUP_DIRECTORY`。プロキシ経由なら `SEM_AUTH_TRUSTED_PROXIES`（カンマ区切りのIPまたはCIDR。例 `172.18.0.0/16`・`fd00::/8`。多段プロキシは1段だけ信頼）。CIDRは /8 より広い範囲（IPv4・IPv6とも /0〜/7）、ホストビットが立った値（例 `172.18.0.1/16`）、不正なプレフィックス長、空要素、重複を `SEM_PRODUCT_INVALID_CONFIGURATION` で拒否する。メールの送信設定は環境変数では行わない（`SEM_MAIL_*` は読まれない。T31 段2）。管理画面（初回設定では③）で入力する。`SEM_AUTH_*` と `SEM_MAIL_*` を `demo` のまま混在させると起動が拒否される。
 6. **起動条件**：作業ディレクトリは `/app`（イメージの `WORKDIR`）。上書きすると `mock-manifest.json` が見つからず起動に失敗する。実認証では、HTTPSかつHostが `SEM_AUTH_ORIGIN` と一致しないリクエストはすべて400。直接の `http://127.0.0.1:8080` は、ヘルス確認を除き使えない（ヘルス確認の修正は別PR）。
 7. **Data Protectionの鍵は平文XML（0600）**で保存される。バックアップの扱いに注意。
 
@@ -67,17 +67,18 @@ DBを `/data/sem.sqlite` 直下に置く案は、保全先を `/data` の外へ�
 
 以前のテストと同じくBrevoのSMTPリレーを使える見込み（TLS必須・公的に信頼された証明書という製品側の条件に合う）。**Brevo側の値は管理画面で確認する**（下の値は一般的な構成で、サービス側の変更で変わりうる。製品のメール送信は実SMTPでの到達を未確認）。
 
-| 環境変数 | 値の案 | 備考 |
-|---|---|---|
-| `SEM_MAIL_SMTP_HOST` | `smtp-relay.brevo.com` | Brevoの管理画面「SMTP & API」で確認 |
-| `SEM_MAIL_SMTP_PORT` | `587` | 既定のまま。STARTTLS |
-| `SEM_MAIL_SMTP_SECURITY` | `StartTls` | 既定のまま（465なら `SslOnConnect`） |
-| `SEM_MAIL_SMTP_USERNAME` | BrevoのSMTPログイン | アカウントのメールアドレスとは別の値のことがある。共有しない |
-| `SEM_MAIL_SMTP_PASSWORD_FILE` | `/data/secrets/smtp-password` など絶対パス | **SMTPキー**（アカウントのパスワードではない）を書いたファイル。値は環境変数・チャット・PR・Notionへ出さない |
-| `SEM_MAIL_FROM` | Brevoで検証済みの送信元 `user@host` | 表示名なしのアドレスのみ。未検証だとBrevoが拒否する |
+管理画面の「メール設定」（初回設定では③）に、次の値を入力する。環境変数 `SEM_MAIL_*` とパスワードファイルは使えない（T31 段2）。
 
-- パスワードファイルは `/data` の中に置く（sem-cdのバックアップ対象になる点に注意）。所有者のみ読み取り可（0600）にし、コンテナの `app` ユーザーが読めること。
-- `SEM_MAIL_FROM` の送信元（または送信ドメイン）をBrevoで検証し、可能ならSPF／DKIMを設定する。未設定だと迷惑メール扱いになりうる。
+| 入力欄 | 値の案 | 備考 |
+|---|---|---|
+| ホスト | `smtp-relay.brevo.com` | Brevoの管理画面「SMTP & API」で確認 |
+| ポート | `587` | STARTTLS |
+| 暗号化方式 | STARTTLS | 465なら SSL |
+| ユーザー名 | BrevoのSMTPログイン | アカウントのメールアドレスとは別の値のことがある。共有しない |
+| パスワード | **SMTPキー**（アカウントのパスワードではない） | 画面から入力する。値はチャット・PR・Notionへ出さない（保存時に保護される） |
+| 差出人 | Brevoで検証済みの送信元 `user@host` と表示名 | 未検証だとBrevoが拒否する |
+
+- 差出人の送信元（または送信ドメイン）をBrevoで検証し、可能ならSPF／DKIMを設定する。未設定だと迷惑メール扱いになりうる。
 - 無料枠の1日の送信数に上限がある。確認メールは数通なので通常は足りる。
 - `setup-privileged` が `mail=failed` になったら、ホスト・ポート・ユーザー名・SMTPキー・送信元の検証状態を順に確認し、直したら同じ引数に `--reissue` を付けて再実行する。
 - 設定値の実体は `deployment.private.json` などの固定設定側に置き、リポジトリには置かない。

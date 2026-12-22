@@ -1,5 +1,7 @@
 # メール設定のWeb UI化（設計）
 
+> 履歴：これは初期設計。環境変数 `SEM_MAIL_*` の記述は T31 段2で廃止済み（現行は [MAIL.ja.md](MAIL.ja.md)・[MAIL-SETTINGS-REWORK-DESIGN](MAIL-SETTINGS-REWORK-DESIGN.ja.md)）。
+
 メール送信設定（SMTP）を、環境変数ではなくWeb UIで設定・変更できるようにするための**設計書**。このPRは文書だけで、コード・migration・`wwwroot`・`Program.cs` は変更しない。要件の正本はNotion「要件・整合性・テスト観点」（F02／F11）。送信基盤の現行契約は [MAIL](MAIL.ja.md)、実配置手順は [PUSH-MAIL-SETUP](PUSH-MAIL-SETUP.ja.md)。
 
 タグ：【事実】＝リポジトリで確認した内容（根拠のファイル行つき）／【推測】＝未確認の見込み／【判断】＝本書の提案（利用者の確認待ちは末尾の QMAILx）。

@@ -72,13 +72,13 @@
  // ---- 形式の検査（違えば成功にしない） ----
  const keys = (o, k) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join(',') === k.split(',').sort().join(',');
  const isDate = v => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
- // state API の形（PR-3 で previous・candidate・changedBy は返らなくなった。画面は status・epoch・environmentConfigured・changedAt・operatorAddress と active（入力欄の初期値）だけを使う）。
+ // state API の形（PR-3 で previous・candidate・changedBy は返らなくなった。画面は status・epoch・changedAt・operatorAddress と active（入力欄の初期値）だけを使う）。
  const isRevision = r => keys(r, 'id,state,host,port,security,username,passwordSet,fromAddress,fromDisplayName,createdAt,verifiedAt') && typeof r.id === 'string' && GUID.test(r.id) &&
   ['draft', 'verified', 'superseded'].includes(r.state) && typeof r.host === 'string' && r.host.length <= 253 && PORTS.includes(r.port) && ['starttls', 'ssl'].includes(r.security) &&
   (r.username === null || (typeof r.username === 'string' && r.username.length <= 256)) && typeof r.passwordSet === 'boolean' &&
   typeof r.fromAddress === 'string' && r.fromAddress.length <= 254 && typeof r.fromDisplayName === 'string' && r.fromDisplayName.length <= 64 && typeof r.createdAt === 'string' && isDate(r.createdAt) && isDate(r.verifiedAt);
- const isState = v => keys(v, 'status,epoch,environmentConfigured,active,changedAt,operatorAddress') && ['active', 'env', 'unset'].includes(v.status) &&
-  Number.isSafeInteger(v.epoch) && v.epoch >= 0 && typeof v.environmentConfigured === 'boolean' && (v.active === null || isRevision(v.active)) &&
+ const isState = v => keys(v, 'status,epoch,active,changedAt,operatorAddress') && ['active', 'unset'].includes(v.status) &&
+  Number.isSafeInteger(v.epoch) && v.epoch >= 0 && (v.active === null || isRevision(v.active)) &&
   isDate(v.changedAt) && typeof v.operatorAddress === 'string' && v.operatorAddress.length <= 320;
  const isSummary = s => keys(s, 'host,port,security,fromAddress,fromDisplayName') && typeof s.host === 'string' && s.host.length <= 253 && PORTS.includes(s.port) && ['starttls', 'ssl'].includes(s.security) &&
   typeof s.fromAddress === 'string' && s.fromAddress.length <= 254 && typeof s.fromDisplayName === 'string' && s.fromDisplayName.length <= 64;
@@ -189,12 +189,9 @@
   }
   box.dataset.state = S.status;
   if (S.status === 'unset') box.append(el('p', { text: 'メール送信設定がありません。この状態では確認メールなどを送れません。下の「設定の変更」から設定してください。' }));
-  else if (S.status === 'env') box.append(el('p', { text: '環境変数（SEM_MAIL_*）の設定で動作中です（廃止予定）。値はここには表示しません。下で設定を承認すると、以後はその設定が優先されます。' }),
-   el('div', { class: 'notice', id: 'mail-env-warning', role: 'status', 'data-state': 'in-use' }, el('p', { text: '環境変数の設定が使われています。この画面で承認した設定に置き換えられます。置き換えたあとは、配置から SEM_MAIL_* とパスワードファイルを削除してください。' })));
   else {
    box.append(el('p', {}, el('span', { class: 'badge', text: '設定されています' })));
    box.append(el('p', { class: 'tiny muted', id: 'mail-confirmed-at', text: '最終確認（承認）：' + (S.changedAt ? when(S.changedAt) : '—') }));
-   if (S.environmentConfigured) box.append(el('div', { class: 'notice', id: 'mail-env-warning', role: 'status', 'data-state': 'ignored' }, el('p', { text: '環境変数（SEM_MAIL_*）の設定が残っていますが、使われていません（この画面の設定が優先されます）。配置から SEM_MAIL_* とパスワードファイルを削除してください。' })));
   }
  }
 

@@ -11,7 +11,7 @@
 
 - 対象：運用者の端末へ表示したリンク（`setup-privileged --link-to-terminal`）から `/api/setup/confirm` で得た初期設定用の限定セッションだけ。確認メールから始めた限定セッションは403のまま。
 - 許す操作：`state`・`pending`・`submit`・`resend`・`approve`。`reauth-options` は403（固定語 `setup-session-out-of-scope`）。旧の5操作は存在しない（404）。
-- 条件（毎回DBで確認）：端末表示の限定セッションが有効、環境変数 `SEM_MAIL_*` なし、DBの有効設定なし。どれかが外れたら403（設定済みなら例外は無効）。
+- 条件（毎回DBで確認）：端末表示の限定セッションが有効、DBの有効設定なし（環境変数 `SEM_MAIL_*` は読まれない）。どれかが外れたら403（設定済みなら例外は無効）。
 - 本文：`submit` と `approve` に `credential` を入れない・`approve` に `reason` も入れない（あれば `code: "body"` の400）。再認証の代わりに、確認メールの宛先は特権アカウントの保存済みアドレスだけ、承認の理由は固定文「初期設定」、承認できるのは特権アカウント自身が保存した候補だけ。完了条件は、特権アカウント自身が承認した有効な設定（`VerifiedBy`）。
 - 確認メールのリンクは `#/account/setup?revision=…&approve=…`（通常は `#/admin/mail?…`）。冪等の `operationId`・`expectedEpoch`・流量制限は通常と同じ（利用者別の上限は特権アカウントで数える）。
 - 有効にした後は、同じ限定セッションの操作はすべて403になり、初期設定は最初のパスキー登録（`/api/setup/passkey-options`）へ進む。
@@ -31,7 +31,7 @@
 
 - `state` は `candidate`・`previous`・`changedBy` を返さない（T61 PR-3。承認待ちの候補の接続先・差出人を他の管理者へ見せない。Q49）。変更内容の要約は `pending`（保存した本人にだけ）。
 - 改訂の表示（`active`）：`id`・`state`（`draft`／`verified`／`superseded`）・`host`（全体管理者には表示。QMAIL12）・`port`・`security`（`starttls`／`ssl`）・`username`（末尾4字以外を伏せる）・`passwordSet`（有無だけ。値・長さ・ハッシュは返さない）・`fromAddress`・`fromDisplayName`・`createdAt`・`verifiedAt`。
-- `status`：`active`（DBの有効設定あり）／`env`（DBに無く環境変数 `SEM_MAIL_*` で動作中。値は返さない）／`unset`。`environmentConfigured` は環境変数の設定が配置にあるか（真偽だけ）。`operatorAddress` は操作者本人のアドレスを伏せた表示（先頭1字＋ドメイン）。
+- `status`：`active`（DBの有効設定あり）／`unset`。（T31 段2で `env`・`environmentConfigured` は廃止。環境変数の有無は返さない。）`operatorAddress` は操作者本人のアドレスを伏せた表示（先頭1字＋ドメイン）。
 - 入力検査（項目はちょうどその組。余分・重複・欠落・型違いは `code: "body"`）：ホストはASCIIのDNS名・253字以下で**IPリテラルは拒否**、ポートは587／465／2525、接続方式は `starttls`／`ssl`（平文は選べない）、ユーザー名は空＝認証なし・256字以下、パスワードは空＝host・port・方式・ユーザー名がすべて有効な改訂と同じときだけ**引き継ぐ**（違えば `code: "password"`）・1〜1024字、差出人アドレスは表示名なし、差出人名は1〜64字で書式文字（Cf）も拒否。改行・NUL・制御文字・行区切りは拒否（ヘッダー注入）。Reply-To は持たない（QMAIL7）。エラーは固定文と項目別の `code` だけで、入力値を返さない。
 - 承認の理由 `reason`：前後の空白を除いて1〜500字。制御・書式・行／段落区切り・未割当・私用・孤立サロゲートを含まない。**セミコロン類を一切受けない**：NFKC で `;` になる文字（`；`・`﹔`・`;`・U+037E など）は拒否し、見えない結合文字（U+034F・異体字選択子 U+FE00〜FE0F／U+E0100〜E01EF・囲み記号）も拒否する（`code: "reason"`）。監査 Detail の区切りが「；」なので、理由の中に区切りが作れず、「；理由=」「；変更項目=」で表示を偽装できない。保証するのは「理由に区切りが入らない」ことだけで、理由の内容の真偽や、他の紛らわしい文字までは防がない。
 

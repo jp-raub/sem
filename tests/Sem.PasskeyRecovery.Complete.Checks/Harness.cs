@@ -166,7 +166,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.Configure<PasskeyRecoveryOptions>(o => { o.IpPermitLimit = 100000; o.UserPermitLimit = 100000; o.SelfIpPermitLimit = 100000; o.SelfUserPermitLimit = 100000; options?.Invoke(o); });
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
         if (mail == MailMode.Recording) builder.Services.AddSingleton<ISemEmailSender>(h.Mail);
-        else if (mail == MailMode.Disabled) builder.Services.AddSemMail(null);
+        else if (mail == MailMode.Disabled) builder.Services.AddSemMail();
         // 検査ホストだけ固定結果へ差し替える（製品assemblyには固定実装を含めない）。
         builder.Services.AddScoped<IPasskeyReauthentication>(_ => h.Reauth);
         builder.Services.AddScoped<IPasskeyEnrollment>(_ => h.Enroll);

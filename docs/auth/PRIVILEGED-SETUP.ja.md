@@ -30,7 +30,7 @@
 
 ### メール送信設定がまだ無い配置（`--link-to-terminal`。MAIL-SETTINGS-WEB-DESIGN 10章⑤・QMAIL1 案A）
 
-確認メールを送れない配置（DBの有効設定も環境変数 `SEM_MAIL_*` も無い）では、通常の実行は `mail-not-configured` で拒否される。このときだけ、確認リンクを**運用者の端末へ1回だけ表示**して始められる。
+確認メールを送れない配置（DBの有効設定が無い。環境変数 `SEM_MAIL_*` は読まれない）では、通常の実行は `mail-not-configured` で拒否される。このときだけ、確認リンクを**運用者の端末へ1回だけ表示**して始められる。
 
 ```
 dotnet Sem.Web.dll --host-operator setup-privileged --email <メール> --display-name <表示名> --confirm --link-to-terminal

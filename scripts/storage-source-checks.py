@@ -104,7 +104,7 @@ for banned in ['DropTable', 'AddColumn', 'DropColumn', 'AlterColumn', 'RenameCol
 assert down.count('DropTable(') == 2 and 'AspNet' not in down
 core = (storage / 'Models/Core/CoreModels.cs').read_text()
 assert core.count('public byte[]? ProtectedPassword { get; set; }') == 1 and 'public string? Password' not in core and 'public string Password' not in core
-for path in ['src/Sem.Authentication/Mail/MailSettings.cs', 'src/Sem.Authentication/Mail/MailServiceCollectionExtensions.cs', 'src/Sem.Authentication/Mail/SmtpEmailSender.cs']:
+for path in ['src/Sem.Authentication/Mail/MailSecurity.cs', 'src/Sem.Authentication/Mail/MailServiceCollectionExtensions.cs', 'src/Sem.Authentication/Mail/SmtpEmailSender.cs']:
     assert 'MailSettingsRevision' not in (root / path).read_text() and 'MailSettingsState' not in (root / path).read_text(), path  # 環境変数の設定・SMTP送信・DIは表を直接読まない（②の接続は ConfiguredEmailSender.cs だけ）
 _cfg = (root / 'src/Sem.Authentication/Mail/ConfiguredEmailSender.cs').read_text()
 assert 'MailSettingsStates.AsNoTracking()' in _cfg and 'MailSettingsRevisions.AsNoTracking()' in _cfg and all(w not in _cfg for w in ['SaveChanges', 'ExecuteUpdate', 'ExecuteDelete', '.Add(', 'ExecuteSql'])  # 読取のみ

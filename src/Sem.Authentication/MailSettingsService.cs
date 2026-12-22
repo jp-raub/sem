@@ -32,7 +32,7 @@ public sealed record MailSettingsTestInput(string OperationId, string RevisionId
 public sealed record MailSettingsRevisionView(string Id, string State, string Host, int Port, string Security, string? Username, bool PasswordSet,
     string FromAddress, string FromDisplayName, DateTimeOffset CreatedAt, DateTimeOffset? VerifiedAt);
 /// <summary>状態APIの内容。候補・直前の改訂は返さない（要約は保存した本人にだけ。Q49。<c>pending</c> を使う）。</summary>
-public sealed record MailSettingsView(string Status, long Epoch, bool EnvironmentConfigured, MailSettingsRevisionView? Active, DateTimeOffset? ChangedAt, string OperatorAddress);
+public sealed record MailSettingsView(string Status, long Epoch, MailSettingsRevisionView? Active, DateTimeOffset? ChangedAt, string OperatorAddress);
 /// <summary>承認の入力（T61）。<c>Reason</c> は検査済み（1〜500字）。初期設定の限定セッションは固定文 <see cref="MailSettingsService.SetupReason"/>。</summary>
 public sealed record MailSettingsApproveInput(string OperationId, string Credential, string RevisionId, string Token, string Reason, long ExpectedEpoch);
 /// <summary><c>submit</c>・<c>resend</c> の結果。<c>Stage</c> は <c>check</c>（接続確認）／<c>send</c>（確認メールの送信）、<c>Result</c> は固定の結果コード。</summary>
@@ -109,7 +109,7 @@ public sealed class MailSettingsService(
     /// <summary>初期設定の例外が今も成り立つか：端末表示から始めた限定セッションが有効（グラント・stamp・待機中・未初期化）で、環境変数の設定も DB の有効設定も無い。</summary>
     async Task<bool> SetupAllowedAsync(CancellationToken ct)
     {
-        if (setup is null || services.GetService<MailSettings>() is not null) return false;
+        if (setup is null) return false;
         var view = await services.GetRequiredService<PrivilegedSetupService>().ValidateAsync(setup, ct);
         if (view is not { Terminal: true } || view.UserId != setup.UserId) return false;
         return !await db.MailSettingsStates.AsNoTracking().AnyAsync(x => x.Id == 1 && x.ActiveRevisionId != null, ct);
@@ -134,8 +134,7 @@ public sealed class MailSettingsService(
         var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
         var active = state?.ActiveRevisionId is null ? null : await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Id == state.ActiveRevisionId, ct);
         var email = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId).Select(u => u.Email).SingleOrDefaultAsync(ct);
-        var env = services.GetService<MailSettings>() is not null;
-        return new(active is not null ? "active" : env ? "env" : "unset", state?.Epoch ?? 0, env,
+        return new(active is not null ? "active" : "unset", state?.Epoch ?? 0,
             active is null ? null : View(active), state is null ? null : At(state.ChangedAt), MaskAddress(email));
     }
 

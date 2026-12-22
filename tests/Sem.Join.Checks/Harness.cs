@@ -138,7 +138,7 @@ sealed class Harness : IAsyncDisposable
         builder.Services.Configure<JoinOptions>(o => { o.StartPermitLimit = 100000; o.ActionPermitLimit = 100000; options?.Invoke(o); });
         builder.Services.AddSingleton<TimeProvider>(h.Clock);
         if (mail == MailMode.Recording) builder.Services.AddSingleton<ISemEmailSender>(h.Mail);
-        else if (mail == MailMode.Disabled) builder.Services.AddSemMail(null);
+        else if (mail == MailMode.Disabled) builder.Services.AddSemMail();
         builder.Services.AddScoped<IPasskeyEnrollment>(_ => h.Passkeys); // 検査ホストだけ固定結果へ差し替える
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())

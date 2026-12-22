@@ -160,7 +160,7 @@ await using (var h = await Harness.StartAsync(mailSettings: false, startHost: fa
 {
     await SeedActiveMail(h);
     var r = await h.Setup(T.Email("dbmail"));
-    Check(r.Code == 0 && r.Out.Contains("mail=sent") && h.ResolvedMail == (true, true) && h.Mail.All.Length == 1 && !r.Err.Contains(ConfiguredEmailSender.EnvironmentIgnoredNotice), "環境変数が無くてもDBの有効設定があれば確認メールを送る（DBを読み先にする）");
+    Check(r.Code == 0 && r.Out.Contains("mail=sent") && h.ResolvedMail == (true, true) && h.Mail.All.Length == 1 && !r.Err.Contains(ConfiguredEmailSender.EnvironmentRetiredNotice), "環境変数が無くてもDBの有効設定があれば確認メールを送る（DBを読み先にする）");
     Quiet(h, r, "DBのメール設定", "synthetic-db-user", "合成 送信者");
 }
 await using (var h = await Harness.StartAsync(startHost: false))

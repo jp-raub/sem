@@ -63,12 +63,12 @@ mock（`wwwroot`。`account-management.js`／`account-notifications.js`）の文
 
 ## 設定（ユーザー作業）
 
-送信は `SEM_APPLICATION_MODE=authenticated` の実配置だけ。SMTPは既存の `SEM_MAIL_*`（[設定キー](../runtime/MAIL.ja.md#設定キー)）：`SEM_MAIL_SMTP_HOST`・`SEM_MAIL_FROM`（必須）、`SEM_MAIL_SMTP_PORT`・`SEM_MAIL_SMTP_SECURITY`・`SEM_MAIL_SMTP_USERNAME`・`SEM_MAIL_SMTP_PASSWORD_FILE`（任意）。**設定が無い間は `NotConfigured`**（送信日の終わりまで `Pending`、過ぎれば `Failed`＝`Expired`。翌日の分は新しく作る）。
+送信は `SEM_APPLICATION_MODE=authenticated` の実配置だけ。SMTPはDBの有効設定（管理画面 `#/admin/mail`。環境変数 `SEM_MAIL_*` は読まれない。T31 段2）。
 
 **ユーザー作業（未実施。本PRでは実施・確認していない）**
 
-- Brevo のSMTP資格情報の発行と、パスワードの置き場（`SEM_MAIL_SMTP_PASSWORD_FILE`＝volume外の権限限定ファイル）。資格情報をリポジトリ・PR・Notion・ログへ出さない。
-- 送信ドメイン（`SEM_MAIL_FROM`）の認証（SPF・DKIM・DMARC）と差出人アドレスの確定。
+- Brevo のSMTP資格情報の発行と、パスワードは管理画面から入力する（保存時に保護される。パスワードファイルは使わない）。資格情報をリポジトリ・PR・Notion・ログへ出さない。
+- 送信ドメイン（差出人）の認証（SPF・DKIM・DMARC）と差出人アドレスの確定。
 - 実メールの到達確認（受信箱・迷惑メール判定・文字化け）、公開環境での挙動、人の受入。毎朝 08:00 JST 付近の実運用の確認。
 
 ## 検査
