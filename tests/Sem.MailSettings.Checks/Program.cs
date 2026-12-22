@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
@@ -24,6 +25,8 @@ const string HostA = "smtp-a.mailsettings.invalid", HostB = "smtp-b.mailsettings
 var secrets = new List<string> { PasswordA, PasswordB };
 
 static MimeMessage Parse(string m) => MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(m)));
+// SMTPの応答コード 535 が漏れていないことの検査。本文のGUID（revisionId）に16進数字の並びで偶然 535 が含まれても誤検出しない
+static bool NoSmtp535(string body) => !Regex.Replace(body, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "").Contains("535");
 static string[] Received(FakeSmtpServer s) { lock (s.Messages) return s.Messages.ToArray(); }
 
 
@@ -347,7 +350,7 @@ await using (var h = await Harness.StartAsync())
     await using var authfail = new FakeSmtpServer("authfail");
     h.Ports[2525] = authfail.Port;
     var authResp = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
-    Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && !authResp.Body.Contains("535") && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない） result=" + authResp.Str("result"));
+    Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && NoSmtp535(authResp.Body) && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない） result=" + authResp.Str("result"));
     Check(await TicketCount(h, "msp:") == 0 && Received(authfail).Length == 0, "接続確認に失敗したら承認トークンを作らず、メールも送らない");
     await using var rcpt = new FakeSmtpServer("rcpt550");
     h.Ports[2525] = rcpt.Port;
@@ -470,7 +473,7 @@ await using (var h = await Harness.StartAsync())
     // ---- 接続確認の失敗：メールを送らず・トークンを作らず・有効設定を変えない ----
     var f1 = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
     Check(f1.Code == 200 && f1.Str("stage") == "check" && f1.Str("result") == "auth-failed" && f1.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && Received(authfail).Length == 0 &&
-          !f1.Body.Contains("535") && !f1.Body.Contains(HostA) && !f1.Body.Contains(PasswordA) && f1.Str("recipient") == "m***@example.invalid", "接続確認の失敗（auth-failed）：段階=check・メールは送らない・SMTP応答とホストを返さない（実際：" + f1.Code + " stage=" + f1.Str("stage") + " result=" + f1.Str("result") + " 受信=" + Received(authfail).Length + "）");
+          NoSmtp535(f1.Body) && !f1.Body.Contains(HostA) && !f1.Body.Contains(PasswordA) && f1.Str("recipient") == "m***@example.invalid", "接続確認の失敗（auth-failed）：段階=check・メールは送らない・SMTP応答とホストを返さない（実際：" + f1.Code + " stage=" + f1.Str("stage") + " result=" + f1.Str("result") + " 受信=" + Received(authfail).Length + "）");
     Check(await TicketCount(h, "msp:") == 0 && (await c.State()).Json().GetProperty("status").GetString() == "unset" && await EpochOf(c) == 0 && await SendVia(h, "n-f1") == EmailSendOutcome.NotConfigured, "接続確認が失敗したら承認トークンを作らず、有効な設定は変わらない");
     var rev1 = f1.Str("revisionId")!;
     Check((await c.Get(T.Base + "pending")).Json().GetProperty("pending").ValueKind == JsonValueKind.Null, "接続確認に失敗した候補は承認待ちに出ない");
