@@ -6,9 +6,12 @@
 #   - 復元は、一時ディレクトリの空の /data（このスクリプトが作る合成の空DB・新しい鍵）へだけ行う。公開版の volume は mount しない。
 #   - 環境ファイルは秘密を含まない（ダミーの Origin と一時パスだけ）。実行後に作業領域ごと消す（--keep を付けたときは残す）。
 #
-# 使い方（アプリを止める必要はない。実行は `app` と同じ UID のコンテナ内）:
-#   scripts/ops/restore-drill.sh --image <稼働中と同じイメージのdigest> --backup-dir <稼働中の /backup が置かれているホストのパス> [--name <バックアップ名>] [--keep]
-#   --name を省くと、`--list` で `migrations=match` かつ検証済みの最新の1件を使う（無ければ失敗）。
+# 使い方（アプリを止める必要はない。実行は `app` と同じ UID のコンテナ内。docker を使える権限で）:
+#   curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/restore-drill.sh | bash
+#   引数は省略できる。稼働中の SEM コンテナ（イメージのラベル org.opencontainers.image.source が https://github.com/jp-raub/sem）を `docker inspect` で読むだけで、
+#   イメージ（稼働中と同じもの）と /backup のホスト側パスを自動で見つける。見つからない・複数あるときだけ、次の引数で渡す（`bash -s -- --image … --backup-dir …`）:
+#   --image <稼働中と同じイメージのIDまたはdigest> --backup-dir <稼働中の /backup が置かれているホストのパス> [--name <バックアップ名>] [--keep]
+#   --name を省くと、verified.json がある自動・手動の最新の1件を使う（今のイメージで戻せるかは隔離配置での --check が判定する）。
 #
 # 終了コード: 0＝--list・--check・--confirm（隔離した配置への復元）がすべて成功／1＝いずれかが失敗（出力に理由の語が出る）／2＝引数・前提の誤り。
 # 出力は復元コマンドの結果行（result=… などの固定語）だけ。バックアップの中身・鍵・個人情報は出さない。
@@ -24,8 +27,25 @@ while [ $# -gt 0 ]; do
     *) echo "使い方: $0 --image <digest> --backup-dir <path> [--name <name>] [--keep]" >&2; exit 2 ;;
   esac
 done
-[ -n "$image" ] && [ -d "$src" ] || { echo "引数が足りません（--image と存在する --backup-dir が必要）" >&2; exit 2; }
 docker=${DRILL_DOCKER:-docker}
+
+# 稼働中の SEM コンテナを読み取りだけで探す（docker inspect のみ。停止・変更・exec はしない）。
+if [ -z "$image" ] || [ -z "$src" ]; then
+  found=()
+  while read -r id; do
+    [ -n "$id" ] || continue
+    label=$("$docker" inspect -f '{{index .Config.Labels "org.opencontainers.image.source"}}' "$id" 2>/dev/null)
+    [ "$label" = "https://github.com/jp-raub/sem" ] && found+=("$id")
+  done < <("$docker" ps -q 2>/dev/null)
+  if [ "${#found[@]}" = 1 ]; then
+    [ -n "$image" ] || image=$("$docker" inspect -f '{{.Image}}' "${found[0]}")
+    [ -n "$src" ] || src=$("$docker" inspect -f '{{range .Mounts}}{{if eq .Destination "/backup"}}{{.Source}}{{end}}{{end}}' "${found[0]}")
+    echo "稼働中のコンテナから取得: image=${image:0:19}… backup-dir=${src:-（なし）}"
+  else
+    echo "稼働中の SEM コンテナを1つに特定できません（${#found[@]}件）。--image と --backup-dir を渡してください" >&2
+  fi
+fi
+[ -n "$image" ] && [ -d "$src" ] || { echo "引数が足りません（--image と存在する --backup-dir が必要。/backup が mount されていない場合は日次バックアップが未設定です）" >&2; exit 2; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sem-restore-drill.XXXXXX") || exit 2
 chmod 700 "$work"

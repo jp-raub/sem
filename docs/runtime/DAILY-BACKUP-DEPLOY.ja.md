@@ -257,7 +257,7 @@ sudo sem-cd resume   # 差し替え前が paused=false だった場合だけ実�
 | 7 | 空き容量の見積もりどおりか。手動を取り続けたときの容量の増え方（180日分） | 未実施 |
 | 8 | 失敗の気づき方：標準エラーの `SEM_BACKUP_FAILED` を実機でどう見るか（コンテナのログの見方は【未確認】） | 未実施 |
 | 9 | 残骸3件で `failed-attempts-limit` になったときの確認・削除の手順 | 未実施 |
-| 10 | **restore drill（設計11.3）**：実機の `/backup` から1件を選び、**本番の DB には触れず**、隔離した別ディレクトリの一時コンテナで `--list`／`--check`、可能なら隔離した配置への `--confirm` と起動・ログインまで。**`--list`・`--check`・`--confirm` までは `scripts/ops/restore-drill.sh`（`--image <稼働中のdigest> --backup-dir </backupのホスト側パス>`）で1回の実行にできる**（公開版の `/data` は mount せず、選んだ1件を一時ディレクトリへ読み取りだけでコピーして、空の合成配置へ復元し、最後に作業領域を消す。コンテナ内の実行は未確認で、シェルの流れだけを偽の docker で確かめた） | 未実施 |
+| 10 | **restore drill（設計11.3）**：実機の `/backup` から1件を選び、**本番の DB には触れず**、隔離した別ディレクトリの一時コンテナで `--list`／`--check`、可能なら隔離した配置への `--confirm` と起動・ログインまで。**`--list`・`--check`・`--confirm` までは `scripts/ops/restore-drill.sh`（引数なし。稼働中のコンテナから image と /backup のホスト側パスを読み取りだけで自動取得する。`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/restore-drill.sh | bash`）で1回の実行にできる**（公開版の `/data` は mount せず、選んだ1件を一時ディレクトリへ読み取りだけでコピーして、空の合成配置へ復元し、最後に作業領域を消す。コンテナ内の実行は未確認で、シェルの流れだけを偽の docker で確かめた） | 未実施 |
 | 11 | 5.2 の停止・起動・`sem-cd pause`／`resume` の実際のコマンドと所要時間。`pause` 中に更新が進まないこと | 未実施 |
 | 12 | 復元後の確認：全員の再ログイン、権限・招待コードの見直し、`lastRestore.result=ok`、時刻設定が戻ること | 未実施 |
 | 13 | 復元失敗時の `rollback=incomplete`／`staging-present` の人の確認手順 | 未実施 |
