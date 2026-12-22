@@ -68,7 +68,9 @@ async function body(args) {
  const builtins = all('SELECT Id, Name FROM ThemeCatalogEntries WHERE BuiltIn = 1 ORDER BY Id');
 
  // ---- 補助 ----
- const tables = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(r => r.name);
+ // 背景のワーカーが画面の操作と無関係に書く表（日次ダイジェストは日本時間の送信時刻を過ぎた最初の周期で1行足す）は、操作の前後の比較から外す。時刻によって失敗する原因だった。
+ const WORKER_OWNED = ['DailyDigestRuns', 'NotificationReservations', 'NotificationScheduleStates'];
+ const tables = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(r => r.name).filter(n => !WORKER_OWNED.includes(n));
  const fp = () => Object.fromEntries(tables.map(t => { let rows; try { rows = all('SELECT * FROM "' + t + '" ORDER BY rowid'); } catch { rows = all('SELECT * FROM "' + t + '"'); } return [t, JSON.stringify(rows)]; }));
  const changedTables = (a, b) => tables.filter(t => a[t] !== b[t]).join(',');
  const catalog = () => JSON.stringify(all('SELECT * FROM ThemeCatalogEntries ORDER BY Id'));
