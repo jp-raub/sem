@@ -5,6 +5,11 @@ if (args.Length == 1 && args[0] == "--mail-template") {
     await MailTemplateEditChecks.RunAsync(); // メール文面API（T30 ③-3。反復用）
     Console.WriteLine($"メール文面API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）"); return;
 }
+if (args.Length == 1 && args[0] == "--audit") {
+    await using var h = await Harness.StartAsync();
+    await AuditChecks.RunAsync(h); await AuditChecks.RunLimitAsync(h); // イベント監査ログ（T56。反復用）
+    Console.WriteLine($"イベント監査ログAPI {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）"); return;
+}
 if (args.Length == 1 && args[0] == "--backup-list") {
     await BackupListChecks.RunAsync(); // 保管一覧の読取だけ（反復用）
     Console.WriteLine($"保管一覧 {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;

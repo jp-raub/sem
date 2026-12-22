@@ -1298,15 +1298,15 @@ window.SemEventView=(()=>{
  // 表示は日時・操作者の現在の表示名・種別と名称・操作名・詳細だけ（メール・内部IDはAPIが返さない）。詳細は nullable の短い要約（N04の第1段階。書込みは後続）で、nullなら固定文言、あれば textContent で表示する。全ての文字は textContent 相当（esc）で表示し、端末ストレージは使わない。
  let au=null,auOptions=null;
  const AU_TTL=60000;
- const auKeys='rows,truncated',auRowKeys='action,actorDisplayName,at,category,detail,entityKind,entityLabel',auStrKeys='action,actorDisplayName,at,category,entityKind,entityLabel',AU_CATS=['設定の変更','参加登録・回答','閲覧','受付・当日進行','通知','バックアップ・ロールバック','その他'];
+ const auKeys='actors,next,rows,truncated',AU_MAX=1000,auRowKeys='action,actorDisplayName,at,category,detail,entityKind,entityLabel',auStrKeys='action,actorDisplayName,at,category,entityKind,entityLabel',AU_CATS=['設定の変更','参加登録・回答','閲覧','受付・当日進行','通知','バックアップ・ロールバック','その他'];
  const auNoDetail='変更内容は記録していません';
- function auValid(v){return !!v&&typeof v==='object'&&Object.keys(v).sort().join(',')===auKeys&&typeof v.truncated==='boolean'&&Array.isArray(v.rows)&&v.rows.length<=100&&
+ function auValid(v){return !!v&&typeof v==='object'&&Object.keys(v).sort().join(',')===auKeys&&typeof v.truncated==='boolean'&&(v.next===null||typeof v.next==='string'&&/^\d{1,18}\.\d{1,18}$/.test(v.next))&&(v.next!==null)===v.truncated&&Array.isArray(v.actors)&&v.actors.length<=200&&v.actors.every(a=>!!a&&typeof a==='object'&&Object.keys(a).sort().join(',')==='displayName,key'&&/^[0-9a-f]{16}$/.test(a.key)&&typeof a.displayName==='string'&&a.displayName.length<=512)&&Array.isArray(v.rows)&&v.rows.length<=100&&
   v.rows.every(r=>!!r&&typeof r==='object'&&Object.keys(r).sort().join(',')===auRowKeys&&auStrKeys.split(',').every(k=>typeof r[k]==='string'&&r[k].length<=512)&&AU_CATS.includes(r.category)&&(r.detail===null||typeof r.detail==='string'&&r.detail.length>=1&&r.detail.length<=1000&&!/[\u0000-\u001f\u007f-\u009f]/.test(r.detail))&&Number.isFinite(Date.parse(r.at)));}
  function auReset(){if(au){au.controller?.abort();au.tab?.remove();au.pane?.remove();}au=null;auOptions=null;}
  function auMount(v,options){
   if(!v.canManage){auReset();return;}
   const key=options.userId+'|'+v.id;
-  if(!au||au.key!==key){auReset();au={key,eventId:v.id,status:'idle',rows:[],truncated:false,error:'',controller:null,at:0,active:false,tab:null,pane:null,filter:''};}
+  if(!au||au.key!==key){auReset();au={key,eventId:v.id,status:'idle',rows:[],truncated:false,next:null,actors:[],more:false,moreError:false,fq:{actor:'',from:'',to:''},error:'',controller:null,at:0,active:false,tab:null,pane:null,filter:''};}
   const c=au;auOptions=options;
   const app=options.app,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!nav||!layout)return;
   if(!(c.tab?.isConnected&&c.pane?.isConnected)){
@@ -1323,29 +1323,38 @@ window.SemEventView=(()=>{
   const c=au;if(!c||!c.tab)return;
   if(on)opsDeactivate(auOptions.app,c.tab);
   c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
- async function auFetch(s,{keep=false}={}){
+ function auQuery(s,more){const q=new URLSearchParams();if(more&&s.next)q.set('before',s.next);if(s.fq.actor)q.set('actor',s.fq.actor);if(s.fq.from)q.set('from',s.fq.from);if(s.fq.to)q.set('to',s.fq.to);const t=q.toString();return t?'?'+t:'';}
+ async function auFetch(s,{keep=false,more=false}={}){
   s.controller?.abort();const c=s.controller=new AbortController(),live=()=>au===s&&s.controller===c;
-  if(!keep){s.status='loading';auPaint();}
-  const fail=text=>{if(keep&&s.status==='ready')return;s.status='error';s.error=text;auPaint();}; // 取り直し（keep）の失敗は、表示中の行を残して何もしない
-  try{const r=await fetch('/api/ui/events/'+encodeURIComponent(s.eventId)+'/audit',{cache:'no-store',credentials:'same-origin',signal:c.signal});if(!live())return;
+  if(more){s.more=true;s.moreError=false;auPaint();}else if(!keep){s.status='loading';auPaint();}
+  const fail=text=>{if(more){s.more=false;s.moreError=true;auPaint();return;}if(keep&&s.status==='ready')return;s.status='error';s.error=text;auPaint();}; // 取り直し（keep）の失敗は、表示中の行を残して何もしない
+  try{const r=await fetch('/api/ui/events/'+encodeURIComponent(s.eventId)+'/audit'+auQuery(s,more),{cache:'no-store',credentials:'same-origin',signal:c.signal});if(!live())return;
    if(r.status===401){auOptions?.unauthorized?.();return;}
    if(!r.ok){fail(r.status===403||r.status===404?'監査ログを表示できません。イベントがないか、閲覧権限がなくなった可能性があります。':'監査ログを読み込めませんでした。');return;}
    const text=await r.text();if(text.length>262144)throw Error('audit');const v=JSON.parse(text);if(!live())return;
    if(!auValid(v)){fail('監査ログの形式が正しくないため表示できません。再読み込みしてください。');return;}
-   s.rows=v.rows;s.truncated=v.truncated;s.status='ready';s.at=Date.now();auPaint();
+   if(more)s.rows=s.rows.concat(v.rows);else s.rows=v.rows;s.truncated=v.truncated;s.next=v.next;if(!more)s.actors=v.actors;s.more=false;s.moreError=false;s.status='ready';s.at=Date.now();auPaint();
   }catch{if(!live())return;fail('監査ログを読み込めませんでした。');}}
  function auInner(){const s=au,esc=auOptions.esc,head='<h2>監査ログ</h2>';
   if(s.status==='loading'||s.status==='idle')return head+'<p id="audit-status" class="tiny muted" role="status">監査ログを読み込んでいます。</p>';
   if(s.status==='error')return head+`<p id="audit-status" class="tiny muted" role="alert">${esc(s.error)} <button type="button" id="audit-retry" class="compact">再試行</button></p>`;
-  const note='<p class="tiny muted">このイベントの操作を新しい順に最大100件表示します。変更内容は一部の操作だけ記録します（記録のない操作は「変更内容は記録していません」と表示）。 <button type="button" id="audit-reload" class="compact">最新を取得</button></p>';
-  if(!s.rows.length)return head+note+'<p id="audit-empty" class="muted tiny">このイベントの操作記録はまだありません。</p>';
+  const note='<p class="tiny muted">このイベントの操作を新しい順に100件ずつ表示します。変更内容は一部の操作だけ記録します（記録のない操作は「変更内容は記録していません」と表示）。 <button type="button" id="audit-reload" class="compact">最新を取得</button></p>';
+  const fq=s.fq,fOn=!!(fq.actor||fq.from||fq.to);
+  const period=`<form id="audit-period" class="tiny" novalidate><label>操作者 <select id="audit-actor"><option value="">すべて</option>${s.actors.map(a=>`<option value="${esc(a.key)}"${a.key===fq.actor?' selected':''}>${esc(a.displayName)}</option>`).join('')}</select></label> <label>期間（日本時間） <input type="date" id="audit-from" value="${esc(fq.from)}" min="2000-01-01" max="2200-12-31" aria-label="期間の開始日"></label> から <label><input type="date" id="audit-to" value="${esc(fq.to)}" min="2000-01-01" max="2200-12-31" aria-label="期間の終了日（この日を含む）"></label> まで <button type="submit" class="compact">絞り込む</button> <button type="button" id="audit-clear" class="compact"${fOn?'':' disabled'}>解除</button> <span id="audit-period-error" class="tiny" role="alert" hidden></span></form>`;
+  if(!s.rows.length)return head+note+period+(fOn?'<p id="audit-empty" class="muted tiny">この条件に合う操作記録はありません。</p>':'<p id="audit-empty" class="muted tiny">このイベントの操作記録はまだありません。</p>');
   const cnt=n=>s.rows.filter(r=>r.category===n).length,flt=AU_CATS.includes(s.filter)?s.filter:'',shown=flt?s.rows.filter(r=>r.category===flt):s.rows;
   const filter=`<p class="tiny"><label>操作の種類 <select id="audit-filter"><option value=""${flt?'':' selected'}>すべて（${s.rows.length}件）</option>${AU_CATS.filter(n=>cnt(n)>0||n===flt).map(n=>`<option value="${esc(n)}"${n===flt?' selected':''}>${esc(n)}（${cnt(n)}件）</option>`).join('')}</select></label></p>`;
   const rows=shown.map(r=>`<tr><td>${esc(auOptions.dateText(r.at))}</td><td>${esc(r.actorDisplayName)}</td><td>${esc(r.entityKind)}：${esc(r.entityLabel)}</td><td>${esc(r.action)}</td><td><div class="audit-detail" title="${esc(r.detail===null?auNoDetail:r.detail)}">${esc(r.detail===null?auNoDetail:r.detail)}</div></td></tr>`).join('');
-  return head+note+filter+(shown.length?'':'<p id="audit-filter-empty" class="muted tiny">この種類の記録は、表示中の範囲にありません。</p>')+(s.truncated?'<p id="audit-truncated" class="tiny muted">古い記録は表示していません（最新100件のみ）。</p>':'')+
+  return head+note+period+filter+(shown.length?'':'<p id="audit-filter-empty" class="muted tiny">この種類の記録は、表示中の範囲にありません。</p>')+(s.truncated?(s.rows.length>=AU_MAX?`<p id="audit-truncated" class="tiny muted">${AU_MAX}件を表示しました。これより古い記録は、期間や操作者で絞り込んで見てください。</p>`:`<p id="audit-truncated" class="tiny muted">${s.rows.length}件を表示中。さらに古い記録があります。 <button type="button" id="audit-more" class="compact"${s.more?' disabled':''}>${s.more?'読み込んでいます…':'さらに古い記録を読み込む'}</button>${s.moreError?' <span id="audit-more-error" role="alert">読み込めませんでした。もう一度お試しください。</span>':''}</p>`):'')+
    (shown.length?`<div class="audit-scroll" tabindex="0" aria-label="監査ログ。5行分の枠内でスクロール"><table class="audit-table"><thead><tr><th>時刻</th><th>操作者</th><th>エンティティ</th><th>操作内容</th><th>詳細</th></tr></thead><tbody>${rows}</tbody></table></div>`:'');}
  function auPaint(){const root=document.querySelector('#audit-section');if(!root||!au||!auOptions)return;root.innerHTML=auInner();const s=au;
   const retry=root.querySelector('#audit-retry'),reload=root.querySelector('#audit-reload');if(retry)retry.onclick=()=>auFetch(s);if(reload)reload.onclick=()=>auFetch(s,{keep:true});
+  const more=root.querySelector('#audit-more');if(more)more.onclick=()=>{if(!s.more)auFetch(s,{more:true});};
+  const form=root.querySelector('#audit-period');if(form){const err=form.querySelector('#audit-period-error'),val=id=>form.querySelector(id).value;
+   form.onsubmit=e=>{e.preventDefault();const fq={actor:val('#audit-actor'),from:val('#audit-from'),to:val('#audit-to')},bad=(fq.from&&!/^\d{4}-\d{2}-\d{2}$/.test(fq.from))||(fq.to&&!/^\d{4}-\d{2}-\d{2}$/.test(fq.to))||(fq.from&&fq.to&&fq.from>fq.to);
+    if(bad){err.hidden=false;err.textContent='期間の開始日が終了日より後になっています。日付を確かめてください。';form.querySelector('#audit-from').setAttribute('aria-invalid','true');return;}
+    s.fq=fq;s.filter='';auFetch(s);};
+   const clear=form.querySelector('#audit-clear');clear.onclick=()=>{s.fq={actor:'',from:'',to:''};s.filter='';auFetch(s);};}
   const sel=root.querySelector('#audit-filter');if(sel)sel.onchange=()=>{s.filter=sel.value;auPaint();const again=document.querySelector('#audit-filter');if(again)again.focus({preventScroll:true});};}
  function adLockout(options,saved){const view=adView,others=saved.filter(n=>n!=='担当管理者');overviewSave.busy=false;
   adLost={id:view.v.id,text:adLostText+(others.length?others.join('・')+'は保存済みです。':'')};overviewScope=null;overviewReset();render({...view.v,canManage:false},options);options.overviewSaved?.();}
