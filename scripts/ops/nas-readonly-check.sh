@@ -132,6 +132,11 @@ else
     g() { printf '%s\n' "$js" | grep -m1 "\"$1\"" | sed 's/.*: *//; s/,$//; s/"//g'; }
     phase=$(g phase); paused=$(g paused); blocked=$(g blocked); running=$(g observed_running)
     info "phase=$phase paused=$paused blocked=$blocked observed_running=$running"
+    # 更新役が書く固定の説明（待ちの理由など）と、反映済み・候補のコミット（先頭12桁）。値・秘密は含まれない。
+    msg=$(g message); [ -n "$msg" ] && info "message: $msg"
+    cur=$(g current_commit | cut -c1-12); cand=$(g candidate_commit | cut -c1-12)
+    [ -n "$cur" ] && [ "$cur" != null ] && info "更新役が反映済みのコミット: $cur"
+    [ -n "$cand" ] && [ "$cand" != null ] && info "更新役の候補のコミット: $cand"
     case "$phase" in
       ready|up-to-date) [ "$blocked" = false ] && ok "sem-cd: 通常（$phase）" || bad "sem-cd: $phase なのに blocked=$blocked" ;;
       migration-held) info "sem-cd: migrationの保留中（コンテナは止まりません。適用後、約5分で ready に戻れば V9 合格）" ;;
