@@ -131,6 +131,10 @@ public sealed class PrivilegedSetupService(
     /// 1つのIMMEDIATEトランザクションで行う。どれか1つでも0行・衝突なら全体を巻き戻す（<c>Initialized</c>も元に戻る）。同時に完了しても成功は1件だけ。
     /// ログインCookieは発行しない（本人は新しいキーで通常どおりログインする）。
     /// </summary>
+    /// <summary>監査の操作名・対象・変更内容（固定文）。</summary>
+    public const string CompletedAction = "PrivilegedSetupCompleted", CompletedEntity = "setup:privileged",
+        CompletedDetail = "特権アカウントの初期設定を完了（メール確認・最初のパスキー登録・有効化・初期化の完了）";
+
     public Task<bool> CompleteAsync(PrivilegedSetupClaims c, UserPasskeyInfo passkey, CancellationToken ct) =>
         WriteAsync(async () =>
         {
@@ -159,6 +163,8 @@ public sealed class PrivilegedSetupService(
                 // ⑤ 最初のキーを標準ストア経由で保存。
                 passkey.Name = DefaultKeyName;
                 await passkeys.AddOrUpdatePasskeyAsync(new ApplicationUser { Id = c.UserId }, passkey, ct);
+                // ⑥ 監査（QN04＝A。同じトランザクション。操作者は特権アカウント本人。メール・表示名・グラント・資格情報は書かない）
+                db.Audits.Add(new Audit { ActorId = c.UserId, Action = CompletedAction, EntityId = CompletedEntity, At = now, Detail = CompletedDetail });
                 await db.SaveChangesAsync(ct);
                 return (true, true);
             }

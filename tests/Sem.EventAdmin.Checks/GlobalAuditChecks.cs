@@ -28,6 +28,9 @@ static class GlobalAuditChecks
                 });
             d.Audits.Add(new Audit { Id = "ga-a1", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E1, At = 4_100_000_100 });
             d.Audits.Add(new Audit { Id = "ga-a2", ActorId = manager.Id, Action = EventCreationService.AuditAction, EntityId = E2, At = 4_100_000_200 });
+            // 認証・初期設定の監査（QN04＝A）。サービスの定数と同じ操作名・対象
+            d.Audits.Add(new Audit { Id = "ga-a3", ActorId = general.Id, Action = "JoinCompleted", EntityId = "invitation:ga-inv", At = 4_100_000_300, Detail = "招待からの登録を完了（メール確認・パスキー登録・有効化・招待の人数を1人分消費）" });
+            d.Audits.Add(new Audit { Id = "ga-a4", ActorId = admin.Id, Action = "PrivilegedSetupCompleted", EntityId = "setup:privileged", At = 4_100_000_400, Detail = "特権アカウントの初期設定を完了（メール確認・最初のパスキー登録・有効化・初期化の完了）" });
             await d.SaveChangesAsync();
         });
         var anon = h.NewClient();
@@ -44,6 +47,9 @@ static class GlobalAuditChecks
         var rows = root.GetProperty("rows").EnumerateArray().ToArray();
         Check(root.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["rows", "truncated"]), "応答の項目は rows・truncated だけ");
         Check(rows.Length >= 2 && rows.Select(r => r.GetProperty("eventTitle").GetString()).Contains("全体監査の合成イベント1") && rows.Select(r => r.GetProperty("eventTitle").GetString()).Contains("全体監査の合成イベント2"), "イベントをまたいだ記録が、イベント名つきで出る");
+        Check(rows.Any(r => r.GetProperty("action").GetString() == "招待からの登録の完了" && r.GetProperty("entityKind").GetString() == "招待" && r.GetProperty("actorDisplayName").GetString() == "全体監査 一般")
+              && rows.Any(r => r.GetProperty("action").GetString() == "特権アカウントの初期設定の完了" && r.GetProperty("entityKind").GetString() == "初期設定"), "招待からの登録・特権の初期設定の監査が、操作名つきで全体の監査履歴に出る");
+        Check(!ok.Body.Contains("ga-inv") && !ok.Body.Contains("invitation:"), "招待の内部IDを応答に含めない");
         var times = rows.Select(r => r.GetProperty("at").GetString()!).ToArray();
         Check(times.SequenceEqual(times.OrderByDescending(x => x, StringComparer.Ordinal)), "新しい順");
         Check(!ok.Body.Contains(manager.Id) && !ok.Body.Contains(admin.Id), "操作者の内部IDを応答に含めない（表示名だけ）");

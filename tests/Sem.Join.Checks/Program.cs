@@ -99,6 +99,12 @@ await using (var h = await Harness.StartAsync())
     Check(activated.Enabled && activated.EmailConfirmed && activated.SecurityStamp != user.SecurityStamp, "有効化・stamp更新");
     Check((await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == inviteId))).Uses == 1, "完了でUses+1");
     Check(await h.Db(d => d.UserPasskeys.CountAsync(p => p.UserId == user.Id)) == 1, "パスキー保存");
+    // 監査（QN04＝A）：完了と同じトランザクションで1行。操作者は本人、対象は招待。メール・表示名・トークンを書かない
+    var joinAudits = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == JoinService.CompletedAction).ToListAsync());
+    Check(joinAudits.Count == 1 && joinAudits[0].ActorId == user.Id && joinAudits[0].EntityId == JoinService.CompletedEntityPrefix + inviteId && joinAudits[0].Detail == JoinService.CompletedDetail,
+        "完了で監査が1行（操作者＝本人・対象＝招待・固定文）");
+    var joinAuditText = System.Text.Json.JsonSerializer.Serialize(joinAudits);
+    Check(!joinAuditText.Contains("@") && !joinAuditText.Contains("合成 太郎") && !joinAuditText.Contains(Sentinel), "監査にメール・表示名・トークンを書かない");
     var session = await c.Get("/api/auth/session");
     Check(session.Code == 200 && session.Json().GetProperty("displayName").GetString() == "合成 太郎", "通常セッション発行（業務APIの認証に通る）");
     Check((await c.Get("/test/business")).Code == 200, "有効化後は業務API");
@@ -304,8 +310,9 @@ await using (var h = await Harness.StartAsync())
         !(await h.Db(d => d.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id))).EmailConfirmed &&
         await h.Db(d => d.UserPasskeys.CountAsync(p => p.UserId == user.Id)) == 0 &&
         await h.Db(d => d.EmailTickets.CountAsync(t => t.UserId == user.Id && !t.Used)) == 1 &&
-        (await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == inv))).Uses == 0;
-    Check(await Untouched(), "有効化・チケット消費を含め全体を巻き戻す");
+        (await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == inv))).Uses == 0 &&
+        await h.Db(d => d.Audits.CountAsync(a => a.ActorId == user.Id)) == 0; // 監査も戻る
+    Check(await Untouched(), "有効化・チケット消費・監査を含め全体を巻き戻す");
     await h.Db(d => d.Database.ExecuteSqlRawAsync("DROP TRIGGER join_check_ignore;"));
     // パスキー保存の失敗（ABORT）でも全体を戻す
     await h.Db(d => d.Database.ExecuteSqlRawAsync("CREATE TRIGGER join_check_abort BEFORE INSERT ON AspNetUserPasskeys BEGIN SELECT RAISE(ABORT, 'synthetic'); END;"));

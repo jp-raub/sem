@@ -430,6 +430,10 @@ await using (var h = await Harness.StartAsync())
     Check(u.IsAdmin && u.Enabled && u.EmailConfirmed && u.Bootstrap && u.Email == x.Email && u.SecurityStamp != u0.SecurityStamp, "完了で IsAdmin=1・Enabled=1・EmailConfirmed=1（Bootstrapは1のまま）・stamp更新・メールは保存済みのまま");
     var site = (await Site(h))!;
     Check(site.Initialized && site.PendingAdminId is null && site.PendingUntil == 0, "SiteState: Initialized=1・待機状態をクリア");
+    // 監査（QN04＝A）：完了と同じトランザクションで1行。メール・表示名・グラントを書かない
+    var setupAudits = await h.Db(d => d.Audits.AsNoTracking().ToListAsync());
+    Check(setupAudits.Count == 1 && setupAudits[0].Action == PrivilegedSetupService.CompletedAction && setupAudits[0].ActorId == x.UserId && setupAudits[0].EntityId == PrivilegedSetupService.CompletedEntity
+        && setupAudits[0].Detail == PrivilegedSetupService.CompletedDetail && !JsonSerializer.Serialize(setupAudits).Contains("@"), "完了で監査が1行（操作者＝特権アカウント・固定文・メールを書かない）");
     var keyRows = await h.Db(d => d.UserPasskeys.AsNoTracking().Where(p => p.UserId == x.UserId).ToListAsync());
     Check(keyRows.Count == 1 && keyRows[0].Data.Name == "最初のパスキー" && Encoding.UTF8.GetString(keyRows[0].CredentialId) == newId, "最初のキーを標準ストアで保存");
     Check((await Tickets(h)).All(t => t.Used), "確認トークン・グラントはすべて使用済み");
@@ -672,7 +676,7 @@ await using (var h = await Harness.StartAsync())
         var r = await CompleteWith(x.U, o.Options, "rb-" + name); bodies.Add(r.Body);
         Check(r.Code == 400 && !r.Body.Contains("synthetic"), $"途中の失敗（{name}）は固定の拒否（500にしない）");
         var site = (await Site(h))!;
-        Check(before == await Snap(h, x.UserId) && !site.Initialized && site.PendingAdminId == x.UserId && !(await UserById(h, x.UserId)).IsAdmin && !(await UserById(h, x.UserId)).Enabled && await KeyCount(h, x.UserId) == 0,
+        Check(before == await Snap(h, x.UserId) && !await h.Db(d => d.Audits.AnyAsync()) && !site.Initialized && site.PendingAdminId == x.UserId && !(await UserById(h, x.UserId)).IsAdmin && !(await UserById(h, x.UserId)).Enabled && await KeyCount(h, x.UserId) == 0,
             $"途中の失敗（{name}）で全体を巻き戻す（Initialized・IsAdmin・Enabled・グラント・キーが元のまま）");
         var dropIf = "DROP TRIGGER IF EXISTS " + name; await h.Db(d => d.Database.ExecuteSqlRawAsync(dropIf));
     }
