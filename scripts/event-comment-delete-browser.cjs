@@ -315,6 +315,20 @@ async function body({ page, context, reference, base, check, database, errors, r
   await page.locator('#comments-more').click();
   check(await articleCount() === TOTAL && await page.locator('#comments-more').count() === 0 && await page.locator('#comments-more-note').count() === 0, '全件を出すと、ボタンと件数の案内は消える');
   check(await delBtns.count() === TOTAL, '後から足したコメントにも削除の操作が付く');
+  // 公開の設問回答（本文公開の設問に、回答の種類が60件ある）。1設問は20件ずつ、表は50行ずつ足す。
+  const QN = 60, insUser = sql.prepare("INSERT INTO AspNetUsers (Id, DisplayName, Enabled, IsAdmin, Bootstrap, UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount) VALUES (?,?,1,0,0,?,?,?,?,1,'s','c',0,0,0,0)");
+  sql.prepare("INSERT INTO EventQuestions (Id, EventId, Text, Type, Required, Disabled, Public, PublicText, SortOrder, DeletedAt) VALUES (?,?,?,'Text',0,0,1,1,0,NULL)").run('paging-q', eP.E, '回答が多い設問');
+  for (let i = 0; i < QN; i++) { const u = 'paging-u' + String(i).padStart(2, '0'); insUser.run(u, '合成回答者' + i, u, u.toUpperCase(), u + '@example.invalid', (u + '@example.invalid').toUpperCase()); sql.prepare("INSERT INTO EventQuestionAnswers (QuestionId, UserId, Value, UpdatedAt) VALUES ('paging-q', ?, ?, '2031-01-01T00:00:00Z')").run(u, '答え' + String(i).padStart(2, '0')); }
+  await rbudget(14); await page.goto(base + '/#/'); await open(eP.E, T10); // 同じhashへのgotoは再描画しないため、一覧を挟む
+  const chartRows = () => page.locator('.public-question-results .text-chart-row').count(), tableRows = () => page.locator('.public-question-results .answer-summary-table tbody tr').count();
+  check(await chartRows() === 20 && await tableRows() === 50, '公開の回答が' + QN + '種類あっても、最初は設問ごとに20件・表は50行だけ描画する');
+  check((await page.locator('[data-answer-more="q0"]').count()) === 1 && (await page.locator('[data-answer-more="table"]').count()) === 1 && (await page.locator('.public-question-results').textContent()).includes('全' + QN + '件のうち20件'), '回答の種類の全件数と、設問ごと・表の「さらに表示」を出す');
+  await page.locator('[data-answer-more="q0"]').click(); await page.locator('[data-answer-more="q0"]').click();
+  check(await chartRows() === QN && await page.locator('[data-answer-more="q0"]').count() === 0, '押すと20件ずつ足され、全件でボタンは消える');
+  await page.locator('.answer-summary-table summary').click(); await page.locator('[data-answer-more="table"]').click();
+  check(await tableRows() === QN && await page.locator('[data-answer-more="table"]').count() === 0 && await page.locator('.answer-summary-table').evaluate(d => d.open), '表も50行ずつ足され、開いたまま全行を出せる');
+  await page.locator('.public-question-results [data-answer-group="0:59"]').focus(); check(await page.locator('#public-answer-respondents').count() === 1 && (await page.locator('#public-answer-respondents').textContent()).includes('合成回答者'), '後から足した回答の棒でも回答者を開ける');
+  await rbudget(14); await page.goto(base + '/#/'); await open(eP.E, T10); await page.locator('#comments-more').click(); await page.locator('#comments-more').click();
   await openDel(ids[0]); check(true, '最後に足した最古のコメントの削除確認も開ける'); await closeDel('cancel');
   check(await articleCount() === TOTAL && dCmts(eP.E).length === TOTAL, '確認を閉じても、コメントは削除されない');
  }
