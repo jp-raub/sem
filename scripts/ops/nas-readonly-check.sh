@@ -104,8 +104,14 @@ if [ -z "$bdir" ]; then unk "/backup が mount されていません（日次バ
 elif [ ! -d "$bdir" ]; then unk "保管先がこのホストで見えません（別のホスト・権限）"
 else
   info "保管先（ホスト側）: $bdir"
-  pm=$(ls -1d "$bdir"/pre-migrate-* 2>/dev/null | wc -l); au=$(ls -1d "$bdir"/auto-* 2>/dev/null | wc -l); mn=$(ls -1d "$bdir"/manual-* 2>/dev/null | wc -l)
-  info "pre-migrate-*: ${pm}件／auto-*: ${au}件／manual-*: ${mn}件"
+  # 権限がなくて読めないときに「0件」と出さない（読めない＝??、読めて本当に無い＝0件）。
+  if ! ls -1 "$bdir" >/dev/null 2>&1; then
+    unk "保管先の一覧を読めません（権限）。件数は不明です（0件ではありません）。root か、パスワード不要の sudo で実行してください"
+  else
+    pm=$(ls -1d "$bdir"/pre-migrate-* 2>/dev/null | wc -l); au=$(ls -1d "$bdir"/auto-* 2>/dev/null | wc -l); mn=$(ls -1d "$bdir"/manual-* 2>/dev/null | wc -l)
+    info "pre-migrate-*: ${pm}件／auto-*: ${au}件／manual-*: ${mn}件"
+    [ $((pm + au + mn)) -eq 0 ] && info "  保管先は読めていて、バックアップが本当に0件です（保管先の中身の数だけ。他の場所にある可能性は、この確認では分かりません）"
+  fi
   ls -1d "$bdir"/pre-migrate-* 2>/dev/null | tail -n 3 | while read -r p; do info "  最新の pre-migrate: $(basename "$p")"; done
   ls -1d "$bdir"/auto-* "$bdir"/manual-* 2>/dev/null | sed 's#.*/##' | sort | tail -n 1 | while read -r p; do info "  最新の自動・手動: $p"; done
 fi
@@ -145,8 +151,12 @@ echo "== sem-cd の実行履歴（直近24時間。起動時刻・かかった�
 # 公開版の反映待ちが12分を超えた原因が「更新役の5分周期の取りこぼし」か「1回の更新処理の長さ」かを切り分けるための観察。
 jc=""
 if command -v "$journal" >/dev/null 2>&1; then
-  if "$journal" -u sem-cd.service -n 1 --no-pager >/dev/null 2>&1; then jc="$journal"
-  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && sudo -n "$journal" -u sem-cd.service -n 1 --no-pager >/dev/null 2>&1; then jc="sudo -n $journal"
+  # 権限がないと journalctl は「自分の記録だけ」を見て成功終了することがある。その場合は「記録なし」ではなく「読めない」として扱う。
+  probe=$("$journal" -u sem-cd.service -n 1 --no-pager 2>&1); prc=$?
+  if [ $prc -eq 0 ] && ! printf '%s' "$probe" | grep -qiE 'insufficient permissions|not seeing messages|No journal files|Hint:'; then jc="$journal"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    probe=$(sudo -n "$journal" -u sem-cd.service -n 1 --no-pager 2>&1); prc=$?
+    if [ $prc -eq 0 ] && ! printf '%s' "$probe" | grep -qiE 'insufficient permissions|not seeing messages|No journal files|Hint:'; then jc="sudo -n $journal"; fi
   fi
 fi
 if [ -z "$jc" ]; then unk "実行履歴を読めません（journalctl が無いか、root・systemd-journal グループ・パスワード不要の sudo が必要。ここまでの確認には影響しません。手で: sudo journalctl -u sem-cd.service --since -24h）"

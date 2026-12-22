@@ -13,8 +13,9 @@ def shim(directory, name, body):
     return str(path)
 
 
-def run(journal_body, extra_env=None):
+def run(journal_body, extra_env=None, ls_body=None):
     with tempfile.TemporaryDirectory() as d:
+        if ls_body: shim(d, 'ls', ls_body)
         docker = shim(d, 'docker', r'''
             case "$*" in
               "ps -q") echo abc123 ;;
@@ -23,7 +24,7 @@ def run(journal_body, extra_env=None):
               *"State.Status"*) echo running ;;
               *"image.revision"*) echo 0123456789abcdef ;;
               *"range .Config.Env"*) echo SEM_APPLICATION_MODE=authenticated ;;
-              *"Destination"*) echo ;;
+              *"Destination"*) echo "$CHECK_BACKUP_SRC" ;;
               logs*) echo SEM_MAIL_ENV_IGNORED ;;
             esac
         ''')
@@ -70,6 +71,20 @@ code, out = run('if [ "$1" = "-u" ] && [ "$3" = "-n" ]; then exit 0; fi\nexit 0\
 check('直近24時間の起動の記録がありません' in out and code == 0, '記録が空なら情報として案内する')
 code, out = run('if [ "$1" = "-u" ] && [ "$3" = "-n" ]; then exit 0; fi\ncat <<\'EOF\'\n2026-12-22T20:00:00+0900 nas systemd[1]: Starting SEM verified-image pull CD...\nEOF\n')
 check('完了した起動はありません' in out and code == 0, '実行中（終了の行がまだ無い）なら完了した起動なしとして案内する')
+# 権限がなく journalctl が「自分の記録だけ」を見て成功終了する場合は、「記録なし」ではなく「読めない」と案内する
+code, out = run('if [ "$1" = "-u" ] && [ "$3" = "-n" ]; then echo "Hint: You are currently not seeing messages from other users and the system." >&2; exit 0; fi\nexit 0\n')
+check('実行履歴を読めません' in out and '直近24時間の起動の記録がありません' not in out and code == 0, '権限不足のヒントが出たら「記録なし」ではなく「読めない」と案内する')
+
+# バックアップの保管先：読めない（権限）と、読めて本当に0件を区別する
+with tempfile.TemporaryDirectory() as bk:
+    code, out = run(HISTORY, {'CHECK_BACKUP_SRC': bk})
+    check('0件' in out and 'バックアップが本当に0件です' in out and code == 0, '保管先が読めて空なら「本当に0件」と案内する')
+    Path(bk, 'auto-20261222').mkdir()
+    code, out = run(HISTORY, {'CHECK_BACKUP_SRC': bk})
+    check('auto-*: 1件' in out and '本当に0件' not in out, '保管先に1件あれば件数を出し、0件の案内は出さない')
+    code, out = run(HISTORY, {'CHECK_BACKUP_SRC': bk}, ls_body='#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in -*) ;; *) exit 2;; esac; done\n/bin/ls "$@"\n')
+    code, out = run(HISTORY, {'CHECK_BACKUP_SRC': bk}, ls_body='for a in "$@"; do if [ "$a" = "' + bk + '" ]; then echo denied >&2; exit 2; fi; done\n/bin/ls "$@"\n')
+    check('保管先の一覧を読めません' in out and '0件ではありません' in out and 'pre-migrate-*: 0件' not in out and code == 0, '保管先を読めない（権限）ときは「0件」と出さず「不明」と案内する（NGにはしない）')
 if failures:
     print('失敗:', len(failures)); sys.exit(1)
 print('nas-readonly-check 実行履歴の検査: 成功')
