@@ -37,7 +37,7 @@ phase=$(field phase); paused=$(field paused)
 case "$phase" in stopping|backup|activating|health|migrating) die "更新の最中です（phase=$phase）。終わってからやり直してください" ;; esac
 echo "入れ替え前: phase=$phase paused=$paused"
 
-ts=$(date -u +%Y%m%dT%H%M%SZ)
+ts=$(date -u +%Y%m%dT%H%M%S%N)   # 同じ秒に続けて実行しても退避先が衝突しない（ナノ秒つき）
 backup="$KEEP/code-before-$ts"
 if [ "$mode" = restore ]; then
   last=$(ls -1d "$KEEP"/code-before-* 2>/dev/null | sort | tail -n 1 || true)
