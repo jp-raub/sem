@@ -61,8 +61,9 @@ cp -a "$SEMCD" "$backup/sem-cd.bin" 2>/dev/null || true
 echo "現在のコードを退避: $backup"
 
 if [ "$mode" = restore ]; then
-  for f in updater.py release_gate.py initialize.py; do [ -f "$src/$f" ] && install -o root -g root -m 0644 "$src/$f" "$OPT/$f"; done
-  [ -f "$src/sem-cd.bin" ] && install -o root -g root -m 0755 "$src/sem-cd.bin" "$SEMCD"
+  own=""; [ "$(id -u)" = 0 ] && own="-o root -g root"   # 実機では root。検査（一般ユーザー）では所有者を変えない
+  for f in updater.py release_gate.py initialize.py; do [ -f "$src/$f" ] && install $own -m 0644 "$src/$f" "$OPT/$f"; done
+  [ -f "$src/sem-cd.bin" ] && install $own -m 0755 "$src/sem-cd.bin" "$SEMCD"
 else
   [ "$paused" = true ] || "$SEMCD" pause >/dev/null || die "一時停止に失敗しました（更新が動いている可能性。あとでやり直してください）"
   bash "$src/install.sh" >/dev/null || die "install.sh が失敗しました。戻すには: --restore-last"
