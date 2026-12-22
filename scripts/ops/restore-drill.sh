@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# 復元訓練（restore drill。DAILY-BACKUP-DEPLOY 8章の10）。実際のバックアップ1件を、公開版のデータに触れずに復元できるか確かめる。
+#
+# 安全：公開版の /data（DB・鍵）・コンテナ・sem-cd には一切触れない。
+#   - バックアップの置き場（BACKUP_DIR）は読み取りだけ（選んだ1件を作業用の一時ディレクトリへコピーするだけ。置き場には何も書かない）。
+#   - 復元は、一時ディレクトリの空の /data（このスクリプトが作る合成の空DB・新しい鍵）へだけ行う。公開版の volume は mount しない。
+#   - 環境ファイルは秘密を含まない（ダミーの Origin と一時パスだけ）。実行後に作業領域ごと消す（--keep を付けたときは残す）。
+#
+# 使い方（アプリを止める必要はない。実行は `app` と同じ UID のコンテナ内）:
+#   scripts/ops/restore-drill.sh --image <稼働中と同じイメージのdigest> --backup-dir <稼働中の /backup が置かれているホストのパス> [--name <バックアップ名>] [--keep]
+#   --name を省くと、`--list` で `migrations=match` かつ検証済みの最新の1件を使う（無ければ失敗）。
+#
+# 終了コード: 0＝--list・--check・--confirm（隔離した配置への復元）がすべて成功／1＝いずれかが失敗（出力に理由の語が出る）／2＝引数・前提の誤り。
+# 出力は復元コマンドの結果行（result=… などの固定語）だけ。バックアップの中身・鍵・個人情報は出さない。
+set -uo pipefail
+
+image="" src="" name="" keep=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --image) image=${2:-}; shift 2 ;;
+    --backup-dir) src=${2:-}; shift 2 ;;
+    --name) name=${2:-}; shift 2 ;;
+    --keep) keep=1; shift ;;
+    *) echo "使い方: $0 --image <digest> --backup-dir <path> [--name <name>] [--keep]" >&2; exit 2 ;;
+  esac
+done
+[ -n "$image" ] && [ -d "$src" ] || { echo "引数が足りません（--image と存在する --backup-dir が必要）" >&2; exit 2; }
+docker=${DRILL_DOCKER:-docker}
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/sem-restore-drill.XXXXXX") || exit 2
+chmod 700 "$work"
+mkdir -p "$work/data/keys" "$work/pre" "$work/backup"
+cleanup() {
+  if [ "$keep" = 1 ]; then echo "作業領域を残しました: $work（確認後に自分で消してください）"; return; fi
+  # コンテナ内の app（UID 1654）が作ったファイルは所有者が違うため、同じイメージの中で消す（失敗したら場所を示す）。
+  "$docker" run --rm --user root --entrypoint /bin/sh -v "$work:/w" "$image" -c 'rm -rf /w/data /w/pre /w/backup' >/dev/null 2>&1
+  rm -rf "$work" 2>/dev/null || echo "作業領域を消せませんでした。内容を確認して消してください: $work" >&2
+}
+trap cleanup EXIT
+
+# 環境ファイル（秘密なし）。Origin はダミー（このコンテナは待ち受けず、運用者コマンドだけを実行する）。
+envfile="$work/env"
+cat >"$envfile" <<ENV
+SEM_APPLICATION_MODE=authenticated
+SEM_AUTH_ORIGIN=https://restore-drill.invalid
+SEM_AUTH_DATABASE=/data/sem.db
+SEM_AUTH_KEYS_DIRECTORY=/data/keys
+SEM_AUTH_BACKUP_DIRECTORY=/pre
+SEM_BACKUP_DIRECTORY=/backup
+ENV
+chmod 600 "$envfile"
+# app（UID 1654）が書けるようにする（イメージ内の app の UID。違う場合は --user で変えるのではなくイメージの設定に従う）。
+chown -R 1654:1654 "$work/data" "$work/pre" "$work/backup" 2>/dev/null || chmod -R a+rwX "$work/data" "$work/pre" "$work/backup"
+
+op() { "$docker" run --rm --user app -v "$work/data:/data" -v "$work/pre:/pre" -v "$work/backup:/backup" --env-file "$envfile" "$image" --host-operator "$@"; }
+
+fail=0
+step() { echo "== $*"; }
+
+# 1. 隔離した空の配置を作る（合成の空DB＋新しい鍵。復元の前に「今のDB」が要るため）。
+step "init-storage（隔離した空の配置。公開版ではない）"
+op init-storage --confirm || { echo "隔離配置の初期化に失敗しました" >&2; exit 1; }
+
+# 2. 対象のバックアップを選び、読み取りだけで作業領域へコピーする。
+if [ -z "$name" ]; then
+  # 置き場にはコンテナを接続しない（読み取りだけ）。自動・手動のうち verified.json がある最新の1件を名前の並びで選ぶ
+  # （auto-日付-時刻… と manual-時刻… を時刻で比べる）。今のイメージで戻せるか（migration の一致）は、隔離した配置での --check が判定する。
+  name=$(for d in "$src"/auto-* "$src"/manual-*; do
+    [ -f "$d/verified.json" ] || continue
+    b=$(basename "$d"); t=$(printf '%s' "$b" | grep -oE '[0-9]{8}T[0-9]{9}' | tail -n 1)
+    [ -n "$t" ] && printf '%s %s\n' "$t" "$b"
+  done | sort | tail -n 1 | cut -d' ' -f2)
+  [ -n "$name" ] || { echo "検証済み（verified.json あり）の自動・手動バックアップが見つかりません" >&2; exit 1; }
+fi
+case "$name" in */*|*..*|"") echo "バックアップ名が不正です" >&2; exit 2 ;; esac
+[ -d "$src/$name" ] || { echo "バックアップが見つかりません: $name" >&2; exit 2; }
+step "コピー（読み取りだけ）: $name"
+cp -a "$src/$name" "$work/backup/$name" || { echo "コピーに失敗しました" >&2; exit 1; }
+chown -R 1654:1654 "$work/backup" 2>/dev/null || chmod -R a+rwX "$work/backup"
+
+# 3. 一覧・検査・復元（すべて隔離した配置の中）。
+step "restore-backup --list"; op restore-backup --list || fail=1
+step "restore-backup --check $name"; op restore-backup --check "$name" || fail=1
+if [ "$fail" = 0 ]; then
+  step "restore-backup --confirm $name（隔離した配置へ）"; op restore-backup --confirm "$name" || fail=1
+fi
+
+if [ "$fail" = 0 ]; then
+  echo "== 結果: 成功（--list・--check・--confirm とも成功。公開版には触れていない）"
+  echo "次の確認は人が行う: 復元後の起動・ログイン・データの見え方は、この訓練の範囲外（8章の12）"
+else
+  echo "== 結果: 失敗（上の result=… の語を記録してください。公開版には触れていない）" >&2
+fi
+exit "$fail"
