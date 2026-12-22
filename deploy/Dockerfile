@@ -6,11 +6,13 @@ COPY src/Sem.Web/ src/Sem.Web/
 COPY src/Sem.Hosting/ src/Sem.Hosting/
 COPY src/Sem.Authentication/ src/Sem.Authentication/
 COPY src/Sem.Storage/ src/Sem.Storage/
-RUN dotnet restore src/Sem.Web/Sem.Web.csproj
+# 公開イメージは linux/amd64 だけ。全OS・全CPU向けのネイティブ（runtimes/ 約270MB）を入れず、linux-x64 だけにする
+# （更新のたびにNASが取得するイメージが約4分の1になる）。
+RUN dotnet restore src/Sem.Web/Sem.Web.csproj -r linux-x64
 ARG SEM_COMMIT=""
 ARG SEM_PUBLICATION_RUN=""
 ARG SEM_PUBLICATION_ATTEMPT=""
-RUN dotnet publish src/Sem.Web/Sem.Web.csproj -c Release --no-restore -o /out \
+RUN dotnet publish src/Sem.Web/Sem.Web.csproj -c Release --no-restore -r linux-x64 --self-contained false -o /out \
     -p:SemCommit="$SEM_COMMIT" -p:SemPublicationRun="$SEM_PUBLICATION_RUN" \
     -p:SemPublicationAttempt="$SEM_PUBLICATION_ATTEMPT"
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
