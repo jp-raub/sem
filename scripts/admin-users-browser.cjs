@@ -238,10 +238,10 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(rows === 100 && await admin.page.locator('#admin-users-next').isEnabled() && await admin.page.locator('#admin-users-prev').isDisabled(), '100件ずつ表示し、次のページがある');
    const row = id => rowOf(admin, id);
    const cells = async id => (await row(id).locator('td').allTextContents()).map(s => s.replace(/\s+/g, ' ').trim());
-   check((await cells(ADMIN))[1] === '全体管理者 ユーザー' && (await cells(ADMIN))[2] === '不明', '全体管理者のタグと、最終ログイン「不明」（記録の列が無いため推測しない）');
+   check((await cells(ADMIN))[1] === '全体管理者 ユーザー' && (await cells(ADMIN))[2] !== '不明' && (await cells(ADMIN))[2] !== '', '全体管理者のタグと、ログインした本人の最終ログイン（記録した日時）');
    { const t = (await cells('au-priv'))[1]; check(t === '特権アカウント 全体管理者 ユーザー', '特権アカウントのタグ ' + t); }
    check((await cells('au-event'))[1] === 'イベント管理者 ユーザー' && (await cells('au-plain'))[1] === 'ユーザー', 'イベント管理者・一般利用者のタグ');
-   check((await admin.page.locator('#admin-users tbody tr td:nth-child(3)').allTextContents()).every(t => t === '不明'), '全員の最終ログインが「不明」で、記録なしの過去値を推測しない');
+   { const others = await admin.page.evaluate(id => [...document.querySelectorAll('#admin-users tbody tr')].filter(r => r.dataset.accountRow !== id && r.querySelector('td:nth-child(3)').textContent.trim() !== '不明').map(r => r.dataset.accountRow), ADMIN); check(others.every(x => ['au-event', 'au-plain'].includes(x)) && (await cells('au-priv'))[2] === '不明', 'このテストでログインした人（au-event・au-plain）だけが日時を持ち、一度もログインしていない人（特権など）は「不明」（作成日時などの推測で補わない） ' + others.join(',')); }
    const evil = row('au-evil');
    check(await evil.locator('.account-name').textContent() === '合成 <img src=x onerror=alert(1)> "evil"' && await admin.page.locator('#admin-users img').count() === 0, '表示名のHTMLは実行せず文字として表示');
    check(!(await admin.page.locator('#admin-users').innerHTML()).includes('@example.invalid') && await admin.page.locator('#admin-users button:not(#acct-roles-edit)').count() === 100 + 2, '表にメールを出さず、操作は表示名ボタン・前後ページ・権限の編集の入口だけ');
