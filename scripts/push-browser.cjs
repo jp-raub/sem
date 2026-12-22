@@ -114,7 +114,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  const messageText = async () => (await page.locator('#push-message').isHidden()) ? '' : await page.locator('#push-message').textContent();
  const waitBinding = text => page.waitForFunction(t => document.querySelector('#push-binding')?.textContent === t, text);
  const waitMessage = text => page.waitForFunction(t => (document.querySelector('#push-message')?.textContent || '').includes(t), text);
- const login = async () => { await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#signed-in-person'); };
+ const login = async () => { await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#login-form', { state: 'detached' }); await page.goto(base + '/#/'); /* 再ログイン後は開いていた画面へ戻る。この検査は一覧から続ける */ await page.waitForSelector('#signed-in-person'); };
  const logout = async () => { await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form'); };
  const residual = async label => {
   const dump = await page.evaluate(() => document.documentElement.outerHTML + '\n' + location.href + '\n' + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie);

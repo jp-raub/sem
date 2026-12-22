@@ -48,6 +48,7 @@ try {
 }
 using var storageLifetime = storage;
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(k => k.AddServerHeader = false); // 応答の Server: Kestrel を出さない（実装名を知らせない）
 if (product is not null) {
     // 配置URL・DB／鍵パス・Cookieを起動ログや例外へ出さない。
     builder.Logging.ClearProviders();
