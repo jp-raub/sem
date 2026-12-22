@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 import tarfile
 import tempfile
+import datetime
 import unittest
 from unittest.mock import patch
 
@@ -206,6 +207,41 @@ class ControllerChecks(unittest.TestCase):
         self.updater.tick()
         self.assertNotIn('stop', self.engine.calls)
         self.assertEqual(self.updater.state()['phase'], 'superseded')
+
+    def test_stage_timings_are_recorded_for_a_successful_update(self):
+        import updater as mod
+        ticks = iter(range(0, 10000, 7))   # 7秒ずつ進む偽の時計
+        base = datetime.datetime(2026, 12, 22, 13, 0, 0, tzinfo=datetime.timezone.utc)
+        with patch.object(mod, 'now', lambda: (base + datetime.timedelta(seconds=next(ticks))).isoformat()):
+            self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual(state['phase'], 'ready')
+        phases = [t['phase'] for t in state['timings']]
+        self.assertEqual(phases, ['pulling', 'stopping', 'backup', 'activating', 'health'])
+        self.assertTrue(all(isinstance(t['seconds'], int) and t['seconds'] >= 0 for t in state['timings']))
+        last = state['last_update']
+        self.assertEqual((last['result'], last['commit'], [x['phase'] for x in last['stages']]), ('ready', self.source.c['commit'], phases))
+        self.assertGreaterEqual(last['seconds'], sum(x['seconds'] for x in last['stages']))
+        self.assertNotIn('run_started_at', state)
+
+    def test_pulling_phase_is_not_blocking_and_a_failure_records_the_run(self):
+        self.engine.fail = 'preflight'
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertFalse(state['blocked'])
+        self.assertEqual(state['phase'], 'preflight-failed')
+        self.assertEqual(state['last_update']['result'], 'preflight-failed')
+        self.assertEqual([x['phase'] for x in state['last_update']['stages']], ['pulling'])
+
+    def test_status_reports_in_progress_without_waiting_for_the_lock(self):
+        import updater as mod
+        with tempfile.TemporaryDirectory() as root:
+            self.assertFalse(mod.update_in_progress(root))
+            with mod.locked(root):
+                self.assertTrue(mod.update_in_progress(root))
+            self.assertFalse(mod.update_in_progress(root))
+        self.assertTrue({'in_progress', 'phase_seconds', 'timings', 'last_update', 'phase_started_at'} <= mod.STATUS_FIELDS)
+        self.assertFalse({'current_image_secret', 'backup', 'config'} & mod.STATUS_FIELDS)
 
     def test_non_head_candidate_deploys_when_still_descendant_of_main(self):
         self.source.current = 'f'*40            # mainはさらに進んでいる

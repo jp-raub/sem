@@ -137,6 +137,19 @@ else
     cur=$(g current_commit | cut -c1-12); cand=$(g candidate_commit | cut -c1-12)
     [ -n "$cur" ] && [ "$cur" != null ] && info "更新役が反映済みのコミット: $cur"
     [ -n "$cand" ] && [ "$cand" != null ] && info "更新役の候補のコミット: $cand"
+    # 更新の最中の段階と、直近の更新の段階別の所要時間（固定語と秒数だけ）。
+    if command -v python3 >/dev/null 2>&1; then
+      printf '%s' "$js" | python3 -I -c '
+import json, sys
+try: d = json.load(sys.stdin)
+except Exception: sys.exit(0)
+if d.get("in_progress"): print("更新の最中です：段階=%s、この段階で%s秒" % (d.get("phase"), d.get("phase_seconds")))
+u = d.get("last_update")
+if isinstance(u, dict):
+    st = " ".join("%s=%s秒" % (x.get("phase"), x.get("seconds")) for x in u.get("stages", []) if isinstance(x, dict))
+    print("直近の更新：%s 合計%s秒（%s） %s" % (str(u.get("commit"))[:12], u.get("seconds"), u.get("result"), st))
+' 2>/dev/null | while IFS= read -r line; do info "$line"; done
+    fi
     case "$phase" in
       ready|up-to-date) [ "$blocked" = false ] && ok "sem-cd: 通常（$phase）" || bad "sem-cd: $phase なのに blocked=$blocked" ;;
       migration-held) info "sem-cd: migrationの保留中（コンテナは止まりません。適用後、約5分で ready に戻れば V9 合格）" ;;

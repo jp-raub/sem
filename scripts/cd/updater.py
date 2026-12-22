@@ -67,6 +67,35 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+# 更新の段階ごとの所要時間を status に残す（長い更新と、タイマー周期の取りこぼしを切り分けるため。値は固定語と秒数だけ）。
+STAGE_PHASES = ('pulling', 'stopping', 'backup', 'activating', 'health', 'migrating')
+RUN_END_PHASES = ('ready', 'failed-before-start', 'failed-after-start', 'migration-held', 'setup-pending', 'superseded', 'preflight-failed')
+
+
+def elapsed_seconds(start, end):
+    try:
+        return max(0, round((datetime.datetime.fromisoformat(end) - datetime.datetime.fromisoformat(start)).total_seconds()))
+    except (TypeError, ValueError):
+        return None
+
+
+def record_phase_change(state, new, stamp):
+    previous, started = state.get('phase'), state.get('phase_started_at')
+    if previous in STAGE_PHASES and started:
+        seconds = elapsed_seconds(started, stamp)
+        if seconds is not None:
+            state['timings'] = (state.get('timings') or [])[-11:] + [{'phase': previous, 'seconds': seconds}]
+    if new == 'pulling':
+        state['timings'] = []
+        state['run_started_at'] = stamp
+    if new in RUN_END_PHASES and state.get('run_started_at'):
+        total = elapsed_seconds(state['run_started_at'], stamp)
+        state['last_update'] = {'commit': state.get('candidate_commit'), 'started_at': state['run_started_at'], 'seconds': total,
+                                'result': new, 'stages': list(state.get('timings') or [])}
+        state.pop('run_started_at', None)
+    state['phase_started_at'] = stamp
+
+
 def atomic_json(path, value):
     path = Path(path)
     temporary = path.with_name(path.name + '.tmp')
@@ -633,7 +662,11 @@ class Updater:
         return value
 
     def save(self, state, **changes):
-        state.update(changes, updated_at=now())
+        stamp = now()
+        new = changes.get('phase')
+        if new is not None and new != state.get('phase'):
+            record_phase_change(state, new, stamp)
+        state.update(changes, updated_at=stamp)
         atomic_json(self.path, state)
 
     def tick(self):
@@ -707,6 +740,8 @@ class Updater:
             self.save(state, phase='up-to-date', message=message)
 
     def execute(self, c, state):
+        # 取得（docker pull）から段階を記録する。まだ何も止めていないので、途中で止まっても自動で再試行できる（blockedにしない）。
+        self.save(state, phase='pulling', candidate_commit=c['commit'], candidate_image=c['image'])
         old = self.docker.container()
         image = self.docker.pull(c)
         root = Path(self.config['backup_root'])
@@ -781,6 +816,23 @@ def load_config(path):
     return c
 
 
+STATUS_FIELDS = {'observed_running', 'observed_commit', 'paused', 'blocked', 'phase', 'updated_at', 'current_commit', 'current_image',
+                 'candidate_commit', 'candidate_image', 'message', 'in_progress', 'phase_started_at', 'phase_seconds', 'timings', 'last_update'}
+
+
+def update_in_progress(root):
+    """別の更新・操作がロックを持っているか（取得できればすぐ手放す）。"""
+    fd = os.open(Path(root) / 'update.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
 @contextlib.contextmanager
 def locked(root):
     fd = os.open(Path(root) / 'update.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -803,6 +855,16 @@ def main():
     if os.geteuid() != 0:
         raise CDException('Run using the installed root-owned command')
     config = load_config(args.config)
+    if args.action == 'status' and update_in_progress(config['state_directory']):
+        # 更新の最中でもstatusは待たずに、いまの段階（phase）と経過を返す。Dockerには問い合わせない（読み取りだけ）。
+        updater = Updater(config, config['state_directory'])
+        safe = updater.state()
+        safe['in_progress'] = True
+        started = safe.get('phase_started_at')
+        if started:
+            safe['phase_seconds'] = elapsed_seconds(started, now())
+        print(json.dumps({k: v for k, v in safe.items() if k in STATUS_FIELDS}, indent=2))
+        return
     with locked(config['state_directory']):
         # The config may have been switched after the first read, before the lock.
         # Never operate on stale configuration while holding the wrong state lock.
@@ -827,8 +889,7 @@ def main():
             revision = (observed['Config'].get('Labels') or {}).get('org.opencontainers.image.revision', '')
             safe['observed_running'] = bool(observed['State']['Running'])
             safe['observed_commit'] = revision if SHA.fullmatch(revision) else None
-        fields = {'observed_running', 'observed_commit', 'paused', 'blocked', 'phase', 'updated_at', 'current_commit', 'current_image', 'candidate_commit', 'candidate_image', 'message'}
-        print(json.dumps({k: v for k, v in safe.items() if k in fields}, indent=2))
+        print(json.dumps({k: v for k, v in safe.items() if k in STATUS_FIELDS}, indent=2))
 
 
 if __name__ == '__main__':
