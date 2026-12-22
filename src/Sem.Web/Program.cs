@@ -147,5 +147,11 @@ app.MapGet("/about",()=>Results.Content(("""
 <p>このページを表示したアプリ自身のビルド情報です。「最新版」や全機能の動作確認済みを意味しません。</p>
 <p><strong>現在は採用モックを移行したUIデモ版です。</strong>認証・登録・保存・QR・通知等は模擬動作です。実データの閲覧・保存や実通知は行いません。デモに個人情報や秘密情報を入力しないでください。</p><dl><dt>コミット</dt><dd>
 """ + (info.Published ? "<a href=\""+info.SourceUrl+"\">"+info.Commit+"</a>" : "開発版（識別情報なし）") + "</dd><dt>ビルドID</dt><dd>"+WebUtility.HtmlEncode(info.BuildId??"未設定")+"</dd></dl><p>同じコミットでもビルドIDが異なれば別のビルドです。これはビルドの識別情報であり、デプロイ完了日時ではありません。</p><p>準備状態はモック資産の整合性を確認したものです。DB・認証・全業務機能の準備完了を意味しません。</p><p><a href=\"/api/version\">自動照合用のバージョン情報（JSON）</a></p><p><a href=\"/\">トップページへ戻る</a></p></section></main></body></html>").Replace("<strong>現在は採用モックを移行したUIデモ版です。</strong>認証・登録・保存・QR・通知等は模擬動作です。実データの閲覧・保存や実通知は行いません。デモに個人情報や秘密情報を入力しないでください。", product is null ? "<strong>現在は採用モックを移行したUIデモ版です。</strong>認証・登録・保存・QR・通知等は模擬動作です。実データの閲覧・保存や実通知は行いません。デモに個人情報や秘密情報を入力しないでください。" : "<strong>実認証モードで動作している版です。</strong>パスキーログイン・イベントの閲覧と編集・参加登録・受付・当日進行・通知などを、保存データへ接続して動作させます。画面ごとの接続状況はこのページでは保証せず、未接続の操作は無効と明示されます。メール送信・Push配信は設定がある配置だけで動作し、実メールの到達・実機の通知・全機能の利用可能・人の受入完了を意味しません。"), "text/html; charset=utf-8"));
+// 固定mockの設計メモ（wwwroot の *.md）は利用者へ配らない。ファイルは残し、配信だけ止める（静的ファイルより前に404）。
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.HasValue && context.Request.Path.Value!.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) { context.Response.StatusCode = StatusCodes.Status404NotFound; return; }
+    await next();
+});
 app.UseStaticFiles();
 app.Run();
