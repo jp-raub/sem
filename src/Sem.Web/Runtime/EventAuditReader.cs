@@ -5,7 +5,10 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 public sealed record EventAuditRow(string At, string ActorDisplayName, string EntityKind, string EntityLabel, string Action, string? Detail, string Category);
-public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditRow[]? Rows = null, bool Truncated = false);
+public sealed record EventAuditActor(string Key, string DisplayName);
+/// <summary>絞り込みとページ送り（T56 PR-3）。<c>BeforeAt／BeforeRow</c>＝前のページの最後の行（それより古い行を返す）。<c>From／ToExclusive</c>＝UNIX秒（日本時間の日付の境界）。<c>ActorKey</c>＝<see cref="EventAuditReader.ActorKey"/> の値。</summary>
+public sealed record EventAuditQuery(long? BeforeAt = null, long? BeforeRow = null, long? From = null, long? ToExclusive = null, string? ActorKey = null);
+public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditRow[]? Rows = null, bool Truncated = false, string? Next = null, EventAuditActor[]? Actors = null);
 
 /// <summary>
 /// イベント監査ログの閲覧（WP14 PR③）。読取専用で、書込み・版・冪等性は無い。実認証モード（<c>MapSemEventOverview</c> 経由）だけに登録され、demoには存在しない。
@@ -16,7 +19,8 @@ public sealed record EventAuditResult(EventAdminAssignStatus Status, EventAuditR
 /// </summary>
 public static class EventAuditReader
 {
-    sealed record AuditRaw(long At, string ActorId, string Action, string EntityId, string? Detail);
+    sealed record AuditRaw(long At, long Row, string ActorId, string Action, string EntityId, string? Detail);
+    sealed record ActorRaw(string ActorId);
 
     public const int Max = 100, DetailMax = 1000;
     public const string UnknownUser = "不明なユーザー", DeletedLabel = "削除済み", OtherAction = "その他の操作";
@@ -138,8 +142,13 @@ public static class EventAuditReader
 
     static string Short(string s) => s.Length <= 40 ? s : s[..40] + "…";
 
-    public static async Task<EventAuditResult> ReadAsync(ApplicationDbContext db, AccountPasskeySession s, string eventId, CancellationToken ct)
+    /// <summary>操作者を画面へ渡すときの不透明な鍵（内部IDを返さない。イベントごとに異なる）。</summary>
+    public static string ActorKey(string eventId, string actorId)
+        => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"event-audit-actor/{eventId}/{actorId}")))[..16];
+
+    public static async Task<EventAuditResult> ReadAsync(ApplicationDbContext db, AccountPasskeySession s, string eventId, CancellationToken ct, EventAuditQuery? query = null)
     {
+        query ??= new();
         await db.Database.OpenConnectionAsync(ct);
         try
         {
@@ -155,19 +164,43 @@ public static class EventAuditReader
             // 並びは「At の降順 → rowid の降順」（同じ秒なら後に書かれた行が先）。Audits.At は秒精度で Id はランダム／ハッシュのため、Id では決定的な順序にならない。
             // LINQ では rowid を並べ替えに使えないため、この1本だけ生SQL（値はすべてパラメーター。LIKEは使わない。保存モデル・migrationは変えない）。
             // 将来のプロバイダー切替（PostgreSQL等）では、ここを挿入順の列（identity／sequence）での並びへ置き換える（docs/ui/EVENT-AUDIT-CONNECTION.ja.md）。
-            var found = await db.Database.SqlQuery<AuditRaw>($"""
-                SELECT a."At" AS "At", a."ActorId" AS "ActorId", a."Action" AS "Action", a."EntityId" AS "EntityId", a."Detail" AS "Detail"
+            // 操作者の候補（このイベントの記録に現れる人。新しい順に最大200）。鍵は不透明で、絞り込みの照合にも使う。
+            var actorRows = await db.Database.SqlQuery<ActorRaw>($"""
+                SELECT a."ActorId" AS "ActorId"
                 FROM "Audits" AS a
                 WHERE a."EntityId" = {eventId} OR (a."EntityId" >= {prefix} AND a."EntityId" < {upper})
                    OR EXISTS (SELECT 1 FROM "Phases" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
                    OR EXISTS (SELECT 1 FROM "TimeParts" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
                    OR EXISTS (SELECT 1 FROM "Songs" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
                    OR EXISTS (SELECT 1 FROM "EventQuestions" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                GROUP BY a."ActorId"
+                ORDER BY MAX(a."At") DESC, a."ActorId"
+                LIMIT 200
+                """).ToListAsync(ct);
+            var actorIdByKey = actorRows.ToDictionary(a => ActorKey(eventId, a.ActorId), a => a.ActorId, StringComparer.Ordinal);
+            var hasActor = query.ActorKey is null ? 0 : 1;
+            var filterActorId = query.ActorKey is not null && actorIdByKey.TryGetValue(query.ActorKey, out var fid) ? fid : "";
+            var hasCursor = query.BeforeAt is null ? 0 : 1; var curAt = query.BeforeAt ?? 0; var curRow = query.BeforeRow ?? 0;
+            var hasFrom = query.From is null ? 0 : 1; var from = query.From ?? 0;
+            var hasTo = query.ToExclusive is null ? 0 : 1; var to = query.ToExclusive ?? 0;
+            var found = hasActor == 1 && filterActorId.Length == 0 ? new List<AuditRaw>() : await db.Database.SqlQuery<AuditRaw>($"""
+                SELECT a."At" AS "At", a.rowid AS "Row", a."ActorId" AS "ActorId", a."Action" AS "Action", a."EntityId" AS "EntityId", a."Detail" AS "Detail"
+                FROM "Audits" AS a
+                WHERE (a."EntityId" = {eventId} OR (a."EntityId" >= {prefix} AND a."EntityId" < {upper})
+                   OR EXISTS (SELECT 1 FROM "Phases" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                   OR EXISTS (SELECT 1 FROM "TimeParts" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                   OR EXISTS (SELECT 1 FROM "Songs" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId")
+                   OR EXISTS (SELECT 1 FROM "EventQuestions" p WHERE p."EventId" = {eventId} AND p."Id" = a."EntityId"))
+                  AND ({hasActor} = 0 OR a."ActorId" = {filterActorId})
+                  AND ({hasFrom} = 0 OR a."At" >= {from})
+                  AND ({hasTo} = 0 OR a."At" < {to})
+                  AND ({hasCursor} = 0 OR a."At" < {curAt} OR (a."At" = {curAt} AND a.rowid < {curRow}))
                 ORDER BY a."At" DESC, a.rowid DESC
                 LIMIT {Max + 1}
                 """).ToListAsync(ct);
             var truncated = found.Count > Max;
             if (truncated) found.RemoveAt(Max);
+            var next = truncated ? found[^1].At + "." + found[^1].Row : null;
 
             // 種別・名称の解決（このイベントの行だけを、必要なIDで引く）。
             var ids = found.Select(f => f.EntityId).Distinct(StringComparer.Ordinal).ToArray();
@@ -176,7 +209,7 @@ public static class EventAuditReader
             var songs = await db.Songs.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, Name = p.Title, p.DeletedAt }).ToListAsync(ct);
             var questions = await db.EventQuestions.AsNoTracking().Where(p => p.EventId == eventId && ids.Contains(p.Id)).Select(p => new { p.Id, Name = p.Text, p.DeletedAt }).ToListAsync(ct);
             var assigned = found.Where(f => f.EntityId.StartsWith(prefix, StringComparison.Ordinal)).Select(f => f.EntityId[prefix.Length..]).Distinct(StringComparer.Ordinal).ToArray();
-            var actorIds = found.Select(f => f.ActorId).Concat(assigned).Distinct(StringComparer.Ordinal).ToArray();
+            var actorIds = found.Select(f => f.ActorId).Concat(actorRows.Select(a => a.ActorId)).Concat(assigned).Distinct(StringComparer.Ordinal).ToArray();
             var names = (await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct))
                 .ToDictionary(u => u.Id, u => u.DisplayName, StringComparer.Ordinal);
             string Person(string id) => names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? Short(n) : UnknownUser;
@@ -194,7 +227,8 @@ public static class EventAuditReader
 
             var rows = found.Select(f => { var (kind, label) = Entity(f.EntityId); return new EventAuditRow(At(f.At), Person(f.ActorId), kind, label, ActionLabel(f.Action), CleanDetail(f.Detail), ActionCategory(f.Action)); }).ToArray();
             await snapshot.CommitAsync(ct);
-            return new(EventAdminAssignStatus.Ok, rows, truncated);
+            var actors = actorRows.Select(a => new EventAuditActor(ActorKey(eventId, a.ActorId), Person(a.ActorId))).ToArray();
+            return new(EventAdminAssignStatus.Ok, rows, truncated, next, actors);
         }
         catch (Exception ex) when (ex is SqliteException or InvalidOperationException) { return new(EventAdminAssignStatus.Failed); }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
@@ -215,21 +249,61 @@ public static class EventAuditEndpoints
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
 
+    static readonly TimeSpan Jst = TimeSpan.FromHours(9);
+
+    /// <summary>許す問合せは <c>before</c>（前のページの続き。「秒.行番号」の数字だけ）・<c>from</c>／<c>to</c>（日本時間の日付 yyyy-MM-dd。to はその日を含む）・<c>actor</c>（候補の鍵。16桁の小文字16進）の4つだけ。重複・未知の名前・形式違い・from＞to・範囲外は null（400）。</summary>
+    public static EventAuditQuery? ParseQuery(IQueryCollection q, string? raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return new();
+        if (raw.Length > 200) return null;
+        long? bat = null, brow = null, from = null, to = null; string? actor = null;
+        foreach (var (k, v) in q)
+        {
+            if (v.Count != 1 || v[0] is not { } x) return null;
+            switch (k)
+            {
+                case "before":
+                    {
+                        var parts = x.Split('.');
+                        if (parts.Length != 2 || parts.Any(t => t.Length is 0 or > 18 || !t.All(char.IsAsciiDigit)) || !long.TryParse(parts[0], out var a) || !long.TryParse(parts[1], out var r)) return null;
+                        bat = a; brow = r; break;
+                    }
+                case "from":
+                case "to":
+                    {
+                        if (!DateOnly.TryParseExact(x, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) || d.Year < 2000 || d.Year > 2200) return null;
+                        var start = new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), Jst).ToUnixTimeSeconds();
+                        if (k == "from") from = start; else to = start + 86400;
+                        break;
+                    }
+                case "actor":
+                    if (x.Length != 16 || !x.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f')) return null;
+                    actor = x; break;
+                default: return null;
+            }
+        }
+        if (from is not null && to is not null && from >= to) return null;
+        return new(bat, brow, from, to, actor);
+    }
+
     static async Task Read(HttpContext c, string id, ApplicationDbContext db)
     {
         c.Response.Headers.CacheControl = "no-store";
-        if (c.Request.QueryString.HasValue) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        var parsed = ParseQuery(c.Request.Query, c.Request.QueryString.Value);
+        if (parsed is null) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "絞り込みの指定が正しくありません。"); return; }
         if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
         var session = await ProfileEditEndpoints.Session(c);
         if (session is null) return;
-        var r = await EventAuditReader.ReadAsync(db, session, id, c.RequestAborted);
+        var r = await EventAuditReader.ReadAsync(db, session, id, c.RequestAborted, parsed);
         switch (r.Status)
         {
             case EventAdminAssignStatus.Ok:
                 await c.Response.WriteAsJsonAsync(new
                 {
                     rows = r.Rows!.Select(x => new { at = x.At, actorDisplayName = x.ActorDisplayName, entityKind = x.EntityKind, entityLabel = x.EntityLabel, action = x.Action, detail = x.Detail, category = x.Category }),
-                    truncated = r.Truncated
+                    truncated = r.Truncated,
+                    next = r.Next,
+                    actors = r.Actors!.Select(a => new { key = a.Key, displayName = a.DisplayName })
                 }, c.RequestAborted);
                 break;
             case EventAdminAssignStatus.Unauthorized: await JsonPostBoundary.WriteError(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;

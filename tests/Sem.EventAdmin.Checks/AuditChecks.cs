@@ -85,7 +85,7 @@ static class AuditChecks
 
         // ---- 空の状態・形 -------------------------------------------------------------------------------------
         var empty = await m.Get(Path(E1));
-        Check(empty.Code == 200 && empty.Headers.Contains("no-store") && Keys(empty.Json()).SequenceEqual(["rows", "truncated"]) && empty.Json().GetProperty("rows").GetArrayLength() == 0 && !empty.Json().GetProperty("truncated").GetBoolean(), "0件は rows=[]・truncated=false（no-store）");
+        Check(empty.Code == 200 && empty.Headers.Contains("no-store") && Keys(empty.Json()).SequenceEqual(["actors", "next", "rows", "truncated"]) && empty.Json().GetProperty("next").ValueKind == JsonValueKind.Null && empty.Json().GetProperty("rows").GetArrayLength() == 0 && !empty.Json().GetProperty("truncated").GetBoolean(), "0件は rows=[]・truncated=false（no-store）");
 
         // ---- シード：このイベントの各種ID（論理削除済みを含む）と他イベントの行 ------------------------------------
         await h.Db(async d =>
@@ -246,5 +246,26 @@ static class AuditChecks
         Check(rows4.Length == 100 && r4.GetProperty("truncated").GetBoolean() && details4.SequenceEqual(Enumerable.Range(0, 100).Select(i => $"n{149 - i:000}")), "同一秒の150行は後に書いた行が先・先頭100件に直近の行が必ず入る（Idの大小に依らない）");
         var r4b = (await c.Get("/api/ui/events/ul-e4/audit")).Json().GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("detail").GetString()).ToArray();
         Check(r4b.SequenceEqual(details4), "同じ読取は何度でも同じ並び");
+
+        // ---- ページ送り（T56 PR-3）：next を before に渡すと、重なりも抜けもなく古い方へ続く ----
+        string Q(string e, string q) => "/api/ui/events/" + e + "/audit" + q;
+        var nx = r4.GetProperty("next").GetString();
+        Check(nx is not null && nx.Split('.').Length == 2, "truncated のときは next（秒.行番号）を返す");
+        var p2 = (await c.Get(Q("ul-e4", "?before=" + nx))).Json(); var rows4b = p2.GetProperty("rows").EnumerateArray().Select(x => x.GetProperty("detail").GetString()).ToArray();
+        Check(rows4b.SequenceEqual(Enumerable.Range(0, 50).Select(i => $"n{49 - i:000}")) && !p2.GetProperty("truncated").GetBoolean() && p2.GetProperty("next").ValueKind == JsonValueKind.Null, "続きは同一秒でも重ならず（n049→n000の50件）、最後は next=null");
+        var q1 = (await c.Get(Q("ul-e1", ""))).Json(); var q2 = (await c.Get(Q("ul-e1", "?before=" + q1.GetProperty("next").GetString()))).Json();
+        var q2ats = q2.GetProperty("rows").EnumerateArray().Select(x => DateTimeOffset.Parse(x.GetProperty("at").GetString()!).ToUnixTimeSeconds()).ToArray();
+        Check(q2ats.Length == 30 && q2ats[0] == t + 29 && q2ats[^1] == t && !q2.GetProperty("truncated").GetBoolean(), "130行は2ページ目に残り30件（t+29→t）");
+
+        // ---- 期間・操作者の絞り込み（日本時間の日付。t は 2030-03-18 02:46:40 JST） ----
+        var d18 = (await c.Get(Q("ul-e1", "?from=2030-03-18&to=2030-03-18"))).Json();
+        Check(d18.GetProperty("rows").GetArrayLength() == 100 && d18.GetProperty("truncated").GetBoolean(), "期間（その日を含む）：該当する130行から100件＋続き");
+        Check((await c.Get(Q("ul-e1", "?to=2030-03-17"))).Json().GetProperty("rows").GetArrayLength() == 0 && (await c.Get(Q("ul-e1", "?from=2030-03-19"))).Json().GetProperty("rows").GetArrayLength() == 0, "範囲外の日付は0件");
+        var actorKey = q1.GetProperty("actors")[0].GetProperty("key").GetString()!;
+        Check(q1.GetProperty("actors").GetArrayLength() == 1 && q1.GetProperty("actors")[0].GetProperty("displayName").GetString() == "上限 担当" && Keys(q1.GetProperty("actors")[0]).SequenceEqual(["displayName", "key"]) && actorKey.Length == 16 && !actorKey.Contains("ul-mgr") && !q1.GetRawText().Contains(mgr.Id), "操作者の候補は表示名と不透明な鍵だけ（内部IDを返さない）");
+        Check((await c.Get(Q("ul-e1", "?actor=" + actorKey))).Json().GetProperty("rows").GetArrayLength() == 100 && (await c.Get(Q("ul-e1", "?actor=0123456789abcdef"))).Json().GetProperty("rows").GetArrayLength() == 0, "操作者で絞る。知らない鍵は0件（存在の手掛かりにならない）");
+        Check((await c.Get(Q("ul-e1", "?actor=" + actorKey + "&from=2030-03-19"))).Json().GetProperty("rows").GetArrayLength() == 0, "操作者と期間は同時に効く");
+        foreach (var bad in new[] { "?x=1", "?before=1", "?before=a.b", "?before=1.2.3", "?from=2030-3-18", "?from=2030-02-30", "?from=2030-03-18&from=2030-03-18", "?from=2030-03-19&to=2030-03-18", "?actor=ABCDEF0123456789", "?actor=abc", "?before=" + new string('1', 40) + ".1" })
+            Check((await c.Get(Q("ul-e1", bad))).Code == 400, "不正な絞り込み・ページ指定は400：" + bad);
     }
 }

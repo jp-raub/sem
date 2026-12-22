@@ -14,7 +14,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  page.setDefaultTimeout(20000);
  // 設問の編集用取得（WP13 PR②）は event-question-browser.cjs が実サーバーで確認する。この検査は読取制限（IP共通の固定窓180回/分）の余裕がなく、編集modeへ入るたびの設問の読取1回で制限に届くため、空の固定応答を返してサーバーへ送らない（設問の内容・保存はこの検査の対象外。概要・フェーズ・作成・プリセットの検査は従来どおり実サーバー）。
  await page.route('**/api/ui/events/*/admins/editor', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify({ adminVersion: '0'.repeat(64), admins: [], canManage: true }) })); // 担当管理者の編集用取得も同じ理由で模擬する（実サーバーでの確認は専用の節）
- await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"rows":[],"truncated":false}' })); // 監査ログの閲覧（WP14 PR③）も同じ理由で模擬する（実サーバーでの確認は担当管理者の節の末尾）
+ await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"actors":[],"next":null,"rows":[],"truncated":false}' })); // 監査ログの閲覧（WP14 PR③）も同じ理由で模擬する（実サーバーでの確認は担当管理者の節の末尾）
  await page.route('**/api/ui/events/*/questions/editor', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify({ questionVersion: '0'.repeat(64), questions: [] }) }));
  // 固定mockとの色比較の前に、マウスを退避し、CSS transition／animation の完了を条件待ちする（固定時間のsleepに頼らない。遅い環境で遷移の途中値を測らない）。
  const settle = async (...ps) => { for (const p of ps) { await p.mouse.move(0, 0); await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending')); } };
@@ -994,7 +994,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-retry');
  check((await page.locator('#audit-status').textContent()).includes('読み込めませんでした') && await page.locator('#audit-status').getAttribute('role') === 'alert' && await page.locator('#audit-retry').count() === 1 && await page.locator('#add-admin').count() === 1 && await page.locator('#phase-settings #new-phase').count() === 1, '監査ログの取得失敗は区画だけ失敗表示（再試行つき。他の編集区画は使える）');
  await page.unroute('**/api/ui/events/*/audit');
- await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"rows":[],"truncated":false}' }));
+ await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"actors":[],"next":null,"rows":[],"truncated":false}' }));
  await page.locator('#audit-retry').click(); await page.waitForSelector('#audit-empty');
  check(await page.locator('#audit-empty').textContent() === 'このイベントの操作記録はまだありません。' && await page.locator('#event-admin-email').inputValue() === '合成', '0件は固定文言・再試行しても編集中の入力（担当管理者の検索語）を消さない');
  await page.unroute('**/api/ui/events/*/audit');
@@ -1007,7 +1007,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await adBudget(); await page.goto(base + '/#/events/' + ADEVT); await page.reload(); await ovEnter(ADEVT); await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
  const auShape = await page.locator('#audit-section').evaluate(sec => ({ kids: [...sec.children].map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), cells: [...sec.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => td.textContent)), scroll: (() => { const e = sec.querySelector('.audit-scroll'), st = getComputedStyle(e); return [e.getAttribute('tabindex'), st.height, st.overflowY, e.getAttribute('aria-label')].join('|'); })(), detail: sec.querySelector('.audit-detail')?.className }));
  const auDb = rows("SELECT Action, EntityId FROM Audits WHERE EntityId = ? OR EntityId LIKE ? ORDER BY At DESC, Id DESC", ADEVT, ADEVT + '/%');
- check(auShape.kids.startsWith('H2.|P.tiny muted|') && auShape.kids.endsWith('DIV.audit-scroll') && auShape.heads === '時刻,操作者,エンティティ,操作内容,詳細' && auShape.scroll === '0|266px|auto|監査ログ。5行分の枠内でスクロール' && auShape.detail === 'audit-detail', '監査ログ区画は固定mockの骨格（h2・.audit-scroll／.audit-table・列見出し・5行分の枠）');
+ check(auShape.kids.startsWith('H2.|P.tiny muted|FORM.tiny|P.tiny|') && auShape.kids.endsWith('DIV.audit-scroll') && auShape.heads === '時刻,操作者,エンティティ,操作内容,詳細' && auShape.scroll === '0|266px|auto|監査ログ。5行分の枠内でスクロール' && auShape.detail === 'audit-detail', '監査ログ区画は固定mockの骨格（h2・.audit-scroll／.audit-table・列見出し・5行分の枠）');
  check(auDb.length >= 2 && auShape.cells.length === Math.min(100, auDb.length) && auShape.cells.every(c => c.length === 5 && c[4].length > 0 && c[4].length <= 1000 && c[0].length > 0) && auShape.cells.filter(c => c[4] === AU_DETAIL).length === 1 && auShape.cells[0][4] === AU_DETAIL && auShape.cells.slice(1).every(c => c[4] === '変更内容は記録していません' || /^(追加|解除)：|^(イベント作成：|プリセット |プロフィール設問 |システムテーマ |サイト既定変更|取込|コメント1件の削除|改名：)|^(概要変更|配色変更|有効フェーズ|モード|カスタム)|^(曲 |進行 |設問 |並べ替え|パートON\/OFF変更|基本設定変更|枠の解除：|観覧申込みの削除：)/.test(c[4])) && auShape.cells.some(c => c[3].startsWith('イベント管理者') && c[2].startsWith('担当管理者：')), '実サーバーの監査行を新しい順に表示する（担当管理者の割当の行・詳細はnullなら固定文言、あれば文字として表示）');
  check(await page.locator('#audit-section .audit-detail img, #audit-section .audit-detail b').count() === 0 && await page.evaluate(() => window.__auXss === undefined) && await page.locator('#audit-section .audit-detail').first().getAttribute('title') === AU_DETAIL, '詳細（Detail）はHTMLとして解釈せず textContent として表示する（img・b要素が生まれず、onerrorも走らない）');
  // 運営タブの選択の記憶（T53）：選んだ運営タブは再読込みで復元し、イベントのタブを選ぶと記憶を消す。保存するのは選択のキーだけ。
@@ -1033,6 +1033,40 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.locator('#audit-filter').selectOption('');
  check(await page.locator('#audit-section tbody tr').count() === auAll, '「すべて」へ戻すと全行が出る');
  await page.locator('#audit-reload').click(); await page.waitForSelector('#audit-section .audit-table');
+
+ // T56 PR-3：ページ送り・期間・操作者の絞り込み（サーバー側で絞る。画面は next を before に渡して続きを足す）
+ {
+  const base0 = Math.floor(Date.now() / 1000) - 86400 * 30;
+  const ins = sql.prepare('INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES (?, ?, ?, ?, ?, ?)');
+  for (let i = 0; i < 130; i++) ins.run('au-pg-' + i, ME, 'EventOverviewSaved', ADEVT, base0 - i, 'pg' + i);
+  const auReq = [];
+  const onReq = r => { const u = new URL(r.url()); if (r.method() === 'GET' && u.pathname === '/api/ui/events/' + ADEVT + '/audit') auReq.push(u.search); };
+  page.on('request', onReq);
+  await adBudget(); await page.locator('#audit-reload').click(); await page.waitForFunction(() => document.querySelectorAll('#audit-section tbody tr').length === 100);
+  check(auAll < 70 && await page.locator('#audit-more').count() === 1 && /^\?$|^$/.test(auReq.at(-1)) , '100件を超えると「さらに古い記録を読み込む」を出す（最初の取得に問合せはない）');
+  await page.locator('#audit-more').click(); await page.waitForFunction(() => !document.querySelector('#audit-more') && document.querySelectorAll('#audit-section tbody tr').length > 100);
+  const tAll = await page.locator('#audit-section tbody tr').count();
+  check(/^\?before=\d+\.\d+$/.test(auReq.at(-1)) && tAll >= 130 && tAll <= 200 && await page.locator('#audit-more').count() === 0 && await page.locator('#audit-truncated').count() === 0, '続きは before だけで取得し、全件が揃うとボタンを消す');
+  const pgText = await page.locator('#audit-section tbody tr td:nth-child(5)').allTextContents();
+  check(pgText.filter(x => x.startsWith('pg')).length === 130 && new Set(pgText.filter(x => x.startsWith('pg'))).size === 130, '続きの記録は重ならない（pg0〜pg129が1度ずつ）');
+  // 操作者：候補は表示名だけ（内部IDなし）。選んで絞ると actor 付きで取り直す
+  const actorOpts = await page.locator('#audit-actor option').evaluateAll(o => o.map(x => x.value + '|' + x.textContent));
+  check(actorOpts[0] === '|すべて' && actorOpts.length >= 2 && actorOpts.slice(1).every(o => /^[0-9a-f]{16}\|.+/.test(o)) && !actorOpts.join().includes(ME), '操作者の候補は「すべて」と、表示名つきの不透明な鍵だけ');
+  await page.locator('#audit-actor').selectOption({ index: 1 }); await page.locator('#audit-period button[type=submit]').click();
+  await page.waitForFunction(() => document.querySelector('#audit-clear') && !document.querySelector('#audit-clear').disabled);
+  check(/^\?actor=[0-9a-f]{16}$/.test(auReq.at(-1)) && await page.locator('#audit-section tbody tr').count() > 0, '操作者で絞ると actor 付きで取り直す');
+  // 期間：未来の日付だけを指定すると0件。開始が終了より後ならエラー表示で取得しない
+  const n0 = auReq.length;
+  await page.locator('#audit-from').fill('2030-03-02'); await page.locator('#audit-to').fill('2030-03-01'); await page.locator('#audit-period button[type=submit]').click();
+  check(await page.locator('#audit-period-error').isVisible() && auReq.length === n0 && await page.locator('#audit-from').getAttribute('aria-invalid') === 'true', '開始日が終了日より後ならエラーを示し、取得しない');
+  await page.locator('#audit-from').fill('2030-03-01'); await page.locator('#audit-to').fill('2030-03-02'); await page.locator('#audit-period button[type=submit]').click();
+  await page.waitForSelector('#audit-empty');
+  check(auReq.at(-1).includes('from=2030-03-01') && auReq.at(-1).includes('to=2030-03-02') && (await page.locator('#audit-empty').textContent()).includes('この条件に合う') && await page.locator('#audit-period').count() === 1, '期間で絞る（未来の日付は0件）。条件欄は残る');
+  await page.locator('#audit-clear').click(); await page.waitForFunction(n => document.querySelectorAll('#audit-section tbody tr').length === n, 100);
+  check(await page.locator('#audit-actor').inputValue() === '' && await page.locator('#audit-from').inputValue() === '' && await page.locator('#audit-clear').isDisabled(), '「解除」で条件を戻し、最初の100件から読み直す');
+  page.off('request', onReq);
+  sql.prepare("DELETE FROM Audits WHERE Id LIKE 'au-pg-%'").run();
+ }
 
  // 12) demoには管理APIも製品UIも無い・入力値や識別子を画面外へ漏らさない・Web Storageを使わない
  check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/' + ADEVT + '/admins/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/' + ADEVT + '/admins', { data: {} })).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/' + ADEVT + '/admins/candidates', { data: {} })).status()), 'demoに担当管理者の編集用取得・保存・候補APIは存在しない');
