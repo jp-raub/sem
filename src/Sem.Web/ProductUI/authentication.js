@@ -2,8 +2,8 @@
 // 固定mockのlogin section／header／dialogのDOM・CSSを採用。demo scriptやlocalStorageは実認証に使わない（例外：下の「過去ログインの目印」＝固定の真偽1つだけのヒント。認証・権限・セッションの根拠にしない）。
 (()=>{
  const $=s=>document.querySelector(s), app=$('#app'), dialog=$('#dialog');
- // 読み上げ・配色（製品側だけ。固定mockは変えない）：ダイアログに名前を付け、淡色モードの補助文字色を4.5:1以上にする（明色 #6a7b77 は #f5f7f3 上で4.1:1）。
- dialog.setAttribute('aria-labelledby','dialog-title');document.head.append(Object.assign(document.createElement('style'),{id:'sem-product-a11y',textContent:':root:not([data-mode=dark]){--muted:#5a6b67}'}));
+ // 読み上げ（製品側だけ。固定mockは変えない）：ダイアログに名前（見出し）を付ける。
+ dialog.setAttribute('aria-labelledby','dialog-title');
 
  let administrationPage=0,adminUsersPage=0,invitationPage=0,notificationEvent=null,notificationActor=null,loginNotice='';
  let generation=0, pending=null, person=null, profileGeneration=0, profilePending=null,messagePage=0,messageController=null,messageGeneration=0;
