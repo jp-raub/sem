@@ -342,6 +342,7 @@ draft（再認証）──► Draft ──test-send──► Draft＋検証ト�
 - Q46＝A・Q47＝C（画面）・Q48＝A・Q49＝A・Q50＝A・Q51＝A は 2.8 のとおり実装済み（PR-1〜PR-3）。
 - **Q45＝A（起動は続け、値は読まず、固定語を1行だけ出す）は、推奨Aで仮に決定**（コーディネーターの判断。りょうすけの承認ではない。希望があれば変更する）。固定語は `SEM_MAIL_ENV_RETIRED`。移行がなく、あとから変えられる。
 - 実装：PR-4（T31 段1）。`ProductSettings.Load` は `SEM_MAIL_*` を読まず（値も検査しない）、有無だけを `MailEnvironmentPresent` に控える。送信器・運用者コマンド・初回設定は DB の有効設定だけを見る。初回設定の③は常に通る。実配置は事前確認（5.3 の1）で `SEM_MAIL_ENV_IGNORED`（DBの設定で動作中）だったため、停止の恐れはない（A2の出力）。
+- 実装：PR-5（T31 段2）。`MailSettings` 型と環境変数の経路（`SmtpEmailSender` の環境変数用コンストラクター・パスワードファイル読み取り）、状態APIの `env`／`environmentConfigured`、画面の `#mail-env-warning` を削除。`MailSecurity` 列挙は残す。環境変数の有無の検知（`MailEnvironment.AnyPresent`、固定語の1行）は残す。
 
 ## 9. 参照
 

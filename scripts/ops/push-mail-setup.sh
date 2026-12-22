@@ -3,7 +3,7 @@
 # 値（秘密鍵・パスワード・ホスト・宛先）は画面にもログにも出さない。出すのは OK/NG の固定語と、公開鍵だけ。
 #
 #   vapid <保存先ディレクトリ>   VAPID鍵を作る（秘密鍵は0600。既にあれば何もしない）。公開鍵と、配置先へ入れる2行を出す
-#   check                         SEM_PUSH_* と SEM_MAIL_* の環境変数を読み、形・鍵の一致・SMTPへのTLS接続を確かめる
+#   check                         SEM_PUSH_* の環境変数を読み、形・鍵の一致を確かめる（メールは画面で設定するため対象外）
 #
 # 使い方（リポジトリを取らずに1回だけ実行する場合）:
 #   curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | bash -s -- vapid "$HOME/sem-secrets"
@@ -77,32 +77,7 @@ check_push() {
 
 check_mail() {
   echo "== メール（SMTP） =="
-  local host="${SEM_MAIL_SMTP_HOST:-}" from="${SEM_MAIL_FROM:-}" port="${SEM_MAIL_SMTP_PORT:-587}"
-  local sec="${SEM_MAIL_SMTP_SECURITY:-StartTls}" user="${SEM_MAIL_SMTP_USERNAME:-}" pwf="${SEM_MAIL_SMTP_PASSWORD_FILE:-}"
-  if [ -z "$host$from$user$pwf${SEM_MAIL_SMTP_PORT:-}${SEM_MAIL_SMTP_SECURITY:-}" ]; then
-    echo "SKIP 環境変数は未設定です。メール設定を画面（DBの有効設定）で入れている場合は、この検査は対象外です"; return
-  fi
-  [ -n "$host" ] && [ -n "$from" ] || { bad "SEM_MAIL_SMTP_HOST と SEM_MAIL_FROM は必須です"; return; }
-  local re_from='^[^[:space:]<>@]+@[^[:space:]<>@]+$'
-  [[ "$from" =~ $re_from ]] && ok "差出人: 形は正しい（表示名なし）" || bad "差出人: 表示名なしのアドレスにしてください"
-  [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] && ok "ポート: 形は正しい" || bad "ポート: 1〜65535の数字ではありません"
-  case "$sec" in StartTls|SslOnConnect) ok "接続方式: $sec" ;; *) bad "接続方式: StartTls か SslOnConnect だけです（平文は指定できません）" ;; esac
-  if [ -n "$user$pwf" ]; then
-    [ -n "$user" ] && [ -n "$pwf" ] || bad "ユーザー名とパスワードファイルは両方指定します"
-    [ -n "$pwf" ] && check_file_private "パスワードファイル" "$pwf"
-  fi
-  need openssl
-  local out rc
-  if [ "$sec" = "SslOnConnect" ]; then
-    out="$(echo QUIT | timeout 15 openssl s_client -connect "$host:$port" -verify_return_error -verify_hostname "$host" -quiet 2>&1)"; rc=$?
-  else
-    out="$(echo QUIT | timeout 15 openssl s_client -starttls smtp -connect "$host:$port" -verify_return_error -verify_hostname "$host" -quiet 2>&1)"; rc=$?
-  fi
-  if [ $rc -eq 0 ] && ! grep -qi 'verify error' <<<"$out"; then
-    ok "SMTPへのTLS接続と証明書の検証に成功（認証・送信は試していません）"
-  else
-    bad "SMTPへのTLS接続または証明書の検証に失敗しました（ホスト・ポート・接続方式を確認。到達できない場所で実行していないかも確認）"
-  fi
+  echo "SKIP メールの送信設定は管理画面（DBの有効設定）で行います。環境変数 SEM_MAIL_* は読まれないため、この検査の対象外です"
 }
 
 case "${1:-}" in

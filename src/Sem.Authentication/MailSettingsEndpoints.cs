@@ -437,7 +437,7 @@ public static class MailSettingsEndpoints
     /// <summary>状態APIの応答。<c>candidate</c>・<c>previous</c>・<c>changedBy</c> は返さない（他の管理者へ接続先・差出人を見せない。要約は <c>pending</c> で保存した本人にだけ。Q49）。</summary>
     static object StateBody(MailSettingsView v) => new
     {
-        status = v.Status, epoch = v.Epoch, environmentConfigured = v.EnvironmentConfigured,
+        status = v.Status, epoch = v.Epoch,
         active = v.Active is null ? null : RevisionBody(v.Active),
         changedAt = v.ChangedAt, operatorAddress = v.OperatorAddress
     };

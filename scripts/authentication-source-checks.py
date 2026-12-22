@@ -2287,14 +2287,14 @@ _bu=sorted(p.relative_to(root).as_posix() for p in _srcs if 'BusinessNotificatio
 assert _bu==['src/Sem.Hosting/BackupRestorer.cs','src/Sem.Hosting/EventSnapshotCatalog.cs','src/Sem.Storage/Data/ApplicationDbContext.cs','src/Sem.Storage/Models/Core/BusinessNotifications.cs','src/Sem.Web/Runtime/BusinessMail.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Mail.cs','src/Sem.Web/Runtime/DeliveryFailureService.cs'], _bu  # 参照するのは モデル・outbox・送信ワーカーと、復元（PR7）が作業コピー上で未送信を Cancelled にする1文だけ（状態の更新は送信ワーカーの claim一致の条件付きUPDATEだけ。復元は稼働中のDBを書かない。送信失敗の画面（DeliveryFailureService）は件数と時刻・種類・固定語の理由を読むだけで書かない）
 assert _m10.count('ExecuteUpdateAsync')==4 and _m10.count('Mails(db)')>=4  # 送信ワーカーの更新は整理2・claim1・確定1の条件付きUPDATE
 assert _strip(web/'Runtime/BusinessMail.cs').count('new BusinessNotification')==1 and 'ExecuteDeleteAsync' not in _m10 and 'Remove(' not in _m10  # 追加は1か所・送信側は削除しない
-assert all(w not in program for w in ('BusinessMail','BusinessNotification','RunMailAsync')) and 'AddSemMail(null)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail。T31 段1で引数は null）
+assert all(w not in program for w in ('BusinessMail','BusinessNotification','RunMailAsync')) and 'AddSemMail()' in program  # Program.cs は変更なし（送信器は既存の AddSemMail。T31 段2で引数なし）
 _t10=(root/'tests/Sem.Notification.Checks/BusinessMailChecks.cs').read_text(); _e10=(root/'tests/Sem.EventEntry.Checks/BusinessMailChecks.cs').read_text()
 assert 'BusinessMailChecks.RunAsync()' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'BusinessMailChecks.RunAsync()' in (root/'tests/Sem.EventEntry.Checks/Program.cs').read_text() and 'ILogger' not in _t10+_e10 and 'AddHostedService' not in _t10 and 'ISemEmailSender' in _t10 and 'FakeSmtpServer' in _t10  # 偽の送信器・loopbackの偽SMTPだけ
 assert all(w in _t10 for w in ('NotConfigured','"Expired"','"RetryLimit"','"Permanent"','"EmailChanged"','"Operation"','"Payload"','Task.WhenAll','Message-ID','MimeMessage.Load','rcpt550','rcpt451','LeaseUntil','他のワーカー','DisabledEmailSender')) and all(w in _e10 for w in ('Task.WhenAll','fail_bm_notice','fail_bm_audit','fail_bm_rel','SpectatorChecks.Spec','平文','CreateProtector("SEM.Other.v1")','RemoveSpectator'))  # 検査の主な観点
 assert all(w not in _t10+_e10 for w in ('smtp.','brevo','Brevo','smtp-relay','api-key','xsmtpsib'))  # 実SMTP・実資格情報を検査へ書かない
 assert '.Select(x => x.Id).Order()' in _e10 or 'OrderBy(x => x.Id)' in _e10  # 比較は実行ごとに変わるIDの順序に依存させない（Idで並べてから比べる）
 _d10=(root/'docs/ui/BUSINESS-MAIL-CONNECTION.ja.md').read_text()
-assert all(w in _d10 for w in ('SEM_MAIL_SMTP_HOST','SEM.BusinessMail.v1','NotConfigured','Message-ID','EmailChanged','RetryLimit','Brevo','ユーザー作業','観覧')) and '## 登録・解除メールのoutboxと送信（WP25 PR⑩）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '登録・解除メール（PR⑩）' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text()  # 文書が追随している
+assert all(w in _d10 for w in ('#/admin/mail','SEM.BusinessMail.v1','NotConfigured','Message-ID','EmailChanged','RetryLimit','Brevo','ユーザー作業','観覧')) and '## 登録・解除メールのoutboxと送信（WP25 PR⑩）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '登録・解除メール（PR⑩）' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text()  # 文書が追随している
 # WP25 PR⑪：管理者向け日次ダイジェスト（サーバーのみ・Program.cs／UI／wwwroot／migrationは変更なし）。作る経路は DailyDigestPlanner だけ（BEGIN IMMEDIATE・1日1通）、状態の更新は送信ワーカーだけ、送信は ISemEmailSender の背後だけ。
 _p11=_strip(web/'Runtime/DailyDigest.cs'); _w11=_strip(_dl/'NotificationWorker.Digest.cs')
 assert all(w not in _p11+_w11 for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder','HttpClient','SmtpClient','MailKit','new SmtpEmailSender','FromSql','SqlQuery','ExecuteSql','db.Audits','Audits.Add','new Audit'))  # ログ・出力なし／時刻はTimeProviderだけ／SMTPの実体へは触れない／監査行を増やさない
@@ -2307,13 +2307,13 @@ _dw=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'DailyDigest(R
 assert _dw==['src/Sem.Web/Runtime/DailyDigest.cs'], _dw  # 行を足す経路は作成（DailyDigestPlanner）だけ。状態の更新は Digests(db)（送信ワーカー）の条件付きUPDATEだけ
 _du=sorted(p.relative_to(root).as_posix() for p in _srcs if 'DailyDigest' in _strip(p) and '/Migrations/' not in p.as_posix())
 assert _du==['src/Sem.Hosting/BackupRestorer.cs','src/Sem.Hosting/EventSnapshotCatalog.cs','src/Sem.Storage/Data/ApplicationDbContext.cs','src/Sem.Storage/Models/Core/CoreModels.cs','src/Sem.Storage/Models/Core/DailyDigestService.cs','src/Sem.Storage/Models/Core/PartStartPreferences.cs','src/Sem.Web/Runtime/DailyDigest.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Digest.cs','src/Sem.Web/Runtime/DeliveryFailureService.cs','src/Sem.Web/Runtime/EventAuditReader.cs','src/Sem.Web/Runtime/NotificationPreferenceEndpoints.cs','src/Sem.Web/Runtime/NotificationPreferenceService.cs','src/Sem.Web/Runtime/NotificationReader.cs','src/Sem.Web/Runtime/SiteSettingsEditEndpoints.cs','src/Sem.Web/Runtime/SiteSettingsEditService.cs'], _du  # 参照するのは モデル・作成・送信ワーカーと、本人のオプトアウト項目（DailyDigestOptedOut）の読取・保存と、復元（PR7）が作業コピー上で未送信を Cancelled にする1文と、送信時刻（ServiceSettings.DailyDigestHourJst。T50）の列・保存・監査ラベルだけ
-assert all(w not in program for w in ('DailyDigest','RunDigestAsync')) and 'AddSemMail(null)' in program  # Program.cs は変更なし（送信器は既存の AddSemMail。T31 段1で引数は null）
+assert all(w not in program for w in ('DailyDigest','RunDigestAsync')) and 'AddSemMail()' in program  # Program.cs は変更なし（送信器は既存の AddSemMail。T31 段2で引数なし）
 _t11=(root/'tests/Sem.Notification.Checks/DailyDigestChecks.cs').read_text()
 assert 'DailyDigestChecks.RunAsync()' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'ILogger' not in _t11 and 'AddHostedService' not in _t11 and 'FakeMailSender' in _t11 and 'IncludeDigest' in _t11  # 偽の送信器だけ（実SMTPへは接続しない）
 assert all(w in _t11 for w in ('Task.WhenAll','遡及','At0759','NotConfigured','"Expired"','"RetryLimit"','"RetryWindow"','"Permanent"','"Role"','"Empty"','"User"','Spectate','Message-ID','DisabledEmailSender','Sentinel','DbUpdateException','.Order()'))  # 08:00前・並列・遡及なし・成功分だけ・権限外を含めない・0件は送らない・再確認・SMTP未設定・再試行・個人情報・一意制約
 assert all(w not in _t11 for w in ('smtp.','brevo','Brevo','smtp-relay','api-key','xsmtpsib'))  # 実SMTP・実資格情報を検査へ書かない
 _d11=(root/'docs/ui/DAILY-DIGEST-CONNECTION.ja.md').read_text()
-assert all(w in _d11 for w in ('SEM_MAIL_SMTP_HOST','NotConfigured','Message-ID','RetryLimit','Brevo','ユーザー作業','オプトアウト','08:00','DailyDigestMails','仮判断')) and '## 管理者向け日次ダイジェスト（WP25 PR⑪）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '日次ダイジェスト（PR⑪）' in (root/'docs/ui/BUSINESS-MAIL-CONNECTION.ja.md').read_text()  # 文書が追随している
+assert all(w in _d11 for w in ('#/admin/mail','NotConfigured','Message-ID','RetryLimit','Brevo','ユーザー作業','オプトアウト','08:00','DailyDigestMails','仮判断')) and '## 管理者向け日次ダイジェスト（WP25 PR⑪）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '日次ダイジェスト（PR⑪）' in (root/'docs/ui/BUSINESS-MAIL-CONNECTION.ja.md').read_text()  # 文書が追随している
 # WP25 PR⑩：任意通知のPush全体スイッチAPI（サーバーのみ・UI／wwwroot／Program.cs／migrationは変更なし）。ManualNotificationPushActivation を書く経路はこのサービスだけ。
 _ma_svc=_code(web/'Runtime/ManualPushActivationService.cs')
 _ma_ep=_code(web/'Runtime/ManualPushActivationEndpoints.cs')
@@ -2602,15 +2602,15 @@ import re as _re_mail
 _mail=root/'src/Sem.Authentication/Mail'
 _cfg=(_mail/'ConfiguredEmailSender.cs').read_text(); _smtp=(_mail/'SmtpEmailSender.cs').read_text(); _mdi=(_mail/'MailServiceCollectionExtensions.cs').read_text()
 _hmail=(root/'src/Sem.Hosting/HostOperator.Mail.cs').read_text()
-assert 'ProtectionPurpose = "SEM.MailSettings.v1"' in _cfg and 'EnvironmentIgnoredNotice = "SEM_MAIL_ENV_IGNORED"' in _cfg and _cfg.count('AsNoTracking()') >= 4  # 目的・固定語・読取のみ
+assert 'ProtectionPurpose = "SEM.MailSettings.v1"' in _cfg and 'EnvironmentRetiredNotice = "SEM_MAIL_ENV_RETIRED"' in _cfg and 'EnvironmentIgnoredNotice' not in _cfg and _cfg.count('AsNoTracking()') >= 4  # 目的・固定語・読取のみ
 assert 'r.VerifiedAt is null || r.State == "Draft"' in _cfg and 'ValidDisplayName' in _cfg and 'ValidAddress' in _cfg and 'UnicodeCategory.LineSeparator' in _cfg  # 未検証の改訂は使わない・差出人名とアドレスの再検査（ヘッダー注入）
 assert 'current.Epoch == state.Epoch' in _cfg and 'cached = new(state.Epoch' in _cfg  # Epoch・改訂IDが変われば読み直す
 for w in ('SaveChanges','ExecuteUpdate','ExecuteDelete','.Add(','.Remove(','.Protect(','ILogger','Console.','Debug.Write','Trace.Write','Environment.GetEnvironmentVariable','HttpClient','Sem.Hosting','ServerCertificateValidationCallback'):
     assert w not in _cfg, w  # DBへ書かない・平文を保護し直さない・ログ／出力なし・環境変数を直接読まない
-assert 'new MailboxAddress(target.FromDisplayName, target.FromAddress)' in _smtp and 'MailboxAddress.Parse(settings.From)' in _smtp and 'protector.Unprotect(' in _smtp and 'CryptographicOperations.ZeroMemory' in _smtp  # 差出人名は MimeKit で符号化・環境変数の差出人は現行どおり・復号した平文は消す
+assert 'new MailboxAddress(target.FromDisplayName, target.FromAddress)' in _smtp and 'settings.From' not in _smtp and 'PasswordFile' not in _smtp and 'protector.Unprotect(' in _smtp and 'CryptographicOperations.ZeroMemory' in _smtp  # 差出人名は MimeKit で符号化・環境変数の差出人は現行どおり・復号した平文は消す
 for w in ('.Protect(','ILogger','Console.','ServerCertificateValidationCallback','CheckCertificateRevocation = false','"From: "','From.Add(new MailboxAddress(settings'):
     assert w not in _smtp, w  # 証明書検証を緩めない・ヘッダーを文字列連結で作らない
-assert 'new ConfiguredEmailSender(sp, settings)' in _mdi and 'TryAddSingleton<ISemEmailSender, SmtpEmailSender>' not in _mdi  # DIは常に動的な送信器（DB無し・環境変数だけなら現行の SmtpEmailSender で送る）
+assert 'new ConfiguredEmailSender(sp)' in _mdi and 'TryAddSingleton<ISemEmailSender, SmtpEmailSender>' not in _mdi  # DIは常に動的な送信器（DBの有効設定が無ければ NotConfigured。環境変数は読まない）
 for _svc in ('AccountPasskeyService','EmailChangeService','JoinService','PasskeyRecoveryService'):
     assert 'public bool MailAvailable => SemMail.IsAvailable(mail);' in (root/f'src/Sem.Authentication/{_svc}.cs').read_text(), _svc  # 「メールを使えるか」は設定の有無（DB／環境変数）で判定
 assert 'if (!SemMail.IsAvailable(mail)) return;' in (root/'src/Sem.Authentication/PasskeyRecoveryCompletionService.cs').read_text()
@@ -2619,7 +2619,7 @@ assert 'else if (!await MailMaybeConfiguredAsync(product, ct))' in hostop and 'i
 assert 'SqliteOpenMode.ReadOnly' in _hmail and 'DisableAutomaticKeyGeneration' in _hmail and 'ConfiguredEmailSender.EnvironmentRetiredNotice' in _hmail and 'ProtectionApplicationName' in _hmail  # 事前確認は読み取り専用・鍵は作らない・製品と同じ鍵リング
 for w in ('ReadWriteCreate','Migrate','EnsureCreated','CreateNewKey','SaveChanges','ExecuteUpdate','output.Write'):
     assert w not in _hmail, w
-assert program.count('EnvironmentRetiredNotice') == 1 and 'AddSemMail(null)' in program and 'AddSemMail(product.Mail)' not in program and 'EnvironmentNoticeAsync' not in program  # 起動時の固定語は1行（値は出さない）。環境変数 SEM_MAIL_* は読まない（T31 段1・Q45=A）
+assert program.count('EnvironmentRetiredNotice') == 1 and 'AddSemMail()' in program and 'AddSemMail(product.Mail)' not in program and 'EnvironmentNoticeAsync' not in program  # 起動時の固定語は1行（値は出さない）。環境変数 SEM_MAIL_* は読まない（T31 段1・Q45=A）
 for source in (root/'src').rglob('*.cs'):
     text=source.read_text(); path=str(source)
     if '/Sem.Storage/' in path: continue
@@ -2720,7 +2720,7 @@ assert 't.Id == ApproveTicketPrefix + input.RevisionId' in _approve and 'LegacyV
 _state_body=_ms_ep.split('static object StateBody(',1)[1].split('static object SubmitBody',1)[0]
 assert all(w not in _state_body for w in ('candidate','Candidate','previous','Previous','changedBy','ChangedBy')) and 'active = v.Active is null' in _state_body and 'operatorAddress' in _state_body
 assert 'MailSettingsRevisionView? Active, DateTimeOffset? ChangedAt, string OperatorAddress)' in _ms_svc and 'Previous' not in _ms_svc.split('public sealed record MailSettingsView(',1)[1].split(';',1)[0]
-assert "keys(v, 'status,epoch,environmentConfigured,active,changedAt,operatorAddress')" in _ms_view and 'isCandidate' not in _ms_view and 'v.previous' not in _ms_view and 'v.candidate' not in _ms_view and 'v.changedBy' not in _ms_view
+assert "keys(v, 'status,epoch,active,changedAt,operatorAddress')" in _ms_view and 'isCandidate' not in _ms_view and 'v.previous' not in _ms_view and 'v.candidate' not in _ms_view and 'v.changedBy' not in _ms_view
 # 監査の理由の区切り語：「；理由=」「；変更項目=」などを理由に入れると表示を偽装できるので、サーバーも画面も受け付けない。
 assert 'AuditSeparators' not in _ms_ep and "Normalize(System.Text.NormalizationForm.FormKC).Contains(';')" in _ms_ep.split('internal static string Reason(',1)[1].split('internal static string AuditReason',1)[0] and 'Hidden(pair)' in _ms_ep and 'Hidden(new System.Text.Rune(c))' in _ms_ep and "REASON_SEMI = s => s.normalize('NFKC').includes(';')" in _ms_view and 'REASON_SEMI(reason)' in _ms_view and all(w in _ms_view.split('const REASON_BAD',1)[1].split('\n',1)[0] for w in ('\\p{Me}','\\u034F','\\uFE00-\\uFE0F','\\u{E0100}-\\u{E01EF}'))  # 理由は「；」を作れる文字（NFKC で ; になるもの）を全面拒否・見えない結合文字を除外（サーバーと画面）
 _hid=lambda s: _re_mail.search(r'r\.Value == 0x34F \|\| r\.Value is >= 0xFE00 and <= 0xFE0F \|\| r\.Value is >= 0xE0100 and <= 0xE01EF \|\| (?:System\.Text\.)?Rune\.GetUnicodeCategory\(r\) == UnicodeCategory\.EnclosingMark', s)
@@ -2767,9 +2767,9 @@ assert "keys(s, 'host,port,security,fromAddress,fromDisplayName')" in _ms_view a
 assert 'SemMailSettingsView' in adapter and 'SemMailSettingsView.active()' in adapter and 'SemMailSettingsView.reset()' in adapter  # 画面の入口・フォーカス復帰での再読込の抑止・離脱での破棄
 assert 'SEM_MAIL_SETTINGS_FIXTURE' in fixture_host and 'MailProbeOverride' in fixture_host+(root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text() and 'InternalsVisibleTo Include="Sem.Authentication.Fixture"' in auth_project  # テスト送信の差し込み口は検査projectだけが登録（製品は登録しない。上の検査で確認済み）
 # 10章⑥ 環境変数の警告：起動時の固定語は送信器の1か所（IGNORED＝DB有効、IN_USE＝環境変数のみ）、画面は状態APIの既存項目だけで判定し値を出さない
-assert 'EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE"' in _cfg and 'EnvironmentRetiredNotice = "SEM_MAIL_ENV_RETIRED"' in _cfg and 'Console.Error.WriteLine(ConfiguredEmailSender.EnvironmentRetiredNotice)' in program
-assert "'mail-env-warning'" in _ms_view and "'data-state': 'in-use'" in _ms_view and "'data-state': 'ignored'" in _ms_view and 'S.environmentConfigured' in _ms_view and 'environmentConfigured' in _ms_ep
-assert '/fixture/mail-settings/environment' in fixture_host and 'EnvironmentSettings' in (root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text()  # 検査専用の切替（製品に無い）
+assert 'EnvironmentInUseNotice' not in _cfg and 'EnvironmentNoticeAsync' not in _cfg and 'EnvironmentRetiredNotice = "SEM_MAIL_ENV_RETIRED"' in _cfg and 'Console.Error.WriteLine(ConfiguredEmailSender.EnvironmentRetiredNotice)' in program
+assert "mail-env-warning" not in _ms_view and 'environmentConfigured' not in _ms_view and 'environmentConfigured' not in _ms_ep and "'env'" not in _ms_view  # T31 段2：環境変数の案内・警告・状態は無い（環境変数は読まないので、有無を画面に出さない）
+assert '/fixture/mail-settings/environment' not in fixture_host and 'EnvironmentSettings' not in (root/'tests/Sem.Authentication.Fixture/MailSettingsFixture.cs').read_text()  # 環境変数の模擬は廃止（T31 段2）
 assert 'SEM_FOCUSED_MAIL_SETTINGS: ' in workflow and './mail-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text()
 # 10章⑤ 初期設定への組込み（QMAIL1 案A）：メール未設定の間だけ、運用者の端末へ確認リンクを1回表示し、その限定セッションで初回のメール送信設定だけを許す。
 assert '"--link-to-terminal"' in hostop and 'Rejected("mail-configured")' in hostop and 'Console.IsOutputRedirected' in hostop and 'hooks?.Terminal' in hostop  # 設定済みなら無効・標準出力が端末でなければ従来の拒否

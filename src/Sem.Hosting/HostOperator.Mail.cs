@@ -44,7 +44,7 @@ public static partial class HostOperator
     // 環境変数 SEM_MAIL_* が残っていれば固定語を1行だけ出す（値は読まず出さない）。検査の差し込み口は解決済みの送信器を受け取って差し替える。
     internal static async Task<ISemEmailSender> OperatorMailAsync(ServiceProvider services, ProductSettings product, HostOperatorEnvironment? hooks, TextWriter error, CancellationToken ct)
     {
-        var configured = new ConfiguredEmailSender(services, null); // 環境変数は読まない（DBの有効設定だけ）
+        var configured = new ConfiguredEmailSender(services); // 環境変数は読まない（DBの有効設定だけ）
         if (product.MailEnvironmentPresent) error.WriteLine(ConfiguredEmailSender.EnvironmentRetiredNotice);
         return hooks?.MailFactory?.Invoke(configured) ?? configured;
     }

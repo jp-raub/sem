@@ -31,39 +31,31 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
     public const string ProtectionPurpose = "SEM.MailSettings.v1";
     /// <summary>環境変数 SEM_MAIL_* が配置に残っているときの固定語（起動時に1行）。値は読まず、送信はDBの有効設定だけ（Q45=A）。</summary>
     public const string EnvironmentRetiredNotice = "SEM_MAIL_ENV_RETIRED";
-    /// <summary>（PR-5で削除）DBの有効設定と環境変数の両方があるとき、起動時に1行だけ出す固定語（値は出さない）。</summary>
-    public const string EnvironmentIgnoredNotice = "SEM_MAIL_ENV_IGNORED";
-    /// <summary>環境変数の設定で送信していて、DBに有効設定が無いとき、起動時に1行だけ出す固定語（値は出さない。設計 6章③・10章⑥）。</summary>
-    public const string EnvironmentInUseNotice = "SEM_MAIL_ENV_IN_USE";
 
     sealed record Cached(long Epoch, string RevisionId, ISemEmailSender Sender);
 
     readonly IServiceScopeFactory? scopes;
     readonly IDataProtector? protector;
-    readonly ISemEmailSender? environment;
     readonly MailTransportOverride? transport;
     volatile Cached? cached;
 
-    public ConfiguredEmailSender(IServiceProvider services, MailSettings? environment)
-        : this(services.GetService<IServiceScopeFactory>(), services.GetService<IDataProtectionProvider>(), environment, null) { }
+    public ConfiguredEmailSender(IServiceProvider services)
+        : this(services.GetService<IServiceScopeFactory>(), services.GetService<IDataProtectionProvider>(), null) { }
 
-    internal ConfiguredEmailSender(IServiceScopeFactory? scopes, IDataProtectionProvider? protection, MailSettings? environment, MailTransportOverride? transport)
+    internal ConfiguredEmailSender(IServiceScopeFactory? scopes, IDataProtectionProvider? protection, MailTransportOverride? transport)
     {
         this.scopes = scopes;
         protector = protection?.CreateProtector(ProtectionPurpose);
         this.transport = transport;
-        this.environment = environment is null ? null
-            : transport is null ? new SmtpEmailSender(environment) : new SmtpEmailSender(environment, transport.Security, transport.Timeout);
     }
 
     public override string ToString() => "ConfiguredEmailSender(redacted)";
 
-    /// <summary>送信設定があるか（環境変数がある、またはDBに有効設定がある）。業務側の「メールを使えるか」の判定に使う（<see cref="SemMail.IsAvailable"/>）。</summary>
+    /// <summary>送信設定があるか（DBに有効設定がある）。業務側の「メールを使えるか」の判定に使う（<see cref="SemMail.IsAvailable"/>）。</summary>
     public bool IsConfigured
     {
         get
         {
-            if (environment is not null) return true;
             if (scopes is null) return false;
             try
             {
@@ -75,7 +67,7 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
         }
     }
 
-    /// <summary>DBに有効設定があるか。起動時の <see cref="EnvironmentIgnoredNotice"/> の判定に使う。読めなければ false。</summary>
+    /// <summary>DBに有効設定があるか。読めなければ false。</summary>
     public async Task<bool> DatabaseActiveAsync(CancellationToken ct)
     {
         if (scopes is null) return false;
@@ -88,10 +80,6 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
         catch (Exception e) when (e is not OperationCanceledException) { return false; }
     }
 
-    /// <summary>起動時の運用者向け警告の固定語。環境変数の設定が無ければ null。DBに有効設定があれば <see cref="EnvironmentIgnoredNotice"/>（環境変数は使われない）、無ければ <see cref="EnvironmentInUseNotice"/>（環境変数で動作中）。</summary>
-    public async Task<string?> EnvironmentNoticeAsync(CancellationToken ct) =>
-        environment is null ? null : await DatabaseActiveAsync(ct) ? EnvironmentIgnoredNotice : EnvironmentInUseNotice;
-
     public async Task<EmailSendOutcome> SendAsync(OutgoingEmail mail, CancellationToken cancellationToken)
     {
         ISemEmailSender? sender;
@@ -101,16 +89,16 @@ public sealed class ConfiguredEmailSender : ISemEmailSender
         return sender is null ? EmailSendOutcome.NotConfigured : await sender.SendAsync(mail, cancellationToken);
     }
 
-    // DBの有効改訂→環境変数→null（NotConfigured）。改訂は Epoch・改訂IDが同じ間はキャッシュを使う。
+    // DBの有効改訂→null（NotConfigured。環境変数は読まない）。改訂は Epoch・改訂IDが同じ間はキャッシュを使う。
     async Task<ISemEmailSender?> ResolveAsync(CancellationToken ct)
     {
-        if (scopes is null) return environment;
+        if (scopes is null) return null;
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetService<ApplicationDbContext>();
-        if (db is null) return environment;
+        if (db is null) return null;
         var state = await db.MailSettingsStates.AsNoTracking().Where(s => s.Id == 1)
             .Select(s => new { s.Epoch, s.ActiveRevisionId }).FirstOrDefaultAsync(ct);
-        if (state?.ActiveRevisionId is null) { cached = null; return environment; }
+        if (state?.ActiveRevisionId is null) { cached = null; return null; }
         var current = cached;
         if (current is not null && current.Epoch == state.Epoch && current.RevisionId == state.ActiveRevisionId) return current.Sender;
         var revision = await db.MailSettingsRevisions.AsNoTracking().FirstOrDefaultAsync(r => r.Id == state.ActiveRevisionId, ct);

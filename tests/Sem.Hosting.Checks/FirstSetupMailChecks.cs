@@ -93,7 +93,7 @@ static class FirstSetupMailChecks
         public string Dir = "", Data = "", Keys = "", Backup = "", Db = "";
         public bool EnvironmentMail;
         public ProductSettings Product => new(Db, Backup, new AuthenticationSettings(Origin, Keys, [IPAddress.Loopback]),
-            null, EnvironmentMail); // SEM_MAIL_* は読まない（有無だけ）
+            EnvironmentMail); // SEM_MAIL_* は読まない（有無だけ）
     }
 
     static Layout New(string tag, bool environmentMail = false)

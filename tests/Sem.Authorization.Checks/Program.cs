@@ -56,7 +56,7 @@ builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port, l => l.UseHttps(certificate)));
 builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite("Data Source=" + Path.Combine(dir, "authorization.db")));
 builder.Services.AddSemNativeAuthentication(new AuthenticationSettings(origin, Path.Combine(dir, "keys")));
-builder.Services.AddSemMail(null);
+builder.Services.AddSemMail();
 builder.Services.AddSemEventReads();
 builder.Services.AddSemProfileEdit();
 // 認可の判定を見る検査なので、IPごとの回数制限（429）で判定が隠れないよう、全Optionsの「…PermitLimit」を十分大きくする。

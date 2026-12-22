@@ -23,13 +23,6 @@ public sealed class SmtpEmailSender : ISemEmailSender
     // 接続先アドレスの検査付き接続（SSRF対策。DBの有効改訂の製品経路だけ。MailEndpointGuard）。null はホスト名のまま MailKit が接続する。
     readonly Func<string, int, CancellationToken, Task<Socket>>? connect;
 
-    public SmtpEmailSender(MailSettings settings) : this(settings, Options(settings.Security), TimeSpan.FromSeconds(15)) { }
-
-    // 環境変数の設定（現行どおり）：差出人はアドレスだけ、パスワードは送信のたびにファイルから読む。
-    internal SmtpEmailSender(MailSettings settings, SecureSocketOptions security, TimeSpan timeout)
-        : this(settings.Host, settings.Port, () => MailboxAddress.Parse(settings.From), settings.Username,
-            settings.PasswordFile is null ? null : ct => ReadPasswordFileAsync(settings.PasswordFile, ct), security, timeout) { }
-
     // DBの有効改訂（ConfiguredEmailSender が検査済みの値だけを渡す）：差出人名は MailboxAddress(name, address) で符号化し（文字列連結でヘッダーを作らない）、
     // パスワードは Data Protection で保護済みのバイト列を送信のたびに復号する（平文を保持・保存しない）。port は検査用の差し替えだけ。
     // connect は製品の経路で MailEndpointGuard（名前解決後の全アドレスを検査し、検査したIPへ接続）を渡す。検査用の差し替え（平文の偽SMTP）では null。
@@ -53,15 +46,6 @@ public sealed class SmtpEmailSender : ISemEmailSender
 
     internal static SecureSocketOptions Options(MailSecurity security) =>
         security == MailSecurity.SslOnConnect ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
-
-    // 設定済みなのに読めない・空の場合は、送れない設定として扱う（送信を試みない）。
-    static async Task<string?> ReadPasswordFileAsync(string path, CancellationToken ct)
-    {
-        string value;
-        try { value = (await File.ReadAllTextAsync(path, ct)).TrimEnd('\r', '\n'); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-        return value.Length == 0 ? null : value;
-    }
 
     // 鍵の喪失・改ざん・目的違いは復号できず、送れない設定として扱う（成功扱いにしない。例外本文は出さない）。
     static string? Unprotect(IDataProtector? protector, byte[] protectedPassword)

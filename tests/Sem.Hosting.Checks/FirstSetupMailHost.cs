@@ -56,7 +56,7 @@ static class FirstSetupMailHost
         var data = Path.Combine(directory, "data");
         var product = new ProductSettings(Path.Combine(data, "sem.sqlite"), Path.Combine(directory, "startup"),
             new AuthenticationSettings("https://localhost:19876", Path.Combine(data, "keys"), [IPAddress.Loopback]),
-            null, mode == "env-mail"); // env-mail：SEM_MAIL_* が残っている配置（読まないので③を飛ばさない）
+            mode == "env-mail"); // env-mail：SEM_MAIL_* が残っている配置（読まないので③を飛ばさない）
         var hooks = new StorageInitHooks(TreatAsRoot: false);
         if (mode == "env-mail" && !File.Exists(product.Database)) {
             var made = await ProductStorageInitializer.InitializeAsync(product, hooks);

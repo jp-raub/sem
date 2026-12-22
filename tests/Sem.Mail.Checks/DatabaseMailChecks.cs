@@ -82,40 +82,30 @@ static class DatabaseMailChecks
                 });
             }
             var mail = new OutgoingEmail(SemMessageId.For("db-check", "1"), "to@example.invalid", "Synthetic subject", "synthetic-db-body");
-            var envPasswordFile = Path.Combine(dir, "env-password");
-            File.WriteAllText(envPasswordFile, EnvPassword + "\n");
             var scopes = provider.GetRequiredService<IServiceScopeFactory>();
             var dp = provider.GetRequiredService<IDataProtectionProvider>();
             static string WithoutDate(string m) => string.Join('\n', m.Split('\n').Where(l => !l.StartsWith("Date:", StringComparison.OrdinalIgnoreCase)));
             static MimeMessage Parse(string m) => MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(m)));
             string[] Received(FakeSmtpServer s) { lock (s.Messages) return s.Messages.ToArray(); }
 
-            await using var envServer = new FakeSmtpServer("accept");
             await using var dbServer = new FakeSmtpServer("accept");
-            var env = new MailSettings("127.0.0.1", envServer.Port, MailSecurity.StartTls, "env@example.invalid", "synthetic-env-user", envPasswordFile);
             var transport = new MailTransportOverride(MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5), dbServer.Port);
-            var none = new ConfiguredEmailSender(scopes, dp, null, transport);
-            var withEnv = new ConfiguredEmailSender(scopes, dp, env, transport);
+            var none = new ConfiguredEmailSender(scopes, dp, transport);
+            var withEnv = none; // 環境変数は読まない（T31 段2）。以下の検査は同じ送信器で、DBの有効設定だけを読み先にする
 
             // 設定なし（DBの状態行なし・環境変数なし）：NotConfigured。接続しない。
             Check(await none.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && !none.IsConfigured && !SemMail.IsAvailable(none), "（DB）設定なしは NotConfigured・使えない判定");
-            Check(!await none.DatabaseActiveAsync(CancellationToken.None) && envServer.Connections == 0 && dbServer.Connections == 0, "（DB）設定なしでは接続しない");
+            Check(!await none.DatabaseActiveAsync(CancellationToken.None) && dbServer.Connections == 0, "（DB）設定なしでは接続しない");
 
-            // 環境変数だけ（DBに有効設定なし）：現行の SmtpEmailSender と同一の送信（Date 以外のバイト列が一致）。
-            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted && withEnv.IsConfigured && SemMail.IsAvailable(withEnv), "（DB）環境変数だけなら現行どおり送る");
-            Check(await new SmtpEmailSender(env, MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5)).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted, "（DB）比較用：現行の送信器で送る");
-            var pair = Received(envServer);
-            Check(pair.Length == 2 && WithoutDate(pair[0]) == WithoutDate(pair[1]) && envServer.AuthUser == "synthetic-env-user" && envServer.AuthPassword == EnvPassword, "（DB）環境変数だけの送信は現行の送信器と同一の内容・認証");
-            Check(Parse(pair[0]).From.Mailboxes.Single() is { Name: "" or null, Address: "env@example.invalid" } && !await withEnv.DatabaseActiveAsync(CancellationToken.None), "（DB）環境変数の差出人は表示名なし（現行どおり）");
-            // 状態行はあるが有効改訂が無い：環境変数へ。
+            // 状態行はあるが有効改訂が無い：NotConfigured（環境変数へは落ちない）。
             await Activate(null);
-            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted && Received(envServer).Length == 3 && dbServer.Connections == 0, "（DB）有効改訂なしの状態行では環境変数で送る");
-            Check(await none.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && !none.IsConfigured, "（DB）有効改訂なし・環境変数なしは NotConfigured");
+            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == 0, "（DB）有効改訂なしの状態行では送らない");
+            Check(await none.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && !none.IsConfigured, "（DB）有効改訂なしは NotConfigured");
 
             // DBの有効設定：環境変数より優先。差出人名は符号化して付け、パスワードは保護済みの値を復号して認証する。
             var a = await Revision("sender@example.invalid", "合成 送信者");
             await Activate(a);
-            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted && Received(envServer).Length == 3 && Received(dbServer).Length == 1, "（DB）DBの有効設定を環境変数より優先する");
+            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted && Received(dbServer).Length == 1, "（DB）DBの有効設定で送る");
             Check(await withEnv.DatabaseActiveAsync(CancellationToken.None) && none.IsConfigured && SemMail.IsAvailable(none), "（DB）DBの有効設定があれば使える判定（環境変数なしでも）");
             Check(dbServer.AuthUser == Username && dbServer.AuthPassword == Password, "（DB）保護済みパスワードを復号して認証する");
             var raw = Received(dbServer)[0];
@@ -145,7 +135,7 @@ static class DatabaseMailChecks
                 var id = await Revision("sender@example.invalid", bad, auth: false);
                 await Activate(id);
                 var connections = dbServer.Connections;
-                Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == connections && Received(envServer).Length == 3, "（DB）差出人名の注入を拒否し、環境変数へも戻らない");
+                Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == connections, "（DB）差出人名の注入を拒否し、環境変数へも戻らない");
             }
             Check(!ConfiguredEmailSender.ValidDisplayName(new string('a', 65)) && ConfiguredEmailSender.ValidDisplayName(new string('a', 64)) && !ConfiguredEmailSender.ValidDisplayName(""), "（DB）差出人名は1〜64字");
             Check(!ConfiguredEmailSender.ValidAddress("A <a@example.invalid>") && !ConfiguredEmailSender.ValidAddress("a@example.invalid\r\nBcc: b@example.invalid") && ConfiguredEmailSender.ValidAddress("a@example.invalid"), "（DB）差出人アドレスは表示名なしのアドレスだけ");
@@ -162,7 +152,7 @@ static class DatabaseMailChecks
             var draft = await Revision("sender@example.invalid", "Draft", verified: false);
             await Activate(draft);
             var before = dbServer.Connections;
-            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == before && Received(envServer).Length == 3, "（DB）未検証の改訂では送らない");
+            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == before, "（DB）未検証の改訂では送らない");
             var foreign = await Revision("sender@example.invalid", "Foreign", protectedPassword: new EphemeralDataProtectionProvider().CreateProtector(ConfiguredEmailSender.ProtectionPurpose).Protect(Encoding.UTF8.GetBytes(Password)));
             await Activate(foreign);
             Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == before, "（DB）別の鍵で保護したパスワード（鍵の喪失）は復号できず送らない");
@@ -170,23 +160,22 @@ static class DatabaseMailChecks
             await Activate(purpose);
             Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == before, "（DB）目的の違う保護値は復号できず送らない");
             await Activate(a);
-            Check(await new ConfiguredEmailSender(scopes, null, null, transport).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == before, "（DB）Data Protection が無ければ認証ありの改訂では送らない");
+            Check(await new ConfiguredEmailSender(scopes, null, transport).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && dbServer.Connections == before, "（DB）Data Protection が無ければ認証ありの改訂では送らない");
 
             // 有効設定を外せば（Epoch+1）環境変数へ戻る。
             await Activate(null);
-            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted && Received(envServer).Length == 4, "（DB）有効設定を外せば環境変数で送る");
+            Check(await withEnv.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured, "（DB）有効設定を外せば送らない（環境変数へは戻らない）");
 
             // DBを読めない：例外を投げず NotConfigured。DbContext が無い（DI未登録）なら環境変数・未設定の現行どおり。
             var broken = new ServiceCollection();
             broken.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(Path.Combine(dir, "missing.sqlite"))));
             await using (var brokenProvider = broken.BuildServiceProvider()) {
-                var s = new ConfiguredEmailSender(brokenProvider.GetRequiredService<IServiceScopeFactory>(), dp, env, transport);
+                var s = new ConfiguredEmailSender(brokenProvider.GetRequiredService<IServiceScopeFactory>(), dp, transport);
                 Check(await s.SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured && !await s.DatabaseActiveAsync(CancellationToken.None), "（DB）DBを読めなければ NotConfigured（例外を投げない）");
             }
             await using (var bare = new ServiceCollection().BuildServiceProvider()) {
-                Check(await new ConfiguredEmailSender(bare, null).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured, "（DB）DBの登録が無く環境変数も無ければ NotConfigured");
-                var count0 = Received(envServer).Length;
-                Check(await new ConfiguredEmailSender(bare.GetRequiredService<IServiceScopeFactory>(), null, env, transport).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.Accepted && Received(envServer).Length == count0 + 1, "（DB）DBの登録が無ければ環境変数で送る");
+                Check(await new ConfiguredEmailSender(bare).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured, "（DB）DBの登録が無ければ NotConfigured");
+                Check(await new ConfiguredEmailSender(bare.GetRequiredService<IServiceScopeFactory>(), null, transport).SendAsync(mail, CancellationToken.None) == EmailSendOutcome.NotConfigured, "（DB）DBの登録が無ければ送らない");
             }
             // 呼び出し側の取消は伝播する。
             await Activate(a);
@@ -199,9 +188,9 @@ static class DatabaseMailChecks
             var di = new ServiceCollection();
             di.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(ProductStorage.ConnectionString(dbPath)));
             di.AddDataProtection().SetApplicationName(AuthenticationPipeline.ProtectionApplicationName).PersistKeysToFileSystem(new DirectoryInfo(keys));
-            await using (var diProvider = di.AddSemMail(null).BuildServiceProvider()) {
+            await using (var diProvider = di.AddSemMail().BuildServiceProvider()) {
                 var resolved = diProvider.GetRequiredService<ISemEmailSender>();
-                Check(resolved is ConfiguredEmailSender && SemMail.IsAvailable(resolved), "（DB）AddSemMail(null) でもDBの有効設定があれば使える");
+                Check(resolved is ConfiguredEmailSender && SemMail.IsAvailable(resolved), "（DB）AddSemMail() でもDBの有効設定があれば使える");
             }
 
             // 秘密：ToString・ログ・DBファイルに平文のパスワード・ユーザー名・ホストを出さない。

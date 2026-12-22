@@ -396,15 +396,15 @@ static class BusinessMailChecks
     static async Task WiringAsync()
     {
         var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
-        await using var provider = new ServiceCollection().AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(config).AddSingleton<TimeProvider>(TimeProvider.System).AddSemMail(null).AddSemPushDelivery().BuildServiceProvider();
+        await using var provider = new ServiceCollection().AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(config).AddSingleton<TimeProvider>(TimeProvider.System).AddSemMail().AddSemPushDelivery().BuildServiceProvider();
         Check(provider.GetRequiredService<ISemEmailSender>() is ConfiguredEmailSender { IsConfigured: false } && !SemMail.IsAvailable(provider.GetRequiredService<ISemEmailSender>()) && provider.GetRequiredService<NotificationWorker>() is not null, "SMTP未設定の配置では未設定の送信器（DisabledEmailSender と同じく NotConfigured）が登録され、ワーカーが解決できる");
     }
 
     // ---- loopback の偽SMTP：実際の SmtpEmailSender を通して、件名・本文・宛先・Message-ID を確かめる（実SMTP・実メールへは接続しない） ----
     static async Task SmtpAsync()
     {
-        MailSettings Settings(int port) => new("127.0.0.1", port, MailSecurity.StartTls, "noreply@example.invalid", null, null);
-        SmtpEmailSender Sender(FakeSmtpServer s) => new(Settings(s.Port), MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5));
+        StoredMailTarget Target(int port) => new("synthetic-revision", "127.0.0.1", port, MailSecurity.StartTls, null, null, "noreply@example.invalid", "SEM 合成");
+        SmtpEmailSender Sender(FakeSmtpServer s) => new(Target(s.Port), null, MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5));
         await using (var server = new FakeSmtpServer("accept"))
         {
             await using var e = await Env.StartAsync();
@@ -434,7 +434,7 @@ static class BusinessMailChecks
             int closed; await using (var gone = new FakeSmtpServer("accept")) closed = gone.Port;
             await using var e = await Env.StartAsync();
             var ua = await e.SeedUser("sd"); var id = await Seed(e, ua);
-            await Run(e, e.NewWorker(mail: new SmtpEmailSender(Settings(closed), MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5))));
+            await Run(e, e.NewWorker(mail: new SmtpEmailSender(Target(closed), null, MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(5))));
             Check((await Row(e, id)) is { Status: "Pending", Error: "Transient", SentAt: null }, "接続拒否は一時失敗（Pending・成功にしない）");
         }
     }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
@@ -24,10 +25,10 @@ const string HostA = "smtp-a.mailsettings.invalid", HostB = "smtp-b.mailsettings
 var secrets = new List<string> { PasswordA, PasswordB };
 
 static MimeMessage Parse(string m) => MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(m)));
+// SMTPの応答コード 535 が漏れていないことの検査。本文のGUID（revisionId）に16進数字の並びで偶然 535 が含まれても誤検出しない
+static bool NoSmtp535(string body) => !Regex.Replace(body, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "").Contains("535");
 static string[] Received(FakeSmtpServer s) { lock (s.Messages) return s.Messages.ToArray(); }
 
-var envSettings = new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", null, null);
-ConfiguredEmailSender WithEnv(Harness h, MailSettings? e) => new(h.App.Services.GetRequiredService<IServiceScopeFactory>(), h.App.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), e, null);
 
 // ---- 0. 製品の既定・規則 ----
 {
@@ -127,14 +128,6 @@ await using (var h = await Harness.StartAsync())
     var c = await h.Login(admin);
     var s = await c.State();
     Check(s.Code == 200 && s.Str("status") == "unset" && s.Json().GetProperty("epoch").GetInt64() == 0 && s.Json().GetProperty("active").ValueKind == JsonValueKind.Null, "未設定の状態");
-    // ---- 10章⑥ 環境変数の警告：状態APIは「環境変数の設定があるか」だけを返し、値を返さない。起動時の固定語はDBの有効設定の有無で変わる ----
-    Check(await WithEnv(h, null).EnvironmentNoticeAsync(CancellationToken.None) is null && s.Json().GetProperty("environmentConfigured").GetBoolean() == false, "環境変数が無ければ警告なし（状態APIも false）");
-    Check(await WithEnv(h, envSettings).EnvironmentNoticeAsync(CancellationToken.None) == "SEM_MAIL_ENV_IN_USE", "環境変数だけで動作中なら起動時に SEM_MAIL_ENV_IN_USE");
-    h.EnvironmentConfigured = true;
-    var sEnv = await c.State();
-    Check(sEnv.Str("status") == "env" && sEnv.Json().GetProperty("environmentConfigured").GetBoolean() && !sEnv.Body.Contains("env-smtp") && !sEnv.Body.Contains("env-sender") && !sEnv.Body.Contains("SEM_MAIL_SMTP"),
-          "環境変数だけの状態は status=env・environmentConfigured=true（ホスト・差出人・変数名・パスワードファイルを返さない）");
-    h.EnvironmentConfigured = false;
     Check(s.Raw.Headers.CacheControl?.NoStore == true, "応答は no-store");
     Check(s.Str("operatorAddress") == "m***@example.invalid" && !s.Body.Contains(Sentinel), "操作者のアドレスは伏せて返す");
     Check((await c.Send(HttpMethod.Get, Base + "state?x=1", sendOrigin: false, csrfHeader: false)).Code == 400, "クエリ文字列は400");
@@ -150,8 +143,8 @@ await using (var h = await Harness.StartAsync())
           "旧の再認証用途（draft・activate・rollback）は400（理由なしの入れ替えに使える challenge を発行しない）");
     Check(await AllRemoved(c) && await AllRemoved(bc), "旧操作（draft・test-send・verify・activate・rollback）は管理者でも POST・GET とも404（撤去）");
     var stateKeys = s.Json().EnumerateObject().Select(x => x.Name).Order(StringComparer.Ordinal).ToArray();
-    Check(stateKeys.SequenceEqual(["active", "changedAt", "environmentConfigured", "epoch", "operatorAddress", "status"]) && !s.Body.Contains("candidate") && !s.Body.Contains("previous") && !s.Body.Contains("changedBy"),
-          "状態APIは status・epoch・environmentConfigured・active・changedAt・operatorAddress だけ（candidate・previous・changedBy を返さない。Q49）");
+    Check(stateKeys.SequenceEqual(["active", "changedAt", "epoch", "operatorAddress", "status"]) && !s.Body.Contains("candidate") && !s.Body.Contains("previous") && !s.Body.Contains("changedBy"),
+          "状態APIは status・epoch・active・changedAt・operatorAddress だけ（環境変数の有無は返さない。T31 段2）（candidate・previous・changedBy を返さない。Q49）");
     Check((await c.Post("reauth-options", new { purpose = "submit" })).Code == 200 && (await c.Post("reauth-options", new { purpose = "approve" })).Code == 200, "再認証の用途に submit・approve を追加");
     Check((await c.Send(HttpMethod.Post, Base + "approve", "{\"x\":\"" + new string('a', 70_000) + "\"}")).Code == 413 && (await c.Send(HttpMethod.Post, Base + "resend", "{\"operationId\":\"" + new string('a', 2000) + "\"}")).Code == 413, "新しい操作の本文上限（approve は64KiB・resend は1KiB）");
     var pend0 = await c.Get(T.Base + "pending");
@@ -249,21 +242,6 @@ await using (var h = await Harness.StartAsync())
     var act = await Approve(c, admin, revA, tokenA, 0, reason: "初回の切替");
     Check(act.Code == 200 && act.Str("status") == "active" && act.Json().GetProperty("epoch").GetInt64() == 1 && act.Json().GetProperty("active").GetProperty("id").GetString() == revA, "承認で有効（Epoch 1）");
     Check(await SendVia(h, "a1") == EmailSendOutcome.Accepted && Received(a).Length == before + 2, "承認後は送信器がDBの有効設定（A）で送る");
-    h.EnvironmentConfigured = true;
-    var sBoth = await c.State();
-    Check(sBoth.Str("status") == "active" && sBoth.Json().GetProperty("environmentConfigured").GetBoolean() && !sBoth.Body.Contains("env-smtp") && !sBoth.Body.Contains("env-sender"),
-          "DBの有効設定と環境変数が両方あれば status=active・environmentConfigured=true（環境変数は無視されている。値は返さない）");
-    Check(await WithEnv(h, envSettings).EnvironmentNoticeAsync(CancellationToken.None) == "SEM_MAIL_ENV_IGNORED" && await WithEnv(h, null).EnvironmentNoticeAsync(CancellationToken.None) is null,
-          "DBの有効設定があり環境変数も残っていれば起動時に SEM_MAIL_ENV_IGNORED（環境変数が無ければ警告なし）");
-    // 実配置に SEM_MAIL_* とパスワードファイルが残っていても（ファイルが無い・読めない場合を含む）、送信はDBの有効設定（A）で成功し、環境変数の宛先へは送らない。
-    {
-        var leftover = new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", "env-user", "/nonexistent/sem-mail-password");
-        var envSender = h.Make(leftover);
-        var beforeA = Received(a).Length;
-        var sent = await envSender.SendAsync(new OutgoingEmail(SemMessageId.For("mail-settings-check", "env-left" + Guid.NewGuid()), Email("recipient-env-left"), "合成 件名", "合成 本文 env-left"), CancellationToken.None);
-        Check(sent == EmailSendOutcome.Accepted && Received(a).Length == beforeA + 1, $"SEM_MAIL_* とパスワードファイル（存在しない）が残っていても、送信はDBの有効設定（A）で成功する（環境変数は読まれない）。実際：{sent}, {Received(a).Length - beforeA}");
-    }
-    h.EnvironmentConfigured = false;
 
     // パスワード空欄の引き継ぎ（12章 1点目）：host・port・暗号化方式・username のすべてが有効な改訂と同じときだけ。1つでも違えば password の入力エラー（既存のパスワードを別ホストへ送らせない）。
     var revisionsBefore = await h.Db(d => d.MailSettingsRevisions.CountAsync());
@@ -372,7 +350,7 @@ await using (var h = await Harness.StartAsync())
     await using var authfail = new FakeSmtpServer("authfail");
     h.Ports[2525] = authfail.Port;
     var authResp = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
-    Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && !authResp.Body.Contains("535") && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない） result=" + authResp.Str("result"));
+    Check(authResp.Str("result") == "auth-failed" && authResp.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && NoSmtp535(authResp.Body) && !authResp.Body.Contains(HostA), "認証失敗は固定の結果コードだけ（SMTP応答・ホストを返さない） result=" + authResp.Str("result"));
     Check(await TicketCount(h, "msp:") == 0 && Received(authfail).Length == 0, "接続確認に失敗したら承認トークンを作らず、メールも送らない");
     await using var rcpt = new FakeSmtpServer("rcpt550");
     h.Ports[2525] = rcpt.Port;
@@ -467,13 +445,6 @@ await using (var h = await Harness.StartAsync())
 }
 await using (var h = await Harness.StartAsync())
 {
-    // 環境変数で設定済み：例外は無効
-    var (s, _, _) = await SetupSession(h, "setup-env");
-    h.EnvironmentConfigured = true;
-    Check((await s.State()).Code == 403 && (await s.Post("submit", SetupDraft(HostA, 587, UserA, PasswordA))).Code == 403, "環境変数でメール設定済みなら初期設定の限定セッションは403");
-}
-await using (var h = await Harness.StartAsync())
-{
     // 確認後の限定セッションの期限切れ（45分）
     var (s, _, _) = await SetupSession(h, "setup-exp");
     Check((await s.State()).Code == 200, "期限内は読める");
@@ -502,7 +473,7 @@ await using (var h = await Harness.StartAsync())
     // ---- 接続確認の失敗：メールを送らず・トークンを作らず・有効設定を変えない ----
     var f1 = await Submit(c, admin, HostA, 2525, UserA, PasswordA);
     Check(f1.Code == 200 && f1.Str("stage") == "check" && f1.Str("result") == "auth-failed" && f1.Json().GetProperty("expiresAt").ValueKind == JsonValueKind.Null && Received(authfail).Length == 0 &&
-          !f1.Body.Contains("535") && !f1.Body.Contains(HostA) && !f1.Body.Contains(PasswordA) && f1.Str("recipient") == "m***@example.invalid", "接続確認の失敗（auth-failed）：段階=check・メールは送らない・SMTP応答とホストを返さない（実際：" + f1.Code + " stage=" + f1.Str("stage") + " result=" + f1.Str("result") + " 受信=" + Received(authfail).Length + "）");
+          NoSmtp535(f1.Body) && !f1.Body.Contains(HostA) && !f1.Body.Contains(PasswordA) && f1.Str("recipient") == "m***@example.invalid", "接続確認の失敗（auth-failed）：段階=check・メールは送らない・SMTP応答とホストを返さない（実際：" + f1.Code + " stage=" + f1.Str("stage") + " result=" + f1.Str("result") + " 受信=" + Received(authfail).Length + "）");
     Check(await TicketCount(h, "msp:") == 0 && (await c.State()).Json().GetProperty("status").GetString() == "unset" && await EpochOf(c) == 0 && await SendVia(h, "n-f1") == EmailSendOutcome.NotConfigured, "接続確認が失敗したら承認トークンを作らず、有効な設定は変わらない");
     var rev1 = f1.Str("revisionId")!;
     Check((await c.Get(T.Base + "pending")).Json().GetProperty("pending").ValueKind == JsonValueKind.Null, "接続確認に失敗した候補は承認待ちに出ない");
