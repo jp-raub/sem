@@ -61,6 +61,7 @@ jobs:
           python3 scripts/cd/updater_checks.py
           python3 scripts/cd/observe_checks.py
           python3 scripts/ops/nas_readonly_check_checks.py
+          python3 scripts/ops/upgrade_sem_cd_checks.py
           dotnet publish src/Sem.Web -c Release -o /tmp/sem -p:SemCommit="$GITHUB_SHA" -p:SemPublicationRun="$GITHUB_RUN_ID" -p:SemPublicationAttempt="$GITHUB_RUN_ATTEMPT"
           (cd /tmp/sem; dotnet Sem.Web.dll --urls http://127.0.0.1:8765 > /tmp/sem.log 2>&1) &
           for n in $(seq 1 40); do curl -fsS http://127.0.0.1:8765/health/live && break; sleep 1; done

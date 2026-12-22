@@ -30,9 +30,13 @@ class Source:
         self.current = self.c['commit']
         self.reads = 0
 
-    def latest(self):
+    def latest(self, deployed=None):
         self.reads += 1
+        self.deployed_arg = deployed
         return self.c
+
+    def descends(self, commit):
+        return commit in getattr(self, 'ancestors', ())
 
     def current_main(self):
         return self.current
@@ -202,6 +206,20 @@ class ControllerChecks(unittest.TestCase):
         self.updater.tick()
         self.assertNotIn('stop', self.engine.calls)
         self.assertEqual(self.updater.state()['phase'], 'superseded')
+
+    def test_non_head_candidate_deploys_when_still_descendant_of_main(self):
+        self.source.current = 'f'*40            # mainはさらに進んでいる
+        self.source.ancestors = {self.source.c['commit']}   # が、候補はmainの祖先
+        self.updater.tick()
+        self.assertIn('stop', self.engine.calls)
+        self.assertEqual(self.updater.state()['phase'], 'ready')
+
+    def test_latest_receives_the_deployed_commit(self):
+        self.updater.tick()
+        self.assertIsNone(self.source.deployed_arg)
+        self.source.current = 'f'*40
+        self.updater.tick()
+        self.assertEqual(self.source.deployed_arg, self.source.c['commit'])
 
     def test_preflight_failure_never_stops(self):
         for fail in ['container','pull','preflight']:
@@ -527,6 +545,99 @@ class BackupChecks(unittest.TestCase):
             def execute(args,output=None,timeout=900): Path(output).write_bytes(b'truncated')
             with patch('updater.run',execute),self.assertRaises(tarfile.ReadError):
                 Docker({'compose_files':[],'env_file':None},root).backup({'Id':'c','Image':'sha256:'+'d'*64},root,{})
+
+
+
+class LatestChecks(unittest.TestCase):
+    """GitHub.latest：先頭の候補が整うまでの間も、反映済みより新しい検証済みの最新版を選ぶ（偽のAPI応答だけ）。"""
+    JOBS=['integration-checks','integration-checks-dotnet','acceptance-browser','acceptance-browser-focused','acceptance-browser-progress','acceptance-browser-events']
+
+    def build(self, shas, ok=(), pending=(), failed=(), manual=(), compare=None, deployed=None):
+        """shas は新しい順。ok の版は統合・公開とも成功、pending は公開が実行中、failed は統合が失敗。"""
+        base='/repos/'+REPOSITORY
+        repo={'full_name':REPOSITORY}
+        self.calls=[]
+        r={base+'/actions/workflows/main-integration.yml':dict(id=8,path='.github/workflows/main-integration.yml'),
+           base+'/actions/workflows/cd-image.yml':dict(id=9,path='.github/workflows/cd-image.yml'),
+           base+'/commits?sha=main&per_page=30':[dict(sha=x) for x in shas]}
+        releases=[];self.cands={}
+        for i,sha in enumerate(shas):
+            if sha not in set(ok)|set(pending)|set(failed)|set(manual): continue
+            ir,pr=100+i,200+i
+            tag=f'sem-cd-{sha}-{pr}-1'
+            url=f'https://github.com/jp-raub/sem/releases/download/{tag}/candidate.json'
+            releases.append(dict(tag_name=tag,draft=False,prerelease=True,assets=[dict(name='candidate.json',size=300,browser_download_url=url)]))
+            c=dict(good(),commit=sha,integration_run=ir,publication_run=pr,image=IMAGE+'@sha256:'+format(i+1,'x')*64)
+            if sha in manual: c['deployment_mode']='manual'
+            self.cands[url]=c
+            r[f'{base}/actions/runs/{pr}']=dict(repository=repo,head_repository=repo,event='workflow_run',head_branch='main',head_sha=sha,run_attempt=1,workflow_id=9,
+                status='in_progress' if sha in pending else 'completed',conclusion=None if sha in pending else 'success')
+            r[f'{base}/actions/runs/{ir}']=dict(repository=repo,head_repository=repo,event='push',head_branch='main',head_sha=sha,run_attempt=1,workflow_id=8,
+                status='completed',conclusion='failure' if sha in failed else 'success')
+            jobs=[dict(name=n,status='completed',conclusion='success') for n in self.JOBS]
+            r[f'{base}/actions/runs/{ir}/attempts/1/jobs?per_page=100']=dict(total_count=6,jobs=jobs)
+            r[f'{base}/git/ref/tags/{tag}']=dict(object=dict(type='commit',sha=sha))
+        r[base+'/releases?per_page=30&page=1']=releases
+        for (a,b),status in (compare or {}).items():
+            r[f'{base}/compare/{a}...{b}?per_page=1']=dict(status=status)
+        api=GitHub()
+        def get(path):
+            self.calls.append(path)
+            return r[path]
+        api.get=get
+        api.download_candidate=lambda url:candidate(self.cands[url])
+        return api
+
+    A,B,C,D='a'*40,'b'*40,'c'*40,'d'*40
+
+    def test_head_ready_is_chosen_without_compare(self):
+        api=self.build([self.A,self.B,self.C],ok=[self.A,self.B])
+        self.assertEqual(api.latest(self.C)['commit'],self.A)
+        self.assertFalse([x for x in self.calls if '/compare/' in x or '/git/ref/heads' in x])
+
+    def test_head_not_ready_uses_newest_verified_ancestor(self):
+        api=self.build([self.A,self.B,self.C],ok=[self.B],pending=[self.A],compare={})
+        self.assertEqual(api.latest(self.C)['commit'],self.B)
+        self.assertIn('not ready yet',api.wait_reason)
+
+    def test_deployed_and_older_are_never_candidates(self):
+        api=self.build([self.A,self.B,self.C],ok=[self.C],pending=[self.A])
+        self.assertIsNone(api.latest(self.C))   # C は反映済み。B は公開物なし。何も反映しない
+        self.assertIn('publication still running for '+self.A[:12],api.wait_reason)
+
+    def test_deployed_missing_from_recent_history_requires_ahead_comparison(self):
+        # 反映済み（D）が最新30件に無いとき：比較で「新しい」と確かめられた版だけ。巻き戻し・別系統は反映しない。
+        api=self.build([self.A,self.B],ok=[self.B],pending=[self.A],compare={(self.D,self.B):'ahead'})
+        self.assertEqual(api.latest(self.D)['commit'],self.B)
+        for status in ('behind','diverged','identical'):
+            api=self.build([self.A,self.B],ok=[self.B],pending=[self.A],compare={(self.D,self.B):status})
+            self.assertIsNone(api.latest(self.D),status)
+
+    def test_failed_verification_is_skipped_not_deployed(self):
+        api=self.build([self.A,self.B,self.C,self.D],ok=[self.C],pending=[self.A],failed=[self.B],compare={})
+        self.assertEqual(api.latest(self.D)['commit'],self.C)
+
+    def test_failed_head_with_no_other_candidate_is_visible_failure(self):
+        api=self.build([self.A,self.B],failed=[self.A])
+        with self.assertRaises(CDException):api.latest(self.B)
+
+    def test_failed_head_still_deploys_older_verified(self):
+        api=self.build([self.A,self.B,self.C],ok=[self.B],failed=[self.A],compare={})
+        self.assertEqual(api.latest(self.C)['commit'],self.B)
+
+    def test_manual_update_in_skipped_range_stops_the_jump(self):
+        api=self.build([self.A,self.B,self.C],ok=[self.A,self.B],manual=[self.B],compare={})
+        c=api.latest(self.C)
+        self.assertEqual((c['commit'],c['deployment_mode']),(self.B,'manual'))   # Aへ飛ばず、Bの人の確認で止まる
+
+    def test_api_request_budget_while_waiting(self):
+        api=self.build([self.A,self.B,self.C],ok=[self.C],pending=[self.A])
+        api.latest(self.C)
+        self.assertLessEqual(len(self.calls),3)   # 公開APIの回数制限（60回/時、5分周期）に収める
+
+    def test_first_install_without_deployed_picks_newest_verified(self):
+        api=self.build([self.A,self.B],ok=[self.B],pending=[self.A],compare={})
+        self.assertEqual(api.latest(None)['commit'],self.B)
 
 
 def stat_mode(path):return path.stat().st_mode & 0o777
