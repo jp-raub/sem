@@ -152,8 +152,8 @@ jobs:
           npm install --prefix /tmp/sem-browser --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 playwright@1.56.1
           node -e 'const fs=require("node:fs"); const {chromium}=require("playwright"); if(!fs.existsSync(chromium.executablePath())) throw Error("同梱Chromiumが見つかりません"); console.log("同梱Chromiumを確認しました");'
       - name: 検証用アプリをビルド
-        timeout-minutes: 2
-        run: dotnet publish src/Sem.Web -c Release -o /tmp/sem
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish src/Sem.Web -c Release -o /tmp/sem
       - name: ローカル検証ホストを起動・到達確認
         timeout-minutes: 1
         run: |
@@ -177,8 +177,8 @@ jobs:
         run: node scripts/ui-inventory-browser.cjs
       - name: 合成認証ホストをビルド（製品へfixtureを混入しない）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 2
-        run: dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
       - name: 標準パスキー・失効・再起動の隔離HTTPS検証
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 2
@@ -266,12 +266,12 @@ jobs:
           npm install --prefix /tmp/sem-browser --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 playwright@1.56.1
           node -e 'const fs=require("node:fs"); const {chromium}=require("playwright"); if(!fs.existsSync(chromium.executablePath())) throw Error("同梱Chromiumが見つかりません"); console.log("同梱Chromiumを確認しました");'
       - name: 検証用アプリをビルド
-        timeout-minutes: 2
-        run: dotnet publish src/Sem.Web -c Release -o /tmp/sem
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish src/Sem.Web -c Release -o /tmp/sem
       - name: 合成認証ホストをビルド（製品へfixtureを混入しない）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 2
-        run: dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
       - name: 本人側の復旧UIを合成ホスト・仮想認証器の実暗号検証で確認（実メール・実機・運用者コマンドは未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 2
@@ -500,12 +500,12 @@ jobs:
           npm install --prefix /tmp/sem-browser --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 playwright@1.56.1
           node -e 'const fs=require("node:fs"); const {chromium}=require("playwright"); if(!fs.existsSync(chromium.executablePath())) throw Error("同梱Chromiumが見つかりません"); console.log("同梱Chromiumを確認しました");'
       - name: 検証用アプリをビルド
-        timeout-minutes: 2
-        run: dotnet publish src/Sem.Web -c Release -o /tmp/sem
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish src/Sem.Web -c Release -o /tmp/sem
       - name: 合成認証ホストをビルド（製品へfixtureを混入しない）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 2
-        run: dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
       - name: 当日進行の参加者表示UI（開催日（JST）だけ進行のGETを呼び、eventDay:true のときだけ「当日進行」タブ・パネルをチェックインの後ろへ追加・矢印キー／Home／Endで巡回・状態（開始待ち／準備中／演奏中／進行中／終了）とカウントダウン（固定mockと同じ文言・時計のずれの補正）・オンスケ／ビハインド・403／429／500・通信失敗・形式違いの200でも偽の「終了」「オンスケ」を出さず再読み込み・非表示中と編集中は再取得しない・demoは製品APIを呼ばない・短縮案のトークンをDOM／URL／storage／consoleに残さない・タイムテーブル／概要の409 progressStartedは専用文言）を実製品ホスト・合成DB・仮想認証器で確認（管理者表示は別step。記録・見積・短縮案の承認は未接続。実機・複数端末・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
@@ -633,12 +633,12 @@ jobs:
           npm install --prefix /tmp/sem-browser --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 playwright@1.56.1
           node -e 'const fs=require("node:fs"); const {chromium}=require("playwright"); if(!fs.existsSync(chromium.executablePath())) throw Error("同梱Chromiumが見つかりません"); console.log("同梱Chromiumを確認しました");'
       - name: 検証用アプリをビルド
-        timeout-minutes: 2
-        run: dotnet publish src/Sem.Web -c Release -o /tmp/sem
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish src/Sem.Web -c Release -o /tmp/sem
       - name: 合成認証ホストをビルド（製品へfixtureを混入しない）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 2
-        run: dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
+        timeout-minutes: 5
+        run: scripts/ci-build-diag.sh dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
       - name: タイムテーブル編集UI（担当管理者・全体管理者）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
