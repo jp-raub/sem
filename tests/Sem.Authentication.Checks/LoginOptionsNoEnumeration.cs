@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sem.Authentication;
 using Sem.Web.Data;
@@ -122,11 +123,19 @@ static class LoginOptionsNoEnumerationChecks
             var o = await c.Post("login-options", new { email = registered.Email });
             var login = await c.Post("login", new { credential = registered.Auth.Assert(o.Body) });
             Ok(login.Code == 200 && login.Body.Contains("ログインしました") && (await c.Get("/test/whoami")).Body == registered.Id, "メール指定の従来ログインは成功する");
+            // 最終ログイン（要件F01）：セッションを発行できた成功のときだけ記録する。記録の無い人・拒否された人は行を作らない（「不明」のまま）。
+            var recordedAt = await h.Db(d => d.UserLastLogins.AsNoTracking().Where(x => x.UserId == registered.Id).Select(x => (long?)x.LastLoginAt).SingleOrDefaultAsync());
+            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            Ok(recordedAt is { } at && Math.Abs(at - nowUnix) <= 60, "成功したログインで最終ログイン（UTCのUnix秒）を記録する");
+            Ok(await h.Db(d => d.UserLastLogins.AsNoTracking().CountAsync(x => x.UserId != registered.Id)) == 0, "ログインしていない人・拒否された人の最終ログインは記録しない（推測で補わない）");
+            // 次の成功（下の大文字小文字違いのログイン）で新しい時刻へ更新されることを確かめるため、記録を古い値にしておく。
+            await h.Db(async d => { await d.Database.ExecuteSqlRawAsync("UPDATE UserLastLogins SET LastLoginAt = 1000 WHERE UserId = {0}", registered.Id); });
             // 大文字小文字違いのメールでも従来どおり入れる。
             var c2 = h.NewClient();
             var o2 = await c2.Post("login-options", new { email = registered.Email.ToUpperInvariant() });
             var login2 = await c2.Post("login", new { credential = registered.Auth.Assert(o2.Body) });
             Ok(login2.Code == 200, "大文字小文字違いの従来ログインも成功");
+            Ok(await h.Db(d => d.UserLastLogins.AsNoTracking().Where(x => x.UserId == registered.Id).Select(x => x.LastLoginAt).SingleAsync()) >= nowUnix - 60, "次の成功で最終ログインが新しい時刻へ更新される");
             // 無効化・未確認は、loginでも拒否（資格情報を持っていても）。
             foreach (var (seed, name) in new[] { (disabled, "無効"), (unconfirmed, "メール未確認") })
             {

@@ -42,3 +42,9 @@ public sealed class EventMailDelivery {
  public string SourceFingerprint {get;set;}=""; public long RuleVersion {get;set;} public long Due {get;set;} public long Expires {get;set;}
  public string Status {get;set;}="Pending"; public int Attempts {get;set;} public string? Claim {get;set;} public long? LeaseUntil {get;set;} public long? SentAt {get;set;} public string? Error {get;set;}
 }
+
+// 利用者ごとの最終ログイン日時（要件F01）。パスキーでのログイン成功（セッション発行）の時だけ更新し、行がない人は「不明」（作成日時などで推測補完しない）。
+// LastLoginAt はUTCのUnix秒。認証表（AspNetUsers）を変えないよう別表にする。
+public sealed class UserLastLogin {
+ public string UserId {get;set;}=""; public long LastLoginAt {get;set;}
+}

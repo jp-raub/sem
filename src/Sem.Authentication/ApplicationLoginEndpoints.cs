@@ -270,9 +270,32 @@ public static class ApplicationLoginEndpoints
         }
         await signin.SignInWithClaimsAsync(authenticated, false,
             [new Claim(AuthenticationSession.SessionClaim, AuthenticationSession.NewSession())]);
+        await RecordLastLoginAsync(context, authenticated.Id);
         await context.Response.WriteAsJsonAsync(
             new { message = "ログインしました。" }, context.RequestAborted);
         Diagnose("session-issued", "completed");
+    }
+
+    /// <summary>
+    /// 最終ログイン日時（要件F01）。セッションを発行できた認証成功のときだけ、現在時刻（UTCのUnix秒）を記録する。
+    /// 記録の失敗でログイン自体は取り消さない（値は管理画面の表示だけに使い、認可には使わない）。時計が戻っても記録は新しい方を保つ。
+    /// </summary>
+    static async Task RecordLastLoginAsync(HttpContext context, string userId)
+    {
+        try
+        {
+            var db = context.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO \"UserLastLogins\" (\"UserId\", \"LastLoginAt\") VALUES ({userId}, {now}) ON CONFLICT (\"UserId\") DO UPDATE SET \"LastLoginAt\" = excluded.\"LastLoginAt\" WHERE excluded.\"LastLoginAt\" > \"UserLastLogins\".\"LastLoginAt\"",
+                context.RequestAborted);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // 固定の分類だけ（個人・内部IDは出さない）。
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Sem.Authentication.Login")
+                .LogWarning("最終ログインの記録に失敗しました（ログイン自体は成功）。");
+        }
     }
 
     static bool HasJsonContentType(string? value)
