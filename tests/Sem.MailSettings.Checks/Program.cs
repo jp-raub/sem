@@ -255,6 +255,14 @@ await using (var h = await Harness.StartAsync())
           "DBの有効設定と環境変数が両方あれば status=active・environmentConfigured=true（環境変数は無視されている。値は返さない）");
     Check(await WithEnv(h, envSettings).EnvironmentNoticeAsync(CancellationToken.None) == "SEM_MAIL_ENV_IGNORED" && await WithEnv(h, null).EnvironmentNoticeAsync(CancellationToken.None) is null,
           "DBの有効設定があり環境変数も残っていれば起動時に SEM_MAIL_ENV_IGNORED（環境変数が無ければ警告なし）");
+    // 実配置に SEM_MAIL_* とパスワードファイルが残っていても（ファイルが無い・読めない場合を含む）、送信はDBの有効設定（A）で成功し、環境変数の宛先へは送らない。
+    {
+        var leftover = new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", "env-user", "/nonexistent/sem-mail-password");
+        var envSender = h.Make(leftover);
+        var beforeA = Received(a).Length;
+        var sent = await envSender.SendAsync(new OutgoingEmail(SemMessageId.For("mail-settings-check", "env-left" + Guid.NewGuid()), Email("recipient-env-left"), "合成 件名", "合成 本文 env-left"), CancellationToken.None);
+        Check(sent == EmailSendOutcome.Accepted && Received(a).Length == beforeA + 1, $"SEM_MAIL_* とパスワードファイル（存在しない）が残っていても、送信はDBの有効設定（A）で成功する（環境変数は読まれない）。実際：{sent}, {Received(a).Length - beforeA}");
+    }
     h.EnvironmentConfigured = false;
 
     // パスワード空欄の引き継ぎ（12章 1点目）：host・port・暗号化方式・username のすべてが有効な改訂と同じときだけ。1つでも違えば password の入力エラー（既存のパスワードを別ホストへ送らせない）。

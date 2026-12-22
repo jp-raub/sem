@@ -106,6 +106,8 @@ sealed class Harness : IAsyncDisposable
     public string CertHash = "";
     public MailProbeOverride Probe = null!;
     public ConfiguredEmailSender Sender = null!;
+    /// <summary>同じ偽SMTPへ向けた送信器を、環境変数の設定つきで作る（実配置に SEM_MAIL_* が残っている状態の検査用）。</summary>
+    public Func<MailSettings?, ConfiguredEmailSender> Make = null!;
     /// <summary>合成のホスト名→アドレス。表に無い名前は解決できない（外部DNSへ出さない）。</summary>
     public readonly ConcurrentDictionary<string, IPAddress[]> Names = new();
     /// <summary>改訂のポート（587／465／2525）→ 偽SMTPのポート。</summary>
@@ -146,9 +148,13 @@ sealed class Harness : IAsyncDisposable
         builder.Services.AddTransient(typeof(MailSettings), _ => h.EnvironmentConfigured ? new MailSettings("env-smtp.example.invalid", 587, MailSecurity.StartTls, "env-sender@example.invalid", null, null) : null!);
         // 検査ホストだけの差し込み口（製品は登録しない）。
         builder.Services.AddSingleton(h.Probe);
-        builder.Services.AddSingleton<ISemEmailSender>(sp => h.Sender = new ConfiguredEmailSender(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<IDataProtectionProvider>(), null,
-            new MailTransportOverride(MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(15), PortMap: Map,
-                Connect: (host, port, ct) => MailEndpointGuard.ConnectAsync(host, port, Resolve, h.Probe.AllowLoopback, ct))));
+        builder.Services.AddSingleton<ISemEmailSender>(sp =>
+        {
+            h.Make = e => new ConfiguredEmailSender(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<IDataProtectionProvider>(), e,
+                new MailTransportOverride(MailKit.Security.SecureSocketOptions.None, TimeSpan.FromSeconds(15), PortMap: Map,
+                    Connect: (host, port, ct) => MailEndpointGuard.ConnectAsync(host, port, Resolve, h.Probe.AllowLoopback, ct)));
+            return h.Sender = h.Make(null);
+        });
         builder.Services.AddScoped<IPasskeyReauthentication>(_ => h.Reauth);
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
