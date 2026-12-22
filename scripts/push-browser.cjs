@@ -427,6 +427,80 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   lap('端末管理（T40 PR-4）');
  }
 
+ // ================= 13c. Push推奨の案内（1日1回・日本時間。V11の手順3〜5を合成で確かめる） =================
+ // 検査の既定は「今日は案内済み」と読ませて案内を出さない（読取制限の余裕のため）。この区画だけ、保存された日付を実際に読ませる（getItem を通らないプロパティ参照で、保存された値を読む）。
+ // 実機に残るのは、ブラウザーが実際に「ブロック」「未選択」を返すことと、案内の見た目（V11の手順1・2は確認済み）。
+ {
+  sql.exec('DELETE FROM PushDevices'); sim.reg = false; sim.sub = null; sim.choice = 'granted';
+  await context.addInitScript(() => {
+   const prev = Storage.prototype.getItem;
+   Storage.prototype.getItem = function (k) {
+    if (k !== 'sem.push-nudge-day') return prev.call(this, k);
+    const v = this[k]; // 名前つきプロパティの読み取りは getItem を通らない（検査の既定の差し替えを避けて、保存された値を読む）
+    return v === undefined ? null : v;
+   };
+  });
+  const KEY = 'sem.push-nudge-day';
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const stored = () => page.evaluate(k => localStorage[k] ?? null, KEY);
+  const clearDay = () => page.evaluate(k => { localStorage.removeItem(k); }, KEY);
+  const load = async () => { await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person', { timeout: 70000 }); await page.waitForTimeout(100); };
+  const nudge = () => page.locator('#push-nudge').count();
+  // 読取の間隔を保つ検査側の待ちがあるため、出る場合は出るまで待ち、出ない場合は読取が済む十分な時間（3秒）待ってから数える
+  const shown = async () => { await page.waitForSelector('#push-nudge', { timeout: 25000 }).catch(() => {}); return nudge(); };
+  const hidden = async () => { await page.waitForTimeout(3000); return nudge(); };
+  const nudgeText = async () => (await nudge()) ? await page.locator('#push-nudge').textContent() : '';
+
+  // 手順1：未選択の端末。案内が出て、今日の日付を記録する（個人情報なし）
+  await setFlags({ perm: 'default' }); await clearDay(); await load();
+  check(await shown() === 1 && (await nudgeText()).includes('Push通知') && (await nudgeText()).includes('有効にしませんか') && await stored() === today, 'Push案内：通知が未選択の端末でログインすると案内が出て、今日（日本時間）の日付だけを記録する');
+  check((await page.locator('#push-nudge').getAttribute('role')) === 'region' && await page.locator('#push-nudge-open').isVisible() && await page.locator('#push-nudge-later').isVisible(), 'Push案内：領域（region）で、「通知の設定を開く」「あとで」の2つのボタン');
+  // 手順2：設定を開く
+  await page.locator('#push-nudge-open').click();
+  check(await hidden() === 0 && (await page.evaluate(() => location.hash)) === '#/account', 'Push案内：「通知の設定を開く」でマイアカウントへ移り、案内は消える');
+  // 手順3：同じ日の再読み込みでは出ない
+  await load();
+  check(await hidden() === 0 && await stored() === today, 'Push案内：同じ日にもう一度読み込んでも出ない（1日1回）');
+  // 「あとで」：消えるだけで、その日はもう出ない
+  await clearDay(); await load();
+  check(await shown() === 1, 'Push案内：日付を消すと、また出る');
+  await page.locator('#push-nudge-later').click();
+  check(await hidden() === 0 && await stored() === today, 'Push案内：「あとで」で消え、その日の記録は残る');
+  await load();
+  check(await hidden() === 0, 'Push案内：「あとで」のあと、同じ日の再読み込みでは出ない');
+  // 翌日：前の日の記録なら、また出て、今日の日付に更新する
+  await page.evaluate(k => { localStorage.setItem(k, '2000-01-01'); }, KEY); await load();
+  check(await shown() === 1 && await stored() === today, 'Push案内：前の日の記録なら出て、今日の日付に更新する');
+  // 画面：通知管理・マイアカウントでは出さない
+  await clearDay(); await page.goto(base + '/#/account'); await page.reload(); await page.waitForSelector('#push-device #enable-push'); await page.waitForTimeout(700);
+  check(await hidden() === 0, 'Push案内：マイアカウントの画面では出さない');
+
+  // 手順4：ブラウザーでブロックされた端末。ブロックされている案内（設定で許可してから）
+  await setFlags({ perm: 'denied' }); await clearDay(); await load();
+  const t4 = await nudgeText();
+  check(await shown() === 1 && t4.includes('ブロックされています') && t4.includes('ブラウザーの設定で通知を許可してから') && !t4.includes('有効にしませんか'), 'Push案内：ブラウザーでブロックされた端末には、ブロックの文言（設定で許可してから）を出す');
+
+  // 手順5：有効にした端末（許可・購読・サーバー登録）では出ない
+  await setFlags({ perm: 'default' }); await page.reload(); await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered();
+  await page.click('#enable-push'); await waitBinding('登録済み'); await waitMessage('有効にしました');
+  await clearDay(); await load();
+  check(await hidden() === 0 && await stored() === null, 'Push案内：許可・購読・サーバー登録が済んだ端末では出ない（日付も記録しない）');
+  // サーバー側の登録だけが無い（許可・購読は端末にある）なら、また出る
+  sql.exec('DELETE FROM PushDevices'); await clearDay(); await load();
+  check(await shown() === 1 && (await nudgeText()).includes('有効にしませんか'), 'Push案内：端末の購読はあるがサーバーの登録が無いときは出る');
+  // 出さない条件：非対応・サイトで未設定・確認できない
+  await page.locator('#push-nudge-later').click();
+  await setFlags({ unsupported: true }); await clearDay(); await load();
+  check(await hidden() === 0 && await stored() === null, 'Push案内：ブラウザーがPushに対応していない端末では出ない');
+  await setFlags({ perm: 'default' });
+  await page.route('**/api/ui/push/config', route => route.fulfill({ status: 503, body: '' })); await clearDay(); await load();
+  check(await hidden() === 0 && await stored() === null, 'Push案内：サイトでPushが使えない（設定を読めない）ときは出さない');
+  await page.unroute('**/api/ui/push/config');
+  // 後片付け：サーバーの登録・端末の購読を元に戻す
+  sql.exec('DELETE FROM PushDevices'); sim.reg = false; sim.sub = null; await clearDay();
+  lap('Push案内（1日1回）');
+ }
+
  // ================= 14. 設定が無い・不正な環境：有効にできない（許可要求へ進まない） =================
  for (const [label, value] of [['VAPID公開鍵が未設定', ''], ['VAPID公開鍵が不正（P-256の点ではない）', 'AAAA']]) {
   await restart({ SEM_PUSH_VAPID_PUBLIC_KEY: value }); await page.reload(); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.waitForTimeout(400); m = sim.log.length; await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered();
