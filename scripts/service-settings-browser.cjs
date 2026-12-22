@@ -497,6 +497,18 @@ async function manualPushSection(c) {
  check(panelH2 === '任意通知のPush配信' && await orderOk(), '区画「任意通知のPush配信」がサイトの基本設定の直後に出る');
  check((await stateText()).includes('現在の状態：OFF') && await box().isDisabled() && !(await box().isChecked()), '行なしは「OFF」。閲覧（編集モード外）ではスイッチを操作できない');
  check((await page.locator('#manual-push-no-sender').textContent()) === NO_SENDER && (await page.locator('#admin-manual-push').textContent()).includes('送信中の数件は止まらない場合があります'), 'senderConfigured=false の合成ホストでは「送信設定（VAPID）が未設定のため、ONでも送られません。」を出す（OFFの注意書きも常に出る）');
+ // ---- 1b 送信の失敗：既存の画面の中（任意通知のPush配信の直後）。件数7種・記録なしの文言。宛先・本文は出さない ----
+ {
+  const ids = await page.evaluate(() => [...document.querySelectorAll('#app > section')].map(s => s.id));
+  const i = ids.indexOf('admin-manual-push');
+  check(i >= 0 && ids[i + 1] === 'admin-delivery-failures' && await page.locator('#admin-delivery-failures h2').textContent() === '送信の失敗', '区画「送信の失敗」が任意通知のPush配信の直後（既存の画面の中・新しいメニューなし）に出る');
+  await page.waitForSelector('#delivery-failures-counts');
+  const rows = await page.locator('#delivery-failures-counts tbody tr').count();
+  const sum = await page.locator('#delivery-failures-summary').textContent();
+  check(rows === 7 && sum === '失敗・期限切れの記録はありません。' && await page.locator('#delivery-failures-recent').count() === 0, '記録が無いときは7種類すべて0件・「記録はありません」・直近の表は出ない');
+  const secrets = await page.locator('#admin-delivery-failures').innerText();
+  check(!/@|SENTINEL|payload/i.test(secrets), '区画に宛先・本文らしき文字を出さない');
+ }
  const others = ['#admin-site-settings', '#admin-presets', '#admin-profile-questions', '#admin-site-theme', '#admin-system-themes', '#admin-users-moved'];
  check((await Promise.all(others.map(s => page.locator(s).count()))).every(n => n === 1), 'サイト設定・プリセット・追加設問・テーマ・ユーザーの他区画は変わらず出る');
  lap('Push配信：表示');
