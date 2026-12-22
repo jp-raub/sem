@@ -256,7 +256,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await page.waitForTimeout(800);
  const link = await page.evaluate(toks => ({ href: location.href, hash: location.hash, html: toks.some(t => document.documentElement.outerHTML.includes(t)), text: document.querySelector('#app').innerText.replace(/\s+/g, ' ').trim(), st: toks.some(t => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]).includes(t)), dialog: document.querySelector('#dialog').open }), allTokens);
  check(link.hash === '#/checkin' && !allTokens.some(t => link.href.includes(t)) && !link.html && !link.st && !link.dialog, '直接リンクはtokenをURL（replaceState）・DOM・storageへ残さず、モーダルも開かない');
- check(link.text === '受付担当者に提示してください。' && readPosts().length === nr && donePosts().length === nd, '直接リンクは「受付担当者に提示してください」だけを表示し、自動では読み取らない（POSTなし）');
+ check(link.text.startsWith('受付 受付担当者に提示してください。') && link.text.includes('自分のチェックインQR') && link.text.endsWith('イベント一覧へ') && readPosts().length === nr && donePosts().length === nd, '直接リンクは見出し・「受付担当者に提示してください」と案内・一覧への入口だけを表示し、自動では読み取らない（POSTなし）');
  await page.reload(); await page.waitForTimeout(500);
  check((await page.evaluate(() => location.hash)) === '#/checkin' && readPosts().length === nr, '再読み込みしても読み取らない（tokenは消えている）');
  check(!allTokens.some(t => logs.some(l => l.includes(t))), '直接リンクでもtokenをconsoleへ出さない');
