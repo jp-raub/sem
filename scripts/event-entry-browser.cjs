@@ -140,6 +140,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(b1.phaseId === det1.phaseId && /^[0-9a-f-]{36}$/.test(b1.operationId) && b1.slotIds.length === 2, 'phaseId（実効フェーズ）・operationId（GUID）・slotIds を送る');
  const res1 = await resultText();
  check(res1.includes('処理結果') && res1.includes('A / Vo：登録完了') && res1.includes('B / Gt：登録完了') && res1.includes('設問への回答を保存しました') && !res1.includes('コメントを投稿しました'), '行別の結果と回答の保存を表示（コメントは投稿していない）');
+ check(await page.evaluate(() => document.activeElement?.matches('#entry-panel .result') === true), '登録の送信後、キーボードの位置は処理結果へ移る（登録欄の描き直しで失われない）');
  check(mine(e1.E) === 2 && answerRows(e1.E).length === 2 && commentRows(e1.E).length === 0, 'DB：2枠が本人へ・回答保存・コメントなし');
  await page.waitForFunction(() => document.querySelector('.quota strong')?.textContent.trim().startsWith('2'));
  check(await page.locator('.quota strong').textContent().then(t => t.replace(/\s+/g, '') === '2/2') && await cell(s1.m['A/Vo']).count() === 0 && await page.locator('.cell.mine').count() >= 2, '成功後に詳細を再読込（曲数 2/2・自分の枠が表示）');
