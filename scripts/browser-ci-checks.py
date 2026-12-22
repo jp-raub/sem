@@ -105,7 +105,12 @@ class BrowserCiChecks(unittest.TestCase):
         stages = self.job_main.split('      - name: ')[1:6]
         self.assertEqual(len(stages), 5)
         for stage in stages:
-            self.assertRegex(stage, r'\n        timeout-minutes: [12]\n')
+            if 'dotnet publish' in stage:
+                # ビルドは scripts/ci-build-diag.sh（自前の上限270秒＋負荷の記録）経由。step上限(5分)はその上限より長くする。
+                self.assertRegex(stage, r'\n        timeout-minutes: 5\n')
+                self.assertIn('run: scripts/ci-build-diag.sh dotnet publish ', stage)
+            else:
+                self.assertRegex(stage, r'\n        timeout-minutes: [12]\n')
         self.assertIn('--fetch-retries=1 --fetch-timeout=30000', self.job)
         self.assertIn('--connect-timeout 1 --max-time 2', self.job)
         self.assertIn('exit 1', self.job_main)
@@ -117,6 +122,18 @@ class BrowserCiChecks(unittest.TestCase):
             self.assertIn('fetch-depth: 2', job)
             self.assertIn('dotnet publish src/Sem.Web -c Release -o /tmp/sem', job)
         self.assertNotIn('download-artifact', self.job)
+
+    def test_build_steps_record_why_when_slow(self):
+        # 2026-12-22 main 2345c7a：同じコミットのビルドが他ジョブで32〜43秒のところ、1ジョブだけ2分で打ち切られ、原因の記録が残らなかった。
+        # 打ち切りの前に自分で止めて負荷を残すラッパー経由にし、step上限はラッパーの上限より長くする。
+        script = (WORKFLOW.parents[2] / 'scripts' / 'ci-build-diag.sh').read_text(encoding='utf-8')
+        self.assertIn('CI_BUILD_LIMIT_SECONDS:-270', script)
+        self.assertIn('/proc/loadavg', script)
+        for job in self.jobs:
+            for stage in job.split('      - name: ')[1:]:
+                if 'dotnet publish src/Sem.Web' in stage or 'dotnet publish tests/Sem.Authentication.Fixture' in stage:
+                    self.assertIn('run: scripts/ci-build-diag.sh dotnet publish ', stage)
+                    self.assertRegex(stage, r'\n        timeout-minutes: 5\n')
 
     def test_split_jobs_cover_all_focused_stages(self):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
