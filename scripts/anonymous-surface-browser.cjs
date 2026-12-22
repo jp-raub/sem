@@ -22,6 +22,12 @@ async function body({ base, check, database, errors }) {
  }
  if (leaks.length) console.error('  公開面の不一致: ' + leaks.join(' / '));
  check(leaks.length === 0, '設定・配置ファイル・DB・鍵・ソース・診断口・テスト用口・パス移動が、未ログインで内容を返さない（' + sensitive.length + '件）');
+ // 固定mockの設計メモ（wwwroot の *.md）は配らない（ファイルは残る）。大文字小文字・末尾の細工でも出ない。
+ const memos = ['/README.md', '/README.ja.md', '/PAGES.md', '/PAGES.ja.md', '/REVISION.md', '/EVENT-RULES.ja.md', '/event-rules.ja.md', '/README.MD', '/PAGES.ja.md?x=1', '/PAGES.ja.md/', '/assets/../README.md'];
+ const served = [];
+ for (const p of memos) { const r = await get(p); if (r.status === 200 && !looksLikeApp(r.text) && r.text.trim() !== '') served.push(p + ' → ' + r.status); }
+ check(served.length === 0, 'wwwroot の設計メモ（*.md）を配信しない: ' + served.join(', '));
+ check((await get('/README.md')).status === 404, '設計メモ（*.md）は404');
  // 公開してよい口：内容に内部情報が無いこと
  const pub = {};
  for (const p of ['/', '/index.html', '/health/live', '/health/ready', '/api/version', '/api/auth/session', '/api/auth/csrf', '/push-worker', '/assets/event-view.js', '/assets/authentication.js']) pub[p] = await get(p);
