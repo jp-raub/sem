@@ -2142,6 +2142,10 @@ _dl=web/'Runtime/Delivery'
 _names=('IPushSender.cs','PushVapid.cs','HttpPushSender.cs','ManualPushPlanner.cs','NotificationWorker.cs','NotificationWorker.Content.cs','NotificationWorker.Scheduled.cs','NotificationWorker.Start.cs','PushDeliveryServiceCollectionExtensions.cs')
 _c={n:_strip(_dl/n) for n in _names}
 _all=''.join(_c.values())
+# 周期の失敗・回復の固定語1行（NoteCycle。例外・SQL・宛先・値は出さない）だけは標準エラーへの出力を許す。それ以外の Console. は従来どおり禁止。
+_notice_lines=('Console.Error.WriteLine(suppressedFailures > 0 ? FailureNotice + " repeated=" + (suppressedFailures + 1) : FailureNotice);','Console.Error.WriteLine(RecoveredNotice);')
+assert all(_c['NotificationWorker.cs'].count(l)==1 for l in _notice_lines) and 'const string FailureNotice = "SEM_NOTIFICATION_WORKER_FAILED", RecoveredNotice = "SEM_NOTIFICATION_WORKER_RECOVERED"' in _c['NotificationWorker.cs'].replace('public ','')
+for _l in _notice_lines: _all=_all.replace(_l,'')
 assert all(w not in _all for w in ('ILogger','ILoggerFactory','Console.','Debug.Write','Trace.Write','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','Task.Delay','Environment.GetEnvironmentVariable','TimeProvider.System','migrationBuilder'))  # ログ・出力なし／時刻はTimeProviderだけ／設定はIConfiguration経由
 assert 'TimeProvider clock' in _c['NotificationWorker.cs'] and 'clock.GetUtcNow()' in _c['NotificationWorker.cs'] and 'new PeriodicTimer(TimeSpan.FromSeconds(Period), clock)' in _c['NotificationWorker.cs'] and 'TimeProvider clock' in _c['HttpPushSender.cs'] and 'clock.GetUtcNow()' in _c['HttpPushSender.cs']
 _http=_c['HttpPushSender.cs']

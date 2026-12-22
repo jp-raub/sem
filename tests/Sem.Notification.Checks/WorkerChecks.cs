@@ -23,6 +23,7 @@ static class WorkerChecks
         await ConcurrencyAsync();
         await LeakAsync();
         await LifecycleAsync();
+        await FailureNoticeAsync();
     }
 
     static async Task<int> Count<T>(Env e) where T : class => await e.Db(d => d.Set<T>().CountAsync());
@@ -495,5 +496,43 @@ static class WorkerChecks
         await worker.StopAsync(CancellationToken.None);
         Check(sw.Elapsed < TimeSpan.FromSeconds(5) && NotificationWorker.Period == 30 && NotificationWorker.ClaimMax == 50 && NotificationWorker.SendConcurrency == 20 && NotificationWorker.MaxAttempts == 5, "起動・停止できる。周期30秒・claim50・送信20並列・試行5回");
         Check(NotificationWorker.BackoffSeconds.SequenceEqual([60, 300, 900, 3600]), "バックオフは1・5・15・60分");
+    }
+
+    // ---- 周期の失敗の記録：固定語の1行だけ。続いても大量に出さず、回復したら1行 ----
+    static async Task FailureNoticeAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var w = e.NewWorker();
+        var original = Console.Error; var capture = new StringWriter(); Console.SetError(capture);
+        try
+        {
+            string[] Lines() => capture.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToArray();
+            w.NoteCycle(failed: false);
+            Check(Lines().Length == 0, "成功だけの間は何も出さない");
+            w.NoteCycle(failed: true);
+            Check(Lines().SequenceEqual([NotificationWorker.FailureNotice]), "失敗の初回はすぐ固定語の1行だけ出す");
+            for (var i = 0; i < 50; i++) { e.Clock.Advance(TimeSpan.FromSeconds(10)); w.NoteCycle(failed: true); } // 約8分、同じ失敗が続く
+            Check(Lines().Length == 1, "同じ失敗が続く間（10分未満）は追加で出さない");
+            e.Clock.Advance(TimeSpan.FromSeconds(NotificationWorker.FailureNoticeIntervalSeconds)); w.NoteCycle(failed: true);
+            Check(Lines().Length == 2 && Lines()[1] == NotificationWorker.FailureNotice + " repeated=51", "10分たつと、その間の回数つきで1行だけ出す（間引いた回数を残す）");
+            for (var i = 0; i < 100; i++) { e.Clock.Advance(TimeSpan.FromSeconds(30)); w.NoteCycle(failed: true); }
+            Check(Lines().Length <= 2 + 100 * 30 / NotificationWorker.FailureNoticeIntervalSeconds + 1, "長く失敗が続いても行数は10分に1行までで抑える");
+            var before = Lines().Length;
+            w.NoteCycle(failed: false); w.NoteCycle(failed: false);
+            Check(Lines().Length == before + 1 && Lines()[^1] == NotificationWorker.RecoveredNotice, "回復したら1行だけ出し、成功が続いても出さない");
+            w.NoteCycle(failed: true);
+            Check(Lines()[^1] == NotificationWorker.FailureNotice, "回復後の次の失敗は、またすぐ出す");
+            var all = capture.ToString();
+            Check(all.All(c => c < 128) && !all.Contains("Exception") && !all.Contains("SQL") && !all.Contains("@"), "出力は固定語だけ（例外名・SQL・宛先・本文を含まない）");
+        }
+        finally { Console.SetError(original); }
+
+        // 実際の失敗（DBが使えない周期）でも例外は呼び出し側へ出て、周期ごとにやり直せる。
+        var (e2, _, w2) = await One(); await using var _2 = e2;
+        await e2.Sql("ALTER TABLE \"ManualNotificationPushDeliveries\" RENAME TO \"Moved\"");
+        var threw = false; try { await w2.RunOnceAsync(CancellationToken.None); } catch { threw = true; }
+        await e2.Sql("ALTER TABLE \"Moved\" RENAME TO \"ManualNotificationPushDeliveries\"");
+        await w2.RunOnceAsync(CancellationToken.None);
+        Check(threw && e2.Sender.Count == 1 && (await e2.OnlyDelivery()).State == "Accepted", "表が一時的に使えない周期は失敗し、直った次の周期で続きから送る（欠落しない）");
     }
 }
