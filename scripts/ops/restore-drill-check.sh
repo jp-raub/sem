@@ -9,13 +9,17 @@ mkdir -p "$t/bk/auto-20260101T000000000" "$t/tmp" "$t/bin"; echo '{}' >"$t/bk/au
 cat >"$t/bin/docker" <<'DK'
 #!/usr/bin/env bash
 [ "$1" = run ] || exit 1
-w=""; root=0; args=("$@")
+w=""; sv=""; root=0; args=("$@")
 for ((i=0;i<${#args[@]};i++)); do
   [ "${args[i]}" = --user ] && [ "${args[i+1]}" = root ] && root=1
-  [ "${args[i]}" = -v ] && case "${args[i+1]}" in *:/w) w=${args[i+1]%:/w} ;; esac
+  [ "${args[i]}" = -v ] && case "${args[i+1]}" in *:/w) w=${args[i+1]%:/w} ;; *:/src:ro) sv=${args[i+1]%:/src:ro} ;; esac
 done
 if [ "$root" = 1 ]; then
   case "${args[*]}" in
+    *"/src"*) # 置き場を :ro で読む呼び出し：コンテナ内のパスを実パスへ読み替えて実行する（-c の次が本文、その次が $0）
+      for ((i=0;i<${#args[@]};i++)); do [ "${args[i]}" = -c ] && { body=${args[i+1]}; arg0=${args[i+2]:-}; break; }; done
+      body=${body//\/src/$sv}; body=${body//\/w\//$w/}
+      /bin/sh -c "$body" "$arg0"; exit $? ;;
     *"rm -rf"*) chmod -R u+rwx "$w"; rm -rf "$w/data" "$w/pre" "$w/backup"; echo cleanup >>"$FAKE_LOG" ;;
     *) chmod -R a-w "$w/data" "$w/pre" "$w/backup"; chmod 500 "$w/data" "$w/pre" "$w/backup"; echo prepare >>"$FAKE_LOG" ;;
   esac

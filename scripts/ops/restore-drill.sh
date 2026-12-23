@@ -45,7 +45,7 @@ if [ -z "$image" ] || [ -z "$src" ]; then
     echo "稼働中の SEM コンテナを1つに特定できません（${#found[@]}件）。--image と --backup-dir を渡してください" >&2
   fi
 fi
-[ -n "$image" ] && [ -d "$src" ] || { echo "引数が足りません（--image と存在する --backup-dir が必要。/backup が mount されていない場合は日次バックアップが未設定です）" >&2; exit 2; }
+[ -n "$image" ] && [ -n "$src" ] || { echo "引数が足りません（--image と --backup-dir が必要。/backup が mount されていない場合は日次バックアップが未設定です）" >&2; exit 2; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sem-restore-drill.XXXXXX") || exit 2
 chmod 700 "$work"
@@ -83,22 +83,25 @@ fail=0
 step() { echo "== $*"; }
 
 # 1. 対象のバックアップを選び、読み取りだけで作業領域へコピーする。
+# 置き場の各バックアップは app（UID 1654）の 0700 で作られるため、sudo なしの実行者は中の verified.json を読めない
+# （「見つからない」と誤って見える）。そこで、置き場は読み取り専用（:ro）で mount した同じイメージの root コンテナで読む。
+# 置き場には何も書かない（:ro）。コンテナは作業領域と置き場以外に触れない。
+srcrun() { "$docker" run --rm --user root --entrypoint /bin/sh -v "$src:/src:ro" -v "$work:/w" "$image" -c "$@"; }
 if [ -z "$name" ]; then
-  # 置き場にはコンテナを接続しない（読み取りだけ）。自動・手動のうち verified.json がある最新の1件を名前の並びで選ぶ
-  # （auto-日付-時刻… と manual-時刻… を時刻で比べる）。今のイメージで戻せるか（migration の一致）は、隔離した配置での --check が判定する。
-  name=$(for d in "$src"/auto-* "$src"/manual-*; do
+  # 自動・手動のうち verified.json がある最新の1件を、名前の時刻（auto-日付-時刻… と manual-時刻…）で選ぶ。
+  # 今のイメージで戻せるか（migration の一致）は、隔離した配置での --check が判定する。
+  name=$(srcrun 'for d in /src/auto-* /src/manual-*; do
     [ -f "$d/verified.json" ] || continue
-    b=$(basename "$d"); t=$(printf '%s' "$b" | grep -oE '[0-9]{8}T[0-9]{9}' | tail -n 1)
-    [ -n "$t" ] && printf '%s %s\n' "$t" "$b"
-  done | sort | tail -n 1 | cut -d' ' -f2)
-  [ -n "$name" ] || { echo "検証済み（verified.json あり）の自動・手動バックアップが見つかりません" >&2; exit 1; }
+    b=$(basename "$d"); t=$(printf "%s" "$b" | grep -oE "[0-9]{8}T[0-9]{9}" | tail -n 1)
+    [ -n "$t" ] && printf "%s %s\n" "$t" "$b"
+  done | sort | tail -n 1 | cut -d" " -f2') || { echo "バックアップの置き場を読めませんでした（docker を使えない・置き場が mount できない）。--name を省いた選択に失敗: $src" >&2; exit 1; }
+  [ -n "$name" ] || { echo "検証済み（verified.json あり）の自動・手動バックアップが見つかりません（root コンテナで置き場を読んだ結果。置き場: $src）" >&2; exit 1; }
 fi
 case "$name" in */*|*..*|"") echo "バックアップ名が不正です" >&2; exit 2 ;; esac
-[ -d "$src/$name" ] || { echo "バックアップが見つかりません: $name" >&2; exit 2; }
+srcrun '[ -d "/src/$0" ]' "$name" || { echo "バックアップが見つかりません: $name" >&2; exit 2; }
 step "コピー（読み取りだけ）: $name"
-cp -a "$src/$name" "$work/backup/$name" || { echo "コピーに失敗しました" >&2; exit 1; }
-# コピーは実行者の権限で行い、そのあと root コンテナで app の所有・0700 にする（先に所有を変えると実行者が書けなくなる）。
-
+srcrun 'cp -a "/src/$0" "/w/backup/$0"' "$name" || { echo "コピーに失敗しました" >&2; exit 1; }
+# コピーは root コンテナで行ったため、続けて app の所有・0700 にする。
 prepare || exit 1
 # 2. 隔離した空の配置を作る（合成の空DB＋新しい鍵。復元の前に「今のDB」が要るため）。
 step "init-storage（隔離した空の配置。公開版ではない）"
