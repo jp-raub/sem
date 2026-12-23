@@ -31,7 +31,7 @@ SMTPの設定は管理画面（`#/admin/mail`、初回設定では③）だけ�
 `SEM_MAIL_*` は使われません（PR-4以降は読まれません。起動時に固定語 `SEM_MAIL_ENV_RETIRED` が1行出るだけ。以前の版では管理画面の設定が有効なとき `SEM_MAIL_ENV_IGNORED`）。残っていても、起動も送信も止まりません（`tests/Sem.MailSettings.Checks` で、存在しないパスワードファイルを指す `SEM_MAIL_*` が残った状態でも、DBの有効設定で送信が成功することを確認）。ただし、紛らわしいので削除します。
 
 1. 事前確認：`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/mail-env-check.sh | bash`（`OK ... 環境変数 SEM_MAIL_* は読まれていません…` または `OK ... DBの設定で動作中（…削除してよい状態）` が出ること。`NG ... 環境変数で動作中` なら削除してはいけない）。
-2. 配置（Composeファイル・`.env`）から `SEM_MAIL_*` の行をすべて削除し、パスワードファイルのマウント指定（`volumes:` の該当行）と、ファイル本体（NAS上）を削除する。
-3. アプリを再作成する（更新役が管理するCompose配置の場合は、設定ファイルを直したあと、通常の手順でコンテナを作り直す）。
+2. 削除対象の確認（何も変更しない。値は表示しない）：`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/remove-mail-env.sh | sudo bash`。更新役の固定設定（`/etc/sem-cd/config.json`）が指す設定ファイルの `SEM_MAIL_*` の項目名と、パスワードファイルの場所（コンテナ内・ホスト側）が出る。
+3. 削除と作り直し：`curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/remove-mail-env.sh | sudo bash -s -- --apply`。更新の最中なら中止／更新役を一時停止／設定を退避（権限・所有者を保つ）／`SEM_MAIL_*` の項目だけを削除／更新役と同じ引数（image.override・`--no-deps`）でSEMのコンテナだけを作り直す／準備完了と変数の消滅を確認／失敗したら退避した設定へ戻す。`/secrets` のマウントは外さない（ほかの秘密ファイルが入っている可能性）。パスワードファイル本体はこの手順では消さない（別の手順で、参照が無いことを確かめてから削除する）。元へ戻す：同じURLに `--restore`。実機（NAS）での実行は未実施。
 4. 確認：アプリを再作成したあと、もう一度 `mail-env-check.sh` を実行し、固定語が `SEM_MAIL_ENV_RETIRED`（#537より前の版では `SEM_MAIL_ENV_IGNORED`）から、何も出ない状態（`??` の案内。起動ログに固定語が無いだけで異常ではない）に変わること。管理画面（`#/admin/mail`）は引き続き「設定されています」のまま。（画面の「環境変数の設定が残っています」の警告は T31 段2（#538）で廃止した。#538より前の版では、削除後に消える。）
 5. もし送信に問題が出たら、管理画面でDBの設定を確認する（環境変数へ戻す必要はない）。
