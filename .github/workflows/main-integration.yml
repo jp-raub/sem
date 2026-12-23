@@ -61,6 +61,7 @@ jobs:
           python3 scripts/cd/updater_checks.py
           python3 scripts/cd/observe_checks.py
           python3 scripts/ops/nas_readonly_check_checks.py
+          bash scripts/ops/restore-drill-check.sh
           python3 scripts/ops/upgrade_sem_cd_checks.py
           python3 scripts/ops/remove_mail_env_checks.py
           dotnet publish src/Sem.Web -c Release -o /tmp/sem -p:SemCommit="$GITHUB_SHA" -p:SemPublicationRun="$GITHUB_RUN_ID" -p:SemPublicationAttempt="$GITHUB_RUN_ATTEMPT"
