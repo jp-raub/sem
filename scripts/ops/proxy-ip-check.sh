@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # 実プロキシが、接続元IPを付けてSEMへ転送しているか（V8の縮めた確認）を、読み取りだけで確かめる補助。
 # 何も変更しない：設定・コンテナ・データへは書かない。パケットは「受け取って、ヘッダー名を数えるだけ」で、保存も表示もしない
-#   （数えるのは行頭の X-Forwarded-For／X-Forwarded-Proto／GET /health/ready だけ。値・Cookie・本文は、どこにも残さない）。
+#   （数えるのはパケットごとの有無だけ。値・Cookie・本文は、どこにも残さない）。
 # 秘密値・IPアドレスは出さない：信頼プロキシの設定は件数と、含まれるか否かだけ。
 #
 # 使い方（SEMを動かしているNASのホストで。パケットの観察に root（または sudo）と tcpdump が要る）:
 #   curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/proxy-ip-check.sh | sudo bash -s -- --url https://（公開URL）
 #   コンテナ名が分かる場合: ... --container <コンテナ名>　観察の秒数: ... --seconds 12（既定12）
 #
-# 公開URLへ GET /health/ready を3回だけ送る（認証なし・何も変わらない）。その3回が、プロキシ経由でコンテナへ届く様子だけを見る。
-# 終了コード: 0＝NG なし／1＝NG あり／2＝前提の誤り。「??」「--」は情報で、NG ではない。
+# 公開URLへ GET /health/ready を3回だけ送る（認証なし・何も変わらない。目印の問い合わせ文字列を付ける）。その3回が、プロキシ経由でコンテナへ届く様子だけを見る。
+# 終了コード: 0＝合格／1＝NG あり／2＝前提の誤り／3＝判定できず（合格ではない）。「??」「--」は情報で、NG ではない。
 set -uo pipefail
 
 docker=${CHECK_DOCKER:-docker}
@@ -32,6 +32,7 @@ command -v "$docker" >/dev/null 2>&1 || { echo "NG  docker が見つかりませ
 command -v python3 >/dev/null 2>&1 || { echo "NG  python3 が見つかりません"; exit 2; }
 
 ng=0
+unresolved=0
 ok() { printf 'OK  %s\n' "$1"; }
 bad() { printf 'NG  %s\n' "$1"; ng=1; }
 info() { printf -- '--  %s\n' "$1"; }
@@ -97,9 +98,9 @@ if [ "$(id -u)" = 0 ]; then as=""
 elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then as="sudo -n"
 else as="none"; fi
 if [ "$as" = none ]; then
-  unk "root か、パスワード不要の sudo が必要です（sudo を付けて、同じ1行をもう一度実行してください）"
+  unresolved=1; unk "root か、パスワード不要の sudo が必要です（sudo を付けて、同じ1行をもう一度実行してください）"
 elif ! command -v "$tcpdump" >/dev/null 2>&1; then
-  unk "tcpdump が見つかりません。パケットの観察はできません（このNASには入っていない可能性。別の方法の相談が必要です）"
+  unresolved=1; unk "tcpdump が見つかりません。パケットの観察はできません（このNASには入っていない可能性。別の方法の相談が必要です）"
 else
   [ -n "$cip" ] || info "コンテナのアドレスを読めませんでした。ポート指定なしで観察します"
   ports=$("$docker" port "$name" 2>/dev/null | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' | sort -u | tr '\n' ' ')
@@ -112,25 +113,38 @@ else
   fi
   out=$(mktemp) || exit 2
   trap 'rm -f "$out"' EXIT
-  # 先頭700バイトだけを受け取り、行頭の3種類の語だけを残す（Cookie・本文・値は、パイプの中で捨てる）。
-  ( $as timeout "$seconds" "$tcpdump" -l -nn -A -s 700 -i any "$filter" 2>/dev/null \
-      | grep -aioE '^(x-forwarded-for|x-forwarded-proto|get /health/ready)' | tr 'A-Z' 'a-z' > "$out" ) &
+  nonce=${CHECK_NONCE:-sem$RANDOM$RANDOM$RANDOM}
+  # 先頭700バイトだけを受け取り、パケットごとに「HTTPか／X-Forwarded-For／Proto／この確認の目印を含むか」の有無だけを数える。
+  # Cookie・本文・ヘッダーの値は、パイプの中で捨てる（残るのは件数の1行だけ）。
+  ( $as timeout "$seconds" "$tcpdump" -l -nn -A -s 700 -i any "$filter" 2>/dev/null | awk -v n="proxy-ip-check=$nonce" '
+      function flush() { if (!pk) return; t++; if (h) H++; if (x) X++; if (p) P++; if (m) { M++; if (x) MX++; if (p) MP++ } }
+      /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\./ { flush(); pk = 1; h = x = p = m = 0 }
+      { l = tolower($0); if (index(l, " http/1.") || index(l, "http: ")) h = 1
+        if (index(l, "x-forwarded-for:")) x = 1; if (index(l, "x-forwarded-proto:")) p = 1; if (index($0, n)) m = 1 }
+      END { flush(); print t + 0, H + 0, X + 0, P + 0, M + 0, MX + 0, MP + 0 }' > "$out" ) &
   cap=$!
   sleep 3
-  for i in 1 2 3; do "$curlbin" -s -m 8 -o /dev/null "$url/health/ready" 2>/dev/null; sleep 1; done
+  for i in 1 2 3; do "$curlbin" -s -m 8 -o /dev/null "$url/health/ready?proxy-ip-check=$nonce" 2>/dev/null; sleep 1; done
   wait "$cap" 2>/dev/null
-  seen=$(grep -c '^get /health/ready' "$out"); xff=$(grep -c '^x-forwarded-for' "$out"); xfp=$(grep -c '^x-forwarded-proto' "$out")
-  info "観察できた確認リクエスト：${seen}件／X-Forwarded-For：${xff}件／X-Forwarded-Proto：${xfp}件"
-  if [ "$seen" -eq 0 ]; then
-    unk "確認リクエストがコンテナ側で観察できませんでした（暗号化されたままの経路・別ホストのプロキシ・観察の取りこぼし）。合否は決められません"
+  read -r t h x p m mx mp < "$out" 2>/dev/null
+  t=${t:-0}; h=${h:-0}; x=${x:-0}; p=${p:-0}; m=${m:-0}; mx=${mx:-0}; mp=${mp:-0}
+  info "観察したパケット：全体${t}件／HTTPと読めたもの${h}件／X-Forwarded-Forを含むもの${x}件（うちこの確認のもの${mx}件）／X-Forwarded-Protoを含むもの${p}件（うちこの確認のもの${mp}件）／この確認のリクエスト${m}件"
+  info "  （同じ通信が複数のネットワーク面で重複して数えられることがあります。件数は目安です）"
+  if [ "$m" -ge 1 ]; then
+    [ "$mx" -ge 1 ] && ok "この確認のリクエストに、プロキシは X-Forwarded-For（接続元IP）を付けています" \
+      || bad "この確認のリクエストに X-Forwarded-For がありません（全員が同じ接続元に見え、回数制限が全員で共有されます）"
+    [ "$mp" -ge 1 ] && ok "この確認のリクエストに、プロキシは X-Forwarded-Proto（https）を付けています" \
+      || info "この確認のリクエストに X-Forwarded-Proto がありませんでした（ログインが動いているなら、別の方法で付いている可能性）"
   else
-    [ "$xff" -ge 1 ] && ok "プロキシは X-Forwarded-For（接続元IP）を付けて転送しています" \
-      || bad "プロキシが X-Forwarded-For を付けていません（全員が同じ接続元に見え、回数制限が全員で共有されます）"
-    [ "$xfp" -ge 1 ] && ok "プロキシは X-Forwarded-Proto（https）を付けて転送しています" \
-      || info "X-Forwarded-Proto が観察できませんでした（ログインが動いているなら、別の方法で付いている可能性）"
+    unresolved=1
+    if [ "$t" -eq 0 ]; then unk "パケットが1件も観察できませんでした（観察の対象が合っていない。別のネットワーク面・ホストのプロキシの可能性）"
+    elif [ "$h" -eq 0 ]; then unk "パケットは観察できましたが、HTTPとして読めません（プロキシとコンテナの間が暗号化されている可能性）"
+    else unk "HTTPは読めましたが、この確認のリクエストは見えませんでした（別のコンテナ・別の経路へ届いている、または間にキャッシュがある可能性）。X-Forwarded-For が付いた別の通信（${x}件）があっても、この確認の結果とは言えません"; fi
+    info "合否は決められません。上の件数を、そのまま貼って連絡してください"
   fi
 fi
 
 echo
-[ "$ng" = 0 ] && echo "== 結果: NGなし" || echo "== 結果: NGあり"
-exit "$ng"
+if [ "$ng" != 0 ]; then echo "== 結果: NGあり"; exit 1
+elif [ "$unresolved" != 0 ]; then echo "== 結果: 判定できず（合格ではありません。上の「??」を見てください）"; exit 3
+else echo "== 結果: 合格（NGなし）"; exit 0; fi
