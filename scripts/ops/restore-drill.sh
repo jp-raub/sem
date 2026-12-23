@@ -69,8 +69,15 @@ SEM_AUTH_BACKUP_DIRECTORY=/pre
 SEM_BACKUP_DIRECTORY=/backup
 ENV
 chmod 600 "$envfile"
-# app（UID 1654）が書けるようにする（イメージ内の app の UID。違う場合は --user で変えるのではなくイメージの設定に従う）。
-chown -R 1654:1654 "$work/data" "$work/pre" "$work/backup" 2>/dev/null || chmod -R a+rwX "$work/data" "$work/pre" "$work/backup"
+# 作業用ディレクトリを app（UID 1654）の所有・0700 にする。sudo なしの実行者は chown できず、umask や ACL（Synology など）で
+# 作成時の権限も実行環境で変わるため、同じイメージの root で所有者と権限を明示する（アプリの「他者が書ける保存先は拒否」は緩めない。
+# 以前の chmod a+rwX の代替は 0777 になり unsafe-permissions で失敗した）。作業領域の中だけを対象にする。
+prepare() {
+  "$docker" run --rm --user root --entrypoint /bin/sh -v "$work:/w" "$image" -c \
+    'chown -R 1654:1654 /w/data /w/pre /w/backup && chmod 700 /w/data /w/data/keys /w/pre /w/backup && find /w/backup -type d -exec chmod u+rwx,go-w {} + && find /w/backup -type f -exec chmod u+rw,go-w {} +' \
+    || { echo "作業領域の権限の準備に失敗しました" >&2; return 1; }
+}
+prepare || exit 1
 
 op() { "$docker" run --rm --user app -v "$work/data:/data" -v "$work/pre:/pre" -v "$work/backup:/backup" --env-file "$envfile" "$image" --host-operator "$@"; }
 
@@ -96,7 +103,7 @@ case "$name" in */*|*..*|"") echo "バックアップ名が不正です" >&2; ex
 [ -d "$src/$name" ] || { echo "バックアップが見つかりません: $name" >&2; exit 2; }
 step "コピー（読み取りだけ）: $name"
 cp -a "$src/$name" "$work/backup/$name" || { echo "コピーに失敗しました" >&2; exit 1; }
-chown -R 1654:1654 "$work/backup" 2>/dev/null || chmod -R a+rwX "$work/backup"
+prepare || exit 1
 
 # 3. 一覧・検査・復元（すべて隔離した配置の中）。
 step "restore-backup --list"; op restore-backup --list || fail=1
