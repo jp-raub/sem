@@ -9,7 +9,7 @@
 # 元へ戻す（直前の --apply で退避した設定へ戻して作り直す）:
 #   curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/remove-mail-env.sh | sudo bash -s -- --restore
 #
-# 動き（--apply）：更新の最中なら中止／更新役を一時停止（元から停止中なら停止のまま）／設定ファイルを退避（権限・所有者を保つ）／
+# 動き（--apply）：更新の最中なら終わるまで待つ（上限40分。--wait <分>。上限で何も変えずに終了）／更新役を一時停止（元から停止中なら停止のまま）／設定ファイルを退避（権限・所有者を保つ）／
 # 各設定ファイルの SEM_MAIL_ の項目だけを消す（環境変数の項目。ほかは触れない）／compose の構文を確かめる／更新役と同じ引数でSEMのコンテナだけを作り直す／
 # 準備完了と「変数が消えたこと」を確かめる。失敗したら退避した設定へ戻して作り直す。パスワードファイル本体・/secrets のマウント・データには触れない。
 set -uo pipefail
@@ -19,6 +19,9 @@ SEMCD=${CHECK_SEMCD:-/usr/local/sbin/sem-cd}
 DOCKER=${CHECK_DOCKER:-docker}
 CURL=${CHECK_CURL:-curl}
 READY_TRIES=${CHECK_READY_TRIES:-60}
+WAIT_MINUTES=40        # 更新の最中なら、終わるまで待つ上限（分）。--wait <分> で変える。0なら待たずに中止
+WAIT_SLEEP=${CHECK_WAIT_SLEEP:-15}
+SLEEPER=${CHECK_SLEEPER:-sleep}
 
 die() { echo "中止: $*" >&2; exit 1; }
 [ "${CHECK_UID:-$(id -u)}" = 0 ] || die "root が必要です（sudo を付けて実行してください）"
@@ -30,6 +33,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --apply) mode=apply; shift ;;
     --restore) mode=restore; shift ;;
+    --wait) WAIT_MINUTES=${2:-}; printf '%s' "$WAIT_MINUTES" | grep -qE '^[0-9]+$' || die "--wait は分（整数）です"; shift 2 ;;
     *) die "不明な引数: $1" ;;
   esac
 done
@@ -152,10 +156,36 @@ if [ "$mode" = check ]; then
 fi
 
 # ---- 変更する（--apply／--restore）。共通：更新の最中なら中止、更新役を一時停止して、終わったら元の状態へ。
-st=$("$SEMCD" status 2>/dev/null) || die "sem-cd status を読めません"
-field() { printf '%s\n' "$st" | grep -m1 "\"$1\"" | sed 's/.*: *//; s/,$//; s/"//g'; }
-phase=$(field phase); paused=$(field paused)
-case "$phase" in stopping|backup|activating|health|migrating|pulling) die "更新の最中です（phase=$phase）。終わってからやり直してください" ;; esac
+# 更新の最中かどうか。status の in_progress（更新役がロックを持っている間だけ true）で判断する。
+# 段階名（phase）だけでは判断しない：更新役が止まったあと phase が古いまま残ることがあるため。
+read_status() {
+  st=$("$SEMCD" status 2>/dev/null) || die "sem-cd status を読めません"
+  # 最上位の項目だけを読む（last_update／timings の中にも "phase" があるため、行の検索では取り違える）。
+  printf '%s' "$st" | python3 -I -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)' 2>/dev/null || die "sem-cd status の出力をJSONとして読めません"
+  field() { printf '%s' "$st" | python3 -I -c 'import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+k=sys.argv[1]
+if not isinstance(d,dict) or k not in d: sys.exit(0)
+v=d[k]
+print(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))' "$1" ; }
+  phase=$(field phase); paused=$(field paused); inprog=$(field in_progress)
+}
+read_status
+waited=0; limit=$((WAIT_MINUTES * 60))
+while [ "$inprog" = true ]; do
+  if [ "$waited" -ge "$limit" ]; then
+    die "更新が${WAIT_MINUTES}分たっても終わりません（phase=$phase）。何も変更していません。あとでやり直してください"
+  fi
+  echo "更新の最中です（phase=$phase）。終わるまで待ちます（$((waited / 60))分経過／上限${WAIT_MINUTES}分）"
+  "$SLEEPER" "$WAIT_SLEEP"; waited=$((waited + WAIT_SLEEP)); read_status
+done
+[ "$waited" -eq 0 ] || echo "更新が終わりました（phase=$phase）。続けます"
+case "$phase" in
+  stopping|backup|activating|health|migrating)
+    die "更新役は動いていませんが、更新の途中（phase=$phase）で止まった状態が残っています。アプリが止まっている可能性があるため、何も変更しません（sem-cd status と docker ps を確認してください）" ;;
+  pulling) echo "注意: phase=pulling が残っていますが更新役は動いていません（取得の途中で止まった古い表示。アプリは止まっていません）。続けます" ;;
+esac
 echo "開始前: phase=$phase paused=$paused"
 [ "$paused" = true ] || "$SEMCD" pause >/dev/null || die "更新役の一時停止に失敗しました（更新が動いている可能性。あとでやり直してください）"
 finish() { if [ "$paused" != true ]; then "$SEMCD" resume >/dev/null || echo "注意: 更新役の再開に失敗しました。手で: sudo sem-cd resume"; fi; }

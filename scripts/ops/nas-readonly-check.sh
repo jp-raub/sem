@@ -130,7 +130,14 @@ else
   js=$($runcd status 2>/dev/null)
   if [ -z "$js" ]; then unk "sem-cd status が読めませんでした"
   else
-    g() { printf '%s\n' "$js" | grep -m1 "\"$1\"" | sed 's/.*: *//; s/,$//; s/"//g'; }
+    # 最上位の項目だけを読む（last_update／last_failure／timings の中にも同名の項目があるため）。
+    g() { printf '%s' "$js" | python3 -I -c 'import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+k=sys.argv[1]
+if not isinstance(d,dict) or k not in d: sys.exit(0)
+v=d[k]
+print(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))' "$1" ; }
     phase=$(g phase); paused=$(g paused); blocked=$(g blocked); running=$(g observed_running)
     info "phase=$phase paused=$paused blocked=$blocked observed_running=$running"
     # 更新役が書く固定の説明（待ちの理由など）と、反映済み・候補のコミット（先頭12桁）。値・秘密は含まれない。

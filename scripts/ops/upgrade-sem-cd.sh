@@ -32,7 +32,15 @@ done
 [ -x "$SEMCD" ] || die "sem-cd が入っていません（初回の導入は scripts/cd/install.sh を使います）"
 
 st=$("$SEMCD" status 2>/dev/null) || die "sem-cd status を読めません"
-field() { printf '%s\n' "$st" | grep -m1 "\"$1\"" | sed 's/.*: *//; s/,$//; s/"//g'; }
+# 最上位の項目だけを読む（last_update／timings の中にも "phase" があるため、行の検索では取り違える）。
+field() { printf '%s' "$st" | python3 -I -c 'import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+k=sys.argv[1]
+if not isinstance(d,dict) or k not in d: sys.exit(0)
+v=d[k]
+print(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))' "$1" ; }
+printf '%s' "$st" | python3 -I -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)' 2>/dev/null || die "sem-cd status の出力をJSONとして読めません"
 phase=$(field phase); paused=$(field paused)
 case "$phase" in stopping|backup|activating|health|migrating) die "更新の最中です（phase=$phase）。終わってからやり直してください" ;; esac
 echo "入れ替え前: phase=$phase paused=$paused"
