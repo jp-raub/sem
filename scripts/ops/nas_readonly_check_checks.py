@@ -96,6 +96,44 @@ with tempfile.TemporaryDirectory() as sd:
     cd.chmod(0o755)
     code, out = run(HISTORY, {'CHECK_SEMCD': str(cd)})
     check('更新の最中です：段階=backup、この段階で95秒' in out and '直近の更新：aaaaaaaaaaaa 合計409秒（ready） pulling=120秒 backup=200秒' in out, '更新の最中の段階と、直近の更新の段階別の所要時間を出す')
+# 実機の status の形（最上位 phase は up-to-date。入れ子の last_update／timings にも "phase" と、last_update に "commit" がある）
+with tempfile.TemporaryDirectory() as sd:
+    cd = Path(sd) / 'sem-cd'
+    cd.write_text('#!/usr/bin/env bash\ncat <<'+"'EOF'"+'\n'+r'''{
+  "blocked": false,
+  "candidate_commit": "48747838bd459a5474cf6c088739799b87fcd733",
+  "candidate_image": "ghcr.io/jp-raub/sem@sha256:cf5a549d9ca235a84b0841211e12316b38c289ee319281aa296bb1e3070f00fe",
+  "current_commit": "48747838bd459a5474cf6c088739799b87fcd733",
+  "current_image": "ghcr.io/jp-raub/sem@sha256:cf5a549d9ca235a84b0841211e12316b38c289ee319281aa296bb1e3070f00fe",
+  "last_update": {
+    "commit": "48747838bd459a5474cf6c088739799b87fcd733",
+    "result": "ready",
+    "seconds": 19,
+    "stages": [
+      {"phase": "pulling", "seconds": 5},
+      {"phase": "stopping", "seconds": 1},
+      {"phase": "backup", "seconds": 2},
+      {"phase": "activating", "seconds": 0},
+      {"phase": "health", "seconds": 10}
+    ],
+    "started_at": "2026-12-23T09:07:40.131275+00:00"
+  },
+  "message": "Running current main 48747838bd45",
+  "paused": false,
+  "phase": "up-to-date",
+  "phase_started_at": "2026-12-23T09:13:06.693715+00:00",
+  "timings": [
+    {"phase": "pulling", "seconds": 5},
+    {"phase": "stopping", "seconds": 1}
+  ],
+  "updated_at": "2026-12-23T09:13:06.693715+00:00",
+  "observed_running": true,
+  "observed_commit": "48747838bd459a5474cf6c088739799b87fcd733"
+}
+'''+'\nEOF\n')
+    cd.chmod(0o755)
+    code, out = run(HISTORY, {'CHECK_SEMCD': str(cd)})
+    check('phase=up-to-date paused=false' in out and 'message: Running current main 48747838bd45' in out, '実機のstatusの形：最上位の phase・message を読む（入れ子の同名項目に惑わされない）')
 if failures:
     print('失敗:', len(failures)); sys.exit(1)
 print('nas-readonly-check 実行履歴の検査: 成功')

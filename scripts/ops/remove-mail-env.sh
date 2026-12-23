@@ -160,7 +160,15 @@ fi
 # 段階名（phase）だけでは判断しない：更新役が止まったあと phase が古いまま残ることがあるため。
 read_status() {
   st=$("$SEMCD" status 2>/dev/null) || die "sem-cd status を読めません"
-  field() { printf '%s\n' "$st" | grep -m1 "\"$1\"" | sed 's/.*: *//; s/,$//; s/"//g'; }
+  # 最上位の項目だけを読む（last_update／timings の中にも "phase" があるため、行の検索では取り違える）。
+  printf '%s' "$st" | python3 -I -c 'import json,sys; assert isinstance(json.load(sys.stdin),dict)' 2>/dev/null || die "sem-cd status の出力をJSONとして読めません"
+  field() { printf '%s' "$st" | python3 -I -c 'import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+k=sys.argv[1]
+if not isinstance(d,dict) or k not in d: sys.exit(0)
+v=d[k]
+print(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))' "$1" ; }
   phase=$(field phase); paused=$(field paused); inprog=$(field in_progress)
 }
 read_status
