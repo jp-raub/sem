@@ -51,7 +51,7 @@ sys.exit(1 if broken else 0)
 '''
 
 
-def setup(root, paused='false', phase='ready', env_style='dict', extra_env_file=False):
+def setup(root, paused='false', phase='ready', env_style='dict', extra_env_file=False, seq=None):
     root = Path(root)
     for d in ('bin', 'state', 'proj', 'secrets'): (root / d).mkdir()
     (root / 'secrets' / 'smtp-password').write_text('pwsentinel\n')
@@ -72,13 +72,20 @@ def setup(root, paused='false', phase='ready', env_style='dict', extra_env_file=
                                'env_file': envfile, 'data_type': 'bind', 'data_source': '/d', 'backup_root': '/b', 'state_directory': str(root / 'state')}))
     (root / 'state' / 'image.override.json').write_text('{"services":{"sem":{"image":"cand"}}}')
     (root / 'container.env').write_text('\n'.join(f'{k}={v}' for k, v in {**other, **mail}.items()) + '\n')
-    for name, body in (('docker', FAKE_DOCKER), ('curl', FAKE_CURL)):
+    for name, body in (('docker', FAKE_DOCKER), ('curl', FAKE_CURL), ('nosleep', '#!/usr/bin/env bash\necho "$1" >> "$FAKE_ROOT/sleep.log"\n')):
         (root / 'bin' / name).write_text(body); (root / 'bin' / name).chmod(0o755)
     semcd = root / 'sem-cd'
+    # 更新役の status を順に返す（最後の1つは繰り返す）。各行は「phase:in_progress」。
+    (root / 'status.seq').write_text('\n'.join(seq or [f'{phase}:false']) + '\n')
     semcd.write_text(textwrap.dedent(f'''\
         #!/usr/bin/env bash
         echo "$1" >> "{root}/semcd.log"
-        case "$1" in status) printf '{{\\n  "paused": {paused},\\n  "phase": "{phase}"\\n}}\\n' ;; esac
+        case "$1" in status)
+          line=$(head -n 1 "{root}/status.seq"); [ "$(wc -l < "{root}/status.seq")" -le 1 ] || sed -i 1d "{root}/status.seq"
+          ph=${{line%%:*}}; ip=${{line##*:}}
+          extra=""; [ "$ip" != true ] || extra=$',\\n  "in_progress": true'
+          printf '{{\\n  "paused": {paused},\\n  "phase": "%s"%b\\n}}\\n' "$ph" "$extra" ;;
+        esac
     '''))
     semcd.chmod(0o755)
     return root, dep, cfg, semcd
@@ -87,6 +94,7 @@ def setup(root, paused='false', phase='ready', env_style='dict', extra_env_file=
 def run(root, cfg, semcd, *args, **extra):
     env = {**os.environ, 'CHECK_UID': '0', 'CHECK_CONFIG': str(cfg), 'CHECK_SEMCD': str(semcd), 'CHECK_DOCKER': str(root / 'bin' / 'docker'),
            'FAKE_ROOT': str(root), 'CHECK_CURL': str(root / 'bin' / 'curl'), 'FAKE_SECRETS': str(root / 'secrets'), 'CHECK_READY_TRIES': '2', 'CHECK_READY_SLEEP': '0',
+           'CHECK_SLEEPER': str(root / 'bin' / 'nosleep'),
            'PATH': str(root / 'bin') + os.pathsep + os.environ['PATH']}
     env.update({k: str(v) for k, v in extra.items()})
     r = subprocess.run(['bash', str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
@@ -135,11 +143,30 @@ def main():
         root, dep, cfg, semcd = setup(d, paused='true')
         rc, out = run(root, cfg, semcd, '--apply')
         check(rc == 0 and 'pause' not in calls(root, 'semcd.log') and 'resume' not in calls(root, 'semcd.log'), '元から停止中：停止のまま（再開しない）')
+    # 4a. 更新が動いている間は待ち、終わったら続ける／上限で何も変えずに終わる／止まった古い表示は続ける
+    with tempfile.TemporaryDirectory() as d:
+        root, dep, cfg, semcd = setup(d, seq=['pulling:true', 'pulling:true', 'stopping:true', 'ready:false'])
+        rc, out = run(root, cfg, semcd, '--apply', CHECK_WAIT_SLEEP=15)
+        check(rc == 0 and '終わるまで待ちます' in out and '更新が終わりました' in out and 'SEM_MAIL_' not in dep.read_text(), '更新が動いている：終わるまで待って続ける')
+        check(len([x for x in calls(root, 'sleep.log') if x]) == 3, '更新が動いている：待ちの間は一定間隔で状態を再確認（表示あり）')
+    with tempfile.TemporaryDirectory() as d:
+        root, dep, cfg, semcd = setup(d, seq=['pulling:true'])
+        before = sha(dep); rc, out = run(root, cfg, semcd, '--apply', '--wait', '1', CHECK_WAIT_SLEEP=30)
+        check(rc != 0 and sha(dep) == before and '何も変更していません' in out and not any(' up ' in f' {c} ' for c in calls(root, 'docker.log')), '待ち時間の上限：何も変えずに終わる')
+        check('pause' not in calls(root, 'semcd.log'), '待ち時間の上限：更新役を止めない')
+    with tempfile.TemporaryDirectory() as d:
+        root, dep, cfg, semcd = setup(d, seq=['pulling:true'])
+        before = sha(dep); rc, out = run(root, cfg, semcd, '--apply', '--wait', '0')
+        check(rc != 0 and sha(dep) == before, '--wait 0：待たずに中止')
+    with tempfile.TemporaryDirectory() as d:
+        root, dep, cfg, semcd = setup(d, seq=['pulling:false'])
+        rc, out = run(root, cfg, semcd, '--apply')
+        check(rc == 0 and '古い表示' in out and 'SEM_MAIL_' not in dep.read_text() and not (root / 'sleep.log').exists(), '動いていないのに phase=pulling が残る：待たずに続ける')
     # 4. 更新の最中は中止
     with tempfile.TemporaryDirectory() as d:
         root, dep, cfg, semcd = setup(d, phase='activating')
         before = sha(dep); rc, out = run(root, cfg, semcd, '--apply')
-        check(rc != 0 and sha(dep) == before and not any(' up ' in f' {c} ' for c in calls(root, 'docker.log')), '更新の最中：中止して何も変えない')
+        check(rc != 0 and sha(dep) == before and not any(' up ' in f' {c} ' for c in calls(root, 'docker.log')), '更新役が動いていないのに途中段階（activating）が残る：中止して何も変えない')
     # 5. 失敗したら戻す
     for label, extra in (('起動後に準備完了にならない', {'FAKE_BREAK': 1}), ('composeの構文が不正', {'FAKE_CONFIG_RC': 1})):
         with tempfile.TemporaryDirectory() as d:
