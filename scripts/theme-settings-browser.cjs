@@ -348,7 +348,17 @@ async function saving(c) {
  await applyModal();
  await siteColor().selectOption(''); await deleteDraft(secret + '新一');
  check(await page.locator('#dialog-title').textContent() === 'テーマを削除', 'サイト既定を外す下書きにすると、同じ要求で削除できる（確認に進む）');
- await applyModal(); await commitBtn().click(); await done();
+ await applyModal();
+ const lastRead = () => page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('/api/ui/profile-questions/editor'));
+ const reloaded = lastRead();
+ await commitBtn().click(); await done(); await reloaded; await page.waitForTimeout(300);
+ // 保存直後の読み直しに、自動更新と同じ再取得（visibilitychange→autoTick）が続けて重なっても、保存成功の通知は見られる前に消えない。次の再取得で消える（今の仕様）
+ const again = lastRead();
+ await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again; await page.waitForTimeout(300);
+ check(await page.locator('#admin-themes-notice').count() === 1 && (await noticeText()).includes('テーマを保存しました'), '保存直後の読み直しに再描画がもう1回重なっても、保存成功の通知は残る（再描画を2回続けて起こす）');
+ const third = lastRead();
+ await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await third; await page.waitForTimeout(300);
+ check(await page.locator('#admin-themes-notice').count() === 0, '通知は、そのあとの再取得で消える（表示の消え方は従来どおり）');
  const b2 = sent(k1);
  check(posts.length === k1 + 1 && b2.deleted.length === 1 && b2.upserts.length === 0 && b2.site.theme === null && b2.site.mode === 'dark' && b2.site.expectedVersion === 1 && siteRow().ThemeId === null && siteRow().RowVersion === 2 && !one('SELECT 1 AS x FROM ThemeCatalogEntries WHERE Name = ?', secret + '新一'), '1回の要求でサイト既定を外し、元のテーマを削除できた（DB：参照なし・版2）');
  lap('サイト既定の変更と削除');

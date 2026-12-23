@@ -29,7 +29,7 @@ window.SemAdminUsers=(()=>{
  const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function';
  let env=null,gen=0,controller=null,flow=null,notice='';
  // 演奏パートのプリセットの状態（編集モードの下書き・保存の状態）と、その編集モーダル。
- let site=null,pmodal=null,mpNotice='',presetNotice='',questionNotice='',siteNotice='',themeNotice='',themeError='',enterController=null,previewFn=null,siteTip=null,suppressUntil=0,helpCatalogue=null,helpTip=null;
+ let noticeShown='',site=null,pmodal=null,mpNotice='',presetNotice='',questionNotice='',siteNotice='',themeNotice='',themeError='',enterController=null,previewFn=null,siteTip=null,suppressUntil=0,helpCatalogue=null,helpTip=null;
 
  // ---- 読み取り投影 ----
  function valid(v){
@@ -245,7 +245,10 @@ window.SemAdminUsers=(()=>{
   app.querySelector('#admin-manual-push')?.insertAdjacentHTML('afterend',dfPanel());dfBind();dfLoad(false);
   /* サイトの既定テーマ→テーマ定義の順で、追加設問の直後（固定mockと同じ順）。 */
   app.querySelector('#admin-profile-questions')?.insertAdjacentHTML('afterend',themeSitePanel()+themeDefsPanel());
-  presetNotice='';questionNotice='';siteNotice='';mpNotice='';themeNotice='';themeError='';
+  /* 通知（保存しました等）は、描画のたびに消すと、保存直後の読み直しに自動更新などの再描画が重なったとき、見られる前に消える。
+     同じ内容が2回続けて描かれたあとの描画で消す（表示を始めてからの消え方は、次の自動更新までという今の仕様のまま）。 */
+  const shown=[presetNotice,questionNotice,siteNotice,mpNotice,themeNotice,themeError].join('\u0000');
+  if(shown.replace(/\u0000/g,'')===''||shown===noticeShown){presetNotice='';questionNotice='';siteNotice='';mpNotice='';themeNotice='';themeError='';noticeShown='';}else noticeShown=shown;
   app.querySelector('#retry-admin-site-settings')?.addEventListener('click',()=>env.reload());
   app.querySelector('#retry-admin-manual-push')?.addEventListener('click',()=>env.reload());
   app.querySelector('#retry-admin-presets')?.addEventListener('click',()=>env.reload());
@@ -326,7 +329,7 @@ window.SemAdminUsers=(()=>{
   }
   if(site!==s||enterController!==controller||s.editing||dialog().open){if(site===s&&enterController===controller){enterController=null;s.entering=false;const again=$('#begin-site');if(again)again.disabled=false;}return;}
   enterController=null;s.entering=false;
-  Object.assign(s,{editing:true,draft:toDraft(s.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';
+  Object.assign(s,{editing:true,draft:toDraft(s.base.presets),note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';siteNotice='';mpNotice='';themeNotice='';themeError='';noticeShown='';
   Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays),hour:String(s.ss.base.dailyDigestHourJst)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   Object.assign(s.mp,{draft:{enabled:s.mp.base.enabled},unknown:false,conflict:false,pending:null,confirming:false,confirmed:false});
   s.th=Object.assign(tfresh(),{base:themes,draft:tDraftOf(themes),personal});
