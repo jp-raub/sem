@@ -1,5 +1,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /source
+# SDK版の下限を global.json で固定（CIと同じ条件。sdk:10.0 がこの版を満たさなければここで失敗する）。
+COPY global.json ./
 # Restore must see the Razor sources: the SDK derives implicit Blazor web assets
 # during restore. Restoring the csproj alone omits framework JavaScript.
 COPY src/Sem.Web/ src/Sem.Web/

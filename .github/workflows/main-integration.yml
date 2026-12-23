@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -85,7 +85,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - name: 変更範囲を判定（判定不能は全検査）
         id: scope
         run: python3 scripts/test-scope.py
@@ -141,7 +141,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -258,7 +258,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -503,7 +503,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -639,7 +639,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
