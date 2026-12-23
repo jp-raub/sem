@@ -77,18 +77,12 @@ prepare() {
     'chown -R 1654:1654 /w/data /w/pre /w/backup && chmod 700 /w/data /w/data/keys /w/pre /w/backup && find /w/backup -type d -exec chmod u+rwx,go-w {} + && find /w/backup -type f -exec chmod u+rw,go-w {} +' \
     || { echo "作業領域の権限の準備に失敗しました" >&2; return 1; }
 }
-prepare || exit 1
-
 op() { "$docker" run --rm --user app -v "$work/data:/data" -v "$work/pre:/pre" -v "$work/backup:/backup" --env-file "$envfile" "$image" --host-operator "$@"; }
 
 fail=0
 step() { echo "== $*"; }
 
-# 1. 隔離した空の配置を作る（合成の空DB＋新しい鍵。復元の前に「今のDB」が要るため）。
-step "init-storage（隔離した空の配置。公開版ではない）"
-op init-storage --confirm || { echo "隔離配置の初期化に失敗しました" >&2; exit 1; }
-
-# 2. 対象のバックアップを選び、読み取りだけで作業領域へコピーする。
+# 1. 対象のバックアップを選び、読み取りだけで作業領域へコピーする。
 if [ -z "$name" ]; then
   # 置き場にはコンテナを接続しない（読み取りだけ）。自動・手動のうち verified.json がある最新の1件を名前の並びで選ぶ
   # （auto-日付-時刻… と manual-時刻… を時刻で比べる）。今のイメージで戻せるか（migration の一致）は、隔離した配置での --check が判定する。
@@ -103,7 +97,12 @@ case "$name" in */*|*..*|"") echo "バックアップ名が不正です" >&2; ex
 [ -d "$src/$name" ] || { echo "バックアップが見つかりません: $name" >&2; exit 2; }
 step "コピー（読み取りだけ）: $name"
 cp -a "$src/$name" "$work/backup/$name" || { echo "コピーに失敗しました" >&2; exit 1; }
+# コピーは実行者の権限で行い、そのあと root コンテナで app の所有・0700 にする（先に所有を変えると実行者が書けなくなる）。
+
 prepare || exit 1
+# 2. 隔離した空の配置を作る（合成の空DB＋新しい鍵。復元の前に「今のDB」が要るため）。
+step "init-storage（隔離した空の配置。公開版ではない）"
+op init-storage --confirm || { echo "隔離配置の初期化に失敗しました" >&2; exit 1; }
 
 # 3. 一覧・検査・復元（すべて隔離した配置の中）。
 step "restore-backup --list"; op restore-backup --list || fail=1
