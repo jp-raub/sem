@@ -148,7 +148,7 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
     static string Utc(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
     // 通常セッションの再確認と、対象イベントへの権限（全体管理者または担当管理者）。非担当・不明は同じNotFound。
-    async Task<(EventOverviewSaveStatus Status, SessionEvent? Event)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    internal async Task<(EventOverviewSaveStatus Status, SessionEvent? Event)> AuthorizeCoreAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
     {
         var user = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp)
             .Select(u => new { u.IsAdmin }).SingleOrDefaultAsync(ct);

@@ -14,6 +14,10 @@ public sealed class EventAdminOptions
     public int EditorUserPermitLimit { get; set; } = 30;
     /// <summary>概要保存（WP09 PR②）のユーザー別上限（暫定値）。</summary>
     public int OverviewSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>ヘッダー画像の保存・削除のユーザー別上限（暫定値。画像変換はCPUを使うため低め）。</summary>
+    public int HeaderImageUserPermitLimit { get; set; } = 10;
+    /// <summary>ヘッダー画像の出力PNGの上限。既定・上限とも1MiB（検査では小さくして上限超過の拒否を確認する）。</summary>
+    public int HeaderImageMaxOutputBytes { get; set; } = EventHeaderImageProcessor.MaxOutputBytes;
     /// <summary>フェーズ保存（WP10 PR①）のユーザー別上限（暫定値）。</summary>
     public int PhaseSaveUserPermitLimit { get; set; } = 30;
     /// <summary>パートのプリセット保存（WP11 PR①）のユーザー別上限（暫定値）。</summary>
@@ -154,6 +158,7 @@ public static class EventCreationEndpoints
         services.AddOptions<EventAdminOptions>();
         services.AddScoped<EventCreationService>();
         services.AddScoped<EventOverviewEditService>();
+        services.AddScoped<EventHeaderImageService>();
         services.AddScoped<EventPhaseEditService>();
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventTimetableImportService>();
