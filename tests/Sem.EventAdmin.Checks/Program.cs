@@ -67,6 +67,8 @@ async Task Core()
     await ImportChecks.RunEligibilityAsync(h);
     await ImportChecks.RunApplyAsync(h);
     await ImportChecks.RunLimitsAsync();
+    await SheetImportChecks.RunUnitAsync(); // T42 公開Spreadsheet URL取込
+    await SheetImportChecks.RunApiAsync();
     await AuditChecks.RunAsync(h);
     await AuditChecks.RunLimitAsync(h);
     await GlobalAuditChecks.RunAsync(h);

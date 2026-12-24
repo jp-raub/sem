@@ -5,7 +5,7 @@
 ## 範囲
 
 - **含む**：貼付けたCSV文字列を解析し、「追加する行／スキップする行／エラー行」と「全体を反映できるか（`applicable`）」を返す。**サーバーに状態を持たず、DBへ1行も書かない**（Auditsも書かない）。
-- **含まない**：反映（PR②）、UI（PR③）、**URLからの取込（保留。外向きHTTPは一切入れない）**、`EventImportOperations`（A7。使わない）、ファイルの文字コード判定（クライアント側。PR③）。
+- **含まない**：反映（PR②）、UI（PR③）、**URLからの取込（PR①の時点では保留。外向きHTTPは入れなかった。後の「PR④：公開Spreadsheet URL取込」で追加）**、`EventImportOperations`（A7。使わない）、ファイルの文字コード判定（クライアント側。PR③）。
 - 新migrationなし。既存の `SessionEvents.ImportHistoryKnown`・`HasEverRegistrationPhase` と、既存の読取テーブルだけを使う。
 - 新規 `Runtime/EventTimetableImportService.cs`・`EventTimetableImportEndpoints.cs`。サービスは `AddSemEventAdmin()`、エンドポイントは `MapSemEventTimetable()` の中（実認証モードだけ。demoには存在しない）。
 
@@ -124,3 +124,33 @@ PR②（反映）でも同じ関数を再利用する。次のいずれかなら
 - C3 下書き内の重複は、サーバーが返す「追加」を下書きの行と見直して「スキップ：既存・重複」に変える（サーバー側の重複判定は保存済みの行だけが対象）。
 - C4 取込行は通常の新規行として編集・削除できる。編集しても取込行の印は残り、保存時の `import.keys` に含める（サーバーはプレビューとの一致を検証しない。B1）。
 - C5 サンプルCSVはmockの `sample-import.csv`（相対リンク）ではなく `/sample-import.csv`（既存資産への絶対パス）にした。
+
+
+## PR④：公開Spreadsheet URL取込（T42。サーバーが初めて外向き通信を持つ）
+
+**API＋UIを1PRで接続**（新migrationなし・固定mock171資産・`Program.cs` は変更していない）。CSVの解析・プレビュー・反映は既存のまま再利用し、**CSVの入手経路だけ**を足した。
+
+- **API**：`POST /api/ui/events/{id}/timetable/import/sheet-preview`、本文 `{ "url": "<文字列>" }` だけ（8KiB・余分な項目は400 `body`）。応答200は `import/preview` と同じ形。境界・Origin・CSRF・`no-store`・クエリ400は同じ。流量はIP別が既存、ユーザー別が `SheetImportUserPermitLimit`（既定6/分。外向き通信を伴うためCSVより低い）。
+- **処理順**：401／権限404（非担当・不明は同じ本文）→ 形式400（`body`・`url`）→ **無効なら409 `sheetUnavailable`** → 進行開始409／取込資格409（`PreflightAsync`。**資格がなければ外向き通信しない**。DBのスナップショットは通信の前に閉じる）→ 取得（失敗は **502 `sheetFetch`**、`reason`＝`notPublic`｜`tooLarge`｜`notCsv`｜`unreachable`）→ CSVと同じ文字検査（400 `encoding`）→ 解析・プレビュー（資格は解析時に再確認）。
+- **既定は無効**：`EventAdminOptions.SheetImportEnabled`（環境変数 `SEM_SHEET_IMPORT=1` で運用者が明示。未設定なら常に409 `sheetUnavailable`）。外向きHTTPS（docs.google.com:443）を許す配置でだけ有効にする。
+- **SSRF対策**（`Runtime/EventTimetableSheetFetcher.cs`。外向き通信はこの1ファイルと既存の `HttpPushSender` だけ）：
+  1. 利用者のURLは検査だけに使う：https・ホストが `docs.google.com` の完全一致・既定ポート・userinfoなし・パスが `/spreadsheets/d/{ID(20〜100字の英数-_)}` ・gidは数字だけ（#でも?でも可。複数は不可）・2000字以下・制御文字なし。
+  2. 取得先は**IDとgidだけから**組み立てる：`https://docs.google.com/spreadsheets/d/{ID}/export?format=csv[&gid=N]`。利用者の文字列をそのまま送らない。
+  3. リダイレクトは自動では追わず、**手動で最大3回**、許可ホスト（https・既定ポート・userinfoなし・IPリテラルなし・`docs.google.com` の完全一致、または `.googleusercontent.com` 配下）へだけ追う。それ以外（ログイン画面など）は「公開されていない」扱い。各接続でアドレス検査を行う。プロキシ・Cookie不使用、接続5秒・全体10秒。
+  4. 接続時にDNS解決結果を検査し、ループバック・プライベート・リンクローカル等へは接続しない（`ProductionPushEndpointPolicy` と同じ規則）。
+  5. 応答は 200・`text/csv`・1MiB以下・UTF-8だけ（超過・別の型・不正な文字コードは拒否）。読み取りは上限+1バイトで打ち切る。
+  6. URL・ID・本文はエラー・ログ・応答へ出さない（固定語と固定文言だけ）。DBへは書かず、監査も書かない（CSVのプレビューと同じ）。
+- **UI**（`ProductUI/event-view.js`）：モーダルのmockと同じ位置の `details`「Google Spreadsheetから読み込む」（`#sheet-url`・`#fetch-sheet`）。**ブラウザーはGoogleへ接続しない**（`fetch`・`new URL` を使わない）。URLだけを `sheet-preview` へ送り、サーバーが返すプレビューをCSVと同じ表に出す。以後の「下書きへ追加」「変更を保存」はCSVと同じ。クライアント側でもdocs.google.comのURL以外は送らない。URLを変える・入力を変えるとプレビューを無効化する。409 `sheetUnavailable`・502の各 `reason`・400 `url` は固定の文言で案内する。取得したCSVはブラウザーへ返らない。
+- **検査**：`tests/Sem.EventAdmin.Checks/SheetImportChecks.cs`（URL検査の許可・拒否、取得先の組立、内部アドレス拒否、偽ハンドラーでの応答の扱い〔3xx／401／403／404／5xx／text/html／不正UTF-8／1MiB超・ちょうど1MiB／通信失敗〕、偽の取得口でのAPI〔権限・順序・取得しない条件・400／409／502・全テーブル指紋でDB不変・IDを返さない・流量〕）。ブラウザー：`scripts/event-import-browser.cjs` の7b（実サーバーの409、注入の502／400／不正200／成功、Googleへ接続しない・URLがconsole・リクエストURLに出ない）。静的検査：`scripts/authentication-source-checks.py`（取得口は1ファイル・リダイレクトは許可ホストへ最大3回・アドレス検査・docs.google.com固定・既定無効・資格→取得の順・ブラウザーは直接通信しない）。
+- **未確認**：**実際のGoogleへの接続**（実機・実環境。取得先（export）の応答とリダイレクトの有無、時間・数値セルの書式、公開／非公開の判定は未確認）、CI、公開応答、人の受入、配置先の外向き通信可否。このため既定は無効で、運用者が確認してから `SEM_SHEET_IMPORT=1` にする。ウェブ公開リンク（`/d/e/…`）・共有ドライブ・Googleログインが必要なシートは対象外。
+
+### 仮判断（PR④）
+
+- D1 取得は `export?format=csv`。公式の記述で、リダイレクトの有無（`*.googleusercontent.com` への307の可否）を確認できなかったため、許可ホストへの手動リダイレクト追従で両方に備える（実Googleでの確認は未実施）。gviz（`tq?tqx=out:csv`）は列ラベルが欠ける報告があるため採らない。
+- D2 1行目はヘッダー行として扱う（CSVの仕様どおり）。
+- D3 既定は無効（運用者が環境変数で明示）。UIは常に入口を出し、無効なら409の案内を出す（有効かどうかを事前に問い合わせるAPIは作らない）。
+- D4 ユーザー別の流量は6/分（暫定）。
+
+### 実機での有効化・確認（PR④）
+
+NASのホストで、`scripts/ops/sheet-import-switch.sh`（検査：`sheet_import_switch_checks.py`）を使う。既定は確認だけ（設定の有無・稼働中のコンテナの状態・コンテナから `docs.google.com:443` への名前解決とTCP接続）。`--enable` は更新役の設定の最初のcomposeファイルの `environment` に `SEM_SHEET_IMPORT=1` だけを足し、`--disable` は消す。どちらも、更新の最中なら待つ／更新役を一時停止（元から停止中なら停止のまま）／設定を退避／SEMのコンテナだけを作り直す／準備完了と変数の有無を確認／失敗なら退避へ戻す（`remove-mail-env.sh` と同じ流儀）。疎通の確認はコンテナ内の `bash` の `/dev/tcp` だけを使い、データは送らない（イメージは `aspnet` で bash を含む前提。未確認）。

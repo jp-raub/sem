@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Threading.RateLimiting;
@@ -26,6 +27,10 @@ public sealed class EventAdminOptions
     public int TimetableSaveUserPermitLimit { get; set; } = 30;
     /// <summary>タイムテーブル取込のプレビュー（WP21 PR①）のユーザー別上限（暫定値）。</summary>
     public int TimetableImportUserPermitLimit { get; set; } = 20;
+    /// <summary>公開Spreadsheet取込（T42）を有効にするか。既定は無効（外向き通信を持つため、運用者が環境変数 SEM_SHEET_IMPORT=1 で明示する）。</summary>
+    public bool SheetImportEnabled { get; set; }
+    /// <summary>公開Spreadsheet取込（T42）のユーザー別上限（外向き通信を伴うため、CSVのプレビューより低い暫定値）。</summary>
+    public int SheetImportUserPermitLimit { get; set; } = 6;
     /// <summary>イベント設問の保存（WP13 PR①）のユーザー別上限（暫定値）。</summary>
     public int QuestionSaveUserPermitLimit { get; set; } = 30;
     /// <summary>イベント設問の回答一覧の閲覧のユーザー別上限（暫定値。IP別は既存の読取の枠）。</summary>
@@ -156,6 +161,8 @@ public static class EventCreationEndpoints
     public static IServiceCollection AddSemEventAdmin(this IServiceCollection services)
     {
         services.AddOptions<EventAdminOptions>();
+        services.Configure<EventAdminOptions>(o => o.SheetImportEnabled = Environment.GetEnvironmentVariable("SEM_SHEET_IMPORT") == "1"); // 検査の Configure は後から上書きできる
+        services.TryAddSingleton<IPublicSheetFetcher>(_ => new HttpPublicSheetFetcher()); // 検査は先に別実装を登録する
         services.AddScoped<EventCreationService>();
         services.AddScoped<EventOverviewEditService>();
         services.AddScoped<EventHeaderImageService>();
