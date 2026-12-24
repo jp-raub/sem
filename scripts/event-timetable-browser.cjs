@@ -114,7 +114,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(await page.locator('#timetable-section #import-open').isEnabled() && !(await page.locator('#timetable-section #import-open').getAttribute('title')).includes('未接続'), 'インポートはフェーズが非表示なら有効（WP21 PR③で接続。詳細は event-import-browser.cjs）');
  check(await page.locator('#timetable-section .opening-row').count() === 1 && await page.locator('#timetable-section .opening-row [data-row-edit],#timetable-section .opening-row [data-move]').count() === 0, '開場行は読取専用の先頭行（編集・並べ替えの入口がない）');
  check((await page.locator('#timetable-section thead th').allTextContents()).join(',') === '曲 / アーティスト,準備開始時刻,（演奏）開始時刻,所要時間,演奏終了時刻,Vo,Gt,Ba,Dr,編集', '表の見出し（固定mockの編集時の列）');
- check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('タイムテーブル') && (await statusText()).includes('ヘッダー画像は概要の保存とは別に'), '変更が無ければ「変更を保存」は無効（案内にタイムテーブルを含み、残りは未接続と明記）');
+ check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('タイムテーブル') && (await statusText()).includes('ヘッダー画像は概要の編集画面で選ぶ・削除すると下書きになり'), '変更が無ければ「変更を保存」は無効（案内にタイムテーブルを含み、残りは未接続と明記）');
  check(await page.locator('#detail-scope,#timetable-scope').allTextContents().then(t => t.join('').includes('インポート') && t.join('').includes('未接続')), '未接続の範囲（インポート・登録／解除など）を画面に明記');
  const baseGuard = guard(E1), baseTimes = (await rowTimes()).join('|');
 

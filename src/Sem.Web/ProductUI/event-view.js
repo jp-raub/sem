@@ -41,7 +41,7 @@ window.SemEventView=(()=>{
  function render(v,options){const {app,esc,dateText,notice,openProfile,userId,openComment,openOverview}=options;
   opsCtx={user:userId,id:v.id};
   const snap=enSnap(),cks=ckSnap()||pgSnap()||nxSnap()||bkSnap()||pxSnap();clearTransient();
-  if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&overviewDraft)overviewReset();
+  if(overviewScope!==userId+'|'+v.id||!v.canManage)overviewScope=null;if(!overviewScope&&(overviewDraft||hdDraft))overviewReset();
   const editingOverview=overviewScope===userId+'|'+v.id;if(!editingOverview){phaseReset();ttReset();qsReset();rlReset();adReset();}else rlSync(v,options);
   const entryOpen=enOpen(v,editingOverview);enSync(v,userId,entryOpen,editingOverview);
   const clock=value=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',...(v.clockFormat==='seconds'?{second:'2-digit'}:{}),hourCycle:'h23'}).format(new Date(value));
@@ -364,9 +364,13 @@ window.SemEventView=(()=>{
  let overviewScope=null,overviewTip=null,overviewEpoch=0;
  // 概要の下書き（メモリだけ。端末ストレージへは保存しない）。base＝最後に「下書きに反映」した時点の編集用DTO（版を含む）、edits＝DTOの項目名→変更後の値（未編集の項目は持たない）。
  let overviewDraft=null,overviewBase=null,overviewNote=null;const overviewSave={busy:false,unknown:false};
+ // ヘッダー画像の下書き（メモリだけ）。{scope,eventId,kind:'put'|'delete',blob,url,hadHeader}。選ぶ・削除するは下書きにとどめ、サーバーへ送るのは「変更を保存」のときだけ。
+ let hdDraft=null;const hdSave={unknown:false};
+ const hdDirty=()=>!!hdDraft&&hdDraft.scope===overviewScope&&(hdDraft.kind==='put'||hdDraft.hadHeader);
+ function hdReset(){hdDraft=null;hdSave.unknown=false;}
  // フェーズ設定の状態（WP10 PR②）。phase＝編集用取得の値（base）と下書き（work）。phaseSave＝保存の再送用（結果不明のとき同じoperationId・同じ内容で確認する）。
  let phase=null,phaseOptions=null,phaseModal=null,phaseEpoch=0;const phaseSave={unknown:false,op:null,sig:null};
- function overviewReset(){overviewDraft=null;overviewBase=null;overviewNote=null;overviewSave.unknown=false;phaseReset();ttReset();qsReset();rlReset();adReset();if(au)au.at=0;}
+ function overviewReset(){hdReset();overviewDraft=null;overviewBase=null;overviewNote=null;overviewSave.unknown=false;phaseReset();ttReset();qsReset();rlReset();adReset();if(au)au.at=0;}
  function resetOverview(){overviewScope=null;adLost=null;overviewReset();closeOverview();}
  function closeOverview(){overviewEpoch++;overviewBase=null;overviewTip?.remove();overviewTip=null;if(document.querySelector('#dialog')?.dataset.overviewEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#overview')?.focus();}}
  window.addEventListener('hashchange',resetOverview);window.addEventListener('pagehide',resetOverview);
@@ -406,10 +410,10 @@ window.SemEventView=(()=>{
   // 最新の取得値と違う項目だけを下書きの差分にする。差分が無ければ下書きは持たない。
   const edits={};for(const k of Object.keys(values))if(values[k]!==overviewBase[k])edits[k]=values[k];
   overviewDraft=Object.keys(edits).length?{scope:overviewScope,base:overviewBase,edits}:null;overviewNote=null;overviewSave.unknown=false;close();overviewPaint();}
- const overviewIdle='「変更を保存」は概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存します（概要→フェーズ→タイムテーブル→設問→登録の解除→担当管理者の順に別の通信で送ります）。監査ログは「監査」タブで閲覧できます（変更内容の記録は一部のみ接続）。ヘッダー画像は概要の保存とは別に、概要の編集画面で選んだ時点で保存・削除します。';
+ const overviewIdle='「変更を保存」は概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存します（概要→フェーズ→タイムテーブル→設問→登録の解除→担当管理者の順に別の通信で送ります）。監査ログは「監査」タブで閲覧できます（変更内容の記録は一部のみ接続）。ヘッダー画像は概要の編集画面で選ぶ・削除すると下書きになり、「変更を保存」で確定します（概要の後、担当管理者の前に送ります）。';
  function overviewPaint(){
   const label=document.querySelector('#dirty-label'),commit=document.querySelector('#commit-edit'),cancel=document.querySelector('#cancel-edit'),status=document.querySelector('#edit-status'),entry=document.querySelector('#overview');
-  if(!label||!commit)return;const ov=!!overviewDraft&&overviewDraft.scope===overviewScope,ph=phaseDirty(),tm=ttDirty(),qd=qsDirty(),rd=rlDirty(),ad2=adDirty(),busy=overviewSave.busy,unknown=overviewSave.unknown||phaseSave.unknown||ttSave.unknown||qsSave.unknown||rlSave.unknown||adSave.unknown,names=[ov&&'概要',ph&&'フェーズ',tm&&'タイムテーブル',qd&&'設問',rd&&'登録の解除',ad2&&'担当管理者'].filter(Boolean);
+  if(!label||!commit)return;const ov=!!overviewDraft&&overviewDraft.scope===overviewScope,ph=phaseDirty(),tm=ttDirty(),qd=qsDirty(),rd=rlDirty(),ad2=adDirty(),hd=hdDirty(),busy=overviewSave.busy,unknown=overviewSave.unknown||hdSave.unknown||phaseSave.unknown||ttSave.unknown||qsSave.unknown||rlSave.unknown||adSave.unknown,names=[ov&&'概要',hd&&'ヘッダー画像',ph&&'フェーズ',tm&&'タイムテーブル',qd&&'設問',rd&&'登録の解除',ad2&&'担当管理者'].filter(Boolean);
   label.textContent=busy?'保存しています':names.length?(names.length===2?names.join('と'):names.join('・'))+'に未保存の変更があります':'変更はありません';
   commit.disabled=!names.length||busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';if(cancel)cancel.disabled=busy;if(entry)entry.disabled=busy;
   for(const c of document.querySelectorAll('#phase-settings button,#phase-settings input,[data-delete-comment]'))c.disabled=busy;
@@ -439,9 +443,16 @@ window.SemEventView=(()=>{
   if(status===429)return{text:'操作が多すぎます。しばらく待ってからもう一度お試しください。下書きは保持しています。'};
   // 通信失敗・5xx・不正な成功応答＝結果不明。保存済みの可能性があるため成功と断定せず、同じ内容で確認する。
   return{unknown:true,text:'保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
+ // ヘッダー画像の確定（PUT／DELETE）。どちらも同じ内容の再送で結果が変わらない（保存済みなら変更なし）。失敗しても画像の下書きは保持する。
+ async function hdStep(h){let r;try{r=await headerRequest(h.eventId,h.kind==='put'?'PUT':'DELETE',h.kind==='put'?h.blob:undefined);}catch{r={status:0};}
+  if(hdDraft!==h)return{aborted:true};
+  if(r.status===200&&r.body&&r.body.hasHeader===(h.kind==='put')){hdDraft=null;return{ok:true};}
+  if(r.status===401)return{unauthorized:true};
+  if(r.status===0||r.status>=500||r.status===200)return{unknown:true,text:'ヘッダー画像を保存できたかどうかを確認できませんでした。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。画像の下書きは保持しています。'};
+  return{text:headerFail(r)+' 画像の下書きは保持しています。'};}
  async function overviewCommit(options){
   if(overviewSave.busy)return;
-  const d=overviewDraft&&overviewDraft.scope===overviewScope?overviewDraft:null,p=phaseDirty()?phase:null,t=ttDirty()?tt:null,q=qsDirty()?qs:null,r=rlDirty()?rl:null,a=adDirty()?ad:null;if(!d&&!p&&!t&&!q&&!r&&!a)return;
+  const d=overviewDraft&&overviewDraft.scope===overviewScope?overviewDraft:null,p=phaseDirty()?phase:null,t=ttDirty()?tt:null,q=qsDirty()?qs:null,r=rlDirty()?rl:null,a=adDirty()?ad:null,h=hdDirty()?hdDraft:null;if(!d&&!p&&!t&&!q&&!r&&!a&&!h)return;
   if(t){const problem=ttPreflight();if(problem){overviewNote={text:problem,error:true};overviewPaint();return;}
    // 終了予定を超えるときは警告して確認を取る（保存は止めない）。結果不明の確認（同じ内容の再送）では聞き直さない。
    const shown=ttShown(),over=shown?shown.overrunSeconds:0;
@@ -450,8 +461,8 @@ window.SemEventView=(()=>{
   const repaint=()=>{if(phase?.status==='ready')phasePaint();if(tt?.status==='ready')ttPaint();if(qs?.status==='ready')qsPaint();rlPaint();if(ad?.status==='ready')adPaint();overviewPaint();};
   const end=(text,error)=>{overviewSave.busy=false;overviewNote={text,error};repaint();};
   // 送信の順序：概要（変更があれば）→フェーズ→タイムテーブル。例外（開始を終了予定より後ろへ動かすとき）だけタイムテーブルを先に送る。CSRFトークンは1回の保存の中で使い回す。
-  const all={'概要':d&&{run:c=>overviewStep(d,c),mark:r=>{overviewSave.unknown=!!r.unknown;}},'フェーズ':p&&{run:c=>phaseStep(p,c),mark:r=>{phaseSave.unknown=!!r.unknown;}},'タイムテーブル':t&&{run:c=>ttStep(t,c),mark:r=>{ttSave.unknown=!!r.unknown;}},'設問':q&&{run:c=>qsStep(q,c),mark:r=>{qsSave.unknown=!!r.unknown;}},'登録の解除':r&&{run:c=>rlStep(r,c),mark:x=>{rlSave.unknown=!!x.unknown;}},'担当管理者':a&&{run:c=>adStep(a,c),mark:r=>{adSave.unknown=!!r.unknown;}}};
-  const order=[...(ttFirst(d,t)?['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','担当管理者'].filter(n=>all[n]),saved=[],cache={};let lost=false; // 設問→登録の解除→担当管理者は常に最後（例外規則でタイムテーブルを先に送るときも。自己解除で権限を失う前に他を保存する）
+  const all={'概要':d&&{run:c=>overviewStep(d,c),mark:r=>{overviewSave.unknown=!!r.unknown;}},'フェーズ':p&&{run:c=>phaseStep(p,c),mark:r=>{phaseSave.unknown=!!r.unknown;}},'タイムテーブル':t&&{run:c=>ttStep(t,c),mark:r=>{ttSave.unknown=!!r.unknown;}},'設問':q&&{run:c=>qsStep(q,c),mark:r=>{qsSave.unknown=!!r.unknown;}},'登録の解除':r&&{run:c=>rlStep(r,c),mark:x=>{rlSave.unknown=!!x.unknown;}},'ヘッダー画像':h&&{run:()=>hdStep(h),mark:r=>{hdSave.unknown=!!r.unknown;}},'担当管理者':a&&{run:c=>adStep(a,c),mark:r=>{adSave.unknown=!!r.unknown;}}};
+  const order=[...(ttFirst(d,t)?['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','ヘッダー画像','担当管理者'].filter(n=>all[n]),saved=[],cache={};let lost=false; // 設問→登録の解除→担当管理者は常に最後（例外規則でタイムテーブルを先に送るときも。自己解除で権限を失う前に他を保存する）
   for(let i=0;i<order.length;i++){const name=order[i],r=await all[name].run(cache);
    if(r.aborted){overviewSave.busy=false;if(saved.length)options.overviewSaved?.();return;} // 送信中に破棄された（失効・移動）。結果は表示しない。
    if(r.unauthorized){overviewSave.busy=false;options.unauthorized?.();return;}
@@ -459,7 +470,7 @@ window.SemEventView=(()=>{
    if(!r.ok){const rest=order.slice(i+1);end((saved.length?saved.join('・')+'は保存済みです。':'')+name+'は未保存です。'+(rest.length?rest.join('・')+'は送信していません（未保存です）。':'')+r.text,true);if(saved.length)options.overviewSaved?.();return;}
    saved.push(name);if(name==='担当管理者'&&r.canManage===false)lost=true;}
   if(lost){adLockout(options,saved);return;}
-  end((all['概要']?'概要を保存しました（配色を含む）。':'')+(all['フェーズ']?'フェーズを保存しました。':'')+(all['タイムテーブル']?'タイムテーブルを保存しました。':'')+(all['設問']?'設問を保存しました。':'')+(all['登録の解除']?rlDone():'')+(all['担当管理者']?'担当管理者を保存しました。':''),false);
+  end((all['概要']?'概要を保存しました（配色を含む）。':'')+(all['フェーズ']?'フェーズを保存しました。':'')+(all['タイムテーブル']?'タイムテーブルを保存しました。':'')+(all['設問']?'設問を保存しました。':'')+(all['登録の解除']?rlDone():'')+(all['ヘッダー画像']?(h.kind==='put'?'ヘッダー画像を保存しました。':'ヘッダー画像を削除しました。'):'')+(all['担当管理者']?'担当管理者を保存しました。':''),false);
   options.overviewSaved?.();
   if(p)phaseFetch(p,{keep:true,quiet:true}); // 保存後の最新を再取得（バッジ・一覧の表示は詳細の再取得で更新される）
   if(q)qsFetch(q,{keep:true,quiet:true});
@@ -1381,12 +1392,14 @@ window.SemEventView=(()=>{
  const input=(name,type='text',value=v[name[0].toLowerCase()+name.slice(1)]??'',required=false,max='')=>`<input name="${name}" type="${type==='datetime-local'?'text':type}" value="${esc(value)}" ${required?'required':''} ${max?`maxlength="${max}"`:''}${name==='EventIcon'?' placeholder="例：🎵／🎸"':name==='LocationUrl'?' placeholder="https://..."':''}${type==='datetime-local'?' data-datetime="true" placeholder="yyyy/MM/dd HH:mm" pattern="[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}" maxlength="16"':''}>`;
  const row=(name,nodes,pair=false)=>`<div class="overview-row${pair?' overview-pair':''}" data-overview-row="${name}">${nodes}</div>`;
  const options=(values,current)=>values.map(([value,text])=>`<option value="${esc(value)}" ${value===(current??'')?'selected':''}>${esc(text)}</option>`).join('');
- return '<div class="overview-layout">'+row('title',label('イベント名',input('Title','text',v.title,true,4096),'event.title',true))+row('dates',label('開場日時',input('OpensAt','datetime-local',local(v.opensAt)), '',false,'開場・受付開始の時刻です。空欄なら開場パートを表示しません。開始日時より前を指定してください。日時はAsia/Tokyoです。')+label('開始日時',input('ScheduledDate','datetime-local',local(v.scheduledDate),true),'event.date',true,'日時はAsia/Tokyoです。'),true)+row('place',label('場所',input('Location','text',v.location,false,8192),'event.location')+label('場所URL',input('LocationUrl','url',v.locationUrl,false,8192),'event.venueUrl'),true)+row('identity',label('イベントアイコン',input('EventIcon','text',v.icon,false,20),'',false,'イベント見出しに表示する絵文字などです。空欄で非表示にできます。')+label('参加人数上限',`<input name="Capacity" type="number" min="${v.participantCount}" step="1" value="${v.capacity??''}">`,'event.capacity'),true)+row('description','<div class="overview-description overview-description-flat">'+label('入力形式','<select id="description-format" name="DescriptionFormat">'+options([['text','プレーンテキスト'],['markdown','Markdown'],['html','HTML（安全なタグのみ）']],v.descriptionFormat)+'</select>','event.descriptionFormat')+label('概要',`<textarea id="description-source" name="Description" maxlength="1048576">${esc(v.description)}</textarea>`,'event.description')+'<div class="rich-preview" id="description-preview"></div></div>')+row('announcement',label('お知らせ',`<textarea name="AnnouncementMessage" maxlength="65536">${esc(v.announcementMessage)}</textarea>`,'event.announcement'))+row('header','<div class="overview-header">'+label('ヘッダー画像','<input type="file" id="header-upload" accept="image/png,image/jpeg,image/webp,image/gif">')+'<div id="image-preview"></div><button type="button" id="remove-image"'+(v.hasHeader?'':' disabled')+'>画像を削除</button><p class="tiny muted" id="header-status" role="status">JPEG・PNG・GIF・WebP。大きな写真は自動で縮小して送ります。ファイルを選ぶとすぐ保存し、「下書きに反映」や「変更を保存」を待たずに反映されます。保存時に長辺1600px以下のPNGへ変換し、撮影情報などは取り除きます。</p></div>')+row('theme',label('配色','<select name="EventColor">'+options([['','サイトの既定設定に従う'],...v.choices.map(t=>[t.id,t.name])],v.color)+'</select>','event.color')+label('明るさ','<select name="EventMode">'+options([['','サイトの既定設定に従う'],['system','端末設定に従う'],['light','ライト'],['dark','ダーク']],v.mode)+'</select>','event.mode'),true)+'</div><p class="tiny muted" role="status">「下書きに反映」は入力をこの画面のメモリ内の下書きにするだけで、まだ保存されません。編集バーの「変更を保存」で概要と配色を保存します（フェーズは「フェーズ設定」の区画、タイムテーブルは「タイムテーブル」の区画で別に下書きし、同じ「変更を保存」で概要の後（フェーズ、タイムテーブルの順）に保存します。配色プレビュー・入力中のHTML／Markdownプレビューは未接続で、保存済みの安全化済み概要だけを表示します）。キャンセル・閉じる・Escape・背景操作では、この画面の入力を破棄します。</p>';
+ return '<div class="overview-layout">'+row('title',label('イベント名',input('Title','text',v.title,true,4096),'event.title',true))+row('dates',label('開場日時',input('OpensAt','datetime-local',local(v.opensAt)), '',false,'開場・受付開始の時刻です。空欄なら開場パートを表示しません。開始日時より前を指定してください。日時はAsia/Tokyoです。')+label('開始日時',input('ScheduledDate','datetime-local',local(v.scheduledDate),true),'event.date',true,'日時はAsia/Tokyoです。'),true)+row('place',label('場所',input('Location','text',v.location,false,8192),'event.location')+label('場所URL',input('LocationUrl','url',v.locationUrl,false,8192),'event.venueUrl'),true)+row('identity',label('イベントアイコン',input('EventIcon','text',v.icon,false,20),'',false,'イベント見出しに表示する絵文字などです。空欄で非表示にできます。')+label('参加人数上限',`<input name="Capacity" type="number" min="${v.participantCount}" step="1" value="${v.capacity??''}">`,'event.capacity'),true)+row('description','<div class="overview-description overview-description-flat">'+label('入力形式','<select id="description-format" name="DescriptionFormat">'+options([['text','プレーンテキスト'],['markdown','Markdown'],['html','HTML（安全なタグのみ）']],v.descriptionFormat)+'</select>','event.descriptionFormat')+label('概要',`<textarea id="description-source" name="Description" maxlength="1048576">${esc(v.description)}</textarea>`,'event.description')+'<div class="rich-preview" id="description-preview"></div></div>')+row('announcement',label('お知らせ',`<textarea name="AnnouncementMessage" maxlength="65536">${esc(v.announcementMessage)}</textarea>`,'event.announcement'))+row('header','<div class="overview-header">'+label('ヘッダー画像','<input type="file" id="header-upload" accept="image/png,image/jpeg,image/webp,image/gif">')+'<div id="image-preview"></div><button type="button" id="remove-image"'+(v.hasHeader?'':' disabled')+'>画像を削除</button><button type="button" id="revert-image" disabled>画像の下書きを取り消す</button><p class="tiny muted" id="header-status" role="status">JPEG・PNG・GIF・WebP。大きな写真は自動で縮小して送ります。ファイルを選んでも、まだ保存されません（この画面のプレビューは下書きです）。参加者に見える画像が変わるのは、編集バーの「変更を保存」を押したときです。編集を破棄すると元の画像に戻ります。保存時に長辺1600px以下のPNGへ変換し、撮影情報などは取り除きます。</p></div>')+row('theme',label('配色','<select name="EventColor">'+options([['','サイトの既定設定に従う'],...v.choices.map(t=>[t.id,t.name])],v.color)+'</select>','event.color')+label('明るさ','<select name="EventMode">'+options([['','サイトの既定設定に従う'],['system','端末設定に従う'],['light','ライト'],['dark','ダーク']],v.mode)+'</select>','event.mode'),true)+'</div><p class="tiny muted" role="status">「下書きに反映」は入力をこの画面のメモリ内の下書きにするだけで、まだ保存されません。編集バーの「変更を保存」で概要と配色を保存します（フェーズは「フェーズ設定」の区画、タイムテーブルは「タイムテーブル」の区画で別に下書きし、同じ「変更を保存」で概要の後（フェーズ、タイムテーブルの順）に保存します。配色プレビュー・入力中のHTML／Markdownプレビューは未接続で、保存済みの安全化済み概要だけを表示します）。キャンセル・閉じる・Escape・背景操作では、この画面の入力を破棄します。</p>';
  }
 
- // ヘッダー画像は概要の下書き・保存とは独立に、選んだ時点でサーバーへ保存する（PUT）／削除する（DELETE）。画像の版は持たず、最後の操作が残る。
- // 画像のバイト・ファイル名は画面・ログへ残さず、結果の文言は固定語だけ。送信中は選択・削除を無効にする。
+ // ヘッダー画像は、選ぶ・削除するは下書き（メモリだけ）にとどめ、参加者に見える画像が変わるのは編集バーの「変更を保存」を押したときだけ（PUT／DELETEは保存時に送る）。
+ // 編集の破棄・編集モードの終了・別イベントへの移動・再読み込みで下書きは消え、元の画像に戻る（サーバーへは何も送っていない）。画像の版は持たず、保存時は最後の操作が残る。
+ // 画像のバイト・ファイル名は画面・ログへ残さず、結果の文言は固定語だけ。プレビューはdata URL（CSPはimg-src 'self' data:）。
  const headerMessage={format:'JPEG・PNG・GIF・WebPの画像を選んでください。',decode:'画像を読み取れませんでした。壊れていないか確認してください。',dimensions:'画像の寸法が大きすぎます。別の画像を選ぶか、縮小してからお試しください。',output:'画像を1MiB以下に変換できませんでした。単純な画像を選ぶか、小さくしてからお試しください。',body:'画像を送信できませんでした。もう一度お試しください。'};
+ function headerFail(r){return r.status===401?'ログインの有効期限が切れました。ログインし直してください。':r.status===403?'このログイン状態では画像を変更できません。ログインし直してください。':r.status===404?'イベントがないか、画像を編集する権限がありません。':r.status===400||r.status===415?(headerMessage[r.body?.code]||headerMessage.format):r.status===413||r.status===411?'画像が大きすぎます。10MiB以下の画像を選んでください。':r.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください。画像は変更されていません。':'ヘッダー画像を保存できませんでした。画像は変更されていません。';}
  async function headerRequest(id,method,body){
   const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};
   const headers={'X-CSRF-TOKEN':j.token};if(body)headers['Content-Type']='application/octet-stream';
@@ -1395,18 +1408,18 @@ window.SemEventView=(()=>{
   return{status:r.status,body:parsed};
  }
  function bindHeaderImage(root,v,epoch){
-  const input=root.querySelector('#header-upload'),remove=root.querySelector('#remove-image'),preview=root.querySelector('#image-preview'),status=root.querySelector('#header-status');
-  if(!input||!remove||!preview||!status)return;
-  const initial=status.textContent;let has=v.hasHeader,busy=false;
+  const input=root.querySelector('#header-upload'),remove=root.querySelector('#remove-image'),revert=root.querySelector('#revert-image'),preview=root.querySelector('#image-preview'),status=root.querySelector('#header-status');
+  if(!input||!remove||!revert||!preview||!status)return;
+  const initial=status.textContent;let busy=false;
   const live=()=>epoch===overviewEpoch&&root.isConnected;
-  const paint=()=>{preview.textContent='';remove.disabled=busy||!has;input.disabled=busy;if(!has)return;const img=document.createElement('img');img.className='header-image';img.alt='保存済みイベントヘッダー';img.onerror=()=>{img.removeAttribute('src');img.alt='保存済み画像を表示できません。';};img.src='/api/ui/events/'+encodeURIComponent(v.eventId)+'/header';preview.append(img);};
-  const fail=r=>r.status===401?'ログインの有効期限が切れました。ログインし直してください。':r.status===403?'このログイン状態では画像を変更できません。ログインし直してください。':r.status===404?'イベントがないか、画像を編集する権限がありません。':r.status===400||r.status===415?(headerMessage[r.body?.code]||headerMessage.format):r.status===413||r.status===411?'画像が大きすぎます。10MiB以下の画像を選んでください。':r.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください。画像は変更されていません。':'画像を保存できませんでした。画像は変更されていません。時間をおいてもう一度お試しください。';
-  const run=async(method,body,done)=>{busy=true;paint();status.textContent='処理しています…';let r;try{r=await headerRequest(v.eventId,method,body);}catch{r={status:0};}
-   if(!live())return;busy=false;
-   if(r.status===200&&r.body&&typeof r.body.hasHeader==='boolean'){has=r.body.hasHeader;status.textContent=done(r.body);}else status.textContent=r.status===0?'通信できませんでした。通信状態を確認してもう一度お試しください。':fail(r);
-   paint();};
-  // スマホの写真（約2400万〜4800万画素・10MiB超）は、送信前にブラウザーで縮小する（サーバーの上限・メモリ制限は緩めない）。
-  // 大きい（3MiB超または長辺3200px超）ときだけ、EXIFの向きを適用して長辺2400pxのJPEG（品質0.9）へ描き直す。透明部分は白。縮小できなければ原本を送る（10MiB以下のときだけ）。
+  const draft=()=>hdDraft&&hdDraft.scope===overviewScope?hdDraft:null;
+  const paint=()=>{preview.textContent='';const d=draft(),locked=busy||overviewSave.busy;remove.disabled=locked||!(d?d.kind==='put':v.hasHeader);revert.disabled=locked||!d;input.disabled=locked;
+   if(d&&d.kind==='delete'){const p=document.createElement('p');p.className='tiny muted';p.textContent='ヘッダー画像を削除する下書きです（保存するまで画像は残ります）。';preview.append(p);return;}
+   if(!d&&!v.hasHeader)return;
+   const img=document.createElement('img');img.className='header-image';img.alt=d?'ヘッダー画像の下書き（未保存）':'保存済みイベントヘッダー';img.onerror=()=>{img.removeAttribute('src');img.alt=d?'下書きの画像を表示できません。':'保存済み画像を表示できません。';};img.src=d?d.url:'/api/ui/events/'+encodeURIComponent(v.eventId)+'/header';preview.append(img);};
+  const change=text=>{status.textContent=text;paint();overviewPaint();};
+  // スマホの写真（約2400万〜4800万画素・10MiB超）は、下書きにする前にブラウザーで縮小する（サーバーの上限・メモリ制限は緩めない）。
+  // 大きい（3MiB超または長辺3200px超）ときだけ、EXIFの向きを適用して長辺2400pxのJPEG（品質0.9）へ描き直す。透明部分は白。縮小できなければ原本を使う（10MiB以下のときだけ）。
   const HEADER_MAX=10*1024*1024,HEADER_ORIGINAL_MAX=100*1024*1024;
   async function shrinkHeader(file){
    if(typeof createImageBitmap!=='function')return null;
@@ -1423,15 +1436,27 @@ window.SemEventView=(()=>{
     return blob&&blob.size>=12&&blob.size<=HEADER_MAX?blob:null;
    }catch{return null;}finally{bitmap?.close?.();}
   }
-  input.onchange=async()=>{const file=input.files?.[0];input.value='';if(!file||busy)return;
+  // 先頭バイトで画像の種類を確かめる（PNG・JPEG・GIF・WebPだけ）。サーバーが保存時に改めて検査する。
+  async function headerKind(file){const b=new Uint8Array(await file.slice(0,12).arrayBuffer()),at=(i,t)=>[...t].every((c,k)=>b[i+k]===c.charCodeAt(0));
+   return b.length>=12&&(b[0]===0x89&&at(1,'PNG')||b[0]===0xff&&b[1]===0xd8&&b[2]===0xff||at(0,'GIF8')||at(0,'RIFF')&&at(8,'WEBP'));}
+  const readUrl=blob=>new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(typeof fr.result==='string'?fr.result:null);fr.onerror=()=>res(null);fr.readAsDataURL(blob);});
+  input.onchange=async()=>{const file=input.files?.[0];input.value='';if(!file||busy||overviewSave.busy)return;
    if(file.size<12||file.size>HEADER_ORIGINAL_MAX){status.textContent=file.size>HEADER_ORIGINAL_MAX?'画像が大きすぎます（100MiB以下の画像を選んでください）。':headerMessage.decode;return;}
    busy=true;paint();status.textContent='画像を準備しています…';
-   const shrunk=await shrinkHeader(file);
+   let body=null,url=null,kindOk=false;
+   try{kindOk=await headerKind(file);if(kindOk){body=(await shrinkHeader(file))||file;if(body.size<=HEADER_MAX)url=await readUrl(body);}}catch{url=null;}
    if(!live())return;busy=false;
-   const body=shrunk||file;
+   if(!kindOk){status.textContent=headerMessage.format;paint();return;}
    if(body.size>HEADER_MAX){status.textContent='画像を縮小できませんでした。10MiB以下の画像を選んでください。';paint();return;}
-   await run('PUT',body,b=>b.changed?'ヘッダー画像を保存しました。':'同じ画像が保存済みです。');};
-  remove.onclick=async()=>{if(busy||!has)return;await run('DELETE',undefined,b=>b.changed?'ヘッダー画像を削除しました。':'ヘッダー画像はありません。');};
+   if(!url){status.textContent=headerMessage.decode;paint();return;}
+   hdSave.unknown=false;hdDraft={scope:overviewScope,eventId:v.eventId,kind:'put',blob:body,url,hadHeader:v.hasHeader};
+   change('画像を下書きにしました（まだ保存されていません）。参加者に見える画像が変わるのは、編集バーの「変更を保存」を押したときです。編集を破棄すると元の画像に戻ります。');};
+  remove.onclick=()=>{if(busy||overviewSave.busy)return;const d=draft();
+   if(d&&d.kind==='put'&&!v.hasHeader){hdReset();change('画像の下書きを取り消しました。');return;}
+   if(!d&&!v.hasHeader)return;
+   hdSave.unknown=false;hdDraft={scope:overviewScope,eventId:v.eventId,kind:'delete',blob:null,url:null,hadHeader:true};
+   change('画像を削除する下書きにしました（まだ削除されていません）。参加者に見える画像が変わるのは、編集バーの「変更を保存」を押したときです。編集を破棄すると元の画像に戻ります。');};
+  revert.onclick=()=>{if(busy||overviewSave.busy||!draft())return;hdReset();change('画像の下書きを取り消しました。保存済みの画像のままです。');};
   status.dataset.initial=initial;paint();
  }
  const overviewCatalogue=fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():{}).catch(()=>({}));
