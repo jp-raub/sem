@@ -1,0 +1,68 @@
+# 一般配布向けの導入手順（Docker・直接TLS／信頼プロキシ・ドメイン移転）
+
+SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存せず、Dockerだけで導入するための手順。**この文書の範囲は導入設定の案と、ローカルでの合成検査まで**。実環境への導入・公開は運用者の作業で、AIは行わない。秘密値・実メール・実ドメインをリポジトリ・PR・台帳・ログへ書かない。
+
+## 前提と範囲
+
+- 配る単位はDockerイメージ（`deploy/Dockerfile`。linux/amd64、非root `app`、`/data` が保存領域、内部ポートは8080）。設定は環境変数だけで、設定ファイルは要らない。
+- 設定例：[`deploy/examples/compose.direct-tls.yaml`](../../deploy/examples/compose.direct-tls.yaml)（直接TLS）、[`deploy/examples/compose.trusted-proxy.yaml`](../../deploy/examples/compose.trusted-proxy.yaml)（信頼プロキシ）。どちらも `<...>` を埋める例で、そのままでは起動しない。
+- 含まない（別の判断・作業）：イメージの配布先と公開範囲（現在のCDはghcr.ioへ公開する運用で、一般向けの配布レジストリは未決定）、自動更新の仕組み、PostgreSQL、日次バックアップの配布向け設定、実機での導入確認。
+- 現行の運用環境（sem-cd・NPM・固定ホスト）の手順は [INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md) のままで、この文書は置き換えない。
+
+## 共通の設定
+
+|環境変数|内容|
+|---|---|
+|`SEM_APPLICATION_MODE`|`authenticated`（実認証）。未指定は画面デモで、保存しない|
+|`SEM_AUTH_ORIGIN`|利用者が開く正式なHTTPS Origin（`https://<ホスト名>[:ポート]`、末尾スラッシュなし）。**ホスト名がパスキーのRP IDになる**ため、運用開始後に変えると既存のパスキーは使えなくなる（後述）。HTTPSかつHostがこの値と一致しない要求は、ヘルス確認を除きすべて400|
+|`SEM_AUTH_DATABASE`・`SEM_AUTH_KEYS_DIRECTORY`・`SEM_AUTH_BACKUP_DIRECTORY`|`/data` の中のDB・鍵・保全先（例は `/data/db/sem.sqlite`・`/data/keys`・`/data/backup`）。3つは互いに入れ子にしない|
+|`SEM_AUTH_TRUSTED_PROXIES`|信頼プロキシだけで設定（後述）。直接TLSでは設定しない|
+
+メールの送信設定（SMTP）は環境変数ではなく、初回設定の画面（または管理画面の「メール設定」）で入れる。TLS必須（STARTTLSまたはSSL）で、公的に信頼された証明書が要る。
+
+## 初回の導入の流れ
+
+1. 構成を選び、例のcomposeを複製して `<...>` を埋める（下の「直接TLS」か「信頼プロキシ」）。
+2. 空の `sem-data` volumeで起動する。DB・鍵が無い実認証の配置は、初期化待ちのWeb画面で受ける（既定で有効）。
+3. 起動ログ（`docker compose logs sem`）の `SEM_SETUP_CODE` の行のコードを、公開Originの画面へ入力し、画面の案内に従ってDB・鍵の作成、メール送信（SMTP）の確認、初期管理者の登録（メールのリンクでパスキー登録）を行う。ログが外部へ転送される配置では、Web経路を使わずCLIで初期化する（`SEM_SETUP_WEB=disabled`）。詳細と信頼境界は [INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md) の「Web経路」。
+4. `/health/ready` が200になることを確認する。
+
+## 構成A：直接TLS（プロキシなし）
+
+- イメージ内のKestrelが証明書を読んでHTTPSで待ち受ける。例は `ASPNETCORE_URLS=https://+:8443` に、証明書（PEMの全チェーン）と秘密鍵のパスを `ASPNETCORE_Kestrel__Certificates__Default__Path`／`…__KeyPath` で渡す（ASP.NET Coreの標準設定で、SEM固有の設定ではない）。公開の443をコンテナの8443へ割り当てる。
+- 証明書と鍵は読み取り専用でマウントし、`app` ユーザーが読める権限にする。**証明書は起動時にだけ読み込まれる**ため、更新（例：ACMEクライアントによる更新）の後はコンテナを再起動する。
+- `SEM_AUTH_TRUSTED_PROXIES` は設定しない（転送ヘッダーを一切信頼しない）。
+- 例のcomposeにはコンテナのhealthcheckを入れていない（イメージにcurlが無い）。稼働確認は外から `https://<ホスト名>/health/ready` を見る。
+- アプリはHSTSを出さない。必要なら、前段（直接TLSでは前段が無いので、運用側の方針）で別途決める。
+
+## 構成B：信頼プロキシ（TLS終端はプロキシ）
+
+- プロキシ（自前のCaddy・nginx・Traefikなど）がHTTPSを終端し、同じdockerネットワーク経由でアプリの8080（平文）へ転送する。アプリはホストへ公開しない。
+- `SEM_AUTH_TRUSTED_PROXIES` に、**プロキシが接続してくるIPまたはCIDR**を書く（例はネットワークのサブネットを固定した `172.30.0.0/24`）。そのネットワークへはプロキシだけを参加させる。信頼した範囲のコンテナは、`X-Forwarded-Proto` と `X-Forwarded-For` を偽れる。/8より広い範囲、ホストビットが立った値、空要素、重複は設定エラーになる。
+- プロキシの要件：
+  - `Host` を公開ホスト名のまま転送する（`SEM_AUTH_ORIGIN` と一致する）。
+  - `X-Forwarded-Proto: https` と `X-Forwarded-For` を付ける。クライアントから来た同名ヘッダーは上書きする。
+  - 多段プロキシは1段だけ信頼する。
+- `/health/live`・`/health/ready` は、平文HTTP・別Hostでも応答する（GET／HEADのこの2パスだけ）。ネットワーク内のhealth確認に使える。
+
+## ドメイン（Origin）を移転するとき
+
+パスキーはRP ID（`SEM_AUTH_ORIGIN` のホスト名）に結び付く。**ホスト名が変わると、旧ホストで登録したパスキーは新ホストでは使えない**（SEMはホスト名そのものをRP IDにする。サブドメインの変更も同じ）。旧ドメインのパスキーが新しいドメインで引き続き使えると案内しない。
+
+1. 事前：全体管理者・特権アカウントの利用者と、メールが届くことを確認する。新ドメインのDNSと証明書（またはプロキシ）を用意する。イベントの開催中・直前の移転は避ける。
+2. 停止して `/data` を一式バックアップする（[DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md)）。
+3. `SEM_AUTH_ORIGIN`（と、使っていれば信頼プロキシ・証明書）を新ドメインへ変えて起動する。メール・QR内のリンクは新Originで作られる。**旧メール・旧QRのリンクは使えない**ので、配布済みのものは作り直す。
+4. 全利用者はパスキーを再登録する。
+   - 一般の利用者・イベント管理者：全体管理者が管理画面から復旧を始める（[PASSKEY-RECOVERY](../auth/PASSKEY-RECOVERY.ja.md)）。
+   - 特権アカウント・最後の全体管理者：管理者起点の復旧の対象外なので、運用者が `--host-operator emergency-recovery` で復旧リンクを送る（同文書「PR③b」）。**全体管理者がログインできないと管理画面から復旧を始められないので、この人を先に復旧する**。
+5. 旧ドメインの経路を止める（旧Originでの公開を閉じる。リダイレクトしてもパスキーは移らない）。Pushの購読は端末・Origin単位のため、利用者は新Originで通知を許可し直す想定（**要確認**）。
+6. 戻す場合は `SEM_AUTH_ORIGIN` を旧値へ戻す。旧ドメインで登録したパスキーは、旧ドメインで再び使える。
+
+## 検証の区別
+
+|区分|内容|状態|
+|---|---|---|
+|ローカル（合成環境）|公開した `Sem.Web` を、合成の自己署名証明書で直接TLS起動（init-storage→authenticated）。`/health/*`・`/api/version`・`/` がHTTPSで200、Hostが違うと400|実施|
+|ローカル（合成環境）|信頼プロキシ：平文HTTP＋`X-Forwarded-Proto: https` は、`SEM_AUTH_TRUSTED_PROXIES` に接続元（127.0.0.1/32）があるときだけ200。信頼なしだと400|実施|
+|静的検査|例のcomposeが、実在する環境変数名だけを使い、秘密値・特定ホスト名を含まない|`scripts/authentication-source-checks.py`|
+|未実施|実Dockerデーモンでのcompose起動、実プロキシ（Caddy・nginx等）、実証明書（ACME）、実ドメイン、ドメイン移転の再登録、一般向けレジストリからの取得|未実施|

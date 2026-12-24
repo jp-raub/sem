@@ -1,0 +1,32 @@
+# SEMを、自分で用意したリバースプロキシ（TLS終端）の後ろに置く構成の例（導入手順は docs/runtime/DISTRIBUTION-SETUP.ja.md）。
+# これは例であり、そのままでは起動しない。<...> の値は自分の環境で置き換える。秘密値をこのファイルへ書かない。
+# プロキシ本体（Caddy・nginx・Traefikなど）の設定は含めない。プロキシの要件は導入手順の「信頼プロキシ」にある。
+services:
+  sem:
+    image: ghcr.io/jp-raub/sem@sha256:<digest>
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # ホストへは公開しない。プロキシと同じdockerネットワークからだけ届く。
+    expose:
+      - "8080"
+    environment:
+      SEM_APPLICATION_MODE: authenticated
+      # 利用者がブラウザーで開く正式なHTTPS Origin。プロキシはHostをこの値のまま転送する。
+      SEM_AUTH_ORIGIN: https://<公開ホスト名>
+      SEM_AUTH_DATABASE: /data/db/sem.sqlite
+      SEM_AUTH_KEYS_DIRECTORY: /data/keys
+      SEM_AUTH_BACKUP_DIRECTORY: /data/backup
+      # プロキシが送ってくるネットワークだけを信頼する（下のネットワークのサブネット）。/8より広い範囲は拒否される。
+      SEM_AUTH_TRUSTED_PROXIES: 172.30.0.0/24
+    volumes:
+      - sem-data:/data
+    networks: [edge]
+networks:
+  edge:
+    # サブネットを固定し、SEM_AUTH_TRUSTED_PROXIES と一致させる。プロキシ側のコンテナもこのネットワークへ参加させる。
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+volumes:
+  sem-data:

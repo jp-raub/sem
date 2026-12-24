@@ -2839,3 +2839,17 @@ assert all(w not in (_wc+_w0+_w1+_strip(web/'Runtime/Delivery/NotificationWorker
 assert 'PushDeviceService.OpenProtected(' in _wc and 'PushMessageContent.ForKind(' in _wc and 'catch (Exception)' in _wc and 'PushPayloadEncryption.IsSupported' in _wc and 'SealedKeys(redacted)' in _wc and 'ZeroMemory(content.Plaintext)' in _wc and 'static PushContent? BuildContent' in _wc
 assert _w0.count('BuildContent(')==1 and _w1.count('BuildContent(')==1 and _w0.count('finally { Wipe(content); }')==1 and _w1.count('finally { Wipe(content); }')==1 and _w0.count('sender.SendAsync(')==1 and _w1.count('sender.SendAsync(')==1  # 送信1回ごとに本文を作り、必ず消す
 print('既存の通知の本文: 復号は登録サービスだけ・固定の種類別文・失敗は本文なし・送信後に消去。')
+# 一般配布向けの導入例（docs/runtime/DISTRIBUTION-SETUP.ja.md）：例のcomposeが使うSEM_*は実在する名前だけで、秘密値・特定ホストを含まない。
+_dist=root/'deploy/examples'
+_known=set(re.findall(r'SEM_[A-Z_]+',''.join(f.read_text() for f in (root/'src').rglob('*.cs'))))
+for _name in ('compose.direct-tls.yaml','compose.trusted-proxy.yaml'):
+    _t=(_dist/_name).read_text()
+    assert all(v in _known for v in re.findall(r'\b(SEM_[A-Z_]+):',_t)),_name
+    assert 'SEM_MAIL_' not in re.sub(r'#.*','',_t) and not re.search(r'(?i)(password|secret|token)\s*:',_t),_name
+    assert not re.search(r'(?i)dxp|nas|npm|raub\.jp(?!/sem)',re.sub(r'ghcr\.io/jp-raub/sem','',_t)),_name
+    assert 'SEM_APPLICATION_MODE: authenticated' in _t and '@sha256:<digest>' in _t,_name
+_direct=(_dist/'compose.direct-tls.yaml').read_text(); _proxy=(_dist/'compose.trusted-proxy.yaml').read_text()
+assert 'Kestrel__Certificates__Default__KeyPath' in _direct and not re.search(r'^\s*SEM_AUTH_TRUSTED_PROXIES:',_direct,re.M)
+assert re.search(r'^\s*SEM_AUTH_TRUSTED_PROXIES: 172\.30\.0\.0/24',_proxy,re.M) and 'subnet: 172.30.0.0/24' in _proxy and not re.search(r'^\s*ports:',_proxy,re.M)
+assert (root/'docs/runtime/DISTRIBUTION-SETUP.ja.md').exists()
+print('配布向けの導入例: 実在する環境変数だけ・秘密値と特定ホストなし・直接TLSは信頼プロキシなし・プロキシ版は非公開ポート。')
