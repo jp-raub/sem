@@ -169,7 +169,8 @@ async function body({ page, context, base, database, check, start, stop, ready, 
   sql = open(database);
   const state = id => sql.prepare('SELECT Status, Error, Claim FROM BusinessNotifications WHERE Id = ?').get(id);
   let a, b;
-  for (let n = 0; n < 50; n++) { a = state(exhausted); b = state(orphan); if (a.Status !== 'Sending' && b.Status !== 'Sending') break; await new Promise(x => setTimeout(x, 1000)); }
+  // 「送信中」でなくなった時点で抜けない：lease切れの行は Pending/LeaseExpired を経て次の周期で Failed になるため、その途中を見て誤って失敗していた（#557）。
+  for (let n = 0; n < 50; n++) { a = state(exhausted); b = state(orphan); if (a.Status === 'Failed' && b.Status === 'Failed') break; await new Promise(x => setTimeout(x, 1000)); }
   check(a.Status === 'Failed' && a.Error === 'RetryLimit' && a.Claim === null, '強制終了で送信中のまま残り、試行が上限の通知は、再起動後に自動で Failed（RetryLimit）になり送り直さない: ' + a.Status + '/' + a.Error);
   check(b.Status === 'Failed' && b.Error === 'Payload' && b.Claim === null, '強制終了で送信中のまま残った通知は、再起動後の周期でlease切れとして自動的に戻され、再確認され（復号できない本文は送らず Failed）、「送信中」に居座らない: ' + b.Status + '/' + b.Error);
   check(verifyFile(database).integrity === 'ok', '自動回復の後もDBは整合している');
