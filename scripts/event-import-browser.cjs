@@ -3,7 +3,7 @@
 // SEM_FOCUSED_EVENT_IMPORT=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（POST .../timetable/import/preview と既存の POST .../timetable）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（全体管理者への昇格・担当管理者の追加・履歴フラグ・別画面のフェーズ切替の代わりのAPI保存）は、合成DBへ node:sqlite と製品の公開APIだけで行う。
-// 確認できること／できないことは docs/ui/EVENT-IMPORT-CONNECTION.ja.md の「PR③」に記す。URL取込は保留（UIに出さない）。
+// 確認できること／できないことは docs/ui/EVENT-IMPORT-CONNECTION.ja.md の「PR③」に記す。公開Spreadsheet URL取込（T42）はサーバーが取得する。合成ホストは既定（無効）で、成功・取得失敗は注入で確かめ、実際のGoogleへは接続しない（未確認）。
 const NAME = '合成取込センチネル';
 const ME = 'synthetic-user';
 
@@ -145,7 +145,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(await page.locator('#import-open').count() === 0, '閲覧modeにはインポートの入口がない');
  await enterImport(E1);
  check((await page.locator('#import-open').textContent()) === '↓ インポート' && (await page.locator('#import-open').getAttribute('title')).includes('取込可') && !(await page.locator('#import-open').getAttribute('title')).includes('未接続'), '編集modeでフェーズが非表示なら「↓ インポート」が有効（未接続とは表示しない）');
- check((await page.locator('#timetable-scope').textContent()).includes('URL取込は未接続'), '区画の注記でURL取込は未接続と明記');
+ check((await page.locator('#timetable-scope').textContent()).includes('公開Spreadsheet URLも同じ入口から取り込めます'), '区画の注記でURL取込は同じ入口（サーバーで有効なときだけ）と案内');
  const viewId = phases(E1).find(p => p.Kind === 'View').Id, hiddenId = phases(E1).find(p => p.Kind === 'Hidden').Id;
  await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click();
  check(await page.locator('#import-open').isDisabled() && (await page.locator('#import-open').getAttribute('title')).includes('非表示のときだけ'), 'フェーズの下書きを非表示以外にすると入口は無効（理由を表示）');
@@ -176,7 +176,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await page.mouse.move(0, 0); await reference.mouse.move(0, 0); await page.waitForTimeout(450); await settle(reference, page);
   const a = await skeleton(reference), b = await skeleton(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); for (const k of ['title', 'submit', 'cancelHidden', 'submitDisabled', 'kids', 'texts', 'labels', 'placeholder', 'accept', 'parse', 'linkText', 'download']) if (a[k] !== b[k]) console.log('  差分', width, k, a[k], b[k]);
-  check(a.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && ['title', 'submit', 'cancelHidden', 'submitDisabled', 'texts', 'labels', 'placeholder', 'accept', 'parse', 'linkText', 'download'].every(k => a[k] === b[k]) && a.kids.replace(/,DETAILS/, '') === b.kids && a.details === 1 + 2 && b.details === 0, `インポートのモーダル(${width}px)の項目・文言・字体・配色・寸法が固定mockと一致（URL取込のdetailsだけ出さない）`);
+  check(a.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && ['title', 'submit', 'cancelHidden', 'submitDisabled', 'texts', 'labels', 'placeholder', 'accept', 'parse', 'linkText', 'download'].every(k => a[k] === b[k]) && a.kids.replace(/,DETAILS/, '') === b.kids && a.details === 1 + 2 && b.details === 1 + 2, `インポートのモーダル(${width}px)の項目・文言・字体・配色・寸法が固定mockと一致（URL取込のdetailsだけ文言が異なる）`);
   // 同じCSVの検証・プレビュー（表の見出し・結果欄の書式）
   await reference.locator('#import-text').fill(skCsv); await reference.locator('#parse-import').click(); await reference.waitForSelector('#import-preview table');
   await pvBudget(); await page.locator('#import-text').fill(skCsv); await page.locator('#parse-import').click(); await page.waitForFunction(() => document.querySelector('#import-preview table') || document.querySelector('#modal-error').textContent !== ''); if (!(await page.locator('#import-preview table').count())) console.log('  プレビューが出ない: ' + (await modalError())); await settle(reference, page);
@@ -309,6 +309,31 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await expectErr('通信失敗（応答なし）も再試行を案内', route => route.abort('failed'), '取込の確認ができませんでした');
  await expectErr('形式違いの200は成功にしない', json(200, { ok: true }), '取込の確認ができませんでした');
  await expectErr('パートIDが不明な200（形式違い）は成功にしない', json(200, { timetableVersion: 'a'.repeat(64), applicable: true, summary: { add: 1, skip: 0, error: 0 }, rows: [{ line: 2, kind: 'Song', title: 'X', status: 'add', add: { kind: 'Song', title: 'X', artist: '', performanceSeconds: 60, prepSeconds: null, parts: ['unknown'] } }] }), '取込の確認ができませんでした');
+
+ // ---- 7b. 公開Spreadsheet URL取込（T42）。ブラウザーはGoogleへ接続せず、URLだけをサーバーへ送る。合成ホストは取得口が既定（無効）のため、実サーバーの応答は409 sheetUnavailable。成功・取得失敗は注入で確かめる。
+ const SHEET = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0';
+ const sheetBodies = []; page.on('request', r => { if (/import\/sheet-preview$/.test(r.url())) sheetBodies.push(r.postData()); });
+ const injectSheet = async (handler, action) => {
+  await page.route('**/api/ui/events/*/timetable/import/sheet-preview', handler); await action(); await page.unroute('**/api/ui/events/*/timetable/import/sheet-preview');
+  ipStamps.pop(); const i = writes.lastIndexOf(writes.findLast(w => /import\/sheet-preview$/.test(w))); if (i >= 0) writes.splice(i, 1);
+ };
+ const sheetClick = async () => { await page.locator('#fetch-sheet').click(); await page.waitForFunction(() => !document.querySelector('#fetch-sheet').disabled && (document.querySelector('#modal-error').textContent !== '' || document.querySelector('#import-preview table'))); };
+ await page.locator('#sheet-import summary').click();
+ check(await page.locator('#sheet-url').isVisible() && await page.locator('#fetch-sheet').isVisible(), 'URL取込の入力欄と取得ボタンが開ける');
+ await page.locator('#sheet-url').fill('https://evil.example/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'); const sb0 = sheetBodies.length; await page.locator('#fetch-sheet').click();
+ check((await modalError()).includes('共有URL') && sheetBodies.length === sb0 && !(await submitOn()), 'docs.google.com以外のURLはサーバーへも送らず案内する');
+ await page.locator('#sheet-url').fill(SHEET); await page.locator('#fetch-sheet').click(); await page.waitForFunction(() => !document.querySelector('#fetch-sheet').disabled && document.querySelector('#modal-error').textContent.includes('有効になっていません'));
+ check(sheetBodies.length === sb0 + 1 && sheetBodies.at(-1) === JSON.stringify({ url: SHEET }) && !(await submitOn()), '実サーバー：無効のとき409 sheetUnavailable を案内する（送るのはurlだけ）');
+ for (const [reason, fragment] of [['notPublic', '閲覧可'], ['tooLarge', '1MB以下'], ['notCsv', 'CSVとして読み取れません'], ['unreachable', '接続できませんでした']])
+  await injectSheet(json(502, { error: 'x', code: 'sheetFetch', reason }), async () => { await sheetClick(); check((await modalError()).includes(fragment) && !(await submitOn()) && await page.locator('#import-preview table').count() === 0, '取得失敗（' + reason + '）は専用の文言で、プレビューも送信も出さない'); });
+ await injectSheet(json(400, { error: 'x', code: 'url' }), async () => { await sheetClick(); check((await modalError()).includes('共有URL'), 'サーバーの400 urlも案内する'); });
+ await injectSheet(json(200, { ok: true }), async () => { await sheetClick(); check((await modalError()).includes('取込の確認ができませんでした') && !(await submitOn()), '形式違いの200は成功にしない'); });
+ await pvBudget();
+ await injectSheet(async route => { const r = await context.request.post(base + '/api/ui/events/' + E1 + '/timetable/import/preview', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: { csv: csv('Song,IMPシート曲,,3:00,,Vo', 'Transition,IMPシート進行,,1:00,,') } }); await route.fulfill({ status: r.status(), contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: await r.text() }); },
+  async () => { await sheetClick(); check(await page.locator('#import-preview table').count() === 1 && (await page.locator('#import-preview').textContent()).includes('IMPシート曲') && await submitOn(), 'URL取込の成功はCSVと同じプレビューを出し、下書きへ追加できる'); });
+ check(!urls.some(u => u.includes('docs.google.com') || u.includes('1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789')) && !logs.some(l => l.includes('1AbCdEf')), 'ブラウザーはGoogleへ接続せず、URLはリクエストURL・consoleに出ない');
+ await page.locator('#sheet-url').fill(SHEET + 'x'); check(!(await submitOn()) && await page.locator('#import-preview table').count() === 0, 'URLを変えるとプレビュー結果を無効化して送信を無効にする');
+ await page.locator('#import-text').fill(csv('Song,IMP注入,,3:00,,Vo'));
  // 版が違う（他の操作で更新済み）
  await page.locator('#import-text').fill(csv('Song,IMP版違い,,3:00,,Vo'));
  await injectPreview(async route => { const r = await route.fetch(); const j = await r.json(); j.timetableVersion = '0'.repeat(64); await route.fulfill({ response: r, body: JSON.stringify(j) }); }, async () => { await page.locator('#parse-import').click(); await page.waitForFunction(() => !document.querySelector('#parse-import').disabled && document.querySelector('#modal-error').textContent !== ''); });
@@ -364,7 +389,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(!(await page.content()).includes(SENT) && await page.evaluate(leak => !JSON.stringify({ ...sessionStorage }).includes(leak) && Object.keys(localStorage).every(k => k === 'sem.passkey-hint'), SENT), 'キャンセル後はDOM・Web Storageに入力値を残さない');
  // 送信先は preview と既存の保存だけ
  const paths = [...pvPaths].filter(p => p.startsWith('timetable')).sort();
- check(paths.join(',') === 'timetable,timetable/import/preview', 'インポート操作で使う書込み先は preview と既存のタイムテーブル保存の2つだけ');
+ check(paths.join(',') === 'timetable,timetable/import/preview,timetable/import/sheet-preview', 'インポート操作で使う書込み先は preview・sheet-preview（URL取込）と既存のタイムテーブル保存の3つだけ');
  check(pvBodies.every(b => { const j = JSON.parse(b); return Object.keys(j).join() === 'csv' && typeof j.csv === 'string'; }), 'プレビューの送信本文は csv だけ（利用者ID・イベントIDを含まない）');
  // 担当を外れた管理者・一般利用者には入口がなく、APIは404
  asNone(E1); await page.goto(base + '/#/events/' + E1); await page.reload(); await page.waitForFunction(() => document.querySelector('#app .hero, #app .panel h1'));

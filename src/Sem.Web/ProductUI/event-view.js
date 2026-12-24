@@ -671,7 +671,7 @@ window.SemEventView=(()=>{
    const i=k-(show.rows[0]?.kind==='Opening'?1:0),r=w.rows[i],ref=ttRef(r);
    return `<tr draggable="true" data-row-id="${esc(ref)}" aria-label="ドラッグして並び替え。上下ボタンも利用できます"><td><span class="drag-handle" draggable="true" title="ドラッグして並び替え">⠿ </span><strong class="row-title-edit" tabindex="0" role="button" aria-label="クリックして項目を編集、ドラッグで移動" data-row-edit="${esc(ref)}"><span class="part-icon" aria-hidden="true">${esc(r.kind==='Song'?(r.icon||set.songIcon):'📄')}</span> ${esc(r.title)}</strong>${r.artist?`<small class="artist-right">${esc(r.artist)}</small>`:''}</td><td class="time"${c.prepStart!==null?` title="${esc(at(c.prepStart))}"`:''}>${c.prepStart!==null?clock(c.prepStart):'—'}</td><td class="time" title="${esc(at(c.start))}">${clock(c.start)}</td><td class="duration">${duration(c.lengthSeconds,set.durationFormat)}</td><td class="time" title="${esc(at(c.end))}">${clock(c.end)}</td>${defs.map(d=>`<td>${slots(r,d)}</td>`).join('')}<td><div class="actions"><button type="button" class="compact" data-move="${i},-1" aria-label="上に移動"${i===0||lock?' disabled':''}>↑</button><button type="button" class="compact" data-move="${i},1" aria-label="下に移動"${i===w.rows.length-1||lock?' disabled':''}>↓</button></div></td></tr>`;}).join(''):'';
   const startText=at=>clock(Date.parse(at));
-  return `<div class="toolbar"><h2 style="margin:0">タイムテーブル</h2><div class="actions"><button type="button" class="compact" id="add-song"${lock}>＋ 曲パート</button><button type="button" class="compact" id="add-transition"${lock}>＋ 進行パート</button><button type="button" class="compact" id="import-open"${imOff()?' disabled':''} title="${esc(imTitle())}">↓ インポート</button><button type="button" id="start-time" class="compact"${lock}>基本設定</button></div></div>${ttReleaseNote(esc,lock)}${s.conflict?`<div class="actions"><button type="button" id="timetable-reload" class="compact"${lock}>最新のタイムテーブルを取得して下書きを重ねる</button></div>`:''}<p class="tiny muted timetable-summary">開始 ${startText(st.scheduledDate)} · 終了予定 ${set.plannedEndAt?startText(set.plannedEndAt):'指定なし'} · 既定準備 ${duration(set.defaultPrepSeconds,'colon')}</p><p class="tiny muted">${set.roundStarts?'曲の準備開始・演奏開始は次の分（秒00）へ繰り上げます。演奏終了・進行パートの開始は丸めません。':'時刻を分へ繰り上げず、秒単位で連鎖計算します。'}所要時間欄は指定した準備時間・曲長です。</p>${show&&show.overrunSeconds>0?`<p class="notice" id="timetable-overrun">終了予定を${duration(show.overrunSeconds,'units')}超えています。保存はできます（保存時に確認します）。</p>`:''}${show?'':'<p class="error" role="alert">下書きの時刻を計算できません。所要時間を確認してください。</p>'}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="board"><thead><tr><th>曲 / アーティスト</th><th>準備開始時刻</th><th>（演奏）開始時刻</th><th>所要時間</th><th>演奏終了時刻</th>${defs.map(d=>`<th>${esc(d.name)}</th>`).join('')}<th>編集</th></tr></thead><tbody>${rows}</tbody></table></div>${w.rows.length?'':'<p role="status">タイムパートはまだありません。</p>'}<div class="legend"><span><i></i>選択中</span><span>▧ パートなし</span><span>登録済み = 登録者あり（名前は表示しません）</span><span>同一曲の複数パートへの登録は1曲として数えます</span></div><p class="tiny manual-order">並び順：タイムパートの手動順序（ドラッグ／上下で変更）</p><p class="tiny muted" id="timetable-scope">変更は最後の保存で確定します。時刻は下書きの表示用に計算しており、保存後はサーバーの計算結果を表示します。CSVインポートは「↓ インポート」から下書きへ追加します（非表示フェーズのみ。URL取込は未接続です）。登録／解除・実績／見積／短縮は未接続です。登録者がいるパートはOFFにできず、登録者がいる曲は削除できません。</p>`;}
+  return `<div class="toolbar"><h2 style="margin:0">タイムテーブル</h2><div class="actions"><button type="button" class="compact" id="add-song"${lock}>＋ 曲パート</button><button type="button" class="compact" id="add-transition"${lock}>＋ 進行パート</button><button type="button" class="compact" id="import-open"${imOff()?' disabled':''} title="${esc(imTitle())}">↓ インポート</button><button type="button" id="start-time" class="compact"${lock}>基本設定</button></div></div>${ttReleaseNote(esc,lock)}${s.conflict?`<div class="actions"><button type="button" id="timetable-reload" class="compact"${lock}>最新のタイムテーブルを取得して下書きを重ねる</button></div>`:''}<p class="tiny muted timetable-summary">開始 ${startText(st.scheduledDate)} · 終了予定 ${set.plannedEndAt?startText(set.plannedEndAt):'指定なし'} · 既定準備 ${duration(set.defaultPrepSeconds,'colon')}</p><p class="tiny muted">${set.roundStarts?'曲の準備開始・演奏開始は次の分（秒00）へ繰り上げます。演奏終了・進行パートの開始は丸めません。':'時刻を分へ繰り上げず、秒単位で連鎖計算します。'}所要時間欄は指定した準備時間・曲長です。</p>${show&&show.overrunSeconds>0?`<p class="notice" id="timetable-overrun">終了予定を${duration(show.overrunSeconds,'units')}超えています。保存はできます（保存時に確認します）。</p>`:''}${show?'':'<p class="error" role="alert">下書きの時刻を計算できません。所要時間を確認してください。</p>'}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="board"><thead><tr><th>曲 / アーティスト</th><th>準備開始時刻</th><th>（演奏）開始時刻</th><th>所要時間</th><th>演奏終了時刻</th>${defs.map(d=>`<th>${esc(d.name)}</th>`).join('')}<th>編集</th></tr></thead><tbody>${rows}</tbody></table></div>${w.rows.length?'':'<p role="status">タイムパートはまだありません。</p>'}<div class="legend"><span><i></i>選択中</span><span>▧ パートなし</span><span>登録済み = 登録者あり（名前は表示しません）</span><span>同一曲の複数パートへの登録は1曲として数えます</span></div><p class="tiny manual-order">並び順：タイムパートの手動順序（ドラッグ／上下で変更）</p><p class="tiny muted" id="timetable-scope">変更は最後の保存で確定します。時刻は下書きの表示用に計算しており、保存後はサーバーの計算結果を表示します。CSVインポートは「↓ インポート」から下書きへ追加します（非表示フェーズのみ。公開Spreadsheet URLも同じ入口から取り込めます。サーバーで有効なときだけ使えます）。登録／解除・実績／見積／短縮は未接続です。登録者がいるパートはOFFにできず、登録者がいる曲は削除できません。</p>`;}
  function ttPaint(focus){const root=ttSection();if(!root||!tt||!ttOptions)return;
   if(tt.status!=='ready'){root.querySelector('#timetable-status')?.remove();const p=document.createElement('p');p.id='timetable-status';p.className='tiny muted';
    if(tt.status==='error'){p.setAttribute('role','alert');p.textContent=tt.error+' ';const b=document.createElement('button');b.type='button';b.id='timetable-retry';b.className='compact';b.textContent='再読み込み';b.onclick=()=>ttFetch(tt);p.append(b);}else{p.setAttribute('role','status');p.textContent='タイムテーブルの編集内容を読み込んでいます。';}
@@ -794,7 +794,8 @@ window.SemEventView=(()=>{
  // ---- タイムテーブルのインポート（WP21 PR③）。採用mockの「未登録データを追加インポート」（CSVファイル／貼付け→検証・プレビュー→下書きへ追加）の最終DOMだけを使い、
  // 接続先は POST .../timetable/import/preview（プレビュー。サーバーは何も書かない）と、既存の POST .../timetable（保存。省略可能な import.keys を付ける）の2つだけ。
  // 「下書きへ追加」はメモリ上の下書きへ新規行（key 'imp-…'・imp:true）を足すだけで、保存は編集barの「変更を保存」。取込行を下書きから消す（削除・キャンセル）と keys から外れる。
- // Spreadsheet URL取込は出さない（保留）。端末ストレージは使わない。CSVの内容はURL・ログへ出さない。
+ // 公開Spreadsheet URL取込（T42）：mockと同じ details（#sheet-url・#fetch-sheet）。ブラウザーからはGoogleへ接続せず、URLだけを POST .../timetable/import/sheet-preview へ送り、サーバーが取得して同じプレビューを返す
+ // （サーバー側で無効なら409 sheetUnavailable）。取得したCSVはブラウザーへ返らない。端末ストレージは使わない。CSVの内容・URLはログへ出さない。
  let im=null,imEpoch=0;
  const imKeys=w=>w.rows.filter(r=>r.imp&&!r.id).map(r=>r.key);
  const IM_MAX=1048576;
@@ -823,10 +824,12 @@ window.SemEventView=(()=>{
   document.querySelector('#modal-submit').textContent='下書きへ追加';document.querySelector('#modal-submit').disabled=true;const cancel=document.querySelector('#cancel');cancel.hidden=false;cancel.onclick=()=>dialog.close();
   document.querySelector('#dialog-body').innerHTML='<p><a href="/sample-import.csv" download="sample-import.csv" class="sample-csv">サンプルCSVをダウンロード</a></p><p class="tiny muted">UTF-8。Parts列はイベントで定義されたパート名に合わせて変更してください。</p>'
    +'<p class="tiny muted">非表示状態のみ利用可。既存行は変更せず、重複・担当者付き行はスキップします。</p>'+createLabel('CSVファイル',false,'import.file','UTF-8、1MB以下','<input id="import-file" type="file" accept=".csv,text/csv">')+createLabel('またはCSVを貼り付け',false,'import.csv','','<textarea id="import-text" placeholder="Kind,Title,Artist,Duration,Prep,Parts"></textarea>')
-   +'<button type="button" id="parse-import">検証・プレビュー</button><div id="import-preview"></div><p class="tiny muted">追加すると下書きになります。最後に「変更を保存」で確定してください。</p>';
+   +'<details id="sheet-import"><summary>Google Spreadsheetから読み込む</summary>'+createLabel('公開されたシートのURL',false,'import.sheetUrl','「リンクを知っている全員が閲覧可」のシート','<input id="sheet-url" type="url" autocomplete="off" placeholder="https://docs.google.com/spreadsheets/d/...">')+'<button type="button" id="fetch-sheet">URLから取得してプレビュー</button><p class="tiny muted">サーバーが取得します。公開設定のシートだけ取り込めます（Googleログインが必要なシートは不可）。</p></details><button type="button" id="parse-import">検証・プレビュー</button><div id="import-preview"></div><p class="tiny muted">追加すると下書きになります。最後に「変更を保存」で確定してください。</p>';
   fieldHelp(document.querySelector('#dialog-body'),()=>im&&im.epoch===epoch);
   const text=document.querySelector('#import-text');
   text.oninput=()=>imInvalidate(m);
+  document.querySelector('#sheet-url').oninput=()=>imInvalidate(m);
+  document.querySelector('#fetch-sheet').onclick=()=>imPreview(m,'sheet');
   document.querySelector('#import-file').onchange=ev=>imFile(m,ev.target);
   document.querySelector('#parse-import').onclick=()=>imPreview(m);
   text.focus();}
@@ -836,11 +839,13 @@ window.SemEventView=(()=>{
   if(file.size>IM_MAX){input.value='';imInvalidate(m);imErr('CSVは1MB以下にしてください');return;}
   let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}catch{if(im!==m)return;input.value='';imInvalidate(m);imErr('CSV UTF-8 形式で保存し直してください');return;}
   if(im!==m)return;document.querySelector('#import-text').value=text;imInvalidate(m);}
- function imBusy(m,on){m.busy=on;for(const e of document.querySelectorAll('#import-file,#import-text,#parse-import'))e.disabled=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));if(on)document.querySelector('#modal-submit').disabled=true;}
- async function imPreview(m){if(im!==m||m.busy||tt!==m.s)return;const text=document.querySelector('#import-text').value;
+ function imBusy(m,on){m.busy=on;for(const e of document.querySelectorAll('#import-file,#import-text,#parse-import,#sheet-url,#fetch-sheet'))e.disabled=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));if(on)document.querySelector('#modal-submit').disabled=true;}
+ async function imPreview(m,mode){if(im!==m||m.busy||tt!==m.s)return;const sheet=mode==='sheet',text=sheet?document.querySelector('#sheet-url').value.trim():document.querySelector('#import-text').value;
+  if(sheet){if(!/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,100}/.test(text)||text.length>2000){imInvalidate(m);imErr('Google Spreadsheetの共有URL（https://docs.google.com/spreadsheets/d/…）を入力してください');return;}}
+  else{
   if(text.trim()===''){imInvalidate(m);imErr('CSVを貼り付けるか、ファイルを選択してください');return;}
-  if(new TextEncoder().encode(text).length>IM_MAX){imInvalidate(m);imErr('CSVは1MB以下にしてください');return;}
-  imInvalidate(m);imBusy(m,true);const epoch=m.epoch;let res;try{res=await overviewSend(m.s.eventId,JSON.stringify({csv:text}),'timetable/import/preview',{});}catch{res={status:0};}
+  if(new TextEncoder().encode(text).length>IM_MAX){imInvalidate(m);imErr('CSVは1MB以下にしてください');return;}}
+  imInvalidate(m);imBusy(m,true);const epoch=m.epoch;let res;try{res=await overviewSend(m.s.eventId,JSON.stringify(sheet?{url:text}:{csv:text}),sheet?'timetable/import/sheet-preview':'timetable/import/preview',{});}catch{res={status:0};}
   if(im!==m||m.epoch!==epoch||tt!==m.s)return;imBusy(m,false);const {status,body}=res;
   if(status===401){const o=m.o;document.querySelector('#dialog').close();o.unauthorized?.();return;}
   if(status===200&&imShape(body,m.s.base.definitions)){
@@ -848,7 +853,10 @@ window.SemEventView=(()=>{
    m.result=body;imRender(m);return;}
   imErr(imFail(status,body));}
  function imFail(status,body){
+  if(status===400&&body?.code==='url')return 'Google Spreadsheetの共有URL（https://docs.google.com/spreadsheets/d/…）を入力してください。';
   if(status===400)return imBad[body?.code]||'CSVを受け付けられませんでした。';
+  if(status===409&&body?.code==='sheetUnavailable')return '公開Spreadsheetの取込は、このサービスでは有効になっていません。CSVを貼り付けてください。';
+  if(status===502&&body?.code==='sheetFetch')return {notPublic:'Spreadsheetを取得できませんでした。「リンクを知っている全員が閲覧可」の設定を確認してください。',tooLarge:'Spreadsheetが大きすぎます（1MB以下にしてください）。',notCsv:'Spreadsheetの内容をCSVとして読み取れませんでした。'}[body.reason]||'Spreadsheetへ接続できませんでした。時間をおいてもう一度お試しください。';
   if(status===403)return 'この操作はこのログイン状態では使用できません。';
   if(status===404)return 'イベントがないか、タイムテーブルを編集する権限がなくなりました。';
   if(status===409&&body?.code==='progressStarted')return '当日進行が始まっているため、タイムテーブルは変更できません。インポートはできません。';

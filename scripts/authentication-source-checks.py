@@ -1409,10 +1409,21 @@ imp_service=(web/'Runtime/EventTimetableImportService.cs').read_text()
 imp_endpoints=(web/'Runtime/EventTimetableImportEndpoints.cs').read_text()
 imp_code=''.join(l for l in (imp_service+imp_endpoints).splitlines(True) if not l.strip().startswith('//'))
 assert 'MapSemEventTimetableImport' in tt_endpoints and 'MapSemEventTimetable' in overview_reader and 'EventTimetableImport' not in program and 'MapSemEventTimetableImport' not in program and 'AddScoped<EventTimetableImportService>' in create_endpoints  # 実認証モードだけ。demoと製品Program.csには現れない
-assert imp_endpoints.count('MapPost')==1 and imp_endpoints.count('MapGet')==0 and '/api/ui/events/{id}/timetable/import/preview"' in imp_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in imp_endpoints
+assert imp_endpoints.count('MapPost')==2 and imp_endpoints.count('MapGet')==0 and '/api/ui/events/{id}/timetable/import/sheet-preview"' in imp_endpoints and '/api/ui/events/{id}/timetable/import/preview"' in imp_endpoints and 'RequireRateLimiting(EventCreationEndpoints.Policy)' in imp_endpoints
 assert 'ProfileEditEndpoints.Session' in imp_endpoints and 'JsonPostBoundary.ReadAsync' in imp_endpoints and 'TryEnter("event-timetable-import:"' in imp_endpoints and 'TimetableImportUserPermitLimit' in imp_endpoints and 'BodyLimit = 2 * 1024 * 1024' in imp_endpoints and 'StatusCodes.Status404NotFound' in imp_endpoints
 assert 'TimetableImportUserPermitLimit { get; set; } = 20' in create_endpoints
 assert imp_endpoints.index('AuthorizeAsync')<imp_endpoints.index('CheckText')<imp_endpoints.index('PreviewAsync')  # 権限(404)→形式(400)→資格・解析の順
+# 公開Spreadsheet URL取込（T42）。外向き通信は EventTimetableSheetFetcher.cs の1か所だけ：docs.google.com固定・IDとgidから組み立て・リダイレクト不追従・接続先アドレス検査・1MiB・UTF-8。既定は無効（SEM_SHEET_IMPORT=1）。
+sheet=(web/'Runtime/EventTimetableSheetFetcher.cs').read_text()
+sheet_code=''.join(l for l in sheet.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
+assert 'AllowAutoRedirect = false' in sheet_code and 'UseProxy = false' in sheet_code and 'UseCookies = false' in sheet_code and 'ConnectCallback = ConnectAsync' in sheet_code and 'policy.AllowsAddress(a)' in sheet_code  # 追わない・接続時にアドレスを検査
+assert sheet_code.count('"https://docs.google.com/')==1 and 'uri.Host, "docs.google.com"' in sheet_code and 'Uri.UriSchemeHttps' in sheet_code and 'uri.IsDefaultPort' in sheet_code and 'UserInfo.Length != 0' in sheet_code  # 取得先もURL検査もdocs.google.comだけ・https・既定ポート・userinfoなし
+assert 'BuildUri(id, gid)' in sheet_code and 'FetchAsync(string id, string? gid' in sheet_code  # 取得先は利用者の文字列ではなくIDとgidだけから
+for forbidden in ('ILogger','Console.','File.','Directory.','Process.','SaveChanges','db.'):
+    assert forbidden not in sheet_code, forbidden  # ログ・ファイル・DBを使わない
+assert sheet.count('HttpClient(')==2 and 'HttpClient' not in imp_service and 'HttpClient' not in imp_endpoints and 'IPublicSheetFetcher' not in imp_service  # 取得口は1ファイル。プレビューのサービスは通信しない
+assert 'SheetImportEnabled { get; set; }' in create_endpoints and 'SEM_SHEET_IMPORT' in create_endpoints and 'TryAddSingleton<IPublicSheetFetcher>' in create_endpoints and 'SheetImportEnabled' in imp_endpoints  # 既定は無効・運用者が環境変数で明示
+assert imp_endpoints.index('"url"')<imp_endpoints.index('SheetImportEnabled')<imp_endpoints.index('PreflightAsync')<imp_endpoints.index('fetcher.FetchAsync')<imp_endpoints.index('PreviewAsync(session, id, fetched.Csv')  # 権限→URL形式→無効→進行・資格→取得→解析（資格がなければ通信しない）
 assert 'u.IsAdmin' in imp_service and 'x.Admins' in imp_service and 'u.Enabled' in imp_service and 'u.EmailConfirmed' in imp_service and 'u.SecurityStamp == s.Stamp' in imp_service and 'RevokedAuthSessions' in imp_service  # 権限は毎回DB
 assert 'EventProgressStates' in imp_service and imp_service.index('EventProgressStates')<imp_service.index('EventImportEligibility.CheckAsync(')  # progressStartedが最優先
 assert 'public static async Task<string?> CheckAsync(ApplicationDbContext db, SessionEvent e, DateTimeOffset now' in imp_service and 'EventListReader.Effective' in imp_service and 'ImportHistoryKnown' in imp_service and 'HasEverRegistrationPhase' in imp_service  # 取込資格は共通関数（PR②で再利用）
@@ -1438,12 +1449,13 @@ assert '## PR②：取込の反映' in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja
 im_marker='タイムテーブルのインポート（WP21 PR③）'
 assert view.count(im_marker)==1
 im_ui=''.join(l for l in view.split(im_marker,1)[1].split(" // 開始を終了予定（保存済み）より後ろへ動かす概要の保存は",1)[0].splitlines(True) if not l.strip().startswith('//'))
-assert im_ui.count('overviewSend(')==1 and view.count("'timetable/import/preview'")==1 and view.count('/import/apply')==0 and view.count('import/apply')==0  # 送信先はプレビューと既存の保存（ttStep）の2つだけ（新しい書込み先を作らない）
+assert im_ui.count('overviewSend(')==1 and view.count("'timetable/import/preview'")==1 and view.count("'timetable/import/sheet-preview'")==1 and view.count('/import/apply')==0 and view.count('import/apply')==0  # 送信先はプレビューと既存の保存（ttStep）の2つだけ（新しい書込み先を作らない）
 assert "'timetable',cache" in tt_ui and "import:{keys:imKeys(w)}" in tt_ui and 'imKeys(w).length?' in tt_ui  # 保存本文へ import.keys を付けるのは取込行があるときだけ（空なら付けない）
-for forbidden in ('localStorage','sessionStorage','indexedDB','IndexedDB','document.cookie','insertAdjacentHTML','innerText','eval(','new Function','console.','fetch(','XMLHttpRequest','sendBeacon','WebSocket','docs.google.com','sheet-url','fetch-sheet','<details','Spreadsheet','history.push','history.replace','location.href'):
+for forbidden in ('localStorage','sessionStorage','indexedDB','IndexedDB','document.cookie','insertAdjacentHTML','innerText','eval(','new Function','console.','fetch(','XMLHttpRequest','sendBeacon','WebSocket','history.push','history.replace','location.href'):
     assert forbidden not in im_ui, forbidden  # 端末保存・直接のfetch・URL取込（Google Spreadsheet）・ログを使わない。値は既存の経路（overviewSend）だけ
 assert "new TextDecoder('utf-8',{fatal:true})" in im_ui and 'CSV UTF-8 形式で保存し直してください' in im_ui and 'IM_MAX=1048576' in im_ui and 'file.size>IM_MAX' in im_ui and 'new TextEncoder().encode(text).length>IM_MAX' in im_ui  # UTF-8以外・1MiB超はサーバーへ送らない
-assert 'JSON.stringify({csv:text})' in im_ui and 'href="/sample-import.csv"' in im_ui  # 送るのは csv だけ・サンプルCSVは既存資産へのリンク
+assert 'JSON.stringify(sheet?{url:text}:{csv:text})' in im_ui and "'timetable/import/sheet-preview'" in im_ui and 'new URL(' not in im_ui and 'location' not in im_ui.replace('location.href','')  # URL取込はURLだけをサーバーへ送る。ブラウザーはGoogleへ接続しない（fetch・new URLなし）
+assert "overviewSend(m.s.eventId,JSON.stringify(" in im_ui and 'JSON.stringify({csv:text})' not in im_ui and 'href="/sample-import.csv"' in im_ui  # 送るのは csv だけ・サンプルCSVは既存資産へのリンク
 assert 'esc(j.r.title??\'\')' in im_ui and 'esc(label(j))' in im_ui and 'm.o.esc' in im_ui  # CSVの内容は文字として表示する
 assert 'if(im!==m||m.busy||tt!==m.s)return;' in im_ui and 'imBusy(m,true)' in im_ui and 'imBusy(m,false)' in im_ui and 'm.epoch!==epoch' in im_ui and 'function imBusy(m,on){m.busy=on;' in im_ui  # 検証・プレビューは1回だけ（送信中は二重送信不可・閉じたら結果を採用しない）
 assert "if(!document.querySelector('#dialog').open||!m||m.busy||!s||m.s!==s||s.status!=='ready'||overviewSave.busy||!m.result||!m.add||!m.add.length)return;" in im_ui and 'const ok=add>0&&err===0&&m.result.applicable&&add<=room;' in im_ui and 'if(s.work.rows.length+m.add.length>300)' in im_ui  # 「下書きへ追加」はプレビュー済み・エラー0・追加1件以上・applicable・300行以内のときだけ
@@ -1451,7 +1463,7 @@ assert "body.timetableVersion!==m.s.base.timetableVersion" in im_ui and 'imShape
 assert "key:'imp-'+createUuid(),imp:true" in im_ui and 's.work.rows.push(...rows)' in im_ui and 'overviewSend' not in im_ui.split('function imSubmit(){',1)[1].split('function imClose(){',1)[0]  # 追加はメモリ上の下書きだけ（保存しない）
 assert 'imKeys(tt.work).length&&!imPhaseOk()' in view and 'インポートを含む編集は非表示フェーズで保存してください' in view and "body?.code==='importNotAllowed'" in view  # 非表示以外のフェーズ下書きでは送らない・資格409は理由を表示して下書きを保つ
 assert "timetableImportSubmit:imSubmit" in view and "dialog.dataset.timetableImport==='true'){window.SemEventView.timetableImportSubmit();return;}" in adapter and 'delete dialog.dataset.timetableImport;' in adapter and "e.currentTarget.dataset.timetableImport!=='true'" in view  # モーダルの専用配線（送信・閉じる・Tab循環）
-assert '↓ インポート' in view and 'インポートは未接続です' not in view and 'URL取込は未接続です' in view  # 入口は有効化され、URL取込は未接続と明記
+assert '↓ インポート' in view and 'インポートは未接続です' not in view and 'URL取込は未接続です' not in view and '公開Spreadsheet URLも同じ入口から取り込めます' in view  # 入口は有効化され、URL取込は同じ入口（サーバーで有効なときだけ）
 assert (root/'scripts/event-import-browser.cjs').exists() and "SEM_FOCUSED_EVENT_IMPORT" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_IMPORT: '1'" in workflow and "ProductUI" in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').read_text()
 assert '## PR③：UI接続（CSV）' in (root/'docs/ui/EVENT-IMPORT-CONNECTION.ja.md').read_text() and '## タイムテーブル取込のUI接続（WP21 PR③）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()
 # 全体管理権限の付与・解除API（WP22 PR①。サーバーのみ・UI未接続）。POST1本・実認証モード（MapSemEventCreation経由）だけ・全体管理者をDBで毎回確認・BEGIN IMMEDIATE・冪等（adr:）・条件付きUPDATEと行数確認・
@@ -2168,7 +2180,7 @@ assert _det==['src/Sem.Web/Runtime/Delivery/PushPayloadEncryption.cs']  # 決定
 _use=[p.relative_to(root).as_posix() for p in _srcs if 'PushPayloadEncryption.' in p.read_text() and p.name!='PushPayloadEncryption.cs']
 assert sorted(_use)==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs','src/Sem.Web/Runtime/Delivery/IPushSender.cs','src/Sem.Web/Runtime/Delivery/NotificationWorker.Content.cs']  # T71 PR②：呼び出しは送信器（暗号化の実行）と PushContent（定数の参照）だけ。PushTarget に Content を載せて送る呼び出し元（ワーカー・端末サービス）はPR③
 _http_users=[p.relative_to(root).as_posix() for p in _srcs if any(w in p.read_text() for w in ('HttpClient','SocketsHttpHandler','HttpRequestMessage','WebRequest','TcpClient'))]
-assert _http_users==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs']  # 外部送信は HttpPushSender だけ（Runtimeの他の場所からHTTP送信しない）
+assert sorted(_http_users)==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs','src/Sem.Web/Runtime/EventTimetableSheetFetcher.cs']  # 外部送信は HttpPushSender と公開Spreadsheetの取得口（T42）だけ（Runtimeの他の場所からHTTP送信しない）
 _impls=[p.relative_to(root).as_posix() for p in _srcs if ': IPushEndpointPolicy' in p.read_text()]
 assert _impls==['src/Sem.Web/Runtime/Delivery/HttpPushSender.cs'] and ': IPushSender' in _c['HttpPushSender.cs'] and 'LoopbackTestPolicy' not in _all and 'IPushEndpointPolicy' not in _c['PushDeliveryServiceCollectionExtensions.cs']  # 本番のendpoint規則は ProductionPushEndpointPolicy だけ。検査用のloopback許可は tests 内だけで、本番のDI登録から到達できない
 _di=_c['PushDeliveryServiceCollectionExtensions.cs']

@@ -560,3 +560,7 @@ node scripts/ui-inventory-browser.cjs
 [メール送信設定の管理画面の接続](MAIL-SETTINGS-CONNECTION.ja.md)（メール設定のWeb UI化 設計書10章④）。`#/admin/mail`（全体管理者のみ）を製品側 `ProductUI/mail-settings-view.js` として追加（固定mockは変更しない）。③のAPI（state・reauth-options・draft・test-send・verify・activate・rollback）へ接続し、現在の設定と履歴・候補保存（パスキー再認証）・テスト送信（本人宛だけ）・検証リンクのボタン確認・切替と巻き戻し（再認証・expectedEpoch・operationId）・固定結果コードの日本語表示を実装。パスワードは入力のみ。入口（共通メニューの「メール送信設定」。実認証モードの全体管理者のみ。QMAIL11）は実装済み。初期設定の限定セッション・特権設定への組込みは未実装。
 
 [イベント詳細の案内文の更新](EVENT-DETAIL-CONNECTION.ja.md#案内文の更新接続済みの管理機能を未接続と案内しない)。**UI文言のみ（サーバー・保存モデル・`wwwroot`・`Program.cs` 不変）**。イベント詳細の `#detail-scope` が「管理者の受付・通知・当日進行はまだ接続していません」と案内していたが、チェックイン（WP19）・参加者への通知（WP25）・当日進行（WP20）は各タブへ接続済みのため、接続済みと正しく案内し、未接続は「ヘッダー画像の操作と本人のコメントの編集」だけに絞った。検査は `scripts/event-entry-browser.cjs`（`SEM_FOCUSED_EVENT_ENTRY=1`）と `scripts/authentication-source-checks.py`。CI・実機・人の受入は未確認。
+
+## 公開Spreadsheet URL取込（T42）
+
+[タイムテーブル取込の接続 PR④](EVENT-IMPORT-CONNECTION.ja.md#pr④公開spreadsheet-url取込t42サーバーが初めて外向き通信を持つ)。`POST /api/ui/events/{id}/timetable/import/sheet-preview`（実認証モードだけ）とモーダルの「Google Spreadsheetから読み込む」を接続した。サーバーがdocs.google.comのgviz CSVを取得し、既存のCSVプレビューと同じ形で返す。取得先はIDとgidだけから組み立て、リダイレクト不追従・接続先アドレス検査・1MiB・UTF-8に限る。**既定は無効**（`SEM_SHEET_IMPORT=1`）。資格がなければ外向き通信しない。新migrationなし。固定mock・`Program.cs` は変更しない。ローカルの合成検査まで。**実際のGoogleへの接続・CI・公開応答・人の受入は未確認。**

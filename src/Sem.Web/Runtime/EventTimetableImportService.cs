@@ -247,6 +247,25 @@ public sealed class EventTimetableImportService(ApplicationDbContext db, TimePro
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
+    /// <summary>外向き通信の前に呼ぶ確認（T42）：権限・進行開始・取込資格だけ。スナップショットは取得の前に閉じる（通信中にDBを掴まない）。</summary>
+    public async Task<EventImportResult> PreflightAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var (status, e) = await AuthorizeCoreAsync(s, eventId, ct);
+            if (status != EventImportStatus.Ok) return new(status);
+            if (await db.EventProgressStates.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct)) return new(EventImportStatus.Conflict, Code: "progressStarted");
+            if (await EventImportEligibility.CheckAsync(db, e!, clock.GetUtcNow(), ct) is { } reason) return new(EventImportStatus.Conflict, Code: "importNotAllowed", Reason: reason);
+            await snapshot.CommitAsync(ct);
+            return new(EventImportStatus.Ok);
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(EventImportStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
     public async Task<EventImportResult> PreviewAsync(AccountPasskeySession s, string eventId, string csv, CancellationToken ct)
     {
         await db.Database.OpenConnectionAsync(ct);
