@@ -47,7 +47,7 @@
 | 機構 | いつ | 何を | 保持・削除 | 根拠 |
 |---|---|---|---|---|
 | 起動時保全スナップショット `startup-<UTC>-<GUID>` | 製品の起動、`setup-privileged`・`emergency-recovery`（いずれも `ProductStorage.OpenAsync` を通る）、`init-storage` の配置前検証・事後検証 | DB（SQLite オンライン backup API、原DBは read-only で開く）＋鍵ファイル。コピー上で鍵リング・migration 完全一致・schema・整合性を検証し、最後に `verified.json`（全ファイルの sha256）を作る | `SEM_AUTH_BACKUP_DIRECTORY` 直下の形式一致する実ディレクトリだけを、今回分を含め16件へ古い順に整理。整理後も `startup-*` が32件以上なら起動拒否。リンク・形式外・内部にリンクを含むものは消さない。**失敗したコピーは削除しない** | `src/Sem.Hosting/ProductStorage.cs:23-53,69-73,74-95,96-122,123-127` |
-| sem-cd の更新前バックアップ `<UTC>Z-<commit12>` | 新候補への更新時。アプリを**停止**してから | 旧イメージ、`/data` 全体の tar、compose・env の写し、`SHA256SUMS.json` | ホスト側の `backup_root`。自動削除のコードは見当たらない（第1版 1.3。**この設計では扱わない**【確定】） | `scripts/cd/updater.py` |
+| sem-cd の更新前バックアップ `<UTC>Z-<commit12>` | 新候補への更新時。アプリを**停止**してから | 旧イメージ、`/data` 全体の tar、compose・env の写し、`SHA256SUMS.json` | ホスト側の `backup_root`。日次バックアップの設計では扱わない（第1版 1.3【確定】）。2026-12-24 に、sem-cd 側で更新成功後に新しい10件だけを残す整理を加えた（`updater.py` の `prune_backups`） | `scripts/cd/updater.py` |
 | `pre-migrate-*`（設計のみ・未実装） | migration 適用直前 | DB＋鍵 | 未決 | `docs/runtime/MIGRATION-APPLY-DESIGN.ja.md`（R2・案A） |
 | 送信記録の保持日数削除 | ワーカーが1時間に1回 | 業務行の削除（バックアップではない） | `ServiceSettings.DeliveryRetentionDays` | `src/Sem.Web/Runtime/Delivery/NotificationWorker.Retention.cs` |
 
