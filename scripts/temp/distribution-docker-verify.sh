@@ -17,7 +17,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
 chmod 644 "$work"/certs/*
 
 mk() { # 例のimageと公開ホスト名だけを置き換える（それ以外は例のまま）
-  sed -e 's#ghcr.io/jp-raub/sem@sha256:<digest>#sem-dist:test#' -e 's#https://<公開ホスト名>#https://localhost#' \
+  sed -e 's#ghcr.io/jp-raub/sem@sha256:<digest>#sem-dist:test#' -e 's#https://<公開ホスト名>#https://localhost:18443#' -e 's#"443:8443"#"127.0.0.1:18443:8443"#' \
     "$root/deploy/examples/compose.$1.yaml" > "$work/$2.yaml"
 }
 mk direct-tls dvdirect; mk trusted-proxy dvproxy
@@ -34,11 +34,11 @@ stage="direct: backup volume ownership"
 docker run --rm -v dvdirect_sem-backup:/backup --entrypoint sh sem-dist:test -c 'stat -c "%U:%a" /backup' || true
 stage="direct: up and TLS"
 dc dvdirect up -d
-ready --cacert "$work/certs/fullchain.pem" --resolve localhost:443:127.0.0.1 https://localhost/health/ready
+ready --cacert "$work/certs/fullchain.pem" --resolve localhost:18443:127.0.0.1 https://localhost:18443/health/ready
 for p in /health/live /api/version /; do
-  [ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' --cacert "$work/certs/fullchain.pem" --resolve localhost:443:127.0.0.1 https://localhost$p)" = 200 ]
+  [ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' --cacert "$work/certs/fullchain.pem" --resolve localhost:18443:127.0.0.1 https://localhost:18443$p)" = 200 ]
 done
-[ "$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://127.0.0.1/api/version)" = 400 ]
+[ "$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://127.0.0.1:18443/api/version)" = 400 ]
 echo "direct TLS: 200 on health/version/top, wrong host 400: passed"
 
 stage="direct: automatic backup (waits ~6 min after start)"
@@ -56,7 +56,7 @@ dc dvdirect run --rm --no-deps sem --host-operator restore-backup --list 2>&1 | 
 dc dvdirect run --rm --no-deps sem --host-operator restore-backup --check "$name" 2>&1 | tail -2
 dc dvdirect run --rm --no-deps sem --host-operator restore-backup --confirm "$name" 2>&1 | tail -3
 dc dvdirect up -d
-ready --cacert "$work/certs/fullchain.pem" --resolve localhost:443:127.0.0.1 https://localhost/health/ready
+ready --cacert "$work/certs/fullchain.pem" --resolve localhost:18443:127.0.0.1 https://localhost:18443/health/ready
 echo "restore then restart: passed"
 dc dvdirect down -v >/dev/null
 
@@ -69,7 +69,7 @@ probe() { docker run --rm --network $net --entrypoint sh sem-dist:test -c "$1" ;
 cprobe() { docker run --rm --network $net curlimages/curl:latest -s --max-time 5 -o /dev/null -w '%{http_code}' "$@"; }
 for n in $(seq 1 60); do [ "$(cprobe http://sem:8080/health/ready || true)" = 200 ] && break; sleep 2; done
 [ "$(cprobe http://sem:8080/health/ready)" = 200 ]
-[ "$(cprobe -H 'Host: localhost' http://sem:8080/api/version)" = 400 ]
-[ "$(cprobe -H 'Host: localhost' -H 'X-Forwarded-Proto: https' http://sem:8080/api/version)" = 200 ]
+[ "$(cprobe -H 'Host: localhost:18443' http://sem:8080/api/version)" = 400 ]
+[ "$(cprobe -H 'Host: localhost:18443' -H 'X-Forwarded-Proto: https' http://sem:8080/api/version)" = 200 ]
 echo "trusted proxy (subnet from example): plain 400, forwarded-https 200: passed"
 echo "distribution docker verification: passed"
