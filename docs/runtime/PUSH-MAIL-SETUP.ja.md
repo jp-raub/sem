@@ -20,11 +20,19 @@
 curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | bash -s -- vapid "$HOME/sem-secrets"
 ```
 
-配置先の環境変数を入れたあと、形・鍵の一致・SMTPへのTLS接続（認証・送信は試さない）を確かめるには：
+NASなどで**すでに動いているSEM**のPush設定（公開鍵・秘密鍵ファイル・subject）が入っているかは、環境変数を `export` せずに、次の1行で確かめられる（読み取りだけ。docker が使える権限で。値は表示しない）。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | sudo bash -s -- live
+```
+
+手元のシェルへ環境変数を入れて、形・鍵の一致を確かめたいとき（このシェルの環境変数を読む。動いているSEMの設定は読まない。3つとも空だと「このシェルでは3つとも未設定」と出る）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | bash -s -- check
 ```
+
+メールの設定は環境変数ではなく管理画面（`#/admin/mail`）で行うため、どちらの検査もメールは対象外。
 
 手で行う場合は次のとおり。
 
