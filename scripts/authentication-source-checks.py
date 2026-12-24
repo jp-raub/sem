@@ -2851,5 +2851,6 @@ for _name in ('compose.direct-tls.yaml','compose.trusted-proxy.yaml'):
 _direct=(_dist/'compose.direct-tls.yaml').read_text(); _proxy=(_dist/'compose.trusted-proxy.yaml').read_text()
 assert 'Kestrel__Certificates__Default__KeyPath' in _direct and not re.search(r'^\s*SEM_AUTH_TRUSTED_PROXIES:',_direct,re.M)
 assert re.search(r'^\s*SEM_AUTH_TRUSTED_PROXIES: 172\.30\.0\.0/24',_proxy,re.M) and 'subnet: 172.30.0.0/24' in _proxy and not re.search(r'^\s*ports:',_proxy,re.M)
+assert all(re.search(r'^\s*SEM_BACKUP_DIRECTORY: /backup$',t,re.M) and 'sem-backup:/backup' in t for t in (_direct,_proxy))
 assert (root/'docs/runtime/DISTRIBUTION-SETUP.ja.md').exists()
 print('配布向けの導入例: 実在する環境変数だけ・秘密値と特定ホストなし・直接TLSは信頼プロキシなし・プロキシ版は非公開ポート。')
