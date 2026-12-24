@@ -563,4 +563,4 @@ node scripts/ui-inventory-browser.cjs
 
 ## 公開Spreadsheet URL取込（T42）
 
-[タイムテーブル取込の接続 PR④](EVENT-IMPORT-CONNECTION.ja.md#pr④公開spreadsheet-url取込t42サーバーが初めて外向き通信を持つ)。`POST /api/ui/events/{id}/timetable/import/sheet-preview`（実認証モードだけ）とモーダルの「Google Spreadsheetから読み込む」を接続した。サーバーがdocs.google.comのgviz CSVを取得し、既存のCSVプレビューと同じ形で返す。取得先はIDとgidだけから組み立て、リダイレクト不追従・接続先アドレス検査・1MiB・UTF-8に限る。**既定は無効**（`SEM_SHEET_IMPORT=1`）。資格がなければ外向き通信しない。新migrationなし。固定mock・`Program.cs` は変更しない。ローカルの合成検査まで。**実際のGoogleへの接続・CI・公開応答・人の受入は未確認。**
+[タイムテーブル取込の接続 PR④](EVENT-IMPORT-CONNECTION.ja.md#pr④公開spreadsheet-url取込t42サーバーが初めて外向き通信を持つ)。`POST /api/ui/events/{id}/timetable/import/sheet-preview`（実認証モードだけ）とモーダルの「Google Spreadsheetから読み込む」を接続した。サーバーがdocs.google.comのexport CSVを取得し、既存のCSVプレビューと同じ形で返す。取得先はIDとgidだけから組み立て、リダイレクトは許可ホストへ最大3回だけ手動で追い・接続先アドレス検査・1MiB・UTF-8に限る。**既定は無効**（`SEM_SHEET_IMPORT=1`）。資格がなければ外向き通信しない。新migrationなし。固定mock・`Program.cs` は変更しない。ローカルの合成検査まで。**実際のGoogleへの接続・CI・公開応答・人の受入は未確認。**

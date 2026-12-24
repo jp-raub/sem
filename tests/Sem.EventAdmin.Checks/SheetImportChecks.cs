@@ -52,7 +52,7 @@ static class SheetImportChecks
             $"https://docs.google.com/spreadsheets/d/{Id}/../../x", "file:///etc/passwd", "ftp://docs.google.com/spreadsheets/d/" + Id, "//docs.google.com/spreadsheets/d/" + Id, u("/edit\n"), new string('a', 2001)
         })
             Check(!PublicSheetUrl.TryParse(bad, out _, out _), "拒否する入力：" + (bad.Length > 40 ? bad[..40] : bad).Replace("\n", "\\n"));
-        Check(HttpPublicSheetFetcher.BuildUri(Id, "7").ToString() == $"https://docs.google.com/spreadsheets/d/{Id}/gviz/tq?tqx=out:csv&headers=1&gid=7" && HttpPublicSheetFetcher.BuildUri(Id, null).Host == "docs.google.com", "取得先はIDとgidだけから組み立てる");
+        Check(HttpPublicSheetFetcher.BuildUri(Id, "7").ToString() == $"https://docs.google.com/spreadsheets/d/{Id}/export?format=csv&gid=7" && HttpPublicSheetFetcher.BuildUri(Id, null).Host == "docs.google.com", "取得先はIDとgidだけから組み立てる");
 
         var policy = ProductionPushEndpointPolicy.Instance;
         Check(new[] { "127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "::1", "fe80::1", "fc00::1", "::ffff:10.0.0.1", "100.64.0.1", "0.0.0.0" }.All(a => !policy.AllowsAddress(IPAddress.Parse(a))), "内部・予約アドレスへは接続しない");
@@ -60,7 +60,17 @@ static class SheetImportChecks
 
         var ok = await Fetch(_ => Csv(Encoding.UTF8.GetBytes(Header + "Song,a,,1:00,,Vo\n")));
         Check(ok.Csv is not null && ok.Csv.StartsWith("Kind,") && ok.Reason is null, "200・text/csv・UTF-8は成功");
-        Check((await Fetch(_ => new HttpResponseMessage(HttpStatusCode.Found))).Reason == SheetFetchResult.NotPublic, "3xx（ログイン画面へのリダイレクト）は公開されていない");
+        Check((await Fetch(_ => new HttpResponseMessage(HttpStatusCode.Found))).Reason == SheetFetchResult.NotPublic, "Locationのない3xxは公開されていない");
+        HttpResponseMessage Redirect(string to) { var r = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect); r.Headers.Location = new Uri(to); return r; }
+        Check((await Fetch(q => q.RequestUri!.Host == "docs.google.com" ? Redirect("https://doc-0g-ag-sheets.googleusercontent.com/export/abc?x=1") : Csv(Encoding.UTF8.GetBytes(Header)))).Csv is not null, "googleusercontent.comへのリダイレクトは追って取得する");
+        foreach (var to in new[] { "https://accounts.google.com/ServiceLogin?x=1", "http://doc-1.googleusercontent.com/x", "https://evil.example/x", "https://googleusercontent.com.evil.example/x", "https://127.0.0.1/x", "https://doc-1.googleusercontent.com:8443/x", "https://user@doc-1.googleusercontent.com/x", "https://[::1]/x", "https://evilgoogleusercontent.com/x" })
+        {
+            var seen = new List<string>();
+            var rr = await Fetch(q => { seen.Add(q.RequestUri!.Host); return q.RequestUri!.Host == "docs.google.com" ? Redirect(to) : Csv(Encoding.UTF8.GetBytes(Header)); });
+            Check(rr.Reason == SheetFetchResult.NotPublic && seen.Count == 1, "許可外のリダイレクト先へは接続せず公開されていない扱い：" + to);
+        }
+        var loops = 0;
+        Check((await Fetch(q => { loops++; return Redirect("https://docs.google.com/spreadsheets/d/x/export"); })).Reason == SheetFetchResult.NotPublic && loops == HttpPublicSheetFetcher.RedirectsMax + 1, "リダイレクトは最大3回まで");
         Check((await Fetch(_ => new HttpResponseMessage(HttpStatusCode.Forbidden))).Reason == SheetFetchResult.NotPublic && (await Fetch(_ => new HttpResponseMessage(HttpStatusCode.NotFound))).Reason == SheetFetchResult.NotPublic, "401／403／404は公開されていない");
         Check((await Fetch(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError))).Reason == SheetFetchResult.Unreachable, "5xxは接続不可");
         Check((await Fetch(_ => Csv([1, 2], "text/html"))).Reason == SheetFetchResult.NotCsv, "text/html（ログインページ等）はCSVではない");
@@ -69,7 +79,7 @@ static class SheetImportChecks
         Check((await Fetch(_ => Csv(new byte[EventTimetableImportRules.CsvBytesMax]))).Reason is null, "ちょうど1MiBは受ける");
         var handler = new StubHandler(_ => throw new HttpRequestException("x"));
         using (var f = new HttpPublicSheetFetcher(handler, TimeSpan.FromSeconds(5)))
-            Check((await f.FetchAsync(Id, "9", CancellationToken.None)).Reason == SheetFetchResult.Unreachable && handler.Last!.Host == "docs.google.com" && handler.Last.Query.Contains("gid=9"), "通信失敗は接続不可（値は出さない）");
+            Check((await f.FetchAsync(Id, "9", CancellationToken.None)).Reason == SheetFetchResult.Unreachable && handler.Last!.Host == "docs.google.com" && handler.Last.Query.Contains("gid=9") && handler.Last.AbsolutePath.EndsWith("/export"), "通信失敗は接続不可（値は出さない）");
     }
 
     static string Path(string id) => $"/api/ui/events/{id}/timetable/import/sheet-preview";

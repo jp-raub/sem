@@ -1413,10 +1413,10 @@ assert imp_endpoints.count('MapPost')==2 and imp_endpoints.count('MapGet')==0 an
 assert 'ProfileEditEndpoints.Session' in imp_endpoints and 'JsonPostBoundary.ReadAsync' in imp_endpoints and 'TryEnter("event-timetable-import:"' in imp_endpoints and 'TimetableImportUserPermitLimit' in imp_endpoints and 'BodyLimit = 2 * 1024 * 1024' in imp_endpoints and 'StatusCodes.Status404NotFound' in imp_endpoints
 assert 'TimetableImportUserPermitLimit { get; set; } = 20' in create_endpoints
 assert imp_endpoints.index('AuthorizeAsync')<imp_endpoints.index('CheckText')<imp_endpoints.index('PreviewAsync')  # 権限(404)→形式(400)→資格・解析の順
-# 公開Spreadsheet URL取込（T42）。外向き通信は EventTimetableSheetFetcher.cs の1か所だけ：docs.google.com固定・IDとgidから組み立て・リダイレクト不追従・接続先アドレス検査・1MiB・UTF-8。既定は無効（SEM_SHEET_IMPORT=1）。
+# 公開Spreadsheet URL取込（T42）。外向き通信は EventTimetableSheetFetcher.cs の1か所だけ：docs.google.com固定・IDとgidから組み立て・リダイレクトは許可ホストへ最大3回だけ手動で追う・接続先アドレス検査・1MiB・UTF-8。既定は無効（SEM_SHEET_IMPORT=1）。
 sheet=(web/'Runtime/EventTimetableSheetFetcher.cs').read_text()
 sheet_code=''.join(l for l in sheet.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
-assert 'AllowAutoRedirect = false' in sheet_code and 'UseProxy = false' in sheet_code and 'UseCookies = false' in sheet_code and 'ConnectCallback = ConnectAsync' in sheet_code and 'policy.AllowsAddress(a)' in sheet_code  # 追わない・接続時にアドレスを検査
+assert 'RedirectsMax = 3' in sheet_code and 'RedirectAllowed(next)' in sheet_code and '.googleusercontent.com' in sheet_code and 'AllowAutoRedirect = false' in sheet_code and 'UseProxy = false' in sheet_code and 'UseCookies = false' in sheet_code and 'ConnectCallback = ConnectAsync' in sheet_code and 'policy.AllowsAddress(a)' in sheet_code  # 追わない・接続時にアドレスを検査
 assert sheet_code.count('"https://docs.google.com/')==1 and 'uri.Host, "docs.google.com"' in sheet_code and 'Uri.UriSchemeHttps' in sheet_code and 'uri.IsDefaultPort' in sheet_code and 'UserInfo.Length != 0' in sheet_code  # 取得先もURL検査もdocs.google.comだけ・https・既定ポート・userinfoなし
 assert 'BuildUri(id, gid)' in sheet_code and 'FetchAsync(string id, string? gid' in sheet_code  # 取得先は利用者の文字列ではなくIDとgidだけから
 for forbidden in ('ILogger','Console.','File.','Directory.','Process.','SaveChanges','db.'):

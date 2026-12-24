@@ -49,8 +49,8 @@ public static partial class PublicSheetUrl
 }
 
 /// <summary>
-/// 本番の取得。取得先は <c>https://docs.google.com/spreadsheets/d/{id}/gviz/tq?tqx=out:csv</c> の固定形だけで、リダイレクトは追わない
-/// （非公開だとログイン画面へのリダイレクトになるため、3xx＝公開されていない）。接続先アドレスは接続時に検査する（<see cref="ProductionPushEndpointPolicy"/> と同じ規則）。
+/// 本番の取得。取得先は <c>https://docs.google.com/spreadsheets/d/{id}/export?format=csv</c> の固定形から始め、リダイレクトは許可ホスト（docs.google.com・*.googleusercontent.com。https・既定ポート）へ最大3回だけ手動で追う
+/// （ログイン画面など他への3xx＝公開されていない）。接続先アドレスは接続時に検査する（<see cref="ProductionPushEndpointPolicy"/> と同じ規則）。
 /// 応答は 200・text/csv・1MiB以下・UTF-8だけ。本文・URL・IDは例外・戻り値へ出さない。タイムアウト付き・プロキシ／Cookie不使用。
 /// </summary>
 public sealed class HttpPublicSheetFetcher : IPublicSheetFetcher, IDisposable
@@ -93,35 +93,56 @@ public sealed class HttpPublicSheetFetcher : IPublicSheetFetcher, IDisposable
         throw last ?? new SocketException();
     }
 
-    /// <summary>検査用：取得先の組立（IDとgidだけから作る）。</summary>
+    /// <summary>検査用：取得先の組立（IDとgidだけから作る）。<c>export?format=csv</c> は別ホスト（*.googleusercontent.com）へリダイレクトすることがあるため、下の <see cref="RedirectAllowed"/> の範囲で手動で追う。</summary>
     public static Uri BuildUri(string id, string? gid) =>
-        new($"https://docs.google.com/spreadsheets/d/{id}/gviz/tq?tqx=out:csv&headers=1" + (gid is null ? "" : "&gid=" + gid));
+        new($"https://docs.google.com/spreadsheets/d/{id}/export?format=csv" + (gid is null ? "" : "&gid=" + gid));
+
+    public const int RedirectsMax = 3;
+
+    /// <summary>リダイレクト先として許す：https・既定ポート・userinfoなし・ホストが docs.google.com の完全一致、または googleusercontent.com 配下（ドット区切りの末尾一致）。ログイン画面（accounts.google.com）等は許さない＝公開されていない。</summary>
+    public static bool RedirectAllowed(Uri uri) =>
+        uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0 && !uri.Host.Contains(':') && !IPAddress.TryParse(uri.Host, out _) &&
+        (string.Equals(uri.Host, "docs.google.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".googleusercontent.com", StringComparison.OrdinalIgnoreCase));
 
     public async Task<SheetFetchResult> FetchAsync(string id, string? gid, CancellationToken ct)
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(id, gid));
-            request.Headers.TryAddWithoutValidation("Accept", "text/csv");
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            var code = (int)response.StatusCode;
-            if (code is >= 300 and <= 399 or 401 or 403 or 404) return SheetFetchResult.Fail(SheetFetchResult.NotPublic);
-            if (code != 200) return SheetFetchResult.Fail(SheetFetchResult.Unreachable);
-            var type = response.Content.Headers.ContentType?.MediaType;
-            if (!string.Equals(type, "text/csv", StringComparison.OrdinalIgnoreCase)) return SheetFetchResult.Fail(SheetFetchResult.NotCsv);
-            if (response.Content.Headers.ContentLength > EventTimetableImportRules.CsvBytesMax) return SheetFetchResult.Fail(SheetFetchResult.TooLarge);
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            var buffer = new byte[EventTimetableImportRules.CsvBytesMax + 1];
-            var total = 0;
-            while (total < buffer.Length)
+            var current = BuildUri(id, gid);
+            for (var hop = 0; ; hop++)
             {
-                var n = await stream.ReadAsync(buffer.AsMemory(total), ct);
-                if (n == 0) break;
-                total += n;
+                using var request = new HttpRequestMessage(HttpMethod.Get, current);
+                request.Headers.TryAddWithoutValidation("Accept", "text/csv");
+                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                var code = (int)response.StatusCode;
+                if (code is 301 or 302 or 303 or 307 or 308)
+                {
+                    // 追うのは許可ホストだけ・最大3回。それ以外（ログイン画面など）は公開されていない扱い。接続のたびにアドレスも検査する。
+                    var location = response.Headers.Location;
+                    if (hop >= RedirectsMax || location is null) return SheetFetchResult.Fail(SheetFetchResult.NotPublic);
+                    var next = location.IsAbsoluteUri ? location : new Uri(current, location);
+                    if (!RedirectAllowed(next) || next.AbsolutePath.StartsWith("/accounts", StringComparison.Ordinal) || next.AbsolutePath.StartsWith("/ServiceLogin", StringComparison.Ordinal)) return SheetFetchResult.Fail(SheetFetchResult.NotPublic);
+                    current = next;
+                    continue;
+                }
+                if (code is >= 300 and <= 399 or 401 or 403 or 404) return SheetFetchResult.Fail(SheetFetchResult.NotPublic);
+                if (code != 200) return SheetFetchResult.Fail(SheetFetchResult.Unreachable);
+                var type = response.Content.Headers.ContentType?.MediaType;
+                if (!string.Equals(type, "text/csv", StringComparison.OrdinalIgnoreCase)) return SheetFetchResult.Fail(SheetFetchResult.NotCsv);
+                if (response.Content.Headers.ContentLength > EventTimetableImportRules.CsvBytesMax) return SheetFetchResult.Fail(SheetFetchResult.TooLarge);
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                var buffer = new byte[EventTimetableImportRules.CsvBytesMax + 1];
+                var total = 0;
+                while (total < buffer.Length)
+                {
+                    var n = await stream.ReadAsync(buffer.AsMemory(total), ct);
+                    if (n == 0) break;
+                    total += n;
+                }
+                if (total > EventTimetableImportRules.CsvBytesMax) return SheetFetchResult.Fail(SheetFetchResult.TooLarge);
+                try { return SheetFetchResult.Ok(new UTF8Encoding(false, true).GetString(buffer, 0, total)); }
+                catch (DecoderFallbackException) { return SheetFetchResult.Fail(SheetFetchResult.NotCsv); }
             }
-            if (total > EventTimetableImportRules.CsvBytesMax) return SheetFetchResult.Fail(SheetFetchResult.TooLarge);
-            try { return SheetFetchResult.Ok(new UTF8Encoding(false, true).GetString(buffer, 0, total)); }
-            catch (DecoderFallbackException) { return SheetFetchResult.Fail(SheetFetchResult.NotCsv); }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception e) when (e is OperationCanceledException or HttpRequestException or SheetAddressBlockedException or IOException) { return SheetFetchResult.Fail(SheetFetchResult.Unreachable); }
