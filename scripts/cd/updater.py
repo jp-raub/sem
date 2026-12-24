@@ -44,6 +44,9 @@ CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 
                   'integration_attempt', 'publication_run', 'publication_attempt'}
 
 
+# 更新前バックアップ（backup_root 直下の <UTC>Z-<commit12>）は、更新が成功したあとに新しい10件だけを残す（2026-12-24 りょうすけさんの回答）。
+BACKUP_NAME = re.compile(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}')
+KEEP_BACKUPS = 10
 MIGRATION_HELD = 'migration-held'
 MIGRATION_FAILED = 'migration-failed'  # 原DBは不変。保留と同じ人の作業待ち（コンテナは止めない）。
 MIGRATION_WAIT_SECONDS = 30 * 60  # QMIG5
@@ -745,7 +748,28 @@ class Updater:
             return False  # 読み取りだけ。次の tick で再判定する。
         self.save(state, phase='ready', blocked=False, current_commit=commit, current_image=image,
                   message='Migration completed; update resumed automatically')
+        self.prune_backups(state)
         return True
+
+    def prune_backups(self, state):
+        """更新が成功し、稼働を確認できたあとにだけ、古い更新前バックアップを消す（新しい KEEP_BACKUPS 件を残す）。
+
+        対象は backup_root 直下で名前が <UTC>Z-<commit12> の実ディレクトリだけ。日次バックアップ（auto-*・manual-*）・pre-migrate-*・
+        ほかの名前・ファイル・シンボリックリンクには触れない。今回の更新のバックアップ（state['backup']）は必ず残す。
+        失敗しても更新の結果へ影響させない（次の成功時にもう一度行う）。
+        """
+        try:
+            root = Path(self.config['backup_root'])
+            current = Path(state['backup']).name if type(state.get('backup')) is str else None
+            names = []
+            for entry in root.iterdir():
+                if BACKUP_NAME.fullmatch(entry.name) and stat.S_ISDIR(entry.lstat().st_mode):
+                    names.append(entry.name)
+            for name in sorted(names, reverse=True)[KEEP_BACKUPS:]:
+                if name != current:
+                    shutil.rmtree(root / name)
+        except Exception:
+            pass
 
     def note_waiting(self, state):
         # Make 'no deployable candidate yet' visible (and distinct from failure) without
@@ -803,6 +827,7 @@ class Updater:
             if result is not True:
                 raise CDException('New application health failed')
             self.save(state, phase='ready', blocked=False, current_commit=c['commit'], current_image=c['image'], message='Update and health checks succeeded')
+            self.prune_backups(state)
         except Exception:
             if activated:
                 try:

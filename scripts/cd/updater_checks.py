@@ -5,6 +5,7 @@ import io
 import json
 import os
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 import tarfile
@@ -97,6 +98,60 @@ class ControllerChecks(unittest.TestCase):
         atomic_json(self.updater.path, {'paused': False, 'blocked': False, 'phase': 'ready'})
 
     def tearDown(self): self.tmp.cleanup()
+
+    def old_backups(self, count):
+        names = ['202612%02dT000000Z-%011x%x' % (d, 0, d) for d in range(1, count + 1)]
+        for name in names: (self.root/'backup'/name).mkdir()
+        return names
+
+    def test_old_update_backups_are_pruned_to_the_newest_ten_after_success(self):
+        names = self.old_backups(14)
+        other = ['auto-20261201-20261130T183000000-aaaa', 'pre-migrate-20261201T000000000-bbbb', 'event-auto-20261201-x', '20261201T000000Z-short', 'backup.lock']
+        for n in other[:4]: (self.root/'backup'/n).mkdir()
+        (self.root/'backup'/other[4]).write_text('')
+        (self.root/'backup'/'20261202T000000Z-ffffffffffff').write_text('file, not a directory')
+        (self.root/'elsewhere').mkdir()
+        (self.root/'backup'/'20261203T000000Z-eeeeeeeeeeee').symlink_to(self.root/'elsewhere')
+        self.updater.tick()
+        state = self.updater.state()
+        left = sorted(p.name for p in (self.root/'backup').iterdir() if p.name[:2] == '20' and p.is_dir() and not p.is_symlink() and len(p.name) == 29)
+        self.assertEqual(len(left), 10)
+        self.assertIn(Path(state['backup']).name, left)
+        self.assertEqual(left[:-1], sorted(names)[-9:])
+        for n in other[:4]: self.assertTrue((self.root/'backup'/n).is_dir(), n)
+        self.assertTrue((self.root/'backup'/other[4]).is_file())
+        self.assertTrue((self.root/'backup'/'20261202T000000Z-ffffffffffff').is_file())
+        self.assertTrue((self.root/'backup'/'20261203T000000Z-eeeeeeeeeeee').is_symlink())
+        self.assertTrue((self.root/'elsewhere').is_dir())
+
+    def test_failed_update_never_prunes_backups(self):
+        names = self.old_backups(14)
+        self.engine.fail = 'activate'
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['phase'], 'failed-after-start')
+        for n in names: self.assertTrue((self.root/'backup'/n).is_dir(), n)
+
+    def test_held_migration_does_not_prune_until_it_resumes(self):
+        names = self.old_backups(14)
+        self.engine.healthy_result = MIGRATION_HELD
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['phase'], 'migration-held')
+        for n in names: self.assertTrue((self.root/'backup'/n).is_dir(), n)
+        self.engine.ready = True
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['phase'], 'ready')
+        left = [p for p in (self.root/'backup').iterdir() if len(p.name) == 29 and p.is_dir()]
+        self.assertEqual(len(left), 10)
+
+    def test_prune_failure_never_changes_the_update_result(self):
+        self.old_backups(14)
+        original = shutil.rmtree
+        shutil.rmtree = lambda *a, **k: (_ for _ in ()).throw(OSError('synthetic'))
+        try:
+            self.updater.tick()
+        finally:
+            shutil.rmtree = original
+        self.assertEqual(self.updater.state()['phase'], 'ready')
 
     def test_initial_default_paused(self):
         self.updater.path.unlink()
