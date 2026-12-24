@@ -387,8 +387,8 @@ async function body(args) {
   await page.locator('#mt-save').focus();
   await page.keyboard.press('Enter');
   await page.waitForSelector('#mt-confirm:not([hidden])');
-  const geometry = await page.evaluate(() => { const r = document.querySelector('#mt-confirm').getBoundingClientRect(), b = document.querySelector('#mt-confirm-ok').getBoundingClientRect(); return { inside: r.left >= 0 && r.right <= innerWidth + 1 && b.right <= innerWidth + 1, scroll: document.documentElement.scrollWidth <= innerWidth, focus: document.activeElement?.id }; });
-  check(geometry.inside && geometry.scroll && geometry.focus === 'mt-confirm-cancel', '確認欄が狭幅でも画面内に収まり、キーボード（Enter）で開いてフォーカスが確認欄へ移る');
+  const geometry = await page.evaluate(() => { const r = document.querySelector('#mt-confirm').getBoundingClientRect(), b = document.querySelector('#mt-confirm-ok').getBoundingClientRect(); return { modal: document.querySelector('#mt-confirm').matches(':modal'), inside: r.left >= 0 && r.right <= innerWidth + 1 && b.right <= innerWidth + 1, scroll: document.documentElement.scrollWidth <= innerWidth, focus: document.activeElement?.id }; });
+  check(geometry.modal && geometry.inside && geometry.scroll && geometry.focus === 'mt-confirm-cancel', '確認がモーダルのポップアップで開き、狭幅でも画面内に収まり、キーボード（Enter）で開いてフォーカスが確認欄へ移る');
   await page.keyboard.press('Enter'); // 「やめる」
   await page.waitForSelector('#mt-confirm', { state: 'hidden' });
   check(await page.evaluate(() => document.activeElement?.id === 'mt-save'), 'キーボードで「やめる」を押すと保存ボタンへ戻る');
