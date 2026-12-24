@@ -50,6 +50,13 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.locator('#header-upload').setInputFiles({name:'x.txt',mimeType:'text/plain',buffer:Buffer.from('これは画像ではありません。')});
  await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('JPEG・PNG・GIF・WebPの画像を選んでください'));
  check((await context.request.get(headerUrl)).status()===200,'画像でないファイルは拒否され、保存済みの画像は変わらない');
+ // 2400万画素（6000x4000）の写真相当：ブラウザーが送信前に縮小するので、サーバーの拒否にならず保存される。
+ const bigB64=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=6000;c.height=4000;const g=c.getContext('2d');const gr=g.createLinearGradient(0,0,6000,4000);gr.addColorStop(0,'#2a6');gr.addColorStop(1,'#26a');g.fillStyle=gr;g.fillRect(0,0,6000,4000);const b=await new Promise(r=>c.toBlob(r,'image/png'));const u=new Uint8Array(await b.arrayBuffer());let t='';for(let i=0;i<u.length;i+=32768)t+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(t);});
+ await page.locator('#header-upload').setInputFiles({name:'big.png',mimeType:'image/png',buffer:Buffer.from(bigB64,'base64')});
+ await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('ヘッダー画像を保存しました'));
+ await page.waitForSelector('#image-preview img.header-image');
+ const bigSize=await page.evaluate(async()=>{const i=document.querySelector('#image-preview img.header-image');await i.decode();return[i.naturalWidth,i.naturalHeight];});
+ check(bigSize[0]===1600&&bigSize[1]===1067,'2400万画素の画像は、ブラウザーで縮小して送られ、サーバーで1600x1067になる '+bigSize);
  await page.locator('#remove-image').click();
  await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('ヘッダー画像を削除しました'));
  check((await context.request.get(headerUrl)).status()===404&&await page.locator('#image-preview img').count()===0&&await page.locator('#remove-image').isDisabled(),'削除するとサーバーの画像が消え、プレビューと削除が無効になる');
