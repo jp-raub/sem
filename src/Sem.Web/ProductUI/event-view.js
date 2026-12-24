@@ -1381,12 +1381,12 @@ window.SemEventView=(()=>{
  const input=(name,type='text',value=v[name[0].toLowerCase()+name.slice(1)]??'',required=false,max='')=>`<input name="${name}" type="${type==='datetime-local'?'text':type}" value="${esc(value)}" ${required?'required':''} ${max?`maxlength="${max}"`:''}${name==='EventIcon'?' placeholder="例：🎵／🎸"':name==='LocationUrl'?' placeholder="https://..."':''}${type==='datetime-local'?' data-datetime="true" placeholder="yyyy/MM/dd HH:mm" pattern="[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}" maxlength="16"':''}>`;
  const row=(name,nodes,pair=false)=>`<div class="overview-row${pair?' overview-pair':''}" data-overview-row="${name}">${nodes}</div>`;
  const options=(values,current)=>values.map(([value,text])=>`<option value="${esc(value)}" ${value===(current??'')?'selected':''}>${esc(text)}</option>`).join('');
- return '<div class="overview-layout">'+row('title',label('イベント名',input('Title','text',v.title,true,4096),'event.title',true))+row('dates',label('開場日時',input('OpensAt','datetime-local',local(v.opensAt)), '',false,'開場・受付開始の時刻です。空欄なら開場パートを表示しません。開始日時より前を指定してください。日時はAsia/Tokyoです。')+label('開始日時',input('ScheduledDate','datetime-local',local(v.scheduledDate),true),'event.date',true,'日時はAsia/Tokyoです。'),true)+row('place',label('場所',input('Location','text',v.location,false,8192),'event.location')+label('場所URL',input('LocationUrl','url',v.locationUrl,false,8192),'event.venueUrl'),true)+row('identity',label('イベントアイコン',input('EventIcon','text',v.icon,false,20),'',false,'イベント見出しに表示する絵文字などです。空欄で非表示にできます。')+label('参加人数上限',`<input name="Capacity" type="number" min="${v.participantCount}" step="1" value="${v.capacity??''}">`,'event.capacity'),true)+row('description','<div class="overview-description overview-description-flat">'+label('入力形式','<select id="description-format" name="DescriptionFormat">'+options([['text','プレーンテキスト'],['markdown','Markdown'],['html','HTML（安全なタグのみ）']],v.descriptionFormat)+'</select>','event.descriptionFormat')+label('概要',`<textarea id="description-source" name="Description" maxlength="1048576">${esc(v.description)}</textarea>`,'event.description')+'<div class="rich-preview" id="description-preview"></div></div>')+row('announcement',label('お知らせ',`<textarea name="AnnouncementMessage" maxlength="65536">${esc(v.announcementMessage)}</textarea>`,'event.announcement'))+row('header','<div class="overview-header">'+label('ヘッダー画像','<input type="file" id="header-upload" accept="image/png,image/jpeg,image/webp,image/gif">')+'<div id="image-preview"></div><button type="button" id="remove-image"'+(v.hasHeader?'':' disabled')+'>画像を削除</button><p class="tiny muted" id="header-status" role="status">JPEG・PNG・GIF・WebP（10MiB以下）。ファイルを選ぶとすぐ保存し、「下書きに反映」や「変更を保存」を待たずに反映されます。保存時に長辺1600px以下のPNGへ変換し、撮影情報などは取り除きます。</p></div>')+row('theme',label('配色','<select name="EventColor">'+options([['','サイトの既定設定に従う'],...v.choices.map(t=>[t.id,t.name])],v.color)+'</select>','event.color')+label('明るさ','<select name="EventMode">'+options([['','サイトの既定設定に従う'],['system','端末設定に従う'],['light','ライト'],['dark','ダーク']],v.mode)+'</select>','event.mode'),true)+'</div><p class="tiny muted" role="status">「下書きに反映」は入力をこの画面のメモリ内の下書きにするだけで、まだ保存されません。編集バーの「変更を保存」で概要と配色を保存します（フェーズは「フェーズ設定」の区画、タイムテーブルは「タイムテーブル」の区画で別に下書きし、同じ「変更を保存」で概要の後（フェーズ、タイムテーブルの順）に保存します。配色プレビュー・入力中のHTML／Markdownプレビューは未接続で、保存済みの安全化済み概要だけを表示します）。キャンセル・閉じる・Escape・背景操作では、この画面の入力を破棄します。</p>';
+ return '<div class="overview-layout">'+row('title',label('イベント名',input('Title','text',v.title,true,4096),'event.title',true))+row('dates',label('開場日時',input('OpensAt','datetime-local',local(v.opensAt)), '',false,'開場・受付開始の時刻です。空欄なら開場パートを表示しません。開始日時より前を指定してください。日時はAsia/Tokyoです。')+label('開始日時',input('ScheduledDate','datetime-local',local(v.scheduledDate),true),'event.date',true,'日時はAsia/Tokyoです。'),true)+row('place',label('場所',input('Location','text',v.location,false,8192),'event.location')+label('場所URL',input('LocationUrl','url',v.locationUrl,false,8192),'event.venueUrl'),true)+row('identity',label('イベントアイコン',input('EventIcon','text',v.icon,false,20),'',false,'イベント見出しに表示する絵文字などです。空欄で非表示にできます。')+label('参加人数上限',`<input name="Capacity" type="number" min="${v.participantCount}" step="1" value="${v.capacity??''}">`,'event.capacity'),true)+row('description','<div class="overview-description overview-description-flat">'+label('入力形式','<select id="description-format" name="DescriptionFormat">'+options([['text','プレーンテキスト'],['markdown','Markdown'],['html','HTML（安全なタグのみ）']],v.descriptionFormat)+'</select>','event.descriptionFormat')+label('概要',`<textarea id="description-source" name="Description" maxlength="1048576">${esc(v.description)}</textarea>`,'event.description')+'<div class="rich-preview" id="description-preview"></div></div>')+row('announcement',label('お知らせ',`<textarea name="AnnouncementMessage" maxlength="65536">${esc(v.announcementMessage)}</textarea>`,'event.announcement'))+row('header','<div class="overview-header">'+label('ヘッダー画像','<input type="file" id="header-upload" accept="image/png,image/jpeg,image/webp,image/gif">')+'<div id="image-preview"></div><button type="button" id="remove-image"'+(v.hasHeader?'':' disabled')+'>画像を削除</button><p class="tiny muted" id="header-status" role="status">JPEG・PNG・GIF・WebP。大きな写真は自動で縮小して送ります。ファイルを選ぶとすぐ保存し、「下書きに反映」や「変更を保存」を待たずに反映されます。保存時に長辺1600px以下のPNGへ変換し、撮影情報などは取り除きます。</p></div>')+row('theme',label('配色','<select name="EventColor">'+options([['','サイトの既定設定に従う'],...v.choices.map(t=>[t.id,t.name])],v.color)+'</select>','event.color')+label('明るさ','<select name="EventMode">'+options([['','サイトの既定設定に従う'],['system','端末設定に従う'],['light','ライト'],['dark','ダーク']],v.mode)+'</select>','event.mode'),true)+'</div><p class="tiny muted" role="status">「下書きに反映」は入力をこの画面のメモリ内の下書きにするだけで、まだ保存されません。編集バーの「変更を保存」で概要と配色を保存します（フェーズは「フェーズ設定」の区画、タイムテーブルは「タイムテーブル」の区画で別に下書きし、同じ「変更を保存」で概要の後（フェーズ、タイムテーブルの順）に保存します。配色プレビュー・入力中のHTML／Markdownプレビューは未接続で、保存済みの安全化済み概要だけを表示します）。キャンセル・閉じる・Escape・背景操作では、この画面の入力を破棄します。</p>';
  }
 
  // ヘッダー画像は概要の下書き・保存とは独立に、選んだ時点でサーバーへ保存する（PUT）／削除する（DELETE）。画像の版は持たず、最後の操作が残る。
  // 画像のバイト・ファイル名は画面・ログへ残さず、結果の文言は固定語だけ。送信中は選択・削除を無効にする。
- const headerMessage={format:'JPEG・PNG・GIF・WebPの画像を選んでください。',decode:'画像を読み取れませんでした。壊れていないか確認してください。',dimensions:'画像の寸法が大きすぎます（約2000万画素まで）。縮小するか、画質を下げて撮り直した画像を選んでください。',output:'画像を1MiB以下に変換できませんでした。単純な画像を選ぶか、小さくしてからお試しください。',body:'画像を送信できませんでした。もう一度お試しください。'};
+ const headerMessage={format:'JPEG・PNG・GIF・WebPの画像を選んでください。',decode:'画像を読み取れませんでした。壊れていないか確認してください。',dimensions:'画像の寸法が大きすぎます。別の画像を選ぶか、縮小してからお試しください。',output:'画像を1MiB以下に変換できませんでした。単純な画像を選ぶか、小さくしてからお試しください。',body:'画像を送信できませんでした。もう一度お試しください。'};
  async function headerRequest(id,method,body){
   const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};
   const headers={'X-CSRF-TOKEN':j.token};if(body)headers['Content-Type']='application/octet-stream';
@@ -1405,7 +1405,32 @@ window.SemEventView=(()=>{
    if(!live())return;busy=false;
    if(r.status===200&&r.body&&typeof r.body.hasHeader==='boolean'){has=r.body.hasHeader;status.textContent=done(r.body);}else status.textContent=r.status===0?'通信できませんでした。通信状態を確認してもう一度お試しください。':fail(r);
    paint();};
-  input.onchange=async()=>{const file=input.files?.[0];input.value='';if(!file||busy)return;if(file.size<12||file.size>10*1024*1024){status.textContent=file.size>10*1024*1024?'画像が大きすぎます。10MiB以下の画像を選んでください。':headerMessage.decode;return;}await run('PUT',file,b=>b.changed?'ヘッダー画像を保存しました。':'同じ画像が保存済みです。');};
+  // スマホの写真（約2400万〜4800万画素・10MiB超）は、送信前にブラウザーで縮小する（サーバーの上限・メモリ制限は緩めない）。
+  // 大きい（3MiB超または長辺3200px超）ときだけ、EXIFの向きを適用して長辺2400pxのJPEG（品質0.9）へ描き直す。透明部分は白。縮小できなければ原本を送る（10MiB以下のときだけ）。
+  const HEADER_MAX=10*1024*1024,HEADER_ORIGINAL_MAX=100*1024*1024;
+  async function shrinkHeader(file){
+   if(typeof createImageBitmap!=='function')return null;
+   let bitmap=null;
+   try{
+    bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+    const longest=Math.max(bitmap.width,bitmap.height);
+    if(file.size<=3*1024*1024&&longest<=3200)return null;
+    const scale=Math.min(1,2400/longest),w=Math.max(1,Math.round(bitmap.width*scale)),h=Math.max(1,Math.round(bitmap.height*scale));
+    const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+    const g=canvas.getContext('2d');if(!g)return null;
+    g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(bitmap,0,0,w,h);
+    const blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',0.9));
+    return blob&&blob.size>=12&&blob.size<=HEADER_MAX?blob:null;
+   }catch{return null;}finally{bitmap?.close?.();}
+  }
+  input.onchange=async()=>{const file=input.files?.[0];input.value='';if(!file||busy)return;
+   if(file.size<12||file.size>HEADER_ORIGINAL_MAX){status.textContent=file.size>HEADER_ORIGINAL_MAX?'画像が大きすぎます（100MiB以下の画像を選んでください）。':headerMessage.decode;return;}
+   busy=true;paint();status.textContent='画像を準備しています…';
+   const shrunk=await shrinkHeader(file);
+   if(!live())return;busy=false;
+   const body=shrunk||file;
+   if(body.size>HEADER_MAX){status.textContent='画像を縮小できませんでした。10MiB以下の画像を選んでください。';paint();return;}
+   await run('PUT',body,b=>b.changed?'ヘッダー画像を保存しました。':'同じ画像が保存済みです。');};
   remove.onclick=async()=>{if(busy||!has)return;await run('DELETE',undefined,b=>b.changed?'ヘッダー画像を削除しました。':'ヘッダー画像はありません。');};
   status.dataset.initial=initial;paint();
  }
