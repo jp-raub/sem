@@ -150,6 +150,10 @@ node scripts/ui-inventory-browser.cjs
 
 [概要保存の接続](EVENT-OVERVIEW-SAVE-CONNECTION.ja.md)。既存の概要編集モーダルの「下書きに反映」（メモリ上の下書き）と編集barの「変更を保存」を、`POST /api/ui/events/{id}/overview` へ接続する。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で保存でき、非担当・不明は同じ404。概要（`SessionEvents`）と配色（`EventThemePreferences`）を両方の版（編集用読取DTOへ追加した `version`・`themeVersion`）で照合して一括保存し、競合は409（下書きを保ったまま開き直して確認）、同じ内容の再送は200。`Audits` に `EventOverviewSaved`（`Detail` には変更された項目名だけを書き、概要本文・URLなどの値は書かない。タイトルだけ旧→新を各40字。概要・担当管理者は `Detail` 記録済みで、タイムテーブル・設問・登録解除などは後続）。migrationなし。**ヘッダー画像（保留）・参加登録・担当管理者の保存は未接続のまま（設問はWP13 PR②で接続済み。フェーズはWP10 PR②、タイムテーブルはWP12 PR③で同じ編集barへ接続した）。** 検査は `tests/Sem.EventAdmin.Checks`（`OverviewChecks.cs`）・`scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
 
+## イベントのヘッダー画像の保存・削除（保留の再開）
+
+[ヘッダー画像の接続](EVENT-HEADER-IMAGE-CONNECTION.ja.md)。概要編集モーダルの画像欄を、`PUT／DELETE /api/ui/events/{id}/header`（入力10MiB・長辺1600px以下・1MiB以下のPNGへ縮小・メタデータ除去・権限優先・監査）へ接続する。画像は概要の保存とは独立で、選んだ時点で保存する。新しいmigrationは無い。実機・実写真・人の受入は未確認。
+
 ## 担当管理者によるフェーズ管理（WP10 PR①：サーバーAPI、PR②：UI接続）
 
 [フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/phases/editor`・`POST /api/ui/events/{id}/phases` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。手動切替・自動判定へ戻す・カスタムの作成／編集／論理削除を、フェーズ専用の内容版（`phaseVersion`。`SessionEvent.RowVersion` は動かさない）で照合して一括保存し、有効行は常に1つ、有効中の行の削除は409。判定は既存の `EventListReader.Effective` を再利用し、境界（有効化＝有効・無効化＝無効・開始＝閲覧）を合成検査で確認した。冪等性は `Audits.Id`（migrationなし）。**フェーズ変更は `Audits.Detail` へ変更内容を記録済み（N04の第2段階。サーバー組立の短い要約）。概要保存（変更項目名のみ）と担当管理者の追加・解除（表示名と追加／解除）は第3段階で記録済み。タイムテーブル・設問・登録解除などは後続でN04全体は未完成。****WP10 PR②で、採用mockのフェーズ設定区画（有効ラジオ・カスタム作成／編集モーダル）を編集modeへ接続した**（`ProductUI/event-view.js`。操作はすべてメモリ上の下書きで、編集barの「変更を保存」が概要→フェーズの順に最大2回送る。「日時で再評価」はデモ時計なので「自動判定に戻す」へ置き換え、片方だけ成功したときは「概要は保存済み／フェーズは未保存」と明示する。詳細は [フェーズ管理の接続](EVENT-PHASE-CONNECTION.ja.md) の「UI接続（WP10 PR②）」）。**並べ替え（mockに無い）・通知予約との連動は未接続。** 検査は `scripts/event-admin-browser.cjs`（`SEM_FOCUSED_EVENT_ADMIN=1`）。
@@ -560,3 +564,7 @@ node scripts/ui-inventory-browser.cjs
 [メール送信設定の管理画面の接続](MAIL-SETTINGS-CONNECTION.ja.md)（メール設定のWeb UI化 設計書10章④）。`#/admin/mail`（全体管理者のみ）を製品側 `ProductUI/mail-settings-view.js` として追加（固定mockは変更しない）。③のAPI（state・reauth-options・draft・test-send・verify・activate・rollback）へ接続し、現在の設定と履歴・候補保存（パスキー再認証）・テスト送信（本人宛だけ）・検証リンクのボタン確認・切替と巻き戻し（再認証・expectedEpoch・operationId）・固定結果コードの日本語表示を実装。パスワードは入力のみ。入口（共通メニューの「メール送信設定」。実認証モードの全体管理者のみ。QMAIL11）は実装済み。初期設定の限定セッション・特権設定への組込みは未実装。
 
 [イベント詳細の案内文の更新](EVENT-DETAIL-CONNECTION.ja.md#案内文の更新接続済みの管理機能を未接続と案内しない)。**UI文言のみ（サーバー・保存モデル・`wwwroot`・`Program.cs` 不変）**。イベント詳細の `#detail-scope` が「管理者の受付・通知・当日進行はまだ接続していません」と案内していたが、チェックイン（WP19）・参加者への通知（WP25）・当日進行（WP20）は各タブへ接続済みのため、接続済みと正しく案内し、未接続は「ヘッダー画像の操作と本人のコメントの編集」だけに絞った。検査は `scripts/event-entry-browser.cjs`（`SEM_FOCUSED_EVENT_ENTRY=1`）と `scripts/authentication-source-checks.py`。CI・実機・人の受入は未確認。
+
+## 公開Spreadsheet URL取込（T42）
+
+[タイムテーブル取込の接続 PR④](EVENT-IMPORT-CONNECTION.ja.md#pr④公開spreadsheet-url取込t42サーバーが初めて外向き通信を持つ)。`POST /api/ui/events/{id}/timetable/import/sheet-preview`（実認証モードだけ）とモーダルの「Google Spreadsheetから読み込む」を接続した。サーバーがdocs.google.comのexport CSVを取得し、既存のCSVプレビューと同じ形で返す。取得先はIDとgidだけから組み立て、リダイレクトは許可ホストへ最大3回だけ手動で追い・接続先アドレス検査・1MiB・UTF-8に限る。**既定は無効**（`SEM_SHEET_IMPORT=1`）。資格がなければ外向き通信しない。新migrationなし。固定mock・`Program.cs` は変更しない。ローカルの合成検査まで。**実際のGoogleへの接続・CI・公開応答・人の受入は未確認。**

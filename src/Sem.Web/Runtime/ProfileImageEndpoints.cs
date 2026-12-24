@@ -37,9 +37,9 @@ public static class ProfileImageEndpoints
     public const string Route = "/api/ui/profile/image";
     public const string VersionHeader = "X-Sem-Expected-Image-Version";
     public const string OperationHeader = "X-Sem-Operation-Id";
-    const string Throttled = "時間をおいてお試しください。";
-    const string Busy = "画像の変換が混み合っています。時間をおいてお試しください。";
-    const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
+    internal const string Throttled = "時間をおいてお試しください。";
+    internal const string Busy = "画像の変換が混み合っています。時間をおいてお試しください。";
+    internal const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
     const string Conflict = "プロフィール画像は他の操作で更新されています。最新の内容を確認してください。";
     const string InvalidInput = "入力内容を確認してください。";
     static readonly Regex OperationIdPattern = new("^[A-Za-z0-9._:-]{1,64}\\z", RegexOptions.CultureInvariant);
@@ -73,9 +73,9 @@ public static class ProfileImageEndpoints
         }).RequireRateLimiting(Policy);
     }
 
-    static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
+    internal static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 
-    static async Task Invalid(HttpContext c, int status, string code)
+    internal static async Task Invalid(HttpContext c, int status, string code)
     {
         c.Response.StatusCode = status;
         await c.Response.WriteAsJsonAsync(new { error = InvalidInput, code }, c.RequestAborted);
@@ -87,7 +87,7 @@ public static class ProfileImageEndpoints
          t.MediaType is { } m && m.StartsWith("image/", StringComparison.OrdinalIgnoreCase) && m.Length > 6 && m.IndexOfAny(['/', '*'], 6) < 0);
 
     /// <summary>境界検査：JsonPostBoundary と同じ順序（クエリ・本文の形・Content-Type／Encoding・Origin完全一致・X-CSRF-TOKEN＋Antiforgery）。本文はまだ読まない。</summary>
-    static async Task<bool> Boundary(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, bool delete)
+    internal static async Task<bool> Boundary(HttpContext c, IAntiforgery antiforgery, AuthenticationSettings settings, bool delete)
     {
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return false; }
         var request = c.Request;

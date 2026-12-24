@@ -203,6 +203,18 @@ sealed class Client
             .OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + ":" + string.Join(",", x.Value)));
         return new Resp(response.StatusCode, await response.Content.ReadAsStringAsync(), headers);
     }
+    /// <summary>画像などのバイト列を送る（Content-Lengthつき）。<paramref name="body"/> が null なら本文なし（DELETE用）。</summary>
+    public async Task<Resp> SendBytes(HttpMethod method, string path, byte[]? body, string contentType = "application/octet-stream", bool sendOrigin = true, bool csrfHeader = true)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (sendOrigin) request.Headers.TryAddWithoutValidation("Origin", h.Origin);
+        if (csrfHeader) request.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", await Csrf());
+        if (body is not null) { request.Content = new ByteArrayContent(body); request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType); }
+        var response = await Http.SendAsync(request);
+        var headers = string.Join("\n", response.Headers.Concat(response.Content.Headers).Where(x => x.Key is not ("Date" or "Set-Cookie"))
+            .OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + ":" + string.Join(",", x.Value)));
+        return new Resp(response.StatusCode, await response.Content.ReadAsStringAsync(), headers);
+    }
     public Task<Resp> Post(string path, object body) => Send(HttpMethod.Post, path, JsonSerializer.Serialize(body));
     public Task<Resp> Get(string path) => Send(HttpMethod.Get, path, sendOrigin: false, csrfHeader: false);
 }

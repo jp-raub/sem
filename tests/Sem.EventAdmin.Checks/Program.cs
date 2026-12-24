@@ -5,6 +5,10 @@ if (args.Length == 1 && args[0] == "--mail-template") {
     await MailTemplateEditChecks.RunAsync(); // メール文面API（T30 ③-3。反復用）
     Console.WriteLine($"メール文面API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）"); return;
 }
+if (args.Length == 1 && args[0] == "--header-image") {
+    await HeaderImageChecks.RunAsync(); // ヘッダー画像の保存・削除（反復用）
+    Console.WriteLine($"ヘッダー画像API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）"); return;
+}
 if (args.Length == 1 && args[0] == "--audit") {
     await using var h = await Harness.StartAsync();
     await AuditChecks.RunAsync(h); await AuditChecks.RunLimitAsync(h); // イベント監査ログ（T56。反復用）
@@ -42,6 +46,7 @@ async Task Core()
     await CreateChecks.RunLimitsAsync();
     await OverviewChecks.RunAsync(h);
     await OverviewChecks.RunLimitsAsync();
+    await HeaderImageChecks.RunAsync(); // イベントのヘッダー画像の保存・削除
     await PhaseChecks.RunAsync(h);
     await PhaseChecks.RunLimitsAsync();
     await PresetChecks.RunAsync(h);
@@ -62,6 +67,8 @@ async Task Core()
     await ImportChecks.RunEligibilityAsync(h);
     await ImportChecks.RunApplyAsync(h);
     await ImportChecks.RunLimitsAsync();
+    await SheetImportChecks.RunUnitAsync(); // T42 公開Spreadsheet URL取込
+    await SheetImportChecks.RunApiAsync();
     await AuditChecks.RunAsync(h);
     await AuditChecks.RunLimitAsync(h);
     await GlobalAuditChecks.RunAsync(h);

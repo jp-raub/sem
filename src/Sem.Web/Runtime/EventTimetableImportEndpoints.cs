@@ -29,6 +29,11 @@ public static class EventTimetableImportEndpoints
             try { await Preview(c, id, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapPost("/api/ui/events/{id}/timetable/import/sheet-preview", async (HttpContext c, string id, EventTimetableImportService service, IPublicSheetFetcher fetcher, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await SheetPreview(c, id, service, fetcher, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -52,6 +57,89 @@ public static class EventTimetableImportEndpoints
         summary = new { add = p.Add, skip = p.Skip, error = p.Error },
         applicable = p.Applicable
     };
+
+    const string SheetDisabled = "公開Spreadsheetの取込は、このサービスでは有効になっていません。CSVを貼り付けてください。";
+    const string SheetNotPublic = "Spreadsheetを取得できませんでした。「リンクを知っている全員が閲覧可」に設定されているか確認してください。";
+    const string SheetTooLarge = "Spreadsheetが大きすぎます（1MiB以下にしてください）。";
+    const string SheetUnreachable = "Spreadsheetへ接続できませんでした。時間をおいて再度お試しください。";
+    const string SheetNotCsv = "Spreadsheetの内容をCSVとして読み取れませんでした。";
+
+    /// <summary>公開Spreadsheet URL（T42）。流れ：権限(404)→URL形式(400 url)→無効設定(409 sheetUnavailable)→進行・資格(409)→取得(502 sheetFetch)→CSVと同じ検査・解析。DBは書かず、取得先はIDとgidだけから組み立てる。</summary>
+    static async Task SheetPreview(HttpContext c, string id, EventTimetableImportService service, IPublicSheetFetcher fetcher, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        JsonDocument? document;
+        try { document = await JsonPostBoundary.ReadAsync(c, settings, antiforgery, 8 * 1024, static (_, _) => { }); }
+        catch (Exception e) when (e is JsonException or ValidationException or AntiforgeryValidationException) { await WriteInvalid(c, "body"); return; }
+        if (document is null) return;
+        using (document)
+        {
+            var session = await ProfileEditEndpoints.Session(c);
+            if (session is null) return;
+            var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+            if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("event-timetable-sheet-import:" + session.UserId,
+                    c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.SheetImportUserPermitLimit, o.Window))
+            { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+            switch (await service.AuthorizeAsync(session, id, c.RequestAborted))
+            {
+                case EventImportStatus.Ok: break;
+                case EventImportStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); return;
+                case EventImportStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); return;
+                default: await Error(c, StatusCodes.Status500InternalServerError, Failed); return;
+            }
+            string url;
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().ToArray() is not [{ Name: "url", Value.ValueKind: JsonValueKind.String } p]) { await WriteInvalid(c, "body"); return; }
+            url = p.Value.GetString()!;
+            if (!PublicSheetUrl.TryParse(url, out var sheetId, out var gid)) { await WriteInvalid(c, "url"); return; }
+            if (!o.SheetImportEnabled)
+            {
+                c.Response.StatusCode = StatusCodes.Status409Conflict;
+                await c.Response.WriteAsJsonAsync(new { error = SheetDisabled, code = "sheetUnavailable", reason = (string?)null }, c.RequestAborted);
+                return;
+            }
+            var pre = await service.PreflightAsync(session, id, c.RequestAborted);
+            if (pre.Status != EventImportStatus.Ok) { await WriteStatus(c, pre); return; }
+            var fetched = await fetcher.FetchAsync(sheetId, gid, c.RequestAborted);
+            if (fetched.Csv is null)
+            {
+                c.Response.StatusCode = StatusCodes.Status502BadGateway;
+                var reason = fetched.Reason;
+                await c.Response.WriteAsJsonAsync(new
+                {
+                    error = reason switch { SheetFetchResult.NotPublic => SheetNotPublic, SheetFetchResult.TooLarge => SheetTooLarge, SheetFetchResult.NotCsv => SheetNotCsv, _ => SheetUnreachable },
+                    code = "sheetFetch", reason = reason is SheetFetchResult.NotPublic or SheetFetchResult.TooLarge or SheetFetchResult.NotCsv ? reason : SheetFetchResult.Unreachable
+                }, c.RequestAborted);
+                return;
+            }
+            try { EventTimetableImportRules.CheckText(fetched.Csv); }
+            catch (EventTimetableInputException e) { await WriteInvalid(c, e.Code); return; }
+            await WriteStatus(c, await service.PreviewAsync(session, id, fetched.Csv, c.RequestAborted));
+        }
+    }
+
+    static async Task WriteStatus(HttpContext c, EventImportResult r)
+    {
+        switch (r.Status)
+        {
+            case EventImportStatus.Ok:
+                if (r.Preview is null) await Error(c, StatusCodes.Status500InternalServerError, Failed);
+                else await c.Response.WriteAsJsonAsync(Dto(r.Preview), c.RequestAborted);
+                break;
+            case EventImportStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
+            case EventImportStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); break;
+            case EventImportStatus.Unprocessable: await Error(c, StatusCodes.Status422UnprocessableEntity, Unprocessable); break;
+            case EventImportStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
+            case EventImportStatus.Conflict:
+                c.Response.StatusCode = StatusCodes.Status409Conflict;
+                await c.Response.WriteAsJsonAsync(r.Code == "progressStarted"
+                    ? new { error = ProgressStarted, code = "progressStarted", reason = (string?)null }
+                    : new { error = r.Reason == EventImportEligibility.Phase ? NotAllowedPhase : NotAllowedHistory, code = "importNotAllowed", reason = r.Reason }, c.RequestAborted);
+                break;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
+        }
+    }
 
     static async Task Preview(HttpContext c, string id, EventTimetableImportService service, IAntiforgery antiforgery, AuthenticationSettings settings)
     {

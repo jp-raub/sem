@@ -39,6 +39,8 @@ var shapeFirst = new Dictionary<string, HttpStatusCode[]>
     ["POST /api/ui/profile-qr/resolve"] = new[] { HttpStatusCode.BadRequest },
     ["DELETE /api/ui/profile/image"] = new[] { HttpStatusCode.BadRequest },
     ["POST /api/ui/profile/image"] = new[] { HttpStatusCode.UnsupportedMediaType },
+    ["DELETE /api/ui/events/{id}/header"] = new[] { HttpStatusCode.BadRequest }, // ヘッダー画像（プロフィール画像と同じ境界検査が先）
+    ["PUT /api/ui/events/{id}/header"] = new[] { HttpStatusCode.UnsupportedMediaType },
 };
 
 var dir = Path.Combine(Path.GetTempPath(), "sem-authorization-checks-" + Guid.NewGuid().ToString("N"));

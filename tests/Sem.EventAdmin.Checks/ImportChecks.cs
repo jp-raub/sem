@@ -28,7 +28,7 @@ static class ImportChecks
     static string[] Codes(Resp r) => Rows(r).Select(RowCode).ToArray();
 
     // 全テーブルの全行の内容ハッシュ（行の順序に依存しない）。プレビューがDBを1行も変えないことの検査に使う。
-    static string DbHash(Harness h)
+    internal static string DbHash(Harness h)
     {
         using var connection = new SqliteConnection($"Data Source={h.DbPath};Mode=ReadOnly;Pooling=False");
         connection.Open();
@@ -58,7 +58,7 @@ static class ImportChecks
     }
 
     // 既存：曲「既存曲／既存歌手」・進行「既存転換」。定義：Vo・Gt・Ba・Dr・Dup×2（同名）・Del（削除済み）。開始は未来（有効フェーズ＝Hidden）。
-    static async Task Seed(Harness h, string id, Action<SessionEvent>? change = null, params Seed[] admins)
+    internal static async Task Seed(Harness h, string id, Action<SessionEvent>? change = null, params Seed[] admins)
     {
         await h.Db(async d =>
         {
