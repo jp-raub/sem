@@ -1517,7 +1517,7 @@ window.SemEventView=(()=>{
  function closeCreate(){if(!create)return;createEpoch++;const current=create;create=null;current.controller?.abort();overviewTip?.remove();overviewTip=null;const d=document.querySelector('#dialog');if(d)delete d.dataset.eventCreate;document.querySelector('#modal-form')?.removeAttribute('aria-busy');const c=document.querySelector('#cancel');if(c){c.disabled=false;c.onclick=null;}const s=document.querySelector('#modal-submit');if(s)s.disabled=false;document.querySelector('#new-event')?.focus();}
  // ---- 当日進行の参加者表示・管理者表示（WP20 PR⑥・PR⑦）。GET /api/ui/events/{id}/progress へ接続する（読取専用）。 ----
  // 詳細の開催日時がクライアント日付（JST）の前後1日以内のときだけ取得する。応答が eventDay:true のときだけ、mockと同じ位置（チェックインの後）へ data-ops-tab="progress"「当日進行」と [data-ops-pane="progress"] を動的に足す。
- // 管理者（応答が view:"manager" の人だけ）には既定で管理者表示（記録はPR⑧で接続。当日見積・短縮案の承認のボタンは無効のまま。PR⑨⑩で接続）を出し、参加者表示へ切り替えられる（選択はメモリだけ）。参加者の応答では管理者表示を出さない。
+ // 管理者（応答が view:"manager" の人だけ）には、参加者向けの「当日進行」と管理者向けの「当日進行（管理）」の2つのタブを出す（切替ボタンはない。2つのタブは同じパネルを共有し、選択はメモリだけ）。参加者の応答では管理者のタブを出さない。
  // タブの選択・取得結果・時計のずれはこのクロージャのメモリだけ（端末ストレージ・console・DOM属性へ残さない）。短縮案のトークンは検証だけして保持しない。
  // 状態の切替えはサーバーの記録だけ。端末の時計はカウントダウンの残り時間の計算にだけ使う（serverNow と送受信時刻の中点でずれを補正する）。取得できなければ「終了」「オンスケ」を出さず、読み込めなかったことを示す。
  const PG_BASE='current,eventDay,health,mine,next,serverNow,started,version,view',PG_MANAGER='canRecord,nextAction,proposal,rows,target';
@@ -1576,18 +1576,18 @@ window.SemEventView=(()=>{
   try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/progress',{cache:'no-store',credentials:'same-origin',signal});if(r.status!==200)return{status:r.status};
    const text=await r.text(),t1=Date.now();if(text.length>3000000)return{status:0};const d=pgParse(JSON.parse(text));return d?{status:200,data:d,offset:d.serverNow-Math.round((t0+t1)/2)}:{status:0};
   }catch{return{status:0};}}
- function pgReset(){pgEstClose();if(pg){pg.controller?.abort();pg.tab?.remove();pg.pane?.remove();pg=null;}}
+ function pgReset(){pgEstClose();if(pg){pg.controller?.abort();pg.tab?.remove();pg.tab2?.remove();pg.pane?.remove();pg=null;}}
  const pgShown=c=>c.data?c.data.eventDay===true:c.error;
  // タブ・パネルの共通操作（チェックインのタブと同じ並びの中で、選択は常に1つだけ）。
  function opsDeactivate(app,keep){
-  for(const b of app.querySelectorAll('[data-event-tab],[data-ops-tab]')){if(b===keep)continue;b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
-  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;if(bk&&bk.tab!==keep)bk.active=false;if(au&&au.tab!==keep)au.active=false;if(mn&&mn.tab!==keep)mn.active=false;}
+  for(const b of app.querySelectorAll('[data-event-tab],[data-ops-tab]')){if(b===keep)continue;b.classList.remove('active');b.setAttribute('aria-selected','false');b.tabIndex=-1;if(keep&&b.getAttribute('aria-controls')===keep.getAttribute('aria-controls'))continue;const p=document.getElementById(b.getAttribute('aria-controls'));if(p){p.hidden=true;p.setAttribute('aria-hidden','true');}}
+  if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep&&pg.tab2!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;if(bk&&bk.tab!==keep)bk.active=false;if(au&&au.tab!==keep)au.active=false;if(mn&&mn.tab!==keep)mn.active=false;}
  function opsKeys(app){
   opsTrack(app);
   const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab]')];
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
- function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress')return{sel:'[data-ops-tab="progress"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.id==='approve-live-buffer')return{sel:'#approve-live-buffer'};if(a.dataset?.progressView==='participant'||a.dataset?.progressView==='manager')return{sel:'[data-progress-view="'+a.dataset.progressView+'"]'};return null;}
- function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','#retry-progress','#show-progress-plan','#advance-progress','#approve-live-buffer','[data-progress-view="participant"]','[data-progress-view="manager"]'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
+ function pgSnap(){const a=document.activeElement;if(!pg||!a)return null;if(a.dataset?.opsTab==='progress'||a.dataset?.opsTab==='progress-admin')return{sel:'[data-ops-tab="'+a.dataset.opsTab+'"]'};if(a.id==='retry-progress')return{sel:'#retry-progress'};if(a.id==='show-progress-plan')return{sel:'#show-progress-plan'};if(a.id==='advance-progress')return{sel:'#advance-progress'};if(a.id==='approve-live-buffer')return{sel:'#approve-live-buffer'};return null;}
+ function pgRefocus(app,snap){if(!snap||!['[data-ops-tab="progress"]','[data-ops-tab="progress-admin"]','#retry-progress','#show-progress-plan','#advance-progress','#approve-live-buffer'].includes(snap.sel))return;const f=app.querySelector(snap.sel);if(f&&!f.disabled)f.focus({preventScroll:true});}
  // 取得の保留：非表示・ダイアログ表示中・送信中・編集中。間隔は参加者10秒以上・管理者5秒以上。
  function pgBusy(c){return document.hidden||!!document.querySelector('#dialog')?.open||c.editing||overviewScope!==null||overviewSave.busy||createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!selfRelease?.busy||!!en?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!c.rec?.busy||!!c.apr?.busy||!!peModal?.busy;}
  const pgEvery=c=>c.manage||c.data?.view==='manager'?5000:10000;
@@ -1595,7 +1595,7 @@ window.SemEventView=(()=>{
   const near=Math.abs(pgDay(Date.parse(v.scheduledDate))-pgDay(Date.now()))<=1;
   if(!near){pgReset();return;}
   const key=options.userId+'|'+v.id;
-  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,pane:null,editing:false,persp:'manager',planOpen:false,auditOpen:false,rec:{busy:false,req:null,unknown:false,msg:'',err:false},apr:{busy:false,req:null,unknown:false,msg:'',err:false},reload:false};}
+  if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,tab2:null,pane:null,editing:false,persp:'participant',planOpen:false,auditOpen:false,rec:{busy:false,req:null,unknown:false,msg:'',err:false},apr:{busy:false,req:null,unknown:false,msg:'',err:false},reload:false};}
   const c=pg;c.options=options;c.manage=v.canManage;c.scheduledDate=Date.parse(v.scheduledDate);c.editing=!!editing;
   if(c.gone)return;
   pgSync(c);pgRefocus(options.app,snap);
@@ -1608,12 +1608,12 @@ window.SemEventView=(()=>{
   if(r.status===200){c.data=r.data;c.offset=r.offset;c.error=false;}else c.error=true;
   pgSync(c);
   if(c.reload&&pg===c&&!c.gone){c.reload=false;pgLoad();}}
- function pgDrop(c){const was=c.active,app=c.options.app;c.active=false;c.tab?.remove();c.pane?.remove();c.tab=null;c.pane=null;if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
+ function pgDrop(c){const was=c.active,app=c.options.app;c.active=false;c.tab?.remove();c.tab2?.remove();c.pane?.remove();c.tab=null;c.tab2=null;c.pane=null;c.persp='participant';if(was){const m=app.querySelector('[data-event-tab="main"]');m?.click();m?.focus();}}
  function pgSync(c){
   if(pg!==c)return;
   if(!pgShown(c)){if(c.tab)pgDrop(c);return;}
   if(!c.tab||!c.tab.isConnected){if(!pgBuild(c))return;}
-  pgPaint(c);}
+  pgAdminTab(c);pgPaint(c);}
  function pgBuild(c){
   const app=c.options.app,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');
   if(!nav||!layout||location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(c.eventId))return false;
@@ -1622,11 +1622,21 @@ window.SemEventView=(()=>{
   const pane=el('section',{class:'panel operations-pane','data-ops-pane':'progress',id:prefix+'-progress-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
   nav.insertBefore(tab,nav.querySelector('[data-ops-tab="messages"]'));layout.after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(pg===c&&c.active)pgShow(c,false);});
-  tab.onclick=()=>{pgShow(c,true);pgPaint(c);if(!c.loading&&!pgBusy(c)&&(c.error||!c.data||Date.now()-c.at>=pgEvery(c)))pgLoad();};
+  tab.onclick=()=>{c.persp='participant';pgShow(c,true);pgPaint(c);if(!c.loading&&!pgBusy(c)&&(c.error||!c.data||Date.now()-c.at>=pgEvery(c)))pgLoad();};
   opsKeys(app);if(c.active)pgShow(c,true);return true;}
  function pgShow(c,on){
-  if(!c.tab)return;if(on)opsDeactivate(c.options.app,c.tab);
-  c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
+  if(!c.tab)return;const t=c.persp==='manager'&&c.tab2?c.tab2:c.tab;if(on)opsDeactivate(c.options.app,t);
+  c.active=on;for(const b of [c.tab,c.tab2]){if(!b)continue;const me=on&&b===t;b.classList.toggle('active',me);b.setAttribute('aria-selected',String(me));b.tabIndex=me?0:-1;}
+  c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));if(on)c.pane.setAttribute('aria-labelledby',t.id);}
+ // 管理者（応答が view:"manager"）だけに、参加者向けのタブの後ろへ「当日進行（管理）」を足す。管理者でなくなったときは外し、参加者向けへ戻す。
+ function pgAdminTab(c){
+  const want=c.data?.view==='manager'&&!!c.tab&&c.tab.isConnected;
+  if(!want){if(c.tab2){const was=c.active&&c.persp==='manager';c.tab2.remove();c.tab2=null;c.persp='participant';if(was)pgShow(c,true);}return;}
+  if(c.tab2?.isConnected)return;
+  const prefix='event-'+encodeURIComponent(c.eventId),tab=rqEl('button',{type:'button',role:'tab','data-ops-tab':'progress-admin',id:prefix+'-progress-admin-tab','aria-controls':prefix+'-progress-panel','aria-selected':'false'},'当日進行（管理）');tab.tabIndex=-1;
+  c.tab.after(tab);c.tab2=tab;
+  tab.onclick=()=>{c.persp='manager';pgShow(c,true);pgPaint(c);if(!c.loading&&!pgBusy(c)&&(c.error||!c.data||Date.now()-c.at>=pgEvery(c)))pgLoad();};
+  opsKeys(c.options.app);if(c.active)pgShow(c,true);}
  // 文言は固定mock（progress-audience.js／time-comparison.js）と同じ規則。残りは serverNow に補正した現在時刻との差。
  function pgCountdown(ms){if(ms===0)return '切替予定時刻です';if(ms>0)return ms<60000?'あと'+Math.ceil(ms/1000)+'秒':'あと'+Math.ceil(ms/60000)+'分';const s=Math.ceil(-ms/1000);return (s<60?s+'秒':Math.floor(s/60)+'分'+String(s%60).padStart(2,'0')+'秒')+'遅れ中';}
  const pgRemain=c=>c.data.current.target-(Date.now()+c.offset);
@@ -1652,16 +1662,10 @@ window.SemEventView=(()=>{
   if(mine)html+='<div class="participant-mine"><strong>あなたの登録曲：'+esc(mine.title)+'</strong><p>準備開始の見込み '+esc(pgTime(mine.prepStart,c))+'</p></div>';
   html+='<p class="tiny muted">時間は見込みです。準備の案内と当日の運営指示を確認してください。</p></section>';
   pane.innerHTML=html;pane.classList.remove('show-plan');
-  if(d.view==='manager')pgPerspective(c);
   if(c.error)pane.append(...retry('最新の進行に更新できませんでした。表示は最後に取得できた内容です。オンスケや終了とは限りません。','status'));}
  function pgHealthHtml(d,esc){
   const delta=d.deltaMs,health=d.behind?'ビハインド（'+(delta<60000?'1分未満':Math.ceil(delta/60000)+'分')+'遅れ）':'オンスケ'+(delta<=-60000?'（'+Math.floor(-delta/60000)+'分先行）':'');
   return '<div class="schedule-health '+(d.behind?'behind':'on-time')+'" role="status"><strong>'+esc(health)+'</strong><small>現在の進行を元の予定と比較。未実施の短縮案による将来の回復は含めません。</small></div>';}
- // 管理者だけの「参加者表示／管理者表示」の切替（mock progress-audience.js と同じ骨格。選択はメモリだけ）。
- function pgPerspective(c){
-  const box=rqEl('div',{class:'progress-perspective',role:'group','aria-label':'進行の表示切替'});
-  for(const [v,t] of [['participant','参加者表示'],['manager','管理者表示']]){const b=rqEl('button',{type:'button','data-progress-view':v,'aria-pressed':String(c.persp===v)},t);if(c.persp===v)b.className='primary';b.onclick=()=>{if(pg!==c||c.persp===v)return;c.persp=v;pgPaint(c);c.pane.querySelector('[data-progress-view="'+v+'"]')?.focus({preventScroll:true});};box.append(b);}
-  c.pane.prepend(box);}
  // ---- 管理者表示（PR⑦：読取専用）。mock の progress-refinement.js／time-comparison.js／progress-emphasis.js／live-buffer-proposal.js の骨格・文言。「時刻を記録」はPR⑧で接続済み（次の節）。当日見積・短縮案の承認は無効のまま（PR⑨⑩で接続）。 ----
  const PG_STATUS={waiting:'未開始',prep:'準備中',performing:'進行中',running:'進行中',done:'完了'};
  const pgPointLabel=(kind,point)=>point==='PrepStart'?'準備開始':point==='Start'?(kind==='song'?'演奏開始':'進行開始'):(kind==='song'?'演奏終了':'終了');
@@ -1689,7 +1693,7 @@ window.SemEventView=(()=>{
   for(const r of rows){const song=r.kind==='song';
    h+='<tbody data-comparison-part="'+esc(r.partId)+'" class="'+(r.status==='done'?'completed-part':r.status==='waiting'?'':'active-part')+'">'+r.points.map((p,i)=>'<tr>'+(i?'':'<th scope="rowgroup" rowspan="'+r.points.length+'" class="comparison-part"><strong title="'+esc(r.title)+'">'+esc(r.title)+'</strong>'+(song?'<small>'+esc(r.artist)+'</small>':'')+'<small>'+(song?'準備 '+dur(r.prepSeconds)+' ／ 演奏 '+dur(r.lengthSeconds):'所要 '+dur(r.lengthSeconds))+'</small><div class="comparison-controls"><span class="badge">'+PG_STATUS[r.status]+'</span>'+(r.estimable?'<button type="button" data-progress-estimate="'+esc(r.partId)+'"'+(estOff?' disabled title="'+esc(estOff)+'"':'')+'>当日見積</button>':'')+'</div></th>')+'<th scope="row">'+pgPointLabel(r.kind,p.point)+'</th><td class="time initial-plan">'+t(p.original)+'</td><td class="time'+(p.latest!==p.original?' revised-plan':'')+'">'+t(p.latest)+'<small class="record-delay" hidden></small></td><td class="time actual-time">'+(p.actual===null?'未記録':t(p.actual))+'</td></tr>').join('')+'</tbody>';}
   h+='</table></div><details><summary>進行操作の監査</summary><p class="tiny muted">監査ログはイベント詳細の「監査」で確認できます。</p></details></div>';
-  pane.innerHTML=h;pgPerspective(c);
+  pane.innerHTML=h;
   pane.classList.toggle('show-plan',c.planOpen);
   const btn=pane.querySelector('#show-progress-plan');btn.setAttribute('aria-expanded',String(c.planOpen));btn.onclick=()=>{c.planOpen=!c.planOpen;pane.classList.toggle('show-plan',c.planOpen);btn.setAttribute('aria-expanded',String(c.planOpen));};
   const rb=pane.querySelector('#advance-progress');if(rb)rb.onclick=()=>pgRecord(c);

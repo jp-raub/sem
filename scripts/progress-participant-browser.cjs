@@ -8,7 +8,7 @@
 const crypto = require('node:crypto');
 const NAME = '合成当日進行センチネル';
 const ME = 'synthetic-user';
-const TAB = '[data-ops-tab="progress"]', PANE = '[data-ops-pane="progress"]';
+const TAB = '[data-ops-tab="progress"]', ADMIN = '[data-ops-tab="progress-admin"]', PANE = '[data-ops-pane="progress"]';
 
 async function body({ page, context, reference, base, check, database, errors, readLimits, demoBase }) {
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
@@ -171,20 +171,22 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.waitForFunction(() => document.querySelector('[data-participants-reception]') && document.querySelector('[data-ops-tab="messages"]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
- check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:messages:false:-1,ops:audit:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t2.join(','));
+ check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:progress-admin:false:-1,ops:messages:false:-1,ops:audit:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「当日進行（管理）」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t2.join(','));
  const keys2 = [];
  await page.locator('[data-event-tab="main"]').focus();
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { await page.keyboard.press(k); keys2.push(await focusKey()); }
- check(keys2.join(',') === 'roster,ops:progress,ops:messages,ops:audit,ops:messages,ops:audit,main', '管理者の矢印キー・Home／End が5つのタブを巡回する: ' + keys2.join(','));
+ check(keys2.join(',') === 'roster,ops:progress,ops:progress-admin,ops:messages,ops:progress-admin,ops:audit,main', '管理者の矢印キー・Home／End が6つのタブを巡回する: ' + keys2.join(','));
  await page.locator('[data-event-tab="roster"]').click();
  check((await shown()).join(',') === 'roster', '「参加者」（受付の部分を含む）を選ぶと当日進行は隠れる');
  await page.locator(TAB).click();
  check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, '当日進行を選ぶと「参加者」は隠れる（排他）');
- // 管理者の既定は管理者表示（PR⑦。詳細は progress-admin-browser.cjs）。ここでは「参加者表示」へ切り替えたときの参加者投影の表示だけ確かめる。
- check(await page.locator(PANE + ' .progress-perspective').count() === 1 && await page.locator(PANE + ' section.participant-progress').count() === 0, '管理者の既定は管理者表示（参加者表示ではない）');
- await page.locator(PANE + ' [data-progress-view="participant"]').click();
+ // 管理者の「当日進行（管理）」は管理者表示（PR⑦。詳細は progress-admin-browser.cjs）。「当日進行」のタブは参加者投影だけを出す（切替ボタンはない）。
+ check(await page.locator(PANE + ' [data-progress-view],' + PANE + ' .progress-perspective').count() === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者でも「当日進行」のタブは参加者の画面（切替ボタンはない）');
+ await page.locator(ADMIN).click(); await page.waitForSelector(PANE + ' .live-record-bar');
+ check(await page.locator(PANE + ' section.participant-progress').count() === 0 && await page.locator(PANE + ' .live-record-bar').count() === 1, '管理者の「当日進行（管理）」は管理者表示');
+ await page.locator(TAB).click();
  const adminPane = await page.locator(PANE).evaluate(p => ({ buttons: [...p.querySelectorAll('button')].map(b => b.dataset.progressView || b.id || b.textContent), perspective: p.querySelectorAll('[data-actual],[data-estimate-row],[data-progress-estimate],.progress-board,.live-record-bar').length, text: p.innerText }));
- check(adminPane.buttons.join(',') === 'participant,manager' && adminPane.perspective === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者の「参加者表示」は参加者投影だけ（記録・見積のボタンなし。表示切替の2つだけ）');
+ check(adminPane.buttons.length === 0 && adminPane.perspective === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者の「当日進行」は参加者投影だけ（記録・見積のボタンも切替ボタンもない）');
  check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(adminPane.text) && await page.locator('.operations-clock,#ops-clock,#ops-compose,#ops-evaluate').count() === 0 && await page.locator('[data-ops-tab="messages"][id$="-messages-tab"]').count() === 1, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・mockの模擬通知操作を出さない（通知タブは製品の「参加者への通知」だけ。WP25 PR④）');
  // 参加者の骨格（クラス・文言）
  const skeleton = await page.locator(PANE + ' .participant-progress').evaluate(s => ({ h2: s.querySelector('h2')?.textContent, timer: s.querySelector('.phase-countdown')?.getAttribute('role') || null, live: s.querySelector('.phase-countdown')?.getAttribute('aria-live') || null, foot: [...s.querySelectorAll(':scope > p')].map(p => p.textContent), health: s.querySelector('.schedule-health')?.getAttribute('role') }));
@@ -408,7 +410,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const adminView = await projection(E);
  const proposalToken = adminView.proposal?.token;
  check(adminView.view === 'manager' && /^[0-9a-f]{64}$/.test(proposalToken || ''), '（前提）管理者の応答には短縮案のトークンがある');
- await reopen(E); await page.locator(TAB).click(); await waitProgress();
+ await reopen(E); await page.locator(TAB).click(); await waitProgress(); await page.locator(ADMIN).click(); await page.waitForSelector(PANE + ' .live-record-bar');
  const leaks = await page.evaluate(t => JSON.stringify({ html: document.documentElement.outerHTML.includes(t), url: location.href.includes(t), ls: JSON.stringify(Object.entries(localStorage)).includes(t), ss: JSON.stringify(Object.entries(sessionStorage)).includes(t), name: window.name.includes(t), title: document.title.includes(t) }), proposalToken);
  check(!JSON.parse(leaks).html && !JSON.parse(leaks).url && !JSON.parse(leaks).ls && !JSON.parse(leaks).ss && !JSON.parse(leaks).name, '短縮案のトークンをDOM・URL・storageに残さない');
  check(!logs.some(l => l.includes(proposalToken) || /serverNow|proposal|eventDay/.test(l)), '短縮案のトークンや応答の内容をconsoleへ出さない');
