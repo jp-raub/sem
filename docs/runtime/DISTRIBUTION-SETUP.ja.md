@@ -6,7 +6,7 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
 
 - 配る単位はDockerイメージ（`deploy/Dockerfile`。linux/amd64、非root `app`、`/data` が保存領域、内部ポートは8080）。設定は環境変数だけで、設定ファイルは要らない。
 - 設定例：[`deploy/examples/compose.direct-tls.yaml`](../../deploy/examples/compose.direct-tls.yaml)（直接TLS）、[`deploy/examples/compose.trusted-proxy.yaml`](../../deploy/examples/compose.trusted-proxy.yaml)（信頼プロキシ）。どちらも `<...>` を埋める例で、そのままでは起動しない。
-- 含まない（別の判断・作業）：イメージの配布先と公開範囲（現在のCDはghcr.ioへ公開する運用で、一般向けの配布レジストリは未決定）、自動更新の仕組み、PostgreSQL、日次バックアップの配布向け設定、実機での導入確認。
+- 含まない（別の判断・作業）：イメージの配布先と公開範囲（現在のCDはghcr.ioへ公開する運用で、一般向けの配布レジストリは未決定）、自動更新の仕組み、PostgreSQL、実機での導入確認。
 - 現行の運用環境（sem-cd・NPM・固定ホスト）の手順は [INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md) のままで、この文書は置き換えない。
 
 ## 共通の設定
@@ -45,12 +45,22 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
   - 多段プロキシは1段だけ信頼する。
 - `/health/live`・`/health/ready` は、平文HTTP・別Hostでも応答する（GET／HEADのこの2パスだけ）。ネットワーク内のhealth確認に使える。
 
+## 日次バックアップ
+
+- `SEM_BACKUP_DIRECTORY=/backup` を設定し、`/backup` を `/data` とは**別のvolume**として渡す（例のcomposeに入れてある）。**未設定ならバックアップ機能は全体が無効**で、静かに取られない。マウントを誤っても起動は止まらず、状態が `unavailable` になるだけなので、導入直後に必ず確認する。
+- 実行時刻は管理画面で指定する（既定は毎日03:30 JST）。保持は自動7件、手動は作成から180日。アプリは平文のバックアップを `/backup` に置くところまでを担う。
+- 置き場所：DB・鍵・`SEM_AUTH_BACKUP_DIRECTORY` の内側にも外側にも置けない。`app`（UID 1654が通常）が所有する0700のディレクトリが必要で、root実行は拒否される。bind mountなら、ホスト側の所有者を先に合わせる。
+- 容量：作成のたびに空きが「（DB＋鍵）×2＋64MiB」未満なら何も作らず失敗する。
+- **バックアップにはDBとData Protection鍵（平文XML）が一緒に入る**。全体を秘密として扱い、共有を公開せず、`/backup` の外（別の場所・別の機器）へ複製するときは暗号化する。同じ機器の中のバックアップは、機器の喪失を防がない。複製と暗号化は運用側の責任。
+- 確認・失敗時の見方・復元は [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md)（`backup-status.json` の読み方、復元の手順、実機で確認する項目）。sem-cd前提の記述（`data.tar`・固定設定）はこの配布構成には当てはまらない。
+- 検証の区別：配布構成（別volume・composeの記述）での実行は未実施。バックアップ機能自体のローカル検査は [DAILY-BACKUP-PR1](DAILY-BACKUP-PR1.ja.md) 以降に記録がある。
+
 ## ドメイン（Origin）を移転するとき
 
 パスキーはRP ID（`SEM_AUTH_ORIGIN` のホスト名）に結び付く。**ホスト名が変わると、旧ホストで登録したパスキーは新ホストでは使えない**（SEMはホスト名そのものをRP IDにする。サブドメインの変更も同じ）。旧ドメインのパスキーが新しいドメインで引き続き使えると案内しない。
 
 1. 事前：全体管理者・特権アカウントの利用者と、メールが届くことを確認する。新ドメインのDNSと証明書（またはプロキシ）を用意する。イベントの開催中・直前の移転は避ける。
-2. 停止して `/data` を一式バックアップする（[DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md)）。
+2. 停止して `/data` と `/backup` を一式複製する。
 3. `SEM_AUTH_ORIGIN`（と、使っていれば信頼プロキシ・証明書）を新ドメインへ変えて起動する。メール・QR内のリンクは新Originで作られる。**旧メール・旧QRのリンクは使えない**ので、配布済みのものは作り直す。
 4. 全利用者はパスキーを再登録する。
    - 一般の利用者・イベント管理者：全体管理者が管理画面から復旧を始める（[PASSKEY-RECOVERY](../auth/PASSKEY-RECOVERY.ja.md)）。

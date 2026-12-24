@@ -19,6 +19,8 @@ services:
       SEM_AUTH_DATABASE: /data/db/sem.sqlite
       SEM_AUTH_KEYS_DIRECTORY: /data/keys
       SEM_AUTH_BACKUP_DIRECTORY: /data/backup
+      # 日次バックアップの保存先。/data の外の別volume（別ディスク・別共有を推奨）。未設定ならバックアップ機能は無効。
+      SEM_BACKUP_DIRECTORY: /backup
       # 直接TLS：Kestrelが証明書を読んで待ち受ける（ASP.NET Core標準の設定）。
       ASPNETCORE_URLS: https://+:8443
       ASPNETCORE_Kestrel__Certificates__Default__Path: /certs/fullchain.pem
@@ -26,7 +28,10 @@ services:
       # SEM_AUTH_TRUSTED_PROXIES は設定しない（転送ヘッダーを一切信頼しない）。
     volumes:
       - sem-data:/data
+      - sem-backup:/backup
       # 証明書と秘密鍵は読み取り専用。appユーザー（イメージ既定）が読める権限にする。
       - ./certs:/certs:ro
 volumes:
   sem-data:
+  # 別ディスク・別共有へ置くなら、ここをbind mountやドライバー指定にする。
+  sem-backup:

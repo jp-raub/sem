@@ -17,10 +17,13 @@ services:
       SEM_AUTH_DATABASE: /data/db/sem.sqlite
       SEM_AUTH_KEYS_DIRECTORY: /data/keys
       SEM_AUTH_BACKUP_DIRECTORY: /data/backup
+      # 日次バックアップの保存先。/data の外の別volume（別ディスク・別共有を推奨）。未設定ならバックアップ機能は無効。
+      SEM_BACKUP_DIRECTORY: /backup
       # プロキシが送ってくるネットワークだけを信頼する（下のネットワークのサブネット）。/8より広い範囲は拒否される。
       SEM_AUTH_TRUSTED_PROXIES: 172.30.0.0/24
     volumes:
       - sem-data:/data
+      - sem-backup:/backup
     networks: [edge]
 networks:
   edge:
@@ -30,3 +33,5 @@ networks:
         - subnet: 172.30.0.0/24
 volumes:
   sem-data:
+  # 別ディスク・別共有へ置くなら、ここをbind mountやドライバー指定にする。
+  sem-backup:
