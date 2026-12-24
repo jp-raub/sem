@@ -49,11 +49,11 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
 
 - `SEM_BACKUP_DIRECTORY=/backup` を設定し、`/backup` を `/data` とは**別のvolume**として渡す（例のcomposeに入れてある）。**未設定ならバックアップ機能は全体が無効**で、静かに取られない。マウントを誤っても起動は止まらず、状態が `unavailable` になるだけなので、導入直後に必ず確認する。
 - 実行時刻は管理画面で指定する（既定は毎日03:30 JST）。保持は自動7件、手動は作成から180日。アプリは平文のバックアップを `/backup` に置くところまでを担う。
-- 置き場所：DB・鍵・`SEM_AUTH_BACKUP_DIRECTORY` の内側にも外側にも置けない。`app`（UID 1654が通常）が所有する0700のディレクトリが必要で、root実行は拒否される。bind mountなら、ホスト側の所有者を先に合わせる。
+- 置き場所：DB・鍵・`SEM_AUTH_BACKUP_DIRECTORY` の内側にも外側にも置けない。`app`（UID 1654が通常）が所有するディレクトリが必要で、root実行は拒否される。イメージは `/backup` を `app` 所有で用意するので、**名前付きvolume（例のcompose）は初回にその所有を引き継ぐ**。bind mountは引き継がないので、ホスト側の所有者を先に `app` へ合わせる（所有者が違うと、起動はするがバックアップは取れず `unavailable` になる）。
 - 容量：作成のたびに空きが「（DB＋鍵）×2＋64MiB」未満なら何も作らず失敗する。
 - **バックアップにはDBとData Protection鍵（平文XML）が一緒に入る**。全体を秘密として扱い、共有を公開せず、`/backup` の外（別の場所・別の機器）へ複製するときは暗号化する。同じ機器の中のバックアップは、機器の喪失を防がない。複製と暗号化は運用側の責任。
 - 確認・失敗時の見方・復元は [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md)（`backup-status.json` の読み方、復元の手順、実機で確認する項目）。sem-cd前提の記述（`data.tar`・固定設定）はこの配布構成には当てはまらない。
-- 検証の区別：配布構成（別volume・composeの記述）での実行は未実施。バックアップ機能自体のローカル検査は [DAILY-BACKUP-PR1](DAILY-BACKUP-PR1.ja.md) 以降に記録がある。
+- 検証の区別は末尾の表。別volumeでの作成・復元は実Dockerで一度確認した（検証では初期設定のWeb経路を無効化し、管理者なしで起動している）。
 
 ## ドメイン（Origin）を移転するとき
 
@@ -75,4 +75,5 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
 |ローカル（合成環境）|公開した `Sem.Web` を、合成の自己署名証明書で直接TLS起動（init-storage→authenticated）。`/health/*`・`/api/version`・`/` がHTTPSで200、Hostが違うと400|実施|
 |ローカル（合成環境）|信頼プロキシ：平文HTTP＋`X-Forwarded-Proto: https` は、`SEM_AUTH_TRUSTED_PROXIES` に接続元（127.0.0.1/32）があるときだけ200。信頼なしだと400|実施|
 |静的検査|例のcomposeが、実在する環境変数名だけを使い、秘密値・特定ホスト名を含まない|`scripts/authentication-source-checks.py`|
-|未実施|実Dockerデーモンでのcompose起動、実プロキシ（Caddy・nginx等）、実証明書（ACME）、実ドメイン、ドメイン移転の再登録、一般向けレジストリからの取得|未実施|
+|実Docker（GitHub Actionsの使い捨て環境・合成データ・1回限り）|`deploy/Dockerfile` からビルドしたイメージで、直接TLS例（自己署名証明書）と信頼プロキシ例（同じネットワークからの `X-Forwarded-Proto`）を起動。直接TLSは health／version／トップが200・別Host 400。別volumeの `/backup` に自動バックアップが作られ（起動から約6分後）、停止して `restore-backup` の `--list`／`--check`／`--confirm` で戻し、再起動して health 200。信頼プロキシは平文400・転送HTTPS 200|実施（2026-12-24。最初の2回は、`/backup` が root 所有になる問題と、検証側の設定の誤りで失敗。前者はイメージ修正で解消）|
+|未実施|実プロキシ（Caddy・nginx等）、実証明書（ACME）、実ドメイン、ドメイン移転の再登録、初回設定のWeb経路・メール・パスキーの通し、一般向けレジストリからの取得、実機（NAS等）|未実施|

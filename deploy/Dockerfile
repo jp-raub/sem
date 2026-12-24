@@ -23,7 +23,7 @@ COPY --from=build /out/ ./
 # Build-context/publish modes may be owner-only after archive extraction.
 # Keep application files root-owned and readable (not writable) by app.
 RUN chown -R root:app /app && chmod -R u=rwX,g=rX,o= /app \
-    && mkdir -p /data/keys && chown -R app:app /data
+    && mkdir -p /data/keys /backup && chown -R app:app /data /backup
 ENV ASPNETCORE_HTTP_PORTS=8080
 USER app
 EXPOSE 8080
