@@ -7,7 +7,7 @@
 const crypto = require('node:crypto');
 const NAME = '合成見積進行センチネル';
 const ME = 'synthetic-user';
-const TAB = '[data-ops-tab="progress"]', PANE = '[data-ops-pane="progress"]';
+const TAB = '[data-ops-tab="progress"]', ADMIN = '[data-ops-tab="progress-admin"]', PANE = '[data-ops-pane="progress"]';
 const ESTIMATES = /\/api\/ui\/events\/[^/]+\/progress\/estimates$/;
 const KEYS = 'durationSeconds,expectedVersion,operationId,partId,prepSeconds,shorten';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -90,7 +90,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const open = async (E, title = NAME) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const reopen = async (E, title = NAME) => { await page.goto('about:blank'); await open(E, title); };
  const waitAny = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar,[data-ops-pane="progress"] .participant-progress'));
- const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); };
+ const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } };
  const estBtn = t => page.locator(PANE + ' tbody[data-comparison-part]').filter({ has: page.locator('strong', { hasText: new RegExp('^' + t + '$') }) }).locator('[data-progress-estimate]');
  const modal = () => page.evaluate(() => {
   const d = document.querySelector('#dialog'); if (!d?.open) return { open: false };
@@ -336,12 +336,12 @@ check(m.prep.v === '1:00' && m.sh.v === true && m.min.v === '0:30' && m.min.dis 
  // 7-2 編集中・他のダイアログ中は無効（理由を title へ）
  await openTab(EA, NAME + 'A');
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#commit-edit');
- await page.locator(TAB).click(); await sleep(250);
+ await page.locator(ADMIN).click(); await sleep(250);
  check(await page.locator(PANE + ' [data-progress-estimate]').evaluateAll(bs => bs.length === 3 && bs.every(b => b.disabled && b.title.includes('編集中は当日見積を変更できません。'))), '編集中は「当日見積」が無効（理由を表示）');
  n0 = posts.length; await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] [data-progress-estimate]').click()); await sleep(250);
  check((await modal()).open === false, '編集中は（プログラムから押しても）モーダルが開かない');
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
- await page.locator(TAB).click(); await sleep(250);
+ await page.locator(ADMIN).click(); await sleep(250);
  check(await page.locator(PANE + ' [data-progress-estimate]').evaluateAll(bs => bs.length === 3 && bs.every(b => !b.disabled)), '編集を終えると有効に戻る');
  await page.evaluate(() => { const d = document.querySelector('#dialog'); if (d && !d.open) d.showModal(); });
  await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] [data-progress-estimate]').click()); await sleep(250);
@@ -349,9 +349,9 @@ check(m.prep.v === '1:00' && m.sh.v === true && m.min.v === '0:30' && m.min.dis 
  await page.evaluate(() => { const d = document.querySelector('#dialog'); if (d?.open) d.close(); });
  await noPost('入口の無効条件ではPOSTを出さない', n0);
  // 7-3 参加者表示・一般の参加者には入口なし
- await page.locator(PANE + ' [data-progress-view="participant"]').click();
- check(await page.locator(PANE + ' [data-progress-estimate]').count() === 0, '管理者の「参加者表示」には「当日見積」を出さない');
- await page.locator(PANE + ' [data-progress-view="manager"]').click();
+ await page.locator(TAB).click();
+ check(await page.locator(PANE + ' [data-progress-estimate]').count() === 0, '管理者の「当日進行」のタブには「当日見積」を出さない');
+ await page.locator(ADMIN).click();
  asNormal(); await openTab(EP, NAME + 'P');
  check(await page.locator(PANE + ' [data-progress-estimate]').count() === 0 && await page.locator(PANE + ' [data-progress-view]').count() === 0, '一般の参加者（非管理者）には「当日見積」も表示切替も出さない');
  asAdmin();

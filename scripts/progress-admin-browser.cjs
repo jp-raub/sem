@@ -7,7 +7,7 @@
 const crypto = require('node:crypto');
 const NAME = '合成管理者進行センチネル';
 const ME = 'synthetic-user';
-const TAB = '[data-ops-tab="progress"]', PANE = '[data-ops-pane="progress"]';
+const TAB = '[data-ops-tab="progress"]', ADMIN = '[data-ops-tab="progress-admin"]', PANE = '[data-ops-pane="progress"]';
 
 async function body({ page, context, reference, base, check, database, errors, readLimits, demoBase }) {
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
@@ -88,7 +88,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const paneText = () => page.locator(PANE).evaluate(p => p.innerText.replace(/\s+/g, ' ').trim());
  const waitAdmin = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar'));
  const waitAny = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar,[data-ops-pane="progress"] .participant-progress'));
- const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); };
+ const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } };
  const hm = ms => new Date(ms).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
  const dayOf = ms => new Date(ms).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' });
  const tl = ms => page.evaluate(t => new Date(t).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }), ms);
@@ -106,7 +106,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   const pane = document.querySelector('[data-ops-pane="progress"]'); if (!pane) return null;
   const q = (s, r = pane) => r.querySelector(s), txt = (s, r = pane) => q(s, r)?.textContent ?? null;
   return {
-   persp: [...pane.querySelectorAll('.progress-perspective button')].map(b => b.dataset.progressView + ':' + b.getAttribute('aria-pressed') + ':' + b.className + ':' + b.textContent),
+   persp: [...document.querySelectorAll('.event-tabs [data-ops-tab^="progress"]')].map(b => b.dataset.opsTab + ':' + b.getAttribute('aria-selected') + ':' + b.textContent),
    health: (q('.schedule-health')?.className ?? '') + '|' + txt('.schedule-health strong'),
    bar: { count: (txt('.live-record-bar .tiny.muted') || '').replace(/^[^／]*／\s*/, ''), now: txt('.live-now'), h2: txt('.live-record-bar h2'), next: txt('#next-record'), dis: q('#advance-progress')?.disabled, label: txt('#advance-progress'), note: txt('#record-status'), cls: q('#advance-progress')?.className },
    plan: {
@@ -169,7 +169,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  };
  const mkProp = (Tn, delay, remaining, cuts, target = Tn + 3600000) => ({ token: 'b'.repeat(64), target: new Date(target).toISOString(), delaySeconds: delay, absorbedSeconds: delay - remaining, remainingSeconds: remaining, cuts });
  const fix = async () => { fixed += 20000; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed); };
- const reload = async (settle = 120) => { const before = routed; await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); while (routed === before) await sleep(20); await sleep(settle); };
+ const reload = async (settle = 120) => { const before = routed; await page.locator('[data-event-tab="main"]').click(); await page.locator((await page.locator(ADMIN).count()) ? ADMIN : TAB).click(); while (routed === before) await sleep(20); await sleep(settle);  if (await page.locator(ADMIN).count() && await page.locator(ADMIN).getAttribute('aria-selected') !== 'true') await page.locator(ADMIN).click(); };
  const showM = async (o, skew = 0) => { await fix(); mode = { status: 200, body: fakeM(T(), skew, o) }; await reload(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar') && !document.querySelector('#retry-progress')); await sleep(60); };
 
  // ================= 準備 =================
@@ -190,19 +190,19 @@ async function body({ page, context, reference, base, check, database, errors, r
  progressGets.length = 0;
  await openTab(E);
  const t1 = await tabs();
- check(t1.join(',') === 'event:main:false,event:roster:false,ops:progress:true,ops:messages:false,ops:audit:false', '管理者のタブ列は「概要」「参加者」「当日進行（選択中）」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t1.join(','));
+ check(t1.join(',') === 'event:main:false,event:roster:false,ops:progress:false,ops:progress-admin:true,ops:messages:false,ops:audit:false', '管理者のタブ列は「概要」「参加者」「当日進行」「当日進行（管理）（選択中）」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t1.join(','));
  let pj = await projection(E);
  check(pj.view === 'manager' && pj.eventDay === true && pj.started === false && pj.current?.phase === 'waiting', '（前提）実サーバーは管理者投影・開催日・未開始');
  let s = await compareAdmin('未開始', pj, sched);
- check(s.persp.join(',') === 'participant:false::参加者表示,manager:true:primary:管理者表示' && !s.participant, '「参加者表示／管理者表示」の切替（既定は管理者表示・選択中は primary・aria-pressed）');
- check(await page.locator(PANE).evaluate(p => [...p.children].map(c => c.id || c.className.split(' ')[0]).join(',')) === 'progress-perspective,schedule-health,live-record-bar,live-buffer-proposal,show-progress-plan,progress-planning', '管理者表示の並びはmockと同じ（切替・健康表示・記録バー・短縮案・「予実・時間管理を表示」・当日タイムテーブル）');
+ check(s.persp.join(',') === 'progress:false:当日進行,progress-admin:true:当日進行（管理）' && !s.participant, '管理者には「当日進行」「当日進行（管理）」の2つのタブ（切替ボタンはない。管理のタブを選ぶと管理者表示・aria-selected）');
+ check(await page.locator(PANE).evaluate(p => [...p.children].map(c => c.id || c.className.split(' ')[0]).join(',')) === 'schedule-health,live-record-bar,live-buffer-proposal,show-progress-plan,progress-planning', '管理者表示の並びはmockと同じ（健康表示・記録バー・短縮案・「予実・時間管理を表示」・当日タイムテーブル）');
  check(s.bar.dis === false && s.bar.label === '時刻を記録' && s.bar.cls === 'primary' && s.bar.note === '', '「時刻を記録」は有効（PR⑧で接続。未接続の注記は出さない）。記録のPOSTは progress-record-browser.cjs が検査する');
  check(s.plan.h3 === '当日タイムテーブル' && s.plan.heads.join(',') === 'タイムパート,記録点,当初計画,最新計画,実績' && s.plan.caption === '記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。' && s.plan.btn === '予実・時間管理を表示' && s.plan.expanded === 'false', '当日タイムテーブル（table.time-comparison）の見出し・caption・開閉ボタン（aria-expanded=false）');
  check(s.plan.parts.length === 4 && s.plan.parts[0].est === null && s.plan.parts.slice(1).every(p => p.est?.dis === false && p.est.text === '当日見積'), '当日見積ボタンは estimable な各行（開場を除く）にあり、有効（PR⑨で接続。押したときの動作は progress-estimate-browser.cjs が検査する）');
  check(s.prop.dis === true && s.prop.label === 'この提案を承認' && s.prop.note === '承認できる短縮案がありません。' && s.prop.empty === '現在は短縮が必要な遅れがありません。' && s.prop.sum.join('|') === '終了目標 ' + await tl(Date.parse(pj.proposal.target)) + '|遅れ 0:00|吸収可能 0:00|残る遅れ 0:00' && !s.prop.notice && s.prop.h3 === '巻き・バッファ短縮の最新提案', '遅れがないときの短縮案：空の文言「現在は短縮が必要な遅れがありません。」・承認は無効');
  check(s.audit.summary === '進行操作の監査' && s.audit.text === '監査ログはイベント詳細の「監査」で確認できます。' && s.audit.n === 1, '「進行操作の監査」は案内だけ');
  check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(s.text) && await page.locator('.operations-clock,#ops-clock,#offer-buffers,#ops-compose,#ops-evaluate').count() === 0 && await page.locator('[data-ops-tab="messages"][id$="-messages-tab"]').count() === 1, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・mockの模擬通知操作・旧「短縮を提案」ボタンを出さない（通知タブは製品の「参加者への通知」だけ。WP25 PR④）');
- check(await page.locator(PANE + ' button:not([disabled])').evaluateAll(bs => bs.map(b => b.dataset.progressView || b.dataset.progressEstimate && 'estimate' || b.id).join(',')) === 'participant,manager,advance-progress,show-progress-plan,estimate,estimate,estimate', '押せるのは表示切替・開閉・記録・当日見積だけ（承認は無効）');
+ check(await page.locator(PANE + ' button:not([disabled])').evaluateAll(bs => bs.map(b => b.dataset.progressView || b.dataset.progressEstimate && 'estimate' || b.id).join(',')) === 'advance-progress,show-progress-plan,estimate,estimate,estimate', '押せるのは開閉・記録・当日見積だけ（承認は無効。切替ボタンはない）');
  // 無効のボタンは強制クリック・キーでも何も送らない
  for (const sel of ['#approve-live-buffer']) await page.locator(PANE + ' ' + sel).first().click({ force: true, timeout: 1500 }).catch(() => {});
  await page.locator(PANE + ' #approve-live-buffer').focus().catch(() => {}); await page.keyboard.press('Enter'); await page.keyboard.press('Space');
@@ -235,13 +235,13 @@ async function body({ page, context, reference, base, check, database, errors, r
  check((await snap()).plan.expanded === 'false' && !(await page.locator(PANE).evaluate(p => p.classList.contains('show-plan'))), '最初は予実の詳細を閉じている');
  await clickPlan();
  check((await page.locator(PANE + ' #show-progress-plan').getAttribute('aria-expanded')) === 'true' && await page.locator(PANE).evaluate(p => p.classList.contains('show-plan')), '「予実・時間管理を表示」で aria-expanded=true・パネルに show-plan');
- await page.locator(PANE + ' [data-progress-view="participant"]').click();
+ await page.locator(TAB).click();
  s = await snap();
- check(s.participant && s.persp.join(',') === 'participant:true:primary:参加者表示,manager:false::管理者表示' && !/時刻を記録|当日タイムテーブル/.test(s.text) && !(await page.locator(PANE).evaluate(p => p.classList.contains('show-plan'))), '「参加者表示」へ切り替えると参加者の画面（記録バー・比較表なし）');
- check(await page.evaluate(() => document.activeElement?.dataset.progressView) === 'participant', '切替の後もフォーカスは押したボタンに残る');
- await page.locator(PANE + ' [data-progress-view="manager"]').click();
+ check(s.participant && s.persp.join(',') === 'progress:true:当日進行,progress-admin:false:当日進行（管理）' && !/時刻を記録|当日タイムテーブル/.test(s.text) && !(await page.locator(PANE).evaluate(p => p.classList.contains('show-plan'))) && await page.locator(PANE + ' [data-progress-view]').count() === 0, '「当日進行」のタブは参加者の画面（記録バー・比較表・切替ボタンなし）');
+ check((await page.locator(PANE).getAttribute('aria-labelledby')).endsWith('-progress-tab'), '参加者向けのタブを選ぶと、パネルの名前は「当日進行」');
+ await page.locator(ADMIN).click();
  s = await snap();
- check(!s.participant && s.plan.expanded === 'true' && await page.locator(PANE).evaluate(p => p.classList.contains('show-plan')), '「管理者表示」へ戻すと管理者表示（開閉の選択は保つ）');
+ check(!s.participant && s.plan.expanded === 'true' && await page.locator(PANE).evaluate(p => p.classList.contains('show-plan')), '「当日進行（管理）」へ戻すと管理者表示（開閉の選択は保つ）');
  const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
  check(!/progress|perspective|参加者表示|管理者表示|show-plan/i.test(stored), '表示切替・開閉の選択は端末ストレージへ書かない');
  await clickPlan(); // 閉じる
@@ -344,7 +344,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await openTab(E_PART, NAME + 'P');
  pj = await projection(E_PART);
  s = await snap();
- check(pj.view === 'participant' && !('rows' in pj) && !('proposal' in pj) && s.participant && s.persp.length === 0 && !/時刻を記録|当日タイムテーブル|参加者表示|管理者表示/.test(s.text) && await page.locator(PANE + ' .live-record-bar,' + PANE + ' .progress-perspective,' + PANE + ' .live-buffer-proposal,' + PANE + ' table').count() === 0, '一般の参加者には管理者表示を出さない（投影に管理者のキーもない）');
+ check(pj.view === 'participant' && !('rows' in pj) && !('proposal' in pj) && s.participant && s.persp.length === 1 && await page.locator(ADMIN).count() === 0 && !/時刻を記録|当日タイムテーブル|参加者表示|管理者表示/.test(s.text) && await page.locator(PANE + ' .live-record-bar,' + PANE + ' .progress-perspective,' + PANE + ' .live-buffer-proposal,' + PANE + ' table').count() === 0, '一般の参加者には管理者表示を出さない（投影に管理者のキーもない）');
  check((await tabs()).join(',') === 'event:main:false,event:roster:false,ops:progress:true', '参加者のタブは「概要」「参加者」「当日進行」');
  await openTab(E_MGR, NAME + 'M');
  pj = await projection(E_MGR);
@@ -357,7 +357,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await reload();
  await page.waitForSelector(PANE + ' .participant-progress');
  s = await snap();
- check(s.persp.length === 0 && s.participant && !/時刻を記録/.test(s.text), '応答が参加者投影なら、管理者の利用者にも管理者表示は出さない（役割の推測に頼らない）');
+ check(s.persp.length === 1 && s.participant && !/時刻を記録/.test(s.text), '応答が参加者投影なら、管理者の利用者にも管理者表示は出さない（役割の推測に頼らない）');
  // 参加者投影に管理者の項目が混ざっていても（キー集合が違うため）採用しない
  await fix();
  const mixed = fakeM(T(), 0, { rows: mkRowsP }); mixed.view = 'participant';
@@ -365,7 +365,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await reload();
  await page.waitForFunction(() => document.querySelector('#retry-progress'));
  s = await snap();
- check(s.persp.length === 0 && !/時刻を記録|当日タイムテーブル/.test(s.text), '参加者投影に管理者のキーが混ざった応答は失敗として扱い、管理者表示を出さない');
+ check(s.persp.length === 1 && !/時刻を記録|当日タイムテーブル/.test(s.text), '参加者投影に管理者のキーが混ざった応答は失敗として扱い、管理者表示を出さない');
  mode = null;
  lap('権限');
 
@@ -379,7 +379,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const failShow = async m => {
   await fix(); mode = m;
   const before = routed;
-  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click();
+  await page.locator('[data-event-tab="main"]').click(); await page.locator((await page.locator(ADMIN).count()) ? ADMIN : TAB).click();
   if (m !== 'abort') while (routed === before) await sleep(20);
   await page.waitForFunction(s => document.querySelector('[data-ops-pane="progress"]')?.innerText.includes(s), stale);
   await sleep(60);
@@ -437,7 +437,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await firstFail({ status: 429, body: { error: 'x' } }, '429'); forget(/\/progress$/);
  await firstFail({ status: 200, body: { ...good(), proposal: 1 } }, '形式違いの200');
  await firstFail('abort', '通信失敗');
- mode = null; await page.locator('#retry-progress').click(); await waitAdmin();
+ mode = null; await page.locator('#retry-progress').click(); await page.waitForSelector(ADMIN); await page.locator(ADMIN).click(); await waitAdmin();
  check(await page.locator('#retry-progress').count() === 0, '再読み込みで実サーバーの応答に回復する');
  mode = { status: 403, body: { error: 'x' } }; await reopen(E); await page.waitForTimeout(500);
  check(await page.locator(TAB).count() === 0 && await page.locator(PANE).count() === 0, '403 は何も出さない（タブ・パネルなし）');

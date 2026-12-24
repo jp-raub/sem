@@ -7,7 +7,7 @@
 const crypto = require('node:crypto');
 const NAME = '合成記録進行センチネル';
 const ME = 'synthetic-user';
-const TAB = '[data-ops-tab="progress"]', PANE = '[data-ops-pane="progress"]';
+const TAB = '[data-ops-tab="progress"]', ADMIN = '[data-ops-tab="progress-admin"]', PANE = '[data-ops-pane="progress"]';
 const BTN = PANE + ' #advance-progress', NOTE = PANE + ' #record-status';
 const RECORDS = /\/api\/ui\/events\/[^/]+\/progress\/records$/;
 
@@ -83,7 +83,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const open = async (E, title = NAME) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const reopen = async (E, title = NAME) => { await page.goto('about:blank'); await open(E, title); };
  const waitAny = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar,[data-ops-pane="progress"] .participant-progress'));
- const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); };
+ const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } };
  const hm = ms => new Date(ms).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
  const pointLabel = (kind, p) => p === 'PrepStart' ? '準備開始' : p === 'Start' ? (kind === 'song' ? '演奏開始' : '進行開始') : (kind === 'song' ? '演奏終了' : '終了');
  const view = () => page.evaluate(() => {
@@ -251,7 +251,7 @@ async function body({ page, context, reference, base, check, database, errors, r
 
  // 2-6 実際の競合：別セッション（API）が先に記録 → 古い表示のまま押すと実サーバーが409 versionChanged → 案内して取り直す
  const stale = await projection(EB);
- mode = { status: 200, body: stale }; await reopen(EB, NAME + 'B'); await page.locator(TAB).click(); await waitAny(); await waitNext(stale);
+ mode = { status: 200, body: stale }; await reopen(EB, NAME + 'B'); await page.locator(TAB).click(); await waitAny(); if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } await waitNext(stale);
  const other = await apiPost('/api/ui/events/' + EB + '/progress/records', { operationId: crypto.randomUUID(), expectedVersion: stale.version, partId: stale.nextAction.partId, point: stale.nextAction.point });
  check(other.status() === 200, '（前提）別セッションが先に記録した');
  const srv = await projection(EB);
@@ -267,7 +267,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const after6 = await projection(EB); await waitNext(after6);
 
  // 2-7 操作期間外（canRecord:false）の投影：次の記録は表示するがボタンは無効（理由を表示）
- mode = { status: 200, body: { ...after6, canRecord: false } }; await reopen(EB, NAME + 'B'); await page.locator(TAB).click(); await waitAny(); await sleep(250);
+ mode = { status: 200, body: { ...after6, canRecord: false } }; await reopen(EB, NAME + 'B'); await page.locator(TAB).click(); await waitAny(); if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } await sleep(250);
  v = await view();
  check(v.has && v.dis === true && v.note.includes('開催日の操作期間外のため記録できません。') && v.next === nextText(after6), 'canRecord:false（操作期間外）はボタン無効で理由を表示');
  n0 = posts.length; await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] #advance-progress').click()); await noPost('操作期間外では（プログラムから）押してもPOSTは出ない', n0);
@@ -277,20 +277,20 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 3 無効になる条件：編集中・他のモーダル中・参加者表示・一般の参加者 ----
  await openTab(EB, NAME + 'B'); await waitNext(await projection(EB));
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#commit-edit');
- await page.locator(TAB).click(); await sleep(250);
+ await page.locator(ADMIN).click(); await sleep(250);
  v = await view();
  check(v.dis === true && v.note.includes('編集中は記録できません。'), '編集中は「時刻を記録」が無効（理由を表示）');
  n0 = posts.length; await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] #advance-progress').click()); await noPost('編集中に（プログラムから）押してもPOSTは出ない', n0);
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
- await page.locator(TAB).click(); await sleep(250);
+ await page.locator(ADMIN).click(); await sleep(250);
  v = await view();
  check(v.dis === false && v.note === '', '編集を終えると有効に戻る');
  await page.evaluate(() => { const d = document.querySelector('#dialog'); if (d && !d.open) d.showModal(); });
  n0 = posts.length; await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] #advance-progress').click()); await noPost('他のモーダル（ダイアログ）を開いている間は押してもPOSTは出ない', n0);
  await page.evaluate(() => { const d = document.querySelector('#dialog'); if (d?.open) d.close(); });
- await page.locator(PANE + ' [data-progress-view="participant"]').click();
- check(await page.locator(PANE + ' #advance-progress').count() === 0 && await page.locator(PANE + ' .live-record-bar').count() === 0, '管理者の「参加者表示」には記録ボタンを出さない');
- await page.locator(PANE + ' [data-progress-view="manager"]').click();
+ await page.locator(TAB).click();
+ check(await page.locator(PANE + ' #advance-progress').count() === 0 && await page.locator(PANE + ' .live-record-bar').count() === 0, '管理者の「当日進行」のタブには記録ボタンを出さない');
+ await page.locator(ADMIN).click();
  await asNormalOpen(EP);
  async function asNormalOpen(E) { asNormal(); await openTab(E, NAME + 'P'); }
  check(await page.locator(PANE + ' #advance-progress').count() === 0 && await page.locator(PANE + ' [data-progress-view]').count() === 0, '一般の参加者には記録ボタンも切替も出さない');

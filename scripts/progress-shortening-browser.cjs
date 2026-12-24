@@ -8,7 +8,7 @@
 const crypto = require('node:crypto');
 const NAME = '合成短縮進行センチネル';
 const ME = 'synthetic-user';
-const TAB = '[data-ops-tab="progress"]', PANE = '[data-ops-pane="progress"]';
+const TAB = '[data-ops-tab="progress"]', ADMIN = '[data-ops-tab="progress-admin"]', PANE = '[data-ops-pane="progress"]';
 const APPROVE = /\/api\/ui\/events\/[^/]+\/progress\/shortening\/approve$/;
 const KEYS = 'expectedVersion,operationId,proposalToken';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -104,7 +104,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const open = async (E, title = NAME) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const reopen = async (E, title = NAME) => { await page.goto('about:blank'); await open(E, title); };
  const waitAny = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar,[data-ops-pane="progress"] .participant-progress'));
- const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); await sleep(150); };
+ const openTab = async (E, title) => { await reopen(E, title); await page.waitForSelector(TAB); await page.locator(TAB).click(); await waitAny(); if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } if (await page.locator(ADMIN).count()) { await page.locator(ADMIN).click(); await waitAny(); } await sleep(150); };
  const ui = () => page.evaluate(() => {
   const p = document.querySelector('[data-ops-pane="progress"]'), q = s => p.querySelector(s), b = q('#approve-live-buffer'), st = q('#approve-status');
   return { sec: !!q('section.live-buffer-proposal'), h3: q('.live-buffer-proposal h3')?.textContent ?? null, sum: [...p.querySelectorAll('.buffer-proposal-summary span')].map(s => s.textContent), rows: [...p.querySelectorAll('.live-buffer-table tbody tr')].map(tr => [...tr.children].map(c => c.textContent)),
@@ -306,19 +306,19 @@ async function body({ page, context, reference, base, check, database, errors, r
  await openTab(EF, NAME + 'F');
  s = await waitUi(x => x.btn?.dis === false, '有効に戻る');
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#commit-edit');
- await page.locator(TAB).click(); await sleep(250);
+ await page.locator(ADMIN).click(); await sleep(250);
  s = await ui();
  check(s.btn.dis === true && s.note === '編集中は承認できません。', '編集中は承認が無効（理由を表示）');
  n0 = posts.length; await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] #approve-live-buffer').click()); await noPost('編集中は（プログラムから押しても）POSTを出さない', n0);
  await page.locator('[data-event-tab="main"]').click(); await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
- await page.locator(TAB).click(); await sleep(250);
+ await page.locator(ADMIN).click(); await sleep(250);
  s = await ui(); check(s.btn.dis === false && s.note === '', '編集を終えると有効に戻る');
  await page.evaluate(() => { const d = document.querySelector('#dialog'); if (d && !d.open) d.showModal(); }); await sleep(100);
  await page.evaluate(() => document.querySelector('[data-ops-pane="progress"] #approve-live-buffer').click()); await noPost('他のダイアログを開いている間は承認しない', n0);
  await page.evaluate(() => { const d = document.querySelector('#dialog'); if (d?.open) d.close(); });
- await page.locator(PANE + ' [data-progress-view="participant"]').click();
- check(await page.locator(PANE + ' .live-buffer-proposal,' + PANE + ' #approve-live-buffer').count() === 0, '管理者の「参加者表示」には短縮案も承認も出さない');
- await page.locator(PANE + ' [data-progress-view="manager"]').click();
+ await page.locator(TAB).click();
+ check(await page.locator(PANE + ' .live-buffer-proposal,' + PANE + ' #approve-live-buffer').count() === 0, '管理者の「当日進行」のタブには短縮案も承認も出さない');
+ await page.locator(ADMIN).click();
  asNormal(); await openTab(EP, NAME + 'P');
  const rawP = await apiGet('/api/ui/events/' + EP + '/progress');
  check(await page.locator(PANE + ' #approve-live-buffer,' + PANE + ' .live-buffer-proposal,' + PANE + ' [data-progress-view]').count() === 0 && rawP.view === 'participant' && !('proposal' in rawP) && !JSON.stringify(rawP).includes('proposal'), '一般の参加者（非管理者）には短縮案も承認も表示切替も出さず、応答にもトークン・削減量がない');
