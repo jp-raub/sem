@@ -77,7 +77,9 @@ static class HeaderImageChecks
 
     public static async Task RunAsync()
     {
+        var samples = MakeSamples(); // ポリシー適用前（最初の変換前）に作る
         await RunMainAsync();
+        await RunFormatsAsync(samples);
         await RunOutputLimitAsync();
         await RunLimitsAsync();
     }
@@ -175,6 +177,63 @@ static class HeaderImageChecks
         // ---- 監査画面に表示できる（操作名は日本語・分類は設定の変更） ------------------------------------------------------------------------------------------
         var auditView = await ca.Get($"/api/ui/events/{id}/audit");
         Check(auditView.Code == 200 && auditView.Body.Contains("ヘッダー画像の設定") && auditView.Body.Contains("ヘッダー画像の削除") && !auditView.Body.Contains(Secret), "イベント監査ログにヘッダー画像の操作が日本語で表示される");
+    }
+
+
+    /// <summary>実際の形式（EXIF回転つきJPEG・大きなJPEG・WebP・アニメーションGIF）の変換結果。ImageMagickで合成した画像だけを使う。</summary>
+    static (byte[] exifJpeg, byte[] bigJpeg, byte[] overJpeg, byte[] webp, byte[] gif) MakeSamples()
+    {
+        // 画像はポリシー（xc等の生成コーダーを禁止）の適用前に作る。製品のポリシーは最初の変換前に適用される。
+        byte[] exifJpeg, bigJpeg, overJpeg, webp, gif;
+        using (var exif = new ImageMagick.MagickImage(ImageMagick.MagickColors.Red, 400, 200))
+        {
+            // EXIFのOrientation=6（時計回りに90度）のAPP1セグメントを、SOIの直後へ手で入れる（ビッグエンディアンのTIFF・IFD1項目）。
+            byte[] app1 = [0xFF, 0xE1, 0x00, 0x22, (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0, (byte)'M', (byte)'M', 0, 0x2A, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+            var plain = exif.ToByteArray(ImageMagick.MagickFormat.Jpeg);
+            exifJpeg = [.. plain[..2], .. app1, .. plain[2..]];
+        }
+        using (var big = new ImageMagick.MagickImage(ImageMagick.MagickColors.SteelBlue, 5200, 3900)) { big.Quality = 40; bigJpeg = big.ToByteArray(ImageMagick.MagickFormat.Jpeg); }
+        using (var over = new ImageMagick.MagickImage(ImageMagick.MagickColors.White, 6000, 4000)) overJpeg = over.ToByteArray(ImageMagick.MagickFormat.Jpeg);
+        using (var w = new ImageMagick.MagickImage(ImageMagick.MagickColors.Green, 800, 600)) webp = w.ToByteArray(ImageMagick.MagickFormat.WebP);
+        using (var frames = new ImageMagick.MagickImageCollection())
+        {
+            frames.Add(new ImageMagick.MagickImage(ImageMagick.MagickColors.Red, 120, 80) { AnimationDelay = 10 });
+            frames.Add(new ImageMagick.MagickImage(ImageMagick.MagickColors.Blue, 120, 80) { AnimationDelay = 10 });
+            gif = frames.ToByteArray(ImageMagick.MagickFormat.Gif);
+        }
+        return (exifJpeg, bigJpeg, overJpeg, webp, gif);
+    }
+
+    static async Task RunFormatsAsync((byte[] exifJpeg, byte[] bigJpeg, byte[] overJpeg, byte[] webp, byte[] gif) samples)
+    {
+        var (exifJpeg, bigJpeg, overJpeg, webp, gif) = samples;
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(ProfileImageProcessor).TypeHandle);
+        await using var h = await Harness.StartAsync();
+        var admin = await RoleChecks.Admin(h, "hi-fmt-admin"); var (ca, _) = await h.Login(admin);
+        var id = await CreateEvent(ca, "形式検査");
+        async Task<(Resp R, byte[]? Data)> Put(byte[] bytes) { var r = await ca.SendBytes(HttpMethod.Put, Path(id), bytes); return (r, await Stored(h, id)); }
+
+        // EXIFの向き（RightTop＝時計回りに90度）：400x200のJPEGは回転後の200x400で保存され、EXIFは残らない。
+        using (var probe = new ImageMagick.MagickImage(exifJpeg)) Check(probe.Orientation == ImageMagick.Orientation.RightTop, "（前提）作ったJPEGにEXIFの向きが入っている（" + probe.Orientation + " exifマーカー=" + Encoding.Latin1.GetString(exifJpeg).Contains("Exif") + " profile=" + (probe.GetExifProfile() is { } pr ? string.Join(",", pr.Values.Select(v => v.Tag + "=" + v.GetValue())) : "なし") + "）");
+        var e = await Put(exifJpeg);
+        Check(e.R.Code == 200 && e.R.Json().GetProperty("width").GetInt32() == 200 && e.R.Json().GetProperty("height").GetInt32() == 400, "EXIFの回転が適用される（400x200→200x400）" + e.R.Code + e.R.Body);
+        Check(e.Data is { } d1 && !Encoding.Latin1.GetString(d1).Contains("Exif") && ChunkTypes(d1).All(t => t is "IHDR" or "PLTE" or "tRNS" or "IDAT" or "IEND"), "EXIF・補助チャンクが残らない");
+        // 大きなJPEG（5200x3900＝約2000万画素）：10MiB未満で、長辺1600pxへ縮小する。
+        Check(bigJpeg.Length < 10 * 1024 * 1024, "（前提）大きなJPEGが10MiB未満");
+        var b = await Put(bigJpeg);
+        Check(b.R.Code == 200 && b.R.Json().GetProperty("width").GetInt32() == 1600 && b.R.Json().GetProperty("height").GetInt32() == 1200, "大きなJPEGは縦横比を保って1600x1200へ縮小（" + b.R.Code + " " + b.R.Body + "）");
+        // 2400万画素（6000x4000）は展開がメモリ上限を超えるため400 dimensionsで拒否し、保存済みは変えない。
+        var before = await Stored(h, id);
+        var o = await ca.SendBytes(HttpMethod.Put, Path(id), overJpeg);
+        Check(o.Code == 400 && Code(o) == "dimensions" && (await Stored(h, id))!.AsSpan().SequenceEqual(before), "2400万画素のJPEGは400 dimensions・保存済みは変わらない（" + o.Code + o.Body + "）");
+        var wp = await Put(webp);
+        Check(wp.R.Code == 200 && wp.R.Json().GetProperty("width").GetInt32() == 800 && wp.R.Json().GetProperty("height").GetInt32() == 600, "WebPを保存できる（800x600のまま）");
+        // アニメーションGIF：先頭フレームだけ。
+        var g = await Put(gif);
+        Check(g.R.Code == 200 && g.Data is { } d && Size(d) == (120, 80), "アニメーションGIFを保存できる（120x80）");
+        using var stored = new ImageMagick.MagickImage(g.Data!);
+        var px = stored.GetPixels().GetPixel(10, 10).ToColor()!;
+        Check(px.R > 200 && px.B < 60, "保存されたのは先頭フレーム（赤）");
     }
 
     /// <summary>出力が上限を超える画像は、色数・長辺を下げても収まらないとき400 output。何も書かない。</summary>

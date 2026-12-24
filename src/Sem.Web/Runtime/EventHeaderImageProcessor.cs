@@ -23,17 +23,18 @@ public static class EventHeaderImageProcessor
         var format = ProfileImageProcessor.Inspect(input);
         try
         {
-            using var source = new MagickImage();
-            var corrupt = false;
-            source.Warning += (_, e) => { if (e.Exception is MagickCorruptImageWarningException) corrupt = true; };
-            source.Read(input, new MagickReadSettings { Format = format, FrameIndex = 0, FrameCount = 1 });
-            if (corrupt || source.Format != format) throw new ProfileImageException("decode", 400);
-            source.AutoOrient();
-            source.ResetPage();
-            source.Strip();
             foreach (var edge in Edges)
             {
-                using var image = (MagickImage)source.Clone();
+                // 縮小の度に読み直す（原寸の画像を複製して保持しない。2400万画素の原寸は約190MiBで、ImageMagickのメモリ上限256MiBに近い）。
+                using var image = new MagickImage();
+                var corrupt = false;
+                image.Warning += (_, e) => { if (e.Exception is MagickCorruptImageWarningException) corrupt = true; };
+                var settings = new MagickReadSettings { Format = format, FrameIndex = 0, FrameCount = 1 };
+                image.Read(input, settings);
+                if (corrupt || image.Format != format) throw new ProfileImageException("decode", 400);
+                image.AutoOrient();
+                image.ResetPage();
+                image.Strip();
                 if (Math.Max(image.Width, image.Height) > edge) image.Resize(new MagickGeometry(edge, edge)); // 縦横比を保つ（枠に収める）
                 var width = checked((int)image.Width); var height = checked((int)image.Height);
                 if (width < 1 || height < 1 || width > MaxEdge || height > MaxEdge) throw new ProfileImageException("decode", 400);
@@ -50,6 +51,8 @@ public static class EventHeaderImageProcessor
             }
             throw new ProfileImageException("output", 400);
         }
+        // 原寸の展開がImageMagickのメモリ上限（256MiB）を超える大きな画像（実測：約2000万画素まで通り、2400万画素は超える）。内容の不正ではなく寸法の問題として返す。
+        catch (Exception e) when (e is MagickResourceLimitErrorException or MagickCacheErrorException) { throw new ProfileImageException("dimensions", 400); }
         catch (MagickException) { throw new ProfileImageException("decode", 400); }
         catch (OverflowException) { throw new ProfileImageException("dimensions", 400); }
     }

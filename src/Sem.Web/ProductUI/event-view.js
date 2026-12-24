@@ -1378,7 +1378,7 @@ window.SemEventView=(()=>{
 
  // ヘッダー画像は概要の下書き・保存とは独立に、選んだ時点でサーバーへ保存する（PUT）／削除する（DELETE）。画像の版は持たず、最後の操作が残る。
  // 画像のバイト・ファイル名は画面・ログへ残さず、結果の文言は固定語だけ。送信中は選択・削除を無効にする。
- const headerMessage={format:'JPEG・PNG・GIF・WebPの画像を選んでください。',decode:'画像を読み取れませんでした。壊れていないか確認してください。',dimensions:'画像の寸法が大きすぎます（長辺12000px・2400万画素まで）。',output:'画像を1MiB以下に変換できませんでした。単純な画像を選ぶか、小さくしてからお試しください。',body:'画像を送信できませんでした。もう一度お試しください。'};
+ const headerMessage={format:'JPEG・PNG・GIF・WebPの画像を選んでください。',decode:'画像を読み取れませんでした。壊れていないか確認してください。',dimensions:'画像の寸法が大きすぎます（約2000万画素まで）。縮小するか、画質を下げて撮り直した画像を選んでください。',output:'画像を1MiB以下に変換できませんでした。単純な画像を選ぶか、小さくしてからお試しください。',body:'画像を送信できませんでした。もう一度お試しください。'};
  async function headerRequest(id,method,body){
   const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};
   const headers={'X-CSRF-TOKEN':j.token};if(body)headers['Content-Type']='application/octet-stream';
