@@ -6,8 +6,15 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
 
 - 配る単位はDockerイメージ（`deploy/Dockerfile`。linux/amd64、非root `app`、`/data` が保存領域、内部ポートは8080）。設定は環境変数だけで、設定ファイルは要らない。
 - 設定例：[`deploy/examples/compose.direct-tls.yaml`](../../deploy/examples/compose.direct-tls.yaml)（直接TLS）、[`deploy/examples/compose.trusted-proxy.yaml`](../../deploy/examples/compose.trusted-proxy.yaml)（信頼プロキシ）。どちらも `<...>` を埋める例で、そのままでは起動しない。
-- 含まない（別の判断・作業）：イメージの配布先と公開範囲（現在のCDはghcr.ioへ公開する運用で、一般向けの配布レジストリは未決定）、自動更新の仕組み、PostgreSQL、実機での導入確認。
+- 含まない（別の判断・作業）：イメージの配布先と公開範囲（現在のCDはghcr.ioへ公開する運用で、配布先はGitHubのコンテナレジストリに決定。公開設定の状態は下の「イメージの取得先」）、自動更新の仕組み、PostgreSQL、実機での導入確認。
 - 現行の運用環境（sem-cd・NPM・固定ホスト）の手順は [INIT-STORAGE-DEPLOY](../auth/INIT-STORAGE-DEPLOY.ja.md) のままで、この文書は置き換えない。
+
+## イメージの取得先と版の選び方
+
+- 取得先は `ghcr.io/jp-raub/sem`（GitHubのコンテナレジストリ。QDI1で決定）。**公開パッケージであれば、ログインなしで `docker pull` できる**。対応は `linux/amd64` だけ。
+- タグは `sha-<コミット>-run-<番号>-<回>` の形だけで、`latest` や版番号のタグは無い。**版は、GitHubのリリースの `candidate.json` にある `image`（`ghcr.io/jp-raub/sem@sha256:…`）をdigestで固定して使う**（リリースは `sem-cd-<コミット>-…` の名前で、検証済みの候補ごとに作られる。プレリリース表示）。例のcomposeの `<digest>` はこの値で置き換える。
+- 版を上げるときは、`/data` と `/backup` を複製してからdigestを差し替える。**新しい版のmigrationを適用した後に古い版へ戻すと、migrationが一致せず起動を拒否される**ので、戻す場合は複製から戻す。
+- 更新の自動化（sem-cd）は、この配布構成には含まれない。
 
 ## 共通の設定
 
@@ -76,4 +83,4 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
 |ローカル（合成環境）|信頼プロキシ：平文HTTP＋`X-Forwarded-Proto: https` は、`SEM_AUTH_TRUSTED_PROXIES` に接続元（127.0.0.1/32）があるときだけ200。信頼なしだと400|実施|
 |静的検査|例のcomposeが、実在する環境変数名だけを使い、秘密値・特定ホスト名を含まない|`scripts/authentication-source-checks.py`|
 |実Docker（GitHub Actionsの使い捨て環境・合成データ・1回限り）|`deploy/Dockerfile` からビルドしたイメージで、直接TLS例（自己署名証明書）と信頼プロキシ例（同じネットワークからの `X-Forwarded-Proto`）を起動。直接TLSは health／version／トップが200・別Host 400。別volumeの `/backup` に自動バックアップが作られ（起動から約6分後）、停止して `restore-backup` の `--list`／`--check`／`--confirm` で戻し、再起動して health 200。信頼プロキシは平文400・転送HTTPS 200|実施（2026-12-24。最初の2回は、`/backup` が root 所有になる問題と、検証側の設定の誤りで失敗。前者はイメージ修正で解消）|
-|未実施|実プロキシ（Caddy・nginx等）、実証明書（ACME）、実ドメイン、ドメイン移転の再登録、初回設定のWeb経路・メール・パスキーの通し、一般向けレジストリからの取得、実機（NAS等）|未実施|
+|未実施|実プロキシ（Caddy・nginx等）、実証明書（ACME）、実ドメイン、ドメイン移転の再登録、初回設定のWeb経路・メール・パスキーの通し、ログインなしでの取得（公開設定後）、実機（NAS等）|未実施|
