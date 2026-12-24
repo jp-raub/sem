@@ -20,7 +20,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.goto(base+'/#/events/public');await page.waitForSelector('.hero');check(await page.locator('#edit-event').count()===0,'担当でないイベントには編集入口がない');
  await enter();check(await page.locator('.edit-bar').count()===1&&await page.locator('#commit-edit').isDisabled()&&await page.locator('#comment-only').isDisabled(),'採用編集bar・変更前は保存無効・編集中の投稿なし');await open();
  check(await page.locator('[name=Description]').inputValue()===real.description&&await page.locator('[name=DescriptionFormat]').inputValue()===real.descriptionFormat,'安全化済みHTMLを逆変換せず原文・形式を表示');check(await page.locator('[name=ScheduledDate]').inputValue()==='2031/01/02 13:00','保存済みUTCをJSTの入力値へ変換');
- check(await page.locator('#header-upload').isEnabled()&&await page.locator('#header-status').isVisible()&&await page.locator('#modal-submit').isEnabled(),'ヘッダー画像の選択は接続済み（選んだ時点で別に保存）・下書き反映は接続済み（保存は編集barの別操作）');
+ check(await page.locator('#header-upload').isEnabled()&&await page.locator('#header-status').isVisible()&&await page.locator('#modal-submit').isEnabled(),'ヘッダー画像の選択は接続済み（選んでも下書きで、保存は編集barの「変更を保存」）・下書き反映は接続済み（保存は編集barの別操作）');
  await reference.evaluate(()=>{localStorage.clear();sessionStorage.clear();});await reference.reload();await reference.waitForSelector('#login-form');
  await reference.evaluate(v=>{current='u1';db.users.find(u=>u.Id==='u1').IsAdmin=true;let e=db.events[0];e.Id='managed';e.Title=v.title;e.ScheduledDate='2031-01-02T13:00';e.OpensAt=null;e.Location=v.location;e.LocationUrl=v.locationUrl;e.Description=v.description;e.DescriptionFormat=v.descriptionFormat;e.AnnouncementMessage=v.announcementMessage;e.Icon=v.icon;e.Capacity=v.capacity;e.Theme={};db.events=[e];db.SiteTheme={};location.hash='#/events/managed';render();},real);await reference.waitForSelector('#edit-table');check(await reference.locator('.hero>#edit-table').count()===1&&await reference.locator('#edit-table').textContent()==='✎ 編集モードへ','固定mockの最終DOMも編集入口は概要（hero）');await reference.locator('#edit-table').click();await reference.locator('#overview').click();await reference.waitForSelector('.overview-layout');
  const captions=p=>p.evaluate(()=>['Title','OpensAt','ScheduledDate','Location','LocationUrl','EventIcon','Capacity','DescriptionFormat','Description','AnnouncementMessage','EventColor','EventMode'].map(name=>{const label=document.querySelector('[name="'+name+'"]')?.closest('label');return label?.querySelector('.compact-caption')?.childNodes[0]?.textContent.trim();}));check(JSON.stringify(await captions(page))===JSON.stringify(await captions(reference)),'最終ラッパー後の全12入力ラベルを一致させる');
@@ -37,30 +37,62 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  for(const close of['Escape','#cancel','#dialog-close','background']){if(close==='Escape')await page.keyboard.press('Escape');else if(close==='background')await page.mouse.click(2,2);else await page.locator(close).click();await page.waitForFunction(()=>!document.querySelector('#dialog').open&&document.activeElement?.id==='overview').catch(()=>{});check(!await page.locator('#dialog').evaluate(d=>d.open)&&await page.locator('#overview').evaluate(e=>document.activeElement===e),'閉じる各経路で入力破棄と起点復帰 '+close);await open();check(await page.locator('[name=Title]').inputValue()===real.title,'再表示は保存値を再読取 '+close);await page.locator('[name=Title]').fill('未送信の概要入力');}
  check(await page.evaluate(()=>!JSON.stringify({...localStorage,...sessionStorage}).includes('未送信の概要入力')),'入力を端末ストレージへ保存しない');await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('#dialog').open&&document.querySelector('#dialog-body').children.length===0);await page.locator('#cancel-edit').click();check(await page.locator('#overview,.edit-bar').count()===0&&await page.locator('#edit-event').evaluate(e=>document.activeElement===e),'全体取消で通常表示と起点へ復帰');
  await enter();await open();await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');await page.goto(base+'/#/events/managed');await page.waitForSelector('#edit-event');check(await page.locator('#overview').count()===0&&!await page.locator('#dialog').evaluate(d=>d.open),'遷移で入力と編集モードを破棄');await page.locator('#edit-event').click();
- const writesBefore=writes.length; // ヘッダー画像：選んだ時点で保存・削除する（概要の保存とは独立）。合成の小さなPNG（1x1）を使い、結果は画面とサーバーの両方で確かめる。
+ const writesBefore=writes.length; // ヘッダー画像：選ぶ・削除するは下書き。参加者に見える画像が変わるのは編集barの「変更を保存」のときだけ。合成の小さなPNG（1x1）を使い、結果は画面とサーバーの両方で確かめる。
  const png1=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
  const headerUrl=base+'/api/ui/events/managed/header';
+ const reenter=async()=>{await page.locator('#edit-event').click();await page.waitForSelector('#overview');}; // 再読込せず入り直す（IP共通の読取上限を使いすぎない）
+ const hdStatus=()=>page.locator('#header-status').textContent(),hdWrites=()=>writes.filter(w=>/\/header$/.test(w)).length;
+ const dirty=()=>page.locator('#dirty-label').textContent(),closeModal=async()=>{await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('#dialog').open);};
  check((await context.request.get(headerUrl)).status()===404,'（前提）画像はまだ無い');
  await open(); // 直前の検査で編集modeに入っている
- check(await page.locator('#header-upload').isEnabled()&&await page.locator('#remove-image').isDisabled(),'画像が無いときは選択できて削除は無効');
- await page.locator('#header-upload').setInputFiles({name:'x.png',mimeType:'image/png',buffer:png1});
- await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('ヘッダー画像を保存しました'));
- await page.waitForSelector('#image-preview img.header-image');
- check((await context.request.get(headerUrl)).status()===200&&await page.locator('#remove-image').isEnabled()&&await page.locator('#modal-submit').isEnabled(),'選ぶとすぐ保存され、プレビューと削除が有効になる');
+ check(await page.locator('#header-upload').isEnabled()&&await page.locator('#remove-image').isDisabled()&&await page.locator('#revert-image').isDisabled(),'画像が無いときは選択できて、削除と下書き取消は無効');
  await page.locator('#header-upload').setInputFiles({name:'x.txt',mimeType:'text/plain',buffer:Buffer.from('これは画像ではありません。')});
  await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('JPEG・PNG・GIF・WebPの画像を選んでください'));
- check((await context.request.get(headerUrl)).status()===200,'画像でないファイルは拒否され、保存済みの画像は変わらない');
- // 2400万画素（6000x4000）の写真相当：ブラウザーが送信前に縮小するので、サーバーの拒否にならず保存される。
- const bigB64=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=6000;c.height=4000;const g=c.getContext('2d');const gr=g.createLinearGradient(0,0,6000,4000);gr.addColorStop(0,'#2a6');gr.addColorStop(1,'#26a');g.fillStyle=gr;g.fillRect(0,0,6000,4000);const b=await new Promise(r=>c.toBlob(r,'image/png'));const u=new Uint8Array(await b.arrayBuffer());let t='';for(let i=0;i<u.length;i+=32768)t+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(t);});
- await page.locator('#header-upload').setInputFiles({name:'big.png',mimeType:'image/png',buffer:Buffer.from(bigB64,'base64')});
- await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('ヘッダー画像を保存しました'));
+ check(await page.locator('#image-preview img').count()===0&&await page.locator('#revert-image').isDisabled(),'画像でないファイルは先に拒否され、下書きにならない');
+ await page.locator('#header-upload').setInputFiles({name:'x.png',mimeType:'image/png',buffer:png1});
+ await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('まだ保存されていません'));
  await page.waitForSelector('#image-preview img.header-image');
- const bigSize=await page.evaluate(async()=>{const i=document.querySelector('#image-preview img.header-image');await i.decode();return[i.naturalWidth,i.naturalHeight];});
- check(bigSize[0]===1600&&bigSize[1]===1067,'2400万画素の画像は、ブラウザーで縮小して送られ、サーバーで1600x1067になる '+bigSize);
+ check((await context.request.get(headerUrl)).status()===404&&hdWrites()===0&&(await page.locator('#image-preview img').getAttribute('src')).startsWith('data:')&&await page.locator('#revert-image').isEnabled()&&await page.locator('#remove-image').isEnabled(),'選んだだけでは保存されず（サーバーに画像なし・書込み0）、データURLの下書きプレビューが出る');
+ await closeModal();
+ check((await dirty()).includes('ヘッダー画像に未保存の変更があります')&&await page.locator('#commit-edit').isEnabled()&&hdWrites()===0,'画像だけの変更でも、未保存表示が出て「変更を保存」が押せる');
+ await page.locator('#cancel-edit').click();await page.waitForSelector('#edit-event');
+ check((await context.request.get(headerUrl)).status()===404&&hdWrites()===0,'編集を破棄すると画像の下書きも消え、サーバーへは何も送られない');
+ await reenter();await open();
+ check(await page.locator('#image-preview img').count()===0&&await page.locator('#revert-image').isDisabled(),'編集を入り直すと画像の下書きは残っていない');
+ await page.locator('#header-upload').setInputFiles({name:'x.png',mimeType:'image/png',buffer:png1});
+ await page.waitForSelector('#image-preview img.header-image');await page.locator('#revert-image').click();
+ check(await page.locator('#image-preview img').count()===0&&await page.locator('#revert-image').isDisabled(),'「画像の下書きを取り消す」で選択前に戻る');
+ await page.locator('#header-upload').setInputFiles({name:'x.png',mimeType:'image/png',buffer:png1});await page.waitForSelector('#image-preview img.header-image');await closeModal();
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(()=>document.querySelector('#edit-status')?.textContent.includes('ヘッダー画像を保存しました'));
+ check((await context.request.get(headerUrl)).status()===200&&hdWrites()===1&&(await dirty()).includes('変更はありません')&&await page.locator('#commit-edit').isDisabled(),'「変更を保存」で初めて保存され、未保存表示が消える');
+ await open();
+ check((await page.locator('#image-preview img').getAttribute('src')).includes('/header')&&await page.locator('#remove-image').isEnabled(),'保存後は保存済みの画像（サーバーの画像）が表示される');
  await page.locator('#remove-image').click();
- await page.waitForFunction(()=>document.querySelector('#header-status')?.textContent.includes('ヘッダー画像を削除しました'));
- check((await context.request.get(headerUrl)).status()===404&&await page.locator('#image-preview img').count()===0&&await page.locator('#remove-image').isDisabled(),'削除するとサーバーの画像が消え、プレビューと削除が無効になる');
- await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('#dialog').open);writes.length=writesBefore; // この区画の書込みは、上の画像操作だけ（以降の「書込み0」の確認へ含めない）
+ check((await hdStatus()).includes('まだ削除されていません')&&(await context.request.get(headerUrl)).status()===200&&await page.locator('#image-preview img').count()===0&&await page.locator('#remove-image').isDisabled(),'削除も下書き（サーバーの画像は残る）');
+ await closeModal();
+ check((await dirty()).includes('ヘッダー画像に未保存の変更があります')&&await page.locator('#commit-edit').isEnabled(),'画像の削除だけでも「変更を保存」が押せる');
+ await page.locator('#cancel-edit').click();await page.waitForSelector('#edit-event');
+ check((await context.request.get(headerUrl)).status()===200&&hdWrites()===1,'削除の下書きを破棄すると元の画像のまま');
+ await reenter();await open();await page.locator('#remove-image').click();await closeModal();await page.locator('#commit-edit').click();
+ await page.waitForFunction(()=>document.querySelector('#edit-status')?.textContent.includes('ヘッダー画像を削除しました'));
+ check((await context.request.get(headerUrl)).status()===404&&hdWrites()===2,'「変更を保存」で初めて削除される');
+ // 2400万画素（6000x4000）の写真相当：ブラウザーが下書きにする前に縮小するので、サーバーの拒否にならず保存される。
+ const bigB64=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=6000;c.height=4000;const g=c.getContext('2d');const gr=g.createLinearGradient(0,0,6000,4000);gr.addColorStop(0,'#2a6');gr.addColorStop(1,'#26a');g.fillStyle=gr;g.fillRect(0,0,6000,4000);const b=await new Promise(r=>c.toBlob(r,'image/png'));const u=new Uint8Array(await b.arrayBuffer());let t='';for(let i=0;i<u.length;i+=32768)t+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(t);});
+ await open();
+ await page.locator('#header-upload').setInputFiles({name:'big.png',mimeType:'image/png',buffer:Buffer.from(bigB64,'base64')});
+ await page.waitForSelector('#image-preview img.header-image');
+ const draftSize=await page.evaluate(async()=>{const i=document.querySelector('#image-preview img.header-image');await i.decode();return[i.naturalWidth,i.naturalHeight];});
+ check(draftSize[0]===2400&&draftSize[1]===1600&&hdWrites()===2,'2400万画素の画像は、ブラウザーで長辺2400pxへ縮小した下書きになる（まだ送らない） '+draftSize);
+ await closeModal();await page.locator('#commit-edit').click();
+ await page.waitForFunction(()=>document.querySelector('#edit-status')?.textContent.includes('ヘッダー画像を保存しました'));
+ const saved=await(await context.request.get(headerUrl)).body();
+ check(hdWrites()===3&&saved.readUInt32BE(16)===1600&&saved.readUInt32BE(20)===1067,'保存時にサーバーが1600x1067へ変換する '+saved.readUInt32BE(16)+'x'+saved.readUInt32BE(20));
+ await open();await page.locator('#remove-image').click();await closeModal();await page.locator('#commit-edit').click();
+ await page.waitForFunction(()=>document.querySelector('#edit-status')?.textContent.includes('ヘッダー画像を削除しました'));
+ check((await context.request.get(headerUrl)).status()===404,'後片付け：画像を削除');
+ await page.waitForTimeout(61000); // 明示の窓待ち：この区画の読取（約35回）を後続のログイン検査のIP共通の読取窓（180回/分）へ持ち越さない（CIで後続のログイン直後の外観読取が429になった）
+ writes.length=writesBefore; // この区画の書込みは、上の画像操作だけ（以降の「書込み0」の確認へ含めない）
  let held,arrive;const arrival=new Promise(r=>arrive=r);await page.route('**/api/ui/events/managed/overview/editor',r=>{held=r;arrive();});await page.locator('#overview').click();await arrival;await page.keyboard.press('Escape');await held.fulfill({status:200,contentType:'application/json',body:serialized}).catch(()=>{});await page.waitForTimeout(100);check(!await page.locator('#dialog').evaluate(d=>d.open)&&await page.locator('.overview-layout').count()===0,'閉鎖後の遅延原文を再表示しない');await page.unroute('**/api/ui/events/managed/overview/editor');
  for(const response of[{status:404,body:''},{status:503,body:''},{status:200,contentType:'application/json',body:JSON.stringify({...real,actorId:'other'})},{status:200,contentType:'application/json',body:JSON.stringify({...real,eventId:'other'})},{status:200,contentType:'application/json',body:JSON.stringify({...real,tokenHash:'PRIVATE'})}]){await page.route('**/api/ui/events/managed/overview/editor',r=>r.fulfill(response));await enter();await page.locator('#overview').click();await page.waitForSelector('#dialog-body [role=alert]');check(await page.locator('.overview-layout,#overview,.edit-bar').count()===0&&await page.locator('#modal-submit').isDisabled(),'失敗・対象相違・余分な秘密DTOで古い管理入力なし');await page.keyboard.press('Escape');await page.unroute('**/api/ui/events/managed/overview/editor');}
  await enter();await page.route('**/api/ui/events/managed/overview/editor',r=>r.fulfill({status:401,body:''}));await page.locator('#overview').click();await page.waitForSelector('#login-form');check(!await page.locator('#dialog').evaluate(d=>d.open)&&await page.locator('.overview-layout,.edit-bar').count()===0,'失効で管理入力・本人表示を消す');await page.unroute('**/api/ui/events/managed/overview/editor');await page.locator('#passkey-unavailable').click();check(await page.locator('#modal-submit').isEnabled(),'概要の失効後も次の通常ヘルプの閉じるボタンを無効に残さない');await page.locator('#modal-submit').click();check(!await page.locator('#dialog').evaluate(d=>d.open),'次の通常ヘルプもボタンで閉じられる');

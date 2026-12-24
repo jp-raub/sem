@@ -152,7 +152,7 @@ node scripts/ui-inventory-browser.cjs
 
 ## イベントのヘッダー画像の保存・削除（保留の再開）
 
-[ヘッダー画像の接続](EVENT-HEADER-IMAGE-CONNECTION.ja.md)。概要編集モーダルの画像欄を、`PUT／DELETE /api/ui/events/{id}/header`（入力10MiB・長辺1600px以下・1MiB以下のPNGへ縮小・メタデータ除去・権限優先・監査）へ接続する。画像は概要の保存とは独立で、選んだ時点で保存する。新しいmigrationは無い。実機・実写真・人の受入は未確認。
+[ヘッダー画像の接続](EVENT-HEADER-IMAGE-CONNECTION.ja.md)。概要編集モーダルの画像欄を、`PUT／DELETE /api/ui/events/{id}/header`（入力10MiB・長辺1600px以下・1MiB以下のPNGへ縮小・メタデータ除去・権限優先・監査）へ接続する。選ぶ・削除するは下書きで、編集モードの「変更を保存」で確定する（概要とは別の通信）。新しいmigrationは無い。実機・実写真・人の受入は未確認。
 
 ## 担当管理者によるフェーズ管理（WP10 PR①：サーバーAPI、PR②：UI接続）
 
