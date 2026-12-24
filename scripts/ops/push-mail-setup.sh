@@ -3,7 +3,9 @@
 # 値（秘密鍵・パスワード・ホスト・宛先）は画面にもログにも出さない。出すのは OK/NG の固定語と、公開鍵だけ。
 #
 #   vapid <保存先ディレクトリ>   VAPID鍵を作る（秘密鍵は0600。既にあれば何もしない）。公開鍵と、配置先へ入れる2行を出す
-#   check                         SEM_PUSH_* の環境変数を読み、形・鍵の一致を確かめる（メールは画面で設定するため対象外）
+#   check                         このシェルの SEM_PUSH_* の環境変数を読み、形・鍵の一致を確かめる（メールは画面で設定するため対象外）
+#   live                          NASで動いているSEMのコンテナの設定を docker inspect で読み取り、Pushの3項目が設定されているかを確かめる
+#                                 （export 不要・読み取りだけ・値は表示しない。docker が使える権限で：sudo bash -s -- live）
 #
 # 使い方（リポジトリを取らずに1回だけ実行する場合）:
 #   curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | bash -s -- vapid "$HOME/sem-secrets"
@@ -64,7 +66,12 @@ check_file_private() { # $1=名前 $2=パス
 check_push() {
   echo "== Push（VAPID） =="
   local pub="${SEM_PUSH_VAPID_PUBLIC_KEY:-}" priv="${SEM_PUSH_VAPID_PRIVATE_KEY_FILE:-}" sub="${SEM_PUSH_VAPID_SUBJECT:-}"
-  if [ -z "$pub$priv$sub" ]; then bad "3つとも未設定です（Pushは何も送りません）"; return; fi
+  if [ -z "$pub$priv$sub" ]; then
+    bad "このシェルでは3つとも未設定です（Pushは何も送りません）"
+    echo "    ※これは、いま実行しているシェルの環境変数が空という意味です。NASで動いているSEMの設定は読んでいません。"
+    echo "    ※動いているSEMの設定を確かめるには、export せずに次を実行します: ... | sudo bash -s -- live"
+    return
+  fi
   [ -n "$pub" ] && [ -n "$priv" ] && [ -n "$sub" ] || { bad "3つのうち一部だけの設定です（起動を拒否されます）"; return; }
   [[ "$pub" =~ ^[A-Za-z0-9_-]{87}$ ]] && ok "公開鍵: 形は87文字のbase64url" || bad "公開鍵: 87文字のbase64urlではありません"
   [[ "$sub" =~ ^(mailto:[^[:space:]]+@[^[:space:]]+|https://[^[:space:]]+)$ ]] && ok "subject: 形は正しい" || bad "subject: mailto:… か https://… ではありません"
@@ -75,6 +82,46 @@ check_push() {
   fi
 }
 
+# 動いているSEMコンテナの Config.Env を読む（docker inspect だけ。exec・変更なし）。値は出さず、設定あり／なしと形の判定だけを出す。
+cmd_live() {
+  need "${CHECK_DOCKER:-docker}"
+  local docker="${CHECK_DOCKER:-docker}" id found=() env
+  while read -r id; do
+    [ -n "$id" ] || continue
+    [ "$("$docker" inspect -f '{{index .Config.Labels "org.opencontainers.image.source"}}' "$id" 2>/dev/null)" = "https://github.com/jp-raub/sem" ] && found+=("$id")
+  done < <("$docker" ps -q 2>/dev/null)
+  if [ "${#found[@]}" != 1 ]; then
+    bad "稼働中のSEMコンテナを1つに特定できません（${#found[@]}件）。docker が使える権限（sudo）で実行してください"
+    exit 2
+  fi
+  env="$("$docker" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${found[0]}" 2>/dev/null)"
+  getv() { printf '%s\n' "$env" | grep -m1 "^$1=" | cut -d= -f2-; }
+  echo "== 動いているSEMのPush（VAPID）設定（値は表示しません） =="
+  local pub priv sub
+  pub="$(getv SEM_PUSH_VAPID_PUBLIC_KEY)"; priv="$(getv SEM_PUSH_VAPID_PRIVATE_KEY_FILE)"; sub="$(getv SEM_PUSH_VAPID_SUBJECT)"
+  [ -n "$pub" ] && ok "SEM_PUSH_VAPID_PUBLIC_KEY: 設定あり" || bad "SEM_PUSH_VAPID_PUBLIC_KEY: 未設定"
+  [ -n "$priv" ] && ok "SEM_PUSH_VAPID_PRIVATE_KEY_FILE: 設定あり" || bad "SEM_PUSH_VAPID_PRIVATE_KEY_FILE: 未設定"
+  [ -n "$sub" ] && ok "SEM_PUSH_VAPID_SUBJECT: 設定あり" || bad "SEM_PUSH_VAPID_SUBJECT: 未設定"
+  if [ -n "$pub$priv$sub" ] && { [ -z "$pub" ] || [ -z "$priv" ] || [ -z "$sub" ]; }; then bad "3つのうち一部だけの設定です（起動を拒否されます）"; fi
+  if [ -n "$pub" ]; then [[ "$pub" =~ ^[A-Za-z0-9_-]{87}$ ]] && ok "公開鍵: 形は87文字のbase64url" || bad "公開鍵: 87文字のbase64urlではありません"; fi
+  if [ -n "$sub" ]; then [[ "$sub" =~ ^(mailto:[^[:space:]]+@[^[:space:]]+|https://[^[:space:]]+)$ ]] && ok "subject: 形は正しい" || bad "subject: mailto:… か https://… ではありません"; fi
+  if [ -n "$priv" ]; then
+    # 秘密鍵ファイルのコンテナ内のパスを、マウント元（ホスト側）へ対応づけて、読めれば公開鍵との一致を見る。
+    local host="" dest src
+    while IFS='|' read -r dest src; do
+      [ -n "$dest" ] || continue
+      case "$priv" in "$dest"/*) host="$src${priv#"$dest"}" ;; "$dest") host="$src" ;; esac
+    done < <("$docker" inspect -f '{{range .Mounts}}{{.Destination}}|{{.Source}}{{println}}{{end}}' "${found[0]}" 2>/dev/null)
+    if [ -z "$host" ]; then echo "INFO 秘密鍵ファイルは、ホストからマウントされた場所にありません（コンテナ内の鍵ファイルは、ここでは確かめません）"
+    elif [ ! -r "$host" ]; then echo "INFO 秘密鍵ファイルを、このユーザーでは読めません（sudo で実行すると、公開鍵との一致まで確かめます）"
+    else
+      case "$(mode_of "$host")" in 600|400) ok "秘密鍵ファイル: 権限は所有者のみ" ;; *) bad "秘密鍵ファイル: 権限が広すぎます" ;; esac
+      [ "$(pub_from_private "$host")" = "$pub" ] && ok "公開鍵と秘密鍵が一致" || bad "公開鍵と秘密鍵が一致しません（送信時にNotConfiguredになります）"
+    fi
+  fi
+  echo "（この確認は設定の有無と形です。実際に端末へ届くかは、アプリの画面のテスト通知で確かめます）"
+}
+
 check_mail() {
   echo "== メール（SMTP） =="
   echo "SKIP メールの送信設定は管理画面（DBの有効設定）で行います。環境変数 SEM_MAIL_* は読まれないため、この検査の対象外です"
@@ -83,5 +130,6 @@ check_mail() {
 case "${1:-}" in
   vapid) shift; cmd_vapid "$@" ;;
   check) need openssl; check_push; check_mail; echo; [ $ng -eq 0 ] && echo "結果: すべてOK（送信そのものは未確認）" || echo "結果: NGがあります"; exit $ng ;;
-  *) echo "使い方: $0 vapid <ディレクトリ> | check" >&2; exit 2 ;;
+  live) need openssl; cmd_live; echo; [ $ng -eq 0 ] && echo "結果: すべてOK（送信そのものは未確認）" || echo "結果: NGがあります"; exit $ng ;;
+  *) echo "使い方: $0 vapid <ディレクトリ> | check | live" >&2; exit 2 ;;
 esac
