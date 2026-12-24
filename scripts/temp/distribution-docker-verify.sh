@@ -18,6 +18,7 @@ chmod 644 "$work"/certs/*
 
 mk() { # 例のimageと公開ホスト名だけを置き換える（それ以外は例のまま）
   sed -e 's#ghcr.io/jp-raub/sem@sha256:<digest>#sem-dist:test#' -e 's#https://<公開ホスト名>#https://localhost:18443#' -e 's#"443:8443"#"127.0.0.1:18443:8443"#' \
+    -e 's#^\(\s*\)SEM_APPLICATION_MODE: authenticated#&\n\1SEM_SETUP_WEB: disabled#' \
     "$root/deploy/examples/compose.$1.yaml" > "$work/$2.yaml"
 }
 mk direct-tls dvdirect; mk trusted-proxy dvproxy

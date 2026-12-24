@@ -19,3 +19,4 @@ jobs:
           persist-credentials: false
       - run: set -o pipefail; bash scripts/temp/distribution-docker-verify.sh 2>&1 | tail -n 120
 # 2回目：443の割当失敗を避けてホスト側18443を使い、/backup の所有者修正を含む
+# 3回目：検証用に初期設定のWeb経路を無効化（管理者を作らないため）
