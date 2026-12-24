@@ -139,7 +139,7 @@
   if (uncertain) area.append(el('button', { id: 'mt-retry', type: 'button', class: 'compact', text: '同じ操作をもう一度送る', onclick: retry }));
   paintLocks();
  }
- // 確認（保存・既定へ戻す・破棄）。画面の入力を消さない、ページ内の確認欄。
+ // 確認（保存・既定へ戻す・破棄）。画面の入力を消さない、モーダルのポップアップ（Escは「やめる」と同じ）。
  function ask(message, okLabel, run, back) {
   askState = { message, okLabel, run, back };
   const box = q('#mt-confirm');
@@ -150,13 +150,14 @@
     el('button', { id: 'mt-confirm-cancel', type: 'button', text: 'やめる', onclick: () => closeAsk(true) })));
   box.hidden = false;
   box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-labelledby', 'mt-confirm-text');
+  if (!box.open) box.showModal();
   paintLocks();
   q('#mt-confirm-cancel').focus();
  }
  function closeAsk(restore) {
   const s = askState; askState = null;
   const box = q('#mt-confirm');
-  if (box) { box.hidden = true; box.replaceChildren(); box.removeAttribute('role'); }
+  if (box) { if (box.open) box.close(); box.hidden = true; box.replaceChildren(); box.removeAttribute('role'); }
   paintLocks();
   if (restore && s?.back) s.back()?.focus();
  }
@@ -487,7 +488,7 @@
     el('h1', { id: 'mt-heading', text: 'メール文面' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
     el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' }),
-    el('div', { id: 'mt-confirm', class: 'notice', hidden: true })),
+    el('dialog', { id: 'mt-confirm', class: 'mt-confirm-dialog', hidden: true, style: 'background:var(--paper)', oncancel: e => { e.preventDefault(); closeAsk(true); } })),
    el('section', { class: 'panel' }, el('h2', { text: '編集できる文面の一覧' }), el('div', { id: 'mt-list', 'data-state': 'loading' }),
     el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } }))),
    el('section', { class: 'panel', id: 'mt-editor-panel' }, el('h2', { text: '文面の編集' }), el('div', { id: 'mt-editor', 'data-state': 'none' })),
