@@ -1,0 +1,20 @@
+# 目的：配布向けの設定例（deploy/examples の2種）を実Dockerで起動し、直接TLS・信頼プロキシ・別volumeのバックアップ作成と復元を、合成データだけで一度確かめる。
+# 終了条件：結果を報告したらこのworkflowとscripts/temp/distribution-docker-verify.shを削除する（mainへは入れない。必須チェックにも加えない）。
+# 所有者：配布準備のスレッド（りょうすけ）。
+name: temp / 配布構成のDocker検証
+on:
+  push:
+    branches: [claude/project-thread-2d3qe5]
+    paths: [.github/workflows/temp-distribution-docker.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: set -o pipefail; bash scripts/temp/distribution-docker-verify.sh 2>&1 | tail -n 120
