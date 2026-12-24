@@ -26,6 +26,18 @@ NASなどで**すでに動いているSEM**のPush設定（公開鍵・秘密鍵
 curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | sudo bash -s -- live
 ```
 
+`live`が「注意 秘密鍵ファイル: 権限が広すぎます」と出したときは、送信はできますが安全面の注意です。権限を安全に狭める1行を用意している（確認だけ→変更の順。コンテナの実行ユーザーが読めなくなるときは変更せず、変更後に読めなければ元の権限へ戻す）。
+
+```bash
+# 確認だけ（変更しない）
+curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | sudo bash -s -- key-perms
+```
+
+```bash
+# 変更（確認で問題がなかったときだけ）
+curl -fsSL https://raw.githubusercontent.com/jp-raub/sem/main/scripts/ops/push-mail-setup.sh | sudo bash -s -- key-perms --apply
+```
+
 手元のシェルへ環境変数を入れて、形・鍵の一致を確かめたいとき（このシェルの環境変数を読む。動いているSEMの設定は読まない。3つとも空だと「このシェルでは3つとも未設定」と出る）：
 
 ```bash

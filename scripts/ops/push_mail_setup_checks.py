@@ -9,7 +9,7 @@ PUB = 'B' + 'a' * 86          # 87文字のbase64url（偽の値。出力に出�
 SUBJECT = 'mailto:ops@example.invalid'
 
 
-def run(args, env_lines, containers=1, mounts=''):
+def run(args, env_lines, containers=1, mounts='', keyfile=None, cuid=None, fail_at_600=False, acl=False):
     with tempfile.TemporaryDirectory() as d:
         log = Path(d) / 'docker.log'
         p = Path(d) / 'docker'
@@ -21,6 +21,10 @@ def run(args, env_lines, containers=1, mounts=''):
               *"org.opencontainers.image.source"*) echo https://github.com/jp-raub/sem ;;
               *"range .Config.Env"*) {envs} ;;
               *"range .Mounts"*) {mounts or 'true'} ;;
+              *".Image"*) echo sha256:fake ;;
+              *".Config.User"*) echo 1654 ;;
+              run*"id -u"*) echo {cuid if cuid is not None else os.getuid()}; echo 1654 ;;
+              run*"test -r"*) {'[ "$(stat -c %a ' + keyfile + ')" != 600 ]' if (fail_at_600 and keyfile) else 'true'} ;;
             esac
         '''))
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
@@ -57,6 +61,43 @@ check(code == 2 and '特定できません' in out, 'live: コンテナが特定
 
 code, out, _ = run(['check'], [])
 check(code == 1 and 'このシェルでは3つとも未設定' in out and 'live' in out and 'NASで動いているSEMの設定は読んでいません' in out, 'check: シェルの環境変数が空だと、実機の設定ではない旨と live を案内する')
+
+def keyenv(d):
+    return full[:1] + [f'SEM_PUSH_VAPID_PRIVATE_KEY_FILE=/keys/vapid-private.pem'] + full[2:], f'echo "/keys|{d}"'
+
+with tempfile.TemporaryDirectory() as kd:
+    key = Path(kd) / 'vapid-private.pem'
+    key.write_text('x'); key.chmod(0o644)
+    envs, mounts = keyenv(kd)
+    # live の鍵一致の確認用に、本物の鍵を別に作る（偽の値ではなく openssl で生成。出力の公開鍵だけを使う）
+    with tempfile.TemporaryDirectory() as rd:
+        gen = subprocess.run(['bash', str(SCRIPT), 'vapid', rd + '/k'], capture_output=True, text=True).stdout
+        real_pub = [l.split('=', 1)[1] for l in gen.splitlines() if l.startswith('SEM_PUSH_VAPID_PUBLIC_KEY=')][0]
+        real = Path(rd) / 'k' / 'vapid-private.pem'
+        livekey = Path(kd) / 'live'; livekey.mkdir(); (livekey / 'vapid-private.pem').write_bytes(real.read_bytes()); (livekey / 'vapid-private.pem').chmod(0o644)
+    live_env = [f'SEM_PUSH_VAPID_PUBLIC_KEY={real_pub}'] + envs[1:]
+    # live：権限が広いのは「注意」。送信に必要な設定はOKなので終了コード0。NGと区別する
+    code, out, _ = run(['live'], live_env, mounts=f'echo "/keys|{livekey}"')
+    check(code == 0 and '注意 秘密鍵ファイル: 権限が広すぎます' in out and 'NG  秘密鍵' not in out and '安全面の注意が1件' in out, 'live: 権限が広いのは「注意」で、NGにしない（終了コード0）')
+    # key-perms 確認だけ：変更しない
+    code, out, log = run(['key-perms'], envs, mounts=mounts, keyfile=str(key))
+    check(code == 0 and '変更していません' in out and oct(key.stat().st_mode & 0o777) == '0o644', 'key-perms: 確認だけでは変更しない')
+    check(str(key) not in out and kd not in out and 'vapid-private' not in out, 'key-perms: パスを出さない')
+    check(' exec ' not in log and ' rm ' not in log.replace('run --rm', ''), 'key-perms: docker exec を使わない')
+    # --apply：600へ。読めることを確かめる
+    code, out, _ = run(['key-perms', '--apply'], envs, mounts=mounts, keyfile=str(key))
+    check(code == 0 and oct(key.stat().st_mode & 0o777) == '0o600' and '変更後も読めます' in out, 'key-perms --apply: 600へ狭める')
+    # 変更不要
+    code, out, _ = run(['key-perms', '--apply'], envs, mounts=mounts, keyfile=str(key))
+    check(code == 0 and '変更は不要' in out, 'key-perms: すでに600なら変更しない')
+    # 変更後に読めなくなる（偽）：元の権限へ戻す
+    key.chmod(0o640)
+    code, out, _ = run(['key-perms', '--apply'], envs, mounts=mounts, keyfile=str(key), fail_at_600=True)
+    check(code == 1 and oct(key.stat().st_mode & 0o777) == '0o640' and '元の権限 640 へ戻しました' in out, 'key-perms --apply: 読めなくなったら元の権限へ戻す')
+    # 所有者がコンテナの実行ユーザーと違う：変更しない
+    key.chmod(0o644)
+    code, out, _ = run(['key-perms', '--apply'], envs, mounts=mounts, keyfile=str(key), cuid=os.getuid() + 1)
+    check(code == 3 and oct(key.stat().st_mode & 0o777) == '0o644' and '変更しません' in out, 'key-perms: 所有者が違えば変更しない')
 
 if failures:
     raise SystemExit(f'{len(failures)} 件失敗')
