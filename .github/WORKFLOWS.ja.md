@@ -13,7 +13,7 @@ workflowは「いつ起動するか」で分ける。ファイル名は `<区分
 | mainの統合検証が成功した後（連鎖） | CD | `CD / 検証済みイメージの公開` | `cd-image.yml` | 統合検証完了後の候補判定とイメージ公開。対象PRではCD契約・イメージを検証する。 |
 | イメージ公開が成功した後（連鎖・手動） | CD | `CD / 公開版の通知・稼働確認` | `cd-observe.yml` | 正式候補の公開完了後、DXPへ認証付き通知を送り、公開URLの稼働版・readinessを待機・照合する。手動実行時は照合のみ。現在のmainの統合・公開が未完了または非成功で候補がまだ無い場合は `deferred`（失敗にせず通知もしない。固定語 `INTEGRATION_PENDING`／`INTEGRATION_NOT_SUCCESSFUL`／`PUBLICATION_PENDING`）とし、次の公開周期が観測する。公開版が候補の版で起動し、`/health/ready` が人の作業待ち（`migration-held`／`migration-failed`／`migration-applying`／`setup-pending`／`setup-applying`）を3回連続で返す場合は `human-wait`（成功扱いにせず、警告注釈を出して終了コード0）。`migration-refused`／`setup-failed` は失敗のまま。 |
 | 人の操作（コメント・issue） | 運用 | `運用 / Claudeへの作業依頼` | `ops-claude.yml` | コメント等での明示的な `@claude` 指示に応じて起動する。 |
-| 人の操作（ラベル付け） | 運用 | `運用 / ClaudeによるPRレビュー` | `ops-claude-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。 |
+| 人の操作（ラベル付け） | 運用 | `運用 / ClaudeによるPRレビュー` | `ops-claude-review.yml` | PRに `ai-review` ラベルが付いた場合の任意レビュー。認証はSecret `CLAUDE_CODE_OAUTH_TOKEN`（値は文書・ログへ出さない）。実行が約2秒・費用0で異常終了するときは、トークンの無効・期限切れを先に疑い、`claude setup-token` で再発行して更新する（2026-12-26に更新後、実行の成功を確認）。マージ済みのPRへの再実行はコメントを付けない。 |
 
 各機能の実装検証の多くは共通CIの変更範囲に応じたジョブ・stepに入っている。workflowが存在することと、すべてのPRで全stepが実行されたことは別である。実行条件と結果は各workflowの定義とActionsの実行結果で確認する。
 
