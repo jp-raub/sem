@@ -114,7 +114,7 @@ public static class ManualNotificationRules
 /// 冪等性（migrationなし）：<c>Audits.Id = "mnt:" + H(操作者|イベント|requestId) + ":" + H(要求の正規形)</c>、操作Id＝<c>"mno:" + H(同上)</c>。同じ requestId・同じ内容の再送は保存済みの結果を返し（再作成しない）、内容違いは409 requestId。
 /// 監査 <c>ManualNotificationSent</c> は種別とイベントIDだけ（件名・本文・宛先は書かない）。メール・宛先個人情報は応答・ログへ出さない。Push配信の受付は <see cref="ManualPushPlanner"/> に任せる（同じトランザクション。Activation がOFF、または Push指定が Off なら何も作らない。<c>PushState</c> は <c>Pending</c> のまま）。Push指定（pushMode）と強制の理由（forceReason）は操作行へ保存し、監査には種別とイベントIDだけを書く（理由は入れない）。強制送信は1管理者あたり24時間に3回まで（<see cref="ForceLimit"/>）。
 /// </summary>
-public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvider clock)
+public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvider clock, IPushSender? pushSender = null)
 {
     public const string SentAction = "ManualNotificationSent", NotificationKind = "ManualNotification";
     public const int HistoryMax = 50;
@@ -287,8 +287,8 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
             db.Set<ManualNotificationRecipient>().Add(new ManualNotificationRecipient { Id = InboxNotifications.Id(NotificationKind, operationId, userId), OperationId = operationId, EventId = eventId, UserId = userId });
         if (await db.SaveChangesAsync(ct) != recipients.Length) throw new Abort(new(ManualNotificationStatus.Failed));
         db.ChangeTracker.Clear();
-        // ---- Push配信の受付（WP25 PR⑤）：Activation が ON のときだけ、同じトランザクション内で Admission・Preparation・Delivery を作る（OFFなら何も作らない）。
-        await ManualPushPlanner.AdmitAsync(db, operationId, recipients, input.PushMode, now, ct);
+        // ---- Push配信の受付（WP25 PR⑤）：サービス全体のPush配信が有効（VAPID設定あり）のときだけ、同じトランザクション内で Admission・Preparation・Delivery を作る（無効なら何も作らない）。
+        await ManualPushPlanner.AdmitAsync(db, operationId, recipients, input.PushMode, PushAvailability.IsConfigured(pushSender), now, ct);
         // ---- メール配信の受付（T58 PR-3）：mail が true のときだけ、同じトランザクション内で Admission と宛先ごとの配信行を作る（応答には出さない）。
         await ManualMailPlanner.AdmitAsync(db, operationId, recipients, input.Mail, now, ct);
         var admitted = (await ManualPushPlanner.AdmittedAsync(db, [operationId], ct)).Contains(operationId);

@@ -14,6 +14,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sem.Web.Runtime.PushDelivery;
 using Microsoft.Extensions.Logging;
 using Sem.Authentication;
 using Sem.Web.Core;
@@ -60,6 +62,8 @@ sealed class Harness : IAsyncDisposable
     public readonly FakeClock Clock = new();
     public readonly CaptureLogs Logs = new();
     public string CertHash = "";
+    /// <summary>サービス全体のPush配信が有効か（VAPID設定あり）。既定は無効（送信器は <see cref="DisabledPushSender"/>）。true にすると以降の任意通知はPushを受け付ける。</summary>
+    public bool PushConfigured;
     public string DbPath => Path.Combine(Dir, "event-admin.db");
 
     public static async Task<Harness> StartAsync(Action<EventAdminOptions>? options = null, bool productReadLimit = false, Action<IServiceCollection>? services = null)
@@ -87,8 +91,9 @@ sealed class Harness : IAsyncDisposable
             System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 1_000_000, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         services?.Invoke(builder.Services);
+        builder.Services.TryAddScoped<IPushSender>(_ => h.PushConfigured ? new AcceptingPushSender() : new DisabledPushSender());
         builder.Services.AddSemProfileEdit(); // 製品と同じ登録経路（イベント作成もここから登録される）
-        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; o.PartPresetSaveUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; o.QuestionSaveUserPermitLimit = 100000; o.AnswerListUserPermitLimit = 100000;o.ProfileQuestionSaveUserPermitLimit = 100000; o.AdminAssignUserPermitLimit = 100000; o.AdminCandidateUserPermitLimit = 100000; o.ProxySearchUserPermitLimit = 100000; o.ProxySubjectUserPermitLimit = 100000; o.TimetableImportUserPermitLimit = 100000; o.AdminRoleUserPermitLimit = 100000; o.SiteSettingsUserPermitLimit = 100000; o.MailTemplateSaveUserPermitLimit = 100000; o.ThemeSaveUserPermitLimit = 100000; o.InvitationRequestUserPermitLimit = 100000; o.InvitationDecisionUserPermitLimit = 100000; o.InvitationDirectUserPermitLimit = 100000; o.InvitationRevokeUserPermitLimit = 100000; o.InvitationLinkUserPermitLimit = 100000; o.ManualPushActivationUserPermitLimit = 100000; o.BackupScheduleUserPermitLimit = 100000; o.BackupManualUserPermitLimit = 100000; o.EventSnapshotReadUserPermitLimit = 100000; o.EventSnapshotManualUserPermitLimit = 100000; o.EventRollbackPreviewUserPermitLimit = 100000; o.EventRollbackReauthUserPermitLimit = 100000; o.EventRollbackRunUserPermitLimit = 100000; options?.Invoke(o); });
+        builder.Services.Configure<EventAdminOptions>(o => { o.IpPermitLimit = 100000; o.CreateUserPermitLimit = 100000; o.EditorUserPermitLimit = 100000; o.OverviewSaveUserPermitLimit = 100000; o.PhaseSaveUserPermitLimit = 100000; o.PartPresetSaveUserPermitLimit = 100000; o.TimetableSaveUserPermitLimit = 100000; o.QuestionSaveUserPermitLimit = 100000; o.AnswerListUserPermitLimit = 100000;o.ProfileQuestionSaveUserPermitLimit = 100000; o.AdminAssignUserPermitLimit = 100000; o.AdminCandidateUserPermitLimit = 100000; o.ProxySearchUserPermitLimit = 100000; o.ProxySubjectUserPermitLimit = 100000; o.TimetableImportUserPermitLimit = 100000; o.AdminRoleUserPermitLimit = 100000; o.SiteSettingsUserPermitLimit = 100000; o.MailTemplateSaveUserPermitLimit = 100000; o.ThemeSaveUserPermitLimit = 100000; o.InvitationRequestUserPermitLimit = 100000; o.InvitationDecisionUserPermitLimit = 100000; o.InvitationDirectUserPermitLimit = 100000; o.InvitationRevokeUserPermitLimit = 100000; o.InvitationLinkUserPermitLimit = 100000; o.PushServiceReadUserPermitLimit = 100000; o.BackupScheduleUserPermitLimit = 100000; o.BackupManualUserPermitLimit = 100000; o.EventSnapshotReadUserPermitLimit = 100000; o.EventSnapshotManualUserPermitLimit = 100000; o.EventRollbackPreviewUserPermitLimit = 100000; o.EventRollbackReauthUserPermitLimit = 100000; o.EventRollbackRunUserPermitLimit = 100000; options?.Invoke(o); });
         h.App = builder.Build();
         using (var scope = h.App.Services.CreateScope())
             await SqliteStorageInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
@@ -217,4 +222,10 @@ sealed class Client
     }
     public Task<Resp> Post(string path, object body) => Send(HttpMethod.Post, path, JsonSerializer.Serialize(body));
     public Task<Resp> Get(string path) => Send(HttpMethod.Get, path, sendOrigin: false, csrfHeader: false);
+}
+
+/// <summary>VAPID設定がある状態を表す偽の送信器（実Pushサービスへは接続しない。この検査ホストにはワーカーが無く、送信は呼ばれない）。</summary>
+sealed class AcceptingPushSender : IPushSender
+{
+    public Task<PushSendResult> SendAsync(PushTarget target, CancellationToken cancellationToken) => Task.FromResult(new PushSendResult(PushSendOutcome.Accepted));
 }

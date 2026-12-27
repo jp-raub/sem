@@ -35,20 +35,20 @@ public static class ManualPushPlanner
         (await db.Set<ManualNotificationPushAdmission>().AsNoTracking().Where(a => operationIds.Contains(a.OperationId)).Select(a => a.OperationId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
 
     /// <param name="pushMode">"Off" なら何も作らない（Admission も作らない）。"Forced" は受付時のオプトアウトを無視する（強制した管理者の権限は呼び出し側が保存Tx内で確認済み）。</param>
-    internal static async Task AdmitAsync(ApplicationDbContext db, string operationId, string[] recipients, string pushMode, long now, CancellationToken ct)
+    /// <param name="pushAvailable">サービス全体のPush配信が有効か（VAPID設定が揃い送信器が有効。<see cref="PushAvailability.IsConfigured"/>）。無効なら Admission も作らない（受信箱だけ）。</param>
+    internal static async Task AdmitAsync(ApplicationDbContext db, string operationId, string[] recipients, string pushMode, bool pushAvailable, long now, CancellationToken ct)
     {
-        if (pushMode == ManualNotificationRules.ModeOff) return;
+        if (pushMode == ManualNotificationRules.ModeOff || !pushAvailable) return;
         var forced = pushMode == ManualNotificationRules.ModeForced;
-        var activation = await db.Set<ManualNotificationPushActivation>().AsNoTracking().SingleOrDefaultAsync(a => a.Id == 1, ct);
-        if (activation is not { Enabled: true }) return;
-        db.Set<ManualNotificationPushAdmission>().Add(new ManualNotificationPushAdmission { OperationId = operationId, Epoch = activation.Epoch, AcceptedAt = now, ExpiresAt = now + AdmissionSeconds });
+        // Epoch は旧・全体スイッチの世代。スイッチ廃止後は参照しない固定値（列は NOT NULL かつ >0 の制約があるため 1 を入れる。migrationは足さない）。
+        db.Set<ManualNotificationPushAdmission>().Add(new ManualNotificationPushAdmission { OperationId = operationId, Epoch = 1, AcceptedAt = now, ExpiresAt = now + AdmissionSeconds });
         if (await db.SaveChangesAsync(ct) != 1) throw new InvalidOperationException("admission");
         db.ChangeTracker.Clear();
         await PrepareAsync(db, operationId, recipients, forced, now, ct);
     }
 
     /// <summary>
-    /// ロールバック後の参加登録変更の知らせ（T57 PR⑤）専用のPush受付。<b>全体スイッチ（Activation）・Epoch・Admission を見ない</b>（Q26=B：全体スイッチがOFFでも送る）。オプトアウトも無視する（強制）。
+    /// ロールバック後の参加登録変更の知らせ（T57 PR⑤）専用のPush受付。<b>Admission を作らず見ない</b>（Q26=B：任意通知の受付の可否に関わらず送る）。オプトアウトも無視する（強制）。
     /// 任意通知（<see cref="AdmitAsync"/>）の既存の規則は変えない：この入口は <c>mrb:</c> で始まる操作Id（<see cref="EventRollbackNotice.OperationPrefix"/>）だけに使う。
     /// 端末が無い・通知許可が無い人へは送れない（Preparation の結果が NoDevice）。VAPID未設定は送信器の側で未設定として扱われ、期限で Expired になる（成功に見せない）。
     /// </summary>

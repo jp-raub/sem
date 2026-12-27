@@ -68,7 +68,7 @@ static class ContentChecks
     static async Task ManualAsync()
     {
         await using var e = await Env.StartAsync();
-        var a = await e.SeedAttendee("a"); await e.ActivationOn();
+        var a = await e.SeedAttendee("a");
         var (p, au) = await ProtectKeys(e, a.DeviceId);
         var (seen, arrays) = Capture(e, p, au);
         await e.Send("合成の通知", body: "合成の本文SECRET");
@@ -95,7 +95,7 @@ static class ContentChecks
     static async Task UndecryptableAsync()
     {
         await using var e = await Env.StartAsync();
-        var a = await e.SeedAttendee("a"); await e.ActivationOn(); // 端末行の鍵は "x"／"y"（保護されていない値）＝復号できない
+        var a = await e.SeedAttendee("a"); // 端末行の鍵は "x"／"y"（保護されていない値）＝復号できない
         var (seen, _) = Capture(e, [], []);
         await e.Send();
         await e.NewWorker().RunOnceAsync(CancellationToken.None);

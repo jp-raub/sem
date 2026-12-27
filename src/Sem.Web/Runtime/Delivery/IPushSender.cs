@@ -67,3 +67,9 @@ public sealed class DisabledPushSender : IPushSender
     public Task<PushSendResult> SendAsync(PushTarget target, CancellationToken cancellationToken) =>
         Task.FromResult(new PushSendResult(PushSendOutcome.NotConfigured));
 }
+
+/// <summary>サービス全体のPush配信が有効か。スイッチは無く、VAPID設定が揃い送信器が有効（<see cref="DisabledPushSender"/> でない）かどうかだけで決まる。送信器の登録が無い（demo）ときは無効。</summary>
+public static class PushAvailability
+{
+    public static bool IsConfigured(IPushSender? sender) => sender is not null and not DisabledPushSender;
+}

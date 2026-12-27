@@ -65,13 +65,13 @@ static class ManualPushModeChecks
         await h.Db(d => d.Database.ExecuteSqlRawAsync("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", optedOut.Id));
         var (cm, _) = await h.Login(manager); var (ca, _) = await h.Login(admin); var (cg, _) = await h.Login(general);
 
-        // ---- 全体スイッチがOFF（行なし）：どの指定でも受信箱へは届き、Push受付は作らない ---------------------------------------------------
-        var offSwitch = await cm.Post(Url(E1), Body("スイッチOFF", mode: "on"));
-        Check(offSwitch.Code == 200 && !offSwitch.Json().GetProperty("pushAdmitted").GetBoolean() && offSwitch.Json().GetProperty("pushMode").GetString() == "on" && await h.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync()) == 0, "全体スイッチOFFでは on でも Admission を作らない（pushAdmitted=false）");
-        var offForced = await ca.Post(Url(E1), Body("スイッチOFFで強制", mode: "force", reason: "スイッチOFFの確認"));
+        // ---- Push配信が無効（VAPID未設定）：どの指定でも受信箱へは届き、Push受付は作らない ---------------------------------------------------
+        var offSwitch = await cm.Post(Url(E1), Body("VAPID未設定", mode: "on"));
+        Check(offSwitch.Code == 200 && !offSwitch.Json().GetProperty("pushAdmitted").GetBoolean() && offSwitch.Json().GetProperty("pushMode").GetString() == "on" && await h.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync()) == 0, "Push配信が無効（VAPID未設定）では on でも Admission を作らない（pushAdmitted=false）");
+        var offForced = await ca.Post(Url(E1), Body("VAPID未設定で強制", mode: "force", reason: "VAPID未設定の確認"));
         Check(offForced.Code == 200 && !offForced.Json().GetProperty("pushAdmitted").GetBoolean() && await h.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync()) == 0 && await h.Db(d => d.Messages.CountAsync()) == 6,
-            "全体スイッチOFFでは force でも Push は受け付けない（受信箱へは届く）。強制は優先順位の最上位ではない");
-        await h.Db(async d => { d.Set<ManualNotificationPushActivation>().Add(new ManualNotificationPushActivation { Id = 1, Enabled = true, Epoch = 1 }); await d.SaveChangesAsync(); });
+            "Push配信が無効（VAPID未設定）では force でも Push は受け付けない（受信箱へは届く）。強制は優先順位の最上位ではない");
+        h.PushConfigured = true; // VAPID設定あり（以降はPushを受け付ける）
 
         // ---- pushMode 省略＝on（旧3項目の本文）。オプトアウトは尊重される ------------------------------------------------------------------
         h.Clock.Advance(TimeSpan.FromSeconds(1));
@@ -176,7 +176,7 @@ static class ManualPushModeChecks
         var items = history.Json().GetProperty("notifications").EnumerateArray().ToList();
         string Mode(string title) => items.First(i => i.GetProperty("title").GetString() == title).GetProperty("pushMode").GetString()!;
         bool Admitted(string title) => items.First(i => i.GetProperty("title").GetString() == title).GetProperty("pushAdmitted").GetBoolean();
-        Check(history.Code == 200 && Mode("強制") == "force" && Admitted("強制") && Mode("オフ") == "off" && !Admitted("オフ") && Mode("省略") == "on" && Admitted("省略") && Mode("スイッチOFF") == "on" && !Admitted("スイッチOFF") && Mode("スイッチOFFで強制") == "force" && !Admitted("スイッチOFFで強制"),
+        Check(history.Code == 200 && Mode("強制") == "force" && Admitted("強制") && Mode("オフ") == "off" && !Admitted("オフ") && Mode("省略") == "on" && Admitted("省略") && Mode("VAPID未設定") == "on" && !Admitted("VAPID未設定") && Mode("VAPID未設定で強制") == "force" && !Admitted("VAPID未設定で強制"),
             "履歴に pushMode（off／on／force）と pushAdmitted が出る。実際：" + history.Body[..Math.Min(400, history.Body.Length)]);
         Check(!history.Body.Contains("SENTINEL") && !history.Body.Contains("forceReason") && !history.Body.Contains("緊急の変更連絡"), "履歴へ強制の理由を出さない");
         Check(await h.Db(d => d.Set<ManualNotificationOperation>().CountAsync(o => o.PushMode == "Forced" && o.ForceReason == null)) == 0 && await h.Db(d => d.Set<ManualNotificationOperation>().CountAsync(o => o.PushMode != "Forced" && o.ForceReason != null)) == 0, "保存の不変条件：Forced ⇒ 理由あり、それ以外 ⇒ 理由なし");

@@ -94,9 +94,9 @@ async Task Notify()
 {
     await ManualNotificationChecks.RunAsync();
     await ManualPushModeChecks.RunAsync(); // 通知ごとのPush指定・強制送信（pushMode／forceReason）
+    await PushServiceStatusChecks.RunAsync(); // サービス全体のPush配信の状態（読取専用。VAPIDの有無で決まる）
     await ManualNotificationMailChecks.RunAsync(); // 任意通知のメール送付の受付（T58 PR-3。mail・冪等・Admission・配信行・書く表の限定・巻き戻し）
     await EventPushRuleChecks.RunAsync();
-    await ManualPushActivationChecks.RunAsync();
 await DeliveryFailureChecks.RunAsync(); // 送信失敗の読取（読み取りだけ・移行なし）
     await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
     await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章・PR5）
