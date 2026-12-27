@@ -14,6 +14,10 @@ if (args.Length == 1 && args[0] == "--audit") {
     await AuditChecks.RunAsync(h); await AuditChecks.RunLimitAsync(h); // イベント監査ログ（T56。反復用）
     Console.WriteLine($"イベント監査ログAPI {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）"); return;
 }
+if (args.Length == 1 && args[0] == "--service-restore") {
+    await ServiceRestoreChecks.RunAsync(); // サービス全体の復旧の予約API（反復用）
+    Console.WriteLine($"サービス全体の復旧API {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
+}
 if (args.Length == 1 && args[0] == "--backup-list") {
     await BackupListChecks.RunAsync(); // 保管一覧の読取だけ（反復用）
     Console.WriteLine($"保管一覧 {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
@@ -102,6 +106,7 @@ await DeliveryFailureChecks.RunAsync(); // 送信失敗の読取（読み取り�
     await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
     await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章・PR5）
     await BackupListChecks.RunAsync(); // 保管一覧の読取（設計書8.2）
+    await ServiceRestoreChecks.RunAsync(); // サービス全体の復旧の予約API（全体管理者・再認証・予約1件・取り消し）
     await EventRollbackChecks.RunAsync(); // ロールバックの実行（T57 PR③c。直前の退避・1トランザクションの置き換え・冪等・巻き戻し・Q30の拒否）
 }
 if (part is "all" or "core") await Core();

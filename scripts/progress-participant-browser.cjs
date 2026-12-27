@@ -222,6 +222,9 @@ async function body({ page, context, reference, base, check, database, errors, r
   await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click();
   while (routed === before) await sleep(20);
   await page.waitForFunction(() => { const n = document.querySelector('.participant-progress'); return !!n && !document.querySelector('#retry-progress'); });
+  // タブを選ぶと、まず前回の応答の表示が描かれ、そのあとに今回の応答の表示へ置き換わる。前者を読まないよう、今回の応答の予定時刻（time の datetime）が出るまで待つ（遅いCIで古い表示を読み、健康表示などが外れた）。
+  const sv = fixed + skew, expectedTarget = o.current === undefined ? sv + 600000 : o.current && o.current.target;
+  if (expectedTarget != null) await page.waitForFunction(t => document.querySelector('.participant-progress .phase-deadline time')?.getAttribute('datetime') === t, new Date(expectedTarget).toISOString());
   await sleep(120);
   return cur();
  };

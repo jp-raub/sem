@@ -22,7 +22,10 @@ public sealed record RestoreListItem(string Name, string Kind, string CreatedAtU
 /// <summary>復元コマンドの結果。値は固定語・名前・件数だけで、パス・例外本文を持たない。</summary>
 public sealed record RestoreResult(RestoreOutcome Outcome, string? Reason = null, string? Stage = null, bool RollbackComplete = true,
     IReadOnlyList<RestoreListItem>? Items = null, int Unverified = 0, string? Name = null, string? Kind = null, string? PreRestore = null,
-    int Migrations = 0, int Files = 0, string? SnapshotId = null, int Users = 0, int Suppressed = 0, bool CleanupIncomplete = false, string? Work = null);
+    int Migrations = 0, int Files = 0, string? SnapshotId = null, int Users = 0, int Suppressed = 0, bool CleanupIncomplete = false, string? Work = null, int Erased = 0);
+
+/// <summary>Web画面の「復旧の予約」から呼ぶときの由来。<see cref="RequestedBy"/>は予約した全体管理者の利用者ID（復元後の監査 <c>BackupRestored</c> の詳細へ書く）。運用者コマンドは渡さない。</summary>
+public sealed record RestoreOrigin(string RequestedBy);
 
 /// <summary>
 /// 復元 第1段階（設計書10.3・10.4。<c>--host-operator restore-backup --list|--check|--confirm</c>）。アプリ停止中に実行する前提で、
@@ -180,7 +183,7 @@ public static class BackupRestorer
     // ---- --confirm -------------------------------------------------------------------------------------------
 
     /// <summary>復元の全手順（10.3）。確定前の失敗は退避から巻き戻して <see cref="RestoreOutcome.Failed"/>、確定後の後片付けだけの失敗は <see cref="RestoreOutcome.Partial"/>。</summary>
-    public static async Task<RestoreResult> ConfirmAsync(ProductSettings product, BackupSettings backup, string name, RestoreBackupHooks? hooks = null, TimeProvider? clock = null, CancellationToken ct = default)
+    public static async Task<RestoreResult> ConfirmAsync(ProductSettings product, BackupSettings backup, string name, RestoreBackupHooks? hooks = null, TimeProvider? clock = null, CancellationToken ct = default, RestoreOrigin? origin = null)
     {
         clock ??= TimeProvider.System;
         var reason = Precheck(product, backup, hooks, out var root);
@@ -211,11 +214,11 @@ public static class BackupRestorer
         try { backupLock = BackupRunner.TryLock(root); } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
         if (backupLock is null) { lease.Dispose(); return Reject("busy"); }
 
-        return await RunConfirmedAsync(product, backup, inspection, root, data, hooks, clock, lease, backupLock, ct);
+        return await RunConfirmedAsync(product, backup, inspection, root, data, hooks, clock, lease, backupLock, ct, origin);
     }
 
     static async Task<RestoreResult> RunConfirmedAsync(ProductSettings product, BackupSettings backup, Inspection source, string root, string data,
-        RestoreBackupHooks? hooks, TimeProvider clock, StorageLease lease, FileStream backupLock, CancellationToken ct)
+        RestoreBackupHooks? hooks, TimeProvider clock, StorageLease lease, FileStream backupLock, CancellationToken ct, RestoreOrigin? origin)
     {
         var db = product.Database; var keysDir = product.Authentication.KeysDirectory;
         var work = Path.Combine(data, WorkPrefix + Guid.NewGuid().ToString("N"));
@@ -253,7 +256,7 @@ public static class BackupRestorer
 
             // 3. 作業コピー上の調整（10.3-5・6・7）。
             stage = "adjust";
-            var (users, suppressed) = Adjust(stagedDb, source.Name, preName!, clock.GetUtcNow());
+            var (users, suppressed, erased) = Adjust(stagedDb, source.Name, preName!, clock.GetUtcNow(), Path.Combine(root, preName!, "database.sqlite"), origin?.RequestedBy);
             SqliteConnection.ClearAllPools();
             using (var f = new FileStream(stagedDb, FileMode.Open, FileAccess.ReadWrite)) f.Flush(true);
             if (new[] { "-wal", "-shm", "-journal" }.Any(s => File.Exists(stagedDb + s))) throw new InvalidOperationException();
@@ -299,15 +302,17 @@ public static class BackupRestorer
             committed = true;
             var cleanupIncomplete = false;
             try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { cleanupIncomplete = true; }
-            RecordStatus(root, clock, cleanupIncomplete ? "partial" : "ok", source.Name, preName, null);
+            RecordStatus(root, clock, cleanupIncomplete ? "partial" : "ok", source.Name, preName, null, erased);
+            ClearBlock(root);
             return new(cleanupIncomplete ? RestoreOutcome.Partial : RestoreOutcome.Restored, Name: source.Name, PreRestore: preName, SnapshotId: snapshotId,
-                Users: users, Suppressed: suppressed, CleanupIncomplete: cleanupIncomplete, Work: cleanupIncomplete ? Path.GetFileName(work) : null);
+                Users: users, Suppressed: suppressed, CleanupIncomplete: cleanupIncomplete, Work: cleanupIncomplete ? Path.GetFileName(work) : null, Erased: erased);
         } catch (Exception) when (!committed) {
             // 確定前の失敗：退避から巻き戻す。leaseを手放していれば取り直す（取れなければ何も触らず、人の判断に委ねる）。
             SqliteConnection.ClearAllPools();
             var complete = false;
             try { held ??= StorageLease.Acquire(data); complete = Rollback(); } catch (Exception) { complete = false; }
             RecordStatus(root, clock, complete ? "rolled-back" : "rollback-failed", source.Name, preName, stage);
+            if (!complete) MarkBlocked(root);
             return new(RestoreOutcome.Failed, Stage: stage, RollbackComplete: complete, PreRestore: preName, Work: complete ? null : Path.GetFileName(work));
         } finally { held?.Dispose(); backupLock.Dispose(); }
 
@@ -326,10 +331,17 @@ public static class BackupRestorer
         }
     }
 
+    /// <summary>元へ戻せなかった復元の印（<c>restore-blocked</c>）。ある間は通常起動しない（壊れたか中途半端なDBへ利用者が書き込まないため）。運用者が復旧前の退避から戻すと外れる。</summary>
+    public const string BlockFileName = "restore-blocked";
+    public static bool Blocked(BackupSettings backup) => File.Exists(Path.Combine(backup.Directory, BlockFileName));
+    static void MarkBlocked(string root) { try { File.WriteAllText(Path.Combine(root, BlockFileName), "rollback-failed\n"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* 記録できなくても状態ファイルに rollback-failed は残る */ } }
+    static void ClearBlock(string root) { try { File.Delete(Path.Combine(root, BlockFileName)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* 次の起動で再び止まる側に倒す */ } }
+
     static Task Fault(RestoreBackupHooks? hooks, RestoreStage stage) => hooks?.Fault?.Invoke(stage) ?? Task.CompletedTask;
 
-    // 作業コピー上の調整。1つのトランザクションで、全利用者のSecurityStamp更新（既存ログインの失効）・未送信配信の抑止・監査 BackupRestored を行う。
-    internal static (int Users, int Suppressed) Adjust(string workDb, string sourceName, string preRestoreName, DateTimeOffset now)
+    // 作業コピー上の調整。1つのトランザクションで、全利用者のSecurityStamp更新（既存ログインの失効）・未送信配信の抑止・削除済みアカウントの再消去・監査 BackupRestored を行う。
+    // currentDb＝復元前の退避（pre-restore-*）のDB。バックアップより後に承認された削除を、戻った個人情報から再び消すために読む（読み取り専用）。渡さなければ再消去しない（検査用）。
+    internal static (int Users, int Suppressed, int Erased) Adjust(string workDb, string sourceName, string preRestoreName, DateTimeOffset now, string? currentDb = null, string? requestedBy = null)
     {
         using var c = new SqliteConnection(ProductStorage.ConnectionString(workDb)); c.Open();
         using var tx = c.BeginTransaction();
@@ -345,19 +357,69 @@ public static class BackupRestorer
             Run("UPDATE AdminNotificationDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // 管理者向け通知のメール・Push（復元後に古い通知を送らない）
             Run("UPDATE ManualNotificationMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T58 PR-1：任意通知のメール（復元後に古い任意通知を送らない）
             Run("UPDATE ManualNotificationPushDeliveries SET State='Suppressed', Claim=NULL, LeaseUntil=NULL WHERE State IN ('Pending','Claimed');");
+        var erased = currentDb is null ? 0 : ReapplyDeletions(c, tx, currentDb, now);
         Run("INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, 'BackupRestored', $entity, $at, $detail);", cmd => {
             cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());
             cmd.Parameters.AddWithValue("$actor", HostEmergencyRecovery.ActorId);
             cmd.Parameters.AddWithValue("$entity", sourceName);
             cmd.Parameters.AddWithValue("$at", now.ToUnixTimeSeconds());
-            cmd.Parameters.AddWithValue("$detail", "source=" + sourceName + " pre=" + preRestoreName);
+            cmd.Parameters.AddWithValue("$detail", "source=" + sourceName + " pre=" + preRestoreName + (requestedBy is null ? "" : " requestedBy=" + requestedBy) + (erased > 0 ? " erased=" + erased : ""));
         });
         tx.Commit();
-        return (users, suppressed);
+        return (users, suppressed, erased);
+    }
+
+    // 復元前の退避（今のDB）で削除済みの利用者のうち、バックアップに未削除のまま居る人を、作業コピー上で再び消去する（DeletedAccounts の印・承認済みの申請も戻す）。
+    // バックアップに居ない利用者（復元で存在しなくなる）は対象外。復旧キーのハッシュも引き継ぐので、本人が受け取った復旧キーは復元後も同じ人の履歴に使える。
+    static int ReapplyDeletions(SqliteConnection work, SqliteTransaction tx, string currentDb, DateTimeOffset now)
+    {
+        var live = new List<(string UserId, long DeletedAt, string Hash, string RequestId, long? RecoveredAt, string? RecoveredTo, long RequestCreatedAt, string? DecidedBy)>();
+        using (var current = new SqliteConnection(ProductStorage.ConnectionString(currentDb, SqliteOpenMode.ReadOnly)))
+        {
+            current.Open();
+            using var read = current.CreateCommand();
+            read.CommandText = "SELECT d.UserId, d.DeletedAt, d.RecoveryKeyHash, d.RequestId, d.RecoveredAt, d.RecoveredToUserId, r.CreatedAt, r.DecidedBy FROM DeletedAccounts d JOIN AccountDeletionRequests r ON r.Id = d.RequestId ORDER BY d.UserId";
+            using var rows = read.ExecuteReader();
+            while (rows.Read())
+                live.Add((rows.GetString(0), rows.GetInt64(1), rows.GetString(2), rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.IsDBNull(5) ? null : rows.GetString(5), rows.GetInt64(6), rows.IsDBNull(7) ? null : rows.GetString(7)));
+        }
+        SqliteConnection.ClearAllPools();
+        long? Scalar(string sql, params (string, object)[] ps)
+        {
+            using var cmd = work.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = sql;
+            foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v);
+            var o = cmd.ExecuteScalar(); return o is null or DBNull ? null : Convert.ToInt64(o, CultureInfo.InvariantCulture);
+        }
+        void Exec(string sql, params (string, object?)[] ps)
+        {
+            using var cmd = work.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = sql;
+            foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
+        }
+        var count = 0;
+        foreach (var d in live)
+        {
+            if (Scalar("SELECT 1 FROM AspNetUsers WHERE Id=@id", ("@id", d.UserId)) is null) continue;          // 復元で存在しなくなる利用者
+            if (Scalar("SELECT 1 FROM DeletedAccounts WHERE UserId=@id", ("@id", d.UserId)) is not null) continue; // バックアップの時点で削除済み
+            var decidedBy = d.DecidedBy is not null && Scalar("SELECT 1 FROM AspNetUsers WHERE Id=@id", ("@id", d.DecidedBy)) is not null ? d.DecidedBy : null;
+            var recoveredTo = d.RecoveredTo is not null && Scalar("SELECT 1 FROM AspNetUsers WHERE Id=@id", ("@id", d.RecoveredTo)) is not null ? d.RecoveredTo : null;
+            // この利用者の確認待ちの申請は、承認済みの1件へ置き換える（理由は空へ消去）。
+            Exec("UPDATE AccountDeletionRequests SET Status='Cancelled', Reason='', DecidedAt=@now WHERE UserId=@id AND Status='Pending' AND Id<>@rid", ("@now", now.ToUnixTimeSeconds()), ("@id", d.UserId), ("@rid", d.RequestId));
+            if (Scalar("SELECT 1 FROM AccountDeletionRequests WHERE Id=@rid", ("@rid", d.RequestId)) is null)
+                Exec("INSERT INTO AccountDeletionRequests (Id, UserId, Reason, Status, CreatedAt, DecidedAt, DecidedBy) VALUES (@rid, @id, '', 'Approved', @c, @at, @by)",
+                    ("@rid", d.RequestId), ("@id", d.UserId), ("@c", d.RequestCreatedAt), ("@at", d.DeletedAt), ("@by", decidedBy));
+            else
+                Exec("UPDATE AccountDeletionRequests SET Status='Approved', Reason='', DecidedAt=@at, DecidedBy=@by WHERE Id=@rid", ("@at", d.DeletedAt), ("@by", decidedBy), ("@rid", d.RequestId));
+            Exec("INSERT INTO DeletedAccounts (UserId, DeletedAt, RecoveryKeyHash, RequestId, RecoveredAt, RecoveredToUserId) VALUES (@id, @at, @h, @rid, @ra, @rt)",
+                ("@id", d.UserId), ("@at", d.DeletedAt), ("@h", d.Hash), ("@rid", d.RequestId), ("@ra", recoveredTo is null ? null : d.RecoveredAt), ("@rt", recoveredTo));
+            AccountErasure.Apply(work, tx, d.UserId);
+            count++;
+        }
+        return count;
     }
 
     // DBの外の結果記録（DBを戻すとDB内の記録も戻るため。設計10.3-7）。backup.lock保持中に、既存の項目を残して lastRestore だけを置き換える。失敗しても本体の結果は変えない。
-    static void RecordStatus(string root, TimeProvider clock, string result, string source, string? preRestore, string? stage)
+    public static void RecordStatus(string root, TimeProvider clock, string result, string source, string? preRestore, string? stage, int erased = 0)
     {
         try {
             var path = Path.Combine(root, BackupRunner.StatusFileName);
@@ -371,6 +433,7 @@ public static class BackupRestorer
                 ["at"] = clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 ["scheduleRestoredFromBackup"] = true
             };
+            if (erased > 0) node["lastRestore"]!["erasedAccounts"] = erased;
             var temp = path + ".tmp";
             File.Delete(temp);
             using (var output = SnapshotParts.CreateNew(temp)) { output.Write(System.Text.Encoding.UTF8.GetBytes(node.ToJsonString())); output.Flush(true); }

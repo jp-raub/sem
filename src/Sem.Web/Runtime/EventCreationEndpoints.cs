@@ -203,6 +203,8 @@ public static class EventCreationEndpoints
         services.AddScoped<BackupManualStore>();
         services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<BackupListService>();
+        services.AddScoped<ServiceRestoreService>(); // サービス全体の復旧（予約まで。適用は次の起動時）
+        services.TryAddSingleton<IServiceRestoreShutdown, HostServiceRestoreShutdown>(); // 予約の後にアプリを止める（検査は別実装を先に登録する）
         services.AddSingleton<MailTemplateReauthLock>(); // リンクつき認証メールの文面の保存の再認証の失敗ロック（メモリ上・有界。T30 ⑤ 段階B-2）
         services.AddSingleton<EventRollbackReauthLock>(); // ロールバックの再認証の失敗ロック（メモリ上・有界。T57 PR③a）
         services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
@@ -258,6 +260,7 @@ public static class EventCreationEndpoints
         // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupManual();
         app.MapSemBackupList(); // 保管一覧の読取（GETだけ。画面は別PR）
+        app.MapSemServiceRestore(); // サービス全体の復旧の予約（全体管理者だけ。適用は次の起動時）
         app.MapSemEventSnapshots(); // イベント単位のスナップショットの一覧・手動取得・ロールバックのプレビュー（T57 PR②。実行は別PR）
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemThemes();

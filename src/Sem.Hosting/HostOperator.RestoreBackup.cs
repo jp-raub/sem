@@ -59,6 +59,7 @@ public static partial class HostOperator
                         output.WriteLine($"SEM_HOST_OPERATOR_OK {command} mode=confirm result=restored name={r.Name} preRestore={r.PreRestore} snapshot={r.SnapshotId} sessions=revoked users={r.Users} deliveries=suppressed count={r.Suppressed}");
                         // バックアップ以降の変更は消えている。戻ってしまう安全情報と時刻設定を、復元後の確認事項として必ず示す。
                         output.WriteLine($"SEM_HOST_OPERATOR_NOTICE {command} reverted=revoked-sessions,permissions,passkeys,invitations,backup-schedule next=review");
+                        if (r.Erased > 0) output.WriteLine($"SEM_HOST_OPERATOR_NOTICE {command} deleted-accounts=reapplied count={r.Erased}");
                         return 0;
                 }
             }

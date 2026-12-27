@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
 using Sem.Authentication.Mail;
+using Sem.Hosting;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
@@ -29,20 +30,8 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
     public const int ReasonMin = 3, ReasonMax = 500, ListMax = 100;
     public const string KeyPurpose = "account-recovery-key:";
 
-    /// <summary>本人の行を消す表と列（順序は外部キーの依存順。先に子を消す）。個人情報・秘密値・本人の設定・本文を含む表。</summary>
-    public static readonly (string Table, string Column)[] Erased =
-    [
-        ("EmailChangeMails", "UserId"), ("EmailChangeRateStates", "UserId"), ("EmailChangeOperations", "UserId"),
-        ("PasskeyRecoveryMails", "UserId"), ("PasskeyRecoveryRateStates", "UserId"), ("PasskeyRecoveryAdminChallenges", "TargetUserId"),
-        ("PasskeyDeletionProofs", "UserId"), ("PasskeyAdditions", "UserId"), ("RevokedAuthSessions", "UserId"),
-        ("UserProfiles", "UserId"), ("ProfileAnswers", "UserId"), ("ProfileQrCredentials", "UserId"), ("ProfileImages", "UserId"),
-        ("PushDevices", "UserId"), ("UserNotificationPreferences", "UserId"), ("UserEventNotificationDefaults", "UserId"), ("EventNotificationSettings", "UserId"),
-        ("UserThemePreferences", "UserId"), ("PartStartPreferences", "UserId"), ("UserLastLogins", "UserId"),
-        ("EventQuestionAnswers", "UserId"), ("EventComments", "UserId"), ("EventParticipantQrs", "UserId"), ("EventAdmins", "UserId"),
-        ("Messages", "UserId"), ("Deliveries", "UserId"), ("EmailTickets", "UserId"), ("InvitationRequests", "UserId"),
-        ("BusinessNotifications", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
-        ("AdminNotificationDeliveries", "UserId"), ("AdminNotificationPreferences", "UserId"),
-    ];
+    /// <summary>本人の行を消す表と列。定義は復旧での再消去と共有する（<see cref="AccountErasure.Erased"/>）。</summary>
+    public static readonly (string Table, string Column)[] Erased = AccountErasure.Erased;
 
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     static string Iso(long seconds) => DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("O");
@@ -217,24 +206,13 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
         catch (Exception e) when (e is DbUpdateException or SqliteException) { return AccountDeletionStatus.Failed; }
     }
 
-    // 表名・列名は上の定数配列（コード内の固定値）だけで、利用者の入力は含まない。値はパラメーター。
+    // 消去のSQLは Sem.Hosting の AccountErasure と共有する（表名・列名は固定の定数だけで、利用者の入力は含まない。値はパラメーター）。
 #pragma warning disable EF1002, EF1003
     async Task EraseAsync(string userId, CancellationToken ct)
     {
-        foreach (var (table, column) in Erased)
-            await db.Database.ExecuteSqlRawAsync("DELETE FROM \"" + table + "\" WHERE \"" + column + "\" = @id", [new SqliteParameter("@id", userId)], ct);
-        // 認証の保存（パスキー・外部ログイン・ロール・クレーム・トークン）は、行の削除で本人のログイン手段をすべて失わせる。
-        foreach (var table in new[] { "AspNetUserPasskeys", "AspNetUserLogins", "AspNetUserClaims", "AspNetUserTokens", "AspNetUserRoles" })
-            await db.Database.ExecuteSqlRawAsync("DELETE FROM \"" + table + "\" WHERE \"UserId\" = @id", [new SqliteParameter("@id", userId)], ct);
-        // 利用者の行は履歴の参照先として残し、表示名以外を消去する。ログイン名は一意制約のため利用者IDから作る。
-        var placeholder = "deleted:" + userId;
-        await db.Database.ExecuteSqlRawAsync(
-            "UPDATE \"AspNetUsers\" SET \"Email\"=NULL,\"NormalizedEmail\"=NULL,\"EmailConfirmed\"=0,\"UserName\"=@u,\"NormalizedUserName\"=@n,\"PasswordHash\"=NULL," +
-            "\"SecurityStamp\"=@stamp,\"ConcurrencyStamp\"=@stamp,\"PhoneNumber\"=NULL,\"PhoneNumberConfirmed\"=0,\"TwoFactorEnabled\"=0,\"LockoutEnd\"=NULL,\"LockoutEnabled\"=0,\"AccessFailedCount\"=0," +
-            "\"Enabled\"=0,\"IsAdmin\"=0,\"Bootstrap\"=0,\"InvitationId\"=NULL WHERE \"Id\"=@id",
-            [new SqliteParameter("@u", placeholder), new SqliteParameter("@n", placeholder.ToUpperInvariant()), new SqliteParameter("@stamp", Guid.NewGuid().ToString("N")), new SqliteParameter("@id", userId)], ct);
+        foreach (var statement in AccountErasure.Statements(userId))
+            await db.Database.ExecuteSqlRawAsync(statement.Sql, statement.Parameters.Select(p => (object)new SqliteParameter(p.Name, p.Value)).ToArray(), ct);
     }
-
 #pragma warning restore EF1002, EF1003
 
     async Task<bool> SendKeyAsync(string recipient, string requestId, string key, string displayName, CancellationToken ct)
