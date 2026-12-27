@@ -163,6 +163,7 @@ public sealed class InvitationRequestService(ApplicationDbContext db, TimeProvid
         // ---- 受信箱通知：全体管理者（本人を除く）へ。固定文言のみ（理由・人数・メール・トークンは含めない）。同じトランザクション。
         var admins = await db.Users.AsNoTracking().Where(u => u.IsAdmin && u.Enabled && u.EmailConfirmed && u.Id != s.UserId).Select(u => u.Id).ToListAsync(ct);
         await InboxNotifications.AddAsync(db, NotificationKind, id, admins, NotificationTitle, NotificationBody, now, ct);
+        await AdminNotificationPlanner.AdmitAsync(db, NotificationKind, id, admins, now, ct); // 管理者が選んだ受け取り方法（メール・Push）。受信箱は上で常に届く
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, ViewOf(id, StatusPending, input.Count, input.Days, now));
     }

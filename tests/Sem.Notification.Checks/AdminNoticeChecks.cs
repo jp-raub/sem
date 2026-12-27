@@ -1,0 +1,226 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Sem.Authentication;
+using Sem.Authentication.Mail;
+using Sem.Web.Core;
+using Sem.Web.Data;
+using Sem.Web.Runtime;
+using Sem.Web.Runtime.PushDelivery;
+using static Checks;
+
+/// <summary>
+/// 管理者向け通知のメール・Push配信（<c>AdminNotificationPlanner</c> の受付・<c>NotificationWorker.AdminNotice.cs</c> の送信・設定サービス・保持日数削除）の検査。
+/// 招待依頼（<see cref="InvitationRequestService"/>）を実際の発生元として使い、偽の <see cref="ISemEmailSender"/>・偽のPush送信器・偽の時計・一時SQLiteだけで確かめる
+/// （実SMTP・実VAPID・実端末へは接続しない）。
+/// </summary>
+static class AdminNoticeChecks
+{
+    const string ReasonSentinel = "ANREASON-5b7e";
+
+    public static async Task RunAsync()
+    {
+        await AdmissionAsync();
+        await SendAsync();
+        await SendTimeRecheckAsync();
+        await ResultsAsync();
+        await ServiceAsync();
+        await TemplateAsync();
+        await RetentionAsync();
+    }
+
+    static Task<List<AdminNotificationDelivery>> Rows(Env e) => e.Db(d => d.Set<AdminNotificationDelivery>().AsNoTracking().OrderBy(x => x.UserId).ThenBy(x => x.Channel).ToListAsync());
+    static Task<int> Cycle(Env e, FakeMailSender m, FakeSender? p = null) => e.NewWorker(p ?? e.Sender, m).RunOnceAsync(CancellationToken.None);
+    static AccountPasskeySession Session(U u) => new(u.Id, "sess-" + u.Id, u.Stamp);
+
+    /// <summary>依頼者（管理者ではない）が招待依頼を出す。受付はこの送信Txの中で行われる。</summary>
+    static async Task<string> Request(Env e, U requester)
+    {
+        using var scope = e.Provider.CreateScope();
+        var service = new InvitationRequestService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), e.Clock);
+        var r = await service.SubmitAsync(Session(requester), new InvitationRequestInput(Guid.NewGuid().ToString("D"), ReasonSentinel, 1, 1), CancellationToken.None);
+        Check(r.Status == EventAdminStatus.Ok && r.View is not null, "招待依頼が受け付けられる（発生元）");
+        return r.View!.Id;
+    }
+
+    static async Task SetPref(Env e, U u, bool mail, bool push) => await e.Sql("INSERT OR REPLACE INTO \"AdminNotificationPreferences\" (\"UserId\",\"Kind\",\"MailEnabled\",\"PushEnabled\",\"Version\",\"ChangedAt\") VALUES ({0},{1},{2},{3},1,0)", u.Id, AdminNotificationKinds.InvitationRequested, mail ? 1 : 0, push ? 1 : 0);
+
+    // ---- 受付：既定は Push のみ（端末がある管理者だけ）。メールは本人が有効にした人だけ ----
+    static async Task AdmissionAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var req = await e.SeedUser("req");
+        var a2 = await e.SeedUser("adm2", admin: true); var a3 = await e.SeedUser("adm3", admin: true);
+        await e.AddDevice(e.Admin); await e.AddDevice(a3); // a2 は端末なし
+        await SetPref(e, a3, mail: true, push: true);
+        var id = await Request(e, req);
+        Check(AdminNotificationKinds.InvitationRequested == InvitationRequestService.NotificationKind, "種類の値は発生元の定数と一致する");
+        var rows = await Rows(e);
+        Check(rows.Count == 3, "既定：端末のある管理者へ Push、メールを有効にした管理者へ Mail（a3 は両方、admin は Push、a2 は端末なしで無し）。実際：" + rows.Count);
+        Check(rows.Count(r => r.Channel == "Push") == 2 && rows.Count(r => r.Channel == "Mail") == 1 && rows.Single(r => r.Channel == "Mail").UserId == a3.Id, "Mail は a3 だけ");
+        var now = e.Clock.Unix;
+        Check(rows.All(r => r.Status == "Pending" && r.Attempts == 0 && r.Claim is null && r.Due == now && r.Kind == AdminNotificationKinds.InvitationRequested), "行は Pending・期日＝受付時刻");
+        Check(rows.Where(r => r.Channel == "Mail").All(r => r.Expires == now + AdminNotificationPlanner.MailWindowSeconds) && rows.Where(r => r.Channel == "Push").All(r => r.Expires == now + AdminNotificationPlanner.PushWindowSeconds), "期限：メール24時間・Push10分");
+        var inbox = await e.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.Title.Length > 0));
+        Check(inbox >= 3, "受信箱へは設定に関わらず全管理者へ届く");
+        // 二重に受け付けても行は増えない（冪等）
+        await e.Db(d => AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.InvitationRequested, id, [e.Admin.Id, a2.Id, a3.Id], now, CancellationToken.None));
+        Check((await Rows(e)).Count == 3, "同じ通知の二重受付で行は増えない");
+        // 両方オフにした管理者へは行を作らない
+        var req2 = await e.SeedUser("req2"); await SetPref(e, a3, false, false);
+        await Request(e, req2);
+        Check((await Rows(e)).Count(r => r.UserId == a3.Id) == 2 && (await Rows(e)).Count == 4, "両方オフの管理者には新しい行を作らない");
+    }
+
+    // ---- 送信：固定文・秘匿 ----
+    static async Task SendAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var req = await e.SeedUser("req"); var a3 = await e.SeedUser("adm3", admin: true);
+        await e.AddDevice(a3); await SetPref(e, a3, mail: true, push: true);
+        await Request(e, req);
+        var mail = new FakeMailSender(); var contents = new List<string>();
+        var n = await Cycle(e, mail);
+        var rows = await Rows(e);
+        Check(n == 2 && rows.Where(r => r.UserId == a3.Id).All(r => r.Status == "Sent" && r.SentAt is not null && r.Error is null), "メールとPushが Sent になる");
+        Check(mail.Count == 1 && mail.Calls.Single().To == "adm3@example.invalid" && mail.Calls.Single().Subject.StartsWith("【SEM】", StringComparison.Ordinal), "メールは本人の確認済みアドレスへ、固定の件名");
+        var text = mail.Calls.Single().Subject + mail.Calls.Single().Body;
+        Check(!text.Contains(ReasonSentinel) && !text.Contains("req@example.invalid"), "メールに依頼の理由・依頼者のメールを含めない");
+        Check(e.Sender.Count == 1 && e.Sender.Calls.Single().Ttl <= 600, "Push は1台へ、TTLは10分以内");
+        var again = await Cycle(e, mail);
+        Check(again == 0 && mail.Count == 1 && e.Sender.Count == 1, "完了した行は二重に送らない");
+        Check(!e.Logs.Text.Contains("adm3@example.invalid") && !e.Logs.Text.Contains("fcm.googleapis.com") && !e.Logs.Text.Contains(ReasonSentinel), "ログに宛先・endpoint・理由を出さない");
+    }
+
+    // ---- 送信直前の再確認 ----
+    static async Task SendTimeRecheckAsync()
+    {
+        var mail = new FakeMailSender();
+        // 受付後に本人が設定をオフ
+        await using (var e = await Env.StartAsync())
+        {
+            var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await e.AddDevice(a); await SetPref(e, a, true, true);
+            await Request(e, req);
+            await SetPref(e, a, false, false);
+            await Cycle(e, mail);
+            var rows = (await Rows(e)).Where(r => r.UserId == a.Id).ToList();
+            Check(rows.All(r => r.Status == "Cancelled" && r.Error == "OptedOut") && mail.Count == 0 && e.Sender.Count == 0, "送信前に設定をオフにすると送らず Cancelled（OptedOut）");
+        }
+        // 管理者でなくなった
+        await using (var e = await Env.StartAsync())
+        {
+            var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await e.AddDevice(a); await SetPref(e, a, true, true);
+            await Request(e, req);
+            await e.Sql("UPDATE \"AspNetUsers\" SET \"IsAdmin\"=0 WHERE \"Id\"={0}", a.Id);
+            await Cycle(e, mail);
+            Check((await Rows(e)).Where(r => r.UserId == a.Id).All(r => r.Status == "Cancelled" && r.Error == "User") && mail.Count == 0 && e.Sender.Count == 0, "管理者でなくなった人へは送らない");
+        }
+        // 期限切れ（25時間後）
+        await using (var e = await Env.StartAsync())
+        {
+            var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await SetPref(e, a, true, false);
+            await Request(e, req);
+            e.Clock.Advance(TimeSpan.FromHours(25));
+            await Cycle(e, mail);
+            Check((await Rows(e)).All(r => r.Status == "Cancelled" && r.Error == "Expired") && mail.Count == 0, "期限（24時間）を過ぎた行は送らず Cancelled（Expired）");
+        }
+        // 端末の SecurityStamp が変わった（再認証済みでない端末へは送らない）
+        await using (var e = await Env.StartAsync())
+        {
+            var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await e.AddDevice(a);
+            await Request(e, req);
+            await e.Sql("UPDATE \"AspNetUsers\" SET \"SecurityStamp\"='changed' WHERE \"Id\"={0}", a.Id);
+            await Cycle(e, mail);
+            Check((await Rows(e)).Single(r => r.UserId == a.Id).Error == "NoDevice" && e.Sender.Count == 0, "端末が現在の SecurityStamp と一致しなければ送らない");
+        }
+    }
+
+    // ---- 結果：NotConfigured／Transient／Permanent／Gone ----
+    static async Task ResultsAsync()
+    {
+        async Task<(Env e, U a)> Make(bool mailOn)
+        {
+            var e = await Env.StartAsync(); var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true);
+            if (mailOn) await SetPref(e, a, true, false); else await e.AddDevice(a);
+            await Request(e, req); return (e, a);
+        }
+        var (e1, a1) = await Make(true);
+        await using (e1)
+        {
+            var m = new FakeMailSender { Behavior = _ => EmailSendOutcome.NotConfigured };
+            await Cycle(e1, m);
+            var r = (await Rows(e1)).Single();
+            Check(r.Status == "Pending" && r.Attempts == 0 && r.Error == "NotConfigured" && r.Due > e1.Clock.Unix, "メール未設定：Pending のまま、試行を消費せず後へ（成功にしない）");
+            m.Behavior = _ => EmailSendOutcome.TransientFailure; e1.Clock.Advance(TimeSpan.FromSeconds(61));
+            await Cycle(e1, m);
+            r = (await Rows(e1)).Single();
+            Check(r.Status == "Pending" && r.Attempts == 1 && r.Error == "Transient" && r.Due >= e1.Clock.Unix + 60, "一時的な失敗：Pending・試行1・約1分後");
+            m.Behavior = _ => EmailSendOutcome.PermanentFailure; e1.Clock.Advance(TimeSpan.FromMinutes(2));
+            await Cycle(e1, m);
+            r = (await Rows(e1)).Single();
+            Check(r.Status == "Failed" && r.Error == "Permanent", "恒久的な失敗：Failed（Permanent）");
+        }
+        var (e2, a2) = await Make(false);
+        await using (e2)
+        {
+            e2.Sender.Behavior = _ => PushSendOutcome.Gone;
+            await Cycle(e2, new FakeMailSender());
+            var r = (await Rows(e2)).Single();
+            Check(r.Status == "Failed" && r.Error == "Gone", "Push の購読が失効：Failed（Gone）");
+            Check(await e2.Db(d => d.PushDevices.CountAsync(x => x.UserId == a2.Id)) == 0 && await e2.Db(d => d.Audits.CountAsync(x => x.Action == "PushDeviceGone")) == 1, "失効した端末を削除し、監査を1件残す");
+        }
+    }
+
+    // ---- 設定サービス ----
+    static async Task ServiceAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var plain = await e.SeedUser("plain");
+        async Task<T> With<T>(Func<AdminNotificationService, Task<T>> f) { using var s = e.Provider.CreateScope(); return await f(new AdminNotificationService(s.ServiceProvider.GetRequiredService<ApplicationDbContext>(), e.Clock, new FakeMailSender(), e.Sender)); }
+        var ct = CancellationToken.None; var kind = AdminNotificationKinds.InvitationRequested;
+        var read = await With(s => s.ReadAsync(Session(e.Admin), ct));
+        var item = read.View!.Items.Single(i => i.Kind == kind);
+        Check(read.Status == AdminNotificationStatus.Ok && item.Version == 0 && item.IsDefault && !item.Mail && item.Push && read.View.Items.Count == AdminNotificationKinds.All.Count, "未設定：版0・既定（メールなし・Pushあり）");
+        Check((await With(s => s.ReadAsync(Session(plain), ct))).Status == AdminNotificationStatus.Forbidden, "管理者でない利用者は 403");
+        Check((await With(s => s.ReadAsync(new AccountPasskeySession(e.Admin.Id, "sess-x", "wrong-stamp"), ct))).Status == AdminNotificationStatus.Unauthorized, "SecurityStamp 不一致は 401");
+        var save = await With(s => s.SaveAsync(Session(e.Admin), [new(kind, true, false, 0)], ct));
+        item = save.View!.Items.Single(i => i.Kind == kind);
+        Check(save.Status == AdminNotificationStatus.Ok && item.Mail && !item.Push && item.Version == 1 && !item.IsDefault, "保存で版1・値が反映される");
+        var same = await With(s => s.SaveAsync(Session(e.Admin), [new(kind, true, false, 1)], ct));
+        Check(same.Status == AdminNotificationStatus.Ok && same.View!.Items.Single(i => i.Kind == kind).Version == 1, "同じ値の保存は版を上げない");
+        Check((await With(s => s.SaveAsync(Session(e.Admin), [new(kind, false, false, 0)], ct))).Status == AdminNotificationStatus.Conflict, "古い版での保存は 409");
+        Check((await With(s => s.SaveAsync(Session(e.Admin), [new("no-such-kind", true, true, 0)], ct))).Status == AdminNotificationStatus.Invalid, "未知の種類は 400");
+        Check((await With(s => s.SaveAsync(Session(plain), [new(kind, true, true, 0)], ct))).Status == AdminNotificationStatus.Forbidden, "管理者でない人は保存できない");
+        var audits = await e.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == AdminNotificationService.ChangedAction).ToListAsync());
+        Check(audits.Count == 1 && audits[0].EntityId == "self" && audits[0].ActorId == e.Admin.Id, "変更の監査は1件（同じ値・失敗は残さない）");
+        Check(!audits.Any(a => (a.Detail ?? "").Contains(kind) || (a.Detail ?? "").Contains("true")), "監査に選択内容を書かない");
+    }
+
+    // ---- 文面の編集（admin.notice）----
+    static async Task TemplateAsync()
+    {
+        var legacy = AdminNoticeMailComposer.ComposeLegacy("ntf:x", "to@example.invalid", "合成タイトル", "合成本文");
+        var def = AdminNoticeMailComposer.Compose("ntf:x", "to@example.invalid", "合成タイトル", "合成本文", null, null);
+        Check(def.Subject == legacy.Subject && def.TextBody == legacy.TextBody && def.MessageId == legacy.MessageId, "既定の文面は従来の固定文と一致する");
+        await using var e = await Env.StartAsync();
+        var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await SetPref(e, a, true, false);
+        await e.Sql("INSERT OR REPLACE INTO \"MailTemplates\" (\"KindId\",\"SubjectTemplate\",\"BodyTemplate\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES ({0},{1},{2},1,0,{3})", MailTemplateCatalog.AdminNotice, "編集済み {{notice_title}}", "編集済み本文：{{notice_body}}", e.Admin.Id);
+        await Request(e, req);
+        var mail = new FakeMailSender(); await Cycle(e, mail);
+        var call = mail.Calls.Single();
+        Check(call.Subject.StartsWith("編集済み ", StringComparison.Ordinal) && call.Body.Contains("編集済み本文："), "編集した文面が送信に反映される");
+    }
+
+    // ---- 保持日数削除 ----
+    static async Task RetentionAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await SetPref(e, a, true, true); await e.AddDevice(a);
+        await Request(e, req);
+        await Cycle(e, new FakeMailSender());
+        var far = e.Clock.Unix + 100 * 86400L;
+        await e.Sql("INSERT OR REPLACE INTO \"ServiceSettings\" (\"Id\",\"Name\",\"Description\",\"RowVersion\",\"DeliveryRetentionDays\") VALUES (1,'合成','',1,0)");
+        e.Clock.Advance(TimeSpan.FromSeconds(far - e.Clock.Unix));
+        await Cycle(e, new FakeMailSender());
+        Check((await Rows(e)).Count == 0, "完了して期限を過ぎた行は保持日数で削除される");
+    }
+}

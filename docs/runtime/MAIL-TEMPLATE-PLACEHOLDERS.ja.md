@@ -268,3 +268,7 @@ CHECK 制約：`Kind` は許可リストの値、長さ上限、`RowVersion >= 1
 ## 付記（T30 ⑤ 段階A）
 
 認証・通知10種のうち、リンクなしの6種（`join.notice`・`passkey.added`・`passkey.deleted`・`email.change.unavailable`・`email.changed`・`recovery.completed`）を実装した。詳細は `MAIL-TEMPLATE-STORAGE-DESIGN.ja.md` の付記B。リンクつき4種は段階Bで再認証とあわせて足す。
+
+## 付記（管理者向け通知）
+
+編集できる種類を1つ足した（`admin.notice`「管理者向け通知」。計19種）。差し込みは `notice_title`（必須・件名可）と `notice_body`（必須・本文）で、値は受信箱の固定文（利用者の入力・メールアドレスは含まない）。既定の件名は `【{{service_name}}】{{notice_title}}`。詳細は [管理者向け通知の接続](../ui/ADMIN-NOTIFICATION-CONNECTION.ja.md)。

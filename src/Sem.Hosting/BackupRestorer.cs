@@ -354,6 +354,7 @@ public static class BackupRestorer
             Run("UPDATE EventPushDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventRollbackMails SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T57 PR⑤：ロールバック後の知らせのメール（復元後に送らない）
+            Run("UPDATE AdminNotificationDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // 管理者向け通知のメール・Push（復元後に古い通知を送らない）
             Run("UPDATE ManualNotificationMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T58 PR-1：任意通知のメール（復元後に古い任意通知を送らない）
             Run("UPDATE ManualNotificationPushDeliveries SET State='Suppressed', Claim=NULL, LeaseUntil=NULL WHERE State IN ('Pending','Claimed');");
         var erased = currentDb is null ? 0 : ReapplyDeletions(c, tx, currentDb, now);

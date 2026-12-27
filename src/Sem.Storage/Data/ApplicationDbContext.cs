@@ -38,6 +38,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
     public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
+    public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
+    public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -864,6 +866,35 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_AccountRecoveryRequest_Decision",
                 "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Explanation\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Explanation\"='')");
             t.HasCheckConstraint("CK_AccountRecoveryRequest_At", "\"CreatedAt\">0 AND \"UserId\"<>\"DeletedUserId\"");
+        });
+
+        // 管理者向け通知の受け取り方法の設定と配信記録。利用者の行は残す（Restrict）。受信箱のメッセージには外部キーを張らない（保持期間の削除と独立）。
+        b.Entity<AdminNotificationPreference>().HasKey(x => new { x.UserId, x.Kind });
+        b.Entity<AdminNotificationPreference>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<AdminNotificationPreference>().Property(x => x.Kind).HasMaxLength(48);
+        b.Entity<AdminNotificationPreference>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AdminNotificationPreference>().ToTable("AdminNotificationPreferences", t =>
+        {
+            t.HasCheckConstraint("CK_AdminNotificationPreference_Kind", "length(\"Kind\") BETWEEN 1 AND 48");
+            t.HasCheckConstraint("CK_AdminNotificationPreference_Version", "\"Version\">=1 AND \"ChangedAt\">=0");
+        });
+        b.Entity<AdminNotificationDelivery>().HasKey(x => new { x.MessageId, x.Channel });
+        b.Entity<AdminNotificationDelivery>().Property(x => x.MessageId).HasMaxLength(64);
+        b.Entity<AdminNotificationDelivery>().Property(x => x.Channel).HasMaxLength(8);
+        b.Entity<AdminNotificationDelivery>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<AdminNotificationDelivery>().Property(x => x.Kind).HasMaxLength(48);
+        b.Entity<AdminNotificationDelivery>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<AdminNotificationDelivery>().Property(x => x.Claim).HasMaxLength(32);
+        b.Entity<AdminNotificationDelivery>().Property(x => x.Error).HasMaxLength(32);
+        b.Entity<AdminNotificationDelivery>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AdminNotificationDelivery>().HasIndex(x => new { x.Status, x.Due });
+        b.Entity<AdminNotificationDelivery>().ToTable("AdminNotificationDeliveries", t =>
+        {
+            t.HasCheckConstraint("CK_AdminNotificationDelivery_Channel", "\"Channel\" IN ('Mail','Push')");
+            t.HasCheckConstraint("CK_AdminNotificationDelivery_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+            t.HasCheckConstraint("CK_AdminNotificationDelivery_Attempts", "\"Attempts\">=0");
+            t.HasCheckConstraint("CK_AdminNotificationDelivery_Times", "\"Due\">=0 AND \"Expires\">0");
+            t.HasCheckConstraint("CK_AdminNotificationDelivery_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
         });
     }
 }

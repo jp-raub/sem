@@ -21,6 +21,7 @@ public static class PushMessageContent
         "opening" => Build("opening", "SEM", "開催のお知らせが届いています。"),
         "preparation" => Build("preparation", "SEM", "曲の準備のお知らせが届いています。"),
         "start" => Build("start", "SEM", "曲の開始のお知らせが届いています。"),
+        "admin" => Build("admin", "SEM", "管理者向けのお知らせが届いています。"),
         _ => null
     };
 
