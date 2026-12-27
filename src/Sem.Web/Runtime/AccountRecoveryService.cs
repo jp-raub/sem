@@ -137,7 +137,7 @@ public sealed class AccountRecoveryService(ApplicationDbContext db, TimeProvider
                 await db.SaveChangesAsync(ct);
                 var admins = await db.Users.AsNoTracking().Where(u => u.IsAdmin && u.Enabled).Select(u => u.Id).ToListAsync(ct);
                 await InboxNotifications.AddAsync(db, "account-recovery-request", request.Id, admins, "アカウント復旧の申請があります",
-                    $"{a.DisplayName} さんが削除済みアカウントの履歴の引き継ぎ（復旧）を申請しました。サービス管理のユーザー管理で、説明を確認して承認または却下してください。", now, ct);
+                    $"{a.DisplayName} さんが削除済みアカウントの履歴の引き継ぎ（復旧）を申請しました。メニューの「承認待ちボックス」で、説明を確認して承認または却下してください。", now, ct);
                 await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.AccountRecoveryRequest, request.Id, admins, now, ct); // 管理者が選んだ受け取り方法（メール・Push）。受信箱は上で常に届く
                 return (new AccountDeletionResult<AccountRecoveryState>(AccountDeletionStatus.Ok, new AccountRecoveryState("pending", request.Id, Iso(now), false, null, null)), true);
             }, ct);

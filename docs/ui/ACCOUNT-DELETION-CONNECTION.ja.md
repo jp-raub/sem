@@ -29,7 +29,7 @@
 ## 画面
 
 - マイアカウントの末尾に「アカウントの削除」の区画（`#my-deletion-slot`）。**開いたとき（details）に初めて状態を読む**（画面を開くたびのAPI呼び出しを増やさない。IP単位の読取上限に余裕がないブラウザー検査があるため）。説明（消える情報・残る情報・復旧の条件）→「申請する」→理由と確認チェック→申請中は取消。
-- ユーザー一覧（`#/admin/accounts`）の下に「アカウント削除の申請」（`#admin-deletion-slot`）。理由（textContentで表示）・確認チェック・承認／却下。
+- 管理者の承認・却下は「承認待ちボックス」（`#/admin/approvals`。[APPROVAL-BOX-CONNECTION](APPROVAL-BOX-CONNECTION.ja.md)）へ移した。ユーザー一覧の `#admin-deletion-slot` は廃止。
 - 実装は `account-view.js` の末尾（`window.SemAccountDeletion`）。メニュー・画面構成の再編は別スレッドで進行中のため、区画の置き場所だけをこの2か所に限った。
 
 ## 検査

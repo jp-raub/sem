@@ -70,7 +70,7 @@ public sealed class InvitationRequestService(ApplicationDbContext db, TimeProvid
     public const string AuditAction = "InvitationRequested", StatusPending = "Pending";
     public const string NotificationKind = "InvitationRequested";
     public const string NotificationTitle = "招待リンクの依頼が届きました";
-    public const string NotificationBody = "招待リンクの依頼が届いています。招待管理画面で内容を確認し、許可または見送りを判断してください。";
+    public const string NotificationBody = "招待リンクの依頼が届いています。メニューの「承認待ちボックス」で内容を確認し、許可または見送りを判断してください。";
     const string KeyPrefix = "ivq:";
 
     sealed class Abort(InvitationRequestResult result) : Exception { public InvitationRequestResult Result { get; } = result; }
