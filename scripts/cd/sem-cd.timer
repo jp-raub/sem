@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for a verified SEM main image every five minutes
+Description=Run the SEM CD controller every five minutes (GitHub is read hourly, on wake, or on a scheduled recheck)
 
 [Timer]
 OnBootSec=2min

@@ -11,6 +11,8 @@ from pathlib import Path
 import tarfile
 import tempfile
 import datetime
+import time
+import urllib.error
 import unittest
 from unittest.mock import patch
 
@@ -95,6 +97,8 @@ class ControllerChecks(unittest.TestCase):
         (self.root/'backup').mkdir()
         self.source, self.engine = Source(), Engine()
         self.updater = Updater({'backup_root': str(self.root/'backup')}, self.root, self.source, self.engine)
+        self.updater.interval = 0   # 既存の検査は、タイマーごとにGitHubを読む前提。間隔の検査は別に用意する。
+        self.updater.wake_path = self.root / 'no-wake'
         atomic_json(self.updater.path, {'paused': False, 'blocked': False, 'phase': 'ready'})
 
     def tearDown(self): self.tmp.cleanup()
@@ -180,6 +184,100 @@ class ControllerChecks(unittest.TestCase):
         self.assertTrue(self.updater.state()['paused'])
         self.assertEqual(self.updater.state()['phase'],'manual-required')
         self.assertEqual(self.engine.calls,[])
+
+    # ---- GitHubへの確認の間隔・通知・回数制限（2026-12-27） ----
+    def test_hourly_gate_reads_github_once_per_interval_but_timer_still_runs(self):
+        self.updater.interval = 3600
+        self.source.current = 'f' * 40   # 反映済みでない → 毎回 latest を読むはず
+        self.source.c = None
+        self.updater.tick()
+        self.assertEqual(self.source.reads, 1)
+        for _ in range(5):
+            self.updater.tick()          # 5分おきのタイマー相当
+        self.assertEqual(self.source.reads, 1)
+        state = self.updater.state()
+        state['last_github_check'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=3601)).isoformat()
+        atomic_json(self.updater.path, state)
+        self.updater.tick()
+        self.assertEqual(self.source.reads, 2)
+
+    def test_wake_triggers_an_immediate_check_once_and_rechecks_every_five_minutes_until_done(self):
+        self.updater.interval = 3600
+        self.source.c = None
+        self.source.wait_reason = 'no candidate release for ' + 'a' * 12
+        self.updater.tick()                                  # 初回
+        self.assertEqual(self.source.reads, 1)
+        self.updater.wake_path.write_text('wake\n')
+        self.updater.tick()
+        self.assertEqual(self.source.reads, 2)               # 通知は間隔に関係なくすぐ確認
+        self.updater.tick()
+        self.assertEqual(self.source.reads, 2)               # 同じ通知で重ねて読まない
+        state = self.updater.state()
+        self.assertTrue(state['github_recheck_until'])
+        state['last_github_check'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=301)).isoformat()
+        atomic_json(self.updater.path, state)
+        self.updater.tick()
+        self.assertEqual(self.source.reads, 3)               # 更新できなかったので5分後に再確認
+        self.source.c = good()
+        state = self.updater.state()
+        state['last_github_check'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=301)).isoformat()
+        atomic_json(self.updater.path, state)
+        self.updater.tick()
+        self.assertEqual(self.updater.state()['phase'], 'ready')
+        self.assertIsNone(self.updater.state()['github_recheck_until'])   # 反映できたら再確認は終わる
+
+    def test_rate_limit_waits_without_reading_and_resumes_after_reset(self):
+        def limited(deployed=None):
+            raise updater_module.RateLimited('GitHub request failed (rate-limit) git; application unchanged', time.time() + 1800)
+        self.source.latest = limited
+        self.source.current = 'f' * 40
+        self.updater.tick()
+        state = self.updater.state()
+        self.assertEqual((state['phase'], state['blocked']), ('waiting', False))
+        self.assertIn('rate limit', state['message'])
+        self.assertTrue(state['rate_limit_until'])
+        self.assertNotIn('last_failure', state)
+        reads = []
+        self.source.latest = lambda deployed=None: reads.append(1)
+        self.updater.tick()
+        self.assertEqual(reads, [])                          # 解けるまで読まない
+        state = self.updater.state()
+        state['rate_limit_until'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)).isoformat()
+        state['last_github_check'] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=400)).isoformat()
+        atomic_json(self.updater.path, state)
+        self.updater.tick()
+        self.assertEqual(len(reads), 1)                      # 解けたら再確認の期間内に自動で再開
+
+    def test_github_client_classifies_rate_limit_and_stops_before_exhaustion(self):
+        import io, email.message
+        def error(code, **headers):
+            m = email.message.Message()
+            for k, v in headers.items(): m[k.replace('_', '-')] = v
+            return urllib.error.HTTPError('https://api.github.com/x', code, 'x', m, io.BytesIO(b'{}'))
+        api = GitHub()
+        reset = int(time.time()) + 600
+        def raiser(request, timeout=0): raise error(403, x_ratelimit_remaining='0', x_ratelimit_reset=str(reset))
+        api.opener = type('O', (), {'open': staticmethod(raiser)})()
+        with self.assertRaises(updater_module.RateLimited) as caught:
+            api.get('/repos/jp-raub/sem/git/ref/heads/main')
+        self.assertEqual(caught.exception.until, reset)
+        self.assertIn('rate-limit', str(caught.exception))
+        # 回数制限ではない403は従来どおりの固定語。
+        api = GitHub()
+        def plain(request, timeout=0): raise error(403)
+        api.opener = type('O', (), {'open': staticmethod(plain)})()
+        with self.assertRaises(CDException) as caught:
+            api.get('/repos/jp-raub/sem/git/ref/heads/main')
+        self.assertNotIsInstance(caught.exception, updater_module.RateLimited)
+        self.assertIn('http 403', str(caught.exception))
+        # 残りが予備以下なら、呼ばずに待つ。
+        api = GitHub(); api.remaining, api.reset = 2, reset
+        api.opener = type('O', (), {'open': staticmethod(lambda *a, **k: self.fail('must not call'))})()
+        with self.assertRaises(updater_module.RateLimited):
+            api.get('/repos/jp-raub/sem/git/ref/heads/main')
+
+    def test_status_shows_check_fields(self):
+        self.assertTrue({'last_github_check', 'github_recheck_until', 'rate_limit_until'} <= updater_module.STATUS_FIELDS)
 
     def test_no_candidate(self):
         self.source.c = None

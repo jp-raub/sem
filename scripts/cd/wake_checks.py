@@ -126,7 +126,7 @@ class CandidateChecks(unittest.TestCase):
                 output.write_text('')
                 eligible.side_effect = wake_candidate.ObservationError('TRIGGER_NOT_CURRENT_CANDIDATE')
                 self.assertEqual(wake_candidate.main(), 0)
-                self.assertEqual(output.read_text(), 'decision=not_current\n')
+                self.assertEqual(output.read_text(), 'decision=notify\n')
                 output.write_text('')
                 eligible.side_effect = wake_candidate.ObservationError('INVALID_TRIGGER')
                 self.assertEqual(wake_candidate.main(), 1)
@@ -156,7 +156,7 @@ class CandidateChecks(unittest.TestCase):
             with mock.patch.dict(os.environ,env,clear=True), mock.patch.object(wake_candidate,'GitHub') as gh:
                 gh.return_value.latest.return_value = current
                 self.assertEqual(wake_candidate.main(), 0)
-                self.assertEqual(output.read_text(), 'decision=not_current\n')
+                self.assertEqual(output.read_text(), 'decision=notify\n')
                 output.write_text('')
                 event['workflow_run']['head_repository']['full_name'] = 'other/repo'
                 path.write_text(json.dumps(event))
