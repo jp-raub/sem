@@ -32,7 +32,7 @@ public static class DeliveryFailureEndpoints
         var session = await ProfileEditEndpoints.Session(c);
         if (session is null) return;
         var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
-        if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("delivery-failures-read:" + session.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.ManualPushActivationUserPermitLimit, o.Window))
+        if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("delivery-failures-read:" + session.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.PushServiceReadUserPermitLimit, o.Window))
         { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
         var r = await service.ReadViewAsync(session, c.RequestAborted);
         switch (r.Status)

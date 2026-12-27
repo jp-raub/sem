@@ -256,7 +256,7 @@ _mc = (root / 'src/Sem.Web/Runtime/Delivery/EventRollbackMailComposer.cs').read_
 assert 'OptOutNotice' in _mc and all(w not in _mc for w in ['Reason', 'ActorId', 'DisplayName', 'UserName'])  # 本文に理由・操作者名を入れない
 # 強制Push（Q26=B）：全体スイッチ・Admission を見ないのは操作Idが mrb: の知らせだけ。任意通知の既存の受付（AdmitAsync）の規則は変えない。
 _pl = (root / 'src/Sem.Web/Runtime/Delivery/ManualPushPlanner.cs').read_text()
-assert 'AdmitRollbackAsync' in _pl and _pl.count('ManualNotificationPushActivation>().AsNoTracking()') == 1  # Activation を読むのは従来の AdmitAsync だけ
+assert 'AdmitRollbackAsync' in _pl and 'ManualNotificationPushActivation' not in _pl  # 旧・全体スイッチは読まない
 # 強制Pushの判定は操作Idの接頭辞 mrb: だけ。AdmitRollbackAsync（internal）の呼び出し・mrb: の生成（OperationIdFor／OperationPrefix）・mrb: の直書きが現れてよい場所を、少数のファイルに縛る。
 _src_cs = [(f.relative_to(root).as_posix(), f.read_text()) for f in (root / 'src').rglob('*.cs') if 'Migrations' not in f.parts]
 _rb_allowed = {

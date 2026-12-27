@@ -28,7 +28,7 @@ static class WorkerChecks
 
     static async Task<int> Count<T>(Env e) where T : class => await e.Db(d => d.Set<T>().CountAsync());
 
-    // ---- 受付：Activation が OFF なら何も作らず、ON なら Admission・Preparation・Delivery を同じTxで作る ----
+    // ---- 受付：サービス全体のPush配信が無効（VAPID未設定）なら何も作らず、有効なら Admission・Preparation・Delivery を同じTxで作る ----
     static async Task AdmissionAsync()
     {
         await using var e = await Env.StartAsync();
@@ -37,18 +37,20 @@ static class WorkerChecks
         var stale = await e.SeedAttendee("stale", device: false); var staleDevice = await e.AddDevice(new U(stale.User.Id, "old-stamp")); // 古いSecurityStampの端末
         var revoked = await e.SeedAttendee("rev"); await e.Sql("INSERT INTO \"RevokedAuthSessions\" (\"TokenHash\",\"UserId\",\"RevokedAt\") SELECT \"SessionHash\", \"UserId\", '2026-01-01T00:00:00Z' FROM \"PushDevices\" WHERE \"Id\"={0}", revoked.DeviceId);
 
-        var off = await e.Send("OFFの通知");
-        Check(off.Status == ManualNotificationStatus.Ok && off.RecipientCount == 5, "Activation が無い（OFF）でも受信箱の送信は成功する（宛先5人）");
+        e.PushAvailable = false; // VAPID未設定（送信器なし）
+        var off = await e.Send("無効の通知");
+        Check(off.Status == ManualNotificationStatus.Ok && off.RecipientCount == 5, "Push配信が無効（VAPID未設定）でも受信箱の送信は成功する（宛先5人）");
         Check(await Count<ManualNotificationPushActivation>(e) == 0 && await Count<ManualNotificationPushAdmission>(e) == 0 && await Count<ManualNotificationPushPreparation>(e) == 0 && await Count<ManualNotificationPushDelivery>(e) == 0,
-            "OFFのとき Activation／Admission／Preparation／Delivery を作らない");
+            "無効のとき Admission／Preparation／Delivery を作らない（全体スイッチの行も作らない）");
         Check(await e.Db(d => d.Set<ManualNotificationRecipient>().AllAsync(r => r.PushState == "Pending")), "宛先の PushState は Pending のまま");
 
-        await e.ActivationOn(epoch: 7);
+       
         e.Clock.Advance(TimeSpan.FromSeconds(5));
+        e.PushAvailable = true; // VAPID設定あり
         var on = await e.Send("ONの通知");
         Check(on.Status == ManualNotificationStatus.Ok, "ONで送信できる");
         var admission = await e.Db(d => d.Set<ManualNotificationPushAdmission>().AsNoTracking().SingleAsync());
-        Check(admission.OperationId == on.Sent!.Id && admission.Epoch == 7 && admission.AcceptedAt == e.Clock.Unix && admission.ExpiresAt == admission.AcceptedAt + 600, "Admission：操作Id・Epoch＝現在値・受付時刻・期限＝受付＋600秒");
+        Check(admission.OperationId == on.Sent!.Id && admission.Epoch == 1 && admission.AcceptedAt == e.Clock.Unix && admission.ExpiresAt == admission.AcceptedAt + 600, "Admission：操作Id・Epoch＝固定値1（旧スイッチの世代。参照しない）・受付時刻・期限＝受付＋600秒");
         var preps = await e.Db(d => d.Set<ManualNotificationPushPreparation>().AsNoTracking().ToListAsync());
         Check(preps.Count == 5 && preps.Count(p => p.Outcome == "Prepared") == 2 && preps.Count(p => p.Outcome == "NoDevice") == 3 && preps.Where(p => p.Outcome == "NoDevice").All(p => p.DeviceCount == 0), "Preparation：宛先ごとに1行（端末あり2人・なし3人）");
         var rows = await e.Deliveries();
@@ -73,7 +75,7 @@ static class WorkerChecks
         var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b"); var c = await e.SeedAttendee("c");
         await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},1,0,1,0)", a.User.Id);
         await e.Sql("INSERT INTO \"UserNotificationPreferences\" (\"UserId\",\"ManualPushOptedOut\",\"DailyDigestOptedOut\",\"Version\",\"ChangedAt\") VALUES ({0},0,1,1,0)", b.User.Id);
-        await e.ActivationOn();
+       
         var sent = await e.Send("オプトアウト検査");
         Check(sent.Status == ManualNotificationStatus.Ok && sent.RecipientCount == 3, "オプトアウトしていても受信箱の宛先には含む（宛先3人）");
         var preps = await e.Db(d => d.Set<ManualNotificationPushPreparation>().AsNoTracking().ToListAsync());
@@ -94,14 +96,14 @@ static class WorkerChecks
         const string Reason = "合成の強制理由";
         // Off：受付自体を作らず、受信箱へは届く。何も送らない。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a");
             var r = await e.Send("オフ", pushMode: "Off");
             Check(r.Status == ManualNotificationStatus.Ok && r.RecipientCount == 1 && r.Sent!.PushMode == "off" && !r.Sent.PushAdmitted && await Count<ManualNotificationPushAdmission>(e) == 0 && await Count<ManualNotificationPushDelivery>(e) == 0 && await e.Db(d => d.Messages.CountAsync()) == 1, "Off：Admission・Delivery を作らず、受信箱へは届く");
             Check(await e.NewWorker().RunOnceAsync(CancellationToken.None) == 0 && e.Sender.Count == 0, "Off：何も送らない");
         }
         // 受付後に Off へ変わっていても（保存値が Off）送らない（送信直前の再確認）。
         {
-            await using var e = await Env.StartAsync(); await e.SeedAttendee("a"); await e.ActivationOn(); await e.Send("オンで受付");
+            await using var e = await Env.StartAsync(); await e.SeedAttendee("a"); await e.Send("オンで受付");
             await e.Sql("UPDATE \"ManualNotificationOperations\" SET \"PushMode\"='Off'");
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             var r = await e.OnlyDelivery();
@@ -109,7 +111,7 @@ static class WorkerChecks
         }
         // 強制：オプトアウトしていても端末があれば送る。強制の理由は操作行に保存され、監査へは入らない。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b"); await e.OptOut(a.User); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b"); await e.OptOut(a.User);
             var r = await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             Check(r.Status == ManualNotificationStatus.Ok && r.Sent!.PushMode == "force" && r.Sent.PushAdmitted && await e.Db(d => d.Set<ManualNotificationOperation>().SingleAsync(o => o.Id == r.Sent.Id)) is { PushMode: "Forced", ForceReason: Reason }, "強制：保存（Forced・理由）・Push受付あり");
             Check((await e.Deliveries()).Count == 2 && await e.Db(d => d.Set<ManualNotificationPushPreparation>().CountAsync(p => p.Outcome == "Prepared")) == 2, "強制：オプトアウトした人にも端末の Delivery を作る（Prepared）");
@@ -119,7 +121,7 @@ static class WorkerChecks
         }
         // 受付後にオプトアウトした人へも、強制なら（強制した人の権限が続く限り）送る。強制でなければ送らない。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a");
             await e.Send("強制", pushMode: "Forced", forceReason: Reason); await e.OptOut(a.User);
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check(e.Sender.Count == 1 && (await e.OnlyDelivery()).State == "Accepted", "強制：受付後のオプトアウトも無視して送る");
@@ -127,7 +129,7 @@ static class WorkerChecks
         // 強制した人が送信時点で権限を失っていれば、本人のオプトアウトを尊重する（担当を外された・全体管理者を外された・停止された・メール未確認）。
         foreach (var how in new[] { "担当を外された", "停止された", "メール未確認になった" })
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var mgr = await e.SeedEventAdmin("mgr"); await e.OptOut(a.User); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var mgr = await e.SeedEventAdmin("mgr"); await e.OptOut(a.User);
             var r = await e.Send("強制", pushMode: "Forced", forceReason: Reason, actor: mgr);
             Check(r.Status == ManualNotificationStatus.Ok && (await e.Deliveries()).Count == 1, $"（前提）{how}：担当管理者の強制は受け付けられる");
             if (how == "担当を外された") await e.Sql("DELETE FROM \"EventAdmins\" WHERE \"UserId\"={0}", mgr.Id);
@@ -138,7 +140,7 @@ static class WorkerChecks
             Check(e.Sender.Count == 0 && d1.State == "Suppressed" && d1.Reason == "OptedOut", $"強制した人が{how}と、オプトアウトを尊重して送らない（Suppressed／OptedOut）");
         }
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var admin2 = await e.SeedUser("admin2", admin: true); await e.OptOut(a.User); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var admin2 = await e.SeedUser("admin2", admin: true); await e.OptOut(a.User);
             await e.Send("強制", pushMode: "Forced", forceReason: Reason, actor: admin2);
             await e.Sql("UPDATE \"AspNetUsers\" SET \"IsAdmin\"=0 WHERE \"Id\"={0}", admin2.Id);
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
@@ -146,21 +148,21 @@ static class WorkerChecks
         }
         // 権限が続いていれば（別の担当管理者の変更などがあっても）送る。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var mgr = await e.SeedEventAdmin("mgr"); await e.OptOut(a.User); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); var mgr = await e.SeedEventAdmin("mgr"); await e.OptOut(a.User);
             await e.Send("強制", pushMode: "Forced", forceReason: Reason, actor: mgr);
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check(e.Sender.Count == 1 && (await e.OnlyDelivery()).State == "Accepted", "強制した担当管理者の権限が続いていれば送る");
         }
-        // 優先表：全体スイッチ（Epoch）が強制より先。
+        // 優先表：受付の有無が強制より先。
         {
-            await using var e = await Env.StartAsync(); await e.SeedAttendee("a"); await e.ActivationOn(); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
-            await e.Activation(false, 2);
+            await using var e = await Env.StartAsync(); await e.SeedAttendee("a"); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
+            await e.Sql("DELETE FROM \"ManualNotificationPushAdmissions\""); // 受付が無い行
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
-            Check(e.Sender.Count == 0 && (await e.OnlyDelivery()) is { State: "Suppressed", Reason: "Deactivated" }, "全体スイッチOFFは強制より優先（Suppressed／Deactivated）");
+            Check(e.Sender.Count == 0 && (await e.OnlyDelivery()) is { State: "Suppressed", Reason: "Deactivated" }, "受付の無い行は強制より優先して送らない（Suppressed／Deactivated）");
         }
         // 期限が強制より先。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.ActivationOn(); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             e.Clock.Advance(TimeSpan.FromSeconds(601));
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check(e.Sender.Count == 0 && (await e.OnlyDelivery()).State == "Expired", "期限切れは強制より優先（遅れて送らない）");
@@ -168,94 +170,84 @@ static class WorkerChecks
         // 利用者の有効性が強制より先（停止中・メール未確認の受信者へは強制でも送らない）。
         foreach (var how in new[] { "停止", "メール未確認" })
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.ActivationOn(); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             await e.Sql(how == "停止" ? "UPDATE \"AspNetUsers\" SET \"Enabled\"=0 WHERE \"Id\"={0}" : "UPDATE \"AspNetUsers\" SET \"EmailConfirmed\"=0 WHERE \"Id\"={0}", a.User.Id);
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check(e.Sender.Count == 0 && (await e.OnlyDelivery()) is { State: "Suppressed", Reason: "User" }, $"受信者が{how}なら強制でも送らない（Suppressed／User）");
         }
         // 端末：端末なし（Preparation＝NoDevice・Delivery なし）、受付後に端末が消えた（NoDevice）。強制でも送れない。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a", device: false); await e.OptOut(a.User); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a", device: false); await e.OptOut(a.User);
             var r = await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             Check(r.Status == ManualNotificationStatus.Ok && r.Sent!.PushAdmitted && await Count<ManualNotificationPushDelivery>(e) == 0 && await e.Db(d => d.Set<ManualNotificationPushPreparation>().SingleAsync()) is { Outcome: "NoDevice", DeviceCount: 0 }, "強制でも端末がなければ Delivery を作らない（NoDevice＝正常な結果。受付は成功扱いにしない）");
             Check(await e.NewWorker().RunOnceAsync(CancellationToken.None) == 0 && e.Sender.Count == 0, "端末がない利用者へは何も送られない");
         }
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.ActivationOn(); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             await e.Sql("DELETE FROM \"PushDevices\" WHERE \"Id\"={0}", a.DeviceId);
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check(e.Sender.Count == 0 && (await e.OnlyDelivery()) is { State: "Suppressed", Reason: "NoDevice" }, "受付後に端末が消えたら強制でも送らない（Suppressed／NoDevice）");
         }
         // 端末の通知許可（購読の失効＝Gone）：強制でも送れず、Failed として記録する（成功扱いにしない）。VAPID未設定は NotConfigured のまま待ち、受理にしない。
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.ActivationOn(); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             e.Sender.Behavior = _ => PushSendOutcome.Gone;
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check((await e.OnlyDelivery()) is { State: "Failed", Reason: "Gone", ProviderAcceptedAt: null }, "端末の購読が失効（通知許可なし等）なら、強制でも送れず Failed（Gone）として記録する");
         }
         {
-            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.ActivationOn(); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
+            await using var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.OptOut(a.User); await e.Send("強制", pushMode: "Forced", forceReason: Reason);
             e.Sender.Behavior = _ => PushSendOutcome.NotConfigured;
             await e.NewWorker().RunOnceAsync(CancellationToken.None);
             Check((await e.OnlyDelivery()) is { State: "Pending", Reason: "NotConfigured", ProviderAcceptedAt: null, Attempts: 0 }, "送信器（VAPID）が未設定なら、強制でも受理にせず NotConfigured のまま待つ");
         }
         // 強制の再送（冪等）は Admission・Delivery を増やさない。
         {
-            await using var e = await Env.StartAsync(); await e.SeedAttendee("a"); await e.ActivationOn();
+            await using var e = await Env.StartAsync(); await e.SeedAttendee("a");
             var id = Guid.NewGuid().ToString("D");
             var first = await e.Send("強制", id, "Forced", Reason); var again = await e.Send("強制", id, "Forced", Reason); var other = await e.Send("強制", id, "Forced", "別の理由"); var asOn = await e.Send("強制", id);
             Check(first.Sent!.Id == again.Sent!.Id && again.Sent.PushMode == "force" && again.Sent.PushAdmitted && other.Status == ManualNotificationStatus.Conflict && asOn.Status == ManualNotificationStatus.Conflict && await Count<ManualNotificationPushAdmission>(e) == 1 && await Count<ManualNotificationPushDelivery>(e) == 1, "強制の再送は保存済みの結果（理由違い・指定違いは Conflict）で、Admission・Delivery を増やさない");
         }
     }
 
-    // ---- ON前に送られた通知は遡及して送らない ----
+    // ---- Push配信が有効になる前（VAPID未設定の間）に送られた通知は遡及して送らない ----
     static async Task RetroactiveAsync()
     {
         await using var e = await Env.StartAsync();
         var a = await e.SeedAttendee("a");
-        await e.Send("ON前");
-        await e.ActivationOn();
+        e.PushAvailable = false; await e.Send("無効の間");
+        e.PushAvailable = true;
         var worker = e.NewWorker();
-        Check(await worker.RunOnceAsync(CancellationToken.None) == 0 && e.Sender.Count == 0, "ON前に送られた通知は、ONにしても送らない（Admission が無い）");
+        Check(await worker.RunOnceAsync(CancellationToken.None) == 0 && e.Sender.Count == 0, "無効の間に送られた通知は、有効になっても送らない（Admission が無い）");
         e.Clock.Advance(TimeSpan.FromHours(1));
         await worker.RunOnceAsync(CancellationToken.None);
         Check(e.Sender.Count == 0 && await Count<ManualNotificationPushDelivery>(e) == 0, "時間が経っても送らず Delivery も作らない");
-        await e.Send("ON後");
-        Check(await worker.RunOnceAsync(CancellationToken.None) == 1 && e.Sender.Count == 1 && e.Sender.Calls.Single().Endpoint == a.Endpoint, "ON後の通知だけ送る");
+        await e.Send("有効後");
+        Check(await worker.RunOnceAsync(CancellationToken.None) == 1 && e.Sender.Count == 1 && e.Sender.Calls.Single().Endpoint == a.Endpoint, "有効になった後の通知だけ送る");
     }
 
-    // ---- アプリ内の全体スイッチ（ManualPushActivationService）：OFFで未送信は止まり、再ONでも止めた分は送られない ----
+    // ---- サービス全体のPush配信：スイッチは無く、VAPID設定（送信器）の有無だけで決まる。無効の間の通知は、あとで有効になっても遡って送られない ----
     static async Task SwitchApiAsync()
     {
         await using var e = await Env.StartAsync();
         var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b");
-        var on = await e.SetSwitch(true, 0);
-        Check(on.Status == EventAdminStatus.Ok && on.View is { Enabled: true, Epoch: 1 }, "（前提）APIのサービスで ON（epoch 1）");
-        await e.Send("止める分");
+        e.PushAvailable = false;
+        var off = await e.Send("無効の間");
+        Check(off.Status == ManualNotificationStatus.Ok && off.Sent is { PushAdmitted: false } && await Count<ManualNotificationPushAdmission>(e) == 0 && await Count<ManualNotificationPushDelivery>(e) == 0, "VAPID未設定の間の通知は受信箱だけ（Admission・配信行なし）");
         var worker = e.NewWorker();
-        Check(await Count<ManualNotificationPushAdmission>(e) == 1 && await Count<ManualNotificationPushDelivery>(e) == 2, "（前提）ON中の受付で Admission 1・Delivery 2");
-        var off = await e.SetSwitch(false, 1);
-        Check(off.Status == EventAdminStatus.Ok && off.View is { Enabled: false, Epoch: 2 }, "APIのサービスで OFF（epoch 2）");
-        await worker.RunOnceAsync(CancellationToken.None);
-        var stopped = await e.Deliveries();
-        Check(e.Sender.Count == 0 && stopped.Count == 2 && stopped.All(d => d.State == "Suppressed" && d.Reason == "Deactivated" && d.Claim is null), "OFFにすると未送信の Admission は Suppressed（Deactivated）になり送られない");
-        var on3 = await e.SetSwitch(true, 2);
-        Check(on3.Status == EventAdminStatus.Ok && on3.View is { Enabled: true, Epoch: 3 }, "再ONは新しい epoch 3");
-        e.Clock.Advance(TimeSpan.FromSeconds(30));
-        await worker.RunOnceAsync(CancellationToken.None);
-        var still = await e.Deliveries();
-        Check(e.Sender.Count == 0 && still.All(d => d.State == "Suppressed" && d.Reason == "Deactivated"), "再ONにしても、止めた分（古い epoch の Admission）は送られない");
-        await e.Send("再ON後");
+        e.PushAvailable = true;
+        var on = await e.Send("有効になった後");
+        Check(on.Sent is { PushAdmitted: true } && await Count<ManualNotificationPushAdmission>(e) == 1 && await Count<ManualNotificationPushDelivery>(e) == 2, "VAPIDが設定された後の通知は受け付ける（Admission 1・Delivery 2）");
         await worker.RunOnceAsync(CancellationToken.None);
         var endpoints = e.Sender.Calls.Select(c => c.Endpoint).Order(StringComparer.Ordinal).ToArray();
-        Check(endpoints.Length == 2 && endpoints.SequenceEqual(new[] { a.Endpoint, b.Endpoint }.Order(StringComparer.Ordinal)), "再ON後に受け付けた通知だけが（新しい epoch で）送られる");
+        Check(endpoints.Length == 2 && endpoints.SequenceEqual(new[] { a.Endpoint, b.Endpoint }.Order(StringComparer.Ordinal)), "有効になった後に受け付けた通知だけが送られる（無効の間の分は遡って送らない）");
     }
 
     // ---- 受付Txのロールバックなら何も作られない ----
     static async Task RollbackAsync()
     {
         await using var e = await Env.StartAsync();
-        await e.SeedAttendee("a"); await e.ActivationOn();
+        await e.SeedAttendee("a");
         await e.Sql("CREATE TRIGGER fail_delivery BEFORE INSERT ON \"ManualNotificationPushDeliveries\" BEGIN SELECT RAISE(ABORT, 'x'); END");
         var r = await e.Send("失敗する");
         Check(r.Status == ManualNotificationStatus.Failed, "Delivery の挿入失敗は送信全体の失敗");
@@ -266,7 +258,7 @@ static class WorkerChecks
 
     static async Task<(Env Env, (U User, string DeviceId, string Endpoint) A, NotificationWorker Worker)> One()
     {
-        var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.ActivationOn(); await e.Send();
+        var e = await Env.StartAsync(); var a = await e.SeedAttendee("a"); await e.Send();
         return (e, a, e.NewWorker());
     }
 
@@ -427,8 +419,6 @@ static class WorkerChecks
             await w.RunOnceAsync(CancellationToken.None);
             Check(e.Sender.Count == 1, "日次ダイジェストだけのオプトアウトでも任意通知Pushは送る");
         }
-        await Case("Activation をOFF", "Suppressed", "Deactivated", (e, _) => e.Activation(false, 2));
-        await Case("OFFにしてから再びON（Epochが変わる）", "Suppressed", "Deactivated", async (e, _) => { await e.Activation(false, 2); await e.Activation(true, 3); });
         await Case("期限切れ", "Expired", "Expired", (e, _) => { e.Clock.Advance(TimeSpan.FromSeconds(600)); return Task.CompletedTask; });
         await Case("Admissionの欠落（受付Txを経ない行）", "Suppressed", "Deactivated", (e, _) => e.Sql("DELETE FROM \"ManualNotificationPushAdmissions\""));
         // 管理者はHiddenでも見える（IsVisible と同じ規則）：宛先が管理者でもイベントが未来なら送れる。
@@ -447,7 +437,7 @@ static class WorkerChecks
         const int people = 30;
         var endpoints = new List<string>();
         for (var i = 0; i < people; i++) endpoints.Add((await e.SeedAttendee("p" + i)).Endpoint);
-        await e.ActivationOn();
+       
         var workers = new[] { e.NewWorker(), e.NewWorker(), e.NewWorker() };
         for (var round = 1; round <= 5; round++)
         {
@@ -462,7 +452,7 @@ static class WorkerChecks
         // 送信件数の上限：1周期の claim は50件まで。
         await using var big = await Env.StartAsync();
         for (var i = 0; i < 60; i++) await big.SeedAttendee("q" + i);
-        await big.ActivationOn(); await big.Send("多数");
+        await big.Send("多数");
         var worker = big.NewWorker();
         Check(await worker.RunOnceAsync(CancellationToken.None) == 50 && big.Sender.Count == 50, "1周期の claim は50件まで");
         Check(await worker.RunOnceAsync(CancellationToken.None) == 10 && big.Sender.Count == 60, "残りは次の周期");
