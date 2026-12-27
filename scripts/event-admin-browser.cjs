@@ -1132,7 +1132,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 全体管理者には区画（ユーザー→プリセット→招待台帳の順）が出る。編集前は閲覧だけ
  await prGo();
- check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パートのプリセット' && !h.some(x => /^(サイトの基本設定|サービス全体のPush配信|通知メール送信履歴|ユーザーアカウント|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
+ check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パートのプリセット' && !h.some(x => /^(サイトの基本設定|サービス全体のPush配信|通知メール送信履歴|ユーザーアカウント|プロフィールの追加設問|サイトのテーマ設定|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
  check(!(await page.locator('#app').textContent()).includes('まだ接続していません'), '古い「未接続」の案内を残さない');
 

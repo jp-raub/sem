@@ -86,7 +86,7 @@
   groups.push('APPEARANCE');
   if(person.isAdmin)groups.push({t:'サービス管理',href:'#/admin/service',open:is(/^#\/admin\//),items:[
    {t:'共通設定',href:'#/admin/common',l:2},
-   {t:'サイト設定',href:'#/admin/common',target:'#admin-site-settings',l:3,on:/^#\/admin\/common$/},{t:'プロフィール設問',href:'#/admin/common',target:'#admin-profile-questions',l:3,on:/^#\/admin\/common$/},{t:'サイトテーマ定義',href:'#/admin/common',target:'#admin-site-theme',l:3,on:/^#\/admin\/common$/},
+   {t:'サイト設定',href:'#/admin/common',target:'#admin-site-settings',l:3,on:/^#\/admin\/common$/},{t:'プロフィール設問',href:'#/admin/common',target:'#admin-profile-questions',l:3,on:/^#\/admin\/common$/},{t:'サイトのテーマ設定',href:'#/admin/common',target:'#admin-site-theme',l:3,on:/^#\/admin\/common$/},
    {t:'イベントプリセット設定',href:'#/admin/presets',l:2},
    {t:'演奏パート',href:'#/admin/presets',target:'#admin-presets',l:3,on:/^#\/admin\/presets$/},{t:'フェーズ',href:'#/admin/presets',target:'#admin-event-phase-presets',l:3,on:/^#\/admin\/presets$/},{t:'タイムテーブル',href:'#/admin/presets',target:'#admin-event-timetable-presets',l:3,on:/^#\/admin\/presets$/},{t:'イベント設問',href:'#/admin/presets',target:'#admin-event-question-presets',l:3,on:/^#\/admin\/presets$/},
    {t:'通知設定',href:'#/admin/notifications',l:2},
@@ -290,7 +290,7 @@
  const adminOnly=title=>{app.innerHTML='<section class="panel"><h1>'+title+'を表示できません</h1><p role="alert">全体管理者の権限が必要です。</p><a href="#/">イベント一覧へ戻る</a></section>';};
  function renderServiceHome(){
   if(!person.isAdmin){adminOnly('サービス管理');return;}
-  const items=[['共通設定','#/admin/common','サイト設定・プロフィール設問・サイトテーマ定義'],['イベントプリセット設定','#/admin/presets','新しいイベントに最初から用意する演奏パート・フェーズ・タイムテーブル・設問'],['通知設定','#/admin/notifications','Push配信の状態・メールの送信設定と文面'],['ユーザー管理','#/admin/accounts','ユーザー一覧・招待リンク一覧・アカウントの削除の承認'],['バックアップ管理','#/admin/backups','手動バックアップ・復旧とロールバック'],['履歴','#/admin/history','監査履歴・通知メール送信履歴']];
+  const items=[['共通設定','#/admin/common','サイト設定・プロフィール設問・サイトのテーマ設定'],['イベントプリセット設定','#/admin/presets','新しいイベントに最初から用意する演奏パート・フェーズ・タイムテーブル・設問'],['通知設定','#/admin/notifications','Push配信の状態・メールの送信設定と文面'],['ユーザー管理','#/admin/accounts','ユーザー一覧・招待リンク一覧・アカウントの削除の承認'],['バックアップ管理','#/admin/backups','手動バックアップ・復旧とロールバック'],['履歴','#/admin/history','監査履歴・通知メール送信履歴']];
   app.innerHTML='<div class="heading"><div><h1>サービス管理</h1></div></div><nav class="panel" id="admin-service-links" aria-label="サービス管理の項目"><ul>'+items.map(([t,h,d])=>'<li><a href="'+h+'">'+esc(t)+'</a><span class="tiny muted"> '+esc(d)+'</span></li>').join('')+'</ul></nav>';
  }
  async function loadServiceView(signal,token,soft){
@@ -394,7 +394,7 @@
  // 入力中・編集中（editing）・ダイアログ表示中・認証消失では取得しない。失敗（通信断・429・5xx）は黙って次回へ回し、連続3回で画面を壊さない案内だけを足す（認証消失は従来どおりログイン画面）。
  let autoAt=0,autoMiss=false,autoMisses=0;
  function autoSettle(){if(autoMiss)autoMisses++;else autoMisses=0;autoMiss=false;const old=$('#refresh-stale');if(autoMisses<3){old?.remove();return;}if(old||!person)return;const p=document.createElement('p');p.id='refresh-stale';p.className='notice';p.setAttribute('role','status');p.textContent='最新の情報を取得できていません。通信状態を確認してください。表示は最後に取得できた内容で、入力中の内容は残しています。';app.prepend(p);}
- function autoTick(resumed){if(!person||pending||document.hidden||window.SemApprovalsView.route(location.hash)||window.SemAccountView.active()||window.SemAdminUsers.editing()||window.SemEventPresetView.editing()||window.SemEventView.editing())return;if(!resumed&&Date.now()-autoAt<5000)return;if(dialog.open){if(dialog.dataset.profileId)openProfile(dialog.dataset.profileId,true);return;}if((/^#\/(events|profiles)\//.test(location.hash)||location.hash==='#/profile'||location.hash==='#/messages'||location.hash==='#/invitations/manage'||!!svcView()||location.hash==='#/admin/accounts'||['#/notifications/manage','#/account/notifications','#/account','#/account/manage','#/account/passkeys','#/account/email'].includes(location.hash))&&!document.activeElement?.closest('.roster-table button,.profile-qr,.invitation-link-panel')){autoAt=Date.now();refresh(true,true);}}
+ function autoTick(resumed){if(!person||pending||document.hidden||window.SemApprovalsView.route(location.hash)||window.SemAccountView.active()||window.SemAdminUsers.holding()||window.SemEventPresetView.editing()||window.SemEventView.editing())return;if(!resumed&&Date.now()-autoAt<5000)return;if(dialog.open){if(dialog.dataset.profileId)openProfile(dialog.dataset.profileId,true);return;}if((/^#\/(events|profiles)\//.test(location.hash)||location.hash==='#/profile'||location.hash==='#/messages'||location.hash==='#/invitations/manage'||!!svcView()||location.hash==='#/admin/accounts'||['#/notifications/manage','#/account/notifications','#/account','#/account/manage','#/account/passkeys','#/account/email'].includes(location.hash))&&!document.activeElement?.closest('.roster-table button,.profile-qr,.invitation-link-panel')){autoAt=Date.now();refresh(true,true);}}
  setInterval(()=>autoTick(false),7500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoTick(true);});
  // メールなしログインの待機：非表示で中断・表示へ戻ったら取り直す（ログイン画面の表示中だけ）。
  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopConditional();else if(!conditional&&!pending)startLogin();});
