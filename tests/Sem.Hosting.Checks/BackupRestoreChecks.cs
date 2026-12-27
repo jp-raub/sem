@@ -135,6 +135,7 @@ static partial class BackupRunnerChecks
         await RestFaultInjection();
         await RestDrill();
         await RestAdjustTables();
+        await RestServiceRestore();
     }
 
     // 引数・設定・権限：誤った引数は何も変えず拒否する。--confirm が無ければ何も書き換えない。
@@ -427,7 +428,7 @@ static partial class BackupRunnerChecks
             "INSERT INTO ManualNotificationMailDeliveries (RecipientId,Due,Expires,Status,Attempts,Claim,LeaseUntil,SentAt,Error) VALUES ('" + new string('a', 64) + "',1,9,'Pending',0,NULL,NULL,NULL,NULL),('" + new string('b', 64) + "',1,9,'Sending',1,'c',9,NULL,NULL),('" + new string('c', 64) + "',1,9,'Sent',1,NULL,NULL,5,NULL),('" + new string('d', 64) + "',1,9,'Failed',5,NULL,NULL,NULL,'x');",
             "INSERT INTO ManualNotificationPushDeliveries (Id,RecipientId,DeviceId,BindingFingerprint,ExpiresAt,DueAt,State,Reason,Attempts,Claim,LeaseUntil,ProviderAcceptedAt) VALUES ('" + new string('1', 64) + "','r1','d1','" + new string('a', 64) + "',100,1,'Pending','Prepared',0,NULL,NULL,NULL),('" + new string('2', 64) + "','r1','d2','" + new string('a', 64) + "',100,1,'Claimed','Prepared',1,'c',50,NULL),('" + new string('3', 64) + "','r1','d3','" + new string('a', 64) + "',100,1,'Accepted','Prepared',1,NULL,NULL,5),('" + new string('4', 64) + "','r1','d4','" + new string('a', 64) + "',100,1,'Unknown','Prepared',1,NULL,NULL,NULL);" };
         foreach (var s in sql) Exec(scratch, s, foreignKeys: false);
-        var (users, suppressed) = BackupRestorer.Adjust(scratch, "manual-x", "pre-restore-x", RestBase);
+        var (users, suppressed, _) = BackupRestorer.Adjust(scratch, "manual-x", "pre-restore-x", RestBase);
         SqliteConnection.ClearAllPools();
         Check(users == 1 && suppressed == 2 + 2 + 2 + 2 + 2 + 2, "復元：配信の抑止の件数（未送信・送信中だけ）");
         Check(Scalar(scratch, "SELECT count(*) FROM BusinessNotifications WHERE Status='Cancelled'") == 2 && Text(scratch, "SELECT Status FROM BusinessNotifications WHERE Id='b3'") == "Sent" && Text(scratch, "SELECT Status FROM BusinessNotifications WHERE Id='b4'") == "Failed", "復元：業務通知メールの抑止");

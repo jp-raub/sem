@@ -1347,3 +1347,162 @@ window.SemGlobalAuditView=(()=>{
  }
  return Object.freeze({route,render,reset});
 })();
+
+// 全体管理者の「バックアップ管理」（#/admin/backups。サービス全体の復旧）。docs/ui/SERVICE-RESTORE-CONNECTION.ja.md・docs/runtime/SERVICE-RESTORE-DESIGN.ja.md。
+// 画面からできるのは「復旧の予約」まで。実際の復元は予約のあとのアプリの再起動時に行われる（画面は結果を示すだけで、復旧を成功と偽らない）。
+// 表示は textContent だけで組み立てる。バックアップ名・パスキーの応答は画面・URL・端末ストレージに保存しない（入力欄とクロージャのメモリだけ）。
+window.SemServiceRestoreView=(()=>{
+ const ROUTE='#/admin/backups',API='/api/ui/admin/service-restore';
+ const KIND={auto:'自動',manual:'手動','pre-restore':'復旧前の退避','pre-migrate':'migration適用前'};
+ const MIGRATION={match:'復旧できます',mismatch:'今のイメージでは戻せません（版が異なる）',unreadable:'内容を確認できません'};
+ const LAST={ok:['復旧しました。','ok'],partial:['復旧しました。ただし作業用の後片付けが未完です。運用者の確認が必要です。','warn'],'rolled-back':['復旧に失敗したため、元の状態へ戻しました。','warn'],
+  'rollback-failed':['復旧に失敗し、元の状態へ戻せませんでした。運用者の確認が必要です。','error'],failed:['復旧に失敗しました。','error'],refused:['復旧の条件を満たさなかったため、行いませんでした。','warn'],
+  expired:['予約の期限が切れたため、復旧は行われていません。','warn'],invalid:['予約を確認できなかったため、復旧は行われていません。','warn'],changed:['予約のあとにコピーが書き換わったため、復旧は行われていません。','warn'],
+  requested:['復旧を予約しました。まだ適用されていません。','warn'],cancelled:['復旧の予約を取り消しました。復旧は行われていません。','warn']};
+ const REAUTH_FAIL='パスキーの再認証を確認できませんでした。予約していません。もう一度お試しください。';
+ let gen=0,ctl=null,timer=0,tick=0;
+ const route=hash=>hash===ROUTE;
+ const el=(tag,attrs,text)=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{}))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};
+ const keys=(v,list)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join()===list.split(',').sort().join();
+ const int=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
+ const NAME=/^(auto-[0-9]{8}-[0-9]{8}T[0-9]{9}|manual-[0-9]{8}T[0-9]{9}|pre-restore-[0-9]{8}T[0-9]{9}|pre-migrate-[0-9]{8}T[0-9]{9})-[0-9a-f]{32}$/;
+ const candidateOk=c=>keys(c,'at,kind,migrations,name')&&typeof c.name==='string'&&c.name.length<=120&&NAME.test(c.name)&&Object.hasOwn(KIND,c.kind)&&Object.hasOwn(MIGRATION,c.migrations)&&int(c.at,0,4102444800);
+ const lastOk=l=>l===null||keys(l,'at,erasedAccounts,result,source,stage')&&Object.hasOwn(LAST,l.result)&&(l.at===null||int(l.at,0,4102444800))&&int(l.erasedAccounts,0,1000000)&&(l.source===null||typeof l.source==='string'&&NAME.test(l.source))&&(l.stage===null||typeof l.stage==='string'&&/^[A-Za-z0-9-]{1,32}$/.test(l.stage));
+ const reservationOk=r=>r===null||keys(r,'expiresAt,name,requestedAt')&&NAME.test(r.name)&&int(r.requestedAt,0,4102444800)&&int(r.expiresAt,0,4102444800);
+ const valid=v=>keys(v,'candidates,last,preRestoreCount,preRestoreLimit,reservation,state')&&['disabled','unavailable','ready'].includes(v.state)&&Array.isArray(v.candidates)&&v.candidates.length<=100&&v.candidates.every(candidateOk)&&
+  lastOk(v.last)&&reservationOk(v.reservation)&&int(v.preRestoreCount,0,1000)&&int(v.preRestoreLimit,1,1000);
+ const jst=s=>{const d=new Date(s*1000+9*3600000),p=n=>String(n).padStart(2,'0');return d.getUTCFullYear()+'年'+(d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日 '+p(d.getUTCHours())+':'+p(d.getUTCMinutes())+'（JST）';};
+ const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function'&&!!navigator.credentials;
+ async function csrf(signal){const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(!r.ok)throw Error('csrf');const v=await r.json();if(typeof v.token!=='string')throw Error('csrf');return v.token;}
+ async function call(path,body,signal){
+  const init={cache:'no-store',credentials:'same-origin',signal};let r;
+  if(body===undefined)r=await fetch(path,init);
+  else{const token=await csrf(signal);r=await fetch(path,{...init,method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify(body)});}
+  const raw=await r.text();let json=null;if(raw.length<=262144){try{json=JSON.parse(raw);}catch{json=null;}}
+  return{status:r.status,json};
+ }
+ const codeOf=r=>r.json&&typeof r.json.code==='string'&&/^[a-z-]{1,40}$/.test(r.json.code)?r.json.code:'';
+ function reset(){gen++;ctl?.abort();ctl=null;clearInterval(timer);timer=0;clearInterval(tick);tick=0;}
+ function render(app,options){
+  reset();const g=gen,c=ctl=new AbortController();
+  app.replaceChildren();
+  const head=el('div',{class:'heading'});head.append(el('h1',{},'バックアップ管理'));
+  app.append(head);
+  if(!options.isAdmin){app.append(el('section',{class:'panel'}));app.lastChild.append(el('p',{role:'alert'},'全体管理者の権限が必要です。'),Object.assign(el('a',{href:'#/'},'イベント一覧へ戻る')));return;}
+  const manual=el('section',{class:'panel',id:'backup-manual-info'});
+  manual.append(el('h2',{},'手動バックアップ'),el('p',{class:'tiny muted'},'手動バックアップは、イベント詳細の「バックアップ」タブから作成できます（担当管理者も作成できます）。バックアップはサービス全体を1つのコピーとして保管します。自動バックアップは直近7回分、手動は作成から180日で期限切れになります。'));
+  const section=el('section',{class:'panel',id:'service-restore'});
+  app.append(manual,section);
+  let state=null,selected=null,busy=false,notice=null,done=false;
+  const setNotice=(kind,text)=>{notice=text?{kind,text}:null;paintNotice();};
+  const noticeBox=el('p',{id:'sr-status',class:'tiny',role:'status'});
+  function paintNotice(){noticeBox.textContent=notice?notice.text:'';noticeBox.setAttribute('role',notice&&notice.kind==='error'?'alert':'status');noticeBox.className='tiny'+(notice&&notice.kind==='error'?' error':' muted');}
+  function paint(){
+   section.replaceChildren(el('h2',{},'復旧・ロールバック（サービス全体）'));
+   section.append(noticeBox);
+   if(!state){section.append(el('p',{class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
+   if(state==='error'){const p=el('p',{class:'tiny error',role:'alert'},'復旧の状態を読み込めませんでした。復旧は行われていません。');const b=el('button',{type:'button',id:'sr-retry',class:'compact'},'再読み込み');b.onclick=load;p.append(' ',b);section.append(p);return;}
+   const v=state;
+   if(v.state==='disabled'){section.append(el('p',{id:'sr-disabled',class:'tiny muted'},'バックアップ先が設定されていないため、復旧は使えません（復旧が行われなかった・失敗したという意味ではありません）。'));return;}
+   if(v.state==='unavailable'){section.append(el('p',{id:'sr-unavailable',class:'tiny error',role:'alert'},'バックアップ先を読み込めません。サーバーの運用者に確認してください。'));return;}
+   const intro=el('div',{class:'tiny muted'});
+   intro.append(el('p',{},'サービス全体（全イベント・全アカウント）を、保管中のコピーの時点へ戻します。次のことが起こります。'));
+   const ul=el('ul');
+   for(const t of['コピーより後の変更（参加登録・進行の記録・プロフィールの変更・新しく作ったアカウントなど）はすべて消えます。','全員がログアウトされます。復旧のあと、管理者も入り直してください（パスキーは消えません）。',
+    '未送信の通知（Push・メール）は送られません。','削除が承認されたアカウントの個人情報は、コピーに残っていても、復旧のあとに自動で再び消去します。','復旧の直前の状態は「復旧前の退避」として自動で保管されます（これを選べば、復旧を取り消せます）。',
+    '予約すると、アプリが数十秒止まります。再起動のあとに復旧が適用されます。予約は15分で失効します。'])ul.append(el('li',{},t));
+   intro.append(ul,el('p',{},'イベント1件だけを戻したいときは、そのイベント詳細の「バックアップ」タブ（バックアップ・ロールバック）から行ってください。このページは、サービス全体を戻す画面です。'));
+   section.append(intro);
+   if(v.last){const[text,kind]=LAST[v.last.result];const p=el('p',{id:'sr-last',class:'tiny'+(kind==='error'?' error':' muted'),role:kind==='error'?'alert':'status'},
+     '前回の復旧の結果：'+text+(v.last.at?'（'+jst(v.last.at)+'）':'')+(v.last.erasedAccounts>0?' 削除済みアカウント'+v.last.erasedAccounts+'件の個人情報を再び消去しました。':''));section.append(p);}
+   if(v.reservation){
+    const box=el('div',{id:'sr-reserved',class:'tiny',role:'status'});box.append(el('p',{},'復旧の予約があります。アプリの再起動のときに適用されます。有効期限：'+jst(v.reservation.expiresAt)+'。'));
+    const b=el('button',{type:'button',id:'sr-cancel',class:'compact'},'予約を取り消す');b.disabled=busy||done;b.onclick=cancel;box.append(b);section.append(box);
+   }
+   if(done){section.append(el('p',{id:'sr-after',class:'tiny',role:'status'},'復旧を予約しました。まもなくアプリが再起動します。再起動が確認できたら、自動でログイン画面へ移ります。復旧が適用されたかどうかは、ログイン後にこのページで確認できます。'));return;}
+   if(v.preRestoreCount>=v.preRestoreLimit)section.append(el('p',{id:'sr-limit',class:'tiny error',role:'alert'},'復旧前の退避が上限（'+v.preRestoreLimit+'件）に達しているため、新しい復旧は予約できません。サーバーの運用者に整理を依頼してください。'));
+   if(!v.candidates.length){section.append(el('p',{id:'sr-empty',class:'tiny muted'},'復旧に使えるコピーがありません。'));return;}
+   const wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'保管中のコピー。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'sr-candidates'});
+   const hr=el('tr');for(const h of['種類','作成時刻','状態',''])hr.append(el('th',{},h));table.append(el('thead').appendChild(hr).parentNode);
+   const body=el('tbody');
+   for(const cand of v.candidates){
+    const tr=el('tr',{'data-kind':cand.kind});tr.append(el('td',{},KIND[cand.kind]),el('td',{},jst(cand.at)),el('td',{},MIGRATION[cand.migrations]));
+    const td=el('td'),b=el('button',{type:'button',class:'compact','data-restore':cand.kind},'このコピーへ戻す');
+    b.disabled=busy||!!v.reservation||cand.migrations!=='match'||v.preRestoreCount>=v.preRestoreLimit;b.onclick=()=>{selected=cand;setNotice(null);paint();section.querySelector('#sr-confirm-name')?.focus();};td.append(b);tr.append(td);body.append(tr);}
+   table.append(body);wrap.append(table);section.append(wrap);
+   if(selected&&v.candidates.some(x=>x.name===selected.name))confirmPanel(v);
+  }
+  function confirmPanel(v){
+   const box=el('div',{id:'sr-confirm',class:'panel'});
+   box.append(el('h3',{},'復旧の確認'),el('p',{class:'tiny'},'戻す先：'+KIND[selected.kind]+'のコピー（'+jst(selected.at)+'）'));
+   const label=el('label',{class:'tiny'},'確認のため、このコピーの名前をそのまま入力してください：'),code=el('code',{id:'sr-name',class:'tiny'},selected.name);
+   label.append(el('br'),code);
+   const input=el('input',{type:'text',id:'sr-confirm-name',autocomplete:'off',spellcheck:'false',maxlength:'120','aria-label':'バックアップ名の確認入力'});
+   const ack=el('input',{type:'checkbox',id:'sr-ack'}),ackLabel=el('label',{class:'tiny'});ackLabel.append(ack,' 全員がログアウトされ、このコピーより後の変更が消えることを理解しました。');
+   const submit=el('button',{type:'button',id:'sr-submit'},'パスキーで確認して復旧を予約する'),back=el('button',{type:'button',id:'sr-back',class:'compact'},'やめる');
+   const sync=()=>{submit.disabled=busy||input.value!==selected.name||!ack.checked||!supported();};
+   input.oninput=sync;ack.onchange=sync;back.onclick=()=>{selected=null;paint();};submit.onclick=()=>reserve(input.value);sync();
+   box.append(label,input,el('br'),ackLabel,el('br'),submit,' ',back);
+   if(!supported())box.append(el('p',{class:'tiny error',role:'alert'},'この環境ではパスキーの再認証を使えません。対応するブラウザー（HTTPS）で開いてください。'));
+   section.append(box);
+  }
+  async function load(){
+   ctl?.abort();const cc=ctl=new AbortController();state=null;paint();
+   try{
+    const r=await call(API,undefined,cc.signal);if(g!==gen||cc!==ctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    if(r.status===403){state='error';paint();setNotice('error','全体管理者の権限が必要です。権限が変わった可能性があります。');return;}
+    if(r.status!==200||!valid(r.json)){state='error';paint();return;}
+    state=r.json;if(selected&&!state.candidates.some(x=>x.name===selected.name))selected=null;paint();
+   }catch{if(g!==gen||cc!==ctl)return;state='error';paint();}
+  }
+  async function reserve(typed){
+   if(busy||!selected||typed!==selected.name)return;
+   busy=true;paint();setNotice('info','本人確認を始めています。');const name=selected.name,cc=ctl;
+   try{
+    const o=await call(API+'/reauth-options',{name},cc.signal);if(g!==gen)return;
+    if(o.status===401){options.unauthorized?.();return;}
+    if(o.status===429){fail(codeOf(o)==='reauth-locked'?'本人確認の失敗が続いたため、しばらく操作できません。時間をおいてお試しください。':'時間をおいてお試しください。予約していません。');return;}
+    if(o.status===409){fail('このコピーは今は復旧できません（'+(codeOf(o)==='pre-restore-limit'?'復旧前の退避が上限です':'検証に通りませんでした')+'）。予約していません。');return;}
+    if(o.status!==200||!keys(o.json,'expiresAt,options')||!o.json.options||typeof o.json.options!=='object'){fail('本人確認を始められませんでした。予約していません。');return;}
+    setNotice('info','端末でパスキーによる本人確認を行ってください。');
+    let credential;
+    try{credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(o.json.options),signal:cc.signal});}
+    catch(e){if(e.name==='AbortError')return;fail(REAUTH_FAIL);return;}
+    if(!credential){fail(REAUTH_FAIL);return;}
+    const r=await call(API+'/requests',{name,confirmName:typed,credential:JSON.stringify(credential.toJSON())},cc.signal);if(g!==gen)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    if(r.status===200&&keys(r.json,'reservation,state,stopsInSeconds')&&r.json.state==='scheduled'){busy=false;done=true;selected=null;state={...state,reservation:{name,requestedAt:r.json.reservation.requestedAt,expiresAt:r.json.reservation.expiresAt}};setNotice(null);paint();watchRestart();return;}
+    if(r.status===400&&codeOf(r)==='reauthentication'){fail(REAUTH_FAIL);return;}
+    if(r.status===409&&codeOf(r)==='reserved'){fail('すでに復旧の予約があります。予約していません。');load();return;}
+    if(r.status===429){fail(codeOf(r)==='reauth-locked'?'本人確認の失敗が続いたため、しばらく操作できません。時間をおいてお試しください。':'時間をおいてお試しください。予約していません。');return;}
+    if(r.status===409){fail('このコピーは今は復旧できません。予約していません。');return;}
+    fail('予約できませんでした。復旧は行われていません。時間をおいて、もう一度お試しください。');
+   }catch(e){if(g!==gen||e.name==='AbortError')return;fail('通信に失敗しました。予約できたかどうかを確認できません。下の一覧で予約の有無を確認してください。');load();}
+  }
+  function fail(text){busy=false;setNotice('error',text);paint();}
+  async function cancel(){
+   if(busy)return;busy=true;paint();setNotice('info','取り消しています。');const cc=ctl;
+   try{
+    const r=await call(API+'/cancel',{},cc.signal);if(g!==gen)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    busy=false;
+    if(r.status===200||r.status===404){setNotice('info',r.status===200?'予約を取り消しました。復旧は行われません。':'取り消せる予約はありませんでした。');load();return;}
+    fail('取り消せませんでした。時間をおいてお試しください。');
+   }catch(e){if(g!==gen||e.name==='AbortError')return;fail('通信に失敗しました。取り消せたかどうかを確認できません。');load();}
+  }
+  // 予約のあと、アプリが止まって戻るのを待つ（止まるまで・戻るまで3秒おきに確認。最長5分）。戻ったらログイン画面へ（全員がログアウトされる）。
+  function watchRestart(){
+   let down=false,left=100;clearInterval(timer);
+   timer=setInterval(async()=>{
+    if(g!==gen){clearInterval(timer);return;}
+    left--;
+    try{const r=await fetch('/health/live',{cache:'no-store',credentials:'same-origin'});if(r.ok&&down){clearInterval(timer);location.hash='#/';location.reload();return;}if(!r.ok)down=true;}
+    catch{down=true;}
+    if(left<=0){clearInterval(timer);setNotice('error','再起動を確認できませんでした。復旧が適用されたかどうかは、ログイン後にこのページで確認してください。再起動されない構成のときは、サーバーの運用者が起動する必要があります（予約は15分で失効します）。');}
+   },3000);
+  }
+  void c;paintNotice();load();
+ }
+ return Object.freeze({route,render,reset});
+})();
