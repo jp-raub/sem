@@ -127,11 +127,11 @@ static partial class BackupRunnerChecks
         Check(SettingsDirs(l).SequenceEqual(left) && BackupRetention.CountRemnants(l.Bk) == 2, "日次の作成・保持は設定のコピーに触れない（残骸の数にも入れない）");
         _ = runner;
 
-        // 変更が無くても、見回しで期限切れだけを整理する。最新の検証済み1件は期限後も残す。
+        // 変更が無くても、見回しで期限切れだけを整理する。最大7日分（最新の1件でも期限後は消す）。
         var l2 = await NewAsync("ss-sweep");
         var s10 = SsFake(l2, SsNow.AddDays(-10)); var s9 = SsFake(l2, SsNow.AddDays(-9)); var rem2h = SsFake(l2, SsNow.AddHours(-2), verified: false); var rem5m = SsFake(l2, SsNow.AddMinutes(-5), verified: false);
         var sw = await SsWriter(l2).SweepAsync();
-        Check(sw.Stage == "ok" && SettingsDirs(l2).SequenceEqual(new[] { s9, rem5m }.Order(StringComparer.Ordinal)) && !SettingsDirs(l2).Contains(s10) && !SettingsDirs(l2).Contains(rem2h), "見回し：期限切れを消し、最新の1件と作成中かもしれない新しい書きかけは残す");
+        Check(sw.Stage == "ok" && SettingsDirs(l2).SequenceEqual([rem5m]) && !SettingsDirs(l2).Contains(s10) && !SettingsDirs(l2).Contains(s9) && !SettingsDirs(l2).Contains(rem2h), "見回し：7日超は最新の1件でも消し（最大7日分）、作成中かもしれない新しい書きかけは残す");
     }
 
     static async Task SsFailuresAndBusy()

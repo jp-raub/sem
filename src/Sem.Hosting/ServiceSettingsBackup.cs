@@ -125,13 +125,12 @@ public sealed class ServiceSettingsBackupWriter(ProductSettings product, BackupS
         } finally { held?.Dispose(); }
     }
 
-    // 期限切れ（7日超）と書きかけの整理。newName が無ければ、最新の検証済みを基準にする。
+    // 期限切れ（7日超）と書きかけの整理。
     void Retain(string root, string? newName)
     {
         try {
             var now = time.GetUtcNow();
-            if (newName is null) newName = Verified(root).FirstOrDefault().Name;
-            if (newName is not null) BackupRetention.ApplyServiceSettings(root, newName, now);
+            BackupRetention.ApplyServiceSettings(root, now);
             BackupRetention.SweepServiceSettingsRemnants(root, RemnantAge, now);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { } // 整理の失敗で、作れたコピーを失敗にしない
     }

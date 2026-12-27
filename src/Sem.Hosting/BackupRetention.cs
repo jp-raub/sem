@@ -124,11 +124,25 @@ public static class BackupRetention
     public const int ServiceSettingsDays = 7;
 
     /// <summary>
-    /// サービス設定の自動バックアップ <c>settings-*</c> の保持：名前の時刻から<see cref="ServiceSettingsDays"/>日を超えた検証済みだけを消し、最新の検証済み1件は期限後も残す。
-    /// <paramref name="newName"/> には今回作った名前（作らなかったときは最新の検証済み）を渡す。<c>auto-*</c>・<c>manual-*</c>・<c>pre-*</c>・<c>event-*</c> など他の名前には触れない。
+    /// サービス設定の自動バックアップ <c>settings-*</c> の保持：名前の時刻から<see cref="ServiceSettingsDays"/>日を超えた検証済みを消す（「最大7日分」の指定どおり、最新の1件でも期限後は残さない）。
+    /// <c>auto-*</c>・<c>manual-*</c>・<c>pre-*</c>・<c>event-*</c> など他の名前には触れない。リンク・形式外・未検証は触れない（未検証は <see cref="SweepServiceSettingsRemnants"/>）。
     /// </summary>
-    public static RetentionResult ApplyServiceSettings(string root, string newName, DateTimeOffset now, Action<string>? beforeDelete = null) =>
-        ApplyEventDays(root, newName, ServiceSettingsDays, now, BackupNames.ServiceSettings, beforeDelete);
+    public static RetentionResult ApplyServiceSettings(string root, DateTimeOffset now, Action<string>? beforeDelete = null)
+    {
+        int deleted = 0, failed = 0, skipped = 0;
+        try {
+            root = Path.GetFullPath(root);
+            StorageLease.RejectLinks(root);
+            var limit = TimeSpan.FromDays(ServiceSettingsDays);
+            var expired = Directory.EnumerateDirectories(root).Select(p => Path.GetFileName(p))
+                .Where(n => BackupNames.ServiceSettings.IsMatch(n) && IsRealDirectory(Path.Combine(root, n)) && IsVerified(Path.Combine(root, n)) && StampTime(n) is { } t && now - t > limit).ToList();
+            foreach (var name in expired)
+                switch (Delete(root, name, BackupNames.ServiceSettings, beforeDelete)) { case 1: deleted++; break; case 0: skipped++; break; default: failed++; break; }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return new("scan-failed", deleted, failed, skipped);
+        }
+        return new(failed > 0 ? "delete-failed" : "ok", deleted, failed, skipped);
+    }
 
     /// <summary>書きかけで残った <c>settings-*</c>（検証済みでない）を、作成から<paramref name="minAge"/>を過ぎたものだけ消す。作成中のものに触れないための猶予。消した件数を返す。</summary>
     public static int SweepServiceSettingsRemnants(string root, TimeSpan minAge, DateTimeOffset now, Action<string>? beforeDelete = null)
