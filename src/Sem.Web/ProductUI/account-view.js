@@ -419,12 +419,12 @@
  const text=(slot,id,msg,role)=>{let p=slot.querySelector('#'+id);if(!p){p=el('p',{id,role:role||'status'});slot.append(p);}p.textContent=msg;p.hidden=!msg;};
 
  // ---- 本人 ----
- async function mount(slot,{dateText,unauthorized}={}){
+ async function load(slot,{dateText,unauthorized}={}){
   slot.replaceChildren(el('p',{role:'status',text:'アカウント削除の状態を確認しています。'}));
   const r=await get('/api/ui/account/deletion');
   if(r.status===401){unauthorized?.();return;}
   const v=r.json;
-  if(r.status!==200||!v||typeof v.state!=='string'){slot.replaceChildren(el('p',{role:'alert',text:'アカウント削除の状態を表示できません。'}),el('button',{type:'button',id:'retry-deletion',text:'再読み込み'}));slot.querySelector('#retry-deletion').onclick=()=>mount(slot,{dateText,unauthorized});return;}
+  if(r.status!==200||!v||typeof v.state!=='string'){slot.replaceChildren(el('p',{role:'alert',text:'アカウント削除の状態を表示できません。'}),el('button',{type:'button',id:'retry-deletion',text:'再読み込み'}));slot.querySelector('#retry-deletion').onclick=()=>load(slot,{dateText,unauthorized});return;}
   const intro=el('div',{},
    el('p',{text:'削除を申請すると、全体管理者が理由を確認して承認します。承認されると、登録のメールアドレスへ復旧キーが届き、個人情報が削除されます。'}),
    el('p',{class:'tiny muted',text:'削除される情報：'+ERASED+'。'}),
@@ -433,7 +433,7 @@
   if(v.state==='pending'){
    slot.replaceChildren(intro,el('p',{id:'deletion-pending',role:'status',text:'削除を申請中です（'+(dateText?dateText(v.requestedAt):v.requestedAt)+'）。全体管理者の判断をお待ちください。'}),
     el('button',{type:'button',id:'deletion-cancel',text:'申請を取り消す'}),el('p',{id:'deletion-message',role:'alert',hidden:''}));
-   slot.querySelector('#deletion-cancel').onclick=async ev=>{ev.target.disabled=true;const c=await post('/api/ui/account/deletion/cancel',{});if(c.status===401){unauthorized?.();return;}if(c.status===200){mount(slot,{dateText,unauthorized});return;}ev.target.disabled=false;text(slot,'deletion-message',message(c,'取り消せませんでした。'),'alert');};
+   slot.querySelector('#deletion-cancel').onclick=async ev=>{ev.target.disabled=true;const c=await post('/api/ui/account/deletion/cancel',{});if(c.status===401){unauthorized?.();return;}if(c.status===200){load(slot,{dateText,unauthorized});return;}ev.target.disabled=false;text(slot,'deletion-message',message(c,'取り消せませんでした。'),'alert');};
    return;
   }
   if(!v.canRequest){slot.replaceChildren(intro,el('p',{id:'deletion-blocked',role:'status',text:typeof v.blocked==='string'?v.blocked:'このアカウントは削除を申請できません。'}));return;}
@@ -449,10 +449,19 @@
     el('label',{class:'inline'},ok,el('span',{text:' 上記の内容を理解しました（承認されると元に戻せません。履歴の引き継ぎには復旧キーが必要です）'})),el('p',{id:'deletion-message',role:'alert',hidden:''}),submit,back);
    const sync=()=>{const n=[...ta.value.trim()].length;count.textContent=n+' / 500字';submit.disabled=!(ok.checked&&n>=3&&n<=500);};
    ta.oninput=sync;ok.onchange=sync;sync();
-   back.onclick=()=>mount(slot,{dateText,unauthorized});
-   form.onsubmit=async ev=>{ev.preventDefault();if(submit.disabled)return;submit.disabled=true;const c=await post('/api/ui/account/deletion/request',{reason:ta.value.trim()});if(c.status===401){unauthorized?.();return;}if(c.status===200){mount(slot,{dateText,unauthorized});return;}text(slot,'deletion-message',message(c,'申請できませんでした。'),'alert');sync();};
+   back.onclick=()=>load(slot,{dateText,unauthorized});
+   form.onsubmit=async ev=>{ev.preventDefault();if(submit.disabled)return;submit.disabled=true;const c=await post('/api/ui/account/deletion/request',{reason:ta.value.trim()});if(c.status===401){unauthorized?.();return;}if(c.status===200){load(slot,{dateText,unauthorized});return;}text(slot,'deletion-message',message(c,'申請できませんでした。'),'alert');sync();};
    slot.replaceChildren(intro,form);ta.focus();
   };
+ }
+
+ // マイアカウントを開くたびにAPIを呼ばないよう、区画を開いたとき（details）に初めて状態を読む。
+ function mount(slot,opts={}){
+  const body=el('div',{id:'deletion-body'});
+  const d=el('details',{id:'deletion-details'},el('summary',{text:'アカウントの削除について'}),body);
+  slot.replaceChildren(d);
+  let loaded=false;
+  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
  }
 
  // ---- 全体管理者 ----
