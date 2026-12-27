@@ -80,7 +80,7 @@
    {t:'イベント一覧',open:is(/^(#\/?)?$|^#\/events\//),items:[{t:'イベント一覧',href:'#/',l:2},...knownEvents.map(e=>({t:e.title,href:'#/events/'+encodeURIComponent(e.id),l:3}))]},
    {t:'マイアカウント',open:is(/^#\/(account|notifications|invitations)(\/|$)/),items:[
     {t:'プロフィール',href:'#/account',l:2},{t:'メールアドレス',href:'#/account',target:'.account-email-summary',l:2},{t:'パスキー',href:'#/account',target:'#my-account-security',l:2},
-    {t:'通知設定',href:'#/notifications/manage',l:2},{t:'招待管理',href:'#/invitations/manage',l:2}]}];
+    {t:'通知設定',href:'#/notifications/manage',l:2},{t:'アカウントの削除',href:'#/account',target:'#my-deletion-slot',l:2},{t:'招待管理',href:'#/invitations/manage',l:2}]}];
   groups.push('APPEARANCE');
   if(person.isAdmin)groups.push({t:'サービス管理',open:is(/^#\/admin\//),items:[
    {t:'共通設定',href:'#/admin/users',target:'#admin-site-settings',l:2},
@@ -88,7 +88,7 @@
    {t:'イベントプリセット設定',href:'#/admin/users',target:'#admin-presets',l:2},{t:'演奏パート',href:'#/admin/users',target:'#admin-presets',l:3},
    {t:'通知設定',href:'#/admin/users',target:'#admin-push-service',l:2},
    {t:'通知のON/OFF（状態）',href:'#/admin/users',target:'#admin-push-service',l:3},{t:'送信の失敗',href:'#/admin/users',target:'#admin-delivery-failures',l:3},{t:'メール送信設定',href:'#/admin/mail',l:2},{t:'メール文面',href:'#/admin/mail-templates',l:2},
-   {t:'ユーザー管理',href:'#/admin/accounts',l:2},{t:'ユーザー一覧',href:'#/admin/accounts',l:3},{t:'招待リンク一覧',href:'#/admin/users',target:'.invitation-admin-ledger',l:3},
+   {t:'ユーザー管理',href:'#/admin/accounts',l:2},{t:'ユーザー一覧',href:'#/admin/accounts',l:3},{t:'アカウント削除の承認',href:'#/admin/accounts',target:'#admin-deletion-slot',l:3},{t:'招待リンク一覧',href:'#/admin/users',target:'.invitation-admin-ledger',l:3},
    {t:'監査履歴',href:'#/admin/audit',l:2}]});
   return groups;
  }
