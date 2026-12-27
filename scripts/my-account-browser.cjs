@@ -31,7 +31,8 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  check(await page.locator('#push-device #enable-push').count() === 1 && await page.locator('#push-device #disable-push').count() === 1 && await page.locator('#push-binding').count() === 1 && await page.locator('#browser-notification-permission').count() === 1 && await page.locator('#push-device h1').count() === 0, 'この端末の通知：通知管理と同じid・文言で、見出しの階層だけ下げる');
  check(await page.locator('#enable-push').isDisabled() || await page.locator('#enable-push').isEnabled(), '（前提）端末の通知の操作ボタンが画面に出る');
  check(await page.evaluate(() => window.__calls) === 0 && (writes.filter(w => !/\/api\/ui\/push\/(config|current\/status|devices)$/.test(w)).length === 0), '画面を開くだけでは、許可要求・Service Worker登録・購読を呼ばず、書込み（POST等）も0');
- check(await page.evaluate(() => document.querySelector('#notification-preferences,.notification-definitions,#notification-event') === null), '受け取り設定・イベント別の通知は通知管理に残し、ここへ出さない（PR-1では移さない）');
+ await page.waitForSelector('.my-account #notification-preferences');
+ check(await page.locator('.my-account #notification-preferences').count() === 1 && await page.locator('.my-account #notification-event').count() === 1, '通知設定の枠に、受け取り設定とイベント別の通知が（非同期の読み込み後に）出る');
 
  // 古い入口は、読取の前にマイアカウントへ置き換わる（履歴に古い経路を残さない）。手続きの経路（トークン付きの追加・#/account/email）は置き換えない。
  for (const legacy of ['#/account/manage', '#/account/passkeys', '#/account/notifications']) {
