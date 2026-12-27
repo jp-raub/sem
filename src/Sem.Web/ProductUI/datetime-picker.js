@@ -4,7 +4,7 @@
 //   モバイルは各端末のUI、PCはブラウザーの日付・時刻の選択UI。showPicker が使えない環境では隠し入力を一時的に見せて操作できるようにする。
 // data-sem-picker の値：
 //   "datetime"＝文字入力欄（yyyy/MM/dd HH:mm）。内部ではdatetime-localを使い、選んだ値を同じ書式へ戻す。
-//   "date"／"time"＝type=date／type=time の入力欄（そのまま showPicker を呼ぶ）。
+//   "date"／"time"＝type=date／type=time の入力欄。欄を押すと showPicker を呼ぶ（ボタン・ラッパーは足さない）。
 // 守ること：値・内容はconsole・URL・端末保存へ出さない。localStorage／sessionStorageを使わない。選択は入力欄へ input／change を送るだけで、送信・保存はしない。
 (()=>{
   const MARK='semPickerReady';
@@ -32,6 +32,11 @@
     const kind=field.dataset.semPicker;
     if(!KINDS[kind]||field.dataset[MARK]||!field.parentNode)return;
     field.dataset[MARK]='true';
+    // date／time は入力欄そのものがネイティブの選択UIを持つ。画面の構造・寸法を変えないため、ボタンは足さず、欄を押したときにも選択UIを開く。
+    if(kind!=='datetime'){
+      field.addEventListener('click',()=>{if(!field.disabled&&!field.readOnly)show(field);});
+      return;
+    }
     const wrap=document.createElement('span');wrap.className='sem-picker-wrap';
     field.parentNode.insertBefore(wrap,field);wrap.appendChild(field);
     const button=document.createElement('button');button.type='button';button.className='sem-picker-button compact';
