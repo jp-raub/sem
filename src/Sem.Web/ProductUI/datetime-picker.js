@@ -18,7 +18,8 @@
   function style(){
     if(document.getElementById('sem-picker-style'))return;
     const s=document.createElement('style');s.id='sem-picker-style';
-    s.textContent='.sem-picker-button{margin-left:4px;flex:0 0 auto;min-width:32px;min-height:32px;padding:0 6px;line-height:1;cursor:pointer}'
+    s.textContent='.sem-picker-field{box-sizing:border-box;width:calc(100% - 40px);max-width:calc(100% - 40px);vertical-align:middle}'
+      +'.sem-picker-button{margin-left:4px;flex:0 0 auto;min-width:32px;min-height:32px;padding:0 6px;line-height:1;cursor:pointer}'
       +'.sem-picker-proxy{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}'
       +'.sem-picker-proxy.sem-picker-visible{position:static;width:auto;height:auto;opacity:1;pointer-events:auto}';
     document.head.appendChild(s);
@@ -36,7 +37,7 @@
       return;
     }
     // 入力欄そのものは動かさない（親の付け替えはフォーカス・入力中の値を失わせうる）。ボタンと隠し入力を、欄の直後へ足すだけにする。
-    const anchor=field;
+    const anchor=field;field.classList.add('sem-picker-field');
     const button=document.createElement('button');button.type='button';button.className='sem-picker-button compact';
     button.setAttribute('aria-label',LABELS[kind]);button.title=LABELS[kind];button.textContent=ICONS[kind];
     anchor.after(button);
