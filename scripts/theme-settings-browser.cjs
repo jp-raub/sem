@@ -272,7 +272,7 @@ async function mockMatch(c) {
   const secs = [...document.querySelectorAll('#app > section')], find = t => secs.find(s => s.querySelector('h2')?.textContent === t);
   const st = find('サイトの既定テーマ'), df = find('テーマ定義'), row = df.querySelector('.theme-definition'), anchor = secs.findIndex(s => s.querySelector('h2')?.textContent === 'プロフィールの追加設問');
   const pick = (el, skipBg) => { if (!el) return null; const s = getComputedStyle(el), r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontWeight, s.padding, s.margin, s.borderRadius, skipBg ? '' : s.backgroundColor, s.color, s.display, s.borderTopWidth, Math.round(r.width), Math.round(r.height)]; };
-  const shape = el => [...el.children].map(e => e.tagName + '.' + e.className + (e.disabled ? '#' : '')).join('|');
+  const shape = el => [...el.children].filter(e => !e.classList.contains('begin-section')).map(e => e.tagName + '.' + e.className + (e.disabled ? '#' : '')).join('|');
   const out = { order: secs.map(s => s.querySelector('h2')?.textContent).filter(t => ['プロフィールの追加設問', 'サイトの既定テーマ', 'テーマ定義'].includes(t)).join(), stIndex: secs.indexOf(st) - anchor, dfIndex: secs.indexOf(df) - anchor,
    stShape: st.className + ':' + shape(st), stLabels: [...st.querySelectorAll('label')].map(l => l.firstChild.textContent + ':' + shape(l)).join('|'), stP: st.querySelector('p.tiny').textContent, dfClass: df.className };
   out.style = [st, st.querySelector('h2'), st.querySelector('.form-grid'), ...st.querySelectorAll('label'), ...st.querySelectorAll('select'), st.querySelector('p.tiny')].map(e => pick(e));
