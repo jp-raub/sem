@@ -51,6 +51,7 @@ async Task Core()
     await PhaseChecks.RunLimitsAsync();
     await PresetChecks.RunAsync(h);
     await PresetChecks.RunLimitsAsync();
+    await EventPresetChecks.RunAsync(h);
     await TimetableChecks.RunAsync(h);
     await TimetableChecks.RunLimitsAsync();
     await QuestionChecks.RunAsync(h);
