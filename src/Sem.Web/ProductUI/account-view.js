@@ -398,3 +398,96 @@
  const flowing=()=>flow!==null,noticed=()=>notice!==null;
  window.SemAccountView={valid,combine,route,accept,active,flowing,noticed,content,bind,reset,startAddition,confirmation,submit,closeEditor};
 })();
+// アカウントの削除（本人の申請・取消と、全体管理者の承認・却下）。マイアカウントの区画 `#my-deletion-slot` と、ユーザー一覧の区画 `#admin-deletion-slot` へ描く。
+// 本人：GET /api/ui/account/deletion ・ POST .../request（理由3〜500字＋確認チェック）・POST .../cancel。管理者：GET /api/ui/administration/account-deletions ・ POST .../{id}/decision。
+// 入力値・理由はtextContent・value経由でだけ表示する。承認は取り消せないため、確認チェックを必須にする。メール・復旧キーは画面に出さない（復旧キーは本人宛のメールだけ）。
+(()=>{
+ const ERASED='メールアドレス・パスキー・プロフィール・通知の設定・イベントへの回答・コメント・端末の登録など';
+ const KEPT='表示名と、参加登録・受付・操作の記録などの履歴（イベントの運営で表示名とともに参照するため）';
+ async function csrf(){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
+ async function post(path,body){
+  try{
+   const token=await csrf();if(!token)return {status:0};
+   const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify(body)});
+   let json=null;try{const t=await r.text();if(t.length<=16384)json=JSON.parse(t);}catch{json=null;}
+   return {status:r.status,json};
+  }catch{return {status:0};}
+ }
+ async function get(path){try{const r=await fetch(path,{cache:'no-store',credentials:'same-origin'});if(r.status!==200)return {status:r.status};const t=await r.text();return t.length>262144?{status:0}:{status:200,json:JSON.parse(t)};}catch{return {status:0};}}
+ const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
+ const message=(r,fallback)=>typeof r?.json?.error==='string'?r.json.error:r?.status===0?'通信できませんでした。結果を確認できていません。開き直して状態を確認してください。':fallback;
+ const text=(slot,id,msg,role)=>{let p=slot.querySelector('#'+id);if(!p){p=el('p',{id,role:role||'status'});slot.append(p);}p.textContent=msg;p.hidden=!msg;};
+
+ // ---- 本人 ----
+ async function load(slot,{dateText,unauthorized}={}){
+  slot.replaceChildren(el('p',{role:'status',text:'アカウント削除の状態を確認しています。'}));
+  const r=await get('/api/ui/account/deletion');
+  if(r.status===401){unauthorized?.();return;}
+  const v=r.json;
+  if(r.status!==200||!v||typeof v.state!=='string'){slot.replaceChildren(el('p',{role:'alert',text:'アカウント削除の状態を表示できません。'}),el('button',{type:'button',id:'retry-deletion',text:'再読み込み'}));slot.querySelector('#retry-deletion').onclick=()=>load(slot,{dateText,unauthorized});return;}
+  const intro=el('div',{},
+   el('p',{text:'削除を申請すると、全体管理者が理由を確認して承認します。承認されると、登録のメールアドレスへ復旧キーが届き、個人情報が削除されます。'}),
+   el('p',{class:'tiny muted',text:'削除される情報：'+ERASED+'。'}),
+   el('p',{class:'tiny muted',text:'残る情報：'+KEPT+'。'}),
+   el('p',{class:'tiny muted',text:'あとで同じ人として使い直すときは、新しいアカウントを作り、登録から1週間以内でイベントへの参加登録をする前に、復旧キーで履歴の引き継ぎを申請できます。'}));
+  if(v.state==='pending'){
+   slot.replaceChildren(intro,el('p',{id:'deletion-pending',role:'status',text:'削除を申請中です（'+(dateText?dateText(v.requestedAt):v.requestedAt)+'）。全体管理者の判断をお待ちください。'}),
+    el('button',{type:'button',id:'deletion-cancel',text:'申請を取り消す'}),el('p',{id:'deletion-message',role:'alert',hidden:''}));
+   slot.querySelector('#deletion-cancel').onclick=async ev=>{ev.target.disabled=true;const c=await post('/api/ui/account/deletion/cancel',{});if(c.status===401){unauthorized?.();return;}if(c.status===200){load(slot,{dateText,unauthorized});return;}ev.target.disabled=false;text(slot,'deletion-message',message(c,'取り消せませんでした。'),'alert');};
+   return;
+  }
+  if(!v.canRequest){slot.replaceChildren(intro,el('p',{id:'deletion-blocked',role:'status',text:typeof v.blocked==='string'?v.blocked:'このアカウントは削除を申請できません。'}));return;}
+  const open=el('button',{type:'button',id:'deletion-open',text:'アカウントの削除を申請する'});
+  slot.replaceChildren(intro,open);
+  open.onclick=()=>{
+   const ta=el('textarea',{id:'deletion-reason',rows:'4',maxlength:'500',required:'','aria-describedby':'deletion-count'});
+   const count=el('p',{id:'deletion-count',class:'tiny muted'});
+   const ok=el('input',{type:'checkbox',id:'deletion-confirm'});
+   const submit=el('button',{type:'submit',id:'deletion-submit',class:'primary',text:'削除を申請する',disabled:''});
+   const back=el('button',{type:'button',id:'deletion-back',text:'やめる'});
+   const form=el('form',{id:'deletion-form'},el('label',{for:'deletion-reason',text:'削除したい理由（3〜500字。全体管理者が確認します）'}),ta,count,
+    el('label',{class:'inline'},ok,el('span',{text:' 上記の内容を理解しました（承認されると元に戻せません。履歴の引き継ぎには復旧キーが必要です）'})),el('p',{id:'deletion-message',role:'alert',hidden:''}),submit,back);
+   const sync=()=>{const n=[...ta.value.trim()].length;count.textContent=n+' / 500字';submit.disabled=!(ok.checked&&n>=3&&n<=500);};
+   ta.oninput=sync;ok.onchange=sync;sync();
+   back.onclick=()=>load(slot,{dateText,unauthorized});
+   form.onsubmit=async ev=>{ev.preventDefault();if(submit.disabled)return;submit.disabled=true;const c=await post('/api/ui/account/deletion/request',{reason:ta.value.trim()});if(c.status===401){unauthorized?.();return;}if(c.status===200){load(slot,{dateText,unauthorized});return;}text(slot,'deletion-message',message(c,'申請できませんでした。'),'alert');sync();};
+   slot.replaceChildren(intro,form);ta.focus();
+  };
+ }
+
+ // マイアカウントを開くたびにAPIを呼ばないよう、区画を開いたとき（details）に初めて状態を読む。
+ function mount(slot,opts={}){
+  const body=el('div',{id:'deletion-body'});
+  const d=el('details',{id:'deletion-details'},el('summary',{text:'アカウントの削除について'}),body);
+  slot.replaceChildren(d);
+  let loaded=false;
+  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
+ }
+
+ // ---- 全体管理者 ----
+ async function mountAdmin(slot,{dateText,unauthorized}={}){
+  slot.replaceChildren(el('p',{role:'status',text:'アカウント削除の申請を確認しています。'}));
+  const r=await get('/api/ui/administration/account-deletions');
+  if(r.status===401){unauthorized?.();return;}
+  if(r.status===403){slot.replaceChildren();return;}
+  const list=r.json?.requests;
+  if(r.status!==200||!Array.isArray(list)){slot.replaceChildren(el('p',{role:'alert',text:'アカウント削除の申請を表示できません。'}),el('button',{type:'button',id:'retry-admin-deletion',text:'再読み込み'}));slot.querySelector('#retry-admin-deletion').onclick=()=>mountAdmin(slot,{dateText,unauthorized});return;}
+  const head=el('h2',{text:'アカウント削除の申請'});
+  if(list.length===0){slot.replaceChildren(head,el('p',{id:'admin-deletion-empty',class:'tiny muted',text:'確認待ちの申請はありません。'}));return;}
+  const items=list.map(q=>{
+   const reason=el('p',{class:'deletion-reason',text:q.reason});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
+   const ok=el('input',{type:'checkbox','aria-label':q.displayName+' さんの削除を承認する内容を理解した'});
+   const approve=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して削除する',disabled:''});
+   const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
+   const msg=el('p',{role:'alert',class:'deletion-message',hidden:''});
+   ok.onchange=()=>{approve.disabled=!ok.checked;};
+   const decide=async(decision,btn)=>{approve.disabled=true;reject.disabled=true;const c=await post('/api/ui/administration/account-deletions/'+encodeURIComponent(q.id)+'/decision',{decision});if(c.status===401){unauthorized?.();return;}if(c.status===200){mountAdmin(slot,{dateText,unauthorized});return;}msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;reject.disabled=false;approve.disabled=!ok.checked;};
+   approve.onclick=()=>decide('approve',approve);reject.onclick=()=>decide('reject',reject);
+   return el('li',{class:'deletion-request','data-id':q.id},el('p',{},el('strong',{text:q.displayName}),document.createTextNode('　申請日時：'+(dateText?dateText(q.requestedAt):q.requestedAt))),reason,
+    el('label',{class:'inline'},ok,el('span',{text:' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません）'})),approve,reject,msg);
+  });
+  const ul=el('ul',{id:'admin-deletion-list'},...items);ul.style.listStyle='none';ul.style.padding='0';
+  slot.replaceChildren(head,el('p',{class:'tiny muted',text:'復旧キーのメールを送れないときは承認できません（何も変更されません）。'}),ul);
+ }
+ window.SemAccountDeletion={mount,mountAdmin};
+})();

@@ -123,6 +123,7 @@ jobs:
               Sem.PublicAnswer.Checks \
               Sem.Message.Checks \
               Sem.AdminUsers.Checks \
+              Sem.AccountDeletion.Checks \
               Sem.Authorization.Checks
           fi
   acceptance-browser:
