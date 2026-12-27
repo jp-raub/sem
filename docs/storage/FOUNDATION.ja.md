@@ -279,9 +279,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - イベントのロールバックでは戻さない（`EventSnapshotCatalog` で認証区分）。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationからの更新・他の表の不変・制約）、`Sem.Authentication.Checks`（成功時だけ記録・更新）、`Sem.AdminUsers.Checks`。実DBへの適用は未実施（公開版では「マイグレーション適用」の対応が要る）。
 
+## アカウント削除（migration `AddAccountDeletion`）
+
+有効migrationは**60件**。**表 `AccountDeletionRequests`・`DeletedAccounts` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。FKはすべて `AspNetUsers`（および削除済みの印→申請）へ Restrict。`AccountDeletionRequests` は確認待ちを利用者ごとに1件に制限する部分一意索引と、判断後は理由が空であるCHECKを持つ。`DeletedAccounts` は復旧キーのハッシュ（64字・一意）だけを持ち、キー本体は保存しない。`model-provenance.json` の `postBaselineChanges` に記録し（変更したモデルファイルは `Models/Runtime/Models.cs`・`Data/ApplicationDbContext.cs`）、適用済みmigrationは変更していない。分類台帳へは `manual`。`EventSnapshotCatalog` では認証区分（戻さない）。
+
+- 生成：`dotnet ef`（ツール 10.0.16）相当の `IMigrationsScaffolder` を、Identity スキーマ Version3 を渡す一時のコンソール（リポジトリには入れない）から呼んで生成した。snapshotの差分は追加だけ。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存の全表の行の不変、2表だけの追加、部分一意索引・CHECK・FK Restrict）、`scripts/storage-source-checks.py`。使い方・画面は [アカウント削除の接続](../ui/ACCOUNT-DELETION-CONNECTION.ja.md)。
+- **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。
+
 ## イベントプリセット（migration `AddEventPresetSections`）
 
-有効migrationは**60件**。**表 `EventPresetSections` の追加だけ**（主キー `Section`＝`Phase`／`Timetable`／`Question`・`Body`＝JSON・`RowVersion`。CHECK：区画名・`json_valid` かつ65536字以下・版≥1）。既存の表・列・行・索引・FK・認証表は変えず、既存DBへ行も作らない（行なし＝未設定）。区分は manual。理由・API・イベント作成への取り込みは [イベントプリセットの接続](../ui/EVENT-PRESET-CONNECTION.ja.md)。
+有効migrationは**61件**。**表 `EventPresetSections` の追加だけ**（主キー `Section`＝`Phase`／`Timetable`／`Question`・`Body`＝JSON・`RowVersion`。CHECK：区画名・`json_valid` かつ65536字以下・版≥1）。既存の表・列・行・索引・FK・認証表は変えず、既存DBへ行も作らない（行なし＝未設定）。区分は manual。理由・API・イベント作成への取り込みは [イベントプリセットの接続](../ui/EVENT-PRESET-CONNECTION.ja.md)。
 
 - 生成：`dotnet ef` 10.0.16 と、一時の設計時ファクトリー（Identity スキーマ Version3 を渡す）を使った。snapshotの差分は追加だけ（26行）。
 - イベントのロールバックでは戻さない（`EventSnapshotCatalog` でサイト区分）。

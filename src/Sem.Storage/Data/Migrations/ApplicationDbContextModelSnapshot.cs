@@ -3273,6 +3273,56 @@ namespace Sem.Web.Data.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.AccountDeletionRequest", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DecidedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecidedBy")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DecidedBy");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("\"Status\"='Pending'");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("AccountDeletionRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AccountDeletionRequest_At", "\"CreatedAt\">0");
+
+                            t.HasCheckConstraint("CK_AccountDeletionRequest_Decision", "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
+
+                            t.HasCheckConstraint("CK_AccountDeletionRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.Audit", b =>
                 {
                     b.Property<string>("Id")
@@ -3302,6 +3352,52 @@ namespace Sem.Web.Data.Migrations
                     b.ToTable("Audits", null, t =>
                         {
                             t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.DeletedAccount", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("DeletedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("RecoveredAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RecoveredToUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RecoveryKeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("RecoveredToUserId");
+
+                    b.HasIndex("RecoveryKeyHash")
+                        .IsUnique();
+
+                    b.HasIndex("RequestId")
+                        .IsUnique();
+
+                    b.ToTable("DeletedAccounts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DeletedAccount_At", "\"DeletedAt\">0");
+
+                            t.HasCheckConstraint("CK_DeletedAccount_Hash", "length(\"RecoveryKeyHash\")=64");
+
+                            t.HasCheckConstraint("CK_DeletedAccount_Recovery", "(\"RecoveredAt\" IS NULL AND \"RecoveredToUserId\" IS NULL) OR (\"RecoveredAt\">0 AND \"RecoveredToUserId\" IS NOT NULL)");
                         });
                 });
 
@@ -5162,6 +5258,40 @@ namespace Sem.Web.Data.Migrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.AccountDeletionRequest", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("DecidedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.DeletedAccount", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("RecoveredToUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Sem.Web.Runtime.AccountDeletionRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithOne()
+                        .HasForeignKey("Sem.Web.Runtime.DeletedAccount", "UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

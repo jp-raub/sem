@@ -47,7 +47,7 @@ class BrowserCiChecks(unittest.TestCase):
         for project, parts in {'Hosting': ['backup', 'core', 'migration'], 'EventEntry': ['a', 'b'], 'Push': ['a', 'b']}.items():
             self.assertEqual(sorted(r for r in runs if '.%s.' % project in r), sorted('tests/Sem.%s.Checks@%s' % (project, x) for x in parts))
         self.assertEqual(len(runs), len(set(runs)))
-        self.assertEqual(len(runs), 38)  # 認可の既定拒否検査 Sem.Authorization.Checks を追加。 WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
+        self.assertEqual(len(runs), 39)  # アカウント削除 Sem.AccountDeletion.Checks を追加。 認可の既定拒否検査 Sem.Authorization.Checks を追加。 WP25 PR⑤：Sem.Notification.Checks を integration-checks の専用stepへ追加。メール設定③：Sem.MailSettings.Checks（約20秒）を integration-checks の保存基盤の集中検証へ追加
         for job in (main, dotnet):
             for stage in job.split('      - name: ')[1:]:
                 for marker in ('dotnet run --project', 'scripts/run-dotnet-checks.sh'):

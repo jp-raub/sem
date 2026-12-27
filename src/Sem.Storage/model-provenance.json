@@ -315,10 +315,12 @@
         "TestEvent",
         "Participation",
         "Audit",
-        "PasskeyAddition"
+        "PasskeyAddition",
+        "AccountDeletionRequest",
+        "DeletedAccount"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "525f753707590d56cc43e7de0c8598307e10469b882f61f8d1fecb53b1612d2a"
+      "outputSha256": "f95a314098d8d521265cf388fa577130940755c7a0db986243a18b4c54849b3f"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -347,7 +349,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "c3c190d3b07e4af176a32128e3cc90dbe9d1a08030eeaac62f8c5e2180fcd037"
+      "sha256": "4cf6b2696ec01d2130a188a2d6285554b1be39a715d32794a4a04c3b9b621ca2"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -852,7 +854,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "dc619819a60b252cbe2637e38dccdeca53ffdaa7174a13efebb3f63ba62ddc0f"
+      "sha256": "e3de130463a79617fd078dffd4422b78efa443ffc838b6f1b81e5d7e7f2d2bd3"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -960,13 +962,23 @@
       "sha256": "409746f0b3b2c73df0f994f4e88c60e9d45f5c68e99b26434387846991775dc2"
     },
     {
-      "path": "Data/Migrations/20261227144858_AddEventPresetSections.Designer.cs",
-      "source": "Data/Migrations/20261227144858_AddEventPresetSections.Designer.cs",
-      "sha256": "074c3ff2cb7d27e62593e0ac96e49cb65bd72b18887f12e583bc991ad6d3d3ec"
+      "path": "Data/Migrations/20261227131318_AddAccountDeletion.cs",
+      "source": "Data/Migrations/20261227131318_AddAccountDeletion.cs",
+      "sha256": "ffc8f54a10a1d091ce73c10cb5f9ac47e5f0db4d2b3e750f9c58a94c5633da22"
     },
     {
-      "path": "Data/Migrations/20261227144858_AddEventPresetSections.cs",
-      "source": "Data/Migrations/20261227144858_AddEventPresetSections.cs",
+      "path": "Data/Migrations/20261227131318_AddAccountDeletion.Designer.cs",
+      "source": "Data/Migrations/20261227131318_AddAccountDeletion.Designer.cs",
+      "sha256": "cde94bbb8f7f8018f86a1e12941e69d6e33562e076e603da915428f3142580c4"
+    },
+    {
+      "path": "Data/Migrations/20261227152421_AddEventPresetSections.Designer.cs",
+      "source": "Data/Migrations/20261227152421_AddEventPresetSections.Designer.cs",
+      "sha256": "e4b01f9b4ab142a96a46ea0a6c563987e5cf67c3cc198052663a1d9a001eb85a"
+    },
+    {
+      "path": "Data/Migrations/20261227152421_AddEventPresetSections.cs",
+      "source": "Data/Migrations/20261227152421_AddEventPresetSections.cs",
       "sha256": "b3ebbb96d946afa98cef71eb35a06b5ccd724375ac1bd889bfd90c6e35ae38a8"
     }
   ],
@@ -1030,7 +1042,8 @@
     "20261221004104_AddPartStartScope",
     "20261221060133_DropPartStartScope",
     "20261222011617_AddUserLastLogin",
-    "20261227144858_AddEventPresetSections"
+    "20261227131318_AddAccountDeletion",
+    "20261227152421_AddEventPresetSections"
   ],
   "postBaselineChanges": [
     {
@@ -1245,7 +1258,20 @@
       "appliedMigrationsUnchanged": true
     },
     {
-      "migration": "20261227144858_AddEventPresetSections",
+      "migration": "20261227131318_AddAccountDeletion",
+      "reason": "利用者本人のアカウント削除（申請→全体管理者の承認→表示名以外の個人情報の消去）を記録するための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 AccountDeletionRequests（削除の申請。利用者1人につき確認待ちは1件まで〔部分一意索引〕。判断後は理由を空へ消去。FK AspNetUsers へ Restrict）",
+        "表 DeletedAccounts（削除済みアカウントの印。復旧キーはSHA-256だけを保存。FK AspNetUsers・AccountDeletionRequests へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261227152421_AddEventPresetSections",
       "reason": "サービス管理の「イベントプリセット設定」（フェーズ・タイムテーブル・イベント設問）を、イベント作成時にコピーする元として保存するため。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
       "added": [
         "表 EventPresetSections（主キー Section。Section は Phase・Timetable・Question のCHECK、Body は json_valid かつ65536文字以下のCHECK、RowVersion は1以上のCHECK。行なし＝未設定）"
