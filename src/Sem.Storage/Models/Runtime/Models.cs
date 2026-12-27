@@ -43,3 +43,34 @@ public class PasskeyAddition
     public long? CompletedAt { get; set; }
     public bool Cancelled { get; set; }
 }
+
+// アカウント削除（利用者の申請→全体管理者の承認→個人情報の消去）の保存モデル。
+/// <summary>
+/// 本人によるアカウント削除の申請。承認は全体管理者だけ。利用者1人につき「確認待ち」は1件まで（部分一意索引）。
+/// <c>Reason</c> は申請理由（3〜500字）。判断すると空文字へ消去する（管理者が読んだ後に自由記述を残さない）。
+/// <c>Status</c>：Pending／Approved／Rejected／Cancelled。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class AccountDeletionRequest
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string UserId { get; set; } = "";
+    public string Reason { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public long CreatedAt { get; set; }
+    public long? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+}
+
+/// <summary>
+/// 削除済みアカウントの印。<c>AspNetUsers</c> の行は履歴（参加登録・受付・操作記録）の参照先として残し、表示名以外を消去する。
+/// <c>RecoveryKeyHash</c> は復旧キーの用途接頭辞付きSHA-256（キー本体は保存しない）。<c>RecoveredAt</c>／<c>RecoveredToUserId</c> は復旧で履歴を引き継いだ記録。
+/// </summary>
+public sealed class DeletedAccount
+{
+    public string UserId { get; set; } = "";
+    public long DeletedAt { get; set; }
+    public string RecoveryKeyHash { get; set; } = "";
+    public string RequestId { get; set; } = "";
+    public long? RecoveredAt { get; set; }
+    public string? RecoveredToUserId { get; set; }
+}

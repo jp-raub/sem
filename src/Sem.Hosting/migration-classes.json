@@ -733,6 +733,18 @@
    "authSafe": true,
    "sha256": "409746f0b3b2c73df0f994f4e88c60e9d45f5c68e99b26434387846991775dc2",
    "note": "表 UserLastLogins（主キー UserId・LastLoginAt〔UTCのUnix秒・>0〕・FK AspNetUsers Restrict）の追加（要件F01 最終ログイン日時）。認証表（AspNetUsers）は変えない。区分は manual（Q29=A の前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261227131318_AddAccountDeletion",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "ffc8f54a10a1d091ce73c10cb5f9ac47e5f0db4d2b3e750f9c58a94c5633da22",
+   "note": "表 AccountDeletionRequests・DeletedAccounts の追加（アカウント削除。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
   }
  ]
 }
