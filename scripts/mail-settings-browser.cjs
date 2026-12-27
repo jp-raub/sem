@@ -174,8 +174,8 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await loginAs(plain, PLAIN);
    const before = requestUrls.filter(u => u.includes('/api/admin/mail-settings/')).length;
    await plain.page.goto(origin + '/#/admin/mail');
-   await plain.page.waitForSelector('#mail-forbidden');
-   check((await text(plain, '#mail-forbidden')).includes('全体管理者') && await plain.page.locator('#mail-form').count() === 0, '一般利用者には権限の案内だけで、フォームを出さない');
+   await plain.page.waitForSelector('#app [role=alert]');
+   check((await text(plain, '#app [role=alert]')).includes('全体管理者') && await plain.page.locator('#mail-form').count() === 0, '一般利用者には権限の案内だけで、フォームを出さない');
    check(requestUrls.filter(u => u.includes('/api/admin/mail-settings/')).length === before, '一般利用者の画面はメール設定APIを呼ばない');
    check(await plain.page.evaluate(async () => (await fetch('/api/admin/mail-settings/state', { credentials: 'same-origin' })).status) === 404, '一般利用者がAPIを直接呼んでも404');
    // 入口（QMAIL11）：一般利用者のメニューには項を出さない（4幅×ライト／ダーク）
@@ -193,17 +193,16 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   // 入口（QMAIL11）：全体管理者にだけサービス管理の直後へ項が出て、クリックで #/admin/mail が開く（4幅×ライト／ダーク）
   for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
    await admin.page.setViewportSize({ width, height: 900 }); await appearanceReady(admin.page, scheme);
-   await admin.page.goto(origin + '/#/'); await admin.page.waitForSelector('#menu');
-   await admin.page.waitForFunction(() => { const a = document.querySelector('#app'); return a && a.textContent.trim() !== '' && !/セッションを確認しています|読み込んでいます/.test(a.textContent); });
-   await admin.page.locator('#menu').click();
-   await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer a[data-management-menu]')].some(a => a.textContent === 'メール送信設定'));
+   await admin.page.goto(origin + '/#/admin/notifications'); await admin.page.waitForSelector('#mail-settings');
+   await admin.page.waitForSelector('#menu'); if (await admin.page.locator('#header-drawer').isHidden()) await admin.page.locator('#menu').click();
+   await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer a.menu-l3')].some(a => a.textContent === 'メール送信設定'));
    const labels = await admin.page.locator('#header-drawer a[data-management-menu]').allTextContents();
-   check(labels.includes('ユーザー管理') && labels.filter(t => t === 'メール送信設定').length === 1, `全体管理者のメニューのサービス管理にメール送信設定が1つ出る ${width}px ${scheme}`);
-   const inside = await admin.page.evaluate(() => { const r = document.querySelector('#header-drawer a[href="#/admin/mail"]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
+   check(labels.includes('ユーザー管理') && (await admin.page.locator('#header-drawer a.menu-l3').allTextContents()).filter(t => t === 'メール送信設定').length === 1, `通知設定のページでメニューにメール送信設定が1つ出る ${width}px ${scheme}`);
+   const inside = await admin.page.evaluate(() => { const r = [...document.querySelectorAll('#header-drawer a.menu-l3')].find(a => a.textContent === 'メール送信設定').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
    check(inside, `項が画面内に収まり横スクロールしない ${width}px ${scheme}`);
-   await admin.page.locator('#header-drawer a[href="#/admin/mail"]').click();
+   await admin.page.locator('#header-drawer a.menu-l3', { hasText: 'メール送信設定' }).click();
    await admin.page.waitForSelector('#mail-settings');
-   check(await admin.page.evaluate(() => location.hash === '#/admin/mail' && document.querySelector('#header-drawer').hidden), `項のクリックで #/admin/mail が開きメニューが閉じる ${width}px ${scheme}`);
+   check(await admin.page.evaluate(() => location.hash === '#/admin/notifications' && (document.querySelector('#header-drawer').hidden || document.body.classList.contains('sem-pc'))), `項のクリックで通知設定のメール送信設定の枠へ移る（モバイルはメニューが閉じる） ${width}px ${scheme}`);
   }
   await admin.page.setViewportSize({ width: 1280, height: 900 }); await appearanceReady(admin.page, 'light');
   await open(admin);
@@ -283,7 +282,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   {
    const approvesBefore = apiPosts('approve').length;
    await openLink(admin, mailA.link);
-   check(await admin.page.evaluate(() => location.hash) === '#/admin/mail' && !(await whole(admin)).includes(tokenOf(mailA.link)) && !requestUrls.slice(-20).some(u => u.includes(tokenOf(mailA.link))), '承認リンクのトークンはURL・DOMから消え、URLへ載せるリクエストも無い');
+   check(await admin.page.evaluate(() => location.hash) === '#/admin/notifications' && !(await whole(admin)).includes(tokenOf(mailA.link)) && !requestUrls.slice(-20).some(u => u.includes(tokenOf(mailA.link))), '承認リンクのトークンはURL・DOMから消え、URLへ載せるリクエストも無い');
    check(await stateOf(admin, '#mail-approve') === 'ready' && apiPosts('approve').length === approvesBefore, 'リンクを開いただけでは承認しない（ボタン操作まで approve を送らない）');
    const summary = await text(admin, '#mail-approve-summary');
    check(summary.includes('smtp-a.example.test') && summary.includes('587') && summary.includes('noreply@example.invalid') && summary.includes('SEM 合成') && !summary.includes(USER) && !summary.includes('1234') && !(await text(admin, '#mail-approve')).includes(PASSWORD), '承認画面は保存した本人にだけ変更内容の要約を出す（パスワード・ユーザー名は出さない）');
