@@ -47,6 +47,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function client({ uv = true } = {}) {
    const id = nextClient++;
    const context = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'X-Forwarded-For': `203.0.113.${id}` } });
+   await context.addInitScript(() => { try { localStorage.setItem('sem.layout-mode', 'mobile'); } catch {} }); // 既存の検査はハンバーガー前提（PC表示は menu-browser で確かめる）
    const page = await context.newPage();
    const external = [];
    await context.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { external.push(u.hostname); return route.abort(); } return route.continue(); });

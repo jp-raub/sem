@@ -76,7 +76,7 @@
    {t:'サイト設定',href:'#/admin/users',target:'#admin-site-settings',l:3},{t:'プロフィール設問',href:'#/admin/users',target:'#admin-profile-questions',l:3},{t:'サイトテーマ定義',href:'#/admin/users',target:'#admin-system-themes',l:3},
    {t:'イベントプリセット設定',href:'#/admin/users',target:'#admin-presets',l:2},{t:'演奏パート',href:'#/admin/users',target:'#admin-presets',l:3},
    {t:'通知設定',href:'#/admin/users',target:'#admin-manual-push',l:2},
-   {t:'プッシュ配信',href:'#/admin/users',target:'#admin-manual-push',l:3},{t:'メールSMTP設定',href:'#/admin/mail',l:3},{t:'通知内容の設定',href:'#/admin/mail-templates',l:3},{t:'送信の失敗',href:'#/admin/users',target:'#admin-delivery-failures',l:3},
+   {t:'プッシュ配信',href:'#/admin/users',target:'#admin-manual-push',l:3},{t:'送信の失敗',href:'#/admin/users',target:'#admin-delivery-failures',l:3},{t:'メール送信設定',href:'#/admin/mail',l:2},{t:'メール文面',href:'#/admin/mail-templates',l:2},
    {t:'ユーザー管理',href:'#/admin/accounts',l:2},{t:'招待リンク一覧',href:'#/admin/users',target:'.invitation-admin-ledger',l:3},
    {t:'監査履歴',href:'#/admin/audit',l:2}]});
   return groups;
