@@ -18,10 +18,8 @@
   function style(){
     if(document.getElementById('sem-picker-style'))return;
     const s=document.createElement('style');s.id='sem-picker-style';
-    s.textContent='.sem-picker-wrap{display:inline-flex;align-items:center;gap:4px;position:relative;max-width:100%}'
-      +'.sem-picker-wrap>input:not(.sem-picker-proxy){flex:1 1 auto;min-width:0}'
-      +'.sem-picker-button{flex:0 0 auto;min-width:32px;min-height:32px;padding:0 6px;line-height:1;cursor:pointer}'
-      +'.sem-picker-proxy{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}'
+    s.textContent='.sem-picker-button{margin-left:4px;flex:0 0 auto;min-width:32px;min-height:32px;padding:0 6px;line-height:1;cursor:pointer}'
+      +'.sem-picker-proxy{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}'
       +'.sem-picker-proxy.sem-picker-visible{position:static;width:auto;height:auto;opacity:1;pointer-events:auto}';
     document.head.appendChild(s);
   }
@@ -37,18 +35,18 @@
       field.addEventListener('click',()=>{if(!field.disabled&&!field.readOnly)show(field);});
       return;
     }
-    const wrap=document.createElement('span');wrap.className='sem-picker-wrap';
-    field.parentNode.insertBefore(wrap,field);wrap.appendChild(field);
+    // 入力欄そのものは動かさない（親の付け替えはフォーカス・入力中の値を失わせうる）。ボタンと隠し入力を、欄の直後へ足すだけにする。
+    const anchor=field;
     const button=document.createElement('button');button.type='button';button.className='sem-picker-button compact';
     button.setAttribute('aria-label',LABELS[kind]);button.title=LABELS[kind];button.textContent=ICONS[kind];
-    wrap.appendChild(button);
+    anchor.after(button);
     let proxy=null;
     if(kind==='datetime'){
       proxy=document.createElement('input');proxy.type='datetime-local';proxy.className='sem-picker-proxy';proxy.tabIndex=-1;
       proxy.setAttribute('aria-label',LABELS[kind]);proxy.setAttribute('aria-hidden','true');proxy.setAttribute('data-sem-picker-proxy','');
       // 隠し入力はフォームの値に含めない（name無し）。min/maxは元の入力欄のdata-min／data-maxを引き継ぐ。
       if(field.dataset.min)proxy.min=field.dataset.min;if(field.dataset.max)proxy.max=field.dataset.max;
-      wrap.appendChild(proxy);
+      button.after(proxy);
       proxy.addEventListener('change',()=>{
         const text=toText(proxy.value);proxy.classList.remove('sem-picker-visible');
         if(!text)return;
