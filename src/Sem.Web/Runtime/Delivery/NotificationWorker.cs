@@ -177,19 +177,18 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
     {
         var unix = now.ToUnixTimeSeconds();
         if (unix >= row.ExpiresAt) return new(Expired, Expired);
-        var activation = await db.Set<ManualNotificationPushActivation>().AsNoTracking().SingleOrDefaultAsync(a => a.Id == 1, ct);
         var recipient = await db.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == row.RecipientId).Select(r => new { r.UserId, r.OperationId, r.EventId }).SingleOrDefaultAsync(ct);
         if (recipient is null) return new(Suppressed, "Recipient");
-        // ロールバックの知らせ（T57 PR⑤。操作Idが mrb:）は全体スイッチ（Activation）・Epoch・Admission を見ない強制の知らせ（Q26=B）。他の任意通知は従来どおり。
+        // ロールバックの知らせ（T57 PR⑤。操作Idが mrb:）は Admission を見ない強制の知らせ（Q26=B）。他の任意通知は受付（Admission）が無ければ送らない（サービス全体のPush配信が無効だった時の受付・受付Txを経ない行）。
         var rollbackNotice = recipient.OperationId.StartsWith(EventRollbackNotice.OperationPrefix, StringComparison.Ordinal);
         if (!rollbackNotice)
         {
             var admission = await db.Set<ManualNotificationPushAdmission>().AsNoTracking().SingleOrDefaultAsync(a => a.OperationId == recipient.OperationId, ct);
-            if (activation is not { Enabled: true } || admission is null || admission.Epoch != activation.Epoch) return new(Suppressed, "Deactivated");
+            if (admission is null) return new(Suppressed, "Deactivated");
         }
         var operation = await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.Id == recipient.OperationId && o.EventId == recipient.EventId).Select(o => new { o.PushMode, o.ActorId }).SingleOrDefaultAsync(ct);
         if (operation is null) return new(Suppressed, "Recipient");
-        // 配信優先：全体スイッチ／Epoch（上）→ Push指定 Off → 期限（先頭）→ 利用者の有効性 → オプトアウト（強制を除く）→ 端末 → 送信器の設定（送信時）。
+        // 配信優先：受付の有無（上）→ Push指定 Off → 期限（先頭）→ 利用者の有効性 → オプトアウト（強制を除く）→ 端末 → 送信器の設定（送信時）。
         if (operation.PushMode == ManualNotificationRules.ModeOff) return new(Suppressed, "ModeOff");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == recipient.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.IsAdmin }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Suppressed, "User");

@@ -163,27 +163,14 @@ sealed class Env : IAsyncDisposable
         return (id, endpoint);
     }
 
-    public Task ActivationOn(long epoch = 1) => Db(async d =>
-    {
-        d.Set<ManualNotificationPushActivation>().Add(new ManualNotificationPushActivation { Id = 1, Enabled = true, Epoch = epoch });
-        await d.SaveChangesAsync();
-    });
-
-    public Task Activation(bool enabled, long epoch) => Sql("UPDATE \"ManualNotificationPushActivations\" SET \"Enabled\"={0}, \"Epoch\"={1} WHERE \"Id\"=1", enabled ? 1 : 0, epoch);
-
-    /// <summary>全体管理者がアプリ内APIと同じサービス（<see cref="ManualPushActivationService"/>）で全体スイッチを切り替える。</summary>
-    public async Task<ManualPushActivationResult> SetSwitch(bool enabled, long expectedEpoch)
-    {
-        using var scope = Provider.CreateScope();
-        var service = new ManualPushActivationService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock);
-        return await service.SetAsync(new AccountPasskeySession(Admin.Id, AdminSession, Admin.Stamp), new ManualPushActivationInput(Guid.NewGuid().ToString("D"), expectedEpoch, enabled), CancellationToken.None);
-    }
+    /// <summary>サービス全体のPush配信が有効か（VAPID設定あり＝送信器が有効）。既定は有効（偽の送信器を渡す）。false なら送信器なし＝無効として任意通知の送信（Admission）を試す。</summary>
+    public bool PushAvailable = true;
 
     /// <summary>管理者が任意通知を送る（製品のサービスをそのまま通す。送信Tx内で Admission 等が作られる）。</summary>
     public async Task<ManualNotificationResult> Send(string title = "合成の通知", string? requestId = null, string pushMode = ManualNotificationRules.ModeOn, string? forceReason = null, U? actor = null, bool mail = false, string body = "合成の本文")
     {
         using var scope = Provider.CreateScope();
-        var service = new ManualNotificationService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock);
+        var service = new ManualNotificationService(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock, PushAvailable ? Sender : null);
         var who = actor ?? Admin;
         return await service.SendAsync(new AccountPasskeySession(who.Id, AdminSession, who.Stamp), EventId, new ManualNotificationInput(requestId ?? Guid.NewGuid().ToString("D"), title, body, pushMode, forceReason, mail), CancellationToken.None);
     }

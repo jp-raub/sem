@@ -191,7 +191,7 @@ static class ManualNotificationChecks
         var audit = audits.Single(a => a.Id.Contains(":") && a.EntityId == E1 && a.At == now);
         Check(audit.ActorId == manager.Id && audit.EntityId == E1, "監査は種別・操作者・イベントIDだけ");
         Check((await h.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync())) == 0 && (await h.Db(d => d.Set<ManualNotificationPushPreparation>().CountAsync())) == 0 &&
-              (await h.Db(d => d.Set<ManualNotificationPushDelivery>().CountAsync())) == 0 && (await h.Db(d => d.Set<ManualNotificationPushActivation>().CountAsync())) == 0, "Push側（Activation／Admission／Preparation／Delivery）は使わない（0行のまま）");
+              (await h.Db(d => d.Set<ManualNotificationPushDelivery>().CountAsync())) == 0 && (await h.Db(d => d.Set<ManualNotificationPushActivation>().CountAsync())) == 0, "Push側（Admission／Preparation／Delivery。旧・全体スイッチの行を含む）は使わない（0行のまま）");
         var allAudits = string.Join("\n", (await h.Db(d => d.Audits.AsNoTracking().ToListAsync())).Select(x => x.Id + "|" + x.ActorId + "|" + x.Action + "|" + x.EntityId));
         Check(!allAudits.Contains(Sentinel) && !allAudits.Contains("開催のお知らせ") && !allAudits.Contains("@"), "監査へ件名・本文・メールを書かない");
         Check(!sent.Body.Contains(Sentinel) && !sent.Body.Contains("@") && !expected.Any(sent.Body.Contains), "応答へ本文・メール・利用者IDを出さない");

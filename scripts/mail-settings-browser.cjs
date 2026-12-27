@@ -67,6 +67,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function client() {
    const id = nextClient++;
    const context = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'X-Forwarded-For': `203.0.118.${id}` } });
+   await context.addInitScript(() => { try { const g0 = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return k === 'sem.layout-mode' ? 'mobile' : g0.call(this, k); }; } catch {} }); // 既存の検査はハンバーガー前提（PC表示は menu-browser で確かめる）
    const external = [];
    await context.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { external.push(u.hostname); return route.abort(); } return route.continue(); });
    const c = { id, context, logs: [], errors: [], external };
@@ -195,9 +196,9 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.goto(origin + '/#/'); await admin.page.waitForSelector('#menu');
    await admin.page.waitForFunction(() => { const a = document.querySelector('#app'); return a && a.textContent.trim() !== '' && !/セッションを確認しています|読み込んでいます/.test(a.textContent); });
    await admin.page.locator('#menu').click();
-   await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer > a[data-management-menu]')].some(a => a.textContent === 'メール送信設定'));
-   const labels = await admin.page.locator('#header-drawer > a[data-management-menu]').allTextContents();
-   check(labels.indexOf('ユーザー一覧') === labels.indexOf('サービス管理') + 1 && labels.indexOf('メール送信設定') === labels.indexOf('ユーザー一覧') + 1 && labels.filter(t => t === 'メール送信設定').length === 1, `全体管理者のメニューにサービス管理の直後へ項が1つ出る ${width}px ${scheme}`);
+   await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer a[data-management-menu]')].some(a => a.textContent === 'メール送信設定'));
+   const labels = await admin.page.locator('#header-drawer a[data-management-menu]').allTextContents();
+   check(labels.includes('ユーザー管理') && labels.filter(t => t === 'メール送信設定').length === 1, `全体管理者のメニューのサービス管理にメール送信設定が1つ出る ${width}px ${scheme}`);
    const inside = await admin.page.evaluate(() => { const r = document.querySelector('#header-drawer a[href="#/admin/mail"]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
    check(inside, `項が画面内に収まり横スクロールしない ${width}px ${scheme}`);
    await admin.page.locator('#header-drawer a[href="#/admin/mail"]').click();

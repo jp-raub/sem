@@ -10,7 +10,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// トランザクションの外で最大20並列に再確認＋送信 → claim が一致する行だけを確定。Status は Pending／Sending／Accepted／Cancelled／Failed、理由は <c>Error</c> の固定語だけ（endpoint・鍵・宛先は入れない）。
 /// 再確認（送信直前）：期限内・ルールがONで RuleVersion 一致・予約が Due で SourceFingerprint 一致・端末の持ち主が現在も受信対象・利用者が有効かつメール確認済み・端末が存在し束縛の指紋一致・SecurityStamp一致・セッション失効なし・
 /// <see cref="NotificationReader.IsVisible"/>。満たさなければ送らず Cancelled。結果：Accepted／NotConfigured＝試行を消費せず1分後（成功にしない。送信設定が無い間は期限まで繰り返し、期限で Cancelled）／Transient＝既存のバックオフ（試行5回で Failed）／Permanent＝Failed／Gone＝Failed＋端末行削除。
-/// 任意通知の全体設定（Activation）は参照しない。送信の全体ゲートは <see cref="IPushSender"/>（VAPID設定が無ければ <see cref="DisabledPushSender"/>）。
+/// サービス全体のPush配信にスイッチは無い（旧・任意通知の全体設定は廃止）。送信の全体ゲートは <see cref="IPushSender"/>（VAPID設定が無ければ <see cref="DisabledPushSender"/>）。
 /// </summary>
 public sealed partial class NotificationWorker
 {

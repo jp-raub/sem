@@ -269,7 +269,7 @@ static class ManualMailChecks
     static async Task OtherChannelsAsync()
     {
         await using var e = await Env.StartAsync();
-        await e.ActivationOn();
+       
         var (a, _, _) = await e.SeedAttendee("a");
         var (b, _, _) = await e.SeedAttendee("b");
         await e.MailOptIn(a);

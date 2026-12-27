@@ -15,7 +15,7 @@ using static Checks;
 /// ロールバック後の強制通知（T57 PR⑤。設計 EVENT-ROLLBACK-EXECUTE-DESIGN 8章・EVENT-BACKUP-ROLLBACK-DESIGN 9・10章）の、実行API経由の検査。
 /// 実HTTP経路・合成データ・一時SQLite・偽の時計・偽のPush送信器・偽のメール送信器だけ（実メール・実Pushへは接続しない）。
 /// 確かめること：宛先（影響ユーザーのうち有効かつメール確認済みだけ。無効・未確認は Skipped）／実行と同じトランザクションで受信箱・強制Push・メールの行ができること／
-/// 全体スイッチOFF・オプトアウト中でも送ること（Q26=B）／本文に理由・操作者名・他人の情報が入らないこと／知らせの作成だけが失敗しても実行は成功のまま状態が残り何も作られないこと／
+/// Push配信が無効（VAPID未設定）・オプトアウト中でも送ること（Q26=B）／本文に理由・操作者名・他人の情報が入らないこと／知らせの作成だけが失敗しても実行は成功のまま状態が残り何も作られないこと／
 /// 実行そのものが失敗したら知らせも残らないこと（EventRollbackChecks の段階注入に「notice-done」を含める）／再送で二重に作らないこと。送信側の再試行・期限・保持日数削除は tests/Sem.Notification.Checks（RollbackNoticeChecks）。
 /// </summary>
 static partial class EventRollbackChecks
@@ -216,10 +216,10 @@ static partial class EventRollbackChecks
             var snapA = await TakeSnapshot(x, E1);
             await Apply(x, true);
             await h.Db(async d => { await d.Users.Where(u => u.Id == x.U[2].Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Enabled, false)); await d.Users.Where(u => u.Id == x.U[6].Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailConfirmed, false)); });
-            // U1（追加・オプトアウト中）・U4（削除）の端末。全体スイッチ（Activation）は行なし＝OFFのまま。
+            // U1（追加・オプトアウト中）・U4（削除）の端末。Push配信は無効（VAPID未設定）のまま。
             await AddDevice(x, x.U[0], "u1"); await AddDevice(x, x.U[3], "u4");
             await h.Db(async d => { d.Set<UserNotificationPreference>().Add(new UserNotificationPreference { UserId = x.U[0].Id, ManualPushOptedOut = true, DailyDigestOptedOut = false, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
-            Check(await h.Db(d => d.Set<ManualNotificationPushActivation>().CountAsync()) == 0, "（前提）全体スイッチは行なし＝OFF");
+            Check(await h.Db(d => d.Set<ManualNotificationPushActivation>().CountAsync()) == 0, "（前提）Push配信は無効（VAPID未設定）で、旧・全体スイッチの行も無い");
             h.Clock.Advance(TimeSpan.FromSeconds(2));
             var pv = await Preview(x, E1, snapA);
             Check(pv.Users.Length == 4, "（前提）影響ユーザーは4人（無効・メール未確認の人も一覧には出る）");
@@ -245,13 +245,13 @@ static partial class EventRollbackChecks
             bool Clean(string t) => !t.Contains(Sentinel) && !t.Contains("検査の理由") && !t.Contains("理由：") && allSeeds.All(s => !t.Contains(s.Id)) && names.All(n => !t.Contains(n)) && !t.Contains("@") && !t.Contains("http") && !t.Contains("erb:") && !t.Contains("mrb:") && !t.Contains(snapA);
             Check(messages.All(m => m.Body.Contains(EventRollbackNotice.OptOutNotice) && m.Body.Contains("元のタイトル") && m.Body.Contains("参加登録") && m.Body.Contains("（日本時間）") && Clean(m.Body) && Clean(m.Title)), "受信箱の本文：参加登録が変更された旨・イベント名・日時・オプトアウトを無視して送っている旨。理由・操作者名・他人の情報・内部IDなし");
 
-            // Push：知らせ専用の強制。全体スイッチ・Admission を使わず、オプトアウト中の U1 の端末にも配信行を作る。
+            // Push：知らせ専用の強制。Admission を作らず、オプトアウト中の U1 の端末にも配信行を作る。
             var mrbOps = await h.Db(d => d.Set<ManualNotificationOperation>().AsNoTracking().ToListAsync());
             Check(mrbOps.Count == 1 && mrbOps[0].Id.StartsWith("mrb:") && mrbOps[0].PushMode == "Forced" && mrbOps[0].ForceReason == "ロールバック" && mrbOps[0].RecipientCount == 2 && mrbOps[0].ActorId == x.Admin.Id && Clean(mrbOps[0].Body + mrbOps[0].Subject),
                 "強制Pushの操作行：mrb:・Forced・固定語の理由・宛先2人（理由・操作者名を本文に出さない）");
             var deliveries = await h.Db(d => d.Set<ManualNotificationPushDelivery>().AsNoTracking().ToListAsync());
             Check(deliveries.Count == 2 && deliveries.All(d => d.State == "Pending" && d.ExpiresAt == d.DueAt + ManualPushPlanner.AdmissionSeconds) && await h.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync()) == 0,
-                "全体スイッチOFFでも・オプトアウト中でも、端末2台ぶんの配信行ができる（Admission は使わない）");
+                "Push配信が無効（VAPID未設定）でも・オプトアウト中でも、端末2台ぶんの配信行ができる（Admission は使わない）");
             // メール：Queued の2人だけ。宛先・本文は保存しない。
             var mails = await h.Db(d => d.Set<EventRollbackMail>().AsNoTracking().OrderBy(m => m.UserId).ToListAsync());
             Check(mails.Count == 2 && mails.All(m => m.OperationId == op.Id && m.EventId == E1 && m.Status == "Pending" && m.Attempts == 0 && m.ChangedAt == op.AcceptedAt && m.Due == op.AcceptedAt && m.Expires == op.AcceptedAt + 24 * 3600 && m.Claim is null) &&

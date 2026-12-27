@@ -85,7 +85,7 @@ static class RetentionChecks
     {
         await using var e = await Env.StartAsync();
         var a = await e.SeedAttendee("a"); await e.AddDevice(a.User); await e.AddDevice(a.User); await e.AddDevice(a.User);
-        await e.ActivationOn();
+       
         var sent = await e.Send("保持日数の検査", pushMode: ManualNotificationRules.ModeForced, forceReason: "合成の理由");
         Check(sent.Status == ManualNotificationStatus.Ok, "（準備）強制の任意通知を送る：" + sent.Status);
         var rows = await e.Deliveries();
@@ -95,6 +95,7 @@ static class RetentionChecks
         await e.Sql("UPDATE \"ManualNotificationPushDeliveries\" SET \"State\"='Suppressed',\"ExpiresAt\"={1} WHERE \"Id\"={0}", rows[1].Id, now - 10);
         await e.Sql("UPDATE \"ManualNotificationPushDeliveries\" SET \"State\"='Unknown',\"ExpiresAt\"={1} WHERE \"Id\"={0}", rows[2].Id, now - 10);
         await e.Sql("UPDATE \"ManualNotificationPushDeliveries\" SET \"DueAt\"={1} WHERE \"Id\"={0}", rows[3].Id, now + 100000); // Pending のまま（期限内）
+        await e.Sql("INSERT INTO \"ManualNotificationPushActivations\" (\"Id\",\"Enabled\",\"Epoch\") VALUES (1,1,1)"); // 旧・全体スイッチの行（廃止後は使わないが、保持日数の削除でも消さない）
         async Task<string> Counts() => string.Join("/", await e.Db(async d => new[]
         {
             await d.Set<ManualNotificationOperation>().CountAsync(), await d.Set<ManualNotificationRecipient>().CountAsync(), await d.Set<ManualNotificationPushAdmission>().CountAsync(), await d.Set<ManualNotificationPushPreparation>().CountAsync(),
