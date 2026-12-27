@@ -28,7 +28,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   await page.locator('#menu').click();check(await page.locator('#header-drawer').isHidden()&&await page.evaluate(()=>!document.body.classList.contains('sem-pc')||document.body.classList.contains('sem-side-collapsed')),'サイドメニューを折りたためる');
   await page.locator('#menu').click();check(await page.locator('#header-drawer').isVisible(),'折りたたみから戻せる');
   await page.locator('#layout-toggle').click();check(await page.evaluate(()=>!document.body.classList.contains('sem-pc'))&&await page.locator('#header-drawer').isHidden()&&await page.evaluate(()=>localStorage.getItem('sem.layout-mode')==='mobile'),'切替ボタンでモバイル表示へ（好みを保持）');
-  await page.reload();await page.waitForSelector('#signed-in-person');check(await page.evaluate(()=>!document.body.classList.contains('sem-pc')),'再読込後も選んだ表示形式を保つ');
+  await page.reload();await page.waitForSelector('#menu',{state:'attached'});await page.waitForFunction(()=>document.querySelector('#header-drawer'));check(await page.evaluate(()=>!document.body.classList.contains('sem-pc')),'再読込後も選んだ表示形式を保つ');
   await page.locator('#layout-toggle').click();check(await page.evaluate(()=>document.body.classList.contains('sem-pc')),'切替ボタンでPC表示へ戻せる');
   // 第3階層は該当ページを開いている間だけ
   if(admin){
