@@ -287,3 +287,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存の全表の行の不変、2表だけの追加、部分一意索引・CHECK・FK Restrict）、`scripts/storage-source-checks.py`。使い方・画面は [アカウント削除の接続](../ui/ACCOUNT-DELETION-CONNECTION.ja.md)。
 - **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。
 
+## イベントプリセット（migration `AddEventPresetSections`）
+
+有効migrationは**61件**。**表 `EventPresetSections` の追加だけ**（主キー `Section`＝`Phase`／`Timetable`／`Question`・`Body`＝JSON・`RowVersion`。CHECK：区画名・`json_valid` かつ65536字以下・版≥1）。既存の表・列・行・索引・FK・認証表は変えず、既存DBへ行も作らない（行なし＝未設定）。区分は manual。理由・API・イベント作成への取り込みは [イベントプリセットの接続](../ui/EVENT-PRESET-CONNECTION.ja.md)。
+
+- 生成：`dotnet ef` 10.0.16 と、一時の設計時ファクトリー（Identity スキーマ Version3 を渡す）を使った。snapshotの差分は追加だけ（26行）。
+- イベントのロールバックでは戻さない（`EventSnapshotCatalog` でサイト区分）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationからの更新・他の表の不変・制約）。実DBへの適用は未実施。
+
+## アカウント復旧（migration `AddAccountRecovery`）
+
+有効migrationは**62件**。**表 `AccountRecoveryRequests` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。FKはすべて `AspNetUsers` へ Restrict。確認待ちは復旧先ごと・削除済みごとに1件（部分一意索引）。区分は `manual`。要件は [ACCOUNT-HISTORY-RECOVERY-CONNECTION](../ui/ACCOUNT-HISTORY-RECOVERY-CONNECTION.ja.md)。
+- 生成：削除と同じく、`IMigrationsScaffolder` を Identity Version3 の一時コンソールから呼んだ。スナップショットは追加のみ。
+- 検査：`tests/Sem.Storage.Checks`、`scripts/storage-source-checks.py`、`Sem.Hosting.Checks`。
+- **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。

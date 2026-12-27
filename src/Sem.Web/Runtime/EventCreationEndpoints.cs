@@ -23,6 +23,8 @@ public sealed class EventAdminOptions
     public int PhaseSaveUserPermitLimit { get; set; } = 30;
     /// <summary>パートのプリセット保存（WP11 PR①）のユーザー別上限（暫定値）。</summary>
     public int PartPresetSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>イベントプリセット（フェーズ・タイムテーブル・設問）の保存のユーザー別上限（暫定値）。</summary>
+    public int EventPresetSaveUserPermitLimit { get; set; } = 30;
     /// <summary>タイムテーブル保存（WP12 PR①）のユーザー別上限（暫定値）。</summary>
     public int TimetableSaveUserPermitLimit { get; set; } = 30;
     /// <summary>タイムテーブル取込のプレビュー（WP21 PR①）のユーザー別上限（暫定値）。</summary>
@@ -176,6 +178,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventReleaseService>();
         services.AddScoped<EventSelfReleaseSettingService>();
         services.AddScoped<PartPresetEditService>();
+        services.AddScoped<EventPresetService>();
         services.AddScoped<AdminRoleEditService>();
         services.AddScoped<SiteSettingsEditService>();
         services.AddScoped<MailTemplateEditService>();
@@ -184,6 +187,7 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationIssueService>();
         services.AddScoped<InvitationRevokeService>();
         services.AddScoped<AccountDeletionService>(); // アカウント削除（申請・承認・消去）
+        services.AddScoped<AccountRecoveryService>(); // アカウント復旧（履歴の引き継ぎの申請・承認）
         services.AddScoped<InvitationLinkService>();
         services.AddScoped<ManualNotificationService>();
         services.AddScoped<PushDeviceService>();
@@ -236,6 +240,8 @@ public static class EventCreationEndpoints
         }).RequireRateLimiting(Policy);
         // パートのプリセット管理（WP11 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemPartPresets();
+        // イベントプリセット（フェーズ・タイムテーブル・設問）の管理。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        app.MapSemEventPresets();
         // サイト共通のプロフィール設問の管理（WP13 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemProfileQuestions();
         // 全体管理権限の付与・解除（WP22 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
@@ -260,6 +266,7 @@ public static class EventCreationEndpoints
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationWrites();
         app.MapSemAccountDeletion(); // アカウント削除（本人の申請・取消、全体管理者の承認）
+        app.MapSemAccountRecovery(); // アカウント復旧（本人の申請・取消、全体管理者の承認）
         // 招待リンクの表示（WP23 PR④。読取専用）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationLinks();
         // Push購読の登録・状態確認・設定取得（WP24 PR①）。同じ登録に載せる（実認証モードだけ。Program.csは変えない）。

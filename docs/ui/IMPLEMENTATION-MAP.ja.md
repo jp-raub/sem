@@ -164,6 +164,8 @@ node scripts/ui-inventory-browser.cjs
 
 **WP11 PR②でUIへ接続した**（[UI接続](PART-PRESET-CONNECTION.ja.md#ui接続wp11-pr2)）。`#/admin/users` の全体管理者だけに「演奏パートのプリセット」区画と「✎ サービス設定を編集」を出し、追加・改名・分類変更・削除・並び替えをメモリ上の下書きにして、「変更を保存」で全件置換の1要求として確定する。編集中は自動再取得を止め、プリセット以外（アカウント表・招待台帳）は無効にして未接続と明示する。プロフィール設問・テーマ・サイト名の編集は未接続のまま。検査は `SEM_FOCUSED_EVENT_ADMIN=1` の既存step（`scripts/event-admin-browser.cjs`）に統合した。
 
+イベントプリセットのうちフェーズ・タイムテーブル・イベント設問は [イベントプリセットの接続](EVENT-PRESET-CONNECTION.ja.md)（管理者の初期値を新規作成時にコピー。作成済みのイベントは変えない）。
+
 ## 担当管理者によるタイムテーブル編集（WP12 PR①：サーバーAPI）
 
 [タイムテーブル編集の接続](EVENT-TIMETABLE-CONNECTION.ja.md)。`GET /api/ui/events/{id}/timetable/editor`・`POST /api/ui/events/{id}/timetable` を、既存の `MapSemEventOverview` の登録（実認証モードだけ）へ追加した。担当管理者（`EventAdmins`）または全体管理者だけが毎回DB確認で使え、非担当・不明は同じ404。曲行・進行行の追加／編集／削除／並べ替え、曲ごとのパートON/OFF、基本設定（終了予定・既定の準備時間・時刻／所要時間の表示・分への繰り上げ・既定の曲アイコン）を、全件置換の1要求（`operationId`・`timetableVersion` の版照合）で原子的に確定する。連鎖計算は既存の `TimetableCalculator.Calculate` をそのまま使い、保存するのは入力値だけ（準備nullは既定を継承、0は準備なし）。**PR①は ProductUI・固定mock171資産・保存モデル（migration）を変更していない。PR③でUI接続した**：編集modeにフェーズ設定の次のタイムテーブル編集区画（曲・進行行の追加／編集／削除・パートON/OFF・ドラッグと↑↓の並べ替え・基本設定モーダル。開場行は読取専用。インポート・登録／解除・実績／見積／短縮は未接続）を出し、編集barの「変更を保存」で概要→フェーズ→タイムテーブルの順に別の要求で確定する（開始日時と終了予定の前後関係による例外だけタイムテーブルが先）。下書きの時刻表示はJS移植版（表示専用）で、保存済みの表示と保存後はサーバー計算済みの行。途中失敗は保存済み／未保存を明示し、409は最新を取得して下書きを重ねる、結果不明は同じ `operationId` で再送して確認する。編集中は自動再取得を止める。検査は `scripts/event-timetable-browser.cjs`（`SEM_FOCUSED_EVENT_TIMETABLE=1`。CIは `acceptance-browser-events` の専用step）。詳細・仮判断は [タイムテーブル編集のUI接続](EVENT-TIMETABLE-CONNECTION.ja.md)。
@@ -573,7 +575,12 @@ node scripts/ui-inventory-browser.cjs
 
 ## アカウントの削除（申請→管理者の承認→個人情報の消去）
 
-[アカウント削除の接続](ACCOUNT-DELETION-CONNECTION.ja.md)。本人の申請・取消と、全体管理者の承認・却下。表示名と履歴だけを残して個人情報を消去し、復旧キーを本人のメールへ送る。復旧（履歴の引き継ぎ）は次のPR。
+[アカウント削除の接続](ACCOUNT-DELETION-CONNECTION.ja.md)。本人の申請・取消と、全体管理者の承認・却下。表示名と履歴だけを残して個人情報を消去し、復旧キーを本人のメールへ送る。復旧（履歴の引き継ぎ）は[アカウント復旧の接続](ACCOUNT-HISTORY-RECOVERY-CONNECTION.ja.md)。
+
+## アカウントの復旧（履歴の引き継ぎ）
+
+[アカウント復旧の接続](ACCOUNT-HISTORY-RECOVERY-CONNECTION.ja.md)。新しいアカウントの登録から1週間以内・参加登録前に、復旧キーと説明で申請し、全体管理者の承認で、削除済みアカウントの履歴だけを付け替える。メール・パスキー・プロフィールは戻さない。
+- 検査：`tests/Sem.AccountDeletion.Checks`（復旧の節）、`Sem.Storage.Checks`、`Sem.Authorization.Checks`。実メール・実機・公開版は未確認。
 
 ## サービス全体の復旧（バックアップ管理）
 

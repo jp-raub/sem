@@ -745,6 +745,29 @@
    "authSafe": true,
    "sha256": "ffc8f54a10a1d091ce73c10cb5f9ac47e5f0db4d2b3e750f9c58a94c5633da22",
    "note": "表 AccountDeletionRequests・DeletedAccounts の追加（アカウント削除。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261227152421_AddEventPresetSections",
+   "class": "manual",
+   "kinds": [
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "b3ebbb96d946afa98cef71eb35a06b5ccd724375ac1bd889bfd90c6e35ae38a8",
+   "note": "表 EventPresetSections（主キー Section・Body〔JSON〕・RowVersion）の追加（サービス管理のイベントプリセット設定：フェーズ・タイムテーブル・イベント設問）。認証表は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261227155929_AddAccountRecovery",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "0b349f765890be84543949e12774266571a2aa458fb7fca7a0e92e7fd343ffed",
+   "note": "表 AccountRecoveryRequests の追加（削除済みアカウントの復旧の申請。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり）"
   }
  ]
 }

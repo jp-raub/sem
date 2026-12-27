@@ -86,10 +86,10 @@ public static class AccountDeletionEndpoints
     }
 
     // 順序：クエリ → 境界（本文・CSRF）→ セッション → 流量。権限・入力の検査は呼び出し先とサービスが、書込みの再確認はトランザクション内で行う。
-    static Task Guard(HttpContext c, string limiterPrefix, Func<AccountPasskeySession, Task> get, bool withBody, IAntiforgery? antiforgery, AuthenticationSettings? settings) =>
+    internal static Task Guard(HttpContext c, string limiterPrefix, Func<AccountPasskeySession, Task> get, bool withBody, IAntiforgery? antiforgery, AuthenticationSettings? settings) =>
         Guard(c, limiterPrefix, (s, _) => get(s), withBody, antiforgery, settings);
 
-    static async Task Guard(HttpContext c, string limiterPrefix, Func<AccountPasskeySession, JsonElement, Task> run, bool withBody, IAntiforgery? antiforgery, AuthenticationSettings? settings)
+    internal static async Task Guard(HttpContext c, string limiterPrefix, Func<AccountPasskeySession, JsonElement, Task> run, bool withBody, IAntiforgery? antiforgery, AuthenticationSettings? settings)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
@@ -113,7 +113,7 @@ public static class AccountDeletionEndpoints
     }
 
     /// <summary>余分・重複・欠落・型違いの項目を拒否し、文字列の項目だけを取り出す。</summary>
-    static bool Fields(JsonElement root, string[] names, out string[] values)
+    internal static bool Fields(JsonElement root, string[] names, out string[] values)
     {
         values = [];
         if (root.ValueKind != JsonValueKind.Object) return false;
