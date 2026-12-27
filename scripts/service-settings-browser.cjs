@@ -63,7 +63,7 @@ async function body(args) {
  });
  // 明示の窓待ち（待ちは意図したもので、429を避けるため）。書込み：利用者別10回／分、読取：IP別180回／分。
  const budget = async (n = 1) => { for (;;) { const now = Date.now(), recent = served.filter(t => now - t < 61000); if (recent.length + n <= 9) return; await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
- const readBudget = async (n = 20) => { for (;;) { const now = Date.now(), recent = gets.filter(t => now - t < 61000); if (recent.length + n <= 150) return; await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
+ const readBudget = async (n = 20) => { for (;;) { const now = Date.now(), recent = gets.filter(t => now - t < 61000); if (recent.length + n <= 100) return; await sleep(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } };
 
  // ---- 合成データ（検査専用の状態操作。製品コードへ検査用経路を足さない） ----
  const me = one('SELECT * FROM AspNetUsers WHERE Id = ?', ME);
