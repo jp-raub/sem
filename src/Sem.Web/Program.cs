@@ -38,7 +38,7 @@ if (firstSetup is not null && !await FirstSetupHost.RunStartupAsync(args, firstS
 // サービス全体の復旧の予約があれば、migrationの判定より前に適用する（docs/runtime/SERVICE-RESTORE-DESIGN.ja.md）。予約は読んだ時点で消費し、失敗・期限切れ・改ざんは適用せず通常起動へ進む。
 if (product is not null && backup is not null && OperatingSystem.IsLinux()) {
     try { await RestoreStartup.ApplyAsync(product, backup, Console.Error); } catch (Exception) { Console.Error.WriteLine("SEM_RESTORE_FAILED stage=startup"); }
-    // 元へ戻せなかった復元の印がある間は、DBに触れず起動しない（運用者が復旧前の退避から `restore-backup` で戻すと外れる）。
+    // 元へ戻せなかった復元の印がある間は、DBに触れず起動しない（運用者が復旧前の退避から戻すと外れる）。
     if (RestoreStartup.Blocked(backup)) { Console.Error.WriteLine("SEM_RESTORE_BLOCKED reason=rollback-incomplete"); Environment.ExitCode = 1; return; }
 }
 // migrationの起動統合（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1③）。明示の実認証モードだけ。demoでは何もしない。
