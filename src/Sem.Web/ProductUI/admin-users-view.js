@@ -1521,7 +1521,7 @@ window.SemServiceRestoreView=(()=>{
 // 表示は textContent だけで組み立てる（サーバーが返す固定の種類名・説明）。保存は変更した種類だけを版つきで送り、409（ほかの操作で変更）では再読込を促す。
 // メール・Pushが今は届かない理由（メール未設定・VAPID未設定・端末なし・メールなし）は画面に明示し、選択だけを成功とは見せない。
 window.SemAdminNotificationView=(()=>{
- const ROUTE='#/admin/admin-notifications';
+ const ROUTE='#/admin/notifications';
  let gen=0,ctl=null;
  const route=hash=>hash===ROUTE;
  const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
@@ -1532,9 +1532,10 @@ window.SemAdminNotificationView=(()=>{
  function render(app,options){
   reset();const g=gen;ctl=new AbortController();
   app.replaceChildren();
-  const head=el('div',{class:'heading'});head.append(el('h1',{text:'管理者向け通知の設定'}));
+  const head=el('div',{class:'heading'});head.append(el(options.frame?'h2':'h1',{text:'管理者向け通知の設定'}));
   const section=el('section',{class:'panel',id:'admin-notifications'});
-  app.append(head,section);
+  if(options.frame)section.append(head);else app.append(head);
+  app.append(section);
   if(!options.isAdmin){section.append(el('p',{role:'alert',text:'全体管理者の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
   let view=null,draft=new Map(),message=null,busy=false;
   const dirty=()=>view?.items.some(i=>{const d=draft.get(i.kind);return d&&(d.mail!==i.mail||d.push!==i.push);})===true;

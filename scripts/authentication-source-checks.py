@@ -2814,7 +2814,7 @@ assert _mt_view.count('newOperation()') == 4 and 'uncertain = op' in _mt_view an
 assert "code === 'version'" in _mt_view and "'url-not-allowed'" in _mt_view and 'URL_WHY' in _mt_view and 'aria-describedby' in _mt_view and "'aria-invalid'" in _mt_view  # 409 version は上書きしない・URL拒否の理由を入力欄の近くへ
 assert 'localStorage' not in _mt_view.replace('localStorage／sessionStorage', '') and 'sessionStorage' not in _mt_view.replace('localStorage／sessionStorage', '') and 'innerHTML' not in _mt_view and 'console.' not in _mt_view and 'location.hash =' not in _mt_view  # 端末保存・innerHTML・console出力を使わない
 assert 'password' not in _mt_view.lower() and 'setItem' not in _mt_view and 'navigator.credentials.get(' in _mt_view  # 秘密値を保存せず、再認証はパスキー（credentials.get）だけ
-assert 'SemMailTemplateView' in adapter and 'SemMailTemplateView.active()' in adapter and 'SemMailTemplateView.reset()' in adapter and "'#/admin/mail-templates'" in adapter and 'SemMailTemplateView.render' in adapter  # 入口・フォーカス復帰での再読込の抑止・離脱での破棄・全体管理者のメニュー
+assert 'SemMailTemplateView' in adapter and 'SemMailTemplateView.active()' in adapter and 'SemMailTemplateView.reset()' in adapter and "mail-templates" in adapter and "'#/admin/notifications'" in adapter and 'SemMailTemplateView.render' in adapter  # 入口・フォーカス復帰での再読込の抑止・離脱での破棄・全体管理者のメニュー
 assert 'isAdmin' in _mt_view and 'FORBIDDEN' in _mt_view  # 全体管理者でなければフォームを出さない
 assert "SEM_FOCUSED_MAIL_TEMPLATES: '1'" in workflow and './mail-template-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/mail-template-browser.cjs').exists()  # 専用stepとブラウザー検査
 print('メール文面の編集画面: 編集APIだけを呼ぶ・確認を挟む・競合は上書きしない・URL拒否の理由を表示・秘密値なし。')

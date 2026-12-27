@@ -11,7 +11,7 @@
 // - URLの直書きは保存時に拒否される（Q38=A）。理由とともに入力欄の近くへ常に示し、拒否された（url-not-allowed）ときは入力欄に結び付けて知らせる。
 // - 文字数はUTF-16の単位数（JSの length）で数える（サーバーのレンダラーと同じ数え方）。
 (() => {
- const ROUTE = /^#\/admin\/mail-templates(?:\?|$)/;
+ const ROUTE = /^#\/admin\/(?:mail-templates|notifications)(?:\?|$)/;
  const API = '/api/ui/admin/mail-templates';
  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  const KIND = /^[a-z][a-z0-9]*(?:\.[a-z0-9-]+)+$/;
@@ -483,9 +483,9 @@
   const edited = () => { dirtyCommon = true; setFieldError('common', []); countCommon(); paintLocks(); };
   name.addEventListener('input', edited); signature.addEventListener('input', edited);
   root = el('div', { class: 'preview-page', id: 'mail-templates', 'data-busy': 'false' },
-   el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/users', text: 'サービス管理' }), ' / メール文面'),
+   ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メール文面'),
    el('section', { class: 'panel' },
-    el('h1', { id: 'mt-heading', text: 'メール文面' }),
+    el(ctxRef.frame ? 'h2' : 'h1', { id: 'mt-heading', text: 'メール文面' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
     el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' }),
     el('dialog', { id: 'mt-confirm', class: 'mt-confirm-dialog', hidden: true, style: 'background:var(--paper)', oncancel: e => { e.preventDefault(); closeAsk(true); } })),
