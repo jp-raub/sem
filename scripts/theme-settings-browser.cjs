@@ -1,5 +1,5 @@
 'use strict';
-// サービス管理（#/admin/users）のテーマ設定UI（サイトの既定テーマ・テーマ定義）の実ブラウザー検査（WP22 PR⑥）。SEM_FOCUSED_THEME_SETTINGS=1 で product-authentication-browser.cjs から呼ぶ。
+// サービス管理（#/admin/users）のテーマ設定UI（サイトのテーマ設定＝既定テーマ・テーマ定義・配色の追加を1枠にまとめ、最初から編集できる）の実ブラウザー検査（WP22 PR⑥）。SEM_FOCUSED_THEME_SETTINGS=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。検査専用の状態操作は、合成DBへ node:sqlite だけで行う。
 // 対象API：GET /api/ui/themes/editor・POST /api/ui/themes（WP22 PR⑤）と、個人設定の優先の判定に使う GET /api/ui/appearance/editor。
 // 所要時間のため service-settings-browser.cjs（権限・サイト設定）とは別script。確認できること／できないことは docs/ui/ADMIN-USERS-CONNECTION.ja.md の「テーマ設定UI（WP22 PR⑥）」に記す。
@@ -76,18 +76,19 @@ async function body(args) {
  const catalog = () => JSON.stringify(all('SELECT * FROM ThemeCatalogEntries ORDER BY Id'));
  const siteRow = () => one('SELECT ThemeId, Mode, RowVersion FROM SiteThemePreferences WHERE Id = 1') ?? null;
  const themeAudits = () => all("SELECT Id, Action, EntityId, ActorId FROM Audits WHERE Id LIKE 'thm:%' ORDER BY rowid");
- const commitBtn = () => page.locator('#commit-edit');
- const dirty = () => page.locator('#dirty-label').textContent();
- const status = () => page.locator('#edit-status').textContent();
- const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
+ const commitBtn = () => page.locator('#theme-save');
+ const dirty = async () => (await page.locator('#theme-dirty-label').count()) ? page.locator('#theme-dirty-label').textContent() : '変更はありません';
+ const status = async () => (await page.locator('#theme-status').count()) ? page.locator('#theme-status').textContent() : '';
+ const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#theme-status')?.textContent || ''; return t.includes(f) && !(document.querySelector('#theme-dirty-label')?.textContent || '').includes('保存しています'); }, fragment);
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
  const css = () => page.evaluate(() => { const r = document.documentElement; return JSON.stringify(['--green', '--hero', '--paper', '--surface', '--ink'].map(v => r.style.getPropertyValue(v).toLowerCase()).concat([r.dataset.mode, r.dataset.palette])); });
  const sent = i => JSON.parse(posts[i]);
- const visit = async () => { await readBudget(25); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site'); };
- const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForSelector('#add-system-theme'); };
- const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site'); };
- // 画面が管理画面の閲覧（編集の入口あり）のままなら読み直さない（テーマの編集用GETは編集モードに入るたびに最新を読む）。
- const ready = async () => { if ((await page.locator('#begin-site').count()) === 0) await visit(); else await readBudget(15); };
+ const visit = async () => { await readBudget(25); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#add-system-theme'); };
+ // 編集モードはない（最初から編集できる）。enter は読込済みの確認、leave は変更があれば「キャンセル」で確定値へ戻す。
+ const enter = async () => { await page.waitForSelector('#add-system-theme'); await page.waitForSelector('#site-theme-color:not([disabled])'); };
+ const leave = async () => { if (await page.locator('#theme-cancel').count()) { await page.locator('#theme-cancel').click(); await page.waitForSelector('#theme-bar', { state: 'detached' }); } };
+ // テーマの編集用GETは画面を開いたとき1回だけ読むため、合成データを変えたあとは開き直して読み直す。
+ const ready = async () => { await visit(); };
  const relogin = async () => { tokenText = null; await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#login-form', { state: 'detached' }); await page.goto(base + '/#/'); /* 再ログイン後は開いていた画面へ戻る。この検査は一覧から続ける */ await page.waitForSelector('#signed-in-person'); tokenText = null; };
  const rowOf = name => page.locator('.theme-definition').filter({ has: page.getByText(name, { exact: true }) });
  const names = () => page.locator('.theme-definition strong').allTextContents();
@@ -104,7 +105,7 @@ async function body(args) {
  const modalError = () => page.locator('#modal-error').textContent();
  const escape = async () => { await page.keyboard.press('Escape'); await closed(); };
  const noticeText = async () => (await page.locator('#admin-themes-notice').count()) ? page.locator('#admin-themes-notice').textContent() : '';
- const done = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-themes-notice'); };
+ const done = async () => { await page.waitForSelector('#admin-themes-notice'); await page.waitForSelector('#theme-bar', { state: 'detached' }); };
  const dropInjected429 = () => { const i = readLimits.lastIndexOf('/api/ui/themes'); if (i >= 0) readLimits.splice(i, 1); };
  const secret = '合成下書き秘密語';
  await appearanceReady(page, 'light');
@@ -122,48 +123,49 @@ async function body(args) {
 
 // ============ 1 入口・骨格・読取の回数 ============
 async function skeleton(c) {
- const { page, base, check, sleep, run, all, one, builtins, asAdmin, asNormal, visit, enter, leave, names, siteColor, siteMode, optionText, pathGets, posts, fp, changedTables, catalog, siteRow, readBudget, dirty, commitBtn, eplan, aplan, lap, relogin } = c;
+ const { page, base, check, sleep, run, all, one, builtins, asAdmin, asNormal, visit, names, siteColor, siteMode, optionText, pathGets, posts, fp, changedTables, catalog, siteRow, readBudget, dirty, commitBtn, eplan, aplan, lap, relogin } = c;
  const fp0 = fp(), cat0 = catalog();
  await visit();
  const n = k => pathGets.get(k) || 0;
- const layout = await page.evaluate(() => { const ids = [...document.querySelectorAll('#app > section')].map(s => s.id || s.className); const i = ids.indexOf('admin-profile-questions'); return { next: ids.slice(i, i + 3), h2: [...document.querySelectorAll('#admin-site-theme h2,#admin-system-themes h2')].map(h => h.textContent), after: [...document.querySelectorAll('#app > section')].slice(i + 3, i + 4).map(s => s.className) }; });
- check(layout.next.join() === 'admin-profile-questions,admin-site-theme,admin-system-themes' && layout.h2.join() === 'サイトの既定テーマ,テーマ定義', '区画の順：プロフィールの追加設問→サイトの既定テーマ→テーマ定義（固定mockと同じ順）');
+ const layout = await page.evaluate(() => { const ids = [...document.querySelectorAll('#app > section')].map(s => s.id || s.className); const i = ids.indexOf('admin-profile-questions'); return { next: ids.slice(i, i + 2), h2: [...document.querySelectorAll('#admin-site-theme h2')].map(h => h.textContent), old: document.querySelectorAll('#admin-system-themes').length, all: [...document.querySelectorAll('#app > section h2')].map(h => h.textContent) }; });
+ check(layout.next.join() === 'admin-profile-questions,admin-site-theme' && layout.h2.join() === 'サイトのテーマ設定' && layout.old === 0 && !layout.all.some(t => /^(サイトの既定テーマ|テーマ定義)$/.test(t)), '区画の順：プロフィールの追加設問→サイトのテーマ設定（既定テーマとテーマ定義は1枠に集約。別枠は出ない）');
  const t0 = n('/api/ui/themes/editor'), a0 = n('/api/ui/appearance/editor');
- const view = await page.evaluate(() => ({ selects: [...document.querySelectorAll('#admin-site-theme select')].map(s => [s.id, s.disabled, s.options.length, s.options[0].textContent].join('/')), add: !!document.querySelector('#add-system-theme'), rows: document.querySelectorAll('.theme-definition').length, hint: document.querySelector('#admin-themes-hint')?.textContent ?? '', p: document.querySelector('#admin-site-theme p.tiny')?.textContent ?? '', body: document.querySelector('#admin-site-theme').textContent + document.querySelector('#admin-system-themes').textContent }));
- check(view.selects.join('|') === 'site-theme-color/true/1/（編集モードで読み込みます）|site-theme-mode/true/1/（編集モードで読み込みます）' && !view.add && view.rows === 0 && view.hint.includes('編集モードで読み込んで') && view.p === '変更するにはサービス設定を編集してください。' && !/（模擬）|（デモ）|\(デモ\)|demo/i.test(view.body), '閲覧：選択は無効で案内だけ（テーマ一覧は編集モードで読み込む）。追加ボタン・定義の行は出ない。「（模擬）」「（デモ）」を出さない');
+ const view = await page.evaluate(() => ({ selects: [...document.querySelectorAll('#admin-site-theme select')].map(s => [s.id, s.disabled, s.options.length].join('/')), add: document.querySelector('#add-system-theme')?.textContent, addOff: document.querySelector('#add-system-theme')?.disabled, rows: [...document.querySelectorAll('.theme-definition')].map(r => [r.querySelector('strong').textContent, !!r.querySelector('[data-theme-edit]'), !!r.querySelector('[data-theme-delete]'), r.querySelector('.theme-swatch').style.background !== ''].join('/')), bar: document.querySelectorAll('#theme-bar,#theme-save,#theme-cancel').length, begin: document.querySelectorAll('[data-begin="th"]').length, body: document.querySelector('#admin-site-theme').textContent }));
+ check(view.selects.join('|') === `site-theme-color/false/${builtins.length + 1}|site-theme-mode/false/4` && view.add === '＋ テーマを追加' && view.addOff === false && view.rows.length === builtins.length && view.rows.every(r => r.endsWith('/true/false/true')) && view.bar === 0 && view.begin === 0 && !/（模擬）|（デモ）|\(デモ\)|demo/i.test(view.body), '最初から編集できる：配色・明るさ・「＋ テーマを追加」は有効で、組み込みのテーマも編集できる（削除は出ない）。「✎ 編集」の入口と保存・キャンセルのボタンは出ない');
+ check(await dirty() === '変更はありません' && await siteColor().inputValue() === '' && (await optionText('#site-theme-mode')).join() === '（未設定：端末設定に従う）,端末設定に従う,ライト,ダーク', '変更がないときは、保存・キャンセルを出さず、選択は保存済みの内容');
  await page.waitForTimeout(8600); // 自動再取得（7.5秒）をまたぐ
- check(n('/api/ui/themes/editor') === t0 && t0 === 0 && n('/api/ui/appearance/editor') === a0 && a0 === 0, '閲覧中は、画面表示・自動再取得でテーマの編集用GET・本人の編集用GETを読まない（編集モードに入るときだけ）');
+ check(n('/api/ui/themes/editor') === t0 && n('/api/ui/appearance/editor') === a0, '自動再取得では、テーマの編集用GET・本人の編集用GETを読み直さない（画面を開いたとき1回だけ）');
+
+ // ---- 変更したときだけ「変更を保存」「キャンセル」が出る。元に戻すと消える ----
+ await siteMode().selectOption('dark');
+ check((await dirty()).includes('テーマ設定に未保存の変更があります') && await commitBtn().isEnabled() && await page.locator('#theme-cancel').isEnabled() && await commitBtn().textContent() === '変更を保存' && await siteMode().inputValue() === 'dark', '1つ変更すると、枠の中に「変更を保存」「キャンセル」が出る');
+ await siteMode().selectOption('');
+ check(await page.locator('#theme-bar').count() === 0 && await dirty() === '変更はありません', '元の値に戻すと、保存・キャンセルは消える');
+ await siteMode().selectOption('light'); await page.locator('#theme-cancel').click();
+ check(await page.locator('#theme-bar').count() === 0 && await siteMode().inputValue() === '', 'キャンセルで保存済みの内容へ戻り、保存・キャンセルは消える');
+ check(changedTables(fp0, fp()) === '' && catalog() === cat0 && posts.length === 0, '変更・キャンセルだけでは何も変わらない（POST 0・DB不変）');
  lap('入口・骨格・読取');
 
- // ---- 編集モードに入る：読取は各1回。10の組み込みは削除なし ----
- const tb = n('/api/ui/themes/editor'), ab = n('/api/ui/appearance/editor');
- await enter();
- check(n('/api/ui/themes/editor') === tb + 1 && n('/api/ui/appearance/editor') === ab + 1, '編集モードに入るとき、テーマの編集用GETと本人の編集用GETを各1回だけ読む');
- const rows = await page.evaluate(() => [...document.querySelectorAll('.theme-definition')].map(r => [r.querySelector('strong').textContent, !!r.querySelector('[data-theme-edit]'), !!r.querySelector('[data-theme-delete]'), r.querySelector('.theme-swatch').style.background !== ''].join('/')));
- check(rows.length === builtins.length && rows.every(r => r.endsWith('/true/false/true')) && await c.page.locator('#add-system-theme').isEnabled() && await page.locator('#add-system-theme').textContent() === '＋ テーマを追加', '編集モード：組み込みのテーマは編集のみ（削除は出ない）・見本色つき・「＋ テーマを追加」');
- const opts = await optionText('#site-theme-color');
- check(opts.length === builtins.length + 1 && opts[0].startsWith('（未設定') && (await optionText('#site-theme-mode')).join() === '（未設定：端末設定に従う）,端末設定に従う,ライト,ダーク' && await siteColor().isEnabled() && await siteMode().isEnabled() && await siteColor().inputValue() === '' && await commitBtn().isDisabled() && await dirty() === '変更はありません' && await page.locator('#site-theme-personal').count() === 0, '編集モード：サイト既定は未設定を含む選択肢で有効（行なしは未設定）。保存は無効。個人設定がなければ補助文は出ない');
- check(changedTables(fp0, fp()) === '' && catalog() === cat0 && posts.length === 0, '入っただけでは何も変わらない（POST 0・DB不変）');
- await leave();
-
- // ---- 編集用GETの失敗・形式違い・401では編集モードに入らない（成功と偽らず、再試行できる） ----
+ // ---- 編集用GETの失敗・形式違い・401では、設定を見せず、失敗を示し、再試行できる ----
  for (const [label, plan] of [['500', { status: 500, body: { error: 'x' } }], ['形式違いの200（項目が多い）', { status: 200, body: { themes: [], site: { themeId: null, mode: null, version: 0 }, extra: 1 } }], ['通信失敗', 'abort']]) {
-  eplan.push(plan); await page.locator('#begin-site').click(); await page.waitForSelector('#admin-themes-error');
-  check(await page.locator('.edit-bar').count() === 0 && await page.locator('#begin-site').isEnabled() && (await page.locator('#admin-themes-error').textContent()).includes('編集モードには入っていません'), `テーマの編集用GETが${label}：編集モードに入らず、失敗を示し、再試行できる`);
+  await readBudget(25); eplan.push(plan); await page.reload(); await page.waitForSelector('#admin-themes-error');
+  check(await page.locator('#add-system-theme,#site-theme-color,#theme-save').count() === 0 && await page.locator('#retry-admin-themes').isEnabled() && (await page.locator('#admin-themes-error').textContent()).includes('読み込めませんでした'), `テーマの編集用GETが${label}：設定は出さず、失敗を示し、再試行できる（成功と偽らない）`);
  }
- aplan.push({ status: 500, body: { error: 'x' } }); await page.locator('#begin-site').click(); await page.waitForSelector('#admin-themes-error');
- check(await page.locator('.edit-bar').count() === 0, '本人の編集用GETが500でも編集モードに入らない');
- await enter(); check(await page.locator('#admin-themes-error').count() === 0, '再試行で入れる（失敗表示は消える）'); await leave();
- eplan.push({ status: 401, body: { error: 'x' } }); await page.locator('#begin-site').click(); await page.waitForSelector('#login-form');
- check(await page.locator('.edit-bar,#site-theme-color').count() === 0, '編集用GETが401：ログインへ戻り、編集モードに入らない');
- await relogin(); await readBudget(25); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#begin-site');
+ await page.locator('#retry-admin-themes').click(); await page.waitForSelector('#add-system-theme');
+ check(await page.locator('#admin-themes-error').count() === 0 && await siteColor().isEnabled(), '再試行で読み込める（失敗表示は消える）');
+ await readBudget(25); aplan.push({ status: 500, body: { error: 'x' } }); await page.reload(); await page.waitForSelector('#admin-themes-error');
+ check(await page.locator('#add-system-theme').count() === 0, '本人の編集用GETが500でも設定は出さない');
+ await page.locator('#retry-admin-themes').click(); await page.waitForSelector('#add-system-theme');
+ await readBudget(25); eplan.push({ status: 401, body: { error: 'x' } }); await page.reload(); await page.waitForSelector('#login-form');
+ check(await page.locator('#site-theme-color,#theme-save').count() === 0, '編集用GETが401：ログインへ戻る');
+ await relogin(); await readBudget(25); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#add-system-theme');
  check(catalog() === cat0 && siteRow() === null && posts.length === 0, '失敗・401でもテーマの表は不変・POST 0（再ログインの記録は除く）');
- lap('編集モードの読込');
+ lap('読込の失敗');
 
- // ---- 一般利用者・担当管理者には入口がない（APIも403） ----
+ // ---- 一般利用者・担当管理者には枠がない（APIも403） ----
  const evId = 'th-event';
  asNormal(); await readBudget(25); const gb = n('/api/ui/themes/editor'); await page.reload(); await page.waitForSelector('#app h1');
- check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-theme,#admin-system-themes,#begin-site,.edit-bar,#site-theme-color').count() === 0 && n('/api/ui/themes/editor') === gb, '一般利用者：テーマの入口はなく、編集用GETも読まない');
+ check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-theme,#begin-site,.edit-bar,#site-theme-color').count() === 0 && n('/api/ui/themes/editor') === gb, '一般利用者：テーマの枠はなく、編集用GETも読まない');
  check((await page.context().request.get(base + '/api/ui/themes/editor')).status() === 403, '一般利用者のテーマ編集用APIは403');
  { const cols = all('PRAGMA table_info(SessionEvents)').filter(col => col.notnull && col.dflt_value === null);
   const known = { PhaseKind: 'Hidden', DescriptionFormat: 'text', ClockFormat: 'seconds', DurationFormat: 'units', SongIcon: '🎵', DefaultPrepSeconds: 600, RoundStarts: 1 };
@@ -171,7 +173,7 @@ async function skeleton(c) {
   run('INSERT INTO SessionEvents (' + Object.keys(row).map(k => '"' + k + '"').join(',') + ') VALUES (' + Object.keys(row).map(() => '?').join(',') + ')', ...Object.values(row)); }
  run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?, ?, ?)', evId, 'synthetic-user', new Date().toISOString());
  await readBudget(25); await page.reload(); await page.waitForSelector('#app h1');
- check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-theme,#admin-system-themes,#begin-site,.edit-bar').count() === 0 && (await page.context().request.get(base + '/api/ui/themes/editor')).status() === 403, '担当管理者：テーマの入口はなく、APIも403');
+ check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-theme,#begin-site,.edit-bar').count() === 0 && (await page.context().request.get(base + '/api/ui/themes/editor')).status() === 403, '担当管理者：テーマの枠はなく、APIも403');
  run('DELETE FROM EventAdmins WHERE UserId = ? AND EventId = ?', 'synthetic-user', evId); run('DELETE FROM SessionEvents WHERE Id = ?', evId); asAdmin();
  check(posts.length === 0, '非管理者ではテーマのPOSTも出ない');
  lap('権限');
@@ -200,7 +202,7 @@ async function drafts(c) {
  await themeModal('合成既存甲', {}); await page.locator('#modal-submit').click();
  check((await modalError()).includes('重複'), 'カスタムの名前と同じ：止める');
  await themeModal(secret + '一', { Accent: '#aa3366', Background: '#fbf3f6', Surface: '#fffafb', Text: '#36212a' }); await applyModal();
- check((await names()).includes(secret + '一') && (await dirty()).includes('テーマに未保存の変更があります') && await commitBtn().isEnabled() && await page.locator('[data-theme-delete]').count() === 4 && (await optionText('#site-theme-color')).includes(secret + '一') && posts.length === n0 && changedTables(fp0, fp()) === '', '追加：下書きに現れ、サイト既定の選択肢にも出る。保存可。POST 0・DB不変');
+ check((await names()).includes(secret + '一') && (await dirty()).includes('テーマ設定に未保存の変更があります') && await commitBtn().isEnabled() && await page.locator('[data-theme-delete]').count() === 4 && (await optionText('#site-theme-color')).includes(secret + '一') && posts.length === n0 && changedTables(fp0, fp()) === '', '追加：下書きに現れ、サイト既定の選択肢にも出る。保存可。POST 0・DB不変');
  await editDraft('合成既存甲', '合成改名甲', {}); check((await names()).includes('合成改名甲') && !(await names()).includes('合成既存甲'), 'カスタムの改名：下書きに反映');
  // プレビュー：サイト既定に下書きの新規テーマを選ぶ→CSS変数・明るさが変わる（個人設定なし）
  await siteColor().selectOption({ label: secret + '一' });
@@ -233,15 +235,15 @@ async function drafts(c) {
 
  // ---- 取消：確定値へ戻る ----
  await leave();
- check(await css() === base0 && posts.length === n0 && catalog() === cat0 && await page.locator('.theme-definition').count() === 0 && await page.locator('.edit-bar').count() === 0, '取消：プレビューは確定値（CSS変数）へ戻り、下書きは残らない。POST 0');
+ check(await css() === base0 && posts.length === n0 && catalog() === cat0 && await page.locator('#theme-bar').count() === 0 && !(await names()).includes(secret + '一'), '取消：プレビューは確定値（CSS変数）へ戻り、下書きは残らない。POST 0');
  await enter(); check(!(await names()).includes(secret + '一') && (await names()).includes('合成既存甲') && await siteColor().inputValue() === '', '入り直すと下書きは残らず、保存済みの内容');
  // ---- ルート移動：プレビュー中に別画面へ ----
  await addDraft(secret + '二', { Accent: '#445566' }); await siteColor().selectOption({ label: secret + '二' });
  check(await css() !== base0, '（前提）ルート移動の前はプレビュー中');
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('#app .stats,#app tbody');
  check(await css() === base0 && posts.length === n0, 'ルート移動でプレビューは確定値へ戻る（POST 0）');
- await readBudget(25); await page.evaluate(() => { location.hash = '#/admin/common'; }); await page.waitForSelector('#begin-site');
- check(await page.locator('.edit-bar').count() === 0 && await css() === base0, '戻ると下書きは残らない');
+ await readBudget(25); await page.evaluate(() => { location.hash = '#/admin/common'; }); await page.waitForSelector('#add-system-theme');
+ check(await page.locator('#theme-bar').count() === 0 && await css() === base0, '戻ると下書きは残らない');
  // ---- 編集中は自動再取得が走らない（下書き・プレビューが保たれる） ----
  await enter(); await addDraft(secret + '三', { Accent: '#778899' }); await siteColor().selectOption({ label: secret + '三' }); const pv = await css(), gt = pathGets.get('/api/ui/themes/editor');
  await page.waitForTimeout(8600);
@@ -249,58 +251,33 @@ async function drafts(c) {
  // ---- 401（他の読取で失効）：ログインへ。プレビューは残らない ----
  gplan.push({ status: 401, body: { error: 'x' } }); await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange'))); await page.waitForSelector('#login-form');
  const cleared = async () => (JSON.parse(await css()).slice(0, 5)).every(v => v === '');
- check(await cleared() && await page.locator('.edit-bar,#site-theme-color').count() === 0 && posts.length === n0, '401：ログイン画面へ戻り、プレビューの配色は残らない');
- await relogin(); await readBudget(25); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#begin-site'); await enter(); await addDraft(secret + '四', { Accent: '#556677' }); await siteColor().selectOption({ label: secret + '四' });
+ check(await cleared() && await page.locator('#theme-bar,#site-theme-color').count() === 0 && posts.length === n0, '401：ログイン画面へ戻り、プレビューの配色は残らない');
+ await relogin(); await readBudget(25); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#add-system-theme'); await enter(); await addDraft(secret + '四', { Accent: '#556677' }); await siteColor().selectOption({ label: secret + '四' });
  check(await css() !== base0, '（前提）pagehide前はプレビュー中');
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await cleared(), 'pagehideでプレビューを残さない');
- await readBudget(25); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); await addDraft(secret + '五', { Accent: '#667788' }); await siteColor().selectOption({ label: secret + '五' });
+ await readBudget(25); await page.reload(); await page.waitForSelector('#add-system-theme'); await enter(); await addDraft(secret + '五', { Accent: '#667788' }); await siteColor().selectOption({ label: secret + '五' });
  await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
- check(await cleared() && await page.locator('.edit-bar,#site-theme-color').count() === 0 && posts.length === n0 && catalog() === cat0, 'ログアウトでプレビューは残らず、下書きも残らない（POST 0・DB不変）');
+ check(await cleared() && await page.locator('#theme-bar,#site-theme-color').count() === 0 && posts.length === n0 && catalog() === cat0, 'ログアウトでプレビューは残らず、下書きも残らない（POST 0・DB不変）');
  await relogin(); await readBudget(25);
  lap('取消・移動・401・pagehide・ログアウト');
 }
 
-// ============ 3 固定mockとの骨格・採用スタイルの一致（390／1440） ============
+// ============ 3 画面の骨格（固定mockは更新しない方針のため、mockとの一致は見ない）と幅390／1440 ============
 async function mockMatch(c) {
- const { page, reference, check, appearanceReady, ready, enter, leave, lap } = c;
+ const { page, check, appearanceReady, ready, lap, visit } = c;
  await ready();
- await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
- await reference.evaluate(() => { current = db.users.find(u => u.IsAdmin).Id; location.hash = '#/admin/users'; render(); });
- await reference.waitForSelector('#begin-site');
- const probe = (p, edit) => p.evaluate(edit => {
-  const secs = [...document.querySelectorAll('#app > section')], find = t => secs.find(s => s.querySelector('h2')?.textContent === t);
-  const st = find('サイトの既定テーマ'), df = find('テーマ定義'), row = df.querySelector('.theme-definition'), anchor = secs.findIndex(s => s.querySelector('h2')?.textContent === 'プロフィールの追加設問');
-  const pick = (el, skipBg) => { if (!el) return null; const s = getComputedStyle(el), r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontWeight, s.padding, s.margin, s.borderRadius, skipBg ? '' : s.backgroundColor, s.color, s.display, s.borderTopWidth, Math.round(r.width), Math.round(r.height)]; };
-  const shape = el => [...el.children].filter(e => !e.classList.contains('begin-section')).map(e => e.tagName + '.' + e.className + (e.disabled ? '#' : '')).join('|');
-  const out = { order: secs.map(s => s.querySelector('h2')?.textContent).filter(t => ['プロフィールの追加設問', 'サイトの既定テーマ', 'テーマ定義'].includes(t)).join(), stIndex: secs.indexOf(st) - anchor, dfIndex: secs.indexOf(df) - anchor,
-   stShape: st.className + ':' + shape(st), stLabels: [...st.querySelectorAll('label')].map(l => l.firstChild.textContent + ':' + shape(l)).join('|'), stP: st.querySelector('p.tiny').textContent, dfClass: df.className };
-  out.style = [st, st.querySelector('h2'), st.querySelector('.form-grid'), ...st.querySelectorAll('label'), ...st.querySelectorAll('select'), st.querySelector('p.tiny')].map(e => pick(e));
-  if (edit) { out.rowShape = shape(row) + ':' + [...row.querySelectorAll('button')].map(b => b.textContent + '/' + b.className).join(); out.dfShape = shape(df).split('|').slice(0, 2).join('|'); out.rowStyle = [df, df.querySelector('h2'), df.querySelector('#add-system-theme'), row, row.querySelector('.theme-swatch'), row.querySelector('strong'), row.querySelector('[data-theme-edit]')].map((e, i) => pick(e, i === 4)); out.rowStyle[0][11] = 0; /* 区画の高さは行数（組み込みの数）で決まるため比べない */ }
-  return out;
- }, edit);
  for (const width of [390, 1440]) {
-  await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
-  await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
-  await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
-  for (const mode of ['閲覧', '編集']) {
-   if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#add-system-theme'); await enter(); await page.waitForTimeout(450); }
-   await reference.evaluate(() => document.querySelectorAll('#app > section.panel .field-help').forEach(h => h.style.removeProperty('display'))); // 固定mockの?ボタンの表示は読込の順序で揺れる（annotateの最終状態＝表示）ため揃える
-   for (const p of [reference, page]) await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending'));
-   const a = await probe(reference, mode === '編集'), b = await probe(page, mode === '編集');
-   const diff = [];
-   for (const k of ['order', 'stIndex', 'dfIndex', 'stShape', 'stLabels', 'dfClass', 'rowShape', 'dfShape']) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) diff.push(k + ' ' + JSON.stringify(a[k]) + ' <> ' + JSON.stringify(b[k]));
-   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) diff.push('style' + i + ' ' + JSON.stringify(x) + ' <> ' + JSON.stringify(b.style[i])); });
-   if (a.rowStyle) a.rowStyle.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.rowStyle[i])) diff.push('row' + i + ' ' + JSON.stringify(x) + ' <> ' + JSON.stringify(b.rowStyle[i])); });
-   if (mode === '閲覧' && a.stP !== b.stP) diff.push('p ' + a.stP + ' <> ' + b.stP);
-   if (diff.length) console.log('  差分', width, mode, diff.join(' / '));
-   check(diff.length === 0, `テーマの区画(${mode}・${width}px)の順・骨格・字体・配色・寸法が固定mockと一致`);
-   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `テーマの区画(${mode}・${width}px)で横はみ出しなし`);
-  }
-  await leave(); await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
+  await page.setViewportSize({ width, height: 900 }); await appearanceReady(page, 'light'); await page.waitForTimeout(300);
+  const r = await page.evaluate(() => {
+   const root = document.querySelector('#admin-site-theme'), q = s => root.querySelector(s), box = el => el.getBoundingClientRect();
+   return { sections: document.querySelectorAll('#admin-site-theme,#admin-system-themes').length, order: [...root.children].map(e => e.id || e.className || e.tagName).join(), labels: [...root.querySelectorAll('label')].map(l => l.firstChild.textContent).join(), selects: [...root.querySelectorAll('select')].map(s => s.getAttribute('aria-label')).join() === 'サイトの既定の配色,サイトの既定の明るさ', fits: box(root).right <= innerWidth + 1 && [...root.querySelectorAll('.theme-definition')].every(e => box(e).right <= innerWidth + 1), page: document.documentElement.scrollWidth <= innerWidth + 1, add: box(q('#add-system-theme')).height >= 24 };
+  });
+  if (!(r.sections === 1 && r.labels === '配色任意,明るさ任意' && r.selects && r.fits && r.page && r.add)) console.log('  差分', width, JSON.stringify(r));
+  check(r.sections === 1 && r.labels === '配色任意,明るさ任意' && r.selects && r.fits && r.page && r.add, `サイトのテーマ設定の枠(${width}px)：1枠・配色と明るさの選択（ラベルつき）・横はみ出しなし`);
  }
- await page.setViewportSize({ width: 1440, height: 900 }); await reference.setViewportSize({ width: 1440, height: 900 });
- lap('固定mockとの一致');
+ await page.setViewportSize({ width: 1440, height: 900 });
+ lap('骨格・幅');
 }
 
 // ============ 4 保存：1回の要求・DB（カタログ・サイト既定・監査）・保存後の反映・同じ要求でのサイト既定の変更と削除 ============
@@ -317,7 +294,7 @@ async function saving(c) {
  await editDraft('合成改名前丙', '合成改名後丙', { Background: '#eeeeee' });
  await siteColor().selectOption({ label: secret + '新一' }); await siteMode().selectOption('dark');
  await deleteDraft('合成未使用甲'); await applyModal();
- check((await dirty()).includes('テーマに未保存の変更があります') && posts.length === k0, '下書き：新規2・改名と色の変更2・削除1・サイト既定（新規テーマ＋ダーク）。まだ送らない');
+ check((await dirty()).includes('テーマ設定に未保存の変更があります') && posts.length === k0, '下書き：新規2・改名と色の変更2・削除1・サイト既定（新規テーマ＋ダーク）。まだ送らない');
  await commitBtn().dblclick(); await done();
  check(posts.length === k0 + 1, '二重クリックでも要求は1回');
  const b = sent(k0);
@@ -332,11 +309,12 @@ async function saving(c) {
  check(changedTables(fp0, fp()) === 'Audits,SiteThemePreferences,ThemeCatalogEntries', 'DB：変わる表はカタログ・サイト既定・監査だけ。実際：' + changedTables(fp0, fp()));
  const a = themeAudits().slice(a0), kinds = a.map(r => r.Action).sort().join();
  check(a.length === 6 && kinds === 'SiteThemeChanged,SystemThemeCreated,SystemThemeCreated,SystemThemeDeleted,SystemThemeUpdated,SystemThemeUpdated' && a.every(r => r.ActorId === 'synthetic-user') && !JSON.stringify(a).includes('合成') && !JSON.stringify(a).includes('#AA3366'), '監査：種類・対象・操作者だけ（名前・色を含まない）');
- check((await noticeText()).includes('テーマを保存しました') && await page.locator('.edit-bar').count() === 0 && await page.locator('#begin-site').count() === 1 && await page.locator('.theme-definition').count() === 0, '保存後：通知を示し、編集モードを終える（閲覧では一覧は読み込まない）');
+ check((await noticeText()).includes('テーマを保存しました') && await page.locator('#theme-bar').count() === 0 && await page.locator('#add-system-theme').isEnabled() && (await names()).includes(secret + '新一'), '保存後：通知を示し、保存・キャンセルは消える（枠は編集できる状態のまま、保存した内容を示す）');
+ await page.waitForFunction(() => document.documentElement.dataset.mode === 'dark'); // 保存の成功表示のあと、画面全体の再読込が確定値（/api/ui/appearance）を取り直す
  const after = JSON.parse(await css());
  check(after[5] === 'dark' && after[1] === '#223039', '保存後：/api/ui/appearance を取り直して、ダーク（サイト既定）が反映される');
- await enter();
- check((await names()).includes(secret + '新一') && (await names()).includes('合成改名後丙') && !(await names()).includes('合成未使用甲') && await siteColor().inputValue() === created[0].Id && await siteMode().inputValue() === 'dark' && await commitBtn().isDisabled(), '入り直すと保存済みの内容（新規・改名・サイト既定・ダーク）。保存は無効');
+ await visit();
+ check((await names()).includes(secret + '新一') && (await names()).includes('合成改名後丙') && !(await names()).includes('合成未使用甲') && await siteColor().inputValue() === created[0].Id && await siteMode().inputValue() === 'dark' && await page.locator('#theme-bar').count() === 0, '開き直すと保存済みの内容（新規・改名・サイト既定・ダーク）。保存・キャンセルは出ない');
  await leave();
  lap('保存');
 
@@ -407,7 +385,7 @@ async function failures(c) {
  const snap = catalog(), fpx = fp();
  const failCase = async (label, act, fragment, extra) => {
   plan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus(fragment);
-  check(posts.length === k + 1 && (await dirty()).includes('テーマ') && await commitBtn().isEnabled() && await commitBtn().textContent() === '変更を保存' && catalog() === snap && siteRow() === null && await noticeText() === '' && await page.locator('.edit-bar').count() === 1 && (await names()).includes('合成注入用') && (!extra || await extra()), `${label}：固定文言を示し、下書きを保ち、成功と表示せず、DB不変`);
+  check(posts.length === k + 1 && (await dirty()).includes('テーマ') && await commitBtn().isEnabled() && await commitBtn().textContent() === '変更を保存' && catalog() === snap && siteRow() === null && await noticeText() === '' && await page.locator('#theme-bar').count() === 1 && (await names()).includes('合成注入用') && (!extra || await extra()), `${label}：固定文言を示し、下書きを保ち、成功と表示せず、DB不変`);
  };
  for (const code of ['name', 'color', 'duplicate', 'count', 'builtIn', 'themeId', 'siteTheme', 'mode']) await failCase(`400（${code}）`, { status: 400, body: { error: 'x', code } }, { name: 'テーマ名を指定してください', color: '色を選択してください', duplicate: '重複', count: '40件', builtIn: '組み込みのテーマは削除できません', themeId: '対象のテーマを確認できません', siteTheme: '既定テーマに、存在しないテーマ', mode: '明るさの選択' }[code]);
  await failCase('400（body）', { status: 400, body: { error: 'x', code: 'body' } }, '入力内容を確認してください');
@@ -419,7 +397,7 @@ async function failures(c) {
  // 結果不明：500・通信失敗・形式違いの200。確認が済むまで編集を止め、同じoperationId・同じ本文で再送する。
  const unknownCase = async (label, act) => {
   plan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus('保存できたかどうか');
-  check(posts.length === k + 1 && await commitBtn().textContent() === '保存結果を確認する' && (await dirty()).includes('保存結果を確認できていません') && catalog() === snap && await noticeText() === '' && await page.locator('.edit-bar').count() === 1 && await page.locator('#add-system-theme').isDisabled() && await siteColor().isDisabled(), `${label}：結果不明として扱い、成功と表示せず、編集を止め、DB不変`);
+  check(posts.length === k + 1 && await commitBtn().textContent() === '保存結果を確認する' && (await dirty()).includes('保存結果を確認できていません') && catalog() === snap && await noticeText() === '' && await page.locator('#theme-bar').count() === 1 && await page.locator('#add-system-theme').isDisabled() && await siteColor().isDisabled(), `${label}：結果不明として扱い、成功と表示せず、編集を止め、DB不変`);
   return posts[k];
  };
  const u1 = await unknownCase('500', { status: 500, body: { error: 'x' } });
@@ -429,8 +407,8 @@ async function failures(c) {
  const u4 = await unknownCase('形式違いの200（項目が多い）', { status: 200, body: { ...valid, extra: 1 } });
  const u5 = await unknownCase('JSONでない200', { status: 200, body: 'ok' });
  check([u2, u3, u4, u5].every(x => x === u1) && UUID.test(JSON.parse(u1).operationId), '結果不明の再送は毎回同じoperationId・同じ本文');
- await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
- check(catalog() === snap && (await page.locator('#admin-site-settings-notice').textContent()).includes('結果は確認できていません'), '結果不明のまま取消すと、その旨を示し、下書きを捨てる');
+ await page.locator('#theme-cancel').click(); await page.waitForSelector('#theme-bar', { state: 'detached' }); await page.waitForSelector('#add-system-theme');
+ check(catalog() === snap && (await page.locator('#admin-themes-notice').textContent()).includes('結果は確認できていません'), '結果不明のまま取消すと、その旨を示し、下書きを捨てる');
  lap('エラー注入');
 
  // ---- 結果不明の本物：サーバーは保存したが応答が届かない→同じoperationIdで再送→二重に保存されない ----
@@ -486,7 +464,7 @@ async function limits(c) {
  const f = await fits();
  check(f.dlg && f.hs && f.page && f.sub, '幅390：テーマのモーダルが収まり、ページの横はみ出しなし');
  await page.locator('#cancel').click(); await c.closed();
- check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '幅390：編集モードのテーマ区画（50件）でもページの横はみ出しなし');
+ check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '幅390：テーマの枠（50件）でもページの横はみ出しなし');
  await page.setViewportSize({ width: 1440, height: 900 }); await leave(); dropCustom();
  lap('上限・幅390');
 
@@ -509,7 +487,7 @@ async function limits(c) {
  lap('非残存');
 }
 
-const SECTIONS = [['入口・骨格・読込・権限', skeleton], ['下書き・プレビュー', drafts], ['固定mockとの一致', mockMatch], ['保存', saving], ['個人設定の優先', personal], ['エラー・競合・結果不明', failures], ['上限・幅390・demo・非残存', limits]];
+const SECTIONS = [['入口・骨格・読込・権限', skeleton], ['下書き・プレビュー', drafts], ['枠の構成・幅', mockMatch], ['保存', saving], ['個人設定の優先', personal], ['エラー・競合・結果不明', failures], ['上限・幅390・demo・非残存', limits]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {

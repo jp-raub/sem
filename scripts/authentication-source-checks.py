@@ -290,7 +290,7 @@ assert 'readQuestions' in (web/'ProductUI/authentication.js').read_text() and 'q
 ps_ui=admin_view.split('// ---- サービス全体のPush配信の状態（読取専用。GET /api/ui/admin/push-service。切り替えは無く、VAPID設定の有無で決まる） ----',1)[1].split('// ---- 送信の失敗（読み取りだけ。',1)[0]
 assert "'/api/ui/admin/push-service'" in ps_ui and "'enabled'" in ps_ui and 'localStorage' not in ps_ui and 'sessionStorage' not in ps_ui and 'console.' not in ps_ui and 'postJson' not in ps_ui and 'checkbox' not in ps_ui  # 読むだけ。操作部品なし・端末保存・consoleなし
 assert 'manual-push' not in admin_view and 'expectedEpoch' not in admin_view and 'senderConfigured' not in admin_view and "label:'Push配信'" not in admin_view  # 旧・全体スイッチの画面・保存は無い
-assert admin_view.index("label:'サイト設定'")<admin_view.index("label:'テーマ'")<admin_view.index("label:'プリセット'")  # 保存順：サイト設定→テーマ→プリセット
+assert admin_view.index("label:'サイト設定'")<admin_view.index("label:'プリセット'") and "label:'テーマ'" not in admin_view  # 保存順：サイト設定→プリセット（テーマは編集モードと独立し、枠の中で保存する）
 assert 'readPushService' in (web/'ProductUI/authentication.js').read_text() and 'pushServiceFailed' in (web/'ProductUI/authentication.js').read_text() and 'readPushService' in admin_view.split('Object.freeze({',1)[1]  # 読取失敗は区画だけの失敗表示
 assert '必須' not in admin_view.split('// ---- プロフィールの追加設問（WP13 PR④） ----',1)[1].split('// ---- 復旧API ----',1)[0]  # 保存先の無い「必須」を作らない
 # 特権初期設定の確認リンクを開く画面の接続（WP05 PR④c）。専用ビュー（setup-view.js）は /api/setup/* の確認・状態・options・完了だけを呼ぶ。初期設定の開始（作成・発行）は画面にもHTTPにも無い（運用者コマンドだけ）。
@@ -905,7 +905,7 @@ assert 'self-release-setting' in (root/'scripts/event-self-release-browser.cjs')
 _auto=adapter[adapter.index(' let autoAt=0,autoMiss=false,autoMisses=0;'):adapter.index("document.addEventListener('visibilitychange'")+200]
 assert "setInterval(()=>autoTick(false),7500)" in _auto and "Date.now()-autoAt<5000" in _auto and adapter.count('setInterval(')==1 and 5000<=7500<=10000  # 間隔7.5秒・最短でも5秒あける（5〜10秒の範囲）・タイマーは1本だけ
 assert "document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoTick(true);})" in _auto and "pending||document.hidden||" in _auto  # 非表示の間は取得しない・表示へ戻ったら即時に1回取得する
-assert all(w in _auto for w in ('window.SemAccountView.active()','window.SemAdminUsers.editing()','window.SemEventView.editing()','if(dialog.open)')) and _auto.count('refresh(true,true)')==1 and 'localStorage' not in _auto and 'sessionStorage' not in _auto  # 編集・入力中・ダイアログ表示中は止める・取得は共通の refresh だけ
+assert all(w in _auto for w in ('window.SemAccountView.active()','window.SemAdminUsers.holding()','window.SemEventView.editing()','if(dialog.open)')) and _auto.count('refresh(true,true)')==1 and 'localStorage' not in _auto and 'sessionStorage' not in _auto  # 編集・入力中・ダイアログ表示中は止める・取得は共通の refresh だけ
 assert "async function refresh(soft=false,auto=false){soft=soft===true;auto=soft&&auto===true;" in adapter and "loadDetail(id,controller.signal,token,soft,auto)" in adapter and "loadAppearance(appearanceEvent,controller.signal,token,auto)" in adapter  # 自動取得だけが失敗を黙って扱う（明示の再読込・保存後の取り直しは従来どおり）
 assert "if(soft&&auto){autoMiss=true;return;}" in adapter and "if(auto&&person){autoMiss=true;return;}" in adapter and adapter.count('autoMiss=true')==3 and "if(auto)autoSettle();" in adapter  # 通信断・429・5xxは画面・入力・ログイン状態を壊さず次回へ回す
 assert "if(autoMisses<3){old?.remove();return;}" in adapter and "p.id='refresh-stale'" in adapter and "setAttribute('role','status')" in adapter[adapter.index('function autoSettle'):adapter.index('function autoTick')]  # 連続3回の失敗で壊さない案内だけを足し、成功で消す
@@ -1780,7 +1780,7 @@ assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/
 assert admin_view.count("method:'POST'")==5 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求・復旧API・サービス全体の復旧（SemServiceRestoreView）・承認待ちボックスの削除／復旧の判断（SemApprovalsView）のPOSTだけ
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
-assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','テーマ','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→テーマ→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
+assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
 assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
@@ -1821,17 +1821,17 @@ assert "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and 'siteSection' in (roo
 # WP22 PR⑥：テーマ（サイトの既定テーマ・テーマ定義）のUI（admin-users-view.js・appearance-view.js）。UI境界：送信先は themes の保存と編集用読取（と本人の編集用読取）だけ・端末保存なし・二重送信防止・成功表示の条件・プレビューは送信しない・編集モードに入るときだけ読む。Runtime・Storage・Program.cs・wwwrootは変えない。
 theme_ui=''.join(l for l in admin_view.split(' // ---- テーマ（WP22 PR⑥） ----',1)[1].split(' // ---- 復旧API ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
 appearance_src=(web/'ProductUI/appearance-view.js').read_text()
-assert "'/api/ui/themes/editor'" in theme_ui and "'/api/ui/appearance/editor'" in theme_ui and "'/api/ui/themes'" not in theme_ui.replace("'/api/ui/themes/editor'",'') and "method:'POST'" not in theme_ui and theme_ui.count('fetch(')==2  # 区画のコードの通信は編集用GET（テーマ・本人）の2か所だけ（保存は共通の postJson 経由で、parts() の1か所）
-assert 'themePreview' in theme_ui and 'postJson' not in theme_ui and 'A.preview(' in theme_ui and 'A.restore()' in theme_ui  # 下書きプレビューは SemAppearanceView の重ね描きだけ（通信なし）
+assert "'/api/ui/themes/editor'" in theme_ui and "'/api/ui/appearance/editor'" in theme_ui and theme_ui.replace("'/api/ui/themes/editor'",'').count("'/api/ui/themes'")==1 and "method:'POST'" not in theme_ui and theme_ui.count('fetch(')==2 and theme_ui.count('postJson(')==1  # 区画のコードの通信は編集用GET（テーマ・本人）の2か所だけ（保存は共通の postJson 経由で、themeCommit() の1か所）
+assert 'themePreview' in theme_ui and 'A.preview(' in theme_ui and 'A.restore()' in theme_ui  # 下書きプレビューは SemAppearanceView の重ね描きだけ（通信なし）
 assert 'localStorage' not in theme_ui and 'sessionStorage' not in theme_ui and 'console.' not in theme_ui and 'indexedDB' not in theme_ui  # 端末保存・consoleを使わない
-assert 'readThemes(' in admin_view.split(' async function enter(scope){',1)[1].split(' function replaceThemePanels(){',1)[0] and 'readThemes(' not in auth_src and 'readPersonal(' not in auth_src and 'themes/editor' not in auth_src  # 編集用GETは編集モードに入るときだけ（画面表示・自動再取得の読取に足さない）
+assert 'readThemes(' in admin_view.split(' async function themeLoad(){',1)[1].split(' function themeCancel(){',1)[0] and 'readThemes(' not in admin_view.split(' async function enter(scope){',1)[1].split(' // 編集モードを終える。',1)[0] and 'readThemes(' not in auth_src and 'readPersonal(' not in auth_src and 'themes/editor' not in auth_src  # 編集用GETは編集モードに入るときだけ（画面表示・自動再取得の読取に足さない）
 assert 'tValid(v,true)' in theme_ui and 'v.created.length!==fresh.length' in theme_ui and 'x.version!==u.expectedVersion+1' in theme_ui and 'sent.deleted.some(x=>byId.has(x.id))' in theme_ui  # 成功表示は、200で送った内容が保存後の状態に現れている応答だけ（形式違いの200は結果不明）
 assert "'new-'+(++n)" in theme_ui and 'expectedVersion:x.id?x.version:0' in theme_ui and 'expectedVersion:t.base.site.version' in theme_ui and 'uuid()' in theme_ui  # 新規はkey・既存は読込時の版・サイト既定は読込時の版。operationIdはクライアントで生成
 assert 'THEME_INUSE' in theme_ui and '使用中のテーマは削除できません。先に設定を変更してください。' in theme_ui and 'themeInUseRestore' in theme_ui and 'THEME_RELOAD' in theme_ui and 'reloadThemes' in theme_ui  # 使用中の削除はmockの文言。409 themeInUse は下書きへ戻す。themeVersion／siteVersion は最新を読み込む
 assert 'テーマ名を指定してください' in theme_ui and '色を選択してください' in theme_ui and 'THEME_CUSTOM_MAX=40' in theme_ui and 'THEME_NAME_MAX=30' in theme_ui and 'themeListError' in admin_view  # 空・長さ・色・件数はUIで先に止める（mockの文言）
-assert ".insertAdjacentHTML('afterend',themeSitePanel()+themeDefsPanel())" in admin_view and "'#admin-profile-questions'" in admin_view  # 区画は追加設問の直後（サイトの既定テーマ→テーマ定義の順）
+assert ".insertAdjacentHTML('afterend',themePanel())" in admin_view and "'#admin-profile-questions'" in admin_view  # 区画は追加設問の直後（サイトの既定テーマ→テーマ定義の順）
 assert 'function preview(' in appearance_src and 'function restore(' in appearance_src and 'preview,restore' in appearance_src and 'fetch(' not in appearance_src.split('function preview(',1)[1].split('const copy=',1)[0] and 'previewing=null;' in appearance_src.split('function reset(){',1)[1][:40] and 'previewing=null;' in appearance_src.split('function apply(',1)[1][:120]  # 重ね描きはメモリだけ（apply・reset で必ず外れる。通信しない）
-assert 'SemAppearanceView?.restore()' in admin_view.split('function reset(){',1)[1][:200] and 'SemAppearanceView?.restore()' in admin_view.split('function discard(){',1)[1][:200] and 'SemAppearanceView?.restore()' in admin_view.split(' function leave(){',1)[1].split(' function cancelEdit(){',1)[0]  # 取消・離脱・ログアウト・401・pagehide で確定値へ戻す
+assert 'SemAppearanceView?.restore()' in admin_view.split('function reset(){',1)[1][:200] and 'SemAppearanceView?.restore()' in admin_view.split('function discard(){',1)[1][:200] and 'SemAppearanceView?.restore()' in admin_view.split(' function themeCancel(){',1)[1].split(' async function themeCommit(){',1)[0]  # 取消・離脱・ログアウト・401・pagehide で確定値へ戻す
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or "'/api/ui/themes" not in other.read_text(), other  # テーマのAPIは専用ビューだけ
 assert "SEM_FOCUSED_THEME_SETTINGS: '1'" in workflow and (root/'scripts/theme-settings-browser.cjs').exists() and 'theme-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and '## テーマ設定UI（WP22 PR⑥）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and 'テーマ設定UI（WP22 PR⑥）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
