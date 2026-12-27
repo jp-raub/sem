@@ -462,7 +462,7 @@
   slot.replaceChildren(d);
   let loaded=false;
   d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
-  window.SemAccountRecovery?.mount(slot,opts);
+  /* 引き継ぎ（復旧の申請）は別の枠。ここでは呼ばない。 */
  }
 
  window.SemAccountDeletion={mount};
@@ -520,13 +520,19 @@
   };
  }
 
+ // 使えない状態の人には枠ごと出さない：申請できる／申請中のときだけ true（読めないときは出さない。401は呼び出し側へ）。
+ async function probe({unauthorized}={}){
+  const r=await get('/api/ui/account/recovery');
+  if(r.status===401){unauthorized?.();return false;}
+  const v=r.json;
+  return r.status===200&&!!v&&(v.state==='pending'||v.canRequest===true);
+ }
  function mount(slot,opts={}){
   const body=el('div',{id:'recovery-body'});
-  const d=el('details',{id:'recovery-details'},el('summary',{text:'削除済みアカウントの履歴を引き継ぐ（復旧）'}),body);
-  slot.append(d);
-  let loaded=false;
-  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
+  const d=el('details',{id:'recovery-details',open:''},body);
+  slot.replaceChildren(d);
+  load(body,opts);
  }
 
- window.SemAccountRecovery={mount};
+ window.SemAccountRecovery={mount,probe};
 })();

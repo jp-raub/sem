@@ -302,9 +302,9 @@
  const approveSection = () => el('section', { class: 'panel', id: 'mail-approve-panel', hidden: true }, el('h2', { text: '変更の承認' }), el('div', { id: 'mail-approve', 'data-state': 'none' }));
  function frame(app) {
   root = el('div', { class: 'preview-page', id: 'mail-settings', 'data-busy': 'false' },
-   ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メール送信設定'),
+   ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メールSMTP設定'),
    el('section', { class: 'panel' },
-    el(ctxRef.frame ? 'h2' : 'h1', { text: 'メール送信設定' }),
+    el(ctxRef.frame ? 'h2' : 'h1', { text: 'メールSMTP設定' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: 'サービスがメールを送るSMTPサーバーの設定です。保存するとSMTP接続を確認し（メールは送りません）、成功したらあなた自身のアドレスへ変更承認の確認メールを送ります。メールのリンクを開き、理由を書いて承認すると、パスキーで本人確認のうえ設定が切り替わります。承認するまでは今の設定のままです。パスワードは保存後に表示できません。' })),
     el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    approveSection(),

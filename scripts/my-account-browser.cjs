@@ -16,16 +16,16 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
   try { if (typeof PushManager !== 'undefined') { const s = PushManager.prototype.subscribe; PushManager.prototype.subscribe = function () { window.__calls++; return s.apply(this, arguments); }; } } catch { /* 同上 */ }
  });
  const open = async (wait = '.my-account') => { await page.goto('about:blank'); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/account'); await page.waitForSelector(wait); };
- const ready = () => page.waitForFunction(() => document.querySelector('#my-profile-slot .profile-card') && document.querySelector('#my-account-slot #account-email') && document.querySelector('#push-device'));
+ const ready = () => page.waitForFunction(() => document.querySelector('#my-account-slot #account-email') && document.querySelector('#push-device'));
  const writes = [];
  const watch = r => { const u = new URL(r.url()); if (u.origin === base && !['GET', 'HEAD', 'OPTIONS'].includes(r.method())) writes.push(r.method() + ' ' + u.pathname); };
  page.on('request', watch);
 
  await open(); await ready();
  check((await page.locator('h1').allTextContents()).join('|') === 'マイアカウント', '見出し h1 は「マイアカウント」1つだけ（区画は h2 以下）');
- check((await page.locator('.my-account > section > h2').allTextContents()).join('|') === 'プロフィール|アカウント管理|アカウントの削除', '3つの枠：プロフィール／アカウント管理／アカウントの削除（緊急復旧は置かない）');
- check(await page.locator('#my-profile-slot .profile-card > h3').textContent() === me.displayName && await page.locator('#edit-profile').isVisible() && await page.locator('#profile-history').count() === 1 && await page.locator('aside.profile-qr').count() === 1, 'プロフィール枠：本人のカード（表示名・編集）・参加登録の履歴・プロフィールQR');
- check(await page.locator('#profile-scope').count() === 0 && await page.locator('#auth-status').count() === 1, '統合画面では単独画面の説明文を重ねず、保存の結果通知の場所だけ置く');
+ const frames = await page.locator('.my-account > section:not([hidden]) > h2').allTextContents();
+ check(frames[0] === 'アカウント管理' && frames.includes('通知設定') && frames.includes('アカウントの削除') && !frames.includes('プロフィール') && await page.locator('#my-profile-slot,#edit-profile,aside.profile-qr').count() === 0, 'マイアカウントの枠：アカウント管理／通知設定／（管理者以外は招待）／アカウントの削除。プロフィールは別ページ（#/profile）'); 
+ check(await page.locator('#profile-scope').count() === 0, '統合画面では単独画面の説明文を重ねない');
  check(await page.locator('#account-email').textContent() === mine.email && await page.locator('#manage-email').getAttribute('href') === '#/account/email' && await page.locator('#add-passkey').isVisible(), 'アカウント管理枠：メールアドレス・メール変更の入口・パスキー追加');
  check(await page.locator('#my-account-slot tbody tr').count() === mine.passkeys.length && (await page.locator('.my-account').textContent()).includes('運用者の緊急復旧') === false, 'パスキー表は登録数のとおり。「運用者の緊急復旧」は出さない');
  check(await page.locator('#push-device #enable-push').count() === 1 && await page.locator('#push-device #disable-push').count() === 1 && await page.locator('#push-binding').count() === 1 && await page.locator('#browser-notification-permission').count() === 1 && await page.locator('#push-device h1').count() === 0, 'この端末の通知：通知管理と同じid・文言で、見出しの階層だけ下げる');
@@ -34,7 +34,7 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  check(await page.evaluate(() => document.querySelector('#notification-preferences,.notification-definitions,#notification-event') === null), '受け取り設定・イベント別の通知は通知管理に残し、ここへ出さない（PR-1では移さない）');
 
  // 古い入口は、読取の前にマイアカウントへ置き換わる（履歴に古い経路を残さない）。手続きの経路（トークン付きの追加・#/account/email）は置き換えない。
- for (const legacy of ['#/profile', '#/account/manage', '#/account/passkeys', '#/account/notifications']) {
+ for (const legacy of ['#/account/manage', '#/account/passkeys', '#/account/notifications']) {
   await page.goto('about:blank'); await page.goto(base + '/' + legacy); await page.waitForSelector('.my-account');
   check(page.url() === base + '/#/account', '古い入口 ' + legacy + ' はマイアカウントへ置き換わる');
  }
@@ -43,25 +43,14 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  await open(); await ready();
  // 区画ごとの失敗：プロフィールが503でも、メール・パスキー・端末の通知は出る。逆も同じ。
  const failProfile = r => r.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
- await page.route('**/api/ui/profiles/*', failProfile);
- await open(); await page.waitForSelector('#my-account-slot #account-email'); await page.waitForSelector('#my-profile-slot [role=alert]');
- check(await page.locator('#retry-my-profile').count() === 1 && await page.locator('#account-email').textContent() === mine.email && await page.locator('#push-device').count() === 1 && await page.locator('#add-passkey').count() === 1, 'プロフィールの読取が503でも、メール・パスキー・端末の通知は出し、プロフィール枠だけ失敗表示と再読み込みを出す');
- check(!(await page.locator('#my-profile-slot').textContent()).includes('0件') && await page.locator('#profile-history').count() === 0, '失敗を「履歴0件」「未設定」として表示しない');
- await page.unroute('**/api/ui/profiles/*', failProfile);
  const failAccount = r => r.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
  await page.route('**/api/ui/account', failAccount);
- await open(); await page.waitForSelector('#my-profile-slot .profile-card'); await page.waitForSelector('#my-account-slot [role=alert]');
- check(await page.locator('#retry-my-account').count() === 1 && await page.locator('#account-email').count() === 0 && await page.locator('#add-passkey').count() === 0 && (await page.locator('#my-account-slot').textContent()).includes('パスキーがないことを意味しません') && await page.locator('#edit-profile').count() === 1, 'アカウントの読取が503なら、その枠だけ失敗表示（パスキーなしと誤認させない）。プロフィールは出る');
+ await open(); await page.waitForSelector('#my-account-slot [role=alert]');
+ check(await page.locator('#retry-my-account').count() === 1 && await page.locator('#account-email').count() === 0 && await page.locator('#add-passkey').count() === 0 && (await page.locator('#my-account-slot').textContent()).includes('パスキーがないことを意味しません') , 'アカウントの読取が503なら、その枠だけ失敗表示（パスキーなしと誤認させない）。プロフィールは出る');
  await page.unroute('**/api/ui/account', failAccount);
  await page.locator('#retry-my-account').click(); await ready();
  check(await page.locator('#retry-my-account').count() === 0 && await page.locator('#account-email').textContent() === mine.email, '「再読み込み」で回復する');
 
- // 本人以外の応答は拒否する（他人のDTOを表示しない）。
- const other = async r => { const res = await r.fetch(); const j = await res.json(); j.id = 'someone-else'; j.displayName = '別人'; await r.fulfill({ response: res, json: j }); };
- await page.route('**/api/ui/profiles/*', other);
- await open(); await page.waitForSelector('#my-profile-slot [role=alert]');
- check(!(await page.locator('.my-account').textContent()).includes('別人') && await page.locator('#my-profile-slot .profile-card').count() === 0, '本人以外のプロフィール応答は表示しない');
- await page.unroute('**/api/ui/profiles/*', other);
  const otherAccount = async r => { const res = await r.fetch(); const j = await res.json(); j.actorId = 'someone-else'; await r.fulfill({ response: res, json: j }); };
  await page.route('**/api/ui/account', otherAccount);
  await open(); await page.waitForSelector('#my-account-slot [role=alert]');
@@ -70,10 +59,10 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
 
  // 401：全区画を消してログインへ戻す。
  const unauth = r => r.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
- await page.route('**/api/ui/profiles/*', unauth);
+ await page.route('**/api/ui/account', unauth);
  await open('#login-form');
  check(await page.locator('.my-account').count() === 0 && await page.locator('#my-account-slot').count() === 0, '401ではマイアカウントの全区画を消してログインへ戻す');
- await page.unroute('**/api/ui/profiles/*', unauth);
+ await page.unroute('**/api/ui/account', unauth);
  // 差し替えは画面の挙動だけで、サーバーのセッションは有効なまま。開き直して通常の画面へ戻る。
  await page.goto('about:blank'); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
 

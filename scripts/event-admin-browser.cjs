@@ -1132,7 +1132,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 全体管理者には区画（ユーザー→プリセット→招待台帳の順）が出る。編集前は閲覧だけ
  await prGo();
- check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パートのプリセット' && !h.some(x => /^(サイトの基本設定|サービス全体のPush配信|通知メール送信履歴|ユーザーアカウント|プロフィールの追加設問|サイトのテーマ設定|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
+ check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パート' && !h.some(x => /^(サイトの基本設定|サービス全体のPush配信|通知のON\/OFF|通知メール送信履歴|ユーザーアカウント|プロフィールの追加設問|サイトのテーマ設定|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
  check(!(await page.locator('#app').textContent()).includes('まだ接続していません'), '古い「未接続」の案内を残さない');
 
@@ -1252,7 +1252,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await reference.evaluate(() => { current = db.users.find(u => u.IsAdmin).Id; location.hash = '#/admin/users'; render(); });
  await reference.waitForSelector('#begin-site'); await prGo();
  const prStyle = p => p.evaluate(() => {
-  const sec = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === '演奏パートのプリセット');
+  const sec = [...document.querySelectorAll('#app > section')].find(s => /^演奏パート(のプリセット)?$/.test(s.querySelector('h2')?.textContent || ''));  // 固定mockの見出しは「演奏パートのプリセット」（製品は「演奏パート」）
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
   const q = s => sec.querySelector(s), bar = document.querySelector('.edit-bar'), box = el => Math.round(el.getBoundingClientRect().width), tr = q('tbody tr');
   return { index: 0, /* 区画の並びはページ分割で固定mockと異なる */ shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), row: tr ? [...tr.querySelectorAll('td')].map(td => [...td.children].map(c => c.tagName + '.' + c.className + (c.disabled ? '!' : '')).join('+')).join('/') : '',
@@ -1320,7 +1320,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const pqEditorJson = async () => (await context.request.get(base + '/api/ui/profile-questions/editor')).json();
  const pqApi = async body => context.request.post(base + '/api/ui/profile-questions', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
  const pqBodyOf = async (edit = l => l, deleted = []) => { const e = await pqEditorJson(); return { operationId: crypto.randomUUID(), expectedVersion: e.profileQuestionVersion, questions: edit(e.questions.map(q => ({ id: q.id, text: q.text, type: q.type, enabled: q.enabled }))), deleted }; };
- const pqProfileTitles = async () => { await page.goto(base + '/#/profile'); await page.waitForSelector('#edit-profile'); return page.locator('.profile-answer h5').allTextContents(); };
+ const pqProfileTitles = async () => { await page.goto(base + '/#/profile'); await page.waitForSelector('#edit-profile'); return page.locator('.profile-answer h3').allTextContents(); };
  const pqRemoveRl = () => { for (let i = readLimits.length - 1; i >= 0; i--) if (readLimits[i] === '/api/ui/profile-questions') readLimits.splice(i, 1); }; // 合成の429応答は製品の読取制限ではない
  const pqSeed = { text: '好きな曲 <script>', no: '経験あり', empty: '任意の自己紹介', disabled: 'PRIVATE_DISABLED_QUESTION' };
 

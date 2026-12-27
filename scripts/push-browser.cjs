@@ -99,7 +99,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  });
  context.on('response', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/ui/push/')) statuses.push({ e: r.request().method() + ' ' + u.pathname, status: r.status() }); });
  const logs = []; page.on('console', m => logs.push(m.text()));
- let notifyReads = 0, profileReads = 0; page.on('request', r => { const path = new URL(r.url()).pathname; if (path === '/api/ui/events/public/notifications') notifyReads++; if (path === '/api/ui/profiles/synthetic-user') profileReads++; });
+ let notifyReads = 0, profileReads = 0; page.on('request', r => { const path = new URL(r.url()).pathname; if (path === '/api/ui/events/public/notifications') notifyReads++; if (path === '/api/ui/account') profileReads++; });
  const since = m => sim.log.slice(m);
  const count = (a, name) => a.filter(x => x === name).length;
  const inOrder = (a, ...names) => { let at = -1; for (const n of names) { const i = a.indexOf(n, at + 1); if (i < 0) return false; at = i; } return true; };
@@ -109,7 +109,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
  // ---- 画面の操作 ----
  const entered = () => page.waitForFunction(() => document.querySelector('#push-binding') && document.querySelector('#push-binding').textContent !== '確認しています');
- const enterScreen = async () => { await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered(); };
+ const limited = []; page.on('request', r => { if (/\/api\/ui\/push\/(config|current\/status)$/.test(new URL(r.url()).pathname)) limited.push(Date.now()); }); const enterScreen = async () => { /* Push状態の読取は本人あたり1分に30回まで。直近1分の読取が多い間は待つ */ for (;;) { const now = Date.now(); while (limited.length && now - limited[0] > 61000) limited.shift(); if (limited.length < 16) break; await page.waitForTimeout(1000); } await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered(); };
  const bindingText = () => page.locator('#push-binding').textContent();
  const messageText = async () => (await page.locator('#push-message').isHidden()) ? '' : await page.locator('#push-message').textContent();
  const waitBinding = text => page.waitForFunction(t => document.querySelector('#push-binding')?.textContent === t, text);
@@ -136,7 +136,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  m = sim.log.length;
  const reads0 = profileReads;
  await page.waitForTimeout(8600); // 7.5秒の自動再取得を1回以上またぐ
- check(profileReads > reads0 && since(m).length === 0, '7.5秒の自動再取得（プロフィールの読取は増える）では、端末の通知の区画を描き直さず、Push API・Push系GET/POSTが増えない');
+ check(profileReads > reads0 && since(m).length === 0, '7.5秒の自動再取得（アカウントの読取は増える）では、端末の通知の区画を描き直さず、Push API・Push系GET/POSTが増えない');
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); m = sim.log.length;
  await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered();
  check(JSON.stringify(since(m)) === JSON.stringify(['GET /api/ui/push/config', 'getRegistration']), '画面から出て再び入ると読取し直す（画面に入った時だけ）');
@@ -306,10 +306,10 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   check((await currentRow().textContent()).includes('Chrome・Edge・Android など') && /\d{4}\/\d{2}\/\d{2}/.test(await currentRow().textContent()) && (await activeOther().textContent()).includes('登録：不明') && (await inactiveRow().textContent()).includes('通知は届きません'), 'ブラウザーの種類の固定語・登録日時（記録が無ければ「不明」）・ログイン終了の行は通知が届かない旨');
   check(!(await currentRow().locator('[data-push-test]').isDisabled()) && !(await activeOther().locator('[data-push-test]').isDisabled()) && await inactiveRow().locator('[data-push-test]').isDisabled(), 'テストボタンは有効な端末の行だけ押せる（ログイン終了の行は押せない）');
   await residual('一覧表示後'); await idLeak('一覧表示後');
-  // マイアカウントの自動再取得は、本人のプロフィール（/api/ui/profiles/{本人}）とアカウント（/api/ui/account）を読み直す。端末の通知の区画は描き直さない。
-  let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/profiles/synthetic-user') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
+  // マイアカウントの自動再取得は、アカウント（/api/ui/account）を読み直す。端末の通知の区画は描き直さない。
+  let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/account') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
   g = listCalls(); await page.waitForTimeout(8600); page.off('request', onReq);
-  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（プロフィールの読取は増える）で端末一覧は読み直さない');
+  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（アカウントの読取は増える）で端末一覧は読み直さない');
   check(count(since(m), 'update') === 0 && count(since(m), 'unsubscribe') === 0 && devPosts('test').length === 0 && sent.length === 0, '一覧を見ただけでは Service Worker の更新確認・テスト送信・購読の解除をしない');
   lap('端末一覧');
 
