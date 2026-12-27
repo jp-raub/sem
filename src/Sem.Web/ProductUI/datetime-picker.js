@@ -27,7 +27,7 @@
     try{input.showPicker();return true;}catch{return false;}
   }
   function enhance(field){
-    const kind=field.dataset.semPicker;
+    const kind=field.dataset.semPicker||(field.dataset.datetime?'datetime':'');
     if(!KINDS[kind]||field.dataset[MARK]||!field.parentNode)return;
     field.dataset[MARK]='true';
     // date／time は入力欄そのものがネイティブの選択UIを持つ。画面の構造・寸法を変えないため、ボタンは足さず、欄を押したときにも選択UIを開く。
@@ -64,8 +64,8 @@
   function scan(root){
     if(!root||!root.querySelectorAll)return;
     style();
-    if(root.matches&&root.matches('[data-sem-picker]'))enhance(root);
-    for(const field of root.querySelectorAll('[data-sem-picker]'))enhance(field);
+    if(root.matches&&root.matches('[data-sem-picker],[data-datetime]'))enhance(root);
+    for(const field of root.querySelectorAll('[data-sem-picker],[data-datetime]'))enhance(field);
   }
   let queued=false;
   const observer=new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;scan(document.body);});});
