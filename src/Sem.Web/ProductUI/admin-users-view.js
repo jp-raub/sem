@@ -344,7 +344,7 @@ window.SemAdminUsers=(()=>{
   if(scope==='ss'||scope==='all')Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays),hour:String(s.ss.base.dailyDigestHourJst)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   if(scope==='th'||scope==='all')s.th=Object.assign(tfresh(),{base:themes,draft:tDraftOf(themes),personal});
   if(scope==='q'||scope==='all')Object.assign(s.q,{draft:toQDraft(s.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
-  mountBar();lockOthers();sync({ss:'#site-name',pr:'#add-part-definition',q:'#add-profile-question',th:null,all:'#site-name'}[scope]);previewNow();themePreview();
+  $('#begin-site')?.remove();mountBar();lockOthers();sync({ss:'#site-name',pr:'#add-part-definition',q:'#add-profile-question',th:null,all:'#site-name'}[scope]);previewNow();themePreview();
  }
  function replaceThemePanels(){
   for(const [sel,html] of [['#admin-site-theme',themeSitePanel],['#admin-system-themes',themeDefsPanel]]){const old=$(sel);if(!old)continue;const t=document.createElement('template');t.innerHTML=html();old.replaceWith(t.content.firstElementChild);}
