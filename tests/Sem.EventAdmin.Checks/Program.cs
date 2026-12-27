@@ -34,6 +34,10 @@ if (args.Length == 1 && args[0] == "--event-snapshot") {
     await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショット（T57 PR②。反復用）
     Console.WriteLine($"イベント単位スナップショット {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
 }
+if (args.Length == 1 && args[0] == "--service-settings-backup") {
+    await ServiceSettingsBackupChecks.RunAsync(); // サービス設定の自動バックアップだけ（反復用）
+    Console.WriteLine($"サービス設定の自動バックアップ {Checks.Count}検査: 成功（合成データ・一時SQLite・一時ディレクトリのみ）"); return;
+}
 if (args.Length == 1 && args[0] == "--backup-worker") {
     // 日次バックアップの自動実行だけを実行する（全検査は長いので、この区画の反復用）。
     await BackupWorkerChecks.RunAsync();
@@ -106,6 +110,7 @@ await DeliveryFailureChecks.RunAsync(); // 送信失敗の読取（読み取り�
     await BackupScheduleChecks.RunAsync(); // 日次バックアップの実行時刻設定（設計書4章・PR3）
     await BackupManualChecks.RunAsync(); // 手動バックアップ（設計書8章・PR5）
     await BackupListChecks.RunAsync(); // 保管一覧の読取（設計書8.2）
+    await ServiceSettingsBackupChecks.RunAsync(); // サービス設定の自動バックアップ（編集の検知・まとめ・7日保持・一覧）
     await ServiceRestoreChecks.RunAsync(); // サービス全体の復旧の予約API（全体管理者・再認証・予約1件・取り消し）
     await EventRollbackChecks.RunAsync(); // ロールバックの実行（T57 PR③c。直前の退避・1トランザクションの置き換え・冪等・巻き戻し・Q30の拒否）
 }

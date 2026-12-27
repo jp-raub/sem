@@ -102,6 +102,7 @@ static partial class BackupRunnerChecks
             await RemnantLimitAsync(); // 日次バックアップPR4：failed-attempts-limit
             await EventSnapshotsAsync(); // イベント単位のスナップショット T57 PR①：保存・自動取得
             await RestoreAsync(); // 日次バックアップPR7：復元 第1段階（--host-operator restore-backup）
+            await ServiceSettingsAsync(); // サービス設定の自動バックアップ（編集時・7日保持）
         } finally { SqliteConnection.ClearAllPools(); Directory.Delete(Root, true); }
         Console.WriteLine($"バックアップ作成・検証部品 {checks}検査: 成功（合成DB／鍵のみ）");
     }

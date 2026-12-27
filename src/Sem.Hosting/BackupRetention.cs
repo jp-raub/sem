@@ -120,6 +120,32 @@ public static class BackupRetention
     public static RetentionResult ApplyEventPreRollback(string root, string newName, int days, DateTimeOffset now, Action<string>? beforeDelete = null) =>
         ApplyEventDays(root, newName, days, now, BackupNames.EventPreRollback, beforeDelete);
 
+    /// <summary>サービス設定の自動バックアップ <c>settings-*</c> の保持日数（件数の上限なし）。</summary>
+    public const int ServiceSettingsDays = 7;
+
+    /// <summary>
+    /// サービス設定の自動バックアップ <c>settings-*</c> の保持：名前の時刻から<see cref="ServiceSettingsDays"/>日を超えた検証済みだけを消し、最新の検証済み1件は期限後も残す。
+    /// <paramref name="newName"/> には今回作った名前（作らなかったときは最新の検証済み）を渡す。<c>auto-*</c>・<c>manual-*</c>・<c>pre-*</c>・<c>event-*</c> など他の名前には触れない。
+    /// </summary>
+    public static RetentionResult ApplyServiceSettings(string root, string newName, DateTimeOffset now, Action<string>? beforeDelete = null) =>
+        ApplyEventDays(root, newName, ServiceSettingsDays, now, BackupNames.ServiceSettings, beforeDelete);
+
+    /// <summary>書きかけで残った <c>settings-*</c>（検証済みでない）を、作成から<paramref name="minAge"/>を過ぎたものだけ消す。作成中のものに触れないための猶予。消した件数を返す。</summary>
+    public static int SweepServiceSettingsRemnants(string root, TimeSpan minAge, DateTimeOffset now, Action<string>? beforeDelete = null)
+    {
+        var deleted = 0;
+        try {
+            root = Path.GetFullPath(root);
+            StorageLease.RejectLinks(root);
+            foreach (var name in Directory.EnumerateDirectories(root).Select(p => Path.GetFileName(p)).Where(n => BackupNames.ServiceSettings.IsMatch(n)).ToList()) {
+                var dir = Path.Combine(root, name);
+                if (!IsRealDirectory(dir) || IsVerified(dir) || StampTime(name) is not { } t || now - t <= minAge) continue;
+                if (Delete(root, name, BackupNames.ServiceSettings, beforeDelete) == 1) deleted++;
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        return deleted;
+    }
+
     static RetentionResult ApplyEventDays(string root, string newName, int days, DateTimeOffset now, Regex shape, Action<string>? beforeDelete)
     {
         int deleted = 0, failed = 0, skipped = 0;

@@ -260,6 +260,7 @@ public static class EventCreationEndpoints
         // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupManual();
         app.MapSemBackupList(); // 保管一覧の読取（GETだけ。画面は別PR）
+        app.MapSemServiceSettingsBackups(); // サービス設定の自動バックアップの一覧（全体管理者だけ・GETだけ）
         app.MapSemServiceRestore(); // サービス全体の復旧の予約（全体管理者だけ。適用は次の起動時）
         app.MapSemEventSnapshots(); // イベント単位のスナップショットの一覧・手動取得・ロールバックのプレビュー（T57 PR②。実行は別PR）
         // テーマの編集用読取・保存（WP22 PR⑤）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
