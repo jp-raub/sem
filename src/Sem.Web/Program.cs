@@ -35,6 +35,12 @@ try {
 // 前提検査の拒否は SEM_SETUP_UNAVAILABLE reason=<語> を1行加えて従来どおり拒否。DBがあればここは関与せず、migration判定の後で段階Bを判定する。
 // 検証済み限定セッションから DB・鍵（PR③）と初期管理者（PR④）を作ったら、そのホストを止めて同じプロセスで続きの起動へ進む（SEM_SETUP_DONE。続きの段階Bの判定は関与しない）。
 if (firstSetup is not null && !await FirstSetupHost.RunStartupAsync(args, firstSetup, () => firstSetup.PlanBeforeMigrationAsync(), p => RuntimeBuildInfo.Current.Payload(p), Console.Error)) return;
+// サービス全体の復旧の予約があれば、migrationの判定より前に適用する（docs/runtime/SERVICE-RESTORE-DESIGN.ja.md）。予約は読んだ時点で消費し、失敗・期限切れ・改ざんは適用せず通常起動へ進む。
+if (product is not null && backup is not null && OperatingSystem.IsLinux()) {
+    try { await RestoreStartup.ApplyAsync(product, backup, Console.Error); } catch (Exception) { Console.Error.WriteLine("SEM_RESTORE_FAILED stage=startup"); }
+    // 元へ戻せなかった復元の印がある間は、DBに触れず起動しない（運用者が復旧前の退避から戻すと外れる）。
+    if (RestoreStartup.Blocked(backup)) { Console.Error.WriteLine("SEM_RESTORE_BLOCKED reason=rollback-incomplete"); Environment.ExitCode = 1; return; }
+}
 // migrationの起動統合（docs/runtime/MIGRATION-AUTOMATION-DESIGN.ja.md 5.1③）。明示の実認証モードだけ。demoでは何もしない。
 // 未適用なし＝そのまま通常起動。台帳で未適用分が全て auto＝メンテナンスホスト（503）で自動適用し、成功したら同じプロセスで通常起動へ進む。
 // 保留・失敗・migrationの拒否＝メンテナンスホストのまま生存（プロセスを落とさない）。配置の誤り・稼働中は従来どおり SEM_PRODUCT_STARTUP_REJECTED。

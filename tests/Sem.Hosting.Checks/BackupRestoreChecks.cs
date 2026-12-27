@@ -135,6 +135,7 @@ static partial class BackupRunnerChecks
         await RestFaultInjection();
         await RestDrill();
         await RestAdjustTables();
+        await RestServiceRestore();
     }
 
     // 引数・設定・権限：誤った引数は何も変えず拒否する。--confirm が無ければ何も書き換えない。
@@ -373,6 +374,7 @@ static partial class BackupRunnerChecks
         Check(incomplete.Code == 1 && Regex.IsMatch(incomplete.Err, @"^SEM_HOST_OPERATOR_FAILED command=restore-backup stage=place rollback=incomplete preRestore=pre-restore-\S+ work=\.sem-restore-[0-9a-f]{32}\r?\n$"), "復元：巻き戻せなければ rollback=incomplete（退避と作業領域の名前だけを出す）");
         Check(RetStatus(l2).GetProperty("lastRestore").GetProperty("result").GetString() == "rollback-failed" && Directory.GetDirectories(l2.Bk, "pre-restore-*").Length == 1 && BackupRetention.IsVerified(Directory.GetDirectories(l2.Bk, "pre-restore-*").Single()), "復元：rollback-failed を記録し、検証済みの退避は残す");
         Check(Rejected(await RunOp(l2, ["--confirm", name2]), "staging-present"), "復元：巻き戻せなかった後は、人が確認するまで次の復元を拒否");
+        Check(BackupRestorer.Blocked(new BackupSettings(l2.Bk)) && File.Exists(Path.Combine(l2.Bk, BackupRestorer.BlockFileName)), "復元：巻き戻せなかったときは通常起動を止める印（restore-blocked）を残す");
 
         // 巻き戻しにlease（runtime lock）が要る：確定前にアプリが起動していれば、何も触らない。
         var (l3, name3) = await FaultLayout("rest-fault3");
@@ -381,6 +383,14 @@ static partial class BackupRunnerChecks
         var busy = await RunOp(l3, ["--confirm", name3], hookBusy);
         Check(busy.Code == 1 && busy.Err.Contains("rollback=incomplete") && taken is not null, "復元：確定前の失敗後にlockが取れなければ巻き戻さず rollback=incomplete");
         taken?.Dispose();
+        Check(BackupRestorer.Blocked(new BackupSettings(l3.Bk)), "復元：lockが取れず巻き戻せなかったときも印を残す（何も触らず、通常起動もしない）");
+
+        // 印は、復元が成功すると外れる（運用者が復旧前の退避から戻した場合）。印だけでは新しい復元を妨げない。
+        var (l4, name4) = await FaultLayout("rest-block-clear");
+        File.WriteAllText(Path.Combine(l4.Bk, BackupRestorer.BlockFileName), "rollback-failed\n");
+        Check(BackupRestorer.Blocked(new BackupSettings(l4.Bk)), "復元：印があれば起動を止める判定になる");
+        var okRun = await RunOp(l4, ["--confirm", name4]);
+        Check(okRun.Code == 0 && !BackupRestorer.Blocked(new BackupSettings(l4.Bk)), "復元：成功すると印が外れる");
     }
 
     // 失敗注入用の配置：バックアップを取った後でDB・鍵を変える。
@@ -427,7 +437,7 @@ static partial class BackupRunnerChecks
             "INSERT INTO ManualNotificationMailDeliveries (RecipientId,Due,Expires,Status,Attempts,Claim,LeaseUntil,SentAt,Error) VALUES ('" + new string('a', 64) + "',1,9,'Pending',0,NULL,NULL,NULL,NULL),('" + new string('b', 64) + "',1,9,'Sending',1,'c',9,NULL,NULL),('" + new string('c', 64) + "',1,9,'Sent',1,NULL,NULL,5,NULL),('" + new string('d', 64) + "',1,9,'Failed',5,NULL,NULL,NULL,'x');",
             "INSERT INTO ManualNotificationPushDeliveries (Id,RecipientId,DeviceId,BindingFingerprint,ExpiresAt,DueAt,State,Reason,Attempts,Claim,LeaseUntil,ProviderAcceptedAt) VALUES ('" + new string('1', 64) + "','r1','d1','" + new string('a', 64) + "',100,1,'Pending','Prepared',0,NULL,NULL,NULL),('" + new string('2', 64) + "','r1','d2','" + new string('a', 64) + "',100,1,'Claimed','Prepared',1,'c',50,NULL),('" + new string('3', 64) + "','r1','d3','" + new string('a', 64) + "',100,1,'Accepted','Prepared',1,NULL,NULL,5),('" + new string('4', 64) + "','r1','d4','" + new string('a', 64) + "',100,1,'Unknown','Prepared',1,NULL,NULL,NULL);" };
         foreach (var s in sql) Exec(scratch, s, foreignKeys: false);
-        var (users, suppressed) = BackupRestorer.Adjust(scratch, "manual-x", "pre-restore-x", RestBase);
+        var (users, suppressed, _) = BackupRestorer.Adjust(scratch, "manual-x", "pre-restore-x", RestBase);
         SqliteConnection.ClearAllPools();
         Check(users == 1 && suppressed == 2 + 2 + 2 + 2 + 2 + 2, "復元：配信の抑止の件数（未送信・送信中だけ）");
         Check(Scalar(scratch, "SELECT count(*) FROM BusinessNotifications WHERE Status='Cancelled'") == 2 && Text(scratch, "SELECT Status FROM BusinessNotifications WHERE Id='b3'") == "Sent" && Text(scratch, "SELECT Status FROM BusinessNotifications WHERE Id='b4'") == "Failed", "復元：業務通知メールの抑止");

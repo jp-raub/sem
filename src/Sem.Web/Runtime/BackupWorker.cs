@@ -162,6 +162,7 @@ public static class BackupServiceCollectionExtensions
     static IServiceCollection Register(IServiceCollection services, ProductSettings product, BackupSettings backup, BackupRunnerOptions? runnerOptions, BackupWorkerOptions? workerOptions)
     {
         services.AddSingleton(backup);
+        services.AddSingleton(product); // サービス全体の復旧（予約の保護・復元前の検査）が配置を読む
         services.AddSingleton(new BackupRunner(product, backup, runnerOptions));
         services.AddSingleton<IBackupManualExecutor>(sp => new BackupRunnerExecutor(sp.GetRequiredService<BackupRunner>()));
         services.AddSingleton<IBackupAutoExecutor>(sp => new BackupRunnerAutoExecutor(sp.GetRequiredService<BackupRunner>()));

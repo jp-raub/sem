@@ -581,3 +581,7 @@ node scripts/ui-inventory-browser.cjs
 
 [アカウント復旧の接続](ACCOUNT-HISTORY-RECOVERY-CONNECTION.ja.md)。新しいアカウントの登録から1週間以内・参加登録前に、復旧キーと説明で申請し、全体管理者の承認で、削除済みアカウントの履歴だけを付け替える。メール・パスキー・プロフィールは戻さない。
 - 検査：`tests/Sem.AccountDeletion.Checks`（復旧の節）、`Sem.Storage.Checks`、`Sem.Authorization.Checks`。実メール・実機・公開版は未確認。
+
+## サービス全体の復旧（バックアップ管理）
+
+[サービス全体の復旧画面の接続](SERVICE-RESTORE-CONNECTION.ja.md)。`#/admin/backups`（全体管理者）で、保管中のコピーからサービス全体を戻す予約をパスキー再認証つきで作り、次回起動で適用する。イベントは各イベントから個別に戻す。削除済みアカウントの個人情報は復元後に再び消去する。実NASでの復旧・再起動は未確認。

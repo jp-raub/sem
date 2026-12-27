@@ -411,6 +411,61 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(JSON.stringify(mine.tabAttrs.filter(a => a !== 'class')) === JSON.stringify(mock.tabAttrs.filter(a => a !== 'class')) && JSON.stringify(mine.paneAttrs) === JSON.stringify(mock.paneAttrs) && mine.paneCls === mock.paneCls && mine.tabCls.replace(/\bactive\b/, '').trim() === mock.tabCls.replace(/\bactive\b/, '').trim(), '足したタブ・パネルは mock の運営タブと同じ属性・class の骨格（wwwroot は変更しない）');
  lap('demo');
 
+ // ---- 13b サービス全体の復旧画面（#/admin/backups。応答の注入＋実サーバーの未構成）。実際の復旧・再起動は行わない ----
+ {
+  const NM = 'manual-20261228T010203004-' + '0123456789abcdef'.repeat(2);
+  const cand = { name: NM, kind: 'manual', at: 1798419723, migrations: 'match' };
+  const ready = o => ({ state: 'ready', candidates: [cand, { name: 'pre-migrate-20261220T000000001-' + 'a'.repeat(32), kind: 'pre-migrate', at: 1797724800, migrations: 'mismatch' }], last: null, reservation: null, preRestoreCount: 0, preRestoreLimit: 10, ...o });
+  const sr = { posts: [], gets: 0, plan: null };
+  const handler = async r => {
+   if (r.request().method() === 'GET' && new URL(r.request().url()).pathname === '/api/ui/admin/service-restore') { sr.gets++; const p = sr.plan; return r.fulfill({ status: p.status ?? 200, contentType: 'application/json', body: JSON.stringify(p.body ?? ready()) }); }
+   sr.posts.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+  };
+  const srUrl = /\/api\/ui\/admin\/service-restore(\/.*)?$/;
+  await page.route(srUrl, handler);
+  const openSr = async plan => { sr.plan = plan; sr.gets = 0; sr.posts.length = 0; await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#service-restore'); await page.waitForFunction(() => !document.querySelector('#service-restore [role=status]')?.textContent.includes('読み込んでいます')); };
+  asGlobal(); reset();
+  await openSr({});
+  check(await page.locator('h1').first().textContent() === 'バックアップ管理' && await page.locator('#backup-manual-info').count() === 1 && sr.gets === 1, '全体管理者：バックアップ管理（手動バックアップの説明＋復旧）を開く。GETは1回');
+  const t = await page.locator('#service-restore').innerText();
+  check(/サービス全体/.test(t) && /イベント1件だけを戻したいとき/.test(t) && /バックアップ・ロールバック/.test(t) && /個人情報は.*自動で再び消去/.test(t) && /全員がログアウト/.test(t), '説明：サービス全体を戻す／イベントは各イベントから個別に戻す／削除済みアカウントの再消去／全員ログアウト');
+  check(await page.locator('#sr-candidates tbody tr').count() === 2 && await page.locator('#sr-candidates tbody tr').nth(0).locator('button').isEnabled() && await page.locator('#sr-candidates tbody tr').nth(1).locator('button').isDisabled() && /今のイメージでは戻せません/.test(await page.locator('#sr-candidates').innerText()), '候補は一覧表示。版が異なるコピーは選べない');
+  check(sr.posts.length === 0 && await page.locator('#sr-confirm').count() === 0, '開くだけでは何も送らず、確認欄も出ない');
+  await page.locator('[data-restore="manual"]').click();
+  check(await page.locator('#sr-confirm').count() === 1 && await page.locator('#sr-submit').isDisabled(), '「このコピーへ戻す」で確認欄。名前と同意が揃うまで送信できない');
+  await page.locator('#sr-confirm-name').fill(NM.slice(0, -1) + 'x'); await page.locator('#sr-ack').check();
+  check(await page.locator('#sr-submit').isDisabled(), '名前が違うと送信できない');
+  await page.locator('#sr-confirm-name').fill(NM);
+  check(await page.locator('#sr-submit').isEnabled() === await page.evaluate(() => isSecureContext && !!window.PublicKeyCredential && typeof PublicKeyCredential.parseRequestOptionsFromJSON === 'function'), '名前一致＋同意で（パスキー対応環境なら）送信できる。ここでは送信しない');
+  await page.locator('#sr-ack').uncheck();
+  check(await page.locator('#sr-submit').isDisabled(), '同意を外すと送信できない');
+  await page.locator('#sr-back').click();
+  check(await page.locator('#sr-confirm').count() === 0 && sr.posts.length === 0, '「やめる」で確認欄を閉じる。送信なし');
+  // 予約あり・前回結果
+  await openSr({ body: ready({ reservation: { name: NM, requestedAt: 1798419800, expiresAt: 1798420700 }, last: { at: 1798419000, erasedAccounts: 2, result: 'ok', source: NM, stage: null } }) });
+  check(await page.locator('#sr-reserved').count() === 1 && await page.locator('[data-restore]').first().isDisabled() && /削除済みアカウント2件/.test(await page.locator('#sr-last').textContent()), '予約中は新しい予約ができない・取り消しを出す。前回結果に再消去の件数');
+  await page.locator('#sr-cancel').click(); await page.waitForTimeout(400);
+  check(sr.posts.join() === '/api/ui/admin/service-restore/cancel' || sr.posts.some(x => x.endsWith('/cancel')), '取り消しは cancel だけを呼ぶ');
+  // 未構成・読取失敗・権限
+  await openSr({ body: { state: 'disabled', candidates: [], last: null, reservation: null, preRestoreCount: 0, preRestoreLimit: 10 } });
+  check(await page.locator('#sr-disabled').count() === 1 && await page.locator('#sr-candidates').count() === 0 && !/復旧しました/.test(await page.locator('#service-restore').innerText()), 'バックアップ先が未構成なら復旧は使えない表示（失敗・成功に見せない）');
+  await openSr({ status: 503, body: {} });
+  check(await page.locator('#sr-retry').count() === 1 && await page.locator('#sr-candidates').count() === 0, '読取失敗は候補を出さず、再読み込みを出す');
+  await openSr({ body: { state: 'ready', candidates: [{ name: '../x', kind: 'manual', at: 1, migrations: 'match' }] } });
+  check(await page.locator('#sr-retry').count() === 1 && await page.locator('#sr-candidates').count() === 0, '形の合わない応答は採用しない');
+  await page.unroute(srUrl, handler);
+  // 実サーバー（未構成＝disabled）
+  const real = await (await context.request.get(base + '/api/ui/admin/service-restore')).json();
+  check(real.state === 'disabled' && real.candidates.length === 0 && real.reservation === null, '実サーバーの状態は disabled（バックアップ先なし）');
+  await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#sr-disabled');
+  // 一般の利用者
+  asGeneral();
+  await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#app [role=alert]'); await page.waitForTimeout(300);
+  check(await page.locator('#sr-candidates,#sr-submit,#service-restore').count() === 0 && /全体管理者の権限が必要です/.test(await page.locator('#app').innerText()), '一般の利用者には復旧の操作を出さない（権限が必要と表示）');
+  asGlobal();
+  lap('サービス全体の復旧');
+ }
+
  // ---- 14 秘密・操作番号を端末・URL・console へ残さない ----
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
  const leak = await page.evaluate(() => { const s = []; for (const st of [localStorage, sessionStorage]) for (let i = 0; i < st.length; i++) s.push(st.key(i) + '=' + st.getItem(st.key(i))); return s.join('\n') + '\n' + location.href; });
