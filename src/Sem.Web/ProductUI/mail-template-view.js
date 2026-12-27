@@ -483,9 +483,9 @@
   const edited = () => { dirtyCommon = true; setFieldError('common', []); countCommon(); paintLocks(); };
   name.addEventListener('input', edited); signature.addEventListener('input', edited);
   root = el('div', { class: 'preview-page', id: 'mail-templates', 'data-busy': 'false' },
-   ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メール文面'),
+   ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / 通知内容の設定'),
    el('section', { class: 'panel' },
-    el(ctxRef.frame ? 'h2' : 'h1', { id: 'mt-heading', text: 'メール文面' }),
+    el(ctxRef.frame ? 'h2' : 'h1', { id: 'mt-heading', text: '通知内容の設定' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
     el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' }),
     el('dialog', { id: 'mt-confirm', class: 'mt-confirm-dialog', hidden: true, style: 'background:var(--paper)', oncancel: e => { e.preventDefault(); closeAsk(true); } })),

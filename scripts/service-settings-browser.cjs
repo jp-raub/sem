@@ -467,7 +467,7 @@ async function pushServiceSection(c) {
  const flows = async () => { await readBudget(20); await page.goto(c.base + '/#/admin/notifications'); await page.reload(); await page.waitForSelector('#admin-push-service'); };
  // ---- 1 表示：サイトの基本設定の直後。合成ホストはVAPID未設定＝無効。操作部品は無い ----
  await flows();
-  check(await page.locator('#admin-push-service h2').textContent() === 'サービス全体のPush配信', '通知設定のページに区画「サービス全体のPush配信」が出る');
+  check(await page.locator('#admin-push-service h2').textContent() === '通知のON/OFF', '通知設定のページに区画「通知のON/OFF」が出る');
  check((await stateText()).includes('現在の状態：無効') && await page.locator('#push-service-no-sender').count() === 1 && await page.locator('#admin-push-service input, #admin-push-service button').count() === 0, '合成ホスト（VAPID未設定）は「無効」と注意を出す。スイッチ・ボタンは無い');
  check((await page.locator('#admin-delivery-failures, #admin-site-settings, #admin-presets, #begin-site').count()) === 0, '通知設定のページに、送信の失敗・サイト設定・プリセットは出ない（それぞれ履歴・共通設定・イベントプリセット設定のページ）');
  // ---- 1b 通知メール送信履歴（履歴のページ）：件数7種・記録なしの文言。宛先・本文は出さない ----

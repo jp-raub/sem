@@ -129,8 +129,8 @@ async function body(args) {
  {
   await page.goto(base + '/#/admin/notifications'); await page.waitForSelector('#header-drawer a.menu-l3', { state: 'attached' });
   const labels = await page.locator('#header-drawer a.menu-l3').allTextContents();
-  check(labels.indexOf('メール文面') === labels.indexOf('メール送信設定') + 1 && labels.filter(t => t === 'メール文面').length === 1, '通知設定のページを開くと、メニューの「メール送信設定」の直後へ「メール文面」が1つ出る');
-  if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: 'メール文面' }).click();
+  check(labels.indexOf('通知内容の設定') === labels.indexOf('メールSMTP設定') + 1 && labels.filter(t => t === '通知内容の設定').length === 1, '通知設定のページを開くと、メニューの「メールSMTP設定」の直後へ「通知内容の設定」が1つ出る');
+  if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: '通知内容の設定' }).click();
   await page.waitForSelector('#mt-list[data-state=ready]');
   check(await page.evaluate(() => location.hash === '#/admin/notifications' && document.querySelector('#header-drawer').hidden), '項のクリックでメール文面の枠へ移りメニューが閉じる');
  }

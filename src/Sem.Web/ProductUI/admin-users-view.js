@@ -192,7 +192,7 @@ window.SemAdminUsers=(()=>{
  const toDraft=list=>list.map(p=>({key:p.id,id:p.id,name:p.name,category:p.category,orig:{name:p.name,category:p.category}}));
  const wire=d=>d.map(x=>({id:x.id,name:x.name.trim(),category:x.category}));
  const baseWire=b=>b.presets.map(x=>({id:x.id,name:x.name,category:x.category}));
- const SCOPE_LABEL={ss:'サイトの基本設定',pr:'演奏パートのプリセット',q:'プロフィールの追加設問',all:'サービス設定すべて'};
+ const SCOPE_LABEL={ss:'サイトの基本設定',pr:'演奏パート',q:'プロフィールの追加設問',all:'サービス設定すべて'};
  // 区画ごとの編集の入口。編集中でない・その区画が読めているときだけ出す（編集は同時に1つの区画だけ）。
  function beginBtn(k){const ok={ss:site?.ss&&!site.ss.failed&&site.ss.base,pr:site&&!site.failed&&site.base,q:site?.q&&!site.q.failed&&site.q.base}[k];if(!site||site.editing||!ok)return '';return `<button type="button" class="compact begin-section" data-begin="${k}" aria-label="${SCOPE_LABEL[k]}を編集">✎ 編集</button>`;}
  const dirty=()=>!!site?.draft&&JSON.stringify(wire(site.draft))!==JSON.stringify(baseWire(site.base));
@@ -224,9 +224,9 @@ window.SemAdminUsers=(()=>{
  // 固定mock（definitions.js・preset-refinement.js・management.js）の最終DOMと同じ骨格。通知・競合時の「最新を読み込む」・0件の案内だけを製品側で足す。
  function presetPanel(){
   const {esc}=env,s=site,editing=s.editing&&!!s.draft,lock=locked(),list=editing?s.draft:s.base.presets;
-  return `<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${beginBtn('pr')}<p class="tiny muted">イベント作成時にコピーされます。変更しても既存イベントの定義は変わりません。</p>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${esc(presetNotice)}</p>`:''}${editing&&s.conflict?`<div class="actions"><button type="button" id="preset-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-part-definition" class="primary" type="button" ${lock?'disabled':''}>＋ 演奏パートを追加</button>`:''}<div class="table-wrap"><table><thead><tr><th>パート名</th><th>分類</th>${editing?'<th>操作</th>':''}</tr></thead><tbody>${presetRows(list,editing,lock)}</tbody></table></div>${list.length===0?'<p class="tiny muted" id="admin-presets-empty">プリセットはありません（イベントは追加パートだけでも作成できます）。</p>':''}</section>`;
+  return `<section class="panel" id="admin-presets"><h2>演奏パート</h2>${beginBtn('pr')}<p class="tiny muted">イベント作成時にコピーされます。変更しても既存イベントの定義は変わりません。</p>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${esc(presetNotice)}</p>`:''}${editing&&s.conflict?`<div class="actions"><button type="button" id="preset-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-part-definition" class="primary" type="button" ${lock?'disabled':''}>＋ 演奏パートを追加</button>`:''}<div class="table-wrap"><table><thead><tr><th>パート名</th><th>分類</th>${editing?'<th>操作</th>':''}</tr></thead><tbody>${presetRows(list,editing,lock)}</tbody></table></div>${list.length===0?'<p class="tiny muted" id="admin-presets-empty">プリセットはありません（イベントは追加パートだけでも作成できます）。</p>':''}</section>`;
  }
- const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
+ const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パート</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
  // 画面（view）ごとに出す区画。共通設定・イベントプリセット設定・通知設定の3ページに分ける（view無しは従来の1ページ）。
  const VIEW_PANELS={common:['#admin-site-settings','#admin-profile-questions','#admin-site-theme'],presets:['#admin-presets'],notifications:['#admin-push-service']};
  const ALL_PANELS=[...new Set(Object.values(VIEW_PANELS).flat())];
@@ -690,9 +690,9 @@ window.SemAdminUsers=(()=>{
  }
  function psPanel(){
   const {esc}=env,on=site.ps.base.enabled;
-  return `<section class="panel" id="admin-push-service"><h2>サービス全体のPush配信</h2><p id="push-service-state">現在の状態：<strong>${on?'有効':'無効'}</strong>。Push配信は、送信設定（VAPID）が設定されていれば有効、なければ無効です（切り替えるスイッチはありません）。個人ごとの通知設定は「通知設定」で変更します。</p>${on?'':`<p class="notice" id="push-service-no-sender" role="note">${esc(PS_OFF_NOTE)}</p>`}</section>`;
+  return `<section class="panel" id="admin-push-service"><h2>通知のON/OFF</h2><p id="push-service-state">現在の状態：<strong>${on?'有効':'無効'}</strong>。Push配信は、送信設定（VAPID）が設定されていれば有効、なければ無効です（切り替えるスイッチはありません）。個人ごとの通知設定は「通知設定」で変更します。</p>${on?'':`<p class="notice" id="push-service-no-sender" role="note">${esc(PS_OFF_NOTE)}</p>`}</section>`;
  }
- const psFailedPanel=()=>`<section class="panel" id="admin-push-service"><h2>サービス全体のPush配信</h2><p role="alert">Push配信の状態を表示できません。全体管理者の現在権限・通信を確認できません。無効という意味ではありません。</p><button type="button" id="retry-admin-push-service">再読み込み</button></section>`;
+ const psFailedPanel=()=>`<section class="panel" id="admin-push-service"><h2>通知のON/OFF</h2><p role="alert">Push配信の状態を表示できません。全体管理者の現在権限・通信を確認できません。無効という意味ではありません。</p><button type="button" id="retry-admin-push-service">再読み込み</button></section>`;
  // ---- 送信の失敗（読み取りだけ。GET /api/ui/admin/delivery-failures。メール・Pushの失敗／期限切れの件数と直近の失敗。宛先・本文は出ない） ----
  const DF_KINDS={'push-manual':'任意通知（Push）','push-event':'開催・準備・開始の通知（Push）','mail-business':'登録・解除のメール','mail-digest':'日次ダイジェスト（メール）','mail-event':'開催・準備・開始のメール','mail-rollback':'ロールバックの知らせ（メール）','mail-manual':'任意通知（メール）'};
  const DF_REASONS={Permanent:'送信先に恒久的に拒否された',RetryLimit:'再試行の上限（5回）に達した',RetryWindow:'再試行の期限を過ぎた',Expired:'期限を過ぎた',Gone:'端末の購読が失効していた',Payload:'本文を作れなかった',Other:'その他'};
@@ -1560,7 +1560,7 @@ window.SemServiceRestoreView=(()=>{
   const ssSize=n=>n===null?'—':n<1024?n+' バイト':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
   function ssPaint(){
    ssBox.replaceChildren(el('h2',{},'サービス設定の自動バックアップ'));
-   ssBox.append(el('p',{class:'tiny muted'},'サービス管理の各項目（共通設定・イベントプリセット設定・通知設定・メール文面・メール送信設定・バックアップの実行時刻など）を保存するたびに、設定の情報だけを自動で保管します。続けて保存したときは1件にまとまります。保管は作成から7日間で、件数の上限はありません。イベント・参加者・アカウントのデータと、メールのパスワードは含まれません。'),
+   ssBox.append(el('p',{class:'tiny muted'},'サービス管理の各項目（共通設定・イベントプリセット設定・通知設定（通知のON/OFF・メールSMTP設定・通知内容の設定・管理者向け通知の設定）・バックアップの実行時刻など）を保存するたびに、設定の情報だけを自動で保管します。続けて保存したときは1件にまとまります。保管は作成から7日間で、件数の上限はありません。イベント・参加者・アカウントのデータと、メールのパスワードは含まれません。'),
     el('p',{class:'tiny muted',id:'ssb-note'},'この保管は確認用です。画面から戻す機能はまだありません。下の「復旧・ロールバック（サービス全体）」とは別のものです。'));
    if(ss===null){ssBox.append(el('p',{class:'tiny muted',role:'status',id:'ssb-loading'},'読み込んでいます。'));return;}
    if(ss==='error'){const p=el('p',{class:'tiny error',role:'alert',id:'ssb-error'},'保管の一覧を読み込めませんでした（保管されていないという意味ではありません）。');const b=el('button',{type:'button',id:'ssb-retry',class:'compact'},'再読み込み');b.onclick=ssLoad;p.append(' ',b);ssBox.append(p);return;}
