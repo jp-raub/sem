@@ -398,8 +398,8 @@
  const flowing=()=>flow!==null,noticed=()=>notice!==null;
  window.SemAccountView={valid,combine,route,accept,active,flowing,noticed,content,bind,reset,startAddition,confirmation,submit,closeEditor};
 })();
-// アカウントの削除（本人の申請・取消と、全体管理者の承認・却下）。マイアカウントの区画 `#my-deletion-slot` と、ユーザー一覧の区画 `#admin-deletion-slot` へ描く。
-// 本人：GET /api/ui/account/deletion ・ POST .../request（理由3〜500字＋確認チェック）・POST .../cancel。管理者：GET /api/ui/administration/account-deletions ・ POST .../{id}/decision。
+// アカウントの削除（本人の申請・取消）。マイアカウントの区画 `#my-deletion-slot` へ描く。管理者の承認・却下は「承認待ちボックス」（admin-users-view.js の SemApprovalsView）。
+// 本人：GET /api/ui/account/deletion ・ POST .../request（理由3〜500字＋確認チェック）・POST .../cancel。
 // 入力値・理由はtextContent・value経由でだけ表示する。承認は取り消せないため、確認チェックを必須にする。メール・復旧キーは画面に出さない（復旧キーは本人宛のメールだけ）。
 (()=>{
  const ERASED='メールアドレス・パスキー・プロフィール・通知の設定・イベントへの回答・コメント・端末の登録など';
@@ -465,32 +465,7 @@
   window.SemAccountRecovery?.mount(slot,opts);
  }
 
- // ---- 全体管理者 ----
- async function mountAdmin(slot,{dateText,unauthorized}={}){
-  slot.replaceChildren(el('p',{role:'status',text:'アカウント削除の申請を確認しています。'}));
-  const r=await get('/api/ui/administration/account-deletions');
-  if(r.status===401){unauthorized?.();return;}
-  if(r.status===403){slot.replaceChildren();return;}
-  const list=r.json?.requests;
-  if(r.status!==200||!Array.isArray(list)){slot.replaceChildren(el('p',{role:'alert',text:'アカウント削除の申請を表示できません。'}),el('button',{type:'button',id:'retry-admin-deletion',text:'再読み込み'}));slot.querySelector('#retry-admin-deletion').onclick=()=>mountAdmin(slot,{dateText,unauthorized});return;}
-  const head=el('h2',{text:'アカウント削除の申請'});
-  if(list.length===0){slot.replaceChildren(head,el('p',{id:'admin-deletion-empty',class:'tiny muted',text:'確認待ちの申請はありません。'}));return;}
-  const items=list.map(q=>{
-   const reason=el('p',{class:'deletion-reason',text:q.reason});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
-   const ok=el('input',{type:'checkbox','aria-label':q.displayName+' さんの削除を承認する内容を理解した'});
-   const approve=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して削除する',disabled:''});
-   const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
-   const msg=el('p',{role:'alert',class:'deletion-message',hidden:''});
-   ok.onchange=()=>{approve.disabled=!ok.checked;};
-   const decide=async(decision,btn)=>{approve.disabled=true;reject.disabled=true;const c=await post('/api/ui/administration/account-deletions/'+encodeURIComponent(q.id)+'/decision',{decision});if(c.status===401){unauthorized?.();return;}if(c.status===200){mountAdmin(slot,{dateText,unauthorized});return;}msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;reject.disabled=false;approve.disabled=!ok.checked;};
-   approve.onclick=()=>decide('approve',approve);reject.onclick=()=>decide('reject',reject);
-   return el('li',{class:'deletion-request','data-id':q.id},el('p',{},el('strong',{text:q.displayName}),document.createTextNode('　申請日時：'+(dateText?dateText(q.requestedAt):q.requestedAt))),reason,
-    el('label',{class:'inline'},ok,el('span',{text:' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません）'})),approve,reject,msg);
-  });
-  const ul=el('ul',{id:'admin-deletion-list'},...items);ul.style.listStyle='none';ul.style.padding='0';
-  slot.replaceChildren(head,el('p',{class:'tiny muted',text:'復旧キーのメールを送れないときは承認できません（何も変更されません）。'}),ul);
- }
- window.SemAccountDeletion={mount,mountAdmin};
+ window.SemAccountDeletion={mount};
 })();
 
 // アカウントの復旧（削除済みアカウントの履歴を新しいアカウントへ引き継ぐ申請と、全体管理者の承認・却下）。
@@ -553,37 +528,5 @@
   d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
  }
 
- async function loadAdmin(slot,{dateText,unauthorized}={}){
-  slot.replaceChildren(el('p',{role:'status',text:'アカウント復旧の申請を確認しています。'}));
-  const r=await get('/api/ui/administration/account-recoveries');
-  if(r.status===401){unauthorized?.();return;}
-  if(r.status===403){slot.replaceChildren();return;}
-  const list=r.json?.requests;
-  if(r.status!==200||!Array.isArray(list)){slot.replaceChildren(el('p',{role:'alert',text:'アカウント復旧の申請を表示できません。'}),el('button',{type:'button',id:'retry-admin-recovery',text:'再読み込み'}));slot.querySelector('#retry-admin-recovery').onclick=()=>loadAdmin(slot,{dateText,unauthorized});return;}
-  if(list.length===0){slot.replaceChildren(el('p',{id:'admin-recovery-empty',class:'tiny muted',text:'確認待ちの復旧申請はありません。'}));return;}
-  const items=list.map(q=>{
-   const note=el('p',{class:'recovery-explanation',text:q.explanation});note.style.whiteSpace='pre-wrap';note.style.overflowWrap='anywhere';
-   const ok=el('input',{type:'checkbox','aria-label':q.displayName+' さんの復旧を承認する内容を理解した'});
-   const approve=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して引き継ぐ',disabled:''});
-   const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
-   const msg=el('p',{role:'alert',class:'recovery-message',hidden:''});
-   ok.onchange=()=>{approve.disabled=!ok.checked||q.eligible===false;};
-   const decide=async decision=>{approve.disabled=true;reject.disabled=true;const c=await post('/api/ui/administration/account-recoveries/'+encodeURIComponent(q.id)+'/decision',{decision});if(c.status===401){unauthorized?.();return;}if(c.status===200){loadAdmin(slot,{dateText,unauthorized});return;}msg.textContent=message(c,'判断できませんでした。');msg.hidden=false;reject.disabled=false;ok.onchange();};
-   approve.onclick=()=>decide('approve');reject.onclick=()=>decide('reject');
-   return el('li',{class:'recovery-request','data-id':q.id},
-    el('p',{},el('strong',{text:q.displayName}),document.createTextNode(' さんが、削除済みアカウント「'+q.deletedDisplayName+'」（'+(dateText?dateText(q.deletedAt):q.deletedAt)+' に削除）の履歴の引き継ぎを申請'+'　申請日時：'+(dateText?dateText(q.requestedAt):q.requestedAt))),
-    el('p',{class:'tiny muted',text:q.eligible===false?'条件を満たしていません（登録から1週間を過ぎた、または参加登録などがあります）。承認できません。':'条件を満たしています（登録から1週間以内・参加登録前）。'}),note,
-    el('label',{class:'inline'},ok,el('span',{text:' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),approve,reject,msg);
-  });
-  const ul=el('ul',{id:'admin-recovery-list'},...items);ul.style.listStyle='none';ul.style.padding='0';
-  slot.replaceChildren(ul);
- }
- function mountAdmin(slot,opts={}){
-  const body=el('div',{id:'admin-recovery-body'});
-  const d=el('details',{id:'admin-recovery-details'},el('summary',{text:'アカウント復旧の申請（履歴の引き継ぎ）'}),body);
-  slot.replaceChildren(d);
-  let loaded=false;
-  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;loadAdmin(body,opts);}});
- }
- window.SemAccountRecovery={mount,mountAdmin};
+ window.SemAccountRecovery={mount};
 })();

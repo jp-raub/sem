@@ -65,9 +65,13 @@ for (const [c, label] of [['\u202e', '双方向制御（U+202E）'], ['\u2066', 
 // 余計な項目（url・data等）は無視され、通知の引数へ入らない
 r = run(ok({ url: 'https://evil.example/', data: { a: 1 } }));
 check(r.shown.length === 1 && Object.keys(r.shown[0].o).sort().join() === 'body,tag', '本文のurl等は通知へ引き継がない');
-// notificationclick は常に '/'
+// notificationclick は固定の2つだけ
 const opened = []; const hs = {};
 vm.runInNewContext(src, { self: { addEventListener: (n, f) => { hs[n] = f; }, registration: {}, clients: { openWindow: u => { opened.push(u); return Promise.resolve(); } } }, Array, RegExp, JSON });
-let closed = false; hs.notificationclick({ notification: { close: () => { closed = true; }, data: { url: 'https://evil.example/' } }, waitUntil: () => {} });
-check(closed && opened.length === 1 && opened[0] === '/', 'クリックは常に / を開く');
+let closed = false; hs.notificationclick({ notification: { close: () => { closed = true; }, tag: 'sem-push', data: { url: 'https://evil.example/' } }, waitUntil: () => {} });
+check(closed && opened.length === 1 && opened[0] === '/', 'クリックは通常は / を開く（本文・dataのURLは使わない）');
+hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin', data: { url: 'https://evil.example/' } }, waitUntil: () => {} });
+check(opened.length === 2 && opened[1] === '/#/admin/approvals', '管理者向けの通知のクリックは承認待ちボックスを開く');
+r = run(ok({ kind: 'admin', title: 'SEM', body: '管理者向けのお知らせが届いています。' }));
+check(r.shown.length === 1 && r.shown[0].o.tag === 'sem-push-admin' && Object.keys(r.shown[0].o).sort().join() === 'body,tag', '管理者向けの通知は専用のtagで表示（引数は body と tag だけ）');
 console.log(`Push Service Worker の判定 ${count}検査: ${process.exitCode ? '失敗あり' : '成功'}`);

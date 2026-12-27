@@ -90,4 +90,5 @@ module.exports = async function (args) {
  const body = JSON.stringify((await apiGet()).json);
  check(!/@|endpoint|p256dh|vapid/i.test(body.replace(/mailAvailable/g, '')), '応答にメールアドレス・端末の鍵・設定値を含めない');
  check(errors.length === 0, '画面の例外が0');
+ await require('./approvals-browser.cjs')(args); // 承認待ちボックス（同じ段で確かめる）
 };

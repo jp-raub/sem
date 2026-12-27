@@ -268,6 +268,7 @@ public static class EventCreationEndpoints
         app.MapSemInvitationWrites();
         app.MapSemAccountDeletion(); // アカウント削除（本人の申請・取消、全体管理者の承認）
         app.MapSemAccountRecovery(); // アカウント復旧（本人の申請・取消、全体管理者の承認）
+        app.MapSemAdminApprovals(); // 管理者の承認待ちボックス（3種類の確認待ちを1か所へ。読み取りだけ）
         app.MapSemAdminNotifications(); // 管理者向け通知の受け取り方法（全体管理者本人の設定）
         // 招待リンクの表示（WP23 PR④。読取専用）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationLinks();
