@@ -32,10 +32,11 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   await page.locator('#layout-toggle').click();check(await page.evaluate(()=>document.body.classList.contains('sem-pc')),'切替ボタンでPC表示へ戻せる');
   // 第3階層は該当ページを開いている間だけ
   if(admin){
-   await page.evaluate(()=>location.hash='#/admin/users');await page.waitForSelector('#header-drawer a.menu-l3');check((await page.locator('#header-drawer a.menu-l3').allTextContents()).includes('サイト設定'),'サービス管理を開くと第3階層を出す');
+   await page.evaluate(()=>location.hash='#/admin/users');await page.waitForSelector('#header-drawer a.menu-l3');check((await page.locator('#header-drawer a.menu-l3').allTextContents()).includes('サイト設定'),'サービス管理を開くと第3階層を出す');await page.waitForSelector('#retry-invitation-administration');check((await page.locator('#app').textContent()).includes('現在権限')&&await page.locator('#new-event,table').count()===0,'合成表示ロールだけでは実DBの全体権限を取得しない');
    await page.evaluate(()=>location.hash='#/account');await page.waitForFunction(()=>!document.querySelector('#header-drawer a[href="#/admin/mail"]'));check(await page.locator('#header-drawer a.menu-l3',{hasText:'サイト設定'}).count()===0,'別ページでは第3階層を出さない');
   }
   await page.evaluate(()=>localStorage.setItem('sem.layout-mode','auto'));
+  if(admin)await page.unroute('**/api/auth/session');
  }
  await page.setViewportSize({width:390,height:900});await page.evaluate(()=>localStorage.setItem('sem.layout-mode','mobile'));
 
