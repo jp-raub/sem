@@ -289,7 +289,7 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## アカウント復旧（migration `AddAccountRecovery`）
 
-有効migrationは**61件**。**表 `AccountRecoveryRequests` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。FKはすべて `AspNetUsers` へ Restrict。確認待ちは復旧先ごと・削除済みごとに1件（部分一意索引）。区分は `manual`。要件は [ACCOUNT-RECOVERY-CONNECTION](../ui/ACCOUNT-RECOVERY-CONNECTION.ja.md)。
+有効migrationは**61件**。**表 `AccountRecoveryRequests` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。FKはすべて `AspNetUsers` へ Restrict。確認待ちは復旧先ごと・削除済みごとに1件（部分一意索引）。区分は `manual`。要件は [ACCOUNT-HISTORY-RECOVERY-CONNECTION](../ui/ACCOUNT-HISTORY-RECOVERY-CONNECTION.ja.md)。
 - 生成：削除と同じく、`IMigrationsScaffolder` を Identity Version3 の一時コンソールから呼んだ。スナップショットは追加のみ。
 - 検査：`tests/Sem.Storage.Checks`、`scripts/storage-source-checks.py`、`Sem.Hosting.Checks`。
 - **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。
