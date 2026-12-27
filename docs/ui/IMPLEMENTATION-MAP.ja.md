@@ -574,3 +574,7 @@ node scripts/ui-inventory-browser.cjs
 ## アカウントの削除（申請→管理者の承認→個人情報の消去）
 
 [アカウント削除の接続](ACCOUNT-DELETION-CONNECTION.ja.md)。本人の申請・取消と、全体管理者の承認・却下。表示名と履歴だけを残して個人情報を消去し、復旧キーを本人のメールへ送る。復旧（履歴の引き継ぎ）は次のPR。
+
+## 管理者向け通知の設定（受け取り方法の選択とメール・Pushの配信）
+
+[管理者向け通知の接続](ADMIN-NOTIFICATION-CONNECTION.ja.md)。サービス管理の通知設定に「管理者向け通知の設定」（`#/admin/admin-notifications`）を置き、承認の依頼など管理者へ届く通知の種類ごとに、本人が受信箱に加えてメール・プッシュで受け取るかを選ぶ。配信（メール・Push）と文面編集（`admin.notice`）を含む。種類の追加手順は同書。実SMTP・実VAPID・実端末・公開版への migration 適用は未確認。

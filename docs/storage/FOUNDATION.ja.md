@@ -287,3 +287,10 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DBを更新し、既存の全表の行の不変、2表だけの追加、部分一意索引・CHECK・FK Restrict）、`scripts/storage-source-checks.py`。使い方・画面は [アカウント削除の接続](../ui/ACCOUNT-DELETION-CONNECTION.ja.md)。
 - **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。
 
+## 管理者向け通知（migration `AddAdminNotifications`）
+
+有効migrationは**61件**。**表 `AdminNotificationPreferences`（管理者×種類ごとの受け取り方法。版つき）・`AdminNotificationDeliveries`（メール・Pushの配信行。主キーは通知Id×経路）の追加だけ**。既存の表・列・行は変更せず、既存DBへ行も作らない。FKは `AspNetUsers` Restrict。生成は一時のコンソールから `IMigrationsScaffolder`（Identity Version3）で行い、区分は manual。
+
+- アカウント削除では本人の2表の行を消す（`AccountDeletionService.Erased`）。バックアップの復元では送信待ちを `Cancelled` にする。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB、制約・FK）、`scripts/storage-source-checks.py`。
+- **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [管理者向け通知](../ui/ADMIN-NOTIFICATION-CONNECTION.ja.md)。

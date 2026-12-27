@@ -74,3 +74,38 @@ public sealed class DeletedAccount
     public long? RecoveredAt { get; set; }
     public string? RecoveredToUserId { get; set; }
 }
+
+// 管理者向け通知（承認の依頼など）の受け取り方法の設定と、メール・Pushの配信記録。
+/// <summary>
+/// 管理者が、通知の種類（<c>Kind</c>＝受信箱の通知種別。例 <c>InvitationRequested</c>）ごとに選ぶ受け取り方法。行が無い種類は既定（メール＝受け取らない・Push＝受け取る）。
+/// 受信箱（<c>Messages</c>）は常に届く（ここでは変えない）。<c>Version</c> は楽観的排他（保存ごとに+1。行ごと）。
+/// </summary>
+public sealed class AdminNotificationPreference
+{
+    public string UserId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public bool MailEnabled { get; set; }
+    public bool PushEnabled { get; set; }
+    public long Version { get; set; } = 1;
+    public long ChangedAt { get; set; }
+}
+
+/// <summary>
+/// 管理者向け通知のメール・Pushの配信記録（通知1件×経路1行。主キー＝受信箱のメッセージId＋経路）。件名・本文・宛先・端末は持たない（送信時に受信箱の行・本人の確認済みアドレス・有効な端末から組み立てる）。
+/// <c>Channel</c>：Mail／Push。<c>Status</c>：Pending／Sending／Sent／Cancelled／Failed。<c>Error</c> は固定語だけ。
+/// </summary>
+public sealed class AdminNotificationDelivery
+{
+    public string MessageId { get; set; } = "";
+    public string Channel { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public long Due { get; set; }
+    public long Expires { get; set; }
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public string? Claim { get; set; }
+    public long? LeaseUntil { get; set; }
+    public long? SentAt { get; set; }
+    public string? Error { get; set; }
+}

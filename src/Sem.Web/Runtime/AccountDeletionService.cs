@@ -41,6 +41,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
         ("EventQuestionAnswers", "UserId"), ("EventComments", "UserId"), ("EventParticipantQrs", "UserId"), ("EventAdmins", "UserId"),
         ("Messages", "UserId"), ("Deliveries", "UserId"), ("EmailTickets", "UserId"), ("InvitationRequests", "UserId"),
         ("BusinessNotifications", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
+        ("AdminNotificationDeliveries", "UserId"), ("AdminNotificationPreferences", "UserId"),
     ];
 
     long Now => clock.GetUtcNow().ToUnixTimeSeconds();
@@ -125,6 +126,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 var admins = await db.Users.AsNoTracking().Where(u => u.IsAdmin && u.Enabled).Select(u => u.Id).ToListAsync(ct);
                 await InboxNotifications.AddAsync(db, "account-deletion-request", request.Id, admins, "アカウント削除の申請があります",
                     $"{a.DisplayName} さんがアカウントの削除を申請しました。サービス管理のユーザー管理で、理由を確認して承認または却下してください。", now, ct);
+                await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.AccountDeletionRequest, request.Id, admins, now, ct); // 管理者が選んだ受け取り方法（メール・Push）
                 return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Ok, new AccountDeletionState("pending", request.Id, Iso(now), false, null)), true);
             }, ct);
         }

@@ -1347,3 +1347,90 @@ window.SemGlobalAuditView=(()=>{
  }
  return Object.freeze({route,render,reset});
 })();
+
+// 全体管理者の「管理者向け通知の設定」（#/admin/admin-notifications）。承認の依頼など管理者に届く通知の種類ごとに、受信箱に加えてメール・Pushでも受け取るかを選ぶ。
+// GET/POST /api/ui/administration/admin-notifications（本人の設定だけ。他の管理者の設定は読み書きしない）へ接続する。受信箱には常に届く（ここでは変えない）。
+// 表示は textContent だけで組み立てる（サーバーが返す固定の種類名・説明）。保存は変更した種類だけを版つきで送り、409（ほかの操作で変更）では再読込を促す。
+// メール・Pushが今は届かない理由（メール未設定・VAPID未設定・端末なし・メールなし）は画面に明示し、選択だけを成功とは見せない。
+window.SemAdminNotificationView=(()=>{
+ const ROUTE='#/admin/admin-notifications';
+ let gen=0,ctl=null;
+ const route=hash=>hash===ROUTE;
+ const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
+ const bool=v=>typeof v==='boolean';
+ function valid(v){return !!v&&typeof v==='object'&&Array.isArray(v.items)&&v.items.length>0&&v.items.length<=50&&['mailAvailable','pushAvailable','hasEmail','hasDevice'].every(k=>bool(v[k]))&&v.items.every(i=>i&&typeof i.kind==='string'&&typeof i.label==='string'&&typeof i.description==='string'&&bool(i.mail)&&bool(i.push)&&Number.isInteger(i.version)&&i.version>=0);}
+ async function csrf(signal){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
+ function reset(){gen++;ctl?.abort();ctl=null;}
+ function render(app,options){
+  reset();const g=gen;ctl=new AbortController();
+  app.replaceChildren();
+  const head=el('div',{class:'heading'});head.append(el('h1',{text:'管理者向け通知の設定'}));
+  const section=el('section',{class:'panel',id:'admin-notifications'});
+  app.append(head,section);
+  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'全体管理者の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
+  let view=null,draft=new Map(),message=null,busy=false;
+  const dirty=()=>view?.items.some(i=>{const d=draft.get(i.kind);return d&&(d.mail!==i.mail||d.push!==i.push);})===true;
+  const stateLine=(id,ok,onText,offText)=>el('li',{id,class:ok?'ok':'warn',text:(ok?'✓ ':'△ ')+(ok?onText:offText)});
+  function paint(status,error){
+   section.replaceChildren(el('h2',{text:'受け取り方法'}));
+   if(status==='loading'){section.append(el('p',{id:'admin-notifications-status',class:'tiny muted',role:'status',text:'設定を読み込んでいます。'}));return;}
+   if(status==='error'){const p=el('p',{id:'admin-notifications-status',role:'alert',text:error+' '});const b=el('button',{type:'button',id:'admin-notifications-retry',class:'compact',text:'再読み込み'});b.onclick=load;p.append(b);section.append(p);return;}
+   section.append(el('p',{class:'tiny muted',text:'承認の依頼などが届いたときに、サービス管理者のあなたへ知らせる方法を、通知の種類ごとに選びます。メッセージ（受信箱）には常に届きます。ここで選ぶのは、受信箱に加えてメール・プッシュでも受け取るかどうかです。この設定はあなた自身の受け取り方だけで、ほかの管理者には影響しません。'}));
+   const states=el('ul',{id:'admin-notifications-states',class:'tiny'});
+   states.append(
+    stateLine('an-mail-service',view.mailAvailable,'サービスのメール送信は設定済みです。','サービスのメール送信が未設定のため、メールは届きません。「メール送信設定」で設定してください。'),
+    stateLine('an-mail-address',view.hasEmail,'あなたのメールアドレスは登録済みです。','あなたのメールアドレスを確認できないため、メールは届きません。'),
+    stateLine('an-push-service',view.pushAvailable,'サービスのプッシュ配信は有効です（送信設定あり）。','サービスのプッシュ配信が無効（送信設定なし）のため、プッシュは届きません。'),
+    stateLine('an-push-device',view.hasDevice,'プッシュを受け取る端末を登録済みです。','プッシュを受け取る端末が未登録です。通知設定で端末を登録するとプッシュが届きます。'));
+   section.append(states);
+   const table=el('table',{id:'admin-notifications-table'});
+   const hr=el('tr');for(const h of['通知の種類','受信箱','メール','プッシュ'])hr.append(el('th',{scope:'col',text:h}));
+   table.append(el('thead',{},hr));
+   const body=el('tbody');
+   for(const i of view.items){
+    const d=draft.get(i.kind)??{mail:i.mail,push:i.push};
+    const box=(channel,label)=>{const cb=el('input',{type:'checkbox','data-kind':i.kind,'data-channel':channel,'aria-label':i.label+'を'+label+'で受け取る'});cb.checked=d[channel];cb.disabled=busy;cb.onchange=()=>{draft.set(i.kind,{...(draft.get(i.kind)??{mail:i.mail,push:i.push}),[channel]:cb.checked});message=null;paint('ready');};return cb;};
+    const name=el('td');name.append(el('strong',{text:i.label}),el('br'),el('span',{class:'tiny muted',text:i.description}));
+    body.append(el('tr',{'data-kind':i.kind},name,el('td',{text:'常に届く'}),el('td',{},box('mail','メール')),el('td',{},box('push','プッシュ'))));
+   }
+   table.append(body);section.append(el('div',{class:'table-wrap'},table));
+   const save=el('button',{type:'button',id:'admin-notifications-save',class:'primary',text:'保存',disabled:busy||!dirty()?'':undefined});
+   const cancel=el('button',{type:'button',id:'admin-notifications-cancel',class:'compact',text:'変更を取り消す',disabled:busy||!dirty()?'':undefined});
+   save.onclick=submit;cancel.onclick=()=>{draft=new Map();message=null;paint('ready');};
+   section.append(el('div',{class:'actions'},save,cancel));
+   if(message)section.append(el('p',{id:'admin-notifications-message',class:message.kind==='error'?'error':'notice',role:message.kind==='error'?'alert':'status',text:message.text}));
+   section.append(el('p',{class:'tiny muted',text:'届く内容は件名と固定の案内文だけです（利用者の入力・メールアドレスは含めません）。メールの文面は「メール文面」で編集できます。'}));
+  }
+  async function submit(){
+   if(busy||!dirty())return;
+   const changes=view.items.filter(i=>{const d=draft.get(i.kind);return d&&(d.mail!==i.mail||d.push!==i.push);}).map(i=>({kind:i.kind,mail:draft.get(i.kind).mail,push:draft.get(i.kind).push,expectedVersion:i.version}));
+   busy=true;message=null;paint('ready');
+   try{
+    const token=await csrf(ctl.signal);if(g!==gen)return;
+    if(!token)throw Error('csrf');
+    const r=await fetch('/api/ui/administration/admin-notifications',{method:'POST',cache:'no-store',credentials:'same-origin',signal:ctl.signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify({changes})});
+    if(g!==gen)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    const text=await r.text();let json=null;try{if(text.length<=65536)json=JSON.parse(text);}catch{json=null;}
+    busy=false;
+    if(r.ok&&valid(json)){view=json;draft=new Map();message={kind:'ok',text:'保存しました。'};paint('ready');return;}
+    message={kind:'error',text:r.status===409?'ほかの操作で設定が変わっています。最新の内容を読み込んでから、もう一度選んでください。':r.status===403?'全体管理者の権限がなくなった可能性があります。':'保存できませんでした。時間をおいて、もう一度お試しください。'};
+    paint('ready');
+    if(r.status===409){const b=el('button',{type:'button',id:'admin-notifications-reload',class:'compact',text:'最新を読み込む'});b.onclick=load;section.querySelector('#admin-notifications-message')?.after(b);}
+   }catch{if(g!==gen)return;busy=false;message={kind:'error',text:'通信できませんでした。保存できたかどうかを確認できていません。「最新を読み込む」で状態を確認してください。'};paint('ready');const b=el('button',{type:'button',id:'admin-notifications-reload',class:'compact',text:'最新を読み込む'});b.onclick=load;section.querySelector('#admin-notifications-message')?.after(b);}
+  }
+  async function load(){
+   ctl?.abort();const cc=ctl=new AbortController();paint('loading');view=null;draft=new Map();message=null;busy=false;
+   try{
+    const r=await fetch('/api/ui/administration/admin-notifications',{cache:'no-store',credentials:'same-origin',signal:cc.signal});if(g!==gen||cc!==ctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    if(!r.ok){paint('error',r.status===403?'全体管理者の権限がなくなった可能性があります。':'設定を読み込めませんでした。');return;}
+    const text=await r.text();if(text.length>65536)throw Error('size');const v=JSON.parse(text);if(g!==gen||cc!==ctl)return;
+    if(!valid(v)){paint('error','設定の形式が正しくないため表示できません。再読み込みしてください。');return;}
+    view=v;paint('ready');
+   }catch{if(g!==gen||cc!==ctl)return;paint('error','設定を読み込めませんでした。');}
+  }
+  load();
+ }
+ return Object.freeze({route,render,reset,editing:()=>!!document.querySelector('#admin-notifications-save:not([disabled])')});
+})();

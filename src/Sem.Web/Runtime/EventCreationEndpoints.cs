@@ -184,6 +184,7 @@ public static class EventCreationEndpoints
         services.AddScoped<InvitationIssueService>();
         services.AddScoped<InvitationRevokeService>();
         services.AddScoped<AccountDeletionService>(); // アカウント削除（申請・承認・消去）
+        services.AddScoped<AdminNotificationService>(); // 管理者向け通知の受け取り方法（メール・Push）
         services.AddScoped<InvitationLinkService>();
         services.AddScoped<ManualNotificationService>();
         services.AddScoped<PushDeviceService>();
@@ -257,6 +258,7 @@ public static class EventCreationEndpoints
         // 招待の書込み（WP23。PR①＝招待依頼の送信、PR②＝判断・直接発行）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationWrites();
         app.MapSemAccountDeletion(); // アカウント削除（本人の申請・取消、全体管理者の承認）
+        app.MapSemAdminNotifications(); // 管理者向け通知の受け取り方法（全体管理者本人の設定）
         // 招待リンクの表示（WP23 PR④。読取専用）。同じ登録に載せる（実認証モードだけ）。
         app.MapSemInvitationLinks();
         // Push購読の登録・状態確認・設定取得（WP24 PR①）。同じ登録に載せる（実認証モードだけ。Program.csは変えない）。

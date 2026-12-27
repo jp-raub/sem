@@ -417,6 +417,14 @@ jobs:
           SEM_HOSTING_CHECKS_DLL: /tmp/sem-hosting-checks/Sem.Hosting.Checks.dll
           SEM_FOCUSED_FIRST_SETUP: '1'
         run: node scripts/first-setup-browser.cjs
+      - name: 管理者向け通知の設定画面（#/admin/admin-notifications。全体管理者だけ・既定値・保存・版の競合・API。メール・Pushは送らない）を実製品ホストで確認（CI・実機・公開環境・人の受入は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_ADMIN_NOTIFICATIONS: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: 設問回答だけの更新UI（枠を選ばない回答更新・必須ブロック・公開集計の即時再描画・未送信コメントの保持・409 notParticipant／phaseChanged／commentClosed・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（コメントのみの投稿はPR④で追記済み。管理者によるコメント削除は別step。代理登録・通知は未接続。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3

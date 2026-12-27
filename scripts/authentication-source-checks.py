@@ -1774,7 +1774,7 @@ role_ui=''.join(l for l in (admin_view.split(' // 権限の編集モード（こ
 assert 'site.roles' not in admin_view and 'rApply' not in admin_view and 'openRole' not in admin_view and 'reloadRoles' not in admin_view and 'roleSubmit' not in admin_view  # T29 PR-8：サービス管理の編集モードの権限の下書きは残さない
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
 assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/push-service'")==1 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。サービス全体のPush配信の状態はGETの1か所だけで、保存しない）
-assert admin_view.count("method:'POST'")==2 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求と復旧APIのPOSTだけ
+assert admin_view.count("method:'POST'")==3 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求・復旧API・管理者向け通知の設定のPOSTだけ
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
 assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','テーマ','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→テーマ→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
@@ -2547,7 +2547,7 @@ assert '# 通知オプトアウトの接続' in (root/'docs/ui/NOTIFICATION-OPTO
 _rt=_code(web/'Runtime/Delivery/NotificationWorker.Retention.cs')
 assert 'RunRetentionAsync(ct)' in (web/'Runtime/Delivery/NotificationWorker.cs').read_text() and 'RetentionIntervalSeconds = 3600, RetentionBatch = 500, DefaultRetentionDays = 90' in _rt  # RunOnceの最後・1時間・500件・既定90
 assert 'ILogger' not in _rt and 'Console' not in _rt and 'DateTime.UtcNow' not in _rt and 'DateTimeOffset.UtcNow' not in _rt and 'clock.GetUtcNow()' in _rt and 'if (days < 0) return;' in _rt  # TimeProviderだけ・ログなし・-1は何もしない
-assert _rt.count('ExecuteDeleteAsync')==7 and _rt.count('.Take(RetentionBatch)')==7 and 'ExecuteUpdate' not in _rt and 'SaveChanges' not in _rt  # 削除は7表（T58 PR-3で任意通知のメールを追加。T64-2で開催・準備・開始のメール、T57 PR⑤でロールバック後の知らせのメールを追加）・各500件・行ごと削除（列を空にしない）
+assert _rt.count('ExecuteDeleteAsync')==8 and _rt.count('.Take(RetentionBatch)')==8 and 'ExecuteUpdate' not in _rt and 'SaveChanges' not in _rt  # 削除は8表（T58 PR-3で任意通知のメールを追加。T64-2で開催・準備・開始のメール、T57 PR⑤でロールバック後の知らせのメール、管理者向け通知を追加）・各500件・行ごと削除（列を空にしない）
 assert all(w in _rt for w in ('EventDoneStates = ["Accepted", "Cancelled", "Failed"]','ManualDoneStates = ["Accepted", "Expired", "Suppressed", "Failed"]','MailDoneStates = ["Sent", "Cancelled", "Failed"]','d.Expires <= cutoff','d.ExpiresAt <= cutoff','d.Due <= mailLimit','cutoff - MailWindowSeconds','DigestDayLimit(cutoff)'))  # 完了状態かつ期限超過だけ
 assert not any(t in _rt for t in ('DailyDigestRuns','ManualNotificationOperation','ManualNotificationRecipient','PushAdmission','ManualNotificationMailAdmission','PushPreparation','PushActivation','db.Audits','RegistrationOperations','NotificationReservation','NotificationScheduleState'))  # 消してはいけない表に触れない
 assert 'RetentionChecks.RunAsync' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and all(w in (root/'tests/Sem.Notification.Checks/RetentionChecks.cs').read_text() for w in ('foreign_key_check','1200','NoRecreateScheduledAsync','NoRecreateStartAsync','NoRecreateDigestAsync','SetDays(e, -1)','SetDays(e, null)'))  # 検査が追随している

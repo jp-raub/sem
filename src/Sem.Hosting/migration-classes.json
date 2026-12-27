@@ -745,6 +745,18 @@
    "authSafe": true,
    "sha256": "ffc8f54a10a1d091ce73c10cb5f9ac47e5f0db4d2b3e750f9c58a94c5633da22",
    "note": "表 AccountDeletionRequests・DeletedAccounts の追加（アカウント削除。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261227154826_AddAdminNotifications",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "2f894f9e6d61d9b0f85727fbed0129bc6edc860241fb1364c6346f5162fa5cc9",
+   "note": "表 AdminNotificationPreferences・AdminNotificationDeliveries の追加（管理者向け通知の受け取り方法。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
   }
  ]
 }
