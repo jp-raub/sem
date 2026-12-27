@@ -189,10 +189,11 @@
       "models": [
         "PartPresetState",
         "PartPreset",
-        "EventPartDefinition"
+        "EventPartDefinition",
+        "EventPresetSection"
       ],
       "output": "Models/Core/PartDefinitions.cs",
-      "outputSha256": "34aa03a13e86ea09245151ed4fc93d84a8311b8f6f413dde32c1c2a1cd94b265"
+      "outputSha256": "6fb84589aaf5fbe6b7df5d3db9a4d2aed765d002d3bca961e8864af531e10bce"
     },
     {
       "source": "Core/PartStartPreferences.cs",
@@ -348,7 +349,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "b7ce5bdb5e109453e4742db4f77ba013cc2760387bdfa7958795a65133307410"
+      "sha256": "4cf6b2696ec01d2130a188a2d6285554b1be39a715d32794a4a04c3b9b621ca2"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -853,7 +854,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "1704856086b42601afaa4c467975e076fa55561315b49e5e6fd4b1544188de13"
+      "sha256": "e3de130463a79617fd078dffd4422b78efa443ffc838b6f1b81e5d7e7f2d2bd3"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -969,6 +970,16 @@
       "path": "Data/Migrations/20261227131318_AddAccountDeletion.Designer.cs",
       "source": "Data/Migrations/20261227131318_AddAccountDeletion.Designer.cs",
       "sha256": "cde94bbb8f7f8018f86a1e12941e69d6e33562e076e603da915428f3142580c4"
+    },
+    {
+      "path": "Data/Migrations/20261227152421_AddEventPresetSections.Designer.cs",
+      "source": "Data/Migrations/20261227152421_AddEventPresetSections.Designer.cs",
+      "sha256": "e4b01f9b4ab142a96a46ea0a6c563987e5cf67c3cc198052663a1d9a001eb85a"
+    },
+    {
+      "path": "Data/Migrations/20261227152421_AddEventPresetSections.cs",
+      "source": "Data/Migrations/20261227152421_AddEventPresetSections.cs",
+      "sha256": "b3ebbb96d946afa98cef71eb35a06b5ccd724375ac1bd889bfd90c6e35ae38a8"
     }
   ],
   "migrationIds": [
@@ -1031,7 +1042,8 @@
     "20261221004104_AddPartStartScope",
     "20261221060133_DropPartStartScope",
     "20261222011617_AddUserLastLogin",
-    "20261227131318_AddAccountDeletion"
+    "20261227131318_AddAccountDeletion",
+    "20261227152421_AddEventPresetSections"
   ],
   "postBaselineChanges": [
     {
@@ -1254,6 +1266,18 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261227152421_AddEventPresetSections",
+      "reason": "サービス管理の「イベントプリセット設定」（フェーズ・タイムテーブル・イベント設問）を、イベント作成時にコピーする元として保存するため。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 EventPresetSections（主キー Section。Section は Phase・Timetable・Question のCHECK、Body は json_valid かつ65536文字以下のCHECK、RowVersion は1以上のCHECK。行なし＝未設定）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartDefinitions.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

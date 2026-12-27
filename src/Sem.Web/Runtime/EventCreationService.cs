@@ -246,17 +246,23 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
         var names = chosen.Select(p => p.NormalizedName).Concat(input.AddedParts.Select(p => EventCreationRules.Normalize(p.Name))).ToArray();
         if (names.Length != names.Distinct(StringComparer.Ordinal).Count() || names.Length > EventCreationRules.PartsMax) throw new Abort(new(EventAdminStatus.Invalid, Code: "addedParts"));
 
+        // イベントプリセット（フェーズ・タイムテーブル・設問）：同じトランザクションの現在値をコピーする。作成後のプリセット変更は、このイベントへ波及しない。
+        var presetContent = await EventPresetService.LoadAsync(db, ct);
+        var timetablePreset = presetContent.Timetable;
         var now = clock.GetUtcNow();
         var eventId = Guid.NewGuid().ToString();
         var created = new SessionEvent
         {
             Id = eventId, Title = input.Title, Location = input.Location, ScheduledDate = input.ScheduledDate, OpensAt = input.OpensAt,
+            DefaultPrepSeconds = timetablePreset.DefaultPrepSeconds, RoundStarts = timetablePreset.RoundStarts, ClockFormat = timetablePreset.ClockFormat,
+            DurationFormat = timetablePreset.DurationFormat, SongIcon = timetablePreset.SongIcon,
             PhaseKind = "Hidden", ManualPhaseOverride = false, ImportHistoryKnown = true, HasEverRegistrationPhase = false,
             CreatedAt = ProfileQrService.Format(now), RowVersion = 1,
             Phases =
             [
                 new EventPhase { Id = eventId + ":hidden", EventId = eventId, Kind = "Hidden", Name = "非表示", MaxPicks = 0, IsActive = true, SortOrder = 0 },
-                new EventPhase { Id = eventId + ":view", EventId = eventId, Kind = "View", Name = "閲覧", MaxPicks = 0, IsActive = false, SortOrder = 1 }
+                new EventPhase { Id = eventId + ":view", EventId = eventId, Kind = "View", Name = "閲覧", MaxPicks = 0, IsActive = false, SortOrder = 1 },
+                .. presetContent.Phases.Select((p, i) => new EventPhase { Id = eventId + ":" + Guid.NewGuid().ToString("N"), EventId = eventId, Kind = "Custom", Name = p.Name, MaxPicks = p.MaxPicks, IsActive = false, SortOrder = 2 + i })
             ]
         };
         db.SessionEvents.Add(created);
@@ -274,7 +280,10 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
         var copiedAt = now.ToUnixTimeSeconds();
         foreach (var userId in recipients)
             db.Set<EventNotificationSetting>().Add(NotificationSettingsService.New(eventId, userId, defaults.TryGetValue(userId, out var f) ? f : NotificationDefaults.Value, copiedAt));
-        var expected = 1 + created.Phases.Count + order + 1 + recipients.Count;
+        var questionOrder = 0;
+        foreach (var q in presetContent.Questions)
+            db.EventQuestions.Add(new EventQuestion { Id = Guid.NewGuid().ToString(), EventId = eventId, Text = q.Text, Type = q.Type, Required = q.Required, Disabled = false, Public = q.Public, PublicText = q.PublicText, SortOrder = questionOrder++ });
+        var expected = 1 + created.Phases.Count + order + questionOrder + 1 + recipients.Count;
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, eventId);
