@@ -6,7 +6,7 @@
 
 - 経路 `#/admin/approvals`（全体管理者だけ。それ以外は権限の案内）。`#/admin/approvals/<deletion|recovery|invitation>/<id>` はその申請へ移動して目立たせる（見つからなければ処理済みの案内）。
 - 並べるもの：アカウントの削除、履歴の引き継ぎ（復旧）、招待リンクの依頼の確認待ち。申請の古い順。誰の申請か・理由（説明）・申請からの日数を出す。
-- 判断：削除・復旧はその場で承認／却下（承認は確認のチェックが必須）。既存の `POST .../account-deletions/{id}/decision`・`.../account-recoveries/{id}/decision` をそのまま使う。招待は既存の判断画面（コメント付き）を開く。権限・メール不可の拒否・監査・本人への通知は変えない。
+- 判断：削除・復旧はその場で承認／却下（承認は確認のチェックが必須）。既存の `POST .../account-deletions/{id}/decision`・`.../account-recoveries/{id}/decision` をそのまま使う。招待もその場で、許可／拒否とコメント（任意・500字まで）を選んで確定する（既存の `POST ./api/ui/administration/invitations/requests/{id}/decision`。結果不明の再送は同じ操作番号）。権限・メール不可の拒否・監査・本人への通知は変えない。
 - 判断後は一覧から消える。記録は監査履歴に残る。
 - 旧置き場の削除：ユーザー一覧（`#/admin/accounts`）の `#admin-deletion-slot`・`#admin-recovery-slot` と、メニューの「アカウント削除の承認」を外した。招待管理（`#/invitations/manage`）の依頼の表は、履歴として残す（判断の入口は承認待ちボックスと同じ画面）。
 

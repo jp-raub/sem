@@ -1,7 +1,7 @@
 'use strict';
 // 管理者の承認待ちボックス（#/admin/approvals）の実ブラウザー検査。admin-notification-browser.cjs の末尾から呼ぶ（SEM_FOCUSED_ADMIN_NOTIFICATIONS=1）。
 // 実製品ホストを合成DB・仮想認証器のログインで操作する。実DB・実鍵・実SMTP・実メールは使わない。メール送信器は未設定のため、削除の承認はメール不可で断られる（何も消えない）ことまで確かめる。
-// 確認できること：全体管理者だけの入口・メニューの件数・3種類の確認待ちが古い順に並ぶこと・却下・メール不可の承認の拒否・招待の判断画面への入口・直接リンク・旧置き場（ユーザー一覧）に枠が残らないこと。
+// 確認できること：全体管理者だけの入口・メニューの件数・3種類の確認待ちが古い順に並ぶこと・却下・メール不可の承認の拒否・招待のその場の判断（コメント付き・拒否）・直接リンク・旧置き場（ユーザー一覧）に枠が残らないこと。
 // 確認できないこと：承認の成功（メール送信が要る）・実メール・プッシュのクリックの実機（push-worker-checks で関数だけ確かめる）・CI・公開環境・人の受入。
 const ME = 'synthetic-user';
 const API = '/api/ui/administration/approvals';
@@ -84,11 +84,18 @@ module.exports = async function (args) {
  check(all("SELECT Status FROM AccountRecoveryRequests WHERE Id='a1111111-1111-1111-1111-111111111111'")[0].Status === 'Rejected', '復旧の却下も一覧から消え、保存される');
  check((await page.locator('#approval-count').innerText()) === '2', 'メニューの件数が2へ減る');
 
- // ---- 招待の判断画面 ----
- await page.locator('#approval-list [data-invitation-review]').click();
- await page.waitForSelector('[name=InviteDecision]');
- check((await page.locator('#dialog-title').textContent()) === '招待リクエストを確認', '招待は既存の判断画面を開く');
- await page.locator('#cancel').click();
+ // ---- 招待の判断（その場で。コメント付き） ----
+ const inv = page.locator('#approval-list [data-kind=invitation]');
+ await inv.locator('[name=ApprovalComment]').fill('見送ります\u0007');
+ await inv.locator('[data-invitation-decide]').click();
+ check((await inv.locator('.approval-message').innerText()).includes('制御文字') && all("SELECT Status FROM InvitationRequests WHERE Id='c3333333-3333-3333-3333-333333333333'")[0].Status === 'Pending', '制御文字のコメントは送らず、保存も変わらない');
+ await inv.locator('[name=ApprovalDecision]').selectOption('Rejected');
+ await inv.locator('[name=ApprovalComment]').fill('今回は見送ります');
+ await inv.locator('[data-invitation-decide]').click();
+ await page.waitForFunction(() => document.querySelectorAll('#approval-list > li').length === 1);
+ const row = all("SELECT Status, DecisionComment FROM InvitationRequests WHERE Id='c3333333-3333-3333-3333-333333333333'")[0];
+ check(row.Status === 'Rejected' && row.DecisionComment === '今回は見送ります' && (await page.locator('#approval-notice').innerText()).includes('拒否'), '招待の拒否はコメントつきで保存され、一覧から消える');
+ check((await page.locator('#approval-count').innerText()) === '1', 'メニューの件数が1へ減る');
 
  // ---- 直接リンク ----
  await page.goto(base + '/#/'); await page.goto(base + '/#/admin/approvals/deletion/b2222222-2222-2222-2222-222222222222'); await page.reload();

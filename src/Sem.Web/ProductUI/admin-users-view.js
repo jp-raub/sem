@@ -1603,7 +1603,6 @@ window.SemApprovalsView=(()=>{
  const DAY=86400000;
  const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼'};
  let gen=0,ctl=null,countCtl=null;
- const invitations=new Map(); // 直近の一覧の招待の依頼（判断画面へ渡す。判断の可否は送信時にサーバーが確かめる）
  const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation)\/[A-Za-z0-9-]{1,128}$/.test(hash);
  const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation)\/([A-Za-z0-9-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
  const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
@@ -1673,9 +1672,29 @@ window.SemApprovalsView=(()=>{
    if(q.kind==='invitation')li.append(el('p',{class:'tiny muted',text:'招待人数 '+q.count+'人・有効期間 '+q.days+'日の依頼です。'}));
    li.append(el('p',{class:'tiny muted',text:q.kind==='deletion'?'削除したい理由':q.kind==='recovery'?'説明':'依頼の目的'}),reason);
    if(q.kind==='invitation'){
-    const open=el('button',{type:'button',class:'primary',id:'approval-review-'+q.id,'data-invitation-review':q.id,text:'内容を確認して判断する'});
-    open.onclick=()=>options.openInvitation?.(q.id,open);
-    li.append(open,el('p',{class:'tiny muted',text:'許可すると招待リンクを発行し、見送ると依頼者の受信箱へ知らせます。コメントを添えられます。'}),msg);
+    const sel=el('select',{name:'ApprovalDecision','aria-label':q.requesterName+' さんの依頼への判断'},el('option',{value:'Approved',text:'許可してリンクを発行'}),el('option',{value:'Rejected',text:'拒否'}));
+    const note=el('textarea',{name:'ApprovalComment',maxlength:'500',rows:'2','aria-label':'依頼者へのコメント（任意）'});
+    const go=el('button',{type:'button',class:'primary','data-invitation-decide':q.id,text:'判断を確定'});
+    let opId=null,sent=null;
+    go.onclick=async()=>{
+     const comment=note.value.replace(/\r\n/g,'\n').trim();
+     if(comment.length>500||/[\p{Cc}\p{Cf}]/u.test(comment.replace(/\n/g,''))||/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(comment)){msg.textContent='コメントは500文字以内で、改行以外の制御文字は使えません。';msg.hidden=false;note.focus();return;}
+     const decision=sel.value;
+     if(!opId||sent!==decision+'\n'+comment){opId=crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?r:(r&3|8)).toString(16);});sent=decision+'\n'+comment;} // 結果不明の再送は同じ操作番号（二重に発行しない）
+     go.disabled=true;sel.disabled=true;note.readOnly=true;msg.hidden=true;
+     const c=await post('/api/ui/administration/invitations/requests/'+encodeURIComponent(q.id)+'/decision',{operationId:opId,decision,comment},ctl?.signal);
+     if(g!==gen)return;
+     if(c.status===401){options.unauthorized?.();return;}
+     const j=c.json,good=c.status===200&&j&&j.request&&j.request.id===q.id&&j.request.status===decision&&(decision==='Rejected'?j.invitation===null:!!j.invitation&&typeof j.invitation.id==='string');
+     if(good){notice=decision==='Approved'?'依頼を許可し、招待リンクを発行しました。「招待管理」の発行済み一覧から表示できます。依頼者の受信箱へ結果を通知します。':'依頼を拒否しました。依頼者の受信箱へ結果を通知します。';load();return;}
+     const code=j&&j.code;
+     if(c.status===404||c.status===409&&code==='requestDecided'){notice='この依頼は、ほかの管理者が先に判断したか、見つかりませんでした。最新の状態を表示しています。';load();return;}
+     sel.disabled=false;note.readOnly=false;go.disabled=false;
+     msg.textContent=c.status===409&&code==='requestInvalid'?'この依頼は内容に不備があるため許可できません。拒否はできます。':c.status===409&&code==='requesterInactive'?'依頼者が現在利用できない状態のため許可できません。拒否はできます。':c.status===403?'全体管理者の権限を確認できないため、この操作はできません。':c.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください。':message(c,'判断できませんでした。');
+     if(c.status===0||c.status>=500)msg.textContent='処理できたかどうかを確認できませんでした。もう一度「判断を確定」を押すと同じ内容で確認します（処理済みなら二重には発行しません）。';
+     msg.hidden=false;
+    };
+    li.append(el('label',{},el('span',{class:'tiny muted',text:'判断 '}),sel),el('label',{},el('span',{class:'tiny muted',text:'依頼者へのコメント（任意・500文字まで）'}),note),go,el('p',{class:'tiny muted',text:'許可すると招待リンクを発行します。結果は依頼者の受信箱へ通知します（Push・メールは送りません）。'}),msg);
     return li;
    }
    const ok=el('input',{type:'checkbox','aria-label':q.requesterName+' さんの'+(q.kind==='deletion'?'削除':'復旧')+'を承認する内容を理解した'});
@@ -1709,14 +1728,12 @@ window.SemApprovalsView=(()=>{
     if(!r.ok){fail(r.status===403?'全体管理者の権限がなくなった可能性があります。':'承認待ちを読み込めませんでした。');return;}
     const t=await r.text();if(t.length>1048576)throw Error('size');const v=JSON.parse(t);if(g!==gen||cc!==ctl)return;
     if(!valid(v)){fail('承認待ちの形式が正しくないため表示できません。');return;}
-    let items=v.items;invitations.clear();for(const i of items)if(i.kind==='invitation')invitations.set(i.id,i);
+    let items=v.items;
     if(want&&!items.some(i=>i.kind===want.kind&&i.id===want.id)&&!notice)notice='指定された申請は、すでに処理されたか、見つかりませんでした。';
     paint(items);options.counted?.(items.length);
    }catch{if(g!==gen||cc!==ctl)return;section.replaceChildren(el('p',{id:'approval-status',role:'alert',text:'承認待ちを読み込めませんでした。'}));}
   }
   load();
  }
- // 招待の判断画面（invitation-administration-view.js の editor）へ渡す形。招待管理の一覧の先頭100件に入らない古い依頼も、ここから判断できる。
- function invitationData(id){const i=invitations.get(id);return i?{requests:[{record:{id:i.id,reason:i.text,count:i.count,days:i.days,status:'Pending',createdAt:i.requestedAt,decidedAt:null,decisionComment:null,decidedBy:null},requesterName:i.requesterName}],links:[]}:null;}
- return Object.freeze({route,render,reset,count,invitationData,editing:()=>false});
+ return Object.freeze({route,render,reset,count,editing:()=>false});
 })();
