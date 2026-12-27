@@ -6,14 +6,14 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const writes=[],calls=[];const watch=r=>{const u=new URL(r.url());if(u.origin!==base)return;if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method());if(u.pathname.startsWith('/api/ui/'))calls.push(u.pathname);};context.on('request',watch);
 
  // 階層メニュー：第1階層＝リンクなし／第2階層＝リンク／第3階層＝該当ページを開いている間だけ。配置はPC（左サイドメニュー）とモバイル（ハンバーガー）。固定mockとの比較は行わない（mockは役割終了）。
- const l1=()=>page.locator('#header-drawer .menu-l1').allTextContents();
+ const l1=async()=>(await page.locator('#header-drawer .menu-l1').allTextContents()).map(t=>t.replace(/\s*\d+$/,'').trim()); // 承認待ちボックスは名前の横に件数が付く
  const l2=()=>page.locator('#header-drawer a.menu-l2').allTextContents();
  const forceMode=async mode=>{await page.evaluate(m=>localStorage.setItem('sem.layout-mode',m),mode);await page.reload();await page.waitForSelector('#signed-in-person');};
  for(const admin of[false,true]){
   if(admin)await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:true})}));
   await page.setViewportSize({width:390,height:900});await page.goto(base+'/#/');await forceMode('mobile');
-  check(JSON.stringify(await l1())===JSON.stringify(admin?['イベント一覧','マイアカウント','表示設定','サービス管理']:['イベント一覧','マイアカウント','表示設定']),'第1階層の並び（管理者のみサービス管理） '+admin);
-  check(await page.locator('#header-drawer .menu-l1 a, #header-drawer a.menu-l1').count()===0,'第1階層はリンクにしない');
+  check(JSON.stringify(await l1())===JSON.stringify(admin?['イベント一覧','マイアカウント','表示設定','サービス管理','承認待ちボックス']:['イベント一覧','マイアカウント','表示設定']),'第1階層の並び（管理者のみサービス管理・承認待ちボックス） '+admin);
+  check(await page.locator('#header-drawer .menu-l1 a:not([href="#/admin/approvals"]), #header-drawer a.menu-l1').count()===0,'第1階層はリンクにしない（承認待ちボックスだけ、ページそのものへのリンク）');
   check((await l2()).includes('パスキー')&&(await l2()).includes('通知設定')&&(await l2()).includes('招待管理')&&((await l2()).includes('ユーザー管理')===admin),'第2階層はリンク '+admin);
   check(await page.locator('#header-drawer').isHidden()&&await page.locator('#layout-toggle').isHidden(),'モバイル幅の既定はハンバーガー閉・切替ボタンなし');
   check((await l2()).includes('ダークモード')&&(await l2()).includes('テーマ設定')&&await page.locator('#header-drawer a.menu-l2[data-target="#appearance-theme"]').getAttribute('href')==='#/appearance','表示設定の第2階層は2項目（ダークモード・テーマ設定）');
