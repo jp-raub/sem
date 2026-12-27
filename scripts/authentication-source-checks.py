@@ -1790,7 +1790,7 @@ assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActi
 assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
-assert '提供しません' in admin_view and 'アカウントの削除は提供しません' in (web/'ProductUI/authentication.js').read_text() and 'アカウントの削除は提供しません' in (web/'ProductUI/invitation-administration-view.js').read_text() and '全体管理者の権限の変更' in (web/'ProductUI/authentication.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
+assert '提供しません' in admin_view and 'アカウントの削除は提供しません' in (web/'ProductUI/invitation-administration-view.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
 assert '.invitation-admin-ledger button' in admin_view and 'button:not(.account-name)' not in admin_view and "'/api/ui/admin/users/roles'" not in program  # 編集中も復旧・ページ送りは無効のまま。Program.csには出ない
 assert (root/'scripts/service-settings-browser.cjs').exists() and 'service-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and '## 権限の変更UI（WP22 PR②）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更UI（WP22 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR④：サイト設定（サイト名・説明）のUI（admin-users-view.js・authentication.js）。UI境界：送信先は site-settings の保存と読取だけ・端末保存なし・二重送信防止・成功表示の条件・下書きプレビューは送信しない。Runtime・Storage・wwwrootは変えない。
@@ -2823,9 +2823,9 @@ print('メール文面の編集画面: 編集APIだけを呼ぶ・確認を挟�
 _ga = (web/'Runtime/GlobalAuditReader.cs').read_text()
 assert '"/api/ui/admin/audit"' in _ga and 'MapSemGlobalAudit' in (web/'Runtime/EventOverviewReader.cs').read_text()
 assert 'if (!user.IsAdmin) return new(EventAdminAssignStatus.NotFound)' in _ga and 'Max = 200' in _ga and 'MapGet(' in _ga and 'MapPost' not in _ga
-assert 'window.SemGlobalAuditView' in admin_view and "'#/admin/audit'" in admin_view and 'innerHTML' not in admin_view.split('window.SemGlobalAuditView')[1]
+assert 'window.SemGlobalAuditView' in admin_view and "'#/admin/history'" in admin_view and 'innerHTML' not in admin_view.split('window.SemGlobalAuditView')[1]
 _auth_js = (web/'ProductUI/authentication.js').read_text()
-assert "'#/admin/audit'" in _auth_js and 'SemGlobalAuditView.render' in _auth_js
+assert "'#/admin/history'" in _auth_js and 'SemGlobalAuditView.render' in _auth_js
 print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。')
 
 # 対象に束縛するパスキー再認証（T57 PR③a）：Sem.Authentication に閉じ、標準Identityの境界（IPasskeyReauthentication）を使う。保存は EmailTickets（接頭辞 arq:）でmigrationなし。

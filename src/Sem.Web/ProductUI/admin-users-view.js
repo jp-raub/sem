@@ -68,11 +68,11 @@ window.SemAdminUsers=(()=>{
  function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
  // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
  // presets は {presets,version}（読取失敗は presetsFailed）、questions は {questions,version}（読取失敗は questionsFailed）。編集モード中は読み直さず（渡さず）、下書きを保つ。
- function mount({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized,preview,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,presets,presetsFailed,questions,questionsFailed}){
+ function mount({app,v,failed,view,esc,dateText,actor,page,setPage,reload,unauthorized,preview,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,presets,presetsFailed,questions,questionsFailed}){
   env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};previewFn=typeof preview==='function'?preview:null;
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
-  anchor.insertAdjacentHTML('afterend','<section class="panel" id="admin-users-moved"><h2>ユーザーアカウント</h2><p>アカウントの一覧・権限の変更・認証の復旧は、メニューの「ユーザー一覧」に移りました。</p><p><a href="#/admin/accounts" id="open-admin-accounts">ユーザー一覧を開く</a></p></section>');notice='';
-  mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,pushService,pushServiceFailed);
+  anchor.insertAdjacentHTML('afterend','<section class="panel" id="admin-users-moved"'+(view?' hidden':'')+'><h2>ユーザーアカウント</h2><p>アカウントの一覧・権限の変更・認証の復旧は、メニューの「ユーザー一覧」に移りました。</p><p><a href="#/admin/accounts" id="open-admin-accounts">ユーザー一覧を開く</a></p></section>');notice='';
+  mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,view||null);
  }
 
  // ユーザー一覧ページ（#/admin/accounts。T29 PR-5）：サービス管理と同じ表・行のモーダル（プロフィール閲覧・認証の復旧の開始）を、サービス管理とは別の画面へ描く。
@@ -227,8 +227,12 @@ window.SemAdminUsers=(()=>{
   return `<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${beginBtn('pr')}<p class="tiny muted">イベント作成時にコピーされます。変更しても既存イベントの定義は変わりません。</p>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${esc(presetNotice)}</p>`:''}${editing&&s.conflict?`<div class="actions"><button type="button" id="preset-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-part-definition" class="primary" type="button" ${lock?'disabled':''}>＋ 演奏パートを追加</button>`:''}<div class="table-wrap"><table><thead><tr><th>パート名</th><th>分類</th>${editing?'<th>操作</th>':''}</tr></thead><tbody>${presetRows(list,editing,lock)}</tbody></table></div>${list.length===0?'<p class="tiny muted" id="admin-presets-empty">プリセットはありません（イベントは追加パートだけでも作成できます）。</p>':''}</section>`;
  }
  const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パートのプリセット</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
- function mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,pushService,pushServiceFailed){
+ // 画面（view）ごとに出す区画。共通設定・イベントプリセット設定・通知設定の3ページに分ける（view無しは従来の1ページ）。
+ const VIEW_PANELS={common:['#admin-site-settings','#admin-profile-questions','#admin-site-theme','#admin-system-themes'],presets:['#admin-presets'],notifications:['#admin-push-service']};
+ const ALL_PANELS=[...new Set(Object.values(VIEW_PANELS).flat())];
+ function mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,view){
   if(!site)site=fresh();
+  site.view=view||null;
   if(!site.editing){
    const t=site.ss;t.base=siteSettings||null;t.failed=siteSettingsFailed===true||!siteSettings;t.draft=null;t.errors={};t.conflict=false;t.pending=null;
    site.ps={base:pushService||null,failed:pushServiceFailed===true||!pushService};
@@ -237,6 +241,7 @@ window.SemAdminUsers=(()=>{
    site.th=tfresh(); // テーマは編集モードに入るときだけ読む（閲覧では案内だけ）
   }
   const users=app.querySelector('#admin-users-moved');if(!users)return;
+  for(const sel of [...ALL_PANELS,'#admin-delivery-failures','#admin-push-service'])app.querySelectorAll(sel).forEach(e=>e.remove());
   users.insertAdjacentHTML('afterend',(site.failed?presetFailedPanel():presetPanel())+(site.q.failed?questionFailedPanel():questionPanel()));
   const heading=app.querySelector('.heading');
   /* サイトの基本設定は固定mockと同じく見出しの直後。 */
@@ -244,13 +249,15 @@ window.SemAdminUsers=(()=>{
   /* サービス全体のPush配信の状態（読取専用）は、サイトの基本設定の直後。 */
   app.querySelector('#admin-site-settings')?.insertAdjacentHTML('afterend',site.ps.failed?psFailedPanel():psPanel());
   /* 送信の失敗（読み取りだけ）は、Push配信の状態の直後。読み込みはこの節だけが行い、自動更新では60秒以内なら読み直さない。 */
-  app.querySelector('#admin-push-service')?.insertAdjacentHTML('afterend',dfPanel());dfBind();dfLoad(false);
+  app.querySelector('#admin-push-service')?.insertAdjacentHTML('afterend',dfPanel());
   /* サイトの既定テーマ→テーマ定義の順で、追加設問の直後（固定mockと同じ順）。 */
   app.querySelector('#admin-profile-questions')?.insertAdjacentHTML('afterend',themeSitePanel()+themeDefsPanel());
   /* 通知（保存しました等）は、描画のたびに消すと、保存直後の読み直しに自動更新などの再描画が重なったとき、見られる前に消える。
      同じ内容が2回続けて描かれたあとの描画で消す（表示を始めてからの消え方は、次の自動更新までという今の仕様のまま）。 */
   const shown=[presetNotice,questionNotice,siteNotice,themeNotice,themeError].join('\u0000');
   if(shown.replace(/\u0000/g,'')===''||shown===noticeShown){presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';noticeShown='';}else noticeShown=shown;
+  if(view){const keep=VIEW_PANELS[view]||[];for(const sel of [...ALL_PANELS,'#admin-delivery-failures'])if(!keep.includes(sel))app.querySelector(sel)?.remove();}
+  if(app.querySelector('#admin-delivery-failures')){dfBind();dfLoad(false);}
   app.querySelector('#retry-admin-site-settings')?.addEventListener('click',()=>env.reload());
   app.querySelector('#retry-admin-push-service')?.addEventListener('click',()=>env.reload());
   app.querySelector('#retry-admin-presets')?.addEventListener('click',()=>env.reload());
@@ -258,8 +265,10 @@ window.SemAdminUsers=(()=>{
   bindPresets();bindQuestions();bindSite();bindThemes();
   if(site.editing){mountBar();lockOthers();paintBar();previewNow();themePreview();}
   else{
+   document.querySelectorAll('#begin-site').forEach(b=>b.remove());
    // 区画ごとの編集が基本。すべての区画をまとめて編集して1回で保存する入口は、従来どおり見出しに残す。
-   if(!site.failed&&!site.q.failed&&!site.ss.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定をまとめて編集</button>');$('#begin-site').onclick=()=>enter('all');}
+   if((view===null||view===undefined)&&!site.failed&&!site.q.failed&&!site.ss.failed&&heading||view==='common'&&!site.q.failed&&!site.ss.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ サービス設定をまとめて編集</button>');$('#begin-site').onclick=()=>enter('all');}
+   if(view==='presets'&&!site.failed&&heading){heading.insertAdjacentHTML('beforeend','<button id="begin-site" class="primary" type="button">✎ プリセットを編集</button>');$('#begin-site').onclick=()=>enter('pr');}
    bindBegin();
   }
  }
@@ -295,7 +304,7 @@ window.SemAdminUsers=(()=>{
  // 下書きの変更後に、区画と編集barを描き直す。focus は描き直し後に戻す先のセレクター。
  function sync(focus){
   if(!site?.editing)return;
-  if(!$('#admin-presets'))return;
+  if(!$('#admin-presets,#admin-site-settings,#admin-profile-questions,#admin-site-theme'))return;
   replacePanels();paintBar();themePreview();
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
  }
@@ -324,7 +333,7 @@ window.SemAdminUsers=(()=>{
  // 編集モードに入る。テーマの編集用GETと本人の編集用GETを、ここで1回だけ読む（失敗したら入らない）。
  async function enter(scope){
   const s=site;
-  const need={ss:()=>s.ss.failed||!s.ss.base,pr:()=>s.failed||!s.base,q:()=>s.q.failed||!s.q.base,th:()=>s.ss.failed||!s.ss.base,all:()=>s.failed||!s.base||s.q.failed||!s.q.base||s.ss.failed||!s.ss.base}[scope];
+  const need={ss:()=>s.ss.failed||!s.ss.base,pr:()=>s.failed||!s.base,q:()=>s.q.failed||!s.q.base,th:()=>s.ss.failed||!s.ss.base,all:()=>(!s.view&&(s.failed||!s.base))||s.q.failed||!s.q.base||s.ss.failed||!s.ss.base}[scope];
   if(!s||!need||s.editing||s.entering||need()||dialog().open)return;
   s.entering=true;s.scope=scope;if(themeError){themeError='';replaceThemePanels();}document.querySelectorAll('[data-begin],#begin-site').forEach(b=>{b.disabled=true;});
   const controller=enterController=new AbortController();let themes,personal;
@@ -340,7 +349,7 @@ window.SemAdminUsers=(()=>{
   enterController=null;s.entering=false;
   // 編集する区画の下書きだけを作る（他の区画は読取のまま）。
   Object.assign(s,{editing:true,draft:null,note:null,unknown:false,conflict:false,pending:null,busy:false});presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';noticeShown='';
-  if(scope==='pr'||scope==='all')s.draft=toDraft(s.base.presets);
+  if(scope==='pr'||scope==='all'&&!s.view)s.draft=toDraft(s.base.presets);
   if(scope==='ss'||scope==='all')Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays),hour:String(s.ss.base.dailyDigestHourJst)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   if(scope==='th'||scope==='all')s.th=Object.assign(tfresh(),{base:themes,draft:tDraftOf(themes),personal});
   if(scope==='q'||scope==='all')Object.assign(s.q,{draft:toQDraft(s.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
@@ -362,7 +371,7 @@ window.SemAdminUsers=(()=>{
  }
  function cancelEdit(){
   if(!site?.editing||site.busy)return;
-  if(anyUnknown())presetNotice='キャンセルしました。直前の保存の結果は確認できていません。表示は最新の保存済みの内容です。';
+  if(anyUnknown()){const m='キャンセルしました。直前の保存の結果は確認できていません。表示は最新の保存済みの内容です。';if(site.view&&site.view!=='presets')siteNotice=m;else presetNotice=m;}
   leave();
  }
 
@@ -713,7 +722,7 @@ window.SemAdminUsers=(()=>{
   &&Array.isArray(v.recent)&&v.recent.length<=10&&v.recent.every(r=>keys(r,'at,kind,reason,state')&&typeof r.at==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(r.at)&&DF_KINDS[r.kind]!==undefined&&(r.state==='failed'||r.state==='expired')&&typeof r.reason==='string'&&/^[A-Za-z]{1,24}$/.test(r.reason));
  function dfPanel(){
   const {esc}=env;
-  const head='<h2>送信の失敗</h2><p class="tiny muted">メール・Pushのうち、送れなかったもの（失敗）と、期限までに送れなかったもの（期限切れ）の件数です。記録が残っている範囲（古い記録は自動で消えます）の数で、宛先や本文は表示しません。時刻は最後の送信予定の時刻です。</p>';
+  const head='<h2>通知メール送信履歴</h2><p class="tiny muted">メール・Pushのうち、送れなかったもの（失敗）と、期限までに送れなかったもの（期限切れ）の件数です。記録が残っている範囲（古い記録は自動で消えます）の数で、宛先や本文は表示しません。時刻は最後の送信予定の時刻です。</p>';
   if(df.state==='loading'&&!df.data)return `<section class="panel" id="admin-delivery-failures">${head}<p id="delivery-failures-status" role="status">読み込み中です。</p></section>`;
   if(df.state==='error'&&!df.data)return `<section class="panel" id="admin-delivery-failures">${head}<p role="alert" id="delivery-failures-error">送信の失敗を読み込めませんでした。時間をおいて、もう一度お試しください。</p><div class="actions"><button type="button" id="delivery-failures-reload" class="compact">再読み込み</button></div></section>`;
   if(!df.data)return `<section class="panel" id="admin-delivery-failures">${head}</section>`;
@@ -744,6 +753,7 @@ window.SemAdminUsers=(()=>{
   el.outerHTML=dfPanel();dfBind();
   if(had||restoreFocus&&document.activeElement===document.body)env.app.querySelector('#delivery-failures-reload')?.focus({preventScroll:true});
  }
+ function mountDelivery(slot,{esc,unauthorized}){env=Object.assign(env||{},{app:slot,esc,unauthorized});slot.innerHTML=dfPanel();dfBind();dfLoad(false);}
  function dfBind(){env.app?.querySelector('#delivery-failures-reload')?.addEventListener('click',()=>dfLoad(true));}
 
  // ---- プロフィールの追加設問（WP13 PR④） ----
@@ -1298,13 +1308,13 @@ window.SemAdminUsers=(()=>{
  function reset(){previewFn?.(null,null);window.SemAppearanceView?.restore();enterController?.abort();enterController=null;hideSiteHelp();gen++;controller?.abort();controller=null;flow=null;env=null;notice='';site=null;pmodal=null;presetNotice='';questionNotice='';themeNotice='';themeError='';helpTip?.remove();helpTip=null;}
  // サービス管理を離れたとき（別の経路への移動）。編集中の下書きと保存の状態を捨てる。
  function discard(){previewFn?.(null,null);window.SemAppearanceView?.restore();enterController?.abort();enterController=null;hideSiteHelp();if(site){site=null;presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';}pmodal=null;}
- return Object.freeze({valid,read,readSiteSettings,readPushService,readPresets,readQuestions,mount,mountAccounts,accountsEditing,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
+ return Object.freeze({valid,read,readSiteSettings,readPushService,readPresets,readQuestions,mount,mountAccounts,mountDelivery,accountsEditing,submit,closeEditor,reset,discard,editing:()=>!!site?.editing,active:()=>!!flow});
 })();
 
 // 全体管理者の「全体の監査履歴」（#/admin/audit。T63）。GET /api/ui/admin/audit（読取専用・新しい順に最大200件・イベントをまたぐ）へ接続する。
 // 表示は textContent だけで組み立てる（サーバーが整形した短い文字列のみ）。自動再取得はせず、手動の「最新を取得」だけ。
 window.SemGlobalAuditView=(()=>{
- const ROUTE='#/admin/audit',NO_DETAIL='変更内容は記録していません';
+ const ROUTE='#/admin/history',NO_DETAIL='変更内容は記録していません';
  let gen=0,ctl=null;
  const route=hash=>hash===ROUTE;
  function el(tag,attrs,text){const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{}))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
@@ -1313,12 +1323,11 @@ window.SemGlobalAuditView=(()=>{
  function render(app,options){
   reset();const g=gen,c=ctl=new AbortController();
   app.replaceChildren();
-  const head=el('div',{class:'heading'});head.append(el('h1',{},'全体の監査履歴'));
   const section=el('section',{class:'panel',id:'global-audit'});
-  app.append(head,section);
+  app.append(section);
   if(!options.isAdmin){section.append(el('p',{role:'alert'},'全体管理者の権限が必要です。'),Object.assign(el('a',{href:'#/'},'イベント一覧へ戻る')));return;}
   const paint=(status,v,error)=>{
-   section.replaceChildren(el('h2',{},'操作の記録'));
+   section.replaceChildren(el('h2',{},'監査履歴'));
    if(status==='loading'){section.append(el('p',{id:'global-audit-status',class:'tiny muted',role:'status'},'監査履歴を読み込んでいます。'));return;}
    if(status==='error'){const p=el('p',{id:'global-audit-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:'global-audit-retry',class:'compact'},'再試行');b.onclick=load;p.append(b);section.append(p);return;}
    const note=el('p',{class:'tiny muted'},'すべてのイベントの操作を新しい順に最大200件表示します。変更内容は一部の操作だけ記録します。 ');

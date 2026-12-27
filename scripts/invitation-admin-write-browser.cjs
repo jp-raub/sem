@@ -11,7 +11,7 @@ const ADMIN_POST = /\/api\/ui\/administration\/invitations\/(direct|requests\/[^
 const LINK = /\/api\/ui\/administration\/invitations\/[^/]+\/link$/;
 const LIST = /^\/api\/ui\/administration\/invitations$/;
 const LINK_URL = new RegExp('^https://localhost:'+(19876+PO)+'/#/register\\?invite=[A-Za-z0-9_-]{43}$');
-const MANAGE = '#/invitations/manage', LEDGER = '#/admin/users';
+const MANAGE = '#/admin/accounts', LEDGER = '#/admin/accounts';
 
 module.exports = async function ({ page, context, base, check, database, errors, readLimits, appearanceReady }) {
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
@@ -75,7 +75,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   const submitEvent = () => page.locator('#modal-form').evaluate(f => f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   const noteText = async needle => { await page.waitForFunction(t => document.querySelector('#invitation-admin-note')?.textContent.includes(t), needle); return page.locator('#invitation-admin-note').textContent(); }; // 前の案内が残っていても、今回の案内が出るまで待つ
   const visit = async (route, selector) => { await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.goto(base + '/' + route); await page.reload(); await page.waitForSelector(selector); };
-  const card = id => page.locator(`[data-invitation-admin-record="${id}"]`);
+  const card = id => page.locator(`[data-ledger-id="${id}"]`);
   const row = id => page.locator(`[data-ledger-id="${id}"]`);
   const auditCount = prefix => one('SELECT COUNT(*) AS n FROM Audits WHERE Id LIKE ?', prefix + '%').n;
   const posted = kind => posts.filter(p => kind === 'direct' ? p.path.endsWith('/direct') : kind === 'decision' ? p.path.endsWith('/decision') : p.path.endsWith('/revoke'));
@@ -263,7 +263,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   // ================= 台帳（#/admin/users）のリンク表示と緊急失効 =================
   await visit(LEDGER, '.invitation-admin-ledger');
   check(await row(directId).locator('[data-invitation-show]').count() === 1 && await row(appr.Id).locator('[data-invitation-show]').count() === 1 && !(await page.locator('.invitation-admin-ledger').textContent()).includes('リンク未接続') && await page.locator('.invitation-admin-ledger a').count() === 0, '台帳：有効なリンクに「リンクを表示」（未接続の表示・アンカーは無い）');
-  check(!(await page.locator('.invitation-admin-ledger').textContent()).includes('確定保存は未接続') && (await page.locator('#unconnected-scope').textContent()).includes('招待の判断・直接発行・緊急失効と招待リンクの表示は接続済みです'), '台帳の案内を接続済みへ更新（通知は受信箱だけ）');
+  check(!(await page.locator('.invitation-admin-ledger').textContent()).includes('確定保存は未接続'), '台帳に「確定保存は未接続」の古い案内を出さない');
   const lg0 = linkGets.length;
   await row(directId).locator('[data-invitation-show]').click(); await page.waitForSelector('#invitation-link');
   const lurl = await page.locator('#invitation-link').inputValue();

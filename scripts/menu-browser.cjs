@@ -13,8 +13,8 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   if(admin)await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:true})}));
   await page.setViewportSize({width:390,height:900});await page.goto(base+'/#/');await forceMode('mobile');
   check(JSON.stringify(await l1())===JSON.stringify(admin?['イベント一覧','マイアカウント','表示設定','サービス管理','承認待ちボックス']:['イベント一覧','マイアカウント','表示設定']),'第1階層の並び（管理者のみサービス管理・承認待ちボックス） '+admin);
-  check(await page.locator('#header-drawer .menu-l1 a:not([href="#/admin/approvals"]), #header-drawer a.menu-l1').count()===0,'第1階層はリンクにしない（承認待ちボックスだけ、ページそのものへのリンク）');
-  check((await l2()).includes('パスキー')&&(await l2()).includes('通知設定')&&(await l2()).includes('招待管理')&&((await l2()).includes('ユーザー管理')===admin),'第2階層はリンク '+admin);
+  check(await page.locator('#header-drawer .menu-l1 a, #header-drawer a.menu-l1').count()===(admin?2:0)&&(!admin||await page.locator('#header-drawer a.menu-l1').first().getAttribute('href')==='#/admin/service'&&await page.locator('#header-drawer a.menu-l1').nth(1).getAttribute('href')==='#/admin/approvals'),'第1階層はリンクにしない（サービス管理の見出しは6つのリンクのページ、承認待ちボックスは承認待ちのページを開く）');
+  check((await l2()).includes('パスキー')&&(await l2()).includes('通知設定')&&((await l2()).includes('招待管理')===!admin)&&((await l2()).includes('ユーザー管理')===admin),'第2階層はリンク '+admin);
   check(await page.locator('#header-drawer').isHidden()&&await page.locator('#layout-toggle').isHidden(),'モバイル幅の既定はハンバーガー閉・切替ボタンなし');
   check((await l2()).includes('ダークモード')&&(await l2()).includes('テーマ設定')&&await page.locator('#header-drawer a.menu-l2[data-target="#appearance-theme"]').getAttribute('href')==='#/appearance','表示設定の第2階層は2項目（ダークモード・テーマ設定）');
   await page.locator('#menu').click();check(await page.locator('#header-drawer').isVisible()&&await page.locator('#menu').getAttribute('aria-expanded')==='true','ハンバーガーで開く');
@@ -33,7 +33,9 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   await page.locator('#layout-toggle').click();check(await page.evaluate(()=>document.body.classList.contains('sem-pc')),'切替ボタンでPC表示へ戻せる');
   // 第3階層は該当ページを開いている間だけ
   if(admin){
-   await page.evaluate(()=>location.hash='#/admin/users');await page.waitForSelector('#header-drawer a.menu-l3');check((await page.locator('#header-drawer a.menu-l3').allTextContents()).includes('サイト設定'),'サービス管理を開くと第3階層を出す');await page.waitForSelector('#retry-invitation-administration');check((await page.locator('#app').textContent()).includes('現在権限')&&await page.locator('#new-event,table').count()===0,'合成表示ロールだけでは実DBの全体権限を取得しない');
+   await page.evaluate(()=>location.hash='#/admin/service');await page.waitForSelector('#admin-service-links');check((await page.locator('#admin-service-links a').allTextContents()).join('|')==='共通設定|イベントプリセット設定|通知設定|ユーザー管理|バックアップ管理|履歴'&&await page.locator('#header-drawer a.menu-l3').count()===0&&await page.locator('#app section.panel:not(#admin-service-links),#app button').count()===0,'サービス管理のページは6つの管理項目へのリンクだけ（設定項目・第3階層は出さない）');
+   await page.evaluate(()=>location.hash='#/admin/users');await page.waitForFunction(()=>location.hash==='#/admin/service'&&document.querySelector('#admin-service-links'));check(await page.locator('#admin-service-links').count()===1,'旧URL（#/admin/users）はサービス管理のページへ移す');
+   await page.evaluate(()=>location.hash='#/admin/common');await page.waitForSelector('#header-drawer a.menu-l3');check((await page.locator('#header-drawer a.menu-l3').allTextContents()).join('|')==='サイト設定|プロフィール設問|サイトテーマ定義','共通設定を開くと、その項目だけを第3階層に出す');await page.waitForSelector('#admin-site-settings [role=alert]');check(await page.locator('#new-event,table').count()===0,'合成表示ロールだけでは実DBの全体権限を取得できず、共通設定を読めない（失敗を成功扱いにしない）');
    await page.evaluate(()=>location.hash='#/account');await page.waitForFunction(()=>!document.querySelector('#header-drawer a[href="#/admin/mail"]'));check(await page.locator('#header-drawer a.menu-l3',{hasText:'サイト設定'}).count()===0,'別ページでは第3階層を出さない');
   }
   await page.evaluate(()=>localStorage.setItem('sem.layout-mode','auto'));
@@ -41,7 +43,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  }
  await page.setViewportSize({width:390,height:900});await page.evaluate(()=>localStorage.setItem('sem.layout-mode','mobile'));
 
- await page.goto(base+'/#/');await page.reload();await page.waitForSelector('#signed-in-person');check(await page.locator('#header-drawer a[href="#/admin/users"]').count()===0,'実本人へ復帰後に合成管理者表示を残さない');
+ await page.goto(base+'/#/');await page.reload();await page.waitForSelector('#signed-in-person');check(await page.locator('#header-drawer a[href="#/admin/service"]').count()===0,'実本人へ復帰後に合成管理者表示を残さない');
  console.log('共通メニュー: 未接続経路・旧入口・不明URLを一覧へ偽装しない');
  await page.evaluate(()=>{window.__semNotificationCalls=0;if(window.Notification)Notification.requestPermission=()=>{window.__semNotificationCalls++;return Promise.reject(Error('許可要求禁止'));};});
  for(const [route,title]of[['#/not-a-page','ページを表示できません']]){

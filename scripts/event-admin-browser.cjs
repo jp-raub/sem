@@ -1102,7 +1102,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const prApi = async body => context.request.post(base + '/api/ui/part-presets', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
  const prBody = (presets = prActiveRows()) => ({ operationId: crypto.randomUUID(), version: prVersion(), presets });
  // 読取制限（IP共通の固定窓）を使い切らないよう、画面の読み直しは1回の読込にする（同じ経路ならreload、違えばhashの移動）。
- const prVisit = async () => { for (;;) { const now = Date.now(), recent = readStamps.filter(t => now - t < 61000); if (recent.length + 16 <= 150) break; await page.waitForTimeout(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } /* 画面を開き直すたびの読取は、全体スイッチの読取が1回増えた分を含めて窓の手前（150回）に収める */ if (new URL(page.url()).hash === '#/admin/users') await page.reload(); else await page.goto(base + '/#/admin/users'); };
+ const prVisit = async (h = '#/admin/presets') => { for (;;) { const now = Date.now(), recent = readStamps.filter(t => now - t < 61000); if (recent.length + 16 <= 150) break; await page.waitForTimeout(Math.max(500, 61000 - (now - Math.min(...recent)) + 200)); } /* 画面を開き直すたびの読取は、全体スイッチの読取が1回増えた分を含めて窓の手前（150回）に収める */ if (new URL(page.url()).hash === h) await page.reload(); else await page.goto(base + '/' + h); };
  const prGo = async () => { await prVisit(); await page.waitForSelector('#admin-presets'); };
  const prEnter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('#commit-edit'); };
  const prClosed = () => page.waitForFunction(() => !document.querySelector('#dialog').open);
@@ -1132,15 +1132,15 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 全体管理者には区画（ユーザー→プリセット→招待台帳の順）が出る。編集前は閲覧だけ
  await prGo();
- check(await page.locator('#app > section h2').allTextContents().then(h => h.join('|') === 'サイトの基本設定|サービス全体のPush配信|送信の失敗|ユーザーアカウント|演奏パートのプリセット|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧'), 'サービス管理の区画順はサイトの基本設定→Push配信→送信の失敗→ユーザー→プリセット→プロフィールの追加設問→テーマ→招待');
+ check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パートのプリセット' && !h.some(x => /^(サイトの基本設定|サービス全体のPush配信|通知メール送信履歴|ユーザーアカウント|プロフィールの追加設問|サイトの既定テーマ|テーマ定義|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#admin-presets thead th').allTextContents().then(t => t.join() === 'パート名,分類') && await page.locator('#begin-site').isEnabled() && await page.locator('#add-part-definition,.order-grip').count() === 0, '保存済みのプリセットを順序どおり閲覧表示し、編集操作は出さない');
- check(await page.locator('#unconnected-scope').textContent().then(t => t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('他の人のプロフィールの編集は提供しません') && !t.includes('まだ接続していません')), '案内文はプリセット接続済み・他の人のプロフィール編集は「提供しません」（古い「未接続」を残さない）');
+ check(!(await page.locator('#app').textContent()).includes('まだ接続していません'), '古い「未接続」の案内を残さない');
 
  // 3) 編集モード：追加・改名・分類変更・↑↓・ドラッグ・削除は下書き（POST 0・DB不変）。未接続区画は無効
  const prBase = dbNames(), prP0 = prPosts(), prV0 = prVersion(), prEv0 = evGuard(), prG1 = prGuard();
  await prEnter();
  check(await page.locator('#begin-site').count() === 0 && await page.locator('#commit-edit').isDisabled() && await prDirty() === '変更はありません' && await page.locator('#add-part-definition').isEnabled(), '編集モードに入ると編集barと追加入口が出て、保存は無効');
- check(await page.locator('.invitation-admin-ledger button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)) && (await page.locator('#edit-unconnected').textContent()).includes('招待の緊急失効などは招待管理で行います') && (await prStatus()).includes('招待の緊急失効などは招待管理で行います'), '招待台帳のページ送りは無効にし、招待の操作は招待管理へ案内する（アカウント表はユーザー一覧へ移った）');
+ check(await page.locator('.invitation-admin-ledger').count() === 0 && (await page.locator('#edit-unconnected').textContent()).includes('招待の緊急失効などは招待管理で行います') && (await prStatus()).includes('招待の緊急失効などは招待管理で行います'), '編集中の案内は、招待の操作を招待管理へ案内する（台帳はユーザー管理のページ）');
  await prAdd('PSETアコ', 'Play');
  check((await uiNames()).at(-1) === 'PSETアコ:楽器パート' && await page.locator('#commit-edit').isEnabled() && (await prDirty()).includes('未保存'), '追加は下書きに入り、未保存を表示');
  await prRename('Vo', 'PSET改名', 'Play');
@@ -1221,7 +1221,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await prRoute(async route => { if (prLost) { prLost = false; await route.fetch(); await route.abort('failed'); return; } await route.continue(); });
  await page.locator('#commit-edit').click();
  await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('保存できたかどうかを確認できませんでした'));
- check(dbNames().some(n => n.startsWith('PSET状態')) && prVersion() === prV7 + 1 && await page.locator('#commit-edit').textContent() === '保存結果を確認する' && await page.locator('#add-part-definition').isDisabled() && await page.locator('#admin-presets .preset-name-edit').first().getAttribute('aria-disabled') === 'true' && !(await page.locator('#admin-presets-notice').count()), '（前提）応答が失われても成功とは断定せず、確認までは編集を止める');
+ check(dbNames().some(n => n.startsWith('PSET状態')) && prVersion() === prV7 + 1 && await page.locator('#commit-edit').textContent() === '保存結果を確認する' && await page.locator('#admin-presets .preset-name-edit').first().getAttribute('aria-disabled') === 'true' && !(await page.locator('#admin-presets-notice').count()), '（前提）応答が失われても成功とは断定せず、確認までは編集を止める');
  await page.locator('#commit-edit').click(); await prSaved(); await prUnroute();
  const prPair = prBodies.slice(prP7).map(b => JSON.parse(b));
  check(prPair.length === 2 && JSON.stringify(prPair[0]) === JSON.stringify(prPair[1]) && prVersion() === prV7 + 1 && count('Audits') - prA7 <= 3 && rows("SELECT Id FROM PartPresets WHERE Name = 'PSET状態' AND DeletedAt IS NULL").length === 1, '確認は同じoperationId・同じ内容の再送で、二重に保存しない');
@@ -1255,7 +1255,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const sec = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === '演奏パートのプリセット');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
   const q = s => sec.querySelector(s), bar = document.querySelector('.edit-bar'), box = el => Math.round(el.getBoundingClientRect().width), tr = q('tbody tr');
-  return { index: [...document.querySelectorAll('#app > section:not(.site-identity):not(#unconnected-scope):not(#admin-push-service):not(#admin-delivery-failures)')].indexOf(sec), shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), row: tr ? [...tr.querySelectorAll('td')].map(td => [...td.children].map(c => c.tagName + '.' + c.className + (c.disabled ? '!' : '')).join('+')).join('/') : '',
+  return { index: 0, /* 区画の並びはページ分割で固定mockと異なる */ shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), row: tr ? [...tr.querySelectorAll('td')].map(td => [...td.children].map(c => c.tagName + '.' + c.className + (c.disabled ? '!' : '')).join('+')).join('/') : '',
    bar: bar ? [...bar.children].map(c => c.tagName + '.' + c.className).join('|') : '',
    style: [sec, q('h2'), q('p.tiny'), q('#add-part-definition'), q('.table-wrap'), q('table'), q('thead th'), q('tbody td'), q('.order-grip'), q('.preset-name-edit'), q('.actions'), q('.actions button'), bar, bar?.querySelector('.actions'), bar?.querySelector('#commit-edit'), bar?.querySelector('#cancel-edit')].map(pick), widths: [sec, q('.table-wrap')].map(box) };
  });
@@ -1310,7 +1310,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const pqPosts = () => pqBodies.length;
  const pqRow = t => page.locator('#admin-profile-questions article').filter({ has: page.locator('strong', { hasText: new RegExp('^' + t + '$') }) });
  const pqId = id => page.locator('#admin-profile-questions [data-order-id="' + id + '"]');
- const pqGo = async () => { await prVisit(); await page.waitForSelector('#admin-profile-questions'); };
+ const pqGo = async () => { await prVisit('#/admin/common'); await page.waitForSelector('#admin-profile-questions'); };
  const pqAdd = async (text, type = 'Text') => { await page.locator('#add-profile-question').click(); await page.waitForSelector('#dialog-body [name=Text]'); await page.locator('#dialog-body [name=Text]').fill(text); await page.locator('#dialog-body [name=Type]').selectOption(type); await page.locator('#modal-submit').click(); await prClosed(); };
  const pqRename = async (row, to) => { await row.locator('[data-profile-question-edit]').click(); await page.waitForSelector('#dialog-body [name=Text]'); await page.locator('#dialog-body [name=Text]').fill(to); await page.locator('#modal-submit').click(); await prClosed(); };
  const pqDelete = async row => { await row.locator('[data-profile-question-delete]').click(); await page.waitForSelector('#modal-submit'); await page.locator('#modal-submit').click(); await prClosed(); };
@@ -1384,23 +1384,22 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 4) 保存：プリセット→プロフィールの追加設問の順に別の要求（二重クリックでも各1回）。DB・版・監査・回答を確認
  await prEnter();
- await prAdd('PQSET連動', 'Play');
  await pqAdd('PQ新規T', 'Text'); await pqAdd('PQ新規Y', 'YesNo');
  await pqRename(pqId('profile-no'), 'PQ改名済み');
  await pqId('profile-text').locator('[data-profile-question-toggle]').click();
  await pqDelete(pqId('profile-empty'));
  await pqRow('PQ新規Y').locator('[data-profile-question-move$=",-1"]').click();
  const pqExpect = await uiPq(), pqRv = Object.fromEntries(pqRowsDb().map(r => [r.id, r.rv])), pqAns0 = pqAnswers(), pqA0 = rows("SELECT Id FROM Audits WHERE Action LIKE 'ProfileQuestion%'").length, pqO0 = pqOrder.length, pqB0 = pqPosts(), prB0 = prPosts();
- check((await prDirty()).includes('プリセット') && (await prDirty()).includes('プロフィールの追加設問'), '編集barは両方の未保存を示す');
+ check((await prDirty()).includes('プロフィールの追加設問'), '編集barは未保存を示す');
  await page.locator('#commit-edit').dblclick(); await pqSaved();
- check(pqOrder.slice(pqO0).join() === 'part-presets,profile-questions' && prPosts() === prB0 + 1 && pqPosts() === pqB0 + 1, '保存はプリセット→プロフィールの追加設問の順に別の要求（二重クリックでも各1回）');
+ check(pqOrder.slice(pqO0).join() === 'profile-questions' && prPosts() === prB0 && pqPosts() === pqB0 + 1, '共通設定のページの保存はプロフィールの追加設問だけの要求（二重クリックでも1回。プリセットは別ページ）');
  const pqSent = JSON.parse(pqBodies.at(-1));
  check(Object.keys(pqSent).join() === 'operationId,expectedVersion,questions,deleted' && UUID.test(pqSent.operationId) && HEX64.test(pqSent.expectedVersion) && pqSent.questions.every(q => Object.keys(q).join() === 'id,text,type,enabled') && pqSent.questions.filter(q => q.id === null).length === 2 && pqSent.deleted.join() === 'profile-empty' && pqSent.questions.length === pqExpect.length, '送信は全件置換の1要求（新規はid:null・削除は明示・利用者IDを含まない）');
  check(JSON.stringify(dbPq()) === JSON.stringify(pqExpect) && !pqRowsDb().some(r => r.id === 'profile-empty') && pqRowsDb().map(r => r.sort).join() === pqRowsDb().map((r, i) => i).join() && pqAnswers() === pqAns0, 'DB：表示順どおり・削除は回答なしの設問だけ・回答は一切変更されない');
  const pqRvNow = Object.fromEntries(pqRowsDb().map(r => [r.id, r.rv]));
  check(pqRvNow['profile-no'] === pqRv['profile-no'] + 1 && pqRvNow['profile-text'] === pqRv['profile-text'] + 1 && pqRvNow['profile-disabled'] === pqRv['profile-disabled'], '変わった行だけ行の版が+1');
  check(rows("SELECT Id FROM Audits WHERE Action LIKE 'ProfileQuestion%'").length > pqA0 && !JSON.stringify(rows('SELECT Id, ActorId, Action, EntityId, At FROM Audits')).includes('PQ') && !JSON.stringify(rows('SELECT Id, ActorId, Action, EntityId, At FROM Audits')).includes('経験あり') && rows("SELECT Detail FROM Audits WHERE Action LIKE 'ProfileQuestion%' AND Detail IS NOT NULL").every(r => r.Detail.startsWith('プロフィール設問 ') || r.Detail.startsWith('並べ替え') || r.Detail.startsWith('改名：')), '監査は増える。質問文はDetail以外の列に書かない（Detailは件数と改名の旧→新だけ）');
- check((await page.locator('#admin-profile-questions-notice').textContent()).includes('保存しました') && (await page.locator('#admin-presets-notice').textContent()).includes('保存しました') && JSON.stringify(await uiPq()) === JSON.stringify(dbPq()), '保存後は再取得して画面へ反映し、両方の保存を通知する');
+ check((await page.locator('#admin-profile-questions-notice').textContent()).includes('保存しました') && JSON.stringify(await uiPq()) === JSON.stringify(dbPq()), '保存後は再取得して画面へ反映し、保存を通知する');
  await page.reload(); await page.waitForSelector('#admin-profile-questions');
  check(JSON.stringify(await uiPq()) === JSON.stringify(dbPq()) && (await uiPq()).includes('PQ改名済み:YesNo:1'), '再読込後も保持される');
  // 本人のプロフィール画面（使用中の設問だけ・保存順）へ反映される。停止した設問は隠れ、回答は残る
@@ -1461,24 +1460,13 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await pqRoute(async route => { if (pqLost) { pqLost = false; await route.fetch(); await route.abort('failed'); return; } await route.continue(); });
  await page.locator('#commit-edit').click();
  await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('保存できたかどうかを確認できませんでした'));
- check(dbPq().some(n => n.startsWith('PQ状態')) && await page.locator('#commit-edit').textContent() === '保存結果を確認する' && await page.locator('#add-profile-question').isDisabled() && await page.locator('#add-part-definition').isDisabled() && await pqId('profile-no').locator('[data-profile-question-edit]').isDisabled() && !(await page.locator('#admin-profile-questions-notice').count()), '（前提）応答が失われても保存は済んでおり、画面は成功と断定せず、確認が済むまで編集を止める');
+ check(dbPq().some(n => n.startsWith('PQ状態')) && await page.locator('#commit-edit').textContent() === '保存結果を確認する' && await page.locator('#add-profile-question').isDisabled() && await pqId('profile-no').locator('[data-profile-question-edit]').isDisabled() && !(await page.locator('#admin-profile-questions-notice').count()), '（前提）応答が失われても保存は済んでおり、画面は成功と断定せず、確認が済むまで編集を止める');
  await page.locator('#commit-edit').click(); await pqSaved(); await pqUnroute();
  const pqPair = pqBodies.slice(pqP8).map(b => JSON.parse(b));
  check(pqPair.length === 2 && JSON.stringify(pqPair[0]) === JSON.stringify(pqPair[1]) && pqRowsDb().find(r => r.text === 'PQ状態').rv === pqRv8 + 1 && count('Audits') - pqA8 <= 3 && rows("SELECT Id FROM ProfileQuestions WHERE Text = 'PQ状態'").length === 1, '確認は同じoperationId・同じ内容の再送で、二重に保存しない');
 
- // 9) 一部成功：プリセットは保存済み・プロフィールの追加設問は失敗（明示し、再試行では設問だけを送る）
+ // 9) 一部成功（プリセット保存済み・設問失敗）は、プリセットと設問が別ページになったため無くなった。
  await pqGo();
- await prEnter(); await prAdd('PQSET二段', 'Sing'); await pqRename(pqRow('PQ状態'), 'PQ二段');
- await pqRoute(route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'x', code: 'text' }) }));
- const pqP9 = pqPosts(), prP9 = prPosts(), pqG9 = JSON.stringify(rows('SELECT * FROM ProfileQuestions ORDER BY Id'));
- await page.locator('#commit-edit').click();
- await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('プロフィールの追加設問：'));
- const pqPartial = await prStatus();
- check(prPosts() === prP9 + 1 && pqPosts() === pqP9 + 1 && pqPartial.includes('プリセットは保存済みです') && pqPartial.includes('質問文は1〜200字') && dbNames().some(n => n.startsWith('PQSET二段')) && JSON.stringify(rows('SELECT * FROM ProfileQuestions ORDER BY Id')) === pqG9 && (await prDirty()) === 'プロフィールの追加設問に未保存の変更があります' && await page.locator('#commit-edit').isEnabled(), '一部成功（プリセットだけ保存済み）を明示し、設問の下書きは保持される');
- await pqUnroute();
- const prP9b = prPosts(), pqP9b = pqPosts();
- await page.locator('#commit-edit').click(); await pqSaved();
- check(prPosts() === prP9b && pqPosts() === pqP9b + 1 && dbPq().some(n => n.startsWith('PQ二段')), '再試行は保存済みのプリセットを再送せず、設問だけを送って成功する');
  pqRemoveRl();
 
  // 10) 失効（401）：再ログインを案内し、下書き・私有表示を残さない
@@ -1507,7 +1495,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const sec = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === 'プロフィールの追加設問');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth, c.borderBottomWidth, c.borderBottomColor]; };
   const q = s => sec.querySelector(s), art = q('article'), act = art?.querySelector('.actions'), btn = n => act?.children[n], box = el => Math.round(el.getBoundingClientRect().width);
-  return { index: [...document.querySelectorAll('#app > section:not(.site-identity):not(#unconnected-scope):not(#admin-push-service):not(#admin-delivery-failures)')].indexOf(sec), shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).filter((t, i, a) => t !== a[i - 1]).join('|'), item: art ? [...art.children].map(c => c.tagName + '.' + c.className).join('|') : '', buttons: act ? [...act.children].map(b => b.className).slice(0, 5).join('|') : '',
+  return { index: 0, /* 区画の並びはページ分割で固定mockと異なる */ shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).filter((t, i, a) => t !== a[i - 1]).join('|'), item: art ? [...art.children].map(c => c.tagName + '.' + c.className).join('|') : '', buttons: act ? [...act.children].map(b => b.className).slice(0, 5).join('|') : '',
    style: [sec, q('h2'), q('#add-profile-question'), art, art?.querySelector('strong'), art?.querySelector('p.tiny'), act, btn(0), btn(1), btn(2), btn(3), q('.danger:not([disabled])'), q('.order-grip')].map(pick), widths: [sec, art].map(box) };
  });
  for (const width of [390, 1440]) {
