@@ -16,6 +16,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   check(await page.locator('#header-drawer .menu-l1 a, #header-drawer a.menu-l1').count()===0,'第1階層はリンクにしない');
   check((await l2()).includes('パスキー')&&(await l2()).includes('通知設定')&&(await l2()).includes('招待管理')&&((await l2()).includes('ユーザー管理')===admin),'第2階層はリンク '+admin);
   check(await page.locator('#header-drawer').isHidden()&&await page.locator('#layout-toggle').isHidden(),'モバイル幅の既定はハンバーガー閉・切替ボタンなし');
+  check((await l2()).includes('ダークモード')&&(await l2()).includes('テーマ設定')&&await page.locator('#header-drawer a.menu-l2[data-target="#appearance-theme"]').getAttribute('href')==='#/appearance','表示設定の第2階層は2項目（ダークモード・テーマ設定）');
   await page.locator('#menu').click();check(await page.locator('#header-drawer').isVisible()&&await page.locator('#menu').getAttribute('aria-expanded')==='true','ハンバーガーで開く');
   await page.keyboard.press('Escape');check(await page.locator('#header-drawer').isHidden()&&await page.evaluate(()=>document.activeElement.id==='menu'),'Escapeで閉じてボタンへフォーカスを戻す');
   await page.locator('#menu').click();await page.locator('#header-drawer a[href="#/"]').first().click();check(await page.locator('#header-drawer').isHidden(),'同じURLの項目でも閉じる');
