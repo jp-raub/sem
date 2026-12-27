@@ -39,6 +39,17 @@ WAIT_RETRIES = 3
 # docker pull の時間上限。NASの回線では15分を超えた実績があるため30分にする（sem-cd.service の TimeoutStartSec は45分）。
 PULL_TIMEOUT_SECONDS = 1800
 WAIT_RETRY_SECONDS = 30
+# GitHubへの確認の間隔（2026-12-27 りょうすけさんの方針）。定期は1時間に1回、通常の更新は通知（sem-cd-wake）がきっかけ。
+# タイマーは5分おきに起動するが、GitHubを読むのは「1時間たった」「通知が届いた」「通知後の再確認の時刻になった」ときだけ。
+# マイグレーション後の自動再開など、GitHubを使わない確認はタイマーごとに行う。
+CHECK_INTERVAL_SECONDS = 3600
+# 通知を受けたのに更新できなかった（回数制限・公開待ちなど）とき、次の定期（1時間後）を待たずに再確認する間隔と期間。
+RECHECK_SECONDS = 300
+RECHECK_WINDOW_SECONDS = 3600
+WAKE_FILE = Path('/run/sem-cd-wake/notify')
+# 匿名の上限（60回/時）に達する前に止める残り回数。
+RATE_RESERVE = 3
+RETRY_MIN_REMAINING = 30
 DIGEST = re.compile(re.escape(IMAGE) + r'@sha256:[0-9a-f]{64}')
 CANDIDATE_KEYS = {'deployment_mode', 'schema', 'repository', 'commit', 'image', 'platform', 'integration_run',
                   'integration_attempt', 'publication_run', 'publication_attempt'}
@@ -190,6 +201,31 @@ def api_label(path):
     return kind if re.fullmatch(r'[a-z-]{1,20}', kind) else 'api'
 
 
+class RateLimited(CDException):
+    """GitHub APIの回数制限。until は制限が解ける時刻（epoch秒）。"""
+    def __init__(self, message, until):
+        super().__init__(message)
+        self.until = until
+
+
+def parse_time(value):
+    try:
+        return datetime.datetime.fromisoformat(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def iso_from_epoch(value):
+    return datetime.datetime.fromtimestamp(value, datetime.timezone.utc).isoformat(timespec='seconds')
+
+
+def header_int(headers, name):
+    try:
+        return int(headers.get(name)) if headers is not None and headers.get(name) is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise CDException('Unexpected HTTP redirect')
@@ -200,6 +236,16 @@ class GitHub:
         self.token = token
         self.opener = urllib.request.build_opener(NoRedirect)
         self.wait_reason = None
+        self.remaining = None   # 直近の応答の x-ratelimit-remaining
+        self.reset = None       # 同 x-ratelimit-reset（epoch秒）
+        self.memo = {}          # 1回の起動の中だけ。完了済みの実行と workflow 定義は変わらないので再読込しない。
+
+    def note_limit(self, headers):
+        remaining, reset = header_int(headers, 'x-ratelimit-remaining'), header_int(headers, 'x-ratelimit-reset')
+        if remaining is not None:
+            self.remaining = remaining
+        if reset is not None:
+            self.reset = reset
 
     def get(self, path):
         # Public repository / public GHCR require no long-lived GitHub credential.
@@ -209,13 +255,30 @@ class GitHub:
                    'X-GitHub-Api-Version': '2022-11-28'}
         if self.token:
             headers['Authorization'] = 'Bearer ' + self.token
+        if path in self.memo:
+            return self.memo[path]
+        # 残りが尽きる前に止める（403を受けてから止まるより、解ける時刻まで待つほうが確実）。
+        if self.remaining is not None and self.remaining <= RATE_RESERVE and self.reset and self.reset > time.time():
+            raise RateLimited('GitHub request failed (rate-limit-reserve) ' + api_label(path) + '; application unchanged', self.reset)
         try:
             with self.opener.open(urllib.request.Request('https://api.github.com' + path,
                                                         headers=headers), timeout=30) as response:
+                self.note_limit(response.headers)
                 data = response.read(2 * 1024 * 1024 + 1)
                 if len(data) > 2 * 1024 * 1024:
                     raise CDException('API response limit exceeded')
-                return json.loads(data)
+                value = json.loads(data)
+                if re.search(r'/actions/workflows/[^/?]+$', path) or (
+                        re.search(r'/actions/runs/[0-9]+$', path) and isinstance(value, dict) and value.get('status') == 'completed'):
+                    self.memo[path] = value
+                return value
+        except urllib.error.HTTPError as error:
+            self.note_limit(error.headers)
+            retry_after = header_int(error.headers, 'retry-after')
+            if error.code in (403, 429) and (self.remaining == 0 or retry_after is not None):
+                until = time.time() + retry_after if retry_after is not None else (self.reset or time.time() + 3600)
+                raise RateLimited('GitHub request failed (rate-limit) ' + api_label(path) + '; application unchanged', until) from None
+            raise CDException('GitHub request failed (' + reason(error) + ') ' + api_label(path) + '; application unchanged') from None
         except (urllib.error.URLError, ValueError, OSError) as error:
             raise CDException('GitHub request failed (' + reason(error) + ') ' + api_label(path) + '; application unchanged') from None
 
@@ -667,6 +730,36 @@ class Updater:
         self.source = source or GitHub()
         self.docker = docker or Docker(config, self.root)
         self.path = self.root / 'status.json'
+        self.interval = CHECK_INTERVAL_SECONDS
+        self.wake_path = WAKE_FILE
+
+    def wake_mtime(self):
+        # 通知の受信側（sem-cd-wake）が /run/sem-cd-wake/notify を書き換えた時刻。読めなければ通知なし。
+        try:
+            return os.stat(self.wake_path).st_mtime_ns
+        except OSError:
+            return None
+
+    def github_due(self, state):
+        """(確認するか, 通知が理由か)。GitHubを読むのは、通知が届いたとき・前回から1時間たったとき・
+        通知後に更新できなかった再確認の時刻になったときだけ。回数制限の間は読まない。"""
+        t = time.time()
+        until = parse_time(state.get('rate_limit_until'))
+        if until is not None and t < until:
+            return False, False
+        wake = self.wake_mtime()
+        woke = wake is not None and wake > (state.get('wake_seen') or 0)
+        last = parse_time(state.get('last_github_check'))
+        if woke or last is None or t - last >= self.interval:
+            return True, woke
+        recheck = parse_time(state.get('github_recheck_until'))
+        if recheck is not None and t < recheck and t - last >= RECHECK_SECONDS:
+            return True, False
+        return False, False
+
+    def clear_recheck(self, state):
+        if state.get('github_recheck_until') or state.get('rate_limit_until'):
+            self.save(state, touch=False, github_recheck_until=None, rate_limit_until=None)
 
     def state(self):
         value = read_json(self.path, {'paused': True, 'blocked': False, 'phase': 'not-configured'})
@@ -674,12 +767,14 @@ class Updater:
             raise CDException('Invalid local status')
         return value
 
-    def save(self, state, **changes):
+    def save(self, state, touch=True, **changes):
         stamp = now()
         new = changes.get('phase')
         if new is not None and new != state.get('phase'):
             record_phase_change(state, new, stamp)
-        state.update(changes, updated_at=stamp)
+        state.update(changes)
+        if touch:
+            state['updated_at'] = stamp
         atomic_json(self.path, state)
 
     def tick(self):
@@ -695,11 +790,22 @@ class Updater:
         if state.get('phase') in {'stopping', 'backup', 'activating', 'health', 'migrating'}:
             self.save(state, blocked=True, phase='interrupted', message='Interrupted update; inspect backup and runtime')
             return
+        due, woke = self.github_due(state)
+        if not due:
+            until = parse_time(state.get('rate_limit_until'))
+            if until is not None and time.time() < until:
+                self.note_rate_limit(state, until)
+            return
+        changes = {'last_github_check': now(), 'wake_seen': self.wake_mtime() or state.get('wake_seen') or 0}
+        if woke:
+            changes['github_recheck_until'] = iso_from_epoch(time.time() + RECHECK_WINDOW_SECONDS)
+        self.save(state, touch=False, **changes)   # 確認の記録だけでは updated_at を動かさない
         try:
             # One anonymous API request for an already deployed main. Revalidating all
             # run/release metadata every five minutes would exceed the public 60/h limit.
             if state.get('current_commit') == self.source.current_main() and state.get('current_image'):
                 self.docker.is_current({'commit': state['current_commit'], 'image': state['current_image']})
+                self.clear_recheck(state)
                 self.note_current(state)
                 return
             deployed = state.get('current_commit')
@@ -707,6 +813,9 @@ class Updater:
             # 公開の完了や統合検証の成功を、GitHub APIの古い応答（公開APIは最大60秒キャッシュされる）で見逃したまま
             # 次のタイマー（約5分後）まで待たないよう、「公開・統合の完了待ち」のときだけ短く再確認する。
             for _ in range(WAIT_RETRIES):
+                remaining = getattr(self.source, 'remaining', None)
+                if remaining is not None and remaining < RETRY_MIN_REMAINING:
+                    break   # 残りが少ないときは短い再確認をしない（次の再確認の時刻まで待つ）
                 reason_text = str(getattr(self.source, 'wait_reason', None) or '')
                 if c is not None or not reason_text.startswith(('publication still running', 'integration of')):
                     break
@@ -716,6 +825,7 @@ class Updater:
                 self.note_waiting(state)
                 return
             c = candidate(c)
+            self.clear_recheck(state)
             if state.get('current_image') == c['image']:
                 self.note_current(state, c['commit'])
                 return
@@ -724,6 +834,13 @@ class Updater:
                           candidate_image=c['image'], message='Special update requires local review; no app changes')
                 return
             self.execute(c, state)
+        except RateLimited as error:
+            # 失敗ではなく待ち。解ける時刻まで GitHub を読まず、その後は再確認の期間内に自動で再開する。
+            until = max(error.until, time.time() + 60)
+            recheck = parse_time(state.get('github_recheck_until')) or 0
+            self.save(state, rate_limit_until=iso_from_epoch(until),
+                      github_recheck_until=iso_from_epoch(max(recheck, until + RECHECK_SECONDS * 2)))
+            self.note_rate_limit(state, until)
         except Exception as error:
             # Never log subprocess output, HTTP response bodies or arbitrary exceptions.
             text = str(error) if isinstance(error, CDException) else 'Preflight failed (' + type(error).__name__ + '); private details withheld'
@@ -775,6 +892,11 @@ class Updater:
         # Make 'no deployable candidate yet' visible (and distinct from failure) without
         # rewriting the state every five minutes.
         message = 'Waiting for a verified candidate for main: ' + (getattr(self.source, 'wait_reason', None) or 'not published yet')
+        if state.get('phase') != 'waiting' or state.get('message') != message:
+            self.save(state, phase='waiting', message=message)
+
+    def note_rate_limit(self, state, until):
+        message = 'Waiting for the GitHub API rate limit to reset (next check after ' + iso_from_epoch(until) + '); application unchanged'
         if state.get('phase') != 'waiting' or state.get('message') != message:
             self.save(state, phase='waiting', message=message)
 
@@ -865,7 +987,8 @@ def load_config(path):
 
 
 STATUS_FIELDS = {'observed_running', 'observed_commit', 'paused', 'blocked', 'phase', 'updated_at', 'current_commit', 'current_image',
-                 'candidate_commit', 'candidate_image', 'message', 'in_progress', 'phase_started_at', 'phase_seconds', 'timings', 'last_update', 'last_failure'}
+                 'candidate_commit', 'candidate_image', 'message', 'in_progress', 'phase_started_at', 'phase_seconds', 'timings', 'last_update', 'last_failure',
+                 'last_github_check', 'github_recheck_until', 'rate_limit_until'}
 
 
 def update_in_progress(root):

@@ -86,6 +86,7 @@ def main():
                 return super().activate({**c,'image':image})
 
         updater=Updater(config,control,Source(),LocalImageEngine(config,control))
+        updater.interval=0; updater.wake_path=control/"no-wake"   # 合成の検査は、tickごとに確認する前提（間隔の検査は updater_checks.py）
         atomic_json(updater.path,dict(paused=False,blocked=False,phase='ready'))
         stage='update and preserve data'
         updater.tick()
