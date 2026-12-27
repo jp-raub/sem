@@ -458,10 +458,40 @@ async function body({ page, context, reference, base, check, database, errors, r
   const real = await (await context.request.get(base + '/api/ui/admin/service-restore')).json();
   check(real.state === 'disabled' && real.candidates.length === 0 && real.reservation === null, '実サーバーの状態は disabled（バックアップ先なし）');
   await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#sr-disabled');
+  await page.waitForSelector('#ssb-disabled');
+  check(/保管されません/.test(await page.locator('#ssb-disabled').textContent()) && await page.locator('#ssb-list').count() === 0, 'サービス設定の自動バックアップ：実サーバーはバックアップ先が未構成なので disabled（保管されている表示にしない）');
+  // サービス設定の自動バックアップ（設定の保存のたびに取る・7日・一覧のみ）。応答の注入
+  {
+   const SS = /\/api\/ui\/admin\/service-settings-backups$/; const ss = { plan: null, gets: 0, posts: 0 };
+   const ssHandler = r => { if (r.request().method() !== 'GET') { ss.posts++; return r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }); } ss.gets++; return r.fulfill({ status: ss.plan.status ?? 200, contentType: 'application/json', body: JSON.stringify(ss.plan.body ?? {}) }); };
+   await page.route(SS, ssHandler);
+   const openSs = async plan => { ss.plan = plan; ss.gets = 0; await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#service-settings-backup'); await page.waitForFunction(() => !document.querySelector('#ssb-loading')); };
+   const body = o => ({ state: 'ready', retentionDays: 7, truncated: false, items: [{ at: 1798419723, bytes: 4096, verified: true }, { at: 1798419000, bytes: null, verified: false }], ...o });
+   await openSs({ body: body() });
+   const box = await page.locator('#service-settings-backup').innerText();
+   check(ss.gets === 1 && await page.locator('#ssb-list tbody tr').count() === 2 && /保管中：2件/.test(box) && /7日間/.test(box) && /件数の上限はありません/.test(box) && /メールのパスワードは含まれません/.test(box), 'サービス設定の自動バックアップ：説明（7日・件数の上限なし・パスワードを含まない）と2件の一覧。GETは1回');
+   check(/確認済み/.test(await page.locator('#ssb-list tbody tr').nth(0).innerText()) && /4\.0 KB/.test(await page.locator('#ssb-list tbody tr').nth(0).innerText()) && /作成途中（使えません）/.test(await page.locator('#ssb-list tbody tr').nth(1).innerText()), '確認済みはサイズつき、未検証は「作成途中（使えません）」（成功に見せない）');
+   check(/画面から戻す機能はまだありません/.test(box) && await page.locator('#service-settings-backup button:not(#ssb-reload)').count() === 0 && await page.locator('#service-settings-backup [data-restore]').count() === 0 && ss.posts === 0, '一覧を見るだけ：戻す・消す操作は出さない（戻せると見せない）。POSTなし');
+   await page.locator('#ssb-reload').click(); await page.waitForFunction(() => document.querySelector('#ssb-reload')?.textContent === '一覧を再読み込み' && !document.querySelector('#ssb-reload').disabled);
+   check(ss.gets === 2, '再読み込みでもう1回読む');
+   await openSs({ body: body({ items: [] }) });
+   check(await page.locator('#ssb-empty').count() === 1 && /まだ保管はありません/.test(await page.locator('#ssb-empty').textContent()), '0件は「まだ保管はありません」');
+   await openSs({ body: body({ state: 'disabled' }) });
+   check(await page.locator('#ssb-disabled').count() === 1 && await page.locator('#ssb-list').count() === 0, '未構成は保管されない旨（一覧なし）');
+   await openSs({ body: body({ state: 'unavailable' }) });
+   check(await page.locator('#ssb-unavailable').count() === 1 && await page.locator('#ssb-list').count() === 0, '読めないときは運用者への確認を促す（一覧なし）');
+   await openSs({ status: 503, body: {} });
+   check(await page.locator('#ssb-retry').count() === 1 && await page.locator('#ssb-list').count() === 0 && /保管されていないという意味ではありません/.test(await page.locator('#ssb-error').textContent()), '読取失敗は再読み込みを出し、未保管とは言わない');
+   await openSs({ body: body({ items: [{ at: 'x', bytes: 1, verified: true }] }) });
+   check(await page.locator('#ssb-retry').count() === 1 && await page.locator('#ssb-list').count() === 0, '形の合わない応答は採用しない');
+   await openSs({ body: body({ items: Array.from({ length: 40 }, (_, i) => ({ at: 1798419723 - i * 60, bytes: 100, verified: true })) , truncated: true }) });
+   check(await page.locator('#ssb-list tbody tr').count() === 30 && /40件以上/.test(await page.locator('#ssb-count').textContent()) && await page.locator('#ssb-more').count() === 1, '31件目以降は「新しい順に30件まで表示」');
+   await page.unroute(SS, ssHandler);
+  }
   // 一般の利用者
   asGeneral();
   await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#app [role=alert]'); await page.waitForTimeout(300);
-  check(await page.locator('#sr-candidates,#sr-submit,#service-restore').count() === 0 && /全体管理者の権限が必要です/.test(await page.locator('#app').innerText()), '一般の利用者には復旧の操作を出さない（権限が必要と表示）');
+  check(await page.locator('#sr-candidates,#sr-submit,#service-restore,#service-settings-backup').count() === 0 && /全体管理者の権限が必要です/.test(await page.locator('#app').innerText()), '一般の利用者には復旧の操作を出さない（権限が必要と表示）');
   asGlobal();
   lap('サービス全体の復旧');
  }

@@ -2632,8 +2632,9 @@ for source in (root/'src').rglob('*.cs'):
     if '/Sem.Storage/' in path: continue
     # 改訂・状態の表に触れるのは送信器（読むだけ）・運用者コマンドの事前確認（読むだけ）・③の設定API（MailSettingsService。書込みはここだけ）。
     # FirstSetupStartup は「有効設定の有無」を数える読み取り専用SQLだけ（初回設定の③を飛ばせるかの判定）。
-    assert not _re_mail.search(r'\bMailSettingsRevisions?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Authentication/MailSettingsService.cs','/Sem.Hosting/PrivilegedSetupOperator.cs','/Sem.Hosting/EventSnapshotCatalog.cs')), source
-    assert not _re_mail.search(r'\bMailSettingsStates?\b', text) or path.endswith(('/Sem.Hosting/EventSnapshotCatalog.cs','/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs','/Sem.Authentication/MailSettingsService.cs','/Sem.Hosting/PrivilegedSetupOperator.cs','/Sem.Hosting/FirstSetupStartup.cs')), source
+    # ServiceSettingsBackup は設定の自動バックアップ（読み取り専用SQL・パスワードは値を書かず固定語 [omitted]。検査は ServiceSettingsBackupChecks）。
+    assert not _re_mail.search(r'\bMailSettingsRevisions?\b', text) or path.endswith(('/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Authentication/MailSettingsService.cs','/Sem.Hosting/PrivilegedSetupOperator.cs','/Sem.Hosting/EventSnapshotCatalog.cs','/Sem.Hosting/ServiceSettingsBackup.cs')), source
+    assert not _re_mail.search(r'\bMailSettingsStates?\b', text) or path.endswith(('/Sem.Hosting/EventSnapshotCatalog.cs','/Sem.Authentication/Mail/ConfiguredEmailSender.cs','/Sem.Hosting/HostOperator.Mail.cs','/Sem.Authentication/MailSettingsService.cs','/Sem.Hosting/PrivilegedSetupOperator.cs','/Sem.Hosting/FirstSetupStartup.cs','/Sem.Hosting/ServiceSettingsBackup.cs')), source
     assert 'not DisabledEmailSender' not in text and 'null or DisabledEmailSender)' not in text, source  # 型ではなく SemMail.IsAvailable で判定する
 
 # メール設定のWeb UI化 ③（10章③）：設定API。実認証モード（MapSemNativeAuthentication）だけ・全体管理者以外は404・候補保存／切替／巻き戻しは再認証（UV）・

@@ -166,6 +166,11 @@ public static class BackupServiceCollectionExtensions
         services.AddSingleton(new BackupRunner(product, backup, runnerOptions));
         services.AddSingleton<IBackupManualExecutor>(sp => new BackupRunnerExecutor(sp.GetRequiredService<BackupRunner>()));
         services.AddSingleton<IBackupAutoExecutor>(sp => new BackupRunnerAutoExecutor(sp.GetRequiredService<BackupRunner>()));
+        // サービス設定の自動バックアップ（設定を編集・保存したとき）。DBへの書込み文を見る口（ServiceSettingsChangeInterceptor）は Program.cs のDbContext登録が拾う。
+        services.AddSingleton<ServiceSettingsBackupTrigger>();
+        services.AddSingleton<ServiceSettingsChangeInterceptor>();
+        services.AddSingleton(sp => new ServiceSettingsBackupWriter(product, backup, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IHostedService>(sp => new ServiceSettingsBackupWorker(sp.GetRequiredService<ServiceSettingsBackupTrigger>(), sp.GetRequiredService<ServiceSettingsBackupWriter>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHostedService>(sp => new BackupWorker(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<TimeProvider>(), backup, sp.GetRequiredService<IBackupAutoExecutor>(), workerOptions));
         return services;
     }

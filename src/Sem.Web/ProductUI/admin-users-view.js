@@ -1361,7 +1361,7 @@ window.SemGlobalAuditView=(()=>{
 // 画面からできるのは「復旧の予約」まで。実際の復元は予約のあとのアプリの再起動時に行われる（画面は結果を示すだけで、復旧を成功と偽らない）。
 // 表示は textContent だけで組み立てる。バックアップ名・パスキーの応答は画面・URL・端末ストレージに保存しない（入力欄とクロージャのメモリだけ）。
 window.SemServiceRestoreView=(()=>{
- const ROUTE='#/admin/backups',API='/api/ui/admin/service-restore';
+ const ROUTE='#/admin/backups',API='/api/ui/admin/service-restore',SS_API='/api/ui/admin/service-settings-backups';
  const KIND={auto:'自動',manual:'手動','pre-restore':'復旧前の退避','pre-migrate':'migration適用前'};
  const MIGRATION={match:'復旧できます',mismatch:'今のイメージでは戻せません（版が異なる）',unreadable:'内容を確認できません'};
  const LAST={ok:['復旧しました。','ok'],partial:['復旧しました。ただし作業用の後片付けが未完です。運用者の確認が必要です。','warn'],'rolled-back':['復旧に失敗したため、元の状態へ戻しました。','warn'],
@@ -1369,7 +1369,7 @@ window.SemServiceRestoreView=(()=>{
   expired:['予約の期限が切れたため、復旧は行われていません。','warn'],invalid:['予約を確認できなかったため、復旧は行われていません。','warn'],changed:['予約のあとにコピーが書き換わったため、復旧は行われていません。','warn'],
   requested:['復旧を予約しました。まだ適用されていません。','warn'],cancelled:['復旧の予約を取り消しました。復旧は行われていません。','warn']};
  const REAUTH_FAIL='パスキーの再認証を確認できませんでした。予約していません。もう一度お試しください。';
- let gen=0,ctl=null,timer=0,tick=0;
+ let gen=0,ctl=null,sctl=null,timer=0,tick=0;
  const route=hash=>hash===ROUTE;
  const el=(tag,attrs,text)=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{}))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};
  const keys=(v,list)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join()===list.split(',').sort().join();
@@ -1391,7 +1391,7 @@ window.SemServiceRestoreView=(()=>{
   return{status:r.status,json};
  }
  const codeOf=r=>r.json&&typeof r.json.code==='string'&&/^[a-z-]{1,40}$/.test(r.json.code)?r.json.code:'';
- function reset(){gen++;ctl?.abort();ctl=null;clearInterval(timer);timer=0;clearInterval(tick);tick=0;}
+ function reset(){gen++;ctl?.abort();ctl=null;sctl?.abort();sctl=null;clearInterval(timer);timer=0;clearInterval(tick);tick=0;}
  function render(app,options){
   reset();const g=gen,c=ctl=new AbortController();
   app.replaceChildren();
@@ -1511,7 +1511,42 @@ window.SemServiceRestoreView=(()=>{
     if(left<=0){clearInterval(timer);setNotice('error','再起動を確認できませんでした。復旧が適用されたかどうかは、ログイン後にこのページで確認してください。再起動されない構成のときは、サーバーの運用者が起動する必要があります（予約は15分で失効します）。');}
    },3000);
   }
-  void c;paintNotice();load();
+  // サービス設定の自動バックアップ（設定を保存するたびに取る。作成から7日。docs/ui/SERVICE-SETTINGS-BACKUP-CONNECTION.ja.md）。一覧を見るだけで、ここから戻す・消す操作は無い。
+  const ssBox=el('section',{class:'panel',id:'service-settings-backup'});manual.after(ssBox);
+  let ss=null,ssBusy=false;
+  const ssValid=v=>keys(v,'items,retentionDays,state,truncated')&&['disabled','unavailable','ready'].includes(v.state)&&int(v.retentionDays,1,365)&&typeof v.truncated==='boolean'&&Array.isArray(v.items)&&v.items.length<=200&&v.items.every(i=>keys(i,'at,bytes,verified')&&int(i.at,0,4102444800)&&typeof i.verified==='boolean'&&(i.bytes===null||int(i.bytes,0,1<<30)));
+  const ssSize=n=>n===null?'—':n<1024?n+' バイト':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
+  function ssPaint(){
+   ssBox.replaceChildren(el('h2',{},'サービス設定の自動バックアップ'));
+   ssBox.append(el('p',{class:'tiny muted'},'サービス管理の各項目（共通設定・イベントプリセット設定・通知設定・メール文面・メール送信設定・バックアップの実行時刻など）を保存するたびに、設定の情報だけを自動で保管します。続けて保存したときは1件にまとまります。保管は作成から7日間で、件数の上限はありません。イベント・参加者・アカウントのデータと、メールのパスワードは含まれません。'),
+    el('p',{class:'tiny muted',id:'ssb-note'},'この保管は確認用です。画面から戻す機能はまだありません。下の「復旧・ロールバック（サービス全体）」とは別のものです。'));
+   if(ss===null){ssBox.append(el('p',{class:'tiny muted',role:'status',id:'ssb-loading'},'読み込んでいます。'));return;}
+   if(ss==='error'){const p=el('p',{class:'tiny error',role:'alert',id:'ssb-error'},'保管の一覧を読み込めませんでした（保管されていないという意味ではありません）。');const b=el('button',{type:'button',id:'ssb-retry',class:'compact'},'再読み込み');b.onclick=ssLoad;p.append(' ',b);ssBox.append(p);return;}
+   if(ss.state==='disabled'){ssBox.append(el('p',{class:'tiny muted',id:'ssb-disabled'},'バックアップ先が設定されていないため、保管されません。'));return;}
+   if(ss.state==='unavailable'){ssBox.append(el('p',{class:'tiny error',role:'alert',id:'ssb-unavailable'},'バックアップ先を読み込めません。サーバーの運用者に確認してください。'));return;}
+   if(!ss.items.length)ssBox.append(el('p',{class:'tiny muted',id:'ssb-empty'},'まだ保管はありません。サービス管理の設定を保存すると作られます。'));
+   else{
+    const shown=ss.items.slice(0,30);
+    ssBox.append(el('p',{class:'tiny',id:'ssb-count'},'保管中：'+ss.items.length+'件'+(ss.truncated?'以上':'')+'（最新：'+jst(ss.items[0].at)+'）'));
+    const wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'サービス設定の保管の一覧。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'ssb-list'}),hr=el('tr');
+    for(const h of['作成時刻','状態','サイズ'])hr.append(el('th',{},h));table.append(el('thead').appendChild(hr).parentNode);
+    const body=el('tbody');for(const i of shown){const tr=el('tr',{'data-verified':String(i.verified)});tr.append(el('td',{},jst(i.at)),el('td',{},i.verified?'確認済み':'作成途中（使えません）'),el('td',{},ssSize(i.bytes)));body.append(tr);}
+    table.append(body);wrap.append(table);ssBox.append(wrap);
+    if(ss.items.length>shown.length||ss.truncated)ssBox.append(el('p',{class:'tiny muted',id:'ssb-more'},'新しい順に'+shown.length+'件まで表示しています。'));
+   }
+   const b=el('button',{type:'button',id:'ssb-reload',class:'compact'},ssBusy?'読み込んでいます':'一覧を再読み込み');b.disabled=ssBusy;b.onclick=ssLoad;ssBox.append(b);
+  }
+  async function ssLoad(){
+   if(ssBusy)return;ssBusy=true;if(ss&&ss!=='error')ssPaint();else{ss=null;ssPaint();}
+   const sc=sctl=new AbortController();
+   try{
+    const r=await call(SS_API,undefined,sc.signal);if(g!==gen||sc!==sctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    ss=r.status===200&&ssValid(r.json)?r.json:'error';
+   }catch(e){if(g!==gen||sc!==sctl||e.name==='AbortError')return;ss='error';}
+   ssBusy=false;ssPaint();
+  }
+  void c;paintNotice();load();ssPaint();ssLoad();
  }
  return Object.freeze({route,render,reset});
 })();
