@@ -36,6 +36,7 @@ public sealed partial class NotificationWorker
             await PurgeEventMailAsync(db, now - days * 86400L, ct); // 開催・準備・開始のメール（T64-2）。PurgeAsync の戻り値は変えない
             await PurgeRollbackMailAsync(db, now - days * 86400L, ct); // ロールバック後の知らせのメール（T57 PR⑤）
             await PurgeManualMailAsync(db, now - days * 86400L, ct); // 任意通知のメール（T58 PR-3）
+            await PurgeAdminNoticeAsync(db, now - days * 86400L, ct); // 管理者向け通知のメール・Push
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { /* 次の実行でやり直す。例外の内容（SQL・値）は記録しない。 */ }
@@ -79,5 +80,12 @@ public sealed partial class NotificationWorker
     {
         var pick = ManualMails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.RecipientId).Select(d => d.RecipientId).Take(RetentionBatch);
         return await ManualMails(db).Where(d => pick.Contains(d.RecipientId)).ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>管理者向け通知の配信記録（<c>AdminNotificationDeliveries</c>）の完了状態（Sent／Cancelled／Failed）かつ <c>Expires &lt;= cutoff</c> の行を、500件まで削除する。戻り値は削除件数。末端の表なので外部キー違反は起きない。</summary>
+    internal static async Task<int> PurgeAdminNoticeAsync(ApplicationDbContext db, long cutoff, CancellationToken ct)
+    {
+        var pick = AdminNotices(db).Where(d => MailDoneStates.Contains(d.Status) && d.Expires <= cutoff).OrderBy(d => d.MessageId).ThenBy(d => d.Channel).Select(d => d.MessageId + "|" + d.Channel).Take(RetentionBatch);
+        return await AdminNotices(db).Where(d => pick.Contains(d.MessageId + "|" + d.Channel)).ExecuteDeleteAsync(ct);
     }
 }

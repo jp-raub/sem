@@ -318,10 +318,12 @@
         "PasskeyAddition",
         "AccountDeletionRequest",
         "DeletedAccount",
-        "AccountRecoveryRequest"
+        "AccountRecoveryRequest",
+        "AdminNotificationPreference",
+        "AdminNotificationDelivery"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "0ddf92f2717095d999eb53351ca846f718d46ea7bfed31992bdcea47116e77b9"
+      "outputSha256": "1f4f7d2ea26ef749161960cf3a16a21741bff01d29a4b930b9c036d2c3b46cbf"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -350,7 +352,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "258868dc5586d780555fe97725a0003e85b55286f3e71807e49273663a20ffb4"
+      "sha256": "385e26af97cef8c30320b5c1eb0946452b530d6bcfc75b1b2468b3eb129b107d"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -855,7 +857,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "098d1a9d296fb11d268291d93b37fc243339f7cf67ac4045f966dc88fd28dc1e"
+      "sha256": "85edfcb8720cdbacf1bc36b66b2cd12c0b788985d85463ce4afce0a2c701436d"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -991,6 +993,16 @@
       "path": "Data/Migrations/20261227155929_AddAccountRecovery.Designer.cs",
       "source": "Data/Migrations/20261227155929_AddAccountRecovery.Designer.cs",
       "sha256": "00c9fe851f70f7617206e5faf92f7495e8c3dfc0b7178a50d327ef59c144cf35"
+    },
+    {
+      "path": "Data/Migrations/20261227162038_AddAdminNotifications.cs",
+      "source": "Data/Migrations/20261227162038_AddAdminNotifications.cs",
+      "sha256": "2f894f9e6d61d9b0f85727fbed0129bc6edc860241fb1364c6346f5162fa5cc9"
+    },
+    {
+      "path": "Data/Migrations/20261227162038_AddAdminNotifications.Designer.cs",
+      "source": "Data/Migrations/20261227162038_AddAdminNotifications.Designer.cs",
+      "sha256": "2bc29544b7dddb8d2cdd1669d513a2c3bb516f52eeee5d2fcce436fe12bbaa4c"
     }
   ],
   "migrationIds": [
@@ -1055,7 +1067,8 @@
     "20261222011617_AddUserLastLogin",
     "20261227131318_AddAccountDeletion",
     "20261227152421_AddEventPresetSections",
-    "20261227155929_AddAccountRecovery"
+    "20261227155929_AddAccountRecovery",
+    "20261227162038_AddAdminNotifications"
   ],
   "postBaselineChanges": [
     {
@@ -1299,6 +1312,19 @@
       "reason": "削除済みアカウントの復旧（新しいアカウントへの履歴の引き継ぎ）の申請を記録するための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
       "added": [
         "表 AccountRecoveryRequests（復旧の申請。復旧先の利用者・削除済みの利用者ごとに確認待ちは1件まで〔部分一意索引〕。判断後は説明を空へ消去。FK AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261227162038_AddAdminNotifications",
+      "reason": "管理者が、通知の種類ごと（招待リンクの依頼・アカウント削除の申請など）にメール・Pushでの受け取りを選べるようにし、選ばれた経路へ送るための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 AdminNotificationPreferences（管理者ごと・通知の種類ごとのメール／Pushの選択。行が無い種類は既定。FK AspNetUsers へ Restrict）",
+        "表 AdminNotificationDeliveries（通知1件×経路1行の配信記録。件名・本文・宛先・端末は持たない。FK AspNetUsers へ Restrict）"
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
