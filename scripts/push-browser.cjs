@@ -297,6 +297,8 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
   // ---- 準備：このブラウザーを有効化し、別の端末を足す（有効・ログイン終了）----
   await enterScreen13(); await page.click('#enable-push'); await waitBinding('登録済み');
+  // 「登録済み」の表示は、有効化の直後の端末一覧の読み込み（GET）より先に出る。その読み込みが終わる（自分の1件が一覧に出る）まで待たないと、次の「1回だけ読む」の数え始めに食い込んで2回と数える（CIで過去2回失敗）。
+  await waitItems(1);
   const curId = rows()[0].Id, o1 = other(), o2 = other('synthetic-stale-stamp');
   let g = listCalls(); m = sim.log.length; await enterScreen13(); await waitItems(3);
   check(listCalls() - g === 1, '画面に入った時に端末一覧を1回だけ読む（GET /api/ui/push/devices）');
