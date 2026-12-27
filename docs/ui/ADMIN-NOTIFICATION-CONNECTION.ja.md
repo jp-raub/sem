@@ -6,7 +6,7 @@
 
 - **受信箱**：設定に関わらず全管理者へ常に届く（従来どおり。固定文）。
 - **既定**：メールなし・プッシュあり（端末を登録している管理者にだけ届く）。行がない＝既定。
-- **種類**：`AdminNotificationKinds.All`（招待リンクの依頼 `InvitationRequested`・アカウント削除の申請 `account-deletion-request`）。
+- **種類**：`AdminNotificationKinds.All`（招待リンクの依頼 `InvitationRequested`・アカウント削除の申請 `account-deletion-request`・アカウント復旧の申請 `account-recovery-request`）。
 - **メール**：本人の確認済みアドレスへ、固定の件名・本文のみ（依頼者の理由・メール・人数は含めない）。文面は既存の「メール文面」で編集できる（種類 `admin.notice`、差し込みは `notice_title`・`notice_body`）。期限は24時間。
 - **プッシュ**：端末ごとに送る（最大10台、期限10分、本文は固定の一文）。購読が失効した端末（404・410）は削除して監査を残す。サービスのPush配信が無効（VAPIDなし）のときは行を作らず、画面にも「届かない」と示す。
 - **受付と送信**：発生元の業務操作と**同じトランザクション**で配信行（`AdminNotificationDeliveries`）を作る。送信直前に、期限・受信箱の通知・宛先が現在も有効な管理者か・**本人が送信時点でもその経路を有効にしているか**・（メール）アドレス・（Push）有効な端末を再確認し、満たさなければ送らない（`Cancelled`）。メール未設定は試行を消費せず後で再試行し、成功にしない。
@@ -24,7 +24,7 @@
 
 表の追加だけ（`AdminNotificationPreferences`・`AdminNotificationDeliveries`）。既存の表・行は変えない。アカウント削除では本人の2表の行を消す。バックアップの復元では送信待ちを `Cancelled` にする。**公開版への適用は「マイグレーション適用」が必要**（未実施）。
 
-## 種類を足すには（アカウント復旧など）
+## 種類を足すには
 
 1. `AdminNotificationKinds.All` に `(kind, 表示名, 説明)` を足す（`Sem.Web/Runtime/AdminNotifications.cs`）。
 2. 受信箱の通知を作る `InboxNotifications.AddAsync(...)` の直後に、同じトランザクションで `AdminNotificationPlanner.AdmitAsync(db, kind, businessId, admins, now, ct)` を呼ぶ。

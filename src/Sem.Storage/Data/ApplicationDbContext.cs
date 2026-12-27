@@ -37,6 +37,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
+    public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
     public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
     public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
@@ -56,6 +57,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventPhase> Phases => Set<EventPhase>();
     public DbSet<PartPresetState> PartPresetStates => Set<PartPresetState>();
     public DbSet<PartPreset> PartPresets => Set<PartPreset>();
+    public DbSet<EventPresetSection> EventPresetSections => Set<EventPresetSection>();
     public DbSet<EventPartDefinition> EventPartDefinitions => Set<EventPartDefinition>();
     public DbSet<EventParticipantQr> EventParticipantQrs => Set<EventParticipantQr>();
     public DbSet<EventQrRead> EventQrReads => Set<EventQrRead>();
@@ -622,6 +624,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_PartPresets_Name", "length(\"Name\") BETWEEN 1 AND 40");
         });
         b.Entity<PartPreset>().HasIndex(x=>x.NormalizedName).IsUnique().HasFilter("\"DeletedAt\" IS NULL");
+        b.Entity<EventPresetSection>().HasKey(x=>x.Section);
+        b.Entity<EventPresetSection>().Property(x=>x.Section).HasMaxLength(16);
+        b.Entity<EventPresetSection>().Property(x=>x.RowVersion).IsConcurrencyToken();
+        b.Entity<EventPresetSection>().ToTable("EventPresetSections",t=>{
+            t.HasCheckConstraint("CK_EventPresetSections_Section","\"Section\" IN ('Phase','Timetable','Question')");
+            t.HasCheckConstraint("CK_EventPresetSections_Body","json_valid(\"Body\") AND length(\"Body\") <= 65536");
+            t.HasCheckConstraint("CK_EventPresetSections_Version","\"RowVersion\" >= 1");
+        });
         b.Entity<EventPartDefinition>().ToTable("EventPartDefinitions", t => {
             t.HasCheckConstraint("CK_EventPartDefinitions_Category", "\"Category\" IN ('Sing','Play')");
             t.HasCheckConstraint("CK_EventPartDefinitions_Name", "length(\"Name\") BETWEEN 1 AND 40");
@@ -837,6 +847,27 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_DeletedAccount_Recovery", "(\"RecoveredAt\" IS NULL AND \"RecoveredToUserId\" IS NULL) OR (\"RecoveredAt\">0 AND \"RecoveredToUserId\" IS NOT NULL)");
             t.HasCheckConstraint("CK_DeletedAccount_At", "\"DeletedAt\">0");
         });
+
+        b.Entity<AccountRecoveryRequest>().HasKey(x => x.Id);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.Id).HasMaxLength(36);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.DeletedUserId).HasMaxLength(450);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.DecidedBy).HasMaxLength(450);
+        b.Entity<AccountRecoveryRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountRecoveryRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.DeletedUserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountRecoveryRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.DecidedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountRecoveryRequest>().HasIndex(x => x.UserId).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<AccountRecoveryRequest>().HasIndex(x => x.DeletedUserId).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<AccountRecoveryRequest>().HasIndex(x => new { x.Status, x.CreatedAt });
+        b.Entity<AccountRecoveryRequest>().ToTable("AccountRecoveryRequests", t =>
+        {
+            t.HasCheckConstraint("CK_AccountRecoveryRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+            t.HasCheckConstraint("CK_AccountRecoveryRequest_Decision",
+                "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Explanation\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Explanation\"='')");
+            t.HasCheckConstraint("CK_AccountRecoveryRequest_At", "\"CreatedAt\">0 AND \"UserId\"<>\"DeletedUserId\"");
+        });
+
         // 管理者向け通知の受け取り方法の設定と配信記録。利用者の行は残す（Restrict）。受信箱のメッセージには外部キーを張らない（保持期間の削除と独立）。
         b.Entity<AdminNotificationPreference>().HasKey(x => new { x.UserId, x.Kind });
         b.Entity<AdminNotificationPreference>().Property(x => x.UserId).HasMaxLength(450);

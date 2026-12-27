@@ -75,6 +75,23 @@ public sealed class DeletedAccount
     public string? RecoveredToUserId { get; set; }
 }
 
+/// <summary>
+/// 削除済みアカウントの復旧（履歴の引き継ぎ）の申請。<c>UserId</c> は復旧先の新しいアカウント、<c>DeletedUserId</c> は復旧キーで特定した削除済みアカウント。
+/// <c>Explanation</c> は本人の説明（3〜500字）で、判断すると空文字へ消去する。キー本体は保存しない。
+/// <c>Status</c>：Pending／Approved／Rejected／Cancelled。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class AccountRecoveryRequest
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string UserId { get; set; } = "";
+    public string DeletedUserId { get; set; } = "";
+    public string Explanation { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public long CreatedAt { get; set; }
+    public long? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+}
+
 // 管理者向け通知（承認の依頼など）の受け取り方法の設定と、メール・Pushの配信記録。
 /// <summary>
 /// 管理者が、通知の種類（<c>Kind</c>＝受信箱の通知種別。例 <c>InvitationRequested</c>）ごとに選ぶ受け取り方法。行が無い種類は既定（メール＝受け取らない・Push＝受け取る）。

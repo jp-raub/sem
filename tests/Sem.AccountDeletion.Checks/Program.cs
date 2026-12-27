@@ -50,6 +50,7 @@ var kept=new (string Table,string Column)[]
      ("BackupSchedules", "UpdatedBy"), ("MailSettingsRevisions", "CreatedBy"), ("MailSettingsRevisions", "VerifiedBy"), ("MailSettingsState", "ChangedBy"),
      ("MailTemplates", "UpdatedBy"), ("MailTemplateSettings", "UpdatedBy"),
      ("AccountDeletionRequests", "UserId"), ("AccountDeletionRequests", "DecidedBy"), ("DeletedAccounts", "UserId"), ("DeletedAccounts", "RecoveredToUserId"),
+     ("AccountRecoveryRequests", "UserId"), ("AccountRecoveryRequests", "DeletedUserId"), ("AccountRecoveryRequests", "DecidedBy"),
  };
  var classified=AccountDeletionService.Erased.Concat(kept).Select(x=>x.Table+"."+x.Column).ToHashSet();
  var fks=new List<string>();
@@ -132,6 +133,74 @@ var kept=new (string Table,string Column)[]
  Check(await db.Messages.AnyAsync(m=>m.UserId=="other"&&m.Title.Contains("承認されませんでした")),"却下は本人の受信箱へ通知");
  Check(await db.AccountDeletionRequests.AnyAsync(r=>r.Id==id2&&r.Status=="Rejected"&&r.Reason==""),"却下後は理由を消去");
  Check(sender.Sent.Count==1,"却下ではメールを送らない");
+ // ======== アカウント復旧（履歴の引き継ぎ） ========
+ var rec=new AccountRecoveryService(db,clock);
+ var staysKept=new[]{"PasskeyRecoveryOperations.UserId","PasskeyRecoveryOperations.AdminId","PasskeyRecoveryAdminChallenges.AdminId","PasskeyRecoveryAudits.AdminId","PasskeyRecoveryAudits.TargetUserId",
+  "BackupSchedules.UpdatedBy","MailSettingsRevisions.CreatedBy","MailSettingsRevisions.VerifiedBy","MailSettingsState.ChangedBy","MailTemplates.UpdatedBy","MailTemplateSettings.UpdatedBy",
+  "AccountDeletionRequests.UserId","AccountDeletionRequests.DecidedBy","DeletedAccounts.UserId","DeletedAccounts.RecoveredToUserId",
+  "AccountRecoveryRequests.UserId","AccountRecoveryRequests.DeletedUserId","AccountRecoveryRequests.DecidedBy"};
+ var keptKeys=kept.Select(x=>x.Table+"."+x.Column).ToHashSet();
+ var reassigned=AccountRecoveryService.Reassigned.Select(x=>x.Table+"."+x.Column).ToHashSet();
+ Check(reassigned.IsSubsetOf(keptKeys),"付け替える列はすべて「残す列」の一覧にある");
+ Check(keptKeys.Except(reassigned).All(staysKept.Contains)&&staysKept.All(keptKeys.Contains),"残す列は、付け替える列か、付け替えない列（管理・復旧・認証の操作記録）のどちらか");
+ Check(fks.Contains("AccountRecoveryRequests.UserId")&&fks.Contains("AccountRecoveryRequests.DeletedUserId")&&fks.Contains("AccountRecoveryRequests.DecidedBy"),"復旧申請のFK列が存在する");
+ void Joined(string uid,long at)=>db.Audits.Add(new Audit{Id="join-"+uid,ActorId=uid,Action="JoinCompleted",EntityId="invitation:x",At=at});
+ var day=86400L;
+ Make("new1","新しい人");Make("late","遅い人");Make("part","参加済み");Make("nojoin","登録記録なし");Make("new3","新3");
+ Joined("new1",now-day);Joined("late",now-8*day);Joined("part",now-day);Joined("new3",now-day);
+ db.EventParticipantStates.Add(new EventParticipantState{EventId="e1",UserId="part"});
+ await db.SaveChangesAsync();
+ Check((await rec.GetStateAsync(S("new1"),default)).Value is{State:"none",CanRequest:true,Deadline:not null},"登録から1週間以内・参加登録前は申請できる（期限つき）");
+ Check((await rec.GetStateAsync(S("late"),default)).Value is{CanRequest:false,Blocked:not null},"登録から1週間を過ぎると申請できない");
+ Check((await rec.GetStateAsync(S("part"),default)).Value is{CanRequest:false,Blocked:not null},"参加登録があると申請できない");
+ Check((await rec.GetStateAsync(S("nojoin"),default)).Value is{CanRequest:false,Blocked:not null},"登録の完了を確認できないと申請できない");
+ Check((await rec.GetStateAsync(S("target"),default)).Status==AccountDeletionStatus.Unauthorized,"削除済みのアカウントは復旧を申請できない");
+ Check((await rec.RequestAsync(S("late"),keyText,"説明です",default)).Status==AccountDeletionStatus.Forbidden&&(await rec.RequestAsync(S("part"),keyText,"説明です",default)).Status==AccountDeletionStatus.Forbidden&&(await rec.RequestAsync(S("nojoin"),keyText,"説明です",default)).Status==AccountDeletionStatus.Forbidden,"条件を満たさないアカウントの申請は拒否");
+ Check((await rec.RequestAsync(S("new1"),"ふぞろい","説明です",default)).Status==AccountDeletionStatus.Invalid,"キーの形式が違うと拒否");
+ Check((await rec.RequestAsync(S("new1"),keyText,"短",default)).Status==AccountDeletionStatus.Invalid,"説明が短いと拒否");
+ Check((await rec.RequestAsync(S("new1"),AccountDeletionService.NewKey(),"説明です",default)).Status==AccountDeletionStatus.NotFound,"存在しないキーは見つからない");
+ var rr=await rec.RequestAsync(S("new1"),keyText.ToLowerInvariant().Replace("-"," "),"前のアカウントを削除したが、履歴を戻したい",default);
+ Check(rr.Status==AccountDeletionStatus.Ok&&rr.Value!.State=="pending","キーの大文字小文字・区切りを問わず申請できる");
+ Check((await rec.RequestAsync(S("new1"),keyText,"もう一度",default)).Status==AccountDeletionStatus.Conflict,"確認待ちは1件まで");
+ Check((await rec.RequestAsync(S("new3"),keyText,"説明です",default)).Status==AccountDeletionStatus.NotFound,"同じキーで確認待ちがある間は他の申請を受けない（キーの存在を教えない）");
+ Check(await db.Audits.AnyAsync(a=>a.Action==AccountRecoveryService.RequestedAction&&a.ActorId=="new1")&&!(await db.Audits.Select(a=>a.Detail).ToListAsync()).Any(d=>d is not null&&(d.Contains("履歴を戻したい")||d.Contains(keyText))),"申請は監査に残り、説明・キーは書かない");
+ Check(await db.Messages.CountAsync(m=>m.Title.Contains("アカウント復旧の申請"))==3,"全体管理者へ通知");
+ Check((await rec.ListAsync(S("other"),default)).Status==AccountDeletionStatus.Forbidden,"一般利用者は一覧を読めない");
+ var rl=await rec.ListAsync(S("admin"),default);
+ Check(rl.Value!.Length==1&&rl.Value[0].DisplayName=="新しい人"&&rl.Value[0].DeletedDisplayName=="削除する人"&&rl.Value[0].Explanation.Contains("履歴を戻したい")&&rl.Value[0].Eligible,"管理者は説明・新旧の表示名・条件の状態を読める");
+ var rid=rl.Value[0].Id;
+ Check(await rec.DecideAsync(S("other"),rid,true,default)==AccountDeletionStatus.Forbidden,"一般利用者は判断できない");
+ Check(await rec.DecideAsync(S("admin"),"missing",true,default)==AccountDeletionStatus.NotFound,"存在しない申請は404相当");
+ // 承認前の再確認：承認前に参加登録が増えたら承認できず、何も動かない
+ db.EventParticipantStates.Add(new EventParticipantState{EventId="e1",UserId="new1"});await db.SaveChangesAsync();
+ Check(await rec.DecideAsync(S("admin"),rid,true,default)==AccountDeletionStatus.Conflict,"承認時にも参加登録の有無を再確認する");
+ Check(await db.AccountRecoveryRequests.AnyAsync(r=>r.Id==rid&&r.Status=="Pending")&&await db.EventParticipantStates.AnyAsync(p=>p.UserId=="target"),"承認できなかったときは何も動かない");
+ db.EventParticipantStates.RemoveRange(db.EventParticipantStates.Where(p=>p.UserId=="new1"));await db.SaveChangesAsync();
+ Check(await rec.CancelAsync(S("new1"),default)==AccountDeletionStatus.Ok&&await db.AccountRecoveryRequests.AnyAsync(r=>r.Id==rid&&r.Status=="Cancelled"&&r.Explanation==""),"本人が取り消せる（説明を消去）");
+ Check(await rec.CancelAsync(S("new1"),default)==AccountDeletionStatus.NotFound,"確認待ちがなければ取り消せない");
+ // 却下
+ var rr2=await rec.RequestAsync(S("new1"),keyText,"もう一度申請します",default);
+ var rid2=(await rec.ListAsync(S("admin"),default)).Value![0].Id;
+ Check(await rec.DecideAsync(S("admin"),rid2,false,default)==AccountDeletionStatus.Ok&&await db.EventParticipantStates.AnyAsync(p=>p.UserId=="target")&&!await db.DeletedAccounts.AnyAsync(d=>d.RecoveredAt!=null),"却下では履歴を動かさない");
+ Check(await db.Messages.AnyAsync(m=>m.UserId=="new1"&&m.Title.Contains("復旧の申請は承認されませんでした")),"却下は本人へ通知");
+ // 承認
+ db.EventSpectators.Add(new EventSpectator{EventId="e1",UserId="target",RegisteredBy="target"});
+ await db.SaveChangesAsync();
+ var rr3=await rec.RequestAsync(S("new1"),keyText,"三度目の申請です",default);
+ var rid3=(await rec.ListAsync(S("admin"),default)).Value![0].Id;
+ var auditBefore=await db.Audits.CountAsync(a=>a.ActorId=="target");
+ Check(await rec.DecideAsync(S("admin"),rid3,true,default)==AccountDeletionStatus.Ok,"承認できる");
+ Check(!await db.EventParticipantStates.AnyAsync(p=>p.UserId=="target")&&await db.EventParticipantStates.AnyAsync(p=>p.UserId=="new1"&&p.EventId=="e1")&&await db.EventSpectators.AnyAsync(p=>p.UserId=="new1"&&p.RegisteredBy=="new1"),"履歴を新しいアカウントへ付け替える");
+ var rd=await db.DeletedAccounts.AsNoTracking().SingleAsync(d=>d.UserId=="target");
+ Check(rd.RecoveredAt!=null&&rd.RecoveredToUserId=="new1","復旧の時刻と先を記録");
+ var tomb=await db.Users.AsNoTracking().SingleAsync(x=>x.Id=="target");
+ Check(tomb.Email==null&&!tomb.Enabled&&tomb.UserName=="deleted:target"&&await db.UserProfiles.CountAsync(p=>p.UserId=="new1")==0,"削除済みの行は残り、メール・プロフィールなどは戻さない");
+ Check(await db.Audits.CountAsync(a=>a.ActorId=="target")==auditBefore&&await db.Audits.AnyAsync(a=>a.Action==AccountRecoveryService.ApprovedAction&&a.ActorId=="admin"&&a.EntityId=="new1"),"監査の記録は書き換えず、承認は監査に残る");
+ Check(await db.AccountRecoveryRequests.AnyAsync(r=>r.Id==rid3&&r.Status=="Approved"&&r.Explanation==""&&r.DecidedBy=="admin")&&await db.Messages.AnyAsync(m=>m.UserId=="new1"&&m.Title.Contains("復旧が承認されました")),"承認済みで説明を消去し、本人へ通知");
+ Check((await rec.GetStateAsync(S("new1"),default)).Value is{CanRequest:false},"参加登録の履歴を引き継いだ後は新たに申請できない");
+ Check((await rec.RequestAsync(S("new3"),keyText,"説明です",default)).Status==AccountDeletionStatus.NotFound,"復旧済みのキーは使えない");
+ Check(await rec.DecideAsync(S("admin"),rid3,true,default)==AccountDeletionStatus.NotFound,"判断済みの申請は再判断できない");
+ Check(await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM pragma_foreign_key_check").SingleAsync()==0,"（復旧）外部キーに問題なし");
  Console.WriteLine("account deletion checks: "+checks);
 }finally{foreach(var f in new[]{file,file+"-wal",file+"-shm"})if(File.Exists(f))File.Delete(f);}
 sealed class FixedClock(DateTimeOffset now):TimeProvider{public override DateTimeOffset GetUtcNow()=>now;}

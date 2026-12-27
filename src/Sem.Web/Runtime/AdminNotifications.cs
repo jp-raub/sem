@@ -13,7 +13,7 @@ public sealed record AdminNotificationKind(string Kind, string Label, string Des
 /// </summary>
 public static class AdminNotificationKinds
 {
-    public const string InvitationRequested = "InvitationRequested", /* 招待依頼の発生元の定数と同じ値（検査で一致を確かめる） */ AccountDeletionRequest = "account-deletion-request";
+    public const string InvitationRequested = "InvitationRequested", /* 招待依頼の発生元の定数と同じ値（検査で一致を確かめる） */ AccountDeletionRequest = "account-deletion-request", AccountRecoveryRequest = "account-recovery-request";
     /// <summary>行が無い種類の既定。Push は端末を登録した管理者だけに届く（端末の登録が本人の同意）。メールは選ばない限り送らない。</summary>
     public const bool DefaultMail = false, DefaultPush = true;
 
@@ -21,6 +21,7 @@ public static class AdminNotificationKinds
     [
         new(InvitationRequested, "招待リンクの依頼", "利用者から招待リンクの発行が依頼されたとき。"),
         new(AccountDeletionRequest, "アカウント削除の申請", "利用者がアカウントの削除を申請したとき（理由を確認して承認・却下します）。"),
+        new(AccountRecoveryRequest, "アカウント復旧の申請", "利用者が削除済みアカウントの履歴の引き継ぎ（復旧）を申請したとき（説明を確認して承認・却下します）。"),
     ];
 
     public static bool IsKnown(string kind) => All.Any(k => string.Equals(k.Kind, kind, StringComparison.Ordinal));

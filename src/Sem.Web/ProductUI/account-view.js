@@ -462,6 +462,7 @@
   slot.replaceChildren(d);
   let loaded=false;
   d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
+  window.SemAccountRecovery?.mount(slot,opts);
  }
 
  // ---- 全体管理者 ----
@@ -490,4 +491,99 @@
   slot.replaceChildren(head,el('p',{class:'tiny muted',text:'復旧キーのメールを送れないときは承認できません（何も変更されません）。'}),ul);
  }
  window.SemAccountDeletion={mount,mountAdmin};
+})();
+
+// アカウントの復旧（削除済みアカウントの履歴を新しいアカウントへ引き継ぐ申請と、全体管理者の承認・却下）。
+// 本人：GET /api/ui/account/recovery ・ POST .../request（復旧キー＋説明3〜500字）・POST .../cancel。管理者：GET /api/ui/administration/account-recoveries ・ POST .../{id}/decision。
+// 区画は <details> で、開いたときに初めてAPIを読む（マイアカウント・ユーザー一覧を開くたびの呼び出しを増やさない）。キー・説明はtextContent・value経由でだけ扱い、画面・ログへ残さない。
+(()=>{
+ async function csrf(){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
+ async function post(path,body){
+  try{
+   const token=await csrf();if(!token)return {status:0};
+   const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify(body)});
+   let json=null;try{const t=await r.text();if(t.length<=16384)json=JSON.parse(t);}catch{json=null;}
+   return {status:r.status,json};
+  }catch{return {status:0};}
+ }
+ async function get(path){try{const r=await fetch(path,{cache:'no-store',credentials:'same-origin'});if(r.status!==200)return {status:r.status};const t=await r.text();return t.length>262144?{status:0}:{status:200,json:JSON.parse(t)};}catch{return {status:0};}}
+ const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
+ const message=(r,fallback)=>typeof r?.json?.error==='string'?r.json.error:r?.status===0?'通信できませんでした。結果を確認できていません。開き直して状態を確認してください。':fallback;
+ const text=(slot,id,msg)=>{let p=slot.querySelector('#'+id);if(!p){p=el('p',{id,role:'alert'});slot.append(p);}p.textContent=msg;p.hidden=!msg;};
+
+ async function load(slot,{dateText,unauthorized}={}){
+  slot.replaceChildren(el('p',{role:'status',text:'アカウント復旧の状態を確認しています。'}));
+  const r=await get('/api/ui/account/recovery');
+  if(r.status===401){unauthorized?.();return;}
+  const v=r.json;
+  if(r.status!==200||!v||typeof v.state!=='string'){slot.replaceChildren(el('p',{role:'alert',text:'アカウント復旧の状態を表示できません。'}),el('button',{type:'button',id:'retry-recovery',text:'再読み込み'}));slot.querySelector('#retry-recovery').onclick=()=>load(slot,{dateText,unauthorized});return;}
+  const intro=el('div',{},
+   el('p',{text:'以前のアカウントを削除した人が、新しいアカウントへ履歴（参加登録・受付・操作の記録など）を引き継ぐ申請です。メールアドレス・パスキー・プロフィール・各種設定は戻りません。'}),
+   el('p',{class:'tiny muted',text:'申請できるのは、このアカウントの登録から1週間以内で、イベントへの参加登録などをする前だけです。削除が承認されたときに届いた復旧キーが必要で、全体管理者が説明を確認して承認します。'}));
+  if(v.state==='pending'){
+   slot.replaceChildren(intro,el('p',{id:'recovery-pending',role:'status',text:'復旧を申請中です（'+(dateText?dateText(v.requestedAt):v.requestedAt)+'）。全体管理者の判断をお待ちください。'}),
+    el('button',{type:'button',id:'recovery-cancel',text:'申請を取り消す'}),el('p',{id:'recovery-message',role:'alert',hidden:''}));
+   slot.querySelector('#recovery-cancel').onclick=async ev=>{ev.target.disabled=true;const c=await post('/api/ui/account/recovery/cancel',{});if(c.status===401){unauthorized?.();return;}if(c.status===200){load(slot,{dateText,unauthorized});return;}ev.target.disabled=false;text(slot,'recovery-message',message(c,'取り消せませんでした。'));};
+   return;
+  }
+  if(!v.canRequest){slot.replaceChildren(intro,el('p',{id:'recovery-blocked',role:'status',text:typeof v.blocked==='string'?v.blocked:'このアカウントは復旧を申請できません。'}));return;}
+  const open=el('button',{type:'button',id:'recovery-open',text:'復旧を申請する'});
+  slot.replaceChildren(intro,el('p',{class:'tiny muted',text:'申請の期限：'+(dateText&&v.deadline?dateText(v.deadline):(v.deadline||'')) }),open);
+  open.onclick=()=>{
+   const key=el('input',{type:'text',id:'recovery-key',autocomplete:'off',spellcheck:'false',maxlength:'64',required:'',placeholder:'SEM-XXXXX-XXXXX-XXXXX-XXXXX'});
+   const ta=el('textarea',{id:'recovery-explanation',rows:'4',maxlength:'500',required:'','aria-describedby':'recovery-count'});
+   const count=el('p',{id:'recovery-count',class:'tiny muted'});
+   const submit=el('button',{type:'submit',id:'recovery-submit',class:'primary',text:'復旧を申請する',disabled:''});
+   const back=el('button',{type:'button',id:'recovery-back',text:'やめる'});
+   const form=el('form',{id:'recovery-form'},el('label',{for:'recovery-key',text:'復旧キー（削除の承認メールに書かれていたもの）'}),key,
+    el('label',{for:'recovery-explanation',text:'説明（3〜500字。以前のアカウントとの関係など、全体管理者が確認できること）'}),ta,count,el('p',{id:'recovery-message',role:'alert',hidden:''}),submit,back);
+   const sync=()=>{const n=[...ta.value.trim()].length;count.textContent=n+' / 500字';submit.disabled=!(key.value.trim().length>=10&&n>=3&&n<=500);};
+   ta.oninput=sync;key.oninput=sync;sync();
+   back.onclick=()=>load(slot,{dateText,unauthorized});
+   form.onsubmit=async ev=>{ev.preventDefault();if(submit.disabled)return;submit.disabled=true;const c=await post('/api/ui/account/recovery/request',{key:key.value.trim(),explanation:ta.value.trim()});if(c.status===401){unauthorized?.();return;}if(c.status===200){load(slot,{dateText,unauthorized});return;}text(slot,'recovery-message',message(c,'申請できませんでした。'));sync();};
+   slot.replaceChildren(intro,form);key.focus();
+  };
+ }
+
+ function mount(slot,opts={}){
+  const body=el('div',{id:'recovery-body'});
+  const d=el('details',{id:'recovery-details'},el('summary',{text:'削除済みアカウントの履歴を引き継ぐ（復旧）'}),body);
+  slot.append(d);
+  let loaded=false;
+  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
+ }
+
+ async function loadAdmin(slot,{dateText,unauthorized}={}){
+  slot.replaceChildren(el('p',{role:'status',text:'アカウント復旧の申請を確認しています。'}));
+  const r=await get('/api/ui/administration/account-recoveries');
+  if(r.status===401){unauthorized?.();return;}
+  if(r.status===403){slot.replaceChildren();return;}
+  const list=r.json?.requests;
+  if(r.status!==200||!Array.isArray(list)){slot.replaceChildren(el('p',{role:'alert',text:'アカウント復旧の申請を表示できません。'}),el('button',{type:'button',id:'retry-admin-recovery',text:'再読み込み'}));slot.querySelector('#retry-admin-recovery').onclick=()=>loadAdmin(slot,{dateText,unauthorized});return;}
+  if(list.length===0){slot.replaceChildren(el('p',{id:'admin-recovery-empty',class:'tiny muted',text:'確認待ちの復旧申請はありません。'}));return;}
+  const items=list.map(q=>{
+   const note=el('p',{class:'recovery-explanation',text:q.explanation});note.style.whiteSpace='pre-wrap';note.style.overflowWrap='anywhere';
+   const ok=el('input',{type:'checkbox','aria-label':q.displayName+' さんの復旧を承認する内容を理解した'});
+   const approve=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して引き継ぐ',disabled:''});
+   const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
+   const msg=el('p',{role:'alert',class:'recovery-message',hidden:''});
+   ok.onchange=()=>{approve.disabled=!ok.checked||q.eligible===false;};
+   const decide=async decision=>{approve.disabled=true;reject.disabled=true;const c=await post('/api/ui/administration/account-recoveries/'+encodeURIComponent(q.id)+'/decision',{decision});if(c.status===401){unauthorized?.();return;}if(c.status===200){loadAdmin(slot,{dateText,unauthorized});return;}msg.textContent=message(c,'判断できませんでした。');msg.hidden=false;reject.disabled=false;ok.onchange();};
+   approve.onclick=()=>decide('approve');reject.onclick=()=>decide('reject');
+   return el('li',{class:'recovery-request','data-id':q.id},
+    el('p',{},el('strong',{text:q.displayName}),document.createTextNode(' さんが、削除済みアカウント「'+q.deletedDisplayName+'」（'+(dateText?dateText(q.deletedAt):q.deletedAt)+' に削除）の履歴の引き継ぎを申請'+'　申請日時：'+(dateText?dateText(q.requestedAt):q.requestedAt))),
+    el('p',{class:'tiny muted',text:q.eligible===false?'条件を満たしていません（登録から1週間を過ぎた、または参加登録などがあります）。承認できません。':'条件を満たしています（登録から1週間以内・参加登録前）。'}),note,
+    el('label',{class:'inline'},ok,el('span',{text:' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),approve,reject,msg);
+  });
+  const ul=el('ul',{id:'admin-recovery-list'},...items);ul.style.listStyle='none';ul.style.padding='0';
+  slot.replaceChildren(ul);
+ }
+ function mountAdmin(slot,opts={}){
+  const body=el('div',{id:'admin-recovery-body'});
+  const d=el('details',{id:'admin-recovery-details'},el('summary',{text:'アカウント復旧の申請（履歴の引き継ぎ）'}),body);
+  slot.replaceChildren(d);
+  let loaded=false;
+  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;loadAdmin(body,opts);}});
+ }
+ window.SemAccountRecovery={mount,mountAdmin};
 })();

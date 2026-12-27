@@ -189,10 +189,11 @@
       "models": [
         "PartPresetState",
         "PartPreset",
-        "EventPartDefinition"
+        "EventPartDefinition",
+        "EventPresetSection"
       ],
       "output": "Models/Core/PartDefinitions.cs",
-      "outputSha256": "34aa03a13e86ea09245151ed4fc93d84a8311b8f6f413dde32c1c2a1cd94b265"
+      "outputSha256": "6fb84589aaf5fbe6b7df5d3db9a4d2aed765d002d3bca961e8864af531e10bce"
     },
     {
       "source": "Core/PartStartPreferences.cs",
@@ -317,11 +318,12 @@
         "PasskeyAddition",
         "AccountDeletionRequest",
         "DeletedAccount",
+        "AccountRecoveryRequest",
         "AdminNotificationPreference",
         "AdminNotificationDelivery"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "121e17a78a74417b6095e3b37f8103f7a81bc6cc4ddb9ccc45e96cf762f73ace"
+      "outputSha256": "1f4f7d2ea26ef749161960cf3a16a21741bff01d29a4b930b9c036d2c3b46cbf"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -350,7 +352,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "2443d39f5c26dc1a871d7f99d9e6e3de05f8976fa5cd71cf560dafbdf040ea19"
+      "sha256": "385e26af97cef8c30320b5c1eb0946452b530d6bcfc75b1b2468b3eb129b107d"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -855,7 +857,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "6fade6ec78dcd15212c238e5630893e99679288bfe407fd89e7631b6193d8439"
+      "sha256": "85edfcb8720cdbacf1bc36b66b2cd12c0b788985d85463ce4afce0a2c701436d"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -973,14 +975,34 @@
       "sha256": "cde94bbb8f7f8018f86a1e12941e69d6e33562e076e603da915428f3142580c4"
     },
     {
-      "path": "Data/Migrations/20261227154826_AddAdminNotifications.cs",
-      "source": "Data/Migrations/20261227154826_AddAdminNotifications.cs",
+      "path": "Data/Migrations/20261227152421_AddEventPresetSections.Designer.cs",
+      "source": "Data/Migrations/20261227152421_AddEventPresetSections.Designer.cs",
+      "sha256": "e4b01f9b4ab142a96a46ea0a6c563987e5cf67c3cc198052663a1d9a001eb85a"
+    },
+    {
+      "path": "Data/Migrations/20261227152421_AddEventPresetSections.cs",
+      "source": "Data/Migrations/20261227152421_AddEventPresetSections.cs",
+      "sha256": "b3ebbb96d946afa98cef71eb35a06b5ccd724375ac1bd889bfd90c6e35ae38a8"
+    },
+    {
+      "path": "Data/Migrations/20261227155929_AddAccountRecovery.cs",
+      "source": "Data/Migrations/20261227155929_AddAccountRecovery.cs",
+      "sha256": "0b349f765890be84543949e12774266571a2aa458fb7fca7a0e92e7fd343ffed"
+    },
+    {
+      "path": "Data/Migrations/20261227155929_AddAccountRecovery.Designer.cs",
+      "source": "Data/Migrations/20261227155929_AddAccountRecovery.Designer.cs",
+      "sha256": "00c9fe851f70f7617206e5faf92f7495e8c3dfc0b7178a50d327ef59c144cf35"
+    },
+    {
+      "path": "Data/Migrations/20261227162038_AddAdminNotifications.cs",
+      "source": "Data/Migrations/20261227162038_AddAdminNotifications.cs",
       "sha256": "2f894f9e6d61d9b0f85727fbed0129bc6edc860241fb1364c6346f5162fa5cc9"
     },
     {
-      "path": "Data/Migrations/20261227154826_AddAdminNotifications.Designer.cs",
-      "source": "Data/Migrations/20261227154826_AddAdminNotifications.Designer.cs",
-      "sha256": "49fa4879a0c1b488f87e56097ac9052b72ab5ef8048b633eaec8e9f294a87049"
+      "path": "Data/Migrations/20261227162038_AddAdminNotifications.Designer.cs",
+      "source": "Data/Migrations/20261227162038_AddAdminNotifications.Designer.cs",
+      "sha256": "2bc29544b7dddb8d2cdd1669d513a2c3bb516f52eeee5d2fcce436fe12bbaa4c"
     }
   ],
   "migrationIds": [
@@ -1044,7 +1066,9 @@
     "20261221060133_DropPartStartScope",
     "20261222011617_AddUserLastLogin",
     "20261227131318_AddAccountDeletion",
-    "20261227154826_AddAdminNotifications"
+    "20261227152421_AddEventPresetSections",
+    "20261227155929_AddAccountRecovery",
+    "20261227162038_AddAdminNotifications"
   ],
   "postBaselineChanges": [
     {
@@ -1272,7 +1296,31 @@
       "appliedMigrationsUnchanged": true
     },
     {
-      "migration": "20261227154826_AddAdminNotifications",
+      "migration": "20261227152421_AddEventPresetSections",
+      "reason": "サービス管理の「イベントプリセット設定」（フェーズ・タイムテーブル・イベント設問）を、イベント作成時にコピーする元として保存するため。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 EventPresetSections（主キー Section。Section は Phase・Timetable・Question のCHECK、Body は json_valid かつ65536文字以下のCHECK、RowVersion は1以上のCHECK。行なし＝未設定）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartDefinitions.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261227155929_AddAccountRecovery",
+      "reason": "削除済みアカウントの復旧（新しいアカウントへの履歴の引き継ぎ）の申請を記録するための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 AccountRecoveryRequests（復旧の申請。復旧先の利用者・削除済みの利用者ごとに確認待ちは1件まで〔部分一意索引〕。判断後は説明を空へ消去。FK AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261227162038_AddAdminNotifications",
       "reason": "管理者が、通知の種類ごと（招待リンクの依頼・アカウント削除の申請など）にメール・Pushでの受け取りを選べるようにし、選ばれた経路へ送るための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
       "added": [
         "表 AdminNotificationPreferences（管理者ごと・通知の種類ごとのメール／Pushの選択。行が無い種類は既定。FK AspNetUsers へ Restrict）",
