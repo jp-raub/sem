@@ -31,6 +31,13 @@ public static class BackupNames
     public static readonly Regex EventAuto = new(@"^event-auto-[0-9]{8}-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     public static readonly Regex EventManual = new(@"^event-manual-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     public static readonly Regex EventPreRollback = new(@"^event-prerb-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    /// <summary>
+    /// サービス管理の設定情報の自動バックアップ（設定を編集・保存するたびに取る。<see cref="ServiceSettingsBackupWriter"/>）。件数の上限はなく、作成から7日を超えたものだけを消す（<see cref="BackupRetention.ApplyServiceSettings"/>）。
+    /// 設定の表だけを書き出した小さなJSONで、イベント・利用者・鍵・メールのパスワードは含まない。全体の一覧・復元・残骸の数・日次の保持には含めない（<see cref="IsBackupName"/> は見ない）。
+    /// </summary>
+    public static readonly Regex ServiceSettings = new(@"^settings-[0-9]{8}T[0-9]{9}-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    public static string CreateServiceSettings(DateTimeOffset utcNow) =>
+        "settings-" + utcNow.UtcDateTime.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
     public static bool IsBackupName(string name) => Auto.IsMatch(name) || Manual.IsMatch(name);
     /// <summary>復元の対象にできる名前（自動・手動・復元前の退避・migration適用前）。</summary>
     public static bool IsRestorableName(string name) => IsBackupName(name) || PreRestore.IsMatch(name) || PreMigrate.IsMatch(name);

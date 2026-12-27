@@ -17,7 +17,7 @@
 // 同じAPIを初期設定用の限定セッションで使い、許されるのは初回設定（状態・承認待ち・保存・再送・承認）だけ。特権アカウントはまだパスキーを持たないため再認証はせず
 // （本文に credential を入れない）、承認の理由も求めない（サーバーが固定語「初期設定」で記録する。本文に reason を入れない）。承認リンクは #/account/setup?revision=…&approve=… で届き、setup-view.js が受け取ってここへ渡す。
 (() => {
- const ROUTE = /^#\/admin\/mail(?:\?|$)/;
+ const ROUTE = /^#\/admin\/(?:mail|notifications)(?:\?|$)/;
  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, TOKEN = /^[A-Za-z0-9_-]{43}$/;
  const API = '/api/admin/mail-settings/';
  const PORTS = [587, 465, 2525];
@@ -302,9 +302,9 @@
  const approveSection = () => el('section', { class: 'panel', id: 'mail-approve-panel', hidden: true }, el('h2', { text: '変更の承認' }), el('div', { id: 'mail-approve', 'data-state': 'none' }));
  function frame(app) {
   root = el('div', { class: 'preview-page', id: 'mail-settings', 'data-busy': 'false' },
-   el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/users', text: 'サービス管理' }), ' / メール送信設定'),
+   ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メール送信設定'),
    el('section', { class: 'panel' },
-    el('h1', { text: 'メール送信設定' }),
+    el(ctxRef.frame ? 'h2' : 'h1', { text: 'メール送信設定' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: 'サービスがメールを送るSMTPサーバーの設定です。保存するとSMTP接続を確認し（メールは送りません）、成功したらあなた自身のアドレスへ変更承認の確認メールを送ります。メールのリンクを開き、理由を書いて承認すると、パスキーで本人確認のうえ設定が切り替わります。承認するまでは今の設定のままです。パスワードは保存後に表示できません。' })),
     el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    approveSection(),
@@ -512,7 +512,7 @@
    setupMode = ctx.setup === true;
    if (hasLink) {
     // 受け取ったらすぐURLから消す（履歴・共有・Referer・再読込への残存を避ける）。ここでは承認しない。
-    try { history.replaceState(history.state, '', location.pathname + location.search + (setupMode ? '#/account/setup' : '#/admin/mail')); } catch { /* 消せない環境でもトークンは表示しない */ }
+    try { history.replaceState(history.state, '', location.pathname + location.search + (setupMode ? '#/account/setup' : ctx.frame ? '#/admin/notifications' : '#/admin/mail')); } catch { /* 消せない環境でもトークンは表示しない */ }
     const revision = supplied.get('revision'), token = supplied.get('approve');
     approveLink = revision && token && GUID.test(revision) && TOKEN.test(token) ? { revision: revision.toLowerCase(), token } : null;
     approveRejected = !approveLink; approved = false; last = null;

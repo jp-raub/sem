@@ -39,18 +39,18 @@ module.exports = async function (args) {
  asNormal();
  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
  check(await page.locator('#header-drawer a[href="' + ROUTE + '"]').count() === 0, '非管理者のメニューに「管理者向け通知の設定」を出さない');
- await page.goto(base + '/' + ROUTE); await page.reload(); await page.waitForSelector('#admin-notifications');
- check((await page.locator('#admin-notifications').innerText()).includes('全体管理者の権限が必要です') && await page.locator('#admin-notifications-table').count() === 0, '非管理者には権限の案内だけを出す');
+ await page.goto(base + '/' + ROUTE); await page.reload(); await page.waitForSelector('#app [role=alert]');
+ check((await page.locator('#app').innerText()).includes('全体管理者の権限が必要です') && await page.locator('#admin-notifications-table').count() === 0, '非管理者には権限の案内だけを出す');
  check((await apiGet()).status === 403 && (await apiPost({ changes: [] })).status === 403, '非管理者がAPIを直接呼んでも403');
  asAdmin();
 
  // ---- 入口・既定値 ----
  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
- await page.locator('#menu').click();
- check(await page.locator('#header-drawer a[href="' + ROUTE + '"]').count() === 1, '全体管理者のメニューに「管理者向け通知の設定」がある');
- await page.locator('#header-drawer a[href="' + ROUTE + '"]').click();
+ await page.goto(base + '/#/admin/notifications'); await page.waitForSelector('#header-drawer a.menu-l3', { state: 'attached' });
+ check((await page.locator('#header-drawer a.menu-l3').allTextContents()).filter(t => t === '管理者向け通知の設定').length === 1, '通知設定のページを開くと、メニューに「管理者向け通知の設定」が出る');
+ if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: '管理者向け通知の設定' }).click();
  await ready();
- check(await page.evaluate(r => location.hash === r, ROUTE), '項のクリックで画面が開く');
+ check(await page.evaluate(() => location.hash === '#/admin/notifications') && await page.locator('#admin-notifications').count() === 1, '項のクリックで通知設定の枠へ移る');
  const api = await apiGet();
  check(api.status === 200 && api.json.items.some(i => i.kind === KIND && i.version === 0 && i.isDefault && !i.mail && i.push), 'API：未設定は版0・既定（メールなし・プッシュあり）');
  check(!(await box('mail').isChecked()) && await box('push').isChecked(), '画面：既定はメールがオフ・プッシュがオン');

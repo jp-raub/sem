@@ -115,8 +115,8 @@ async function body(args) {
   check(await page.locator('#header-drawer a[href="#/admin/mail-templates"]').count() === 0, '非管理者のメニューにメール文面の項を出さない');
   const g0 = listGets.length;
   await page.goto(base + '/#/admin/mail-templates'); await page.reload();
-  await page.waitForSelector('#mt-forbidden');
-  check((await text('#mt-forbidden')).includes('全体管理者の権限が必要です') && await page.locator('#mt-list,#mt-editor,#mt-subject,#mt-common-name').count() === 0, '非管理者には権限の案内だけで、一覧・フォームを出さない');
+  await page.waitForSelector('#app [role=alert]');
+  check((await text('#app [role=alert]')).includes('全体管理者の権限が必要です') && await page.locator('#mt-list,#mt-editor,#mt-subject,#mt-common-name').count() === 0, '非管理者には権限の案内だけで、一覧・フォームを出さない');
   check(listGets.length === g0, '非管理者の画面はメール文面のAPIを呼ばない');
   check((await apiGet(LIST_PATH)).status === 403 && (await apiGet(LIST_PATH + '/' + KIND)).status === 403, '非管理者がAPIを直接呼んでも403');
  }
@@ -127,12 +127,12 @@ async function body(args) {
  await readBudget(20);
  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
  {
-  await page.locator('#menu').click();
-  const labels = await page.locator('#header-drawer a[data-management-menu]').allTextContents();
-  check(labels.indexOf('メール文面') === labels.indexOf('メール送信設定') + 1 && labels.filter(t => t === 'メール文面').length === 1, '全体管理者のメニューに「メール送信設定」の直後へ「メール文面」が1つ出る');
-  await page.locator('#header-drawer a[href="#/admin/mail-templates"]').click();
+  await page.goto(base + '/#/admin/notifications'); await page.waitForSelector('#header-drawer a.menu-l3', { state: 'attached' });
+  const labels = await page.locator('#header-drawer a.menu-l3').allTextContents();
+  check(labels.indexOf('メール文面') === labels.indexOf('メール送信設定') + 1 && labels.filter(t => t === 'メール文面').length === 1, '通知設定のページを開くと、メニューの「メール送信設定」の直後へ「メール文面」が1つ出る');
+  if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: 'メール文面' }).click();
   await page.waitForSelector('#mt-list[data-state=ready]');
-  check(await page.evaluate(() => location.hash === '#/admin/mail-templates' && document.querySelector('#header-drawer').hidden), '項のクリックで画面が開きメニューが閉じる');
+  check(await page.evaluate(() => location.hash === '#/admin/notifications' && document.querySelector('#header-drawer').hidden), '項のクリックでメール文面の枠へ移りメニューが閉じる');
  }
  await visit();
  {
