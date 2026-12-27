@@ -59,7 +59,7 @@
   if(drawer)drawer.hidden=pc?sideCollapsed:true;
   if(menu){menu.setAttribute('aria-expanded',String(!!drawer&&!drawer.hidden));menu.setAttribute('aria-label',pc?(sideCollapsed?'サイドメニューを開く':'サイドメニューを折りたたむ'):'メニューを開く');}
   if(toggle){toggle.textContent=pc?'モバイル表示へ':'PC表示へ';toggle.setAttribute('aria-label',pc?'表示形式を切り替える（現在はPC表示）':'表示形式を切り替える（現在はモバイル表示）');}
-  const header=document.querySelector('header');if(header)document.documentElement.style.setProperty('--sem-header-h',Math.ceil(header.getBoundingClientRect().height)+'px');
+  const header=document.querySelector('header');if(header)header.style.setProperty('--sem-header-h',Math.ceil(header.getBoundingClientRect().height)+'px');
  }
  wideQuery.addEventListener('change',()=>{if(!layoutPreference)applyLayout();});window.addEventListener('resize',()=>{if(person)applyLayout();});
  // 階層メニュー：第1階層＝ページ（リンクなし）／第2階層＝ページ内の項目の枠（リンク）／第3階層＝該当ページを開いている間だけ出す項目（リンク）。
