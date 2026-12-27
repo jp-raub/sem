@@ -1593,3 +1593,130 @@ window.SemAdminNotificationView=(()=>{
  }
  return Object.freeze({route,render,reset,editing:()=>!!document.querySelector('#admin-notifications-save:not([disabled])')});
 })();
+
+// 管理者の「承認待ちボックス」（#/admin/approvals）。アカウント削除・履歴の引き継ぎ（復旧）・招待リンクの依頼の確認待ちを、申請の古い順に1か所へ並べる。
+// 読み取り：GET /api/ui/administration/approvals ・ GET .../approvals/count（メニューの件数）。判断は各業務の既存API（削除・復旧：.../{id}/decision。招待：既存の判断画面）を使い、権限・監査・メール通知の条件はサーバーのまま。
+// 利用者の入力（理由・説明・表示名）はtextContentだけで表示する。処理後は一覧から消える（記録はサーバーの監査履歴）。結果不明のときは成功と表示せず、読み直して確かめる。
+// #/admin/approvals/<deletion|recovery|invitation>/<id> は、その申請へ移動して目立たせる（見つからなければ処理済みの案内）。
+window.SemApprovalsView=(()=>{
+ const BASE='#/admin/approvals';
+ const DAY=86400000;
+ const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼'};
+ let gen=0,ctl=null,countCtl=null;
+ const invitations=new Map(); // 直近の一覧の招待の依頼（判断画面へ渡す。判断の可否は送信時にサーバーが確かめる）
+ const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation)\/[A-Za-z0-9-]{1,128}$/.test(hash);
+ const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation)\/([A-Za-z0-9-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
+ const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
+ const str=(v,n)=>typeof v==='string'&&v.length<=n;
+ const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+ function valid(v){
+  return !!v&&typeof v==='object'&&Array.isArray(v.items)&&v.items.length<=300&&v.items.every(i=>i&&typeof i==='object'&&KINDS[i.kind]&&str(i.id,128)&&i.id.length>0&&str(i.requesterName,2000)&&str(i.text,2000)&&date(i.requestedAt)
+   &&(i.kind!=='recovery'||str(i.deletedDisplayName,2000)&&date(i.deletedAt)&&typeof i.eligible==='boolean')&&(i.kind!=='invitation'||Number.isInteger(i.count)&&Number.isInteger(i.days)));
+ }
+ async function csrf(signal){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
+ async function post(path,body,signal){
+  try{
+   const token=await csrf(signal);if(!token)return {status:0};
+   const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify(body)});
+   let json=null;try{const t=await r.text();if(t.length<=16384)json=JSON.parse(t);}catch{json=null;}
+   return {status:r.status,json};
+  }catch{return {status:0};}
+ }
+ const elapsed=at=>{const d=Math.floor((Date.now()-Date.parse(at))/DAY);return d<=0?'本日申請':'申請から'+d+'日';};
+ const message=(r,fallback)=>typeof r?.json?.error==='string'?r.json.error:r?.status===0?'通信できませんでした。処理できたかどうかを確認できていません。「最新に更新」で状態を確認してください。':fallback;
+
+ // メニューの件数。管理者だけが呼ぶ。失敗・権限なしは null（件数を出さない。0件とは見せない）。
+ async function count(){
+  countCtl?.abort();const c=countCtl=new AbortController();
+  try{
+   const r=await fetch('/api/ui/administration/approvals/count',{cache:'no-store',credentials:'same-origin',signal:c.signal});
+   if(c!==countCtl||!r.ok)return null;
+   const t=await r.text();if(t.length>1024)return null;const j=JSON.parse(t);
+   return j&&Object.keys(j).join()==='count'&&Number.isInteger(j.count)&&j.count>=0&&j.count<=100000?j.count:null;
+  }catch{return null;}
+ }
+ function reset(){gen++;ctl?.abort();ctl=null;}
+
+ function render(app,options){
+  reset();const g=gen;
+  app.replaceChildren();
+  const head=el('div',{class:'heading'});head.append(el('h1',{text:'承認待ちボックス'}));
+  const section=el('section',{class:'panel',id:'approval-box'});
+  app.append(head,section);
+  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'全体管理者の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
+  const want=target(location.hash);
+  let notice=null;
+  const dt=at=>options.dateText?options.dateText(at):at;
+  function paint(items){
+   section.replaceChildren(el('p',{class:'tiny muted',text:'アカウントの削除・履歴の引き継ぎ（復旧）・招待リンクの依頼のうち、判断を待っているものを、申請の古い順に表示します。判断すると一覧から消え、記録は「履歴」の監査履歴に残ります。'}));
+   const bar=el('p',{},el('strong',{id:'approval-total',text:items.length+'件'}),document.createTextNode('　'));
+   const refresh=el('button',{type:'button',id:'approval-refresh',class:'compact',text:'最新に更新'});refresh.onclick=()=>load();bar.append(refresh);
+   section.append(bar);
+   if(notice){section.append(el('p',{id:'approval-notice',role:'status',text:notice}));}
+   if(items.length===0){section.append(el('p',{id:'approval-empty',role:'status',text:'確認待ちの申請はありません。'}));return;}
+   const ul=el('ul',{id:'approval-list'});ul.style.listStyle='none';ul.style.padding='0';
+   for(const q of items)ul.append(card(q));
+   section.append(ul);
+   const hit=want&&ul.querySelector(`[data-kind="${want.kind}"][data-id="${CSS.escape(want.id)}"]`);
+   if(hit){hit.classList.add('approval-target');hit.style.outline='2px solid currentColor';hit.setAttribute('tabindex','-1');hit.scrollIntoView({block:'center'});hit.focus({preventScroll:true});}
+  }
+  function card(q){
+   const reason=el('p',{class:'approval-text',text:q.text});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
+   const msg=el('p',{role:'alert',class:'approval-message',hidden:''});
+   const li=el('li',{class:'approval-item panel','data-kind':q.kind,'data-id':q.id});
+   const title=el('p',{},el('span',{class:'badge',text:KINDS[q.kind]}),document.createTextNode(' '),el('strong',{text:q.requesterName}),document.createTextNode(' さん　'+elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'));
+   li.append(title);
+   if(q.kind==='recovery'){
+    li.append(el('p',{text:'削除済みアカウント「'+q.deletedDisplayName+'」（'+dt(q.deletedAt)+' に削除）の履歴の引き継ぎを申請しています。'}),
+     el('p',{class:'tiny muted',text:q.eligible?'条件を満たしています（登録から1週間以内・参加登録前）。':'条件を満たしていません（登録から1週間を過ぎた、または参加登録などがあります）。承認できません。'}));
+   }
+   if(q.kind==='invitation')li.append(el('p',{class:'tiny muted',text:'招待人数 '+q.count+'人・有効期間 '+q.days+'日の依頼です。'}));
+   li.append(el('p',{class:'tiny muted',text:q.kind==='deletion'?'削除したい理由':q.kind==='recovery'?'説明':'依頼の目的'}),reason);
+   if(q.kind==='invitation'){
+    const open=el('button',{type:'button',class:'primary',id:'approval-review-'+q.id,'data-invitation-review':q.id,text:'内容を確認して判断する'});
+    open.onclick=()=>options.openInvitation?.(q.id,open);
+    li.append(open,el('p',{class:'tiny muted',text:'許可すると招待リンクを発行し、見送ると依頼者の受信箱へ知らせます。コメントを添えられます。'}),msg);
+    return li;
+   }
+   const ok=el('input',{type:'checkbox','aria-label':q.requesterName+' さんの'+(q.kind==='deletion'?'削除':'復旧')+'を承認する内容を理解した'});
+   const approve=el('button',{type:'button',class:'primary','data-decision':'approve',text:q.kind==='deletion'?'承認して削除する':'承認して引き継ぐ',disabled:''});
+   const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
+   ok.onchange=()=>{approve.disabled=!ok.checked||q.eligible===false;};
+   const decide=async decision=>{
+    approve.disabled=true;reject.disabled=true;ok.disabled=true;msg.hidden=true;
+    const path=(q.kind==='deletion'?'/api/ui/administration/account-deletions/':'/api/ui/administration/account-recoveries/')+encodeURIComponent(q.id)+'/decision';
+    const c=await post(path,{decision},ctl?.signal);
+    if(g!==gen)return;
+    if(c.status===401){options.unauthorized?.();return;}
+    if(c.status===200&&c.json&&c.json.id===q.id&&['Approved','Rejected'].includes(c.json.status)){
+     notice=(q.kind==='deletion'?'アカウント削除の申請':'履歴の引き継ぎの申請')+'を'+(decision==='approve'?'承認':'却下')+'しました。';
+     options.changed?.();load();return;
+    }
+    msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;reject.disabled=false;ok.disabled=false;ok.onchange();
+    if(c.status===404||c.status===409||c.status===0){const b=el('button',{type:'button',class:'compact',text:'最新に更新'});b.onclick=()=>load();msg.after(b);}
+   };
+   approve.onclick=()=>decide('approve');reject.onclick=()=>decide('reject');
+   li.append(el('label',{class:'inline'},ok,el('span',{text:q.kind==='deletion'?' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません。復旧キーのメールを送れないときは承認できません）':' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),approve,reject,msg);
+   return li;
+  }
+  async function load(){
+   ctl?.abort();const cc=ctl=new AbortController();
+   section.replaceChildren(el('p',{id:'approval-status',class:'tiny muted',role:'status',text:'承認待ちを読み込んでいます。'}));
+   try{
+    const r=await fetch('/api/ui/administration/approvals',{cache:'no-store',credentials:'same-origin',signal:cc.signal});if(g!==gen||cc!==ctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    const fail=t=>{const p=el('p',{id:'approval-status',role:'alert',text:t+' '});const b=el('button',{type:'button',id:'approval-retry',class:'compact',text:'再読み込み'});b.onclick=()=>load();p.append(b);section.replaceChildren(p);};
+    if(!r.ok){fail(r.status===403?'全体管理者の権限がなくなった可能性があります。':'承認待ちを読み込めませんでした。');return;}
+    const t=await r.text();if(t.length>1048576)throw Error('size');const v=JSON.parse(t);if(g!==gen||cc!==ctl)return;
+    if(!valid(v)){fail('承認待ちの形式が正しくないため表示できません。');return;}
+    let items=v.items;invitations.clear();for(const i of items)if(i.kind==='invitation')invitations.set(i.id,i);
+    if(want&&!items.some(i=>i.kind===want.kind&&i.id===want.id)&&!notice)notice='指定された申請は、すでに処理されたか、見つかりませんでした。';
+    paint(items);options.counted?.(items.length);
+   }catch{if(g!==gen||cc!==ctl)return;section.replaceChildren(el('p',{id:'approval-status',role:'alert',text:'承認待ちを読み込めませんでした。'}));}
+  }
+  load();
+ }
+ // 招待の判断画面（invitation-administration-view.js の editor）へ渡す形。招待管理の一覧の先頭100件に入らない古い依頼も、ここから判断できる。
+ function invitationData(id){const i=invitations.get(id);return i?{requests:[{record:{id:i.id,reason:i.text,count:i.count,days:i.days,status:'Pending',createdAt:i.requestedAt,decidedAt:null,decisionComment:null,decidedBy:null},requesterName:i.requesterName}],links:[]}:null;}
+ return Object.freeze({route,render,reset,count,invitationData,editing:()=>false});
+})();

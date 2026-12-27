@@ -35,3 +35,5 @@
 ## アカウントの削除の配置
 
 マイアカウントの第2階層「アカウントの削除」（`#my-deletion-slot`）と、ユーザー管理の第3階層「アカウント削除の承認」（`#admin-deletion-slot`、ユーザー一覧の画面）をメニューへ置く。
+
+管理者の「承認待ちボックス」（`#/admin/approvals`）は、サービス管理の次の第1階層（リンク付き・件数つき）。ユーザー管理の第3階層「アカウント削除の承認」は廃止した（[APPROVAL-BOX-CONNECTION](APPROVAL-BOX-CONNECTION.ja.md)）。

@@ -114,7 +114,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 await db.SaveChangesAsync(ct);
                 var admins = await db.Users.AsNoTracking().Where(u => u.IsAdmin && u.Enabled).Select(u => u.Id).ToListAsync(ct);
                 await InboxNotifications.AddAsync(db, "account-deletion-request", request.Id, admins, "アカウント削除の申請があります",
-                    $"{a.DisplayName} さんがアカウントの削除を申請しました。サービス管理のユーザー管理で、理由を確認して承認または却下してください。", now, ct);
+                    $"{a.DisplayName} さんがアカウントの削除を申請しました。メニューの「承認待ちボックス」で、理由を確認して承認または却下してください。", now, ct);
                 await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.AccountDeletionRequest, request.Id, admins, now, ct); // 管理者が選んだ受け取り方法（メール・Push）
                 return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Ok, new AccountDeletionState("pending", request.Id, Iso(now), false, null)), true);
             }, ct);
