@@ -316,10 +316,11 @@
         "Audit",
         "PasskeyAddition",
         "AccountDeletionRequest",
-        "DeletedAccount"
+        "DeletedAccount",
+        "AccountRecoveryRequest"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "f95a314098d8d521265cf388fa577130940755c7a0db986243a18b4c54849b3f"
+      "outputSha256": "0ddf92f2717095d999eb53351ca846f718d46ea7bfed31992bdcea47116e77b9"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -348,7 +349,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "b7ce5bdb5e109453e4742db4f77ba013cc2760387bdfa7958795a65133307410"
+      "sha256": "e1c81023c819c61e62d8d239f799be25c6151f83af06e930090699e35d7868fd"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -853,7 +854,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "1704856086b42601afaa4c467975e076fa55561315b49e5e6fd4b1544188de13"
+      "sha256": "031d1fd13896fec6b83b872d13b5598a45bc4ef520c562f3b45945a11d97aa08"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -969,6 +970,16 @@
       "path": "Data/Migrations/20261227131318_AddAccountDeletion.Designer.cs",
       "source": "Data/Migrations/20261227131318_AddAccountDeletion.Designer.cs",
       "sha256": "cde94bbb8f7f8018f86a1e12941e69d6e33562e076e603da915428f3142580c4"
+    },
+    {
+      "path": "Data/Migrations/20261227154629_AddAccountRecovery.cs",
+      "source": "Data/Migrations/20261227154629_AddAccountRecovery.cs",
+      "sha256": "0b349f765890be84543949e12774266571a2aa458fb7fca7a0e92e7fd343ffed"
+    },
+    {
+      "path": "Data/Migrations/20261227154629_AddAccountRecovery.Designer.cs",
+      "source": "Data/Migrations/20261227154629_AddAccountRecovery.Designer.cs",
+      "sha256": "4ee29f5950ab088aa81ddd2c095f9a747042ee8902eb41b8362cde22b3727bdc"
     }
   ],
   "migrationIds": [
@@ -1031,7 +1042,8 @@
     "20261221004104_AddPartStartScope",
     "20261221060133_DropPartStartScope",
     "20261222011617_AddUserLastLogin",
-    "20261227131318_AddAccountDeletion"
+    "20261227131318_AddAccountDeletion",
+    "20261227154629_AddAccountRecovery"
   ],
   "postBaselineChanges": [
     {
@@ -1251,6 +1263,18 @@
       "added": [
         "表 AccountDeletionRequests（削除の申請。利用者1人につき確認待ちは1件まで〔部分一意索引〕。判断後は理由を空へ消去。FK AspNetUsers へ Restrict）",
         "表 DeletedAccounts（削除済みアカウントの印。復旧キーはSHA-256だけを保存。FK AspNetUsers・AccountDeletionRequests へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261227154629_AddAccountRecovery",
+      "reason": "削除済みアカウントの復旧（新しいアカウントへの履歴の引き継ぎ）の申請を記録するための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 AccountRecoveryRequests（復旧の申請。復旧先の利用者・削除済みの利用者ごとに確認待ちは1件まで〔部分一意索引〕。判断後は説明を空へ消去。FK AspNetUsers へ Restrict）"
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",

@@ -573,4 +573,9 @@ node scripts/ui-inventory-browser.cjs
 
 ## アカウントの削除（申請→管理者の承認→個人情報の消去）
 
-[アカウント削除の接続](ACCOUNT-DELETION-CONNECTION.ja.md)。本人の申請・取消と、全体管理者の承認・却下。表示名と履歴だけを残して個人情報を消去し、復旧キーを本人のメールへ送る。復旧（履歴の引き継ぎ）は次のPR。
+[アカウント削除の接続](ACCOUNT-DELETION-CONNECTION.ja.md)。本人の申請・取消と、全体管理者の承認・却下。表示名と履歴だけを残して個人情報を消去し、復旧キーを本人のメールへ送る。復旧（履歴の引き継ぎ）は[アカウント復旧の接続](ACCOUNT-RECOVERY-CONNECTION.ja.md)。
+
+## アカウントの復旧（履歴の引き継ぎ）
+
+[アカウント復旧の接続](ACCOUNT-RECOVERY-CONNECTION.ja.md)。新しいアカウントの登録から1週間以内・参加登録前に、復旧キーと説明で申請し、全体管理者の承認で、削除済みアカウントの履歴だけを付け替える。メール・パスキー・プロフィールは戻さない。
+- 検査：`tests/Sem.AccountDeletion.Checks`（復旧の節）、`Sem.Storage.Checks`、`Sem.Authorization.Checks`。実メール・実機・公開版は未確認。

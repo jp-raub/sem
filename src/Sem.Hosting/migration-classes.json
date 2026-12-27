@@ -745,6 +745,18 @@
    "authSafe": true,
    "sha256": "ffc8f54a10a1d091ce73c10cb5f9ac47e5f0db4d2b3e750f9c58a94c5633da22",
    "note": "表 AccountDeletionRequests・DeletedAccounts の追加（アカウント削除。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261227154629_AddAccountRecovery",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "0b349f765890be84543949e12774266571a2aa458fb7fca7a0e92e7fd343ffed",
+   "note": "表 AccountRecoveryRequests の追加（削除済みアカウントの復旧の申請。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり）"
   }
  ]
 }

@@ -37,6 +37,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
+    public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -834,6 +835,26 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_DeletedAccount_Hash", "length(\"RecoveryKeyHash\")=64");
             t.HasCheckConstraint("CK_DeletedAccount_Recovery", "(\"RecoveredAt\" IS NULL AND \"RecoveredToUserId\" IS NULL) OR (\"RecoveredAt\">0 AND \"RecoveredToUserId\" IS NOT NULL)");
             t.HasCheckConstraint("CK_DeletedAccount_At", "\"DeletedAt\">0");
+        });
+
+        b.Entity<AccountRecoveryRequest>().HasKey(x => x.Id);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.Id).HasMaxLength(36);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.DeletedUserId).HasMaxLength(450);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<AccountRecoveryRequest>().Property(x => x.DecidedBy).HasMaxLength(450);
+        b.Entity<AccountRecoveryRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountRecoveryRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.DeletedUserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountRecoveryRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.DecidedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountRecoveryRequest>().HasIndex(x => x.UserId).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<AccountRecoveryRequest>().HasIndex(x => x.DeletedUserId).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<AccountRecoveryRequest>().HasIndex(x => new { x.Status, x.CreatedAt });
+        b.Entity<AccountRecoveryRequest>().ToTable("AccountRecoveryRequests", t =>
+        {
+            t.HasCheckConstraint("CK_AccountRecoveryRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+            t.HasCheckConstraint("CK_AccountRecoveryRequest_Decision",
+                "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Explanation\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Explanation\"='')");
+            t.HasCheckConstraint("CK_AccountRecoveryRequest_At", "\"CreatedAt\">0 AND \"UserId\"<>\"DeletedUserId\"");
         });
     }
 }
