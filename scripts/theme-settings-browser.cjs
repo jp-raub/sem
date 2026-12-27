@@ -83,7 +83,7 @@ async function body(args) {
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
  const css = () => page.evaluate(() => { const r = document.documentElement; return JSON.stringify(['--green', '--hero', '--paper', '--surface', '--ink'].map(v => r.style.getPropertyValue(v).toLowerCase()).concat([r.dataset.mode, r.dataset.palette])); });
  const sent = i => JSON.parse(posts[i]);
- const visit = async () => { await readBudget(25); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-users-moved'); await page.waitForSelector('#begin-site'); };
+ const visit = async () => { await readBudget(25); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site'); };
  const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForSelector('#add-system-theme'); };
  const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site'); };
  // 画面が管理画面の閲覧（編集の入口あり）のままなら読み直さない（テーマの編集用GETは編集モードに入るたびに最新を読む）。
@@ -156,7 +156,7 @@ async function skeleton(c) {
  await enter(); check(await page.locator('#admin-themes-error').count() === 0, '再試行で入れる（失敗表示は消える）'); await leave();
  eplan.push({ status: 401, body: { error: 'x' } }); await page.locator('#begin-site').click(); await page.waitForSelector('#login-form');
  check(await page.locator('.edit-bar,#site-theme-color').count() === 0, '編集用GETが401：ログインへ戻り、編集モードに入らない');
- await relogin(); await readBudget(25); await page.goto(base + '/#/admin/users'); await page.waitForSelector('#begin-site');
+ await relogin(); await readBudget(25); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#begin-site');
  check(catalog() === cat0 && siteRow() === null && posts.length === 0, '失敗・401でもテーマの表は不変・POST 0（再ログインの記録は除く）');
  lap('編集モードの読込');
 
@@ -240,7 +240,7 @@ async function drafts(c) {
  check(await css() !== base0, '（前提）ルート移動の前はプレビュー中');
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('#app .stats,#app tbody');
  check(await css() === base0 && posts.length === n0, 'ルート移動でプレビューは確定値へ戻る（POST 0）');
- await readBudget(25); await page.evaluate(() => { location.hash = '#/admin/users'; }); await page.waitForSelector('#begin-site');
+ await readBudget(25); await page.evaluate(() => { location.hash = '#/admin/common'; }); await page.waitForSelector('#begin-site');
  check(await page.locator('.edit-bar').count() === 0 && await css() === base0, '戻ると下書きは残らない');
  // ---- 編集中は自動再取得が走らない（下書き・プレビューが保たれる） ----
  await enter(); await addDraft(secret + '三', { Accent: '#778899' }); await siteColor().selectOption({ label: secret + '三' }); const pv = await css(), gt = pathGets.get('/api/ui/themes/editor');
@@ -250,7 +250,7 @@ async function drafts(c) {
  gplan.push({ status: 401, body: { error: 'x' } }); await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange'))); await page.waitForSelector('#login-form');
  const cleared = async () => (JSON.parse(await css()).slice(0, 5)).every(v => v === '');
  check(await cleared() && await page.locator('.edit-bar,#site-theme-color').count() === 0 && posts.length === n0, '401：ログイン画面へ戻り、プレビューの配色は残らない');
- await relogin(); await readBudget(25); await page.goto(base + '/#/admin/users'); await page.waitForSelector('#begin-site'); await enter(); await addDraft(secret + '四', { Accent: '#556677' }); await siteColor().selectOption({ label: secret + '四' });
+ await relogin(); await readBudget(25); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#begin-site'); await enter(); await addDraft(secret + '四', { Accent: '#556677' }); await siteColor().selectOption({ label: secret + '四' });
  check(await css() !== base0, '（前提）pagehide前はプレビュー中');
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await cleared(), 'pagehideでプレビューを残さない');
@@ -430,7 +430,7 @@ async function failures(c) {
  const u5 = await unknownCase('JSONでない200', { status: 200, body: 'ok' });
  check([u2, u3, u4, u5].every(x => x === u1) && UUID.test(JSON.parse(u1).operationId), '結果不明の再送は毎回同じoperationId・同じ本文');
  await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
- check(catalog() === snap && (await page.locator('#admin-presets-notice').textContent()).includes('結果は確認できていません'), '結果不明のまま取消すと、その旨を示し、下書きを捨てる');
+ check(catalog() === snap && (await page.locator('#admin-site-settings-notice').textContent()).includes('結果は確認できていません'), '結果不明のまま取消すと、その旨を示し、下書きを捨てる');
  lap('エラー注入');
 
  // ---- 結果不明の本物：サーバーは保存したが応答が届かない→同じoperationIdで再送→二重に保存されない ----

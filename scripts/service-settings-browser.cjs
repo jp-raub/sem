@@ -87,8 +87,8 @@ async function body(args) {
  const dirtyText = () => page.locator('#dirty-label').textContent();
  const statusText = () => page.locator('#edit-status').textContent();
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
- const visit = async () => { await readBudget(20); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-users-moved'); await page.waitForSelector('#begin-site'); };
- const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForFunction(() => document.querySelector('#add-part-definition')); };
+ const visit = async () => { await readBudget(20); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site'); };
+ const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForFunction(() => document.querySelector('#site-name:not([disabled])')); };
  const apply = async () => { await page.locator('#modal-submit').click(); await closed(); };
  const escape = async () => { await page.keyboard.press('Escape'); await closed(); };
  const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
@@ -276,7 +276,7 @@ async function siteSection(c) {
  check(await sameHeader('合成移動前の下書き', '合成移動前の説明'), '（前提）ルート移動の前はプレビュー中');
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.board,#app .stats,#app tbody');
  check(await sameHeader(initialName, '') && posts.length === 0, 'ルート移動でプレビューは確定値へ戻る（POST 0）');
- await readBudget(20); await page.evaluate(() => { location.hash = '#/admin/users'; }); await page.waitForSelector('#begin-site');
+ await readBudget(20); await page.evaluate(() => { location.hash = '#/admin/common'; }); await page.waitForSelector('#begin-site');
  check(await nameBox().inputValue() === initialName && await page.locator('.edit-bar').count() === 0, '戻ると下書きは残らない（確定値・閲覧モード）');
  // 編集中の自動再取得は下書きを壊さない
  await enter(); await nameBox().fill('合成編集中の名前'); const eg = editorGets.length;
@@ -286,7 +286,7 @@ async function siteSection(c) {
  gplan.push({ status: 401, body: { error: 'x' } }); await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
  await page.waitForSelector('#login-form');
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0, '401：ログイン画面へ戻り、ヘッダーは既定（下書きのプレビューは残らない）');
- await relogin(); await readBudget(20); await page.goto(base + '/#/admin/users'); await page.waitForSelector('#begin-site'); await enter(); await nameBox().fill('合成pagehide前'); await subBox().fill('合成説明pagehide前');
+ await relogin(); await readBudget(20); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#begin-site'); await enter(); await nameBox().fill('合成pagehide前'); await subBox().fill('合成説明pagehide前');
  check(await sameHeader('合成pagehide前', '合成説明pagehide前'), '（前提）pagehide前はプレビュー中');
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL), 'pagehideでヘッダーは既定へ戻り、下書きを残さない');
@@ -297,7 +297,7 @@ async function siteSection(c) {
  lap('サイト設定：下書きプレビュー');
 
  // ---- 4 検証のブロック：必須・字数・使えない文字はUIで先に止める（POST 0）。mockのtoast文言 ----
- await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); // 再ログイン直後の再描画と重ならないよう、読み込み直してから編集に入る（重なると下書きの入力が新しい画面へ届かない）
+ await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); // 再ログイン直後の再描画と重ならないよう、読み込み直してから編集に入る（重なると下書きの入力が新しい画面へ届かない）
  const snap4 = svcText(), blocked = async (name, desc, label, field) => {
   await setv(nameBox(), name); await setv(subBox(), desc); const k = posts.length;
   await page.evaluate(() => { const t = document.querySelector('#toast'); t.style.display = 'none'; t.textContent = ''; });
@@ -336,7 +336,7 @@ async function siteSection(c) {
  lap('サイト設定：保存');
 
  // ---- 6 非管理者には入口がない。別の利用者のヘッダーは保存後の値 ----
- asNormal(); await readBudget(20); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#app h1');
+ asNormal(); await readBudget(20); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#app h1');
  const k6 = posts.length;
  check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-settings,#begin-site,.edit-bar,#site-name').count() === 0 && await sameHeader('合成サイト名一', '合成説明一') && posts.length === k6, '一般利用者：サイト設定の入口はなく、ヘッダーは保存後の値');
  const evId = 'ss-site-event';
@@ -351,7 +351,7 @@ async function siteSection(c) {
  check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-settings,#begin-site,.edit-bar,#site-name').count() === 0 && await sameHeader('合成サイト名一', '合成説明一'), '担当管理者：サイト設定の入口はなく、ヘッダーは保存後の値');
  run('DELETE FROM EventAdmins WHERE UserId = ? AND EventId = ?', ME, evId); run('DELETE FROM SessionEvents WHERE Id = ?', evId); asAdmin();
  // 他の人が変更した値は、閲覧中の自動再取得で次回に反映される
- await readBudget(30); await page.goto(base + '/#/admin/users'); await page.reload(); await page.waitForSelector('#begin-site');
+ await readBudget(30); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site');
  run("UPDATE ServiceSettings SET Name = '合成他者の名', Description = '合成他者の説明', RowVersion = RowVersion + 1 WHERE Id = 1");
  await page.waitForFunction(() => { const s = document.querySelector('.brand span'); return [...s.childNodes].find(n => n.nodeType === 3)?.textContent === '合成他者の名' && s.querySelector('small').textContent === '合成他者の説明' && document.querySelector('#site-name')?.value === '合成他者の名' && document.querySelector('#site-subtitle')?.value === '合成他者の説明'; }, null, { timeout: 30000 });
  check(await nameBox().inputValue() === '合成他者の名' && await subBox().inputValue() === '合成他者の説明', '他の人の変更は、閲覧中の自動再取得でヘッダー・入力欄に反映される');
@@ -397,7 +397,7 @@ async function siteSection(c) {
  check([u2, u3, u4, u5, u6].every(b => b === u1) && UUID.test(JSON.parse(u1).operationId), '結果不明の再送は毎回同じoperationId・同じ本文');
  // 取消：結果を確認できていない旨を示し、確定値へ戻る
  await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
- check(svcText() === snap8 && (await page.locator('#admin-presets-notice').textContent()).includes('結果は確認できていません') && await sameHeader((await svc()).Name, (await svc()).Description), '結果不明のまま取消すと、その旨を示し、下書きを捨ててヘッダーを確定値へ戻す');
+ check(svcText() === snap8 && (await page.locator('#admin-site-settings-notice').textContent()).includes('結果は確認できていません') && await sameHeader((await svc()).Name, (await svc()).Description), '結果不明のまま取消すと、その旨を示し、下書きを捨ててヘッダーを確定値へ戻す');
  // 結果不明の本物：サーバーは保存したが応答が届かない→同じoperationIdで再送→二重に保存されない
  await enter(); await nameBox().fill('合成再送の名'); await subBox().fill('合成再送の説明');
  const ver8 = svc().RowVersion, auditsBefore8 = siteAudits().length, k8 = posts.length;
@@ -418,7 +418,7 @@ async function siteSection(c) {
  console.log('  （幅390で最長のヘッダー：ページ横はみ出しなし=' + wide.page + '・header収まり=' + wide.header + '）');
  await page.setViewportSize({ width: 1440, height: 900 });
  await readBudget(20); eplan.push({ status: 500, body: { error: 'x' } }); await page.reload(); await page.waitForSelector('#retry-admin-site-settings');
- check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-presets').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
+ check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-profile-questions').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
  await page.locator('#retry-admin-site-settings').click(); await page.waitForSelector('#begin-site');
  check(await nameBox().inputValue() === name60, '再読み込みで復帰する');
  await readBudget(20); eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, deliveryRetentionDays: 90, extra: 1 } }); await page.reload(); await page.waitForSelector('#admin-site-settings');
@@ -464,25 +464,23 @@ async function pushServiceSection(c) {
   return route.fulfill({ status: sticky.status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(sticky.body ?? { error: 'x' }) });
  });
  const stateText = () => page.locator('#push-service-state').textContent();
- const flows = async () => { await readBudget(20); await visit(); };
+ const flows = async () => { await readBudget(20); await page.goto(c.base + '/#/admin/notifications'); await page.reload(); await page.waitForSelector('#admin-push-service'); };
  // ---- 1 表示：サイトの基本設定の直後。合成ホストはVAPID未設定＝無効。操作部品は無い ----
  await flows();
- const ids = await page.evaluate(() => [...document.querySelectorAll('#app > section')].map(s => s.id));
- const i = ids.indexOf('admin-site-settings');
- check(await page.locator('#admin-push-service h2').textContent() === 'サービス全体のPush配信' && i >= 0 && ids[i + 1] === 'admin-push-service', '区画「サービス全体のPush配信」がサイトの基本設定の直後に出る');
+  check(await page.locator('#admin-push-service h2').textContent() === 'サービス全体のPush配信', '通知設定のページに区画「サービス全体のPush配信」が出る');
  check((await stateText()).includes('現在の状態：無効') && await page.locator('#push-service-no-sender').count() === 1 && await page.locator('#admin-push-service input, #admin-push-service button').count() === 0, '合成ホスト（VAPID未設定）は「無効」と注意を出す。スイッチ・ボタンは無い');
- // ---- 1b 送信の失敗：Push配信の状態の直後。件数7種・記録なしの文言。宛先・本文は出さない ----
- check(ids[ids.indexOf('admin-push-service') + 1] === 'admin-delivery-failures' && await page.locator('#admin-delivery-failures h2').textContent() === '送信の失敗', '区画「送信の失敗」がPush配信の状態の直後に出る');
+ check((await page.locator('#admin-delivery-failures, #admin-site-settings, #admin-presets, #begin-site').count()) === 0, '通知設定のページに、送信の失敗・サイト設定・プリセットは出ない（それぞれ履歴・共通設定・イベントプリセット設定のページ）');
+ // ---- 1b 通知メール送信履歴（履歴のページ）：件数7種・記録なしの文言。宛先・本文は出さない ----
+ await readBudget(20); await page.goto(c.base + '/#/admin/history'); await page.reload(); await page.waitForSelector('#admin-delivery-failures');
+ check(await page.locator('#admin-delivery-failures h2').textContent() === '通知メール送信履歴' && await page.locator('#global-audit h2').count() === 1, '履歴のページに「監査履歴」と「通知メール送信履歴」の枠が出る');
  await page.waitForSelector('#delivery-failures-counts');
  const rows = await page.locator('#delivery-failures-counts tbody tr').count();
  const sum = await page.locator('#delivery-failures-summary').textContent();
  check(rows === 7 && sum === '失敗・期限切れの記録はありません。' && await page.locator('#delivery-failures-recent').count() === 0, '記録が無いときは7種類すべて0件・「記録はありません」・直近の表は出ない');
  check(!/@|SENTINEL|payload/i.test(await page.locator('#admin-delivery-failures').innerText()), '区画に宛先・本文らしき文字を出さない');
- const others = ['#admin-site-settings', '#admin-presets', '#admin-profile-questions', '#admin-site-theme', '#admin-system-themes', '#admin-users-moved'];
- check((await Promise.all(others.map(s => page.locator(s).count()))).every(n => n === 1), 'サイト設定・プリセット・追加設問・テーマ・ユーザーの他区画は変わらず出る');
  lap('Push配信の状態：表示');
  // ---- 2 有効（注入）：注意を出さない ----
- sticky = { status: 200, body: { enabled: true } }; await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
+ sticky = { status: 200, body: { enabled: true } }; await readBudget(20); await page.goto(c.base + '/#/admin/notifications'); await page.reload(); await page.waitForSelector('#admin-push-service');
  check((await stateText()).includes('現在の状態：有効') && await page.locator('#push-service-no-sender').count() === 0, 'VAPID設定あり（enabled=true）は「有効」で注意を出さない');
  // ---- 3 形式違い・失敗は、読取関数が受け入れない ----
  for (const [label, act] of [['500', { status: 500, body: { error: 'x' } }], ['キー欠落', { status: 200, body: {} }], ['型違い', { status: 200, body: { enabled: 'true' } }], ['余分なキー', { status: 200, body: { enabled: true, epoch: 1 } }]]) {
@@ -491,13 +489,13 @@ async function pushServiceSection(c) {
  }
  // ---- 4 読取失敗：この区画だけ失敗表示（無効とは表示しない）。編集は妨げない ----
  sticky = { status: 500, body: { error: 'x' } }; await readBudget(20); await page.reload(); await page.waitForSelector('#admin-push-service');
- check(await page.locator('#admin-push-service [role=alert]').count() === 1 && await page.locator('#retry-admin-push-service').count() === 1 && !(await page.locator('#admin-push-service').textContent()).includes('現在の状態') && await page.locator('#begin-site').count() === 1 && await page.locator('#admin-site-settings #site-name').count() === 1, '読取失敗：この区画だけ失敗表示（無効とは表示しない）。他の区画・編集の入口は残る');
+ check(await page.locator('#admin-push-service [role=alert]').count() === 1 && await page.locator('#retry-admin-push-service').count() === 1 && !(await page.locator('#admin-push-service').textContent()).includes('現在の状態') , '読取失敗：この区画だけ失敗表示（無効とは表示しない）');
  // ---- 5 401：再ログインを案内する ----
  sticky = { status: 401, body: { error: 'x' } }; await readBudget(20); await page.reload(); await page.waitForSelector('#login-form'); sticky = null;
  check((await page.locator('#auth-status').textContent()).includes('セッションが終了しました') && await page.locator('#admin-push-service').count() === 0, '読取が401：再ログインを案内する');
  await relogin(); await flows();
  // ---- 6 全体管理者でなければ区画も入口も出ない（APIも404） ----
- asNormal(); await readBudget(20); await page.goto(c.base + '/#/admin/users'); await page.reload(); await page.waitForTimeout(1500);
+ asNormal(); await readBudget(20); await page.goto(c.base + '/#/admin/notifications'); await page.reload(); await page.waitForTimeout(1500);
  const nonAdmin = await page.evaluate(async () => (await fetch('/api/ui/admin/push-service', { cache: 'no-store', credentials: 'same-origin' })).status);
  check(nonAdmin === 404 && await page.locator('#admin-push-service, #begin-site').count() === 0, '全体管理者でなければ区画・入口は出ない（APIも404）');
  asAdmin();
@@ -660,7 +658,7 @@ async function eventPresetSection(c) {
  // 固定ヘッダーの下へ潜らない位置へ区画の先頭を合わせる（Playwrightの自動スクロールは固定ヘッダーを考慮しない）。操作の前に呼ぶ。
  const top = k => page.evaluate(sel => { document.querySelector(sel).scrollIntoView({ block: 'start', behavior: 'instant' }); }, panel(k)); // 区画の scroll-margin-top（固定ヘッダー分）が効く
  const begin = async k => { await top(k); await page.locator(panel(k) + ' [data-act="begin"]').click(); };
- const visitPresets = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-event-presets [data-act="begin"]'); };
+ const visitPresets = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/presets'); await page.reload(); await page.waitForSelector('#admin-event-presets [data-act="begin"]'); };
  const base0 = () => new URL(page.url()).origin;
  const posts = [];
  page.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/event-presets\//.test(r.url())) posts.push({ path: new URL(r.url()).pathname, body: JSON.parse(r.postData() || '{}') }); });

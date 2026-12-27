@@ -182,7 +182,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
     await plain.page.setViewportSize({ width, height: 900 }); await appearanceReady(plain.page, scheme);
     await plain.page.goto(origin + '/#/'); await plain.page.waitForSelector('#menu');
-    check(await plain.page.locator('#header-drawer a[href="#/admin/mail"]').count() === 0 && await plain.page.locator('#header-drawer a[href="#/admin/users"]').count() === 0, `一般利用者のメニューにメール送信設定の項を出さない ${width}px ${scheme}`);
+    check(await plain.page.locator('#header-drawer a[href="#/admin/mail"]').count() === 0 && await plain.page.locator('#header-drawer a[href="#/admin/service"]').count() === 0, `一般利用者のメニューにメール送信設定の項を出さない ${width}px ${scheme}`);
    }
   }
 

@@ -172,7 +172,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await apiStatus(U, '/api/ui/admin/users') === 403 && await apiStatus(U, '/api/ui/admin/users/page/1') === 403 && await apiStatus(U, '/api/admin/recovery/state') === 403, `${label}は読み取りAPI・復旧状態APIとも403`);
    await U.page.goto(origin + '/#/admin/users');
    await U.page.waitForFunction(() => document.querySelector('#app h1')?.textContent === 'サービス管理を表示できません');
-   check(await U.page.locator('#admin-users,table,[data-account-id]').count() === 0 && await U.page.locator('#header-drawer a[href="#/admin/users"]').count() === 0, `${label}にはアカウント表もメニュー項目も出ない`);
+   check(await U.page.locator('#admin-users,table,[data-account-id]').count() === 0 && await U.page.locator('#header-drawer a[href="#/admin/service"]').count() === 0, `${label}にはアカウント表もメニュー項目も出ない`);
   }
   {
    const A = await client();
@@ -203,7 +203,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   await admin.page.waitForSelector('#admin-accounts-slot table.account-table');
   {
    const h1 = await admin.page.locator('#app h1').first().textContent();
-   check(h1.trim() === 'ユーザー一覧' && await admin.page.locator('#admin-accounts-slot tbody tr').count() === 100 && await admin.page.locator('#admin-users-next').isEnabled(), '全体管理者には新ルートで100件ずつの表が出る');
+   check(h1.trim() === 'ユーザー管理' && await admin.page.locator('#admin-accounts-slot tbody tr').count() === 100 && await admin.page.locator('#admin-users-next').isEnabled(), '全体管理者には新ルートで100件ずつの表が出る');
    await admin.page.click('#admin-users-next');
    await admin.page.waitForFunction(() => document.querySelectorAll('#admin-accounts-slot tbody tr').length > 0 && document.querySelector('#admin-users-prev:not([disabled])'));
    await admin.page.click('#admin-users-prev');
@@ -253,14 +253,17 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.click('#admin-users-prev');
    await admin.page.waitForSelector(`[data-account-row="${ADMIN}"]`);
    check(await admin.page.locator('#admin-users tbody tr').count() === 100, '前のページへ戻れる');
-   // サービス管理（旧ルート）：アカウント表は出さず、ユーザー一覧への案内を出す。既存の招待台帳（同じ画面）を壊さない。
-   await admin.page.goto(origin + '/#/admin/users'); await admin.page.waitForSelector('.invitation-admin-ledger'); try { await admin.page.waitForSelector('#admin-presets #retry-admin-presets'); } catch (e) { throw Error('旧ルートの描画: ' + (await admin.page.locator('#app').innerText()).replace(/\s+/g, ' ').slice(500, 1500)); } await admin.page.waitForSelector('#admin-profile-questions #retry-admin-profile-questions');
-   check(await admin.page.locator('#admin-users-moved a[href="#/admin/accounts"]').count() === 1 && await admin.page.locator('#admin-users table,[data-account-id]').count() === 0, 'サービス管理にはアカウント表を出さず、ユーザー一覧への案内だけを出す');
-   check(await admin.page.locator('.invitation-admin-ledger').count() === 1 && await admin.page.locator('#unconnected-scope').textContent().then(t => t.includes('アカウント表の閲覧') && t.includes('演奏パートのプリセットとプロフィールの追加設問の管理は接続済み') && t.includes('他の人のプロフィールの編集は提供しません') && !t.includes('まだ接続していません')), '同じ画面の招待台帳と範囲の案内が残る（プリセットは接続済み・他の人のプロフィール編集は提供しない）');
+   // サービス管理は6つのページへ分かれた。旧ルート（#/admin/users）はサービス管理のページへ移り、設定項目はそれぞれのページに出る。
+   await admin.page.goto(origin + '/#/admin/users'); await admin.page.waitForSelector('#admin-service-links');
+   check(await admin.page.evaluate(() => location.hash) === '#/admin/service' && await admin.page.locator('#admin-service-links a[href="#/admin/accounts"]').count() === 1 && await admin.page.locator('#admin-users table,[data-account-id],#admin-presets,.invitation-admin-ledger').count() === 0, '旧ルートはサービス管理のページへ移り、そこにはリンクだけを出す（アカウント表・設定・台帳は出さない）');
+   await admin.page.goto(origin + '/#/admin/accounts'); await admin.page.waitForSelector('.invitation-admin-ledger');
+   check(await admin.page.locator('#admin-users-moved').count() === 0 && await admin.page.locator('.invitation-admin-ledger').count() === 1, 'ユーザー管理のページに招待リンク一覧（台帳）が出る');
    // 合成認証ホストにはプリセットのAPIが無いため、プリセット区画は0件ではなく読込失敗として示し、編集入口を出さない（実製品ホストでの動作は event-admin-browser.cjs で確認）。
+   await admin.page.goto(origin + '/#/admin/presets'); try { await admin.page.waitForSelector('#admin-presets #retry-admin-presets'); } catch (e) { throw Error('プリセットページの描画: ' + (await admin.page.locator('#app').innerText()).replace(/\s+/g, ' ').slice(0, 1000)); }
    check(await admin.page.locator('#admin-presets #retry-admin-presets').count() === 1 && (await admin.page.locator('#admin-presets [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#begin-site').count() === 0, 'プリセット区画は取得失敗を0件と偽らず、編集入口を出さない（合成ホストにAPIなし）');
-   // プロフィールの追加設問も同様（合成認証ホストにAPIが無い）。読取失敗は区画だけの失敗表示で、アカウント表・招待台帳・プリセット区画を消さない。
-   check(await admin.page.locator('#admin-profile-questions #retry-admin-profile-questions').count() === 1 && (await admin.page.locator('#admin-profile-questions [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#admin-profile-questions article,#add-profile-question,#begin-site').count() === 0 && await admin.page.locator('#admin-users-moved').count() === 1 && await admin.page.locator('.invitation-admin-ledger').count() === 1, 'プロフィールの追加設問区画は取得失敗を0件と偽らず、編集入口を出さず、他の区画を消さない（合成ホストにAPIなし）');
+   // プロフィールの追加設問も同様（共通設定のページ。合成認証ホストにAPIが無い）。読取失敗は区画だけの失敗表示で、他の区画を消さない。
+   await admin.page.goto(origin + '/#/admin/common'); await admin.page.waitForSelector('#admin-profile-questions #retry-admin-profile-questions');
+   check(await admin.page.locator('#admin-profile-questions #retry-admin-profile-questions').count() === 1 && (await admin.page.locator('#admin-profile-questions [role=alert]').textContent()).includes('0件という意味ではありません') && await admin.page.locator('#admin-profile-questions article,#add-profile-question').count() === 0 && await admin.page.locator('#admin-site-settings').count() === 1, 'プロフィールの追加設問区画は取得失敗を0件と偽らず、編集入口を出さず、他の区画を消さない（合成ホストにAPIなし）');
   }
 
   // ---- 3. 復旧が不可能な対象の入口は無効（特権・自分自身・停止中・メール未確認） ----
