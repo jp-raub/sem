@@ -9,6 +9,10 @@ namespace Sem.Hosting;
 /// </summary>
 public static class RestoreStartup
 {
+    /// <summary>元へ戻せなかった復元の印があるか（ある間は通常起動しない）。</summary>
+    public static bool Blocked(BackupSettings backup) => BackupRestorer.Blocked(backup);
+
+
     [SupportedOSPlatform("linux")]
     public static async Task<string?> ApplyAsync(ProductSettings product, BackupSettings? backup, TextWriter error, RestoreBackupHooks? hooks = null, TimeProvider? clock = null, CancellationToken ct = default)
     {

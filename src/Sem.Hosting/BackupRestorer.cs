@@ -303,6 +303,7 @@ public static class BackupRestorer
             var cleanupIncomplete = false;
             try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { cleanupIncomplete = true; }
             RecordStatus(root, clock, cleanupIncomplete ? "partial" : "ok", source.Name, preName, null, erased);
+            ClearBlock(root);
             return new(cleanupIncomplete ? RestoreOutcome.Partial : RestoreOutcome.Restored, Name: source.Name, PreRestore: preName, SnapshotId: snapshotId,
                 Users: users, Suppressed: suppressed, CleanupIncomplete: cleanupIncomplete, Work: cleanupIncomplete ? Path.GetFileName(work) : null, Erased: erased);
         } catch (Exception) when (!committed) {
@@ -311,6 +312,7 @@ public static class BackupRestorer
             var complete = false;
             try { held ??= StorageLease.Acquire(data); complete = Rollback(); } catch (Exception) { complete = false; }
             RecordStatus(root, clock, complete ? "rolled-back" : "rollback-failed", source.Name, preName, stage);
+            if (!complete) MarkBlocked(root);
             return new(RestoreOutcome.Failed, Stage: stage, RollbackComplete: complete, PreRestore: preName, Work: complete ? null : Path.GetFileName(work));
         } finally { held?.Dispose(); backupLock.Dispose(); }
 
@@ -328,6 +330,12 @@ public static class BackupRestorer
             return complete;
         }
     }
+
+    /// <summary>元へ戻せなかった復元の印（<c>restore-blocked</c>）。ある間は通常起動しない（壊れたか中途半端なDBへ利用者が書き込まないため）。運用者が復旧前の退避から戻すと外れる。</summary>
+    public const string BlockFileName = "restore-blocked";
+    public static bool Blocked(BackupSettings backup) => File.Exists(Path.Combine(backup.Directory, BlockFileName));
+    static void MarkBlocked(string root) { try { File.WriteAllText(Path.Combine(root, BlockFileName), "rollback-failed\n"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* 記録できなくても状態ファイルに rollback-failed は残る */ } }
+    static void ClearBlock(string root) { try { File.Delete(Path.Combine(root, BlockFileName)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* 次の起動で再び止まる側に倒す */ } }
 
     static Task Fault(RestoreBackupHooks? hooks, RestoreStage stage) => hooks?.Fault?.Invoke(stage) ?? Task.CompletedTask;
 

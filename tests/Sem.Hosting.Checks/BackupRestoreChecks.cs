@@ -374,6 +374,7 @@ static partial class BackupRunnerChecks
         Check(incomplete.Code == 1 && Regex.IsMatch(incomplete.Err, @"^SEM_HOST_OPERATOR_FAILED command=restore-backup stage=place rollback=incomplete preRestore=pre-restore-\S+ work=\.sem-restore-[0-9a-f]{32}\r?\n$"), "復元：巻き戻せなければ rollback=incomplete（退避と作業領域の名前だけを出す）");
         Check(RetStatus(l2).GetProperty("lastRestore").GetProperty("result").GetString() == "rollback-failed" && Directory.GetDirectories(l2.Bk, "pre-restore-*").Length == 1 && BackupRetention.IsVerified(Directory.GetDirectories(l2.Bk, "pre-restore-*").Single()), "復元：rollback-failed を記録し、検証済みの退避は残す");
         Check(Rejected(await RunOp(l2, ["--confirm", name2]), "staging-present"), "復元：巻き戻せなかった後は、人が確認するまで次の復元を拒否");
+        Check(BackupRestorer.Blocked(new BackupSettings(l2.Bk)) && File.Exists(Path.Combine(l2.Bk, BackupRestorer.BlockFileName)), "復元：巻き戻せなかったときは通常起動を止める印（restore-blocked）を残す");
 
         // 巻き戻しにlease（runtime lock）が要る：確定前にアプリが起動していれば、何も触らない。
         var (l3, name3) = await FaultLayout("rest-fault3");
@@ -382,6 +383,14 @@ static partial class BackupRunnerChecks
         var busy = await RunOp(l3, ["--confirm", name3], hookBusy);
         Check(busy.Code == 1 && busy.Err.Contains("rollback=incomplete") && taken is not null, "復元：確定前の失敗後にlockが取れなければ巻き戻さず rollback=incomplete");
         taken?.Dispose();
+        Check(BackupRestorer.Blocked(new BackupSettings(l3.Bk)), "復元：lockが取れず巻き戻せなかったときも印を残す（何も触らず、通常起動もしない）");
+
+        // 印は、復元が成功すると外れる（運用者が復旧前の退避から戻した場合）。印だけでは新しい復元を妨げない。
+        var (l4, name4) = await FaultLayout("rest-block-clear");
+        File.WriteAllText(Path.Combine(l4.Bk, BackupRestorer.BlockFileName), "rollback-failed\n");
+        Check(BackupRestorer.Blocked(new BackupSettings(l4.Bk)), "復元：印があれば起動を止める判定になる");
+        var okRun = await RunOp(l4, ["--confirm", name4]);
+        Check(okRun.Code == 0 && !BackupRestorer.Blocked(new BackupSettings(l4.Bk)), "復元：成功すると印が外れる");
     }
 
     // 失敗注入用の配置：バックアップを取った後でDB・鍵を変える。
