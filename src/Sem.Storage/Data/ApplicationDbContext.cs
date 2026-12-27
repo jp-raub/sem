@@ -35,6 +35,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
     public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
+    public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
+    public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -799,6 +801,39 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_SiteThemePreferences_Id", "\"Id\"=1");
             t.HasCheckConstraint("CK_SiteThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
             t.HasCheckConstraint("CK_SiteThemePreferences_RowVersion", "\"RowVersion\">=0");
+        });
+        // アカウント削除。申請は本人1人につき確認待ち1件まで。利用者の行は履歴の参照先として残す（Restrict）。
+        b.Entity<AccountDeletionRequest>().HasKey(x => x.Id);
+        b.Entity<AccountDeletionRequest>().Property(x => x.Id).HasMaxLength(36);
+        b.Entity<AccountDeletionRequest>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<AccountDeletionRequest>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<AccountDeletionRequest>().Property(x => x.DecidedBy).HasMaxLength(450);
+        b.Entity<AccountDeletionRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountDeletionRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.DecidedBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountDeletionRequest>().HasIndex(x => x.UserId).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<AccountDeletionRequest>().HasIndex(x => new { x.Status, x.CreatedAt });
+        b.Entity<AccountDeletionRequest>().ToTable("AccountDeletionRequests", t =>
+        {
+            t.HasCheckConstraint("CK_AccountDeletionRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+            t.HasCheckConstraint("CK_AccountDeletionRequest_Decision",
+                "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
+            t.HasCheckConstraint("CK_AccountDeletionRequest_At", "\"CreatedAt\">0");
+        });
+        b.Entity<DeletedAccount>().HasKey(x => x.UserId);
+        b.Entity<DeletedAccount>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<DeletedAccount>().Property(x => x.RecoveryKeyHash).HasMaxLength(64);
+        b.Entity<DeletedAccount>().Property(x => x.RequestId).HasMaxLength(36);
+        b.Entity<DeletedAccount>().Property(x => x.RecoveredToUserId).HasMaxLength(450);
+        b.Entity<DeletedAccount>().HasOne<ApplicationUser>().WithOne().HasForeignKey<DeletedAccount>(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DeletedAccount>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.RecoveredToUserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DeletedAccount>().HasOne<AccountDeletionRequest>().WithMany().HasForeignKey(x => x.RequestId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DeletedAccount>().HasIndex(x => x.RecoveryKeyHash).IsUnique();
+        b.Entity<DeletedAccount>().HasIndex(x => x.RequestId).IsUnique();
+        b.Entity<DeletedAccount>().ToTable("DeletedAccounts", t =>
+        {
+            t.HasCheckConstraint("CK_DeletedAccount_Hash", "length(\"RecoveryKeyHash\")=64");
+            t.HasCheckConstraint("CK_DeletedAccount_Recovery", "(\"RecoveredAt\" IS NULL AND \"RecoveredToUserId\" IS NULL) OR (\"RecoveredAt\">0 AND \"RecoveredToUserId\" IS NOT NULL)");
+            t.HasCheckConstraint("CK_DeletedAccount_At", "\"DeletedAt\">0");
         });
     }
 }

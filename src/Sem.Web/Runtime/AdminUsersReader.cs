@@ -25,7 +25,7 @@ public static class AdminUsersReader {
    if(!await AuthenticationSession.ValidAsync(db,principal,identity,ct))return new("unauthorized");
    var id=AuthenticationSession.SingleClaim(principal,identity.ClaimsIdentity.UserIdClaimType)!;
    if(!await db.Users.AsNoTracking().AnyAsync(u=>u.Id==id&&u.IsAdmin,ct))return new("forbidden");
-   var rows=await db.Users.AsNoTracking().OrderBy(u=>u.DisplayName).ThenBy(u=>u.Id).Skip(checked(page*PageSize)).Take(PageSize+1)
+   var rows=await db.Users.AsNoTracking().Where(u=>!db.DeletedAccounts.Any(d=>d.UserId==u.Id)).OrderBy(u=>u.DisplayName).ThenBy(u=>u.Id).Skip(checked(page*PageSize)).Take(PageSize+1)
     .Select(u=>new{u.Id,u.DisplayName,u.IsAdmin,u.Bootstrap,u.Enabled,u.EmailConfirmed,Complete=u.Email!=null&&u.Email!=""&&u.NormalizedEmail!=null&&u.NormalizedEmail!=""&&u.SecurityStamp!=null&&u.SecurityStamp!=""}).ToArrayAsync(ct);
    var shown=rows.Take(PageSize).ToArray();var ids=shown.Select(r=>r.Id).ToArray();
    if(shown.Any(r=>r.Id.Length is 0 or >128||r.DisplayName.Length>2000))return new("invalid");
