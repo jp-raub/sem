@@ -286,12 +286,12 @@ assert "SemAdminUsers.editing()" in (web/'ProductUI/authentication.js').read_tex
 assert "'/api/ui/profile-questions/editor'" in admin_view and "'/api/ui/profile-questions'" in admin_view and 'expectedVersion' in admin_view and 'profileQuestionVersion' in admin_view and 'hasAnswers' in admin_view and 'questionAnswered' in admin_view
 assert admin_view.index("label:'プリセット'")<admin_view.index("label:'プロフィールの追加設問'")  # 保存順：プリセット→プロフィールの追加設問（別の要求）
 assert 'readQuestions' in (web/'ProductUI/authentication.js').read_text() and 'questionsFailed' in (web/'ProductUI/authentication.js').read_text()  # 読取失敗は区画だけの失敗表示
-# 任意通知Pushの全体スイッチUI（WP25 PR⑪）：読取は専用のGET（authentication.js の loadAdministration が別に呼ぶ。共有の応答形状は変えない）、確定は1要求（POST /api/ui/admin/manual-push）。保存順はサイト設定→Push配信→テーマ。ON保存の前は画面内の確認（confirm()を使わない）・下書きはメモリだけ・新しいJSファイルなし。
-mp_ui=admin_view.split('// ---- 任意通知のPush配信（全体スイッチ。GET/POST /api/ui/admin/manual-push） ----',1)[1].split('// ---- プロフィールの追加設問（WP13 PR④） ----',1)[0]
-assert "'/api/ui/admin/manual-push'" in mp_ui and 'expectedEpoch' in mp_ui and 'operationId' in mp_ui and 'senderConfigured' in mp_ui and "'enabled,epoch,senderConfigured'" in mp_ui and "'enabled,epoch'" in mp_ui
-assert 'confirm(' not in admin_view.replace('manual-push-confirm','') and 'manual-push-confirm' in mp_ui and 'localStorage' not in mp_ui and 'sessionStorage' not in mp_ui and 'console.' not in mp_ui  # 確認は画面内。端末保存・consoleなし
-assert admin_view.index("label:'サイト設定'")<admin_view.index("label:'Push配信'")<admin_view.index("label:'テーマ'")<admin_view.index("label:'プリセット'")  # 保存順：サイト設定→Push配信→テーマ→プリセット
-assert 'readManualPush' in (web/'ProductUI/authentication.js').read_text() and 'manualPushFailed' in (web/'ProductUI/authentication.js').read_text() and 'readManualPush' in admin_view.split('Object.freeze({',1)[1]  # 読取失敗は区画だけの失敗表示
+# サービス全体のPush配信の状態（読取専用。T「VAPIDの有無で切り替える」）：切り替えのスイッチ・保存・確認は無い。読取は専用のGET（authentication.js の loadAdministration が別に呼ぶ。共有の応答形状は変えない）。保存順はサイト設定→テーマ→プリセット。
+ps_ui=admin_view.split('// ---- サービス全体のPush配信の状態（読取専用。GET /api/ui/admin/push-service。切り替えは無く、VAPID設定の有無で決まる） ----',1)[1].split('// ---- 送信の失敗（読み取りだけ。',1)[0]
+assert "'/api/ui/admin/push-service'" in ps_ui and "'enabled'" in ps_ui and 'localStorage' not in ps_ui and 'sessionStorage' not in ps_ui and 'console.' not in ps_ui and 'postJson' not in ps_ui and 'checkbox' not in ps_ui  # 読むだけ。操作部品なし・端末保存・consoleなし
+assert 'manual-push' not in admin_view and 'expectedEpoch' not in admin_view and 'senderConfigured' not in admin_view and "label:'Push配信'" not in admin_view  # 旧・全体スイッチの画面・保存は無い
+assert admin_view.index("label:'サイト設定'")<admin_view.index("label:'テーマ'")<admin_view.index("label:'プリセット'")  # 保存順：サイト設定→テーマ→プリセット
+assert 'readPushService' in (web/'ProductUI/authentication.js').read_text() and 'pushServiceFailed' in (web/'ProductUI/authentication.js').read_text() and 'readPushService' in admin_view.split('Object.freeze({',1)[1]  # 読取失敗は区画だけの失敗表示
 assert '必須' not in admin_view.split('// ---- プロフィールの追加設問（WP13 PR④） ----',1)[1].split('// ---- 復旧API ----',1)[0]  # 保存先の無い「必須」を作らない
 # 特権初期設定の確認リンクを開く画面の接続（WP05 PR④c）。専用ビュー（setup-view.js）は /api/setup/* の確認・状態・options・完了だけを呼ぶ。初期設定の開始（作成・発行）は画面にもHTTPにも無い（運用者コマンドだけ）。
 setup_view=(web/'ProductUI/setup-view.js').read_text()
@@ -1773,11 +1773,11 @@ import re as _re
 role_ui=''.join(l for l in (admin_view.split(' // 権限の編集モード（このページだけの下書き）',1)[1].split(' const accountsEditing=',1)[0]+admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]).splitlines(True) if not l.strip().startswith('//'))
 assert 'site.roles' not in admin_view and 'rApply' not in admin_view and 'openRole' not in admin_view and 'reloadRoles' not in admin_view and 'roleSubmit' not in admin_view  # T29 PR-8：サービス管理の編集モードの権限の下書きは残さない
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
-assert sorted(post_urls)==['/api/ui/admin/manual-push','/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/manual-push'")==2 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は6つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。Push配信の全体スイッチはPOSTの1か所＋GETの1か所）
+assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/push-service'")==1 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。サービス全体のPush配信の状態はGETの1か所だけで、保存しない）
 assert admin_view.count("method:'POST'")==2 and "method:'DELETE'" not in admin_view and "method:'PUT'" not in admin_view and "method:'PATCH'" not in admin_view  # 書込みは確定要求と復旧APIのPOSTだけ
 for other in (web/'ProductUI').glob('*.js'):
     assert other.name=='admin-users-view.js' or '/api/ui/admin/users/roles' not in other.read_text(), other  # 権限の保存は専用ビューだけ
-assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','Push配信','テーマ','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→Push配信→テーマ→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
+assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','テーマ','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→テーマ→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
 assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
@@ -1791,7 +1791,7 @@ assert '提供しません' in admin_view and 'アカウントの削除は提供
 assert '.invitation-admin-ledger button' in admin_view and 'button:not(.account-name)' not in admin_view and "'/api/ui/admin/users/roles'" not in program  # 編集中も復旧・ページ送りは無効のまま。Program.csには出ない
 assert (root/'scripts/service-settings-browser.cjs').exists() and 'service-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and '## 権限の変更UI（WP22 PR②）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更UI（WP22 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR④：サイト設定（サイト名・説明）のUI（admin-users-view.js・authentication.js）。UI境界：送信先は site-settings の保存と読取だけ・端末保存なし・二重送信防止・成功表示の条件・下書きプレビューは送信しない。Runtime・Storage・wwwrootは変えない。
-site_ui=''.join(l for l in admin_view.split(' // ---- サイト設定（WP22 PR④） ----',1)[1].split(' // ---- 任意通知のPush配信（全体スイッチ。GET/POST /api/ui/admin/manual-push） ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
+site_ui=''.join(l for l in admin_view.split(' // ---- サイト設定（WP22 PR④） ----',1)[1].split(' // ---- サービス全体のPush配信の状態（読取専用。GET /api/ui/admin/push-service。切り替えは無く、VAPID設定の有無で決まる） ----',1)[0].splitlines(True) if not l.strip().startswith('//'))
 auth_src=(web/'ProductUI/authentication.js').read_text()
 assert "'/api/ui/site-settings/editor'" in site_ui and "'/api/ui/site-settings'" not in site_ui and "method:'POST'" not in site_ui and site_ui.count('fetch(')==1  # 区画のコードの通信は編集用GETの1か所だけ（保存は共通の postJson 経由で、parts() の1か所）
 assert 'previewNow' in site_ui and 'postJson' not in site_ui and 'previewFn' in site_ui  # 下書きプレビューはヘッダーの描き直しだけ（通信なし）
@@ -2059,8 +2059,8 @@ _vk=_re.findall(r'B[A-Za-z0-9_-]{86}',''.join(p.read_text() for p in (root/'scri
 assert not _vk  # VAPID公開鍵（base64url 87字・先頭B）の固定値をリポジトリへ入れない
 # WP25 PR④：管理者の任意通知UI（ProductUI/event-view.js の nx* 部）。UIだけの変更（Runtime・Storage・Program.cs・migration・wwwroot・新規JSなし）。保存API呼び出しは送信の1か所、宛先人数のプレビューも1か所。
 nx_ui=view.split('// ---- 管理者の任意通知（WP25 PR④）',1)[1].split('// ---- 日次バックアップの管理（PR6）',1)[0]
-assert nx_ui.count("'notifications/manual'")==1 and nx_ui.count("'notifications/manual/preview'")==1 and nx_ui.count('overviewSend(')==2 and nx_ui.count('fetch(')==2 and nx_ui.count("fetch('/api/ui/admin/manual-push',{cache:'no-store',credentials:'same-origin'})")==1 and nx_ui.count("c.options.isAdmin")==1 and nx_ui.count("method:")==0 and "/notifications/manual'" in nx_ui  # POSTは送信1か所＋プレビュー1か所（共通のPOST部品経由）。履歴の読取りは fetch 1か所（GET）
-for forbidden in ('localStorage','sessionStorage','console.','document.cookie','window.history','history.push','history.replace','location.href','innerText','innerHTML','insertAdjacentHTML','outerHTML','document.write','eval(','new Function',"createElement('a')",'（模擬）','デモ','dataset.title','dataset.body','dataset.request','.href=','setInterval','setTimeout','/api/ui/messages','/push'):
+assert nx_ui.count("'notifications/manual'")==1 and nx_ui.count("'notifications/manual/preview'")==1 and nx_ui.count('overviewSend(')==2 and nx_ui.count('fetch(')==2 and nx_ui.count("fetch('/api/ui/admin/push-service',{cache:'no-store',credentials:'same-origin'})")==1 and nx_ui.count("c.options.isAdmin")==1 and nx_ui.count("method:")==0 and "/notifications/manual'" in nx_ui  # POSTは送信1か所＋プレビュー1か所（共通のPOST部品経由）。履歴の読取りは fetch 1か所（GET）
+for forbidden in ('localStorage','sessionStorage','console.','document.cookie','window.history','history.push','history.replace','location.href','innerText','innerHTML','insertAdjacentHTML','outerHTML','document.write','eval(','new Function',"createElement('a')",'（模擬）','デモ','dataset.title','dataset.body','dataset.request','.href=','setInterval','setTimeout','/api/ui/messages','/api/ui/push'):
     assert forbidden not in nx_ui, forbidden  # 端末ストレージ・console・URL・DOM属性へ件名・本文を出さない／HTMLを実行しない（textContentだけ）／定期再取得に入れない／模擬を出さない
 assert "{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason}" in nx_ui and "{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail}" in nx_ui and 'crypto.randomUUID()' in nx_ui and "!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.mail!==m.mail||c.req.reason!==m.reason" in nx_ui and "c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.forceMenu=false;c.mail=true;" in nx_ui  # requestId はGUID。同じ内容の再送だけ再利用し、成功したら捨てて入力を空にする
 assert "if(c.items===null&&!c.loading)nxLoad();" in nx_ui and "if(!c.loading&&c.items===null)nxLoad();" in nx_ui and "'{}','notifications/manual/preview'" in nx_ui and 'nxHist(JSON.parse(t))' in nx_ui and "ckKeys(b,'notifications,truncated')" in nx_ui and "ckKeys(b,'id,mail,pushAdmitted,pushMode,recipientCount,sentAt')" in nx_ui and "ckKeys(b,'recipientCount,recipientMax')" in nx_ui  # 履歴の読取はタブを最初に開いたとき（と失敗の再読込）だけ。形式違いの応答は失敗扱い
@@ -2071,7 +2071,7 @@ assert 'Push通知は下の指定に従い、受信者が端末を登録し、�
 assert "NX_FORCE_NOTICE='利用者がオプトアウトしていても送ります。実行理由は記録されます。'" in nx_ui and nx_ui.count('NX_FORCE_NOTICE')>=3 and "NX_MODES=['off','on','force']" in nx_ui and "id:'manual-notify-push-'+value" in nx_ui and "id:'manual-notify-force'" in nx_ui and "if(n)n.textContent=nxLen(c.reason.trim())" in nx_ui  # 注意文は強制を選んだときだけの領域に置く
 assert "if(mode==='force'){" in nx_ui and "nxLen(reason)>200" in nx_ui and "強制送信の理由を入力してください。" in nx_ui and "mode:'on',reason:''" in nx_ui  # 強制は理由必須（200字）。既定の指定は on
 assert "ckKeys(x,'body,id,mail,pushAdmitted,pushMode,recipientCount,sentAt,title')" in nx_ui and "typeof x.pushAdmitted!=='boolean'" in nx_ui and "x.pushMode==='off'&&x.pushAdmitted" in nx_ui and "code==='forceLimit'" in nx_ui and "'data-manual-notify-push'" in nx_ui  # 履歴の厳密検査（off は受付済みにならない）・強制の流量制限の案内
-assert "fetch('/api/ui/admin/manual-push'" in nx_ui and "ckKeys(b,'enabled,epoch,senderConfigured')" in nx_ui and "c.switchOn=r.data.enabled" in nx_ui and "c.switchOn===false" in nx_ui and "isAdmin:person.isAdmin===true" in adapter  # 全体スイッチの読取は全体管理者だけ・1回だけ・形式違いや権限なしでは何も出さない
+assert "fetch('/api/ui/admin/push-service'" in nx_ui and "ckKeys(b,'enabled')" in nx_ui and "c.switchOn=r.data.enabled" in nx_ui and "c.switchOn===false" in nx_ui and "isAdmin:person.isAdmin===true" in adapter  # 全体スイッチの読取は全体管理者だけ・1回だけ・形式違いや権限なしでは何も出さない
 assert "if(!v.canManage){nxReset();return;}" in nx_ui and "c.editing||!d||d.open||nxm||mnModal||scModal||cnModal||rqModal||peModal||overviewSave.busy" in nx_ui and 'nxReset();commentEditor=null' in view and "window.SemEventView.closeManualNotify(true)" in adapter and "dialog.dataset.manualNotify" in adapter and "window.SemEventView.manualNotifySubmit()" in adapter  # 非管理者にはタブも呼出しも出さない・編集mode中と他のモーダルの間は開かない・利用者変更／画面離脱で破棄。入口はauthentication.jsから呼ぶ
 assert "'-messages-tab'" in nx_ui and "'data-ops-tab':'messages'" in nx_ui and "'data-ops-pane':'messages'" in nx_ui and '[data-ops-tab="messages"]' in view.split('function pgBuild(c){',1)[1][:1800]  # mockと同じ data-ops-tab="messages"。当日進行のタブは通知タブの手前（mockの順）に入る
 assert 'ManualNotification' not in (web/'Program.cs').read_text() and not (web/'ProductUI/manual-notification-view.js').exists()  # 新規JSファイルなし・Program.csは変更なし
@@ -2189,13 +2189,13 @@ assert 'services.AddSemPushDelivery();' in (web/'Runtime/EventDetailEndpoints.cs
 _w=_c['NotificationWorker.cs']
 assert all(w in _w for w in ('Period = 30','ClaimMax = 50','SendConcurrency = 20','MaxAttempts = 5','LeaseSeconds = 120','BackoffSeconds = [60, 300, 900, 3600]','MaxDegreeOfParallelism = SendConcurrency'))
 assert _w.count('d.Claim == claim')==2 and _w.count('d.State == Claimed && d.Claim == claim')==2 and 'ExecuteUpdateAsync' in _w and 'BeginTransaction(deferred: false)' in _w  # claimが一致する行だけを確定。Goneは同じTx（BEGIN IMMEDIATE）
-assert all(w in _w for w in ('NotificationReader.IsVisible(','u.EmailConfirmed','user.SecurityStamp','RevokedAuthSessions','ManualPushPlanner.Fingerprint(','activation is not { Enabled: true }','admission.Epoch != activation.Epoch','unix >= row.ExpiresAt'))  # 送信直前の再確認
+assert all(w in _w for w in ('NotificationReader.IsVisible(','u.EmailConfirmed','user.SecurityStamp','RevokedAuthSessions','ManualPushPlanner.Fingerprint(','admission is null','unix >= row.ExpiresAt'))  # 送信直前の再確認
 _a=_w[_w.index('new Audit {'):_w.index('new Audit {')+260]
 assert 'Endpoint' not in _a and 'Auth' not in _a.replace('AuditGone','') and 'ExecuteDeleteAsync' in _w  # Goneの監査は端末Idだけ
 _p=_c['ManualPushPlanner.cs']
-assert 'AdmissionSeconds = 600' in _p and 'activation is not { Enabled: true }) return;' in _p and 'Endpoint =' not in _p and 'P256dh' not in _p and '.Auth' not in _p  # OFFなら何も作らない・端末の秘密を複製しない
+assert 'AdmissionSeconds = 600' in _p and '!pushAvailable) return;' in _p and 'Endpoint =' not in _p and 'P256dh' not in _p and '.Auth' not in _p  # 無効（VAPID未設定）なら何も作らない・端末の秘密を複製しない
 _svc=(web/'Runtime/ManualNotificationService.cs').read_text()
-assert _svc.count('await ManualPushPlanner.AdmitAsync(db, operationId, recipients, input.PushMode, now, ct);')==1 and _svc.index('new ManualNotificationRecipient {')<_svc.index('ManualPushPlanner.AdmitAsync(')<_svc.index('return new(ManualNotificationStatus.Ok, recipients.Length')  # 受付は送信Txの中・宛先の記録の後（ロールバックされれば何も残らない）
+assert _svc.count('await ManualPushPlanner.AdmitAsync(db, operationId, recipients, input.PushMode, PushAvailability.IsConfigured(pushSender), now, ct);')==1 and _svc.index('new ManualNotificationRecipient {')<_svc.index('ManualPushPlanner.AdmitAsync(')<_svc.index('return new(ManualNotificationStatus.Ok, recipients.Length')  # 受付は送信Txの中・宛先の記録の後（ロールバックされれば何も残らない）
 # 通知ごとのPush指定・強制送信（MANUAL-PUSH-MODE-CONNECTION）：サーバー側の不変条件。migrationは追加しない（PushMode／ForceReason は #293 で追加済みの列）。
 _svc_code=''.join(l for l in _svc.splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
 _sc=_svc_code[_svc_code.index('async Task<ManualNotificationResult> SendCoreAsync'):]
@@ -2212,13 +2212,13 @@ assert 'ForceReasonMax = 200' in _svc_code and '"forceReason"' in _svc_code and 
 _w2=(web/'Runtime/Delivery/NotificationWorker.cs').read_text()
 assert _w2.index('"Deactivated"')<_w2.index('"ModeOff"')<_w2.index('"User"')<_w2.index('ActorMayForceAsync')<_w2.index('ManualPushPlanner.OptedOut')<_w2.index('"NoDevice"')  # 配信優先：全体スイッチ → Push指定Off → 利用者 → オプトアウト（強制を除く）→ 端末
 assert 'ActorMayForceAsync(db, operation.ActorId, recipient.EventId, ct)' in _w2 and 'u.Enabled && u.EmailConfirmed' in _p and 'u.IsAdmin || db.SessionEvents.Any(e => e.Id == eventId && e.Admins.Any(a => a.UserId == actorId))' in _p  # 送信時に強制した人の権限（有効・メール確認済み・全体管理者または担当）を再確認する
-assert 'if (pushMode == ManualNotificationRules.ModeOff) return;' in _p and 'forced || !db.Set<UserNotificationPreference>()' in _p and 'forced ? new HashSet<string>' in _p  # Off は受付を作らない・強制は受付時のオプトアウトを無視（端末の絞り込みは変えない）
+assert 'if (pushMode == ManualNotificationRules.ModeOff || !pushAvailable) return;' in _p and 'forced || !db.Set<UserNotificationPreference>()' in _p and 'forced ? new HashSet<string>' in _p  # Off は受付を作らない・強制は受付時のオプトアウトを無視（端末の絞り込みは変えない）
 assert (root/'tests/Sem.EventAdmin.Checks/ManualPushModeChecks.cs').exists() and 'ManualPushModeChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and 'ManualPushModeAsync' in (root/'tests/Sem.Notification.Checks/WorkerChecks.cs').read_text() and 'forceLimit' in (root/'tests/Sem.EventAdmin.Checks/ManualPushModeChecks.cs').read_text()  # 検査が追随している
 assert '# 通知ごとのPush指定と強制送信の接続' in (root/'docs/ui/MANUAL-PUSH-MODE-CONNECTION.ja.md').read_text() and 'MANUAL-PUSH-MODE-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and 'SEM_FOCUSED_MANUAL_NOTIFY' in (root/'docs/ui/MANUAL-PUSH-MODE-CONNECTION.ja.md').read_text()  # 文書が追随している
 for _f in ('tests/Sem.Notification.Checks/HttpSenderChecks.cs','tests/Sem.Notification.Checks/WorkerChecks.cs','tests/Sem.Notification.Checks/Harness.cs'):
     assert (root/_f).exists()
 _t=(root/'tests/Sem.Notification.Checks/WorkerChecks.cs').read_text()+(root/'tests/Sem.Notification.Checks/HttpSenderChecks.cs').read_text()
-assert all(w in _t for w in ('Task.WhenAll','RetryLimit','Deactivated','NotVisible','Stamp','Session','DeviceChanged','PushSendOutcome.Gone','PushSendOutcome.NotConfigured','ON前に送られた通知','AllowAutoRedirect' if False else 'リダイレクトは追従せず','ES256','DNS rebinding','CREATE TRIGGER'))  # 検査の網羅
+assert all(w in _t for w in ('Task.WhenAll','RetryLimit','Deactivated','NotVisible','Stamp','Session','DeviceChanged','PushSendOutcome.Gone','PushSendOutcome.NotConfigured','無効の間に送られた通知','AllowAutoRedirect' if False else 'リダイレクトは追従せず','ES256','DNS rebinding','CREATE TRIGGER'))  # 検査の網羅
 assert 'HostedService' in (root/'tests/Sem.Notification.Checks/Program.cs').read_text() and 'AddHostedService' not in (root/'tests/Sem.Notification.Checks/Harness.cs').read_text() and 'ILogger' not in _t  # 検査のHarnessはHostedServiceを登録せず RunOnceAsync を直接呼ぶ
 assert '# Push配信の接続' in (root/'docs/ui/PUSH-DELIVERY-CONNECTION.ja.md').read_text() and '## Push配信（WP25 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
 assert ci_runs('Sem.Notification.Checks')
@@ -2326,29 +2326,21 @@ assert all(w in _t11 for w in ('Task.WhenAll','遡及','At0759','NotConfigured',
 assert all(w not in _t11 for w in ('smtp.','brevo','Brevo','smtp-relay','api-key','xsmtpsib'))  # 実SMTP・実資格情報を検査へ書かない
 _d11=(root/'docs/ui/DAILY-DIGEST-CONNECTION.ja.md').read_text()
 assert all(w in _d11 for w in ('#/admin/mail','NotConfigured','Message-ID','RetryLimit','Brevo','ユーザー作業','オプトアウト','08:00','DailyDigestMails','仮判断')) and '## 管理者向け日次ダイジェスト（WP25 PR⑪）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and '日次ダイジェスト（PR⑪）' in (root/'docs/ui/BUSINESS-MAIL-CONNECTION.ja.md').read_text()  # 文書が追随している
-# WP25 PR⑩：任意通知のPush全体スイッチAPI（サーバーのみ・UI／wwwroot／Program.cs／migrationは変更なし）。ManualNotificationPushActivation を書く経路はこのサービスだけ。
-_ma_svc=_code(web/'Runtime/ManualPushActivationService.cs')
-_ma_ep=_code(web/'Runtime/ManualPushActivationEndpoints.cs')
-assert 'AddScoped<ManualPushActivationService>' in create_endpoints and 'app.MapSemManualPushActivation();' in create_endpoints and 'ManualPushActivation' not in program  # 明示認証モードの登録だけ（demo・Program.csには現れない）
-assert all(w not in _ma_svc+_ma_ep for w in ('ILogger','Console.','DateTime.Now','DateTime.UtcNow','DateTimeOffset.Now','DateTimeOffset.UtcNow','HttpClient','Task.Delay','migrationBuilder','new Message ','PushState','PushDevice','Environment.GetEnvironmentVariable','IConfiguration','PushVapidSettings'))  # ログ・出力・自前の時刻・通信・鍵／設定の参照なし
-assert 'clock.GetUtcNow()' in _ma_svc and 'TimeProvider clock' in _ma_svc  # 時刻はTimeProviderだけ
-assert 'u.Enabled' in _ma_svc and 'u.EmailConfirmed' in _ma_svc and 'u.SecurityStamp == s.Stamp' in _ma_svc and 'RevokedAuthSessions' in _ma_svc and 'u.IsAdmin' in _ma_svc and 'ClaimTypes' not in _ma_svc and 'IsInRole' not in _ma_svc  # 権限・セッションはDBで毎回確認（全体管理者だけ）
-assert _ma_svc.count('BeginTransaction(deferred: false)')==1 and _ma_svc.count('BeginTransaction(deferred: true)')==1 and _ma_svc.count('AdminCoreAsync(s, ct)')==1 and _ma_svc.count('AdminCoreAsync(s, c)')==2  # 書込みはBEGIN IMMEDIATE・権限確認はスナップショット。変更Tx内で権限を再確認
-_ma_core=_ma_svc[_ma_svc.index('async Task<ManualPushActivationResult> SetCoreAsync'):]
-assert _ma_core.index('AdminCoreAsync')<_ma_core.index('ManualNotificationPushActivationOperation>().AsNoTracking()')<_ma_core.index('ManualNotificationPushActivation>().Add(')<_ma_core.index('ExecuteUpdateAsync(')<_ma_core.index('new ManualNotificationPushActivationOperation')<_ma_core.index('new Audit {')  # 権限再確認 → 冪等照合 → INSERT／条件付きUPDATE → 操作行 → 監査（同じTx内）
-assert 'a.Epoch == expected' in _ma_core and 'rows != 1' in _ma_core and 'resultEpoch = currentEpoch + 1' in _ma_core and 'currentEnabled != input.Enabled' in _ma_core  # Epoch条件付き更新・行数確認・変更時だけEpoch+1・同値は書かない
-assert _ma_core.count('new Audit {')==1 and 'EnabledAction = "ManualPushActivationEnabled"' in _ma_svc and 'DisabledAction = "ManualPushActivationDisabled"' in _ma_svc and 'AuditEntity = "site"' in _ma_svc and 'if (changed)' in _ma_core and 'Id = KeyPrefix + input.OperationId' in _ma_core and 'Action = input.Enabled ? EnabledAction : DisabledAction, EntityId = AuditEntity' in _ma_core  # 監査は種別と site だけ・変更があった遷移だけ
-assert 'Route = "/api/ui/admin/manual-push"' in _ma_ep and _ma_ep.count('MapPost(')==1 and _ma_ep.count('MapGet(')==1 and all(x not in _ma_ep for x in ('MapPut','MapDelete','MapPatch')) and _ma_ep.count('RequireRateLimiting(EventDetailEndpoints.ReadPolicy)')==1 and _ma_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==1 and 'BodyLimit = 1024' in _ma_ep  # GET1本（読取制限）＋POST1本（1KiB・既存のIP別政策）
-assert _ma_ep.count('ProfileEditEndpoints.Session')==2 and _ma_ep.count('JsonPostBoundary.ReadAsync')==1 and _ma_ep.count('"no-store"')==2 and _ma_ep.count('QueryString.HasValue')==2 and 'StatusCodes.Status404NotFound' in _ma_ep and 'StatusCodes.Status403Forbidden' not in _ma_ep and 'ManualPushActivationUserPermitLimit { get; set; } = 30;' in create_endpoints  # 通常セッション＋共通のPOST境界＋ユーザー別30回/分＋no-store＋クエリ400＋非管理者は404
-assert _ma_ep.index('UserAllowed(c, session, "save")')<_ma_ep.index('service.AuthorizeAsync')<_ma_ep.index('ManualPushActivationRules.Parse')<_ma_ep.index('service.SetAsync')  # 流量 → 権限 → 入力検査 → 変更（非管理者へ入力検査の結果を返さない）
-assert 'is { } sender and not DisabledPushSender' in _ma_ep and 'senderConfigured = configured' in _ma_ep and 'sender.' not in _ma_ep  # senderConfigured は送信器の有無の真偽だけ（鍵・設定値を読まない）
-_ma_writers=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'Set<ManualNotificationPushActivation(Operation)?>\(\)[^;]*?\.(Add|AddRange|ExecuteUpdate\w*|ExecuteDelete\w*|Remove|RemoveRange)\(', p.read_text()) or 'new ManualNotificationPushActivation' in p.read_text()]
-assert _ma_writers==['src/Sem.Web/Runtime/ManualPushActivationService.cs'], _ma_writers  # Activation・操作行を書く経路はこのサービスだけ
-_mac=(root/'tests/Sem.EventAdmin.Checks/ManualPushActivationChecks.cs').read_text()
-assert 'ManualPushActivationChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and all(w in _mac for w in ('Task.WhenAll','CREATE TRIGGER','RoleChecks.Changed','ManualPushActivationUserPermitLimit','"version"','"operationId"','senderConfigured','Sentinel','404'))  # 検査：並列・Tx失敗・変わる表・流量・権限・409・秘密値なし
-_mn=(root/'tests/Sem.Notification.Checks/WorkerChecks.cs').read_text()
-assert 'SwitchApiAsync' in _mn and 'ManualPushActivationService' in (root/'tests/Sem.Notification.Checks/Harness.cs').read_text() and '止めた分' in _mn  # OFFで未送信はSuppressed(Deactivated)・再ONでも遡及しない
-assert '# 任意通知Pushの全体スイッチの接続' in (root/'docs/ui/MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md').read_text() and '## 任意通知Pushの全体スイッチAPI（WP25 PR⑩）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 文書が追随している
+# サービス全体のPush配信（VAPIDの有無で決まる。切り替えのスイッチは廃止）。旧・WP25 PR⑩の全体スイッチAPI（ManualPushActivation*）は無い。表（Activations・Operations）は残すが、どこからも書かない。
+_ps_svc=_code(web/'Runtime/PushServiceStatusService.cs')
+_ps_ep=_code(web/'Runtime/PushServiceStatusEndpoints.cs')
+assert not (web/'Runtime/ManualPushActivationService.cs').exists() and not (web/'Runtime/ManualPushActivationEndpoints.cs').exists() and 'ManualPushActivation' not in create_endpoints and 'AddScoped<PushServiceStatusService>' in create_endpoints and 'app.MapSemPushServiceStatus();' in create_endpoints and 'PushService' not in program  # 明示認証モードの登録だけ（demo・Program.csには現れない）
+assert all(w not in _ps_svc+_ps_ep for w in ('ILogger','Console.','DateTime.Now','DateTime.UtcNow','HttpClient','Task.Delay','migrationBuilder','PushDevice','Environment.GetEnvironmentVariable','IConfiguration','MapPost','MapPut','MapDelete','SaveChanges','Add(','ExecuteUpdate','ExecuteDelete'))  # 読むだけ（書かない・設定値を読まない）
+assert 'u.Enabled' in _ps_svc and 'u.EmailConfirmed' in _ps_svc and 'u.SecurityStamp == s.Stamp' in _ps_svc and 'RevokedAuthSessions' in _ps_svc and 'u.IsAdmin' in _ps_svc and 'ClaimTypes' not in _ps_svc and 'IsInRole' not in _ps_svc  # 権限・セッションは毎回DBで確認
+assert 'Route = "/api/ui/admin/push-service"' in _ps_ep and _ps_ep.count('MapGet(')==1 and 'MapPost' not in _ps_ep and _ps_ep.count('"no-store"')==1 and 'StatusCodes.Status404NotFound' in _ps_ep and 'StatusCodes.Status401Unauthorized' in _ps_ep and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in _ps_ep  # 読取だけ・no-store・非管理者は404
+assert 'PushAvailability.IsConfigured(c.RequestServices.GetService<IPushSender>())' in _ps_ep and 'enabled =' in _ps_ep and 'sender.' not in _ps_ep  # enabled は送信器の有無の真偽だけ（鍵・設定値を読まない）
+_pa=(web/'Runtime/Delivery/IPushSender.cs').read_text()
+assert 'sender is not null and not DisabledPushSender' in _pa and 'PushAvailability.IsConfigured(pushSender)' in (web/'Runtime/ManualNotificationService.cs').read_text() and 'IPushSender? pushSender = null' in (web/'Runtime/ManualNotificationService.cs').read_text()  # 任意通知のPush受付はVAPIDの有無だけで決める
+_ma_writers=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'Set<ManualNotificationPushActivation(Operation)?>\(\)[^;]*?\.(Add|AddRange|ExecuteUpdate\w*|ExecuteDelete\w*|Remove|RemoveRange)\(', p.read_text()) or 'new ManualNotificationPushActivat' in p.read_text()]
+assert _ma_writers==['src/Sem.Storage/Models/Core/ManualNotificationPushPolicy.cs'] or _ma_writers==[], _ma_writers  # 旧・全体スイッチの表を書く経路は製品に無い（表の定義だけ残る）
+assert 'ManualNotificationPushActivation' not in (web/'Runtime/Delivery/ManualPushPlanner.cs').read_text() and 'ManualNotificationPushActivation' not in (web/'Runtime/Delivery/NotificationWorker.cs').read_text()  # 受付・送信直前の再確認は旧・全体スイッチを見ない
+assert 'PushServiceStatusChecks.RunAsync' in (root/'tests/Sem.EventAdmin.Checks/Program.cs').read_text() and 'SwitchApiAsync' in (root/'tests/Sem.Notification.Checks/WorkerChecks.cs').read_text() and 'PushAvailable' in (root/'tests/Sem.Notification.Checks/Harness.cs').read_text()  # 検査が追随している
+assert '# サービス全体のPush配信（VAPIDの有無）' in (root/'docs/ui/MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md').read_text()  # 文書が追随している
 # 日次バックアップPR3：実行時刻設定API（サーバーのみ・UI／wwwroot／Program.csは変更なし。新しい表はmigration AddBackupSchedule）。BackupSchedules を書く経路はこのサービスだけ。
 _bs_svc=_code(web/'Runtime/BackupScheduleService.cs')
 _bs_ep=_code(web/'Runtime/BackupScheduleEndpoints.cs')

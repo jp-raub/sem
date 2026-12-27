@@ -155,6 +155,7 @@
 ## 未実装・要確認
 
 - **Activation をONにする運用者の手段**：全体管理者がアプリ内APIでON/OFFできる（[任意通知Pushの全体スイッチ](MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md)。`GET／POST /api/ui/admin/manual-push`。冪等キー・期待Epochを `ManualNotificationPushActivationOperation` に記録し、遷移ごとにEpochを増やす）。当初案の `--host-operator push-activation --enable|--disable --confirm` は**不要になった**（実装しない）。UIは次のPR。それまで（行が無い間）は常にOFF（Pushは送られない）。OFFにしても送信直前の再確認を通過して送信中の最大数件は止まらない可能性がある。
+> **廃止（VAPIDの有無で決まる方式へ変更）**：この節の全体スイッチ（API・画面）は廃止した。現行は [サービス全体のPush配信（VAPIDの有無）](MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md) を参照。
 - UIの文言：イベント詳細の「Push通知は送りません」等（`ProductUI/event-view.js`）は本PRでは変更していない。WP25 PR⑦で実挙動に合わせて更新した（[管理ルールのUI接続](PUSH-RULE-CONNECTION.ja.md#ui接続wp25-pr⑦)）。
 - 開始通知（`PartStart`。本人のON/OFF）の配信：PR⑨で接続済み（上記）。実Pushサービスへの送信・端末での表示は未確認。
 - UIの文言（`ProductUI/notification-view.js`・`event-view.js`）：WP25のUI文言更新PR（UIのみ）で実挙動に合わせて更新した（ONにした後の実開始から5分以内・開催準備は予約に基づく・端末登録とサーバーの送信設定がある場合だけ・到達は保証されない）。

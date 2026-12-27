@@ -108,8 +108,8 @@ public sealed class EventAdminOptions
     public int ManualNotificationHistoryUserPermitLimit { get; set; } = 30;
     /// <summary>管理ルール（開催通知・準備通知）の保存（WP25 PR⑥）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int PushRuleSaveUserPermitLimit { get; set; } = 30;
-    /// <summary>任意通知のPush全体スイッチ（WP25 PR⑩）の読取・変更：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin／読取政策）。</summary>
-    public int ManualPushActivationUserPermitLimit { get; set; } = 30;
+    /// <summary>サービス全体のPush配信の状態の読取：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin／読取政策）。</summary>
+    public int PushServiceReadUserPermitLimit { get; set; } = 30;
     /// <summary>日次バックアップの実行時刻設定の読取・保存：ユーザー別の1窓あたりの回数（暫定値。読取と保存は別の枠。IPは既存の sem-event-admin／読取政策）。</summary>
     public int BackupScheduleUserPermitLimit { get; set; } = 30;
     /// <summary>手動バックアップ（PR5）の状態取得・実行：ユーザー別の1窓あたりの回数（暫定値。読取と実行は別の枠。実行は別に10分のクールダウンがある）。</summary>
@@ -190,7 +190,7 @@ public static class EventCreationEndpoints
         services.AddSingleton<PushTestLimiter>();
         services.AddScoped<StartNotificationService>();
         services.AddScoped<EventPushRuleService>();
-        services.AddScoped<ManualPushActivationService>();
+        services.AddScoped<PushServiceStatusService>();
         services.AddScoped<DeliveryFailureService>();
         services.AddScoped<BackupScheduleService>();
         // 手動バックアップ（PR5）。実行部（IBackupManualExecutor）は未登録＝無効（Program.csはPR4まで登録しない）。
@@ -242,7 +242,7 @@ public static class EventCreationEndpoints
         // メール文面（業務通知8種）と共通項目の読取・保存・既定へ戻す（T30 ③-3）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemMailTemplates();
         // 任意通知のPush全体スイッチ（WP25 PR⑩）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
-        app.MapSemManualPushActivation();
+        app.MapSemPushServiceStatus();
         // メール・Pushの送信失敗の読取（読み取りだけ・移行なし）。同じ全体管理者向けの登録に載せる。
         app.MapSemDeliveryFailures();
         // 日次バックアップの実行時刻設定（PR3）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。

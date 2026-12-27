@@ -2245,7 +2245,7 @@ window.SemEventView=(()=>{
   reasonInput.addEventListener('input',()=>{if(nx!==c)return;c.reason=reasonInput.value;if(c.note){c.note='';c.noteKind='';}nxNote();nxPushPaint();});
   reasonLabel.append(reasonCap,reasonInput,el('small',{class:'tiny muted',id:'manual-notify-force-reason-count'}));
   reasonWrap.append(reasonLabel,el('p',{class:'notice',id:'manual-notify-force-notice',role:'note'},NX_FORCE_NOTICE),el('p',{class:'tiny muted'},'端末の登録や端末の通知許可がない利用者へは、強制しても送れません。強制送信は24時間に3回までです。'));
-  push.append(el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
+  push.append(el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が無効（送信設定のVAPIDが未設定）のため、Pushは送られません（受信箱へは届きます）。'));
   const mailBox=el('fieldset',{id:'manual-notify-mail-group'});mailBox.append(el('legend',{},'メール'));
   const mailLabel=el('label',{class:'inline'}),mailInput=el('input',{type:'checkbox',id:'manual-notify-mail',name:'manual-notify-mail'});mailInput.checked=c.mail;
   mailInput.addEventListener('change',()=>{if(nx!==c)return;c.mail=mailInput.checked;if(c.note){c.note='';c.noteKind='';}nxNote();});
@@ -2274,10 +2274,10 @@ window.SemEventView=(()=>{
  function nxPushPaint(){
   const c=nx;if(!c?.pane)return;const w=c.pane.querySelector('#manual-notify-force'),sw=c.pane.querySelector('#manual-notify-push-switch'),n=c.pane.querySelector('#manual-notify-force-reason-count');
   if(n)n.textContent=nxLen(c.reason.trim())+' / 200文字';if(sw)sw.hidden=!(c.switchOn===false&&(c.mode!=='off'||c.forceMenu===true));}
- // 全体スイッチの状態は、全体管理者（options.isAdmin）だけが既存の GET /api/ui/admin/manual-push で1回だけ確認する。権限がない・失敗・形式違いのときは何も表示しない（OFFと断定できないため）。
+ // サービス全体のPush配信の状態（VAPID設定の有無）は、全体管理者（options.isAdmin）だけが GET /api/ui/admin/push-service で1回だけ確認する。権限がない・失敗・形式違いのときは何も表示しない（無効と断定できないため）。
  async function nxSwitch(){
   const c=nx;if(!c||c.switchTried||!c.options.isAdmin)return;c.switchTried=true;
-  let r;try{const res=await fetch('/api/ui/admin/manual-push',{cache:'no-store',credentials:'same-origin'});r={status:res.status};if(res.status===200){const t=await res.text();const b=t.length<=1000?JSON.parse(t):null;r.data=ckKeys(b,'enabled,epoch,senderConfigured')&&typeof b.enabled==='boolean'&&Number.isSafeInteger(b.epoch)&&typeof b.senderConfigured==='boolean'?b:null;}}catch{r={status:0};}
+  let r;try{const res=await fetch('/api/ui/admin/push-service',{cache:'no-store',credentials:'same-origin'});r={status:res.status};if(res.status===200){const t=await res.text();const b=t.length<=1000?JSON.parse(t):null;r.data=ckKeys(b,'enabled')&&typeof b.enabled==='boolean'?b:null;}}catch{r={status:0};}
   if(nx!==c)return;if(r.status===200&&r.data){c.switchOn=r.data.enabled;nxPushPaint();}}
  function nxNote(){const c=nx;const p=c?.pane?.querySelector('#manual-notify-status');if(!p)return;p.textContent=c.note;p.className=c.noteKind==='error'?'error':'tiny muted';p.setAttribute('role',c.noteKind==='error'?'alert':'status');}
  function nxSync(){const c=nx;if(!c?.pane)return;const t=c.pane.querySelector('#'+NX_FIELDS[0]),b=c.pane.querySelector('#'+NX_FIELDS[1]),r=c.pane.querySelector('#'+NX_FIELDS[2]);if(t&&t.value!==c.title)t.value=c.title;if(b&&b.value!==c.body)b.value=c.body;if(r&&r.value!==c.reason)r.value=c.reason;for(const x of c.pane.querySelectorAll('input[name=manual-notify-push-mode]'))x.checked=x.value===c.mode;const mb=c.pane.querySelector('#manual-notify-mail');if(mb)mb.checked=c.mail;const fm=c.pane.querySelector('#manual-notify-force-menu');if(fm&&fm.open!==(c.forceMenu===true))fm.open=c.forceMenu===true;nxNote();nxCount();nxPushPaint();nxPaint();}
@@ -2328,7 +2328,7 @@ window.SemEventView=(()=>{
   const mailText=m.mail?'メール：送る。件名と本文がそのままメールに載ります。受け取りを有効にしている宛先にだけ届きます（強制でも上書きしません）。':'メール：送りません。';
   nodes.push(el('p',{class:'notice'},'次の内容を、宛先の受信箱へ届けます。'),text,el('p',{id:'manual-notify-confirm-push'},pushText),el('p',{id:'manual-notify-confirm-mail'},mailText));
   if(m.mode==='force')nodes.push(el('p',{id:'manual-notify-confirm-reason'},'強制の理由：'+m.reason));
-  if(m.mode!=='off'&&m.ctx.switchOn===false)nodes.push(el('p',{class:'notice',id:'manual-notify-confirm-switch'},'サイト全体のPush配信が停止中のため、Pushは送られません（受信箱へは届きます）。'));
+  if(m.mode!=='off'&&m.ctx.switchOn===false)nodes.push(el('p',{class:'notice',id:'manual-notify-confirm-switch'},'サイト全体のPush配信が無効（送信設定のVAPIDが未設定）のため、Pushは送られません（受信箱へは届きます）。'));
   nodes.push(el('p',{id:'manual-notify-count',role:'status'},count),el('p',{class:'tiny muted'},'受信箱へは常に届けます。既読や到達は保証しません。人数は確認時点のもので、送信時に改めて決まります。'));
   // T59（Q13=A）：強制送付は、対象人数（オプトアウトした人を含む宛先全員）と同じ数字を入力しないと送れない。
   const needCount=m.mode==='force'&&m.phase==='ready'&&!m.dead;

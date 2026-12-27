@@ -241,23 +241,21 @@ static class RollbackNoticeChecks
         await using var e = await Env.StartAsync();
         var a = await e.SeedAttendee("a"); var b = await e.SeedAttendee("b");
         await e.OptOut(b.User);
-        // 全体スイッチOFF：任意通知（強制を含む）は従来どおり何も作らない。ロールバックの知らせだけが作る。
+        // Push配信が無効（VAPID未設定）：任意通知（強制を含む）は何も作らない。ロールバックの知らせだけが作る（Q26=B）。
+        e.PushAvailable = false;
         var sentOff = await e.Send("任意通知", pushMode: ManualNotificationRules.ModeForced, forceReason: "合成の理由");
-        Check(sentOff.Status == ManualNotificationStatus.Ok && sentOff.Sent is { PushAdmitted: false } && (await e.Deliveries()).Count == 0 && await e.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync()) == 0, "全体スイッチOFFの間、任意通知の強制Pushは従来どおり受け付けない（Admission・配信行なし）");
+        Check(sentOff.Status == ManualNotificationStatus.Ok && sentOff.Sent is { PushAdmitted: false } && (await e.Deliveries()).Count == 0 && await e.Db(d => d.Set<ManualNotificationPushAdmission>().CountAsync()) == 0, "Push配信が無効の間、任意通知の強制Pushは受け付けない（Admission・配信行なし）");
         await Notify(e, Op('6'), e.Admin, a.User, b.User);
-        Check((await e.Deliveries()).Count == 2, "同じOFFの間でも、ロールバックの知らせのPushだけは配信行を作る");
-        // 全体スイッチON→任意通知の強制を送る→OFFにする：任意通知の配信は従来どおり Suppressed（Deactivated）、ロールバックの知らせは送られる。
-        var on = await e.SetSwitch(true, 0);
-        Check(on.Status == EventAdminStatus.Ok, "（準備）全体スイッチをON：" + on.Status);
+        Check((await e.Deliveries()).Count == 2, "同じ無効の間でも、ロールバックの知らせのPushだけは配信行を作る");
+        // 有効なら任意通知の強制も受け付け、ロールバックの知らせと一緒に送られる。
+        e.PushAvailable = true;
         var sentOn = await e.Send("任意通知2", pushMode: ManualNotificationRules.ModeForced, forceReason: "合成の理由");
-        Check(sentOn.Sent is { PushAdmitted: true }, "全体スイッチONなら任意通知の強制Pushを従来どおり受け付ける");
-        var off = await e.SetSwitch(false, 1);
-        Check(off.Status == EventAdminStatus.Ok, "（準備）全体スイッチをOFF：" + off.Status);
+        Check(sentOn.Sent is { PushAdmitted: true }, "Push配信が有効なら任意通知の強制Pushを受け付ける");
         await e.NewWorker().RunOnceAsync(CancellationToken.None);
         var rollbackOp = EventRollbackNotice.OperationIdFor(Op('6'));
         var rows = await e.Db(async d => await d.Set<ManualNotificationPushDelivery>().AsNoTracking().Join(d.Set<ManualNotificationRecipient>(), x => x.RecipientId, r => r.Id, (x, r) => new { x.State, x.Reason, r.OperationId }).ToListAsync());
-        Check(rows.Where(x => x.OperationId == rollbackOp).All(x => x.State == "Accepted") && rows.Count(x => x.OperationId == rollbackOp) == 2, "OFFにした後も、ロールバックの知らせのPushは送られる");
-        Check(rows.Where(x => x.OperationId != rollbackOp).All(x => x is { State: "Suppressed", Reason: "Deactivated" }) && rows.Count(x => x.OperationId != rollbackOp) == 2, "任意通知のPushは従来どおり全体スイッチOFFで抑止される（Suppressed／Deactivated）");
+        Check(rows.Where(x => x.OperationId == rollbackOp).All(x => x.State == "Accepted") && rows.Count(x => x.OperationId == rollbackOp) == 2, "ロールバックの知らせのPushは送られる");
+        Check(rows.Where(x => x.OperationId != rollbackOp).All(x => x.State == "Accepted") && rows.Count(x => x.OperationId != rollbackOp) == 2, "有効の間に受け付けた任意通知のPushも送られる");
 
         // 強制の回数制限（1管理者あたり24時間に3回）にも、任意通知の履歴にも、ロールバックの知らせは数えない。
         using var scope = e.Provider.CreateScope();

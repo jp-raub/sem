@@ -285,7 +285,8 @@ PR⑤のAPI（`GET /api/ui/themes/editor`・`POST /api/ui/themes`）を、サー
 
 ## 任意通知のPush配信（WP25 PR⑪）
 
-サービス管理の編集モードに、「サイトの基本設定」の直後の区画「任意通知のPush配信」を追加した（全体スイッチ。`GET／POST /api/ui/admin/manual-push`。詳細・失敗の区別・仮判断は [任意通知Pushの全体スイッチの接続（UI節）](MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md#ui接続wp25-pr⑪)）。
+サービス管理の編集モードに、「サイトの基本設定」の直後の区画「任意通知のPush配信」を追加した（全体スイッチ。`GET／POST /api/ui/admin/manual-push`。詳細・失敗の区別・仮判断は [任意通知Pushの全体スイッチの接続（UI節）](MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md)）。
+> **廃止（VAPIDの有無で決まる方式へ変更）**：この節の全体スイッチ（API・画面）は廃止した。現行は [サービス全体のPush配信（VAPIDの有無）](MANUAL-PUSH-ACTIVATION-CONNECTION.ja.md) を参照。
 
 - 保存順は **サイト設定→Push配信→テーマ→プリセット→プロフィールの追加設問→権限**（上の「テーマ設定UI」の保存順にPush配信が加わった）。変更したときだけ1要求を送る。
 - 読取は `authentication.js` の `loadAdministration` がサイト設定の直後に別のGETで行う（アカウント表・サイト設定などの共有の応答形状は変えない）。読取失敗はこの区画だけの失敗表示で、他の区画は残る。
