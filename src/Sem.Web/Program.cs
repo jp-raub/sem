@@ -91,6 +91,7 @@ if (product is not null) {
     app.MapGet("/assets/recovery-view.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "recovery-view.js"), "text/javascript; charset=utf-8"));
     app.MapGet("/assets/setup-view.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "setup-view.js"), "text/javascript; charset=utf-8"));
     app.MapGet("/assets/mail-settings-view.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "mail-settings-view.js"), "text/javascript; charset=utf-8"));
+    app.MapGet("/assets/event-preset-view.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "event-preset-view.js"), "text/javascript; charset=utf-8"));
     app.MapGet("/assets/datetime-picker.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "datetime-picker.js"), "text/javascript; charset=utf-8"));
     app.MapGet("/assets/mail-template-view.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "mail-template-view.js"), "text/javascript; charset=utf-8"));
     app.MapGet("/assets/authentication.js", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "ProductUI", "authentication.js"), "text/javascript; charset=utf-8"));
@@ -99,7 +100,7 @@ if (product is not null) {
         // 実認証モードでは別HTMLやdemo scriptを開いて模擬成功する迂回入口を出さない。
         var p = c.Request.Path.Value ?? "";
         if ((p.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && p != "/index.html") ||
-            (p.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && p != "/assets/authentication.js" && p != "/assets/event-view.js" && p != "/assets/profile-view.js" && p != "/assets/account-view.js" && p != "/assets/appearance-view.js" && p != "/assets/message-view.js" && p != "/assets/invitation-view.js" && p != "/assets/notification-view.js" && p != "/assets/admin-users-view.js" && p != "/assets/invitation-administration-view.js" && p != "/assets/registration-view.js" && p != "/assets/recovery-view.js" && p != "/assets/setup-view.js" && p != "/assets/mail-settings-view.js" && p != "/assets/mail-template-view.js" && p != "/assets/datetime-picker.js")) { c.Response.StatusCode = 404; return; }
+            (p.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && p != "/assets/authentication.js" && p != "/assets/event-view.js" && p != "/assets/profile-view.js" && p != "/assets/account-view.js" && p != "/assets/appearance-view.js" && p != "/assets/message-view.js" && p != "/assets/invitation-view.js" && p != "/assets/notification-view.js" && p != "/assets/admin-users-view.js" && p != "/assets/invitation-administration-view.js" && p != "/assets/registration-view.js" && p != "/assets/recovery-view.js" && p != "/assets/setup-view.js" && p != "/assets/mail-settings-view.js" && p != "/assets/mail-template-view.js" && p != "/assets/datetime-picker.js" && p != "/assets/event-preset-view.js")) { c.Response.StatusCode = 404; return; }
         await next();
     });
 }
@@ -109,7 +110,7 @@ bool ready = manifest.Count > 0 && manifest.All(e => {
     var path = Path.Combine(root,e.Key);
     return File.Exists(path) && Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))) == e.Value;
 });
-if (product is not null && new[]{"admin-users-view.js","invitation-administration-view.js","authentication.js","event-view.js","profile-view.js","account-view.js","appearance-view.js","message-view.js","invitation-view.js","invitation-help.ja.json","notification-view.js","registration-view.js","recovery-view.js","setup-view.js","mail-settings-view.js","mail-template-view.js","datetime-picker.js"}.Any(f=>!File.Exists(Path.Combine(app.Environment.ContentRootPath,"ProductUI",f)))) ready = false;
+if (product is not null && new[]{"admin-users-view.js","invitation-administration-view.js","authentication.js","event-view.js","profile-view.js","account-view.js","appearance-view.js","message-view.js","invitation-view.js","invitation-help.ja.json","notification-view.js","registration-view.js","recovery-view.js","setup-view.js","mail-settings-view.js","mail-template-view.js","datetime-picker.js","event-preset-view.js"}.Any(f=>!File.Exists(Path.Combine(app.Environment.ContentRootPath,"ProductUI",f)))) ready = false;
 var info = RuntimeBuildInfo.Current;
 app.Use(async (context,next) => {
     context.Response.Headers.CacheControl = "no-store";
@@ -133,7 +134,7 @@ string Index() {
     if (product is not null) {
         html = Regex.Replace(html, "<script\\b[^>]*>.*?</script>", "", RegexOptions.Singleline | RegexOptions.IgnoreCase);
         html = Regex.Replace(html, "<div class=\"demo-bar\">.*?</div>", "", RegexOptions.Singleline);
-        html = html.Replace("</body>", "<script src=\"/assets/admin-users-view.js\"></script><script src=\"/assets/datetime-picker.js\"></script><script src=\"/assets/invitation-administration-view.js\"></script><script src=\"/assets/notification-view.js\"></script><script src=\"/assets/invitation-view.js\"></script><script src=\"/assets/message-view.js\"></script><script src=\"/assets/appearance-view.js\"></script><script src=\"/assets/account-view.js\"></script><script src=\"/assets/profile-view.js\"></script><script src=\"/assets/event-view.js\"></script><script src=\"/assets/registration-view.js\"></script><script src=\"/assets/recovery-view.js\"></script><script src=\"/assets/setup-view.js\"></script><script src=\"/assets/mail-settings-view.js\"></script><script src=\"/assets/mail-template-view.js\"></script><script src=\"/assets/authentication.js\"></script></body>");
+        html = html.Replace("</body>", "<script src=\"/assets/admin-users-view.js\"></script><script src=\"/assets/datetime-picker.js\"></script><script src=\"/assets/event-preset-view.js\"></script><script src=\"/assets/invitation-administration-view.js\"></script><script src=\"/assets/notification-view.js\"></script><script src=\"/assets/invitation-view.js\"></script><script src=\"/assets/message-view.js\"></script><script src=\"/assets/appearance-view.js\"></script><script src=\"/assets/account-view.js\"></script><script src=\"/assets/profile-view.js\"></script><script src=\"/assets/event-view.js\"></script><script src=\"/assets/registration-view.js\"></script><script src=\"/assets/recovery-view.js\"></script><script src=\"/assets/setup-view.js\"></script><script src=\"/assets/mail-settings-view.js\"></script><script src=\"/assets/mail-template-view.js\"></script><script src=\"/assets/authentication.js\"></script></body>");
         html = html.Replace("Session Room — UI Mock", "Session Room");
     }
     return html.Replace("</body>", Footer() + "</body>");

@@ -23,6 +23,8 @@ public sealed class EventAdminOptions
     public int PhaseSaveUserPermitLimit { get; set; } = 30;
     /// <summary>パートのプリセット保存（WP11 PR①）のユーザー別上限（暫定値）。</summary>
     public int PartPresetSaveUserPermitLimit { get; set; } = 30;
+    /// <summary>イベントプリセット（フェーズ・タイムテーブル・設問）の保存のユーザー別上限（暫定値）。</summary>
+    public int EventPresetSaveUserPermitLimit { get; set; } = 30;
     /// <summary>タイムテーブル保存（WP12 PR①）のユーザー別上限（暫定値）。</summary>
     public int TimetableSaveUserPermitLimit { get; set; } = 30;
     /// <summary>タイムテーブル取込のプレビュー（WP21 PR①）のユーザー別上限（暫定値）。</summary>
@@ -176,6 +178,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventReleaseService>();
         services.AddScoped<EventSelfReleaseSettingService>();
         services.AddScoped<PartPresetEditService>();
+        services.AddScoped<EventPresetService>();
         services.AddScoped<AdminRoleEditService>();
         services.AddScoped<SiteSettingsEditService>();
         services.AddScoped<MailTemplateEditService>();
@@ -233,6 +236,8 @@ public static class EventCreationEndpoints
         }).RequireRateLimiting(Policy);
         // パートのプリセット管理（WP11 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemPartPresets();
+        // イベントプリセット（フェーズ・タイムテーブル・設問）の管理。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        app.MapSemEventPresets();
         // サイト共通のプロフィール設問の管理（WP13 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemProfileQuestions();
         // 全体管理権限の付与・解除（WP22 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。

@@ -29,6 +29,7 @@ public static class EventAuditReader
     static readonly Dictionary<string, string> ActionLabels = new(StringComparer.Ordinal)
     {
         [EventCreationService.AuditAction] = "イベント作成",
+        [EventPresetService.UpdatedAction] = "イベントプリセット変更",
         [EventOverviewEditService.AuditAction] = "イベント概要変更",
         [EventHeaderImageService.SavedAction] = "ヘッダー画像の設定",
         [EventHeaderImageService.DeletedAction] = "ヘッダー画像の削除",
@@ -99,7 +100,7 @@ public static class EventAuditReader
     public static readonly string[] Categories = [CategorySettings, CategoryEntry, CategoryView, CategoryDay, CategoryNotify, CategoryBackup, CategoryOther];
     static readonly Dictionary<string, string> ActionCategories = new(StringComparer.Ordinal)
     {
-        [EventCreationService.AuditAction] = CategorySettings, [EventOverviewEditService.AuditAction] = CategorySettings, [EventHeaderImageService.SavedAction] = CategorySettings, [EventHeaderImageService.DeletedAction] = CategorySettings, [EventSelfReleaseSettingService.AuditAction] = CategorySettings,
+        [EventCreationService.AuditAction] = CategorySettings, [EventPresetService.UpdatedAction] = CategorySettings, [EventOverviewEditService.AuditAction] = CategorySettings, [EventHeaderImageService.SavedAction] = CategorySettings, [EventHeaderImageService.DeletedAction] = CategorySettings, [EventSelfReleaseSettingService.AuditAction] = CategorySettings,
         [EventTimetableEditService.SettingsAction] = CategorySettings, [EventTimetableEditService.AddedAction] = CategorySettings, [EventTimetableEditService.EditedAction] = CategorySettings,
         [EventTimetableEditService.MovedAction] = CategorySettings, [EventTimetableEditService.DeletedAction] = CategorySettings, [EventTimetableEditService.PartsAction] = CategorySettings,
         [EventTimetableEditService.ImportedAction] = CategorySettings, [EventPhaseEditService.ActivatedAction] = CategorySettings, [EventPhaseEditService.EditedAction] = CategorySettings,

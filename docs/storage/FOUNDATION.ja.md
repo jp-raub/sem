@@ -278,3 +278,11 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 使い方：パスキーのログインでセッションを発行できたときだけ、`ApplicationLoginEndpoints` が現在時刻を記録する（時計が戻っても新しい方を保つ。記録の失敗はログインを取り消さない）。サービス管理のアカウント表（`AdminUsersReader`）が `lastLoginAt` として返す。
 - イベントのロールバックでは戻さない（`EventSnapshotCatalog` で認証区分）。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationからの更新・他の表の不変・制約）、`Sem.Authentication.Checks`（成功時だけ記録・更新）、`Sem.AdminUsers.Checks`。実DBへの適用は未実施（公開版では「マイグレーション適用」の対応が要る）。
+
+## イベントプリセット（migration `AddEventPresetSections`）
+
+有効migrationは**60件**。**表 `EventPresetSections` の追加だけ**（主キー `Section`＝`Phase`／`Timetable`／`Question`・`Body`＝JSON・`RowVersion`。CHECK：区画名・`json_valid` かつ65536字以下・版≥1）。既存の表・列・行・索引・FK・認証表は変えず、既存DBへ行も作らない（行なし＝未設定）。区分は manual。理由・API・イベント作成への取り込みは [イベントプリセットの接続](../ui/EVENT-PRESET-CONNECTION.ja.md)。
+
+- 生成：`dotnet ef` 10.0.16 と、一時の設計時ファクトリー（Identity スキーマ Version3 を渡す）を使った。snapshotの差分は追加だけ（26行）。
+- イベントのロールバックでは戻さない（`EventSnapshotCatalog` でサイト区分）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationからの更新・他の表の不変・制約）。実DBへの適用は未実施。

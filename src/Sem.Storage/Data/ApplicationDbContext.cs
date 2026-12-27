@@ -52,6 +52,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventPhase> Phases => Set<EventPhase>();
     public DbSet<PartPresetState> PartPresetStates => Set<PartPresetState>();
     public DbSet<PartPreset> PartPresets => Set<PartPreset>();
+    public DbSet<EventPresetSection> EventPresetSections => Set<EventPresetSection>();
     public DbSet<EventPartDefinition> EventPartDefinitions => Set<EventPartDefinition>();
     public DbSet<EventParticipantQr> EventParticipantQrs => Set<EventParticipantQr>();
     public DbSet<EventQrRead> EventQrReads => Set<EventQrRead>();
@@ -618,6 +619,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_PartPresets_Name", "length(\"Name\") BETWEEN 1 AND 40");
         });
         b.Entity<PartPreset>().HasIndex(x=>x.NormalizedName).IsUnique().HasFilter("\"DeletedAt\" IS NULL");
+        b.Entity<EventPresetSection>().HasKey(x=>x.Section);
+        b.Entity<EventPresetSection>().Property(x=>x.Section).HasMaxLength(16);
+        b.Entity<EventPresetSection>().Property(x=>x.RowVersion).IsConcurrencyToken();
+        b.Entity<EventPresetSection>().ToTable("EventPresetSections",t=>{
+            t.HasCheckConstraint("CK_EventPresetSections_Section","\"Section\" IN ('Phase','Timetable','Question')");
+            t.HasCheckConstraint("CK_EventPresetSections_Body","json_valid(\"Body\") AND length(\"Body\") <= 65536");
+            t.HasCheckConstraint("CK_EventPresetSections_Version","\"RowVersion\" >= 1");
+        });
         b.Entity<EventPartDefinition>().ToTable("EventPartDefinitions", t => {
             t.HasCheckConstraint("CK_EventPartDefinitions_Category", "\"Category\" IN ('Sing','Play')");
             t.HasCheckConstraint("CK_EventPartDefinitions_Name", "length(\"Name\") BETWEEN 1 AND 40");

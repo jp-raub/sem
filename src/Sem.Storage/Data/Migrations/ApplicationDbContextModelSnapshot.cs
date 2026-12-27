@@ -790,6 +790,32 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventPresetSection", b =>
+                {
+                    b.Property<string>("Section")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Section");
+
+                    b.ToTable("EventPresetSections", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventPresetSections_Body", "json_valid(\"Body\") AND length(\"Body\") <= 65536");
+
+                            t.HasCheckConstraint("CK_EventPresetSections_Section", "\"Section\" IN ('Phase','Timetable','Question')");
+
+                            t.HasCheckConstraint("CK_EventPresetSections_Version", "\"RowVersion\" >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventProgressState", b =>
                 {
                     b.Property<string>("EventId")

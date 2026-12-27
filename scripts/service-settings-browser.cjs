@@ -648,10 +648,119 @@ async function digestSection(c) {
  lap('送信時刻');
 }
 
+// ============ セクション：イベントプリセット（フェーズ・タイムテーブル・イベント設問） ============
+// 製品API（GET /api/ui/event-presets・POST /api/ui/event-presets/{phases|timetable|questions}）と、区画ごとの編集（event-preset-view.js）。
+// 確認できること：読取と表示、区画ごとの編集→保存（件数・並び・種類・タイムテーブルの値）、保存済みの値が新規作成のイベントへコピーされ作成済みのイベントは変わらないこと、
+// 入力の拒否（400）・競合（409）・結果不明（通信失敗→同じ操作番号で再送）の表示、二重保存なし。確認できないこと：実機の幅・実利用者の操作感。
+async function eventPresetSection(c) {
+ const { page, check, one, all, run, asAdmin, readBudget, lap } = c;
+ asAdmin(); run('DELETE FROM EventPresetSections');
+ const panel = k => `#admin-event-${k}-presets`;
+ const rows = () => all('SELECT Section, Body, RowVersion FROM EventPresetSections ORDER BY Section');
+ // 固定ヘッダーの下へ潜らない位置へ区画の先頭を合わせる（Playwrightの自動スクロールは固定ヘッダーを考慮しない）。操作の前に呼ぶ。
+ const top = k => page.evaluate(sel => { document.querySelector(sel).scrollIntoView({ block: 'start', behavior: 'instant' }); }, panel(k)); // 区画の scroll-margin-top（固定ヘッダー分）が効く
+ const begin = async k => { await top(k); await page.locator(panel(k) + ' [data-act="begin"]').click(); };
+ const visitPresets = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/users'); await page.reload(); await page.waitForSelector('#admin-event-presets [data-act="begin"]'); };
+ const base0 = () => new URL(page.url()).origin;
+ const posts = [];
+ page.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/event-presets\//.test(r.url())) posts.push({ path: new URL(r.url()).pathname, body: JSON.parse(r.postData() || '{}') }); });
+ await visitPresets();
+ check((await page.locator('#admin-event-presets section.panel').count()) === 3 && (await page.locator(panel('phase')).count()) === 1 && (await page.locator(panel('timetable')).count()) === 1 && (await page.locator(panel('question')).count()) === 1, 'イベントプリセットの3区画（フェーズ・タイムテーブル・設問）が出る');
+ check((await page.locator(panel('timetable')).textContent()).includes('600秒') && (await page.locator(panel('phase')).textContent()).includes('追加するフェーズはありません'), '初期は既定のタイムテーブル（600秒）と0件のフェーズ');
+
+ // ---- フェーズ ----
+ await begin('phase');
+ check(await page.locator(panel('phase') + ' [data-act="save"]').isDisabled(), '変更前は保存できない');
+ await page.locator(panel('phase') + ' [data-act="add"]').click();
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(0).fill('参加受付');
+ await page.locator(panel('phase') + ' [data-f="maxPicks"]').nth(0).fill('2');
+ await page.locator(panel('phase') + ' [data-act="add"]').click();
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(1).fill('追加募集');
+ await page.locator(panel('phase') + ' [data-f="maxPicks"]').nth(1).fill('-1');
+ await page.locator(panel('phase') + ' [data-act="move"][data-i="1"][data-dir="-1"]').click();
+ check((await page.locator(panel('phase') + ' [data-f="name"]').nth(0).inputValue()) === '追加募集', '上へボタンで並べ替えられる');
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(0).fill('参加受付');
+ await page.locator(panel('phase') + ' [data-f="maxPicks"]').nth(0).fill('2');
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(1).fill('参加受付'); // 重複
+ await page.locator(panel('phase') + ' [data-act="save"]').click();
+ check((await page.locator(panel('phase') + ' [data-notice]').textContent()).includes('重複') && posts.length === 0, '重複するフェーズ名は送らずに知らせる');
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(1).fill('追加募集');
+ await page.locator(panel('phase') + ' [data-f="maxPicks"]').nth(1).fill('-1');
+ await page.locator(panel('phase') + ' [data-act="save"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-event-phase-presets [data-notice]')?.textContent.includes('保存しました'));
+ check(posts.length === 1 && posts[0].path === '/api/ui/event-presets/phases' && Object.keys(posts[0].body).sort().join() === 'items,operationId,version' && posts[0].body.version === 0, 'フェーズの保存は固定の項目だけを送る');
+ const phaseRow = rows().find(r => r.Section === 'Phase');
+ check(phaseRow?.RowVersion === 1 && JSON.parse(phaseRow.Body).items.map(i => i.name + ':' + i.maxPicks).join() === '参加受付:2,追加募集:-1', '保存済みのフェーズが並びどおりDBへ入り、版は1');
+ check((await page.locator(panel('phase') + ' tbody tr').count()) === 2 && (await page.locator(panel('phase')).textContent()).includes('無制限') && await page.locator(panel('phase') + ' [data-act="begin"]').count() === 1, '保存後は閲覧表示へ戻り、-1は「無制限」と表示する');
+
+ // ---- 設問 ----
+ await begin('question');
+ await page.locator(panel('question') + ' [data-act="add"]').click();
+ await page.locator(panel('question') + ' [data-f="text"]').nth(0).fill('参加しますか');
+ await page.locator(panel('question') + ' [data-f="required"]').nth(0).check();
+ await page.locator(panel('question') + ' [data-f="public"]').nth(0).check();
+ await page.locator(panel('question') + ' [data-act="add"]').click();
+ await page.locator(panel('question') + ' [data-f="text"]').nth(1).fill('備考');
+ await page.locator(panel('question') + ' [data-f="type"]').nth(1).selectOption('Text');
+ check(await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).isDisabled(), '自由記述でも集計を公開しないうちは、本文の公開は選べない');
+ await page.locator(panel('question') + ' [data-f="public"]').nth(1).check();
+ await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).check();
+ await page.locator(panel('question') + ' [data-f="type"]').nth(1).selectOption('YesNo');
+ check(!(await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).isChecked()), '種類をはい／いいえへ戻すと、本文の公開は外れる');
+ await page.locator(panel('question') + ' [data-f="type"]').nth(1).selectOption('Text');
+ await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).check();
+ // 結果不明（応答が届かない）→ 同じ操作番号で再送して確認する
+ let abort = true; const before = posts.length;
+ await page.route('**/api/ui/event-presets/questions', async r => { if (abort) { abort = false; await r.fetch(); return r.abort('failed'); } return r.fallback(); });
+ await page.locator(panel('question') + ' [data-act="save"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-event-question-presets [data-act="save"]')?.textContent === '保存結果を確認する');
+ check((await page.locator(panel('question') + ' [data-notice]').textContent()).includes('保存できたかどうか') && rows().find(r => r.Section === 'Question')?.RowVersion === 1, '応答が届かないときは成功と表示せず、確認用の再送を案内する（サーバーには保存済み）');
+ await page.locator(panel('question') + ' [data-act="save"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-event-question-presets [data-notice]')?.textContent.includes('保存しました'));
+ const retried = posts.slice(before);
+ check(retried.length === 2 && retried[0].body.operationId === retried[1].body.operationId && rows().find(r => r.Section === 'Question')?.RowVersion === 1 && all("SELECT Id FROM Audits WHERE Action = 'EventPresetUpdated' AND EntityId = 'event-preset:question'").length === 1, '再送は同じ操作番号で、二重には保存されない（版1・監査1行）');
+ await page.unroute('**/api/ui/event-presets/questions');
+
+ // ---- タイムテーブル ----
+ await begin('timetable');
+ await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').fill('300');
+ await page.locator(panel('timetable') + ' [data-f="roundStarts"]').selectOption('false');
+ await page.locator(panel('timetable') + ' [data-f="clockFormat"]').selectOption('minutes');
+ await page.locator(panel('timetable') + ' [data-f="durationFormat"]').selectOption('colon');
+ await page.locator(panel('timetable') + ' [data-f="songIcon"]').selectOption('🎤');
+ await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').fill('-5');
+ await page.locator(panel('timetable') + ' [data-act="save"]').click();
+ check((await page.locator(panel('timetable') + ' [data-notice]').textContent()).includes('準備時間') && rows().every(r => r.Section !== 'Timetable'), '範囲外の準備時間は送らずに知らせる');
+ await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').fill('300');
+ await page.locator(panel('timetable') + ' [data-act="save"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-event-timetable-presets [data-notice]')?.textContent.includes('保存しました'));
+ check(JSON.parse(rows().find(r => r.Section === 'Timetable').Body).songIcon === '🎤' && (await page.locator(panel('timetable')).textContent()).includes('300秒'), 'タイムテーブルの保存と表示');
+
+ // ---- キャンセルは破棄、競合は最新を読み込む ----
+ await begin('phase');
+ await page.locator(panel('phase') + ' [data-act="add"]').click();
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(2).fill('破棄する');
+ await page.locator(panel('phase') + ' [data-act="cancel"]').click();
+ check((await page.locator(panel('phase') + ' tbody tr').count()) === 2 && posts.every(p => !JSON.stringify(p.body).includes('破棄する')), 'キャンセルで下書きを破棄し、送信しない');
+ await begin('phase');
+ run("UPDATE EventPresetSections SET Body = ?, RowVersion = RowVersion + 1 WHERE Section = 'Phase'", JSON.stringify({ items: [{ name: '他の人の変更', maxPicks: 1 }] }));
+ await page.locator(panel('phase') + ' [data-act="add"]').click();
+ await page.locator(panel('phase') + ' [data-f="name"]').nth(2).fill('自分の追加');
+ await page.locator(panel('phase') + ' [data-act="save"]').click();
+ await page.waitForSelector(panel('phase') + ' [data-act="reload"]');
+ check((await page.locator(panel('phase') + ' [data-notice]').textContent()).includes('他の操作で更新') && rows().find(r => r.Section === 'Phase').RowVersion === 2, '他の人が先に変えていたら409を知らせ、上書きしない');
+ await page.locator(panel('phase') + ' [data-act="reload"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-event-phase-presets [data-f="name"]')?.value === '他の人の変更');
+ check(true, '「最新を読み込む」で最新の内容に置き換わる');
+ await page.locator(panel('phase') + ' [data-act="cancel"]').click();
+ lap('イベントプリセット');
+ // 作成済みのイベントは変わらず、新規作成でコピーされることはAPI検査（Sem.EventAdmin.Checks）で確認する。
+}
+
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection]];
+const SECTIONS = [['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 module.exports = async args => {
