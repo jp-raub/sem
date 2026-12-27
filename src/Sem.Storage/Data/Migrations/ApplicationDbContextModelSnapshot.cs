@@ -3323,6 +3323,65 @@ namespace Sem.Web.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.AccountRecoveryRequest", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DecidedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecidedBy")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeletedUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Explanation")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DecidedBy");
+
+                    b.HasIndex("DeletedUserId")
+                        .IsUnique()
+                        .HasFilter("\"Status\"='Pending'");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("\"Status\"='Pending'");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("AccountRecoveryRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AccountRecoveryRequest_At", "\"CreatedAt\">0 AND \"UserId\"<>\"DeletedUserId\"");
+
+                            t.HasCheckConstraint("CK_AccountRecoveryRequest_Decision", "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Explanation\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Explanation\"='')");
+
+                            t.HasCheckConstraint("CK_AccountRecoveryRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.Audit", b =>
                 {
                     b.Property<string>("Id")
@@ -5268,6 +5327,26 @@ namespace Sem.Web.Data.Migrations
                         .WithMany()
                         .HasForeignKey("DecidedBy")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.AccountRecoveryRequest", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("DecidedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("DeletedUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()

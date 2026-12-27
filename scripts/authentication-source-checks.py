@@ -1029,6 +1029,9 @@ for source_file in web.rglob('*.cs'):
     if source_file.name=='EventTimetableImportService.cs':  # 取込のプレビュー（WP21 PR①）の資格判定はEventQrReadsの存在を読むだけ
         assert 'db.EventQrReads.AsNoTracking().AnyAsync' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
         continue
+    if source_file.name=='AccountRecoveryService.cs':  # アカウント復旧は、削除済みの利用者IDを新しいIDへ付け替える生SQLの表名（文字列）としてだけ触れる。型付きの書込み（db.EventQrReads）はしない
+        assert 'db.EventQrReads' not in source_file.read_text() and source_file.read_text().count('"EventQrReads"')==2, source_file
+        continue
     assert 'EventQrReads' not in source_file.read_text(), source_file  # EventQrReadsを書く経路は読取の記録サービスだけ（受付完了PR③で読取の参照を足すときは、このブロックを更新する）
 assert all((root/('tests/Sem.Reception.Checks/'+n)).exists() for n in ('ReadChecks.cs','ReadConcurrencyChecks.cs','ReadLimitChecks.cs'))  # 検査が追随している
 assert (root/'tests/Sem.Reception.Checks/QrChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrConcurrencyChecks.cs').exists() and (root/'tests/Sem.Reception.Checks/QrLimitChecks.cs').exists() and (root/'docs/ui/RECEPTION-CONNECTION.ja.md').exists() and ci_runs('Sem.Reception.Checks') and 'RECEPTION-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書・CIが追随している

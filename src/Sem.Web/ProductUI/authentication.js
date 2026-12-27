@@ -276,11 +276,12 @@
   if(soft&&window.SemAdminUsers.accountsEditing())return; /* 権限の下書き中は自動再取得で描き直さない */
   if(!person.isAdmin){app.innerHTML='<section class="panel"><h1>ユーザー一覧を表示できません</h1><p role="alert">全体管理者の権限が必要です。</p><a href="#/">イベント一覧へ戻る</a></section>';return;}
   const scroll=soft?app.querySelector('#admin-accounts-slot .table-wrap')?.scrollLeft:0,focus=soft?document.activeElement?.id:null;
-  if(!soft||!app.querySelector('#admin-accounts-slot'))app.innerHTML='<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / ユーザー一覧</div><h1>ユーザー一覧</h1><div id="admin-accounts-slot"><p role="status">管理者の現在権限とアカウント一覧を確認しています。</p></div><section class="panel" id="admin-deletion-slot"></section></div>';
+  if(!soft||!app.querySelector('#admin-accounts-slot'))app.innerHTML='<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / ユーザー一覧</div><h1>ユーザー一覧</h1><div id="admin-accounts-slot"><p role="status">管理者の現在権限とアカウント一覧を確認しています。</p></div><section class="panel" id="admin-deletion-slot"></section><section class="panel" id="admin-recovery-slot"></section></div>';
   let users=null,failed=false;try{users=await window.SemAdminUsers.read(adminUsersPage,signal,person.id);}catch(e){if(token!==generation||profileFailure(e))return;failed=true;}
   if(token!==generation)return;
   window.SemAdminUsers.mountAccounts({app,v:users,failed,esc,dateText,actor:person.id,page:adminUsersPage,setPage:n=>{adminUsersPage=n;},reload:()=>refresh(true),unauthorized:()=>profileFailure({unauthorized:true})});
   {const slot=document.getElementById('admin-deletion-slot');if(slot&&!slot.dataset.rendered){slot.dataset.rendered='1';window.SemAccountDeletion.mountAdmin(slot,{dateText,unauthorized:()=>profileFailure({unauthorized:true})});}}
+  {const slot=document.getElementById('admin-recovery-slot');if(slot&&!slot.dataset.rendered){slot.dataset.rendered='1';window.SemAccountRecovery?.mountAdmin(slot,{dateText,unauthorized:()=>profileFailure({unauthorized:true})});}}
   if(soft){const wrap=app.querySelector('#admin-accounts-slot .table-wrap');if(wrap)wrap.scrollLeft=scroll||0;if(focus)document.getElementById(focus)?.focus({preventScroll:true});}
  }
  async function loadMyAccount(signal,token,soft){const actor=person.id;let shell=app.querySelector('.my-account');if(!soft||!shell||shell.dataset.actor!==actor){shell=null;window.SemAccountView.accept(location.hash,actor);}

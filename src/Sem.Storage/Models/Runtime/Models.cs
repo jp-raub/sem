@@ -74,3 +74,20 @@ public sealed class DeletedAccount
     public long? RecoveredAt { get; set; }
     public string? RecoveredToUserId { get; set; }
 }
+
+/// <summary>
+/// 削除済みアカウントの復旧（履歴の引き継ぎ）の申請。<c>UserId</c> は復旧先の新しいアカウント、<c>DeletedUserId</c> は復旧キーで特定した削除済みアカウント。
+/// <c>Explanation</c> は本人の説明（3〜500字）で、判断すると空文字へ消去する。キー本体は保存しない。
+/// <c>Status</c>：Pending／Approved／Rejected／Cancelled。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class AccountRecoveryRequest
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string UserId { get; set; } = "";
+    public string DeletedUserId { get; set; } = "";
+    public string Explanation { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public long CreatedAt { get; set; }
+    public long? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+}

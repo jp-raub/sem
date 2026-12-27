@@ -50,7 +50,7 @@ public static class EventSnapshotCatalog
         ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
         ["EventProgressStates"] = Reception, ["ProgressMarks"] = Reception, ["ProgressEstimates"] = Reception,
         ["PartStartPreferences"] = "本人の個人設定",
-        ["AccountDeletionRequests"] = Auth, ["DeletedAccounts"] = Auth, // アカウント削除の申請と削除済みの印（復旧キーのハッシュ）。イベントの参加登録ではなく、戻さない
+        ["AccountDeletionRequests"] = Auth, ["DeletedAccounts"] = Auth, ["AccountRecoveryRequests"] = Auth, // アカウント削除の申請と削除済みの印（復旧キーのハッシュ）。イベントの参加登録ではなく、戻さない
         ["UserLastLogins"] = Auth, // 最終ログイン（認証成功の記録）。イベントの参加登録ではなく、戻さない
         ["UserEventNotificationDefaults"] = "本人の個人設定", ["EventNotificationSettings"] = "本人の個人設定", // 通知の既定・イベントごとの通知設定（T64-1）。戻さない（PartStartPreferences と同じ）
         ["NotificationScheduleStates"] = "周期ごとに現在の登録から再計算される派生状態", ["NotificationReservations"] = "周期ごとに再計算される派生状態",
