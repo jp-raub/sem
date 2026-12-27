@@ -128,7 +128,7 @@ async function body(args) {
  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
  {
   await page.locator('#menu').click();
-  const labels = await page.locator('#header-drawer > a[data-management-menu]').allTextContents();
+  const labels = await page.locator('#header-drawer a[data-management-menu]').allTextContents();
   check(labels.indexOf('メール文面') === labels.indexOf('メール送信設定') + 1 && labels.filter(t => t === 'メール文面').length === 1, '全体管理者のメニューに「メール送信設定」の直後へ「メール文面」が1つ出る');
   await page.locator('#header-drawer a[href="#/admin/mail-templates"]').click();
   await page.waitForSelector('#mt-list[data-state=ready]');
