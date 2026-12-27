@@ -18,9 +18,8 @@
   function style(){
     if(document.getElementById('sem-picker-style'))return;
     const s=document.createElement('style');s.id='sem-picker-style';
-    s.textContent='.sem-picker-wrap{display:inline-flex;align-items:center;gap:4px;position:relative;max-width:100%}'
-      +'.sem-picker-wrap>input:not(.sem-picker-proxy){flex:1 1 auto;min-width:0}'
-      +'.sem-picker-button{flex:0 0 auto;min-width:32px;min-height:32px;padding:0 6px;line-height:1;cursor:pointer}'
+    s.textContent='.sem-picker-wrap{display:block;position:relative;max-width:100%}'
+      +'.sem-picker-button{position:absolute;right:4px;top:50%;transform:translateY(-50%);box-sizing:border-box;width:28px;height:28px;min-width:28px;min-height:28px;margin:0;padding:0;line-height:1;cursor:pointer}'
       +'.sem-picker-proxy{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}'
       +'.sem-picker-proxy.sem-picker-visible{position:static;width:auto;height:auto;opacity:1;pointer-events:auto}';
     document.head.appendChild(s);
@@ -29,7 +28,7 @@
     try{input.showPicker();return true;}catch{return false;}
   }
   function enhance(field){
-    const kind=field.dataset.semPicker;
+    const kind=field.dataset.semPicker||(field.dataset.datetime?'datetime':'');
     if(!KINDS[kind]||field.dataset[MARK]||!field.parentNode)return;
     field.dataset[MARK]='true';
     // date／time は入力欄そのものがネイティブの選択UIを持つ。画面の構造・寸法を変えないため、ボタンは足さず、欄を押したときにも選択UIを開く。
@@ -39,7 +38,7 @@
     }
     const wrap=document.createElement('span');wrap.className='sem-picker-wrap';
     field.parentNode.insertBefore(wrap,field);wrap.appendChild(field);
-    const button=document.createElement('button');button.type='button';button.className='sem-picker-button compact';
+    const button=document.createElement('button');button.type='button';button.className='sem-picker-button';
     button.setAttribute('aria-label',LABELS[kind]);button.title=LABELS[kind];button.textContent=ICONS[kind];
     wrap.appendChild(button);
     let proxy=null;
@@ -66,11 +65,11 @@
   function scan(root){
     if(!root||!root.querySelectorAll)return;
     style();
-    if(root.matches&&root.matches('[data-sem-picker]'))enhance(root);
-    for(const field of root.querySelectorAll('[data-sem-picker]'))enhance(field);
+    if(root.matches&&root.matches('[data-sem-picker],[data-datetime]'))enhance(root);
+    for(const field of root.querySelectorAll('[data-sem-picker],[data-datetime]'))enhance(field);
   }
-  let queued=false;
-  const observer=new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;scan(document.body);});});
+  // 描画の直後（マイクロタスク。次の描画・入力操作より前）に付ける。遅らせると、入力中の欄を後から包み直してフォーカスを失わせうる。
+  const observer=new MutationObserver(()=>scan(document.body));
   const start=()=>{scan(document.body);observer.observe(document.body,{childList:true,subtree:true});};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
   window.SemPicker={enhance:scan,toNative,toText};
