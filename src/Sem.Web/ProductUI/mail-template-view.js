@@ -287,7 +287,7 @@
   kindCtl?.abort(); kindCtl = null;
   selected = null; D = null; detail = 'none'; dirtyKind = false; if (conflict === 'kind') conflict = null; setFieldError('kind', []);
   const wrap = q('#mt-status-wrap');
-  if (dlg) { if (dlg.open) dlg.close(); q('#mt-confirm')?.before(wrap); }
+  if (dlg) { if (dlg.open) dlg.close(); q('#mt-list-lead')?.before(wrap); }
   paintEditor(); paintList();
   if (kindId) q('#mt-list button[data-kind="' + kindId + '"]')?.focus();
  }
@@ -452,7 +452,7 @@
     el('span', { class: 'badge' + (i.required ? '' : ' view'), text: i.required ? '必須' : '任意' }), ' ',
     el('span', { class: 'tiny muted', text: (i.subjectOk ? '件名・本文で使えます' : '本文だけで使えます') + (i.block ? '（複数行になることがあります）' : '') }));
   });
-  box.append(
+  box.append(...[
    el('h3', { id: 'mt-editor-heading', tabindex: '-1', text: '「' + D.label + '」の文面' }),
    el('p', {}, el('span', { class: 'badge' + (D.customized ? '' : ' view'), id: 'mt-kind-state', text: D.customized ? '編集済み' : '既定の文面' }), ' ',
     el('span', { class: 'tiny muted', id: 'mt-kind-updated', text: D.updatedAt === null ? '' : '最終更新：' + when(D.updatedAt) })),
@@ -479,7 +479,7 @@
     el('p', { class: 'tiny muted', text: '保存するとプレビューなしで反映されます。保存の前に、使えるプレースホルダ（下の一覧）と上のURLの注意を確かめてください。保存した文面は、以後に送るメールから使われます（送信済みのメールは変わりません）。' })),
    el('h3', { text: '既定の文面' }),
    el('p', { class: 'tiny muted', id: 'mt-default', text: '件名' }), wrapped(el('pre', { id: 'mt-default-subject', text: D.defaultSubject })),
-   el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody })));
+   el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody }))].filter(Boolean));
   count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body);
   paintLocks();
  }
@@ -649,9 +649,10 @@
     el(ctxRef.frame ? 'h2' : 'h1', { id: 'mt-heading', text: '通知内容の設定' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
     el('div', { id: 'mt-status-wrap' }, el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' })),
+    el('p', { class: 'tiny', id: 'mt-list-lead', text: '編集できる文面の一覧です。種類の「編集」を押すと、編集画面が開きます。' }),
+    el('div', { id: 'mt-list', 'data-state': 'loading' }),
+    el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } })),
     el('dialog', { id: 'mt-confirm', class: 'mt-confirm-dialog', hidden: true, style: 'background:var(--paper)', oncancel: e => { e.preventDefault(); closeAsk(true); } })),
-   el('section', { class: 'panel' }, el('h2', { text: '編集できる文面の一覧' }), el('div', { id: 'mt-list', 'data-state': 'loading' }),
-    el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } }))),
    el('dialog', { id: 'mt-editor-dialog', 'aria-labelledby': 'mt-editor-heading', oncancel: e => { e.preventDefault(); requestClose(); } },
     el('div', { id: 'mt-dialog-top' }, el('button', { id: 'mt-close', type: 'button', class: 'compact', text: '閉じる', onclick: requestClose })),
     el('div', { id: 'mt-editor', 'data-state': 'none' })),
