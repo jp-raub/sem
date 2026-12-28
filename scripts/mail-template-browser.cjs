@@ -161,13 +161,20 @@ async function body(args) {
   check(await content('#mt-trailer') === api.fixedTrailer && api.fixedTrailer.length > 0, '末尾に自動で付く安全の文は、編集欄ではなく表示だけ（APIの固定文と同じ）');
   const names = await page.locator('#mt-placeholders li').evaluateAll(lis => lis.map(l => l.dataset.placeholder));
   check(JSON.stringify(names) === JSON.stringify(api.items.map(i => i.name)) && (await text('#mt-placeholders [data-placeholder="at_when"]')).includes('必須') && (await text('#mt-placeholders [data-placeholder="event_title"]')).includes('件名・本文で使えます'), 'プレースホルダの一覧に、名前・日本語の説明・必須／任意・件名で使えるかを示す');
-  check((await content('#mt-placeholders [data-placeholder="at_when"] code')) === '{{at_when}}', 'プレースホルダは {{名前}} の形で示す');
+  check((await page.locator('#mt-placeholders [data-placeholder="at_when"] button').getAttribute('data-token')) === '{{at_when}}' && !(await text('#mt-placeholders')).includes('{{'), '差し込める項目は、{{名前}}ではなく意味（項目名）で示す');
   const note = await text('#mt-url-note');
   check(note.includes('URL') && note.includes('乗っ取られた') && note.includes('書けません'), '入力欄の近くに、URLが書けない旨とその理由を常に示す');
   check(await page.evaluate(() => ['#mt-subject', '#mt-body'].every(s => { const e = document.querySelector(s); return e.labels.length === 1 && e.getAttribute('aria-describedby').includes('mt-url-note') && e.getAttribute('aria-describedby').includes('mt-field-error'); })), '件名・本文にラベルがあり、URLの案内とエラー欄が aria-describedby で結び付いている');
   check((await text('#mt-subject-count')).includes('/ ' + api.limits.subject + '字') && (await text('#mt-body-count')).includes('/ ' + api.limits.body + '字'), '残り文字数の目安（上限）を示す');
   check(await page.locator('#mt-reset').isDisabled() && (await text('#mt-dirty')) === '変更はありません', '未編集のときは「既定に戻す」を押せず、変更なしと示す');
   check(kindGets === 1, '種類を開くGETは1回だけ');
+  // クリックでカーソル位置へ差し込み、意味の表示が出る
+  await page.locator('#mt-body').fill('A');
+  await page.locator('#mt-body').focus(); await page.keyboard.press('End');
+  await page.locator('#mt-placeholders [data-placeholder="at_when"] button').click();
+  await page.waitForFunction(() => document.querySelector('#mt-body').value === 'A{{at_when}}' && document.querySelector('#mt-body-meaning').textContent.startsWith('意味で表示：A【'));
+  check(true, '項目をクリックすると本文のカーソル位置へ差し込み、意味で表示する');
+  await page.locator('#mt-body').fill(api.defaultBody);
   lap('種類を開く');
  }
 
@@ -214,22 +221,24 @@ async function body(args) {
   lap('保存');
  }
 
- // ---- 6 別の種類へ移る：未保存の編集は確認してから破棄 ----
+ // ---- 6 編集のモーダルを閉じる：未保存の編集は確認してから破棄（種類の切替はモーダルを閉じて選び直す） ----
  {
   await fillHold('#mt-subject', SUBJECT_1 + '（未保存）');
   const m = mark();
-  await page.locator(`#mt-list button[data-kind="${KIND2}"]`).click();
+  await page.locator('#mt-close').click();
   await page.waitForSelector('#mt-confirm:not([hidden])');
-  check((await text('#mt-confirm-text')).includes('破棄') && (await page.locator('#mt-editor').getAttribute('data-kind')) === KIND && since(m).length === 0, '未保存の編集があるまま別の種類を押すと、破棄の確認が出て、まだ移らない');
+  check((await text('#mt-confirm-text')).includes('破棄') && (await page.locator('#mt-editor').getAttribute('data-kind')) === KIND && since(m).length === 0 && await page.locator('#mt-editor-dialog').evaluate(d => d.open), '未保存の編集があるまま閉じると、破棄の確認が出て、モーダルはまだ閉じない');
   await confirmCancel();
-  check((await page.locator('#mt-subject').inputValue()).endsWith('（未保存）') && await page.evaluate(k => document.activeElement?.dataset.kind === k, KIND2), '「やめる」で入力を保ち、フォーカスは押したボタンへ戻る');
-  await page.locator(`#mt-list button[data-kind="${KIND2}"]`).click();
+  check((await page.locator('#mt-subject').inputValue()).endsWith('（未保存）') && await page.evaluate(() => document.activeElement?.id === 'mt-close'), '「やめる」で入力を保ち、フォーカスは閉じるボタンへ戻る');
+  await page.locator('#mt-close').click();
   await page.waitForSelector('#mt-confirm:not([hidden])');
   await confirmOk();
-  await page.waitForFunction(k => document.querySelector('#mt-editor')?.dataset.kind === k && document.querySelector('#mt-editor').dataset.state === 'ready' && !!document.querySelector('#mt-subject'), KIND2);
-  check(await content('#mt-editor-heading') === '「開始通知」の文面' && await page.locator('#mt-kind-state').textContent() === '既定の文面', '破棄を選ぶと別の種類（開始通知）の文面を開く');
-  await page.locator(`#mt-list button[data-kind="${KIND}"]`).click();
-  await page.waitForFunction(k => document.querySelector('#mt-editor')?.dataset.kind === k && document.querySelector('#mt-editor').dataset.state === 'ready' && !!document.querySelector('#mt-subject'), KIND);
+  await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open && document.querySelector('#mt-editor').dataset.state === 'none');
+  await openKind(KIND2);
+  check(await content('#mt-editor-heading') === '「開始通知」の文面' && await page.locator('#mt-kind-state').textContent() === '既定の文面', '破棄して閉じたあと、別の種類（開始通知）の文面を開ける');
+  await page.locator('#mt-close').click();
+  await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open);
+  await openKind(KIND);
   check(await page.locator('#mt-subject').inputValue() === SUBJECT_1, '未保存の編集を破棄したので、開催通知は保存済みの件名に戻る');
   lap('種類の切替');
  }
@@ -317,6 +326,9 @@ async function body(args) {
 
  // ---- 11 共通項目（サービス名・署名）：確認つきの保存・URL拒否・初期値へ戻す ----
  {
+  await page.locator('#mt-close').click();
+  if (await page.locator('#mt-confirm:not([hidden])').count()) await confirmOk();
+  await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open);
   await fillHold('#mt-common-name', '合成サービス名');
   await fillHold('#mt-common-signature', '合成署名1行目\n署名2行目');
   check((await text('#mt-common-dirty')) === '未保存の変更があります', '共通項目も未保存の変更を示す');
