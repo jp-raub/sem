@@ -1740,7 +1740,7 @@ assert 'SemInvitationView.submit({close:()=>dialog.close()' in adapter and "!dia
 iv_render=iv_code.split('function render',1)[1].split('function editor',1)[0].replace('他の依頼の判断・直接発行・全体台帳・緊急失効の接続は後続です','')
 iv_editor=iv_code.split('function editor',1)[1].split('let sub=null',1)[0]
 assert '未接続' not in iv_render and '未接続' not in iv_editor  # 本人側に「未接続」案内は残さない（通知はWP25 PR①で受信箱へ接続済み）
-assert iv_render.count('管理者の受信箱へ通知します（Push・メールは送らず、既読・到達は確認しません）')==1 and iv_editor.count('管理者の受信箱へ通知します（Push・メールは送らず、既読・到達は確認しません）')==1  # WP25 PR②：受信箱だけを述べ、Push・メール・既読・到達は保証しない
+assert iv_render.count('管理者へ通知します（受信箱のほか、各管理者の通知設定に応じてPush・メールでも届きます。既読・到達は確認しません）')==1 and iv_editor.count('管理者へ通知します（受信箱のほか、各管理者の通知設定に応じてPush・メールでも届きます。既読・到達は確認しません）')==1  # WP25 PR②：受信箱だけを述べ、Push・メール・既読・到達は保証しない
 assert (root/'scripts/invitation-write-browser.cjs').exists() and 'invitation-write-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_INVITATION_WRITE: '1'" in workflow and '## 本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text() and '本人の招待画面の依頼送信・リンク表示UI（WP23 PR⑤）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP23 PR⑥：管理者の招待管理UI（ProductUI/invitation-administration-view.js・authentication.js）。UIだけの変更（Runtime・Storage・Program.cs・wwwrootは変更しない）。送信先は判断・直接発行・失効のPOST3本だけ・リンクGETは管理者APIの1本・端末保存／console／URL／DOM属性へ秘密を出さない・二重送信防止・結果不明は同じ操作番号で再送・成功は形式検査済みの200だけ・自動再取得の間隔と回数は変えない。
 import re as _ia
@@ -1765,7 +1765,7 @@ for needle in ("r.status===400","r.status===403","r.status===404","r.status===42
 assert submit_code.count("env.saved(")==3 and "refreshWith=t=>{flash=t;env.close();env.saved('refresh');}" in submit_code  # 一覧の再取得は成功・409／404のあとの各1回だけ（送信中に閉じたときの再取得を含めて3か所）
 for gone in ('入力の確認のみです','リンク未接続','登録用リンクの表示は未接続','確定・保存・通知は未接続','確定保存は未接続','発行・保存・通知は未接続','記録の参照と未送信入力だけで','ここではリンクを発行・失効しません'):
     assert gone not in ia_code, gone  # 管理者側の古い「未接続」案内を残さない
-assert '登録済みのユーザーには影響しません' in ia_code and '未接続' not in ia_code.replace('プロフィールの編集などはまだ接続していません','') and ia_code.count('依頼者の受信箱へ結果を通知します（Push・メールは送らず、既読・到達は確認しません）')==0 and ia_code.count('直接発行では通知を作成しません')==3 and '依頼の受信と判断結果は受信箱へ通知します。Push・メールは未対応で、既読・到達は確認しません' in ia_code and 'アカウントの削除は提供しません' in ia_code  # 緊急失効は新規登録だけを止める旨と、通知（WP25 PR②）は受信箱だけを述べPush・メール・既読・到達を保証しない
+assert '登録済みのユーザーには影響しません' in ia_code and '未接続' not in ia_code.replace('プロフィールの編集などはまだ接続していません','') and ia_code.count('依頼者の受信箱へ結果を通知します（Push・メールは送らず、既読・到達は確認しません）')==0 and ia_code.count('直接発行では通知を作成しません')==3 and '依頼は管理者向け通知でも知らせます' in ia_code and '「承認待ちボックス」で承認して行います' in ia_code  # 緊急失効は新規登録だけを止める旨と、通知（WP25 PR②）は受信箱だけを述べPush・メール・既読・到達を保証しない
 assert 'SemInvitationAdministration.submit({close:()=>dialog.close(),unauthorized:()=>profileFailure({unauthorized:true})' in adapter and adapter.count('window.SemInvitationAdministration.closeEditor()')==2 and 'window.SemInvitationAdministration.sendable()' in adapter and 'open:openAdministrativeInvitation,load:n=>{administrationPage=n;refresh();},unauthorized:()=>profileFailure({unauthorized:true})' in adapter  # アダプタ：確定の接続・取消／閉鎖での入力破棄・確定ボタンの有効化・リンク表示の401
 assert adapter.count('setInterval(()=>autoTick(false),7500)')==1 and 'Date.now()-autoAt<5000' in adapter and adapter.count("closest('.roster-table button,.profile-qr,.invitation-link-panel')")==1  # 自動再取得の間隔（7.5秒・最短5秒）と回数は変えず、リンク表示中は消さない
 assert 'SemInvitationAdministration' not in (web/'ProductUI/invitation-view.js').read_text() and '/administration/' not in iv_code  # 本人側のJSは管理者APIを呼ばない
@@ -1790,7 +1790,7 @@ assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActi
 assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
-assert '提供しません' in admin_view and 'アカウントの削除は提供しません' in (web/'ProductUI/invitation-administration-view.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
+assert '提供しません' in admin_view and '「承認待ちボックス」で承認して行います' in (web/'ProductUI/invitation-administration-view.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
 assert '.invitation-admin-ledger button' in admin_view and 'button:not(.account-name)' not in admin_view and "'/api/ui/admin/users/roles'" not in program  # 編集中も復旧・ページ送りは無効のまま。Program.csには出ない
 assert (root/'scripts/service-settings-browser.cjs').exists() and 'service-settings-browser.cjs' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_SERVICE_SETTINGS: '1'" in workflow and '## 権限の変更UI（WP22 PR②）' in (root/'docs/ui/ADMIN-USERS-CONNECTION.ja.md').read_text() and '## 全体管理者の権限変更UI（WP22 PR②）' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text()  # 検査・文書が追随している
 # WP22 PR④：サイト設定（サイト名・説明）のUI（admin-users-view.js・authentication.js）。UI境界：送信先は site-settings の保存と読取だけ・端末保存なし・二重送信防止・成功表示の条件・下書きプレビューは送信しない。Runtime・Storage・wwwrootは変えない。

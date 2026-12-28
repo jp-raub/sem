@@ -300,7 +300,7 @@
  const adminOnly=title=>{app.innerHTML='<section class="panel"><h1>'+title+'を表示できません</h1><p role="alert">全体管理者の権限が必要です。</p><a href="#/">イベント一覧へ戻る</a></section>';};
  function renderServiceHome(){
   if(!person.isAdmin){adminOnly('サービス管理');return;}
-  const items=[['共通設定','#/admin/common','サイト設定・プロフィール設問・サイトのテーマ設定'],['イベントプリセット設定','#/admin/presets','新しいイベントに最初から用意する演奏パート・フェーズ・タイムテーブル・設問'],['通知設定','#/admin/notifications','Push配信の状態・メールの送信設定と文面'],['ユーザー管理','#/admin/accounts','ユーザー一覧・招待リンク一覧・アカウントの削除の承認'],['バックアップ管理','#/admin/backups','手動バックアップ・復旧とロールバック'],['履歴','#/admin/history','監査履歴・通知メール送信履歴']];
+  const items=[['共通設定','#/admin/common','サイト設定・プロフィール設問・サイトのテーマ設定'],['イベントプリセット設定','#/admin/presets','新しいイベントに最初から用意する演奏パート・フェーズ・タイムテーブル・設問'],['通知設定','#/admin/notifications','通知のON/OFF・メールSMTP設定・通知内容の設定・管理者向け通知の設定'],['ユーザー管理','#/admin/accounts','ユーザー一覧・招待リンク一覧'],['バックアップ管理','#/admin/backups','手動バックアップ・サービス設定の自動バックアップ・復旧・ロールバック'],['履歴','#/admin/history','監査履歴・通知メール送信履歴']];
   app.innerHTML='<div class="heading"><div><h1>サービス管理</h1></div></div><nav class="panel" id="admin-service-links" aria-label="サービス管理の項目"><ul>'+items.map(([t,h,d])=>'<li><a href="'+h+'">'+esc(t)+'</a><span class="tiny muted"> '+esc(d)+'</span></li>').join('')+'</ul></nav>';
  }
  async function loadServiceView(signal,token,soft){
