@@ -21,6 +21,7 @@ static class AdminNoticeChecks
     {
         await AdmissionAsync();
         await SendAsync();
+        await EventAdminKindAsync();
         await SendTimeRecheckAsync();
         await ResultsAsync();
         await ServiceAsync();
@@ -69,6 +70,31 @@ static class AdminNoticeChecks
         var req2 = await e.SeedUser("req2"); await SetPref(e, a3, false, false);
         await Request(e, req2);
         Check((await Rows(e)).Count(r => r.UserId == a3.Id) == 2 && (await Rows(e)).Count == 4, "両方オフの管理者には新しい行を作らない");
+    }
+
+    // ---- 担当管理者向けの種類（参加者の取り消し。全体管理者ではない担当管理者へ届く） ----
+    static string Msg(string business, string user) => "ntf:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(AdminNotificationKinds.SelfRelease + "|" + business + "|" + user)))[..60];
+
+    static async Task EventAdminKindAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var mgr = await e.SeedUser("evadm"); var other = await e.SeedUser("noadm"); await e.AddDevice(mgr); await e.AddDevice(other);
+        await e.Db(async d => { d.SessionEvents.Add(new SessionEvent { Id = "ev-ntf-1", Title = "合成のイベント", ScheduledDate = "2026-12-01T10:00:00.000Z", CreatedAt = "2026-01-01T00:00:00.000Z", Admins = [new EventAdmin { EventId = "ev-ntf-1", UserId = mgr.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }] }); await d.SaveChangesAsync(); });
+        var now = e.Clock.Unix;
+        await e.Db(async d =>
+        {
+            d.Messages.Add(new Message { Id = Msg("b1", mgr.Id), UserId = mgr.Id, Title = "参加者が登録を取り消しました", Body = "本文", Created = now }); await d.SaveChangesAsync();
+            await AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.SelfRelease, "b1", [mgr.Id], now, CancellationToken.None);
+        });
+        var rows = await Rows(e);
+        Check(rows.Count == 1 && rows[0].UserId == mgr.Id && rows[0].Channel == "Push" && rows[0].Kind == AdminNotificationKinds.SelfRelease, "担当管理者（全体管理者ではない）へ Push の配信行を作る");
+        Check(!AdminNotificationKinds.IsScreenKind(AdminNotificationKinds.SelfRelease) && AdminNotificationKinds.IsKnown(AdminNotificationKinds.SelfRelease), "この種類は全体管理者向けの設定画面には並べない");
+        await Cycle(e, new FakeMailSender());
+        Check((await Rows(e)).Single().Status == "Sent" && e.Sender.Count == 1, "送信時の再確認を通り、Push が送られる");
+        await e.Db(async d => { d.Messages.Add(new Message { Id = Msg("b2", other.Id), UserId = other.Id, Title = "参加者が登録を取り消しました", Body = "本文", Created = now }); await d.SaveChangesAsync(); });
+        await e.Db(d => AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.SelfRelease, "b2", [other.Id], now, CancellationToken.None));
+        await Cycle(e, new FakeMailSender());
+        Check((await Rows(e)).Where(r => r.UserId == other.Id).All(r => r.Status == "Cancelled" && r.Error == "User") && e.Sender.Count == 1, "担当でも全体管理者でもない人へは送らない");
     }
 
     // ---- 送信：固定文・秘匿 ----

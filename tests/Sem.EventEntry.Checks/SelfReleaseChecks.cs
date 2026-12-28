@@ -186,6 +186,10 @@ static class SelfReleaseChecks
             "監査は管理者の解除と同じ Action で、操作者＝本人・Detail は本人による取り消しと分かる固定語");
         Check(!JsonSerializer.Serialize(audits).Contains("アルファ") && !JsonSerializer.Serialize(audits).Contains(ub.Id) && !JsonSerializer.Serialize(ops).Contains("アルファ"), "監査・操作記録に名前・他人のIDを残さない");
         Check(await h.Db(async d => await d.BusinessNotifications.CountAsync()) == 0, "本人の操作なので解除メール・通知は積まない");
+        var inbox = await h.Db(async d => await d.Messages.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+        Check(inbox.Count == 1 && inbox[0].UserId == mgr.Id && inbox[0].Title == "参加者が登録を取り消しました" && inbox[0].Body.Contains("アルファ") && inbox[0].Body.Contains("合成の登録 " + E) && inbox[0].Body.Contains("演奏パート1件"),
+            "担当管理者の受信箱へだけ即時通知（取り消した本人・他のイベントの管理者には届かない）");
+        Check(await h.Db(async d => await d.AdminNotificationDeliveries.CountAsync()) == 0, "端末を登録していない担当管理者には Push の配信行を作らない（メールは既定で受け取らない）");
         Check((await h.Db(async d => await d.EventParticipantStates.AsNoTracking().SingleAsync(x => x.EventId == E && x.UserId == ua.Id))).RowVersion >= 1, "参加状態の行版を進める");
         var det = await a.Get($"/api/ui/events/{E}");
         var slotView = det.Json().GetProperty("slots").EnumerateArray().Single(x => x.GetProperty("id").GetString() == S("s1", "gt"));
