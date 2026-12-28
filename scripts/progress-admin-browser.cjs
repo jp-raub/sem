@@ -118,7 +118,7 @@ async function body({ page, context, reference, base, check, database, errors, r
     }) },
    alert: { hidden: q('.current-part-alert')?.hidden, text: txt('.current-part-alert'), role: q('.current-part-alert')?.getAttribute('role') },
    prop: { sum: [...pane.querySelectorAll('.buffer-proposal-summary span')].map(s => s.textContent), rows: [...pane.querySelectorAll('.live-buffer-table tbody tr')].map(tr => [...tr.children].map(c => c.textContent)), empty: txt('.buffer-proposal-empty'), notice: !!q('.live-buffer-proposal .notice'), dis: q('#approve-live-buffer')?.disabled, label: txt('#approve-live-buffer'), note: txt('#approve-status'), h3: txt('.live-buffer-proposal h3') },
-   audit: { summary: txt('details summary'), text: txt('details p'), n: pane.querySelectorAll('details p').length },
+   audit: { summary: txt('.progress-audit-note h4'), text: txt('.progress-audit-note p'), n: pane.querySelectorAll('.progress-audit-note p').length },
    participant: !!q('.participant-progress'), text: pane.innerText,
   };
  });
@@ -245,8 +245,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
  check(!/progress|perspective|参加者表示|管理者表示|show-plan/i.test(stored), '表示切替・開閉の選択は端末ストレージへ書かない');
  await clickPlan(); // 閉じる
- await page.locator(PANE + ' details summary').click();
- check(await page.locator(PANE + ' details').evaluate(d => d.open), '「進行操作の監査」を開ける');
+ check(await page.locator(PANE + ' .progress-audit-note').isVisible(), '「進行操作の監査」は折りたたまず常に見える');
  lap('切替');
 
  // ---- 4 スマートフォン幅／デスクトップ幅（mockのCSS）。現在・次の操作・記録ボタンを優先し、詳細比較は開閉式 ----

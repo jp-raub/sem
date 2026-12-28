@@ -278,10 +278,10 @@
   const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認を経て確定します（メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める操作は、全体管理者のサービス管理から行います。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除・メールアドレスの変更は、既存パスキーでの本人確認を経て保存します（追加・メール変更はメール確認も必要で、メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める操作は全体管理者のサービス管理から行い、ここでは何も変更しません。</div>';
   const mail=hub?`<section class="account-email-summary"><h2>メールアドレス</h2><p id="account-email">${esc(v.email)}</p><a id="manage-email" href="#/account/email">メールアドレスを変更</a><h2>パスキー</h2></section>`:'';
   const note=notice?`<p id="account-notice" class="tiny muted" role="status" aria-live="polite">${esc(notice.text)}</p>`:'';
-  const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td><button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加・削除では既存パスキーでの本人確認が求められ、完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<details><summary>運用者の緊急復旧</summary><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></details>`;
+  const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td><button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加・削除では既存パスキーでの本人確認が求められ、完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<div class="plain-section"><h4>運用者の緊急復旧</h4><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></div>`;
   const change=note+'<p>既存パスキーの再認証→新アドレス確認→変更完了。旧アドレスにも通知します。復旧とは別の操作です。変更を確定すると、このアカウントのすべてのログインが失効するため、新しいアドレスでログインし直してください。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">新しいメールアドレス<span class="field-status">任意</span></span><input id="new-email" type="email" maxlength="254" autocomplete="off" placeholder="新しいメールアドレス"></label><button id="email-preview" aria-describedby="account-scope">メール変更を始める</button><p class="tiny muted">入力はこのページのメモリ内だけです。画面移動・再読み込み・ログアウトでは破棄します。</p>';
   // 統合画面（#/account）：見出し・パンくずは持たず、メールアドレスとパスキーの区画だけを返す（運用者の緊急復旧は置かない。Q55=B）。
-  if(mine)return `<section class="panel account-management-hub" id="my-account-security"><h2>メールアドレスとパスキー</h2>${scope}${mail.replace(/<h2>/g,'<h3>').replace(/<\/h2>/g,'</h3>')}${keys.replace(/<details>.*<\/details>/,'')}</section>`;
+  if(mine)return `<section class="panel account-management-hub" id="my-account-security"><h2>メールアドレスとパスキー</h2>${scope}${mail.replace(/<h2>/g,'<h3>').replace(/<\/h2>/g,'</h3>')}${keys.replace(/<div class="plain-section">.*<\/div>/,'')}</section>`;
   return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / ${title}</div><section class="panel${hub?' account-management-hub':''}">${scope}<h1>${title}</h1>${mail}${email?change:keys}</section></div>`;
  }
  function bind(v,ctx){
@@ -468,7 +468,7 @@
 
 // アカウントの復旧（削除済みアカウントの履歴を新しいアカウントへ引き継ぐ申請と、全体管理者の承認・却下）。
 // 本人：GET /api/ui/account/recovery ・ POST .../request（復旧キー＋説明3〜500字）・POST .../cancel。管理者：GET /api/ui/administration/account-recoveries ・ POST .../{id}/decision。
-// 区画は <details> で、開いたときに初めてAPIを読む（マイアカウント・ユーザー一覧を開くたびの呼び出しを増やさない）。キー・説明はtextContent・value経由でだけ扱い、画面・ログへ残さない。
+// 区画は折りたたまず、置いた時点でAPIを読む（2026-12-28 実機検証V22：折りたたみは使わない）。キー・説明はtextContent・value経由でだけ扱い、画面・ログへ残さない。
 (()=>{
  async function csrf(){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
  async function post(path,body){
@@ -527,7 +527,7 @@
  }
  function mount(slot,opts={}){
   const body=el('div',{id:'recovery-body'});
-  const d=el('details',{id:'recovery-details',open:''},body);
+  const d=el('div',{id:'recovery-details'},body);
   slot.replaceChildren(d);
   load(body,opts);
  }

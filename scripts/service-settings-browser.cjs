@@ -349,11 +349,13 @@ async function siteSection(c) {
  await readBudget(20); await page.reload(); await page.waitForSelector('#app h1');
  check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-settings,#begin-site,.edit-bar,#site-name').count() === 0 && await sameHeader('合成サイト名一', '合成説明一'), '担当管理者：サイト設定の入口はなく、ヘッダーは保存後の値');
  run('DELETE FROM EventAdmins WHERE UserId = ? AND EventId = ?', ME, evId); run('DELETE FROM SessionEvents WHERE Id = ?', evId); asAdmin();
- // 他の人が変更した値は、閲覧中の自動再取得で次回に反映される
+ // 他の人が変更した値は、サービス管理の画面では自動で差し替えない（入力中・操作中の画面を壊さない。2026-12-28 実機検証V22）。開き直すと反映される
  await readBudget(30); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForFunction(READY);
  run("UPDATE ServiceSettings SET Name = '合成他者の名', Description = '合成他者の説明', RowVersion = RowVersion + 1 WHERE Id = 1");
+ await page.waitForTimeout(3500); check(await nameBox().inputValue() !== '合成他者の名', '他の人の変更は、サービス管理の画面を自動では差し替えない');
+ await page.reload(); await page.waitForFunction(READY);
  await page.waitForFunction(() => { const s = document.querySelector('.brand span'); return [...s.childNodes].find(n => n.nodeType === 3)?.textContent === '合成他者の名' && s.querySelector('small').textContent === '合成他者の説明' && document.querySelector('#site-name')?.value === '合成他者の名' && document.querySelector('#site-subtitle')?.value === '合成他者の説明'; }, null, { timeout: 30000 });
- check(await nameBox().inputValue() === '合成他者の名' && await subBox().inputValue() === '合成他者の説明', '他の人の変更は、閲覧中の自動再取得でヘッダー・入力欄に反映される');
+ check(await nameBox().inputValue() === '合成他者の名' && await subBox().inputValue() === '合成他者の説明', '他の人の変更は、画面を開き直すとヘッダー・入力欄に反映される');
  lap('サイト設定：権限・自動再取得');
 
  // ---- 7 実サーバーの409 siteVersion：保存直前に版が進む→下書きを保ち「最新を読み込む」→重ねて保存 ----

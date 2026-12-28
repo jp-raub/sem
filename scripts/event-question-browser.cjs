@@ -128,7 +128,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(smalls[0].includes('YES / NO') && smalls[0].includes('必須') && smalls[0].includes('使用中') && smalls[0].includes('非公開') && smalls[1].includes('自由記述') && smalls[1].includes('任意') && smalls[1].includes('集計を公開') && smalls[2].includes('回答あり'), '形式・必須・使用状況・公開設定・回答の有無を表示');
  const del = i => page.locator('#question-section .question-definition').nth(i).locator('[data-question-delete]');
  check(await del(0).isEnabled() && await del(1).isEnabled() && await del(2).isDisabled() && await del(3).isDisabled() && (await del(2).getAttribute('title')).includes('使用停止を利用'), '回答がある設問（値なしの行を含む）は削除ボタンが無効（使用停止の案内）');
- check(await page.locator('#question-section details summary').textContent() === '回答一覧（管理者のみ）' && !(await page.locator('#question-section details').textContent()).includes('未接続') && await page.locator('#question-section #answers-fetch').count() === 1 && !urls.some(u => u.includes('/questions/answers')), '回答一覧（管理者のみ）は「最新を取得」だけを出し、開く前も編集modeへ入っても自動では取得しない（回答の値・回答者は表示しない）');
+ check(await page.locator('#question-section .answer-list-section h3').textContent() === '回答一覧（管理者のみ）' && !(await page.locator('#question-section .answer-list-section').textContent()).includes('未接続') && await page.locator('#question-section #answers-fetch').count() === 1 && !urls.some(u => u.includes('/questions/answers')), '回答一覧（管理者のみ）は「最新を取得」だけを出し、開く前も編集modeへ入っても自動では取得しない（回答の値・回答者は表示しない）');
  check(await page.locator('#commit-edit').isDisabled() && (await dirtyText()).includes('変更はありません') && (await statusText()).includes('設問・登録の解除・担当管理者を保存') && (await statusText()).includes('ヘッダー画像は概要の編集画面で選ぶ・削除すると下書きになり') && !(await statusText()).includes('設問は未接続') && !(await statusText()).includes('担当管理者は未接続'), '変更が無ければ「変更を保存」は無効（案内に設問・担当管理者を含み、ヘッダー画像などは未接続と明記）');
  check(await page.locator('#detail-scope').textContent().then(t => t.includes('設問') && t.includes('設問の回答一覧〔管理者のみ') && t.includes('接続済み') && t.includes('監査ログ') && (t.includes('未接続') || t.includes('一部のみ接続')) && !t.includes('担当管理者の割当')), '設問の回答一覧は接続済み・未接続の範囲（監査ログの変更内容の記録・ヘッダー画像など）を画面に明記');
  const baseGuard = guard(E1), baseOthers = others(E1);
@@ -513,7 +513,6 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click(); // 下書きを変更（取得・失敗・再描画で消えないことの確認）
  const draft0 = await draftOf();
  check(draft0.dirty && draft0.toggle === '再開', '（前提）設問の下書き（使用停止）を変更した');
- await page.locator('#question-section details summary').click();
  await readRoom(10);
  await page.locator('#answers-fetch').click(); await ansDone();
  const ansText = await ans.textContent(), qTitles = (await ans.locator('[data-answer-question] strong').allTextContents()).join(',');

@@ -316,7 +316,7 @@
    el('h3', { text: '使えるプレースホルダ' }),
    el('p', { class: 'tiny muted', text: '文面の中に {{名前}} の形で書くと、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
    el('ul', { id: 'mt-placeholders' }, ph),
-   el('details', { id: 'mt-default' }, el('summary', { text: '既定の文面を見る' }),
+   el('div', { id: 'mt-default' }, el('h3', { text: '既定の文面' }),
     el('p', { class: 'tiny muted', text: '件名' }), wrapped(el('pre', { id: 'mt-default-subject', text: D.defaultSubject })),
     el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody }))));
   count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body);

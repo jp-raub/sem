@@ -176,7 +176,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await page.mouse.move(0, 0); await reference.mouse.move(0, 0); await page.waitForTimeout(450); await settle(reference, page);
   const a = await skeleton(reference), b = await skeleton(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); for (const k of ['title', 'submit', 'cancelHidden', 'submitDisabled', 'kids', 'texts', 'labels', 'placeholder', 'accept', 'parse', 'linkText', 'download']) if (a[k] !== b[k]) console.log('  差分', width, k, a[k], b[k]);
-  check(a.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && ['title', 'submit', 'cancelHidden', 'submitDisabled', 'texts', 'labels', 'placeholder', 'accept', 'parse', 'linkText', 'download'].every(k => a[k] === b[k]) && a.kids.replace(/,DETAILS/, '') === b.kids && a.details === 1 + 2 && b.details === 1 + 2, `インポートのモーダル(${width}px)の項目・文言・字体・配色・寸法が固定mockと一致（URL取込のdetailsだけ文言が異なる）`);
+  check(a.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && ['title', 'submit', 'cancelHidden', 'submitDisabled', 'texts', 'labels', 'placeholder', 'accept', 'parse', 'linkText', 'download'].every(k => a[k] === b[k]) && a.kids.replace(',DIV#sheet-import', '') === b.kids.replace(',DIV#sheet-import', '') && a.details === 1 + 2 && b.details === 2, `インポートのモーダル(${width}px)の項目・文言・字体・配色・寸法が固定mockと一致（URL取込は折りたたまない製品側の見出しに変えたため、その1か所だけ異なる）`);
   // 同じCSVの検証・プレビュー（表の見出し・結果欄の書式）
   await reference.locator('#import-text').fill(skCsv); await reference.locator('#parse-import').click(); await reference.waitForSelector('#import-preview table');
   await pvBudget(); await page.locator('#import-text').fill(skCsv); await page.locator('#parse-import').click(); await page.waitForFunction(() => document.querySelector('#import-preview table') || document.querySelector('#modal-error').textContent !== ''); if (!(await page.locator('#import-preview table').count())) console.log('  プレビューが出ない: ' + (await modalError())); await settle(reference, page);
@@ -318,7 +318,6 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   ipStamps.pop(); const i = writes.lastIndexOf(writes.findLast(w => /import\/sheet-preview$/.test(w))); if (i >= 0) writes.splice(i, 1);
  };
  const sheetClick = async () => { await page.locator('#fetch-sheet').click(); await page.waitForFunction(() => !document.querySelector('#fetch-sheet').disabled && (document.querySelector('#modal-error').textContent !== '' || document.querySelector('#import-preview table'))); };
- await page.locator('#sheet-import summary').click();
  check(await page.locator('#sheet-url').isVisible() && await page.locator('#fetch-sheet').isVisible(), 'URL取込の入力欄と取得ボタンが開ける');
  await page.locator('#sheet-url').fill('https://evil.example/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'); const sb0 = sheetBodies.length; await page.locator('#fetch-sheet').click();
  check((await modalError()).includes('共有URL') && sheetBodies.length === sb0 && !(await submitOn()), 'docs.google.com以外のURLはサーバーへも送らず案内する');

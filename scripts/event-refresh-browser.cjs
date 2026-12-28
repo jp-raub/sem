@@ -343,6 +343,16 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.waitForSelector('#edit-event');
  const ed1 = detailGets; await resume(); await waitDetail(ed1);
  check(true, '編集modeを抜けると再取得が再開する');
+ // ウィンドウへ戻った直後の1回のクリックで編集が開く（フォーカスでの全体再描画がボタンを差し替えて空振りさせない。2026-12-28 実機検証V22）。
+ { asAdmin(); const r0 = detailGets; await resume(); await waitDetail(r0); await page.waitForSelector('#edit-event'); await sleep(300); const g0 = detailGets;
+   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.querySelector('#edit-event').click(); });
+   await page.waitForSelector('#cancel-edit', { timeout: 4000 });
+   await sleep(400); check(await page.locator('#cancel-edit').count() === 1 && detailGets === g0, 'ウィンドウのフォーカス復帰と同時の1回のクリックで編集modeに入り、フォーカスでは再取得しない');
+   await page.locator('#cancel-edit').click(); await page.waitForSelector('#edit-event');
+   // 編集中でなければ、ウィンドウへ戻ると（0.5秒後に）最新の詳細を取り直す（申し込みタブの最新化は残す）
+   const f0 = detailGets; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await waitDetail(f0);
+   check(detailGets > f0, 'イベント詳細は、ウィンドウへ戻ると最新を取り直す');
+   asNormal(); }
  // 画面離脱（pagehide）：画面と状態を捨て、取得を止める。
  await cell((await slotMap(e1.E)).m['A/Gt']).click();
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));

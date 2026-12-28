@@ -136,7 +136,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  m = sim.log.length;
  const reads0 = profileReads;
  await page.waitForTimeout(8600); // 7.5秒の自動再取得を1回以上またぐ
- check(profileReads > reads0 && since(m).length === 0, '7.5秒の自動再取得（アカウントの読取は増える）では、端末の通知の区画を描き直さず、Push API・Push系GET/POSTが増えない');
+ check(profileReads === reads0 && since(m).length === 0, '7.5秒たっても（マイアカウントは自動で再取得しない）、アカウントの読取も、端末の通知の区画の描き直しも、Push API・Push系GET/POSTも増えない');
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); m = sim.log.length;
  await page.goto(base + '/#/account'); await page.waitForSelector('#push-device #enable-push'); await entered();
  check(JSON.stringify(since(m)) === JSON.stringify(['GET /api/ui/push/config', 'getRegistration']), '画面から出て再び入ると読取し直す（画面に入った時だけ）');
@@ -309,7 +309,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   // マイアカウントの自動再取得は、アカウント（/api/ui/account）を読み直す。端末の通知の区画は描き直さない。
   let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/account') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
   g = listCalls(); await page.waitForTimeout(8600); page.off('request', onReq);
-  check(authedReads > 0 && listCalls() === g, '7.5秒の自動再取得（アカウントの読取は増える）で端末一覧は読み直さない');
+  check(authedReads === 0 && listCalls() === g, '7.5秒たっても（マイアカウントは自動で再取得しない）端末一覧を読み直さない');
   check(count(since(m), 'update') === 0 && count(since(m), 'unsubscribe') === 0 && devPosts('test').length === 0 && sent.length === 0, '一覧を見ただけでは Service Worker の更新確認・テスト送信・購読の解除をしない');
   lap('端末一覧');
 
