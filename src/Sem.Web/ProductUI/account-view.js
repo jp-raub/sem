@@ -455,13 +455,11 @@
   };
  }
 
- // マイアカウントを開くたびにAPIを呼ばないよう、区画を開いたとき（details）に初めて状態を読む。
+ // 削除の説明と申請の入口は、折りたたまず最初から表示する（枠を開くたびに状態を1回読む）。
  function mount(slot,opts={}){
   const body=el('div',{id:'deletion-body'});
-  const d=el('details',{id:'deletion-details'},el('summary',{text:'アカウントの削除について'}),body);
-  slot.replaceChildren(d);
-  let loaded=false;
-  d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;load(body,opts);}});
+  slot.replaceChildren(body);
+  load(body,opts);
   /* 引き継ぎ（復旧の申請）は別の枠。ここでは呼ばない。 */
  }
 

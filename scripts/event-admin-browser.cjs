@@ -1136,7 +1136,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 全体管理者には区画（ユーザー→プリセット→招待台帳の順）が出る。編集前は閲覧だけ
  await prGo();
- check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パート' && !h.some(x => /^(サイトの基本設定|サービス全体のPush配信|通知のON\/OFF|通知メール送信履歴|ユーザーアカウント|プロフィールの追加設問|サイトのテーマ設定|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
+ check(await page.locator('#app > section:not([hidden]) h2').allTextContents().then(h => h[0] === '演奏パート' && !h.some(x => /^(サイトの基本設定|サイト設定|サービス全体のPush配信|通知のON\/OFF|通知メール送信履歴|ユーザーアカウント|ユーザー一覧|プロフィールの追加設問|プロフィール設問|サイトのテーマ設定|招待リンク一覧)$/.test(x))), 'イベントプリセット設定のページは演奏パートのプリセットから始まり、他のページの区画を含まない');
  check(JSON.stringify(await uiNames()) === JSON.stringify(dbNames()) && await page.locator('#add-part-definition').isEnabled(), '保存済みのプリセットを順序どおり表示し、最初から編集できる');
  check(!(await page.locator('#app').textContent()).includes('まだ接続していません'), '古い「未接続」の案内を残さない');
 
@@ -1498,7 +1498,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await reference.evaluate(() => { current = db.users.find(u => u.IsAdmin).Id; location.hash = '#/admin/users'; render(); });
  await reference.waitForSelector('#begin-site'); await pqGo();
  const pqStyle = p => p.evaluate(() => {
-  const sec = [...document.querySelectorAll('#app > section')].find(s => s.querySelector('h2')?.textContent === 'プロフィールの追加設問');
+  const sec = [...document.querySelectorAll('#app > section')].find(s => ['プロフィール設問', 'プロフィールの追加設問'].includes(s.querySelector('h2')?.textContent));
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth, c.borderBottomWidth, c.borderBottomColor]; };
   const q = s => sec.querySelector(s), art = q('article'), act = art?.querySelector('.actions'), btn = n => act?.children[n], box = el => Math.round(el.getBoundingClientRect().width);
   return { index: 0, /* 区画の並びはページ分割で固定mockと異なる */ shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).filter((t, i, a) => t !== a[i - 1]).join('|'), item: art ? [...art.children].map(c => c.tagName + '.' + c.className).join('|') : '', buttons: act ? [...act.children].map(b => b.className).slice(0, 5).join('|') : '',

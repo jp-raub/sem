@@ -24,7 +24,7 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  await open(); await ready();
  check((await page.locator('h1').allTextContents()).join('|') === 'マイアカウント', '見出し h1 は「マイアカウント」1つだけ（区画は h2 以下）');
  const frames = await page.locator('.my-account > section:not([hidden]) > h2').allTextContents();
- check(frames[0] === 'アカウント管理' && frames.includes('通知設定') && frames.includes('アカウントの削除') && !frames.includes('プロフィール') && await page.locator('#my-profile-slot,#edit-profile,aside.profile-qr').count() === 0, 'マイアカウントの枠：アカウント管理／通知設定／（管理者以外は招待）／アカウントの削除。プロフィールは別ページ（#/profile）'); 
+ check(frames[0] === 'アカウント管理（メール・パスキー）' && frames.includes('通知設定') && frames.includes('アカウントの削除') && !frames.includes('プロフィール') && await page.locator('#my-profile-slot,#edit-profile,aside.profile-qr').count() === 0, 'マイアカウントの枠：アカウント管理／通知設定／（管理者以外は招待）／アカウントの削除。プロフィールは別ページ（#/profile）'); 
  check(await page.locator('#profile-scope').count() === 0, '統合画面では単独画面の説明文を重ねない');
  check(await page.locator('#account-email').textContent() === mine.email && await page.locator('#manage-email').getAttribute('href') === '#/account/email' && await page.locator('#add-passkey').isVisible(), 'アカウント管理枠：メールアドレス・メール変更の入口・パスキー追加');
  check(await page.locator('#my-account-slot tbody tr').count() === mine.passkeys.length && (await page.locator('.my-account').textContent()).includes('運用者の緊急復旧') === false, 'パスキー表は登録数のとおり。「運用者の緊急復旧」は出さない');

@@ -215,7 +215,7 @@ async function siteSection(c) {
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
- check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイトの基本設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
+ check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイト設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
  const initial = await page.evaluate(() => ({ name: document.querySelector('#site-name').value, desc: document.querySelector('#site-subtitle').value }));
  check(initial.name.length > 0 && initial.desc === '' && await sameHeader(initial.name, '') && await page.locator('#admin-site-settings-notice').count() === 0, '閲覧：行なしは保存済みの名前（既存の解決順）と空の説明。ヘッダーも同じ');
  check(!/（模擬）|（デモ）|\(デモ\)|demo/i.test(await page.locator('#admin-site-settings').textContent()), '「（模擬）」「（デモ）」の注記・デモ要素を出さない');
@@ -249,8 +249,8 @@ async function siteSection(c) {
    await reference.evaluate(() => document.querySelectorAll('#app .site-identity .field-help').forEach(h => h.style.removeProperty('display'))); // 固定mockの?ボタンの表示は読込の順序で揺れる（annotateの最終状態＝表示）ため揃える
    const a = await siteStyle(reference), b = await siteStyle(page);
    a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); });
-   if (JSON.stringify({ ...a, style: 0 }) !== JSON.stringify({ ...b, style: 0 })) console.log('  差分', width, mode, JSON.stringify({ ...a, style: 0 }), JSON.stringify({ ...b, style: 0 }));
-   check(JSON.stringify(a) === JSON.stringify(b) && a.style.filter(Boolean).length === 13, `サイトの基本設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+   if (JSON.stringify({ ...a, style: 0, h2: 0 }) !== JSON.stringify({ ...b, style: 0, h2: 0 })) console.log('  差分', width, mode, JSON.stringify({ ...a, style: 0 }), JSON.stringify({ ...b, style: 0 }));
+   check(JSON.stringify({ ...a, h2: 0 }) === JSON.stringify({ ...b, h2: 0 }) && b.h2 === 'サイト設定' && a.style.filter(Boolean).length === 13, `サイト設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致（見出しの文字だけはメニューに揃えて食い違う）`);
    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `サイトの基本設定(${mode}・${width}px)で横はみ出しなし`);
   }
   await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
