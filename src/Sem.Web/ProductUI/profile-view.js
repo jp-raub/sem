@@ -39,7 +39,7 @@ window.SemProfileView=(()=>{
  function closeEditor(){
   editorEpoch++;hideEditorTip();
   q('#dialog-body')?.querySelectorAll('[aria-describedby="profile-editor-field-help"]').forEach(b=>b.removeAttribute('aria-describedby'));
-  if(current){current.closed=true;if(current.imageChanged)wantReload=true;current=null;}
+  if(current){current.closed=true;if(current.imageChanged){if(q('#dialog')?.open)wantReload=true;else setTimeout(()=>ctx.reload(),0);/* 画面は一定間隔では更新しないので、閉じ終えた後に呼ばれても、画像の更新を画面へ反映する */}current=null;}
   if(q('#dialog')?.dataset.profileEditor==='true'){q('#modal-submit').disabled=false;q('#cancel').onclick=null;q('#edit-profile')?.focus();}
  }
  q('#dialog').addEventListener('close',()=>{if(wantReload){wantReload=false;setTimeout(()=>ctx.reload(),0);}});
@@ -272,6 +272,9 @@ window.SemProfileView=(()=>{
   const epoch=qr.epoch,wait=Math.min(Date.parse(s.expiresAt)-Date.now()+50,2147483000);
   qr.timer=setTimeout(()=>{if(epoch!==qr.epoch)return;if(Date.parse(s.expiresAt)>Date.now()){qrArm();return;}qr.state={...s,expired:true};qr.secret=null;qrPaint();},Math.max(wait,0));
  }
+ // ウィンドウへ戻ったとき・表示へ戻ったとき、期限を過ぎたQRのURL・画像を消して「失効済み」にする（端末の休止でタイマーが遅れても残さない。画面全体は作り直さない）。
+ function qrExpireNow(){const s=qr.state;if(!qrStateValid(s)||!s.issued||s.expired||!qrExpired(s))return;clearTimeout(qr.timer);qr.state={...s,expired:true};qr.secret=null;qrPaint();}
+ window.addEventListener('focus',qrExpireNow);document.addEventListener('visibilitychange',()=>{if(!document.hidden)qrExpireNow();});
  function qrPaint(){
   const aside=q('aside.profile-qr');if(!aside||!ownHash()||qr.actor!==ctx.actor())return;
   const focus=document.activeElement?.id,selection=focus==='profile-qr-url'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;

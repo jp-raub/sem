@@ -1248,7 +1248,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await prGo(); await prEnter();
  await page.locator('#add-part-definition').click(); await page.locator('#dialog-body [name=name]').fill('PSET51'); await page.locator('#modal-submit').click();
  check((await page.locator('#modal-error').textContent()).includes('50件まで') && await prWire() === 50, '画面も50件で追加を拒否（固定文言）');
- await page.locator('#cancel').click(); await prClosed(); if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click(); await page.waitForFunction(EDIT_READY);
+ await page.locator('#cancel').click(); await prClosed(); if (await page.locator('#cancel-edit').isVisible()) await page.locator('#cancel-edit').click({ timeout: 3000 }).catch(() => {}); await page.waitForFunction(EDIT_READY);
  const prKeep = prActiveRows().slice(0, 7);
  check((await prApi(prBody(prKeep))).status() === 200 && dbNames().length === 7, '（後始末）7件へ戻す');
 
@@ -1284,7 +1284,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
    check(JSON.stringify(await mod(reference)) === JSON.stringify(await mod(page)), '演奏パートの追加モーダル(1440px)の項目・字体・配色・寸法が固定mockと一致');
    await reference.locator('#dialog-close').click(); await page.locator('#dialog-close').click(); await prClosed();
   }
-  if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click(); await page.waitForFunction(EDIT_READY);
+  if (await page.locator('#cancel-edit').isVisible()) await page.locator('#cancel-edit').click({ timeout: 3000 }).catch(() => {}); await page.waitForFunction(EDIT_READY);
   await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
  }
  await page.setViewportSize({ width: 1280, height: 900 });
@@ -1491,7 +1491,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await pqGo(); await prEnter();
  await page.locator('#add-profile-question').click(); await page.locator('#dialog-body [name=Text]').fill('PQ51'); await page.locator('#modal-submit').click();
  check((await page.locator('#modal-error').textContent()).includes('50件まで') && (await uiPq()).length === 50, '画面も50件で追加を拒否（固定文言）');
- await page.locator('#cancel').click(); await prClosed(); if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click(); await page.waitForFunction(EDIT_READY);
+ await page.locator('#cancel').click(); await prClosed(); if (await page.locator('#cancel-edit').isVisible()) await page.locator('#cancel-edit').click({ timeout: 3000 }).catch(() => {}); await page.waitForFunction(EDIT_READY);
 
  // 12) 固定mockとプロフィールの追加設問区画・編集bar・モーダルの骨格・採用スタイルが一致（390・1440px）
  await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
@@ -1526,7 +1526,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
    check(JSON.stringify(ma) === JSON.stringify(mb), 'プロフィール設問の追加モーダル(1440px)の項目・字体・配色・寸法が固定mockと一致');
    await reference.locator('#dialog-close').click(); await page.locator('#dialog-close').click(); await prClosed();
   }
-  if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click(); await page.waitForFunction(EDIT_READY);
+  if (await page.locator('#cancel-edit').isVisible()) await page.locator('#cancel-edit').click({ timeout: 3000 }).catch(() => {}); await page.waitForFunction(EDIT_READY);
   await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
  }
  await page.setViewportSize({ width: 1280, height: 900 });

@@ -334,15 +334,12 @@ async function saving(c) {
  await setHidden(true);
  const reloaded = lastRead();
  await commitBtn().click(); await done(); await reloaded; await page.waitForTimeout(300);
- // 保存直後の読み直しに、自動更新と同じ再取得（visibilitychange→autoTick）が続けて重なっても、保存成功の通知は見られる前に消えない。次の再取得で消える（今の仕様）
- const again = lastRead();
- await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); });
- await again; await page.waitForTimeout(300);
- check(await page.locator('#admin-themes-notice').count() === 1 && (await noticeText()).includes('テーマを保存しました'), '保存直後の読み直しに再描画がもう1回重なっても、保存成功の通知は残る（再描画を2回続けて起こす）');
+ // サービス管理の画面は、表示への復帰（visibilitychange）や一定間隔では作り直さない（2026-12-28 実機検証V22）。保存成功の通知は、次の操作まで残る。
+ let reads = 0; const onRead = r => { if (r.method() === 'GET' && r.url().includes('/api/ui/profile-questions/editor')) reads++; }; page.on('request', onRead);
+ await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+ await page.waitForTimeout(2500); page.off('request', onRead);
+ check(reads === 0 && await page.locator('#admin-themes-notice').count() === 1 && (await noticeText()).includes('テーマを保存しました'), '表示へ戻っても画面を作り直さず、保存成功の通知は次の操作まで残る');
  await page.evaluate(() => { delete document.hidden; });
- const third = lastRead();
- await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await third; await page.waitForTimeout(300);
- check(await page.locator('#admin-themes-notice').count() === 0, '通知は、そのあとの再取得で消える（表示の消え方は従来どおり）');
  const b2 = sent(k1);
  check(posts.length === k1 + 1 && b2.deleted.length === 1 && b2.upserts.length === 0 && b2.site.theme === null && b2.site.mode === 'dark' && b2.site.expectedVersion === 1 && siteRow().ThemeId === null && siteRow().RowVersion === 2 && !one('SELECT 1 AS x FROM ThemeCatalogEntries WHERE Name = ?', secret + '新一'), '1回の要求でサイト既定を外し、元のテーマを削除できた（DB：参照なし・版2）');
  lap('サイト既定の変更と削除');
