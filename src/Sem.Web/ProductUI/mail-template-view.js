@@ -292,13 +292,125 @@
   if (kindId) q('#mt-list button[data-kind="' + kindId + '"]')?.focus();
  }
  const TOKEN = /\{\{([a-z][a-z0-9_]{0,31})\}\}/g;
- // {{name}} を、その意味（日本語の項目名）の表示に置き換える（入力した文字列そのものは変えない）。
- const meaningOf = value => value.replace(TOKEN, (m, n) => { const it = D?.items.find(i => i.name === n); return it ? '【' + it.label + '】' : m; });
- function paintMeaning(id, value) {
-  const e = q(id);
-  if (!e) return;
-  const has = value.search(/\{\{[a-z][a-z0-9_]{0,31}\}\}/) >= 0;
-  e.hidden = !has; e.textContent = has ? '意味で表示：' + meaningOf(value) : '';
+ // ---- 項目つきの入力欄（保存する文字列は {{名前}} のまま。画面では、既知の項目を意味（項目名）のチップで見せる） ----
+ // 文字列と DOM の変換：value は {{名前}} を含む普通の文字列。チップは削除・移動が1文字単位ではなく1個単位。
+ let chipSheet = false;
+ function ensureChipStyle() {
+  if (chipSheet) return; chipSheet = true;
+  try {
+   const sheet = new CSSStyleSheet();
+   sheet.replaceSync('.mt-tok{display:inline-block;padding:0 .45em;margin:0 .1em;border-radius:.7em;background:rgba(80,120,200,.18);border:1px solid rgba(80,120,200,.5);white-space:nowrap;cursor:grab;user-select:all}.mt-rich:focus{outline:2px solid rgba(80,120,200,.7);outline-offset:1px}');
+   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch { /* 古いブラウザーではチップの装飾なしで表示する */ }
+ }
+ const chipOf = name => {
+  const it = D?.items.find(i => i.name === name);
+  if (!it) return null;
+  const c = document.createElement('span');
+  c.className = 'mt-tok'; c.contentEditable = 'false'; c.dataset.name = name; c.title = '{{' + name + '}}'; c.textContent = it.label;
+  return c;
+ };
+ function toValue(root) {
+  let out = '';
+  const walk = (n, atEnd) => {
+   for (let i = 0; i < n.childNodes.length; i++) {
+    const c = n.childNodes[i];
+    if (c.nodeType === 3) out += c.data;
+    else if (c.nodeType === 1) {
+     if (c.classList.contains('mt-tok')) out += '{{' + c.dataset.name + '}}';
+     else if (c.tagName === 'BR') { if (!(n !== root && n.childNodes.length === 1)) out += '\n'; }
+     else { if ((c.tagName === 'DIV' || c.tagName === 'P') && out.length > 0 && !out.endsWith('\n')) out += '\n'; walk(c); }
+    }
+   }
+  };
+  walk(root);
+  return out.replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ');
+ }
+ function fromValue(root, value) {
+  const nodes = [];
+  let last = 0;
+  for (const m of value.matchAll(TOKEN)) {
+   const chip = chipOf(m[1]);
+   if (!chip) continue;
+   if (m.index > last) nodes.push(document.createTextNode(value.slice(last, m.index)));
+   nodes.push(chip); last = m.index + m[0].length;
+  }
+  if (last < value.length) nodes.push(document.createTextNode(value.slice(last)));
+  root.replaceChildren(...nodes);
+  guardChips(root);
+ }
+ // チップの前後に、カーソルを置ける（見えない）文字の場所を必ず作る。保存する文字列には入らない（toValue が取り除く）。
+ const ZW = '\u200b';
+ function guardChips(root) {
+  for (const c of root.querySelectorAll('.mt-tok')) {
+   if (!c.nextSibling || c.nextSibling.nodeType !== 3) c.after(document.createTextNode(ZW));
+   if (!c.previousSibling || c.previousSibling.nodeType !== 3) c.before(document.createTextNode(ZW));
+  }
+ }
+ // チップを入れた直後のカーソルを、チップの後ろの文字の場所へ置く（チップの中や端に取り残さない）。
+ function caretAfterChip(root) {
+  guardChips(root);
+  const sel = getSelection();
+  if (!sel.rangeCount) return;
+  let n = sel.anchorNode, o = sel.anchorOffset, prev = null;
+  if (n === root) prev = root.childNodes[o - 1] ?? null;
+  else if (n?.nodeType === 3 && o === 0) prev = n.previousSibling;
+  else if (n?.parentElement?.closest?.('.mt-tok')) prev = n.parentElement.closest('.mt-tok');
+  if (!prev?.classList?.contains('mt-tok')) return;
+  const t = prev.nextSibling;
+  if (t?.nodeType === 3) { const r = document.createRange(); r.setStart(t, t.data.startsWith(ZW) ? 1 : 0); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); }
+ }
+ function richField(id, multiline, labelledby, describedby) {
+  ensureChipStyle();
+  const f = el('div', { id, class: 'mt-rich', role: 'textbox', 'aria-multiline': String(multiline), 'aria-labelledby': labelledby, 'aria-describedby': describedby, contenteditable: 'true', spellcheck: 'false', tabindex: '0', 'data-multiline': String(multiline) });
+  Object.assign(f.style, { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', border: '1px solid rgba(128,128,128,.6)', borderRadius: '6px', padding: '8px', minHeight: multiline ? '14em' : '2.4em', maxHeight: multiline ? '40vh' : '8em', overflow: 'auto', boxSizing: 'border-box', width: '100%', background: 'var(--paper)', font: 'inherit', cursor: 'text' });
+  let saved = null, ro = false;
+  Object.defineProperty(f, 'value', { get: () => toValue(f), set: v => fromValue(f, String(v)), configurable: true });
+  Object.defineProperty(f, 'readOnly', { get: () => ro, set: v => { ro = !!v; f.contentEditable = ro ? 'false' : 'true'; if (ro) f.setAttribute('aria-readonly', 'true'); else f.removeAttribute('aria-readonly'); }, configurable: true });
+  f.addEventListener('blur', () => { const sel = getSelection(); if (sel.rangeCount && f.contains(sel.anchorNode)) saved = sel.getRangeAt(0).cloneRange(); });
+  const restore = () => {
+   f.focus();
+   const sel = getSelection();
+   if (saved && f.contains(saved.startContainer)) { sel.removeAllRanges(); sel.addRange(saved); }
+   else if (!sel.rangeCount || !f.contains(sel.anchorNode)) { const r = document.createRange(); r.selectNodeContents(f); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); }
+  };
+  // 文字列を、いまのカーソル位置へ入れる（{{既知の名前}} はチップに。元に戻す（Ctrl+Z）の履歴を保つため execCommand を使う）
+  const put = text => {
+   const t = (multiline ? text : text.replace(/\s*[\r\n]+\s*/g, ' ')).replace(/\r\n?/g, '\n');
+   let last = 0;
+   const plain = x => { if (x) document.execCommand('insertText', false, x); };
+   for (const m of t.matchAll(TOKEN)) {
+    const chip = chipOf(m[1]);
+    if (!chip) continue;
+    plain(t.slice(last, m.index));
+    document.execCommand('insertHTML', false, chip.outerHTML); caretAfterChip(f); last = m.index + m[0].length;
+   }
+   plain(t.slice(last));
+   caretAfterChip(f);
+  };
+  f.insertAtCaret = text => { if (ro) return; restore(); put(text); };
+  // チップの直後で Backspace：見えない文字ではなく、チップそのものを消す（1回で消える）。
+  f.addEventListener('beforeinput', e => {
+   if (e.inputType !== 'deleteContentBackward') return;
+   const sel = getSelection();
+   if (!sel.isCollapsed || sel.anchorNode?.nodeType !== 3) return;
+   const n = sel.anchorNode, chip = n.previousSibling;
+   if (chip?.classList?.contains('mt-tok') && n.data.slice(0, sel.anchorOffset).replace(/\u200b/g, '') === '') { e.preventDefault(); chip.remove(); guardChips(f); f.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  f.addEventListener('beforeinput', e => { if (!multiline && (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak')) e.preventDefault(); });
+  f.addEventListener('paste', e => { e.preventDefault(); if (ro) return; put(e.clipboardData?.getData('text/plain') ?? ''); });
+  f.addEventListener('dragover', e => { if (!ro && e.dataTransfer?.types.includes('application/x-sem-token')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  f.addEventListener('drop', e => {
+   const token = e.dataTransfer?.getData('application/x-sem-token');
+   if (!token) return;
+   e.preventDefault(); if (ro) return;
+   const pos = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+   const r = pos ? (() => { const x = document.createRange(); x.setStart(pos.offsetNode, pos.offset); x.collapse(true); return x; })() : document.caretRangeFromPoint?.(e.clientX, e.clientY);
+   f.focus();
+   if (r && f.contains(r.startContainer)) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+   put(token);
+  });
+  return f;
  }
  // クリックで、最後に触った入力欄のカーソル位置へ差し込む（同時にコピーもする）。ドラッグは入力欄へ落とせばその位置に入る。
  function insertToken(item) {
@@ -307,10 +419,7 @@
   const toSubject = lastField === 'subject' && item.subjectOk;
   const field = q(toSubject ? '#mt-subject' : '#mt-body');
   if (!field) return;
-  const start = field.selectionStart ?? field.value.length, end = field.selectionEnd ?? start;
-  field.setRangeText(token, start, end, 'end');
-  field.focus();
-  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.insertAtCaret(token);
   try { navigator.clipboard?.writeText(token).catch(() => {}); } catch { /* コピーできなくても差し込みは済んでいる */ }
   setNotice('info', '「' + item.label + '」を' + (toSubject ? '件名' : '本文') + 'に差し込みました（クリップボードにもコピーしています）。' + (lastField === 'subject' && !toSubject ? 'この項目は件名では使えないため、本文に入れました。' : ''));
  }
@@ -327,23 +436,22 @@
    box.append(el('p', { class: 'error', role: 'alert', text: '文面を表示できません。' }), el('p', {}, el('button', { id: 'mt-editor-retry', type: 'button', class: 'compact', text: 'もう一度読み込む', onclick: () => { if (!busy && selected) loadKind(selected, true); } })));
    paintLocks(); return;
   }
-  const subject = el('input', { id: 'mt-subject', name: 'Subject', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-url-note mt-field-error mt-subject-count' });
-  const body = el('textarea', { id: 'mt-body', name: 'Body', rows: 12, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-url-note mt-field-error mt-body-count' });
+  const subject = richField('mt-subject', false, 'mt-subject-cap', 'mt-url-note mt-field-error mt-subject-count');
+  const body = richField('mt-body', true, 'mt-body-cap', 'mt-url-note mt-field-error mt-body-count');
   subject.value = D.subject; body.value = D.body;
-  const edited = () => { dirtyKind = true; setFieldError('kind', []); count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body); paintMeaning('#mt-subject-meaning', subject.value); paintMeaning('#mt-body-meaning', body.value); paintLocks(); };
+  const edited = () => { dirtyKind = true; setFieldError('kind', []); count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body); paintLocks(); };
   subject.addEventListener('input', edited); body.addEventListener('input', edited);
   subject.addEventListener('focus', () => { lastField = 'subject'; }); body.addEventListener('focus', () => { lastField = 'body'; });
   const ph = D.items.map(i => {
    const token = '{{' + i.name + '}}';
    const chip = el('button', { type: 'button', class: 'compact mt-chip', draggable: 'true', title: token, 'data-token': token, text: i.label,
     onclick: () => insertToken(i),
-    ondragstart: ev => { ev.dataTransfer.setData('text/plain', token); ev.dataTransfer.effectAllowed = 'copy'; } });
+    ondragstart: ev => { ev.dataTransfer.setData('application/x-sem-token', token); ev.dataTransfer.setData('text/plain', token); ev.dataTransfer.effectAllowed = 'copy'; } });
    chip.style.overflowWrap = 'anywhere'; chip.style.cursor = 'grab'; chip.style.textAlign = 'left';
    return el('li', { 'data-placeholder': i.name }, chip, ' ',
     el('span', { class: 'badge' + (i.required ? '' : ' view'), text: i.required ? '必須' : '任意' }), ' ',
     el('span', { class: 'tiny muted', text: (i.subjectOk ? '件名・本文で使えます' : '本文だけで使えます') + (i.block ? '（複数行になることがあります）' : '') }));
   });
-  const meaning = id => { const p = el('p', { class: 'tiny', id, hidden: true, 'aria-live': 'off' }); wrapped(p); return p; };
   box.append(
    el('h3', { id: 'mt-editor-heading', tabindex: '-1', text: '「' + D.label + '」の文面' }),
    el('p', {}, el('span', { class: 'badge' + (D.customized ? '' : ' view'), id: 'mt-kind-state', text: D.customized ? '編集済み' : '既定の文面' }), ' ',
@@ -351,13 +459,13 @@
    !D.valid && el('div', { class: 'notice', id: 'mt-invalid', role: 'status' }, el('p', { text: '保存済みの文面は今の仕様では使えないため、実際には既定の文面で送っています。直して保存するか、「既定に戻す」を押してください。' })),
    el('p', { class: 'tiny', id: 'mt-url-note', text: URL_WHY }),
    el('h3', { text: '差し込める項目' }),
-   el('p', { class: 'tiny muted', text: '項目を入力欄へドラッグして落とすか、クリックしてカーソルの位置へ差し込みます（クリックするとコピーもします）。差し込んだ項目は、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
+   el('p', { class: 'tiny muted', text: '項目を入力欄へドラッグして落とすか、クリックしてカーソルの位置へ差し込みます（クリックするとコピーもします）。差し込んだ項目は入力欄の中でも意味（項目名）のまま表示され、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
    el('ul', { id: 'mt-placeholders' }, ph),
    el('form', { id: 'mt-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startSave(); } },
-    el('label', { for: 'mt-subject' }, el('span', { class: 'compact-caption' }, '件名', el('span', { class: 'field-status required', text: '必須' })), subject),
-    el('p', { class: 'tiny muted', id: 'mt-subject-count', 'aria-live': 'off' }), meaning('mt-subject-meaning'),
-    el('label', { for: 'mt-body' }, el('span', { class: 'compact-caption' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
-    el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }), meaning('mt-body-meaning'),
+    el('div', {}, el('span', { class: 'compact-caption', id: 'mt-subject-cap' }, '件名', el('span', { class: 'field-status required', text: '必須' })), subject),
+    el('p', { class: 'tiny muted', id: 'mt-subject-count', 'aria-live': 'off' }),
+    el('div', {}, el('span', { class: 'compact-caption', id: 'mt-body-cap' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
+    el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }),
     el('div', { class: 'error', id: 'mt-field-error', role: 'alert', hidden: true }),
     el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' + (D.requiresReauth ? '「{{valid_for}}」は、リンクの実際の有効期間に置き換わります。' : '') }),
     D.requiresReauth && el('p', { class: 'tiny', id: 'mt-reauth-note', text: 'この種類の文面は、アカウントの安全に関わるメールです。保存するときに、パスキーによる本人確認が必要です。' }),
@@ -372,7 +480,7 @@
    el('h3', { text: '既定の文面' }),
    el('p', { class: 'tiny muted', id: 'mt-default', text: '件名' }), wrapped(el('pre', { id: 'mt-default-subject', text: D.defaultSubject })),
    el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody })));
-  count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body); paintMeaning('#mt-subject-meaning', subject.value); paintMeaning('#mt-body-meaning', body.value);
+  count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body);
   paintLocks();
  }
  function conflictBox(scope) {
@@ -390,7 +498,7 @@
   if (busy || !D || askState || uncertain) return;
   q('#mt-subject').value = D.defaultSubject; q('#mt-body').value = D.defaultBody;
   dirtyKind = true; setFieldError('kind', []);
-  count('#mt-subject-count', q('#mt-subject').value, D.limits.subject); count('#mt-body-count', q('#mt-body').value, D.limits.body); paintMeaning('#mt-subject-meaning', q('#mt-subject').value); paintMeaning('#mt-body-meaning', q('#mt-body').value);
+  count('#mt-subject-count', q('#mt-subject').value, D.limits.subject); count('#mt-body-count', q('#mt-body').value, D.limits.body);
   paintLocks(); setNotice('info', '既定の文面を入力欄へ読み込みました。まだ保存していません。');
  }
 
