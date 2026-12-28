@@ -290,7 +290,7 @@ async function siteSection(c) {
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL), 'pagehideでヘッダーは既定へ戻り、下書きを残さない');
  await readBudget(20); await page.reload(); await page.waitForFunction(READY); await enter(); await nameBox().fill('合成ログアウト前');
- await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
+ if (!(await page.locator('#logout').isVisible())) await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && posts.length === 0, 'ログアウトでヘッダーは既定へ戻り、下書きは残らない（POST 0）');
  await relogin(); await readBudget(20);
  lap('サイト設定：下書きプレビュー');

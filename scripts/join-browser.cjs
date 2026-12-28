@@ -218,7 +218,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await apiStatus(c, '/api/join/status') === 401 && (await c.context.cookies()).every(x => x.name !== '__Host-SEM-Enrollment'), '完了後は登録用Cookieを消す');
    check(await apiStatus(c, '/api/ui/events') === 200, '通常セッションで業務API（合成）に入れる');
    // 実際の署名検証：ログアウトして、同じ仮想認証器の資格情報で通常のパスキーログインをする。
-   await c.page.click('#menu'); await c.page.click('#logout'); await c.page.waitForSelector('#login-form');
+   if (!(await c.page.locator('#logout').isVisible())) await c.page.click('#menu'); await c.page.click('#logout'); await c.page.waitForSelector('#login-form');
    check(await apiStatus(c, '/api/auth/session') === 401, 'ログアウト後は401');
    await c.page.fill('input[name=email]', mainEmail);
    await c.page.click('#login-form button.primary');

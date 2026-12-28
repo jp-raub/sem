@@ -257,7 +257,7 @@ async function drafts(c) {
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await cleared(), 'pagehideでプレビューを残さない');
  await readBudget(25); await page.reload(); await page.waitForSelector('#add-system-theme'); await enter(); await addDraft(secret + '五', { Accent: '#667788' }); await siteColor().selectOption({ label: secret + '五' });
- await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
+ if (!(await page.locator('#logout').isVisible())) await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
  check(await cleared() && await page.locator('#theme-bar,#site-theme-color').count() === 0 && posts.length === n0 && catalog() === cat0, 'ログアウトでプレビューは残らず、下書きも残らない（POST 0・DB不変）');
  await relogin(); await readBudget(25);
  lap('取消・移動・401・pagehide・ログアウト');

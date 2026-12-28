@@ -303,7 +303,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await a.page.locator('#app tbody tr').count() === 2, '元の画面も再読込で最新の2本を表示');
 
    // 実暗号：追加した鍵でログインできる（端末Bでログアウト→ログイン）
-   await b.page.click('#menu'); await b.page.click('#logout'); await b.page.waitForSelector('#login-form');
+   if (!(await b.page.locator('#logout').isVisible())) await b.page.click('#menu'); await b.page.click('#logout'); await b.page.waitForSelector('#login-form');
    await b.page.fill('input[name=email]', email('main'));
    await b.page.click('#login-form button.primary');
    await signedIn(b.page);
@@ -334,7 +334,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    const refused = await api(a.page, 'delete-complete', { proofId: begun.json.proofId, credential: proof });
    check(begun.status === 200 && refused.status === 409 && (await dbState('main')).passkeys === 1, '最後の1本はサーバーも削除を拒否する（409。本人確認の後でも）');
    // 削除済みの鍵（端末B）ではログインできない
-   await b.page.click('#menu'); await b.page.click('#logout'); await b.page.waitForSelector('#login-form');
+   if (!(await b.page.locator('#logout').isVisible())) await b.page.click('#menu'); await b.page.click('#logout'); await b.page.waitForSelector('#login-form');
    await b.page.fill('input[name=email]', email('main'));
    await b.page.click('#login-form button.primary');
    await b.page.waitForFunction(() => document.querySelector('#auth-status') && !document.querySelector('#auth-status').hidden && document.querySelector('#auth-status').textContent.length > 0);
