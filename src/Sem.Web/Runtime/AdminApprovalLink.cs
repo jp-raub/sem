@@ -16,10 +16,11 @@ public static partial class AdminApprovalLink
     public static string? Url(string? origin, string? reference) =>
         IsRef(reference) && origin is not null && origin.StartsWith("https://", StringComparison.Ordinal) && !origin.EndsWith('/') ? origin + "/#/admin/approvals/" + reference : null;
 
-    /// <summary>メール本文の末尾へリンクの1行を添える。リンクが作れなければそのまま返す。</summary>
+    /// <summary>メール本文の末尾へリンクの1行を添える。リンクが作れなければ、メニューから開く固定の案内の1行を添える。</summary>
     public static OutgoingEmail Append(OutgoingEmail email, string? origin, string? reference)
     {
         var url = Url(origin, reference);
-        return url is null ? email : new OutgoingEmail(email.MessageId, email.Recipient, email.Subject, email.TextBody.TrimEnd('\n') + "\n\n承認待ちボックスで開く（要ログイン）：" + url + "\n");
+        var line = url is null ? "承認待ちボックスは、SEMのメニューの「承認待ちボックス」から開けます。" : "承認待ちボックスで開く（要ログイン）：" + url; // リンクが作れないときも固定の案内を添える（メールの経路が新しい版かどうかを、受け取った側が見分けられる）
+        return new OutgoingEmail(email.MessageId, email.Recipient, email.Subject, email.TextBody.TrimEnd('\n') + "\n\n" + line + "\n");
     }
 }
