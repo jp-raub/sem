@@ -273,11 +273,11 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    for (const [id, text, label] of cases) {
     await openModal(admin, id);
     check(await admin.page.locator('#account-start-recovery').isDisabled() && (await admin.page.locator('#admin-users-recovery-reason').textContent()).includes(text), `${label}は復旧ボタンが無効で、理由の案内を出す`);
-    check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('アカウントの削除は提供しません') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効（編集モードの入口がない合成ホスト）で理由を示し、アカウントの削除は提供しないと明示`);
+    check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効（編集モードの入口がない合成ホスト）で理由を示し、アカウントの削除は承認待ちボックスの承認で行うと明示`);
     await closeModal(admin);
    }
    await openModal(admin, 'au-priv');
-   check((await admin.page.locator('#admin-users-role-reason').textContent()).includes('全体管理権限の解除・付与ができません') && (await admin.page.locator('#admin-users-role-note').textContent()).includes('アカウントの削除は提供しません'), '特権アカウントは権限の解除・付与ができず、アカウントの削除は提供しないと明示');
+   check((await admin.page.locator('#admin-users-role-reason').textContent()).includes('全体管理権限の解除・付与ができません') && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います'), '特権アカウントは権限の解除・付与ができず、アカウントの削除は承認待ちボックスの承認で行うと明示');
    await closeModal(admin);
    const before = recoveryCalls.length;
    // 無効なボタンを強制的に押しても、復旧APIを呼ばない。
