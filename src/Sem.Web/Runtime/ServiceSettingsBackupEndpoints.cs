@@ -130,7 +130,7 @@ public static class ServiceSettingsBackupEndpoints
             if (done) return;
             var root = document.RootElement; string? id = null; var ok = root.ValueKind == System.Text.Json.JsonValueKind.Object && root.EnumerateObject().Count() == 2;
             if (ok) ok = root.TryGetProperty("id", out var i) && i.ValueKind == System.Text.Json.JsonValueKind.String && (id = i.GetString()) is { Length: 32 }
-                && root.TryGetProperty("confirm", out var cf) && cf.ValueKind == System.Text.Json.JsonValueKind.True;
+                && root.TryGetProperty("confirm", out var cf) && cf.ValueKind == System.Text.Json.JsonValueKind.String && cf.GetString() == ServiceSettingsRestorer.ConfirmWord;
             if (!ok) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
             var r = await service.RunAsync(session!, id!, dryRun: false, c.RequestAborted);
             if (r.Stage != "ok") { var (status, message) = RestoreErrors.GetValueOrDefault(r.Stage, (500, RestoreFailed)); await Error(c, status, message); return; }

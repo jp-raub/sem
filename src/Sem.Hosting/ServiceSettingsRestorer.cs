@@ -43,6 +43,9 @@ public static class ServiceSettingsRestorer
         ("MailTemplates", "メール文面"), ("MailTemplateSettings", "メール文面（サービス名・署名）"), ("BackupSchedules", "バックアップの実行時刻")];
 
     /// <summary>戻さないもの（画面で明示する）。</summary>
+    /// <summary>実行の確認として、利用者が入力する語（ボタンの押下だけでは実行しない）。</summary>
+    public const string ConfirmWord = "戻す";
+
     public const string NotRestored = "メール送信設定（SMTP）・組込みのテーマ・イベント・アカウント・回答などは戻しません。";
 
     // 保管は整数も 90.0 のように書くことがある。整数値は long に戻す（実数のまま書くと列がREALになる）。
