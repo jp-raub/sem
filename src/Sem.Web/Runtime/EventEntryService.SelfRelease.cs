@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
+using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
@@ -90,7 +91,25 @@ public sealed partial class EventEntryService
         var applied = await EventReleaseService.ApplyAsync(db, protection, e!, phase, me, prefix, hash, now, releaseInput, slotOutcome, spectatorOutcome, songOf, "本人による枠の取り消し", ct, mail: false);
         if (applied.Status == EventReleaseStatus.Conflict) throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: applied.SlotIds));
         if (applied.Status != EventReleaseStatus.Ok) throw new Abort(new(EventEntryStatus.Failed));
+
+        // 8 担当管理者へ即時通知（QSR1=B）。同じトランザクション（失敗すれば取り消しごと巻き戻る）。実際に変わった件数があるときだけ。受信箱は常に届き、メール・Pushは既定（Pushのみ）。
+        await NotifyEventAdminsAsync(e!, me, applied.Items, now, prefix, ct);
         return new(EventEntryStatus.Ok, ReleaseItems: applied.Items);
+    }
+
+    async Task NotifyEventAdminsAsync(SessionEvent e, string me, IReadOnlyCollection<EventReleaseItem> items, DateTimeOffset now, string businessId, CancellationToken ct)
+    {
+        var slots = items.Count(i => i.Kind == "slot" && i.Status == "released");
+        var spectator = items.Any(i => i.Kind == "spectator" && i.Status == "removed");
+        if (slots == 0 && !spectator) return;
+        var admins = await db.Users.AsNoTracking().Where(u => u.Enabled && u.Id != me && db.EventAdmins.Any(a => a.EventId == e.Id && a.UserId == u.Id)).Select(u => u.Id).ToListAsync(ct);
+        if (admins.Count == 0) return;
+        var name = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.DisplayName).SingleOrDefaultAsync(ct) ?? "";
+        var what = string.Join("・", new[] { slots > 0 ? $"演奏パート{slots}件" : null, spectator ? "観覧の申込み" : null }.Where(x => x is not null));
+        var at = now.ToUnixTimeSeconds();
+        await InboxNotifications.AddAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, "参加者が登録を取り消しました",
+            $"{name} さんが、イベント「{e.Title}」の{what}を自分で取り消しました。イベントの画面で現在の登録を確認してください。", at, ct);
+        await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, at, ct);
     }
 
     static EventReleaseItem[] Items(EventSelfReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, string me) =>

@@ -161,7 +161,9 @@ public sealed partial class NotificationWorker
         var message = await db.Messages.AsNoTracking().Where(m => m.Id == row.MessageId && m.UserId == row.UserId).Select(m => new { m.Title, m.Body }).SingleOrDefaultAsync(ct);
         if (message is null) return new(Cancelled, "Message");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.IsAdmin, u.Email, u.SecurityStamp }).SingleOrDefaultAsync(ct);
-        if (user is null || !user.Enabled || !user.EmailConfirmed || !user.IsAdmin) return new(Cancelled, "User");
+        if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Cancelled, "User");
+        // 全体管理者向けの種類は全体管理者のまま。担当管理者向けの種類（参加者の取り消し）は、送信時点でもいずれかのイベントの担当管理者であること。
+        if (AdminNotificationKinds.IsEventAdminKind(row.Kind) ? !user.IsAdmin && !await db.EventAdmins.AsNoTracking().AnyAsync(a => a.UserId == row.UserId, ct) : !user.IsAdmin) return new(Cancelled, "User");
         // 本人が送信時点でもその経路を有効にしていること（受付後に無効にした・種類の選択を変えた場合は送らない。受信箱は影響なし）。
         var pref = await db.AdminNotificationPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == row.UserId && p.Kind == row.Kind, ct);
         var (wantMail, wantPush) = AdminNotificationPlanner.Effective(pref);

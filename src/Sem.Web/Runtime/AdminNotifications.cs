@@ -24,7 +24,14 @@ public static class AdminNotificationKinds
         new(AccountRecoveryRequest, "アカウント復旧の申請", "利用者が削除済みアカウントの履歴の引き継ぎ（復旧）を申請したとき（説明を確認して承認・却下します）。"),
     ];
 
-    public static bool IsKnown(string kind) => All.Any(k => string.Equals(k.Kind, kind, StringComparison.Ordinal));
+    /// <summary>参加者が自分の登録を取り消したとき、そのイベントの担当管理者へ届く通知（QSR1=B）。宛先は全体管理者ではなく<b>担当管理者</b>なので、全体管理者向けの設定画面（<see cref="All"/>）には並べない。
+    /// 受け取り方法は既定（Pushのみ。端末を登録した人だけ）で固定。送信時の再確認も「全体管理者」でなく「いずれかのイベントの担当管理者」で行う。</summary>
+    public const string SelfRelease = "self-release";
+    public static bool IsEventAdminKind(string kind) => string.Equals(kind, SelfRelease, StringComparison.Ordinal);
+
+    public static bool IsKnown(string kind) => IsEventAdminKind(kind) || All.Any(k => string.Equals(k.Kind, kind, StringComparison.Ordinal));
+    /// <summary>設定画面で選べる種類（全体管理者向け）だけ。</summary>
+    public static bool IsScreenKind(string kind) => All.Any(k => string.Equals(k.Kind, kind, StringComparison.Ordinal));
 }
 
 /// <summary>
@@ -49,7 +56,7 @@ public static class AdminNotificationPlanner
         var ids = recipients.Distinct(StringComparer.Ordinal).ToArray();
         if (ids.Length == 0) return;
         var prefs = await db.AdminNotificationPreferences.AsNoTracking().Where(p => p.Kind == kind && ids.Contains(p.UserId)).ToDictionaryAsync(p => p.UserId, StringComparer.Ordinal, ct);
-        var mailable = (await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && u.IsAdmin && u.Enabled && u.EmailConfirmed && u.Email != null).Select(u => new { u.Id, u.Email }).ToListAsync(ct))
+        var mailable = (await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && (u.IsAdmin || AdminNotificationKinds.IsEventAdminKind(kind)) && u.Enabled && u.EmailConfirmed && u.Email != null).Select(u => new { u.Id, u.Email }).ToListAsync(ct))
             .Where(u => UsableAddress(u.Email)).Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
         var withDevice = (await db.PushDevices.AsNoTracking().Where(d => ids.Contains(d.UserId)).Select(d => d.UserId).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
         var messageIds = ids.ToDictionary(u => u, u => InboxNotifications.Id(kind, businessId, u), StringComparer.Ordinal);
