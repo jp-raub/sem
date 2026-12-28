@@ -173,7 +173,7 @@ static class FirstSetupAdminChecks
         r.Task = Task.Run(() => FirstSetupHost.RunStartupAsync(["--urls", $"http://127.0.0.1:{r.Port}"], startup,
             () => stageB ? startup.PlanAfterMigrationAsync() : startup.PlanBeforeMigrationAsync(), p => new { schema = 1, probe = p }, err, r.Stop.Token));
         for (var n = 0; ; n++) {
-            if (r.Task.IsCompleted) throw new Exception("first-setup-admin: 初期化待ちホストが終了しました");
+            if (r.Task.IsCompleted) throw new Exception("first-setup-admin: 初期化待ちホストが終了しました（" + HostExitDiagnostics.Describe(r.Task, r.Err) + "）");
             if (r.Err.ToString().Contains("SEM_SETUP_CODE code=", StringComparison.Ordinal)) break;
             if (n > 400) throw new Exception("first-setup-admin: 初期化待ちホストが起動しません");
             await Task.Delay(50);

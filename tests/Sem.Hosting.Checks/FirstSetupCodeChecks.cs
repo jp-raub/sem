@@ -335,7 +335,7 @@ static class FirstSetupCodeChecks
                 c.Response.StatusCode = StatusCodes.Status204NoContent;
             })));
         for (var n = 0; n < 200; n++) {
-            if (r.Task.IsCompleted) throw new Exception("first-setup-code: 初期化待ちホストが終了しました");
+            if (r.Task.IsCompleted) throw new Exception("first-setup-code: 初期化待ちホストが終了しました（" + HostExitDiagnostics.Describe(r.Task, r.Err) + "）");
             if (r.Err.ToString().Contains("SEM_SETUP_CODE code=", StringComparison.Ordinal)) return r;
             await System.Threading.Tasks.Task.Delay(50);
         }
