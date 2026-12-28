@@ -352,10 +352,24 @@ async function body({ page, context, reference, base, check, database, errors, r
    // 編集中でなければ、ウィンドウへ戻ると（0.5秒後に）最新の詳細を取り直す（申し込みタブの最新化は残す）
    const f0 = detailGets; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await waitDetail(f0);
    check(detailGets > f0, 'イベント詳細は、ウィンドウへ戻ると最新を取り直す');
+   // 自動更新のオン・オフ：既定はオン。オフにすると戻っても取り直さず、「今すぐ更新」で最新にできる。設定は開き直しても残る。
+   await page.waitForSelector('#auto-refresh-bar');
+   check(await page.locator('#auto-refresh-switch').isChecked() && await page.locator('#refresh-now').isVisible(), '自動更新は既定でオン。スイッチと「今すぐ更新」が申し込みの画面に出る');
+   await page.locator('#auto-refresh-switch').uncheck(); await sleep(300);
+   check(!(await page.locator('#auto-refresh-switch').isChecked()) && (await page.locator('#auto-refresh-state').textContent()).includes('オフ') && await page.evaluate(() => (localStorage.getItem('sem-auto-refresh-v1') || '').includes('false')), 'オフにすると、状態の文言が変わり、この端末へ保存される');
+   const o0 = detailGets; await resume(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500);
+   check(detailGets === o0, '自動更新がオフなら、戻っても詳細を取り直さない');
+   await page.locator('#refresh-now').click(); await waitDetail(o0);
+   check(detailGets > o0, 'オフでも「今すぐ更新」で最新を取り直せる');
+   await page.reload(); await page.waitForSelector('#auto-refresh-bar');
+   check(!(await page.locator('#auto-refresh-switch').isChecked()), 'オフの設定は、開き直しても残る');
+   await page.locator('#auto-refresh-switch').check(); await sleep(300);
+   const o1 = detailGets; await resume(); await waitDetail(o1);
+   check(detailGets > o1 && !(await page.evaluate(() => localStorage.getItem('sem-auto-refresh-v1'))), 'オンへ戻すと自動更新が再開し、保存は消える（既定に戻る）');
    // 通知タブなど、申し込み・受付・当日進行以外のタブでは更新しない（2026-12-28 実機検証V22）
    const nt = page.locator('[data-ops-tab="my-notifications"]');
    if (await nt.count()) { await nt.click(); await sleep(300); const n0 = detailGets; await resume(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500);
-     check(detailGets === n0, '通知タブでは、戻っても詳細を取り直さない'); await page.locator('[data-event-tab="main"]').click(); await sleep(300); }
+     check(detailGets === n0 && await page.locator('#auto-refresh-bar').count() === 0, '通知タブでは、戻っても詳細を取り直さず、自動更新のスイッチも出さない'); await page.locator('[data-event-tab="main"]').click(); await sleep(300); }
    asNormal(); }
  // 画面離脱（pagehide）：画面と状態を捨て、取得を止める。
  await cell((await slotMap(e1.E)).m['A/Gt']).click();
