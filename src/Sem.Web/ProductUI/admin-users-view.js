@@ -63,15 +63,15 @@ window.SemAdminUsers=(()=>{
  function panel(v){
   const {esc}=env;
   const rows=rowsHtml(v.users);
-  return `<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。他の人のプロフィールの編集は提供しません（本人だけが自分のプロフィールを編集できます）。この画面ではアカウントの削除は提供しません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
+  return `<section class="panel admin-users" id="admin-users"><h2>ユーザー一覧</h2><p class="tiny muted">表示名からプロフィール（閲覧専用）・権限・認証の復旧を確認できます。最終ログインは認証成功の記録に基づき、記録がない場合は「不明」と表示します（推測で補いません）。全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。他の人のプロフィールの編集は提供しません（本人だけが自分のプロフィールを編集できます）。この画面ではアカウントの削除は提供しません。</p>${notice?`<p id="admin-users-notice" class="notice" role="status">${esc(notice)}</p>`:''}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="account-table"><thead><tr><th>表示名</th><th>権限</th><th>最終ログイン</th></tr></thead><tbody>${rows}</tbody></table></div>${v.users.length===0?'<p>表示できるアカウントはありません。</p>':''}${v.page>0||v.more?`<div class="actions"><button type="button" id="admin-users-prev" ${v.page===0?'disabled':''}>前の100件</button><button type="button" id="admin-users-next" ${!v.more?'disabled':''}>次の100件</button></div><p class="tiny muted">${v.page+1}ページ目・100件まで。</p>`:''}</section>`;
  }
- function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザーアカウント</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
+ function failedPanel(){return '<section class="panel admin-users" id="admin-users"><h2>ユーザー一覧</h2><p role="alert">アカウント一覧を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-users">再読み込み</button></section>';}
  // authentication.js の loadAdministration から、招待台帳の描画の直後に呼ぶ。アカウント表・プリセット区画の失敗で招待台帳を消さない。
  // presets は {presets,version}（読取失敗は presetsFailed）、questions は {questions,version}（読取失敗は questionsFailed）。編集モード中は読み直さず（渡さず）、下書きを保つ。
  function mount({app,v,failed,view,esc,dateText,actor,page,setPage,reload,unauthorized,preview,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,presets,presetsFailed,questions,questionsFailed}){
   env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};previewFn=typeof preview==='function'?preview:null;
   const anchor=app.querySelector('#unconnected-scope');if(!anchor)return;
-  anchor.insertAdjacentHTML('afterend','<section class="panel" id="admin-users-moved"'+(view?' hidden':'')+'><h2>ユーザーアカウント</h2><p>アカウントの一覧・権限の変更・認証の復旧は、メニューの「ユーザー一覧」に移りました。</p><p><a href="#/admin/accounts" id="open-admin-accounts">ユーザー一覧を開く</a></p></section>');notice='';
+  anchor.insertAdjacentHTML('afterend','<section class="panel" id="admin-users-moved"'+(view?' hidden':'')+'><h2>ユーザー一覧</h2><p>アカウントの一覧・権限の変更・認証の復旧は、メニューの「ユーザー一覧」に移りました。</p><p><a href="#/admin/accounts" id="open-admin-accounts">ユーザー一覧を開く</a></p></section>');notice='';
   mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,view||null);
  }
 
@@ -617,7 +617,7 @@ window.SemAdminUsers=(()=>{
    const err=editing?t.errors[key]:'';
    return `<label data-field-extra="${esc(SITE_HELP[key])}" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status${required?' required':''}"${off?' hidden':''}>${required?'必須':'任意'}</span></span><span class="field-help" data-extra-text="${esc(SITE_HELP[key])}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><input id="${id}" name="${name}"${required?' required':''} maxlength="${max}" value="${esc(d[key])}" ${off?'disabled':''}${err?` aria-invalid="true" aria-describedby="site-error-${key}"`:''}>${err?`<span class="error tiny" id="site-error-${key}" data-site-error="${key}" role="alert">${esc(err)}</span>`:''}</label>`;
   };
-  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${beginBtn('ss')}${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p>${digestBlock(t,editing,off,d)}${retentionBlock(t,editing,lock,d,off)}</section>`;
+  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイト設定</h2>${beginBtn('ss')}${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p>${digestBlock(t,editing,off,d)}${retentionBlock(t,editing,lock,d,off)}</section>`;
  }
  // 送信記録の保持日数。固定mockに無い欄なので、固定mockの骨格（見出し→form-grid→説明文）の後ろへ1つの塊（#site-retention）として足す。
  // 日次ダイジェスト（管理者向けメール）の送信時刻。保持日数の塊（#site-retention。常に最後）の直前へ、同じ作りの塊（#site-digest）として足す。
@@ -633,7 +633,7 @@ window.SemAdminUsers=(()=>{
   const val=editing&&d.days!==undefined?d.days:String(d.deliveryRetentionDays);
   return `<div id="site-retention"><div class="form-grid"><label><span class="compact-caption">送信記録の保持日数（日）</span><input id="site-retention-days" name="DeliveryRetentionDays" type="number" step="1" min="-1" inputmode="numeric" value="${esc(val)}" aria-describedby="site-retention-help${err?' site-error-deliveryRetentionDays':''}"${err?' aria-invalid="true"':''} ${off?'disabled':''}>${err?`<span class="error tiny" id="site-error-deliveryRetentionDays" data-site-error="deliveryRetentionDays" role="alert">${esc(err)}</span>`:''}</label></div><p class="tiny muted" id="site-retention-help">-1＝無制限、0＝残さない（送信期限が過ぎた記録を1時間ごとの削除で消します。業務メールは最大24時間残ります）。既定は90日です。強制送信の理由・重複防止の記録は消えません。</p>${confirm}</div>`;
  }
- const siteFailedPanel=()=>`<section class="panel site-identity" id="admin-site-settings"><h2>サイトの基本設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${env.esc(siteNotice)}</p>`:''}<p role="alert">サイト設定を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。空の設定という意味ではありません。</p><button type="button" id="retry-admin-site-settings">再読み込み</button></section>`;
+ const siteFailedPanel=()=>`<section class="panel site-identity" id="admin-site-settings"><h2>サイト設定</h2>${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${env.esc(siteNotice)}</p>`:''}<p role="alert">サイト設定を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。空の設定という意味ではありません。</p><button type="button" id="retry-admin-site-settings">再読み込み</button></section>`;
  function hideSiteHelp(){siteTip?.remove();siteTip=null;document.querySelectorAll('#admin-site-settings [aria-describedby],#admin-site-theme [aria-describedby]').forEach(b=>b.removeAttribute('aria-describedby'));}
  function showSiteHelp(button){
   hideSiteHelp();const message=button.closest('.field-help')?.dataset.extraText;if(!message)return;
@@ -800,9 +800,9 @@ window.SemAdminUsers=(()=>{
  // 固定mock（completion.js・management.js）の最終DOMと同じ骨格。通知・競合時の「最新を読み込む」・0件の案内だけを製品側で足す。
  function questionPanel(){
   const {esc}=env,q=site.q,editing=site.editing&&!!q.draft,lock=locked(),list=editing?q.draft:q.base.questions;
-  return `<section class="panel" id="admin-profile-questions"><h2>プロフィールの追加設問</h2>${beginBtn('q')}${questionNotice?`<p id="admin-profile-questions-notice" class="notice" role="status">${esc(questionNotice)}</p>`:''}${editing&&q.conflict?`<div class="actions"><button type="button" id="profile-question-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-profile-question" class="compact" type="button" ${lock?'disabled':''}>＋ 設問を追加</button>`:''}${questionItems(list,editing,lock)}${list.length===0?'<p class="tiny muted" id="admin-profile-questions-empty">プロフィールの追加設問はありません。</p>':''}</section>`;
+  return `<section class="panel" id="admin-profile-questions"><h2>プロフィール設問</h2>${beginBtn('q')}${questionNotice?`<p id="admin-profile-questions-notice" class="notice" role="status">${esc(questionNotice)}</p>`:''}${editing&&q.conflict?`<div class="actions"><button type="button" id="profile-question-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}${editing?`<button id="add-profile-question" class="compact" type="button" ${lock?'disabled':''}>＋ 設問を追加</button>`:''}${questionItems(list,editing,lock)}${list.length===0?'<p class="tiny muted" id="admin-profile-questions-empty">プロフィールの追加設問はありません。</p>':''}</section>`;
  }
- const questionFailedPanel=()=>`<section class="panel" id="admin-profile-questions"><h2>プロフィールの追加設問</h2>${questionNotice?`<p id="admin-profile-questions-notice" class="notice" role="status">${env.esc(questionNotice)}</p>`:''}<p role="alert">プロフィールの追加設問を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-profile-questions">再読み込み</button></section>`;
+ const questionFailedPanel=()=>`<section class="panel" id="admin-profile-questions"><h2>プロフィール設問</h2>${questionNotice?`<p id="admin-profile-questions-notice" class="notice" role="status">${env.esc(questionNotice)}</p>`:''}<p role="alert">プロフィールの追加設問を表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-profile-questions">再読み込み</button></section>`;
  function bindQuestions(){
   const root=$('#admin-profile-questions');if(!root||!site?.editing||!site.q.draft)return;
   $('#add-profile-question').onclick=()=>openQuestion(null);
@@ -1461,7 +1461,7 @@ window.SemServiceRestoreView=(()=>{
   const noticeBox=el('p',{id:'sr-status',class:'tiny',role:'status'});
   function paintNotice(){noticeBox.textContent=notice?notice.text:'';noticeBox.setAttribute('role',notice&&notice.kind==='error'?'alert':'status');noticeBox.className='tiny'+(notice&&notice.kind==='error'?' error':' muted');}
   function paint(){
-   section.replaceChildren(el('h2',{},'復旧・ロールバック（サービス全体）'));
+   section.replaceChildren(el('h2',{},'復旧・ロールバック'));
    section.append(noticeBox);
    if(!state){section.append(el('p',{class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
    if(state==='error'){const p=el('p',{class:'tiny error',role:'alert'},'復旧の状態を読み込めませんでした。復旧は行われていません。');const b=el('button',{type:'button',id:'sr-retry',class:'compact'},'再読み込み');b.onclick=load;p.append(' ',b);section.append(p);return;}
@@ -1630,7 +1630,7 @@ window.SemAdminNotificationView=(()=>{
   const dirty=()=>view?.items.some(i=>{const d=draft.get(i.kind);return d&&(d.mail!==i.mail||d.push!==i.push);})===true;
   const stateLine=(id,ok,onText,offText)=>el('li',{id,class:ok?'ok':'warn',text:(ok?'✓ ':'△ ')+(ok?onText:offText)});
   function paint(status,error){
-   section.replaceChildren(el('h2',{text:'受け取り方法'}));
+   section.replaceChildren(el('h2',{text:'管理者向け通知の設定'}));
    if(status==='loading'){section.append(el('p',{id:'admin-notifications-status',class:'tiny muted',role:'status',text:'設定を読み込んでいます。'}));return;}
    if(status==='error'){const p=el('p',{id:'admin-notifications-status',role:'alert',text:error+' '});const b=el('button',{type:'button',id:'admin-notifications-retry',class:'compact',text:'再読み込み'});b.onclick=load;p.append(b);section.append(p);return;}
    section.append(el('p',{class:'tiny muted',text:'承認の依頼などが届いたときに、サービス管理者のあなたへ知らせる方法を、通知の種類ごとに選びます。メッセージ（受信箱）には常に届きます。ここで選ぶのは、受信箱に加えてメール・プッシュでも受け取るかどうかです。この設定はあなた自身の受け取り方だけで、ほかの管理者には影響しません。'}));

@@ -234,7 +234,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   await openUsers(admin);
   {
    const heads = await admin.page.locator('#admin-users th').allTextContents();
-   check(heads.join('|') === '表示名|権限|最終ログイン' && await admin.page.locator('#admin-users h2').textContent() === 'ユーザーアカウント', '固定mockと同じ3列（表示名・権限・最終ログイン）');
+   check(heads.join('|') === '表示名|権限|最終ログイン' && await admin.page.locator('#admin-users h2').textContent() === 'ユーザー一覧', '固定mockと同じ3列（表示名・権限・最終ログイン）');
    const rows = await admin.page.locator('#admin-users tbody tr').count();
    check(rows === 100 && await admin.page.locator('#admin-users-next').isEnabled() && await admin.page.locator('#admin-users-prev').isDisabled(), '100件ずつ表示し、次のページがある');
    const row = id => rowOf(admin, id);
