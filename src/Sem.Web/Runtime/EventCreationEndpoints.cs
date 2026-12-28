@@ -203,6 +203,7 @@ public static class EventCreationEndpoints
         services.AddScoped<BackupManualStore>();
         services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<BackupListService>();
+        services.AddScoped<ServiceSettingsRestoreService>();
         services.AddScoped<ServiceRestoreService>(); // サービス全体の復旧（予約まで。適用は次の起動時）
         services.TryAddSingleton<IServiceRestoreShutdown, HostServiceRestoreShutdown>(); // 予約の後にアプリを止める（検査は別実装を先に登録する）
         services.AddSingleton<MailTemplateReauthLock>(); // リンクつき認証メールの文面の保存の再認証の失敗ロック（メモリ上・有界。T30 ⑤ 段階B-2）
