@@ -206,12 +206,16 @@ module.exports = async function ({ page, context, base, check, database, errors,
 
   // ================= 判断（許可／拒否）：承認待ちボックス（#/admin/approvals）で行う（ユーザー管理には依頼の判断を置かない） =================
   await visit('#/admin/approvals', '#approval-list');
-  const reqItem = id => page.locator(`#approval-list [data-kind=invitation][data-id="${id}"]`);
-  const decide = id => reqItem(id).locator('[data-invitation-decide]').click();
-  const waitMsg = (id, needle) => page.waitForFunction(([i, n]) => (document.querySelector(`#approval-list [data-id="${i}"] .approval-message`)?.textContent || '').includes(n), [id, needle]);
+  // 承認待ちボックスはメールボックス型：一覧の行を押すとモーダル（#approval-dialog）が開き、判断はその中で行う。
+  const listItem = id => page.locator(`#approval-list [data-kind=invitation][data-id="${id}"]`);
+  const reqItem = id => page.locator(`#approval-dialog [data-kind=invitation][data-id="${id}"]`);
+  const openReq = async id => { if (await reqItem(id).count() === 0) { await page.locator(`#approval-list .approval-open[data-id="${id}"]`).click(); await reqItem(id).waitFor(); } };
+  const decide = async id => { await openReq(id); await reqItem(id).locator('[data-invitation-decide]').click(); };
+  const waitMsg = (id, needle) => page.waitForFunction(([i, n]) => (document.querySelector(`#approval-dialog [data-id="${i}"] .approval-message`)?.textContent || '').includes(n), [id, needle]);
   const approvalNote = async needle => { await page.waitForFunction(n => (document.querySelector('#approval-notice')?.textContent || '').includes(n), needle); return page.locator('#approval-notice').textContent(); };
   check(await page.locator('#approval-list [data-kind=invitation]').count() > 3, '承認待ちボックスに、確認待ちの依頼の判断の入口がある');
   const dn0 = posts.length;
+  await openReq(rid['099']);
   const note099 = reqItem(rid['099']).locator('[name=ApprovalComment]');
   await note099.evaluate(e => { e.value = 'x'.repeat(501); }); await decide(rid['099']); // maxlength属性はプログラムからの代入を止めないので、クライアント検査そのものを確かめる
   check((await reqItem(rid['099']).locator('.approval-message').textContent()).includes('500文字以内') && posts.length === dn0, '501文字のコメントは送信しない');
@@ -235,12 +239,13 @@ module.exports = async function ({ page, context, base, check, database, errors,
   check(posted('decision').length === d0 + 1, '送信中の再入を防ぐ（続けて2回押しても送信は1回）');
   const rej = one('SELECT * FROM InvitationRequests WHERE Id = ?', rid['099']);
   check(rej.Status === 'Rejected' && rej.DecidedBy === ME && rej.DecisionComment === '合成の拒否コメント' && one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['099']).n === 0 && auditCount('ivd:') === 1, '拒否：依頼は拒否・コメント保存・招待は作られない・監査1件');
-  check(rejNote.includes('依頼を拒否しました') && rejNote.includes('依頼者の受信箱へ結果を通知します') && !rejNote.includes('未接続') && await reqItem(rid['099']).count() === 0, '拒否後は承認待ちから消え、結果を案内する');
+  check(rejNote.includes('依頼を拒否しました') && rejNote.includes('依頼者の受信箱へ結果を通知します') && !rejNote.includes('未接続') && await listItem(rid['099']).count() === 0, '拒否後は承認待ちから消え、結果を案内する');
   // 許可（本物）＋結果不明の再送（二重発行されない）
+  await openReq(rid['098']);
   await reqItem(rid['098']).locator('[name=ApprovalComment]').fill('合成の許可コメント');
   const ivBefore = one('SELECT COUNT(*) AS n FROM Invitations').n;
   plan.push({ status: 502, body: { error: 'x' } }, 'passThenAbort', 'pass');
-  const sendAndSettle = async id => { const n = posted('decision').length; await decide(id); for (let k = 0; k < 100 && posted('decision').length === n; k++) await page.waitForTimeout(50); await page.waitForFunction(i => { const b = document.querySelector(`#approval-list [data-id="${i}"] [data-invitation-decide]`); return !b || !b.disabled; }, id); };
+  const sendAndSettle = async id => { const n = posted('decision').length; await decide(id); for (let k = 0; k < 100 && posted('decision').length === n; k++) await page.waitForTimeout(50); await page.waitForFunction(i => { const b = document.querySelector(`#approval-dialog [data-id="${i}"] [data-invitation-decide]`); return !b || !b.disabled; }, id); };
   await sendAndSettle(rid['098']); await waitMsg(rid['098'], '処理できたかどうか');
   await sendAndSettle(rid['098']); await waitMsg(rid['098'], '処理できたかどうか');
   check(one('SELECT COUNT(*) AS n FROM Invitations').n === ivBefore + 1 && one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['098']).n === 1, '通信断でも招待は1件だけ発行されている');
@@ -249,14 +254,14 @@ module.exports = async function ({ page, context, base, check, database, errors,
   check(dec.length === 3 && dec[0].body === dec[1].body && dec[1].body === dec[2].body && one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['098']).n === 1 && one('SELECT COUNT(*) AS n FROM Invitations').n === ivBefore + 1, '再送は同じ操作番号・同じ内容で、二重に発行されない');
   const appr = one('SELECT * FROM Invitations WHERE RequestId = ?', rid['098']), apprReq = one('SELECT * FROM InvitationRequests WHERE Id = ?', rid['098']);
   check(apprReq.Status === 'Approved' && apprReq.DecisionComment === '合成の許可コメント' && appr.Limit === 1 && appr.Expires - appr.Created === 7 * 86400 && appr.IssuanceSource === 'Request' && appr.IssuerId === ME && appr.OwnerId === ME, '許可：依頼は許可・コメント保存・招待は依頼どおり（人数1・7日）');
-  check(okNote.includes('依頼を許可し、招待リンクを発行しました') && okNote.includes('依頼者の受信箱へ結果を通知します') && !okNote.includes('未接続') && await reqItem(rid['098']).count() === 0, '許可後は承認待ちから消える（発行されたリンクはユーザー管理の招待リンク一覧に出る）');
+  check(okNote.includes('依頼を許可し、招待リンクを発行しました') && okNote.includes('依頼者の受信箱へ結果を通知します') && !okNote.includes('未接続') && await listItem(rid['098']).count() === 0, '許可後は承認待ちから消える（発行されたリンクはユーザー管理の招待リンク一覧に出る）');
   // 他の管理者が先に判断した（実際の409 requestDecided）
   const racer = await rawPost('/api/ui/administration/invitations/requests/' + rid['097'] + '/decision', { operationId: crypto.randomUUID(), decision: 'Rejected', comment: '先の判断' });
   check(racer.status === 200, '（検査の用意）別の管理者の判断として先に拒否する');
   const requestGone = id => page.waitForFunction(i => !document.querySelector(`#approval-list [data-id="${i}"]`), id);
   await decide(rid['097']); await requestGone(rid['097']);
   const decidedNote = await approvalNote('ほかの管理者が先に判断したか');
-  check(one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['097']).n === 0 && one('SELECT Status FROM InvitationRequests WHERE Id = ?', rid['097']).Status === 'Rejected' && await reqItem(rid['097']).count() === 0, '409 requestDecided：先の判断を守り、最新を再取得して案内する');
+  check(one('SELECT COUNT(*) AS n FROM Invitations WHERE RequestId = ?', rid['097']).n === 0 && one('SELECT Status FROM InvitationRequests WHERE Id = ?', rid['097']).Status === 'Rejected' && await listItem(rid['097']).count() === 0, '409 requestDecided：先の判断を守り、最新を再取得して案内する');
   // 404（対象が消えた）
   plan.push({ status: 404, body: { error: 'nf' } }); await sendAndSettle(rid['096']);
   check((await approvalNote('見つかりませんでした')).includes('見つかりませんでした'), '404：最新を再取得して案内する');

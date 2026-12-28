@@ -227,6 +227,15 @@ static class AdminNoticeChecks
         var legacy = AdminNoticeMailComposer.ComposeLegacy("ntf:x", "to@example.invalid", "合成タイトル", "合成本文");
         var def = AdminNoticeMailComposer.Compose("ntf:x", "to@example.invalid", "合成タイトル", "合成本文", null, null);
         Check(def.Subject == legacy.Subject && def.TextBody == legacy.TextBody && def.MessageId == legacy.MessageId, "既定の文面は従来の固定文と一致する");
+        // 承認依頼の通知から、承認待ちボックスの該当申請のモーダルを開くリンク（メール）と参照（Push）。
+        const string rid = "b2222222-2222-2222-2222-222222222222";
+        var linked = AdminApprovalLink.Append(def, "https://sem.example", "deletion/" + rid);
+        Check(linked.TextBody.StartsWith(def.TextBody.TrimEnd('\n'), StringComparison.Ordinal) && linked.TextBody.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal) && linked.MessageId == def.MessageId && linked.Subject == def.Subject, "承認依頼のメール：本文の末尾に、公開オリジン＋固定の道筋＋参照だけのリンクを添える");
+        Check(AdminApprovalLink.Append(def, null, "deletion/" + rid).TextBody == def.TextBody && AdminApprovalLink.Append(def, "http://sem.example", "deletion/" + rid).TextBody == def.TextBody && AdminApprovalLink.Append(def, "https://sem.example", null).TextBody == def.TextBody, "オリジンが無い・https でない・参照が無いときはリンクを作らない");
+        Check(new[] { "deletion/x", "recovery/" + rid, "invitation/" + rid }.All(AdminApprovalLink.IsRef) && new[] { "", "other/x", "deletion/", "deletion/a b", "deletion/../x", "https://evil.example/", "deletion/" + new string('a', 65), "deletion/x\n" }.All(r => !AdminApprovalLink.IsRef(r)), "参照は deletion／recovery／invitation と英数・ハイフンのIdだけ");
+        var pushed = System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin:invitation/" + rid)!);
+        Check(pushed.Contains("\"ref\":\"invitation/" + rid + "\"") && !pushed.Contains("http"), "管理者向けのPush本文は、検証済みの ref だけを添える（URLは載せない）");
+        Check(!System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin:https://evil.example/")!).Contains("ref") && !System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin")!).Contains("ref"), "形の違う ref・ref なしの管理者向けPushは、従来の固定文のまま");
         await using var e = await Env.StartAsync();
         var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await SetPref(e, a, true, false);
         await e.Sql("INSERT OR REPLACE INTO \"MailTemplates\" (\"KindId\",\"SubjectTemplate\",\"BodyTemplate\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES ({0},{1},{2},1,0,{3})", MailTemplateCatalog.AdminNotice, "編集済み {{notice_title}}", "編集済み本文：{{notice_body}}", e.Admin.Id);

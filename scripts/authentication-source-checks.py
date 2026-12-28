@@ -1984,12 +1984,12 @@ assert 'text/javascript; charset=utf-8' in _wk and '"no-cache"' in _wk and '"nos
 assert 'push-worker' not in program and 'WorkerPath' not in program  # Program.cs不変（.js遮断は拡張子なしの経路で通す）
 assert 'ProductUI/**' in (web/'Sem.Web.csproj').read_text()  # 製品UIのコピー規則に含まれる（個別の変更なし）
 # Service Worker：push と notificationclick だけ。固定文言が既定。T71 PR②で本文は event.data.json() の1か所だけ（try内）で読み、形と長さを検査して表示する。キャッシュ／fetch／通信／保存／ログなし
-assert _pw.count('addEventListener(')==2 and "addEventListener('push'" in _pw and "addEventListener('notificationclick'" in _pw and 'SEMからの通知があります' in _pw and "event.notification.tag === ADMIN_TAG ? '/#/admin/approvals' : '/'" in _pw
+assert _pw.count('addEventListener(')==2 and "addEventListener('push'" in _pw and "addEventListener('notificationclick'" in _pw and 'SEMからの通知があります' in _pw and "ADMIN_REF.test(ref) ? '/' + ref : '')" in _pw and "'/#/admin/approvals' +" in _pw
 _pw_code=_re.sub(r'//.*','',_pw)
 for _bad in ('fetch','caches','importScripts','localStorage','sessionStorage','indexedDB','console.','XMLHttpRequest','WebSocket','skipWaiting','postMessage','sync','payload','event.data.text','event.data.arrayBuffer','event.data.blob','.data.url','openWindow(m','openWindow(e'):
     assert _bad not in _pw_code, _bad  # キャッシュ・fetch横取り・通信・保存・ログを持たない。本文は json() 以外で読まない・本文のURLを開かない（T71で event.data の全面禁止を json() 1か所へ変更）
 assert _pw_code.count('event.data')==1 and _pw_code.count('event.data.json()')==1 and _pw_code.index('try {')<_pw_code.index('event.data.json()')<_pw_code.index('catch')  # 本文の読み取りは event.data.json() の1か所だけ・try内（失敗は固定文へ戻る）
-assert all(w in _pw_code for w in ('MAX_TITLE = 40','MAX_BODY = 120','message.v !== 1',"'sem-push-test'","'sem-push'","ADMIN_TAG = 'sem-push-admin'",'|| FALLBACK')) and _pw_code.count('showNotification(')==1 and _pw_code.count('openWindow(dest)')==1 and _pw_code.count('openWindow(')==1 and not any(w in _pw_code for w in ('icon:','actions:','requireInteraction','data:','image:'))  # 形・長さの検査・テスト用の別tag・既定の固定文・通知は必ず1つ・クリックは固定の2つ（/ と、管理者向けの通知だけ /#/admin/approvals）
+assert all(w in _pw_code for w in ('MAX_TITLE = 40','MAX_BODY = 120','message.v !== 1',"'sem-push-test'","'sem-push'","ADMIN_TAG = 'sem-push-admin'",'ADMIN_REF = /^(deletion|recovery|invitation)','|| FALLBACK')) and _pw_code.count('showNotification(')==1 and _pw_code.count('openWindow(dest)')==1 and _pw_code.count('openWindow(')==1 and not any(w in _pw_code for w in ('icon:','actions:','requireInteraction','data:','image:'))  # 形・長さの検査・テスト用の別tag・既定の固定文・通知は必ず1つ・クリックは固定の2つ（/ と、管理者向けの通知だけ /#/admin/approvals）
 assert (root/'scripts/push-worker-checks.cjs').exists()  # 判定の検査（Nodeのvm。ブラウザー不要）
 # 許可要求・SW登録・購読の生成の呼び出しはクリック処理（enable）の中だけ。他のProductUIには出ない
 _enable=_nv[_nv.index(' async function enable('):_nv.index(' async function disable(')]
