@@ -21,6 +21,7 @@ static class AdminNoticeChecks
     {
         await AdmissionAsync();
         await SendAsync();
+        await DeletionLinkAsync();
         await EventAdminKindAsync();
         await SendTimeRecheckAsync();
         await ResultsAsync();
@@ -103,7 +104,7 @@ static class AdminNoticeChecks
         await using var e = await Env.StartAsync();
         var req = await e.SeedUser("req"); var a3 = await e.SeedUser("adm3", admin: true);
         await e.AddDevice(a3); await SetPref(e, a3, mail: true, push: true);
-        await Request(e, req);
+        var requestId = await Request(e, req);
         var mail = new FakeMailSender(); var contents = new List<string>();
         var n = await Cycle(e, mail);
         var rows = await Rows(e);
@@ -111,10 +112,28 @@ static class AdminNoticeChecks
         Check(mail.Count == 1 && mail.Calls.Single().To == "adm3@example.invalid" && mail.Calls.Single().Subject.StartsWith("【SEM】", StringComparison.Ordinal), "メールは本人の確認済みアドレスへ、固定の件名");
         var text = mail.Calls.Single().Subject + mail.Calls.Single().Body;
         Check(!text.Contains(ReasonSentinel) && !text.Contains("req@example.invalid"), "メールに依頼の理由・依頼者のメールを含めない");
+        Check(mail.Calls.Single().Body.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/invitation/" + requestId, StringComparison.Ordinal), "実際の送信：メールの末尾に、その招待依頼のモーダルを開くリンクが付く");
         Check(e.Sender.Count == 1 && e.Sender.Calls.Single().Ttl <= 600, "Push は1台へ、TTLは10分以内");
         var again = await Cycle(e, mail);
         Check(again == 0 && mail.Count == 1 && e.Sender.Count == 1, "完了した行は二重に送らない");
         Check(!e.Logs.Text.Contains("adm3@example.invalid") && !e.Logs.Text.Contains("fcm.googleapis.com") && !e.Logs.Text.Contains(ReasonSentinel), "ログに宛先・endpoint・理由を出さない");
+    }
+
+    // ---- 削除・復旧の承認依頼でも、メールの末尾に該当申請のリンクが付く ----
+    static async Task DeletionLinkAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var req = await e.SeedUser("delreq"); var a3 = await e.SeedUser("adm3", admin: true); await e.Sql("INSERT OR REPLACE INTO \"AdminNotificationPreferences\" (\"UserId\",\"Kind\",\"MailEnabled\",\"PushEnabled\",\"Version\",\"ChangedAt\") VALUES ({0},{1},1,0,1,0)", a3.Id, AdminNotificationKinds.AccountDeletionRequest);
+        var rid = Guid.NewGuid().ToString(); var now = e.Clock.Unix;
+        await e.Db(async d =>
+        {
+            d.AccountDeletionRequests.Add(new AccountDeletionRequest { Id = rid, UserId = req.Id, Reason = "合成の理由", Status = "Pending", CreatedAt = now });
+            d.Messages.Add(new Message { Id = "ntf:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(AdminNotificationKinds.AccountDeletionRequest + "|" + rid + "|" + a3.Id)))[..60], UserId = a3.Id, Title = "アカウント削除の申請があります", Body = "本文", Created = now });
+            await d.SaveChangesAsync();
+            await AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.AccountDeletionRequest, rid, [a3.Id], now, CancellationToken.None);
+        });
+        var mail = new FakeMailSender(); await Cycle(e, mail);
+        Check(mail.Count == 1 && mail.Calls.Single().Body.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal), "アカウント削除の承認依頼のメール：末尾にその申請のモーダルを開くリンクが付く");
     }
 
     // ---- 送信直前の再確認 ----
