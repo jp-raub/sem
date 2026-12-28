@@ -87,8 +87,8 @@ async function body(args) {
  const dirtyText = () => page.locator('#dirty-label').textContent();
  const statusText = () => page.locator('#edit-status').textContent();
  const closed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && document.querySelector('#dialog-body').children.length === 0);
- const visit = async () => { await readBudget(20); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site'); };
- const enter = async () => { await page.locator('#begin-site').click(); await page.waitForSelector('.edit-bar'); await page.waitForFunction(() => document.querySelector('#site-name:not([disabled])')); };
+ const visit = async () => { await readBudget(20); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForFunction(READY); };
+ const enter = async () => { await page.waitForFunction(READY); };
  const apply = async () => { await page.locator('#modal-submit').click(); await closed(); };
  const escape = async () => { await page.keyboard.press('Escape'); await closed(); };
  const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
@@ -199,9 +199,9 @@ async function siteSection(c) {
  const noticeText = async () => (await page.locator('#admin-site-settings-notice').count()) ? page.locator('#admin-site-settings-notice').textContent() : ''; // 要素がなければ待たずに空
  const waitStatus = fragment => page.waitForFunction(f => { const t = document.querySelector('#edit-status')?.textContent || ''; return t.includes(f) && !document.querySelector('#dirty-label').textContent.includes('保存しています'); }, fragment);
  const sent = i => JSON.parse(posts[i]);
- const done = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-site-settings-notice'); };
+ const done = async () => { await page.waitForFunction(READY); await page.waitForSelector('#admin-site-settings-notice'); };
  const toastText = () => page.evaluate(() => { const t = document.querySelector('#toast'); return t && getComputedStyle(t).display !== 'none' ? t.textContent : ''; });
- const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site'); };
+ const leave = async () => { await page.locator('#cancel-edit').click(); await page.waitForFunction(READY); };
  const noPostSince = n => posts.length === n;
  const dropInjected429 = () => { const i = readLimits.lastIndexOf('/api/ui/site-settings'); if (i >= 0) readLimits.splice(i, 1); };
  const setv = (box, value) => box.evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, value); // maxlength を超える値・制御文字も直接入れる（fill は maxlength で切る）
@@ -215,7 +215,7 @@ async function siteSection(c) {
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
- check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイトの基本設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/true/true/site-name/SiteName/true/60/true|表示説明/任意/true/true/site-subtitle/SiteSubtitle/false/80/true' && skeleton.p === 'サービス設定を編集すると変更できます。', '見出しの直後に「サイトの基本設定」（固定mockと同じ構造：サイト名・表示説明・無効・必須の表示は閲覧では隠す）');
+ check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイトの基本設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
  const initial = await page.evaluate(() => ({ name: document.querySelector('#site-name').value, desc: document.querySelector('#site-subtitle').value }));
  check(initial.name.length > 0 && initial.desc === '' && await sameHeader(initial.name, '') && await page.locator('#admin-site-settings-notice').count() === 0, '閲覧：行なしは保存済みの名前（既存の解決順）と空の説明。ヘッダーも同じ');
  check(!/（模擬）|（デモ）|\(デモ\)|demo/i.test(await page.locator('#admin-site-settings').textContent()), '「（模擬）」「（デモ）」の注記・デモ要素を出さない');
@@ -243,8 +243,8 @@ async function siteSection(c) {
   await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
   await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
-  for (const mode of ['閲覧', '編集']) {
-   if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#site-name:not([disabled])'); await page.locator('#begin-site').click(); await page.waitForSelector('#site-name:not([disabled])'); await page.waitForTimeout(450); }
+  for (const mode of ['編集']) { // 製品は最初から編集できるため、固定mockとの比較は編集の見た目だけ（閲覧の見た目とは食い違ってよい）
+   if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#site-name:not([disabled])'); await page.waitForFunction(READY); await page.waitForTimeout(450); }
    for (const p of [reference, page]) await p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending'));
    await reference.evaluate(() => document.querySelectorAll('#app .site-identity .field-help').forEach(h => h.style.removeProperty('display'))); // 固定mockの?ボタンの表示は読込の順序で揺れる（annotateの最終状態＝表示）ため揃える
    const a = await siteStyle(reference), b = await siteStyle(page);
@@ -253,7 +253,6 @@ async function siteSection(c) {
    check(JSON.stringify(a) === JSON.stringify(b) && a.style.filter(Boolean).length === 13, `サイトの基本設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `サイトの基本設定(${mode}・${width}px)で横はみ出しなし`);
   }
-  await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
   await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
  }
  await page.setViewportSize({ width: 1440, height: 900 });
@@ -263,21 +262,21 @@ async function siteSection(c) {
  // ---- 3 下書きプレビュー：入力のたびにヘッダーが変わる。POST 0・DB不変。取消で確定値へ戻る。必須の表示 ----
  await visit(); const snap3 = svcText(), fp3 = fp();
  await enter();
- check(await nameBox().isEnabled() && await subBox().isEnabled() && await page.locator('#admin-site-settings .field-status').evaluateAll(es => es.every(e => !e.hidden)) && await commitBtn().isDisabled() && await dirty() === '変更はありません' && await page.evaluate(() => document.activeElement.id) === 'site-name', '編集モード：サイト名・説明を入力でき、必須／任意の表示が出て、先頭の入力へフォーカス。保存は無効');
+ check(await nameBox().isEnabled() && await subBox().isEnabled() && await page.locator('#admin-site-settings .field-status').evaluateAll(es => es.every(e => !e.hidden)) && await commitBtn().isDisabled() && await dirty() === '変更はありません', '編集モード：サイト名・説明を入力でき、必須／任意の表示が出る。保存は無効（最初から編集できるのでフォーカスは奪わない）');
  await nameBox().fill(secret + '名'); await subBox().fill(secret + '説明');
  check(await sameHeader(secret + '名', secret + '説明') && (await dirty()).includes('サイト設定') && await commitBtn().isEnabled(), '入力のたびにヘッダーのブランド（名前・説明）へ下書きプレビュー。保存は有効');
  await nameBox().fill('  '); check(await sameHeader('SESSION ROOM', secret + '説明'), '名前が空白だけの間のプレビューは既定名（保存はできない）');
  await nameBox().fill('合成プレビュー名');
  check(posts.length === 0 && svcText() === snap3 && changedTables(fp3, fp()) === '' && await noticeText() === '', 'プレビューでPOST 0・DB不変・保存済みの表示なし');
- await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
- check(await sameHeader(initialName, '') && await nameBox().inputValue() === initialName && await subBox().inputValue() === '' && await nameBox().isDisabled() && posts.length === 0, '取消で確定値へ戻る（ヘッダー・入力欄）。POST 0');
+ await page.locator('#cancel-edit').click(); await page.waitForFunction(n => document.querySelector('#site-name')?.value === n && !document.querySelector('.edit-bar:not([hidden])'), initialName); await page.waitForFunction(READY);
+ check(await sameHeader(initialName, '') && await nameBox().inputValue() === initialName && await subBox().inputValue() === '' && await nameBox().isEnabled() && posts.length === 0, '取消で確定値へ戻る（ヘッダー・入力欄）。POST 0');
  // ルート移動で戻る
  await enter(); await nameBox().fill('合成移動前の下書き'); await subBox().fill('合成移動前の説明');
  check(await sameHeader('合成移動前の下書き', '合成移動前の説明'), '（前提）ルート移動の前はプレビュー中');
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.board,#app .stats,#app tbody');
  check(await sameHeader(initialName, '') && posts.length === 0, 'ルート移動でプレビューは確定値へ戻る（POST 0）');
- await readBudget(20); await page.evaluate(() => { location.hash = '#/admin/common'; }); await page.waitForSelector('#begin-site');
- check(await nameBox().inputValue() === initialName && await page.locator('.edit-bar').count() === 0, '戻ると下書きは残らない（確定値・閲覧モード）');
+ await readBudget(20); await page.evaluate(() => { location.hash = '#/admin/common'; }); await page.waitForFunction(READY);
+ check(await nameBox().inputValue() === initialName && !(await barShown(page)), '戻ると下書きは残らない（確定値・閲覧モード）');
  // 編集中の自動再取得は下書きを壊さない
  await enter(); await nameBox().fill('合成編集中の名前'); const eg = editorGets.length;
  await page.waitForTimeout(8500);
@@ -286,18 +285,18 @@ async function siteSection(c) {
  gplan.push({ status: 401, body: { error: 'x' } }); await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
  await page.waitForSelector('#login-form');
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0, '401：ログイン画面へ戻り、ヘッダーは既定（下書きのプレビューは残らない）');
- await relogin(); await readBudget(20); await page.goto(base + '/#/admin/common'); await page.waitForSelector('#begin-site'); await enter(); await nameBox().fill('合成pagehide前'); await subBox().fill('合成説明pagehide前');
+ await relogin(); await readBudget(20); await page.goto(base + '/#/admin/common'); await page.waitForFunction(READY); await enter(); await nameBox().fill('合成pagehide前'); await subBox().fill('合成説明pagehide前');
  check(await sameHeader('合成pagehide前', '合成説明pagehide前'), '（前提）pagehide前はプレビュー中');
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL), 'pagehideでヘッダーは既定へ戻り、下書きを残さない');
- await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); await nameBox().fill('合成ログアウト前');
+ await readBudget(20); await page.reload(); await page.waitForFunction(READY); await enter(); await nameBox().fill('合成ログアウト前');
  await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && posts.length === 0, 'ログアウトでヘッダーは既定へ戻り、下書きは残らない（POST 0）');
  await relogin(); await readBudget(20);
  lap('サイト設定：下書きプレビュー');
 
  // ---- 4 検証のブロック：必須・字数・使えない文字はUIで先に止める（POST 0）。mockのtoast文言 ----
- await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site'); await enter(); // 再ログイン直後の再描画と重ならないよう、読み込み直してから編集に入る（重なると下書きの入力が新しい画面へ届かない）
+ await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForFunction(READY); await enter(); // 再ログイン直後の再描画と重ならないよう、読み込み直してから編集に入る（重なると下書きの入力が新しい画面へ届かない）
  const snap4 = svcText(), blocked = async (name, desc, label, field) => {
   await setv(nameBox(), name); await setv(subBox(), desc); const k = posts.length;
   await page.evaluate(() => { const t = document.querySelector('#toast'); t.style.display = 'none'; t.textContent = ''; });
@@ -327,9 +326,9 @@ async function siteSection(c) {
  check(changedTables(fp5, fp()) === 'Audits,ServiceSettings', 'DB：変わる表はServiceSettingsとAuditsだけ（SiteStates等は不変）。実際：' + changedTables(fp5, fp()));
  const a5 = siteAudits().slice(auditsBefore);
  check(a5.length === 1 && a5[0].Action === 'SiteSettingsUpdated' && a5[0].EntityId === 'site' && a5[0].ActorId === ME && !JSON.stringify(a5).includes('合成サイト名') && !JSON.stringify(a5).includes('合成説明'), '監査：種類・対象・操作者だけ（名前・説明を含まない）');
- check(await sameHeader('合成サイト名一', '合成説明一') && (await noticeText()).includes('保存しました') && await page.locator('.edit-bar').count() === 0 && await nameBox().isDisabled() && await nameBox().inputValue() === '合成サイト名一' && await subBox().inputValue() === '合成説明一', '保存後：ヘッダーが確定値に更新され、編集モードを終え、保存済みの値を示す');
+ check(await sameHeader('合成サイト名一', '合成説明一') && (await noticeText()).includes('保存しました') && !(await barShown(page)) && await nameBox().isEnabled() && await nameBox().inputValue() === '合成サイト名一' && await subBox().inputValue() === '合成説明一', '保存後：ヘッダーが確定値に更新され、編集モードを終え、保存済みの値を示す');
  check(editorGets.length > g5, '保存後に編集用GETを取り直している');
- await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
+ await readBudget(20); await page.reload(); await page.waitForFunction(READY);
  check(await sameHeader('合成サイト名一', '合成説明一') && await nameBox().inputValue() === '合成サイト名一', '再読込後も保持される（ヘッダー・入力欄）');
  await readBudget(20); await page.goto(base + '/#/'); await page.waitForSelector('#app .stats,#app tbody');
  check(await sameHeader('合成サイト名一', '合成説明一'), '他の画面（イベント一覧）のヘッダーも保存後の値');
@@ -351,7 +350,7 @@ async function siteSection(c) {
  check(await page.locator('#app h1').textContent() === 'サービス管理を表示できません' && await page.locator('#admin-site-settings,#begin-site,.edit-bar,#site-name').count() === 0 && await sameHeader('合成サイト名一', '合成説明一'), '担当管理者：サイト設定の入口はなく、ヘッダーは保存後の値');
  run('DELETE FROM EventAdmins WHERE UserId = ? AND EventId = ?', ME, evId); run('DELETE FROM SessionEvents WHERE Id = ?', evId); asAdmin();
  // 他の人が変更した値は、閲覧中の自動再取得で次回に反映される
- await readBudget(30); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForSelector('#begin-site');
+ await readBudget(30); await page.goto(base + '/#/admin/common'); await page.reload(); await page.waitForFunction(READY);
  run("UPDATE ServiceSettings SET Name = '合成他者の名', Description = '合成他者の説明', RowVersion = RowVersion + 1 WHERE Id = 1");
  await page.waitForFunction(() => { const s = document.querySelector('.brand span'); return [...s.childNodes].find(n => n.nodeType === 3)?.textContent === '合成他者の名' && s.querySelector('small').textContent === '合成他者の説明' && document.querySelector('#site-name')?.value === '合成他者の名' && document.querySelector('#site-subtitle')?.value === '合成他者の説明'; }, null, { timeout: 30000 });
  check(await nameBox().inputValue() === '合成他者の名' && await subBox().inputValue() === '合成他者の説明', '他の人の変更は、閲覧中の自動再取得でヘッダー・入力欄に反映される');
@@ -361,7 +360,7 @@ async function siteSection(c) {
  await readBudget(20); await visit(); await enter(); await nameBox().fill('合成自分の名'); const ver0 = svc().RowVersion;
  run("UPDATE ServiceSettings SET Name = '合成直前の名', Description = '合成直前の説明', RowVersion = RowVersion + 1 WHERE Id = 1"); const snap7 = svcText(), fp7 = fp(), k7 = posts.length;
  await commitBtn().click(); await waitStatus('他の画面・操作で更新されています');
- check(posts.length === k7 + 1 && sent(k7).expectedVersion === ver0 && svcText() === snap7 && changedTables(fp7, fp()) === '' && await page.locator('#site-reload').isEnabled() && await nameBox().inputValue() === '合成自分の名' && (await dirty()).includes('サイト設定') && await noticeText() === '' && await page.locator('.edit-bar').count() === 1, '409 siteVersion：下書きを保ち「最新を読み込む」を示し、DB不変・成功表示なし');
+ check(posts.length === k7 + 1 && sent(k7).expectedVersion === ver0 && svcText() === snap7 && changedTables(fp7, fp()) === '' && await page.locator('#site-reload').isEnabled() && await nameBox().inputValue() === '合成自分の名' && (await dirty()).includes('サイト設定') && await noticeText() === '' && (await barShown(page)), '409 siteVersion：下書きを保ち「最新を読み込む」を示し、DB不変・成功表示なし');
  const g7 = editorGets.length; await page.locator('#site-reload').click(); await waitStatus('最新のサイト設定を読み込み');
  check(editorGets.length === g7 + 1 && await page.locator('#site-reload').count() === 0 && await nameBox().inputValue() === '合成自分の名' && await subBox().inputValue() === '合成直前の説明' && await sameHeader('合成自分の名', '合成直前の説明'), '最新を読み込む：触った項目（名前）は下書きのまま、触っていない項目（説明）は最新へ');
  const k7b = posts.length; await commitBtn().click(); await done();
@@ -372,7 +371,7 @@ async function siteSection(c) {
  await readBudget(20); await visit(); await enter(); await nameBox().fill('合成注入用の名'); await subBox().fill('合成注入用の説明');
  const snap8 = svcText(), failCase = async (label, act, fragment, extra) => {
   splan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus(fragment);
-  check(posts.length === k + 1 && (await dirty()).includes('サイト設定') && await commitBtn().isEnabled() && await commitBtn().textContent() === '変更を保存' && svcText() === snap8 && await noticeText() === '' && await page.locator('.edit-bar').count() === 1 && await nameBox().inputValue() === '合成注入用の名' && (!extra || await extra()), `${label}：固定文言を示し、下書きを保ち、成功と表示せず、DB不変`);
+  check(posts.length === k + 1 && (await dirty()).includes('サイト設定') && await commitBtn().isEnabled() && await commitBtn().textContent() === '変更を保存' && svcText() === snap8 && await noticeText() === '' && (await barShown(page)) && await nameBox().inputValue() === '合成注入用の名' && (!extra || await extra()), `${label}：固定文言を示し、下書きを保ち、成功と表示せず、DB不変`);
  };
  await failCase('400（name）', { status: 400, body: { error: 'x', code: 'name' } }, 'サイト名は必須です', async () => await page.locator('[data-site-error=name]').count() === 1);
  await failCase('400（description）', { status: 400, body: { error: 'x', code: 'description' } }, '表示説明は80文字以内です', async () => await page.locator('[data-site-error=description]').count() === 1);
@@ -384,7 +383,7 @@ async function siteSection(c) {
  // 結果不明：500・通信失敗・形式違いの200。確認が済むまで編集を止め、同じoperationId・同じ本文で再送する。
  const unknownCase = async (label, act) => {
   splan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus('保存できたかどうか');
-  check(posts.length === k + 1 && await commitBtn().textContent() === '保存結果を確認する' && (await dirty()).includes('保存結果を確認できていません') && svcText() === snap8 && await noticeText() === '' && await page.locator('.edit-bar').count() === 1 && await nameBox().isDisabled(), `${label}：結果不明として扱い、成功と表示せず、入力を止め、DB不変`);
+  check(posts.length === k + 1 && await commitBtn().textContent() === '保存結果を確認する' && (await dirty()).includes('保存結果を確認できていません') && svcText() === snap8 && await noticeText() === '' && (await barShown(page)) && await nameBox().isDisabled(), `${label}：結果不明として扱い、成功と表示せず、入力を止め、DB不変`);
   return posts[k];
  };
  const u1 = await unknownCase('500', { status: 500, body: { error: 'x' } });
@@ -396,7 +395,7 @@ async function siteSection(c) {
  const u6 = await unknownCase('JSONでない200', { status: 200, body: 'ok' });
  check([u2, u3, u4, u5, u6].every(b => b === u1) && UUID.test(JSON.parse(u1).operationId), '結果不明の再送は毎回同じoperationId・同じ本文');
  // 取消：結果を確認できていない旨を示し、確定値へ戻る
- await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ await page.locator('#cancel-edit').click(); await page.waitForFunction(READY);
  check(svcText() === snap8 && (await page.locator('#admin-site-settings-notice').textContent()).includes('結果は確認できていません') && await sameHeader((await svc()).Name, (await svc()).Description), '結果不明のまま取消すと、その旨を示し、下書きを捨ててヘッダーを確定値へ戻す');
  // 結果不明の本物：サーバーは保存したが応答が届かない→同じoperationIdで再送→二重に保存されない
  await enter(); await nameBox().fill('合成再送の名'); await subBox().fill('合成再送の説明');
@@ -419,11 +418,11 @@ async function siteSection(c) {
  await page.setViewportSize({ width: 1440, height: 900 });
  await readBudget(20); eplan.push({ status: 500, body: { error: 'x' } }); await page.reload(); await page.waitForSelector('#retry-admin-site-settings');
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0 && await page.locator('#retry-admin-site-settings').count() === 1 && await page.locator('#admin-profile-questions').count() === 1 && await page.locator('#admin-site-settings input').count() === 0, '編集用GETが500：サイト設定の区画だけ失敗表示（空の設定とは示さない）。編集の入口は出さず、他の区画は残る');
- await page.locator('#retry-admin-site-settings').click(); await page.waitForSelector('#begin-site');
+ await page.locator('#retry-admin-site-settings').click(); await page.waitForFunction(READY);
  check(await nameBox().inputValue() === name60, '再読み込みで復帰する');
  await readBudget(20); eplan.push({ status: 200, body: { name: 'x', description: '', version: 1, deliveryRetentionDays: 90, extra: 1 } }); await page.reload(); await page.waitForSelector('#admin-site-settings');
  check(await page.locator('#admin-site-settings [role=alert]').count() === 1 && await page.locator('#begin-site').count() === 0, '編集用GETの形式違いの200も失敗表示（受け入れない）');
- await readBudget(20); await page.reload(); await page.waitForSelector('#begin-site');
+ await readBudget(20); await page.reload(); await page.waitForFunction(READY);
  lap('サイト設定：境界値・取得失敗');
 
  // ---- 10 401（保存時）：再ログインを案内し、保存済みとは表示しない ----
@@ -524,12 +523,12 @@ async function retentionSection(c) {
  const waitStatus = f => page.waitForFunction(t => (document.querySelector('#edit-status')?.textContent || '').includes(t) && !document.querySelector('#dirty-label').textContent.includes('保存しています'), f);
  const setv = v => box().evaluate((el, x) => { el.value = x; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
  const confirmText = async () => (await page.locator('#site-retention-confirm').count()) ? page.locator('#site-retention-confirm-text').textContent() : null;
- const saved = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-site-settings-notice'); };
+ const saved = async () => { await page.waitForFunction(READY); await page.waitForSelector('#admin-site-settings-notice'); };
 
  // ---- 1 表示：閲覧でも現在値（行なしは既定90）。固定mockの骨格の後ろに1つの塊として足す ----
  await visit();
  const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), r = sec.querySelector(':scope > #site-retention'), i = r?.querySelector('input'); return { last: sec.lastElementChild === r, type: i?.type, step: i?.step, min: i?.min, value: i?.value, disabled: i?.disabled, name: i?.name, help: r?.querySelector('#site-retention-help')?.textContent ?? '', described: i?.getAttribute('aria-describedby') }; });
- check(shape.last && shape.type === 'number' && shape.step === '1' && shape.min === '-1' && shape.value === '90' && shape.disabled && shape.name === 'DeliveryRetentionDays', '閲覧：送信記録の保持日数の欄（数値・整数・-1以上）が現在値（行なしは既定90）で出て、操作できない');
+ check(shape.last && shape.type === 'number' && shape.step === '1' && shape.min === '-1' && shape.value === '90' && !shape.disabled && shape.name === 'DeliveryRetentionDays', '表示：送信記録の保持日数の欄（数値・整数・-1以上）が現在値（行なしは既定90）で出て、最初から操作できる');
  check(['-1＝無制限', '0＝残さない', '1時間ごとの削除', '業務メールは最大24時間残ります', '既定は90日', '強制送信の理由・重複防止の記録は消えません'].every(t => shape.help.includes(t)) && shape.described === 'site-retention-help', '説明文：-1＝無制限・0＝残さない（1時間ごとの削除・業務メールは最大24時間）・既定90日・強制送信の理由／重複防止の記録は消えない');
  lap('保持日数：表示');
 
@@ -543,7 +542,7 @@ async function retentionSection(c) {
  await setv('120');
  let k = posts.length; await commitBtn().click(); await saved();
  check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description,deliveryRetentionDays' && posts[k].deliveryRetentionDays === 120 && posts[k].expectedVersion === 0 && UUID.test(posts[k].operationId) && days().d === 120, '増やす保存（90→120）は確認なしで送られ、変更した項目として本文に含まれ、DBへ反映（行なしの版は0）');
- check(await confirmText() === null && await box().inputValue() === '120' && await box().isDisabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（120）を示す');
+ check(await confirmText() === null && await box().inputValue() === '120' && await box().isEnabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（120）を示す');
  // 名前だけ変えた保存は、保持日数の項目を送らない（サーバーは現在値を保つ）
  await c.enter(); await page.locator('#site-name').fill('合成保持日数の名'); k = posts.length; await commitBtn().click(); await saved();
  check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description' && days().d === 120, '名前だけの保存は保持日数を送らず、DBの値（120）は変わらない');
@@ -583,7 +582,7 @@ async function retentionSection(c) {
  await setv('7'); // 30→7（減らす）
  const fail = async (label, act, fragment, extra) => {
   splan.push(act); const kk = posts.length; await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok'); await page.locator('#site-retention-confirm-ok').click(); await waitStatus(fragment);
-  check(posts.length === kk + 1 && days().d === 30 && await box().inputValue() === '7' && await page.locator('.edit-bar').count() === 1 && await page.locator('#admin-site-settings-notice').count() === 0 && (!extra || await extra()), `${label}：既存の固定文言を示し、下書き（7）を保ち、成功と表示せず、DB不変`);
+  check(posts.length === kk + 1 && days().d === 30 && await box().inputValue() === '7' && (await barShown(page)) && await page.locator('#admin-site-settings-notice').count() === 0 && (!extra || await extra()), `${label}：既存の固定文言を示し、下書き（7）を保ち、成功と表示せず、DB不変`);
  };
  await fail('400（deliveryRetentionDays）', { status: 400, body: { error: 'x', code: 'deliveryRetentionDays' } }, MSG, async () => await page.locator('[data-site-error=deliveryRetentionDays]').count() === 1);
  await fail('409（siteVersion）', { status: 409, body: { error: 'x', code: 'siteVersion', currentVersion: 99 } }, '他の画面・操作で更新されています', async () => await page.locator('#site-reload').isEnabled());
@@ -593,7 +592,7 @@ async function retentionSection(c) {
  splan.push({ status: 200, body: { name: await page.locator('#site-name').inputValue(), description: '', version: days().v + 1, deliveryRetentionDays: 99, dailyDigestHourJst: 8 } });
  await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok'); await page.locator('#site-retention-confirm-ok').click(); await waitStatus('保存できたかどうか');
  check(days().d === 30 && await commitBtn().textContent() === '保存結果を確認する' && await page.locator('#admin-site-settings-notice').count() === 0, '送った値と違う保持日数の200は結果不明として扱い、成功と表示しない');
- await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ await page.locator('#cancel-edit').click(); await page.waitForFunction(READY);
  check(await box().inputValue() === '30' && posts.every(b => Object.keys(b).every(x => ['operationId', 'expectedVersion', 'name', 'description', 'deliveryRetentionDays'].includes(x))), '取消で確定値（30）へ戻る。送信本文は固定の項目だけ');
  lap('保持日数：エラー表示');
 
@@ -610,7 +609,7 @@ async function retentionSection(c) {
   check(cs.every(x => x >= 4.5) && Math.abs(help - note) < 0.05, `幅${width}・${scheme}：入力・確認文の文字と背景のコントラストが4.5以上で、説明文は既存の補足文と同じ配色（実測 ${cs.map(x => x.toFixed(1)).join('/')}・説明${help.toFixed(1)}・補足${note.toFixed(1)}）`);
  }
  await page.setViewportSize({ width: 1440, height: 900 }); await appearanceReady(page, 'light');
- await page.locator('#cancel-edit').click(); await page.waitForSelector('#begin-site');
+ await page.locator('#cancel-edit').click(); await page.waitForFunction(READY);
  lap('保持日数：幅・明暗');
 }
 
@@ -624,11 +623,11 @@ async function digestSection(c) {
  context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && u.pathname === '/api/ui/site-settings') posts.push(JSON.parse(r.postData())); });
  const row = () => one('SELECT DailyDigestHourJst AS h, RowVersion AS v FROM ServiceSettings WHERE Id = 1');
  const sel = () => page.locator('#site-digest-hour'), commitBtn = () => page.locator('#commit-edit');
- const saved = async () => { await page.waitForSelector('#begin-site'); await page.waitForSelector('#admin-site-settings-notice'); };
+ const saved = async () => { await page.waitForFunction(READY); await page.waitForSelector('#admin-site-settings-notice'); };
 
  await visit();
  const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), d = sec.querySelector(':scope > #site-digest'), s = d?.querySelector('select'); return { before: d?.nextElementSibling?.id, tag: s?.tagName, value: s?.value, disabled: s?.disabled, name: s?.name, options: s?.options.length, help: d?.querySelector('p')?.textContent ?? '' }; });
- check(shape.before === 'site-retention' && shape.tag === 'SELECT' && shape.value === '8' && shape.disabled && shape.name === 'DailyDigestHourJst' && shape.options === 24, '閲覧：日次ダイジェストの送信時刻の欄（0〜23時の選択）が現在値（行なしは既定8）で出て、操作できない');
+ check(shape.before === 'site-retention' && shape.tag === 'SELECT' && shape.value === '8' && !shape.disabled && shape.name === 'DailyDigestHourJst' && shape.options === 24, '表示：日次ダイジェストの送信時刻の欄（0〜23時の選択）が現在値（行なしは既定8）で出て、最初から操作できる');
  check(shape.help.includes('既定は8時'), '説明文：既定は8時');
 
  await c.enter();
@@ -639,7 +638,7 @@ async function digestSection(c) {
  await sel().selectOption('9');
  let k = posts.length; await commitBtn().click(); await saved();
  check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description,dailyDigestHourJst' && posts[k].dailyDigestHourJst === 9 && row()?.h === 9, '9時へ変える保存は項目つきで送られ、DBも9になる');
- check(await sel().inputValue() === '9' && await sel().isDisabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（9）を示す');
+ check(await sel().inputValue() === '9' && await sel().isEnabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（9）を示す');
  // 名前だけ変えた保存は、送信時刻の項目を送らない（サーバーは現在値を保つ）
  await c.enter(); await page.locator('#site-name').fill('合成送信時刻の名'); k = posts.length; await commitBtn().click(); await saved();
  check(posts.length === k + 1 && !('dailyDigestHourJst' in posts[k]) && row()?.h === 9, '名前だけの保存は送信時刻を送らず、DBの値（9）は変わらない');
@@ -761,6 +760,8 @@ const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止�
 const SECTIONS = [['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
+const READY = () => { const b = document.querySelector('.edit-bar'); return !!document.querySelector('#site-name:not([disabled])') && (!b || b.hidden || b.style.display === 'none'); }; // 最初から編集できる。保存・取消は変更があるときだけ出る
+const barShown = (page) => page.evaluate(() => { const b = document.querySelector('.edit-bar'); return !!b && !b.hidden && b.style.display !== 'none'; });
 module.exports = async args => {
  try { await body(args); } catch (e) {
   const { page } = args; const pick = async sel => String(await page.locator(sel).first().evaluate(el => el.textContent).catch(() => '(なし)')).replace(/\s+/g, ' ').slice(0, 300);
