@@ -1,0 +1,36 @@
+# 目的: scripts/ops/first-setup-trial.sh（V8の初回設定の手順）を使い捨てのDockerで通し、メール設定の手前まで確認する。
+# 終了条件: 確認後に本ファイルと scripts/temp/ を削除する（mainへは入れない）。
+# 所有者: 配布の準備を進める（claude/project-thread-2d3qe5）
+name: temp-first-setup-trial
+on:
+  push:
+    branches: [claude/project-thread-2d3qe5]
+    paths: ['.github/workflows/temp-first-setup-trial.yml']
+permissions: { contents: read }
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: start
+        run: bash scripts/ops/first-setup-trial.sh start
+      - name: 二重のstartは何も変えず拒否
+        run: |
+          if bash scripts/ops/first-setup-trial.sh start; then echo '拒否されない'; exit 1; fi
+          docker ps -a --format '{{.Names}}' | grep -c '^sem-trial$' | grep -qx 1
+      - name: ブラウザー
+        run: |
+          mkdir /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i playwright >/dev/null 2>&1 && npx playwright install --with-deps chromium >/dev/null 2>&1
+          cd "$GITHUB_WORKSPACE" && NODE_PATH=/tmp/pw/node_modules node scripts/temp/first-setup-trial-check.cjs
+      - name: status・restart
+        run: |
+          bash scripts/ops/first-setup-trial.sh status
+          bash scripts/ops/first-setup-trial.sh status | grep -q SEM_SETUP_
+          bash scripts/ops/first-setup-trial.sh restart
+          bash scripts/ops/first-setup-trial.sh status
+      - name: down
+        if: always()
+        run: |
+          bash scripts/ops/first-setup-trial.sh down
+          test -z "$(docker ps -aq)"; test -z "$(docker volume ls -q | grep '^sem-trial' || true)"
