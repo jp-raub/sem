@@ -456,8 +456,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   const sec = [...document.querySelectorAll('.event-layout > div > section')].find(s => s.querySelector('h2')?.textContent === 'イベント設問');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth, c.borderBottomWidth, c.borderBottomColor, c.cursor]; };
   const q = s => sec.querySelector(s), box = el => Math.round(el.getBoundingClientRect().width), def = q('.question-definition');
-  return { shape: [...sec.children].filter(c => c.id !== 'question-scope').map(c => c.tagName + '.' + c.className).join('|'), buttons: [...def.querySelectorAll('button')].map(b => b.textContent + ':' + b.className).join(','),
-   style: [sec, q('h2'), q('#add-question'), def, def.querySelector('strong'), def.querySelector('small'), def.querySelector('.actions'), ...[...def.querySelectorAll('button')], q('details'), q('summary')].map(pick), widths: [sec, def].map(box) };
+  return { shape: [...sec.children].filter(c => c.id !== 'question-scope').map(c => c.tagName === 'DETAILS' ? 'DIV.answer-list-section' : c.tagName + '.' + c.className).join('|'), buttons: [...def.querySelectorAll('button')].map(b => b.textContent + ':' + b.className).join(','),
+   style: [sec, q('h2'), q('#add-question'), def, def.querySelector('strong'), def.querySelector('small'), def.querySelector('.actions'), ...[...def.querySelectorAll('button')]].map(pick) /* 回答一覧は折りたたまない製品側の見出しにしたため、固定mockの details・summary は比べない */, widths: [sec, def].map(box) };
  });
  const qModal = p => p.evaluate(() => {
   const pick = s => { const el = document.querySelector(s); if (!el) return null; const c = getComputedStyle(el), r = el.getBoundingClientRect(); return [c.fontFamily, c.fontSize, c.padding, s === '#dialog' ? '' : c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, Math.round(r.width)]; }; // 高さ・ダイアログの余白は説明文の差（製品は連動条件を補足する）で変わるため比較しない
@@ -531,7 +531,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(ansGets() === 2 && auditViews().length === 1, '10分以内の再取得は監査行を増やさない（連打しても1行）');
  // 設問の下書きの再描画（設問区画全体）で、取得済みの一覧と開閉は維持される
  await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
- check(await ans.locator('[data-answer-question]').count() === 4 && await page.locator('#question-section details').evaluate(d => d.open) && (await draftOf()).toggle === '使用停止', '下書きの変更（区画の再描画）で取得済みの一覧と開閉は維持される');
+ check(await ans.locator('[data-answer-question]').count() === 4 && await page.locator('#question-section .answer-list-section').isVisible() && (await draftOf()).toggle === '使用停止', '下書きの変更（区画の再描画）で取得済みの一覧は維持される');
  // 失敗：区画内の失敗表示と再試行だけ。直前の回答は消し、下書きには触れない。
  await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
  const draft2 = await draftOf();
