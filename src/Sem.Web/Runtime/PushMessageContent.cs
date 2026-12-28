@@ -14,7 +14,7 @@ public static class PushMessageContent
     public static byte[] Test() => Build("test", TestTitle, TestBody);
 
     /// <summary>種類別の固定文（T71 PR③b。既存の通知。イベント名・曲名・利用者名・日時・URL・Id は載せない）。未知の種類は null（本文なし）。</summary>
-    public static byte[]? ForKind(string? kind) => kind switch
+    public static byte[]? ForKind(string? kind) => kind?.StartsWith("admin:", StringComparison.Ordinal) == true ? ForAdmin(kind[6..]) : kind switch
     {
         "manual" => Build("manual", "SEM", "お知らせが届いています。"),
         "rollback" => Build("rollback", "SEM", "参加登録の変更のお知らせが届いています。"),
@@ -24,6 +24,19 @@ public static class PushMessageContent
         "admin" => Build("admin", "SEM", "管理者向けのお知らせが届いています。"),
         _ => null
     };
+
+    /// <summary>管理者向けの通知。承認待ちボックスの該当の申請を開くための参照（"deletion/&lt;id&gt;" など。厳密な形だけ）を、本文の "ref" に添える。形が違えば参照なしの固定文（URLは載せない）。</summary>
+    public static byte[] ForAdmin(string? reference)
+    {
+        const string title = "SEM", body = "管理者向けのお知らせが届いています。";
+        if (!AdminApprovalLink.IsRef(reference)) return Build("admin", title, body);
+        using var stream = new MemoryStream();
+        using (var w = new Utf8JsonWriter(stream))
+        {
+            w.WriteStartObject(); w.WriteNumber("v", 1); w.WriteString("kind", "admin"); w.WriteString("title", title); w.WriteString("body", body); w.WriteString("ref", reference); w.WriteEndObject();
+        }
+        return stream.ToArray();
+    }
 
     static byte[] Build(string kind, string title, string body)
     {

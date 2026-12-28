@@ -1693,10 +1693,10 @@ window.SemAdminNotificationView=(()=>{
  return Object.freeze({route,render,reset,editing:()=>!!document.querySelector('#admin-notifications-save:not([disabled])')});
 })();
 
-// 管理者の「承認待ちボックス」（#/admin/approvals）。アカウント削除・履歴の引き継ぎ（復旧）・招待リンクの依頼の確認待ちを、申請の古い順に1か所へ並べる。
+// 管理者の「承認待ちボックス」（#/admin/approvals）。アカウント削除・履歴の引き継ぎ（復旧）・招待リンクの依頼の確認待ちを、申請の古い順に1か所へ並べる。メールボックスと同じく、一覧だけを先に出し、行を押すとモーダルで詳細と承認／否認を出す。
 // 読み取り：GET /api/ui/administration/approvals ・ GET .../approvals/count（メニューの件数）。判断は各業務の既存API（削除・復旧：.../{id}/decision。招待：既存の判断画面）を使い、権限・監査・メール通知の条件はサーバーのまま。
 // 利用者の入力（理由・説明・表示名）はtextContentだけで表示する。処理後は一覧から消える（記録はサーバーの監査履歴）。結果不明のときは成功と表示せず、読み直して確かめる。
-// #/admin/approvals/<deletion|recovery|invitation>/<id> は、その申請へ移動して目立たせる（見つからなければ処理済みの案内）。
+// #/admin/approvals/<deletion|recovery|invitation>/<id> は、その申請のモーダルを直接開く（通知のリンク。見つからなければ処理済みの案内）。閉じると一覧（#/admin/approvals）へ戻す。
 window.SemApprovalsView=(()=>{
  const BASE='#/admin/approvals';
  const DAY=86400000;
@@ -1733,7 +1733,8 @@ window.SemApprovalsView=(()=>{
    return j&&Object.keys(j).join()==='count'&&Number.isInteger(j.count)&&j.count>=0&&j.count<=100000?j.count:null;
   }catch{return null;}
  }
- function reset(){gen++;ctl?.abort();ctl=null;}
+ function dropModal(){const d=document.getElementById('approval-dialog');if(d){if(d.open)d.close();d.remove();}}
+ function reset(){gen++;ctl?.abort();ctl=null;dropModal();}
 
  function render(app,options){
   reset();const g=gen;
@@ -1753,15 +1754,39 @@ window.SemApprovalsView=(()=>{
    if(notice){section.append(el('p',{id:'approval-notice',role:'status',text:notice}));}
    if(items.length===0){section.append(el('p',{id:'approval-empty',role:'status',text:'確認待ちの申請はありません。'}));return;}
    const ul=el('ul',{id:'approval-list'});ul.style.listStyle='none';ul.style.padding='0';
-   for(const q of items)ul.append(card(q));
+   for(const q of items)ul.append(row(q));
    section.append(ul);
-   const hit=want&&ul.querySelector(`[data-kind="${want.kind}"][data-id="${CSS.escape(want.id)}"]`);
-   if(hit){hit.classList.add('approval-target');hit.style.outline='2px solid currentColor';hit.setAttribute('tabindex','-1');hit.scrollIntoView({block:'center'});hit.focus({preventScroll:true});}
+   const hit=want&&items.find(i=>i.kind===want.kind&&i.id===want.id);
+   if(hit&&!deepOpened){deepOpened=true;openModal(hit);}
   }
-  function card(q){
+  let deepOpened=false;
+  // 一覧の1行（メールボックスと同じ。押すとモーダルで詳細）。理由・説明の全文は一覧に出さず、冒頭だけ。
+  function row(q){
+   const first=q.text.replace(/\s+/g,' ').trim();
+   const snippet=first.length>40?first.slice(0,40)+'…':first;
+   const open=el('button',{type:'button',class:'message-title approval-open','data-kind':q.kind,'data-id':q.id,text:q.requesterName+' さん：'+snippet});
+   open.onclick=()=>openModal(q,open);
+   const li=el('li',{class:'approval-row','data-kind':q.kind,'data-id':q.id});
+   li.append(el('article',{class:'inbox-message'},el('span',{class:'badge',text:KINDS[q.kind]}),open,el('small',{text:elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'})));
+   return li;
+  }
+  // モーダル（詳細と承認／否認）。閉じる（×・キャンセル・Esc）では何も保存しない。通知の直接リンクで開いたときは、閉じたあと一覧のURLへ戻す。
+  function closeModal(){const d=document.getElementById('approval-dialog');if(d?.open)d.close();}
+  function openModal(q,origin){
+   dropModal();
+   const d=el('dialog',{id:'approval-dialog','aria-labelledby':'approval-dialog-title'});
+   const title=el('h2',{id:'approval-dialog-title',text:KINDS[q.kind]});
+   const x=el('button',{type:'button','aria-label':'閉じる',text:'×'});x.onclick=closeModal;
+   const form=el('div',{class:'approval-modal'},el('div',{class:'dialog-heading'},title,x),detail(q),el('div',{class:'dialog-footer'},(()=>{const b=el('button',{type:'button',id:'approval-close',text:'閉じる'});b.onclick=closeModal;return b;})()));
+   d.append(form);
+   d.addEventListener('close',()=>{d.remove();if(target(location.hash)){try{history.replaceState(history.state,'',location.pathname+location.search+BASE);}catch{}}if(origin?.isConnected)origin.focus({preventScroll:true});});
+   app.append(d);
+   if(d.showModal)d.showModal();else d.setAttribute('open','');
+  }
+  function detail(q){
    const reason=el('p',{class:'approval-text',text:q.text});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
    const msg=el('p',{role:'alert',class:'approval-message',hidden:''});
-   const li=el('li',{class:'approval-item panel','data-kind':q.kind,'data-id':q.id});
+   const li=el('div',{class:'approval-detail','data-kind':q.kind,'data-id':q.id});
    const title=el('p',{},el('span',{class:'badge',text:KINDS[q.kind]}),document.createTextNode(' '),el('strong',{text:q.requesterName}),document.createTextNode(' さん　'+elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'));
    li.append(title);
    if(q.kind==='recovery'){
@@ -1785,9 +1810,9 @@ window.SemApprovalsView=(()=>{
      if(g!==gen)return;
      if(c.status===401){options.unauthorized?.();return;}
      const j=c.json,good=c.status===200&&j&&j.request&&j.request.id===q.id&&j.request.status===decision&&(decision==='Rejected'?j.invitation===null:!!j.invitation&&typeof j.invitation.id==='string');
-     if(good){notice=decision==='Approved'?'依頼を許可し、招待リンクを発行しました。「招待管理」の発行済み一覧から表示できます。依頼者の受信箱へ結果を通知します。':'依頼を拒否しました。依頼者の受信箱へ結果を通知します。';load();return;}
+     if(good){notice=decision==='Approved'?'依頼を許可し、招待リンクを発行しました。「招待管理」の発行済み一覧から表示できます。依頼者の受信箱へ結果を通知します。':'依頼を拒否しました。依頼者の受信箱へ結果を通知します。';closeModal();load();return;}
      const code=j&&j.code;
-     if(c.status===404||c.status===409&&code==='requestDecided'){notice='この依頼は、ほかの管理者が先に判断したか、見つかりませんでした。最新の状態を表示しています。';load();return;}
+     if(c.status===404||c.status===409&&code==='requestDecided'){notice='この依頼は、ほかの管理者が先に判断したか、見つかりませんでした。最新の状態を表示しています。';closeModal();load();return;}
      sel.disabled=false;note.readOnly=false;go.disabled=false;
      msg.textContent=c.status===409&&code==='requestInvalid'?'この依頼は内容に不備があるため許可できません。拒否はできます。':c.status===409&&code==='requesterInactive'?'依頼者が現在利用できない状態のため許可できません。拒否はできます。':c.status===403?'全体管理者の権限を確認できないため、この操作はできません。':c.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください。':message(c,'判断できませんでした。');
      if(c.status===0||c.status>=500)msg.textContent='処理できたかどうかを確認できませんでした。もう一度「判断を確定」を押すと同じ内容で確認します（処理済みなら二重には発行しません）。';
@@ -1808,7 +1833,7 @@ window.SemApprovalsView=(()=>{
     if(c.status===401){options.unauthorized?.();return;}
     if(c.status===200&&c.json&&c.json.id===q.id&&['Approved','Rejected'].includes(c.json.status)){
      notice=(q.kind==='deletion'?'アカウント削除の申請':'履歴の引き継ぎの申請')+'を'+(decision==='approve'?'承認':'却下')+'しました。';
-     options.changed?.();load();return;
+     options.changed?.();closeModal();load();return;
     }
     msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;reject.disabled=false;ok.disabled=false;ok.onchange();
     if(c.status===404||c.status===409||c.status===0){const b=el('button',{type:'button',class:'compact',text:'最新に更新'});b.onclick=()=>load();msg.after(b);}

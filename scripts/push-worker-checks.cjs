@@ -72,6 +72,15 @@ let closed = false; hs.notificationclick({ notification: { close: () => { closed
 check(closed && opened.length === 1 && opened[0] === '/', 'クリックは通常は / を開く（本文・dataのURLは使わない）');
 hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin', data: { url: 'https://evil.example/' } }, waitUntil: () => {} });
 check(opened.length === 2 && opened[1] === '/#/admin/approvals', '管理者向けの通知のクリックは承認待ちボックスを開く');
+hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin:deletion/b2222222-2222-2222-2222-222222222222' }, waitUntil: () => {} });
+check(opened[2] === '/#/admin/approvals/deletion/b2222222-2222-2222-2222-222222222222', 'refつきの管理者向けの通知のクリックは、その申請のモーダルを開く');
+hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin:https://evil.example/' }, waitUntil: () => {} });
+hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin:invitation/../x' }, waitUntil: () => {} });
+check(opened[3] === '/#/admin/approvals' && opened[4] === '/#/admin/approvals', '形の違うrefは無視して承認待ちボックスの一覧を開く（URLは作らない）');
+r = run(ok({ kind: 'admin', title: 'SEM', body: '管理者向けのお知らせが届いています。', ref: 'recovery/a1111111-1111-1111-1111-111111111111' }));
+check(r.shown.length === 1 && r.shown[0].o.tag === 'sem-push-admin:recovery/a1111111-1111-1111-1111-111111111111', '正しい形のrefは通知のtagへ載せる');
+r = run(ok({ kind: 'admin', title: 'SEM', body: '管理者向けのお知らせが届いています。', ref: 'https://evil.example/' }));
+check(r.shown.length === 1 && r.shown[0].o.tag === 'sem-push-admin', '形の違うrefは捨てる');
 r = run(ok({ kind: 'admin', title: 'SEM', body: '管理者向けのお知らせが届いています。' }));
 check(r.shown.length === 1 && r.shown[0].o.tag === 'sem-push-admin' && Object.keys(r.shown[0].o).sort().join() === 'body,tag', '管理者向けの通知は専用のtagで表示（引数は body と tag だけ）');
 console.log(`Push Service Worker の判定 ${count}検査: ${process.exitCode ? '失敗あり' : '成功'}`);
