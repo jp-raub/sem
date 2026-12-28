@@ -352,6 +352,10 @@ async function body({ page, context, reference, base, check, database, errors, r
    // 編集中でなければ、ウィンドウへ戻ると（0.5秒後に）最新の詳細を取り直す（申し込みタブの最新化は残す）
    const f0 = detailGets; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await waitDetail(f0);
    check(detailGets > f0, 'イベント詳細は、ウィンドウへ戻ると最新を取り直す');
+   // 通知タブなど、申し込み・受付・当日進行以外のタブでは更新しない（2026-12-28 実機検証V22）
+   const nt = page.locator('[data-ops-tab="my-notifications"]');
+   if (await nt.count()) { await nt.click(); await sleep(300); const n0 = detailGets; await resume(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500);
+     check(detailGets === n0, '通知タブでは、戻っても詳細を取り直さない'); await page.locator('[data-event-tab="main"]').click(); await sleep(300); }
    asNormal(); }
  // 画面離脱（pagehide）：画面と状態を捨て、取得を止める。
  await cell((await slotMap(e1.E)).m['A/Gt']).click();

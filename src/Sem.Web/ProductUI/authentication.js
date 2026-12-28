@@ -412,7 +412,8 @@
  let autoAt=0,autoMiss=false,autoMisses=0;
  function autoSettle(){if(autoMiss)autoMisses++;else autoMisses=0;autoMiss=false;const old=$('#refresh-stale');if(autoMisses<3){old?.remove();return;}if(old||!person)return;const p=document.createElement('p');p.id='refresh-stale';p.className='notice';p.setAttribute('role','status');p.textContent='最新の情報を取得できていません。通信状態を確認してください。表示は最後に取得できた内容で、入力中の内容は残しています。';app.prepend(p);}
  // 画面の自動再描画（一定間隔・表示へ戻ったとき・ウィンドウのフォーカス）は、イベント詳細（申し込み・タイムテーブルの最新化に必要）だけで行う。ほかの画面は、入力中の内容や開いた枠を壊さないよう、操作したときだけ更新する（2026-12-28 実機検証V22の指摘）。
- function eventRoute(){return /^#\/events\/[^/?]+/.test(location.hash);}
+ // イベント詳細のうち、他の人の操作がすぐ見えないと困る面だけ：イベント（申し込み・タイムテーブル）、参加者（受付）、当日進行。通知・監査・バックアップなどのタブでは更新しない。
+ function eventRoute(){if(!/^#\/events\/[^/?]+/.test(location.hash))return false;const t=document.querySelector('[data-event-tab][aria-selected="true"],[data-ops-tab][aria-selected="true"]');return !t||['main','roster','progress','progress-admin'].includes(t.dataset.eventTab||t.dataset.opsTab);}
  let pointerAt=0,pointerOn=false;for(const [t,on] of [['pointerdown',true],['pointerup',false],['pointercancel',false]])document.addEventListener(t,()=>{pointerOn=on;pointerAt=Date.now();},true);
  function autoTick(resumed){if(!person||pending||document.hidden||pointerOn||window.SemApprovalsView.route(location.hash)||window.SemAccountView.active()||window.SemAdminUsers.holding()||window.SemEventPresetView.editing()||window.SemEventView.editing())return;if(!resumed&&Date.now()-autoAt<5000)return;if(dialog.open){if(dialog.dataset.profileId)openProfile(dialog.dataset.profileId,true);return;}if(eventRoute()&&!document.activeElement?.closest('.roster-table button,.profile-qr,.invitation-link-panel')){autoAt=Date.now();refresh(true,true);}}
  setInterval(()=>autoTick(false),7500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoTick(true);});
