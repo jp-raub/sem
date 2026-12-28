@@ -57,12 +57,12 @@
  let dirtyKind = false, dirtyCommon = false;
  let uncertain = null; // 結果不明の操作 {scope, action, path, body}：同じ本文で再送する
  let conflict = null; // 'kind'|'common'：版の競合（上書きしない）
- let notice = null, askState = null;
+ let notice = null, askState = null, lastField = 'body';
 
  const route = hash => ROUTE.test(hash);
  function reset() {
   generation++; listCtl?.abort(); kindCtl?.abort(); opCtl?.abort(); listCtl = kindCtl = opCtl = null; busy = false; shown = false; root = null; ctxRef = null;
-  L = null; listFailed = false; D = null; detail = 'none'; selected = null; dirtyKind = false; dirtyCommon = false; uncertain = null; conflict = null; notice = null; askState = null;
+  L = null; listFailed = false; D = null; detail = 'none'; selected = null; dirtyKind = false; dirtyCommon = false; uncertain = null; conflict = null; notice = null; askState = null; lastField = 'body';
  }
 
  // ---- DOM補助（動的な文字列は textContent だけで入れる） ----
@@ -169,7 +169,7 @@
   for (const id of ['#mt-subject', '#mt-body']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
   for (const id of ['#mt-common-name', '#mt-common-signature']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
   const set = (id, off) => { const e = q(id); if (e) e.disabled = off; };
-  set('#mt-save', kindLocked); set('#mt-reset', kindLocked || !D?.customized); set('#mt-load-default', busy || !!uncertain || !!askState);
+  set('#mt-close', busy || !!askState); set('#mt-save', kindLocked); set('#mt-reset', kindLocked || !D?.customized); set('#mt-load-default', busy || !!uncertain || !!askState);
   set('#mt-common-save', commonLocked); set('#mt-common-reset', commonLocked || !L || (L.common.serviceName === 'SEM' && L.common.signature === ''));
   set('#mt-reload', busy || !!askState);
   for (const b of root.querySelectorAll('#mt-list button[data-kind]')) b.disabled = busy || !!askState;
@@ -250,8 +250,8 @@
  async function loadKind(kindId, focusAfter) {
   const g = generation, c = new AbortController();
   kindCtl?.abort(); kindCtl = c;
-  selected = kindId; D = null; detail = 'loading'; dirtyKind = false; conflict = conflict === 'kind' ? null : conflict;
-  paintList(); paintEditor();
+  selected = kindId; D = null; detail = 'loading'; dirtyKind = false; conflict = conflict === 'kind' ? null : conflict; lastField = 'body';
+  openEditor(); paintList(); paintEditor();
   try {
    const r = await call(API + '/' + encodeURIComponent(kindId), undefined, c.signal);
    if (g !== generation) return false;
@@ -270,6 +270,160 @@
   } finally { if (kindCtl === c) kindCtl = null; }
  }
 
+ // ---- 編集のモーダル（種類を選ぶと開く。状態の表示と再送ボタンは、開いている間だけこの中へ移す） ----
+ function openEditor() {
+  const dlg = q('#mt-editor-dialog');
+  if (!dlg) return;
+  dlg.querySelector('#mt-dialog-top').after(q('#mt-status-wrap'));
+  if (!dlg.open) dlg.showModal();
+ }
+ function requestClose() {
+  if (busy || askState) return;
+  if (dirtyKind || uncertain) ask('編集中の内容' + (uncertain ? '（結果が確認できていない操作を含みます）' : '') + 'を破棄して、閉じますか？', '破棄して閉じる', () => { uncertain = uncertain?.scope === 'kind' ? null : uncertain; closeEditor(); }, () => q('#mt-close'));
+  else closeEditor();
+ }
+ function closeEditor() {
+  const kindId = selected, dlg = q('#mt-editor-dialog');
+  kindCtl?.abort(); kindCtl = null;
+  selected = null; D = null; detail = 'none'; dirtyKind = false; if (conflict === 'kind') conflict = null; setFieldError('kind', []);
+  const wrap = q('#mt-status-wrap');
+  if (dlg) { if (dlg.open) dlg.close(); q('#mt-list-lead')?.before(wrap); }
+  paintEditor(); paintList();
+  if (kindId) q('#mt-list button[data-kind="' + kindId + '"]')?.focus();
+ }
+ const TOKEN = /\{\{([a-z][a-z0-9_]{0,31})\}\}/g;
+ // ---- 項目つきの入力欄（保存する文字列は {{名前}} のまま。画面では、既知の項目を意味（項目名）のチップで見せる） ----
+ // 文字列と DOM の変換：value は {{名前}} を含む普通の文字列。チップは削除・移動が1文字単位ではなく1個単位。
+ let chipSheet = false;
+ function ensureChipStyle() {
+  if (chipSheet) return; chipSheet = true;
+  try {
+   const sheet = new CSSStyleSheet();
+   sheet.replaceSync('.mt-tok{display:inline-block;padding:0 .45em;margin:0 .1em;border-radius:.7em;background:rgba(80,120,200,.18);border:1px solid rgba(80,120,200,.5);white-space:nowrap;cursor:grab;user-select:all}.mt-rich:focus{outline:2px solid rgba(80,120,200,.7);outline-offset:1px}');
+   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch { /* 古いブラウザーではチップの装飾なしで表示する */ }
+ }
+ const chipOf = name => {
+  const it = D?.items.find(i => i.name === name);
+  if (!it) return null;
+  const c = document.createElement('span');
+  c.className = 'mt-tok'; c.contentEditable = 'false'; c.dataset.name = name; c.title = '{{' + name + '}}'; c.textContent = it.label;
+  return c;
+ };
+ function toValue(root) {
+  let out = '';
+  const walk = (n, atEnd) => {
+   for (let i = 0; i < n.childNodes.length; i++) {
+    const c = n.childNodes[i];
+    if (c.nodeType === 3) out += c.data;
+    else if (c.nodeType === 1) {
+     if (c.classList.contains('mt-tok')) out += '{{' + c.dataset.name + '}}';
+     else if (c.tagName === 'BR') { if (!(n !== root && n.childNodes.length === 1)) out += '\n'; }
+     else { const prev = n.childNodes[i - 1]; if ((c.tagName === 'DIV' || c.tagName === 'P') && i > 0 && !(prev?.nodeType === 3 && prev.data.endsWith('\n'))) out += '\n'; walk(c); }
+    }
+   }
+  };
+  walk(root);
+  return out.replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ');
+ }
+ function fromValue(root, value) {
+  const nodes = [];
+  let last = 0;
+  for (const m of value.matchAll(TOKEN)) {
+   const chip = chipOf(m[1]);
+   if (!chip) continue;
+   if (m.index > last) nodes.push(document.createTextNode(value.slice(last, m.index)));
+   nodes.push(chip); last = m.index + m[0].length;
+  }
+  if (last < value.length) nodes.push(document.createTextNode(value.slice(last)));
+  root.replaceChildren(...nodes);
+  guardChips(root);
+ }
+ // チップの前後に、カーソルを置ける（見えない）文字の場所を必ず作る。保存する文字列には入らない（toValue が取り除く）。
+ const ZW = '\u200b';
+ function guardChips(root) {
+  for (const c of root.querySelectorAll('.mt-tok')) {
+   if (!c.nextSibling || c.nextSibling.nodeType !== 3) c.after(document.createTextNode(ZW));
+   if (!c.previousSibling || c.previousSibling.nodeType !== 3) c.before(document.createTextNode(ZW));
+  }
+ }
+ // チップを入れた直後のカーソルを、チップの後ろの文字の場所へ置く（チップの中や端に取り残さない）。
+ function caretAfterChip(root) {
+  guardChips(root);
+  const sel = getSelection();
+  if (!sel.rangeCount) return;
+  let n = sel.anchorNode, o = sel.anchorOffset, prev = null;
+  if (n === root) prev = root.childNodes[o - 1] ?? null;
+  else if (n?.nodeType === 3 && o === 0) prev = n.previousSibling;
+  else if (n?.parentElement?.closest?.('.mt-tok')) prev = n.parentElement.closest('.mt-tok');
+  if (!prev?.classList?.contains('mt-tok')) return;
+  const t = prev.nextSibling;
+  if (t?.nodeType === 3) { const r = document.createRange(); r.setStart(t, t.data.startsWith(ZW) ? 1 : 0); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); }
+ }
+ function richField(id, multiline, labelledby, describedby) {
+  ensureChipStyle();
+  const f = el('div', { id, class: 'mt-rich', role: 'textbox', 'aria-multiline': String(multiline), 'aria-labelledby': labelledby, 'aria-describedby': describedby, contenteditable: 'true', spellcheck: 'false', tabindex: '0', 'data-multiline': String(multiline) });
+  Object.assign(f.style, { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', border: '1px solid rgba(128,128,128,.6)', borderRadius: '6px', padding: '8px', minHeight: multiline ? '14em' : '2.4em', maxHeight: multiline ? '40vh' : '8em', overflow: 'auto', boxSizing: 'border-box', width: '100%', background: 'var(--paper)', font: 'inherit', cursor: 'text' });
+  let saved = null, ro = false;
+  Object.defineProperty(f, 'value', { get: () => toValue(f), set: v => fromValue(f, String(v)), configurable: true });
+  Object.defineProperty(f, 'readOnly', { get: () => ro, set: v => { ro = !!v; f.contentEditable = ro ? 'false' : 'true'; if (ro) f.setAttribute('aria-readonly', 'true'); else f.removeAttribute('aria-readonly'); }, configurable: true });
+  f.addEventListener('blur', () => { const sel = getSelection(); if (sel.rangeCount && f.contains(sel.anchorNode)) saved = sel.getRangeAt(0).cloneRange(); });
+  const restore = () => {
+   f.focus();
+   const sel = getSelection();
+   if (saved && f.contains(saved.startContainer)) { sel.removeAllRanges(); sel.addRange(saved); }
+   else if (!sel.rangeCount || !f.contains(sel.anchorNode)) { const r = document.createRange(); r.selectNodeContents(f); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); }
+  };
+  // 文字列を、いまのカーソル位置へ入れる（{{既知の名前}} はチップに。元に戻す（Ctrl+Z）の履歴を保つため execCommand を使う）
+  const put = text => {
+   const t = (multiline ? text : text.replace(/\s*[\r\n]+\s*/g, ' ')).replace(/\r\n?/g, '\n');
+   let last = 0;
+   const plain = x => { if (x) document.execCommand('insertText', false, x); };
+   for (const m of t.matchAll(TOKEN)) {
+    const chip = chipOf(m[1]);
+    if (!chip) continue;
+    plain(t.slice(last, m.index));
+    document.execCommand('insertHTML', false, chip.outerHTML); caretAfterChip(f); last = m.index + m[0].length;
+   }
+   plain(t.slice(last));
+   caretAfterChip(f);
+  };
+  f.insertAtCaret = text => { if (ro) return; restore(); put(text); };
+  // チップの直後で Backspace：見えない文字ではなく、チップそのものを消す（1回で消える）。
+  f.addEventListener('beforeinput', e => {
+   if (e.inputType !== 'deleteContentBackward') return;
+   const sel = getSelection();
+   if (!sel.isCollapsed || sel.anchorNode?.nodeType !== 3) return;
+   const n = sel.anchorNode, chip = n.previousSibling;
+   if (chip?.classList?.contains('mt-tok') && n.data.slice(0, sel.anchorOffset).replace(/\u200b/g, '') === '') { e.preventDefault(); chip.remove(); guardChips(f); f.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  f.addEventListener('beforeinput', e => { if (!multiline && (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak')) e.preventDefault(); });
+  f.addEventListener('paste', e => { e.preventDefault(); if (ro) return; put(e.clipboardData?.getData('text/plain') ?? ''); });
+  f.addEventListener('dragover', e => { if (!ro && e.dataTransfer?.types.includes('application/x-sem-token')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  f.addEventListener('drop', e => {
+   const token = e.dataTransfer?.getData('application/x-sem-token');
+   if (!token) return;
+   e.preventDefault(); if (ro) return;
+   const pos = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+   const r = pos ? (() => { const x = document.createRange(); x.setStart(pos.offsetNode, pos.offset); x.collapse(true); return x; })() : document.caretRangeFromPoint?.(e.clientX, e.clientY);
+   f.focus();
+   if (r && f.contains(r.startContainer)) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+   put(token);
+  });
+  return f;
+ }
+ // クリックで、最後に触った入力欄のカーソル位置へ差し込む（同時にコピーもする）。ドラッグは入力欄へ落とせばその位置に入る。
+ function insertToken(item) {
+  if (busy || uncertain || askState || !D) return;
+  const token = '{{' + item.name + '}}';
+  const toSubject = lastField === 'subject' && item.subjectOk;
+  const field = q(toSubject ? '#mt-subject' : '#mt-body');
+  if (!field) return;
+  field.insertAtCaret(token);
+  try { navigator.clipboard?.writeText(token).catch(() => {}); } catch { /* コピーできなくても差し込みは済んでいる */ }
+  setNotice('info', '「' + item.label + '」を' + (toSubject ? '件名' : '本文') + 'に差し込みました（クリップボードにもコピーしています）。' + (lastField === 'subject' && !toSubject ? 'この項目は件名では使えないため、本文に入れました。' : ''));
+ }
+
  // ---- 編集欄（種類を開いた・保存した・読み直したときだけ作り直す） ----
  const count = (id, value, max) => { const e = q(id); if (e) { e.textContent = value.length + ' / ' + max + '字'; e.dataset.over = String(value.length > max); } };
  function paintEditor() {
@@ -282,25 +436,35 @@
    box.append(el('p', { class: 'error', role: 'alert', text: '文面を表示できません。' }), el('p', {}, el('button', { id: 'mt-editor-retry', type: 'button', class: 'compact', text: 'もう一度読み込む', onclick: () => { if (!busy && selected) loadKind(selected, true); } })));
    paintLocks(); return;
   }
-  const subject = el('input', { id: 'mt-subject', name: 'Subject', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-url-note mt-field-error mt-subject-count' });
-  const body = el('textarea', { id: 'mt-body', name: 'Body', rows: 12, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-url-note mt-field-error mt-body-count' });
+  const subject = richField('mt-subject', false, 'mt-subject-cap', 'mt-url-note mt-field-error mt-subject-count');
+  const body = richField('mt-body', true, 'mt-body-cap', 'mt-url-note mt-field-error mt-body-count');
   subject.value = D.subject; body.value = D.body;
   const edited = () => { dirtyKind = true; setFieldError('kind', []); count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body); paintLocks(); };
   subject.addEventListener('input', edited); body.addEventListener('input', edited);
-  const ph = D.items.map(i => el('li', { 'data-placeholder': i.name },
-   (() => { const c = el('code', { text: '{{' + i.name + '}}' }); c.style.overflowWrap = 'anywhere'; return c; })(), ' ' + i.label + ' ',
-   el('span', { class: 'badge' + (i.required ? '' : ' view'), text: i.required ? '必須' : '任意' }), ' ',
-   el('span', { class: 'tiny muted', text: (i.subjectOk ? '件名・本文で使えます' : '本文だけで使えます') + (i.block ? '（複数行になることがあります）' : '') })));
-  box.append(
+  subject.addEventListener('focus', () => { lastField = 'subject'; }); body.addEventListener('focus', () => { lastField = 'body'; });
+  const ph = D.items.map(i => {
+   const token = '{{' + i.name + '}}';
+   const chip = el('button', { type: 'button', class: 'compact mt-chip', draggable: 'true', title: token, 'data-token': token, text: i.label,
+    onclick: () => insertToken(i),
+    ondragstart: ev => { ev.dataTransfer.setData('application/x-sem-token', token); ev.dataTransfer.setData('text/plain', token); ev.dataTransfer.effectAllowed = 'copy'; } });
+   chip.style.overflowWrap = 'anywhere'; chip.style.cursor = 'grab'; chip.style.textAlign = 'left';
+   return el('li', { 'data-placeholder': i.name }, chip, ' ',
+    el('span', { class: 'badge' + (i.required ? '' : ' view'), text: i.required ? '必須' : '任意' }), ' ',
+    el('span', { class: 'tiny muted', text: (i.subjectOk ? '件名・本文で使えます' : '本文だけで使えます') + (i.block ? '（複数行になることがあります）' : '') }));
+  });
+  box.append(...[
    el('h3', { id: 'mt-editor-heading', tabindex: '-1', text: '「' + D.label + '」の文面' }),
    el('p', {}, el('span', { class: 'badge' + (D.customized ? '' : ' view'), id: 'mt-kind-state', text: D.customized ? '編集済み' : '既定の文面' }), ' ',
     el('span', { class: 'tiny muted', id: 'mt-kind-updated', text: D.updatedAt === null ? '' : '最終更新：' + when(D.updatedAt) })),
    !D.valid && el('div', { class: 'notice', id: 'mt-invalid', role: 'status' }, el('p', { text: '保存済みの文面は今の仕様では使えないため、実際には既定の文面で送っています。直して保存するか、「既定に戻す」を押してください。' })),
    el('p', { class: 'tiny', id: 'mt-url-note', text: URL_WHY }),
+   el('h3', { text: '差し込める項目' }),
+   el('p', { class: 'tiny muted', text: '項目を入力欄へドラッグして落とすか、クリックしてカーソルの位置へ差し込みます（クリックするとコピーもします）。差し込んだ項目は入力欄の中でも意味（項目名）のまま表示され、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
+   el('ul', { id: 'mt-placeholders' }, ph),
    el('form', { id: 'mt-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startSave(); } },
-    el('label', { for: 'mt-subject' }, el('span', { class: 'compact-caption' }, '件名', el('span', { class: 'field-status required', text: '必須' })), subject),
+    el('div', {}, el('span', { class: 'compact-caption', id: 'mt-subject-cap' }, '件名', el('span', { class: 'field-status required', text: '必須' })), subject),
     el('p', { class: 'tiny muted', id: 'mt-subject-count', 'aria-live': 'off' }),
-    el('label', { for: 'mt-body' }, el('span', { class: 'compact-caption' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
+    el('div', {}, el('span', { class: 'compact-caption', id: 'mt-body-cap' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
     el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }),
     el('div', { class: 'error', id: 'mt-field-error', role: 'alert', hidden: true }),
     el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' + (D.requiresReauth ? '「{{valid_for}}」は、リンクの実際の有効期間に置き換わります。' : '') }),
@@ -313,12 +477,9 @@
     el('p', { class: 'tiny muted', id: 'mt-dirty', role: 'status' }),
     conflict === 'kind' && conflictBox('kind'),
     el('p', { class: 'tiny muted', text: '保存するとプレビューなしで反映されます。保存の前に、使えるプレースホルダ（下の一覧）と上のURLの注意を確かめてください。保存した文面は、以後に送るメールから使われます（送信済みのメールは変わりません）。' })),
-   el('h3', { text: '使えるプレースホルダ' }),
-   el('p', { class: 'tiny muted', text: '文面の中に {{名前}} の形で書くと、送るときに実際の内容へ置き換わります。「必須」はどちらか（件名か本文）に必ず入れてください。' }),
-   el('ul', { id: 'mt-placeholders' }, ph),
-   el('div', { id: 'mt-default' }, el('h3', { text: '既定の文面' }),
-    el('p', { class: 'tiny muted', text: '件名' }), wrapped(el('pre', { id: 'mt-default-subject', text: D.defaultSubject })),
-    el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody }))));
+   el('h3', { text: '既定の文面' }),
+   el('p', { class: 'tiny muted', id: 'mt-default', text: '件名' }), wrapped(el('pre', { id: 'mt-default-subject', text: D.defaultSubject })),
+   el('p', { class: 'tiny muted', text: '本文' }), wrapped(el('pre', { id: 'mt-default-body', text: D.defaultBody }))].filter(Boolean));
   count('#mt-subject-count', subject.value, D.limits.subject); count('#mt-body-count', body.value, D.limits.body);
   paintLocks();
  }
@@ -484,14 +645,17 @@
   name.addEventListener('input', edited); signature.addEventListener('input', edited);
   root = el('div', { class: 'preview-page', id: 'mail-templates', 'data-busy': 'false' },
    ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / 通知内容の設定'),
-   el('section', { class: 'panel' },
+   el('section', { class: 'panel', id: 'mt-heading-panel' },
     el(ctxRef.frame ? 'h2' : 'h1', { id: 'mt-heading', text: '通知内容の設定' }),
     el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
-    el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' }),
+    el('div', { id: 'mt-status-wrap' }, el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' })),
+    el('p', { class: 'tiny', id: 'mt-list-lead', text: '編集できる文面の一覧です。種類の「編集」を押すと、編集画面が開きます。' }),
+    el('div', { id: 'mt-list', 'data-state': 'loading' }),
+    el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } })),
     el('dialog', { id: 'mt-confirm', class: 'mt-confirm-dialog', hidden: true, style: 'background:var(--paper)', oncancel: e => { e.preventDefault(); closeAsk(true); } })),
-   el('section', { class: 'panel' }, el('h2', { text: '編集できる文面の一覧' }), el('div', { id: 'mt-list', 'data-state': 'loading' }),
-    el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } }))),
-   el('section', { class: 'panel', id: 'mt-editor-panel' }, el('h2', { text: '文面の編集' }), el('div', { id: 'mt-editor', 'data-state': 'none' })),
+   el('dialog', { id: 'mt-editor-dialog', 'aria-labelledby': 'mt-editor-heading', oncancel: e => { e.preventDefault(); requestClose(); } },
+    el('div', { id: 'mt-dialog-top' }, el('button', { id: 'mt-close', type: 'button', class: 'compact', text: '閉じる', onclick: requestClose })),
+    el('div', { id: 'mt-editor', 'data-state': 'none' })),
    el('section', { class: 'panel', id: 'mt-common-panel' }, el('h2', { text: '共通項目（サービス名・署名）' }),
     el('div', { id: 'mt-common-panel-body' },
      el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}}、署名は {{signature}} に入ります。すべてのメールに反映されます。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません）です。{{ }} とURLは使えません。' }),
@@ -504,6 +668,8 @@
        el('button', { id: 'mt-common-save', type: 'submit', class: 'primary', text: '共通項目を保存する' }),
        el('button', { id: 'mt-common-reset', type: 'button', class: 'danger', text: '初期値に戻す', onclick: startCommonReset })),
       el('p', { class: 'tiny muted', id: 'mt-common-dirty', role: 'status' })))));
+  const dlg = root.querySelector('#mt-editor-dialog');
+  Object.assign(dlg.style, { background: 'var(--paper)', color: 'inherit', width: 'min(960px, 96vw)', maxHeight: '92vh', overflow: 'auto', boxSizing: 'border-box', padding: '16px' });
   app.replaceChildren(root);
   paintList(); paintEditor(); countCommon(); paintLocks();
  }

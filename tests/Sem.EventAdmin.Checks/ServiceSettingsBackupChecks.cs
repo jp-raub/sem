@@ -23,6 +23,7 @@ static class ServiceSettingsBackupChecks
     {
         await RunPipelineAsync();
         await RunEndpointAsync();
+        await RunRestoreEndpointAsync();
         RunTrigger();
         RunRegistration();
     }
@@ -155,7 +156,7 @@ static class ServiceSettingsBackupChecks
             var r2 = await adminClient.Get(Route); var j = r2.Json();
             var items = j.GetProperty("items").EnumerateArray().ToArray();
             Check(r2.Code == 200 && j.GetProperty("state").GetString() == "ready" && j.GetProperty("retentionDays").GetInt32() == 7 && items.Length == 3 && !j.GetProperty("truncated").GetBoolean(), "全体管理者は一覧を読める（3件・7日）：" + r2.Body);
-            Check(items.All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(new[] { "at", "bytes", "verified" })) && items[0].GetProperty("verified").GetBoolean() == false && items[1].GetProperty("bytes").GetInt64() == 5678 && items[2].GetProperty("bytes").GetInt64() == 1234
+            Check(items.All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(new[] { "at", "bytes", "id", "verified" })) && items[0].GetProperty("verified").GetBoolean() == false && items[1].GetProperty("bytes").GetInt64() == 5678 && items[2].GetProperty("bytes").GetInt64() == 1234
                 && items[0].GetProperty("at").GetInt64() > items[1].GetProperty("at").GetInt64() && items[1].GetProperty("at").GetInt64() > items[2].GetProperty("at").GetInt64(), "新しい順・未検証は verified=false・サイズは検証済みだけ");
             Check(!r2.Body.Contains("settings-") && !r2.Body.Contains(root) && !r2.Body.Contains("SENTINEL-SSB") && !r2.Body.Contains("auto-") && !r2.Body.Contains("verified.json"), "名前・パス・印の中身を返さない（日次は含まない）");
             Check((await h.NewClient().Get(Route)).Code == 401, "未認証は401");
@@ -166,6 +167,69 @@ static class ServiceSettingsBackupChecks
             Check(before == string.Join("|", Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)), "保存先を変更しない");
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+    }
+
+
+    // 復元API：試算（preview）と実行（restore）。実HTTP経路・合成DB。保管は書き出し部品で実際に作る。
+    static async Task RunRestoreEndpointAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sem-settings-restore-api-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            await using var h = await Harness.StartAsync(services: s =>
+            {
+                s.AddSingleton(new BackupSettings(root));
+                s.AddSingleton(sp =>
+                {
+                    using var scope = sp.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.GetDbConnection().DataSource;
+                    return new ProductSettings(db, Path.Combine(Path.GetDirectoryName(db)!, "startup"), new AuthenticationSettings("https://localhost:5001", Path.Combine(Path.GetDirectoryName(db)!, "keys")));
+                });
+            });
+            var product = new ProductSettings(h.DbPath, Path.Combine(h.Dir, "startup"), new AuthenticationSettings(h.Origin, Path.Combine(h.Dir, "keys")));
+            var admin = await RoleChecks.Admin(h, "ssr-admin"); var general = await h.SeedUser("ssr-general"); var manager = await h.SeedUser("ssr-manager");
+            var (ac, _) = await h.Login(admin); var (gc, _) = await h.Login(general); var (mc, _) = await h.Login(manager);
+            await h.Db(async d => { d.Set<ServiceSettings>().Add(new ServiceSettings { Id = 1, Name = "戻り先の名前", RowVersion = 1 }); await d.SaveChangesAsync(); });
+            var snap = await new ServiceSettingsBackupWriter(product, new BackupSettings(root), TimeProvider.System, 1024 * 1024).RunAsync();
+            Check(snap.Stage == "ok" && snap.Name is not null, "（前提）戻り先の保管を作る");
+            var id = snap.Name![^32..];
+            await h.Db(async d => { await d.Set<ServiceSettings>().Where(x => x.Id == 1).ExecuteUpdateAsync(u => u.SetProperty(x => x.Name, "あとで変えた名前")); });
+            var P = Route + "/" + id + "/preview"; var R = Route + "/restore";
+            var list = (await ac.Get(Route)).Json().GetProperty("items").EnumerateArray().First();
+            Check(list.GetProperty("id").GetString() == id, "一覧は戻す対象の識別子（32桁）を返す");
+
+            Check((await h.NewClient().Get(P)).Code == 401 && (await gc.Get(P)).Code == 403 && (await mc.Get(P)).Code == 403, "試算：未認証401・一般/担当管理者403");
+            Check((await ac.Get(Route + "/" + new string('f', 32) + "/preview")).Code == 404 && (await ac.Get(Route + "/not-an-id/preview")).Code is 404 or 400, "試算：無い／不正な識別子は404（400）");
+            var pv = await ac.Get(P); var pj = pv.Json();
+            Check(pv.Code == 200 && pj.GetProperty("total").GetInt32() >= 1 && pj.GetProperty("tables").EnumerateArray().Any(t => t.GetProperty("changed").GetInt32() > 0) && pj.GetProperty("notRestored").GetString()!.Contains("SMTP"), "試算：変更件数と戻さないものを返す：" + pv.Body);
+            Check(!pv.Body.Contains("戻り先の名前") && !pv.Body.Contains("あとで変えた名前") && !pv.Body.Contains(root), "試算は値・パスを返さない");
+            Check(Scalar(h.DbPath, "SELECT \"Name\" FROM \"ServiceSettings\"") == "あとで変えた名前" && Dirs(root).Length == 1, "試算は何も変えず、保管も増やさない");
+
+            var ok = new Dictionary<string, object?> { ["id"] = id, ["confirm"] = true };
+            Check((await h.NewClient().Post(R, ok)).Code == 401 && (await gc.Post(R, ok)).Code == 403 && (await mc.Post(R, ok)).Code == 403, "実行：未認証401・一般/担当管理者403");
+            Check((await ac.Post(R, new Dictionary<string, object?> { ["id"] = id })).Code == 400 && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = false })).Code == 400
+                && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = true, ["x"] = 1 })).Code == 400, "実行：確認なし・不要な項目は400");
+            Check((await ac.Post(R, new Dictionary<string, object?> { ["id"] = new string('f', 32), ["confirm"] = true })).Code == 404, "実行：無い識別子は404");
+            Check(Scalar(h.DbPath, "SELECT \"Name\" FROM \"ServiceSettings\"") == "あとで変えた名前", "拒否された実行は何も変えない");
+
+            var rr = await ac.Post(R, ok); var rj = rr.Json();
+            Check(rr.Code == 200 && rj.GetProperty("restored").GetBoolean() && rj.GetProperty("total").GetInt32() >= 1 && !rr.Body.Contains("戻り先の名前") && !rr.Body.Contains(root), "実行：200・件数だけを返す：" + rr.Body);
+            Check(Scalar(h.DbPath, "SELECT \"Name\" FROM \"ServiceSettings\"") == "戻り先の名前", "実行：設定が戻る");
+            Check(Dirs(root).Length == 2, "実行：戻す前の状態も保管する（戻す操作を取り消せる）");
+            var audit = Scalar(h.DbPath, "SELECT \"Action\"||'|'||\"EntityId\"||'|'||\"Detail\" FROM \"Audits\" WHERE \"Action\" = 'ServiceSettingsRestored'");
+            Check(audit.StartsWith("ServiceSettingsRestored|service-settings|") && !audit.Contains("戻り先の名前") && !audit.Contains("あとで変えた名前"), "実行：監査に結果の件数だけを残す（値・名前は書かない）");
+            var again = await ac.Post(R, ok);
+            Check(again.Code == 200 && again.Json().GetProperty("total").GetInt32() == 0, "もう一度戻しても変更なし");
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+    }
+
+    static string Scalar(string db, string sql)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + db + ";Pooling=False"); c.Open();
+        using var cmd = c.CreateCommand(); cmd.CommandText = sql;
+        return Convert.ToString(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) ?? "";
     }
 
     // 登録：保存先が設定されたときだけ、検知の口・合図・書き出し・ワーカーが入る。

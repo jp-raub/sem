@@ -1565,15 +1565,70 @@ window.SemServiceRestoreView=(()=>{
     if(left<=0){clearInterval(timer);setNotice('error','再起動を確認できませんでした。復旧が適用されたかどうかは、ログイン後にこのページで確認してください。再起動されない構成のときは、サーバーの運用者が起動する必要があります（予約は15分で失効します）。');}
    },3000);
   }
-  // サービス設定の自動バックアップ（設定を保存するたびに取る。作成から7日。docs/ui/SERVICE-SETTINGS-BACKUP-CONNECTION.ja.md）。一覧を見るだけで、ここから戻す・消す操作は無い。
+  // サービス設定の自動バックアップ（設定を保存するたびに取る。作成から7日。docs/ui/SERVICE-SETTINGS-BACKUP-CONNECTION.ja.md）。一覧から「この時点へ戻す」で、サービス設定だけを選んだ時点へ戻せる（試算→確認→実行。戻す前の状態も保管する）。消す操作は無い。
   const ssBox=el('section',{class:'panel',id:'service-settings-backup'});manual.after(ssBox);
   let ss=null,ssBusy=false;
-  const ssValid=v=>keys(v,'items,retentionDays,state,truncated')&&['disabled','unavailable','ready'].includes(v.state)&&int(v.retentionDays,1,365)&&typeof v.truncated==='boolean'&&Array.isArray(v.items)&&v.items.length<=200&&v.items.every(i=>keys(i,'at,bytes,verified')&&int(i.at,0,4102444800)&&typeof i.verified==='boolean'&&(i.bytes===null||int(i.bytes,0,1<<30)));
+  const ssValid=v=>keys(v,'items,retentionDays,state,truncated')&&['disabled','unavailable','ready'].includes(v.state)&&int(v.retentionDays,1,365)&&typeof v.truncated==='boolean'&&Array.isArray(v.items)&&v.items.length<=200&&v.items.every(i=>keys(i,'at,bytes,id,verified')&&typeof i.id==='string'&&/^[0-9a-f]{32}$/.test(i.id)&&int(i.at,0,4102444800)&&typeof i.verified==='boolean'&&(i.bytes===null||int(i.bytes,0,1<<30)));
   const ssSize=n=>n===null?'—':n<1024?n+' バイト':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
+  // 戻す操作：試算（GET preview）→ 確認 → 実行（POST restore）。ssr＝{id,at,phase:'loading'|'preview'|'running'|'done'|'error',data,msg}
+  let ssr=null,rctl=null;
+  const SSR_ERR={404:'この保管は見つかりません（作成から7日を過ぎて消えた可能性があります）。一覧を再読み込みしてください。',409:'今は戻せません。保管の確認が取れない・設定の版が合わない・ほかのバックアップが使用中のいずれかです。しばらくしてからやり直してください。',403:'この操作は全体管理者だけです。',429:'操作が続いたため、少し待ってからやり直してください。'};
+  const ssrErr=r=>r.status===401?null:SSR_ERR[r.status]||'戻せませんでした。何も変更していない可能性が高いですが、一覧と設定を確認してください。';
+  const ssrDataOk=v=>keys(v,'notRestored,tables,total')&&typeof v.notRestored==='string'&&v.notRestored.length<=300&&int(v.total,0,100000)&&Array.isArray(v.tables)&&v.tables.length<=20&&v.tables.every(t=>keys(t,'changed,table')&&typeof t.table==='string'&&t.table.length<=80&&int(t.changed,0,100000));
+  function ssAct(i){
+   const td=el('td',{});
+   if(i.verified){const b=el('button',{type:'button',class:'compact','data-ssb-restore':i.id},'この時点へ戻す');b.disabled=ssBusy||(ssr!==null&&ssr.phase==='running');b.onclick=()=>ssrOpen(i);td.append(b);}
+   else td.textContent='—';
+   return td;
+  }
+  function ssrPanel(){
+   const box=el('div',{id:'ssb-restore',role:'region','aria-label':'設定を戻す'});
+   if(!ssr)return box;
+   box.append(el('h3',{},'設定を戻す：'+jst(ssr.at)+' の時点'));
+   if(ssr.phase==='loading'){box.append(el('p',{class:'tiny muted',role:'status',id:'ssr-loading'},'戻した場合の変更を確認しています。まだ何も変えていません。'));return box;}
+   if(ssr.phase==='error'||ssr.phase==='failed'){const p=el('p',{class:'tiny error',role:'alert',id:'ssr-error'},ssr.msg);box.append(p);const b=el('button',{type:'button',class:'compact',id:'ssr-close'},'閉じる');b.onclick=()=>{ssr=null;ssPaint();};box.append(b);return box;}
+   if(ssr.phase==='done'){
+    box.append(el('p',{class:'tiny',role:'status',id:'ssr-done'},ssr.data.total===0?'戻しました。変更はありませんでした（すでに同じ内容です）。':'戻しました（'+ssr.data.total+'件）。戻す前の状態も保管したので、一覧から選んでやり直せます。'));
+    box.append(el('p',{class:'tiny muted'},ssr.data.notRestored));
+    const b=el('button',{type:'button',class:'compact',id:'ssr-close'},'閉じる');b.onclick=()=>{ssr=null;ssPaint();};box.append(b);return box;
+   }
+   const d=ssr.data,changed=d.tables.filter(t=>t.changed>0);
+   if(d.total===0)box.append(el('p',{class:'tiny',id:'ssr-same'},'今の設定は、この時点と同じ内容です。戻す変更はありません。'));
+   else{
+    box.append(el('p',{class:'tiny',id:'ssr-sum'},'戻すと、次の項目が変わります（合計'+d.total+'件）。'));
+    const ul=el('ul',{id:'ssr-tables'});for(const t of changed)ul.append(el('li',{},t.table+'：'+t.changed+'件'));box.append(ul);
+   }
+   box.append(el('p',{class:'tiny muted',id:'ssr-not'},d.notRestored),el('p',{class:'tiny muted'},'戻す前の状態も自動で保管します。戻したあとの保存は、開いている編集画面では「ほかの操作で変更」の案内になることがあります。'));
+   const run=el('button',{type:'button',class:'primary',id:'ssr-run'},ssr.phase==='running'?'戻しています':'この時点へ戻す'),no=el('button',{type:'button',class:'compact',id:'ssr-cancel'},d.total===0?'閉じる':'やめる');
+   run.disabled=ssr.phase==='running'||d.total===0;no.disabled=ssr.phase==='running';
+   run.onclick=ssrRun;no.onclick=()=>{ssr=null;ssPaint();};box.append(run,' ',no);return box;
+  }
+  async function ssrOpen(i){
+   if(ssr&&ssr.phase==='running')return;
+   const g0=g,sc=rctl=new AbortController();ssr={id:i.id,at:i.at,phase:'loading',data:null,msg:''};ssPaint();
+   try{
+    const r=await call(SS_API+'/'+i.id+'/preview',undefined,sc.signal);if(g0!==gen||sc!==rctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    if(r.status===200&&ssrDataOk(r.json))ssr={id:i.id,at:i.at,phase:'preview',data:r.json,msg:''};
+    else ssr={id:i.id,at:i.at,phase:'error',data:null,msg:r.status===200?'応答を確認できませんでした。何も変えていません。':ssrErr(r)};
+   }catch(e){if(g0!==gen||sc!==rctl||e.name==='AbortError')return;ssr={id:i.id,at:i.at,phase:'error',data:null,msg:'通信できませんでした。何も変えていません。'};}
+   ssPaint();
+  }
+  async function ssrRun(){
+   if(!ssr||ssr.phase!=='preview'||ssr.data.total===0)return;
+   const cur=ssr,g0=g,sc=rctl=new AbortController();ssr={...cur,phase:'running'};ssPaint();
+   try{
+    const r=await call(SS_API+'/restore',{id:cur.id,confirm:true},sc.signal);if(g0!==gen||sc!==rctl)return;
+    if(r.status===401){options.unauthorized?.();return;}
+    if(r.status===200&&r.json&&r.json.restored===true&&ssrDataOk({notRestored:r.json.notRestored,tables:r.json.tables,total:r.json.total}))ssr={...cur,phase:'done',data:r.json};
+    else ssr={...cur,phase:'failed',msg:r.status===200?'結果を確認できませんでした。設定を確認してください。':ssrErr(r)};
+   }catch(e){if(g0!==gen||sc!==rctl||e.name==='AbortError')return;ssr={...cur,phase:'failed',msg:'通信が途中で切れました。戻せたかどうかが分かりません。設定の画面で内容を確認してください。'};}
+   ssPaint();ssLoad();
+  }
   function ssPaint(){
    ssBox.replaceChildren(el('h2',{},'サービス設定の自動バックアップ'));
    ssBox.append(el('p',{class:'tiny muted'},'サービス管理の各項目（共通設定・イベントプリセット設定・通知設定（通知のON/OFF・メールSMTP設定・通知内容の設定・管理者向け通知の設定）・バックアップの実行時刻など）を保存するたびに、設定の情報だけを自動で保管します。続けて保存したときは1件にまとまります。保管は作成から7日間で、件数の上限はありません。イベント・参加者・アカウントのデータと、メールのパスワードは含まれません。'),
-    el('p',{class:'tiny muted',id:'ssb-note'},'この保管は確認用です。画面から戻す機能はまだありません。下の「復旧・ロールバック（サービス全体）」とは別のものです。'));
+    el('p',{class:'tiny muted',id:'ssb-note'},'「この時点へ戻す」は、サービス設定だけを選んだ時点へ戻します（戻す前の状態も保管するので、戻したあとでもやり直せます）。下の「復旧・ロールバック（サービス全体）」とは別のものです。'));
    if(ss===null){ssBox.append(el('p',{class:'tiny muted',role:'status',id:'ssb-loading'},'読み込んでいます。'));return;}
    if(ss==='error'){const p=el('p',{class:'tiny error',role:'alert',id:'ssb-error'},'保管の一覧を読み込めませんでした（保管されていないという意味ではありません）。');const b=el('button',{type:'button',id:'ssb-retry',class:'compact'},'再読み込み');b.onclick=ssLoad;p.append(' ',b);ssBox.append(p);return;}
    if(ss.state==='disabled'){ssBox.append(el('p',{class:'tiny muted',id:'ssb-disabled'},'バックアップ先が設定されていないため、保管されません。'));return;}
@@ -1583,9 +1638,10 @@ window.SemServiceRestoreView=(()=>{
     const shown=ss.items.slice(0,30);
     ssBox.append(el('p',{class:'tiny',id:'ssb-count'},'保管中：'+ss.items.length+'件'+(ss.truncated?'以上':'')+'（最新：'+jst(ss.items[0].at)+'）'));
     const wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'サービス設定の保管の一覧。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'ssb-list'}),hr=el('tr');
-    for(const h of['作成時刻','状態','サイズ'])hr.append(el('th',{},h));table.append(el('thead').appendChild(hr).parentNode);
-    const body=el('tbody');for(const i of shown){const tr=el('tr',{'data-verified':String(i.verified)});tr.append(el('td',{},jst(i.at)),el('td',{},i.verified?'確認済み':'作成途中（使えません）'),el('td',{},ssSize(i.bytes)));body.append(tr);}
+    for(const h of['作成時刻','状態','サイズ','操作'])hr.append(el('th',{},h));table.append(el('thead').appendChild(hr).parentNode);
+    const body=el('tbody');for(const i of shown){const tr=el('tr',{'data-verified':String(i.verified)});tr.append(el('td',{},jst(i.at)),el('td',{},i.verified?'確認済み':'作成途中（使えません）'),el('td',{},ssSize(i.bytes)),ssAct(i));body.append(tr);}
     table.append(body);wrap.append(table);ssBox.append(wrap);
+    ssBox.append(ssrPanel());
     if(ss.items.length>shown.length||ss.truncated)ssBox.append(el('p',{class:'tiny muted',id:'ssb-more'},'新しい順に'+shown.length+'件まで表示しています。'));
    }
    const b=el('button',{type:'button',id:'ssb-reload',class:'compact'},ssBusy?'読み込んでいます':'一覧を再読み込み');b.disabled=ssBusy;b.onclick=ssLoad;ssBox.append(b);
@@ -1693,10 +1749,10 @@ window.SemAdminNotificationView=(()=>{
  return Object.freeze({route,render,reset,editing:()=>!!document.querySelector('#admin-notifications-save:not([disabled])')});
 })();
 
-// 管理者の「承認待ちボックス」（#/admin/approvals）。アカウント削除・履歴の引き継ぎ（復旧）・招待リンクの依頼の確認待ちを、申請の古い順に1か所へ並べる。
+// 管理者の「承認待ちボックス」（#/admin/approvals）。アカウント削除・履歴の引き継ぎ（復旧）・招待リンクの依頼の確認待ちを、申請の古い順に1か所へ並べる。メールボックスと同じく、一覧だけを先に出し、行を押すとモーダルで詳細と承認／否認を出す。
 // 読み取り：GET /api/ui/administration/approvals ・ GET .../approvals/count（メニューの件数）。判断は各業務の既存API（削除・復旧：.../{id}/decision。招待：既存の判断画面）を使い、権限・監査・メール通知の条件はサーバーのまま。
 // 利用者の入力（理由・説明・表示名）はtextContentだけで表示する。処理後は一覧から消える（記録はサーバーの監査履歴）。結果不明のときは成功と表示せず、読み直して確かめる。
-// #/admin/approvals/<deletion|recovery|invitation>/<id> は、その申請へ移動して目立たせる（見つからなければ処理済みの案内）。
+// #/admin/approvals/<deletion|recovery|invitation>/<id> は、その申請のモーダルを直接開く（通知のリンク。見つからなければ処理済みの案内）。閉じると一覧（#/admin/approvals）へ戻す。
 window.SemApprovalsView=(()=>{
  const BASE='#/admin/approvals';
  const DAY=86400000;
@@ -1733,7 +1789,8 @@ window.SemApprovalsView=(()=>{
    return j&&Object.keys(j).join()==='count'&&Number.isInteger(j.count)&&j.count>=0&&j.count<=100000?j.count:null;
   }catch{return null;}
  }
- function reset(){gen++;ctl?.abort();ctl=null;}
+ function dropModal(){const d=document.getElementById('approval-dialog');if(d){if(d.open)d.close();d.remove();}}
+ function reset(){gen++;ctl?.abort();ctl=null;dropModal();}
 
  function render(app,options){
   reset();const g=gen;
@@ -1753,15 +1810,39 @@ window.SemApprovalsView=(()=>{
    if(notice){section.append(el('p',{id:'approval-notice',role:'status',text:notice}));}
    if(items.length===0){section.append(el('p',{id:'approval-empty',role:'status',text:'確認待ちの申請はありません。'}));return;}
    const ul=el('ul',{id:'approval-list'});ul.style.listStyle='none';ul.style.padding='0';
-   for(const q of items)ul.append(card(q));
+   for(const q of items)ul.append(row(q));
    section.append(ul);
-   const hit=want&&ul.querySelector(`[data-kind="${want.kind}"][data-id="${CSS.escape(want.id)}"]`);
-   if(hit){hit.classList.add('approval-target');hit.style.outline='2px solid currentColor';hit.setAttribute('tabindex','-1');hit.scrollIntoView({block:'center'});hit.focus({preventScroll:true});}
+   const hit=want&&items.find(i=>i.kind===want.kind&&i.id===want.id);
+   if(hit&&!deepOpened){deepOpened=true;openModal(hit);}
   }
-  function card(q){
+  let deepOpened=false;
+  // 一覧の1行（メールボックスと同じ。押すとモーダルで詳細）。理由・説明の全文は一覧に出さず、冒頭だけ。
+  function row(q){
+   const first=q.text.replace(/\s+/g,' ').trim();
+   const snippet=first.length>40?first.slice(0,40)+'…':first;
+   const open=el('button',{type:'button',class:'message-title approval-open','data-kind':q.kind,'data-id':q.id,text:q.requesterName+' さん：'+snippet});
+   open.onclick=()=>openModal(q,open);
+   const li=el('li',{class:'approval-row','data-kind':q.kind,'data-id':q.id});
+   li.append(el('article',{class:'inbox-message'},el('span',{class:'badge',text:KINDS[q.kind]}),open,el('small',{text:elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'})));
+   return li;
+  }
+  // モーダル（詳細と承認／否認）。閉じる（×・キャンセル・Esc）では何も保存しない。通知の直接リンクで開いたときは、閉じたあと一覧のURLへ戻す。
+  function closeModal(){const d=document.getElementById('approval-dialog');if(d?.open)d.close();}
+  function openModal(q,origin){
+   dropModal();
+   const d=el('dialog',{id:'approval-dialog','aria-labelledby':'approval-dialog-title'});
+   const title=el('h2',{id:'approval-dialog-title',text:KINDS[q.kind]});
+   const x=el('button',{type:'button','aria-label':'閉じる',text:'×'});x.onclick=closeModal;
+   const form=el('div',{class:'approval-modal'},el('div',{class:'dialog-heading'},title,x),detail(q),el('div',{class:'dialog-footer'},(()=>{const b=el('button',{type:'button',id:'approval-close',text:'閉じる'});b.onclick=closeModal;return b;})()));
+   d.append(form);
+   d.addEventListener('close',()=>{d.remove();if(target(location.hash)){try{history.replaceState(history.state,'',location.pathname+location.search+BASE);}catch{}}if(origin?.isConnected)origin.focus({preventScroll:true});});
+   app.append(d);
+   if(d.showModal)d.showModal();else d.setAttribute('open','');
+  }
+  function detail(q){
    const reason=el('p',{class:'approval-text',text:q.text});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
    const msg=el('p',{role:'alert',class:'approval-message',hidden:''});
-   const li=el('li',{class:'approval-item panel','data-kind':q.kind,'data-id':q.id});
+   const li=el('div',{class:'approval-detail','data-kind':q.kind,'data-id':q.id});
    const title=el('p',{},el('span',{class:'badge',text:KINDS[q.kind]}),document.createTextNode(' '),el('strong',{text:q.requesterName}),document.createTextNode(' さん　'+elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'));
    li.append(title);
    if(q.kind==='recovery'){
@@ -1785,9 +1866,9 @@ window.SemApprovalsView=(()=>{
      if(g!==gen)return;
      if(c.status===401){options.unauthorized?.();return;}
      const j=c.json,good=c.status===200&&j&&j.request&&j.request.id===q.id&&j.request.status===decision&&(decision==='Rejected'?j.invitation===null:!!j.invitation&&typeof j.invitation.id==='string');
-     if(good){notice=decision==='Approved'?'依頼を許可し、招待リンクを発行しました。「招待管理」の発行済み一覧から表示できます。依頼者の受信箱へ結果を通知します。':'依頼を拒否しました。依頼者の受信箱へ結果を通知します。';load();return;}
+     if(good){notice=decision==='Approved'?'依頼を許可し、招待リンクを発行しました。「招待管理」の発行済み一覧から表示できます。依頼者の受信箱へ結果を通知します。':'依頼を拒否しました。依頼者の受信箱へ結果を通知します。';closeModal();load();return;}
      const code=j&&j.code;
-     if(c.status===404||c.status===409&&code==='requestDecided'){notice='この依頼は、ほかの管理者が先に判断したか、見つかりませんでした。最新の状態を表示しています。';load();return;}
+     if(c.status===404||c.status===409&&code==='requestDecided'){notice='この依頼は、ほかの管理者が先に判断したか、見つかりませんでした。最新の状態を表示しています。';closeModal();load();return;}
      sel.disabled=false;note.readOnly=false;go.disabled=false;
      msg.textContent=c.status===409&&code==='requestInvalid'?'この依頼は内容に不備があるため許可できません。拒否はできます。':c.status===409&&code==='requesterInactive'?'依頼者が現在利用できない状態のため許可できません。拒否はできます。':c.status===403?'全体管理者の権限を確認できないため、この操作はできません。':c.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください。':message(c,'判断できませんでした。');
      if(c.status===0||c.status>=500)msg.textContent='処理できたかどうかを確認できませんでした。もう一度「判断を確定」を押すと同じ内容で確認します（処理済みなら二重には発行しません）。';
@@ -1808,7 +1889,7 @@ window.SemApprovalsView=(()=>{
     if(c.status===401){options.unauthorized?.();return;}
     if(c.status===200&&c.json&&c.json.id===q.id&&['Approved','Rejected'].includes(c.json.status)){
      notice=(q.kind==='deletion'?'アカウント削除の申請':'履歴の引き継ぎの申請')+'を'+(decision==='approve'?'承認':'却下')+'しました。';
-     options.changed?.();load();return;
+     options.changed?.();closeModal();load();return;
     }
     msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;reject.disabled=false;ok.disabled=false;ok.onchange();
     if(c.status===404||c.status===409||c.status===0){const b=el('button',{type:'button',class:'compact',text:'最新に更新'});b.onclick=()=>load();msg.after(b);}

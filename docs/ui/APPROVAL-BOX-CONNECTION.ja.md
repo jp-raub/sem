@@ -4,10 +4,10 @@
 
 ## 範囲
 
-- 経路 `#/admin/approvals`（全体管理者だけ。それ以外は権限の案内）。`#/admin/approvals/<deletion|recovery|invitation>/<id>` はその申請へ移動して目立たせる（見つからなければ処理済みの案内）。
-- 並べるもの：アカウントの削除、履歴の引き継ぎ（復旧）、招待リンクの依頼の確認待ち。申請の古い順。誰の申請か・理由（説明）・申請からの日数を出す。
-- 判断：削除・復旧はその場で承認／却下（承認は確認のチェックが必須）。既存の `POST .../account-deletions/{id}/decision`・`.../account-recoveries/{id}/decision` をそのまま使う。招待もその場で、許可／拒否とコメント（任意・500字まで）を選んで確定する（既存の `POST ./api/ui/administration/invitations/requests/{id}/decision`。結果不明の再送は同じ操作番号）。権限・メール不可の拒否・監査・本人への通知は変えない。
-- 判断後は一覧から消える。記録は監査履歴に残る。
+- 経路 `#/admin/approvals`（全体管理者だけ。それ以外は権限の案内）。一覧だけを表示するメールボックス型。行（種類・誰の申請か・理由の冒頭・申請からの日数）を押すと、モーダル（`#approval-dialog`）に詳細と判断の操作が出る。`#/admin/approvals/<deletion|recovery|invitation>/<id>` はその申請のモーダルを直接開く（閉じると一覧のURLへ戻す。見つからなければ処理済みの案内）。
+- 並べるもの：アカウントの削除、履歴の引き継ぎ（復旧）、招待リンクの依頼の確認待ち。申請の古い順。一覧には判断の操作を出さない。
+- 判断（モーダルの中）：削除・復旧はその場で承認／却下（承認は確認のチェックが必須）。既存の `POST .../account-deletions/{id}/decision`・`.../account-recoveries/{id}/decision` をそのまま使う。招待もその場で、許可／拒否とコメント（任意・500字まで）を選んで確定する（既存の `POST ./api/ui/administration/invitations/requests/{id}/decision`。結果不明の再送は同じ操作番号）。権限・メール不可の拒否・監査・本人への通知は変えない。
+- 判断後はモーダルが閉じ、一覧から消える。記録は監査履歴に残る。
 - 旧置き場の削除：ユーザー一覧（`#/admin/accounts`）の `#admin-deletion-slot`・`#admin-recovery-slot` と、メニューの「アカウント削除の承認」を外した。招待管理（`#/invitations/manage`）の依頼の表は、履歴として残す（判断の入口は承認待ちボックスと同じ画面）。
 
 ## API（実認証モードだけ。demoには存在しない）
@@ -21,10 +21,10 @@
 
 - メニューの「承認待ちボックス」（サービス管理の次）の横に件数。取得できないときは件数を出さない（0件とは見せない）。60秒以内は取り直さない。
 - 受信箱の通知文は「メニューの『承認待ちボックス』で…」へ変更。
-- プッシュ：管理者向けの通知（kind=admin）は専用tag（`sem-push-admin`）で表示し、クリックで `/#/admin/approvals` を開く。URLは本文から取らず、固定の2つ（`/`・`/#/admin/approvals`）だけ。
-- メール：本文にURLを載せない方針のため、リンクは付けていない（文面は受信箱の通知と同じ）。メールから直接開く動作は未対応。
+- プッシュ：管理者向けの通知（kind=admin）は専用tag（`sem-push-admin`）で表示し、クリックで `/#/admin/approvals` を開く。URLは本文から取らず、固定の接頭辞（`/`・`/#/admin/approvals`）と、本文の `ref`（`deletion|recovery|invitation` / 英数・ハイフン64字まで。サーバーが申請から解決し、worker が厳密に再検査）だけ。`ref` が正しければ tag を `sem-push-admin:<ref>` にし、クリックで `/#/admin/approvals/<ref>`（その申請のモーダル）を開く。解決できない・形が違うときは一覧を開く。
+- メール：承認依頼のメールの末尾に「承認待ちボックスで開く（要ログイン）：<公開オリジン>/#/admin/approvals/<ref>」を添える（2026-12-28 りょうすけの要望により、従来の「メールにURLを載せない」を承認依頼のメールだけ変更。申請者名・理由は載せない）。オリジン設定が無い構成・申請が処理済みで解決できない通知はリンクなし。リンク先はログインと全体管理者の確認を通る。
 
 ## 検査と未確認
 
 - ローカル実施：`scripts/approvals-browser.cjs`（`SEM_FOCUSED_ADMIN_NOTIFICATIONS=1` の段の末尾で実行。実製品ホスト・合成DB・仮想認証器）、`scripts/push-worker-checks.cjs`、`Sem.Authorization.Checks`、`Sem.AccountDeletion.Checks`、`Sem.Notification.Checks`、静的検査。
-- 未確認：承認の成功（メール送信器が要る。検査はメール不可で断られることまで）、プッシュのクリックの実機、CI、公開環境、人の受入。
+- 未確認：承認の成功（メール送信器が要る。検査はメール不可で断られることまで）、プッシュのクリックの実機・メールのリンクを押しての表示、CI、公開環境、人の受入。

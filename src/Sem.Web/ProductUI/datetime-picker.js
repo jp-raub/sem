@@ -10,6 +10,7 @@
   const MARK='semPickerReady';
   const KINDS={datetime:'datetime-local',date:'date',time:'time'};
   const LABELS={datetime:'カレンダーから日時を選択',date:'カレンダーから日付を選択',time:'時計から時刻を選択'};
+  const CONFIRM_LABEL='入力した日時を確定する',INVALID='yyyy/MM/dd HH:mm の形式で入力してください';
   const ICONS={datetime:'📅',date:'📅',time:'🕒'};
   const pad=(n,w=2)=>String(n).padStart(w,'0');
   // 画面の書式（yyyy/MM/dd HH:mm）⇔ datetime-local の値（yyyy-MM-ddTHH:mm）。形式が違えば空にする（推測で補わない）。
@@ -19,7 +20,7 @@
     if(document.getElementById('sem-picker-style'))return;
     const s=document.createElement('style');s.id='sem-picker-style';
     s.textContent='.sem-picker-wrap{display:block;position:relative;max-width:100%}'
-      +'.sem-picker-button{position:absolute;right:4px;top:50%;transform:translateY(-50%);box-sizing:border-box;width:28px;height:28px;min-width:28px;min-height:28px;margin:0;padding:0;line-height:1;cursor:pointer}'
+      +'.sem-picker-button{position:absolute;right:6px;top:50%;transform:translateY(-50%);box-sizing:border-box;width:auto;height:28px;min-width:44px;min-height:28px;margin:0;padding:0 8px;font-size:12px;line-height:1;cursor:pointer}'
       +'.sem-picker-proxy{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}'
       +'.sem-picker-proxy.sem-picker-visible{position:static;width:auto;height:auto;opacity:1;pointer-events:auto}';
     document.head.appendChild(s);
@@ -39,7 +40,7 @@
     const wrap=document.createElement('span');wrap.className='sem-picker-wrap';
     field.parentNode.insertBefore(wrap,field);wrap.appendChild(field);
     const button=document.createElement('button');button.type='button';button.className='sem-picker-button';
-    button.setAttribute('aria-label',LABELS[kind]);button.title=LABELS[kind];button.textContent=ICONS[kind];
+    button.setAttribute('aria-label',CONFIRM_LABEL);button.title=CONFIRM_LABEL;button.textContent='確定';
     wrap.appendChild(button);
     let proxy=null;
     if(kind==='datetime'){
@@ -54,12 +55,22 @@
         field.value=text;field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));field.focus({preventScroll:true});
       });
     }
+    // 欄を押すと日時の選択UIを開く（打ち込みも従来どおり可能）。選んだ値は即座に欄へ入る。
+    const open=()=>{
+      if(field.disabled||field.readOnly)return;
+      proxy.value=toNative(field.value);
+      if(!show(proxy)){proxy.classList.add('sem-picker-visible');proxy.focus();}
+    };
+    field.addEventListener('click',open);
+    // 「確定」：打ち込んだ値を検査して欄の値として確定する（input／changeを送り、フォーカスを外す）。形式が違えば理由を欄に示し、確定しない。
     button.addEventListener('click',()=>{
       if(field.disabled||field.readOnly)return;
-      if(proxy){
-        proxy.value=toNative(field.value);
-        if(!show(proxy)){proxy.classList.add('sem-picker-visible');proxy.focus();}
-      }else if(!show(field)){field.focus();}
+      const text=field.value.trim();
+      if(text&&!toNative(text)){field.setCustomValidity(INVALID);field.reportValidity();return;}
+      field.setCustomValidity('');field.value=text;
+      field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
+      proxy.classList.remove('sem-picker-visible');field.blur();
+      button.textContent='✓ 確定';setTimeout(()=>{button.textContent='確定';},1200);
     });
   }
   function scan(root){

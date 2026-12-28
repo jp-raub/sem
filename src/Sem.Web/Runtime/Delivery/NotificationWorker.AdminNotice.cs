@@ -22,7 +22,7 @@ public sealed partial class NotificationWorker
     static IQueryable<AdminNotificationDelivery> AdminNotices(ApplicationDbContext db) => db.Set<AdminNotificationDelivery>();
 
     sealed record AdminDevice(string Id, string Endpoint, string P256dh, string Auth);
-    sealed record AdminVerdict(string? State, string Reason, string Title = "", string Body = "", string? Email = null, List<AdminDevice>? Devices = null);
+    sealed record AdminVerdict(string? State, string Reason, string Title = "", string Body = "", string? Email = null, List<AdminDevice>? Devices = null, string? Ref = null);
 
     async Task<int> RunAdminNoticeAsync(CancellationToken ct)
     {
@@ -107,6 +107,8 @@ public sealed partial class NotificationWorker
         {
             var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateCatalog.AdminNotice, ct); // 読取だけ。読めなければ既定
             email = AdminNoticeMailComposer.Compose(row.MessageId, v.Email!, v.Title, v.Body, template, common);
+            using (var scope = scopes.CreateScope()) // 承認待ちボックスのモーダルを直接開くリンク（公開オリジン＋固定の道筋＋検証済みの参照だけ）。オリジンが無い構成・参照が解決できない通知は、従来どおりリンクなし
+                email = AdminApprovalLink.Append(email, scope.ServiceProvider.GetService<Sem.Authentication.AuthenticationSettings>()?.PublicOrigin, v.Ref);
         }
         catch (ArgumentException) { return "Permanent"; } // 件名・宛先に使えない値
         EmailSendOutcome outcome;
@@ -122,7 +124,7 @@ public sealed partial class NotificationWorker
         bool accepted = false, transient = false, notConfigured = false, permanent = false; var gone = new List<AdminDevice>();
         foreach (var device in v.Devices!)
         {
-            var content = BuildContent(protection, "admin", new SealedKeys(device.P256dh, device.Auth)); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
+            var content = BuildContent(protection, v.Ref is null ? "admin" : "admin:" + v.Ref, new SealedKeys(device.P256dh, device.Auth)); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
             PushSendResult result;
             try { result = await sender.SendAsync(new PushTarget(device.Endpoint, ttl, "normal", content), ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -161,7 +163,9 @@ public sealed partial class NotificationWorker
         var message = await db.Messages.AsNoTracking().Where(m => m.Id == row.MessageId && m.UserId == row.UserId).Select(m => new { m.Title, m.Body }).SingleOrDefaultAsync(ct);
         if (message is null) return new(Cancelled, "Message");
         var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.IsAdmin, u.Email, u.SecurityStamp }).SingleOrDefaultAsync(ct);
-        if (user is null || !user.Enabled || !user.EmailConfirmed || !user.IsAdmin) return new(Cancelled, "User");
+        if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Cancelled, "User");
+        // 全体管理者向けの種類は全体管理者のまま。担当管理者向けの種類（参加者の取り消し）は、送信時点でもいずれかのイベントの担当管理者であること。
+        if (AdminNotificationKinds.IsEventAdminKind(row.Kind) ? !user.IsAdmin && !await db.EventAdmins.AsNoTracking().AnyAsync(a => a.UserId == row.UserId, ct) : !user.IsAdmin) return new(Cancelled, "User");
         // 本人が送信時点でもその経路を有効にしていること（受付後に無効にした・種類の選択を変えた場合は送らない。受信箱は影響なし）。
         var pref = await db.AdminNotificationPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == row.UserId && p.Kind == row.Kind, ct);
         var (wantMail, wantPush) = AdminNotificationPlanner.Effective(pref);
@@ -169,13 +173,28 @@ public sealed partial class NotificationWorker
         {
             if (!wantMail) return new(Cancelled, ManualPushPlanner.OptedOut);
             if (!AdminNotificationPlanner.UsableAddress(user.Email)) return new(Cancelled, "User");
-            return new(null, "Send", message.Title, message.Body, user.Email);
+            return new(null, "Send", message.Title, message.Body, user.Email, null, await ResolveApprovalRefAsync(db, row, ct));
         }
         if (!wantPush) return new(Cancelled, ManualPushPlanner.OptedOut);
         var devices = await db.PushDevices.AsNoTracking()
             .Where(d => d.UserId == row.UserId && d.SecurityStamp != null && d.SecurityStamp == user.SecurityStamp && d.SessionHash != null && !db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash))
             .OrderBy(d => d.Id).Take(AdminNoticeDeviceMax).Select(d => new AdminDevice(d.Id, d.Endpoint, d.P256dh, d.Auth)).ToListAsync(ct);
-        return devices.Count == 0 ? new(Cancelled, "NoDevice") : new(null, "Send", message.Title, message.Body, null, devices);
+        return devices.Count == 0 ? new(Cancelled, "NoDevice") : new(null, "Send", message.Title, message.Body, null, devices, await ResolveApprovalRefAsync(db, row, ct));
+    }
+
+    // 通知の行に業務Idの列が無いため、種類ごとの確認待ちの申請から「通知Idが一致するもの」を探して "deletion/<id>" などの参照にする（読取だけ。見つからない・承認済みは null＝リンクなし）。
+    static async Task<string?> ResolveApprovalRefAsync(ApplicationDbContext db, AdminNotificationDelivery row, CancellationToken ct)
+    {
+        string? type; List<string> ids;
+        switch (row.Kind)
+        {
+            case "account-deletion-request": type = "deletion"; ids = await db.AccountDeletionRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
+            case "account-recovery-request": type = "recovery"; ids = await db.AccountRecoveryRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
+            case "InvitationRequested": type = "invitation"; ids = await db.InvitationRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
+            default: return null;
+        }
+        foreach (var id in ids) if (InboxNotifications.Id(row.Kind, id, row.UserId) == row.MessageId) return AdminApprovalLink.IsRef(type + "/" + id) ? type + "/" + id : null;
+        return null;
     }
 
     // claim が一致する行だけを確定する。0行（lease切れで他へ移った）は何もしない。

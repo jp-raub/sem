@@ -228,7 +228,7 @@ public sealed class ServiceSettingsBackupWriter(ProductSettings product, BackupS
 }
 
 /// <summary>保管一覧（読み取り専用）に出す1件。名前・パスは持たない。<see cref="At"/> はコピー名の時刻（UTC・UNIX秒）。</summary>
-public sealed record ServiceSettingsBackupItem(long At, bool Verified, long? Bytes);
+public sealed record ServiceSettingsBackupItem(string Id, long At, bool Verified, long? Bytes);
 
 /// <summary>保存先直下の <c>settings-*</c>（リンクでない実ディレクトリ）を新しい順に読む。一覧は <see cref="ItemLimit"/> 件まで。</summary>
 public static class ServiceSettingsBackupList
@@ -264,7 +264,7 @@ public static class ServiceSettingsBackupList
                         if (doc.RootElement.TryGetProperty("bytes", out var b) && b.ValueKind == JsonValueKind.Number && b.TryGetInt64(out var n) && n >= 0) bytes = n;
                     } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
                 }
-                items.Add(new(at, verified, bytes));
+                items.Add(new(name.Substring(name.Length - 32), at, verified, bytes));
             }
             return (items, truncated);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }

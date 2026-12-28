@@ -21,6 +21,7 @@ static class AdminNoticeChecks
     {
         await AdmissionAsync();
         await SendAsync();
+        await EventAdminKindAsync();
         await SendTimeRecheckAsync();
         await ResultsAsync();
         await ServiceAsync();
@@ -69,6 +70,31 @@ static class AdminNoticeChecks
         var req2 = await e.SeedUser("req2"); await SetPref(e, a3, false, false);
         await Request(e, req2);
         Check((await Rows(e)).Count(r => r.UserId == a3.Id) == 2 && (await Rows(e)).Count == 4, "両方オフの管理者には新しい行を作らない");
+    }
+
+    // ---- 担当管理者向けの種類（参加者の取り消し。全体管理者ではない担当管理者へ届く） ----
+    static string Msg(string business, string user) => "ntf:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(AdminNotificationKinds.SelfRelease + "|" + business + "|" + user)))[..60];
+
+    static async Task EventAdminKindAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var mgr = await e.SeedUser("evadm"); var other = await e.SeedUser("noadm"); await e.AddDevice(mgr); await e.AddDevice(other);
+        await e.Db(async d => { d.SessionEvents.Add(new SessionEvent { Id = "ev-ntf-1", Title = "合成のイベント", ScheduledDate = "2026-12-01T10:00:00.000Z", CreatedAt = "2026-01-01T00:00:00.000Z", Admins = [new EventAdmin { EventId = "ev-ntf-1", UserId = mgr.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }] }); await d.SaveChangesAsync(); });
+        var now = e.Clock.Unix;
+        await e.Db(async d =>
+        {
+            d.Messages.Add(new Message { Id = Msg("b1", mgr.Id), UserId = mgr.Id, Title = "参加者が登録を取り消しました", Body = "本文", Created = now }); await d.SaveChangesAsync();
+            await AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.SelfRelease, "b1", [mgr.Id], now, CancellationToken.None);
+        });
+        var rows = await Rows(e);
+        Check(rows.Count == 1 && rows[0].UserId == mgr.Id && rows[0].Channel == "Push" && rows[0].Kind == AdminNotificationKinds.SelfRelease, "担当管理者（全体管理者ではない）へ Push の配信行を作る");
+        Check(!AdminNotificationKinds.IsScreenKind(AdminNotificationKinds.SelfRelease) && AdminNotificationKinds.IsKnown(AdminNotificationKinds.SelfRelease), "この種類は全体管理者向けの設定画面には並べない");
+        await Cycle(e, new FakeMailSender());
+        Check((await Rows(e)).Single().Status == "Sent" && e.Sender.Count == 1, "送信時の再確認を通り、Push が送られる");
+        await e.Db(async d => { d.Messages.Add(new Message { Id = Msg("b2", other.Id), UserId = other.Id, Title = "参加者が登録を取り消しました", Body = "本文", Created = now }); await d.SaveChangesAsync(); });
+        await e.Db(d => AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.SelfRelease, "b2", [other.Id], now, CancellationToken.None));
+        await Cycle(e, new FakeMailSender());
+        Check((await Rows(e)).Where(r => r.UserId == other.Id).All(r => r.Status == "Cancelled" && r.Error == "User") && e.Sender.Count == 1, "担当でも全体管理者でもない人へは送らない");
     }
 
     // ---- 送信：固定文・秘匿 ----
@@ -201,6 +227,15 @@ static class AdminNoticeChecks
         var legacy = AdminNoticeMailComposer.ComposeLegacy("ntf:x", "to@example.invalid", "合成タイトル", "合成本文");
         var def = AdminNoticeMailComposer.Compose("ntf:x", "to@example.invalid", "合成タイトル", "合成本文", null, null);
         Check(def.Subject == legacy.Subject && def.TextBody == legacy.TextBody && def.MessageId == legacy.MessageId, "既定の文面は従来の固定文と一致する");
+        // 承認依頼の通知から、承認待ちボックスの該当申請のモーダルを開くリンク（メール）と参照（Push）。
+        const string rid = "b2222222-2222-2222-2222-222222222222";
+        var linked = AdminApprovalLink.Append(def, "https://sem.example", "deletion/" + rid);
+        Check(linked.TextBody.StartsWith(def.TextBody.TrimEnd('\n'), StringComparison.Ordinal) && linked.TextBody.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal) && linked.MessageId == def.MessageId && linked.Subject == def.Subject, "承認依頼のメール：本文の末尾に、公開オリジン＋固定の道筋＋参照だけのリンクを添える");
+        Check(AdminApprovalLink.Append(def, null, "deletion/" + rid).TextBody == def.TextBody && AdminApprovalLink.Append(def, "http://sem.example", "deletion/" + rid).TextBody == def.TextBody && AdminApprovalLink.Append(def, "https://sem.example", null).TextBody == def.TextBody, "オリジンが無い・https でない・参照が無いときはリンクを作らない");
+        Check(new[] { "deletion/x", "recovery/" + rid, "invitation/" + rid }.All(AdminApprovalLink.IsRef) && new[] { "", "other/x", "deletion/", "deletion/a b", "deletion/../x", "https://evil.example/", "deletion/" + new string('a', 65), "deletion/x\n" }.All(r => !AdminApprovalLink.IsRef(r)), "参照は deletion／recovery／invitation と英数・ハイフンのIdだけ");
+        var pushed = System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin:invitation/" + rid)!);
+        Check(pushed.Contains("\"ref\":\"invitation/" + rid + "\"") && !pushed.Contains("http"), "管理者向けのPush本文は、検証済みの ref だけを添える（URLは載せない）");
+        Check(!System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin:https://evil.example/")!).Contains("ref") && !System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin")!).Contains("ref"), "形の違う ref・ref なしの管理者向けPushは、従来の固定文のまま");
         await using var e = await Env.StartAsync();
         var req = await e.SeedUser("req"); var a = await e.SeedUser("adm3", admin: true); await SetPref(e, a, true, false);
         await e.Sql("INSERT OR REPLACE INTO \"MailTemplates\" (\"KindId\",\"SubjectTemplate\",\"BodyTemplate\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES ({0},{1},{2},1,0,{3})", MailTemplateCatalog.AdminNotice, "編集済み {{notice_title}}", "編集済み本文：{{notice_body}}", e.Admin.Id);

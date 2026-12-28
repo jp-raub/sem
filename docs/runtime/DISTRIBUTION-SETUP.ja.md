@@ -62,6 +62,15 @@ SEMを、特定のホスト（DXP・NAS）やsem-cd（自動更新）に依存�
 - 確認・失敗時の見方・復元は [DAILY-BACKUP-DEPLOY](DAILY-BACKUP-DEPLOY.ja.md)（`backup-status.json` の読み方、復元の手順、実機で確認する項目）。sem-cd前提の記述（`data.tar`・固定設定）はこの配布構成には当てはまらない。
 - 検証の区別は末尾の表。別volumeでの作成・復元は実Dockerで一度確認した（検証では初期設定のWeb経路を無効化し、管理者なしで起動している）。
 
+## 使い捨ての試行（初回設定をWebで通す確認）
+
+`scripts/ops/first-setup-trial.sh` は、配布イメージの最新の版から使い捨てのコンテナ `sem-trial`（volume `sem-trial-data`・`sem-trial-certs`、`127.0.0.1:18443`）を1つ立て、初回設定をWebで通すためのもの。本番の配置・volume・sem-cdには触れず、名前かポートが使用中なら何も作らずに止まる。`start` / `code` / `status` / `restart` / `down` の5つ。
+
+- 開く先は `https://localhost:18443`（パスキーのRP IDにIPは使えないため。NASなら `ssh -L 18443:127.0.0.1:18443 …` で手元へ転送）。証明書は使い捨ての自己署名なので警告を進める。
+- NASのsshdが `AllowTcpForwarding no` で `ssh -L` が通らないときは、手元のPCで `scripts/ops/ssh-relay.py <SSH接続先>` を動かす（Mac は `python3`、Windows は `python`。どちらも Python 3.8 以上と OpenSSH が要り、鍵でパスワードなしに入れること）。ポート転送ではなく、SSH先の bash の `/dev/tcp` を ssh の標準入出力へつなぐだけで、SSH先の設定は変えず、手元は 127.0.0.1 だけで待ち受ける。
+- メール設定は公開されたSMTPが要る（IPアドレス・ループバック・私設アドレスは製品が拒否する）。接続情報は画面へ自分で入力する。
+- 使い捨てのDocker（GitHub Actions）で確認済みなのは、起動・二重startの拒否・コード受理・保存先の作成・メール設定の画面までと、down後に何も残らないこと。メール送信・初期管理者・パスキー登録・ログインは、人が実メールで通すまで未確認。
+
 ## 鍵の保全（DBと鍵は一組）
 
 - `SEM_AUTH_KEYS_DIRECTORY` のData Protection鍵は、ログインのセッション、招待リンク、チェックインのQR、Pushの購読、メール送信設定のパスワードなど、DBに保存した保護済みの値を守るために使われる（コード上の保護目的の一覧による。個別の挙動は実機で未確認）。**DBと鍵は一組**で、片方だけを入れ替えたり、新しい鍵で既存のDBを開いたりしない。
