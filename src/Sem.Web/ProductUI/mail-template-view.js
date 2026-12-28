@@ -319,7 +319,7 @@
     else if (c.nodeType === 1) {
      if (c.classList.contains('mt-tok')) out += '{{' + c.dataset.name + '}}';
      else if (c.tagName === 'BR') { if (!(n !== root && n.childNodes.length === 1)) out += '\n'; }
-     else { if ((c.tagName === 'DIV' || c.tagName === 'P') && out.length > 0 && !out.endsWith('\n')) out += '\n'; walk(c); }
+     else { const prev = n.childNodes[i - 1]; if ((c.tagName === 'DIV' || c.tagName === 'P') && i > 0 && !(prev?.nodeType === 3 && prev.data.endsWith('\n'))) out += '\n'; walk(c); }
     }
    }
   };
