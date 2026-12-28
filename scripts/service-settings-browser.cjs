@@ -475,8 +475,27 @@ async function pushServiceSection(c) {
  await page.waitForSelector('#delivery-failures-counts');
  const rows = await page.locator('#delivery-failures-counts tbody tr').count();
  const sum = await page.locator('#delivery-failures-summary').textContent();
- check(rows === 7 && sum === '失敗・期限切れの記録はありません。' && await page.locator('#delivery-failures-recent').count() === 0, '記録が無いときは7種類すべて0件・「記録はありません」・直近の表は出ない');
+ check(rows === 7 && sum === '失敗・期限切れの記録はありません。成功は合計0件です。' && await page.locator('#delivery-failures-recent').count() === 0 && await page.locator('#delivery-failures-empty').textContent() === '送信の記録はありません。', '記録が無いときは7種類すべて0件・「記録はありません」・履歴の表は出ない');
  check(!/@|SENTINEL|payload/i.test(await page.locator('#admin-delivery-failures').innerText()), '区画に宛先・本文らしき文字を出さない');
+ // 成功も履歴に出し、「失敗だけを表示する」で絞り込める（応答は合成。宛先・本文は応答にも画面にも無い）
+ {
+  const kinds = ['push-manual', 'push-event', 'mail-business', 'mail-digest', 'mail-event', 'mail-rollback', 'mail-manual'];
+  const body = { counts: kinds.map((k, i) => ({ kind: k, failed: i === 2 ? 1 : 0, expired: i === 0 ? 1 : 0, sent: i === 2 ? 3 : i === 6 ? 2 : 0 })),
+    recent: [{ at: '2026-12-20T10:03:00Z', kind: 'mail-business', state: 'failed', reason: 'Permanent' }, { at: '2026-12-20T10:01:00Z', kind: 'push-manual', state: 'expired', reason: 'Expired' }],
+    sentRecent: [{ at: '2026-12-20T10:04:00Z', kind: 'mail-manual', state: 'sent', reason: 'None' }, { at: '2026-12-20T10:02:00Z', kind: 'mail-business', state: 'sent', reason: 'None' }, { at: '2026-12-20T10:00:00Z', kind: 'mail-manual', state: 'sent', reason: 'None' }] };
+  await page.route('**/api/ui/admin/delivery-failures', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }));
+  await page.locator('#delivery-failures-reload').click();
+  await page.waitForFunction(() => document.querySelectorAll('#delivery-failures-recent tbody tr').length === 5);
+  const all = await page.locator('#delivery-failures-recent tbody tr').evaluateAll(rs => rs.map(r => r.dataset.result + ':' + r.children[2].textContent + ':' + r.children[3].textContent));
+  check(all.join('|') === 'sent:成功:―|failed:失敗:送信先に恒久的に拒否された|sent:成功:―|expired:期限切れ:期限を過ぎた|sent:成功:―' && await page.locator('#delivery-failures-summary').textContent() === '失敗・期限切れの記録が合計2件あります。成功は合計5件です。' &&
+        await page.locator('#delivery-failures-counts thead th').allTextContents().then(t => t.join() === '種類,成功,失敗,期限切れ'), '履歴は成功・失敗・期限切れを新しい順に出し、件数の表に成功の列がある');
+  await page.locator('#delivery-failures-only').check();
+  const failed = await page.locator('#delivery-failures-recent tbody tr').evaluateAll(rs => rs.map(r => r.dataset.result));
+  check(failed.join() === 'failed,expired' && await page.locator('#delivery-failures-only').isChecked() && await page.evaluate(() => document.activeElement?.id) === 'delivery-failures-only', '「失敗だけを表示する」で失敗・期限切れだけに絞り込める（操作位置は保たれる）');
+  check(!/@|SENTINEL|payload|件名|宛先:/i.test(await page.locator('#admin-delivery-failures').innerText()), '成功の行にも宛先・本文を出さない');
+  await page.locator('#delivery-failures-only').uncheck();
+  await page.unroute('**/api/ui/admin/delivery-failures');
+ }
  lap('Push配信の状態：表示');
  // ---- 2 有効（注入）：注意を出さない ----
  sticky = { status: 200, body: { enabled: true } }; await readBudget(20); await page.goto(c.base + '/#/admin/notifications'); await page.reload(); await page.waitForSelector('#admin-push-service');

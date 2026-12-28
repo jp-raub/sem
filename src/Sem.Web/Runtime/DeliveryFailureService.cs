@@ -7,10 +7,10 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>種類ごとの、保持期間内に残っている失敗（Failed）と期限切れ（Expired）の件数。</summary>
-public sealed record DeliveryFailureCount(string Kind, int Failed, int Expired);
+public sealed record DeliveryFailureCount(string Kind, int Failed, int Expired, int Sent = 0);
 /// <summary>直近の失敗の1件。時刻は最後の試行の予定時刻（期限切れは期限）で、宛先・本文・件名は持たない。Reason は固定語（英字だけ）。</summary>
 public sealed record DeliveryFailureRecent(DateTimeOffset At, string Kind, string State, string Reason);
-public sealed record DeliveryFailureView(IReadOnlyList<DeliveryFailureCount> Counts, IReadOnlyList<DeliveryFailureRecent> Recent);
+public sealed record DeliveryFailureView(IReadOnlyList<DeliveryFailureCount> Counts, IReadOnlyList<DeliveryFailureRecent> Recent, IReadOnlyList<DeliveryFailureRecent>? SentRecent = null);
 public sealed record DeliveryFailureResult(EventAdminStatus Status, DeliveryFailureView? View = null);
 
 /// <summary>
@@ -28,7 +28,8 @@ public sealed class DeliveryFailureService(ApplicationDbContext db)
 
     static string Word(string? w) => w is { Length: > 0 and <= 24 } && w.All(char.IsAsciiLetter) ? w : Other;
 
-    sealed record Scan(string Kind, int Failed, int Expired, List<DeliveryFailureRecent> Recent);
+    sealed record Scan(string Kind, int Failed, int Expired, List<DeliveryFailureRecent> Recent, int Sent = 0, List<DeliveryFailureRecent>? SentRecent = null);
+    const string Sent = "Sent";
 
     // 1種類ぶん：失敗＋期限切れの対象行（failedOrExpired）から、期限切れの件数・全件数・直近10件を読む。直近10件は行そのもの（宛先は読むが捨てる）を10行だけ取り、必要な値だけを残す。
     static async Task<Scan> ScanAsync<T>(string kind, IQueryable<T> failedOrExpired, Expression<Func<T, bool>> isExpired, Expression<Func<T, long>> atExpression, Func<T, string?> reason, CancellationToken ct) where T : class
@@ -38,6 +39,15 @@ public sealed class DeliveryFailureService(ApplicationDbContext db)
         var rows = await failedOrExpired.OrderByDescending(atExpression).Take(RecentMax).ToListAsync(ct);
         var at = atExpression.Compile(); var isExp = isExpired.Compile();
         return new(kind, total - expired, expired, rows.Select(r => new DeliveryFailureRecent(DateTimeOffset.FromUnixTimeSeconds(at(r)), kind, isExp(r) ? Expired : Failed, Word(reason(r)))).ToList());
+    }
+
+    // 成功（Push＝Accepted・メール＝Sent）の件数と直近10件。時刻は受理・送信の時刻（無ければ予定時刻）。宛先・本文は読まない。
+    static async Task<Scan> WithSentAsync<T>(Scan failures, IQueryable<T> sentRows, Expression<Func<T, long>> atExpression, CancellationToken ct) where T : class
+    {
+        var sent = await sentRows.CountAsync(ct);
+        var rows = await sentRows.OrderByDescending(atExpression).Take(RecentMax).ToListAsync(ct);
+        var at = atExpression.Compile();
+        return failures with { Sent = sent, SentRecent = rows.Select(r => new DeliveryFailureRecent(DateTimeOffset.FromUnixTimeSeconds(at(r)), failures.Kind, Sent, "None")).ToList() };
     }
 
     async Task<EventAdminStatus> AdminCoreAsync(AccountPasskeySession s, CancellationToken ct)
@@ -51,23 +61,24 @@ public sealed class DeliveryFailureService(ApplicationDbContext db)
     {
         var scans = new List<Scan>
         {
-            await ScanAsync("push-manual", db.Set<ManualNotificationPushDelivery>().AsNoTracking().Where(d => d.State == Failed || d.State == Expired),
-                d => d.State == Expired || d.Reason == Expired || d.Reason == "RetryWindow", d => d.State == Expired ? d.ExpiresAt : d.DueAt, d => d.Reason, ct),
-            await ScanAsync("push-event", db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.Status == Failed),
-                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct),
-            await ScanAsync("mail-business", db.BusinessNotifications.AsNoTracking().Where(d => d.Status == Failed),
-                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct),
-            await ScanAsync("mail-digest", db.DailyDigestMails.AsNoTracking().Where(d => d.Status == Failed),
-                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct),
-            await ScanAsync("mail-event", db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.Status == Failed),
-                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct),
-            await ScanAsync("mail-rollback", db.EventRollbackMails.AsNoTracking().Where(d => d.Status == Failed),
-                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct),
-            await ScanAsync("mail-manual", db.ManualNotificationMailDeliveries.AsNoTracking().Where(d => d.Status == Failed),
-                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct),
+            await WithSentAsync(await ScanAsync("push-manual", db.Set<ManualNotificationPushDelivery>().AsNoTracking().Where(d => d.State == Failed || d.State == Expired),
+                d => d.State == Expired || d.Reason == Expired || d.Reason == "RetryWindow", d => d.State == Expired ? d.ExpiresAt : d.DueAt, d => d.Reason, ct), db.Set<ManualNotificationPushDelivery>().AsNoTracking().Where(d => d.State == "Accepted"), d => d.ProviderAcceptedAt ?? d.DueAt, ct),
+            await WithSentAsync(await ScanAsync("push-event", db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.Status == Failed),
+                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct), db.Set<EventPushDelivery>().AsNoTracking().Where(d => d.Status == "Accepted"), d => d.AcceptedAt ?? d.Due, ct),
+            await WithSentAsync(await ScanAsync("mail-business", db.BusinessNotifications.AsNoTracking().Where(d => d.Status == Failed),
+                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct), db.BusinessNotifications.AsNoTracking().Where(d => d.Status == Sent), d => d.SentAt ?? d.Due, ct),
+            await WithSentAsync(await ScanAsync("mail-digest", db.DailyDigestMails.AsNoTracking().Where(d => d.Status == Failed),
+                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct), db.DailyDigestMails.AsNoTracking().Where(d => d.Status == Sent), d => d.SentAt ?? d.Due, ct),
+            await WithSentAsync(await ScanAsync("mail-event", db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.Status == Failed),
+                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct), db.Set<EventMailDelivery>().AsNoTracking().Where(d => d.Status == Sent), d => d.SentAt ?? d.Due, ct),
+            await WithSentAsync(await ScanAsync("mail-rollback", db.EventRollbackMails.AsNoTracking().Where(d => d.Status == Failed),
+                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct), db.EventRollbackMails.AsNoTracking().Where(d => d.Status == Sent), d => d.SentAt ?? d.Due, ct),
+            await WithSentAsync(await ScanAsync("mail-manual", db.ManualNotificationMailDeliveries.AsNoTracking().Where(d => d.Status == Failed),
+                d => d.Error == Expired || d.Error == "RetryWindow", d => d.Due, d => d.Error, ct), db.ManualNotificationMailDeliveries.AsNoTracking().Where(d => d.Status == Sent), d => d.SentAt ?? d.Due, ct),
         };
-        return new(scans.Select(s => new DeliveryFailureCount(s.Kind, s.Failed, s.Expired)).ToList(),
-            scans.SelectMany(s => s.Recent).OrderByDescending(r => r.At).ThenBy(r => r.Kind, StringComparer.Ordinal).Take(RecentMax).ToList());
+        return new(scans.Select(s => new DeliveryFailureCount(s.Kind, s.Failed, s.Expired, s.Sent)).ToList(),
+            scans.SelectMany(s => s.Recent).OrderByDescending(r => r.At).ThenBy(r => r.Kind, StringComparer.Ordinal).Take(RecentMax).ToList(),
+            scans.SelectMany(s => s.SentRecent ?? []).OrderByDescending(r => r.At).ThenBy(r => r.Kind, StringComparer.Ordinal).Take(RecentMax).ToList());
     }
 
     /// <summary>全体管理者だけの読取。権限と値を同じスナップショット（読取トランザクション）で読む。</summary>
