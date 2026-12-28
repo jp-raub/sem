@@ -269,7 +269,7 @@ static class FirstSetupMailChecks
                 });
             }, mailProbe: hooks));
         for (var n = 0; ; n++) {
-            if (r.Task.IsCompleted) throw new Exception("first-setup-mail: 初期化待ちホストが終了しました");
+            if (r.Task.IsCompleted) throw new Exception("first-setup-mail: 初期化待ちホストが終了しました（" + HostExitDiagnostics.Describe(r.Task, r.Err) + "）");
             if (r.Err.ToString().Contains("SEM_SETUP_CODE code=", StringComparison.Ordinal)) break;
             if (n > 400) throw new Exception("first-setup-mail: 初期化待ちホストが起動しません");
             await Task.Delay(50);
