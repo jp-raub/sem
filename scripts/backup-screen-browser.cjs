@@ -466,12 +466,12 @@ async function body({ page, context, reference, base, check, database, errors, r
    const ssHandler = r => { if (r.request().method() !== 'GET') { ss.posts++; return r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }); } ss.gets++; return r.fulfill({ status: ss.plan.status ?? 200, contentType: 'application/json', body: JSON.stringify(ss.plan.body ?? {}) }); };
    await page.route(SS, ssHandler);
    const openSs = async plan => { ss.plan = plan; ss.gets = 0; await page.goto('about:blank'); await page.goto(base + '/#/admin/backups'); await page.waitForSelector('#service-settings-backup'); await page.waitForFunction(() => !document.querySelector('#ssb-loading')); };
-   const body = o => ({ state: 'ready', retentionDays: 7, truncated: false, items: [{ at: 1798419723, bytes: 4096, verified: true }, { at: 1798419000, bytes: null, verified: false }], ...o });
+   const body = o => ({ state: 'ready', retentionDays: 7, truncated: false, items: [{ id: 'a'.repeat(32), at: 1798419723, bytes: 4096, verified: true }, { id: 'b'.repeat(32), at: 1798419000, bytes: null, verified: false }], ...o });
    await openSs({ body: body() });
    const box = await page.locator('#service-settings-backup').innerText();
    check(ss.gets === 1 && await page.locator('#ssb-list tbody tr').count() === 2 && /保管中：2件/.test(box) && /7日間/.test(box) && /件数の上限はありません/.test(box) && /メールのパスワードは含まれません/.test(box), 'サービス設定の自動バックアップ：説明（7日・件数の上限なし・パスワードを含まない）と2件の一覧。GETは1回');
    check(/確認済み/.test(await page.locator('#ssb-list tbody tr').nth(0).innerText()) && /4\.0 KB/.test(await page.locator('#ssb-list tbody tr').nth(0).innerText()) && /作成途中（使えません）/.test(await page.locator('#ssb-list tbody tr').nth(1).innerText()), '確認済みはサイズつき、未検証は「作成途中（使えません）」（成功に見せない）');
-   check(/画面から戻す機能はまだありません/.test(box) && await page.locator('#service-settings-backup button:not(#ssb-reload)').count() === 0 && await page.locator('#service-settings-backup [data-restore]').count() === 0 && ss.posts === 0, '一覧を見るだけ：戻す・消す操作は出さない（戻せると見せない）。POSTなし');
+   check(/サービス設定だけを選んだ時点へ戻します/.test(box) && await page.locator('#ssb-list tbody tr [data-ssb-restore]').count() === 1 && /—/.test(await page.locator('#ssb-list tbody tr').nth(1).innerText()) && ss.posts === 0, '戻す操作は確認済みの保管にだけ出す（作成途中には出さない）。開いただけでは何も送らない');
    await page.locator('#ssb-reload').click(); await page.waitForFunction(() => document.querySelector('#ssb-reload')?.textContent === '一覧を再読み込み' && !document.querySelector('#ssb-reload').disabled);
    check(ss.gets === 2, '再読み込みでもう1回読む');
    await openSs({ body: body({ items: [] }) });
@@ -482,10 +482,43 @@ async function body({ page, context, reference, base, check, database, errors, r
    check(await page.locator('#ssb-unavailable').count() === 1 && await page.locator('#ssb-list').count() === 0, '読めないときは運用者への確認を促す（一覧なし）');
    await openSs({ status: 503, body: {} });
    check(await page.locator('#ssb-retry').count() === 1 && await page.locator('#ssb-list').count() === 0 && /保管されていないという意味ではありません/.test(await page.locator('#ssb-error').textContent()), '読取失敗は再読み込みを出し、未保管とは言わない');
-   await openSs({ body: body({ items: [{ at: 'x', bytes: 1, verified: true }] }) });
+   await openSs({ body: body({ items: [{ id: 'a'.repeat(32), at: 'x', bytes: 1, verified: true }] }) });
    check(await page.locator('#ssb-retry').count() === 1 && await page.locator('#ssb-list').count() === 0, '形の合わない応答は採用しない');
-   await openSs({ body: body({ items: Array.from({ length: 40 }, (_, i) => ({ at: 1798419723 - i * 60, bytes: 100, verified: true })) , truncated: true }) });
+   await openSs({ body: body({ items: Array.from({ length: 40 }, (_, i) => ({ id: i.toString(16).padStart(32, '0'), at: 1798419723 - i * 60, bytes: 100, verified: true })) , truncated: true }) });
    check(await page.locator('#ssb-list tbody tr').count() === 30 && /40件以上/.test(await page.locator('#ssb-count').textContent()) && await page.locator('#ssb-more').count() === 1, '31件目以降は「新しい順に30件まで表示」');
+   // 戻す：試算 → 確認 → 実行。応答の注入
+   {
+    const RS = /\/api\/ui\/admin\/service-settings-backups\/.+/; const rs = { preview: null, restore: null, previews: 0, restores: [] };
+    const rsHandler = r => { const m = r.request().method(); if (m === 'GET') { rs.previews++; return r.fulfill({ status: rs.preview.status ?? 200, contentType: 'application/json', body: JSON.stringify(rs.preview.body ?? {}) }); } rs.restores.push(r.request().postData()); return r.fulfill({ status: rs.restore.status ?? 200, contentType: 'application/json', body: JSON.stringify(rs.restore.body ?? {}) }); };
+    await page.route(RS, rsHandler);
+    const NOT = 'メール送信設定（SMTP）・組込みのテーマ・イベント・アカウント・回答などは戻しません。';
+    const pv = o => ({ tables: [{ table: '共通設定', changed: 1 }, { table: 'メール文面', changed: 0 }, { table: 'イベントプリセット設定（演奏パート）', changed: 3 }], total: 4, notRestored: NOT, ...o });
+    await openSs({ body: body() });
+    rs.preview = { body: pv() }; rs.restore = { body: { restored: true, ...pv() } };
+    await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run');
+    const pt = await page.locator('#ssb-restore').innerText();
+    check(rs.previews === 1 && rs.restores.length === 0 && /合計4件/.test(pt) && /共通設定：1件/.test(pt) && /演奏パート）：3件/.test(pt) && !/メール文面：/.test(pt) && /SMTP/.test(pt) && /戻す前の状態も自動で保管/.test(pt), '戻す：まず試算（変更のある項目だけ・戻さないもの・戻す前の保管を表示）。まだ何も送らない');
+    await page.locator('#ssr-cancel').click();
+    check(await page.locator('#ssb-restore *').count() === 0 && rs.restores.length === 0, 'やめるを押すと閉じる（何も送らない）');
+    await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-done');
+    check(rs.restores.length === 1 && JSON.stringify(JSON.parse(rs.restores[0])) === JSON.stringify({ id: 'a'.repeat(32), confirm: true }) && /戻しました（4件）/.test(await page.locator('#ssr-done').textContent()) && /戻す前の状態も保管/.test(await page.locator('#ssr-done').textContent()), '実行：id と確認だけを1回送り、結果を件数で表示する');
+    await openSs({ body: body() });
+    rs.preview = { body: pv({ total: 0, tables: [{ table: '共通設定', changed: 0 }] }) };
+    await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-same');
+    check(await page.locator('#ssr-run').isDisabled(), '変更が無いときは「同じ内容」と表示し、実行を押せない');
+    await page.locator('#ssr-cancel').click();
+    for (const [st, re] of [[404, /見つかりません/], [409, /今は戻せません/], [403, /全体管理者だけ/], [500, /戻せませんでした/]]) {
+     rs.preview = { status: st, body: {} }; await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-error');
+     check(re.test(await page.locator('#ssr-error').textContent()) && await page.locator('#ssr-run').count() === 0, '試算の失敗 ' + st + '：理由を示し、実行は出さない');
+     await page.locator('#ssr-close').click();
+    }
+    rs.preview = { body: pv({ extra: 1 }) }; await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-error');
+    check(await page.locator('#ssr-run').count() === 0, '形の合わない試算は採用しない');
+    await page.locator('#ssr-close').click();
+    rs.preview = { body: pv() }; rs.restore = { status: 409, body: {} }; await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-error');
+    check(/今は戻せません/.test(await page.locator('#ssr-error').textContent()) && await page.locator('#ssr-done').count() === 0, '実行の失敗を成功に見せない');
+    await page.unroute(RS, rsHandler);
+   }
    await page.unroute(SS, ssHandler);
   }
   // 一般の利用者

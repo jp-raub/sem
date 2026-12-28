@@ -543,7 +543,7 @@ node scripts/ui-inventory-browser.cjs
 
 [保管一覧の読取APIの接続](BACKUP-LIST-CONNECTION.ja.md)。`GET /api/ui/admin/backups`（全体管理者・担当管理者。GETだけ・削除復元なし）が、保管中のコピーの一覧（種類・時刻・検証済みか・サイズ。名前・パスは出さず、リンク・形式外は辿らない。走査5000件・一覧100件の上限）と自動バックアップの最後の成功／失敗（状態ファイルの固定語）を返す。次回の自動実行は全体管理者にだけ含める。専用の読取窓 `sem-backup-state`（`sem-event-read` を消費しない）。画面接続（[BACKUP-SCREEN-CONNECTION](BACKUP-SCREEN-CONNECTION.ja.md) の「未接続」の解消）は別PR。検査：`tests/Sem.EventAdmin.Checks/BackupListChecks.cs`（ローカル。CI・実機・実volumeは未実施）。
 
-[サービス設定の自動バックアップの接続](SERVICE-SETTINGS-BACKUP-CONNECTION.ja.md)。サービス管理の設定（共通設定・イベントプリセット・通知・メール文面・メール送信設定・バックアップ時刻）を保存するたびに、設定の表だけをJSONで `settings-*` へ自動保管する（DBへの書込み文を見て検知・5秒まとめて1件・同内容は積まない・メールのパスワードは書かない）。作成から7日を超えたものだけを消し、件数の上限はない（自動・手動・更新前・復元前・イベント単位には触れない）。`GET /api/ui/admin/service-settings-backups`（全体管理者のみ・読み取り専用）とバックアップ管理の一覧表示まで。**画面から戻す機能は未実装**。migration不要。検査：Hosting.Checks／EventAdmin.Checks `ServiceSettingsBackupChecks`・`SEM_FOCUSED_BACKUP_SCREEN`（ローカル。CI・実機・実volumeは未実施）。
+[サービス設定の自動バックアップの接続](SERVICE-SETTINGS-BACKUP-CONNECTION.ja.md)。サービス管理の設定（共通設定・イベントプリセット・通知・メール文面・メール送信設定・バックアップ時刻）を保存するたびに、設定の表だけをJSONで `settings-*` へ自動保管する（DBへの書込み文を見て検知・5秒まとめて1件・同内容は積まない・メールのパスワードは書かない）。作成から7日を超えたものだけを消し、件数の上限はない（自動・手動・更新前・復元前・イベント単位には触れない）。`GET /api/ui/admin/service-settings-backups`（全体管理者のみ）と一覧表示、さらに選んだ時点へ戻す機能（試算 `GET …/{id}/preview`・実行 `POST …/restore`。戻す前の状態も保管・1トランザクション・SMTP設定は戻さない）。migration不要。検査：Hosting.Checks／EventAdmin.Checks `ServiceSettingsBackupChecks`・`SEM_FOCUSED_BACKUP_SCREEN`（ローカル。CI・実機・実volumeは未実施）。
 
 ## 管理者による代理登録・代理の回答更新（設計＋サーバーAPIを実装済み。UIは検索・現状表示まで接続）
 
