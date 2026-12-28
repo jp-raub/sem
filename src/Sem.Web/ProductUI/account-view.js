@@ -427,6 +427,7 @@
   if(r.status!==200||!v||typeof v.state!=='string'){slot.replaceChildren(el('p',{role:'alert',text:'アカウント削除の状態を表示できません。'}),el('button',{type:'button',id:'retry-deletion',text:'再読み込み'}));slot.querySelector('#retry-deletion').onclick=()=>load(slot,{dateText,unauthorized});return;}
   const intro=el('div',{},
    el('p',{text:'削除を申請すると、全体管理者が理由を確認して承認します。承認されると、登録のメールアドレスへ復旧キーが届き、個人情報が削除されます。'}),
+   el('p',{class:'tiny muted',text:'未開催（開催日の24時を過ぎていない）のイベントへ演奏の参加登録があるときは、申請できません。先に参加登録をすべてキャンセルしてください。観覧だけの登録は妨げにならず、未開催のイベントの観覧は削除時にキャンセルされます。'}),
    el('p',{class:'tiny muted',text:'削除される情報：'+ERASED+'。'}),
    el('p',{class:'tiny muted',text:'残る情報：'+KEPT+'。'}),
    el('p',{class:'tiny muted',text:'あとで同じ人として使い直すときは、新しいアカウントを作り、登録から1週間以内でイベントへの参加登録をする前に、復旧キーで履歴の引き継ぎを申請できます。'}));
