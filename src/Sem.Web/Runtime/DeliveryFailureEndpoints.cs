@@ -44,8 +44,9 @@ public static class DeliveryFailureEndpoints
         }
         await c.Response.WriteAsJsonAsync(new
         {
-            counts = r.View!.Counts.Select(x => new { kind = x.Kind, failed = x.Failed, expired = x.Expired }),
-            recent = r.View.Recent.Select(x => new { at = x.At.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture), kind = x.Kind, state = x.State.ToLowerInvariant(), reason = x.Reason })
+            counts = r.View!.Counts.Select(x => new { kind = x.Kind, failed = x.Failed, expired = x.Expired, sent = x.Sent }),
+            recent = r.View.Recent.Select(x => new { at = x.At.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture), kind = x.Kind, state = x.State.ToLowerInvariant(), reason = x.Reason }),
+            sentRecent = (r.View.SentRecent ?? []).Select(x => new { at = x.At.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture), kind = x.Kind, state = x.State.ToLowerInvariant(), reason = x.Reason })
         }, c.RequestAborted);
     }
 }

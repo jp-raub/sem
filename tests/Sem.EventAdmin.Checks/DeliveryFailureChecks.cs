@@ -57,10 +57,10 @@ static class DeliveryFailureChecks
 
         // ---- 記録が空：7種類すべて0件・直近なし ----
         var empty = await ca.Get(Route);
-        Check(empty.Code == 200 && empty.Headers.Contains("no-store", StringComparison.OrdinalIgnoreCase) && empty.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["counts", "recent"]), "全体管理者は200（no-store・キーはcountsとrecentだけ）");
+        Check(empty.Code == 200 && empty.Headers.Contains("no-store", StringComparison.OrdinalIgnoreCase) && empty.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["counts", "recent", "sentRecent"]), "全体管理者は200（no-store・キーはcountsとrecentだけ）");
         var kinds = new[] { "push-manual", "push-event", "mail-business", "mail-digest", "mail-event", "mail-rollback", "mail-manual" };
         Check(empty.Json().GetProperty("counts").EnumerateArray().Select(x => x.GetProperty("kind").GetString()).SequenceEqual(kinds) &&
-              empty.Json().GetProperty("counts").EnumerateArray().All(x => x.GetProperty("failed").GetInt32() == 0 && x.GetProperty("expired").GetInt32() == 0) && empty.Json().GetProperty("recent").GetArrayLength() == 0, "記録が無ければ7種類すべて0件・直近は空");
+              empty.Json().GetProperty("counts").EnumerateArray().All(x => x.GetProperty("failed").GetInt32() == 0 && x.GetProperty("expired").GetInt32() == 0 && x.GetProperty("sent").GetInt32() == 0) && empty.Json().GetProperty("recent").GetArrayLength() == 0 && empty.Json().GetProperty("sentRecent").GetArrayLength() == 0, "記録が無ければ7種類すべて0件・直近は空");
 
         // ---- 失敗・期限切れの記録（合成）----
         string Push(string id, string state, string reason, long expires, long due, string? accepted = null) =>
@@ -89,6 +89,13 @@ static class DeliveryFailureChecks
         Check(recent.Length == 10 && Line(recent[0]) == $"{At(T + 200)}|push-manual|expired|Expired" && Line(recent[1]) == $"{At(T + 190)}|mail-manual|failed|Permanent" && Line(recent[2]) == $"{At(T + 180)}|mail-rollback|expired|Expired" &&
               Line(recent[5]) == $"{At(T + 150)}|mail-business|failed|Other" && Line(recent[7]) == $"{At(T + 130)}|push-event|expired|Expired" && Line(recent[9]) == $"{At(T + 110)}|push-event|failed|Gone",
             "直近は新しい順に最大10件（時刻・種類・状態・理由）。期限切れは期限の時刻、失敗は最後の予定時刻。固定語でない理由は Other");
+        // 成功（Push＝Accepted・メール＝Sent）の件数と直近。成功の時刻は受理・送信の時刻（ここでは両方とも1）。宛先・本文は出さない。
+        var sentCounts = res.Json().GetProperty("counts").EnumerateArray().ToDictionary(x => x.GetProperty("kind").GetString()!, x => x.GetProperty("sent").GetInt32());
+        var sentRecent = res.Json().GetProperty("sentRecent").EnumerateArray().Select(Line).ToArray();
+        Check(sentCounts["push-manual"] == 1 && sentCounts["mail-business"] == 1 && sentCounts.Where(x => x.Key != "push-manual" && x.Key != "mail-business").All(x => x.Value == 0) &&
+              sentRecent.SequenceEqual([$"{At(1)}|mail-business|sent|None", $"{At(1)}|push-manual|sent|None"]),
+            "成功の件数と直近（時刻・種類・sent・None）。失敗・待ち中・取消・抑止は数えない: " + string.Join(",", sentCounts.Select(x => x.Key + "=" + x.Value)) + " / " + string.Join(",", sentRecent));
+        Check(res.Json().GetProperty("sentRecent").EnumerateArray().All(r => r.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["at", "kind", "reason", "state"])), "成功の各件のキーも at・kind・reason・state だけ（宛先・本文なし）");
         Check(res.Json().GetProperty("recent").EnumerateArray().All(r => r.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["at", "kind", "reason", "state"])), "直近の各件のキーは at・kind・reason・state だけ");
         Check(!res.Body.Contains(Sentinel) && !res.Body.Contains("u-") && !res.Body.Contains("payload") && !res.Body.Contains(eventId) && !res.Body.Contains("bad word"), "宛先・利用者・イベント・本文・固定語でない理由を応答へ出さない");
         Check(RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "読取では何も書かない");
