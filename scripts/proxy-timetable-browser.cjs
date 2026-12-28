@@ -26,11 +26,12 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  await page.addInitScript(() => { window.__pxXss = 0; });
 
  // ---- 記録 ----
- const rec = { search: [], subject: [], reg: [], rel: [], ans: [], own: [] };
+ const rec = { list: [], search: [], subject: [], reg: [], rel: [], ans: [], own: [] };
  context.on('request', r => {
   const u = new URL(r.url()); if (u.origin !== base || r.method() !== 'POST') return;
   const e = { url: r.url(), body: r.postData() || '', at: Date.now() };
-  if (/\/proxy\/subjects\/search$/.test(u.pathname)) rec.search.push(e);
+  if (/\/proxy\/subjects\/list$/.test(u.pathname)) rec.list.push(e);
+  else if (/\/proxy\/subjects\/search$/.test(u.pathname)) rec.search.push(e);
   else if (/\/proxy\/subject$/.test(u.pathname)) rec.subject.push(e);
   else if (/\/proxy\/registrations$/.test(u.pathname)) rec.reg.push(e);
   else if (/\/proxy\/answers$/.test(u.pathname)) rec.ans.push(e);
@@ -153,6 +154,15 @@ async function body({ page, context, base, check, database, errors, readLimits, 
 
  // ---- 3 検索と対象者の選択（実サーバー） ----
  await enter();
+ // 入力が空のときは利用者の一覧から選べる（開いた直後に1回だけ一覧を読む）。入力に合わせて自動で絞り込む（ボタンを押さない）。
+ await page.waitForFunction(() => document.querySelectorAll('#pm-candidates button[data-pm-user]').length > 0);
+ check(rec.list.length === 1 && JSON.parse(rec.list[0].body).offset === 0 && rec.search.length === 0 && /参加者の一覧です/.test(await text('#pm-search-status')), '入力が空：開いた直後に一覧を1回だけ読み、候補から選べる（検索は呼ばない）');
+ await page.locator('#pm-query').pressSequentially('代理テスト', { delay: 30 });
+ await page.waitForFunction(() => document.querySelectorAll('#pm-candidates button[data-pm-user]').length === 3);
+ check(rec.search.length === 1 && JSON.parse(rec.search[0].body).query === '代理テスト', 'インクリメンタルサーチ：入力が止まると自動で絞り込む（打鍵ごとには送らず、検索ボタン不要）');
+ await page.locator('#pm-query').fill(''); await page.waitForFunction(() => document.querySelectorAll('#pm-candidates button[data-pm-user]').length > 3);
+ check(rec.list.length === 2, '入力を消すと一覧に戻る');
+ reset();
  await search('a');
  check(rec.search.length === 0 && /2〜50文字/.test(await text('#pm-search-status')), '2文字未満は送らない');
  await search('代理テスト'); await page.waitForFunction(() => document.querySelectorAll('#pm-candidates button').length === 3);
