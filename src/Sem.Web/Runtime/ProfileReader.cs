@@ -21,6 +21,8 @@ public static class ProfileReader {
    using var snapshot=((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred:true);await using var tx=await db.Database.UseTransactionAsync(snapshot,ct);
    if(!await AuthenticationSession.ValidAsync(db,principal,identity,ct))return new("unauthorized");
    var actor=AuthenticationSession.SingleClaim(principal,identity.ClaimsIdentity.UserIdClaimType)!;
+   // 削除済みのアカウント（AccountDeletionService）は、プロフィールを持たない。404と区別して「削除済み」と示す（本人のID以外は一切返さない。表示名・履歴は呼び出し側が既に持つ範囲）。
+   if(!image&&await db.DeletedAccounts.AsNoTracking().AnyAsync(d=>d.UserId==target,ct))return new("deleted");
    var user=await db.Users.AsNoTracking().Where(u=>u.Id==target&&u.Enabled&&u.EmailConfirmed).Select(u=>new{u.Id,u.DisplayName}).SingleOrDefaultAsync(ct);if(user is null)return new("not-found");
    if(image){var row=await db.ProfileImages.AsNoTracking().Where(p=>p.UserId==target).Select(p=>new{p.Data,p.Width,p.Height}).SingleOrDefaultAsync(ct);if(row is null||row.Data.Length==0)return new("not-found");var bytes=row.Data;
     if(bytes.Length is <24 or >1048576||row.Width is <1 or >512||row.Height is <1 or >512||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})||!bytes.AsSpan(12,4).SequenceEqual("IHDR"u8)||BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16,4))!=row.Width||BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20,4))!=row.Height)return new("invalid");
