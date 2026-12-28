@@ -157,14 +157,14 @@ async function body(args) {
   const kindGets = listGets.length - g0; // 画面が送ったGETだけ（この後の apiGet は数えない）
   const api = (await apiGet(LIST_PATH + '/' + KIND)).json;
   check(await content('#mt-editor-heading') === '「開催通知」の文面' && await page.locator('#mt-kind-state').textContent() === '既定の文面', '開催通知を開くと見出しと「既定の文面」を示す');
-  check(await page.locator('#mt-subject').inputValue() === api.defaultSubject && await page.locator('#mt-body').inputValue() === api.defaultBody, '未編集の種類は、入力欄に既定の件名・本文が入る');
+  check(await page.locator('#mt-subject').evaluate(e => e.value) === api.defaultSubject && await page.locator('#mt-body').evaluate(e => e.value) === api.defaultBody, '未編集の種類は、入力欄に既定の件名・本文が入る');
   check(await content('#mt-trailer') === api.fixedTrailer && api.fixedTrailer.length > 0, '末尾に自動で付く安全の文は、編集欄ではなく表示だけ（APIの固定文と同じ）');
   const names = await page.locator('#mt-placeholders li').evaluateAll(lis => lis.map(l => l.dataset.placeholder));
   check(JSON.stringify(names) === JSON.stringify(api.items.map(i => i.name)) && (await text('#mt-placeholders [data-placeholder="at_when"]')).includes('必須') && (await text('#mt-placeholders [data-placeholder="event_title"]')).includes('件名・本文で使えます'), 'プレースホルダの一覧に、名前・日本語の説明・必須／任意・件名で使えるかを示す');
   check((await page.locator('#mt-placeholders [data-placeholder="at_when"] button').getAttribute('data-token')) === '{{at_when}}' && !(await text('#mt-placeholders')).includes('{{'), '差し込める項目は、{{名前}}ではなく意味（項目名）で示す');
   const note = await text('#mt-url-note');
   check(note.includes('URL') && note.includes('乗っ取られた') && note.includes('書けません'), '入力欄の近くに、URLが書けない旨とその理由を常に示す');
-  check(await page.evaluate(() => ['#mt-subject', '#mt-body'].every(s => { const e = document.querySelector(s); return e.labels.length === 1 && e.getAttribute('aria-describedby').includes('mt-url-note') && e.getAttribute('aria-describedby').includes('mt-field-error'); })), '件名・本文にラベルがあり、URLの案内とエラー欄が aria-describedby で結び付いている');
+  check(await page.evaluate(() => ['#mt-subject', '#mt-body'].every(s => { const e = document.querySelector(s); return e.getAttribute('aria-labelledby') && document.getElementById(e.getAttribute('aria-labelledby')) && e.getAttribute('aria-describedby').includes('mt-url-note') && e.getAttribute('aria-describedby').includes('mt-field-error'); })), '件名・本文にラベルがあり、URLの案内とエラー欄が aria-describedby で結び付いている');
   check((await text('#mt-subject-count')).includes('/ ' + api.limits.subject + '字') && (await text('#mt-body-count')).includes('/ ' + api.limits.body + '字'), '残り文字数の目安（上限）を示す');
   check(await page.locator('#mt-reset').isDisabled() && (await text('#mt-dirty')) === '変更はありません', '未編集のときは「既定に戻す」を押せず、変更なしと示す');
   check(kindGets === 1, '種類を開くGETは1回だけ');
@@ -172,8 +172,8 @@ async function body(args) {
   await page.locator('#mt-body').fill('A');
   await page.locator('#mt-body').focus(); await page.keyboard.press('End');
   await page.locator('#mt-placeholders [data-placeholder="at_when"] button').click();
-  await page.waitForFunction(() => document.querySelector('#mt-body').value === 'A{{at_when}}' && document.querySelector('#mt-body-meaning').textContent.startsWith('意味で表示：A【'));
-  check(true, '項目をクリックすると本文のカーソル位置へ差し込み、意味で表示する');
+  await page.waitForFunction(() => document.querySelector('#mt-body').value === 'A{{at_when}}' && document.querySelector('#mt-body .mt-tok[data-name=at_when]')?.textContent.length > 0);
+  check(true, '項目をクリックすると本文のカーソル位置へ差し込み、入力欄の中でも意味（項目名）のチップで表示する（保存される値は {{名前}}）');
   await page.locator('#mt-body').fill(api.defaultBody);
   lap('種類を開く');
  }
@@ -194,7 +194,7 @@ async function body(args) {
   check(err.includes('乗っ取られたときに') && err.includes('http://') && await page.locator('#mt-body').getAttribute('aria-invalid') === 'true' && await page.locator('#mt-subject').getAttribute('aria-invalid') === 'true', 'url-not-allowedの理由を入力欄の近くへ示し、入力欄を無効（aria-invalid）にする');
   check((await statusNow()).includes('URL') && await page.locator('#mt-status').getAttribute('role') === 'alert', '状態欄にもエラー（alert）を出し、成功とは表示しない');
   check(row(KIND) === null && audits().length === 0, 'URLを含む文面は保存されず、監査にも残らない');
-  check((await page.locator('#mt-body').inputValue()).includes('https://example.invalid/synthetic') && await page.evaluate(() => document.activeElement?.id === 'mt-body'), '入力は残り、フォーカスは本文へ移る');
+  check((await page.locator('#mt-body').evaluate(e => e.value)).includes('https://example.invalid/synthetic') && await page.evaluate(() => document.activeElement?.id === 'mt-body'), '入力は残り、フォーカスは本文へ移る');
   await page.locator('#mt-body').press('End'); await page.keyboard.type('x');
   await page.waitForFunction(() => document.querySelector('#mt-field-error').hidden);
   check(await page.locator('#mt-body').getAttribute('aria-invalid') === null, '入力を直し始めるとエラー表示を消す');
@@ -208,7 +208,7 @@ async function body(args) {
   await budget(1);
   await askOpen('#mt-save');
   await confirmCancel();
-  check(since(m).length === 0 && await page.evaluate(() => document.activeElement?.id === 'mt-save') && (await page.locator('#mt-body').inputValue()).includes(SENTINEL), '「やめる」ではPOSTせず、入力を残し、フォーカスを保存ボタンへ戻す');
+  check(since(m).length === 0 && await page.evaluate(() => document.activeElement?.id === 'mt-save') && (await page.locator('#mt-body').evaluate(e => e.value)).includes(SENTINEL), '「やめる」ではPOSTせず、入力を残し、フォーカスを保存ボタンへ戻す');
   await askOpen('#mt-save'); await confirmOk();
   await waitStatus('ok', '保存しました');
   const s = sent(m);
@@ -216,7 +216,7 @@ async function body(args) {
   const r = row(KIND);
   check(r && r.Version === 1 && r.SubjectTemplate === SUBJECT_1 && r.BodyTemplate.includes(SENTINEL) && audits().join() === 'MailTemplateUpdated', 'DBに版1で保存され、監査は1件（MailTemplateUpdated）');
   check(await page.locator('#mt-kind-state').textContent() === '編集済み' && await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '編集済み' && await page.locator('#mt-reset').isEnabled() && (await text('#mt-dirty')) === '変更はありません', '保存後は「編集済み」を示し、一覧も更新し、既定に戻せる');
-  check((await page.locator('#mt-body').inputValue()).includes(SENTINEL) && (await text('#mt-kind-updated')).includes('最終更新'), '編集欄はサーバーの保存結果で表示し、最終更新日時を示す');
+  check((await page.locator('#mt-body').evaluate(e => e.value)).includes(SENTINEL) && (await text('#mt-kind-updated')).includes('最終更新'), '編集欄はサーバーの保存結果で表示し、最終更新日時を示す');
   check(await page.locator('#mt-status').getAttribute('role') === 'status' && (await statusNow()).includes('以後に送るメールから'), '成功は status で示し、反映の範囲（送信済みは変わらない）を説明する');
   lap('保存');
  }
@@ -229,7 +229,7 @@ async function body(args) {
   await page.waitForSelector('#mt-confirm:not([hidden])');
   check((await text('#mt-confirm-text')).includes('破棄') && (await page.locator('#mt-editor').getAttribute('data-kind')) === KIND && since(m).length === 0 && await page.locator('#mt-editor-dialog').evaluate(d => d.open), '未保存の編集があるまま閉じると、破棄の確認が出て、モーダルはまだ閉じない');
   await confirmCancel();
-  check((await page.locator('#mt-subject').inputValue()).endsWith('（未保存）') && await page.evaluate(() => document.activeElement?.id === 'mt-close'), '「やめる」で入力を保ち、フォーカスは閉じるボタンへ戻る');
+  check((await page.locator('#mt-subject').evaluate(e => e.value)).endsWith('（未保存）') && await page.evaluate(() => document.activeElement?.id === 'mt-close'), '「やめる」で入力を保ち、フォーカスは閉じるボタンへ戻る');
   await page.locator('#mt-close').click();
   await page.waitForSelector('#mt-confirm:not([hidden])');
   await confirmOk();
@@ -239,7 +239,7 @@ async function body(args) {
   await page.locator('#mt-close').click();
   await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open);
   await openKind(KIND);
-  check(await page.locator('#mt-subject').inputValue() === SUBJECT_1, '未保存の編集を破棄したので、開催通知は保存済みの件名に戻る');
+  check(await page.locator('#mt-subject').evaluate(e => e.value) === SUBJECT_1, '未保存の編集を破棄したので、開催通知は保存済みの件名に戻る');
   lap('種類の切替');
  }
 
@@ -258,7 +258,7 @@ async function body(args) {
   const r = row(KIND);
   check(r && r.Version === 2 && r.SubjectTemplate === null && r.BodyTemplate === null && audits().join() === 'MailTemplateUpdated,MailTemplateReset', 'DBは件名・本文がNULL・版2、監査にリセットが残る');
   const api = (await apiGet(LIST_PATH + '/' + KIND)).json;
-  check(await page.locator('#mt-kind-state').textContent() === '既定の文面' && await page.locator('#mt-subject').inputValue() === api.defaultSubject && await page.locator('#mt-reset').isDisabled() && await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '既定', '画面は既定の文面・一覧は「既定」に戻り、もう一度戻す操作は押せない');
+  check(await page.locator('#mt-kind-state').textContent() === '既定の文面' && await page.locator('#mt-subject').evaluate(e => e.value) === api.defaultSubject && await page.locator('#mt-reset').isDisabled() && await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '既定', '画面は既定の文面・一覧は「既定」に戻り、もう一度戻す操作は押せない');
   lap('既定に戻す');
  }
 
@@ -275,7 +275,7 @@ async function body(args) {
   check(since(m).length === 1 && JSON.parse(since(m)[0].body).expectedVersion === 2, '古い版（2）で保存を送り、サーバーが409を返した');
   const r = row(KIND);
   check(r.Version === 3 && r.SubjectTemplate.includes('他の管理者の件名') && !r.SubjectTemplate.includes('自分の編集'), '他の更新を上書きしていない（DBは版3のまま）');
-  check((await page.locator('#mt-subject').inputValue()).endsWith('（自分の編集）') && await page.locator('#mt-save').isDisabled() && await page.locator('#mt-reset').isDisabled(), '入力中の内容は残り、保存・既定へ戻すは止まる');
+  check((await page.locator('#mt-subject').evaluate(e => e.value)).endsWith('（自分の編集）') && await page.locator('#mt-save').isDisabled() && await page.locator('#mt-reset').isDisabled(), '入力中の内容は残り、保存・既定へ戻すは止まる');
   check((await text('#mt-conflict')).includes('版が古くなっています') && (await text('#mt-reload-latest')).includes('入力中の内容は破棄') && await page.evaluate(() => document.activeElement?.id === 'mt-reload-latest'), '最新を読み直す導線（入力中の内容は破棄と明記）を出し、フォーカスを置く');
   await page.locator('#mt-reload-latest').click();
   await page.waitForFunction(() => !document.querySelector('#mt-conflict') && document.querySelector('#mt-editor').dataset.state === 'ready' && document.querySelector('#mt-subject').value.includes('他の管理者の件名'));
@@ -308,13 +308,13 @@ async function body(args) {
   plan.push({ status: 200, body: { ok: true } });
   await askOpen('#mt-save'); await confirmOk();
   await waitStatus('error', '成功としては扱いません');
-  check(since(m).length === 1 && (await page.locator('#mt-subject').inputValue()).includes('失敗の確認') && await page.locator('#mt-kind-state').textContent() === '編集済み' && row(KIND).Version === 4 && await page.locator('#mt-retry').count() === 0, '形式が違う200は成功にしない（入力は残り、再送ボタンも出さない。実サーバーへは送っていない）');
+  check(since(m).length === 1 && (await page.locator('#mt-subject').evaluate(e => e.value)).includes('失敗の確認') && await page.locator('#mt-kind-state').textContent() === '編集済み' && row(KIND).Version === 4 && await page.locator('#mt-retry').count() === 0, '形式が違う200は成功にしない（入力は残り、再送ボタンも出さない。実サーバーへは送っていない）');
   const injected429 = readLimits.length; // 下で意図して注入する429（エラー案内の確認）は、流量制限の記録から除く
   for (const [status, fragment] of [[429, '操作が多すぎます'], [403, '権限が必要'], [500, '完了できませんでした']]) {
    plan.push({ status, body: { error: 'x' } });
    await askOpen('#mt-save'); await confirmOk();
    await waitStatus('error', fragment);
-   check((await page.locator('#mt-subject').inputValue()).includes('失敗の確認') && await page.locator('#mt-save').isEnabled(), `HTTP ${status} は日本語で案内し、入力を残して再操作できる`);
+   check((await page.locator('#mt-subject').evaluate(e => e.value)).includes('失敗の確認') && await page.locator('#mt-save').isEnabled(), `HTTP ${status} は日本語で案内し、入力を残して再操作できる`);
   }
   readLimits.length = injected429;
   plan.push({ status: 400, body: { error: 'x', code: 'template', errors: ['missing-required'] } });
