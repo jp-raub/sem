@@ -79,7 +79,7 @@ assert(origin.protocol==='https:'&&['localhost','127.0.0.1','[::1]'].includes(or
    const credential=await login();
    r=await session();const state=await r.json();
    ok(r.ok&&state.id==='synthetic-user'&&state.displayName==='合成管理者'&&state.isAdmin===true,'本人最小DTO');
-   ok(Object.keys(state).sort().join(',')==='displayName,id,isAdmin','メール・キー・stamp・sessionをDTOへ出さない');
+   ok(Object.keys(state).sort().join(',')==='displayName,id,isAdmin,managesEvents','メール・キー・stamp・sessionをDTOへ出さない');
    ok(r.headers.get('cache-control').split(',').some(s=>s.trim()==='no-store'),'本人応答no-store');
    r=await session();ok(r.ok,'stamp再生成後もsession claimを保持');
    r=await send('/api/auth/login',{credential});ok(r.status===400,'challenge／署名の再利用拒否 status='+r.status);

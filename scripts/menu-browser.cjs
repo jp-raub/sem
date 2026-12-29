@@ -10,7 +10,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const l2=()=>page.locator('#header-drawer a.menu-l2').allTextContents();
  const forceMode=async mode=>{await page.evaluate(m=>localStorage.setItem('sem.layout-mode',m),mode);await page.reload();await page.waitForSelector('#signed-in-person');};
  for(const admin of[false,true]){
-  if(admin)await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:true})}));
+  await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:admin,managesEvents:false})}));
   await page.setViewportSize({width:390,height:900});await page.goto(base+'/#/');await forceMode('mobile');
   check(JSON.stringify(await l1())===JSON.stringify(admin?['イベント一覧','プロフィール','マイアカウント','表示設定','サービス管理','承認待ちボックス']:['イベント一覧','プロフィール','マイアカウント','表示設定']),'最初に見える第1階層の並び（管理者のみサービス管理。承認待ちボックスは別の変更） '+admin);
   check(JSON.stringify(await page.locator('#header-drawer a.menu-l1').evaluateAll(as=>as.map(a=>a.getAttribute('href'))))===JSON.stringify(admin?['#/','#/profile','#/account','#/appearance','#/admin/service','#/admin/approvals']:['#/','#/profile','#/account','#/appearance']),'第1階層はそれぞれのページへのリンク');

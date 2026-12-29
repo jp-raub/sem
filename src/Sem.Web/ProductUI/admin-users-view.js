@@ -1685,7 +1685,7 @@ window.SemAdminNotificationView=(()=>{
   const section=el('section',{class:'panel',id:'admin-notifications'});
   if(options.frame)section.append(head);else app.append(head);
   app.append(section);
-  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'全体管理者の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
+  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'管理者（全体管理者・担当管理者）の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
   let view=null,draft=new Map(),message=null,busy=false;
   const dirty=()=>view?.items.some(i=>{const d=draft.get(i.kind);return d&&(d.mail!==i.mail||d.push!==i.push);})===true;
   const stateLine=(id,ok,onText,offText)=>el('li',{id,class:ok?'ok':'warn',text:(ok?'✓ ':'△ ')+(ok?onText:offText)});
@@ -1762,8 +1762,8 @@ window.SemApprovalsView=(()=>{
  const DAY=86400000;
  const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼',selfRelease:'登録の取り消しの申請'};
  let gen=0,ctl=null,countCtl=null;
- const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation)\/[A-Za-z0-9-]{1,128}$/.test(hash);
- const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation)\/([A-Za-z0-9-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
+ const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/[A-Za-z0-9-]{1,128}$/.test(hash);
+ const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/([A-Za-z0-9-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
  const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
  const str=(v,n)=>typeof v==='string'&&v.length<=n;
  const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
@@ -1807,7 +1807,7 @@ window.SemApprovalsView=(()=>{
   let notice=null;
   const dt=at=>options.dateText?options.dateText(at):at;
   function paint(items){
-   section.replaceChildren(el('p',{class:'tiny muted',text:'アカウントの削除・履歴の引き継ぎ（復旧）・招待リンクの依頼のうち、判断を待っているものを、申請の古い順に表示します。判断すると一覧から消え、記録は「履歴」の監査履歴に残ります。'}));
+   section.replaceChildren(el('p',{class:'tiny muted',text:'アカウントの削除・履歴の引き継ぎ（復旧）・招待リンクの依頼・登録の取り消しの申請のうち、判断を待っているものを（担当管理者には、自分が担当するイベントの取り消しの申請だけが出ます）、申請の古い順に表示します。判断すると一覧から消え、記録は「履歴」の監査履歴に残ります。'}));
    const bar=el('p',{},el('strong',{id:'approval-total',text:items.length+'件'}),document.createTextNode('　'));
    const refresh=el('button',{type:'button',id:'approval-refresh',class:'compact',text:'最新に更新'});refresh.onclick=()=>load();bar.append(refresh);
    section.append(bar);
@@ -1926,7 +1926,7 @@ window.SemApprovalsView=(()=>{
     const r=await fetch('/api/ui/administration/approvals',{cache:'no-store',credentials:'same-origin',signal:cc.signal});if(g!==gen||cc!==ctl)return;
     if(r.status===401){options.unauthorized?.();return;}
     const fail=t=>{const p=el('p',{id:'approval-status',role:'alert',text:t+' '});const b=el('button',{type:'button',id:'approval-retry',class:'compact',text:'再読み込み'});b.onclick=()=>load();p.append(b);section.replaceChildren(p);};
-    if(!r.ok){fail(r.status===403?'全体管理者の権限がなくなった可能性があります。':'承認待ちを読み込めませんでした。');return;}
+    if(!r.ok){fail(r.status===403?'管理者の権限がなくなった可能性があります。':'承認待ちを読み込めませんでした。');return;}
     const t=await r.text();if(t.length>1048576)throw Error('size');const v=JSON.parse(t);if(g!==gen||cc!==ctl)return;
     if(!valid(v)){fail('承認待ちの形式が正しくないため表示できません。');return;}
     let items=v.items;
