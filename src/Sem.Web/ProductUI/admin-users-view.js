@@ -1935,6 +1935,9 @@ window.SemApprovalsView=(()=>{
    const reason=el('p',{class:'approval-text',text:q.text});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
    const msg=el('p',{role:'alert',class:'approval-message',hidden:''});
    const li=el('div',{class:'approval-detail','data-kind':q.kind,'data-id':q.id});
+   const why=el('textarea',{name:'DecisionReason',maxlength:'500',rows:'2','aria-label':'判断の理由（任意）'});
+   const whyLabel=()=>el('label',{},el('span',{class:'tiny muted',text:'判断の理由（任意・500文字まで。申請者には通知されません）'}),why);
+   const whyValue=()=>{const t=why.value.replace(/\r\n/g,'\n').trim();if(t.length>500||/[\p{Cc}\p{Cf}]/u.test(t.replace(/\n/g,''))){msg.textContent='理由は500文字以内で、改行以外の制御文字は使えません。';msg.hidden=false;why.focus();return false;}return t;};
    const title=el('p',{},el('span',{class:'badge',text:KINDS[q.kind]}),document.createTextNode(' '),el('strong',{text:q.requesterName}),document.createTextNode(' さん　'+elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'));
    li.append(title);
    if(q.kind==='recovery'){
@@ -1948,8 +1951,9 @@ window.SemApprovalsView=(()=>{
     const yes=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して取り消す'});
     const no=el('button',{type:'button','data-decision':'reject',text:'却下する'});
     const act=async approve=>{
+     const r=whyValue();if(r===false)return;
      yes.disabled=true;no.disabled=true;msg.hidden=true;
-     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+'/my-release-requests/'+encodeURIComponent(q.id)+'/decision',{approve},ctl?.signal);
+     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+'/my-release-requests/'+encodeURIComponent(q.id)+'/decision',r?{approve,reason:r}:{approve},ctl?.signal);
      if(g!==gen)return;
      if(c.status===401){options.unauthorized?.();return;}
      if(c.status===200&&c.json&&['Approved','Rejected'].includes(c.json.status)){notice='登録の取り消しの申請を'+(approve?'承認し、登録を取り消しました。':'却下しました。')+'申請者の受信箱へ結果を通知します。';options.changed?.();closeModal();load();return;}
@@ -1957,7 +1961,7 @@ window.SemApprovalsView=(()=>{
      msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;yes.disabled=false;no.disabled=false;
     };
     yes.onclick=()=>act(true);no.onclick=()=>act(false);
-    li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),yes,no,msg);
+    li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),whyLabel(),yes,no,msg);
     return li;
    }
    if(q.kind==='invitation'){
@@ -1991,9 +1995,10 @@ window.SemApprovalsView=(()=>{
    const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
    ok.onchange=()=>{approve.disabled=!ok.checked||q.eligible===false;};
    const decide=async decision=>{
+    const r=whyValue();if(r===false)return;
     approve.disabled=true;reject.disabled=true;ok.disabled=true;msg.hidden=true;
     const path=(q.kind==='deletion'?'/api/ui/administration/account-deletions/':'/api/ui/administration/account-recoveries/')+encodeURIComponent(q.id)+'/decision';
-    const c=await post(path,{decision},ctl?.signal);
+    const c=await post(path,r?{decision,reason:r}:{decision},ctl?.signal);
     if(g!==gen)return;
     if(c.status===401){options.unauthorized?.();return;}
     if(c.status===200&&c.json&&c.json.id===q.id&&['Approved','Rejected'].includes(c.json.status)){
@@ -2004,7 +2009,7 @@ window.SemApprovalsView=(()=>{
     if(c.status===404||c.status===409||c.status===0){const b=el('button',{type:'button',class:'compact',text:'最新に更新'});b.onclick=()=>load();msg.after(b);}
    };
    approve.onclick=()=>decide('approve');reject.onclick=()=>decide('reject');
-   li.append(el('label',{class:'inline'},ok,el('span',{text:q.kind==='deletion'?' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません。復旧キーのメールを送れないときは承認できません）':' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),approve,reject,msg);
+   li.append(el('label',{class:'inline'},ok,el('span',{text:q.kind==='deletion'?' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません。復旧キーのメールを送れないときは承認できません）':' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),whyLabel(),approve,reject,msg);
    return li;
   }
   async function load(){
