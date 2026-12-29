@@ -1238,17 +1238,24 @@ window.SemEventView=(()=>{
   const key=options.userId+'|'+v.id;
   if(!mn||mn.key!==key){mnReset();mnOptions=options;mn={key,eventId:v.id,status:'loading',data:null,draft:null,busy:false,msg:'',conflict:false,confirm:false,controller:null,active:false,tab:null,pane:null};mnLoad();return;}
   if(mn.status!=='ready')return;
-  mnEnsure();mnShow(mn.active);mnPaint();}
+  mnEnsure();mnShow(mn.active);mnPaint();mnPlace();}
  function mnEnsure(){
   const c=mn,app=mnOptions.app,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!nav||!layout)return false;
   if(c.tab?.isConnected&&c.pane?.isConnected)return true;
+  c.tab?.remove();c.pane?.remove();
   const prefix='event-'+encodeURIComponent(c.eventId),el=rqEl;
   const tab=el('button',{type:'button',role:'tab','data-ops-tab':'my-notifications',id:prefix+'-my-notifications-tab','aria-controls':prefix+'-my-notifications-panel','aria-selected':'false'},'あなたへの通知');tab.tabIndex=-1;
   const pane=el('section',{class:'panel operations-pane','data-ops-pane':'my-notifications',id:prefix+'-my-notifications-panel',role:'tabpanel','aria-labelledby':tab.id,'aria-hidden':'true'});pane.hidden=true;
   const roster=nav.querySelector('[data-event-tab="roster"]');nav.insertBefore(tab,roster?roster.nextSibling:nav.firstChild);(opsLastPane(app)||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(mn===c&&c.active)mnShow(false);});
-  tab.onclick=()=>mnShow(true);
+  tab.onclick=()=>{if(c.embedded&&pg?.tab?.isConnected){pg.tab.click();return;}mnShow(true);};
   opsKeys(app);return true;}
+ // 開催日の前後で「進行状況」のタブがあるあいだは、「あなたへの通知」をそのパネルの中（参加者の進行表示の下）へ置き、独立のタブは隠す。進行状況のタブが無い日は、従来どおり独立のタブ。
+ function mnPlace(){
+  const c=mn;if(!c||!c.tab||!c.pane)return;
+  const host=pg&&pg.pane?.isConnected&&!(pg.data?.view==='manager'&&pg.persp==='manager')?pg.pane:null;
+  if(host){if(c.pane.parentNode!==host)host.append(c.pane);c.embedded=true;c.tab.hidden=true;c.pane.classList.add('embedded');c.pane.hidden=false;c.pane.removeAttribute('aria-hidden');c.pane.removeAttribute('role');c.pane.removeAttribute('aria-labelledby');}
+  else if(c.embedded){c.embedded=false;c.tab.hidden=false;c.pane.classList.remove('embedded');c.pane.setAttribute('role','tabpanel');c.pane.setAttribute('aria-labelledby',c.tab.id);const app=mnOptions.app;if(c.pane.parentNode!==app){c.pane.remove();(opsLastPane(app)||app.querySelector('.event-layout')).after(c.pane);}mnShow(false);}}
  function mnShow(on){
   const c=mn;if(!c||!c.tab)return;
   if(on)opsDeactivate(mnOptions.app,c.tab);
@@ -1267,7 +1274,7 @@ window.SemEventView=(()=>{
   if(r.status===401){mnOptions?.unauthorized?.();return;}
   if(r.status!==200||r.legacy){c.status='hidden';return;}
   c.data=r.json;c.draft=Object.fromEntries(mnKeys().map(k=>[k,r.json[k]]));c.status='ready';c.msg='';c.conflict=false;c.confirm=false;
-  if(mnEnsure()){mnShow(c.active);mnPaint();opsKeys(mnOptions.app);}}
+  if(mnEnsure()){mnShow(c.active);mnPaint();mnPlace();opsKeys(mnOptions.app);}}
  function mnSourceText(s,dateText,esc){
   const d=s.data;
   if(d.source==='default')return 'いまは、あなたの既定に従っています（このイベント用にはまだ保存していません）。';
@@ -1621,10 +1628,10 @@ window.SemEventView=(()=>{
   if(ck&&ck.tab!==keep)ck.active=false;if(pg&&pg.tab!==keep&&pg.tab2!==keep)pg.active=false;if(nx&&nx.tab!==keep)nx.active=false;if(bk&&bk.tab!==keep)bk.active=false;if(au&&au.tab!==keep)au.active=false;if(mn&&mn.tab!==keep)mn.active=false;}
  function opsKeys(app){
   opsTrack(app);
-  const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab],[data-group-tab]')].filter(b=>!b.closest('.subtabs'));
+  const all=()=>[...app.querySelectorAll('[data-event-tab],[data-ops-tab],[data-group-tab]')].filter(b=>!b.closest('.subtabs')&&!b.hidden);
   for(const b of all())b.onkeydown=e=>{const list=all(),i=list.indexOf(b),n=e.key==='ArrowRight'?(i+1)%list.length:e.key==='ArrowLeft'?(i+list.length-1)%list.length:e.key==='Home'?0:e.key==='End'?list.length-1:-1;if(n<0)return;e.preventDefault();list[n].click();list[n].focus();};}
  // 運営タブ（data-ops-tab）の置き場所。グループのパネル（その他管理項目）の中のパネルは数えない（あとから作るパネルをグループの中へ入れない）。
- function opsLastPane(app){return[...app.querySelectorAll('.operations-pane')].filter(p=>!p.closest('.group-pane')).pop();}
+ function opsLastPane(app){return[...app.querySelectorAll('.operations-pane')].filter(p=>!p.closest('.group-pane')&&!p.parentElement.closest('.operations-pane')).pop();}
  // タブの並びと、まとめ（その他管理項目＝監査＋バックアップ）。各機能は自分のタブとパネルを作り、ここで決まった順に並べ直す（機能側のコードと検査が使う data-* 属性・id は変えない）。
  const TAB_RANK={progress:0,main:2,roster:3,checkin:4,'my-notifications':4.5,'progress-admin':5,manage:6,messages:7,other:8};
  let tabObserver=null;
@@ -1711,7 +1718,8 @@ window.SemEventView=(()=>{
  function pgTime(ms,c){const d=new Date(ms),day=x=>x.toLocaleDateString('ja-JP',PG_ZONE),same=day(d)===day(new Date(c.scheduledDate));return (same?'':day(d)+' ')+d.toLocaleTimeString('ja-JP',{...PG_ZONE,hour:'2-digit',minute:'2-digit',second:'2-digit'});}
  const PG_BADGE={waiting:'開始待ち',prep:'準備中',performing:'演奏中',running:'進行中'};
  function pgLabel(cur,next){if(cur.phase==='waiting')return cur.targetKind==='PrepStart'?'準備開始':cur.kind==='song'?'演奏開始':'進行開始';if(cur.phase==='prep')return '演奏開始';return next?(next.kind==='song'?'次パートの準備開始':'次パートの進行開始'):'イベント終了';}
- function pgPaint(c){
+ function pgPaint(c){pgPaintBody(c);mnPlace();}
+ function pgPaintBody(c){
   if(pg!==c||!c.pane||!c.pane.isConnected)return;
   const el=rqEl,pane=c.pane,{esc}=c.options,d=c.data;pane.replaceChildren();
   const retry=(text,role)=>{const p=el('p',{role},text),b=el('button',{type:'button',id:'retry-progress'},'再読み込み');b.onclick=()=>{if(pg===c&&!c.loading)pgLoad();};return[p,b];};
