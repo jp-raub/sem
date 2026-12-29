@@ -110,6 +110,22 @@ public static class EventEntryEndpoints
             try { await SelfRelease(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // 申請の一覧（担当管理者は確認待ちすべて、一般の参加者は本人の分だけ）・取り下げ（本人）・判断（担当管理者・全体管理者）。いずれも本文は `{}`（判断だけ approve）。
+        app.MapGet("/api/ui/events/{id}/my-release-requests", async (HttpContext c, string id) =>
+        {
+            try { await SelfReleaseRequestList(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        app.MapPost("/api/ui/events/{id}/my-release-requests/{requestId}/cancel", async (HttpContext c, string id, string requestId) =>
+        {
+            try { await SelfReleaseRequestAction(c, id, requestId, "cancel"); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        app.MapPost("/api/ui/events/{id}/my-release-requests/{requestId}/decision", async (HttpContext c, string id, string requestId) =>
+        {
+            try { await SelfReleaseRequestAction(c, id, requestId, "decision"); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -329,17 +345,12 @@ public static class EventEntryEndpoints
             switch (r.Status)
             {
                 case EventEntryStatus.Ok:
-                    // 名前・ID・本文は返さない（項目別の結果と件数だけ）。観覧の項目に利用者IDは付けない。
-                    await c.Response.WriteAsJsonAsync(new
-                    {
-                        operationId = input.OperationId,
-                        results = r.ReleaseItems!.Select(x => x.Kind == "slot" ? (object)new { kind = x.Kind, slotId = x.SlotId, status = x.Status } : new { kind = x.Kind, status = x.Status }),
-                        released = r.ReleaseItems!.Count(x => x.Status == "released"),
-                        removed = r.ReleaseItems!.Count(x => x.Status == "removed")
-                    }, c.RequestAborted);
+                    // 申請の結果（申請Id・対象・状態だけ。理由・名前は返さない）。登録は変わらない。
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, requests = r.SelfRequests!.Select(x => RequestJson(x, false)) }, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict:
                     if (r.Code == "selfReleaseDisabled") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = SelfReleaseDisabled, code = r.Code }, c.RequestAborted); }
+                    else if (r.Code == "requestPending") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = "この登録は、既に取り消しを申請しています。", code = r.Code }, c.RequestAborted); }
                     else if (r.Code == "assignmentChanged") { c.Response.StatusCode = StatusCodes.Status409Conflict; await c.Response.WriteAsJsonAsync(new { error = SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted); }
                     else await WriteConflict(c, r, SelfReleasePhaseClosed);
                     break;
@@ -371,5 +382,65 @@ public static class EventEntryEndpoints
     {
         c.Response.StatusCode = StatusCodes.Status400BadRequest;
         await c.Response.WriteAsJsonAsync(new { error = JsonPostBoundary.InvalidInput, code }, c.RequestAborted);
+    }
+
+    static object RequestJson(SelfReleaseRequestView x, bool manage) => x.ToJson(manage);
+
+    // 申請の一覧・取り下げ・判断。本文は list・cancel が空のオブジェクト、decision が {approve: 真偽} だけ。
+    static async Task SelfReleaseRequestAction(HttpContext c, string id, string? requestId, string action)
+    {
+        var entry = await Begin(c, id, "event-entry-my-release-request:", o => o.SelfReleaseUserPermitLimit, 256, requireManage: action == "decision");
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            var root = entry.Document.RootElement;
+            bool approve = false;
+            if (root.ValueKind != JsonValueKind.Object) { await WriteInvalid(c, "body"); return; }
+            var props = root.EnumerateObject().ToArray();
+            if (action == "decision")
+            {
+                if (props.Length != 1 || props[0].Name != "approve" || props[0].Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) { await WriteInvalid(c, "body"); return; }
+                approve = props[0].Value.ValueKind == JsonValueKind.True;
+            }
+            else if (props.Length != 0) { await WriteInvalid(c, "body"); return; }
+            if (requestId is not null && (requestId.Length is 0 or > 64 || !requestId.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is ':' or '-' or '_'))) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+            var manage = action != "cancel";
+            var r = action switch
+            {
+                                "cancel" => await service.CancelSelfReleaseRequestAsync(entry.Session, id, requestId!, c.RequestAborted),
+                _ => await service.DecideSelfReleaseAsync(entry.Session, id, requestId!, approve, c.RequestAborted)
+            };
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    if (action == "cancel") await c.Response.WriteAsJsonAsync(new { status = "Cancelled" }, c.RequestAborted);
+                    else await c.Response.WriteAsJsonAsync(new { status = r.SelfRequests![0].Status, results = r.ReleaseItems?.Select(x => x.Kind == "slot" ? (object)new { kind = x.Kind, slotId = x.SlotId, status = x.Status } : new { kind = x.Kind, status = x.Status }) ?? [] }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict:
+                    c.Response.StatusCode = StatusCodes.Status409Conflict;
+                    await c.Response.WriteAsJsonAsync(new { error = r.Code == "notPending" ? "この申請は既に判断または取り下げられています。" : SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted);
+                    break;
+                default: await Reject(c, r.Status, SelfReleaseFailed); break;
+            }
+        }
+    }
+    // 申請の一覧（読み取りだけなのでGET。担当管理者は確認待ちすべて、一般の参加者は本人の分だけ）。
+    static async Task SelfReleaseRequestList(HttpContext c, string id)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventEntryOptions>>().Value;
+        if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("event-entry-my-release-request-list:" + session.UserId,
+                c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.SelfReleaseUserPermitLimit, o.Window)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted, false))) return;
+        var r = await service.ListSelfReleaseRequestsAsync(session, id, c.RequestAborted);
+        if (r.Status != EventEntryStatus.Ok) { await Reject(c, r.Status, SelfReleaseFailed); return; }
+        // 管理権限があるかは、理由が含まれるかで分かる（一般の参加者の分は理由・名前なし）。
+        await c.Response.WriteAsJsonAsync(new { requests = r.SelfRequests!.Select(x => RequestJson(x, x.Reason is not null)) }, c.RequestAborted);
     }
 }

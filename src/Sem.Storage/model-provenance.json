@@ -320,10 +320,11 @@
         "DeletedAccount",
         "AccountRecoveryRequest",
         "AdminNotificationPreference",
-        "AdminNotificationDelivery"
+        "AdminNotificationDelivery",
+        "SelfReleaseRequest"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "1f4f7d2ea26ef749161960cf3a16a21741bff01d29a4b930b9c036d2c3b46cbf"
+      "outputSha256": "0e8735f774921908d9d5723888f4e07a3608d2d38b0692a98ddc26c69f932bbf"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -352,7 +353,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "eebe5bb077bb32830e7ebc4fd27de0c7374e95da379094a43fb8d7588aca1b00"
+      "sha256": "e44d193c3ab2c07222f73f35bdf9b0978ef06bedd579a2c98697e5f83cc3776a"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -857,7 +858,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "1bd29a7ce20d4b1a30c7472d9d3c6173b950db70492fdf84c93fe254a6058e4c"
+      "sha256": "ef2f10e65315d028ed3f37ef8b4c90751e644938b8eef09d848c9447d5f75d30"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1005,6 +1006,16 @@
       "sha256": "2bc29544b7dddb8d2cdd1669d513a2c3bb516f52eeee5d2fcce436fe12bbaa4c"
     },
     {
+      "path": "Data/Migrations/20261228234856_AddSelfReleaseRequests.cs",
+      "source": "Data/Migrations/20261228234856_AddSelfReleaseRequests.cs",
+      "sha256": "b5e82d09ddf5635011685bbc244cc9f658edc47ebb6e77606eb7a2811ba8a2e7"
+    },
+    {
+      "path": "Data/Migrations/20261228234856_AddSelfReleaseRequests.Designer.cs",
+      "source": "Data/Migrations/20261228234856_AddSelfReleaseRequests.Designer.cs",
+      "sha256": "4e6a1e55b5aa08943c1a94a1b479535583a09fc43c08322f8ac86f9b1cfc0218"
+    },
+    {
       "path": "Data/Migrations/20261228235629_AddDesignStyle.cs",
       "source": "Data/Migrations/20261228235629_AddDesignStyle.cs",
       "sha256": "8cb2e2cf7e94448f80837f43754adb263b50f30f5f1b2533d1426f7e735cc00b"
@@ -1079,6 +1090,7 @@
     "20261227152421_AddEventPresetSections",
     "20261227155929_AddAccountRecovery",
     "20261227162038_AddAdminNotifications",
+    "20261228234856_AddSelfReleaseRequests",
     "20261228235629_AddDesignStyle"
   ],
   "postBaselineChanges": [
@@ -1336,6 +1348,18 @@
       "added": [
         "表 AdminNotificationPreferences（管理者ごと・通知の種類ごとのメール／Pushの選択。行が無い種類は既定。FK AspNetUsers へ Restrict）",
         "表 AdminNotificationDeliveries（通知1件×経路1行の配信記録。件名・本文・宛先・端末は持たない。FK AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261228234856_AddSelfReleaseRequests",
+      "reason": "参加者が自分の登録（演奏枠・観覧）を取り消すとき、理由を書いて申請し、イベントの担当管理者が承認してはじめて取り消されるようにするための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 SelfReleaseRequests（取り消しの申請1件＝1行。対象は枠Idまたは観覧。確認待ちは本人×イベント×対象で1件まで〔部分一意索引〕。理由は判断・取り下げで消去。FK SessionEvents・AspNetUsers へ Restrict）"
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",

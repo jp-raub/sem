@@ -46,7 +46,7 @@ public static class EventSnapshotCatalog
         ["Audits"] = "監査は追記のみ",
         ["RegistrationOperations"] = Ops, ["CommentOperations"] = Ops, ["ProgressOperations"] = Ops, ["ShorteningOperations"] = Ops,
         ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
-        ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
+        ["SelfReleaseRequests"] = "本人による取り消しの申請の記録。戻すと申請と実際の登録が食い違う", ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
         ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
         ["EventProgressStates"] = Reception, ["ProgressMarks"] = Reception, ["ProgressEstimates"] = Reception,
         ["PartStartPreferences"] = "本人の個人設定", ["AdminNotificationPreferences"] = "本人の個人設定", // 管理者向け通知の受け取り方法（管理者本人の設定。PartStartPreferences と同じく戻さない）

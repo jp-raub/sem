@@ -42,7 +42,7 @@ public sealed record EventCommentInput(string OperationId, string Comment);
 /// <summary>検証済みの管理者によるコメント削除入力（WP17 PR⑤）。<c>CommentId</c> は小文字のGUID（D形式）。</summary>
 public sealed record EventCommentDeleteInput(string OperationId, string CommentId);
 /// <summary>本人による登録の取り消し（演奏枠・観覧のみ）。<c>SlotIds</c> は0〜100件（重複なし）、<c>Spectator</c> が真なら観覧申込みも取り消す。どちらも無い要求は拒否する。</summary>
-public sealed record EventSelfReleaseInput(string OperationId, string PhaseId, string[] SlotIds, bool Spectator);
+public sealed record EventSelfReleaseInput(string OperationId, string PhaseId, string[] SlotIds, bool Spectator, string Reason);
 
 public sealed record EventEntrySlotResult(string SlotId, string Status);
 
@@ -54,7 +54,7 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
     int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null,
-    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null);
+    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -65,7 +65,7 @@ public static class EventEntryRules
     static readonly string[] ProxyRequired = ["operationId", "subjectId", "phaseId", "reason", "slotIds"];
     static readonly string[] ProxyAnswersRequired = ["operationId", "subjectId", "phaseId", "reason", "answers"], ProxyAnswerFields = ["value", "expectedAt"];
     const int ExpectedAtMax = 64;
-    static readonly string[] SelfReleaseRequired = ["operationId", "phaseId", "slotIds", "spectator"];
+    static readonly string[] SelfReleaseRequired = ["operationId", "phaseId", "slotIds", "spectator", "reason"];
     static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"], DeleteRequired = ["operationId", "commentId"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
@@ -272,7 +272,12 @@ public static class EventEntryRules
         if (spectatorElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("spectator");
         var spectator = spectatorElement.ValueKind == JsonValueKind.True;
         if (slots.Length == 0 && !spectator) throw new EventEntryInputException("count");
-        return new EventSelfReleaseInput(opId, phaseText, slots, spectator);
+        // 理由（3〜500字・trim後。制御文字は改行・タブだけ許す）。判断するまで担当管理者だけが読める。
+        var reasonElement = P("reason");
+        if (reasonElement.ValueKind != JsonValueKind.String) throw new EventEntryInputException("reason");
+        var reason = reasonElement.GetString()!.Trim();
+        if (reason.Length is < 3 or > 500 || reason.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t'))) throw new EventEntryInputException("reason");
+        return new EventSelfReleaseInput(opId, phaseText, slots, spectator, reason);
     }
 
     /// <summary>コメントのみの投稿（WP17 PR③）。<c>operationId</c>・<c>comment</c> の2項目だけ（どちらも必須）。コメントの規則は演奏登録と共通。</summary>

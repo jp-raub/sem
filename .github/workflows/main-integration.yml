@@ -310,7 +310,7 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_EVENT_COMMENT_DELETE: '1'
         run: node scripts/product-authentication-browser.cjs
-      - name: 本人による登録の取り消しUI（自分の登録欄・確認モーダル・即時取り消し・各エラー・結果不明の再送・受付期間外は取り消せない・観覧のみの取り消し）を実製品ホスト・合成DB・仮想認証器で確認（管理者への即時通知・解除メールは未接続。実機・実volume・公開環境は未確認）
+      - name: 本人による登録の取り消しUI（自分の登録欄・理由つきの申請・取り下げ・承認と却下・各エラー・結果不明の再送・受付期間外は申請できない・観覧のみの取り消し）を実製品ホスト・合成DB・仮想認証器で確認（管理者への即時通知・解除メールは未接続。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
         env:
