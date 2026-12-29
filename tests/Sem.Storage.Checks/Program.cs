@@ -930,16 +930,18 @@ await Run(async db=>{
  Check(await Rejects(db,"DELETE FROM AspNetUsers WHERE Id='synthetic-user'"),"（管理者向け通知）記録のある利用者の削除はRestrictで拒否");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（管理者向け通知）FK・整合性に問題なし");
 });
-// 本人の登録取り消しの申請（migration AddSelfReleaseRequests）：直前migration（AddAdminNotifications）の隔離合成DBを更新し、
+// 本人の登録取り消しの申請（migration AddSelfReleaseRequests）：直前migration（AddDesignStyle）の隔離合成DBを更新し、
+// 履歴の末尾が AddDesignStyle の公開版のDBから、そのまま最新へ進めること（IDの並びがマージ順と食い違い、更新が unknown-history で止まった事故の再発防止）。
 // 新しい1表だけが増え、既存の全表の行・認証表が変わらないこと。行は作らない。部分一意索引・CHECK・FK（Restrict）。
 await Run(async db=>{
- const string previous="20261227162038_AddAdminNotifications";
+ const string previous="20261228235629_AddDesignStyle";
  db.GetService<IMigrator>().Migrate(previous);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==63,"（取り消し申請）更新前は直前migrationまで");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（取り消し申請）更新前は直前migrationまで");
  await SeedIdentity(db);
  var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
  var dataBefore=await TableData(db,tablesBefore);
  await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261229003000_AddSelfReleaseRequests"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==65,"（取り消し申請）履歴の末尾が AddDesignStyle のDBから最新（65件）へ進める");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（取り消し申請）既存の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
