@@ -184,7 +184,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(await page.locator(PANE + ' [data-progress-view],' + PANE + ' .progress-perspective').count() === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者でも「当日進行」のタブは参加者の画面（切替ボタンはない）');
  await page.locator(ADMIN).click(); await page.waitForSelector(PANE + ' .live-record-bar');
  check(await page.locator(PANE + ' section.participant-progress').count() === 0 && await page.locator(PANE + ' .live-record-bar').count() === 1, '管理者の「当日進行（管理）」は管理者表示');
- await page.locator(TAB).click();
+ await page.locator(TAB).click(); await page.waitForSelector(PANE + ' section.participant-progress'); await page.waitForFunction(sel => !document.querySelector(sel + ' .live-record-bar'), PANE);
  const adminPane = await page.locator(PANE).evaluate(p => ({ buttons: [...p.querySelectorAll('button')].map(b => b.dataset.progressView || b.id || b.textContent), perspective: p.querySelectorAll('[data-actual],[data-estimate-row],[data-progress-estimate],.progress-board,.live-record-bar').length, text: p.innerText }));
  check(adminPane.buttons.length === 0 && adminPane.perspective === 0 && await page.locator(PANE + ' section.participant-progress').count() === 1, '管理者の「当日進行」は参加者投影だけ（記録・見積のボタンも切替ボタンもない）');
  check(!/模擬|デモ|ReadyLead|FixedAt|予定固定|通知/.test(adminPane.text) && await page.locator('.operations-clock,#ops-clock,#ops-compose,#ops-evaluate').count() === 0 && await page.locator('[data-ops-tab="messages"][id$="-messages-tab"]').count() === 1, 'デモ日時帯・「（模擬）」・ReadyLead／FixedAt の注記・mockの模擬通知操作を出さない（通知タブは製品の「参加者への通知」だけ。WP25 PR④）');
