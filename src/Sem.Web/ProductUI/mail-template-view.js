@@ -715,6 +715,7 @@
       el('p', { class: 'tiny muted', id: 'mt-common-dirty', role: 'status' })))),
    secs.includes('signature') && el('section', { class: 'panel', id: 'mt-common-panel' }, el('h2', { text: 'メール通知の署名' }),
     el('p', { class: 'tiny', text: 'すべてのメール通知の最後に必ず付く署名です。サービス名は、件名・本文の {{service_name}} に入ります。' }),
+    el('p', { class: 'tiny muted', text: 'ここのサービス名は、メールの文面だけで使う名前です。サイトの設定の「サイト名」（画面の見出しなど）とは別に保存され、変えてもサイト名は変わりません。' }),
     el('dl', { class: 'tiny' }, el('dt', { text: '署名' }), el('dd', { id: 'mt-common-current-signature', style: 'white-space:pre-wrap' }), el('dt', { text: 'サービス名' }), el('dd', { id: 'mt-common-current-name' })),
     el('p', {}, el('button', { id: 'mt-common-edit', type: 'button', class: 'compact', text: '署名を編集する', onclick: openCommon })))
   );
