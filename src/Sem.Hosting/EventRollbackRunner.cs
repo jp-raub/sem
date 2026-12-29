@@ -91,6 +91,7 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
         new("EventQuestions", "soft", ["Id"]),
         new("EventQuestionAnswers", "hard", ["QuestionId", "UserId"]),
         new("EventSpectators", "hard", ["EventId", "UserId"]),
+        new("EventSpectatorWaits", "hard", ["EventId", "UserId"]),
         new("EventParticipantStates", "hard", ["EventId", "UserId"], "RowVersion"),
         new("EventComments", "hard", ["Id"]),
         new("EventPushRules", "hard", ["EventId", "Kind"], "Version"),

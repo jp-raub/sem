@@ -121,7 +121,10 @@ window.SemEventView=(()=>{
   if(pmOn())return{text:'代理で操作中は自分の登録はできません',disabled:true,mode:'parts'};
   if(s.editing)return{text:'編集を保存してから参加登録',disabled:true,mode:'parts'};
   if(!s.selected.size&&s.form&&v.phaseKind==='Custom'&&v.selfState==='none'){
-   if(enFull(v))return{text:'参加人数上限に達しています',disabled:true,mode:'spectator'};
+   const wl=v.waitlist;
+   if(wl&&Number.isSafeInteger(wl.position))return{text:'キャンセル待ち中です（'+wl.position+'番目）',disabled:true,mode:'spectator'};
+   if(enFull(v)){if(wl&&wl.enabled&&wl.open)return{text:'キャンセル待ちで申し込む'+(pending?'・コメント投稿':''),disabled:s.busy,mode:'spectator'};
+    return{text:wl&&wl.enabled?'参加人数上限に達しており、キャンセル待ちの受付期限も過ぎています':'参加人数上限に達しています',disabled:true,mode:'spectator'};}
    return{text:'観覧のみで申し込む'+(pending?'・コメント投稿':''),disabled:s.busy,mode:'spectator'};}
   if(!s.selected.size&&s.form&&enAnswerable(v))return{text:'設問回答を更新'+(pending?'・コメント投稿':''),disabled:s.busy,mode:'answers'};
   if(!s.selected.size&&pending&&v.canComment)return{text:'コメントを投稿',disabled:s.busy,mode:'comment'};
@@ -132,7 +135,7 @@ window.SemEventView=(()=>{
   const form=qs.length?`<div id="questionnaire"><h3>イベントの設問</h3>${qs.map(q=>`<label>${esc(q.text)}${q.required?' <span class="error">必須</span>':' <span class="tiny muted">任意</span>'}${q.type==='YesNo'?`<select data-answer="${esc(q.id)}" aria-label="${esc(q.text)}"${dis}><option value="">未回答</option><option value="YES">YES</option><option value="NO">NO</option></select>`:`<textarea data-answer="${esc(q.id)}" maxlength="2000" aria-label="${esc(q.text)}"${dis}></textarea>`}</label>`).join('')}</div>`:'';
   const commentOn=v.canComment&&!s.editing&&!s.busy;
   const result=s.result?`<div class="result" role="status" tabindex="-1"><strong>処理結果</strong><ul>${s.result.map(x=>`<li class="${x.ok?'':'error'}">${esc(x.text)}</li>`).join('')}</ul></div>`:'';
-  return `${pmOn()?'<p class="tiny error" id="proxy-own-note" role="status">代理で操作中は自分の登録はできません（代理モードを終了すると戻ります）。</p>':''}<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&btn.mode==='spectator'&&!btn.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}${form}<label>コメント（3文字以上）<textarea id="comment-input" maxlength="2000" placeholder="よろしくお願いします！"${commentOn&&!pmOn()?'':' disabled'}></textarea></label><button id="submit-entry" class="primary" type="button" data-entry-mode="${btn.mode}"${btn.disabled?' disabled':''}>${esc(btn.text)}</button>${s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者はタイムテーブルの「代理で操作」から行えます）。${v.selfReleaseAllowed===true?'自分の登録は、受付中に「自分の登録」欄から取り消せます':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
+  return `${pmOn()?'<p class="tiny error" id="proxy-own-note" role="status">代理で操作中は自分の登録はできません（代理モードを終了すると戻ります）。</p>':''}<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&btn.mode==='spectator'&&!btn.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}${form}<label>コメント（3文字以上）<textarea id="comment-input" maxlength="2000" placeholder="よろしくお願いします！"${commentOn&&!pmOn()?'':' disabled'}></textarea></label><button id="submit-entry" class="primary" type="button" data-entry-mode="${btn.mode}"${btn.disabled?' disabled':''}>${esc(btn.text)}</button>${s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${wlBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}${wlAdminBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者はタイムテーブルの「代理で操作」から行えます）。${v.selfReleaseAllowed===true?'自分の登録は、受付中に「自分の登録」欄から取り消せます':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
  function enPaint(v,options){const root=options.app.querySelector('#entry-panel');if(!root||!en)return;root.innerHTML=enPanel(v,options.esc);enBind(root,v,options);
   for(const b of options.app.querySelectorAll('.cell.empty[data-slot]')){const on=en.selected.has(b.dataset.slot);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!(en.open&&!en.busy);}pmCells();}
  function enBind(root,v,options){const s=en;if(!s)return;
@@ -141,6 +144,7 @@ window.SemEventView=(()=>{
   for(const b of root.querySelectorAll('[data-remove]'))b.onclick=()=>{if(s.busy)return;s.selected.delete(b.dataset.remove);s.result=null;s.error=null;s.note=null;enPaint(v,options);options.app.querySelector(`[data-slot="${CSS.escape(b.dataset.remove)}"]`)?.focus();};
   root.querySelector('#submit-entry').onclick=()=>enSubmit(v,options);
   for(const b of root.querySelectorAll('[data-self-release]'))b.onclick=()=>srOpen(options,v,b.dataset.selfRelease==='slot'?{kind:'slot',id:b.dataset.selfSlot,label:enLabel(v,b.dataset.selfSlot)}:{kind:'spectator',id:'',label:'観覧のみの申込み'});
+  wlBind(root,v,options);
   for(const b of root.querySelectorAll('[data-self-release-setting]'))b.onclick=()=>ssOpen(options,v,b.dataset.selfReleaseSetting==='true');
   rlBind(root);}
  function enBindCells(v,options){rlBindCells(v,options);for(const b of options.app.querySelectorAll('.cell.empty[data-slot]'))b.onclick=()=>{if(!en||!en.open||en.busy)return;const id=b.dataset.slot;if(en.selected.has(id))en.selected.delete(id);else{en.selected.add(id);en.labels.set(id,enLabel(v,id));}en.result=null;en.error=null;en.note=null;enPaint(v,options);};}
@@ -151,6 +155,8 @@ window.SemEventView=(()=>{
   if(code==='phaseChanged'){s.selected.clear();s.note=null;s.error=am?'フェーズが切り替わったため、何も更新していません。画面を更新しました。内容を確認してもう一度操作してください。':'フェーズが切り替わったため、何も登録していません。画面を更新しました。内容を確認してもう一度選択してください。';options.overviewSaved?.();return;}
   if(sp&&status===409&&code==='performer'){s.error='すでにパートに参加登録しているため、観覧のみへの変更はできません。画面を更新しました。';options.overviewSaved?.();return;}
   if(sp&&status===409&&code==='already'){s.error='すでに観覧を申し込み済みです。画面を更新しました。';options.overviewSaved?.();return;}
+  if(sp&&status===409&&code==='waiting'){s.error='すでにキャンセル待ちに並んでいます。画面を更新しました。';options.overviewSaved?.();return;}
+  if(sp&&status===409&&code==='waitlistClosed'){s.error='参加人数の上限に達しており、キャンセル待ちの受付期限も過ぎているため申し込めません。画面を更新しました。';options.overviewSaved?.();return;}
   if(status===409&&code==='pickLimit'){s.error=`登録できる曲数の上限を超えるため、どの枠も登録していません（上限${body.maxPicks}曲・登録済み${body.currentSongs}曲・今回の新しい曲${body.requestedSongs}曲）。選択を減らしてください。`;return;}
   if(status===409&&code==='compatibility'){const names=Array.isArray(body.songIds)?body.songIds.map(t).filter(Boolean).join('、'):'';s.error='同じ曲の兼務は「楽器1つ＋VoまたはCho」までです。どの枠も登録していません。'+(names?'該当曲：'+names:'');return;}
   if(status===409&&code==='capacity'){s.error=sp?'イベントの参加人数上限に達しているため、観覧を申し込めません。画面を更新しました。':'イベントの参加人数上限に達しているため、登録できません。';if(sp)options.overviewSaved?.();return;}
@@ -179,9 +185,9 @@ window.SemEventView=(()=>{
   s.busy=true;s.result=null;enPaint(v,options);
   let r;try{r=await overviewSend(v.id,JSON.stringify({operationId:op,...body}),cm?'comments':am?'answers':sp?'spectator':'registration',{});}catch{r={status:0};}
   if(en!==s)return;s.busy=false;
-  const b=r.body,ok=cm?r.status===200&&b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='operationId,status'&&b.operationId===op&&b.status==='posted':am?r.status===200&&b&&typeof b==='object'&&b.operationId===op&&b.status==='updated'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean':sp?r.status===200&&b&&typeof b==='object'&&b.operationId===op&&b.status==='registered'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean':r.status===200&&b&&typeof b==='object'&&b.operationId===op&&Array.isArray(b.results)&&b.results.length===body.slotIds.length&&b.results.every((x,i)=>x&&x.slotId===body.slotIds[i]&&enWords[x.status]!==undefined)&&Number.isSafeInteger(b.registered)&&Number.isSafeInteger(b.ownPhaseSongs)&&Number.isSafeInteger(b.maxPicks)&&typeof b.spectatorConverted==='boolean';
+  const b=r.body,ok=cm?r.status===200&&b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='operationId,status'&&b.operationId===op&&b.status==='posted':am?r.status===200&&b&&typeof b==='object'&&b.operationId===op&&b.status==='updated'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean':sp?r.status===200&&b&&typeof b==='object'&&b.operationId===op&&['registered','waitlisted'].includes(b.status)&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean':r.status===200&&b&&typeof b==='object'&&b.operationId===op&&Array.isArray(b.results)&&b.results.length===body.slotIds.length&&b.results.every((x,i)=>x&&x.slotId===body.slotIds[i]&&enWords[x.status]!==undefined)&&Number.isSafeInteger(b.registered)&&Number.isSafeInteger(b.ownPhaseSongs)&&Number.isSafeInteger(b.maxPicks)&&typeof b.spectatorConverted==='boolean';
   if(r.status===401){s.op=null;s.sig=null;enPaint(v,options);options.unauthorized?.();return;}
-  if(ok){s.op=null;s.sig=null;const lines=cm?[{ok:true,text:'コメントを投稿しました'}]:am?[{ok:true,text:'設問回答を更新しました（登録パートと登録数は変更していません）'}]:sp?[{ok:true,text:'観覧のみで申し込みました'}]:b.results.map(x=>({ok:x.status==='registered'||x.status==='already',text:(labels.get(x.slotId)||'')+'：'+enWords[x.status]}));
+  if(ok){s.op=null;s.sig=null;const lines=cm?[{ok:true,text:'コメントを投稿しました'}]:am?[{ok:true,text:'設問回答を更新しました（登録パートと登録数は変更していません）'}]:sp?[{ok:true,text:b.status==='waitlisted'?'キャンセル待ちに申し込みました（空きが出ると申込み順に繰り上がり、受信箱へお知らせします）':'観覧のみで申し込みました'}]:b.results.map(x=>({ok:x.status==='registered'||x.status==='already',text:(labels.get(x.slotId)||'')+'：'+enWords[x.status]}));
    if(!sp&&b.registered>0&&b.spectatorConverted)lines.push({ok:true,text:'観覧の申込みを演奏の登録へ変更しました'});
    if(!am&&b.answersSaved>0)lines.push({ok:true,text:'設問への回答を保存しました'});
    if(cm)s.comment='';else if(b.commentPosted===true){lines.push({ok:true,text:'コメントを投稿しました'});s.comment='';}
@@ -385,7 +391,7 @@ window.SemEventView=(()=>{
   description:'概要は10万文字以内で入力してください（改行・タブ以外の制御文字は使えません）。',announcementMessage:'お知らせは2000文字以内で入力してください（改行・タブ以外の制御文字は使えません）。',
   themeId:'配色を選び直してください。',mode:'明るさを選び直してください。',body:'入力内容を確認してください。'};
  const overviewServerFixed={...overviewFixed,scheduledDate:overviewFixed.scheduledDate.replace('を入力してください。','を入力してください（予定終了時刻が設定されている場合は、それより後にはできません）。'),
-  capacity:overviewFixed.capacity,themeId:'選択した配色は現在使用できません。「概要を編集」を開き直して選び直してください。',expectedVersion:'入力内容を確認してください。',expectedThemeVersion:'入力内容を確認してください。'};
+  capacity:overviewFixed.capacity,capacityWaitlist:'キャンセル待ちの人がいる間は、参加人数の上限を減らせません。先に参加状況を更新してください。',themeId:'選択した配色は現在使用できません。「概要を編集」を開き直して選び直してください。',expectedVersion:'入力内容を確認してください。',expectedThemeVersion:'入力内容を確認してください。'};
  // 下書きの内容を重ねた編集用DTO（モーダルの表示用）。版などの保存用の値は常に base（最後に確認した最新）から取る。
  function overviewShown(v){return overviewDraft&&overviewDraft.scope===overviewScope?{...v,...overviewDraft.edits}:v;}
  // 「下書きに反映」：入力を検査して下書き（メモリ）へ。日時・原文は、利用者が触れていない欄は保存済みの値をそのまま送り返す（秒・ミリ秒・CRLFを失わない）。
@@ -2183,6 +2189,35 @@ window.SemEventView=(()=>{
   return `<td>${rc.state==='received'?'チェックイン済み':'未受付'}</td><td>${r.lastRead?esc(ckDate(r.lastRead.at))+'<small>'+esc(r.lastRead.actorDisplayName)+'</small>':'—'}</td><td>${record()}</td><td><div class="reception-actions">${mnButton(r,c.editing,esc)}${cnButton(r,c.editing,esc)}</div></td>`;}
  window.addEventListener('pagehide',()=>ckReset());
  window.addEventListener('hashchange',()=>{if(ck&&location.hash.split('?')[0]!=='#/events/'+encodeURIComponent(ck.eventId))ckReset();});
+ // ---- 観覧のキャンセル待ち。上限に達した観覧申込みは、イベントの設定が「受け入れる」かつ期限内ならキャンセル待ちになる（申込みは POST /spectator。応答 status=waitlisted）。
+ // 本人：順番の表示と取り下げ（POST /my-waitlist-cancel、本文 {}。順番待ちをやめるだけなので承認は不要）。管理者：受け入れ設定（POST /waitlist-setting）・待ちの一覧・参加状況の更新を促す通知の提案。
+ const wlJst=t=>{const d=new Date(Date.parse(t)+9*3600000);return d.toISOString().slice(0,16);};
+ function wlBlock(v,esc){const w=v.waitlist;if(!w||!Number.isSafeInteger(w.position))return '';
+  return `<div id="waitlist-own"><h3>キャンセル待ち</h3><p class="tiny" id="waitlist-own-state" role="status">観覧のキャンセル待ちに並んでいます（${w.position}番目）。${w.open?'空きが出ると申込み順に繰り上がり、受信箱へお知らせします。':'受付期限を過ぎたため、これ以上は繰り上がりません。'}</p><button type="button" class="compact danger" data-wl-cancel="1"${en&&en.busy?' disabled':''}>キャンセル待ちを取り下げる</button><p class="error tiny" id="waitlist-own-error" role="alert" hidden></p></div>`;}
+ function wlAdminBlock(v,esc){const w=v.waitlist;if(!en||en.editing||v.canManage!==true||!w)return '';
+  const dateText=t=>{try{return new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});}catch{return t;}};
+  const rows=Array.isArray(w.waiters)?w.waiters.map((x,i)=>`<li>${i+1}. ${esc(x.displayName)} <span class="tiny muted">${esc(dateText(x.registeredAt))}</span></li>`).join(''):'';
+  const prompt=w.count>0?`<div class="notice" id="waitlist-prompt" role="status"><p>キャンセル待ちが${w.count}人います。参加者に、参加状況の更新（来られなくなった登録の取り消し）を促す通知を送りますか？</p><button type="button" class="compact" data-wl-notify="1">「参加者への通知」を開く</button></div>`:'';
+  return `<div id="waitlist-setting" role="group" aria-labelledby="waitlist-setting-title"><h3 id="waitlist-setting-title">観覧のキャンセル待ち</h3><p class="tiny muted">参加人数の上限に達した観覧申込みを、キャンセル待ちとして受け付けます。枠が空く（取り消し・上限の引き上げ）と、申込み順に自動で繰り上がります。上限を減らせるのは、キャンセル待ちがいなく、登録済みの人数を下回らないときだけです。</p>
+  <label><input type="checkbox" id="waitlist-enabled"${w.enabled?' checked':''}> キャンセル待ちを受け入れる</label>
+  <label>受付の期限（日本時間。空欄は開催の7日前の終日まで）<input type="datetime-local" id="waitlist-deadline" value="${w.custom&&w.deadline?esc(wlJst(w.deadline)):''}"></label>
+  <p class="tiny muted" id="waitlist-effective">現在の期限：${w.deadline?esc(dateText(w.deadline)):'不明'}${w.custom?'（指定）':'（既定）'}</p>
+  <button type="button" class="compact primary" id="waitlist-save">設定を保存</button> <span class="tiny" id="waitlist-msg" role="status"></span>
+  <h4>キャンセル待ちの人（${w.count||0}人）</h4>${rows?`<ol class="plain" id="waitlist-waiters">${rows}</ol>`:'<p class="tiny muted">いません。</p>'}${prompt}</div>`;}
+ async function wlPost(options,v,path,body){let r;try{r=await overviewSend(v.id,JSON.stringify(body),path,{});}catch{r={status:0};}if(r.status===401){options.unauthorized?.();return null;}return r;}
+ function wlBind(root,v,options){
+  const cancel=root.querySelector('[data-wl-cancel]');
+  if(cancel)cancel.onclick=async()=>{if(!en||en.busy)return;cancel.disabled=true;const r=await wlPost(options,v,'my-waitlist-cancel',{});if(!r)return;const b=r.body;
+   if(r.status===200&&b&&Object.keys(b).join(',')==='status'&&['cancelled','already'].includes(b.status)){options.overviewSaved?.();return;}
+   const e=root.querySelector('#waitlist-own-error');if(e){e.hidden=false;e.textContent='取り下げられませんでした。時間をおいて再度お試しください。';}cancel.disabled=false;};
+  const save=root.querySelector('#waitlist-save');
+  if(save)save.onclick=async()=>{const msg=root.querySelector('#waitlist-msg'),enabled=root.querySelector('#waitlist-enabled').checked,dl=root.querySelector('#waitlist-deadline').value;
+   let deadline=null;if(dl){const t=Date.parse(dl+':00+09:00');if(!Number.isFinite(t)){msg.textContent='期限の日時を確認してください。';return;}deadline=new Date(t).toISOString().replace(/\.\d{3}Z$/,'Z');}
+   save.disabled=true;msg.textContent='保存しています…';const r=await wlPost(options,v,'waitlist-setting',{enabled,deadline});if(!r)return;const b=r.body;
+   if(r.status===200&&b&&typeof b.enabled==='boolean'){msg.textContent='保存しました。';options.overviewSaved?.();return;}
+   msg.textContent=r.status===409&&b&&b.code==='waitlistExists'?'キャンセル待ちの人がいる間は、受け入れを止められません。先に参加状況を更新してください。':r.status===400?'入力内容を確認してください。':'保存できませんでした。時間をおいて再度お試しください。';save.disabled=false;};
+  const nt=root.querySelector('[data-wl-notify]');
+  if(nt)nt.onclick=()=>{const tab=document.querySelector('[data-ops-tab="messages"]');if(tab)tab.click();else{const m=root.querySelector('#waitlist-prompt');if(m)m.append(' （管理者の「参加者への通知」タブから送れます）');}};}
  // ---- 管理者の任意通知（WP25 PR④）。イベント詳細の「参加者への通知」タブ（mockの data-ops-tab="messages"）へ、任意通知のAPIを接続する。 ----
  // GET /api/ui/events/{id}/notifications/manual（送信履歴。タブを最初に開いたときの1回だけ。定期再取得には入れない）、POST …/manual/preview（宛先人数。確認モーダルを開いたときだけ）、POST …/manual（送信）。
  // 全体管理者または担当管理者（詳細の canManage）にだけタブを出し、一般ユーザー・非担当にはタブもAPI呼出しも出さない。通知は受信箱へ届ける（メールは送らない。Pushはサーバー側の設定次第で別途送られ得る。既読・到達は保証しない）。

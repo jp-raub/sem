@@ -16,7 +16,10 @@ public sealed record PublicComment(string Id,string DisplayName,string Body,stri
 public sealed record EventDetailView(string Id,string SiteName,string Title,string Icon,string Location,string? LocationUrl,string ScheduledDate,string? OpensAt,
  string DescriptionHtml,string AnnouncementMessage,string PhaseKind,string PhaseName,int MaxPicks,bool CanManage,int? Capacity,
  bool RoundStarts,string ClockFormat,string DurationFormat,int DefaultPrepSeconds,string? PlannedEndAt,CalculatedTimetable Timetable,
- PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null,ProxyChange[]? ProxyChanges=null,bool SelfReleaseAllowed=false);
+ PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null,ProxyChange[]? ProxyChanges=null,bool SelfReleaseAllowed=false,WaitlistView? Waitlist=null);
+/// <summary>観覧のキャンセル待ちの状態。<c>Position</c> は本人の順番（1始まり。並んでいなければ null）。<c>Waiters</c>（待ちの人の表示名と申込み日時、先着順）と <c>Count</c> は管理者だけ。<c>Deadline</c> は実効の期限（UTC）。</summary>
+public sealed record WaitlistView(bool Enabled,bool Open,string? Deadline,bool Custom,int? Position,int? Count,WaitingPerson[]? Waiters);
+public sealed record WaitingPerson(string UserId,string DisplayName,string RegisteredAt);
 /// <summary>本人だけに返す「管理者が代わりに変更した」表示（種別・日時・変更者の表示名）。理由・回答値・変更者のIDは含めない。</summary>
 public sealed record ProxyChange(string Kind,string At,string ByName);
 /// <summary>管理者だけに返す観覧申込みの一覧（解除の対象。名前・メールは含めない。名前は名簿の同じIDから引く）。</summary>
@@ -35,6 +38,15 @@ public static class EventDetailReader
   var rows=await db.EventSpectators.AsNoTracking().Where(x=>x.EventId==id).Select(x=>new{x.UserId,x.RegisteredAt}).ToArrayAsync(ct);
   return rows.OrderBy(x=>EventListReader.Instant(x.RegisteredAt)).ThenBy(x=>x.UserId,StringComparer.Ordinal)
    .Select(x=>new ManagedSpectator(x.UserId,EventListReader.Instant(x.RegisteredAt)?.ToUniversalTime().ToString("O")??x.RegisteredAt)).ToArray();
+ }
+ // キャンセル待ちの状態（本人の順番。管理者には待ちの人の一覧）。
+ static async Task<WaitlistView> WaitlistAsync(ApplicationDbContext db,SessionEvent e,string userId,bool manage,DateTimeOffset now,CancellationToken ct){
+  var waits=await db.EventSpectatorWaits.AsNoTracking().Where(x=>x.EventId==e.Id).OrderBy(x=>x.Sequence).Select(x=>new{x.UserId,x.RegisteredAt}).ToArrayAsync(ct);
+  var own=Array.FindIndex(waits,x=>x.UserId==userId);
+  WaitingPerson[]? waiters=null;
+  if(manage){var ids=waits.Select(x=>x.UserId).ToArray();var nm=await db.Users.AsNoTracking().Where(u=>ids.Contains(u.Id)).Select(u=>new{u.Id,u.DisplayName}).ToDictionaryAsync(u=>u.Id,u=>u.DisplayName,ct);
+   waiters=waits.Select(x=>new WaitingPerson(x.UserId,nm.GetValueOrDefault(x.UserId,"不明"),EventListReader.Instant(x.RegisteredAt)?.ToUniversalTime().ToString("O")??x.RegisteredAt)).ToArray();}
+  return new(e.WaitlistEnabled,EventWaitlistService.Open(e,now),EventWaitlistService.Deadline(e.ScheduledDate,e.WaitlistDeadline)?.ToUniversalTime().ToString("O"),e.WaitlistDeadline is not null,own<0?null:own+1,manage?waits.Length:null,waiters);
  }
  // 本人が対象で操作者が別人（管理者の代理）の確定済み操作を新しい順に最大3件（種別 register／answers／release）。同じ詳細読取のsnapshot内で引くだけで、追加の要求・保存・既読管理はない。
  // 理由・回答値・操作者のIDは選ばない。値が1つも変わらなかった代理の回答更新は本人の状態に影響がないので除く。
@@ -88,7 +100,7 @@ public static class EventDetailReader
     slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId)).ToArray(),roster,
     comments.OrderByDescending(x=>EventListReader.Instant(x.CreatedAt)).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new PublicComment(x.Id,Name(x.UserId),x.Body,Utc(x.CreatedAt),x.UserId==userId)).ToArray(),
     slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now),
-    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null,await ProxyChangesAsync(db,id,userId,ct),e.SelfReleaseAllowed);
+    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null,await ProxyChangesAsync(db,id,userId,ct),e.SelfReleaseAllowed,await WaitlistAsync(db,e,userId,manage,now,ct));
    await snapshot.CommitAsync(ct);return new("ok",result);
   }finally{await db.Database.CloseConnectionAsync();}
  }

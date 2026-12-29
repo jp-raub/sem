@@ -6,6 +6,13 @@ public sealed class EventSpectator {
  public string RegisteredAt {get;set;}="";public string RegisteredBy {get;set;}="";
 }
 
+/// <summary>観覧のキャンセル待ち。上限に達した観覧申込みを、先着順（Sequence。イベント内で単調増加）に並べる。枠が空くと先頭から <c>EventSpectators</c> へ繰り上げて行を消す。</summary>
+public sealed class EventSpectatorWait {
+ public string EventId {get;set;}="";public string UserId {get;set;}="";
+ public long Sequence {get;set;}
+ public string RegisteredAt {get;set;}="";public string RegisteredBy {get;set;}="";
+}
+
 public sealed class RegistrationOperation {
  public string Id {get;set;}="";public string EventId {get;set;}="";
  public string ActorId {get;set;}="";public string SubjectId {get;set;}="";

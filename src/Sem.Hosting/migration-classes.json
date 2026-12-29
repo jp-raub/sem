@@ -780,6 +780,20 @@
    "authSafe": true,
    "sha256": "2f894f9e6d61d9b0f85727fbed0129bc6edc860241fb1364c6346f5162fa5cc9",
    "note": "表 AdminNotificationPreferences・AdminNotificationDeliveries の追加（管理者向け通知の受け取り方法。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261228235015_AddEventWaitlist",
+   "class": "manual",
+   "kinds": [
+    "add-defaulted-column",
+    "add-nullable-column",
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "a9ee24f6a01f6a32027fafbf9aa582ca22e8f0792633eadb4669f10d67be0a92",
+   "note": "表 EventSpectatorWaits（観覧のキャンセル待ち。FK SessionEvents・AspNetUsers Restrict）と、SessionEvents への列 WaitlistEnabled・WaitlistDeadline の追加。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
   }
  ]
 }

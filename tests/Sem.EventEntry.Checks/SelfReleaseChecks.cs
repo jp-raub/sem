@@ -96,7 +96,7 @@ static class SelfReleaseChecks
         Check(await h.Db(async d => await d.SessionEvents.CountAsync(x => x.SelfReleaseAllowed && x.Id != EH)) == 0, "新しく作ったイベントの既定は許可しない（SelfReleaseAllowed=false）");
         var dDefault = await a.Get($"/api/ui/events/{E}");
         var dNames = dDefault.Json().EnumerateObject().Select(p => p.Name).ToArray();
-        Check(dDefault.Code == 200 && dNames[^1] == "selfReleaseAllowed" && dDefault.Json().GetProperty("selfReleaseAllowed").ValueKind == JsonValueKind.False, "詳細の読取の末尾に selfReleaseAllowed=false（追加の読取要求は無い）");
+        Check(dDefault.Code == 200 && dNames[^2] == "selfReleaseAllowed" && dNames[^1] == "waitlist" && dDefault.Json().GetProperty("selfReleaseAllowed").ValueKind == JsonValueKind.False, "詳細の読取の末尾に selfReleaseAllowed=false（追加の読取要求は無い）");
         var ng = await Mine(a, E, [S("s1", "gt")]); var ngSpec = await Mine(b, E, [], true);
         Check(ng.Code == 409 && Code(ng) == "selfReleaseDisabled" && NoStore(ng) && ng.Json().GetProperty("error").GetString()!.Contains("運営へご相談ください") && Keys(ng) == "code,error" &&
               ngSpec.Code == 409 && Code(ngSpec) == "selfReleaseDisabled" && s0 == await State(h) && ev0 == await EventRows(h) && (await Own(h, S("s1", "gt"))).User == ua.Id,

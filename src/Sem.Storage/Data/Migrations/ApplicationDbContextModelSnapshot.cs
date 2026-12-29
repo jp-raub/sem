@@ -1480,6 +1480,37 @@ namespace Sem.Web.Data.Migrations
                     b.ToTable("EventSpectators");
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventSpectatorWait", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RegisteredAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RegisteredBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("EventId", "UserId");
+
+                    b.HasIndex("RegisteredBy");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("EventId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("EventSpectatorWaits");
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventThemePreference", b =>
                 {
                     b.Property<string>("EventId")
@@ -2760,6 +2791,12 @@ namespace Sem.Web.Data.Migrations
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("WaitlistDeadline")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("WaitlistEnabled")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
@@ -4950,6 +4987,27 @@ namespace Sem.Web.Data.Migrations
                 });
 
             modelBuilder.Entity("Sem.Web.Core.EventSpectator", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("RegisteredBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventSpectatorWait", b =>
                 {
                     b.HasOne("Sem.Web.Core.SessionEvent", null)
                         .WithMany()
