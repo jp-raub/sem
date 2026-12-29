@@ -24,9 +24,9 @@ async function body({ page, context, base, check, database, errors }) {
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.reload(); await page.waitForSelector('#signed-in-person');
  run('UPDATE AspNetUsers SET IsAdmin = 1, EmailConfirmed = 1 WHERE Id = ?', ME);
  run('INSERT OR IGNORE INTO AspNetUsers (Id, DisplayName, Enabled, IsAdmin, Bootstrap, EmailConfirmed, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount) VALUES (?,?,?,?,?,?,?,?,?,?)', XA, '通知センチネル', 1, 0, 0, 1, 0, 0, 0, 0);
- const mkEvent = async title => {
+ const mkEvent = async (title, when = '2031-06-01T19:00:00+09:00') => {
   const editor = await apiGet('/api/ui/event-creation/editor');
-  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
+  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: when, opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
   if (created.status() !== 200 && created.status() !== 201) throw Error('イベント作成に失敗 ' + created.status());
   return (await created.json()).id;
  };
@@ -116,6 +116,17 @@ async function body({ page, context, base, check, database, errors }) {
 
  // ---- 端末への保存・例外 ----
  const keys = await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)]);
+ // 開催日の前後（進行状況のタブが出る日）は、「あなたへの通知」を進行状況のパネルの中へ置き、独立のタブは隠す（修正事項：進行状況の中で通知を設定する）。
+ {
+  const now = new Date(Date.now() + 9 * 3600e3), day = now.toISOString().slice(0, 10), EN = await mkEvent('合成通知タブ当日', day + 'T23:00:00+09:00');
+  await page.goto(base + '/#/events/' + EN); await page.waitForSelector('[data-ops-tab="progress"]'); await page.locator('[data-ops-tab="progress"]').click();
+  await page.waitForSelector('[data-ops-pane="progress"] #my-notifications-body');
+  check(await page.locator('[data-ops-pane="progress"] #my-notifications-body').isVisible() && await page.locator('[data-ops-tab="my-notifications"]').isHidden(), '開催日の前後は「あなたへの通知」を進行状況の中に置き、独立のタブは隠す');
+  await page.locator('[data-event-tab="main"]').click();
+  check(await page.locator('#my-notifications-body').isHidden(), '進行状況以外のタブでは通知の設定を表示しない');
+  await page.locator('[data-ops-tab="progress"]').click();
+  check(await page.locator('#my-notifications-body').isVisible(), '進行状況へ戻ると通知の設定が見える');
+ }
  check(keys.every(k => k === 'sem-event-tabs-v1'), 'Web Storageには選択タブの記憶以外を保存しない');
  check(errors.length === 0, 'ページ例外なし');
 }
