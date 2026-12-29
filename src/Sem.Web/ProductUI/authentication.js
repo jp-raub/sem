@@ -323,8 +323,9 @@
  function renderHistory(){
   if(!person.isAdmin){adminOnly('サービス管理');return;}
   const unauthorized=()=>profileFailure({unauthorized:true});
-  app.innerHTML='<div class="heading"><div><h1>履歴</h1></div></div><div id="history-audit"></div><div id="history-delivery"></div>';
+  app.innerHTML='<div class="heading"><div><h1>履歴</h1></div></div><div id="history-audit"></div><div id="history-approval"></div><div id="history-delivery"></div>';
   window.SemGlobalAuditView.render($('#history-audit'),{dateText,isAdmin:true,bare:true,unauthorized});
+  window.SemApprovalHistoryView.render($('#history-approval'),{dateText,isAdmin:true,bare:true,unauthorized});
   window.SemAdminUsers.mountDelivery($('#history-delivery'),{esc,unauthorized});
  }
  async function loadAdminAccounts(signal,token,soft){
@@ -413,7 +414,7 @@
   '#/admin/presets':{parts:['演奏パート',['#admin-presets']],phases:['フェーズ',['#admin-event-phase-presets']],timetable:['タイムテーブル',['#admin-event-timetable-presets']],questions:['イベント設問',['#admin-event-question-presets']],checkin:['チェックイン項目',[],'イベントのチェックイン項目の初期値は、まだ接続していません。']},
   '#/admin/notifications':{push:['プッシュ通知',['#admin-push-service']],'mail-server':['メールの送信サーバー',['#mail-settings']],'user-messages':['ユーザー向け通知内容',['#mt-heading-panel','#mt-section-user']],'admin-messages':['管理者向け通知内容',['#mt-heading-panel','#mt-section-admin','#admin-notifications']],signature:['メール通知の署名',['#mt-heading-panel','#mt-common-panel']]},
   '#/admin/accounts':{users:['ユーザー一覧',['#admin-accounts-slot']],invitations:['招待管理',['#admin-invitation-slot']]},
-  '#/admin/history':{operations:['操作履歴',['#history-audit']],audit:['監査履歴',[],'承認・否認した事項の履歴は、まだ接続していません。'],delivery:['通知メール送信履歴',['#history-delivery']]},
+  '#/admin/history':{operations:['操作履歴',['#history-audit']],audit:['監査履歴',['#history-approval']],delivery:['通知メール送信履歴',['#history-delivery']]},
   '#/admin/backups':{settings:['バックアップ設定',['#backup-manual-info','#service-settings-backup']],list:['バックアップ一覧',['#service-restore']]}
  };
  const SCOPE_PARENT={'#/admin/common':'共通設定','#/admin/presets':'イベントのプリセット設定','#/admin/notifications':'通知設定','#/admin/accounts':'ユーザー管理','#/admin/history':'履歴','#/admin/backups':'バックアップ管理'};
