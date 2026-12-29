@@ -54,6 +54,7 @@ public static class AppearanceEndpoints {
  public static void MapSemAppearance(this WebApplication app){
   // 本人の配色の保存API（実認証モードだけ。MapSemAppearanceは製品のProgram.csからのみ呼ばれる）。
   app.MapSemAppearanceEdit();
+  app.MapSemCustomCss();
   app.MapGet("/api/ui/appearance/editor",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t)=>Read(c,db,i,t,null,true)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/events/{id}/appearance/editor",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t,string id)=>Read(c,db,i,t,id,true)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
   app.MapGet("/api/ui/appearance",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t)=>Read(c,db,i,t,null)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);

@@ -271,7 +271,7 @@
         "SiteThemePreference"
       ],
       "output": "Models/Core/ThemeSelectionPreference.cs",
-      "outputSha256": "2266f108d80e36663943efadfbbbc0b8f2e898b36fcc302db08543cc625e06df"
+      "outputSha256": "eab7a990fe4ca328032355645f49f4fe13b6b5e99ce4e6766c3d0ef2595d4d19"
     },
     {
       "source": "Core/TimeParts.cs",
@@ -354,7 +354,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "8418d1b25c63d11a9b271602dd314501c08d07d293ed0617472903c93732692e"
+      "sha256": "ed036a6f9f93d2617630c425a0cd56b0830fc3ff3059307c98ae2b0c52e21cc2"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -859,7 +859,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "39443b95073089edc98577d18d61e078d05b0ef96b17f47443d7ae25778e4e41"
+      "sha256": "76f27ee257bd29d77275c8e9458c732a12a2081af83f62aa405cab0dbf30e92a"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1035,6 +1035,16 @@
       "path": "Data/Migrations/20261229012609_AddEventWaitlist.Designer.cs",
       "source": "Data/Migrations/20261229012609_AddEventWaitlist.Designer.cs",
       "sha256": "1fee21eeae39442fa962dce3f470bdb9adedb1124a6b6be29cc8741662d0c8b3"
+    },
+    {
+      "path": "Data/Migrations/20261229030655_AddCustomCss.cs",
+      "source": "Data/Migrations/20261229030655_AddCustomCss.cs",
+      "sha256": "2442b7f1d9e99d8f203217ce9307e936af2d15760b924c422149311973ff9d0a"
+    },
+    {
+      "path": "Data/Migrations/20261229030655_AddCustomCss.Designer.cs",
+      "source": "Data/Migrations/20261229030655_AddCustomCss.Designer.cs",
+      "sha256": "bceaaf8e60b0cd2930ffc9354dd87e7a9c0f8149ae1e786b9427d9a2c404e124"
     }
   ],
   "migrationIds": [
@@ -1103,7 +1113,8 @@
     "20261227162038_AddAdminNotifications",
     "20261228235629_AddDesignStyle",
     "20261229003000_AddSelfReleaseRequests",
-    "20261229012609_AddEventWaitlist"
+    "20261229012609_AddEventWaitlist",
+    "20261229030655_AddCustomCss"
   ],
   "postBaselineChanges": [
     {
@@ -1403,6 +1414,19 @@
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",
         "Models/Core/ParticipationModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229030655_AddCustomCss",
+      "reason": "管理者（サイト）と利用者（個人）が、画面のCSSを自分の画面だけ上書きできるようにするため。既存の2表へ列を足すだけで、既存の表・行・索引・FKは変更しない（既存行は本文なし・無効）。危険な記法の拒否・サイズ上限はサーバーの保存時の検査で行う。",
+      "added": [
+        "列 UserThemePreferences.CustomCss（TEXT NULL）・CustomCssEnabled（INTEGER NOT NULL DEFAULT 0）・CHECK CK_UserThemePreferences_CustomCss（有効は0/1・本文は16384文字まで）",
+        "列 SiteThemePreferences.CustomCss・CustomCssEnabled（同上。CHECK CK_SiteThemePreferences_CustomCss）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ThemeSelectionPreference.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

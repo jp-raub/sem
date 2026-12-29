@@ -234,4 +234,67 @@ Check(!h.Logs.Text.Contains(Sentinel) && !h.Logs.Text.Contains(Sentinel.ToLowerI
 Check(await h.Db(d => d.Audits.CountAsync()) == 0, "監査（Audits）へは書かない");
 Check(!(await sc.Get(Editor)).Body.Contains("@example.invalid") && !(await sc.Get(Resolved)).Body.Contains("@example.invalid"), "読取にもメール等を出さない");
 
+
+// ---- 画面CSSの上書き（個人・サイト）：検査規則・保存・分離・監査 ---------------------------------------------------
+const string CssApi = "/api/ui/custom-css", CssPersonal = "/api/ui/custom-css/personal", CssSite = "/api/ui/custom-css/site";
+Dictionary<string, object?> CssBody(long v, string css, bool on) => new() { ["expectedVersion"] = v, ["css"] = css, ["enabled"] = on };
+foreach (var good in new[] { "body{background:#fff}", ".panel{border-radius:2px;padding:4px 8px}", "@media (max-width:600px){.panel{padding:2px}}", "@supports (display:grid){main{display:grid}}",
+    "@keyframes pulse{from{opacity:.5}to{opacity:1}}", "html{scroll-behavior:smooth}", "/* 説明 */ .x{color:red}", ".a::after{content:\"ok\"}" })
+    Check(CustomCssRules.Validate(good) is null, "許可するCSS: " + good);
+foreach (var (bad, code) in new[] { ("a{background:url(https://x.invalid/a.png)}", "url"), ("a{background:URL( x )}", "url"), ("a{background:u/**/rl(x)}", "url"), ("a{background:image-set(x 1x)}", "url"), ("a{background:src(x)}", "url"),
+    ("@import 'x.css';", "import"), ("@  import url(x);", "import"), ("@font-face{font-family:x}", "at-rule"), ("@namespace x;", "at-rule"), ("@charset 'x';", "script"),
+    ("a{width:expression(alert(1))}", "script"), ("a{behavior:url(x.htc)}", "url"), ("a{-moz-binding:x}", "script"), ("a{background:javascript:x}", "script"), ("a{b:data:text/html,x}", "script"),
+    ("a{color:red!important}", "important"), ("a{color:red ! IMPORTANT}", "important"), ("a{c\\6fl\\6fr:red}", "escape"), ("</style><script>", "markup"),
+    ("a{color:red}}", "braces"), ("a{color:red", "braces"), ("a{content:\"x}", "quote"), ("/* 閉じていない", "comment"), ("a{color:red}*/", "comment"), ("a{color:red\u0001}", "control"),
+    (new string('a', CustomCssRules.MaxLength + 1), "size") })
+    Check(CustomCssRules.Validate(bad) == code, "拒否するCSS(" + code + "): " + (bad.Length > 40 ? bad[..40] : bad));
+Check(CustomCssRules.Validate("a{}" + new string(' ', CustomCssRules.MaxLength - 3)) is null, "上限ちょうど（16384文字）は許可");
+
+var cssAlice = await h.SeedUser("css-alice"); var cssBob = await h.SeedUser("css-bob"); var cssAdmin = await h.SeedUser("css-admin"); var cssAdmin2 = await h.SeedUser("css-admin2");
+await h.Db(async d => { foreach (var id in new[] { cssAdmin.Id, cssAdmin2.Id }) (await d.Users.SingleAsync(x => x.Id == id)).IsAdmin = true; await d.SaveChangesAsync(); });
+var (ca, _) = await h.Login(cssAlice); var (cb, _) = await h.Login(cssBob); var (cadm, _) = await h.Login(cssAdmin);
+Check((await anon.Get(CssApi)).Code == 401 && (await anon.Post(CssPersonal, CssBody(0, "a{}", true))).Code == 401 && (await anon.Post(CssSite, CssBody(0, "a{}", true))).Code == 401, "未認証の読取・保存は401");
+var cssFirst = (await ca.Get(CssApi)).Json();
+Check(cssFirst.GetProperty("personal").GetProperty("version").GetInt64() == 0 && cssFirst.GetProperty("personal").GetProperty("css").GetString() == "" && !cssFirst.GetProperty("site").GetProperty("enabled").GetBoolean(), "初期は本文なし・無効・版0");
+var cssOk = await ca.Post(CssPersonal, CssBody(0, ".panel{padding:3px}", true));
+Check(cssOk.Code == 200 && cssOk.Json().GetProperty("version").GetInt64() == 1 && cssOk.Json().GetProperty("enabled").GetBoolean() && cssOk.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["css", "enabled", "version"]), "個人のCSSを保存でき、応答は本文・有効・版だけ");
+var mine = (await ca.Get(CssApi)).Json();
+Check(mine.GetProperty("personal").GetProperty("css").GetString() == ".panel{padding:3px}" && mine.GetProperty("personal").GetProperty("enabled").GetBoolean(), "保存した個人のCSSを読める");
+var theirs = (await cb.Get(CssApi)).Json();
+Check(theirs.GetProperty("personal").GetProperty("css").GetString() == "" && theirs.GetProperty("site").GetProperty("css").GetString() == "", "他の利用者・サイトへは影響しない（自分の画面だけ）");
+Check((await ca.Post(CssPersonal, CssBody(0, ".panel{padding:3px}", true))).Code == 200 && (await ca.Get(CssApi)).Json().GetProperty("personal").GetProperty("version").GetInt64() == 1, "同じ内容の再送は同じ結果（版は増えない）");
+Check((await ca.Post(CssPersonal, CssBody(0, ".other{}", true))).Code == 409, "古い版の保存は409");
+var evil = await ca.Post(CssPersonal, CssBody(1, "a{background:url(" + Sentinel + ")}", true));
+Check(evil.Code == 400 && Code(evil) == "url" && !evil.Body.Contains(Sentinel) && !h.Logs.Text.Contains(Sentinel), "危険な記法は400・固定コードだけで入力値を返さずログにも出さない");
+Check((await ca.Post(CssPersonal, CssBody(1, "", true))).Code == 400 && Code(await ca.Post(CssPersonal, CssBody(1, "  ", true))) == "enabled", "本文が空のまま有効にはできない");
+Check((await ca.Send(HttpMethod.Post, CssPersonal, JsonSerializer.Serialize(new Dictionary<string, object?> { ["expectedVersion"] = 1, ["css"] = "a{}" }))).Code == 400 && (await ca.Post(CssPersonal, new Dictionary<string, object?> { ["expectedVersion"] = 1, ["css"] = 1, ["enabled"] = true })).Code == 400, "欠落・型違いは400");
+var off = await ca.Post(CssPersonal, CssBody(1, ".panel{padding:3px}", false));
+var offRead = (await ca.Get(CssApi)).Json().GetProperty("personal");
+Check(off.Code == 200 && !offRead.GetProperty("enabled").GetBoolean() && offRead.GetProperty("css").GetString() == ".panel{padding:3px}", "無効にしても本文は残る（直して再び有効にできる）");
+Check((await ca.Post(CssPersonal, CssBody(2, "", false))).Code == 200 && (await ca.Get(CssApi)).Json().GetProperty("personal").GetProperty("css").GetString() == "", "空にして保存すると本文なしへ戻る");
+Check((await ca.Get(Editor)).Json().GetProperty("version").GetInt64() == 3, "版は配色の保存と共通の行の版（保存ごとに+1）");
+Check(await h.Db(d => d.Audits.CountAsync()) == 0, "個人のCSSは監査へ書かない（本人の設定は対象外）");
+
+Check((await cb.Post(CssSite, CssBody(0, "a{}", true))).Code == 403 && (await cb.Get(CssApi)).Json().GetProperty("site").GetProperty("version").GetInt64() == 0, "一般利用者のサイトCSS保存は403で何も書かない");
+var siteOk = await cadm.Post(CssSite, CssBody(0, ".hero{border-radius:0}", true));
+Check(siteOk.Code == 200 && siteOk.Json().GetProperty("version").GetInt64() == 1, "全体管理者はサイトCSSを保存できる");
+Check((await cb.Get(CssApi)).Json().GetProperty("site").GetProperty("css").GetString() == ".hero{border-radius:0}" && (await cb.Get(CssApi)).Json().GetProperty("site").GetProperty("enabled").GetBoolean(), "サイトのCSSは全員の読取に含まれる");
+var audit = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "SiteCustomCssChanged").ToListAsync());
+Check(audit.Count == 1 && audit[0].ActorId == cssAdmin.Id && audit[0].EntityId == "site" && audit[0].Detail == "有効；" + ".hero{border-radius:0}".Length + "文字" && !JsonSerializer.Serialize(audit).Contains("hero"), "サイトCSSの変更を監査へ記録（本文は書かず、有効・無効と文字数だけ）");
+Check((await cadm.Post(CssSite, CssBody(0, "a{}", true))).Code == 409, "サイトの古い版は409（監査も増えない）");
+var cssAdmin2Client = (await h.Login(cssAdmin2)).Client;
+Check((await cadm.Post(CssSite, CssBody(1, "a{color:red!important}", true))).Code == 400 && (await cssAdmin2Client.Post(CssSite, CssBody(1, ".hero{border-radius:0}", false))).Code == 200, "サイトでも危険な記法は400・無効化は保存できる");
+Check(await h.Db(d => d.Audits.CountAsync(x => x.Action == "SiteCustomCssChanged")) == 2, "監査は保存に成功した分だけ");
+// 保存後に検査が強化された・DBが直接書き換えられた本文は、適用しない（無効として返し、本文は編集用に残す）。
+await h.Db(async d => { var r = await d.SiteThemePreferences.SingleAsync(x => x.Id == 1); r.CustomCss = "a{background:url(x)}"; r.CustomCssEnabled = true; await d.SaveChangesAsync(); });
+var tampered = (await cb.Get(CssApi)).Json().GetProperty("site");
+Check(!tampered.GetProperty("enabled").GetBoolean() && tampered.GetProperty("css").GetString() == "a{background:url(x)}", "DB上の不正な本文は無効として返す");
+await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 2))
+{
+    var (lc, _) = await limited.Login(await limited.SeedUser("csslimit"));
+    var codes = new List<int>();
+    for (var i = 0; i < 4; i++) codes.Add((await lc.Post(CssPersonal, CssBody(i, "a{}", true))).Code);
+    Check(codes.Take(2).All(c => c == 200) && codes.Skip(2).All(c => c == 429), "画面CSSの保存にもユーザー別の流量制限");
+}
+
 Console.WriteLine($"個人の配色保存API {checks}検査: 成功（合成データ・一時SQLiteのみ）");
