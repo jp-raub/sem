@@ -922,6 +922,7 @@ window.SemAdminUsers=(()=>{
   return '';
  }
  // ユーザー詳細モーダルの権限チェックは表示専用（権限の変更はユーザー一覧ページの「✎ 権限を編集」だけ）。reason＝チェックが無効な理由。
+ const roleCan=u=>!u.privileged&&acctState(u).can;
  function roleView(u){
   if(u.privileged)return {reason:'特権アカウントは全体管理権限の解除・付与ができません（サーバーの運用者の手順で管理します）。'};
   return {reason:'権限の変更は、ユーザー一覧ページの「✎ 権限を編集」で下書きにし、「変更を保存」で確定します。'};
@@ -1268,12 +1269,17 @@ window.SemAdminUsers=(()=>{
   const reason=row.privileged?'特権アカウントの復旧は、サーバーの運用者がホスト上の手順（緊急復旧）で行います。この画面からは始められません。':row.self?'自分自身は復旧の対象にできません。パスキーを失った場合は、他の全体管理者またはサーバーの運用者に依頼してください。':!row.emailConfirmed?'メールアドレスが未確認のため、復旧リンクを送れません。':active||rec&&['EmailConfirmed','HostPrepared'].includes(rec.status)?'進行中の復旧があります。':!row.enabled&&!row.canRecover?'停止中のアカウントで、この画面の復旧の再開始の対象ではありません（別の理由で停止している場合は復旧できません）。':!row.canRecover?'現在の状態では復旧の対象にできません。':'';
   const unsupported=!supported(),st=roleView(row),shownReason=reason;
   return `<fieldset><legend>プロフィール（閲覧専用）</legend><h3>${esc(row.displayName||'（表示名なし）')}</h3><p class="tiny muted">読み方・メール・SNS・設問への回答はこの画面では取得しません。本人以外のプロフィールを管理者が編集する機能は提供しません。</p><button type="button" id="admin-profile-page">プロフィールページを開く</button></fieldset>`
-   +`<fieldset><legend>権限</legend><div class="role-tags">${tags(row,esc)}</div><label class="inline" data-field-extra="" data-explicit-required="false"><span class="compact-caption">全体管理者<span class="field-status" hidden>任意</span></span><input name="IsAdmin" type="checkbox" ${row.isAdmin?'checked':''} disabled></label>${st.reason?`<p class="tiny muted" id="admin-users-role-reason">${esc(st.reason)}</p>`:''}<p class="tiny muted" id="admin-users-role-note">他の人のプロフィールは編集できません（本人だけが編集できます）。アカウントの削除は、本人の申請を「承認待ちボックス」で承認して行います（この画面では直接削除しません）。</p><p class="tiny muted">イベント限定権限は各イベントの設定で変更します。</p></fieldset>`
+   +`<fieldset><legend>権限</legend><div class="role-tags">${tags(row,esc)}</div><label class="inline" data-field-extra="" data-explicit-required="false"><span class="compact-caption">全体管理者<span class="field-status" hidden>任意</span></span><input name="IsAdmin" type="checkbox" ${row.isAdmin?'checked':''} ${roleCan(row)?'':'disabled'}></label>${roleCan(row)?`${row.self&&row.isAdmin?'<label class="inline" id="admin-role-self-row" hidden><input type="checkbox" id="admin-role-self-confirm"> 自分自身の全体管理権限を解除すると、保存後はこのアカウントでユーザー一覧・サービス管理を使えなくなることを確認しました</label>':''}<div class="actions"><button type="button" id="admin-role-save" class="compact primary" disabled>権限を保存</button></div>`:''}${st.reason&&!roleCan(row)?`<p class="tiny muted" id="admin-users-role-reason">${esc(st.reason)}</p>`:''}<p class="tiny muted" id="admin-users-role-note">他の人のプロフィールは編集できません（本人だけが編集できます）。アカウントの削除は、本人の申請を「承認待ちボックス」で承認して行います（この画面では直接削除しません）。</p><p class="tiny muted">イベント限定権限は各イベントの設定で変更します。</p></fieldset>`
    +`<fieldset><legend>認証のリセット（復旧モード）</legend><p id="admin-users-recovery-state">状態：${esc(stateText(row,rec))}</p><button type="button" id="account-start-recovery" ${row.canRecover&&!unsupported?'':'disabled'}>認証をリセットする</button>${active?' <button type="button" id="account-recovery-resend">復旧リンクを再送する</button> <button type="button" id="account-recovery-cancel" class="danger">復旧を取り消す</button>':''}${shownReason?`<p class="tiny muted" id="admin-users-recovery-reason">${esc(shownReason)}</p>`:''}${unsupported&&row.canRecover?`<p class="tiny muted" role="alert">${esc(E.unsupported)}</p>`:''}<p class="tiny muted">追加確認と管理者本人のパスキー再認証の後、直ちに実行します。通常の編集の保存・取消とは独立した即時操作で、取り消しても元に戻りません。未保存の権限・他のサービス設定は確定しません。</p><p id="admin-users-dialog-status" class="tiny muted" role="status">${esc(note||'')}</p></fieldset>`;
  }
  function bindView(f){
   $('#admin-profile-page').onclick=()=>{const target=f.row.id;dialog().close();location.hash='#/profiles/'+encodeURIComponent(target);};
   $('#account-start-recovery').onclick=()=>toReset(f);
+  {const box=$('#dialog-body [name=IsAdmin]'),save=$('#admin-role-save');if(box&&save&&!box.disabled){
+   const selfRow=$('#admin-role-self-row'),selfBox=$('#admin-role-self-confirm');
+   const sync=()=>{const changed=box.checked!==f.row.isAdmin;save.disabled=!changed;if(selfRow)selfRow.hidden=!(changed&&!box.checked);};
+   box.onchange=sync;
+   save.onclick=()=>doRole(f,box.checked,selfBox);}}
   const resend=$('#account-recovery-resend'),cancel=$('#account-recovery-cancel');
   if(resend)resend.onclick=()=>doResend(f);if(cancel)cancel.onclick=()=>toCancel(f);
  }
@@ -1296,6 +1302,23 @@ window.SemAdminUsers=(()=>{
  // 画面を閉じた後に確定要求の結果が届いたとき、モーダルへは書かず、一覧の通知へ出す。
  function afterClose(message){notice=message;env?.reload();}
 
+ // ユーザー一覧のモーダルから、この1人の全体管理者の権限を付与・解除する（ページの「✎ 権限を編集」と同じ POST /api/ui/admin/users/roles。変更は1件）。
+ async function doRole(f,want,selfBox){
+  if(f.busy||want===f.row.isAdmin)return;
+  if(f.row.self&&!want&&!selfBox?.checked){$('#modal-error').textContent='自分自身の権限の解除は、確認のチェックが必要です。';return;}
+  const body=JSON.stringify({operationId:uuid(),changes:[{userId:f.row.id,expectedIsAdmin:f.row.isAdmin,isAdmin:want}]});
+  setBusy(f,true);$('#modal-error').textContent='';
+  let r;try{r=await rolesPost(body);}catch{r={status:0};}
+  if(!dialog().open)return;
+  if(r.status===401){env.unauthorized();return;}
+  const v=r.json;
+  if(r.status===200&&keys(v,'users')&&Array.isArray(v.users)&&v.users.length===1&&v.users[0].id===f.row.id&&v.users[0].isAdmin===want){
+   f.busy=false;const name=f.row.displayName||'（表示名なし）';acctNotice=`${name} の全体管理者の権限を${want?'付与':'解除'}しました。${want?'':'解除した対象の復旧が進行中だった場合、その復旧は有効のまま残ります。'}`;dialog().close();env.reload();return;
+  }
+  setBusy(f,false);
+  const code=v?.code;
+  $('#modal-error').textContent=r.status===403||r.status===404?(RF.forbidden||'この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。'):r.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください。':(r.status===400||r.status===409)&&RF[code]?RF[code]:r.status===0||r.status>=500?'保存結果を確認できませんでした。閉じて一覧を読み込み直し、権限の状態を確認してください。':'権限を保存できませんでした。閉じて一覧を読み込み直してください。';
+ }
  async function doReset(f){
   const body=$('#dialog-body'),reason=body.querySelector('[name=Reason]').value.trim(),ok=body.querySelector('[name=Confirmed]').checked,length=Array.from(reason).length;
   if(length<3||length>500||/\p{Cc}/u.test(reason)){$('#modal-error').textContent='理由は3〜500文字で入力してください。';return;}

@@ -273,8 +273,27 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    for (const [id, text, label] of cases) {
     await openModal(admin, id);
     check(await admin.page.locator('#account-start-recovery').isDisabled() && (await admin.page.locator('#admin-users-recovery-reason').textContent()).includes(text), `${label}は復旧ボタンが無効で、理由の案内を出す`);
-    check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効（編集モードの入口がない合成ホスト）で理由を示し、アカウントの削除は承認待ちボックスの承認で行うと明示`);
+    if (id === ADMIN) check(!(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled()) && await admin.page.locator('#admin-role-save').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います'), `${label}：権限は解除できる（変更するまで保存は無効。解除には確認が要る）`);
+    else check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効で理由を示し、アカウントの削除は承認待ちボックスの承認で行うと明示`);
     await closeModal(admin);
+   }
+   { // モーダルからの権限の付与・解除（一覧の「✎ 権限を編集」と同じ保存APIへ送る。合成認証ホストには権限APIが無いため、応答だけを差し替えて画面の送信内容と結果表示を確認する。実際の保存は製品ホストの検査が担当）
+    const rolePosts = []; let mode = 'ok';
+    await admin.page.route('**/api/ui/admin/users/roles', async route => {
+     const body = JSON.parse(route.request().postData()); rolePosts.push(body);
+     if (mode === 'ok') await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ users: body.changes.map(c => ({ id: c.userId, isAdmin: c.isAdmin })) }) });
+     else await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+    });
+    await openModal(admin, 'au-plain');
+    const box = admin.page.locator('#dialog-body input[name=IsAdmin]');
+    check(!(await box.isDisabled()) && !(await box.isChecked()) && await admin.page.locator('#admin-role-save').isDisabled() && await admin.page.locator('#admin-profile-page').count() === 1, 'モーダル：プロフィールへのリンクと権限の付与の入口がある（変更するまで保存は無効）');
+    mode = 'ng'; await box.check(); await admin.page.click('#admin-role-save');
+    await admin.page.waitForFunction(() => document.querySelector('#modal-error').textContent.length > 0);
+    check(rolePosts.length === 1 && await admin.page.locator('#dialog').evaluate(d => d.open) && !(await admin.page.locator('#admin-role-save').isDisabled()), '保存に失敗したらモーダルを閉じず、理由を示して再試行できる');
+    mode = 'ok'; await admin.page.click('#admin-role-save');
+    await admin.page.waitForFunction(() => !document.querySelector('#dialog').open);
+    check(rolePosts.length === 2 && rolePosts[1].changes.length === 1 && rolePosts[1].changes[0].userId === 'au-plain' && rolePosts[1].changes[0].expectedIsAdmin === false && rolePosts[1].changes[0].isAdmin === true && /権限を付与しました/.test(await admin.page.locator('#admin-users-notice').textContent()), 'モーダルの保存は1件の変更だけを送り、結果を一覧の通知に出す');
+    await admin.page.unroute('**/api/ui/admin/users/roles');
    }
    await openModal(admin, 'au-priv');
    check((await admin.page.locator('#admin-users-role-reason').textContent()).includes('全体管理権限の解除・付与ができません') && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います'), '特権アカウントは権限の解除・付与ができず、アカウントの削除は承認待ちボックスの承認で行うと明示');
