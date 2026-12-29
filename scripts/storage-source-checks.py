@@ -19,16 +19,16 @@ for entry in v['entries']:
     assert hashlib.sha256((storage / path).read_bytes()).hexdigest() == entry['outputSha256'], path
     expected.add(path)
     models += entry['models']
-assert len(models) == len(set(models)) == 100
+assert len(models) == len(set(models)) == 103
 for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v['unchangedFiles']) == 139
+assert len(v['unchangedFiles']) == 141
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 67
+assert ids == v['migrationIds'] and len(ids) == 68
 # 並びの位置ではなく名前で引く（複数のPRが同時にmigrationを足しても、検査の添字がずれて衝突しない）。
 def mid(name):
     found = [i for i in ids if i.endswith('_' + name)]
@@ -464,4 +464,15 @@ up = mig.split('protected override void Down')[0]
 for needle in ['name: "CustomCss"', 'name: "CustomCssEnabled"', 'table: "UserThemePreferences"', 'table: "SiteThemePreferences"', 'CK_UserThemePreferences_CustomCss', 'CK_SiteThemePreferences_CustomCss', '16384']:
     assert needle in up, needle
 assert up.count('AddColumn') == 4 and 'CreateTable' not in up and 'DropTable' not in up and 'UpdateData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
-print('保存基盤: 100モデル・67有効migration・保存ファイル139件を保持。migration分類台帳67件（既存67件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+# チェックイン項目：表 EventCheckinItems・CheckinItemPresets・EventCheckinConfirmations の追加だけ（既存の表・列・行は変えない）。区分は manual。認証表は変えない。
+assert ids == sorted(ids)
+change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddCheckinItems')]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == mid('AddCheckinItems') and change[0]['changedModelFiles'] == ['Models/Core/EventQuestions.cs', 'Data/ApplicationDbContext.cs']
+mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddCheckinItems.cs'))
+up = mig.split('protected override void Down')[0]
+for needle in ['name: "EventCheckinItems"', 'name: "CheckinItemPresets"', 'name: "EventCheckinConfirmations"', 'CK_EventCheckinItems_Text', 'CK_CheckinItemPresets_Text', 'CK_EventCheckinConfirmations_Hash', 'ReferentialAction.Restrict']:
+    assert needle in up, needle
+assert up.count('CreateTable') == 3 and 'AddColumn' not in up and 'DropTable' not in up and 'AlterColumn' not in up and 'UpdateData' not in up and 'InsertData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
+_ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddCheckinItems')]
+assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and _ledger_new[0]['rebuildTables'] == [] and _ledger_new[0]['kinds'] == ['create-index', 'create-table']
+print('保存基盤: 103モデル・68有効migration・保存ファイル141件を保持。migration分類台帳67件（既存67件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')

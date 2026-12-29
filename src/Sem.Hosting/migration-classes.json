@@ -837,6 +837,18 @@
       "authSafe": true,
       "sha256": "2442b7f1d9e99d8f203217ce9307e936af2d15760b924c422149311973ff9d0a",
       "note": "画面CSSの上書き（本文とフラグの列追加＋CHECK）。認証表は変えない。区分は manual（前例どおり。2表の作り直しを伴う）"
+    },
+    {
+      "id": "20261229151030_AddCheckinItems",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "de37f3f74e18fbef4b93bcf44d7e9ecbc9bc98e724867c460e9bb44049ba9bd7",
+      "note": "チェックイン項目（イベントごと・既定値）と本人の確認の記録の表の追加だけ。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }

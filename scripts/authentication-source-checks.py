@@ -1031,6 +1031,9 @@ for source_file in web.rglob('*.cs'):
     if source_file.name=='EventTimetableImportService.cs':  # 取込のプレビュー（WP21 PR①）の資格判定はEventQrReadsの存在を読むだけ
         assert 'db.EventQrReads.AsNoTracking().AnyAsync' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
         continue
+    if source_file.name=='CheckinItemService.cs':  # チェックイン項目の本人の確認（接続書⑪）は、管理者の読取があったかをEventQrReadsの存在だけで読む（書かない）
+        assert 'db.EventQrReads.AsNoTracking().AnyAsync' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
+        continue
     if source_file.name=='AccountRecoveryService.cs':  # アカウント復旧は、削除済みの利用者IDを新しいIDへ付け替える生SQLの表名（文字列）としてだけ触れる。型付きの書込み（db.EventQrReads）はしない
         assert 'db.EventQrReads' not in source_file.read_text() and source_file.read_text().count('"EventQrReads"')==2, source_file
         continue

@@ -269,6 +269,26 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.CheckinItemPreset", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CheckinItemPresets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CheckinItemPresets_Text", "length(\"Text\") BETWEEN 1 AND 200");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.CommentOperation", b =>
                 {
                     b.Property<string>("Id")
@@ -401,6 +421,58 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasIndex("UserId");
 
                     b.ToTable("EventAdmins");
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinConfirmation", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ConfirmedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ItemsHash")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("EventId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("EventCheckinConfirmations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventCheckinConfirmations_Hash", "length(\"ItemsHash\")=64");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinItem", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId", "SortOrder");
+
+                    b.ToTable("EventCheckinItems", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventCheckinItems_Text", "length(\"Text\") BETWEEN 1 AND 200");
+                        });
                 });
 
             modelBuilder.Entity("Sem.Web.Core.EventComment", b =>
@@ -4755,6 +4827,30 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinConfirmation", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinItem", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
