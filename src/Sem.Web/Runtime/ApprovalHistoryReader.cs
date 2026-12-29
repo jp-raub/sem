@@ -164,7 +164,6 @@ public static class ApprovalHistoryEndpoints
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
         if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
-        if (!Guid.TryParse(id, out _) || id.Length != 36) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "履歴の指定が正しくありません。"); return; }
         var session = await ProfileEditEndpoints.Session(c);
         if (session is null) return;
         var r = await ApprovalHistoryReader.ReadDetailAsync(db, session, id, c.RequestAborted);

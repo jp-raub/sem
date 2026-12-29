@@ -87,7 +87,7 @@ static class ApprovalHistoryChecks
         var gd = (await a.Get(List + "/" + goneId)).Json();
         Check(gd.GetProperty("eventTitle").GetString() == "承認履歴の合成イベント" && gd.GetProperty("applicantReason").ValueKind == System.Text.Json.JsonValueKind.Null && gd.GetProperty("applicantReasonErased").GetBoolean()
               && gd.GetProperty("decisionReason").ValueKind == System.Text.Json.JsonValueKind.Null, "削除済みの申請者の理由は出さず、消去されたことを示す。理由が無い判断理由は null");
-        Check((await a.Get(List + "/not-a-guid")).Code == 400 && (await a.Get(List + "/" + Guid.NewGuid())).Code == 404 && (await a.Get(List + "/" + rec.Id + "?x=1")).Code == 400, "IDの形式違い400・存在しない404・問合せ400");
+        Check((await a.Get(List + "/not-a-guid")).Code == 404 && (await a.Get(List + "/" + Guid.NewGuid())).Code == 404 && (await a.Get(List + "/" + rec.Id + "?x=1")).Code == 400, "IDの形式違いも404・存在しない404・問合せ400");
 
         // ---- 申請者の削除で、理由が消える（履歴の行は残る） ---------------------------------------------------------------------------------
         await h.Db(async d =>
