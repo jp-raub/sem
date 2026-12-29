@@ -996,9 +996,9 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.locator('#event-admin-email').fill('合成');
  check(await page.locator('[data-ops-tab="audit"]').count() === 1 && await page.locator('#audit-section').isHidden(), '監査は閲覧・編集の運営タブ「監査」に置き、開くまで取得も表示もしない（T56）');
  // 管理者だけのタブの見分け（T27）：印は製品側の<style>だけで付け、タブの属性・文言は変えない。
- const adminMark = await page.evaluate(() => ['audit', 'messages', 'backup', 'progress'].map(k => { const b = document.querySelector('[data-ops-tab="' + k + '"]'); return b ? k + ':' + getComputedStyle(b, '::after').content + ':' + b.textContent : k + ':none'; }).join('|'));
- check(adminMark.includes('audit:"管理":監査') && !/progress:"管理"/.test(adminMark) && (await page.locator('#product-ops-style').count()) === 1, '管理者だけのタブ（監査・参加者への通知・バックアップ）に「管理」の印があり、誰でも使う当日進行には無い。文言は変えない（T27）: ' + adminMark);
- await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-retry');
+ const adminMark = await page.evaluate(() => ['messages', 'progress'].map(k => { const b = document.querySelector('[data-ops-tab="' + k + '"]'); return b ? k + ':' + getComputedStyle(b, '::after').content + ':' + b.textContent : k + ':none'; }).join('|'));
+ check(adminMark.includes('messages:"管理":参加者への通知') && !/progress:"管理"/.test(adminMark) && (await page.locator('#product-ops-style').count()) === 1, '管理者だけの参加者への通知のタブに「管理」の印があり、誰でも使う進行状況には無い（そのほかの管理のタブは名前に「管理」を含む）。文言は変えない（T27）: ' + adminMark);
+ await page.locator('[data-group-tab="other"]').click(); await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-retry');
  check((await page.locator('#audit-status').textContent()).includes('読み込めませんでした') && await page.locator('#audit-status').getAttribute('role') === 'alert' && await page.locator('#audit-retry').count() === 1 && await page.locator('#add-admin').count() === 1 && await page.locator('#phase-settings #new-phase').count() === 1, '監査ログの取得失敗は区画だけ失敗表示（再試行つき。他の編集区画は使える）');
  await page.unroute('**/api/ui/events/*/audit');
  await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"actors":[],"next":null,"rows":[],"truncated":false}' }));
@@ -1011,7 +1011,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const AU_DETAIL = '<img src=x onerror="window.__auXss=1">名称を「旧」から「新」へ & <b>太字</b>';
  const auNow = Math.floor(Date.now() / 1000) + 3600;
  sql.prepare('INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES (?, ?, ?, ?, ?, ?)').run('au-detail-1', ME, 'EventOverviewSaved', ADEVT, auNow, AU_DETAIL);
- await adBudget(); await page.goto(base + '/#/events/' + ADEVT); await page.reload(); await ovEnter(ADEVT); await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
+ await adBudget(); await page.goto(base + '/#/events/' + ADEVT); await page.reload(); await ovEnter(ADEVT); await page.locator('[data-group-tab="other"]').click(); await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
  const auShape = await page.locator('#audit-section').evaluate(sec => ({ kids: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), cells: [...sec.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => td.textContent)), scroll: (() => { const e = sec.querySelector('.audit-scroll'), st = getComputedStyle(e); return [e.getAttribute('tabindex'), st.height, st.overflowY, e.getAttribute('aria-label')].join('|'); })(), detail: sec.querySelector('.audit-detail')?.className }));
  const auDb = rows("SELECT Action, EntityId FROM Audits WHERE EntityId = ? OR EntityId LIKE ? ORDER BY At DESC, Id DESC", ADEVT, ADEVT + '/%');
  check(auShape.kids.startsWith('H2.|P.tiny muted|FORM.tiny|P.tiny|') && auShape.kids.endsWith('DIV.audit-scroll') && auShape.heads === '時刻,操作者,エンティティ,操作内容,詳細' && auShape.scroll === '0|266px|auto|監査ログ。5行分の枠内でスクロール' && auShape.detail === 'audit-detail', '監査ログ区画は固定mockの骨格（h2・.audit-scroll／.audit-table・列見出し・5行分の枠）');
@@ -1023,7 +1023,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(await page.evaluate(() => { const v = JSON.parse(sessionStorage.getItem('sem-event-tabs-v1') || '{}'); return Object.entries(v).filter(([k]) => k.endsWith(':ops')).every(([, x]) => /^[a-z][a-z-]{0,30}$/.test(x) || x === ''); }), '記憶する運営タブの値はキー（英小文字）だけ');
  await page.locator('[data-event-tab="main"]').click(); await adBudget(); await page.reload(); await page.waitForSelector('[data-event-tab="main"][aria-selected="true"]'); await page.waitForTimeout(400);
  check(await page.locator('[data-ops-tab="audit"][aria-selected="true"]').count() === 0 && await page.locator('#audit-section').isHidden(), 'イベントのタブを選ぶと運営タブの記憶は消え、再読込みで復元しない（T53）');
- await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
+ await page.locator('[data-group-tab="other"]').click(); await page.locator('[data-ops-tab="audit"]').click(); await page.waitForSelector('#audit-section .audit-table');
  sql.prepare('DELETE FROM Audits WHERE Id = ?').run('au-detail-1');
  const auHtml = await page.locator('#audit-section').innerHTML();
  check(!auHtml.includes('example.invalid') && !auHtml.includes('ad-user-') && !auHtml.includes(ME) && !auHtml.includes('@'), '監査ログの表示にメール・利用者IDを出さない');

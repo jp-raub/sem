@@ -73,8 +73,8 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  const URLRE = new RegExp('^https://localhost:'+(19876+PO)+'/#/checkin\\?token=([A-Za-z0-9_-]{43})$');
 
  // ---- 画面操作 ----
- const open = async (E, title, block = true) => { await rbudget(); await qbudget(); await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); if (block) await page.waitForSelector('#my-checkin-qr'); };
- const reload = async (title, block = true) => { await rbudget(8); await qbudget(); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); if (block) await page.waitForSelector('#my-checkin-qr'); };
+ const open = async (E, title, block = true) => { await rbudget(); await qbudget(); await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); await page.locator('[data-event-tab="checkin"]').click(); if (block) await page.waitForSelector('#my-checkin-qr'); };
+ const reload = async (title, block = true) => { await rbudget(8); await qbudget(); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); await page.locator('[data-event-tab="checkin"]').click(); if (block) await page.waitForSelector('#my-checkin-qr'); };
  const dlg = page.locator('#dialog'), mSubmit = page.locator('#modal-submit'), mCancel = page.locator('#cancel'), body = page.locator('#dialog-body');
  const mErr = async () => (await page.locator('#modal-error').textContent()).trim();
  const bodyText = async () => (await body.textContent()).trim();
@@ -103,22 +103,22 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  check(await page.locator('#my-checkin-qr, [data-checkin-block]').count() === 0 && getsNow() === g0, '非参加者：ボタン・受付状態を出さず、受付QRのGETも送らない');
  check((await context.request.get(base + '/api/ui/events/' + eN.E + '/checkin-qr')).status() === 404, '非参加者の直接GETは404');
  await open(eS.E, NAME + 'S');
- const sideKids = () => page.evaluate(() => [...document.querySelector('aside.side').children].slice(-3).map(e => e.tagName + ':' + (e.id || '') + ':' + e.textContent.trim()));
- check(JSON.stringify(await sideKids()) === JSON.stringify(['HR::', 'BUTTON:my-checkin-qr:自分のチェックインQR', 'P::受付状態：未受付']), '観覧者：.side の末尾に mock と同じ <hr>・ボタン・受付状態（未受付）');
+ const sideKids = () => page.evaluate(() => [...document.querySelector('#checkin-self').children].map(e => e.tagName + ':' + (e.id || '') + ':' + e.textContent.trim()));
+ check(JSON.stringify(await sideKids()) === JSON.stringify(['BUTTON:my-checkin-qr:自分のチェックインQR', 'P::受付状態：未受付']), '観覧者：チェックインのタブにボタン・受付状態（未受付）');
  await open(eP.E, NAME + 'P');
- check(JSON.stringify(await sideKids()) === JSON.stringify(['HR::', 'BUTTON:my-checkin-qr:自分のチェックインQR', 'P::受付状態：未受付']) && await page.locator('#my-checkin-qr').evaluate(b => b.tagName === 'BUTTON' && !b.disabled), '演奏者：同じ骨格で表示');
+ check(JSON.stringify(await sideKids()) === JSON.stringify(['BUTTON:my-checkin-qr:自分のチェックインQR', 'P::受付状態：未受付']) && await page.locator('#my-checkin-qr').evaluate(b => b.tagName === 'BUTTON' && !b.disabled), '演奏者：同じ骨格で表示');
  // 受付済み（取消されていない受付行がある）／取消済みの表示。受付状態はサーバーの値だけを表示する。
  sql.prepare("INSERT INTO EventReceptions (Id, EventId, UserId, At, ActorId, Method, Note, ReadId, CancelledAt, CancelledBy) VALUES (?,?,?,?,?,'Manual','',NULL,NULL,NULL)").run('rq-rcp-s', eS.E, ME, '2031-06-01T10:00:00.000Z', OTHER);
  await open(eS.E, NAME + 'S');
- check((await sideKids())[2] === 'P::受付状態：チェックイン済み', '受付済みなら「受付状態：チェックイン済み」');
+ check((await sideKids())[1] === 'P::受付状態：チェックイン済み', '受付済みなら「受付状態：チェックイン済み」');
  sql.prepare("UPDATE EventReceptions SET CancelledAt = ?, CancelledBy = ? WHERE Id = 'rq-rcp-s'").run('2031-06-01T11:00:00.000Z', OTHER);
  await reload(NAME + 'S');
- check((await sideKids())[2] === 'P::受付状態：未受付', '受付が取消されていれば未受付に戻る');
+ check((await sideKids())[1] === 'P::受付状態：未受付', '受付が取消されていれば未受付に戻る');
  // 取得の失敗・404・401・形式違い：偽の「未受付」「受付済み」を出さない。
  await stub('GET', 404, { error: 'x' }); await reload(NAME + 'S', false); await page.waitForTimeout(500);
  check(await page.locator('#my-checkin-qr, [data-checkin-block]').count() === 0, 'GETが404ならボタン・受付状態を出さない');
  await unstub(); await stub('GET', 500, { error: 'x' }); await reload(NAME + 'S', false); await page.waitForSelector('[data-checkin-block][role=status]');
- check(await page.locator('#my-checkin-qr').count() === 0 && (await page.locator('[data-checkin-block][role=status]').textContent()).includes('取得できませんでした') && !(await page.locator('aside.side').textContent()).includes('受付状態'), 'GETが500：取得失敗の案内だけ（受付状態は出さない）');
+ check(await page.locator('#my-checkin-qr').count() === 0 && (await page.locator('[data-checkin-block][role=status]').textContent()).includes('取得できませんでした') && !(await page.locator('#checkin-self').textContent()).includes('受付状態'), 'GETが500：取得失敗の案内だけ（受付状態は出さない）');
  await unstub(); await stub('GET', 200, '{"issued":false}'); await reload(NAME + 'S', false); await page.waitForSelector('[data-checkin-block][role=status]');
  check(await page.locator('#my-checkin-qr').count() === 0, 'GETが形式違いの200：成功扱いにせず取得失敗の案内');
  await unstub(); await stub('GET', 401, { error: 'x' }); await rbudget(8); await page.reload(); await page.waitForSelector('#login-form');
@@ -174,12 +174,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '横はみ出しなし ' + width + 'px ' + colorScheme);
  }
  await mSubmit.click(); await closed(); await reference.locator('#modal-submit').click();
- for (const width of [390, 1440]) for (const colorScheme of ['light', 'dark']) {
-  await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 }); await appearanceReady(reference, colorScheme); await appearanceReady(page, colorScheme); await page.waitForTimeout(80);
-  const a = JSON.stringify(await sideGeo(reference)), b = JSON.stringify(await sideGeo(page));
-  if (a !== b) console.log('  差分(.side ' + width + ' ' + colorScheme + ')\n   mock=' + a + '\n   製品=' + b);
-  check(a === b, 'mockと .side の <hr>・ボタン・受付状態の骨格・字体・余白・色が一致 ' + width + 'px ' + colorScheme);
- }
+ // 自分のチェックインQRの置き場所は、mock の .side 末尾からイベントの「チェックイン」タブへ移した（mockは更新しない方針。製品側の配置はここでは骨格比較しない）。
  await page.setViewportSize({ width: 1440, height: 900 }); await appearanceReady(page, 'light'); await appearanceReady(reference, 'light');
  lap('骨格');
 
