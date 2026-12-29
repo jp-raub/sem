@@ -715,6 +715,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_INVITATION_ADMIN_WRITE: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: 画面の横幅の統一（枠・入力欄が描画範囲いっぱいに広がる。PC幅・スマホ幅）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_WIDTH: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: テーマ設定UI（サイトの既定テーマ・テーマ定義の追加／改名／色／削除・プレビュー・保存・個人設定の優先・各エラー・結果不明の再送）を実製品ホスト・合成DB・仮想認証器で確認（実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 5
