@@ -108,7 +108,7 @@ public sealed partial class NotificationWorker
             var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateCatalog.AdminNotice, ct); // 読取だけ。読めなければ既定
             email = AdminNoticeMailComposer.Compose(row.MessageId, v.Email!, v.Title, v.Body, template, common);
             using (var scope = scopes.CreateScope()) // 承認待ちボックスのモーダルを直接開くリンク（公開オリジン＋固定の道筋＋検証済みの参照だけ）。オリジンが無い構成・参照が解決できない通知は、従来どおりリンクなし
-                email = AdminApprovalLink.Append(email, scope.ServiceProvider.GetService<Sem.Authentication.AuthenticationSettings>()?.PublicOrigin, v.Ref);
+                email = AdminApprovalLink.Append(email, scope.ServiceProvider.GetService<Sem.Authentication.AuthenticationSettings>()?.PublicOrigin, v.Ref, common);
         }
         catch (ArgumentException) { return "Permanent"; } // 件名・宛先に使えない値
         EmailSendOutcome outcome;
