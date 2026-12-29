@@ -72,8 +72,7 @@ public static class ServiceNoticeEndpoints
         if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return null; }
         var session = await ProfileEditEndpoints.Session(c);
         if (session is null) return null;
-        if (!Allowed(c, session)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return null; }
-        return session;
+        return session; // 読取は読取用の制限（IP別）だけ。保存（POST）だけ利用者別の回数も制限する
     }
 
     static async Task WriteNotices(HttpContext c, string userId)

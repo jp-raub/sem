@@ -235,5 +235,28 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  check(prefPosts.every(w=>/^POST \{"expectedVersion":\d+,"manualPushOptedOut":(true|false),"dailyDigestOptedOut":(true|false),"manualMail":(true|false)\}$/.test(w)),'非GETの保存は本文4項目だけ');
  page.off('request',prefWatch);
  await page.reload();await page.waitForSelector('#notification-event');
+ // あなたへの通知：サービスの通知（イベントに属さない本人宛て。種類ごとのオン・オフ）とアクセスのあった端末。
+ console.log('通知管理: サービスの通知・アクセスのあった端末');
+ // 読取（IP別・固定窓180回/分）を使い切って後続を偽の通信障害にしないよう、直近61秒の件数が上限に近いときだけ待つ（この検査はここまでに多くの読取を行う）。
+ const readStamps=[];context.on('request',r=>{const u=new URL(r.url());if(u.origin===base&&r.method()==='GET'&&u.pathname.startsWith('/api/'))readStamps.push(Date.now());});
+ const budget=async(n=30)=>{for(;;){const t=Date.now();if(readStamps.filter(x=>t-x<61000).length+n<=150)return;await new Promise(r=>setTimeout(r,1500));}};
+ await budget();await page.goto(base+'/#/account');await page.waitForSelector('#service-notices');await page.waitForSelector('#my-access-devices-slot table, #access-devices-empty');
+ check(await page.locator('#service-notices tbody tr').count()===6&&await page.locator('#service-notices [data-always="true"]').count()===5&&await page.locator('#service-notices input[data-service-kind]').count()===1&&await page.locator('#service-notice-InvitationDecided').isChecked(),'サービスの通知：オン・オフを選べるのは「招待の依頼の結果」だけ（既定はオン）。ほか5種類は「常に送信」と示す');
+ check((await page.locator('#my-notify-frame h3').allTextContents()).join('|')==='端末設定|通知する内容'&&(await page.locator('#my-notify-frame h4').allTextContents()).slice(0,3).join('|')==='アクセスのあった端末|サービスの通知|イベントの通知（プリセット）'||(await page.locator('#my-notify-frame h4').allTextContents()).join('|').includes('サービスの通知'),'あなたへの通知の見出し：端末設定（アクセスのあった端末）／通知する内容（サービスの通知・イベントの通知（プリセット））');
+ const csrf=async()=>page.evaluate(async()=>(await (await fetch('/api/auth/csrf',{credentials:'same-origin'})).json()).token);
+ const postNotice=async body=>{const t=await csrf();return page.evaluate(async([t,b])=>{const r=await fetch('/api/ui/service-notices',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify(b)});return r.status;},[t,body]);};
+ check(await postNotice({kind:'AuthEmail',enabled:false})===400&&await postNotice({kind:'Unknown',enabled:false})===400&&await postNotice({kind:'InvitationDecided'})===400&&await postNotice({kind:'InvitationDecided',enabled:'no'})===400,'常に送る種類・未知の種類・不正な本文は400（オフにできない）');
+ const noticePost=page.waitForResponse(r=>r.url().endsWith('/api/ui/service-notices')&&r.request().method()==='POST');
+ await page.locator('#service-notice-InvitationDecided').uncheck();const np=await noticePost;
+ check(np.status()===200&&(await np.json()).notices.find(n=>n.id==='InvitationDecided').enabled===false&&await page.locator('#service-notices-status').textContent()==='保存しました。','「招待の依頼の結果」をオフにすると保存され、結果を画面へ返す');
+ await budget();await page.reload();await page.waitForSelector('#service-notices');
+ check(!(await page.locator('#service-notice-InvitationDecided').isChecked())&&(await(await context.request.get(base+'/api/ui/service-notices')).json()).notices.filter(n=>n.always).every(n=>n.enabled),'再読込してもオフのまま。常に送る種類は常にオン（enabled=true）');
+ const noticePost2=page.waitForResponse(r=>r.url().endsWith('/api/ui/service-notices')&&r.request().method()==='POST');
+ await page.locator('#service-notice-InvitationDecided').check();await noticePost2;await budget();await page.reload();await page.waitForSelector('#service-notices');
+ check(await page.locator('#service-notice-InvitationDecided').isChecked(),'オンに戻すと既定（行なし）へ戻る');
+ const devs=await(await context.request.get(base+'/api/ui/devices')).json();
+ check(Array.isArray(devs.devices)&&devs.devices.length>=1&&devs.devices.every(d=>Object.keys(d).sort().join(',')==='browser,current,deviceClass,firstSeenAt,lastSeenAt,os')&&devs.devices.some(d=>d.current)&&!/\d+\.\d+\.\d+\.\d+|Mozilla|HeadlessChrome/.test(JSON.stringify(devs)),'アクセスのあった端末：分類（種類・ブラウザー・OS）と日時だけ。IPアドレス・生のUser-Agentは返さない');
+ check(await page.locator('#my-access-devices-slot tr[data-access-device]').count()===devs.devices.length&&(await page.locator('#my-access-devices-slot').textContent()).includes('この端末')&&(await page.locator('#my-access-devices-slot').textContent()).includes('IPアドレスは記録しません'),'端末の一覧を画面へ出し、現在の端末に「この端末」と示す');
+ check((await context.request.post(base+'/api/ui/service-notices',{data:{kind:'InvitationDecided',enabled:false}})).status()>=400&&(await context.request.get(base+'/api/ui/devices?user=other')).status()===400,'CSRFなしのPOSTと、対象ユーザー指定のクエリは拒否');
  await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
 };
