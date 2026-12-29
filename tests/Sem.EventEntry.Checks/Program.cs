@@ -20,6 +20,7 @@ await Step("a","EntryLimitChecks.RunAsync",()=>EntryLimitChecks.RunAsync());
 await Step("a","AnswerChecks.RunAsync",()=>AnswerChecks.RunAsync());
 await Step("a","QuestionReadChecks.RunAsync",()=>QuestionReadChecks.RunAsync());
 await Step("a","SpectatorChecks.RunAsync",()=>SpectatorChecks.RunAsync()); // WP16 PR①：観覧申込みAPI（同時実行は ConcurrencyChecks.cs の末尾）
+await Step("a","WaitlistChecks.RunAsync",()=>WaitlistChecks.RunAsync()); // 観覧のキャンセル待ち（申込み・繰り上げ・取り下げ・設定・期限）
 await Step("a","AnswerOnlyChecks.RunAsync",()=>AnswerOnlyChecks.RunAsync()); // WP17 PR①：回答だけの更新API（同時実行は ConcurrencyChecks.cs の末尾）
 await Step("a","CommentChecks.RunAsync",()=>CommentChecks.RunAsync()); // WP17 PR③：コメントのみの投稿API（同時実行は ConcurrencyChecks.cs の末尾）
 await Step("a","CommentDeleteChecks.RunAsync",()=>CommentDeleteChecks.RunAsync()); // WP17 PR⑤：管理者によるコメント削除API（同時実行は ConcurrencyChecks.cs の末尾）

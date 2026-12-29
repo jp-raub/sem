@@ -42,7 +42,7 @@
         "MailTemplateSettings"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "76cf7f964a835227f275880f105c8bd253a279f928479fc2f369181a8d9d0ad5"
+      "outputSha256": "8e967e0765e8853fa854be88bca6d1677134138e7eaf366a664b6ff05b85bed1"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -214,11 +214,12 @@
       "sha256": "c18b2066792d8a84c25a92053cdf76919d7ed0ca8cbd71b25432e4279da16c3f",
       "models": [
         "EventSpectator",
+        "EventSpectatorWait",
         "RegistrationOperation",
         "EventParticipantState"
       ],
       "output": "Models/Core/ParticipationModels.cs",
-      "outputSha256": "b9b7e173b280cbc7d505750efcea3da46fef9e5a13f18b324e050be6c90d22d5"
+      "outputSha256": "dbff15ff3fc398e3f3ef6cb506b88d5b5f9b696f0f9a92e04b0de20112588e99"
     },
     {
       "source": "Core/ProgressModels.cs",
@@ -353,7 +354,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "e44d193c3ab2c07222f73f35bdf9b0978ef06bedd579a2c98697e5f83cc3776a"
+      "sha256": "8418d1b25c63d11a9b271602dd314501c08d07d293ed0617472903c93732692e"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -858,7 +859,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "ef2f10e65315d028ed3f37ef8b4c90751e644938b8eef09d848c9447d5f75d30"
+      "sha256": "39443b95073089edc98577d18d61e078d05b0ef96b17f47443d7ae25778e4e41"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1024,6 +1025,16 @@
       "path": "Data/Migrations/20261228235629_AddDesignStyle.Designer.cs",
       "source": "Data/Migrations/20261228235629_AddDesignStyle.Designer.cs",
       "sha256": "847de8399faa6449e5c5b2ee63bbca5add59b76ee3d4a9d929dba5bd4850ccf4"
+    },
+    {
+      "path": "Data/Migrations/20261229012609_AddEventWaitlist.cs",
+      "source": "Data/Migrations/20261229012609_AddEventWaitlist.cs",
+      "sha256": "a9ee24f6a01f6a32027fafbf9aa582ca22e8f0792633eadb4669f10d67be0a92"
+    },
+    {
+      "path": "Data/Migrations/20261229012609_AddEventWaitlist.Designer.cs",
+      "source": "Data/Migrations/20261229012609_AddEventWaitlist.Designer.cs",
+      "sha256": "1fee21eeae39442fa962dce3f470bdb9adedb1124a6b6be29cc8741662d0c8b3"
     }
   ],
   "migrationIds": [
@@ -1091,7 +1102,8 @@
     "20261227155929_AddAccountRecovery",
     "20261227162038_AddAdminNotifications",
     "20261228235629_AddDesignStyle",
-    "20261229003000_AddSelfReleaseRequests"
+    "20261229003000_AddSelfReleaseRequests",
+    "20261229012609_AddEventWaitlist"
   ],
   "postBaselineChanges": [
     {
@@ -1376,6 +1388,21 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229012609_AddEventWaitlist",
+      "reason": "観覧のキャンセル待ち（上限に達した観覧申込みを、イベントごとの設定で順番待ちとして受け付け、枠が空くと先着順に繰り上げる）の保存基盤。表の追加と、SessionEvents への列の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない）。",
+      "added": [
+        "列 SessionEvents.WaitlistEnabled（INTEGER NOT NULL、既定0＝受け入れない。既存のイベントも0）",
+        "列 SessionEvents.WaitlistDeadline（TEXT NULL。NULL＝開催日の7日前の終日・日本時間まで）",
+        "表 EventSpectatorWaits（主キー EventId+UserId、Sequence〔イベント内で一意・先着順〕、RegisteredAt、RegisteredBy。FK SessionEvents・AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
+        "Models/Core/ParticipationModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

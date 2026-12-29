@@ -72,6 +72,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventQuestionAnswer> EventQuestionAnswers => Set<EventQuestionAnswer>();
     public DbSet<EventParticipantState> EventParticipantStates => Set<EventParticipantState>();
     public DbSet<EventSpectator> EventSpectators => Set<EventSpectator>();
+    public DbSet<EventSpectatorWait> EventSpectatorWaits => Set<EventSpectatorWait>();
     public DbSet<RegistrationOperation> RegistrationOperations => Set<RegistrationOperation>();
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
@@ -670,6 +671,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<EventSpectator>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventSpectator>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventSpectator>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.RegisteredBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventSpectatorWait>().HasKey(x=>new{x.EventId,x.UserId});
+        b.Entity<EventSpectatorWait>().HasIndex(x=>new{x.EventId,x.Sequence}).IsUnique();
+        b.Entity<EventSpectatorWait>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventSpectatorWait>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventSpectatorWait>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.RegisteredBy).OnDelete(DeleteBehavior.Restrict);
         b.Entity<RegistrationOperation>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<RegistrationOperation>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.ActorId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<RegistrationOperation>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.SubjectId).OnDelete(DeleteBehavior.Restrict);

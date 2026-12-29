@@ -54,7 +54,7 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
     int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null,
-    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null);
+    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null, bool Waitlisted = false);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -539,6 +539,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
 
         // 11 観覧の解除（観覧→演奏の切替）
         var converted = await db.EventSpectators.Where(x => x.EventId == eventId && x.UserId == subject).ExecuteDeleteAsync(ct) > 0;
+        await db.EventSpectatorWaits.Where(x => x.EventId == eventId && x.UserId == subject).ExecuteDeleteAsync(ct); // 演奏へ登録した人のキャンセル待ちは片付ける
 
         // 12 参加状態（行版を進める。無ければ作る）
         await BumpParticipantAsync(eventId, subject, ct);
@@ -648,6 +649,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
     /// 本人・イベント・閲覧権限 → 保存データ → 冪等 → フェーズ → 回答・コメント検査 → 演奏者409 → 申込み済み409 → 人数上限 → 観覧の追加 → 参加状態 → 回答・コメント保存 → 操作記録 → Audits。
     /// 途中失敗は全体を巻き戻す。演奏→観覧の切替は作らない（本人の取り消しは <c>EventEntryService.SelfRelease.cs</c>）。通知は書かない。
     /// </summary>
+    const string WaitlistedResultJson = "[\"waitlisted\"]";
     public Task<EventEntryResult> SpectateAsync(AccountPasskeySession s, string eventId, EventSpectateInput input, CancellationToken ct) =>
         InTransactionAsync(() => SpectateCoreAsync(s, eventId, input, ct), ct);
 
@@ -667,7 +669,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         if (previous is not null)
         {
             if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Spectate") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
-            return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null);
+            return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null, Waitlisted: previous.ResultJson == WaitlistedResultJson);
         }
 
         // 4 フェーズ：画面が見ていた有効フェーズと現在が違えば phaseChanged。観覧はCustomの間だけ（曲数上限MaxPicksは問わない）。
@@ -682,12 +684,25 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         if (await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me, ct)) throw new Abort(new(EventEntryStatus.Conflict, Code: "already"));
 
         // 8 人数上限（演奏＋観覧のユニーク人数。演奏登録と同じ式）
-        if (e!.Capacity is { } capacity && await PeopleAsync(eventId, ct) >= capacity) throw new Abort(new(EventEntryStatus.Conflict, Code: "capacity"));
+        // 8b キャンセル待ち済みの再申込み。上限に達していて、キャンセル待ちを受け入れるイベントで期限内なら、観覧の代わりにキャンセル待ちへ並ぶ。
+        if (await db.EventSpectatorWaits.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me, ct)) throw new Abort(new(EventEntryStatus.Conflict, Code: "waiting"));
+        var waitlisted = false;
+        if (e!.Capacity is { } capacity && await PeopleAsync(eventId, ct) >= capacity)
+        {
+            if (!e.WaitlistEnabled) throw new Abort(new(EventEntryStatus.Conflict, Code: "capacity"));
+            if (!EventWaitlistService.Open(e, now)) throw new Abort(new(EventEntryStatus.Conflict, Code: "waitlistClosed"));
+            waitlisted = true;
+        }
 
-        // 9 観覧の追加（行数確認）
+        // 9 観覧の追加（行数確認）。キャンセル待ちのときは EventSpectatorWaits へ先着順（Sequence）で追加する。
         var at = now.ToUnixTimeSeconds();
         var stamp = ProfileQrService.Format(now);
-        db.EventSpectators.Add(new EventSpectator { EventId = eventId, UserId = me, RegisteredAt = stamp, RegisteredBy = me });
+        if (waitlisted)
+        {
+            var last = await db.EventSpectatorWaits.AsNoTracking().Where(x => x.EventId == eventId).MaxAsync(x => (long?)x.Sequence, ct) ?? 0;
+            db.EventSpectatorWaits.Add(new EventSpectatorWait { EventId = eventId, UserId = me, Sequence = last + 1, RegisteredAt = stamp, RegisteredBy = me });
+        }
+        else db.EventSpectators.Add(new EventSpectator { EventId = eventId, UserId = me, RegisteredAt = stamp, RegisteredBy = me });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
 
@@ -696,19 +711,21 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         var answersChanged = await SaveAnswerRowsAsync(input.Answers, input.Comment, eventId, me, stamp, ct);
 
         // 12・13 操作記録（本人・種別・内容のハッシュだけ。理由は空・結果は空配列）と監査（内容・名前は書かない）
-        db.RegistrationOperations.Add(new RegistrationOperation
+        var spectateOp = new RegistrationOperation
         {
             Id = key, EventId = eventId, ActorId = me, SubjectId = me, PhaseId = phase.Id, Kind = "Spectate", Reason = "",
             At = stamp, RequestHash = hash, ResultJson = "[]"
-        });
+        };
+        if (waitlisted) spectateOp.ResultJson = WaitlistedResultJson; // キャンセル待ちの申込みは結果に印を付ける（再送で同じ応答を返すため。Kind の CHECK は変えない）
+        db.RegistrationOperations.Add(spectateOp);
         var n = 0;
-        db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = SpectatorAction, EntityId = eventId, At = at });
+        db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = waitlisted ? EventWaitlistService.WaitRegisteredAction : SpectatorAction, EntityId = eventId, At = at });
         if (answersChanged > 0) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = AnswersAction, EntityId = eventId, At = at });
         if (input.Comment is not null) db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = me, Action = CommentAction, EntityId = eventId, At = at });
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
-        return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null);
+        return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null, Waitlisted: waitlisted);
     }
 
     // 回答だけの更新のRequestHash。種別を含めて他の式と分け、回答・コメントの内容も束縛する（別内容の同じ操作番号は409 operationId）。

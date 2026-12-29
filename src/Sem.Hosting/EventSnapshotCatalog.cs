@@ -27,7 +27,7 @@ public static class EventSnapshotCatalog
         T("SessionEvents", "\"Id\" = $e"), T("Phases"), T("EventPartDefinitions"), T("Songs"), T("TimeParts"), T("SongParts"),
         T("EventShorteningPolicies"), T("EventQuestions"),
         T("EventQuestionAnswers", "\"QuestionId\" IN (SELECT \"Id\" FROM {s}.\"EventQuestions\" WHERE \"EventId\" = $e)"),
-        T("EventSpectators"), T("EventParticipantStates"), T("EventComments"), T("EventPushRules"), T("EventHeaderImages"), T("EventThemePreferences"),
+        T("EventSpectators"), T("EventSpectatorWaits"), T("EventParticipantStates"), T("EventComments"), T("EventPushRules"), T("EventHeaderImages"), T("EventThemePreferences"),
     ];
 
     const string Auth = "利用者・認証・本人の設定・プロフィールは戻さない（設計1.3）。秘密値を含みうる";

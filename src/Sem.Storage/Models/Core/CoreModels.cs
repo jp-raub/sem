@@ -147,6 +147,9 @@ public sealed class SessionEvent
     public bool HasEverRegistrationPhase { get; set; }
     // 本人による登録の取り消し（my-releases）をこのイベントで許可するか。管理者がイベントごとに設定する。既定はfalse（運営へ相談。採用mockの案内と同じ）。
     public bool SelfReleaseAllowed { get; set; }
+    // 観覧のキャンセル待ち：上限に達した観覧申込みをキャンセル待ちとして受け付けるか（イベントごと。既定false）。期限（WaitlistDeadline）は null なら開催日の7日前の終日（日本時間）まで。
+    public bool WaitlistEnabled { get; set; }
+    public string? WaitlistDeadline { get; set; }
     public List<EventPhase> Phases { get; set; } = [];
     public string CreatedAt { get; set; } = "";
     public long RowVersion { get; set; }

@@ -282,6 +282,9 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
             throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "scheduledDate"));
         if (input.Capacity is { } capacity && capacity < await ParticipantCountAsync(eventId, ct))
             throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "capacity"));
+        // 上限を減らす（または上限なしから上限を設ける）ときは、キャンセル待ちが残っていれば拒否する（先に繰り上げ・取り下げを済ませる）。
+        if (input.Capacity is { } lowered && (e.Capacity is null || lowered < e.Capacity) && await db.EventSpectatorWaits.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct))
+            throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "capacityWaitlist"));
 
         var scheduled = KeepOrFormat(e.ScheduledDate, input.ScheduledDate);
         var opens = input.OpensAt is { } o ? KeepOrFormat(e.OpensAt, o) : null;
@@ -325,6 +328,8 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         }
         if (await db.SaveChangesAsync(ct) != auditRows) throw new Abort(new(EventOverviewSaveStatus.Failed));
         db.ChangeTracker.Clear();
+        // 上限を増やした（または上限なしにした）ので、観覧のキャンセル待ちを先着順に繰り上げる（同じトランザクション）。
+        if (e.Capacity != input.Capacity) { await EventWaitlistService.PromoteAsync(db, eventId, clock.GetUtcNow(), ct); db.ChangeTracker.Clear(); }
 
         e.Title = input.Title; e.ScheduledDate = scheduled; e.OpensAt = opens; e.Location = input.Location; e.LocationUrl = input.LocationUrl; e.Icon = input.Icon;
         e.Capacity = input.Capacity; e.DescriptionFormat = input.DescriptionFormat; e.Description = input.Description; e.AnnouncementMessage = input.AnnouncementMessage; e.SelfReleaseAllowed = input.SelfReleaseAllowed;

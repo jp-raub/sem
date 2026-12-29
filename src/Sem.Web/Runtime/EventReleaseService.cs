@@ -339,6 +339,9 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         var expectedWrites = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expectedWrites) return new(EventReleaseStatus.Failed);
         db.ChangeTracker.Clear();
+        // 枠が空いたので、観覧のキャンセル待ちを先着順に繰り上げる（同じトランザクション）。
+        await EventWaitlistService.PromoteAsync(db, eventId, now, ct);
+        db.ChangeTracker.Clear();
         return new(EventReleaseStatus.Ok, items);
     }
 }

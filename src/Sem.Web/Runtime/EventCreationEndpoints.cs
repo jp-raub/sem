@@ -177,6 +177,7 @@ public static class EventCreationEndpoints
         services.AddScoped<ProxySubjectService>();
         services.AddScoped<EventReleaseService>();
         services.AddScoped<EventSelfReleaseSettingService>();
+        services.AddScoped<EventWaitlistSettingService>();
         services.AddScoped<PartPresetEditService>();
         services.AddScoped<EventPresetService>();
         services.AddScoped<AdminRoleEditService>();

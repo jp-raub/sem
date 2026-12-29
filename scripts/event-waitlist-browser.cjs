@@ -1,0 +1,110 @@
+'use strict';
+// 観覧のキャンセル待ちUIの実ブラウザー検査。SEM_FOCUSED_WAITLIST=1 で product-authentication-browser.cjs から呼ぶ。
+// 実製品ホスト（POST /spectator・/my-waitlist-cancel・/waitlist-setting・/releases）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
+// 検査専用の状態操作（イベント・曲・利用者の用意、上限・先着の観覧者の設定）は、合成DBへ node:sqlite と製品の公開APIだけで行う。
+const NAME = '合成待ちセンチネル';
+const ME = 'synthetic-user';
+const OTHER = 'synthetic-member';
+
+async function run(args) {
+ try { await body(args); } catch (e) {
+  console.log('失敗の元: ' + String(e && e.message).slice(0, 400));
+  const { page } = args; const pick = async sel => (await page.locator(sel).first().textContent().catch(() => '(なし)') ?? '').toString().slice(0, 200);
+  console.log('診断(キャンセル待ちUI) ボタン=' + await pick('#submit-entry') + ' / 本人=' + await pick('#waitlist-own-state') + ' / 結果=' + await pick('#entry-result') + ' / エラー=' + await pick('#entry-error'));
+  throw e;
+ }
+}
+async function body({ page, context, base, check, database }) {
+ console.log('キャンセル待ちUI: 上限到達の表示・設定オフは申込み不可・キャンセル待ちの申込み・順番表示・取り下げ・管理者の解除での繰り上げと通知・管理者の設定欄');
+ page.setDefaultTimeout(20000);
+ const { DatabaseSync } = require('node:sqlite');
+ const sql = new DatabaseSync(database);
+ sql.exec('PRAGMA busy_timeout=5000');
+ const get = (q, ...a) => sql.prepare(q).get(...a);
+ const rows = (q, ...a) => sql.prepare(q).all(...a);
+ const sleep = ms => new Promise(r => setTimeout(r, ms));
+ let tokenText = null;
+ await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); return route.fulfill({ response: r, body: tokenText }); });
+ const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
+ const apiPost = async (path, data) => context.request.post(base + path, { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data });
+ const apiGet = async path => (await context.request.get(base + path)).json();
+ // ---- 合成データの用意 ----
+ const asAdmin = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
+ const asNormal = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ const mkEvent = async title => {
+  asAdmin();
+  const editor = await apiGet('/api/ui/event-creation/editor');
+  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, { name: 'Gt', category: 'Play' }] });
+  const E = (await created.json()).id;
+  const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
+  const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: ['A', 'B', 'C'].map((s, i) => ({ key: 'k' + i, kind: 'Song', title: s, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo'], D['Gt']] })), deleted: [] });
+  if (t.status() !== 200) throw Error('タイムテーブルの用意に失敗 ' + t.status());
+  const ed = await apiGet('/api/ui/events/' + E + '/phases/editor');
+  const r = await apiPost('/api/ui/events/' + E + '/phases', { operationId: crypto.randomUUID(), expectedVersion: ed.phaseVersion, mode: 'manual', activePhaseId: null, activePhaseKey: 'p0', custom: [{ key: 'p0', name: '受付', maxPicks: 3, activateAt: null, deactivateAt: null }], deleted: [] });
+  asNormal();
+  if (r.status() !== 200) throw Error('フェーズの用意に失敗 ' + r.status());
+  const d = await apiGet('/api/ui/events/' + E), m = {};
+  for (const s of d.slots) { const row = d.timetable.rows.find(x => x.songId === s.songId), def = d.definitions.find(x => x.id === s.definitionId); m[row.title + '/' + def.name] = s.id; }
+  return { E, m, phaseId: d.phaseId };
+ };
+ const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title);; await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
+ };
+ const dlg = page.locator('#dialog'), mSubmit = page.locator('#modal-submit'), mCancel = page.locator('#cancel');
+ await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
+ asNormal();
+ const ev = await mkEvent(NAME), E = ev.E;
+ const waits = () => rows('SELECT UserId, Sequence FROM EventSpectatorWaits WHERE EventId = ? ORDER BY Sequence', E);
+ const specs = () => rows('SELECT UserId FROM EventSpectators WHERE EventId = ? ORDER BY UserId', E).map(x => x.UserId);
+ const btn = () => page.locator('#submit-entry');
+ const settle = async () => { await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); await sleep(300); };
+
+ // ================= 0. 上限に達していて、キャンセル待ちを受け入れない（既定）→ 申込めない =================
+ sql.prepare('UPDATE SessionEvents SET Capacity = 1 WHERE Id = ?').run(E);
+ sql.prepare("INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?, ?, '2031-01-01T00:00:00.000Z', ?)").run(E, OTHER, OTHER);
+ await open(E, NAME);
+ check((await btn().textContent()).includes('参加人数上限に達しています') && await btn().isDisabled() && await page.locator('#waitlist-own').count() === 0, '既定（受け入れない）：上限到達の表示で、申込みボタンは押せない');
+
+ // ================= 1. 受け入れる設定 → キャンセル待ちで申し込む =================
+ sql.prepare('UPDATE SessionEvents SET WaitlistEnabled = 1 WHERE Id = ?').run(E);
+ await open(E, NAME);
+ check((await btn().textContent()).includes('キャンセル待ちで申し込む') && await btn().isEnabled(), '受け入れる設定：ボタンが「キャンセル待ちで申し込む」になる');
+ await btn().click();
+ await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
+ check(waits().length === 1 && waits()[0].UserId === ME && !specs().includes(ME), '申込み後：キャンセル待ちの行ができ、観覧の登録にはならない');
+ await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
+ check((await btn().textContent()).includes('キャンセル待ち中です（1番目）') && await btn().isDisabled(), '順番の表示：「キャンセル待ち中です（1番目）」で、再申込みはできない');
+
+ // ================= 2. 取り下げ =================
+ await page.locator('[data-wl-cancel]').click();
+ await page.waitForFunction(() => !document.querySelector('#waitlist-own'));
+ check(waits().length === 0 && (await btn().textContent()).includes('キャンセル待ちで申し込む'), '取り下げ：行が消え、再び申し込める');
+
+ // ================= 3. 再申込み → 管理者が先着の観覧者を解除すると繰り上がり、受信箱へ通知 =================
+ await btn().click();
+ await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
+ asAdmin();
+ const rel = await apiPost('/api/ui/events/' + E + '/releases', { operationId: crypto.randomUUID(), batches: [{ reason: '検査', slots: {}, spectators: [OTHER] }] });
+ check(rel.status() === 200 && specs().join() === ME && waits().length === 0, '管理者の解除で、先頭のキャンセル待ち（本人）が観覧へ繰り上がる');
+ const msgs = rows("SELECT Title, Body FROM Messages WHERE UserId = ? AND Title LIKE '%繰り上がり%'", ME);
+ check(msgs.length === 1 && msgs[0].Body.includes(NAME), '繰り上がりの通知が受信箱に1件');
+ await open(E, NAME);
+
+ // ================= 4. 管理者の設定欄 =================
+ check(await page.locator('#waitlist-setting').count() === 1 && await page.locator('#waitlist-enabled').isChecked() && (await page.locator('#waitlist-effective').textContent()).includes('既定'), '管理者：設定欄（受け入れる・期限は既定）が出る');
+ sql.prepare("INSERT INTO EventSpectatorWaits (EventId, UserId, Sequence, RegisteredAt, RegisteredBy) VALUES (?, ?, 1, '2031-01-02T00:00:00.000Z', ?)").run(E, OTHER, OTHER);
+ await open(E, NAME);
+ check((await page.locator('#waitlist-setting h4').textContent()).includes('1人') && await page.locator('#waitlist-prompt').count() === 1 && (await page.locator('#waitlist-prompt').textContent()).includes('促す通知を送りますか'), '待ちの人がいると、一覧と「参加状況の更新を促す通知を送りますか？」の提案が出る');
+ await page.locator('#waitlist-enabled').uncheck();
+ await page.locator('#waitlist-save').click();
+ await page.waitForFunction(() => document.querySelector('#waitlist-msg')?.textContent.includes('止められません'));
+ check(get('SELECT WaitlistEnabled AS w FROM SessionEvents WHERE Id = ?', E).w === 1, '待ちの人がいる間は受け入れを止められず、設定は変わらない');
+ await page.locator('#waitlist-enabled').check();
+ await page.locator('#waitlist-deadline').fill('2031-05-01T12:00');
+ await page.locator('#waitlist-save').click();
+ await page.waitForFunction(() => document.querySelector('#waitlist-msg')?.textContent.includes('保存しました'));
+ check(Date.parse(get('SELECT WaitlistDeadline AS d FROM SessionEvents WHERE Id = ?', E).d) === Date.parse('2031-05-01T03:00:00Z'), '期限（日本時間）を保存するとUTCで保存される');
+ const html = await page.content();
+ const meRow = get('SELECT Email FROM AspNetUsers WHERE Id = ?', ME);
+ check(!html.includes(meRow.Email), '画面にメールを出さない');
+}
+module.exports = run;

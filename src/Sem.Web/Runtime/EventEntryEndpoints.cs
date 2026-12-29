@@ -46,6 +46,8 @@ public static class EventEntryEndpoints
     const string SpectatePhaseClosed = "現在は観覧の申込みを受け付けていません。";
     const string Performer = "演奏者として登録済みのため、観覧には申し込めません。";
     const string AlreadySpectator = "既に観覧を申し込んでいます。";
+    const string Waiting = "既に観覧のキャンセル待ちに並んでいます。";
+    const string WaitlistClosed = "参加人数の上限に達しており、キャンセル待ちの受付期限も過ぎているため申し込めません。";
     const string SelfReleaseFailed = "取り消しできませんでした。時間をおいて再度お試しください。";
     const string SelfReleasePhaseClosed = "現在は登録の取り消しを受け付けていません。";
     const string SelfAssignmentChanged = "登録の状況が変わっています。最新の内容を読み込み直して確認してください。";
@@ -102,6 +104,12 @@ public static class EventEntryEndpoints
         app.MapPost("/api/ui/events/{id}/my-comment-deletions", async (HttpContext c, string id) =>
         {
             try { await DeleteOwnComment(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        // 観覧のキャンセル待ちの取り下げ。本文は {}。本人の行だけを消す冪等な操作。
+        app.MapPost("/api/ui/events/{id}/my-waitlist-cancel", async (HttpContext c, string id) =>
+        {
+            try { await CancelWaitlist(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
         // 本人による登録の取り消し。境界・流量（IP別は登録と同じ政策）・権限の確認順は演奏登録と同じ。対象は常に操作者本人の登録だけ。
@@ -224,7 +232,7 @@ public static class EventEntryEndpoints
             {
                 case EventEntryStatus.Ok:
                     // 名前・ID・本文は返さない（件数と投稿の有無だけ）。
-                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = "registered", answersSaved = r.AnswersSaved, commentPosted = r.CommentPosted }, c.RequestAborted);
+                    await c.Response.WriteAsJsonAsync(new { operationId = input.OperationId, status = r.Waitlisted ? "waitlisted" : "registered", answersSaved = r.AnswersSaved, commentPosted = r.CommentPosted }, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict: await WriteConflict(c, r, SpectatePhaseClosed); break;
                 case EventEntryStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
@@ -330,6 +338,20 @@ public static class EventEntryEndpoints
         }
     }
 
+    static async Task CancelWaitlist(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-wait-cancel:", o => o.SelfReleaseUserPermitLimit, CommentBodyLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            if (entry.Document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object || entry.Document.RootElement.EnumerateObject().Any()) { await WriteInvalid(c, "body"); return; }
+            var r = await service.CancelWaitlistAsync(entry.Session, id, c.RequestAborted);
+            if (r.Status == EventEntryStatus.Ok) await c.Response.WriteAsJsonAsync(new { status = r.Code }, c.RequestAborted);
+            else await Reject(c, r.Status, SelfReleaseFailed);
+        }
+    }
+
     static async Task SelfRelease(HttpContext c, string id)
     {
         var entry = await Begin(c, id, "event-entry-my-release:", o => o.SelfReleaseUserPermitLimit, CommentBodyLimit);
@@ -373,6 +395,8 @@ public static class EventEntryEndpoints
             case "performer": await c.Response.WriteAsJsonAsync(new { error = Performer, code = r.Code }, c.RequestAborted); break;
             case "notParticipant": await c.Response.WriteAsJsonAsync(new { error = NotParticipant, code = r.Code }, c.RequestAborted); break;
             case "already": await c.Response.WriteAsJsonAsync(new { error = AlreadySpectator, code = r.Code }, c.RequestAborted); break;
+            case "waiting": await c.Response.WriteAsJsonAsync(new { error = Waiting, code = r.Code }, c.RequestAborted); break;
+            case "waitlistClosed": await c.Response.WriteAsJsonAsync(new { error = WaitlistClosed, code = r.Code }, c.RequestAborted); break;
             default: await c.Response.WriteAsJsonAsync(new { error = Capacity, code = "capacity" }, c.RequestAborted); break;
         }
     }
