@@ -105,14 +105,17 @@ window.SemCheckinItemView=(()=>{
    st.msg='保存できたかどうかを確認できませんでした。「最新を読み込む」で保存済みかを確認してから、もう一度お試しください。';st.err=true;st.conflict=true;paint();
   }
   // 枠は呼び出し側が持つ。編集中（未保存の変更がある）は読み直さず、下書きを保つ。
-  async function mount(c,el){
+  async function mount(c,el,opt){
    ctx=c;host=el;const token=++gen;controller?.abort();controller=null;
    if(!st)st=fresh();
    bind();
    if(editing()){paint();return;}
+   // 読み込み済みなら読み直さない（イベント詳細の自動更新のたびに読取りを増やさない）。
+   if(opt&&opt.lazy&&st.base&&Date.now()-(st.at||0)<60000){paint();return;}
+   if(opt&&opt.lazy&&!opt.active){paint();return;}
    st=fresh();paint();
    controller=new AbortController();
-   try{const v=await read(spec.url,controller.signal);if(token!==gen||!st)return;st.base=v;st.draft=clone(v.items);}
+   try{const v=await read(spec.url,controller.signal);if(token!==gen||!st)return;st.base=v;st.at=Date.now();st.draft=clone(v.items);}
    catch(e){if(token!==gen||!st)return;if(e.unauthorized){ctx.unauthorized();return;}st.failed=true;}
    paint();
   }
@@ -130,6 +133,7 @@ window.SemCheckinItemView=(()=>{
   if(!el){el=document.createElement('section');el.className='panel';el.id='admin-checkin-presets';anchor.insertAdjacentElement('afterend',el);}
   return preset.mount(c,el);
  }
+ const tabOn=b=>!!b&&b.getAttribute('aria-selected')==='true';
  // ---- イベント管理タブ：このイベントのチェックイン項目の編集 ----
  let evInst=null,evId=null;
  function mountEvent(c,eventId,host){
@@ -139,7 +143,7 @@ window.SemCheckinItemView=(()=>{
    saved:'保存しました。参加者の確認は項目が変わるともう一度必要になります。',forbidden:'このイベントのチェックイン項目を編集する権限がありません。'});}
   let el=host.querySelector('#event-checkin-items');
   if(!el){el=document.createElement('div');el.id='event-checkin-items';el.className='checkin-items-edit';host.append(el);}
-  return evInst.mount(c,el);
+  return evInst.mount(c,el,{lazy:true,active:tabOn(host.closest('.manage-panel')?host.closest('.manage-panel').ownerDocument.querySelector('[data-event-tab="manage"]'):null)});
  }
  function resetEvent(){evInst?.reset();evInst=null;evId=null;}
 
@@ -188,7 +192,7 @@ window.SemCheckinItemView=(()=>{
   if(!on){cf.self=null;return;}
   if(!cf.self||cf.self.key!==key){cf.self={key,eventId:c.eventId,data:null,at:0,loading:false,busy:false,msg:'',err:false,fail:false};}
   const x=cf.self;x.app=c.app;x.esc=c.esc;x.unauthorized=c.unauthorized;
-  paintSelf(x);if(!x.loading&&(!x.data||Date.now()-x.at>20000))loadSelf(x);
+  paintSelf(x);if(tabOn(c.app.querySelector('[data-event-tab="checkin"]'))&&!x.loading&&(!x.data||Date.now()-x.at>20000))loadSelf(x);
  }
  // 管理者側：受付一覧の下に、確認事項と「確認済み／未確認」を出す。未確認でも受付は止めない。
  function paintAdmin(){
@@ -218,10 +222,11 @@ window.SemCheckinItemView=(()=>{
   const key=c.userId+'|'+c.eventId;
   if(!cf.admin||cf.admin.key!==key)cf.admin={key,eventId:c.eventId,data:null,at:0,loading:false};
   const x=cf.admin;x.app=c.app;x.esc=c.esc;x.unauthorized=c.unauthorized;x.readers=c.readers;
-  paintAdmin();if(!x.loading&&(!x.data||Date.now()-x.at>10000))loadAdmin(x);
+  paintAdmin();if(tabOn(c.app.querySelector('[data-event-tab="checkin"]'))&&!x.loading&&(!x.data||Date.now()-x.at>10000))loadAdmin(x);
  }
  // event-view.js から、イベント詳細を描くたびに呼ぶ。c：{app,esc,eventId,userId,selfState,canManage,readers,unauthorized}
- function syncCheckin(c){try{syncSelf(c);syncAdmin(c);}catch{}}
+ function syncCheckin(c){c.reload=c.reload||(()=>{});try{syncSelf(c);syncAdmin(c);}catch{}
+  for(const b of c.app.querySelectorAll('[data-event-tab="checkin"],[data-event-tab="manage"]'))b.addEventListener('click',()=>setTimeout(()=>{try{syncSelf(c);syncAdmin(c);if(c.canManage)mountEvent(c,c.eventId,c.app.querySelector('.manage-panel'));}catch{}},0));}
  function refreshAdmin(){try{paintAdmin();}catch{}}
  function resetCheckin(){cf.self=null;cf.admin=null;resetEvent();}
  function reset(){preset.reset();resetCheckin();}
