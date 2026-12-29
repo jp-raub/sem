@@ -75,7 +75,7 @@ static class MailTemplateEditChecks
         // ---- 一覧・取得：行なしは既定 -------------------------------------------------------------------------------------------------
         var list = await ca.Get(Root);
         var items = list.Json().GetProperty("items").EnumerateArray().ToArray();
-        Check(list.Code == 200 && items.Length == 19 && items.All(i => !i.GetProperty("customized").GetBoolean() && i.GetProperty("version").GetInt64() == 0 && i.GetProperty("updatedAt").ValueKind == JsonValueKind.Null && i.GetProperty("valid").GetBoolean()), "一覧は19種・行なしは customized:false・版0・updatedAt:null・valid:true");
+        Check(list.Code == 200 && items.Length == 20 && items.All(i => !i.GetProperty("customized").GetBoolean() && i.GetProperty("version").GetInt64() == 0 && i.GetProperty("updatedAt").ValueKind == JsonValueKind.Null && i.GetProperty("valid").GetBoolean()), "一覧は20種・行なしは customized:false・版0・updatedAt:null・valid:true");
         Check(items.Select(i => i.GetProperty("kindId").GetString()).SequenceEqual(MailTemplateCatalog.Editable.Select(d => d.Id)) && items.All(i => i.GetProperty("label").GetString()!.Length > 0 && i.GetProperty("group").GetString() == MailTemplateLabels.GroupOf(i.GetProperty("kindId").GetString()!)), "一覧の並びはカタログ順・日本語名とgroupつき");
         var common0 = list.Json().GetProperty("common");
         Check(common0.GetProperty("serviceName").GetString() == "SEM" && common0.GetProperty("signature").GetString() == "" && common0.GetProperty("version").GetInt64() == 0, "共通項目は行なしで SEM・署名なし・版0");
