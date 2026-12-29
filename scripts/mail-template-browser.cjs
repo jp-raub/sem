@@ -18,6 +18,8 @@ const SENTINEL = '合成メモ-MTSENTINEL';
 
 async function body(args) {
  const { page, context, base, check: report, database, errors, readLimits, demoBase, appearanceReady } = args;
+ // 修正事項にない画面部品（管理者向け通知の受け取り設定）は既定で非表示。機能の検査のためだけに表示する
+ await context.addInitScript(() => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); });
  const verbose = process.env.SEM_MAIL_TEMPLATES_VERBOSE === '1';
  let last = Date.now();
  const check = (value, label) => { if (verbose) { const now = Date.now(); console.log('  ' + (value ? 'ok' : 'NG') + ' +' + Math.round((now - last) / 100) / 10 + 's: ' + label); last = now; } report(value, label); };
