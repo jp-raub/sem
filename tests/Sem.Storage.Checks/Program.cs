@@ -940,12 +940,12 @@ await Run(async db=>{
  await SeedIdentity(db);
  var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
  var dataBefore=await TableData(db,tablesBefore);
- await SqliteStorageInitializer.InitializeAsync(db);
+ db.GetService<IMigrator>().Migrate("20261229003000_AddSelfReleaseRequests");
  Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261229003000_AddSelfReleaseRequests"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==65,"（取り消し申請）履歴の末尾が AddDesignStyle のDBから最新（65件）へ進める");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（取り消し申請）既存の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.Except(tablesBefore).Where(t=>t!="EventSpectatorWaits").SequenceEqual(["SelfReleaseRequests"])&&tablesBefore.Except(tablesAfter).Count()==0,"（取り消し申請）増える表は SelfReleaseRequests だけ");
+ Check(tablesAfter.Except(tablesBefore).SequenceEqual(["SelfReleaseRequests"])&&tablesBefore.Except(tablesAfter).Count()==0,"（取り消し申請）増える表は SelfReleaseRequests だけ");
  Check(await Scalar(db,"SELECT COUNT(*) FROM SelfReleaseRequests")==0,"（取り消し申請）既存DBへ行を作らない");
  Check(await Scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='IX_SelfReleaseRequests_EventId_UserId_Target' AND sql LIKE '%UNIQUE%' AND sql LIKE '%Pending%'")==1,"（取り消し申請）同じ対象の承認待ちは1件だけ（部分一意索引）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE name='SelfReleaseRequests' AND sql LIKE '%CK_SelfReleaseRequest_Status%' AND sql LIKE '%CK_SelfReleaseRequest_Reason%' AND sql LIKE '%CK_SelfReleaseRequest_At%'")==1,"（取り消し申請）状態・理由・時刻のCHECKがある");
@@ -964,7 +964,7 @@ await Run(async db=>{
  var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
  var dataBefore=await TableData(db,tablesBefore.Where(t=>t is not("UserThemePreferences" or "SiteThemePreferences")).ToArray());
  db.GetService<IMigrator>().Migrate("20261228235629_AddDesignStyle");
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==65,"（画面デザイン）直前から更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（画面デザイン）直前から更新");
  var others=tablesBefore.Where(t=>t is not("UserThemePreferences" or "SiteThemePreferences")).ToArray();
  var dataAfter=await TableData(db,others);
  Check(others.All(t=>dataBefore[t]==dataAfter[t]),"（画面デザイン）他の全表（認証表を含む）の行が一致");
@@ -982,16 +982,16 @@ await Run(async db=>{
 await Run(async db=>{
  const string previous="20261228235629_AddDesignStyle";
  db.GetService<IMigrator>().Migrate(previous);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==65,"（キャンセル待ち）更新前は直前migrationまで");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（キャンセル待ち）更新前は直前migrationまで");
  await SeedIdentity(db);
  var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
  var dataBefore=await TableData(db,tablesBefore);
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==66,"（キャンセル待ち）直前から最新へ更新");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261229012609_AddEventWaitlist"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==66,"（キャンセル待ち）履歴の末尾が AddDesignStyle のDBから、AddSelfReleaseRequests と AddEventWaitlist の2件を続けて最新（66件）へ進める");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]||t=="SessionEvents"),"（キャンセル待ち）既存の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.Except(tablesBefore).SequenceEqual(["EventSpectatorWaits"])&&tablesBefore.Except(tablesAfter).Count()==0,"（キャンセル待ち）増える表は EventSpectatorWaits だけ");
+ Check(tablesAfter.Except(tablesBefore).OrderBy(t=>t,StringComparer.Ordinal).SequenceEqual(["EventSpectatorWaits","SelfReleaseRequests"])&&tablesBefore.Except(tablesAfter).Count()==0,"（キャンセル待ち）増える表は EventSpectatorWaits・SelfReleaseRequests だけ");
  Check(await Scalar(db,"SELECT COUNT(*) FROM EventSpectatorWaits")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_table_info('SessionEvents') WHERE name IN ('WaitlistEnabled','WaitlistDeadline')")==2,"（キャンセル待ち）既存DBへ行を作らず、SessionEvents に2列が増える");
  Check(await Rejects(db,"INSERT INTO EventSpectatorWaits (EventId,UserId,Sequence,RegisteredAt,RegisteredBy) VALUES ('missing-event','synthetic-user',1,'x','synthetic-user')"),"（キャンセル待ち）存在しないイベントはFKで拒否");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（キャンセル待ち）FK・整合性に問題なし");
