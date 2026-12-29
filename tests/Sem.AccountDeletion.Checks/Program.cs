@@ -201,6 +201,37 @@ var kept=new (string Table,string Column)[]
  Check((await rec.RequestAsync(S("new3"),keyText,"説明です",default)).Status==AccountDeletionStatus.NotFound,"復旧済みのキーは使えない");
  Check(await rec.DecideAsync(S("admin"),rid3,true,default)==AccountDeletionStatus.NotFound,"判断済みの申請は再判断できない");
  Check(await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM pragma_foreign_key_check").SingleAsync()==0,"（復旧）外部キーに問題なし");
+ // ======== 未開催イベントの参加登録があるときの削除不可（開催日の24時＝日本時間の翌日0時を過ぎるまで） ========
+ SessionEvent Ev(string id,string date)=>new(){Id=id,Title="イベント"+id,Location="合成",ScheduledDate=date,Description="x",AnnouncementMessage="x",ManualPhaseOverride=true,PhaseKind="Hidden",Phases=[new(){Id=id+"-ph",EventId=id,Kind="Hidden",Name="非公開",MaxPicks=0,IsActive=true}],Admins=[]};
+ db.SessionEvents.AddRange(Ev("e-today","2030-01-01T05:00:00+09:00"),Ev("e-past","2029-12-31T10:00:00+09:00"),Ev("e-next","2030-02-01T13:00:00+09:00"));
+ foreach(var ev in new[]{"e-today","e-past","e-next"}){db.Songs.Add(new Song{Id="s-"+ev,EventId=ev,Title="曲"});db.EventPartDefinitions.Add(new EventPartDefinition{Id="d-"+ev,EventId=ev,Name="Gt",NormalizedName="GT"});db.SongParts.Add(new SongPart{Id="p-"+ev,EventId=ev,SongId="s-"+ev,PartDefinitionId="d-"+ev});}
+ foreach(var n in new[]{"v1","v2","v3","v4"})Make(n,"利用者"+n);
+ await db.SaveChangesAsync();
+ async Task Part(string ev,string uid){await db.SongParts.Where(x=>x.Id=="p-"+ev).ExecuteUpdateAsync(u=>u.SetProperty(x=>x.AssignedUserId,uid).SetProperty(x=>x.PhaseId,ev+"-ph"));}
+ // v1：開催日が今日（開始済みでも24時前）の演奏枠 → 申請できない
+ await Part("e-today","v1");
+ var st1=await svc.GetStateAsync(S("v1"),default);
+ Check(st1.Value is{CanRequest:false,Blocked:not null}&&st1.Value.Blocked!.Contains("イベントe-today")&&st1.Value.Blocked.Contains("キャンセル"),"開催日の24時前の演奏登録があると状態で申請不可（イベント名と、先にキャンセルする案内つき）");
+ var rq1=await svc.RequestAsync(S("v1"),"削除したい",default);
+ Check(rq1.Status==AccountDeletionStatus.HasUpcoming&&!await db.AccountDeletionRequests.AnyAsync(r=>r.UserId=="v1"),"申請も拒否され、何も作られない");
+ await db.SongParts.Where(x=>x.Id=="p-e-today").ExecuteUpdateAsync(u=>u.SetProperty(x=>x.AssignedUserId,(string?)null).SetProperty(x=>x.PhaseId,(string?)null));
+ Check((await svc.GetStateAsync(S("v1"),default)).Value is{CanRequest:true},"キャンセルすれば申請できる");
+ // v2：開催済み（前日の24時を過ぎた）の演奏だけ → 申請できる
+ await Part("e-past","v2");
+ Check((await svc.GetStateAsync(S("v2"),default)).Value is{CanRequest:true}&&(await svc.RequestAsync(S("v2"),"削除したい",default)).Status==AccountDeletionStatus.Ok,"開催済みの演奏登録は妨げにならない");
+ // v3：観覧だけ（未開催＋開催済み）→ 申請できる。承認すると未開催の観覧だけ消える
+ db.EventSpectators.AddRange(new EventSpectator{EventId="e-next",UserId="v3",RegisteredAt="x",RegisteredBy="v3"},new EventSpectator{EventId="e-past",UserId="v3",RegisteredAt="x",RegisteredBy="v3"});await db.SaveChangesAsync();
+ Check((await svc.RequestAsync(S("v3"),"削除したい",default)).Status==AccountDeletionStatus.Ok,"観覧だけの登録は妨げにならない");
+ sender.Sent.Clear();
+ var v3id=(await svc.ListAsync(S("admin"),default)).Value!.Single(x=>x.UserId=="v3").Id;
+ Check(await svc.DecideAsync(S("admin"),v3id,true,default)==AccountDeletionStatus.Ok,"観覧だけなら承認できる");
+ Check(!await db.EventSpectators.AnyAsync(x=>x.UserId=="v3"&&x.EventId=="e-next")&&await db.EventSpectators.AnyAsync(x=>x.UserId=="v3"&&x.EventId=="e-past"),"未開催の観覧はキャンセルとして消え、開催済みの観覧は履歴として残る");
+ // v4：申請後に演奏登録が増えた → 承認できず、メールも送らず、何も消さない
+ Check((await svc.RequestAsync(S("v4"),"削除したい",default)).Status==AccountDeletionStatus.Ok,"v4の申請");
+ await Part("e-next","v4");sender.Sent.Clear();
+ var v4id=(await svc.ListAsync(S("admin"),default)).Value!.Single(x=>x.UserId=="v4").Id;
+ Check(await svc.DecideAsync(S("admin"),v4id,true,default)==AccountDeletionStatus.HasUpcoming,"申請後に増えた未開催の演奏登録は承認時に止める");
+ Check(sender.Sent.Count==0&&await db.AccountDeletionRequests.AnyAsync(r=>r.Id==v4id&&r.Status=="Pending")&&await db.Users.AnyAsync(x=>x.Id=="v4"&&x.Enabled&&x.Email!=null)&&!await db.DeletedAccounts.AnyAsync(d=>d.UserId=="v4"),"メールを送らず、申請は確認待ちのまま、アカウントは消えない");
  Console.WriteLine("account deletion checks: "+checks);
 }finally{foreach(var f in new[]{file,file+"-wal",file+"-shm"})if(File.Exists(f))File.Delete(f);}
 sealed class FixedClock(DateTimeOffset now):TimeProvider{public override DateTimeOffset GetUtcNow()=>now;}

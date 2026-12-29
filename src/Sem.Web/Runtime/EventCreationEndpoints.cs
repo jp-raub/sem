@@ -43,8 +43,8 @@ public sealed class EventAdminOptions
     public int AdminAssignUserPermitLimit { get; set; } = 30;
     /// <summary>担当管理者の候補検索（WP14 PR①）のユーザー別上限（暫定値）。</summary>
     public int AdminCandidateUserPermitLimit { get; set; } = 30;
-    /// <summary>代理登録の対象者の検索（PR②）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
-    public int ProxySearchUserPermitLimit { get; set; } = 30;
+    /// <summary>代理登録の対象者の検索・一覧（PR②。入力に合わせた絞り込みで連続して呼ぶため多め。IPは既存の sem-event-admin）。</summary>
+    public int ProxySearchUserPermitLimit { get; set; } = 120;
     /// <summary>代理登録の対象者の現状読取（PR②）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int ProxySubjectUserPermitLimit { get; set; } = 30;
     /// <summary>管理者による代理登録（PR③）：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>

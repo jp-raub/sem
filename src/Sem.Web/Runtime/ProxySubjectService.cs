@@ -17,7 +17,7 @@ public sealed record ProxySlot(string SlotId, string SongId, string PartName);
 /// <summary><c>Value</c> は未回答なら空文字。<c>UpdatedAt</c> は <c>EventQuestionAnswers.UpdatedAt</c> の保存値そのまま（回答の行が無ければ空文字。代理の回答更新の <c>expectedAt</c> と同じ値）。</summary>
 public sealed record ProxyQuestion(string Id, string Text, string Type, bool Required, string Value, string UpdatedAt);
 public sealed record ProxySubjectState(string UserId, string DisplayName, string SelfState, string PhaseId, int OwnPhaseSongs, int MaxPicks, ProxySlot[] Slots, ProxyQuestion[] Questions);
-public sealed record ProxySubjectResult(ProxySubjectStatus Status, ProxyCandidate[]? Candidates = null, ProxySubjectState? State = null);
+public sealed record ProxySubjectResult(ProxySubjectStatus Status, ProxyCandidate[]? Candidates = null, ProxySubjectState? State = null, bool HasMore = false);
 
 /// <summary>代理登録の対象者の検索・現状読取の入力検査（PR②）。余分・欠落・型違いは固定語で拒否し、入力値は応答・ログへ含めない。</summary>
 public sealed class ProxySubjectInputException(string code) : Exception(code) { public string Code { get; } = code; }
@@ -58,6 +58,19 @@ public static class ProxySubjectRules
         text = text.Trim();
         if (text.Length is < QueryMin or > QueryMax) throw new ProxySubjectInputException("query");
         return text;
+    }
+
+    public const int OffsetMax = 100000;
+
+    /// <summary>一覧の本文 <c>{offset}</c>。0〜<see cref="OffsetMax"/>の整数（それ以外は <c>offset</c>）。</summary>
+    public static int ParseOffset(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new ProxySubjectInputException("body");
+        var properties = root.EnumerateObject().ToArray();
+        if (properties.Length != 1 || properties[0].Name != "offset") throw new ProxySubjectInputException("body");
+        var e = properties[0].Value;
+        if (e.ValueKind != JsonValueKind.Number || !e.TryGetInt32(out var n) || n < 0 || n > OffsetMax) throw new ProxySubjectInputException("offset");
+        return n;
     }
 
     /// <summary>現状読取の本文 <c>{userId}</c>。1〜128字・制御文字不可（形式不正は <c>subjectId</c>）。</summary>
@@ -142,6 +155,32 @@ public sealed class ProxySubjectService(ApplicationDbContext db, TimeProvider cl
             await snapshot.CommitAsync(ct);
             return new(ProxySubjectStatus.Ok, Candidates: found.Select(x => new ProxyCandidate(x.Id, x.DisplayName,
                 performers.Contains(x.Id) ? "performer" : spectators.Contains(x.Id) ? "spectator" : "none")).ToArray());
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(ProxySubjectStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    /// <summary>入力が空のときの一覧（書込みなし）。検索と同じ対象（操作者本人を除く有効・メール確認済み）を表示名順に <see cref="CandidateMax"/> 件ずつ返し、続きがあれば HasMore。</summary>
+    public async Task<ProxySubjectResult> ListAsync(AccountPasskeySession s, string eventId, int offset, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var status = await AuthorizeCoreAsync(s, eventId, ct);
+            if (status != ProxySubjectStatus.Ok) return new(status);
+            var page = await db.Users.AsNoTracking()
+                .Where(u => u.Enabled && u.EmailConfirmed && u.Id != s.UserId)
+                .OrderBy(u => u.DisplayName).ThenBy(u => u.Id)
+                .Select(u => new { u.Id, u.DisplayName }).Skip(offset).Take(CandidateMax + 1).ToListAsync(ct);
+            var found = page.Take(CandidateMax).ToList();
+            var ids = found.Select(x => x.Id).ToArray();
+            var performers = (await ActiveSlots(eventId).Where(p => ids.Contains(p.AssignedUserId!)).Select(p => p.AssignedUserId!).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+            var spectators = (await db.EventSpectators.AsNoTracking().Where(x => x.EventId == eventId && ids.Contains(x.UserId)).Select(x => x.UserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+            await snapshot.CommitAsync(ct);
+            return new(ProxySubjectStatus.Ok, Candidates: found.Select(x => new ProxyCandidate(x.Id, x.DisplayName,
+                performers.Contains(x.Id) ? "performer" : spectators.Contains(x.Id) ? "spectator" : "none")).ToArray(), HasMore: page.Count > CandidateMax);
         }
         catch (Exception e) when (e is SqliteException or InvalidOperationException) { return new(ProxySubjectStatus.Failed); }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }

@@ -149,7 +149,7 @@ static class MailTemplateStoreChecks
         foreach (var (label, _, mail, legacy) in await ComposeAllAsync(e))
         {
             Check(mail.Subject.StartsWith("【合成バンド】") && !mail.Subject.Contains("SEM") && mail.TextBody.StartsWith("合成バンド（Session Event Manager）です。") && mail.TextBody.Contains("運営事務局\n連絡は主催者まで\n"), "サービス名・署名が全文面へ入る：" + label);
-            Check(mail.TextBody.EndsWith("このメールは送信専用です。\n", StringComparison.Ordinal) && legacy.TextBody.Contains("心当たり") == mail.TextBody.Contains("心当たり"), "安全の一文は常に末尾：" + label);
+            Check(mail.TextBody.EndsWith("\n運営事務局\n連絡は主催者まで\n", StringComparison.Ordinal) && legacy.TextBody.Contains("心当たり") == mail.TextBody.Contains("心当たり"), "署名はすべてのメールの最後に付き、安全の一文はその直前：" + label);
             Check(!mail.TextBody.Contains("\n\n\n"), "署名で余分な空行が増えない：" + label);
         }
         // 署名だけ空：サービス名だけ変わり、空行は増えない（既定の文面との差はサービス名だけ）
@@ -159,7 +159,7 @@ static class MailTemplateStoreChecks
         await PutSettings(e, "合成バンド", "署名一行");
         await PutTemplate(e, MailTemplateCatalog.RegistrationAccepted, "【{{service_name}}】編集 {{event_title}}", "{{service_name}}です。{{event_title}}{{signature}}");
         var custom = (await ComposeAllAsync(e)).First(x => x.KindId == MailTemplateCatalog.RegistrationAccepted).Mail;
-        Check(custom.Subject == "【合成バンド】編集 合成イベント" && custom.TextBody.StartsWith("合成バンドです。合成イベント\n署名一行\n") && custom.TextBody.EndsWith("このメールは送信専用です。\n", StringComparison.Ordinal), "編集文面にも共通項目が入る");
+        Check(custom.Subject == "【合成バンド】編集 合成イベント" && custom.TextBody.StartsWith("合成バンドです。合成イベント\n") && custom.TextBody.EndsWith("このメールは送信専用です。\n\n署名一行\n", StringComparison.Ordinal) && custom.TextBody.Split("署名一行").Length == 2, "編集文面（以前の {{signature}} を含む）にも、署名は末尾に1回だけ入る");
         // 壊れた設定（CHECK を外して入れた値）は項目ごとに既定へ。件名へ改行が入らない
         foreach (var (label, name, sig) in new (string, string, string)[]
         {
@@ -207,7 +207,7 @@ static class MailTemplateStoreChecks
         var id1 = await Seed(e, u);
         Check(await w.RunOnceAsync(CancellationToken.None) == 1 && mail.Count == 1, "保存した文面で送られる（1通）");
         var sent = mail.Calls.Single();
-        Check(sent.Subject == "【合成バンド】受付 合成イベント" && sent.Body.StartsWith("受付：合成イベント\n運営事務局\n") && sent.Body.EndsWith("このメールは送信専用です。\n", StringComparison.Ordinal) && sent.To == "tpl@example.invalid", "ワーカー経路で編集文面・共通項目が使われ、本人宛・安全の一文つき");
+        Check(sent.Subject == "【合成バンド】受付 合成イベント" && sent.Body.StartsWith("受付：合成イベント\n") && sent.Body.EndsWith("このメールは送信専用です。\n\n運営事務局\n", StringComparison.Ordinal) && sent.To == "tpl@example.invalid", "ワーカー経路で編集文面・共通項目が使われ、本人宛・安全の一文つき");
         Check((await e.Db(d => d.BusinessNotifications.AsNoTracking().SingleAsync(x => x.Id == id1))).Status == "Sent", "Sent になる");
         // 保存直後の次の送信に新しい版（キャッシュなし）
         await PutTemplate(e, MailTemplateCatalog.RegistrationAccepted, "【{{service_name}}】第2版 {{event_title}}", "第2版：{{event_title}}");
@@ -291,7 +291,7 @@ static class MailTemplateStoreChecks
         await PutSettings(e, "合成バンド", "運営事務局");
         await PutTemplate(e, MailTemplateCatalog.PasskeyAdded, "【{{service_name}}】鍵を追加しました", "追加しました。{{signature}}");
         var edited = await AuthComposeAsync(e, MailTemplateCatalog.PasskeyAdded, [], "L件名", "L本文");
-        Check(edited.Subject == "【合成バンド】鍵を追加しました" && edited.Body == "追加しました。\n運営事務局\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n", "編集文面・共通項目が入り、固定の安全の一文が末尾に付く");
+        Check(edited.Subject == "【合成バンド】鍵を追加しました" && edited.Body == "追加しました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n\n運営事務局\n", "編集文面・共通項目が入り、固定の安全の一文のあと、最後に署名が付く");
         var other = await AuthComposeAsync(e, MailTemplateCatalog.PasskeyDeleted, [], "L件名", "L本文");
         Check(other.Subject == "合成バンド パスキーが削除されました" && other.Body.StartsWith("合成バンド のアカウントから") && other.Body.Contains("\n運営事務局\n"), "編集していない種類も共通項目（サービス名・署名）が入る");
         // 登録済み通知のURLは「値」として入る（テンプレートの記述には書けない）

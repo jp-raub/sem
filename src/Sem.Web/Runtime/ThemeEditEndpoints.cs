@@ -51,7 +51,7 @@ public static class ThemeEditEndpoints
 
     static IEnumerable<object> Themes(ThemeEditorView v) => v.Themes.Select(t => (object)new
         { id = t.Id, name = t.Name, accent = t.Accent, background = t.Background, surface = t.Surface, text = t.Text, builtIn = t.BuiltIn, version = t.Version, inUse = t.InUse });
-    static object Site(ThemeEditorView v) => new { themeId = v.Site.ThemeId, mode = v.Site.Mode, version = v.Site.Version };
+    static object Site(ThemeEditorView v) => new { themeId = v.Site.ThemeId, mode = v.Site.Mode, style = v.Site.Style, version = v.Site.Version };
 
     static async Task Read(HttpContext c, ThemeEditService service)
     {

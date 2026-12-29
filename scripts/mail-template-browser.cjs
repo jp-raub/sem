@@ -137,9 +137,9 @@ async function body(args) {
  await visit();
  {
   const api = await apiGet(LIST_PATH);
-  check(api.status === 200 && api.json.items.length === 19, '合成DBの一覧APIは19種を返す');
+  check(api.status === 200 && api.json.items.length === 20, '合成DBの一覧APIは20種を返す');
   const rows = await page.locator('#mt-table tbody tr').count();
-  check(rows === 19 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は19種で、未編集の種類はすべて「既定」と表示する');
+  check(rows === 20 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は20種で、未編集の種類はすべて「既定」と表示する');
   const labels = await page.locator('#mt-table tbody th').allTextContents();
   check(JSON.stringify(labels) === JSON.stringify(api.json.items.map(i => i.label)) && labels.includes('開催通知') && labels.includes('演奏登録の受付'), '種類名はAPIの並び・日本語名どおり');
   check(await page.locator('#mt-common-name').inputValue() === 'SEM' && await page.locator('#mt-common-signature').inputValue() === '', '共通項目の初期値はサービス名「SEM」・署名なし');
@@ -215,9 +215,12 @@ async function body(args) {
   check(s.length === 1 && s[0].path === LIST_PATH + '/' + KIND && Object.keys(s[0].body).join() === 'operationId,expectedVersion,subject,body' && UUID.test(s[0].body.operationId) && s[0].body.expectedVersion === 0 && s[0].body.subject === SUBJECT_1 && s[0].body.body.includes(SENTINEL), '保存は固定の4項目だけを、版0・操作番号つきで1回送る');
   const r = row(KIND);
   check(r && r.Version === 1 && r.SubjectTemplate === SUBJECT_1 && r.BodyTemplate.includes(SENTINEL) && audits().join() === 'MailTemplateUpdated', 'DBに版1で保存され、監査は1件（MailTemplateUpdated）');
-  check(await page.locator('#mt-kind-state').textContent() === '編集済み' && await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '編集済み' && await page.locator('#mt-reset').isEnabled() && (await text('#mt-dirty')) === '変更はありません', '保存後は「編集済み」を示し、一覧も更新し、既定に戻せる');
-  check((await page.locator('#mt-body').evaluate(e => e.value)).includes(SENTINEL) && (await text('#mt-kind-updated')).includes('最終更新'), '編集欄はサーバーの保存結果で表示し、最終更新日時を示す');
   check(await page.locator('#mt-status').getAttribute('role') === 'status' && (await statusNow()).includes('以後に送るメールから'), '成功は status で示し、反映の範囲（送信済みは変わらない）を説明する');
+  await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open && document.querySelector('#mt-editor').dataset.state === 'none');
+  check(await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '編集済み', '保存できたらモーダルが閉じ、一覧の状態が「編集済み」になる');
+  await openKind(KIND);
+  check(await page.locator('#mt-kind-state').textContent() === '編集済み' && await page.locator('#mt-reset').isEnabled() && (await text('#mt-dirty')) === '変更はありません', '開き直すと「編集済み」で、既定へ戻せて、変更なしと示す');
+  check((await page.locator('#mt-body').evaluate(e => e.value)).includes(SENTINEL) && (await text('#mt-kind-updated')).includes('最終更新'), '編集欄はサーバーの保存結果で表示し、最終更新日時を示す');
   lap('保存');
  }
 
@@ -297,12 +300,13 @@ async function body(args) {
   await waitStatus('ok', '前回と同じ操作の結果');
   const s = sent(m);
   check(s.length === 2 && opIds(s)[0] === opIds(s)[1] && JSON.stringify(s[0].body) === JSON.stringify(s[1].body), '再送は同じ操作番号・同じ本文');
-  check(row(KIND).Version === 4 && audits().filter(a => a === 'MailTemplateUpdated').length === 3 && await page.locator('#mt-retry').count() === 0 && await page.locator('#mt-subject').evaluate(e => !e.readOnly), '二重には保存されず（版4・監査は増えない）、固定が解け、再送ボタンも消える');
+  check(row(KIND).Version === 4 && audits().filter(a => a === 'MailTemplateUpdated').length === 3 && await page.locator('#mt-retry').count() === 0 && !(await page.locator('#mt-editor-dialog').evaluate(d => d.open)), '二重には保存されず（版4・監査は増えない）、固定が解け、再送ボタンも消える');
   lap('結果不明の再送');
  }
 
  // ---- 10 形式違いの200・各エラー：成功と表示せず、入力を残す ----
  {
+  await openKind(KIND);
   await fillHold('#mt-subject', '【{{service_name}}】失敗の確認：{{event_title}}');
   const m = mark();
   plan.push({ status: 200, body: { ok: true } });
@@ -377,6 +381,7 @@ async function body(args) {
   const r = row(LK);
   check(r && r.Version === 1 && r.BodyTemplate === body.replace(/\r\n?/g, '\n') && audits().includes('MailTemplateUpdated'), 'DBに版1で保存され、監査にも残る');
   check(!(await page.content()).includes(s[1].body.credential.slice(0, 40)), '再認証の結果（credential）は画面に残らない');
+  await openKind(LK);
   const m2 = mark(); await budget(2);
   await askOpen('#mt-reset'); await confirmOk();
   await waitStatus('ok', '既定の文面へ戻しました');

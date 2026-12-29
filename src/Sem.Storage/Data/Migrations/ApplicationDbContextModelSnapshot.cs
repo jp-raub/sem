@@ -7,7 +7,7 @@ using Sem.Web.Data;
 
 #nullable disable
 
-namespace Sem.Web.Data.Migrations
+namespace Sem.Web.Data.Migrations.DataMigrations
 {
     [DbContext(typeof(ApplicationDbContext))]
     partial class ApplicationDbContextModelSnapshot : ModelSnapshot
@@ -2828,6 +2828,9 @@ namespace Sem.Web.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Style")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -2843,6 +2846,8 @@ namespace Sem.Web.Data.Migrations
                             t.HasCheckConstraint("CK_SiteThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_SiteThemePreferences_RowVersion", "\"RowVersion\">=0");
+
+                            t.HasCheckConstraint("CK_SiteThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
                         });
                 });
 
@@ -3176,6 +3181,9 @@ namespace Sem.Web.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Style")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -3189,6 +3197,8 @@ namespace Sem.Web.Data.Migrations
                             t.HasCheckConstraint("CK_UserThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_UserThemePreferences_RowVersion", "\"RowVersion\">=0");
+
+                            t.HasCheckConstraint("CK_UserThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
                         });
                 });
 

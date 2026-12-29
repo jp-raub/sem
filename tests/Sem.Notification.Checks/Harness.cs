@@ -82,6 +82,7 @@ sealed class Env : IAsyncDisposable
         services.AddLogging(b => { b.SetMinimumLevel(LogLevel.Trace); b.AddProvider(e.Logs); });
         services.AddSingleton<TimeProvider>(e.Clock);
         services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()); // 登録・解除メールの payload の保護（WP25 PR⑩。検査ごとの一時鍵）
+        services.AddSingleton(new Sem.Authentication.AuthenticationSettings("https://sem.example", Path.Combine(Path.GetTempPath(), "sem-notification-checks-keys"))); // 公開オリジン（管理者向けメールの承認待ちボックスのリンク用）
         var cs = new SqliteConnectionStringBuilder { DataSource = Path.Combine(e.Dir, "n.db"), ForeignKeys = true, DefaultTimeout = 30, Pooling = false }.ToString();
         services.AddDbContext<ApplicationDbContext>(o => o.UseSqlite(cs));
         services.AddIdentityCore<ApplicationUser>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3).AddEntityFrameworkStores<ApplicationDbContext>(); // 製品と同じIdentityスキーマ版

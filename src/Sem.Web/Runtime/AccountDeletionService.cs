@@ -8,7 +8,7 @@ using Sem.Hosting;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public enum AccountDeletionStatus { Ok, Unauthorized, Forbidden, NotFound, Conflict, Invalid, MailUnavailable, Failed }
+public enum AccountDeletionStatus { Ok, Unauthorized, Forbidden, NotFound, Conflict, Invalid, MailUnavailable, HasUpcoming, Failed }
 
 public sealed record AccountDeletionState(string State, string? RequestId, string? RequestedAt, bool CanRequest, string? Blocked);
 public sealed record AccountDeletionPending(string Id, string UserId, string DisplayName, string Reason, string RequestedAt);
@@ -67,6 +67,41 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
 
     static string? BlockedReason(Actor a) => a.Bootstrap ? "特権アカウントは削除できません。" : a.IsAdmin ? "全体管理者のアカウントは削除できません。先に全体管理者の権限を外してください。" : null;
 
+    static readonly TimeSpan Jst = TimeSpan.FromHours(9);
+    /// <summary>未開催＝開催日の24時（翌日0時。日本時間）をまだ過ぎていない。日時を読めないイベントは、消さない側（未開催）として扱う。</summary>
+    bool NotFinished(string? scheduledDate)
+    {
+        var at = EventListReader.Instant(scheduledDate);
+        if (at is null) return true;
+        var local = at.Value.ToOffset(Jst);
+        var end = new DateTimeOffset(local.Year, local.Month, local.Day, 0, 0, 0, Jst).AddDays(1);
+        return clock.GetUtcNow() < end;
+    }
+
+    /// <summary>未開催のイベントで、演奏の枠（曲のパート）に登録している件数と、観覧だけの登録のイベントID。削除された曲・パートは数えない。</summary>
+    async Task<(string[] PartTitles, string[] SpectatorEventIds)> UpcomingAsync(string userId, CancellationToken ct)
+    {
+        var parts = await (from p in db.SongParts.AsNoTracking()
+                           join s in db.Songs.AsNoTracking() on p.SongId equals s.Id
+                           join d in db.EventPartDefinitions.AsNoTracking() on p.PartDefinitionId equals d.Id
+                           join e in db.SessionEvents.AsNoTracking() on p.EventId equals e.Id
+                           where p.AssignedUserId == userId && s.EventId == p.EventId && s.DeletedAt == null && d.EventId == p.EventId && d.DeletedAt == null
+                           select new { e.Id, e.Title, e.ScheduledDate }).ToListAsync(ct);
+        var titles = parts.Where(x => NotFinished(x.ScheduledDate)).Select(x => x.Title).Distinct().Take(3).ToArray();
+        var spectators = await (from sp in db.EventSpectators.AsNoTracking()
+                                join e in db.SessionEvents.AsNoTracking() on sp.EventId equals e.Id
+                                where sp.UserId == userId
+                                select new { e.Id, e.ScheduledDate }).ToListAsync(ct);
+        return (titles, spectators.Where(x => NotFinished(x.ScheduledDate)).Select(x => x.Id).ToArray());
+    }
+
+    async Task<string?> UpcomingBlockAsync(string userId, CancellationToken ct)
+    {
+        var (titles, _) = await UpcomingAsync(userId, ct);
+        return titles.Length == 0 ? null
+            : "未開催のイベントへの参加登録があるため、削除を申請できません（" + string.Join("、", titles) + "）。先にイベントの参加登録をすべてキャンセルしてから、削除を申請してください。観覧だけの登録は妨げになりません（削除時に、未開催のイベントの観覧はキャンセルとして扱われます）。";
+    }
+
     async Task<T> WriteAsync<T>(Func<Task<(T Result, bool Commit)>> body, CancellationToken ct)
     {
         await db.Database.OpenConnectionAsync(ct);
@@ -89,7 +124,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
         var a = await ActorAsync(s, ct);
         if (a is null) return new(AccountDeletionStatus.Unauthorized);
         var pending = await db.AccountDeletionRequests.AsNoTracking().Where(r => r.UserId == a.Id && r.Status == "Pending").Select(r => new { r.Id, r.CreatedAt }).SingleOrDefaultAsync(ct);
-        var blocked = BlockedReason(a);
+        var blocked = BlockedReason(a) ?? (pending is null ? await UpcomingBlockAsync(a.Id, ct) : null);
         return new(AccountDeletionStatus.Ok, pending is null
             ? new AccountDeletionState("none", null, null, blocked is null, blocked)
             : new AccountDeletionState("pending", pending.Id, Iso(pending.CreatedAt), false, null));
@@ -106,6 +141,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 var a = await ActorAsync(s, ct);
                 if (a is null) return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Unauthorized), false);
                 if (BlockedReason(a) is not null) return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Forbidden), false);
+                if (await UpcomingBlockAsync(a.Id, ct) is { } upcoming) return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.HasUpcoming, new AccountDeletionState("none", null, null, false, upcoming)), false);
                 if (await db.AccountDeletionRequests.AnyAsync(r => r.UserId == a.Id && r.Status == "Pending", ct)) return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Conflict), false);
                 var now = Now;
                 var request = new AccountDeletionRequest { Id = Guid.NewGuid().ToString(), UserId = a.Id, Reason = reason, Status = "Pending", CreatedAt = now };
@@ -171,6 +207,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
             var target = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId).Select(u => new { u.Email, u.IsAdmin, u.Bootstrap, u.DisplayName }).SingleOrDefaultAsync(ct);
             if (target is null) return AccountDeletionStatus.NotFound;
             if (target.IsAdmin || target.Bootstrap) return AccountDeletionStatus.Conflict;
+            if (await UpcomingBlockAsync(request.UserId, ct) is not null) return AccountDeletionStatus.HasUpcoming; // 申請後に参加登録が増えた場合（キーのメールを送る前に止める）
             if (!SemMail.IsAvailable(mail) || string.IsNullOrEmpty(target.Email)) return AccountDeletionStatus.MailUnavailable;
             key = NewKey();
             if (!await SendKeyAsync(target.Email, request.Id, key, target.DisplayName, ct)) return AccountDeletionStatus.MailUnavailable;
@@ -196,6 +233,10 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 }
                 var target = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId).Select(u => new { u.IsAdmin, u.Bootstrap }).SingleOrDefaultAsync(ct);
                 if (target is null || target.IsAdmin || target.Bootstrap) return (AccountDeletionStatus.Conflict, false);
+                var (upcomingParts, upcomingSpectators) = await UpcomingAsync(request.UserId, ct); // 書込みの直前にもう一度（メールを送ったあとの追加登録）
+                if (upcomingParts.Length > 0) return (AccountDeletionStatus.HasUpcoming, false);
+                foreach (var eventId in upcomingSpectators) // 観覧のみは妨げにせず、未開催のイベントの観覧はキャンセルとして扱う（開催済みの観覧は履歴として残す）
+                    await db.EventSpectators.Where(x => x.EventId == eventId && x.UserId == request.UserId).ExecuteDeleteAsync(ct);
                 db.DeletedAccounts.Add(new DeletedAccount { UserId = request.UserId, DeletedAt = now, RecoveryKeyHash = KeyHash(NormalizeKey(key)!), RequestId = request.Id });
                 db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = ApprovedAction, EntityId = request.UserId, At = now, Detail = "アカウント削除を承認し、個人情報を消去" });
                 await db.SaveChangesAsync(ct);

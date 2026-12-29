@@ -950,10 +950,10 @@ window.SemAdminUsers=(()=>{
  let themeController=null;
  const tItem=x=>({key:x.id,id:x.id,name:x.name,accent:x.accent,background:x.background,surface:x.surface,text:x.text,builtIn:x.builtIn,version:x.version,inUse:x.inUse,blocked:false});
  const tSame=(a,b)=>!!b&&a.name===b.name&&COLORS.every(k=>a[k].toUpperCase()===b[k].toUpperCase());
- const tDraftOf=base=>({themes:base.themes.map(tItem),siteTheme:base.site.themeId,siteMode:base.site.mode});
+ const tDraftOf=base=>({themes:base.themes.map(tItem),siteTheme:base.site.themeId,siteMode:base.site.mode,siteStyle:base.site.style??null});
  const themeNameOk=n=>{const m=n.trim(),c=points(m);return c>=1&&c<=THEME_NAME_MAX&&!BADCHAR.test(m)&&!LONE.test(m);};
  const customCount=list=>list.filter(x=>!x.builtIn).length;
- const themeSiteChanged=()=>{const t=site.th;return t.draft.siteTheme!==t.base.site.themeId||t.draft.siteMode!==t.base.site.mode;};
+ const themeSiteChanged=()=>{const t=site.th;return t.draft.siteTheme!==t.base.site.themeId||t.draft.siteMode!==t.base.site.mode||t.draft.siteStyle!==(t.base.site.style??null);};
  const themeChanged=()=>{const t=site.th;return t.draft.themes.filter(x=>x.id&&!tSame(x,t.base.themes.find(b=>b.id===x.id)));};
  const themeDirty=()=>{const t=site?.th;return !!t?.draft&&!!t.base&&(t.draft.themes.some(x=>!x.id)||t.deleted.length>0||themeChanged().length>0||themeSiteChanged());};
  // 保存前の事前検査（サーバーが最終判断）。問題が無ければ空文字。
@@ -966,7 +966,7 @@ window.SemAdminUsers=(()=>{
  }
  // 編集用読取・保存応答の形式検査（GET は themes・site、POST は created も）。色は大文字の #RRGGBB。
  function tValid(v,saved){
-  if(!keys(v,saved?'created,site,themes':'site,themes')||!Array.isArray(v.themes)||v.themes.length>200||!keys(v.site,'mode,themeId,version'))return false;
+  if(!keys(v,saved?'created,site,themes':'site,themes')||!Array.isArray(v.themes)||v.themes.length>200||!keys(v.site,'mode,style,themeId,version'))return false;
   const ids=new Set();
   if(!v.themes.every(x=>{
    if(!keys(x,'accent,background,builtIn,id,inUse,name,surface,text,version')||!id(x.id)||ids.has(x.id)||!text(x.name,256)||x.name.length<1||typeof x.builtIn!=='boolean'||typeof x.inUse!=='boolean'||!Number.isSafeInteger(x.version)||x.version<0||!COLORS.every(k=>typeof x[k]==='string'&&HEX_UP.test(x[k])))return false;
@@ -976,7 +976,7 @@ window.SemAdminUsers=(()=>{
   if(!(s.themeId===null||ids.has(s.themeId))||!(s.mode===null||MODES.includes(s.mode))||!Number.isSafeInteger(s.version)||s.version<0)return false;
   return !saved||Array.isArray(v.created)&&v.created.length<=100&&v.created.every(c=>keys(c,'id,key')&&/^new-[0-9]{1,3}$/.test(c.key)&&ids.has(c.id));
  }
- const tRead=v=>({themes:v.themes.map(x=>({id:x.id,name:x.name,accent:x.accent,background:x.background,surface:x.surface,text:x.text,builtIn:x.builtIn,version:x.version,inUse:x.inUse})),site:{themeId:v.site.themeId,mode:v.site.mode,version:v.site.version}});
+ const tRead=v=>({themes:v.themes.map(x=>({id:x.id,name:x.name,accent:x.accent,background:x.background,surface:x.surface,text:x.text,builtIn:x.builtIn,version:x.version,inUse:x.inUse})),site:{themeId:v.site.themeId,mode:v.site.mode,style:v.site.style??null,version:v.site.version}});
  async function readThemes(signal){
   const r=await fetch('/api/ui/themes/editor',{cache:'no-store',credentials:'same-origin',signal});
   if(r.status===401){const e=Error('unauthorized');e.unauthorized=true;throw e;}
@@ -992,7 +992,7 @@ window.SemAdminUsers=(()=>{
   if(!r.ok)throw Error('appearance');
   const t=await r.text();if(t.length>1048576)throw Error('appearance');
   const v=JSON.parse(t);if(!window.SemAppearanceView.editorValid(v,env.actor,null))throw Error('appearance');
-  return {color:v.color,mode:v.mode};
+  return {color:v.color,mode:v.mode,style:v.style??null};
  }
  const swatch=c=>HEX_ANY.test(c)?c:'#555555';
  // サイトのテーマ設定（1枠）。サイトの既定テーマ（配色・明るさ）・テーマ定義（追加・改名・色・削除）をまとめ、編集モードに入らずに最初から編集できる。
@@ -1009,12 +1009,13 @@ window.SemAdminUsers=(()=>{
   const options=(list,value,unset)=>`<option value="" ${value===null?'selected':''}>${unset}</option>`+list.map(([v,n])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(n)}</option>`).join('');
   const color=options(d.themes.map(x=>[x.key,x.name]),d.siteTheme,'（未設定：標準の配色）');
   const mode=options([['system','端末設定に従う'],['light','ライト'],['dark','ダーク']],d.siteMode,'（未設定：端末設定に従う）');
-  const p=t.personal,hidden=p?[p.color!==null&&'配色',p.mode!==null&&'明るさ'].filter(Boolean):[];
+  const style=options(window.SemAppearanceView.styles.map(x=>[x.id,x.name]),d.siteStyle,'（未設定：A やわらか）');
+  const p=t.personal,hidden=p?[p.color!==null&&'配色',p.mode!==null&&'明るさ',p.style!==null&&'画面デザイン'].filter(Boolean):[];
   const field=(label,id,html)=>`<label data-field-extra="" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status">任意</span></span><span class="field-help" data-extra-text="${esc(THEME_HELP)}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><select id="${id}" aria-label="サイトの既定の${label}" ${off}>${html}</select></label>`;
   const rows=d.themes.map(x=>`<div class="theme-definition"><span class="theme-swatch" style="background:${swatch(x.accent)}"></span><strong>${esc(x.name)}</strong><button type="button" class="compact" data-theme-edit="${esc(x.key)}" ${off}>編集</button>${x.builtIn?'':`<button type="button" class="compact danger" data-theme-delete="${esc(x.key)}" ${off}>削除</button>`}</div>`).join('');
   const dirtyNow=themeDirty()||t.unknown;
   const bar=dirtyNow?`<div id="theme-bar" role="group" aria-label="テーマ設定の保存" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border:2px solid var(--edit);border-radius:10px;margin:14px 0 4px;background:var(--surface)"><span id="theme-dirty-label">${t.busy?'保存しています':t.unknown?'保存結果を確認できていません':'テーマ設定に未保存の変更があります'}</span><div class="actions"><button type="button" id="theme-cancel" ${t.busy?'disabled':''}>キャンセル</button><button type="button" id="theme-save" class="primary" ${t.busy?'disabled':''}>${t.unknown?'保存結果を確認する':'変更を保存'}</button></div></div>`:'';
-  return `${head}${themeNotice?`<p id="admin-themes-notice" class="notice" role="status">${esc(themeNotice)}</p>`:''}${t.note?`<p id="theme-status" ${t.note.error?'role="alert"':'class="notice" role="status"'}>${esc(t.note.text)}</p>`:''}<div class="form-grid">${field('配色','site-theme-color',color)}${field('明るさ','site-theme-mode',mode)}</div>${hidden.length?`<p class="tiny muted" id="site-theme-personal" role="status">あなたは個人の表示設定で${hidden.join('・')}を選んでいるため、この画面ではサイトの既定の${hidden.join('・')}は反映されません（個人設定が優先されます）。ほかの利用者には、個人設定がなければサイトの既定が使われます。</p>`:''}<p class="tiny muted">サイトの既定の配色と明るさです。テーマ（配色）の追加・編集・削除もここで行い、変更すると「変更を保存」が出ます。組み込みのテーマも名前・色を編集できます（削除はできません）。</p>${t.conflict?`<div class="actions"><button type="button" id="theme-reload" class="compact" ${off}>最新を読み込む</button></div>`:''}<button id="add-system-theme" class="primary" type="button" ${off}>＋ テーマを追加</button>${rows}${bar}</section>`;
+  return `${head}${themeNotice?`<p id="admin-themes-notice" class="notice" role="status">${esc(themeNotice)}</p>`:''}${t.note?`<p id="theme-status" ${t.note.error?'role="alert"':'class="notice" role="status"'}>${esc(t.note.text)}</p>`:''}<div class="form-grid">${field('配色','site-theme-color',color)}${field('明るさ','site-theme-mode',mode)}${field('画面デザイン','site-theme-style',style)}</div>${hidden.length?`<p class="tiny muted" id="site-theme-personal" role="status">あなたは個人の表示設定で${hidden.join('・')}を選んでいるため、この画面ではサイトの既定の${hidden.join('・')}は反映されません（個人設定が優先されます）。ほかの利用者には、個人設定がなければサイトの既定が使われます。</p>`:''}<p class="tiny muted">サイトの既定の配色と明るさです。テーマ（配色）の追加・編集・削除もここで行い、変更すると「変更を保存」が出ます。組み込みのテーマも名前・色を編集できます（削除はできません）。</p>${t.conflict?`<div class="actions"><button type="button" id="theme-reload" class="compact" ${off}>最新を読み込む</button></div>`:''}<button id="add-system-theme" class="primary" type="button" ${off}>＋ テーマを追加</button>${rows}${bar}</section>`;
  }
  function replaceThemePanels(){
   const old=$('#admin-site-theme');if(!old)return;
@@ -1079,9 +1080,10 @@ window.SemAdminUsers=(()=>{
   $('#add-system-theme').onclick=()=>openTheme(null);
   root.querySelectorAll('[data-theme-edit]').forEach(b=>{b.onclick=()=>openTheme(b.dataset.themeEdit,b);});
   root.querySelectorAll('[data-theme-delete]').forEach(b=>{b.onclick=()=>openThemeDelete(b.dataset.themeDelete,b);});
-  const color=$('#site-theme-color'),mode=$('#site-theme-mode');
+  const color=$('#site-theme-color'),mode=$('#site-theme-mode'),style=$('#site-theme-style');
   color.onchange=()=>{if(tLock())return;d.siteTheme=color.value===''?null:color.value;t.note=null;themeRepaint('#site-theme-color');};
   mode.onchange=()=>{if(tLock())return;d.siteMode=mode.value===''?null:mode.value;t.note=null;themeRepaint('#site-theme-mode');};
+  style.onchange=()=>{if(tLock())return;d.siteStyle=style.value===''?null:style.value;t.note=null;themeRepaint('#site-theme-style');};
   const save=$('#theme-save'),cancel=$('#theme-cancel');if(save)save.onclick=themeCommit;if(cancel)cancel.onclick=themeCancel;
  }
  // 下書きを、いま本人に見える配色・明るさへ反映する（本人の個人設定が優先。なければサイト既定。どちらもなければ標準）。確定済みと同じなら重ねない。
@@ -1090,7 +1092,7 @@ window.SemAdminUsers=(()=>{
   if(!themeDirty()){A.restore();return;}
   const d=t.draft,pick=t.personal.color??d.siteTheme??'green',th=d.themes.find(x=>x.key===pick)||d.themes.find(x=>x.key==='green');
   if(!th){A.restore();return;}
-  A.preview({colors:{accent:th.accent,background:th.background,surface:th.surface,text:th.text},mode:t.personal.mode??d.siteMode??'system',themeId:th.key,builtIn:th.builtIn});
+  A.preview({colors:{accent:th.accent,background:th.background,surface:th.surface,text:th.text},mode:t.personal.mode??d.siteMode??'system',style:t.personal.style??d.siteStyle??'soft',themeId:th.key,builtIn:th.builtIn});
  }
  function themeForm(item){
   const {esc}=env,t=item||{name:'',accent:'#416d78',background:'#f2f7f8',surface:'#ffffff',text:'#20343a'};
@@ -1155,7 +1157,7 @@ window.SemAdminUsers=(()=>{
   for(const x of d.themes)if(!x.id)wire.set(x.key,'new-'+(++n));
   const row=x=>({id:x.id,key:x.id?null:wire.get(x.key),expectedVersion:x.id?x.version:0,name:x.name.trim(),accent:x.accent.toUpperCase(),background:x.background.toUpperCase(),surface:x.surface.toUpperCase(),text:x.text.toUpperCase()});
   const theme=d.siteTheme===null?null:wire.has(d.siteTheme)?{key:wire.get(d.siteTheme)}:{id:d.siteTheme};
-  return JSON.stringify({operationId:uuid(),upserts:d.themes.filter(x=>!x.id||changed.includes(x)).map(row),deleted:t.deleted.map(x=>({id:x.id,expectedVersion:x.version})),site:themeSiteChanged()?{expectedVersion:t.base.site.version,theme,mode:d.siteMode}:null});
+  return JSON.stringify({operationId:uuid(),upserts:d.themes.filter(x=>!x.id||changed.includes(x)).map(row),deleted:t.deleted.map(x=>({id:x.id,expectedVersion:x.version})),site:themeSiteChanged()?{expectedVersion:t.base.site.version,theme,mode:d.siteMode,style:d.siteStyle}:null});
  }
  // 成功応答の検査：送った内容が保存後の状態に現れている応答だけを受け入れる。違う形の200は結果不明として扱う。
  function themeApply(r){
@@ -1165,7 +1167,7 @@ window.SemAdminUsers=(()=>{
   if(v.created.length!==fresh.length||made.size!==fresh.length||!fresh.every(u=>made.has(u.key)))return false;
   for(const u of sent.upserts){const x=byId.get(u.id??made.get(u.key));if(!x||x.name!==u.name||COLORS.some(k=>x[k]!==u[k])||u.id!==null&&x.version!==u.expectedVersion+1)return false;}
   if(sent.deleted.some(x=>byId.has(x.id)))return false;
-  if(sent.site){const want=sent.site.theme===null?null:sent.site.theme.id??made.get(sent.site.theme.key);if(v.site.themeId!==want||v.site.mode!==sent.site.mode||v.site.version<sent.site.expectedVersion+1)return false;}
+  if(sent.site){const want=sent.site.theme===null?null:sent.site.theme.id??made.get(sent.site.theme.key);if(v.site.themeId!==want||v.site.mode!==sent.site.mode||(v.site.style??null)!==sent.site.style||v.site.version<sent.site.expectedVersion+1)return false;}
   const saved=tRead(v);
   Object.assign(t,{base:saved,draft:tDraftOf(saved),deleted:[],pending:null,unknown:false,conflict:false,inuse:null});
   themeNotice='テーマを保存しました。';return true;
@@ -1191,7 +1193,7 @@ window.SemAdminUsers=(()=>{
   const deleted=t.deleted.filter(x=>lat.has(x.id)).map(x=>({...x,version:lat.get(x.id).version,item:{...x.item,version:lat.get(x.id).version,inUse:lat.get(x.id).inUse,blocked:false}}));
   const d=t.draft,b=t.base.site,l=latest.site;let siteTheme=d.siteTheme===b.themeId?l.themeId:d.siteTheme;
   siteTheme=siteTheme!==null&&rekey.has(siteTheme)?rekey.get(siteTheme):siteTheme;if(siteTheme!==null&&!next.some(x=>x.key===siteTheme))siteTheme=null;
-  Object.assign(t,{base:latest,draft:{themes:next,siteTheme,siteMode:d.siteMode===b.mode?l.mode:d.siteMode},deleted,conflict:false,pending:null,inuse:null,busy:false,note:{text:'最新のテーマを読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
+  Object.assign(t,{base:latest,draft:{themes:next,siteTheme,siteMode:d.siteMode===b.mode?l.mode:d.siteMode,siteStyle:d.siteStyle===(b.style??null)?(l.style??null):d.siteStyle},deleted,conflict:false,pending:null,inuse:null,busy:false,note:{text:'最新のテーマを読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
   themeRepaint('#add-system-theme');
  }
 
@@ -1571,7 +1573,7 @@ window.SemServiceRestoreView=(()=>{
   const ssValid=v=>keys(v,'items,retentionDays,state,truncated')&&['disabled','unavailable','ready'].includes(v.state)&&int(v.retentionDays,1,365)&&typeof v.truncated==='boolean'&&Array.isArray(v.items)&&v.items.length<=200&&v.items.every(i=>keys(i,'at,bytes,id,verified')&&typeof i.id==='string'&&/^[0-9a-f]{32}$/.test(i.id)&&int(i.at,0,4102444800)&&typeof i.verified==='boolean'&&(i.bytes===null||int(i.bytes,0,1<<30)));
   const ssSize=n=>n===null?'—':n<1024?n+' バイト':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
   // 戻す操作：試算（GET preview）→ 確認 → 実行（POST restore）。ssr＝{id,at,phase:'loading'|'preview'|'running'|'done'|'error',data,msg}
-  let ssr=null,rctl=null;
+  const SS_WORD='戻す';let ssr=null,rctl=null;
   const SSR_ERR={404:'この保管は見つかりません（作成から7日を過ぎて消えた可能性があります）。一覧を再読み込みしてください。',409:'今は戻せません。保管の確認が取れない・設定の版が合わない・ほかのバックアップが使用中のいずれかです。しばらくしてからやり直してください。',403:'この操作は全体管理者だけです。',429:'操作が続いたため、少し待ってからやり直してください。'};
   const ssrErr=r=>r.status===401?null:SSR_ERR[r.status]||'戻せませんでした。何も変更していない可能性が高いですが、一覧と設定を確認してください。';
   const ssrDataOk=v=>keys(v,'notRestored,tables,total')&&typeof v.notRestored==='string'&&v.notRestored.length<=300&&int(v.total,0,100000)&&Array.isArray(v.tables)&&v.tables.length<=20&&v.tables.every(t=>keys(t,'changed,table')&&typeof t.table==='string'&&t.table.length<=80&&int(t.changed,0,100000));
@@ -1599,8 +1601,10 @@ window.SemServiceRestoreView=(()=>{
     const ul=el('ul',{id:'ssr-tables'});for(const t of changed)ul.append(el('li',{},t.table+'：'+t.changed+'件'));box.append(ul);
    }
    box.append(el('p',{class:'tiny muted',id:'ssr-not'},d.notRestored),el('p',{class:'tiny muted'},'戻す前の状態も自動で保管します。戻したあとの保存は、開いている編集画面では「ほかの操作で変更」の案内になることがあります。'));
+   const inp=el('input',{type:'text',id:'ssr-word',autocomplete:'off',spellcheck:'false',maxlength:'10','aria-label':'確認のための入力'});inp.value=ssr.typed||'';inp.disabled=ssr.phase==='running'||d.total===0;
+   const lab=el('label',{class:'tiny'},'確認のため、「'+SS_WORD+'」と入力してください：');if(d.total>0)box.append(lab,el('br'),inp,el('br'));
    const run=el('button',{type:'button',class:'primary',id:'ssr-run'},ssr.phase==='running'?'戻しています':'この時点へ戻す'),no=el('button',{type:'button',class:'compact',id:'ssr-cancel'},d.total===0?'閉じる':'やめる');
-   run.disabled=ssr.phase==='running'||d.total===0;no.disabled=ssr.phase==='running';
+   run.disabled=ssr.phase==='running'||d.total===0||inp.value!==SS_WORD;inp.oninput=()=>{ssr.typed=inp.value;run.disabled=ssr.phase==='running'||inp.value!==SS_WORD;};no.disabled=ssr.phase==='running';
    run.onclick=ssrRun;no.onclick=()=>{ssr=null;ssPaint();};box.append(run,' ',no);return box;
   }
   async function ssrOpen(i){
@@ -1615,10 +1619,10 @@ window.SemServiceRestoreView=(()=>{
    ssPaint();
   }
   async function ssrRun(){
-   if(!ssr||ssr.phase!=='preview'||ssr.data.total===0)return;
+   if(!ssr||ssr.phase!=='preview'||ssr.data.total===0||ssr.typed!==SS_WORD)return;
    const cur=ssr,g0=g,sc=rctl=new AbortController();ssr={...cur,phase:'running'};ssPaint();
    try{
-    const r=await call(SS_API+'/restore',{id:cur.id,confirm:true},sc.signal);if(g0!==gen||sc!==rctl)return;
+    const r=await call(SS_API+'/restore',{id:cur.id,confirm:SS_WORD},sc.signal);if(g0!==gen||sc!==rctl)return;
     if(r.status===401){options.unauthorized?.();return;}
     if(r.status===200&&r.json&&r.json.restored===true&&ssrDataOk({notRestored:r.json.notRestored,tables:r.json.tables,total:r.json.total}))ssr={...cur,phase:'done',data:r.json};
     else ssr={...cur,phase:'failed',msg:r.status===200?'結果を確認できませんでした。設定を確認してください。':ssrErr(r)};

@@ -312,4 +312,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## 本人の登録取り消しの申請（migration `AddSelfReleaseRequests`）
 
-有効migrationは**64件**。**表 `SelfReleaseRequests` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。1行＝1件の申請（枠または観覧）。主キー `Id`（`srr:`＋ハッシュ）、`EventId`（SessionEvents）・`UserId`（AspNetUsers）はFK Restrict、`Target`（枠IDまたは `spectator`）、`Reason`（申請中は3〜500字。決定・取り下げ後は空）、`Status`（`Pending／Approved／Rejected／Cancelled`）、`CreatedAt`・`DecidedAt`・`DecidedBy`。CHECK：`CK_SelfReleaseRequest_Status`／`_Reason`（承認待ちだけ理由あり・決定者なし）／`_At`。索引：`(EventId, Status)`、`(EventId, UserId, Target)` の**部分一意（`Status='Pending'`）**＝同じ対象の承認待ちは1件、`UserId`。区分は manual（前例どおり。公開版では更新役が適用する）。イベントの保存・復元（EventSnapshot）の対象外、アカウント削除時は `UserId` で消去する。
+有効migrationは**64件**（画面デザインの選択を足して65件）。**表 `SelfReleaseRequests` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。1行＝1件の申請（枠または観覧）。主キー `Id`（`srr:`＋ハッシュ）、`EventId`（SessionEvents）・`UserId`（AspNetUsers）はFK Restrict、`Target`（枠IDまたは `spectator`）、`Reason`（申請中は3〜500字。決定・取り下げ後は空）、`Status`（`Pending／Approved／Rejected／Cancelled`）、`CreatedAt`・`DecidedAt`・`DecidedBy`。CHECK：`CK_SelfReleaseRequest_Status`／`_Reason`（承認待ちだけ理由あり・決定者なし）／`_At`。索引：`(EventId, Status)`、`(EventId, UserId, Target)` の**部分一意（`Status='Pending'`）**＝同じ対象の承認待ちは1件、`UserId`。区分は manual（前例どおり。公開版では更新役が適用する）。イベントの保存・復元（EventSnapshot）の対象外、アカウント削除時は `UserId` で消去する。
+
+## 画面デザインの選択（migration `AddDesignStyle`）
+
+有効migrationは**65件**。**既存の表 `UserThemePreferences`（本人）・`SiteThemePreferences`（サイト既定）へ、列 `Style`（INTEGER・NULL可。CHECK `CK_*_Style` で0〜3）を足すだけ**。0＝A やわらか、1＝B クリーン、2＝C トーナル、3＝D シャープ。NULL＝未設定（個人は継承、サイトは既定のA）。既存行はNULLのまま動作は変わらない。`model-provenance.json` の `postBaselineChanges` に差分を記録し（変更したモデルファイルは `Models/Core/ThemeSelectionPreference.cs`・`Data/ApplicationDbContext.cs`）、適用済みmigrationと既存の由来は変更していない。分類台帳へは `manual` で足した（SQLiteのCHECK追加で2表は作り直しになる）。
+
+- イベントごとの層（`EventThemePreferences`）には持たせない（デザインは個人とサイトの2層）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。既存行の保持・CHECK）、`scripts/storage-source-checks.py`。
+- **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [画面デザインの選択](../ui/DESIGN-STYLE-CONNECTION.ja.md)。

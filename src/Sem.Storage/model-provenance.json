@@ -270,7 +270,7 @@
         "SiteThemePreference"
       ],
       "output": "Models/Core/ThemeSelectionPreference.cs",
-      "outputSha256": "cf8da534092bbc6424b51aa93b0b07a9864b20dfe5c8060f219d55cd6409ac71"
+      "outputSha256": "2266f108d80e36663943efadfbbbc0b8f2e898b36fcc302db08543cc625e06df"
     },
     {
       "source": "Core/TimeParts.cs",
@@ -353,7 +353,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "d6bbf892f8abe466ff4a33f79ca935102dcd2a12e227986707f845b7f1b87557"
+      "sha256": "e44d193c3ab2c07222f73f35bdf9b0978ef06bedd579a2c98697e5f83cc3776a"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -858,7 +858,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "b6a4534ba4fa20cc99e404be163437ff2df6f1b5729d4ca0ea18c5ddfd3c4eb6"
+      "sha256": "ef2f10e65315d028ed3f37ef8b4c90751e644938b8eef09d848c9447d5f75d30"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1014,6 +1014,16 @@
       "path": "Data/Migrations/20261228234856_AddSelfReleaseRequests.Designer.cs",
       "source": "Data/Migrations/20261228234856_AddSelfReleaseRequests.Designer.cs",
       "sha256": "4e6a1e55b5aa08943c1a94a1b479535583a09fc43c08322f8ac86f9b1cfc0218"
+    },
+    {
+      "path": "Data/Migrations/20261228235629_AddDesignStyle.cs",
+      "source": "Data/Migrations/20261228235629_AddDesignStyle.cs",
+      "sha256": "8cb2e2cf7e94448f80837f43754adb263b50f30f5f1b2533d1426f7e735cc00b"
+    },
+    {
+      "path": "Data/Migrations/20261228235629_AddDesignStyle.Designer.cs",
+      "source": "Data/Migrations/20261228235629_AddDesignStyle.Designer.cs",
+      "sha256": "847de8399faa6449e5c5b2ee63bbca5add59b76ee3d4a9d929dba5bd4850ccf4"
     }
   ],
   "migrationIds": [
@@ -1080,7 +1090,8 @@
     "20261227152421_AddEventPresetSections",
     "20261227155929_AddAccountRecovery",
     "20261227162038_AddAdminNotifications",
-    "20261228234856_AddSelfReleaseRequests"
+    "20261228234856_AddSelfReleaseRequests",
+    "20261228235629_AddDesignStyle"
   ],
   "postBaselineChanges": [
     {
@@ -1352,6 +1363,19 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261228235629_AddDesignStyle",
+      "reason": "画面デザイン（A やわらか／B クリーン／C トーナル／D シャープ）を、サイトの既定と個人の設定として保存するため。既存の2表へ列を足すだけで、既存の表・行・索引・FKは変更しない（既存行はNULL＝既定のA）。",
+      "added": [
+        "列 UserThemePreferences.Style（INTEGER NULL・CHECK CK_UserThemePreferences_Style で 0〜3）",
+        "列 SiteThemePreferences.Style（INTEGER NULL・CHECK CK_SiteThemePreferences_Style で 0〜3）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ThemeSelectionPreference.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

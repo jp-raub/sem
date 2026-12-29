@@ -43,6 +43,9 @@ public static class ServiceSettingsRestorer
         ("MailTemplates", "メール文面"), ("MailTemplateSettings", "メール文面（サービス名・署名）"), ("BackupSchedules", "バックアップの実行時刻")];
 
     /// <summary>戻さないもの（画面で明示する）。</summary>
+    /// <summary>実行の確認として、利用者が入力する語（ボタンの押下だけでは実行しない）。</summary>
+    public const string ConfirmWord = "戻す";
+
     public const string NotRestored = "メール送信設定（SMTP）・組込みのテーマ・イベント・アカウント・回答などは戻しません。";
 
     // 保管は整数も 90.0 のように書くことがある。整数値は long に戻す（実数のまま書くと列がREALになる）。
@@ -207,9 +210,10 @@ public static class ServiceSettingsRestorer
         {
             var r = rows.FirstOrDefault();
             var themeId = r?["ThemeId"] as string; var mode = r?["Mode"];
+            object? style = null; if (r is not null) r.TryGetValue("Style", out style); // 画面デザイン。この列が無い古い保管は「未設定」（既定のA）
             if (themeId is not null && Get("ThemeCatalogEntries", ["Id"], new() { ["Id"] = themeId }) is null) themeId = null;
-            if (Get("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }) is null && themeId is null && mode is null) return;
-            if (Write("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }, new() { ["ThemeId"] = themeId, ["Mode"] = mode }, "RowVersion", false, r is null ? 0 : Convert.ToInt64(r["RowVersion"], CultureInfo.InvariantCulture))) Count("SiteThemePreferences");
+            if (Get("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }) is null && themeId is null && mode is null && style is null) return;
+            if (Write("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }, new() { ["ThemeId"] = themeId, ["Mode"] = mode, ["Style"] = style }, "RowVersion", false, r is null ? 0 : Convert.ToInt64(r["RowVersion"], CultureInfo.InvariantCulture))) Count("SiteThemePreferences");
         }
 
         // 保管に無い追加の配色は、誰にも使われていなければ取り除く（使われているものは残す）。

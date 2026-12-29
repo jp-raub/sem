@@ -44,6 +44,7 @@ public static class AccountDeletionEndpoints
             {
                 if (!Fields(root, ["reason"], out var f)) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "入力を確認してください。"); return; }
                 var r = await service.RequestAsync(s, f[0], c.RequestAborted);
+                if (r.Status == AccountDeletionStatus.HasUpcoming) { await JsonPostBoundary.WriteError(c, StatusCodes.Status409Conflict, r.Value?.Blocked ?? "未開催のイベントへの参加登録があるため、削除を申請できません。"); return; }
                 if (r.Status != AccountDeletionStatus.Ok) { await Fail(c, r.Status); return; }
                 await c.Response.WriteAsJsonAsync(r.Value, c.RequestAborted);
             }, withBody: true, antiforgery, settings); }
@@ -137,6 +138,7 @@ public static class AccountDeletionEndpoints
         AccountDeletionStatus.NotFound => JsonPostBoundary.WriteError(c, StatusCodes.Status404NotFound, NotFound),
         AccountDeletionStatus.Conflict => JsonPostBoundary.WriteError(c, StatusCodes.Status409Conflict, c.Request.Path.StartsWithSegments("/api/ui/administration") ? Changed : Already),
         AccountDeletionStatus.Invalid => JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "理由は3〜500字で入力してください。"),
+        AccountDeletionStatus.HasUpcoming => JsonPostBoundary.WriteError(c, StatusCodes.Status409Conflict, "本人に未開催のイベントへの参加登録があるため、承認できません。本人が参加登録をすべてキャンセルするまで、却下するか確認待ちのままにしてください。何も変更していません。"),
         AccountDeletionStatus.MailUnavailable => JsonPostBoundary.WriteError(c, StatusCodes.Status409Conflict, MailUnavailable),
         _ => JsonPostBoundary.WriteError(c, StatusCodes.Status500InternalServerError, Failed),
     };
