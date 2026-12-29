@@ -140,7 +140,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
         for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'WAITLIST', 'FAULT_RECOVERY', 'PROXY_TIMETABLE', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'EVENT_NOTIFICATIONS', 'MANUAL_NOTIFY', 'MY_ACCOUNT', 'BACKUP_SCREEN', 'EVENT_ROLLBACK', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH', 'MAIL_SETTINGS', 'MAIL_TEMPLATES', 'ADMIN_NOTIFICATIONS'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 46)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 47)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
