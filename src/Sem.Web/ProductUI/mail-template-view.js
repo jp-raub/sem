@@ -467,7 +467,7 @@
     el('div', {}, el('span', { class: 'compact-caption', id: 'mt-body-cap' }, '本文', el('span', { class: 'field-status required', text: '必須' })), body),
     el('p', { class: 'tiny muted', id: 'mt-body-count', 'aria-live': 'off' }),
     el('div', { class: 'error', id: 'mt-field-error', role: 'alert', hidden: true }),
-    el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。' + (D.requiresReauth ? '「{{valid_for}}」は、リンクの実際の有効期間に置き換わります。' : '') }),
+    el('p', { class: 'tiny', id: 'mt-trailer-label', text: '本文の末尾には、次の安全の文が自動で付きます（編集できません）。さらにその後ろに、共通項目の署名があれば付きます。' + (D.requiresReauth ? '「{{valid_for}}」は、リンクの実際の有効期間に置き換わります。' : '') }),
     D.requiresReauth && el('p', { class: 'tiny', id: 'mt-reauth-note', text: 'この種類の文面は、アカウントの安全に関わるメールです。保存するときに、パスキーによる本人確認が必要です。' }),
     wrapped(el('pre', { id: 'mt-trailer', 'aria-labelledby': 'mt-trailer-label', text: D.fixedTrailer })),
     el('p', { class: 'actions' },
@@ -531,7 +531,7 @@
   if (problems.length) { setFieldError('common', problems); return; }
   setFieldError('common', []);
   const version = L.common.version;
-  ask('共通項目（サービス名・署名）を、この内容で保存します。すべてのメールの「{{service_name}}」「{{signature}}」に反映されます。よろしいですか？', '保存する',
+  ask('共通項目（サービス名・署名）を、この内容で保存します。すべてのメールのサービス名と、メールの最後に付く署名に反映されます。よろしいですか？', '保存する',
    () => submit({ scope: 'common', action: 'save', path: API + '/common', body: { operationId: newOperation(), expectedVersion: version, serviceName: name, signature } }), () => q('#mt-common-save'));
  }
  function startCommonReset() {
@@ -627,7 +627,8 @@
    if (L) L.items = L.items.map(i => i.kindId === D.kindId ? { kindId: D.kindId, label: D.label, group: D.group, customized: D.customized, version: D.version, updatedAt: D.updatedAt, valid: D.valid } : i);
    paintList(); paintEditor();
    setNotice('ok', replayed ? '前回と同じ操作の結果を表示しました（二重には反映していません）。' : op.action === 'reset' ? '既定の文面へ戻しました。以後に送るメールは既定の文面です。' : '保存しました。以後に送るメールからこの文面が使われます（送信済みのメールは変わりません）。');
-   q('#mt-editor-heading')?.focus();
+   if (op.action === 'save') closeEditor(); // 保存できたら編集のモーダルを閉じる（結果は一覧の上の表示で伝える）
+   else q('#mt-editor-heading')?.focus();
   } else {
    if (!isCommon(r.json, true) || !L) { setNotice('error', SHAPE); return; }
    const { updatedAt, replayed, ...view } = r.json;
@@ -658,7 +659,7 @@
     el('div', { id: 'mt-editor', 'data-state': 'none' })),
    el('section', { class: 'panel', id: 'mt-common-panel' }, el('h2', { text: '共通項目（サービス名・署名）' }),
     el('div', { id: 'mt-common-panel-body' },
-     el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}}、署名は {{signature}} に入ります。すべてのメールに反映されます。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません）です。{{ }} とURLは使えません。' }),
+     el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}} に入ります。署名は、すべてのメールの最後に必ず付きます（文面の編集では外せません）。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません。空なら何も付きません）です。{{ }} とURLは使えません。' }),
      el('form', { id: 'mt-common-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startCommonSave(); } },
       el('label', { for: 'mt-common-name' }, el('span', { class: 'compact-caption' }, 'サービス名', el('span', { class: 'field-status required', text: '必須' })), name),
       el('label', { for: 'mt-common-signature' }, el('span', { class: 'compact-caption' }, '署名', el('span', { class: 'field-status', text: '任意' })), signature),
