@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 root = pathlib.Path(__file__).resolve().parents[1]
@@ -410,20 +411,33 @@ assert down.count('DropTable(') == 2 and 'name: "AdminNotificationPreferences"' 
 _ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddAdminNotifications')]
 assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and not _ledger_new[0].get('autoCandidate') and _ledger_new[0]['rebuildTables'] == [] and _ledger_new[0]['kinds'] == ['create-index', 'create-table']
 
-# 本人の登録取り消しの申請：新しい1表 SelfReleaseRequests の追加だけ（AddDesignStyle より前の時刻）
-assert ids[-3].endswith('_AddSelfReleaseRequests')
-change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddSelfReleaseRequests')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-3] and change[0]['changedModelFiles'] == ['Models/Runtime/Models.cs', 'Data/ApplicationDbContext.cs']
 # 画面デザインの選択（個人・サイト既定）：既存の2表へ列 Style（NULL可・CHECK 0〜3）を足すだけ。既存行はNULL＝既定のA
-assert ids[-2].endswith('_AddDesignStyle')
+assert ids[-3].endswith('_AddDesignStyle')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddDesignStyle')]
-assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-2] and change[0]['changedModelFiles'] == ['Models/Core/ThemeSelectionPreference.cs', 'Data/ApplicationDbContext.cs']
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-3] and change[0]['changedModelFiles'] == ['Models/Core/ThemeSelectionPreference.cs', 'Data/ApplicationDbContext.cs']
 mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddDesignStyle.cs'))
 up = mig.split('protected override void Down')[0]
 for needle in ['name: "Style"', 'table: "UserThemePreferences"', 'table: "SiteThemePreferences"', 'nullable: true', 'CK_UserThemePreferences_Style', 'CK_SiteThemePreferences_Style', 'IN (0,1,2,3)']:
     assert needle in up, needle
 assert up.count('AddColumn') == 2 and 'CreateTable' not in up and 'DropTable' not in up and 'defaultValue' not in up and 'UpdateData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
-
+# 本人の登録取り消しの申請：新しい1表 SelfReleaseRequests の追加だけ（IDは AddDesignStyle より後。マージ順＝IDの順を保つ）
+assert ids[-2].endswith('_AddSelfReleaseRequests')
+change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddSelfReleaseRequests')]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == ids[-2] and change[0]['changedModelFiles'] == ['Models/Runtime/Models.cs', 'Data/ApplicationDbContext.cs']
+# migrationの並び＝マージ順（IDの順）：公開版のDBの適用履歴は「イメージが知る一覧の先頭一致」でしか受け入れられない（MigrationApplier）。
+# 直前のコミット（PRの検査では統合先の先頭、mainでは1つ前。fetch-depth 2）にあるmigrationは、一覧の先頭にそのまま残り、
+# 新しいmigrationはその後ろにIDの順で足す。先に出た版より前のIDで足すと、適用済みのDBが次の版で unknown-history になり更新が止まる（614→616で実際に起きた）。
+# 例外：公開版へ一度も適用されなかった AddSelfReleaseRequests の旧ID（20261228234856）を、後ろへ付け替えた1回だけ。
+_RENAMED_BEFORE_APPLIED = {'20261228234856_AddSelfReleaseRequests'}
+try:
+    _base = subprocess.run(['git', 'show', 'HEAD^1:src/Sem.Storage/model-provenance.json'], cwd=root, capture_output=True, text=True, check=True).stdout
+    _base_ids = [i for i in json.loads(_base)['migrationIds'] if i not in _RENAMED_BEFORE_APPLIED]
+except (subprocess.CalledProcessError, FileNotFoundError, ValueError, KeyError):
+    _base_ids = None
+if _base_ids is None:
+    print('migrationの並び: 直前のコミットを読めないため未検査（fetch-depth 2 が前提）。')
+else:
+    assert ids[:len(_base_ids)] == _base_ids, ('既存のmigrationより前のIDで新しいmigrationを足している（先頭一致が崩れる）。新しい側のIDを最後のIDより後ろへ付け替える', sorted(set(_base_ids) ^ set(ids[:len(_base_ids)])))
 # 観覧のキャンセル待ち：表 EventSpectatorWaits の追加と、SessionEvents への列 WaitlistEnabled（既定0）・WaitlistDeadline（NULL可）の追加だけ。区分は manual。認証表（AspNetUsers）は変えない。
 assert ids[-1].endswith('_AddEventWaitlist')
 change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddEventWaitlist')]
