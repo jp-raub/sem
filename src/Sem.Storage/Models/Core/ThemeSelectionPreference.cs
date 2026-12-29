@@ -8,6 +8,8 @@ public sealed class UserThemePreference
     public string UserId { get; set; } = "";
     public string? ThemeId { get; set; }
     public int? Mode { get; set; }
+    /// <summary>画面デザイン（null=継承、0=A やわらか、1=B クリーン、2=C トーナル、3=D 角なし）。</summary>
+    public int? Style { get; set; }
     public long RowVersion { get; set; }
 }
 
@@ -28,5 +30,7 @@ public sealed class SiteThemePreference
     public int Id { get; set; } = 1;
     public string? ThemeId { get; set; }
     public int? Mode { get; set; }
+    /// <summary>サイト既定の画面デザイン（null=やわらか、0=A やわらか、1=B クリーン、2=C トーナル、3=D 角なし）。</summary>
+    public int? Style { get; set; }
     public long RowVersion { get; set; }
 }

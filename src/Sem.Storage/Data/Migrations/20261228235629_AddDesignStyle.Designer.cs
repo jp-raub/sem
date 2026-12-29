@@ -8,11 +8,11 @@ using Sem.Web.Data;
 
 #nullable disable
 
-namespace Sem.Storage.Data.Migrations
+namespace Sem.Web.Data.Migrations.DataMigrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261228235015_AddEventWaitlist")]
-    partial class AddEventWaitlist
+    [Migration("20261228235629_AddDesignStyle")]
+    partial class AddDesignStyle
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1483,37 +1483,6 @@ namespace Sem.Storage.Data.Migrations
                     b.ToTable("EventSpectators");
                 });
 
-            modelBuilder.Entity("Sem.Web.Core.EventSpectatorWait", b =>
-                {
-                    b.Property<string>("EventId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("UserId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("RegisteredAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("RegisteredBy")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("Sequence")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("EventId", "UserId");
-
-                    b.HasIndex("RegisteredBy");
-
-                    b.HasIndex("UserId");
-
-                    b.HasIndex("EventId", "Sequence")
-                        .IsUnique();
-
-                    b.ToTable("EventSpectatorWaits");
-                });
-
             modelBuilder.Entity("Sem.Web.Core.EventThemePreference", b =>
                 {
                     b.Property<string>("EventId")
@@ -2795,12 +2764,6 @@ namespace Sem.Storage.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("WaitlistDeadline")
-                        .HasColumnType("TEXT");
-
-                    b.Property<bool>("WaitlistEnabled")
-                        .HasColumnType("INTEGER");
-
                     b.HasKey("Id");
 
                     b.ToTable("SessionEvents", null, t =>
@@ -2868,6 +2831,9 @@ namespace Sem.Storage.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Style")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -2883,6 +2849,8 @@ namespace Sem.Storage.Data.Migrations
                             t.HasCheckConstraint("CK_SiteThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_SiteThemePreferences_RowVersion", "\"RowVersion\">=0");
+
+                            t.HasCheckConstraint("CK_SiteThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
                         });
                 });
 
@@ -3216,6 +3184,9 @@ namespace Sem.Storage.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Style")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -3229,6 +3200,8 @@ namespace Sem.Storage.Data.Migrations
                             t.HasCheckConstraint("CK_UserThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_UserThemePreferences_RowVersion", "\"RowVersion\">=0");
+
+                            t.HasCheckConstraint("CK_UserThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
                         });
                 });
 
@@ -4990,27 +4963,6 @@ namespace Sem.Storage.Data.Migrations
                 });
 
             modelBuilder.Entity("Sem.Web.Core.EventSpectator", b =>
-                {
-                    b.HasOne("Sem.Web.Core.SessionEvent", null)
-                        .WithMany()
-                        .HasForeignKey("EventId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
-                        .WithMany()
-                        .HasForeignKey("RegisteredBy")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Sem.Web.Core.EventSpectatorWait", b =>
                 {
                     b.HasOne("Sem.Web.Core.SessionEvent", null)
                         .WithMany()

@@ -271,7 +271,7 @@
         "SiteThemePreference"
       ],
       "output": "Models/Core/ThemeSelectionPreference.cs",
-      "outputSha256": "cf8da534092bbc6424b51aa93b0b07a9864b20dfe5c8060f219d55cd6409ac71"
+      "outputSha256": "2266f108d80e36663943efadfbbbc0b8f2e898b36fcc302db08543cc625e06df"
     },
     {
       "source": "Core/TimeParts.cs",
@@ -353,7 +353,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "e00be92e76cdc5fc3e10e38a372d5e91d216381686a4e06e545c0ec8b306ac2c"
+      "sha256": "a2016d714b39c4a6229729ccb739adb7cf46bfe66ded64acc594be0c2c03c449"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -858,7 +858,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "6086742ee10b36db0c382baa68ef1b10f1ef8654920aa8477b2c7074c8b2979e"
+      "sha256": "7ab8cb32a7dfbac56e88c91262c17cb1ff92121578065e562266968ea8930fd7"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1006,14 +1006,24 @@
       "sha256": "2bc29544b7dddb8d2cdd1669d513a2c3bb516f52eeee5d2fcce436fe12bbaa4c"
     },
     {
-      "path": "Data/Migrations/20261228235015_AddEventWaitlist.cs",
-      "source": "Data/Migrations/20261228235015_AddEventWaitlist.cs",
+      "path": "Data/Migrations/20261228235629_AddDesignStyle.cs",
+      "source": "Data/Migrations/20261228235629_AddDesignStyle.cs",
+      "sha256": "8cb2e2cf7e94448f80837f43754adb263b50f30f5f1b2533d1426f7e735cc00b"
+    },
+    {
+      "path": "Data/Migrations/20261228235629_AddDesignStyle.Designer.cs",
+      "source": "Data/Migrations/20261228235629_AddDesignStyle.Designer.cs",
+      "sha256": "847de8399faa6449e5c5b2ee63bbca5add59b76ee3d4a9d929dba5bd4850ccf4"
+    },
+    {
+      "path": "Data/Migrations/20261229010303_AddEventWaitlist.cs",
+      "source": "Data/Migrations/20261229010303_AddEventWaitlist.cs",
       "sha256": "a9ee24f6a01f6a32027fafbf9aa582ca22e8f0792633eadb4669f10d67be0a92"
     },
     {
-      "path": "Data/Migrations/20261228235015_AddEventWaitlist.Designer.cs",
-      "source": "Data/Migrations/20261228235015_AddEventWaitlist.Designer.cs",
-      "sha256": "49403701c556ca457ebf0528c331782eb96ea05f6b90a36a7201aed516a2e215"
+      "path": "Data/Migrations/20261229010303_AddEventWaitlist.Designer.cs",
+      "source": "Data/Migrations/20261229010303_AddEventWaitlist.Designer.cs",
+      "sha256": "a277e6c7c50ca4bb03d41a6517597465aed9887a62a1af0a23d4f2eaa8215f5e"
     }
   ],
   "migrationIds": [
@@ -1080,7 +1090,8 @@
     "20261227152421_AddEventPresetSections",
     "20261227155929_AddAccountRecovery",
     "20261227162038_AddAdminNotifications",
-    "20261228235015_AddEventWaitlist"
+    "20261228235629_AddDesignStyle",
+    "20261229010303_AddEventWaitlist"
   ],
   "postBaselineChanges": [
     {
@@ -1345,7 +1356,20 @@
       "appliedMigrationsUnchanged": true
     },
     {
-      "migration": "20261228235015_AddEventWaitlist",
+      "migration": "20261228235629_AddDesignStyle",
+      "reason": "画面デザイン（A やわらか／B クリーン／C トーナル／D シャープ）を、サイトの既定と個人の設定として保存するため。既存の2表へ列を足すだけで、既存の表・行・索引・FKは変更しない（既存行はNULL＝既定のA）。",
+      "added": [
+        "列 UserThemePreferences.Style（INTEGER NULL・CHECK CK_UserThemePreferences_Style で 0〜3）",
+        "列 SiteThemePreferences.Style（INTEGER NULL・CHECK CK_SiteThemePreferences_Style で 0〜3）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ThemeSelectionPreference.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229010303_AddEventWaitlist",
       "reason": "観覧のキャンセル待ち（上限に達した観覧申込みを、イベントごとの設定で順番待ちとして受け付け、枠が空くと先着順に繰り上げる）の保存基盤。表の追加と、SessionEvents への列の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない）。",
       "added": [
         "列 SessionEvents.WaitlistEnabled（INTEGER NOT NULL、既定0＝受け入れない。既存のイベントも0）",
