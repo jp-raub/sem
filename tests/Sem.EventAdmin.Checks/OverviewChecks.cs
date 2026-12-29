@@ -83,7 +83,7 @@ static class OverviewChecks
         {
             ["expectedVersion"] = version, ["expectedThemeVersion"] = themeVersion, ["title"] = "保存後の題名", ["scheduledDate"] = SameStart, ["opensAt"] = SameOpens,
             ["location"] = "保存後の会場", ["locationUrl"] = "https://example.invalid/map", ["icon"] = "🎸", ["capacity"] = null, ["descriptionFormat"] = "markdown",
-            ["description"] = "# 見出し\n\n本文\t(タブ)\r\n次行", ["announcementMessage"] = "保存後のお知らせ\n2行目", ["themeId"] = null, ["mode"] = null
+            ["description"] = "# 見出し\n\n本文\t(タブ)\r\n次行", ["announcementMessage"] = "保存後のお知らせ\n2行目", ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = false
         };
         change?.Invoke(body);
         return body;
@@ -161,7 +161,7 @@ static class OverviewChecks
         // ---- 読取DTOの版（編集用だけ） ---------------------------------------------------------------------
         var ed = await m.Get(EditorPath(E1));
         Check(ed.Code == 200 && ed.Json().GetProperty("version").GetInt64() == 1 && ed.Json().GetProperty("themeVersion").GetInt64() == 0, "編集用読取は概要の版（1）と配色の版（行なし＝0）を返す");
-        Check(ed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["actorId", "announcementMessage", "capacity", "choices", "color", "description", "descriptionFormat", "descriptionHtml", "eventId", "hasHeader", "icon", "location", "locationUrl", "mode", "opensAt", "participantCount", "scheduledDate", "themeVersion", "title", "version"]), "編集用DTOのキー集合（version・themeVersionを含む）");
+        Check(ed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["actorId", "announcementMessage", "capacity", "choices", "color", "description", "descriptionFormat", "descriptionHtml", "eventId", "hasHeader", "icon", "location", "locationUrl", "mode", "opensAt", "participantCount", "scheduledDate", "selfReleaseAllowed", "themeVersion", "title", "version"]), "編集用DTOのキー集合（version・themeVersionを含む）");
         Check(ed.Json().GetProperty("participantCount").GetInt32() == 2 && ed.Json().GetProperty("scheduledDate").GetString() == SameStart, "参加人数と開始日時（明示UTC）");
         var detail = await m.Get($"/api/ui/events/{E1}");
         Check(detail.Code == 200 && !detail.Json().EnumerateObject().Any(p => p.Name.Contains("ersion", StringComparison.OrdinalIgnoreCase)) && !(await m.Get("/api/ui/events")).Body.Contains("ersion"), "詳細・一覧のDTOには版を出さない");
@@ -170,7 +170,7 @@ static class OverviewChecks
         var c0 = await Counts(h); var u0 = await Untouched(h, E1); var e2Before = await RowOf(h, E2);
         var ok = await m.Post(Path(E1), Body(1, 0));
         Check(ok.Code == 200 && ok.Json().GetProperty("version").GetInt64() == 2 && ok.Json().GetProperty("themeVersion").GetInt64() == 0, "保存は200で概要の版+1・配色は行なしのまま");
-        Check(ok.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["announcementMessage", "capacity", "description", "descriptionFormat", "icon", "location", "locationUrl", "mode", "opensAt", "scheduledDate", "themeId", "themeVersion", "title", "version"]) &&
+        Check(ok.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["announcementMessage", "capacity", "description", "descriptionFormat", "icon", "location", "locationUrl", "mode", "opensAt", "scheduledDate", "selfReleaseAllowed", "themeId", "themeVersion", "title", "version"]) &&
               ok.Json().GetProperty("title").GetString() == "保存後の題名" && ok.Json().GetProperty("scheduledDate").GetString() == SameStart, "成功応答は最新の版と保存後の値");
         Check(Diff(c0, await Counts(h)) == "Audits:+1", "増えた表は Audits だけ（配色が継承のままなら行を作らない）");
         await h.Db(async d =>
@@ -220,6 +220,21 @@ static class OverviewChecks
         Check(clearTheme.Code == 200 && clearTheme.Json().GetProperty("themeVersion").GetInt64() == 3 && await h.Db(d => d.EventThemePreferences.AnyAsync(t => t.EventId == E1 && t.ThemeId == null && t.Mode == null && t.RowVersion == 3)), "継承へ戻すと行は残して両方null（版を戻さない）");
         Check(await h.Db(d => d.EventThemePreferences.CountAsync(t => t.EventId == E2)) == 0, "他イベントのテーマ行は作られない");
 
+        // ---- 本人による登録の取り消しの許可（概要と一緒に保存。許可しない→許可する→許可しない） ----
+        (v, tv) = await Ver(m, E1);
+        var cs = await Counts(h);
+        var allow = await m.Post(Path(E1), Body(v, tv, b => b["selfReleaseAllowed"] = true));
+        Check(allow.Code == 200 && allow.Json().GetProperty("selfReleaseAllowed").GetBoolean() && allow.Json().GetProperty("version").GetInt64() == v + 1, "許可に変える保存は200・版+1で、許可が返る");
+        Check((await m.Get(EditorPath(E1))).Json().GetProperty("selfReleaseAllowed").GetBoolean() && await h.Db(d => d.SessionEvents.AnyAsync(x => x.Id == E1 && x.SelfReleaseAllowed)), "編集用読取とDBに許可が反映");
+        Check(Diff(cs, await Counts(h)) == "Audits:+2", "監査は概要の保存と許可の設定変更の2件");
+        Check(await h.Db(d => d.Audits.AnyAsync(x => x.EntityId == E1 && x.Action == "EventSelfReleaseSettingChanged" && x.Detail == "本人による登録の取り消し：許可しない → 許可する")), "設定変更の監査（許可しない → 許可する）");
+        (v, tv) = await Ver(m, E1);
+        var keep = await m.Post(Path(E1), Body(v, tv, b => b["selfReleaseAllowed"] = true));
+        Check(keep.Code == 200 && await h.Db(d => d.Audits.CountAsync(x => x.EntityId == E1 && x.Action == "EventSelfReleaseSettingChanged")) == 1, "許可を変えない保存では設定変更の監査を足さない");
+        (v, tv) = await Ver(m, E1);
+        var deny = await m.Post(Path(E1), Body(v, tv));
+        Check(deny.Code == 200 && !deny.Json().GetProperty("selfReleaseAllowed").GetBoolean() && await h.Db(d => d.Audits.CountAsync(x => x.EntityId == E1 && x.Action == "EventSelfReleaseSettingChanged")) == 2, "許可しないへ戻せて、設定変更の監査が残る");
+
         // ---- 検証（400）：各項目・境界値。拒否では何も書かない -------------------------------------------------
         (v, tv) = await Ver(m, E1);
         var cv = await Counts(h); var rv0 = await RowOf(h, E1);
@@ -268,9 +283,12 @@ static class OverviewChecks
         await Bad("expectedVersion", "負の版", b => b["expectedVersion"] = -1);
         await Bad("expectedThemeVersion", "文字列の配色の版", b => b["expectedThemeVersion"] = "0");
         await Bad("body", "項目の欠落", b => b.Remove("mode"));
+        await Bad("body", "本人による取り消しの許可の欠落", b => b.Remove("selfReleaseAllowed"));
+        await Bad("selfReleaseAllowed", "文字列の許可", b => b["selfReleaseAllowed"] = "true");
+        await Bad("selfReleaseAllowed", "nullの許可", b => b["selfReleaseAllowed"] = null);
         await Bad("body", "余分な項目", b => b["extra"] = 1);
         await Bad("body", "イベントIDの指定", b => b["eventId"] = E2);
-        var dup = await m.Send(HttpMethod.Post, Path(E1), "{\"expectedVersion\":" + v + ",\"expectedVersion\":" + v + ",\"expectedThemeVersion\":" + tv + ",\"title\":\"x\",\"scheduledDate\":\"" + SameStart + "\",\"opensAt\":null,\"location\":\"\",\"locationUrl\":\"\",\"icon\":\"\",\"capacity\":null,\"descriptionFormat\":\"text\",\"description\":\"\",\"announcementMessage\":\"\",\"themeId\":null}");
+        var dup = await m.Send(HttpMethod.Post, Path(E1), "{\"expectedVersion\":" + v + ",\"expectedVersion\":" + v + ",\"expectedThemeVersion\":" + tv + ",\"title\":\"x\",\"scheduledDate\":\"" + SameStart + "\",\"opensAt\":null,\"location\":\"\",\"locationUrl\":\"\",\"icon\":\"\",\"capacity\":null,\"descriptionFormat\":\"text\",\"description\":\"\",\"announcementMessage\":\"\",\"themeId\":null,\"mode\":null,\"selfReleaseAllowed\":false}");
         Check(dup.Code == 400 && Code(dup) == "body", "重複した項目は400");
         Check((await m.Send(HttpMethod.Post, Path(E1), "[]")).Code == 400 && (await m.Send(HttpMethod.Post, Path(E1), "{")).Code == 400, "オブジェクトでない・壊れたJSONは400");
         foreach (var field in new[] { "title", "location", "description", "announcementMessage", "icon" })
@@ -393,7 +411,7 @@ static class OverviewChecks
         Check(sentinelOk.Code == 200, "（前提）成功");
         foreach (var needle in new[] { Sentinel, "保存後の題名", "再送の題名" }) Check(!h.Logs.Text.Contains(needle), "ログへ入力値を出さない");
         Check(!await h.Db(d => d.Audits.AnyAsync(x => x.Id.Contains(Sentinel) || x.EntityId.Contains(Sentinel) || x.Action.Contains(Sentinel) || x.ActorId.Contains(Sentinel))) &&
-              await h.Db(d => d.Audits.Where(x => x.EntityId.StartsWith("ov-e")).AllAsync(x => x.Action == "EventOverviewSaved")), "監査へ入力値を書かない（すべて EventOverviewSaved）");
+              await h.Db(d => d.Audits.Where(x => x.EntityId.StartsWith("ov-e")).AllAsync(x => (x.Action == "EventOverviewSaved" || x.Action == "EventSelfReleaseSettingChanged"))), "監査へ入力値を書かない（概要の保存と許可の設定変更だけ）");
         // ---- N04第3段階：Audits.Detail（変更項目名の要約。本文・URL・メールは書かない） ------------------------------------------
         {
             var managerEmail = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Id == manager.Id).Select(u => u.Email!).SingleAsync());
