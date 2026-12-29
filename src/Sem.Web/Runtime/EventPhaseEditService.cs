@@ -177,6 +177,9 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
     const int DetailNameMax = 40, DetailMax = 1000;
 
     /// <summary>Detail 用の名称：制御・書式・行／段落区切りを除き、前後の空白を除いて最大40字（サロゲート対を割らない）。空は「（無題）」。</summary>
+    static string? PhaseState(EventPhase p) =>
+        AuditState.Build(("名称", p.Name), ("選択数の上限", p.MaxPicks), ("開始", p.ActivateAt), ("終了", p.DeactivateAt));
+
     static string DetailName(string? name)
     {
         var sb = new StringBuilder();
@@ -416,24 +419,27 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
 
         // ---- 監査：操作の事実（フェーズIDまたはイベントID）と、サーバーが組み立てた短い要約（Detail。N04）。同じコミット。
         // Detail はフェーズ名（公開名称）・モード・旧→新だけ。日時・上限・メール・自由入力の本文・内部IDは入れない。
-        var actions = new List<(string Action, string EntityId, string Detail)>();
-        actions.AddRange(created.Select(p => (EditedAction, p.Id, Summary("カスタム追加：" + DetailName(p.Name)))));
+        var actions = new List<(string Action, string EntityId, string Detail, string? Before, string? After)>();
+        actions.AddRange(created.Select(p => (EditedAction, p.Id, Summary("カスタム追加：" + DetailName(p.Name)), (string?)null, PhaseState(p))));
         actions.AddRange(edits.Select(x => (EditedAction, x.Stored.Id, Summary(x.Stored.Name != x.Next.Name
             ? "カスタム名称変更：" + DetailName(x.Stored.Name) + " → " + DetailName(x.Next.Name)
-            : "カスタム編集：" + DetailName(x.Next.Name)))));
-        actions.AddRange(input.Deleted.Select(id => (DeletedAction, id, Summary("カスタム削除：" + DetailName(liveCustom[id].Name)))));
+            : "カスタム編集：" + DetailName(x.Next.Name)), PhaseState(x.Stored), PhaseState(x.Next))));
+        actions.AddRange(input.Deleted.Select(id => (DeletedAction, id, Summary("カスタム削除：" + DetailName(liveCustom[id].Name)), PhaseState(liveCustom[id]), (string?)null)));
         if (manual && (!e.ManualPhaseOverride || savedEffective.Id != activeId))
         {
             var parts = new List<string>();
             if (!e.ManualPhaseOverride) parts.Add("モード：自動判定 → 手動");
             parts.Add("有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(projected.First(p => p.Id == activeId).Name));
-            actions.Add((ActivatedAction, activeId!, Summary(parts.ToArray())));
+            actions.Add((ActivatedAction, activeId!, Summary(parts.ToArray()),
+                AuditState.Build(("モード", e.ManualPhaseOverride ? "手動" : "自動判定"), ("有効フェーズ", savedEffective.Name)),
+                AuditState.Build(("モード", "手動"), ("有効フェーズ", projected.First(p => p.Id == activeId).Name))));
         }
         else if (!manual && e.ManualPhaseOverride)
-            actions.Add((AutoAction, eventId, Summary("モード：手動 → 自動判定", "有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(effective.Name))));
+            actions.Add((AutoAction, eventId, Summary("モード：手動 → 自動判定", "有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(effective.Name)),
+                AuditState.Build(("モード", "手動"), ("有効フェーズ", savedEffective.Name)), AuditState.Build(("モード", "自動判定"), ("有効フェーズ", effective.Name))));
         var at = now.ToUnixTimeSeconds();
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = actions[i].Detail, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = actions[i].Detail, BeforeState = actions[i].Before, AfterState = actions[i].After, At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventPhaseStatus.Failed));
         db.ChangeTracker.Clear();
 

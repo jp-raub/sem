@@ -329,8 +329,16 @@ public sealed class EventQuestionEditService(ApplicationDbContext db, TimeProvid
         if (counts.Count > 0) summary.Add("設問 " + string.Join("・", counts));
         if (orderChanged) summary.Add("並べ替え");
         var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
+        // 操作履歴の状態データ：設問文・必須・使用・公開（回答は入れない）。追加は操作前なし、削除は操作後なし。
+        static string? QState(string text, bool required, bool disabled, bool isPublic, bool publicText) =>
+            AuditState.Build(("設問文", text), ("必須", required ? "必須" : "任意"), ("使用", disabled ? "停止中" : "使用中"), ("公開", isPublic ? "公開する" : "公開しない"), ("公開時に本文も出す", publicText ? "出す" : "出さない"));
+        var beforeOf = edits.ToDictionary(x => x.Stored.Id, x => QState(x.Stored.Text, x.Stored.Required, x.Stored.Disabled, x.Stored.Public, x.Stored.PublicText), StringComparer.Ordinal);
+        var afterOf = edits.ToDictionary(x => x.Stored.Id, x => QState(x.Next.Text, x.Next.Required, x.Next.Disabled, x.Next.Public, x.Next.PublicText), StringComparer.Ordinal);
+        foreach (var c in created) afterOf[c.Id] = QState(c.Text, c.Required, c.Disabled, c.Public, c.PublicText);
+        foreach (var d in input.Deleted) beforeOf[d] = QState(live[d].Text, live[d].Required, live[d].Disabled, live[d].Public, live[d].PublicText);
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null,
+                BeforeState = beforeOf.GetValueOrDefault(actions[i].EntityId), AfterState = afterOf.GetValueOrDefault(actions[i].EntityId), At = at });
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventQuestionStatus.Failed));
         db.ChangeTracker.Clear();
 
