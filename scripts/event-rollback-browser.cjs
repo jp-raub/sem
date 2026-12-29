@@ -13,6 +13,8 @@ const TAB = '[data-ops-tab="backup"]', PANE = '[data-ops-pane="backup"]', SEC = 
 const hex = (n, seed) => crypto.createHash('sha256').update(String(seed)).digest('hex').slice(0, n);
 
 async function body({ page, context, base, check, database, errors }) {
+ // イベントページの非表示（修正事項に無い、サービス全体のバックアップの区画）を、この検査では外して、残してあるコードの動作を確かめる。既定で隠れていることは別に確かめる。
+ await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.id = 'test-show-unlisted'; st.textContent = 'body #backup-retention, body #backup-auto, body #backup-list, body #backup-manual { display: revert !important; }'; document.head.append(st); }); });
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
  console.log('イベントのロールバック画面: 役割別の表示・一覧・手動取得・影響の確認・全員チェック・理由・再認証つき実行・通知状況・無効（404）・各エラー・冪等の再送（実製品ホスト・合成DB・仮想認証器。応答は注入）');
  page.setDefaultTimeout(20000);
