@@ -11,7 +11,7 @@ using Sem.Web.Data;
 namespace Sem.Web.Data.Migrations.DataMigrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261228234856_AddSelfReleaseRequests")]
+    [Migration("20261229003000_AddSelfReleaseRequests")]
     partial class AddSelfReleaseRequests
     {
         /// <inheritdoc />
@@ -2831,6 +2831,9 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Style")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -2846,6 +2849,8 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                             t.HasCheckConstraint("CK_SiteThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_SiteThemePreferences_RowVersion", "\"RowVersion\">=0");
+
+                            t.HasCheckConstraint("CK_SiteThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
                         });
                 });
 
@@ -3179,6 +3184,9 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Style")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -3192,6 +3200,8 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                             t.HasCheckConstraint("CK_UserThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_UserThemePreferences_RowVersion", "\"RowVersion\">=0");
+
+                            t.HasCheckConstraint("CK_UserThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
                         });
                 });
 

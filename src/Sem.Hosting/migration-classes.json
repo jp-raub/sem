@@ -782,18 +782,6 @@
    "note": "表 AdminNotificationPreferences・AdminNotificationDeliveries の追加（管理者向け通知の受け取り方法。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
   },
   {
-   "id": "20261228234856_AddSelfReleaseRequests",
-   "class": "manual",
-   "kinds": [
-    "create-index",
-    "create-table"
-   ],
-   "rebuildTables": [],
-   "authSafe": true,
-   "sha256": "b5e82d09ddf5635011685bbc244cc9f658edc47ebb6e77606eb7a2811ba8a2e7",
-   "note": "表 SelfReleaseRequests の追加（本人による登録の取り消しの申請。FK SessionEvents・AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり）"
-  },
-  {
    "id": "20261228235629_AddDesignStyle",
    "class": "manual",
    "kinds": [
@@ -807,6 +795,18 @@
    "authSafe": true,
    "sha256": "8cb2e2cf7e94448f80837f43754adb263b50f30f5f1b2533d1426f7e735cc00b",
    "note": "表 UserThemePreferences・SiteThemePreferences へ列 Style（INTEGER NULL・CHECK 0〜3）の追加（画面デザインの選択。行なし／NULL＝既定のA）。認証表は変えない。区分は manual（前例どおり）"
+  },
+  {
+   "id": "20261229003000_AddSelfReleaseRequests",
+   "class": "manual",
+   "kinds": [
+    "create-index",
+    "create-table"
+   ],
+   "rebuildTables": [],
+   "authSafe": true,
+   "sha256": "b5e82d09ddf5635011685bbc244cc9f658edc47ebb6e77606eb7a2811ba8a2e7",
+   "note": "表 SelfReleaseRequests の追加（本人による登録の取り消しの申請。FK SessionEvents・AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり）"
   }
  ]
 }

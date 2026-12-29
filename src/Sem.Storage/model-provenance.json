@@ -1006,14 +1006,14 @@
       "sha256": "2bc29544b7dddb8d2cdd1669d513a2c3bb516f52eeee5d2fcce436fe12bbaa4c"
     },
     {
-      "path": "Data/Migrations/20261228234856_AddSelfReleaseRequests.cs",
-      "source": "Data/Migrations/20261228234856_AddSelfReleaseRequests.cs",
+      "path": "Data/Migrations/20261229003000_AddSelfReleaseRequests.cs",
+      "source": "Data/Migrations/20261229003000_AddSelfReleaseRequests.cs",
       "sha256": "b5e82d09ddf5635011685bbc244cc9f658edc47ebb6e77606eb7a2811ba8a2e7"
     },
     {
-      "path": "Data/Migrations/20261228234856_AddSelfReleaseRequests.Designer.cs",
-      "source": "Data/Migrations/20261228234856_AddSelfReleaseRequests.Designer.cs",
-      "sha256": "4e6a1e55b5aa08943c1a94a1b479535583a09fc43c08322f8ac86f9b1cfc0218"
+      "path": "Data/Migrations/20261229003000_AddSelfReleaseRequests.Designer.cs",
+      "source": "Data/Migrations/20261229003000_AddSelfReleaseRequests.Designer.cs",
+      "sha256": "6a65d9c19ba375a199311496e9c7ddc83264d4c865d5d9ff6811f016cceb3612"
     },
     {
       "path": "Data/Migrations/20261228235629_AddDesignStyle.cs",
@@ -1090,8 +1090,8 @@
     "20261227152421_AddEventPresetSections",
     "20261227155929_AddAccountRecovery",
     "20261227162038_AddAdminNotifications",
-    "20261228234856_AddSelfReleaseRequests",
-    "20261228235629_AddDesignStyle"
+    "20261228235629_AddDesignStyle",
+    "20261229003000_AddSelfReleaseRequests"
   ],
   "postBaselineChanges": [
     {
@@ -1356,18 +1356,6 @@
       "appliedMigrationsUnchanged": true
     },
     {
-      "migration": "20261228234856_AddSelfReleaseRequests",
-      "reason": "参加者が自分の登録（演奏枠・観覧）を取り消すとき、理由を書いて申請し、イベントの担当管理者が承認してはじめて取り消されるようにするための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
-      "added": [
-        "表 SelfReleaseRequests（取り消しの申請1件＝1行。対象は枠Idまたは観覧。確認待ちは本人×イベント×対象で1件まで〔部分一意索引〕。理由は判断・取り下げで消去。FK SessionEvents・AspNetUsers へ Restrict）"
-      ],
-      "changedModelFiles": [
-        "Models/Runtime/Models.cs",
-        "Data/ApplicationDbContext.cs"
-      ],
-      "appliedMigrationsUnchanged": true
-    },
-    {
       "migration": "20261228235629_AddDesignStyle",
       "reason": "画面デザイン（A やわらか／B クリーン／C トーナル／D シャープ）を、サイトの既定と個人の設定として保存するため。既存の2表へ列を足すだけで、既存の表・行・索引・FKは変更しない（既存行はNULL＝既定のA）。",
       "added": [
@@ -1376,6 +1364,18 @@
       ],
       "changedModelFiles": [
         "Models/Core/ThemeSelectionPreference.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229003000_AddSelfReleaseRequests",
+      "reason": "参加者が自分の登録（演奏枠・観覧）を取り消すとき、理由を書いて申請し、イベントの担当管理者が承認してはじめて取り消されるようにするための保存。表の追加のみ（既存の表・列・行・索引・CHECK・FKは変更しない。既存DBへ行も作らない）。",
+      "added": [
+        "表 SelfReleaseRequests（取り消しの申請1件＝1行。対象は枠Idまたは観覧。確認待ちは本人×イベント×対象で1件まで〔部分一意索引〕。理由は判断・取り下げで消去。FK SessionEvents・AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
