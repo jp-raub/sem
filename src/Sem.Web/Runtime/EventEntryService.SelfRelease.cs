@@ -89,17 +89,16 @@ public sealed partial class EventEntryService
         return new(EventEntryStatus.Ok, SelfRequests: views.ToArray());
     }
 
-    /// <summary>申請の通知：そのイベントの担当管理者（申請した本人を除く）。担当管理者がいなければ全体管理者。受信箱へは常に、Push・メールは既定（Pushのみ）。</summary>
+    /// <summary>申請の通知：そのイベントの担当管理者と全体管理者（申請した本人を除く）。担当管理者がいても全体管理者へ届ける（承認待ちボックスから判断できるため）。受信箱へは常に、Push・メールは既定（Pushのみ）。</summary>
     async Task NotifyEventAdminsAsync(SessionEvent e, string me, int slots, bool spectator, DateTimeOffset now, string businessId, CancellationToken ct)
     {
-        var admins = await db.Users.AsNoTracking().Where(u => u.Enabled && u.Id != me && db.EventAdmins.Any(a => a.EventId == e.Id && a.UserId == u.Id)).Select(u => u.Id).ToListAsync(ct);
-        if (admins.Count == 0) admins = await db.Users.AsNoTracking().Where(u => u.Enabled && u.IsAdmin && u.Id != me).Select(u => u.Id).ToListAsync(ct);
+        var admins = await db.Users.AsNoTracking().Where(u => u.Enabled && u.Id != me && (u.IsAdmin || db.EventAdmins.Any(a => a.EventId == e.Id && a.UserId == u.Id))).Select(u => u.Id).ToListAsync(ct);
         if (admins.Count == 0) return;
         var name = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.DisplayName).SingleOrDefaultAsync(ct) ?? "";
         var what = string.Join("・", new[] { slots > 0 ? $"演奏パート{slots}件" : null, spectator ? "観覧の申込み" : null }.Where(x => x is not null));
         var at = now.ToUnixTimeSeconds();
         await InboxNotifications.AddAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, "登録の取り消しの申請が届きました",
-            $"{name} さんが、イベント「{e.Title}」の{what}の取り消しを申請しました。イベントの画面で理由を確認して、承認または却下してください。", at, ct);
+            $"{name} さんが、イベント「{e.Title}」の{what}の取り消しを申請しました。「承認待ちボックス」（担当管理者はイベントの画面）で理由を確認して、承認または却下してください。", at, ct);
         await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, at, ct);
     }
 
