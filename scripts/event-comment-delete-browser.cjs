@@ -76,7 +76,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
  // ---- 画面操作 ----
- const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title);; await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
+ const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); await page.locator('[data-event-tab="roster"]').click(); await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
  };
  const ropen = async (E, title) => { await rbudget(); await open(E, title); };
  const refetched = async n => { while (detailGets <= n) await sleep(20); await sleep(250); };
@@ -112,7 +112,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const dSubmit = async () => { await dbudget(); await rbudget(12); await mSubmit.click(); };
  const stubD = (status, body) => page.route(DELGLOB, route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'x' }) }));
  const dWaitErr = text => page.waitForFunction(t => document.querySelector('#modal-error').textContent.includes(t), text);
- const rload = async title => { await rbudget(8); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); };
+ const rload = async title => { await rbudget(8); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); await page.locator('[data-event-tab="roster"]').click(); };
  const makeAdmin = (E, user) => sql.prepare('INSERT OR REPLACE INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?, ?, ?)').run(E, user, '2031-01-01T00:00:00.000Z');
  const dropAdmin = (E, user) => sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?').run(E, user);
 
@@ -131,7 +131,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  asAdmin(); dropAdmin(e8.E, ME);
  await ropen(e8.E, T8);
  check(await delBtns.count() === 5 && await delBtn(cA).textContent() === '削除' && await delBtn(cA).evaluate(b => b.classList.contains('danger') && b.type === 'button') && await articleCount() === 5, '全体管理者：各コメントに「削除」ボタン（button.danger[data-delete-comment]）');
- await page.locator('#edit-event').click(); await page.waitForSelector('#release-panel');
+ await page.locator('#edit-event').click(); await page.waitForSelector('#release-panel'); await page.locator('[data-event-tab="roster"]').click();
  check(await delBtns.count() === 5 && await delBtn(cA).isEnabled(), '編集modeでも「削除」ボタンを出す（mock準拠）');
  asNormal(); makeAdmin(e8.E, ME);
  await rload(T8);
@@ -260,7 +260,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 7-3 全体管理者：編集modeでも削除できる ----
  dropAdmin(e8.E, ME); asAdmin();
  await ropen(e8.E, T8);
- await page.locator('#edit-event').click(); await page.waitForSelector('#release-panel');
+ await page.locator('#edit-event').click(); await page.waitForSelector('#release-panel'); await page.locator('[data-event-tab="roster"]').click();
  check(await delBtns.count() === 2 && await delBtn(cD).isEnabled(), '全体管理者（編集mode）：残りのコメントに「削除」ボタン');
  await openDel(cD);
  { const n = detailGets; await dSubmit(); await dClosed(); await refetched(n); }

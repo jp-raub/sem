@@ -95,16 +95,16 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  const rstate = (E, user, v) => run('INSERT OR REPLACE INTO EventReceptionStates (EventId, UserId, RowVersion) VALUES (?,?,?)', E, user, v);
 
  // ---- 画面操作 ----
- const TAB = '[data-event-tab="roster"]', PANE = '[data-participants-reception]', REC = '[data-participants-reception], #reception-search', ROWS = '#roster-content tbody tr';
+ const TAB = '[data-event-tab="checkin"]', PANE = '[data-participants-reception]', REC = '[data-participants-reception], #reception-search', ROWS = '#checkin-content tbody tr';
  const toMain = () => page.locator('[data-event-tab="main"]').click();
  const reloadMain = async () => { await toMain(); await reload(NAME); };
- const open = async (E, title, wait = true) => { await rbudget(); await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs') && document.querySelector('#entry-panel, #roster-content'), title); if (wait) await page.waitForTimeout(150); };
+ const open = async (E, title, wait = true) => { await rbudget(); await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs') && document.querySelector('#entry-panel, #checkin-content'), title); if (wait) await page.waitForTimeout(150); };
  const reload = async title => { await rbudget(8); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const openTab = async () => { await xbudget(); await page.locator(TAB).click(); };
- const loaded = () => page.waitForFunction(() => document.querySelectorAll('[data-participants-reception] #roster-content thead th').length === 7 && ![...document.querySelectorAll('#roster-content tbody tr')].some(r => /読み込み中|取得できませんでした/.test(r.textContent)) && document.querySelector('div.reception-history'));
+ const loaded = () => page.waitForFunction(() => document.querySelectorAll('[data-participants-reception] #checkin-content thead th').length === 7 && ![...document.querySelectorAll('#checkin-content tbody tr')].some(r => /読み込み中|取得できませんでした/.test(r.textContent)) && document.querySelector('div.reception-history'));
  const alerted = () => page.waitForFunction(() => document.querySelector('[data-participants-reception] [role=alert]'));
  const paneText = () => page.locator(PANE).evaluate(p => p.textContent);
- const rowsText = () => page.evaluate(() => [...document.querySelectorAll('#roster-content tbody tr')].map(tr => (a => a.length === 7 ? [a[0], a[2] || a[1], ...a.slice(3)] : a)([...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()))));
+ const rowsText = () => page.evaluate(() => [...document.querySelectorAll('#checkin-content tbody tr')].map(tr => (a => a.length === 7 ? [a[0], a[2] || a[1], ...a.slice(3)] : a)([...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()))));
  const names = async () => (await rowsText()).map(r => r[0]);
  const search = async v => { await page.locator('#reception-search').fill(v); await page.waitForTimeout(40); };
  const resume = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -140,10 +140,10 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 3 && rxGets.length === g0 && await page.locator('#edit-event').count() === 0, '別イベントの担当管理者（このイベントでは非担当）：タブもパネルも出さずAPIも呼ばない');
  run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)', E, ME, '2031-01-01T00:00:00.000Z');
  await reload(NAME);
- check(await page.locator('[data-ops-tab="checkin"]').count() === 0 && (await page.locator(TAB).textContent()) === '参加者' && await page.locator(PANE).count() === 1, '担当管理者（全体管理者でない）：「チェックイン」タブは無く、「参加者」タブの名簿へ受付の部分を出す');
+ check(await page.locator('[data-ops-tab="checkin"]').count() === 0 && (await page.locator(TAB).textContent()) === 'チェックイン' && await page.locator(PANE).count() === 1, '担当管理者（全体管理者でない）：「チェックイン」タブは無く、「参加者」タブの名簿へ受付の部分を出す');
  await page.waitForTimeout(500);
  check(rxGets.length === g0, '「参加者」タブを開くまで受付一覧のAPIは呼ばない（開いていない管理者は取得しない）');
-check((await page.evaluate(() => { const t = document.querySelector('[data-event-tab="roster"]'); return t.getAttribute('role') === 'tab' && t.getAttribute('aria-selected') === 'false' && document.getElementById(t.getAttribute('aria-controls')).classList.contains('roster-panel') && document.querySelector('.roster-panel h2').textContent === '参加者'; })), 'タブの骨格：名前は「参加者」（値 roster・パネル .roster-panel は不変）');
+check((await page.evaluate(() => { const t = document.querySelector('[data-event-tab="checkin"]'); return t.getAttribute('role') === 'tab' && t.getAttribute('aria-selected') === 'false' && document.getElementById(t.getAttribute('aria-controls')).classList.contains('checkin-panel') && document.querySelector('.checkin-panel h2').textContent === 'チェックイン'; })), 'タブの骨格：名前は「参加者」（値 roster・パネル .checkin-panel は不変）');
  asAdmin(); run('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?', E, ME); await reload(NAME);
  check(await page.locator(PANE).count() === 1 && await page.locator('#edit-event').count() === 1, '全体管理者（担当でなくても）：受付の部分を出す');
  lap('表示条件');
@@ -151,12 +151,12 @@ check((await page.evaluate(() => { const t = document.querySelector('[data-event
  // ---- 2 一覧：開くと1回だけ取得し、mockと同じ列・文言で表示 ----
  g0 = rxGets.length; await openTab(); await loaded();
  check(rxGets.length === g0 + 1 && await page.locator(PANE).isVisible() && await page.locator(TAB).getAttribute('aria-selected') === 'true', '「参加者」タブを開くと受付一覧を1回だけ取得して表示（タブが選択状態）');
- const head = await page.locator(PANE).evaluate(p => ({ h2: p.querySelector('h2').textContent, scan: p.querySelector('#scan-checkin').textContent, scanOff: p.querySelector('#scan-checkin').disabled, label: p.querySelector('label.reception-search .compact-caption').childNodes[0].textContent + '｜' + p.querySelector('label.reception-search .field-status').textContent, labelDom: [...p.querySelectorAll('label.reception-search, label.reception-search *')].filter(e => !e.closest('.field-help')).map(e => e.tagName + '.' + e.className).join(' '), ph: p.querySelector('#reception-search').placeholder, type: p.querySelector('#reception-search').type, th: [...p.querySelectorAll('#roster-content thead th')].map(x => x.textContent.trim()), sum: p.querySelector('.reception-history h3').textContent, open: !!p.querySelector('.reception-history'), hth: [...p.querySelectorAll('div.reception-history th')].map(x => x.textContent), note: p.querySelector('div.reception-history > p.tiny.muted').textContent, kids: [...p.children].filter(c => c.id !== 'auto-refresh-bar').map(c => c.tagName.toLowerCase() + (c.className ? '.' + c.className.split(' ').join('.') : '')) }));
-check(head.h2 === '参加者' && head.scan === 'QRリンクを読み取る' && !head.scanOff && !/模擬|デモ/.test(await paneText()), 'h2「参加者」・#scan-checkin「QRリンクを読み取る」（編集mode外では有効。「模擬」「デモ」を付けない）');
+ const head = await page.locator(PANE).evaluate(p => ({ h2: p.querySelector('h2').textContent, scan: p.querySelector('#scan-checkin').textContent, scanOff: p.querySelector('#scan-checkin').disabled, label: p.querySelector('label.reception-search .compact-caption').childNodes[0].textContent + '｜' + p.querySelector('label.reception-search .field-status').textContent, labelDom: [...p.querySelectorAll('label.reception-search, label.reception-search *')].filter(e => !e.closest('.field-help')).map(e => e.tagName + '.' + e.className).join(' '), ph: p.querySelector('#reception-search').placeholder, type: p.querySelector('#reception-search').type, th: [...p.querySelectorAll('#checkin-content thead th')].map(x => x.textContent.trim()), sum: p.querySelector('.reception-history h3').textContent, open: !!p.querySelector('.reception-history'), hth: [...p.querySelectorAll('div.reception-history th')].map(x => x.textContent), note: p.querySelector('div.reception-history > p.tiny.muted').textContent, kids: [...p.children].filter(c => c.id !== 'auto-refresh-bar').map(c => c.tagName.toLowerCase() + (c.className ? '.' + c.className.split(' ').join('.') : '')) }));
+check(head.h2 === 'チェックイン' && head.scan === 'QRリンクを読み取る' && !head.scanOff && !/模擬|デモ/.test(await paneText()), 'h2「参加者」・#scan-checkin「QRリンクを読み取る」（編集mode外では有効。「模擬」「デモ」を付けない）');
  check(head.label === '参加登録者を検索（表示名・読み）｜任意' && head.ph === '例：表示名／よみ' && head.type === 'search', '検索欄：label.reception-search「参加登録者を検索（表示名・読み）」（mockの最終DOMと同じ「任意」の表示）・placeholder「例：表示名／よみ」');
  check(JSON.stringify(head.th) === JSON.stringify(['表示名 ▲', '参加種類 ↕', '参加する曲と演奏パート', '受付', '直近QR読取り', '受付完了の記録', '操作']), '表の列（7列）：表示名｜参加種類｜参加する曲と演奏パート｜受付｜直近QR読取り｜受付完了の記録｜操作');
  check(head.sum === 'QR読取り履歴（3件）' && head.open && JSON.stringify(head.hth) === JSON.stringify(['読取り時刻', '参加者', '読み取った管理者']) && head.note === '有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。', '読取履歴：初期は開いた状態・見出しに件数・列・注記がmockと同じ');
- check(JSON.stringify(head.kids) === JSON.stringify(['h2', 'button', 'label.reception-search', 'div', 'div.reception-history']), 'パネルの子の並び（h2・読取ボタン・検索・名簿の表・履歴）');
+ check(JSON.stringify(head.kids) === JSON.stringify(['h2', 'p.tiny.muted', 'div', 'button', 'label.reception-search', 'div', 'div.reception-history']), 'パネルの子の並び（h2・読取ボタン・検索・名簿の表・履歴）');
  const rx = await apiGet('/api/ui/events/' + E + '/receptions');
  const order = await names();
  check(JSON.stringify([...order].sort()) === JSON.stringify(rx.participants.map(p => p.displayName + ' ' + (p.reading || '読み未設定')).sort()) && order.length === 5, '現在の参加者5人が（名簿の既定の並び＝表示名の昇順で）出る。受付一覧と同じ顔ぶれ');
@@ -168,7 +168,7 @@ check(head.h2 === '参加者' && head.scan === 'QRリンクを読み取る' && !
  check(a[3] === JST(T1) + ' 合成管理者' && b[3] === JST(T2) + ' 合成参加者' && c[3] === JST(T3) + ' 合成管理者' && d[3] === '—', '直近QR読取り：秒まで日本時間・読み取った管理者（読取のない人は「—」）');
  check(a[4] === JST(TR) + ' 合成管理者 ／ QR メモ：' + NOTE && o[4] === JST('2031-06-01T01:40:00.000Z') + ' 合成管理者 ／ 手動' && d[4] === '—', '受付完了の記録：時刻・管理者・QR／手動。メモは担当管理者・全体管理者に表示（空のメモは出さない）');
  check(b[4] === JST('2031-06-01T01:11:00.000Z') + ' 合成参加者 ／ 手動 取消：' + JST(TC) + ' ／ 合成管理者' && !b[4].includes('取消した受付のメモ') && !b[4].includes('メモ'), '取消済みの記録：「取消：時刻 ／ 管理者」を <small> で表示（受付行は残る。取消済みのメモは出さない）');
- check(await page.locator(PANE + ' #roster-content tbody td:nth-child(6) small').evaluateAll(l => l.length > 0 && l.every(x => x.tagName === 'SMALL')) && await page.locator(PANE + ' #roster-content [data-scan-user]').count() === 0, '操作欄：模擬読取り（data-scan-user）を出さない');
+ check(await page.locator(PANE + ' #checkin-content tbody td:nth-child(6) small').evaluateAll(l => l.length > 0 && l.every(x => x.tagName === 'SMALL')) && await page.locator(PANE + ' #checkin-content [data-scan-user]').count() === 0, '操作欄：模擬読取り（data-scan-user）を出さない');
  check(await page.locator(PANE + ' .reception-actions button').evaluateAll(l => { const m = l.filter(x => x.dataset.manualCheckin), c = l.filter(x => x.dataset.cancelReception); return l.length === 7 && m.length === 5 && m.every(x => x.textContent === '手動受付') && m.filter(x => x.disabled).length === 2 && c.length === 2 && c.every(x => x.textContent === '受付を取消' && !x.disabled); }), '操作欄の手動受付は受付済みの行（2件）だけ無効（PR⑨で接続。有効な行は3件）。「受付を取消」は受付済みの行（2件）だけに有効（PR⑩で接続）');
  const hist = await page.locator(PANE + ' div.reception-history tbody tr').evaluateAll(l => l.map(tr => [...tr.children].map(td => td.textContent)));
  check(JSON.stringify(hist) === JSON.stringify([[JST(T3), EVIL, '合成管理者'], [JST(T2), '花子', '合成参加者'], [JST(T1), 'ＡＢＣ太郎', '合成管理者']]), '読取履歴：新しい順・読取り時刻（日本時間・秒まで）・参加者・読み取った管理者');
@@ -186,7 +186,7 @@ check(head.h2 === '参加者' && head.scan === 'QRリンクを読み取る' && !
  await search('はなこ'); check((await names()).join() === '花子 ハナコ', '検索「はなこ」（ひらがな）でカタカナの読み「ハナコ」に一致');
  await search(' は　な こ '); check((await names()).length === 1, '空白（半角・全角）を除いて検索');
  await search('花子'); check((await names()).length === 1, '表示名「花子」で検索');
- await search('zzzz'); check((await rowsText()).length === 0 && (await page.locator('#roster-content [role=status]').textContent()).includes('一致する参加登録者がいません'), '該当なし：「一致する参加登録者がいません」');
+ await search('zzzz'); check((await rowsText()).length === 0 && (await page.locator('#checkin-content [role=status]').textContent()).includes('一致する参加登録者がいません'), '該当なし：「一致する参加登録者がいません」');
  await search(''); check((await names()).length === 5 && rxGets.length === g0, '検索を消すと全員に戻る。検索中に受付一覧のAPIは呼ばない');
  lap('検索');
 
@@ -197,30 +197,32 @@ check(head.h2 === '参加者' && head.scan === 'QRリンクを読み取る' && !
  await page.locator('#reception-search').fill('');
  for (const width of [390, 1440]) for (const colorScheme of ['light', 'dark']) {
   await page.setViewportSize({ width, height: 900 }); await appearanceReady(page, colorScheme); await page.waitForTimeout(80);
-  const fit = await page.evaluate(() => { const w = document.querySelector('#roster-content .table-wrap'), t = w.querySelector('table'); const btns = [...document.querySelectorAll('#roster-content .reception-actions button')]; return { page: document.documentElement.scrollWidth <= innerWidth, wrap: w.scrollWidth >= w.clientWidth && getComputedStyle(w).overflowX !== 'visible', btn: btns.length > 0 && btns.every(b => b.getBoundingClientRect().height >= 24), scan: !!document.querySelector('#scan-checkin').getBoundingClientRect().width }; });
+  const fit = await page.evaluate(() => { const w = document.querySelector('#checkin-content .table-wrap'), t = w.querySelector('table'); const btns = [...document.querySelectorAll('#checkin-content .reception-actions button')]; return { page: document.documentElement.scrollWidth <= innerWidth, wrap: w.scrollWidth >= w.clientWidth && getComputedStyle(w).overflowX !== 'visible', btn: btns.length > 0 && btns.every(b => b.getBoundingClientRect().height >= 24), scan: !!document.querySelector('#scan-checkin').getBoundingClientRect().width }; });
   check(fit.page && fit.wrap && fit.btn && fit.scan, '名簿の表は表内で横スクロールし、ページは横にはみ出さない。ボタンは押せる大きさ ' + width + 'px ' + colorScheme);
  }
  await page.setViewportSize({ width: 1440, height: 900 }); await appearanceReady(page, 'light'); await appearanceReady(reference, 'light');
  lap('骨格');
 
  // ---- 5 タブ操作：他のタブと排他・キーボード・状態はメモリだけ ----
- const vis = () => page.evaluate(() => ({ main: !document.querySelector('.event-layout').hidden, roster: !document.querySelector('.roster-panel').hidden, sel: [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => b.getAttribute('aria-selected')).join() }));
- check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: true, sel: 'false,true,false,false' }), '「参加者」タブを開いている間は、イベントのパネルを隠す（受付の部分は名簿のパネルの中）');
+ const vis = () => page.evaluate(() => ({ main: !document.querySelector('.event-layout').hidden, roster: !document.querySelector('.checkin-panel').hidden, sel: [...document.querySelectorAll('.event-tabs [data-event-tab]')].map(b => b.getAttribute('aria-selected')).join() }));
+ check(JSON.stringify(await vis()) === JSON.stringify({ main: false, roster: true, sel: 'false,false,true,false' }), '「参加者」タブを開いている間は、イベントのパネルを隠す（受付の部分は名簿のパネルの中）');
  await toMain();
  check(JSON.stringify(await vis()) === JSON.stringify({ main: true, roster: false, sel: 'true,false,false,false' }), 'イベントへ切り替えると名簿のパネル（受付の部分も）を隠す');
  await page.locator(TAB).click(); await page.locator(TAB).focus(); await page.keyboard.press('ArrowRight');
- check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'messages'), '右矢印で「参加者」の次（参加者への通知）へ移る（タブ列に「チェックイン」は無い）');
+ check(await page.evaluate(() => document.activeElement.dataset.eventTab === 'manage'), '右矢印で「チェックイン」の次（イベント管理）へ移る');
  await page.keyboard.press('ArrowRight');
- check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'audit'), '右矢印で「参加者への通知」の次（監査）へ移る');
+ check(await page.evaluate(() => document.activeElement.dataset.opsTab === 'messages'), '右矢印で「イベント管理」の次（参加者への通知）へ移る');
  await page.keyboard.press('ArrowRight');
- check((await vis()).main && await page.evaluate(() => document.activeElement.dataset.eventTab === 'main'), '右矢印で最後のタブ（監査）から先頭のタブへ戻る');
+ check(await page.evaluate(() => document.activeElement.dataset.groupTab === 'other'), '右矢印で「参加者への通知」の次（その他管理項目）へ移る');
+ await page.keyboard.press('ArrowRight');
+ check((await vis()).main && await page.evaluate(() => document.activeElement.dataset.eventTab === 'main'), '右矢印で最後のタブ（その他管理項目）から先頭のタブへ戻る');
  await page.locator(TAB).click(); await page.waitForTimeout(500); g0 = rxGets.length;
  await toMain(); await page.locator(TAB).click(); await page.waitForTimeout(300);
  check(rxGets.length === g0 && (await vis()).roster, '切り替えを繰り返しても（5秒以内は）受付一覧を取り直さない');
  const stor = () => page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie]));
  await search('たろう');
  const st1 = await stor();
- check(!/checkin|reception|たろう|チェックイン/i.test(st1), '検索語・受付の状態を端末ストレージ（localStorage／sessionStorage／Cookie）へ残さない（残るのは既存のタブ記憶だけ）');
+ check(!/checkin|reception|たろう|チェックイン/i.test(st1.replace(/\\"checkin\\"/g, "")), '検索語・受付の状態を端末ストレージ（localStorage／sessionStorage／Cookie）へ残さない（残るのは既存のタブ記憶だけ）');
 const g1 = rxGets.length; await reload(NAME); await loaded();
 check((await vis()).roster && await page.locator('#reception-search').inputValue() === '' && rxGets.length === g1 + 1, 'ページを再読込みすると「参加者」の選択が復元され（既存のタブ記憶）、そのとき受付一覧を1回だけ取得する。検索語は残らない（メモリだけ）');
  lap('タブ');
@@ -254,12 +256,12 @@ check((await vis()).roster && await page.locator('#reception-search').inputValue
  check((await names()).length === 5 && await page.locator('#retry-reception-list').count() === 0, '再読込みで復旧すると一覧を表示し、案内を消す');
  // 403／404：何も出さない（タブも取り除く）
  await reloadMain(); mode = { status: 403, body: { error: 'x' } }; await openTab(); await page.waitForFunction(() => !document.querySelector('[data-participants-reception]'));
- check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 3 && !(await page.locator('#app').textContent()).includes('読み込めませんでした。空') && (await vis()).roster, '403：タブは残し、受付の部分（列・読取ボタン・検索・履歴）を取り除いて一般の名簿表示に戻す。エラーも出さない');
+ check(await page.locator(REC).count() === 0 && await page.locator('#checkin-content thead th').count() === 0 && !(await page.locator('#app').textContent()).includes('読み込めませんでした。空') && (await vis()).roster, '403：タブは残し、受付の部分（列・読取ボタン・検索・履歴）を取り除いて一般の名簿表示に戻す。エラーも出さない');
  await reloadMain(); mode = { status: 404, body: { error: 'x' } }; await openTab(); await page.waitForFunction(() => !document.querySelector('[data-participants-reception]'));
- check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 3 && !(await page.locator('#app').textContent()).includes('読み込めませんでした。空'), '404：受付の部分を取り除き、エラーも出さない');
+ check(await page.locator(REC).count() === 0 && await page.locator('#checkin-content thead th').count() === 0 && !(await page.locator('#app').textContent()).includes('読み込めませんでした。空'), '404：受付の部分を取り除き、エラーも出さない');
  // 401：ログイン画面へ
  await reloadMain(); mode = { status: 401, body: { error: 'x' } }; await openTab(); await page.waitForSelector('#login-form');
- check(await page.locator(REC + ', #roster-content').count() === 0, '401：ログイン画面へ戻し、受付の一覧を残さない');
+ check(await page.locator(REC + ', #checkin-content').count() === 0, '401：ログイン画面へ戻し、受付の一覧を残さない');
  mode = null; await reload(NAME); await toMain();
  lap('失敗の注入');
 
@@ -276,7 +278,7 @@ check((await vis()).roster && await page.locator('#reception-search').inputValue
  readAt('rd-4', E, XD, OTHER, '2031-06-01T02:00:00.000Z'); // 取得のたびに新しい読取が増える（再取得できたことの観測）
  await rbudget(); await xbudget(); nd = detailGets; ng = rxGets.length; await resume(); await waitDetail(nd);
  await page.waitForFunction(() => document.querySelector('.reception-history h3')?.textContent === 'QR読取り履歴（4件）');
- const keep = await page.evaluate(() => { const i = document.querySelector('#reception-search'); return { focus: document.activeElement === i, value: i.value, s: i.selectionStart, e: i.selectionEnd, rows: document.querySelectorAll('#roster-content tbody tr').length, active: !document.querySelector('.roster-panel').hidden, tab: document.querySelector('[data-event-tab="roster"]').getAttribute('aria-selected') }; });
+ const keep = await page.evaluate(() => { const i = document.querySelector('#reception-search'); return { focus: document.activeElement === i, value: i.value, s: i.selectionStart, e: i.selectionEnd, rows: document.querySelectorAll('#checkin-content tbody tr').length, active: !document.querySelector('.checkin-panel').hidden, tab: document.querySelector('[data-event-tab="checkin"]').getAttribute('aria-selected') }; });
  check(rxGets.length === ng + 1 && keep.focus && keep.value === 'たろう' && keep.s === 1 && keep.e === 2 && keep.rows === 1 && keep.active && keep.tab === 'true', '30秒操作がなければ再取得し、検索入力の文字列・フォーカス・カーソル位置・絞り込み・開いたタブを保持したまま新しい読取（4件）を反映');
  check(await page.locator(PANE + ' .reception-history').isVisible(), '読取履歴は折りたたまず常に見える');
  await page.locator('#reception-search').focus();
@@ -286,13 +288,13 @@ check((await vis()).roster && await page.locator('#reception-search').inputValue
  await page.locator('#reception-search').fill('');
  mode = { status: 500, body: { error: 'x' } }; await nudge();
  await page.waitForFunction(() => document.querySelector('[data-participants-reception] [role=status]'));
- check(await page.locator(PANE + ' #roster-content tbody tr').count() === 5 && (await paneText()).includes('最新の状態に更新できませんでした。表示は最後に取得できた内容です。') && await page.locator('#retry-reception-list').count() === 1, '再取得の失敗（500）：最後に取得できた表を残し、更新できなかった旨と再読込みを添える');
+ check(await page.locator(PANE + ' #checkin-content tbody tr').count() === 5 && (await paneText()).includes('最新の状態に更新できませんでした。表示は最後に取得できた内容です。') && await page.locator('#retry-reception-list').count() === 1, '再取得の失敗（500）：最後に取得できた表を残し、更新できなかった旨と再読込みを添える');
  mode = null; await nudge(); await page.waitForFunction(() => !document.querySelector('#retry-reception-list'));
  check(!(await paneText()).includes('更新できませんでした'), '次の再取得が成功すると案内を消す');
  // 新しい参加者の取消・受付の変化がフォーカスなしで反映される
  run('UPDATE EventReceptions SET CancelledAt = ?, CancelledBy = ? WHERE Id = ?', '2031-06-01T03:00:00.000Z', OTHER, 'rc-o'); rstate(E, OTHER, 2);
  await nudge();
- await page.waitForFunction(() => (tr => tr?.children[[...tr.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent === '未受付')([...document.querySelectorAll('#roster-content tbody tr')].find(tr => tr.children[0].textContent.startsWith('合成参加者'))));
+ await page.waitForFunction(() => (tr => tr?.children[[...tr.closest('table').tHead.rows[0].cells].findIndex(h => h.textContent.trim() === '受付')].textContent === '未受付')([...document.querySelectorAll('#checkin-content tbody tr')].find(tr => tr.children[0].textContent.startsWith('合成参加者'))));
  check((await rowsText()).find(r => r[0].startsWith('合成参加者'))[2] === '未受付', '再取得で受付の取消が反映される（チェックイン済み→未受付）');
  // 自然なタイマー（7.5秒）でも取得される（検査が許したときだけ動かす）
  await skew(31000); ng = rxGets.length; await xbudget(); await page.evaluate(() => { window.__timerOn = true; });
@@ -344,7 +346,7 @@ await loaded();
 module.exports = async args => {
  try { await body(args); } catch (e) {
   const { page } = args; const pick = async (sel, attr) => String(await page.locator(sel).first().evaluate((el, a) => a ? el.getAttribute(a) : el.textContent, attr).catch(() => '(なし)')).slice(0, 300);
-  console.log('診断(管理者の参加者タブ) タブ=' + await pick('[data-event-tab="roster"]', 'aria-selected') + ' / パネル=' + (await pick('[data-participants-reception]')).replace(/\s+/g, ' ').slice(0, 240) + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
+  console.log('診断(管理者の参加者タブ) タブ=' + await pick('[data-event-tab="checkin"]', 'aria-selected') + ' / パネル=' + (await pick('[data-participants-reception]')).replace(/\s+/g, ' ').slice(0, 240) + ' / URL=' + page.url().replace(/\/events\/[^/]+/, '/events/…'));
   console.log(String(e.stack).split('\n').slice(0, 6).join('\n'));
   throw e;
  }

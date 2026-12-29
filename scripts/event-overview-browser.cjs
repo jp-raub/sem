@@ -10,7 +10,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // 編集入口はイベント概要（hero。固定mockの最終DOMと同じ）。どのタブから押しても「イベント」タブの編集モードになる。
  await page.goto(base+'/#/events/managed');await page.waitForSelector('#edit-event');
  check(await page.locator('#edit-event').count()===1&&await page.locator('.hero>#edit-event').count()===1,'編集入口は概要（hero）に1つだけ');
- const tabs=await page.locator('.event-tabs [role=tab]').evaluateAll(l=>l.map(b=>b.dataset.eventTab?'[data-event-tab="'+b.dataset.eventTab+'"]':'[data-ops-tab="'+b.dataset.opsTab+'"]'));
+ const tabs=await page.locator('.event-tabs [role=tab]').evaluateAll(l=>l.map(b=>b.dataset.eventTab?'[data-event-tab="'+b.dataset.eventTab+'"]':b.dataset.groupTab?'[data-group-tab="'+b.dataset.groupTab+'"]':'[data-ops-tab="'+b.dataset.opsTab+'"]'));
  check(tabs.includes('[data-event-tab="roster"]')&&tabs.some(s=>s.startsWith('[data-ops-tab')),'名簿と管理者用のタブがある');
  for(const tab of tabs){await page.locator(tab).click();check(await page.locator('#edit-event').isVisible(),'編集入口はどのタブでも見える '+tab);await page.locator('#edit-event').click();await page.waitForSelector('#overview');await page.waitForSelector('#timetable-section',{state:'visible'});
   check(await page.locator('[data-event-tab="main"]').getAttribute('aria-selected')==='true'&&await page.locator('.event-tabs [role=tab][aria-selected="true"]').count()===1&&await page.locator('.operations-pane:visible,.roster-panel:visible').count()===0&&await page.locator('#edit-event').count()===0&&await page.locator('#overview').evaluate(e=>document.activeElement===e),'どのタブからでも「イベント」タブの編集モードになり、入口は重複しない '+tab);

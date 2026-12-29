@@ -81,7 +81,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 画面操作 ----
  const open = async (E, title = NAME) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const reopen = async (E, title = NAME) => { await page.goto('about:blank'); await open(E, title); };
- const tabs = () => page.evaluate(() => [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => (b.dataset.eventTab ? 'event:' + b.dataset.eventTab : 'ops:' + b.dataset.opsTab) + ':' + b.getAttribute('aria-selected') + ':' + b.tabIndex));
+ const tabs = () => page.evaluate(() => [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => (b.dataset.eventTab ? 'event:' + b.dataset.eventTab : b.dataset.groupTab ? 'group:' + b.dataset.groupTab : 'ops:' + b.dataset.opsTab) + ':' + b.getAttribute('aria-selected') + ':' + b.tabIndex));
  const shown = () => page.evaluate(() => [...document.querySelectorAll('[role=tabpanel]')].filter(p => !p.hidden).map(p => p.dataset.opsPane || document.getElementById(p.getAttribute('aria-labelledby'))?.dataset.eventTab || p.id));
  const paneText = () => page.locator(PANE).evaluate(p => p.innerText.replace(/\s+/g, ' ').trim());
  const waitProgress = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .participant-progress,[data-ops-pane="progress"] .live-record-bar'));
@@ -108,21 +108,21 @@ async function body({ page, context, reference, base, check, database, errors, r
  await open(E); await waitProgress();
  check(progressGets.length >= 1 && progressGets.every(g => g.search === '' && g.path === '/api/ui/events/' + E + '/progress'), '開催日の詳細を開くと進行のGETを（クエリなしで）呼ぶ');
  const t1 = await tabs();
- check(t1.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1', '参加者は「概要」「参加者」の後ろに data-ops-tab="progress" だけを足す（チェックイン・通知のタブは出さない）: ' + t1.join(','));
+ check(t1.join(',') === 'ops:progress:false:-1,event:main:true:0,event:roster:false:-1,event:checkin:false:-1', '参加者のタブ列は「進行状況」「タイムテーブル」「参加者情報」「チェックイン」の順（管理・通知のタブは出さない）: ' + t1.join(','));
  const meta = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="progress"]'), p = document.querySelector('[data-ops-pane="progress"]'); return { text: t.textContent, role: t.getAttribute('role'), controls: document.getElementById(t.getAttribute('aria-controls')) === p, labelled: p.getAttribute('aria-labelledby') === t.id, hidden: p.hidden, role2: p.getAttribute('role'), cls: p.className, before: p.previousElementSibling?.className || '' }; });
- check(meta.text === '当日進行' && meta.role === 'tab' && meta.controls && meta.labelled && meta.hidden && meta.role2 === 'tabpanel' && meta.cls === 'panel operations-pane', '「当日進行」タブとパネル（role・aria-controls・aria-labelledby・初期は非表示）');
+ check(meta.text === '進行状況' && meta.role === 'tab' && meta.controls && meta.labelled && meta.hidden && meta.role2 === 'tabpanel' && meta.cls === 'panel operations-pane', '「当日進行」タブとパネル（role・aria-controls・aria-labelledby・初期は非表示）');
  check((await shown()).join(',') === 'main', '初期表示は元のタブだけ');
  await page.locator(TAB).click();
- check((await tabs()).join(',') === 'event:main:false:-1,event:roster:false:-1,ops:progress:true:0' && (await shown()).join(',') === 'progress', 'タブを選ぶと他のタブ・パネルと排他になる');
+ check((await tabs()).join(',') === 'ops:progress:true:0,event:main:false:-1,event:roster:false:-1,event:checkin:false:-1' && (await shown()).join(',') === 'progress', 'タブを選ぶと他のタブ・パネルと排他になる');
  await page.locator('[data-event-tab="roster"]').click();
- check((await tabs()).join(',') === 'event:main:false:-1,event:roster:true:0,ops:progress:false:-1' && (await shown()).join(',') === 'roster', '元のタブへ戻ると進行パネルを隠す');
+ check((await tabs()).join(',') === 'ops:progress:false:-1,event:main:false:-1,event:roster:true:0,event:checkin:false:-1' && (await shown()).join(',') === 'roster', '元のタブへ戻ると進行パネルを隠す');
  // 矢印キー・Home／End
  await page.locator('[data-event-tab="main"]').click(); await page.locator('[data-event-tab="main"]').focus();
  const focusKey = () => page.evaluate(() => document.activeElement?.dataset.eventTab || ('ops:' + document.activeElement?.dataset.opsTab));
  const keys = [];
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home', 'ArrowLeft']) { await page.keyboard.press(k); keys.push(await focusKey()); }
- check(keys.join(',') === 'roster,ops:progress,main,ops:progress,ops:progress,main,ops:progress', '矢印キー・Home／End が元のタブと当日進行を巡回する: ' + keys.join(','));
- check((await shown()).join(',') === 'progress' && (await tabs()).filter(x => x.includes(':true:')).length === 1, 'キー操作の後も選択は1つだけ');
+ check(keys.join(',') === 'roster,checkin,ops:progress,checkin,checkin,ops:progress,checkin', '矢印キー・Home／End が元のタブと当日進行を巡回する: ' + keys.join(','));
+ check((await shown()).join(',') === 'checkin' && (await tabs()).filter(x => x.includes(':true:')).length === 1, 'キー操作の後も選択は1つだけ');
  const stored = await page.evaluate(() => JSON.stringify({ l: Object.entries(localStorage), s: Object.entries(sessionStorage).map(([k, v]) => k === 'sem-event-tabs-v1' ? [k, Object.keys(JSON.parse(v)).filter(x => !x.endsWith(':ops'))] : [k, v]) }));
  check(!/ops:|progress|当日進行/.test(stored), '選択・応答はメモリだけ（端末ストレージへ書かない。T53で運営タブの選択のキーだけは sessionStorage に記憶する）');
  lap('タブ');
@@ -171,11 +171,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.waitForFunction(() => document.querySelector('[data-participants-reception]') && document.querySelector('[data-ops-tab="messages"]'));
  await page.waitForSelector(TAB);
  const t2 = await tabs();
- check(t2.join(',') === 'event:main:true:0,event:roster:false:-1,ops:progress:false:-1,ops:progress-admin:false:-1,ops:messages:false:-1,ops:audit:false:-1', '管理者のタブ列は「概要」「参加者」「当日進行」「当日進行（管理）」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t2.join(','));
+ check(t2.join(',') === 'ops:progress:false:-1,event:main:true:0,event:roster:false:-1,event:checkin:false:-1,ops:progress-admin:false:-1,event:manage:false:-1,ops:messages:false:-1,group:other:false:-1', '管理者のタブ列は「進行状況」「タイムテーブル」「参加者情報」「チェックイン」「進行管理」「イベント管理」「参加者への通知」「その他管理項目」の順: ' + t2.join(','));
  const keys2 = [];
  await page.locator('[data-event-tab="main"]').focus();
  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { await page.keyboard.press(k); keys2.push(await focusKey()); }
- check(keys2.join(',') === 'roster,ops:progress,ops:progress-admin,ops:messages,ops:progress-admin,ops:audit,main', '管理者の矢印キー・Home／End が6つのタブを巡回する: ' + keys2.join(','));
+ check(keys2.join(',') === 'roster,checkin,ops:progress-admin,manage,ops:progress-admin,ops:undefined,ops:progress', '管理者の矢印キー・Home／End が8つのタブ（最後は「その他管理項目」）を巡回する: ' + keys2.join(','));
  await page.locator('[data-event-tab="roster"]').click();
  check((await shown()).join(',') === 'roster', '「参加者」（受付の部分を含む）を選ぶと当日進行は隠れる');
  await page.locator(TAB).click();
@@ -196,7 +196,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 4 開催日でないとき：eventDay:false はタブなし／クライアント日付±1日の外は呼ばない ----
  progressGets.length = 0;
  await reopen(E_TOMORROW, NAME + 'T'); await page.waitForTimeout(600);
- check(progressGets.length >= 1 && await page.locator(TAB).count() === 0 && (await tabs()).join(',') === 'event:main:true:0,event:roster:false:-1', '明日のイベント：GETは呼ぶが eventDay:false ならタブを出さない');
+ check(progressGets.length >= 1 && await page.locator(TAB).count() === 0 && (await tabs()).join(',') === 'event:main:true:0,event:roster:false:-1,event:checkin:false:-1', '明日のイベント：GETは呼ぶが eventDay:false ならタブを出さない');
  progressGets.length = 0;
  await reopen(E_OLD, NAME + 'O'); await reopen(E_FUTURE, NAME + 'F'); await page.waitForTimeout(600);
  check(progressGets.length === 0 && await page.locator(TAB).count() === 0, '開催日がクライアント日付の±1日の外（3日前・遠い未来）なら進行のGETを呼ばずタブも出さない');
@@ -363,7 +363,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // 403／404：何も出さずタブごと取り除く
  for (const status of [403, 404]) {
   mode = { status, body: { error: 'x' } }; await reopen(E); await page.waitForTimeout(500);
-  check(await page.locator(TAB).count() === 0 && await page.locator(PANE).count() === 0 && (await tabs()).join(',') === 'event:main:true:0,event:roster:false:-1', status + ' は何も出さない（タブ・パネルなし）');
+  check(await page.locator(TAB).count() === 0 && await page.locator(PANE).count() === 0 && (await tabs()).join(',') === 'event:main:true:0,event:roster:false:-1,event:checkin:false:-1', status + ' は何も出さない（タブ・パネルなし）');
  }
  mode = null;
  lap('最初の失敗');
