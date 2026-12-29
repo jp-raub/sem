@@ -104,7 +104,7 @@ static class WaitlistChecks
         Dictionary<string, object?> Ov(int? capacity) => new()
         {
             ["expectedVersion"] = ed.Json().GetProperty("version").GetInt64(), ["expectedThemeVersion"] = ed.Json().GetProperty("themeVersion").GetInt64(), ["title"] = "概要", ["scheduledDate"] = ed.Json().GetProperty("scheduledDate").GetString(), ["opensAt"] = null,
-            ["location"] = "会場", ["locationUrl"] = "", ["icon"] = "🎸", ["capacity"] = capacity, ["descriptionFormat"] = "text", ["description"] = "d", ["announcementMessage"] = "", ["themeId"] = null, ["mode"] = null
+            ["location"] = "会場", ["locationUrl"] = "", ["icon"] = "🎸", ["capacity"] = capacity, ["descriptionFormat"] = "text", ["description"] = "d", ["announcementMessage"] = "", ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = false
         };
         var dec = await adm.Post($"/api/ui/events/{EV}/overview", Ov(2));
         Check(dec.Code == 400 && Code(dec) == "capacityWaitlist", "待ちがいる間は上限を減らせない（400 capacityWaitlist）");
