@@ -10,6 +10,10 @@ public sealed class UserThemePreference
     public int? Mode { get; set; }
     /// <summary>画面デザイン（null=継承、0=A やわらか、1=B クリーン、2=C トーナル、3=D 角なし）。</summary>
     public int? Style { get; set; }
+    /// <summary>利用者が書いたCSSの上書き（最大16384文字。保存前にサーバーが危険な記法を拒否済み。null=なし）。</summary>
+    public string? CustomCss { get; set; }
+    /// <summary>CSSの上書きを適用するか。無効にしても本文は残す（直して再び有効にできる）。</summary>
+    public bool CustomCssEnabled { get; set; }
     public long RowVersion { get; set; }
 }
 
@@ -32,5 +36,9 @@ public sealed class SiteThemePreference
     public int? Mode { get; set; }
     /// <summary>サイト既定の画面デザイン（null=やわらか、0=A やわらか、1=B クリーン、2=C トーナル、3=D 角なし）。</summary>
     public int? Style { get; set; }
+    /// <summary>利用者が書いたCSSの上書き（最大16384文字。保存前にサーバーが危険な記法を拒否済み。null=なし）。</summary>
+    public string? CustomCss { get; set; }
+    /// <summary>CSSの上書きを適用するか。無効にしても本文は残す（直して再び有効にできる）。</summary>
+    public bool CustomCssEnabled { get; set; }
     public long RowVersion { get; set; }
 }

@@ -1580,9 +1580,11 @@ for source in (th_code, th_endpoint_code):
     assert 'ILogger' not in source and 'LogInformation' not in source and 'LogWarning' not in source and 'LogError' not in source and 'Console.' not in source  # ログへ入力値を書かない
     assert 'HttpClient' not in source and 'IHttpClientFactory' not in source and 'FromSql' not in source and 'SqlQuery' not in source and 'ExecuteSql' not in source  # 外部通信・生SQLを持たない
     assert 'DateTime.Now' not in source and 'DateTime.UtcNow' not in source and 'DateTimeOffset.Now' not in source and 'DateTimeOffset.UtcNow' not in source  # 時刻はTimeProviderだけ
+css_service=(web/'Runtime/CustomCssService.cs').read_text()
+assert all(f'p.{c}' not in css_service.replace('p.CustomCss','') for c in ('ThemeId','Mode','Style')) and 'SetProperty(p => p.CustomCss' in css_service and css_service.count('new Audit {')==1  # 配色の列は書かない・監査はサイトの変更の1箇所だけ
 assert 'clock.GetUtcNow()' in th_code and 'TimeProvider clock' in th_code and 'migrationBuilder' not in th_service+th_endpoints  # TimeProviderのみ・migrationなし
 for source_file in web.rglob('*.cs'):
-    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name=='ThemeEditService.cs': continue
+    if any(part in ('bin','obj') for part in source_file.parts) or source_file.name in ('ThemeEditService.cs','CustomCssService.cs'): continue  # サイトの層の書込みは ThemeEditService（配色）と CustomCssService（CSS。上で列を限定）だけ
     text=source_file.read_text()
     assert not __import__('re').search(r'(ThemeCatalogEntries|SiteThemePreferences)\s*\.\s*(Add|AddAsync|Update|Remove|ExecuteUpdate|ExecuteDelete)|(ThemeCatalogEntries|SiteThemePreferences)\s*\.\s*Where\([^;]*(ExecuteUpdate|ExecuteDelete)|new\s+(ThemeCatalogEntry|SiteThemePreference)\b',text), source_file  # カタログとサイト既定を書く経路はテーマサービスだけ
     assert 'ThemeEditService' not in text or source_file.name in ('EventCreationEndpoints.cs','ThemeEditEndpoints.cs'), source_file  # サービスの利用箇所は登録とエンドポイントだけ
