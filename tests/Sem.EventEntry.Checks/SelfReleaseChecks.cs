@@ -24,8 +24,10 @@ static class SelfReleaseChecks
     static Task<string> EventRows(Harness h) => h.Db(async d => JsonSerializer.Serialize(await d.SessionEvents.AsNoTracking().OrderBy(x => x.Id)
         .Select(x => new { x.Id, x.Title, x.Description, x.Capacity, x.OpensAt, x.ScheduledDate, x.PhaseKind, x.RowVersion, x.SelfReleaseAllowed }).ToListAsync()));
 
-    static Task<Resp> Mine(Client c, string e, string[] slots, bool spectator = false, string? op = null, string? phase = null) =>
-        c.Post(SPath(e), new Dictionary<string, object?> { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["phaseId"] = phase ?? e + ":cu", ["slotIds"] = slots, ["spectator"] = spectator });
+    static Task<Resp> Mine(Client c, string e, string[] slots, bool spectator = false, string? op = null, string? phase = null, string reason = "合成の理由です") =>
+        c.Post(SPath(e), new Dictionary<string, object?> { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["phaseId"] = phase ?? e + ":cu", ["slotIds"] = slots, ["spectator"] = spectator, ["reason"] = reason });
+
+    static string Keys2(JsonElement e) => string.Join(",", e.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
 
     static Task<Resp> SRaw(Client c, string e, string json) => c.Send(HttpMethod.Post, SPath(e), json);
 
@@ -74,7 +76,7 @@ static class SelfReleaseChecks
         // ---- 境界・入力検査（400） ----
         var op = Op();
         string Body(string? opJson = null, string phase = "\"" + E + ":cu\"", string slots = "[]", string spectator = "true", string extra = "") =>
-            $"{{\"operationId\":{opJson ?? "\"" + op + "\""},\"phaseId\":{phase},\"slotIds\":{slots},\"spectator\":{spectator}{extra}}}";
+            $"{{\"operationId\":{opJson ?? "\"" + op + "\""},\"phaseId\":{phase},\"slotIds\":{slots},\"spectator\":{spectator},\"reason\":\"理由です\"{extra}}}";
         Check((await a.Send(HttpMethod.Post, SPath(E) + "?x=1", Body())).Code == 400, "クエリ文字列は400");
         Check((await a.Send(HttpMethod.Post, SPath(E), "{}", origin: "https://evil.example")).Code == 403, "Origin不一致は403");
         Check((await a.Send(HttpMethod.Post, SPath(E), "{}", contentType: "text/plain")).Code == 415, "application/json以外は415");
@@ -167,124 +169,112 @@ static class SelfReleaseChecks
         Check(auditView.Code == 200 && auditView.Body.Contains("本人による取り消しの設定変更") && auditView.Body.Contains("許可しない → 許可する"), "監査ログの閲覧で日本語の操作名と変更前→後が見える");
         await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
 
-        // ---- 成功：本人の枠だけを取り消す ----
-        await Assign(h, S("s2", "dr"), ua, cu); await Assign(h, S("s1", "vo"), ub, cu);
+        // ---- 申請：登録は変えず、担当管理者へ通知する ----
+        await Allow(h, E, true); await ResetAll(h);
+        await Assign(h, S("s1", "gt"), ua, cu); await Assign(h, S("s2", "dr"), ua, cu); await Assign(h, S("s1", "vo"), ub, cu);
         var before = await Own(h, S("s1", "gt"));
         var op1 = Op();
         var ok = await Mine(a, E, [S("s1", "gt")], op: op1);
-        Check(ok.Code == 200 && NoStore(ok) && Keys(ok) == "operationId,released,removed,results" && ok.Json().GetProperty("operationId").GetString() == op1 && ok.Json().GetProperty("released").GetInt32() == 1 && ok.Json().GetProperty("removed").GetInt32() == 0 && Results(ok).SequenceEqual(["slot:released"]),
-            "本人の枠の取り消しが200（operationId・results・released・removed だけ）");
-        Check(!ok.Body.Contains(ua.Id) && !ok.Body.Contains("アルファ") && !ok.Body.Contains("example.invalid"), "応答に利用者ID・名前・メールを含めない");
-        var after = await Own(h, S("s1", "gt"));
-        Check(before.User == ua.Id && after.User is null && after.Phase is null && after.Version == before.Version + 1, "枠が空き（AssignedUserId・PhaseId が空）になり、行版が1進む");
-        Check((await Own(h, S("s2", "dr"))).User == ua.Id && (await Own(h, S("s1", "vo"))).User == ub.Id, "指定していない自分の枠・他人の枠は変わらない");
-        var ops = await h.Db(async d => await d.RegistrationOperations.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
-        Check(ops.Count == 1 && ops[0].Id.StartsWith("slf:") && ops[0].Id.EndsWith("/0") && ops[0].Id.Length == 4 + 32 + 2 && ops[0].Kind == "Release" && ops[0].ActorId == ua.Id && ops[0].SubjectId == ua.Id && ops[0].EventId == E && ops[0].PhaseId == cu && ops[0].Reason == EventEntryService.SelfReleaseReason && ops[0].RequestHash.Length == 32,
-            "操作記録は Kind=Release・slf:・操作者＝対象者＝本人・固定の理由・内容のハッシュ");
-        var audits = await h.Db(async d => await d.Audits.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
-        Check(audits.Count == 1 && audits[0].Action == EventReleaseService.ReleasedAction && audits[0].ActorId == ua.Id && audits[0].EntityId == E + ":s1" && audits[0].Id.StartsWith("slf:") && audits[0].Detail == "本人による枠の取り消し：理由＝本人の操作",
-            "監査は管理者の解除と同じ Action で、操作者＝本人・Detail は本人による取り消しと分かる固定語");
-        Check(!JsonSerializer.Serialize(audits).Contains("アルファ") && !JsonSerializer.Serialize(audits).Contains(ub.Id) && !JsonSerializer.Serialize(ops).Contains("アルファ"), "監査・操作記録に名前・他人のIDを残さない");
-        Check(await h.Db(async d => await d.BusinessNotifications.CountAsync()) == 0, "本人の操作なので解除メール・通知は積まない");
+        var req1 = ok.Code == 200 ? ok.Json().GetProperty("requests").EnumerateArray().Single() : default;
+        Check(ok.Code == 200 && NoStore(ok) && Keys(ok) == "operationId,requests" && ok.Json().GetProperty("operationId").GetString() == op1 && req1.GetProperty("status").GetString() == "Pending" && req1.GetProperty("target").GetString() == S("s1", "gt") && Keys2(req1) == "createdAt,id,status,target",
+            "申請が200（operationId・requests だけ。理由・名前を返さない）");
+        Check(!ok.Body.Contains(ua.Id) && !ok.Body.Contains("アルファ") && !ok.Body.Contains("合成の理由"), "応答に利用者ID・名前・理由を含めない");
+        Check((await Own(h, S("s1", "gt"))).User == ua.Id && (await Own(h, S("s1", "gt"))).Version == before.Version && await h.Db(async d => await d.RegistrationOperations.CountAsync()) == 0 && await h.Db(async d => await d.Audits.CountAsync(x => x.Action == EventReleaseService.ReleasedAction)) == 0,
+            "申請しただけでは登録は変わらない（枠・操作記録・解除の監査なし）");
+        var reqRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync());
+        Check(reqRow.Id == req1.GetProperty("id").GetString() && reqRow.UserId == ua.Id && reqRow.EventId == E && reqRow.Target == S("s1", "gt") && reqRow.Status == "Pending" && reqRow.Reason == "合成の理由です" && reqRow.DecidedAt is null, "申請の行（本人・イベント・対象・理由・Pending）");
         var inbox = await h.Db(async d => await d.Messages.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
-        Check(inbox.Count == 1 && inbox[0].UserId == mgr.Id && inbox[0].Title == "参加者が登録を取り消しました" && inbox[0].Body.Contains("アルファ") && inbox[0].Body.Contains("合成の登録 " + E) && inbox[0].Body.Contains("演奏パート1件"),
-            "担当管理者の受信箱へだけ即時通知（取り消した本人・他のイベントの管理者には届かない）");
-        Check(await h.Db(async d => await d.AdminNotificationDeliveries.CountAsync()) == 0, "端末を登録していない担当管理者には Push の配信行を作らない（メールは既定で受け取らない）");
-        Check((await h.Db(async d => await d.EventParticipantStates.AsNoTracking().SingleAsync(x => x.EventId == E && x.UserId == ua.Id))).RowVersion >= 1, "参加状態の行版を進める");
-        var det = await a.Get($"/api/ui/events/{E}");
-        var slotView = det.Json().GetProperty("slots").EnumerateArray().Single(x => x.GetProperty("id").GetString() == S("s1", "gt"));
-        Check(det.Json().GetProperty("selfState").GetString() == "performer" && slotView.GetProperty("displayName").ValueKind == JsonValueKind.Null, "詳細では枠が空きに戻り、他の枠が残る本人は演奏者のまま");
-
-        // ---- 冪等 ----
+        Check(inbox.Count == 1 && inbox[0].UserId == mgr.Id && inbox[0].Title == "登録の取り消しの申請が届きました" && inbox[0].Body.Contains("アルファ") && !inbox[0].Body.Contains("合成の理由"), "担当管理者の受信箱へだけ通知（理由は通知に書かない）");
+        // 冪等・重複
         var afterOk = await State(h);
         var replay = await Mine(a, E, [S("s1", "gt")], op: op1);
-        Check(replay.Code == 200 && Results(replay).SequenceEqual(["slot:released"]) && replay.Json().GetProperty("released").GetInt32() == 1 && afterOk == await State(h), "同じ操作番号・同じ内容の再送は保存済みの結果（released）を返し、何も書かない");
-        await Allow(h, E, false);
-        var replayOff = await Mine(a, E, [S("s1", "gt")], op: op1);
-        var newOff = await Mine(a, E, [S("s2", "dr")]);
-        Check(replayOff.Code == 200 && Results(replayOff).SequenceEqual(["slot:released"]) && newOff.Code == 409 && Code(newOff) == "selfReleaseDisabled" && afterOk == await State(h) && (await Own(h, S("s2", "dr"))).User == ua.Id,
-            "許可を外した後も、成功済みの同じ操作番号の再送は保存済みの結果を返し、新しい取り消しは selfReleaseDisabled");
-        await Allow(h, E, true);
-        var reuse = await Mine(a, E, [S("s2", "dr")], op: op1);
-        Check(reuse.Code == 409 && Code(reuse) == "operationId" && NoStore(reuse) && afterOk == await State(h) && (await Own(h, S("s2", "dr"))).User == ua.Id, "別内容の同じ操作番号は409 operationId で何も書かない");
-        var reuseOther = await Mine(b, E, [S("s1", "vo")], op: op1);
-        Check(reuseOther.Code == 200 && Results(reuseOther).SequenceEqual(["slot:released"]) && (await Own(h, S("s1", "vo"))).User is null, "他の本人の同じ操作番号は別の操作（ブラボーが自分の枠を取り消す）");
-        var afterOk2 = await State(h);
-        var again = await Mine(a, E, [S("s1", "gt")]);
-        var afterAgain = await State(h);
-        Check(again.Code == 200 && Results(again).SequenceEqual(["slot:already"]) && again.Json().GetProperty("released").GetInt32() == 0 && (await h.Db(async d => await d.RegistrationOperations.CountAsync())) == 2 && afterAgain == afterOk2,
-            "既に空いた枠は新しい操作番号でも already で、何も記録しない");
+        Check(replay.Code == 200 && replay.Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString() == reqRow.Id && afterOk == await State(h) && await h.Db(async d => await d.SelfReleaseRequests.CountAsync()) == 1, "同じ操作番号の再送は保存済みの申請を返す（増えない）");
+        var dup = await Mine(a, E, [S("s1", "gt")]);
+        Check(dup.Code == 409 && Code(dup) == "requestPending" && NoStore(dup) && afterOk == await State(h), "同じ対象の確認待ちがあれば、別の操作番号でも409 requestPending");
+        // 一覧
+        var listMgr = await mg.Post($"/api/ui/events/{E}/my-release-requests/list", new Dictionary<string, object?>());
+        var listA = await a.Post($"/api/ui/events/{E}/my-release-requests/list", new Dictionary<string, object?>());
+        var listB = await b.Post($"/api/ui/events/{E}/my-release-requests/list", new Dictionary<string, object?>());
+        var lm = listMgr.Json().GetProperty("requests").EnumerateArray().ToArray();
+        Check(listMgr.Code == 200 && NoStore(listMgr) && lm.Length == 1 && lm[0].GetProperty("reason").GetString() == "合成の理由です" && lm[0].GetProperty("displayName").GetString() == "合成 アルファ" && lm[0].GetProperty("songTitle").GetString() == "合成の曲1" && lm[0].GetProperty("partName").GetString() == "ギター", "担当管理者の一覧には、理由・表示名・曲名・パート名つきで確認待ちが並ぶ");
+        Check(listA.Code == 200 && listA.Json().GetProperty("requests").GetArrayLength() == 1 && !listA.Body.Contains("reason") && !listA.Body.Contains("displayName") && listB.Json().GetProperty("requests").GetArrayLength() == 0, "本人の一覧は自分の分だけ（理由・名前なし）。他の参加者の申請は見えない");
+        // 取り下げ
+        var cancelOther = await b.Post($"/api/ui/events/{E}/my-release-requests/{reqRow.Id}/cancel", new Dictionary<string, object?>());
+        Check(cancelOther.Code == 409 && Code(cancelOther) == "notPending" && (await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync())).Status == "Pending", "他人の申請は取り下げられない（409 notPending）");
+        var cancelOk = await a.Post($"/api/ui/events/{E}/my-release-requests/{reqRow.Id}/cancel", new Dictionary<string, object?>());
+        var cancelled = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync());
+        Check(cancelOk.Code == 200 && cancelled.Status == "Cancelled" && cancelled.Reason == "" && cancelled.DecidedAt is not null && (await Own(h, S("s1", "gt"))).User == ua.Id, "本人は申請を取り下げられる（理由は消え、登録はそのまま）");
+        Check((await a.Post($"/api/ui/events/{E}/my-release-requests/{reqRow.Id}/cancel", new Dictionary<string, object?>())).Code == 409, "取り下げ済みの再取り下げは409");
 
-        // ---- 他人の枠・存在しない枠・他イベント・削除済み曲の枠は全件拒否 ----
-        await ResetAll(h);
+        // ---- 承認：取り消しが確定する ----
+        var opA = Op();
+        var reqA = (await Mine(a, E, [S("s1", "gt")], op: opA)).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        var byUser = await a.Post($"/api/ui/events/{E}/my-release-requests/{reqA}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        Check(byUser.Code == 404 && (await Own(h, S("s1", "gt"))).User == ua.Id, "本人・一般の参加者は判断できない（404）");
+        var badBody = await mg.Send(HttpMethod.Post, $"/api/ui/events/{E}/my-release-requests/{reqA}/decision", "{\"approve\":\"yes\"}");
+        Check(badBody.Code == 400 && Code(badBody) == "body" && (await Own(h, S("s1", "gt"))).User == ua.Id, "approve が真偽でなければ400");
+        await h.Db(async d => await d.Messages.ExecuteDeleteAsync());
+        var approve = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqA}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        Check(approve.Code == 200 && NoStore(approve) && approve.Json().GetProperty("status").GetString() == "Approved" && approve.Json().GetProperty("results").EnumerateArray().Single().GetProperty("status").GetString() == "released", "担当管理者が承認すると200・released");
+        Check((await Own(h, S("s1", "gt"))).User is null && (await Own(h, S("s2", "dr"))).User == ua.Id && (await Own(h, S("s1", "vo"))).User == ub.Id, "承認した対象の枠だけが空く（他の枠・他人の枠は変わらない）");
+        var decided = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqA));
+        Check(decided.Status == "Approved" && decided.Reason == "" && decided.DecidedBy == mgr.Id && decided.DecidedAt is not null, "申請は Approved（理由は消去・判断者を記録）");
+        var ops = await h.Db(async d => await d.RegistrationOperations.AsNoTracking().ToListAsync());
+        var aud = await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Action == EventReleaseService.ReleasedAction).ToListAsync());
+        Check(ops.Count == 1 && ops[0].Kind == "Release" && ops[0].ActorId == mgr.Id && ops[0].SubjectId == ua.Id && aud.Count == 1 && aud[0].ActorId == mgr.Id && aud[0].Detail!.Contains("本人の申請による取り消し（承認）") && aud[0].Detail!.Contains("合成の理由です"), "操作記録・監査は管理者の解除と同じ形（操作者＝承認者、対象者＝本人、理由つき）");
+        var decMsg = await h.Db(async d => await d.Messages.AsNoTracking().Where(x => x.UserId == ua.Id).ToListAsync());
+        Check(decMsg.Any(x => x.Title == "登録の取り消しが承認されました"), "申請者の受信箱へ承認を知らせる");
+        Check((await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqA}/decision", new Dictionary<string, object?> { ["approve"] = true })).Code == 409, "判断済みの再判断は409 notPending（二重に取り消さない）");
+        var det = await a.Get($"/api/ui/events/{E}");
+        Check(det.Json().GetProperty("selfState").GetString() == "performer", "他の枠が残る本人は演奏者のまま");
+
+        // ---- 却下：登録は変わらない／観覧のみの申請を承認 ----
+        var reqR = (await Mine(a, E, [S("s2", "dr")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        var rej = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqR}/decision", new Dictionary<string, object?> { ["approve"] = false });
+        var rejRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqR));
+        Check(rej.Code == 200 && rej.Json().GetProperty("status").GetString() == "Rejected" && rejRow.Status == "Rejected" && rejRow.Reason == "" && (await Own(h, S("s2", "dr"))).User == ua.Id && await h.Db(async d => await d.RegistrationOperations.CountAsync()) == 1, "却下すると登録は変わらず、操作記録も増えない");
+        Check((await h.Db(async d => await d.Messages.AsNoTracking().Where(x => x.UserId == ua.Id && x.Title == "登録の取り消しが却下されました").CountAsync())) == 1, "申請者の受信箱へ却下を知らせる");
+        await Spec(h, E, ub);
+        var reqS = (await Mine(b, E, [], true)).Json().GetProperty("requests").EnumerateArray().Single();
+        Check(reqS.GetProperty("target").GetString() == "spectator" && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 1, "観覧のみの申請も同じ（承認までは観覧のまま）");
+        var apS = await ga.Post($"/api/ui/events/{E}/my-release-requests/{reqS.GetProperty("id").GetString()}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        Check(apS.Code == 200 && apS.Json().GetProperty("results").EnumerateArray().Single().GetProperty("status").GetString() == "removed" && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 0 && await h.Db(async d => await d.RegistrationOperations.CountAsync(x => x.Kind == "RemoveSpectator")) == 1, "全体管理者の承認で観覧の申込みが削除される（RemoveSpectator）");
+        // 承認時に既に登録が変わっていれば変更なし（already）で申請だけ承認済みになる
+        var reqC = (await Mine(a, E, [S("s2", "dr")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        var s2dr = S("s2", "dr"); var ubId = ub.Id;
+        await h.Db(async d => await d.SongParts.Where(x => x.Id == s2dr).ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, ubId)));
+        var apC = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqC}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        Check(apC.Code == 200 && apC.Json().GetProperty("results").EnumerateArray().Single().GetProperty("status").GetString() == "already" && (await Own(h, S("s2", "dr"))).User == ub.Id, "承認時に枠が別の人に変わっていれば変更なし（already）で、他人の登録を外さない");
+        // 他のイベントの管理者・判断の対象外
+        var other = await mg.Post($"/api/ui/events/{E2}/my-release-requests/{reqC}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        Check(other.Code == 404, "担当でないイベントでは判断できない（404）");
+
+        // ---- 他人の枠・存在しない枠・他イベント・削除済み曲の枠は全件拒否（申請も作らない） ----
+        await ResetAll(h); await h.Db(async d => await d.SelfReleaseRequests.ExecuteDeleteAsync());
         await Assign(h, S("s1", "gt"), ua, cu); await Assign(h, S("s2", "gt"), ub, cu); await Assign(h, Sl(E2, "s1", "gt"), ub, E2 + ":cu"); await Assign(h, Sl(E, "sx", "gt"), ua, cu);
         s0 = await State(h);
-        var other = await Mine(a, E, [S("s1", "gt"), S("s2", "gt")]);
-        Check(other.Code == 409 && Code(other) == "assignmentChanged" && NoStore(other) && other.Json().GetProperty("slotIds").EnumerateArray().Select(x => x.GetString()).SequenceEqual([S("s2", "gt")]) && s0 == await State(h), "他人の枠を含む要求は409 assignmentChanged で全件拒否（自分の枠も取り消さない）");
-        var missing = await Mine(a, E, [S("s1", "gt"), E + ":nothing"]); var otherEvent = await Mine(a, E, [Sl(E2, "s1", "gt")]); var deleted = await Mine(a, E, [Sl(E, "sx", "gt")]); var deletedDef = await Mine(a, E, [Sl(E, "s1", "dx")]);
-        Check(new[] { missing, otherEvent, deleted, deletedDef }.All(r => r.Code == 409 && Code(r) == "assignmentChanged") && missing.Body == other.Body.Replace(S("s2", "gt"), E + ":nothing") && s0 == await State(h), "存在しない枠・他イベントの枠・削除済みの曲／定義の枠も同じ409で何も書かない（他人の枠と区別しない）");
-        Check((await Own(h, S("s2", "gt"))).User == ub.Id && (await Own(h, Sl(E2, "s1", "gt"))).User == ub.Id, "他人の枠は残る");
-        var admin = await Mine(mg, E, [S("s1", "gt")]);
-        Check(admin.Code == 409 && Code(admin) == "assignmentChanged" && (await Own(h, S("s1", "gt"))).User == ua.Id && s0 == await State(h), "担当管理者でもこのAPIで他人の枠は取り消せない（管理者の解除は別API）");
+        var notMine = await Mine(a, E, [S("s1", "gt"), S("s2", "gt")]);
+        Check(notMine.Code == 409 && Code(notMine) == "assignmentChanged" && notMine.Json().GetProperty("slotIds").EnumerateArray().Select(x => x.GetString()).SequenceEqual([S("s2", "gt")]) && s0 == await State(h) && await h.Db(async d => await d.SelfReleaseRequests.CountAsync()) == 0, "他人の枠が1つでも含まれれば全件拒否（申請を作らない）");
+        var missing = await Mine(a, E, [E + ":nothing"]); var otherEvent = await Mine(a, E, [Sl(E2, "s1", "gt")]); var deleted = await Mine(a, E, [Sl(E, "sx", "gt")]);
+        Check(new[] { missing, otherEvent, deleted }.All(r => r.Code == 409 && Code(r) == "assignmentChanged") && await h.Db(async d => await d.SelfReleaseRequests.CountAsync()) == 0, "存在しない・他イベント・削除済み曲の枠も拒否");
+        Check((await Mine(a, E, [], true)).Code == 409 && Code(await Mine(a, E, [], true)) == "assignmentChanged", "観覧していない本人の観覧の申請は拒否");
+        Check((await Mine(mg, E, [S("s1", "gt")])).Code == 409, "担当管理者でもこのAPIで他人の枠は申請できない");
 
-        // ---- 観覧のみの取り消し ----
-        await ResetAll(h);
-        await Spec(h, E, ub); await Assign(h, S("s1", "gt"), ua, cu);
-        var op2 = Op();
-        var rs = await Mine(b, E, [], true, op2);
-        Check(rs.Code == 200 && Results(rs).SequenceEqual(["spectator:removed"]) && rs.Json().GetProperty("removed").GetInt32() == 1 && rs.Json().GetProperty("released").GetInt32() == 0 && !rs.Body.Contains(ub.Id), "観覧のみの取り消しが200 removed（利用者IDは返さない）");
-        Check(await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 0, "観覧の行が削除される");
-        var sOps = await h.Db(async d => await d.RegistrationOperations.AsNoTracking().ToListAsync());
-        var sAud = await h.Db(async d => await d.Audits.AsNoTracking().ToListAsync());
-        Check(sOps.Count == 1 && sOps[0].Kind == "RemoveSpectator" && sOps[0].Id.StartsWith("slf:") && sOps[0].ActorId == ub.Id && sOps[0].SubjectId == ub.Id && sAud.Count == 1 && sAud[0].Action == EventReleaseService.RemovedAction && sAud[0].ActorId == ub.Id && sAud[0].EntityId == E && sAud[0].Detail == "観覧申込みの削除：理由＝本人の操作",
-            "観覧の取り消しは RemoveSpectator の操作記録と SpectatorRemoved の監査（操作者＝本人）");
-        Check(await h.Db(async d => await d.BusinessNotifications.CountAsync()) == 0 && (await Own(h, S("s1", "gt"))).User == ua.Id, "通知は積まず、他人の枠は変わらない");
-        var sState = await State(h);
-        var rsAgain = await Mine(b, E, [], true);
-        var rsReplay = await Mine(b, E, [], true, op2);
-        Check(rsAgain.Code == 200 && Results(rsAgain).SequenceEqual(["spectator:already"]) && rsReplay.Code == 200 && Results(rsReplay).SequenceEqual(["spectator:removed"]) && sState == await State(h), "観覧が無ければ already（何も書かない）。同じ操作番号の再送は保存済みの結果");
-        var notSpec = await Mine(a, E, [], true);
-        Check(notSpec.Code == 200 && Results(notSpec).SequenceEqual(["spectator:already"]) && (await Own(h, S("s1", "gt"))).User == ua.Id && sState == await State(h), "観覧していない本人（演奏者）の観覧の取り消しは already で、演奏の枠は変わらない");
-        await Spec(h, E, ub); await Assign(h, S("s3", "vo"), ub, cu);
-        var mixedR = await Mine(b, E, [S("s3", "vo"), S("s4", "vo")], true);
-        Check(mixedR.Code == 200 && Results(mixedR).SequenceEqual(["slot:released", "slot:already", "spectator:removed"]) && mixedR.Json().GetProperty("released").GetInt32() == 1 && mixedR.Json().GetProperty("removed").GetInt32() == 1, "枠と観覧を同じ要求で取り消せる（要求順の項目別結果）");
-        Check((await Own(h, S("s3", "vo"))).User is null && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 0 && await h.Db(async d => await d.RegistrationOperations.CountAsync()) == 3, "枠の解除と観覧の削除が同じ操作として記録される（枠と観覧で別の行）");
-        var detB = await b.Get($"/api/ui/events/{E}");
-        Check(detB.Json().GetProperty("selfState").GetString() == "none", "全て取り消すと詳細の selfState は none（観覧申込みが再び可能）");
-
-        // ---- フェーズ：受付フェーズ（Custom）の間だけ ----
-        await ResetAll(h);
-        await Assign(h, S("s1", "gt"), ua, cu);
+        // ---- フェーズ：受付フェーズ（Custom）の間だけ申請できる ----
+        await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
         s0 = await State(h);
         var wrongPhase = await Mine(a, E, [S("s1", "gt")], phase: E + ":p1");
-        Check(wrongPhase.Code == 409 && Code(wrongPhase) == "phaseChanged" && wrongPhase.Json().GetProperty("currentPhaseId").GetString() == cu && s0 == await State(h), "画面のフェーズと違えば409 phaseChanged（現在のフェーズIDを返し、何も書かない）");
-        foreach (var closed in new[] { "view" })
-        {
-            await Activate(h, E, closed);
-            var r = await Mine(a, E, [S("s1", "gt")], phase: E + ":" + closed);
-            Check(r.Code == 409 && Code(r) == "phaseClosed" && r.Json().GetProperty("error").GetString()!.Contains("取り消し") && s0 == await State(h), "受付フェーズ（Custom）でなければ409 phaseClosed（" + closed + "）");
-            var rSpec = await Mine(a, E, [], true, phase: E + ":" + closed);
-            Check(rSpec.Code == 409 && Code(rSpec) == "phaseClosed", "観覧の取り消しも同じ（" + closed + "）");
-        }
-        await Activate(h, E, "hidden");
-        Check((await Mine(a, E, [S("s1", "gt")], phase: E + ":hidden")).Code == 404 && s0 == await State(h), "Hiddenは閲覧できない本人には404");
-        await Activate(h, E, "c0");
-        var zero = await Mine(a, E, [S("s1", "gt")], phase: E + ":c0");
-        Check(zero.Code == 200 && Results(zero).SequenceEqual(["slot:released"]), "曲数上限が0（演奏登録は受付なし）のCustomでも取り消しはできる");
-        await Activate(h, E, "cu"); await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
-        var opR = Op();
-        Check((await Mine(a, E, [S("s1", "gt")], op: opR)).Code == 200, "（準備）取り消す");
+        Check(wrongPhase.Code == 409 && Code(wrongPhase) == "phaseChanged" && wrongPhase.Json().GetProperty("currentPhaseId").GetString() == cu && s0 == await State(h), "画面のフェーズと違えば409 phaseChanged");
         await Activate(h, E, "view");
-        var late = await Mine(a, E, [S("s1", "gt")], op: opR);
-        Check(late.Code == 200 && Results(late).SequenceEqual(["slot:released"]), "取り消し後にフェーズが閉じても、同じ操作番号の再送は保存済みの結果を返す");
+        var closed = await Mine(a, E, [S("s1", "gt")], phase: E + ":view");
+        Check(closed.Code == 409 && Code(closed) == "phaseClosed" && s0 == await State(h), "受付フェーズ（Custom）でなければ409 phaseClosed");
+        await Activate(h, E, "hidden");
+        Check((await Mine(a, E, [S("s1", "gt")], phase: E + ":hidden")).Code == 404, "Hiddenは閲覧できない本人には404");
         await Activate(h, E, "cu");
-        // 取り消し後に同じ枠へ再登録できる（既存の登録との整合）
-        var reg = await Reg(a, E, "cu", [S("s1", "gt")]);
-        Check(reg.Code == 200 && St(reg).SequenceEqual(["registered"]) && (await Own(h, S("s1", "gt"))).User == ua.Id, "取り消した枠へ、同じ本人が再び登録できる");
 
-        // ---- 権限を失った本人・限定セッションは書かない ----
-        await ResetAll(h);
-        await Assign(h, S("s1", "gt"), ua, cu);
+        // ---- 理由の検査・権限を失った本人 ----
+        Check((await Mine(a, E, [S("s1", "gt")], reason: "ab")).Code == 400 && Code(await Mine(a, E, [S("s1", "gt")], reason: "ab")) == "reason", "理由が3字未満は400 reason");
+        Check(Code(await Mine(a, E, [S("s1", "gt")], reason: new string('あ', 501))) == "reason" && Code(await Mine(a, E, [S("s1", "gt")], reason: "理由\u0001です")) == "reason", "501字・制御文字は400 reason");
         var du = await h.SeedUser("sr-dis", "合成 停止予定"); await Assign(h, S("s2", "gt"), du, cu);
         var (dc, _) = await h.Login(du);
         await h.Db(async d => await d.Users.Where(x => x.Id == du.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Enabled, false)));
@@ -292,44 +282,29 @@ static class SelfReleaseChecks
         var disabled = await Mine(dc, E, [S("s2", "gt")]);
         Check(disabled.Code == 401 && NoStore(disabled) && s0 == await State(h), "無効化された本人は401で何も書かない");
 
-        // ---- 途中失敗は全体を巻き戻す ----
-        foreach (var (trigger, table, timing, when) in new[] { ("fail_sr_part", "SongParts", "UPDATE", "NEW.AssignedUserId IS NULL"), ("fail_sr_op", "RegistrationOperations", "INSERT", "1=1"), ("fail_sr_aud", "Audits", "INSERT", "1=1") })
+        // ---- 承認の途中失敗は全体を巻き戻す ----
+        var reqF = (await Mine(a, E, [S("s1", "gt")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        foreach (var (trigger, table, timing, when) in new[] { ("fail_sr_part", "SongParts", "UPDATE", "NEW.AssignedUserId IS NULL"), ("fail_sr_op", "RegistrationOperations", "INSERT", "1=1"), ("fail_sr_aud", "Audits", "INSERT", "NEW.Action='SongPartReleased'") })
         {
             await h.Db(async d => await d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {trigger} BEFORE {timing} ON {table} WHEN {when} BEGIN SELECT RAISE(ABORT, 'forced-failure'); END;"));
             var snapshot = await State(h);
-            var failed = await Mine(a, E, [S("s1", "gt")]);
-            Check(failed.Code == 500 && NoStore(failed) && !failed.Body.Contains("forced") && !failed.Body.Contains(table) && snapshot == await State(h) && (await Own(h, S("s1", "gt"))).User == ua.Id,
-                "途中失敗（" + trigger + "）は500（詳細なし）で、枠・操作記録・監査を全体で巻き戻す");
+            var failed = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqF}/decision", new Dictionary<string, object?> { ["approve"] = true });
+            Check(failed.Code == 500 && NoStore(failed) && !failed.Body.Contains("forced") && snapshot == await State(h) && (await Own(h, S("s1", "gt"))).User == ua.Id && (await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqF))).Status == "Pending",
+                "承認の途中失敗（" + trigger + "）は500（詳細なし）で、枠・操作記録・監査・申請の状態を全体で巻き戻す");
             await h.Db(async d => await d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {trigger};"));
         }
-        Check((await Mine(a, E, [S("s1", "gt")])).Code == 200 && (await Own(h, S("s1", "gt"))).User is null, "（後始末）失敗の原因を除けば取り消せる");
-
-        // ---- 保存データを判定できない場合は422 ----
-        await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
-        await h.Db(async d => { (await d.SessionEvents.SingleAsync(x => x.Id == E)).OpensAt = "2027-01-01T00:00:00.000Z"; await d.SaveChangesAsync(); });
-        s0 = await State(h);
-        var bad = await Mine(a, E, [S("s1", "gt")]);
-        Check(bad.Code == 422 && NoStore(bad) && s0 == await State(h), "保存済みデータが判定不能なら422で何も書かない");
-        await h.Db(async d => { (await d.SessionEvents.SingleAsync(x => x.Id == E)).OpensAt = null; await d.SaveChangesAsync(); });
+        Check((await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqF}/decision", new Dictionary<string, object?> { ["approve"] = true })).Code == 200 && (await Own(h, S("s1", "gt"))).User is null, "（後始末）失敗の原因を除けば承認できる");
 
         // ---- 本文上限：32KiB ----
-        var huge = $"{{\"operationId\":\"{Op()}\",\"phaseId\":\"{cu}\",\"slotIds\":[],\"spectator\":true,\"x\":\"{new string('a', EventEntryEndpoints.CommentBodyLimit)}\"}}";
+        var huge = $"{{\"operationId\":\"{Op()}\",\"phaseId\":\"{cu}\",\"slotIds\":[],\"spectator\":true,\"reason\":\"理由です\",\"x\":\"{new string('a', EventEntryEndpoints.CommentBodyLimit)}\"}}";
         var tooBig = await SRaw(a, E, huge);
         Check(tooBig.Code == 413 && NoStore(tooBig), "本文が32KiBを超えると413");
 
-        // ---- 同時実行 ----
-        await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
-        var opC = Op();
-        var same = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Mine(a, E, [S("s1", "gt")], op: opC)));
-        Check(same.All(r => r.Code == 200 && Results(r).SequenceEqual(["slot:released"])) && (await h.Db(async d => await d.RegistrationOperations.CountAsync())) == 1 && (await h.Db(async d => await d.Audits.CountAsync())) == 1, "同じ操作番号の10並列は全て released で、1回だけ書く");
-        await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
-        var diff = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Mine(a, E, [S("s1", "gt")])));
-        Check(diff.All(r => r.Code == 200) && diff.Count(r => Results(r)[0] == "slot:released") == 1 && diff.Count(r => Results(r)[0] == "slot:already") == 7 && (await h.Db(async d => await d.RegistrationOperations.CountAsync())) == 1 && (await Own(h, S("s1", "gt"))).Version == 2,
-            "別の操作番号の8並列は released が1件・残りは already（二重に書かない・行版は1だけ進む）");
-        await ResetAll(h); await Assign(h, S("s1", "gt"), ua, cu);
-        var race = await Task.WhenAll(Mine(a, E, [S("s1", "gt")]), Rel(mg, E, [B("管理者の解除", [(S("s1", "gt"), ua)])]));
-        var raceOwner = (await Own(h, S("s1", "gt"))).User;
-        Check(race[0].Code == 200 && race[1].Code == 200 && raceOwner is null && (await h.Db(async d => await d.Audits.CountAsync(x => x.Action == EventReleaseService.ReleasedAction))) == 1, "本人の取り消しと管理者の解除が同時でも、枠は1回だけ空く（もう一方は already）");
+        // ---- 同時実行：同じ申請の判断は1回だけ確定する ----
+        await ResetAll(h); await h.Db(async d => await d.SelfReleaseRequests.ExecuteDeleteAsync()); await Assign(h, S("s1", "gt"), ua, cu);
+        var reqP = (await Mine(a, E, [S("s1", "gt")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        var par = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => (i % 2 == 0 ? mg : ga).Post($"/api/ui/events/{E}/my-release-requests/{reqP}/decision", new Dictionary<string, object?> { ["approve"] = true })));
+        Check(par.Count(r => r.Code == 200) == 1 && par.Count(r => r.Code == 409) == 5 && (await h.Db(async d => await d.RegistrationOperations.CountAsync())) == 1 && (await h.Db(async d => await d.Audits.CountAsync(x => x.Action == EventReleaseService.ReleasedAction))) == 1, "同じ申請の並列の承認は1回だけ確定する（残りは409）");
 
         // ---- 流量（ユーザー別） ----
         await using (var limited = await Harness.StartAsync(o => { o.SelfReleaseUserPermitLimit = 2; o.IpPermitLimit = 100000; }))
@@ -340,8 +315,8 @@ static class SelfReleaseChecks
             await lc.Csrf(); await lc2.Csrf();
             var codes = new List<int>(); Resp? last = null;
             for (var i = 0; i < 4; i++) { last = await Mine(lc, "sr-l", [], true, phase: "sr-l:cu"); codes.Add(last.Code); }
-            Check(codes[0] == 200 && codes[1] == 200 && codes.Skip(2).All(x => x == 429) && NoStore(last!), "ユーザー別の流量制限（3回目から429・no-store）");
-            Check((await Mine(lc2, "sr-l", [], true, phase: "sr-l:cu")).Code == 200, "制限は他の利用者へ及ばない");
+            Check(codes[0] == 409 && codes[1] == 409 && codes.Skip(2).All(x => x == 429) && NoStore(last!), "ユーザー別の流量制限（3回目から429・no-store。最初の2回は観覧していないので409）");
+            Check((await Mine(lc2, "sr-l", [], true, phase: "sr-l:cu")).Code == 409, "制限は他の利用者へ及ばない");
         }
         await using (var limited = await Harness.StartAsync(o => { o.IpPermitLimit = 100000; }))
         {

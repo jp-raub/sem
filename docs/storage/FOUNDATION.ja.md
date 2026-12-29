@@ -309,3 +309,7 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - アカウント削除では本人の2表の行を消す（`AccountDeletionService.Erased`）。バックアップの復元では送信待ちを `Cancelled` にする。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB、制約・FK）、`scripts/storage-source-checks.py`。
 - **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [管理者向け通知](../ui/ADMIN-NOTIFICATION-CONNECTION.ja.md)。
+
+## 本人の登録取り消しの申請（migration `AddSelfReleaseRequests`）
+
+有効migrationは**64件**。**表 `SelfReleaseRequests` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。1行＝1件の申請（枠または観覧）。主キー `Id`（`srr:`＋ハッシュ）、`EventId`（SessionEvents）・`UserId`（AspNetUsers）はFK Restrict、`Target`（枠IDまたは `spectator`）、`Reason`（申請中は3〜500字。決定・取り下げ後は空）、`Status`（`Pending／Approved／Rejected／Cancelled`）、`CreatedAt`・`DecidedAt`・`DecidedBy`。CHECK：`CK_SelfReleaseRequest_Status`／`_Reason`（承認待ちだけ理由あり・決定者なし）／`_At`。索引：`(EventId, Status)`、`(EventId, UserId, Target)` の**部分一意（`Status='Pending'`）**＝同じ対象の承認待ちは1件、`UserId`。区分は manual（前例どおり。公開版では更新役が適用する）。イベントの保存・復元（EventSnapshot）の対象外、アカウント削除時は `UserId` で消去する。

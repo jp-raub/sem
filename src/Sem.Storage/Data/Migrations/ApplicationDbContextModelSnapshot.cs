@@ -4399,6 +4399,67 @@ namespace Sem.Web.Data.Migrations
                     b.ToTable("PushDevices");
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.SelfReleaseRequest", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DecidedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecidedBy")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("EventId", "Status");
+
+                    b.HasIndex("EventId", "UserId", "Target")
+                        .IsUnique()
+                        .HasFilter("\"Status\"='Pending'");
+
+                    b.ToTable("SelfReleaseRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SelfReleaseRequest_At", "\"CreatedAt\">0 AND length(\"Target\")>0");
+
+                            t.HasCheckConstraint("CK_SelfReleaseRequest_Reason", "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
+
+                            t.HasCheckConstraint("CK_SelfReleaseRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.SiteState", b =>
                 {
                     b.Property<int>("Id")
@@ -5595,6 +5656,21 @@ namespace Sem.Web.Data.Migrations
 
             modelBuilder.Entity("Sem.Web.Runtime.PasskeyRecoveryRateState", b =>
                 {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.SelfReleaseRequest", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")

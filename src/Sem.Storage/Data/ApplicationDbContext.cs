@@ -38,6 +38,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
     public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
+    public DbSet<SelfReleaseRequest> SelfReleaseRequests => Set<SelfReleaseRequest>();
     public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
     public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
@@ -895,6 +896,27 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Attempts", "\"Attempts\">=0");
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Times", "\"Due\">=0 AND \"Expires\">0");
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+        });
+
+        // 本人による登録の取り消しの申請。イベント・利用者の行は残す（Restrict）。確認待ちは本人×イベント×対象で1件まで。
+        b.Entity<SelfReleaseRequest>().HasKey(x => x.Id);
+        b.Entity<SelfReleaseRequest>().Property(x => x.Id).HasMaxLength(64);
+        b.Entity<SelfReleaseRequest>().Property(x => x.EventId).HasMaxLength(64);
+        b.Entity<SelfReleaseRequest>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<SelfReleaseRequest>().Property(x => x.Target).HasMaxLength(128);
+        b.Entity<SelfReleaseRequest>().Property(x => x.Reason).HasMaxLength(500);
+        b.Entity<SelfReleaseRequest>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<SelfReleaseRequest>().Property(x => x.DecidedBy).HasMaxLength(450);
+        b.Entity<SelfReleaseRequest>().HasOne<SessionEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<SelfReleaseRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<SelfReleaseRequest>().HasIndex(x => new { x.EventId, x.Status });
+        b.Entity<SelfReleaseRequest>().HasIndex(x => new { x.EventId, x.UserId, x.Target }).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<SelfReleaseRequest>().ToTable("SelfReleaseRequests", t =>
+        {
+            t.HasCheckConstraint("CK_SelfReleaseRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+            t.HasCheckConstraint("CK_SelfReleaseRequest_Reason",
+                "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
+            t.HasCheckConstraint("CK_SelfReleaseRequest_At", "\"CreatedAt\">0 AND length(\"Target\")>0");
         });
     }
 }

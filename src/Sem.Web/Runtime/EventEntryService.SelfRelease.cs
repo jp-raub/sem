@@ -1,26 +1,33 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
 using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
+/// <summary>取り消しの申請1件の表示用。<c>Reason</c>・<c>DisplayName</c>・曲名・パート名は担当管理者（または全体管理者）にだけ返す。</summary>
+public sealed record SelfReleaseRequestView(string Id, string Target, string Status, long CreatedAt, string? Reason = null, string? DisplayName = null, string? SongTitle = null, string? PartName = null, bool Mine = false)
+{
+    /// <summary>応答の形。管理権限があるときだけ、理由・表示名・曲名・パート名を含める。</summary>
+    public object ToJson(bool manage) => manage
+        ? new { id = Id, target = Target, status = Status, createdAt = CreatedAt, reason = Reason, displayName = DisplayName, songTitle = SongTitle, partName = PartName, mine = Mine }
+        : new { id = Id, target = Target, status = Status, createdAt = CreatedAt };
+}
+
 /// <summary>
-/// 本人による登録の取り消し（自分の演奏枠・観覧のみの申込みを自分で解除する。<c>POST /api/ui/events/{id}/my-releases</c>）。
-/// 権限は演奏登録・観覧申込みと同じ閲覧権限（不明・Hidden非管理者は同じNotFound）で、対象は常に操作者本人の登録だけ（他人の枠は取り消せない）。
-/// 書込み部は管理者による解除（<see cref="EventReleaseService.ApplyAsync"/>）と共有する（枠の条件付き更新・観覧の削除・操作記録・参加状態・監査を同じトランザクションで）。
-/// 違い：⓪イベントごとの許可設定（<c>SessionEvents.SelfReleaseAllowed</c>。既定は許可しない）が許可のときだけ（不許可は409 selfReleaseDisabled）①受付フェーズ（Custom）の間だけ（画面のフェーズと違えば phaseChanged、Custom以外は phaseClosed）②解除メール・通知は積まない（本人の操作のため）
-/// ③理由は受け取らず、操作記録の Reason は固定語、監査の Detail は「本人による枠の取り消し：理由＝本人の操作」（操作者＝本人で、管理者の解除と区別できる）。
-/// 冪等性（migrationなし）：<c>RegistrationOperations.Id = "slf:" + H(本人|イベント|operationId) + "/" + n</c>・Kind は Release／RemoveSpectator（管理者の解除と同形式。行0に全項目の結果）。
-/// 変更が1件も無い要求（全て空き・観覧なし）は何も記録しない。他人の枠・存在しない枠・削除済みの枠が1つでも含まれれば全件拒否（409 assignmentChanged）。
+/// 本人による登録の取り消し（申請→承認）。参加者は自分の演奏枠・観覧のみの申込みの取り消しを、<b>理由を書いて申請</b>する（<c>POST /api/ui/events/{id}/my-releases</c>）。
+/// 取り消しは、そのイベントの担当管理者（または全体管理者）が承認したとき（<see cref="DecideSelfReleaseAsync"/>）に初めて確定する。申請しただけでは登録は何も変わらない。
+/// 申請できる条件：①イベントごとの設定（<c>SessionEvents.SelfReleaseAllowed</c>。イベント概要で設定。既定は許可しない＝409 selfReleaseDisabled）②受付フェーズ（Custom）の間だけ（画面のフェーズと違えば phaseChanged、Custom以外は phaseClosed）
+/// ③対象は常に操作者本人の登録だけ（他人の枠・存在しない枠・削除済みの枠が1つでも含まれれば全件拒否＝409 assignmentChanged）。対象ごとに1申請（<c>SelfReleaseRequests</c>。確認待ちは本人×イベント×対象で1件まで＝重複は409 requestPending）。
+/// 冪等性（migrationなし）：申請Id＝<c>"srr:" + H(本人|イベント|operationId|対象)</c>。同じ operationId の再送は保存済みの申請をそのまま返す。
+/// 確定は <see cref="ConfirmSelfReleaseAsync"/>（取り消しが実際に確定する唯一の場所。管理者の解除と同じ <see cref="EventReleaseService.ApplyAsync"/> を通り、枠・観覧の削除・操作記録・解除メール・参加状態・監査を同じトランザクションで書く）。
+/// 空いた枠・観覧の繰り上げ（キャンセル待ち）は <see cref="EventReleaseService.ApplyAsync"/> の末尾から呼ばれるので、ここで足すことはない。
+/// 申請の理由は判断（承認・却下）または取り下げのときに空文字へ消去する。申請・判断の通知：申請→担当管理者（受信箱・Push・メール。担当管理者がいなければ全体管理者）、判断→申請した本人の受信箱。
 /// </summary>
 public sealed partial class EventEntryService
 {
-    public const string SelfReleaseReason = "本人の操作";
-    const string SelfReleaseKeyPrefix = "slf:";
+    public const string SelfReleaseTargetSpectator = "spectator";
 
-    static string SelfReleaseHash(EventSelfReleaseInput i) =>
-        H("selfRelease\n" + i.PhaseId + "\n" + string.Join("\n", i.SlotIds.Order(StringComparer.Ordinal)) + "\n" + (i.Spectator ? "S" : "-"));
+    static string SelfReleaseRequestId(string me, string eventId, string operationId, string target) => "srr:" + H("selfReleaseRequest\n" + me + "\n" + eventId + "\n" + operationId + "\n" + target);
 
     public Task<EventEntryResult> SelfReleaseAsync(AccountPasskeySession s, string eventId, EventSelfReleaseInput input, CancellationToken ct) =>
         InTransactionAsync(() => SelfReleaseCoreAsync(s, eventId, input, ct), ct);
@@ -33,86 +40,179 @@ public sealed partial class EventEntryService
         if (status != EventEntryStatus.Ok) throw new Abort(new(status));
         if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
         var me = s.UserId;
+        var targets = input.SlotIds.Order(StringComparer.Ordinal).Concat(input.Spectator ? [SelfReleaseTargetSpectator] : []).ToArray();
+        var ids = targets.ToDictionary(t => t, t => SelfReleaseRequestId(me, eventId, input.OperationId, t), StringComparer.Ordinal);
 
-        // 3 冪等：同じ（本人, イベント, operationId）の記録があれば、内容が一致するときだけ保存済みの結果を返す（フェーズが変わった後の再送でも同じ結果）。
-        var prefix = SelfReleaseKeyPrefix + H(me + "|" + eventId + "|" + input.OperationId);
-        var hash = SelfReleaseHash(input);
-        var lower = prefix + "/"; var upper = prefix + "0"; // '/'の次の文字。BINARY照合の範囲検索で主キー索引を使う。
-        var previous = await db.RegistrationOperations.AsNoTracking().Where(o => o.Id.CompareTo(lower) >= 0 && o.Id.CompareTo(upper) < 0).ToListAsync(ct);
-        previous = previous.Where(o => o.Id.StartsWith(lower, StringComparison.Ordinal)).ToList();
-        if (previous.Count > 0)
+        // 3 冪等：同じ（本人, イベント, operationId, 対象）の申請があれば保存済みの結果を返す（許可やフェーズが後で変わっても同じ結果）。
+        var idList = ids.Values.ToArray();
+        var existing = await db.SelfReleaseRequests.AsNoTracking().Where(x => idList.Contains(x.Id)).ToListAsync(ct);
+        if (existing.Count > 0)
         {
-            if (previous.Any(o => o.RequestHash != hash || o.EventId != eventId || o.ActorId != me || o.SubjectId != me || o.Kind is not ("Release" or "RemoveSpectator")) ||
-                previous.SingleOrDefault(o => o.Id == lower + "0") is not { } first) throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
-            var stored = JsonSerializer.Deserialize<EventReleaseItem[]>(first.ResultJson, ResultOptions);
-            if (stored is null || stored.Length == 0) throw new Abort(new(EventEntryStatus.Failed));
-            return new(EventEntryStatus.Ok, ReleaseItems: stored);
+            if (existing.Count != targets.Length || existing.Any(x => x.UserId != me || x.EventId != eventId)) throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
+            return new(EventEntryStatus.Ok, SelfRequests: existing.Select(x => new SelfReleaseRequestView(x.Id, x.Target, x.Status, x.CreatedAt)).ToArray());
         }
 
-        // 3b イベントごとの許可設定（管理者が設定。既定は許可しない＝運営へ相談）。許可していなければ何も書かずに selfReleaseDisabled。
-        // 閲覧権限の確認（不明・Hiddenは404）より後、保存済みの結果の再送より後（許可が後で外されても、成功済みの同じ操作番号の再送は同じ結果を返す）。
+        // 3b イベントごとの設定（管理者がイベント概要で設定。既定は許可しない＝運営へ相談）。閲覧権限の確認（不明・Hiddenは404）より後、保存済みの結果の再送より後。
         if (!e!.SelfReleaseAllowed) throw new Abort(new(EventEntryStatus.Conflict, Code: "selfReleaseDisabled"));
 
-        // 4 フェーズ：画面が見ていた有効フェーズと現在が違えば phaseChanged。取り消しは受付フェーズ（Custom）の間だけ（曲数上限MaxPicksは問わない）。
+        // 4 フェーズ：画面が見ていた有効フェーズと現在が違えば phaseChanged。申請は受付フェーズ（Custom）の間だけ（曲数上限MaxPicksは問わない）。
         if (phase.Id != input.PhaseId) throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseChanged", CurrentPhaseId: phase.Id));
         if (phase.Kind != "Custom") throw new Abort(new(EventEntryStatus.Conflict, Code: "phaseClosed"));
 
-        // 5 対象照合：本人の枠は released、空きは already、他人の枠・存在しない・他イベント・削除済みの曲／定義は全件拒否（どれかを区別して返さない）。
-        var slotOutcome = new Dictionary<string, string>(StringComparer.Ordinal);
-        var songOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 5 対象照合：本人の枠・観覧だけ。他人の枠・空き・存在しない・他イベント・削除済みの曲／定義は全件拒否（どれかを区別して返さない）。
         if (input.SlotIds.Length > 0)
         {
             var songIds = (await db.Songs.AsNoTracking().Where(x => x.EventId == eventId && x.DeletedAt == null).Select(x => x.Id).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
             var definitionIds = (await db.EventPartDefinitions.AsNoTracking().Where(x => x.EventId == eventId && x.DeletedAt == null).Select(x => x.Id).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
             var rows = (await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && input.SlotIds.Contains(x.Id))
                 .Select(x => new SlotRow(x.Id, x.SongId, x.PartDefinitionId, x.AssignedUserId, x.PhaseId)).ToListAsync(ct)).ToDictionary(x => x.Id, StringComparer.Ordinal);
-            var rejected = new List<string>();
-            foreach (var slotId in input.SlotIds)
-            {
-                if (!rows.TryGetValue(slotId, out var row) || !songIds.Contains(row.SongId) || !definitionIds.Contains(row.PartDefinitionId)) rejected.Add(slotId);
-                else if (row.AssignedUserId is null) { slotOutcome[slotId] = "already"; songOf[slotId] = row.SongId; }
-                else if (row.AssignedUserId != me) rejected.Add(slotId);
-                else { slotOutcome[slotId] = "released"; songOf[slotId] = row.SongId; }
-            }
+            var rejected = input.SlotIds.Where(id => !rows.TryGetValue(id, out var row) || !songIds.Contains(row.SongId) || !definitionIds.Contains(row.PartDefinitionId) || row.AssignedUserId != me).ToList();
             if (rejected.Count > 0) throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: rejected.Order(StringComparer.Ordinal).ToArray()));
         }
-        var spectatorOutcome = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (input.Spectator)
-            spectatorOutcome[me] = await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me, ct) ? "removed" : "already";
+        if (input.Spectator && !await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me, ct))
+            throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: []));
 
-        var batch = new ReleaseBatch(SelfReleaseReason, input.SlotIds.Select(id => new ReleaseSlot(id, me)).ToArray(), input.Spectator ? [me] : []);
-        var releaseInput = new EventReleaseInput(input.OperationId, [batch]);
+        // 6 確認待ちの重複（同じ本人×イベント×対象）は申請できない。
+        if (await db.SelfReleaseRequests.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me && x.Status == "Pending" && targets.Contains(x.Target), ct))
+            throw new Abort(new(EventEntryStatus.Conflict, Code: "requestPending"));
 
-        // 6 変更が無ければ何も書かない（操作記録・監査も無し）。項目別の結果は要求順（枠 → 観覧）。
-        if (!slotOutcome.Values.Contains("released") && !spectatorOutcome.Values.Contains("removed"))
-            return new(EventEntryStatus.Ok, ReleaseItems: Items(input, slotOutcome, spectatorOutcome, me));
-
-        // 7 書込み（管理者による解除と共有。解除メールは積まない）。失敗は全体を巻き戻す。
-        var applied = await EventReleaseService.ApplyAsync(db, protection, e!, phase, me, prefix, hash, now, releaseInput, slotOutcome, spectatorOutcome, songOf, "本人による枠の取り消し", ct, mail: false);
-        if (applied.Status == EventReleaseStatus.Conflict) throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: applied.SlotIds));
-        if (applied.Status != EventReleaseStatus.Ok) throw new Abort(new(EventEntryStatus.Failed));
-
-        // 8 担当管理者へ即時通知（QSR1=B）。同じトランザクション（失敗すれば取り消しごと巻き戻る）。実際に変わった件数があるときだけ。受信箱は常に届き、メール・Pushは既定（Pushのみ）。
-        await NotifyEventAdminsAsync(e!, me, applied.Items, now, prefix, ct);
-        return new(EventEntryStatus.Ok, ReleaseItems: applied.Items);
+        // 7 申請を書く（登録は変えない）＋担当管理者への通知。同じトランザクション。
+        var at = now.ToUnixTimeSeconds();
+        var views = new List<SelfReleaseRequestView>();
+        foreach (var t in targets)
+        {
+            db.SelfReleaseRequests.Add(new SelfReleaseRequest { Id = ids[t], EventId = eventId, UserId = me, Target = t, Reason = input.Reason, Status = "Pending", CreatedAt = at });
+            views.Add(new(ids[t], t, "Pending", at));
+        }
+        await db.SaveChangesAsync(ct);
+        await NotifyEventAdminsAsync(e, me, input.SlotIds.Length, input.Spectator, now, ids[targets[0]], ct);
+        return new(EventEntryStatus.Ok, SelfRequests: views.ToArray());
     }
 
-    async Task NotifyEventAdminsAsync(SessionEvent e, string me, IReadOnlyCollection<EventReleaseItem> items, DateTimeOffset now, string businessId, CancellationToken ct)
+    /// <summary>申請の通知：そのイベントの担当管理者（申請した本人を除く）。担当管理者がいなければ全体管理者。受信箱へは常に、Push・メールは既定（Pushのみ）。</summary>
+    async Task NotifyEventAdminsAsync(SessionEvent e, string me, int slots, bool spectator, DateTimeOffset now, string businessId, CancellationToken ct)
     {
-        var slots = items.Count(i => i.Kind == "slot" && i.Status == "released");
-        var spectator = items.Any(i => i.Kind == "spectator" && i.Status == "removed");
-        if (slots == 0 && !spectator) return;
         var admins = await db.Users.AsNoTracking().Where(u => u.Enabled && u.Id != me && db.EventAdmins.Any(a => a.EventId == e.Id && a.UserId == u.Id)).Select(u => u.Id).ToListAsync(ct);
+        if (admins.Count == 0) admins = await db.Users.AsNoTracking().Where(u => u.Enabled && u.IsAdmin && u.Id != me).Select(u => u.Id).ToListAsync(ct);
         if (admins.Count == 0) return;
         var name = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.DisplayName).SingleOrDefaultAsync(ct) ?? "";
         var what = string.Join("・", new[] { slots > 0 ? $"演奏パート{slots}件" : null, spectator ? "観覧の申込み" : null }.Where(x => x is not null));
         var at = now.ToUnixTimeSeconds();
-        await InboxNotifications.AddAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, "参加者が登録を取り消しました",
-            $"{name} さんが、イベント「{e.Title}」の{what}を自分で取り消しました。イベントの画面で現在の登録を確認してください。", at, ct);
+        await InboxNotifications.AddAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, "登録の取り消しの申請が届きました",
+            $"{name} さんが、イベント「{e.Title}」の{what}の取り消しを申請しました。イベントの画面で理由を確認して、承認または却下してください。", at, ct);
         await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.SelfRelease, businessId, admins, at, ct);
     }
 
-    static EventReleaseItem[] Items(EventSelfReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, string me) =>
-        input.SlotIds.Select(id => new EventReleaseItem("slot", id, null, slotOutcome[id]))
-            .Concat(input.Spectator ? [new EventReleaseItem("spectator", null, me, spectatorOutcome[me])] : []).ToArray();
+    /// <summary>
+    /// 取り消しの確定（承認したときの書込み。<b>取り消しが実際に確定する唯一の場所</b>）。申請の対象が今も申請者の登録のときだけ変える（枠が別の人に変わっている・観覧が既に無い場合は変更なし＝<c>already</c>）。
+    /// 管理者による解除と同じ <see cref="EventReleaseService.ApplyAsync"/> を通る（操作者＝承認した管理者、対象者＝申請者、理由＝申請の理由。解除メールは申請者へ）。呼び出し側のBEGIN IMMEDIATEのトランザクション内で呼ぶ。
+    /// </summary>
+    internal static async Task<EventReleaseResult> ConfirmSelfReleaseAsync(ApplicationDbContext db, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider protection, SessionEvent e, EventPhase phase, SelfReleaseRequest r, string approverId, DateTimeOffset now, CancellationToken ct)
+    {
+        var slotOutcome = new Dictionary<string, string>(StringComparer.Ordinal);
+        var spectatorOutcome = new Dictionary<string, string>(StringComparer.Ordinal);
+        var songOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.Target == SelfReleaseTargetSpectator)
+            spectatorOutcome[r.UserId] = await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == e.Id && x.UserId == r.UserId, ct) ? "removed" : "already";
+        else
+        {
+            var row = await db.SongParts.AsNoTracking().Where(x => x.Id == r.Target && x.EventId == e.Id).Select(x => new { x.SongId, x.AssignedUserId }).SingleOrDefaultAsync(ct);
+            slotOutcome[r.Target] = row is not null && row.AssignedUserId == r.UserId ? "released" : "already";
+            songOf[r.Target] = row?.SongId ?? e.Id;
+        }
+        var items = slotOutcome.Select(x => new EventReleaseItem("slot", x.Key, null, x.Value)).Concat(spectatorOutcome.Select(x => new EventReleaseItem("spectator", null, x.Key, x.Value))).ToArray();
+        if (!slotOutcome.Values.Contains("released") && !spectatorOutcome.Values.Contains("removed")) return new(EventReleaseStatus.Ok, items);
+        var batch = new ReleaseBatch(r.Reason, slotOutcome.Keys.Select(id => new ReleaseSlot(id, r.UserId)).ToArray(), spectatorOutcome.Keys.ToArray());
+        var prefix = SelfReleaseKeyPrefix + H("approve|" + r.Id);
+        return await EventReleaseService.ApplyAsync(db, protection, e, phase, approverId, prefix, H("selfReleaseApprove\n" + r.Id), now, new EventReleaseInput(r.Id, [batch]), slotOutcome, spectatorOutcome, songOf,
+            "本人の申請による取り消し（承認）", ct);
+    }
+
+    const string SelfReleaseKeyPrefix = "slf:";
+
+    /// <summary>申請の一覧。担当管理者・全体管理者はそのイベントの確認待ちすべて（理由・表示名・曲名・パート名つき）、一般の参加者は本人の確認待ちだけ（理由・名前なし）。</summary>
+    public async Task<EventEntryResult> ListSelfReleaseRequestsAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            using var snapshot = ((Microsoft.Data.Sqlite.SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+            await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
+            var (status, e, _, manage) = await AuthorizeCoreAsync(s, eventId, clock.GetUtcNow(), ct);
+            if (status != EventEntryStatus.Ok) return new(status);
+            var q = db.SelfReleaseRequests.AsNoTracking().Where(x => x.EventId == eventId && x.Status == "Pending");
+            if (!manage) q = q.Where(x => x.UserId == s.UserId);
+            var rows = await q.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Take(500).ToListAsync(ct);
+            var views = new List<SelfReleaseRequestView>();
+            if (!manage) views = rows.Select(x => new SelfReleaseRequestView(x.Id, x.Target, x.Status, x.CreatedAt)).ToList();
+            else
+            {
+                var userIds = rows.Select(x => x.UserId).Distinct().ToArray();
+                var names = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, StringComparer.Ordinal, ct);
+                var slotIds = rows.Where(x => x.Target != SelfReleaseTargetSpectator).Select(x => x.Target).ToArray();
+                var parts = await (from p in db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && slotIds.Contains(x.Id))
+                                   join sg in db.Songs.AsNoTracking() on p.SongId equals sg.Id
+                                   join d in db.EventPartDefinitions.AsNoTracking() on p.PartDefinitionId equals d.Id
+                                   select new { p.Id, Song = sg.Title, Part = d.Name }).ToDictionaryAsync(x => x.Id, StringComparer.Ordinal, ct);
+                foreach (var x in rows)
+                {
+                    parts.TryGetValue(x.Target, out var pt);
+                    views.Add(new(x.Id, x.Target, x.Status, x.CreatedAt, x.Reason, names.GetValueOrDefault(x.UserId, ""), pt?.Song, pt?.Part, x.UserId == s.UserId));
+                }
+            }
+            await snapshot.CommitAsync(ct);
+            return new(EventEntryStatus.Ok, SelfRequests: views.ToArray());
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException) { return new(EventEntryStatus.Failed); }
+        finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
+    }
+
+    /// <summary>申請の取り下げ（申請した本人だけ。確認待ちのときだけ）。理由は消去する。</summary>
+    public Task<EventEntryResult> CancelSelfReleaseRequestAsync(AccountPasskeySession s, string eventId, string requestId, CancellationToken ct) =>
+        InTransactionAsync(async () =>
+        {
+            var now = clock.GetUtcNow();
+            var (status, _, _, _) = await AuthorizeCoreAsync(s, eventId, now, ct);
+            if (status != EventEntryStatus.Ok) throw new Abort(new(status));
+            var at = now.ToUnixTimeSeconds();
+            var rows = await db.SelfReleaseRequests.Where(x => x.Id == requestId && x.EventId == eventId && x.UserId == s.UserId && x.Status == "Pending")
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, "Cancelled").SetProperty(x => x.Reason, "").SetProperty(x => x.DecidedAt, at), ct);
+            if (rows != 1) throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
+            return new EventEntryResult(EventEntryStatus.Ok);
+        }, ct);
+
+    /// <summary>
+    /// 申請の判断。担当管理者（または全体管理者）だけ。承認すると <see cref="ConfirmSelfReleaseAsync"/> で取り消しが確定し、却下すると登録は変わらない。どちらも理由を消去し、申請者の受信箱へ結果を知らせる（同じトランザクション）。
+    /// 確認待ちでなければ409 notPending（二重判断・取り下げ後）。枠が既に別の人・観覧が既に無いときは、承認しても変更なしで申請だけ承認済みになる（結果は <c>already</c>）。
+    /// </summary>
+    public Task<EventEntryResult> DecideSelfReleaseAsync(AccountPasskeySession s, string eventId, string requestId, bool approve, CancellationToken ct) =>
+        InTransactionAsync(async () =>
+        {
+            var now = clock.GetUtcNow();
+            var (status, e, phase, manage) = await AuthorizeCoreAsync(s, eventId, now, ct, requireManage: true);
+            if (status != EventEntryStatus.Ok || !manage) throw new Abort(new(status == EventEntryStatus.Ok ? EventEntryStatus.NotFound : status));
+            var r = await db.SelfReleaseRequests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == requestId && x.EventId == eventId, ct);
+            if (r is null) throw new Abort(new(EventEntryStatus.NotFound));
+            if (r.Status != "Pending") throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
+            if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
+            EventReleaseItem[]? items = null;
+            if (approve)
+            {
+                var applied = await ConfirmSelfReleaseAsync(db, protection, e!, phase, r, s.UserId, now, ct);
+                if (applied.Status == EventReleaseStatus.Conflict) throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: applied.SlotIds));
+                if (applied.Status != EventReleaseStatus.Ok) throw new Abort(new(EventEntryStatus.Failed));
+                items = applied.Items;
+            }
+            var at = now.ToUnixTimeSeconds();
+            var state = approve ? "Approved" : "Rejected";
+            var rows = await db.SelfReleaseRequests.Where(x => x.Id == requestId && x.Status == "Pending")
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, state).SetProperty(x => x.Reason, "").SetProperty(x => x.DecidedAt, at).SetProperty(x => x.DecidedBy, s.UserId), ct);
+            if (rows != 1) throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
+            var what = r.Target == SelfReleaseTargetSpectator ? "観覧の申込み" : "演奏パート";
+            var changed = items?.Any(i => i.Status is "released" or "removed") == true;
+            await InboxNotifications.AddAsync(db, "self-release-decision", r.Id, [r.UserId], approve ? "登録の取り消しが承認されました" : "登録の取り消しが却下されました",
+                approve ? (changed ? $"イベント「{e!.Title}」の{what}の取り消しが承認され、登録を取り消しました。" : $"イベント「{e!.Title}」の{what}の取り消しが承認されましたが、登録は既に変わっていたため変更はありません。")
+                        : $"イベント「{e!.Title}」の{what}の取り消しは却下されました。登録はそのままです。詳しくは運営へご相談ください。", at, ct);
+            return new EventEntryResult(EventEntryStatus.Ok, ReleaseItems: items, SelfRequests: [new SelfReleaseRequestView(r.Id, r.Target, state, r.CreatedAt)]);
+        }, ct);
 }
