@@ -24,6 +24,7 @@ static class ServiceSettingsBackupChecks
         await RunPipelineAsync();
         await RunEndpointAsync();
         await RunRestoreEndpointAsync();
+        await RunCatalogEndpointAsync();
         RunTrigger();
         RunRegistration();
     }
@@ -231,6 +232,64 @@ static class ServiceSettingsBackupChecks
         using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + db + ";Pooling=False"); c.Open();
         using var cmd = c.CreateCommand(); cmd.CommandText = sql;
         return Convert.ToString(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) ?? "";
+    }
+
+    // バックアップ一覧（全保管）と削除のAPI。
+    static async Task RunCatalogEndpointAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sem-backup-catalog-api-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        const string Route = "/api/ui/admin/backup-catalog";
+        try
+        {
+            await using (var off = await Harness.StartAsync())
+            {
+                var a0 = await RoleChecks.Admin(off, "cat-off-admin"); var (c0, _) = await off.Login(a0);
+                var r0 = await c0.Get(Route);
+                Check(r0.Code == 200 && r0.Json().GetProperty("state").GetString() == "disabled" && r0.Json().GetProperty("items").GetArrayLength() == 0, "保存先が未構成なら disabled");
+                Check((await c0.Post(Route + "/delete", new Dictionary<string, object?> { ["id"] = new string('a', 32), ["confirm"] = "削除" })).Code == 409, "未構成の削除は409");
+            }
+            string Mk(string name, bool verified = true) { var d = Path.Combine(root, name); Directory.CreateDirectory(d); if (verified) File.WriteAllText(Path.Combine(d, "verified.json"), "{\"files\":[],\"bytes\":77}"); return name[^32..]; }
+            var idA = Mk(BackupNames.Create(BackupKind.Auto, DateTimeOffset.UtcNow.AddHours(-2))); var idM = Mk(BackupNames.Create(BackupKind.Manual, DateTimeOffset.UtcNow.AddHours(-3)));
+            var idB = Mk(BackupNames.Create(BackupKind.Manual, DateTimeOffset.UtcNow.AddHours(-4)), false);
+            await using var h = await Harness.StartAsync(services: s =>
+            {
+                s.AddSingleton(new BackupSettings(root));
+                s.AddSingleton(sp =>
+                {
+                    using var scope = sp.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.GetDbConnection().DataSource;
+                    return new ProductSettings(db, Path.Combine(Path.GetDirectoryName(db)!, "startup"), new AuthenticationSettings("https://localhost:5001", Path.Combine(Path.GetDirectoryName(db)!, "keys")));
+                });
+            });
+            var admin = await RoleChecks.Admin(h, "cat-admin"); var general = await h.SeedUser("cat-general"); var manager = await h.SeedUser("cat-manager");
+            var (ac, _) = await h.Login(admin); var (gc, _) = await h.Login(general); var (mc, _) = await h.Login(manager);
+            var lr = await ac.Get(Route); var j = lr.Json(); var items = j.GetProperty("items").EnumerateArray().ToArray();
+            Check(lr.Code == 200 && j.GetProperty("state").GetString() == "ready" && items.Length == 3 && items[0].GetProperty("reason").GetString() == "auto" && items[0].GetProperty("bytes").GetInt64() == 77 && !items[2].GetProperty("valid").GetBoolean()
+                && items.All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(new[] { "at", "bytes", "id", "reason", "valid" })), "一覧：新しい順・理由・サイズ・作成途中はvalid=false：" + lr.Body);
+            Check(!lr.Body.Contains("manual-") && !lr.Body.Contains("auto-") && !lr.Body.Contains(root), "一覧：名前・パスを返さない");
+            Check((await h.NewClient().Get(Route)).Code == 401 && (await gc.Get(Route)).Code == 403 && (await mc.Get(Route)).Code == 403 && (await ac.Get(Route + "?x=1")).Code == 400, "一覧：未認証401・一般/担当管理者403・クエリ400");
+            var del = Route + "/delete"; Dictionary<string, object?> Body(string id, object? confirm) => new() { ["id"] = id, ["confirm"] = confirm };
+            Check((await h.NewClient().Post(del, Body(idM, "削除"))).Code == 401 && (await gc.Post(del, Body(idM, "削除"))).Code == 403 && (await mc.Post(del, Body(idM, "削除"))).Code == 403, "削除：未認証401・一般/担当管理者403");
+            Check((await ac.Post(del, Body(idM, true))).Code == 400 && (await ac.Post(del, Body(idM, "消す"))).Code == 400 && (await ac.Post(del, new Dictionary<string, object?> { ["id"] = idM })).Code == 400
+                && (await ac.Post(del, new Dictionary<string, object?> { ["id"] = idM, ["confirm"] = "削除", ["x"] = 1 })).Code == 400, "削除：確認の語が無い・違う・真偽値・不要な項目は400");
+            Check((await ac.Post(del, Body(new string('f', 32), "削除"))).Code == 404 && Directory.GetDirectories(root).Length == 3, "削除：無い識別子は404・何も消えない");
+            // 復旧の予約が有効なあいだは消せない
+            var product = new ProductSettings(h.DbPath, Path.Combine(h.Dir, "startup"), new AuthenticationSettings(h.Origin, Path.Combine(h.Dir, "keys")));
+            var autoName = Directory.GetDirectories(root).Select(Path.GetFileName).First(n => n!.EndsWith(idA))!;
+            var made = RestoreReservation.Create(product, new BackupSettings(root), autoName, RestoreReservation.MarkerSha(new BackupSettings(root), autoName) ?? "", admin.Id, DateTimeOffset.UtcNow, out _);
+            Check(made == ReservationCreate.Created, "（前提）復旧の予約を作る");
+            var held = await ac.Post(del, Body(idM, "削除"));
+            Check(held.Code == 409 && held.Body.Contains("予約") && Directory.GetDirectories(root).Length == 3, "削除：復旧の予約が有効なあいだは409（消さない）");
+            RestoreReservation.Cancel(new BackupSettings(root));
+            var dr = await ac.Post(del, Body(idM, "削除"));
+            Check(dr.Code == 200 && dr.Json().GetProperty("deleted").GetBoolean() && Directory.GetDirectories(root).Length == 2 && !dr.Body.Contains("manual-"), "削除：1件だけ消える");
+            var audit = Scalar(h.DbPath, "SELECT \"ActorId\"||'|'||\"Action\"||'|'||\"EntityId\"||'|'||\"Detail\" FROM \"Audits\" WHERE \"Action\" = 'BackupDeleted'");
+            Check(audit.StartsWith(admin.Id + "|BackupDeleted|backup|手動（取得 ") && audit.EndsWith("JST）を削除") && !audit.Contains(idM) && !audit.Contains(root), "削除：監査に実行者・種類・取得時刻を残す（名前・パスは書かない）");
+            Check((await ac.Post(del, Body(idM, "削除"))).Code == 404, "同じものをもう一度は404");
+            Check((await ac.Post(del, Body(idB, "削除"))).Code == 200 && Directory.GetDirectories(root).Length == 1, "作成途中のものも消せる");
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 
     // 登録：保存先が設定されたときだけ、検知の口・合図・書き出し・ワーカーが入る。

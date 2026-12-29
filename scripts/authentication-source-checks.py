@@ -1791,7 +1791,7 @@ assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&
 assert 'expectedIsAdmin:u.isAdmin,isAdmin:a.draft.get(u.id)' in role_ui and 'filter(u=>a.draft.has(u.id))' in role_ui and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
 assert 'localStorage' not in role_ui and 'sessionStorage' not in role_ui and 'console.' not in role_ui and not _re.search(r'\.email\b|\bemail:',role_ui)  # 端末保存・console・メールを使わない（DTOは真偽だけ）
 assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'a.draft.get(env.actor)===false' in role_ui and 'acct-self-confirm' in role_ui  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
-assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self')" in admin_view  # 読み取り投影のDTOは変えない
+assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
 assert '提供しません' in admin_view and '「承認待ちボックス」で承認して行います' in (web/'ProductUI/invitation-administration-view.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
@@ -2812,7 +2812,7 @@ for _frag in ("path: API + '/common'", "path: API + '/common/reset'", "API + '/'
 assert '/preview' not in _mt_view and 'test-send' not in _mt_view and '/api/admin/mail-settings' not in _mt_view and 'PUT' not in _mt_view and "method: 'DELETE'" not in _mt_view  # プレビューAPIは無い（設計3.5は別PR）。書込みはPOSTだけ
 assert 'operationId: newOperation(), expectedVersion: version, subject: subject, body: body.replace' in _mt_view and "'/reauth-options'" in _mt_view and 'operationId: newOperation(), expectedVersion: version }' in _mt_view and 'serviceName: name, signature }' in _mt_view  # 送る本文はAPIの契約どおりの項目だけ
 # 画面の構造：一覧→種類の選択→件名・本文・プレースホルダ・共通項目、保存・既定へ戻すは確認を挟む、競合は上書きしない、結果不明は同じ操作番号で再送
-for _id in ('mt-list', 'mt-editor', 'mt-subject', 'mt-body', 'mt-placeholders', 'mt-trailer', 'mt-url-note', 'mt-field-error', 'mt-save', 'mt-reset', 'mt-confirm', 'mt-confirm-ok', 'mt-confirm-cancel', 'mt-conflict', 'mt-reload-latest', 'mt-retry', 'mt-common-name', 'mt-common-signature', 'mt-common-save', 'mt-common-reset', 'mt-status'):
+for _id in ('mt-list-user', 'mt-list-admin', 'mt-editor', 'mt-subject', 'mt-body', 'mt-placeholders', 'mt-trailer', 'mt-url-note', 'mt-field-error', 'mt-save', 'mt-reset', 'mt-confirm', 'mt-confirm-ok', 'mt-confirm-cancel', 'mt-conflict', 'mt-reload-latest', 'mt-retry', 'mt-common-name', 'mt-common-signature', 'mt-common-save', 'mt-common-reset', 'mt-status'):
  assert f"'{_id}'" in _mt_view, _id
 assert 'ask(' in _mt_view.split('function startSave()')[1].split('function startReset()')[0] and 'ask(' in _mt_view.split('function startReset()')[1].split('function startCommonSave()')[0] and 'ask(' in _mt_view.split('function startCommonSave()')[1].split('function startCommonReset()')[0] and 'ask(' in _mt_view.split('function startCommonReset()')[1].split('function retry()')[0]  # 保存・既定へ戻す（共通項目も）は確認を挟む
 assert _mt_view.count('newOperation()') == 4 and 'uncertain = op' in _mt_view and 'submit(uncertain)' in _mt_view  # 操作番号は確認後の操作ごとに1回だけ作り、結果不明の再送は同じ本文
