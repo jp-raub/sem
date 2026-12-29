@@ -412,7 +412,7 @@
  const SCOPES={
   '#/admin/common':{site:['サイトの設定',['#admin-site-settings']],'profile-questions':['プロフィールの設問の設定',['#admin-profile-questions']],ui:['UIの設定',['#admin-site-theme']]},
   '#/admin/presets':{parts:['演奏パート',['#admin-presets']],phases:['フェーズ',['#admin-event-phase-presets']],timetable:['タイムテーブル',['#admin-event-timetable-presets']],questions:['イベント設問',['#admin-event-question-presets']],checkin:['チェックイン項目',['#admin-checkin-presets']]},
-  '#/admin/notifications':{push:['プッシュ通知',['#admin-push-service']],'mail-server':['メールの送信サーバー',['#mail-settings']],'user-messages':['ユーザー向け通知内容',['#mail-templates']],'admin-messages':['管理者向け通知内容',['#admin-notifications']],signature:['メール通知の署名',['#mail-templates']]},
+  '#/admin/notifications':{push:['プッシュ通知',['#admin-push-service']],'mail-server':['メールの送信サーバー',['#mail-settings']],'user-messages':['ユーザー向け通知内容',['#mt-heading-panel','#mt-section-user']],'admin-messages':['管理者向け通知内容',['#mt-heading-panel','#mt-section-admin','#admin-notifications']],signature:['メール通知の署名',['#mt-heading-panel','#mt-common-panel']]},
   '#/admin/accounts':{users:['ユーザー一覧',['#admin-accounts-slot']],invitations:['招待管理',['#admin-invitation-slot']]},
   '#/admin/history':{operations:['操作履歴',['#history-audit']],audit:['監査履歴',[],'承認・否認した事項の履歴は、まだ接続していません。'],delivery:['通知メール送信履歴',['#history-delivery']]},
   '#/admin/backups':{settings:['バックアップ設定',['#backup-manual-info','#service-settings-backup']],list:['バックアップ一覧',['#service-restore']]}
