@@ -355,6 +355,10 @@ async function body({ page, context, reference, base, check, database, errors, r
    // 自動更新のオン・オフ：既定はオン。オフにすると戻っても取り直さず、「今すぐ更新」で最新にできる。設定は開き直しても残る。
    await page.waitForSelector('#auto-refresh-bar');
    check(await page.locator('#auto-refresh-switch').isChecked() && await page.locator('#refresh-now').isVisible(), '自動更新は既定でオン。スイッチと「今すぐ更新」が申し込みの画面に出る');
+   // 画面を下までスクロールしても、スイッチと「今すぐ更新」は見出しの下に付いて残る（V26：離れた場所で気付けなかった指摘）
+   await page.evaluate(() => { document.body.style.minHeight = '4000px'; window.scrollTo(0, 3000); }); await sleep(300);
+   check(await page.evaluate(() => { const b = document.querySelector('#auto-refresh-bar').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect(); return b.top >= h.bottom - 1 && b.top < h.bottom + 8 && b.bottom <= innerHeight; }), '下へスクロールしても、自動更新のスイッチが画面の上に残る');
+   await page.evaluate(() => { window.scrollTo(0, 0); document.body.style.minHeight = ''; });
    await page.locator('#auto-refresh-switch').uncheck(); await sleep(300);
    check(!(await page.locator('#auto-refresh-switch').isChecked()) && (await page.locator('#auto-refresh-state').textContent()).includes('オフ') && await page.evaluate(() => (localStorage.getItem('sem-auto-refresh-v1') || '').includes('false')), 'オフにすると、状態の文言が変わり、この端末へ保存される');
    const o0 = detailGets; await resume(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500);
