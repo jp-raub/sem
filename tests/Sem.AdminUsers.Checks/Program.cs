@@ -34,7 +34,7 @@ try{
  var json=JsonSerializer.Serialize(v,JsonSerializerOptions.Web);
  foreach(var secret in new[]{"PRIVATE_EMAIL","PRIVATE_PASSWORD_HASH","PRIVATE_CONCURRENCY","PRIVATE_REASON_SENTINEL","PRIVATE_OP_STAMP","@example.invalid","SecurityStamp","PasswordHash","TokenHash","EmailHash","credentialId","publicKey"})Check(!json.Contains(secret,StringComparison.OrdinalIgnoreCase),"秘密値・メールなし "+secret);
  var names=JsonDocument.Parse(json).RootElement.GetProperty("users")[0].EnumerateObject().Select(p=>p.Name).Order().ToArray();
- Check(string.Join(",",names)=="canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self","項目は最小（メール・stamp・鍵・トークンを含まない）");
+ Check(string.Join(",",names)=="canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self","項目は最小（メール・stamp・鍵・トークンを含まない）");
  Check(before.SequenceEqual(File.ReadAllBytes(file))&&wal.SequenceEqual(File.Exists(file+"-wal")?File.ReadAllBytes(file+"-wal"):[])&&!db.ChangeTracker.HasChanges(),"参照でDB・WAL・監査変更なし");
  AdminUserRow Row(string id)=>v.Users.Single(u=>u.Id==id);
  Check(v.Users.All(u=>u.LastLoginAt==null),"最終ログインの記録（UserLastLogins）が無い人は「不明」（null）。作成日時などで推測しない");
@@ -42,6 +42,11 @@ try{
  var recorded=(await Read()).View!;
  Check(recorded.Users.Single(u=>u.Id=="peer").LastLoginAt==DateTimeOffset.FromUnixTimeSeconds(1_800_000_000).ToString("O")&&recorded.Users.Where(u=>u.Id!="peer").All(u=>u.LastLoginAt==null),"記録のある人だけ最終ログインを返し、他の人は「不明」のまま");
  db.UserLastLogins.RemoveRange(db.UserLastLogins);await db.SaveChangesAsync();
+ Check(v.Users.All(u=>u.RegisteredAt==null),"登録完了の監査が無い人は登録日時「不明」（null）。作成日時などで推測しない");
+ db.Audits.AddRange(new Audit{ActorId="plain",Action="JoinCompleted",EntityId="invitation:x",At=1_700_000_500},new Audit{ActorId="plain",Action=JoinService.CompletedAction,EntityId="invitation:y",At=1_700_000_900},new Audit{ActorId="priv",Action="PrivilegedSetupCompleted",EntityId="setup:privileged",At=1_700_000_100},new Audit{ActorId="peer",Action="OtherAction",EntityId="z",At=1_700_000_200});await db.SaveChangesAsync();
+ var reg=(await Read()).View!;string R(string i)=>reg.Users.Single(u=>u.Id==i).RegisteredAt!;
+ Check(R("plain")==DateTimeOffset.FromUnixTimeSeconds(1_700_000_500).ToString("O")&&R("priv")==DateTimeOffset.FromUnixTimeSeconds(1_700_000_100).ToString("O")&&reg.Users.Single(u=>u.Id=="peer").RegisteredAt==null,"登録日時は登録完了の監査のうち最も古い時刻。無関係な監査では補わない");
+ db.Audits.RemoveRange(db.Audits);await db.SaveChangesAsync();
  Check(Row("actor").DisplayName=="<b>合成管理者</b>","表示名はそのまま（HTMLは画面側で文字として表示）");
  Check(Row("actor").Self&&!Row("actor").CanRecover&&Row("actor").IsAdmin,"自分自身は復旧の対象にできない");
  Check(Row("priv").Privileged&&Row("priv").IsAdmin&&!Row("priv").CanRecover,"特権アカウントは復旧の対象にできない（運用者の手順）");

@@ -3,7 +3,7 @@
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実SMTP・実メール・実機は使わない（メールは1通も送らない）。検査専用の状態の確認は、合成DBへ node:sqlite だけで行う。
 // 対象API：GET /api/ui/admin/mail-templates（一覧）・GET …/{kindId}・POST …/{kindId}（保存）・POST …/{kindId}/reset・POST …/common・POST …/common/reset（T30 ③-3）。プレビューAPIは無い（設計3.5は別PR）ので画面にも無い。
 // 待ち条件の方針（過去にCIで落ちた2つの誤りを避ける）：
-//  - 画面の再描画で入力が消える競合：画面を開いた直後は、一覧と編集欄が「読み込み済み」の印（#mt-list[data-state=ready]・#mt-editor[data-state=ready][data-kind=…]）になってから入力する。入力したら、入力欄の値が保たれていることを待ってから押す（fillHold）。
+//  - 画面の再描画で入力が消える競合：画面を開いた直後は、一覧と編集欄が「読み込み済み」の印（#mt-list-user[data-state=ready]・#mt-editor[data-state=ready][data-kind=…]）になってから入力する。入力したら、入力欄の値が保たれていることを待ってから押す（fillHold）。
 //  - 自分が送った操作のリクエスト数：全体の累計ではなく、操作の直前に取った基準値（mark）からの差で数える。画面の操作の前に補助の取得（CSRF・GET）が入っても数えない。
 // 確認できること／できないことは docs/ui/IMPLEMENTATION-MAP.ja.md に記す（CI・実機・公開環境・人の受入は未確認）。
 const ME = 'synthetic-user';
@@ -77,11 +77,11 @@ async function body(args) {
   await page.goto(base + '/#/admin/mail-templates');
   await page.reload();
   await page.waitForSelector('#mail-templates');
-  await page.waitForSelector('#mt-list[data-state=ready]');
+  await page.waitForSelector('#mt-list-user[data-state=ready]');
   await page.waitForFunction(() => document.querySelector('#mail-templates')?.dataset.busy === 'false');
  };
  const openKind = async id => {
-  await page.locator(`#mt-list button[data-kind="${id}"]`).click();
+  await page.locator(`.mt-list button[data-kind="${id}"]`).click();
   await page.waitForFunction(k => { const e = document.querySelector('#mt-editor'); return e?.dataset.state === 'ready' && e.dataset.kind === k && !!document.querySelector('#mt-subject') && document.querySelector('#mail-templates').dataset.busy === 'false'; }, id);
  };
  // 入力して、値が保たれていることを待つ（再描画で消える競合を避ける）。
@@ -96,7 +96,7 @@ async function body(args) {
  const confirmCancel = async () => { await page.locator('#mt-confirm-cancel').click(); await page.waitForSelector('#mt-confirm', { state: 'hidden' }); };
  const apiGet = path => page.evaluate(async p => { const r = await fetch(p, { credentials: 'same-origin' }); return { status: r.status, json: await r.json().catch(() => null) }; }, path);
  const apiPost = (path, data) => page.evaluate(async ([p, b]) => { const t = (await (await fetch('/api/auth/csrf')).json()).token; const r = await fetch(p, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': t }, body: JSON.stringify(b) }); return { status: r.status, json: await r.json().catch(() => null) }; }, [path, data]);
- const fits = () => page.evaluate(() => { const b = document.querySelector('#mt-body'), s = document.querySelector('#mt-subject'), r = b?.getBoundingClientRect(), q = s?.getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth + 1, body: !r || (r.left >= 0 && r.right <= innerWidth + 1), subject: !q || (q.left >= 0 && q.right <= innerWidth + 1), table: (() => { const w = document.querySelector('#mt-list .table-wrap'); return !w || w.getBoundingClientRect().right <= innerWidth + 1; })() }; });
+ const fits = () => page.evaluate(() => { const b = document.querySelector('#mt-body'), s = document.querySelector('#mt-subject'), r = b?.getBoundingClientRect(), q = s?.getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth + 1, body: !r || (r.left >= 0 && r.right <= innerWidth + 1), subject: !q || (q.left >= 0 && q.right <= innerWidth + 1), table: (() => { const w = document.querySelector('.mt-list .table-wrap'); return !w || w.getBoundingClientRect().right <= innerWidth + 1; })() }; });
  const opIds = ms => ms.map(m => m.body.operationId);
 
  // ---- demo：製品APIも新JSも持たない ----
@@ -116,7 +116,7 @@ async function body(args) {
   const g0 = listGets.length;
   await page.goto(base + '/#/admin/mail-templates'); await page.reload();
   await page.waitForSelector('#app [role=alert]');
-  check((await text('#app [role=alert]')).includes('全体管理者の権限が必要です') && await page.locator('#mt-list,#mt-editor,#mt-subject,#mt-common-name').count() === 0, '非管理者には権限の案内だけで、一覧・フォームを出さない');
+  check((await text('#app [role=alert]')).includes('全体管理者の権限が必要です') && await page.locator('.mt-list,#mt-editor,#mt-subject,#mt-common-name').count() === 0, '非管理者には権限の案内だけで、一覧・フォームを出さない');
   check(listGets.length === g0, '非管理者の画面はメール文面のAPIを呼ばない');
   check((await apiGet(LIST_PATH)).status === 403 && (await apiGet(LIST_PATH + '/' + KIND)).status === 403, '非管理者がAPIを直接呼んでも403');
  }
@@ -129,19 +129,31 @@ async function body(args) {
  {
   await page.goto(base + '/#/admin/notifications'); await page.waitForSelector('#header-drawer a.menu-l3', { state: 'attached' });
   const labels = await page.locator('#header-drawer a.menu-l3').allTextContents();
-  check(labels.indexOf('通知内容の設定') === labels.indexOf('メールSMTP設定') + 1 && labels.filter(t => t === '通知内容の設定').length === 1, '通知設定のページを開くと、メニューの「メールSMTP設定」の直後へ「通知内容の設定」が1つ出る');
-  if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: '通知内容の設定' }).click();
-  await page.waitForSelector('#mt-list[data-state=ready]');
-  check(await page.evaluate(() => location.hash === '#/admin/notifications' && document.querySelector('#header-drawer').hidden), '項のクリックでメール文面の枠へ移りメニューが閉じる');
+  check(labels.indexOf('ユーザー向け通知内容') === labels.indexOf('メールの送信サーバー') + 1 && labels.filter(t => t === 'ユーザー向け通知内容').length === 1, '通知設定のページを開くと、メニューの「メールの送信サーバー」の直後へ「ユーザー向け通知内容」が1つ出る');
+  if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: 'ユーザー向け通知内容' }).click();
+  await page.waitForSelector('#mt-list-user[data-state=ready]');
+  check(await page.evaluate(() => location.hash === '#/admin/notifications?f=user-messages' && document.querySelector('#header-drawer').hidden), '項のクリックでメール文面の枠へ移りメニューが閉じる');
+  const vis = () => page.evaluate(() => ['#mt-section-user', '#mt-section-admin', '#mt-common-panel', '#admin-notifications'].map(s => { const e = document.querySelector(s); return e && !e.hidden && getComputedStyle(e).display !== 'none' ? 1 : 0; }).join(''));
+  check(await vis() === '1000', 'ユーザー向け通知内容のページには、ユーザー向けの表だけを出す');
+  for (const [f, want] of [['admin-messages', '0101'], ['signature', '0010']]) {
+   await page.goto(base + '/#/admin/notifications?f=' + f); await page.waitForFunction(w => document.querySelector('#mail-templates') && [...document.querySelectorAll('#mt-section-user,#mt-section-admin,#mt-common-panel,#admin-notifications')].length >= 3, want);
+   await page.waitForFunction(f => location.hash.endsWith('?f=' + f) && document.querySelector('#mt-list-user[data-state=ready]'), f);
+   check(await vis() === want, '?f=' + f + ' では、その区画だけを出す');
+  }
+  await page.goto(base + '/#/admin/notifications?f=user-messages'); await page.waitForSelector('#mt-list-user[data-state=ready]');
  }
  await visit();
  {
   const api = await apiGet(LIST_PATH);
   check(api.status === 200 && api.json.items.length === 20, '合成DBの一覧APIは20種を返す');
-  const rows = await page.locator('#mt-table tbody tr').count();
-  check(rows === 20 && (await page.locator('#mt-table tbody tr').evaluateAll(trs => trs.every(r => r.querySelector('[data-customized="false"]')?.textContent === '既定'))), '一覧は20種で、未編集の種類はすべて「既定」と表示する');
-  const labels = await page.locator('#mt-table tbody th').allTextContents();
-  check(JSON.stringify(labels) === JSON.stringify(api.json.items.map(i => i.label)) && labels.includes('開催通知') && labels.includes('演奏登録の受付'), '種類名はAPIの並び・日本語名どおり');
+  const rows = await page.locator('.mt-list tbody tr').count();
+  check(rows === 20 && (await page.locator('.mt-list tbody tr').evaluateAll(trs => trs.every(r => r.dataset.customized === 'false'))), '一覧は20種で、未編集の種類はすべて未編集として扱う');
+  const labels = await page.locator('.mt-list tbody th').allTextContents();
+  check(JSON.stringify([...labels].sort()) === JSON.stringify(api.json.items.map(i => i.label).sort()) && labels.includes('開催通知') && labels.includes('演奏登録の受付'), '種類名はAPIの日本語名どおり');
+  const heads = await page.locator('.mt-list thead').evaluateAll(hs => hs.map(h => [...h.querySelectorAll('th')].map(t => t.textContent).join('/')));
+  check(heads.length === 2 && heads.every(h => h === '種類名/送信されるタイミング') && await page.locator('#mt-section-user h2').textContent() === 'ユーザー向け通知内容' && await page.locator('#mt-section-admin h2').textContent() === '管理者向け通知内容', '表は「種類名」「送信されるタイミング」だけで、ユーザー向け・管理者向けに分かれる');
+  const adminKinds = api.json.items.filter(i => i.audience === 'admin').map(i => i.label);
+  check(adminKinds.length >= 3 && JSON.stringify(await page.locator('#mt-list-admin tbody th').allTextContents()) === JSON.stringify(adminKinds) && (await page.locator('.mt-list tbody td').allTextContents()).every(t => t.length > 0), '管理者向けの表は管理者向けの種類だけで、送信されるタイミングが全行にある');
   check(await page.locator('#mt-common-name').inputValue() === 'SEM' && await page.locator('#mt-common-signature').inputValue() === '', '共通項目の初期値はサービス名「SEM」・署名なし');
   const intro = await text('#mail-templates .preview-notice');
   check(intro.includes('プレビューは未対応') && intro.includes('確認のあとに反映') && !/テスト送信|プレビューを表示/.test(await content('#mail-templates')), '説明にプレビュー未対応と確認のあとに反映を示し、プレビュー・テスト送信の入口を出さない');
@@ -217,7 +229,7 @@ async function body(args) {
   check(r && r.Version === 1 && r.SubjectTemplate === SUBJECT_1 && r.BodyTemplate.includes(SENTINEL) && audits().join() === 'MailTemplateUpdated', 'DBに版1で保存され、監査は1件（MailTemplateUpdated）');
   check(await page.locator('#mt-status').getAttribute('role') === 'status' && (await statusNow()).includes('以後に送るメールから'), '成功は status で示し、反映の範囲（送信済みは変わらない）を説明する');
   await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open && document.querySelector('#mt-editor').dataset.state === 'none');
-  check(await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '編集済み', '保存できたらモーダルが閉じ、一覧の状態が「編集済み」になる');
+  check(await page.locator(`[data-kind-row="${KIND}"]`).getAttribute('data-customized') === 'true', '保存できたらモーダルが閉じ、一覧の行が編集済みになる');
   await openKind(KIND);
   check(await page.locator('#mt-kind-state').textContent() === '編集済み' && await page.locator('#mt-reset').isEnabled() && (await text('#mt-dirty')) === '変更はありません', '開き直すと「編集済み」で、既定へ戻せて、変更なしと示す');
   check((await page.locator('#mt-body').evaluate(e => e.value)).includes(SENTINEL) && (await text('#mt-kind-updated')).includes('最終更新'), '編集欄はサーバーの保存結果で表示し、最終更新日時を示す');
@@ -261,7 +273,7 @@ async function body(args) {
   const r = row(KIND);
   check(r && r.Version === 2 && r.SubjectTemplate === null && r.BodyTemplate === null && audits().join() === 'MailTemplateUpdated,MailTemplateReset', 'DBは件名・本文がNULL・版2、監査にリセットが残る');
   const api = (await apiGet(LIST_PATH + '/' + KIND)).json;
-  check(await page.locator('#mt-kind-state').textContent() === '既定の文面' && await page.locator('#mt-subject').evaluate(e => e.value) === api.defaultSubject && await page.locator('#mt-reset').isDisabled() && await page.locator(`[data-kind-row="${KIND}"] [data-customized]`).textContent() === '既定', '画面は既定の文面・一覧は「既定」に戻り、もう一度戻す操作は押せない');
+  check(await page.locator('#mt-kind-state').textContent() === '既定の文面' && await page.locator('#mt-subject').evaluate(e => e.value) === api.defaultSubject && await page.locator('#mt-reset').isDisabled() && await page.locator(`[data-kind-row="${KIND}"]`).getAttribute('data-customized') === 'false', '画面は既定の文面・一覧は未編集に戻り、もう一度戻す操作は押せない');
   lap('既定に戻す');
  }
 
@@ -333,6 +345,9 @@ async function body(args) {
   await page.locator('#mt-close').click();
   if (await page.locator('#mt-confirm:not([hidden])').count()) await confirmOk();
   await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open);
+  check((await text('#mt-common-current-name')) === 'SEM' && (await text('#mt-common-current-signature')).includes('なし'), '署名の枠に現在の値（サービス名「SEM」・署名なし）を表示する');
+  await page.locator('#mt-common-edit').click();
+  await page.waitForFunction(() => document.querySelector('#mt-common-dialog').open);
   await fillHold('#mt-common-name', '合成サービス名');
   await fillHold('#mt-common-signature', '合成署名1行目\n署名2行目');
   check((await text('#mt-common-dirty')) === '未保存の変更があります', '共通項目も未保存の変更を示す');
@@ -348,11 +363,15 @@ async function body(args) {
   check(since(m).length === 1 && common() === null && await page.locator('#mt-common-signature').getAttribute('aria-invalid') === 'true', '署名にURLを含めると保存は拒否され（400）、何も保存されず、入力欄の近くに案内を出す');
   await fillHold('#mt-common-signature', '合成署名1行目\n署名2行目');
   await askOpen('#mt-common-save'); await confirmOk();
-  await waitStatus('ok', '共通項目を保存しました');
+  await waitStatus('ok', '署名・サービス名を保存しました');
+  await page.waitForFunction(() => !document.querySelector('#mt-common-dialog').open);
+  check((await text('#mt-common-current-name')) === '合成サービス名' && (await text('#mt-common-current-signature')).includes('署名2行目'), '保存できたらモーダルが閉じ、署名の枠にサーバーの結果を表示する');
   const s = sent(m);
   check(s.length === 2 && s[1].path === LIST_PATH + '/common' && Object.keys(s[1].body).join() === 'operationId,expectedVersion,serviceName,signature' && s[1].body.expectedVersion === 0 && s[1].body.serviceName === '合成サービス名', '共通項目の保存は固定の4項目だけを送る');
   const c = common();
   check(c && c.ServiceName === '合成サービス名' && c.Signature === '合成署名1行目\n署名2行目' && c.Version === 1 && await page.locator('#mt-common-name').inputValue() === '合成サービス名' && await page.locator('#mt-common-reset').isEnabled(), 'DBに版1で保存され、画面はサーバーの結果を表示し、初期値へ戻せる');
+  await page.locator('#mt-common-edit').click();
+  await page.waitForFunction(() => document.querySelector('#mt-common-dialog').open);
   await askOpen('#mt-common-reset'); await confirmOk();
   await waitStatus('ok', '初期値へ戻しました');
   const r = sent(m).at(-1);

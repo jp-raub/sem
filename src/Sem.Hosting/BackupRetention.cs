@@ -203,6 +203,9 @@ public static class BackupRetention
         return new(failed > 0 ? "delete-failed" : "ok", deleted, failed, skipped);
     }
 
+    /// <summary>管理者の操作で1件を消す（<see cref="BackupCatalog.Delete"/>）。判定は期限切れの削除と同じ（保存先の直下の実ディレクトリ・リンクなし）。1＝削除　0＝触れなかった　-1＝失敗。</summary>
+    public static int DeleteOne(string root, string name, Regex shape) => Delete(root, name, shape, null);
+
     // 1：削除した　0：リンクを含む／実体が変わっていて触れなかった　-1：削除に失敗
     private static int Delete(string root, string name, Regex shape, Action<string>? beforeDelete)
     {

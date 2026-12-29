@@ -599,3 +599,5 @@ node scripts/ui-inventory-browser.cjs
 [画面デザインの選択](DESIGN-STYLE-CONNECTION.ja.md)。配色・明るさとは別に、形・余白・罫線の4スタイルを、サイトの既定（サービス管理のサイトのテーマ設定）と個人の表示設定で選べる。既定はA（現在の見た目）。CSSの上書き（管理者・利用者）は [画面のカスタムCSS](CUSTOM-CSS-CONNECTION.ja.md)。固定mockは変更していない。公開版への migration 適用・実機での目視は未確認。
 
 [画面のカスタムCSS](CUSTOM-CSS-CONNECTION.ja.md)。管理者はサイト全体、利用者は自分の画面だけに、生のCSSを上書きできる（表示設定／サイトのテーマ設定から）。サーバーが保存時に危険な記法（`url()`・`@import`・`!important`・エスケープ・実行系など）とサイズ上限を検査し、サイトの変更は監査へ記録。重要な表示は隠せず、隠れたら自動で無効。URLの `?sem-css=off` で無効のまま開ける。固定mockは変更していない。公開版への migration（`AddCustomCss`）の適用は未実施。
+
+[バックアップ一覧と削除の接続](BACKUP-CATALOG-CONNECTION.ja.md)。バックアップ管理の「バックアップ一覧」用に、全保管（日次の自動・手動・復旧前の退避・migration適用前・設定の自動保管）を1つにまとめた `GET /api/ui/admin/backup-catalog` と、1件を消す `POST …/delete`（確認の語「削除」・予約中と使用中は消さない・監査）を追加（全体管理者のみ）。画面は別PR。migration不要。
