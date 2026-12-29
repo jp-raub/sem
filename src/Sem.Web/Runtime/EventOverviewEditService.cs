@@ -230,6 +230,13 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         e.DescriptionFormat == i.DescriptionFormat && e.Description == i.Description && e.AnnouncementMessage == i.AnnouncementMessage && e.SelfReleaseAllowed == i.SelfReleaseAllowed && e.WaitlistEnabled == i.WaitlistEnabled && SameInstant(e.WaitlistDeadline, i.WaitlistDeadline) &&
         SameInstant(e.ScheduledDate, i.ScheduledDate) && SameInstant(e.OpensAt, i.OpensAt);
 
+    /// <summary>操作履歴の状態データ。概要の設定値（管理者が編集した本文・URLを含む）。個人情報・秘密値は含まない。</summary>
+    static string? OverviewState(string title, string? scheduled, string? opens, string location, string locationUrl, string icon, int? capacity, string format, string description,
+        string announcement, string? themeId, int? mode, bool selfRelease, bool waitlist, string? waitlistDeadline) =>
+        AuditState.Build(("タイトル", title), ("開催日", scheduled), ("開場日時", opens), ("場所", location), ("場所URL", locationUrl), ("アイコン", icon), ("定員", capacity),
+            ("概要の形式", format), ("概要本文", description), ("お知らせ", announcement), ("配色", themeId ?? "（継承）"), ("配色モード", mode is null ? "（継承）" : mode.ToString()),
+            ("本人による登録の取り消し", selfRelease ? "許可する" : "許可しない"), ("観覧のキャンセル待ち", waitlist ? "受け入れる" : "受け入れない"), ("キャンセル待ちの締切", waitlistDeadline));
+
     /// <summary>Detail：変更された項目名だけ（例「概要変更：タイトル・開催日」「配色変更」）。変更が無ければ null。概要本文・URL・お知らせの値は入れない。</summary>
     static string? ChangeDetail(SessionEvent e, EventOverviewSaveInput i, EventThemePreference? theme)
     {
@@ -337,7 +344,9 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         }
 
         // 監査：保存したという事実と、サーバーが組み立てた変更項目名の要約（Detail。N04）。同じコミット。値（本文・URL）は書かず、タイトルだけ旧→新を各40字で書く。
-        db.Audits.Add(new Audit { ActorId = s.UserId, Action = AuditAction, EntityId = eventId, Detail = ChangeDetail(e, input, theme), At = clock.GetUtcNow().ToUnixTimeSeconds() });
+        var stateBefore = OverviewState(e.Title, e.ScheduledDate, e.OpensAt, e.Location, e.LocationUrl, e.Icon, e.Capacity, e.DescriptionFormat, e.Description, e.AnnouncementMessage, theme?.ThemeId, theme?.Mode, e.SelfReleaseAllowed, e.WaitlistEnabled, e.WaitlistDeadline);
+        var stateAfter = OverviewState(input.Title, ProfileQrService.Format(input.ScheduledDate), input.OpensAt is { } oa ? ProfileQrService.Format(oa) : null, input.Location, input.LocationUrl, input.Icon, input.Capacity, input.DescriptionFormat, input.Description, input.AnnouncementMessage, input.ThemeId, input.Mode, input.SelfReleaseAllowed, input.WaitlistEnabled, input.WaitlistDeadline is { } wd ? ProfileQrService.Format(wd) : null);
+        db.Audits.Add(new Audit { ActorId = s.UserId, Action = AuditAction, EntityId = eventId, Detail = ChangeDetail(e, input, theme), BeforeState = stateBefore, AfterState = stateAfter, At = clock.GetUtcNow().ToUnixTimeSeconds() });
         var auditRows = 1;
         // 本人による登録の取り消しの許可が変わるときは、従来の設定変更と同じ監査（EventSelfReleaseSettingChanged）も残す。
         if (e.SelfReleaseAllowed != input.SelfReleaseAllowed)
