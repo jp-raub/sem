@@ -36,7 +36,7 @@ window.SemAdminUsers=(()=>{
   if(!keys(v,'actorId,more,page,siteName,users')||!id(v.actorId)||!text(v.siteName,2000)||!Number.isInteger(v.page)||v.page<0||typeof v.more!=='boolean'||!Array.isArray(v.users)||v.users.length>100)return false;
   const seen=new Set();
   return v.users.every(u=>{
-   if(!keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self')||!id(u.id)||seen.has(u.id)||!text(u.displayName,2000)||!date(u.lastLoginAt))return false;seen.add(u.id);
+   if(!keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self')||!id(u.id)||seen.has(u.id)||!text(u.displayName,2000)||!date(u.lastLoginAt)||!date(u.registeredAt))return false;seen.add(u.id);
    if(!['canRecover','emailConfirmed','enabled','eventAdmin','isAdmin','privileged','self'].every(k=>typeof u[k]==='boolean'))return false;
    // 自分自身・特権アカウントは復旧の対象にならない（サーバーも拒否するが、表示でも矛盾を受け入れない）。
    if(u.self!==(u.id===v.actorId)||u.canRecover&&(u.self||u.privileged||!u.emailConfirmed))return false;
