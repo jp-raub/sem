@@ -11,6 +11,8 @@ public sealed class AppearanceEditOptions
 {
     public int IpPermitLimit { get; set; } = 60;
     public int UserPermitLimit { get; set; } = 30;
+    /// <summary>画面CSSの読取（ページごとに1回）のIP別の上限。他の読取と数を分け、既存の読取の枠を使い切らせない。</summary>
+    public int CssReadPermitLimit { get; set; } = 120;
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
@@ -31,11 +33,18 @@ public static class AppearanceEditEndpoints
     {
         services.AddOptions<AppearanceEditOptions>();
         services.AddScoped<AppearanceEditService>();
+        services.AddScoped<CustomCssService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<AppearanceEditOptions>>().Value;
             return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|appearance-edit",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = limits.IpPermitLimit, Window = limits.Window, QueueLimit = 0 });
+        }));
+        services.AddRateLimiter(o => o.AddPolicy(CustomCssEndpoints.ReadPolicy, c =>
+        {
+            var limits = c.RequestServices.GetRequiredService<IOptions<AppearanceEditOptions>>().Value;
+            return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|custom-css-read",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limits.CssReadPermitLimit, Window = limits.Window, QueueLimit = 0 });
         }));
         return services;
     }

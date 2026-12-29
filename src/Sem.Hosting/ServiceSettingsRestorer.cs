@@ -211,9 +211,11 @@ public static class ServiceSettingsRestorer
             var r = rows.FirstOrDefault();
             var themeId = r?["ThemeId"] as string; var mode = r?["Mode"];
             object? style = null; if (r is not null) r.TryGetValue("Style", out style); // 画面デザイン。この列が無い古い保管は「未設定」（既定のA）
+            object? css = null, cssOn = null; if (r is not null) { r.TryGetValue("CustomCss", out css); r.TryGetValue("CustomCssEnabled", out cssOn); } // 画面CSSの上書き。この列が無い古い保管は「なし・無効」
+            cssOn = cssOn is null || Convert.ToInt64(cssOn, CultureInfo.InvariantCulture) == 0 || css is null ? 0L : 1L;
             if (themeId is not null && Get("ThemeCatalogEntries", ["Id"], new() { ["Id"] = themeId }) is null) themeId = null;
-            if (Get("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }) is null && themeId is null && mode is null && style is null) return;
-            if (Write("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }, new() { ["ThemeId"] = themeId, ["Mode"] = mode, ["Style"] = style }, "RowVersion", false, r is null ? 0 : Convert.ToInt64(r["RowVersion"], CultureInfo.InvariantCulture))) Count("SiteThemePreferences");
+            if (Get("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }) is null && themeId is null && mode is null && style is null && css is null) return;
+            if (Write("SiteThemePreferences", ["Id"], new() { ["Id"] = 1L }, new() { ["ThemeId"] = themeId, ["Mode"] = mode, ["Style"] = style, ["CustomCss"] = css, ["CustomCssEnabled"] = cssOn }, "RowVersion", false, r is null ? 0 : Convert.ToInt64(r["RowVersion"], CultureInfo.InvariantCulture))) Count("SiteThemePreferences");
         }
 
         // 保管に無い追加の配色は、誰にも使われていなければ取り除く（使われているものは残す）。

@@ -321,3 +321,11 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - イベントごとの層（`EventThemePreferences`）には持たせない（デザインは個人とサイトの2層）。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。既存行の保持・CHECK）、`scripts/storage-source-checks.py`。
 - **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [画面デザインの選択](../ui/DESIGN-STYLE-CONNECTION.ja.md)。
+
+## 画面のカスタムCSS（migration `AddCustomCss`）
+
+有効migrationは**66件**。**既存の表 `UserThemePreferences`（本人）・`SiteThemePreferences`（サイト）へ、列 `CustomCss`（TEXT・NULL可）・`CustomCssEnabled`（INTEGER NOT NULL DEFAULT 0）を足すだけ**。CHECK `CK_*_CustomCss` で有効は0/1・本文は16384文字まで。危険な記法の拒否は保存時のサーバー検査（DBのCHECKではない）。既存行は本文なし・無効。2表は作り直しになる（台帳の `rebuildTables`。区分は manual）。
+
+- migrationのIDは、先にマージされたもの（`AddEventWaitlist` など）より後ろへ付ける。`scripts/storage-source-checks.py` が、直前のコミットの一覧が先頭一致で残ることを検査する。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。既存行の保持・既定値・CHECK）、`scripts/storage-source-checks.py`。接続の内容は [画面のカスタムCSS](../ui/CUSTOM-CSS-CONNECTION.ja.md)。
+- **実DB・公開版への適用は未実施**。

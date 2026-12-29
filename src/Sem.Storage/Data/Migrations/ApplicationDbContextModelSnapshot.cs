@@ -2858,6 +2858,14 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.Property<int>("Id")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CustomCss")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CustomCssEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<int?>("Mode")
                         .HasColumnType("INTEGER");
 
@@ -2878,6 +2886,8 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
                     b.ToTable("SiteThemePreferences", null, t =>
                         {
+                            t.HasCheckConstraint("CK_SiteThemePreferences_CustomCss", "\"CustomCssEnabled\" IN (0,1) AND (\"CustomCss\" IS NULL OR length(\"CustomCss\")<=16384)");
+
                             t.HasCheckConstraint("CK_SiteThemePreferences_Id", "\"Id\"=1");
 
                             t.HasCheckConstraint("CK_SiteThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
@@ -3211,6 +3221,14 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .HasMaxLength(450)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CustomCss")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CustomCssEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<int?>("Mode")
                         .HasColumnType("INTEGER");
 
@@ -3231,6 +3249,8 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
                     b.ToTable("UserThemePreferences", null, t =>
                         {
+                            t.HasCheckConstraint("CK_UserThemePreferences_CustomCss", "\"CustomCssEnabled\" IN (0,1) AND (\"CustomCss\" IS NULL OR length(\"CustomCss\")<=16384)");
+
                             t.HasCheckConstraint("CK_UserThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
 
                             t.HasCheckConstraint("CK_UserThemePreferences_RowVersion", "\"RowVersion\">=0");
