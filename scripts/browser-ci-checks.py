@@ -530,6 +530,17 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertEqual(self.job_events.count('SEM_FOCUSED_THEME_SETTINGS'), 1)
         self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
 
+    def test_focused_width_stage_bounded(self):
+        # 画面の横幅の統一（WIDTH）は、全接続回帰の読取制限に触れないよう、acceptance-browser-events の専用stepで1回だけ実行する。
+        self.assertEqual(self.job_events.count('SEM_FOCUSED_WIDTH'), 1)
+        self.assertNotIn('SEM_FOCUSED_WIDTH', self.job_main + self.job_focused + self.job_progress)
+        stage = self.job_events.split("      - name: 画面の横幅の統一", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_WIDTH: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
+        self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
+
     def test_focused_invitation_write_stage_bounded(self):
         # 本人の招待画面の依頼送信・リンク表示UI（INVITATION_WRITE。WP23 PR⑤）は、acceptance-browser-events の専用stepで1回だけ実行し、個別の上限（2分。ローカル実測は起動を含めて約25秒）を持つ。focused には置かない。
         self.assertIn("SEM_FOCUSED_INVITATION_WRITE: '1'", self.job_events)
