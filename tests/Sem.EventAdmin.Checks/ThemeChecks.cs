@@ -32,9 +32,9 @@ static class ThemeChecks
     static Dictionary<string, object?> Edit(string id, long version, string name, string accent = "#112233") =>
         new() { ["id"] = id, ["key"] = null, ["expectedVersion"] = version, ["name"] = name, ["accent"] = accent, ["background"] = "#F5F5F5", ["surface"] = "#FFFFFF", ["text"] = "#222222" };
     static object Del(string id, long version) => new Dictionary<string, object?> { ["id"] = id, ["expectedVersion"] = version };
-    static Dictionary<string, object?> SiteTheme(long expected, string? id = null, string? key = null, string? mode = null) => new()
+    static Dictionary<string, object?> SiteTheme(long expected, string? id = null, string? key = null, string? mode = null, string? style = null) => new()
     {
-        ["expectedVersion"] = expected, ["theme"] = id is not null ? new { id } : key is not null ? new { key } : null, ["mode"] = mode
+        ["expectedVersion"] = expected, ["theme"] = id is not null ? new { id } : key is not null ? new { key } : null, ["mode"] = mode, ["style"] = style
     };
     static Dictionary<string, object?> Req(object[]? upserts = null, object[]? deleted = null, Dictionary<string, object?>? site = null, string? op = null) =>
         new() { ["operationId"] = op ?? Op(), ["upserts"] = upserts ?? [], ["deleted"] = deleted ?? [], ["site"] = site };
@@ -106,7 +106,7 @@ static class ThemeChecks
         Check(t0.Select(t => Str(t, "id")).SequenceEqual(BuiltIns) && t0.All(t => t.GetProperty("builtIn").GetBoolean() && t.GetProperty("version").GetInt64() == 0 && !t.GetProperty("inUse").GetBoolean()), "組み込み10件（定義順・版0・未使用）");
         Check(t0[0].EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["accent", "background", "builtIn", "id", "inUse", "name", "surface", "text", "version"]), "テーマのキーは id・name・4色・builtIn・version・inUse");
         var s0 = g0.Json().GetProperty("site");
-        Check(s0.GetProperty("themeId").ValueKind == JsonValueKind.Null && s0.GetProperty("mode").ValueKind == JsonValueKind.Null && s0.GetProperty("version").GetInt64() == 0 && s0.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["mode", "themeId", "version"]), "サイト既定は行なしで themeId・mode null・版0");
+        Check(s0.GetProperty("themeId").ValueKind == JsonValueKind.Null && s0.GetProperty("mode").ValueKind == JsonValueKind.Null && s0.GetProperty("version").GetInt64() == 0 && s0.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["mode", "style", "themeId", "version"]), "サイト既定は行なしで themeId・mode null・版0");
         Check((await ca.Get(Editor + "?x=1")).Code == 400 && (await ca.Get(Editor)).Headers.Contains("no-store", StringComparison.OrdinalIgnoreCase), "GETのクエリは400・no-store");
 
         // ---- 400の表：形式・項目（拒否では何も書かない。入力値を反映しない）------------------------------------------------------------------
@@ -148,14 +148,16 @@ static class ThemeChecks
             ("本文が配列", await Raw("[]"), "body"), ("本文がJSONでない", await Raw("{"), "body"),
             ("siteのexpectedVersionが負", await ca.Post(Save, Req(null, null, SiteTheme(-1, "green"))), "body"), ("siteの項目欠落", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":null}")), "body"),
             ("siteがオブジェクトでない", await Raw(Body("[]", "[]", "1")), "body"),
-            ("site.themeが文字列", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":\"green\",\"mode\":null}")), "siteTheme"),
+            ("site.themeが文字列", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":\"green\",\"mode\":null,\"style\":null}")), "siteTheme"),
             ("site.themeのidが不正", await ca.Post(Save, Req(null, null, SiteTheme(0, "Green"))), "siteTheme"),
-            ("site.themeにid・key両方", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":{\"id\":\"green\",\"key\":\"new-1\"},\"mode\":null}")), "siteTheme"),
+            ("site.themeにid・key両方", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":{\"id\":\"green\",\"key\":\"new-1\"},\"mode\":null,\"style\":null}")), "siteTheme"),
             ("site.themeのkeyがupsertsにない", await ca.Post(Save, Req([New("new-1", "名前")], null, SiteTheme(0, null, "new-2"))), "siteTheme"),
             ("site.themeのkeyの形式が不正", await ca.Post(Save, Req([New("new-1", "名前")], null, SiteTheme(0, null, "x"))), "siteTheme"),
-            ("site.themeが空オブジェクト", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":{},\"mode\":null}")), "siteTheme"),
+            ("site.themeが空オブジェクト", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":{},\"mode\":null,\"style\":null}")), "siteTheme"),
+            ("site.styleが不正", await ca.Post(Save, Req(null, null, SiteTheme(0, "green", null, null, "round"))), "style"),
+            ("site.styleが数値", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":null,\"mode\":null,\"style\":2}")), "style"),
             ("site.modeが不正", await ca.Post(Save, Req(null, null, SiteTheme(0, "green", null, "bright"))), "mode"),
-            ("site.modeが数値", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":null,\"mode\":1}")), "mode"),
+            ("site.modeが数値", await Raw(Body("[]", "[]", "{\"expectedVersion\":0,\"theme\":null,\"mode\":1,\"style\":null}")), "mode"),
             ("存在しないサイト既定のテーマ", await ca.Post(Save, Req(null, null, SiteTheme(0, "no-such-theme"))), "siteTheme"),
             ("組み込みの削除", await ca.Post(Save, Req(null, [Del("green", 0)])), "builtIn"),
             ("重複（組み込みと同名・大文字小文字違い）", await ca.Post(Save, Req([New("new-1", "forest")])), "duplicate"),
@@ -272,6 +274,13 @@ static class ThemeChecks
         Check(!h.Logs.Text.Contains(Sentinel) && !h.Logs.Text.Contains("synthetic-failure") && !h.Logs.Text.Contains("冪等テーマ"), "ログへ入力値を出さない");
         Check((await ca.Post(Save, Req([New("new-1", Sentinel)]))).Code == 200 && !h.Logs.Text.Contains(Sentinel), "保存した値をログへ出さない");
         await h.Db(async d => Check(!(await d.Audits.AsNoTracking().Select(a => a.Id + a.EntityId).ToListAsync()).Any(x => x.Contains(Sentinel)), "監査に保存した値を書かない"));
+
+        // 画面デザイン：サイト既定へ保存でき、null（未設定）へ戻せる。版は他の項目と同じく保存ごとに+1。
+        var v0 = await SiteVersion(ca);
+        var sharp = await ca.Post(Save, Req(null, null, SiteTheme(v0, null, null, null, "sharp")));
+        Check(sharp.Code == 200 && Str(sharp.Json().GetProperty("site"), "style") == "sharp" && SiteVer(sharp) == v0 + 1 && (await ca.Get(Editor)).Json().GetProperty("site").GetProperty("style").GetString() == "sharp", "サイト既定の画面デザインを保存でき、編集用読取へ反映（版+1）");
+        var unstyled = await ca.Post(Save, Req(null, null, SiteTheme(v0 + 1)));
+        Check(unstyled.Code == 200 && unstyled.Json().GetProperty("site").GetProperty("style").ValueKind == JsonValueKind.Null && SiteVer(unstyled) == v0 + 2, "画面デザインをnull（未設定＝A）へ戻せる");
     }
 
     // 参照（個人設定・イベント・サイト既定）がある間は削除できない。拒否では何も書かず、他の変更（新規・更新・サイト既定の変更）も巻き戻す。

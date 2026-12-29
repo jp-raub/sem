@@ -780,6 +780,21 @@
    "authSafe": true,
    "sha256": "2f894f9e6d61d9b0f85727fbed0129bc6edc860241fb1364c6346f5162fa5cc9",
    "note": "表 AdminNotificationPreferences・AdminNotificationDeliveries の追加（管理者向け通知の受け取り方法。FK AspNetUsers Restrict）。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+  },
+  {
+   "id": "20261228235629_AddDesignStyle",
+   "class": "manual",
+   "kinds": [
+    "add-check",
+    "add-nullable-column"
+   ],
+   "rebuildTables": [
+    "SiteThemePreferences",
+    "UserThemePreferences"
+   ],
+   "authSafe": true,
+   "sha256": "8cb2e2cf7e94448f80837f43754adb263b50f30f5f1b2533d1426f7e735cc00b",
+   "note": "表 UserThemePreferences・SiteThemePreferences へ列 Style（INTEGER NULL・CHECK 0〜3）の追加（画面デザインの選択。行なし／NULL＝既定のA）。認証表は変えない。区分は manual（前例どおり）"
   }
  ]
 }

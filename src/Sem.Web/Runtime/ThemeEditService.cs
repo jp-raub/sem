@@ -13,11 +13,11 @@ namespace Sem.Web.Runtime;
 public sealed record ThemeUpsertInput(string? Id, string? Key, long ExpectedVersion, string Name, string Accent, string Background, string Surface, string Text);
 public sealed record ThemeDeleteInput(string Id, long ExpectedVersion);
 /// <summary>サイト既定の変更。テーマは既存の <c>ThemeId</c>、同じ要求で作る新規の <c>ThemeKey</c>、または両方null（継承）。</summary>
-public sealed record SiteThemeInput(long ExpectedVersion, string? ThemeId, string? ThemeKey, int? Mode);
+public sealed record SiteThemeInput(long ExpectedVersion, string? ThemeId, string? ThemeKey, int? Mode, int? Style = null);
 public sealed record ThemeSaveInput(string OperationId, ThemeUpsertInput[] Upserts, ThemeDeleteInput[] Deleted, SiteThemeInput? Site);
 
 public sealed record ThemeView(string Id, string Name, string Accent, string Background, string Surface, string Text, bool BuiltIn, long Version, bool InUse);
-public sealed record SiteThemeView(string? ThemeId, string? Mode, long Version);
+public sealed record SiteThemeView(string? ThemeId, string? Mode, long Version, string? Style = null);
 public sealed record ThemeEditorView(ThemeView[] Themes, SiteThemeView Site);
 public sealed record ThemeCreated(string Key, string Id);
 public sealed record ThemeResult(EventAdminStatus Status, ThemeEditorView? View = null, string? Code = null, long CurrentVersion = 0,
@@ -36,7 +36,7 @@ public static class ThemeEditRules
     static readonly string[] Root = ["operationId", "upserts", "deleted", "site"];
     static readonly string[] UpsertFields = ["id", "key", "expectedVersion", "name", "accent", "background", "surface", "text"];
     static readonly string[] DeleteFields = ["id", "expectedVersion"];
-    static readonly string[] SiteFields = ["expectedVersion", "theme", "mode"];
+    static readonly string[] SiteFields = ["expectedVersion", "theme", "mode", "style"];
     // ThemeCatalogEntries.Id のCHECK制約（1〜64文字・小文字英数とハイフン・先頭／末尾／連続のハイフン不可）と同じ形。
     static readonly Regex IdPattern = new("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     static readonly Regex KeyPattern = new("^new-[0-9]{1,3}$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -138,7 +138,12 @@ public static class ThemeEditRules
             if (m.ValueKind == JsonValueKind.String)
                 mode = m.GetString() switch { "system" => 0, "light" => 1, "dark" => 2, _ => throw new ThemeInputException("mode") };
             else if (m.ValueKind != JsonValueKind.Null) throw new ThemeInputException("mode");
-            site = new(expected, themeId, themeKey, mode);
+            int? style = null;
+            var st = f["style"];
+            if (st.ValueKind == JsonValueKind.String)
+                style = DesignStyles.Parse(st.GetString()) ?? throw new ThemeInputException("style");
+            else if (st.ValueKind != JsonValueKind.Null) throw new ThemeInputException("style");
+            site = new(expected, themeId, themeKey, mode, style);
         }
         if (upserts.Count == 0 && deleted.Count == 0 && site is null) throw new ThemeInputException("body"); // 何も変えない要求
         return new(opGuid.ToString("D"),
@@ -172,7 +177,7 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
     {
         i.Upserts.Select(u => new object?[] { u.Id, u.Key, u.ExpectedVersion, u.Name, u.Accent, u.Background, u.Surface, u.Text }).ToArray(),
         i.Deleted.Select(d => new object[] { d.Id, d.ExpectedVersion }).ToArray(),
-        i.Site is null ? null : new object?[] { i.Site.ExpectedVersion, i.Site.ThemeId, i.Site.ThemeKey, i.Site.Mode }
+        i.Site is null ? null : new object?[] { i.Site.ExpectedVersion, i.Site.ThemeId, i.Site.ThemeKey, i.Site.Mode, i.Site.Style }
     });
 
     static string? ModeName(int? mode) => mode switch { null => null, 0 => "system", 1 => "light", 2 => "dark", _ => throw new InvalidOperationException() };
@@ -197,8 +202,8 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
             .ThenBy(t => t.Name, StringComparer.Ordinal).ThenBy(t => t.Id, StringComparer.Ordinal)
             .Select(t => new ThemeView(t.Id, t.Name, t.Accent.ToUpperInvariant(), t.Background.ToUpperInvariant(), t.Surface.ToUpperInvariant(), t.Text.ToUpperInvariant(), t.BuiltIn, t.RowVersion, used.Contains(t.Id)))
             .ToArray();
-        var site = await db.SiteThemePreferences.AsNoTracking().Where(p => p.Id == 1).Select(p => new { p.ThemeId, p.Mode, p.RowVersion }).SingleOrDefaultAsync(ct);
-        return new(themes, site is null ? new(null, null, 0) : new(site.ThemeId, ModeName(site.Mode), site.RowVersion));
+        var site = await db.SiteThemePreferences.AsNoTracking().Where(p => p.Id == 1).Select(p => new { p.ThemeId, p.Mode, p.RowVersion, p.Style }).SingleOrDefaultAsync(ct);
+        return new(themes, site is null ? new(null, null, 0) : new(site.ThemeId, ModeName(site.Mode), site.RowVersion, DesignStyles.Name(site.Style)));
     }
 
     async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> body, T failed, CancellationToken ct)
@@ -344,14 +349,14 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
             var mode = site.Mode;
             if (siteRow is null)
             {
-                db.SiteThemePreferences.Add(new SiteThemePreference { Id = 1, ThemeId = themeId, Mode = mode, RowVersion = 1 });
+                db.SiteThemePreferences.Add(new SiteThemePreference { Id = 1, ThemeId = themeId, Mode = mode, Style = site.Style, RowVersion = 1 });
                 if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventAdminStatus.Failed));
             }
             else
             {
                 var expected = site.ExpectedVersion; var next = expected + 1;
                 var changed = await db.SiteThemePreferences.Where(p => p.Id == 1 && p.RowVersion == expected)
-                    .ExecuteUpdateAsync(x => x.SetProperty(p => p.ThemeId, themeId).SetProperty(p => p.Mode, mode).SetProperty(p => p.RowVersion, next), ct);
+                    .ExecuteUpdateAsync(x => x.SetProperty(p => p.ThemeId, themeId).SetProperty(p => p.Mode, mode).SetProperty(p => p.Style, site.Style).SetProperty(p => p.RowVersion, next), ct);
                 if (changed != 1) throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: await db.SiteThemePreferences.AsNoTracking().Where(p => p.Id == 1).Select(p => p.RowVersion).SingleOrDefaultAsync(ct)));
             }
             audits.Add((SiteAction, SiteEntity));

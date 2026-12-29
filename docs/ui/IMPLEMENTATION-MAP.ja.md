@@ -593,3 +593,7 @@ node scripts/ui-inventory-browser.cjs
 ## 管理者向け通知の設定（受け取り方法の選択とメール・Pushの配信）
 
 [管理者向け通知の接続](ADMIN-NOTIFICATION-CONNECTION.ja.md)。サービス管理の通知設定に「管理者向け通知の設定」（`#/admin/admin-notifications`）を置き、承認の依頼など管理者へ届く通知の種類ごとに、本人が受信箱に加えてメール・プッシュで受け取るかを選ぶ。配信（メール・Push）と文面編集（`admin.notice`）を含む。種類の追加手順は同書。実SMTP・実VAPID・実端末・公開版への migration 適用は未確認。
+
+## 画面デザインの選択（A やわらか／B クリーン／C トーナル／D シャープ）
+
+[画面デザインの選択](DESIGN-STYLE-CONNECTION.ja.md)。配色・明るさとは別に、形・余白・罫線の4スタイルを、サイトの既定（サービス管理のサイトのテーマ設定）と個人の表示設定で選べる。既定はA（現在の見た目）。CSSの上書き（管理者・利用者）は別PR。固定mockは変更していない。公開版への migration 適用・実機での目視は未確認。

@@ -10,10 +10,10 @@ namespace Sem.Web.Runtime;
 public enum AppearanceEditStatus { Ok, Unauthorized, Conflict, Invalid, Failed }
 
 /// <summary>個人の配色保存の入力。<c>Mode</c>は保存形式（null＝継承、0＝system、1＝light、2＝dark）。</summary>
-public sealed record AppearanceEditInput(long ExpectedVersion, string? ThemeId, int? Mode);
+public sealed record AppearanceEditInput(long ExpectedVersion, string? ThemeId, int? Mode, int? Style = null);
 
 /// <summary>保存済みの個人の層。<c>Mode</c>は編集DTOと同じ文字列（system／light／dark）、nullは継承。</summary>
-public sealed record AppearanceSaved(long Version, string? ThemeId, string? Mode);
+public sealed record AppearanceSaved(long Version, string? ThemeId, string? Mode, string? Style = null);
 public sealed record AppearanceSaveResult(AppearanceEditStatus Status, AppearanceSaved? Saved = null, long CurrentVersion = 0, string? Code = null);
 
 public sealed class AppearanceInputException(string code) : Exception(code) { public string Code { get; } = code; }
@@ -21,7 +21,7 @@ public sealed class AppearanceInputException(string code) : Exception(code) { pu
 /// <summary>個人の配色の入力検査。余分・重複・欠落・型違いの項目は固定語で拒否し、入力値は応答へ含めない。</summary>
 public static class AppearanceEditRules
 {
-    static readonly string[] Fields = ["expectedVersion", "themeId", "mode"];
+    static readonly string[] Fields = ["expectedVersion", "themeId", "mode", "style"];
     // ThemeCatalogEntries.Id のCHECK制約（1〜64文字・小文字英数とハイフン・先頭／末尾／連続のハイフン不可）と同じ形。
     static readonly Regex ThemeIdPattern = new("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
@@ -49,7 +49,12 @@ public static class AppearanceEditRules
         if (m.ValueKind == JsonValueKind.String)
             mode = m.GetString() switch { "system" => 0, "light" => 1, "dark" => 2, _ => throw new AppearanceInputException("mode") };
         else if (m.ValueKind != JsonValueKind.Null) throw new AppearanceInputException("mode");
-        return new AppearanceEditInput(expected, themeId, mode);
+        int? style = null;
+        var st = P("style");
+        if (st.ValueKind == JsonValueKind.String)
+            style = DesignStyles.Parse(st.GetString()) ?? throw new AppearanceInputException("style");
+        else if (st.ValueKind != JsonValueKind.Null) throw new AppearanceInputException("style");
+        return new AppearanceEditInput(expected, themeId, mode, style);
     }
 }
 
@@ -100,18 +105,18 @@ public sealed class AppearanceEditService(ApplicationDbContext db)
             throw new Abort(new(AppearanceEditStatus.Invalid, Code: "themeId"));
         var row = await db.UserThemePreferences.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == s.UserId, ct);
         var current = row?.RowVersion ?? 0;
-        var saved = new AppearanceSaved(input.ExpectedVersion + 1, input.ThemeId, AppearanceEditRules.ModeName(input.Mode));
+        var saved = new AppearanceSaved(input.ExpectedVersion + 1, input.ThemeId, AppearanceEditRules.ModeName(input.Mode), DesignStyles.Name(input.Style));
 
         if (current != input.ExpectedVersion)
         {
             // 再送：版が期待値+1で、保存済みの内容が要求と一致するときだけ同じ結果を返す（書き込まない）。
-            if (current == input.ExpectedVersion + 1 && row is not null && row.ThemeId == input.ThemeId && row.Mode == input.Mode)
+            if (current == input.ExpectedVersion + 1 && row is not null && row.ThemeId == input.ThemeId && row.Mode == input.Mode && row.Style == input.Style)
                 return new(AppearanceEditStatus.Ok, saved);
             throw new Abort(new(AppearanceEditStatus.Conflict, CurrentVersion: current));
         }
         if (row is null)
         {
-            db.UserThemePreferences.Add(new UserThemePreference { UserId = s.UserId, ThemeId = input.ThemeId, Mode = input.Mode, RowVersion = 1 });
+            db.UserThemePreferences.Add(new UserThemePreference { UserId = s.UserId, ThemeId = input.ThemeId, Mode = input.Mode, Style = input.Style, RowVersion = 1 });
             if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(AppearanceEditStatus.Failed));
             db.ChangeTracker.Clear();
         }
@@ -119,7 +124,7 @@ public sealed class AppearanceEditService(ApplicationDbContext db)
         {
             var next = input.ExpectedVersion + 1;
             var rows = await db.UserThemePreferences.Where(p => p.UserId == s.UserId && p.RowVersion == input.ExpectedVersion)
-                .ExecuteUpdateAsync(u => u.SetProperty(p => p.ThemeId, input.ThemeId).SetProperty(p => p.Mode, input.Mode).SetProperty(p => p.RowVersion, next), ct);
+                .ExecuteUpdateAsync(u => u.SetProperty(p => p.ThemeId, input.ThemeId).SetProperty(p => p.Mode, input.Mode).SetProperty(p => p.Style, input.Style).SetProperty(p => p.RowVersion, next), ct);
             if (rows != 1) throw new Abort(new(AppearanceEditStatus.Conflict, CurrentVersion: current));
         }
         return new(AppearanceEditStatus.Ok, saved);
