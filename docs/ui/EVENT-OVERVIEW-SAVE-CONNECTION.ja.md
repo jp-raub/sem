@@ -114,3 +114,7 @@ BEGIN IMMEDIATE の中で、セッション（`Enabled`・`EmailConfirmed`・`Se
 ## 未確認
 
 実機・実volume・公開環境での確認、担当管理者の割当（WP14）、ヘッダー画像（保留）、配色の入力中プレビュー、入力中のHTML／Markdownプレビュー、カレンダーピッカー、大量データ時の性能、参加人数の数え方のうち「曲・パートの担当者」を含む経路のHTTP検査（現行の検査は観覧者で人数を作る。数え方自体は `EventOverviewReader` と同じ式）は未実施・未接続。
+
+## 本人による登録の取り消しの許可（2026-12-29）
+
+概要の保存本文に `selfReleaseAllowed`（必須・真偽）を加えた。概要モーダルの「本人による登録の取り消し」（許可しない／許可する）で選び、概要・配色と同じ版（概要の版）で保存する。値が変わるときは `Audits` に概要の保存と `EventSelfReleaseSettingChanged` の2件を同じコミットで書く。詳細は `docs/ui/EVENT-SELF-RELEASE-CONNECTION.ja.md`。
