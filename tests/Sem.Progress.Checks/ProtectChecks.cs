@@ -62,7 +62,7 @@ static class ProtectChecks
         {
             ["expectedVersion"] = version ?? x.RowVersion, ["expectedThemeVersion"] = 0, ["title"] = title ?? x.Title, ["scheduledDate"] = scheduled ?? x.ScheduledDate,
             ["opensAt"] = opens == "keep" ? x.OpensAt : opens, ["location"] = x.Location, ["locationUrl"] = x.LocationUrl, ["icon"] = x.Icon, ["capacity"] = x.Capacity,
-            ["descriptionFormat"] = x.DescriptionFormat, ["description"] = x.Description, ["announcementMessage"] = x.AnnouncementMessage, ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = x.SelfReleaseAllowed
+            ["descriptionFormat"] = x.DescriptionFormat, ["description"] = x.Description, ["announcementMessage"] = x.AnnouncementMessage, ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = x.SelfReleaseAllowed, ["waitlistEnabled"] = x.WaitlistEnabled, ["waitlistDeadline"] = null
         };
     });
 

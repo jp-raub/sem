@@ -83,7 +83,7 @@ static class OverviewChecks
         {
             ["expectedVersion"] = version, ["expectedThemeVersion"] = themeVersion, ["title"] = "保存後の題名", ["scheduledDate"] = SameStart, ["opensAt"] = SameOpens,
             ["location"] = "保存後の会場", ["locationUrl"] = "https://example.invalid/map", ["icon"] = "🎸", ["capacity"] = null, ["descriptionFormat"] = "markdown",
-            ["description"] = "# 見出し\n\n本文\t(タブ)\r\n次行", ["announcementMessage"] = "保存後のお知らせ\n2行目", ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = false
+            ["description"] = "# 見出し\n\n本文\t(タブ)\r\n次行", ["announcementMessage"] = "保存後のお知らせ\n2行目", ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = false, ["waitlistEnabled"] = false, ["waitlistDeadline"] = null
         };
         change?.Invoke(body);
         return body;
@@ -161,7 +161,7 @@ static class OverviewChecks
         // ---- 読取DTOの版（編集用だけ） ---------------------------------------------------------------------
         var ed = await m.Get(EditorPath(E1));
         Check(ed.Code == 200 && ed.Json().GetProperty("version").GetInt64() == 1 && ed.Json().GetProperty("themeVersion").GetInt64() == 0, "編集用読取は概要の版（1）と配色の版（行なし＝0）を返す");
-        Check(ed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["actorId", "announcementMessage", "capacity", "choices", "color", "description", "descriptionFormat", "descriptionHtml", "eventId", "hasHeader", "icon", "location", "locationUrl", "mode", "opensAt", "participantCount", "scheduledDate", "selfReleaseAllowed", "themeVersion", "title", "version"]), "編集用DTOのキー集合（version・themeVersionを含む）");
+        Check(ed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["actorId", "announcementMessage", "capacity", "choices", "color", "description", "descriptionFormat", "descriptionHtml", "eventId", "hasHeader", "icon", "location", "locationUrl", "mode", "opensAt", "participantCount", "scheduledDate", "selfReleaseAllowed", "themeVersion", "title", "version", "waitlistDeadline", "waitlistEnabled"]), "編集用DTOのキー集合（version・themeVersionを含む）");
         Check(ed.Json().GetProperty("participantCount").GetInt32() == 2 && ed.Json().GetProperty("scheduledDate").GetString() == SameStart, "参加人数と開始日時（明示UTC）");
         var detail = await m.Get($"/api/ui/events/{E1}");
         Check(detail.Code == 200 && !detail.Json().EnumerateObject().Any(p => p.Name.Contains("ersion", StringComparison.OrdinalIgnoreCase)) && !(await m.Get("/api/ui/events")).Body.Contains("ersion"), "詳細・一覧のDTOには版を出さない");
@@ -170,7 +170,7 @@ static class OverviewChecks
         var c0 = await Counts(h); var u0 = await Untouched(h, E1); var e2Before = await RowOf(h, E2);
         var ok = await m.Post(Path(E1), Body(1, 0));
         Check(ok.Code == 200 && ok.Json().GetProperty("version").GetInt64() == 2 && ok.Json().GetProperty("themeVersion").GetInt64() == 0, "保存は200で概要の版+1・配色は行なしのまま");
-        Check(ok.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["announcementMessage", "capacity", "description", "descriptionFormat", "icon", "location", "locationUrl", "mode", "opensAt", "scheduledDate", "selfReleaseAllowed", "themeId", "themeVersion", "title", "version"]) &&
+        Check(ok.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["announcementMessage", "capacity", "description", "descriptionFormat", "icon", "location", "locationUrl", "mode", "opensAt", "scheduledDate", "selfReleaseAllowed", "themeId", "themeVersion", "title", "version", "waitlistDeadline", "waitlistEnabled"]) &&
               ok.Json().GetProperty("title").GetString() == "保存後の題名" && ok.Json().GetProperty("scheduledDate").GetString() == SameStart, "成功応答は最新の版と保存後の値");
         Check(Diff(c0, await Counts(h)) == "Audits:+1", "増えた表は Audits だけ（配色が継承のままなら行を作らない）");
         await h.Db(async d =>
@@ -235,6 +235,25 @@ static class OverviewChecks
         var deny = await m.Post(Path(E1), Body(v, tv));
         Check(deny.Code == 200 && !deny.Json().GetProperty("selfReleaseAllowed").GetBoolean() && await h.Db(d => d.Audits.CountAsync(x => x.EntityId == E1 && x.Action == "EventSelfReleaseSettingChanged")) == 2, "許可しないへ戻せて、設定変更の監査が残る");
 
+        // ---- 観覧のキャンセル待ち（概要と一緒に保存。受け入れない→受け入れる＋期限→受け入れない。待ちがいる間は止められない） ----
+        (v, tv) = await Ver(m, E1);
+        var cw = await Counts(h);
+        var wlOn = await m.Post(Path(E1), Body(v, tv, b => { b["waitlistEnabled"] = true; b["waitlistDeadline"] = "2031-05-01T03:00:00Z"; }));
+        Check(wlOn.Code == 200 && wlOn.Json().GetProperty("waitlistEnabled").GetBoolean() && wlOn.Json().GetProperty("waitlistDeadline").GetString() is { } wdl && DateTimeOffset.Parse(wdl) == DateTimeOffset.Parse("2031-05-01T03:00:00Z"), "キャンセル待ちを受け入れる・期限つきの保存は200で、値が返る");
+        Check(await h.Db(d => d.SessionEvents.AnyAsync(x => x.Id == E1 && x.WaitlistEnabled && x.WaitlistDeadline != null)) && (await m.Get(EditorPath(E1))).Json().GetProperty("waitlistEnabled").GetBoolean(), "編集用読取とDBにキャンセル待ちの設定が反映");
+        Check(Diff(cw, await Counts(h)) == "Audits:+2", "監査は概要の保存とキャンセル待ちの設定変更の2件");
+        (v, tv) = await Ver(m, E1);
+        var wlKeep = await m.Post(Path(E1), Body(v, tv, b => { b["waitlistEnabled"] = true; b["waitlistDeadline"] = "2031-05-01T03:00:00Z"; b["title"] = "キャンセル待ち保持"; }));
+        Check(wlKeep.Code == 200 && await h.Db(d => d.Audits.CountAsync(x => x.EntityId == E1 && x.Action == "EventWaitlistSettingChanged")) == 1, "キャンセル待ちの設定を変えない保存では設定変更の監査を足さない");
+        await h.Db(async d => { d.EventSpectatorWaits.Add(new EventSpectatorWait { EventId = E1, UserId = (await d.Users.Select(u => u.Id).FirstAsync()), Sequence = 1, RegisteredAt = "2031-01-01T00:00:00.000Z", RegisteredBy = (await d.Users.Select(u => u.Id).FirstAsync()) }); await d.SaveChangesAsync(); });
+        (v, tv) = await Ver(m, E1);
+        var wlBlock = await m.Post(Path(E1), Body(v, tv, b => b["title"] = "キャンセル待ち保持"));
+        Check(wlBlock.Code == 400 && Code(wlBlock) == "waitlistExists" && await h.Db(d => d.SessionEvents.AnyAsync(x => x.Id == E1 && x.WaitlistEnabled)), "待ちの人がいる間は受け入れを止められない（400 waitlistExists）。設定は変わらない");
+        await h.Db(async d => { await d.EventSpectatorWaits.Where(w => w.EventId == E1).ExecuteDeleteAsync(); });
+        (v, tv) = await Ver(m, E1);
+        var wlOff = await m.Post(Path(E1), Body(v, tv, b => b["title"] = "キャンセル待ち保持"));
+        Check(wlOff.Code == 200 && !wlOff.Json().GetProperty("waitlistEnabled").GetBoolean() && wlOff.Json().GetProperty("waitlistDeadline").ValueKind == JsonValueKind.Null, "待ちがいなければ、受け入れない・期限なしへ戻せる");
+
         // ---- 検証（400）：各項目・境界値。拒否では何も書かない -------------------------------------------------
         (v, tv) = await Ver(m, E1);
         var cv = await Counts(h); var rv0 = await RowOf(h, E1);
@@ -286,6 +305,11 @@ static class OverviewChecks
         await Bad("body", "本人による取り消しの許可の欠落", b => b.Remove("selfReleaseAllowed"));
         await Bad("selfReleaseAllowed", "文字列の許可", b => b["selfReleaseAllowed"] = "true");
         await Bad("selfReleaseAllowed", "nullの許可", b => b["selfReleaseAllowed"] = null);
+        await Bad("body", "キャンセル待ちの受け入れの欠落", b => b.Remove("waitlistEnabled"));
+        await Bad("waitlistEnabled", "文字列の受け入れ", b => b["waitlistEnabled"] = "true");
+        await Bad("body", "キャンセル待ちの期限の欠落", b => b.Remove("waitlistDeadline"));
+        await Bad("waitlistDeadline", "数値の期限", b => b["waitlistDeadline"] = 1);
+        await Bad("waitlistDeadline", "不正な期限", b => b["waitlistDeadline"] = "あした");
         await Bad("body", "余分な項目", b => b["extra"] = 1);
         await Bad("body", "イベントIDの指定", b => b["eventId"] = E2);
         var dup = await m.Send(HttpMethod.Post, Path(E1), "{\"expectedVersion\":" + v + ",\"expectedVersion\":" + v + ",\"expectedThemeVersion\":" + tv + ",\"title\":\"x\",\"scheduledDate\":\"" + SameStart + "\",\"opensAt\":null,\"location\":\"\",\"locationUrl\":\"\",\"icon\":\"\",\"capacity\":null,\"descriptionFormat\":\"text\",\"description\":\"\",\"announcementMessage\":\"\",\"themeId\":null,\"mode\":null,\"selfReleaseAllowed\":false}");
@@ -411,7 +435,7 @@ static class OverviewChecks
         Check(sentinelOk.Code == 200, "（前提）成功");
         foreach (var needle in new[] { Sentinel, "保存後の題名", "再送の題名" }) Check(!h.Logs.Text.Contains(needle), "ログへ入力値を出さない");
         Check(!await h.Db(d => d.Audits.AnyAsync(x => x.Id.Contains(Sentinel) || x.EntityId.Contains(Sentinel) || x.Action.Contains(Sentinel) || x.ActorId.Contains(Sentinel))) &&
-              await h.Db(d => d.Audits.Where(x => x.EntityId.StartsWith("ov-e")).AllAsync(x => (x.Action == "EventOverviewSaved" || x.Action == "EventSelfReleaseSettingChanged"))), "監査へ入力値を書かない（概要の保存と許可の設定変更だけ）");
+              await h.Db(d => d.Audits.Where(x => x.EntityId.StartsWith("ov-e")).AllAsync(x => (x.Action == "EventOverviewSaved" || x.Action == "EventSelfReleaseSettingChanged" || x.Action == "EventWaitlistSettingChanged"))), "監査へ入力値を書かない（概要の保存と許可・キャンセル待ちの設定変更だけ）");
         // ---- N04第3段階：Audits.Detail（変更項目名の要約。本文・URL・メールは書かない） ------------------------------------------
         {
             var managerEmail = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Id == manager.Id).Select(u => u.Email!).SingleAsync());
