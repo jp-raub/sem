@@ -11,7 +11,7 @@ const ADMIN_POST = /\/api\/ui\/administration\/invitations\/(direct|requests\/[^
 const LINK = /\/api\/ui\/administration\/invitations\/[^/]+\/link$/;
 const LIST = /^\/api\/ui\/administration\/invitations$/;
 const LINK_URL = new RegExp('^https://localhost:'+(19876+PO)+'/#/register\\?invite=[A-Za-z0-9_-]{43}$');
-const MANAGE = '#/admin/accounts', LEDGER = '#/admin/accounts';
+const MANAGE = '#/admin/accounts?f=invitations', LEDGER = '#/admin/accounts?f=invitations';
 
 module.exports = async function ({ page, context, base, check, database, errors, readLimits, appearanceReady }) {
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
@@ -100,7 +100,7 @@ module.exports = async function ({ page, context, base, check, database, errors,
   await visit(MANAGE, '#direct-invitation');
   check(await page.locator('#direct-invitation').isEnabled() && await page.locator('#request-invitation').count() === 0, '管理者には直接発行の入口があり、本人の依頼ボタンは無い');
   const manageText = await page.locator('#app').textContent();
-  check(!/入力の確認のみ|発行・保存・通知は未接続|リンク未接続|登録用リンクの表示は未接続|記録の参照と未送信入力だけ/.test(manageText) && !manageText.includes('未接続') && manageText.includes('直接発行では通知を作成しません'), '管理者側の古い「未接続」案内を出さない（通知は受信箱だけの注記へ更新済み＝WP25 PR②）');
+  check(!/入力の確認のみ|発行・保存・通知は未接続|リンク未接続|登録用リンクの表示は未接続|記録の参照と未送信入力だけ/.test(manageText) && !manageText.includes('未接続') && manageText.includes('通知は作らず、Push・メールも送りません'), '管理者側の古い「未接続」案内を出さない（通知は受信箱だけの注記へ更新済み＝WP25 PR②）');
   check(await page.locator('[data-invitation-review], .invitation-requests').count() === 0, 'ユーザー管理には依頼の判断の入口を置かない（承認待ちボックスで行う）');
   lap('入口');
 
@@ -269,6 +269,15 @@ module.exports = async function ({ page, context, base, check, database, errors,
 
   // ================= 台帳（#/admin/users）のリンク表示と緊急失効 =================
   await visit(LEDGER, '.invitation-admin-ledger');
+  { // 招待管理：既定は「有効なリンクのみ」。フィルターを外すと無効・期限切れも出る。新規作成ボタンは台帳の枠内。
+    const box = page.locator('#invitation-only-active');
+    const shown = () => page.evaluate(() => [...document.querySelectorAll('.invitation-admin-ledger tr[data-ledger-id]')].filter(r => !r.hidden).map(r => r.dataset.linkState));
+    const total = await page.locator('.invitation-admin-ledger tr[data-ledger-id]').count();
+    check(await box.isChecked() && (await shown()).every(x => x === 'Active') && await page.locator('.invitation-admin-ledger #direct-invitation').count() === 1, '招待管理の既定は有効なリンクのみ表示で、新規作成ボタンは一覧の枠内にある');
+    await box.uncheck(); const all = await shown();
+    check(all.length === total && (total === 0 || all.length >= 1), 'フィルターを外すと全件（無効・期限切れを含む）が出る');
+    await box.check();
+  }
   check(await row(directId).locator('[data-invitation-show]').count() === 1 && await row(appr.Id).locator('[data-invitation-show]').count() === 1 && !(await page.locator('.invitation-admin-ledger').textContent()).includes('リンク未接続') && await page.locator('.invitation-admin-ledger a').count() === 0, '台帳：有効なリンクに「リンクを表示」（未接続の表示・アンカーは無い）');
   check(!(await page.locator('.invitation-admin-ledger').textContent()).includes('確定保存は未接続'), '台帳に「確定保存は未接続」の古い案内を出さない');
   const lg0 = linkGets.length;

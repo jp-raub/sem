@@ -81,8 +81,8 @@
    {t:'イベント一覧',href:'#/',open:is(/^(#\/?)?$|^#\/events\//),items:knownEvents.map(e=>({t:e.title,href:'#/events/'+encodeURIComponent(e.id),l:2}))},
    {t:'プロフィール',href:'#/profile',open:is(/^#\/profile/),items:[]},
    {t:'マイアカウント',href:'#/account',open:is(/^#\/(account|notifications|invitations)(\/|$)/),items:[
-    {t:'メールアドレス',href:'#/account',target:'#my-account-frame',l:2},
-    {t:'パスキー',href:'#/account',target:'#my-account-frame',l:2},
+    {t:'メールアドレス',href:'#/account',target:'#my-email-frame',l:2},
+    {t:'パスキー',href:'#/account',target:'#my-passkey-frame',l:2},
     {t:'あなたへの通知',href:'#/account',target:'#my-notify-frame',l:2},
     ...(person.isAdmin?[]:[{t:'招待の依頼と自分のリンク',href:'#/account',target:'#my-invitation-frame',l:2}]),
     {t:'アカウント削除',href:'#/account',target:'#my-deletion-frame',l:2},
@@ -340,7 +340,7 @@
   if(soft){const wrap=app.querySelector('#admin-accounts-slot .table-wrap');if(wrap)wrap.scrollLeft=scroll||0;if(focus)document.getElementById(focus)?.focus({preventScroll:true});}
  }
  async function loadMyAccount(signal,token,soft){const actor=person.id;let shell=app.querySelector('.my-account');if(!soft||!shell||shell.dataset.actor!==actor){shell=null;window.SemAccountView.accept(location.hash,actor);}
- if(!shell){app.innerHTML='<div class="preview-page my-account" data-actor="'+esc(actor)+'"><div class="breadcrumb"><a href="#/">イベント一覧</a> / マイアカウント</div><h1>マイアカウント</h1><section class="panel" id="my-account-frame"><h2>アカウント管理（メール・パスキー）</h2><div id="my-account-slot"><p role="status">アカウント情報を読み込んでいます。</p></div></section><section class="panel" id="my-notify-frame"><h2>通知設定</h2><div id="my-device-slot"></div><div id="my-defaults-slot"></div><div id="my-notify-events"></div></section>'+(person.isAdmin?'':'<section class="panel" id="my-invitation-frame"><h2>招待の依頼と自分のリンク</h2><div id="my-invitation-slot"></div></section>')+'<section class="panel" id="my-deletion-frame"><h2>アカウントの削除</h2><div id="my-deletion-slot"></div></section><section class="panel" id="my-handover-frame" hidden><h2>削除済みアカウントの情報の引き継ぎ</h2><div id="my-handover-slot"></div></section></div>';}
+ if(!shell){app.innerHTML='<div class="preview-page my-account" data-actor="'+esc(actor)+'"><div class="breadcrumb"><a href="#/">イベント一覧</a> / マイアカウント</div><h1>マイアカウント</h1><section class="panel" id="my-account-frame"><h2>アカウント管理（メール・パスキー）</h2><div id="my-account-slot"><p role="status">アカウント情報を読み込んでいます。</p></div></section><section class="panel" id="my-notify-frame"><h2>あなたへの通知</h2><div id="my-device-slot"></div><div id="my-defaults-slot"></div><div id="my-notify-events"></div></section>'+(person.isAdmin?'':'<section class="panel" id="my-invitation-frame"><h2>招待の依頼と自分のリンク</h2><div id="my-invitation-slot"></div></section>')+'<section class="panel" id="my-deletion-frame"><h2>アカウント削除</h2><div id="my-deletion-slot"></div></section><section class="panel" id="my-handover-frame" hidden><h2>削除済みアカウントの情報の引き継ぎ</h2><div id="my-handover-slot"></div></section></div>';}
  /* 区画ごとに読み、失敗は区画ごとに表示する（一方の失敗で他方を消さない）。401だけは全体をログインへ戻す。 */
  const fail=(id,text,retry)=>{const slot=document.getElementById(id);if(slot){slot.innerHTML='<p role="alert">'+text+'</p><button type="button" id="'+retry+'">再読み込み</button>';document.getElementById(retry).onclick=()=>refresh();}};
  const security=(async()=>{try{const v=await accountData(signal);if(token!==generation)return;const focus=soft?document.activeElement?.id:null,start=soft&&document.activeElement?.selectionStart,end=soft&&document.activeElement?.selectionEnd;brand(v.siteName);renderAccount(v);const input=focus&&document.getElementById(focus);if(input){input.focus({preventScroll:true});if(input.id==='new-email'&&start!==null&&start!==false)try{input.setSelectionRange(start,end);}catch{}}}catch(e){if(token!==generation||profileFailure(e))return;window.SemAccountView.reset();fail('my-account-slot','アカウント情報を表示できません。保存済みデータ・通信状態を確認できませんでした。パスキーがないことを意味しません。','retry-my-account');}})();
