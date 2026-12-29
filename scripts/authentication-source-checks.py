@@ -1791,7 +1791,7 @@ assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&
 assert 'expectedIsAdmin:u.isAdmin,isAdmin:a.draft.get(u.id)' in role_ui and 'filter(u=>a.draft.has(u.id))' in role_ui and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
 assert 'localStorage' not in role_ui and 'sessionStorage' not in role_ui and 'console.' not in role_ui and not _re.search(r'\.email\b|\bemail:',role_ui)  # 端末保存・console・メールを使わない（DTOは真偽だけ）
 assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'a.draft.get(env.actor)===false' in role_ui and 'acct-self-confirm' in role_ui  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
-assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,self')" in admin_view  # 読み取り投影のDTOは変えない
+assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
 assert '提供しません' in admin_view and '「承認待ちボックス」で承認して行います' in (web/'ProductUI/invitation-administration-view.js').read_text()  # 未接続文言：権限は接続済み・削除は提供しない
