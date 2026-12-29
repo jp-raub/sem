@@ -512,3 +512,7 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 ### 検査
 
 `tests/Sem.Reception.Checks/CheckinItemChecks.cs`（権限・入力検査・競合・既定値の複写・本人の確認・受付を止めない）、`tests/Sem.Storage.Checks`（直前migrationからの更新）、`tests/Sem.Hosting.Checks`（スナップショット・サービス設定の復元）。ローカルの合成データだけの検査で、CI・実機は未実施。
+
+### 画面（プリセット）
+
+サービス管理の「イベントのプリセット設定 → チェックイン項目」（`#/admin/presets?f=checkin`）に `checkin-item-view.js` を接続した。項目は最初から編集でき、保存・取り消しは変更時だけ表示する。保存は `{expectedVersion, items}`、他の人が先に保存していれば409で「最新を読み込む」を出す。集中ブラウザー検査は `scripts/service-settings-browser.cjs` の `checkinPresetSection`（合成DB・ローカルのみ。実機・公開は未確認）。イベント管理の編集とチェックインタブは、イベントタブの枠のマージ後に別途接続する。

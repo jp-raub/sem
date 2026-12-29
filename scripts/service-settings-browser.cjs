@@ -775,10 +775,47 @@ async function eventPresetSection(c) {
  // 作成済みのイベントは変わらず、新規作成でコピーされることはAPI検査（Sem.EventAdmin.Checks）で確認する。
 }
 
+async function checkinPresetSection(c) {
+ const { page, check, all, run, asAdmin, readBudget, lap } = c;
+ asAdmin(); run('DELETE FROM CheckinItemPresets');
+ const panel = '#admin-checkin-presets';
+ const rows = () => all('SELECT Text FROM CheckinItemPresets ORDER BY SortOrder').map(r => r.Text).join('|');
+ const posts = [];
+ page.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/checkin-item-presets$/.test(r.url())) posts.push(JSON.parse(r.postData() || '{}')); });
+ await readBudget(20);
+ await page.goto(new URL(page.url()).origin + '/#/admin/presets?f=checkin'); await page.reload();
+ await page.waitForSelector(panel + ' [data-empty]');
+ check(await page.locator(panel + ' [data-act="save"]').count() === 0, '変更前は保存ボタンを出さない');
+ await page.locator(panel + ' [data-act="add"]').click();
+ await page.locator(panel + ' [data-f="text"]').nth(0).fill('名札を受け取る');
+ check(await page.locator(panel + ' [data-act="save"]').count() === 1, '変更すると保存ボタンが出る');
+ await page.locator(panel + ' [data-act="add"]').click();
+ await page.locator(panel + ' [data-f="text"]').nth(1).fill('参加費を確認する');
+ await page.locator(panel + ' [data-act="move"][data-i="1"][data-dir="-1"]').click();
+ await page.locator(panel + ' [data-act="save"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-checkin-presets [data-notice]')?.textContent.includes('保存'));
+ check(posts.length === 1 && posts[0].items.length === 2 && 'expectedVersion' in posts[0], '保存は expectedVersion と items を送る');
+ check(rows() === '参加費を確認する|名札を受け取る', '並びどおりDBへ入る');
+ check(await page.locator(panel + ' [data-act="save"]').count() === 0, '保存後は保存ボタンが消える');
+ await page.locator(panel + ' [data-act="del"][data-i="0"]').click();
+ await page.locator(panel + ' [data-act="revert"]').click();
+ check(await page.locator(panel + ' [data-f="text"]').count() === 2, '変更を取り消すと元に戻る');
+ // 他の人が先に保存した場合は409
+ run("UPDATE CheckinItemPresets SET Text = '他の人の変更' WHERE SortOrder = 0");
+ await page.locator(panel + ' [data-act="del"][data-i="1"]').click();
+ await page.locator(panel + ' [data-act="save"]').click();
+ await page.waitForSelector(panel + ' [data-act="reload"]');
+ check(rows().startsWith('他の人の変更'), '版が合わない保存はDBを上書きしない');
+ await page.locator(panel + ' [data-act="reload"]').click();
+ await page.waitForFunction(() => document.querySelector('#admin-checkin-presets [data-f="text"]')?.value === '他の人の変更');
+ check(true, '「最新を読み込む」で最新の内容に置き換わる');
+ lap('チェックイン項目のプリセット');
+}
+
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection]];
+const SECTIONS = [['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection], ['チェックイン項目のプリセット', checkinPresetSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 const READY = () => { const b = document.querySelector('.edit-bar'); return !!document.querySelector('#site-name:not([disabled])') && (!b || b.hidden || b.style.display === 'none'); }; // 最初から編集できる。保存・取消は変更があるときだけ出る
