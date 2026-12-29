@@ -414,7 +414,7 @@
   '#/admin/notifications':{push:['プッシュ通知',['#admin-push-service']],'mail-server':['メールの送信サーバー',['#mail-settings']],'user-messages':['ユーザー向け通知内容',['#mt-heading-panel','#mt-section-user']],'admin-messages':['管理者向け通知内容',['#mt-heading-panel','#mt-section-admin','#admin-notifications']],signature:['メール通知の署名',['#mt-heading-panel','#mt-common-panel']]},
   '#/admin/accounts':{users:['ユーザー一覧',['#admin-accounts-slot']],invitations:['招待管理',['#admin-invitation-slot']]},
   '#/admin/history':{operations:['操作履歴',['#history-audit']],audit:['監査履歴',[],'承認・否認した事項の履歴は、まだ接続していません。'],delivery:['通知メール送信履歴',['#history-delivery']]},
-  '#/admin/backups':{settings:['バックアップ設定',['#backup-manual-info','#service-settings-backup']],list:['バックアップ一覧',['#service-restore']]}
+  '#/admin/backups':{settings:['バックアップ設定',['#backup-schedule','#backup-manual-info','#service-settings-backup']],list:['バックアップ一覧',['#service-restore']]}
  };
  const SCOPE_PARENT={'#/admin/common':'共通設定','#/admin/presets':'イベントのプリセット設定','#/admin/notifications':'通知設定','#/admin/accounts':'ユーザー管理','#/admin/history':'履歴','#/admin/backups':'バックアップ管理'};
  const scopeOf=()=>{const m=location.hash.match(/^(#\/admin\/[a-z]+)\?f=([a-z-]+)$/);return m&&SCOPES[m[1]]&&SCOPES[m[1]][m[2]]?{base:m[1],key:m[2],title:SCOPES[m[1]][m[2]][0],frames:SCOPES[m[1]][m[2]][1],note:SCOPES[m[1]][m[2]][2]||null}:null;};
