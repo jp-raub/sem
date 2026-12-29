@@ -16,7 +16,8 @@
 |---|---|
 | `POST /api/ui/events/{id}/spectator` | 応答 `status` は `registered`／`waitlisted`。409 の固定語に `waiting`・`waitlistClosed` を追加 |
 | `POST /api/ui/events/{id}/my-waitlist-cancel` | 本文は `{}`。`cancelled`／`already` |
-| `POST /api/ui/events/{id}/waitlist-setting` | 管理者。`{enabled, deadline|null}`。応答 `{enabled, deadline, custom, changed}` |
+| `POST /api/ui/events/{id}/waitlist-setting` | 管理者。`{enabled, deadline|null}`。応答 `{enabled, deadline, custom, changed}`。画面からは使わない（設定は概要の保存へ移した。V28 で設定欄が見つからなかったため） |
+| `POST /api/ui/events/{id}/overview` | 概要の保存に `waitlistEnabled`（真偽）・`waitlistDeadline`（日時または null）を含める。「概要を編集」の参加人数上限の隣で設定し、概要と同じ「変更を保存」で保存する。待ちの人がいる間に受け入れを止めると `400 waitlistExists` |
 | `GET /api/ui/events/{id}` | 末尾に `waitlist`（本人の `position`、管理者だけ `count`・`waiters`） |
 
 保存：`SessionEvents.WaitlistEnabled`・`WaitlistDeadline`、表 `EventSpectatorWaits`（migration `AddEventWaitlist`）。監査：`SpectatorWaitRegistered`・`SpectatorWaitCancelled`・`SpectatorPromoted`・`EventWaitlistSettingChanged`。
@@ -26,3 +27,8 @@
 - 確認：`tests/Sem.EventEntry.Checks/WaitlistChecks.cs`、`scripts/event-waitlist-browser.cjs`（`SEM_FOCUSED_WAITLIST`）。いずれも合成DB・仮想認証器。
 - 未接続：繰り上げのメール・Push（受信箱のみ）。「参加状況の更新を促す通知」は、管理者の画面で提案を出し、既存の「参加者への通知」タブへ案内するだけで、自動では送らない。本人による取り消し（承認制）・アカウント削除からの繰り上げは、それぞれの担当の変更から `PromoteAsync` を呼ぶ。
 - 未確認：実機・実volume・公開環境・人の受入。
+
+## 設定の置き場所（V28 の指摘で変更）
+
+- 受け入れの有無と期限は「概要を編集」（参加人数上限の次の行）に置く。登録取り消しの許可と同じ並びで、概要と同じ「変更を保存」で保存する。
+- イベント詳細の登録欄（管理者）には、現在の設定の表示・待ちの人の一覧・「更新を促す通知」の提案だけを置く。

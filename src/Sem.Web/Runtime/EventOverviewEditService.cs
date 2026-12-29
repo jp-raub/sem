@@ -13,11 +13,11 @@ public enum EventOverviewSaveStatus { Ok, Unauthorized, Forbidden, NotFound, Unp
 
 /// <summary>検証済みの概要保存入力。日時は検証済みの時刻（保存時に原文を保つかどうかをサービスが決める）、文字列はtrim済み（概要・お知らせは原文のまま）。</summary>
 public sealed record EventOverviewSaveInput(long ExpectedVersion, long ExpectedThemeVersion, string Title, DateTimeOffset ScheduledDate, DateTimeOffset? OpensAt,
-    string Location, string LocationUrl, string Icon, int? Capacity, string DescriptionFormat, string Description, string AnnouncementMessage, string? ThemeId, int? Mode, bool SelfReleaseAllowed);
+    string Location, string LocationUrl, string Icon, int? Capacity, string DescriptionFormat, string Description, string AnnouncementMessage, string? ThemeId, int? Mode, bool SelfReleaseAllowed, bool WaitlistEnabled, DateTimeOffset? WaitlistDeadline);
 
 /// <summary>保存後（再送の場合は保存済み）の値。日時は読取DTOと同じ明示UTC、modeは編集DTOと同じ文字列（nullは継承）。</summary>
 public sealed record EventOverviewSaved(long Version, long ThemeVersion, string Title, string ScheduledDate, string? OpensAt, string Location, string LocationUrl,
-    string Icon, int? Capacity, string DescriptionFormat, string Description, string AnnouncementMessage, string? ThemeId, string? Mode, bool SelfReleaseAllowed);
+    string Icon, int? Capacity, string DescriptionFormat, string Description, string AnnouncementMessage, string? ThemeId, string? Mode, bool SelfReleaseAllowed, bool WaitlistEnabled, string? WaitlistDeadline);
 
 public sealed record EventOverviewSaveResult(EventOverviewSaveStatus Status, EventOverviewSaved? Saved = null, long CurrentVersion = 0, long CurrentThemeVersion = 0, string? Code = null);
 
@@ -31,7 +31,7 @@ public static class EventOverviewEditRules
 {
     public const int TitleMax = 200, LocationMax = 200, IconMax = 20, DescriptionMax = 100_000, AnnouncementMax = 2000, CapacityMax = 1_000_000;
     static readonly string[] Fields = ["expectedVersion", "expectedThemeVersion", "title", "scheduledDate", "opensAt", "location", "locationUrl", "icon", "capacity",
-        "descriptionFormat", "description", "announcementMessage", "themeId", "mode", "selfReleaseAllowed"];
+        "descriptionFormat", "description", "announcementMessage", "themeId", "mode", "selfReleaseAllowed", "waitlistEnabled", "waitlistDeadline"];
     static readonly DateTimeOffset Earliest = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero), Latest = new(2101, 1, 1, 0, 0, 0, TimeSpan.Zero);
     // ThemeCatalogEntries.Id のCHECK制約と同じ形（AppearanceEditRules と同じ）。
     static readonly Regex ThemeIdPattern = new("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -132,7 +132,20 @@ public static class EventOverviewEditRules
         var allowed = P("selfReleaseAllowed");
         if (allowed.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventOverviewInputException("selfReleaseAllowed");
 
-        return new EventOverviewSaveInput(expected, expectedTheme, title, scheduled, opens, location, locationUrl, icon, capacity, format.GetString()!, description, announcement, themeId, mode, allowed.ValueKind == JsonValueKind.True);
+        // 観覧のキャンセル待ち（イベントごと）：受け入れの有無（真偽値）と、受付の期限（日時の文字列。null＝開催日の7日前の終日まで）。
+        var wl = P("waitlistEnabled");
+        if (wl.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventOverviewInputException("waitlistEnabled");
+        DateTimeOffset? wlDeadline = null;
+        var wd = P("waitlistDeadline");
+        if (wd.ValueKind == JsonValueKind.String)
+        {
+            var text = wd.GetString()!;
+            if (text.Length > 40 || EventListReader.Instant(text) is not { } wt) throw new EventOverviewInputException("waitlistDeadline");
+            wlDeadline = wt;
+        }
+        else if (wd.ValueKind != JsonValueKind.Null) throw new EventOverviewInputException("waitlistDeadline");
+
+        return new EventOverviewSaveInput(expected, expectedTheme, title, scheduled, opens, location, locationUrl, icon, capacity, format.GetString()!, description, announcement, themeId, mode, allowed.ValueKind == JsonValueKind.True, wl.ValueKind == JsonValueKind.True, wlDeadline);
     }
 }
 
@@ -214,7 +227,7 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
 
     static bool SameContent(SessionEvent e, EventOverviewSaveInput i) =>
         e.Title == i.Title && e.Location == i.Location && e.LocationUrl == i.LocationUrl && e.Icon == i.Icon && e.Capacity == i.Capacity &&
-        e.DescriptionFormat == i.DescriptionFormat && e.Description == i.Description && e.AnnouncementMessage == i.AnnouncementMessage && e.SelfReleaseAllowed == i.SelfReleaseAllowed &&
+        e.DescriptionFormat == i.DescriptionFormat && e.Description == i.Description && e.AnnouncementMessage == i.AnnouncementMessage && e.SelfReleaseAllowed == i.SelfReleaseAllowed && e.WaitlistEnabled == i.WaitlistEnabled && SameInstant(e.WaitlistDeadline, i.WaitlistDeadline) &&
         SameInstant(e.ScheduledDate, i.ScheduledDate) && SameInstant(e.OpensAt, i.OpensAt);
 
     /// <summary>Detail：変更された項目名だけ（例「概要変更：タイトル・開催日」「配色変更」）。変更が無ければ null。概要本文・URL・お知らせの値は入れない。</summary>
@@ -232,6 +245,7 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         if (e.Description != i.Description) names.Add("概要本文");
         if (e.AnnouncementMessage != i.AnnouncementMessage) names.Add("お知らせ");
         if (e.SelfReleaseAllowed != i.SelfReleaseAllowed) names.Add("本人による登録の取り消し");
+        if (e.WaitlistEnabled != i.WaitlistEnabled || !SameInstant(e.WaitlistDeadline, i.WaitlistDeadline)) names.Add("観覧のキャンセル待ち");
         var parts = new List<string>();
         if (names.Count > 0) parts.Add("概要変更：" + string.Join("・", names));
         if (e.Title != i.Title) parts.Add("タイトル：" + AuditDetailText.Name(e.Title) + " → " + AuditDetailText.Name(i.Title));
@@ -241,7 +255,8 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
 
     static EventOverviewSaved Saved(SessionEvent e, long version, long themeVersion, string? themeId, int? mode) =>
         new(version, themeVersion, e.Title, Utc(EventListReader.Instant(e.ScheduledDate)!.Value), e.OpensAt is null ? null : Utc(EventListReader.Instant(e.OpensAt)!.Value),
-            e.Location, e.LocationUrl, e.Icon, e.Capacity, e.DescriptionFormat, e.Description, e.AnnouncementMessage, themeId, EventOverviewEditRules.ModeName(mode), e.SelfReleaseAllowed);
+            e.Location, e.LocationUrl, e.Icon, e.Capacity, e.DescriptionFormat, e.Description, e.AnnouncementMessage, themeId, EventOverviewEditRules.ModeName(mode), e.SelfReleaseAllowed, e.WaitlistEnabled,
+            e.WaitlistDeadline is null ? null : Utc(EventListReader.Instant(e.WaitlistDeadline) ?? DateTimeOffset.UnixEpoch));
 
     // 参加人数の下限：現在の演奏参加者（有効な曲・パート定義の担当）と観覧者のユニーク人数。EventOverviewReader と同じ数え方。
     Task<int> ParticipantCountAsync(string id, CancellationToken ct) =>
@@ -285,14 +300,19 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         // 上限を減らす（または上限なしから上限を設ける）ときは、キャンセル待ちが残っていれば拒否する（先に繰り上げ・取り下げを済ませる）。
         if (input.Capacity is { } lowered && (e.Capacity is null || lowered < e.Capacity) && await db.EventSpectatorWaits.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct))
             throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "capacityWaitlist"));
+        // キャンセル待ちの受け入れを止めるときは、待っている人がいれば拒否する（先に繰り上げ・取り下げを済ませる）。
+        if (e.WaitlistEnabled && !input.WaitlistEnabled && await db.EventSpectatorWaits.AsNoTracking().AnyAsync(x => x.EventId == eventId, ct))
+            throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "waitlistExists"));
 
         var scheduled = KeepOrFormat(e.ScheduledDate, input.ScheduledDate);
         var opens = input.OpensAt is { } o ? KeepOrFormat(e.OpensAt, o) : null;
+        var wlNext = input.WaitlistDeadline is { } wdl ? KeepOrFormat(e.WaitlistDeadline, wdl) : null;
         var rows = await db.SessionEvents.Where(x => x.Id == eventId && x.RowVersion == input.ExpectedVersion).ExecuteUpdateAsync(u => u
             .SetProperty(x => x.Title, input.Title).SetProperty(x => x.ScheduledDate, scheduled).SetProperty(x => x.OpensAt, opens)
             .SetProperty(x => x.Location, input.Location).SetProperty(x => x.LocationUrl, input.LocationUrl).SetProperty(x => x.Icon, input.Icon)
             .SetProperty(x => x.Capacity, input.Capacity).SetProperty(x => x.DescriptionFormat, input.DescriptionFormat)
             .SetProperty(x => x.Description, input.Description).SetProperty(x => x.AnnouncementMessage, input.AnnouncementMessage).SetProperty(x => x.SelfReleaseAllowed, input.SelfReleaseAllowed)
+            .SetProperty(x => x.WaitlistEnabled, input.WaitlistEnabled).SetProperty(x => x.WaitlistDeadline, wlNext)
             .SetProperty(x => x.RowVersion, next), ct);
         if (rows != 1) throw new Abort(new(EventOverviewSaveStatus.Conflict, CurrentVersion: e.RowVersion, CurrentThemeVersion: themeVersion));
 
@@ -324,15 +344,23 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         {
             db.Audits.Add(new Audit { ActorId = s.UserId, Action = EventSelfReleaseSettingService.AuditAction, EntityId = eventId,
                 Detail = "本人による登録の取り消し：" + (e.SelfReleaseAllowed ? "許可する → 許可しない" : "許可しない → 許可する"), At = clock.GetUtcNow().ToUnixTimeSeconds() });
-            auditRows = 2;
+            auditRows++;
+        }
+        // 観覧のキャンセル待ちの設定が変わるときは、従来の設定変更と同じ監査（EventWaitlistSettingChanged）も残す。
+        var wlChanged = e.WaitlistEnabled != input.WaitlistEnabled || !SameInstant(e.WaitlistDeadline, input.WaitlistDeadline);
+        if (wlChanged)
+        {
+            db.Audits.Add(new Audit { ActorId = s.UserId, Action = EventWaitlistSettingService.AuditAction, EntityId = eventId,
+                Detail = "観覧のキャンセル待ち：" + (e.WaitlistEnabled ? "受け入れる" : "受け入れない") + " → " + (input.WaitlistEnabled ? "受け入れる" : "受け入れない"), At = clock.GetUtcNow().ToUnixTimeSeconds() });
+            auditRows++;
         }
         if (await db.SaveChangesAsync(ct) != auditRows) throw new Abort(new(EventOverviewSaveStatus.Failed));
         db.ChangeTracker.Clear();
         // 上限を増やした（または上限なしにした）ので、観覧のキャンセル待ちを先着順に繰り上げる（同じトランザクション）。
-        if (e.Capacity != input.Capacity) { await EventWaitlistService.PromoteAsync(db, eventId, clock.GetUtcNow(), ct); db.ChangeTracker.Clear(); }
+        if (e.Capacity != input.Capacity || wlChanged) { await EventWaitlistService.PromoteAsync(db, eventId, clock.GetUtcNow(), ct); db.ChangeTracker.Clear(); }
 
         e.Title = input.Title; e.ScheduledDate = scheduled; e.OpensAt = opens; e.Location = input.Location; e.LocationUrl = input.LocationUrl; e.Icon = input.Icon;
-        e.Capacity = input.Capacity; e.DescriptionFormat = input.DescriptionFormat; e.Description = input.Description; e.AnnouncementMessage = input.AnnouncementMessage; e.SelfReleaseAllowed = input.SelfReleaseAllowed;
+        e.Capacity = input.Capacity; e.DescriptionFormat = input.DescriptionFormat; e.Description = input.Description; e.AnnouncementMessage = input.AnnouncementMessage; e.SelfReleaseAllowed = input.SelfReleaseAllowed; e.WaitlistEnabled = input.WaitlistEnabled; e.WaitlistDeadline = wlNext;
         return new(EventOverviewSaveStatus.Ok, Saved(e, next, newThemeVersion, input.ThemeId, input.Mode));
     }
 }

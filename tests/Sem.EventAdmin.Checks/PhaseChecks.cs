@@ -403,7 +403,7 @@ static class PhaseChecks
         var ovBody = new Dictionary<string, object?>
         {
             ["expectedVersion"] = OvVer(), ["expectedThemeVersion"] = ovEd.Json().GetProperty("themeVersion").GetInt64(), ["title"] = "概要だけ変更", ["scheduledDate"] = ovEd.Json().GetProperty("scheduledDate").GetString(), ["opensAt"] = null,
-            ["location"] = "会場", ["locationUrl"] = "", ["icon"] = "🎸", ["capacity"] = null, ["descriptionFormat"] = "text", ["description"] = "d", ["announcementMessage"] = "", ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = ovEd.Json().GetProperty("selfReleaseAllowed").GetBoolean()
+            ["location"] = "会場", ["locationUrl"] = "", ["icon"] = "🎸", ["capacity"] = null, ["descriptionFormat"] = "text", ["description"] = "d", ["announcementMessage"] = "", ["themeId"] = null, ["mode"] = null, ["selfReleaseAllowed"] = ovEd.Json().GetProperty("selfReleaseAllowed").GetBoolean(), ["waitlistEnabled"] = ovEd.Json().GetProperty("waitlistEnabled").GetBoolean(), ["waitlistDeadline"] = null
         };
         var ovSave = await m.Post($"/api/ui/events/{E1}/overview", ovBody);
         Check(ovSave.Code == 200 && Ver(await Ed(m, E1)) == v, "概要を保存してもフェーズの版は変わらない");
