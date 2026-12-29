@@ -1739,9 +1739,11 @@ window.SemEventView=(()=>{
   html+='<p class="tiny muted">時間は見込みです。準備の案内と当日の運営指示を確認してください。</p></section>';
   pane.innerHTML=html;pane.classList.remove('show-plan');
   if(c.error)pane.append(...retry('最新の進行に更新できませんでした。表示は最後に取得できた内容です。オンスケや終了とは限りません。','status'));}
+ // 遅れ表示：1分以内＝順調、5分未満＝やや遅延、5分以上＝遅延（先行は順調）。
+ function pgHealthLevel(ms){return ms<=60000?'ok':ms<300000?'slight':'late';}
  function pgHealthHtml(d,esc){
-  const delta=d.deltaMs,health=d.behind?'ビハインド（'+(delta<60000?'1分未満':Math.ceil(delta/60000)+'分')+'遅れ）':'オンスケ'+(delta<=-60000?'（'+Math.floor(-delta/60000)+'分先行）':'');
-  return '<div class="schedule-health '+(d.behind?'behind':'on-time')+'" role="status"><strong>'+esc(health)+'</strong><small>現在の進行を元の予定と比較。未実施の短縮案による将来の回復は含めません。</small></div>';}
+  const delta=d.deltaMs,lv=pgHealthLevel(delta),name={ok:'順調',slight:'やや遅延',late:'遅延'}[lv],health=name+(lv==='ok'?'':'（'+Math.ceil(delta/60000)+'分遅れ）');
+  return '<div class="schedule-health '+(lv==='ok'?'on-time':'behind')+' level-'+lv+'" role="status"><strong>'+esc(health)+'</strong><small>順調＝1分以内、やや遅延＝5分未満、遅延＝5分以上。現在の進行を元の予定と比較。未実施の短縮案による将来の回復は含めません。</small></div>';}
  // ---- 管理者表示（PR⑦：読取専用）。mock の progress-refinement.js／time-comparison.js／progress-emphasis.js／live-buffer-proposal.js の骨格・文言。「時刻を記録」はPR⑧で接続済み（次の節）。当日見積・短縮案の承認は無効のまま（PR⑨⑩で接続）。 ----
  const PG_STATUS={waiting:'未開始',prep:'準備中',performing:'進行中',running:'進行中',done:'完了'};
  const pgPointLabel=(kind,point)=>point==='PrepStart'?'準備開始':point==='Start'?(kind==='song'?'演奏開始':'進行開始'):(kind==='song'?'演奏終了':'終了');
