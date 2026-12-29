@@ -35,6 +35,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
     public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
+    public DbSet<UserServiceNoticeOptOut> UserServiceNoticeOptOuts => Set<UserServiceNoticeOptOut>();
+    public DbSet<AccountDevice> AccountDevices => Set<AccountDevice>();
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
     public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
@@ -382,6 +384,25 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserLastLogin>().Property(x=>x.UserId).HasMaxLength(450);
         b.Entity<UserLastLogin>().HasOne<ApplicationUser>().WithOne().HasForeignKey<UserLastLogin>(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserLastLogin>().ToTable("UserLastLogins",t=>t.HasCheckConstraint("CK_UserLastLogin_At","\"LastLoginAt\">0"));
+        // 本人宛てのサービス通知のオフ設定（行なし＝オン）。利用者は物理削除しない（Restrict）。
+        b.Entity<UserServiceNoticeOptOut>().HasKey(x=>new{x.UserId,x.Kind});
+        b.Entity<UserServiceNoticeOptOut>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<UserServiceNoticeOptOut>().Property(x=>x.Kind).HasMaxLength(64);
+        b.Entity<UserServiceNoticeOptOut>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<UserServiceNoticeOptOut>().ToTable("UserServiceNoticeOptOuts",t=>t.HasCheckConstraint("CK_UserServiceNoticeOptOut_ChangedAt","\"ChangedAt\">0"));
+        // アクセスした端末の最小の記録（種類・ブラウザー・OSの粗い分類）。同じ分類は1行にまとめる。
+        b.Entity<AccountDevice>().HasKey(x=>x.Id);
+        b.Entity<AccountDevice>().Property(x=>x.Id).HasMaxLength(64);
+        b.Entity<AccountDevice>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<AccountDevice>().Property(x=>x.DeviceClass).HasMaxLength(16);
+        b.Entity<AccountDevice>().Property(x=>x.Browser).HasMaxLength(32);
+        b.Entity<AccountDevice>().Property(x=>x.Os).HasMaxLength(32);
+        b.Entity<AccountDevice>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AccountDevice>().HasIndex(x=>new{x.UserId,x.DeviceClass,x.Browser,x.Os}).IsUnique().HasDatabaseName("IX_AccountDevices_UserId_Class_Browser_Os");
+        b.Entity<AccountDevice>().ToTable("AccountDevices",t=>{
+            t.HasCheckConstraint("CK_AccountDevice_Class","\"DeviceClass\" IN ('pc','smartphone','tablet','other')");
+            t.HasCheckConstraint("CK_AccountDevice_Times","\"FirstSeenAt\">0 AND \"LastSeenAt\">=\"FirstSeenAt\"");
+        });
         b.Entity<EventNotificationSetting>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventNotificationSetting>().Property(x=>x.UserId).HasMaxLength(450);
         b.Entity<EventNotificationSetting>().Property(x=>x.Version).IsConcurrencyToken();

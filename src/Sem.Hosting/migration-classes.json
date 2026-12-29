@@ -837,6 +837,18 @@
       "authSafe": true,
       "sha256": "2442b7f1d9e99d8f203217ce9307e936af2d15760b924c422149311973ff9d0a",
       "note": "画面CSSの上書き（本文とフラグの列追加＋CHECK）。認証表は変えない。区分は manual（前例どおり。2表の作り直しを伴う）"
+    },
+    {
+      "id": "20261229194502_AddServiceNoticeAndDevices",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "3a089b971d26a9fb47b1be473f7a2354fc0854deab2ef87ccb7707c06e7ada3c",
+      "note": "表 UserServiceNoticeOptOuts（本人宛てのサービス通知をオフにした種類。行なし＝オン）と AccountDevices（アクセスした端末の最小の記録。種類・ブラウザー・OSの粗い分類だけ）の追加。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
     }
   ]
 }

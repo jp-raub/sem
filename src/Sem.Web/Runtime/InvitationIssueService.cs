@@ -233,7 +233,8 @@ public sealed class InvitationIssueService(ApplicationDbContext db, TimeProvider
         if (await db.SaveChangesAsync(ct) != (input.Approve ? 2 : 1)) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         // ---- 受信箱通知：依頼者へ1件（Pending条件の更新が1行だった場合だけここへ来る）。無効・未確認の依頼者は対象外にするだけで、判断は成功させる。同じトランザクション。
-        var requester = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId && u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync(ct);
+        var requester = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId && u.Enabled && u.EmailConfirmed
+            && !db.UserServiceNoticeOptOuts.Any(o => o.UserId == u.Id && o.Kind == ServiceNoticeKinds.InvitationDecided)).Select(u => u.Id).ToListAsync(ct); // 本人がオフにした種類（招待の依頼の結果）は送らない。判断は成功させる
         await InboxNotifications.AddAsync(db, DecisionNotificationKind, requestId, requester,
             input.Approve ? ApprovedNotificationTitle : RejectedNotificationTitle, input.Approve ? ApprovedNotificationBody : RejectedNotificationBody, now, ct);
         db.ChangeTracker.Clear();

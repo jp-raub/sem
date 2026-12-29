@@ -166,6 +166,52 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.AccountDevice", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Browser")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeviceClass")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FirstSeenAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastSeenAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Os")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "DeviceClass", "Browser", "Os")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AccountDevices_UserId_Class_Browser_Os");
+
+                    b.ToTable("AccountDevices", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AccountDevice_Class", "\"DeviceClass\" IN ('pc','smartphone','tablet','other')");
+
+                            t.HasCheckConstraint("CK_AccountDevice_Times", "\"FirstSeenAt\">0 AND \"LastSeenAt\">=\"FirstSeenAt\"");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.BackupSchedule", b =>
                 {
                     b.Property<int>("Id")
@@ -3215,6 +3261,27 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.UserServiceNoticeOptOut", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "Kind");
+
+                    b.ToTable("UserServiceNoticeOptOuts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserServiceNoticeOptOut_ChangedAt", "\"ChangedAt\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.UserThemePreference", b =>
                 {
                     b.Property<string>("UserId")
@@ -4684,6 +4751,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.AccountDevice", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Sem.Web.Core.BackupSchedule", b =>
                 {
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
@@ -5548,6 +5624,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                 });
 
             modelBuilder.Entity("Sem.Web.Core.UserProfile", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserServiceNoticeOptOut", b =>
                 {
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()

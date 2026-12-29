@@ -204,10 +204,12 @@
         "UserEventNotificationDefault",
         "EventNotificationSetting",
         "EventMailDelivery",
-        "UserLastLogin"
+        "UserLastLogin",
+        "UserServiceNoticeOptOut",
+        "AccountDevice"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "77594c2567101cf197109d82e8d159291a5d8591debf6d23cf6c875e3fe7dbf3"
+      "outputSha256": "f1cffc5999983cd8e960448d270cd1d7abd5450d0d9c670d10fa298a558b7ed1"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -354,7 +356,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "ed036a6f9f93d2617630c425a0cd56b0830fc3ff3059307c98ae2b0c52e21cc2"
+      "sha256": "eba0502f95b66da55fdfa91a4708434954fd498fac26ad1fc159d5bcd5d97459"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -859,7 +861,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "76f27ee257bd29d77275c8e9458c732a12a2081af83f62aa405cab0dbf30e92a"
+      "sha256": "ea5a6ce9b598a8a72c2ed00e3576c4bd48f06dd707786ef4bc219dd50a505138"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1045,6 +1047,16 @@
       "path": "Data/Migrations/20261229030655_AddCustomCss.Designer.cs",
       "source": "Data/Migrations/20261229030655_AddCustomCss.Designer.cs",
       "sha256": "bceaaf8e60b0cd2930ffc9354dd87e7a9c0f8149ae1e786b9427d9a2c404e124"
+    },
+    {
+      "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.cs",
+      "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.cs",
+      "sha256": "3a089b971d26a9fb47b1be473f7a2354fc0854deab2ef87ccb7707c06e7ada3c"
+    },
+    {
+      "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
+      "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
+      "sha256": "03a972758fc287b3120eb256d6315cc68388e4c43464e0518a699487f4c4fdc9"
     }
   ],
   "migrationIds": [
@@ -1114,7 +1126,8 @@
     "20261228235629_AddDesignStyle",
     "20261229003000_AddSelfReleaseRequests",
     "20261229012609_AddEventWaitlist",
-    "20261229030655_AddCustomCss"
+    "20261229030655_AddCustomCss",
+    "20261229194502_AddServiceNoticeAndDevices"
   ],
   "postBaselineChanges": [
     {
@@ -1427,6 +1440,19 @@
       ],
       "changedModelFiles": [
         "Models/Core/ThemeSelectionPreference.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229194502_AddServiceNoticeAndDevices",
+      "reason": "あなたへの通知で、本人宛てのサービス通知（イベントに属さないもの）を種類ごとにオン・オフできるようにし、アクセスした端末を一覧できるようにするため。表の追加だけで、既存の表・列・行・索引・CHECK・FKは変更しない。本人確認・安全に関わる種類は、オフの行があっても常に送る（コードの一覧で決める）。端末は粗い分類（PC・スマートフォン・タブレット／ブラウザー／OS）だけを残し、IPアドレス・生のUser-Agent・端末の識別子は残さない。",
+      "added": [
+        "表 UserServiceNoticeOptOuts（主キー UserId+Kind、ChangedAt〔>0〕。FK AspNetUsers へ Restrict。行なし＝オン）",
+        "表 AccountDevices（主キー Id、UserId、DeviceClass〔pc/smartphone/tablet/other〕、Browser、Os、FirstSeenAt、LastSeenAt〔>=FirstSeenAt〕。一意索引 IX_AccountDevices_UserId_Class_Browser_Os。FK AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartStartPreferences.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

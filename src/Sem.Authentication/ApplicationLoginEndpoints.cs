@@ -271,9 +271,33 @@ public static class ApplicationLoginEndpoints
         await signin.SignInWithClaimsAsync(authenticated, false,
             [new Claim(AuthenticationSession.SessionClaim, AuthenticationSession.NewSession())]);
         await RecordLastLoginAsync(context, authenticated.Id);
+        await RecordDeviceAsync(context, authenticated.Id);
         await context.Response.WriteAsJsonAsync(
             new { message = "ログインしました。" }, context.RequestAborted);
         Diagnose("session-issued", "completed");
+    }
+
+    /// <summary>
+    /// アクセスした端末の最小の記録。ログイン成功のときだけ、端末の粗い分類（種類・ブラウザー・OS）を1行にまとめて記録する。
+    /// IPアドレス・生のUser-Agent・端末の識別子は残さない。同じ分類は同じ行の最終利用日時を更新する。記録の失敗でログインは取り消さない。
+    /// </summary>
+    static async Task RecordDeviceAsync(HttpContext context, string userId)
+    {
+        try
+        {
+            var info = DeviceClassifier.Classify(context.Request.Headers.UserAgent.ToString());
+            var db = context.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds();
+            var id = Guid.NewGuid().ToString("N");
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO \"AccountDevices\" (\"Id\", \"UserId\", \"DeviceClass\", \"Browser\", \"Os\", \"FirstSeenAt\", \"LastSeenAt\") VALUES ({id}, {userId}, {info.DeviceClass}, {info.Browser}, {info.Os}, {now}, {now}) ON CONFLICT (\"UserId\", \"DeviceClass\", \"Browser\", \"Os\") DO UPDATE SET \"LastSeenAt\" = excluded.\"LastSeenAt\" WHERE excluded.\"LastSeenAt\" > \"AccountDevices\".\"LastSeenAt\"",
+                context.RequestAborted);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Sem.Authentication.Login")
+                .LogWarning("端末の記録に失敗しました（ログイン自体は成功）。");
+        }
     }
 
     /// <summary>
