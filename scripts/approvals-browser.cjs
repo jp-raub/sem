@@ -39,11 +39,14 @@ module.exports = async function (args) {
 
  // ---- 非管理者 ----
  asNormal();
+ // 担当イベントがある利用者は担当管理者として見える（別の検査）。ここは担当イベントの無い通常の利用者。
+ const keptAdmins = all('SELECT * FROM EventAdmins WHERE UserId = ?', ME); run('DELETE FROM EventAdmins WHERE UserId = ?', ME);
  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
  check(await page.locator('#header-drawer a[href="' + ROUTE + '"]').count() === 0 && await page.locator('#approval-count').count() === 0, '非管理者のメニューに承認待ちボックスを出さない');
  check((await apiGet(API)).status === 403 && (await apiGet(API + '/count')).status === 403, '非管理者がAPIを直接呼んでも403');
  await page.goto(base + '/' + ROUTE); await page.reload(); await page.waitForSelector('#approval-box');
- check((await page.locator('#approval-box').innerText()).includes('全体管理者の権限が必要です') && await page.locator('#approval-list').count() === 0, '非管理者には権限の案内だけを出す');
+ check((await page.locator('#approval-box').innerText()).includes('管理者（全体管理者・担当管理者）の権限が必要です') && await page.locator('#approval-list').count() === 0, '非管理者には権限の案内だけを出す');
+ for (const r of keptAdmins) run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)', r.EventId, r.UserId, r.GrantedAt);
  asAdmin();
 
  // ---- メニューと件数 ----

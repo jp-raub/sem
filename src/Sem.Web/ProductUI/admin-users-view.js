@@ -1685,7 +1685,7 @@ window.SemAdminNotificationView=(()=>{
   const section=el('section',{class:'panel',id:'admin-notifications'});
   if(options.frame)section.append(head);else app.append(head);
   app.append(section);
-  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'管理者（全体管理者・担当管理者）の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
+  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'全体管理者の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
   let view=null,draft=new Map(),message=null,busy=false;
   const dirty=()=>view?.items.some(i=>{const d=draft.get(i.kind);return d&&(d.mail!==i.mail||d.push!==i.push);})===true;
   const stateLine=(id,ok,onText,offText)=>el('li',{id,class:ok?'ok':'warn',text:(ok?'✓ ':'△ ')+(ok?onText:offText)});
@@ -1802,7 +1802,7 @@ window.SemApprovalsView=(()=>{
   const head=el('div',{class:'heading'});head.append(el('h1',{text:'承認待ちボックス'}));
   const section=el('section',{class:'panel',id:'approval-box'});
   app.append(head,section);
-  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'全体管理者の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
+  if(!options.isAdmin){section.append(el('p',{role:'alert',text:'管理者（全体管理者・担当管理者）の権限が必要です。'}),el('a',{href:'#/',text:'イベント一覧へ戻る'}));return;}
   const want=target(location.hash);
   let notice=null;
   const dt=at=>options.dateText?options.dateText(at):at;
