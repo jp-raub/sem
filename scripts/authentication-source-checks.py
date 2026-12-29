@@ -2863,7 +2863,7 @@ assert all(re.search(r'^\s*SEM_BACKUP_DIRECTORY: /backup$',t,re.M) and 'sem-back
 assert (root/'docs/runtime/DISTRIBUTION-SETUP.ja.md').exists()
 print('配布向けの導入例: 実在する環境変数だけ・秘密値と特定ホストなし・直接TLSは信頼プロキシなし・プロキシ版は非公開ポート。')
 # 項目ごとの横幅の統一：製品の画面は描画範囲いっぱいに広げ、スマホ幅でも枠のnavを隠さない（固定mockの nav{display:none} を製品側で上書き）。
-assert 'main#app .preview-page.my-account,main#app #mail-settings.preview-page,main#app #mail-templates.preview-page,main#app .preview-page:has(#admin-accounts-slot),main#app .guest-profile{max-width:none}' in adapter and 'main#app .form-grid{grid-template-columns:minmax(0,1fr)}' in adapter and 'main#app nav.panel{display:block;width:auto}' in adapter
+assert 'main#app .preview-page.my-account,main#app #mail-settings.preview-page,main#app #mail-templates.preview-page,main#app .preview-page:has(#admin-accounts-slot),main#app .guest-profile{max-width:none}' in adapter and 'main#app #mail-settings .form-grid{grid-template-columns:minmax(0,1fr)}' in adapter and 'main#app nav.panel{display:block;width:auto}' in adapter
 assert 'max-width:320px' not in (web/'ProductUI/event-view.js').read_text()
 assert 'SEM_FOCUSED_WIDTH' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/width-browser.cjs').exists()
 print('横幅の統一: 枠・入力欄は描画範囲いっぱい・スマホ幅でもサービス管理の項目が見える。')
