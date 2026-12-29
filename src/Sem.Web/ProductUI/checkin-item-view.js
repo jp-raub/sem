@@ -130,6 +130,100 @@ window.SemCheckinItemView=(()=>{
   if(!el){el=document.createElement('section');el.className='panel';el.id='admin-checkin-presets';anchor.insertAdjacentElement('afterend',el);}
   return preset.mount(c,el);
  }
- function reset(){preset.reset();}
- return {create,mountPreset,reset,editing:()=>preset.editing()};
+ // ---- イベント管理タブ：このイベントのチェックイン項目の編集 ----
+ let evInst=null,evId=null;
+ function mountEvent(c,eventId,host){
+  if(!host||!eventId)return;
+  if(!evInst||evId!==eventId){evInst?.reset();evId=eventId;evInst=create({url:'/api/ui/events/'+encodeURIComponent(eventId)+'/checkin-items',id:'event-checkin-items',title:'チェックイン項目',
+   lead:'受付のあと、参加者とこのイベントの管理者に表示する確認・対応事項です。参加者の確認は記録するだけで、受付は確認を待たずに完了できます。',
+   saved:'保存しました。参加者の確認は項目が変わるともう一度必要になります。',forbidden:'このイベントのチェックイン項目を編集する権限がありません。'});}
+  let el=host.querySelector('#event-checkin-items');
+  if(!el){el=document.createElement('div');el.id='event-checkin-items';el.className='checkin-items-edit';host.append(el);}
+  return evInst.mount(c,el);
+ }
+ function resetEvent(){evInst?.reset();evInst=null;evId=null;}
+
+ // ---- チェックインタブ：本人の確認と、管理者向けの確認状況 ----
+ const cf={self:null,admin:null};
+ const fmt=t=>{const d=new Date(t);return Number.isFinite(d.getTime())?d.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';};
+ async function getJson(url){
+  const r=await fetch(url,{cache:'no-store',credentials:'same-origin'});
+  if(r.status===401){const e=Error('unauthorized');e.unauthorized=true;throw e;}
+  if(!r.ok){const e=Error('status');e.status=r.status;throw e;}
+  const t=await r.text();if(t.length>1048576)throw Error('size');return JSON.parse(t);
+ }
+ const HASH=/^[0-9a-f]{64}$/;
+ const selfOk=v=>v&&typeof v==='object'&&typeof v.itemsHash==='string'&&HASH.test(v.itemsHash)&&Array.isArray(v.items)&&v.items.length<=COUNT_MAX&&v.items.every(i=>i&&typeof i.id==='string'&&typeof i.text==='string')&&typeof v.requested==='boolean'&&typeof v.confirmed==='boolean';
+ function paintSelf(c){
+  const host=c.app.querySelector('#checkin-self');if(!host)return;
+  host.querySelectorAll('[data-checkin-confirm]').forEach(n=>n.remove());
+  const d=c.data;if(!d||!d.items.length||!d.requested)return;
+  const {esc}=c,box=document.createElement('div');box.setAttribute('data-checkin-confirm','');box.className='checkin-confirm';
+  const list=d.items.map(i=>`<li>${esc(i.text)}</li>`).join('');
+  const msg=c.msg?`<p class="notice${c.err?' error':''}" role="${c.err?'alert':'status'}" data-notice>${esc(c.msg)}</p>`:'';
+  box.innerHTML=`<h3>確認・対応事項</h3><p class="tiny muted">受付の担当者が確認する事項です。内容を見て、確認できたら「確認しました」を押してください（受付は、押さなくても進められます）。</p><ol>${list}</ol>${d.confirmed?`<p class="tiny" role="status" data-confirmed>確認済みです${d.confirmedAt?'（'+esc(fmt(d.confirmedAt))+'）':''}。</p>`:`<div class="actions"><button type="button" class="primary" data-act="confirm"${c.busy?' disabled':''}>確認しました</button></div>`}${msg}`;
+  host.append(box);
+  box.querySelector('[data-act="confirm"]')?.addEventListener('click',()=>confirmSelf(c));
+ }
+ async function loadSelf(c){
+  if(c.loading)return;c.loading=true;
+  try{const v=await getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-confirmation');if(cf.self!==c)return;if(!selfOk(v))throw Error('shape');c.data=v;c.at=Date.now();c.fail=false;}
+  catch(e){if(cf.self!==c)return;if(e.unauthorized){c.unauthorized?.();return;}c.fail=true;}
+  finally{c.loading=false;}
+  paintSelf(c);
+ }
+ async function confirmSelf(c){
+  if(c.busy||!c.data)return;c.busy=true;c.msg='';c.err=false;paintSelf(c);
+  let r;try{r=await postJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-confirmation',JSON.stringify({itemsHash:c.data.itemsHash}));}catch{r={status:0};}
+  if(cf.self!==c)return;c.busy=false;
+  if(r.status===401){c.unauthorized?.();return;}
+  if(r.status===200&&selfOk(r.json)){c.data=r.json;c.msg='';c.err=false;paintSelf(c);return;}
+  if(r.status===409){c.msg=r.json?.code==='itemsChanged'?'確認事項が更新されました。内容をもう一度ご確認ください。':'まだ確認できる状態ではありません。';c.err=true;await loadSelf(c);return;}
+  c.msg='確認を記録できたかどうか分かりませんでした。表示を読み込み直してから、もう一度お試しください。';c.err=true;paintSelf(c);
+ }
+ // 本人（参加者・観覧者）側。イベント詳細を描き直すたびに呼ぶ。取得は20秒に1回まで。
+ function syncSelf(c){
+  const on=c.selfState==='performer'||c.selfState==='spectator';
+  const key=c.userId+'|'+c.eventId;
+  if(!on){cf.self=null;return;}
+  if(!cf.self||cf.self.key!==key){cf.self={key,eventId:c.eventId,data:null,at:0,loading:false,busy:false,msg:'',err:false,fail:false};}
+  const x=cf.self;x.app=c.app;x.esc=c.esc;x.unauthorized=c.unauthorized;
+  paintSelf(x);if(!x.loading&&(!x.data||Date.now()-x.at>20000))loadSelf(x);
+ }
+ // 管理者側：受付一覧の下に、確認事項と「確認済み／未確認」を出す。未確認でも受付は止めない。
+ function paintAdmin(){
+  const c=cf.admin;if(!c||!c.app)return;
+  const pane=c.app.querySelector('.checkin-panel');if(!pane)return;
+  pane.querySelectorAll('[data-checkin-admin]').forEach(n=>n.remove());
+  const d=c.data;if(!d||!d.items.length)return;
+  const {esc}=c,people=c.readers?c.readers():[],done=new Map((d.confirmations||[]).filter(x=>x.current).map(x=>[x.userId,x.confirmedAt]));
+  const rows=people.map(p=>`<tr><td>${esc(p.displayName)}</td><td>${done.has(p.userId)?'確認済み'+(done.get(p.userId)?'（'+esc(fmt(done.get(p.userId)))+'）':''):'<strong>未確認</strong>'}</td></tr>`).join('');
+  const box=document.createElement('div');box.setAttribute('data-checkin-admin','');box.className='checkin-confirm-admin';
+  box.innerHTML=`<h3>確認・対応事項</h3><ol>${d.items.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ol><p class="tiny muted">QRの読取り・コード入力のあと、参加者と管理者の両方に表示されます。参加者が未確認でも受付は完了できます。</p>${rows?`<div class="table-wrap"><table><thead><tr><th>参加者</th><th>確認</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="tiny muted">QRを読み取った参加者は、まだいません。</p>'}`;
+  (pane.querySelector('.reception-history')||pane.querySelector('#checkin-content')||pane).after(box);
+ }
+ async function loadAdmin(c){
+  if(c.loading)return;c.loading=true;
+  try{
+   const [items,conf]=await Promise.all([getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-items'),getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-confirmations')]);
+   if(cf.admin!==c)return;
+   if(!valid(items)||!conf||!Array.isArray(conf.confirmations))throw Error('shape');
+   c.data={items:items.items,confirmations:conf.confirmations.filter(x=>x&&typeof x.userId==='string')};c.at=Date.now();
+  }catch(e){if(cf.admin!==c)return;if(e.unauthorized){c.unauthorized?.();return;}}
+  finally{c.loading=false;}
+  paintAdmin();
+ }
+ function syncAdmin(c){
+  if(!c.canManage){cf.admin=null;return;}
+  const key=c.userId+'|'+c.eventId;
+  if(!cf.admin||cf.admin.key!==key)cf.admin={key,eventId:c.eventId,data:null,at:0,loading:false};
+  const x=cf.admin;x.app=c.app;x.esc=c.esc;x.unauthorized=c.unauthorized;x.readers=c.readers;
+  paintAdmin();if(!x.loading&&(!x.data||Date.now()-x.at>10000))loadAdmin(x);
+ }
+ // event-view.js から、イベント詳細を描くたびに呼ぶ。c：{app,esc,eventId,userId,selfState,canManage,readers,unauthorized}
+ function syncCheckin(c){try{syncSelf(c);syncAdmin(c);}catch{}}
+ function refreshAdmin(){try{paintAdmin();}catch{}}
+ function resetCheckin(){cf.self=null;cf.admin=null;resetEvent();}
+ function reset(){preset.reset();resetCheckin();}
+ return {create,mountPreset,mountEvent,syncCheckin,refreshAdmin,reset,editing:()=>preset.editing()||!!(evInst&&evInst.editing())};
 })();

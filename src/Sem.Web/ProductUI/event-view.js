@@ -67,7 +67,7 @@ window.SemEventView=(()=>{
   function roster(){const state=rosterSort.get(v.id)||{key:'name',ascending:true},key=state.key,adm=ckAdmin(v);const sorter=list=>[...list].sort((a,b)=>{const d=key==='name'?a.displayName.localeCompare(b.displayName,'ja'):Number(a.spectator)-Number(b.spectator);return (state.ascending?d:-d)||a.id.localeCompare(b.id);});const text=k=>key===k?(state.ascending?'▲':'▼'):'↕';
    const table=(people,x)=>`<p class="tiny muted">${people.length}人。${key==='name'?'表示名':'参加種類'} / ${state.ascending?'昇順 ▲':'降順 ▼'}</p><p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="roster-table"><thead><tr>${['name','type'].map(k=>`<th aria-sort="${key===k?(state.ascending?'ascending':'descending'):'none'}"><button class="sort" data-roster-sort="${k}" type="button">${k==='name'?'表示名':'参加種類'} ${text(k)}</button></th>`).join('')}<th>参加する曲と演奏パート</th>${x?ckHead():''}</tr></thead><tbody>${people.map(p=>`<tr><td><a href="#/profiles/${esc(encodeURIComponent(p.id))}" data-profile="${esc(p.id)}">${esc(p.displayName)}</a>${x?ckReading(adm,p):''}</td><td>${p.spectator?'観覧のみ':'パート参加あり'}</td><td>${p.songs.map(s=>`<div>${esc(s.title)} <span class="muted">${s.parts.map(esc).join(' / ')}</span></div>`).join('')}</td>${x?ckCells(adm,p):''}</tr>`).join('')}</tbody></table></div>${people.length?'':x&&adm.query?'<p role="status">一致する参加登録者がいません。</p>':'<p role="status">現在の参加者はいません。</p>'}`;
    app.querySelector('#roster-content').innerHTML=table(sorter(v.participants),false);const cc=app.querySelector('#checkin-content');if(cc)cc.innerHTML=adm?table(sorter(ckPeople(adm,v.participants)),true):'';app.querySelectorAll('[data-profile]').forEach(a=>a.onclick=e=>{e.preventDefault();openProfile(a.dataset.profile);});app.querySelectorAll('[data-roster-sort]').forEach(b=>b.onclick=()=>{const host=b.closest('#roster-content,#checkin-content')?.id;rosterSort.set(v.id,{key:b.dataset.rosterSort,ascending:key===b.dataset.rosterSort?!state.ascending:true});roster();app.querySelector(`#${host} [data-roster-sort="${b.dataset.rosterSort}"]`)?.focus();});}rxRoster=roster;roster();ckIdle();
-  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);auMount(v,options);mnMount(v,options);pxMount(v,options,editingOverview,cks);pmMount(v,options,editingOverview,cks);tabsWatch(app);enRefocus(app,snap);enAnnounce(options,snap);
+  ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);auMount(v,options);mnMount(v,options);pxMount(v,options,editingOverview,cks);pmMount(v,options,editingOverview,cks);tabsWatch(app);enRefocus(app,snap);enAnnounce(options,snap);ciMount(v,options);
  }
  // ---- 本人の演奏登録（WP15 PR③b）。POST /api/ui/events/{id}/registration へ接続する。 ----
  // 状態は本人×イベントごとにメモリだけ（端末ストレージ・模擬認証・ダミー値は使わない）。入力中・送信中は定期再取得で消えないよう editing() が真になる。
@@ -2150,6 +2150,10 @@ window.SemEventView=(()=>{
  function ckHold(){if(!ck)return false;const a=document.activeElement;if(!(a&&a.id==='reception-search'))return false;return ck.composing||Date.now()-ck.touched<EN_IDLE;}
  function ckSnap(){const a=document.activeElement;if(!ck||!a)return null;if(a.id==='reception-search'){let s=null,e=null,d='none';try{s=a.selectionStart;e=a.selectionEnd;d=a.selectionDirection||'none';}catch{}return{sel:'#reception-search',s,e,d};}if(a.id==='retry-reception-list')return{sel:'#retry-reception-list'};return null;}
  function ckRefocus(app,snap){if(!snap)return;const f=app.querySelector(snap.sel);if(!f||f.disabled)return;const t=ck?.touched;f.focus({preventScroll:true});try{if(typeof snap.s==='number')f.setSelectionRange(snap.s,snap.e,snap.d);}catch{}if(ck)ck.touched=t;}
+ // チェックイン項目：本人の確認・管理者の確認状況（チェックインタブ）と、項目の編集（イベント管理タブ）。画面は checkin-item-view.js が持つ。
+ function ciMount(v,options){const w=window.SemCheckinItemView;if(!w)return;
+  w.syncCheckin({app:options.app,esc:options.esc,eventId:v.id,userId:options.userId,selfState:v.selfState,canManage:!!v.canManage,unauthorized:options.unauthorized,readers:()=>(ck?.data?.participants||[]).filter(r=>r.lastRead!==null||r.reception.state==='received').map(r=>({userId:r.userId,displayName:r.displayName}))});
+  if(v.canManage){const host=options.app.querySelector('.manage-panel');if(host)w.mountEvent({app:options.app,esc:options.esc,unauthorized:options.unauthorized,reload:()=>{}},v.id,host);}}
  function ckMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){ckReset();return;}
@@ -2196,7 +2200,7 @@ window.SemEventView=(()=>{
   det.innerHTML=`<h3>QR読取り履歴（${d.reads.length}件）</h3><div class="table-wrap"><table><thead><tr><th>読取り時刻</th><th>参加者</th><th>読み取った管理者</th></tr></thead><tbody>${rows}</tbody></table></div><p class="tiny muted">有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。</p>${d.reads.length>=200?'<p class="tiny muted">新しい順に最大200件を表示しています。</p>':''}`;
   content.after(det);
   ckFill();
-  if(c.error)det.after(...ckNote(c,'stale'));}
+  if(c.error)det.after(...ckNote(c,'stale'));window.SemCheckinItemView?.refreshAdmin();}
  // 名簿の表を描き直す（検索語・受付一覧の変更のとき）。表は名簿の roster() が描く。
  function ckFill(){if(ck&&ck.pane?.isConnected)rxRoster?.();}
  // ---- 名簿の表へ足す受付の列（T55）。行の元は詳細の参加者。受付一覧（/receptions）を userId で突き合わせる。取得前・失敗のときは「未受付」とは出さない。 ----
