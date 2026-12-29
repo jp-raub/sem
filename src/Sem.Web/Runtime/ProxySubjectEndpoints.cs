@@ -27,6 +27,11 @@ public static class ProxySubjectEndpoints
             try { await Search(c, id, service, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapPost("/api/ui/events/{id}/proxy/subjects/list", async (HttpContext c, string id, ProxySubjectService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await List(c, id, service, antiforgery, settings); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
         app.MapPost("/api/ui/events/{id}/proxy/subject", async (HttpContext c, string id, ProxySubjectService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         {
             try { await Read(c, id, service, antiforgery, settings); }
@@ -87,6 +92,23 @@ public static class ProxySubjectEndpoints
             var r = await service.SearchAsync(session, id, query, c.RequestAborted);
             if (await Reject(c, r.Status)) return;
             await c.Response.WriteAsJsonAsync(new { candidates = r.Candidates!.Select(x => new { userId = x.UserId, displayName = x.DisplayName, participation = x.Participation }) }, c.RequestAborted);
+        }
+    }
+
+    static async Task List(HttpContext c, string id, ProxySubjectService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    {
+        if (await Begin(c, antiforgery, settings) is not var (document, session)) return;
+        using (document)
+        {
+            var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+            if (!UserAllowed(c, session, "proxy-subject-search", o.ProxySearchUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+            if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted))) return;
+            int offset;
+            try { offset = ProxySubjectRules.ParseOffset(document.RootElement); }
+            catch (ProxySubjectInputException e) { await WriteInvalid(c, e.Code, JsonPostBoundary.InvalidInput); return; }
+            var r = await service.ListAsync(session, id, offset, c.RequestAborted);
+            if (await Reject(c, r.Status)) return;
+            await c.Response.WriteAsJsonAsync(new { candidates = r.Candidates!.Select(x => new { userId = x.UserId, displayName = x.DisplayName, participation = x.Participation }), hasMore = r.HasMore }, c.RequestAborted);
         }
     }
 
