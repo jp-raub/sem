@@ -222,12 +222,21 @@ var kept=new (string Table,string Column)[]
  // v3：観覧だけ（未開催＋開催済み）→ 申請できる。承認すると未開催の観覧だけ消える
  db.EventSpectators.AddRange(new EventSpectator{EventId="e-next",UserId="v3",RegisteredAt="x",RegisteredBy="v3"},new EventSpectator{EventId="e-past",UserId="v3",RegisteredAt="x",RegisteredBy="v3"});await db.SaveChangesAsync();
  Check((await svc.RequestAsync(S("v3"),"削除したい",default)).Status==AccountDeletionStatus.Ok,"観覧だけの登録は妨げにならない");
+ // キャンセル待ち：e-next は上限1で、v3が観覧中。w1・w2が待っている（w2は自分も削除申請しない）。v6はe-pastで待っているだけ
+ Make("w1","待ちw1");Make("w2","待ちw2");Make("v6","利用者v6");
+ await db.SessionEvents.Where(x=>x.Id=="e-next").ExecuteUpdateAsync(u=>u.SetProperty(x=>x.Capacity,(int?)1).SetProperty(x=>x.WaitlistEnabled,true));
+ db.EventSpectatorWaits.AddRange(new EventSpectatorWait{EventId="e-next",UserId="w1",Sequence=1,RegisteredAt="x",RegisteredBy="w1"},new EventSpectatorWait{EventId="e-next",UserId="w2",Sequence=2,RegisteredAt="x",RegisteredBy="w2"},new EventSpectatorWait{EventId="e-past",UserId="v6",Sequence=3,RegisteredAt="x",RegisteredBy="v6"});
+ await db.SaveChangesAsync();
  sender.Sent.Clear();
  var v3id=(await svc.ListAsync(S("admin"),default)).Value!.Single(x=>x.UserId=="v3").Id;
  Check(await svc.DecideAsync(S("admin"),v3id,true,default)==AccountDeletionStatus.Ok,"観覧だけなら承認できる");
+ Check(await db.EventSpectators.AnyAsync(x=>x.EventId=="e-next"&&x.UserId=="w1")&&!await db.EventSpectators.AnyAsync(x=>x.EventId=="e-next"&&x.UserId=="w2")&&!await db.EventSpectatorWaits.AnyAsync(x=>x.UserId=="w1")&&await db.EventSpectatorWaits.AnyAsync(x=>x.UserId=="w2"),"観覧の取り消しで空いた枠へ、先着のキャンセル待ち（w1）だけが繰り上がる");
  Check(!await db.EventSpectators.AnyAsync(x=>x.UserId=="v3"&&x.EventId=="e-next")&&await db.EventSpectators.AnyAsync(x=>x.UserId=="v3"&&x.EventId=="e-past"),"未開催の観覧はキャンセルとして消え、開催済みの観覧は履歴として残る");
  // v4：申請後に演奏登録が増えた → 承認できず、メールも送らず、何も消さない
  Check((await svc.RequestAsync(S("v4"),"削除したい",default)).Status==AccountDeletionStatus.Ok,"v4の申請");
+ Check((await svc.RequestAsync(S("v6"),"削除したい",default)).Status==AccountDeletionStatus.Ok,"v6（キャンセル待ちだけ）の申請");
+ var v6id=(await svc.ListAsync(S("admin"),default)).Value!.Single(x=>x.UserId=="v6").Id;
+ Check(await svc.DecideAsync(S("admin"),v6id,true,default)==AccountDeletionStatus.Ok&&!await db.EventSpectatorWaits.AnyAsync(x=>x.UserId=="v6")&&!await db.EventSpectators.AnyAsync(x=>x.UserId=="v6"),"キャンセル待ちだけの本人は承認でき、待ちの行は消え、観覧へ繰り上がらない");
  await Part("e-next","v4");sender.Sent.Clear();
  var v4id=(await svc.ListAsync(S("admin"),default)).Value!.Single(x=>x.UserId=="v4").Id;
  Check(await svc.DecideAsync(S("admin"),v4id,true,default)==AccountDeletionStatus.HasUpcoming,"申請後に増えた未開催の演奏登録は承認時に止める");

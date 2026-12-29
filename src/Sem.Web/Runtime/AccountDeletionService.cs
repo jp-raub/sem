@@ -237,6 +237,11 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 if (upcomingParts.Length > 0) return (AccountDeletionStatus.HasUpcoming, false);
                 foreach (var eventId in upcomingSpectators) // 観覧のみは妨げにせず、未開催のイベントの観覧はキャンセルとして扱う（開催済みの観覧は履歴として残す）
                     await db.EventSpectators.Where(x => x.EventId == eventId && x.UserId == request.UserId).ExecuteDeleteAsync(ct);
+                // 本人のキャンセル待ちは先に消す（消さずに繰り上げると、削除するアカウントが観覧へ繰り上がる）。そのあと、空いた枠へ先着のキャンセル待ちを繰り上げる（同じトランザクション）。
+                await db.EventSpectatorWaits.Where(x => x.UserId == request.UserId).ExecuteDeleteAsync(ct);
+                foreach (var eventId in upcomingSpectators)
+                    await EventWaitlistService.PromoteAsync(db, eventId, clock.GetUtcNow(), ct);
+                db.ChangeTracker.Clear();
                 db.DeletedAccounts.Add(new DeletedAccount { UserId = request.UserId, DeletedAt = now, RecoveryKeyHash = KeyHash(NormalizeKey(key)!), RequestId = request.Id });
                 db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = ApprovedAction, EntityId = request.UserId, At = now, Detail = "アカウント削除を承認し、個人情報を消去" });
                 await db.SaveChangesAsync(ct);
