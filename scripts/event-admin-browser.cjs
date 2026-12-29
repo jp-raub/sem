@@ -1275,6 +1275,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
    if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#add-part-definition'); await prEnter(); await page.evaluate(() => { const b = document.querySelector('.edit-bar'); if (b) { b.hidden = false; b.style.display = ''; } }); /* 固定mockは編集中の見た目。製品の編集barは変更があるときだけ出るので、見た目の比較のためだけに出す */ await page.waitForTimeout(450); }
    await settle(reference, page);
    const a = await prStyle(reference), b = await prStyle(page);
+   /* 演奏パートの表は、行高を小さくするため製品側だけ縦の余白を詰める（12/29 修正事項）。ほかは固定mockと同じ */ for (const k of [7, 11]) if (a.style[k] && b.style[k]) b.style[k][3] = a.style[k][3];
    a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); if (a.shape !== b.shape || a.row !== b.row || a.widths.join() !== b.widths.join() || a.index !== b.index) console.log('  差分', width, mode, JSON.stringify(a), JSON.stringify(b));
    check(JSON.stringify(a) === JSON.stringify(b) && a.style.filter(Boolean).length >= 7, `プリセット区画(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `プリセット区画(${mode}・${width}px)で横はみ出しなし`);
