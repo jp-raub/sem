@@ -184,7 +184,7 @@ static class SelfReleaseChecks
         var reqRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync());
         Check(reqRow.Id == req1.GetProperty("id").GetString() && reqRow.UserId == ua.Id && reqRow.EventId == E && reqRow.Target == S("s1", "gt") && reqRow.Status == "Pending" && reqRow.Reason == "合成の理由です" && reqRow.DecidedAt is null, "申請の行（本人・イベント・対象・理由・Pending）");
         var inbox = await h.Db(async d => await d.Messages.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
-        Check(inbox.Count == 1 && inbox[0].UserId == mgr.Id && inbox[0].Title == "登録の取り消しの申請が届きました" && inbox[0].Body.Contains("アルファ") && !inbox[0].Body.Contains("合成の理由"), "担当管理者の受信箱へだけ通知（理由は通知に書かない）");
+        Check(inbox.Count == 2 && inbox.Select(x => x.UserId).Order(StringComparer.Ordinal).SequenceEqual(new[] { mgr.Id, gadm.Id }.Order(StringComparer.Ordinal)) && inbox.All(x => x.Title == "登録の取り消しの申請が届きました" && x.Body.Contains("アルファ") && !x.Body.Contains("合成の理由")), "担当管理者と全体管理者の受信箱へ通知（申請者・他の参加者へは出さない。理由は通知に書かない）");
         // 冪等・重複
         var afterOk = await State(h);
         var replay = await Mine(a, E, [S("s1", "gt")], op: op1);

@@ -1760,7 +1760,7 @@ window.SemAdminNotificationView=(()=>{
 window.SemApprovalsView=(()=>{
  const BASE='#/admin/approvals';
  const DAY=86400000;
- const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼'};
+ const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼',selfRelease:'登録の取り消しの申請'};
  let gen=0,ctl=null,countCtl=null;
  const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation)\/[A-Za-z0-9-]{1,128}$/.test(hash);
  const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation)\/([A-Za-z0-9-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
@@ -1769,7 +1769,7 @@ window.SemApprovalsView=(()=>{
  const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
  function valid(v){
   return !!v&&typeof v==='object'&&Array.isArray(v.items)&&v.items.length<=300&&v.items.every(i=>i&&typeof i==='object'&&KINDS[i.kind]&&str(i.id,128)&&i.id.length>0&&str(i.requesterName,2000)&&str(i.text,2000)&&date(i.requestedAt)
-   &&(i.kind!=='recovery'||str(i.deletedDisplayName,2000)&&date(i.deletedAt)&&typeof i.eligible==='boolean')&&(i.kind!=='invitation'||Number.isInteger(i.count)&&Number.isInteger(i.days)));
+   &&(i.kind!=='recovery'||str(i.deletedDisplayName,2000)&&date(i.deletedAt)&&typeof i.eligible==='boolean')&&(i.kind!=='invitation'||Number.isInteger(i.count)&&Number.isInteger(i.days))&&(i.kind!=='selfRelease'||str(i.eventId,128)&&i.eventId.length>0&&str(i.eventTitle,2000)&&str(i.what,2000)));
  }
  async function csrf(signal){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
  async function post(path,body,signal){
@@ -1854,7 +1854,24 @@ window.SemApprovalsView=(()=>{
      el('p',{class:'tiny muted',text:q.eligible?'条件を満たしています（登録から1週間以内・参加登録前）。':'条件を満たしていません（登録から1週間を過ぎた、または参加登録などがあります）。承認できません。'}));
    }
    if(q.kind==='invitation')li.append(el('p',{class:'tiny muted',text:'招待人数 '+q.count+'人・有効期間 '+q.days+'日の依頼です。'}));
-   li.append(el('p',{class:'tiny muted',text:q.kind==='deletion'?'削除したい理由':q.kind==='recovery'?'説明':'依頼の目的'}),reason);
+   if(q.kind==='selfRelease')li.append(el('p',{text:'イベント「'+q.eventTitle+'」の「'+q.what+'」の取り消しを申請しています。'}));
+   li.append(el('p',{class:'tiny muted',text:q.kind==='deletion'?'削除したい理由':q.kind==='recovery'?'説明':q.kind==='selfRelease'?'取り消したい理由':'依頼の目的'}),reason);
+   if(q.kind==='selfRelease'){
+    const yes=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して取り消す'});
+    const no=el('button',{type:'button','data-decision':'reject',text:'却下する'});
+    const act=async approve=>{
+     yes.disabled=true;no.disabled=true;msg.hidden=true;
+     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+'/my-release-requests/'+encodeURIComponent(q.id)+'/decision',{approve},ctl?.signal);
+     if(g!==gen)return;
+     if(c.status===401){options.unauthorized?.();return;}
+     if(c.status===200&&c.json&&['Approved','Rejected'].includes(c.json.status)){notice='登録の取り消しの申請を'+(approve?'承認し、登録を取り消しました。':'却下しました。')+'申請者の受信箱へ結果を通知します。';options.changed?.();closeModal();load();return;}
+     if(c.status===404||c.status===409&&c.json&&c.json.code==='notPending'){notice='この申請は、すでに判断または取り下げられたか、見つかりませんでした。最新の状態を表示しています。';closeModal();load();return;}
+     msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;yes.disabled=false;no.disabled=false;
+    };
+    yes.onclick=()=>act(true);no.onclick=()=>act(false);
+    li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),yes,no,msg);
+    return li;
+   }
    if(q.kind==='invitation'){
     const sel=el('select',{name:'ApprovalDecision','aria-label':q.requesterName+' さんの依頼への判断'},el('option',{value:'Approved',text:'許可してリンクを発行'}),el('option',{value:'Rejected',text:'拒否'}));
     const note=el('textarea',{name:'ApprovalComment',maxlength:'500',rows:'2','aria-label':'依頼者へのコメント（任意）'});

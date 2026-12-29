@@ -102,3 +102,9 @@
 - `tests/Sem.Storage.Checks`：直前migration（`AddProxyAnswersNotificationKind`）の隔離合成DBを更新し、`SessionEvents` に列が加わる以外（他の列・行・版・索引・CHECK・FK・他の表）が変わらず、既存のイベントが 0（許可しない）になり、新規作成（生SQL・EF）も 0 になることを確認する。
 - `scripts/event-self-release-browser.cjs`（`SEM_FOCUSED_SELF_RELEASE=1 node scripts/product-authentication-browser.cjs`。CIは `main-integration.yml` の `acceptance-browser-focused` の専用step）：既定（許可しない）では「取り消す」を出さずmockの案内・APIも409・参加者は設定を変えられない、管理者の設定欄（キャンセル・Escape・429・結果不明の再送〔500・通信失敗・値違い／形式違いの200〕・送信中の二重クリック・DB・監査・詳細の再取得・404は再送不可）、許可後の自分の登録欄・確認モーダル・送信・DB・各エラー・結果不明の再送・実サーバーの `assignmentChanged`・受付期間外・観覧のみ、画面を開いた後に許可が外れたときの実サーバーの `selfReleaseDisabled`、管理者が「許可しない」へ戻す操作、端末ストレージ・メール表示なし。
 - 既存の検査への影響：登録欄に `#self-release-setting`（管理者だけ）を足し、`#entry-scope` の文言を設定で切り替えるため、関連の集中ブラウザー検査をローカルで逐次実行して前提が壊れていないことを確認した（結果はPR本文）。
+
+
+## 申請の通知と承認待ちボックス（2026-12-29 実機検証V28の指摘）
+
+- 申請の通知（受信箱・Push）の宛先は、そのイベントの担当管理者**と全体管理者**（申請者を除く）。担当管理者がいても全体管理者へ届ける。
+- 全体管理者の「承認待ちボックス」へ申請（`selfRelease`）を並べ、件数にも入れる。そこから承認・却下できる（担当管理者はイベントの画面から）。

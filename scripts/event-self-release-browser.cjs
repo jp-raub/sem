@@ -276,6 +276,28 @@ async function body({ page, context, base, check, database }) {
  asNormal();
  sql.prepare('DELETE FROM EventSpectators WHERE EventId = ? AND UserId = ?').run(E, ME);
 
+ // ================= 3z. 承認待ちボックス（全体管理者）：本人による取り消しの申請が出て、そこから承認できる =================
+ {
+  const ID = 'sr-box-request-1', now = Math.floor(Date.now() / 1000);
+  sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled' WHERE Status = 'Pending'").run();
+  sql.prepare('INSERT INTO SelfReleaseRequests (Id, EventId, UserId, Target, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)').run(ID, E, OTHER, 'spectator', '合成の理由<b>です</b>', 'Pending', now - 30);
+  asAdmin();
+  const api = await apiGet('/api/ui/administration/approvals'), cnt = await apiGet('/api/ui/administration/approvals/count');
+  const it = api.items.find(x => x.id === ID);
+  check(!!it && it.kind === 'selfRelease' && it.eventId === E && it.what === '観覧の申込み' && it.text === '合成の理由<b>です</b>' && cnt.count >= 1, '承認待ちボックスのAPIに、本人による取り消しの申請（イベント・対象・理由つき）が出て、件数にも入る');
+  await page.goto(base + '/#/admin/approvals'); await page.reload(); await page.waitForSelector('#approval-list');
+  const row = page.locator('#approval-list .approval-open[data-id="' + ID + '"]');
+  check(await row.count() === 1 && (await page.locator('#approval-list li[data-id="' + ID + '"] .badge').innerText()) === '登録の取り消しの申請', '承認待ちボックスの一覧に出る（種類の表示つき）');
+  await row.click(); await page.locator('#approval-dialog').waitFor();
+  const dt = await page.locator('#approval-dialog').innerText();
+  check(dt.includes('観覧の申込み') && dt.includes('合成の理由<b>です</b>') && await page.locator('#approval-dialog b').count() === 0, 'モーダルに対象と理由をテキストとして表示する（HTMLとして解釈しない）');
+  await page.locator('#approval-dialog [data-decision="approve"]').click();
+  await page.waitForSelector('#approval-notice');
+  const st = get('SELECT Status, Reason, DecidedBy FROM SelfReleaseRequests WHERE Id = ?', ID);
+  check(st.Status === 'Approved' && st.Reason === '' && st.DecidedBy === ME && await page.locator('#approval-list .approval-open[data-id="' + ID + '"]').count() === 0, 'ボックスから承認でき、申請は承認済み（理由は消去）になり一覧から消える');
+  asNormal();
+ }
+
  // ================= 4. 保存・表示の安全 =================
  const html = await page.locator('#app').innerHTML();
  check(!html.includes(meRow.Email) && !html.includes(otherRow.Email) && !logs.some(t => t.includes(meRow.Email) || t.includes(otherRow.Email)), '画面・ログにメールを出さない');
