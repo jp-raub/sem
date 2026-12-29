@@ -16,7 +16,7 @@ public static class ServiceNoticeKinds
 {
     public sealed record Kind(string Id, string Name, string Timing, bool Always);
 
-    /// <summary>招待の依頼の結果（受信箱）。InvitationIssueService.DecisionNotificationKind と同じ値。</summary>
+    /// <summary>招待の依頼の結果（受信箱）。招待の判断通知の DecisionNotificationKind と同じ値。</summary>
     public const string InvitationDecided = "InvitationDecided";
 
     public static readonly IReadOnlyList<Kind> All =
