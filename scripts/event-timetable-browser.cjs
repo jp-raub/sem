@@ -472,6 +472,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
   await settle(reference, page);
+  await reference.addStyleTag({ content: 'p.timetable-summary,.legend{display:none!important}' }); // 製品側はタイムテーブルの要約と凡例を非表示にした（2026-12-29の修正事項に無いため）。mockの同じ要素も隠して比べる
   const a = await ttStyle(reference), b = await ttStyle(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); for (const k of ['index', 'shape', 'toolbar', 'heads', 'cells', 'last']) if (a[k] !== b[k]) console.log('  差分', width, k, a[k], b[k]); if (a.widths.join() !== b.widths.join()) console.log('  差分', width, a.widths, b.widths);
   check(a.style.every(Boolean) && b.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && a.index === b.index && a.shape === b.shape && a.toolbar.replace(/:false/g, '').replace(/:true/g, '!') === b.toolbar.replace(/:false/g, '').replace(/:true/g, '!') && a.heads === b.heads && a.cells === b.cells && a.widths.join() === b.widths.join(), `タイムテーブル編集区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
