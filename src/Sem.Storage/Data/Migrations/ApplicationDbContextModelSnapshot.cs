@@ -3549,6 +3549,81 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.ApprovalRecord", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApplicantId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApplicantReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("DecidedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RequestedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewerId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplicantId");
+
+                    b.HasIndex("DecidedAt");
+
+                    b.HasIndex("Kind", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("ApprovalRecords", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ApprovalRecord_At", "\"RequestedAt\">0 AND \"DecidedAt\">=\"RequestedAt\"");
+
+                            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease')");
+
+                            t.HasCheckConstraint("CK_ApprovalRecord_Result", "\"Result\" IN ('Approved','Rejected')");
+
+                            t.HasCheckConstraint("CK_ApprovalRecord_Text", "length(\"Summary\") BETWEEN 1 AND 200 AND (\"ApplicantReason\" IS NULL OR length(\"ApplicantReason\") BETWEEN 1 AND 500) AND (\"DecisionReason\" IS NULL OR length(\"DecisionReason\") BETWEEN 1 AND 500)");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.Audit", b =>
                 {
                     b.Property<string>("Id")
@@ -3562,8 +3637,16 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AfterState")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("At")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("BeforeState")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Detail")
                         .HasMaxLength(1000)
@@ -3578,6 +3661,8 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("Audits", null, t =>
                         {
                             t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000");
+
+                            t.HasCheckConstraint("CK_Audit_State", "(\"BeforeState\" IS NULL OR length(\"BeforeState\") BETWEEN 1 AND 4000) AND (\"AfterState\" IS NULL OR length(\"AfterState\") BETWEEN 1 AND 4000)");
                         });
                 });
 

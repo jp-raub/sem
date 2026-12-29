@@ -837,6 +837,22 @@
       "authSafe": true,
       "sha256": "2442b7f1d9e99d8f203217ce9307e936af2d15760b924c422149311973ff9d0a",
       "note": "画面CSSの上書き（本文とフラグの列追加＋CHECK）。認証表は変えない。区分は manual（前例どおり。2表の作り直しを伴う）"
+    },
+    {
+      "id": "20261229150952_AddOperationHistory",
+      "class": "manual",
+      "kinds": [
+        "add-check",
+        "add-nullable-column",
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [
+        "Audits"
+      ],
+      "authSafe": true,
+      "sha256": "fd2591e79bcd9cd20b388f3a02ee82d827931918e71d5e3f6c938d8977687bb9",
+      "note": "Audits へ操作前後の状態データの列（BeforeState・AfterState）とCHECKを追加し（表の作り直しを伴う）、承認・否認の履歴の表 ApprovalRecords を新設する。認証表は変えない。区分は manual（前例どおり）"
     }
   ]
 }

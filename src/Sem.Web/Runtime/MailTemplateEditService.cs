@@ -291,7 +291,8 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
         => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "save", def.Id, input.ExpectedVersion, input.Subject, input.Body }), () => KindAsync(def, ct),
             async key =>
             {
-                var cur = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => (long?)x.Version).SingleOrDefaultAsync(ct);
+                var curRow = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => new { x.Version, x.SubjectTemplate, x.BodyTemplate }).SingleOrDefaultAsync(ct);
+                var cur = curRow is null ? (long?)null : curRow.Version;
                 if ((cur ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", cur ?? 0);
                 var now = clock.GetUtcNow().ToUnixTimeSeconds();
                 var writes = 1;
@@ -308,9 +309,14 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
                     if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => x.Version).SingleOrDefaultAsync(ct));
                 }
                 var detail = "種類：" + MailTemplateLabels.Kind(def.Id) + "／版 " + (cur ?? 0) + "→" + (input.ExpectedVersion + 1) + "／件名 " + input.Subject.Length + "字・本文 " + input.Body.Length + "字／内容 " + Short(JsonSerializer.Serialize(new[] { input.Subject, input.Body }));
-                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = UpdatedAction, EntityId = EntityPrefix + def.Id, Detail = detail, At = now });
+                // 操作前後の状態データ（操作履歴の詳細用）。文面は Detail へは入れず、この2つの変数だけが保存する。
+                var beforeState = AuditState.Build(("件名", curRow?.SubjectTemplate ?? DefaultText), ("本文", curRow?.BodyTemplate ?? DefaultText));
+                var afterState = AuditState.Build(("件名", MailTemplateRenderer.StripSignature(input.Subject)), ("本文", MailTemplateRenderer.StripSignature(input.Body)));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = UpdatedAction, EntityId = EntityPrefix + def.Id, Detail = detail, At = now, BeforeState = beforeState, AfterState = afterState });
                 if (await db.SaveChangesAsync(ct) != writes) throw new Abort(EventAdminStatus.Failed);
             }, ct);
+
+    const string DefaultText = "（既定の文面）";
 
     public const string ReauthFailedCode = "reauthentication", ReauthLockedCode = "reauth-locked";
 
@@ -367,7 +373,7 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
         => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "reset", def.Id, input.ExpectedVersion }), () => KindAsync(def, ct),
             async key =>
             {
-                var row = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => new { x.Version, Custom = x.SubjectTemplate != null && x.BodyTemplate != null }).SingleOrDefaultAsync(ct);
+                var row = await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => new { x.Version, Custom = x.SubjectTemplate != null && x.BodyTemplate != null, x.SubjectTemplate, x.BodyTemplate }).SingleOrDefaultAsync(ct);
                 if ((row?.Version ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", row?.Version ?? 0);
                 if (row is not { Custom: true }) return; // 変化が無い：何も書かず監査もしない
                 var now = clock.GetUtcNow().ToUnixTimeSeconds();
@@ -375,7 +381,9 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
                 var changed = await db.MailTemplates.Where(x => x.KindId == def.Id && x.Version == expected)
                     .ExecuteUpdateAsync(u => u.SetProperty(x => x.SubjectTemplate, (string?)null).SetProperty(x => x.BodyTemplate, (string?)null).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
                 if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => x.Version).SingleOrDefaultAsync(ct));
-                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = ResetAction, EntityId = EntityPrefix + def.Id, Detail = "種類：" + MailTemplateLabels.Kind(def.Id) + "／版 " + expected + "→" + next + "／既定に戻した", At = now });
+                var beforeState = AuditState.Build(("件名", row.SubjectTemplate ?? DefaultText), ("本文", row.BodyTemplate ?? DefaultText));
+                var afterState = AuditState.Build(("件名", DefaultText), ("本文", DefaultText));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = ResetAction, EntityId = EntityPrefix + def.Id, Detail = "種類：" + MailTemplateLabels.Kind(def.Id) + "／版 " + expected + "→" + next + "／既定に戻した", At = now, BeforeState = beforeState, AfterState = afterState });
                 if (await db.SaveChangesAsync(ct) != 1) throw new Abort(EventAdminStatus.Failed);
             }, ct);
 
@@ -383,7 +391,8 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
         => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "common", input.ExpectedVersion, input.ServiceName, input.Signature }), () => CommonViewAsync(ct),
             async key =>
             {
-                var cur = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => (long?)x.Version).SingleOrDefaultAsync(ct);
+                var curRow = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Version, x.ServiceName, x.Signature }).SingleOrDefaultAsync(ct);
+                var cur = curRow is null ? (long?)null : curRow.Version;
                 if ((cur ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", cur ?? 0);
                 var now = clock.GetUtcNow().ToUnixTimeSeconds();
                 var writes = 1;
@@ -400,7 +409,9 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
                     if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Version).SingleOrDefaultAsync(ct));
                 }
                 var detail = "共通項目／版 " + (cur ?? 0) + "→" + (input.ExpectedVersion + 1) + "／サービス名 " + input.ServiceName.Length + "字・署名 " + input.Signature.Length + "字／内容 " + Short(JsonSerializer.Serialize(new[] { input.ServiceName, input.Signature }));
-                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonUpdatedAction, EntityId = CommonEntity, Detail = detail, At = now });
+                var beforeState = curRow is null ? null : AuditState.Build(("サービス名", curRow.ServiceName), ("署名", curRow.Signature));
+                var afterState = AuditState.Build(("サービス名", input.ServiceName), ("署名", input.Signature));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonUpdatedAction, EntityId = CommonEntity, Detail = detail, At = now, BeforeState = beforeState, AfterState = afterState });
                 if (await db.SaveChangesAsync(ct) != writes) throw new Abort(EventAdminStatus.Failed);
             }, ct);
 
@@ -416,7 +427,9 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
                 var changed = await db.MailTemplateSettings.Where(x => x.Id == 1 && x.Version == expected)
                     .ExecuteUpdateAsync(u => u.SetProperty(x => x.ServiceName, "SEM").SetProperty(x => x.Signature, "").SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
                 if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Version).SingleOrDefaultAsync(ct));
-                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonResetAction, EntityId = CommonEntity, Detail = "共通項目／版 " + expected + "→" + next + "／既定に戻した", At = now });
+                var beforeState = AuditState.Build(("サービス名", row.ServiceName), ("署名", row.Signature));
+                var afterState = AuditState.Build(("サービス名", "SEM"), ("署名", ""));
+                db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonResetAction, EntityId = CommonEntity, Detail = "共通項目／版 " + expected + "→" + next + "／既定に戻した", At = now, BeforeState = beforeState, AfterState = afterState });
                 if (await db.SaveChangesAsync(ct) != 1) throw new Abort(EventAdminStatus.Failed);
             }, ct);
 

@@ -599,3 +599,5 @@ node scripts/ui-inventory-browser.cjs
 [画面デザインの選択](DESIGN-STYLE-CONNECTION.ja.md)。配色・明るさとは別に、形・余白・罫線の4スタイルを、サイトの既定（サービス管理のサイトのテーマ設定）と個人の表示設定で選べる。既定はA（現在の見た目）。CSSの上書き（管理者・利用者）は [画面のカスタムCSS](CUSTOM-CSS-CONNECTION.ja.md)。固定mockは変更していない。公開版への migration 適用・実機での目視は未確認。
 
 [画面のカスタムCSS](CUSTOM-CSS-CONNECTION.ja.md)。管理者はサイト全体、利用者は自分の画面だけに、生のCSSを上書きできる（表示設定／サイトのテーマ設定から）。サーバーが保存時に危険な記法（`url()`・`@import`・`!important`・エスケープ・実行系など）とサイズ上限を検査し、サイトの変更は監査へ記録。重要な表示は隠せず、隠れたら自動で無効。URLの `?sem-css=off` で無効のまま開ける。固定mockは変更していない。公開版への migration（`AddCustomCss`）の適用は未実施。
+
+[操作履歴・監査履歴](HISTORY-CONNECTION.ja.md)。サービス管理の「履歴」を、操作履歴（5Wの列と操作前後の状態データ）と監査履歴（承認・否認の履歴）に分ける。サーバーと保存（migration `AddOperationHistory`）まで接続済み。画面・ほかの操作への状態データの接続は後続。

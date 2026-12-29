@@ -209,6 +209,8 @@ public sealed partial class EventEntryService
             if (rows != 1) throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
             var what = r.Target == SelfReleaseTargetSpectator ? "観覧の申込み" : "演奏パート";
             var changed = items?.Any(i => i.Status is "released" or "removed") == true;
+            ApprovalRecordWriter.Add(db, ApprovalRecordWriter.SelfRelease, r.Id, eventId, r.UserId, s.UserId, approve, r.CreatedAt, at,
+                "イベント「" + AuditDetailText.Name(e!.Title, "イベント") + "」の" + what + "の取り消し", r.Reason, null);
             await InboxNotifications.AddAsync(db, "self-release-decision", r.Id, [r.UserId], approve ? "登録の取り消しが承認されました" : "登録の取り消しが却下されました",
                 approve ? (changed ? $"イベント「{e!.Title}」の{what}の取り消しが承認され、登録を取り消しました。" : $"イベント「{e!.Title}」の{what}の取り消しが承認されましたが、登録は既に変わっていたため変更はありません。")
                         : $"イベント「{e!.Title}」の{what}の取り消しは却下されました。登録はそのままです。詳しくは運営へご相談ください。", at, ct);

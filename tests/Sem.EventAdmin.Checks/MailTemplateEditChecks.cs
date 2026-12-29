@@ -324,6 +324,9 @@ static class MailTemplateEditChecks
         Check((await Counts()) == (before.Rows + 1, before.Audits + 1), "行1・監査1");
         var audit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == MailTemplateEditService.UpdatedAction).Select(a => a.Detail).SingleAsync());
         Check(!audit.Contains("SENTINEL-LINK") && !audit.Contains(c1), "監査へ文面・資格情報を書かない");
+        var mtState = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == MailTemplateEditService.UpdatedAction).Select(a => new { a.BeforeState, a.AfterState }).SingleAsync());
+        Check(mtState.BeforeState is { } mb && mb.Contains("既定の文面") && mtState.AfterState is { } ma && ma.Contains("件名") && ma.Contains("本文") && !ma.Contains(c1),
+            "メール文面の状態データ：操作前は既定の文面、操作後は保存した件名・本文。資格情報は入れない。実際：" + mtState.BeforeState + " → " + mtState.AfterState);
         // 一度きり：同じ資格情報の使い回しは通らない。再送（同じ操作番号）は再認証を消費せず保存済みの結果
         var replay = await ca.Post(Url(K), SaveCred(0, op1, Subj, Body, "{}"));
         Check(replay.Code == 200 && replay.Json().GetProperty("replayed").GetBoolean() && Ver(replay) == 1, "同じ操作番号の再送は再認証なしで保存済みの結果（replayed）");

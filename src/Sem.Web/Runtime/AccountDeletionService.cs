@@ -197,7 +197,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
     {
         var auth = await AuthorizeAdminAsync(s, ct);
         if (auth != AccountDeletionStatus.Ok) return auth;
-        var request = await db.AccountDeletionRequests.AsNoTracking().Where(r => r.Id == requestId && r.Status == "Pending").Select(r => new { r.Id, r.UserId }).SingleOrDefaultAsync(ct);
+        var request = await db.AccountDeletionRequests.AsNoTracking().Where(r => r.Id == requestId && r.Status == "Pending").Select(r => new { r.Id, r.UserId, r.Reason, r.CreatedAt }).SingleOrDefaultAsync(ct);
         if (request is null) return AccountDeletionStatus.NotFound;
         if (request.UserId == s.UserId) return AccountDeletionStatus.Forbidden;
 
@@ -226,6 +226,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 if (!approve)
                 {
                     db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = RejectedAction, EntityId = request.UserId, At = now, Detail = "アカウント削除の申請を却下" });
+                    ApprovalRecordWriter.Add(db, ApprovalRecordWriter.AccountDeletion, request.Id, null, request.UserId, admin.Id, false, request.CreatedAt, now, "アカウントの削除", request.Reason, null);
                     await db.SaveChangesAsync(ct);
                     await InboxNotifications.AddAsync(db, "account-deletion-rejected", request.Id, [request.UserId], "アカウント削除の申請は承認されませんでした",
                         "アカウントの削除は行われていません。心当たりがない場合や詳しい事情は、管理者へお問い合わせください。", now, ct);
@@ -244,6 +245,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 db.ChangeTracker.Clear();
                 db.DeletedAccounts.Add(new DeletedAccount { UserId = request.UserId, DeletedAt = now, RecoveryKeyHash = KeyHash(NormalizeKey(key)!), RequestId = request.Id });
                 db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = ApprovedAction, EntityId = request.UserId, At = now, Detail = "アカウント削除を承認し、個人情報を消去" });
+                ApprovalRecordWriter.Add(db, ApprovalRecordWriter.AccountDeletion, request.Id, null, request.UserId, admin.Id, true, request.CreatedAt, now, "アカウントの削除", request.Reason, null); // 申請者の理由は、直後の消去（EraseAsync）で消える
                 await db.SaveChangesAsync(ct);
                 await EraseAsync(request.UserId, ct);
                 return (AccountDeletionStatus.Ok, true);
