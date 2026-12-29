@@ -81,7 +81,7 @@ public static class EventOverviewEditEndpoints
                     {
                         version = s.Version, themeVersion = s.ThemeVersion, title = s.Title, scheduledDate = s.ScheduledDate, opensAt = s.OpensAt, location = s.Location,
                         locationUrl = s.LocationUrl, icon = s.Icon, capacity = s.Capacity, descriptionFormat = s.DescriptionFormat, description = s.Description,
-                        announcementMessage = s.AnnouncementMessage, themeId = s.ThemeId, mode = s.Mode
+                        announcementMessage = s.AnnouncementMessage, themeId = s.ThemeId, mode = s.Mode, selfReleaseAllowed = s.SelfReleaseAllowed
                     }, c.RequestAborted);
                     break;
                 case EventOverviewSaveStatus.Conflict:
