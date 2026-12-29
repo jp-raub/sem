@@ -133,6 +133,14 @@ async function body(args) {
   if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: 'ユーザー向け通知内容' }).click();
   await page.waitForSelector('#mt-list-user[data-state=ready]');
   check(await page.evaluate(() => location.hash === '#/admin/notifications?f=user-messages' && document.querySelector('#header-drawer').hidden), '項のクリックでメール文面の枠へ移りメニューが閉じる');
+  const vis = () => page.evaluate(() => ['#mt-section-user', '#mt-section-admin', '#mt-common-panel', '#admin-notifications'].map(s => { const e = document.querySelector(s); return e && !e.hidden && getComputedStyle(e).display !== 'none' ? 1 : 0; }).join(''));
+  check(await vis() === '1000', 'ユーザー向け通知内容のページには、ユーザー向けの表だけを出す');
+  for (const [f, want] of [['admin-messages', '0101'], ['signature', '0010']]) {
+   await page.goto(base + '/#/admin/notifications?f=' + f); await page.waitForFunction(w => document.querySelector('#mail-templates') && [...document.querySelectorAll('#mt-section-user,#mt-section-admin,#mt-common-panel,#admin-notifications')].length >= 3, want);
+   await page.waitForFunction(f => location.hash.endsWith('?f=' + f) && document.querySelector('#mt-list-user[data-state=ready]'), f);
+   check(await vis() === want, '?f=' + f + ' では、その区画だけを出す');
+  }
+  await page.goto(base + '/#/admin/notifications?f=user-messages'); await page.waitForSelector('#mt-list-user[data-state=ready]');
  }
  await visit();
  {
