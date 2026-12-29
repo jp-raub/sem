@@ -87,6 +87,9 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   throw new Error('不明な呼出し ' + name);
  });
  await context.addInitScript(init);
+ // 修正事項にない操作（テスト通知・他端末の解除）は既定で非表示。機能の検査のためだけに表示する
+ const showUnlisted = () => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); };
+ await context.addInitScript(showUnlisted); await page.addInitScript(showUnlisted); await page.evaluate(() => { document.documentElement.dataset.showUnlisted = ''; });
 
  // ---- 通信の記録（順序つき）。外部通信は0でなければならない ----
  const net = [], statuses = [], ext = [], devNet = [];

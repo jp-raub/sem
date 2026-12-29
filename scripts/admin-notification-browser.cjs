@@ -10,6 +10,8 @@ const KIND = 'InvitationRequested';
 
 module.exports = async function (args) {
  const { page, context, base, check, database, errors, demoBase } = args;
+ // 修正事項にない画面部品（管理者向け通知の受け取り設定）は既定で非表示。機能の検査のためだけに表示する
+ await context.addInitScript(() => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); });
  console.log('管理者向け通知の設定画面: 入口・既定値・保存・版の競合・権限');
  page.setDefaultTimeout(15000);
  await page.setViewportSize({ width: 1440, height: 900 });
