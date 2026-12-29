@@ -90,19 +90,33 @@ async function body({ page, context, base, check, database }) {
  await open(E, NAME);
 
  // ================= 4. 管理者の設定欄 =================
- check(await page.locator('#waitlist-setting').count() === 1 && await page.locator('#waitlist-enabled').isChecked() && (await page.locator('#waitlist-effective').textContent()).includes('既定'), '管理者：設定欄（受け入れる・期限は既定）が出る');
+ check(await page.locator('#waitlist-setting').count() === 1 && await page.locator('#waitlist-enabled').count() === 0 && (await page.locator('#waitlist-state').textContent()).includes('受け入れる') && (await page.locator('#waitlist-state').textContent()).includes('概要を編集'), '管理者：登録欄には現在の設定の表示だけを置き、変更は「概要を編集」へ案内する');
  sql.prepare("INSERT INTO EventSpectatorWaits (EventId, UserId, Sequence, RegisteredAt, RegisteredBy) VALUES (?, ?, 1, '2031-01-02T00:00:00.000Z', ?)").run(E, OTHER, OTHER);
  await open(E, NAME);
- check((await page.locator('#waitlist-setting h4').textContent()).includes('1人') && await page.locator('#waitlist-prompt').count() === 1 && (await page.locator('#waitlist-prompt').textContent()).includes('促す通知を送りますか'), '待ちの人がいると、一覧と「参加状況の更新を促す通知を送りますか？」の提案が出る');
- await page.locator('#waitlist-enabled').uncheck();
- await page.locator('#waitlist-save').click();
- await page.waitForFunction(() => document.querySelector('#waitlist-msg')?.textContent.includes('止められません'));
- check(get('SELECT WaitlistEnabled AS w FROM SessionEvents WHERE Id = ?', E).w === 1, '待ちの人がいる間は受け入れを止められず、設定は変わらない');
- await page.locator('#waitlist-enabled').check();
- await page.locator('#waitlist-deadline').fill('2031-05-01T12:00');
- await page.locator('#waitlist-save').click();
- await page.waitForFunction(() => document.querySelector('#waitlist-msg')?.textContent.includes('保存しました'));
+ check((await page.locator('#waitlist-setting h4').textContent()).includes('1人') && await page.locator('#waitlist-prompt').count() === 1 && (await page.locator('#waitlist-prompt').textContent()).includes('促す通知を送りますか'), '待ちの人がいると、一覧と「更新を促す通知」の提案が出る（自動では送らない）');
+ // 設定は「概要を編集」の参加人数上限の隣。概要と同じ「変更を保存」で保存する。
+ const editOverview = async (apply) => {
+  await open(E, NAME);
+  await page.locator('#edit-event').click(); await page.waitForSelector('#overview');
+  await page.locator('#overview').click(); await page.waitForSelector('.overview-layout');
+  await apply();
+  await page.locator('#modal-submit').click();
+  await page.waitForFunction(() => !document.querySelector('#dialog').open);
+  await page.locator('#commit-edit').click();
+ };
+ await open(E, NAME);
+ await page.locator('#edit-event').click(); await page.waitForSelector('#overview');
+ await page.locator('#overview').click(); await page.waitForSelector('.overview-layout');
+ check(await page.locator('[data-overview-row="waitlist"] [name=WaitlistEnabled]').count() === 1 && await page.locator('[data-overview-row="waitlist"] [name=WaitlistDeadline]').count() === 1 && (await page.locator('[name=WaitlistEnabled]').inputValue()) === 'true', '「概要を編集」に、キャンセル待ちの受け入れと期限がある（現在値が入っている）');
+ await page.locator('#cancel').click().catch(() => {});
+ await editOverview(async () => { await page.locator('[name=WaitlistEnabled]').selectOption('false'); });
+ await page.waitForFunction(() => /止められません/.test(document.querySelector('#edit-status')?.textContent || ''));
+ check(get('SELECT WaitlistEnabled AS w FROM SessionEvents WHERE Id = ?', E).w === 1, '待ちの人がいる間は受け入れを止められず、設定は変わらない（理由を表示）');
+ sql.prepare('DELETE FROM EventSpectatorWaits WHERE EventId = ? AND UserId = ?').run(E, OTHER);
+ await editOverview(async () => { await page.locator('[name=WaitlistDeadline]').fill('2031/05/01 12:00'); });
+ await page.waitForFunction(() => document.querySelector('#dirty-label')?.textContent.includes('変更はありません'));
  check(Date.parse(get('SELECT WaitlistDeadline AS d FROM SessionEvents WHERE Id = ?', E).d) === Date.parse('2031-05-01T03:00:00Z'), '期限（日本時間）を保存するとUTCで保存される');
+ check(get("SELECT COUNT(*) AS c FROM Audits WHERE EntityId = ? AND Action = 'EventWaitlistSettingChanged'", E).c >= 1, '設定の変更は監査に残る');
  const html = await page.content();
  const meRow = get('SELECT Email FROM AspNetUsers WHERE Id = ?', ME);
  check(!html.includes(meRow.Email), '画面にメールを出さない');

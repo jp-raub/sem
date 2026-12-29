@@ -412,7 +412,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(await page.locator('.edit-bar').count() === 0, '（再読込後）下書きは復活しない');
 
  // 13) 権限：担当でも全体管理者でもなければ編集入口が無く、APIは存在しない対象と同じ404
- const forbiddenBody = { expectedVersion: 0, expectedThemeVersion: 0, title: 'x', scheduledDate: '2031-01-02T13:00:00+09:00', opensAt: null, location: '', locationUrl: '', icon: '', capacity: null, descriptionFormat: 'text', description: '', announcementMessage: '', themeId: null, mode: null, selfReleaseAllowed: false };
+ const forbiddenBody = { expectedVersion: 0, expectedThemeVersion: 0, title: 'x', scheduledDate: '2031-01-02T13:00:00+09:00', opensAt: null, location: '', locationUrl: '', icon: '', capacity: null, descriptionFormat: 'text', description: '', announcementMessage: '', themeId: null, mode: null, selfReleaseAllowed: false, waitlistEnabled: false, waitlistDeadline: null };
  const ovApiPost = async (id, body) => context.request.post(base + '/api/ui/events/' + id + '/overview', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: body });
  await page.goto(base + '/#/events/public'); await page.waitForSelector('.hero');
  const guardAll = () => JSON.stringify([count('SessionEvents'), count('Audits'), count('EventThemePreferences'), ovRow('hidden'), ovRow('public')]);
@@ -443,7 +443,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  // 14) demoには保存APIも製品UIも無い・入力値を画面外へ漏らさない
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/overview', { data: {} })).status()), 'demoに概要の保存APIは存在しない');
  const ovHtml = await page.content();
- check(!ovBodies.some(b => /operationId/.test(b)) && ovBodies.every(b => ['expectedVersion', 'expectedThemeVersion', 'title', 'scheduledDate', 'opensAt', 'location', 'locationUrl', 'icon', 'capacity', 'descriptionFormat', 'description', 'announcementMessage', 'themeId', 'mode', 'selfReleaseAllowed'].every(k => k in JSON.parse(b))), '送信本文は概要の項目と版だけ（操作番号なし）');
+ check(!ovBodies.some(b => /operationId/.test(b)) && ovBodies.every(b => ['expectedVersion', 'expectedThemeVersion', 'title', 'scheduledDate', 'opensAt', 'location', 'locationUrl', 'icon', 'capacity', 'descriptionFormat', 'description', 'announcementMessage', 'themeId', 'mode', 'selfReleaseAllowed', 'waitlistEnabled', 'waitlistDeadline'].every(k => k in JSON.parse(b))), '送信本文は概要の項目と版だけ（操作番号なし）');
  check(!urls.some(u => u.includes(encodeURIComponent(OV)) || u.includes(OV) || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes(OV) || l.includes('ローカル')) && !ovHtml.includes('ローカル下書き'), 'URL・console・DOMへ入力値を出さない');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1') && !JSON.stringify({ ...sessionStorage }).includes('ローカル')), '概要の下書きをWeb Storageへ保存しない');
 

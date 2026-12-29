@@ -352,28 +352,27 @@ async function body({ page, context, reference, base, check, database, errors, r
    // 編集中でなければ、ウィンドウへ戻ると（0.5秒後に）最新の詳細を取り直す（申し込みタブの最新化は残す）
    const f0 = detailGets; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await waitDetail(f0);
    check(detailGets > f0, 'イベント詳細は、ウィンドウへ戻ると最新を取り直す');
-   // 自動更新のオン・オフ：既定はオン。オフにすると戻っても取り直さず、「今すぐ更新」で最新にできる。設定は開き直しても残る。
-   await page.waitForSelector('#auto-refresh-bar');
-   check(await page.locator('#auto-refresh-switch').isChecked() && await page.locator('#refresh-now').isVisible(), '自動更新は既定でオン。スイッチと「今すぐ更新」が申し込みの画面に出る');
-   // 画面を下までスクロールしても、スイッチと「今すぐ更新」は見出しの下に付いて残る（V26：離れた場所で気付けなかった指摘）
-   await page.evaluate(() => { document.body.style.minHeight = '4000px'; window.scrollTo(0, 3000); }); await sleep(300);
-   check(await page.evaluate(() => { const b = document.querySelector('#auto-refresh-bar').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect(); return b.top >= h.bottom - 1 && b.top < h.bottom + 8 && b.bottom <= innerHeight; }), '下へスクロールしても、自動更新のスイッチが画面の上に残る');
-   await page.evaluate(() => { window.scrollTo(0, 0); document.body.style.minHeight = ''; });
-   await page.locator('#auto-refresh-switch').uncheck(); await sleep(300);
-   check(!(await page.locator('#auto-refresh-switch').isChecked()) && (await page.locator('#auto-refresh-state').textContent()).includes('オフ') && await page.evaluate(() => (localStorage.getItem('sem-auto-refresh-v1') || '').includes('false')), 'オフにすると、状態の文言が変わり、この端末へ保存される');
+   // 自動更新のオン・オフ：既定はオン。各タブの内容の上部にトグルが1つ出る。オフにすると戻っても取り直さない。設定は開き直しても残る。
+   const sw = page.locator('#auto-refresh-switch');
+   await page.waitForSelector('#auto-refresh-switch');
+   check(await sw.count() === 1 && await sw.getAttribute('aria-checked') === 'true' && (await sw.textContent()).includes('オン') && await page.locator('#refresh-now').count() === 0, '自動更新は既定でオン。トグルが申し込みタブの内容の上部に1つ出る（「今すぐ更新」はない）');
+   check(await page.evaluate(() => { const bar = document.querySelector('#auto-refresh-bar'), p = bar.closest('[role=tabpanel]'), r = bar.getBoundingClientRect(), c = [...p.children].filter(e => e !== bar && e.getBoundingClientRect().height > 0).map(e => e.getBoundingClientRect().top); return !!p && !p.hidden && r.height > 0 && c.every(t => r.top <= t + 1); }), 'トグルは開いているタブの内容の上部（ほかの要素より上）にある');
+   await sw.click(); await sleep(300);
+   check(await sw.getAttribute('aria-checked') === 'false' && (await sw.textContent()).includes('オフ') && await page.evaluate(() => (localStorage.getItem('sem-auto-refresh-v1') || '').includes('false')), 'オフにすると、表示が変わり、この端末へ保存される');
    const o0 = detailGets; await resume(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500);
    check(detailGets === o0, '自動更新がオフなら、戻っても詳細を取り直さない');
-   await page.locator('#refresh-now').click(); await waitDetail(o0);
-   check(detailGets > o0, 'オフでも「今すぐ更新」で最新を取り直せる');
-   await page.reload(); await page.waitForSelector('#auto-refresh-bar');
-   check(!(await page.locator('#auto-refresh-switch').isChecked()), 'オフの設定は、開き直しても残る');
-   await page.locator('#auto-refresh-switch').check(); await sleep(300);
+   await page.reload(); await page.waitForSelector('#auto-refresh-switch');
+   check(await sw.getAttribute('aria-checked') === 'false', 'オフの設定は、開き直しても残る');
+   await sw.click(); await sleep(300);
    const o1 = detailGets; await resume(); await waitDetail(o1);
    check(detailGets > o1 && !(await page.evaluate(() => localStorage.getItem('sem-auto-refresh-v1'))), 'オンへ戻すと自動更新が再開し、保存は消える（既定に戻る）');
+   // 参加者タブにも同じトグル（設定は共通）
+   const rt = page.locator('[data-event-tab="roster"]');
+   if (await rt.count()) { await rt.click(); await sleep(400); check(await sw.count() === 1 && await sw.getAttribute('aria-checked') === 'true', '参加者タブにも同じトグルが出る（設定は共通）'); await page.locator('[data-event-tab="main"]').click(); await sleep(300); }
    // 通知タブなど、申し込み・受付・当日進行以外のタブでは更新しない（2026-12-28 実機検証V22）
    const nt = page.locator('[data-ops-tab="my-notifications"]');
    if (await nt.count()) { await nt.click(); await sleep(300); const n0 = detailGets; await resume(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1500);
-     check(detailGets === n0 && await page.locator('#auto-refresh-bar').count() === 0, '通知タブでは、戻っても詳細を取り直さず、自動更新のスイッチも出さない'); await page.locator('[data-event-tab="main"]').click(); await sleep(300); }
+     check(detailGets === n0 && await page.locator('#auto-refresh-bar').count() === 0, '通知タブでは、戻っても詳細を取り直さず、自動更新のトグルも出さない'); await page.locator('[data-event-tab="main"]').click(); await sleep(300); }
    asNormal(); }
  // 画面離脱（pagehide）：画面と状態を捨て、取得を止める。
  await cell((await slotMap(e1.E)).m['A/Gt']).click();
