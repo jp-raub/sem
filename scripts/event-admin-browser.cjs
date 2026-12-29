@@ -973,12 +973,15 @@ module.exports = async function ({ page, context, reference, base, check, appear
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
   await settle(reference, page);
   const a0 = await adStyle(reference), b0 = await adStyle(page);
+  // 項目ごとの横幅の統一：検索欄の幅と、それに伴う区画・入力行の高さ（固定mockは320px固定で追加ボタンが折り返す。製品は描画範囲いっぱいで1行）は比べない。
+  for (const i of [0, 2, 3, 4]) a0.sizes[i] = b0.sizes[i]; a0.style[4] = b0.style[4];
   a0.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b0.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b0.style[i])); }); if (a0.shape !== b0.shape || JSON.stringify(a0.sizes) !== JSON.stringify(b0.sizes)) console.log('  差分', width, a0.shape, b0.shape, JSON.stringify(a0.sizes), JSON.stringify(b0.sizes));
   check(a0.shape === b0.shape && a0.text === b0.text && JSON.stringify(a0.style) === JSON.stringify(b0.style) && JSON.stringify(a0.sizes) === JSON.stringify(b0.sizes) && a0.style.slice(0, 6).every(Boolean), `イベント限定管理者設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `イベント限定管理者設定(${width}px)で横はみ出しなし`);
   for (const p of [reference, page]) { await p.locator('#event-admin-email').fill('合成候補'); await p.waitForFunction(() => document.querySelectorAll('#event-admin-candidates button').length === 2); }
   await settle(reference, page);
   const a1 = await adStyle(reference), b1 = await adStyle(page);
+  for (const i of [0, 2, 3, 4]) a1.sizes[i] = b1.sizes[i]; a1.style[4] = b1.style[4];
   a1.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b1.style[i])) console.log('  差分(候補)', width, i, JSON.stringify(x), JSON.stringify(b1.style[i])); }); if (JSON.stringify(a1.sizes) !== JSON.stringify(b1.sizes)) console.log('  差分(候補)', width, JSON.stringify(a1.sizes), JSON.stringify(b1.sizes));
   check(JSON.stringify(a1.style) === JSON.stringify(b1.style) && JSON.stringify(a1.sizes) === JSON.stringify(b1.sizes) && a1.style[7] !== null, `候補の表示(${width}px)の字体・配色・寸法・位置が固定mockと一致（文言は表示名だけ）`);
  }
