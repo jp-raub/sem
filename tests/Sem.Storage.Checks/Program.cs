@@ -1023,5 +1023,17 @@ await Run(async db=>{
  Check(await Rejects(db,"INSERT INTO EventSpectatorWaits (EventId,UserId,Sequence,RegisteredAt,RegisteredBy) VALUES ('missing-event','synthetic-user',1,'x','synthetic-user')"),"（キャンセル待ち）存在しないイベントはFKで拒否");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（キャンセル待ち）FK・整合性に問題なし");
 });
+// 公開版（履歴の末尾が AddDesignStyle）から、AddSelfReleaseRequests → AddEventWaitlist → AddCustomCss の3件を続けて適用できること（1回の適用で済ませる運用の前提）。
+await Run(async db=>{
+ db.GetService<IMigrator>().Migrate("20261228235629_AddDesignStyle");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261228235629_AddDesignStyle"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（3件続けて）更新前は履歴の末尾が AddDesignStyle");
+ await SeedIdentity(db);
+ var pending=(await db.Database.GetPendingMigrationsAsync()).ToArray();
+ Check(pending.Select(m=>m.Split('_',2)[1]).SequenceEqual(["AddSelfReleaseRequests","AddEventWaitlist","AddCustomCss"]),"（3件続けて）保留はこの順の3件だけ");
+ var usersBefore=await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers");
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==67&&(await db.Database.GetPendingMigrationsAsync()).Count()==0&&await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers")==usersBefore,"（3件続けて）3件を続けて適用でき、認証表の行は変わらない");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（3件続けて）FK・整合性に問題なし");
+});
 Console.WriteLine(JsonSerializer.Serialize(new{checks,scope="合成メモリDBの互換・保護検証。実DB・実鍵・実認証・PostgreSQLの検証ではない。"},new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));
 Console.WriteLine(JsonSerializer.Serialize(new{checks,scope="合成メモリDBの互換・保護検証。実DB・実鍵・実認証・PostgreSQLの検証ではない。"},new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));
