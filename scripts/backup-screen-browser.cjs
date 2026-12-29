@@ -93,7 +93,7 @@ async function body({ page, context, reference, base, check, database, errors, r
 
  // ---- 画面操作 ----
  const open = async E => { await rbudget(); await page.evaluate(() => { try { sessionStorage.removeItem('sem-event-tabs-v1'); } catch {} }); /* 運営タブの選択の記憶（T53）が読込み時にタブを開いて失敗の注入を消費しないよう、毎回消す */ if (page.url().endsWith('#/events/' + E)) await page.reload(); else await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(250); };
- const openTab = async () => { await page.locator(TAB).click(); await page.waitForSelector(PANE + ':not([hidden])'); };
+ const openTab = async () => { await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector(PANE + ':not([hidden])'); };
  const openTabAdmin = async () => { await openTab(); await page.waitForFunction(() => document.querySelector('#backup-schedule-form,#retry-backup-schedule,#backup-schedule-forbidden')); };
  const text = sel => page.locator(sel).first().evaluate(e => e.textContent.replace(/\s+/g, ' ').trim());
  const paneText = () => page.locator(PANE).evaluate(e => e.innerText.replace(/\s+/g, ' ').trim());
@@ -135,7 +135,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await open(E);
  check(await page.locator(TAB).count() === 1 && (await page.locator(TAB).textContent()) === 'バックアップ' && calls.runsGet === 1 && calls.schedGet === 0 && calls.listGet === 0, '全体管理者にだけタブが出る。タブを開くまで時刻・一覧は読まない（時刻GET 0回・一覧GET 0回・状態GET 1回）');
  const meta = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="backup"]'), p = document.querySelector('[data-ops-pane="backup"]'); return { role: t.getAttribute('role'), sel: t.getAttribute('aria-selected'), ctl: document.getElementById(t.getAttribute('aria-controls')) === p, label: p.getAttribute('aria-labelledby') === t.id, hidden: p.hidden && p.getAttribute('aria-hidden') === 'true', role2: p.getAttribute('role'), cls: p.className, tag: t.tagName + p.tagName, last: t.parentElement.lastElementChild === t, nav: t.parentElement.className }; });
- check(meta.role === 'tab' && meta.sel === 'false' && meta.ctl && meta.label && meta.hidden && meta.role2 === 'tabpanel' && meta.cls === 'panel operations-pane' && meta.tag === 'BUTTONSECTION' && meta.last && /event-tabs/.test(meta.nav), 'タブ・パネルは mock の運営タブ規約（button[role=tab][data-ops-tab]／section.panel.operations-pane[data-ops-pane]）のまま');
+ check(meta.role === 'tab' && meta.sel === 'false' && meta.ctl && meta.label && meta.hidden && meta.role2 === 'tabpanel' && meta.cls === 'panel operations-pane' && meta.tag === 'BUTTONSECTION' && meta.last && /subtabs/.test(meta.nav), 'タブ・パネルは mock の運営タブ規約（button[role=tab][data-ops-tab]／section.panel.operations-pane[data-ops-pane]）のまま');
  await openTabAdmin();
  check(calls.schedGet === 1 && calls.listGet === 1, 'タブを開くと時刻と保管一覧を1回ずつだけ読む');
  const pane = await paneText();
@@ -143,7 +143,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(!/まだこの画面へ接続していません/.test(pane) && /自動バックアップの最終結果：記録はありません/.test(pane) && /保管中のバックアップはありません/.test(pane) && /最後の手動バックアップ：記録はありません/.test(pane) && !/成功/.test(pane), '自動の最終結果・保管一覧は接続済み。記録なし・空を成功にしない');
  check(await page.locator(PANE + ' button').evaluateAll(bs => bs.map(b => b.textContent)).then(t => JSON.stringify(t) === JSON.stringify(['時刻を保存', '一覧を再読み込み', '今すぐバックアップを作成'])), '操作は「時刻を保存」「一覧を再読み込み」「今すぐバックアップを作成」だけ（削除・復元・自動の停止を置かない）');
  check(!/localhost|https?:|\/|[A-Za-z]:\\|@example/.test(await page.locator(PANE).evaluate(e => e.innerText.replace(/\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{2}\/\d{2}/g, '').replace(/\d+\/\d+/g, ''))), '画面にパス・URL・メールを出さない');
- await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
+ await page.locator('[data-event-tab="main"]').click(); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForTimeout(200);
  check(calls.schedGet === 1 && calls.runsGet === 1 && calls.listGet === 1, 'タブの切替・再選択では取り直さない（時刻・状態・一覧）');
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.stats, #new-event, table'); await page.evaluate(e => { location.hash = '#/events/' + e; }, E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(300);
  check(await page.locator(TAB).count() === 1 && calls.runsGet === 1 && calls.listGet === 1, 'イベント詳細を開き直しても状態・一覧は読み直さない（イベント系の読取の窓を使わない。同じページの間はメモリで使い回す）');
@@ -191,13 +191,13 @@ async function body({ page, context, reference, base, check, database, errors, r
  lap('保存失敗');
 
  // ---- 6 時刻の取得失敗は偽の既定を出さず再読み込み／権限なし（403）／401 ----
- schedGetPlan.push({ status: 500, body: { error: 'x' } }); await open(E); await page.locator(TAB).click(); await page.waitForSelector('#retry-backup-schedule');
+ schedGetPlan.push({ status: 500, body: { error: 'x' } }); await open(E); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector('#retry-backup-schedule');
  check((await text('#backup-schedule-error')).includes('既定の時刻とは限りません') && await page.locator('#backup-time,#backup-next').count() === 0, '時刻の取得に失敗したら偽の既定を出さず再読み込みを出す');
  await page.locator('#retry-backup-schedule').click(); await page.waitForSelector('#backup-time');
  check(await page.locator('#backup-time').inputValue() === '07:00', '再読み込みで時刻が出る');
- schedGetPlan.push({ status: 200, body: { timeOfDayMinutesJst: 5000, version: 1, isDefault: false, updatedAt: 1, defaultTimeOfDayMinutesJst: 210 } }); await open(E); await page.locator(TAB).click(); await page.waitForSelector('#retry-backup-schedule');
+ schedGetPlan.push({ status: 200, body: { timeOfDayMinutesJst: 5000, version: 1, isDefault: false, updatedAt: 1, defaultTimeOfDayMinutesJst: 210 } }); await open(E); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector('#retry-backup-schedule');
  check(await page.locator('#backup-time').count() === 0, '範囲外・形式違いの時刻は失敗として扱う');
- schedGetPlan.push({ status: 403, body: { error: 'x' } }); await open(E); await page.locator(TAB).click(); await page.waitForSelector('#backup-schedule-forbidden');
+ schedGetPlan.push({ status: 403, body: { error: 'x' } }); await open(E); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector('#backup-schedule-forbidden');
  check(await page.locator('#backup-time,#backup-schedule-save').count() === 0 && await page.locator('#backup-run').count() === 1, '時刻の読取が403なら編集を出さない（手動実行は使える）');
  forget(/backup-schedule/);
  await open(E); await openTabAdmin(); schedPostPlan.push({ status: 403, body: { error: 'x' } }); await page.locator('#backup-time').fill('08:30'); await page.locator('#backup-schedule-save').click(); await page.waitForSelector('#backup-schedule-forbidden');
@@ -274,7 +274,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  runsPostPlan.push({ status: 401, body: { error: 'x' } }); await open(E); await openTab(); await click(); await page.waitForSelector('#login-form');
  check(await page.locator(PANE).count() === 0, '実行が401：ログインへ戻し、バックアップ画面を残さない');
  await page.reload(); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
- runsGetPlan.push({ status: 500, body: { error: 'x' } }); await open(E); await page.waitForSelector('#retry-backup', { state: 'attached' }); await page.locator(TAB).click();
+ runsGetPlan.push({ status: 500, body: { error: 'x' } }); await open(E); await page.waitForSelector('#retry-backup', { state: 'attached' }); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click());
  check((await text('#backup-error')).includes('未実施とは限りません') && await page.locator('#backup-run').count() === 0, '状態の取得に失敗したら偽の「未実施」を出さず再読み込みを出す');
  await page.locator('#retry-backup').click(); await page.waitForSelector('#backup-run');
  check(await page.locator('#backup-run').isEnabled(), '再読み込みで画面が出る');
@@ -360,13 +360,13 @@ async function body({ page, context, reference, base, check, database, errors, r
  // 読取回数：開き直し・タブ切替では増えず、再読み込みボタン・約60秒後のタブ・手動実行の完了後だけ読む
  listDefault = listOk({ items: [{ kind: 'auto', at: t0 - 3600, verified: true, bytes: 1048576 }] }); reset(); await listTab();
  check(calls.listGet === 1, '（前提）タブを開いて一覧を1回読む');
- await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(200);
+ await page.locator('[data-event-tab="main"]').click(); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForTimeout(200);
  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.stats, #new-event, table'); await page.evaluate(e => { location.hash = '#/events/' + e; }, E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(300);
- await page.locator(TAB).click(); await page.waitForSelector('#backup-list-items'); await page.waitForTimeout(200);
+ await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector('#backup-list-items'); await page.waitForTimeout(200);
  check(calls.listGet === 1, 'タブの切替・イベント詳細の開き直し・タブの選び直しでは一覧を読み直さない（約60秒以内）');
  await page.locator('#reload-backup-list').click(); await page.waitForTimeout(400);
  check(calls.listGet === 2 && await page.locator('#backup-list-items').count() === 1, '「一覧を再読み込み」で1回読み直す');
- await skew(61000); await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForTimeout(400);
+ await skew(61000); await page.locator('[data-event-tab="main"]').click(); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForTimeout(400);
  check(calls.listGet === 3, '約60秒を過ぎてタブを開き直すと1回読み直す');
  runsPostPlan.push(okRun); await page.waitForFunction(() => !document.querySelector('#backup-run').disabled, null, { timeout: 5000 });
  const nRun = calls.listGet; listDefault = listOk({ items: [{ kind: 'manual', at: now(), verified: true, bytes: 3145728 }, { kind: 'auto', at: t0 - 3600, verified: true, bytes: 1048576 }] });
@@ -382,7 +382,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const nFail = calls.listGet; await page.waitForFunction(() => !document.querySelector('#backup-run').disabled, null, { timeout: 5000 }); await click(); await page.waitForFunction(() => /バックアップに失敗しました/.test(document.querySelector('#backup-run-status')?.textContent)); await page.waitForTimeout(300);
  check(calls.listGet === nFail + 1 && /2 回続けて失敗/.test(await text('#backup-consecutive')), '手動実行の失敗の後も一覧を1回読み直す');
  // 401：ログインへ戻し、画面を残さない
- listGetPlan.push({ status: 401, body: { error: 'x' } }); await skew(61000); await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); await page.waitForSelector('#login-form');
+ listGetPlan.push({ status: 401, body: { error: 'x' } }); await skew(61000); await page.locator('[data-event-tab="main"]').click(); await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector('#login-form');
  check(await page.locator(PANE).count() === 0, '一覧の取得が401：ログインへ戻し、バックアップ画面を残さない');
  await page.reload(); await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
  // 以降（レイアウト）は、多件・失敗・上限の一覧で確かめる
