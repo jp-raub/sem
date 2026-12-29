@@ -192,9 +192,9 @@ static class SelfReleaseChecks
         var dup = await Mine(a, E, [S("s1", "gt")]);
         Check(dup.Code == 409 && Code(dup) == "requestPending" && NoStore(dup) && afterOk == await State(h), "同じ対象の確認待ちがあれば、別の操作番号でも409 requestPending");
         // 一覧
-        var listMgr = await mg.Post($"/api/ui/events/{E}/my-release-requests/list", new Dictionary<string, object?>());
-        var listA = await a.Post($"/api/ui/events/{E}/my-release-requests/list", new Dictionary<string, object?>());
-        var listB = await b.Post($"/api/ui/events/{E}/my-release-requests/list", new Dictionary<string, object?>());
+        var listMgr = await mg.Get($"/api/ui/events/{E}/my-release-requests");
+        var listA = await a.Get($"/api/ui/events/{E}/my-release-requests");
+        var listB = await b.Get($"/api/ui/events/{E}/my-release-requests");
         var lm = listMgr.Json().GetProperty("requests").EnumerateArray().ToArray();
         Check(listMgr.Code == 200 && NoStore(listMgr) && lm.Length == 1 && lm[0].GetProperty("reason").GetString() == "合成の理由です" && lm[0].GetProperty("displayName").GetString() == "合成 アルファ" && lm[0].GetProperty("songTitle").GetString() == "合成の曲1" && lm[0].GetProperty("partName").GetString() == "ギター", "担当管理者の一覧には、理由・表示名・曲名・パート名つきで確認待ちが並ぶ");
         Check(listA.Code == 200 && listA.Json().GetProperty("requests").GetArrayLength() == 1 && !listA.Body.Contains("reason") && !listA.Body.Contains("displayName") && listB.Json().GetProperty("requests").GetArrayLength() == 0, "本人の一覧は自分の分だけ（理由・名前なし）。他の参加者の申請は見えない");

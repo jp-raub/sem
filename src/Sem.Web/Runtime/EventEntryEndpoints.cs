@@ -111,9 +111,9 @@ public static class EventEntryEndpoints
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
         // 申請の一覧（担当管理者は確認待ちすべて、一般の参加者は本人の分だけ）・取り下げ（本人）・判断（担当管理者・全体管理者）。いずれも本文は `{}`（判断だけ approve）。
-        app.MapPost("/api/ui/events/{id}/my-release-requests/list", async (HttpContext c, string id) =>
+        app.MapGet("/api/ui/events/{id}/my-release-requests", async (HttpContext c, string id) =>
         {
-            try { await SelfReleaseRequestAction(c, id, null, "list"); }
+            try { await SelfReleaseRequestList(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
         app.MapPost("/api/ui/events/{id}/my-release-requests/{requestId}/cancel", async (HttpContext c, string id, string requestId) =>
@@ -408,19 +408,13 @@ public static class EventEntryEndpoints
             var manage = action != "cancel";
             var r = action switch
             {
-                "list" => await service.ListSelfReleaseRequestsAsync(entry.Session, id, c.RequestAborted),
-                "cancel" => await service.CancelSelfReleaseRequestAsync(entry.Session, id, requestId!, c.RequestAborted),
+                                "cancel" => await service.CancelSelfReleaseRequestAsync(entry.Session, id, requestId!, c.RequestAborted),
                 _ => await service.DecideSelfReleaseAsync(entry.Session, id, requestId!, approve, c.RequestAborted)
             };
             switch (r.Status)
             {
                 case EventEntryStatus.Ok:
-                    if (action == "list")
-                    {
-                        // 管理権限があるかは、理由が含まれるかで分かる（一般の参加者の分は理由・名前なし）。
-                        await c.Response.WriteAsJsonAsync(new { requests = r.SelfRequests!.Select(x => RequestJson(x, x.Reason is not null)) }, c.RequestAborted);
-                    }
-                    else if (action == "cancel") await c.Response.WriteAsJsonAsync(new { status = "Cancelled" }, c.RequestAborted);
+                    if (action == "cancel") await c.Response.WriteAsJsonAsync(new { status = "Cancelled" }, c.RequestAborted);
                     else await c.Response.WriteAsJsonAsync(new { status = r.SelfRequests![0].Status, results = r.ReleaseItems?.Select(x => x.Kind == "slot" ? (object)new { kind = x.Kind, slotId = x.SlotId, status = x.Status } : new { kind = x.Kind, status = x.Status }) ?? [] }, c.RequestAborted);
                     break;
                 case EventEntryStatus.Conflict:
@@ -430,5 +424,23 @@ public static class EventEntryEndpoints
                 default: await Reject(c, r.Status, SelfReleaseFailed); break;
             }
         }
+    }
+    // 申請の一覧（読み取りだけなのでGET。担当管理者は確認待ちすべて、一般の参加者は本人の分だけ）。
+    static async Task SelfReleaseRequestList(HttpContext c, string id)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<EventEntryOptions>>().Value;
+        if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("event-entry-my-release-request-list:" + session.UserId,
+                c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.SelfReleaseUserPermitLimit, o.Window)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        if (await Reject(c, await service.AuthorizeAsync(session, id, c.RequestAborted, false))) return;
+        var r = await service.ListSelfReleaseRequestsAsync(session, id, c.RequestAborted);
+        if (r.Status != EventEntryStatus.Ok) { await Reject(c, r.Status, SelfReleaseFailed); return; }
+        // 管理権限があるかは、理由が含まれるかで分かる（一般の参加者の分は理由・名前なし）。
+        await c.Response.WriteAsJsonAsync(new { requests = r.SelfRequests!.Select(x => RequestJson(x, x.Reason is not null)) }, c.RequestAborted);
     }
 }

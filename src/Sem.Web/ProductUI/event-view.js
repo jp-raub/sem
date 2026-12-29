@@ -368,7 +368,7 @@ window.SemEventView=(()=>{
  const srState={eventId:null,list:null,loading:false,busy:false};
  function srLoad(options,v){if(!en||srState.loading||srState.eventId===v.id||v.selfReleaseAllowed!==true&&v.canManage!==true)return;
   srState.loading=true;const id=v.id;
-  overviewSend(id,'{}','my-release-requests/list',{}).then(r=>{srState.loading=false;if(!en)return;const b=r.body,ok=r.status===200&&b&&Array.isArray(b.requests)&&b.requests.length<=500&&b.requests.every(x=>x&&typeof x.id==='string'&&typeof x.target==='string');
+  fetch('/api/ui/events/'+encodeURIComponent(id)+'/my-release-requests',{cache:'no-store',credentials:'same-origin'}).then(async r=>({status:r.status,body:r.status===200?await r.json().catch(()=>null):null})).then(r=>{srState.loading=false;if(!en)return;const b=r.body,ok=r.status===200&&b&&Array.isArray(b.requests)&&b.requests.length<=500&&b.requests.every(x=>x&&typeof x.id==='string'&&typeof x.target==='string');
    srState.eventId=ok?id:null;srState.list=ok?b.requests:null;if(ok)srRender(options,v);}).catch(()=>{srState.loading=false;});}
  function srRender(options,v){if(!en||srState.eventId!==v.id||!srState.list)return;const app=options.app,list=srState.list;
   const mine=new Map(list.filter(x=>x.mine===true||!('reason' in x)).map(x=>[x.target,x]));
