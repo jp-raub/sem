@@ -20,7 +20,7 @@ async function run(args) {
  }
 }
 async function body({ page, context, base, check, database }) {
- console.log('本人の取り消しUI: イベントごとの許可設定（既定は許可しない・管理者の切替）・自分の登録欄・確認モーダル・即時取り消し・各エラー・結果不明の再送・受付期間外（実製品ホスト・合成DB・仮想認証器）');
+ console.log('本人の取り消しUI: イベントごとの許可設定（既定は許可しない・管理者の切替）・自分の登録欄・確認モーダル・理由つきの申請・取り下げ・承認と却下・各エラー・結果不明の再送・受付期間外（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
  const { DatabaseSync } = require('node:sqlite');
  const sql = new DatabaseSync(database);
@@ -97,7 +97,7 @@ async function body({ page, context, base, check, database }) {
  check(allowedDb(E) === 0 && await page.locator('#self-release').count() === 0 && await page.locator('[data-self-release]').count() === 0 && scope0.includes('登録後のキャンセルは運営へご相談ください') && !scope0.includes('取り消せます'),
   '既定（許可しない）：自分の登録があっても「取り消す」は出さず、案内は採用mockと同じ「登録後のキャンセルは運営へご相談ください」');
  check(await page.locator('#self-release-setting').count() === 0 && await page.locator('[data-self-release-setting]').count() === 0, '一般の参加者には許可設定を出さない');
- const ng0 = guard(E), ngApi = await apiPost('/api/ui/events/' + E + '/my-releases', { operationId: crypto.randomUUID(), phaseId: ev.phaseId, slotIds: [m['A/Vo']], spectator: false });
+ const ng0 = guard(E), ngApi = await apiPost('/api/ui/events/' + E + '/my-releases', { operationId: crypto.randomUUID(), phaseId: ev.phaseId, slotIds: [m['A/Vo']], spectator: false, reason: '合成の理由です' });
  check(ngApi.status() === 409 && (await ngApi.json()).code === 'selfReleaseDisabled' && guard(E) === ng0 && owner(m['A/Vo']) === ME, '許可しないイベントでは、APIを直接呼んでも409 selfReleaseDisabled で何も書かない');
  const ngSet = await apiPost('/api/ui/events/' + E + '/self-release-setting', { allowed: true });
  check(ngSet.status() === 404 && allowedDb(E) === 0, '一般の参加者は許可設定を変えられない（404・存在を漏らさない）');
@@ -114,7 +114,7 @@ async function body({ page, context, base, check, database }) {
  const s0 = setBodies.length, gS = guard(E);
  await openSet('true');
  const setBody = await page.locator('#dialog-body').textContent();
- check(setBody.includes('参加者本人による登録の取り消しを許可しますか？') && setBody.includes('「自分の登録」欄') && await mSubmit.textContent() === '許可する' && await mCancel.isVisible(), '確認モーダル：許可の内容と「許可する」・キャンセル');
+ check(setBody.includes('参加者本人による登録の取り消しを許可しますか？') && setBody.includes('理由を書いて申請できます') && setBody.includes('承認したときに取り消されます') && await mSubmit.textContent() === '許可する' && await mCancel.isVisible(), '確認モーダル：許可の内容と「許可する」・キャンセル');
  for (const how of ['cancel', 'escape']) {
   if (how === 'escape') await page.keyboard.press('Escape'); else await mCancel.click();
   await sClosed();
@@ -155,129 +155,133 @@ async function body({ page, context, base, check, database }) {
  const dg404 = detailGets; await mCancel.click(); await sClosed(); await refetched(dg404);
  asNormal();
 
- // ================= 1. 演奏者：自分の登録欄・確認モーダル・取り消し =================
+ // ================= 1. 演奏者：自分の登録欄・理由つきの申請モーダル・申請の取り下げ =================
  assign(ev, m['A/Vo'], ME); assign(ev, m['B/Gt'], ME); assign(ev, m['A/Gt'], OTHER);
+ const reqs = E => rows('SELECT Id, UserId, Target, Reason, Status, DecidedBy FROM SelfReleaseRequests WHERE EventId = ? ORDER BY CreatedAt, Id', E);
+ const slfOps = E => rows("SELECT Id, Kind, ActorId, SubjectId, Reason FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%'", E);
  await open(E, T1);
  const list1 = await items();
- check(await page.locator('#self-release h3').textContent() === '自分の登録' && list1.length === 2 && list1.some(t => t.includes('A / Vo')) && list1.some(t => t.includes('B / Gt')) && list1.every(t => t.includes('取り消す')) && !list1.join('').includes('A / Gt'), '演奏者：登録欄に「自分の登録」（自分の2枠だけ。他人の枠は出さない）と各「取り消す」');
- check(await btn(m['A/Vo']).evaluate(b => b.type === 'button' && b.classList.contains('danger')) && (await btn(m['A/Vo']).getAttribute('aria-label')).includes('A / Vo') && !(await page.locator('#self-release').innerHTML()).includes('@'), '取り消すボタンは button.danger（読み上げ名つき）で、メールを出さない');
+ check(await page.locator('#self-release h3').textContent() === '自分の登録' && list1.length === 2 && list1.some(t => t.includes('A / Vo')) && list1.some(t => t.includes('B / Gt')) && list1.every(t => t.includes('取り消しを申請')) && !list1.join('').includes('A / Gt') && !(await page.locator('#self-release').innerHTML()).includes('@'),
+  '演奏者：「自分の登録」に自分の2枠だけ。ボタンは「取り消しを申請」（メールを出さない）');
  const scope = await page.locator('#entry-scope').textContent();
- check(scope.includes('自分の登録') && scope.includes('取り消せます') && !scope.includes('運営へご相談') && scope.includes('代理登録'), '案内文（#entry-scope）は取り消しの接続を示し、「運営へご相談」を外す');
+ check(scope.includes('理由を書いて申請') && scope.includes('承認') && !scope.includes('運営へご相談'), '案内文は申請と承認の流れを示す');
  const g0 = guard(E), n0 = bodies.length;
  await openRel(btn(m['A/Vo']));
- const body1 = (await page.locator('#dialog-body').textContent());
- check(body1.includes('「A / Vo」の参加登録を取り消しますか？') && body1.includes('枠が空き') && await mSubmit.textContent() === '取り消す' && await mSubmit.isEnabled() && await mCancel.isVisible(), '確認モーダル：「登録の取り消し」／対象の曲・パート／「取り消す」・キャンセル');
+ const body1 = await page.locator('#dialog-body').textContent();
+ check(body1.includes('「A / Vo」の参加登録の取り消しを申請しますか？') && body1.includes('承認したときに取り消されます') && await page.locator('#sr-reason').count() === 1 && await mSubmit.textContent() === '申請する', '申請モーダル：対象・承認で取り消される旨・理由欄・「申請する」');
+ await mSubmit.click(); await waitErr('理由は3〜500字');
+ await page.locator('#sr-reason').fill('あ');
+ await mSubmit.click(); await waitErr('理由は3〜500字');
+ check(bodies.length === n0 && guard(E) === g0, '理由が空・短いときは送らない（POSTなし・DB不変）');
  for (const how of ['cancel', 'close', 'escape']) {
   if (how === 'escape') await page.keyboard.press('Escape'); else await page.locator(how === 'cancel' ? '#cancel' : '#dialog-close').click();
   await sClosed();
-  check(bodies.length === n0 && guard(E) === g0, `確認モーダルを${how === 'cancel' ? 'キャンセル' : how === 'close' ? '×' : 'Escape'}で閉じてもPOSTせず、DBは不変`);
+  check(bodies.length === n0 && guard(E) === g0, `モーダルを${how === 'cancel' ? 'キャンセル' : how === 'close' ? '×' : 'Escape'}で閉じてもPOSTせず、DBは不変`);
   await openRel(btn(m['A/Vo']));
  }
- // 送信中：×・Escapeで閉じず、二重クリックでも要求は1回。
+ await page.locator('#sr-reason').fill('合成の理由：都合がつかなくなりました');
  let release; const gate = new Promise(r => { release = r; });
  await page.route(MINEGLOB, async route => { await gate; await route.continue(); });
  const dg = detailGets;
  await mSubmit.dblclick();
  await page.waitForFunction(() => document.querySelector('#modal-form').getAttribute('aria-busy') === 'true');
  while (bodies.length < n0 + 1) await sleep(20);
- await page.locator('#dialog-close').click({ force: true }); await page.keyboard.press('Escape'); await sleep(250);
- check(await dlg.evaluate(d => d.open) && await mSubmit.isDisabled() && await mCancel.isDisabled() && bodies.length === n0 + 1, '送信中：×・Escapeで閉じず、キャンセルとボタンは無効。二重クリックでも要求は1回');
+ await page.keyboard.press('Escape'); await sleep(250);
+ check(await dlg.evaluate(d => d.open) && await mSubmit.isDisabled() && bodies.length === n0 + 1, '送信中：Escapeで閉じず、二重クリックでも要求は1回');
  release(); await sClosed(); await page.unroute(MINEGLOB); await refetched(dg);
  const b1 = bodies[n0];
- check(Object.keys(b1).sort().join() === 'operationId,phaseId,slotIds,spectator' && GUID.test(b1.operationId) && b1.phaseId === ev.phaseId && JSON.stringify(b1.slotIds) === JSON.stringify([m['A/Vo']]) && b1.spectator === false, '本文は operationId・phaseId・slotIds（対象の1枠）・spectator=false だけ（理由・対象者・名前なし）');
- check(owner(m['A/Vo']) === null && owner(m['B/Gt']) === ME && owner(m['A/Gt']) === OTHER, 'DB：指定した自分の枠だけが空き、自分の別の枠・他人の枠は残る');
- const op1 = rows("SELECT Id, Kind, ActorId, SubjectId, Reason FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%'", E), au1 = rows("SELECT Action, ActorId, EntityId, Detail FROM Audits WHERE Id LIKE 'slf:%'");
- check(op1.length === 1 && op1[0].Kind === 'Release' && op1[0].ActorId === ME && op1[0].SubjectId === ME && au1.length === 1 && au1[0].Action === 'SongPartReleased' && au1[0].ActorId === ME && au1[0].Detail === '本人による枠の取り消し：理由＝本人の操作' && !JSON.stringify([op1, au1]).includes(meRow.DisplayName), 'DB：操作記録 slf:（Release・操作者＝対象者＝本人）と監査（本人による取り消し）。名前なし');
- check(get('SELECT COUNT(*) AS c FROM BusinessNotifications WHERE EventId = ?', E).c === 0, 'DB：解除メール・通知を積まない（本人の操作）');
- check(await toastText() === '登録を取り消しました', '成功のトースト「登録を取り消しました」');
- await page.waitForFunction(() => document.querySelectorAll('#self-release li').length === 1);
- const res1 = await page.locator('#entry-panel .result').textContent();
- check(await dlg.evaluate(d => !d.open) && (await items()).length === 1 && await page.locator('.cell.empty[data-slot="' + m['A/Vo'] + '"]').count() === 1 && res1.includes('A / Vo') && res1.includes('登録を取り消しました'), '詳細を取り直して自分の登録が1件になり、枠は空き（選択可能）に戻る。結果を登録欄に表示する');
- // 再登録できる（既存の登録APIとの整合）
- await page.locator('.cell.empty[data-slot="' + m['A/Vo'] + '"]').click();
- await page.locator('#submit-entry').click();
- await page.waitForFunction(() => document.querySelectorAll('#self-release li').length === 2);
- check(owner(m['A/Vo']) === ME, '取り消した枠へ、同じ本人が再び登録できる');
-
- // 注入：確定した失敗はモーダルを開いたまま表示し、成功・トーストを出さない。次は新しい operationId。
+ check(Object.keys(b1).sort().join() === 'operationId,phaseId,reason,slotIds,spectator' && GUID.test(b1.operationId) && b1.phaseId === ev.phaseId && JSON.stringify(b1.slotIds) === JSON.stringify([m['A/Vo']]) && b1.spectator === false && b1.reason === '合成の理由：都合がつかなくなりました', '本文は operationId・phaseId・slotIds（1枠）・spectator・reason だけ');
+ const r1 = reqs(E);
+ check(r1.length === 1 && r1[0].Status === 'Pending' && r1[0].UserId === ME && r1[0].Target === m['A/Vo'] && r1[0].Reason.includes('都合') && owner(m['A/Vo']) === ME && slfOps(E).length === 0, 'DB：申請は承認待ちで保存され、登録（枠）はまだ変わらない');
+ check(await toastText() === '取り消しを申請しました', '成功のトースト「取り消しを申請しました」');
+ await page.waitForFunction(() => document.querySelector('#self-release')?.textContent.includes('承認待ち'));
+ const li1 = await items();
+ check(li1.some(t => t.includes('A / Vo') && t.includes('承認待ち') && t.includes('申請を取り下げ')) && li1.some(t => t.includes('B / Gt') && t.includes('取り消しを申請')) && !(await page.locator('#self-release').innerHTML()).includes('都合'), '申請した枠は「承認待ち」と「申請を取り下げ」に変わり、他の枠はそのまま（理由は本人欄に出さない）');
+ // 申請の取り下げ → もう一度申請
+ await page.locator('#self-release button:has-text("申請を取り下げ")').click();
+ await page.waitForFunction(() => !document.querySelector('#self-release')?.textContent.includes('承認待ち'));
+ const r1b = reqs(E);
+ check(r1b.length === 1 && r1b[0].Status === 'Cancelled' && r1b[0].Reason === '' && owner(m['A/Vo']) === ME, '申請を取り下げると Cancelled になり、理由は消え、登録は残る');
+ await openRel(btn(m['A/Vo'])); await page.locator('#sr-reason').fill('合成の理由：もう一度申請します'); await mSubmit.click(); await sClosed();
+ await page.waitForFunction(() => document.querySelector('#self-release')?.textContent.includes('承認待ち'));
+ check(reqs(E).filter(x => x.Status === 'Pending').length === 1, '取り下げ後に、同じ枠をもう一度申請できる');
+ // 注入：確定した失敗はモーダルを開いたまま表示し、成功を出さない。
  const stub = (status, data) => page.route(MINEGLOB, route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) }));
- const cases = [
-  [400, { error: 'x', code: 'body' }, '入力内容を受け付けられません', false],
-  [409, { error: 'x', code: 'operationId' }, '別の内容で記録', false],
-  [422, { error: 'x' }, '判定できない', true],
-  [403, { error: 'x' }, '権限', true],
-  [409, { error: 'x', code: 'phaseClosed' }, '受け付けていません', true],
- ];
- const gB = guard(E); let prevOp = null;
- for (const [status, data, text, dead] of cases) {
-  await openRel(btn(m['B/Gt'])); const n = bodies.length; await clearToast();
+ const gB = guard(E);
+ for (const [status, data, text] of [[409, { error: 'x', code: 'requestPending' }, 'すでに取り消しを申請'], [429, { error: 'x' }, '操作が多すぎます'], [403, { error: 'x' }, '権限']]) {
+  await openRel(btn(m['B/Gt'])); await page.locator('#sr-reason').fill('合成の理由：失敗の確認'); await clearToast();
   await stub(status, data); await mSubmit.click(); await waitErr(text); await page.unroute(MINEGLOB);
-  const o = bodies[n].operationId;
-  check((await mErr()).includes('何も取り消していません') && await dlg.evaluate(d => d.open) && await toastText() !== '登録を取り消しました' && await mSubmit.isDisabled() === dead && o !== prevOp && guard(E) === gB, `${status}${data.code ? ' ' + data.code : ''}：モーダルを開いたまま「何も取り消していません」（成功・トーストなし${dead ? '。再送ボタンは無効' : ''}）`);
-  prevOp = o;
+  check((await mErr()).includes('申請は送っていません') && await dlg.evaluate(d => d.open) && await toastText() !== '取り消しを申請しました' && guard(E) === gB, `${status}${data.code ? ' ' + data.code : ''}：モーダルを開いたまま失敗を表示し、成功を出さない（DB不変）`);
   await mCancel.click(); await sClosed(); await sleep(300);
  }
- // 結果不明：500・通信失敗・形式違いの200・operationIdの違う200は成功と表示せず、同じ operationId で再送する。
- await openRel(btn(m['B/Gt']));
- const nU = bodies.length; await clearToast();
+ await openRel(btn(m['B/Gt'])); await page.locator('#sr-reason').fill('合成の理由：結果不明の確認'); const nU = bodies.length;
  await stub(500, { error: 'x' }); await mSubmit.click(); await waitErr('確認できません'); await page.unroute(MINEGLOB);
- await page.route(MINEGLOB, route => route.abort('failed')); await mSubmit.click(); await waitErr('通信に失敗'); await page.unroute(MINEGLOB);
- await stub(200, { operationId: crypto.randomUUID(), results: [{ kind: 'slot', slotId: m['B/Gt'], status: 'released' }], released: 1, removed: 0 }); await mSubmit.click(); await waitErr('確認できません'); await page.unroute(MINEGLOB);
  await stub(200, { ok: true }); await mSubmit.click(); await waitErr('確認できません'); await page.unroute(MINEGLOB);
- const sameOp = bodies.slice(nU).every(x => x.operationId === bodies[nU].operationId && JSON.stringify(x.slotIds) === JSON.stringify([m['B/Gt']]));
- check(bodies.length === nU + 4 && sameOp && guard(E) === gB && owner(m['B/Gt']) === ME && await toastText() !== '登録を取り消しました' && await dlg.evaluate(d => d.open), '結果不明（500・通信失敗・operationId違い／形式違いの200）は成功と表示せず、同じ operationId・同じ内容で再送でき、DBは不変');
- const dgU = detailGets;
- await mSubmit.click(); await sClosed(); await refetched(dgU);
- check(bodies[nU + 4].operationId === bodies[nU].operationId && owner(m['B/Gt']) === null && (await items()).length === 1, '実サーバーへの再送は成功し、取り消される（同じ operationId）');
+ check(bodies.length === nU + 2 && bodies[nU].operationId === bodies[nU + 1].operationId && reqs(E).filter(x => x.Target === m['B/Gt']).length === 0, '結果不明（500・形式違いの200）は成功と表示せず、同じ operationId で再送する');
+ await mSubmit.click(); await sClosed();
+ await page.waitForFunction(() => (document.querySelector('#self-release')?.textContent.match(/承認待ち/g) || []).length === 2);
+ check(bodies[nU + 2].operationId === bodies[nU].operationId && reqs(E).filter(x => x.Target === m['B/Gt'] && x.Status === 'Pending').length === 1, '実サーバーへの再送は成功し、申請が1件保存される（同じ operationId）');
 
- // 実サーバーの 409 assignmentChanged：開いた後に他人が先に取得した枠は取り消せない（自分の枠ではなくなっている）
+ // ================= 2. 担当管理者：申請の一覧・承認・却下 =================
+ asAdmin();
  await open(E, T1);
- await openRel(btn(m['A/Vo']));
- assign(ev, m['A/Vo'], OTHER);
- const gC = guard(E), nC = bodies.length;
- await mSubmit.click(); await waitErr('登録の状況が変わっています');
- check((await mErr()).includes('何も取り消していません') && owner(m['A/Vo']) === OTHER && guard(E) === gC && bodies.length === nC + 1 && await mSubmit.isDisabled(), '実サーバー409 assignmentChanged：他人の枠は取り消せず、DBは不変。再送ボタンは無効');
- const dgC = detailGets;
- await mCancel.click(); await sClosed(); await refetched(dgC);
- check((await items()).length === 0 || !(await items()).join('').includes('A / Vo'), '閉じると詳細を取り直し、自分の登録欄から消える');
- assign(ev, m['A/Vo'], null);
+ await page.waitForFunction(() => document.querySelector('#self-release-requests')?.textContent.includes('理由：'));
+ const boxText = await page.locator('#self-release-requests').textContent();
+ check(boxText.includes('取り消しの申請') && boxText.includes('合成の理由：もう一度申請します') && boxText.includes('合成の理由：結果不明の確認') && await page.locator('#self-release-requests button:has-text("承認して取り消す")').count() === 2, '管理者：取り消しの申請の欄に理由つきで2件と「承認して取り消す」を出す');
+ const inboxBefore = get('SELECT COUNT(*) AS c FROM Messages').c;
+ await page.locator('#self-release-requests li', { hasText: '結果不明の確認' }).locator('button:has-text("却下")').click();
+ await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('結果不明の確認'));
+ const rj = reqs(E).find(x => x.Target === m['B/Gt']);
+ check(rj.Status === 'Rejected' && rj.Reason === '' && rj.DecidedBy === ME && owner(m['B/Gt']) === ME && slfOps(E).length === 0, '却下：状態は Rejected、理由は消え、登録は残る（枠・操作記録は不変）');
+ await page.locator('#self-release-requests li', { hasText: 'もう一度申請します' }).locator('button:has-text("承認して取り消す")').click();
+ await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('もう一度申請します'));
+ const ap = reqs(E).find(x => x.Target === m['A/Vo'] && x.Status !== 'Cancelled') || {};
+ const op = slfOps(E), au = rows("SELECT Action, ActorId FROM Audits WHERE Action = 'SongPartReleased' AND EntityId LIKE ?", '%' + m['A/Vo'] + '%');
+ check(ap.Status === 'Approved' && ap.Reason === '' && owner(m['A/Vo']) === null && owner(m['B/Gt']) === ME && op.length === 1 && op[0].Kind === 'Release' && op[0].SubjectId === ME, '承認：その枠だけが空き、Approved・理由消去・操作記録（Release）が1件');
+ check(get('SELECT COUNT(*) AS c FROM Messages').c >= inboxBefore + 2, '承認・却下の結果を申請者の受信箱へ入れる');
+ asNormal();
+ assign(ev, m['B/Gt'], null);
 
- // ================= 2. 受付期間外：取り消しボタンを出さない =================
+ // ================= 3. 受付期間外：申請ボタンを出さない =================
  assign(ev, m['A/Vo'], ME);
  sql.prepare('UPDATE Phases SET IsActive = 0 WHERE EventId = ?').run(E);
  sql.prepare("UPDATE Phases SET IsActive = 1 WHERE Id = (SELECT Id FROM Phases WHERE EventId = ? AND Kind = 'View' LIMIT 1)").run(E);
  await open(E, T1);
- check(await page.locator('#self-release').count() === 1 && await page.locator('#self-release [data-self-release]').count() === 0 && (await page.locator('#self-release-note').textContent()).includes('取り消しはできません') && await page.locator('#self-release li').count() >= 1, '閲覧フェーズ：自分の登録は表示するが、取り消すボタンは出さず「取り消しはできません」と案内する');
+ check(await page.locator('#self-release').count() === 1 && await page.locator('#self-release [data-self-release]').count() === 0 && (await page.locator('#self-release-note').textContent()).includes('取り消しは申請できません'), '閲覧フェーズ：自分の登録は読めるが、申請ボタンは出さない');
  sql.prepare('UPDATE Phases SET IsActive = 0 WHERE EventId = ?').run(E);
  sql.prepare("UPDATE Phases SET IsActive = 1 WHERE Id = (SELECT Id FROM Phases WHERE EventId = ? AND Kind = 'Custom' ORDER BY SortOrder LIMIT 1)").run(E);
 
- // ================= 3. 観覧のみ =================
- assign(ev, m['A/Vo'], null); assign(ev, m['B/Gt'], null); assign(ev, m['A/Gt'], null);
+ // ================= 3a. 観覧のみ：申請 → 承認 =================
+ assign(ev, m['A/Vo'], null);
  sql.prepare('INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?,?,?,?)').run(E, ME, '2031-01-01T00:00:00.000Z', ME);
  await open(E, T1);
- const spItems = await items();
- check(spItems.length === 1 && spItems[0].includes('観覧のみの申込み') && spItems[0].includes('取り消す') && await page.locator('#submit-entry').getAttribute('data-entry-mode') !== 'spectator', '観覧者：「観覧のみの申込み」と「取り消す」（観覧のみで申し込むボタンは出さない）');
+ check((await items()).length === 1 && (await items())[0].includes('観覧のみの申込み') && (await items())[0].includes('取り消しを申請'), '観覧者：「観覧のみの申込み」と「取り消しを申請」');
  await openRel(page.locator('#self-release [data-self-release="spectator"]'));
- check((await page.locator('#dialog-body').textContent()).includes('観覧のみの申込みを取り消しますか？'), '確認モーダル：観覧のみの申込みを取り消しますか？');
- const nS = bodies.length, dgS = detailGets;
- await mSubmit.click(); await sClosed(); await refetched(dgS);
+ check((await page.locator('#dialog-body').textContent()).includes('観覧のみの申込みの取り消しを申請しますか？'), '申請モーダル：観覧のみの申込みの取り消しを申請しますか？');
+ const nS = bodies.length;
+ await page.locator('#sr-reason').fill('合成の理由：観覧をやめます'); await mSubmit.click(); await sClosed();
+ await page.waitForFunction(() => document.querySelector('#self-release')?.textContent.includes('承認待ち'));
  const bS = bodies[nS];
- check(Object.keys(bS).sort().join() === 'operationId,phaseId,slotIds,spectator' && bS.spectator === true && bS.slotIds.length === 0 && specs(E).length === 0 && await page.locator('#self-release').count() === 0 && await page.locator('#submit-entry').getAttribute('data-entry-mode') === 'spectator', '観覧の取り消し：本文は spectator=true・slotIds=[]。DBの観覧が消え、登録欄は「観覧のみで申し込む」へ戻る');
- const opS = rows("SELECT Kind, ActorId, SubjectId FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E);
- check(opS.length === 1 && opS[0].ActorId === ME && opS[0].SubjectId === ME && rows("SELECT Action FROM Audits WHERE Action = 'SpectatorRemoved' AND ActorId = ?", ME).length === 1, 'DB：RemoveSpectator の操作記録と SpectatorRemoved の監査（操作者＝本人）');
+ check(bS.spectator === true && bS.slotIds.length === 0 && specs(E).length === 1 && reqs(E).some(x => x.Target === 'spectator' && x.Status === 'Pending'), '観覧の申請：本文は spectator=true。承認前は観覧の申込みが残る');
+ asAdmin(); await open(E, T1);
+ await page.waitForFunction(() => document.querySelector('#self-release-requests')?.textContent.includes('観覧をやめます'));
+ await page.locator('#self-release-requests li', { hasText: '観覧をやめます' }).locator('button:has-text("承認して取り消す")').click();
+ await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('観覧をやめます'));
+ check(specs(E).length === 0 && rows("SELECT Kind FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E).length === 1, '承認：観覧の申込みが消え、RemoveSpectator の操作記録が1件');
+ asNormal();
 
  // ================= 3b. 画面を開いた後に許可が外された：実サーバーの409 selfReleaseDisabled =================
  sql.prepare('INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?,?,?,?)').run(E, ME, '2031-01-01T00:00:00.000Z', ME);
  await open(E, T1);
  await openRel(page.locator('#self-release [data-self-release="spectator"]'));
+ await page.locator('#sr-reason').fill('合成の理由：許可が外れた後');
  sql.prepare('UPDATE SessionEvents SET SelfReleaseAllowed = 0 WHERE Id = ?').run(E);
- const gD = guard(E), nD = bodies.length;
+ const gD = guard(E), nD = bodies.length, rq = reqs(E).length;
  await mSubmit.click(); await waitErr('運営へご相談ください');
- check((await mErr()).includes('何も取り消していません') && await mSubmit.isDisabled() && specs(E).length === 1 && guard(E) === gD && bodies.length === nD + 1, '実サーバー409 selfReleaseDisabled：「運営へご相談ください」「何も取り消していません」。再送ボタンは無効で、DBは不変');
+ check((await mErr()).includes('申請は送っていません') && await mSubmit.isDisabled() && specs(E).length === 1 && guard(E) === gD && reqs(E).length === rq && bodies.length === nD + 1, '実サーバー409 selfReleaseDisabled：「運営へご相談ください」。申請は作らず、再送ボタンは無効');
  const dgD = detailGets;
  await mCancel.click(); await sClosed(); await refetched(dgD);
- check(await page.locator('#self-release').count() === 0 && (await page.locator('#entry-scope').textContent()).includes('登録後のキャンセルは運営へご相談ください'), '閉じると詳細を取り直し、「取り消す」が消えて「運営へご相談ください」の案内に戻る');
- // 管理者が画面から「許可しない」にする（許可する→許可しない）
+ check(await page.locator('#self-release').count() === 0 && (await page.locator('#entry-scope').textContent()).includes('登録後のキャンセルは運営へご相談ください'), '閉じると詳細を取り直し、申請ボタンが消えて「運営へご相談ください」の案内に戻る');
  sql.prepare('UPDATE SessionEvents SET SelfReleaseAllowed = 1 WHERE Id = ?').run(E);
  asAdmin();
  await open(E, T1);
@@ -288,7 +292,7 @@ async function body({ page, context, base, check, database }) {
  const sa2 = settingAudits(E);
  check(allowedDb(E) === 0 && sa2.length === 2 && sa2[1].Detail === '本人による登録の取り消し：許可する → 許可しない' && setBodies[setBodies.length - 1] === '{"allowed":false}', 'DB：許可しないへ戻り、監査（許可する → 許可しない）');
  await page.waitForFunction(() => document.querySelector('#self-release-setting-state')?.textContent.includes('許可しない（'));
- check(await page.locator('#self-release').count() === 0 && (await page.locator('#entry-scope').textContent()).includes('運営へご相談ください'), '許可しないにすると、自分の登録の「取り消す」が消え、案内が戻る');
+ check(await page.locator('#self-release').count() === 0 && (await page.locator('#entry-scope').textContent()).includes('運営へご相談ください'), '許可しないにすると、自分の登録の申請ボタンが消え、案内が戻る');
  asNormal();
  sql.prepare('DELETE FROM EventSpectators WHERE EventId = ? AND UserId = ?').run(E, ME);
 

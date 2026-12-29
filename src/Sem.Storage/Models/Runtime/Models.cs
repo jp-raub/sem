@@ -126,3 +126,21 @@ public sealed class AdminNotificationDelivery
     public long? SentAt { get; set; }
     public string? Error { get; set; }
 }
+
+/// <summary>
+/// 本人による登録の取り消しの申請（演奏枠1つ、または観覧のみの申込み）。本人が理由を書いて申請し、そのイベントの担当管理者（または全体管理者）が承認したときに初めて取り消される。
+/// <c>Target</c> は枠のId、観覧は <c>spectator</c>（本人×イベント×対象で、確認待ちは1件まで〔部分一意索引〕）。<c>Reason</c> は申請理由（3〜500字）で、判断・取り下げをすると空文字へ消去する。
+/// <c>Status</c>：Pending／Approved／Rejected／Cancelled（本人の取り下げ）。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class SelfReleaseRequest
+{
+    public string Id { get; set; } = "";
+    public string EventId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string Target { get; set; } = "";
+    public string Reason { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public long CreatedAt { get; set; }
+    public long? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+}

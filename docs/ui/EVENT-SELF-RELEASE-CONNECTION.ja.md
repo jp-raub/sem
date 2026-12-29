@@ -1,5 +1,15 @@
 # 本人による登録の取り消し（自己解除）とイベントごとの許可設定
 
+
+> **2026-12-29 変更（申請と承認）**：本人の取り消しは「即時取り消し」から「理由を書いて申請し、担当管理者が承認して初めて取り消す」へ変わった。以下の「本人による取り消し（参加者）」「画面」「通知」のうち、即時に取り消す旨の記述はこの節が優先する。許可設定（イベントごと・既定は許可しない）は従来どおり。
+>
+> - **申請**：`POST /api/ui/events/{id}/my-releases`（本文に `reason`＝3〜500字を足す）。枠ごと・観覧ごとに1件の申請（表 `SelfReleaseRequests`、状態 `Pending／Approved／Rejected／Cancelled`）を作るだけで、登録は変えない。同じ対象の承認待ちが残る間は409 `requestPending`。操作番号で再送は同じ結果になる。観覧のみの登録も対象。
+> - **本人**：`GET …/my-release-requests`（自分の承認待ちだけ。理由・氏名は返さない）、`POST …/my-release-requests/{requestId}/cancel`（取り下げ）。
+> - **担当管理者（または全体管理者）**：一覧は理由・氏名つき。`POST …/my-release-requests/{requestId}/decision`（`{approve}`）。**取り消しが確定する場所は `EventEntryService.ConfirmSelfReleaseAsync` の1か所**で、`EventReleaseService.ApplyAsync`（枠の条件付き更新・観覧削除・操作記録・解除メール・監査）を通す。承認者を操作者、申請者を対象、申請の理由を理由として記録する。キャンセル待ちの繰り上げは `ApplyAsync` の末尾から呼ぶ（別接続）。決定すると理由は消す（保存は申請中だけ）。
+> - **通知**：申請が届くと担当管理者（いなければ全体管理者。申請者本人は除く）へ、受信箱と管理者向け通知（種類 `self-release`）。承認・却下は申請者の受信箱へ。承認時は通常の解除メールも送る。
+> - **画面**：登録欄の「取り消しを申請」→理由つきモーダル→「承認待ち」「申請を取り下げ」。管理者は登録欄の「取り消しの申請」で理由を見て「承認して取り消す」「却下」。設定の置き場所はこれまでの登録欄のまま（イベント概要の編集画面へ移すかは未確定）。
+> - **検査**：`SelfReleaseChecks.cs`（申請・取り下げ・承認・却下・同時決定・失敗時の巻き戻し）、`event-self-release-browser.cjs`（83検査）。実機・実メール・Pushは未確認。
+
 参加者本人が、自分の演奏パートの登録と観覧のみの申込みを、受付中に自分で取り消せるようにする接続。**本人による取り消しは、イベントごとに管理者が「許可する／許可しない」を設定し、許可したイベントだけで使える（既定は許可しない）**。サーバーAPI（`POST /api/ui/events/{id}/my-releases` と、許可設定の `POST /api/ui/events/{id}/self-release-setting`）と、製品側UI（`ProductUI/event-view.js` の「自分の登録」欄・管理者向けの許可設定欄・確認モーダル）を1つのPR（#355）で接続する。既存の本人系API（[演奏登録](EVENT-ENTRY-CONNECTION.ja.md)・[観覧申込み](EVENT-SPECTATOR-RELEASE-CONNECTION.ja.md)）と管理者の解除（[EVENT-RELEASE-CONNECTION](EVENT-RELEASE-CONNECTION.ja.md)）の規則を再利用する。許可設定の保存のため **新migration `AddEventSelfReleaseSetting`**（`SessionEvents.SelfReleaseAllowed`）を追加した（[保存基盤](../storage/FOUNDATION.ja.md#本人による登録の取り消しの許可設定migration-addeventselfreleasesetting)）。
 
 ## 決定と、mockとの関係
