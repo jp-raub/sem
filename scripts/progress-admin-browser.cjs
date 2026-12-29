@@ -84,7 +84,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 画面操作・読取 ----
  const open = async (E, title = NAME) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), title); await page.waitForTimeout(150); };
  const reopen = async (E, title = NAME) => { await page.goto('about:blank'); await open(E, title); };
- const tabs = () => page.evaluate(() => [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => (b.dataset.eventTab ? 'event:' + b.dataset.eventTab : 'ops:' + b.dataset.opsTab) + ':' + b.getAttribute('aria-selected')));
+ const tabs = () => page.evaluate(() => [...document.querySelectorAll('.event-tabs [role=tab]')].map(b => (b.dataset.eventTab ? 'event:' + b.dataset.eventTab : b.dataset.groupTab ? 'group:' + b.dataset.groupTab : 'ops:' + b.dataset.opsTab) + ':' + b.getAttribute('aria-selected')));
  const paneText = () => page.locator(PANE).evaluate(p => p.innerText.replace(/\s+/g, ' ').trim());
  const waitAdmin = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar'));
  const waitAny = () => page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar,[data-ops-pane="progress"] .participant-progress'));
@@ -190,11 +190,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  progressGets.length = 0;
  await openTab(E);
  const t1 = await tabs();
- check(t1.join(',') === 'event:main:false,event:roster:false,ops:progress:false,ops:progress-admin:true,ops:messages:false,ops:audit:false', '管理者のタブ列は「概要」「参加者」「当日進行」「当日進行（管理）（選択中）」「参加者への通知」「監査」の順（チェックインのタブは無い）: ' + t1.join(','));
+ check(t1.join(',') === 'ops:progress:false,event:main:false,event:roster:false,event:checkin:false,ops:progress-admin:true,event:manage:false,ops:messages:false,group:other:false', '管理者のタブ列は「進行状況」「タイムテーブル」「参加者情報」「チェックイン」「進行管理（選択中）」「イベント管理」「参加者への通知」「その他管理項目」の順: ' + t1.join(','));
  let pj = await projection(E);
  check(pj.view === 'manager' && pj.eventDay === true && pj.started === false && pj.current?.phase === 'waiting', '（前提）実サーバーは管理者投影・開催日・未開始');
  let s = await compareAdmin('未開始', pj, sched);
- check(s.persp.join(',') === 'progress:false:当日進行,progress-admin:true:当日進行（管理）' && !s.participant, '管理者には「当日進行」「当日進行（管理）」の2つのタブ（切替ボタンはない。管理のタブを選ぶと管理者表示・aria-selected）');
+ check(s.persp.join(',') === 'progress:false:進行状況,progress-admin:true:進行管理' && !s.participant, '管理者には「当日進行」「当日進行（管理）」の2つのタブ（切替ボタンはない。管理のタブを選ぶと管理者表示・aria-selected）');
  check(await page.locator(PANE).evaluate(p => [...p.children].filter(c => c.id !== 'auto-refresh-bar').map(c => c.id || c.className.split(' ')[0]).join(',')) === 'schedule-health,live-record-bar,live-buffer-proposal,show-progress-plan,progress-planning', '管理者表示の並びはmockと同じ（健康表示・記録バー・短縮案・「予実・時間管理を表示」・当日タイムテーブル）');
  check(s.bar.dis === false && s.bar.label === '時刻を記録' && s.bar.cls === 'primary' && s.bar.note === '', '「時刻を記録」は有効（PR⑧で接続。未接続の注記は出さない）。記録のPOSTは progress-record-browser.cjs が検査する');
  check(s.plan.h3 === '当日タイムテーブル' && s.plan.heads.join(',') === 'タイムパート,記録点,当初計画,最新計画,実績' && s.plan.caption === '記録点ごとに計画と実績を比較。最新計画は当日の見積を反映します。' && s.plan.btn === '予実・時間管理を表示' && s.plan.expanded === 'false', '当日タイムテーブル（table.time-comparison）の見出し・caption・開閉ボタン（aria-expanded=false）');
@@ -237,7 +237,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check((await page.locator(PANE + ' #show-progress-plan').getAttribute('aria-expanded')) === 'true' && await page.locator(PANE).evaluate(p => p.classList.contains('show-plan')), '「予実・時間管理を表示」で aria-expanded=true・パネルに show-plan');
  await page.locator(TAB).click();
  s = await snap();
- check(s.participant && s.persp.join(',') === 'progress:true:当日進行,progress-admin:false:当日進行（管理）' && !/時刻を記録|当日タイムテーブル/.test(s.text) && !(await page.locator(PANE).evaluate(p => p.classList.contains('show-plan'))) && await page.locator(PANE + ' [data-progress-view]').count() === 0, '「当日進行」のタブは参加者の画面（記録バー・比較表・切替ボタンなし）');
+ check(s.participant && s.persp.join(',') === 'progress:true:進行状況,progress-admin:false:進行管理' && !/時刻を記録|当日タイムテーブル/.test(s.text) && !(await page.locator(PANE).evaluate(p => p.classList.contains('show-plan'))) && await page.locator(PANE + ' [data-progress-view]').count() === 0, '「当日進行」のタブは参加者の画面（記録バー・比較表・切替ボタンなし）');
  check((await page.locator(PANE).getAttribute('aria-labelledby')).endsWith('-progress-tab'), '参加者向けのタブを選ぶと、パネルの名前は「当日進行」');
  await page.locator(ADMIN).click();
  s = await snap();
@@ -344,7 +344,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  pj = await projection(E_PART);
  s = await snap();
  check(pj.view === 'participant' && !('rows' in pj) && !('proposal' in pj) && s.participant && s.persp.length === 1 && await page.locator(ADMIN).count() === 0 && !/時刻を記録|当日タイムテーブル|参加者表示|管理者表示/.test(s.text) && await page.locator(PANE + ' .live-record-bar,' + PANE + ' .progress-perspective,' + PANE + ' .live-buffer-proposal,' + PANE + ' table').count() === 0, '一般の参加者には管理者表示を出さない（投影に管理者のキーもない）');
- check((await tabs()).join(',') === 'event:main:false,event:roster:false,ops:progress:true', '参加者のタブは「概要」「参加者」「当日進行」');
+ check((await tabs()).join(',') === 'ops:progress:true,event:main:false,event:roster:false,event:checkin:false', '参加者のタブは「概要」「参加者」「当日進行」');
  await openTab(E_MGR, NAME + 'M');
  pj = await projection(E_MGR);
  s = await snap();

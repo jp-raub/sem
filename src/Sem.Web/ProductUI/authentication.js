@@ -415,7 +415,7 @@
   '#/admin/notifications':{push:['プッシュ通知',['#admin-push-service']],'mail-server':['メールの送信サーバー',['#mail-settings']],'user-messages':['ユーザー向け通知内容',['#mt-heading-panel','#mt-section-user']],'admin-messages':['管理者向け通知内容',['#mt-heading-panel','#mt-section-admin','#admin-notifications']],signature:['メール通知の署名',['#mt-heading-panel','#mt-common-panel']]},
   '#/admin/accounts':{users:['ユーザー一覧',['#admin-accounts-slot']],invitations:['招待管理',['#admin-invitation-slot']]},
   '#/admin/history':{operations:['操作履歴',['#history-audit']],audit:['監査履歴',[],'承認・否認した事項の履歴は、まだ接続していません。'],delivery:['通知メール送信履歴',['#history-delivery']]},
-  '#/admin/backups':{settings:['バックアップ設定',['#backup-manual-info','#service-settings-backup']],list:['バックアップ一覧',['#service-restore']]}
+  '#/admin/backups':{settings:['バックアップ設定',['#backup-schedule','#backup-manual-info','#service-settings-backup']],list:['バックアップ一覧',['#service-restore']]}
  };
  const SCOPE_PARENT={'#/admin/common':'共通設定','#/admin/presets':'イベントのプリセット設定','#/admin/notifications':'通知設定','#/admin/accounts':'ユーザー管理','#/admin/history':'履歴','#/admin/backups':'バックアップ管理'};
  const scopeOf=()=>{const m=location.hash.match(/^(#\/admin\/[a-z]+)\?f=([a-z-]+)$/);return m&&SCOPES[m[1]]&&SCOPES[m[1]][m[2]]?{base:m[1],key:m[2],title:SCOPES[m[1]][m[2]][0],frames:SCOPES[m[1]][m[2]][1],note:SCOPES[m[1]][m[2]][2]||null}:null;};
@@ -445,7 +445,7 @@
   if(person&&eventRoute())for(const panel of app.querySelectorAll('[role=tabpanel]')){
    if(panel.hidden)continue;
    const tab=document.getElementById(panel.getAttribute('aria-labelledby')||''),key=tab&&(tab.dataset.eventTab||tab.dataset.opsTab);
-   if(['main','roster','progress','progress-admin'].includes(key)){target=panel;break;}
+   if(['main','roster','checkin','progress','progress-admin'].includes(key)){target=panel;break;}
   }
   if(!target){old?.remove();return;}
   const tables=[...target.querySelectorAll('.table-wrap')].filter(e=>!e.closest('aside')),anchor=tables.find(e=>/^タイムテーブル/.test(e.closest('section')?.querySelector('h2')?.textContent||''))||tables.find(e=>!e.closest('#event-phase-section,[id*=phase]'))||tables[0]||null;
@@ -470,7 +470,7 @@
  function autoSettle(){if(autoMiss)autoMisses++;else autoMisses=0;autoMiss=false;const old=$('#refresh-stale');if(autoMisses<3){old?.remove();return;}if(old||!person)return;const p=document.createElement('p');p.id='refresh-stale';p.className='notice';p.setAttribute('role','status');p.textContent='最新の情報を取得できていません。通信状態を確認してください。表示は最後に取得できた内容で、入力中の内容は残しています。';app.prepend(p);}
  // 画面の自動再描画（一定間隔・表示へ戻ったとき・ウィンドウのフォーカス）は、イベント詳細（申し込み・タイムテーブルの最新化に必要）だけで行う。ほかの画面は、入力中の内容や開いた枠を壊さないよう、操作したときだけ更新する（2026-12-28 実機検証V22の指摘）。
  // イベント詳細のうち、他の人の操作がすぐ見えないと困る面だけ：イベント（申し込み・タイムテーブル）、参加者（受付）、当日進行。通知・監査・バックアップなどのタブでは更新しない。
- function eventRoute(){if(!/^#\/events\/[^/?]+/.test(location.hash))return false;const t=document.querySelector('[data-event-tab][aria-selected="true"],[data-ops-tab][aria-selected="true"]');return !t||['main','roster','progress','progress-admin'].includes(t.dataset.eventTab||t.dataset.opsTab);}
+ function eventRoute(){if(!/^#\/events\/[^/?]+/.test(location.hash))return false;const t=document.querySelector('[data-event-tab][aria-selected="true"],[data-ops-tab][aria-selected="true"]');return !t||['main','roster','checkin','progress','progress-admin'].includes(t.dataset.eventTab||t.dataset.opsTab);}
  let pointerAt=0,pointerOn=false;for(const [t,on] of [['pointerdown',true],['pointerup',false],['pointercancel',false]])document.addEventListener(t,()=>{pointerOn=on;pointerAt=Date.now();},true);
  function autoTick(resumed){if(!person||pending||document.hidden||!autoOn()||autoMem===false||pointerOn||window.SemApprovalsView.route(location.hash)||window.SemAccountView.active()||window.SemAdminUsers.holding()||window.SemEventPresetView.editing()||window.SemCheckinItemView.editing()||window.SemEventView.editing())return;if(!resumed&&Date.now()-autoAt<5000)return;if(dialog.open){if(dialog.dataset.profileId)openProfile(dialog.dataset.profileId,true);return;}if(eventRoute()&&!document.activeElement?.closest('.roster-table button,.profile-qr,.invitation-link-panel')){autoAt=Date.now();refresh(true,true);}}
  setInterval(()=>autoTick(false),7500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoTick(true);});

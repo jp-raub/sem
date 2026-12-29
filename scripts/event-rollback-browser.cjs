@@ -91,7 +91,7 @@ async function body({ page, context, base, check, database, errors }) {
 
  // ---- 画面操作 ----
  const open = async E => { await rbudget(); if (page.url().endsWith('#/events/' + E)) await page.reload(); else await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('.event-tabs'), NAME); await page.waitForTimeout(250); };
- const openTab = async () => { await page.locator(TAB).click(); await page.waitForSelector(PANE + ':not([hidden])'); await page.waitForFunction(() => document.querySelector('#snap-items,#snap-empty,#snap-disabled,#snap-error,#snap-forbidden,#snap-unavailable')); };
+ const openTab = async () => { await page.locator('[data-group-tab="other"]').click().then(() => page.locator(TAB).click()); await page.waitForSelector(PANE + ':not([hidden])'); await page.waitForFunction(() => document.querySelector('#snap-items,#snap-empty,#snap-disabled,#snap-error,#snap-forbidden,#snap-unavailable')); };
  const text = sel => page.locator(sel).first().evaluate(e => e.textContent.replace(/\s+/g, ' ').trim());
  const secText = () => page.locator(SEC).evaluate(e => e.innerText.replace(/\s+/g, ' ').trim());
  const preview = async (n = 0) => { await page.locator('[data-snap-preview]').nth(n).click(); await page.waitForFunction(() => document.querySelector('#snap-users,#snap-no-users,#snap-preview-blocked,#snap-preview-stale')); };
