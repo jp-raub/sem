@@ -27,6 +27,7 @@ static partial class BackupRunnerChecks
         await SsRetentionKeepsOthers();
         await SsFailuresAndBusy();
         await ServiceSettingsRestoreAsync();
+        await BackupCatalogAsync();
     }
 
     // 書込み文の判定：サービス設定の表への INSERT／UPDATE／DELETE だけが合図になる（EFの保存・ExecuteUpdate・ExecuteDelete の形）。

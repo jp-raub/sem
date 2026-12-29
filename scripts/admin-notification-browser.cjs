@@ -47,10 +47,10 @@ module.exports = async function (args) {
  // ---- 入口・既定値 ----
  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
  await page.goto(base + '/#/admin/notifications'); await page.waitForSelector('#header-drawer a.menu-l3', { state: 'attached' });
- check((await page.locator('#header-drawer a.menu-l3').allTextContents()).filter(t => t === '管理者向け通知の設定').length === 1, '通知設定のページを開くと、メニューに「管理者向け通知の設定」が出る');
- if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: '管理者向け通知の設定' }).click();
+ check((await page.locator('#header-drawer a.menu-l3').allTextContents()).filter(t => t === '管理者向け通知内容').length === 1, '通知設定のページを開くと、メニューに「管理者向け通知内容」が出る');
+ if (await page.locator('#header-drawer').isHidden()) await page.locator('#menu').click(); await page.locator('#header-drawer a.menu-l3', { hasText: '管理者向け通知内容' }).click();
  await ready();
- check(await page.evaluate(() => location.hash === '#/admin/notifications') && await page.locator('#admin-notifications').count() === 1, '項のクリックで通知設定の枠へ移る');
+ check(await page.evaluate(() => location.hash === '#/admin/notifications?f=admin-messages') && await page.locator('#admin-notifications').count() === 1, '項のクリックで通知設定の枠へ移る');
  const api = await apiGet();
  check(api.status === 200 && api.json.items.some(i => i.kind === KIND && i.version === 0 && i.isDefault && !i.mail && i.push), 'API：未設定は版0・既定（メールなし・プッシュあり）');
  check(!(await box('mail').isChecked()) && await box('push').isChecked(), '画面：既定はメールがオフ・プッシュがオン');

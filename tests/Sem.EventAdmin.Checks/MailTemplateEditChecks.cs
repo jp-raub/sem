@@ -77,6 +77,7 @@ static class MailTemplateEditChecks
         var items = list.Json().GetProperty("items").EnumerateArray().ToArray();
         Check(list.Code == 200 && items.Length == 20 && items.All(i => !i.GetProperty("customized").GetBoolean() && i.GetProperty("version").GetInt64() == 0 && i.GetProperty("updatedAt").ValueKind == JsonValueKind.Null && i.GetProperty("valid").GetBoolean()), "一覧は20種・行なしは customized:false・版0・updatedAt:null・valid:true");
         Check(items.Select(i => i.GetProperty("kindId").GetString()).SequenceEqual(MailTemplateCatalog.Editable.Select(d => d.Id)) && items.All(i => i.GetProperty("label").GetString()!.Length > 0 && i.GetProperty("group").GetString() == MailTemplateLabels.GroupOf(i.GetProperty("kindId").GetString()!)), "一覧の並びはカタログ順・日本語名とgroupつき");
+        Check(items.All(i => i.GetProperty("timing").GetString()!.Length > 0 && i.GetProperty("audience").GetString() == MailTemplateLabels.AudienceOf(i.GetProperty("kindId").GetString()!)) && items.Count(i => i.GetProperty("audience").GetString() == "admin") == 3 && items.Count(i => i.GetProperty("audience").GetString() == "user") == 17, "一覧は種類ごとに送信されるタイミングと向け先（管理者向け3・ユーザー向け17）を持つ");
         var common0 = list.Json().GetProperty("common");
         Check(common0.GetProperty("serviceName").GetString() == "SEM" && common0.GetProperty("signature").GetString() == "" && common0.GetProperty("version").GetInt64() == 0, "共通項目は行なしで SEM・署名なし・版0");
         var def = MailTemplateCatalog.Find(Kind)!;
