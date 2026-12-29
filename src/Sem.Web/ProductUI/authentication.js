@@ -67,10 +67,11 @@
  function renderAppearancePage(){
   const mode={system:'端末の設定に従う',light:'ライト',dark:'ダーク'}[document.documentElement.dataset.mode]||'端末の設定に従う',palette={green:'グリーン',blue:'ブルー',purple:'パープル',amber:'アンバー'}[document.documentElement.dataset.palette]||document.documentElement.dataset.palette||'既定';
   app.innerHTML='<div class="heading"><div><h1>表示設定</h1><p class="muted">あなたのアカウントの表示設定です。保存すると、次回以降のログインでも使われます。</p></div></div>'
-   +'<section class="panel" id="appearance-mode"><h2>ダークモード</h2><p>現在の明るさ：<strong id="appearance-mode-value"></strong></p><button type="button" class="compact" id="appearance-mode-open">明るさを変更</button></section>'
-   +'<section class="panel" id="appearance-theme"><h2>テーマ設定</h2><p>現在の配色：<strong id="appearance-theme-value"></strong></p><button type="button" class="compact" id="appearance-theme-open">配色を変更</button></section>';
-  const fill=()=>{const m=document.documentElement.dataset.mode,pl=document.documentElement.dataset.palette;$('#appearance-mode-value').textContent={system:'端末の設定に従う',light:'ライト',dark:'ダーク'}[m]||mode;$('#appearance-theme-value').textContent={green:'グリーン',blue:'ブルー',purple:'パープル',amber:'アンバー'}[pl]||pl||palette;};fill();
-  for(const id of['#appearance-mode-open','#appearance-theme-open'])$(id).onclick=()=>{openAppearance();dialog.addEventListener('close',()=>{if(location.hash==='#/appearance'&&$('#appearance-mode-value'))fill();},{once:true});};
+   +'<section class="panel" id="appearance-style"><h2>デザイン設定</h2><p>現在のデザイン：<strong id="appearance-style-value"></strong></p><button type="button" class="compact" id="appearance-style-open">デザインを変更</button></section>'
+   +'<section class="panel" id="appearance-mode"><h2>ライトモード・ダークモード設定</h2><p>現在の明るさ：<strong id="appearance-mode-value"></strong></p><button type="button" class="compact" id="appearance-mode-open">明るさを変更</button></section>'
+   +'<section class="panel" id="appearance-theme"><h2>配色設定</h2><p>現在の配色：<strong id="appearance-theme-value"></strong></p><button type="button" class="compact" id="appearance-theme-open">配色を変更</button></section>';
+  const fill=()=>{const m=document.documentElement.dataset.mode,pl=document.documentElement.dataset.palette;$('#appearance-style-value').textContent=({soft:'やわらか',clean:'クリーン',tonal:'トーナル',sharp:'シャープ'})[document.documentElement.dataset.style]||document.documentElement.dataset.style||'やわらか';$('#appearance-mode-value').textContent={system:'端末の設定に従う',light:'ライト',dark:'ダーク'}[m]||mode;$('#appearance-theme-value').textContent={green:'グリーン',blue:'ブルー',purple:'パープル',amber:'アンバー'}[pl]||pl||palette;};fill();
+  for(const id of['#appearance-style-open','#appearance-mode-open','#appearance-theme-open'])$(id).onclick=()=>{openAppearance();dialog.addEventListener('close',()=>{if(location.hash==='#/appearance'&&$('#appearance-mode-value'))fill();},{once:true});};
  }
 
  // 階層メニュー：第1階層＝ページ（リンクなし）／第2階層＝ページ内の項目の枠（リンク）／第3階層＝該当ページを開いている間だけ出す項目（リンク）。
