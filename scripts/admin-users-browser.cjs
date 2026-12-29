@@ -254,8 +254,8 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.waitForSelector(`[data-account-row="${ADMIN}"]`);
    check(await admin.page.locator('#admin-users tbody tr').count() === 100, '前のページへ戻れる');
    // サービス管理は6つのページへ分かれた。旧ルート（#/admin/users）はサービス管理のページへ移り、設定項目はそれぞれのページに出る。
-   await admin.page.goto(origin + '/#/admin/users'); await admin.page.waitForSelector('#admin-service-links');
-   check(await admin.page.evaluate(() => location.hash) === '#/admin/service' && await admin.page.locator('#admin-service-links a[href="#/admin/accounts"]').count() === 1 && await admin.page.locator('#admin-users table,[data-account-id],#admin-presets,.invitation-admin-ledger').count() === 0, '旧ルートはサービス管理のページへ移り、そこにはリンクだけを出す（アカウント表・設定・台帳は出さない）');
+   await admin.page.goto(origin + '/#/admin/users'); await admin.page.waitForFunction(() => location.hash === '#/admin/common?f=site');
+   check(await admin.page.locator('#admin-service-links,#admin-users table,[data-account-id],.invitation-admin-ledger').count() === 0, '旧ルートは共通設定の最初の項目へ移り、アカウント表・台帳は出さない');
    await admin.page.goto(origin + '/#/admin/accounts'); await admin.page.waitForSelector('.invitation-admin-ledger');
    check(await admin.page.locator('#admin-users-moved').count() === 0 && await admin.page.locator('.invitation-admin-ledger').count() === 1, 'ユーザー管理のページに招待リンク一覧（台帳）が出る');
    // 合成認証ホストにはプリセットのAPIが無いため、プリセット区画は0件ではなく読込失敗として示し、編集入口を出さない（実製品ホストでの動作は event-admin-browser.cjs で確認）。

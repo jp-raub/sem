@@ -195,14 +195,14 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.setViewportSize({ width, height: 900 }); await appearanceReady(admin.page, scheme);
    await admin.page.goto(origin + '/#/admin/notifications'); await admin.page.waitForSelector('#mail-settings');
    await admin.page.waitForSelector('#menu'); if (await admin.page.locator('#header-drawer').isHidden()) await admin.page.locator('#menu').click();
-   await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer a.menu-l3')].some(a => a.textContent === 'メールSMTP設定'));
+   await admin.page.waitForFunction(() => [...document.querySelectorAll('#header-drawer a.menu-l3')].some(a => a.textContent === 'メールの送信サーバー'));
    const labels = await admin.page.locator('#header-drawer a[data-management-menu]').allTextContents();
-   check(labels.includes('ユーザー管理') && (await admin.page.locator('#header-drawer a.menu-l3').allTextContents()).filter(t => t === 'メールSMTP設定').length === 1, `通知設定のページでメニューにメールSMTP設定が1つ出る ${width}px ${scheme}`);
-   const inside = await admin.page.evaluate(() => { const r = [...document.querySelectorAll('#header-drawer a.menu-l3')].find(a => a.textContent === 'メールSMTP設定').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
+   check(labels.includes('ユーザー管理') && (await admin.page.locator('#header-drawer a.menu-l3').allTextContents()).filter(t => t === 'メールの送信サーバー').length === 1, `通知設定のページでメニューにメールの送信サーバーが1つ出る ${width}px ${scheme}`);
+   const inside = await admin.page.evaluate(() => { const r = [...document.querySelectorAll('#header-drawer a.menu-l3')].find(a => a.textContent === 'メールの送信サーバー').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; });
    check(inside, `項が画面内に収まり横スクロールしない ${width}px ${scheme}`);
-   await admin.page.locator('#header-drawer a.menu-l3', { hasText: 'メールSMTP設定' }).click();
+   await admin.page.locator('#header-drawer a.menu-l3', { hasText: 'メールの送信サーバー' }).click();
    await admin.page.waitForSelector('#mail-settings');
-   check(await admin.page.evaluate(() => location.hash === '#/admin/notifications' && (document.querySelector('#header-drawer').hidden || document.body.classList.contains('sem-pc'))), `項のクリックで通知設定のメール送信設定の枠へ移る（モバイルはメニューが閉じる） ${width}px ${scheme}`);
+   check(await admin.page.evaluate(() => location.hash === '#/admin/notifications?f=mail-server' && (document.querySelector('#header-drawer').hidden || document.body.classList.contains('sem-pc'))), `項のクリックで通知設定のメール送信設定の枠へ移る（モバイルはメニューが閉じる） ${width}px ${scheme}`);
   }
   await admin.page.setViewportSize({ width: 1280, height: 900 }); await appearanceReady(admin.page, 'light');
   await open(admin);
