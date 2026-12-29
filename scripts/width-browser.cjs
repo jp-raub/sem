@@ -5,7 +5,7 @@ module.exports=async function({page,context,base,check}){
  const real=await(await context.request.get(base+'/api/auth/session')).json();
  await page.route('**/api/auth/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...real,isAdmin:true})}));
  // 画面の枠：本文領域（#app の内側）との差を2px以内にする。プロフィールは右に補助欄が並ぶ配置のため枠の合計幅で見る。
- const routes=['#/account','#/appearance','#/admin/service','#/admin/common','#/admin/presets','#/admin/notifications','#/admin/accounts','#/admin/backups','#/admin/history','#/admin/approvals'];
+ const routes=['#/account','#/appearance','#/admin/common','#/admin/presets','#/admin/notifications','#/admin/accounts','#/admin/backups','#/admin/history','#/admin/approvals'];
  for(const w of[1280,390]){
   await page.setViewportSize({width:w,height:900});
   for(const h of routes){

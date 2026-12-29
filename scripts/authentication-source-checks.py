@@ -1135,7 +1135,7 @@ assert "scDoneParse(b,op,userId)" in sc_ui and "scReadParse(b,op)" in sc_ui and 
 for code in ('alreadyReceived','versionChanged','readMismatch','qrReissued','readExpired','notParticipant','operationId'):
     assert code in sc_ui, code  # 競合の各codeを日本語で表示
 assert "r.status===404&&b&&b.code==='qr'" in sc_ui and "'有効な参加者QRではありません" in sc_ui and 'SC_FAIL' in sc_ui and "r.status===401){c.options.unauthorized?.();return;}" in sc_ui  # 無効QR（404 code qr）・権限／流量制限・401は再ログイン
-assert "if(!c||c.hidden||c.editing||!d||d.open||scModal||rqModal||overviewSave.busy)return;" in sc_ui and '!!scModal?.busy' in view and 'function ckReset(){scClose(true);' in view and "window.SemEventView.closeReceptionScan(true)" in adapter and "dialog.dataset.receptionScan" in adapter and "window.SemEventView.checkinLinkRoute(location.hash)" in adapter  # 編集mode中・他のモーダル中・送信中は開けない／閉じない。画面離脱・利用者変更で破棄。入口はauthentication.jsから呼ぶ
+assert "if(!c||c.hidden||c.editing||!d||d.open||scModal||rqModal||overviewSave.busy)return;" in sc_ui and '!!scModal?.busy' in view and 'function ckReset(){scClose(true);' in view and "window.SemEventView.closeReceptionScan(true)" in adapter and "dialog.dataset.receptionScan" in adapter and "window.SemEventView.checkinLinkRoute(bh())" in adapter  # 編集mode中・他のモーダル中・送信中は開けない／閉じない。画面離脱・利用者変更で破棄。入口はauthentication.jsから呼ぶ
 assert "m.token='';m.read=null;" in sc_ui and "m.token='';m.readTokenSent=null;" in sc_ui  # 読取り後・閉じるときにトークンと読取結果を捨てる
 
 # WP19 PR⑨：管理者の手動受付UI（ProductUI/event-view.js の mn* 部）。UIだけの変更。送信先は受付完了API（receptions。method Manual）の1本だけ。
