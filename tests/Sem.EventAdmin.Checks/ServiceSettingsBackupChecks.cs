@@ -206,11 +206,11 @@ static class ServiceSettingsBackupChecks
             Check(!pv.Body.Contains("戻り先の名前") && !pv.Body.Contains("あとで変えた名前") && !pv.Body.Contains(root), "試算は値・パスを返さない");
             Check(Scalar(h.DbPath, "SELECT \"Name\" FROM \"ServiceSettings\"") == "あとで変えた名前" && Dirs(root).Length == 1, "試算は何も変えず、保管も増やさない");
 
-            var ok = new Dictionary<string, object?> { ["id"] = id, ["confirm"] = true };
+            var ok = new Dictionary<string, object?> { ["id"] = id, ["confirm"] = "戻す" };
             Check((await h.NewClient().Post(R, ok)).Code == 401 && (await gc.Post(R, ok)).Code == 403 && (await mc.Post(R, ok)).Code == 403, "実行：未認証401・一般/担当管理者403");
-            Check((await ac.Post(R, new Dictionary<string, object?> { ["id"] = id })).Code == 400 && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = false })).Code == 400
-                && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = true, ["x"] = 1 })).Code == 400, "実行：確認なし・不要な項目は400");
-            Check((await ac.Post(R, new Dictionary<string, object?> { ["id"] = new string('f', 32), ["confirm"] = true })).Code == 404, "実行：無い識別子は404");
+            Check((await ac.Post(R, new Dictionary<string, object?> { ["id"] = id })).Code == 400 && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = false })).Code == 400 && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = true })).Code == 400 && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = "戻さない" })).Code == 400
+                && (await ac.Post(R, new Dictionary<string, object?> { ["id"] = id, ["confirm"] = "戻す", ["x"] = 1 })).Code == 400, "実行：確認の語が無い・違う・真偽値・不要な項目は400");
+            Check((await ac.Post(R, new Dictionary<string, object?> { ["id"] = new string('f', 32), ["confirm"] = "戻す" })).Code == 404, "実行：無い識別子は404");
             Check(Scalar(h.DbPath, "SELECT \"Name\" FROM \"ServiceSettings\"") == "あとで変えた名前", "拒否された実行は何も変えない");
 
             var rr = await ac.Post(R, ok); var rj = rr.Json();
@@ -219,6 +219,7 @@ static class ServiceSettingsBackupChecks
             Check(Dirs(root).Length == 2, "実行：戻す前の状態も保管する（戻す操作を取り消せる）");
             var audit = Scalar(h.DbPath, "SELECT \"Action\"||'|'||\"EntityId\"||'|'||\"Detail\" FROM \"Audits\" WHERE \"Action\" = 'ServiceSettingsRestored'");
             Check(audit.StartsWith("ServiceSettingsRestored|service-settings|") && !audit.Contains("戻り先の名前") && !audit.Contains("あとで変えた名前"), "実行：監査に結果の件数だけを残す（値・名前は書かない）");
+            Check(Scalar(h.DbPath, "SELECT \"ActorId\" FROM \"Audits\" WHERE \"Action\" = 'ServiceSettingsRestored'") == admin.Id, "実行：監査に実行者（全体管理者）を残す");
             var again = await ac.Post(R, ok);
             Check(again.Code == 200 && again.Json().GetProperty("total").GetInt32() == 0, "もう一度戻しても変更なし");
         }

@@ -102,8 +102,8 @@ public sealed partial class NotificationWorker
         if (lines.Count == 0) return (Cancelled, "Empty", null);
         try
         {
-            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateCatalog.DigestDaily, ct); // 読取だけ。読めなければ既定
-            return (null, "Send", DailyDigestComposer.Compose(row.Id, row.Day, user.Email, lines, template, common));
+            var (template, common) = await MailTemplateStore.LoadAsync(db, user.IsAdmin ? MailTemplateCatalog.DigestDailyGlobal : MailTemplateCatalog.DigestDaily, ct); // 読取だけ。読めなければ既定。全体管理者向けとイベント管理者向けで文面が別
+            return (null, "Send", DailyDigestComposer.Compose(row.Id, row.Day, user.Email, lines, template, common, user.IsAdmin));
         }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }

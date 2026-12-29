@@ -24,7 +24,7 @@ public static class MailTemplateLabels
     {
         [MailTemplateCatalog.RegistrationAccepted] = "演奏登録の受付", [MailTemplateCatalog.RegistrationReleased] = "演奏登録の解除",
         [MailTemplateCatalog.ProxyRegister] = "代理による演奏登録", [MailTemplateCatalog.ProxyAnswers] = "代理による回答の更新",
-        [MailTemplateCatalog.DigestDaily] = "日次ダイジェスト", [MailTemplateCatalog.EventOpening] = "開催通知",
+        [MailTemplateCatalog.DigestDaily] = "日次ダイジェスト（イベント管理者向け）", [MailTemplateCatalog.DigestDailyGlobal] = "日次ダイジェスト（全体管理者向け）", [MailTemplateCatalog.EventOpening] = "開催通知",
         [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知", [MailTemplateCatalog.AdminNotice] = "管理者向け通知",
         [MailTemplateCatalog.JoinNotice] = "登録済みアドレスでの登録通知", [MailTemplateCatalog.PasskeyAdded] = "パスキー追加の通知", [MailTemplateCatalog.PasskeyDeleted] = "パスキー削除の通知",
         [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知",
@@ -33,7 +33,7 @@ public static class MailTemplateLabels
 
     static readonly Dictionary<string, string> Items = new(StringComparer.Ordinal)
     {
-        ["service_name"] = "サービス名", ["signature"] = "署名", ["event_title"] = "イベント名", ["event_when_line"] = "開催日時の行", ["songs_block"] = "曲とパートの一覧",
+        ["service_name"] = "サービス名", ["event_title"] = "イベント名", ["event_when_line"] = "開催日時の行", ["songs_block"] = "曲とパートの一覧",
         ["reason_block"] = "理由", ["actor_name"] = "操作した管理者の名前", ["kind_label"] = "操作の種類", ["done_line"] = "操作日時の行", ["part_title"] = "曲・パート名",
         ["at_label"] = "日時の見出し", ["at_when"] = "日時", ["digest_date"] = "対象日（年月日・曜日）", ["digest_day"] = "対象日（月日）", ["digest_lines"] = "イベントごとの件数",
         ["digest_total"] = "合計", ["notice_title"] = "通知の題名", ["notice_body"] = "通知の本文", ["site_url"] = "ログイン画面のアドレス", ["link"] = "確認のリンク", ["valid_for"] = "リンクの有効期間"
@@ -48,7 +48,7 @@ public static class MailTemplateSamples
 {
     static readonly Dictionary<string, string> Values = new(StringComparer.Ordinal)
     {
-        ["service_name"] = "SEM", ["signature"] = "", ["event_title"] = "秋のセッション", ["event_when_line"] = "開催日時：2026年11月3日（火）19:00（日本時間）\n",
+        ["service_name"] = "SEM", ["event_title"] = "秋のセッション", ["event_when_line"] = "開催日時：2026年11月3日（火）19:00（日本時間）\n",
         ["songs_block"] = "\n登録した曲とパート：\n・見本の曲／ギター\n", ["reason_block"] = "\n解除の理由：\n見本の理由\n", ["actor_name"] = "見本の管理者",
         ["kind_label"] = "代理による演奏登録", ["done_line"] = "操作日時：2026年11月1日（日）12:00（日本時間）\n", ["part_title"] = "見本の曲", ["at_label"] = "開催日時：",
         ["at_when"] = "2026年11月3日（火）19:00（日本時間）", ["digest_date"] = "2026年11月1日（日）", ["digest_day"] = "11月1日",
@@ -237,6 +237,7 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
     static MailTemplateKindView KindView(MailTemplateDefinition def, string? subject, string? body, long? version, long? updatedAt)
     {
         var customized = subject is not null && body is not null;
+        if (customized) { subject = MailTemplateRenderer.StripSignature(subject!); body = MailTemplateRenderer.StripSignature(body!); } // 以前の {{signature}} は、署名が全メール末尾へ必ず付くようになったため表示しない（二重にしない）
         var valid = !customized || MailTemplateRenderer.Validate(def.Id, subject!, body!).Count == 0;
         return new(def, customized, version ?? 0, updatedAt, valid, customized ? subject! : def.DefaultSubject, customized ? body! : def.DefaultBody);
     }
@@ -296,12 +297,12 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
                 var writes = 1;
                 if (cur is null)
                 {
-                    db.MailTemplates.Add(new MailTemplate { KindId = def.Id, SubjectTemplate = input.Subject, BodyTemplate = input.Body, Version = 1, UpdatedAt = now, UpdatedBy = s.UserId });
+                    db.MailTemplates.Add(new MailTemplate { KindId = def.Id, SubjectTemplate = MailTemplateRenderer.StripSignature(input.Subject), BodyTemplate = MailTemplateRenderer.StripSignature(input.Body), Version = 1, UpdatedAt = now, UpdatedBy = s.UserId });
                     writes++;
                 }
                 else
                 {
-                    var expected = input.ExpectedVersion; var next = expected + 1; var subject = input.Subject; var body = input.Body; var user = s.UserId;
+                    var expected = input.ExpectedVersion; var next = expected + 1; var subject = MailTemplateRenderer.StripSignature(input.Subject); var body = MailTemplateRenderer.StripSignature(input.Body); var user = s.UserId;
                     var changed = await db.MailTemplates.Where(x => x.KindId == def.Id && x.Version == expected)
                         .ExecuteUpdateAsync(u => u.SetProperty(x => x.SubjectTemplate, subject).SetProperty(x => x.BodyTemplate, body).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
                     if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplates.AsNoTracking().Where(x => x.KindId == def.Id).Select(x => x.Version).SingleOrDefaultAsync(ct));

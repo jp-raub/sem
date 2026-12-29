@@ -1571,7 +1571,7 @@ window.SemServiceRestoreView=(()=>{
   const ssValid=v=>keys(v,'items,retentionDays,state,truncated')&&['disabled','unavailable','ready'].includes(v.state)&&int(v.retentionDays,1,365)&&typeof v.truncated==='boolean'&&Array.isArray(v.items)&&v.items.length<=200&&v.items.every(i=>keys(i,'at,bytes,id,verified')&&typeof i.id==='string'&&/^[0-9a-f]{32}$/.test(i.id)&&int(i.at,0,4102444800)&&typeof i.verified==='boolean'&&(i.bytes===null||int(i.bytes,0,1<<30)));
   const ssSize=n=>n===null?'—':n<1024?n+' バイト':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
   // 戻す操作：試算（GET preview）→ 確認 → 実行（POST restore）。ssr＝{id,at,phase:'loading'|'preview'|'running'|'done'|'error',data,msg}
-  let ssr=null,rctl=null;
+  const SS_WORD='戻す';let ssr=null,rctl=null;
   const SSR_ERR={404:'この保管は見つかりません（作成から7日を過ぎて消えた可能性があります）。一覧を再読み込みしてください。',409:'今は戻せません。保管の確認が取れない・設定の版が合わない・ほかのバックアップが使用中のいずれかです。しばらくしてからやり直してください。',403:'この操作は全体管理者だけです。',429:'操作が続いたため、少し待ってからやり直してください。'};
   const ssrErr=r=>r.status===401?null:SSR_ERR[r.status]||'戻せませんでした。何も変更していない可能性が高いですが、一覧と設定を確認してください。';
   const ssrDataOk=v=>keys(v,'notRestored,tables,total')&&typeof v.notRestored==='string'&&v.notRestored.length<=300&&int(v.total,0,100000)&&Array.isArray(v.tables)&&v.tables.length<=20&&v.tables.every(t=>keys(t,'changed,table')&&typeof t.table==='string'&&t.table.length<=80&&int(t.changed,0,100000));
@@ -1599,8 +1599,10 @@ window.SemServiceRestoreView=(()=>{
     const ul=el('ul',{id:'ssr-tables'});for(const t of changed)ul.append(el('li',{},t.table+'：'+t.changed+'件'));box.append(ul);
    }
    box.append(el('p',{class:'tiny muted',id:'ssr-not'},d.notRestored),el('p',{class:'tiny muted'},'戻す前の状態も自動で保管します。戻したあとの保存は、開いている編集画面では「ほかの操作で変更」の案内になることがあります。'));
+   const inp=el('input',{type:'text',id:'ssr-word',autocomplete:'off',spellcheck:'false',maxlength:'10','aria-label':'確認のための入力'});inp.value=ssr.typed||'';inp.disabled=ssr.phase==='running'||d.total===0;
+   const lab=el('label',{class:'tiny'},'確認のため、「'+SS_WORD+'」と入力してください：');if(d.total>0)box.append(lab,el('br'),inp,el('br'));
    const run=el('button',{type:'button',class:'primary',id:'ssr-run'},ssr.phase==='running'?'戻しています':'この時点へ戻す'),no=el('button',{type:'button',class:'compact',id:'ssr-cancel'},d.total===0?'閉じる':'やめる');
-   run.disabled=ssr.phase==='running'||d.total===0;no.disabled=ssr.phase==='running';
+   run.disabled=ssr.phase==='running'||d.total===0||inp.value!==SS_WORD;inp.oninput=()=>{ssr.typed=inp.value;run.disabled=ssr.phase==='running'||inp.value!==SS_WORD;};no.disabled=ssr.phase==='running';
    run.onclick=ssrRun;no.onclick=()=>{ssr=null;ssPaint();};box.append(run,' ',no);return box;
   }
   async function ssrOpen(i){
@@ -1615,10 +1617,10 @@ window.SemServiceRestoreView=(()=>{
    ssPaint();
   }
   async function ssrRun(){
-   if(!ssr||ssr.phase!=='preview'||ssr.data.total===0)return;
+   if(!ssr||ssr.phase!=='preview'||ssr.data.total===0||ssr.typed!==SS_WORD)return;
    const cur=ssr,g0=g,sc=rctl=new AbortController();ssr={...cur,phase:'running'};ssPaint();
    try{
-    const r=await call(SS_API+'/restore',{id:cur.id,confirm:true},sc.signal);if(g0!==gen||sc!==rctl)return;
+    const r=await call(SS_API+'/restore',{id:cur.id,confirm:SS_WORD},sc.signal);if(g0!==gen||sc!==rctl)return;
     if(r.status===401){options.unauthorized?.();return;}
     if(r.status===200&&r.json&&r.json.restored===true&&ssrDataOk({notRestored:r.json.notRestored,tables:r.json.tables,total:r.json.total}))ssr={...cur,phase:'done',data:r.json};
     else ssr={...cur,phase:'failed',msg:r.status===200?'結果を確認できませんでした。設定を確認してください。':ssrErr(r)};

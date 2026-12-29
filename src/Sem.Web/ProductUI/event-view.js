@@ -2807,38 +2807,49 @@ window.SemEventView=(()=>{
  const pxStr=(s,max)=>typeof s==='string'&&s.length<=max;
  const pxCand=c=>ckKeys(c,'displayName,participation,userId')&&typeof c.userId==='string'&&c.userId!==''&&c.userId.length<=128&&pxStr(c.displayName,200)&&c.displayName!==''&&typeof c.participation==='string'&&Object.hasOwn(PX_PART,c.participation);
  const pxSearchOk=b=>ckKeys(b,'candidates')&&Array.isArray(b.candidates)&&b.candidates.length<=10&&b.candidates.every(pxCand);
+ const pxListOk=b=>ckKeys(b,'candidates,hasMore')&&typeof b.hasMore==='boolean'&&Array.isArray(b.candidates)&&b.candidates.length<=10&&b.candidates.every(pxCand);
  const pxSlotOk=s=>ckKeys(s,'partName,slotId,songId')&&['partName','slotId','songId'].every(k=>pxStr(s[k],200));
  const pxQuestionOk=q=>ckKeys(q,'id,required,text,type,updatedAt,value')&&pxStr(q.id,128)&&q.id!==''&&pxStr(q.text,200)&&['YesNo','Text'].includes(q.type)&&typeof q.required==='boolean'&&pxStr(q.value,2000)&&pxStr(q.updatedAt,64)&&(q.type!=='YesNo'||['','YES','NO'].includes(q.value));
  const pxSubjectOk=(b,id)=>ckKeys(b,'displayName,maxPicks,ownPhaseSongs,phaseId,questions,selfState,slots,userId')&&b.userId===id&&pxStr(b.displayName,200)&&b.displayName!==''&&typeof b.selfState==='string'&&Object.hasOwn(PX_PART,b.selfState)&&pxStr(b.phaseId,128)&&pxInt(b.ownPhaseSongs,0,100000)&&pxInt(b.maxPicks,0,100000)&&Array.isArray(b.slots)&&b.slots.length<=2000&&b.slots.every(pxSlotOk)&&Array.isArray(b.questions)&&b.questions.length<=50&&b.questions.every(pxQuestionOk);
  // 検索語の送信前検査（サーバーと同じ範囲：trim後2〜50字・制御文字・孤立サロゲートなし）。
  const pxQueryOk=q=>{const n=[...q].length;return n>=2&&n<=50&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(q)&&!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(q);};
- function pxReset(){pxModClose(true);if(px){px.sCtl?.abort();px.rCtl?.abort();px=null;}pm=null;}
+ function pxReset(){pxModClose(true);if(px){clearTimeout(px.deb);px.sCtl?.abort();px.rCtl?.abort();px=null;}pm=null;}
  function pxBusy(){return !!px&&(px.searching||px.reading);}
  function pxHold(){if(!px)return false;if(pxBusy())return true;const a=document.activeElement;return !!a&&(a.id==='pm-query'||a.id.startsWith('pm-ans-'))&&Date.now()-px.touched<EN_IDLE;}
  function pxSnap(){const a=document.activeElement;if(!px||!a)return null;if(a.id==='pm-query'||a.id.startsWith('pm-ans-'))return{sel:'#'+a.id,px:true};return null;}
  function pxMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){pxReset();return;}
-  if(!px||px.key!==key){pxReset();px={key,eventId:v.id,options,hidden:false,editing:false,songs:new Map(),query:'',touched:0,sGen:0,rGen:0,sCtl:null,rCtl:null,searching:false,reading:false,searched:false,candidates:[],searchMsg:'',searchErr:false,selectedId:null,subject:null,subjectMsg:'',subjectErr:false,ans:null,pending:null};}
+  if(!px||px.key!==key){pxReset();px={key,eventId:v.id,options,hidden:false,editing:false,songs:new Map(),query:'',touched:0,sGen:0,rGen:0,sCtl:null,rCtl:null,searching:false,reading:false,searched:false,candidates:[],searchMsg:'',searchErr:false,listed:false,hasMore:false,deb:null,selectedId:null,subject:null,subjectMsg:'',subjectErr:false,ans:null,pending:null};}
   const c=px;c.options=options;c.editing=!!editing;c.v=v;c.songs=new Map(v.timetable.rows.filter(r=>r.kind==='Song').map(r=>[r.songId,r.title]));
   if(c.hidden)return;
   if(snap&&snap.px){const f=options.app.querySelector(snap.sel);if(f){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}
- function pxGone(c){pxModClose(true);c.hidden=true;c.sCtl?.abort();c.rCtl?.abort();c.subject=null;c.ans=null;c.pending=null;c.candidates=[];pmEnd();}
+ function pxGone(c){pxModClose(true);clearTimeout(c.deb);c.hidden=true;c.sCtl?.abort();c.rCtl?.abort();c.subject=null;c.ans=null;c.pending=null;c.candidates=[];pmEnd();}
  function pxUnauth(c){const o=c.options;pxReset();o.unauthorized?.();}
  // POST（CSRF つき）。結果は {status, body}。通信失敗は status 0。
  const pxPost=(c,path,body,signal)=>bkFetch('/api/ui/events/'+encodeURIComponent(c.eventId)+path,body,signal);
- async function pxSearch(){
-  const c=px;if(!c||c.searching||c.editing)return;
-  const q=c.query.trim();
-  if(!pxQueryOk(q)){c.searchMsg=PX_MSG.query;c.searchErr=true;c.searched=false;c.candidates=[];pxPaint();return;}
+ // 入力に合わせた絞り込み（インクリメンタルサーチ）：入力が止まって300ms後に自動で検索する。空のときは利用者の一覧（10件ずつ・表示名順）から選べる。
+ // 一覧 POST /proxy/subjects/list {offset}（空入力用）、検索 POST /proxy/subjects/search {query}（2文字以上）。どちらも読み取りだけ。1文字のときは送らず、2文字以上の案内を出す。
+ const PX_DEBOUNCE=300;
+ function pxTyped(){const c=px;if(!c||c.editing)return;clearTimeout(c.deb);const q=c.query.trim();
+  if(q.length===1){c.sCtl?.abort();c.sGen++;c.searching=false;c.candidates=[];c.searched=false;c.hasMore=false;c.searchMsg='2文字以上入力すると絞り込みます。';c.searchErr=false;pxPaint();return;}
+  c.deb=setTimeout(()=>{if(px===c)pxSearch();},PX_DEBOUNCE);}
+ async function pxSearch(more){
+  const c=px;if(!c||c.editing)return;clearTimeout(c.deb);
+  const q=c.query.trim(),list=q==='';
+  if(!list&&!pxQueryOk(q)){c.searchMsg=PX_MSG.query;c.searchErr=true;c.searched=false;c.candidates=[];c.hasMore=false;pxPaint();return;}
+  const offset=list&&more===true?c.candidates.length:0;
   c.sCtl?.abort();const ctl=c.sCtl=new AbortController(),gen=++c.sGen;c.searching=true;c.searchMsg='検索しています。';c.searchErr=false;pxPaint();
-  const r=await pxPost(c,'/proxy/subjects/search',{query:q},ctl.signal);
+  const r=await pxPost(c,list?'/proxy/subjects/list':'/proxy/subjects/search',list?{offset}:{query:q},ctl.signal);
   if(px!==c||gen!==c.sGen)return;c.searching=false;
   if(r.status===401){pxUnauth(c);return;}
   if(r.status===404){pxGone(c);return;}
-  c.searched=false;c.candidates=[];c.searchErr=true;
-  if(r.status===200&&pxSearchOk(r.body)){c.candidates=r.body.candidates;c.searched=true;c.searchErr=false;c.searchMsg=r.body.candidates.length?r.body.candidates.length+'件見つかりました。対象の参加者を選んでください。':'該当する参加者はいません。有効でメール確認済みの参加者だけが対象です。';}
-  else c.searchMsg=r.status===429?PX_MSG.throttled:r.status===403?PX_MSG.forbidden:r.status===400?PX_MSG.query:r.status===200?PX_MSG.bad+PX_MSG.searchFail:PX_MSG.searchFail;
+  const prev=list&&more===true?c.candidates:[];
+  c.searched=false;c.candidates=[];c.hasMore=false;c.searchErr=true;
+  if(r.status===200&&(list?pxListOk(r.body):pxSearchOk(r.body))){c.candidates=[...prev,...r.body.candidates];c.hasMore=list&&r.body.hasMore;c.searched=true;c.searchErr=false;c.listed=true;
+   c.searchMsg=list?(c.candidates.length?'参加者の一覧です（'+c.candidates.length+'人'+(c.hasMore?'・続きあり':'')+'）。対象の参加者を選んでください。名前やメールアドレスを入力すると絞り込めます。':'選べる参加者がいません。有効でメール確認済みの参加者だけが対象です。')
+    :(r.body.candidates.length?r.body.candidates.length+'件見つかりました。対象の参加者を選んでください。':'該当する参加者はいません。有効でメール確認済みの参加者だけが対象です。');}
+  else{c.candidates=prev;c.searchMsg=r.status===429?PX_MSG.throttled:r.status===403?PX_MSG.forbidden:r.status===400?PX_MSG.query:r.status===200?PX_MSG.bad+PX_MSG.searchFail:PX_MSG.searchFail;if(prev.length)c.searched=true;}
   pxPaint();}
  async function pxSelect(id,force){
   const c=px;if(!c||c.editing)return;
@@ -3113,15 +3124,17 @@ window.SemEventView=(()=>{
   const c=px,bar=document.querySelector('#proxy-bar');if(!pmOn()||!c||c.hidden||!bar){pmCells();return;}
   const el=rqEl,a=document.activeElement,keep=a&&bar.contains(a)&&a.id?a.id:null,pos=keep==='pm-query'||(keep&&a.tagName==='TEXTAREA')?[a.selectionStart,a.selectionEnd]:null;
   const title=el('p',{id:'pm-title'},'代理で操作中'),intro=el('p',{class:'tiny muted',id:'pm-intro'},PM_INTRO);title.style.fontWeight='700';
-  const form=el('form',{id:'pm-search-form',novalidate:'novalidate',autocomplete:'off'}),label=el('label'),cap=el('span',{class:'compact-caption'},'対象の参加者（表示名またはメールアドレス・2文字以上）');
+  const form=el('form',{id:'pm-search-form',novalidate:'novalidate',autocomplete:'off'}),label=el('label'),cap=el('span',{class:'compact-caption'},'対象の参加者（表示名またはメールアドレス。入力すると自動で絞り込みます・空のときは一覧から選べます）');
   const input=el('input',{id:'pm-query',name:'PmQuery',type:'text',maxlength:'50',autocomplete:'off'});input.value=c.query;
-  input.addEventListener('input',()=>{if(px===c){c.query=input.value;c.touched=Date.now();}});
+  input.addEventListener('input',()=>{if(px===c){c.query=input.value;c.touched=Date.now();pxTyped();}});
   for(const t of ['focus','keydown'])input.addEventListener(t,()=>{if(px===c)c.touched=Date.now();});
   label.append(cap,input);
   const go=el('button',{type:'submit',id:'pm-search',class:'primary'},c.searching?'検索しています':'検索');if(c.searching)go.disabled=true;
   form.onsubmit=e=>{e.preventDefault();pxSearch();};form.append(label,go);
+  if(!c.listed&&!c.searching&&!c.editing&&c.query.trim()===''&&!c.listTried){c.listTried=true;queueMicrotask(()=>{if(px===c)pxSearch();});}
   const status=el('p',{id:'pm-search-status',class:c.searchErr?'error':'tiny muted',role:c.searchErr?'alert':'status','aria-live':'polite'},c.searchMsg),list=el('ul',{id:'pm-candidates'});
   for(const x of c.candidates){const li=el('li'),b=el('button',{type:'button','data-pm-user':x.userId,'aria-pressed':String(c.selectedId===x.userId)},x.displayName+'（'+PX_PART[x.participation]+'）');b.onclick=()=>pxSelect(x.userId);li.append(b);list.append(li);}
+  if(c.hasMore&&c.query.trim()===''){const li=el('li'),mb=el('button',{type:'button',id:'pm-more'},'さらに表示');if(c.searching)mb.disabled=true;mb.onclick=()=>pxSearch(true);li.append(mb);list.append(li);}
   const sub=el('div',{id:'pm-subject'});
   if(c.selectedId===null)sub.append(el('p',{class:c.subjectErr?'error':'tiny muted',id:'pm-subject-empty',role:c.subjectErr?'alert':'status'},c.subjectErr?c.subjectMsg:'対象の参加者を選ぶと、現在の登録パートと回答を表示します。'));
   else if(c.reading)sub.append(el('p',{role:'status',id:'pm-subject-status'},c.subjectMsg));

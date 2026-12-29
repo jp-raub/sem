@@ -254,6 +254,11 @@ static class AdminNoticeChecks
         Check(settingsForms.All(o => AdminApprovalLink.Url(o, "deletion/" + rid) is { } u && u.EndsWith("/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal)), "設定の公開オリジンの書式（ポート・末尾のスラッシュ・大文字）によらず、正規化された値からリンクを作れる");
         Check(AdminApprovalLink.Append(def, null, "deletion/" + rid).TextBody.TrimEnd().EndsWith("メニューの「承認待ちボックス」から開けます。", StringComparison.Ordinal) && !AdminApprovalLink.Append(def, "http://sem.example", "deletion/" + rid).TextBody.Contains("http") && AdminApprovalLink.Append(def, "https://sem.example/", null).TextBody.TrimEnd().EndsWith("から開けます。", StringComparison.Ordinal), "オリジンが使えない（無い・https でない・末尾スラッシュ）ときはリンクを作らず、メニューから開く案内の1行だけを添える");
         Check(AdminApprovalLink.Append(def, "https://sem.example", null).TextBody.TrimEnd().EndsWith("一覧を開く（要ログイン）：https://sem.example/#/admin/approvals", StringComparison.Ordinal), "参照が解決できない（処理済みなど）ときは、承認待ちボックスの一覧のリンクを添える");
+        var sigCommon = MailTemplateCommon.From("合成バンド", "運営事務局");
+        var composedSig = AdminNoticeMailComposer.Compose("sig-1", "to@example.invalid", "題", "本文", null, sigCommon);
+        var linkedSig = AdminApprovalLink.Append(composedSig, "https://sem.example", "deletion/" + rid, sigCommon);
+        Check(linkedSig.TextBody.EndsWith("\n運営事務局\n", StringComparison.Ordinal) && linkedSig.TextBody.Split("https://sem.example/#/admin/approvals/deletion/" + rid).Length == 2
+            && linkedSig.TextBody.IndexOf("https://sem.example", StringComparison.Ordinal) < linkedSig.TextBody.IndexOf("運営事務局", StringComparison.Ordinal) && !linkedSig.TextBody.Contains("\n\n\n"), "署名つきでも、承認待ちのリンクは1回だけ入り、署名の直前に置かれて、署名がメールの最後に残る");
         Check(new[] { "deletion/x", "recovery/" + rid, "invitation/" + rid }.All(AdminApprovalLink.IsRef) && new[] { "", "other/x", "deletion/", "deletion/a b", "deletion/../x", "https://evil.example/", "deletion/" + new string('a', 65), "deletion/x\n" }.All(r => !AdminApprovalLink.IsRef(r)), "参照は deletion／recovery／invitation と英数・ハイフンのIdだけ");
         var pushed = System.Text.Encoding.UTF8.GetString(PushMessageContent.ForKind("admin:invitation/" + rid)!);
         Check(pushed.Contains("\"ref\":\"invitation/" + rid + "\"") && !pushed.Contains("http"), "管理者向けのPush本文は、検証済みの ref だけを添える（URLは載せない）");

@@ -500,8 +500,8 @@ async function body({ page, context, reference, base, check, database, errors, r
     check(rs.previews === 1 && rs.restores.length === 0 && /合計4件/.test(pt) && /共通設定：1件/.test(pt) && /演奏パート）：3件/.test(pt) && !/メール文面：/.test(pt) && /SMTP/.test(pt) && /戻す前の状態も自動で保管/.test(pt), '戻す：まず試算（変更のある項目だけ・戻さないもの・戻す前の保管を表示）。まだ何も送らない');
     await page.locator('#ssr-cancel').click();
     check(await page.locator('#ssb-restore *').count() === 0 && rs.restores.length === 0, 'やめるを押すと閉じる（何も送らない）');
-    await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-done');
-    check(rs.restores.length === 1 && JSON.stringify(JSON.parse(rs.restores[0])) === JSON.stringify({ id: 'a'.repeat(32), confirm: true }) && /戻しました（4件）/.test(await page.locator('#ssr-done').textContent()) && /戻す前の状態も保管/.test(await page.locator('#ssr-done').textContent()), '実行：id と確認だけを1回送り、結果を件数で表示する');
+    await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run'); check(await page.locator('#ssr-run').isDisabled(), '入力が無いうちは実行を押せない'); await page.locator('#ssr-word').fill('もどす'); check(await page.locator('#ssr-run').isDisabled(), '違う語では実行を押せない'); await page.locator('#ssr-word').fill('戻す'); check(!(await page.locator('#ssr-run').isDisabled()), '「戻す」と入力すると押せる'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-done');
+    check(rs.restores.length === 1 && JSON.stringify(JSON.parse(rs.restores[0])) === JSON.stringify({ id: 'a'.repeat(32), confirm: '戻す' }) && /戻しました（4件）/.test(await page.locator('#ssr-done').textContent()) && /戻す前の状態も保管/.test(await page.locator('#ssr-done').textContent()), '実行：id と確認だけを1回送り、結果を件数で表示する');
     await openSs({ body: body() });
     rs.preview = { body: pv({ total: 0, tables: [{ table: '共通設定', changed: 0 }] }) };
     await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-same');
@@ -515,7 +515,7 @@ async function body({ page, context, reference, base, check, database, errors, r
     rs.preview = { body: pv({ extra: 1 }) }; await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-error');
     check(await page.locator('#ssr-run').count() === 0, '形の合わない試算は採用しない');
     await page.locator('#ssr-close').click();
-    rs.preview = { body: pv() }; rs.restore = { status: 409, body: {} }; await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-error');
+    rs.preview = { body: pv() }; rs.restore = { status: 409, body: {} }; await page.locator('[data-ssb-restore]').first().click(); await page.waitForSelector('#ssr-run'); await page.locator('#ssr-word').fill('戻す'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-error');
     check(/今は戻せません/.test(await page.locator('#ssr-error').textContent()) && await page.locator('#ssr-done').count() === 0, '実行の失敗を成功に見せない');
     await page.unroute(RS, rsHandler);
    }

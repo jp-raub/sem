@@ -13,6 +13,7 @@ using static Checks;
 static class ProxySubjectChecks
 {
     const string Sentinel = "SENTINEL-PROXY-SUBJECT-7d2e", Secret = "SENTINEL-ANSWER-VALUE-4c1a";
+    static string ListPath(string id) => $"/api/ui/events/{id}/proxy/subjects/list";
     static string SearchPath(string id) => $"/api/ui/events/{id}/proxy/subjects/search";
     static string SubjectPath(string id) => $"/api/ui/events/{id}/proxy/subject";
     static string Code(Resp r) => r.Json().TryGetProperty("code", out var c) ? c.GetString()! : "";
@@ -206,6 +207,31 @@ static class ProxySubjectChecks
         });
         var many = (await m.Post(SearchPath(E1), new { query = "多数検索" })).Json().GetProperty("candidates").EnumerateArray().Select(x => x.GetProperty("displayName").GetString()).ToArray();
         Check(many.Length == 10 && many.SequenceEqual(many.Order(StringComparer.Ordinal)) && many[0] == "多数検索 00", "候補は最大10件・表示名順");
+
+        // 入力が空のときの一覧（POST .../proxy/subjects/list {offset}）：検索と同じ対象を表示名順に10件ずつ。メールは返さない。
+        {
+            var ids = new List<string>(); var names = new List<string>(); var pages = 0; var offset = 0; var firstHasMore = false; var more = true; var leaked = false;
+            while (more && pages < 50)
+            {
+                var lr = await m.Post(ListPath(E1), new { offset });
+                if (lr.Code != 200) break;
+                var lj = lr.Json(); var arr = lj.GetProperty("candidates").EnumerateArray().ToArray();
+                leaked |= lr.Body.Contains("@example.invalid") || lr.Body.Contains("email", StringComparison.OrdinalIgnoreCase);
+                if (pages == 0) firstHasMore = lj.GetProperty("hasMore").GetBoolean();
+                ids.AddRange(arr.Select(x => x.GetProperty("userId").GetString()!)); names.AddRange(arr.Select(x => x.GetProperty("displayName").GetString()!));
+                more = lj.GetProperty("hasMore").GetBoolean(); offset += arr.Length; pages++;
+                if (arr.Length > 10) { leaked = true; break; }
+            }
+            Check(firstHasMore && pages >= 2 && ids.Count == ids.Distinct().Count() && ids.Contains("px-many-00") && ids.Contains("px-many-11"), "一覧：10件ずつの頁で全員を重複なく返し、続きがあれば hasMore");
+            Check(names.SequenceEqual(names.OrderBy(x => x, StringComparer.Ordinal)) && !leaked, "一覧：表示名順・1頁10件以下・メールを返さない");
+            var past = await m.Post(ListPath(E1), new { offset = 100000 });
+            Check(past.Code == 200 && past.Json().GetProperty("candidates").GetArrayLength() == 0 && !past.Json().GetProperty("hasMore").GetBoolean(), "一覧：範囲外のoffsetは空・続きなし");
+            foreach (var (label, body) in new (string, object)[] { ("offsetが負", new { offset = -1 }), ("offsetが小数", new { offset = 1.5 }), ("offsetが文字列", new { offset = "0" }), ("offsetが範囲超過", new { offset = 100001 }) })
+            { var br = await m.Post(ListPath(E1), body); Check(br.Code == 400 && Code(br) == "offset", $"一覧：{label} は400 offset"); }
+            foreach (var (label, body) in new (string, object)[] { ("項目の欠落", new { }), ("余分な項目", new { offset = 0, x = 1 }), ("別名の項目", new { query = "対象" }) })
+            { var br = await m.Post(ListPath(E1), body); Check(br.Code == 400 && Code(br) == "body", $"一覧：{label} は400 body"); }
+            Check((await m.Get(ListPath(E1))).Code is 404 or 405 && (await o.Post(ListPath(E1), new { offset = 0 })).Code == (await o.Post(SearchPath(E1), new { query = "対象" })).Code, "一覧：GETは不可。検索と同じ権限の扱い");
+        }
 
         // 入力検査（400。何も書かない）。
         async Task Bad(string label, string code, object body)
