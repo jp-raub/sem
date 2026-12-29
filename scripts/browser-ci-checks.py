@@ -140,7 +140,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 集中検査は4ジョブのどれかで必ず1回だけ実行する。ジョブ分割で検査を落とさない。
         for key in ('JOIN', 'ACCOUNT_PASSKEY', 'ACCOUNT_EMAIL', 'RECOVERY', 'SETUP', 'ADMIN_USERS', 'PROFILE_SAVE', 'EVENT_ADMIN', 'EVENT_TIMETABLE', 'EVENT_IMPORT', 'EVENT_QUESTIONS', 'EVENT_ENTRY', 'FAULT_RECOVERY', 'PROXY_TIMETABLE', 'EVENT_RELEASE', 'EVENT_ANSWER_COMMENT', 'EVENT_COMMENT_DELETE', 'EVENT_REFRESH', 'RECEPTION_QR', 'RECEPTION_ADMIN', 'RECEPTION_SCAN', 'RECEPTION_MANUAL', 'RECEPTION_CANCEL', 'EVENT_NOTIFICATIONS', 'MANUAL_NOTIFY', 'MY_ACCOUNT', 'BACKUP_SCREEN', 'EVENT_ROLLBACK', 'PROGRESS_PARTICIPANT', 'PROGRESS_ADMIN', 'PROGRESS_RECORD', 'PROGRESS_ESTIMATE', 'PROGRESS_SHORTENING', 'SERVICE_SETTINGS', 'THEME_SETTINGS', 'INVITATION_WRITE', 'PUSH', 'MAIL_SETTINGS', 'MAIL_TEMPLATES', 'ADMIN_NOTIFICATIONS'):
             self.assertEqual(self.job.count("SEM_FOCUSED_%s: '1'" % key), 1, key)
-        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 45)
+        self.assertEqual(self.job.count('run: node scripts/product-authentication-browser.cjs'), 46)
         self.assertIn('run: node scripts/authentication-native-browser.cjs', self.job_main)
         # 各集中stepはstep個別のtimeoutを持つ（ジョブ全体の上限だけに頼らない）。
         for job in self.jobs:
@@ -528,6 +528,17 @@ class BrowserCiChecks(unittest.TestCase):
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_THEME_SETTINGS'), 1)
+        self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
+
+    def test_focused_width_stage_bounded(self):
+        # 画面の横幅の統一（WIDTH）は、全接続回帰の読取制限に触れないよう、acceptance-browser-events の専用stepで1回だけ実行する。
+        self.assertEqual(self.job_events.count('SEM_FOCUSED_WIDTH'), 1)
+        self.assertNotIn('SEM_FOCUSED_WIDTH', self.job_main + self.job_focused + self.job_progress)
+        stage = self.job_events.split("      - name: 画面の横幅の統一", 1)[1].split('      - name: ', 1)[0]
+        self.assertIn("SEM_FOCUSED_WIDTH: '1'", stage)
+        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
+        self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(stage.count('SEM_FOCUSED_'), 1)
 
     def test_focused_invitation_write_stage_bounded(self):
