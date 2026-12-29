@@ -14,7 +14,7 @@ await using var h = await Harness.StartAsync();
 
 Dictionary<string, object?> Body(long expected, string? themeId, string? mode, Action<Dictionary<string, object?>>? change = null)
 {
-    var body = new Dictionary<string, object?> { ["expectedVersion"] = expected, ["themeId"] = themeId, ["mode"] = mode };
+    var body = new Dictionary<string, object?> { ["expectedVersion"] = expected, ["themeId"] = themeId, ["mode"] = mode, ["style"] = null };
     change?.Invoke(body);
     return body;
 }
@@ -60,7 +60,7 @@ var ed0 = (await a.Get(Editor)).Json();
 Check(ed0.GetProperty("version").GetInt64() == 0 && ed0.GetProperty("color").ValueKind == JsonValueKind.Null && ed0.GetProperty("mode").ValueKind == JsonValueKind.Null, "初期は行なし＝版0・色もモードも未選択（継承）");
 var first = await a.Post(Save, Body(0, "rose", "dark"));
 Check(first.Code == 200 && first.Json().GetProperty("version").GetInt64() == 1 && first.Json().GetProperty("themeId").GetString() == "rose" && first.Json().GetProperty("mode").GetString() == "dark", "初回保存は200・版1・保存値を返す");
-Check(first.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["mode", "themeId", "version"]), "保存応答は版・テーマ・モードだけ");
+Check(first.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["mode", "style", "themeId", "version"]), "保存応答は版・テーマ・モード・デザインだけ");
 Check(await Row(alice.Id) is ("rose", 2, 1), "DBへテーマ・モード(2＝dark)・版1");
 var ed1 = (await a.Get(Editor)).Json();
 Check(ed1.GetProperty("version").GetInt64() == 1 && ed1.GetProperty("color").GetString() == "rose" && ed1.GetProperty("mode").GetString() == "dark", "編集用読取は保存後の値と版");
@@ -111,6 +111,23 @@ Check((await a.Post(Save, Body(av, "rose", null, x => x["themeId"] = new[] { "ro
 foreach (var (label, value) in new (string, object?)[] { ("負の版", -1), ("小数の版", 1.5), ("文字列の版", "1"), ("nullの版", null), ("巨大な版", long.MaxValue) })
     Check((await a.Post(Save, Body(av, "rose", "dark", x => x["expectedVersion"] = value))).Code == 400, label + "は400");
 Check(aSnap == await Snapshot(alice.Id), "拒否された入力では何も書かない");
+// 画面デザイン（style）：個人の層の保存と、読取APIの合成（個人→サイト→既定のsoft）。
+{
+    var ed = (await a.Get(Editor)).Json();
+    var v = ed.GetProperty("version").GetInt64();
+    Check(ed.GetProperty("style").ValueKind == JsonValueKind.Null && (await a.Get(Resolved)).Json().GetProperty("style").GetString() == "soft", "デザイン未設定は読取でsoft（既定のA）");
+    foreach (var name in new[] { "clean", "tonal", "sharp", "soft" })
+    {
+        var saved = await a.Post(Save, Body(v, null, null, x => x["style"] = name));
+        Check(saved.Code == 200 && saved.Json().GetProperty("style").GetString() == name && (await a.Get(Resolved)).Json().GetProperty("style").GetString() == name, "style " + name + " は保存でき読取APIへ反映");
+        v++;
+    }
+    foreach (var bad in new object?[] { "round", "", 1, true, "CLEAN" })
+        Check((await a.Post(Save, Body(v, null, null, x => x["style"] = bad))).Code == 400, "範囲外・型違いのstyle " + JsonSerializer.Serialize(bad) + " は400");
+    Check((await a.Send(HttpMethod.Post, Save, JsonSerializer.Serialize(Body(v, null, null, x => x.Remove("style"))))).Code == 400, "欠落したstyleは400");
+    var cleared = await a.Post(Save, Body(v, null, null));
+    Check(cleared.Code == 200 && (await a.Get(Resolved)).Json().GetProperty("style").GetString() == "soft", "styleをnullで保存すると継承（未設定＝soft）へ戻る");
+}
 foreach (var mode in new[] { "system", "light", "dark" })
 {
     var v = await Version(a);

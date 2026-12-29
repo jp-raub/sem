@@ -76,7 +76,7 @@ public static class AppearanceEditEndpoints
             switch (r.Status)
             {
                 case AppearanceEditStatus.Ok:
-                    await c.Response.WriteAsJsonAsync(new { version = r.Saved!.Version, themeId = r.Saved.ThemeId, mode = r.Saved.Mode }, c.RequestAborted);
+                    await c.Response.WriteAsJsonAsync(new { version = r.Saved!.Version, themeId = r.Saved.ThemeId, mode = r.Saved.Mode, style = r.Saved.Style }, c.RequestAborted);
                     break;
                 case AppearanceEditStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, "ログインしてください。"); break;
                 case AppearanceEditStatus.Conflict:

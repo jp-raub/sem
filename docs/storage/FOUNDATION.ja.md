@@ -309,3 +309,11 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - アカウント削除では本人の2表の行を消す（`AccountDeletionService.Erased`）。バックアップの復元では送信待ちを `Cancelled` にする。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB、制約・FK）、`scripts/storage-source-checks.py`。
 - **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [管理者向け通知](../ui/ADMIN-NOTIFICATION-CONNECTION.ja.md)。
+
+## 画面デザインの選択（migration `AddDesignStyle`）
+
+有効migrationは**64件**。**既存の表 `UserThemePreferences`（本人）・`SiteThemePreferences`（サイト既定）へ、列 `Style`（INTEGER・NULL可。CHECK `CK_*_Style` で0〜3）を足すだけ**。0＝A やわらか、1＝B クリーン、2＝C トーナル、3＝D シャープ。NULL＝未設定（個人は継承、サイトは既定のA）。既存行はNULLのまま動作は変わらない。`model-provenance.json` の `postBaselineChanges` に差分を記録し（変更したモデルファイルは `Models/Core/ThemeSelectionPreference.cs`・`Data/ApplicationDbContext.cs`）、適用済みmigrationと既存の由来は変更していない。分類台帳へは `manual` で足した（SQLiteのCHECK追加で2表は作り直しになる）。
+
+- イベントごとの層（`EventThemePreferences`）には持たせない（デザインは個人とサイトの2層）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。既存行の保持・CHECK）、`scripts/storage-source-checks.py`。
+- **実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [画面デザインの選択](../ui/DESIGN-STYLE-CONNECTION.ja.md)。

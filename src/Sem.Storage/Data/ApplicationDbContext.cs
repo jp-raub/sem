@@ -787,6 +787,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserThemePreference>().HasIndex(x => x.ThemeId);
         b.Entity<UserThemePreference>().ToTable("UserThemePreferences", t => {
             t.HasCheckConstraint("CK_UserThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
+            t.HasCheckConstraint("CK_UserThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
             t.HasCheckConstraint("CK_UserThemePreferences_RowVersion", "\"RowVersion\">=0");
         });
         b.Entity<EventThemePreference>().HasKey(x => x.EventId);
@@ -812,6 +813,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<SiteThemePreference>().ToTable("SiteThemePreferences", t => {
             t.HasCheckConstraint("CK_SiteThemePreferences_Id", "\"Id\"=1");
             t.HasCheckConstraint("CK_SiteThemePreferences_Mode", "\"Mode\" IS NULL OR \"Mode\" IN (0,1,2)");
+            t.HasCheckConstraint("CK_SiteThemePreferences_Style", "\"Style\" IS NULL OR \"Style\" IN (0,1,2,3)");
             t.HasCheckConstraint("CK_SiteThemePreferences_RowVersion", "\"RowVersion\">=0");
         });
         // アカウント削除。申請は本人1人につき確認待ち1件まで。利用者の行は履歴の参照先として残す（Restrict）。
