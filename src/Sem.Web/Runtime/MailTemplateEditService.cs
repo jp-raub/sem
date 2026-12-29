@@ -18,6 +18,38 @@ public static class MailTemplateLabels
 
     public static string GroupOf(string id) => AuthKinds.Contains(id) ? AuthGroup : Group;
 
+    /// <summary>通知内容の設定の画面で「管理者向け」に出す種類（管理者へ送るメール）。それ以外は「ユーザー向け」。</summary>
+    public static string AudienceOf(string id) => AdminKinds.Contains(id) ? "admin" : "user";
+
+    static readonly HashSet<string> AdminKinds = [MailTemplateCatalog.AdminNotice, MailTemplateCatalog.DigestDaily, MailTemplateCatalog.DigestDailyGlobal];
+
+    /// <summary>一覧に出す「送信されるタイミング」（画面用の固定の説明）。</summary>
+    public static string Timing(string id) => Timings.GetValueOrDefault(id, "");
+
+    static readonly Dictionary<string, string> Timings = new(StringComparer.Ordinal)
+    {
+        [MailTemplateCatalog.RegistrationAccepted] = "演奏登録（曲・パートの申し込み）が受け付けられたとき",
+        [MailTemplateCatalog.RegistrationReleased] = "演奏登録が解除されたとき（本人・管理者のどちらの操作でも）",
+        [MailTemplateCatalog.ProxyRegister] = "管理者が、本人の代わりに演奏登録を行ったとき",
+        [MailTemplateCatalog.ProxyAnswers] = "管理者が、本人の代わりに設問の回答を更新したとき",
+        [MailTemplateCatalog.DigestDaily] = "毎日、設定した送信時刻に、担当するイベントの演奏登録・解除の件数をまとめて（イベント管理者へ）",
+        [MailTemplateCatalog.DigestDailyGlobal] = "毎日、設定した送信時刻に、すべてのイベントの演奏登録・解除の件数をまとめて（全体管理者へ）",
+        [MailTemplateCatalog.EventOpening] = "イベントの開催が近づいたとき",
+        [MailTemplateCatalog.EventPreparation] = "演奏する曲の準備の時間が近づいたとき",
+        [MailTemplateCatalog.EventStart] = "通知を希望した曲・パートが始まったとき",
+        [MailTemplateCatalog.AdminNotice] = "承認の依頼など、管理者に確認を求める通知が発生したとき",
+        [MailTemplateCatalog.JoinNotice] = "登録済みのメールアドレスで、新しい登録が試みられたとき",
+        [MailTemplateCatalog.PasskeyAdded] = "アカウントにパスキーが追加されたとき",
+        [MailTemplateCatalog.PasskeyDeleted] = "アカウントからパスキーが削除されたとき",
+        [MailTemplateCatalog.EmailChangeUnavailable] = "変更先に指定されたメールアドレスへは変更できないとき",
+        [MailTemplateCatalog.EmailChanged] = "メールアドレスの変更が完了したとき",
+        [MailTemplateCatalog.RecoveryCompleted] = "パスキーの復旧が完了したとき",
+        [MailTemplateCatalog.JoinVerify] = "招待リンクから登録を始め、メールアドレスの確認が必要なとき",
+        [MailTemplateCatalog.PasskeyAddVerify] = "パスキーの追加で、メールアドレスの確認が必要なとき",
+        [MailTemplateCatalog.EmailChangeVerify] = "メールアドレスの変更で、新しいアドレスの確認が必要なとき",
+        [MailTemplateCatalog.RecoveryLink] = "パスキーの復旧が始まり、復旧用のリンクを送るとき"
+    };
+
     static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted];
 
     static readonly Dictionary<string, string> Kinds = new(StringComparer.Ordinal)
