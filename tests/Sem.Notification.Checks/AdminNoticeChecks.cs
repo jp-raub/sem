@@ -21,6 +21,7 @@ static class AdminNoticeChecks
     {
         await AdmissionAsync();
         await SendAsync();
+        await DeletionLinkAsync();
         await EventAdminKindAsync();
         await SendTimeRecheckAsync();
         await ResultsAsync();
@@ -103,7 +104,7 @@ static class AdminNoticeChecks
         await using var e = await Env.StartAsync();
         var req = await e.SeedUser("req"); var a3 = await e.SeedUser("adm3", admin: true);
         await e.AddDevice(a3); await SetPref(e, a3, mail: true, push: true);
-        await Request(e, req);
+        var requestId = await Request(e, req);
         var mail = new FakeMailSender(); var contents = new List<string>();
         var n = await Cycle(e, mail);
         var rows = await Rows(e);
@@ -111,10 +112,28 @@ static class AdminNoticeChecks
         Check(mail.Count == 1 && mail.Calls.Single().To == "adm3@example.invalid" && mail.Calls.Single().Subject.StartsWith("【SEM】", StringComparison.Ordinal), "メールは本人の確認済みアドレスへ、固定の件名");
         var text = mail.Calls.Single().Subject + mail.Calls.Single().Body;
         Check(!text.Contains(ReasonSentinel) && !text.Contains("req@example.invalid"), "メールに依頼の理由・依頼者のメールを含めない");
+        Check(mail.Calls.Single().Body.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/invitation/" + requestId, StringComparison.Ordinal), "実際の送信：メールの末尾に、その招待依頼のモーダルを開くリンクが付く");
         Check(e.Sender.Count == 1 && e.Sender.Calls.Single().Ttl <= 600, "Push は1台へ、TTLは10分以内");
         var again = await Cycle(e, mail);
         Check(again == 0 && mail.Count == 1 && e.Sender.Count == 1, "完了した行は二重に送らない");
         Check(!e.Logs.Text.Contains("adm3@example.invalid") && !e.Logs.Text.Contains("fcm.googleapis.com") && !e.Logs.Text.Contains(ReasonSentinel), "ログに宛先・endpoint・理由を出さない");
+    }
+
+    // ---- 削除・復旧の承認依頼でも、メールの末尾に該当申請のリンクが付く ----
+    static async Task DeletionLinkAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var req = await e.SeedUser("delreq"); var a3 = await e.SeedUser("adm3", admin: true); await e.Sql("INSERT OR REPLACE INTO \"AdminNotificationPreferences\" (\"UserId\",\"Kind\",\"MailEnabled\",\"PushEnabled\",\"Version\",\"ChangedAt\") VALUES ({0},{1},1,0,1,0)", a3.Id, AdminNotificationKinds.AccountDeletionRequest);
+        var rid = Guid.NewGuid().ToString(); var now = e.Clock.Unix;
+        await e.Db(async d =>
+        {
+            d.AccountDeletionRequests.Add(new AccountDeletionRequest { Id = rid, UserId = req.Id, Reason = "合成の理由", Status = "Pending", CreatedAt = now });
+            d.Messages.Add(new Message { Id = "ntf:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(AdminNotificationKinds.AccountDeletionRequest + "|" + rid + "|" + a3.Id)))[..60], UserId = a3.Id, Title = "アカウント削除の申請があります", Body = "本文", Created = now });
+            await d.SaveChangesAsync();
+            await AdminNotificationPlanner.AdmitAsync(d, AdminNotificationKinds.AccountDeletionRequest, rid, [a3.Id], now, CancellationToken.None);
+        });
+        var mail = new FakeMailSender(); await Cycle(e, mail);
+        Check(mail.Count == 1 && mail.Calls.Single().Body.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal), "アカウント削除の承認依頼のメール：末尾にその申請のモーダルを開くリンクが付く");
     }
 
     // ---- 送信直前の再確認 ----
@@ -231,7 +250,10 @@ static class AdminNoticeChecks
         const string rid = "b2222222-2222-2222-2222-222222222222";
         var linked = AdminApprovalLink.Append(def, "https://sem.example", "deletion/" + rid);
         Check(linked.TextBody.StartsWith(def.TextBody.TrimEnd('\n'), StringComparison.Ordinal) && linked.TextBody.TrimEnd().EndsWith("https://sem.example/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal) && linked.MessageId == def.MessageId && linked.Subject == def.Subject, "承認依頼のメール：本文の末尾に、公開オリジン＋固定の道筋＋参照だけのリンクを添える");
-        Check(AdminApprovalLink.Append(def, null, "deletion/" + rid).TextBody == def.TextBody && AdminApprovalLink.Append(def, "http://sem.example", "deletion/" + rid).TextBody == def.TextBody && AdminApprovalLink.Append(def, "https://sem.example", null).TextBody == def.TextBody, "オリジンが無い・https でない・参照が無いときはリンクを作らない");
+        var settingsForms = new[] { "https://sem.example", "https://sem.example:8443", "https://sem.example/", "https://SEM.example:443" }.Select(o => new Sem.Authentication.AuthenticationSettings(o, Path.Combine(Path.GetTempPath(), "k")).PublicOrigin).ToArray();
+        Check(settingsForms.All(o => AdminApprovalLink.Url(o, "deletion/" + rid) is { } u && u.EndsWith("/#/admin/approvals/deletion/" + rid, StringComparison.Ordinal)), "設定の公開オリジンの書式（ポート・末尾のスラッシュ・大文字）によらず、正規化された値からリンクを作れる");
+        Check(AdminApprovalLink.Append(def, null, "deletion/" + rid).TextBody.TrimEnd().EndsWith("メニューの「承認待ちボックス」から開けます。", StringComparison.Ordinal) && !AdminApprovalLink.Append(def, "http://sem.example", "deletion/" + rid).TextBody.Contains("http") && AdminApprovalLink.Append(def, "https://sem.example/", null).TextBody.TrimEnd().EndsWith("から開けます。", StringComparison.Ordinal), "オリジンが使えない（無い・https でない・末尾スラッシュ）ときはリンクを作らず、メニューから開く案内の1行だけを添える");
+        Check(AdminApprovalLink.Append(def, "https://sem.example", null).TextBody.TrimEnd().EndsWith("一覧を開く（要ログイン）：https://sem.example/#/admin/approvals", StringComparison.Ordinal), "参照が解決できない（処理済みなど）ときは、承認待ちボックスの一覧のリンクを添える");
         var sigCommon = MailTemplateCommon.From("合成バンド", "運営事務局");
         var composedSig = AdminNoticeMailComposer.Compose("sig-1", "to@example.invalid", "題", "本文", null, sigCommon);
         var linkedSig = AdminApprovalLink.Append(composedSig, "https://sem.example", "deletion/" + rid, sigCommon);
