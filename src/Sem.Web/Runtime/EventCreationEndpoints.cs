@@ -205,6 +205,7 @@ public static class EventCreationEndpoints
         services.AddSingleton<BackupManualCoordinator>();
         services.AddScoped<BackupListService>();
         services.AddScoped<ServiceSettingsRestoreService>();
+        services.AddScoped<BackupCatalogService>();
         services.AddScoped<ServiceRestoreService>(); // サービス全体の復旧（予約まで。適用は次の起動時）
         services.TryAddSingleton<IServiceRestoreShutdown, HostServiceRestoreShutdown>(); // 予約の後にアプリを止める（検査は別実装を先に登録する）
         services.AddSingleton<MailTemplateReauthLock>(); // リンクつき認証メールの文面の保存の再認証の失敗ロック（メモリ上・有界。T30 ⑤ 段階B-2）
@@ -262,6 +263,7 @@ public static class EventCreationEndpoints
         // 手動バックアップ（PR5）。同じ全体管理者向けの登録に載せる（実認証モードだけ。Program.csは変えない）。
         app.MapSemBackupManual();
         app.MapSemBackupList(); // 保管一覧の読取（GETだけ。画面は別PR）
+        app.MapSemBackupCatalog(); // バックアップ一覧（全保管の統合）と削除（全体管理者だけ）
         app.MapSemServiceSettingsBackups(); // サービス設定の自動バックアップの一覧（全体管理者だけ・GETだけ）
         app.MapSemServiceRestore(); // サービス全体の復旧の予約（全体管理者だけ。適用は次の起動時）
         app.MapSemEventSnapshots(); // イベント単位のスナップショットの一覧・手動取得・ロールバックのプレビュー（T57 PR②。実行は別PR）
