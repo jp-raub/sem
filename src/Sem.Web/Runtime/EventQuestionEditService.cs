@@ -337,8 +337,11 @@ public sealed class EventQuestionEditService(ApplicationDbContext db, TimeProvid
         foreach (var c in created) afterOf[c.Id] = QState(c.Text, c.Required, c.Disabled, c.Public, c.PublicText);
         foreach (var d in input.Deleted) beforeOf[d] = QState(live[d].Text, live[d].Required, live[d].Disabled, live[d].Public, live[d].PublicText);
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null,
-                BeforeState = beforeOf.GetValueOrDefault(actions[i].EntityId), AfterState = afterOf.GetValueOrDefault(actions[i].EntityId), At = at });
+        {
+            var stateBefore = beforeOf.GetValueOrDefault(actions[i].EntityId);
+            var stateAfter = afterOf.GetValueOrDefault(actions[i].EntityId);
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, BeforeState = stateBefore, AfterState = stateAfter, At = at });
+        }
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventQuestionStatus.Failed));
         db.ChangeTracker.Clear();
 

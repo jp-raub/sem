@@ -677,9 +677,13 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         var at = now.ToUnixTimeSeconds();
         var detail = ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count, input.Import?.Keys.Length ?? 0, releasedSlots);
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null,
-                BeforeState = actions[i].Action == SettingsAction ? settingsBefore : actions[i].Action is MovedAction or PartsAction or ImportedAction ? null : beforeOf.GetValueOrDefault(actions[i].EntityId),
-                AfterState = actions[i].Action == SettingsAction ? settingsAfter : actions[i].Action is MovedAction or PartsAction or ImportedAction ? null : afterOf.GetValueOrDefault(actions[i].EntityId), At = at });
+        {
+            var stateless = actions[i].Action is MovedAction or PartsAction or ImportedAction; // 並べ替え・パート変更・取込は状態データなし
+            var isSettings = actions[i].Action == SettingsAction;
+            var stateBefore = isSettings ? settingsBefore : stateless ? null : beforeOf.GetValueOrDefault(actions[i].EntityId);
+            var stateAfter = isSettings ? settingsAfter : stateless ? null : afterOf.GetValueOrDefault(actions[i].EntityId);
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, BeforeState = stateBefore, AfterState = stateAfter, At = at });
+        }
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventTimetableStatus.Failed));
         db.ChangeTracker.Clear();
 
