@@ -191,6 +191,7 @@ public sealed partial class NotificationWorker
             case "account-deletion-request": type = "deletion"; ids = await db.AccountDeletionRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
             case "account-recovery-request": type = "recovery"; ids = await db.AccountRecoveryRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
             case "InvitationRequested": type = "invitation"; ids = await db.InvitationRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
+            case AdminNotificationKinds.SelfRelease: type = "selfRelease"; ids = await db.SelfReleaseRequests.AsNoTracking().Where(q => q.Status == "Pending").Select(q => q.Id).Take(AdminApprovalLink.ScanMax).ToListAsync(ct); break;
             default: return null;
         }
         foreach (var id in ids) if (InboxNotifications.Id(row.Kind, id, row.UserId) == row.MessageId) return AdminApprovalLink.IsRef(type + "/" + id) ? type + "/" + id : null;

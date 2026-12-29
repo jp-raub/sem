@@ -23,19 +23,25 @@ public static class AdminApprovalEndpoints
         {
             try { await AccountDeletionEndpoints.Guard(c, "admin-approvals:", async s =>
             {
-                var d = await deletion.ListAsync(s, c.RequestAborted);
+                var scope = await ScopeAsync(deletion, db, s, c.RequestAborted);
+                if (scope != AccountDeletionStatus.Ok && scope != Managing) { await Fail(c, scope); return; }
+                var global = scope == AccountDeletionStatus.Ok;
+                var me = s.UserId;
+                var d = global ? await deletion.ListAsync(s, c.RequestAborted) : new AccountDeletionResult<AccountDeletionPending[]>(AccountDeletionStatus.Ok, []);
                 if (d.Status != AccountDeletionStatus.Ok) { await Fail(c, d.Status); return; }
-                var r = await recovery.ListAsync(s, c.RequestAborted);
+                var r = global ? await recovery.ListAsync(s, c.RequestAborted) : new AccountDeletionResult<AccountRecoveryPending[]>(AccountDeletionStatus.Ok, []);
                 if (r.Status != AccountDeletionStatus.Ok) { await Fail(c, r.Status); return; }
-                var inv = await (from q in db.InvitationRequests.AsNoTracking()
+                var inv = !global ? [] : await (from q in db.InvitationRequests.AsNoTracking()
                                  join u in db.Users.AsNoTracking() on q.UserId equals u.Id
                                  where q.Status == "Pending"
                                  orderby q.Created, q.Id
                                  select new { q.Id, u.DisplayName, q.Reason, q.Created, q.Count, q.Days }).Take(Max).ToListAsync(c.RequestAborted);
+                // 担当管理者は、自分が担当するイベントの申請だけ（ほかのイベント・全体管理者だけの申請は存在も見せない）。
+
                 var sr = await (from q in db.SelfReleaseRequests.AsNoTracking()
                                 join u in db.Users.AsNoTracking() on q.UserId equals u.Id
                                 join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id
-                                where q.Status == "Pending"
+                                where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me))
                                 orderby q.CreatedAt, q.Id
                                 select new { q.Id, q.EventId, e.Title, q.Target, q.Reason, q.CreatedAt, u.DisplayName }).Take(Max).ToListAsync(c.RequestAborted);
                 var slotIds = sr.Where(x => x.Target != EventEntryService.SelfReleaseTargetSpectator).Select(x => x.Target).ToArray();
@@ -58,23 +64,37 @@ public static class AdminApprovalEndpoints
         {
             try { await AccountDeletionEndpoints.Guard(c, "admin-approvals:", async s =>
             {
-                var auth = await deletion.AuthorizeAdminAsync(s, c.RequestAborted);
-                if (auth != AccountDeletionStatus.Ok) { await Fail(c, auth); return; }
+                var scope = await ScopeAsync(deletion, db, s, c.RequestAborted);
+                if (scope != AccountDeletionStatus.Ok && scope != Managing) { await Fail(c, scope); return; }
+                var global = scope == AccountDeletionStatus.Ok;
+                var me = s.UserId;
                 // 一覧と同じく、種類ごとに100件までで数える（一覧の件数と食い違わせない）。
-                var n = Math.Min(await db.AccountDeletionRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max)
-                    + Math.Min(await db.AccountRecoveryRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max)
-                    + Math.Min(await db.InvitationRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max)
-                    + Math.Min(await (from q in db.SelfReleaseRequests.AsNoTracking() join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id where q.Status == "Pending" select q.Id).CountAsync(c.RequestAborted), Max);
+                var n = (global ? Math.Min(await db.AccountDeletionRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max) : 0)
+                    + (global ? Math.Min(await db.AccountRecoveryRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max) : 0)
+                    + (global ? Math.Min(await db.InvitationRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max) : 0)
+                    + Math.Min(await (from q in db.SelfReleaseRequests.AsNoTracking() join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me)) select q.Id).CountAsync(c.RequestAborted), Max);
                 await c.Response.WriteAsJsonAsync(new { count = n }, c.RequestAborted);
             }, withBody: false, antiforgery: null, settings: null); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
     }
 
+    /// <summary>担当管理者（全体管理者でないが、いずれかのイベントの担当）を表す内部の値。</summary>
+    const AccountDeletionStatus Managing = (AccountDeletionStatus)1000;
+
+    /// <summary>全体管理者なら Ok、いずれかのイベントの担当管理者（有効・メール確認済み・セッションの版が一致）なら Managing、それ以外は Forbidden。</summary>
+    static async Task<AccountDeletionStatus> ScopeAsync(AccountDeletionService deletion, ApplicationDbContext db, AccountPasskeySession s, CancellationToken ct)
+    {
+        var auth = await deletion.AuthorizeAdminAsync(s, ct);
+        if (auth != AccountDeletionStatus.Forbidden) return auth;
+        return await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp && db.EventAdmins.Any(a => a.UserId == u.Id), ct)
+            ? Managing : AccountDeletionStatus.Forbidden;
+    }
+
     static Task Fail(HttpContext c, AccountDeletionStatus status) => status switch
     {
         AccountDeletionStatus.Unauthorized => JsonPostBoundary.WriteError(c, StatusCodes.Status401Unauthorized, "ログインしてください。"),
-        AccountDeletionStatus.Forbidden => JsonPostBoundary.WriteError(c, StatusCodes.Status403Forbidden, "承認待ちを見られるのは全体管理者だけです。"),
+        AccountDeletionStatus.Forbidden => JsonPostBoundary.WriteError(c, StatusCodes.Status403Forbidden, "承認待ちを見られるのは、管理者（全体管理者・担当管理者）だけです。"),
         _ => JsonPostBoundary.WriteError(c, StatusCodes.Status500InternalServerError, "処理できませんでした。時間をおいて再度お試しください。")
     };
 }

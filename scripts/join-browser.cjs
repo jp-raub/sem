@@ -211,7 +211,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await signedIn(c);
    check((await c.page.locator('#signed-in-person').textContent()).includes('合成 太郎'), '登録完了で通常セッション（表示名）');
    const session = await c.page.evaluate(async () => (await (await fetch('/api/auth/session', { cache: 'no-store' })).json()));
-   check(session.displayName === '合成 太郎' && session.isAdmin === false && Object.keys(session).sort().join() === 'displayName,id,isAdmin', '/api/auth/session が新しい利用者を返す（管理者ではない）');
+   check(session.displayName === '合成 太郎' && session.isAdmin === false && Object.keys(session).sort().join() === 'displayName,id,isAdmin,managesEvents', '/api/auth/session が新しい利用者を返す（管理者ではない）');
    const u1 = await stateOf(mainEmail, 'join-ok-main');
    check(u1.enabled === true && u1.emailConfirmed === true && u1.passkeys === 1 && u1.inviteUses === 1, '有効化・メール確認済み・パスキー1件・招待人数を1消費');
    check(await credentials(c) === 1, '仮想認証器に作成された資格情報は1件');

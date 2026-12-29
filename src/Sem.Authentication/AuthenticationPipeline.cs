@@ -312,7 +312,7 @@ public static class AuthenticationPipeline
             if (!await AuthenticationSession.ValidAsync(db, c.User, options.Value, c.RequestAborted)) return Results.Unauthorized();
             var id = AuthenticationSession.SingleClaim(c.User, options.Value.ClaimsIdentity.UserIdClaimType)!;
             return Results.Json(await db.Users.AsNoTracking().Where(u => u.Id == id)
-                .Select(u => new {u.Id, u.DisplayName, u.IsAdmin}).SingleAsync(c.RequestAborted));
+                .Select(u => new {u.Id, u.DisplayName, u.IsAdmin, ManagesEvents = db.EventAdmins.Any(a => a.UserId == u.Id)}).SingleAsync(c.RequestAborted));
         });
         return endpoints;
     }

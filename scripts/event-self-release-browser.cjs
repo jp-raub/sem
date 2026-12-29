@@ -279,7 +279,7 @@ async function body({ page, context, base, check, database }) {
  // ================= 3z. 承認待ちボックス（全体管理者）：本人による取り消しの申請が出て、そこから承認できる =================
  {
   const ID = 'sr-box-request-1', now = Math.floor(Date.now() / 1000);
-  sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled' WHERE Status = 'Pending'").run();
+  sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Status = 'Pending'").run();
   sql.prepare('INSERT INTO SelfReleaseRequests (Id, EventId, UserId, Target, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)').run(ID, E, OTHER, 'spectator', '合成の理由<b>です</b>', 'Pending', now - 30);
   asAdmin();
   const api = await apiGet('/api/ui/administration/approvals'), cnt = await apiGet('/api/ui/administration/approvals/count');
@@ -295,6 +295,26 @@ async function body({ page, context, base, check, database }) {
   await page.waitForSelector('#approval-notice');
   const st = get('SELECT Status, Reason, DecidedBy FROM SelfReleaseRequests WHERE Id = ?', ID);
   check(st.Status === 'Approved' && st.Reason === '' && st.DecidedBy === ME && await page.locator('#approval-list .approval-open[data-id="' + ID + '"]').count() === 0, 'ボックスから承認でき、申請は承認済み（理由は消去）になり一覧から消える');
+  // 担当管理者（全体管理者でない）：自分が担当するイベントの取り消しの申請だけが見える。
+  const ID2 = 'sr-box-request-2';
+  sql.prepare("INSERT INTO SelfReleaseRequests (Id, EventId, UserId, Target, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)").run(ID2, E, OTHER, 'spectator', '二件目の理由', 'Pending', now - 20);
+  sql.prepare("INSERT INTO AccountDeletionRequests (Id, UserId, Reason, Status, CreatedAt) VALUES (?,?,?,?,?)").run('sr-box-del', OTHER, '削除の理由', 'Pending', now - 10);
+  asNormal();
+  sql.prepare('DELETE FROM EventAdmins WHERE UserId = ?').run(ME);
+  sql.prepare('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)').run(E, ME, '2026-12-29T00:00:00.0000000+00:00');
+  const isMgr = sql.prepare('SELECT COUNT(*) AS n FROM EventAdmins WHERE EventId = ? AND UserId = ?').get(E, ME).n === 1;
+  const mApi = await apiGet('/api/ui/administration/approvals'), mCnt = await apiGet('/api/ui/administration/approvals/count');
+  check(isMgr && mApi.items.length === 1 && mApi.items[0].id === ID2 && mApi.items[0].kind === 'selfRelease' && mCnt.count === 1, '担当管理者には、担当イベントの取り消しの申請だけが一覧・件数に出る（アカウント削除など全体管理者だけの申請は出ない）');
+  const sess = await apiGet('/api/auth/session');
+  check(sess.isAdmin === false && sess.managesEvents === true, 'セッションに「担当するイベントがある」ことだけを示す（権限の詳細は出さない）');
+  await page.goto(base + '/#/'); await page.reload(); await page.waitForSelector('#signed-in-person');
+  check(await page.locator('#header-drawer a[href="#/admin/approvals"]').count() === 1, '担当管理者のメニューに承認待ちボックスが出る');
+  // 担当でなくなると、一覧も件数も403（存在を見せない）。
+  sql.prepare('DELETE FROM EventAdmins WHERE UserId = ?').run(ME);
+  const noApi = await page.evaluate(async () => { const a = await fetch('/api/ui/administration/approvals', { credentials: 'same-origin' }), b = await fetch('/api/ui/administration/approvals/count', { credentials: 'same-origin' }); return [a.status, b.status]; });
+  check(noApi.join() === '403,403', '担当イベントが無い通常の利用者は、承認待ちボックスのAPIが403');
+  sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Id = ?").run(ID2);
+  sql.prepare("DELETE FROM AccountDeletionRequests WHERE Id = 'sr-box-del'").run();
   asNormal();
  }
 
