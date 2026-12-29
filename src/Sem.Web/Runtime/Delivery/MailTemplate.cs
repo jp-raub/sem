@@ -14,6 +14,9 @@ public static class MailTemplateRenderer
 
     public sealed record Result(bool Ok, string Subject, string Body, IReadOnlyList<string> Errors);
 
+    /// <summary>署名は差し込み項目ではなく、すべてのメールの末尾へ必ず付く。以前に保存された文面に残る <c>{{signature}}</c> は、二重にならないよう取り除いて扱う（検証・展開・表示・保存のどれでも）。</summary>
+    public static string StripSignature(string template) => template.Replace("{{signature}}", "", StringComparison.Ordinal);
+
     /// <summary>テンプレート（件名・本文）だけを検証する。誤りの原因コードを返す（入力の文字は返さない）。空＝受け付けられる。</summary>
     public static IReadOnlyList<string> Validate(string kindId, string subjectTemplate, string bodyTemplate)
     {
@@ -21,7 +24,7 @@ public static class MailTemplateRenderer
         var def = MailTemplateCatalog.Find(kindId);
         if (def is null) return ["unknown-kind"];
         if (!def.Editable) return ["not-editable"];
-        subjectTemplate ??= ""; bodyTemplate ??= "";
+        subjectTemplate = StripSignature(subjectTemplate ?? ""); bodyTemplate = StripSignature(bodyTemplate ?? "");
         if (subjectTemplate.Length is 0 or > SubjectTemplateMax) errors.Add("subject-length");
         if (subjectTemplate.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) errors.Add("subject-control-char");
         if (bodyTemplate.Length is 0 or > BodyTemplateMax) errors.Add("body-length");
@@ -52,6 +55,7 @@ public static class MailTemplateRenderer
     {
         var errors = Validate(kindId, subjectTemplate, bodyTemplate);
         if (errors.Count > 0) return Fail(errors);
+        subjectTemplate = StripSignature(subjectTemplate); bodyTemplate = StripSignature(bodyTemplate);
         var def = MailTemplateCatalog.Find(kindId)!;
         var clean = new Dictionary<string, string>(StringComparer.Ordinal);
         var bad = new List<string>();
@@ -68,6 +72,7 @@ public static class MailTemplateRenderer
         var body = Expand(bodyTemplate.Replace("\r\n", "\n").Replace('\r', '\n'), clean);
         if (body.Length > 0 && !body.EndsWith('\n')) body += "\n";
         body += Expand(def.FixedTrailer, clean); // 安全の一文（編集不可）。有効期間などシステムが入れる値だけを差し込める
+        if (values.TryGetValue("signature", out var signature)) body += def.Html ? System.Net.WebUtility.HtmlEncode(CleanBlock(signature)) : CleanBlock(signature); // 署名（全体の共通項目）。すべてのメールの最後へ必ず付く（空なら何も付かない）
         var after = new List<string>();
         if (subject.Length is 0 or > SubjectMax || subject.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) after.Add("subject-result-invalid");
         if (body.Length > BodyMax) after.Add("body-result-too-long");
@@ -133,7 +138,7 @@ public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html,
 public static class MailTemplateCatalog
 {
     public const string RegistrationAccepted = "registration.accepted", RegistrationReleased = "registration.released", ProxyRegister = "proxy.register", ProxyAnswers = "proxy.answers",
-        DigestDaily = "digest.daily", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start", AdminNotice = "admin.notice";
+        DigestDaily = "digest.daily", DigestDailyGlobal = "digest.daily.global", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start", AdminNotice = "admin.notice";
 
     /// <summary>認証まわりの通知（リンクなしの本人宛の知らせ）6種。リンクつき4種（join.verify・passkey.add.verify・email.change.verify・recovery.link）は再認証つきの次段で追加する。</summary>
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
@@ -159,12 +164,12 @@ public static class MailTemplateCatalog
     static MailTemplateItem Block() => new(false, false, true);
     static MailTemplateItem LinkItem() => new(false, true, false, MaxUses: 2); // 本文に1〜2回必須・件名には入れられない
 
-    static Dictionary<string, MailTemplateItem> Common() => new(StringComparer.Ordinal) { ["service_name"] = Line(subjectOk: true), ["signature"] = Block() };
+    static Dictionary<string, MailTemplateItem> Common() => new(StringComparer.Ordinal) { ["service_name"] = Line(subjectOk: true) }; // 署名は差し込み項目ではない。すべてのメールの末尾へ必ず付く（レンダラーが付加する）
 
     static MailTemplateDefinition Def(string id, Dictionary<string, MailTemplateItem> extra, string subject, string body, string trailer)
     {
         foreach (var (k, v) in Common()) extra.TryAdd(k, v);
-        return new MailTemplateDefinition(id, true, false, extra, subject, body + "{{signature}}", trailer); // 署名は既定では空（出力は現行と同じ）。あれば本文の末尾（安全の一文の直前）に入る
+        return new MailTemplateDefinition(id, true, false, extra, subject, body, trailer); // 署名はレンダラーが末尾へ付ける。既定では空（出力は現行と同じ）
     }
 
     // リンクつきの認証メール。有効期間の文はシステムが入れる値（{{valid_for}}）で、安全の一文と同じ固定部品に入れる（テンプレートの記述では消せず、実際の期限と食い違わない）。
@@ -196,6 +201,10 @@ public static class MailTemplateCatalog
         Def(DigestDaily, Items(("digest_date", Line(required: true)), ("digest_day", Line(subjectOk: true)), ("digest_lines", new MailTemplateItem(false, true, true)), ("digest_total", Line())),
             "【{{service_name}}】日次ダイジェスト：{{digest_day}}の演奏登録・解除",
             Intro + "{{digest_date}}（日本時間）に確定した演奏登録・解除の件数です。成功した操作だけを数えています。\n\n{{digest_lines}}\n合計：{{digest_total}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\n", Safety),
+        // 全体管理者向け（すべてのイベントの件数）。イベント管理者向け（DigestDaily）とは文面を別に持つ。
+        Def(DigestDailyGlobal, Items(("digest_date", Line(required: true)), ("digest_day", Line(subjectOk: true)), ("digest_lines", new MailTemplateItem(false, true, true)), ("digest_total", Line())),
+            "【{{service_name}}】日次ダイジェスト（全体）：{{digest_day}}の演奏登録・解除",
+            Intro + "{{digest_date}}（日本時間）に、サービス全体（すべてのイベント）で確定した演奏登録・解除の件数です。成功した操作だけを数えています。\n\n{{digest_lines}}\n合計：{{digest_total}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\n", Safety),
         Def(EventOpening, Items(("event_title", EventTitle), ("at_label", Line()), ("at_when", Line(required: true))),
             "【{{service_name}}】まもなく開催です：{{event_title}}",
             Intro + "次のイベントの開催が近づいています。\n\nイベント：{{event_title}}\n{{at_label}}{{at_when}}\n\n詳しくは {{service_name}} のイベントページで確認できます。\nこの通知のメールは、{{service_name}} の通知設定でいつでもオフにできます。\n", Safety),
@@ -304,12 +313,12 @@ public static class MailTemplateValues
     public static (string KindId, Dictionary<string, string> Values) ForAdminNotice(string title, string body) =>
         (MailTemplateCatalog.AdminNotice, new(StringComparer.Ordinal) { ["service_name"] = Default, ["notice_title"] = title, ["notice_body"] = body });
 
-    public static (string KindId, Dictionary<string, string> Values) ForDigest(string day, IReadOnlyList<(string Title, int Registered, int Released)> lines)
+    public static (string KindId, Dictionary<string, string> Values) ForDigest(string day, IReadOnlyList<(string Title, int Registered, int Released)> lines, bool global = false)
     {
         var date = DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         var sb = new StringBuilder();
         foreach (var l in lines) sb.Append("■ ").Append(l.Title).Append("\n  登録 ").Append(l.Registered).Append("件・解除 ").Append(l.Released).Append("件\n");
-        return (MailTemplateCatalog.DigestDaily, new(StringComparer.Ordinal)
+        return (global ? MailTemplateCatalog.DigestDailyGlobal : MailTemplateCatalog.DigestDaily, new(StringComparer.Ordinal)
         {
             ["service_name"] = Default,
             ["digest_date"] = date.ToString("yyyy年M月d日", CultureInfo.InvariantCulture) + "（" + "日月火水木金土"[(int)date.DayOfWeek] + "）",
