@@ -23,7 +23,7 @@
 
   ```
   { "questions": [ { "text", "type": "YesNo"|"Text", "disabled": bool,
-                     "answers": [ { "displayName": string|null, "value": string, "at": string|null } ],
+                     "answers": [ { "displayName": string|null, "userId": string, "value": string, "at": string|null } ],
                      "truncated": bool } ],
     "truncated": bool }
   ```
@@ -70,3 +70,8 @@
 
 - **未実施**：実DB・実volume・公開環境での確認、実機（狭幅・キーボード・読み上げ）、人の受入、CI上のブラウザー検査（このPRの作成時点）。ローカル・CI・公開応答・実機の成功を混ぜて報告しない。
 - **未接続**：回答の編集・削除・エクスポート、回答者のプロフィールへのリンク、一覧の検索・並べ替え・ページ送り、監査ログでの閲覧者の絞込み。全UIの完成を意味しない。
+
+
+## 追記（2026-12-30）参加者表からの利用
+
+参加者情報の表で、管理者が表示名を押したときに本人の回答を引くため、`answers[]` に `userId`（回答者の利用者ID。管理者にだけ返る）を足した。メール・認証情報は引き続き返さない。画面側の検証（`ansValid`）のキー集合も `at,displayName,userId,value` に変えた。

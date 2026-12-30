@@ -124,7 +124,7 @@ static class AnswerListChecks
         var qs = j.GetProperty("questions").EnumerateArray().ToArray();
         Check(qs.Select(q => q.GetProperty("text").GetString()).SequenceEqual(["出席しますか", "ひとこと", "停止中の設問", "回答が無い設問", "形式外・空白"]), "設問は表示順・削除済みは含めず・使用停止中と回答の無い設問は含む");
         Check(qs.All(q => Joined(Keys(q)) == "answers,disabled,text,truncated,type" && !q.GetProperty("truncated").GetBoolean()), "設問のキー集合は固定（answers, disabled, text, truncated, type）");
-        Check(qs.SelectMany(q => q.GetProperty("answers").EnumerateArray()).All(x => Joined(Keys(x)) == "at,displayName,value"), "回答のキー集合は固定（at, displayName, value）");
+        Check(qs.SelectMany(q => q.GetProperty("answers").EnumerateArray()).All(x => Joined(Keys(x)) == "at,displayName,userId,value"), "回答のキー集合は固定（at, displayName, userId, value。userIdは管理者の参加者表が本人の回答を引くため）");
         Check(qs[2].GetProperty("disabled").GetBoolean() && !qs[0].GetProperty("disabled").GetBoolean() && qs[0].GetProperty("type").GetString() == "YesNo" && qs[1].GetProperty("type").GetString() == "Text", "使用停止と形式を示す");
         var q1 = qs[0].GetProperty("answers").EnumerateArray().ToArray();
         Check(q1.Length == 3 && q1[0].GetProperty("displayName").GetString() == "回答者いち" && q1[0].GetProperty("value").GetString() == "YES" && q1[1].GetProperty("displayName").GetString() == "回答者に" && q1[1].GetProperty("value").GetString() == "NO", "選択式は現在の表示名と選択肢の文言（YES/NO・前後の空白は除く）・回答の新しい順");
@@ -143,9 +143,9 @@ static class AnswerListChecks
 
         // ---- メール・内部ID・認証情報を返さない ---------------------------------------------------------------
         var secrets = new List<string> { "@example.invalid", "event-admin-", "PasswordHash", "SecurityStamp", "ConcurrencyStamp", "NormalizedEmail" };
-        foreach (var u in new[] { admin, manager, other, general, a1, a2, a3, gone }) secrets.Add(u.Id);
+        foreach (var u in new[] { admin, manager, other, general }) secrets.Add(u.Id); // 回答者のID（a1〜gone）は、管理者の参加者表が本人の回答を引くため返す。回答者以外のIDは返さない
         await h.Db(async d => { foreach (var u in await d.Users.AsNoTracking().ToListAsync()) { secrets.Add(u.SecurityStamp!); if (u.PasswordHash is not null) secrets.Add(u.PasswordHash); } });
-        foreach (var body in new[] { r.Body, ra.Body }) foreach (var s in secrets) Check(!body.Contains(s), "応答にメール・内部ID・認証情報を含めない");
+        foreach (var body in new[] { r.Body, ra.Body }) foreach (var s in secrets) Check(!body.Contains(s), "応答にメール・回答者以外の内部ID・認証情報を含めない");
         var auditDump = await h.Db(async d => JsonSerializer.Serialize((await d.Audits.AsNoTracking().ToListAsync()).Select(x => new object?[] { x.Id, x.ActorId, x.Action, x.EntityId, x.At, x.Detail })));
         foreach (var s in new[] { "@example.invalid", "回答者いち", "回答者に", "回答者さん", "退会者の名前", "出席しますか", "ひとこと", "onerror", "一行目", "あああ", Sentinel }) Check(!auditDump.Contains(s), "Audits（全列）へ名前・設問・回答・メールを書かない");
         Check(h.Logs.Text.Length >= 0 && new[] { "回答者いち", "onerror", "一行目", Sentinel, "@example.invalid" }.All(s => !h.Logs.Text.Contains(s)), "ログへ名前・回答・メールを出さない");

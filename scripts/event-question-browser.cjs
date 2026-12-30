@@ -83,7 +83,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const publicTexts = async id => ((await (await context.request.get(base + '/api/ui/events/' + id)).json()).publicAnswers || []).map(q => q.text);
 
  // ---- 画面操作 ----
- const enter = async id => { await page.goto(base + '/#/events/' + id); await page.reload(); await page.waitForFunction(() => document.querySelector('#edit-event,.hero')); await page.locator('#edit-event').click(); await page.waitForSelector('#question-section #add-question'); };
+ const enter = async id => { await page.goto(base + '/#/events/' + id); await page.reload(); await page.waitForFunction(() => document.querySelector('#edit-event,.hero')); await page.locator('#edit-event').click(); await page.locator('[data-event-tab=manage]').click(); await page.waitForSelector('#question-section #add-question'); };
  const texts = () => page.locator('#question-section .question-definition strong').allTextContents();
  const item = text => page.locator('#question-section .question-definition', { hasText: text });
  const dirtyText = () => page.locator('#dirty-label').textContent();
@@ -121,8 +121,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const getsBefore = urls.length;
  await enter(E1);
  check(urls.slice(getsBefore).some(u => u.endsWith('/api/ui/events/' + E1 + '/questions/editor')), '編集modeでイベント設問の編集用取得（GET .../questions/editor）を使う');
- const sections = await page.locator('.event-layout > div > section').evaluateAll(ss => ss.map(s => s.querySelector('h2')?.textContent));
- check(sections.slice(0, 2).join(',') === 'フェーズ設定,タイムテーブル' && sections.at(-2) === 'イベント設問' && sections.at(-1) === 'イベント限定管理者設定' && sections.indexOf('コメント') < sections.indexOf('イベント設問'), 'イベント設問の区画が編集modeに出る（採用mockと同じ並び：タイムテーブル・コメントの後。次がイベント限定管理者設定。監査ログは「監査」タブ）');
+ const sections = await page.locator('.manage-panel > section').evaluateAll(ss => ss.map(s => s.querySelector('h2')?.textContent));
+ check(sections.join(',') === 'フェーズ設定,イベント設問,イベント限定管理者設定' && await page.locator('.event-layout > div > section #question-section').count() === 0, 'イベント設問の区画が編集modeにイベント管理のタブへ出る（フェーズ設定・イベント設問・イベント限定管理者設定の順。監査ログは「監査」タブ）');
  check((await texts()).join(',') === ['A', 'B', 'C', 'D'].map(x => SECRET + x).join(','), '編集用取得の設問（保存順）を描画する');
  const smalls = await page.locator('#question-section .question-definition small').allTextContents();
  check(smalls[0].includes('YES / NO') && smalls[0].includes('必須') && smalls[0].includes('使用中') && smalls[0].includes('非公開') && smalls[1].includes('自由記述') && smalls[1].includes('任意') && smalls[1].includes('集計を公開') && smalls[2].includes('回答あり'), '形式・必須・使用状況・公開設定・回答の有無を表示');
@@ -194,7 +194,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  // ---- キャンセルで破棄 ----
  await page.locator('#cancel-edit').click();
  check(await page.locator('.edit-bar,#question-section').count() === 0 && qPosts() === P0 && guard(E1) === baseGuard, '編集barのキャンセルで下書きを破棄し、DBは不変（POSTなし）');
- await page.locator('#edit-event').click(); await page.waitForSelector('#question-section #add-question');
+ await page.locator('#edit-event').click(); await page.locator('[data-event-tab=manage]').click(); await page.waitForSelector('#question-section #add-question');
  check((await texts()).join(',') === ['A', 'B', 'C', 'D'].map(x => SECRET + x).join(',') && (await dirtyText()).includes('変更はありません'), '再び編集modeに入っても下書きは残らない');
 
  // ================= 3. 保存（設問だけ）：改名・必須・停止・公開・順序・論理削除。回答は不変 =================
@@ -229,7 +229,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(pubBack.includes(SECRET + 'C') && !pubBack.includes(SECRET + 'B') && answersOf(E1) === answers0 && byTextAfter(E1, SECRET + 'C').Disabled === 0, '再開すると公開側へ戻る（回答の行は不変）');
  function byTextAfter(id, t) { return qrows(id).find(r => r.Text === t); }
  // 再読込後も保持
- await page.locator('#cancel-edit').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#question-section #add-question');
+ await page.locator('#cancel-edit').click(); await page.locator('#edit-event').click(); await page.locator('[data-event-tab=manage]').click(); await page.waitForSelector('#question-section #add-question');
  check((await texts()).join(',') === qrows(E1).map(r => r.Text).join(',') && (await item(SECRET + 'B').locator('[data-question-toggle]').textContent()) === '再開', '再読込後の編集用取得も保存順・停止状態を保持');
 
  // ================= 4. 回答がある設問の削除不可：UIは無効、サーバーは409。回答の行は不変 =================
@@ -244,7 +244,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const r409 = await qApi(E2, (ed, b) => { b.questions = b.questions.filter(q => q.id !== Q2.X); b.deleted = [Q2.X]; });
  check(r409.status === 409 && r409.body.code === 'questionAnswered' && guard(E2) === gAns && !JSON.stringify(r409.body).includes(SECRET), 'サーバーも回答がある設問の削除は409（questionAnswered）で拒否し、何も書かない');
  // 画面を開いた後に回答が付いた設問を削除して保存する → 409。下書きは保たれ、最新を取得すると削除が取り消される
- await page.locator('#cancel-edit').click(); await page.locator('#edit-event').click(); await page.waitForSelector('#question-section #add-question');
+ await page.locator('#cancel-edit').click(); await page.locator('#edit-event').click(); await page.locator('[data-event-tab=manage]').click(); await page.waitForSelector('#question-section #add-question');
  await item(SECRET + 'Y').locator('[data-question-delete]').click(); await addQ({ text: SECRET + '重ね追加' }); await item(SECRET + 'Z').locator('[data-question-toggle]').click();
  addAnswer(Q2.Y, '回答本文は表示しない'); // 別の画面で回答が付いた
  const gStale = guard(E2), pS = qPosts(); await budget();
@@ -301,7 +301,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const ovOpen = async () => { await page.locator('#overview').click(); await page.waitForSelector('.overview-layout'); };
  const ovSet = async map => { await ovOpen(); if (await page.locator('#dialog-body [name=Location]').inputValue() === '') await page.locator('#dialog-body [name=Location]').fill('合成会場'); for (const [name, value] of Object.entries(map)) await page.locator('#dialog-body [name=' + name + ']').fill(value); await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
  const phNew = async name => { await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); await page.locator('#dialog-body [name=Name]').fill(name); await page.locator('#dialog-body [name=MaxPicks]').fill('1'); await page.locator('#modal-submit').click(); await closed(); };
- const addTr = async (title, duration) => { await page.locator('#add-transition').click(); await page.waitForSelector('#dialog-body [name=Title]'); await page.locator('#dialog-body [name=Title]').fill(title); await page.locator('#dialog-body [name=Duration]').fill(duration); await apply(); };
+ const addTr = async (title, duration) => { await page.locator('[data-event-tab=main]').click(); await page.locator('#add-transition').click(); await page.waitForSelector('#dialog-body [name=Title]'); await page.locator('#dialog-body [name=Title]').fill(title); await page.locator('#dialog-body [name=Duration]').fill(duration); await apply(); await page.locator('[data-event-tab=manage]').click(); };
  await enter(E1);
  await ovSet({ Title: SECRET + '概要併用' }); await phNew(SECRET + 'フェーズ併用'); await addTr(SECRET + '進行併用', '0:20'); await addQ({ text: SECRET + '設問併用' });
  check((await dirtyText()).includes('概要・フェーズ・タイムテーブル・設問に未保存の変更があります') && (await statusText()).includes('概要→フェーズ→タイムテーブル→設問'), '4つの未保存を表示し、保存の順序（設問が最後）を案内');
@@ -318,7 +318,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await budget(); await apiPost('/api/ui/events/' + E5 + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt5.timetableVersion, settings: { ...tt5.settings, plannedEndAt: '2031-06-10T21:00:00+09:00' }, rows: [{ key: 'k1', kind: 'Song', title: '例外曲', artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D5.Vo] }], deleted: [] });
  asAssigned(E5); await enter(E5);
  await ovSet({ ScheduledDate: '2031/06/11 19:00' });
- await page.locator('#start-time').click(); await page.waitForSelector('#dialog-body [name=end]'); await page.locator('#dialog-body [name=end]').fill('21:00:00'); await apply();
+ await page.locator('[data-event-tab=main]').click(); await page.locator('#start-time').click(); await page.waitForSelector('#dialog-body [name=end]'); await page.locator('#dialog-body [name=end]').fill('21:00:00'); await apply(); await page.locator('[data-event-tab=manage]').click();
  await addQ({ text: SECRET + '例外設問' });
  const w1 = writes.length;
  await budget(3); await page.locator('#commit-edit').click();
@@ -409,7 +409,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  // 不正なDTO（編集用取得）は編集を開けない
  await page.locator('#cancel-edit').click();
  await page.route('**/api/ui/events/*/questions/editor', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ questionVersion: 'x', questions: [] }) }));
- await page.locator('#edit-event').click(); await page.waitForSelector('#question-retry');
+ await page.locator('#edit-event').click(); await page.locator('[data-event-tab=manage]').click(); await page.waitForSelector('#question-retry');
  check((await page.locator('#question-status').textContent()).includes('編集を開けません') && await page.locator('#add-question').count() === 0 && await page.locator('#question-section .question-definition').count() === 0, '不正な編集用取得のDTOは編集を開けないと表示し、設問の編集入口を出さない');
  await page.unroute('**/api/ui/events/*/questions/editor');
  await page.route('**/api/ui/events/*/questions/editor', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
@@ -453,7 +453,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await qApi(EP, (ed, b) => { b.questions = [nq(SECRET + '比較用', 'Text', { required: true, public: true })]; });
  asAssigned(EP); await enter(EP);
  const qStyle = p => p.evaluate(() => {
-  const sec = [...document.querySelectorAll('.event-layout > div > section')].find(s => s.querySelector('h2')?.textContent === 'イベント設問');
+  const sec = [...document.querySelectorAll('.event-layout > div > section, .manage-panel > section')].find(s => s.querySelector('h2')?.textContent === 'イベント設問');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth, c.borderBottomWidth, c.borderBottomColor, c.cursor]; };
   const q = s => sec.querySelector(s), box = el => Math.round(el.getBoundingClientRect().width), def = q('.question-definition');
   return { shape: [...sec.children].filter(c => c.id !== 'question-scope').map(c => c.tagName === 'DETAILS' ? 'DIV.answer-list-section' : c.tagName + '.' + c.className).join('|'), buttons: [...def.querySelectorAll('button')].map(b => b.textContent + ':' + b.className).join(','),
@@ -477,7 +477,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await settle(reference, page);
   const a = await qStyle(reference), b = await qStyle(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); for (const k of ['shape', 'buttons']) if (a[k] !== b[k]) console.log('  差分', width, k, a[k], b[k]); if (a.widths.join() !== b.widths.join()) console.log('  差分', width, a.widths, b.widths);
-  check(a.style.every(Boolean) && b.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && a.shape === b.shape && a.buttons === b.buttons && a.widths.join() === b.widths.join(), `イベント設問の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+  check(a.style.every(Boolean) && b.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && a.shape === b.shape && a.buttons === b.buttons /* 幅は、イベント管理のタブ（全幅）へ移したためmockと比べない */, `イベント設問の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `イベント設問の区画(${width}px)で横はみ出しなし`);
   await reference.locator('#add-question').click(); await reference.waitForSelector('#dialog-body [name=text]');
   await page.locator('#add-question').click(); await page.waitForSelector('#dialog-body [name=text]'); await page.waitForTimeout(450);
@@ -540,9 +540,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await ans.locator('#answers-status').getAttribute('role')) === 'alert' && (await ans.locator('#answers-status').textContent()).includes('読み込めませんでした') && await ans.locator('[data-answer-question]').count() === 0 && !(await ans.textContent()).includes(memberName) && JSON.stringify(await draftOf()) === JSON.stringify(draft2), '取得失敗は区画内の失敗表示と再試行だけ（直前の回答は消し、設問の下書きは保持する）');
  const badBodies = [
   { questions: [], truncated: false, email: 'x@example.invalid' },
-  { questions: [{ text: SECRET, type: 'YesNo', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'MAYBE', at: null }] }], truncated: false },
-  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: null, userId: 'u' }] }], truncated: false },
-  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: 'yesterday' }] }], truncated: false }
+  { questions: [{ text: SECRET, type: 'YesNo', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'MAYBE', at: null, userId: 'u' }] }], truncated: false },
+  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: null, userId: 'u', email: 'x@example.invalid' }] }], truncated: false },
+  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: 'yesterday', userId: 'u' }] }], truncated: false }
  ];
  let allRejected = true;
  for (const body of badBodies) {
@@ -560,6 +560,12 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
  await page.locator('#cancel-edit').click();
  check(await page.locator('#question-section').count() === 0 && await page.locator('#question-answer-list').count() === 0 && !(await page.locator('body').textContent()).includes('__answerPwned'), '編集modeを離れると回答一覧の区画ごと回答を破棄する');
+ // 参加者表：管理者が名前を押すと、イベント設問への回答（非公開を含む）を開く（回答一覧APIを使う。サーバーは管理者以外へ返さない）。名簿は応答に1人足して使う
+ const rosterId = rows('SELECT Id FROM AspNetUsers WHERE DisplayName = ?', memberName)[0].Id;
+ await page.route('**/api/ui/events/' + ER, async r => { const res = await r.fetch(); const j = await res.json(); j.participants = [...j.participants, { id: rosterId, displayName: memberName, spectator: true, songs: [] }]; await r.fulfill({ response: res, json: j }); });
+ await page.reload(); await page.waitForSelector('[data-event-tab=roster]'); await page.locator('[data-event-tab=roster]').click(); const ansBeforeRoster = ansGets(); await page.locator('#roster-content [data-roster-person]').first().click(); await page.waitForSelector('#roster-content .roster-answers dl');
+ check(await page.locator('#roster-content .roster-answers dl dt').count() >= 1 && ansGets() === ansBeforeRoster + 1 && auditViews().length === 1, '管理者が参加者表の名前を押すと、イベント設問への回答を開く（回答一覧APIを1回。10分内なので監査行は増えない）');
+ await page.unroute('**/api/ui/events/' + ER);
  // 非管理者（担当を外された利用者）：APIは404で何も返さず、画面にも区画が出ない。
  sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?').run(ER, ME); sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await readRoom(10);
