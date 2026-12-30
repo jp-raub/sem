@@ -15,7 +15,7 @@ public class Message { public string Id { get; set; } = Guid.NewGuid().ToString(
 
 public class Delivery { public string Id { get; set; } = Guid.NewGuid().ToString(); public string UserId { get; set; } = ""; public string Kind { get; set; } = "Email"; public string Subject { get; set; } = ""; public string ProtectedBody { get; set; } = ""; public long Due { get; set; } public int Attempts { get; set; } public long? SentAt { get; set; } public string? Error { get; set; } }
 
-public class PushDevice { public string? SecurityStamp {get;set;} public string? SessionHash {get;set;}  public string Id { get; set; } = Guid.NewGuid().ToString(); public string UserId { get; set; } = ""; public string Endpoint { get; set; } = ""; public string P256dh { get; set; } = ""; public string Auth { get; set; } = ""; }
+public class PushDevice { public string? AccountDeviceId {get;set;} /* アクセスのあった端末（AccountDevices.Id）。端末の一覧にプッシュの状況を出すための紐付け。無ければ未紐付け */ public string? SecurityStamp {get;set;} public string? SessionHash {get;set;}  public string Id { get; set; } = Guid.NewGuid().ToString(); public string UserId { get; set; } = ""; public string Endpoint { get; set; } = ""; public string P256dh { get; set; } = ""; public string Auth { get; set; } = ""; }
 
 public class TestEvent { public string Id { get; set; } = Guid.NewGuid().ToString(); public string Title { get; set; } = ""; public string ManagerId { get; set; } = ""; public long Starts { get; set; } public long? Opens { get; set; } public int Capacity { get; set; } = 20; public string Phase { get; set; } = "Hidden"; }
 
