@@ -179,7 +179,7 @@ static class ChangeNoticeChecks
         await e.NewWorker().RunOnceAsync(CancellationToken.None);
         var sent = e.Sender.Calls.Select(c => c.Endpoint).ToList();
         Check(sent.Count == 3 && sent.Count(x => x.EndsWith("synthetic-rg-a")) == 1 && sent.Count(x => x.EndsWith("synthetic-rg-b")) == 2, "確定は操作した端末（a）を除いて b だけ、解除は a・b の両方へ送る");
-        // 参加の確定・解除のメールは業務通知の集約メールで送るため、配信キューにはメールの行を作らない。設定（QNT35）はそのメールの作成可否へ効く。
+        // 参加の確定・解除のメールは業務通知の集約メールで送るため、配信キューにはメールの行を作らない。設定（QNT35）は集約・送信の時点でそのメールの可否へ効く。
         Check(!rows.Any(r => r.Channel == "Mail"), "参加の確定・解除はNoticeDeliveriesにメールの行を作らない");
         Check((await e.Db(d => NoticeDeliveryPlanner.WantedAsync(d, "registration", u.Id, CancellationToken.None))).Mail, "初期値：端末があってもメールはオン（本人の操作の結果は使える手段をすべてオン）");
         await e.Db(async d => { d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = u.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
