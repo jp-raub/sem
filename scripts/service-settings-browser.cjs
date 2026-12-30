@@ -646,6 +646,15 @@ async function eventPresetSection(c) {
  const posts = [];
  page.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/event-presets\//.test(r.url())) posts.push({ path: new URL(r.url()).pathname, body: JSON.parse(r.postData() || '{}') }); });
  await visitPresets();
+ { // サイドメニューのサービス管理：項目名を押すと展開／折りたたみ（2026-12-30 指示）
+  const n = () => page.locator('#menu-tree a.menu-l2').count();
+  const before = await n();
+  await page.locator('#menu-tree .menu-l1-plain', { hasText: 'サービス管理' }).evaluate(e => e.click());
+  const closed = await n();
+  await page.locator('#menu-tree .menu-l1-plain', { hasText: 'サービス管理' }).evaluate(e => e.click());
+  const reopened = await n();
+  check(before > 0 && closed === 0 && reopened === before, 'サービス管理の項目名を押すと、下の項目を折りたたみ・展開できる（' + before + '→' + closed + '→' + reopened + '）');
+ }
  check((await page.locator('#admin-event-presets section.panel').count()) === 3 && (await page.locator(panel('phase')).count()) === 1 && (await page.locator(panel('timetable')).count()) === 1 && (await page.locator(panel('question')).count()) === 1, 'イベントプリセットの3区画（フェーズ・タイムテーブル・設問）が出る');
  check((await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').inputValue()) === '600' && (await page.locator(panel('phase') + ' tbody tr').count()) === 0 && await page.locator('#admin-event-presets [data-act="begin"]').count() === 0, '初期は編集できる状態で、既定のタイムテーブル（600秒）と0件のフェーズ（編集ボタンは無い）');
 
