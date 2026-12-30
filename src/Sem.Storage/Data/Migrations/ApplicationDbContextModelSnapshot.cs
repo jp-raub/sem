@@ -1066,6 +1066,9 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("LeadMinutes")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
@@ -1571,6 +1574,36 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         {
                             t.HasCheckConstraint("CK_ShorteningPolicy", "\"Scope\" IN ('Plan','Live') AND \"MinPrepSeconds\">=0 AND \"MinDurationSeconds\">=0 AND \"AllowPrep\" IN (0,1) AND \"AllowDuration\" IN (0,1)");
                         });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventSlotLock", b =>
+                {
+                    b.Property<string>("SlotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExpiresAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LockedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SlotId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("EventId", "UserId");
+
+                    b.ToTable("EventSlotLocks");
                 });
 
             modelBuilder.Entity("Sem.Web.Core.EventSpectator", b =>
@@ -2774,6 +2807,11 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(8);
 
+                    b.Property<int>("DailyDigestMinuteJst")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<int>("DeliveryRetentionDays")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -3264,6 +3302,43 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.UserNotificationKindSetting", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LeadMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "Kind");
+
+                    b.ToTable("UserNotificationKindSettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserNotificationKindSetting_Flags", "\"MailEnabled\" IN (0,1) AND \"PushEnabled\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_UserNotificationKindSetting_Lead", "\"LeadMinutes\" IS NULL OR (\"LeadMinutes\">=1 AND \"LeadMinutes\"<=1440)");
+
+                            t.HasCheckConstraint("CK_UserNotificationKindSetting_Version", "\"Version\">=1 AND \"ChangedAt\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>
                 {
                     b.Property<string>("UserId")
@@ -3377,6 +3452,10 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
                     b.Property<int?>("Style")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("TableDensity")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
@@ -5338,6 +5417,21 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventSlotLock", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventSpectator", b =>
                 {
                     b.HasOne("Sem.Web.Core.SessionEvent", null)
@@ -5795,6 +5889,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithOne()
                         .HasForeignKey("Sem.Web.Core.UserLastLogin", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserNotificationKindSetting", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

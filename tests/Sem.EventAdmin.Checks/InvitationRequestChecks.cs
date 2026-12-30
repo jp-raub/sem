@@ -113,7 +113,7 @@ static class InvitationRequestChecks
         var okJson = ok.Json();
         Check(ok.Code == 200 && okJson.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["count", "createdAt", "days", "id", "status"]) && okJson.GetProperty("status").GetString() == "Pending" &&
             okJson.GetProperty("count").GetInt32() == 5 && okJson.GetProperty("days").GetInt32() == 7 && okJson.GetProperty("createdAt").GetString() == h.Clock.Now.ToString("O"), "一般の利用者は200 {id,status:Pending,count,days,createdAt}。実際：" + ok.Body);
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Messages", "変わる表はInvitationRequests・Audits・Messagesだけ（Invitations・利用者は不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "AdminNotificationDeliveries,Audits,InvitationRequests,Messages", "変わる表はInvitationRequests・Audits・Messages・管理者向け通知の配信行だけ（端末のない管理者はメールが必須。Invitations・利用者は不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var id = okJson.GetProperty("id").GetString()!;
         var row = await h.Db(d => d.InvitationRequests.AsNoTracking().SingleAsync(r => r.Id == id));
         Check(row.UserId == general.Id && row.Reason == "一行目\n二行目" && row.Count == 5 && row.Days == 7 && row.Status == "Pending" && row.Created == h.Clock.Now.ToUnixTimeSeconds() && row.DecidedBy is null && row.DecidedAt is null && row.DecisionComment is null, "依頼の行（理由は正規化・Pending・未判断）");

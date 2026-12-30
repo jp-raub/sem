@@ -138,7 +138,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  await page.unroute('**/api/ui/events/*/registration');
  check(regPosts() === posts0 + 1, '二重クリックでも登録要求は1回だけ');
  const b1 = lastBody();
- check(Object.keys(b1).sort().join() === 'answers,operationId,phaseId,slotIds' && !('comment' in b1), '3文字未満のコメントは comment を送らない');
+ check(Object.keys(b1).sort().join() === 'answers,operationId,phaseId,requireLock,slotIds' && !('comment' in b1), '3文字未満のコメントは comment を送らない');
  check(Object.keys(b1.answers).sort().join() === [e1.Q['参加できますか'], e1.Q['一言']].sort().join() && b1.answers[e1.Q['参加できますか']] === 'YES' && b1.answers[e1.Q['一言']] === '保存済みの一言', 'answers は有効な全設問をキー付きで送る（保存済みの回答も含む）');
  const det1 = await apiGet('/api/ui/events/' + e1.E);
  check(b1.phaseId === det1.phaseId && /^[0-9a-f-]{36}$/.test(b1.operationId) && b1.slotIds.length === 2, 'phaseId（実効フェーズ）・operationId（GUID）・slotIds を送る');
@@ -467,6 +467,74 @@ async function run({ page, context, reference, base, check, database, readLimits
  await reopen(eB.E, T10);
  check(await mode() === null && await page.locator('#apply-spectator').count() === 0 && await page.locator('#apply-answers').count() === 0 && await page.locator('#apply-parts').isDisabled() && spec(eB.E).length === 0, '観覧：Custom以外のフェーズでは観覧のみ・設問回答の申込みを出さず、パート参加も押せない（DBも書かれない。コメントのみの投稿は参加者タブから）');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '観覧：localStorage／sessionStorage（タブ選択以外）は使わない');
+
+
+ // ================= 仮申し込み（5分のロック）：確保・残り時間・他の人の手続き中・時間切れ・開き直し =================
+ const TL = NAME + 'ロック';
+ const eL = await mkEntry(TL, { songs: ['A', 'B', 'C'], parts: ['Vo', 'Gt'], phases: [{ name: '受付', maxPicks: 2 }] });
+ const sL = await slotMap(eL.E);
+ const lockRows = () => rows('SELECT SlotId, UserId, LockedAt, ExpiresAt FROM EventSlotLocks WHERE EventId = ?', eL.E);
+ const lockPosts = [], releasePosts = [];
+ page.on('request', r => { const u = new URL(r.url()); if (r.method() !== 'POST') return; if (/\/entry-locks$/.test(u.pathname)) lockPosts.push(JSON.parse(r.postData())); if (/\/entry-lock-release$/.test(u.pathname)) releasePosts.push(r.postData()); });
+ const pick = async id => { if ((await cell(id).getAttribute('aria-pressed')) !== 'true') await cell(id).click(); };
+ const waitRows = async n => { const end = Date.now() + 6000; while (lockRows().length !== n && Date.now() < end) await sleep(100); return lockRows().length === n; };
+ const reload = async () => { await page.reload(); await page.waitForSelector('.hero h1'); await page.waitForSelector('#entry-panel'); };
+ const secs = t => { const m = /^(\d+):(\d\d)$/.exec(t.trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; };
+ await open(eL.E, TL);
+ await cell(sL.m['A/Vo']).click();
+ await page.locator('#apply-parts').click(); await subLoc.waitFor();
+ check(lockPosts.length === 1 && Object.keys(lockPosts[0]).sort().join() === 'phaseId,slotIds' && lockPosts[0].slotIds.join() === sL.m['A/Vo'] && lockPosts[0].phaseId.length > 0, '「パート参加を申し込み」で、選んだ枠だけを仮申し込み（phaseId・slotIds）として送る');
+ const lk0 = lockRows();
+ check(lk0.length === 1 && lk0[0].SlotId === sL.m['A/Vo'] && lk0[0].UserId === ME && Date.parse(lk0[0].ExpiresAt) - Date.parse(lk0[0].LockedAt) === 300000 && !owner(sL.m['A/Vo']).u, '押した時点で枠を5分だけ確保する（期限＝確保＋300秒）。枠はまだ誰のものにもならない');
+ const left0 = secs(await page.locator('#entry-lock-left').textContent());
+ check(left0 >= 295 && left0 <= 300 && (await page.locator('#entry-lock-note').textContent()).includes('期限は5分'), 'モーダルに残り時間（約5:00）と、期限が5分である旨を出す');
+ await sleep(2300);
+ const left1 = secs(await page.locator('#entry-lock-left').textContent());
+ check(left1 < left0 && left0 - left1 <= 4, '残り時間は1秒ごとに減る（画面のタイマー）');
+ check(await page.locator('#entry-dialog #submit-entry').isEnabled() && (await page.locator('#entry-dialog #entry-modal-parts li').count()) === 1, 'モーダルには選んだパートと確定ボタンがある');
+ await page.locator('#entry-cancel').click();
+ check(await waitRows(0) && releasePosts.length >= 1 && await page.locator('#entry-dialog').count() === 0 && await page.locator('#selection-list .chip').count() === 1, 'キャンセルで確保を手放し（サーバーの行が消える）、モーダルを閉じる。選択は残る');
+ // 他の人が手続き中の枠
+ sql.prepare('INSERT INTO EventSlotLocks (SlotId, EventId, UserId, LockedAt, ExpiresAt) VALUES (?,?,?,?,?)').run(sL.m['B/Gt'], eL.E, OTHER, new Date().toISOString(), new Date(Date.now() + 300000).toISOString());
+ await reload();
+ check(await page.locator('.cell.locked').count() === 1 && (await page.locator('.cell.locked').textContent()).includes('他ユーザーが手続き中') && await cell(sL.m['B/Gt']).count() === 0 && await cell(sL.m['A/Vo']).count() === 1, '他の人が確保中の枠は「他ユーザーが手続き中」と表示し、選べない');
+ sql.prepare('DELETE FROM EventSlotLocks WHERE EventId = ?').run(eL.E);
+ await reload();
+ check(await page.locator('.cell.locked').count() === 0 && await cell(sL.m['B/Gt']).count() === 1, '確保が外れた（期限切れ・手放し）枠はまた選べる');
+ // 画面を開き直しても、サーバーの期限から続きを数える
+ await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
+ const posts1 = lockPosts.length; await sleep(1500);
+ await reload();
+ await page.waitForSelector('#entry-dialog[open] #entry-lock-left');
+ const left2 = secs(await page.locator('#entry-lock-left').textContent());
+ check(lockPosts.length === posts1 && left2 >= 280 && left2 <= 298 && await page.locator('#selection-list .chip').count() === 1 && lockRows().length === 1, '画面を開き直すと、サーバーの確保から選択とモーダルを戻し、残り時間はサーバーの期限から数える（確保を取り直さない）');
+ await page.locator('#entry-cancel').click(); await waitRows(0);
+ // 時間切れ（画面のタイマー：応答の期限を2.5秒に縮めて確かめる）
+ await page.route('**/api/ui/events/*/entry-locks', async route => { const r = await route.fetch(); const j = await r.json(); const now = Date.parse(j.serverNow); await route.fulfill({ response: r, body: JSON.stringify({ ...j, serverNow: new Date(now).toISOString(), expiresAt: new Date(now + 2500).toISOString() }) }); });
+ await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
+ await page.waitForSelector('#entry-lock-expired');
+ await page.unroute('**/api/ui/events/*/entry-locks');
+ check(await page.locator('#entry-dialog #submit-entry').isDisabled() && (await page.locator('#entry-cancel').textContent()) === '閉じる' && await page.locator('#entry-lock-left').count() === 0 && (await page.locator('#entry-lock-expired').textContent()).includes('5分'), '時間切れになると、確定ボタンを押せなくし、期限が過ぎた旨と「閉じる」だけにする');
+ const regsT = regPosts();
+ await page.locator('#entry-cancel').click();
+ check(await page.locator('#entry-dialog').count() === 0 && await page.locator('#selection-list .chip').count() === 0 && regPosts() === regsT && !owner(sL.m['A/Vo']).u, '閉じると選択を解除し、登録はしない');
+ sql.prepare('DELETE FROM EventSlotLocks WHERE EventId = ?').run(eL.E);
+ // 時間切れ（サーバーの期限：確定を押した時点で拒否）
+ await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
+ sql.prepare("UPDATE EventSlotLocks SET ExpiresAt = '2000-01-01T00:00:00.000Z' WHERE EventId = ?").run(eL.E);
+ await budget();
+ await page.locator('#entry-dialog #submit-entry').click();
+ await page.waitForSelector('#entry-lock-expired');
+ check(!owner(sL.m['A/Vo']).u && (await page.locator('#entry-dialog #entry-error').textContent()).includes('期限（5分）が過ぎました') && await page.locator('#entry-dialog #submit-entry').isDisabled(), '期限が切れた確保のまま確定を押すと、サーバーが拒否し（lockExpired）、何も登録せず、もう一度選ぶよう案内する');
+ await page.locator('#entry-cancel').click();
+ sql.prepare('DELETE FROM EventSlotLocks WHERE EventId = ?').run(eL.E);
+ // 確定：登録され、確保は役目を終える。確定の通知は非モーダル
+ await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
+ await budget();
+ await page.locator('#entry-dialog #submit-entry').click();
+ await page.waitForSelector('#entry-toast');
+ check(owner(sL.m['A/Vo']).u === ME && lockRows().length === 0 && (await page.locator('#entry-toast').textContent()).includes('申し込みを確定') && await page.locator('#entry-dialog').count() === 0, '確定すると登録され、確保の行は消え、非モーダルの通知を出す');
+ check(!(await page.locator('.cell.locked').count()), 'ロックの検査を終えても、他の枠は手続き中の表示にならない');
 
  // demo：製品APIを呼ばず、従来のmock動作のまま。
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/registration', { data: {} })).status()), 'demoに演奏登録APIは存在しない');

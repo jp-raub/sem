@@ -9,8 +9,8 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>検証済みのサイト設定保存の入力。名前・説明は前後の空白を除いた値。</summary>
-public sealed record SiteSettingsInput(string OperationId, long ExpectedVersion, string Name, string Description, int? DeliveryRetentionDays = null, int? DailyDigestHourJst = null);
-public sealed record SiteSettingsView(string Name, string Description, long Version, int DeliveryRetentionDays = SiteSettingsEditService.DefaultRetentionDays, int DailyDigestHourJst = SiteSettingsEditService.DefaultDigestHour);
+public sealed record SiteSettingsInput(string OperationId, long ExpectedVersion, string Name, string Description, int? DeliveryRetentionDays = null, int? DailyDigestHourJst = null, int? DailyDigestMinuteJst = null);
+public sealed record SiteSettingsView(string Name, string Description, long Version, int DeliveryRetentionDays = SiteSettingsEditService.DefaultRetentionDays, int DailyDigestHourJst = SiteSettingsEditService.DefaultDigestHour, int DailyDigestMinuteJst = 0);
 public sealed record SiteSettingsResult(EventAdminStatus Status, SiteSettingsView? View = null, string? Code = null, long CurrentVersion = 0);
 
 public sealed class SiteSettingsInputException(string code) : Exception(code) { public string Code { get; } = code; }
@@ -23,7 +23,7 @@ public static class SiteSettingsEditRules
 {
     public const int NameMax = 60, DescriptionMax = 80;
     static readonly string[] Fields = ["operationId", "expectedVersion", "name", "description"];
-    const string RetentionField = "deliveryRetentionDays", DigestHourField = "dailyDigestHourJst";
+    const string RetentionField = "deliveryRetentionDays", DigestHourField = "dailyDigestHourJst", DigestMinuteField = "dailyDigestMinuteJst";
 
     internal static bool Clean(string s)
     {
@@ -48,7 +48,10 @@ public static class SiteSettingsEditRules
         var hasRetention = properties.Any(p => p.Name == RetentionField);
         // 日次ダイジェストの送信時刻（JSTの0〜23時）も任意項目（無い本文は現在値を保つ）。
         var hasDigestHour = properties.Any(p => p.Name == DigestHourField);
-        var expectedCount = Fields.Length + (hasRetention ? 1 : 0) + (hasDigestHour ? 1 : 0);
+        // 分（0〜59）も任意項目。分だけを送ることはできない（時とセット）。
+        var hasDigestMinute = properties.Any(p => p.Name == DigestMinuteField);
+        if (hasDigestMinute && !hasDigestHour) throw new SiteSettingsInputException("body");
+        var expectedCount = Fields.Length + (hasRetention ? 1 : 0) + (hasDigestHour ? 1 : 0) + (hasDigestMinute ? 1 : 0);
         if (properties.Length != expectedCount || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != expectedCount ||
             !Fields.All(f => properties.Any(p => p.Name == f))) throw new SiteSettingsInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
@@ -86,7 +89,14 @@ public static class SiteSettingsEditRules
             if (hour.ValueKind != JsonValueKind.Number || !hour.TryGetInt32(out var h) || h is < 0 or > 23) throw new SiteSettingsInputException(DigestHourField);
             digestHour = h;
         }
-        return new SiteSettingsInput(opGuid.ToString("D"), expected, nameText, descriptionText, retention, digestHour);
+        int? digestMinute = null;
+        if (hasDigestMinute)
+        {
+            var minute = P(DigestMinuteField);
+            if (minute.ValueKind != JsonValueKind.Number || !minute.TryGetInt32(out var m) || m is < 0 or > 59) throw new SiteSettingsInputException(DigestMinuteField);
+            digestMinute = m;
+        }
+        return new SiteSettingsInput(opGuid.ToString("D"), expected, nameText, descriptionText, retention, digestHour, digestMinute);
     }
 }
 
@@ -109,7 +119,9 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
     static string H(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
 
     // 保持日数の項目が無い旧本文は従来の正規形のまま（既存の記録と再送が一致する）。ある本文は値を含める。
-    static string Canonical(SiteSettingsInput i) => i.DailyDigestHourJst is { } h
+    static string Canonical(SiteSettingsInput i) => i.DailyDigestMinuteJst is { } m
+        ? JsonSerializer.Serialize(new object?[] { i.ExpectedVersion, i.Name, i.Description, i.DeliveryRetentionDays, i.DailyDigestHourJst, m })
+        : i.DailyDigestHourJst is { } h
         ? JsonSerializer.Serialize(new object?[] { i.ExpectedVersion, i.Name, i.Description, i.DeliveryRetentionDays, h })
         : i.DeliveryRetentionDays is { } d
             ? JsonSerializer.Serialize(new object[] { i.ExpectedVersion, i.Name, i.Description, d })
@@ -132,8 +144,8 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
 
     async Task<SiteSettingsView> ViewAsync(CancellationToken ct)
     {
-        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Name, x.Description, x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst }).SingleOrDefaultAsync(ct);
-        if (row is not null) return new(row.Name, row.Description, row.RowVersion, row.DeliveryRetentionDays, row.DailyDigestHourJst);
+        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Name, x.Description, x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst, x.DailyDigestMinuteJst }).SingleOrDefaultAsync(ct);
+        if (row is not null) return new(row.Name, row.Description, row.RowVersion, row.DeliveryRetentionDays, row.DailyDigestHourJst, row.DailyDigestMinuteJst);
         var legacy = await db.SiteStates.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Name).SingleOrDefaultAsync(ct);
         return new(legacy ?? DefaultName, "", 0, DefaultRetentionDays, DefaultDigestHour);
     }
@@ -212,7 +224,7 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
             throw new Abort(new(EventAdminStatus.Conflict, Code: "operationId"));
         }
 
-        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst, x.Name, x.Description }).SingleOrDefaultAsync(ct);
+        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst, x.DailyDigestMinuteJst, x.Name, x.Description }).SingleOrDefaultAsync(ct);
         long? current = row?.RowVersion;
         var currentVersion = current ?? 0;
         var currentDays = row?.DeliveryRetentionDays ?? DefaultRetentionDays;
@@ -220,28 +232,30 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
         var retentionChanged = days != currentDays;
         var currentHour = row?.DailyDigestHourJst ?? DefaultDigestHour;
         var hour = input.DailyDigestHourJst ?? currentHour; // 項目が無い本文は現在値を保つ
-        var hourChanged = hour != currentHour;
+        var currentMinute = row?.DailyDigestMinuteJst ?? 0;
+        var minute = input.DailyDigestMinuteJst ?? currentMinute; // 項目が無い本文は現在値を保つ
+        var hourChanged = hour != currentHour || minute != currentMinute;
         if (currentVersion != input.ExpectedVersion) throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: currentVersion));
 
         var expected = input.ExpectedVersion; var name = input.Name; var description = input.Description;
         var expectedWrites = 1 + (retentionChanged ? 1 : 0) + (hourChanged ? 1 : 0);
         if (current is null)
         {
-            db.ServiceSettings.Add(new ServiceSettings { Id = 1, Name = name, Description = description, RowVersion = 1, DeliveryRetentionDays = days, DailyDigestHourJst = hour });
+            db.ServiceSettings.Add(new ServiceSettings { Id = 1, Name = name, Description = description, RowVersion = 1, DeliveryRetentionDays = days, DailyDigestHourJst = hour, DailyDigestMinuteJst = minute });
             expectedWrites++;
         }
         else
         {
             var next = expected + 1;
             var changed = await db.ServiceSettings.Where(x => x.Id == 1 && x.RowVersion == expected)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Name, name).SetProperty(x => x.Description, description).SetProperty(x => x.DeliveryRetentionDays, days).SetProperty(x => x.DailyDigestHourJst, hour).SetProperty(x => x.RowVersion, next), ct);
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Name, name).SetProperty(x => x.Description, description).SetProperty(x => x.DeliveryRetentionDays, days).SetProperty(x => x.DailyDigestHourJst, hour).SetProperty(x => x.DailyDigestMinuteJst, minute).SetProperty(x => x.RowVersion, next), ct);
             if (changed != 1)
                 throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.RowVersion).SingleOrDefaultAsync(ct)));
         }
 
         // ---- 監査：Detail は操作の事実だけ（名前・説明・理由は書かない）。操作前後の状態データ（操作履歴の詳細）には、管理者が設定するサイト名・説明と2つの設定値を書く。同じコミット。
-        var before = row is null ? null : AuditState.Build(("サイト名", row.Name), ("サイトの説明", row.Description), ("配信記録の保持日数", row.DeliveryRetentionDays), ("日次ダイジェストの送信時刻（時）", row.DailyDigestHourJst));
-        var after = AuditState.Build(("サイト名", name), ("サイトの説明", description), ("配信記録の保持日数", days), ("日次ダイジェストの送信時刻（時）", hour));
+        var before = row is null ? null : AuditState.Build(("サイト名", row.Name), ("サイトの説明", row.Description), ("配信記録の保持日数", row.DeliveryRetentionDays), ("日次ダイジェストの送信時刻（JST）", $"{row.DailyDigestHourJst:00}:{row.DailyDigestMinuteJst:00}"));
+        var after = AuditState.Build(("サイト名", name), ("サイトの説明", description), ("配信記録の保持日数", days), ("日次ダイジェストの送信時刻（JST）", $"{hour:00}:{minute:00}"));
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds(), BeforeState = before, AfterState = after });
         // 保持日数が変わったときだけ、同じコミットで別の監査を足す（値そのものは書かない）。Idは冪等照合の範囲（sst:）の外。
         if (retentionChanged)

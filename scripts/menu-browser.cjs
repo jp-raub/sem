@@ -60,11 +60,17 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // 表の行の高さ（共通の形：window.SemTableDensity と html[data-density]）。表示設定のページで選べて、標準は何も付けない。
  await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
  check(await page.locator('input[name=table-density]').count()===3&&await page.locator('input[name=table-density]:checked').getAttribute('value')==='standard'&&await page.evaluate(()=>document.documentElement.dataset.density===undefined),'表の行の高さ：既定は標準で、html に data-density を付けない');
+ const v0=await page.evaluate(async()=>(await (await fetch('/api/ui/table-density',{cache:'no-store'})).json()).version);
+ const w0=writes.length,densityPosts=[];const dwatch=r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/ui/table-density')densityPosts.push(JSON.parse(r.postData()));};context.on('request',dwatch);
  await page.locator('input[name=table-density][value=compact]').check();
- check(await page.evaluate(()=>document.documentElement.dataset.density==='compact'&&window.SemTableDensity.get()==='compact'&&localStorage.getItem('sem.table-density')==='compact'),'表の行の高さ：コンパクトを選ぶと全体へ効き、この端末に1つだけ残る');
+ await page.waitForFunction(()=>document.querySelector('#appearance-density-status')?.textContent.includes('保存しました'));
+ check(await page.evaluate(()=>document.documentElement.dataset.density==='compact'&&window.SemTableDensity.get()==='compact'&&localStorage.getItem('sem.table-density')===null)&&densityPosts.length===1&&densityPosts[0].density==='compact'&&densityPosts[0].expectedVersion===v0,'表の行の高さ：コンパクトを選ぶと全体へ効き、アカウントへ保存される（端末の保存領域は使わない）');
+ const saved=await page.evaluate(async()=>(await fetch('/api/ui/table-density',{cache:'no-store'})).json());
+ check(saved.density==='compact'&&saved.version===v0+1,'表の行の高さ：サーバーに保存され、読み直しても同じ');
  await page.locator('input[name=table-density][value=standard]').check();
- check(await page.evaluate(()=>document.documentElement.dataset.density===undefined),'表の行の高さ：標準へ戻すと印を外す');
- await page.evaluate(()=>localStorage.removeItem('sem.table-density'));
+ await page.waitForFunction(()=>document.documentElement.dataset.density===undefined&&document.querySelector('#appearance-density-status')?.textContent.includes('保存しました'));
+ check(densityPosts.length===2&&densityPosts[1].expectedVersion===v0+1,'表の行の高さ：標準へ戻すと印を外し、版を進めて保存する');
+ context.off('request',dwatch);writes.length=w0;
  await page.evaluate(()=>location.hash='#/admin/users');await page.waitForFunction(()=>document.querySelector('#app h1')?.textContent==='サービス管理を表示できません');
  await page.evaluate(()=>localStorage.removeItem('sem.layout-mode'));/* 表示形式の好みを残さない（他の検査は保存領域が空であることを確かめる） */check(await page.evaluate(()=>window.__semNotificationCalls===0)&&writes.length===0,'共通メニュー操作で通知許可要求・書込み0');context.off('request',watch);
  await page.locator('#app a[href="#/"]').click();await page.waitForSelector('#signed-in-person');
