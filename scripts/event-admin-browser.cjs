@@ -423,6 +423,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
  await ovEnter(createdId);
  const createdBefore = ovRow(createdId).RowVersion;
+ check(await page.locator('#manage-overview').isVisible(), 'イベント管理のタブに「概要を編集」がある'); await page.locator('#manage-overview').click(); await page.waitForSelector('.overview-layout'); check(await page.locator('#dialog').evaluate(d => d.open), 'イベント管理のタブの「概要を編集」で概要の編集を開く'); await page.locator('#cancel').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
  await ovOpen(); await ovFill({ Title: NAME + '-全体管理者', Location: '全体管理者の会場' }); await ovApply(); await page.locator('#commit-edit').click();
  await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#commit-edit').disabled);
  check(ovRow(createdId).Title === NAME + '-全体管理者' && ovRow(createdId).RowVersion === createdBefore + 1 && get('SELECT COUNT(*) AS c FROM EventAdmins WHERE EventId = ?', createdId).c === 0, '全体管理者は担当でなくても概要を保存できる（担当管理者は増えない）');
