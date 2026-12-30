@@ -114,6 +114,7 @@ window.SemCheckinItemView=(()=>{
    if(opt&&opt.lazy&&st.base&&Date.now()-(st.at||0)<60000){paint();return;}
    if(opt&&opt.lazy&&!opt.active){paint();return;}
    st=fresh();paint();
+   if(opt&&opt.lazy){await later();if(token!==gen||!st||!host||!host.isConnected)return;}
    controller=new AbortController();
    try{const v=await read(spec.url,controller.signal);if(token!==gen||!st)return;st.base=v;st.at=Date.now();st.draft=clone(v.items);}
    catch(e){if(token!==gen||!st)return;if(e.unauthorized){ctx.unauthorized();return;}st.failed=true;}
@@ -133,6 +134,8 @@ window.SemCheckinItemView=(()=>{
   if(!el){el=document.createElement('section');el.className='panel';el.id='admin-checkin-presets';anchor.insertAdjacentElement('afterend',el);}
   return preset.mount(c,el);
  }
+ // 画面を描いた直後は他の読取り（編集用の一覧など）が集中するため、少し待ってから読む（読取りの流量制限に当てない）。
+ const later=()=>new Promise(r=>setTimeout(r,1200));
  const tabOn=b=>!!b&&b.getAttribute('aria-selected')==='true';
  // ---- イベント管理タブ：このイベントのチェックイン項目の編集 ----
  let evInst=null,evId=null;
@@ -171,7 +174,7 @@ window.SemCheckinItemView=(()=>{
  }
  async function loadSelf(c){
   if(c.loading)return;c.loading=true;
-  try{const v=await getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-confirmation');if(cf.self!==c)return;if(!selfOk(v))throw Error('shape');c.data=v;c.at=Date.now();c.fail=false;}
+  try{await later();if(cf.self!==c||!c.app.isConnected)return;const v=await getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-confirmation');if(cf.self!==c)return;if(!selfOk(v))throw Error('shape');c.data=v;c.at=Date.now();c.fail=false;}
   catch(e){if(cf.self!==c)return;if(e.unauthorized){c.unauthorized?.();return;}c.fail=true;}
   finally{c.loading=false;}
   paintSelf(c);
@@ -208,7 +211,7 @@ window.SemCheckinItemView=(()=>{
  }
  async function loadAdmin(c){
   if(c.loading)return;c.loading=true;
-  try{
+  try{await later();if(cf.admin!==c||!c.app.isConnected)return;
    const [items,conf]=await Promise.all([getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-items'),getJson('/api/ui/events/'+encodeURIComponent(c.eventId)+'/checkin-confirmations')]);
    if(cf.admin!==c)return;
    if(!valid(items)||!conf||!Array.isArray(conf.confirmations))throw Error('shape');
@@ -225,8 +228,8 @@ window.SemCheckinItemView=(()=>{
   paintAdmin();if(tabOn(c.app.querySelector('[data-event-tab="checkin"]'))&&!x.loading&&(!x.data||Date.now()-x.at>10000))loadAdmin(x);
  }
  // event-view.js から、イベント詳細を描くたびに呼ぶ。c：{app,esc,eventId,userId,selfState,canManage,readers,unauthorized}
- function syncCheckin(c){c.reload=c.reload||(()=>{});try{syncSelf(c);syncAdmin(c);}catch{}
-  for(const b of c.app.querySelectorAll('[data-event-tab="checkin"],[data-event-tab="manage"]'))b.addEventListener('click',()=>setTimeout(()=>{try{syncSelf(c);syncAdmin(c);if(c.canManage)mountEvent(c,c.eventId,c.app.querySelector('.manage-panel'));}catch{}},0));}
+ function syncCheckin(c){c.reload=c.reload||(()=>{});if(c.editing)return;try{syncSelf(c);syncAdmin(c);}catch{}
+  for(const b of c.app.querySelectorAll('[data-event-tab="checkin"],[data-event-tab="manage"]'))b.addEventListener('click',()=>setTimeout(()=>{try{syncSelf(c);syncAdmin(c);if(c.canManage&&!c.editing)mountEvent(c,c.eventId,c.app.querySelector('.manage-panel'));}catch{}},0));}
  function refreshAdmin(){try{paintAdmin();}catch{}}
  function resetCheckin(){cf.self=null;cf.admin=null;resetEvent();}
  function reset(){preset.reset();resetCheckin();}
