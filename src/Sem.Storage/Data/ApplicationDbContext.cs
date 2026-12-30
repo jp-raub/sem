@@ -81,6 +81,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventSpectator> EventSpectators => Set<EventSpectator>();
     public DbSet<EventSpectatorWait> EventSpectatorWaits => Set<EventSpectatorWait>();
     public DbSet<EventSlotLock> EventSlotLocks => Set<EventSlotLock>();
+    public DbSet<EventChangeNotice> EventChangeNotices => Set<EventChangeNotice>();
     public DbSet<RegistrationOperation> RegistrationOperations => Set<RegistrationOperation>();
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
@@ -727,6 +728,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<EventSlotLock>().HasIndex(x=>new{x.EventId,x.UserId});
         b.Entity<EventSlotLock>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventSlotLock>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventChangeNotice>().HasKey(x=>x.EventId);
+        b.Entity<EventChangeNotice>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventChangeNotice>().ToTable("EventChangeNotices",t=>t.HasCheckConstraint("CK_EventChangeNotice_At","\"LastChangedAt\">0"));
         b.Entity<EventSpectatorWait>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventSpectatorWait>().HasIndex(x=>new{x.EventId,x.Sequence}).IsUnique();
         b.Entity<EventSpectatorWait>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
