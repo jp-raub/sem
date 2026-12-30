@@ -31,7 +31,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const defState=()=>page.evaluate(()=>[...document.querySelectorAll('input[data-def]')].map(i=>i.dataset.def+':'+(i.checked?1:0)).join(','));
 
  check(await defState()==='pushOpening:1,mailOpening:0,pushPreparation:1,mailPreparation:0,pushPartStart:0,mailPartStart:0'&&await page.locator('#save-defaults').isDisabled(),'イベントの既定は既定値（Push＝開催・曲準備ON／曲開始OFF、メール＝すべてOFF）で表示し、変更がなければ保存できない（T64-1）');
- check((await page.locator('#my-notify-frame').textContent()).includes('作成済みのイベントには影響しません')&&await page.locator('#my-notify-frame').evaluate(e=>!e.closest('[hidden]')),'作成済みイベントに影響しない旨と、メールはオプトインの説明を出す');
+ check((await page.locator('#my-content-frame').textContent()).includes('作成済みのイベントには影響しません')&&await page.locator('#my-notify-frame').evaluate(e=>!e.closest('[hidden]')),'作成済みイベントに影響しない旨と、メールはオプトインの説明を出す');
  await page.locator('#def-mail-Opening').check();check(await page.locator('#save-defaults').isEnabled(),'変更すると保存できる');
  await page.route('**/api/ui/notification-defaults',route=>route.request().method()==='POST'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"x","code":"version"}'}):route.continue());
  await page.locator('#save-defaults').click();await page.waitForSelector('#reload-defaults');
