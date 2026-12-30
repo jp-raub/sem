@@ -24,6 +24,7 @@ static class BusinessMailAggregationChecks
 
     static async Task<string> Op(Env e, U user, string kind, string[] slots, string? proxyBy = null)
     {
+        e.Clock.Advance(TimeSpan.FromMilliseconds(1)); // 同時刻の操作は順序が定まらないので1ミリ秒ずつ進める
         var id = (kind == "Release" ? "rel:" : kind == "Answers" ? "ans:" : "reg:") + Guid.NewGuid().ToString("N");
         await e.Db(async d =>
         {
