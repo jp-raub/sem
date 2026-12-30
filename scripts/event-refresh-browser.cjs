@@ -110,6 +110,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // ---- 画面操作 ----
  const open = async (pg, E, title) => { await rbudget(); await pg.goto(base + '/#/events/' + E); await pg.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); };
  const cell = id => page.locator('[data-slot="' + id + '"]');
+ const { submit, dismiss } = require('./entry-flow-helpers.cjs')(page);
  const field = id => page.locator('[data-answer="' + id + '"]');
  const commentBox = page.locator('#comment-input');
  const chips = () => page.locator('#selection-list .chip').count();
@@ -121,7 +122,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const waitDetail = async (n, ms = 12000) => { const end = Date.now() + ms; while (detailGets <= n) { if (Date.now() > end) throw Error('詳細の取得が来ません（待ち ' + ms + 'ms・取得数 ' + detailGets + '）'); await sleep(20); } await sleep(150); };
  // 「画面が表示へ戻った」ときの即時取得を起こす（自動再取得と同じ経路・同じ保留条件）。取得が完了（または保留で起きなかった）するまで状態を待つ。
  const resume = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
- const nudge = async () => { await rbudget(); const n = detailGets; await resume(); await waitDetail(n); };
+ const nudge = async () => { await dismiss(); await rbudget(); const n = detailGets; await resume(); await waitDetail(n); };
  const idle = async () => { await page.waitForFunction(() => !document.querySelector('#dialog').open); await sleep(120); };
  const setHidden = async v => { await page.evaluate(h => { window.__hidden = h; document.dispatchEvent(new Event('visibilitychange')); }, v); };
  const skew = ms => page.evaluate(m => { window.__skew += m; }, ms);
@@ -170,6 +171,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const page2Gaps = (detailAtTab.get(page2) || []).length;
  check(page2Gaps >= 3, '2つ目のタブも自分のタイマーで取得する');
  await page2.close(); await page.bringToFront(); await sleep(1200); // ウィンドウのフォーカス復帰の再取得（従来の挙動）が終わるのを待つ
+ await dismiss(); // 申込みのモーダルを開いたままだと、入力中として再取得を保留する
  await page.waitForFunction(() => document.querySelector('#entry-panel') && !document.querySelector('#dialog').open);
  lap('〔1〕');
 
@@ -180,15 +182,15 @@ async function body({ page, context, reference, base, check, database, errors, r
  const title2 = await page.locator('#dialog-title').textContent(), body2 = await page.locator('#dialog-body').textContent();
  check(title2 === '選択を解除しました' && body2.includes('他の人が先に登録したため') && body2.includes('B / Vo') && !body2.includes('C / Gt') && body2.includes('そのまま残しています'), '他の人が確保した枠の選択だけを解除し、枠名つきでモーダル通知する');
  check(await chips() === 1 && await cell(s1.m['C/Gt']).getAttribute('aria-pressed') === 'true' && await cell(s1.m['B/Vo']).count() === 0, '解除は当該の枠だけ。他の選択は残り、確保された枠は占有表示になる');
- check(await field(YN).inputValue() === 'YES' && await field(TX).inputValue() === '入力途中の回答' && await commentBox.inputValue() === '書きかけのコメント', '他者確保の通知後も設問回答とコメント下書きは保持される');
  check(await page.locator('#entry-note').count() === 0 && await page.locator('.side .result').count() === 0, '先着負けの結果表示（.result）や旧インラインの注記と重複しない');
  const n2 = await notices();
  { const g = detailAt.length; await resume(); await sleep(500); check(await notices() === n2 && await dlgOpen() && detailAt.length === g, '確認するまでダイアログは出し直さず、取得も保留する'); }
  await closeNotice(); await nudge();
  check(await notices() === n2 && !(await dlgOpen()) && await chips() === 1, '確認した後は同じ通知を繰り返さない（取得は再開）');
+ check(await field(YN).inputValue() === 'YES' && await field(TX).inputValue() === '入力途中の回答' && await commentBox.inputValue() === '書きかけのコメント', '他者確保の通知後も設問回答とコメント下書きは保持される');
  // 確認後の送信で、残した選択・回答・コメントが正しく送られる。
  await rbudget();
- await page.locator('#submit-entry').click(); await page.waitForSelector('.side .result');
+ await submit.click(); await page.waitForSelector('.side .result');
  const last = regBodies[regBodies.length - 1];
  check(regBodies.length === 1 && JSON.stringify(last.slotIds) === JSON.stringify([s1.m['C/Gt']]) && last.answers[YN] === 'YES' && last.answers[TX] === '入力途中の回答' && last.comment === '書きかけのコメント', '残した選択だけが、保持した設問回答・コメントとともに送信される');
  check(owner(s1.m['C/Gt']).u === ME && owner(s1.m['B/Vo']).u === OTHER, 'DB：残した枠は本人、解除した枠は他の人のまま');
@@ -203,14 +205,16 @@ async function body({ page, context, reference, base, check, database, errors, r
  await phaseSet(e3.E, [{ name: '受付', maxPicks: 2 }, { name: '別の受付', maxPicks: 2 }], '別の受付');
  await nudge(); await page.waitForFunction(() => document.querySelector('#dialog').open);
  let b3 = await page.locator('#dialog-body').textContent();
- check(b3.includes('フェーズが切り替わったため') && b3.includes('A / Vo') && b3.includes('B / Gt') && await chips() === 0 && await commentBox.inputValue() === '下書き三', 'フェーズの切替：旧フェーズの選択を解除して通知し、コメント下書きは保持する');
+ check(b3.includes('フェーズが切り替わったため') && b3.includes('A / Vo') && b3.includes('B / Gt') && await chips() === 0, 'フェーズの切替：旧フェーズの選択を解除して通知し、コメント下書きは保持する');
  await closeNotice();
+ check(await commentBox.inputValue() === '下書き三', 'お知らせを閉じた後も、コメント下書きは保持される');
  await cell(s3.m['A/Gt']).click(); await page.locator('body').click({ position: { x: 1, y: 1 } });
  await phaseSet(e3.E, [{ name: '受付', maxPicks: 2 }, { name: '別の受付', maxPicks: 0 }], '別の受付');
  await nudge(); await page.waitForFunction(() => document.querySelector('#dialog').open);
  b3 = await page.locator('#dialog-body').textContent();
- check(b3.includes('受付が終了したため') && b3.includes('A / Gt') && await chips() === 0 && await commentBox.inputValue() === '下書き三', '受付の終了：選択を解除して通知し、コメント下書きは保持する');
+ check(b3.includes('受付が終了したため') && b3.includes('A / Gt') && await chips() === 0, '受付の終了：選択を解除して通知し、コメント下書きは保持する');
  await closeNotice();
+ check(await commentBox.inputValue() === '下書き三', 'お知らせを閉じた後も、コメント下書きは保持される');
  await phaseSet(e3.E, [{ name: '受付', maxPicks: 2 }, { name: '別の受付', maxPicks: 2 }], '別の受付');
  await nudge();
  // 本人が別の画面（別タブ・別端末）で同じ枠を登録済みになった。
@@ -295,7 +299,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const s7 = await slotMap(e7.E);
  await open(page, e7.E, T7);
  await cell(s7.m['A/Vo']).click(); await commentBox.fill('失敗中も残す下書き'); await page.locator('body').click({ position: { x: 1, y: 1 } });
- const keep = async label => check(await page.locator('.hero h1').count() === 1 && await page.locator('#retry-detail').count() === 0 && await page.locator('#login-form').count() === 0 && await chips() === 1 && await commentBox.inputValue() === '失敗中も残す下書き' && !(await dlgOpen()), label);
+ const keep = async label => { check(await page.locator('.hero h1').count() === 1 && await page.locator('#retry-detail').count() === 0 && await page.locator('#login-form').count() === 0 && await chips() === 1 && await commentBox.inputValue() === '失敗中も残す下書き' && !(await dlgOpen()), label); await dismiss(); };
  let hits = 0; const hit = () => { hits++; };
  const failTick = async (glob, handler, label) => {
   await rbudget(); hits = 0; await page.route(glob, handler);

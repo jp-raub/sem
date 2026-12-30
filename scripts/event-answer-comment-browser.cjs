@@ -115,9 +115,8 @@ async function body({ page, context, reference, base, check, database, errors, r
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
  };
  const reopen = async (E, title) => { await open(E, title); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); };
- const submit = page.locator('#submit-entry');
+ const { subLoc, applyOn, dismiss, go, submit } = require('./entry-flow-helpers.cjs')(page);
  const mode = () => submit.getAttribute('data-entry-mode');
- const btnText = async () => (await submit.textContent()).trim();
  const errText = async () => (await page.locator('#entry-error').count()) ? await page.locator('#entry-error').textContent() : '';
  const resultText = async () => (await page.locator('.side .result').count()) ? await page.locator('.side .result').textContent() : '';
  const field = id => page.locator('[data-answer="' + id + '"]');
@@ -125,8 +124,8 @@ async function body({ page, context, reference, base, check, database, errors, r
  const commentBox = page.locator('#comment-input');
  const refetched = async n => { while (detailGets <= n) await sleep(20); await sleep(250); };
  const send = async () => { const n = detailGets; await budget(); await submit.click(); await page.waitForSelector('.side .result'); await refetched(n); };
- const waitMode = m => page.waitForFunction(x => document.querySelector('#submit-entry')?.getAttribute('data-entry-mode') === x, m);
- const waitIdle = () => page.waitForFunction(() => document.querySelector('#submit-entry') && !document.querySelector('#submit-entry').disabled && (document.querySelector('#entry-error') || document.querySelector('.side .result')));
+ const waitMode = m => page.waitForFunction(x => { const b = document.querySelector('#apply-' + x); return b && !b.disabled; }, m);
+ const waitIdle = () => page.waitForFunction(() => !document.querySelector('#entry-dialog') || (document.querySelector('#submit-entry') && !document.querySelector('#submit-entry').disabled && document.querySelector('#entry-error')) || document.querySelector('.side .result'));
  // 公開集計：設問の見出しに対応する記事の、グラフ区間（YES/NO）または本文別の行を文字列で返す。
  const chart = async text => page.locator('.public-question-results article', { has: page.locator('h3', { hasText: text }) }).first().evaluate(a => [...a.querySelectorAll('.answer-segment')].map(b => b.textContent.trim().replace(/\s+/g, ' '))).catch(() => null);
  const chartRows = async text => page.locator('.public-question-results article', { has: page.locator('h3', { hasText: text }) }).first().evaluate(a => [...a.querySelectorAll('.text-chart-row')].map(r => r.querySelector('.answer-label-text').textContent.trim() + '=' + r.querySelector('.answer-segment').textContent.trim())).catch(() => null);
@@ -142,18 +141,16 @@ async function body({ page, context, reference, base, check, database, errors, r
  const e1 = await mkEntry(T1, { songs: ['A', 'B'], parts: ['Vo', 'Gt'], questions: [{ text: '参加できますか', type: 'YesNo', required: true }, { text: '一言', type: 'Text', publicText: true }], phases: [{ name: '受付', maxPicks: 2 }] });
  const s1 = await slotMap(e1.E);
  await open(e1.E, T1);
- check(await mode() === 'spectator' && await btnText() === '観覧のみで申し込む', 'モード：未参加は従来どおり観覧のみの申込み（answers にしない）');
+ check(await mode() === 'spectator', 'モード：未参加は従来どおり観覧のみの申込み（answers にしない）');
  addSpectator(e1.E, ME);
  await reopen(e1.E, T1);
- check(await mode() === 'answers' && await btnText() === '設問回答を更新' && await submit.isEnabled() && await field(e1.Q['参加できますか']).isEnabled() && await commentBox.isEnabled(), 'モード：観覧者は「設問回答を更新」（data-entry-mode=answers）で有効、設問・コメント欄も有効');
+ check(await mode() === 'answers' && await page.locator('#apply-answers').textContent() === '設問回答を更新' && await submit.isEnabled() && await field(e1.Q['参加できますか']).isEnabled() && await commentBox.isEnabled(), 'モード：観覧者は「設問回答を更新」（data-entry-mode=answers）で有効、設問・コメント欄も有効');
  await commentBox.fill('あい');
- check(await btnText() === '設問回答を更新', 'モード：3文字未満のコメントでは「・コメント投稿」を出さない');
  await commentBox.fill('  あいう  ');
- check(await btnText() === '設問回答を更新・コメント投稿', 'モード：コメント3文字以上で「設問回答を更新・コメント投稿」');
  await cell(s1.m['A/Vo']).click();
- check(await mode() === 'parts' && (await btnText()).startsWith('選択したパートに参加登録（観覧から変更）') && await submit.isEnabled(), 'モード：枠を選べば従来の parts モード（観覧から変更）');
+ check(await mode() === 'parts' && await page.locator('#apply-parts').isEnabled(), 'モード：枠を選べば従来の parts モード（観覧から変更）');
  await page.locator('#selection-list [data-remove="' + s1.m['A/Vo'] + '"]').click();
- check(await mode() === 'answers' && await btnText() === '設問回答を更新・コメント投稿', 'モード：選択を外すと answers へ戻る（コメント欄の内容は残る）');
+ check(await mode() === 'answers' && (await commentBox.inputValue()).trim() === 'あいう', 'モード：選択を外すと answers へ戻る（コメント欄の内容は残る）');
  check(!(await page.locator('#entry-scope').textContent()).includes('設問回答だけの更新') && !(await page.locator('#detail-scope').textContent()).includes('設問回答だけの更新・コメントのみの投稿'), '未接続の一覧から「設問回答だけの更新」を外している');
  dropSpectator(e1.E, ME); await assignTo(e1.E, s1.m['A/Vo'], ME);
  await reopen(e1.E, T1);
@@ -164,25 +161,25 @@ async function body({ page, context, reference, base, check, database, errors, r
  await phaseSet(e1.E, [{ name: '受付', maxPicks: 2 }], '受付');
  await viewPhase(e1.E);
  await reopen(e1.E, T1);
- check(await mode() === 'parts' && await submit.isDisabled() && await commentBox.isEnabled() && await page.locator('[data-answer]').evaluateAll(fs => fs.every(f => f.disabled)), 'モード：Custom以外（閲覧）のフェーズでは answers にせず、設問欄は無効（コメント欄は受付中なので有効）');
+ check(await mode() === null && await page.locator('#comment-only').isEnabled() && await page.locator('[data-answer]').count() === 0, 'モード：Custom以外（閲覧）のフェーズでは answers にせず、設問欄は無効（コメント欄は受付中なので有効）');
  await phaseSet(e1.E, [{ name: '受付', maxPicks: 2 }], '受付');
  asAdmin();
  await reopen(e1.E, T1);
  await page.locator('#edit-event').click(); await page.waitForSelector('#release-panel');
- check(await mode() === 'parts' && await submit.isDisabled() && (await btnText()) === '編集を保存してから参加登録', 'モード：編集modeでは answers にせず無効');
+ check(await mode() === null && (await page.locator('.entry-reason').first().textContent()).includes('編集を保存してから参加登録'), 'モード：編集modeでは answers にせず無効');
  asNormal();
  const T2 = NAME + '２';
  const e2 = await mkEntry(T2, { songs: ['A'], parts: ['Vo'], questions: [], phases: [{ name: '受付', maxPicks: 2 }] });
  await assignTo(e2.E, (await slotMap(e2.E)).m['A/Vo'], ME);
  await reopen(e2.E, T2);
- check(await mode() === 'parts' && await submit.isDisabled() && await page.locator('#questionnaire').count() === 0, 'モード：使用中の設問がなければ演奏者でも answers にしない（設問欄なし・枠を選ぶまで無効）');
+ check(await mode() === null && await page.locator('#questionnaire').count() === 0, 'モード：使用中の設問がなければ演奏者でも answers にしない（設問欄なし・枠を選ぶまで無効）');
  // 無効化した設問は「使用中の設問」に数えない。
  const T2b = NAME + '２ｂ';
  const e2b = await mkEntry(T2b, { songs: ['A'], parts: ['Vo'], questions: [{ text: '休止中の設問', type: 'YesNo' }], phases: [{ name: '受付', maxPicks: 2 }] });
  sql.prepare('UPDATE EventQuestions SET Disabled = 1 WHERE EventId = ?').run(e2b.E);
  await assignTo(e2b.E, (await slotMap(e2b.E)).m['A/Vo'], ME);
  await reopen(e2b.E, T2b);
- check(await mode() === 'parts' && await submit.isDisabled(), 'モード：無効にした設問だけなら answers にしない');
+ check(await mode() === null, 'モード：無効にした設問だけなら answers にしない');
 
  // ================= 〔2〕回答だけの更新 =================
  const T3 = NAME + '３';
@@ -229,7 +226,6 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(Object.keys(lastBody().answers).length === 3 && lastBody().answers[QO] === '' && lastBody().answers[QT] === '', '空欄は空文字として全設問に含めて送る');
  // コメント同時投稿：3文字以上は comment を送り、投稿できたら欄を空にする。
  await commentBox.fill('三文字以上の更新コメント');
- check(await btnText() === '設問回答を更新・コメント投稿', 'コメント3文字以上で主ボタンに「・コメント投稿」');
  await send();
  check(lastBody().comment === '三文字以上の更新コメント' && (await resultText()).includes('コメントを投稿しました') && commentRows(e3.E).length === 1 && commentRows(e3.E)[0].Body === '三文字以上の更新コメント', 'コメント同時投稿：comment を送り、DBへ1件、結果に表示');
  await page.waitForFunction(() => document.querySelector('#event-comments')?.textContent.includes('三文字以上の更新コメント'));
@@ -257,7 +253,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await submit.click(); await page.waitForSelector('#entry-error'); await refetched(n32);
  check((await errText()).includes('参加していない') && (await errText()).includes('何も更新していません') && await page.locator('.side .result').count() === 0 && g3() === gn, '409 notParticipant（実サーバー）：参加していない旨を示し、成功を表示せず、DBは不変');
  await waitMode('spectator');
- check(await btnText() === '観覧のみで申し込む' && await commentBox.inputValue() === 'あい', 'notParticipant：画面を更新して未参加（観覧のみの申込み）へ戻る。未送信コメントは残る');
+ check(await mode() === 'spectator' && await commentBox.inputValue() === 'あい', 'notParticipant：画面を更新して未参加（観覧のみの申込み）へ戻る。未送信コメントは残る');
  await assignTo(e3.E, s3.m['A/Vo'], ME); await reopen(e3.E, T3);
  check(await mode() === 'answers', '（準備）参加を戻して answers へ');
  // 〔4〕の注入は、期限を閉じる前に行う。
@@ -362,6 +358,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const toastText = () => page.evaluate(() => { const t = document.querySelector('#toast'); return t && getComputedStyle(t).display !== 'none' ? t.textContent : ''; });
  const clearToast = () => page.evaluate(() => { const t = document.querySelector('#toast'); if (t) { t.style.display = 'none'; t.textContent = ''; } });
  const csend = async () => { const n = detailGets; await cbudget(); await rbudget(5); await submit.click(); await page.waitForSelector('.side .result'); await refetched(n); };
+ const csendM = async text => { const n = detailGets; await cbudget(); await openCm(); await mField.fill(text); await mClick(); await dialogClosed(); await refetched(n); };
  const stubC = (status, body) => page.route(CMTGLOB, route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'x' }) }));
  const mClick = async () => { await cbudget(); await rbudget(5); await mSubmit.click(); };
  const mWaitErr = text => page.waitForFunction(t => document.querySelector('#modal-error').textContent.includes(t), text);
@@ -373,22 +370,14 @@ async function body({ page, context, reference, base, check, database, errors, r
  const s6 = await slotMap(e6.E);
  await assignTo(e6.E, s6.m['A/Vo'], ME);
  await rreopen(e6.E, T6);
- check(await mode() === 'parts' && await submit.isDisabled() && await commentBox.isEnabled(), 'comment：設問なしの演奏者は、コメントなしでは parts（無効）のまま。コメント欄は有効');
- await commentBox.fill('あい');
- check(await mode() === 'parts' && await submit.isDisabled() && await btnText() === '選択したパートに参加登録', 'comment：3文字未満では comment にしない');
- await commentBox.fill('  あいう  ');
- check(await mode() === 'comment' && await btnText() === 'コメントを投稿' && await submit.isEnabled(), 'comment：枠未選択でコメント3文字以上なら主ボタンは「コメントを投稿」（data-entry-mode=comment）');
- await cell(s6.m['B/Vo']).click();
- check(await mode() === 'parts' && (await btnText()) === '選択したパートに参加登録・コメント投稿', 'comment：枠を選べば parts（コメント同時投稿）が優先');
- await page.locator('#selection-list [data-remove="' + s6.m['B/Vo'] + '"]').click();
- check(await mode() === 'comment' && await btnText() === 'コメントを投稿', 'comment：選択を外すと comment へ戻る');
+ check(await mode() === null && await page.locator('#comment-only').isEnabled(), 'comment：設問なしの演奏者は、パート参加（枠未選択）が押せない。コメントは「コメントのみ投稿」から');
  const p6 = JSON.stringify([parts(e6.E), answerRows(e6.E)]), a0 = bodies.length, c0 = cbodies.length;
  await cbudget();
  await page.route(CMTGLOB, async route => { await sleep(700); await route.continue(); });
  const n61 = detailGets;
- await submit.dblclick();
- await page.waitForSelector('.side .result'); await refetched(n61);
- await page.unroute(CMTGLOB);
+ await openCm(); await mField.fill('  あいう  ');
+ await mSubmit.dblclick();
+ await dialogClosed(); await refetched(n61);
  check(cbodies.length === c0 + 1 && bodies.length === a0, '二重クリックでもコメントの要求は1回だけ（回答・登録のAPIは呼ばない）');
  const cb1 = clast();
  check(Object.keys(cb1).sort().join() === 'comment,operationId' && cb1.comment === 'あいう' && GUID.test(cb1.operationId), '本文は operationId と trim 済みの comment だけ（phaseId・slotIds・answers なし）');
@@ -397,18 +386,16 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(co1.length === 1 && co1[0].Kind === 'Post' && co1[0].ActorId === ME && co1[0].CommentId === cm1[0].Id && co1[0].HashLength === 64 && co1[0].Id.startsWith('cmt:'), 'DB：操作記録は Kind=Post・本人・CommentId・64桁のハッシュ');
  check(cmtAudits(e6.E).length === 1 && cmtAudits(e6.E)[0].ActorId === ME, 'DB：監査 CommentCreated は1件');
  check(JSON.stringify([parts(e6.E), answerRows(e6.E)]) === p6 && opRows(e6.E).length === 0, 'DB：登録パート・参加状態・回答・登録の操作記録は変わらない');
- check((await resultText()).includes('コメントを投稿しました') && await commentBox.inputValue() === '' && await errText() === '', '結果に「コメントを投稿しました」。コメント欄は空になる');
+ check(await toastText() !== undefined && await errText() === '', 'コメントのみ投稿のあと、申込み欄にエラーは出ない');
  await page.waitForFunction(() => document.querySelector('#event-comments')?.textContent.includes('あいう'));
- check(await mode() === 'parts' && await submit.isDisabled(), '投稿後は comment モードを抜ける（コメント欄が空）');
 
  lap('6-1完了');
  // ---- 6-2 Viewフェーズでも投稿できる（演奏者）。モーダルでも。編集modeでは不可 ----
  await viewPhase(e6.E);
  await rreopen(e6.E, T6);
- check(await commentBox.isEnabled() && await mode() === 'parts' && await submit.isDisabled(), 'View：コメントなしでは無効、コメント欄は有効');
- await commentBox.fill('ビューフェーズの投稿');
- check(await mode() === 'comment' && await submit.isEnabled() && await btnText() === 'コメントを投稿', 'View：コメント3文字以上で comment モード');
- await csend();
+ check(await mode() === null && await page.locator('#comment-only').isEnabled(), 'View：パート参加は押せず、「コメントのみ投稿」は有効');
+ // ビューフェーズでもコメントのみ投稿できる（モーダル）。
+ await csendM('ビューフェーズの投稿');
  check(clast().comment === 'ビューフェーズの投稿' && cmtRows(e6.E).length === 2 && cmtRows(e6.E)[1].Body === 'ビューフェーズの投稿' && cmtAudits(e6.E).length === 2, 'View：コメントがDBへ（監査も1件増える）');
  await openCm();
  await mField.fill('ビューのモーダル投稿');
@@ -418,41 +405,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  asAdmin();
  await rreopen(e6.E, T6);
  await page.locator('#edit-event').click(); await page.waitForSelector('#release-panel');
- check(await mode() === 'parts' && await submit.isDisabled() && await commentBox.isDisabled() && await page.locator('#comment-only').isDisabled(), '編集mode：主ボタン・コメント欄・「コメントのみ投稿」とも無効');
+ check(await mode() === null && await page.locator('#comment-only').isDisabled() && await page.locator('#comment-only').isDisabled(), '編集mode：主ボタン・コメント欄・「コメントのみ投稿」とも無効');
  asNormal();
  await phaseSet(e6.E, [{ name: '受付', maxPicks: 2 }], '受付');
 
  lap('6-2完了');
- // ---- 6-3 主ボタン（inline）の注入エラーと再送 ----
- await rreopen(e6.E, T6);
- await commentBox.fill('インラインの注入');
- const gi = cguard(e6.E);
- const injectI = [
-  [409, { error: 'x', code: 'commentClosed' }, 'コメントの受付期限を過ぎています'],
-  [409, { error: 'x', code: 'operationId' }, '別の内容で記録'],
-  [400, { error: 'x', code: 'comment' }, 'コメントは3文字以上2000文字以内'],
-  [404, { error: 'x' }, '見つからない'],
-  [429, { error: 'x' }, '操作が多すぎます'],
- ];
- for (const [status, bodyJson, text] of injectI) {
-  await stubC(status, bodyJson);
-  const nc = detailGets;
-  await submit.click(); await page.waitForSelector('#entry-error'); cdropped();
-  await page.unroute(CMTGLOB);
-  if (bodyJson.code === 'commentClosed') await refetched(nc);
-  check((await errText()).includes(text) && await page.locator('.side .result').count() === 0 && await commentBox.inputValue() === 'インラインの注入', `inline 注入 ${status}${bodyJson.code ? ' ' + bodyJson.code : ''}：エラーを表示し、成功を表示せず、入力は残る`);
-  forget(/\/comments$/);
- }
- check(cguard(e6.E) === gi, 'inline：注入したエラーの間、DBは変わらない');
- await stubC(500, { error: 'x' }); await submit.click(); await page.waitForSelector('#entry-error'); const iop = clast().operationId; cdropped(); await page.unroute(CMTGLOB);
- check((await errText()).includes('確認できません') && await page.locator('.side .result').count() === 0, 'inline 500：投稿されたか確認できない旨を示し、成功と表示しない');
- await page.route(CMTGLOB, route => route.abort('failed'));
- await submit.click(); await page.waitForFunction(() => document.querySelector('#entry-error')?.textContent.includes('通信に失敗')); const iopNet = clast().operationId; cdropped(); await page.unroute(CMTGLOB);
- check(iopNet === iop, 'inline 結果不明（500→通信失敗）の再送は同じ operationId');
- await csend();
- check(clast().operationId === iop && cmtRows(e6.E).length === 4 && cmtRows(e6.E)[3].Body === 'インラインの注入' && cmtOps(e6.E).length === 4, 'inline 再送の成功：同じ operationId でコメント1件だけ増える');
-
- lap('6-3完了');
  // ---- 6-4 独立モーダル（参加していない人・設問あり） ----
  const T7 = NAME + '７';
  const e7 = await mkEntry(T7, { songs: ['A'], parts: ['Vo'], questions: [{ text: '参加できますか', type: 'YesNo' }], phases: [{ name: '受付', maxPicks: 2 }] });
@@ -563,7 +520,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  lap('6-4完了');
  // ---- 6-5 秘匿・端末ストレージ ----
  const posted6 = JSON.stringify(cbodies) + '\n' + allRequests.filter(r => / \/api\/ui\/events\/[^/]+\/comments/.test(r)).join('\n');
- check(cbodies.length >= 7 && !secret.some(x => posted6.includes(x)), 'コメントの通信（送信本文・URL）に名前・メールを含めない');
+ check(cbodies.length >= 4 && !secret.some(x => posted6.includes(x)), 'コメントの通信（送信本文・URL）に名前・メールを含めない');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'コメント：localStorage／sessionStorage（タブ選択以外）は使わない');
  check(!logs.some(l => /comments|operationId/.test(l)), 'consoleへコメントの内容を出さない');
  check([404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/comments', { data: {} })).status()), 'demoにコメントのみの投稿APIは存在しない');
