@@ -215,6 +215,7 @@ public static class EventCreationEndpoints
         services.AddSingleton<EventRollbackReauthLock>(); // ロールバックの再認証の失敗ロック（メモリ上・有界。T57 PR③a）
         services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
         services.AddScoped<NotificationPreferenceService>();
+        services.AddScoped<NotificationKindService>(); // 種類ごとの通知設定（QNT9・36）
         services.AddScoped<NotificationSettingsService>(); // 通知の既定とイベントごとの設定（T64-1。画面は T62／T65）
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
@@ -296,6 +297,7 @@ public static class EventCreationEndpoints
         // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）の保存。同じ登録に載せる（実認証モードだけ）。
         app.MapSemNotificationPreferences();
         app.MapSemServiceNotices(); // 本人宛てのサービス通知のオン・オフと、アクセスした端末の一覧
+        app.MapSemNotificationKinds(); // 種類ごとの通知設定（本人の既定の置き換え。QNT36=A）
         app.MapSemNotificationDefaults(); // 本人の通知の既定（メール／Push × 開催・準備・開始。T64-1）
         app.MapSemNotificationEventSettings(); // 本人のイベントごとの通知設定（「あなたへの通知」タブ。T65 PR-3）
         app.MapSemEventPushRules();

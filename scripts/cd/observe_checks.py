@@ -182,6 +182,64 @@ class Checks(unittest.TestCase):
                 runs = integration if workflow == 'main-integration' else publication
                 return {'workflow_runs':[dict(r,head_sha=r.get('head_sha',sha)) for r in (runs or [])]}
         return GH()
+    def test_stale_notice_names_fixed_reason_for_newer_head(self):
+        # 観測した候補（commit=a…）がmainの先頭（d…）より古いとき、先頭の状態を固定語で返す。
+        push=lambda status,conclusion=None:dict(event='push',status=status,conclusion=conclusion)
+        pub=lambda status,conclusion=None:dict(event='workflow_run',status=status,conclusion=conclusion)
+        cases=[('INTEGRATION_NOT_SUCCESSFUL',[push('completed','failure')],[]),
+               ('INTEGRATION_PENDING',[push('in_progress')],[]),
+               ('PUBLICATION_PENDING',[push('completed','success')],[pub('queued')]),
+               ('HEAD_NOT_PUBLISHED',[push('completed','success')],[pub('completed','success')])]
+        for reason,integration,publication in cases:
+            with self.subTest(reason=reason):
+                notice=observe.stale_notice(self.fake_github(integration,publication),C)
+                self.assertEqual(notice,{'head':'d'*12,'reason':reason})
+                self.assertIn(reason,observe.STALE_TEXT)
+    def test_stale_notice_is_none_when_same_unknown_or_api_failure(self):
+        self.assertIsNone(observe.stale_notice(self.fake_github(sha=C['commit']),C))
+        self.assertIsNone(observe.stale_notice(self.fake_github(fail=True),C))
+        class Odd:
+            def current_main(self):return 'not-a-sha'
+        self.assertIsNone(observe.stale_notice(Odd(),C))
+    def test_main_warns_when_public_build_is_older_than_head_but_keeps_exit_zero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch',
+                     'SEM_PUBLIC_ORIGIN':TEST_ORIGIN,'GITHUB_STEP_SUMMARY':str(Path(folder)/'summary.md')}
+                gh=self.fake_github([dict(event='push',status='completed',conclusion='failure')])
+                output=io.StringIO()
+                with patch.dict(os.environ,env,clear=True), patch('observe.GitHub',return_value=gh), \
+                     patch('observe.eligible',return_value=C), \
+                     patch('observe.observe',return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), \
+                     contextlib.redirect_stdout(output):
+                    self.assertEqual(observe.main(),0)  # 判定は変えない
+                self.assertIn('::warning title=SEM 公開版がmainの先頭より古い::',output.getvalue())
+                self.assertIn('統合検証が成功していません',output.getvalue())
+                summary=Path(env['GITHUB_STEP_SUMMARY']).read_text()
+                self.assertIn('d'*12,summary)
+                report=json.loads(Path('verification/runtime-observation.json').read_text())
+                self.assertEqual(report['state'],'runtime-match')
+                self.assertEqual(report['stale'],{'head':'d'*12,'reason':'INTEGRATION_NOT_SUCCESSFUL'})
+                for text in [output.getvalue(),summary,Path('verification/runtime-observation.json').read_text()]:
+                    self.assertNotIn(TEST_ORIGIN,text)
+            finally:os.chdir(before)
+    def test_main_has_no_stale_warning_when_candidate_is_head(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before=os.getcwd()
+            try:
+                os.chdir(folder)
+                env={'GITHUB_REPOSITORY':'jp-raub/sem','GITHUB_EVENT_NAME':'workflow_dispatch','SEM_PUBLIC_ORIGIN':TEST_ORIGIN}
+                output=io.StringIO()
+                with patch.dict(os.environ,env,clear=True), patch('observe.GitHub',return_value=self.fake_github(sha=C['commit'])), \
+                     patch('observe.eligible',return_value=C), \
+                     patch('observe.observe',return_value={'state':'runtime-match','samples':3,'reason':'FRESH_BUILD_AND_READY'}), \
+                     contextlib.redirect_stdout(output):
+                    self.assertEqual(observe.main(),0)
+                self.assertNotIn('より古い',output.getvalue())
+                self.assertNotIn('stale',json.loads(Path('verification/runtime-observation.json').read_text()))
+            finally:os.chdir(before)
     def test_no_eligible_candidate(self):
         # 実行がまったく無い＝本物の欠落。失敗のまま。
         with self.assertRaisesRegex(observe.ObservationError,'^NO_ELIGIBLE_CURRENT_CANDIDATE$') as ctx:

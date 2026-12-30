@@ -227,11 +227,37 @@ window.SemCheckinItemView=(()=>{
   const x=cf.admin;x.app=c.app;x.esc=c.esc;x.unauthorized=c.unauthorized;x.readers=c.readers;
   paintAdmin();if(tabOn(c.app.querySelector('[data-event-tab="checkin"]'))&&!x.loading&&(!x.data||Date.now()-x.at>10000))loadAdmin(x);
  }
+ // 管理者のQR読取り・手動受付の確認モーダルに、確認事項と「参加者はまだ確認していない」旨を出す。受付の完了は止めない。
+ const mb={key:'',data:null,at:0,loading:false,boxes:new Set()};
+ function paintModalBox(box){
+  const q=box._ci;if(!q)return;
+  const d=mb.key===q.eventId?mb.data:null;
+  if(!d||!d.items.length){box.hidden=true;box.innerHTML='';return;}
+  const {esc}=q,done=(d.confirmations||[]).some(x=>x.userId===q.userId&&x.current);
+  box.hidden=false;
+  box.innerHTML=`<h3>確認・対応事項</h3><ol>${d.items.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ol><p class="tiny" role="status" data-confirm-state>${done?'参加者の確認：確認済みです。':'参加者の確認：まだ確認していません。受付は完了できます。'}</p>`;
+ }
+ async function loadModal(eventId){
+  if(mb.loading)return;mb.loading=true;
+  try{
+   const [items,conf]=await Promise.all([getJson('/api/ui/events/'+encodeURIComponent(eventId)+'/checkin-items'),getJson('/api/ui/events/'+encodeURIComponent(eventId)+'/checkin-confirmations')]);
+   if(!valid(items)||!conf||!Array.isArray(conf.confirmations))throw Error('shape');
+   mb.key=eventId;mb.data={items:items.items,confirmations:conf.confirmations.filter(x=>x&&typeof x.userId==='string')};mb.at=Date.now();
+  }catch{}
+  finally{mb.loading=false;}
+  for(const b of [...mb.boxes]){if(!b.isConnected){mb.boxes.delete(b);continue;}paintModalBox(b);}
+ }
+ function modalBlock(eventId,userId,esc){
+  const box=document.createElement('div');box.setAttribute('data-checkin-modal','');box.className='checkin-confirm-modal';box.hidden=true;box._ci={eventId,userId,esc};
+  mb.boxes.add(box);paintModalBox(box);
+  if(mb.key!==eventId||Date.now()-mb.at>8000)loadModal(eventId);
+  return box;
+ }
  // event-view.js から、イベント詳細を描くたびに呼ぶ。c：{app,esc,eventId,userId,selfState,canManage,readers,unauthorized}
  function syncCheckin(c){c.reload=c.reload||(()=>{});if(c.editing)return;try{syncSelf(c);syncAdmin(c);}catch{}
   for(const b of c.app.querySelectorAll('[data-event-tab="checkin"],[data-event-tab="manage"]'))b.addEventListener('click',()=>setTimeout(()=>{try{syncSelf(c);syncAdmin(c);if(c.canManage&&!c.editing)mountEvent(c,c.eventId,c.app.querySelector('.manage-panel'));}catch{}},0));}
  function refreshAdmin(){try{paintAdmin();}catch{}}
- function resetCheckin(){cf.self=null;cf.admin=null;resetEvent();}
+ function resetCheckin(){cf.self=null;cf.admin=null;mb.key='';mb.data=null;mb.boxes.clear();resetEvent();}
  function reset(){preset.reset();resetCheckin();}
- return {create,mountPreset,mountEvent,syncCheckin,refreshAdmin,reset,editing:()=>preset.editing()||!!(evInst&&evInst.editing())};
+ return {create,mountPreset,mountEvent,syncCheckin,refreshAdmin,modalBlock,reset,editing:()=>preset.editing()||!!(evInst&&evInst.editing())};
 })();
