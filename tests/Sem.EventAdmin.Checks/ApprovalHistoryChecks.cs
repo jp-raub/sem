@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Hosting;
@@ -63,6 +64,9 @@ static class ApprovalHistoryChecks
         Check(denied[0].Code == 404 && denied[1].Code == 404, "担当管理者は404（全体管理者だけ）");
         Check((await a.Get(List + "?x=1")).Code == 400 && (await a.Get(List + "?before=1.2&before=3.4")).Code == 400 && (await a.Get(List + "?from=2031-02-01&to=2031-01-01")).Code == 400, "未知・重複の問合せ・逆順の期間は400");
 
+        var badQ = new[] { "?limit=7", "?result=Other", "?applicant=", "?actor=x", "?scope=システム", "?reviewer=%00", "?action=x" };
+        Check((await Task.WhenAll(badQ.Select(q => a.Get(List + q)))).All(r => r.Code == 400), "監査履歴の絞り込みは 件数・申請者・申請事項・確認者・結果だけ（操作履歴用の指定は400）");
+
         // ---- 読取：一覧 -----------------------------------------------------------------------------------------------------------------
         var ok = await a.Get(List);
         Check(ok.Code == 200 && ok.Headers.Contains("no-store"), "全体管理者は200・no-store");
@@ -74,6 +78,17 @@ static class ApprovalHistoryChecks
         Check(mine.GetProperty("applicant").GetString() == "承認履歴 申請者" && mine.GetProperty("reviewer").GetString() == "承認履歴 管理者" && mine.GetProperty("result").GetString() == "Rejected", "申請者・確認者は表示名で出る");
         var goneRow = rows.Single(r => r.GetProperty("id").GetString() == goneId);
         Check(goneRow.GetProperty("applicant").GetString() == "削除済みユーザー" && !ok.Body.Contains("承認履歴 削除済み"), "削除済みの申請者は表示名を出さず「削除済みユーザー」");
+        // ---- 列の絞り込みと件数 -------------------------------------------------------------------------------------------------------------
+        static JsonElement[] Rows(Resp r) => r.Json().GetProperty("rows").EnumerateArray().ToArray();
+        var rej = Rows(await a.Get(List + "?result=Rejected")); var app = Rows(await a.Get(List + "?result=Approved"));
+        Check(rej.Length > 0 && app.Length > 0 && rej.All(r => r.GetProperty("result").GetString() == "Rejected") && app.All(r => r.GetProperty("result").GetString() == "Approved") && rej.Length + app.Length == rows.Length, "承認・否認で絞り込める");
+        var byApplicant = Rows(await a.Get(List + "?applicant=" + Uri.EscapeDataString("申請者")));
+        Check(byApplicant.Length > 0 && byApplicant.All(r => r.GetProperty("applicant").GetString()!.Contains("申請者")) && byApplicant.All(r => r.GetProperty("id").GetString() != goneId), "申請者の部分一致で絞り込める（削除済みユーザーは表示名で当たらない）");
+        Check(Rows(await a.Get(List + "?applicant=" + Uri.EscapeDataString("削除済み"))).Any(r => r.GetProperty("id").GetString() == goneId), "削除済みユーザーは「削除済みユーザー」で絞り込める");
+        Check(Rows(await a.Get(List + "?reviewer=" + Uri.EscapeDataString("履歴 管理者"))).Length > 0 && Rows(await a.Get(List + "?reviewer=zzzz")).Length == 0, "確認者の部分一致で絞り込める");
+        Check(Rows(await a.Get(List + "?summary=" + Uri.EscapeDataString("招待リンク"))).All(r => r.GetProperty("summary").GetString()!.Contains("招待リンク")) && Rows(await a.Get(List + "?summary=" + Uri.EscapeDataString("招待リンク"))).Length > 0, "申請事項の部分一致で絞り込める");
+        Check(Rows(await a.Get(List + "?limit=20&result=Rejected&applicant=" + Uri.EscapeDataString("申請者"))).All(r => r.GetProperty("result").GetString() == "Rejected" && r.GetProperty("applicant").GetString()!.Contains("申請者")), "複数の列の指定はすべて満たす行だけ（AND）");
+        Check(Rows(await a.Get(List + "?limit=20")).Length <= 20, "件数を指定できる");
         var times = rows.Select(r => r.GetProperty("at").GetString()!).ToArray();
         Check(times.SequenceEqual(times.OrderByDescending(x => x, StringComparer.Ordinal)), "判断の新しい順");
         Check(!ok.Body.Contains(applicant.Id) && !ok.Body.Contains(admin.Id) && !ok.Body.Contains("合成の申請理由") && !ok.Body.Contains("否認理由") && !ok.Body.Contains("@"), "一覧にID・メール・理由を出さない");
