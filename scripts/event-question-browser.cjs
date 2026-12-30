@@ -121,7 +121,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const getsBefore = urls.length;
  await enter(E1);
  check(urls.slice(getsBefore).some(u => u.endsWith('/api/ui/events/' + E1 + '/questions/editor')), '編集modeでイベント設問の編集用取得（GET .../questions/editor）を使う');
- const sections = await page.locator('.manage-panel > section').evaluateAll(ss => ss.map(s => s.querySelector('h2')?.textContent));
+ const sections = await page.locator('.manage-panel > section:not(#manage-edit-frame):not(#manage-proxy-frame)').evaluateAll(ss => ss.map(s => s.querySelector('h2')?.textContent));
  check(sections.join(',') === 'フェーズ設定,イベント設問,イベント限定管理者設定' && await page.locator('.event-layout > div > section #question-section').count() === 0, 'イベント設問の区画が編集modeにイベント管理のタブへ出る（フェーズ設定・イベント設問・イベント限定管理者設定の順。監査ログは「監査」タブ）');
  check((await texts()).join(',') === ['A', 'B', 'C', 'D'].map(x => SECRET + x).join(','), '編集用取得の設問（保存順）を描画する');
  const smalls = await page.locator('#question-section .question-definition small').allTextContents();
