@@ -88,7 +88,7 @@ public static class ServiceSettingsRestorer
     /// 保管の内容を、DB <paramref name="database"/> へ適用する（<paramref name="dryRun"/> なら適用せず件数だけ）。<paramref name="actor"/> は更新者として書く利用者ID（存在する利用者）。
     /// 呼び出し側が、直前の状態の保管を取り、保管の整合（<see cref="Load"/>）を確認してから呼ぶ。
     /// </summary>
-    public static ServiceSettingsRestoreResult Apply(string database, byte[] content, string[] snapshotMigrations, string actor, DateTimeOffset now, bool dryRun)
+    public static ServiceSettingsRestoreResult Apply(string database, byte[] content, string actor, DateTimeOffset now, bool dryRun)
     {
         try {
             using var doc = JsonDocument.Parse(content);
@@ -97,9 +97,7 @@ public static class ServiceSettingsRestorer
             using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, DefaultTimeout = 10, Pooling = false }.ToString());
             c.Open();
             using var tx = c.BeginTransaction(deferred: false); // BEGIN IMMEDIATE
-            var current = new List<string>();
-            using (var q = c.CreateCommand()) { q.Transaction = tx; q.CommandText = "SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\""; using var r = q.ExecuteReader(); while (r.Read()) current.Add(r.GetString(0)); }
-            if (!current.SequenceEqual(snapshotMigrations, StringComparer.Ordinal)) return new("migrations", []);
+            if (!ShapeCompatible(c, tx, tables)) return new("schema", []);
             var counts = new Dictionary<string, int>();
             var run = new Run(c, tx, actor, now.ToUnixTimeSeconds(), counts);
             // 配色（追加分）→ サイトの既定 → 追加の配色の取り除き（使われていないものだけ）
@@ -115,6 +113,40 @@ public static class ServiceSettingsRestorer
             return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray());
         } catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy", []); }
         catch (Exception e) when (e is SqliteException or JsonException or KeyNotFoundException or InvalidOperationException or InvalidCastException or FormatException or IOException) { return new("failed", []); }
+    }
+
+
+    /// <summary>
+    /// 保管の表の形が、いまのDBの形に合うか。migrationの一覧は見ない（無関係な表の追加のたびに、すべての保管が戻せなくなるため）。
+    /// 戻す対象の表ごとに、保管の行の列がすべて今の表にあり、今の表にだけある列は省略できる（NULL可・既定値あり）なら合う。
+    /// 列の削除・改名・必須列の追加など、形が合わない保管は戻さない（<c>schema</c>）。列の意味が変わる変更（同じ列名で値の意味が変わる等）は、列名では分からないので、
+    /// 制約（CHECK・外部キー・NOT NULL）に反すれば適用の途中で失敗して全体を取り消す。
+    /// </summary>
+    static bool ShapeCompatible(SqliteConnection c, SqliteTransaction tx, JsonElement tables)
+    {
+        foreach (var (table, _) in Labels)
+        {
+            if (!tables.TryGetProperty(table, out var rows) || rows.ValueKind != JsonValueKind.Array) return false;
+            var columns = new Dictionary<string, bool>(StringComparer.Ordinal); // 列名 → 省略できるか
+            using (var q = c.CreateCommand())
+            {
+                q.Transaction = tx; q.CommandText = "SELECT name, \"notnull\", dflt_value, pk FROM pragma_table_info($t)"; q.Parameters.AddWithValue("$t", table);
+                using var r = q.ExecuteReader();
+                while (r.Read()) columns[r.GetString(0)] = r.GetInt64(1) == 0 || !r.IsDBNull(2);
+            }
+            if (columns.Count == 0) return false;
+            HashSet<string>? first = null;
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object) return false;
+                var names = row.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+                if (first is null) first = names; else if (!first.SetEquals(names)) return false;
+            }
+            if (first is null) continue; // 空の表：書き込む列は今のコードが決める
+            if (first.Any(n => !columns.ContainsKey(n))) return false;
+            if (columns.Any(kv => !first.Contains(kv.Key) && !kv.Value)) return false;
+        }
+        return true;
     }
 
     static List<Dictionary<string, object?>> Rows(JsonElement tables, string table) =>
