@@ -971,7 +971,7 @@ await Run(async db=>{
  var dataAfter=await TableData(db,others);
  Check(others.All(t=>dataBefore[t]==dataAfter[t]),"（画面デザイン）他の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.Where(t=>t!="SelfReleaseRequests").SequenceEqual(tablesBefore),"（画面デザイン）表は増減しない");
+ Check(tablesAfter.Where(NotNoticeTable).Where(t=>t!="SelfReleaseRequests").SequenceEqual(tablesBefore),"（画面デザイン）表は増減しない");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_table_info('UserThemePreferences') WHERE name='Style' AND \"notnull\"=0")==1&&await Scalar(db,"SELECT COUNT(*) FROM pragma_table_info('SiteThemePreferences') WHERE name='Style' AND \"notnull\"=0")==1,"（画面デザイン）列 Style はNULL可で2表へ増える");
  Check(await Scalar(db,"SELECT COUNT(*) FROM UserThemePreferences WHERE UserId='synthetic-user' AND Mode=1 AND RowVersion=2 AND Style IS NULL")==1&&await Scalar(db,"SELECT COUNT(*) FROM SiteThemePreferences WHERE Id=1 AND Mode=2 AND RowVersion=3 AND Style IS NULL")==1,"（画面デザイン）既存行は保たれ、Styleは未設定（既定のA）");
  await Execute(db,"UPDATE UserThemePreferences SET Style=3 WHERE UserId='synthetic-user'");
@@ -995,7 +995,7 @@ await Run(async db=>{
  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==67,"（画面CSS）直前から更新");
  Check(others.All(t=>dataBefore[t]==TableData(db,others).Result[t]),"（画面CSS）他の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.Where(t=>t!="ApprovalRecords").SequenceEqual(tablesBefore),"（画面CSS）表は増減しない（以後に追加した承認履歴の表を除く）");
+ Check(tablesAfter.Where(NotNoticeTable).Where(t=>t!="ApprovalRecords").SequenceEqual(tablesBefore),"（画面CSS）表は増減しない（以後に追加した承認履歴の表を除く）");
  foreach(var t in new[]{"UserThemePreferences","SiteThemePreferences"})
   Check(await Scalar(db,$"SELECT COUNT(*) FROM pragma_table_info('{t}') WHERE name='CustomCss' AND \"notnull\"=0")==1&&await Scalar(db,$"SELECT COUNT(*) FROM pragma_table_info('{t}') WHERE name='CustomCssEnabled' AND \"notnull\"=1 AND dflt_value='0'")==1,"（画面CSS）"+t+" の列は CustomCss（NULL可）・CustomCssEnabled（NOT NULL・既定0）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM UserThemePreferences WHERE UserId='synthetic-user' AND Mode=1 AND Style=2 AND RowVersion=2 AND CustomCss IS NULL AND CustomCssEnabled=0")==1&&await Scalar(db,"SELECT COUNT(*) FROM SiteThemePreferences WHERE Id=1 AND Mode=2 AND Style=3 AND RowVersion=3 AND CustomCss IS NULL AND CustomCssEnabled=0")==1,"（画面CSS）既存行は他の値を保ち、本文なし・無効");
@@ -1196,7 +1196,7 @@ await Run(async db=>{
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]||t=="AdminNotificationPreferences"),"（承認通知の統合）受け取り方法の表以外の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.Where(t=>t is not ("UserNotificationKindSettings" or "EventSlotLocks")).SequenceEqual(tablesBefore),"（承認通知の統合）表は増えも減りもしない（データだけの変更）");
+ Check(tablesAfter.Where(NotNoticeTable).Where(t=>t is not ("UserNotificationKindSettings" or "EventSlotLocks")).SequenceEqual(tablesBefore),"（承認通知の統合）表は増えも減りもしない（データだけの変更）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM AdminNotificationPreferences WHERE Kind IN ('InvitationRequested','account-deletion-request','account-recovery-request')")==0,"（承認通知の統合）旧3種類の行は残らない");
  async Task<string> Row(string user)=>string.Join(",",(await Rows(db,"SELECT MailEnabled,PushEnabled,Version,ChangedAt FROM AdminNotificationPreferences WHERE Kind='approval-required' AND UserId='"+user+"'")).Select(r=>string.Join("/",r)));
  Check(await Row("u-one")=="1/1/1/1800000100","（承認通知の統合）1種類だけメールをオンにしていた人：メールもオン。行のない種類は既定（Push）なのでPushもオン");
