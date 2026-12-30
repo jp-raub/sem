@@ -13,6 +13,12 @@ public sealed class EventSpectatorWait {
  public string RegisteredAt {get;set;}="";public string RegisteredBy {get;set;}="";
 }
 
+/// <summary>パート参加の仮申し込みのロック（5分。期限は <c>ExpiresAt</c>）。1枠＝1行（主キー SlotId）で、ロック中の枠は他の人が選べない。期限切れの行は次の操作で消す。</summary>
+public sealed class EventSlotLock {
+ public string SlotId {get;set;}="";public string EventId {get;set;}="";public string UserId {get;set;}="";
+ public string LockedAt {get;set;}="";public string ExpiresAt {get;set;}="";
+}
+
 public sealed class RegistrationOperation {
  public string Id {get;set;}="";public string EventId {get;set;}="";
  public string ActorId {get;set;}="";public string SubjectId {get;set;}="";

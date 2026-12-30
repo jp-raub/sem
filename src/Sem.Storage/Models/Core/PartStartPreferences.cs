@@ -55,6 +55,14 @@ public sealed class UserServiceNoticeOptOut {
  public string UserId {get;set;}=""; public string Kind {get;set;}=""; public long ChangedAt {get;set;}
 }
 
+// 本人の通知の種類ごとの受け取り設定（メール・プッシュ・何分前）。行がない＝既定（コードの NotificationKindRules が本人の状況から決める）。
+// 保存する値は本人の「設定」で、プッシュが使えない間のメール必須などの実効値は保存せず、読むときにコードが決める。LeadMinutes は「何分前」がある種類だけ（NULL＝その種類の既定）。
+public sealed class UserNotificationKindSetting {
+ public string UserId {get;set;}=""; public string Kind {get;set;}="";
+ public bool MailEnabled {get;set;} public bool PushEnabled {get;set;} public int? LeadMinutes {get;set;}
+ public long Version {get;set;} public long ChangedAt {get;set;}
+}
+
 // アクセスした端末の最小の記録。ログイン成功時に、種類（PC・スマートフォン・タブレット）・ブラウザー・OSの粗い分類で1行にまとめる。
 // IPアドレス・生のUser-Agent・端末の識別子（Cookie等）は残さない。同じ分類の端末は区別できない。
 public sealed class AccountDevice {

@@ -62,6 +62,7 @@ public static class EventAuditReader
         [ManualNotificationService.SentAction] = "任意通知の送信",
         [EventPushRuleService.EnabledAction] = "管理ルールの通知を有効化",
         [EventPushRuleService.DisabledAction] = "管理ルールの通知を無効化",
+        [EventPushRuleService.LeadChangedAction] = "管理ルールの通知の「何分前」を変更",
         [CheckinQrService.IssuedAction] = "受付QR発行",
         [CheckinReadService.ReadAction] = "受付QR読取",
         [ReceptionCompleteService.CompletedAction] = "受付完了",
@@ -121,7 +122,7 @@ public static class EventAuditReader
         [EventWaitlistService.WaitRegisteredAction] = CategoryEntry, [EventWaitlistService.WaitCancelledAction] = CategoryEntry, [EventWaitlistService.PromotedAction] = CategoryEntry, [EventWaitlistSettingService.AuditAction] = CategorySettings,
         [CheckinQrService.IssuedAction] = CategoryDay, [CheckinReadService.ReadAction] = CategoryDay, [ReceptionCompleteService.CompletedAction] = CategoryDay, [ReceptionCancelService.CancelledAction] = CategoryDay,
         [ProgressRecordService.RecordedAction] = CategoryDay, [ProgressEstimateService.SavedAction] = CategoryDay, [ProgressShorteningService.ApprovedAction] = CategoryDay,
-        [ManualNotificationService.SentAction] = CategoryNotify, [EventPushRuleService.EnabledAction] = CategoryNotify, [EventPushRuleService.DisabledAction] = CategoryNotify,
+        [ManualNotificationService.SentAction] = CategoryNotify, [EventPushRuleService.EnabledAction] = CategoryNotify, [EventPushRuleService.DisabledAction] = CategoryNotify, [EventPushRuleService.LeadChangedAction] = CategoryNotify,
         [EventSnapshotService.TakenAction] = CategoryBackup, [EventSnapshotService.RolledBackAction] = CategoryBackup,
     };
     public static string ActionCategory(string action) => ActionCategories.GetValueOrDefault(action, CategoryOther);

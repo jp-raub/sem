@@ -71,7 +71,7 @@ public sealed class AdminNotificationService(ApplicationDbContext db, TimeProvid
 
     public async Task<AdminNotificationResult> SaveAsync(AccountPasskeySession s, IReadOnlyList<AdminNotificationChange> changes, CancellationToken ct)
     {
-        if (changes.Count is 0 or > 50 || changes.Select(c => c.Kind).Distinct(StringComparer.Ordinal).Count() != changes.Count || changes.Any(c => !AdminNotificationKinds.IsScreenKind(c.Kind) || c.ExpectedVersion is < 0 or > (1L << 53)))
+        if (changes.Count is 0 or > 50 || changes.Select(c => c.Kind).Distinct(StringComparer.Ordinal).Count() != changes.Count || changes.Any(c => !AdminNotificationKinds.IsScreenKind(c.Kind) || c.ExpectedVersion is < 0 or > (1L << 53) || !c.Mail && !c.Push)) // どちらも選ばない保存は受け付けない（QNT2。少なくとも1つは必須）
             return new(AdminNotificationStatus.Invalid);
         await db.Database.OpenConnectionAsync(ct);
         try

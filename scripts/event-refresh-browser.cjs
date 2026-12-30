@@ -299,7 +299,9 @@ async function body({ page, context, reference, base, check, database, errors, r
  const s7 = await slotMap(e7.E);
  await open(page, e7.E, T7);
  await cell(s7.m['A/Vo']).click(); await commentBox.fill('失敗中も残す下書き'); await page.locator('body').click({ position: { x: 1, y: 1 } });
- const keep = async label => { check(await page.locator('.hero h1').count() === 1 && await page.locator('#retry-detail').count() === 0 && await page.locator('#login-form').count() === 0 && await chips() === 1 && await commentBox.inputValue() === '失敗中も残す下書き' && !(await dlgOpen()), label); await dismiss(); };
+ // 下書きは観覧のモーダルでも同じ欄に出る（仮申し込みの通信が起きない流れで読む。書込みの回数に数えない）。
+ const spectatorComment = async () => { await dismiss(); await page.locator('#apply-spectator').click(); await page.locator('#entry-dialog #comment-input').waitFor(); return page.evaluate(() => document.querySelector('#entry-dialog #comment-input').value); };
+ const keep = async label => { check(await page.locator('.hero h1').count() === 1 && await page.locator('#retry-detail').count() === 0 && await page.locator('#login-form').count() === 0 && await chips() === 1 && await spectatorComment() === '失敗中も残す下書き' && !(await dlgOpen()), label); await dismiss(); };
  let hits = 0; const hit = () => { hits++; };
  const failTick = async (glob, handler, label) => {
   await rbudget(); hits = 0; await page.route(glob, handler);

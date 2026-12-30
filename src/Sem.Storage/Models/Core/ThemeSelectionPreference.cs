@@ -14,6 +14,8 @@ public sealed class UserThemePreference
     public string? CustomCss { get; set; }
     /// <summary>CSSの上書きを適用するか。無効にしても本文は残す（直して再び有効にできる）。</summary>
     public bool CustomCssEnabled { get; set; }
+    /// <summary>表の行の高さ（compact／standard／comfortable。null=未設定＝標準）。アカウントに保存し、どの端末でも同じにする。値の検査はサーバーが行う。</summary>
+    public string? TableDensity { get; set; }
     public long RowVersion { get; set; }
 }
 

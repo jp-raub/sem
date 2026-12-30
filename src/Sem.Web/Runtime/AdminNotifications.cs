@@ -17,21 +17,30 @@ public static class AdminNotificationKinds
     /// <summary>行が無い種類の既定。Push は端末を登録した管理者だけに届く（端末の登録が本人の同意）。メールは選ばない限り送らない。</summary>
     public const bool DefaultMail = false, DefaultPush = true;
 
+    /// <summary>受け取り方法の設定の種類（通知の決定QNT24）。招待の依頼・アカウント削除の申請・アカウント復旧の申請・登録の取り消しの申請を、設定では1つの「承認が必要な項目がある」にまとめる。
+    /// 受信箱の通知と配信の行は発生元の種類のまま（申請1件につき1通）。受け取り方法の行（<c>AdminNotificationPreferences</c>）だけがこの種類で保存される。</summary>
+    public const string ApprovalRequired = "approval-required";
+    /// <summary>メール・Pushに載せる固定の文面（QNT24）。種類名と承認待ちボックスへの案内だけで、申請者名・理由・イベント名は載せない。</summary>
+    public const string NoticeTitle = "承認が必要な項目があります", NoticeBody = "承認待ちボックスに、確認が必要な項目があります。サインインして確認してください。";
+
     public static readonly IReadOnlyList<AdminNotificationKind> All =
     [
-        new(InvitationRequested, "招待リンクの依頼", "利用者から招待リンクの発行が依頼されたとき。"),
-        new(AccountDeletionRequest, "アカウント削除の申請", "利用者がアカウントの削除を申請したとき（理由を確認して承認・却下します）。"),
-        new(AccountRecoveryRequest, "アカウント復旧の申請", "利用者が削除済みアカウントの履歴の引き継ぎ（復旧）を申請したとき（説明を確認して承認・却下します）。"),
+        new(ApprovalRequired, "承認が必要な項目がある", "招待リンクの依頼・アカウント削除の申請・アカウント復旧の申請・登録の取り消しの申請など、承認または却下が必要な項目が届いたとき（申請1件ごとに1通。メール・Pushには種類名と承認待ちボックスの案内だけを載せます）。"),
     ];
+
+    /// <summary>通知（受信箱・配信）の発生元の種類から、受け取り方法を保存する種類へ。承認が必要な項目はすべて <see cref="ApprovalRequired"/>。</summary>
+    public static string PreferenceKind(string kind) => IsKnown(kind) ? ApprovalRequired : kind;
 
     /// <summary>参加者が自分の登録を取り消したとき、そのイベントの担当管理者へ届く通知（QSR1=B）。宛先は全体管理者ではなく<b>担当管理者</b>なので、全体管理者向けの設定画面（<see cref="All"/>）には並べない。
     /// 受け取り方法は既定（Pushのみ。端末を登録した人だけ）で固定。送信時の再確認も「全体管理者」でなく「いずれかのイベントの担当管理者」で行う。</summary>
     public const string SelfRelease = "self-release";
     public static bool IsEventAdminKind(string kind) => string.Equals(kind, SelfRelease, StringComparison.Ordinal);
 
-    public static bool IsKnown(string kind) => IsEventAdminKind(kind) || All.Any(k => string.Equals(k.Kind, kind, StringComparison.Ordinal));
+    /// <summary>通知（受信箱・配信）の発生元の種類（4つ）。受け取り方法を保存する種類（<see cref="ApprovalRequired"/>）は含まない。</summary>
+    public static readonly IReadOnlyList<string> SourceKinds = [InvitationRequested, AccountDeletionRequest, AccountRecoveryRequest, SelfRelease];
+    public static bool IsKnown(string kind) => SourceKinds.Any(k => string.Equals(k, kind, StringComparison.Ordinal));
     /// <summary>設定画面で選べる種類（全体管理者向け）だけ。</summary>
-    public static bool IsScreenKind(string kind) => All.Any(k => string.Equals(k.Kind, kind, StringComparison.Ordinal));
+    public static bool IsScreenKind(string kind) => string.Equals(kind, ApprovalRequired, StringComparison.Ordinal);
 }
 
 /// <summary>
@@ -48,6 +57,15 @@ public static class AdminNotificationPlanner
     /// <summary>管理者が、その種類で各経路を受け取るか（行が無ければ既定）。</summary>
     public static (bool Mail, bool Push) Effective(AdminNotificationPreference? row) => row is null ? (AdminNotificationKinds.DefaultMail, AdminNotificationKinds.DefaultPush) : (row.MailEnabled, row.PushEnabled);
 
+    /// <summary>実際に使う受け取り方法（QNT2・QNT12・QNT25）：どちらも選んでいなければ既定（Push）にし、Pushを使えない（端末がない）間はメールを必須にする。保存した選択は変えない（端末を登録すれば元の選択に戻る）。</summary>
+    public static (bool Mail, bool Push) Resolve(AdminNotificationPreference? row, bool hasDevice)
+    {
+        var (mail, push) = Effective(row);
+        if (!mail && !push) push = AdminNotificationKinds.DefaultPush;
+        if (!hasDevice) mail = true;
+        return (mail, push);
+    }
+
     internal static bool UsableAddress(string? email) => !string.IsNullOrWhiteSpace(email) && !email.Any(char.IsControl) && !email.Any(char.IsWhiteSpace);
 
     public static async Task AdmitAsync(ApplicationDbContext db, string kind, string businessId, IReadOnlyCollection<string> recipients, long now, CancellationToken ct)
@@ -55,7 +73,8 @@ public static class AdminNotificationPlanner
         if (!AdminNotificationKinds.IsKnown(kind)) throw new InvalidOperationException("kind");
         var ids = recipients.Distinct(StringComparer.Ordinal).ToArray();
         if (ids.Length == 0) return;
-        var prefs = await db.AdminNotificationPreferences.AsNoTracking().Where(p => p.Kind == kind && ids.Contains(p.UserId)).ToDictionaryAsync(p => p.UserId, StringComparer.Ordinal, ct);
+        var prefKind = AdminNotificationKinds.PreferenceKind(kind);
+        var prefs = await db.AdminNotificationPreferences.AsNoTracking().Where(p => p.Kind == prefKind && ids.Contains(p.UserId)).ToDictionaryAsync(p => p.UserId, StringComparer.Ordinal, ct);
         var mailable = (await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && (u.IsAdmin || AdminNotificationKinds.IsEventAdminKind(kind)) && u.Enabled && u.EmailConfirmed && u.Email != null).Select(u => new { u.Id, u.Email }).ToListAsync(ct))
             .Where(u => UsableAddress(u.Email)).Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
         var withDevice = (await db.PushDevices.AsNoTracking().Where(d => ids.Contains(d.UserId)).Select(d => d.UserId).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
@@ -65,7 +84,7 @@ public static class AdminNotificationPlanner
         var added = 0;
         foreach (var userId in ids.Order(StringComparer.Ordinal))
         {
-            var (mail, push) = Effective(prefs.GetValueOrDefault(userId));
+            var (mail, push) = Resolve(prefs.GetValueOrDefault(userId), withDevice.Contains(userId));
             var messageId = messageIds[userId];
             if (mail && mailable.Contains(userId) && !existing.Contains(messageId + "|" + Mail)) { db.AdminNotificationDeliveries.Add(Row(messageId, Mail, userId, kind, now, MailWindowSeconds)); added++; }
             if (push && withDevice.Contains(userId) && !existing.Contains(messageId + "|" + Push)) { db.AdminNotificationDeliveries.Add(Row(messageId, Push, userId, kind, now, PushWindowSeconds)); added++; }
