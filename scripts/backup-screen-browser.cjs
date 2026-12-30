@@ -532,7 +532,7 @@ async function body({ page, context, reference, base, check, database, errors, r
    await openBk({ body: catBody({ items: [{ id: 'x', reason: 'auto', at: 1, valid: true, bytes: 1 }] }) }); check(await page.locator('#cat-retry').count() === 1 && await page.locator('#cat-list').count() === 0, '形の合わない応答は採用しない');
    // メニューの枠：?f=settings／?f=list
    await openBk({}, 'settings');
-   check(await page.locator('#backup-schedule').isVisible() && await page.locator('#backup-manual-info').isVisible() && await page.locator('#service-settings-backup').isVisible() && !(await page.locator('#service-restore').isVisible()), 'バックアップ設定の枠：時刻設定・手動の説明・自動保管の説明だけ');
+   check(await page.locator('#backup-schedule').isVisible() && await page.locator('#backup-manual-info').isVisible() && await page.locator('#service-settings-backup').count() === 0 && !(await page.locator('#service-restore').isVisible()), 'バックアップ設定の枠：時刻設定・手動の説明だけ（サービス設定の自動保管の説明は出さない。2026-12-30 指示）');
    await openBk({}, 'list');
    check(await page.locator('#service-restore').isVisible() && !(await page.locator('#backup-schedule').isVisible()), 'バックアップ一覧の枠：一覧と復旧だけ');
   }

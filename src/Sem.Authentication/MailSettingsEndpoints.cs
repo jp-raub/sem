@@ -248,7 +248,7 @@ public static class MailSettingsEndpoints
     const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直して最新の状態を確認してください。";
     const string StateConflict = "この候補は承認できる状態ではありません。もう一度保存して確認メールを受け取り、承認をやり直してください。";
 
-    static readonly string[] Actions = ["state", "pending", "reauth-options", "submit", "resend", "approve"];
+    static readonly string[] Actions = ["state", "pending", "reauth-options", "submit", "resend", "approve", "cancel"];
     /// <summary>初期設定（端末表示）の限定セッションに許す操作。巻き戻し・再認証の発行は含めない。新しい流れ（<c>submit</c>・<c>resend</c>・<c>approve</c>・<c>pending</c>）は再認証なし・理由は固定文「初期設定」（Q46）。
     /// 旧操作は PR-3 で撤去した（<see cref="Actions"/> に無いので404）。</summary>
     static readonly string[] SetupActions = ["state", "pending", "submit", "resend", "approve"];
@@ -337,6 +337,15 @@ public static class MailSettingsEndpoints
                     { Diagnose("rejected", "approve-throttled"); await JsonPostBoundary.WriteError(context, StatusCodes.Status429TooManyRequests, Throttled); return; }
                     var r = await service.ApproveAsync(session, input, ct);
                     if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
+                    await context.Response.WriteAsJsonAsync(StateBody(r.Value!), ct);
+                    break;
+                }
+                case "cancel":
+                {
+                    var input = MailSettingsRules.ParseResend(root); // 操作番号と改訂ID（再送と同じ形）
+                    var r = await service.CancelAsync(session, input, ct);
+                    if (!await Fail(context, r.Status, r.Code, Diagnose)) return;
+                    Diagnose("cancel", "ok");
                     await context.Response.WriteAsJsonAsync(StateBody(r.Value!), ct);
                     break;
                 }

@@ -31,7 +31,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const defState=()=>page.evaluate(()=>[...document.querySelectorAll('input[data-def]')].map(i=>i.dataset.def+':'+(i.checked?1:0)).join(','));
 
  check(await defState()==='pushOpening:1,mailOpening:0,pushPreparation:1,mailPreparation:0,pushPartStart:0,mailPartStart:0'&&await page.locator('#save-defaults').isDisabled(),'イベントの既定は既定値（Push＝開催・曲準備ON／曲開始OFF、メール＝すべてOFF）で表示し、変更がなければ保存できない（T64-1）');
- check((await page.locator('#my-notify-frame').textContent()).includes('作成済みのイベントには影響しません')&&await page.locator('#my-notify-frame').evaluate(e=>!e.closest('[hidden]')),'作成済みイベントに影響しない旨と、メールはオプトインの説明を出す');
+ check((await page.locator('#my-content-frame').textContent()).includes('作成済みのイベントには影響しません')&&await page.locator('#my-notify-frame').evaluate(e=>!e.closest('[hidden]')),'作成済みイベントに影響しない旨と、メールはオプトインの説明を出す');
  await page.locator('#def-mail-Opening').check();check(await page.locator('#save-defaults').isEnabled(),'変更すると保存できる');
  await page.route('**/api/ui/notification-defaults',route=>route.request().method()==='POST'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"x","code":"version"}'}):route.continue());
  await page.locator('#save-defaults').click();await page.waitForSelector('#reload-defaults');
@@ -242,7 +242,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const budget=async(n=30)=>{for(;;){const t=Date.now();if(readStamps.filter(x=>t-x<61000).length+n<=150)return;await new Promise(r=>setTimeout(r,1500));}};
  await budget();await page.goto(base+'/#/account');await page.waitForSelector('#service-notices');await page.waitForSelector('#my-access-devices-slot table, #access-devices-empty');
  check(await page.locator('#service-notices tbody tr').count()===6&&await page.locator('#service-notices [data-always="true"]').count()===5&&await page.locator('#service-notices input[data-service-kind]').count()===1&&await page.locator('#service-notice-InvitationDecided').isChecked(),'サービスの通知：オン・オフを選べるのは「招待の依頼の結果」だけ（既定はオン）。ほか5種類は「常に送信」と示す');
- check((await page.locator('#my-notify-frame h3').allTextContents()).join('|')==='端末設定|通知する内容'&&(await page.locator('#my-notify-frame h4').allTextContents()).slice(0,3).join('|')==='アクセスのあった端末|サービスの通知|イベントの通知（プリセット）'||(await page.locator('#my-notify-frame h4').allTextContents()).join('|').includes('サービスの通知'),'あなたへの通知の見出し：端末設定（アクセスのあった端末）／通知する内容（サービスの通知・イベントの通知（プリセット））');
+ check((await page.locator('#my-notify-frame > h2,#my-access-frame > h2,#my-content-frame > h2').allTextContents()).join('|')==='あなたへの通知：端末設定|あなたへの通知：アクセスのあった端末|あなたへの通知：通知する内容'&&(await page.locator('#my-content-frame h3').allTextContents()).join('|')==='サービスの通知|イベントの通知（プリセット）','あなたへの通知の枠：端末設定／アクセスのあった端末／通知する内容（サービスの通知・イベントの通知（プリセット））に分ける');
  const csrf=async()=>page.evaluate(async()=>(await (await fetch('/api/auth/csrf',{credentials:'same-origin'})).json()).token);
  const postNotice=async body=>{const t=await csrf();return page.evaluate(async([t,b])=>{const r=await fetch('/api/ui/service-notices',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify(b)});return r.status;},[t,body]);};
  check(await postNotice({kind:'AuthEmail',enabled:false})===400&&await postNotice({kind:'Unknown',enabled:false})===400&&await postNotice({kind:'InvitationDecided'})===400&&await postNotice({kind:'InvitationDecided',enabled:'no'})===400,'常に送る種類・未知の種類・不正な本文は400（オフにできない）');

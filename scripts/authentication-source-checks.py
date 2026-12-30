@@ -13,7 +13,7 @@ assert 'mode is null or "demo"' in settings and 'SEM_PRODUCT_MIXED_CONFIGURATION
 adapter=(web/'ProductUI/authentication.js').read_text()
 assert 'navigator.credentials.get' in adapter and 'PublicKeyCredential.parseRequestOptionsFromJSON' in adapter
 # 例外は「過去ログインの目印」（固定値'1'の1キーだけ・ヒント）の3関数のみ（PR③）。
-assert adapter.count('localStorage')==13 and "const AUTO_KEY='sem-auto-refresh-v1'" in adapter and 'auto-refresh-switch' in adapter and 'refresh-now' not in adapter and "const layoutKey='sem.layout-mode'" in adapter and adapter.count('localStorage.setItem(layoutKey,v)')==1 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
+assert adapter.count('localStorage')==15 and "const AUTO_KEY='sem-auto-refresh-v1'" in adapter and 'auto-refresh-switch' in adapter and 'refresh-now' not in adapter and "const layoutKey='sem.layout-mode'" in adapter and adapter.count('localStorage.setItem(layoutKey,v)')==1 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
 assert 'sessionStorage' not in adapter
 for project in (root/'src').glob('*/*.csproj'):
     # 例外：メール送信設定の検査（10章④）が internal の差し込み口（MailProbeOverride）を登録できるよう、Sem.Authentication だけが InternalsVisibleTo でFixtureへ内部を見せる（依存・参照ではない。下で名指しで確認する）。
@@ -1786,7 +1786,7 @@ assert (root/'scripts/invitation-admin-write-browser.cjs').exists() and 'invitat
 # WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
 import re as _re
 # 権限の保存はユーザー一覧ページ（T29 PR-5〜7。PR-8でサービス管理の編集モード側の権限の下書き・保存を撤去）の1か所だけ。
-role_ui=''.join(l for l in (admin_view.split(' // 権限の編集モード（このページだけの下書き）',1)[1].split(' const accountsEditing=',1)[0]+admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]).splitlines(True) if not l.strip().startswith('//'))
+role_ui=''.join(l for l in (admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]+' async function doRole'+admin_view.split(' async function doRole',1)[1].split('\n }\n',1)[0]).splitlines(True) if not l.strip().startswith('//'))
 assert 'site.roles' not in admin_view and 'rApply' not in admin_view and 'openRole' not in admin_view and 'reloadRoles' not in admin_view and 'roleSubmit' not in admin_view  # T29 PR-8：サービス管理の編集モードの権限の下書きは残さない
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
 assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/push-service'")==1 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。サービス全体のPush配信の状態はGETの1か所だけで、保存しない）
@@ -1796,10 +1796,10 @@ for other in (web/'ProductUI').glob('*.js'):
 assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
-assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
-assert 'expectedIsAdmin:u.isAdmin,isAdmin:a.draft.get(u.id)' in role_ui and 'filter(u=>a.draft.has(u.id))' in role_ui and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
+assert "r.status===200&&keys(v,'users')" in role_ui and 'v.users[0].id===f.row.id&&v.users[0].isAdmin===want' in role_ui and 'v.users.length===1' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
+assert 'expectedIsAdmin:f.row.isAdmin,isAdmin:want' in role_ui and 'acct-roles-edit' not in admin_view and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
 assert 'localStorage' not in role_ui and 'sessionStorage' not in role_ui and 'console.' not in role_ui and not _re.search(r'\.email\b|\bemail:',role_ui)  # 端末保存・console・メールを使わない（DTOは真偽だけ）
-assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'a.draft.get(env.actor)===false' in role_ui and 'acct-self-confirm' in role_ui  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
+assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'selfBox?.checked' in role_ui and 'admin-role-self-confirm' in admin_view  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
 assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
@@ -2725,7 +2725,7 @@ assert _cat_rules and _cat_audit and _cat_rules.group(1) == _cat_audit.group(1) 
 # T61 PR-3（docs/runtime/MAIL-SETTINGS-REWORK-DESIGN.ja.md PR-3・2.8・12章）：旧操作（draft／test-send／verify／activate／rollback）の撤去。新しい操作だけが残り、旧の API・サービス・用途・調整値は無い。
 _ms_view=(web/'ProductUI/mail-settings-view.js').read_text()
 _ms_actions=lambda name: _re_mail.findall(r'"([a-z-]+)"', _ms_ep.split(name,1)[1].split(';',1)[0])
-assert _ms_actions('static readonly string[] Actions =')==['state','pending','reauth-options','submit','resend','approve'], _ms_actions('static readonly string[] Actions =')  # 受ける操作はこの6つだけ（それ以外は404）
+assert _ms_actions('static readonly string[] Actions =')==['state','pending','reauth-options','submit','resend','approve','cancel'], _ms_actions('static readonly string[] Actions =')  # 受ける操作はこの7つだけ（それ以外は404）
 assert _ms_actions('static readonly string[] SetupActions =')==['state','pending','submit','resend','approve']  # 初期設定の限定セッションに許す操作（再認証の発行なし）
 for _w in ('"draft"','"test-send"','"verify"','"activate"','"rollback"','ParseDraft','ParseVerify','ParseActivate','ParseRollback','ParseTest','SaveDraftAsync','TestSendAsync','VerifyAsync(','ActivateAsync','RollbackAsync(session','MailSettingsPurpose.Draft','MailSettingsPurpose.Activate','MailSettingsPurpose.Rollback'):
     assert _w not in _ms_ep, _w  # エンドポイントに旧操作の名前・入力解析・呼び出しが無い
@@ -2733,7 +2733,7 @@ for _w in ('SaveDraftAsync','TestSendAsync','VerifyAsync(AccountPasskeySession',
            'VerifyPurpose','VerifyHash(','VerificationLifetime','ActivationWindow','DraftAction','TestSentAction','VerifiedAction','RolledBackAction','MailSettingsPurpose.Draft','MailSettingsPurpose.Activate','MailSettingsPurpose.Rollback','verification-expired','VerifyBody('):
     assert _w not in _ms_svc and _w not in _ms_opt, _w  # サービス・調整値に旧操作の部品が無い
 assert 'enum MailSettingsPurpose { Submit, Approve }' in _ms_svc and '"submit" => MailSettingsPurpose.Submit' in _ms_ep and '"approve" => MailSettingsPurpose.Approve' in _ms_ep and '"draft" =>' not in _ms_ep  # 再認証の用途は submit・approve だけ（旧の用途の challenge は発行しない＝理由なしの入れ替えに使えない）
-assert _re_mail.findall(r'public (?:async )?Task<[^\n]*?> (\w+)\(', _ms_svc)==['AuthorizeAsync','ReadAsync','ReauthOptionsAsync','SubmitAsync','ResendAsync','ApproveAsync','ReadPendingAsync']  # 公開の操作は新しい流れ（保存・再送・承認・pending）と状態・再認証の発行だけ
+assert _re_mail.findall(r'public (?:async )?Task<[^\n]*?> (\w+)\(', _ms_svc)==['AuthorizeAsync','ReadAsync','ReauthOptionsAsync','SubmitAsync','ResendAsync','ApproveAsync','CancelAsync','ReadPendingAsync']  # 公開の操作は新しい流れ（保存・再送・承認・pending）と状態・再認証の発行だけ
 # 旧の検証トークン（msv:）：発行も消費もしない。既存の行が残っていても承認は msp: だけを見るので無視され、新しい保存（submit）で掃除する。
 assert _ms_svc.count('LegacyVerifyTicketPrefix')==2 and 'LegacyVerifyTicketPrefix = "msv:"' in _ms_svc and 'new EmailTicket { Id = LegacyVerifyTicketPrefix' not in _ms_svc and 't.Id.StartsWith(LegacyVerifyTicketPrefix) || t.Id.StartsWith(ApproveTicketPrefix)' in _ms_svc
 assert 't.Id == ApproveTicketPrefix + input.RevisionId' in _approve and 'LegacyVerifyTicketPrefix' not in _approve and 'Hash(ApprovePurpose' in _ms_svc  # 承認は msp: の行・用途 mail-settings-approve: のハッシュだけ
@@ -2756,7 +2756,7 @@ assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' 
 assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','pending','reauth-options','submit','resend','approve'))
 # 新しい流れ（T61 PR-2）：旧操作（draft／test-send／verify／activate／rollback）は画面から呼ばない。呼ぶのは call('…') と send(…, '…') の引数だけで、コメントの語は対象外
 _ms_calls=set(_re_mail.findall(r"(?:call|send)\((?:'[a-z-]+', )?'([a-z-]+)'", _ms_view))
-assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve'}, _ms_calls
+assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve','cancel'}, _ms_calls
 assert not any(w in _ms_view for w in ("'test-send'","'verify', 'verify'","'activate'","'rollback'","reauthenticate('activate'","reauthenticate('rollback'","reauthenticate('draft'","send('draft'"))
 _ms_plain=_ms_view.replace('localStorage／sessionStorage','')
 assert 'localStorage' not in _ms_plain and 'sessionStorage' not in _ms_plain and 'console.' not in _ms_plain and 'innerHTML' not in _ms_view  # 秘密値を保存領域・console・innerHTMLへ出さない（動的な文字列は textContent だけ）

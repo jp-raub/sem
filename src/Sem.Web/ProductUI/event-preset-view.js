@@ -120,7 +120,7 @@ window.SemEventPresetView=(()=>{
 
  // ---- 操作 ----
  function begin(k){const st=state[k];if(st.draft!==null||!st.base)return;st.draft=toDraft(k,st.base);st.op=null;st.msg='';st.err=false;st.conflict=false;st.unknown=false;paint(k);}
- function cancel(k){const st=state[k];if(st.busy)return;st.draft=null;st.op=null;st.msg='';st.err=false;st.conflict=false;st.unknown=false;paint(k);}
+ function cancel(k){const st=state[k];if(st.busy)return;st.draft=st.base?toDraft(k,st.base):null;st.op=null;st.msg='';st.err=false;st.conflict=false;st.unknown=false;paint(k);}
  function touch(k){const st=state[k];st.op=null;st.msg='';st.err=false;st.unknown=false;}
  function edit(k,t){
   const st=state[k],f=t.dataset.f,i=Number(t.dataset.i);if(st.busy||st.unknown)return false;
@@ -169,7 +169,7 @@ window.SemEventPresetView=(()=>{
   if(r.status===401){ctx.unauthorized();return;}
   if(r.status===200&&r.json&&validAll(r.json)){
    ORDER.forEach(x=>{if(x===k||state[x].draft===null)state[x].base=r.json[x];});
-   st.draft=null;st.op=null;st.unknown=false;st.conflict=false;st.msg='保存しました。新しく作成するイベントから反映されます。';st.err=false;paint(k);return;
+   st.draft=toDraft(k,st.base);st.op=null;st.unknown=false;st.conflict=false;st.msg='保存しました。新しく作成するイベントから反映されます。';st.err=false;paint(k);return;
   }
   if(r.status===409){const code=r.json?.code;st.unknown=false;st.op=null;
    if(code==='presetVersion'){st.conflict=true;st.msg='このプリセットは他の操作で更新されています。「最新を読み込む」で最新の内容に置き換えてから、もう一度編集してください（下書きは破棄されます）。';}
@@ -200,7 +200,7 @@ window.SemEventPresetView=(()=>{
   controller=new AbortController();
   try{
    const v=await read(controller.signal);if(token!==gen||!state)return;
-   ORDER.forEach(k=>{state[k].base=v[k];});
+   ORDER.forEach(k=>{state[k].base=v[k];state[k].draft=toDraft(k,v[k]);}); // 最初から編集できる状態で表示する（2026-12-30 指示）
   }catch(e){
    if(token!==gen||!state)return;
    if(e.unauthorized){ctx.unauthorized();return;}
