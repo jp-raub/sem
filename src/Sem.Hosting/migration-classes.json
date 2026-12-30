@@ -911,6 +911,17 @@
       "authSafe": true,
       "sha256": "0bdb9427993ca281328a8f15a6de9f9f77bccbb25e4ebe5bf170a8f88bb0673b",
       "note": "表 UserNotificationKindSettings（本人の通知の種類ごとの受け取り設定。メール・プッシュ・何分前。行なし＝既定）の追加だけ。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり）"
+    },
+    {
+      "id": "20261230064500_AddDailyDigestMinute",
+      "class": "manual",
+      "kinds": [
+        "add-defaulted-column"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "41d265c05fad3968bc7b4b0c4e0c55d44c87653c53c9410861409ef303d272e8",
+      "note": "ServiceSettings へ日次ダイジェスト送信時刻の「分」の列 DailyDigestMinuteJst（NOT NULL・既定0）を足すだけ。認証表は変えない。区分は manual（前例どおり）"
     }
   ]
 }
