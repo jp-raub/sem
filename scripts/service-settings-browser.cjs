@@ -485,6 +485,34 @@ async function pushServiceSection(c) {
  await page.locator('dialog.history-dialog button', { hasText: '閉じる' }).click();
  await page.waitForSelector('dialog.history-dialog', { state: 'detached' });
  check(await page.locator('#history-approval-list').count() === 1 && (await page.locator('#history-approval-list-empty, #history-approval-list tbody tr').count()) >= 1, '監査履歴の枠が出る（記録なしの文言または行）');
+ // 列の絞り込みと件数：操作項目1で絞ると、全行がその値だけになる。件数を変えて取り直せる。クリアで戻る。
+ {
+  const scopes = async () => page.locator('#global-audit tbody tr').evaluateAll(trs => trs.map(t => t.children[2].textContent));
+  const n0 = await page.locator('#global-audit tbody tr').count();
+  await page.selectOption('#global-audit-filter [name=scope]', 'システム');
+  await page.click('#global-audit-apply');
+  await page.waitForFunction(() => { const t = document.querySelector('#global-audit-count, #global-audit-empty'); return !!t; });
+  const sc = await scopes();
+  check(sc.length > 0 && sc.every(x => x === 'システム'), '操作履歴を操作項目1で絞り込める');
+  await page.fill('#global-audit-filter [name=actor]', '存在しない操作者zzz');
+  await page.click('#global-audit-apply');
+  await page.waitForSelector('#global-audit-empty');
+  check(await page.locator('#global-audit-empty').textContent() === '条件に一致する記録はありません。', '一致が無いときは、その旨を示す');
+  await page.click('#global-audit-clear');
+  await page.waitForSelector('#global-audit tbody tr');
+  check(await page.locator('#global-audit tbody tr').count() === n0 && await page.inputValue('#global-audit-filter [name=actor]') === '', '条件をクリアすると元に戻る');
+  await page.selectOption('#global-audit-limit', '20');
+  await page.waitForFunction(() => document.querySelectorAll('#global-audit tbody tr').length <= 20);
+  check(await page.locator('#global-audit tbody tr').count() <= 20, '表示件数を選べる');
+  await page.fill('#global-audit-filter [name=from]', '2031-02-01'); await page.fill('#global-audit-filter [name=to]', '2031-01-01');
+  await page.click('#global-audit-apply');
+  check(await page.locator('#global-audit-filter-error').isVisible(), '期間の開始日が終了日より後なら、取得せずに示す');
+  await page.click('#global-audit-clear');
+  await page.selectOption('#history-approval-list-filter [name=result]', 'Approved');
+  await page.click('#history-approval-list-apply');
+  await page.waitForSelector('#history-approval-list-count, #history-approval-list-empty');
+  check(await page.locator('#history-approval-list-filter').count() === 1, '監査履歴にも絞り込み欄がある');
+ }
  await page.waitForSelector('#delivery-failures-counts');
  const rows = await page.locator('#delivery-failures-counts tbody tr').count();
  const sum = await page.locator('#delivery-failures-summary').textContent();
