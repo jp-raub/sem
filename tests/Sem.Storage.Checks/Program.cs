@@ -1048,17 +1048,17 @@ await Run(async db=>{
  Check(await Rejects(db,"INSERT INTO EventSpectatorWaits (EventId,UserId,Sequence,RegisteredAt,RegisteredBy) VALUES ('missing-event','synthetic-user',1,'x','synthetic-user')"),"（キャンセル待ち）存在しないイベントはFKで拒否");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（キャンセル待ち）FK・整合性に問題なし");
 });
-// 公開版（履歴の末尾が AddDesignStyle）から、AddSelfReleaseRequests → AddEventWaitlist → AddCustomCss → AddOperationHistory → AddCheckinItems → AddServiceNoticeAndDevices → AddEventNotificationLeadMinutes → MergeAdminNotificationKinds → AddUserNotificationKindSettings → AddDailyDigestMinute → AddEventSlotLocks → AddTableDensity の12件を続けて適用できること（1回の適用で済ませる運用の前提）。
+// 公開版（履歴の末尾が AddDesignStyle）から、AddSelfReleaseRequests → AddEventWaitlist → AddCustomCss → AddOperationHistory → AddCheckinItems → AddServiceNoticeAndDevices → AddEventNotificationLeadMinutes → MergeAdminNotificationKinds → AddUserNotificationKindSettings → AddDailyDigestMinute → AddEventSlotLocks → AddTableDensity → AddNotificationConfirmation の13件を続けて適用できること（1回の適用で済ませる運用の前提）。
 await Run(async db=>{
  db.GetService<IMigrator>().Migrate("20261228235629_AddDesignStyle");
  Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261228235629_AddDesignStyle"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（4件続けて）更新前は履歴の末尾が AddDesignStyle");
  await SeedIdentity(db);
  var pending=(await db.Database.GetPendingMigrationsAsync()).ToArray();
- Check(pending.Select(m=>m.Split('_',2)[1]).SequenceEqual(["AddSelfReleaseRequests","AddEventWaitlist","AddCustomCss","AddOperationHistory","AddCheckinItems","AddServiceNoticeAndDevices","AddEventNotificationLeadMinutes","MergeAdminNotificationKinds","AddUserNotificationKindSettings","AddDailyDigestMinute","AddEventSlotLocks","AddTableDensity"]),"（12件続けて）保留はこの順の12件だけ");
+ Check(pending.Select(m=>m.Split('_',2)[1]).SequenceEqual(["AddSelfReleaseRequests","AddEventWaitlist","AddCustomCss","AddOperationHistory","AddCheckinItems","AddServiceNoticeAndDevices","AddEventNotificationLeadMinutes","MergeAdminNotificationKinds","AddUserNotificationKindSettings","AddDailyDigestMinute","AddEventSlotLocks","AddTableDensity","AddNotificationConfirmation"]),"（13件続けて）保留はこの順の13件だけ");
  var usersBefore=await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers");
  await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Count()==77&&(await db.Database.GetPendingMigrationsAsync()).Count()==0&&await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers")==usersBefore,"（12件続けて）12件を続けて適用でき、認証表の行は変わらない");
- Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（12件続けて）FK・整合性に問題なし");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==77&&(await db.Database.GetPendingMigrationsAsync()).Count()==0&&await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers")==usersBefore,"（13件続けて）12件を続けて適用でき、認証表の行は変わらない");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（13件続けて）FK・整合性に問題なし");
 });
 // チェックイン項目（migration AddCheckinItems）：直前migration（AddCustomCss）の隔離合成DBを更新し、新表3つだけが増え、既存の全表の行・認証表が変わらないこと。行は作らない。
 await Run(async db=>{
