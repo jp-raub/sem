@@ -311,13 +311,12 @@
  function frame(app) {
   root = el('div', { class: 'preview-page', id: 'mail-settings', 'data-busy': 'false' },
    ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メールSMTP設定'),
-   el('section', { class: 'panel' },
-    el(ctxRef.frame ? 'h2' : 'h1', { text: 'メールSMTP設定' }),
-    el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    approveSection(),
    el('section', { class: 'panel', id: 'mail-summary-panel', hidden: true }, el('h2', { text: '状態' }), el('div', { id: 'mail-summary', 'data-state': 'loading' }),
     el('p', {}, el('button', { id: 'mail-reload', type: 'button', class: 'compact', text: '最新の状態に更新', 'data-act': '1', 'data-off': 'false', onclick: () => loadAll(true) }))),
-   el('section', { class: 'panel' }, el('h2', { text: '設定の変更' }), buildForm()),
+   el('section', { class: 'panel', id: 'mail-settings-frame' },
+    el(ctxRef.frame ? 'h2' : 'h1', { text: 'メールSMTP設定' }),
+    el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' }), buildForm()),
    el('section', { class: 'panel', id: 'mail-pending-panel', hidden: true }, el('div', { id: 'mail-pending', 'data-state': 'loading' })));
   app.replaceChildren(root);
  }
