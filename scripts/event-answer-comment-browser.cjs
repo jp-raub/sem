@@ -1,4 +1,5 @@
 'use strict';
+const waitUntil = require('./wait-helper.cjs');
 // 設問回答だけの更新UI（WP17 PR②）・コメントのみの投稿UI（WP17 PR④）の実ブラウザー検査。SEM_FOCUSED_EVENT_ANSWER_COMMENT=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（POST /api/ui/events/{id}/answers）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（イベント・曲・設問・フェーズ・他の利用者の回答の用意）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
@@ -122,7 +123,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const field = id => page.locator('[data-answer="' + id + '"]');
  const cell = id => page.locator('[data-slot="' + id + '"]');
  const commentBox = page.locator('#comment-input');
- const refetched = async n => { while (detailGets <= n) await sleep(20); await sleep(250); };
+ const refetched = async n => { await waitUntil(() => detailGets > n, '詳細の再取得', 20000); await sleep(250); };
  const send = async () => { const n = detailGets; await budget(); await submit.click(); await page.waitForSelector('.side .result'); await refetched(n); };
  const waitMode = m => page.waitForFunction(x => { const b = document.querySelector('#apply-' + x); return b && !b.disabled; }, m);
  const waitIdle = () => page.waitForFunction(() => !document.querySelector('#entry-dialog') || (document.querySelector('#submit-entry') && !document.querySelector('#submit-entry').disabled && document.querySelector('#entry-error')) || document.querySelector('.side .result'));
@@ -434,7 +435,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const n64 = detailGets;
  await mSubmit.dblclick();
  await page.waitForFunction(() => document.querySelector('#modal-form').getAttribute('aria-busy') === 'true');
- while (cbodies.length < c4 + 1) await sleep(20); // 要求の発行（CSRF取得の後）を待つ。送信中表示はその前から始まる
+ await waitUntil(() => cbodies.length >= c4 + 1, 'コメント送信の要求', 20000); // 要求の発行（CSRF取得の後）を待つ。送信中表示はその前から始まる
  await page.locator('#dialog-close').click({ force: true }); await page.keyboard.press('Escape'); await sleep(250); // dialog の cancel／close は非同期なので、閉じないことを少し待って確かめる
  const busyState = { open: await dlg.evaluate(d => d.open), submitDisabled: await mSubmit.isDisabled(), cancelDisabled: await mCancel.isDisabled(), readOnly: await mField.evaluate(f => f.readOnly), posts: cbodies.length - c4 };
  if (!(busyState.open && busyState.submitDisabled && busyState.cancelDisabled && busyState.readOnly && busyState.posts === 1)) console.log('診断(送信中の状態) ' + JSON.stringify(busyState));
