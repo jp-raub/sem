@@ -768,6 +768,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<InvitationRequest>().Property(r => r.DecisionComment).HasMaxLength(500);
         b.Entity<EmailTicket>().HasIndex(t => t.Hash).IsUnique();
         b.Entity<PushDevice>().HasIndex(d => d.Endpoint).IsUnique();
+        b.Entity<PushDevice>().Property(d => d.AccountDeviceId).HasMaxLength(64);
         b.Entity<Participation>().HasIndex(p => new { p.EventId, p.UserId }).IsUnique();
         b.Entity<PasskeyAddition>().HasIndex(p => p.EmailTokenHash).IsUnique();
         b.Entity<PasskeyAddition>().HasIndex(p => new { p.UserId, p.SessionHash })

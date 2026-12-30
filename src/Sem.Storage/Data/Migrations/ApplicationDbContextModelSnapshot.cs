@@ -4503,6 +4503,10 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AccountDeviceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Auth")
                         .IsRequired()
                         .HasColumnType("TEXT");

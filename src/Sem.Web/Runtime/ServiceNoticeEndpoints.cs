@@ -99,12 +99,22 @@ public static class ServiceNoticeEndpoints
         var db = c.RequestServices.GetRequiredService<ApplicationDbContext>();
         var now = DeviceClassifier.Classify(c.Request.Headers.UserAgent.ToString());
         var rows = await db.AccountDevices.AsNoTracking().Where(d => d.UserId == session.UserId).OrderByDescending(d => d.LastSeenAt).Take(50).ToListAsync(c.RequestAborted);
+        // プッシュの状況：この端末は自分の購読（セッション）で確かめられるので 有効／無効。ほかの行は、紐付いた購読が無ければ「無効」で確実、
+        // あっても同じ分類の別の端末かもしれず区別できないので「不明」（間違った状況は出さない）。
+        var linked = await db.PushDevices.AsNoTracking().Where(p => p.UserId == session.UserId && p.AccountDeviceId != null && p.SecurityStamp == session.Stamp
+            && !db.RevokedAuthSessions.Any(r => r.TokenHash == p.SessionHash)).Select(p => new { p.AccountDeviceId, p.SessionHash }).ToListAsync(c.RequestAborted);
         await c.Response.WriteAsJsonAsync(new
         {
-            devices = rows.Select(d => new
+            devices = rows.Select(d =>
             {
-                deviceClass = d.DeviceClass, browser = d.Browser, os = d.Os, firstSeenAt = d.FirstSeenAt, lastSeenAt = d.LastSeenAt,
-                current = d.DeviceClass == now.DeviceClass && d.Browser == now.Browser && d.Os == now.Os
+                var current = d.DeviceClass == now.DeviceClass && d.Browser == now.Browser && d.Os == now.Os;
+                var mine = linked.Where(p => p.AccountDeviceId == d.Id).ToList();
+                var push = mine.Count == 0 ? "off" : current && mine.Any(p => p.SessionHash == session.SessionHash) ? "on" : "unknown";
+                return new
+                {
+                    deviceClass = d.DeviceClass, browser = d.Browser, os = d.Os, firstSeenAt = d.FirstSeenAt, lastSeenAt = d.LastSeenAt,
+                    current, push
+                };
             })
         }, c.RequestAborted);
     }

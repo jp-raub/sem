@@ -255,8 +255,9 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  await page.locator('#service-notice-InvitationDecided').check();await noticePost2;await budget();await page.reload();await page.waitForSelector('#service-notices');
  check(await page.locator('#service-notice-InvitationDecided').isChecked(),'オンに戻すと既定（行なし）へ戻る');
  const devs=await(await context.request.get(base+'/api/ui/devices')).json();
- check(Array.isArray(devs.devices)&&devs.devices.length>=1&&devs.devices.every(d=>Object.keys(d).sort().join(',')==='browser,current,deviceClass,firstSeenAt,lastSeenAt,os')&&devs.devices.some(d=>d.current)&&!/\d+\.\d+\.\d+\.\d+|Mozilla|HeadlessChrome/.test(JSON.stringify(devs)),'アクセスのあった端末：分類（種類・ブラウザー・OS）と日時だけ。IPアドレス・生のUser-Agentは返さない');
+ check(Array.isArray(devs.devices)&&devs.devices.length>=1&&devs.devices.every(d=>Object.keys(d).sort().join(',')==='browser,current,deviceClass,firstSeenAt,lastSeenAt,os,push')&&devs.devices.every(d=>['on','off','unknown'].includes(d.push))&&devs.devices.some(d=>d.current)&&!/\d+\.\d+\.\d+\.\d+|Mozilla|HeadlessChrome/.test(JSON.stringify(devs)),'アクセスのあった端末：分類（種類・ブラウザー・OS）と日時だけ。IPアドレス・生のUser-Agentは返さない');
  check(await page.locator('#my-access-devices-slot tr[data-access-device]').count()===devs.devices.length&&(await page.locator('#my-access-devices-slot').textContent()).includes('この端末')&&(await page.locator('#my-access-devices-slot').textContent()).includes('IPアドレスは記録しません'),'端末の一覧を画面へ出し、現在の端末に「この端末」と示す');
+ check(devs.devices.filter(d=>d.current).every(d=>d.push==='off')&&(await page.locator('#my-access-devices-slot [data-push-state=off]').first().textContent()).includes('プッシュ通知：無効')&&(await page.locator('#my-access-devices-slot').textContent()).includes('不明'),'端末ごとにプッシュ通知の状況（無効）を出し、区別できない場合は「不明」と説明する（購読が無ければ無効と言い切れる）');
  check((await context.request.post(base+'/api/ui/service-notices',{data:{kind:'InvitationDecided',enabled:false}})).status()>=400&&(await context.request.get(base+'/api/ui/devices?user=other')).status()===400,'CSRFなしのPOSTと、対象ユーザー指定のクエリは拒否');
  await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
 };

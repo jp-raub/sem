@@ -10,6 +10,13 @@ namespace Sem.Storage.Data.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.AddColumn<string>(
+                name: "AccountDeviceId",
+                table: "PushDevices",
+                type: "TEXT",
+                maxLength: 64,
+                nullable: true);
+
             migrationBuilder.CreateTable(
                 name: "AccountDevices",
                 columns: table => new
@@ -65,6 +72,10 @@ namespace Sem.Storage.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropColumn(
+                name: "AccountDeviceId",
+                table: "PushDevices");
+
             migrationBuilder.DropTable(
                 name: "AccountDevices");
 
