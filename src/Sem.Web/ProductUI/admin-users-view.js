@@ -1653,8 +1653,10 @@ window.SemServiceRestoreView=(()=>{
    const lab=el('label',{class:'tiny'},'実行時刻（JST）：'),inp=el('input',{type:'time',id:'sch-time',value:val,required:'true','aria-label':'自動バックアップの実行時刻（JST）'});inp.disabled=schBusy;
    lab.append(inp);schedBox.append(lab,el('p',{class:'tiny muted',id:'sch-state'},(sch.isDefault?'初期値':'設定済み')+'：'+cur+'（初期値は '+hm(sch.defaultTimeOfDayMinutesJst)+'）'));
    const changed=schDraft!==null&&schDraft!==cur;
-   if(changed){const b=el('button',{type:'button',id:'sch-save',class:'primary'},schBusy?'保存しています':'保存'),no=el('button',{type:'button',id:'sch-cancel',class:'compact'},'元に戻す');b.disabled=schBusy;no.disabled=schBusy;b.onclick=schSave;no.onclick=()=>{schDraft=null;schNote=null;schPaint();};schedBox.append(b,' ',no);}
-   inp.oninput=()=>{schDraft=inp.value;schNote=null;const ch=schDraft!==''&&schDraft!==cur;const sv=schedBox.querySelector('#sch-save');if(ch!==!!sv)schPaintKeep();};
+   {const b=el('button',{type:'button',id:'sch-save',class:'primary'},schBusy?'保存しています':'保存'),no=el('button',{type:'button',id:'sch-cancel',class:'compact'},'元に戻す');b.disabled=schBusy||!changed;no.disabled=schBusy||!changed;b.onclick=schSave;no.onclick=()=>{schDraft=null;schNote=null;schPaint();};
+    // 保存ボタンは右下に常に出し、変更があるときだけ押せる（2026-12-30 指示）。
+    const bar=el('div',{class:'sch-float',id:'sch-bar'}),top=el('div',{}),acts=el('div',{class:'actions'});top.append(el('strong',{},'保存'),el('span',{id:'sch-dirty'},changed?'　変更があります':'　変更はありません'));acts.append(no,b);bar.append(top,acts);schedBox.append(bar);}
+   inp.oninput=()=>{schDraft=inp.value;schNote=null;const ch=schDraft!==''&&schDraft!==cur;const sv=schedBox.querySelector('#sch-save'),cn=schedBox.querySelector('#sch-cancel'),dl=schedBox.querySelector('#sch-dirty');if(sv)sv.disabled=schBusy||!ch;if(cn)cn.disabled=schBusy||!ch;if(dl)dl.textContent=ch?'　変更があります':'　変更はありません';};
    if(schNote)schedBox.append(el('p',{class:'tiny'+(schNote.kind==='error'?' error':' muted'),role:schNote.kind==='error'?'alert':'status',id:'sch-note'},schNote.text));
   }
   function schPaintKeep(){const pos=schedBox.querySelector('#sch-time');const v=pos?pos.value:'';schPaint();const n=schedBox.querySelector('#sch-time');if(n){n.value=v;n.focus();}}
@@ -1754,7 +1756,7 @@ window.SemServiceRestoreView=(()=>{
    box.append(el('p',{class:'tiny',id:'cat-count'},'保管中：'+rows.length+'件'+(cat.truncated?'以上':'')+(!showInvalid&&hidden>0?'（無効 '+hidden+'件は非表示）':'')));
    if(!rows.length)box.append(el('p',{class:'tiny muted',id:'cat-empty'},'表示できるバックアップはありません。'));
    else{
-    const shown=rows.slice(0,50),wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'保管中のバックアップ。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'cat-list'}),hr=el('tr');
+    const shown=rows.slice(0,50),wrap=el('div',{class:'audit-scroll bk-scroll',tabindex:'0','aria-label':'保管中のバックアップ。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'cat-list'}),hr=el('tr');
     for(const h of['取得時刻','取得理由','サイズ','操作'])hr.append(el('th',{},h));table.append(el('thead').appendChild(hr).parentNode);
     const body=el('tbody');
     for(const i of shown){

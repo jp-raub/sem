@@ -53,7 +53,7 @@ window.SemCheckinItemView=(()=>{
    const rows=n===0?'<p class="tiny muted" data-empty>チェックイン項目はありません。</p>':`<ol class="checkin-item-list">${d.map((it,i)=>`<li data-i="${i}"><input data-f="text" data-i="${i}" maxlength="${TEXT_MAX}" value="${esc(it.text)}" aria-label="チェックイン項目 ${i+1}"${lock}><span class="actions"><button type="button" class="compact" data-act="move" data-i="${i}" data-dir="-1" aria-label="項目 ${i+1} を上へ"${i===0||st.busy?' disabled':''}>↑</button><button type="button" class="compact" data-act="move" data-i="${i}" data-dir="1" aria-label="項目 ${i+1} を下へ"${i===n-1||st.busy?' disabled':''}>↓</button><button type="button" class="compact danger" data-act="del" data-i="${i}" aria-label="項目 ${i+1} を削除"${lock}>削除</button></span></li>`).join('')}</ol>`;
    const notice=st.msg?`<p class="notice${st.err?' error':''}" role="${st.err?'alert':'status'}" data-notice>${esc(st.msg)}</p>`:'';
    const conflict=st.conflict?`<div class="actions"><button type="button" class="compact" data-act="reload"${lock}>最新を読み込む</button></div>`:'';
-   const bar=dirty()?`<div class="actions"><button type="button" class="primary" data-act="save"${lock}>保存</button><button type="button" class="compact" data-act="revert"${lock}>変更を取り消す</button></div>`:'';
+   const off=lock||!dirty()?' disabled':'';const bar=`<div class="actions preset-save"><button type="button" class="primary" data-act="save"${off}>保存</button><button type="button" class="compact" data-act="revert"${off}>変更を取り消す</button></div>`; // 右下に常に出し、変更があるときだけ押せる（2026-12-30 指示）
    return `<h2>${esc(spec.title)}</h2><p class="tiny muted">${esc(spec.lead)}</p>${notice}${conflict}${rows}<div class="actions"><button type="button" class="compact" data-act="add"${n>=COUNT_MAX||st.busy?' disabled':''}>項目を追加</button></div>${bar}`;
   }
   function paint(focus){
@@ -66,8 +66,8 @@ window.SemCheckinItemView=(()=>{
   // 入力中は再描画せず、保存ボタンの出し入れだけをする（フォーカスを保つ）。
   function paintBar(){
    if(!host)return;
-   const bar=host.querySelector('.actions [data-act="save"]')?.closest('.actions');
-   if(dirty()&&!bar||!dirty()&&bar)paint();
+   const sv=host.querySelector('.preset-save [data-act="save"]'),rv=host.querySelector('.preset-save [data-act="revert"]'),off=st.busy||!dirty();
+   if(sv)sv.disabled=off;if(rv)rv.disabled=off;
   }
   function touch(){st.msg='';st.err=false;}
   async function act(t){
@@ -145,7 +145,7 @@ window.SemCheckinItemView=(()=>{
    lead:'受付のあと、参加者とこのイベントの管理者に表示する確認・対応事項です。参加者の確認は記録するだけで、受付は確認を待たずに完了できます。',
    saved:'保存しました。参加者の確認は項目が変わるともう一度必要になります。',forbidden:'このイベントのチェックイン項目を編集する権限がありません。'});}
   let el=host.querySelector('#event-checkin-items');
-  if(!el){el=document.createElement('div');el.id='event-checkin-items';el.className='checkin-items-edit';host.append(el);}
+  if(!el){el=document.createElement('section');el.id='event-checkin-items';el.className='panel checkin-items-edit';host.append(el);}
   return evInst.mount(c,el,{lazy:true,active:tabOn(host.closest('.manage-panel')?host.closest('.manage-panel').ownerDocument.querySelector('[data-event-tab="manage"]'):null)});
  }
  function resetEvent(){evInst?.reset();evInst=null;evId=null;}
