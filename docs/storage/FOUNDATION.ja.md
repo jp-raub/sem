@@ -393,3 +393,15 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 区分は前例どおり manual（`migration-classes.json`）。
 - 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`、`tests/Sem.EventEntry.Checks`（`LockChecks`）。**実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。画面の動線は [イベントページのタブの作り直し](../ui/EVENT-TABS-RESTRUCTURE.ja.md)。
+
+## 日時・会場の変更通知の送信待ち（migration `AddEventChangeNotices`）
+
+有効migrationは**77件**（直前は `AddTableDensity`）。**表 `EventChangeNotices` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。決定はQNT27（変更を参加者へ通知）・QNT29（宛先は確定した参加者と観覧者だけ）・QNT30（最後の変更から10分たったら1通）・QNT31（本文に変更前後の日時・会場）。
+
+- 1行＝1イベントの送信待ち。主キー `EventId`（`SessionEvents` へのFK・Restrict）、`BaseScheduledDate`・`BaseOpensAt`（NULL可）・`BaseLocation`（最初の変更の直前の値）、`LastChangedAt`（最後に変えたUnix秒。CHECK 1以上）。
+- 概要の保存（`EventOverviewEditService`）が、開催日・開場日時・会場の変更を同じトランザクションで記録する。行があれば時刻だけ進める（変更前は最初の値のまま）。
+- `NotificationWorker` の周期が `EventChangeNotices.RunAsync` を呼ぶ。最後の変更から10分たった行を、BEGIN IMMEDIATE の1トランザクションで比べる。現在値が変更前と同じ（元に戻した）なら送らず行だけ消す。違えば、`Participations`・`EventSpectators`（キャンセル待ち・管理者は含めない）の有効な利用者の受信箱へ変更前後つきの通知を1通ずつ足し、行を消す。
+- 送るのは受信箱だけ。メール・Pushは種類ごとの設定（QNT36）へ接続してから足す。
+- アカウント削除に本人の列はない（受信箱の通知が本人の行）。イベントのロールバックでは戻さない（時刻を基準にする派生状態。`EventSnapshotCatalog.Excluded`）。
+- 区分は前例どおり manual（`migration-classes.json`）。生成は前例と同じ設計時ファクトリー。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`tests/Sem.Notification.Checks`（`ChangeNoticeChecks`）、`scripts/storage-source-checks.py`。**実DB・公開版への適用は未実施**。
