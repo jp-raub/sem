@@ -39,6 +39,8 @@ public static class BackupRestorer
 {
     const UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     public const string WorkPrefix = ".sem-restore-";
+    /// <summary>監査行（Audits.Action）の名前。操作履歴の表示名の対応表（OperationHistoryCatalog）に載せる。</summary>
+    public const string AuditAction = "BackupRestored";
     const string Marker = "verified.json";
     static readonly Regex KeyEntry = new(@"^keys/[^/\\\x00-\x1f]+\.xml\z", RegexOptions.CultureInvariant);
     static readonly Regex Sha = new(@"^[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
@@ -358,7 +360,8 @@ public static class BackupRestorer
             Run("UPDATE ManualNotificationMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T58 PR-1：任意通知のメール（復元後に古い任意通知を送らない）
             Run("UPDATE ManualNotificationPushDeliveries SET State='Suppressed', Claim=NULL, LeaseUntil=NULL WHERE State IN ('Pending','Claimed');");
         var erased = currentDb is null ? 0 : ReapplyDeletions(c, tx, currentDb, now);
-        Run("INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, 'BackupRestored', $entity, $at, $detail);", cmd => {
+        Run("INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, $action, $entity, $at, $detail);", cmd => {
+            cmd.Parameters.AddWithValue("$action", AuditAction);
             cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());
             cmd.Parameters.AddWithValue("$actor", HostEmergencyRecovery.ActorId);
             cmd.Parameters.AddWithValue("$entity", sourceName);
