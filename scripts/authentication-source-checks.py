@@ -2050,10 +2050,14 @@ assert 'loadDevices()' in _nv[_nv.index(' function bindPush('):_nv.index(' // --
 # 開始通知のチェックボックス（PR⑤）：送信先は /notifications/starts/ だけを saveStart の中の1か所から（本文は {enabled} だけ）。保存中は無効化・失敗/競合/429/404は元へ戻す・401はログインへ。サーバー列（PartStartPreference）・Armed・Versionの送信はクライアントに持たない。
 _ss=_nv[_nv.index(' async function saveStart('):_nv.index(' // ---- 管理者のイベント別ルール（WP25 PR⑦）')]
 _sr=_nv[_nv.index(' async function saveRule('):_nv.index(' // ---- イベントごとの「何分前」')]
-_sl=_nv[_nv.index(' async function saveLead('):_nv.index(' function bindPush(')]
+_sl=_nv[_nv.index(' async function saveLead('):_nv.index(' // 管理者のイベント別ルール（開催通知・曲準備通知のオン・オフと何分前）の表示。')]
+_er=_nv[_nv.index(' async function loadEventRules('):_nv.index(' function render(v,ctx){')]
+_ev=(web/'ProductUI'/'event-view.js').read_text()
+assert "+'/notifications',{cache:'no-store',credentials:'same-origin'}" in _er and _er.count('fetch(')==1 and "method:'POST'" not in _er and "className='panel'" in _er and "id='event-notification-rules'" in _er and 'saveRule(' in _er and 'saveLead(' in _er and 'v.selected.canManage' in _er  # イベント管理タブの「通知のルール」：読取は既存の通知GETだけ・独立した枠（section.panel）・保存は通知管理と同じ saveRule／saveLead・管理者以外には出さない
+assert 'function nrMount(' in _ev and _ev.count('nrMount(v,options,editingOverview);')==1 and "mountEventRules({esc:options.esc,unauthorized:options.unauthorized},v.id,host)" in _ev and 'v.canManage' in _ev[_ev.index('function nrMount('):_ev.index('function nrMount(')+300]  # 呼び出しは管理者のイベント管理タブだけ（編集モード中は出さない）
 assert '開始通知' in _nv and 'PartStartPreference' not in _nv and 'Armed' not in _nv and '<input type="checkbox" disabled' not in _nv  # 無効固定のcheckboxを残さない
 _nc=_re.sub(r'(?m)^\s*//.*$','',_nv)
-assert _nc.count("'/api/ui/events/'+")==4 and _nc.count("/notifications/starts/")==1 and "/notifications/starts/'+encodeURIComponent(partId),{enabled:want}" in _ss  # 保存APIの呼び出しは saveStart の1か所・本文は {enabled} だけ
+assert _nc.count("'/api/ui/events/'+")==5 and _nc.count("/notifications/starts/")==1 and "/notifications/starts/'+encodeURIComponent(partId),{enabled:want}" in _ss  # 保存APIの呼び出しは saveStart の1か所・本文は {enabled} だけ
 _sb=_nv[_nv.index(' async function saveBulk('):_nv.index(' async function saveStart(')]
 assert "/notifications/starts',{mode}" in _sb and _nc.count("/notifications/starts'")==1 and 'fetch(' not in _sb and 'innerHTML' not in _sb and "mode==='Individual'" in _sb and 'ctx.unauthorized()' in _sb  # 一括（T66）：呼び出しは saveBulk の1か所・本文は {mode} だけ・個別は送らない・401はログインへ・通信は api() 経由
 assert 'st.saving.has(key)' in _ss and 'input.disabled=true' in _ss and 'part.enabled=before' in _ss and 'ctx.unauthorized()' in _ss and 'START_MSG.throttled' in _ss and 'START_MSG.conflict' in _ss  # 連打防止・巻き戻し・401・429・競合
