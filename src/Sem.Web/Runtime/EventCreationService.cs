@@ -283,7 +283,8 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
         var questionOrder = 0;
         foreach (var q in presetContent.Questions)
             db.EventQuestions.Add(new EventQuestion { Id = Guid.NewGuid().ToString(), EventId = eventId, Text = q.Text, Type = q.Type, Required = q.Required, Disabled = false, Public = q.Public, PublicText = q.PublicText, SortOrder = questionOrder++ });
-        var expected = 1 + created.Phases.Count + order + questionOrder + 1 + recipients.Count;
+        var checkinCopied = await CheckinItemService.CopyPresetAsync(db, eventId, ct); // チェックイン項目の既定値の複写（作成後のプリセットの変更は作成済みのイベントへ及ばない）
+        var expected = 1 + created.Phases.Count + order + questionOrder + 1 + recipients.Count + checkinCopied;
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, eventId);
