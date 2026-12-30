@@ -338,3 +338,48 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 申請者がアカウントを削除したとき、2つの理由だけをNULLにする（`AccountErasure`）。行は残す。
 - migrationのIDは、先にマージされたものより後ろへ付ける。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。**実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [操作履歴・監査履歴](../ui/HISTORY-CONNECTION.ja.md)。
+
+## 通知の何分前（migration `AddEventNotificationLeadMinutes`。通知の決定QNT8）
+
+有効migrationは**69件**。この変更は `EventPushRules` へ列 `LeadMinutes` を足すだけで、既存の表・行・索引・CHECK・FKは変更しない。`model-provenance.json` の `postBaselineChanges` に記録した。
+
+| 追加 | 内容 |
+| --- | --- |
+| 列 `EventPushRules.LeadMinutes` | `INTEGER NULL`（EFでは `int?`）。開催通知・準備通知を何分前に送るか。NULL＝サービスの既定（開催120分前・準備10分前）。既存行は NULL のまま |
+
+- **範囲はサーバーで守る**：1〜1440分。保存API（`POST /api/ui/events/{id}/notifications/rules/{kind}`）が範囲外・型違いを400で拒否し、スケジューラーも範囲外の値は既定へ戻す（DBのCHECKは足さない。表の作り直しを避けるため）。
+- **保存の流れ**：本文に任意の `leadMinutes` を加えられる（なければ変えない。応答に `leadMinutes` を含めるのは送ってきたときだけ）。何分前だけの変更は版を進めるが、有効化の時刻（`ArmedAt`）・進行の版は変えない。監査は種別 `EventPushRuleLeadChanged` だけ。OFFにしても値は残る。
+- **画面は未接続**：読取（`GET .../notifications`）の `rules[]` には出していない。入力画面は別PRで接続する。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddOperationHistory`）の隔離合成DBを更新し、増えるのが列 `LeadMinutes` だけで、既存の全表の行が一致し、既存行は NULL のままであることを確かめる。サービス・API・スケジューラーの検査は `Sem.EventAdmin.Checks`・`Sem.Notification.Checks`。
+- 生成：`dotnet ef` ツールが使えない環境のため、`Microsoft.EntityFrameworkCore.Design` 10.0.16 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（Identity スキーマ Version3 をアプリのサービスとして渡し、snapshotの差分が列の追加1か所だけであることを確認）。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## 管理者向け通知の受け取り方法の統合（migration `MergeAdminNotificationKinds`。通知の決定QNT24・25）
+
+有効migrationは**71件**。この変更は**データだけ**（表・列・索引・CHECK・FKは変更しない）。`model-provenance.json` の `postBaselineChanges` に記録した（`changedModelFiles` は空）。
+
+| 変更 | 内容 |
+| --- | --- |
+| `AdminNotificationPreferences` の行 | 旧3種類（`InvitationRequested`・`account-deletion-request`・`account-recovery-request`）の行を、新しい1種類 `approval-required`（「承認が必要な項目がある」）の1行へ引き継ぎ、旧行を消す |
+
+- **引き継ぎの規則**：旧3種類のどれか1つでもオンの経路は、新しい1行でもオン。行のない種類は既定（Push＝オン・メール＝オフ）として数える（行が3種類そろっていなければ Push はオン）。受け取り方法の行を持たない管理者には行を作らない（既定のまま）。版は1、`ChangedAt` は旧行の最大値。
+- **通知そのものは変えない**：受信箱の通知と配信の行（`AdminNotificationDeliveries.Kind`）は発生元の種類のまま（申請1件につき1通）。受け取り方法の行だけが `approval-required` で保存される（`AdminNotificationKinds.PreferenceKind`）。登録の取り消しの申請（`self-release`）も同じ設定を使う。
+- **メール・Pushの文面**：種類名と承認待ちボックスの案内だけの固定文（`AdminNotificationKinds.NoticeTitle`／`NoticeBody`）。申請者名・イベント名・理由は載せない（受信箱の通知は申請ごとの文面のまま）。
+- **実際に使う受け取り方法**（`AdminNotificationPlanner.Resolve`）：どちらも選んでいなければ既定の Push にし、端末がない間はメールを必須にする。保存した選択は変えない（端末を登録すれば元の選択に戻る）。設定の保存はどちらも選ばない組み合わせを拒否する（400）。
+- **Down**：1行を旧3種類へ分け直す元の情報がないため何もしない（新しい行はそのまま残り、旧3種類は既定に戻る）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddEventNotificationLeadMinutes`）の隔離合成DBに旧3種類の行を入れて更新し、引き継ぎの結果・旧行の削除・他の全表の行が一致することを確かめる。通知の送信は `tests/Sem.Notification.Checks`。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## 通知の種類ごとの設定の表（migration `AddUserNotificationKindSettings`。通知の決定QNT9）
+
+有効migrationは**73件**。この変更は表 `UserNotificationKindSettings` を足すだけで、既存の表・列・行・索引・CHECK・FKは変更しない。`model-provenance.json` の `postBaselineChanges` に記録した（`changedModelFiles`＝`Models/Core/PartStartPreferences.cs`・`Data/ApplicationDbContext.cs`）。
+
+| 追加 | 内容 |
+| --- | --- |
+| 表 `UserNotificationKindSettings` | 主キー `UserId`＋`Kind`。`MailEnabled`・`PushEnabled`（0/1）、`LeadMinutes`（NULLか1〜1440。「何分前」がある種類だけ）、`Version`（1以上）、`ChangedAt`（0より大きい）。FK `AspNetUsers` へ Restrict。 |
+
+- **行なし＝既定**：既存DBへは行を作らない。既定値と、プッシュが使えない間のメール必須などの実効値は、保存せずコードが読むときに決める（本人の「設定」は保持する）。
+- **既存の設定は変えない**：本人がすでに変えた設定（特にオフ）が切り替えで初期値に戻らないよう、既存5表（任意通知・イベントの既定・イベントごと・サービス通知のオフ・管理者向け）は残す。送信側の切り替えと、既存の表・列の整理は別PR（整理は表を消すmigrationが要るため、先に知らせる）。
+- **アカウント削除・スナップショット**：本人の行は `AccountErasure` が削除し、`EventSnapshotCatalog` は「本人の個人設定」に分類する。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`MergeAdminNotificationKinds`）の隔離合成DBを更新し、増えるのが1表だけで、既存の全表の行が一致し、行は作らず、主キー・FK・CHECKが働くことを確かめる。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。

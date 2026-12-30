@@ -154,6 +154,9 @@ public static class NotificationScheduler
         }
     }
 
+    /// <summary>イベントごとの「何分前」（<c>LeadMinutes</c>。NULL＝サービスの既定の秒数）。保存時に1〜1440分へ絞っているが、範囲外の値は既定へ戻す。</summary>
+    internal static long LeadSeconds(EventPushRule rule, long defaultSeconds) => rule.LeadMinutes is >= EventPushRuleService.MinLeadMinutes and <= EventPushRuleService.MaxLeadMinutes ? rule.LeadMinutes.Value * 60L : defaultSeconds;
+
     // あるべき予約。ルールOFF・有効化前・始まった・終了後は予約にしない（undesired に取消理由を入れる）。
     static (List<Plan> Desired, Dictionary<string, string> Undesired) Desire(SessionEvent ev, CalculatedTimetable table, Dictionary<string, EventPushRule> rules, Dictionary<string, long> starts, long? progress, long now)
     {
@@ -167,7 +170,7 @@ public static class NotificationScheduler
         if (rules.TryGetValue(Opening, out var opening) && opening.Enabled)
         {
             var reference = (ev.OpensAt is string o ? TimetableCalculator.Instant(o) : TimetableCalculator.Instant(ev.ScheduledDate)).ToUnixTimeSeconds();
-            var due = reference - OpeningLeadSeconds;
+            var due = reference - LeadSeconds(opening, OpeningLeadSeconds);
             if (now >= reference) undesired[OpeningId] = TargetStarted;
             else if (due >= opening.ArmedAt) desired.Add(new(OpeningId, Opening, null, ev.OpensAt is null ? "Start" : "OpensAt", null, reference, due, null));
         }
@@ -190,7 +193,7 @@ public static class NotificationScheduler
                 else
                 {
                     var reference = (target.PrepStart ?? target.Start).ToUnixTimeSeconds();
-                    var due = reference - PreparationLeadSeconds;
+                    var due = reference - LeadSeconds(prep, PreparationLeadSeconds);
                     if (now >= target.Start.ToUnixTimeSeconds()) undesired[id] = TargetStarted;
                     else if (due >= armedAt) desired.Add(new(id, Preparation, target.Id, "PrepStart", null, reference, due, target.SongId));
                 }

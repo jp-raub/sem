@@ -878,6 +878,39 @@
       "authSafe": true,
       "sha256": "2a6da7dd3a81d2bcd93c917172203112ca06e0d8f6ef7d8b2448e9f17b464cf7",
       "note": "表 UserServiceNoticeOptOuts（本人宛てのサービス通知をオフにした種類。行なし＝オン）と AccountDevices（アクセスした端末の最小の記録。種類・ブラウザー・OSの粗い分類だけ）の追加と、PushDevices への NULL可の列 AccountDeviceId の追加（端末との紐付け）。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+    },
+    {
+      "id": "20261230044853_AddEventNotificationLeadMinutes",
+      "class": "manual",
+      "kinds": [
+        "add-nullable-column"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "808ae99dcd0808a05fe001a967cd687c878ae7b8afe9a9ae7206acadc3249bc6",
+      "note": "EventPushRules へ NULL可の列 LeadMinutes（何分前に送るか）を足すだけ。既存行は NULL＝サービスの既定。認証表は変えない。区分は manual（前例どおり）"
+    },
+    {
+      "id": "20261230052355_MergeAdminNotificationKinds",
+      "class": "manual",
+      "kinds": [
+        "raw-sql"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "dbcb5493f68f54c7609a9d4c69d2b217a57aa6afff3f7c64dd85804ec68bc950",
+      "note": "AdminNotificationPreferences の旧3種類の行（招待の依頼・アカウント削除の申請・アカウント復旧の申請）を、新しい1種類 approval-required の1行へ引き継いで旧行を消すデータだけの変更（表の形は変えない）。認証表は変えない。区分は manual（生SQLのため）"
+    },
+    {
+      "id": "20261230063100_AddUserNotificationKindSettings",
+      "class": "manual",
+      "kinds": [
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "0bdb9427993ca281328a8f15a6de9f9f77bccbb25e4ebe5bf170a8f88bb0673b",
+      "note": "表 UserNotificationKindSettings（本人の通知の種類ごとの受け取り設定。メール・プッシュ・何分前。行なし＝既定）の追加だけ。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり）"
     }
   ]
 }

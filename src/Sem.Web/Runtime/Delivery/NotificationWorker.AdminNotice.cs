@@ -167,19 +167,23 @@ public sealed partial class NotificationWorker
         // 全体管理者向けの種類は全体管理者のまま。担当管理者向けの種類（参加者の取り消し）は、送信時点でもいずれかのイベントの担当管理者であること。
         if (AdminNotificationKinds.IsEventAdminKind(row.Kind) ? !user.IsAdmin && !await db.EventAdmins.AsNoTracking().AnyAsync(a => a.UserId == row.UserId, ct) : !user.IsAdmin) return new(Cancelled, "User");
         // 本人が送信時点でもその経路を有効にしていること（受付後に無効にした・種類の選択を変えた場合は送らない。受信箱は影響なし）。
-        var pref = await db.AdminNotificationPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == row.UserId && p.Kind == row.Kind, ct);
-        var (wantMail, wantPush) = AdminNotificationPlanner.Effective(pref);
+        var prefKind = AdminNotificationKinds.PreferenceKind(row.Kind);
+        var pref = await db.AdminNotificationPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == row.UserId && p.Kind == prefKind, ct);
+        var anyDevice = await db.PushDevices.AsNoTracking().AnyAsync(d => d.UserId == row.UserId, ct);
+        var (wantMail, wantPush) = AdminNotificationPlanner.Resolve(pref, anyDevice);
+        // メール・Pushに載せるのは固定の文面だけ（種類名と案内。申請者名・理由・イベント名は載せない。受信箱の通知は申請ごとの文面のまま）。
+        var (title, body) = AdminNotificationKinds.IsKnown(row.Kind) ? (AdminNotificationKinds.NoticeTitle, AdminNotificationKinds.NoticeBody) : (message.Title, message.Body);
         if (row.Channel == AdminNotificationPlanner.Mail)
         {
             if (!wantMail) return new(Cancelled, ManualPushPlanner.OptedOut);
             if (!AdminNotificationPlanner.UsableAddress(user.Email)) return new(Cancelled, "User");
-            return new(null, "Send", message.Title, message.Body, user.Email, null, await ResolveApprovalRefAsync(db, row, ct));
+            return new(null, "Send", title, body, user.Email, null, await ResolveApprovalRefAsync(db, row, ct));
         }
         if (!wantPush) return new(Cancelled, ManualPushPlanner.OptedOut);
         var devices = await db.PushDevices.AsNoTracking()
             .Where(d => d.UserId == row.UserId && d.SecurityStamp != null && d.SecurityStamp == user.SecurityStamp && d.SessionHash != null && !db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash))
             .OrderBy(d => d.Id).Take(AdminNoticeDeviceMax).Select(d => new AdminDevice(d.Id, d.Endpoint, d.P256dh, d.Auth)).ToListAsync(ct);
-        return devices.Count == 0 ? new(Cancelled, "NoDevice") : new(null, "Send", message.Title, message.Body, null, devices, await ResolveApprovalRefAsync(db, row, ct));
+        return devices.Count == 0 ? new(Cancelled, "NoDevice") : new(null, "Send", title, body, null, devices, await ResolveApprovalRefAsync(db, row, ct));
     }
 
     // 通知の行に業務Idの列が無いため、種類ごとの確認待ちの申請から「通知Idが一致するもの」を探して "deletion/<id>" などの参照にする（読取だけ。見つからない・承認済みは null＝リンクなし）。

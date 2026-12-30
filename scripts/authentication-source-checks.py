@@ -1708,7 +1708,7 @@ for _src,_names in ((iv_code,('NotificationTitle','NotificationBody')),(ii_code,
         assert _m, _n+'：通知の文言は補間なしの固定文言（const）'
 assert '#/invitations' in ii_code and 'ILogger' not in iv_code+ii_code and 'Console.' not in iv_code+ii_code  # 判断通知は #/invitations を案内。ログ・出力なし
 _rq=(root/'tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs').read_text(); _is=(root/'tests/Sem.EventAdmin.Checks/InvitationIssueChecks.cs').read_text()
-assert 'InvitationRequestService.NotificationBody' in _rq and '"Audits,InvitationRequests,Messages"' in _rq and '"Messages", "i_fail_message"' in _rq and 'InvitationIssueService.RejectedNotificationBody' in _is and '"ApprovalRecords,Audits,InvitationRequests,Invitations,Messages"' in _is and '"Messages", "i_fail_msg"' in _is and '/api/ui/messages/unread' in _rq  # 検査：宛先・不変・巻き戻し・MessageReader
+assert 'InvitationRequestService.NotificationBody' in _rq and '"AdminNotificationDeliveries,Audits,InvitationRequests,Messages"' in _rq and '"Messages", "i_fail_message"' in _rq and 'InvitationIssueService.RejectedNotificationBody' in _is and '"ApprovalRecords,Audits,InvitationRequests,Invitations,Messages"' in _is and '"Messages", "i_fail_msg"' in _is and '/api/ui/messages/unread' in _rq  # 検査：宛先・不変・巻き戻し・MessageReader
 assert '## 受信箱通知（WP25 PR①）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text()
 # 招待リンクの表示API（WP23 PR④。サーバーのみ・UI未接続）。読取専用：Invitations・Audits等を書かない。権限はDBで毎回確認・有効のときだけ復号・TokenHash一致のときだけ返す・
 # トークンをログ／監査／例外へ出さない・ILogger／Console不使用・TimeProviderのみ・no-store・Program.cs不変（MapSemInvitationWrites経由で登録）。

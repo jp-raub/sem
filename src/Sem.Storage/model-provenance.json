@@ -109,7 +109,7 @@
         "EventPushRule"
       ],
       "output": "Models/Core/EventPushRules.cs",
-      "outputSha256": "b6068f7fd7671c142bc215c098698aa029bb654143a9dbbb02416085606ccaa1"
+      "outputSha256": "966996f5542910ec9490a68cabff45d177e3f414fdc62c2b994ed46426c0d844"
     },
     {
       "source": "Core/EventQuestions.cs",
@@ -212,7 +212,7 @@
         "AccountDevice"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "f1cffc5999983cd8e960448d270cd1d7abd5450d0d9c670d10fa298a558b7ed1"
+      "outputSha256": "17dd8f35fbf282a317a66fc86a88ecb9910303a921634c6b81a0d32a0e1e1d6e"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "f19fd88c7550042dd858e1ce371e3a3fbd7b8a007850ba48cc55ae84fc96b7b6"
+      "sha256": "a2ac870d6738d9666fc61dff312c589666c3f0a6ace11216f84ce22801ae3ea6"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "018db995a085e2a355af81cf49e29c4bd0595cf5d1e6c0fdeb1a560784ff5491"
+      "sha256": "aea81feaa7ac24d1bb225bd3bcd8e9576f13661059f92cdf0e820a9773a3650d"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1081,6 +1081,36 @@
       "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
       "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
       "sha256": "1d8509873d0f59fd4c7fb8d5fb3c6fd3f028995cd5af1f195045ce58777906b0"
+    },
+    {
+      "path": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.cs",
+      "source": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.cs",
+      "sha256": "808ae99dcd0808a05fe001a967cd687c878ae7b8afe9a9ae7206acadc3249bc6"
+    },
+    {
+      "path": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.Designer.cs",
+      "source": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.Designer.cs",
+      "sha256": "9ec6bbf606c93c334aabc204e19e18888e863f93ca426bd63d0d6e8a2fb00882"
+    },
+    {
+      "path": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.cs",
+      "source": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.cs",
+      "sha256": "dbcb5493f68f54c7609a9d4c69d2b217a57aa6afff3f7c64dd85804ec68bc950"
+    },
+    {
+      "path": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.Designer.cs",
+      "source": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.Designer.cs",
+      "sha256": "72f437f3a35ffb62158dc0e9d663805fbc83460750415cd9f18d0074898e6ef6"
+    },
+    {
+      "path": "Data/Migrations/20261230063100_AddUserNotificationKindSettings.cs",
+      "source": "Data/Migrations/20261230063100_AddUserNotificationKindSettings.cs",
+      "sha256": "0bdb9427993ca281328a8f15a6de9f9f77bccbb25e4ebe5bf170a8f88bb0673b"
+    },
+    {
+      "path": "Data/Migrations/20261230063100_AddUserNotificationKindSettings.Designer.cs",
+      "source": "Data/Migrations/20261230063100_AddUserNotificationKindSettings.Designer.cs",
+      "sha256": "bc04fbf60cbbfcb7351ddbe79729bfebd64d620f1eace87bd294a12aa73abc58"
     }
   ],
   "migrationIds": [
@@ -1153,7 +1183,10 @@
     "20261229030655_AddCustomCss",
     "20261229150952_AddOperationHistory",
     "20261229151030_AddCheckinItems",
-    "20261229194502_AddServiceNoticeAndDevices"
+    "20261229194502_AddServiceNoticeAndDevices",
+    "20261230044853_AddEventNotificationLeadMinutes",
+    "20261230052355_MergeAdminNotificationKinds",
+    "20261230063100_AddUserNotificationKindSettings"
   ],
   "postBaselineChanges": [
     {
@@ -1508,6 +1541,38 @@
       "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230044853_AddEventNotificationLeadMinutes",
+      "reason": "通知を送る時刻（何分前）をイベントごとに設定できるようにするため（通知の決定QNT8）。既存の表へ NULL可の列を足すだけで、既存の表・行・索引・FKは変更しない（既存行は NULL＝サービスの既定の開催120分前・準備10分前）。範囲（1〜1440分）はサーバーの保存時の検査で守る。",
+      "added": [
+        "列 EventPushRules.LeadMinutes（INTEGER NULL）。NULL＝サービスの既定"
+      ],
+      "changedModelFiles": [
+        "Models/Core/EventPushRules.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230052355_MergeAdminNotificationKinds",
+      "reason": "管理者向け通知の受け取り方法を、招待の依頼・アカウント削除の申請・アカウント復旧の申請の3種類から、「承認が必要な項目がある」の1種類へまとめるため（通知の決定QNT24）。表・列・CHECKは変えず、既存の行だけを新しい種類へ引き継ぐ（旧3種類のどれか1つでもオンの経路は新しい1行でもオン）。",
+      "added": [
+        "データ移行：AdminNotificationPreferences の旧3種類の行を approval-required の1行へ引き継ぎ、旧行を削除（受け取り方法の行を持つ管理者だけが対象）"
+      ],
+      "changedModelFiles": [],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230063100_AddUserNotificationKindSettings",
+      "reason": "通知の設定を種類ごとにするため（通知の決定QNT9）。本人の通知の種類ごとの受け取り設定（メール・プッシュ・何分前）を置く表を追加するだけで、既存の表・列・行・索引・CHECK・FKは変更しない。行なし＝既定（コードが本人の状況から決める）。",
+      "added": [
+        "表 UserNotificationKindSettings（主キー UserId+Kind、MailEnabled・PushEnabled〔0/1〕、LeadMinutes〔NULLか1〜1440〕、Version〔>=1〕、ChangedAt〔>0〕。FK AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartStartPreferences.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
