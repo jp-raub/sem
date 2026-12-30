@@ -369,3 +369,17 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - **Down**：1行を旧3種類へ分け直す元の情報がないため何もしない（新しい行はそのまま残り、旧3種類は既定に戻る）。
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddEventNotificationLeadMinutes`）の隔離合成DBに旧3種類の行を入れて更新し、引き継ぎの結果・旧行の削除・他の全表の行が一致することを確かめる。通知の送信は `tests/Sem.Notification.Checks`。
 - **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## 通知の種類ごとの設定の表（migration `AddUserNotificationKindSettings`。通知の決定QNT9）
+
+有効migrationは**73件**。この変更は表 `UserNotificationKindSettings` を足すだけで、既存の表・列・行・索引・CHECK・FKは変更しない。`model-provenance.json` の `postBaselineChanges` に記録した（`changedModelFiles`＝`Models/Core/PartStartPreferences.cs`・`Data/ApplicationDbContext.cs`）。
+
+| 追加 | 内容 |
+| --- | --- |
+| 表 `UserNotificationKindSettings` | 主キー `UserId`＋`Kind`。`MailEnabled`・`PushEnabled`（0/1）、`LeadMinutes`（NULLか1〜1440。「何分前」がある種類だけ）、`Version`（1以上）、`ChangedAt`（0より大きい）。FK `AspNetUsers` へ Restrict。 |
+
+- **行なし＝既定**：既存DBへは行を作らない。既定値と、プッシュが使えない間のメール必須などの実効値は、保存せずコードが読むときに決める（本人の「設定」は保持する）。
+- **既存の設定は変えない**：本人がすでに変えた設定（特にオフ）が切り替えで初期値に戻らないよう、既存5表（任意通知・イベントの既定・イベントごと・サービス通知のオフ・管理者向け）は残す。送信側の切り替えと、既存の表・列の整理は別PR（整理は表を消すmigrationが要るため、先に知らせる）。
+- **アカウント削除・スナップショット**：本人の行は `AccountErasure` が削除し、`EventSnapshotCatalog` は「本人の個人設定」に分類する。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`MergeAdminNotificationKinds`）の隔離合成DBを更新し、増えるのが1表だけで、既存の全表の行が一致し、行は作らず、主キー・FK・CHECKが働くことを確かめる。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
