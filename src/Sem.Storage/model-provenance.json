@@ -116,10 +116,13 @@
       "sha256": "0604a4ab9f7dae9457546b2e197a22af53aecc7b876f0130e7d7f8d6124ae118",
       "models": [
         "EventQuestion",
-        "EventQuestionAnswer"
+        "EventQuestionAnswer",
+        "EventCheckinItem",
+        "CheckinItemPreset",
+        "EventCheckinConfirmation"
       ],
       "output": "Models/Core/EventQuestions.cs",
-      "outputSha256": "618eaef377053bb522b343137197797daf8a09b65c62ad223ba09e6045f6fb82"
+      "outputSha256": "5805aa66f05943ab4f595efe3d045245fe7d6f8b8ecd0e849edfc79538ca93d6"
     },
     {
       "source": "Core/EventReceptions.cs",
@@ -355,7 +358,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "4d59f4e761c8faee2cf0ec6ca55f5ea5e6474d10e810fe015550dff132d1258c"
+      "sha256": "e2c44d65c569bfd956a1ad0925d5938bb7684f7f1f3e6240958e9fa529b7d29a"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -860,7 +863,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "fbadf2e52369723278ec719db281e69b909bd20ba8e9b716fbc86b77188e1058"
+      "sha256": "679665d45572d38c60bcb955c5a45aa150e777299d5db263c13830e79aad15dc"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1058,6 +1061,16 @@
       "sha256": "2cd1a971ea77a3733823f13c4b78513917671c39dfdc8f7d99303799ee564cd0"
     },
     {
+      "path": "Data/Migrations/20261229151030_AddCheckinItems.Designer.cs",
+      "source": "Data/Migrations/20261229151030_AddCheckinItems.Designer.cs",
+      "sha256": "4353bb6898c5120c8a7fc7804e48819940012b04ea606a8db266a8b333c3ab11"
+    },
+    {
+      "path": "Data/Migrations/20261229151030_AddCheckinItems.cs",
+      "source": "Data/Migrations/20261229151030_AddCheckinItems.cs",
+      "sha256": "de37f3f74e18fbef4b93bcf44d7e9ecbc9bc98e724867c460e9bb44049ba9bd7"
+    },
+    {
       "path": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.cs",
       "source": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.cs",
       "sha256": "808ae99dcd0808a05fe001a967cd687c878ae7b8afe9a9ae7206acadc3249bc6"
@@ -1137,6 +1150,7 @@
     "20261229012609_AddEventWaitlist",
     "20261229030655_AddCustomCss",
     "20261229150952_AddOperationHistory",
+    "20261229151030_AddCheckinItems",
     "20261230044853_AddEventNotificationLeadMinutes"
   ],
   "postBaselineChanges": [
@@ -1463,6 +1477,20 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229151030_AddCheckinItems",
+      "reason": "イベントごと・新規イベントの既定値としてのチェックイン項目（受付時に参加者へ示す確認・対応事項）と、参加者本人の確認の記録を保存するため。表の追加だけで、既存の表・列・行・索引・FKは変更しない（行は作らない）。",
+      "added": [
+        "表 EventCheckinItems（イベントごとの項目。全件置換で保存。文言は1〜200字）",
+        "表 CheckinItemPresets（新規イベントへ複写する既定の項目）",
+        "表 EventCheckinConfirmations（参加者本人の確認。(EventId, UserId)ごと1行。確認時点の項目のハッシュを持つ）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/EventQuestions.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

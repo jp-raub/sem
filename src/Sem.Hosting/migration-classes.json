@@ -855,6 +855,18 @@
       "note": "Audits へ操作前後の状態データの列（BeforeState・AfterState）とCHECKを追加し（表の作り直しを伴う）、承認・否認の履歴の表 ApprovalRecords を新設する。認証表は変えない。区分は manual（前例どおり）"
     },
     {
+      "id": "20261229151030_AddCheckinItems",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "de37f3f74e18fbef4b93bcf44d7e9ecbc9bc98e724867c460e9bb44049ba9bd7",
+      "note": "チェックイン項目（イベントごと・既定値）と本人の確認の記録の表の追加だけ。認証表は変えない。区分は前例どおり manual"
+    },
+    {
       "id": "20261230044853_AddEventNotificationLeadMinutes",
       "class": "manual",
       "kinds": [

@@ -27,6 +27,7 @@ public static class EventSnapshotCatalog
         T("SessionEvents", "\"Id\" = $e"), T("Phases"), T("EventPartDefinitions"), T("Songs"), T("TimeParts"), T("SongParts"),
         T("EventShorteningPolicies"), T("EventQuestions"),
         T("EventQuestionAnswers", "\"QuestionId\" IN (SELECT \"Id\" FROM {s}.\"EventQuestions\" WHERE \"EventId\" = $e)"),
+        T("EventCheckinItems"),
         T("EventSpectators"), T("EventSpectatorWaits"), T("EventParticipantStates"), T("EventComments"), T("EventPushRules"), T("EventHeaderImages"), T("EventThemePreferences"),
     ];
 
@@ -48,6 +49,7 @@ public static class EventSnapshotCatalog
         ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
         ["SelfReleaseRequests"] = "本人による取り消しの申請の記録。戻すと申請と実際の登録が食い違う", ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
         ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
+        ["EventCheckinConfirmations"] = Reception, ["CheckinItemPresets"] = Site, // 受付時の本人の確認は当日の事実として残す。既定の項目はサービス設定のバックアップ側で戻す
         ["EventProgressStates"] = Reception, ["ProgressMarks"] = Reception, ["ProgressEstimates"] = Reception,
         ["PartStartPreferences"] = "本人の個人設定", ["AdminNotificationPreferences"] = "本人の個人設定", // 管理者向け通知の受け取り方法（管理者本人の設定。PartStartPreferences と同じく戻さない）
         ["AccountDeletionRequests"] = Auth, ["DeletedAccounts"] = Auth, ["AccountRecoveryRequests"] = Auth, // アカウント削除の申請と削除済みの印（復旧キーのハッシュ）。イベントの参加登録ではなく、戻さない
