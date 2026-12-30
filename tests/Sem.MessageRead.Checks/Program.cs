@@ -254,7 +254,7 @@ var (g, _) = await h.Login(gina); var (hk, _) = await h.Login(hank);
 var bodyView = (await g.Get(List + "/" + Mid("op-view", gina.Id))).Json();
 Check(bodyView.GetProperty("confirm").GetString() == "view" && bodyView.GetProperty("confirmedAt").ValueKind == JsonValueKind.Null, "本文DTO：確認方法viewで未確認（confirmedAt=null）");
 Check((await g.Get(List + "/" + Mid("op-none", gina.Id))).Json().GetProperty("confirm").GetString() == "none", "本文DTO：要確認でない通知はnone");
-Check((await g.Get(List + "/a1")).Json().GetProperty("confirm").GetString() == "none", "本文DTO：個別通知でない通知もnone");
+Check((await a.Get(List + "/a1")).Json().GetProperty("confirm").GetString() == "none", "本文DTO：個別通知でない通知もnone");
 Check(await ConfirmedAt("op-view", gina.Id) is null, "（前提）本文を読んだだけでは確認済みにならない");
 Check((await g.Post(Read(Mid("op-view", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-view", gina.Id) == t0, "確認方法viewは、既読保存と同時に確認済みになる");
 Check(await ConfirmedAt("op-btn", gina.Id) is null, "viewの既読は他の通知を確認済みにしない");
