@@ -49,9 +49,13 @@ async function body({ page, context, reference, base, check, database, errors, r
 
  // ---- progress GET の差し替え。null＝本物へ通す。{status, body}＝応答を返す。'abort'＝通信失敗 ----
  let mode = null, routed = 0;
+ // fix()〜応答の差し替え(mode)の間に届いた読取は、差し替えが済むまで保留する（古い応答で描画され、再取得の間隔(5秒)内と見なされて読取が来なくなるのを防ぐ）
+ let hold = null, sinceFix = null;
+ const releaseHold = () => { if (hold) { const h = hold; hold = null; clearTimeout(h.t); h.resolve(); } };
  await page.route('**/api/ui/events/*/progress', async route => {
   if (route.request().method() !== 'GET' || !mode) return route.fallback();
   routed++;
+  if (hold) await hold.promise;
   if (mode === 'abort') return route.abort('failed');
   return route.fulfill({ status: mode.status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: typeof mode.body === 'string' ? mode.body : JSON.stringify(mode.body ?? { error: 'x' }) });
  });
@@ -169,9 +173,11 @@ async function body({ page, context, reference, base, check, database, errors, r
   };
  };
  const mkProp = (Tn, delay, remaining, cuts, target = Tn + 3600000) => ({ token: 'b'.repeat(64), target: new Date(target).toISOString(), delaySeconds: delay, absorbedSeconds: delay - remaining, remainingSeconds: remaining, cuts });
- const fix = async () => { fixed += 20000; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed); };
- const reload = async (settle = 120) => { const before = routed; await page.locator('[data-event-tab="main"]').click(); await page.locator((await page.locator(ADMIN).count()) ? ADMIN : TAB).click(); while (routed === before) await sleep(20); await sleep(settle);  if (await page.locator(ADMIN).count() && await page.locator(ADMIN).getAttribute('aria-selected') !== 'true') await page.locator(ADMIN).click(); };
- const showM = async (o, skew = 0) => { await fix(); mode = { status: 200, body: fakeM(T(), skew, o) }; await reload(); await page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar') && !document.querySelector('#retry-progress')); await sleep(60); };
+ const fix = async () => { releaseHold(); let resolve; const promise = new Promise(r => { resolve = r; }); hold = { promise, resolve, t: setTimeout(releaseHold, 1500) }; sinceFix = routed; fixed += 20000; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed); };
+ const reload = async (settle = 120) => { releaseHold(); const before = sinceFix ?? routed; sinceFix = null; await page.locator('[data-event-tab="main"]').click(); await page.locator((await page.locator(ADMIN).count()) ? ADMIN : TAB).click(); for (let t0 = Date.now(); routed === before; await sleep(20)) if (Date.now() - t0 > 3000) return false; /* 間隔内の読取が先に済み、再取得されなかった。呼び出し側がやり直す */ await sleep(settle);  if (await page.locator(ADMIN).count() && await page.locator(ADMIN).getAttribute('aria-selected') !== 'true') await page.locator(ADMIN).click(); return true; };
+ // 時計を進め・応答を差し替えて再読込する。読取が来なければ（古い応答で描画された）時計を進めて最初からやり直す
+ const reshow = async (build, settle) => { for (let n = 0; n < 4; n++) { await fix(); mode = build(); if (await reload(settle)) return; } throw new Error('進行のGETが4回続けて来ない'); };
+ const showM = async (o, skew = 0) => { await reshow(() => ({ status: 200, body: fakeM(T(), skew, o) })); await page.waitForFunction(() => document.querySelector('[data-ops-pane="progress"] .live-record-bar') && !document.querySelector('#retry-progress')); await sleep(60); };
 
  // ================= 準備 =================
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.reload(); await page.waitForSelector('#signed-in-person');
@@ -352,17 +358,12 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(pj.view === 'manager' && !s.participant && s.persp.length === 2 && s.bar.dis === false, '全体管理者でなくても、担当管理者（応答が view:"manager"）には管理者表示を出す');
  // 応答が参加者投影なら、利用者が管理者でも管理者表示を出さない（応答だけで決める）
  asAdmin();
- await fix();
- mode = { status: 200, body: { view: 'participant', serverNow: new Date(T()).toISOString(), eventDay: true, started: false, version: 0, health: { deltaMs: 0, behind: false }, current: { kind: 'song', partId: 'p1', title: '曲', phase: 'waiting', target: new Date(T() + 600000).toISOString(), targetKind: 'PrepStart' }, next: null, mine: [] } };
- await reload();
+ await reshow(() => ({ status: 200, body: { view: 'participant', serverNow: new Date(T()).toISOString(), eventDay: true, started: false, version: 0, health: { deltaMs: 0, behind: false }, current: { kind: 'song', partId: 'p1', title: '曲', phase: 'waiting', target: new Date(T() + 600000).toISOString(), targetKind: 'PrepStart' }, next: null, mine: [] } }));
  await page.waitForSelector(PANE + ' .participant-progress');
  s = await snap();
  check(s.persp.length === 1 && s.participant && !/時刻を記録/.test(s.text), '応答が参加者投影なら、管理者の利用者にも管理者表示は出さない（役割の推測に頼らない）');
  // 参加者投影に管理者の項目が混ざっていても（キー集合が違うため）採用しない
- await fix();
- const mixed = fakeM(T(), 0, { rows: mkRowsP }); mixed.view = 'participant';
- mode = { status: 200, body: mixed };
- await reload();
+ let mixed; await reshow(() => { mixed = fakeM(T(), 0, { rows: mkRowsP }); mixed.view = 'participant'; return { status: 200, body: mixed }; });
  await page.waitForFunction(() => document.querySelector('#retry-progress'));
  s = await snap();
  check(s.persp.length === 1 && !/時刻を記録|当日タイムテーブル/.test(s.text), '参加者投影に管理者のキーが混ざった応答は失敗として扱い、管理者表示を出さない');
@@ -380,7 +381,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   await fix(); mode = m;
   const before = routed;
   await page.locator('[data-event-tab="main"]').click(); await page.locator((await page.locator(ADMIN).count()) ? ADMIN : TAB).click();
-  if (m !== 'abort') while (routed === before) await sleep(20);
+  if (m !== 'abort') for (let t0 = Date.now(); routed === before; await sleep(20)) if (Date.now() - t0 > 20000) throw new Error('進行のGETが20秒来ない');
   await page.waitForFunction(s => document.querySelector('[data-ops-pane="progress"]')?.innerText.includes(s), stale);
   await sleep(60);
  };
