@@ -96,6 +96,8 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     public const long DefaultMaxDatabaseBytes = 1L << 30;
     /// <summary>自動適用の監査行の ActorId（個人ではない固定の識別子）。CLI は <see cref="HostEmergencyRecovery.ActorId"/>、Web は実行した管理者。</summary>
     public const string AutoActorId = "host-migration";
+    /// <summary>監査行（Audits.Action）の名前。操作履歴の表示名の対応表（OperationHistoryCatalog）に載せる。</summary>
+    public const string AuditAction = "MigrationApplied";
     const UnixFileMode Dir700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     static readonly Regex RunIdShape = new(@"^[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     static readonly Regex WorkName = new(@"^\.sem-migrate-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
@@ -551,7 +553,8 @@ public sealed class MigrationApplier(ProductSettings product, BackupSettings? ba
     {
         using var c = new SqliteConnection(ProductStorage.ConnectionString(path)); c.Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, 'MigrationApplied', $entity, $at, $detail);";
+        cmd.CommandText = "INSERT INTO Audits (Id, ActorId, Action, EntityId, At, Detail) VALUES ($id, $actor, $action, $entity, $at, $detail);";
+        cmd.Parameters.AddWithValue("$action", AuditAction);
         cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());
         cmd.Parameters.AddWithValue("$actor", actor);
         cmd.Parameters.AddWithValue("$entity", pending[^1]);
