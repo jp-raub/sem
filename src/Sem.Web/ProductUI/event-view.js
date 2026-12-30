@@ -2372,7 +2372,7 @@ window.SemEventView=(()=>{
   const shared=el('input',{type:'checkbox',id:'notice-set-shared'});shared.checked=d.shared;shared.onchange=()=>{d.shared=shared.checked;};
   const sl=el('label',{class:'inline'});sl.append(shared,el('span',{},'ほかの通知作成者と共有する（共有しないときだけ、チェックを外します）'));
   const list=el('div',{id:'notice-set-questions'});
-  d.questions.forEach((z,i)=>{const row=el('div',{class:'field'});const t=el('input',{type:'text',maxlength:'200',placeholder:'例：集合場所を確認しましたか？'});t.value=z.text;t.oninput=()=>{z.text=t.value;};const tl=el('label',{},el('span',{},'設問'+(i+1)+'（受け手に表示する文）'),t);
+  d.questions.forEach((z,i)=>{const row=el('div',{class:'field'});const t=el('input',{type:'text',maxlength:'200',placeholder:'例：集合場所を確認しましたか？'});t.value=z.text;t.oninput=()=>{z.text=t.value;};const tl=el('label');tl.append(el('span',{},'設問'+(i+1)+'（受け手に表示する文）'),t);
    const ty=el('select',{'aria-label':'種類'});for(const[v,l]of[['YesNo','はい／いいえ'],['Text','自由記述']]){const o=el('option',{value:v},l);if(z.type===v)o.selected=true;ty.append(o);}ty.onchange=()=>{z.type=ty.value;};
    const rl=el('label',{class:'inline'}),rq=el('input',{type:'checkbox'});rq.checked=z.required;rq.onchange=()=>{z.required=rq.checked;};rl.append(rq,el('span',{},'必須'));
    const rm=el('button',{type:'button'},'削除');rm.onclick=()=>{d.questions.splice(i,1);nqRender(c);};row.append(tl,ty,rl,rm);list.append(row);});

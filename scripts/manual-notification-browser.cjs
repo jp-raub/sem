@@ -368,6 +368,21 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(await page.locator('#manual-notify-table').count() === 0, '形式違いの履歴は失敗として扱う');
  lap('履歴');
 
+ // ---- 12b 設問セットの編集：見出しと入力欄が実際に出て、入力でき、保存できる（実サーバー・合成DB） ----
+ await open(E, NAME); await openTab();
+ await page.locator('input[name="manual-notify-confirm"][value="question"]').check();
+ await page.waitForFunction(() => !document.querySelector('#manual-notify-question-box').hidden && [...document.querySelectorAll('#manual-notify-question-box button')].some(b => b.textContent === '新しいセット'));
+ await page.locator('#manual-notify-question-box button', { hasText: '新しいセット' }).click();
+ await page.waitForSelector('#notice-set-questions input[type="text"]');
+ const qs = await page.evaluate(() => { const i = document.querySelector('#notice-set-questions input[type="text"]'); const l = i.closest('label'); return { text: document.querySelector('#manual-notify-question-box').textContent, label: l ? l.querySelector('span')?.textContent : '', ph: i.placeholder, vis: i.offsetWidth > 0 && i.offsetHeight > 0 }; });
+ check(!/\[object /.test(qs.text) && /^設問1（受け手に表示する文）$/.test(qs.label) && qs.ph.length > 0 && qs.vis, '設問セットの編集：設問の見出し「設問1（受け手に表示する文）」と入力欄（入力例つき）が実際に表示され、「[object …]」が混ざらない');
+ await page.locator('#notice-set-questions input[type="text"]').fill('合成設問：集合場所を確認しましたか？');
+ await page.locator('#notice-set-name').fill('合成設問セット');
+ const saveBtn = page.locator('#notice-set-save');
+ check(await saveBtn.count() >= 1, '設問セットの編集：保存ボタンがある');
+ await saveBtn.first().click();
+ await page.waitForFunction(() => !document.querySelector('#notice-set-questions') && /合成設問セット/.test(document.querySelector('#manual-notify-question-box').textContent), null, { timeout: 8000 }).then(() => check(true, '設問セットの編集：入力して保存すると、セットが選べる状態になる'), () => check(false, '設問セットの編集：入力して保存すると、セットが選べる状態になる'));
+
  // ---- 13 権限を失った管理者：404は「送信していません」と案内し、タブは消える（実サーバー） ----
  await open(E, NAME); await openTab(); await field('権限テスト', '本文P'); fakePreview = false;
  await ready();
