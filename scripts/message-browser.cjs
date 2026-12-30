@@ -76,4 +76,5 @@ module.exports=async function({page,context,reference,base,check,database,readLi
  const del=await context.request.post(base+api+'/other-message/delete',{headers:hdr2,data:'{}'});
  check(del.status()===404&&exists('other-message')===1&&(await context.request.post(base+api+'/m101/delete',{headers:hdr2,data:'{}'})).status()===404,'他人宛・削除済みのIDの削除は同じ404で、他人の通知は消えない');
  check((await context.request.post(base+api+'/m100/delete',{data:'{}',headers:{'Content-Type':'application/json'}})).status()!==200&&exists('m100')===1,'Origin・CSRFなしの削除は拒否され、削除されない');
+ await page.goto(base+'/#/');await page.waitForSelector('#signed-in-person');
 };
