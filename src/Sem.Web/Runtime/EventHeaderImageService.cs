@@ -57,8 +57,8 @@ public sealed class EventHeaderImageService(EventOverviewEditService overview, A
         if (status != EventOverviewSaveStatus.Ok) throw new Abort(new(status));
     }
 
-    void Audit(AccountPasskeySession s, string eventId, string action, string detail) =>
-        db.Audits.Add(new Audit { ActorId = s.UserId, Action = action, EntityId = eventId, Detail = AuditDetailText.Summary(detail), At = clock.GetUtcNow().ToUnixTimeSeconds() });
+    void Audit(AccountPasskeySession s, string eventId, string action, string detail, string? stateBefore, string? stateAfter) =>
+        db.Audits.Add(new Audit { ActorId = s.UserId, Action = action, EntityId = eventId, Detail = AuditDetailText.Summary(detail), At = clock.GetUtcNow().ToUnixTimeSeconds(), BeforeState = stateBefore, AfterState = stateAfter });
 
     async Task<EventHeaderImageResult> SaveCoreAsync(AccountPasskeySession s, string eventId, EventHeaderImageOutput image, CancellationToken ct)
     {
@@ -69,7 +69,9 @@ public sealed class EventHeaderImageService(EventOverviewEditService overview, A
         else if (await db.EventHeaderImages.Where(x => x.EventId == eventId)
                      .ExecuteUpdateAsync(u => u.SetProperty(x => x.Data, image.Png).SetProperty(x => x.Width, image.Width).SetProperty(x => x.Height, image.Height), ct) != 1)
             throw new Abort(new(EventOverviewSaveStatus.Failed));
-        Audit(s, eventId, SavedAction, row is null ? "ヘッダー画像を設定" : "ヘッダー画像を変更");
+        Audit(s, eventId, SavedAction, row is null ? "ヘッダー画像を設定" : "ヘッダー画像を変更",
+            row is null ? AuditState.Build(("ヘッダー画像", "なし")) : AuditState.Build(("ヘッダー画像", "あり"), ("幅", row.Width), ("高さ", row.Height)),
+            AuditState.Build(("ヘッダー画像", "あり"), ("幅", image.Width), ("高さ", image.Height)));
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
         return new(EventOverviewSaveStatus.Ok, true, image.Width, image.Height);
@@ -80,7 +82,7 @@ public sealed class EventHeaderImageService(EventOverviewEditService overview, A
         await Authorize(s, eventId, ct);
         var removed = await db.EventHeaderImages.Where(x => x.EventId == eventId).ExecuteDeleteAsync(ct);
         if (removed == 0) return new(EventOverviewSaveStatus.Ok, false);
-        Audit(s, eventId, DeletedAction, "ヘッダー画像を削除");
+        Audit(s, eventId, DeletedAction, "ヘッダー画像を削除", AuditState.Build(("ヘッダー画像", "あり")), AuditState.Build(("ヘッダー画像", "なし")));
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
         return new(EventOverviewSaveStatus.Ok, true);

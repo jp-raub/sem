@@ -129,7 +129,9 @@ public sealed class CustomCssService(ApplicationDbContext db, TimeProvider clock
                 .ExecuteUpdateAsync(u => u.SetProperty(p => p.CustomCss, body).SetProperty(p => p.CustomCssEnabled, enabled).SetProperty(p => p.RowVersion, next), ct) != 1)
                 throw new Abort(new(CustomCssStatus.Conflict, CurrentVersion: current));
             var detail = AuditDetailText.Summary(enabled ? "有効" : "無効", (body?.Length ?? 0) + "文字");
-            db.Audits.Add(new Audit { Id = "css:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, Action = SiteAction, EntityId = "site", Detail = detail, At = clock.GetUtcNow().ToUnixTimeSeconds() });
+            var stateBefore = AuditState.Build(("カスタムCSSの有効", row?.CustomCssEnabled ?? false), ("カスタムCSS", row?.CustomCss));
+            var stateAfter = AuditState.Build(("カスタムCSSの有効", enabled), ("カスタムCSS", body));
+            db.Audits.Add(new Audit { Id = "css:" + Guid.NewGuid().ToString("N"), ActorId = s.UserId, Action = SiteAction, EntityId = "site", Detail = detail, At = clock.GetUtcNow().ToUnixTimeSeconds(), BeforeState = stateBefore, AfterState = stateAfter });
             if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(CustomCssStatus.Failed));
             db.ChangeTracker.Clear();
         }

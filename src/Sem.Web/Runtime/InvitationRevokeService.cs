@@ -144,7 +144,9 @@ public sealed class InvitationRevokeService(ApplicationDbContext db, TimeProvide
             throw new Abort(exists ? new(EventAdminStatus.Conflict, Code: "alreadyRevoked") : new(EventAdminStatus.Invalid, Code: "notFound"));
         }
         // ---- 監査：種別とIDだけ（理由は書かない）。同じコミット。
-        db.Audits.Add(new Audit { Id = key, ActorId = actor, Action = AuditAction, EntityId = id, At = now });
+        var revokeBefore = AuditState.Build(("状態", "有効"));
+        var revokeAfter = AuditState.Build(("状態", "無効（取り消し済み）"));
+        db.Audits.Add(new Audit { Id = key, ActorId = actor, Action = AuditAction, EntityId = id, At = now, BeforeState = revokeBefore, AfterState = revokeAfter });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, new RevokedInvitationView(id, StateDisabled, Iso(now)));
