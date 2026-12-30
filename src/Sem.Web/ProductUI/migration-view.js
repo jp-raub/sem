@@ -93,7 +93,7 @@
    fact(facts, '前回の記録', (v.last.state || '不明') + stage + (v.last.finishedAt ? '　' + v.last.finishedAt : ''));
    if (v.last.backup) fact(facts, '直前の適用前バックアップ', v.last.backup);
   }
-  fact(facts, '失敗の回数', v.attempts + '回（Webからの再実行は失敗後' + v.attemptLimit + '回まで）');
+  fact(facts, '試行の回数', v.attempts + '回（Webからの再実行は失敗後' + v.attemptLimit + '回まで）');
   const list = $('mg-pending'); list.replaceChildren();
   for (const p of v.pending) { const li = text('li', ''); li.append(text('span', p.id, 'id'), document.createTextNode('（' + CLASS[p.class] + '）')); list.append(li); }
   if (!v.pending.length) list.append(text('li', '確認できる未適用の更新はありません。'));

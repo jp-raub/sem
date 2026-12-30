@@ -74,6 +74,30 @@ def deferral_reason(github):
     return None
 
 
+# 公開版（候補）が現在のmain先頭より古いときの理由。固定語のみ。判定（成功・失敗）は変えず、警告として見せるだけ。
+STALE_TEXT = {
+    'INTEGRATION_PENDING': 'mainの先頭の統合検証がまだ終わっていません。',
+    'INTEGRATION_NOT_SUCCESSFUL': 'mainの先頭の統合検証が成功していません（失敗または取り消し）。',
+    'PUBLICATION_PENDING': 'mainの先頭の公開処理がまだ終わっていません。',
+    'HEAD_NOT_PUBLISHED': 'mainの先頭は公開されていません（先頭が進んだ場合などで公開処理が見送られました）。',
+}
+
+
+def stale_notice(github, candidate):
+    """観測した候補がmainの先頭と違うとき、{'head': 先頭の先頭12桁, 'reason': 固定語} を返す。同じ・取得不能なら None。
+
+    観測は「最新の公開済みの候補」と照合するため、先頭の検証が失敗していても一致して成功になる。
+    その古さを見落とさないよう警告に出す。API失敗では観測の結果を変えない。
+    """
+    try:
+        head = github.current_main()
+        if not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}', head) or head == candidate.get('commit'):
+            return None
+        return {'head': head[:12], 'reason': deferral_reason(github) or 'HEAD_NOT_PUBLISHED'}
+    except Exception:
+        return None
+
+
 def configured_origin(value=None):
     """運用者の設定だけを使う。入力値を例外・ログ・成果物へ含めない。"""
     if value is None:
@@ -324,6 +348,10 @@ def main():
             final = None
         if final != c:
             raise ObservationError('CANDIDATE_CHANGED_DURING_OBSERVATION')
+        if report['state'] in ('runtime-match', 'human-wait'):
+            stale = stale_notice(gh, c)
+            if stale is not None:
+                report['stale'] = stale
     except DeferredObservation:
         pass # 上で state=deferred を記録済み。失敗にしない。
     except ObservationError as error:
@@ -346,6 +374,12 @@ def main():
         text = ('公開版は今回の候補の版で起動していますが、人の作業待ち（' + report['reason'] + '）で ready ではありません。'
                 'メンテナンス画面または apply-migrations で適用してください。適用後の公開周期で稼働確認が成功に変わります。')
         print('::warning title=SEM 人の作業待ち::' + text)
+    stale = report.get('stale')
+    if stale:
+        notice = ('公開版はmainの先頭（' + stale['head'] + '）より古い版です。' + STALE_TEXT[stale['reason']]
+                  + '先頭が公開されるまで、公開版は進みません。')
+        print('::warning title=SEM 公開版がmainの先頭より古い::' + notice)
+        text += '\n\n' + notice
     summary = '## SEM 公開URLの稼働確認\n\n' + text + '\n\n状態: `' + report['state'] + '` / 分類: `' + report['reason'] + '`\n\n'
     if 'verification_stage' in report:
         summary += '確認段階: `' + report['verification_stage'] + '` / エラー分類: `' + report['verification_error'] + '`\n\n'

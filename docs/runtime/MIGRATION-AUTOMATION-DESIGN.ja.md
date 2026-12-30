@@ -385,6 +385,6 @@
 
 ### 8.3 保留時の Web（⑤）
 
-- 保留中（`held`・`failed`）のメンテナンスホストで、特権管理者・全体管理者が通常どおりログインしたブラウザーで開くと、汎用画面の代わりに保留画面（状態・理由・未適用の一覧・前回の結果・失敗の回数）を出す。人が越えられる保留（`manual`・`previous-failed` など）だけ「`<件数>件を適用する`」の入力で実行できる（QMIG7）。実行は適用コア（`trigger=web`）で、成功すれば同じプロセスで通常起動へ進む。
+- 保留中（`held`・`failed`）のメンテナンスホストで、特権管理者・全体管理者が通常どおりログインしたブラウザーで開くと、汎用画面の代わりに保留画面（状態・理由・未適用の一覧・前回の結果・試行の回数）を出す。人が越えられる保留（`manual`・`previous-failed` など）だけ「`<件数>件を適用する`」の入力で実行できる（QMIG7）。実行は適用コア（`trigger=web`）で、成功すれば同じプロセスで通常起動へ進む。
 - 実行できないとき（`SEM_BACKUP_DIRECTORY` なし〔QMIG10〕・バックアップ先を使えない・`authSafe=false`・失敗後の再実行が2回を超えた〔QMIG8〕・`refused`）は、実行欄を出さず 8.1 の運用者コマンドの案内だけを出す。それ以外の利用者には③と同じ汎用画面（APIは 404）。（改定：MIGRATION-UPDATE-FLOW-REDESIGN。`authSafe=false` でも、起動ログのコードなら Web から実行できる。[MIGRATION-UPDATE-FLOW-REDESIGN](MIGRATION-UPDATE-FLOW-REDESIGN.ja.md) 4章）
 - API・検査の順・文言・検証は [MIGRATION-WEB-CONNECTION](MIGRATION-WEB-CONNECTION.ja.md)。

@@ -4,6 +4,7 @@ const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで�
 // 合成認証ホスト（SEM_JOIN_FIXTURE=1。合成招待・記録用メール送信器・製品UI配布物の静的配信）を別portで起動し、
 // Chromiumの仮想認証器（CDP WebAuthn）で実際のattestation・assertionをIdentityに検証させる。実SMTP・実メール・実鍵は使わない。
 // 確認できること／できないことは docs/ui/REGISTRATION-CONNECTION.ja.md に記す。
+const clickLogout = require('./logout-helper.cjs');
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), https = require('node:https'), http = require('node:http');
 
 const ACCEPTED = '受け付けました。届かない場合は時間をおいて再試行してください。';
@@ -218,7 +219,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await apiStatus(c, '/api/join/status') === 401 && (await c.context.cookies()).every(x => x.name !== '__Host-SEM-Enrollment'), '完了後は登録用Cookieを消す');
    check(await apiStatus(c, '/api/ui/events') === 200, '通常セッションで業務API（合成）に入れる');
    // 実際の署名検証：ログアウトして、同じ仮想認証器の資格情報で通常のパスキーログインをする。
-   if (!(await c.page.locator('#logout').isVisible())) await c.page.click('#menu'); await c.page.click('#logout'); await c.page.waitForSelector('#login-form');
+   await clickLogout(c.page); await c.page.waitForSelector('#login-form');
    check(await apiStatus(c, '/api/auth/session') === 401, 'ログアウト後は401');
    await c.page.fill('input[name=email]', mainEmail);
    await c.page.click('#login-form button.primary');
