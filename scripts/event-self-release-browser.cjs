@@ -236,23 +236,18 @@ async function body({ page, context, base, check, database }) {
  sql.prepare('UPDATE Phases SET IsActive = 0 WHERE EventId = ?').run(E);
  sql.prepare("UPDATE Phases SET IsActive = 1 WHERE Id = (SELECT Id FROM Phases WHERE EventId = ? AND Kind = 'Custom' ORDER BY SortOrder LIMIT 1)").run(E);
 
- // ================= 3a. 観覧のみ：申請 → 承認 =================
+ // ================= 3a. 観覧のみ：承認なしで即時に取り消される =================
  assign(ev, m['A/Vo'], null);
  sql.prepare('INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?,?,?,?)').run(E, ME, '2031-01-01T00:00:00.000Z', ME);
  await open(E, T1);
- check((await items()).length === 1 && (await items())[0].includes('観覧のみの申込み') && (await items())[0].includes('取り消しを申請'), '観覧者：「観覧のみの申込み」と「取り消しを申請」');
+ check((await items()).length === 1 && (await items())[0].includes('観覧のみの申込み') && (await items())[0].includes('取り消す'), '観覧者：「観覧のみの申込み」と「取り消す」');
  await openRel(page.locator('#self-release [data-self-release="spectator"]'));
- check((await page.locator('#dialog-body').textContent()).includes('観覧のみの申込みの取り消しを申請しますか？'), '申請モーダル：観覧のみの申込みの取り消しを申請しますか？');
+ check((await page.locator('#dialog-body').textContent()).includes('観覧のみの申込みを取り消しますか？') && (await page.locator('#dialog-body').textContent()).includes('承認なしで'), '取り消しモーダル：観覧のみの申込みは承認なしで取り消される旨');
  const nS = bodies.length;
  await page.locator('#sr-reason').fill('合成の理由：観覧をやめます'); await mSubmit.click(); await sClosed();
- await page.waitForFunction(() => document.querySelector('#self-release')?.textContent.includes('承認待ち'));
  const bS = bodies[nS];
- check(bS.spectator === true && bS.slotIds.length === 0 && specs(E).length === 1 && reqs(E).some(x => x.Target === 'spectator' && x.Status === 'Pending'), '観覧の申請：本文は spectator=true。承認前は観覧の申込みが残る');
- asAdmin(); await open(E, T1);
- await page.waitForFunction(() => document.querySelector('#self-release-requests')?.textContent.includes('観覧をやめます'));
- await page.locator('#self-release-requests li', { hasText: '観覧をやめます' }).locator('button:has-text("承認して取り消す")').click();
- await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('観覧をやめます'));
- check(specs(E).length === 0 && rows("SELECT Kind FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E).length === 1, '承認：観覧の申込みが消え、RemoveSpectator の操作記録が1件');
+ check(bS.spectator === true && bS.slotIds.length === 0 && specs(E).length === 0 && !reqs(E).some(x => x.Target === 'spectator' && x.Status === 'Pending')
+   && rows("SELECT Kind FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E).length === 1, '観覧の取り消し：本文は spectator=true。承認なしで観覧の申込みが消え、承認待ちは残らず、RemoveSpectator の操作記録が1件');
  asNormal();
 
  // ================= 3b. 画面を開いた後に許可が外された：実サーバーの409 selfReleaseDisabled =================

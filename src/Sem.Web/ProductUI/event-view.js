@@ -325,8 +325,8 @@ window.SemEventView=(()=>{
  function srBlock(v,esc){if(!en||en.editing||v.selfReleaseAllowed!==true||(v.selfState!=='performer'&&v.selfState!=='spectator')||typeof v.phaseId!=='string'||v.phaseId===''||!Array.isArray(v.slots))return '';
   const own=v.selfState==='performer'?v.slots.filter(x=>x&&x.isOwn===true&&typeof x.id==='string'):[],open=v.phaseKind==='Custom',lock=en.busy||overviewSave.busy?' disabled':'';
   if(v.selfState==='performer'&&!own.length)return '';
-  const row=(label,attrs,aria)=>`<li><span>${esc(label)}</span> ${open?`<button type="button" class="danger" ${attrs} aria-label="${esc(aria)}"${lock}>取り消しを申請</button>`:''}</li>`;
-  const items=v.selfState==='spectator'?row('観覧のみの申込み','data-self-release="spectator"','観覧のみの申込みの取り消しを申請する'):own.map(x=>row(enLabel(v,x.id),`data-self-release="slot" data-self-slot="${esc(x.id)}"`,enLabel(v,x.id)+'の取り消しを申請する')).join('');
+  const row=(label,attrs,aria,txt='取り消しを申請')=>`<li><span>${esc(label)}</span> ${open?`<button type="button" class="danger" ${attrs} aria-label="${esc(aria)}"${lock}>${txt}</button>`:''}</li>`;
+  const items=v.selfState==='spectator'?row('観覧のみの申込み','data-self-release="spectator"','観覧のみの申込みを取り消す','取り消す'):own.map(x=>row(enLabel(v,x.id),`data-self-release="slot" data-self-slot="${esc(x.id)}"`,enLabel(v,x.id)+'の取り消しを申請する')).join('');
   return `<div id="self-release"><h3>自分の登録</h3><ul>${items}</ul>${open?'':'<p class="tiny muted" id="self-release-note">受付期間外のため、登録の取り消しは申請できません。変更が必要なときは運営へご相談ください。</p>'}</div>`;}
  function srFail(status,code){const nothing='申請は送っていません。';
   if(status===409){
@@ -346,10 +346,10 @@ window.SemEventView=(()=>{
  function srSetBusy(m,on){m.busy=on;const submit=document.querySelector('#modal-submit');if(submit)submit.disabled=on||m.dead;const cancel=document.querySelector('#cancel');if(cancel)cancel.disabled=on;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(on));}
  function srOpen(options,v,target){const d=document.querySelector('#dialog');if(!d||d.open||overviewSave.busy||selfRelease||!en||en.busy||v.selfReleaseAllowed!==true||v.phaseKind!=='Custom'||typeof v.phaseId!=='string'||v.phaseId==='')return;
   options.notice('登録の取り消し','');d.dataset.selfRelease='true';selfRelease={actor:options.userId,eventId:v.id,phaseId:v.phaseId,target,busy:false,dead:false};
-  const submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel');submit.textContent='申請する';submit.disabled=false;cancel.hidden=false;cancel.disabled=false;cancel.onclick=()=>{const m=selfRelease;if(m?.busy)return;d.close();if(m?.dead)options.overviewSaved?.();};
+  const submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel');submit.textContent=target.kind==='slot'?'申請する':'取り消す';submit.disabled=false;cancel.hidden=false;cancel.disabled=false;cancel.onclick=()=>{const m=selfRelease;if(m?.busy)return;d.close();if(m?.dead)options.overviewSaved?.();};
   const body=document.querySelector('#dialog-body'),p=document.createElement('p'),q=document.createElement('p'),lab=document.createElement('label'),ta=document.createElement('textarea');
-  p.textContent=target.kind==='slot'?'「'+target.label+'」の参加登録の取り消しを申請しますか？':'観覧のみの申込みの取り消しを申請しますか？';
-  q.className='tiny muted';q.textContent='申請しただけでは登録は変わりません。担当管理者が承認したときに取り消されます（結果は受信箱へ届きます）。';
+  p.textContent=target.kind==='slot'?'「'+target.label+'」の参加登録の取り消しを申請しますか？':'観覧のみの申込みを取り消しますか？';
+  q.className='tiny muted';q.textContent=target.kind==='slot'?'申請しただけでは登録は変わりません。担当管理者が承認したときに取り消されます（結果は受信箱へ届きます）。':'観覧のみの申込みは承認なしで、すぐに取り消されます。';
   ta.id='sr-reason';ta.maxLength=500;ta.rows=4;ta.setAttribute('aria-required','true');lab.append('取り消したい理由（3〜500字・必須）',ta);selfRelease.reasonEl=ta;
   body.replaceChildren(p,q,lab);ta.focus();}
  async function selfReleaseSubmit({close,unauthorized,saved}){const m=selfRelease,d=document.querySelector('#dialog');
@@ -361,8 +361,8 @@ window.SemEventView=(()=>{
   srSetBusy(m,true);
   let r;try{r=await overviewSend(m.eventId,JSON.stringify(payload),'my-releases',{});}catch{r={status:0};}
   const live=selfRelease===m,same=m.actor===draftActor,b=r.body,x=b&&Array.isArray(b.requests)&&b.requests.length===1?b.requests[0]:null;
-  const ok=r.status===200&&b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='operationId,requests'&&b.operationId===rec.op&&x&&typeof x==='object'&&Object.keys(x).sort().join(',')==='createdAt,id,status,target'&&typeof x.id==='string'&&x.status==='Pending'&&x.target===(slot?m.target.id:'spectator');
-  if(ok){if(same)srOps.delete(key);srState.eventId=null;if(live){srSetBusy(m,false);if(en&&same)en.result=[{ok:true,text:m.target.label+'：取り消しを申請しました（担当管理者の承認待ちです）'}];close();toast('取り消しを申請しました');saved?.();}return;}
+  const ok=r.status===200&&b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='operationId,requests'&&b.operationId===rec.op&&x&&typeof x==='object'&&Object.keys(x).sort().join(',')==='createdAt,id,status,target'&&typeof x.id==='string'&&x.status===(slot?'Pending':'Approved')&&x.target===(slot?m.target.id:'spectator');
+  if(ok){if(same)srOps.delete(key);srState.eventId=null;if(live){srSetBusy(m,false);if(en&&same)en.result=[{ok:true,text:slot?m.target.label+'：取り消しを申請しました（担当管理者の承認待ちです）':'観覧のみの申込みを取り消しました'}];close();toast(slot?'取り消しを申請しました':'観覧のみの申込みを取り消しました');saved?.();}return;}
   if(r.status===401){if(same)srOps.delete(key);if(live){srSetBusy(m,false);unauthorized?.();}return;}
   const definite=r.status>=400&&r.status<500;if(definite&&same)srOps.delete(key);
   if(!live)return;
