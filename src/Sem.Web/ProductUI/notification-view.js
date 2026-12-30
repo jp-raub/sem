@@ -543,53 +543,66 @@ window.SemNotificationView=(()=>{
  }
  // マイアカウント（#/account）の「この端末の通知」区画。描画だけを足し、許可要求・登録・購読は既存の bindPush／enable のまま（ページを開くだけでは許可を要求しない）。
  function renderDevice(root,{actorId,dateText,unauthorized}){root.innerHTML=deviceHtml(permission());bindPush({actorId},{dateText,unauthorized});}
- // ---- イベントの既定（T64-1の画面。マイアカウントの区画）。GET／POST /api/ui/notification-defaults だけへ接続する。 ----
- // 開催・曲準備・曲開始 × Push・メール。表示・保存は本人だけ。これから作るイベントの「あなたへの通知」に使われ、作成済みのイベントには影響しない。
- const DEF_KINDS=[['Opening','開催'],['Preparation','曲準備'],['PartStart','曲開始']],DEF_CHANNELS=[['push','Push'],['mail','メール']];
- const defFlags=()=>DEF_CHANNELS.flatMap(([c])=>DEF_KINDS.map(([k])=>c+k));
- const defValid=v=>!!v&&typeof v==='object'&&Object.keys(v).sort().join(',')==='mailOpening,mailPartStart,mailPreparation,pushOpening,pushPartStart,pushPreparation,version'&&defFlags().every(k=>typeof v[k]==='boolean')&&Number.isInteger(v.version)&&v.version>=0;
+ // ---- 種類ごとの通知設定（QNT9・36=A。旧「イベントの既定」を置き換えた。マイアカウントの区画）。GET /api/ui/notification-kinds と POST /api/ui/notification-kinds/{id} だけへ接続する。 ----
+ // 種類ごとに Push・メール・「何分前」を持つ。本人の既定として、これから作るイベントに使われる。イベントごとの「あなたへの通知」は上書きとして残る。
+ const eh=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const KIND_KEYS='id,category,name,mail,push,mailCanChange,pushCanChange,leadMinutes,savedMail,savedPush,notice,version';
+ const kindValid=k=>!!k&&typeof k==='object'&&Object.keys(k).sort().join(',')===KIND_KEYS.split(',').sort().join(',')&&typeof k.id==='string'&&/^[a-z-]{1,40}$/.test(k.id)&&typeof k.name==='string'&&typeof k.mail==='boolean'&&typeof k.push==='boolean'&&typeof k.mailCanChange==='boolean'&&typeof k.pushCanChange==='boolean'&&typeof k.savedMail==='boolean'&&typeof k.savedPush==='boolean'&&(k.leadMinutes===null||Number.isInteger(k.leadMinutes))&&Number.isInteger(k.version)&&k.version>=0;
+ const kindsValid=v=>!!v&&typeof v==='object'&&typeof v.pushUsable==='boolean'&&Array.isArray(v.kinds)&&v.kinds.length>0&&v.kinds.length<=60&&v.kinds.every(kindValid);
  const DEF_MSG={
-  load:'イベントの既定を表示できません。通信状態を確認して、もう一度お試しください。',
+  load:'通知の設定を表示できません。通信状態を確認して、もう一度お試しください。',
   throttled:'操作が多すぎます。しばらく待ってからお試しください。',
   conflict:'設定は他の操作で更新されています。「最新を読み込む」を押すと、入力中の内容を捨てて最新の状態を表示します。',
-  invalid:'保存できない内容でした。画面を開き直してからお試しください。',
+  invalid:'保存できない内容でした。Push・メールのどちらか一方はオンにし、「何分前」は1〜1440の数値にしてください。',
   failed:'保存できませんでした。時間をおいて再度お試しください。',
   unknown:'通信できず、結果を確認できませんでした。もう一度「保存」を押すと再実行します（同じ版の保存は二重には反映されません）。',
-  saved:'イベントの既定を保存しました。これから作るイベントに使われます。'
+  saved:'通知の設定を保存しました。これから作るイベントに使われます。'
  };
  let df={gen:0};
- function defGet(){return fetch('/api/ui/notification-defaults',{cache:'no-store',credentials:'same-origin'}).then(async r=>{let json=null;try{const t=await r.text();if(t.length<=4096)json=JSON.parse(t);}catch{json=null;}return {status:r.status,json};}).catch(()=>({status:0}));}
- function defHtml(d,draft,state){
-  const dirty=defFlags().some(k=>draft[k]!==d[k]),row=([k,label])=>`<tr><th scope="row">${label}</th>${DEF_CHANNELS.map(([c,cl])=>`<td><label><input type="checkbox" id="def-${c}-${k}" data-def="${c}${k}"${draft[c+k]?' checked':''}${state.busy?' disabled':''} aria-label="${label}を${cl}で受け取る"> ${cl}</label></td>`).join('')}</tr>`;
-  return `<h5>イベントの既定</h5><p class="tiny muted">これから作るイベントで、開催・曲準備・曲開始の通知を受け取る方法の初期値です。作成済みのイベントには影響しません。Pushはオプトアウト、メールはオプトインです。</p><div class="table-wrap"><table class="notification-defaults-table"><thead><tr><th scope="col">通知</th><th scope="col">Push</th><th scope="col">メール</th></tr></thead><tbody id="defaults-body">${DEF_KINDS.map(row).join('')}</tbody></table></div><p class="tiny muted">管理者がそのイベントで送らないと決めた通知は、ここがONでも送られません。メールはアドレスが確認済みの場合だけ届きます。曲開始は、曲ごとの指定（通知管理）がある曲だけが対象です。</p><div class="actions preset-save"><button type="button" id="save-defaults"${!dirty||state.busy?' disabled':''}>既定を保存</button>${state.conflict?'<button type="button" id="reload-defaults">最新を読み込む</button>':''}</div><p id="defaults-status" role="status"${state.msg?'':' hidden'}>${state.msg||''}</p>`;
+ function defGet(){return fetch('/api/ui/notification-kinds',{cache:'no-store',credentials:'same-origin'}).then(async r=>{let json=null;try{const t=await r.text();if(t.length<=32768)json=JSON.parse(t);}catch{json=null;}return {status:r.status,json};}).catch(()=>({status:0}));}
+ const leadOf=(v)=>{const t=String(v??'').trim();if(t==='')return null;return /^\d{1,4}$/.test(t)&&Number(t)>=1&&Number(t)<=1440?Number(t):NaN;};
+ const kindDirty=(k,d)=>d.push!==k.savedPush||d.mail!==k.savedMail||!Object.is(d.lead,k.leadMinutes);
+ function defHtml(saved,draft,state){
+  const rows=saved.kinds,dirty=rows.some(k=>kindDirty(k,draft[k.id]));
+  const row=k=>{const d=draft[k.id];return `<tr><th scope="row">${eh(k.name)}</th><td><label><input type="checkbox" id="def-push-${k.id}" data-def="push" data-kind="${k.id}"${d.push?' checked':''}${state.busy||!k.pushCanChange?' disabled':''} aria-label="${eh(k.name)}をPushで受け取る"> Push</label></td><td>${k.mailCanChange?`<label><input type="checkbox" id="def-mail-${k.id}" data-def="mail" data-kind="${k.id}"${d.mail?' checked':''}${state.busy?' disabled':''} aria-label="${eh(k.name)}をメールで受け取る"> メール</label>`:'<span class="tiny muted">なし</span>'}</td><td>${k.leadMinutes===null?'<span class="tiny muted">—</span>':`<label><input type="text" inputmode="numeric" size="4" id="def-lead-${k.id}" data-def="lead" data-kind="${k.id}" value="${eh(d.leadText)}"${state.busy?' disabled':''} aria-label="${eh(k.name)}を何分前に知らせるか"> 分前</label>`}</td></tr>`;};
+  return `<h5>通知の設定（種類ごと）</h5><p class="tiny muted">通知の種類ごとに、受け取る方法と「何分前」を決めます。これから作るイベントの初期値として使われ、作成済みのイベントの「あなたへの通知」が優先されます。「何分前」を空にすると標準の分数に戻ります。</p>${saved.pushUsable?'':'<p class="tiny muted" id="push-unusable">Pushが使える端末が登録されていません。設定は保持され、使えるようになると有効になります。</p>'}<div class="table-wrap"><table class="notification-defaults-table"><thead><tr><th scope="col">通知</th><th scope="col">Push</th><th scope="col">メール</th><th scope="col">何分前</th></tr></thead><tbody id="defaults-body">${rows.map(row).join('')}</tbody></table></div><p class="tiny muted">管理者がそのイベントで送らないと決めた通知は、ここがオンでも送られません。メールはアドレスが確認済みの場合だけ届きます。受信箱には常に届きます。</p><div class="actions preset-save"><button type="button" id="save-defaults"${!dirty||state.busy?' disabled':''}>設定を保存</button>${state.conflict?'<button type="button" id="reload-defaults">最新を読み込む</button>':''}</div><p id="defaults-status" role="status"${state.msg?'':' hidden'}>${state.msg||''}</p>`;
  }
  function renderDefaults(root,{unauthorized}={}){
   const gen=++df.gen;df={gen,root,saved:null,draft:null,state:{busy:false,msg:'',conflict:false}};
   const live=()=>df.gen===gen&&root.isConnected;
+  const mkDraft=v=>Object.fromEntries(v.kinds.map(k=>[k.id,{push:k.savedPush,mail:k.savedMail,lead:k.leadMinutes,leadText:k.leadMinutes===null?'':String(k.leadMinutes)}]));
   const paint=()=>{if(!live())return;const focus=document.activeElement?.id;root.innerHTML=defHtml(df.saved,df.draft,df.state);const sec=root.querySelector('table');
-   root.querySelectorAll('input[data-def]').forEach(i=>i.onchange=()=>{df.draft[i.dataset.def]=i.checked;df.state.msg='';root.querySelector('#save-defaults').disabled=!defFlags().some(k=>df.draft[k]!==df.saved[k]);const m=root.querySelector('#defaults-status');m.hidden=true;});
+   root.querySelectorAll('input[data-def]').forEach(i=>i.onchange=i.oninput=()=>{const d=df.draft[i.dataset.kind];if(i.dataset.def==='lead'){d.leadText=i.value;d.lead=leadOf(i.value);}else d[i.dataset.def]=i.checked;df.state.msg='';
+    root.querySelector('#save-defaults').disabled=!df.saved.kinds.some(k=>kindDirty(k,df.draft[k.id]));const m=root.querySelector('#defaults-status');m.hidden=true;});
    root.querySelector('#save-defaults').onclick=save;const rl=root.querySelector('#reload-defaults');if(rl)rl.onclick=()=>load(true);
    if(focus&&sec)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});};
-  const fail=(text)=>{if(!live())return;root.innerHTML=`<h5>イベントの既定</h5><p role="alert">${text}</p><button type="button" id="retry-defaults">再読み込み</button>`;root.querySelector('#retry-defaults').onclick=()=>load(false);};
+  const fail=(text)=>{if(!live())return;root.innerHTML=`<h5>通知の設定（種類ごと）</h5><p role="alert">${text}</p><button type="button" id="retry-defaults">再読み込み</button>`;root.querySelector('#retry-defaults').onclick=()=>load(false);};
   async function load(keepFocus){
-   if(!keepFocus)root.innerHTML='<h5>イベントの既定</h5><p role="status">読み込んでいます。</p>';
+   if(!keepFocus)root.innerHTML='<h5>通知の設定（種類ごと）</h5><p role="status">読み込んでいます。</p>';
    const r=await defGet();if(!live())return;
    if(r.status===401){unauthorized?.();return;}
    if(r.status===404){root.innerHTML='';root.closest('section')?.setAttribute('hidden','');return;}
    if(r.status===429){fail(DEF_MSG.throttled);return;}
-   if(r.status!==200||!defValid(r.json)){fail(DEF_MSG.load);return;}
-   df.saved=r.json;df.draft={...r.json};df.state={busy:false,msg:'',conflict:false};paint();}
+   if(r.status!==200||!kindsValid(r.json)){fail(DEF_MSG.load);return;}
+   df.saved=r.json;df.draft=mkDraft(r.json);df.state={busy:false,msg:'',conflict:false};paint();}
   async function save(){
-   if(df.state.busy||!live())return;df.state.busy=true;df.state.msg='';paint();
-   const body={expectedVersion:df.saved.version};for(const k of defFlags())body[k]=df.draft[k];
-   const r=await api('/api/ui/notification-defaults',body);if(!live())return;df.state.busy=false;
-   if(r.status===401){unauthorized?.();return;}
-   if(r.status===200&&defValid(r.json)){df.saved=r.json;df.draft={...r.json};df.state.msg=DEF_MSG.saved;df.state.conflict=false;}
-   else if(r.status===409){df.state.msg=DEF_MSG.conflict;df.state.conflict=true;}
-   else if(r.status===400)df.state.msg=DEF_MSG.invalid;
-   else if(r.status===429)df.state.msg=DEF_MSG.throttled;
-   else if(r.status===0||r.status===200)df.state.msg=DEF_MSG.unknown;
-   else df.state.msg=DEF_MSG.failed;
+   if(df.state.busy||!live())return;
+   if(df.saved.kinds.some(k=>kindDirty(k,df.draft[k.id])&&Number.isNaN(df.draft[k.id].lead))){df.state.msg=DEF_MSG.invalid;paint();const m=root.querySelector('#defaults-status');if(m)m.hidden=false;return;}
+   df.state.busy=true;df.state.msg='';paint();
+   // 変更のある種類を1つずつ保存する。途中で失敗したら止め、保存できた分は反映済みとして残す。
+   let msg=DEF_MSG.saved,conflict=false;
+   for(const k of df.saved.kinds.filter(x=>kindDirty(x,df.draft[x.id]))){
+    const d=df.draft[k.id];
+    const r=await api('/api/ui/notification-kinds/'+encodeURIComponent(k.id),{expectedVersion:k.version,mail:d.mail,push:d.push,leadMinutes:d.lead});if(!live())return;
+    if(r.status===401){unauthorized?.();return;}
+    if(r.status===200&&kindValid(r.json)&&r.json.id===k.id){const i=df.saved.kinds.findIndex(x=>x.id===k.id);df.saved.kinds[i]=r.json;df.draft[k.id]={push:r.json.savedPush,mail:r.json.savedMail,lead:r.json.leadMinutes,leadText:r.json.leadMinutes===null?'':String(r.json.leadMinutes)};continue;}
+    if(r.status===409){msg=DEF_MSG.conflict;conflict=true;}
+    else if(r.status===400)msg=DEF_MSG.invalid;
+    else if(r.status===429)msg=DEF_MSG.throttled;
+    else if(r.status===0||r.status===200)msg=DEF_MSG.unknown;
+    else msg=DEF_MSG.failed;
+    break;}
+   df.state={busy:false,msg,conflict};
    paint();const m=root.querySelector('#defaults-status');if(m)m.hidden=!df.state.msg;}
   load(false);
  }
