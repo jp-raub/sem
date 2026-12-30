@@ -71,6 +71,7 @@ static class BusinessMailChecks
             var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId);
             Check(await BusinessMailOutbox.AddAsync(d, Protector(e), ev, kind, id, user.Id, reason, e.Clock.Now, CancellationToken.None), "（前提）通知を積めた");
             await d.SaveChangesAsync();
+            await d.Database.ExecuteSqlRawAsync("UPDATE BusinessNotifications SET Due = {0} WHERE Id = {1}", e.Clock.Unix, id); // 集約の待ち（5分）を除いた、送信側の検査のための即時化
         });
         return id;
     }
@@ -154,6 +155,7 @@ static class BusinessMailChecks
             var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId);
             Check(await BusinessMailOutbox.AddAsync(d, Protector(e), ev, "Register", id, ua.Id, Sentinel + " 代理の理由", e.Clock.Now, CancellationToken.None, proxyBy: "合成 代理管理者"), "（前提）代理登録の通知を積めた");
             await d.SaveChangesAsync();
+            await d.Database.ExecuteSqlRawAsync("UPDATE BusinessNotifications SET Due = {0} WHERE Id = {1}", e.Clock.Unix, id); // 集約の待ち（5分）を除いた、送信側の検査のための即時化
         });
         var p = BusinessMailOutbox.Open(Protector(e), (await Row(e, id)).ProtectedPayload);
         Check(p is { Op: "ProxyRegister", By: "合成 代理管理者", Reason: var rsn } && rsn == Sentinel + " 代理の理由", "payload は代理の印・変更者名・管理者が入力した理由の本文を持つ");
@@ -191,6 +193,7 @@ static class BusinessMailChecks
                 var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId);
                 Check(await BusinessMailOutbox.AddAsync(d, Protector(e), ev, "Answers", id, u.Id, Sentinel + " 代理の理由", e.Clock.Now, CancellationToken.None, proxyBy: by), "（前提）代理の回答更新の通知を積めた");
                 await d.SaveChangesAsync();
+                await d.Database.ExecuteSqlRawAsync("UPDATE BusinessNotifications SET Due = {0} WHERE Id = {1}", e.Clock.Unix, id); // 集約の待ち（5分）を除いた、送信側の検査のための即時化
             });
             return id;
         }

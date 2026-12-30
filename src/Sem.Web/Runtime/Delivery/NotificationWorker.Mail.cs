@@ -30,6 +30,7 @@ public sealed partial class NotificationWorker
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var now = clock.GetUtcNow().ToUnixTimeSeconds();
             await SweepMailAsync(db, now, ct);
+            await BusinessMailAggregation.RunAsync(scopes, clock, ct); // 同じイベント・本人・グループの操作を1通へまとめる（QNT32〜35）
             claimed = await ClaimMailAsync(db, now, ct);
         }
         await Parallel.ForEachAsync(claimed, new ParallelOptions { MaxDegreeOfParallelism = MailConcurrency, CancellationToken = ct }, async (item, token) =>

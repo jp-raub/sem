@@ -33,7 +33,17 @@ public static class BusinessMailOutbox
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Op = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? On = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Songs = null,
-        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int More = 0);
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int More = 0,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? SlotIds = null);
+
+    /// <summary>集約（QNT32〜35）：同じイベント・同じ本人・同じグループ（本人／代理）の操作は、最後の操作から <see cref="AggregateWaitSeconds"/>（5分）たってから、最初の操作から最長 <see cref="AggregateCapSeconds"/>（10分）までに1通へまとめて送る。</summary>
+    public const int AggregateWaitSeconds = 300, AggregateCapSeconds = 600;
+
+    /// <summary>集約のグループ：代理（管理者による代理登録・代理の回答更新）か、本人（確定・解除。管理者による解除を含む）か。</summary>
+    public static bool IsProxyGroup(string kind, Payload p) => kind == Answers || p.Op is ProxyRegister or ProxyAnswers;
+
+    internal static long CreatedUnix(string createdAt) =>
+        DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at.ToUnixTimeSeconds() : 0;
 
     /// <summary>
     /// 通知を1件、コンテキストへ追加する（保存は呼び出し側の <c>SaveChanges</c>）。宛先が無効・メール未確認・メールなしなら何も積まず false。
@@ -48,17 +58,18 @@ public static class BusinessMailOutbox
         var op = proxyBy is null ? null : kind == Register ? ProxyRegister : kind == Answers ? ProxyAnswers : null;
         if (kind == Answers && op is null) return false; // 回答更新の通知は代理だけ
         var (songs, more) = await SongLinesAsync(db, e.Id, slotIds, ct);
-        var payload = new Payload(1, email, Clean(e.Title), e.ScheduledDate, kind == Release || op == ProxyRegister ? reason : "", op is null ? null : AuditDetailText.Name(proxyBy, "管理者"), op, op is null ? null : ProfileQrService.Format(now), songs, more);
+        var payload = new Payload(1, email, Clean(e.Title), e.ScheduledDate, kind == Release || op == ProxyRegister ? reason : "", op is null ? null : AuditDetailText.Name(proxyBy, "管理者"), op, op is null ? null : ProfileQrService.Format(now), songs, more, slotIds is { Count: > 0 } ? slotIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() : null);
+        var due = await BusinessMailAggregation.ExtendGroupAsync(db, protector, e.Id, userId, IsProxyGroup(kind, payload), now.ToUnixTimeSeconds(), ct);
         db.BusinessNotifications.Add(new BusinessNotification
         {
-            Id = operationId, EventId = e.Id, UserId = userId, Kind = kind, CreatedAt = ProfileQrService.Format(now), Due = now.ToUnixTimeSeconds(), Status = "Pending",
+            Id = operationId, EventId = e.Id, UserId = userId, Kind = kind, CreatedAt = ProfileQrService.Format(now), Due = due, Status = "Pending",
             ProtectedPayload = protector.Protect(JsonSerializer.Serialize(payload))
         });
         return true;
     }
 
     // 曲ごとに1行。曲の順はタイムテーブル（曲のタイムパートの並び）、パートの順は列（パート定義の並び）。
-    static async Task<(string[]? Lines, int More)> SongLinesAsync(ApplicationDbContext db, string eventId, IReadOnlyCollection<string>? slotIds, CancellationToken ct)
+    internal static async Task<(string[]? Lines, int More)> SongLinesAsync(ApplicationDbContext db, string eventId, IReadOnlyCollection<string>? slotIds, CancellationToken ct)
     {
         if (slotIds is null || slotIds.Count == 0) return (null, 0);
         var slots = await db.SongParts.AsNoTracking().Where(x => x.EventId == eventId && slotIds.Contains(x.Id)).Select(x => new { x.SongId, x.PartDefinitionId }).ToListAsync(ct);
@@ -95,7 +106,7 @@ public static class BusinessMailOutbox
     }
 
     // 曲の行は1行ずつ（改行・制御文字を持たない）。件数は負でない。
-    static bool SongsValid(Payload p) => p.More >= 0 && (p.Songs is null || p.Songs.All(x => x is not null && !x.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')));
+    static bool SongsValid(Payload p) => p.More >= 0 && (p.SlotIds is null || p.SlotIds.All(x => !string.IsNullOrEmpty(x) && x.Length <= 128)) && (p.Songs is null || p.Songs.All(x => x is not null && !x.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')));
 }
 
 /// <summary>登録・解除メールの文面。固定の日本語文言＋イベント名＋開催日時（日本時間）＋その操作で登録・解除した本人の曲とパート＋（解除は理由）だけ。氏名・他の利用者・URLは含めない。
