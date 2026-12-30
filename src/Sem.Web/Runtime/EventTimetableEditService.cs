@@ -586,6 +586,9 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
 
         // ---- 反映。更新は全て条件付きで、行数を確認する。イベントの行版は更新しない。
         var plannedStored = KeepOrFormat(e.PlannedEndAt, settingsIn.PlannedEndAt);
+        // 操作履歴の状態データ（基本設定）。値は設定値だけ。
+        var settingsBefore = AuditState.Build(("準備時間の既定（秒）", e.DefaultPrepSeconds), ("開始時刻の丸め", e.RoundStarts), ("時計の形式", e.ClockFormat), ("時間の形式", e.DurationFormat), ("曲のアイコン", e.SongIcon), ("終了予定", e.PlannedEndAt));
+        var settingsAfter = AuditState.Build(("準備時間の既定（秒）", settingsIn.DefaultPrepSeconds), ("開始時刻の丸め", settingsIn.RoundStarts), ("時計の形式", settingsIn.ClockFormat), ("時間の形式", settingsIn.DurationFormat), ("曲のアイコン", settingsIn.SongIcon), ("終了予定", plannedStored));
         var settingsChanged = e.DefaultPrepSeconds != settingsIn.DefaultPrepSeconds || e.RoundStarts != settingsIn.RoundStarts || e.ClockFormat != settingsIn.ClockFormat ||
             e.DurationFormat != settingsIn.DurationFormat || e.SongIcon != settingsIn.SongIcon || e.PlannedEndAt != plannedStored;
         if (settingsChanged &&
@@ -658,6 +661,12 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
 
         // ---- 監査：操作の事実（イベントIDまたは行ID）と、先頭の行にだけサーバーが組み立てた件数・種別の要約（Detail。N04）。曲名・進行名・時間は書かない。同じコミット。変更が無い保存は書かない。
         var actions = new List<(string Action, string EntityId)>();
+        // 進行の部分（曲・進行・休憩など）の状態：名前・種別・時間。追加は操作前なし、削除は操作後なし。
+        static string? PartState(TimePart p) => AuditState.Build(("名前", p.Name), ("種別", p.Kind), ("時間（秒）", p.DurationSeconds), ("アイコン", p.Icon));
+        var beforeOf = new Dictionary<string, string?>(StringComparer.Ordinal); var afterOf = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var x in editedParts) { beforeOf[x.Stored.Id] = PartState(x.Stored); afterOf[x.Stored.Id] = PartState(x.Next); }
+        foreach (var p in newParts) afterOf[p.Id] = PartState(p);
+        foreach (var id in input.Deleted) beforeOf[id] = PartState(live[id]);
         if (settingsChanged) actions.Add((SettingsAction, eventId));
         actions.AddRange(newParts.Select(p => (AddedAction, p.Id)));
         actions.AddRange(edited.Select(id => (EditedAction, id)));
@@ -668,7 +677,13 @@ public sealed class EventTimetableEditService(ApplicationDbContext db, TimeProvi
         var at = now.ToUnixTimeSeconds();
         var detail = ChangeDetail(settingsChanged, newParts, input.Deleted.Select(id => live[id]), editedParts.Where(x => edited.Contains(x.Stored.Id)).Select(x => x.Stored), moved.Count > 0, partChanges.Count, input.Import?.Keys.Length ?? 0, releasedSlots);
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
+        {
+            var stateless = actions[i].Action is MovedAction or PartsAction or ImportedAction; // 並べ替え・パート変更・取込は状態データなし
+            var isSettings = actions[i].Action == SettingsAction;
+            var stateBefore = isSettings ? settingsBefore : stateless ? null : beforeOf.GetValueOrDefault(actions[i].EntityId);
+            var stateAfter = isSettings ? settingsAfter : stateless ? null : afterOf.GetValueOrDefault(actions[i].EntityId);
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, BeforeState = stateBefore, AfterState = stateAfter, At = at });
+        }
         if (actions.Count > 0 && await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventTimetableStatus.Failed));
         db.ChangeTracker.Clear();
 

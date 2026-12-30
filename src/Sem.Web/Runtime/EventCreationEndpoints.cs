@@ -172,6 +172,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventTimetableImportService>();
         services.AddScoped<EventQuestionEditService>();
+        services.AddScoped<CheckinItemService>();
         services.AddScoped<EventAnswerListService>();
         services.AddScoped<EventAdminAssignService>();
         services.AddScoped<ProxySubjectService>();

@@ -81,6 +81,7 @@ async Task Core()
     await AuditChecks.RunAsync(h);
     await AuditChecks.RunLimitAsync(h);
     await GlobalAuditChecks.RunAsync(h);
+    await ApprovalHistoryChecks.RunAsync(h);
     await PrivateLeakChecks.RunAsync(h);
     await EventSnapshotChecks.RunAsync(); // イベント単位のスナップショットの一覧・手動取得・差分プレビュー（T57 PR②）
     await EventRollbackReauthChecks.RunAsync(); // ロールバックの再認証のoptions発行と消費（T57 PR③a）

@@ -329,3 +329,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - migrationのIDは、先にマージされたもの（`AddEventWaitlist` など）より後ろへ付ける。`scripts/storage-source-checks.py` が、直前のコミットの一覧が先頭一致で残ることを検査する。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。既存行の保持・既定値・CHECK）、`scripts/storage-source-checks.py`。接続の内容は [画面のカスタムCSS](../ui/CUSTOM-CSS-CONNECTION.ja.md)。
 - **実DB・公開版への適用は未実施**。
+
+## 操作履歴・監査履歴（migration `AddOperationHistory`）
+
+有効migrationは**67件**（直前は `AddCustomCss`）。**`Audits` へ列 `BeforeState`・`AfterState`（TEXT・NULL可。各1〜4000文字のCHECK `CK_Audit_State`）を足し（SQLiteの表の作り直しを伴う）、新表 `ApprovalRecords`（承認・否認の判断の履歴）を作る。** 既存の行は変更しない（既存の監査行の状態データはNULL＝記録なし。承認履歴の行は作らない）。認証表は変えない。区分は manual。
+
+- `ApprovalRecords`：`Kind`（AccountDeletion／AccountRecovery／InvitationRequest／SelfRelease）・`RequestId`（`Kind` と合わせて一意）・`EventId`・`ApplicantId`・`ReviewerId`・`Result`（Approved／Rejected）・`RequestedAt`・`DecidedAt`・`Summary`（1〜200字）・`ApplicantReason`／`DecisionReason`（NULLか1〜500字）。FKは持たない（申請の元の行は申請者の削除で消えるため）。
+- 申請者がアカウントを削除したとき、2つの理由だけをNULLにする（`AccountErasure`）。行は残す。
+- migrationのIDは、先にマージされたものより後ろへ付ける。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。**実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [操作履歴・監査履歴](../ui/HISTORY-CONNECTION.ja.md)。

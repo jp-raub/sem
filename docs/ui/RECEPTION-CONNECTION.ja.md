@@ -16,6 +16,7 @@
 | ⑧ | UI：管理者のQR読取り→受付対応の確認→受付完了（②③のAPIへ接続。method QR） | 完了（#238。UIだけ。ローカルの実ブラウザー検査まで） |
 | ⑨ | UI：管理者の手動受付（③のAPIへ接続。method Manual） | 完了（#239。UIだけ。ローカルの実ブラウザー検査まで） |
 | ⑩ | UI：管理者の受付取消（④のAPIへ接続。取消後の手動の再受付を含む） | **本PR（UIだけ。ローカルの実ブラウザー検査まで）。これでWP19のUI分は完了** |
+| ⑪ | サーバー・保存：チェックイン項目（受付時に参加者へ示す確認・対応事項）の編集・新規イベントの既定値・参加者本人の確認（migration `AddCheckinItems`） | **本PR（サーバーと保存だけ。画面は未接続。下の「チェックイン項目」）** |
 
 固定mock（`wwwroot` の `event-operations.js`・`checkin-reception.js`・`checkin-reception.css`）は変更しない。本人の受付QR（PR⑥）・管理者の一覧・読取履歴（PR⑦）・管理者のQR読取り→受付完了（PR⑧）・手動受付（PR⑨）・受付の取消（PR⑩）で、受付のUIはすべて製品APIへ接続済み。
 
@@ -482,3 +483,45 @@ PR②③と同じ（全体管理者または担当管理者。非担当・不明
 - 受付の書込み（QR読取り・手動受付・受付の取消）の契機・API・モーダルは変えない（フック `#scan-checkin`・`[data-manual-checkin]`・`[data-cancel-reception]` も同名）。
 - 検査：`reception-admin／manual／scan／cancel-browser.cjs`・`progress-participant／admin-browser.cjs` を新UIへ合わせた（mockのチェックインタブとの寸法比較は、狭幅・明暗の検査へ置き換え。U01の方針変更）。`authentication-source-checks.py` の ck 節の個数・区切りを更新。
 
+## サーバー・保存（PR⑪）：チェックイン項目と本人の確認
+
+「チェックイン項目」は、受付時に参加者へ示す**確認・対応事項**の一覧。画面（イベントページのチェックインタブ・イベント管理・サービス管理のイベントのプリセット設定）は、タブの枠・メニューの最初のPRのマージ後に載せる（このPRは**サーバーと保存だけ**。固定mockは変更しない）。
+
+### 保存（migration `AddCheckinItems`。表の追加だけ。区分は manual）
+
+- `EventCheckinItems`：イベントごとの項目（`Id`・`EventId`・`Text` 1〜200字・`SortOrder`）。保存は全件置換で、載せなかった既存項目は削除する。
+- `CheckinItemPresets`：新規イベントへ複写する既定の項目。イベント作成（`EventCreationService`）と同じトランザクションで複写し、作成後の変更は作成済みのイベントへ及ばない。サービス設定のバックアップ・復元の対象（古い保管に表が無いときは今の項目を変えない）。
+- `EventCheckinConfirmations`：参加者本人の確認（(イベント, 利用者)ごと1行）。確認した時点の項目の内容版（`ItemsHash`）を持つ。受付の表（`EventReceptions`）には依存しない。
+- イベント単位のスナップショット・ロールバックの対象は `EventCheckinItems`（確認は当日の事実として対象外）。アカウント削除の本人行の整理に `EventCheckinConfirmations` を含める。
+
+### API（実認証モードだけ。`MapSemCheckinItems`）
+
+| 経路 | 権限 | 内容 |
+|---|---|---|
+| `GET／POST /api/ui/events/{id}/checkin-items` | 担当管理者・全体管理者（非担当・不明は同じ404） | 項目の取得・全件置換の保存。`{expectedVersion, items:[{id|null, text}]}`。内容版（ID・文言・並び順のSHA-256）の不一致は409（`itemVersion`）、不明なIDは400（`itemId`）。最大30件。監査は件数だけ（文言は書かない） |
+| `GET／POST /api/ui/checkin-item-presets` | 全体管理者だけ（それ以外は403） | 既定値の取得・保存。形はイベントと同じ |
+| `GET／POST /api/ui/events/{id}/checkin-confirmation` | そのイベントの現在の参加者本人 | 項目と本人の状態（`requested`＝管理者が読取済み、`received`、`confirmed`）。POST `{itemsHash}` で確認を記録。管理者の読取の前は409（`notRequested`）、項目が変わっていれば409（`itemsChanged`）、項目0件は409（`noItems`）。確認済みの再送は何も書かない |
+| `GET /api/ui/events/{id}/checkin-confirmations` | 担当管理者・全体管理者 | 項目と、確認の一覧（ユーザーID・時刻・`current`＝今の項目に対する確認か）。名前・メールは含めない。管理者の画面で「まだ確認していない」を示す材料 |
+
+### 方針（コーディネーター判断。りょうすけへは結果と一緒に伝える）
+
+- **受付は確認で止めない**：管理者は参加者が未確認でも受付を完了できる（`ReceptionCompleteService` は確認を参照しない）。未確認は管理者の画面で分かるようにする（UI接続時）。
+- あとから「確認が済むまで待たせる」へ変えるときは、受付完了が `CheckinItemService.ConfirmedAsync` を呼ぶだけでよい（項目0件は確認済み扱い）。
+- 管理者が項目を変えると、既存の確認は無効（`current=false`）になり、再確認を促す。
+
+### 検査
+
+`tests/Sem.Reception.Checks/CheckinItemChecks.cs`（権限・入力検査・競合・既定値の複写・本人の確認・受付を止めない）、`tests/Sem.Storage.Checks`（直前migrationからの更新）、`tests/Sem.Hosting.Checks`（スナップショット・サービス設定の復元）。ローカルの合成データだけの検査で、CI・実機は未実施。
+
+### 画面（プリセット）
+
+サービス管理の「イベントのプリセット設定 → チェックイン項目」（`#/admin/presets?f=checkin`）に `checkin-item-view.js` を接続した。項目は最初から編集でき、保存・取り消しは変更時だけ表示する。保存は `{expectedVersion, items}`、他の人が先に保存していれば409で「最新を読み込む」を出す。集中ブラウザー検査は `scripts/service-settings-browser.cjs` の `checkinPresetSection`（合成DB・ローカルのみ。実機・公開は未確認）。イベント管理の編集とチェックインタブは、イベントタブの枠のマージ後に別途接続する。
+
+### 画面（チェックインタブ・イベント管理）
+
+`checkin-item-view.js` が、イベント詳細の描画のたびに `event-view.js`（`ciMount`）から呼ばれて次を描く。
+- **参加者（チェックインタブの `#checkin-self`）**：管理者がQRを読み取るか受付が済んだあとだけ「確認・対応事項」の一覧と「確認しました」を出す。確認すると項目のハッシュだけを送って記録し、確認済みを表示する。項目が変わると確認ボタンが戻る。
+- **管理者（`.checkin-panel`）**：確認事項と、QRを読み取った参加者ごとの「確認済み／未確認」を出す。未確認でも受付は完了できる（「確認が済むまで待たせる」へ変えるときは受付完了側で `ConfirmedAsync` を呼ぶ）。
+- **イベント管理タブ**：項目の編集（最初から編集可・保存ボタンは変更時だけ・版が合わないときは「最新を読み込む」）。
+- 受付対応のモーダルにある固定の「受付対応の確認」チェックは、この接続では変えていない。
+- 検査：`scripts/checkin-items-browser.cjs`（`SEM_FOCUSED_CHECKIN_ITEMS=1`、合成DB・ローカルのみ。実機・実カメラ・複数端末・公開は未確認）。

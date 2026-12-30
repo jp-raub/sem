@@ -64,10 +64,10 @@ public static class AccountRecoveryEndpoints
             {
                 var auth = await service.AuthorizeAdminAsync(s, c.RequestAborted); // 入力の検査（400）より先に権限（401／403）を確認する
                 if (auth != AccountDeletionStatus.Ok) { await Fail(c, auth); return; }
-                if (!AccountDeletionEndpoints.Fields(root, ["decision"], out var f) || f[0] is not ("approve" or "reject") || !Guid.TryParseExact(id, "D", out _)) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "入力を確認してください。"); return; }
-                var r = await service.DecideAsync(s, id, f[0] == "approve", c.RequestAborted);
+                if (!AccountDeletionEndpoints.DecisionFields(root, out var decision, out var decisionReason) || decision is not ("approve" or "reject") || !Guid.TryParseExact(id, "D", out _)) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "入力を確認してください。"); return; }
+                var r = await service.DecideAsync(s, id, decision == "approve", c.RequestAborted, decisionReason);
                 if (r != AccountDeletionStatus.Ok) { await Fail(c, r); return; }
-                await c.Response.WriteAsJsonAsync(new { id, status = f[0] == "approve" ? "Approved" : "Rejected" }, c.RequestAborted);
+                await c.Response.WriteAsJsonAsync(new { id, status = decision == "approve" ? "Approved" : "Rejected" }, c.RequestAborted);
             }, withBody: true, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);

@@ -193,7 +193,7 @@ public sealed class InvitationIssueService(ApplicationDbContext db, TimeProvider
         }
 
         var request = await db.InvitationRequests.AsNoTracking().Where(r => r.Id == input.Id)
-            .Select(r => new { r.UserId, r.Status, r.Count, r.Days }).SingleOrDefaultAsync(ct);
+            .Select(r => new { r.UserId, r.Status, r.Count, r.Days, r.Reason, r.Created }).SingleOrDefaultAsync(ct);
         if (request is null) throw new Abort(new(EventAdminStatus.Invalid, Code: "notFound"));
         if (request.Status != InvitationRequestService.StatusPending) throw new Abort(new(EventAdminStatus.Conflict, Code: "requestDecided"));
         if (input.Approve)
@@ -230,7 +230,9 @@ public sealed class InvitationIssueService(ApplicationDbContext db, TimeProvider
         }
         // ---- 監査：種別とIDだけ（コメント・理由は書かない）。同じコミット。
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = input.Approve ? ApprovedAction : RejectedAction, EntityId = requestId, At = now });
-        if (await db.SaveChangesAsync(ct) != (input.Approve ? 2 : 1)) throw new Abort(new(EventAdminStatus.Failed));
+        ApprovalRecordWriter.Add(db, ApprovalRecordWriter.InvitationRequest, requestId, null, request.UserId, s.UserId, input.Approve, request.Created, now,
+            "招待リンクの発行（" + request.Count + "人・" + request.Days + "日）", request.Reason, comment);
+        if (await db.SaveChangesAsync(ct) != (input.Approve ? 3 : 2)) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         // ---- 受信箱通知：依頼者へ1件（Pending条件の更新が1行だった場合だけここへ来る）。無効・未確認の依頼者は対象外にするだけで、判断は成功させる。同じトランザクション。
         var requester = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId && u.Enabled && u.EmailConfirmed

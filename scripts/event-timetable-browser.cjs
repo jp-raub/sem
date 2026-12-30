@@ -200,7 +200,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(evA.PlannedEndAt === '2031-06-01T10:20:00.000Z' && evA.DefaultPrepSeconds === 180 && evA.ClockFormat === 'minutes' && evA.DurationFormat === 'colon' && evA.RoundStarts === 0 && evA.SongIcon === '💿', '基本設定（終了予定・既定準備・表示・繰り上げ・既定アイコン）を保存');
  check(evA.RowVersion === ev0.RowVersion && evA.Title === ev0.Title && evA.ScheduledDate === ev0.ScheduledDate && JSON.stringify(phases(E1)) === ph0, '概要の版（SessionEvent.RowVersion）・概要・フェーズは不変');
  const acts = auditActions();
- check(['TimetableSettingsUpdated', 'TimePartAdded', 'TimePartEdited', 'TimePartDeleted', 'SongPartsChanged'].every(a => acts.some(x => x.Action === a)) && count('Audits') > au0 && !JSON.stringify(rows('SELECT * FROM Audits')).includes('SENT'), '監査は操作の事実だけ（曲名・時間などの内容は書かない）');
+ check(['TimetableSettingsUpdated', 'TimePartAdded', 'TimePartEdited', 'TimePartDeleted', 'SongPartsChanged'].every(a => acts.some(x => x.Action === a)) && count('Audits') > au0 && !JSON.stringify(rows('SELECT Id, ActorId, Action, EntityId, At, Detail FROM Audits')).includes('SENT'), '監査の事実・要約（Detail）へ曲名・時間などの内容は書かない（操作前後の状態データだけに進行の名前・時間を残す）');
  check((await rowTimes()).join('|') === preSaveTimes && (await dirtyText()).includes('変更はありません'), '保存後の表示（サーバー計算済みの行）は、保存前の下書き表示（JS移植版）と一致');
  check((await statusText()).includes('タイムテーブルを保存しました') && !(await statusText()).includes('概要を保存しました'), '成功の表示は保存したタイムテーブルだけ');
  await page.reload(); await page.waitForSelector('.hero');

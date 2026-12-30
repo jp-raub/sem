@@ -116,10 +116,13 @@
       "sha256": "0604a4ab9f7dae9457546b2e197a22af53aecc7b876f0130e7d7f8d6124ae118",
       "models": [
         "EventQuestion",
-        "EventQuestionAnswer"
+        "EventQuestionAnswer",
+        "EventCheckinItem",
+        "CheckinItemPreset",
+        "EventCheckinConfirmation"
       ],
       "output": "Models/Core/EventQuestions.cs",
-      "outputSha256": "618eaef377053bb522b343137197797daf8a09b65c62ad223ba09e6045f6fb82"
+      "outputSha256": "5805aa66f05943ab4f595efe3d045245fe7d6f8b8ecd0e849edfc79538ca93d6"
     },
     {
       "source": "Core/EventReceptions.cs",
@@ -324,10 +327,11 @@
         "AccountRecoveryRequest",
         "AdminNotificationPreference",
         "AdminNotificationDelivery",
-        "SelfReleaseRequest"
+        "SelfReleaseRequest",
+        "ApprovalRecord"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "fceb0a2eb0711f4168191ea18e6772b92cf035dc340e6d777619ade9089a54a8"
+      "outputSha256": "73f40ffae343c3a3c0c812e07c3c61c5b301906a3d95e0b3b6ba0e97a64c1686"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -356,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "fb8e13f378b82f697379a19fa4c882a2d10ba221c3008b4ad2f211126bb3b8b6"
+      "sha256": "f19fd88c7550042dd858e1ce371e3a3fbd7b8a007850ba48cc55ae84fc96b7b6"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -861,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "bc2b8d12b7a9877d73d7f8c550d631ac48696ea21ec537dc320f3b8497d88597"
+      "sha256": "018db995a085e2a355af81cf49e29c4bd0595cf5d1e6c0fdeb1a560784ff5491"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1049,6 +1053,26 @@
       "sha256": "bceaaf8e60b0cd2930ffc9354dd87e7a9c0f8149ae1e786b9427d9a2c404e124"
     },
     {
+      "path": "Data/Migrations/20261229150952_AddOperationHistory.cs",
+      "source": "Data/Migrations/20261229150952_AddOperationHistory.cs",
+      "sha256": "fd2591e79bcd9cd20b388f3a02ee82d827931918e71d5e3f6c938d8977687bb9"
+    },
+    {
+      "path": "Data/Migrations/20261229150952_AddOperationHistory.Designer.cs",
+      "source": "Data/Migrations/20261229150952_AddOperationHistory.Designer.cs",
+      "sha256": "2cd1a971ea77a3733823f13c4b78513917671c39dfdc8f7d99303799ee564cd0"
+    },
+    {
+      "path": "Data/Migrations/20261229151030_AddCheckinItems.Designer.cs",
+      "source": "Data/Migrations/20261229151030_AddCheckinItems.Designer.cs",
+      "sha256": "4353bb6898c5120c8a7fc7804e48819940012b04ea606a8db266a8b333c3ab11"
+    },
+    {
+      "path": "Data/Migrations/20261229151030_AddCheckinItems.cs",
+      "source": "Data/Migrations/20261229151030_AddCheckinItems.cs",
+      "sha256": "de37f3f74e18fbef4b93bcf44d7e9ecbc9bc98e724867c460e9bb44049ba9bd7"
+    },
+    {
       "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.cs",
       "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.cs",
       "sha256": "2a6da7dd3a81d2bcd93c917172203112ca06e0d8f6ef7d8b2448e9f17b464cf7"
@@ -1127,6 +1151,8 @@
     "20261229003000_AddSelfReleaseRequests",
     "20261229012609_AddEventWaitlist",
     "20261229030655_AddCustomCss",
+    "20261229150952_AddOperationHistory",
+    "20261229151030_AddCheckinItems",
     "20261229194502_AddServiceNoticeAndDevices"
   ],
   "postBaselineChanges": [
@@ -1440,6 +1466,33 @@
       ],
       "changedModelFiles": [
         "Models/Core/ThemeSelectionPreference.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229150952_AddOperationHistory",
+      "reason": "サービス管理の「操作履歴」に操作前後の状態データを残し、「監査履歴」に承認・否認の判断（申請者・確認者・結果・理由）を残すため。既存の表は Audits へ列とCHECKを足すだけで、既存の行は変えない（既存行の状態データはNULL＝記録なし）。承認履歴は新表で、過去の判断は持たない。",
+      "added": [
+        "列 Audits.BeforeState・AfterState（TEXT NULL、各1〜4000文字のCHECK CK_Audit_State）。既存行はNULL",
+        "表 ApprovalRecords（承認・否認の履歴。種類・申請ID・申請者・確認者・結果・申請日時・判断日時・要約・申請理由・判断理由。CHECK CK_ApprovalRecord_Kind／Result／Text／At、一意索引 Kind+RequestId、索引 DecidedAt・ApplicantId）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229151030_AddCheckinItems",
+      "reason": "イベントごと・新規イベントの既定値としてのチェックイン項目（受付時に参加者へ示す確認・対応事項）と、参加者本人の確認の記録を保存するため。表の追加だけで、既存の表・列・行・索引・FKは変更しない（行は作らない）。",
+      "added": [
+        "表 EventCheckinItems（イベントごとの項目。全件置換で保存。文言は1〜200字）",
+        "表 CheckinItemPresets（新規イベントへ複写する既定の項目）",
+        "表 EventCheckinConfirmations（参加者本人の確認。(EventId, UserId)ごと1行。確認時点の項目のハッシュを持つ）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/EventQuestions.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

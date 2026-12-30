@@ -41,6 +41,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
     public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
     public DbSet<SelfReleaseRequest> SelfReleaseRequests => Set<SelfReleaseRequest>();
+    public DbSet<ApprovalRecord> ApprovalRecords => Set<ApprovalRecord>();
     public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
     public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
@@ -71,6 +72,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventComment> EventComments => Set<EventComment>();
     public DbSet<CommentOperation> CommentOperations => Set<CommentOperation>();
     public DbSet<EventQuestion> EventQuestions => Set<EventQuestion>();
+    public DbSet<EventCheckinItem> EventCheckinItems => Set<EventCheckinItem>();
+    public DbSet<CheckinItemPreset> CheckinItemPresets => Set<CheckinItemPreset>();
+    public DbSet<EventCheckinConfirmation> EventCheckinConfirmations => Set<EventCheckinConfirmation>();
     public DbSet<EventQuestionAnswer> EventQuestionAnswers => Set<EventQuestionAnswer>();
     public DbSet<EventParticipantState> EventParticipantStates => Set<EventParticipantState>();
     public DbSet<EventSpectator> EventSpectators => Set<EventSpectator>();
@@ -360,7 +364,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_PartStartPreference_Part","length(\"PartId\") BETWEEN 1 AND 100");
         });
         b.Entity<Audit>().Property(x => x.Detail).HasMaxLength(1000);
-        b.Entity<Audit>().ToTable("Audits", t => t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000"));
+        b.Entity<Audit>().Property(x => x.BeforeState).HasMaxLength(4000);
+        b.Entity<Audit>().Property(x => x.AfterState).HasMaxLength(4000);
+        b.Entity<Audit>().ToTable("Audits", t =>
+        {
+            t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000");
+            t.HasCheckConstraint("CK_Audit_State", "(\"BeforeState\" IS NULL OR length(\"BeforeState\") BETWEEN 1 AND 4000) AND (\"AfterState\" IS NULL OR length(\"AfterState\") BETWEEN 1 AND 4000)");
+        });
         b.Entity<UserNotificationPreference>().HasKey(x=>x.UserId);
         b.Entity<UserNotificationPreference>().Property(x=>x.ManualMailOptedIn).HasDefaultValue(false);
         b.Entity<UserNotificationPreference>().Property(x=>x.UserId).HasMaxLength(450);
@@ -668,6 +678,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<EventQuestion>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventQuestion>().HasIndex(x=>new{x.EventId,x.SortOrder});
+        b.Entity<EventCheckinItem>().ToTable("EventCheckinItems",t=>t.HasCheckConstraint("CK_EventCheckinItems_Text","length(\"Text\") BETWEEN 1 AND 200"));
+        b.Entity<EventCheckinItem>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventCheckinItem>().HasIndex(x=>new{x.EventId,x.SortOrder});
+        b.Entity<CheckinItemPreset>().ToTable("CheckinItemPresets",t=>t.HasCheckConstraint("CK_CheckinItemPresets_Text","length(\"Text\") BETWEEN 1 AND 200"));
+        b.Entity<EventCheckinConfirmation>().HasKey(x=>new{x.EventId,x.UserId});
+        b.Entity<EventCheckinConfirmation>().ToTable("EventCheckinConfirmations",t=>t.HasCheckConstraint("CK_EventCheckinConfirmations_Hash","length(\"ItemsHash\")=64"));
+        b.Entity<EventCheckinConfirmation>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventCheckinConfirmation>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventQuestionAnswer>().HasKey(x=>new{x.QuestionId,x.UserId});
         b.Entity<EventQuestionAnswer>().HasOne<EventQuestion>().WithMany().HasForeignKey(x=>x.QuestionId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventQuestionAnswer>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
@@ -951,6 +969,29 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_SelfReleaseRequest_Reason",
                 "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
             t.HasCheckConstraint("CK_SelfReleaseRequest_At", "\"CreatedAt\">0 AND length(\"Target\")>0");
+        });
+
+        b.Entity<ApprovalRecord>().HasKey(x => x.Id);
+        b.Entity<ApprovalRecord>().Property(x => x.Id).HasMaxLength(64);
+        b.Entity<ApprovalRecord>().Property(x => x.Kind).HasMaxLength(32);
+        b.Entity<ApprovalRecord>().Property(x => x.RequestId).HasMaxLength(64);
+        b.Entity<ApprovalRecord>().Property(x => x.EventId).HasMaxLength(64);
+        b.Entity<ApprovalRecord>().Property(x => x.ApplicantId).HasMaxLength(450);
+        b.Entity<ApprovalRecord>().Property(x => x.ReviewerId).HasMaxLength(450);
+        b.Entity<ApprovalRecord>().Property(x => x.Result).HasMaxLength(16);
+        b.Entity<ApprovalRecord>().Property(x => x.Summary).HasMaxLength(200);
+        b.Entity<ApprovalRecord>().Property(x => x.ApplicantReason).HasMaxLength(500);
+        b.Entity<ApprovalRecord>().Property(x => x.DecisionReason).HasMaxLength(500);
+        b.Entity<ApprovalRecord>().HasIndex(x => new { x.Kind, x.RequestId }).IsUnique();
+        b.Entity<ApprovalRecord>().HasIndex(x => x.DecidedAt);
+        b.Entity<ApprovalRecord>().HasIndex(x => x.ApplicantId);
+        b.Entity<ApprovalRecord>().ToTable("ApprovalRecords", t =>
+        {
+            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease')");
+            t.HasCheckConstraint("CK_ApprovalRecord_Result", "\"Result\" IN ('Approved','Rejected')");
+            t.HasCheckConstraint("CK_ApprovalRecord_Text",
+                "length(\"Summary\") BETWEEN 1 AND 200 AND (\"ApplicantReason\" IS NULL OR length(\"ApplicantReason\") BETWEEN 1 AND 500) AND (\"DecisionReason\" IS NULL OR length(\"DecisionReason\") BETWEEN 1 AND 500)");
+            t.HasCheckConstraint("CK_ApprovalRecord_At", "\"RequestedAt\">0 AND \"DecidedAt\">=\"RequestedAt\"");
         });
     }
 }

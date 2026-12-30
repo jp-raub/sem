@@ -202,6 +202,7 @@ static class RoleChecks
             var audits = await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("adr:")).ToListAsync();
             Check(audits.Count == 1 && audits[0].Action == "AdminRoleGranted" && audits[0].EntityId == u1.Id && audits[0].ActorId == a.Id && audits[0].At == h.Clock.Now.ToUnixTimeSeconds(), "監査 AdminRoleGranted（EntityId＝対象の利用者ID）");
             Check(audits[0].Id.Length == 4 + 32 + 1 + 32 && !audits[0].Id.Contains(u1.Id), "監査IDは冪等キー（69字・対象IDを含まない）");
+            Check(AuditState.Parse(audits[0].BeforeState)?.Single() is ("全体管理者の権限", "なし") && AuditState.Parse(audits[0].AfterState)?.Single() is ("全体管理者の権限", "あり"), "付与の状態データは権限の有無だけ（名前・メールなし）");
         });
         // 付与された本人は、次の要求からそのまま管理APIを使える（再ログイン不要）。降格後は同じセッションが即403。
         var (cu1, _) = await h.Login(u1);
