@@ -245,6 +245,7 @@ static class MailTemplateStoreChecks
             var protector = e.Provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
             Check(await BusinessMailOutbox.AddAsync(d, protector, ev, "Register", id, user.Id, "", e.Clock.Now, CancellationToken.None), "（前提）通知を積めた");
             await d.SaveChangesAsync();
+            await d.Database.ExecuteSqlRawAsync("UPDATE BusinessNotifications SET Due = {0} WHERE Id = {1}", e.Clock.Unix, id); // 集約の待ち（5分）を除いた、送信側の検査のための即時化
         });
         return id;
     }
