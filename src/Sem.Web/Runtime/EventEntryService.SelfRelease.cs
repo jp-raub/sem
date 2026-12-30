@@ -15,7 +15,7 @@ public sealed record SelfReleaseRequestView(string Id, string Target, string Sta
 
 /// <summary>
 /// 本人による登録の取り消し（申請→承認）。参加者は自分の演奏枠・観覧のみの申込みの取り消しを、<b>理由を書いて申請</b>する（<c>POST /api/ui/events/{id}/my-releases</c>）。
-/// 取り消しは、そのイベントの担当管理者（または全体管理者）が承認したとき（<see cref="DecideSelfReleaseAsync"/>）に初めて確定する。申請しただけでは登録は何も変わらない。
+/// 演奏パートの取り消しは、そのイベントの担当管理者（または全体管理者）が承認したとき（<see cref="DecideSelfReleaseAsync"/>）に初めて確定する。申請しただけでは登録は何も変わらない。観覧のみの取り消しは承認不要で、申請と同時に即時に確定する（承認待ちに残らない）。
 /// 申請できる条件：①イベントごとの設定（<c>SessionEvents.SelfReleaseAllowed</c>。イベント概要で設定。既定は許可しない＝409 selfReleaseDisabled）②受付フェーズ（Custom）の間だけ（画面のフェーズと違えば phaseChanged、Custom以外は phaseClosed）
 /// ③対象は常に操作者本人の登録だけ（他人の枠・存在しない枠・削除済みの枠が1つでも含まれれば全件拒否＝409 assignmentChanged）。対象ごとに1申請（<c>SelfReleaseRequests</c>。確認待ちは本人×イベント×対象で1件まで＝重複は409 requestPending）。
 /// 冪等性（migrationなし）：申請Id＝<c>"srr:" + H(本人|イベント|operationId|対象)</c>。同じ operationId の再送は保存済みの申請をそのまま返す。
@@ -76,16 +76,27 @@ public sealed partial class EventEntryService
         if (await db.SelfReleaseRequests.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == me && x.Status == "Pending" && targets.Contains(x.Target), ct))
             throw new Abort(new(EventEntryStatus.Conflict, Code: "requestPending"));
 
-        // 7 申請を書く（登録は変えない）＋担当管理者への通知。同じトランザクション。
+        // 7 申請を書く。観覧のみの取り消しは承認なしで即時に確定する（申請は承認済みとして記録し、理由は消去）。演奏パートの取り消しは確認待ちにして登録は変えない。
         var at = now.ToUnixTimeSeconds();
         var views = new List<SelfReleaseRequestView>();
+        var pendingSlots = 0;
+        string? firstPendingId = null;
         foreach (var t in targets)
         {
-            db.SelfReleaseRequests.Add(new SelfReleaseRequest { Id = ids[t], EventId = eventId, UserId = me, Target = t, Reason = input.Reason, Status = "Pending", CreatedAt = at });
-            views.Add(new(ids[t], t, "Pending", at));
+            var req = new SelfReleaseRequest { Id = ids[t], EventId = eventId, UserId = me, Target = t, Reason = input.Reason, Status = "Pending", CreatedAt = at };
+            if (t == SelfReleaseTargetSpectator)
+            {
+                var applied = await ConfirmSelfReleaseAsync(db, protection, e, phase, req, me, now, ct);
+                if (applied.Status == EventReleaseStatus.Conflict) throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: applied.SlotIds));
+                if (applied.Status != EventReleaseStatus.Ok) throw new Abort(new(EventEntryStatus.Failed));
+                req.Status = "Approved"; req.Reason = ""; req.DecidedAt = at; req.DecidedBy = me;
+            }
+            else { pendingSlots++; firstPendingId ??= ids[t]; }
+            db.SelfReleaseRequests.Add(req);
+            views.Add(new(ids[t], t, req.Status, at));
         }
         await db.SaveChangesAsync(ct);
-        await NotifyEventAdminsAsync(e, me, input.SlotIds.Length, input.Spectator, now, ids[targets[0]], ct);
+        if (pendingSlots > 0) await NotifyEventAdminsAsync(e, me, pendingSlots, false, now, firstPendingId!, ct);
         return new(EventEntryStatus.Ok, SelfRequests: views.ToArray());
     }
 

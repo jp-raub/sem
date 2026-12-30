@@ -236,9 +236,11 @@ static class SelfReleaseChecks
         Check((await h.Db(async d => await d.Messages.AsNoTracking().Where(x => x.UserId == ua.Id && x.Title == "登録の取り消しが却下されました").CountAsync())) == 1, "申請者の受信箱へ却下を知らせる");
         await Spec(h, E, ub);
         var reqS = (await Mine(b, E, [], true)).Json().GetProperty("requests").EnumerateArray().Single();
-        Check(reqS.GetProperty("target").GetString() == "spectator" && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 1, "観覧のみの申請も同じ（承認までは観覧のまま）");
-        var apS = await ga.Post($"/api/ui/events/{E}/my-release-requests/{reqS.GetProperty("id").GetString()}/decision", new Dictionary<string, object?> { ["approve"] = true });
-        Check(apS.Code == 200 && apS.Json().GetProperty("results").EnumerateArray().Single().GetProperty("status").GetString() == "removed" && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 0 && await h.Db(async d => await d.RegistrationOperations.CountAsync(x => x.Kind == "RemoveSpectator")) == 1, "全体管理者の承認で観覧の申込みが削除される（RemoveSpectator）");
+        var reqSRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqS.GetProperty("id").GetString()));
+        Check(reqS.GetProperty("target").GetString() == "spectator" && reqS.GetProperty("status").GetString() == "Approved" && reqSRow.Status == "Approved" && reqSRow.Reason == "" && reqSRow.DecidedBy == ub.Id
+            && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 0 && await h.Db(async d => await d.RegistrationOperations.CountAsync(x => x.Kind == "RemoveSpectator")) == 1,
+            "観覧のみの取り消しは承認なしで即時に確定し、承認待ちに残らない（RemoveSpectator）");
+        Check(await h.Db(async d => await d.SelfReleaseRequests.CountAsync(x => x.EventId == E && x.UserId == ub.Id && x.Status == "Pending")) == 0, "観覧のみの申請は確認待ちを作らない");
         // 承認時に既に登録が変わっていれば変更なし（already）で申請だけ承認済みになる
         var reqC = (await Mine(a, E, [S("s2", "dr")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
         var s2dr = S("s2", "dr"); var ubId = ub.Id;
