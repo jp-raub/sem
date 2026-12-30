@@ -79,6 +79,41 @@ static class GlobalAuditChecks
         var past = await a.Get(Path + "?before=4100000300.999999");
         Check(past.Code == 200 && past.Json().GetProperty("rows").EnumerateArray().All(r => DateTimeOffset.Parse(r.GetProperty("at").GetString()!).ToUnixTimeSeconds() <= 4_100_000_300), "before より古い行だけを返す");
 
+        // ---- 列の絞り込みと件数 -------------------------------------------------------------------------------------------------------------
+        static JsonElement[] Rows(Resp r) => r.Json().GetProperty("rows").EnumerateArray().ToArray();
+        var bad = new[] { "?limit=7", "?limit=abc", "?limit=50&limit=20", "?scope=その他", "?actor=", "?actor=" + new string('あ', 51), "?result=Approved", "?applicant=x", "?item=%00" };
+        Check((await Task.WhenAll(bad.Select(q => a.Get(Path + q)))).All(r => r.Code == 400), "件数は 20/50/100/200 だけ・列の指定は形式を守る（監査履歴用の指定や制御文字は400）");
+        var sys = Rows(await a.Get(Path + "?scope=" + Uri.EscapeDataString("システム"))); var evs = Rows(await a.Get(Path + "?scope=" + Uri.EscapeDataString("イベント")));
+        Check(sys.Length > 0 && evs.Length > 0 && sys.All(r => r.GetProperty("scope").GetString() == "システム") && evs.All(r => r.GetProperty("scope").GetString() == "イベント"), "操作項目1（システム／イベント）で絞り込める");
+        var byItem = Rows(await a.Get(Path + "?item=" + Uri.EscapeDataString("合成イベント1")));
+        Check(byItem.Length > 0 && byItem.All(r => r.GetProperty("item").GetString()!.Contains("合成イベント1")), "操作項目2（イベント名・設定項目）の部分一致で絞り込める");
+        var firstAction = rows[0].GetProperty("action").GetString()!;
+        var byAction = Rows(await a.Get(Path + "?action=" + Uri.EscapeDataString(firstAction)));
+        Check(byAction.Length > 0 && byAction.All(r => r.GetProperty("action").GetString()!.Contains(firstAction)), "操作内容の部分一致で絞り込める");
+        var firstActor = rows[0].GetProperty("actorDisplayName").GetString()!;
+        var byActor = Rows(await a.Get(Path + "?actor=" + Uri.EscapeDataString(firstActor.ToUpperInvariant())));
+        Check(byActor.Length > 0 && byActor.All(r => r.GetProperty("actorDisplayName").GetString()!.Contains(firstActor, StringComparison.OrdinalIgnoreCase)), "操作者の部分一致（大小無視）で絞り込める");
+        var both = Rows(await a.Get(Path + "?scope=" + Uri.EscapeDataString("イベント") + "&item=" + Uri.EscapeDataString("合成イベント1")));
+        Check(both.Length > 0 && both.All(r => r.GetProperty("scope").GetString() == "イベント" && r.GetProperty("item").GetString()!.Contains("合成イベント1")), "複数の列の指定はすべて満たす行だけ（AND）");
+        Check(Rows(await a.Get(Path + "?actor=" + Uri.EscapeDataString("存在しない操作者zzz"))).Length == 0, "一致が無ければ空");
+        var two = await a.Get(Path + "?limit=20");
+        Check(two.Code == 200 && Rows(two).Length <= 20, "件数を指定できる");
+        var lim = await a.Get(Path + "?limit=20&scope=" + Uri.EscapeDataString("システム"));
+        var all = Rows(await a.Get(Path + "?scope=" + Uri.EscapeDataString("システム")));
+        if (all.Length > 1)
+        {
+            // 件数を小さくしても「続き」で同じ並びを取り切れる（絞り込み付き）。
+            var seen = new List<string>(); string? cursor = null;
+            for (var guard = 0; guard < 50; guard++)
+            {
+                var pg = await a.Get(Path + "?limit=20&scope=" + Uri.EscapeDataString("システム") + (cursor is null ? "" : "&before=" + cursor));
+                seen.AddRange(Rows(pg).Select(r => r.GetProperty("id").GetString()!));
+                cursor = pg.Json().GetProperty("next").ValueKind == JsonValueKind.Null ? null : pg.Json().GetProperty("next").GetString();
+                if (cursor is null) break;
+            }
+            Check(seen.Take(all.Length).SequenceEqual(all.Select(r => r.GetProperty("id").GetString()!)) && seen.Distinct().Count() == seen.Count && seen.Count >= all.Length, "絞り込み付きでも続きを取ると同じ行を重複・欠落なく並べる");
+        }
+
         // ---- 状態データの安全：秘密に当たる項目名は組み立てられず、長い値・全体は上限に収まる ------------------------------------------------------------
         var threw = new[] { "password", "SmtpPassword", "apiKey", "Token", "email", "mailAddress", "secret", "passwordHash" }.All(k => { try { AuditState.Build((k, "x")); return false; } catch (ArgumentException) { return true; } });
         Check(threw, "秘密に当たる項目名（パスワード・トークン・鍵・メール・アドレスなど）は状態データへ入れられない");
