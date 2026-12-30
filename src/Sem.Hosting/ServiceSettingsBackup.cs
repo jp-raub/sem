@@ -20,7 +20,7 @@ public static class ServiceSettingsBackupCatalog
     public const int Schema = 1;
     public static readonly string[] Tables = [
         "ServiceSettings", "SiteThemePreferences", "ThemeCatalogEntries", "ProfileQuestions",
-        "PartPresetStates", "PartPresets", "EventPresetSections",
+        "PartPresetStates", "PartPresets", "EventPresetSections", "CheckinItemPresets",
         "MailTemplates", "MailTemplateSettings", "MailSettingsRevisions", "MailSettingsState",
         "BackupSchedules"];
     /// <summary>値を書き出さない列（秘密）。値があれば固定語 <see cref="Omitted"/> に置き換え、無ければ null のまま書く。</summary>
