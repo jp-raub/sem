@@ -110,6 +110,7 @@ public sealed partial class NotificationWorker
         var payload = BusinessMailOutbox.Open(protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), row.ProtectedPayload);
         if (payload is null) return (Failed, "Payload", null);
         if (!string.Equals(payload.To, user.Email, StringComparison.OrdinalIgnoreCase)) return (Cancelled, "EmailChanged", null);
+        if (!BusinessMailOutbox.IsProxyGroup(row.Kind, payload) && !(await NoticeDeliveryPlanner.WantedAsync(db, "registration", row.UserId, ct)).Mail) return (Cancelled, "MailOff", null); // 送る時点の設定（QNT35）
         try
         {
             var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateValues.ForBusiness(row.Kind, payload).KindId, ct); // 読取だけ。読めなければ既定

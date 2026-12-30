@@ -5,21 +5,24 @@ namespace Sem.Web.Runtime;
 
 /// <summary>
 /// 受信箱の通知のPush配信の受付（<c>NoticeDeliveries</c>）。通知を作る業務のトランザクションの中だけで呼ぶ（<see cref="InboxNotifications.AddAsync"/> の直後。同じコミット。失敗すれば全体が巻き戻る）。
-/// 受信箱の通知Id（<see cref="InboxNotifications.Id"/>）と経路で1行。宛先ごとに、本人の種類ごとの設定（<see cref="NotificationKindRules.Resolve"/> の実効値）でPushが有効で、端末を1台以上登録している人だけ積む。
+/// 受信箱の通知Id（<see cref="InboxNotifications.Id"/>）と経路で1行。宛先ごとに、本人の種類ごとの設定（<see cref="NotificationKindRules.Resolve"/> の実効値）でPushが有効で、Pushは端末を1台以上登録している人、メールは確認済みのアドレスがある人だけ積む（Pushが使えない間は設定上メールが必須）。
 /// 同じ通知の再受付（冪等な再送）は既にある行を作り直さない。件名・本文・宛先・端末は保存しない。<paramref name="excludeSessionHash"/>＝その操作をしたログインセッションの指紋（その端末へは送らない）。
 /// </summary>
 public static class NoticeDeliveryPlanner
 {
-    public const long PushWindowSeconds = 600;
+    public const long PushWindowSeconds = 600, MailWindowSeconds = 24 * 3600;
     public const string Mail = "Mail", Push = "Push";
 
     /// <summary>本人の設定で、その種類のPushを送ってよいか（行がなければ従来の既定→コードの既定。端末がなければ届かない）。</summary>
-    public static async Task<bool> PushWantedAsync(ApplicationDbContext db, string kindId, string userId, CancellationToken ct)
+    public static async Task<bool> PushWantedAsync(ApplicationDbContext db, string kindId, string userId, CancellationToken ct) => (await WantedAsync(db, kindId, userId, ct)).Push;
+
+    /// <summary>本人の設定で、その種類のメール・Pushを送ってよいか（実効値。プッシュが使えない間はメールが必須）。</summary>
+    public static async Task<(bool Mail, bool Push)> WantedAsync(ApplicationDbContext db, string kindId, string userId, CancellationToken ct)
     {
         var info = NotificationKindRules.Find(kindId);
-        if (info is null) return false;
-        var set = await SettingsAsync(db, info, [userId], ct);
-        return set.GetValueOrDefault(userId)?.Push ?? false;
+        if (info is null) return (false, false);
+        var e = (await SettingsAsync(db, info, [userId], ct)).GetValueOrDefault(userId);
+        return (e?.Mail ?? false, e?.Push ?? false);
     }
 
     static async Task<Dictionary<string, NotificationKindEffective>> SettingsAsync(ApplicationDbContext db, NotificationKindInfo info, string[] ids, CancellationToken ct)
@@ -34,12 +37,19 @@ public static class NoticeDeliveryPlanner
         }, StringComparer.Ordinal);
     }
 
+    /// <summary>メールを別の経路（業務通知の集約メール。<see cref="BusinessMailOutbox"/>）で送る種類。ここでは受信箱とPushだけを受け付け、メールの行は作らない（二重送信を避ける）。</summary>
+    static bool MailBySeparatePath(string kindId) => kindId == "registration";
+
+    internal static bool UsableAddress(string? email) => !string.IsNullOrWhiteSpace(email) && !email.Any(char.IsControl) && !email.Any(char.IsWhiteSpace);
+
     public static async Task AdmitAsync(ApplicationDbContext db, string kindId, string messageKind, string businessId, IReadOnlyCollection<string> recipients, long now, string? excludeSessionHash, CancellationToken ct)
     {
         var info = NotificationKindRules.Find(kindId) ?? throw new InvalidOperationException("kind");
         var ids = recipients.Distinct(StringComparer.Ordinal).ToArray();
         if (ids.Length == 0) return;
-        var enabled = (await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var users = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && u.Enabled && u.EmailConfirmed).Select(u => new { u.Id, u.Email }).ToListAsync(ct);
+        var enabled = users.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+        var mailable = users.Where(u => UsableAddress(u.Email)).Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
         var settings = await SettingsAsync(db, info, ids, ct);
         var messageIds = ids.ToDictionary(u => u, u => InboxNotifications.Id(messageKind, businessId, u), StringComparer.Ordinal);
         var keys = messageIds.Values.ToArray();
@@ -48,11 +58,12 @@ public static class NoticeDeliveryPlanner
         var added = 0;
         foreach (var userId in ids.Order(StringComparer.Ordinal))
         {
-            if (!enabled.Contains(userId) || !withDevice.Contains(userId) || !(settings.GetValueOrDefault(userId)?.Push ?? false)) continue;
-            var messageId = messageIds[userId];
-            if (existing.Contains(messageId + "|" + Push)) continue;
-            db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Push, UserId = userId, Kind = kindId, Due = now, Expires = now + PushWindowSeconds, Status = "Pending", ExcludeSessionHash = excludeSessionHash });
-            added++;
+            if (!enabled.Contains(userId)) continue;
+            var messageId = messageIds[userId]; var want = settings.GetValueOrDefault(userId);
+            if ((want?.Push ?? false) && withDevice.Contains(userId) && !existing.Contains(messageId + "|" + Push))
+            { db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Push, UserId = userId, Kind = kindId, Due = now, Expires = now + PushWindowSeconds, Status = "Pending", ExcludeSessionHash = excludeSessionHash }); added++; }
+            if (!MailBySeparatePath(kindId) && (want?.Mail ?? false) && mailable.Contains(userId) && !existing.Contains(messageId + "|" + Mail))
+            { db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Mail, UserId = userId, Kind = kindId, Due = now, Expires = now + MailWindowSeconds, Status = "Pending" }); added++; }
         }
         if (added > 0 && await db.SaveChangesAsync(ct) != added) throw new InvalidOperationException("delivery");
         db.ChangeTracker.Clear();

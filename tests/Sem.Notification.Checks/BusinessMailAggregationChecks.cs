@@ -18,6 +18,7 @@ static class BusinessMailAggregationChecks
         await DueAsync();
         await NetAsync();
         await GroupsAsync();
+        await MailSettingAsync();
     }
 
     static IDataProtector Protector(Env e) => e.Provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
@@ -110,5 +111,32 @@ static class BusinessMailAggregationChecks
         Check(mail.Calls.Count(c => c.To == To(ua)) == 2, "本人の登録と代理の登録は2通（別グループ）");
         Check(mail.Calls.Count(c => c.To == To(uc)) == 1 && mail.Calls.Count(c => c.To == To(ub)) == 2, "別の利用者はまとめない。回答の更新は最後の1件だけ（登録1通＋回答1通）");
         Check((await Row(e, a1)).Status == "Cancelled" && (await Row(e, a2)).Status == "Cancelled" && (await Row(e, a3)).Status == "Sent", "回答の更新は古い2件を取り消し、最後の1件を送る");
+    }
+
+    // 種類ごとの設定（参加の確定・解除。QNT35）は、操作を受けた時点でなく送る時点の設定で決める（申込み→オフ→解除で「確定した」だけが届かないように）。
+    static async Task MailSettingAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var mail = new FakeMailSender(); var w = e.NewWorker(mail: mail);
+        var on = await e.SeedUser("ag-m1"); var off = await e.SeedUser("ag-m2"); var back = await e.SeedUser("ag-m3"); var nodev = await e.SeedUser("ag-m4"); var proxy = await e.SeedUser("ag-m5");
+        foreach (var u in new[] { on, off, back, nodev, proxy }) await e.AddDevice(u, "d-" + u.Id[2..]);
+        await e.Db(async d => { d.UserNotificationKindSettings.AddRange(new[] { off, nodev, proxy }.Select(u => new UserNotificationKindSetting { UserId = u.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 })); await d.SaveChangesAsync(); });
+        var ro = await Op(e, on, "Register", ["A"]);
+        var rf = await Op(e, off, "Register", ["A"]); var lf = await Op(e, off, "Release", ["A"]); var rf2 = await Op(e, off, "Register", ["B"]);
+        var rb = await Op(e, back, "Register", ["A"]);
+        // 申込み（オン）→設定をオフ→解除：送る時点でオフなら何も送らない。
+        await e.Db(async d => { d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = back.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
+        var lb = await Op(e, back, "Release", ["A"]);
+        var pr = await Op(e, proxy, "Register", ["A"], proxyBy: "合成 代理管理者");
+        // 端末のない人は、オフにしていてもメールが必須。
+        var nd = await e.SeedUser("ag-m6"); var rn = await Op(e, nd, "Register", ["A"]);
+        await e.Db(async d => { d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = nd.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
+        e.Clock.Advance(TimeSpan.FromMinutes(6)); await Run(w);
+        string To(U u) => u.Id[2..] + "@example.invalid";
+        Check(mail.Calls.Count(c => c.To == To(on)) == 1 && (await Row(e, ro)).Status == "Sent", "メールがオンの人には送る");
+        Check(mail.Calls.Count(c => c.To == To(off)) == 0 && (await Row(e, rf)) is { Status: "Cancelled", Error: "MailOff" } && (await Row(e, lf)).Error == "MailOff" && (await Row(e, rf2)).Error == "MailOff", "メールをオフにした人には、送る時点でオフなら何も送らない");
+        Check(mail.Calls.Count(c => c.To == To(back)) == 0 && (await Row(e, rb)).Error == "MailOff" && (await Row(e, lb)).Error == "MailOff", "申込み（オン）→オフ→解除：「確定した」だけが届く食い違いを起こさない");
+        Check(mail.Calls.Count(c => c.To == To(proxy)) == 1 && (await Row(e, pr)).Status == "Sent", "代理の操作は設定を見ず、本人へ送る");
+        Check(mail.Calls.Count(c => c.To == To(nd)) == 1 && (await Row(e, rn)).Status == "Sent", "端末のない人は、オフにしていてもメールが必須");
     }
 }
