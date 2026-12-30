@@ -33,7 +33,7 @@ public static class EventSnapshotEndpoints
     const string Disabled = "バックアップ先が設定されていません。";
     const string Unavailable = "バックアップ先を使用できません。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直してください。";
-    const string Incompatible = "このスナップショットは、保存モデルの版が異なるため戻せません。";
+    const string Incompatible = "このスナップショットは、取ったあとに保存の形が変わったため戻せません。";
     const string ReceptionExists = "このイベントには受付（チェックイン）の記録があるため、ロールバックできません。";
     const string Reauthentication = "パスキーの再認証を確認できませんでした。もう一度お試しください。";
     const string Changed = "プレビューの後にイベントの状態が変わりました。もう一度プレビューを確認してください。";
