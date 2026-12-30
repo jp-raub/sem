@@ -269,7 +269,10 @@ module.exports = async function ({ page, context, browser, base, check, appearan
 
  // ================= 12. unsubscribeが固まる：2秒で打ち切ってログアウトを続行 =================
  await enterScreen(); await page.click('#enable-push'); await waitBinding('登録済み');
- sim.hangUnsub = 8000; const t0 = Date.now(); await logout(); const took = Date.now() - t0;
+ sim.hangUnsub = 8000;
+ // 所要は「#logout を実際に押した時刻」から数える（押せずに待ち直した時間を含めない。clickLogout は押せないとき最大5秒待って再試行する）
+ await page.evaluate(() => { window.__logoutClickAt = 0; document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#logout')) window.__logoutClickAt = Date.now(); }, true); });
+ await logout(); const took = Date.now() - await page.evaluate(() => window.__logoutClickAt);
  check(took >= 1800 && took < 6000 && sim.sub !== null, 'unsubscribeが固まっても2秒で打ち切ってログアウトする（' + took + 'ms）');
  sim.hangUnsub = 0; await login(); await until(() => rows().length === 0 && sim.sub === null, '固まった購読の切り離し');
  check(true, '次のログインで残った購読を切り離す');
