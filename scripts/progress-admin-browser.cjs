@@ -4,6 +4,7 @@
 // 管理者表示の描画の検査（記録・当日見積・短縮案の承認の動作はそれぞれ progress-record／estimate／shortening-browser.cjs が検査する）。実サーバーの状態は、テスト側が記録API・当日見積APIで進め、管理者表示が投影と一致することを確認する（画面からのPOSTは一度も出ない）。
 // 開催日は「JSTの今日」でシードする（JST 0時の前後90秒は待つ）。遅延段階・短縮案の細かい表示・失敗の注入は page.route で投影を差し替え、Date.now を固定して厳密に確かめる。
 // 確認できること／できないことは docs/ui/EVENT-PROGRESS-CONNECTION.ja.md の「PR⑦：管理者表示UI」に記す。
+const clickRetryProgress = require('./retry-progress-helper.cjs');
 const crypto = require('node:crypto');
 const NAME = '合成管理者進行センチネル';
 const ME = 'synthetic-user';
@@ -421,7 +422,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(posts.length === 0, '失敗の後も書込みはない（読取の失敗では記録を送らない）');
  // 再読み込みで回復
  await fix(); mode = { status: 200, body: fakeM(T(), 0, { rows: farRows, proposal: mkProp(T(), 0, 0, []) }) };
- await page.locator('#retry-progress').click();
+ await clickRetryProgress(page);
  await page.waitForFunction(() => !document.querySelector('#retry-progress'));
  check((await snap()).prop.empty === '現在は短縮が必要な遅れがありません。', '「再読み込み」で取り直すと更新できない旨が消え、最新の表示になる');
  // 最初の取得の失敗：管理者表示は出さない
@@ -436,7 +437,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await firstFail({ status: 429, body: { error: 'x' } }, '429'); forget(/\/progress$/);
  await firstFail({ status: 200, body: { ...good(), proposal: 1 } }, '形式違いの200');
  await firstFail('abort', '通信失敗');
- mode = null; await page.locator('#retry-progress').click(); await page.waitForSelector(ADMIN); await page.locator(ADMIN).click(); await waitAdmin();
+ mode = null; await clickRetryProgress(page); await page.waitForSelector(ADMIN); await page.locator(ADMIN).click(); await waitAdmin();
  check(await page.locator('#retry-progress').count() === 0, '再読み込みで実サーバーの応答に回復する');
  mode = { status: 403, body: { error: 'x' } }; await reopen(E); await page.waitForTimeout(500);
  check(await page.locator(TAB).count() === 0 && await page.locator(PANE).count() === 0, '403 は何も出さない（タブ・パネルなし）');

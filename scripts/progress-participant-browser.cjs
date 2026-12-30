@@ -5,6 +5,7 @@
 // 文言・カウントダウン・健康表示の細かい規則は、page.route で投影を差し替え、Date.now を固定して厳密に確かめる（固定mock time-comparison.js の countdown と同じ文言になること）。
 // 失敗の注入（403／429／500・形式違いの200・通信失敗）も page.route。取得間隔・非表示中の停止は実時間（自然なタイマー）で観測する。
 // 確認できること／できないことは docs/ui/EVENT-PROGRESS-CONNECTION.ja.md の「UI接続（WP20 PR⑥）」に記す。
+const clickRetryProgress = require('./retry-progress-helper.cjs');
 const crypto = require('node:crypto');
 const NAME = '合成当日進行センチネル';
 const ME = 'synthetic-user';
@@ -332,7 +333,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check((await cur()).full === base0.full && await page.locator('#retry-progress').count() === 1, '通信失敗は失敗扱い：最後の表示を保つ');
  // 再読み込みで回復
  fixed += 20000; mode = { status: 200, body: fake(fixed, 0, { delta: 0 }) }; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed);
- await page.locator('#retry-progress').click();
+ await clickRetryProgress(page);
  await page.waitForFunction(() => !document.querySelector('#retry-progress') && document.querySelector('.schedule-health strong')?.textContent === '順調');
  check(true, '「再読み込み」で取り直すと更新できない旨が消える');
  // eventDay:false になったらタブを取り除く
@@ -357,7 +358,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await firstFail({ status: 200, body: { view: 'participant', serverNow: 'x', eventDay: true } }, '形式違いの200');
  await firstFail('abort', '通信失敗');
  // 再読み込みで実サーバーの応答へ回復
- mode = null; await page.locator('#retry-progress').click();
+ mode = null; await clickRetryProgress(page);
  await waitProgress();
  check(await page.locator('#retry-progress').count() === 0, '再読み込みで実サーバーの応答に回復する');
  // 403／404：何も出さずタブごと取り除く
