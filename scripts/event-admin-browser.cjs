@@ -489,7 +489,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 1) フェーズ設定の区画（固定mockの最終DOMの形）。編集用取得の値で描画し、未接続を成功表示しない
  check(urls.some(u => u.endsWith('/api/ui/events/' + PHEVT + '/phases/editor')), '編集modeでフェーズの編集用取得（GET .../phases/editor）を使う');
- check(await page.locator('.manage-panel > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-notification-rules)').first().evaluate(s => s.id === 'phase-settings' && s.querySelector('h2').textContent === 'フェーズ設定'), 'フェーズ設定の区画が編集modeで最初に出る');
+ check(await page.locator('.manage-panel > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-checkin-items):not(#event-notification-rules)').first().evaluate(s => s.id === 'phase-settings' && s.querySelector('h2').textContent === 'フェーズ設定'), 'フェーズ設定の区画が編集modeで最初に出る');
  check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
  check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
  check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
@@ -715,7 +715,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const sec = [...document.querySelectorAll('.event-layout > div > section, .manage-panel > section')].find(s => s.querySelector('h2')?.textContent === 'フェーズ設定');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
   const q = s => sec.querySelector(s), box = el => Math.round(el.getBoundingClientRect().width);
-  return { shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === sec.parentElement.querySelector(':scope > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-notification-rules)'),
+  return { shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === sec.parentElement.querySelector(':scope > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-checkin-items):not(#event-notification-rules)'),
    style: [sec, q('h2'), q('.toolbar'), q('#new-phase'), q('p.tiny'), q('.actions'), q('#evaluate-phases'), q('.table-wrap'), q('table'), q('thead th'), q('tbody tr td:nth-child(2)'), q('.preset-name-edit'), q('tbody .muted.tiny')].map(pick), widths: [sec, q('.table-wrap'), q('#new-phase')].map(box) };
  });
  const phModal = p => p.evaluate(() => {
@@ -814,7 +814,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 区画の形（固定mockの最終DOM）・並び・0人・未接続の明記
  check(urls.some(u => u.endsWith('/api/ui/events/' + ADEVT + '/admins/editor')), '編集modeで担当管理者の編集用取得（GET .../admins/editor）を使う');
- check(await page.locator('.manage-panel > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-notification-rules)').evaluateAll(ss => ss.slice(-2).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定' && await page.locator('.event-layout > div > #audit-section').count() === 0, '区画の並びは イベント設問 → イベント限定管理者設定（監査ログは編集モード内に置かない。T56）');
+ check(await page.locator('.manage-panel > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-checkin-items):not(#event-notification-rules)').evaluateAll(ss => ss.slice(-2).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定' && await page.locator('.event-layout > div > #audit-section').count() === 0, '区画の並びは イベント設問 → イベント限定管理者設定（監査ログは編集モード内に置かない。T56）');
  check(await page.locator('#admin-section').evaluate(s => [...s.children].map(c => c.tagName + '.' + c.className).join('|')) === 'H2.|DIV.admin-search-area|P.muted tiny' && (await adList()).join() === 'イベント限定管理者は未登録です。', '0人は mock と同じ骨格・文言（イベント限定管理者は未登録です。）');
  check(await page.locator('#admin-section h2').count() === 1 && await page.locator('#audit-section h2', { hasText: '監査ログ' }).count() === 1 && (await adStatus()).includes('監査ログは「監査」タブで閲覧できます') && (await adStatus()).includes('変更内容の記録は一部のみ接続') && (await adStatus()).includes('ヘッダー画像は概要の編集画面で選ぶ・削除すると下書きになり') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存'), '監査ログは「監査」タブに置き、案内文は閲覧可能・変更内容の記録は未接続と明記し、担当管理者は保存対象と明記');
  check(await page.locator('#event-admin-email').getAttribute('type') === 'search' && await page.locator('#event-admin-email').getAttribute('placeholder') === '表示名またはメールアドレスで検索' && await page.locator('#add-admin').isDisabled() && await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません'), '検索欄は mock と同じ文言・追加は選ぶまで無効・変更なしなら保存は無効');
