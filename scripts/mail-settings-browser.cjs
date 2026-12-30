@@ -430,6 +430,12 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await waitStatus(admin, 'error', '接続確認・確認メールの上限（1時間に5回）に達しました');
    await admin.page.unroute('**/api/admin/mail-settings/resend');
    check(await stateOf(admin, '#mail-pending') === 'awaiting' && (await lastMail('b')).count === mails + 1, '上限の表示では承認待ちはそのままで、メールは増えない');
+   // 承認待ち（確認メールのリンクを未アクセス）のときだけ出る区画に、変更を取りやめて元に戻すボタンがある（QUI3）
+   check(await admin.page.locator('#mail-pending-panel').isVisible() && await admin.page.locator('#mail-cancel').count() === 1, '承認待ちの区画が出て、取りやめるボタンがある');
+   const flat = async () => (await text(admin, '#mail-summary')).replace(/\s+/g, ''), sumBefore = await flat(), cancels = apiPosts('cancel').length, mailsBefore = (await lastMail('b')).count;
+   await admin.page.click('#mail-cancel');
+   await waitStatus(admin, 'ok', '変更を取りやめました');
+   check(apiPosts('cancel').length === cancels + 1 && await stateOf(admin, '#mail-pending') === 'none' && await admin.page.locator('#mail-pending-panel').isHidden() && await flat() === sumBefore && await stateOf(admin, '#mail-summary') === 'active' && (await lastMail('b')).count === mailsBefore, '取りやめると承認待ちが消えて区画も隠れ、今の設定は変わらず、メールも増えない');
   }
 
   // ---- 12. 形式違いの応答は成功にしない（state・pending・submit） ----

@@ -598,6 +598,18 @@ await using (var h = await Harness.StartAsync())
     var ap3 = await Approve(c, admin, rev3, tok3c, 1);
     Check(ap3.Code == 200 && ap3.Json().GetProperty("epoch").GetInt64() == 2 && ap3.Json().GetProperty("active").GetProperty("id").GetString() == rev3 && (await StateRow(h)).PreviousRevisionId == rev2 && !ap3.Body.Contains("previous"), "最新のリンクで承認：有効＝新・直前＝旧（DB）・Epoch 2。応答に直前は出ない");
     Check((await h.Db(d => d.Audits.AsNoTracking().SingleAsync(a => a.EntityId == rev3 && a.Action == MailSettingsService.ApprovedAction))).Detail == "承認：変更項目=fromDisplayName；理由=合成の承認理由", "監査の変更項目は有効な改訂との差（引き継いだパスワードは変更なし）");
+    // ---- 取りやめ（cancel）：承認待ちの変更を破棄し、今の設定は変えない。保存した本人だけ・冪等 ----
+    var sC = await Submit(c, admin, HostA, 587, UserA, "", fromName: "合成 送信者4");
+    var revC = sC.Str("revisionId")!; var tokC = LastApprove(ok, revC);
+    var foreignCancel = await c2.Post("cancel", new { operationId = Guid.NewGuid().ToString(), revisionId = revC });
+    Check(foreignCancel.Code == 409 && foreignCancel.Str("code") == "not-candidate" && await h.Db(d => d.MailSettingsRevisions.AsNoTracking().Where(r => r.Id == revC).Select(r => r.State).SingleAsync()) == "Draft", "別の管理者は取りやめられない（候補は Draft のまま）");
+    var cOp = Guid.NewGuid().ToString();
+    var cancel1 = await c.Post("cancel", new { operationId = cOp, revisionId = revC });
+    var cancel2 = await c.Post("cancel", new { operationId = cOp, revisionId = revC });
+    Check(cancel1.Code == 200 && cancel2.Code == 200 && cancel1.Json().GetProperty("epoch").GetInt64() == 2 && cancel1.Json().GetProperty("active").GetProperty("id").GetString() == rev3, "取りやめは成功し、有効な設定（epoch・改訂）は変わらない。同じ操作番号の再送も成功");
+    Check(await h.Db(d => d.MailSettingsRevisions.AsNoTracking().Where(r => r.Id == revC).Select(r => r.State).SingleAsync()) == "Superseded" && await h.Db(d => d.EmailTickets.CountAsync(t => t.Id == "msp:" + revC)) == 0 && (await Approve(c, admin, revC, tokC, 2)).Str("code") == "approval", "取りやめた候補は Superseded で、承認リンクは使えない");
+    Check((await c.Get(T.Base + "pending")).Json().GetProperty("pending").ValueKind == JsonValueKind.Null && (await h.Db(d => d.Audits.AsNoTracking().CountAsync(a => a.EntityId == revC && a.Action == MailSettingsService.CancelledAction))) == 1, "取りやめ後は承認待ちなし。監査は1件");
+    Check((await c.Post("cancel", new { operationId = Guid.NewGuid().ToString(), revisionId = revC })).Str("code") == "not-candidate" && (await c.Post("cancel", new { operationId = Guid.NewGuid().ToString(), revisionId = rev3 })).Str("code") == "not-candidate", "取りやめ済み・有効な改訂は取りやめられない");
     // 冪等の承認
     var apOp = Guid.NewGuid().ToString();
     var s3 = await Submit(c, admin, HostA, 587, UserA, "", fromName: "合成 送信者3"); var rev4 = s3.Str("revisionId")!; var tok4 = LastApprove(ok, rev4);

@@ -67,7 +67,7 @@ public sealed class MailSettingsService(
     /// <summary>旧操作の監査 Action（<c>mail-settings.draft</c>／<c>.test-sent</c>／<c>.verified</c>／<c>.rolled-back</c>）は PR-3 で書かなくなった（既存の行は履歴として残る）。
     /// <c>ActivatedAction</c> は初回設定の端末経路（運用者コマンド側）がまだ書くため残す。</summary>
     public const string ActivatedAction = "mail-settings.activated",
-        SubmittedAction = "mail-settings.submitted", ResentAction = "mail-settings.resent", ApprovedAction = "mail-settings.approved";
+        SubmittedAction = "mail-settings.submitted", ResentAction = "mail-settings.resent", ApprovedAction = "mail-settings.approved", CancelledAction = "mail-settings.cancelled";
     /// <summary>初期設定（端末表示の限定セッション）の承認の理由（固定文。Q46）。</summary>
     public const string SetupReason = "初期設定";
     /// <summary>変更承認トークンの用途接頭辞（T61）。旧の検証トークン（<c>msv:</c>・用途 <c>mail-settings-verify:</c>）とは別で、旧リンクは承認に使えない。</summary>
@@ -506,6 +506,36 @@ public sealed class MailSettingsService(
 
     async Task<MailSettingsOutcome<MailSettingsView>> ReplayApproveAsync(AccountPasskeySession s, Prior prior, MailSettingsApproveInput i, CancellationToken ct) =>
         prior.Action != ApprovedAction || prior.EntityId != i.RevisionId ? new(MailSettingsStatus.Conflict, Code: "operationId") : new(MailSettingsStatus.Ok, await ReadAsync(s, ct));
+
+    /// <summary>
+    /// 承認待ちの変更を取りやめる（保存した本人だけ）。最新の候補（Draft）を Superseded にして承認リンクを無効にし、今の有効な設定は変えない。
+    /// 同じ操作番号の再送は成功（冪等）。候補が無い・他人のもの・既に承認済みなら Conflict（not-candidate）。値は監査へ書かない。
+    /// </summary>
+    public async Task<MailSettingsOutcome<MailSettingsView>> CancelAsync(AccountPasskeySession s, MailSettingsTestInput input, CancellationToken ct)
+    {
+        var key = IdempotencyKey(s.UserId, input.OperationId);
+        if (await PriorAsync(key, s.UserId, ct) is { } prior0) return await ReplayCancelAsync(s, prior0, input, ct);
+        var outcome = await WriteAsync<MailSettingsOutcome<MailSettingsView>?>(async () =>
+        {
+            var now = Now;
+            if (!await IsAdminAsync(s, ct)) return (new(MailSettingsStatus.Forbidden), false);
+            if (await PriorAsync(key, s.UserId, ct) is { } prior) return (await ReplayCancelAsync(s, prior, input, ct), false);
+            var state = await db.MailSettingsStates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
+            var r = await db.MailSettingsRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.RevisionId && x.State == "Draft" && x.CreatedBy == s.UserId, ct);
+            if (r is null || r.Id == state?.ActiveRevisionId || r.Id == state?.PreviousRevisionId || !await IsLatestDraftAsync(state, r.Id, ct)) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            var changed = await db.MailSettingsRevisions.Where(x => x.Id == r.Id && x.State == "Draft")
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.State, "Superseded").SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct);
+            if (changed != 1) return (new(MailSettingsStatus.Conflict, Code: "not-candidate"), false);
+            await db.EmailTickets.Where(t => t.Id == ApproveTicketPrefix + r.Id).ExecuteDeleteAsync(ct); // 承認リンクを無効にする
+            db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CancelledAction, EntityId = r.Id, At = now, Detail = "取りやめ：承認待ちの変更を破棄（有効な設定は変更なし）" });
+            await db.SaveChangesAsync(ct);
+            return (null, true);
+        }, ct);
+        return outcome ?? new(MailSettingsStatus.Ok, await ReadAsync(s, ct));
+    }
+
+    async Task<MailSettingsOutcome<MailSettingsView>> ReplayCancelAsync(AccountPasskeySession s, Prior prior, MailSettingsTestInput i, CancellationToken ct) =>
+        prior.Action != CancelledAction || prior.EntityId != i.RevisionId ? new(MailSettingsStatus.Conflict, Code: "operationId") : new(MailSettingsStatus.Ok, await ReadAsync(s, ct));
 
     /// <summary>承認した改訂と有効な改訂の変更項目名だけ（値は書かない）。パスワードは保護済みの値が違うときだけ（引き継ぎは同じバイト列）。</summary>
     static string ChangedFields(MailSettingsRevision? active, MailSettingsRevision r)

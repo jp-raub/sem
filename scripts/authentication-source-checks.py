@@ -2719,7 +2719,7 @@ assert _cat_rules and _cat_audit and _cat_rules.group(1) == _cat_audit.group(1) 
 # T61 PR-3（docs/runtime/MAIL-SETTINGS-REWORK-DESIGN.ja.md PR-3・2.8・12章）：旧操作（draft／test-send／verify／activate／rollback）の撤去。新しい操作だけが残り、旧の API・サービス・用途・調整値は無い。
 _ms_view=(web/'ProductUI/mail-settings-view.js').read_text()
 _ms_actions=lambda name: _re_mail.findall(r'"([a-z-]+)"', _ms_ep.split(name,1)[1].split(';',1)[0])
-assert _ms_actions('static readonly string[] Actions =')==['state','pending','reauth-options','submit','resend','approve'], _ms_actions('static readonly string[] Actions =')  # 受ける操作はこの6つだけ（それ以外は404）
+assert _ms_actions('static readonly string[] Actions =')==['state','pending','reauth-options','submit','resend','approve','cancel'], _ms_actions('static readonly string[] Actions =')  # 受ける操作はこの7つだけ（それ以外は404）
 assert _ms_actions('static readonly string[] SetupActions =')==['state','pending','submit','resend','approve']  # 初期設定の限定セッションに許す操作（再認証の発行なし）
 for _w in ('"draft"','"test-send"','"verify"','"activate"','"rollback"','ParseDraft','ParseVerify','ParseActivate','ParseRollback','ParseTest','SaveDraftAsync','TestSendAsync','VerifyAsync(','ActivateAsync','RollbackAsync(session','MailSettingsPurpose.Draft','MailSettingsPurpose.Activate','MailSettingsPurpose.Rollback'):
     assert _w not in _ms_ep, _w  # エンドポイントに旧操作の名前・入力解析・呼び出しが無い
@@ -2727,7 +2727,7 @@ for _w in ('SaveDraftAsync','TestSendAsync','VerifyAsync(AccountPasskeySession',
            'VerifyPurpose','VerifyHash(','VerificationLifetime','ActivationWindow','DraftAction','TestSentAction','VerifiedAction','RolledBackAction','MailSettingsPurpose.Draft','MailSettingsPurpose.Activate','MailSettingsPurpose.Rollback','verification-expired','VerifyBody('):
     assert _w not in _ms_svc and _w not in _ms_opt, _w  # サービス・調整値に旧操作の部品が無い
 assert 'enum MailSettingsPurpose { Submit, Approve }' in _ms_svc and '"submit" => MailSettingsPurpose.Submit' in _ms_ep and '"approve" => MailSettingsPurpose.Approve' in _ms_ep and '"draft" =>' not in _ms_ep  # 再認証の用途は submit・approve だけ（旧の用途の challenge は発行しない＝理由なしの入れ替えに使えない）
-assert _re_mail.findall(r'public (?:async )?Task<[^\n]*?> (\w+)\(', _ms_svc)==['AuthorizeAsync','ReadAsync','ReauthOptionsAsync','SubmitAsync','ResendAsync','ApproveAsync','ReadPendingAsync']  # 公開の操作は新しい流れ（保存・再送・承認・pending）と状態・再認証の発行だけ
+assert _re_mail.findall(r'public (?:async )?Task<[^\n]*?> (\w+)\(', _ms_svc)==['AuthorizeAsync','ReadAsync','ReauthOptionsAsync','SubmitAsync','ResendAsync','ApproveAsync','CancelAsync','ReadPendingAsync']  # 公開の操作は新しい流れ（保存・再送・承認・pending）と状態・再認証の発行だけ
 # 旧の検証トークン（msv:）：発行も消費もしない。既存の行が残っていても承認は msp: だけを見るので無視され、新しい保存（submit）で掃除する。
 assert _ms_svc.count('LegacyVerifyTicketPrefix')==2 and 'LegacyVerifyTicketPrefix = "msv:"' in _ms_svc and 'new EmailTicket { Id = LegacyVerifyTicketPrefix' not in _ms_svc and 't.Id.StartsWith(LegacyVerifyTicketPrefix) || t.Id.StartsWith(ApproveTicketPrefix)' in _ms_svc
 assert 't.Id == ApproveTicketPrefix + input.RevisionId' in _approve and 'LegacyVerifyTicketPrefix' not in _approve and 'Hash(ApprovePurpose' in _ms_svc  # 承認は msp: の行・用途 mail-settings-approve: のハッシュだけ
@@ -2750,7 +2750,7 @@ assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' 
 assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','pending','reauth-options','submit','resend','approve'))
 # 新しい流れ（T61 PR-2）：旧操作（draft／test-send／verify／activate／rollback）は画面から呼ばない。呼ぶのは call('…') と send(…, '…') の引数だけで、コメントの語は対象外
 _ms_calls=set(_re_mail.findall(r"(?:call|send)\((?:'[a-z-]+', )?'([a-z-]+)'", _ms_view))
-assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve'}, _ms_calls
+assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve','cancel'}, _ms_calls
 assert not any(w in _ms_view for w in ("'test-send'","'verify', 'verify'","'activate'","'rollback'","reauthenticate('activate'","reauthenticate('rollback'","reauthenticate('draft'","send('draft'"))
 _ms_plain=_ms_view.replace('localStorage／sessionStorage','')
 assert 'localStorage' not in _ms_plain and 'sessionStorage' not in _ms_plain and 'console.' not in _ms_plain and 'innerHTML' not in _ms_view  # 秘密値を保存領域・console・innerHTMLへ出さない（動的な文字列は textContent だけ）
