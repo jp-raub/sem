@@ -79,6 +79,16 @@ static class GlobalAuditChecks
         var past = await a.Get(Path + "?before=4100000300.999999");
         Check(past.Code == 200 && past.Json().GetProperty("rows").EnumerateArray().All(r => DateTimeOffset.Parse(r.GetProperty("at").GetString()!).ToUnixTimeSeconds() <= 4_100_000_300), "before より古い行だけを返す");
 
+        // ---- 名前の付いていない操作が無い：Audits へ書く Action の定数は、すべて表示名（EventAuditReader の表）かシステムの設定項目（OperationHistoryCatalog）に載せる ----
+        {
+            var assemblies = new[] { typeof(EventAuditReader).Assembly, typeof(Sem.Authentication.JoinService).Assembly, typeof(Sem.Hosting.AccountErasure).Assembly }.Distinct();
+            var actions = assemblies.SelectMany(asm => asm.GetTypes()).SelectMany(t => t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && System.Text.RegularExpressions.Regex.IsMatch(f.Name, "Action$|^Audit[A-Za-z]*$") && f.GetRawConstantValue() is string v && System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Z][A-Za-z]+$"))
+                .Select(f => (Name: f.DeclaringType!.Name + "." + f.Name, Value: (string)f.GetRawConstantValue()!)).DistinctBy(x => x.Value).ToArray();
+            var unnamed = actions.Where(x => EventAuditReader.ActionLabel(x.Value) == EventAuditReader.OtherAction && OperationHistoryCatalog.SystemOperation(x.Value) is null).Select(x => x.Value + "（" + x.Name + "）").Order().ToArray();
+            Check(unnamed.Length == 0, "Audits へ書く操作の名前は、すべて表示名か設定項目に載っている。載っていない操作：" + string.Join(", ", unnamed));
+        }
+
         // ---- 列の絞り込みと件数 -------------------------------------------------------------------------------------------------------------
         static JsonElement[] Rows(Resp r) => r.Json().GetProperty("rows").EnumerateArray().ToArray();
         var bad = new[] { "?limit=7", "?limit=abc", "?limit=50&limit=20", "?scope=その他", "?actor=", "?actor=" + new string('あ', 51), "?result=Approved", "?applicant=x", "?item=%00" };
