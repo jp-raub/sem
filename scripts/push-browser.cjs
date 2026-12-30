@@ -248,6 +248,24 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  m = sim.log.length; await login(); await page.waitForTimeout(500); s = since(m);
  check(count(s, 'POST /api/ui/push/current/release') === 0 && SECRET.every(n => count(s, n) === 0) && count(s, 'POST /api/ui/push/current') === 0 && sim.sub === null && rows().length === 0, '購読が無ければreleaseは送らず、再ログインで自動的に再購読しない（毎回、明示操作で有効化する）');
  lap('ログアウト');
+ 
+ // ================= 11b. ログアウト後に遅れて401が届いても、出ているログイン画面を作り直さない（入力中のメールが消える） =================
+ {
+  let release; const gate = new Promise(r => { release = r; }); let held = 0;
+  const hold = async route => { held++; await gate; await route.continue().catch(() => {}); };
+  await page.route('**/api/ui/account/recovery', hold);
+  await enterScreen();
+  for (let i = 0; i < 50 && held === 0; i++) await page.waitForTimeout(100);
+  check(held > 0, '（前提）マイアカウントはアカウント復旧の状態を読みに行く（応答を保留した）');
+  await logout();
+  await page.locator('input[name=email]').fill('synthetic@example.invalid');
+  const form = await page.locator('#login-form').elementHandle();
+  release(); await page.waitForTimeout(1500);
+  check(await page.evaluate(f => f.isConnected && document.querySelector('#login-form') === f, form) && await page.locator('input[name=email]').inputValue() === 'synthetic@example.invalid', 'ログアウト後に遅れて401が届いても、ログイン画面は作り直されず入力中のメールが残る');
+  await page.unroute('**/api/ui/account/recovery', hold);
+  await login();
+  lap('遅れた401');
+ }
 
  // ================= 12. unsubscribeが固まる：2秒で打ち切ってログアウトを続行 =================
  await enterScreen(); await page.click('#enable-push'); await waitBinding('登録済み');

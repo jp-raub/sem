@@ -488,6 +488,7 @@
  async function load(slot,{dateText,unauthorized}={}){
   slot.replaceChildren(el('p',{role:'status',text:'アカウント復旧の状態を確認しています。'}));
   const r=await get('/api/ui/account/recovery');
+  if(!slot.isConnected)return; // 画面が入れ替わったあとに届いた応答は捨てる（別画面を巻き込まない）
   if(r.status===401){unauthorized?.();return;}
   const v=r.json;
   if(r.status!==200||!v||typeof v.state!=='string'){slot.replaceChildren(el('p',{role:'alert',text:'アカウント復旧の状態を表示できません。'}),el('button',{type:'button',id:'retry-recovery',text:'再読み込み'}));slot.querySelector('#retry-recovery').onclick=()=>load(slot,{dateText,unauthorized});return;}
