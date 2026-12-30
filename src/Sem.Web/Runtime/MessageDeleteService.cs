@@ -50,7 +50,8 @@ public sealed class MessageDeleteService(ApplicationDbContext db)
     {
         if (!await SessionValidAsync(s, ct)) throw new Abort(new(MessageDeleteStatus.Unauthorized));
         if (!await db.Messages.AsNoTracking().AnyAsync(m => m.Id == id && m.UserId == s.UserId, ct)) throw new Abort(new(MessageDeleteStatus.NotFound));
-        if (await db.Set<AdminNotificationDelivery>().AsNoTracking().AnyAsync(d => d.MessageId == id && d.UserId == s.UserId && (d.Status == "Pending" || d.Status == "Sending"), ct))
+        if (await db.Set<AdminNotificationDelivery>().AsNoTracking().AnyAsync(d => d.MessageId == id && d.UserId == s.UserId && (d.Status == "Pending" || d.Status == "Sending"), ct) ||
+            await db.Set<NoticeDelivery>().AsNoTracking().AnyAsync(d => d.MessageId == id && d.UserId == s.UserId && (d.Status == "Pending" || d.Status == "Sending"), ct))
             throw new Abort(new(MessageDeleteStatus.Busy));
         if (await db.Messages.Where(m => m.Id == id && m.UserId == s.UserId).ExecuteDeleteAsync(ct) != 1) throw new Abort(new(MessageDeleteStatus.Failed));
         var unread = await db.Messages.AsNoTracking().CountAsync(m => m.UserId == s.UserId && m.ReadAt == null, ct);

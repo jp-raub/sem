@@ -45,6 +45,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ApprovalRecord> ApprovalRecords => Set<ApprovalRecord>();
     public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
     public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
+    public DbSet<NoticeDelivery> NoticeDeliveries => Set<NoticeDelivery>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -994,6 +995,28 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Attempts", "\"Attempts\">=0");
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Times", "\"Due\">=0 AND \"Expires\">0");
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+        });
+
+        b.Entity<NoticeDelivery>().HasKey(x => new { x.MessageId, x.Channel });
+        b.Entity<NoticeDelivery>().Property(x => x.MessageId).HasMaxLength(64);
+        b.Entity<NoticeDelivery>().Property(x => x.Channel).HasMaxLength(8);
+        b.Entity<NoticeDelivery>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<NoticeDelivery>().Property(x => x.Kind).HasMaxLength(48);
+        b.Entity<NoticeDelivery>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<NoticeDelivery>().Property(x => x.Claim).HasMaxLength(32);
+        b.Entity<NoticeDelivery>().Property(x => x.Error).HasMaxLength(32);
+        b.Entity<NoticeDelivery>().Property(x => x.ExcludeSessionHash).HasMaxLength(64);
+        b.Entity<NoticeDelivery>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<NoticeDelivery>().HasIndex(x => new { x.Status, x.Due });
+        b.Entity<NoticeDelivery>().ToTable("NoticeDeliveries", t =>
+        {
+            t.HasCheckConstraint("CK_NoticeDelivery_Channel", "\"Channel\" IN ('Mail','Push')");
+            t.HasCheckConstraint("CK_NoticeDelivery_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+            t.HasCheckConstraint("CK_NoticeDelivery_Attempts", "\"Attempts\">=0");
+            t.HasCheckConstraint("CK_NoticeDelivery_Times", "\"Due\">=0 AND \"Expires\">0");
+            t.HasCheckConstraint("CK_NoticeDelivery_Kind", "length(\"Kind\") BETWEEN 1 AND 48");
+            t.HasCheckConstraint("CK_NoticeDelivery_Exclude", "\"ExcludeSessionHash\" IS NULL OR length(\"ExcludeSessionHash\") BETWEEN 1 AND 64");
+            t.HasCheckConstraint("CK_NoticeDelivery_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
         });
 
         // 本人による登録の取り消しの申請。イベント・利用者の行は残す（Restrict）。確認待ちは本人×イベント×対象で1件まで。

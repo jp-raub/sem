@@ -29,7 +29,7 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
         !await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct);
 
     // 従来の3種類は、行がなければ従来の既定値（NotificationDefaults.Value。曲開始のプッシュはオフ）を使う。実際の配信・イベント作成時のコピーと画面の表示をそろえるため。
-    static NotificationKindSavedSetting? Legacy(string kind, UserEventNotificationDefault? d) => kind switch
+    internal static NotificationKindSavedSetting? Legacy(string kind, UserEventNotificationDefault? d) => kind switch
     {
         "opening" => new(false, d?.PushOpening ?? NotificationDefaults.Value.PushOpening, null),
         "preparation" => new(false, d?.PushPreparation ?? NotificationDefaults.Value.PushPreparation, null),
