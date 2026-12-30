@@ -343,7 +343,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await openTab(E_PART, NAME + 'P');
  pj = await projection(E_PART);
  s = await snap();
- check(pj.view === 'participant' && !('rows' in pj) && !('proposal' in pj) && s.participant && s.persp.length === 1 && await page.locator(ADMIN).count() === 0 && !/時刻を記録|当日タイムテーブル|参加者表示|管理者表示/.test(s.text) && await page.locator(PANE + ' .live-record-bar,' + PANE + ' .progress-perspective,' + PANE + ' .live-buffer-proposal,' + PANE + ' table').count() === 0, '一般の参加者には管理者表示を出さない（投影に管理者のキーもない）');
+ check(pj.view === 'participant' && !('rows' in pj) && !('proposal' in pj) && s.participant && s.persp.length === 1 && await page.locator(ADMIN).count() === 0 && !/時刻を記録|当日タイムテーブル|参加者表示|管理者表示/.test(s.text) && await page.locator(PANE + ' .live-record-bar,' + PANE + ' .progress-perspective,' + PANE + ' .live-buffer-proposal,' + PANE + ' table:not(#progress-day-timetable table)').count() === 0 /* 参加者にも当日のタイムテーブル（予定の表）は出す */, '一般の参加者には管理者表示を出さない（投影に管理者のキーもない）');
  check((await tabs()).join(',') === 'ops:progress:true,event:main:false,event:roster:false,event:checkin:false', '参加者のタブは「概要」「参加者」「当日進行」');
  await openTab(E_MGR, NAME + 'M');
  pj = await projection(E_MGR);
