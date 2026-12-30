@@ -4323,6 +4323,82 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("Messages");
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.NoticeDelivery", b =>
+                {
+                    b.Property<string>("MessageId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Channel")
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Claim")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Due")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExcludeSessionHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Expires")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LeaseUntil")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("SentAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("MessageId", "Channel");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("Status", "Due");
+
+                    b.ToTable("NoticeDeliveries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoticeDelivery_Attempts", "\"Attempts\">=0");
+
+                            t.HasCheckConstraint("CK_NoticeDelivery_Channel", "\"Channel\" IN ('Mail','Push')");
+
+                            t.HasCheckConstraint("CK_NoticeDelivery_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_NoticeDelivery_Exclude", "\"ExcludeSessionHash\" IS NULL OR length(\"ExcludeSessionHash\") BETWEEN 1 AND 64");
+
+                            t.HasCheckConstraint("CK_NoticeDelivery_Kind", "length(\"Kind\") BETWEEN 1 AND 48");
+
+                            t.HasCheckConstraint("CK_NoticeDelivery_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+
+                            t.HasCheckConstraint("CK_NoticeDelivery_Times", "\"Due\">=0 AND \"Expires\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.Participation", b =>
                 {
                     b.Property<string>("Id")
@@ -6074,6 +6150,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithOne()
                         .HasForeignKey("Sem.Web.Runtime.EmailChangeRateState", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.NoticeDelivery", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -956,6 +956,18 @@
       "authSafe": true,
       "sha256": "799f7c5d00882e74b358470245089fdfc8d3defffd38dfcfd2de075113a3b56a",
       "note": "表 EventChangeNotices（日時・会場の変更通知の送信待ち。イベントごとに最大1行）の追加だけ。FK SessionEvents は Restrict。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261230180916_AddNoticeDeliveries",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "aa634b7e8037b0e29c71c98c78059e611df08eaeaeaad8cab70efb608e76d1d1",
+      "note": "表 NoticeDeliveries（受信箱の通知のメール・Push配信キュー。AdminNotificationDeliveries の一般版）の追加だけ。FK AspNetUsers は Restrict。既存の表・列・データは変えない。区分は前例どおり manual"
     }
   ]
 }

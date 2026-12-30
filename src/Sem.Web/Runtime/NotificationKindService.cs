@@ -28,7 +28,7 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
         await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp, ct) &&
         !await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct);
 
-    static NotificationKindSavedSetting? Legacy(string kind, UserEventNotificationDefault? d) => d is null ? null : kind switch
+    internal static NotificationKindSavedSetting? Legacy(string kind, UserEventNotificationDefault? d) => d is null ? null : kind switch
     {
         "opening" => new(false, d.PushOpening, null),
         "preparation" => new(false, d.PushPreparation, null),

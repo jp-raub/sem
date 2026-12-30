@@ -331,7 +331,7 @@
         "ApprovalRecord"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "73f40ffae343c3a3c0c812e07c3c61c5b301906a3d95e0b3b6ba0e97a64c1686"
+      "outputSha256": "a8fbf1888bd7cfd6c9f016033bad48979a75f07a9405ae7e1338c8258dca0068"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "f99011a9b4ed458943dae60067c3fe14da46667145174aa9a0f09068139bc798"
+      "sha256": "1f1ff60fc6fdf8738596422c32830a6068e585221efb19919136057b08ca4122"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "898c57046d2c10cc5158cc04ba4443c0c716230866cc44f3dc4082ee2e913672"
+      "sha256": "1d6b4b0d2475e67df3d7869a2b538b14c0fbe19d0926dc21b7c326647a5e7fb3"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1151,6 +1151,16 @@
       "path": "Data/Migrations/20261230121422_AddEventChangeNotices.Designer.cs",
       "source": "Data/Migrations/20261230121422_AddEventChangeNotices.Designer.cs",
       "sha256": "76cbf63c3d96a337cb89bbfb9d08c853269a6563e6527c3601d13c455e345811"
+    },
+    {
+      "path": "Data/Migrations/20261230180916_AddNoticeDeliveries.cs",
+      "source": "Data/Migrations/20261230180916_AddNoticeDeliveries.cs",
+      "sha256": "aa634b7e8037b0e29c71c98c78059e611df08eaeaeaad8cab70efb608e76d1d1"
+    },
+    {
+      "path": "Data/Migrations/20261230180916_AddNoticeDeliveries.Designer.cs",
+      "source": "Data/Migrations/20261230180916_AddNoticeDeliveries.Designer.cs",
+      "sha256": "2c5c1dd1f0d6843f1797af12c2b06be51415de6b00273c1b71cc54cfe65dcbc8"
     }
   ],
   "migrationIds": [
@@ -1230,7 +1240,8 @@
     "20261230064500_AddDailyDigestMinute",
     "20261230064827_AddEventSlotLocks",
     "20261230075000_AddTableDensity",
-    "20261230121422_AddEventChangeNotices"
+    "20261230121422_AddEventChangeNotices",
+    "20261230180916_AddNoticeDeliveries"
   ],
   "postBaselineChanges": [
     {
@@ -1665,6 +1676,18 @@
       ],
       "changedModelFiles": [
         "Models/Core/ParticipationModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230180916_AddNoticeDeliveries",
+      "reason": "受信箱の通知のメール・Push配信キュー（日時・会場の変更通知のPush、後続で申し込み・解除のPush・メール）を、管理者向け通知の配信表を種類を限定せず一般化した新しい表で持つため。新しい表 NoticeDeliveries だけを足し、既存の表・列・データは変えない（最初は空）。",
+      "added": [
+        "表 NoticeDeliveries（MessageId・Channel〔Mail／Push〕が主キー、UserId〔AspNetUsers へのFK・Restrict〕、Kind、Due、Expires、Status〔CHECK〕、Attempts、Claim、LeaseUntil、SentAt、Error、ExcludeSessionHash〔NULL可。操作した端末のセッションの指紋〕。索引 Status+Due・UserId）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

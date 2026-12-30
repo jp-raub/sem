@@ -92,7 +92,11 @@ public static class EventChangeNotices
             var recipients = await db.Users.AsNoTracking().Where(u => u.Enabled && users.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct);
             var (title, body) = Compose(e.Title, row, e);
             for (var i = 0; i < recipients.Count; i += InboxNotifications.RecipientMax)
-                await InboxNotifications.AddAsync(db, Kind, eventId + ":" + row.LastChangedAt, recipients.Skip(i).Take(InboxNotifications.RecipientMax), title, body, now, ct);
+            {
+                var chunk = recipients.Skip(i).Take(InboxNotifications.RecipientMax).ToList();
+                await InboxNotifications.AddAsync(db, Kind, eventId + ":" + row.LastChangedAt, chunk, title, body, now, ct);
+                await NoticeDeliveryPlanner.AdmitAsync(db, "event-change", Kind, eventId + ":" + row.LastChangedAt, chunk, now, null, ct); // Push（本人の種類ごとの設定がオンの人・端末のある人だけ）
+            }
         }
         await db.EventChangeNotices.Where(n => n.EventId == eventId && n.LastChangedAt == row.LastChangedAt).ExecuteDeleteAsync(ct);
         return true;

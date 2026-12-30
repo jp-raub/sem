@@ -15,6 +15,7 @@ static class ChangeNoticeChecks
         await TimingAndRecipientsAsync();
         await RevertedAsync();
         await ConsecutiveAsync();
+        await PushAsync();
     }
 
     static async Task Change(Env e, string date, string location, string? opens = null) =>
@@ -98,5 +99,62 @@ static class ChangeNoticeChecks
         e.Clock.Advance(TimeSpan.FromMinutes(5)); await worker.RunOnceAsync(CancellationToken.None);
         var m = await Messages(e);
         Check(m.Count == 2 && m.All(x => x.Body.Contains("開催日時：2026年10月25日（日）09:00 → 2026年10月27日（火）09:00") && x.Body.Contains("会場：合成会場 → 別会場")), "宛先ごとに1通へまとめ、変更前は最初の値");
+    }
+
+    // Push（NoticeDeliveries）：端末があり、種類ごとの設定がオフでない人にだけ配信行を作り、送信直前にも再確認する。操作した端末（ExcludeSessionHash）へは送らない。
+    static async Task PushAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var (p, s, w, n) = await SeedPeople(e);
+        var (devP, _) = await e.AddDevice(p, "np"); // 参加者：端末あり
+        var off = await e.SeedUser("coff"); await e.AddDevice(off, "noff");
+        await e.Db(async d =>
+        {
+            d.Participations.Add(new Participation { EventId = Env.EventId, UserId = off.Id }); // 設定でPushをオフにした参加者
+            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = off.Id, Kind = "event-change", MailEnabled = false, PushEnabled = false, LeadMinutes = null, Version = 1, ChangedAt = 1 });
+            await d.SaveChangesAsync();
+        });
+        var worker = e.NewWorker();
+        await Change(e, "2026-10-26T00:00:00Z", "新会場");
+        e.Clock.Advance(TimeSpan.FromSeconds(600)); await worker.RunOnceAsync(CancellationToken.None);
+        var rows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().ToListAsync());
+        Check(rows.Count == 1 && rows[0].UserId == p.Id && rows[0].Channel == "Push" && rows[0].Kind == "event-change", "Pushの配信行は、端末があり設定がオフでない参加者の1人だけ（観覧者は端末なし、もう1人は設定でオフ）");
+        Check(rows[0].Status == "Sent" && e.Sender.Count == 1 && rows[0].Expires == rows[0].Due + NoticeDeliveryPlanner.PushWindowSeconds, "同じ周期で送られ、期限は10分");
+        await worker.RunOnceAsync(CancellationToken.None);
+        Check(e.Sender.Count == 1, "再実行しても二重に送らない");
+
+        // 送信直前の再確認：設定をオフにしたら送らない／操作した端末は除く。
+        var q = await e.SeedUser("cq"); var (dq, _) = await e.AddDevice(q, "nq1"); await e.AddDevice(q, "nq2");
+        await e.Db(async d =>
+        {
+            d.Messages.Add(new Message { Id = "ntf:ex1", UserId = q.Id, Title = "t", Body = "b", Created = e.Clock.Unix });
+            d.Messages.Add(new Message { Id = "ntf:ex2", UserId = q.Id, Title = "t", Body = "b", Created = e.Clock.Unix });
+            await d.SaveChangesAsync();
+            d.NoticeDeliveries.Add(new NoticeDelivery { MessageId = "ntf:ex1", Channel = "Push", UserId = q.Id, Kind = "event-change", Due = e.Clock.Unix, Expires = e.Clock.Unix + 600, ExcludeSessionHash = "s-nq1" });
+            await d.SaveChangesAsync();
+        });
+        var before = e.Sender.Count;
+        await worker.RunOnceAsync(CancellationToken.None);
+        var ex = e.Sender.Calls.Skip(before).Select(c => c.Endpoint).ToList();
+        Check(ex.Count == 1 && ex[0].EndsWith("synthetic-nq2"), "操作した端末（ExcludeSessionHash）には送らず、ほかの端末だけへ送る");
+        await e.Db(async d =>
+        {
+            d.NoticeDeliveries.Add(new NoticeDelivery { MessageId = "ntf:ex2", Channel = "Push", UserId = q.Id, Kind = "event-change", Due = e.Clock.Unix, Expires = e.Clock.Unix + 600 });
+            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = q.Id, Kind = "event-change", MailEnabled = false, PushEnabled = false, Version = 1, ChangedAt = 1 });
+            await d.SaveChangesAsync();
+        });
+        before = e.Sender.Count; await worker.RunOnceAsync(CancellationToken.None);
+        var last = await e.Db(d => d.NoticeDeliveries.AsNoTracking().SingleAsync(x => x.MessageId == "ntf:ex2"));
+        Check(e.Sender.Count == before && last.Status == "Cancelled" && last.Error == "OptedOut", "受付後に設定をオフにしたら送らない（OptedOut）");
+        // 送られる端末が操作した端末だけなら NoDevice。
+        var r = await e.SeedUser("cr"); await e.AddDevice(r, "nr");
+        await e.Db(async d =>
+        {
+            d.Messages.Add(new Message { Id = "ntf:ex3", UserId = r.Id, Title = "t", Body = "b", Created = e.Clock.Unix }); await d.SaveChangesAsync();
+            d.NoticeDeliveries.Add(new NoticeDelivery { MessageId = "ntf:ex3", Channel = "Push", UserId = r.Id, Kind = "event-change", Due = e.Clock.Unix, Expires = e.Clock.Unix + 600, ExcludeSessionHash = "s-nr" }); await d.SaveChangesAsync();
+        });
+        before = e.Sender.Count; await worker.RunOnceAsync(CancellationToken.None);
+        var nd = await e.Db(d => d.NoticeDeliveries.AsNoTracking().SingleAsync(x => x.MessageId == "ntf:ex3"));
+        Check(e.Sender.Count == before && nd.Status == "Cancelled" && nd.Error == "NoDevice", "操作した端末しかなければ送らない（NoDevice）");
     }
 }

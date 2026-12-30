@@ -155,6 +155,29 @@ public sealed class AdminNotificationDelivery
 }
 
 /// <summary>
+/// 受信箱の通知（<c>Messages</c>）のメール・Push配信キュー（管理者向けの <see cref="AdminNotificationDelivery"/> を、種類を限定せず一般化したもの）。
+/// 受信箱の通知Id（<c>MessageId</c>）と経路（Mail／Push）で1行。通知を作る業務のトランザクションの中で、本人の選択が有効な経路だけを積む。件名・本文・宛先アドレス・端末（endpoint・鍵）は保存しない（送信直前に組み立てる）。
+/// <c>ExcludeSessionHash</c>：その操作をした端末（ログインセッション）の指紋。Push はこのセッションに結びつく端末へは送らない（操作した端末への二重の通知を避ける）。無ければ全端末が対象。
+/// <c>Status</c>：Pending／Sending／Sent／Cancelled／Failed。<c>Error</c> は固定語だけ。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class NoticeDelivery
+{
+    public string MessageId { get; set; } = "";
+    public string Channel { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public long Due { get; set; }
+    public long Expires { get; set; }
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public string? Claim { get; set; }
+    public long? LeaseUntil { get; set; }
+    public long? SentAt { get; set; }
+    public string? Error { get; set; }
+    public string? ExcludeSessionHash { get; set; }
+}
+
+/// <summary>
 /// 本人による登録の取り消しの申請（演奏枠1つ、または観覧のみの申込み）。本人が理由を書いて申請し、そのイベントの担当管理者（または全体管理者）が承認したときに初めて取り消される。
 /// <c>Target</c> は枠のId、観覧は <c>spectator</c>（本人×イベント×対象で、確認待ちは1件まで〔部分一意索引〕）。<c>Reason</c> は申請理由（3〜500字）で、判断・取り下げをすると空文字へ消去する。
 /// <c>Status</c>：Pending／Approved／Rejected／Cancelled（本人の取り下げ）。時刻はUTCのUnix秒。

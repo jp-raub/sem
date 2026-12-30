@@ -396,6 +396,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## 日時・会場の変更通知の送信待ち（migration `AddEventChangeNotices`）
 
+### 受信箱の通知の配信キュー（migration `AddNoticeDeliveries`）
+
+- 新しい表 `NoticeDeliveries` を足すだけ（既存の表・列・データは変えない。最初は空）。受信箱の通知（`Messages`）のId×経路（Mail／Push）で1行。管理者向けの `AdminNotificationDeliveries` を、種類を限定せず一般化したもの。
+- 件名・本文・宛先アドレス・端末（endpoint・鍵）は持たない（送信直前に組み立てる）。`ExcludeSessionHash` は、その操作をしたログインセッションの指紋で、Pushはこのセッションに結びつく端末へ送らない。
+- 利用者へのFKは Restrict（アカウント削除は `AccountErasure` が行を消す）。復元後は未送信を取り消す（`BackupRestorer`）。完了した行は保持日数で削除する。
+
 有効migrationは**77件**（直前は `AddTableDensity`）。**表 `EventChangeNotices` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。決定はQNT27（変更を参加者へ通知）・QNT29（宛先は確定した参加者と観覧者だけ）・QNT30（最後の変更から10分たったら1通）・QNT31（本文に変更前後の日時・会場）。
 
 - 1行＝1イベントの送信待ち。主キー `EventId`（`SessionEvents` へのFK・Restrict）、`BaseScheduledDate`・`BaseOpensAt`（NULL可）・`BaseLocation`（最初の変更の直前の値）、`LastChangedAt`（最後に変えたUnix秒。CHECK 1以上）。
