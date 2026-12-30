@@ -378,8 +378,8 @@ Check(ev2.SequenceEqual(Sorted(ivy)), "送付先：全登録ユーザーから�
 Check(Parsed("{}") is null && Parsed("{\"role\":\"all\"}") is null, "送付先：何も絞らない指定は条件なし（従来と同じ正規形）");
 foreach (var bad in new[] { "[]", "{\"x\":1}", "{\"role\":\"x\"}", "{\"scope\":\"all\",\"role\":\"performer\"}", "{\"role\":\"spectator\",\"partIds\":[\"p\"]}", "{\"userIds\":[\"a\",\"a\"]}", "{\"userIds\":[1]}", "{\"from\":{\"operationId\":\"o\"}}", "{\"from\":{\"operationId\":\"o\",\"state\":\"x\"}}", "{\"partIds\":\"p\"}" })
 {
-    var failed = false; try { Parsed(bad); } catch (ManualNotificationInputException) { failed = true; }
-    Check(failed, "送付先：不正な指定は拒否 " + bad);
+    var badRejected = false; try { Parsed(bad); } catch (ManualNotificationInputException) { badRejected = true; }
+    Check(badRejected, "送付先：不正な指定は拒否 " + bad);
 }
 Check(Parsed("{\"userIds\":[\"b\",\"a\"]}")!.Canonical() == Parsed("{\"userIds\":[\"a\",\"b\"]}")!.Canonical(), "送付先：正規形はIDの並びに依らない（冪等照合）");
 Check(Parsed("{\"partIds\":[\"p\"]}")!.Role == "performer", "送付先：パートを指定すると演奏者だけになる");
