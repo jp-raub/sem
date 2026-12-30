@@ -353,3 +353,19 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 検査：`tests/Sem.Storage.Checks` が直前migration（`AddOperationHistory`）の隔離合成DBを更新し、増えるのが列 `LeadMinutes` だけで、既存の全表の行が一致し、既存行は NULL のままであることを確かめる。サービス・API・スケジューラーの検査は `Sem.EventAdmin.Checks`・`Sem.Notification.Checks`。
 - 生成：`dotnet ef` ツールが使えない環境のため、`Microsoft.EntityFrameworkCore.Design` 10.0.16 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（Identity スキーマ Version3 をアプリのサービスとして渡し、snapshotの差分が列の追加1か所だけであることを確認）。
 - **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。
+
+## 管理者向け通知の受け取り方法の統合（migration `MergeAdminNotificationKinds`。通知の決定QNT24・25）
+
+有効migrationは**71件**。この変更は**データだけ**（表・列・索引・CHECK・FKは変更しない）。`model-provenance.json` の `postBaselineChanges` に記録した（`changedModelFiles` は空）。
+
+| 変更 | 内容 |
+| --- | --- |
+| `AdminNotificationPreferences` の行 | 旧3種類（`InvitationRequested`・`account-deletion-request`・`account-recovery-request`）の行を、新しい1種類 `approval-required`（「承認が必要な項目がある」）の1行へ引き継ぎ、旧行を消す |
+
+- **引き継ぎの規則**：旧3種類のどれか1つでもオンの経路は、新しい1行でもオン。行のない種類は既定（Push＝オン・メール＝オフ）として数える（行が3種類そろっていなければ Push はオン）。受け取り方法の行を持たない管理者には行を作らない（既定のまま）。版は1、`ChangedAt` は旧行の最大値。
+- **通知そのものは変えない**：受信箱の通知と配信の行（`AdminNotificationDeliveries.Kind`）は発生元の種類のまま（申請1件につき1通）。受け取り方法の行だけが `approval-required` で保存される（`AdminNotificationKinds.PreferenceKind`）。登録の取り消しの申請（`self-release`）も同じ設定を使う。
+- **メール・Pushの文面**：種類名と承認待ちボックスの案内だけの固定文（`AdminNotificationKinds.NoticeTitle`／`NoticeBody`）。申請者名・イベント名・理由は載せない（受信箱の通知は申請ごとの文面のまま）。
+- **実際に使う受け取り方法**（`AdminNotificationPlanner.Resolve`）：どちらも選んでいなければ既定の Push にし、端末がない間はメールを必須にする。保存した選択は変えない（端末を登録すれば元の選択に戻る）。設定の保存はどちらも選ばない組み合わせを拒否する（400）。
+- **Down**：1行を旧3種類へ分け直す元の情報がないため何もしない（新しい行はそのまま残り、旧3種類は既定に戻る）。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddEventNotificationLeadMinutes`）の隔離合成DBに旧3種類の行を入れて更新し、引き継ぎの結果・旧行の削除・他の全表の行が一致することを確かめる。通知の送信は `tests/Sem.Notification.Checks`。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。

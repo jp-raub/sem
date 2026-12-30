@@ -1079,6 +1079,16 @@
       "path": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.Designer.cs",
       "source": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.Designer.cs",
       "sha256": "9ec6bbf606c93c334aabc204e19e18888e863f93ca426bd63d0d6e8a2fb00882"
+    },
+    {
+      "path": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.cs",
+      "source": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.cs",
+      "sha256": "6f4b0847f87853807a3c1b05526ba1a8a20d7d0bf026c2d883299c3ac15e6035"
+    },
+    {
+      "path": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.Designer.cs",
+      "source": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.Designer.cs",
+      "sha256": "72f437f3a35ffb62158dc0e9d663805fbc83460750415cd9f18d0074898e6ef6"
     }
   ],
   "migrationIds": [
@@ -1151,7 +1161,8 @@
     "20261229030655_AddCustomCss",
     "20261229150952_AddOperationHistory",
     "20261229151030_AddCheckinItems",
-    "20261230044853_AddEventNotificationLeadMinutes"
+    "20261230044853_AddEventNotificationLeadMinutes",
+    "20261230052355_MergeAdminNotificationKinds"
   ],
   "postBaselineChanges": [
     {
@@ -1504,6 +1515,15 @@
       "changedModelFiles": [
         "Models/Core/EventPushRules.cs"
       ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230052355_MergeAdminNotificationKinds",
+      "reason": "管理者向け通知の受け取り方法を、招待の依頼・アカウント削除の申請・アカウント復旧の申請の3種類から、「承認が必要な項目がある」の1種類へまとめるため（通知の決定QNT24）。表・列・CHECKは変えず、既存の行だけを新しい種類へ引き継ぐ（旧3種類のどれか1つでもオンの経路は新しい1行でもオン）。",
+      "added": [
+        "データ移行：AdminNotificationPreferences の旧3種類の行を approval-required の1行へ引き継ぎ、旧行を削除（受け取り方法の行を持つ管理者だけが対象）"
+      ],
+      "changedModelFiles": [],
       "appliedMigrationsUnchanged": true
     }
   ]

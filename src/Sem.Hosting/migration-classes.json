@@ -876,6 +876,17 @@
       "authSafe": true,
       "sha256": "808ae99dcd0808a05fe001a967cd687c878ae7b8afe9a9ae7206acadc3249bc6",
       "note": "EventPushRules へ NULL可の列 LeadMinutes（何分前に送るか）を足すだけ。既存行は NULL＝サービスの既定。認証表は変えない。区分は manual（前例どおり）"
+    },
+    {
+      "id": "20261230052355_MergeAdminNotificationKinds",
+      "class": "manual",
+      "kinds": [
+        "raw-sql"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "6f4b0847f87853807a3c1b05526ba1a8a20d7d0bf026c2d883299c3ac15e6035",
+      "note": "AdminNotificationPreferences の旧3種類の行（招待の依頼・アカウント削除の申請・アカウント復旧の申請）を、新しい1種類 approval-required の1行へ引き継いで旧行を消すデータだけの変更（表の形は変えない）。認証表は変えない。区分は manual（生SQLのため）"
     }
   ]
 }
