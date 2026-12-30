@@ -41,6 +41,8 @@ public static class EventEntryEndpoints
     const string PhaseClosed = "現在は演奏の登録を受け付けていません。";
     const string PickLimit = "このフェーズで選べる曲数を超えます。選択を減らしてください。";
     const string Compatibility = "同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。";
+    const string SlotUnavailable = "選んだパートのうち、他の人が登録済み、または手続き中のものがあります。最新の内容を読み込み直して選び直してください。";
+    const string LockExpired = "パートの確保の期限（5分）が過ぎました。もう一度パートを選んで申し込んでください。";
     const string CommentClosed = "コメントの受付期間を過ぎています。コメントを外して登録してください。";
     const string Capacity = "参加人数の上限に達しているため登録できません。";
     const string SpectatePhaseClosed = "現在は観覧の申込みを受け付けていません。";
@@ -104,6 +106,17 @@ public static class EventEntryEndpoints
         app.MapPost("/api/ui/events/{id}/my-comment-deletions", async (HttpContext c, string id) =>
         {
             try { await DeleteOwnComment(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        // パート参加の仮申し込み（5分のロック）と手放し。境界・流量・確認順は演奏登録と同じ。
+        app.MapPost("/api/ui/events/{id}/entry-locks", async (HttpContext c, string id) =>
+        {
+            try { await LockSlots(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+        app.MapPost("/api/ui/events/{id}/entry-lock-release", async (HttpContext c, string id) =>
+        {
+            try { await ReleaseLocks(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
         // 観覧のキャンセル待ちの取り下げ。本文は {}。本人の行だけを消す冪等な操作。
@@ -338,6 +351,44 @@ public static class EventEntryEndpoints
         }
     }
 
+    static async Task LockSlots(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-lock:", o => o.RegisterUserPermitLimit, CommentBodyLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            (string PhaseId, string[] SlotIds) input;
+            try { input = EventEntryRules.ParseLock(entry.Document.RootElement); }
+            catch (EventEntryInputException e) { await WriteInvalid(c, e.Code); return; }
+            catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
+            var r = await service.LockAsync(entry.Session, id, input.PhaseId, input.SlotIds, c.RequestAborted);
+            switch (r.Status)
+            {
+                case EventEntryStatus.Ok:
+                    await c.Response.WriteAsJsonAsync(new { slotIds = input.SlotIds, expiresAt = r.LockExpiresAt, serverNow = r.ServerNow, minutes = EventEntryLocks.Minutes }, c.RequestAborted);
+                    break;
+                case EventEntryStatus.Conflict: await WriteConflict(c, r); break;
+                case EventEntryStatus.Invalid: await WriteInvalid(c, r.Code ?? "body"); break;
+                default: await Reject(c, r.Status); break;
+            }
+        }
+    }
+
+    static async Task ReleaseLocks(HttpContext c, string id)
+    {
+        var entry = await Begin(c, id, "event-entry-lock-release:", o => o.RegisterUserPermitLimit, CommentBodyLimit);
+        if (entry is null) return;
+        var service = c.RequestServices.GetRequiredService<EventEntryService>();
+        using (entry.Document)
+        {
+            if (entry.Document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object || entry.Document.RootElement.EnumerateObject().Any()) { await WriteInvalid(c, "body"); return; }
+            var r = await service.ReleaseLocksAsync(entry.Session, id, c.RequestAborted);
+            if (r.Status == EventEntryStatus.Ok) await c.Response.WriteAsJsonAsync(new { status = r.Code }, c.RequestAborted);
+            else await Reject(c, r.Status, Failed);
+        }
+    }
+
     static async Task CancelWaitlist(HttpContext c, string id)
     {
         var entry = await Begin(c, id, "event-entry-wait-cancel:", o => o.SelfReleaseUserPermitLimit, CommentBodyLimit);
@@ -390,6 +441,8 @@ public static class EventEntryEndpoints
             case "phaseChanged": await c.Response.WriteAsJsonAsync(new { error = PhaseChanged, code = r.Code, currentPhaseId = r.CurrentPhaseId }, c.RequestAborted); break;
             case "phaseClosed": await c.Response.WriteAsJsonAsync(new { error = phaseClosed, code = r.Code }, c.RequestAborted); break;
             case "pickLimit": await c.Response.WriteAsJsonAsync(new { error = PickLimit, code = r.Code, maxPicks = r.MaxPicks, currentSongs = r.CurrentSongs, requestedSongs = r.RequestedSongs }, c.RequestAborted); break;
+            case "slotUnavailable": await c.Response.WriteAsJsonAsync(new { error = SlotUnavailable, code = r.Code, results = r.Results!.Select(x => new { slotId = x.SlotId, status = x.Status }).ToArray() }, c.RequestAborted); break;
+            case "lockExpired": await c.Response.WriteAsJsonAsync(new { error = LockExpired, code = r.Code }, c.RequestAborted); break;
             case "commentClosed": await c.Response.WriteAsJsonAsync(new { error = CommentClosed, code = r.Code }, c.RequestAborted); break;
             case "compatibility": await c.Response.WriteAsJsonAsync(new { error = Compatibility, code = r.Code, songIds = r.SongIds }, c.RequestAborted); break;
             case "performer": await c.Response.WriteAsJsonAsync(new { error = Performer, code = r.Code }, c.RequestAborted); break;

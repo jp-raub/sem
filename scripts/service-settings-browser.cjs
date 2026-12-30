@@ -353,7 +353,7 @@ async function siteSection(c) {
  };
  const u1 = await unknownCase('500', { status: 500, body: { error: 'x' } });
  const u2 = await unknownCase('通信失敗', 'abort');
- const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1, deliveryRetentionDays: 90, dailyDigestHourJst: 8 };
+ const cur = svc(), okBody = { name: '合成注入用の名', description: '合成注入用の説明', version: cur.RowVersion + 1, deliveryRetentionDays: 90, dailyDigestHourJst: 8, dailyDigestMinuteJst: 0 };
  const u3 = await unknownCase('形式違いの200（名前が違う）', { status: 200, body: { ...okBody, name: '別名' } });
  const u4 = await unknownCase('形式違いの200（版が進まない）', { status: 200, body: { ...okBody, version: cur.RowVersion } });
  const u5 = await unknownCase('形式違いの200（項目が多い）', { status: 200, body: { ...okBody, extra: 1 } });
@@ -610,7 +610,7 @@ async function retentionSection(c) {
  await fail('429', { status: 429, body: { error: 'x' } }, '操作が多すぎます');
  { const i = c.readLimits.lastIndexOf('/api/ui/site-settings'); if (i >= 0) c.readLimits.splice(i, 1); } // 注入した429はサーバーの制限ではない
  // 形式違いの200（送った値と違う保持日数）は結果不明として扱う
- splan.push({ status: 200, body: { name: await page.locator('#site-name').inputValue(), description: '', version: days().v + 1, deliveryRetentionDays: 99, dailyDigestHourJst: 8 } });
+ splan.push({ status: 200, body: { name: await page.locator('#site-name').inputValue(), description: '', version: days().v + 1, deliveryRetentionDays: 99, dailyDigestHourJst: 8, dailyDigestMinuteJst: 0 } });
  await commitBtn().click(); await page.waitForSelector('#site-retention-confirm-ok'); await page.locator('#site-retention-confirm-ok').click(); await waitStatus('保存できたかどうか');
  check(days().d === 30 && await commitBtn().textContent() === '保存結果を確認する' && await page.locator('#admin-site-settings-notice').count() === 0, '送った値と違う保持日数の200は結果不明として扱い、成功と表示しない');
  await page.locator('#cancel-edit').click(); await page.waitForFunction(READY);
@@ -642,14 +642,14 @@ async function digestSection(c) {
  asAdmin();
  const posts = [];
  context.on('request', r => { const u = new URL(r.url()); if (u.origin === base && r.method() === 'POST' && u.pathname === '/api/ui/site-settings') posts.push(JSON.parse(r.postData())); });
- const row = () => one('SELECT DailyDigestHourJst AS h, RowVersion AS v FROM ServiceSettings WHERE Id = 1');
+ const row = () => one('SELECT DailyDigestHourJst AS h, DailyDigestMinuteJst AS m, RowVersion AS v FROM ServiceSettings WHERE Id = 1');
  const sel = () => page.locator('#site-digest-hour'), commitBtn = () => page.locator('#commit-edit');
  const saved = async () => { await page.waitForFunction(READY); await page.waitForSelector('#admin-site-settings-notice'); };
 
  await visit();
- const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), d = sec.querySelector(':scope > #site-digest'), s = d?.querySelector('select'); return { before: d?.nextElementSibling?.id, tag: s?.tagName, value: s?.value, disabled: s?.disabled, name: s?.name, options: s?.options.length, help: d?.querySelector('p')?.textContent ?? '' }; });
- check(shape.before === 'site-retention' && shape.tag === 'SELECT' && shape.value === '8' && !shape.disabled && shape.name === 'DailyDigestHourJst' && shape.options === 24, '表示：日次ダイジェストの送信時刻の欄（0〜23時の選択）が現在値（行なしは既定8）で出て、最初から操作できる');
- check(shape.help.includes('既定は8時'), '説明文：既定は8時');
+ const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), d = sec.querySelector(':scope > #site-digest'), s = d?.querySelector('select'), m = d?.querySelector('#site-digest-minute'); return { before: d?.nextElementSibling?.id, tag: s?.tagName, value: s?.value, disabled: s?.disabled, name: s?.name, options: s?.options.length, mname: m?.name, mvalue: m?.value, moptions: m?.options.length, help: d?.querySelector('p')?.textContent ?? '' }; });
+ check(shape.before === 'site-retention' && shape.tag === 'SELECT' && shape.value === '8' && !shape.disabled && shape.name === 'DailyDigestHourJst' && shape.options === 24 && shape.mname === 'DailyDigestMinuteJst' && shape.moptions === 60 && shape.mvalue === '0', '表示：日次ダイジェストの送信時刻の欄（時0〜23・分0〜59のHH:mm選択）が現在値（行なしは既定8）で出て、最初から操作できる');
+ check(shape.help.includes('既定は08:00'), '説明文：既定は08:00');
 
  await c.enter();
  check(await sel().isEnabled() && await sel().inputValue() === '8' && await commitBtn().isDisabled(), '編集モード：欄が有効で現在値（8）。変更がなければ保存は無効');
@@ -658,11 +658,16 @@ async function digestSection(c) {
  await sel().selectOption('8'); check(await commitBtn().isDisabled(), '元の値へ戻すと変更なし（保存は無効）');
  await sel().selectOption('9');
  let k = posts.length; await commitBtn().click(); await saved();
- check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description,dailyDigestHourJst' && posts[k].dailyDigestHourJst === 9 && row()?.h === 9, '9時へ変える保存は項目つきで送られ、DBも9になる');
+ check(posts.length === k + 1 && Object.keys(posts[k]).join() === 'operationId,expectedVersion,name,description,dailyDigestHourJst,dailyDigestMinuteJst' && posts[k].dailyDigestHourJst === 9 && posts[k].dailyDigestMinuteJst === 0 && row()?.h === 9, '9時へ変える保存は時・分つきで送られ、DBも9:00になる');
  check(await sel().inputValue() === '9' && await sel().isEnabled() && (await page.locator('#admin-site-settings-notice').textContent()).includes('保存しました'), '保存後：編集を終え、閲覧でも現在値（9）を示す');
  // 名前だけ変えた保存は、送信時刻の項目を送らない（サーバーは現在値を保つ）
  await c.enter(); await page.locator('#site-name').fill('合成送信時刻の名'); k = posts.length; await commitBtn().click(); await saved();
- check(posts.length === k + 1 && !('dailyDigestHourJst' in posts[k]) && row()?.h === 9, '名前だけの保存は送信時刻を送らず、DBの値（9）は変わらない');
+ check(posts.length === k + 1 && !('dailyDigestHourJst' in posts[k]) && !('dailyDigestMinuteJst' in posts[k]) && row()?.h === 9, '名前だけの保存は送信時刻を送らず、DBの値（9）は変わらない');
+ // 分だけ変える（9:45）
+ await c.enter(); await page.locator('#site-digest-minute').selectOption('45');
+ check(await commitBtn().isEnabled(), '分だけ変えても変更あり（保存が有効）');
+ k = posts.length; await commitBtn().click(); await saved();
+ check(posts.length === k + 1 && posts[k].dailyDigestHourJst === 9 && posts[k].dailyDigestMinuteJst === 45 && row()?.h === 9 && row()?.m === 45 && await page.locator('#site-digest-minute').inputValue() === '45', '9:45の保存は時・分とも送られ、DBも9:45になる');
  lap('送信時刻');
 }
 

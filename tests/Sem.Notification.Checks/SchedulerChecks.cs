@@ -19,6 +19,7 @@ static class SchedulerChecks
         await OffAsync();
         await OpeningAsync();
         await OpeningBasisAsync();
+        await LeadAsync();
         await RetroactiveAsync();
         await RuleOffAsync();
         await RescheduleAsync();
@@ -77,12 +78,12 @@ static class SchedulerChecks
         return (u, id, endpoint);
     }
 
-    internal static async Task<EventPushRuleResult> Rule(Env e, string eventId, string kind, bool on)
+    internal static async Task<EventPushRuleResult> Rule(Env e, string eventId, string kind, bool on, int? lead = null)
     {
         using var scope = e.Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var current = await db.Set<EventPushRule>().AsNoTracking().Where(r => r.EventId == eventId && r.Kind == kind).Select(r => (long?)r.Version).SingleOrDefaultAsync() ?? 0;
-        return await new EventPushRuleService(db, e.Clock).SaveAsync(new AccountPasskeySession(e.Admin.Id, e.AdminSession, e.Admin.Stamp), eventId, kind, on, current, CancellationToken.None);
+        return await new EventPushRuleService(db, e.Clock).SaveAsync(new AccountPasskeySession(e.Admin.Id, e.AdminSession, e.Admin.Stamp), eventId, kind, on, current, CancellationToken.None, lead);
     }
 
     /// <summary>実開始の記録（進行の行・操作・記録を直接作る。時刻は時計の現在）。</summary>
@@ -164,6 +165,26 @@ static class SchedulerChecks
         await Run(e);
         var r = await Reservation(e, "evn", "opening");
         Check(r.Basis == "Start" && r.ReferenceAt == U(T("10:00:00")) && r.DueAt == U(T("08:00:00")) && r.State == "Planned", "開場日時がなければ開始（10:00）の120分前（08:00）");
+    }
+
+    // ---- 何分前をイベントごとに変える（QNT8）。NULL＝既定（開催120分前・準備10分前）。変えると予約の期日が再計算される ----
+    static async Task LeadAsync()
+    {
+        await using var e = await Env.StartAsync();
+        await SeedEventAsync(e, "evl", T("10:00:00"), null, 1);
+        await Rule(e, "evl", "OpeningReminder", true, 30);
+        await Rule(e, "evl", "SongPreparation", true, 3);
+        At(e, "00:00:00"); await Run(e);
+        var o = await Reservation(e, "evl", "opening");
+        Check(o.DueAt == U(T("09:30:00")) && o.ReferenceAt == U(T("10:00:00")), "開催通知はイベントの設定（30分前）で期日を決める（09:30）");
+        var p = await Reservation(e, "evl", "prep:evl:t1");
+        Check(p.ReferenceAt is not null && p.DueAt == p.ReferenceAt - 180, "準備通知はイベントの設定（3分前）で期日を決める");
+        await Rule(e, "evl", "OpeningReminder", true, 60); await Run(e);
+        Check((await Reservation(e, "evl", "opening")).DueAt == U(T("09:00:00")), "何分前を変えると、予約の期日が新しい値で再計算される（09:00）");
+        var rule = await e.Db(d => d.Set<EventPushRule>().AsNoTracking().SingleAsync(x => x.EventId == "evl" && x.Kind == "OpeningReminder"));
+        Check(rule.LeadMinutes == 60 && rule.ArmedAt is not null, "何分前の変更は有効化の時刻を変えない");
+        await e.Db(d => d.Database.ExecuteSqlRawAsync("UPDATE EventPushRules SET LeadMinutes = 0 WHERE EventId = 'evl' AND Kind = 'OpeningReminder'")); await Run(e);
+        Check((await Reservation(e, "evl", "opening")).DueAt == U(T("08:00:00")), "範囲外の値（0）が保存されていても既定の120分前に戻す（08:00）");
     }
 
     // ---- 有効化前を遡及しない ----

@@ -297,4 +297,28 @@ await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 2))
     Check(codes.Take(2).All(c => c == 200) && codes.Skip(2).All(c => c == 429), "画面CSSの保存にもユーザー別の流量制限");
 }
 
+// ---- 表の行の高さ（アカウントに保存。どの端末でも同じ） ----------------------------------------------------------
+const string DensApi = "/api/ui/table-density";
+Dictionary<string, object?> DensBody(long v, object? d) => new() { ["expectedVersion"] = v, ["density"] = d };
+var denAlice = await h.SeedUser("den-alice"); var denBob = await h.SeedUser("den-bob");
+var (da, _) = await h.Login(denAlice); var (db2, _) = await h.Login(denBob);
+Check((await anon.Get(DensApi)).Code == 401 && (await anon.Post(DensApi, DensBody(0, "compact"))).Code == 401, "表の行の高さ：未認証の読取・保存は401");
+var d0 = (await da.Get(DensApi)).Json();
+Check(d0.GetProperty("density").GetString() == "standard" && d0.GetProperty("version").GetInt64() == 0 && d0.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["density", "version"]), "表の行の高さ：初期は標準・版0");
+var d1 = await da.Post(DensApi, DensBody(0, "compact"));
+Check(d1.Code == 200 && d1.Json().GetProperty("density").GetString() == "compact" && d1.Json().GetProperty("version").GetInt64() == 1 && (await da.Get(DensApi)).Json().GetProperty("density").GetString() == "compact", "表の行の高さ：保存でき、読み直しても同じ（別の端末でも同じ）");
+Check((await db2.Get(DensApi)).Json().GetProperty("density").GetString() == "standard", "表の行の高さ：他の利用者へは影響しない");
+Check((await da.Post(DensApi, DensBody(0, "compact"))).Code == 200 && (await da.Get(DensApi)).Json().GetProperty("version").GetInt64() == 1, "表の行の高さ：同じ内容の再送は同じ結果（版は増えない）");
+Check((await da.Post(DensApi, DensBody(0, "comfortable"))).Code == 409, "表の行の高さ：古い版の保存は409");
+foreach (var (label, bad) in new (string, object?)[] { ("範囲外", "huge"), ("null", null), ("数値", 1), ("大文字", "Compact") })
+{
+    var r = await da.Post(DensApi, DensBody(1, bad));
+    Check(r.Code == 400 && Code(r) == "density", "表の行の高さ：" + label + "は400 density");
+}
+Check((await da.Post(DensApi, new Dictionary<string, object?> { ["expectedVersion"] = 1 })).Code == 400 && (await da.Post(DensApi, new Dictionary<string, object?> { ["expectedVersion"] = 1, ["density"] = "standard", ["x"] = 1 })).Code == 400, "表の行の高さ：欠落・余分な項目は400");
+var d2 = await da.Post(DensApi, DensBody(1, "standard"));
+Check(d2.Code == 200 && d2.Json().GetProperty("version").GetInt64() == 2 && (await da.Get(DensApi)).Json().GetProperty("density").GetString() == "standard", "表の行の高さ：標準へ戻せる");
+await h.Db(async d => { var r = await d.UserThemePreferences.SingleAsync(x => x.UserId == denAlice.Id); r.TableDensity = "bogus"; await d.SaveChangesAsync(); });
+Check((await da.Get(DensApi)).Json().GetProperty("density").GetString() == "standard", "表の行の高さ：DB上の範囲外の値は標準として返す");
+
 Console.WriteLine($"個人の配色保存API {checks}検査: 成功（合成データ・一時SQLiteのみ）");

@@ -6,9 +6,9 @@ module.exports = page => {
  const applyKinds = ['parts', 'spectator', 'answers'];
  const applyOn = async () => { for (const f of applyKinds) { const b = page.locator('#apply-' + f); if (await b.count() && await b.isEnabled()) return f; } return null; };
  const dismiss = async () => { if (await page.locator('#dialog[open]').count()) return; /* お知らせが上に出ている間は、そのお知らせを閉じる操作が先 */ if (await page.locator('#entry-dialog[open]').count()) { await page.locator('#entry-cancel').click({ timeout: 3000 }); await page.waitForSelector('#entry-dialog', { state: 'detached' }); } };
- const go = async () => { if (await page.locator('#entry-dialog[open]').count()) return; const f = await applyOn(); if (!f) throw new Error('押せる申込みボタンがありません'); await page.locator('#apply-' + f).click(); await subLoc.waitFor(); };
+ const go = async () => { if (await page.locator('#entry-dialog[open]').count()) return true; const f = await applyOn(); if (!f) throw new Error('押せる申込みボタンがありません'); await page.locator('#apply-' + f).click(); /* パート参加は押した時点で仮申し込み（ロック）を取る。取れなければモーダルは開かず、パネルにエラーが出る */ await page.waitForFunction(() => document.querySelector('#entry-dialog[open] #submit-entry') || document.querySelector('#entry-panel #entry-error') || document.querySelector('#dialog[open]')); return (await page.locator('#entry-dialog[open]').count()) > 0; };
  const submit = {
-  click: async o => { await go(); await subLoc.click(o); }, dblclick: async o => { await go(); await subLoc.dblclick(o); },
+  click: async o => { if (await go()) await subLoc.click(o); }, dblclick: async o => { if (await go()) await subLoc.dblclick(o); },
   isEnabled: async () => (await applyOn()) !== null, isDisabled: async () => (await applyOn()) === null,
   getAttribute: async n => n === 'data-entry-mode' ? await applyOn() : null,
  };

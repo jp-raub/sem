@@ -36,6 +36,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
     public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
     public DbSet<UserServiceNoticeOptOut> UserServiceNoticeOptOuts => Set<UserServiceNoticeOptOut>();
+    public DbSet<UserNotificationKindSetting> UserNotificationKindSettings => Set<UserNotificationKindSetting>();
     public DbSet<AccountDevice> AccountDevices => Set<AccountDevice>();
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
@@ -79,6 +80,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventParticipantState> EventParticipantStates => Set<EventParticipantState>();
     public DbSet<EventSpectator> EventSpectators => Set<EventSpectator>();
     public DbSet<EventSpectatorWait> EventSpectatorWaits => Set<EventSpectatorWait>();
+    public DbSet<EventSlotLock> EventSlotLocks => Set<EventSlotLock>();
     public DbSet<RegistrationOperation> RegistrationOperations => Set<RegistrationOperation>();
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
@@ -400,6 +402,16 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserServiceNoticeOptOut>().Property(x=>x.Kind).HasMaxLength(64);
         b.Entity<UserServiceNoticeOptOut>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserServiceNoticeOptOut>().ToTable("UserServiceNoticeOptOuts",t=>t.HasCheckConstraint("CK_UserServiceNoticeOptOut_ChangedAt","\"ChangedAt\">0"));
+        // 本人の通知の種類ごとの受け取り設定。行なし＝既定。フラグは0/1、何分前はNULLか1〜1440、版は1以上。
+        b.Entity<UserNotificationKindSetting>().HasKey(x=>new{x.UserId,x.Kind});
+        b.Entity<UserNotificationKindSetting>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<UserNotificationKindSetting>().Property(x=>x.Kind).HasMaxLength(64);
+        b.Entity<UserNotificationKindSetting>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<UserNotificationKindSetting>().ToTable("UserNotificationKindSettings",t=>{
+            t.HasCheckConstraint("CK_UserNotificationKindSetting_Flags","\"MailEnabled\" IN (0,1) AND \"PushEnabled\" IN (0,1)");
+            t.HasCheckConstraint("CK_UserNotificationKindSetting_Lead","\"LeadMinutes\" IS NULL OR (\"LeadMinutes\">=1 AND \"LeadMinutes\"<=1440)");
+            t.HasCheckConstraint("CK_UserNotificationKindSetting_Version","\"Version\">=1 AND \"ChangedAt\">0");
+        });
         // アクセスした端末の最小の記録（種類・ブラウザー・OSの粗い分類）。同じ分類は1行にまとめる。
         b.Entity<AccountDevice>().HasKey(x=>x.Id);
         b.Entity<AccountDevice>().Property(x=>x.Id).HasMaxLength(64);
@@ -469,6 +481,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<ServiceSettings>().Property(x => x.DeliveryRetentionDays).HasDefaultValue(90);
         b.Entity<ServiceSettings>().Property(x => x.DailyDigestHourJst).HasDefaultValue(8);
+        b.Entity<ServiceSettings>().Property(x => x.DailyDigestMinuteJst).HasDefaultValue(0);
         b.Entity<ServiceSettings>().Property(x => x.RowVersion).IsConcurrencyToken();
         b.Entity<BackupSchedule>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<BackupSchedule>().Property(x => x.Version).IsConcurrencyToken();
@@ -710,6 +723,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<EventSpectator>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventSpectator>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventSpectator>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.RegisteredBy).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventSlotLock>().HasKey(x=>x.SlotId);
+        b.Entity<EventSlotLock>().HasIndex(x=>new{x.EventId,x.UserId});
+        b.Entity<EventSlotLock>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventSlotLock>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventSpectatorWait>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventSpectatorWait>().HasIndex(x=>new{x.EventId,x.Sequence}).IsUnique();
         b.Entity<EventSpectatorWait>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
@@ -826,6 +843,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserThemePreference>().HasKey(x => x.UserId);
         b.Entity<UserThemePreference>().Property(x => x.UserId).HasMaxLength(450);
         b.Entity<UserThemePreference>().Property(x => x.ThemeId).HasMaxLength(64);
+        b.Entity<UserThemePreference>().Property(x => x.TableDensity).HasMaxLength(16);
         b.Entity<UserThemePreference>().Property(x => x.RowVersion).IsConcurrencyToken();
         b.Entity<UserThemePreference>().Property(x => x.CustomCssEnabled).HasDefaultValue(false);
         b.Entity<UserThemePreference>().HasOne<ApplicationUser>().WithMany()

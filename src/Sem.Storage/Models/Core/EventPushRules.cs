@@ -8,5 +8,7 @@ namespace Sem.Web.Core;
 public sealed class EventPushRule {
  public string EventId {get;set;}=""; public string Kind {get;set;}="";
  public bool Enabled {get;set;} public long Version {get;set;}
+ /// <summary>何分前に送るか（1〜1440）。NULL＝サービスの既定（開催120分前・準備10分前）。通知の決定QNT8：イベントごとに設定する。</summary>
+ public int? LeadMinutes {get;set;}
  public long? ArmedAt {get;set;} public long? ArmedProgressVersion {get;set;} public long ChangedAt {get;set;}
 }

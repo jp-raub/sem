@@ -6,7 +6,7 @@
 const ME = 'synthetic-user';
 const API = '/api/ui/administration/admin-notifications';
 const ROUTE = '#/admin/admin-notifications';
-const KIND = 'InvitationRequested';
+const KIND = 'approval-required';
 
 module.exports = async function (args) {
  const { page, context, base, check, database, errors, demoBase } = args;
@@ -77,7 +77,7 @@ module.exports = async function (args) {
 
  // ---- 版の競合 ----
  run('UPDATE AdminNotificationPreferences SET MailEnabled = 0, PushEnabled = 1, Version = Version + 1 WHERE UserId = ?', ME); // 別の画面で変更された
- await box('mail').uncheck();
+ await box('push').check();
  await page.locator('#admin-notifications-save').click();
  await page.waitForSelector('#admin-notifications-message.error');
  check((await page.locator('#admin-notifications-message').innerText()).includes('ほかの操作') && await page.locator('#admin-notifications-reload').count() === 1, '古い版での保存は409の案内と再読み込みを出す');

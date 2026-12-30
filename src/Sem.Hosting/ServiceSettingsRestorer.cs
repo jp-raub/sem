@@ -29,8 +29,8 @@ public static class ServiceSettingsRestorer
     sealed record Spec(string Table, string[] Key, string[] Data, string? Version, bool UpdatedBy, Dictionary<string, object?>? Defaults);
 
     static readonly Spec[] Singles = [
-        new("ServiceSettings", ["Id"], ["Name", "Description", "DeliveryRetentionDays", "DailyDigestHourJst"], "RowVersion", false,
-            new() { ["Name"] = "SEM", ["Description"] = "", ["DeliveryRetentionDays"] = 90L, ["DailyDigestHourJst"] = 8L }),
+        new("ServiceSettings", ["Id"], ["Name", "Description", "DeliveryRetentionDays", "DailyDigestHourJst", "DailyDigestMinuteJst"], "RowVersion", false,
+            new() { ["Name"] = "SEM", ["Description"] = "", ["DeliveryRetentionDays"] = 90L, ["DailyDigestHourJst"] = 8L, ["DailyDigestMinuteJst"] = 0L }),
         new("BackupSchedules", ["Id"], ["TimeOfDayMinutesJst"], "Version", true, new() { ["TimeOfDayMinutesJst"] = 210L }),
         new("MailTemplateSettings", ["Id"], ["ServiceName", "Signature"], "Version", true, new() { ["ServiceName"] = "SEM", ["Signature"] = "" }),
         new("MailTemplates", ["KindId"], ["SubjectTemplate", "BodyTemplate"], "Version", true, new() { ["SubjectTemplate"] = null, ["BodyTemplate"] = null }),
