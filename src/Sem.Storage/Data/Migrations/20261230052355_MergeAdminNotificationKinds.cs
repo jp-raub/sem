@@ -21,7 +21,7 @@ namespace Sem.Storage.Data.Migrations
                        1, MAX("ChangedAt")
                 FROM "AdminNotificationPreferences"
                 WHERE "Kind" IN ('InvitationRequested', 'account-deletion-request', 'account-recovery-request')
-                GROUP BY "UserId"
+                GROUP BY "UserId";
                 """);
             migrationBuilder.Sql("""
                 DELETE FROM "AdminNotificationPreferences"
