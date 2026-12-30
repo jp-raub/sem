@@ -76,98 +76,24 @@ window.SemAdminUsers=(()=>{
  }
 
  // ユーザー一覧ページ（#/admin/accounts。T29 PR-5）：サービス管理と同じ表・行のモーダル（プロフィール閲覧・認証の復旧の開始）を、サービス管理とは別の画面へ描く。
- // 権限の編集モード（このページだけの下書き）。サービス管理の編集モードとは別の状態で、変更した行だけを1回の POST /api/ui/admin/users/roles で確定する。
- let acct=null,acctNotice='';
+ // 権限の付与・解除は、表示名を押して開くユーザーの画面（モーダル）だけで行う。一覧に編集ボタンは置かない。
+ let acctNotice='';
  function mountAccounts({app,v,failed,esc,dateText,actor,page,setPage,reload,unauthorized}){
-  env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};notice=acctNotice;acctNotice='';acct=null;
+  env={app,esc,dateText,actor,page,setPage,reload,unauthorized,users:!failed&&v?v.users:[]};notice=acctNotice;acctNotice='';
   const slot=app.querySelector('#admin-accounts-slot');if(!slot)return;
-  slot.innerHTML=failed||!v?failedPanel():panel(v).replace('全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。','全体管理者の権限は「✎ 権限を編集」で下書きにし、「変更を保存」で確定します。');
+  slot.innerHTML=failed||!v?failedPanel():panel(v).replace('全体管理者の権限は「✎ サービス設定を編集」の編集モードで下書きにし、「変更を保存」で確定します。','全体管理者の権限は、表示名を押して開く画面で付与・解除します。');
   slot.querySelector('#retry-admin-users')?.addEventListener('click',()=>reload());
   bindAccounts(slot);
   const prev=slot.querySelector('#admin-users-prev'),next=slot.querySelector('#admin-users-next');
   if(prev)prev.onclick=()=>{setPage(v.page-1);reload();};if(next)next.onclick=()=>{setPage(v.page+1);reload();};
-  const root=slot.querySelector('#admin-users');if(root&&!failed&&v)acctBar(root);
  }
- // 権限の編集モードの操作列（表の直前）。編集中は、表の各行の権限欄にチェックを出し、ページ送りを止める（下書きは表示中の1ページだけ）。
- function acctBar(root){
-  const wrap=root.querySelector('.table-wrap');if(!wrap)return;
-  wrap.insertAdjacentHTML('beforebegin','<div class="actions" id="acct-roles-bar"></div>');
-  acctPaint(root);
- }
- const acctEff=u=>acct?.draft.has(u.id)?acct.draft.get(u.id):u.isAdmin;
+
  function acctState(u){
   if(u.privileged)return {can:false,reason:'特権アカウントは全体管理権限の解除・付与ができません（サーバーの運用者の手順で管理します）。'};
   const why=u.isAdmin?'':grantReason(u);
   return why?{can:false,reason:why}:{can:true,reason:''};
  }
- function acctPaint(root){
-  root=root||document.querySelector('#admin-users');if(!root)return;
-  const bar=root.querySelector('#acct-roles-bar');if(!bar)return;const {esc}=env;
-  const editing=!!acct;
-  if(!editing){bar.innerHTML='<button type="button" id="acct-roles-edit" class="compact">✎ 権限を編集</button>'+(acctMsg?`<span id="acct-roles-message" class="tiny" role="status">${esc(acctMsg)}</span>`:'');
-   bar.querySelector('#acct-roles-edit').onclick=acctEnter;}
-  else{
-   const n=acct.draft.size,selfDown=acct.draft.get(env.actor)===false;
-   bar.innerHTML=`<button type="button" id="acct-roles-save" class="compact primary"${acct.busy||!(n||acct.unknown)?' disabled':''}>${acct.unknown?'保存結果を確認する':'変更を保存'}</button> <button type="button" id="acct-roles-cancel" class="compact"${acct.busy?' disabled':''}>取消</button> <span id="acct-roles-state" class="tiny" role="status">${n?`権限の下書き ${n}件`:'権限の下書きはありません'}</span>`
-    +(selfDown?`<label class="inline"><input type="checkbox" id="acct-self-confirm"${acct.busy?' disabled':''}> 自分自身の全体管理権限を解除すると、保存後はこのアカウントでユーザー一覧・サービス管理を使えなくなることを確認しました</label>`:'')
-    +(acct.msg?`<p id="acct-roles-message" class="${acct.err?'':'tiny '}" role="${acct.err?'alert':'status'}">${esc(acct.msg)}</p>`:'');
-   bar.querySelector('#acct-roles-save').onclick=acctSave;bar.querySelector('#acct-roles-cancel').onclick=acctLeave;
-  }
-  root.querySelectorAll('[data-account-row]').forEach(tr=>{
-   const u=(acct?acct.rows.get(tr.dataset.accountRow):env.users.find(x=>x.id===tr.dataset.accountRow));if(!u)return;
-   const cell=tr.querySelector('.role-tags');if(!cell)return;
-   cell.innerHTML=tags(u,esc,editing?acctEff(u):undefined,editing&&acct.draft.has(u.id));
-   cell.parentElement.querySelectorAll('.acct-role').forEach(n=>n.remove());
-   if(editing){
-    const st=acctState(u),lock=acct.busy||acct.unknown||!st.can;
-    cell.insertAdjacentHTML('afterend',`<label class="inline acct-role"${st.reason?` title="${esc(st.reason)}"`:''}><input type="checkbox" data-acct-role="${esc(u.id)}"${acctEff(u)?' checked':''}${lock?' disabled':''}> 全体管理者</label>${st.reason&&!st.can?`<span class="tiny muted acct-role">${esc(st.reason)}</span>`:''}`);
-    const box=cell.parentElement.querySelector('[data-acct-role]');
-    if(box)box.onchange=()=>{if(box.checked===u.isAdmin)acct.draft.delete(u.id);else acct.draft.set(u.id,box.checked);acct.msg='';acct.err=false;acctPaint(root);};
-   }
-  });
-  root.querySelectorAll('#admin-users-prev,#admin-users-next').forEach(b=>{if(editing)b.disabled=true;else if(b.dataset.was!==undefined)b.disabled=b.dataset.was==='1';});
- }
- let acctMsg='';
- function acctEnter(){
-  const root=document.querySelector('#admin-users');if(!root||acct)return;
-  root.querySelectorAll('#admin-users-prev,#admin-users-next').forEach(b=>{b.dataset.was=b.disabled?'1':'0';});
-  acct={rows:new Map(env.users.map(u=>[u.id,{...u}])),draft:new Map(),busy:false,unknown:false,pending:null,msg:'',err:false};acctMsg='';acctPaint(root);
-  root.querySelector('[data-acct-role]:not([disabled])')?.focus();
- }
- function acctLeave(){
-  if(!acct||acct.busy)return;acct=null;acctMsg='';acctPaint();document.querySelector('#acct-roles-edit')?.focus();
- }
- const ACCT_UNKNOWN='保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。';
- async function acctSave(){
-  const a=acct;if(!a||a.busy||!(a.draft.size||a.unknown))return;
-  if(a.draft.get(env.actor)===false&&!document.querySelector('#acct-self-confirm')?.checked){a.msg='自分自身の権限の解除は、確認のチェックが必要です。';a.err=true;acctPaint();return;}
-  if(!a.pending)a.pending=JSON.stringify({operationId:uuid(),changes:[...a.rows.values()].filter(u=>a.draft.has(u.id)).map(u=>({userId:u.id,expectedIsAdmin:u.isAdmin,isAdmin:a.draft.get(u.id)}))});
-  a.busy=true;a.msg='';a.err=false;acctPaint();
-  let r;try{r=await rolesPost(a.pending);}catch{r={status:0};}
-  if(acct!==a)return;
-  a.busy=false;
-  if(r.status===401){env.unauthorized();return;}
-  let sent=[];try{sent=JSON.parse(a.pending).changes;}catch{sent=[];}
-  const v=r.json;
-  if(r.status===200&&keys(v,'users')&&Array.isArray(v.users)&&v.users.length===sent.length&&v.users.every((u,i)=>keys(u,'id,isAdmin')&&u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin)){
-   acctNotice=`全体管理者の権限を保存しました（${sent.length}件）。${sent.some(c=>!c.isAdmin)?'解除した対象の復旧が進行中だった場合、その復旧は有効のまま残ります。':''}`;
-   acct=null;env.reload();return;
-  }
-  const fail=(text,reset)=>{a.unknown=false;if(reset)a.pending=null;a.msg=text+' 下書きは保持しています。';a.err=true;acctPaint();};
-  if(r.status===400)return fail(RF[v?.code]||RF.body,true);
-  if(r.status===403||r.status===404)return fail(RF.forbidden||'この操作はこのログイン状態では使用できません（全体管理者の権限が必要です）。',true);
-  if(r.status===409){
-   const code=v?.code;
-   if(ROLE_CONFLICT.includes(code)&&RF[code]){
-    if(ROLE_RELOAD.includes(code)){acctNotice='';a.unknown=false;a.pending=null;a.msg=RF[code].replace('「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。','「取消」で下書きを破棄し、最新の内容を確認してからやり直してください。').replace('「最新を読み込む」で対象の状態を確認できます。','「取消」で下書きを破棄すると最新の状態を確認できます。');a.err=true;acctPaint();return;}
-    return fail(RF[code],true);
-   }
-   return fail('この操作番号は別の内容で使用済みです。内容を確認して、もう一度保存してください。',true);
-  }
-  if(r.status===429)return fail('操作が多すぎます。しばらく待ってからもう一度お試しください。',false);
-  a.unknown=true;a.msg=ACCT_UNKNOWN;a.err=true;acctPaint();
- }
- const accountsEditing=()=>!!acct;
+ const accountsEditing=()=>false; // 一覧に権限の編集モードは無い（権限の付与・解除は、表示名を押して開くユーザーの画面だけ。2026-12-30 指示）
  function bindAccounts(root){root.querySelectorAll('[data-account-id]').forEach(b=>{b.onclick=()=>open(b.dataset.accountId,b);});}
 
  // ---- 演奏パートのプリセット（WP11 PR②） ----
@@ -318,8 +244,8 @@ window.SemAdminUsers=(()=>{
  const IDLE='サイト名・説明の入力、任意通知のPush配信のON/OFF、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替えは下書きです。「変更を保存」で、サイト設定、Push配信、プリセット、プロフィールの追加設問の順に確定します。招待の緊急失効などは招待管理で行います。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
-  const bar=document.createElement('div');bar.className='edit-bar';
-  bar.innerHTML='<div><strong>✎ 変更中（'+(SCOPE_LABEL[site?.scope]||'')+'）</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';
+  const bar=document.createElement('div');bar.className='edit-bar float-save';
+  bar.innerHTML='<div><strong>保存</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';
   env.app.prepend(bar);$('#cancel-edit').onclick=cancelEdit;$('#commit-edit').onclick=commit;
  }
  function paintBar(){
@@ -329,8 +255,8 @@ window.SemAdminUsers=(()=>{
   label.textContent=s.busy?'保存しています':unknown?'保存結果を確認できていません':dirtyParts.length?dirtyParts.join('・')+'に未保存の変更があります':'変更はありません';
   commit.disabled=!(dirtyParts.length||unknown)||s.busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
   if(dirtyParts.length&&(siteNotice||presetNotice||questionNotice)){siteNotice='';presetNotice='';questionNotice='';noticeShown='';document.querySelectorAll('#admin-site-settings-notice,#admin-presets-notice,#admin-profile-questions-notice').forEach(n=>n.remove());} // 新しい変更を始めたら、前の保存の通知は消す
-  const barEl=document.querySelector('.edit-bar');if(barEl){const show=!!(dirtyParts.length||unknown||s.busy||s.note);barEl.hidden=!show;barEl.style.display=show?'':'none';} // 変更があるときだけ保存・取消を出す
-  status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
+  const barEl=document.querySelector('.edit-bar');if(barEl){barEl.hidden=false;barEl.style.display='';} // 保存ボタンは変更の有無に関わらず右下に常に出し、押せるのは変更があるときだけ（2026-12-30 指示）
+  status.hidden=!s.note;status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
  }
  // 編集モード中は、サイト設定・テーマ・プリセット・プロフィールの追加設問以外の操作（招待台帳）を無効にし、未接続の範囲を明示する。
  function lockOthers(){
@@ -929,11 +855,11 @@ window.SemAdminUsers=(()=>{
   if(recoveryActive(u.recovery))return '復旧が進行中のため、全体管理者にできません。復旧の完了または取消の後に付与できます。';
   return '';
  }
- // ユーザー詳細モーダルの権限チェックは表示専用（権限の変更はユーザー一覧ページの「✎ 権限を編集」だけ）。reason＝チェックが無効な理由。
+ // ユーザー詳細モーダルの権限チェックは表示専用（権限の付与・解除はこの画面だけ）。reason＝チェックが無効な理由。
  const roleCan=u=>!u.privileged&&acctState(u).can;
  function roleView(u){
   if(u.privileged)return {reason:'特権アカウントは全体管理権限の解除・付与ができません（サーバーの運用者の手順で管理します）。'};
-  return {reason:'権限の変更は、ユーザー一覧ページの「✎ 権限を編集」で下書きにし、「変更を保存」で確定します。'};
+  return {reason:'チェックを変えて「権限を保存」を押すと確定します。'};
  }
 
  // ---- テーマ（WP22 PR⑥） ----
@@ -1310,7 +1236,7 @@ window.SemAdminUsers=(()=>{
  // 画面を閉じた後に確定要求の結果が届いたとき、モーダルへは書かず、一覧の通知へ出す。
  function afterClose(message){notice=message;env?.reload();}
 
- // ユーザー一覧のモーダルから、この1人の全体管理者の権限を付与・解除する（ページの「✎ 権限を編集」と同じ POST /api/ui/admin/users/roles。変更は1件）。
+ // ユーザー一覧のモーダルから、この1人の全体管理者の権限を付与・解除する（POST /api/ui/admin/users/roles。変更は1件）。
  async function doRole(f,want,selfBox){
   if(f.busy||want===f.row.isAdmin)return;
   if(f.row.self&&!want&&!selfBox?.checked){$('#modal-error').textContent='自分自身の権限の解除は、確認のチェックが必要です。';return;}
@@ -1430,27 +1356,61 @@ window.SemHistoryUi=(()=>{
   for(const r of rows){const tr=el('tr');for(const c of r.cells)tr.append(el('td',{},c));const td=el('td'),b=el('button',{type:'button',class:'compact','aria-label':'詳細を表示',title:'詳細を表示'},'ⓘ');b.onclick=()=>r.open(b);td.append(b);tr.append(td);body.append(tr);}
   t.append(body);wrap.append(t);return wrap;
  }
- // 共通の一覧部品：取得・続きの読み込み・失敗の再試行。cfg={api,title,note,empty,valid,rowsOf,heads,label}
+ // 共通の一覧部品：取得・列の絞り込み・件数の選択・続きの読み込み・失敗の再試行。
+ // cfg={api,title,note,empty,valid,heads,label,rowOf,filters:[{key,label,type:'text'|'select'|'date',options:[[値,表示]]}]}
+ // 絞り込みは「絞り込む」で適用（Enterでも可）。条件・件数を変えると先頭から取り直す。条件はこの画面の中だけで持ち、URL・端末へ保存しない。
+ const LIMITS=[20,50,100,200],DEFAULT_LIMIT=50;
  function list(app,options,cfg){
   let gen=0,ctl=null;const section=el('section',{class:'panel',id:cfg.id});app.replaceChildren(section);
-  let rows=[],next=null,extra={};
+  let rows=[],next=null,extra={},applied={},limit=DEFAULT_LIMIT;
+  // 見出し・説明・絞り込み欄は1度だけ作る（入力中の欄を再描画で壊さない）。表と状態表示だけを body に描く。
+  const note=el('p',{class:'tiny muted'},cfg.note+' ');const reload=el('button',{type:'button',id:cfg.id+'-reload',class:'compact'},'最新を取得');reload.onclick=()=>load(false);note.append(reload);
+  const form=el('form',{id:cfg.id+'-filter',class:'history-filter',role:'search','aria-label':cfg.title+'の絞り込み'});
+  form.style.cssText='display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:flex-end;margin:.5rem 0';
+  const fields={};
+  for(const f of cfg.filters||[]){
+   const lab=el('label',{class:'tiny muted'});lab.style.cssText='display:flex;flex-direction:column;gap:.15rem';lab.append(document.createTextNode(f.label));
+   let c;
+   if(f.type==='select'){c=el('select',{name:f.key});c.append(el('option',{value:''},'すべて'));for(const[v,t]of f.options)c.append(el('option',{value:v},t));}
+   else if(f.type==='date'){c=el('input',{type:'date',name:f.key});}
+   else{c=el('input',{type:'text',name:f.key,maxlength:'50',autocomplete:'off',placeholder:'含む語'});}
+   fields[f.key]=c;lab.append(c);form.append(lab);
+  }
+  const limLab=el('label',{class:'tiny muted'});limLab.style.cssText='display:flex;flex-direction:column;gap:.15rem';limLab.append(document.createTextNode('表示件数'));
+  const limSel=el('select',{name:'limit',id:cfg.id+'-limit'});for(const n of LIMITS)limSel.append(el('option',{value:String(n)},n+'件'));limSel.value=String(DEFAULT_LIMIT);limLab.append(limSel);form.append(limLab);
+  const go=el('button',{type:'submit',class:'primary compact',id:cfg.id+'-apply'},'絞り込む'),clear=el('button',{type:'button',class:'compact',id:cfg.id+'-clear'},'条件をクリア');
+  form.append(go,clear);
+  const err=el('p',{id:cfg.id+'-filter-error',class:'tiny',role:'alert'});err.hidden=true;
+  const body=el('div');
+  section.append(el('h2',{},cfg.title),note,form,err,body);
+  const collect=()=>{const o={};for(const f of cfg.filters||[]){const v=fields[f.key].value.trim();if(v)o[f.key]=v;}return o;};
+  form.onsubmit=e=>{
+   e.preventDefault();const o=collect();
+   if(o.from&&o.to&&o.from>o.to){err.textContent='期間の開始日が終了日より後になっています。';err.hidden=false;fields.from?.focus();return;}
+   err.hidden=true;applied=o;limit=Number(limSel.value)||DEFAULT_LIMIT;load(false);
+  };
+  limSel.onchange=()=>form.requestSubmit();
+  clear.onclick=()=>{for(const f of cfg.filters||[])fields[f.key].value='';limSel.value=String(DEFAULT_LIMIT);err.hidden=true;applied={};limit=DEFAULT_LIMIT;load(false);};
+  const filtered=()=>Object.keys(applied).length>0;
   const paint=(status,error)=>{
-   section.replaceChildren(el('h2',{},cfg.title));
-   const note=el('p',{class:'tiny muted'},cfg.note+' ');const reload=el('button',{type:'button',id:cfg.id+'-reload',class:'compact'},'最新を取得');reload.onclick=()=>load(false);note.append(reload);section.append(note);
-   if(cfg.extraNote?.(extra))section.append(el('p',{id:cfg.id+'-since',class:'tiny muted'},cfg.extraNote(extra)));
-   if(status==='loading'&&!rows.length){section.append(el('p',{id:cfg.id+'-status',class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
-   if(status==='error'){const p=el('p',{id:cfg.id+'-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:cfg.id+'-retry',class:'compact'},'再試行');b.onclick=()=>load(false);p.append(b);section.append(p);if(!rows.length)return;}
-   if(!rows.length){section.append(el('p',{id:cfg.id+'-empty',class:'muted tiny'},cfg.empty));return;}
-   section.append(table(cfg.label,cfg.heads,rows.map(cfg.rowOf)));
-   if(next){const more=el('button',{type:'button',id:cfg.id+'-more',class:'compact'},status==='loading'?'読み込んでいます…':'さらに古い記録を読み込む');more.disabled=status==='loading';more.onclick=()=>load(true);section.append(el('p').appendChild(more).parentNode);}
-   else section.append(el('p',{id:cfg.id+'-end',class:'tiny muted'},'ここまでです。'));
+   body.replaceChildren();
+   if(cfg.extraNote?.(extra))body.append(el('p',{id:cfg.id+'-since',class:'tiny muted'},cfg.extraNote(extra)));
+   if(status==='loading'&&!rows.length){body.append(el('p',{id:cfg.id+'-status',class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
+   if(status==='error'){const p=el('p',{id:cfg.id+'-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:cfg.id+'-retry',class:'compact'},'再試行');b.onclick=()=>load(false);p.append(b);body.append(p);if(!rows.length)return;}
+   const moreBtn=label=>{const more=el('button',{type:'button',id:cfg.id+'-more',class:'compact'},status==='loading'?'読み込んでいます…':label);more.disabled=status==='loading';more.onclick=()=>load(true);body.append(el('p').appendChild(more).parentNode);};
+   if(!rows.length){body.append(el('p',{id:cfg.id+'-empty',class:'muted tiny'},filtered()?'条件に一致する記録はありません。':cfg.empty));if(next&&filtered())moreBtn('さらに古い記録から探す');return;}
+   body.append(el('p',{id:cfg.id+'-count',class:'tiny muted',role:'status'},rows.length+'件を表示'+(filtered()?'（絞り込み中）':'')));
+   body.append(table(cfg.label,cfg.heads,rows.map(cfg.rowOf)));
+   if(next)moreBtn(filtered()?'さらに古い記録から探す':'さらに古い記録を読み込む');
+   else body.append(el('p',{id:cfg.id+'-end',class:'tiny muted'},'ここまでです。'));
   };
   async function load(append){
-   ctl?.abort();const c=ctl=new AbortController(),g=++gen;if(!append){rows=rows;}paint('loading');
+   ctl?.abort();const c=ctl=new AbortController(),g=++gen;if(!append){rows=[];next=null;}paint('loading');
    try{
-    const q=append&&next?'?before='+encodeURIComponent(next):'';
-    const r=await fetch(cfg.api+q,{cache:'no-store',credentials:'same-origin',signal:c.signal});if(g!==gen)return;
+    const p=new URLSearchParams(applied);p.set('limit',String(limit));if(append&&next)p.set('before',next);
+    const r=await fetch(cfg.api+'?'+p.toString(),{cache:'no-store',credentials:'same-origin',signal:c.signal});if(g!==gen)return;
     if(r.status===401){options.unauthorized?.();return;}
+    if(r.status===400){paint('error','絞り込みの指定が正しくありません。条件を見直してください。');return;}
     if(!r.ok){paint('error',r.status===404?cfg.denied:cfg.failed);return;}
     const text=await r.text();if(text.length>2097152)throw Error('size');const v=JSON.parse(text);if(g!==gen)return;
     if(!cfg.valid(v)){paint('error','形式が正しくないため表示できません。再読み込みしてください。');return;}
@@ -1493,6 +1453,7 @@ window.SemGlobalAuditView=(()=>{
   stop=list(app,options,{id:'global-audit',title:'操作履歴',api:'/api/ui/admin/audit',label:'操作履歴。枠内でスクロール',
    note:'サービスとイベントで行われた操作を新しい順に表示します。操作前後の状態は、記録を始めた操作の分だけ詳細に出ます。',
    empty:'操作記録はまだありません。',denied:'操作履歴を表示できません。全体管理者の権限がなくなった可能性があります。',failed:'操作履歴を読み込めませんでした。',
+   filters:[{key:'from',label:'期間（開始日）',type:'date'},{key:'to',label:'期間（終了日）',type:'date'},{key:'actor',label:'操作者',type:'text'},{key:'scope',label:'操作項目1',type:'select',options:[['システム','システム'],['イベント','イベント']]},{key:'item',label:'操作項目2',type:'text'},{key:'action',label:'操作内容',type:'text'}],
    valid,heads:['時刻','操作者','操作項目1','操作項目2','操作内容'],
    rowOf:r=>({cells:[options.dateText(r.at),r.actorDisplayName,r.scope,r.item,r.action],open:b=>openDetail(r,b)})});
  }
@@ -1504,7 +1465,7 @@ window.SemApprovalHistoryView=(()=>{
  let stop=null;const {el,str,strOrNull,modal,list}=window.SemHistoryUi;
  const RESULT={Approved:'承認',Rejected:'否認'};
  const RK=['id','at','applicant','summary','reviewer','result'];
- const valid=v=>!!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=100&&strOrNull(v.next)&&strOrNull(v.recordedSince)&&v.rows.every(r=>r&&RK.every(k=>str(r[k])&&(k!=='result'||r[k] in RESULT)));
+ const valid=v=>!!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=200&&strOrNull(v.next)&&strOrNull(v.recordedSince)&&v.rows.every(r=>r&&RK.every(k=>str(r[k])&&(k!=='result'||r[k] in RESULT)));
  function validDetail(v){return !!v&&v.row&&RK.every(k=>str(v.row[k]))&&str(v.kind)&&str(v.requestedAt)&&strOrNull(v.eventTitle)&&strOrNull(v.applicantReason)&&typeof v.applicantReasonErased==='boolean'&&strOrNull(v.decisionReason);}
  function render(app,options){
   stop?.();app.replaceChildren();
@@ -1526,6 +1487,7 @@ window.SemApprovalHistoryView=(()=>{
    note:'全体管理者や担当管理者が承認・否認した申請を、判断の新しい順に表示します。',
    extraNote:v=>v.recordedSince?'この履歴は '+options.dateText(v.recordedSince)+' 以降の判断から記録しています（それ以前の判断は残っていません）。':'',
    empty:'承認・否認の記録はまだありません（記録は、この機能を入れたあとの判断から残ります）。',denied:'監査履歴を表示できません。全体管理者の権限がなくなった可能性があります。',failed:'監査履歴を読み込めませんでした。',
+   filters:[{key:'from',label:'期間（開始日）',type:'date'},{key:'to',label:'期間（終了日）',type:'date'},{key:'applicant',label:'申請者',type:'text'},{key:'summary',label:'申請事項',type:'text'},{key:'reviewer',label:'確認者',type:'text'},{key:'result',label:'承認／否認',type:'select',options:[['Approved','承認'],['Rejected','否認']]}],
    valid,heads:['時刻','申請者','申請事項','確認者','承認／否認'],
    rowOf:r=>({cells:[options.dateText(r.at),r.applicant,r.summary,r.reviewer,RESULT[r.result]],open:b=>openDetail(r,b)})});
  }
@@ -1723,11 +1685,6 @@ window.SemServiceRestoreView=(()=>{
     schNote={kind:'error',text:'保存されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には保存されません）。入力は残してあります。'};schPaint();
    }catch(e){if(g!==gen||hc!==hctl||e.name==='AbortError')return;schBusy=false;schNote={kind:'error',text:'通信に失敗しました。保存されたかどうかを確認できません。もう一度押すと同じ操作として再送します。入力は残してあります。'};schPaint();}
   }
-  // ---- サービス設定の自動保管の説明（一覧は「バックアップ一覧」へ統合。docs/ui/SERVICE-SETTINGS-BACKUP-CONNECTION.ja.md） ----
-  const ssBox=el('section',{class:'panel',id:'service-settings-backup'});manual.after(ssBox);
-  ssBox.append(el('h2',{},'サービス設定の自動保管'),
-   el('p',{class:'tiny muted'},'サービス管理の各項目（共通設定・イベントプリセット設定・通知設定・バックアップの実行時刻など）を保存するたびに、設定の情報だけを自動で保管します。続けて保存したときは1件にまとまります。保管は作成から7日間で、件数の上限はありません。イベント・参加者・アカウントのデータと、メールのパスワードは含まれません。'),
-   el('p',{class:'tiny muted',id:'ssb-note'},'保管は「バックアップ一覧」に並び、「ロールバック」でサービス設定だけを選んだ時点へ戻せます（戻す前の状態も保管するので、やり直せます）。サービス全体を戻す復旧とは別のものです。'));
   const ssSize=n=>n===null?'—':n<1024?n+' バイト':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
   // 戻す操作：試算（GET preview）→ 確認 → 実行（POST restore）。ssr＝{id,at,phase:'loading'|'preview'|'running'|'done'|'error',data,msg}
   const SS_WORD='戻す';let ssr=null;

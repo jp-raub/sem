@@ -174,6 +174,45 @@ Check(await ReadAt("a2") is null && snap == await MessagesDump(), "境界で拒�
 var finalOk = await a.Post(Read("a2"), new { });
 Check(finalOk.Code == 200 && await ReadAt("a2") == h.Clock.Now.ToUnixTimeSeconds(), "（前提）境界検査後も通常の経路は生きている");
 
+// ---- 削除：受信箱の通知は本人が削除しない限り残る（通知の要件・QNT23の訂正） ---------------------------------------
+string Del(string id) => $"/api/ui/messages/{Uri.EscapeDataString(id)}/delete";
+await AddMessages(alice.Id, "z", 4);
+Check((await anon.Post(Del("z1"), new { })).Code == 401 && await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z1")), "未認証の削除は401で何も消さない");
+var delOthers = await TableHashes(false);
+var bobRows = await h.Db(d => d.Messages.CountAsync(m => m.UserId == bob.Id));
+var delIdor = await a.Post(Del("b2"), new { });
+var delMissing = await a.Post(Del("no-such-message"), new { });
+Check(delIdor.Code == 404 && delMissing.Code == 404 && delIdor.Body == delMissing.Body && await h.Db(d => d.Messages.AnyAsync(m => m.Id == "b2")), "他人宛・存在しないIDの削除は同じ404で何も消さない");
+var zUnread = await UnreadCount(a);
+var delOk = await a.Post(Del("z1"), new { });
+Check(delOk.Code == 200 && delOk.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["deleted", "unread"]) && delOk.Json().GetProperty("deleted").GetBoolean() && delOk.Json().GetProperty("unread").GetInt32() == zUnread - 1, "本人宛の削除は200で、残りの未読数だけを返す");
+Check(!await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z1")) && await h.Db(d => d.Messages.CountAsync(m => m.Id.StartsWith("z"))) == 3, "削除したのは指定の1件だけ");
+Check(!delOk.Body.Contains(TitleSentinel) && !delOk.Body.Contains("z1") && !delOk.Body.Contains(bob.Id), "削除の応答に件名・ID・他人の情報を出さない");
+Check((await a.Post(Del("z1"), new { })).Code == 404, "同じ削除の再送は404（すでに無い）");
+Check((await a.Get(List)).Json().GetProperty("messages").EnumerateArray().All(m => m.GetProperty("id").GetString() != "z1") && (await a.Get(List + "/z1")).Code == 404, "削除した通知は一覧にも本文にも出ない");
+Check(await h.Db(d => d.Messages.CountAsync(m => m.UserId == bob.Id)) == bobRows && delOthers.SequenceEqual(await TableHashes(false)), "他人の通知とMessages以外の全表（Audits含む）は不変");
+Check(await h.Db(d => d.Audits.CountAsync()) == 0, "削除も監査（Audits）へは書かない");
+Check((await a.Send(HttpMethod.Post, Del("z2"), "{\"userId\":\"" + bob.Id + "\"}")).Code == 400 && (await a.Send(HttpMethod.Post, Del("z2") + "?x=1", "{}")).Code == 400 && (await a.Send(HttpMethod.Get, Del("z2"), sendOrigin: false, csrfHeader: false)).Code == 405, "削除の境界（別ユーザー指定・クエリ・GET）は既読保存と同じ");
+foreach (var method in new[] { HttpMethod.Put, HttpMethod.Delete, HttpMethod.Patch })
+    Check((int)(await a.Send(method, Del("z2"), "{}")).Code is 404 or 405, method + " は削除の経路に未対応");
+Check(await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z2")), "拒否された削除は何も消さない");
+// 管理者向けの通知で配信が未完了（Pending／Sending）のものは、送信が受信箱の本文を読むため削除させない（409）。
+await h.Db(async d =>
+{
+    d.AdminNotificationDeliveries.Add(new AdminNotificationDelivery { MessageId = "z2", Channel = "Mail", UserId = alice.Id, Kind = "InvitationRequested", Due = 1, Expires = 9_999_999_999, Status = "Pending" });
+    d.AdminNotificationDeliveries.Add(new AdminNotificationDelivery { MessageId = "z3", Channel = "Push", UserId = alice.Id, Kind = "InvitationRequested", Due = 1, Expires = 9_999_999_999, Status = "Sent" });
+    await d.SaveChangesAsync();
+});
+Check((await a.Post(Del("z2"), new { })).Code == 409 && await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z2")), "配信が未完了の通知は409で削除しない");
+Check((await a.Post(Del("z3"), new { })).Code == 200 && !await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z3")), "配信が済んだ（Sent）通知は削除できる");
+await h.Db(d => d.AdminNotificationDeliveries.Where(x => x.MessageId == "z2").ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, "Cancelled")));
+Check((await a.Post(Del("z2"), new { })).Code == 200 && !await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z2")), "配信が取り消された後は削除できる");
+await h.Db(d => d.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_message_delete BEFORE DELETE ON Messages BEGIN SELECT RAISE(ABORT,'synthetic-delete-failure'); END;"));
+var delFailed = await a.Post(Del("z4"), new { });
+Check(delFailed.Code == 500 && await h.Db(d => d.Messages.AnyAsync(m => m.Id == "z4")) && !delFailed.Body.Contains("synthetic-delete-failure"), "削除の失敗は500で通知を消さず、詳細を返さない");
+await h.Db(d => d.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_message_delete;"));
+Check((await a.Post(Del("z4"), new { })).Code == 200, "失敗後も同じ要求で削除できる");
+
 // ---- ロールバック（トリガー注入） -----------------------------------------------------------------------
 await h.Db(d => d.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_message_read BEFORE UPDATE ON Messages BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
 var failBefore = await MessagesDump();

@@ -53,6 +53,19 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
   calls.length=0;await page.evaluate(route=>location.hash=route,route);await page.waitForSelector('#unconnected-scope');check(await page.locator('#app h1').textContent()===title&&await page.locator('tbody,.stats,#signed-in-person').count()===0,'名前付き経路／不明URLの表示を一覧へ変換しない '+route);check(await page.locator('#app button,#app input,#app select').count()===0,'未接続の保存・許可・発行操作を実行可能にしない');check(calls.every(p=>['/api/ui/appearance','/api/ui/site','/api/ui/messages/unread','/api/ui/push/config','/api/ui/push/current/status'].includes(p)),'未接続経路で一覧や私有業務データを要求しない');
  }
  await page.evaluate(()=>location.hash='#/admin/users');await page.waitForFunction(()=>document.querySelector('#app h1')?.textContent==='サービス管理を表示できません');check(await page.locator('#app [role=alert]').textContent()==='全体管理者の権限が必要です。','非全体管理者の直接URLも管理表示へ進めない');
+ // サイドメニュー：表示設定は含む設定項目をサブメニューに出し、サービス管理は項目名を押して展開／折りたたみする（2026-12-30 指示）
+ await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
+ {const sub=()=>page.locator('#header-drawer a.menu-l2[data-target]').evaluateAll(a=>a.map(x=>x.textContent));
+  const names=await sub();check(['デザイン設定','ライトモード・ダークモード設定','配色設定','表の行の高さ'].every(n=>names.includes(n)),'表示設定の項目がサブメニューに出る（'+names.join('、')+'）');}
+ // 表の行の高さ（共通の形：window.SemTableDensity と html[data-density]）。表示設定のページで選べて、標準は何も付けない。
+ await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
+ check(await page.locator('input[name=table-density]').count()===3&&await page.locator('input[name=table-density]:checked').getAttribute('value')==='standard'&&await page.evaluate(()=>document.documentElement.dataset.density===undefined),'表の行の高さ：既定は標準で、html に data-density を付けない');
+ await page.locator('input[name=table-density][value=compact]').check();
+ check(await page.evaluate(()=>document.documentElement.dataset.density==='compact'&&window.SemTableDensity.get()==='compact'&&localStorage.getItem('sem.table-density')==='compact'),'表の行の高さ：コンパクトを選ぶと全体へ効き、この端末に1つだけ残る');
+ await page.locator('input[name=table-density][value=standard]').check();
+ check(await page.evaluate(()=>document.documentElement.dataset.density===undefined),'表の行の高さ：標準へ戻すと印を外す');
+ await page.evaluate(()=>localStorage.removeItem('sem.table-density'));
+ await page.evaluate(()=>location.hash='#/admin/users');await page.waitForFunction(()=>document.querySelector('#app h1')?.textContent==='サービス管理を表示できません');
  await page.evaluate(()=>localStorage.removeItem('sem.layout-mode'));/* 表示形式の好みを残さない（他の検査は保存領域が空であることを確かめる） */check(await page.evaluate(()=>window.__semNotificationCalls===0)&&writes.length===0,'共通メニュー操作で通知許可要求・書込み0');context.off('request',watch);
  await page.locator('#app a[href="#/"]').click();await page.waitForSelector('#signed-in-person');
 };

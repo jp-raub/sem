@@ -13,7 +13,7 @@ assert 'mode is null or "demo"' in settings and 'SEM_PRODUCT_MIXED_CONFIGURATION
 adapter=(web/'ProductUI/authentication.js').read_text()
 assert 'navigator.credentials.get' in adapter and 'PublicKeyCredential.parseRequestOptionsFromJSON' in adapter
 # 例外は「過去ログインの目印」（固定値'1'の1キーだけ・ヒント）の3関数のみ（PR③）。
-assert adapter.count('localStorage')==13 and "const AUTO_KEY='sem-auto-refresh-v1'" in adapter and 'auto-refresh-switch' in adapter and 'refresh-now' not in adapter and "const layoutKey='sem.layout-mode'" in adapter and adapter.count('localStorage.setItem(layoutKey,v)')==1 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
+assert adapter.count('localStorage')==15 and "const AUTO_KEY='sem-auto-refresh-v1'" in adapter and 'auto-refresh-switch' in adapter and 'refresh-now' not in adapter and "const layoutKey='sem.layout-mode'" in adapter and adapter.count('localStorage.setItem(layoutKey,v)')==1 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
 assert 'sessionStorage' not in adapter
 for project in (root/'src').glob('*/*.csproj'):
     # 例外：メール送信設定の検査（10章④）が internal の差し込み口（MailProbeOverride）を登録できるよう、Sem.Authentication だけが InternalsVisibleTo でFixtureへ内部を見せる（依存・参照ではない。下で名指しで確認する）。
@@ -826,7 +826,7 @@ assert (root/'tests/Sem.EventEntry.Checks/OwnCommentDeleteChecks.cs').exists() a
 entry_ui=view[view.index('// ---- 本人の演奏登録（WP15 PR③b）'):view.index('// コメント下書きは同一文書の本人×イベントだけ。')]
 assert entry_ui.count("'registration'")==1 and entry_ui.count('fetch(')==0 and entry_ui.count('overviewSend(')==1  # 送信は共通のPOST部品（CSRF・同一オリジン）経由で、登録APIへだけ
 assert not _re3.search(r'localStorage|document\.cookie|indexedDB|Math\.random|\bmock|demo|\.db\b|setTimeout|setInterval',entry_ui)  # 端末保存・模擬動作・ダミー値・時限の成功表示を使わない
-assert 'if(!s||s.busy||s.editing)return;const gate=enButtonState(v);if(gate.disabled)return;' in entry_ui and 's.busy=true' in entry_ui and 's.op=createUuid()' in entry_ui and 's.sig!==sig' in entry_ui  # 二重送信の防止・同じ内容は同じoperationId・内容を変えたら新しいoperationId
+assert 'if(!s||s.busy||s.editing)return;if(!s.flow)return;const gate=enGate(v,s.flow);if(gate.disabled)return;' in entry_ui and 's.busy=true' in entry_ui and 's.op=createUuid()' in entry_ui and 's.sig!==sig' in entry_ui  # 二重送信の防止・同じ内容は同じoperationId・内容を変えたら新しいoperationId
 assert 'enCount(text)' in entry_ui and 'if(n>=3)body.comment=text' in entry_ui and 'answers[q.id]=' in entry_ui and 'q.required&&!t' in entry_ui  # 3文字以上だけcomment・全設問をキー付きで送る・必須はUIで先にブロック
 assert 'const definite=r.status>=400&&r.status<500' in entry_ui and "s.error='サーバーでエラーが発生しました" in entry_ui and 'if(ok){' in entry_ui  # 成功表示は検証済みの200だけ
 assert "editing:()=>overviewScope!==null||enHold()" in view and 'enReset()' in view and "window.addEventListener('pagehide',()=>{closeCreate();enReset();})" in view  # 入力中・送信中は再取得しない・認証消失／画面離脱で状態を捨てる
@@ -834,9 +834,9 @@ assert 'entry-scope' in entry_ui and '代理登録は接続済みです' in entr
 # WP16 PR②：観覧のみの申込みのUI接続。送信先は観覧API1本（共通のPOST部品経由・同じ送信関数）・演奏登録と同じ二重送信防止／operationId規則／必須ブロック／3文字以上のコメント。
 # 観覧は「枠未選択・Custom・本人が未登録・編集modeでない」だけ（MaxPicksは問わない）。満員は無効。成功は検証済みの200（status==='registered'）だけ。
 assert "sp?'spectator':'registration'" in entry_ui and entry_ui.count('overviewSend(')==1 and entry_ui.count('fetch(')==0
-assert "if(!s.selected.size&&s.form&&v.phaseKind==='Custom'&&v.selfState==='none'){" in entry_ui and "mode:'spectator'" in entry_ui and "'観覧のみで申し込む'" in entry_ui and "'参加人数上限に達しています'" in entry_ui and 'function enFull(v)' in entry_ui
+assert "if(flow==='spectator'){" in entry_ui and "if(!(s.form&&v.phaseKind==='Custom'&&v.selfState==='none'))return{disabled:true,hide:true,mode:flow};" in entry_ui and "'参加人数上限に達しています'" in entry_ui and 'function enFull(v)' in entry_ui  # 観覧のみは「Custom・本人が未登録」だけ。満員は無効（押せるのはキャンセル待ちを受け付けるときだけ）
 assert "function enForm(v,editing){return !editing&&v.phaseKind==='Custom'&&enValid(v)&&(v.maxPicks!==0||v.selfState==='none'||enAnswerable(v));}" in entry_ui  # MaxPicks=0でも観覧のみ・回答だけの更新を受け付ける状態なら設問・コメント欄を描く
-assert 'data-entry-mode="${btn.mode}"' in entry_ui and "['registered','waitlisted'].includes(b.status)&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean'" in entry_ui  # 成功表示は検証済みの応答だけ
+assert 'data-entry-mode="${g.mode}"' in entry_ui and "['registered','waitlisted'].includes(b.status)&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean'" in entry_ui  # 成功表示は検証済みの応答だけ
 assert "code==='performer'" in entry_ui and "code==='already'" in entry_ui and "sp||am?{phaseId:v.phaseId,answers}:{phaseId:v.phaseId,slotIds:[...s.selected],answers}" in entry_ui and 'JSON.stringify({mode:gate.mode,...body})' in entry_ui  # 観覧に slotIds を送らない・種別を含む署名で operationId を切り替える
 assert '観覧のみの申込みは接続済み' in view and '観覧のみの申込み' not in view[view.index('id="entry-scope"'):view.index('id="entry-scope"')+260]  # 未接続の一覧から観覧を外す
 assert 'SEM_FOCUSED_EVENT_ENTRY' in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_ENTRY: '1'" in workflow and (root/'scripts/event-entry-browser.cjs').exists()
@@ -845,7 +845,7 @@ assert 'SEM_FOCUSED_EVENT_ENTRY' in (root/'scripts/product-authentication-browse
 # 成功は検証済みの200（status==='updated'・operationId一致・answersSavedが整数・commentPostedが真偽値）だけ。成功後は詳細を取り直して公開集計を再描画し、未送信のコメントは投稿できたときだけ空にする。
 assert entry_ui.count("am?'answers':sp?'spectator':'registration'")==1 and entry_ui.count('overviewSend(')==1 and entry_ui.count('fetch(')==0  # 送信先は共通のPOST部品経由で、回答APIは1経路
 assert "function enAnswerable(v){return (v.selfState==='performer'||v.selfState==='spectator')&&Array.isArray(v.entryQuestions)&&v.entryQuestions.length>0;}" in entry_ui and 'maxPicks' not in entry_ui[entry_ui.index('function enAnswerable'):entry_ui.index('function enForm')]  # 参加者かつ設問あり。MaxPicksを問わない
-assert "if(!s.selected.size&&s.form&&enAnswerable(v))return{text:'設問回答を更新'+(pending?'・コメント投稿':''),disabled:s.busy,mode:'answers'};" in entry_ui and entry_ui.index("if(s.editing)return")<entry_ui.index("mode:'spectator'")<entry_ui.index("mode:'answers'")  # 編集中は先に無効・未参加は観覧モード・枠を選べばpartsモード
+assert "if(flow==='answers'){if(!(s.form&&enAnswerable(v)&&!s.selected.size))return{disabled:true,hide:true,mode:flow};" in entry_ui and entry_ui.index("if(s.editing)return")<entry_ui.index("if(flow==='spectator')")<entry_ui.index("if(flow==='answers')")  # 編集中は先に無効・観覧・回答・パートの順
 assert "b.status==='updated'&&Number.isSafeInteger(b.answersSaved)&&typeof b.commentPosted==='boolean'" in entry_ui and 'b.operationId===op' in entry_ui and "'設問回答を更新しました（登録パートと登録数は変更していません）'" in entry_ui  # 形式違いの200は成功にしない
 assert "code==='notParticipant'" in entry_ui and 'JSON.stringify({mode:gate.mode,...body})' in entry_ui  # 参加していない409・署名に種別を含む
 assert '設問回答だけの更新・コメントのみの投稿・管理者による代理登録は未接続' not in view and '設問回答だけの更新（公開集計へ即時反映）とコメントのみの投稿も接続済み' in view and '設問回答だけの更新' not in view[view.index('id="entry-scope"'):view.index('id="entry-scope"')+120]  # 未接続の一覧から外す（WP17 PR④でコメントのみの投稿も接続済みへ）
@@ -857,8 +857,8 @@ cm_ui=view[view.index('function cmFail('):view.index('function bindComment(')]  
 assert view.count("'comments'")==2 and "cm?'comments':am?'answers':sp?'spectator':'registration'" in entry_ui and "JSON.stringify({operationId:rec.op,comment:text}),'comments',{}" in cm_ui  # 送信先は2入口のみ
 assert 'overviewSend(' in cm_ui and 'fetch(' not in cm_ui and 'localStorage' not in cm_ui and 'sessionStorage' not in cm_ui and 'phaseId' not in cm_ui and 'slotIds' not in cm_ui and 'answers' not in cm_ui  # 共通のPOST部品経由・端末ストレージなし・本文はcommentだけ
 assert "const body=cm?{}:sp||am?{phaseId:v.phaseId,answers}:{phaseId:v.phaseId,slotIds:[...s.selected],answers};if(n>=3)body.comment=text;" in entry_ui and "qs=cm?[]:v.entryQuestions" in entry_ui  # commentモードの本文は comment だけ（設問・phaseId・slotIdsなし）
-assert "if(!s.selected.size&&pending&&v.canComment)return{text:'コメントを投稿',disabled:s.busy,mode:'comment'};" in entry_ui and entry_ui.index("if(s.editing)return")<entry_ui.index("mode:'spectator'")<entry_ui.index("mode:'answers'")<entry_ui.index("mode:'comment'")<entry_ui.index("mode:'parts'}",entry_ui.index("mode:'comment'"))  # 編集中→観覧→回答→コメント→partsの順
-assert "const commentOn=v.canComment&&!s.editing&&!s.busy;" in entry_ui and "btn.dataset.entryMode=b.mode" in entry_ui  # コメント欄はフォームに依存せず受付中なら有効（編集modeは除く）。入力でモード表示も更新
+assert "mode:'comment'" not in entry_ui and '#apply-parts' in entry_ui and 'id="entry-cancel"' in entry_ui  # 主ボタンのコメントモードは廃止（コメントのみの投稿は独立モーダル。申込みのモーダルでは任意のコメントを同時に送る）
+assert "v.canComment&&!dis?'':' disabled'" in entry_ui and 'id="comment-input"' in entry_ui  # コメント欄はフォームに依存せず受付中なら有効（編集modeは除く）。入力でモード表示も更新
 assert "Object.keys(b).sort().join(',')==='operationId,status'&&b.operationId===op&&b.status==='posted'" in entry_ui and "Object.keys(b).sort().join(',')==='operationId,status'&&b.operationId===rec.op&&b.status==='posted'" in cm_ui  # 形式違いの200は成功にしない（主ボタン・モーダル）
 assert "if(cm){s.error=cmFail(status,code);" in entry_ui and "toast('コメントを投稿しました')" in cm_ui and 'commentOps.delete(editor.id)' in cm_ui and 'commentOps.clear()' in view and 'editor.discard=true;close();' in cm_ui  # エラー表示は共通関数・成功で下書きと操作番号を破棄しトースト
 assert "createBusy:()=>createBusyNow()||commentBusyNow()||!!commentDelete?.busy||!!selfRelease?.busy||!!rqModal?.busy||!!scModal?.busy||!!mnModal?.busy||!!cnModal?.busy||!!pxModal?.busy||!!nxm?.busy||!!peModal?.busy,commentSubmit,commentDeleteSubmit,closeCommentDelete,selfReleaseSubmit,closeSelfRelease,checkinQrSubmit,closeCheckinQr," in view and "window.SemEventView.commentSubmit({close:()=>dialog.close(),unauthorized:()=>profileFailure({unauthorized:true}),saved:()=>refresh(true)})" in adapter and "dialog.addEventListener('cancel',e=>{if(window.SemEventView.createBusy())e.preventDefault();})" in adapter  # 送信中は×・Escapeで閉じない・成功で詳細を取り直す
@@ -1697,7 +1697,7 @@ for _f in sorted((web/'Runtime').rglob('*.cs')):
     if _f.name=='InboxNotifications.cs': continue
     _t=''.join(l for l in _f.read_text().splitlines(True) if not l.strip().startswith('//') and not l.strip().startswith('///'))
     assert not _re.search(r'Messages\.(Add|AddRange|AddAsync|Remove|RemoveRange)\(',_t) and not _re.search(r'new Message\s*\{',_t), _f.name+'：Runtimeで Messages へ行を追加・削除するのは InboxNotifications.cs だけ'
-    if _f.name!='MessageReadEditService.cs': assert not _re.search(r'Messages[^;]*Execute(Update|Delete)',_t), _f.name+'：Messagesの更新は既読保存（MessageReadEditService）だけ'
+    if _f.name not in ('MessageReadEditService.cs','MessageDeleteService.cs'): assert not _re.search(r'Messages[^;]*Execute(Update|Delete)',_t), _f.name+'：Messagesの更新は既読保存（MessageReadEditService）と本人による削除（MessageDeleteService）だけ'
 assert 'InboxNotifications.AddAsync(db, NotificationKind, id, admins, NotificationTitle, NotificationBody, now, ct)' in iv_code and iv_code.count('InboxNotifications.AddAsync')==1 and 'u.IsAdmin && u.Enabled && u.EmailConfirmed && u.Id != s.UserId' in iv_code  # 有効・メール確認済みの全体管理者（依頼者本人を除く）へ
 assert iv_code.index('previous.Count > 0')<iv_code.index('"pendingExists"')<iv_code.index('db.InvitationRequests.Add(')<iv_code.index('new Audit {')<iv_code.index('SaveChangesAsync')<iv_code.index('InboxNotifications.AddAsync')<iv_code.index('return new(EventAdminStatus.Ok, ViewOf(id, StatusPending')  # 依頼＋監査の保存の後・コミット前（同じTx内）。冪等再送・pendingExistsでは通知まで進まない
 assert 'InboxNotifications.AddAsync(db, DecisionNotificationKind, requestId, requester,' in ii_code and ii_code.count('InboxNotifications.AddAsync')==1 and decide.index('changed != 1')<decide.index('InboxNotifications.AddAsync')<decide.index('return new(EventAdminStatus.Ok, new DecidedRequestView') and 'u.Id == request.UserId && u.Enabled && u.EmailConfirmed' in decide  # Pending条件付きUPDATEが1行のときだけ・同じTx内で依頼者へ1件（無効・未確認の依頼者は対象外にするだけで判断は成功）
@@ -1780,7 +1780,7 @@ assert (root/'scripts/invitation-admin-write-browser.cjs').exists() and 'invitat
 # WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
 import re as _re
 # 権限の保存はユーザー一覧ページ（T29 PR-5〜7。PR-8でサービス管理の編集モード側の権限の下書き・保存を撤去）の1か所だけ。
-role_ui=''.join(l for l in (admin_view.split(' // 権限の編集モード（このページだけの下書き）',1)[1].split(' const accountsEditing=',1)[0]+admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]).splitlines(True) if not l.strip().startswith('//'))
+role_ui=''.join(l for l in (admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]+' async function doRole'+admin_view.split(' async function doRole',1)[1].split('\n }\n',1)[0]).splitlines(True) if not l.strip().startswith('//'))
 assert 'site.roles' not in admin_view and 'rApply' not in admin_view and 'openRole' not in admin_view and 'reloadRoles' not in admin_view and 'roleSubmit' not in admin_view  # T29 PR-8：サービス管理の編集モードの権限の下書きは残さない
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
 assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/push-service'")==1 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。サービス全体のPush配信の状態はGETの1か所だけで、保存しない）
@@ -1790,10 +1790,10 @@ for other in (web/'ProductUI').glob('*.js'):
 assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
-assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
-assert 'expectedIsAdmin:u.isAdmin,isAdmin:a.draft.get(u.id)' in role_ui and 'filter(u=>a.draft.has(u.id))' in role_ui and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
+assert "r.status===200&&keys(v,'users')" in role_ui and 'v.users[0].id===f.row.id&&v.users[0].isAdmin===want' in role_ui and 'v.users.length===1' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
+assert 'expectedIsAdmin:f.row.isAdmin,isAdmin:want' in role_ui and 'acct-roles-edit' not in admin_view and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
 assert 'localStorage' not in role_ui and 'sessionStorage' not in role_ui and 'console.' not in role_ui and not _re.search(r'\.email\b|\bemail:',role_ui)  # 端末保存・console・メールを使わない（DTOは真偽だけ）
-assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'a.draft.get(env.actor)===false' in role_ui and 'acct-self-confirm' in role_ui  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
+assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'selfBox?.checked' in role_ui and 'admin-role-self-confirm' in admin_view  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
 assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない
@@ -2126,7 +2126,7 @@ assert '# 代理登録UIの第1段（検索と現状の表示）の接続' in (r
 pm_ui=view.split('// ---- 代理で操作（タイムテーブル。T28',1)[1].split('// ---- 管理者の受付取消（WP19 PR⑩）',1)[0]
 assert all(w not in pm_ui for w in ('fetch(','pxPost(','bkFetch(','overviewSend(','localStorage','sessionStorage','console.','innerHTML','insertAdjacentHTML','document.write','method:','notify:','skipMail','proxy/','/releases','createUuid','XMLHttpRequest','sendBeacon','location.hash','history.')) and 'dangerouslySet' not in pm_ui  # 送信はしない（通信は px の関数だけ）・端末保存・console・HTML挿入なし・通知を省く項目なし
 assert "id:'proxy-mode'" in pm_ui and "id:'proxy-bar'" in pm_ui and "if(!v.canManage||editing||!px||px.hidden){pm.on=false;" in pm_ui and "if(wasOn)render(v,options);return;}" in pm_ui and 'pm.on=false;pm.picked.clear();pm.notice=\'\';if(pm.v&&pm.options)render(pm.v,pm.options);' in pm_ui and "if(!pm||pm.key!==key)pm={key,on:false,picked:new Set()" in pm_ui and "pmMount(v,options,editingOverview,cks);" in view and 'pmEnd();}' in view and 'pm=null;}' in view  # 管理者・編集モード外・代理登録が有効なときだけ入口を作る・既定OFF・権限喪失（404）・編集モード・利用者変更で終了
-assert "if(!hint){pm.on=false;return;}" in pm_ui and 'pmCells();' in pm_ui and 'pmCells();}\n function enBind' in view and "if(pmOn())return{text:'代理で操作中は自分の登録はできません',disabled:true,mode:'parts'};" in view and 'pmOn()' in view.split('function enPanel(',1)[1].split('function enPaint(',1)[0] and "pxRegOpen([...pm.picked])" in pm_ui and "b.onclick=()=>pxRelOpen(s.id)" in pm_ui and "b.onclick=()=>pxSelect(s.userId)" in pm_ui and 'if(s.isOwn){b.disabled=true;' in pm_ui  # モード中は本人の登録を無効にする・代理の選択は本人の選択（en.selected）と別の集合・自分自身は対象にできない・他人の枠は対象の切替・対象者の枠は削除
+assert "if(!hint){pm.on=false;return;}" in pm_ui and 'pmCells();' in pm_ui and 'pmCells();}\n function enBind' in view and "if(pmOn())return{disabled:true,reason:'代理で操作中は自分の登録はできません',mode:flow};" in view and 'pmOn()' in view.split('function enPanel(',1)[1].split('function enPaint(',1)[0] and "pxRegOpen([...pm.picked])" in pm_ui and "b.onclick=()=>pxRelOpen(s.id)" in pm_ui and "b.onclick=()=>pxSelect(s.userId)" in pm_ui and 'if(s.isOwn){b.disabled=true;' in pm_ui  # モード中は本人の登録を無効にする・代理の選択は本人の選択（en.selected）と別の集合・自分自身は対象にできない・他人の枠は対象の切替・対象者の枠は削除
 assert "pxAnsStart();" in pm_ui and "review.onclick=()=>pxAnsOpen()" in pm_ui and "pxSelect(id,true)" in pm_ui and "c.pending!==null" in pm_ui and "'破棄して切り替える'" in pm_ui and "'このまま続ける'" in pm_ui  # 回答の更新は代理登録タブと同じ下書き・確認ダイアログ・切替時の破棄確認
 assert '# 代理で操作（タイムテーブル）の接続' in (root/'docs/ui/PROXY-TIMETABLE-CONNECTION.ja.md').read_text() and 'PROXY-TIMETABLE-CONNECTION' in (root/'docs/ui/IMPLEMENTATION-MAP.ja.md').read_text() and 'SEM_FOCUSED_PROXY_TIMETABLE' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/proxy-timetable-browser.cjs').exists()  # 文書・集中検査が追随している
 # WP25 PR③：管理者の任意通知（サーバーのみ・UI未接続・migrationなし・受信箱のみ・Pushなし）。受信箱へはInboxNotifications経由だけ。権限はDBで毎回確認しTx内で再確認、監査は種別とイベントIDだけ。
@@ -2719,7 +2719,7 @@ assert _cat_rules and _cat_audit and _cat_rules.group(1) == _cat_audit.group(1) 
 # T61 PR-3（docs/runtime/MAIL-SETTINGS-REWORK-DESIGN.ja.md PR-3・2.8・12章）：旧操作（draft／test-send／verify／activate／rollback）の撤去。新しい操作だけが残り、旧の API・サービス・用途・調整値は無い。
 _ms_view=(web/'ProductUI/mail-settings-view.js').read_text()
 _ms_actions=lambda name: _re_mail.findall(r'"([a-z-]+)"', _ms_ep.split(name,1)[1].split(';',1)[0])
-assert _ms_actions('static readonly string[] Actions =')==['state','pending','reauth-options','submit','resend','approve'], _ms_actions('static readonly string[] Actions =')  # 受ける操作はこの6つだけ（それ以外は404）
+assert _ms_actions('static readonly string[] Actions =')==['state','pending','reauth-options','submit','resend','approve','cancel'], _ms_actions('static readonly string[] Actions =')  # 受ける操作はこの7つだけ（それ以外は404）
 assert _ms_actions('static readonly string[] SetupActions =')==['state','pending','submit','resend','approve']  # 初期設定の限定セッションに許す操作（再認証の発行なし）
 for _w in ('"draft"','"test-send"','"verify"','"activate"','"rollback"','ParseDraft','ParseVerify','ParseActivate','ParseRollback','ParseTest','SaveDraftAsync','TestSendAsync','VerifyAsync(','ActivateAsync','RollbackAsync(session','MailSettingsPurpose.Draft','MailSettingsPurpose.Activate','MailSettingsPurpose.Rollback'):
     assert _w not in _ms_ep, _w  # エンドポイントに旧操作の名前・入力解析・呼び出しが無い
@@ -2727,7 +2727,7 @@ for _w in ('SaveDraftAsync','TestSendAsync','VerifyAsync(AccountPasskeySession',
            'VerifyPurpose','VerifyHash(','VerificationLifetime','ActivationWindow','DraftAction','TestSentAction','VerifiedAction','RolledBackAction','MailSettingsPurpose.Draft','MailSettingsPurpose.Activate','MailSettingsPurpose.Rollback','verification-expired','VerifyBody('):
     assert _w not in _ms_svc and _w not in _ms_opt, _w  # サービス・調整値に旧操作の部品が無い
 assert 'enum MailSettingsPurpose { Submit, Approve }' in _ms_svc and '"submit" => MailSettingsPurpose.Submit' in _ms_ep and '"approve" => MailSettingsPurpose.Approve' in _ms_ep and '"draft" =>' not in _ms_ep  # 再認証の用途は submit・approve だけ（旧の用途の challenge は発行しない＝理由なしの入れ替えに使えない）
-assert _re_mail.findall(r'public (?:async )?Task<[^\n]*?> (\w+)\(', _ms_svc)==['AuthorizeAsync','ReadAsync','ReauthOptionsAsync','SubmitAsync','ResendAsync','ApproveAsync','ReadPendingAsync']  # 公開の操作は新しい流れ（保存・再送・承認・pending）と状態・再認証の発行だけ
+assert _re_mail.findall(r'public (?:async )?Task<[^\n]*?> (\w+)\(', _ms_svc)==['AuthorizeAsync','ReadAsync','ReauthOptionsAsync','SubmitAsync','ResendAsync','ApproveAsync','CancelAsync','ReadPendingAsync']  # 公開の操作は新しい流れ（保存・再送・承認・pending）と状態・再認証の発行だけ
 # 旧の検証トークン（msv:）：発行も消費もしない。既存の行が残っていても承認は msp: だけを見るので無視され、新しい保存（submit）で掃除する。
 assert _ms_svc.count('LegacyVerifyTicketPrefix')==2 and 'LegacyVerifyTicketPrefix = "msv:"' in _ms_svc and 'new EmailTicket { Id = LegacyVerifyTicketPrefix' not in _ms_svc and 't.Id.StartsWith(LegacyVerifyTicketPrefix) || t.Id.StartsWith(ApproveTicketPrefix)' in _ms_svc
 assert 't.Id == ApproveTicketPrefix + input.RevisionId' in _approve and 'LegacyVerifyTicketPrefix' not in _approve and 'Hash(ApprovePurpose' in _ms_svc  # 承認は msp: の行・用途 mail-settings-approve: のハッシュだけ
@@ -2750,7 +2750,7 @@ assert '/assets/mail-settings-view.js' in program and '"mail-settings-view.js"' 
 assert "const API = '/api/admin/mail-settings/'" in _ms_view and all(f"'{a}'" in _ms_view for a in ('state','pending','reauth-options','submit','resend','approve'))
 # 新しい流れ（T61 PR-2）：旧操作（draft／test-send／verify／activate／rollback）は画面から呼ばない。呼ぶのは call('…') と send(…, '…') の引数だけで、コメントの語は対象外
 _ms_calls=set(_re_mail.findall(r"(?:call|send)\((?:'[a-z-]+', )?'([a-z-]+)'", _ms_view))
-assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve'}, _ms_calls
+assert _ms_calls=={'state','pending','reauth-options','submit','resend','approve','cancel'}, _ms_calls
 assert not any(w in _ms_view for w in ("'test-send'","'verify', 'verify'","'activate'","'rollback'","reauthenticate('activate'","reauthenticate('rollback'","reauthenticate('draft'","send('draft'"))
 _ms_plain=_ms_view.replace('localStorage／sessionStorage','')
 assert 'localStorage' not in _ms_plain and 'sessionStorage' not in _ms_plain and 'console.' not in _ms_plain and 'innerHTML' not in _ms_view  # 秘密値を保存領域・console・innerHTMLへ出さない（動的な文字列は textContent だけ）

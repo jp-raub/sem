@@ -6,7 +6,14 @@ namespace Sem.Web.Runtime;
 
 /// <summary>操作履歴の1行（5W：時刻・操作者・操作項目1〔システム／イベント〕・操作項目2〔設定項目／イベント名〕・操作内容）。<c>Id</c> は詳細の取得に使う（<c>Audits.Id</c>）。</summary>
 public sealed record GlobalAuditRow(string Id, string At, string ActorDisplayName, string Scope, string Item, string ActionLabel, string EventTitle, string EntityKind, string EntityLabel, string? Detail, bool StateRecorded);
-public sealed record GlobalAuditQuery(long? BeforeAt = null, long? BeforeRow = null, long? From = null, long? ToExclusive = null);
+/// <summary>履歴の問合せ。<c>Limit</c> は1回に返す件数（<see cref="GlobalAuditReader.Limits"/> のどれか。省略は <see cref="GlobalAuditReader.Max"/>）。
+/// 列の絞り込み（<c>Actor</c>・<c>Item</c>・<c>ActionText</c>・<c>Reviewer</c>・<c>Summary</c> は表示名・表示文への部分一致で大小無視、<c>Scope</c>・<c>Result</c> は完全一致）は、すべて AND。</summary>
+public sealed record GlobalAuditQuery(long? BeforeAt = null, long? BeforeRow = null, long? From = null, long? ToExclusive = null, int? Limit = null,
+    string? Actor = null, string? Scope = null, string? Item = null, string? ActionText = null, string? Reviewer = null, string? Summary = null, string? Result = null)
+{
+    public bool HasColumnFilter => Actor is not null || Scope is not null || Item is not null || ActionText is not null || Reviewer is not null || Summary is not null || Result is not null;
+    public static bool Has(string value, string? needle) => needle is null || value.Contains(needle, StringComparison.OrdinalIgnoreCase);
+}
 public sealed record GlobalAuditResult(EventAdminAssignStatus Status, GlobalAuditRow[]? Rows = null, bool Truncated = false, string? Next = null);
 public sealed record GlobalAuditState(string Key, string Value);
 /// <summary>操作の詳細。<c>Before</c>／<c>After</c> は項目名と値の組。<c>StateRecorded</c> が false なら状態データそのものが無い（導入前、または状態データをまだ残さない操作）。</summary>
@@ -24,6 +31,11 @@ public static class GlobalAuditReader
     sealed record AuditRaw(string Id, long At, long Row, string ActorId, string Action, string EntityId, string? Detail, long Recorded);
 
     public const int Max = 200;
+    /// <summary>画面で選べる1回の件数。</summary>
+    public static readonly int[] Limits = [20, 50, 100, 200];
+    /// <summary>列の絞り込みがあるとき、1回の要求で調べる記録の上限（超えたら「続きを検索」の目印を返す）。</summary>
+    public const int ScanCap = 5000;
+    const int ScanBatch = 500;
     public const string DeletedUser = "削除済みユーザー";
 
     static string Short(string s) => s.Length <= 40 ? s : s[..40] + "…";
@@ -37,11 +49,13 @@ public static class GlobalAuditReader
     static readonly TimeSpan Jst = TimeSpan.FromHours(9);
 
     /// <summary>許す問合せは <c>before</c>（「秒.行番号」の数字だけ）・<c>from</c>／<c>to</c>（日本時間の日付 yyyy-MM-dd。to はその日を含む）だけ。重複・未知の名前・形式違い・from＞to は null。</summary>
-    public static GlobalAuditQuery? ParseQuery(IQueryCollection q, string? raw)
+    public static GlobalAuditQuery? ParseQuery(IQueryCollection q, string? raw, bool approvals = false)
     {
         if (string.IsNullOrEmpty(raw)) return new();
-        if (raw.Length > 200) return null;
-        long? bat = null, brow = null, from = null, to = null;
+        if (raw.Length > 900) return null;
+        long? bat = null, brow = null, from = null, to = null; int? limit = null;
+        string? actor = null, scope = null, item = null, action = null, reviewer = null, summary = null, result = null;
+        static string? Text(string x) => x.Length is 0 or > 50 || x.Any(ch => char.IsControl(ch) || char.GetUnicodeCategory(ch) is System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator) || x.Trim().Length == 0 ? null : x.Trim();
         foreach (var (k, v) in q)
         {
             if (v.Count != 1 || v[0] is not { } x) return null;
@@ -56,16 +70,27 @@ public static class GlobalAuditReader
                 case "from":
                 case "to":
                     {
-                        if (!DateOnly.TryParseExact(x, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) || d.Year < 2000 || d.Year > 2200) return null;
+                        if (!DateOnly.TryParseExact(x, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) || d.Year < 2000 || d.Year > 2100) return null;
                         var start = new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), Jst).ToUnixTimeSeconds();
                         if (k == "from") from = start; else to = start + 86400;
                         break;
                     }
+                case "limit":
+                    if (!int.TryParse(x, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) || !Limits.Contains(n)) return null;
+                    limit = n; break;
+                case "actor" when !approvals: if ((actor = Text(x)) is null) return null; break;
+                case "applicant" when approvals: if ((actor = Text(x)) is null) return null; break;
+                case "scope" when !approvals: if (x is not ("システム" or "イベント")) return null; scope = x; break;
+                case "item" when !approvals: if ((item = Text(x)) is null) return null; break;
+                case "action" when !approvals: if ((action = Text(x)) is null) return null; break;
+                case "reviewer" when approvals: if ((reviewer = Text(x)) is null) return null; break;
+                case "summary" when approvals: if ((summary = Text(x)) is null) return null; break;
+                case "result" when approvals: if (x is not ("Approved" or "Rejected")) return null; result = x; break;
                 default: return null;
             }
         }
         if (from is not null && to is not null && from >= to) return null;
-        return new(bat, brow, from, to);
+        return new(bat, brow, from, to, limit, actor, scope, item, action, reviewer, summary, result);
     }
 
     /// <summary>通常セッションの再確認と全体管理者の確認（読取専用スナップショットの中）。</summary>
@@ -88,25 +113,43 @@ public static class GlobalAuditReader
             if (auth != EventAdminAssignStatus.Ok) return new(auth);
 
             // 並びは「At の降順 → rowid の降順」（EventAuditReader と同じ理由。この1本だけ生SQL。値はパラメーター）。続きは (At, rowid) の組で切る。
+            // 列の絞り込み（操作者・操作項目・操作内容は、表示に使う名前・ラベルへの一致）は、1行ずつ組み立てた表示値で判定する。足りるまで古い方へ進み、
+            // 調べた記録が ScanCap を超えたら、そこまでで返して「続き」の目印を付ける。
+            var limit = query.Limit ?? Max;
             var hasCursor = query.BeforeAt is null ? 0 : 1; var curAt = query.BeforeAt ?? 0; var curRow = query.BeforeRow ?? 0;
             var hasFrom = query.From is null ? 0 : 1; var from = query.From ?? 0;
             var hasTo = query.ToExclusive is null ? 0 : 1; var to = query.ToExclusive ?? 0;
-            var found = await db.Database.SqlQuery<AuditRaw>($"""
-                SELECT a."Id" AS "Id", a."At" AS "At", a.rowid AS "Row", a."ActorId" AS "ActorId", a."Action" AS "Action", a."EntityId" AS "EntityId", a."Detail" AS "Detail",
-                       CASE WHEN a."BeforeState" IS NOT NULL OR a."AfterState" IS NOT NULL THEN 1 ELSE 0 END AS "Recorded"
-                FROM "Audits" AS a
-                WHERE ({hasFrom} = 0 OR a."At" >= {from})
-                  AND ({hasTo} = 0 OR a."At" < {to})
-                  AND ({hasCursor} = 0 OR a."At" < {curAt} OR (a."At" = {curAt} AND a.rowid < {curRow}))
-                ORDER BY a."At" DESC, a.rowid DESC
-                LIMIT {Max + 1}
-                """).ToListAsync(ct);
-            var truncated = found.Count > Max;
-            if (truncated) found.RemoveAt(Max);
-            var next = truncated ? found[^1].At + "." + found[^1].Row : null;
-            var rows = await BuildRowsAsync(db, found, ct);
+            var batchSize = query.HasColumnFilter ? ScanBatch : limit + 1;
+            var rows = new List<GlobalAuditRow>(); string? next = null; var truncated = false; var scanned = 0;
+            while (true)
+            {
+                var found = await db.Database.SqlQuery<AuditRaw>($"""
+                    SELECT a."Id" AS "Id", a."At" AS "At", a.rowid AS "Row", a."ActorId" AS "ActorId", a."Action" AS "Action", a."EntityId" AS "EntityId", a."Detail" AS "Detail",
+                           CASE WHEN a."BeforeState" IS NOT NULL OR a."AfterState" IS NOT NULL THEN 1 ELSE 0 END AS "Recorded"
+                    FROM "Audits" AS a
+                    WHERE ({hasFrom} = 0 OR a."At" >= {from})
+                      AND ({hasTo} = 0 OR a."At" < {to})
+                      AND ({hasCursor} = 0 OR a."At" < {curAt} OR (a."At" = {curAt} AND a.rowid < {curRow}))
+                    ORDER BY a."At" DESC, a.rowid DESC
+                    LIMIT {batchSize}
+                    """).ToListAsync(ct);
+                if (found.Count == 0) break;
+                var built = await BuildRowsAsync(db, found, ct);
+                for (var i = 0; i < built.Length; i++)
+                {
+                    scanned++;
+                    if (!Matches(built[i], query)) continue;
+                    if (rows.Count == limit) { truncated = true; break; }
+                    rows.Add(built[i]); next = found[i].At + "." + found[i].Row;
+                }
+                if (truncated) break; // next は最後に返した行
+                hasCursor = 1; curAt = found[^1].At; curRow = found[^1].Row;
+                if (found.Count < batchSize) { next = null; break; }
+                if (scanned >= ScanCap) { truncated = true; next = curAt + "." + curRow; break; }
+            }
+            if (!truncated) next = null;
             await snapshot.CommitAsync(ct);
-            return new(EventAdminAssignStatus.Ok, rows, truncated, next);
+            return new(EventAdminAssignStatus.Ok, rows.ToArray(), truncated, next);
         }
         catch (Exception ex) when (ex is SqliteException or InvalidOperationException) { return new(EventAdminAssignStatus.Failed); }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
@@ -140,6 +183,9 @@ public static class GlobalAuditReader
         catch (Exception ex) when (ex is SqliteException or InvalidOperationException) { return new(EventAdminAssignStatus.Failed); }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
+
+    static bool Matches(GlobalAuditRow row, GlobalAuditQuery q) =>
+        (q.Scope is null || row.Scope == q.Scope) && GlobalAuditQuery.Has(row.ActorDisplayName, q.Actor) && GlobalAuditQuery.Has(row.Item, q.Item) && GlobalAuditQuery.Has(row.ActionLabel, q.ActionText);
 
     static async Task<GlobalAuditRow[]> BuildRowsAsync(ApplicationDbContext db, List<AuditRaw> found, CancellationToken ct)
     {

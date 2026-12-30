@@ -5,7 +5,7 @@ namespace Sem.Web.Runtime;
 /// 表にある操作は「システム」の操作として扱い、無い操作は、対象がイベントなら「イベント」（操作内容は <see cref="EventAuditReader.ActionLabel"/>）、それ以外は「システム／その他」とする。
 /// 設定項目の名前は、サービス管理のメニュー（共通設定・イベントのプリセット設定・通知設定・ユーザー管理・バックアップ管理）に合わせる。
 /// </summary>
-internal static class OperationHistoryCatalog
+public static class OperationHistoryCatalog
 {
     public const string Other = "その他", UnknownAction = "その他の操作";
 
@@ -27,6 +27,15 @@ internal static class OperationHistoryCatalog
         ["PartPresetUpdated"] = ("イベントのプリセット設定／演奏パート", "演奏パートのプリセットの変更"),
         ["PartPresetMoved"] = ("イベントのプリセット設定／演奏パート", "演奏パートのプリセットの並び替え"),
         ["PartPresetDeleted"] = ("イベントのプリセット設定／演奏パート", "演奏パートのプリセットの削除"),
+        // 本人が行う、通知を受け取る端末の操作（マイアカウント）。操作者がその利用者本人。
+        ["PushDeviceRegistered"] = ("マイアカウント／通知を受け取る端末", "端末の登録"),
+        ["PushDeviceRebound"] = ("マイアカウント／通知を受け取る端末", "端末の登録の更新（登録済みの端末の付け替え）"),
+        ["PushDeviceUnregistered"] = ("マイアカウント／通知を受け取る端末", "端末の登録の解除"),
+        ["PushDeviceReleased"] = ("マイアカウント／通知を受け取る端末", "端末の登録の解放（端末側からの解除）"),
+        ["PushDeviceRemoved"] = ("マイアカウント／通知を受け取る端末", "端末の削除"),
+        ["PushDeviceGone"] = ("マイアカウント／通知を受け取る端末", "端末の登録の失効（送信で購読が無効と分かった）"),
+        ["PushDeviceTestSent"] = ("マイアカウント／通知を受け取る端末", "テスト通知の送信"),
+        ["BackupDeleted"] = ("バックアップ管理／バックアップ一覧", "バックアップの削除"),
         ["MailTemplateUpdated"] = ("通知設定／メール文面", "メール文面の変更"),
         ["MailTemplateReset"] = ("通知設定／メール文面", "メール文面を既定に戻す"),
         ["MailTemplateSettingsUpdated"] = ("通知設定／メール通知の署名", "共通項目（サービス名・署名）の変更"),
