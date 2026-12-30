@@ -213,22 +213,10 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await admin.page.locator('#account-start-recovery').count() === 1, '新ルートの行から詳細と認証リセット開始が開ける');
    await closeModal(admin);
   }
-  // 権限の編集モード（このページだけの下書き。サービス管理の編集モードとは別）
+  // 一覧に権限の編集ボタン・チェックは無い（権限の付与・解除は、表示名を押して開く画面だけ。2026-12-30 指示）
   {
-   const pg = admin.page, posts = [];
-   const watch = r => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/ui/admin/users/roles') posts.push(r.postData()); };
-   pg.on('request', watch);
-   check(await pg.locator('#acct-roles-edit').count() === 1 && await pg.locator('[data-acct-role]').count() === 0, '編集モードに入る前は権限のチェックが出ない');
-   await pg.click('#acct-roles-edit');
-   await pg.waitForSelector('#acct-roles-save');
-   check(await pg.locator('#acct-roles-save').isDisabled() && await pg.locator('#admin-users-next').isDisabled() && await pg.locator('[data-acct-role]').count() === 100, '編集中は変更がなければ保存できず、ページ送りは止まる');
-   check(await pg.locator('[data-acct-role="au-priv"]').isDisabled() && await pg.locator('[data-acct-role="au-priv"]').evaluate(n => n.closest('td').textContent.includes('特権アカウントは全体管理権限')), '特権アカウントは権限を変更できず、理由を示す');
-   await pg.locator('[data-acct-role="au-plain"]').check();
-   check((await pg.locator('#acct-roles-state').textContent()).includes('権限の下書き 1件') && await pg.locator(`[data-account-row="au-plain"] [data-role-draft="grant"]`).count() === 1 && await pg.locator('#acct-roles-save').isEnabled() && posts.length === 0, '付与を下書きにしても、保存するまで送らない');
-   await pg.click('#acct-roles-cancel');
-   await pg.waitForSelector('#acct-roles-edit');
-   check(await pg.locator('[data-acct-role],.acct-role').count() === 0 && (await rowOf(admin, 'au-plain').locator('td').nth(1).innerText()).replace(/\s+/g, ' ').trim() === 'ユーザー' && posts.length === 0, '取消で下書きを捨て、何も送らない');
-   pg.off('request', watch);
+   const pg = admin.page;
+   check(await pg.locator('#acct-roles-edit, #acct-roles-bar, [data-acct-role]').count() === 0, '一覧に「権限を編集」ボタンも権限のチェックも出ない');
   }
 
   // ---- 2. 全体管理者のアカウント表（閲覧専用） ----
@@ -246,7 +234,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    { const others = await admin.page.evaluate(id => [...document.querySelectorAll('#admin-users tbody tr')].filter(r => r.dataset.accountRow !== id && r.querySelector('td:nth-child(4)').textContent.trim() !== '不明').map(r => r.dataset.accountRow), ADMIN); check(others.every(x => ['au-event', 'au-plain'].includes(x)) && (await cells('au-priv'))[3] === '不明', 'このテストでログインした人（au-event・au-plain）だけが日時を持ち、一度もログインしていない人（特権など）は「不明」（作成日時などの推測で補わない） ' + others.join(',')); }
    const evil = row('au-evil');
    check(await evil.locator('.account-name').textContent() === '合成 <img src=x onerror=alert(1)> "evil"' && await admin.page.locator('#admin-users img').count() === 0, '表示名のHTMLは実行せず文字として表示');
-   check(!(await admin.page.locator('#admin-users').innerHTML()).includes('@example.invalid') && await admin.page.locator('#admin-users button:not(#acct-roles-edit)').count() === 100 + 2, '表にメールを出さず、操作は表示名ボタン・前後ページ・権限の編集の入口だけ');
+   check(!(await admin.page.locator('#admin-users').innerHTML()).includes('@example.invalid') && await admin.page.locator('#admin-users button').count() === 100 + 2, '表にメールを出さず、操作は表示名ボタン・前後ページ・権限の編集の入口だけ');
    // 次のページ（合成の一括行）と戻る。
    await admin.page.click('#admin-users-next');
    await admin.page.waitForFunction(() => document.querySelector('#admin-users tbody tr')?.dataset.accountRow?.startsWith('au-bulk-') || document.querySelectorAll('#admin-users tbody tr').length < 100);
@@ -278,7 +266,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
     else check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効で理由を示し、アカウントの削除は承認待ちボックスの承認で行うと明示`);
     await closeModal(admin);
    }
-   { // モーダルからの権限の付与・解除（一覧の「✎ 権限を編集」と同じ保存APIへ送る。合成認証ホストには権限APIが無いため、応答だけを差し替えて画面の送信内容と結果表示を確認する。実際の保存は製品ホストの検査が担当）
+   { // モーダルからの権限の付与・解除（保存APIへ送る。合成認証ホストには権限APIが無いため、応答だけを差し替えて画面の送信内容と結果表示を確認する。実際の保存は製品ホストの検査が担当）
     const rolePosts = []; let mode = 'ok';
     await admin.page.route('**/api/ui/admin/users/roles', async route => {
      const body = JSON.parse(route.request().postData()); rolePosts.push(body);

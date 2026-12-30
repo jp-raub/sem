@@ -171,6 +171,7 @@
   root.dataset.busy = busy ? 'true' : 'false';
   for (const b of root.querySelectorAll('button[data-act]')) b.disabled = busy || b.dataset.off === 'true';
   const r = root.querySelector('#mail-retry'); if (r) r.disabled = busy;
+  paintVisibility();
  }
  const SECURITY = { starttls: 'STARTTLS', ssl: '暗黙のTLS' };
  // 承認する変更の要約。パスワード・ユーザー名は出さない（pending の summary に無い）。
@@ -220,6 +221,7 @@
     el('p', { class: 'tiny', text: '確認メールを送りました（宛先：' + (S.operatorAddress ? S.operatorAddress : 'あなた自身のアドレス') + '）。メールのリンクを開き、理由を書いて承認してください。承認するまでは今の設定のままです。' }));
    if (P.expiresAt) box.append(el('p', { class: 'tiny', id: 'mail-pending-expires', text: 'リンクの期限：' + when(P.expiresAt) }));
    box.append(resend());
+   if (!setupMode && P.revisionId) box.append(el('p', {}, el('button', { id: 'mail-cancel', type: 'button', class: 'compact', text: 'この変更を取りやめて元に戻す', 'data-act': '1', 'data-off': 'false', onclick: () => cancelPending(P.revisionId) }), el('span', { class: 'tiny muted', text: ' 今の設定のまま変わらず、確認メールのリンクは使えなくなります。' })));
   } else if (kind === 'expired') box.append(el('p', {}, el('span', { class: 'badge', text: '期限切れ' })), el('p', { class: 'error', role: 'alert', text: '承認リンクの期限（30分）が過ぎました。今の設定のままです。「接続確認と確認メールをやり直す」で新しいメールを受け取ってください。' }), resend());
   else if (kind === 'other') box.append(el('p', {}, el('span', { class: 'badge', text: '別の管理者が変更中' })), el('p', { class: 'tiny', text: '別の管理者が変更を進めています。内容は表示されず、承認できるのは保存した本人だけです。あなたが保存すると、その変更は置き換わります。' }));
   else if (kind === 'check-failed') box.append(el('p', {}, el('span', { class: 'badge', text: '接続確認に失敗' })),
@@ -260,7 +262,13 @@
   if (!canSubmit()) box.append(el('p', { class: 'error', role: 'alert', text: UNSUPPORTED }));
  }
  const syncApprove = () => { /* 理由の入力は送信時に読む（保持しない） */ };
- function paintAll() { paintSummary(); paintPending(); paintApprove(); paintNotice(); }
+ // サービス管理の画面では「状態」と「承認待ち」の区画を常設しない（2026-12-30 指示）。読み込み失敗・接続確認／確認メールの失敗・承認待ち・期限切れなど、利用者が対処に要る場面だけ区画を出す。
+ function paintVisibility() {
+  const sp = root.querySelector('#mail-summary-panel'), pp = root.querySelector('#mail-pending-panel');
+  if (sp) sp.hidden = !(root.querySelector('#mail-summary').dataset.state === 'error' || root.querySelector('#mail-pending').dataset.state === 'error' || notice?.kind === 'error');
+  if (pp) pp.hidden = !['awaiting', 'error', 'check-failed', 'send-failed'].includes(root.querySelector('#mail-pending').dataset.state); // 承認待ち（確認メールのリンクをまだ開いていない）と、保存した直後の失敗の表示のときだけ出す（QUI3）
+ }
+ function paintAll() { paintSummary(); paintPending(); paintApprove(); paintNotice(); paintVisibility(); }
 
  // ---- 設定の変更フォーム（入力欄は一度だけ作り、状態の再取得では上書きしない） ----
  function buildForm() {
@@ -305,13 +313,12 @@
    ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メールSMTP設定'),
    el('section', { class: 'panel' },
     el(ctxRef.frame ? 'h2' : 'h1', { text: 'メールSMTP設定' }),
-    el('div', { class: 'notice preview-notice' }, el('p', { text: 'サービスがメールを送るSMTPサーバーの設定です。保存するとSMTP接続を確認し（メールは送りません）、成功したらあなた自身のアドレスへ変更承認の確認メールを送ります。メールのリンクを開き、理由を書いて承認すると、パスキーで本人確認のうえ設定が切り替わります。承認するまでは今の設定のままです。パスワードは保存後に表示できません。' })),
     el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    approveSection(),
-   el('section', { class: 'panel' }, el('h2', { text: '状態' }), el('div', { id: 'mail-summary', 'data-state': 'loading' }),
+   el('section', { class: 'panel', id: 'mail-summary-panel', hidden: true }, el('h2', { text: '状態' }), el('div', { id: 'mail-summary', 'data-state': 'loading' }),
     el('p', {}, el('button', { id: 'mail-reload', type: 'button', class: 'compact', text: '最新の状態に更新', 'data-act': '1', 'data-off': 'false', onclick: () => loadAll(true) }))),
    el('section', { class: 'panel' }, el('h2', { text: '設定の変更' }), buildForm()),
-   el('section', { class: 'panel' }, el('h2', { text: '承認待ち' }), el('div', { id: 'mail-pending', 'data-state': 'loading' })));
+   el('section', { class: 'panel', id: 'mail-pending-panel', hidden: true }, el('div', { id: 'mail-pending', 'data-state': 'loading' })));
   app.replaceChildren(root);
  }
  // 初期設定の段階：setup-view.js の見出しの下へ区画だけを並べる。
@@ -453,6 +460,20 @@
   });
  }
 
+ // 承認待ちの変更を取りやめる（保存した本人だけ）。今の有効な設定は変えず、確認メールのリンクを無効にする。
+ function cancelPending(revisionId) {
+  if (busy || !revisionId) return;
+  return run('変更を取りやめています。', async (g, signal) => {
+   const r = await send('cancel', 'cancel', { operationId: newOperation(), revisionId }, g, signal);
+   if (r.status !== 200) { if (await afterConflict(r, g)) throw fail(explain(r, 'cancel')); return; }
+   if (!isState(r.json)) throw fail(SHAPE);
+   last = null; approveRejected = false;
+   await loadAll(false, signal);
+   if (g !== generation) return;
+   setNotice('ok', '変更を取りやめました。メール送信設定は元のままです。');
+  });
+ }
+
  // 承認：理由（必須。初期設定は固定語なので送らない）とパスキー再認証のうえ approve。トークンはメモリのものだけを送る。
  function approve() {
   if (busy || !approveLink || approveKind() !== 'ready') return;
@@ -495,6 +516,7 @@
   return run('同じ操作を送り直しています。', async (g, signal) => {
    const r = await send(op.kind, op.action, op.body, g, signal);
    if (op.kind === 'approve') await finishApprove(r, g, signal);
+   else if (op.kind === 'cancel') { if (r.status !== 200 || !isState(r.json)) throw fail(explain(r, 'cancel')); last = null; await loadAll(false, signal); setNotice('ok', '変更を取りやめました。メール送信設定は元のままです。'); }
    else await finishSubmit(r, g, signal, op.kind);
   });
  }
