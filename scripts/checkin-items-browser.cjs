@@ -50,10 +50,10 @@ async function body({ page, context, base, check, database }) {
  // ---- イベント管理：項目の編集 ----
  await open(); await tab('manage');
  await page.waitForSelector(P + ' [data-empty]');
- check(await page.locator(P + ' [data-act="save"]').count() === 0, '変更前は保存ボタンを出さない');
+ check(await page.locator(P + ' [data-act="save"]').isDisabled(), '変更前は保存ボタンを押せない（右下に常に出す）');
  await page.locator(P + ' [data-act="add"]').click(); await page.locator(P + ' [data-f="text"]').nth(0).fill(ITEM1);
  await page.locator(P + ' [data-act="add"]').click(); await page.locator(P + ' [data-f="text"]').nth(1).fill(ITEM2);
- check(await page.locator(P + ' [data-act="save"]').count() === 1, '変更すると保存ボタンが出る');
+ check(await page.locator(P + ' [data-act="save"]').isEnabled(), '変更すると保存ボタンが押せる');
  await page.locator(P + ' [data-act="save"]').click();
  await page.waitForFunction(() => document.querySelector('#event-checkin-items [data-notice]')?.textContent.includes('保存しました'));
  const saved = rows('SELECT Text FROM EventCheckinItems WHERE EventId = ? ORDER BY SortOrder', E).map(r => r.Text);
