@@ -3,6 +3,7 @@
 // 実製品ホストを合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。検査専用の状態操作は、合成DBへ node:sqlite だけで行う。
 // 対象API：GET /api/ui/themes/editor・POST /api/ui/themes（WP22 PR⑤）と、個人設定の優先の判定に使う GET /api/ui/appearance/editor。
 // 所要時間のため service-settings-browser.cjs（権限・サイト設定）とは別script。確認できること／できないことは docs/ui/ADMIN-USERS-CONNECTION.ja.md の「テーマ設定UI（WP22 PR⑥）」に記す。
+const clickLogout = require('./logout-helper.cjs');
 const crypto = require('node:crypto');
 const ME = 'synthetic-user';
 const UUID = /^[0-9a-f-]{36}$/;
@@ -257,7 +258,7 @@ async function drafts(c) {
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await cleared(), 'pagehideでプレビューを残さない');
  await readBudget(25); await page.reload(); await page.waitForSelector('#add-system-theme'); await enter(); await addDraft(secret + '五', { Accent: '#667788' }); await siteColor().selectOption({ label: secret + '五' });
- if (!(await page.locator('#logout').isVisible())) await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
+ await clickLogout(page); await page.waitForSelector('#login-form');
  check(await cleared() && await page.locator('#theme-bar,#site-theme-color').count() === 0 && posts.length === n0 && catalog() === cat0, 'ログアウトでプレビューは残らず、下書きも残らない（POST 0・DB不変）');
  await relogin(); await readBudget(25);
  lap('取消・移動・401・pagehide・ログアウト');

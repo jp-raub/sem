@@ -6,6 +6,7 @@ const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで�
 // 「端末A（既存の鍵を持つ）」と「端末B（新しい鍵を作る）」は、同じcontext（同じログイン）の別pageと別の仮想認証器で表す。
 // 標準のoptionsは既存の鍵を除外対象に含めるため、同じ認証器には2本目を作れない（これも検査する）。
 // 確認できること／できないことは docs/ui/ACCOUNT-PASSKEY-CONNECTION.ja.md に記す。
+const clickLogout = require('./logout-helper.cjs');
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), https = require('node:https'), http = require('node:http');
 
 const PORT = (18790+PO);
@@ -107,6 +108,14 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await d.page.reload(); // 同じURLでも作り直し、残っている追加フローの画面を持ち越さない
    await d.page.waitForSelector('#add-passkey');
   }
+  // 追加の入口を開く。背景の読み込み中（profilePending）に押した操作は製品側が無視するため、押しても #flow-next が出ない場合は押し直す（検査は外さず、待ちだけ頑丈にする）。
+  async function openFlow(page, attempts = 4) {
+   for (let i = 1; ; i++) {
+    await page.click('#add-passkey');
+    try { await page.waitForSelector('#flow-next', { timeout: 5000 }); return; }
+    catch (e) { if (i >= attempts) throw e; }
+   }
+  }
   const api = (page, action, body) => page.evaluate(async ([action, body]) => {
    const token = (await (await fetch('/api/auth/csrf', { cache: 'no-store' })).json()).token;
    const r = await fetch('/api/account/passkeys/' + action, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: JSON.stringify(body) });
@@ -131,8 +140,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   // 追加の入口：端末Aで再認証し、確認メールの記録（リンク）を得る。
   async function startAddition(d, user, previousLink = null) {
    await openList(d);
-   await d.page.click('#add-passkey');
-   await d.page.waitForSelector('#flow-next');
+   await openFlow(d.page);
    await d.page.click('#flow-next');
    await waitResend(d);
    return waitLink(user, previousLink);
@@ -167,8 +175,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await p.goto(base + '/#/account/passkeys');
    await p.waitForSelector('#add-passkey');
    await p.reload(); await p.waitForSelector('#add-passkey');
-   await p.click('#add-passkey');
-   await p.waitForSelector('#flow-next');
+   await openFlow(p);
    await p.click('#flow-next');
    await p.waitForFunction(() => (document.querySelector('#account-flow-status')?.dataset.state) === 'error');
    const text = await statusText(p);
@@ -222,7 +229,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(before.passkeys === 1 && before.additions.length === 0, '開始前：鍵1本・追加手続きなし');
 
    // 段階1（既存パスキー再認証）。mockの同じ段階と比べる。
-   await a.page.click('#add-passkey'); await a.page.waitForSelector('#flow-next');
+   await openFlow(a.page);
    check(await a.page.locator('.flow-steps li').allTextContents().then(t => JSON.stringify(t) === JSON.stringify(['既存パスキー再認証', '保存済みメール再確認', '追加パスキー登録'])) && await a.page.locator('#flow-next').isEnabled() && await a.page.locator('#flow-expired,#passkey-name').count() === 0, '採用3段階の最初：実際に押せる再認証ボタン（デモの期限切れボタン・名前欄はなし）');
    await mockAccount(me, 'main', 0);
    await compareFlow(a.page, '追加フロー段階1', [...common, '#flow-next'], ['#flow-next']);
@@ -303,7 +310,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await a.page.locator('#app tbody tr').count() === 2, '元の画面も再読込で最新の2本を表示');
 
    // 実暗号：追加した鍵でログインできる（端末Bでログアウト→ログイン）
-   if (!(await b.page.locator('#logout').isVisible())) await b.page.click('#menu'); await b.page.click('#logout'); await b.page.waitForSelector('#login-form');
+   await clickLogout(b.page); await b.page.waitForSelector('#login-form');
    await b.page.fill('input[name=email]', email('main'));
    await b.page.click('#login-form button.primary');
    await signedIn(b.page);
@@ -334,7 +341,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    const refused = await api(a.page, 'delete-complete', { proofId: begun.json.proofId, credential: proof });
    check(begun.status === 200 && refused.status === 409 && (await dbState('main')).passkeys === 1, '最後の1本はサーバーも削除を拒否する（409。本人確認の後でも）');
    // 削除済みの鍵（端末B）ではログインできない
-   if (!(await b.page.locator('#logout').isVisible())) await b.page.click('#menu'); await b.page.click('#logout'); await b.page.waitForSelector('#login-form');
+   await clickLogout(b.page); await b.page.waitForSelector('#login-form');
    await b.page.fill('input[name=email]', email('main'));
    await b.page.click('#login-form button.primary');
    await b.page.waitForFunction(() => document.querySelector('#auth-status') && !document.querySelector('#auth-status').hidden && document.querySelector('#auth-status').textContent.length > 0);
@@ -343,7 +350,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    // ログアウトでcontext共通のログインが終わったため、端末Aで入り直す
    await login(a, 'main'); await openList(a);
    // 一覧の定期読取（7.5秒）中でも、追加フローの入力を壊さない（フロー中は読取で再描画しない）
-   await a.page.click('#add-passkey'); await a.page.waitForSelector('#flow-next');
+   await openFlow(a.page);
    const marker = await a.page.evaluate(() => { const e = document.querySelector('#flow-next'); e.dataset.marker = 'kept'; return true; });
    await a.page.waitForTimeout(8500);
    check(marker && await a.page.locator('#flow-next[data-marker=kept]').count() === 1, '追加フロー中は定期読取で画面を作り直さない');
@@ -359,7 +366,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    // 3-1 再認証：UVなし
    await setUv(a, false);
    await openList(a);
-   await a.page.click('#add-passkey'); await a.page.waitForSelector('#flow-next');
+   await openFlow(a.page);
    await a.page.click('#flow-next');
    await waitStatus(a.page, '中断');
    check(await a.page.locator('#flow-next').isEnabled() && (await dbState('nouv')).additions.every(x => !x.reauthenticated) && (await mailOf('nouv')).count === mailsBefore, 'UVなしの認証器では再認証できず、メールも送らない（再試行は可能）');
@@ -493,7 +500,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    const a = await client();
    await prepared(a, 'ui');
    await openList(a);
-   await a.page.click('#add-passkey'); await a.page.waitForSelector('#flow-next');
+   await openFlow(a.page);
    // 取消（NotAllowedError）
    await a.page.evaluate(() => { window.__get = navigator.credentials.get.bind(navigator.credentials); navigator.credentials.get = () => Promise.reject(new DOMException('synthetic cancellation', 'NotAllowedError')); });
    await a.page.click('#flow-next');
@@ -511,7 +518,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await unsupported.addInitScript(() => Object.defineProperty(window, 'PublicKeyCredential', { value: undefined }));
    await unsupported.goto(origin + '/#/account/passkeys');
    await unsupported.waitForSelector('#add-passkey');
-   await unsupported.click('#add-passkey'); await unsupported.waitForSelector('#flow-next');
+   await openFlow(unsupported);
    check(await unsupported.locator('#flow-next').isDisabled() && (await statusText(unsupported)).includes('この環境ではパスキーを使えません'), '非対応ブラウザーでは再認証ボタンを無効にして案内する');
    await unsupported.close();
    // 同じ認証器（既に鍵を持つ端末A）には2本目を作れない（標準optionsの除外リスト）
