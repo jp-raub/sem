@@ -69,6 +69,14 @@ public static class BusinessMailAggregation
         foreach (var group in items.GroupBy(i => BusinessMailOutbox.IsProxyGroup(i.Row.Kind, i.Payload)))
         {
             var list = group.ToList();
+            // 本人の操作の分は、送る時点の設定（実効値。QNT35）でメールがオフなら送らない。作成時でなく送る時点で決めるのは、
+            // 「申込み（オン）→設定をオフ→解除」のとき、解除が載らず「確定した」メールだけが届いて実際の状態と食い違うのを避けるため（QNT34：最後の状態だけを載せる）。
+            // 代理の操作は本人確認の通知を必須にしているので対象外。端末がない間はオフにしていてもメールが必須（実効値）。
+            if (!group.Key && !(await NoticeDeliveryPlanner.WantedAsync(db, "registration", userId, ct)).Mail)
+            {
+                foreach (var i in list) changed += await CancelAsync(db, i.Row.Id, "MailOff", ct);
+                continue;
+            }
             if (list.Count < 2) continue;
             // 回答の更新：最後の1件だけ。
             var answers = list.Where(i => i.Row.Kind == BusinessMailOutbox.Answers).ToList();
