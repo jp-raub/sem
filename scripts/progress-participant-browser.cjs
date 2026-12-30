@@ -138,7 +138,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   }
   const c = pj.current;
   check(ui.badge === statusWords[c.phase] && ui.h3 === c.title && ui.deadline === labelOf(c, pj.next) + '予定：' + hm(Date.parse(c.target)), label + '：状態・見出し・次の予定の文言が投影と一致（' + ui.badge + ' / ' + ui.h3 + ' / ' + ui.deadline + '）');
-  check(!!ui.countdown && /^(あと|切替|\d)/.test(ui.countdown) && ui.healthClass === 'schedule-health ' + (pj.health.behind ? 'behind' : 'on-time') && ui.health.startsWith(pj.health.behind ? 'ビハインド（' : 'オンスケ'), label + '：健康表示が投影と一致');
+  check(!!ui.countdown && /^(あと|切替|\d)/.test(ui.countdown) && ui.healthClass.startsWith('schedule-health ' + (pj.health.deltaMs > 60000 ? 'behind' : 'on-time')) && ui.health.startsWith(pj.health.deltaMs > 300000 || pj.health.deltaMs === 300000 ? '遅延' : pj.health.deltaMs > 60000 ? 'やや遅延' : '順調'), label + '：健康表示が投影と一致');
   check((pj.next === null) === (ui.next === undefined) && (!pj.next || ui.next.includes(pj.next.title)), label + '：次のタイムパートが投影と一致');
  };
  await reopen(E); await page.locator(TAB).click(); await waitProgress();
@@ -243,11 +243,11 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.waitForFunction(() => document.querySelector('.phase-countdown')?.textContent === 'あと58秒');
  check(progressGets.length === n0, 'カウントダウンは1秒ごとに文言だけを更新し、取得はしない');
  // 健康表示
- for (const [delta, text, cls] of [[0, 'オンスケ', 'on-time'], [-59999, 'オンスケ', 'on-time'], [-60000, 'オンスケ（1分先行）', 'on-time'], [-185000, 'オンスケ（3分先行）', 'on-time'], [1, 'ビハインド（1分未満遅れ）', 'behind'], [59999, 'ビハインド（1分未満遅れ）', 'behind'], [60000, 'ビハインド（1分遅れ）', 'behind'], [60001, 'ビハインド（2分遅れ）', 'behind'], [600000, 'ビハインド（10分遅れ）', 'behind']]) {
+ for (const [delta, text, cls] of [[0, '順調', 'on-time'], [-185000, '順調', 'on-time'], [1, '順調', 'on-time'], [60000, '順調', 'on-time'], [60001, 'やや遅延（2分遅れ）', 'behind'], [299999, 'やや遅延（5分遅れ）', 'behind'], [300000, '遅延（5分遅れ）', 'behind'], [600000, '遅延（10分遅れ）', 'behind']]) {
   const u = await show({ delta });
-  check(u.health === text && u.healthClass === 'schedule-health ' + cls, '健康表示 ' + delta + 'ms →「' + text + '」（' + cls + '）');
+  check(u.health === text && u.healthClass.startsWith('schedule-health ' + cls), '健康表示 ' + delta + 'ms →「' + text + '」（' + cls + '）');
  }
- check((await cur()).full.includes('現在の進行を元の予定と比較。未実施の短縮案による将来の回復は含めません。'), '健康表示の注記（短縮案の将来の回復を含めない）');
+ check((await cur()).full.includes('順調＝1分以内、やや遅延＝5分未満、遅延＝5分以上。現在の進行を元の予定と比較。未実施の短縮案による将来の回復は含めません。'), '健康表示の注記（短縮案の将来の回復を含めない）');
  // 状態と「次の予定」ラベル
  const nextSong = { ...part('song', 'p2', '次の曲'), prepStart: 0, start: 0, end: 0 }, nextTr = { ...part('transition', 'p3', '次のMC'), prepStart: null, start: 0, end: 0 };
  const T = () => fixed + 20000;
@@ -333,7 +333,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  // 再読み込みで回復
  fixed += 20000; mode = { status: 200, body: fake(fixed, 0, { delta: 0 }) }; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed);
  await page.locator('#retry-progress').click();
- await page.waitForFunction(() => !document.querySelector('#retry-progress') && document.querySelector('.schedule-health strong')?.textContent === 'オンスケ');
+ await page.waitForFunction(() => !document.querySelector('#retry-progress') && document.querySelector('.schedule-health strong')?.textContent === '順調');
  check(true, '「再読み込み」で取り直すと更新できない旨が消える');
  // eventDay:false になったらタブを取り除く
  fixed += 20000; mode = { status: 200, body: { view: 'participant', serverNow: new Date(fixed).toISOString(), eventDay: false } }; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed);
