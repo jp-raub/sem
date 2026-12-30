@@ -469,6 +469,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<ServiceSettings>().Property(x => x.DeliveryRetentionDays).HasDefaultValue(90);
         b.Entity<ServiceSettings>().Property(x => x.DailyDigestHourJst).HasDefaultValue(8);
+        b.Entity<ServiceSettings>().Property(x => x.DailyDigestMinuteJst).HasDefaultValue(0);
         b.Entity<ServiceSettings>().Property(x => x.RowVersion).IsConcurrencyToken();
         b.Entity<BackupSchedule>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<BackupSchedule>().Property(x => x.Version).IsConcurrencyToken();

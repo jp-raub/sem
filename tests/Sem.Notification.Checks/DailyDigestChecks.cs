@@ -77,6 +77,8 @@ static class DailyDigestChecks
         // 送信時刻は全体管理者が変えられる（ServiceSettings.DailyDigestHourJst。T50）。9時なら送信予定は翌日09:00 JST、08:00台は作らない。
         Check(DailyDigestPlanner.DueOf(Day, 9) == DateTimeOffset.Parse("2026-10-26T00:00:00Z").ToUnixTimeSeconds() && DailyDigestPlanner.TargetDay(At0800, 9) is null && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T00:00:00Z"), 9) == Day, "送信時刻を9時にすると、送信予定は翌日09:00 JST・08時台は対象日を作らない");
         Check(DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T13:59:59Z"), 23) is null && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-26T14:00:00Z"), 23) == Day, "送信時刻を23時にすると、23時台だけが対象日を作れる");
+        // 送信時刻は分まで選べる（DailyDigestMinuteJst）。8:30なら送信予定は翌日08:30 JST、08:29までは作らない。
+        Check(DailyDigestPlanner.DueOf(Day, 8, 30) == DateTimeOffset.Parse("2026-10-25T23:30:00Z").ToUnixTimeSeconds() && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-25T23:29:59Z"), 8, 30) is null && DailyDigestPlanner.TargetDay(DateTimeOffset.Parse("2026-10-25T23:30:00Z"), 8, 30) == Day, "送信時刻を8:30にすると、送信予定は翌日08:30 JST・08:29までは対象日を作らない");
     }
 
     // ---- 作成：08:00 JST 前は作らない・以後1日1通・遡及しない ----

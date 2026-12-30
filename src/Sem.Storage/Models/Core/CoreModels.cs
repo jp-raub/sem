@@ -12,6 +12,8 @@ public sealed class ServiceSettings
     public int DeliveryRetentionDays { get; set; } = 90;
     // 日次ダイジェスト（管理者向けメール）を送り始める時刻（JST、0〜23時）。既定は8時。全体管理者が変更できる（T50）。
     public int DailyDigestHourJst { get; set; } = 8;
+    // 同じ送信時刻の「分」（JST、0〜59）。既定は0分（HH:00）。全体管理者が HH:mm で選べる。
+    public int DailyDigestMinuteJst { get; set; }
 }
 
 // 日次バックアップの実行時刻（唯一の行 Id=1。行なし＝既定の 03:30 JST・版0）。JST固定で、コンテナのTZに依存しない。

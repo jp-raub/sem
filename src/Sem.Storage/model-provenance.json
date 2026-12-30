@@ -42,7 +42,7 @@
         "MailTemplateSettings"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "8e967e0765e8853fa854be88bca6d1677134138e7eaf366a664b6ff05b85bed1"
+      "outputSha256": "05c534727e0e2483a558ece2005cb916755056bfe19c4ca6af87d504d5bc9c00"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "3b74632d69e05c68dd9995fe1915f30342dfd3da7ff63c23c4c36917f9569e1f"
+      "sha256": "d612bce267c90420d6076a36a4bf69be7b00cf24364ff63803c08a8aa176f298"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "bbb64beaceca760829a5e2e38a64a5b0c60386d1dbdd45395a722b1c2d30395b"
+      "sha256": "917d8a1d09603498e33e712017f0c528d3b2b658499feb830d95e858cbc1444c"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1083,6 +1083,16 @@
       "sha256": "1d8509873d0f59fd4c7fb8d5fb3c6fd3f028995cd5af1f195045ce58777906b0"
     },
     {
+      "path": "Data/Migrations/20261230064500_AddDailyDigestMinute.cs",
+      "source": "Data/Migrations/20261230064500_AddDailyDigestMinute.cs",
+      "sha256": "41d265c05fad3968bc7b4b0c4e0c55d44c87653c53c9410861409ef303d272e8"
+    },
+    {
+      "path": "Data/Migrations/20261230064500_AddDailyDigestMinute.Designer.cs",
+      "source": "Data/Migrations/20261230064500_AddDailyDigestMinute.Designer.cs",
+      "sha256": "fbbb8af6898d94b6827ca65d3a340d858af658c9ff053af6326cb5c789622233"
+    },
+    {
       "path": "Data/Migrations/20261230075000_AddTableDensity.cs",
       "source": "Data/Migrations/20261230075000_AddTableDensity.cs",
       "sha256": "255df849b2ba692b5ab00685ca019f97da37efa84685d96c30c89f1de1a0d8bb"
@@ -1164,6 +1174,7 @@
     "20261229150952_AddOperationHistory",
     "20261229151030_AddCheckinItems",
     "20261229194502_AddServiceNoticeAndDevices",
+    "20261230064500_AddDailyDigestMinute",
     "20261230075000_AddTableDensity"
   ],
   "postBaselineChanges": [
@@ -1519,6 +1530,18 @@
       "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230064500_AddDailyDigestMinute",
+      "reason": "日次ダイジェストの送信時刻を、時（既存列）に加えて分まで選べるようにするため。ServiceSettings へ列 DailyDigestMinuteJst（0〜59、既定0＝従来どおり HH:00）を足すだけで、既存の表・列・行・索引・FKは変更しない。既存の行は0分のまま、送信時刻は変わらない。",
+      "added": [
+        "表 ServiceSettings に列 DailyDigestMinuteJst（整数・NOT NULL・既定0。既存の行は0。索引・FKは追加しない）。範囲0〜59はサーバーの入力検査で守る"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
