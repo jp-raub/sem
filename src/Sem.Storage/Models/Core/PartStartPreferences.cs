@@ -48,3 +48,16 @@ public sealed class EventMailDelivery {
 public sealed class UserLastLogin {
  public string UserId {get;set;}=""; public long LastLoginAt {get;set;}
 }
+
+// 本人宛てのサービス通知（イベントに属さないもの）のうち、本人がオフにした種類。行がない＝オン（既定。現在の動作と同じ）。
+// 本人確認・安全に関わる種類は、ここに行があっても常に送る（コードの一覧 ServiceNoticeKinds が決める）。
+public sealed class UserServiceNoticeOptOut {
+ public string UserId {get;set;}=""; public string Kind {get;set;}=""; public long ChangedAt {get;set;}
+}
+
+// アクセスした端末の最小の記録。ログイン成功時に、種類（PC・スマートフォン・タブレット）・ブラウザー・OSの粗い分類で1行にまとめる。
+// IPアドレス・生のUser-Agent・端末の識別子（Cookie等）は残さない。同じ分類の端末は区別できない。
+public sealed class AccountDevice {
+ public string Id {get;set;}=""; public string UserId {get;set;}=""; public string DeviceClass {get;set;}=""; public string Browser {get;set;}=""; public string Os {get;set;}="";
+ public long FirstSeenAt {get;set;} public long LastSeenAt {get;set;}
+}

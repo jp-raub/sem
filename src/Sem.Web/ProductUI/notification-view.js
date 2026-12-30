@@ -546,5 +546,40 @@ window.SemNotificationView=(()=>{
    return {show:true,denied:d.state==='denied'};
   }catch{return {show:false};}
  }
- return Object.freeze({valid,render,renderDevice,renderDefaults,permission,leave,signOut,afterLogin,sessionLost,deviceState});
+ // ---- サービスの通知（イベントに属さない本人宛ての通知。種類ごとのオン・オフ）とアクセスのあった端末（あなたへの通知）。
+ // 本人確認・安全に関わる種類は「常に送信」と示し、変更の入口を出さない。端末は粗い分類（種類・ブラウザー・OS）と最終利用日時だけ（IPアドレスは持たない）。
+ const hx=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+ const SV={gen:0};
+ async function getJson(path){
+  try{const r=await fetch(path,{cache:'no-store',credentials:'same-origin'});let json=null;try{const t=await r.text();if(t.length<=65536)json=JSON.parse(t);}catch{json=null;}return {status:r.status,json};}catch{return {status:0};}
+ }
+ function renderServiceNotices(root,{unauthorized}={}){
+  const gen=++SV.gen,live=()=>SV.gen===gen&&root.isConnected;let busy='',msg='',list=null;
+  const paint=()=>{if(!live())return;const focus=document.activeElement?.id;
+   root.innerHTML=`<div id="service-notices"><p class="tiny muted">イベントに属さない、あなた宛ての通知です。オン・オフを選べるものと、本人確認や安全に関わるため常に送るものがあります。</p>${msg?`<p id="service-notices-status" class="${msg.error?'':'tiny muted'}" role="${msg.error?'alert':'status'}">${hx(msg.text)}</p>`:''}<div class="table-wrap"><table class="service-notices-table"><thead><tr><th scope="col">通知</th><th scope="col">送られるとき</th><th scope="col">設定</th></tr></thead><tbody id="service-notices-body">${list.map(n=>`<tr data-service-notice="${hx(n.id)}"><th scope="row">${hx(n.name)}</th><td>${hx(n.timing)}</td><td>${n.always?'<span class="tag" data-always="true">常に送信</span>':`<label><input type="checkbox" id="service-notice-${hx(n.id)}" data-service-kind="${hx(n.id)}"${n.enabled?' checked':''}${busy?' disabled':''} aria-label="${hx(n.name)}を受け取る"> 受け取る</label>`}</td></tr>`).join('')}</tbody></table></div></div>`;
+   root.querySelectorAll('input[data-service-kind]').forEach(i=>i.onchange=()=>save(i.dataset.serviceKind,i.checked));
+   if(focus&&root.querySelector('#'+CSS.escape(focus)))root.querySelector('#'+CSS.escape(focus)).focus({preventScroll:true});};
+  const load=async()=>{const r=await getJson('/api/ui/service-notices');if(!live())return;
+   if(r.status===401){unauthorized?.();return;}
+   if(r.status!==200||!r.json||!Array.isArray(r.json.notices)){root.innerHTML='<p role="alert">サービスの通知の設定を表示できません。</p><button type="button" id="retry-service-notices">再読み込み</button>';root.querySelector('#retry-service-notices').onclick=()=>{root.innerHTML='<p role="status">読み込んでいます。</p>';load();};return;}
+   list=r.json.notices;paint();};
+  const save=async(kind,enabled)=>{busy=kind;msg='';paint();const r=await api('/api/ui/service-notices',{kind,enabled});busy='';if(!live())return;
+   if(r.status===401){unauthorized?.();return;}
+   if(r.status===200&&r.json&&Array.isArray(r.json.notices)){list=r.json.notices;msg={text:'保存しました。',error:false};}
+   else msg={text:r.status===0?'通信できず、結果を確認できませんでした。もう一度お試しください。':'保存できませんでした。時間をおいて再度お試しください。',error:true};
+   if(msg.error)await load();paint();};
+  root.innerHTML='<p role="status">読み込んでいます。</p>';load();
+ }
+ function renderAccessDevices(root,{dateText,unauthorized}={}){
+  const gen=++SV.gen+1000,live=()=>root.isConnected;
+  const KIND={pc:'パソコン',smartphone:'スマートフォン',tablet:'タブレット',other:'その他'};
+  const when=sec=>{const d=new Date(sec*1000);return Number.isFinite(d.getTime())?(dateText?dateText(d.toISOString()):d.toISOString()):'不明';};
+  const load=async()=>{const r=await getJson('/api/ui/devices');if(!live())return;
+   if(r.status===401){unauthorized?.();return;}
+   if(r.status!==200||!r.json||!Array.isArray(r.json.devices)){root.innerHTML='<p role="alert">アクセスのあった端末を表示できません。</p><button type="button" id="retry-access-devices">再読み込み</button>';root.querySelector('#retry-access-devices').onclick=()=>{root.innerHTML='<p role="status">読み込んでいます。</p>';load();};return;}
+   const d=r.json.devices;
+   root.innerHTML=`<p class="tiny muted">このアカウントでログインしたことのある端末です。端末の種類・ブラウザー・OSの分類だけを記録しており、同じ分類の端末は1つにまとめて表示します。IPアドレスは記録しません。プッシュ通知は、この端末では有効・無効を確かめられます。ほかの端末は、同じ分類の端末と区別できないため、受け取り登録があるときは「不明」と表示します（登録がなければ「無効」）。</p>${d.length?`<div class="table-wrap"><table class="access-devices-table"><thead><tr><th scope="col">端末</th><th scope="col">最後に使った日時</th><th scope="col">状態・プッシュ通知</th></tr></thead><tbody id="access-devices-body">${d.map(x=>`<tr data-access-device><th scope="row">${hx(KIND[x.deviceClass]||'その他')}（${hx(x.browser)} / ${hx(x.os)}）</th><td>${hx(when(x.lastSeenAt))}</td><td>${x.current?'この端末　':''}<span data-push-state="${hx(x.push)}">プッシュ通知：${x.push==='on'?'有効':x.push==='off'?'無効':'不明'}</span></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted" id="access-devices-empty">記録はまだありません。次にログインしたときから記録します。</p>'}`;};
+  root.innerHTML='<p role="status">読み込んでいます。</p>';load();
+ }
+ return Object.freeze({valid,render,renderDevice,renderDefaults,renderServiceNotices,renderAccessDevices,permission,leave,signOut,afterLogin,sessionLost,deviceState});
 })();

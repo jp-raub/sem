@@ -207,10 +207,12 @@
         "UserEventNotificationDefault",
         "EventNotificationSetting",
         "EventMailDelivery",
-        "UserLastLogin"
+        "UserLastLogin",
+        "UserServiceNoticeOptOut",
+        "AccountDevice"
       ],
       "output": "Models/Core/PartStartPreferences.cs",
-      "outputSha256": "77594c2567101cf197109d82e8d159291a5d8591debf6d23cf6c875e3fe7dbf3"
+      "outputSha256": "f1cffc5999983cd8e960448d270cd1d7abd5450d0d9c670d10fa298a558b7ed1"
     },
     {
       "source": "Core/ParticipationModels.cs",
@@ -329,7 +331,7 @@
         "ApprovalRecord"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "9a7e342e2acfdf376350f1adb17387e17abbf3e95ee70fc0c4653214a49c22b7"
+      "outputSha256": "73f40ffae343c3a3c0c812e07c3c61c5b301906a3d95e0b3b6ba0e97a64c1686"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -358,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "e2c44d65c569bfd956a1ad0925d5938bb7684f7f1f3e6240958e9fa529b7d29a"
+      "sha256": "f19fd88c7550042dd858e1ce371e3a3fbd7b8a007850ba48cc55ae84fc96b7b6"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -863,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "751883236e80897e1cf6647dcaed4fc2d144ba939c7215960e6e5d7b3db294d3"
+      "sha256": "018db995a085e2a355af81cf49e29c4bd0595cf5d1e6c0fdeb1a560784ff5491"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1069,6 +1071,16 @@
       "path": "Data/Migrations/20261229151030_AddCheckinItems.cs",
       "source": "Data/Migrations/20261229151030_AddCheckinItems.cs",
       "sha256": "de37f3f74e18fbef4b93bcf44d7e9ecbc9bc98e724867c460e9bb44049ba9bd7"
+    },
+    {
+      "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.cs",
+      "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.cs",
+      "sha256": "2a6da7dd3a81d2bcd93c917172203112ca06e0d8f6ef7d8b2448e9f17b464cf7"
+    },
+    {
+      "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
+      "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
+      "sha256": "1d8509873d0f59fd4c7fb8d5fb3c6fd3f028995cd5af1f195045ce58777906b0"
     }
   ],
   "migrationIds": [
@@ -1140,7 +1152,8 @@
     "20261229012609_AddEventWaitlist",
     "20261229030655_AddCustomCss",
     "20261229150952_AddOperationHistory",
-    "20261229151030_AddCheckinItems"
+    "20261229151030_AddCheckinItems",
+    "20261229194502_AddServiceNoticeAndDevices"
   ],
   "postBaselineChanges": [
     {
@@ -1480,6 +1493,21 @@
       ],
       "changedModelFiles": [
         "Models/Core/EventQuestions.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229194502_AddServiceNoticeAndDevices",
+      "reason": "あなたへの通知で、本人宛てのサービス通知（イベントに属さないもの）を種類ごとにオン・オフできるようにし、アクセスした端末を一覧できるようにするため。表の追加だけで、既存の表・列・行・索引・CHECK・FKは変更しない。本人確認・安全に関わる種類は、オフの行があっても常に送る（コードの一覧で決める）。端末は粗い分類（PC・スマートフォン・タブレット／ブラウザー／OS）だけを残し、IPアドレス・生のUser-Agent・端末の識別子は残さない。端末の一覧にプッシュ通知の有効・無効を出すため、プッシュの購読に端末への紐付け列を足す。",
+      "added": [
+        "表 UserServiceNoticeOptOuts（主キー UserId+Kind、ChangedAt〔>0〕。FK AspNetUsers へ Restrict。行なし＝オン）",
+        "表 AccountDevices（主キー Id、UserId、DeviceClass〔pc/smartphone/tablet/other〕、Browser、Os、FirstSeenAt、LastSeenAt〔>=FirstSeenAt〕。一意索引 IX_AccountDevices_UserId_Class_Browser_Os。FK AspNetUsers へ Restrict）",
+        "表 PushDevices に列 AccountDeviceId（NULL可・最大64。アクセスのあった端末との紐付け。既存の行は NULL＝未紐付けのまま。索引・CHECK・FKは追加しない）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/PartStartPreferences.cs",
+        "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

@@ -19,16 +19,16 @@ for entry in v['entries']:
     assert hashlib.sha256((storage / path).read_bytes()).hexdigest() == entry['outputSha256'], path
     expected.add(path)
     models += entry['models']
-assert len(models) == len(set(models)) == 104
+assert len(models) == len(set(models)) == 106
 for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v["unchangedFiles"]) == 143
+assert len(v["unchangedFiles"]) == 145
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 69
+assert ids == v['migrationIds'] and len(ids) == 70
 # 並びの位置ではなく名前で引く（複数のPRが同時にmigrationを足しても、検査の添字がずれて衝突しない）。
 def mid(name):
     found = [i for i in ids if i.endswith('_' + name)]
@@ -475,4 +475,4 @@ for needle in ['name: "EventCheckinItems"', 'name: "CheckinItemPresets"', 'name:
 assert up.count('CreateTable') == 3 and 'AddColumn' not in up and 'DropTable' not in up and 'AlterColumn' not in up and 'UpdateData' not in up and 'InsertData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
 _ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddCheckinItems')]
 assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and _ledger_new[0]['rebuildTables'] == [] and _ledger_new[0]['kinds'] == ['create-index', 'create-table']
-print('保存基盤: 104モデル・69有効migration・保存ファイル143件を保持。migration分類台帳69件（既存69件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+print('保存基盤: 106モデル・70有効migration・保存ファイル145件を保持。migration分類台帳70件（既存70件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
