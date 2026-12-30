@@ -174,7 +174,7 @@
         "ManualNotificationMailDelivery"
       ],
       "output": "Models/Core/ManualNotifications.cs",
-      "outputSha256": "e1d962fcfa09ed4a1c37b3a77725f203bdde33240f2e1869798a3bbbfc252b4c"
+      "outputSha256": "37e429867aaf1fed343d0bfb05ef61d9529105dd223bbe825a0e745b8a7ebe7c"
     },
     {
       "source": "Core/NotificationReservations.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "834b9222baf36c121b0c4c31fdf25ea4970334e5ccf054b67dc4f1148fa8f1b4"
+      "sha256": "03a52e7fefbecd9f2aac242ba6d03733a214a9e804b4eb75c42ff72dcab37a21"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "a4bf125e520c486fa664c98a73615c62f7f59706431048b2be0800734ad449f7"
+      "sha256": "48d7f13607065ed654347b3f13d87bc1756611d6030292d1202f13a13db5d5d9"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1141,6 +1141,16 @@
       "path": "Data/Migrations/20261230075000_AddTableDensity.Designer.cs",
       "source": "Data/Migrations/20261230075000_AddTableDensity.Designer.cs",
       "sha256": "c3d0655730ef8b4ff44b207663a83de0bbfb16ecb815cbece773e2ebb3802af5"
+    },
+    {
+      "path": "Data/Migrations/20261230151312_AddNotificationConfirmation.cs",
+      "source": "Data/Migrations/20261230151312_AddNotificationConfirmation.cs",
+      "sha256": "84fb7a748bd97bb527544d8221c7bc284d19f0ae1099038a1d23b60fccfc7e23"
+    },
+    {
+      "path": "Data/Migrations/20261230151312_AddNotificationConfirmation.Designer.cs",
+      "source": "Data/Migrations/20261230151312_AddNotificationConfirmation.Designer.cs",
+      "sha256": "e1d458bcca727ff1805fb2ea5e651b8a01c359ceed57b7175bd5fc08c97bf148"
     }
   ],
   "migrationIds": [
@@ -1219,7 +1229,8 @@
     "20261230063100_AddUserNotificationKindSettings",
     "20261230064500_AddDailyDigestMinute",
     "20261230064827_AddEventSlotLocks",
-    "20261230075000_AddTableDensity"
+    "20261230075000_AddTableDensity",
+    "20261230151312_AddNotificationConfirmation"
   ],
   "postBaselineChanges": [
     {

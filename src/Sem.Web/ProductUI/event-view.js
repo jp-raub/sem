@@ -2408,7 +2408,7 @@ window.SemEventView=(()=>{
   push.append(el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が無効（送信設定のVAPIDが未設定）のため、Pushは送られません（受信箱へは届きます）。'));
   const confirmBox=el('fieldset',{id:'manual-notify-confirm-group'});confirmBox.append(el('legend',{},'確認を求める（要確認通知）'));
   for(const [val,text] of [['none','求めない'],['view','受信箱で表示されたら確認済みにする'],['button','受け手が「確認した」ボタンを押したら確認済みにする']]){const l=el('label',{class:'inline'}),r=el('input',{type:'radio',name:'manual-notify-confirm',value:val});r.checked=c.confirm===val;r.addEventListener('change',()=>{if(nx!==c||!r.checked)return;c.confirm=val;if(c.note){c.note='';c.noteKind='';}nxNote();});l.append(r,el('span',{},text));confirmBox.append(l);}
-  confirmBox.append(el('p',{class:'tiny muted'},'確認の状況は、下の送信履歴の「確認」欄に人数で出ます。受信箱には、確認を求める設定にかかわらず必ず届きます。'));
+  confirmBox.append(el('p',{class:'tiny muted'},'確認の状況は、下の送信履歴の「確認」欄に人数で出ます。受信箱への通知は、確認を求める設定にかかわらず同じように届けます。'));
   const mailBox=el('fieldset',{id:'manual-notify-mail-group'});mailBox.append(el('legend',{},'メール'));
   const mailLabel=el('label',{class:'inline'}),mailInput=el('input',{type:'checkbox',id:'manual-notify-mail',name:'manual-notify-mail'});mailInput.checked=c.mail;
   mailInput.addEventListener('change',()=>{if(nx!==c)return;c.mail=mailInput.checked;if(c.note){c.note='';c.noteKind='';}nxNote();});
@@ -2512,11 +2512,13 @@ window.SemEventView=(()=>{
   if(m.dead||m.phase==='blocked'){document.querySelector('#dialog').close();return;}
   if(m.phase==='previewFailed'){nxPreview(m);return;}
   if(m.phase==='ready'){if(m.mode==='force'&&(m.typed||'').trim()!==String(m.count))return;nxSend(m);}}
+ // 送信本文。確認方法が none のときは confirm を載せない（従来と同じ形）。
+ const nxPayload=(m,id)=>{const b=m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail};if(m.confirm!=='none')b.confirm=m.confirm;return b;};
  async function nxSend(m){
   const c=m.ctx;if(nxm!==m||nx!==c||m.busy)return;
-  if(!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.mail!==m.mail||c.req.confirm!==m.confirm||c.req.reason!==m.reason)c.req={id:crypto.randomUUID(),title:m.title,body:m.body,mode:m.mode,mail:m.mail,confirm:m.confirm,reason:m.reason};
+  if(!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.mail!==m.mail||c.req.reason!==m.reason||c.req.confirm!==m.confirm)c.req={id:crypto.randomUUID(),title:m.title,body:m.body,mode:m.mode,mail:m.mail,confirm:m.confirm,reason:m.reason};
   const id=c.req.id;m.error='';m.busy=true;nxFill(m);
-  let r;try{r=await overviewSend(c.eventId,JSON.stringify(m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason,...(m.confirm==='none'?{}:{confirm:m.confirm})}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,...(m.confirm==='none'?{}:{confirm:m.confirm})}),'notifications/manual',{});}catch{r={status:0};}
+  let r;try{r=await overviewSend(c.eventId,JSON.stringify(nxPayload(m,id)),'notifications/manual',{});}catch{r={status:0};}
   if(nxm!==m||nx!==c)return;m.busy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
   if(r.status===200&&nxSentOk(b,m.mode,m.mail)){
    c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.forceMenu=false;c.mail=true;c.confirm='none';c.note='受信箱へ届けました（'+b.recipientCount+'人）。'+(b.pushMode==='off'?'Pushは送りません（オフ）。':b.pushAdmitted?'Pushの配信を受け付けました（端末への到達は保証しません）。':'Pushの配信は受け付けていません（サイト全体のPush配信が停止中などの場合）。')+(b.mail?'メールの配信を受け付けました（受け取りを有効にしている宛先にだけ送られます。到達は保証しません）。':'メールは送りません。');c.noteKind='ok';
