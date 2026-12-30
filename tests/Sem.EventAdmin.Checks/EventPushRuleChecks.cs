@@ -102,7 +102,7 @@ static class EventPushRuleChecks
         var read0 = await cm.Get($"/api/ui/events/{E1}/notifications");
         Check(read0.Code == 200, "（前提）通知設定の読取が200。実際：" + read0.Code + " " + read0.Body);
         var rules0 = read0.Json().GetProperty("selected").GetProperty("rules");
-        Check(read0.Code == 200 && rules0.GetArrayLength() == 2 && rules0.EnumerateArray().All(r => r.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["configured", "enabled", "kind", "version"]) && !r.GetProperty("configured").GetBoolean() && !r.GetProperty("enabled").GetBoolean() && r.GetProperty("version").GetInt64() == 0),
+        Check(read0.Code == 200 && rules0.GetArrayLength() == 2 && rules0.EnumerateArray().All(r => r.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["configured", "enabled", "kind", "leadMinutes", "version"]) && !r.GetProperty("configured").GetBoolean() && !r.GetProperty("enabled").GetBoolean() && r.GetProperty("version").GetInt64() == 0),
             "新規ルールはOFF・未設定・版0（行なし）。実際：" + read0.Body);
 
         // ---- 初回OFF：行は作らない（版0のまま・何も書かない） ----------------------------------------------------------------------------------------
@@ -215,7 +215,7 @@ static class EventPushRuleChecks
         var manager = await h.SeedUser("prl-manager"); await SeedEvent(h, E1, manager); var (c, _) = await h.Login(manager);
         var Opening = "OpeningReminder";
         var snapshot = await RoleChecks.All(h);
-        foreach (var bad in new object?[] { 0, 1441, -5, 1.5, "30", null, true })
+        foreach (var bad in new object?[] { 0, 1441, -5, 1.5, "30", true })
             Check((await c.Post(Url(E1, "opening"), LeadBody(true, 0, bad))).Code == 400, "leadMinutes が範囲外・型違い（" + (bad?.ToString() ?? "null") + "）は400");
         Check((await c.Post(Url(E1, "opening"), new Dictionary<string, object?> { ["enabled"] = true, ["expectedVersion"] = 0, ["leadMinutes"] = 30, ["extra"] = 1 })).Code == 400 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "余分な項目は400で何も書かない");
         var offLead = await c.Post(Url(E1, "opening"), LeadBody(false, 0, 30));
@@ -239,6 +239,13 @@ static class EventPushRuleChecks
         var off = await c.Post(Url(E1, "opening"), Body(false, 2));
         var r3 = await Rule(h, E1, Opening);
         Check(off.Code == 200 && r3 is { Enabled: false, ArmedAt: null, LeadMinutes: 90, Version: 3 }, "OFFにしても何分前は残る（ONへ戻したとき同じ値で再開）");
+        // 何分前を空にして既定へ戻す（leadMinutes:null）。版を進め、同じ要求の再送は何も書かない。
+        var reset = await c.Post(Url(E1, "opening"), LeadBody(false, 3, null));
+        var r4 = await Rule(h, E1, Opening);
+        Check(reset.Code == 200 && reset.Json().GetProperty("leadMinutes").ValueKind == System.Text.Json.JsonValueKind.Null && reset.Json().GetProperty("version").GetInt64() == 4 && r4 is { Enabled: false, LeadMinutes: null, Version: 4 }, "leadMinutes:null で何分前を既定（NULL）へ戻し、版を進める。実際：" + reset.Body);
+        snapshot = await RoleChecks.All(h);
+        var resetAgain = await c.Post(Url(E1, "opening"), LeadBody(false, 3, null));
+        Check(resetAgain.Code == 200 && resetAgain.Json().GetProperty("version").GetInt64() == 4 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "既定へ戻す要求の再送は何も書かない");
     }
 
     // Tx失敗：監査・ルールのINSERT／UPDATEが失敗すると、500で全テーブル不変（巻き戻し）。同じ入力で送り直せる。

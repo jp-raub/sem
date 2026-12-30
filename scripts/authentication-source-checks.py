@@ -2049,16 +2049,18 @@ assert 'readState(true)' in _dv and "gone&&x.current" in _dv and 'st.ctx?.unauth
 assert 'loadDevices()' in _nv[_nv.index(' function bindPush('):_nv.index(' // ---- 本人の通知オプトアウト')] and _nv.count('loadDevices()')>=4 and 'loadDevices' not in adapter and 'paintDevices' not in adapter  # 区画を開いた時（bindPush の !st.shown）と操作の直後だけ。アダプターの自動再取得・案内は呼ばない
 # 開始通知のチェックボックス（PR⑤）：送信先は /notifications/starts/ だけを saveStart の中の1か所から（本文は {enabled} だけ）。保存中は無効化・失敗/競合/429/404は元へ戻す・401はログインへ。サーバー列（PartStartPreference）・Armed・Versionの送信はクライアントに持たない。
 _ss=_nv[_nv.index(' async function saveStart('):_nv.index(' // ---- 管理者のイベント別ルール（WP25 PR⑦）')]
-_sr=_nv[_nv.index(' async function saveRule('):_nv.index(' function bindPush(')]
+_sr=_nv[_nv.index(' async function saveRule('):_nv.index(' // ---- イベントごとの「何分前」')]
+_sl=_nv[_nv.index(' async function saveLead('):_nv.index(' function bindPush(')]
 assert '開始通知' in _nv and 'PartStartPreference' not in _nv and 'Armed' not in _nv and '<input type="checkbox" disabled' not in _nv  # 無効固定のcheckboxを残さない
 _nc=_re.sub(r'(?m)^\s*//.*$','',_nv)
-assert _nc.count("'/api/ui/events/'+")==3 and _nc.count("/notifications/starts/")==1 and "/notifications/starts/'+encodeURIComponent(partId),{enabled:want}" in _ss  # 保存APIの呼び出しは saveStart の1か所・本文は {enabled} だけ
+assert _nc.count("'/api/ui/events/'+")==4 and _nc.count("/notifications/starts/")==1 and "/notifications/starts/'+encodeURIComponent(partId),{enabled:want}" in _ss  # 保存APIの呼び出しは saveStart の1か所・本文は {enabled} だけ
 _sb=_nv[_nv.index(' async function saveBulk('):_nv.index(' async function saveStart(')]
 assert "/notifications/starts',{mode}" in _sb and _nc.count("/notifications/starts'")==1 and 'fetch(' not in _sb and 'innerHTML' not in _sb and "mode==='Individual'" in _sb and 'ctx.unauthorized()' in _sb  # 一括（T66）：呼び出しは saveBulk の1か所・本文は {mode} だけ・個別は送らない・401はログインへ・通信は api() 経由
 assert 'st.saving.has(key)' in _ss and 'input.disabled=true' in _ss and 'part.enabled=before' in _ss and 'ctx.unauthorized()' in _ss and 'START_MSG.throttled' in _ss and 'START_MSG.conflict' in _ss  # 連打防止・巻き戻し・401・429・競合
 assert 'saveStart(' in _nv.replace(_ss,'') and _nv.count('onchange=e=>{const i=e.target')==1 and 'fetch(' not in _ss and 'innerHTML' not in _ss  # 呼び出しは選択区画のchange委譲だけ・通信は api() 経由・DOM書込みはtextContentだけ
 # 管理ルールのON/OFF（WP25 PR⑦）：保存API呼び出しは saveRule の1か所だけ（本文は {enabled,expectedVersion}）。保存中は無効化・失敗/競合/429/404/形式不正は元へ戻す・401はログインへ。新しいGETは作らず、成功応答でその行だけ更新する。新規JSなし・Program.cs・wwwroot不変。
-assert _nc.count("/notifications/rules/")==1 and "/notifications/rules/'+RULE_ROUTE[kind],{enabled:want,expectedVersion:before.version}" in _sr and _sr.count('api(')==1 and 'fetch(' not in _sr and 'innerHTML' not in _sr  # 保存API呼び出しは1か所・expectedVersion は表示中の版
+assert _nc.count("/notifications/rules/")==2 and "/notifications/rules/'+RULE_ROUTE[kind],{enabled:before.enabled,expectedVersion:before.version,leadMinutes:n}" in _sl and _sl.count('api(')==1 and 'fetch(' not in _sl and 'innerHTML' not in _sl and "st.saving.has('rule/'+key)" in _sl and 'ctx.unauthorized()' in _sl and 'n<1||n>1440' in _sl and 'n===null' in _sl and\
+  "/notifications/rules/'+RULE_ROUTE[kind],{enabled:want,expectedVersion:before.version}" in _sr and _sr.count('api(')==1 and 'fetch(' not in _sr and 'innerHTML' not in _sr  # 保存API呼び出しは1か所・expectedVersion は表示中の版
 assert "RULE_ROUTE={OpeningReminder:'opening',SongPreparation:'preparation'}" in _nv and "st.saving.has('rule/'+key)" in _sr and 'input.disabled=true' in _sr and 'Object.assign(rule,before)' in _sr and 'ctx.unauthorized()' in _sr and all(m in _sr for m in ('RULE_MSG.throttled','RULE_MSG.notFound','RULE_MSG.conflict','RULE_MSG.unknown','RULE_MSG.shape','RULE_MSG.failed'))  # 連打防止・巻き戻し・401・429・404・409・通信不能・形式不正
 assert "keys(r.json,'enabled,version')" in _sr and 'r.json.enabled===want' in _sr and 'r.json.version<=before.version+1' in _sr  # 成功応答の厳密検査（形・要求との一致・版は0または+1）
 _rm=_nv[_nv.index(' const RULE_MSG={'):_nv.index(' const setRuleMsg=')]
@@ -2257,7 +2259,7 @@ assert 'EventPushRuleService.EnabledAction' in (web/'Runtime/EventAuditReader.cs
 assert 'Route = "/api/ui/events/{id}/notifications/rules/{kind}"' in _pr_ep and _pr_ep.count('MapPost(')==1 and 'MapGet(' not in _pr_ep and _pr_ep.count('JsonPostBoundary.ReadAsync')==1 and _pr_ep.count('ProfileEditEndpoints.Session')==1 and _pr_ep.count('"no-store"')==1 and _pr_ep.count('RequireRateLimiting(EventCreationEndpoints.Policy)')==1 and 'BodyLimit = 1024' in _pr_ep  # POST1本・共通の入力境界・セッション・no-store・IP別制限
 assert _pr_ep.index('UserAllowed(c, session)')<_pr_ep.index('service.AuthorizeAsync(session, id')<_pr_ep.index('TryParse(document.RootElement')<_pr_ep.index('service.SaveAsync(')  # 流量 → 権限 → 入力 → 保存
 assert 'PushRuleSaveUserPermitLimit { get; set; } = 30;' in create_endpoints and '"push-rule:"' in _pr_ep  # 暫定30回/分（ユーザー別）
-assert 'public sealed record NotificationRule(string Kind,bool Configured,bool Enabled,long Version);' in (web/'Runtime/NotificationReader.cs').read_text()  # 読取は既存GETへversionを加えただけ（新規GETなし）
+assert 'public sealed record NotificationRule(string Kind,bool Configured,bool Enabled,long Version,int? LeadMinutes);' in (web/'Runtime/NotificationReader.cs').read_text()  # 読取は既存GETへversionと何分前（leadMinutes）を加えただけ（新規GETなし）
 import re as _re
 # 同じ文の中で EventPushRule へ書く（Add／ExecuteUpdate／ExecuteDelete／Remove）か、EventPushRule を新規に作るファイル。読むだけ（WP25 PR⑧のスケジューラ）は含めない。
 _pr_writers=[p.relative_to(root).as_posix() for p in _srcs if _re.search(r'Set<EventPushRule>\(\)[^;]*?\.(Add|AddRange|ExecuteUpdate\w*|ExecuteDelete\w*|Remove|RemoveRange)\(', p.read_text()) or 'new EventPushRule' in p.read_text() or 'db.EventPushRules' in p.read_text()]
@@ -2885,3 +2887,11 @@ assert 'main#app .preview-page.my-account,main#app #mail-settings.preview-page,m
 assert 'max-width:320px' not in (web/'ProductUI/event-view.js').read_text()
 assert 'SEM_FOCUSED_WIDTH' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/width-browser.cjs').exists()
 print('横幅の統一: 枠・入力欄は描画範囲いっぱい・スマホ幅でもサービス管理の項目が見える。')
+
+# 操作履歴の名前付け：Audits へ生SQLで書く行は、操作の名前を文字列リテラルで直書きせず、定数（AuditAction）かパラメーターで渡す。
+# 直書きは、操作履歴の名前の対応表を検査する反射の検査（GlobalAuditChecks）が拾えず、「その他の操作」と表示される原因になった（MigrationApplied・BackupRestored）。
+for _p in (root/'src').rglob('*.cs'):
+    if 'Migrations' in _p.parts: continue
+    for _m in re.finditer(r'INSERT\s+INTO\s+(?:main\.)?"?Audits"?\s*\([^)]*\)\s*VALUES\s*\(([^)]*)\)',_p.read_text(encoding='utf-8')):
+        assert not re.search(r"'[A-Z][A-Za-z]+'",_m.group(1)),(_p.name,'Auditsへ生SQLで書く操作の名前を直書きしない（定数AuditActionをパラメーターで渡す）')
+print('操作履歴の名前付け: Auditsへ生SQLで書く操作の名前は定数で渡し、名前の対応表の検査から漏れない。')

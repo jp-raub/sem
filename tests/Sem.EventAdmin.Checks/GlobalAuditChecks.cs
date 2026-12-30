@@ -34,6 +34,8 @@ static class GlobalAuditChecks
             // 操作履歴の詳細：操作前後の状態データありの行（サイト設定）・新規作成（操作前なし）・状態データなしの行（導入前の行を想定）
             d.Audits.Add(new Audit { Id = "ga-s1", ActorId = admin.Id, Action = "SiteSettingsUpdated", EntityId = "site", At = 4_100_000_500, BeforeState = AuditState.Build(("サイト名", "旧サイト"), ("保持日数", 90)), AfterState = AuditState.Build(("サイト名", "新サイト\n改行"), ("保持日数", 30)) });
             d.Audits.Add(new Audit { Id = "ga-s2", ActorId = admin.Id, Action = "SystemThemeCreated", EntityId = "thm:ga", At = 4_100_000_600, AfterState = AuditState.Build(("名前", "新しい配色")) });
+            d.Audits.Add(new Audit { Id = "ga-m1", ActorId = Sem.Hosting.MigrationApplier.AutoActorId, Action = Sem.Hosting.MigrationApplier.AuditAction, EntityId = "20261230000000_Sample", At = 4_100_000_650, Detail = "count=3 backup=pre-migrate-sample trigger=auto" });
+            d.Audits.Add(new Audit { Id = "ga-m2", ActorId = Sem.Authentication.HostEmergencyRecovery.ActorId, Action = Sem.Hosting.BackupRestorer.AuditAction, EntityId = "sample", At = 4_100_000_660 });
             d.Audits.Add(new Audit { Id = "ga-s3", ActorId = admin.Id, Action = "BackupManualRun", EntityId = "backup", At = 4_100_000_700 });
             await d.SaveChangesAsync();
         });
@@ -79,6 +81,10 @@ static class GlobalAuditChecks
         var past = await a.Get(Path + "?before=4100000300.999999");
         Check(past.Code == 200 && past.Json().GetProperty("rows").EnumerateArray().All(r => DateTimeOffset.Parse(r.GetProperty("at").GetString()!).ToUnixTimeSeconds() <= 4_100_000_300), "before より古い行だけを返す");
 
+        var mig = rows.Single(r => r.GetProperty("id").GetString() == "ga-m1"); var rest = rows.Single(r => r.GetProperty("id").GetString() == "ga-m2");
+        Check(GlobalAuditReader.AutoMigrationActorId == Sem.Hosting.MigrationApplier.AutoActorId, "自動適用の操作者の値がSem.Hostingと一致する");
+        Check(mig.GetProperty("action").GetString() == "マイグレーションの適用（データベースの更新）" && mig.GetProperty("scope").GetString() == "システム" && mig.GetProperty("actorDisplayName").GetString() == "サーバー（起動時の自動更新）" && mig.GetProperty("item").GetString() == "サービスの運用／データベースの更新", "マイグレーションの適用は名前が付き、操作者は「サーバー（起動時の自動更新）」");
+        Check(rest.GetProperty("action").GetString() == "バックアップからのサービス全体の復旧" && rest.GetProperty("actorDisplayName").GetString() == "運用者（サーバーでの操作）" && !mig.GetProperty("actorDisplayName").GetString()!.Contains("不明"), "サービス全体の復旧も名前が付き、サーバー側の操作者は「不明なユーザー」にしない");
         // ---- 名前の付いていない操作が無い：Audits へ書く Action の定数は、すべて表示名（EventAuditReader の表）かシステムの設定項目（OperationHistoryCatalog）に載せる ----
         {
             var assemblies = new[] { typeof(EventAuditReader).Assembly, typeof(Sem.Authentication.JoinService).Assembly, typeof(Sem.Hosting.AccountErasure).Assembly }.Distinct();
