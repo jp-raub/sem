@@ -898,7 +898,7 @@
       ],
       "rebuildTables": [],
       "authSafe": true,
-      "sha256": "7f490317fe8b92e92df9c7625bd4cfb994949ee759072e4d1cc1c8ac3b5c2fd2",
+      "sha256": "dbcb5493f68f54c7609a9d4c69d2b217a57aa6afff3f7c64dd85804ec68bc950",
       "note": "AdminNotificationPreferences の旧3種類の行（招待の依頼・アカウント削除の申請・アカウント復旧の申請）を、新しい1種類 approval-required の1行へ引き継いで旧行を消すデータだけの変更（表の形は変えない）。認証表は変えない。区分は manual（生SQLのため）"
     },
     {
