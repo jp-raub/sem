@@ -19,7 +19,7 @@ public sealed record EventEntryAnswer(string QuestionId, string Value);
 /// 検証済みの演奏登録入力。<c>SlotIds</c> は要求の並びのまま（重複なし）。<c>Answers</c>・<c>Comment</c> は任意項目（WP15 PR②）で、
 /// 無い（null）ときは従来どおり。<c>Answers</c> は設問IDの順序（Ordinal）で整列済み。<c>Comment</c> はtrim済み。
 /// </summary>
-public sealed record EventEntryInput(string OperationId, string PhaseId, string[] SlotIds, EventEntryAnswer[]? Answers = null, string? Comment = null);
+public sealed record EventEntryInput(string OperationId, string PhaseId, string[] SlotIds, EventEntryAnswer[]? Answers = null, string? Comment = null, bool RequireLock = false);
 
 /// <summary>検証済みの管理者による代理登録入力（代理登録の設計書 PR③）。<c>Reason</c> はtrim済み（1〜500コードポイント）。<c>SlotIds</c> は要求の並びのまま（重複なし）。</summary>
 public sealed record ProxyRegistrationInput(string OperationId, string SubjectId, string PhaseId, string Reason, string[] SlotIds);
@@ -54,7 +54,7 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
     int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null,
-    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null, bool Waitlisted = false);
+    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null, bool Waitlisted = false, string? LockExpiresAt = null, string? ServerNow = null);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -66,7 +66,7 @@ public static class EventEntryRules
     static readonly string[] ProxyAnswersRequired = ["operationId", "subjectId", "phaseId", "reason", "answers"], ProxyAnswerFields = ["value", "expectedAt"];
     const int ExpectedAtMax = 64;
     static readonly string[] SelfReleaseRequired = ["operationId", "phaseId", "slotIds", "spectator", "reason"];
-    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"], DeleteRequired = ["operationId", "commentId"];
+    static readonly string[] Required = ["operationId", "phaseId", "slotIds"], Optional = ["answers", "comment", "requireLock"], SpectateRequired = ["operationId", "phaseId", "answers"], CommentRequired = ["operationId", "comment"], DeleteRequired = ["operationId", "commentId"];
 
     // 孤立サロゲートはSQLiteのUTF-8保存で壊れるため拒否する。制御文字（改行・タブ含む）も拒否する。
     static bool Clean(string s)
@@ -158,7 +158,22 @@ public static class EventEntryRules
         // 任意項目（WP15 PR②）。無ければ従来どおり（null）。
         var answers = properties.Any(p => p.Name == "answers") ? ParseAnswers(P("answers")) : null;
         var comment = properties.Any(p => p.Name == "comment") ? ParseComment(P("comment")) : null;
-        return new EventEntryInput(opId, phaseText, slots, answers, comment);
+        // 仮申し込みのロックを確認して登録する（画面の申込みのモーダルが送る）。無ければ従来どおりロックなしで登録できる。
+        var requireLock = false;
+        if (properties.Any(p => p.Name == "requireLock"))
+        {
+            var lockElement = P("requireLock");
+            if (lockElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("requireLock");
+            requireLock = lockElement.ValueKind == JsonValueKind.True;
+        }
+        return new EventEntryInput(opId, phaseText, slots, answers, comment, requireLock);
+    }
+
+    /// <summary>仮申し込み（ロック）の入力。<c>phaseId</c> と <c>slotIds</c> だけ。操作番号は持たない（何度押しても、本人の前のロックを置き換えるだけ）。</summary>
+    public static (string PhaseId, string[] SlotIds) ParseLock(JsonElement root)
+    {
+        var properties = Shape(root, ["phaseId", "slotIds"], []);
+        return (ParsePhase(properties.Single(p => p.Name == "phaseId").Value), ParseSlots(properties.Single(p => p.Name == "slotIds").Value));
     }
 
     // 枠IDの配列（1〜100件・重複なし）。演奏登録と代理登録で共通。
@@ -316,7 +331,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
     public const string ProxyRegisteredAction = "SongPartRegisteredByProxy", ProxyConvertedAction = "SpectatorConvertedByProxy";
     /// <summary>代理の回答更新（管理者が本人に代わって設問への回答を更新。代理登録の設計書 PR④）の監査 Action。ActorId＝操作した管理者。</summary>
     public const string ProxyAnswersAction = "EventAnswersUpdatedByProxy";
-    const string KeyPrefix = "reg:", ProxyKeyPrefix = "prg:", ProxyAnswersKeyPrefix = "pra:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", CommentOwnDeleteKeyPrefix = "cmo:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable";
+    const string KeyPrefix = "reg:", ProxyKeyPrefix = "prg:", ProxyAnswersKeyPrefix = "pra:", SpectateKeyPrefix = "spe:", AnswersKeyPrefix = "ans:", CommentKeyPrefix = "cmt:", CommentDeleteKeyPrefix = "cmd:", CommentOwnDeleteKeyPrefix = "cmo:", Registered = "registered", Taken = "taken", Already = "already", Unavailable = "unavailable", Locked = "locked";
 
     sealed class Abort(EventEntryResult result) : Exception { public EventEntryResult Result { get; } = result; }
 
@@ -429,7 +444,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
     // 対象者の有効性・メール確認・本人でないこと等の検査は呼出し側（代理用の入口）の責務で、このコアは subjectId を信頼する。
     // proxyReason が null でなければ管理者による代理登録（代理登録の設計書 PR③）：権限は管理者（全体／担当）、対象者の再確認、冪等キー・内容の束縛（prg:・対象者・理由）、
     // 操作記録の Reason、代理用の監査 Action・Detail、変更者の表示名つきの本人宛通知（積めなければ notifyUnavailable）が加わる。それ以外の規則（フェーズ・兼務・人数・曲数・先着）は本人の登録と同じ。
-    async Task<EventEntryResult> RegisterCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventEntryInput input, CancellationToken ct, string? proxyReason = null)
+    async Task<EventEntryResult> RegisterCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventEntryInput input, CancellationToken ct, string? proxyReason = null, bool acquireLock = false)
     {
         var now = clock.GetUtcNow();
         var proxy = proxyReason is not null;
@@ -453,7 +468,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         // 代理は接頭辞 prg: で本人の reg: と分け、内容（対象者・フェーズ・理由・枠）を RequestHash へ束縛する（別の対象者・別の理由・別の枠の再利用は409）。
         var key = (proxy ? ProxyKeyPrefix : KeyPrefix) + H(actor + "|" + eventId + "|" + input.OperationId);
         var hash = proxy ? H("proxy\n" + subject + "\n" + proxyReason + "\n" + RequestHash(input)) : RequestHash(input);
-        var previous = await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
+        var previous = acquireLock ? null : await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
         if (previous is not null)
         {
             if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != actor || previous.SubjectId != subject || previous.Kind != "Register") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
@@ -490,13 +505,18 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
             .Where(x => songIds.Contains(x.SongId) && definitions.ContainsKey(x.PartDefinitionId)).ToList();
         var outcome = new Dictionary<string, string>(StringComparer.Ordinal);
         var candidates = new List<SlotRow>();
+        var locks = await ActiveLocksAsync(eventId, now, ct); // 期限内の仮申し込みのロック（枠ID→持ち主）
         foreach (var id in input.SlotIds)
         {
             if (!requested.TryGetValue(id, out var slot) || !songIds.Contains(slot.SongId) || !definitions.ContainsKey(slot.PartDefinitionId)) outcome[id] = Unavailable;
             else if (slot.AssignedUserId == subject) outcome[id] = Already;
             else if (slot.AssignedUserId is not null) outcome[id] = Taken;
+            else if (locks.TryGetValue(id, out var holder) && holder != subject) outcome[id] = Locked; // 他の人が手続き中の枠は登録しない
             else candidates.Add(slot);
         }
+        // ロックを確認する登録：選んだ枠のどれかに本人の有効なロックが無ければ（期限切れ）、全体を拒否する。
+        if (input.RequireLock && input.SlotIds.Any(id => outcome.GetValueOrDefault(id) is not (Unavailable or Already or Taken) && !(locks.TryGetValue(id, out var own1) && own1 == subject)))
+            throw new Abort(new(EventEntryStatus.Conflict, Code: "lockExpired"));
 
         // 6 兼務：曲ごとに、本人の既存枠（全フェーズ）と登録できる候補の合計が1枠、または声（Sing）1＋楽器（Play）1だけを許す。違反があれば全件拒否。
         var violations = candidates.Select(x => x.SongId).Distinct(StringComparer.Ordinal).Where(song =>
@@ -519,6 +539,8 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         var added = candidates.Select(x => x.SongId).Where(x => !saved.Contains(x)).ToHashSet(StringComparer.Ordinal);
         if (phase.MaxPicks >= 0 && saved.Count + added.Count > phase.MaxPicks)
             throw new Abort(new(EventEntryStatus.Conflict, Code: "pickLimit", MaxPicks: phase.MaxPicks, CurrentSongs: saved.Count, RequestedSongs: added.Count));
+        // 仮申し込み（ロックの取得）：ここまでの判定（フェーズ・兼務・人数・曲数）は押した時点の本登録と同じ。選んだ枠が1つでも押さえられなければ、何も書かず全体を拒否する。
+        if (acquireLock) return await AcquireLocksAsync(eventId, subject, input.SlotIds, candidates, outcome, now, ct);
         var written = false; // 回答・コメントは登録が1件以上成功したときだけ同じトランザクションで書く（0件・全件拒否では書かない）
         EventEntryResult Done(bool converted) => new(EventEntryStatus.Ok, input.SlotIds.Select(id => new EventEntrySlotResult(id, outcome[id])).ToArray(),
             saved.Count + candidates.Where(x => outcome[x.Id] == Registered).Select(x => x.SongId).Where(x => !saved.Contains(x)).Distinct(StringComparer.Ordinal).Count(), phase.MaxPicks, converted,
@@ -536,6 +558,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         }
         var succeeded = candidates.Where(x => outcome[x.Id] == Registered).OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();
         if (succeeded.Length == 0) return Done(false); // 成功0件は書込み・操作記録・監査なし
+        await db.EventSlotLocks.Where(x => x.EventId == eventId && x.UserId == subject).ExecuteDeleteAsync(ct); // 登録できたので本人の仮申し込みは役目を終える
 
         // 11 観覧の解除（観覧→演奏の切替）
         var converted = await db.EventSpectators.Where(x => x.EventId == eventId && x.UserId == subject).ExecuteDeleteAsync(ct) > 0;

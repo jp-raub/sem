@@ -224,7 +224,7 @@
         "EventParticipantState"
       ],
       "output": "Models/Core/ParticipationModels.cs",
-      "outputSha256": "dbff15ff3fc398e3f3ef6cb506b88d5b5f9b696f0f9a92e04b0de20112588e99"
+      "outputSha256": "f47898858594686f603104770b15abb92df2135310e3fd05fe466a5ffb88642e"
     },
     {
       "source": "Core/ProgressModels.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "758948661d3ce2059e934d91be867568b69b0ff981bddb90e142217d10911406"
+      "sha256": "3bbce1fe20a76b4b93c2a7115c2fb653c02e263c97774579166c551bcd060441"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "57d6f725af032d0741738f62b11a6f1cfeaffc9aa8da239abcedd1afc2dd6193"
+      "sha256": "7b201815b7e91f6f6bd1966e9a081d217ef8b9fc385106f8356f868e5c6a9719"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1121,6 +1121,16 @@
       "path": "Data/Migrations/20261230064500_AddDailyDigestMinute.Designer.cs",
       "source": "Data/Migrations/20261230064500_AddDailyDigestMinute.Designer.cs",
       "sha256": "fbbb8af6898d94b6827ca65d3a340d858af658c9ff053af6326cb5c789622233"
+    },
+    {
+      "path": "Data/Migrations/20261230064827_AddEventSlotLocks.Designer.cs",
+      "source": "Data/Migrations/20261230064827_AddEventSlotLocks.Designer.cs",
+      "sha256": "76d5c8a0b5f33e86a6e571415cfdeebefa2ded97f2852b05ec190dc504f99ed1"
+    },
+    {
+      "path": "Data/Migrations/20261230064827_AddEventSlotLocks.cs",
+      "source": "Data/Migrations/20261230064827_AddEventSlotLocks.cs",
+      "sha256": "a160a1732af9a8353cc1a8c37709934ec929ac368af46eafc15b6721efac7582"
     }
   ],
   "migrationIds": [
@@ -1197,7 +1207,8 @@
     "20261230044853_AddEventNotificationLeadMinutes",
     "20261230052355_MergeAdminNotificationKinds",
     "20261230063100_AddUserNotificationKindSettings",
-    "20261230064500_AddDailyDigestMinute"
+    "20261230064500_AddDailyDigestMinute",
+    "20261230064827_AddEventSlotLocks"
   ],
   "postBaselineChanges": [
     {
@@ -1596,6 +1607,18 @@
       ],
       "changedModelFiles": [
         "Models/Core/CoreModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230064827_AddEventSlotLocks",
+      "reason": "イベントページの「パート参加を申し込み」で、選んだパートを5分間だけ仮に押さえる（他の人には「他ユーザーが手続き中」と見せる）ため。表の追加だけで、既存の表・列・行・索引・CHECK・FKは変更しない（行は作らない）。期限切れの行は次の操作で消す。",
+      "added": [
+        "表 EventSlotLocks（主キー SlotId＝1枠1行。EventId・UserId・LockedAt・ExpiresAt。索引 EventId+UserId。FK SessionEvents・AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ParticipationModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
