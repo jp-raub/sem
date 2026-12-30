@@ -39,7 +39,7 @@ public static class ServiceSettingsRestorer
     /// <summary>画面に出す表の名前（固定）。</summary>
     public static readonly (string Table, string Label)[] Labels = [
         ("ServiceSettings", "共通設定（サービス名・説明・保持日数・ダイジェスト時刻）"), ("ThemeCatalogEntries", "サイトのテーマ設定（追加した配色）"), ("SiteThemePreferences", "サイトのテーマ設定（サイトの既定）"),
-        ("ProfileQuestions", "プロフィール設問"), ("PartPresets", "イベントプリセット設定（演奏パート）"), ("EventPresetSections", "イベントプリセット設定（イベントの雛形）"),
+        ("ProfileQuestions", "プロフィール設問"), ("PartPresets", "イベントプリセット設定（演奏パート）"), ("EventPresetSections", "イベントプリセット設定（イベントの雛形）"), ("CheckinItemPresets", "イベントプリセット設定（チェックイン項目）"),
         ("MailTemplates", "メール文面"), ("MailTemplateSettings", "メール文面（サービス名・署名）"), ("BackupSchedules", "バックアップの実行時刻")];
 
     /// <summary>戻さないもの（画面で明示する）。</summary>
@@ -110,6 +110,7 @@ public static class ServiceSettingsRestorer
             run.Questions(Rows(tables, "ProfileQuestions"));
             run.Presets(Rows(tables, "PartPresets"));
             run.Sections(Rows(tables, "EventPresetSections"));
+            if (tables.TryGetProperty("CheckinItemPresets", out _)) run.CheckinPresets(Rows(tables, "CheckinItemPresets")); // この表が無い古い保管は、今の項目を変えない
             if (dryRun) tx.Rollback(); else tx.Commit();
             return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray());
         } catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy", []); }
@@ -261,6 +262,19 @@ public static class ServiceSettingsRestorer
                 Count("PartPresets", changed);
                 using var bump = Cmd("INSERT INTO \"PartPresetStates\" (\"Id\",\"RowVersion\") VALUES (1,1) ON CONFLICT(\"Id\") DO UPDATE SET \"RowVersion\" = \"RowVersion\" + 1");
                 bump.ExecuteNonQuery();
+            }
+        }
+
+        // チェックイン項目の既定値：保管の項目を書き、保管に無い項目は削除する（全置換と同じ結果）。
+        public void CheckinPresets(List<Dictionary<string, object?>> rows)
+        {
+            foreach (var r in rows)
+                if (Write("CheckinItemPresets", ["Id"], new() { ["Id"] = r["Id"] }, new() { ["Text"] = r["Text"], ["SortOrder"] = r["SortOrder"] }, null, false, null)) Count("CheckinItemPresets");
+            var keep = rows.Select(r => (string)r["Id"]!).ToHashSet();
+            foreach (var cur in All("CheckinItemPresets", ["Id"]).Where(x => !keep.Contains((string)x["Id"]!)))
+            {
+                using var del = Cmd("DELETE FROM \"CheckinItemPresets\" WHERE \"Id\" = $i", ("$i", cur["Id"]));
+                if (del.ExecuteNonQuery() > 0) Count("CheckinItemPresets");
             }
         }
 

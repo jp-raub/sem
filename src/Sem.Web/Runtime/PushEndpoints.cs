@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.Extensions.Options;
 using Sem.Authentication;
+using Microsoft.EntityFrameworkCore;
+using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>
@@ -134,13 +136,31 @@ public static class PushEndpoints
             }
         });
 
+    /// <summary>登録した購読を、アクセスのあった端末（種類・ブラウザー・OSの分類）へ紐付ける。端末の一覧にプッシュの状況を出すためだけに使う。失敗しても登録は取り消さない。</summary>
+    static async Task LinkAccessDevice(HttpContext c, string userId, string endpoint)
+    {
+        try
+        {
+            var info = DeviceClassifier.Classify(c.Request.Headers.UserAgent.ToString());
+            var db = c.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var deviceId = await db.AccountDevices.AsNoTracking().Where(d => d.UserId == userId && d.DeviceClass == info.DeviceClass && d.Browser == info.Browser && d.Os == info.Os)
+                .Select(d => d.Id).FirstOrDefaultAsync(c.RequestAborted);
+            if (deviceId is null) return;
+            await db.PushDevices.Where(p => p.Endpoint == endpoint && p.UserId == userId).ExecuteUpdateAsync(u => u.SetProperty(p => p.AccountDeviceId, deviceId), c.RequestAborted);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // 紐付けは表示のためだけ。失敗しても登録は成功のまま（ログへは何も書かない）。
+        }
+    }
+
     static Task Register(HttpContext c, PushDeviceService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         Post(c, antiforgery, settings, "register", static o => o.PushRegisterUserPermitLimit, PushDeviceRules.Parse, async (session, input) =>
         {
             var r = await service.RegisterAsync(session, input, c.RequestAborted);
             switch (r.Status)
             {
-                case EventAdminStatus.Ok: await c.Response.WriteAsJsonAsync(new { state = "bound" }, c.RequestAborted); break;
+                case EventAdminStatus.Ok: await LinkAccessDevice(c, session.UserId, input.Endpoint); await c.Response.WriteAsJsonAsync(new { state = "bound" }, c.RequestAborted); break;
                 case EventAdminStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); break;
                 case EventAdminStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;

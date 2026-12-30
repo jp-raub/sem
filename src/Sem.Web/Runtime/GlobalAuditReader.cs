@@ -212,7 +212,7 @@ public static class GlobalAuditReader
             {
                 if (entityId.StartsWith("invitation:", StringComparison.Ordinal)) return ("", "招待", "招待からの登録");
                 if (entityId == "setup:privileged") return ("", "初期設定", "特権アカウント");
-                if (entityId.StartsWith("event-preset:", StringComparison.Ordinal)) return ("", "イベントプリセット", entityId["event-preset:".Length..] switch { "phase" => "フェーズ", "timetable" => "タイムテーブル", "question" => "イベント設問", _ => "イベントプリセット" });
+                if (entityId.StartsWith("event-preset:", StringComparison.Ordinal)) return ("", "イベントプリセット", entityId["event-preset:".Length..] switch { "phase" => "フェーズ", "timetable" => "タイムテーブル", "question" => "イベント設問", "checkin" => "チェックイン項目", _ => "イベントプリセット" });
                 if (entityId == "mail-template:common") return ("", "メール文面", "共通項目（サービス名・署名）");
                 if (entityId.StartsWith("mail-template:", StringComparison.Ordinal)) return ("", "メール文面", MailTemplateLabels.Kind(entityId["mail-template:".Length..]));
                 if (events.FirstOrDefault(x => x.Id == entityId) is { } ev) return (Title(ev.Id), "イベント", Title(ev.Id) is { Length: > 0 } t ? t : "イベント");

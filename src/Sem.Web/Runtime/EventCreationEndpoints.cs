@@ -172,6 +172,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventTimetableEditService>();
         services.AddScoped<EventTimetableImportService>();
         services.AddScoped<EventQuestionEditService>();
+        services.AddScoped<CheckinItemService>();
         services.AddScoped<EventAnswerListService>();
         services.AddScoped<EventAdminAssignService>();
         services.AddScoped<ProxySubjectService>();
@@ -286,6 +287,7 @@ public static class EventCreationEndpoints
         app.MapSemStartNotifications();
         // 本人の通知オプトアウト（任意通知のPush・日次ダイジェスト）の保存。同じ登録に載せる（実認証モードだけ）。
         app.MapSemNotificationPreferences();
+        app.MapSemServiceNotices(); // 本人宛てのサービス通知のオン・オフと、アクセスした端末の一覧
         app.MapSemNotificationDefaults(); // 本人の通知の既定（メール／Push × 開催・準備・開始。T64-1）
         app.MapSemNotificationEventSettings(); // 本人のイベントごとの通知設定（「あなたへの通知」タブ。T65 PR-3）
         app.MapSemEventPushRules();

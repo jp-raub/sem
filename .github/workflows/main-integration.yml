@@ -382,6 +382,14 @@ jobs:
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
           SEM_FOCUSED_RECEPTION_CANCEL: '1'
         run: node scripts/product-authentication-browser.cjs
+      - name: チェックイン項目の画面（イベント管理で項目を編集・チェックインタブで参加者に表示して確認を記録・管理者に確認済み／未確認を表示・項目を変えると再確認）を実製品ホスト・合成DB・仮想認証器で確認（実機・実カメラ・複数端末・実volume・公開環境は未確認）
+        if: steps.auth-scope.outputs.storage != 'false'
+        timeout-minutes: 3
+        env:
+          SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
+          SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
+          SEM_FOCUSED_CHECKIN_ITEMS: '1'
+        run: node scripts/product-authentication-browser.cjs
       - name: 管理者の任意通知UI（イベント詳細の「参加者への通知」タブ：管理者だけに出す・件名80字／本文2000字の入力検査・確認モーダルで宛先人数を示してから送る・二重クリックでPOST1回・結果不明の再送は同じrequestIdで1件だけ・400／401／403／404／409／429／500・通信失敗・形式違いの200・入力を残す・履歴は応答から即時反映し履歴GETは1回・権限を失ったら404を案内・編集mode中は無効・受信箱へ届けるだけでPush・メール・既読・到達を断定しない）を実製品ホスト・合成DB・仮想認証器で確認（受信箱の到達・Push・メール・実機・実volume・公開環境・人の受入は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
         timeout-minutes: 3
