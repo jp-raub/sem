@@ -29,7 +29,7 @@ public static class NotificationKindRules
         new("part-start", NotificationCategory.Event, "曲の開始", PushOnly: true, DefaultLeadMinutes: 5),
         new("progress-start", NotificationCategory.Event, "進行の開始", PushOnly: true, DefaultLeadMinutes: 5),
         new("registration", NotificationCategory.Registration, "参加の確定・解除", PushOnly: true),
-        new("event-change", NotificationCategory.Event, "日時・会場の変更", PushOnly: true),
+        new("event-change", NotificationCategory.Event, "日時・会場の変更"),
     ];
 
     public static NotificationKindInfo? Find(string id) => All.FirstOrDefault(k => string.Equals(k.Id, id, StringComparison.Ordinal));
