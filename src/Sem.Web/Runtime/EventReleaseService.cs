@@ -316,7 +316,11 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
 
         // 8b 解除メール（本人宛。対象者が有効・メール確認済みのときだけ。同じコミット）
         var protector = protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose);
-        foreach (var (operationId, subject, reason, slots) in mails) await BusinessMailOutbox.AddAsync(db, protector, e, BusinessMailOutbox.Release, operationId, subject, reason, now, ct, slotIds: slots);
+        foreach (var (operationId, subject, reason, slots) in mails)
+        {
+            await BusinessMailOutbox.AddAsync(db, protector, e, BusinessMailOutbox.Release, operationId, subject, reason, now, ct, slotIds: slots);
+            await RegistrationNotices.AddAsync(db, eventId, e.Title, true, operationId, subject, slots, now.ToUnixTimeSeconds(), null, ct); // 受信箱とPush（解除は管理者の操作なので端末の除外はなし）
+        }
 
         // 9 参加状態（対象者ごとに行版を進める。無ければ作る）。
         foreach (var userId in changed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
