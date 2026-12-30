@@ -1095,7 +1095,7 @@
     {
       "path": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.cs",
       "source": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.cs",
-      "sha256": "6f4b0847f87853807a3c1b05526ba1a8a20d7d0bf026c2d883299c3ac15e6035"
+      "sha256": "7f490317fe8b92e92df9c7625bd4cfb994949ee759072e4d1cc1c8ac3b5c2fd2"
     },
     {
       "path": "Data/Migrations/20261230052355_MergeAdminNotificationKinds.Designer.cs",
