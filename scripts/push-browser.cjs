@@ -150,6 +150,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  await page.click('#enable-push'); await waitBinding('登録済み'); await waitMessage('有効にしました');
  s = since(m);
  check(SECRET.every(n => count(s, n) === 1) && count(s, 'POST /api/ui/push/current') === 1 && inOrder(s, 'requestPermission', 'register', 'subscribe', 'POST /api/ui/push/current'), '押した後は 許可要求→SW登録→購読の生成→登録API が各1回・この順');
+ { const dv = await page.evaluate(async () => (await fetch('/api/ui/devices', { credentials: 'same-origin' })).json()); check(dv.devices.some(d => d.current && d.push === 'on'), '登録後、端末の一覧のこの端末はプッシュ通知「有効」（登録を端末へ紐付ける）'); }
  check(inOrder(s, 'POST /api/ui/push/current', 'getRegistration', 'getSubscription', 'POST /api/ui/push/current/status') && count(s, 'POST /api/ui/push/current/status') === 1, '操作直後に1回だけ購読の読取と状態確認（status）');
  const sent = bodies('POST /api/ui/push/current')[0], first = sim.sub;
  check(Object.keys(sent).sort().join() === 'auth,endpoint,p256dh' && sent.endpoint === first.endpoint && sent.endpoint.startsWith(FCM) && Buffer.from(sent.p256dh, 'base64url').length === 65 && Buffer.from(sent.auth, 'base64url').length === 16, '登録APIへ送る本文は endpoint・p256dh（65バイト）・auth（16バイト）だけ');

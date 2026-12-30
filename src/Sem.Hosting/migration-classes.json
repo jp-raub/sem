@@ -867,6 +867,19 @@
       "note": "チェックイン項目（イベントごと・既定値）と本人の確認の記録の表の追加だけ。認証表は変えない。区分は前例どおり manual"
     },
     {
+      "id": "20261229194502_AddServiceNoticeAndDevices",
+      "class": "manual",
+      "kinds": [
+        "add-nullable-column",
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "2a6da7dd3a81d2bcd93c917172203112ca06e0d8f6ef7d8b2448e9f17b464cf7",
+      "note": "表 UserServiceNoticeOptOuts（本人宛てのサービス通知をオフにした種類。行なし＝オン）と AccountDevices（アクセスした端末の最小の記録。種類・ブラウザー・OSの粗い分類だけ）の追加と、PushDevices への NULL可の列 AccountDeviceId の追加（端末との紐付け）。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+    },
+    {
       "id": "20261230044853_AddEventNotificationLeadMinutes",
       "class": "manual",
       "kinds": [
