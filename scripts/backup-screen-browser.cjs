@@ -297,7 +297,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  lap('担当管理者');
 
  // ---- 11b 保管一覧と自動の最終結果（GET /api/ui/admin/backups。応答の注入＋実サーバー1回） ----
- const li = () => page.locator('#backup-list-items li').evaluateAll(a => a.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
+ const li = () => page.locator('#backup-list-items tbody tr').evaluateAll(a => a.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
  const listTab = async () => { await open(E); await openTab(); await page.waitForFunction(() => document.querySelector('#backup-list-items,#backup-list-empty,#backup-list-error,#backup-list-disabled,#backup-list-unavailable,#backup-list-forbidden')); };
  // ページを開き直さず、画面の「再読み込み」で一覧だけを読み直す（読取の窓と所要時間を節約。1回の操作で一覧GETは1回）
  const swap = async () => { const n = calls.listGet; await page.locator('#reload-backup-list,#retry-backup-list').first().click(); await page.waitForFunction(() => !document.querySelector('#backup-list-loading,#reload-backup-list[disabled]')); await page.waitForTimeout(120); if (calls.listGet !== n + 1) throw Error('一覧の読取が1回ではない ' + (calls.listGet - n)); };
@@ -310,7 +310,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await listTab();
  const rows = await li();
  check(rows.length === 4 && /^自動 \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}（JST） 検証済み 3\.0 MB$/.test(rows[0]) && /^手動 .*（JST） 検証済み サイズなし$/.test(rows[1]) && /^自動 .*（JST） 未検証（作成途中の残骸） サイズなし$/.test(rows[2]) && /^手動 .*検証済み 2 KB$/.test(rows[3]), '保管一覧：種類（自動／手動）・作成時刻（JST）・検証済み／未検証（残骸）・サイズを新しい順に出す（残骸を検証済みに見せない）');
- check(await page.locator('#backup-list-items li[data-verified=false]').count() === 1 && await page.locator('#backup-list-truncated').count() === 1 && /上限まで表示/.test(await text('#backup-list-truncated')), '上限に達したとき（truncated）は、全部ではないと注意する');
+ check(await page.locator('#backup-list-items tbody tr[data-verified=false]').count() === 1 && await page.locator('#backup-list-truncated').count() === 1 && /上限まで表示/.test(await text('#backup-list-truncated')), '上限に達したとき（truncated）は、全部ではないと注意する');
  check(/自動バックアップの最終結果：失敗（保存先の空き容量が足りません）\s\d{4}\/\d{2}\/\d{2} .*（JST）/.test(await text('#backup-auto-last')) && await page.locator('#backup-auto-last.error').count() === 1 && !/成功/.test(await text('#backup-auto-last')), '自動の最終結果が失敗：固定語を日本語にして出し、成功に見せない');
  check(await page.locator('#backup-consecutive[role=alert]').count() === 1 && /3 回続けて失敗/.test(await text('#backup-consecutive')), '連続失敗（consecutiveFailures）を注意として出す');
  check(new RegExp('次回の自動実行：\\d+月\\d+日 ' + hm(stored().m) + '（JST）（当日分は作成済み）').test(await text('#backup-next')) && calls.listGet === 1 && calls.schedGet === 1, '全体管理者：次回の自動実行は一覧の nextAuto を使い、読取は時刻1回・一覧1回のまま');
@@ -372,7 +372,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(calls.listGet === 3, '約60秒を過ぎてタブを開き直すと1回読み直す');
  runsPostPlan.push(okRun); await page.waitForFunction(() => !document.querySelector('#backup-run').disabled, null, { timeout: 5000 });
  const nRun = calls.listGet; listDefault = listOk({ items: [{ kind: 'manual', at: now(), verified: true, bytes: 3145728 }, { kind: 'auto', at: t0 - 3600, verified: true, bytes: 1048576 }] });
- await click(); await page.waitForFunction(() => /作成しました/.test(document.querySelector('#backup-run-status')?.textContent)); await page.waitForFunction(() => document.querySelectorAll('#backup-list-items li').length === 2);
+ await click(); await page.waitForFunction(() => /作成しました/.test(document.querySelector('#backup-run-status')?.textContent)); await page.waitForFunction(() => document.querySelectorAll('#backup-list-items tbody tr').length === 2);
  check(calls.listGet === nRun + 1 && (await li())[0].startsWith('手動'), '手動実行の完了後に一覧を1回読み直し、作成されたコピーが出る');
  // 202 → 完了でも1回
  await skew(601000); runsPostPlan.push({ status: 202, body: { state: 'running' } }); runsGetPlan.push({ status: 200, body: { state: 'idle', cooldownRemainingSeconds: 590, lastManual: { result: 'ok', at: now(), name: null, bytes: null, seconds: null } } });
@@ -395,7 +395,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  runsDefault = idle(0, { result: 'ok', at: now(), name: null, bytes: null, seconds: null }); await open(E); await openTabAdmin(); await page.waitForSelector('#backup-list-items');
  for (const width of [320, 390, 768, 1440]) for (const scheme of ['light', 'dark']) {
   await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: scheme }); await page.waitForTimeout(40);
-  check(await page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && r('#backup-run').right <= innerWidth && r('#reload-backup-list').right <= innerWidth && [...document.querySelectorAll('#backup-list-items li')].every(x => x.getBoundingClientRect().right <= innerWidth) && r('#backup-consecutive').right <= innerWidth && r('#backup-schedule-save').right <= innerWidth && r('#backup-time').right <= innerWidth; }), '幅' + width + '・' + scheme + 'で横はみ出しなし');
+  check(await page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && r('#backup-run').right <= innerWidth && r('#reload-backup-list').right <= innerWidth && [...document.querySelectorAll('#backup-list-items tbody tr')].every(x => x.getBoundingClientRect().right <= innerWidth) && r('#backup-consecutive').right <= innerWidth && r('#backup-schedule-save').right <= innerWidth && r('#backup-time').right <= innerWidth; }), '幅' + width + '・' + scheme + 'で横はみ出しなし');
  }
  await page.setViewportSize({ width: 1440, height: 900 }); await page.emulateMedia({ colorScheme: 'light' });
  const keyboard = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="backup"]'); t.focus(); return document.activeElement === t && t.getAttribute('aria-selected') === 'true'; });

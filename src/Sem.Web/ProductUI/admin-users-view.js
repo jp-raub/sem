@@ -156,7 +156,7 @@ window.SemAdminUsers=(()=>{
  }
  const presetFailedPanel=()=>`<section class="panel" id="admin-presets"><h2>演奏パート</h2>${presetNotice?`<p id="admin-presets-notice" class="notice" role="status">${env.esc(presetNotice)}</p>`:''}<p role="alert">プリセットを表示できません。全体管理者の現在権限・保存済み記録・通信を確認できません。0件という意味ではありません。</p><button type="button" id="retry-admin-presets">再読み込み</button></section>`;
  // 画面（view）ごとに出す区画。共通設定・イベントプリセット設定・通知設定の3ページに分ける（view無しは従来の1ページ）。
- const VIEW_PANELS={common:['#admin-site-settings','#admin-profile-questions','#admin-site-theme'],presets:['#admin-presets'],notifications:['#admin-push-service']};
+ const VIEW_PANELS={common:['#admin-site-settings','#site-digest-frame','#site-retention-frame','#admin-profile-questions','#admin-site-theme'],presets:['#admin-presets'],notifications:['#admin-push-service']};
  const ALL_PANELS=[...new Set(Object.values(VIEW_PANELS).flat())];
  function mountSite(app,presets,presetsFailed,questions,questionsFailed,siteSettings,siteSettingsFailed,pushService,pushServiceFailed,view){
   if(!site)site=fresh();
@@ -178,7 +178,7 @@ window.SemAdminUsers=(()=>{
   /* サイトの基本設定は固定mockと同じく見出しの直後。 */
   heading?.insertAdjacentHTML('afterend',site.ss.failed?siteFailedPanel():sitePanel());
   /* サービス全体のPush配信の状態（読取専用）は、サイトの基本設定の直後。 */
-  app.querySelector('#admin-site-settings')?.insertAdjacentHTML('afterend',site.ps.failed?psFailedPanel():psPanel());
+  (app.querySelector('#site-retention-frame')||app.querySelector('#admin-site-settings'))?.insertAdjacentHTML('afterend',site.ps.failed?psFailedPanel():psPanel());
   /* 送信の失敗（読み取りだけ）は、Push配信の状態の直後。読み込みはこの節だけが行い、自動更新では60秒以内なら読み直さない。 */
   app.querySelector('#admin-push-service')?.insertAdjacentHTML('afterend',dfPanel());
   /* サイトのテーマ設定（既定テーマ・テーマ定義・配色の追加を1枠にまとめる）は、追加設問の直後。編集モードに入らず、最初から編集できる。 */
@@ -230,7 +230,7 @@ window.SemAdminUsers=(()=>{
  function replacePanels(){
   for(const [sel,html] of [['#admin-site-settings',sitePanel],['#admin-presets',presetPanel],['#admin-profile-questions',questionPanel],['#admin-site-theme',themePanel]]){
    if(noticeFreeze&&sel==='#admin-site-theme')continue; // 自動で編集に入るときは、独立したテーマ枠（通知を含む）を描き直さない
-   const old=$(sel);if(!old||sel==='#admin-site-settings'&&(site.ss.failed||!site.ss.base))continue;const t=document.createElement('template');t.innerHTML=html();old.replaceWith(t.content.firstElementChild);
+   const old=$(sel);if(!old||sel==='#admin-site-settings'&&(site.ss.failed||!site.ss.base))continue;const t=document.createElement('template');t.innerHTML=html();if(sel==='#admin-site-settings')document.querySelectorAll('#site-digest-frame,#site-retention-frame').forEach(e=>e.remove());old.replaceWith(...t.content.children);
   }
   bindPresets();bindQuestions();bindSite();bindThemes();bindBegin();
  }
@@ -544,7 +544,7 @@ window.SemAdminUsers=(()=>{
    const err=editing?t.errors[key]:'';
    return `<label data-field-extra="${esc(SITE_HELP[key])}" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status${required?' required':''}"${off?' hidden':''}>${required?'必須':'任意'}</span></span><span class="field-help" data-extra-text="${esc(SITE_HELP[key])}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><input id="${id}" name="${name}"${required?' required':''} maxlength="${max}" value="${esc(d[key])}" ${off?'disabled':''}${err?` aria-invalid="true" aria-describedby="site-error-${key}"`:''}>${err?`<span class="error tiny" id="site-error-${key}" data-site-error="${key}" role="alert">${esc(err)}</span>`:''}</label>`;
   };
-  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイト設定</h2>${beginBtn('ss')}${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p>${digestBlock(t,editing,off,d)}${retentionBlock(t,editing,lock,d,off)}</section>`;
+  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイト設定</h2>${beginBtn('ss')}${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。右下の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p></section><section class="panel" id="site-digest-frame"><h2>日次ダイジェストの送信時刻</h2>${digestBlock(t,editing,off,d)}</section><section class="panel" id="site-retention-frame"><h2>送信記録の保持日数</h2>${retentionBlock(t,editing,lock,d,off)}</section>`;
  }
  // 送信記録の保持日数。固定mockに無い欄なので、固定mockの骨格（見出し→form-grid→説明文）の後ろへ1つの塊（#site-retention）として足す。
  // 日次ダイジェスト（管理者向けメール）の送信時刻。保持日数の塊（#site-retention。常に最後）の直前へ、同じ作りの塊（#site-digest）として足す。

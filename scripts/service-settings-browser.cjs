@@ -178,7 +178,7 @@ async function siteSection(c) {
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
- check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイト設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。ページ上部の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
+ check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイト設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。右下の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
  const initial = await page.evaluate(() => ({ name: document.querySelector('#site-name').value, desc: document.querySelector('#site-subtitle').value }));
  check(initial.name.length > 0 && initial.desc === '' && await sameHeader(initial.name, '') && await page.locator('#admin-site-settings-notice').count() === 0, '閲覧：行なしは保存済みの名前（既存の解決順）と空の説明。ヘッダーも同じ');
  check(!/（模擬）|（デモ）|\(デモ\)|demo/i.test(await page.locator('#admin-site-settings').textContent()), '「（模擬）」「（デモ）」の注記・デモ要素を出さない');
@@ -213,7 +213,8 @@ async function siteSection(c) {
    const a = await siteStyle(reference), b = await siteStyle(page);
    a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); });
    if (JSON.stringify({ ...a, style: 0, h2: 0 }) !== JSON.stringify({ ...b, style: 0, h2: 0 })) console.log('  差分', width, mode, JSON.stringify({ ...a, style: 0 }), JSON.stringify({ ...b, style: 0 }));
-   check(JSON.stringify({ ...a, h2: 0 }) === JSON.stringify({ ...b, h2: 0 }) && b.h2 === 'サイト設定' && a.style.filter(Boolean).length === 13, `サイト設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致（見出しの文字だけはメニューに揃えて食い違う）`);
+   const norm = x => ({ ...x, h2: 0, p: 0, style: x.style.map((e, i) => i === 12 && e ? e.slice(0, 11) : e) }); // 説明文の文言は、保存ボタンが右下に移ったため製品側だけ変えた（文言が違えば折り返しの高さも違う）
+   check(JSON.stringify(norm(a)) === JSON.stringify(norm(b)) && b.h2 === 'サイト設定' && a.style.filter(Boolean).length === 13, `サイト設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致（見出しの文字だけはメニューに揃えて食い違う）`);
    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `サイトの基本設定(${mode}・${width}px)で横はみ出しなし`);
   }
   await reference.locator('#cancel-edit').click(); await reference.waitForSelector('#begin-site');
@@ -548,7 +549,7 @@ async function retentionSection(c) {
 
  // ---- 1 表示：閲覧でも現在値（行なしは既定90）。固定mockの骨格の後ろに1つの塊として足す ----
  await visit();
- const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), r = sec.querySelector(':scope > #site-retention'), i = r?.querySelector('input'); return { last: sec.lastElementChild === r, type: i?.type, step: i?.step, min: i?.min, value: i?.value, disabled: i?.disabled, name: i?.name, help: r?.querySelector('#site-retention-help')?.textContent ?? '', described: i?.getAttribute('aria-describedby') }; });
+ const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), r = document.querySelector('#site-retention-frame > #site-retention'), i = r?.querySelector('input'); return { last: !!r && r.parentElement.lastElementChild === r && r.parentElement.previousElementSibling.id === 'site-digest-frame', type: i?.type, step: i?.step, min: i?.min, value: i?.value, disabled: i?.disabled, name: i?.name, help: r?.querySelector('#site-retention-help')?.textContent ?? '', described: i?.getAttribute('aria-describedby') }; });
  check(shape.last && shape.type === 'number' && shape.step === '1' && shape.min === '-1' && shape.value === '90' && !shape.disabled && shape.name === 'DeliveryRetentionDays', '表示：送信記録の保持日数の欄（数値・整数・-1以上）が現在値（行なしは既定90）で出て、最初から操作できる');
  check(['-1＝無制限', '0＝残さない', '1時間ごとの削除', '業務メールは最大24時間残ります', '既定は90日', '強制送信の理由・重複防止の記録は消えません'].every(t => shape.help.includes(t)) && shape.described === 'site-retention-help', '説明文：-1＝無制限・0＝残さない（1時間ごとの削除・業務メールは最大24時間）・既定90日・強制送信の理由／重複防止の記録は消えない');
  lap('保持日数：表示');
@@ -647,7 +648,7 @@ async function digestSection(c) {
  const saved = async () => { await page.waitForFunction(READY); await page.waitForSelector('#admin-site-settings-notice'); };
 
  await visit();
- const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), d = sec.querySelector(':scope > #site-digest'), s = d?.querySelector('select'), m = d?.querySelector('#site-digest-minute'); return { before: d?.nextElementSibling?.id, tag: s?.tagName, value: s?.value, disabled: s?.disabled, name: s?.name, options: s?.options.length, mname: m?.name, mvalue: m?.value, moptions: m?.options.length, help: d?.querySelector('p')?.textContent ?? '' }; });
+ const shape = await page.evaluate(() => { const sec = document.querySelector('#admin-site-settings'), d = document.querySelector('#site-digest-frame > #site-digest'), s = d?.querySelector('select'), m = d?.querySelector('#site-digest-minute'); return { before: d?.parentElement.nextElementSibling?.id === 'site-retention-frame' ? 'site-retention' : d?.parentElement.nextElementSibling?.id, tag: s?.tagName, value: s?.value, disabled: s?.disabled, name: s?.name, options: s?.options.length, mname: m?.name, mvalue: m?.value, moptions: m?.options.length, help: d?.querySelector('p')?.textContent ?? '' }; });
  check(shape.before === 'site-retention' && shape.tag === 'SELECT' && shape.value === '8' && !shape.disabled && shape.name === 'DailyDigestHourJst' && shape.options === 24 && shape.mname === 'DailyDigestMinuteJst' && shape.moptions === 60 && shape.mvalue === '0', '表示：日次ダイジェストの送信時刻の欄（時0〜23・分0〜59のHH:mm選択）が現在値（行なしは既定8）で出て、最初から操作できる');
  check(shape.help.includes('既定は08:00'), '説明文：既定は08:00');
 
