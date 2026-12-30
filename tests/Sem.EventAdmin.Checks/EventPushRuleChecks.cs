@@ -102,7 +102,7 @@ static class EventPushRuleChecks
         var read0 = await cm.Get($"/api/ui/events/{E1}/notifications");
         Check(read0.Code == 200, "（前提）通知設定の読取が200。実際：" + read0.Code + " " + read0.Body);
         var rules0 = read0.Json().GetProperty("selected").GetProperty("rules");
-        Check(read0.Code == 200 && rules0.GetArrayLength() == 2 && rules0.EnumerateArray().All(r => r.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["configured", "enabled", "kind", "version"]) && !r.GetProperty("configured").GetBoolean() && !r.GetProperty("enabled").GetBoolean() && r.GetProperty("version").GetInt64() == 0),
+        Check(read0.Code == 200 && rules0.GetArrayLength() == 2 && rules0.EnumerateArray().All(r => r.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["configured", "enabled", "kind", "leadMinutes", "version"]) && !r.GetProperty("configured").GetBoolean() && !r.GetProperty("enabled").GetBoolean() && r.GetProperty("version").GetInt64() == 0),
             "新規ルールはOFF・未設定・版0（行なし）。実際：" + read0.Body);
 
         // ---- 初回OFF：行は作らない（版0のまま・何も書かない） ----------------------------------------------------------------------------------------

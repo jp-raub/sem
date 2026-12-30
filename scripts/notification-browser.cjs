@@ -9,7 +9,7 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  check(v.selected.parts.map(p=>p.kind).join(',')==='Opening,Song,Transition,Song'&&!v.selected.canManage,'開場・曲・進行と現在担当権限を分離');
  check(!/SENTINEL|deleted-or-missing|synthetic-member|@example|Endpoint|endpoint|Token|Hash|Armed|SecurityStamp|P256dh|Auth"/.test(before),'他人設定・古い対象・秘密列・メール・予約をDTOへ含めない');
  check(v.selected.rules[0].configured&&v.selected.rules[0].enabled&&v.selected.rules[1].configured&&!v.selected.rules[1].enabled,'管理ルールの保存済み有効・無効を正確に参照');
- check(v.selected.rules.every(r=>Object.keys(r).sort().join(',')==='configured,enabled,kind,version'&&Number.isInteger(r.version)&&r.version>=1),'管理ルールの版番号（整数）だけを追加で参照し、他の内部列を含まない');
+ check(v.selected.rules.every(r=>Object.keys(r).sort().join(',')==='configured,enabled,kind,leadMinutes,version'&&(r.leadMinutes===null||Number.isInteger(r.leadMinutes))&&Number.isInteger(r.version)&&r.version>=1),'管理ルールの版番号（整数）だけを追加で参照し、他の内部列を含まない');
  for(const id of['hidden','missing','invalid'])check((await context.request.get(base+'/api/ui/events/'+id+'/notifications')).status()===404,'担当外非公開・欠落・無効対象の同じ応答 '+id);
  const managed=await(await context.request.get(base+'/api/ui/events/managed/notifications')).json();check(managed.selected.canManage&&managed.selected.parts.length===0&&managed.selected.rules.every(r=>!r.configured&&!r.enabled),'担当非公開の参照と空パート・未設定OFF');
  const view=await(await context.request.get(base+'/api/ui/events/view/notifications')).json();check(view.selected.id==='view'&&view.selected.parts.length===0,'参加していない閲覧イベントも参照可能');
@@ -161,13 +161,19 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  check(!await opening.isChecked()&&!await opening.isDisabled()&&await badge('OpeningReminder')==='無効'&&(await serverRule('OpeningReminder')).version===4&&!(await serverRule('OpeningReminder')).enabled,'実サーバーの版競合（409）は巻き戻して文言を出し、先に保存された値（版4）を上書きしない');
  await page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/ui/events/managed/notifications',{timeout:20000});await page.waitForTimeout(500);
  await opening.click();await settle('OpeningReminder');check(ruleWrites.at(-1)==='POST '+RP+'opening {"enabled":true,"expectedVersion":4}'&&await opening.isChecked()&&(await serverRule('OpeningReminder')).version===5,'自動再取得で最新の版（4）へ追随し、その版で再保存できる');
+ // イベントごとの「何分前」（QNT8）：入力して保存すると leadMinutes つきで送り、保存後の読取に現れる。範囲外は送らない。
+ const leadIn=page.locator('input[data-rule-lead-kind="OpeningReminder"]'),leadBtn=page.locator('button[data-rule-lead-save="OpeningReminder"]');
+ check(await leadIn.count()===1&&await leadIn.getAttribute('placeholder')==='120'&&(await serverRule('OpeningReminder')).leadMinutes===null,'何分前の入力欄が出て、未設定の間は既定（120）を案内し、読取はnull');
+ const wBefore=ruleWrites.length;await leadIn.fill('0');await leadBtn.click();check(ruleWrites.length===wBefore&&(await msg.textContent()).includes('1〜1440'),'範囲外の何分前は送らない');
+ await leadIn.fill('30');await leadBtn.click();await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('何分前を保存しました'));
+ sv=await serverRule('OpeningReminder');check(ruleWrites.at(-1)==='POST '+RP+'opening {"enabled":true,"expectedVersion":5,"leadMinutes":30}'&&sv.leadMinutes===30&&sv.version===6&&sv.enabled,'何分前の保存は leadMinutes つきで送り、読取に30が現れる');
  // 担当外・一般：管理ルールの操作を出さない。
  await page.locator('#notification-event').selectOption('view');await page.waitForFunction(()=>document.querySelector('.notification-event-definition h3')?.textContent==='音楽セッション');
  check(await page.locator('input[data-rule-kind],#rule-notification-message,#rule-notification-note').count()===0,'担当外では管理ルールの操作・文言を出さない');
  await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
  check(await page.locator('input[data-rule-kind]').count()===0,'管理者でないイベントでは管理ルールの操作を出さない');
  // 保存のためのGETを増やさず、非GETはルール保存POSTだけ。
- check(ruleGets.length===0&&ruleWrites.length>0&&ruleWrites.every(w=>/^POST \/api\/ui\/events\/managed\/notifications\/rules\/(opening|preparation) \{"enabled":(true|false),"expectedVersion":\d+\}$/.test(w)),'非GETは管理ルールの保存POSTだけで、ルールのGETは作らない');
+ check(ruleGets.length===0&&ruleWrites.length>0&&ruleWrites.every(w=>/^POST \/api\/ui\/events\/managed\/notifications\/rules\/(opening|preparation) \{"enabled":(true|false),"expectedVersion":\d+(,"leadMinutes":\d+)?\}$/.test(w)),'非GETは管理ルールの保存POSTだけで、ルールのGETは作らない');
  page.off('request',ruleWatch);
  // 認証失効（401）：ログインへ戻り、管理設定を残さない。
  await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');
