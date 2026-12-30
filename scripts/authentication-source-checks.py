@@ -13,7 +13,7 @@ assert 'mode is null or "demo"' in settings and 'SEM_PRODUCT_MIXED_CONFIGURATION
 adapter=(web/'ProductUI/authentication.js').read_text()
 assert 'navigator.credentials.get' in adapter and 'PublicKeyCredential.parseRequestOptionsFromJSON' in adapter
 # 例外は「過去ログインの目印」（固定値'1'の1キーだけ・ヒント）の3関数のみ（PR③）。
-assert adapter.count('localStorage')==13 and "const AUTO_KEY='sem-auto-refresh-v1'" in adapter and 'auto-refresh-switch' in adapter and 'refresh-now' not in adapter and "const layoutKey='sem.layout-mode'" in adapter and adapter.count('localStorage.setItem(layoutKey,v)')==1 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
+assert adapter.count('localStorage')==15 and "const AUTO_KEY='sem-auto-refresh-v1'" in adapter and 'auto-refresh-switch' in adapter and 'refresh-now' not in adapter and "const layoutKey='sem.layout-mode'" in adapter and adapter.count('localStorage.setItem(layoutKey,v)')==1 and "const nudgeKey='sem.push-nudge-day'" in adapter and adapter.count('localStorage.setItem(nudgeKey,day)')==1 and 'pushManager' not in adapter and adapter.count("localStorage.getItem(hintKey)==='1'")==1 and adapter.count("localStorage.setItem(hintKey,'1')")==1 and adapter.count('localStorage.removeItem(hintKey)')==1 and "const hintKey='sem.passkey-hint'" in adapter
 assert 'sessionStorage' not in adapter
 for project in (root/'src').glob('*/*.csproj'):
     # 例外：メール送信設定の検査（10章④）が internal の差し込み口（MailProbeOverride）を登録できるよう、Sem.Authentication だけが InternalsVisibleTo でFixtureへ内部を見せる（依存・参照ではない。下で名指しで確認する）。
@@ -1777,7 +1777,7 @@ assert (root/'scripts/invitation-admin-write-browser.cjs').exists() and 'invitat
 # WP22 PR②：全体管理者の権限の変更UI（admin-users-view.js）。UI境界：送信先は権限の保存（POST /api/ui/admin/users/roles）だけ・端末保存なし・二重送信防止・成功表示の条件・削除／特権移譲の入口なし。DTO・サーバー・Storage・wwwrootは変えない。
 import re as _re
 # 権限の保存はユーザー一覧ページ（T29 PR-5〜7。PR-8でサービス管理の編集モード側の権限の下書き・保存を撤去）の1か所だけ。
-role_ui=''.join(l for l in (admin_view.split(' // 権限の編集モード（このページだけの下書き）',1)[1].split(' const accountsEditing=',1)[0]+admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]).splitlines(True) if not l.strip().startswith('//'))
+role_ui=''.join(l for l in (admin_view.split(' // ---- 全体管理者の権限（WP22 PR②） ----',1)[1].split(' // ---- テーマ（WP22 PR⑥） ----',1)[0]+' async function doRole'+admin_view.split(' async function doRole',1)[1].split('\n }\n',1)[0]).splitlines(True) if not l.strip().startswith('//'))
 assert 'site.roles' not in admin_view and 'rApply' not in admin_view and 'openRole' not in admin_view and 'reloadRoles' not in admin_view and 'roleSubmit' not in admin_view  # T29 PR-8：サービス管理の編集モードの権限の下書きは残さない
 post_urls=_re.findall(r"postJson\('([^']+)'",admin_view)
 assert sorted(post_urls)==['/api/ui/admin/users/roles','/api/ui/part-presets','/api/ui/profile-questions','/api/ui/site-settings','/api/ui/themes'] and admin_view.count("'/api/ui/admin/push-service'")==1 and admin_view.count("'/api/ui/admin/users/roles'")==1 and admin_view.count("'/api/ui/site-settings'")==1 and admin_view.count("'/api/ui/themes'")==1  # 保存の送信先は5つの確定要求だけ（権限・サイト設定・テーマの送信先は各1か所。サービス全体のPush配信の状態はGETの1か所だけで、保存しない）
@@ -1787,10 +1787,10 @@ for other in (web/'ProductUI').glob('*.js'):
 assert _re.findall(r"label:'([^']+)',st:",admin_view)==['サイト設定','プリセット','プロフィールの追加設問']  # 保存順：サイト設定→プリセット→プロフィールの追加設問（サイト設定が最初。権限はユーザー一覧ページだけ）
 commit_src=admin_view.split('async function commit(){',1)[1].split('// 他の画面・操作で版が進んだとき',1)[0]
 assert 'if(!s?.editing||s.busy||' in commit_src and commit_src.index('s.busy=true')<commit_src.index('await p.post(')  # 二重送信防止：送信中は再入せず、最初のawaitより前にbusyにする
-assert "r.status===200&&keys(v,'users')" in role_ui and 'u.id===sent[i].userId&&u.isAdmin===sent[i].isAdmin' in role_ui and 'v.users.length===sent.length' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
-assert 'expectedIsAdmin:u.isAdmin,isAdmin:a.draft.get(u.id)' in role_ui and 'filter(u=>a.draft.has(u.id))' in role_ui and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
+assert "r.status===200&&keys(v,'users')" in role_ui and 'v.users[0].id===f.row.id&&v.users[0].isAdmin===want' in role_ui and 'v.users.length===1' in role_ui  # 成功表示は、200で送った変更と同じ利用者・値の応答だけ（形式違いの200は結果不明）
+assert 'expectedIsAdmin:f.row.isAdmin,isAdmin:want' in role_ui and 'acct-roles-edit' not in admin_view and 'uuid()' in admin_view  # 変更した行だけを送り、期待値は読み込み時の値。operationIdはクライアントで生成
 assert 'localStorage' not in role_ui and 'sessionStorage' not in role_ui and 'console.' not in role_ui and not _re.search(r'\.email\b|\bemail:',role_ui)  # 端末保存・console・メールを使わない（DTOは真偽だけ）
-assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'a.draft.get(env.actor)===false' in role_ui and 'acct-self-confirm' in role_ui  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
+assert 'privileged' in role_ui and 'emailConfirmed' in role_ui and 'recoveryActive' in role_ui and 'selfBox?.checked' in role_ui and 'admin-role-self-confirm' in admin_view  # 付与資格（特権・停止・メール未確認・復旧中）と自己降格の確認はクライアントでも持つ
 assert "keys(u,'canRecover,displayName,emailConfirmed,enabled,eventAdmin,id,isAdmin,lastLoginAt,privileged,recovery,registeredAt,self')" in admin_view  # 読み取り投影のDTOは変えない
 for forbidden in ('アカウントを削除','delete-account','account-delete','特権の移譲','transfer'):
     assert forbidden not in admin_view, forbidden  # アカウント削除・特権移譲の入口を作らない

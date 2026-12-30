@@ -171,6 +171,7 @@
   root.dataset.busy = busy ? 'true' : 'false';
   for (const b of root.querySelectorAll('button[data-act]')) b.disabled = busy || b.dataset.off === 'true';
   const r = root.querySelector('#mail-retry'); if (r) r.disabled = busy;
+  paintVisibility();
  }
  const SECURITY = { starttls: 'STARTTLS', ssl: '暗黙のTLS' };
  // 承認する変更の要約。パスワード・ユーザー名は出さない（pending の summary に無い）。
@@ -260,7 +261,13 @@
   if (!canSubmit()) box.append(el('p', { class: 'error', role: 'alert', text: UNSUPPORTED }));
  }
  const syncApprove = () => { /* 理由の入力は送信時に読む（保持しない） */ };
- function paintAll() { paintSummary(); paintPending(); paintApprove(); paintNotice(); }
+ // サービス管理の画面では「状態」と「承認待ち」の区画を常設しない（2026-12-30 指示）。読み込み失敗・接続確認／確認メールの失敗・承認待ち・期限切れなど、利用者が対処に要る場面だけ区画を出す。
+ function paintVisibility() {
+  const sp = root.querySelector('#mail-summary-panel'), pp = root.querySelector('#mail-pending-panel');
+  if (sp) sp.hidden = !(root.querySelector('#mail-summary').dataset.state === 'error' || root.querySelector('#mail-pending').dataset.state === 'error' || notice?.kind === 'error');
+  if (pp) pp.hidden = ['none', 'loading'].includes(root.querySelector('#mail-pending').dataset.state);
+ }
+ function paintAll() { paintSummary(); paintPending(); paintApprove(); paintNotice(); paintVisibility(); }
 
  // ---- 設定の変更フォーム（入力欄は一度だけ作り、状態の再取得では上書きしない） ----
  function buildForm() {
@@ -305,13 +312,12 @@
    ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / メールSMTP設定'),
    el('section', { class: 'panel' },
     el(ctxRef.frame ? 'h2' : 'h1', { text: 'メールSMTP設定' }),
-    el('div', { class: 'notice preview-notice' }, el('p', { text: 'サービスがメールを送るSMTPサーバーの設定です。保存するとSMTP接続を確認し（メールは送りません）、成功したらあなた自身のアドレスへ変更承認の確認メールを送ります。メールのリンクを開き、理由を書いて承認すると、パスキーで本人確認のうえ設定が切り替わります。承認するまでは今の設定のままです。パスワードは保存後に表示できません。' })),
     el('p', { id: 'mail-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mail-retry-area' })),
    approveSection(),
-   el('section', { class: 'panel' }, el('h2', { text: '状態' }), el('div', { id: 'mail-summary', 'data-state': 'loading' }),
+   el('section', { class: 'panel', id: 'mail-summary-panel', hidden: true }, el('h2', { text: '状態' }), el('div', { id: 'mail-summary', 'data-state': 'loading' }),
     el('p', {}, el('button', { id: 'mail-reload', type: 'button', class: 'compact', text: '最新の状態に更新', 'data-act': '1', 'data-off': 'false', onclick: () => loadAll(true) }))),
    el('section', { class: 'panel' }, el('h2', { text: '設定の変更' }), buildForm()),
-   el('section', { class: 'panel' }, el('h2', { text: '承認待ち' }), el('div', { id: 'mail-pending', 'data-state': 'loading' })));
+   el('section', { class: 'panel', id: 'mail-pending-panel', hidden: true }, el('div', { id: 'mail-pending', 'data-state': 'loading' })));
   app.replaceChildren(root);
  }
  // 初期設定の段階：setup-view.js の見出しの下へ区画だけを並べる。

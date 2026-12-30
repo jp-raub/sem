@@ -110,48 +110,9 @@ async function body(args) {
 
 // ============ セクション：ユーザー一覧ページの権限編集（T29 PR-5。#/admin/accounts） ============
 async function accountsRolesSection(c) {
- const { page, check, sleep, one, all, run, asAdmin, asNormal, bodies, readBudget, users, admin, closed } = c;
- asAdmin(); run('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?', 'ss-a'); run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', 'ss-c'); // 前の節の結果に左右されないよう、この節の前提を置く
- const visitAccounts = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/accounts'); await page.reload(); await page.waitForSelector('#admin-accounts-slot tbody tr'); await page.waitForSelector('#acct-roles-edit'); };
- const base0 = () => new URL(page.url()).origin;
- const box = id => page.locator(`[data-acct-role="${id}"]`);
- const rowTags = id => page.locator(`[data-account-row="${id}"] .role-tags`).textContent();
- const waitSaved = () => page.waitForFunction(() => document.querySelector('#admin-users-notice')?.textContent.includes('全体管理者の権限を保存しました') && !document.querySelector('[data-acct-role]'));
- const n0 = bodies.length, snap0 = users();
- await visitAccounts();
- check(await page.locator('[data-acct-role]').count() === 0, '編集モードに入る前は権限のチェックが出ない');
- await page.click('#acct-roles-edit'); await page.waitForSelector('#acct-roles-save');
- check(await page.locator('#acct-roles-save').isDisabled() && await page.locator('#admin-users-next, #admin-users-prev').evaluateAll(bs => bs.every(b => b.disabled)), '編集中は変更がなければ保存できず、ページ送りは止まる');
- for (const [id, fragment] of [['ss-priv', '全体管理権限の解除・付与ができません'], ['ss-off', '停止中'], ['ss-unc', 'メールアドレスが未確認'], ['ss-rec', '復旧が進行中']]) {
-  check(await box(id).isDisabled() && (await page.locator(`[data-account-row="${id}"]`).textContent()).includes(fragment), `${id}：権限を変更できず、理由を示す`);
- }
- check(await box('ss-a').isEnabled() && await box('ss-c').isEnabled(), '付与できる行と、解除できる行はチェックが有効');
- await box('ss-a').check(); await box('ss-c').uncheck();
- { const parts = [(await page.locator('#acct-roles-state').textContent()).includes('権限の下書き 2件'), (await rowTags('ss-a')).includes('権限付与（下書き）'), (await rowTags('ss-c')).includes('権限解除（下書き）'), bodies.length === n0, users() === snap0]; check(parts.every(Boolean), '下書きにしても、保存するまでPOSTせずDBも変わらない' + (parts.every(Boolean) ? '' : ' ' + JSON.stringify(parts))); }
- await box('ss-a').uncheck();
- check((await page.locator('#acct-roles-state').textContent()).includes('権限の下書き 1件') && !(await rowTags('ss-a')).includes('下書き'), '同じ値へ戻すと下書きから外れる');
- await page.click('#acct-roles-cancel'); await page.waitForSelector('#acct-roles-edit');
- check(await page.locator('[data-acct-role]').count() === 0 && (await rowTags('ss-c')).includes('全体管理者') && !(await rowTags('ss-c')).includes('下書き') && bodies.length === n0 && users() === snap0, '取消で下書きを捨て、表は保存済みへ戻る（POST 0・DB不変）');
- // 自己降格は追加の確認がないと送らない
- await page.click('#acct-roles-edit'); await page.waitForSelector('#acct-roles-save');
- await box(ME).uncheck();
- check(await page.locator('#acct-self-confirm').count() === 1, '自分自身の解除を下書きにすると、追加の確認が出る');
- await page.click('#acct-roles-save');
- check(await page.locator('#acct-roles-message').textContent().then(t => t.includes('確認のチェックが必要')) && bodies.length === n0 && admin(ME) === 1, '確認なしでは送らず、権限も変わらない');
- await page.click('#acct-roles-cancel'); await page.waitForSelector('#acct-roles-edit');
- // 保存（付与→解除で元へ戻す）。変更した行だけを1回で送る
- for (const want of [true, false]) {
-  await page.click('#acct-roles-edit'); await page.waitForSelector('#acct-roles-save');
-  await box('ss-a')[want ? 'check' : 'uncheck']();
-  await page.click('#acct-roles-save'); await waitSaved();
-  const sent = JSON.parse(bodies[bodies.length - 1]);
-  check(bodies.length === n0 + (want ? 1 : 2) && Object.keys(sent).sort().join(',') === 'changes,operationId' && sent.changes.length === 1 && sent.changes[0].userId === 'ss-a' && sent.changes[0].expectedIsAdmin === !want && sent.changes[0].isAdmin === want && admin('ss-a') === (want ? 1 : 0), `権限の保存は変更した行だけの1回の要求で確定する（${want ? '付与' : '解除'}）`);
-  check((await rowTags('ss-a')).includes('全体管理者') === want, `保存後の表に反映される（${want ? '付与' : '解除'}）`);
- }
- // 非管理者には入口がない
- asNormal(); await readBudget(20); await page.reload(); await page.waitForSelector('#app h1');
- check(await page.locator('#app h1').textContent() === 'ユーザー一覧を表示できません' && await page.locator('#acct-roles-edit,[data-acct-role],table').count() === 0, '全体管理者でなくなると、権限編集の入口も表も出ない');
- asAdmin();
+ const { page, check, readBudget } = c;
+ await readBudget(20); await page.goto(new URL(page.url()).origin + '/#/admin/accounts'); await page.reload(); await page.waitForSelector('#admin-accounts-slot tbody tr');
+ check(await page.locator('#acct-roles-edit, #acct-roles-bar, [data-acct-role]').count() === 0, 'ユーザー一覧に権限の編集ボタンもチェックも出ない（付与・解除は表示名を押して開く画面だけ）');
 }
 
 // ============ セクション：サイト設定（サイト名・説明）（WP22 PR④） ============
@@ -679,14 +640,14 @@ async function eventPresetSection(c) {
  const rows = () => all('SELECT Section, Body, RowVersion FROM EventPresetSections ORDER BY Section');
  // 固定ヘッダーの下へ潜らない位置へ区画の先頭を合わせる（Playwrightの自動スクロールは固定ヘッダーを考慮しない）。操作の前に呼ぶ。
  const top = k => page.evaluate(sel => { document.querySelector(sel).scrollIntoView({ block: 'start', behavior: 'instant' }); }, panel(k)); // 区画の scroll-margin-top（固定ヘッダー分）が効く
- const begin = async k => { await top(k); await page.locator(panel(k) + ' [data-act="begin"]').click(); };
- const visitPresets = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/presets'); await page.reload(); await page.waitForSelector('#admin-event-presets [data-act="begin"]'); };
+ const begin = async k => { await top(k); }; // 編集モードが既定（2026-12-30 指示）。編集ボタンは無い
+ const visitPresets = async () => { await readBudget(20); await page.goto(base0() + '/#/admin/presets'); await page.reload(); await page.waitForSelector('#admin-event-presets [data-act="save"]'); };
  const base0 = () => new URL(page.url()).origin;
  const posts = [];
  page.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/event-presets\//.test(r.url())) posts.push({ path: new URL(r.url()).pathname, body: JSON.parse(r.postData() || '{}') }); });
  await visitPresets();
  check((await page.locator('#admin-event-presets section.panel').count()) === 3 && (await page.locator(panel('phase')).count()) === 1 && (await page.locator(panel('timetable')).count()) === 1 && (await page.locator(panel('question')).count()) === 1, 'イベントプリセットの3区画（フェーズ・タイムテーブル・設問）が出る');
- check((await page.locator(panel('timetable')).textContent()).includes('600秒') && (await page.locator(panel('phase')).textContent()).includes('追加するフェーズはありません'), '初期は既定のタイムテーブル（600秒）と0件のフェーズ');
+ check((await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').inputValue()) === '600' && (await page.locator(panel('phase') + ' tbody tr').count()) === 0 && await page.locator('#admin-event-presets [data-act="begin"]').count() === 0, '初期は編集できる状態で、既定のタイムテーブル（600秒）と0件のフェーズ（編集ボタンは無い）');
 
  // ---- フェーズ ----
  await begin('phase');
@@ -711,7 +672,7 @@ async function eventPresetSection(c) {
  check(posts.length === 1 && posts[0].path === '/api/ui/event-presets/phases' && Object.keys(posts[0].body).sort().join() === 'items,operationId,version' && posts[0].body.version === 0, 'フェーズの保存は固定の項目だけを送る');
  const phaseRow = rows().find(r => r.Section === 'Phase');
  check(phaseRow?.RowVersion === 1 && JSON.parse(phaseRow.Body).items.map(i => i.name + ':' + i.maxPicks).join() === '参加受付:2,追加募集:-1', '保存済みのフェーズが並びどおりDBへ入り、版は1');
- check((await page.locator(panel('phase') + ' tbody tr').count()) === 2 && (await page.locator(panel('phase')).textContent()).includes('無制限') && await page.locator(panel('phase') + ' [data-act="begin"]').count() === 1, '保存後は閲覧表示へ戻り、-1は「無制限」と表示する');
+ check((await page.locator(panel('phase') + ' tbody tr').count()) === 2 && (await page.locator(panel('phase') + ' [data-f="maxPicks"]').nth(1).inputValue()) === '-1' && await page.locator(panel('phase') + ' [data-act="begin"]').count() === 0, '保存後も編集できる状態のまま、保存した内容が表に残る');
 
  // ---- 設問 ----
  await begin('question');
@@ -754,7 +715,7 @@ async function eventPresetSection(c) {
  await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').fill('300');
  await page.locator(panel('timetable') + ' [data-act="save"]').click();
  await page.waitForFunction(() => document.querySelector('#admin-event-timetable-presets [data-notice]')?.textContent.includes('保存しました'));
- check(JSON.parse(rows().find(r => r.Section === 'Timetable').Body).songIcon === '🎤' && (await page.locator(panel('timetable')).textContent()).includes('300秒'), 'タイムテーブルの保存と表示');
+ check(JSON.parse(rows().find(r => r.Section === 'Timetable').Body).songIcon === '🎤' && (await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').inputValue()) === '300', 'タイムテーブルの保存と表示');
 
  // ---- キャンセルは破棄、競合は最新を読み込む ----
  await begin('phase');
@@ -780,7 +741,7 @@ async function eventPresetSection(c) {
 const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止中のアカウント', 'ss-unc': 'メール未確認のアカウント', 'ss-rec': '復旧中のアカウント' }[id] || id);
 
 // 後続PR（テーマ）は、ここへ [名前, セクション関数] を足す。
-const SECTIONS = [['ユーザー一覧ページの権限編集（T29 PR-5）', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection]];
+const SECTIONS = [['ユーザー一覧に権限の編集ボタンが無い', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
 const READY = () => { const b = document.querySelector('.edit-bar'); return !!document.querySelector('#site-name:not([disabled])') && (!b || b.hidden || b.style.display === 'none'); }; // 最初から編集できる。保存・取消は変更があるときだけ出る

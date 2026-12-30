@@ -208,8 +208,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   await open(admin);
   await loaded(admin);
   {
-   const notice = await text(admin, '#mail-settings .preview-notice');
-   check(notice.includes('SMTP接続を確認し（メールは送りません）') && notice.includes('理由を書いて承認') && notice.includes('承認するまでは今の設定のままです'), '画面上部の説明は「保存→接続確認（メールなし）→確認メール→理由を書いて承認→切替」の流れ');
+   check(await admin.page.locator('#mail-settings .preview-notice').count() === 0 && await admin.page.locator('#mail-summary-panel').isHidden() && await admin.page.locator('#mail-pending-panel').isHidden(), '冒頭の説明・状態・承認待ちの区画は常設しない（2026-12-30 指示）');
    check(await stateOf(admin, '#mail-summary') === 'unset' && (await text(admin, '#mail-summary')).includes('メール送信設定がありません'), '未設定は「設定がありません」と表示（成功・有効に見せない）');
    check(await stateOf(admin, '#mail-pending') === 'none' && await admin.page.locator('#mail-approve-panel').isHidden(), '承認待ちは無く、承認の区画は承認リンクを開くまで出ない');
    // T60：旧画面の区画（現在値・履歴・テスト送信・切替・巻き戻し）は存在しない
