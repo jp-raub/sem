@@ -3267,6 +3267,43 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.UserNotificationKindSetting", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LeadMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MailEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PushEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "Kind");
+
+                    b.ToTable("UserNotificationKindSettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserNotificationKindSetting_Flags", "\"MailEnabled\" IN (0,1) AND \"PushEnabled\" IN (0,1)");
+
+                            t.HasCheckConstraint("CK_UserNotificationKindSetting_Lead", "\"LeadMinutes\" IS NULL OR (\"LeadMinutes\">=1 AND \"LeadMinutes\"<=1440)");
+
+                            t.HasCheckConstraint("CK_UserNotificationKindSetting_Version", "\"Version\">=1 AND \"ChangedAt\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.UserNotificationPreference", b =>
                 {
                     b.Property<string>("UserId")
@@ -5798,6 +5835,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithOne()
                         .HasForeignKey("Sem.Web.Core.UserLastLogin", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserNotificationKindSetting", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

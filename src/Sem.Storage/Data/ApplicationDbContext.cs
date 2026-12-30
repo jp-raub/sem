@@ -36,6 +36,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserEventNotificationDefault> UserEventNotificationDefaults => Set<UserEventNotificationDefault>();
     public DbSet<UserLastLogin> UserLastLogins => Set<UserLastLogin>();
     public DbSet<UserServiceNoticeOptOut> UserServiceNoticeOptOuts => Set<UserServiceNoticeOptOut>();
+    public DbSet<UserNotificationKindSetting> UserNotificationKindSettings => Set<UserNotificationKindSetting>();
     public DbSet<AccountDevice> AccountDevices => Set<AccountDevice>();
     public DbSet<AccountDeletionRequest> AccountDeletionRequests => Set<AccountDeletionRequest>();
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
@@ -400,6 +401,16 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserServiceNoticeOptOut>().Property(x=>x.Kind).HasMaxLength(64);
         b.Entity<UserServiceNoticeOptOut>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<UserServiceNoticeOptOut>().ToTable("UserServiceNoticeOptOuts",t=>t.HasCheckConstraint("CK_UserServiceNoticeOptOut_ChangedAt","\"ChangedAt\">0"));
+        // 本人の通知の種類ごとの受け取り設定。行なし＝既定。フラグは0/1、何分前はNULLか1〜1440、版は1以上。
+        b.Entity<UserNotificationKindSetting>().HasKey(x=>new{x.UserId,x.Kind});
+        b.Entity<UserNotificationKindSetting>().Property(x=>x.UserId).HasMaxLength(450);
+        b.Entity<UserNotificationKindSetting>().Property(x=>x.Kind).HasMaxLength(64);
+        b.Entity<UserNotificationKindSetting>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<UserNotificationKindSetting>().ToTable("UserNotificationKindSettings",t=>{
+            t.HasCheckConstraint("CK_UserNotificationKindSetting_Flags","\"MailEnabled\" IN (0,1) AND \"PushEnabled\" IN (0,1)");
+            t.HasCheckConstraint("CK_UserNotificationKindSetting_Lead","\"LeadMinutes\" IS NULL OR (\"LeadMinutes\">=1 AND \"LeadMinutes\"<=1440)");
+            t.HasCheckConstraint("CK_UserNotificationKindSetting_Version","\"Version\">=1 AND \"ChangedAt\">0");
+        });
         // アクセスした端末の最小の記録（種類・ブラウザー・OSの粗い分類）。同じ分類は1行にまとめる。
         b.Entity<AccountDevice>().HasKey(x=>x.Id);
         b.Entity<AccountDevice>().Property(x=>x.Id).HasMaxLength(64);
