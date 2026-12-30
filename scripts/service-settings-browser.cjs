@@ -800,10 +800,10 @@ async function checkinPresetSection(c) {
  await readBudget(20);
  await page.goto(new URL(page.url()).origin + '/#/admin/presets?f=checkin'); await page.reload();
  await page.waitForSelector(panel + ' [data-empty]');
- check(await page.locator(panel + ' [data-act="save"]').count() === 0, '変更前は保存ボタンを出さない');
+ check(await page.locator(panel + ' [data-act="save"]').isDisabled(), '変更前は保存ボタンを押せない（右下に常に出す）');
  await page.locator(panel + ' [data-act="add"]').click();
  await page.locator(panel + ' [data-f="text"]').nth(0).fill('名札を受け取る');
- check(await page.locator(panel + ' [data-act="save"]').count() === 1, '変更すると保存ボタンが出る');
+ check(await page.locator(panel + ' [data-act="save"]').isEnabled(), '変更すると保存ボタンが押せる');
  await page.locator(panel + ' [data-act="add"]').click();
  await page.locator(panel + ' [data-f="text"]').nth(1).fill('参加費を確認する');
  await page.locator(panel + ' [data-act="move"][data-i="1"][data-dir="-1"]').click();
@@ -811,7 +811,7 @@ async function checkinPresetSection(c) {
  await page.waitForFunction(() => document.querySelector('#admin-checkin-presets [data-notice]')?.textContent.includes('保存'));
  check(posts.length === 1 && posts[0].items.length === 2 && 'expectedVersion' in posts[0], '保存は expectedVersion と items を送る');
  check(rows() === '参加費を確認する|名札を受け取る', '並びどおりDBへ入る');
- check(await page.locator(panel + ' [data-act="save"]').count() === 0, '保存後は保存ボタンが消える');
+ check(await page.locator(panel + ' [data-act="save"]').isDisabled(), '保存後は保存ボタンが押せなくなる');
  await page.locator(panel + ' [data-act="del"][data-i="0"]').click();
  await page.locator(panel + ' [data-act="revert"]').click();
  check(await page.locator(panel + ' [data-f="text"]').count() === 2, '変更を取り消すと元に戻る');
