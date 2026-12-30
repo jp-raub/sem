@@ -121,7 +121,7 @@ static class ManualNotificationMailChecks
         // ---- 履歴・プレビューの形は変えない ----------------------------------------------------------------------------------------------
         var history = await cm.Get(Url(E1));
         var hk = string.Join(",", history.Json().GetProperty("notifications").EnumerateArray().First().EnumerateObject().Select(p => p.Name).Order());
-        Check(history.Code == 200 && hk == "body,id,mail,pushAdmitted,pushMode,recipientCount,sentAt,title", "履歴の各行に mail を足した（T58 PR-4）。実際：" + hk);
+        Check(history.Code == 200 && hk == "body,confirm,confirmedCount,id,mail,pushAdmitted,pushMode,recipientCount,sentAt,title", "履歴の各行に mail を足した（T58 PR-4）。実際：" + hk);
         var histItems = history.Json().GetProperty("notifications").EnumerateArray().ToArray();
         bool MailOf(string opId2) => histItems.First(i => i.GetProperty("id").GetString() == opId2).GetProperty("mail").GetBoolean();
         Check(MailOf(opId) && !MailOf(legacy.Json().GetProperty("id").GetString()!), "履歴の mail は、メールを受け付けた操作だけ true");
