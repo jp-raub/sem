@@ -37,6 +37,9 @@ public static class NoticeDeliveryPlanner
         }, StringComparer.Ordinal);
     }
 
+    /// <summary>メールを別の経路（業務通知の集約メール。<see cref="BusinessMailOutbox"/>）で送る種類。ここでは受信箱とPushだけを受け付け、メールの行は作らない（二重送信を避ける）。</summary>
+    static bool MailBySeparatePath(string kindId) => kindId == "registration";
+
     internal static bool UsableAddress(string? email) => !string.IsNullOrWhiteSpace(email) && !email.Any(char.IsControl) && !email.Any(char.IsWhiteSpace);
 
     public static async Task AdmitAsync(ApplicationDbContext db, string kindId, string messageKind, string businessId, IReadOnlyCollection<string> recipients, long now, string? excludeSessionHash, CancellationToken ct)
@@ -59,7 +62,7 @@ public static class NoticeDeliveryPlanner
             var messageId = messageIds[userId]; var want = settings.GetValueOrDefault(userId);
             if ((want?.Push ?? false) && withDevice.Contains(userId) && !existing.Contains(messageId + "|" + Push))
             { db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Push, UserId = userId, Kind = kindId, Due = now, Expires = now + PushWindowSeconds, Status = "Pending", ExcludeSessionHash = excludeSessionHash }); added++; }
-            if ((want?.Mail ?? false) && mailable.Contains(userId) && !existing.Contains(messageId + "|" + Mail))
+            if (!MailBySeparatePath(kindId) && (want?.Mail ?? false) && mailable.Contains(userId) && !existing.Contains(messageId + "|" + Mail))
             { db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Mail, UserId = userId, Kind = kindId, Due = now, Expires = now + MailWindowSeconds, Status = "Pending" }); added++; }
         }
         if (added > 0 && await db.SaveChangesAsync(ct) != added) throw new InvalidOperationException("delivery");
