@@ -156,10 +156,10 @@ async function body({ page, context, base, check, database, errors, readLimits }
  await page.locator('#overview').click(); await page.waitForSelector('.overview-layout'); await page.locator('#dialog-body [name=Title]').fill(NAME + '１改');
  if (await page.locator('#dialog-body [name=Location]').inputValue() === '') await page.locator('#dialog-body [name=Location]').fill('合成会場');
  await page.locator('#modal-submit').click(); await closed();
- await page.locator('#add-question').click(); await page.waitForSelector('#dialog-body [name=text]'); await page.locator('#dialog-body [name=text]').fill('合成設問'); await page.locator('#modal-submit').click(); await closed();
+ await page.locator('[data-event-tab=manage]').click(); await page.locator('#add-question').click(); await page.waitForSelector('#dialog-body [name=text]'); await page.locator('#dialog-body [name=text]').fill('合成設問'); await page.locator('#modal-submit').click(); await closed(); await page.locator('[data-event-tab=main]').click();
  await cell(s1.m['A/Vo']).click(); await cell(s1.m['A/Gt']).click(); await reasonIs(REASON1, '#unassign');
  await reasonIs(REASON2, '[data-remove-spectator="rel-w1"]');
- await page.locator('[data-admin-remove="rel-adm"]').click();
+ await page.locator('[data-event-tab=manage]').click(); await page.locator('[data-admin-remove="rel-adm"]').click(); await page.locator('[data-event-tab=main]').click();
  check((await dirtyText()).includes('概要') && (await dirtyText()).includes('設問') && (await dirtyText()).includes('登録の解除') && (await dirtyText()).includes('担当管理者') && (await statusText()).includes('設問→登録の解除→担当管理者'), '複数の未保存を表示し、保存順（設問→登録の解除→担当管理者）を案内する');
  const w2 = writes.length, a0 = answers.length;
  await budget(5);
@@ -261,7 +261,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const s7 = await mkSet(T7, { admins: [ME, 'rel-adm'] });
  await enter(s7.E, T7);
  await cell(s7.m['A/Vo']).click(); await reasonIs(REASON1, '#unassign');
- await page.locator('[data-admin-remove="rel-adm"]').click();
+ await page.locator('[data-event-tab=manage]').click(); await page.locator('[data-admin-remove="rel-adm"]').click(); await page.locator('[data-event-tab=main]').click();
  const g7 = guard(s7.E), w7 = writes.length, adm7 = () => rows('SELECT UserId FROM EventAdmins WHERE EventId = ? ORDER BY UserId', s7.E).map(x => x.UserId).join();
  await page.route('**/api/ui/events/*/releases', route => route.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"x"}' }));
  await attempt(); dropped();

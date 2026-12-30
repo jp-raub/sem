@@ -107,7 +107,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const getsBefore = urls.length;
  await enter(E1);
  check(urls.slice(getsBefore).some(u => u.endsWith('/api/ui/events/' + E1 + '/timetable/editor')), '編集modeでタイムテーブルの編集用取得（GET .../timetable/editor）を使う');
- check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.map(s => s.querySelector('h2').textContent).slice(0, 2).join(',')) === 'フェーズ設定,タイムテーブル', 'フェーズ設定の次にタイムテーブルの編集区画が出る');
+ check(await page.locator('.event-layout > div > section').first().evaluate(s => s.querySelector('h2').textContent === 'タイムテーブル') && await page.locator('.manage-panel #phase-settings').count() === 1, 'フェーズ設定はイベント管理のタブへ、タイムテーブルの編集区画はタイムテーブルのタブに出る');
  check((await titles()).join(',') === '進行オープニング,曲アルファ,曲ベータ,休憩', '編集用取得の行（保存順）を描画する');
 
  await page.waitForFunction(() => !document.querySelector('#import-open').disabled);
@@ -327,7 +327,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  // ================= 8. 概要・フェーズ・タイムテーブルの3つを同時に変更して保存：順序・二重クリック・途中失敗の明示 =================
  const ovOpen = async () => { await page.locator('#overview').click(); await page.waitForSelector('.overview-layout'); };
  const ovSet = async map => { await ovOpen(); if (await page.locator('#dialog-body [name=Location]').inputValue() === '') await page.locator('#dialog-body [name=Location]').fill('合成会場'); for (const [name, value] of Object.entries(map)) await page.locator('#dialog-body [name=' + name + ']').fill(value); await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
- const phNew = async (name, picks = '1') => { await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); await page.locator('#dialog-body [name=Name]').fill(name); await page.locator('#dialog-body [name=MaxPicks]').fill(picks); await page.locator('#modal-submit').click(); await closed(); };
+ const phNew = async (name, picks = '1') => { await page.locator('[data-event-tab=manage]').click(); await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); await page.locator('#dialog-body [name=Name]').fill(name); await page.locator('#dialog-body [name=MaxPicks]').fill(picks); await page.locator('#modal-submit').click(); await closed(); await page.locator('[data-event-tab=main]').click(); };
  const forget = re => { for (let i = readLimits.length - 1; i >= 0; i--) if (re.test(readLimits[i])) readLimits.splice(i, 1); };
  const seqOf = from => writes.slice(from).filter(w => /\/(overview|phases|timetable)$/.test(w)).map(w => w.replace(/^POST \/api\/ui\/events\/[^/]+\//, ''));
  await enter(E1);
@@ -475,7 +475,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   await reference.addStyleTag({ content: 'p.timetable-summary,.legend{display:none!important}' }); // 製品側はタイムテーブルの要約と凡例を非表示にした（2026-12-29の修正事項に無いため）。mockの同じ要素も隠して比べる
   const a = await ttStyle(reference), b = await ttStyle(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); for (const k of ['index', 'shape', 'toolbar', 'heads', 'cells', 'last']) if (a[k] !== b[k]) console.log('  差分', width, k, a[k], b[k]); if (a.widths.join() !== b.widths.join()) console.log('  差分', width, a.widths, b.widths);
-  check(a.style.every(Boolean) && b.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && a.index === b.index && a.shape === b.shape && a.toolbar.replace(/:false/g, '').replace(/:true/g, '!') === b.toolbar.replace(/:false/g, '').replace(/:true/g, '!') && a.heads === b.heads && a.cells === b.cells && a.widths.join() === b.widths.join(), `タイムテーブル編集区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+  check(a.style.every(Boolean) && b.style.every(Boolean) && JSON.stringify(a.style) === JSON.stringify(b.style) && a.index === b.index + 1 /* mockはフェーズ設定が先頭。製品はイベント管理のタブへ移した */ && a.shape === b.shape && a.toolbar.replace(/:false/g, '').replace(/:true/g, '!') === b.toolbar.replace(/:false/g, '').replace(/:true/g, '!') && a.heads === b.heads && a.cells === b.cells && a.widths.join() === b.widths.join(), `タイムテーブル編集区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `タイムテーブル編集区画(${width}px)で横はみ出しなし`);
   await reference.locator('#add-song').click(); await reference.waitForSelector('#dialog-body [name=Title]');
   await page.locator('#add-song').click(); await page.waitForSelector('#dialog-body [name=Title]'); await page.waitForTimeout(450);

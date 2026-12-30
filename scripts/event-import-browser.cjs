@@ -147,9 +147,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await page.locator('#import-open').textContent()) === '↓ インポート' && (await page.locator('#import-open').getAttribute('title')).includes('取込可') && !(await page.locator('#import-open').getAttribute('title')).includes('未接続'), '編集modeでフェーズが非表示なら「↓ インポート」が有効（未接続とは表示しない）');
  check((await page.locator('#timetable-scope').textContent()).includes('公開Spreadsheet URLも同じ入口から取り込めます'), '区画の注記でURL取込は同じ入口（サーバーで有効なときだけ）と案内');
  const viewId = phases(E1).find(p => p.Kind === 'View').Id, hiddenId = phases(E1).find(p => p.Kind === 'Hidden').Id;
- await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click();
+ await page.locator('[data-event-tab=manage]').click(); await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click(); await page.locator('[data-event-tab=main]').click();
  check(await page.locator('#import-open').isDisabled() && (await page.locator('#import-open').getAttribute('title')).includes('非表示のときだけ'), 'フェーズの下書きを非表示以外にすると入口は無効（理由を表示）');
- await page.locator('input[name=active-phase-radio][value="id:' + hiddenId + '"]').click();
+ await page.locator('[data-event-tab=manage]').click(); await page.locator('input[name=active-phase-radio][value="id:' + hiddenId + '"]').click(); await page.locator('[data-event-tab=main]').click();
  check(await page.locator('#import-open').isEnabled(), 'フェーズの下書きを手動の非表示へすれば入口は有効');
  await page.locator('#cancel-edit').click();
  await enterImport(E1);
@@ -262,7 +262,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
 
  // ================= 5. 保存前の確認：非表示以外のフェーズ下書きでは送らない =================
  await enterImport(E1); await importOpen(); await preview(csv('Song,IMPフェーズ確認,,3:00,,Vo')); await page.locator('#modal-submit').click(); await closed();
- await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click();
+ await page.locator('[data-event-tab=manage]').click(); await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click(); await page.locator('[data-event-tab=main]').click();
  const pB = ttPosts(), phB = phPosts(), gB = guardLoose(E1), wB = writes.length;
  await page.locator('#commit-edit').click(); await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('非表示フェーズで保存してください'));
  check(writes.length === wB && ttPosts() === pB && phPosts() === phB && guardLoose(E1) === gB && await page.locator('#edit-status').getAttribute('role') === 'alert' && (await statusText()).includes('インポートを含む編集は非表示フェーズで保存してください') && (await imported()).includes('IMPフェーズ確認') && await page.locator('#commit-edit').isEnabled(), '取込行を含み、フェーズ下書きが非表示以外なら、何も送らず理由を表示して下書きを保つ');
