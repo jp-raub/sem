@@ -15,7 +15,7 @@ public enum ManualNotificationStatus { Ok, Unauthorized, NotFound, NoRecipients,
 /// <param name="PushMode">"Off"／"On"（既定）／"Forced"。保存値と同じ綴り。</param>
 /// <param name="ForceReason">Forced のときだけ（前後の空白除去後1〜200字）。他は null。</param>
 /// <param name="Mail">メールでも送るか（T58 PR-3。省略＝false＝従来と同じ）。応答・履歴の <c>mail</c>（メールを受け付けたか）は T58 PR-4 で画面と同時に足した。</param>
-public sealed record ManualNotificationInput(string RequestId, string Title, string Body, string PushMode = ManualNotificationRules.ModeOn, string? ForceReason = null, bool Mail = false, string Confirm = ManualNotificationRules.ConfirmNone, string? QuestionSetId = null);
+public sealed record ManualNotificationInput(string RequestId, string Title, string Body, string PushMode = ManualNotificationRules.ModeOn, string? ForceReason = null, bool Mail = false, string Confirm = ManualNotificationRules.ConfirmNone, string? QuestionSetId = null, ManualAudience? Audience = null);
 public sealed record ManualNotificationSent(string Id, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted, bool Mail);
 public sealed record ManualNotificationHistoryItem(string Id, string Title, string Body, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted, bool Mail, string Confirm, int ConfirmedCount);
 public sealed record ManualNotificationResult(ManualNotificationStatus Status, int RecipientCount = 0, ManualNotificationSent? Sent = null,
@@ -68,7 +68,15 @@ public static class ManualNotificationRules
     }
 
     /// <summary>プレビューの本文は空のオブジェクト <c>{}</c> だけ。</summary>
-    public static void ParsePreview(JsonElement root) => Exact(root, []);
+    public static ManualAudience? ParsePreview(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new ManualNotificationInputException("body");
+        JsonProperty[] p;
+        try { p = root.EnumerateObject().ToArray(); } catch (InvalidOperationException) { throw new ManualNotificationInputException("body"); }
+        if (p.Length == 0) return null;
+        if (p.Length != 1 || p[0].Name != "audience") throw new ManualNotificationInputException("body");
+        return ManualAudience.Parse(p[0].Value);
+    }
 
     public static ManualNotificationInput ParseSend(JsonElement root)
     {
@@ -78,7 +86,7 @@ public static class ManualNotificationRules
         try { properties = root.EnumerateObject().ToArray(); }
         catch (InvalidOperationException) { throw new ManualNotificationInputException("body"); } // 孤立サロゲートの項目名
         var names = properties.Select(p => p.Name).ToArray();
-        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || !SendFields.All(names.Contains) || names.Any(n => !SendFields.Contains(n) && n != "pushMode" && n != "forceReason" && n != "mail" && n != "confirm" && n != "questionSetId"))
+        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || !SendFields.All(names.Contains) || names.Any(n => !SendFields.Contains(n) && n != "pushMode" && n != "forceReason" && n != "mail" && n != "confirm" && n != "questionSetId" && n != "audience"))
             throw new ManualNotificationInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
         var mode = ModeOn;
@@ -116,10 +124,11 @@ public static class ManualNotificationRules
             setId = q.ValueKind == JsonValueKind.String && q.GetString() is { Length: >= 1 and <= 128 } qs ? qs : throw new ManualNotificationInputException("questionSetId");
         }
         else if (names.Contains("questionSetId")) throw new ManualNotificationInputException("body");
+        var audience = names.Contains("audience") ? ManualAudience.Parse(P("audience")) : null;
         var id = P("requestId");
         if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 36 } idText || !Guid.TryParseExact(idText, "D", out var guid) || guid == Guid.Empty)
             throw new ManualNotificationInputException("requestId");
-        return new ManualNotificationInput(guid.ToString("D"), Text(P("title"), "title", TitleMax, false), Text(P("body"), "body", BodyMax, true), mode, reason, mail, confirm, setId);
+        return new ManualNotificationInput(guid.ToString("D"), Text(P("title"), "title", TitleMax, false), Text(P("body"), "body", BodyMax, true), mode, reason, mail, confirm, setId, audience);
     }
 }
 
@@ -153,7 +162,9 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
     static string Canonical(string eventId, ManualNotificationInput i)
     {
         var json = CanonicalBase(eventId, i);
-        return i.Confirm == ManualNotificationRules.ConfirmNone ? json : json[..^1] + "," + JsonSerializer.Serialize("confirm:" + ManualNotificationRules.ConfirmWire(i.Confirm) + (i.QuestionSetId is null ? "" : ":" + i.QuestionSetId)) + "]";
+        if (i.Confirm != ManualNotificationRules.ConfirmNone) json = json[..^1] + "," + JsonSerializer.Serialize("confirm:" + ManualNotificationRules.ConfirmWire(i.Confirm) + (i.QuestionSetId is null ? "" : ":" + i.QuestionSetId)) + "]";
+        // 送付先の条件が省略（従来どおり全員）のときは正規形を変えない（旧キーと互換）。
+        return i.Audience is null ? json : json[..^1] + "," + JsonSerializer.Serialize("aud:" + i.Audience.Canonical()) + "]";
     }
     static string CanonicalBase(string eventId, ManualNotificationInput i) => JsonSerializer.Serialize(i.PushMode switch
     {
@@ -172,17 +183,47 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         return manages is null || !user.IsAdmin && !manages.Admin ? ManualNotificationStatus.NotFound : ManualNotificationStatus.Ok;
     }
 
-    // 宛先：現在の参加登録者のうち有効・メール確認済み（順序固定）。読取だけ。
-    async Task<string[]> RecipientsAsync(string eventId, CancellationToken ct)
+    // 宛先：条件（省略なら現在の参加登録者すべて）に合う、有効・メール確認済みの利用者（順序固定）。読取だけ。null＝条件が使えない（全体管理者でない、前の通知がない等）。
+    async Task<string[]?> RecipientsAsync(AccountPasskeySession s, string eventId, ManualAudience? audience, CancellationToken ct)
     {
-        var performers = await db.SongParts.AsNoTracking().Where(p => p.EventId == eventId && p.AssignedUserId != null &&
-                db.Songs.Any(x => x.Id == p.SongId && x.EventId == eventId && x.DeletedAt == null) &&
-                db.EventPartDefinitions.Any(d => d.Id == p.PartDefinitionId && d.EventId == eventId && d.DeletedAt == null))
-            .Select(p => p.AssignedUserId!).Distinct().ToListAsync(ct);
-        var spectators = await db.EventSpectators.AsNoTracking().Where(x => x.EventId == eventId).Select(x => x.UserId).ToListAsync(ct);
-        var people = performers.Concat(spectators).Distinct(StringComparer.Ordinal).ToArray();
-        var active = await db.Users.AsNoTracking().Where(u => people.Contains(u.Id) && u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync(ct);
-        return active.Order(StringComparer.Ordinal).ToArray();
+        var isAdmin = await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.IsAdmin, ct);
+        return await ManualAudience.ResolveAsync(db, eventId, audience, isAdmin, ct);
+    }
+
+    public sealed record AudiencePart(string Id, string Name);
+    public sealed record AudienceOperation(string Id, string Title, string SentAt, string Confirm, int RecipientCount);
+    public sealed record AudiencePerson(string Id, string Name, string Role);
+    public sealed record AudienceOptions(AudiencePart[] Parts, AudienceOperation[] Operations, AudiencePerson[] People, bool CanAll, AudiencePerson[]? AllUsers, bool Truncated);
+    public sealed record AudienceOptionsResult(ManualNotificationStatus Status, AudienceOptions? Options = null);
+    public const int PeopleMax = 500;
+
+    /// <summary>送付先の条件の選択肢を返す（読取だけ）。人の名前は表示名だけ（メール・IDの他の属性は返さない）。</summary>
+    public async Task<AudienceOptionsResult> AudienceOptionsAsync(AccountPasskeySession s, string eventId, CancellationToken ct)
+    {
+        AudienceOptions? options = null;
+        var r = await ReadAsync(s, eventId, async () =>
+        {
+            var isAdmin = await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.IsAdmin, ct);
+            var parts = await db.EventPartDefinitions.AsNoTracking().Where(d => d.EventId == eventId && d.DeletedAt == null).OrderBy(d => d.SortOrder).ThenBy(d => d.Name).Select(d => new AudiencePart(d.Id, d.Name)).ToArrayAsync(ct);
+            var ops = (await db.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.EventId == eventId && o.ConfirmMode != ManualNotificationRules.ConfirmNone).OrderByDescending(o => o.AcceptedAt).Take(HistoryMax)
+                .Select(o => new { o.Id, o.Subject, o.AcceptedAt, o.ConfirmMode, o.RecipientCount }).ToListAsync(ct))
+                .Select(o => new AudienceOperation(o.Id, o.Subject, Iso(o.AcceptedAt), ManualNotificationRules.ConfirmWire(o.ConfirmMode), o.RecipientCount)).ToArray();
+            var performers = await ManualAudience.ResolveAsync(db, eventId, new ManualAudience(false, ManualAudience.RolePerformer, [], null, null, []), false, ct) ?? [];
+            var everyone = await ManualAudience.ResolveAsync(db, eventId, null, false, ct) ?? [];
+            var names = await db.Users.AsNoTracking().Where(u => everyone.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct);
+            var perf = performers.ToHashSet(StringComparer.Ordinal);
+            var people = names.OrderBy(u => u.DisplayName, StringComparer.Ordinal).ThenBy(u => u.Id, StringComparer.Ordinal).Take(PeopleMax).Select(u => new AudiencePerson(u.Id, u.DisplayName, perf.Contains(u.Id) ? "performer" : "spectator")).ToArray();
+            AudiencePerson[]? all = null; var truncated = names.Count > PeopleMax;
+            if (isAdmin)
+            {
+                var list = await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed).OrderBy(u => u.DisplayName).ThenBy(u => u.Id).Take(PeopleMax + 1).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct);
+                truncated |= list.Count > PeopleMax;
+                all = list.Take(PeopleMax).Select(u => new AudiencePerson(u.Id, u.DisplayName, "")).ToArray();
+            }
+            options = new AudienceOptions(parts, ops, people, isAdmin, all, truncated);
+            return new ManualNotificationResult(ManualNotificationStatus.Ok);
+        }, ct);
+        return new(r.Status, options);
     }
 
     async Task<ManualNotificationResult> ReadAsync(AccountPasskeySession s, string eventId, Func<Task<ManualNotificationResult>> body, CancellationToken ct)
@@ -207,8 +248,8 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         (await ReadAsync(s, eventId, () => Task.FromResult(new ManualNotificationResult(ManualNotificationStatus.Ok)), ct)).Status;
 
     /// <summary>プレビュー：宛先人数だけ（個人を特定する値は返さない）。何も書かない。</summary>
-    public Task<ManualNotificationResult> PreviewAsync(AccountPasskeySession s, string eventId, CancellationToken ct) =>
-        ReadAsync(s, eventId, async () => new ManualNotificationResult(ManualNotificationStatus.Ok, (await RecipientsAsync(eventId, ct)).Length), ct);
+    public Task<ManualNotificationResult> PreviewAsync(AccountPasskeySession s, string eventId, ManualAudience? audience, CancellationToken ct) =>
+        ReadAsync(s, eventId, async () => await RecipientsAsync(s, eventId, audience, ct) is { } r ? new ManualNotificationResult(ManualNotificationStatus.Ok, r.Length) : new ManualNotificationResult(ManualNotificationStatus.Conflict, Code: "audience"), ct);
 
     /// <summary>送信履歴：新しい順に上限まで。件名・本文・宛先人数・日時だけ（宛先・メール・操作者は返さない）。</summary>
     public Task<ManualNotificationResult> HistoryAsync(AccountPasskeySession s, string eventId, CancellationToken ct) =>
@@ -291,7 +332,7 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
                 throw new Abort(new(ManualNotificationStatus.ForceLimited));
         }
 
-        var recipients = await RecipientsAsync(eventId, ct);
+        var recipients = await RecipientsAsync(s, eventId, input.Audience, ct) ?? throw new Abort(new(ManualNotificationStatus.Conflict, Code: "audience"));
         if (recipients.Length == 0) throw new Abort(new(ManualNotificationStatus.NoRecipients));
         if (recipients.Length > InboxNotifications.ManualRecipientMax) throw new Abort(new(ManualNotificationStatus.Conflict, Code: "recipientLimit"));
 

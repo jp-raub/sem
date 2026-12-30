@@ -36,6 +36,11 @@ public static class ManualNotificationEndpoints
             try { await Write(c, id, service, antiforgery, settings, "manual-notification:", static o => o.ManualNotificationUserPermitLimit, preview: false); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapGet(Route + "/audience", async (HttpContext c, string id, ManualNotificationService service) =>
+        {
+            try { await AudienceOptions(c, id, service); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventCreationEndpoints.Policy);
         app.MapGet(Route, async (HttpContext c, string id, ManualNotificationService service) =>
         {
             try { await History(c, id, service); }
@@ -71,7 +76,7 @@ public static class ManualNotificationEndpoints
                 return true;
             case ManualNotificationStatus.Conflict:
                 c.Response.StatusCode = StatusCodes.Status409Conflict;
-                await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : r.Code == "questionSet" ? "設問セットを使えません（削除された、または設問がありません）。開き直して選び直してください。" : RequestConflict, code = r.Code }, c.RequestAborted);
+                await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : r.Code == "questionSet" ? "設問セットを使えません（削除された、または設問がありません）。開き直して選び直してください。" : r.Code == "audience" ? "送付先の条件を使えません（全体管理者だけの条件、または以前の通知が見つかりません）。条件を選び直してください。" : RequestConflict, code = r.Code }, c.RequestAborted);
                 return true;
             case ManualNotificationStatus.ForceLimited:
                 c.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -103,9 +108,10 @@ public static class ManualNotificationEndpoints
             if (await Reject(c, new(status))) return;
             if (preview)
             {
-                try { ManualNotificationRules.ParsePreview(document.RootElement); }
+                ManualAudience? audience;
+                try { audience = ManualNotificationRules.ParsePreview(document.RootElement); }
                 catch (ManualNotificationInputException e) { await WriteInvalid(c, e.Code); return; }
-                var p = await service.PreviewAsync(session, id, c.RequestAborted);
+                var p = await service.PreviewAsync(session, id, audience, c.RequestAborted);
                 if (await Reject(c, p)) return;
                 await c.Response.WriteAsJsonAsync(new { recipientCount = p.RecipientCount, recipientMax = InboxNotifications.ManualRecipientMax }, c.RequestAborted);
                 return;
@@ -118,6 +124,29 @@ public static class ManualNotificationEndpoints
             if (await Reject(c, r)) return;
             await c.Response.WriteAsJsonAsync(new { id = r.Sent!.Id, recipientCount = r.Sent.RecipientCount, sentAt = r.Sent.SentAt, pushMode = r.Sent.PushMode, pushAdmitted = r.Sent.PushAdmitted, mail = r.Sent.Mail }, c.RequestAborted);
         }
+    }
+
+    /// <summary>送付先の条件の選択肢：パート・以前の要確認通知・宛先にできる人（名前つき。担当管理者と全体管理者だけが見られる）。全体管理者にはイベント外の全登録ユーザーも返す。</summary>
+    static async Task AudienceOptions(HttpContext c, string id, ManualNotificationService service)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        if (!UserAllowed(c, session, "manual-notification-history:", static o => o.ManualNotificationHistoryUserPermitLimit)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        var r = await service.AudienceOptionsAsync(session, id, c.RequestAborted);
+        if (await Reject(c, new(r.Status))) return;
+        var o = r.Options!;
+        await c.Response.WriteAsJsonAsync(new
+        {
+            parts = o.Parts.Select(x => new { id = x.Id, name = x.Name }),
+            operations = o.Operations.Select(x => new { id = x.Id, title = x.Title, sentAt = x.SentAt, confirm = x.Confirm, recipientCount = x.RecipientCount }),
+            people = o.People.Select(x => new { id = x.Id, displayName = x.Name, role = x.Role }),
+            canAll = o.CanAll,
+            allUsers = o.AllUsers?.Select(x => new { id = x.Id, displayName = x.Name }),
+            truncated = o.Truncated
+        }, c.RequestAborted);
     }
 
     static async Task History(HttpContext c, string id, ManualNotificationService service)

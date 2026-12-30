@@ -354,6 +354,36 @@ Check((await gq.Get("/api/ui/events/ev-confirm/notifications/manual/op-btn/answe
 Check((await gq.Post(Sets + "/" + setId + "/delete", new { })).Code == 200 && (await gq.Get(Sets)).Json().GetProperty("sets").EnumerateArray().All(x => x.GetProperty("id").GetString() != setId), "セットを削除すると一覧から消える");
 Check((await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json().GetProperty("questions").GetArrayLength() == 2, "セットを消しても送信済みの通知の設問は残る");
 
+// ---- 要確認通知：送付先の条件（QRC6。既存の宛先表から未確認者・未回答者を引く。migrationなし） ------------------------------------
+await h.Db(async d =>
+{
+    foreach (var u in new[] { gina, hank, jun, kim }) d.Set<EventSpectator>().Add(new EventSpectator { EventId = "ev-confirm", UserId = u.Id, RegisteredAt = "2026-12-20T00:00:00Z", RegisteredBy = u.Id });
+    await d.SaveChangesAsync();
+});
+async Task<string[]?> Aud(ManualAudience? a, bool admin = false) => await h.Db(d => ManualAudience.ResolveAsync(d, "ev-confirm", a, admin, CancellationToken.None));
+ManualAudience? Parsed(string json) { using var doc = JsonDocument.Parse(json); return ManualAudience.Parse(doc.RootElement); }
+string[] Sorted(params Seed[] u) => u.Select(x => x.Id).Order(StringComparer.Ordinal).ToArray();
+Check((await Aud(null))!.SequenceEqual(Sorted(gina, hank, jun, kim)), "送付先：条件なしは参加登録者すべて（従来どおり）");
+Check((await Aud(Parsed("{\"role\":\"performer\"}")))!.Length == 0 && (await Aud(Parsed("{\"role\":\"spectator\"}")))!.Length == 4, "送付先：演奏か観覧かで絞れる（演奏者なし・観覧4人）");
+Check((await Aud(Parsed("{\"from\":{\"operationId\":\"op-btn\",\"state\":\"unconfirmed\"}}")))!.SequenceEqual(Sorted(gina)), "送付先：指定した通知の未確認者（ボタン確認済みの人は除く）");
+Check((await Aud(Parsed("{\"from\":{\"operationId\":\"op-q\",\"state\":\"unanswered\"}}")))!.SequenceEqual(Sorted(jun)), "送付先：指定した設問つき通知の未回答者");
+Check((await Aud(Parsed("{\"from\":{\"operationId\":\"op-q\",\"state\":\"unconfirmed\"}}")))!.SequenceEqual(Sorted(jun)), "送付先：設問つき通知の未確認者");
+Check(await Aud(Parsed("{\"from\":{\"operationId\":\"op-none\",\"state\":\"unconfirmed\"}}")) is null && await Aud(Parsed("{\"from\":{\"operationId\":\"nope\",\"state\":\"unconfirmed\"}}")) is null, "送付先：要確認でない通知・存在しない通知は使えない");
+Check(await Aud(Parsed("{\"from\":{\"operationId\":\"op-btn\",\"state\":\"unanswered\"}}")) is null, "送付先：未回答者は設問つき通知だけ");
+Check((await Aud(Parsed("{\"userIds\":[\"" + kim.Id + "\",\"" + hank.Id + "\",\"nobody\"]}")))!.SequenceEqual(Sorted(hank, kim)), "送付先：個別に選ぶ（母集団にいない人は入らない）");
+Check((await Aud(Parsed("{\"from\":{\"operationId\":\"op-btn\",\"state\":\"unconfirmed\"},\"userIds\":[\"" + hank.Id + "\"]}")))!.Length == 0, "送付先：条件はAND（未確認者かつ個別選択）");
+Check(await Aud(Parsed("{\"scope\":\"all\"}")) is null && (await Aud(Parsed("{\"scope\":\"all\"}"), admin: true))!.Length >= 6, "送付先：全登録ユーザーは全体管理者だけ");
+var ev2 = (await Aud(Parsed("{\"scope\":\"all\",\"userIds\":[\"" + ivy.Id + "\"]}"), admin: true))!;
+Check(ev2.SequenceEqual(Sorted(ivy)), "送付先：全登録ユーザーからイベント外の人も個別に選べる");
+Check(Parsed("{}") is null && Parsed("{\"role\":\"all\"}") is null, "送付先：何も絞らない指定は条件なし（従来と同じ正規形）");
+foreach (var bad in new[] { "[]", "{\"x\":1}", "{\"role\":\"x\"}", "{\"scope\":\"all\",\"role\":\"performer\"}", "{\"role\":\"spectator\",\"partIds\":[\"p\"]}", "{\"userIds\":[\"a\",\"a\"]}", "{\"userIds\":[1]}", "{\"from\":{\"operationId\":\"o\"}}", "{\"from\":{\"operationId\":\"o\",\"state\":\"x\"}}", "{\"partIds\":\"p\"}" })
+{
+    var badRejected = false; try { Parsed(bad); } catch (ManualNotificationInputException) { badRejected = true; }
+    Check(badRejected, "送付先：不正な指定は拒否 " + bad);
+}
+Check(Parsed("{\"userIds\":[\"b\",\"a\"]}")!.Canonical() == Parsed("{\"userIds\":[\"a\",\"b\"]}")!.Canonical(), "送付先：正規形はIDの並びに依らない（冪等照合）");
+Check(Parsed("{\"partIds\":[\"p\"]}")!.Role == "performer", "送付先：パートを指定すると演奏者だけになる");
+
 // ---- 流量制限（ユーザー別・IP別） -----------------------------------------------------------------------
 await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 3))
 {
