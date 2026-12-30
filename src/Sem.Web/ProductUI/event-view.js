@@ -3403,6 +3403,7 @@ window.SemEventView=(()=>{
   else{
    const l1=el('label',{class:'inline'}),cb=el('input',{id:'reception-done',name:'ReceptionDone',type:'checkbox',required:''});cb.checked=m.checked;if(m.busy)cb.disabled=true;l1.append(cb,'本人確認と、ドリンクチャージ徴収など必要な受付対応を確認した');
    const l2=el('label'),ta=el('textarea',{id:'reception-note',name:'ReceptionNote',maxlength:'500'});ta.value=m.noteText;if(m.busy)ta.disabled=true;l2.append('受付メモ（任意）',ta);
+   {const blk=window.SemCheckinItemView?.modalBlock(m.ctx.eventId,m.userId,m.ctx.options.esc);if(blk)nodes.push(blk);}
    nodes.push(l1,l2);focus=m.unknown?null:'reception-done';
    submit.textContent=m.unknown?'結果を確認して再送する':'受付確認してチェックイン完了';cancel.hidden=false;cancel.textContent='閉じる';
   }
@@ -3490,6 +3491,7 @@ window.SemEventView=(()=>{
    }else{
     const l1=el('label',{class:'inline'}),cb=el('input',{id:'reception-done',name:'ReceptionDone',type:'checkbox',required:''});cb.checked=m.checked;if(m.busy)cb.disabled=true;l1.append(cb,'本人確認と、ドリンクチャージ徴収など必要な受付対応を確認した');
     const l2=el('label'),ta=el('textarea',{id:'reception-note',name:'ReceptionNote',maxlength:'500'});ta.value=m.noteText;if(m.busy)ta.disabled=true;l2.append('受付メモ（任意）',ta);
+    {const blk=window.SemCheckinItemView?.modalBlock(m.ctx.eventId,p.userId,m.ctx.options.esc);if(blk)nodes.push(blk);}
     nodes.push(l1,l2);focus=m.unknown?null:'reception-done';
     submit.textContent=m.unknown?'結果を確認して再送する':'受付確認してチェックイン完了';cancel.hidden=false;cancel.textContent='閉じる';
    }
