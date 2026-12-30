@@ -11,8 +11,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 
 // 設定項目は最初から編集でき、編集barは1つ以上変更したときだけ出る。「閲覧に戻った」＝編集barが出ていない・追加の入口が使える。
-const BAR_OFF = () => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none'; };
-const EDIT_READY = () => { const b = document.querySelector('.edit-bar'); return (!b || b.hidden || b.style.display === 'none') && !!document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && !document.querySelector('[data-edit-locked]'); };
+const BAR_OFF = () => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none' || document.querySelector('#commit-edit')?.disabled === true; };
+const EDIT_READY = () => { const b = document.querySelector('.edit-bar'); return (!b || b.hidden || b.style.display === 'none' || document.querySelector('#commit-edit')?.disabled === true) && !!document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && !document.querySelector('[data-edit-locked]'); };
 module.exports = async function ({ page, context, reference, base, check, appearanceReady, database, readLimits, errors, demoBase }) {
  console.log('イベント作成UI: 全体管理者の作成入口・モーダル・保存結果（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
@@ -1120,7 +1120,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const prRename = async (name, to, cat) => { await prOpen(name); await page.locator('#dialog-body [name=name]').fill(to); if (cat) await page.locator('#dialog-body [name=category]').selectOption(cat); await page.locator('#modal-submit').click(); await prClosed(); };
  const prStatus = () => page.locator('#edit-status').textContent();
  const prDirty = () => page.locator('#dirty-label').textContent();
- const prSaved = () => page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none'; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && document.querySelector('#admin-presets-notice')?.textContent.includes('保存しました'));
+ const prSaved = () => page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none' || document.querySelector('#commit-edit')?.disabled === true; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && document.querySelector('#admin-presets-notice')?.textContent.includes('保存しました'));
  const prRoute = h => page.route('**/api/ui/part-presets', h);
  const prUnroute = () => page.unroute('**/api/ui/part-presets');
  const prWire = () => page.locator('#admin-presets tbody tr').evaluateAll(rs => rs.length);
@@ -1178,7 +1178,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(urls.filter(u => /\/api\/ui\/(admin\/users|event-creation\/editor)/.test(u)).length === prR0 && JSON.stringify(await uiNames()) === prSnap && await page.locator('.edit-bar').count() === 1, '編集中は自動再取得（7.5秒周期・フォーカス復帰）を止め、下書きを保つ');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '下書きをWeb Storageへ保存しない');
  if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click();
- await page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none'; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && !document.querySelector('[data-edit-locked]'));
+ await page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none' || document.querySelector('#commit-edit')?.disabled === true; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && !document.querySelector('[data-edit-locked]'));
  await page.waitForFunction(() => !document.body.textContent.includes('PSET')); // キャンセル後の読み直しで、下書きの表示が保存済みへ戻るまで待つ
  check(JSON.stringify(await uiNames()) === JSON.stringify(prBase) && !(await page.content()).includes('PSET') && prPosts() === prP0 && prGuard() === prG1 && prVersion() === prV0, 'キャンセルで下書きを破棄し、表示は保存済みに戻る（POST 0・DB不変）');
 
@@ -1277,7 +1277,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
    if (mode === '編集') { await reference.locator('#begin-site').click(); await reference.waitForSelector('#add-part-definition'); await prEnter(); await page.evaluate(() => { const b = document.querySelector('.edit-bar'); if (b) { b.hidden = false; b.style.display = ''; } }); /* 固定mockは編集中の見た目。製品の編集barは変更があるときだけ出るので、見た目の比較のためだけに出す */ await page.waitForTimeout(450); }
    await settle(reference, page);
    const a = await prStyle(reference), b = await prStyle(page);
-   /* 演奏パートの表は、行高を小さくするため製品側だけ縦の余白を詰める（12/29 修正事項）。ほかは固定mockと同じ */ for (const k of [7, 11]) if (a.style[k] && b.style[k]) b.style[k][3] = a.style[k][3];
+   /* 演奏パートの表は、行高を小さくするため製品側だけ縦の余白を詰める（12/29 修正事項）。ほかは固定mockと同じ */ for (const k of [7, 11, 12]) if (a.style[k] && b.style[k]) b.style[k][3] = a.style[k][3]; /* 12＝右下に浮かせる保存バー（12/30 指示）の余白 */
    a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); if (a.shape !== b.shape || a.row !== b.row || a.widths.join() !== b.widths.join() || a.index !== b.index) console.log('  差分', width, mode, JSON.stringify(a), JSON.stringify(b));
    check(JSON.stringify(a) === JSON.stringify(b) && a.style.filter(Boolean).length >= 7, `プリセット区画(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `プリセット区画(${mode}・${width}px)で横はみ出しなし`);
@@ -1325,7 +1325,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const pqAdd = async (text, type = 'Text') => { await page.locator('#add-profile-question').click(); await page.waitForSelector('#dialog-body [name=Text]'); await page.locator('#dialog-body [name=Text]').fill(text); await page.locator('#dialog-body [name=Type]').selectOption(type); await page.locator('#modal-submit').click(); await prClosed(); };
  const pqRename = async (row, to) => { await row.locator('[data-profile-question-edit]').click(); await page.waitForSelector('#dialog-body [name=Text]'); await page.locator('#dialog-body [name=Text]').fill(to); await page.locator('#modal-submit').click(); await prClosed(); };
  const pqDelete = async row => { await row.locator('[data-profile-question-delete]').click(); await page.waitForSelector('#modal-submit'); await page.locator('#modal-submit').click(); await prClosed(); };
- const pqSaved = () => page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none'; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && document.querySelector('#admin-profile-questions-notice')?.textContent.includes('保存しました'));
+ const pqSaved = () => page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none' || document.querySelector('#commit-edit')?.disabled === true; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && document.querySelector('#admin-profile-questions-notice')?.textContent.includes('保存しました'));
  const pqRoute = h => page.route('**/api/ui/profile-questions', h);
  const pqUnroute = () => page.unroute('**/api/ui/profile-questions');
  const pqEditorJson = async () => (await context.request.get(base + '/api/ui/profile-questions/editor')).json();
@@ -1390,7 +1390,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(urls.filter(u => /\/api\/ui\/(admin\/users|event-creation\/editor|profile-questions\/editor)/.test(u)).length === pqR0 && JSON.stringify(await uiPq()) === pqSnap && await page.locator('.edit-bar').count() === 1, '編集中は自動再取得（7.5秒周期・フォーカス復帰）を止め、下書きを保つ');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '下書きをWeb Storageへ保存しない');
  if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click();
- await page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none'; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && !document.querySelector('[data-edit-locked]'));
+ await page.waitForFunction(() => (() => { const b = document.querySelector('.edit-bar'); return !b || b.hidden || b.style.display === 'none' || document.querySelector('#commit-edit')?.disabled === true; })() && document.querySelector('#add-part-definition:not([disabled]),#add-profile-question:not([disabled])') && !document.querySelector('[data-edit-locked]'));
  await page.waitForFunction(() => !document.body.textContent.includes('PQ追加')); // キャンセル後の読み直しで、下書きの表示が保存済みへ戻るまで待つ
  check(JSON.stringify(await uiPq()) === JSON.stringify(pqBase) && !(await page.content()).includes('PQ追加') && pqPosts() === pqP0 && pqGuard() === pqG1, 'キャンセルで下書きを破棄し、表示は保存済みに戻る（POST 0・DB不変）');
 
