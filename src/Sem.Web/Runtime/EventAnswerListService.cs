@@ -8,7 +8,7 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public sealed record AnswerListEntry(string? DisplayName, string Value, string? At);
+public sealed record AnswerListEntry(string? DisplayName, string Value, string? At, string UserId);
 public sealed record AnswerListQuestion(string Text, string Type, bool Disabled, AnswerListEntry[] Answers, bool Truncated);
 public sealed record AnswerListState(AnswerListQuestion[] Questions, bool Truncated);
 public sealed record AnswerListResult(EventQuestionStatus Status, AnswerListState? State = null);
@@ -96,12 +96,12 @@ public sealed class EventAnswerListService(ApplicationDbContext db, TimeProvider
         foreach (var q in questions)
         {
             var limit = Math.Min(PerQuestionMax, TotalMax - used);
-            // 表示名・回答・更新日時だけを選ぶ（利用者ID・メール・認証情報は選択しない）。UserId は並びの安定化にだけ使う。
+            // 表示名・回答・更新日時・利用者ID（管理者の参加者表で本人の回答を引くため。管理者にだけ返す）を選ぶ。メール・認証情報は選択しない。
             var fetched = await (from a in db.EventQuestionAnswers.AsNoTracking()
                                  where a.QuestionId == q.Id && a.Value != null && a.Value != ""
                                  join u in db.Users.AsNoTracking() on a.UserId equals u.Id
                                  orderby a.UpdatedAt descending, a.UserId
-                                 select new { u.DisplayName, u.Enabled, a.Value, a.UpdatedAt }).Take(limit + 1).ToListAsync(ct);
+                                 select new { u.DisplayName, u.Enabled, a.Value, a.UpdatedAt, a.UserId }).Take(limit + 1).ToListAsync(ct);
             var truncated = fetched.Count > limit;
             var entries = new List<AnswerListEntry>();
             foreach (var row in fetched.Take(limit))
@@ -111,7 +111,7 @@ public sealed class EventAnswerListService(ApplicationDbContext db, TimeProvider
                 else value = CleanText(row.Value);
                 if (value is null) continue; // 空白だけ・形式外の値は未回答として扱う
                 var name = row.Enabled ? AuditDetailText.Name(row.DisplayName, "") : "";
-                entries.Add(new AnswerListEntry(name.Length == 0 ? null : name, value, At(row.UpdatedAt)));
+                entries.Add(new AnswerListEntry(name.Length == 0 ? null : name, value, At(row.UpdatedAt), row.UserId));
             }
             used += entries.Count; anyTruncated |= truncated;
             list.Add(new AnswerListQuestion(q.Text, q.Type, q.Disabled, entries.ToArray(), truncated));
