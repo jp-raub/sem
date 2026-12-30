@@ -362,9 +362,9 @@ window.SemEventView=(()=>{
  function srBlock(v,esc){if(!en||en.editing||v.selfReleaseAllowed!==true||(v.selfState!=='performer'&&v.selfState!=='spectator')||typeof v.phaseId!=='string'||v.phaseId===''||!Array.isArray(v.slots))return '';
   const own=v.selfState==='performer'?v.slots.filter(x=>x&&x.isOwn===true&&typeof x.id==='string'):[],open=v.phaseKind==='Custom',lock=en.busy||overviewSave.busy?' disabled':'';
   if(v.selfState==='performer'&&!own.length)return '';
-  const row=(label,attrs,aria,txt='取り消しを申請')=>`<li><span>${esc(label)}</span> ${open?`<button type="button" class="danger" ${attrs} aria-label="${esc(aria)}"${lock}>${txt}</button>`:''}</li>`;
+  const row=(label,attrs,aria,txt='取り消しを申請')=>`<tr><td>${esc(label)}</td><td>${open?`<button type="button" class="danger" ${attrs} aria-label="${esc(aria)}"${lock}>${txt}</button>`:''}</td></tr>`;
   const items=v.selfState==='spectator'?row('観覧のみの申込み','data-self-release="spectator"','観覧のみの申込みを取り消す','取り消す'):own.map(x=>row(enLabel(v,x.id),`data-self-release="slot" data-self-slot="${esc(x.id)}"`,enLabel(v,x.id)+'の取り消しを申請する')).join('');
-  return `<div id="self-release"><h3>自分の登録</h3><ul>${items}</ul>${open?'':'<p class="tiny muted" id="self-release-note">受付期間外のため、登録の取り消しは申請できません。変更が必要なときは運営へご相談ください。</p>'}</div>`;}
+  return `<div id="self-release"><h3>自分の登録</h3><table class="self-release-table"><thead><tr><th scope="col">登録</th><th scope="col">取り消し</th></tr></thead><tbody>${items}</tbody></table>${open?'':'<p class="tiny muted" id="self-release-note">受付期間外のため、登録の取り消しは申請できません。変更が必要なときは運営へご相談ください。</p>'}</div>`;}
  function srFail(status,code){const nothing='申請は送っていません。';
   if(status===409){
    if(code==='phaseChanged')return '受付中のフェーズが変わりました。閉じると最新の内容を読み込み直します。'+nothing;
@@ -422,16 +422,17 @@ window.SemEventView=(()=>{
    srState.eventId=ok?id:null;srState.list=ok?b.requests:null;if(ok)srRender(options,v);}).catch(()=>{srState.loading=false;});}
  function srRender(options,v){if(!en||srState.eventId!==v.id||!srState.list)return;const app=options.app,list=srState.list;
   const mine=new Map(list.filter(x=>x.mine===true||!('reason' in x)).map(x=>[x.target,x]));
-  for(const li of app.querySelectorAll('#self-release li')){const b=li.querySelector('[data-self-release]');if(!b)continue;const t=b.dataset.selfRelease==='slot'?b.dataset.selfSlot:'spectator',q=mine.get(t);if(!q)continue;
+  for(const li of app.querySelectorAll('#self-release tbody tr')){const b=li.querySelector('[data-self-release]');if(!b)continue;const t=b.dataset.selfRelease==='slot'?b.dataset.selfSlot:'spectator',q=mine.get(t);if(!q)continue;
    const note=document.createElement('span');note.className='tiny muted';note.textContent='取り消しを申請中（承認待ち）';const c=document.createElement('button');c.type='button';c.className='compact';c.textContent='申請を取り下げ';c.setAttribute('aria-label',(b.getAttribute('aria-label')||'')+'（申請を取り下げ）');c.onclick=()=>srAct(options,v,q.id,'cancel',null);b.replaceWith(note,' ',c);}
   const box=app.querySelector('#self-release-requests');if(!box||v.canManage!==true)return;const rows=list.filter(x=>typeof x.reason==='string');
   const h=document.createElement('h4');h.textContent='取り消しの申請';box.replaceChildren(h);
   if(!rows.length){const p=document.createElement('p');p.className='tiny muted';p.textContent='確認待ちの申請はありません。';box.append(p);return;}
-  const ul=document.createElement('ul');for(const x of rows){const li=document.createElement('li'),who=document.createElement('strong'),what=document.createElement('span'),why=document.createElement('p');
-   who.textContent=(x.displayName||'（名前なし）')+' さん';what.textContent=' ：'+(x.target==='spectator'?'観覧のみの申込み':(x.songTitle||'')+' / '+(x.partName||'')+'の登録')+'の取り消しを申請';why.className='tiny';why.style.whiteSpace='pre-wrap';why.textContent='理由：'+x.reason;
+  const tbl=document.createElement('table'),tb=document.createElement('tbody');tbl.className='self-release-requests-table';const th=document.createElement('thead'),hr=document.createElement('tr');for(const t of['申請者','取り消す登録','理由','判断']){const c=document.createElement('th');c.scope='col';c.textContent=t;hr.append(c);}th.append(hr);tbl.append(th);
+  for(const x of rows){const tr=document.createElement('tr'),c1=document.createElement('td'),c2=document.createElement('td'),c3=document.createElement('td'),c4=document.createElement('td');
+   c1.textContent=(x.displayName||'（名前なし）')+' さん';c2.textContent=(x.target==='spectator'?'観覧のみの申込み':(x.songTitle||'')+' / '+(x.partName||'')+'の登録')+'の取り消しを申請';c3.className='tiny';c3.style.whiteSpace='pre-wrap';c3.textContent='理由：'+x.reason;
    const ok=document.createElement('button'),ng=document.createElement('button');ok.type=ng.type='button';ok.className='compact primary';ng.className='compact';ok.textContent='承認して取り消す';ng.textContent='却下';
-   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);li.append(who,what,why,ok,' ',ng);ul.append(li);}
-  box.append(ul);}
+   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
+  tbl.append(tb);box.append(tbl);}
  async function srAct(options,v,id,kind,approve){if(srState.busy)return;srState.busy=true;
   let r;try{r=await overviewSend(v.id,kind==='cancel'?'{}':JSON.stringify({approve}),'my-release-requests/'+encodeURIComponent(id)+'/'+kind,{});}catch{r={status:0};}
   srState.busy=false;srState.eventId=null;
@@ -2329,10 +2330,10 @@ window.SemEventView=(()=>{
   return `<div id="waitlist-own"><h3>キャンセル待ち</h3><p class="tiny" id="waitlist-own-state" role="status">観覧のキャンセル待ちに並んでいます（${w.position}番目）。${w.open?'空きが出ると申込み順に繰り上がり、受信箱へお知らせします。':'受付期限を過ぎたため、これ以上は繰り上がりません。'}</p><button type="button" class="compact danger" data-wl-cancel="1"${en&&en.busy?' disabled':''}>キャンセル待ちを取り下げる</button><p class="error tiny" id="waitlist-own-error" role="alert" hidden></p></div>`;}
  function wlAdminBlock(v,esc){const w=v.waitlist;if(!en||en.editing||v.canManage!==true||!w)return '';
   const dateText=t=>{try{return new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});}catch{return t;}};
-  const rows=Array.isArray(w.waiters)?w.waiters.map((x,i)=>`<li>${i+1}. ${esc(x.displayName)} <span class="tiny muted">${esc(dateText(x.registeredAt))}</span></li>`).join(''):'';
+  const rows=Array.isArray(w.waiters)?w.waiters.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.displayName)}</td><td class="tiny muted">${esc(dateText(x.registeredAt))}</td></tr>`).join(''):'';
   const prompt=w.count>0?`<div class="notice" id="waitlist-prompt" role="status"><p>キャンセル待ちが${w.count}人います。参加者に、参加状況の更新（来られなくなった登録の取り消し）を促す通知を送りますか？</p><button type="button" class="compact" data-wl-notify="1">「参加者への通知」を開く</button></div>`:'';
   return `<div id="waitlist-setting" role="group" aria-labelledby="waitlist-setting-title"><h3 id="waitlist-setting-title">観覧のキャンセル待ち</h3><p class="tiny muted" id="waitlist-state">現在：${w.enabled?'受け入れる':'受け入れない'}（期限：${w.deadline?esc(dateText(w.deadline)):'不明'}${w.custom?'・指定':'・既定は開催の7日前の終日まで'}）。受け入れと期限は「概要を編集」の「観覧のキャンセル待ち」で変更します。上限を減らせるのは、キャンセル待ちがいなく、登録済みの人数を下回らないときだけです。</p>
-  <h4>キャンセル待ちの人（${w.count||0}人）</h4>${rows?`<ol class="plain" id="waitlist-waiters">${rows}</ol>`:'<p class="tiny muted">いません。</p>'}${prompt}</div>`;}
+  <h4>キャンセル待ちの人（${w.count||0}人）</h4>${rows?`<table id="waitlist-waiters"><thead><tr><th scope="col">順位</th><th scope="col">表示名</th><th scope="col">申込み日時</th></tr></thead><tbody>${rows}</tbody></table>`:'<p class="tiny muted">いません。</p>'}${prompt}</div>`;}
  async function wlPost(options,v,path,body){let r;try{r=await overviewSend(v.id,JSON.stringify(body),path,{});}catch{r={status:0};}if(r.status===401){options.unauthorized?.();return null;}return r;}
  function wlBind(root,v,options){
   const cancel=root.querySelector('[data-wl-cancel]');
