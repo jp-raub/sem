@@ -2404,7 +2404,7 @@ window.SemEventView=(()=>{
   if(nx!==c)return;a.loading=false;if(r.status===200&&auOk(r.body))a.opts=r.body;else a.error='送付先の条件を読み込めませんでした。';auRender(c);}
  function auRender(c){const box=c.pane?.querySelector('#manual-notify-audience-box');if(!box)return;const el=rqEl;if(!c.au)c.au=auNew();const a=c.au;box.replaceChildren();
   box.append(el('legend',{},'送付先（初期は、このイベントの参加登録者すべて）'));
-  if(!a.opts&&!a.loading&&!a.error){auLoad(c);return;}
+  if(!a.opts&&!a.loading&&!a.error){const b=el('button',{type:'button',id:'manual-notify-audience-open'},'送付先の条件を指定する');b.onclick=()=>{if(nx===c)auLoad(c);};box.append(el('p',{},'条件を指定しないときは、参加登録者すべてへ送ります。'),b);return;}
   if(a.loading){box.append(el('p',{role:'status'},'送付先の条件を読み込んでいます。'));return;}
   if(a.error){const b=el('button',{type:'button'},'再読み込み');b.onclick=()=>{a.error='';auLoad(c);};box.append(el('p',{role:'alert'},a.error),b);return;}
   const o=a.opts,changed=()=>{if(c.note){c.note='';c.noteKind='';}nxNote();auRender(c);};
