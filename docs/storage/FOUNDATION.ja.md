@@ -338,3 +338,18 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 申請者がアカウントを削除したとき、2つの理由だけをNULLにする（`AccountErasure`）。行は残す。
 - migrationのIDは、先にマージされたものより後ろへ付ける。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。**実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [操作履歴・監査履歴](../ui/HISTORY-CONNECTION.ja.md)。
+
+## 通知の何分前（migration `AddEventNotificationLeadMinutes`。通知の決定QNT8）
+
+有効migrationは**69件**。この変更は `EventPushRules` へ列 `LeadMinutes` を足すだけで、既存の表・行・索引・CHECK・FKは変更しない。`model-provenance.json` の `postBaselineChanges` に記録した。
+
+| 追加 | 内容 |
+| --- | --- |
+| 列 `EventPushRules.LeadMinutes` | `INTEGER NULL`（EFでは `int?`）。開催通知・準備通知を何分前に送るか。NULL＝サービスの既定（開催120分前・準備10分前）。既存行は NULL のまま |
+
+- **範囲はサーバーで守る**：1〜1440分。保存API（`POST /api/ui/events/{id}/notifications/rules/{kind}`）が範囲外・型違いを400で拒否し、スケジューラーも範囲外の値は既定へ戻す（DBのCHECKは足さない。表の作り直しを避けるため）。
+- **保存の流れ**：本文に任意の `leadMinutes` を加えられる（なければ変えない。応答に `leadMinutes` を含めるのは送ってきたときだけ）。何分前だけの変更は版を進めるが、有効化の時刻（`ArmedAt`）・進行の版は変えない。監査は種別 `EventPushRuleLeadChanged` だけ。OFFにしても値は残る。
+- **画面は未接続**：読取（`GET .../notifications`）の `rules[]` には出していない。入力画面は別PRで接続する。
+- 検査：`tests/Sem.Storage.Checks` が直前migration（`AddOperationHistory`）の隔離合成DBを更新し、増えるのが列 `LeadMinutes` だけで、既存の全表の行が一致し、既存行は NULL のままであることを確かめる。サービス・API・スケジューラーの検査は `Sem.EventAdmin.Checks`・`Sem.Notification.Checks`。
+- 生成：`dotnet ef` ツールが使えない環境のため、`Microsoft.EntityFrameworkCore.Design` 10.0.16 の `IMigrationsScaffolder` を一時のコンソールから呼んで生成した（Identity スキーマ Version3 をアプリのサービスとして渡し、snapshotの差分が列の追加1か所だけであることを確認）。
+- **実DB・PostgreSQLへの適用は未実施**（合成の一時SQLiteだけ）。

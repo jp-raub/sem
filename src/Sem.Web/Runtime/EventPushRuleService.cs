@@ -10,7 +10,7 @@ namespace Sem.Web.Runtime;
 public enum EventPushRuleStatus { Ok, Unauthorized, NotFound, Conflict, Failed }
 
 /// <summary>管理ルールの保存結果。<c>Version</c> は行が無い（OFFが既定値のまま）なら 0。</summary>
-public sealed record EventPushRuleResult(EventPushRuleStatus Status, bool Enabled = false, long Version = 0);
+public sealed record EventPushRuleResult(EventPushRuleStatus Status, bool Enabled = false, long Version = 0, int? LeadMinutes = null);
 
 /// <summary>
 /// 管理ルール（開催通知・準備通知）の保存（WP25 PR⑥。サーバーのみ・UIは未接続）。<c>EventPushRules</c> を書く経路はこのサービスだけ。
@@ -24,9 +24,11 @@ public sealed record EventPushRuleResult(EventPushRuleStatus Status, bool Enable
 /// </summary>
 public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider clock)
 {
-    public const string EnabledAction = "EventPushRuleEnabled", DisabledAction = "EventPushRuleDisabled";
+    public const string EnabledAction = "EventPushRuleEnabled", DisabledAction = "EventPushRuleDisabled", LeadChangedAction = "EventPushRuleLeadChanged";
     public const string OpeningRoute = "opening", PreparationRoute = "preparation";
     const string KeyPrefix = "evr:";
+    /// <summary>「何分前」の許す範囲（分）。</summary>
+    public const int MinLeadMinutes = 1, MaxLeadMinutes = 1440;
 
     sealed class Abort(EventPushRuleResult result) : Exception { public EventPushRuleResult Result { get; } = result; }
 
@@ -62,7 +64,8 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
-    public async Task<EventPushRuleResult> SaveAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, CancellationToken ct)
+    /// <param name="leadMinutes">何分前に送るか（1〜1440）。null＝変えない（行を新しく作るときは NULL＝サービスの既定）。OFFのまま行なしの場合は保存しない。</param>
+    public async Task<EventPushRuleResult> SaveAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, CancellationToken ct, int? leadMinutes = null)
     {
         await db.Database.OpenConnectionAsync(ct);
         try
@@ -72,7 +75,7 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
             await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
             try
             {
-                var result = await CoreAsync(s, eventId, kind, enabled, expectedVersion, ct);
+                var result = await CoreAsync(s, eventId, kind, enabled, expectedVersion, leadMinutes, ct);
                 await transaction.CommitAsync(ct);
                 return result;
             }
@@ -87,44 +90,58 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
-    async Task<EventPushRuleResult> CoreAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, CancellationToken ct)
+    async Task<EventPushRuleResult> CoreAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, int? leadMinutes, CancellationToken ct)
     {
         var auth = await AuthorizeCoreAsync(s, eventId, ct);
         if (auth != EventPushRuleStatus.Ok) throw new Abort(new(auth));
+        if (leadMinutes is { } lm && (lm < EventPushRuleService.MinLeadMinutes || lm > EventPushRuleService.MaxLeadMinutes)) throw new Abort(new(EventPushRuleStatus.Failed));
         var unix = clock.GetUtcNow().ToUnixTimeSeconds();
-        var action = enabled ? EnabledAction : DisabledAction;
-        var row = await db.Set<EventPushRule>().AsNoTracking().Where(r => r.EventId == eventId && r.Kind == kind).Select(r => new { r.Enabled, r.Version }).SingleOrDefaultAsync(ct);
+        var action = enabled ? EnabledAction : DisabledAction; // 何分前だけの変更は更新の分岐で LeadChangedAction に替える
+        var row = await db.Set<EventPushRule>().AsNoTracking().Where(r => r.EventId == eventId && r.Kind == kind).Select(r => new { r.Enabled, r.Version, r.LeadMinutes }).SingleOrDefaultAsync(ct);
         if (row is null)
         {
             if (expectedVersion != 0) throw new Abort(new(EventPushRuleStatus.Conflict));
             if (!enabled) return new(EventPushRuleStatus.Ok, false, 0); // OFFが既定値。行は作らない。
             var progress = await ProgressVersionAsync(eventId, ct);
-            db.Set<EventPushRule>().Add(new EventPushRule { EventId = eventId, Kind = kind, Enabled = true, Version = 1, ChangedAt = unix, ArmedAt = unix, ArmedProgressVersion = progress });
+            db.Set<EventPushRule>().Add(new EventPushRule { EventId = eventId, Kind = kind, Enabled = true, Version = 1, ChangedAt = unix, ArmedAt = unix, ArmedProgressVersion = progress, LeadMinutes = leadMinutes });
             db.Audits.Add(new Audit { Id = AuditKey(s.UserId, eventId, kind, 1, true), ActorId = s.UserId, Action = action, EntityId = eventId, At = unix });
             if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventPushRuleStatus.Failed));
             db.ChangeTracker.Clear();
-            return new(EventPushRuleStatus.Ok, true, 1);
+            return new(EventPushRuleStatus.Ok, true, 1, leadMinutes);
         }
         if (expectedVersion != row.Version)
         {
             // 直前の同一操作の再送だけは成功として返す（二重に更新しない）。それ以外の版の食い違いは競合。
             var key = AuditKey(s.UserId, eventId, kind, row.Version, row.Enabled);
-            if (row.Version == expectedVersion + 1 && row.Enabled == enabled && await db.Audits.AsNoTracking().AnyAsync(a => a.Id == key, ct))
-                return new(EventPushRuleStatus.Ok, row.Enabled, row.Version);
+            if (row.Version == expectedVersion + 1 && row.Enabled == enabled && (leadMinutes is null || leadMinutes == row.LeadMinutes) && await db.Audits.AsNoTracking().AnyAsync(a => a.Id == key, ct))
+                return new(EventPushRuleStatus.Ok, row.Enabled, row.Version, row.LeadMinutes);
             throw new Abort(new(EventPushRuleStatus.Conflict));
         }
-        if (row.Enabled == enabled) return new(EventPushRuleStatus.Ok, enabled, row.Version);
+        var newLead = leadMinutes ?? row.LeadMinutes;
+        var leadChanged = newLead != row.LeadMinutes;
+        if (row.Enabled == enabled && !leadChanged) return new(EventPushRuleStatus.Ok, enabled, row.Version, row.LeadMinutes);
         var old = row.Version;
-        var armed = enabled ? await ProgressVersionAsync(eventId, ct) : (long?)null;
-        var updated = await db.Set<EventPushRule>().Where(r => r.EventId == eventId && r.Kind == kind && r.Version == old)
-            .ExecuteUpdateAsync(u => u.SetProperty(r => r.Enabled, enabled).SetProperty(r => r.Version, old + 1).SetProperty(r => r.ChangedAt, unix)
-                .SetProperty(r => r.ArmedAt, enabled ? unix : (long?)null).SetProperty(r => r.ArmedProgressVersion, armed), ct);
+        int updated;
+        if (row.Enabled == enabled)
+        {
+            // 何分前だけの変更。有効化の時刻・進行の版は変えない（遡及して送らない前提を保つ）。
+            updated = await db.Set<EventPushRule>().Where(r => r.EventId == eventId && r.Kind == kind && r.Version == old)
+                .ExecuteUpdateAsync(u => u.SetProperty(r => r.Version, old + 1).SetProperty(r => r.ChangedAt, unix).SetProperty(r => r.LeadMinutes, newLead), ct);
+            action = LeadChangedAction;
+        }
+        else
+        {
+            var armed = enabled ? await ProgressVersionAsync(eventId, ct) : (long?)null;
+            updated = await db.Set<EventPushRule>().Where(r => r.EventId == eventId && r.Kind == kind && r.Version == old)
+                .ExecuteUpdateAsync(u => u.SetProperty(r => r.Enabled, enabled).SetProperty(r => r.Version, old + 1).SetProperty(r => r.ChangedAt, unix)
+                    .SetProperty(r => r.ArmedAt, enabled ? unix : (long?)null).SetProperty(r => r.ArmedProgressVersion, armed).SetProperty(r => r.LeadMinutes, newLead), ct);
+        }
         if (updated == 0) throw new Abort(new(EventPushRuleStatus.Conflict));
         if (updated != 1) throw new Abort(new(EventPushRuleStatus.Failed));
         db.Audits.Add(new Audit { Id = AuditKey(s.UserId, eventId, kind, old + 1, enabled), ActorId = s.UserId, Action = action, EntityId = eventId, At = unix });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventPushRuleStatus.Failed));
         db.ChangeTracker.Clear();
-        return new(EventPushRuleStatus.Ok, enabled, old + 1);
+        return new(EventPushRuleStatus.Ok, enabled, old + 1, newLead);
     }
 
     // 進行の行が無いイベントは0（DBのCHECK：ONのとき ArmedProgressVersion は0以上）。

@@ -24,11 +24,11 @@ for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v['unchangedFiles']) == 141
+assert len(v['unchangedFiles']) == 143
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 68
+assert ids == v['migrationIds'] and len(ids) == 69
 # 並びの位置ではなく名前で引く（複数のPRが同時にmigrationを足しても、検査の添字がずれて衝突しない）。
 def mid(name):
     found = [i for i in ids if i.endswith('_' + name)]
@@ -464,4 +464,4 @@ up = mig.split('protected override void Down')[0]
 for needle in ['name: "CustomCss"', 'name: "CustomCssEnabled"', 'table: "UserThemePreferences"', 'table: "SiteThemePreferences"', 'CK_UserThemePreferences_CustomCss', 'CK_SiteThemePreferences_CustomCss', '16384']:
     assert needle in up, needle
 assert up.count('AddColumn') == 4 and 'CreateTable' not in up and 'DropTable' not in up and 'UpdateData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
-print('保存基盤: 101モデル・68有効migration・保存ファイル141件を保持。migration分類台帳68件（既存68件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+print('保存基盤: 101モデル・69有効migration・保存ファイル143件を保持。migration分類台帳69件（既存69件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')

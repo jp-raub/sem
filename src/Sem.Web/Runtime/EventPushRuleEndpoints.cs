@@ -37,15 +37,22 @@ public static class EventPushRuleEndpoints
         return c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("push-rule:" + s.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.PushRuleSaveUserPermitLimit, o.Window);
     }
 
-    // {enabled: bool, expectedVersion: 0以上の整数} だけ。他の項目・重複・型違い（文字列・小数・負数）は拒否する。
-    static bool TryParse(JsonElement root, out bool enabled, out long expected)
+    // {enabled: bool, expectedVersion: 0以上の整数} と、任意の leadMinutes（1〜1440の整数）だけ。他の項目・重複・型違い（文字列・小数・負数・範囲外）は拒否する。
+    static bool TryParse(JsonElement root, out bool enabled, out long expected, out int? lead)
     {
-        enabled = false; expected = 0;
+        enabled = false; expected = 0; lead = null;
         if (root.ValueKind != JsonValueKind.Object) return false;
         var properties = root.EnumerateObject().ToArray();
-        if (properties.Length != 2 || properties.Count(p => p.Name == "enabled") != 1 || properties.Count(p => p.Name == "expectedVersion") != 1) return false;
+        var hasLead = properties.Count(p => p.Name == "leadMinutes") == 1;
+        if (properties.Length != (hasLead ? 3 : 2) || properties.Count(p => p.Name == "enabled") != 1 || properties.Count(p => p.Name == "expectedVersion") != 1) return false;
         var e = properties.Single(p => p.Name == "enabled").Value; var v = properties.Single(p => p.Name == "expectedVersion").Value;
         if (e.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out expected) || expected < 0) return false;
+        if (hasLead)
+        {
+            var l = properties.Single(p => p.Name == "leadMinutes").Value;
+            if (l.ValueKind != JsonValueKind.Number || !l.TryGetInt32(out var minutes) || minutes < EventPushRuleService.MinLeadMinutes || minutes > EventPushRuleService.MaxLeadMinutes) return false;
+            lead = minutes;
+        }
         enabled = e.GetBoolean();
         return true;
     }
@@ -73,10 +80,12 @@ public static class EventPushRuleEndpoints
             // 入力の検査より先に権限と対象を確認する（権限なし・不明は同じ404）。保存では同じトランザクション内で再確認する。
             var auth = await service.AuthorizeAsync(session, id, c.RequestAborted);
             if (await Reject(c, auth)) return;
-            if (!TryParse(document.RootElement, out var enabled, out var expected)) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
-            var r = await service.SaveAsync(session, id, kind, enabled, expected, c.RequestAborted);
+            if (!TryParse(document.RootElement, out var enabled, out var expected, out var lead)) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
+            var r = await service.SaveAsync(session, id, kind, enabled, expected, c.RequestAborted, lead);
             if (await Reject(c, r.Status)) return;
-            await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version }, c.RequestAborted);
+            // 「何分前」を送ってきたときだけ leadMinutes を返す（従来の {enabled, version} の応答は変えない）。
+            if (lead is null) await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version }, c.RequestAborted);
+            else await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version, leadMinutes = r.LeadMinutes }, c.RequestAborted);
         }
     }
 

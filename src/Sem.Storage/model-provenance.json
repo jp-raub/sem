@@ -109,7 +109,7 @@
         "EventPushRule"
       ],
       "output": "Models/Core/EventPushRules.cs",
-      "outputSha256": "b6068f7fd7671c142bc215c098698aa029bb654143a9dbbb02416085606ccaa1"
+      "outputSha256": "966996f5542910ec9490a68cabff45d177e3f414fdc62c2b994ed46426c0d844"
     },
     {
       "source": "Core/EventQuestions.cs",
@@ -860,7 +860,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "f48d5ff4de56461cbad93b1746ccb1c298858b1fd08c8ae751af3499702908d4"
+      "sha256": "fbadf2e52369723278ec719db281e69b909bd20ba8e9b716fbc86b77188e1058"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1056,6 +1056,16 @@
       "path": "Data/Migrations/20261229150952_AddOperationHistory.Designer.cs",
       "source": "Data/Migrations/20261229150952_AddOperationHistory.Designer.cs",
       "sha256": "2cd1a971ea77a3733823f13c4b78513917671c39dfdc8f7d99303799ee564cd0"
+    },
+    {
+      "path": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.cs",
+      "source": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.cs",
+      "sha256": "808ae99dcd0808a05fe001a967cd687c878ae7b8afe9a9ae7206acadc3249bc6"
+    },
+    {
+      "path": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.Designer.cs",
+      "source": "Data/Migrations/20261230044853_AddEventNotificationLeadMinutes.Designer.cs",
+      "sha256": "9ec6bbf606c93c334aabc204e19e18888e863f93ca426bd63d0d6e8a2fb00882"
     }
   ],
   "migrationIds": [
@@ -1126,7 +1136,8 @@
     "20261229003000_AddSelfReleaseRequests",
     "20261229012609_AddEventWaitlist",
     "20261229030655_AddCustomCss",
-    "20261229150952_AddOperationHistory"
+    "20261229150952_AddOperationHistory",
+    "20261230044853_AddEventNotificationLeadMinutes"
   ],
   "postBaselineChanges": [
     {
@@ -1453,6 +1464,17 @@
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230044853_AddEventNotificationLeadMinutes",
+      "reason": "通知を送る時刻（何分前）をイベントごとに設定できるようにするため（通知の決定QNT8）。既存の表へ NULL可の列を足すだけで、既存の表・行・索引・FKは変更しない（既存行は NULL＝サービスの既定の開催120分前・準備10分前）。範囲（1〜1440分）はサーバーの保存時の検査で守る。",
+      "added": [
+        "列 EventPushRules.LeadMinutes（INTEGER NULL）。NULL＝サービスの既定"
+      ],
+      "changedModelFiles": [
+        "Models/Core/EventPushRules.cs"
       ],
       "appliedMigrationsUnchanged": true
     }

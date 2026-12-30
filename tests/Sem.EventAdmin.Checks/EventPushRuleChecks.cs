@@ -37,6 +37,7 @@ static class EventPushRuleChecks
     public static async Task RunAsync()
     {
         await RunMainAsync();
+        await RunLeadAsync();
         await RunRollbackAsync();
         await RunLimitsAsync();
     }
@@ -203,6 +204,41 @@ static class EventPushRuleChecks
         Check(auditView.Code == 200 && auditView.Body.Contains("管理ルールの通知を有効化") && auditView.Body.Contains("管理ルールの通知を無効化") && !auditView.Body.Contains("その他の操作") && !auditView.Body.Contains("@"), "イベント監査ログに日本語の種別名が出る（その他の操作にならない）");
         Check(!h.Logs.Text.Contains("expectedVersion") && !h.Logs.Text.Contains("synthetic-failure"), "ログへ要求本文・例外本文を出さない（EFの内部ログのクエリ式は対象外）");
         Check(!(on1.Body + off1.Body + stale.Body + g.Body).Contains(E1), "応答へイベントID・入力を返さない");
+    }
+
+    static Dictionary<string, object?> LeadBody(bool enabled, long version, object? lead) => new() { ["enabled"] = enabled, ["expectedVersion"] = version, ["leadMinutes"] = lead };
+
+    // 通知の何分前（QNT8）：leadMinutes は任意。範囲外・型違いは400、行なしOFFでは保存せず、ONの行でだけ版つきで変える。有効化の時刻は変えない。
+    static async Task RunLeadAsync()
+    {
+        await using var h = await Harness.StartAsync(o => { o.PushRuleSaveUserPermitLimit = 100000; });
+        var manager = await h.SeedUser("prl-manager"); await SeedEvent(h, E1, manager); var (c, _) = await h.Login(manager);
+        var Opening = "OpeningReminder";
+        var snapshot = await RoleChecks.All(h);
+        foreach (var bad in new object?[] { 0, 1441, -5, 1.5, "30", null, true })
+            Check((await c.Post(Url(E1, "opening"), LeadBody(true, 0, bad))).Code == 400, "leadMinutes が範囲外・型違い（" + (bad?.ToString() ?? "null") + "）は400");
+        Check((await c.Post(Url(E1, "opening"), new Dictionary<string, object?> { ["enabled"] = true, ["expectedVersion"] = 0, ["leadMinutes"] = 30, ["extra"] = 1 })).Code == 400 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "余分な項目は400で何も書かない");
+        var offLead = await c.Post(Url(E1, "opening"), LeadBody(false, 0, 30));
+        Check(offLead.Code == 200 && await Rule(h, E1, Opening) is null && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "行なし＋OFFは何分前を送っても行を作らない");
+        h.Clock.Advance(TimeSpan.FromSeconds(5)); var t1 = h.Clock.Now.ToUnixTimeSeconds();
+        var on = await c.Post(Url(E1, "opening"), LeadBody(true, 0, 45));
+        var r1 = await Rule(h, E1, Opening);
+        Check(on.Code == 200 && on.Json().GetProperty("leadMinutes").GetInt32() == 45 && on.Json().GetProperty("version").GetInt64() == 1 && r1 is { LeadMinutes: 45, Version: 1, ArmedAt: var a1 } && a1 == t1, "ONと同時に何分前（45）を保存し、応答にも返す。実際：" + on.Body);
+        h.Clock.Advance(TimeSpan.FromSeconds(30));
+        snapshot = await RoleChecks.All(h);
+        var same = await c.Post(Url(E1, "opening"), LeadBody(true, 1, 45));
+        Check(same.Code == 200 && same.Json().GetProperty("version").GetInt64() == 1 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "同じ何分前の再送は何も書かない");
+        var change = await c.Post(Url(E1, "opening"), LeadBody(true, 1, 90));
+        var r2 = await Rule(h, E1, Opening);
+        Check(change.Code == 200 && change.Json().GetProperty("version").GetInt64() == 2 && r2 is { LeadMinutes: 90, Version: 2, Enabled: true, ArmedAt: var a2, ArmedProgressVersion: 0 } && a2 == t1, "何分前だけの変更は版を進めるが、有効化の時刻（ArmedAt）・進行の版は変えない");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,EventPushRules" && (await Evr(h)).Count(a => a.Action == EventPushRuleService.LeadChangedAction) == 1, "変わる表は EventPushRules と Audits だけ。監査は「何分前の変更」1件");
+        var stale = await c.Post(Url(E1, "opening"), LeadBody(true, 1, 10));
+        Check(stale.Code == 409 && (await Rule(h, E1, Opening))!.LeadMinutes == 90, "古い期待版の変更は409で何も変えない");
+        var legacy = await c.Post(Url(E1, "opening"), Body(true, 2));
+        Check(legacy.Code == 200 && legacy.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["enabled", "version"]) && (await Rule(h, E1, Opening))!.LeadMinutes == 90, "何分前を送らない従来の要求は、応答の形も保存済みの何分前も変えない");
+        var off = await c.Post(Url(E1, "opening"), Body(false, 2));
+        var r3 = await Rule(h, E1, Opening);
+        Check(off.Code == 200 && r3 is { Enabled: false, ArmedAt: null, LeadMinutes: 90, Version: 3 }, "OFFにしても何分前は残る（ONへ戻したとき同じ値で再開）");
     }
 
     // Tx失敗：監査・ルールのINSERT／UPDATEが失敗すると、500で全テーブル不変（巻き戻し）。同じ入力で送り直せる。
