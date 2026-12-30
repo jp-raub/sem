@@ -59,7 +59,7 @@ public static class NotificationReader {
 public static class NotificationEndpoints {
  public static void MapSemNotifications(this WebApplication app){
   app.MapGet("/api/ui/notifications",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t)=>Read(c,db,i,t,null)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
-  app.MapGet("/api/ui/events/{id}/notifications",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t,string id)=>Read(c,db,i,t,id)).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
+  app.MapGet("/api/ui/events/{id}/notifications",(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider t,string id)=>Read(c,db,i,t,id)).RequireRateLimiting(EventCreationEndpoints.NotificationReadPolicy);
  }
  static async Task<IResult> Read(HttpContext c,ApplicationDbContext db,IOptions<IdentityOptions> i,TimeProvider clock,string? id){
   if(c.Request.QueryString.HasValue||c.Request.ContentLength is >0||c.Request.Headers.ContainsKey("Transfer-Encoding")||id is{Length:<1 or >128})return Results.BadRequest();

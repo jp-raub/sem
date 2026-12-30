@@ -177,6 +177,20 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // 保存のためのGETを増やさず、非GETはルール保存POSTだけ。
  check(ruleGets.length===0&&ruleWrites.length>0&&ruleWrites.every(w=>/^POST \/api\/ui\/events\/managed\/notifications\/rules\/(opening|preparation) \{"enabled":(true|false),"expectedVersion":\d+(,"leadMinutes":(\d+|null))?\}$/.test(w)),'非GETは管理ルールの保存POSTだけで、ルールのGETは作らない');
  page.off('request',ruleWatch);
+ // イベント管理タブの「通知のルール」（独立した section.panel）：管理者にだけ出て、通知管理と同じ保存を使う。
+ console.log('イベント管理: 通知のルール');
+ await page.goto(base+'/#/events/managed');await page.waitForSelector('[data-event-tab="manage"]');await page.locator('[data-event-tab="manage"]').click();
+ await page.waitForSelector('.manage-panel > section#event-notification-rules:not([hidden]) input[data-rule-kind]');
+ const evSec=page.locator('.manage-panel > section#event-notification-rules');
+ check(await evSec.evaluate(s=>s.classList.contains('panel')&&s.querySelector('h2').textContent==='通知のルール')&&await evSec.locator('input[data-rule-kind]').count()===2&&await evSec.locator('input[data-rule-lead-kind]').count()===2&&await evSec.locator('#event-notification-rules, #edit-event').count()===0,'イベント管理タブに、独立した枠「通知のルール」（開催通知・曲準備通知のオン・オフと何分前）が出る');
+ const evOpen=evSec.locator('input[data-rule-kind="OpeningReminder"]'),evLead=evSec.locator('input[data-rule-lead-kind="OpeningReminder"]');
+ const evBefore=await serverRule('OpeningReminder');
+ check(await evOpen.isChecked()===evBefore.enabled&&await evLead.isDisabled()===!evBefore.enabled,'枠の表示が保存済みのルールと一致し、OFFのときは何分前を変えられない');
+ if(!evBefore.enabled){await evOpen.click();await page.waitForFunction(()=>!document.querySelector('#event-notification-rules input[data-rule-kind="OpeningReminder"]').disabled);}
+ await evLead.fill('45');await evSec.locator('button[data-rule-lead-save="OpeningReminder"]').click();
+ await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('何分前を保存しました'));
+ check((await serverRule('OpeningReminder')).leadMinutes===45&&await evSec.locator('input[data-rule-lead-kind="OpeningReminder"]').inputValue()==='45','枠から保存した何分前（45）が、サーバーに保存される');
+ await page.goto(base+'/#/notifications/manage');await page.waitForSelector('#notification-event');
  // 認証失効（401）：ログインへ戻り、管理設定を残さない。
  await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');
  await page.route(RURL,route=>route.fulfill({status:401,body:''}));await page.locator('input[data-rule-kind="SongPreparation"]').click();await page.waitForSelector('#login-form');check(await page.locator('#notification-event,input[data-rule-kind]').count()===0,'ルール保存の401でログインへ戻り、管理設定を残さない');await page.unroute(RURL);
