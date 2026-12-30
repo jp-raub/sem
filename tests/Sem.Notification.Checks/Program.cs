@@ -18,5 +18,6 @@ await Step("b","MailTemplateStoreChecks.RunAsync",()=>MailTemplateStoreChecks.Ru
 await Step("b","ManualMailChecks.RunAsync",()=>ManualMailChecks.RunAsync()); // T58 PR-3：任意通知のメール（受付・送信直前の再確認・強制・再試行・二重送信なし・秘密・他の通知への非影響・保持削除）
 await Step("b","AdminNoticeChecks.RunAsync",()=>AdminNoticeChecks.RunAsync()); // 管理者向け通知のメール・Push配信（招待依頼が発生元。偽の送信器）
 await Step("b","RetentionChecks.RunAsync",()=>RetentionChecks.RunAsync()); // 送信記録の保持日数による削除（NotificationWorker.Retention.cs）
+await Step("b","KindRulesChecks.RunAsync",()=>KindRulesChecks.RunAsync()); // 通知の種類ごとの設定の規則（QNT2・3・6・11・12・13・15）
 Env.CleanupTemplate();
 Console.WriteLine($"Push送信・任意通知・開催通知・準備通知・本人の開始通知のPush配信・登録解除メール・開催準備開始のメール・管理者向け日次ダイジェストの送信・任意通知のメール・保持日数による削除 {Checks.Count}検査: 成功（合成データ・一時SQLite・偽の送信器・loopbackの偽サーバーのみ。実Push・実メール送信なし）");
