@@ -47,6 +47,10 @@ static class BusinessMailChecks
         var opRow = await h.Db(d => d.RegistrationOperations.AsNoTracking().SingleAsync());
         Check(mails.Count == 1 && mails[0].Id == opRow.Id && mails[0].Kind == "Register" && mails[0].UserId == pa.Id && mails[0].EventId == E, "登録は操作記録と同じIdの1通（複数枠でも1通）・本人宛");
         var m0 = mails[0];
+        // 受信箱（操作ごとに1通）。本人宛の「参加が確定しました」。端末がなければPushの配信行は作らない。
+        var inbox = await h.Db(d => d.Messages.AsNoTracking().Where(x => x.Id.StartsWith("ntf:")).ToListAsync());
+        Check(inbox.Count == 1 && inbox[0].UserId == pa.Id && inbox[0].Title.Contains("の参加が確定しました") && inbox[0].Body.Contains("合成の曲1：ボーカル、ギター"), "登録は操作ごとに受信箱へ1通（曲名・パートつき）");
+        Check(await h.Db(d => d.NoticeDeliveries.CountAsync()) == 0, "端末のない人にはPushの配信行を作らない");
         Check(m0.Status == "Pending" && m0.Attempts == 0 && m0.Claim is null && m0.LeaseUntil is null && m0.SentAt is null && m0.Error is null && m0.Due == h.Clock.Now.ToUnixTimeSeconds() + BusinessMailOutbox.AggregateWaitSeconds && m0.CreatedAt == opRow.At, "積んだ直後は Pending・試行0・claimなし・期日＝確定時刻の5分後（集約の待ち。QNT32）");
         var p0 = Open(h, m0);
         Check(p0 is { V: 1 } && p0.To == Email(pa) && p0.Title == "合成の登録 " + Sentinel + "-title" && p0.At == "2026-12-01T10:00:00.000Z" && p0.Reason == "", "payload は復号でき、宛先・イベント名（改行は空白）・開催日時を持つ");

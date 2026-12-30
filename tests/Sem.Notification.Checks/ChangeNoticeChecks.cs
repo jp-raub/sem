@@ -16,6 +16,7 @@ static class ChangeNoticeChecks
         await RevertedAsync();
         await ConsecutiveAsync();
         await PushAsync();
+        await RegistrationPushAsync();
     }
 
     static async Task Change(Env e, string date, string location, string? opens = null) =>
@@ -156,5 +157,24 @@ static class ChangeNoticeChecks
         before = e.Sender.Count; await worker.RunOnceAsync(CancellationToken.None);
         var nd = await e.Db(d => d.NoticeDeliveries.AsNoTracking().SingleAsync(x => x.MessageId == "ntf:ex3"));
         Check(e.Sender.Count == before && nd.Status == "Cancelled" && nd.Error == "NoDevice", "操作した端末しかなければ送らない（NoDevice）");
+    }
+
+    // 参加の確定・解除（RegistrationNotices）：受信箱に操作ごと1通、Push は本人の設定がオンで端末のある人へ。本人の操作ではその端末（セッション）を除く（QNT33）。
+    static async Task RegistrationPushAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var u = await e.SeedUser("rg1"); await e.AddDevice(u, "rg-a"); await e.AddDevice(u, "rg-b");
+        await e.Db(async d =>
+        {
+            await RegistrationNotices.AddAsync(d, Env.EventId, "合成イベント", false, "op-1", u.Id, [], e.Clock.Unix, "s-rg-a", CancellationToken.None);
+            await RegistrationNotices.AddAsync(d, Env.EventId, "合成イベント", true, "op-2", u.Id, [], e.Clock.Unix, null, CancellationToken.None);
+        });
+        var msgs = await e.Db(d => d.Messages.AsNoTracking().Where(m => m.UserId == u.Id).OrderBy(m => m.Title).ToListAsync());
+        Check(msgs.Count == 2 && msgs.Any(m => m.Title.Contains("の参加が確定しました")) && msgs.Any(m => m.Title.Contains("の参加が解除されました")), "操作ごとに受信箱へ1通（確定と解除は別の通知）");
+        var rows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().OrderBy(x => x.MessageId).ToListAsync());
+        Check(rows.Count == 2 && rows.All(r => r.Kind == "registration" && r.Channel == "Push") && rows.Count(r => r.ExcludeSessionHash == "s-rg-a") == 1, "Pushの配信行は2件。本人の操作のほうだけ操作した端末を除く");
+        await e.NewWorker().RunOnceAsync(CancellationToken.None);
+        var sent = e.Sender.Calls.Select(c => c.Endpoint).ToList();
+        Check(sent.Count == 3 && sent.Count(x => x.EndsWith("synthetic-rg-a")) == 1 && sent.Count(x => x.EndsWith("synthetic-rg-b")) == 2, "確定は操作した端末（a）を除いて b だけ、解除は a・b の両方へ送る");
     }
 }
