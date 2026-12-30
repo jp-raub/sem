@@ -1079,6 +1079,56 @@ await Run(async db=>{
  Check((await db.Database.GetAppliedMigrationsAsync()).Count()==70&&(await db.Database.GetPendingMigrationsAsync()).Count()==0&&await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers")==usersBefore,"（5件続けて）5件を続けて適用でき、認証表の行は変わらない");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（5件続けて）FK・整合性に問題なし");
 });
+// 通知の何分前（migration AddEventNotificationLeadMinutes）：直前migration（AddCheckinItems）の隔離合成DBを更新し、
+// EventPushRules へ列 LeadMinutes（NULL可）が増えるだけで、既存の全表の行（既存のルール行を含む）が変わらず、既存行は NULL（＝サービスの既定）のままであること。
+await Run(async db=>{
+ const string previous="20261229151030_AddCheckinItems";
+ db.GetService<IMigrator>().Migrate(previous);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==69,"（何分前）更新前は直前migrationまで");
+ await SeedIdentity(db);
+ var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ var dataBefore=await TableData(db,tablesBefore);
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==70,"（何分前）直前から最新へ更新");
+ var dataAfter=await TableData(db,tablesBefore);
+ Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（何分前）既存の全表（認証表を含む）の行が一致");
+ var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ Check(tablesAfter.SequenceEqual(tablesBefore),"（何分前）増える表はない");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_table_info('EventPushRules') WHERE name='LeadMinutes' AND \"notnull\"=0 AND type='INTEGER'")==1,"（何分前）EventPushRules に NULL可の整数列 LeadMinutes が増える");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM EventPushRules WHERE LeadMinutes IS NOT NULL")==0,"（何分前）既存のルール行は NULL（サービスの既定）のまま");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（何分前）FK・整合性に問題なし");
+});
+// 観覧のキャンセル待ち（migration AddEventWaitlist）：直前migration（AddDesignStyle）の隔離合成DBを更新し、
+// 新しい表 EventSpectatorWaits と SessionEvents の2列だけが増え、既存の全表の行・認証表が変わらないこと。行は作らない。
+await Run(async db=>{
+ const string previous="20261228235629_AddDesignStyle";
+ db.GetService<IMigrator>().Migrate(previous);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（キャンセル待ち）更新前は直前migrationまで");
+ await SeedIdentity(db);
+ var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ var dataBefore=await TableData(db,tablesBefore);
+ db.GetService<IMigrator>().Migrate("20261229012609_AddEventWaitlist");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261229012609_AddEventWaitlist"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==66,"（キャンセル待ち）履歴の末尾が AddDesignStyle のDBから、AddSelfReleaseRequests と AddEventWaitlist の2件を続けて最新（66件）へ進める");
+ var dataAfter=await TableData(db,tablesBefore);
+ Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]||t=="SessionEvents"),"（キャンセル待ち）既存の全表（認証表を含む）の行が一致");
+ var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
+ Check(tablesAfter.Except(tablesBefore).OrderBy(t=>t,StringComparer.Ordinal).SequenceEqual(["EventSpectatorWaits","SelfReleaseRequests"])&&tablesBefore.Except(tablesAfter).Count()==0,"（キャンセル待ち）増える表は EventSpectatorWaits・SelfReleaseRequests だけ");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM EventSpectatorWaits")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_table_info('SessionEvents') WHERE name IN ('WaitlistEnabled','WaitlistDeadline')")==2,"（キャンセル待ち）既存DBへ行を作らず、SessionEvents に2列が増える");
+ Check(await Rejects(db,"INSERT INTO EventSpectatorWaits (EventId,UserId,Sequence,RegisteredAt,RegisteredBy) VALUES ('missing-event','synthetic-user',1,'x','synthetic-user')"),"（キャンセル待ち）存在しないイベントはFKで拒否");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（キャンセル待ち）FK・整合性に問題なし");
+});
+// 公開版（履歴の末尾が AddDesignStyle）から、AddSelfReleaseRequests → AddEventWaitlist → AddCustomCss → AddCheckinItems の4件を続けて適用できること（1回の適用で済ませる運用の前提）。
+await Run(async db=>{
+ db.GetService<IMigrator>().Migrate("20261228235629_AddDesignStyle");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261228235629_AddDesignStyle"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==64,"（4件続けて）更新前は履歴の末尾が AddDesignStyle");
+ await SeedIdentity(db);
+ var pending=(await db.Database.GetPendingMigrationsAsync()).ToArray();
+ Check(pending.Select(m=>m.Split('_',2)[1]).SequenceEqual(["AddSelfReleaseRequests","AddEventWaitlist","AddCustomCss","AddOperationHistory","AddCheckinItems","AddEventNotificationLeadMinutes"]),"（6件続けて）保留はこの順の6件だけ（後ろの3件は以後に追加した操作履歴・チェックイン項目・通知の何分前）");
+ var usersBefore=await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers");
+ await SqliteStorageInitializer.InitializeAsync(db);
+ Check((await db.Database.GetAppliedMigrationsAsync()).Count()==70&&(await db.Database.GetPendingMigrationsAsync()).Count()==0&&await Scalar(db,"SELECT COUNT(*) FROM AspNetUsers")==usersBefore,"（5件続けて）5件を続けて適用でき、認証表の行は変わらない");
+ Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（5件続けて）FK・整合性に問題なし");
+});
 // チェックイン項目（migration AddCheckinItems）：直前migration（AddCustomCss）の隔離合成DBを更新し、新表3つだけが増え、既存の全表の行・認証表が変わらないこと。行は作らない。
 await Run(async db=>{
  db.GetService<IMigrator>().Migrate("20261229150952_AddOperationHistory");
@@ -1086,8 +1136,8 @@ await Run(async db=>{
  await SeedIdentity(db);
  var tablesBefore=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
  var dataBefore=await TableData(db,tablesBefore);
- await SqliteStorageInitializer.InitializeAsync(db);
- Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261229151030_AddCheckinItems"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==70,"（チェックイン項目）履歴の末尾が AddCheckinItems");
+ db.GetService<IMigrator>().Migrate("20261229151030_AddCheckinItems");
+ Check((await db.Database.GetAppliedMigrationsAsync()).Last()=="20261229151030_AddCheckinItems"&&(await db.Database.GetAppliedMigrationsAsync()).Count()==69,"（チェックイン項目）履歴の末尾が AddCheckinItems");
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（チェックイン項目）既存の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
