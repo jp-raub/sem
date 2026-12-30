@@ -71,7 +71,7 @@ async function body({ page, context, base, check, database }) {
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.reload(); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title);; await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
  };
  const dlg = page.locator('#dialog'), mSubmit = page.locator('#modal-submit'), mCancel = page.locator('#cancel');
- const items = () => page.locator('#self-release li').allTextContents();
+ const items = () => page.locator('#self-release tbody tr').allTextContents();
  const btn = id => page.locator('#self-release [data-self-slot="' + id + '"]');
  const sClosed = () => page.waitForFunction(() => !document.querySelector('#dialog').open && !document.querySelector('#dialog').dataset.selfRelease);
  const openRel = async locator => { await locator.click(); await page.waitForFunction(() => document.querySelector('#dialog').dataset.selfRelease === 'true' && document.querySelector('#dialog-title').textContent === '登録の取り消し'); };
@@ -214,11 +214,11 @@ async function body({ page, context, base, check, database }) {
  const boxText = await page.locator('#self-release-requests').textContent();
  check(boxText.includes('取り消しの申請') && boxText.includes('合成の理由：もう一度申請します') && boxText.includes('合成の理由：結果不明の確認') && await page.locator('#self-release-requests button:has-text("承認して取り消す")').count() === 2, '管理者：取り消しの申請の欄に理由つきで2件と「承認して取り消す」を出す');
  const inboxBefore = get('SELECT COUNT(*) AS c FROM Messages').c;
- await page.locator('#self-release-requests li', { hasText: '結果不明の確認' }).locator('button:has-text("却下")').click();
+ await page.locator('#self-release-requests tbody tr', { hasText: '結果不明の確認' }).locator('button:has-text("却下")').click();
  await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('結果不明の確認'));
  const rj = reqs(E).find(x => x.Target === m['B/Gt']);
  check(rj.Status === 'Rejected' && rj.Reason === '' && rj.DecidedBy === ME && owner(m['B/Gt']) === ME && slfOps(E).length === 0, '却下：状態は Rejected、理由は消え、登録は残る（枠・操作記録は不変）');
- await page.locator('#self-release-requests li', { hasText: 'もう一度申請します' }).locator('button:has-text("承認して取り消す")').click();
+ await page.locator('#self-release-requests tbody tr', { hasText: 'もう一度申請します' }).locator('button:has-text("承認して取り消す")').click();
  await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('もう一度申請します'));
  const ap = reqs(E).find(x => x.Target === m['A/Vo'] && x.Status !== 'Cancelled') || {};
  const op = slfOps(E), au = rows("SELECT Action, ActorId FROM Audits WHERE Action = 'SongPartReleased' AND EntityId LIKE ?", '%' + m['A/Vo'] + '%');
