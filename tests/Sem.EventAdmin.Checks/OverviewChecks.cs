@@ -172,7 +172,12 @@ static class OverviewChecks
         Check(ok.Code == 200 && ok.Json().GetProperty("version").GetInt64() == 2 && ok.Json().GetProperty("themeVersion").GetInt64() == 0, "保存は200で概要の版+1・配色は行なしのまま");
         Check(ok.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["announcementMessage", "capacity", "description", "descriptionFormat", "icon", "location", "locationUrl", "mode", "opensAt", "scheduledDate", "selfReleaseAllowed", "themeId", "themeVersion", "title", "version", "waitlistDeadline", "waitlistEnabled"]) &&
               ok.Json().GetProperty("title").GetString() == "保存後の題名" && ok.Json().GetProperty("scheduledDate").GetString() == SameStart, "成功応答は最新の版と保存後の値");
-        Check(Diff(c0, await Counts(h)) == "Audits:+1", "増えた表は Audits だけ（配色が継承のままなら行を作らない）");
+        Check(Diff(c0, await Counts(h)) == "Audits:+1,EventChangeNotices:+1", "増えた表は Audits と、会場が変わったことによる変更通知の送信待ち（EventChangeNotices）だけ（配色が継承のままなら行を作らない）");
+        await h.Db(async d =>
+        {
+            var n = await d.EventChangeNotices.AsNoTracking().SingleAsync(x => x.EventId == E1);
+            Check(n.BaseLocation == "合成会場" && n.BaseScheduledDate == StoredStart && n.BaseOpensAt == StoredOpens && n.LastChangedAt == h.Clock.Now.ToUnixTimeSeconds(), "変更通知の送信待ちは、保存前の会場・日時と保存した時刻を記録");
+        });
         await h.Db(async d =>
         {
             var e = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1);
@@ -205,6 +210,12 @@ static class OverviewChecks
         Check(dt.Code == 200, "全体管理者は担当でなくても保存できる");
         await h.Db(async d => { var e = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E2); Check(e.ScheduledDate == "2032-03-04T10:00:00.000Z" && e.OpensAt is null, "変更した日時は固定幅のUTCで保存・開場なし(null)"); });
         Check((await a.Post(Path(E1), Body(2, 0, b => b["title"] = "全体管理者による保存"))).Code == 200 && (await Ver(m, E1)).Version == 3, "全体管理者は全イベントを保存できる");
+        await h.Db(async d =>
+        {
+            Check(await d.EventChangeNotices.AsNoTracking().CountAsync(x => x.EventId == E2) == 1, "日時を変えた保存で、そのイベントの変更通知の送信待ちができる");
+            var n1 = await d.EventChangeNotices.AsNoTracking().SingleAsync(x => x.EventId == E1);
+            Check(n1.BaseLocation == "合成会場" && n1.BaseScheduledDate == StoredStart, "日時・会場が変わらない保存では、送信待ちの変更前の値も行数も変えない");
+        });
 
         // ---- 配色：行の作成・変更・据え置き -------------------------------------------------------------------
         var (v, tv) = await Ver(m, E1);
