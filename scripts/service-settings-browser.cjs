@@ -11,6 +11,8 @@ const ROLES = /\/api\/ui\/admin\/users\/roles$/;
 
 async function body(args) {
  const { page, context, reference, base, check: report, database, errors, readLimits, demoBase, appearanceReady } = args;
+ // 修正事項にない画面部品は既定で非表示。機能の検査のためだけに表示する
+ await context.addInitScript(() => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); });
  let last = Date.now();
  const check = (value, label) => { if (process.env.SEM_SERVICE_SETTINGS_VERBOSE === '1') { const now = Date.now(); console.log('  ' + (value ? 'ok' : 'NG') + ' +' + Math.round((now - last) / 100) / 10 + 's: ' + label); last = now; } report(value, label); };
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');

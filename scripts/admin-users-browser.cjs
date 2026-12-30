@@ -68,6 +68,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function client({ uv = true } = {}) {
    const id = nextClient++;
    const context = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'X-Forwarded-For': `203.0.117.${id}` } });
+   await context.addInitScript(() => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); }); // 修正事項にない部品（復旧モード開始）は既定で非表示。機能の検査のためだけに表示する
    await context.addInitScript(() => { try { const g0 = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return k === 'sem.layout-mode' ? 'mobile' : g0.call(this, k); }; } catch {} }); // 既存の検査はハンバーガー前提（PC表示は menu-browser で確かめる）
    const external = [];
    await context.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { external.push(u.hostname); return route.abort(); } return route.continue(); });
@@ -234,15 +235,15 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   await openUsers(admin);
   {
    const heads = await admin.page.locator('#admin-users th').allTextContents();
-   check(heads.join('|') === '表示名|権限|最終ログイン' && await admin.page.locator('#admin-users h2').textContent() === 'ユーザー一覧', '固定mockと同じ3列（表示名・権限・最終ログイン）');
+   check(heads.join('|') === '表示名|権限|登録日時|最終ログイン日時' && await admin.page.locator('#admin-users h2').textContent() === 'ユーザー一覧', '4列（表示名・権限・登録日時・最終ログイン日時）');
    const rows = await admin.page.locator('#admin-users tbody tr').count();
    check(rows === 100 && await admin.page.locator('#admin-users-next').isEnabled() && await admin.page.locator('#admin-users-prev').isDisabled(), '100件ずつ表示し、次のページがある');
    const row = id => rowOf(admin, id);
    const cells = async id => (await row(id).locator('td').allTextContents()).map(s => s.replace(/\s+/g, ' ').trim());
-   check((await cells(ADMIN))[1] === '全体管理者 ユーザー' && (await cells(ADMIN))[2] !== '不明' && (await cells(ADMIN))[2] !== '', '全体管理者のタグと、ログインした本人の最終ログイン（記録した日時）');
+   check((await cells(ADMIN))[1] === '全体管理者 ユーザー' && (await cells(ADMIN))[3] !== '不明' && (await cells(ADMIN))[3] !== '', '全体管理者のタグと、ログインした本人の最終ログイン（記録した日時）');
    { const t = (await cells('au-priv'))[1]; check(t === '特権アカウント 全体管理者 ユーザー', '特権アカウントのタグ ' + t); }
    check((await cells('au-event'))[1] === 'イベント管理者 ユーザー' && (await cells('au-plain'))[1] === 'ユーザー', 'イベント管理者・一般利用者のタグ');
-   { const others = await admin.page.evaluate(id => [...document.querySelectorAll('#admin-users tbody tr')].filter(r => r.dataset.accountRow !== id && r.querySelector('td:nth-child(3)').textContent.trim() !== '不明').map(r => r.dataset.accountRow), ADMIN); check(others.every(x => ['au-event', 'au-plain'].includes(x)) && (await cells('au-priv'))[2] === '不明', 'このテストでログインした人（au-event・au-plain）だけが日時を持ち、一度もログインしていない人（特権など）は「不明」（作成日時などの推測で補わない） ' + others.join(',')); }
+   { const others = await admin.page.evaluate(id => [...document.querySelectorAll('#admin-users tbody tr')].filter(r => r.dataset.accountRow !== id && r.querySelector('td:nth-child(4)').textContent.trim() !== '不明').map(r => r.dataset.accountRow), ADMIN); check(others.every(x => ['au-event', 'au-plain'].includes(x)) && (await cells('au-priv'))[3] === '不明', 'このテストでログインした人（au-event・au-plain）だけが日時を持ち、一度もログインしていない人（特権など）は「不明」（作成日時などの推測で補わない） ' + others.join(',')); }
    const evil = row('au-evil');
    check(await evil.locator('.account-name').textContent() === '合成 <img src=x onerror=alert(1)> "evil"' && await admin.page.locator('#admin-users img').count() === 0, '表示名のHTMLは実行せず文字として表示');
    check(!(await admin.page.locator('#admin-users').innerHTML()).includes('@example.invalid') && await admin.page.locator('#admin-users button:not(#acct-roles-edit)').count() === 100 + 2, '表にメールを出さず、操作は表示名ボタン・前後ページ・権限の編集の入口だけ');
@@ -273,8 +274,27 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    for (const [id, text, label] of cases) {
     await openModal(admin, id);
     check(await admin.page.locator('#account-start-recovery').isDisabled() && (await admin.page.locator('#admin-users-recovery-reason').textContent()).includes(text), `${label}は復旧ボタンが無効で、理由の案内を出す`);
-    check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効（編集モードの入口がない合成ホスト）で理由を示し、アカウントの削除は承認待ちボックスの承認で行うと明示`);
+    if (id === ADMIN) check(!(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled()) && await admin.page.locator('#admin-role-save').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います'), `${label}：権限は解除できる（変更するまで保存は無効。解除には確認が要る）`);
+    else check(await admin.page.locator('#dialog-body input[name=IsAdmin]').isDisabled() && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います') && (await admin.page.locator('#admin-users-role-reason').textContent()).length > 0, `${label}：権限チェックは無効で理由を示し、アカウントの削除は承認待ちボックスの承認で行うと明示`);
     await closeModal(admin);
+   }
+   { // モーダルからの権限の付与・解除（一覧の「✎ 権限を編集」と同じ保存APIへ送る。合成認証ホストには権限APIが無いため、応答だけを差し替えて画面の送信内容と結果表示を確認する。実際の保存は製品ホストの検査が担当）
+    const rolePosts = []; let mode = 'ok';
+    await admin.page.route('**/api/ui/admin/users/roles', async route => {
+     const body = JSON.parse(route.request().postData()); rolePosts.push(body);
+     if (mode === 'ok') await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ users: body.changes.map(c => ({ id: c.userId, isAdmin: c.isAdmin })) }) });
+     else await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+    });
+    await openModal(admin, 'au-plain');
+    const box = admin.page.locator('#dialog-body input[name=IsAdmin]');
+    check(!(await box.isDisabled()) && !(await box.isChecked()) && await admin.page.locator('#admin-role-save').isDisabled() && await admin.page.locator('#admin-profile-page').count() === 1, 'モーダル：プロフィールへのリンクと権限の付与の入口がある（変更するまで保存は無効）');
+    mode = 'ng'; await box.check(); await admin.page.click('#admin-role-save');
+    await admin.page.waitForFunction(() => document.querySelector('#modal-error').textContent.length > 0);
+    check(rolePosts.length === 1 && await admin.page.locator('#dialog').evaluate(d => d.open) && !(await admin.page.locator('#admin-role-save').isDisabled()), '保存に失敗したらモーダルを閉じず、理由を示して再試行できる');
+    mode = 'ok'; await admin.page.click('#admin-role-save');
+    await admin.page.waitForFunction(() => !document.querySelector('#dialog').open);
+    check(rolePosts.length === 2 && rolePosts[1].changes.length === 1 && rolePosts[1].changes[0].userId === 'au-plain' && rolePosts[1].changes[0].expectedIsAdmin === false && rolePosts[1].changes[0].isAdmin === true && /権限を付与しました/.test(await admin.page.locator('#admin-users-notice').textContent()), 'モーダルの保存は1件の変更だけを送り、結果を一覧の通知に出す');
+    await admin.page.unroute('**/api/ui/admin/users/roles');
    }
    await openModal(admin, 'au-priv');
    check((await admin.page.locator('#admin-users-role-reason').textContent()).includes('全体管理権限の解除・付与ができません') && (await admin.page.locator('#admin-users-role-note').textContent()).includes('「承認待ちボックス」で承認して行います'), '特権アカウントは権限の解除・付与ができず、アカウントの削除は承認待ちボックスの承認で行うと明示');

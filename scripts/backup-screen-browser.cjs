@@ -12,6 +12,8 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TAB = '[data-ops-tab="backup"]', PANE = '[data-ops-pane="backup"]';
 
 async function body({ page, context, reference, base, check, database, errors, readLimits, demoBase }) {
+ // イベントページの非表示（修正事項に無い、サービス全体のバックアップの区画）を、この検査では外して、残してあるコードの動作を確かめる。既定で隠れていることは別に確かめる。
+ await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.id = 'test-show-unlisted'; st.textContent = 'body #backup-retention, body #backup-auto, body #backup-list, body #backup-manual { display: revert !important; }'; document.head.append(st); }); });
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
  console.log('日次バックアップ画面: 役割別のタブ・時刻設定（実保存）・手動実行（成功・失敗・冷却・429・202・冪等再送）・保管一覧と自動の最終結果（各state・失敗・読取回数）・未構成・demo（実製品ホスト・合成DB・仮想認証器）');
  page.setDefaultTimeout(20000);
@@ -398,6 +400,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  await page.setViewportSize({ width: 1440, height: 900 }); await page.emulateMedia({ colorScheme: 'light' });
  const keyboard = await page.evaluate(() => { const t = document.querySelector('[data-ops-tab="backup"]'); t.focus(); return document.activeElement === t && t.getAttribute('aria-selected') === 'true'; });
  check(keyboard, 'タブはキーボードで選択できる（選択中は aria-selected）');
+ check(await page.evaluate(() => { document.getElementById('test-show-unlisted')?.remove(); return ['#backup-retention', '#backup-auto', '#backup-list', '#backup-manual'].every(s => getComputedStyle(document.querySelector(s)).display === 'none'); }), '修正事項に無いサービス全体のバックアップ（自動・一覧・手動）は、イベントのバックアップタブで既定では非表示（コードとAPIは残す）');
  lap('レイアウト');
 
  // ---- 13 demo：固定mockにはタブもAPIも無い ----
