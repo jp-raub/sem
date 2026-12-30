@@ -276,7 +276,7 @@
         "SiteThemePreference"
       ],
       "output": "Models/Core/ThemeSelectionPreference.cs",
-      "outputSha256": "eab7a990fe4ca328032355645f49f4fe13b6b5e99ce4e6766c3d0ef2595d4d19"
+      "outputSha256": "586b5f12956cd17c7dd839def5ca75241365e8b04071a6a66952cc29e40c1118"
     },
     {
       "source": "Core/TimeParts.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "f19fd88c7550042dd858e1ce371e3a3fbd7b8a007850ba48cc55ae84fc96b7b6"
+      "sha256": "3b74632d69e05c68dd9995fe1915f30342dfd3da7ff63c23c4c36917f9569e1f"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "018db995a085e2a355af81cf49e29c4bd0595cf5d1e6c0fdeb1a560784ff5491"
+      "sha256": "bbb64beaceca760829a5e2e38a64a5b0c60386d1dbdd45395a722b1c2d30395b"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1081,6 +1081,16 @@
       "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
       "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
       "sha256": "1d8509873d0f59fd4c7fb8d5fb3c6fd3f028995cd5af1f195045ce58777906b0"
+    },
+    {
+      "path": "Data/Migrations/20261230075000_AddTableDensity.cs",
+      "source": "Data/Migrations/20261230075000_AddTableDensity.cs",
+      "sha256": "255df849b2ba692b5ab00685ca019f97da37efa84685d96c30c89f1de1a0d8bb"
+    },
+    {
+      "path": "Data/Migrations/20261230075000_AddTableDensity.Designer.cs",
+      "source": "Data/Migrations/20261230075000_AddTableDensity.Designer.cs",
+      "sha256": "d14512ce79cf018e5404e0bde6bc6e5015f87aeb9619969446cd03349367d0db"
     }
   ],
   "migrationIds": [
@@ -1153,7 +1163,8 @@
     "20261229030655_AddCustomCss",
     "20261229150952_AddOperationHistory",
     "20261229151030_AddCheckinItems",
-    "20261229194502_AddServiceNoticeAndDevices"
+    "20261229194502_AddServiceNoticeAndDevices",
+    "20261230075000_AddTableDensity"
   ],
   "postBaselineChanges": [
     {
@@ -1508,6 +1519,18 @@
       "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230075000_AddTableDensity",
+      "reason": "表の行の高さ（コンパクト／標準／ゆったり）を、端末ではなくアカウントに保存し、どの端末でも同じにするため。UserThemePreferences へ NULL可の列 TableDensity（最大16）を足すだけで、既存の表・列・行・索引・CHECK・FKは変更しない。既存の行は NULL＝標準のまま。値の範囲はサーバーの入力検査で守る。",
+      "added": [
+        "表 UserThemePreferences に列 TableDensity（NULL可・最大16。既存の行は NULL＝標準。索引・CHECK・FKは追加しない）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ThemeSelectionPreference.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
