@@ -98,6 +98,7 @@ async Task Admin()
     await InvitationLinkChecks.RunAsync();
     await BackupWorkerChecks.RunAsync(); // 日次バックアップの自動実行（設計書3・4.4章・PR4）
     await NotificationPreferenceChecks.RunAsync();
+    await NotificationKindChecks.RunAsync(); // 種類ごとの通知設定（QNT9・36=A。従来の「通知の既定」への書き写し）
     await NotificationSettingsChecks.RunAsync(); // T64-1：通知の既定・イベントごとの設定（遅延コピー・デフォルトに戻す）
 }
 async Task Notify()
