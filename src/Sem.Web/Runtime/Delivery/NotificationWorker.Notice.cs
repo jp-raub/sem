@@ -1,11 +1,12 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime.PushDelivery;
 
 /// <summary>
-/// 受信箱の通知のPush配信（<c>NoticeDeliveries</c>。管理者向け通知の配信 <c>AdminNotificationDeliveries</c> を、種類を限定せず一般化したもの）。流儀は同じ：期限切れ・lease切れの整理 →
+/// 受信箱の通知のメール・Push配信（<c>NoticeDeliveries</c>。管理者向け通知の配信 <c>AdminNotificationDeliveries</c> を、種類を限定せず一般化したもの）。流儀は同じ：期限切れ・lease切れの整理 →
 /// 期日の来た Pending を最大20件、1件ずつ条件付きUPDATEで claim → トランザクションの外で最大5並列に再確認＋送信 → claim が一致する行だけを確定。
 /// Pushに載せるのは種類ごとの固定文だけ（<see cref="PushMessageContent.ForKind"/>。イベント名・日時・利用者名は載せない）。端末は送信時点で有効なものから組み立てる（保存しない）。
 /// <b>再確認</b>（読取だけ。満たさなければ送らず Cancelled）：期限内（<c>Expired</c>）／経路がPush（<c>Channel</c>。メールは未接続）／受信箱の通知が現在もあり宛先が同じ（<c>Message</c>）／宛先が有効・メール確認済み（<c>User</c>）／
@@ -16,7 +17,7 @@ public sealed partial class NotificationWorker
 {
     static IQueryable<NoticeDelivery> NoticeRows(ApplicationDbContext db) => db.Set<NoticeDelivery>();
 
-    sealed record NoticeVerdict(string? State, string Reason, List<AdminDevice>? Devices = null);
+    sealed record NoticeVerdict(string? State, string Reason, List<AdminDevice>? Devices = null, string? Email = null, string Title = "", string Body = "");
 
     async Task<int> RunNoticeAsync(CancellationToken ct)
     {
@@ -72,7 +73,7 @@ public sealed partial class NotificationWorker
         var verdict = await VerifyNoticeAsync(db, row, clock.GetUtcNow(), ct);
         if (verdict.State is not null) { await FinishNoticeAsync(db, row, claim, verdict.State, verdict.Reason, row.Due, null, 0, ct); return; }
 
-        var outcome = await SendNoticePushAsync(db, protection, row, verdict.Devices!, ct);
+        var outcome = row.Channel == NoticeDeliveryPlanner.Mail ? await SendNoticeMailAsync(row, verdict, ct) : await SendNoticePushAsync(db, protection, row, verdict.Devices!, ct);
         var after = clock.GetUtcNow().ToUnixTimeSeconds();
         switch (outcome)
         {
@@ -90,6 +91,18 @@ public sealed partial class NotificationWorker
                 }
                 break;
         }
+    }
+
+    async Task<string> SendNoticeMailAsync(NoticeDelivery row, NoticeVerdict v, CancellationToken ct)
+    {
+        OutgoingEmail email;
+        try { email = NoticeMailComposer.Compose(row.MessageId, v.Email!, v.Title, v.Body); }
+        catch (ArgumentException) { return "Permanent"; } // 件名・宛先に使えない値
+        EmailSendOutcome outcome;
+        try { outcome = await (mail ?? new DisabledEmailSender()).SendAsync(email, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; } // claimは残り、lease切れで回復する
+        catch (Exception) { outcome = EmailSendOutcome.TransientFailure; } // 内容は記録しない
+        return outcome switch { EmailSendOutcome.Accepted => "Accepted", EmailSendOutcome.NotConfigured => "NotConfigured", EmailSendOutcome.PermanentFailure => "Permanent", _ => "Transient" };
     }
 
     async Task<string> SendNoticePushAsync(ApplicationDbContext db, IDataProtectionProvider? protection, NoticeDelivery row, List<AdminDevice> devices, CancellationToken ct)
@@ -121,11 +134,18 @@ public sealed partial class NotificationWorker
     static async Task<NoticeVerdict> VerifyNoticeAsync(ApplicationDbContext db, NoticeDelivery row, DateTimeOffset now, CancellationToken ct)
     {
         if (now.ToUnixTimeSeconds() >= row.Expires) return new(Cancelled, Expired);
-        if (row.Channel != NoticeDeliveryPlanner.Push) return new(Cancelled, "Channel");
-        if (!await db.Messages.AsNoTracking().AnyAsync(m => m.Id == row.MessageId && m.UserId == row.UserId, ct)) return new(Cancelled, "Message");
-        var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp }).SingleOrDefaultAsync(ct);
+        var message = await db.Messages.AsNoTracking().Where(m => m.Id == row.MessageId && m.UserId == row.UserId).Select(m => new { m.Title, m.Body }).SingleOrDefaultAsync(ct);
+        if (message is null) return new(Cancelled, "Message");
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == row.UserId).Select(u => new { u.Enabled, u.EmailConfirmed, u.SecurityStamp, u.Email }).SingleOrDefaultAsync(ct);
         if (user is null || !user.Enabled || !user.EmailConfirmed) return new(Cancelled, "User");
-        if (!await NoticeDeliveryPlanner.PushWantedAsync(db, row.Kind, row.UserId, ct)) return new(Cancelled, ManualPushPlanner.OptedOut);
+        var (wantMail, wantPush) = await NoticeDeliveryPlanner.WantedAsync(db, row.Kind, row.UserId, ct);
+        if (row.Channel == NoticeDeliveryPlanner.Mail)
+        {
+            if (!wantMail) return new(Cancelled, ManualPushPlanner.OptedOut);
+            if (!NoticeDeliveryPlanner.UsableAddress(user.Email)) return new(Cancelled, "User");
+            return new(null, "Send", null, user.Email, message.Title, message.Body);
+        }
+        if (!wantPush) return new(Cancelled, ManualPushPlanner.OptedOut);
         var devices = await db.PushDevices.AsNoTracking()
             .Where(d => d.UserId == row.UserId && d.SecurityStamp != null && d.SecurityStamp == user.SecurityStamp && d.SessionHash != null && !db.RevokedAuthSessions.Any(r => r.TokenHash == d.SessionHash)
                 && (row.ExcludeSessionHash == null || d.SessionHash != row.ExcludeSessionHash))

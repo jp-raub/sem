@@ -112,17 +112,20 @@ static class ChangeNoticeChecks
         await e.Db(async d =>
         {
             d.Participations.Add(new Participation { EventId = Env.EventId, UserId = off.Id }); // 設定でPushをオフにした参加者
-            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = off.Id, Kind = "event-change", MailEnabled = false, PushEnabled = false, LeadMinutes = null, Version = 1, ChangedAt = 1 });
+            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = off.Id, Kind = "event-change", MailEnabled = true, PushEnabled = false, LeadMinutes = null, Version = 1, ChangedAt = 1 });
             await d.SaveChangesAsync();
         });
-        var worker = e.NewWorker();
+        var mailer = new FakeMailSender(); var worker = e.NewWorker(mail: mailer);
         await Change(e, "2026-10-26T00:00:00Z", "新会場");
         e.Clock.Advance(TimeSpan.FromSeconds(600)); await worker.RunOnceAsync(CancellationToken.None);
         var rows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().ToListAsync());
-        Check(rows.Count == 1 && rows[0].UserId == p.Id && rows[0].Channel == "Push" && rows[0].Kind == "event-change", "Pushの配信行は、端末があり設定がオフでない参加者の1人だけ（観覧者は端末なし、もう1人は設定でオフ）");
-        Check(rows[0].Status == "Sent" && e.Sender.Count == 1 && rows[0].Expires == rows[0].Due + NoticeDeliveryPlanner.PushWindowSeconds, "同じ周期で送られ、期限は10分");
+        var pushRows = rows.Where(r => r.Channel == "Push").ToList(); var mailRows = rows.Where(r => r.Channel == "Mail").ToList();
+        Check(pushRows.Count == 1 && pushRows[0].UserId == p.Id && pushRows[0].Kind == "event-change", "Pushの配信行は、端末があり設定がオフでない参加者の1人だけ（観覧者は端末なし、もう1人は設定でPushをオフ）");
+        Check(pushRows[0].Status == "Sent" && e.Sender.Count == 1 && pushRows[0].Expires == pushRows[0].Due + NoticeDeliveryPlanner.PushWindowSeconds, "同じ周期で送られ、期限は10分");
+        Check(mailRows.Select(r => r.UserId).Order(StringComparer.Ordinal).SequenceEqual(new[] { s.Id, off.Id }.Order(StringComparer.Ordinal)) && mailRows.All(r => r.Status == "Sent" && r.Expires == r.Due + NoticeDeliveryPlanner.MailWindowSeconds), "メールは、端末のない人（Pushが使えない間は必須）とメールをオンにした人へ送り、期限は24時間（端末があり設定が既定の人へは送らない）");
+        Check(mailer.Count == 2 && mailer.Calls.All(c => c.Subject.StartsWith("【SEM】「合成イベント」") && c.Body.Contains("会場：合成会場 → 新会場") && !c.Body.Contains("http")), "メールの件名・本文は受信箱の通知と同じ（変更前後の日時・会場、リンクなし）");
         await worker.RunOnceAsync(CancellationToken.None);
-        Check(e.Sender.Count == 1, "再実行しても二重に送らない");
+        Check(e.Sender.Count == 1 && mailer.Count == 2, "再実行しても二重に送らない");
 
         // 送信直前の再確認：設定をオフにしたら送らない／操作した端末は除く。
         var q = await e.SeedUser("cq"); var (dq, _) = await e.AddDevice(q, "nq1"); await e.AddDevice(q, "nq2");
@@ -141,7 +144,7 @@ static class ChangeNoticeChecks
         await e.Db(async d =>
         {
             d.NoticeDeliveries.Add(new NoticeDelivery { MessageId = "ntf:ex2", Channel = "Push", UserId = q.Id, Kind = "event-change", Due = e.Clock.Unix, Expires = e.Clock.Unix + 600 });
-            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = q.Id, Kind = "event-change", MailEnabled = false, PushEnabled = false, Version = 1, ChangedAt = 1 });
+            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = q.Id, Kind = "event-change", MailEnabled = true, PushEnabled = false, Version = 1, ChangedAt = 1 });
             await d.SaveChangesAsync();
         });
         before = e.Sender.Count; await worker.RunOnceAsync(CancellationToken.None);
