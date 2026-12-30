@@ -18,6 +18,7 @@ public sealed record ApprovalHistoryDetailResult(EventAdminAssignStatus Status, 
 public static class ApprovalHistoryReader
 {
     public const int Max = 100;
+    const int ScanBatch = 500;
 
     static string At(long seconds)
     {
@@ -45,27 +46,46 @@ public static class ApprovalHistoryReader
             await using var scope = await db.Database.UseTransactionAsync(snapshot, ct);
             var auth = await GlobalAuditReader.AuthorizeAsync(db, s, ct);
             if (auth != EventAdminAssignStatus.Ok) return new(auth);
+            var limit = query.Limit ?? Max;
             var hasCursor = query.BeforeAt is null ? 0 : 1; var curAt = query.BeforeAt ?? 0; var curRow = query.BeforeRow ?? 0;
             var hasFrom = query.From is null ? 0 : 1; var from = query.From ?? 0;
             var hasTo = query.ToExclusive is null ? 0 : 1; var to = query.ToExclusive ?? 0;
-            var found = await db.Database.SqlQuery<Raw>($"""
-                SELECT r."Id" AS "Id", r."Kind" AS "Kind", r."EventId" AS "EventId", r."ApplicantId" AS "ApplicantId", r."ReviewerId" AS "ReviewerId", r."Result" AS "Result",
-                       r."RequestedAt" AS "RequestedAt", r."DecidedAt" AS "DecidedAt", r."Summary" AS "Summary", r."ApplicantReason" AS "ApplicantReason", r."DecisionReason" AS "DecisionReason", r.rowid AS "Row"
-                FROM "ApprovalRecords" AS r
-                WHERE ({hasFrom} = 0 OR r."DecidedAt" >= {from})
-                  AND ({hasTo} = 0 OR r."DecidedAt" < {to})
-                  AND ({hasCursor} = 0 OR r."DecidedAt" < {curAt} OR (r."DecidedAt" = {curAt} AND r.rowid < {curRow}))
-                ORDER BY r."DecidedAt" DESC, r.rowid DESC
-                LIMIT {Max + 1}
-                """).ToListAsync(ct);
-            var truncated = found.Count > Max;
-            if (truncated) found.RemoveAt(Max);
-            var next = truncated ? found[^1].DecidedAt + "." + found[^1].Row : null;
-            var people = await PeopleAsync(db, found, ct);
+            var hasResult = query.Result is null ? 0 : 1; var result = query.Result ?? "";
+            var needsNames = query.Actor is not null || query.Reviewer is not null || query.Summary is not null;
+            var batchSize = needsNames ? ScanBatch : limit + 1;
+            var rows = new List<ApprovalHistoryRow>(); string? next = null; var truncated = false; var scanned = 0;
+            while (true)
+            {
+                var found = await db.Database.SqlQuery<Raw>($"""
+                    SELECT r."Id" AS "Id", r."Kind" AS "Kind", r."EventId" AS "EventId", r."ApplicantId" AS "ApplicantId", r."ReviewerId" AS "ReviewerId", r."Result" AS "Result",
+                           r."RequestedAt" AS "RequestedAt", r."DecidedAt" AS "DecidedAt", r."Summary" AS "Summary", r."ApplicantReason" AS "ApplicantReason", r."DecisionReason" AS "DecisionReason", r.rowid AS "Row"
+                    FROM "ApprovalRecords" AS r
+                    WHERE ({hasFrom} = 0 OR r."DecidedAt" >= {from})
+                      AND ({hasTo} = 0 OR r."DecidedAt" < {to})
+                      AND ({hasResult} = 0 OR r."Result" = {result})
+                      AND ({hasCursor} = 0 OR r."DecidedAt" < {curAt} OR (r."DecidedAt" = {curAt} AND r.rowid < {curRow}))
+                    ORDER BY r."DecidedAt" DESC, r.rowid DESC
+                    LIMIT {batchSize}
+                    """).ToListAsync(ct);
+                if (found.Count == 0) break;
+                var people = await PeopleAsync(db, found, ct);
+                for (var i = 0; i < found.Count; i++)
+                {
+                    scanned++;
+                    var row = RowOf(found[i], people);
+                    if (!GlobalAuditQuery.Has(row.Applicant, query.Actor) || !GlobalAuditQuery.Has(row.Reviewer, query.Reviewer) || !GlobalAuditQuery.Has(row.Summary, query.Summary)) continue;
+                    if (rows.Count == limit) { truncated = true; break; }
+                    rows.Add(row); next = found[i].DecidedAt + "." + found[i].Row;
+                }
+                if (truncated) break;
+                hasCursor = 1; curAt = found[^1].DecidedAt; curRow = found[^1].Row;
+                if (found.Count < batchSize) { next = null; break; }
+                if (scanned >= GlobalAuditReader.ScanCap) { truncated = true; next = curAt + "." + curRow; break; }
+            }
+            if (!truncated) next = null;
             var since = await db.ApprovalRecords.AsNoTracking().MinAsync(r => (long?)r.DecidedAt, ct);
-            var rows = found.Select(f => RowOf(f, people)).ToArray();
             await snapshot.CommitAsync(ct);
-            return new(EventAdminAssignStatus.Ok, rows, truncated, next, since is { } t ? At(t) : null);
+            return new(EventAdminAssignStatus.Ok, rows.ToArray(), truncated, next, since is { } t ? At(t) : null);
         }
         catch (Exception ex) when (ex is SqliteException or InvalidOperationException) { return new(EventAdminAssignStatus.Failed); }
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
@@ -149,7 +169,7 @@ public static class ApprovalHistoryEndpoints
     static async Task Read(HttpContext c, ApplicationDbContext db)
     {
         c.Response.Headers.CacheControl = "no-store";
-        var parsed = GlobalAuditReader.ParseQuery(c.Request.Query, c.Request.QueryString.Value);
+        var parsed = GlobalAuditReader.ParseQuery(c.Request.Query, c.Request.QueryString.Value, approvals: true);
         if (parsed is null) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "絞り込みの指定が正しくありません。"); return; }
         if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
         var session = await ProfileEditEndpoints.Session(c);
