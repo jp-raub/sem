@@ -251,7 +251,7 @@ if(process.env.SEM_FOCUSED_EVENT_REFRESH==='1'){const started=Date.now();await r
   const storage=()=>page.evaluate(()=>Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter(k=>k!=='sem.passkey-hint'&&k!=='__keepHint').length);
   const storageBefore=await storage();
   const loginPosts=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/login')loginPosts.push(r.postData()||'');});
-  async function loginPage(){optionsRequests.length=0;loginPosts.length=0;await page.goto(base+'/#/login');await page.reload();await page.waitForSelector('#login-form');}
+  async function loginPage(){/* 画面を1回だけ読み込む（goto→reloadだと、1回目の読込のoptionsも数えてしまい、負荷時に「1回」の検査が2回になる） */await page.goto(base+'/health/live');optionsRequests.length=0;loginPosts.length=0;await page.goto(base+'/#/login');await page.waitForSelector('#login-form');}
   async function signedOut(){if(await page.locator('#signed-in-person').count()){await clickLogout(page);await page.waitForSelector('#login-form');}}
   check(typeof available==='boolean','isConditionalMediationAvailable の判定を取得');
   if(available){
