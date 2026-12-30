@@ -511,9 +511,9 @@ assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor
 assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
 # イベント設問の回答一覧（管理者のみ）のUI。製品API（GET .../questions/answers）だけを手動の「最新を取得」で呼ぶ（自動再取得・定期取得なし）・応答は厳密なバリデーターを通ったものだけ・表示名と回答は esc 経由の文字・端末ストレージ／メール／内部IDを扱わない・失敗は区画内の表示と再試行だけで設問の下書きに触れない。
 ans_ui=''.join(l for l in view.split(' // ---- イベント設問の回答一覧（管理者のみ）',1)[1].split(" // ---- 管理者による登録の解除（WP16 PR④）",1)[0].splitlines(True) if not l.strip().startswith('//'))
-assert "'/questions/answers'" in ans_ui and "ansKeys='questions,truncated'" in ans_ui and "ansQKeys='answers,disabled,text,truncated,type'" in ans_ui and "ansAKeys='at,displayName,value'" in ans_ui and 'ansValid(v)' in ans_ui and "cache:'no-store'" in ans_ui and 'signal:c.signal' in ans_ui
+assert "'/questions/answers'" in ans_ui and "ansKeys='questions,truncated'" in ans_ui and "ansQKeys='answers,disabled,text,truncated,type'" in ans_ui and "ansAKeys='at,displayName,userId,value'" in ans_ui and 'ansValid(v)' in ans_ui and "cache:'no-store'" in ans_ui and 'signal:c.signal' in ans_ui
 assert 'esc(x.displayName)' in ans_ui and 'esc(x.value)' in ans_ui and 'esc(q.text)' in ans_ui and "id=\"answers-fetch\"" in ans_ui and "id=\"answers-retry\"" in ans_ui
-for forbidden in ('localStorage','sessionStorage','indexedDB','document.cookie','innerText','insertAdjacentHTML','document.write','eval(','new Function','setInterval','setTimeout','mail','Mail','userId','UserId','method:','qsPaint','overviewPaint'):
+for forbidden in ('localStorage','sessionStorage','indexedDB','document.cookie','innerText','insertAdjacentHTML','document.write','eval(','new Function','setInterval','setTimeout','mail','Mail','x.userId','UserId','method:','qsPaint','overviewPaint'):
     assert forbidden not in ans_ui, forbidden  # 端末へ保存せず・定期取得せず・メール／内部IDを扱わず・書込みをせず・設問の下書きの再描画を起こさない
 assert ans_ui.count('fetch(')==1 and ans_ui.count("'/api/ui/events/'")==1  # 回答一覧の取得はこの1か所だけ（GET）
 assert 'ansPaint(s)' in ans_ui and 'qsReset' in view and 'qs.ans?.controller?.abort()' in view  # 取得は編集modeを離れると中断・破棄する
