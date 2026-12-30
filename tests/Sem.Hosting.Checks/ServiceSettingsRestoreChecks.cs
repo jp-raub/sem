@@ -63,6 +63,15 @@ static partial class BackupRunnerChecks
         var (content, migrations, stage) = ServiceSettingsRestorer.Load(l.Bk, id);
         Check(stage == "ok" && content is not null && migrations!.Length > 0, "保管を探して整合を確認できる");
         Check(ServiceSettingsRestorer.Load(l.Bk, new string('f', 32)).Stage == "not-found" && ServiceSettingsRestorer.Load(l.Bk, "../x").Stage == "not-found" && ServiceSettingsRestorer.Load(l.Bk, "ABCDEF" + new string('0', 26)).Stage == "not-found", "無い・不正な指定は not-found");
+        // 形の版：保管に記録される。版が違えば戻さない。版の記録が無い古い保管は1とみなして戻せる。
+        var markerPath = Directory.EnumerateDirectories(l.Bk).Where(d => d.EndsWith("-" + id, StringComparison.Ordinal)).Select(d => Path.Combine(d, "verified.json")).Single();
+        var markerText = File.ReadAllText(markerPath);
+        Check(markerText.Contains("\"shapeVersion\":" + ServiceSettingsRestorer.ShapeVersion, StringComparison.Ordinal), "保管に形の版が記録される");
+        File.WriteAllText(markerPath, markerText.Replace("\"shapeVersion\":" + ServiceSettingsRestorer.ShapeVersion, "\"shapeVersion\":" + (ServiceSettingsRestorer.ShapeVersion + 1), StringComparison.Ordinal));
+        Check(ServiceSettingsRestorer.Load(l.Bk, id).Stage == "schema", "形の版が違う保管は戻さない（schema）");
+        File.WriteAllText(markerPath, markerText.Replace("\"shapeVersion\":" + ServiceSettingsRestorer.ShapeVersion + ",", "", StringComparison.Ordinal));
+        Check(ServiceSettingsRestorer.Load(l.Bk, id).Stage == "ok", "形の版の記録が無い古い保管は1とみなして戻せる");
+        File.WriteAllText(markerPath, markerText);
         var unver = SsFake(l, SsNow.AddDays(-1), verified: false);
         Check(ServiceSettingsRestorer.Load(l.Bk, SsId(unver)).Stage == "unverified", "作成途中の保管は戻せない（unverified）");
 
