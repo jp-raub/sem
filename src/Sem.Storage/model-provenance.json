@@ -1645,6 +1645,19 @@
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230151312_AddNotificationConfirmation",
+      "reason": "管理者の個別通知に「確認方法」（なし／表示で既読／確認ボタン）を足し、受け手の確認時刻を保存するため。列の追加だけで、既存の表・行・索引・CHECK・FKは変更しない。",
+      "added": [
+        "表 ManualNotificationOperations に列 ConfirmMode（TEXT・NOT NULL・既定 None。既存の行は None）。許可値 None／View／Button はサーバーの入力検査で守る",
+        "表 ManualNotificationRecipients に列 ConfirmedAt（整数・NULL可。Unix秒。既存の行は NULL）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ManualNotifications.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
     }
   ]
 }

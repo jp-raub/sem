@@ -230,6 +230,50 @@ var logs = string.Join("\n", h.Logs.Lines.Where(l => !l.Contains("CREATE TRIGGER
 Check(!logs.Contains(TitleSentinel) && !logs.Contains(BodySentinel) && !logs.Contains("synthetic-failure"), "ログへ件名・本文・失敗の詳細を出さない");
 Check(await h.Db(d => d.Audits.CountAsync()) == 0, "最後まで監査（Audits）へ書かない");
 
+// ---- 要確認通知：確認方法 View（表示で既読）・Button（確認ボタン）・None -------------------------------------------
+string Confirm(string id) => $"/api/ui/messages/{Uri.EscapeDataString(id)}/confirm";
+var gina = await h.SeedUser("gina"); var hank = await h.SeedUser("hank");
+await h.Db(async d =>
+{
+    d.SessionEvents.Add(new SessionEvent { Id = "ev-confirm", Title = "合成イベント", ScheduledDate = "2026-12-20" });
+    await d.SaveChangesAsync();
+    foreach (var (op, mode) in new[] { ("op-view", "View"), ("op-btn", "Button"), ("op-none", "None") })
+        d.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation { Id = op, EventId = "ev-confirm", ActorId = gina.Id, RequestHash = new string('a', 64), PreviewFingerprint = new string('b', 64), Subject = "件名", Body = "本文", RecipientCount = 2, AcceptedAt = t0, ConfirmMode = mode });
+    await d.SaveChangesAsync();
+    foreach (var (op, user) in new[] { ("op-view", gina.Id), ("op-btn", gina.Id), ("op-none", gina.Id), ("op-btn", hank.Id) })
+    {
+        var id = (op + "|" + user).PadRight(64, 'x')[..64];
+        d.Messages.Add(new Message { Id = id, UserId = user, Title = "要確認" + op, Body = "本文", Created = 1_900_000_000 });
+        d.Set<ManualNotificationRecipient>().Add(new ManualNotificationRecipient { Id = id, OperationId = op, EventId = "ev-confirm", UserId = user });
+    }
+    await d.SaveChangesAsync();
+});
+string Mid(string op, string user) => (op + "|" + user).PadRight(64, 'x')[..64];
+async Task<long?> ConfirmedAt(string op, string user) => await h.Db(d => d.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == Mid(op, user)).Select(r => r.ConfirmedAt).SingleAsync());
+var (g, _) = await h.Login(gina); var (hk, _) = await h.Login(hank);
+var bodyView = (await g.Get(List + "/" + Mid("op-view", gina.Id))).Json();
+Check(bodyView.GetProperty("confirm").GetString() == "view" && bodyView.GetProperty("confirmedAt").ValueKind == JsonValueKind.Null, "本文DTO：確認方法viewで未確認（confirmedAt=null）");
+Check((await g.Get(List + "/" + Mid("op-none", gina.Id))).Json().GetProperty("confirm").GetString() == "none", "本文DTO：要確認でない通知はnone");
+Check((await g.Get(List + "/a1")).Json().GetProperty("confirm").GetString() == "none", "本文DTO：個別通知でない通知もnone");
+Check(await ConfirmedAt("op-view", gina.Id) is null, "（前提）本文を読んだだけでは確認済みにならない");
+Check((await g.Post(Read(Mid("op-view", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-view", gina.Id) == t0, "確認方法viewは、既読保存と同時に確認済みになる");
+Check(await ConfirmedAt("op-btn", gina.Id) is null, "viewの既読は他の通知を確認済みにしない");
+Check((await g.Post(Read(Mid("op-btn", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-btn", gina.Id) is null, "確認方法buttonは、既読にしただけでは確認済みにならない");
+Check((await g.Post(Read(Mid("op-none", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-none", gina.Id) is null, "確認方法noneは確認済みにならない");
+Check((await g.Post(Confirm(Mid("op-none", gina.Id)), new { })).Code == 409 && await ConfirmedAt("op-none", gina.Id) is null, "確認ボタンの対象でない通知は409");
+Check((await g.Post(Confirm(Mid("op-view", gina.Id)), new { })).Code == 409, "viewの通知への確認ボタンは409");
+Check((await g.Post(Confirm("a1"), new { })).Code == 404, "個別通知でないメッセージは404");
+Check((await g.Post(Confirm(Mid("op-btn", hank.Id)), new { })).Code == 404 && await ConfirmedAt("op-btn", hank.Id) is null, "他人宛の確認ボタンは404で何も書かない");
+Check((await anon.Post(Confirm(Mid("op-btn", gina.Id)), new { })).Code == 401, "未認証の確認ボタンは401");
+var unreadBefore = await UnreadCount(hk);
+var confirmed = await hk.Post(Confirm(Mid("op-btn", hank.Id)), new { });
+Check(confirmed.Code == 200 && confirmed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["read", "unread"]), "確認ボタンは200で{read,unread}だけ返す");
+Check(await ConfirmedAt("op-btn", hank.Id) == t0 && await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == Mid("op-btn", hank.Id)).Select(m => m.ReadAt).SingleAsync()) == t0, "確認ボタンは確認済みと既読を同時に保存する");
+Check(await UnreadCount(hk) < unreadBefore || unreadBefore == 0, "確認ボタンで未読数が減る（または0のまま）");
+Check((await hk.Post(Confirm(Mid("op-btn", hank.Id)), new { })).Code == 200 && await ConfirmedAt("op-btn", hank.Id) == t0, "確認ボタンの再送は冪等（最初の時刻を保つ）");
+Check((await hk.Get(List + "/" + Mid("op-btn", hank.Id))).Json().GetProperty("confirmedAt").ValueKind == JsonValueKind.String, "確認後の本文DTOはconfirmedAtを返す");
+Check(await ConfirmedAt("op-btn", gina.Id) is null, "他の宛先の確認状況は変わらない");
+
 // ---- 流量制限（ユーザー別・IP別） -----------------------------------------------------------------------
 await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 3))
 {
