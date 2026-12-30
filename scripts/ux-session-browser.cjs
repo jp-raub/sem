@@ -42,8 +42,8 @@ async function body({ page, context, base, database, check }) {
  s1 = await snap();
  check(s1.hash === '#/events/' + E, '再ログイン後は、開いていたイベントの画面へ戻る（一覧へ飛ばさない）: ' + s1.hash);
  check(await page.locator('#comment-input').inputValue() === COMMENT && s1.text.includes('入力途中の文面を戻しました'), '再ログイン後は、入力途中のコメントを同じ欄へ戻し、そのことを知らせる');
- check(s1.selected === 0 && regPosts.length === 1, '選択していた枠は戻さない（確保の判断は新しい状態で選び直す）。401の送信は1回だけ');
- await page.locator('[data-slot].empty').first().click(); await submit.click(); await page.waitForSelector('.side .result');
+ check(s1.selected === 1 && regPosts.length === 1, '5分の確保が残っている間は、確保した枠と申込みのモーダルを戻す（確保が切れていれば戻さない）。401の送信は1回だけ');
+ await submit.click(); await page.waitForSelector('.side .result');
  check((await snap()).text.includes('登録完了') && regPosts.length === 2, '選び直して送ると登録できる');
 
  // ---- 2 通信失敗・500：入力と選択を残し、結果が分からないことを伝え、再送は同じ操作として扱う ----

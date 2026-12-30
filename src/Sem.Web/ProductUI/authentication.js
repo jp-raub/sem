@@ -25,7 +25,7 @@
   resume={id:person.id,hash:location.hash,drafts};
  }
  function restoreDrafts(back){
-  let n=0;for(const[id,v] of back.drafts){if(id==='comment-input'&&!document.getElementById(id)){if(window.SemEventView?.restoreEntryComment?.(v))n++;continue;}const e=document.getElementById(id);if(e&&app.contains(e)&&!e.value&&(e.tagName==='TEXTAREA'||e.type==='text')){e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));n++;}}
+  let n=0;for(const[id,v] of back.drafts){if(id==='comment-input'&&(!document.getElementById(id)||document.querySelector('#entry-dialog')?.contains(document.getElementById(id)))){if(window.SemEventView?.restoreEntryComment?.(v))n++;continue;}const e=document.getElementById(id);if(e&&app.contains(e)&&!e.value&&(e.tagName==='TEXTAREA'||e.type==='text')){e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));n++;}}
   if(n){const p=document.createElement('p');p.className='notice';p.setAttribute('role','status');p.textContent='入力途中の文面を戻しました。内容を確かめて、もう一度送信してください。';app.prepend(p);}
  }
  async function json(response){if(!response.ok)throw Error(response.status===429?'操作が多すぎます。しばらく待ってからお試しください。':fail);const text=await response.text();if(text.length>65536)throw Error(fail);return JSON.parse(text);}
