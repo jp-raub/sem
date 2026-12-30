@@ -145,7 +145,7 @@ window.SemCheckinItemView=(()=>{
    lead:'受付のあと、参加者とこのイベントの管理者に表示する確認・対応事項です。参加者の確認は記録するだけで、受付は確認を待たずに完了できます。',
    saved:'保存しました。参加者の確認は項目が変わるともう一度必要になります。',forbidden:'このイベントのチェックイン項目を編集する権限がありません。'});}
   let el=host.querySelector('#event-checkin-items');
-  if(!el){el=document.createElement('div');el.id='event-checkin-items';el.className='checkin-items-edit';host.append(el);}
+  if(!el){el=document.createElement('section');el.id='event-checkin-items';el.className='panel checkin-items-edit';host.append(el);}
   return evInst.mount(c,el,{lazy:true,active:tabOn(host.closest('.manage-panel')?host.closest('.manage-panel').ownerDocument.querySelector('[data-event-tab="manage"]'):null)});
  }
  function resetEvent(){evInst?.reset();evInst=null;evId=null;}
