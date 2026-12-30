@@ -510,14 +510,14 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(lockPosts.length === posts1 && left2 >= 270 && left2 <= 297 && await page.locator('#selection-list .chip').count() === 1 && lockRows().length === 1, '画面を開き直すと、サーバーの確保から選択とモーダルを戻し、残り時間はサーバーの期限から数える（確保を取り直さない）');
  await page.locator('#entry-cancel').click(); await waitRows(0);
  // 時間切れ（画面のタイマー：応答の期限を2.5秒に縮めて確かめる）
- await page.route('**/api/ui/events/*/entry-locks', async route => { const r = await route.fetch(); const j = await r.json(); const now = Date.parse(j.serverNow); await route.fulfill({ response: r, body: JSON.stringify({ ...j, serverNow: new Date(now).toISOString(), expiresAt: new Date(now + 2500).toISOString() }) }); });
+ await page.route('**/api/ui/events/*/entry-locks', async route => { const r = await route.fetch(); const j = await r.json(); const now = Date.parse(j.serverNow); const exp = new Date(now + 2500).toISOString(); sql.prepare('UPDATE EventSlotLocks SET ExpiresAt = ? WHERE EventId = ?').run(exp, eL.E); await route.fulfill({ response: r, body: JSON.stringify({ ...j, serverNow: new Date(now).toISOString(), expiresAt: exp }) }); });
  await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
- await page.waitForSelector('#entry-lock-expired');
+ await page.waitForSelector('#entry-dialog', { state: 'detached', timeout: 8000 });
  await page.unroute('**/api/ui/events/*/entry-locks');
- check(await page.locator('#entry-dialog #submit-entry').isDisabled() && (await page.locator('#entry-cancel').textContent()) === '閉じる' && await page.locator('#entry-lock-left').count() === 0 && (await page.locator('#entry-lock-expired').textContent()).includes('5分'), '時間切れになると、確定ボタンを押せなくし、期限が過ぎた旨と「閉じる」だけにする');
  const regsT = regPosts();
- await page.locator('#entry-cancel').click();
- check(await page.locator('#entry-dialog').count() === 0 && await page.locator('#selection-list .chip').count() === 0 && regPosts() === regsT && !owner(sL.m['A/Vo']).u, '閉じると選択を解除し、登録はしない');
+ await page.waitForFunction(() => document.querySelector('#dialog')?.open && document.querySelector('#dialog-title')?.textContent === '確保の期限が過ぎました');
+ check(await page.locator('#selection-list .chip').count() === 0 && regPosts() === regsT && !owner(sL.m['A/Vo']).u && (await page.locator('#dialog-body').textContent()).includes('入力した回答・コメントは残しています'), '時間切れになると、モーダルを自動で閉じて選択を解除し、期限切れをモーダルで案内する（登録はしない）');
+ await page.locator('#dialog #modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
  sql.prepare('DELETE FROM EventSlotLocks WHERE EventId = ?').run(eL.E);
  // 時間切れ（サーバーの期限：確定を押した時点で拒否）
  await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
