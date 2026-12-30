@@ -9,7 +9,7 @@ namespace Sem.Web.Runtime;
 public enum KindSettingStatus { Ok, Unauthorized, NotFound, Invalid, Conflict, Failed }
 
 /// <summary>画面に返す1種類分。<c>Version</c> 0＝本人の行なし（既定または従来の「通知の既定」から導いた値）。</summary>
-public sealed record NotificationKindView(NotificationKindInfo Info, NotificationKindEffective Effective, long Version);
+public sealed record NotificationKindView(NotificationKindInfo Info, NotificationKindEffective Effective, long Version, NotificationKindSavedSetting Setting);
 public sealed record NotificationKindList(bool PushUsable, IReadOnlyList<NotificationKindView> Kinds);
 public sealed record NotificationKindResult(KindSettingStatus Status, NotificationKindList? List = null, NotificationKindView? Kind = null);
 
@@ -28,11 +28,12 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
         await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp, ct) &&
         !await db.RevokedAuthSessions.AsNoTracking().AnyAsync(r => r.TokenHash == s.SessionHash, ct);
 
-    static NotificationKindSavedSetting? Legacy(string kind, UserEventNotificationDefault? d) => d is null ? null : kind switch
+    // 従来の3種類は、行がなければ従来の既定値（NotificationDefaults.Value。曲開始のプッシュはオフ）を使う。実際の配信・イベント作成時のコピーと画面の表示をそろえるため。
+    static NotificationKindSavedSetting? Legacy(string kind, UserEventNotificationDefault? d) => kind switch
     {
-        "opening" => new(false, d.PushOpening, null),
-        "preparation" => new(false, d.PushPreparation, null),
-        "part-start" => new(false, d.PushPartStart, null),
+        "opening" => new(false, d?.PushOpening ?? NotificationDefaults.Value.PushOpening, null),
+        "preparation" => new(false, d?.PushPreparation ?? NotificationDefaults.Value.PushPreparation, null),
+        "part-start" => new(false, d?.PushPartStart ?? NotificationDefaults.Value.PushPartStart, null),
         _ => null
     };
 
@@ -45,7 +46,7 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
         {
             rows.TryGetValue(k.Id, out var row);
             var saved = row is null ? Legacy(k.Id, legacy) : new NotificationKindSavedSetting(row.MailEnabled, row.PushEnabled, row.LeadMinutes);
-            return new NotificationKindView(k, NotificationKindRules.Resolve(k, saved, pushUsable), row?.Version ?? 0);
+            return new NotificationKindView(k, NotificationKindRules.Resolve(k, saved, pushUsable), row?.Version ?? 0, saved ?? NotificationKindRules.Default(k, pushUsable));
         }).ToList();
         return new(pushUsable, kinds);
     }

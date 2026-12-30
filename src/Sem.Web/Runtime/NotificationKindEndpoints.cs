@@ -7,7 +7,7 @@ namespace Sem.Web.Runtime;
 
 /// <summary>
 /// 種類ごとの通知設定（QNT9・36=A）の読取・保存API。実認証モード（<c>MapSemEventCreation</c> 経由）だけ。通常セッションの本人だけで、キーは常にセッションの利用者（他人の設定を指定する入力はない）。
-/// <c>GET /api/ui/notification-kinds</c>：<c>{pushUsable, kinds:[{id, category, name, mail, push, mailCanChange, pushCanChange, leadMinutes, notice, version}]}</c>（行なしは version 0）。
+/// <c>GET /api/ui/notification-kinds</c>：<c>{pushUsable, kinds:[{id, category, name, mail, push, mailCanChange, pushCanChange, leadMinutes, savedMail, savedPush, notice, version}]}（mail・push は実効値、savedMail・savedPush は本人が保存した値で、プッシュが使えない間も保持される）</c>（行なしは version 0）。
 /// <c>POST /api/ui/notification-kinds/{id}</c>：本文は <c>{expectedVersion, mail, push, leadMinutes}</c> のちょうど4項目（leadMinutes は数値か null）。期待版が違えば409（code=version）。
 /// 保存してよい組み合わせは <see cref="NotificationKindRules.IsValidToSave"/>（QNT2：どちらか1つ以上。プッシュのみの種類はメールを保存しない）。応答は更新後の1種類。入力値は反響しない。
 /// </summary>
@@ -47,7 +47,7 @@ public static class NotificationKindEndpoints
     static object Item(NotificationKindView v) => new
     {
         id = v.Info.Id, category = CategoryName(v.Info.Category), name = v.Info.Name, mail = v.Effective.Mail, push = v.Effective.Push,
-        mailCanChange = v.Effective.MailCanChange, pushCanChange = v.Effective.PushCanChange, leadMinutes = v.Effective.LeadMinutes, notice = v.Effective.Notice, version = v.Version
+        mailCanChange = v.Effective.MailCanChange, pushCanChange = v.Effective.PushCanChange, leadMinutes = v.Effective.LeadMinutes, savedMail = v.Setting.Mail, savedPush = v.Setting.Push, notice = v.Effective.Notice, version = v.Version
     };
 
     static async Task<bool> Fail(HttpContext c, NotificationKindResult r)
