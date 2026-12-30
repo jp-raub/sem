@@ -208,6 +208,7 @@ static class ProfileQuestionChecks
         Check(delFree.Code == 200 && !Texts(delFree.Json()).Contains("ひとこと"), "回答の無い設問は削除できる");
         Check(!await h.Db(d => d.ProfileQuestions.AnyAsync(q => q.Id == qOff)), "回答が無い設問は物理削除（行が残らない）");
         Check(await h.Db(d => d.Audits.AnyAsync(x => x.Action == "ProfileQuestionDeleted" && x.EntityId == qOff)), "削除の監査 ProfileQuestionDeleted（EntityId＝設問ID）");
+        Check(await h.Db(async d => { var a = await d.Audits.AsNoTracking().FirstAsync(x => x.Action == "ProfileQuestionDeleted" && x.EntityId == qOff); return AuditState.Parse(a.BeforeState)?.Any(k => k.Key == "設問文") == true && a.AfterState is null; }), "削除の状態データは操作前だけ（操作後なし）");
         Check(ansBefore == await AnsFp(h), "削除でも回答は不変");
         cj = delFree.Json(); v = Ver(cj);
         var revive = await a.Post(Path, Req(v, [.. Ex(cj), Q(qOff, "復活")]));
@@ -246,6 +247,7 @@ static class ProfileQuestionChecks
         var renamed = await a.Post(Path, Req(v, With(ex, qText, q => q["text"] = "好きな楽器は何？")));
         Check(renamed.Code == 200 && Texts(renamed.Json()).Contains("好きな楽器は何？") && ansBefore == await AnsFp(h), "改名しても回答は残る");
         Check(await h.Db(d => d.Audits.AnyAsync(x => x.Action == "ProfileQuestionUpdated" && x.EntityId == qText)), "改名の監査 ProfileQuestionUpdated");
+        Check(await h.Db(async d => { var a = await d.Audits.AsNoTracking().FirstAsync(x => x.Action == "ProfileQuestionUpdated" && x.EntityId == qText && x.BeforeState != null); var b = AuditState.Parse(a.BeforeState); var n = AuditState.Parse(a.AfterState); return b is not null && n is not null && b.First(k => k.Key == "設問文").Value != n.First(k => k.Key == "設問文").Value; }), "改名の状態データは設問文の変更前後");
         v = Ver(renamed.Json()); ex = Ex(renamed.Json()); ex.Reverse();
         var movedBefore = await Counts(h);
         var moved = await a.Post(Path, Req(v, ex.Cast<object>()));

@@ -161,9 +161,11 @@ public sealed class BackupScheduleService(ApplicationDbContext db, TimeProvider 
         }
 
         // ---- 監査：時刻の前後だけ（同じコミット）。
+        var stateBefore = AuditState.Build(("自動バックアップの時刻（JST）", BackupScheduleRules.Format(currentMinutes)));
+        var stateAfter = AuditState.Build(("自動バックアップの時刻（JST）", BackupScheduleRules.Format(minutes)));
         db.Audits.Add(new Audit
         {
-            Id = key, ActorId = actor, Action = AuditAction, EntityId = AuditEntity, At = now,
+            Id = key, ActorId = actor, Action = AuditAction, EntityId = AuditEntity, At = now, BeforeState = stateBefore, AfterState = stateAfter,
             Detail = BackupScheduleRules.Format(currentMinutes) + "→" + BackupScheduleRules.Format(minutes) + "（JST）"
         });
         if (await db.SaveChangesAsync(ct) != (row is null ? 2 : 1)) throw new Abort(new(EventAdminStatus.Failed));

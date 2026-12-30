@@ -322,10 +322,11 @@
         "AccountRecoveryRequest",
         "AdminNotificationPreference",
         "AdminNotificationDelivery",
-        "SelfReleaseRequest"
+        "SelfReleaseRequest",
+        "ApprovalRecord"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "0e8735f774921908d9d5723888f4e07a3608d2d38b0692a98ddc26c69f932bbf"
+      "outputSha256": "9a7e342e2acfdf376350f1adb17387e17abbf3e95ee70fc0c4653214a49c22b7"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -354,7 +355,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "ed036a6f9f93d2617630c425a0cd56b0830fc3ff3059307c98ae2b0c52e21cc2"
+      "sha256": "4d59f4e761c8faee2cf0ec6ca55f5ea5e6474d10e810fe015550dff132d1258c"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -859,7 +860,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "76f27ee257bd29d77275c8e9458c732a12a2081af83f62aa405cab0dbf30e92a"
+      "sha256": "f48d5ff4de56461cbad93b1746ccb1c298858b1fd08c8ae751af3499702908d4"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1045,6 +1046,16 @@
       "path": "Data/Migrations/20261229030655_AddCustomCss.Designer.cs",
       "source": "Data/Migrations/20261229030655_AddCustomCss.Designer.cs",
       "sha256": "bceaaf8e60b0cd2930ffc9354dd87e7a9c0f8149ae1e786b9427d9a2c404e124"
+    },
+    {
+      "path": "Data/Migrations/20261229150952_AddOperationHistory.cs",
+      "source": "Data/Migrations/20261229150952_AddOperationHistory.cs",
+      "sha256": "fd2591e79bcd9cd20b388f3a02ee82d827931918e71d5e3f6c938d8977687bb9"
+    },
+    {
+      "path": "Data/Migrations/20261229150952_AddOperationHistory.Designer.cs",
+      "source": "Data/Migrations/20261229150952_AddOperationHistory.Designer.cs",
+      "sha256": "2cd1a971ea77a3733823f13c4b78513917671c39dfdc8f7d99303799ee564cd0"
     }
   ],
   "migrationIds": [
@@ -1114,7 +1125,8 @@
     "20261228235629_AddDesignStyle",
     "20261229003000_AddSelfReleaseRequests",
     "20261229012609_AddEventWaitlist",
-    "20261229030655_AddCustomCss"
+    "20261229030655_AddCustomCss",
+    "20261229150952_AddOperationHistory"
   ],
   "postBaselineChanges": [
     {
@@ -1427,6 +1439,19 @@
       ],
       "changedModelFiles": [
         "Models/Core/ThemeSelectionPreference.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261229150952_AddOperationHistory",
+      "reason": "サービス管理の「操作履歴」に操作前後の状態データを残し、「監査履歴」に承認・否認の判断（申請者・確認者・結果・理由）を残すため。既存の表は Audits へ列とCHECKを足すだけで、既存の行は変えない（既存行の状態データはNULL＝記録なし）。承認履歴は新表で、過去の判断は持たない。",
+      "added": [
+        "列 Audits.BeforeState・AfterState（TEXT NULL、各1〜4000文字のCHECK CK_Audit_State）。既存行はNULL",
+        "表 ApprovalRecords（承認・否認の履歴。種類・申請ID・申請者・確認者・結果・申請日時・判断日時・要約・申請理由・判断理由。CHECK CK_ApprovalRecord_Kind／Result／Text／At、一意索引 Kind+RequestId、索引 DecidedAt・ApplicantId）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

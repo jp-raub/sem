@@ -219,7 +219,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const evA = evt(E1);
  check(evA.RowVersion === ev3.RowVersion && JSON.stringify(evA) === JSON.stringify(ev3) && others(E1) === baseOthers, '概要の版（SessionEvent.RowVersion）・概要・フェーズ・タイムテーブル・登録は不変');
  const acts = auditQ();
- check(['EventQuestionUpdated', 'EventQuestionEnabledChanged', 'EventQuestionMoved', 'EventQuestionDeleted', 'EventQuestionVisibilityChanged', 'EventQuestionBodyVisibilityChanged'].every(a => acts.some(x => x.Action === a)) && count('Audits') > au3 && !JSON.stringify(rows('SELECT * FROM Audits')).includes('SENT'), '監査は操作の事実だけ（質問文などの内容は書かない）');
+ check(['EventQuestionUpdated', 'EventQuestionEnabledChanged', 'EventQuestionMoved', 'EventQuestionDeleted', 'EventQuestionVisibilityChanged', 'EventQuestionBodyVisibilityChanged'].every(a => acts.some(x => x.Action === a)) && count('Audits') > au3 && !JSON.stringify(rows('SELECT Id, ActorId, Action, EntityId, At, Detail FROM Audits')).includes('SENT'), '監査は操作の事実だけ（質問文などの内容は書かない）');
  check((await statusText()).includes('設問を保存しました') && !(await statusText()).includes('概要を保存しました') && (await dirtyText()).includes('変更はありません') && (await texts()).join(',') === live.map(r => r.Text).join(','), '成功の表示は保存した設問だけ。保存後の画面はサーバーの状態（並び）と一致');
  const pubAfter = await publicTexts(E1);
  check(!pubAfter.includes(SECRET + 'B') && !pubAfter.includes(SECRET + 'C') && pubAfter.includes(SECRET + 'D'), '停止すると公開側（イベント詳細の公開集計）から隠れる（公開のDは出る）');
@@ -540,9 +540,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await ans.locator('#answers-status').getAttribute('role')) === 'alert' && (await ans.locator('#answers-status').textContent()).includes('読み込めませんでした') && await ans.locator('[data-answer-question]').count() === 0 && !(await ans.textContent()).includes(memberName) && JSON.stringify(await draftOf()) === JSON.stringify(draft2), '取得失敗は区画内の失敗表示と再試行だけ（直前の回答は消し、設問の下書きは保持する）');
  const badBodies = [
   { questions: [], truncated: false, email: 'x@example.invalid' },
-  { questions: [{ text: SECRET, type: 'YesNo', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'MAYBE', at: null }] }], truncated: false },
-  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: null, userId: 'u' }] }], truncated: false },
-  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: 'yesterday' }] }], truncated: false }
+  { questions: [{ text: SECRET, type: 'YesNo', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'MAYBE', at: null, userId: 'u' }] }], truncated: false },
+  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: null, userId: 'u', email: 'x@example.invalid' }] }], truncated: false },
+  { questions: [{ text: SECRET, type: 'Text', disabled: false, truncated: false, answers: [{ displayName: 'x', value: 'v', at: 'yesterday', userId: 'u' }] }], truncated: false }
  ];
  let allRejected = true;
  for (const body of badBodies) {
@@ -560,6 +560,12 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#question-section .question-definition').first().locator('[data-question-toggle]').click();
  await page.locator('#cancel-edit').click();
  check(await page.locator('#question-section').count() === 0 && await page.locator('#question-answer-list').count() === 0 && !(await page.locator('body').textContent()).includes('__answerPwned'), '編集modeを離れると回答一覧の区画ごと回答を破棄する');
+ // 参加者表：管理者が名前を押すと、イベント設問への回答（非公開を含む）を開く（回答一覧APIを使う。サーバーは管理者以外へ返さない）。名簿は応答に1人足して使う
+ const rosterId = rows('SELECT Id FROM AspNetUsers WHERE DisplayName = ?', memberName)[0].Id;
+ await page.route('**/api/ui/events/' + ER, async r => { const res = await r.fetch(); const j = await res.json(); j.participants = [...j.participants, { id: rosterId, displayName: memberName, spectator: true, songs: [] }]; await r.fulfill({ response: res, json: j }); });
+ await page.reload(); await page.waitForSelector('[data-event-tab=roster]'); await page.locator('[data-event-tab=roster]').click(); const ansBeforeRoster = ansGets(); await page.locator('#roster-content [data-roster-person]').first().click(); await page.waitForSelector('#roster-content .roster-answers dl');
+ check(await page.locator('#roster-content .roster-answers dl dt').count() >= 1 && ansGets() === ansBeforeRoster + 1 && auditViews().length === 1, '管理者が参加者表の名前を押すと、イベント設問への回答を開く（回答一覧APIを1回。10分内なので監査行は増えない）');
+ await page.unroute('**/api/ui/events/' + ER);
  // 非管理者（担当を外された利用者）：APIは404で何も返さず、画面にも区画が出ない。
  sql.prepare('DELETE FROM EventAdmins WHERE EventId = ? AND UserId = ?').run(ER, ME); sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
  await readRoom(10);

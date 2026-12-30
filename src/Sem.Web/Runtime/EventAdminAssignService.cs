@@ -277,7 +277,12 @@ public sealed class EventAdminAssignService(ApplicationDbContext db, TimeProvide
             .Concat(toRemove.Select(id => (Action: RevokedAction, Id: id, Detail: AuditDetailText.Summary("解除：" + Who(id) + (id == s.UserId ? "（自己解除）" : "")))))
             .ToArray();
         for (var i = 0; i < actions.Length; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = eventId + "/" + actions[i].Id, Detail = actions[i].Detail, At = at });
+        {
+            var granted = actions[i].Action == GrantedAction;
+            var was = AuditState.Build(("担当管理者", granted ? "なし" : "あり"));
+            var after = AuditState.Build(("担当管理者", granted ? "あり" : "なし"));
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = eventId + "/" + actions[i].Id, Detail = actions[i].Detail, BeforeState = was, AfterState = after, At = at });
+        }
         if (await db.SaveChangesAsync(ct) != actions.Length) throw new Abort(new(EventAdminAssignStatus.Failed));
         db.ChangeTracker.Clear();
 

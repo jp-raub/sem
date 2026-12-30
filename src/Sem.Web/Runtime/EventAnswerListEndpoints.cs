@@ -4,7 +4,7 @@ namespace Sem.Web.Runtime;
 
 /// <summary>
 /// イベント設問の回答一覧（管理者のみ）の閲覧API（GET のみ・本文／クエリ不可・no-store）。実認証モード（<c>MapSemEventOverview</c> 経由）だけに登録され、demoには存在しない。
-/// 非担当・不明は区別せず同じ本文の404。応答は固定キー集合（<c>questions[].{text,type,disabled,answers[].{displayName,value,at},truncated}</c> と <c>truncated</c>）で、メール・内部ID・認証情報を含まない。
+/// 非担当・不明は区別せず同じ本文の404。応答は固定キー集合（<c>questions[].{text,type,disabled,answers[].{displayName,userId,value,at},truncated}</c> と <c>truncated</c>）で、メール・認証情報を含まない（userIdは管理者の参加者表が本人の回答を引くためだけに返す）。
 /// 閲覧は <c>Audits</c> に残す（<see cref="EventAnswerListService"/>）。監査の書込みに失敗したら回答を返さず、入力・回答をechoしない。
 /// </summary>
 public static class EventAnswerListEndpoints
@@ -41,7 +41,7 @@ public static class EventAnswerListEndpoints
                     questions = r.State!.Questions.Select(q => new
                     {
                         text = q.Text, type = q.Type, disabled = q.Disabled,
-                        answers = q.Answers.Select(a => new { displayName = a.DisplayName, value = a.Value, at = a.At }),
+                        answers = q.Answers.Select(a => new { displayName = a.DisplayName, userId = a.UserId, value = a.Value, at = a.At }),
                         truncated = q.Truncated
                     }),
                     truncated = r.State.Truncated

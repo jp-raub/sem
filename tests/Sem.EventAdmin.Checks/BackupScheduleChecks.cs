@@ -168,6 +168,7 @@ static class BackupScheduleChecks
 
         // ---- 監査：BackupScheduleChanged・EntityId=backup・Detail は時刻の前後だけ -------------------------------------------------------
         var audits = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "BackupScheduleChanged").OrderBy(x => x.At).ThenBy(x => x.Detail).ToListAsync());
+        Check(audits.All(x => AuditState.Parse(x.BeforeState)?.Count == 1 && AuditState.Parse(x.AfterState)?.Count == 1), "自動バックアップ時刻の前後が状態データに残る");
         var versionNow = (await ca.Get(Route)).Json().GetProperty("version").GetInt64();
         Check(audits.Count == versionNow && audits.All(x => x.EntityId == "backup" && x.Id.StartsWith("bks:") && x.Detail is { Length: > 0 and <= 1000 } && x.Detail.EndsWith("（JST）") && x.ActorId is not "" && x.Id.Length <= 100),
             "監査は版の数（保存の成功ごと）だけ・EntityId=backup・Id は bks:。実際：" + audits.Count + "/" + versionNow);

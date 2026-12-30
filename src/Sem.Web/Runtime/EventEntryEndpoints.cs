@@ -413,19 +413,22 @@ public static class EventEntryEndpoints
     // 申請の一覧・取り下げ・判断。本文は list・cancel が空のオブジェクト、decision が {approve: 真偽} だけ。
     static async Task SelfReleaseRequestAction(HttpContext c, string id, string? requestId, string action)
     {
-        var entry = await Begin(c, id, "event-entry-my-release-request:", o => o.SelfReleaseUserPermitLimit, 256, requireManage: action == "decision");
+        var entry = await Begin(c, id, "event-entry-my-release-request:", o => o.SelfReleaseUserPermitLimit, action == "decision" ? 2560 : 256, requireManage: action == "decision");
         if (entry is null) return;
         var service = c.RequestServices.GetRequiredService<EventEntryService>();
         using (entry.Document)
         {
             var root = entry.Document.RootElement;
-            bool approve = false;
+            bool approve = false; string? decisionReason = null;
             if (root.ValueKind != JsonValueKind.Object) { await WriteInvalid(c, "body"); return; }
             var props = root.EnumerateObject().ToArray();
             if (action == "decision")
             {
-                if (props.Length != 1 || props[0].Name != "approve" || props[0].Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) { await WriteInvalid(c, "body"); return; }
-                approve = props[0].Value.ValueKind == JsonValueKind.True;
+                // 本文は {approve} または {approve, reason}（reason は承認・否認の理由。任意・500字まで）。
+                var ap = props.Where(p => p.Name == "approve").ToArray(); var rs = props.Where(p => p.Name == "reason").ToArray();
+                if (props.Length is not (1 or 2) || ap.Length != 1 || rs.Length != props.Length - 1 || ap[0].Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                    || rs.Length == 1 && (rs[0].Value.ValueKind != JsonValueKind.String || !AccountDeletionEndpoints.ReasonText(rs[0].Value.GetString() ?? "", out decisionReason))) { await WriteInvalid(c, "body"); return; }
+                approve = ap[0].Value.ValueKind == JsonValueKind.True;
             }
             else if (props.Length != 0) { await WriteInvalid(c, "body"); return; }
             if (requestId is not null && (requestId.Length is 0 or > 64 || !requestId.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is ':' or '-' or '_'))) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
@@ -433,7 +436,7 @@ public static class EventEntryEndpoints
             var r = action switch
             {
                                 "cancel" => await service.CancelSelfReleaseRequestAsync(entry.Session, id, requestId!, c.RequestAborted),
-                _ => await service.DecideSelfReleaseAsync(entry.Session, id, requestId!, approve, c.RequestAborted)
+                _ => await service.DecideSelfReleaseAsync(entry.Session, id, requestId!, approve, c.RequestAborted, decisionReason)
             };
             switch (r.Status)
             {

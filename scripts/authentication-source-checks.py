@@ -511,9 +511,9 @@ assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor
 assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
 # イベント設問の回答一覧（管理者のみ）のUI。製品API（GET .../questions/answers）だけを手動の「最新を取得」で呼ぶ（自動再取得・定期取得なし）・応答は厳密なバリデーターを通ったものだけ・表示名と回答は esc 経由の文字・端末ストレージ／メール／内部IDを扱わない・失敗は区画内の表示と再試行だけで設問の下書きに触れない。
 ans_ui=''.join(l for l in view.split(' // ---- イベント設問の回答一覧（管理者のみ）',1)[1].split(" // ---- 管理者による登録の解除（WP16 PR④）",1)[0].splitlines(True) if not l.strip().startswith('//'))
-assert "'/questions/answers'" in ans_ui and "ansKeys='questions,truncated'" in ans_ui and "ansQKeys='answers,disabled,text,truncated,type'" in ans_ui and "ansAKeys='at,displayName,value'" in ans_ui and 'ansValid(v)' in ans_ui and "cache:'no-store'" in ans_ui and 'signal:c.signal' in ans_ui
+assert "'/questions/answers'" in ans_ui and "ansKeys='questions,truncated'" in ans_ui and "ansQKeys='answers,disabled,text,truncated,type'" in ans_ui and "ansAKeys='at,displayName,userId,value'" in ans_ui and 'ansValid(v)' in ans_ui and "cache:'no-store'" in ans_ui and 'signal:c.signal' in ans_ui
 assert 'esc(x.displayName)' in ans_ui and 'esc(x.value)' in ans_ui and 'esc(q.text)' in ans_ui and "id=\"answers-fetch\"" in ans_ui and "id=\"answers-retry\"" in ans_ui
-for forbidden in ('localStorage','sessionStorage','indexedDB','document.cookie','innerText','insertAdjacentHTML','document.write','eval(','new Function','setInterval','setTimeout','mail','Mail','userId','UserId','method:','qsPaint','overviewPaint'):
+for forbidden in ('localStorage','sessionStorage','indexedDB','document.cookie','innerText','insertAdjacentHTML','document.write','eval(','new Function','setInterval','setTimeout','mail','Mail','x.userId','UserId','method:','qsPaint','overviewPaint'):
     assert forbidden not in ans_ui, forbidden  # 端末へ保存せず・定期取得せず・メール／内部IDを扱わず・書込みをせず・設問の下書きの再描画を起こさない
 assert ans_ui.count('fetch(')==1 and ans_ui.count("'/api/ui/events/'")==1  # 回答一覧の取得はこの1か所だけ（GET）
 assert 'ansPaint(s)' in ans_ui and 'qsReset' in view and 'qs.ans?.controller?.abort()' in view  # 取得は編集modeを離れると中断・破棄する
@@ -599,11 +599,11 @@ al_endpoint_code=''.join(l for l in al_endpoints.splitlines(True) if not l.strip
 assert 'MapSemEventAnswerList' in overview_reader and 'MapSemEventAnswerList' not in program and 'EventAnswerList' not in program and 'AddScoped<EventAnswerListService>' in create_endpoints  # demoと製品Program.csには現れない
 assert al_endpoint_code.count('MapGet')==1 and all(w not in al_endpoint_code for w in ('MapPost','MapPut','MapDelete','MapPatch','JsonPostBoundary.ReadAsync')) and '/api/ui/events/{id}/questions/answers"' in al_endpoint_code and 'RequireRateLimiting(EventDetailEndpoints.ReadPolicy)' in al_endpoint_code and '"no-store"' in al_endpoint_code and 'TryEnter("event-answers-view:"' in al_endpoint_code and 'AnswerListUserPermitLimit' in al_endpoint_code and 'AnswerListUserPermitLimit' in create_endpoints and 'StatusCodes.Status404NotFound' in al_endpoint_code and 'ProfileEditEndpoints.Session' in al_endpoint_code
 assert 'u.IsAdmin' in al_code and 'x.Admins' in al_code and 'u.Enabled' in al_code and 'u.EmailConfirmed' in al_code and 'u.SecurityStamp == s.Stamp' in al_code and 'RevokedAuthSessions' in al_code  # 権限は毎回DB
-assert 'BeginTransaction(deferred: false)' in al_code and 'RollbackAsync' in al_code and 'DedupeWindow = TimeSpan.FromMinutes(10)' in al_code and 'clock.GetUtcNow()' in al_code and 'select new { u.DisplayName, u.Enabled, a.Value, a.UpdatedAt }' in al_code and 'PerQuestionMax = 200, TotalMax = 1000' in al_code  # BEGIN IMMEDIATE・10分デデュープ（TimeProviderだけ）・選択する列は表示名・回答・日時だけ・件数上限
+assert 'BeginTransaction(deferred: false)' in al_code and 'RollbackAsync' in al_code and 'DedupeWindow = TimeSpan.FromMinutes(10)' in al_code and 'clock.GetUtcNow()' in al_code and 'select new { u.DisplayName, u.Enabled, a.Value, a.UpdatedAt, a.UserId }' in al_code and 'PerQuestionMax = 200, TotalMax = 1000' in al_code  # BEGIN IMMEDIATE・10分デデュープ（TimeProviderだけ）・選択する列は表示名・回答・日時だけ・件数上限
 assert al_code.count('new Audit')==1 and al_code.count('db.Audits.Add(')==1 and 'Action = ViewedAction, EntityId = eventId' in al_code and 'Detail = "回答一覧の閲覧（" + list.Count + "設問・" + count + "件）"' in al_code and not any(w in al_code.split('new Audit',1)[1].split('});',1)[0] for w in ('DisplayName','Email','Name','Text','Value','answer'))  # Auditsへ名前・回答を書かない（件数だけの固定要約）
 for forbidden in ('.Email','UserName','PasswordHash','Users.Add','EventQuestionAnswers.Add','EventQuestionAnswers.Remove','EventQuestionAnswers.Update','ExecuteUpdate','ExecuteDelete','SqlQuery','FromSql','DateTime.Now','DateTime.UtcNow','DateTimeOffset.UtcNow','ILogger','LogInformation','LogWarning','LogError','Console.'):
     assert forbidden not in al_code.replace('EmailConfirmed','') and forbidden not in al_endpoint_code, forbidden  # メール・認証情報を選ばず・回答に書かず・現在時刻はTimeProviderだけ・ログを出さない
-assert 'UserId' not in ''.join(m.split(';',1)[0] for m in al_endpoint_code.split('WriteAsJsonAsync(new')[1:]) and 'a.UserId' not in al_code.split('select new {',1)[1].split('}',1)[0]  # 応答・選択列へ利用者IDを含めない（並びの安定化にだけ使う）
+assert "userId = a.UserId" in al_endpoint_code and 'Email' not in al_code.split('select new {',1)[1].split('}',1)[0] and 'SecurityStamp' not in al_code.split('select new {',1)[1].split('}',1)[0]  # 応答は回答者のuserIdだけを足す（管理者の参加者表が本人の回答を引く）。メール・認証情報は選択しない
 assert al_code.count('SecurityStamp')==1 and 'u.SecurityStamp == s.Stamp' in al_code  # 認証情報の列は再確認の比較だけ（選択・返却しない）
 assert 'EventAnswerListService.ViewedAction' in au_reader and 'ViewedAction = "EventAnswersViewed"' in al_code  # 監査ログの表示名
 for source_file in web.rglob('*.cs'):
@@ -1705,7 +1705,7 @@ for _src,_names in ((iv_code,('NotificationTitle','NotificationBody')),(ii_code,
         assert _m, _n+'：通知の文言は補間なしの固定文言（const）'
 assert '#/invitations' in ii_code and 'ILogger' not in iv_code+ii_code and 'Console.' not in iv_code+ii_code  # 判断通知は #/invitations を案内。ログ・出力なし
 _rq=(root/'tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs').read_text(); _is=(root/'tests/Sem.EventAdmin.Checks/InvitationIssueChecks.cs').read_text()
-assert 'InvitationRequestService.NotificationBody' in _rq and '"Audits,InvitationRequests,Messages"' in _rq and '"Messages", "i_fail_message"' in _rq and 'InvitationIssueService.RejectedNotificationBody' in _is and '"Audits,InvitationRequests,Invitations,Messages"' in _is and '"Messages", "i_fail_msg"' in _is and '/api/ui/messages/unread' in _rq  # 検査：宛先・不変・巻き戻し・MessageReader
+assert 'InvitationRequestService.NotificationBody' in _rq and '"Audits,InvitationRequests,Messages"' in _rq and '"Messages", "i_fail_message"' in _rq and 'InvitationIssueService.RejectedNotificationBody' in _is and '"ApprovalRecords,Audits,InvitationRequests,Invitations,Messages"' in _is and '"Messages", "i_fail_msg"' in _is and '/api/ui/messages/unread' in _rq  # 検査：宛先・不変・巻き戻し・MessageReader
 assert '## 受信箱通知（WP25 PR①）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text()
 # 招待リンクの表示API（WP23 PR④。サーバーのみ・UI未接続）。読取専用：Invitations・Audits等を書かない。権限はDBで毎回確認・有効のときだけ復号・TokenHash一致のときだけ返す・
 # トークンをログ／監査／例外へ出さない・ILogger／Console不使用・TimeProviderのみ・no-store・Program.cs不変（MapSemInvitationWrites経由で登録）。
@@ -2175,7 +2175,7 @@ assert _http.index('policy.AllowsEndpoint(target.Endpoint)')<_http.index('http.S
 assert 'PushDeviceRules.IsAllowedEndpoint(endpoint)' in _http and 'public static bool IsAllowedEndpoint(string text) => Endpoint(text);' in (web/'Runtime/PushDeviceRules.cs').read_text()  # 登録時と同じ許可規則
 assert 'PushContent(redacted)' in _c['IPushSender.cs'] and 'Invalid push content.' in _c['IPushSender.cs']  # 本文・鍵の型も値を出さない
 assert 'PushTarget(redacted)' in _c['IPushSender.cs'] and 'PushVapidSettings(redacted)' in _c['PushVapid.cs'] and 'FixedTimeEquals' in _c['PushVapid.cs'] and 'DSASignatureFormat.IeeeP1363FixedFieldConcatenation' in _c['PushVapid.cs'] and 'ES256' in _c['PushVapid.cs'] and 'JwtLifetimeSeconds = 3600' in _c['PushVapid.cs']  # 値を出さない・ES256・exp≤12時間
-_srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix()]
+_srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix() and p.name!='OperationHistoryCatalog.cs']  # 操作履歴の表示名の表（Action文字列を引くだけで、監査を書く・読む経路ではない）は、Action文字列の書き手の走査から除く
 _content_users=[p.relative_to(root).as_posix() for p in _srcs if 'new PushContent(' in p.read_text()]
 assert sorted(_content_users)==['src/Sem.Web/Runtime/Delivery/NotificationWorker.Content.cs','src/Sem.Web/Runtime/PushDeviceTestService.cs']  # 本文（PushContent）を作る呼び出し元は端末別テスト送信と、ワーカーの本文の組み立て（T71 PR③b）だけ
 _enc=_strip(_dl/'PushPayloadEncryption.cs')  # T71 PR①：Push本文の暗号化（純粋関数。送信・ログ・時計・設定・保存を持たない）
@@ -2827,11 +2827,16 @@ print('メール文面の編集画面: 編集APIだけを呼ぶ・確認を挟�
 # 全体管理者の全体の監査履歴（T63）：読取専用API・全体管理者だけ・画面は textContent だけで組み立てる。
 _ga = (web/'Runtime/GlobalAuditReader.cs').read_text()
 assert '"/api/ui/admin/audit"' in _ga and 'MapSemGlobalAudit' in (web/'Runtime/EventOverviewReader.cs').read_text()
-assert 'if (!user.IsAdmin) return new(EventAdminAssignStatus.NotFound)' in _ga and 'Max = 200' in _ga and 'MapGet(' in _ga and 'MapPost' not in _ga
+assert 'return user.IsAdmin ? EventAdminAssignStatus.Ok : EventAdminAssignStatus.NotFound' in _ga and 'Max = 200' in _ga and 'MapGet(' in _ga and 'MapPost' not in _ga
 assert 'window.SemGlobalAuditView' in admin_view and "'#/admin/history'" in admin_view and 'innerHTML' not in admin_view.split('window.SemGlobalAuditView')[1]
 _auth_js = (web/'ProductUI/authentication.js').read_text()
 assert "'#/admin/history'" in _auth_js and 'SemGlobalAuditView.render' in _auth_js
-print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。')
+_ah = (web/'Runtime/ApprovalHistoryReader.cs').read_text()
+assert _ah.count('MapGet(') == 2 and 'MapPost' not in _ah and 'AuthorizeAsync' in _ah and 'ApprovalRecords' in _ah and 'Email' not in _ah.replace('メール', '') and 'Detail' not in _ah.split('class ApprovalHistoryEndpoints')[1].split('MapSemApprovalHistory')[0]
+assert "'/api/ui/admin/audit/{id}'".replace("'", '"') in _ga and _ga.count('MapGet(') == 2 and 'AuditState.Parse' in _ga and 'BeforeState' in _ga
+assert 'ApprovalRecordWriter.Add' in (web/'Runtime/AccountDeletionService.cs').read_text() and 'ApprovalRecordWriter.Add' in (web/'Runtime/AccountRecoveryService.cs').read_text() and 'ApprovalRecordWriter.Add' in (web/'Runtime/InvitationIssueService.cs').read_text() and 'ApprovalRecordWriter.Add' in (web/'Runtime/EventEntryService.SelfRelease.cs').read_text()  # 4種の判断が承認履歴を同じコミットで残す
+assert 'ApprovalRecords' in (root/'src/Sem.Hosting/AccountErasure.cs').read_text() and 'Forbidden' in (web/'Runtime/AuditState.cs').read_text()  # 申請者の削除で理由を消す・状態データは秘密の項目名を拒否する
+print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。操作履歴の詳細・承認履歴は読取だけ。')
 
 # 対象に束縛するパスキー再認証（T57 PR③a）：Sem.Authentication に閉じ、標準Identityの境界（IPasskeyReauthentication）を使う。保存は EmailTickets（接頭辞 arq:）でmigrationなし。
 _bound = (root/'src/Sem.Authentication/BoundActionReauthentication.cs').read_text()

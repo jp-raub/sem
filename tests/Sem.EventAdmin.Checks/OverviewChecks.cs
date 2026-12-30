@@ -182,6 +182,9 @@ static class OverviewChecks
             Check(e.RowVersion == 2, "概要の版は+1");
             var audit = await d.Audits.AsNoTracking().SingleAsync(x => x.Action == "EventOverviewSaved");
             Check(audit.Action == "EventOverviewSaved" && audit.ActorId == manager.Id && audit.EntityId == E1 && audit.At == h.Clock.Now.ToUnixTimeSeconds(), "監査は保存者・保存の事実・イベントID・時刻");
+            var sb = AuditState.Parse(audit.BeforeState)?.ToDictionary(x => x.Key, x => x.Value); var sa = AuditState.Parse(audit.AfterState)?.ToDictionary(x => x.Key, x => x.Value);
+            Check(sb is not null && sa is not null && sa["タイトル"] == "保存後の題名" && sb["タイトル"] != sa["タイトル"] && sb.ContainsKey("概要本文") && sa.ContainsKey("開催日") && sa["配色"] == "（継承）", "監査に概要の操作前・操作後の状態データが残る（タイトルは変更前後、配色は継承）");
+            Check(!(audit.BeforeState + audit.AfterState).Contains("メール", StringComparison.Ordinal), "状態データにメール関連の項目を入れない");
             var auditCols = JsonSerializer.Serialize(new { audit.Id, audit.ActorId, audit.Action, audit.EntityId, audit.At });
             Check(!auditCols.Contains("保存後") && !auditCols.Contains("見出し"), "Detail以外の列へ内容を書かない");
             Check(audit.Detail == "概要変更：タイトル・場所・場所URL・アイコン・概要の形式・概要本文・お知らせ；タイトル：合成の概要 ov-e1 → 保存後の題名" && !audit.Detail.Contains("見出し") && !audit.Detail.Contains("example.invalid") && !audit.Detail.Contains("お知らせ\n"),
