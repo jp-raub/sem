@@ -503,11 +503,11 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await page.locator('.cell.locked').count() === 0 && await cell(sL.m['B/Gt']).count() === 1, '確保が外れた（期限切れ・手放し）枠はまた選べる');
  // 画面を開き直しても、サーバーの期限から続きを数える
  await pick(sL.m['A/Vo']); await page.locator('#apply-parts').click(); await subLoc.waitFor();
- const posts1 = lockPosts.length; await sleep(1500);
+ const posts1 = lockPosts.length; await sleep(3000);
  await reload();
  await page.waitForSelector('#entry-dialog[open] #entry-lock-left');
  const left2 = secs(await page.locator('#entry-lock-left').textContent());
- check(lockPosts.length === posts1 && left2 >= 280 && left2 <= 298 && await page.locator('#selection-list .chip').count() === 1 && lockRows().length === 1, '画面を開き直すと、サーバーの確保から選択とモーダルを戻し、残り時間はサーバーの期限から数える（確保を取り直さない）');
+ check(lockPosts.length === posts1 && left2 >= 270 && left2 <= 297 && await page.locator('#selection-list .chip').count() === 1 && lockRows().length === 1, '画面を開き直すと、サーバーの確保から選択とモーダルを戻し、残り時間はサーバーの期限から数える（確保を取り直さない）');
  await page.locator('#entry-cancel').click(); await waitRows(0);
  // 時間切れ（画面のタイマー：応答の期限を2.5秒に縮めて確かめる）
  await page.route('**/api/ui/events/*/entry-locks', async route => { const r = await route.fetch(); const j = await r.json(); const now = Date.parse(j.serverNow); await route.fulfill({ response: r, body: JSON.stringify({ ...j, serverNow: new Date(now).toISOString(), expiresAt: new Date(now + 2500).toISOString() }) }); });
