@@ -18,6 +18,7 @@ await Step("b","MailTemplateStoreChecks.RunAsync",()=>MailTemplateStoreChecks.Ru
 await Step("b","ManualMailChecks.RunAsync",()=>ManualMailChecks.RunAsync()); // T58 PR-3：任意通知のメール（受付・送信直前の再確認・強制・再試行・二重送信なし・秘密・他の通知への非影響・保持削除）
 await Step("b","AdminNoticeChecks.RunAsync",()=>AdminNoticeChecks.RunAsync()); // 管理者向け通知のメール・Push配信（招待依頼が発生元。偽の送信器）
 await Step("b","RetentionChecks.RunAsync",()=>RetentionChecks.RunAsync()); // 送信記録の保持日数による削除（NotificationWorker.Retention.cs）
+await Step("b","BusinessMailAggregationChecks.RunAsync",()=>BusinessMailAggregationChecks.RunAsync()); // 申込み・解除メールの集約（QNT32〜35。5分・上限10分・最後の状態だけ）
 await Step("b","ChangeNoticeChecks.RunAsync",()=>ChangeNoticeChecks.RunAsync()); // 日時・会場の変更通知（QNT27・29〜31。記録・10分の待ち・宛先・本文）
 await Step("b","KindRulesChecks.RunAsync",()=>KindRulesChecks.RunAsync()); // 通知の種類ごとの設定の規則（QNT2・3・6・11・12・13・15）
 Env.CleanupTemplate();
