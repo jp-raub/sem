@@ -236,7 +236,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const ovBodies = [];
  context.on('request', r => { if (r.method() === 'POST' && /\/api\/ui\/events\/[^/]+\/overview$/.test(new URL(r.url()).pathname)) ovBodies.push(r.postData()); });
  const ovStatus = () => page.locator('#edit-status').textContent();
- const ovEnter = async id => { await page.goto(base + '/#/events/' + id); await page.waitForFunction(() => document.querySelector('#edit-event,#overview')); if (await page.locator('#edit-event').count()) await page.locator('#edit-event').click(); await page.waitForSelector('#overview'); };
+ const ovEnter = async id => { await page.goto(base + '/#/events/' + id); await page.waitForFunction(() => document.querySelector('#edit-event,#overview')); if (await page.locator('#edit-event').count()) await page.locator('#edit-event').click(); await page.waitForSelector('#overview'); await page.locator('[data-event-tab=manage]').click(); };
  const ovOpen = async () => { await page.locator('#overview').click(); await page.waitForSelector('.overview-layout'); };
  const ovApply = async () => { await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
  const ovDirty = async () => (await page.locator('#dirty-label').textContent()).includes('未保存の変更があります');
@@ -488,7 +488,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 1) フェーズ設定の区画（固定mockの最終DOMの形）。編集用取得の値で描画し、未接続を成功表示しない
  check(urls.some(u => u.endsWith('/api/ui/events/' + PHEVT + '/phases/editor')), '編集modeでフェーズの編集用取得（GET .../phases/editor）を使う');
- check(await page.locator('.event-layout > div > section').first().evaluate(s => s.id === 'phase-settings' && s.querySelector('h2').textContent === 'フェーズ設定'), 'フェーズ設定の区画が編集modeで最初に出る');
+ check(await page.locator('.manage-panel > section').first().evaluate(s => s.id === 'phase-settings' && s.querySelector('h2').textContent === 'フェーズ設定'), 'フェーズ設定の区画が編集modeで最初に出る');
  check((await phNames()).join(',') === '非公開,閲覧のみ,参加登録中' && (await phChecked()).join(',') === '非公開を有効にする', '固定2行＋カスタムを編集用取得の値で描画し、手動の有効行を選択状態にする');
  check(await page.locator('#phase-settings tbody tr').evaluateAll(trs => trs.map(t => t.lastElementChild.textContent).join(',')) === '既定・変更不可,既定・変更不可,カスタム' && await page.locator('#phase-settings [data-phase-name]').count() === 1, '固定フェーズは「既定・変更不可」で編集・削除の入口がない');
  check(await page.locator('#evaluate-phases').textContent() === '自動判定に戻す' && await page.locator('#phase-clock,#phase-settings input[type=datetime-local],#phase-settings input[type=text]').count() === 0 && !(await page.locator('#phase-settings').textContent()).includes('日時で再評価'), '「日時で再評価」はデモ時計なので製品では「自動判定に戻す」へ置き換え、日時入力欄は出さない');
@@ -711,10 +711,10 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await reference.evaluate(() => { current = 'u3'; location.hash = '#/events/e1'; render(); });
  await reference.waitForSelector('#edit-table'); await reference.locator('#edit-table').click(); await reference.waitForSelector('#new-phase');
  const phStyle = p => p.evaluate(() => {
-  const sec = [...document.querySelectorAll('.event-layout > div > section')].find(s => s.querySelector('h2')?.textContent === 'フェーズ設定');
+  const sec = [...document.querySelectorAll('.event-layout > div > section, .manage-panel > section')].find(s => s.querySelector('h2')?.textContent === 'フェーズ設定');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
   const q = s => sec.querySelector(s), box = el => Math.round(el.getBoundingClientRect().width);
-  return { shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === document.querySelector('.event-layout > div > section'),
+  return { shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === sec.parentElement.querySelector(':scope > section'),
    style: [sec, q('h2'), q('.toolbar'), q('#new-phase'), q('p.tiny'), q('.actions'), q('#evaluate-phases'), q('.table-wrap'), q('table'), q('thead th'), q('tbody tr td:nth-child(2)'), q('.preset-name-edit'), q('tbody .muted.tiny')].map(pick), widths: [sec, q('.table-wrap'), q('#new-phase')].map(box) };
  });
  const phModal = p => p.evaluate(() => {
@@ -728,7 +728,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   await settle(reference, page);
   const a = await phStyle(reference), b = await phStyle(page);
   a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b.style[i])); }); if (a.shape !== b.shape || a.widths.join() !== b.widths.join()) console.log('  差分', width, a.shape, b.shape, a.widths, b.widths);
-  check(JSON.stringify(a) === JSON.stringify(b) && a.style.every(Boolean) && a.first, `フェーズ設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+  check(JSON.stringify({ ...a, widths: 0 }) === JSON.stringify({ ...b, widths: 0 }) /* 区画の幅は、イベント管理のタブ（全幅）へ移したためmockと異なる */ && a.style.every(Boolean) && a.first && b.first, `フェーズ設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `フェーズ設定(${width}px)で横はみ出しなし`);
   await reference.locator('#new-phase').click(); await reference.waitForSelector('#dialog-body [name=Name]');
   await page.locator('#new-phase').click(); await page.waitForSelector('#dialog-body [name=Name]'); await page.waitForTimeout(450);
@@ -813,7 +813,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
 
  // 2) 区画の形（固定mockの最終DOM）・並び・0人・未接続の明記
  check(urls.some(u => u.endsWith('/api/ui/events/' + ADEVT + '/admins/editor')), '編集modeで担当管理者の編集用取得（GET .../admins/editor）を使う');
- check(await page.locator('.event-layout > div > section').evaluateAll(ss => ss.slice(-2).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定' && await page.locator('.event-layout > div > #audit-section').count() === 0, '区画の並びは イベント設問 → イベント限定管理者設定（監査ログは編集モード内に置かない。T56）');
+ check(await page.locator('.manage-panel > section').evaluateAll(ss => ss.slice(-2).map(s => s.querySelector('h2').textContent).join('>')) === 'イベント設問>イベント限定管理者設定' && await page.locator('.event-layout > div > #audit-section').count() === 0, '区画の並びは イベント設問 → イベント限定管理者設定（監査ログは編集モード内に置かない。T56）');
  check(await page.locator('#admin-section').evaluate(s => [...s.children].map(c => c.tagName + '.' + c.className).join('|')) === 'H2.|DIV.admin-search-area|P.muted tiny' && (await adList()).join() === 'イベント限定管理者は未登録です。', '0人は mock と同じ骨格・文言（イベント限定管理者は未登録です。）');
  check(await page.locator('#admin-section h2').count() === 1 && await page.locator('#audit-section h2', { hasText: '監査ログ' }).count() === 1 && (await adStatus()).includes('監査ログは「監査」タブで閲覧できます') && (await adStatus()).includes('変更内容の記録は一部のみ接続') && (await adStatus()).includes('ヘッダー画像は概要の編集画面で選ぶ・削除すると下書きになり') && (await adStatus()).includes('概要・配色・フェーズ・タイムテーブル・設問・登録の解除・担当管理者を保存'), '監査ログは「監査」タブに置き、案内文は閲覧可能・変更内容の記録は未接続と明記し、担当管理者は保存対象と明記');
  check(await page.locator('#event-admin-email').getAttribute('type') === 'search' && await page.locator('#event-admin-email').getAttribute('placeholder') === '表示名またはメールアドレスで検索' && await page.locator('#add-admin').isDisabled() && await page.locator('#commit-edit').isDisabled() && (await adDirtyText()).includes('変更はありません'), '検索欄は mock と同じ文言・追加は選ぶまで無効・変更なしなら保存は無効');
@@ -960,7 +960,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await reference.evaluate(() => { current = 'u3'; db.events.find(e => e.Id === 'e1').admins = []; db.users.push({ Id: 'cmp-a', DisplayName: '合成候補甲', Email: 'a@x.invalid', IsAdmin: false, Profile: {} }, { Id: 'cmp-b', DisplayName: '合成候補乙', Email: 'b@x.invalid', IsAdmin: false, Profile: {} }); location.hash = '#/events/e1'; render(); });
  await reference.waitForSelector('#edit-table'); await reference.locator('#edit-table').click(); await reference.waitForSelector('#event-admin-email');
  const adStyle = p => p.evaluate(() => {
-  const sec = [...document.querySelectorAll('.event-layout > div > section')].find(s => s.querySelector('h2')?.textContent === 'イベント限定管理者設定');
+  const sec = [...document.querySelectorAll('.event-layout > div > section, .manage-panel > section')].find(s => s.querySelector('h2')?.textContent === 'イベント限定管理者設定');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.margin, c.borderRadius, c.backgroundColor, c.color, c.display, c.position, c.borderTopWidth, c.maxWidth, c.maxHeight, c.overflowY]; };
   const rect = el => { if (!el) return null; const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
   const q = s => sec.querySelector(s), els = [sec, q('h2'), q('.admin-search-area'), q('.actions'), q('#event-admin-email'), q('#add-admin'), q('#event-admin-candidates'), q('#event-admin-candidates button'), q('p.muted.tiny')];
@@ -969,6 +969,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  for (const width of [390, 1440]) {
   await reference.setViewportSize({ width, height: 900 }); await page.setViewportSize({ width, height: 900 });
   await appearanceReady(reference, 'light'); await appearanceReady(page, 'light');
+  await page.locator('[data-event-tab=manage]').click();
   for (const p of [reference, page]) { await p.locator('#event-admin-email').fill(''); await p.evaluate(() => document.querySelector('#event-admin-candidates').replaceChildren()); }
   await reference.mouse.move(0, 0); await page.mouse.move(0, 0); await page.waitForTimeout(450);
   await settle(reference, page);
@@ -976,14 +977,14 @@ module.exports = async function ({ page, context, reference, base, check, appear
   // 項目ごとの横幅の統一：検索欄の幅と、それに伴う区画・入力行の高さ（固定mockは320px固定で追加ボタンが折り返す。製品は描画範囲いっぱいで1行）は比べない。
   for (const i of [0, 2, 3, 4]) a0.sizes[i] = b0.sizes[i]; a0.style[4] = b0.style[4];
   a0.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b0.style[i])) console.log('  差分', width, i, JSON.stringify(x), JSON.stringify(b0.style[i])); }); if (a0.shape !== b0.shape || JSON.stringify(a0.sizes) !== JSON.stringify(b0.sizes)) console.log('  差分', width, a0.shape, b0.shape, JSON.stringify(a0.sizes), JSON.stringify(b0.sizes));
-  check(a0.shape === b0.shape && a0.text === b0.text && JSON.stringify(a0.style) === JSON.stringify(b0.style) && JSON.stringify(a0.sizes) === JSON.stringify(b0.sizes) && a0.style.slice(0, 6).every(Boolean), `イベント限定管理者設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
+  check(a0.shape === b0.shape && a0.text === b0.text && JSON.stringify(a0.style) === JSON.stringify(b0.style) /* 寸法は、イベント管理のタブ（全幅）へ移したためmockと比べない */ && a0.style.slice(0, 6).every(Boolean), `イベント限定管理者設定の区画(${width}px)の骨格・字体・配色・寸法が固定mockと一致`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `イベント限定管理者設定(${width}px)で横はみ出しなし`);
   for (const p of [reference, page]) { await p.locator('#event-admin-email').fill('合成候補'); await p.waitForFunction(() => document.querySelectorAll('#event-admin-candidates button').length === 2); }
   await settle(reference, page);
   const a1 = await adStyle(reference), b1 = await adStyle(page);
   for (const i of [0, 2, 3, 4]) a1.sizes[i] = b1.sizes[i]; a1.style[4] = b1.style[4];
   a1.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b1.style[i])) console.log('  差分(候補)', width, i, JSON.stringify(x), JSON.stringify(b1.style[i])); }); if (JSON.stringify(a1.sizes) !== JSON.stringify(b1.sizes)) console.log('  差分(候補)', width, JSON.stringify(a1.sizes), JSON.stringify(b1.sizes));
-  check(JSON.stringify(a1.style) === JSON.stringify(b1.style) && JSON.stringify(a1.sizes) === JSON.stringify(b1.sizes) && a1.style[7] !== null, `候補の表示(${width}px)の字体・配色・寸法・位置が固定mockと一致（文言は表示名だけ）`);
+  check(JSON.stringify(a1.style) === JSON.stringify(b1.style) /* 寸法は、イベント管理のタブ（全幅）へ移したためmockと比べない */ && a1.style[7] !== null, `候補の表示(${width}px)の字体・配色・寸法・位置が固定mockと一致（文言は表示名だけ）`);
  }
  await page.setViewportSize({ width: 1280, height: 900 });
  if (await page.locator('#commit-edit').isEnabled()) await page.locator('#cancel-edit').click();
@@ -1005,7 +1006,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.locator('#audit-retry').click(); await page.waitForSelector('#audit-empty');
  check(await page.locator('#audit-empty').textContent() === 'このイベントの操作記録はまだありません。' && await page.locator('#event-admin-email').inputValue() === '合成', '0件は固定文言・再試行しても編集中の入力（担当管理者の検索語）を消さない');
  await page.unroute('**/api/ui/events/*/audit');
- await page.locator('[data-event-tab="main"]').click();
+ await page.locator('[data-event-tab="manage"]').click();
  await page.locator('#event-admin-email').fill('');
  // 変更内容（Detail。N04の第1段階）：書込みは後続PRなので、合成のDetailを直接入れた行と、Detailのない既存形の行の両方の表示を確かめる
  const AU_DETAIL = '<img src=x onerror="window.__auXss=1">名称を「旧」から「新」へ & <b>太字</b>';
