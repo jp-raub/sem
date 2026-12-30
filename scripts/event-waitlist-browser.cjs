@@ -55,32 +55,36 @@ async function body({ page, context, base, check, database }) {
  const ev = await mkEvent(NAME), E = ev.E;
  const waits = () => rows('SELECT UserId, Sequence FROM EventSpectatorWaits WHERE EventId = ? ORDER BY Sequence', E);
  const specs = () => rows('SELECT UserId FROM EventSpectators WHERE EventId = ? ORDER BY UserId', E).map(x => x.UserId);
- const btn = () => page.locator('#submit-entry');
+ const { submit } = require('./entry-flow-helpers.cjs')(page);
+ // キャンセル待ちになった旨はモーダルのお知らせで示す（閉じるまで残る）。
+ const submitWait = async () => { await submit.click(); await page.waitForFunction(() => document.querySelector('#dialog')?.open && document.querySelector('#dialog-title')?.textContent === 'キャンセル待ちになりました'); noticeShown++; await page.locator('#dialog #modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
+ let noticeShown = 0;
+ const sp = page.locator('#apply-spectator'), reason = async () => (await page.locator('.entry-reason').allTextContents()).join(' ');
  const settle = async () => { await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); await sleep(300); };
 
  // ================= 0. 上限に達していて、キャンセル待ちを受け入れない（既定）→ 申込めない =================
  sql.prepare('UPDATE SessionEvents SET Capacity = 1 WHERE Id = ?').run(E);
  sql.prepare("INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?, ?, '2031-01-01T00:00:00.000Z', ?)").run(E, OTHER, OTHER);
  await open(E, NAME);
- check((await btn().textContent()).includes('参加人数上限に達しています') && await btn().isDisabled() && await page.locator('#waitlist-own').count() === 0, '既定（受け入れない）：上限到達の表示で、申込みボタンは押せない');
+ check((await reason()).includes('参加人数上限に達しています') && await sp.isDisabled() && await page.locator('#waitlist-own').count() === 0, '既定（受け入れない）：上限到達の表示で、申込みボタンは押せない');
 
  // ================= 1. 受け入れる設定 → キャンセル待ちで申し込む =================
  sql.prepare('UPDATE SessionEvents SET WaitlistEnabled = 1 WHERE Id = ?').run(E);
  await open(E, NAME);
- check((await btn().textContent()).includes('キャンセル待ちで申し込む') && await btn().isEnabled(), '受け入れる設定：ボタンが「キャンセル待ちで申し込む」になる');
- await btn().click();
+ check(await sp.isEnabled() && (await sp.click().then(() => page.locator('#waitlist-note').textContent())).includes('キャンセル待ち') && (await page.locator('#entry-cancel').click().then(() => true)), '受け入れる設定：観覧のみの申込みを開くと「キャンセル待ちになる」旨を示す');
+ await submitWait();
  await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
  check(waits().length === 1 && waits()[0].UserId === ME && !specs().includes(ME), '申込み後：キャンセル待ちの行ができ、観覧の登録にはならない');
  await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
- check((await btn().textContent()).includes('キャンセル待ち中です（1番目）') && await btn().isDisabled(), '順番の表示：「キャンセル待ち中です（1番目）」で、再申込みはできない');
+ check((await reason()).includes('キャンセル待ち中です（1番目）') && await sp.isDisabled(), '順番の表示：「キャンセル待ち中です（1番目）」で、再申込みはできない');
 
  // ================= 2. 取り下げ =================
  await page.locator('[data-wl-cancel]').click();
  await page.waitForFunction(() => !document.querySelector('#waitlist-own'));
- check(waits().length === 0 && (await btn().textContent()).includes('キャンセル待ちで申し込む'), '取り下げ：行が消え、再び申し込める');
+ check(waits().length === 0 && await sp.isEnabled(), '取り下げ：行が消え、再び申し込める');
 
  // ================= 3. 再申込み → 管理者が先着の観覧者を解除すると繰り上がり、受信箱へ通知 =================
- await btn().click();
+ await submitWait();
  await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
  asAdmin();
  const rel = await apiPost('/api/ui/events/' + E + '/releases', { operationId: crypto.randomUUID(), batches: [{ reason: '検査', slots: {}, spectators: [OTHER] }] });

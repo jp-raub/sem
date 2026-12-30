@@ -1348,27 +1348,61 @@ window.SemHistoryUi=(()=>{
   for(const r of rows){const tr=el('tr');for(const c of r.cells)tr.append(el('td',{},c));const td=el('td'),b=el('button',{type:'button',class:'compact','aria-label':'詳細を表示',title:'詳細を表示'},'ⓘ');b.onclick=()=>r.open(b);td.append(b);tr.append(td);body.append(tr);}
   t.append(body);wrap.append(t);return wrap;
  }
- // 共通の一覧部品：取得・続きの読み込み・失敗の再試行。cfg={api,title,note,empty,valid,rowsOf,heads,label}
+ // 共通の一覧部品：取得・列の絞り込み・件数の選択・続きの読み込み・失敗の再試行。
+ // cfg={api,title,note,empty,valid,heads,label,rowOf,filters:[{key,label,type:'text'|'select'|'date',options:[[値,表示]]}]}
+ // 絞り込みは「絞り込む」で適用（Enterでも可）。条件・件数を変えると先頭から取り直す。条件はこの画面の中だけで持ち、URL・端末へ保存しない。
+ const LIMITS=[20,50,100,200],DEFAULT_LIMIT=50;
  function list(app,options,cfg){
   let gen=0,ctl=null;const section=el('section',{class:'panel',id:cfg.id});app.replaceChildren(section);
-  let rows=[],next=null,extra={};
+  let rows=[],next=null,extra={},applied={},limit=DEFAULT_LIMIT;
+  // 見出し・説明・絞り込み欄は1度だけ作る（入力中の欄を再描画で壊さない）。表と状態表示だけを body に描く。
+  const note=el('p',{class:'tiny muted'},cfg.note+' ');const reload=el('button',{type:'button',id:cfg.id+'-reload',class:'compact'},'最新を取得');reload.onclick=()=>load(false);note.append(reload);
+  const form=el('form',{id:cfg.id+'-filter',class:'history-filter',role:'search','aria-label':cfg.title+'の絞り込み'});
+  form.style.cssText='display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:flex-end;margin:.5rem 0';
+  const fields={};
+  for(const f of cfg.filters||[]){
+   const lab=el('label',{class:'tiny muted'});lab.style.cssText='display:flex;flex-direction:column;gap:.15rem';lab.append(document.createTextNode(f.label));
+   let c;
+   if(f.type==='select'){c=el('select',{name:f.key});c.append(el('option',{value:''},'すべて'));for(const[v,t]of f.options)c.append(el('option',{value:v},t));}
+   else if(f.type==='date'){c=el('input',{type:'date',name:f.key});}
+   else{c=el('input',{type:'text',name:f.key,maxlength:'50',autocomplete:'off',placeholder:'含む語'});}
+   fields[f.key]=c;lab.append(c);form.append(lab);
+  }
+  const limLab=el('label',{class:'tiny muted'});limLab.style.cssText='display:flex;flex-direction:column;gap:.15rem';limLab.append(document.createTextNode('表示件数'));
+  const limSel=el('select',{name:'limit',id:cfg.id+'-limit'});for(const n of LIMITS)limSel.append(el('option',{value:String(n)},n+'件'));limSel.value=String(DEFAULT_LIMIT);limLab.append(limSel);form.append(limLab);
+  const go=el('button',{type:'submit',class:'primary compact',id:cfg.id+'-apply'},'絞り込む'),clear=el('button',{type:'button',class:'compact',id:cfg.id+'-clear'},'条件をクリア');
+  form.append(go,clear);
+  const err=el('p',{id:cfg.id+'-filter-error',class:'tiny',role:'alert'});err.hidden=true;
+  const body=el('div');
+  section.append(el('h2',{},cfg.title),note,form,err,body);
+  const collect=()=>{const o={};for(const f of cfg.filters||[]){const v=fields[f.key].value.trim();if(v)o[f.key]=v;}return o;};
+  form.onsubmit=e=>{
+   e.preventDefault();const o=collect();
+   if(o.from&&o.to&&o.from>o.to){err.textContent='期間の開始日が終了日より後になっています。';err.hidden=false;fields.from?.focus();return;}
+   err.hidden=true;applied=o;limit=Number(limSel.value)||DEFAULT_LIMIT;load(false);
+  };
+  limSel.onchange=()=>form.requestSubmit();
+  clear.onclick=()=>{for(const f of cfg.filters||[])fields[f.key].value='';limSel.value=String(DEFAULT_LIMIT);err.hidden=true;applied={};limit=DEFAULT_LIMIT;load(false);};
+  const filtered=()=>Object.keys(applied).length>0;
   const paint=(status,error)=>{
-   section.replaceChildren(el('h2',{},cfg.title));
-   const note=el('p',{class:'tiny muted'},cfg.note+' ');const reload=el('button',{type:'button',id:cfg.id+'-reload',class:'compact'},'最新を取得');reload.onclick=()=>load(false);note.append(reload);section.append(note);
-   if(cfg.extraNote?.(extra))section.append(el('p',{id:cfg.id+'-since',class:'tiny muted'},cfg.extraNote(extra)));
-   if(status==='loading'&&!rows.length){section.append(el('p',{id:cfg.id+'-status',class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
-   if(status==='error'){const p=el('p',{id:cfg.id+'-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:cfg.id+'-retry',class:'compact'},'再試行');b.onclick=()=>load(false);p.append(b);section.append(p);if(!rows.length)return;}
-   if(!rows.length){section.append(el('p',{id:cfg.id+'-empty',class:'muted tiny'},cfg.empty));return;}
-   section.append(table(cfg.label,cfg.heads,rows.map(cfg.rowOf)));
-   if(next){const more=el('button',{type:'button',id:cfg.id+'-more',class:'compact'},status==='loading'?'読み込んでいます…':'さらに古い記録を読み込む');more.disabled=status==='loading';more.onclick=()=>load(true);section.append(el('p').appendChild(more).parentNode);}
-   else section.append(el('p',{id:cfg.id+'-end',class:'tiny muted'},'ここまでです。'));
+   body.replaceChildren();
+   if(cfg.extraNote?.(extra))body.append(el('p',{id:cfg.id+'-since',class:'tiny muted'},cfg.extraNote(extra)));
+   if(status==='loading'&&!rows.length){body.append(el('p',{id:cfg.id+'-status',class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
+   if(status==='error'){const p=el('p',{id:cfg.id+'-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:cfg.id+'-retry',class:'compact'},'再試行');b.onclick=()=>load(false);p.append(b);body.append(p);if(!rows.length)return;}
+   const moreBtn=label=>{const more=el('button',{type:'button',id:cfg.id+'-more',class:'compact'},status==='loading'?'読み込んでいます…':label);more.disabled=status==='loading';more.onclick=()=>load(true);body.append(el('p').appendChild(more).parentNode);};
+   if(!rows.length){body.append(el('p',{id:cfg.id+'-empty',class:'muted tiny'},filtered()?'条件に一致する記録はありません。':cfg.empty));if(next&&filtered())moreBtn('さらに古い記録から探す');return;}
+   body.append(el('p',{id:cfg.id+'-count',class:'tiny muted',role:'status'},rows.length+'件を表示'+(filtered()?'（絞り込み中）':'')));
+   body.append(table(cfg.label,cfg.heads,rows.map(cfg.rowOf)));
+   if(next)moreBtn(filtered()?'さらに古い記録から探す':'さらに古い記録を読み込む');
+   else body.append(el('p',{id:cfg.id+'-end',class:'tiny muted'},'ここまでです。'));
   };
   async function load(append){
-   ctl?.abort();const c=ctl=new AbortController(),g=++gen;if(!append){rows=rows;}paint('loading');
+   ctl?.abort();const c=ctl=new AbortController(),g=++gen;if(!append){rows=[];next=null;}paint('loading');
    try{
-    const q=append&&next?'?before='+encodeURIComponent(next):'';
-    const r=await fetch(cfg.api+q,{cache:'no-store',credentials:'same-origin',signal:c.signal});if(g!==gen)return;
+    const p=new URLSearchParams(applied);p.set('limit',String(limit));if(append&&next)p.set('before',next);
+    const r=await fetch(cfg.api+'?'+p.toString(),{cache:'no-store',credentials:'same-origin',signal:c.signal});if(g!==gen)return;
     if(r.status===401){options.unauthorized?.();return;}
+    if(r.status===400){paint('error','絞り込みの指定が正しくありません。条件を見直してください。');return;}
     if(!r.ok){paint('error',r.status===404?cfg.denied:cfg.failed);return;}
     const text=await r.text();if(text.length>2097152)throw Error('size');const v=JSON.parse(text);if(g!==gen)return;
     if(!cfg.valid(v)){paint('error','形式が正しくないため表示できません。再読み込みしてください。');return;}
@@ -1411,6 +1445,7 @@ window.SemGlobalAuditView=(()=>{
   stop=list(app,options,{id:'global-audit',title:'操作履歴',api:'/api/ui/admin/audit',label:'操作履歴。枠内でスクロール',
    note:'サービスとイベントで行われた操作を新しい順に表示します。操作前後の状態は、記録を始めた操作の分だけ詳細に出ます。',
    empty:'操作記録はまだありません。',denied:'操作履歴を表示できません。全体管理者の権限がなくなった可能性があります。',failed:'操作履歴を読み込めませんでした。',
+   filters:[{key:'from',label:'期間（開始日）',type:'date'},{key:'to',label:'期間（終了日）',type:'date'},{key:'actor',label:'操作者',type:'text'},{key:'scope',label:'操作項目1',type:'select',options:[['システム','システム'],['イベント','イベント']]},{key:'item',label:'操作項目2',type:'text'},{key:'action',label:'操作内容',type:'text'}],
    valid,heads:['時刻','操作者','操作項目1','操作項目2','操作内容'],
    rowOf:r=>({cells:[options.dateText(r.at),r.actorDisplayName,r.scope,r.item,r.action],open:b=>openDetail(r,b)})});
  }
@@ -1422,7 +1457,7 @@ window.SemApprovalHistoryView=(()=>{
  let stop=null;const {el,str,strOrNull,modal,list}=window.SemHistoryUi;
  const RESULT={Approved:'承認',Rejected:'否認'};
  const RK=['id','at','applicant','summary','reviewer','result'];
- const valid=v=>!!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=100&&strOrNull(v.next)&&strOrNull(v.recordedSince)&&v.rows.every(r=>r&&RK.every(k=>str(r[k])&&(k!=='result'||r[k] in RESULT)));
+ const valid=v=>!!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=200&&strOrNull(v.next)&&strOrNull(v.recordedSince)&&v.rows.every(r=>r&&RK.every(k=>str(r[k])&&(k!=='result'||r[k] in RESULT)));
  function validDetail(v){return !!v&&v.row&&RK.every(k=>str(v.row[k]))&&str(v.kind)&&str(v.requestedAt)&&strOrNull(v.eventTitle)&&strOrNull(v.applicantReason)&&typeof v.applicantReasonErased==='boolean'&&strOrNull(v.decisionReason);}
  function render(app,options){
   stop?.();app.replaceChildren();
@@ -1444,6 +1479,7 @@ window.SemApprovalHistoryView=(()=>{
    note:'全体管理者や担当管理者が承認・否認した申請を、判断の新しい順に表示します。',
    extraNote:v=>v.recordedSince?'この履歴は '+options.dateText(v.recordedSince)+' 以降の判断から記録しています（それ以前の判断は残っていません）。':'',
    empty:'承認・否認の記録はまだありません（記録は、この機能を入れたあとの判断から残ります）。',denied:'監査履歴を表示できません。全体管理者の権限がなくなった可能性があります。',failed:'監査履歴を読み込めませんでした。',
+   filters:[{key:'from',label:'期間（開始日）',type:'date'},{key:'to',label:'期間（終了日）',type:'date'},{key:'applicant',label:'申請者',type:'text'},{key:'summary',label:'申請事項',type:'text'},{key:'reviewer',label:'確認者',type:'text'},{key:'result',label:'承認／否認',type:'select',options:[['Approved','承認'],['Rejected','否認']]}],
    valid,heads:['時刻','申請者','申請事項','確認者','承認／否認'],
    rowOf:r=>({cells:[options.dateText(r.at),r.applicant,r.summary,r.reviewer,RESULT[r.result]],open:b=>openDetail(r,b)})});
  }

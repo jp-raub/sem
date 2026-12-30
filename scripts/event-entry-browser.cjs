@@ -89,10 +89,10 @@ async function run({ page, context, reference, base, check, database, readLimits
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title);; await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
  };
  const cell = id => page.locator('[data-slot="' + id + '"]');
- const submit = page.locator('#submit-entry');
+ const { subLoc, applyOn, dismiss, go, submit } = require('./entry-flow-helpers.cjs')(page);
  const errText = async () => (await page.locator('#entry-error').count()) ? await page.locator('#entry-error').textContent() : '';
  const resultText = async () => (await page.locator('.side .result').count()) ? await page.locator('.side .result').textContent() : '';
- const waitDone = () => page.waitForFunction(() => document.querySelector('#submit-entry') && !document.querySelector('#submit-entry').disabled || document.querySelector('#entry-error') || document.querySelector('.side .result'));
+ const waitDone = () => page.waitForFunction(() => document.querySelector('.side .result') || document.querySelector('#entry-error') || !document.querySelector('#entry-dialog'));
  const answerField = id => page.locator('[data-answer="' + id + '"]');
  const lastBody = () => bodies[bodies.length - 1];
 
@@ -105,17 +105,22 @@ async function run({ page, context, reference, base, check, database, readLimits
  sql.prepare('INSERT INTO EventQuestionAnswers (QuestionId, UserId, Value, UpdatedAt) VALUES (?,?,?,?)').run(e1.Q['一言'], ME, '保存済みの一言', '2031-01-01T00:00:00.000Z');
  const s1 = await slotMap(e1.E);
  await open(e1.E, T1);
- check(await page.locator('#entry-panel #questionnaire label').count() === 2 && await page.locator('#questionnaire .error', { hasText: '必須' }).count() === 1, '設問フォームは entryQuestions から描き、必須・任意を表示');
+ check(await page.locator('#entry-panel #questionnaire').count() === 0 && await page.locator('#apply-parts').isDisabled() && await page.locator('#apply-spectator').isEnabled() && (await page.locator('#apply-parts').textContent()) === 'パート参加を申し込み' && (await page.locator('#apply-spectator').textContent()) === '観覧のみ参加を申し込み', '表の下に2つの申込みボタン（枠未選択ならパート参加は押せず、観覧のみは押せる）。設問は申込み欄に出さない');
+ await page.locator('#apply-spectator').click(); await subLoc.waitFor();
+ check(await page.locator('#entry-dialog #questionnaire label').count() === 2 && await page.locator('#entry-dialog #questionnaire .error', { hasText: '必須' }).count() === 1, '設問フォームは申込みのモーダルに entryQuestions から描き、必須・任意を表示');
  check(await answerField(e1.Q['一言']).inputValue() === '保存済みの一言' && await answerField(e1.Q['参加できますか']).inputValue() === '', '保存済みの回答（ownAnswers）を初期表示');
- check(await submit.isEnabled() && (await submit.textContent()) === '観覧のみで申し込む' && await submit.getAttribute('data-entry-mode') === 'spectator', '枠を選んでいなければ、同じボタンは観覧のみの申込みモード（WP16）');
+ check(await subLoc.getAttribute('data-entry-mode') === 'spectator' && (await subLoc.textContent()) === '申し込み', '観覧のみのモーダルの確定ボタンは「申し込み」（WP16）');
+ await dismiss();
  check(await page.locator('.cell.empty[data-slot]').evaluateAll(bs => bs.length === 6 && bs.every(b => !b.disabled && b.getAttribute('aria-pressed') === 'false')), '受付中は空き枠を選べる（6枠）');
- check(await page.locator('#comment-input').isEnabled() && (await page.locator('label:has(#comment-input)').textContent()).includes('コメント（3文字以上）'), 'コメント入力欄（mockの #comment-input）を登録欄に表示');
+ await page.locator('#apply-spectator').click(); await subLoc.waitFor();
+ check(await page.locator('#comment-input').isEnabled() && (await page.locator('label:has(#comment-input)').textContent()).includes('コメント（任意・3文字以上）'), 'コメント入力欄（#comment-input）を申込みのモーダルに表示');
+ await dismiss();
  await cell(s1.m['A/Vo']).click(); await cell(s1.m['B/Gt']).click();
- check(await page.locator('#selection-list .chip').count() === 2 && await cell(s1.m['A/Vo']).getAttribute('aria-pressed') === 'true' && await cell(s1.m['A/Vo']).evaluate(b => b.classList.contains('selected')) && await submit.isEnabled(), '選択した枠は候補（chip）と選択状態に出る');
+ check(await page.locator('#selection-list .chip').count() === 2 && await cell(s1.m['A/Vo']).getAttribute('aria-pressed') === 'true' && await cell(s1.m['A/Vo']).evaluate(b => b.classList.contains('selected')) && await page.locator('#apply-parts').isEnabled(), '選択した枠は候補（chip）と選択状態に出る');
  await cell(s1.m['C/Vo']).click();
- check(await page.locator('#entry-warning').count() === 1 && await submit.isDisabled() && await page.locator('#entry-warning').textContent().then(t => t.includes('2曲')), '曲数上限を超える選択は警告して送信を防ぐ');
+ check(await page.locator('#entry-warning').count() === 1 && await page.locator('#apply-parts').isDisabled() && await page.locator('#entry-warning').textContent().then(t => t.includes('2曲')), '曲数上限を超える選択は警告して送信を防ぐ');
  await page.locator('#selection-list [data-remove="' + s1.m['C/Vo'] + '"]').click();
- check(await page.locator('#entry-warning').count() === 0 && await submit.isEnabled() && await page.locator('#selection-list .chip').count() === 2, '候補の×で選択を外すと警告が消える');
+ check(await page.locator('#entry-warning').count() === 0 && await page.locator('#apply-parts').isEnabled() && await page.locator('#selection-list .chip').count() === 2, '候補の×で選択を外すと警告が消える');
  const before = regPosts(), guardBefore = guard(e1.E);
  await submit.click();
  check(await errText().then(t => t.includes('必須の設問に回答してください') && t.includes('参加できますか')) && regPosts() === before && guard(e1.E) === guardBefore, '必須の設問が未入力なら送信前にブロックする（POSTなし・DB不変）');
@@ -124,7 +129,6 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await page.locator('#entry-error').count() === 0, '回答すると必須エラーが消える');
  // 3文字未満のコメントは送らない（trim後）。
  await page.locator('#comment-input').fill('  あい  ');
- check(await submit.textContent().then(t => !t.includes('コメント投稿')), '3文字未満のコメントでは「・コメント投稿」を出さない');
  // 二重クリック防止：応答を遅らせて2回押す。
  await budget();
  await page.route('**/api/ui/events/*/registration', async route => { await sleep(700); await route.continue(); });
@@ -147,7 +151,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await page.locator('.side .result').count() === 1 && await page.locator('#selection-list .chip').count() === 0, '再読込後も結果を残し、選択は空');
  // 上限に達した後はUIが選択を防ぐ。
  await cell(s1.m['C/Vo']).click();
- check(await page.locator('#entry-warning').count() === 1 && await submit.isDisabled(), '上限到達後の新しい曲の選択は警告して送信を防ぐ');
+ check(await page.locator('#entry-warning').count() === 1 && await page.locator('#apply-parts').isDisabled(), '上限到達後の新しい曲の選択は警告して送信を防ぐ');
  await page.locator('#selection-list [data-remove]').click();
 
  // ================= 2. コメント同時投稿・先着負け（taken）・別の曲への追加 =================
@@ -158,7 +162,6 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await page.locator('#questionnaire').count() === 0, '設問がないイベントは設問フォームを出さない');
  await cell(s2.m['A/Vo']).click(); await cell(s2.m['A/Gt']).click();
  await page.locator('#comment-input').fill('よろしくお願いします');
- check(await submit.textContent().then(t => t.includes('・コメント投稿')), '3文字以上のコメントは登録と同時に投稿すると表示');
  await assignTo(e2.E, s2.m['A/Vo'], OTHER); // 画面を開いた後に他の人が先に確保した
  await budget();
  await submit.click(); await page.waitForSelector('.side .result');
@@ -170,7 +173,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await page.locator('.side .result li.error').count() === 1 && await page.locator('.side .result li:not(.error)').count() >= 2, '先着負けの行だけエラー表示');
  check(owner(s2.m['A/Vo']).u === OTHER && owner(s2.m['A/Gt']).u === ME && commentRows(e2.E).length === 1, 'DB：先に確保した人の枠は変わらず、コメントは1件');
  await page.waitForFunction(() => document.querySelector('#event-comments')?.textContent.includes('よろしくお願いします'));
- check(await page.locator('#comment-input').inputValue() === '', '投稿したコメントは入力欄から消える');
+ check(await page.locator('#entry-dialog').count() === 0 && await page.locator('#entry-toast').count() === 1, '申込みが済むとモーダルを閉じ、非モーダルの通知を出す（コメント欄も空に戻る）');
  check(await page.locator('.cell.occupied', { hasText: '合成参加者' }).count() === 1, '他の人の枠は占有表示のまま');
 
  // ================= 3. サーバーの409（pickLimit／compatibility／capacity／phaseChanged）と再送 =================
@@ -185,7 +188,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  const g3 = guard(e3.E);
  await budget(); await submit.click(); await page.waitForSelector('#entry-error');
  check((await errText()).includes('上限を超える') && (await errText()).includes('上限1曲') && await page.locator('.side .result').count() === 0 && guard(e3.E) === g3, 'pickLimit（409）：全件拒否・上限を表示・何も書かない');
- check(await page.locator('#selection-list .chip').count() === 2 && await submit.isEnabled(), 'pickLimit後も選択を残して修正できる');
+ check(await page.locator('#selection-list .chip').count() === 2 && await page.locator('#apply-parts').isEnabled(), 'pickLimit後も選択を残して修正できる');
  await page.locator('#selection-list [data-remove="' + s3.m['B/Vo'] + '"]').click();
  await budget(); await submit.click(); await page.waitForSelector('.side .result');
  check(!(await resultText()).includes('エラー') && owner(s3.m['A/Gt']).u === ME && lastBody().operationId !== bodies[bodies.length - 2].operationId, '選択を直して再送すると新しい operationId で成功');
@@ -284,7 +287,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  // 編集モードでは登録しない。
  asAdmin();
  await page.reload(); await page.waitForSelector('#edit-event'); await page.locator('#edit-event').click(); await page.waitForSelector('#cancel-edit');
- check(await submit.isDisabled() && (await submit.textContent()).includes('編集を保存してから参加登録') && await page.locator('.cell.empty').evaluateAll(bs => bs.every(b => b.disabled)), '編集モード中は登録を無効にする');
+ check(await page.locator('#apply-parts').isDisabled() && (await page.locator('.entry-reason').first().textContent()).includes('編集を保存してから参加登録') && await page.locator('.cell.empty').evaluateAll(bs => bs.every(b => b.disabled)), '編集モード中は登録を無効にする');
  await page.locator('#cancel-edit').click(); asNormal();
  // 定期再取得で入力が消えない（フォーカス中は再描画しない・状態はメモリに保持）。
  await open(e1.E, T1);
@@ -298,14 +301,14 @@ async function run({ page, context, reference, base, check, database, readLimits
  const lastS = () => sbodies[sbodies.length - 1];
  const mode = () => submit.getAttribute('data-entry-mode');
  const sstub = (status, body) => page.route('**/api/ui/events/*/spectator', route => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'x' }) }));
- const toParts = () => page.waitForFunction(() => document.querySelector('#submit-entry')?.getAttribute('data-entry-mode') === 'parts');
+ const toParts = () => page.waitForFunction(() => document.querySelector('#apply-parts') && !document.querySelector('#apply-spectator') && !document.querySelector('#entry-dialog'));
 
  // 6-1. MaxPicks=0（演奏登録は受付なし）でも観覧のみは受け付ける。必須ブロック・二重クリック・3文字未満のコメント。
  const T9 = NAME + '９';
  const e9 = await mkEntry(T9, { songs: ['A', 'B'], parts: ['Vo'], questions: [{ text: '参加できますか', type: 'YesNo', required: true }, { text: '一言', type: 'Text' }], phases: [{ name: '受付', maxPicks: 0 }] });
  await open(e9.E, T9);
  check(await page.locator('.side h2').textContent().then(t => t.includes('受付していません')) && await page.locator('.cell.empty').evaluateAll(bs => bs.length === 2 && bs.every(b => b.disabled)), '観覧：MaxPicks=0では枠の選択は無効のまま');
- check(await mode() === 'spectator' && await submit.isEnabled() && (await submit.textContent()) === '観覧のみで申し込む', '観覧：MaxPicks=0でも「観覧のみで申し込む」を有効にする（data-entry-mode=spectator）');
+ check(await mode() === 'spectator' && await submit.isEnabled() && (await page.locator('#apply-spectator').textContent()) === '観覧のみ参加を申し込み', '観覧：MaxPicks=0でも「観覧のみ参加を申し込み」を有効にする（data-entry-mode=spectator）');
  check(await page.locator('#questionnaire label').count() === 2 && await answerField(e9.Q['参加できますか']).isEnabled() && await page.locator('#comment-input').isEnabled() && await page.locator('#spectator-note').count() === 1, '観覧：設問フォームとコメント欄を観覧のみ受付状態で描く');
  let sb = sbodies.length;
  const sg = sguard(e9.E);
@@ -313,7 +316,6 @@ async function run({ page, context, reference, base, check, database, readLimits
  check(await errText().then(t => t.includes('必須の設問に回答してください') && t.includes('参加できますか')) && sbodies.length === sb && sguard(e9.E) === sg && await page.locator('.side .result').count() === 0, '観覧：必須の設問が未入力なら送信前にブロック（POSTなし・成功表示なし）');
  await answerField(e9.Q['参加できますか']).selectOption('YES');
  await page.locator('#comment-input').fill('  あい  ');
- check(await submit.textContent().then(t => t === '観覧のみで申し込む'), '観覧：3文字未満のコメントでは「・コメント投稿」を出さない');
  await sbudget();
  await page.route('**/api/ui/events/*/spectator', async route => { await sleep(700); await route.continue(); });
  sb = sbodies.length;
@@ -329,7 +331,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  const r9 = await resultText();
  check(r9.includes('処理結果') && r9.includes('観覧のみで申し込みました') && r9.includes('設問への回答を保存しました') && !r9.includes('コメントを投稿しました'), '観覧：結果に観覧・回答保存を示す（コメントなし）');
  check(spec(e9.E).join() === ME && answerRows(e9.E).length === 1 && commentRows(e9.E).length === 0 && mine(e9.E) === 0, 'DB：観覧の1行・回答1件・コメントなし・演奏枠なし');
- await page.waitForFunction(() => document.querySelector('#submit-entry')?.getAttribute('data-entry-mode') === 'answers'); // 設問がある観覧者は設問回答の更新モード（WP17 PR②）
+ await page.waitForFunction(() => document.querySelector('#apply-answers') && !document.querySelector('#apply-answers').disabled); // 設問がある観覧者は設問回答の更新モード（WP17 PR②）
  check((await apiGet('/api/ui/events/' + e9.E)).selfState === 'spectator' && await mode() === 'answers' && await submit.isEnabled() && await page.locator('#spectator-note').count() === 0 && await page.locator('.side .result').count() === 1, '観覧：成功後に詳細を再読込（selfState=spectator）。もう観覧は申し込めず（設問回答の更新モードへ切り替わる）、結果は残る');
  check(await answerField(e9.Q['一言']).isEnabled() && await page.locator('#comment-input').isEnabled() && await page.locator('.cell.empty').evaluateAll(bs => bs.every(b => b.disabled)), '観覧：申込み済み（MaxPicks=0）は設問・コメント欄を回答更新のため有効にし、枠の選択は無効のまま（WP17 PR②）');
 
@@ -350,18 +352,17 @@ async function run({ page, context, reference, base, check, database, readLimits
  await reopen(eB.E, T10);
  check(await page.locator('#questionnaire').count() === 0 && await mode() === 'spectator', '観覧：設問がなければフォームを出さず、MaxPicksありでも枠未選択なら観覧モード');
  await page.locator('#comment-input').fill('観覧で参加します');
- check((await submit.textContent()) === '観覧のみで申し込む・コメント投稿', '観覧：コメントがあれば「・コメント投稿」を付ける');
  await cell(sB.m['A/Vo']).click();
- check(await mode() === 'parts' && (await submit.textContent()) === '選択したパートに参加登録・コメント投稿', '観覧：枠を選ぶと演奏登録モードへ切り替わる');
+ check(await mode() === 'parts', '観覧：枠を選ぶと演奏登録の申込みボタンが押せる');
  await page.locator('#selection-list [data-remove]').click();
- check(await mode() === 'spectator' && (await submit.textContent()) === '観覧のみで申し込む・コメント投稿' && await page.locator('#comment-input').inputValue() === '観覧で参加します', '観覧：選択を外すと観覧モードへ戻り、コメントは保持');
+ check(await mode() === 'spectator' && await page.locator('#comment-input').inputValue() === '観覧で参加します', '観覧：選択を外すと観覧のみの申込みへ戻り、コメントは保持');
  await sbudget(); await submit.click(); await page.waitForSelector('.side .result');
  check(lastS().comment === '観覧で参加します' && Object.keys(lastS().answers).length === 0, '観覧：3文字以上のコメントは trim して送り、設問がなければ answers は {}');
  const r10 = await resultText();
  check(r10.includes('観覧のみで申し込みました') && r10.includes('コメントを投稿しました') && !r10.includes('設問への回答') && commentRows(eB.E).length === 1 && spec(eB.E).join() === ME, '観覧：コメント投稿の結果とDB（コメント1件・観覧1行）');
  await toParts();
  await cell(sB.m['B/Vo']).click();
- check((await submit.textContent()) === '選択したパートに参加登録（観覧から変更）' && await submit.isEnabled(), '観覧：申込み済みの本人は「観覧から変更」で演奏登録へ進める');
+ check(await page.locator('#apply-parts').isEnabled() && await page.locator('#apply-parts').isEnabled(), '観覧：申込み済みの本人も枠を選べば演奏登録へ進める');
  await page.locator('#selection-list [data-remove]').click();
 
  // 6-3. 満員は無効。
@@ -370,7 +371,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  await assignTo(eB.E, sB.m['B/Vo'], OTHER);
  await reopen(eB.E, T10);
  sb = sbodies.length;
- check(await mode() === 'spectator' && await submit.isDisabled() && (await submit.textContent()) === '参加人数上限に達しています', '観覧：満員は「参加人数上限に達しています」で無効');
+ check(await mode() === null && await page.locator('#apply-spectator').isDisabled() && (await page.locator('.entry-reason').allTextContents()).join().includes('参加人数上限に達しています'), '観覧：満員は「参加人数上限に達しています」で無効');
  await submit.click({ force: true, timeout: 1000 }).catch(() => {});
  check(sbodies.length === sb && spec(eB.E).length === 0, '観覧：満員では押しても送信しない');
 
@@ -378,10 +379,10 @@ async function run({ page, context, reference, base, check, database, readLimits
  reset(eB.E);
  await assignTo(eB.E, sB.m['A/Vo'], ME);
  await reopen(eB.E, T10);
- check((await apiGet('/api/ui/events/' + eB.E)).selfState === 'performer' && await mode() === 'parts' && await submit.isDisabled() && !(await submit.textContent()).includes('観覧のみ'), '観覧：演奏者には観覧のみの申込みを出さない');
+ check((await apiGet('/api/ui/events/' + eB.E)).selfState === 'performer' && await mode() === null && await page.locator('#apply-spectator').count() === 0, '観覧：演奏者には観覧のみの申込みを出さない');
  reset(eB.E);
  asAdmin(); await reopen(eB.E, T10); await page.waitForSelector('#edit-event'); await page.locator('#edit-event').click(); await page.waitForSelector('#cancel-edit');
- check(await mode() === 'parts' && await submit.isDisabled() && (await submit.textContent()).includes('編集を保存してから'), '観覧：編集モード中は観覧のみを申し込めない');
+ check(await mode() === null && await page.locator('#apply-spectator').isDisabled() && (await page.locator('.entry-reason').first().textContent()).includes('編集を保存してから'), '観覧：編集モード中は観覧のみを申し込めない');
  await page.locator('#cancel-edit').click(); asNormal();
  check(spec(eB.E).length === 0, '観覧：無効な状態ではDBに観覧が書かれない');
 
@@ -464,7 +465,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  asNormal();
  check(sw.status() === 200, '（準備）閲覧フェーズへ切り替え');
  await reopen(eB.E, T10);
- check(await mode() === 'parts' && await submit.isDisabled() && !(await submit.textContent()).includes('観覧のみ') && await page.locator('[data-answer]').evaluateAll(fs => fs.every(f => f.disabled)) && await page.locator('#comment-input').isEnabled() && spec(eB.E).length === 0, '観覧：Custom以外のフェーズでは観覧のみを出さず、設問欄も無効（コメント欄だけは受付中なら有効。DBも書かれない）');
+ check(await mode() === null && await page.locator('#apply-spectator').count() === 0 && await page.locator('#apply-answers').count() === 0 && await page.locator('#apply-parts').isDisabled() && spec(eB.E).length === 0, '観覧：Custom以外のフェーズでは観覧のみ・設問回答の申込みを出さず、パート参加も押せない（DBも書かれない。コメントのみの投稿は参加者タブから）');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), '観覧：localStorage／sessionStorage（タブ選択以外）は使わない');
 
  // demo：製品APIを呼ばず、従来のmock動作のまま。

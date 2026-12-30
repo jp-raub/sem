@@ -180,7 +180,7 @@ try
         ("/api/account/passkeys/", ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-reauth", "delete-confirm", "delete-complete", "zzz"], true, false),
         ("/api/account/email/", ["state", "begin", "reauth", "resend", "confirm", "cancel", "zzz"], true, false),
         ("/api/admin/recovery/", ["state", "begin", "start", "resend-begin", "resend", "zzz"], true, true),
-        ("/api/admin/mail-settings/", ["state", "pending", "reauth-options", "submit", "resend", "approve", "zzz"], true, true),
+        ("/api/admin/mail-settings/", ["state", "pending", "reauth-options", "submit", "resend", "approve", "cancel", "zzz"], true, true),
         ("/api/auth/", ["login-options", "login", "logout", "passkey-options", "zzz"], false, false),
         ("/api/join/", ["status", "start", "confirm", "passkey-options", "complete", "zzz"], false, false),
         ("/api/recovery/", ["status", "confirm", "passkey-options", "complete", "zzz"], false, false),

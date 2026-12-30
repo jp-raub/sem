@@ -221,6 +221,7 @@
     el('p', { class: 'tiny', text: '確認メールを送りました（宛先：' + (S.operatorAddress ? S.operatorAddress : 'あなた自身のアドレス') + '）。メールのリンクを開き、理由を書いて承認してください。承認するまでは今の設定のままです。' }));
    if (P.expiresAt) box.append(el('p', { class: 'tiny', id: 'mail-pending-expires', text: 'リンクの期限：' + when(P.expiresAt) }));
    box.append(resend());
+   if (!setupMode && P.revisionId) box.append(el('p', {}, el('button', { id: 'mail-cancel', type: 'button', class: 'compact', text: 'この変更を取りやめて元に戻す', 'data-act': '1', 'data-off': 'false', onclick: () => cancelPending(P.revisionId) }), el('span', { class: 'tiny muted', text: ' 今の設定のまま変わらず、確認メールのリンクは使えなくなります。' })));
   } else if (kind === 'expired') box.append(el('p', {}, el('span', { class: 'badge', text: '期限切れ' })), el('p', { class: 'error', role: 'alert', text: '承認リンクの期限（30分）が過ぎました。今の設定のままです。「接続確認と確認メールをやり直す」で新しいメールを受け取ってください。' }), resend());
   else if (kind === 'other') box.append(el('p', {}, el('span', { class: 'badge', text: '別の管理者が変更中' })), el('p', { class: 'tiny', text: '別の管理者が変更を進めています。内容は表示されず、承認できるのは保存した本人だけです。あなたが保存すると、その変更は置き換わります。' }));
   else if (kind === 'check-failed') box.append(el('p', {}, el('span', { class: 'badge', text: '接続確認に失敗' })),
@@ -265,7 +266,7 @@
  function paintVisibility() {
   const sp = root.querySelector('#mail-summary-panel'), pp = root.querySelector('#mail-pending-panel');
   if (sp) sp.hidden = !(root.querySelector('#mail-summary').dataset.state === 'error' || root.querySelector('#mail-pending').dataset.state === 'error' || notice?.kind === 'error');
-  if (pp) pp.hidden = ['none', 'loading'].includes(root.querySelector('#mail-pending').dataset.state);
+  if (pp) pp.hidden = !['awaiting', 'error', 'check-failed', 'send-failed'].includes(root.querySelector('#mail-pending').dataset.state); // 承認待ち（確認メールのリンクをまだ開いていない）と、保存した直後の失敗の表示のときだけ出す（QUI3）
  }
  function paintAll() { paintSummary(); paintPending(); paintApprove(); paintNotice(); paintVisibility(); }
 
@@ -459,6 +460,20 @@
   });
  }
 
+ // 承認待ちの変更を取りやめる（保存した本人だけ）。今の有効な設定は変えず、確認メールのリンクを無効にする。
+ function cancelPending(revisionId) {
+  if (busy || !revisionId) return;
+  return run('変更を取りやめています。', async (g, signal) => {
+   const r = await send('cancel', 'cancel', { operationId: newOperation(), revisionId }, g, signal);
+   if (r.status !== 200) { if (await afterConflict(r, g)) throw fail(explain(r, 'cancel')); return; }
+   if (!isState(r.json)) throw fail(SHAPE);
+   last = null; approveRejected = false;
+   await loadAll(false, signal);
+   if (g !== generation) return;
+   setNotice('ok', '変更を取りやめました。メール送信設定は元のままです。');
+  });
+ }
+
  // 承認：理由（必須。初期設定は固定語なので送らない）とパスキー再認証のうえ approve。トークンはメモリのものだけを送る。
  function approve() {
   if (busy || !approveLink || approveKind() !== 'ready') return;
@@ -501,6 +516,7 @@
   return run('同じ操作を送り直しています。', async (g, signal) => {
    const r = await send(op.kind, op.action, op.body, g, signal);
    if (op.kind === 'approve') await finishApprove(r, g, signal);
+   else if (op.kind === 'cancel') { if (r.status !== 200 || !isState(r.json)) throw fail(explain(r, 'cancel')); last = null; await loadAll(false, signal); setNotice('ok', '変更を取りやめました。メール送信設定は元のままです。'); }
    else await finishSubmit(r, g, signal, op.kind);
   });
  }
