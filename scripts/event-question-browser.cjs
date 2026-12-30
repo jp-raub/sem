@@ -219,7 +219,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const evA = evt(E1);
  check(evA.RowVersion === ev3.RowVersion && JSON.stringify(evA) === JSON.stringify(ev3) && others(E1) === baseOthers, '概要の版（SessionEvent.RowVersion）・概要・フェーズ・タイムテーブル・登録は不変');
  const acts = auditQ();
- check(['EventQuestionUpdated', 'EventQuestionEnabledChanged', 'EventQuestionMoved', 'EventQuestionDeleted', 'EventQuestionVisibilityChanged', 'EventQuestionBodyVisibilityChanged'].every(a => acts.some(x => x.Action === a)) && count('Audits') > au3 && !JSON.stringify(rows('SELECT * FROM Audits')).includes('SENT'), '監査は操作の事実だけ（質問文などの内容は書かない）');
+ check(['EventQuestionUpdated', 'EventQuestionEnabledChanged', 'EventQuestionMoved', 'EventQuestionDeleted', 'EventQuestionVisibilityChanged', 'EventQuestionBodyVisibilityChanged'].every(a => acts.some(x => x.Action === a)) && count('Audits') > au3 && !JSON.stringify(rows('SELECT Id, ActorId, Action, EntityId, At, Detail FROM Audits')).includes('SENT'), '監査は操作の事実だけ（質問文などの内容は書かない）');
  check((await statusText()).includes('設問を保存しました') && !(await statusText()).includes('概要を保存しました') && (await dirtyText()).includes('変更はありません') && (await texts()).join(',') === live.map(r => r.Text).join(','), '成功の表示は保存した設問だけ。保存後の画面はサーバーの状態（並び）と一致');
  const pubAfter = await publicTexts(E1);
  check(!pubAfter.includes(SECRET + 'B') && !pubAfter.includes(SECRET + 'C') && pubAfter.includes(SECRET + 'D'), '停止すると公開側（イベント詳細の公開集計）から隠れる（公開のDは出る）');

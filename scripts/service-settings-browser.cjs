@@ -475,7 +475,16 @@ async function pushServiceSection(c) {
  check((await page.locator('#admin-delivery-failures, #admin-site-settings, #admin-presets, #begin-site').count()) === 0, '通知設定のページに、送信の失敗・サイト設定・プリセットは出ない（それぞれ履歴・共通設定・イベントプリセット設定のページ）');
  // ---- 1b 通知メール送信履歴（履歴のページ）：件数7種・記録なしの文言。宛先・本文は出さない ----
  await readBudget(20); await page.goto(c.base + '/#/admin/history'); await page.reload(); await page.waitForSelector('#admin-delivery-failures');
- check(await page.locator('#admin-delivery-failures h2').textContent() === '通知メール送信履歴' && await page.locator('#global-audit h2').count() === 1, '履歴のページに「監査履歴」と「通知メール送信履歴」の枠が出る');
+ check(await page.locator('#admin-delivery-failures h2').textContent() === '通知メール送信履歴' && await page.locator('#global-audit h2').textContent() === '操作履歴' && await page.locator('#history-approval-list h2').textContent() === '監査履歴', '履歴のページに「操作履歴」「監査履歴」「通知メール送信履歴」の枠が出る');
+ // ---- 1c 操作履歴の詳細（モーダル）と監査履歴（承認・否認の記録はまだ無い）：状態データが無い行は「記録されていません」を示す ----
+ await page.waitForSelector('#global-audit tbody tr');
+ check(await page.locator('#global-audit thead th').allTextContents().then(h => h.join(',') === '時刻,操作者,操作項目1,操作項目2,操作内容,詳細'), '操作履歴の列は 時刻・操作者・操作項目1・操作項目2・操作内容・詳細');
+ await page.locator('#global-audit tbody tr').first().locator('button').click();
+ await page.waitForFunction(() => { const d = document.querySelectorAll('dialog.history-dialog[open]'); return d.length === 1 && /操作前の状態|記録されていません/.test(d[0].textContent); });
+ check(await page.locator('dialog.history-dialog h2').first().textContent() === '操作の詳細' && await page.locator('dialog.history-dialog').textContent().then(t => t.includes('操作項目1') && (t.includes('操作前の状態') || t.includes('記録されていません'))), '操作履歴の詳細に5Wと、状態データ（または記録されていない旨）が出る');
+ await page.locator('dialog.history-dialog button', { hasText: '閉じる' }).click();
+ await page.waitForSelector('dialog.history-dialog', { state: 'detached' });
+ check(await page.locator('#history-approval-list').count() === 1 && (await page.locator('#history-approval-list-empty, #history-approval-list tbody tr').count()) >= 1, '監査履歴の枠が出る（記録なしの文言または行）');
  await page.waitForSelector('#delivery-failures-counts');
  const rows = await page.locator('#delivery-failures-counts tbody tr').count();
  const sum = await page.locator('#delivery-failures-summary').textContent();

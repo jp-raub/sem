@@ -184,7 +184,7 @@ public sealed partial class EventEntryService
     /// 申請の判断。担当管理者（または全体管理者）だけ。承認すると <see cref="ConfirmSelfReleaseAsync"/> で取り消しが確定し、却下すると登録は変わらない。どちらも理由を消去し、申請者の受信箱へ結果を知らせる（同じトランザクション）。
     /// 確認待ちでなければ409 notPending（二重判断・取り下げ後）。枠が既に別の人・観覧が既に無いときは、承認しても変更なしで申請だけ承認済みになる（結果は <c>already</c>）。
     /// </summary>
-    public Task<EventEntryResult> DecideSelfReleaseAsync(AccountPasskeySession s, string eventId, string requestId, bool approve, CancellationToken ct) =>
+    public Task<EventEntryResult> DecideSelfReleaseAsync(AccountPasskeySession s, string eventId, string requestId, bool approve, CancellationToken ct, string? decisionReason = null) =>
         InTransactionAsync(async () =>
         {
             var now = clock.GetUtcNow();
@@ -209,6 +209,8 @@ public sealed partial class EventEntryService
             if (rows != 1) throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
             var what = r.Target == SelfReleaseTargetSpectator ? "観覧の申込み" : "演奏パート";
             var changed = items?.Any(i => i.Status is "released" or "removed") == true;
+            ApprovalRecordWriter.Add(db, ApprovalRecordWriter.SelfRelease, r.Id, eventId, r.UserId, s.UserId, approve, r.CreatedAt, at,
+                "イベント「" + AuditDetailText.Name(e!.Title, "イベント") + "」の" + what + "の取り消し", r.Reason, decisionReason);
             await InboxNotifications.AddAsync(db, "self-release-decision", r.Id, [r.UserId], approve ? "登録の取り消しが承認されました" : "登録の取り消しが却下されました",
                 approve ? (changed ? $"イベント「{e!.Title}」の{what}の取り消しが承認され、登録を取り消しました。" : $"イベント「{e!.Title}」の{what}の取り消しが承認されましたが、登録は既に変わっていたため変更はありません。")
                         : $"イベント「{e!.Title}」の{what}の取り消しは却下されました。登録はそのままです。詳しくは運営へご相談ください。", at, ct);
