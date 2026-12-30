@@ -89,6 +89,23 @@ async function body({ page, context, base, check, database }) {
  check(await page.locator('#checkin-self [data-act="confirm"]').count() === 0, '確認済みの参加者には確認ボタンを出さない');
  lap('確認');
 
+ // ---- 管理者のQR読取りの確認モーダル：確認事項と、参加者が確認したかどうか ----
+ const scanFor = async token => {
+  await page.locator('#scan-checkin').click();
+  await page.waitForFunction(() => document.querySelector('#dialog').open && document.querySelector('#scan-token'));
+  await page.locator('#scan-token').fill(token); await page.locator('#modal-submit').click();
+  try { await page.waitForFunction(() => document.querySelector('#dialog-title')?.textContent === 'QR読取り・受付対応の確認' && document.querySelector('[data-checkin-modal]:not([hidden]) [data-confirm-state]')); } catch (e) { console.log('診断(確認モーダル) ' + (await page.locator('#dialog').innerText().catch(() => '?')).replace(/\s+/g, ' ').slice(0, 400) + ' / html=' + (await page.locator('[data-checkin-modal]').evaluate(n => n.outerHTML.slice(0, 200)).catch(() => 'なし'))); throw e; }
+  return page.locator('[data-checkin-modal]').innerText();
+ };
+ const closeDlg = async () => { await page.evaluate(() => document.querySelector('#dialog').open && document.querySelector('#dialog').close()); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
+ const tB = await scanFor(TK.b);
+ check(tB.includes(ITEM1) && tB.includes('まだ確認していません') && tB.includes('受付は完了できます'), '読取りの確認モーダルに確認事項と「参加者はまだ確認していない」を出す（受付は止めない）');
+ check(await page.locator('#modal-submit').isEnabled() && await page.locator('#reception-done').count() === 1, '未確認でも受付完了の操作は使える');
+ await closeDlg();
+ const tM = await scanFor(TK.me);
+ check(tM.includes('確認済みです'), '確認した参加者は「確認済み」と出す');
+ await closeDlg();
+
  // ---- 項目の変更で再確認 ----
  await tab('manage'); await page.waitForSelector(P + ' [data-f="text"]');
  await page.locator(P + ' [data-act="del"][data-i="1"]').click(); await page.locator(P + ' [data-act="save"]').click();
