@@ -34,6 +34,7 @@ public static class AppearanceEditEndpoints
         services.AddOptions<AppearanceEditOptions>();
         services.AddScoped<AppearanceEditService>();
         services.AddScoped<CustomCssService>();
+        services.AddScoped<TableDensityService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
         {
             var limits = c.RequestServices.GetRequiredService<IOptions<AppearanceEditOptions>>().Value;

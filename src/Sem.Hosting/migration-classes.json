@@ -934,6 +934,17 @@
       "authSafe": true,
       "sha256": "a160a1732af9a8353cc1a8c37709934ec929ac368af46eafc15b6721efac7582",
       "note": "表 EventSlotLocks（パート参加の仮申し込みのロック。1枠1行・5分の期限）の追加だけ。FK SessionEvents・AspNetUsers は Restrict。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261230075000_AddTableDensity",
+      "class": "manual",
+      "kinds": [
+        "add-nullable-column"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "255df849b2ba692b5ab00685ca019f97da37efa84685d96c30c89f1de1a0d8bb",
+      "note": "UserThemePreferences へ NULL可の列 TableDensity（表の行の高さ。アカウントに保存）を足すだけ。認証表は変えない。区分は manual（前例どおり）"
     }
   ]
 }

@@ -29,7 +29,7 @@
   if(n){const p=document.createElement('p');p.className='notice';p.setAttribute('role','status');p.textContent='入力途中の文面を戻しました。内容を確かめて、もう一度送信してください。';app.prepend(p);}
  }
  async function json(response){if(!response.ok)throw Error(response.status===429?'操作が多すぎます。しばらく待ってからお試しください。':fail);const text=await response.text();if(text.length>65536)throw Error(fail);return JSON.parse(text);}
- async function session(signal){const response=await fetch('/api/auth/session',{cache:'no-store',credentials:'same-origin',signal});if(response.status===401)return null;const p=await json(response);if(!p||typeof p.id!=='string'||typeof p.displayName!=='string'||typeof p.isAdmin!=='boolean'||typeof p.managesEvents!=='boolean'||Object.keys(p).sort().join(',')!=='displayName,id,isAdmin,managesEvents')throw Error(fail);return p;}
+ async function session(signal){const response=await fetch('/api/auth/session',{cache:'no-store',credentials:'same-origin',signal});if(response.status===401){densityUser(null);return null;}const p=await json(response);if(!p||typeof p.id!=='string'||typeof p.displayName!=='string'||typeof p.isAdmin!=='boolean'||typeof p.managesEvents!=='boolean'||Object.keys(p).sort().join(',')!=='displayName,id,isAdmin,managesEvents')throw Error(fail);densityUser(p.id);return p;}
  async function post(action,value,signal){const csrf=await json(await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal}));if(typeof csrf.token!=='string')throw Error(fail);return fetch('/api/auth/'+action,{method:'POST',cache:'no-store',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf.token},body:JSON.stringify(value)});}
  function header(){
   const nav=$('#nav');nav.replaceChildren();
@@ -51,11 +51,31 @@
  function layoutSet(v){try{localStorage.setItem(layoutKey,v);}catch{/* 保存できなければ今回だけ */}layoutPreference=v;}
  let layoutPreference=layoutGet();
  // 表の行の高さ（コンパクト／標準／ゆったり）。端末ごとの好みとして1つだけ残し、html[data-density] で全部の表へ効かせる。他の画面は window.SemTableDensity を使う（get／set／options／panel）。
- const densityKey='sem.table-density',DENSITY=[['compact','コンパクト','行の高さを小さくして、一度に多くの行を見られます。'],['standard','標準','既定の高さです。'],['comfortable','ゆったり','行の高さを大きくして、押しやすくします。']];
- function densityGet(){try{const v=localStorage.getItem(densityKey);return DENSITY.some(d=>d[0]===v)?v:'standard';}catch{return 'standard';}}
+ const DENSITY=[['compact','コンパクト','行の高さを小さくして、一度に多くの行を見られます。'],['standard','標準','既定の高さです。'],['comfortable','ゆったり','行の高さを大きくして、見やすくします。']];
+ // アカウントに保存する（どの端末でも同じ。GET/POST /api/ui/table-density）。ログイン前・読み込み前は標準。端末のlocalStorageは使わない。
+ const densityState={user:null,value:'standard',version:0,busy:false,note:''};
+ function densityGet(){return densityState.value;}
  function densityApply(v){if(v==='standard')delete document.documentElement.dataset.density;else document.documentElement.dataset.density=v;}
- function densitySet(v){if(!DENSITY.some(d=>d[0]===v))return;try{localStorage.setItem(densityKey,v);}catch{/* 保存できなければ今回だけ */}densityApply(v);}
- densityApply(densityGet());
+ const densityOk=p=>!!p&&Object.keys(p).sort().join()==='density,version'&&DENSITY.some(d=>d[0]===p.density)&&Number.isSafeInteger(p.version)&&p.version>=0;
+ const densityNote=t=>{densityState.note=t;const e=document.getElementById('appearance-density-status');if(e)e.textContent=t;};
+ async function densityLoad(){
+  try{const r=await fetch('/api/ui/table-density',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return false;const p=await r.json();if(!densityOk(p))return false;Object.assign(densityState,{value:p.density,version:p.version});densityApply(p.density);const c=document.querySelector(`input[name=table-density][value="${p.density}"]`);if(c)c.checked=true;return true;}catch{return false;}
+ }
+ async function densitySet(v,retry=true){
+  if(!DENSITY.some(d=>d[0]===v)||densityState.busy)return false;
+  densityState.busy=true;densityNote('保存しています。');
+  try{
+   const t=await json(await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'}));if(typeof t.token!=='string')throw Error('csrf');
+   const r=await fetch('/api/ui/table-density',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t.token},body:JSON.stringify({expectedVersion:densityState.version,density:v})});
+   if(r.status===200){const p=await r.json();if(!densityOk(p)||p.density!==v)throw Error('shape');Object.assign(densityState,{value:p.density,version:p.version});densityApply(p.density);densityNote('保存しました。どの端末でも同じ高さになります。');return true;}
+   if(r.status===409&&retry){densityState.busy=false;if(await densityLoad())return densitySet(v,false);}
+   densityNote('保存できませんでした。時間をおいて、もう一度選んでください。');
+  }catch{densityNote('保存できませんでした。時間をおいて、もう一度選んでください。');}
+  finally{densityState.busy=false;const c=document.querySelector(`input[name=table-density][value="${densityState.value}"]`);if(c)c.checked=true;}
+  return false;
+ }
+ function densityUser(id){if(id===densityState.user)return;densityState.user=id;Object.assign(densityState,{value:'standard',version:0,note:''});densityApply('standard');if(id!==null)densityLoad();}
+ densityApply('standard');
  window.SemTableDensity=Object.freeze({get:densityGet,set:densitySet,options:()=>DENSITY.map(d=>({value:d[0],label:d[1]}))});
  function layoutMode(){if(innerWidth<720)return 'mobile';return layoutPreference||(wideQuery.matches?'pc':'mobile');}
  function pcLayout(){return document.body.classList.contains('sem-pc');}
@@ -76,7 +96,7 @@
   app.innerHTML='<div class="heading"><div><h1>表示設定</h1><p class="muted">あなたのアカウントの表示設定です。保存すると、次回以降のログインでも使われます。</p></div></div>'
    +'<section class="panel" id="appearance-style"><h2>デザイン設定</h2><p>現在のデザイン：<strong id="appearance-style-value"></strong></p><button type="button" class="compact" id="appearance-style-open">デザインを変更</button></section>'
    +'<section class="panel" id="appearance-mode"><h2>ライトモード・ダークモード設定</h2><p>現在の明るさ：<strong id="appearance-mode-value"></strong></p><button type="button" class="compact" id="appearance-mode-open">明るさを変更</button></section>'
-   +'<section class="panel" id="appearance-density"><h2>表の行の高さ</h2><p class="tiny muted">一覧の表の行の高さを選びます。この端末のこのブラウザーだけに保存され、すべての表に使われます。</p><div role="radiogroup" aria-label="表の行の高さ">'+DENSITY.map(d=>`<label class="inline"><input type="radio" name="table-density" value="${d[0]}"${d[0]===densityGet()?' checked':''}> ${d[1]}<span class="tiny muted">（${d[2]}）</span></label>`).join(' ')+'</div></section>'
+   +'<section class="panel" id="appearance-density"><h2>表の行の高さ</h2><p class="tiny muted">一覧の表の行の高さを選びます。アカウントに保存され、どの端末でも同じ高さになります。すべての表に使われます。</p><div role="radiogroup" aria-label="表の行の高さ">'+DENSITY.map(d=>`<label class="inline"><input type="radio" name="table-density" value="${d[0]}"${d[0]===densityGet()?' checked':''}> ${d[1]}<span class="tiny muted">（${d[2]}）</span></label>`).join(' ')+'</div><p class="tiny muted" id="appearance-density-status" role="status">'+densityState.note+'</p></section>'
    +'<section class="panel" id="appearance-theme"><h2>配色設定</h2><p>現在の配色：<strong id="appearance-theme-value"></strong></p><button type="button" class="compact" id="appearance-theme-open">配色を変更</button></section>';
   const fill=()=>{const m=document.documentElement.dataset.mode,pl=document.documentElement.dataset.palette;$('#appearance-style-value').textContent=({soft:'やわらか',clean:'クリーン',tonal:'トーナル',sharp:'シャープ'})[document.documentElement.dataset.style]||document.documentElement.dataset.style||'やわらか';$('#appearance-mode-value').textContent={system:'端末の設定に従う',light:'ライト',dark:'ダーク'}[m]||mode;$('#appearance-theme-value').textContent={green:'グリーン',blue:'ブルー',purple:'パープル',amber:'アンバー'}[pl]||pl||palette;};fill();
   for(const r of app.querySelectorAll('input[name=table-density]'))r.onchange=()=>{if(r.checked)densitySet(r.value);};

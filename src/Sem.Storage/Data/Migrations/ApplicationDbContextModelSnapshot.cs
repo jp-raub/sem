@@ -3453,6 +3453,10 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.Property<int?>("Style")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("TableDensity")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ThemeId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");

@@ -843,6 +843,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<UserThemePreference>().HasKey(x => x.UserId);
         b.Entity<UserThemePreference>().Property(x => x.UserId).HasMaxLength(450);
         b.Entity<UserThemePreference>().Property(x => x.ThemeId).HasMaxLength(64);
+        b.Entity<UserThemePreference>().Property(x => x.TableDensity).HasMaxLength(16);
         b.Entity<UserThemePreference>().Property(x => x.RowVersion).IsConcurrencyToken();
         b.Entity<UserThemePreference>().Property(x => x.CustomCssEnabled).HasDefaultValue(false);
         b.Entity<UserThemePreference>().HasOne<ApplicationUser>().WithMany()
