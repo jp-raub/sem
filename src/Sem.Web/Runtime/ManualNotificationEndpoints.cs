@@ -71,7 +71,7 @@ public static class ManualNotificationEndpoints
                 return true;
             case ManualNotificationStatus.Conflict:
                 c.Response.StatusCode = StatusCodes.Status409Conflict;
-                await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : RequestConflict, code = r.Code }, c.RequestAborted);
+                await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : r.Code == "questionSet" ? "設問セットを使えません（削除された、または設問がありません）。開き直して選び直してください。" : RequestConflict, code = r.Code }, c.RequestAborted);
                 return true;
             case ManualNotificationStatus.ForceLimited:
                 c.Response.StatusCode = StatusCodes.Status429TooManyRequests;

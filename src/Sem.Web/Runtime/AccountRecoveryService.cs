@@ -36,7 +36,7 @@ public sealed class AccountRecoveryService(ApplicationDbContext db, TimeProvider
         ("ProgressMarks", "ActorId"), ("ProgressOperations", "ActorId"), ("ShorteningOperations", "ActorId"),
         ("ManualNotificationOperations", "ActorId"), ("ManualNotificationRecipients", "UserId"), ("ManualNotificationPushActivationOperations", "ActorId"),
         ("EventRollbackOperations", "ActorId"), ("EventRollbackAffectedUsers", "UserId"), ("EventRollbackMails", "UserId"),
-        ("EventImportOperations", "ActorId"),
+        ("EventImportOperations", "ActorId"), ("NoticeQuestionSets", "OwnerId"),
     ];
 
     /// <summary>参加済みとみなす列（新しいアカウントにあれば復旧できない）。</summary>

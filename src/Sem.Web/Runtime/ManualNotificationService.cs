@@ -15,7 +15,7 @@ public enum ManualNotificationStatus { Ok, Unauthorized, NotFound, NoRecipients,
 /// <param name="PushMode">"Off"／"On"（既定）／"Forced"。保存値と同じ綴り。</param>
 /// <param name="ForceReason">Forced のときだけ（前後の空白除去後1〜200字）。他は null。</param>
 /// <param name="Mail">メールでも送るか（T58 PR-3。省略＝false＝従来と同じ）。応答・履歴の <c>mail</c>（メールを受け付けたか）は T58 PR-4 で画面と同時に足した。</param>
-public sealed record ManualNotificationInput(string RequestId, string Title, string Body, string PushMode = ManualNotificationRules.ModeOn, string? ForceReason = null, bool Mail = false, string Confirm = ManualNotificationRules.ConfirmNone);
+public sealed record ManualNotificationInput(string RequestId, string Title, string Body, string PushMode = ManualNotificationRules.ModeOn, string? ForceReason = null, bool Mail = false, string Confirm = ManualNotificationRules.ConfirmNone, string? QuestionSetId = null);
 public sealed record ManualNotificationSent(string Id, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted, bool Mail);
 public sealed record ManualNotificationHistoryItem(string Id, string Title, string Body, int RecipientCount, string SentAt, string PushMode, bool PushAdmitted, bool Mail, string Confirm, int ConfirmedCount);
 public sealed record ManualNotificationResult(ManualNotificationStatus Status, int RecipientCount = 0, ManualNotificationSent? Sent = null,
@@ -33,8 +33,8 @@ public static class ManualNotificationRules
     public const int TitleMax = 80, BodyMax = 2000, ForceReasonMax = 200;
     public const string ModeOff = "Off", ModeOn = "On", ModeForced = "Forced";
     /// <summary>要確認通知の確認方法（保存値）。None＝要確認でない／View＝受信箱で表示して既読になったとき／Button＝「確認した」ボタン。</summary>
-    public const string ConfirmNone = "None", ConfirmView = "View", ConfirmButton = "Button";
-    public static string ConfirmWire(string stored) => stored switch { ConfirmView => "view", ConfirmButton => "button", _ => "none" };
+    public const string ConfirmNone = "None", ConfirmView = "View", ConfirmButton = "Button", ConfirmQuestion = "Question";
+    public static string ConfirmWire(string stored) => stored switch { ConfirmView => "view", ConfirmButton => "button", ConfirmQuestion => "question", _ => "none" };
     static readonly string[] SendFields = ["title", "body", "requestId"];
 
     /// <summary>保存値（Off／On／Forced）を応答の語彙（off／on／force）へ。</summary>
@@ -78,7 +78,7 @@ public static class ManualNotificationRules
         try { properties = root.EnumerateObject().ToArray(); }
         catch (InvalidOperationException) { throw new ManualNotificationInputException("body"); } // 孤立サロゲートの項目名
         var names = properties.Select(p => p.Name).ToArray();
-        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || !SendFields.All(names.Contains) || names.Any(n => !SendFields.Contains(n) && n != "pushMode" && n != "forceReason" && n != "mail" && n != "confirm"))
+        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || !SendFields.All(names.Contains) || names.Any(n => !SendFields.Contains(n) && n != "pushMode" && n != "forceReason" && n != "mail" && n != "confirm" && n != "questionSetId"))
             throw new ManualNotificationInputException("body");
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
         var mode = ModeOn;
@@ -105,12 +105,21 @@ public static class ManualNotificationRules
         if (names.Contains("confirm"))
         {
             var c = P("confirm");
-            confirm = c.ValueKind == JsonValueKind.String ? c.GetString() switch { "none" => ConfirmNone, "view" => ConfirmView, "button" => ConfirmButton, _ => throw new ManualNotificationInputException("confirm") } : throw new ManualNotificationInputException("confirm");
+            confirm = c.ValueKind == JsonValueKind.String ? c.GetString() switch { "none" => ConfirmNone, "view" => ConfirmView, "button" => ConfirmButton, "question" => ConfirmQuestion, _ => throw new ManualNotificationInputException("confirm") } : throw new ManualNotificationInputException("confirm");
         }
+        string? setId = null;
+        if (confirm == ConfirmQuestion)
+        {
+            // 確認方法が question のときだけ設問セットのIDが必須（他では不可）。
+            if (!names.Contains("questionSetId")) throw new ManualNotificationInputException("questionSetId");
+            var q = P("questionSetId");
+            setId = q.ValueKind == JsonValueKind.String && q.GetString() is { Length: >= 1 and <= 128 } qs ? qs : throw new ManualNotificationInputException("questionSetId");
+        }
+        else if (names.Contains("questionSetId")) throw new ManualNotificationInputException("body");
         var id = P("requestId");
         if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 36 } idText || !Guid.TryParseExact(idText, "D", out var guid) || guid == Guid.Empty)
             throw new ManualNotificationInputException("requestId");
-        return new ManualNotificationInput(guid.ToString("D"), Text(P("title"), "title", TitleMax, false), Text(P("body"), "body", BodyMax, true), mode, reason, mail, confirm);
+        return new ManualNotificationInput(guid.ToString("D"), Text(P("title"), "title", TitleMax, false), Text(P("body"), "body", BodyMax, true), mode, reason, mail, confirm, setId);
     }
 }
 
@@ -144,7 +153,7 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
     static string Canonical(string eventId, ManualNotificationInput i)
     {
         var json = CanonicalBase(eventId, i);
-        return i.Confirm == ManualNotificationRules.ConfirmNone ? json : json[..^1] + "," + JsonSerializer.Serialize("confirm:" + ManualNotificationRules.ConfirmWire(i.Confirm)) + "]";
+        return i.Confirm == ManualNotificationRules.ConfirmNone ? json : json[..^1] + "," + JsonSerializer.Serialize("confirm:" + ManualNotificationRules.ConfirmWire(i.Confirm) + (i.QuestionSetId is null ? "" : ":" + i.QuestionSetId)) + "]";
     }
     static string CanonicalBase(string eventId, ManualNotificationInput i) => JsonSerializer.Serialize(i.PushMode switch
     {
@@ -296,6 +305,13 @@ public sealed class ManualNotificationService(ApplicationDbContext db, TimeProvi
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = SentAction, EntityId = eventId, At = now });
         if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(ManualNotificationStatus.Failed));
         db.ChangeTracker.Clear();
+        // ---- 確認方法 Question：セットの設問を操作へ写して固定する（見られないセット・設問なしは 409 questionSet。全体を巻き戻す）。
+        if (input.Confirm == ManualNotificationRules.ConfirmQuestion)
+        {
+            if (input.QuestionSetId is null || !await NoticeQuestionService.SnapshotAsync(db, s.UserId, input.QuestionSetId, operationId, ct)) throw new Abort(new(ManualNotificationStatus.Conflict, Code: "questionSet"));
+            if (await db.SaveChangesAsync(ct) < 1) throw new Abort(new(ManualNotificationStatus.Failed));
+            db.ChangeTracker.Clear();
+        }
         // ---- 受信箱（Messages。決定的Id）→ 宛先の記録（Idは受信箱のメッセージIdと同じ）。同じトランザクション。
         await InboxNotifications.AddAsync(db, NotificationKind, operationId, recipients, input.Title, input.Body, now, ct, InboxNotifications.ManualRecipientMax);
         db.ChangeTracker.Clear();
