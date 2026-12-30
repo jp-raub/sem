@@ -363,6 +363,9 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
                 Detail = "観覧のキャンセル待ち：" + (e.WaitlistEnabled ? "受け入れる" : "受け入れない") + " → " + (input.WaitlistEnabled ? "受け入れる" : "受け入れない"), At = clock.GetUtcNow().ToUnixTimeSeconds() });
             auditRows++;
         }
+        // 開催日・開場日時・会場が変わったら、日時・会場の変更通知の送信待ちを記録する（最後の変更から10分後に1通。EventChangeNotices）。
+        if (!SameInstant(e.ScheduledDate, input.ScheduledDate) || !SameInstant(e.OpensAt, input.OpensAt) || e.Location != input.Location)
+            auditRows += await EventChangeNotices.RecordAsync(db, eventId, e.ScheduledDate, e.OpensAt, e.Location, clock.GetUtcNow().ToUnixTimeSeconds(), ct);
         if (await db.SaveChangesAsync(ct) != auditRows) throw new Abort(new(EventOverviewSaveStatus.Failed));
         db.ChangeTracker.Clear();
         // 上限を増やした（または上限なしにした）ので、観覧のキャンセル待ちを先着順に繰り上げる（同じトランザクション）。
