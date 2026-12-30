@@ -113,7 +113,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    for (let i = 1; ; i++) {
     await page.click('#add-passkey');
     try { await page.waitForSelector('#flow-next', { timeout: 5000 }); return; }
-    catch (e) { if (i >= attempts) throw e; }
+    catch (e) { if (i >= attempts) throw e; console.log(`  [再試行] #add-passkey を押しても #flow-next が出ない（${i}回目）。押し直す`); }
    }
   }
   const api = (page, action, body) => page.evaluate(async ([action, body]) => {

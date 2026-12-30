@@ -5,6 +5,6 @@ module.exports = async function clickLogout(page, attempts = 4) {
   for (let i = 1; ; i++) {
     if (!(await page.locator('#logout').isVisible())) await page.locator('#menu').click({ timeout: 5000 }).catch(() => {});
     try { await page.locator('#logout').click({ timeout: 5000 }); return; }
-    catch (e) { if (i >= attempts) throw e; }
+    catch (e) { if (i >= attempts) throw e; console.log(`  [再試行] #logout を押せない（${i}回目）。メニューを開き直して押す`); }
   }
 };
