@@ -476,11 +476,11 @@ async function body({ page, context, reference, base, check, database, errors, r
   const openBk = async (cp, f) => { ct.plan = cp ?? {}; ct.gets = 0; ct.dels.length = 0; sc.gets = 0; sc.posts.length = 0; sr.plan = {}; sr.posts.length = 0; await page.goto('about:blank'); await page.goto(base + '/#/admin/backups' + (f ? '?f=' + f : '')); await page.waitForSelector('#service-restore', { state: 'attached' }); await page.waitForFunction(() => !document.querySelector('#cat-loading,#sch-loading,#sr-loading') && !document.querySelector('#service-restore [role=status]')?.textContent.includes('読み込んでいます')); };
   {
    await openBk();
-   check(await page.locator('#backup-schedule').count() === 1 && await page.locator('#sch-time').inputValue() === '03:00' && await page.locator('#sch-save').count() === 0 && sc.gets === 1, 'バックアップ設定：実行時刻を読み込む。変更するまで保存ボタンは出ない');
+   check(await page.locator('#backup-schedule').count() === 1 && await page.locator('#sch-time').inputValue() === '03:00' && await page.locator('#sch-save').isDisabled() && sc.gets === 1, 'バックアップ設定：実行時刻を読み込む。変更するまで保存ボタンは押せない');
    await page.locator('#sch-time').fill('04:30');
-   check(await page.locator('#sch-save').count() === 1 && sc.posts.length === 0, '時刻を変えると保存ボタンが出る（まだ送らない）');
+   check(await page.locator('#sch-save').isEnabled() && sc.posts.length === 0, '時刻を変えると保存ボタンが押せる（まだ送らない）');
    await page.locator('#sch-time').fill('03:00');
-   check(await page.locator('#sch-save').count() === 0, '元の値へ戻すと保存ボタンは消える');
+   check(await page.locator('#sch-save').isDisabled(), '元の値へ戻すと保存ボタンは押せなくなる');
    await page.locator('#sch-time').fill('04:30'); await page.locator('#sch-save').click(); await page.waitForSelector('#sch-note');
    check(sc.posts.length === 1 && sc.posts[0].timeOfDayMinutesJst === 270 && sc.posts[0].expectedVersion === 3 && /^[0-9a-f-]{36}$/.test(sc.posts[0].operationId) && /保存しました（04:30 JST）/.test(await page.locator('#sch-note').textContent()) && await page.locator('#sch-time').inputValue() === '04:30', '保存：版つき・操作番号つきで1回送り、結果を示す');
    sc.post = { status: 409, body: { code: 'version' } }; await page.locator('#sch-time').fill('05:00'); await page.locator('#sch-save').click(); await page.waitForSelector('#sch-note[role=alert]');
