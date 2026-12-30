@@ -244,8 +244,8 @@ window.SemAdminUsers=(()=>{
  const IDLE='サイト名・説明の入力、任意通知のPush配信のON/OFF、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替えは下書きです。「変更を保存」で、サイト設定、Push配信、プリセット、プロフィールの追加設問の順に確定します。招待の緊急失効などは招待管理で行います。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
-  const bar=document.createElement('div');bar.className='edit-bar';
-  bar.innerHTML='<div><strong>✎ 変更中（'+(SCOPE_LABEL[site?.scope]||'')+'）</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';
+  const bar=document.createElement('div');bar.className='edit-bar float-save';
+  bar.innerHTML='<div><strong>保存</strong><span id="dirty-label"></span><small id="edit-status" role="status"></small></div><div class="actions"><button type="button" id="cancel-edit">キャンセル</button><button type="button" id="commit-edit" class="primary" disabled>変更を保存</button></div>';
   env.app.prepend(bar);$('#cancel-edit').onclick=cancelEdit;$('#commit-edit').onclick=commit;
  }
  function paintBar(){
@@ -255,8 +255,8 @@ window.SemAdminUsers=(()=>{
   label.textContent=s.busy?'保存しています':unknown?'保存結果を確認できていません':dirtyParts.length?dirtyParts.join('・')+'に未保存の変更があります':'変更はありません';
   commit.disabled=!(dirtyParts.length||unknown)||s.busy;commit.textContent=unknown?'保存結果を確認する':'変更を保存';cancel.disabled=s.busy;
   if(dirtyParts.length&&(siteNotice||presetNotice||questionNotice)){siteNotice='';presetNotice='';questionNotice='';noticeShown='';document.querySelectorAll('#admin-site-settings-notice,#admin-presets-notice,#admin-profile-questions-notice').forEach(n=>n.remove());} // 新しい変更を始めたら、前の保存の通知は消す
-  const barEl=document.querySelector('.edit-bar');if(barEl){const show=!!(dirtyParts.length||unknown||s.busy||s.note);barEl.hidden=!show;barEl.style.display=show?'':'none';} // 変更があるときだけ保存・取消を出す
-  status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
+  const barEl=document.querySelector('.edit-bar');if(barEl){barEl.hidden=false;barEl.style.display='';} // 保存ボタンは変更の有無に関わらず右下に常に出し、押せるのは変更があるときだけ（2026-12-30 指示）
+  status.hidden=!s.note;status.textContent=s.note?s.note.text:IDLE;status.setAttribute('role',s.note?.error?'alert':'status');
  }
  // 編集モード中は、サイト設定・テーマ・プリセット・プロフィールの追加設問以外の操作（招待台帳）を無効にし、未接続の範囲を明示する。
  function lockOthers(){

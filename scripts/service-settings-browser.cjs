@@ -231,7 +231,7 @@ async function siteSection(c) {
  await nameBox().fill('  '); check(await sameHeader('SESSION ROOM', secret + '説明'), '名前が空白だけの間のプレビューは既定名（保存はできない）');
  await nameBox().fill('合成プレビュー名');
  check(posts.length === 0 && svcText() === snap3 && changedTables(fp3, fp()) === '' && await noticeText() === '', 'プレビューでPOST 0・DB不変・保存済みの表示なし');
- await page.locator('#cancel-edit').click(); await page.waitForFunction(n => document.querySelector('#site-name')?.value === n && !document.querySelector('.edit-bar:not([hidden])'), initialName); await page.waitForFunction(READY);
+ await page.locator('#cancel-edit').click(); await page.waitForFunction(n => document.querySelector('#site-name')?.value === n && !!document.querySelector('#commit-edit')?.disabled, initialName); await page.waitForFunction(READY);
  check(await sameHeader(initialName, '') && await nameBox().inputValue() === initialName && await subBox().inputValue() === '' && await nameBox().isEnabled() && posts.length === 0, '取消で確定値へ戻る（ヘッダー・入力欄）。POST 0');
  // ルート移動で戻る
  await enter(); await nameBox().fill('合成移動前の下書き'); await subBox().fill('合成移動前の説明');
@@ -753,8 +753,9 @@ const NAMES_OF = id => ({ 'ss-priv': '特権アカウント', 'ss-off': '停止�
 const SECTIONS = [['ユーザー一覧に権限の編集ボタンが無い', accountsRolesSection], ['サイト設定（サイト名・説明）（WP22 PR④）', siteSection], ['サービス全体のPush配信の状態（読取専用）', pushServiceSection], ['送信記録の保持日数の欄', retentionSection], ['日次ダイジェストの送信時刻（T50）', digestSection], ['イベントプリセット（フェーズ・タイムテーブル・設問）', eventPresetSection]];
 
 // 失敗時は画面の状態（固定語だけ。合成データ）を出す。
-const READY = () => { const b = document.querySelector('.edit-bar'); return !!document.querySelector('#site-name:not([disabled])') && (!b || b.hidden || b.style.display === 'none'); }; // 最初から編集できる。保存・取消は変更があるときだけ出る
-const barShown = (page) => page.evaluate(() => { const b = document.querySelector('.edit-bar'); return !!b && !b.hidden && b.style.display !== 'none'; });
+const READY = () => { const b = document.querySelector('.edit-bar'); return !!document.querySelector('#site-name:not([disabled])') && (!b || !!b.querySelector('#commit-edit')?.disabled); }; // 保存ボタンは右下に常に出るので、「押せない」ことで変更なしを見る // 最初から編集できる。保存・取消は変更があるときだけ出る
+// 保存ボタンは常に出るので、「保存・取消が必要な状態」＝押せる状態で見る（2026-12-30 指示）
+const barShown = (page) => page.evaluate(() => { const c = document.querySelector('#commit-edit'); return !!c && !c.disabled; });
 module.exports = async args => {
  try { await body(args); } catch (e) {
   const { page } = args; const pick = async sel => String(await page.locator(sel).first().evaluate(el => el.textContent).catch(() => '(なし)')).replace(/\s+/g, ' ').slice(0, 300);
