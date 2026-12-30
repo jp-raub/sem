@@ -1756,7 +1756,7 @@ window.SemServiceRestoreView=(()=>{
    box.append(el('p',{class:'tiny',id:'cat-count'},'保管中：'+rows.length+'件'+(cat.truncated?'以上':'')+(!showInvalid&&hidden>0?'（無効 '+hidden+'件は非表示）':'')));
    if(!rows.length)box.append(el('p',{class:'tiny muted',id:'cat-empty'},'表示できるバックアップはありません。'));
    else{
-    const shown=rows.slice(0,50),wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'保管中のバックアップ。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'cat-list'}),hr=el('tr');
+    const shown=rows.slice(0,50),wrap=el('div',{class:'audit-scroll bk-scroll',tabindex:'0','aria-label':'保管中のバックアップ。枠内でスクロール'}),table=el('table',{class:'audit-table',id:'cat-list'}),hr=el('tr');
     for(const h of['取得時刻','取得理由','サイズ','操作'])hr.append(el('th',{},h));table.append(el('thead').appendChild(hr).parentNode);
     const body=el('tbody');
     for(const i of shown){

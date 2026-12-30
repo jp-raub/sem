@@ -108,7 +108,7 @@ window.SemEventPresetView=(()=>{
   const head=!isEdit?`<button type="button" class="compact begin-section" data-act="begin" aria-label="${esc(spec.title)}のプリセットを編集">✎ 編集</button>`:'';
   const notice=st.msg?`<p class="notice${st.err?' error':''}" role="${st.err?'alert':'status'}" data-notice>${esc(st.msg)}</p>`:'';
   const conflict=isEdit&&st.conflict?`<div class="actions"><button type="button" class="compact" data-act="reload"${lock?' disabled':''}>最新を読み込む</button></div>`:'';
-  const bar=isEdit?`<div class="actions"><button type="button" class="primary" data-act="save"${lock||!st.unknown&&!dirty(k)?' disabled':''}>${st.unknown?'保存結果を確認する':'保存'}</button><button type="button" class="compact" data-act="cancel"${lock?' disabled':''}>キャンセル</button></div>`:'';
+  const bar=isEdit?`<div class="actions preset-save"><button type="button" class="primary" data-act="save"${lock||!st.unknown&&!dirty(k)?' disabled':''}>${st.unknown?'保存結果を確認する':'保存'}</button><button type="button" class="compact" data-act="cancel"${lock?' disabled':''}>キャンセル</button></div>`:'';
   return `<section class="panel" id="${spec.id}" data-section="${k}"><h2>${esc(spec.title)}</h2>${head}<p class="tiny muted">${esc(spec.lead)}変更しても作成済みのイベントは変わりません。</p>${notice}${conflict}${isEdit?editBody(k,st):viewBody(k,st.base)}${bar}</section>`;
  }
  function paint(k){
