@@ -37,6 +37,7 @@ html[data-style="tonal"] main{padding-top:44px}
 html[data-style="sharp"] *,html[data-style="sharp"] *::before,html[data-style="sharp"] *::after{border-radius:0!important}
 html[data-style="sharp"] :is(.panel,.stat,.table-wrap,input,select,textarea,button,dialog,.chip,.notice,.result){border:1px solid var(--ink)!important}
 html[data-style="sharp"] input:is([type="checkbox"],[type="radio"]){border:2px solid var(--ink)!important}
+html[data-style] input[type="radio"]{border-radius:50%!important}
 html[data-style="sharp"] .stat{border-left:6px solid var(--green)!important}
 html[data-style="sharp"] :is(th){background:var(--ink)!important;color:var(--surface,#fff)!important}
 html[data-style="sharp"] :is(th) :is(button,.sort){color:inherit!important;border:0!important}
