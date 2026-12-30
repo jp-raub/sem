@@ -121,6 +121,7 @@ async function body({ page, context, base, check, database, errors }) {
   const now = new Date(Date.now() + 9 * 3600e3), day = now.toISOString().slice(0, 10), EN = await mkEvent('合成通知タブ当日', day + 'T23:00:00+09:00');
   await page.goto(base + '/#/events/' + EN); await page.waitForSelector('[data-ops-tab="progress"]'); await page.locator('[data-ops-tab="progress"]').click();
   await page.waitForSelector('[data-ops-pane="progress"] #my-notifications-body');
+  check(await page.locator('[data-ops-pane="progress"] #progress-day-timetable h3').textContent() === '当日のタイムテーブル' && await page.locator('[data-ops-pane="progress"] #progress-day-timetable #progress-notify-host #my-notifications-body').count() === 1, '当日のタイムテーブルの表の直下に、通知の受け取り設定を置く');
   check(await page.locator('[data-ops-pane="progress"] #my-notifications-body').isVisible() && await page.locator('[data-ops-tab="my-notifications"]').isHidden(), '開催日の前後は「あなたへの通知」を進行状況の中に置き、独立のタブは隠す');
   await page.locator('[data-event-tab="main"]').click();
   check(await page.locator('#my-notifications-body').isHidden(), '進行状況以外のタブでは通知の設定を表示しない');

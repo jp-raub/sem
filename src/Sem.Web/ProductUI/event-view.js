@@ -1260,7 +1260,7 @@ window.SemEventView=(()=>{
  // 開催日の前後で「進行状況」のタブがあるあいだは、「あなたへの通知」をそのパネルの中（参加者の進行表示の下）へ置き、独立のタブは隠す。進行状況のタブが無い日は、従来どおり独立のタブ。
  function mnPlace(){
   const c=mn;if(!c||!c.tab||!c.pane)return;
-  const host=pg&&pg.pane?.isConnected&&!(pg.data?.view==='manager'&&pg.persp==='manager')?pg.pane:null;
+  const host=pg&&pg.pane?.isConnected&&!(pg.data?.view==='manager'&&pg.persp==='manager')?(pg.pane.querySelector('#progress-notify-host')||pg.pane):null;
   if(host){if(c.pane.parentNode!==host)host.append(c.pane);c.embedded=true;c.tab.hidden=true;c.pane.classList.add('embedded');c.pane.hidden=false;c.pane.removeAttribute('aria-hidden');c.pane.removeAttribute('role');c.pane.removeAttribute('aria-labelledby');}
   else if(c.embedded){c.embedded=false;c.tab.hidden=false;c.pane.classList.remove('embedded');c.pane.setAttribute('role','tabpanel');c.pane.setAttribute('aria-labelledby',c.tab.id);const app=mnOptions.app;if(c.pane.parentNode!==app){c.pane.remove();(opsLastPane(app)||app.querySelector('.event-layout')).after(c.pane);}mnShow(false);}}
  function mnShow(on){
@@ -1678,7 +1678,7 @@ window.SemEventView=(()=>{
   if(!near){pgReset();return;}
   const key=options.userId+'|'+v.id;
   if(!pg||pg.key!==key){pgReset();pg={key,eventId:v.id,options,manage:v.canManage,scheduledDate:Date.parse(v.scheduledDate),data:null,error:false,loading:false,at:0,active:false,gone:false,controller:null,offset:0,tab:null,tab2:null,pane:null,editing:false,persp:'participant',planOpen:false,auditOpen:false,rec:{busy:false,req:null,unknown:false,msg:'',err:false},apr:{busy:false,req:null,unknown:false,msg:'',err:false},reload:false};}
-  const c=pg;c.options=options;c.manage=v.canManage;c.scheduledDate=Date.parse(v.scheduledDate);c.editing=!!editing;
+  const c=pg;c.options=options;c.manage=v.canManage;c.scheduledDate=Date.parse(v.scheduledDate);c.editing=!!editing;c.rows=Array.isArray(v.timetable?.rows)?v.timetable.rows:[];
   if(c.gone)return;
   pgSync(c);pgRefocus(options.app,snap);
   if(!c.loading&&!pgBusy(c)&&Date.now()-c.at>=pgEvery(c))pgLoad();}
@@ -1743,6 +1743,9 @@ window.SemEventView=(()=>{
   // 自分の曲のうち、まだ終わっていないもの（現在の行、またはその後の行）の先頭。
   const mine=cur?d.mine.find(m=>m.partId===cur.partId||m.start>cur.target):null;
   if(mine)html+='<div class="participant-mine"><strong>あなたの登録曲：'+esc(mine.title)+'</strong><p>準備開始の見込み '+esc(pgTime(mine.prepStart,c))+'</p></div>';
+  // 当日のタイムテーブル（予定。当日見積は反映しない）。通知の受け取り設定（あなたへの通知）は、この表の直下に置く。
+  {const rows=(c.rows||[]).map(r=>{const t=x=>x?esc(pgTime(new Date(x).getTime(),c)):'—';return '<tr'+(cur&&r.songId&&cur.partId===r.songId?' class="current-row"':'')+'><th scope="row">'+(r.kind==='Opening'?'開場・受付開始':'<span aria-hidden="true">'+esc(r.icon||'')+'</span> '+esc(r.title))+(r.artist?'<small class="muted"> '+esc(r.artist)+'</small>':'')+'</th><td class="time">'+t(r.prepStart)+'</td><td class="time">'+t(r.start)+'</td><td class="time">'+t(r.end)+'</td></tr>';}).join('');
+   html+='<section class="progress-day-timetable" id="progress-day-timetable"><h3>当日のタイムテーブル</h3>'+(rows?'<div class="table-wrap"><table class="board"><thead><tr><th scope="col">パート</th><th scope="col">準備開始</th><th scope="col">開始</th><th scope="col">終了</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="muted">タイムパートはまだありません。</p>')+'<div id="progress-notify-host"></div></section>';}
   html+='<p class="tiny muted">時間は見込みです。準備の案内と当日の運営指示を確認してください。</p></section>';
   pane.innerHTML=html;pane.classList.remove('show-plan');
   if(c.error)pane.append(...retry('最新の進行に更新できませんでした。表示は最後に取得できた内容です。オンスケや終了とは限りません。','status'));}
