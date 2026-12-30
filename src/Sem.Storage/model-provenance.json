@@ -224,7 +224,7 @@
         "EventParticipantState"
       ],
       "output": "Models/Core/ParticipationModels.cs",
-      "outputSha256": "f47898858594686f603104770b15abb92df2135310e3fd05fe466a5ffb88642e"
+      "outputSha256": "8c7ea08def617f0e5b86cf4afe8b632865bfed3a7562d3c93b4bff822b2a594f"
     },
     {
       "source": "Core/ProgressModels.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "03a52e7fefbecd9f2aac242ba6d03733a214a9e804b4eb75c42ff72dcab37a21"
+      "sha256": "a7c684e0bc6249c9dde8e3876f1c04782e123a2af5a3c6d38825e8d7917bb9c5"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "48d7f13607065ed654347b3f13d87bc1756611d6030292d1202f13a13db5d5d9"
+      "sha256": "1c50cffdcc6dd441c71c95dc2b57e22f0ead591f17ffec4a14923ae28b4727c7"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1143,6 +1143,16 @@
       "sha256": "c3d0655730ef8b4ff44b207663a83de0bbfb16ecb815cbece773e2ebb3802af5"
     },
     {
+      "path": "Data/Migrations/20261230121422_AddEventChangeNotices.cs",
+      "source": "Data/Migrations/20261230121422_AddEventChangeNotices.cs",
+      "sha256": "799f7c5d00882e74b358470245089fdfc8d3defffd38dfcfd2de075113a3b56a"
+    },
+    {
+      "path": "Data/Migrations/20261230121422_AddEventChangeNotices.Designer.cs",
+      "source": "Data/Migrations/20261230121422_AddEventChangeNotices.Designer.cs",
+      "sha256": "76cbf63c3d96a337cb89bbfb9d08c853269a6563e6527c3601d13c455e345811"
+    },
+    {
       "path": "Data/Migrations/20261230151312_AddNotificationConfirmation.cs",
       "source": "Data/Migrations/20261230151312_AddNotificationConfirmation.cs",
       "sha256": "84fb7a748bd97bb527544d8221c7bc284d19f0ae1099038a1d23b60fccfc7e23"
@@ -1230,6 +1240,7 @@
     "20261230064500_AddDailyDigestMinute",
     "20261230064827_AddEventSlotLocks",
     "20261230075000_AddTableDensity",
+    "20261230121422_AddEventChangeNotices",
     "20261230151312_AddNotificationConfirmation"
   ],
   "postBaselineChanges": [
@@ -1653,6 +1664,18 @@
       ],
       "changedModelFiles": [
         "Models/Core/ThemeSelectionPreference.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230121422_AddEventChangeNotices",
+      "reason": "日時・会場の変更通知（開催日・開場日時・会場が変わったら、最後の変更から10分後に1通へまとめて通知）の送信待ちを記録するため。新しい表 EventChangeNotices（イベントごとに最大1行。最初の変更の直前の値と最後に変えた時刻）を足すだけで、既存の表・列・行・索引・CHECK・FKは変更しない。",
+      "added": [
+        "表 EventChangeNotices（EventId が主キーかつ SessionEvents へのFK〔Restrict〕、BaseScheduledDate、BaseOpensAt〔NULL可〕、BaseLocation、LastChangedAt〔CHECK 1以上〕）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ParticipationModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

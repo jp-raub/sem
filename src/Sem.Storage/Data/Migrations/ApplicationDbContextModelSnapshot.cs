@@ -469,6 +469,33 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("EventAdmins");
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.EventChangeNotice", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BaseLocation")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BaseOpensAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BaseScheduledDate")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LastChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("EventId");
+
+                    b.ToTable("EventChangeNotices", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventChangeNotice_At", "\"LastChangedAt\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.EventCheckinConfirmation", b =>
                 {
                     b.Property<string>("EventId")
@@ -5080,6 +5107,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventChangeNotice", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

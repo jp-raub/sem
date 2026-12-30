@@ -31,3 +31,11 @@ public sealed class RegistrationOperation {
 public sealed class EventParticipantState {
  public string EventId {get;set;}="";public string UserId {get;set;}="";public long RowVersion {get;set;}
 }
+
+/// <summary>日時・会場の変更通知の送信待ち（イベントごとに最大1行）。概要の保存で開催日・開場日時・会場が変わるたびに記録し、最後の変更から10分たったら現在値と比べて通知する（QNT27・30・31）。
+/// Base* は最初の変更の直前の値（連続して直しても変更前は最初の値のまま）。通知を送る（または元に戻っていて不要）と行を消す。</summary>
+public sealed class EventChangeNotice {
+ public string EventId {get;set;}="";
+ public string BaseScheduledDate {get;set;}=""; public string? BaseOpensAt {get;set;} public string BaseLocation {get;set;}="";
+ public long LastChangedAt {get;set;}
+}
