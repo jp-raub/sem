@@ -2344,6 +2344,53 @@ window.SemEventView=(()=>{
    const e=root.querySelector('#waitlist-own-error');if(e){e.hidden=false;e.textContent='取り下げられませんでした。時間をおいて再度お試しください。';}cancel.disabled=false;};
   const nt=root.querySelector('[data-wl-notify]');
   if(nt)nt.onclick=()=>{const tab=document.querySelector('[data-ops-tab="messages"]');if(tab)tab.click();else{const m=root.querySelector('#waitlist-prompt');if(m)m.append(' （管理者の「参加者への通知」タブから送れます）');}};}
+ // ---- 要確認通知の設問セット（作成・選択）と回答の一覧。画面の外へは設問・回答の本文を出さない。 ----
+
+ async function nqFetch(path,body){let t;try{const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return{status:r.status};t=(await r.json())?.token;}catch{return{status:0};}if(typeof t!=='string')return{status:0};
+  try{const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify(body)});let b=null;try{b=await r.json();}catch{}return{status:r.status,body:b};}catch{return{status:0};}}
+ const nqSetOk=x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.shared==='boolean'&&typeof x.mine==='boolean'&&typeof x.canEdit==='boolean'&&Array.isArray(x.questions)&&x.questions.every(q=>q&&typeof q.id==='string'&&typeof q.text==='string'&&['YesNo','Text'].includes(q.type)&&typeof q.required==='boolean');
+ async function nqLoad(c){const q=c.nq;q.loading=true;q.error='';nqRender(c);let r;try{const res=await fetch('/api/ui/notice-question-sets',{cache:'no-store',credentials:'same-origin'});r={status:res.status,body:res.ok?await res.json():null};}catch{r={status:0};}
+  if(nx!==c)return;q.loading=false;if(r.status===200&&Array.isArray(r.body?.sets)&&r.body.sets.every(nqSetOk)){q.sets=r.body.sets;if(!q.sets.some(x=>x.id===c.questionSetId))c.questionSetId=q.sets[0]?.id??null;}else q.error=r.status===403?'設問セットを使えるのは、通知を作れる管理者だけです。':'設問セットを読み込めませんでした。';nqRender(c);}
+ function nqRender(c){const box=c.pane?.querySelector('#manual-notify-question-box');if(!box)return;const el=rqEl,q=c.nq;box.replaceChildren();box.hidden=c.confirm!=='question';if(c.confirm!=='question')return;
+  if(q.loading){box.append(el('p',{role:'status'},'設問セットを読み込んでいます。'));return;}
+  if(q.error){const b=el('button',{type:'button'},'再読み込み');b.onclick=()=>nqLoad(c);box.append(el('p',{role:'alert'},q.error),b);return;}
+  if(q.edit){nqEditor(c,box);return;}
+  const sets=q.sets||[];const sel=el('select',{id:'manual-notify-question-set','aria-label':'設問セット'});
+  if(!sets.length)sel.append(el('option',{value:''},'セットがありません'));
+  for(const x of sets){const o=el('option',{value:x.id},x.name+(x.shared?'（共有）':'（自分だけ）')+(x.mine?'':'　作成：他の管理者'));if(x.id===c.questionSetId)o.selected=true;sel.append(o);}
+  sel.onchange=()=>{c.questionSetId=sel.value||null;nqRender(c);};
+  const add=el('button',{type:'button'},'新しいセット');add.onclick=()=>{q.edit={id:null,name:'',shared:true,questions:[{text:'',type:'YesNo',required:true}],error:'',busy:false};nqRender(c);};
+  box.append(el('p',{class:'tiny'},'受け手に出す設問のセットを選びます。送信した時点の設問が通知に固定され、あとでセットを直しても送信済みの通知は変わりません。'),sel,add);
+  const cur=sets.find(x=>x.id===c.questionSetId);
+  if(cur){const ul=el('ol',{class:'tiny'});for(const x of cur.questions)ul.append(el('li',{},x.text+(x.type==='YesNo'?'（はい／いいえ）':'（自由記述）')+(x.required?'・必須':'')));box.append(ul);
+   if(cur.canEdit){const ed=el('button',{type:'button'},'このセットを編集');ed.onclick=()=>{q.edit={id:cur.id,name:cur.name,shared:cur.shared,questions:cur.questions.map(z=>({text:z.text,type:z.type,required:z.required})),error:'',busy:false};nqRender(c);};
+    const del=el('button',{type:'button'},'このセットを削除');del.onclick=async()=>{del.disabled=true;const r=await nqFetch('/api/ui/notice-question-sets/'+encodeURIComponent(cur.id)+'/delete',{});if(nx!==c)return;if(r.status===200){q.sets=q.sets.filter(z=>z.id!==cur.id);c.questionSetId=q.sets[0]?.id??null;}else q.error='削除できませんでした。';nqRender(c);};box.append(ed,del);}}}
+ function nqEditor(c,box){const el=rqEl,q=c.nq,d=q.edit;
+  const name=el('input',{type:'text',id:'notice-set-name',maxlength:'80','aria-label':'セット名'});name.value=d.name;name.oninput=()=>{d.name=name.value;};
+  const shared=el('input',{type:'checkbox',id:'notice-set-shared'});shared.checked=d.shared;shared.onchange=()=>{d.shared=shared.checked;};
+  const sl=el('label',{class:'inline'});sl.append(shared,el('span',{},'ほかの通知作成者と共有する（共有しないときだけ、チェックを外します）'));
+  const list=el('div',{id:'notice-set-questions'});
+  d.questions.forEach((z,i)=>{const row=el('div',{class:'field'});const t=el('input',{type:'text',maxlength:'200','aria-label':'設問'+(i+1)});t.value=z.text;t.oninput=()=>{z.text=t.value;};
+   const ty=el('select',{'aria-label':'種類'});for(const[v,l]of[['YesNo','はい／いいえ'],['Text','自由記述']]){const o=el('option',{value:v},l);if(z.type===v)o.selected=true;ty.append(o);}ty.onchange=()=>{z.type=ty.value;};
+   const rl=el('label',{class:'inline'}),rq=el('input',{type:'checkbox'});rq.checked=z.required;rq.onchange=()=>{z.required=rq.checked;};rl.append(rq,el('span',{},'必須'));
+   const rm=el('button',{type:'button'},'削除');rm.onclick=()=>{d.questions.splice(i,1);nqRender(c);};row.append(t,ty,rl,rm);list.append(row);});
+  const add=el('button',{type:'button'},'設問を追加');add.onclick=()=>{if(d.questions.length<50){d.questions.push({text:'',type:'YesNo',required:false});nqRender(c);}};
+  const save=el('button',{type:'button',id:'notice-set-save'},'セットを保存'),cancel=el('button',{type:'button'},'キャンセル'),msg=el('p',{role:'alert',class:'tiny'},d.error);
+  cancel.onclick=()=>{q.edit=null;nqRender(c);};
+  save.onclick=async()=>{const nm=d.name.trim();if(!nm||nm.length>80){d.error='セット名は1〜80字で入力してください。';msg.textContent=d.error;return;}if(!d.questions.length||d.questions.some(z=>!z.text.trim()||z.text.trim().length>200)){d.error='設問を1つ以上入れ、どの設問も1〜200字にしてください。';msg.textContent=d.error;return;}
+   save.disabled=true;const r=await nqFetch('/api/ui/notice-question-sets',{id:d.id,name:nm,shared:d.shared,questions:d.questions.map(z=>({text:z.text.trim(),type:z.type,required:z.required}))});if(nx!==c)return;
+   if(r.status===200&&nqSetOk(r.body?.set)){const n=r.body.set;q.sets=[n,...(q.sets||[]).filter(z=>z.id!==n.id)];c.questionSetId=n.id;q.edit=null;}else{d.error=r.status===403?'このセットを編集する権限がありません。':'保存できませんでした。入力を確認してください。';save.disabled=false;msg.textContent=d.error;return;}nqRender(c);};
+  box.append(el('label',{for:'notice-set-name'},'セット名'),name,sl,el('p',{class:'tiny muted'},'種類はイベント設問と同じです（はい／いいえ・自由記述）。必須の設問がすべて埋まったとき、受け手は確認済みになります。'),list,add,save,cancel,msg);}
+ // 設問つき通知の回答の一覧（送信者と全体管理者だけが見られる）。
+ async function nqSheet(c,x){const q=c.nq;q.sheet={id:x.id,title:x.title,loading:true};nqSheetPaint(c);let r;try{const res=await fetch('/api/ui/events/'+encodeURIComponent(c.eventId)+'/notifications/manual/'+encodeURIComponent(x.id)+'/answers',{cache:'no-store',credentials:'same-origin'});r={status:res.status,body:res.ok?await res.json():null};}catch{r={status:0};}
+  if(nx!==c||q.sheet?.id!==x.id)return;q.sheet={id:x.id,title:x.title,loading:false,status:r.status,data:r.status===200&&Array.isArray(r.body?.questions)&&Array.isArray(r.body?.recipients)?r.body:null};nqSheetPaint(c);}
+ function nqSheetPaint(c){const host=c.pane?.querySelector('#manual-notify-answers');if(!host)return;const el=rqEl,sh=c.nq.sheet;host.replaceChildren();if(!sh)return;
+  host.append(el('h3',{},'回答の一覧：'+sh.title));
+  if(sh.loading){host.append(el('p',{role:'status'},'読み込んでいます。'));return;}
+  if(!sh.data){host.append(el('p',{role:'alert'},sh.status===404?'この通知の回答を見られるのは、送信した本人と全体管理者だけです。':'回答を読み込めませんでした。'));return;}
+  const d=sh.data,table=el('table',{id:'manual-notify-answer-table'}),hr=el('tr');for(const h of ['宛先','確認',...d.questions.map(z=>z.text)])hr.append(el('th',{},h));const th=el('thead');th.append(hr);table.append(th);
+  const body=el('tbody');for(const r of d.recipients){const tr=el('tr');tr.append(el('td',{},r.displayName||'（削除済み）'),el('td',{},r.confirmedAt?ckDate(r.confirmedAt):'未回答'));for(const z of d.questions){const v=r.answers?.[z.id];tr.append(el('td',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},v===undefined||v===''?'—':z.type==='YesNo'?(v==='YES'?'はい':'いいえ'):v));}body.append(tr);}
+  table.append(body);host.append(el('p',{class:'tiny'},d.confirmedCount+'/'+d.recipients.length+'人が確認済みです。送信後も受け手は回答を直せます（最後の回答が表示されます）。'),table);}
  // ---- 管理者の任意通知（WP25 PR④）。イベント詳細の「参加者への通知」タブ（mockの data-ops-tab="messages"）へ、任意通知のAPIを接続する。 ----
  // GET /api/ui/events/{id}/notifications/manual（送信履歴。タブを最初に開いたときの1回だけ。定期再取得には入れない）、POST …/manual/preview（宛先人数。確認モーダルを開いたときだけ）、POST …/manual（送信）。
  // 全体管理者または担当管理者（詳細の canManage）にだけタブを出し、一般ユーザー・非担当にはタブもAPI呼出しも出さない。通知は受信箱へ届ける（メールは送らない。Pushはサーバー側の設定次第で別途送られ得る。既読・到達は保証しない）。
@@ -2514,53 +2561,6 @@ window.SemEventView=(()=>{
   if(m.dead||m.phase==='blocked'){document.querySelector('#dialog').close();return;}
   if(m.phase==='previewFailed'){nxPreview(m);return;}
   if(m.phase==='ready'){if(m.mode==='force'&&(m.typed||'').trim()!==String(m.count))return;nxSend(m);}}
- // ---- 要確認通知の設問セット（作成・選択）と回答の一覧。画面の外へは設問・回答の本文を出さない。 ----
-
- async function nqFetch(path,body){let t;try{const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return{status:r.status};t=(await r.json())?.token;}catch{return{status:0};}if(typeof t!=='string')return{status:0};
-  try{const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify(body)});let b=null;try{b=await r.json();}catch{}return{status:r.status,body:b};}catch{return{status:0};}}
- const nqSetOk=x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.shared==='boolean'&&typeof x.mine==='boolean'&&typeof x.canEdit==='boolean'&&Array.isArray(x.questions)&&x.questions.every(q=>q&&typeof q.id==='string'&&typeof q.text==='string'&&['YesNo','Text'].includes(q.type)&&typeof q.required==='boolean');
- async function nqLoad(c){const q=c.nq;q.loading=true;q.error='';nqRender(c);let r;try{const res=await fetch('/api/ui/notice-question-sets',{cache:'no-store',credentials:'same-origin'});r={status:res.status,body:res.ok?await res.json():null};}catch{r={status:0};}
-  if(nx!==c)return;q.loading=false;if(r.status===200&&Array.isArray(r.body?.sets)&&r.body.sets.every(nqSetOk)){q.sets=r.body.sets;if(!q.sets.some(x=>x.id===c.questionSetId))c.questionSetId=q.sets[0]?.id??null;}else q.error=r.status===403?'設問セットを使えるのは、通知を作れる管理者だけです。':'設問セットを読み込めませんでした。';nqRender(c);}
- function nqRender(c){const box=c.pane?.querySelector('#manual-notify-question-box');if(!box)return;const el=rqEl,q=c.nq;box.replaceChildren();box.hidden=c.confirm!=='question';if(c.confirm!=='question')return;
-  if(q.loading){box.append(el('p',{role:'status'},'設問セットを読み込んでいます。'));return;}
-  if(q.error){const b=el('button',{type:'button'},'再読み込み');b.onclick=()=>nqLoad(c);box.append(el('p',{role:'alert'},q.error),b);return;}
-  if(q.edit){nqEditor(c,box);return;}
-  const sets=q.sets||[];const sel=el('select',{id:'manual-notify-question-set','aria-label':'設問セット'});
-  if(!sets.length)sel.append(el('option',{value:''},'セットがありません'));
-  for(const x of sets){const o=el('option',{value:x.id},x.name+(x.shared?'（共有）':'（自分だけ）')+(x.mine?'':'　作成：他の管理者'));if(x.id===c.questionSetId)o.selected=true;sel.append(o);}
-  sel.onchange=()=>{c.questionSetId=sel.value||null;nqRender(c);};
-  const add=el('button',{type:'button'},'新しいセット');add.onclick=()=>{q.edit={id:null,name:'',shared:true,questions:[{text:'',type:'YesNo',required:true}],error:'',busy:false};nqRender(c);};
-  box.append(el('p',{class:'tiny'},'受け手に出す設問のセットを選びます。送信した時点の設問が通知に固定され、あとでセットを直しても送信済みの通知は変わりません。'),sel,add);
-  const cur=sets.find(x=>x.id===c.questionSetId);
-  if(cur){const ul=el('ol',{class:'tiny'});for(const x of cur.questions)ul.append(el('li',{},x.text+(x.type==='YesNo'?'（はい／いいえ）':'（自由記述）')+(x.required?'・必須':'')));box.append(ul);
-   if(cur.canEdit){const ed=el('button',{type:'button'},'このセットを編集');ed.onclick=()=>{q.edit={id:cur.id,name:cur.name,shared:cur.shared,questions:cur.questions.map(z=>({text:z.text,type:z.type,required:z.required})),error:'',busy:false};nqRender(c);};
-    const del=el('button',{type:'button'},'このセットを削除');del.onclick=async()=>{del.disabled=true;const r=await nqFetch('/api/ui/notice-question-sets/'+encodeURIComponent(cur.id)+'/delete',{});if(nx!==c)return;if(r.status===200){q.sets=q.sets.filter(z=>z.id!==cur.id);c.questionSetId=q.sets[0]?.id??null;}else q.error='削除できませんでした。';nqRender(c);};box.append(ed,del);}}}
- function nqEditor(c,box){const el=rqEl,q=c.nq,d=q.edit;
-  const name=el('input',{type:'text',id:'notice-set-name',maxlength:'80','aria-label':'セット名'});name.value=d.name;name.oninput=()=>{d.name=name.value;};
-  const shared=el('input',{type:'checkbox',id:'notice-set-shared'});shared.checked=d.shared;shared.onchange=()=>{d.shared=shared.checked;};
-  const sl=el('label',{class:'inline'});sl.append(shared,el('span',{},'ほかの通知作成者と共有する（共有しないときだけ、チェックを外します）'));
-  const list=el('div',{id:'notice-set-questions'});
-  d.questions.forEach((z,i)=>{const row=el('div',{class:'field'});const t=el('input',{type:'text',maxlength:'200','aria-label':'設問'+(i+1)});t.value=z.text;t.oninput=()=>{z.text=t.value;};
-   const ty=el('select',{'aria-label':'種類'});for(const[v,l]of[['YesNo','はい／いいえ'],['Text','自由記述']]){const o=el('option',{value:v},l);if(z.type===v)o.selected=true;ty.append(o);}ty.onchange=()=>{z.type=ty.value;};
-   const rl=el('label',{class:'inline'}),rq=el('input',{type:'checkbox'});rq.checked=z.required;rq.onchange=()=>{z.required=rq.checked;};rl.append(rq,el('span',{},'必須'));
-   const rm=el('button',{type:'button'},'削除');rm.onclick=()=>{d.questions.splice(i,1);nqRender(c);};row.append(t,ty,rl,rm);list.append(row);});
-  const add=el('button',{type:'button'},'設問を追加');add.onclick=()=>{if(d.questions.length<50){d.questions.push({text:'',type:'YesNo',required:false});nqRender(c);}};
-  const save=el('button',{type:'button',id:'notice-set-save'},'セットを保存'),cancel=el('button',{type:'button'},'キャンセル'),msg=el('p',{role:'alert',class:'tiny'},d.error);
-  cancel.onclick=()=>{q.edit=null;nqRender(c);};
-  save.onclick=async()=>{const nm=d.name.trim();if(!nm||nm.length>80){d.error='セット名は1〜80字で入力してください。';msg.textContent=d.error;return;}if(!d.questions.length||d.questions.some(z=>!z.text.trim()||z.text.trim().length>200)){d.error='設問を1つ以上入れ、どの設問も1〜200字にしてください。';msg.textContent=d.error;return;}
-   save.disabled=true;const r=await nqFetch('/api/ui/notice-question-sets',{id:d.id,name:nm,shared:d.shared,questions:d.questions.map(z=>({text:z.text.trim(),type:z.type,required:z.required}))});if(nx!==c)return;
-   if(r.status===200&&nqSetOk(r.body?.set)){const n=r.body.set;q.sets=[n,...(q.sets||[]).filter(z=>z.id!==n.id)];c.questionSetId=n.id;q.edit=null;}else{d.error=r.status===403?'このセットを編集する権限がありません。':'保存できませんでした。入力を確認してください。';save.disabled=false;msg.textContent=d.error;return;}nqRender(c);};
-  box.append(el('label',{for:'notice-set-name'},'セット名'),name,sl,el('p',{class:'tiny muted'},'種類はイベント設問と同じです（はい／いいえ・自由記述）。必須の設問がすべて埋まったとき、受け手は確認済みになります。'),list,add,save,cancel,msg);}
- // 設問つき通知の回答の一覧（送信者と全体管理者だけが見られる）。
- async function nqSheet(c,x){const q=c.nq;q.sheet={id:x.id,title:x.title,loading:true};nqSheetPaint(c);let r;try{const res=await fetch('/api/ui/events/'+encodeURIComponent(c.eventId)+'/notifications/manual/'+encodeURIComponent(x.id)+'/answers',{cache:'no-store',credentials:'same-origin'});r={status:res.status,body:res.ok?await res.json():null};}catch{r={status:0};}
-  if(nx!==c||q.sheet?.id!==x.id)return;q.sheet={id:x.id,title:x.title,loading:false,status:r.status,data:r.status===200&&Array.isArray(r.body?.questions)&&Array.isArray(r.body?.recipients)?r.body:null};nqSheetPaint(c);}
- function nqSheetPaint(c){const host=c.pane?.querySelector('#manual-notify-answers');if(!host)return;const el=rqEl,sh=c.nq.sheet;host.replaceChildren();if(!sh)return;
-  host.append(el('h3',{},'回答の一覧：'+sh.title));
-  if(sh.loading){host.append(el('p',{role:'status'},'読み込んでいます。'));return;}
-  if(!sh.data){host.append(el('p',{role:'alert'},sh.status===404?'この通知の回答を見られるのは、送信した本人と全体管理者だけです。':'回答を読み込めませんでした。'));return;}
-  const d=sh.data,table=el('table',{id:'manual-notify-answer-table'}),hr=el('tr');for(const h of ['宛先','確認',...d.questions.map(z=>z.text)])hr.append(el('th',{},h));const th=el('thead');th.append(hr);table.append(th);
-  const body=el('tbody');for(const r of d.recipients){const tr=el('tr');tr.append(el('td',{},r.displayName||'（削除済み）'),el('td',{},r.confirmedAt?ckDate(r.confirmedAt):'未回答'));for(const z of d.questions){const v=r.answers?.[z.id];tr.append(el('td',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},v===undefined||v===''?'—':z.type==='YesNo'?(v==='YES'?'はい':'いいえ'):v));}body.append(tr);}
-  table.append(body);host.append(el('p',{class:'tiny'},d.confirmedCount+'/'+d.recipients.length+'人が確認済みです。送信後も受け手は回答を直せます（最後の回答が表示されます）。'),table);}
  // 送信本文。確認方法が none のときは confirm を載せない（従来と同じ形）。
  const nxPayload=(m,id)=>{const b=m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail};if(m.confirm!=='none')b.confirm=m.confirm;if(m.confirm==='question')b.questionSetId=m.questionSetId;return b;};
  async function nxSend(m){
