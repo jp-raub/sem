@@ -1117,6 +1117,7 @@ await Run(async db=>{
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（表の行の高さ）他の全表（認証表を含む）の行が一致");
  Check(await Scalar(db,"SELECT COUNT(*) FROM UserThemePreferences WHERE UserId='synthetic-user' AND Mode=1 AND RowVersion=3 AND TableDensity IS NULL")==1,"（表の行の高さ）既存の行は保たれ、行の高さは未設定（標準）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（表の行の高さ）外部キー・整合性に問題なし");
+});
 // 日次ダイジェスト送信時刻の分（migration AddDailyDigestMinute）：直前migration（AddServiceNoticeAndDevices）の隔離合成DBを更新し、既存の行の分が0（従来どおり HH:00）で、他の表の行は変わらないこと。
 await Run(async db=>{
  const string previous="20261229194502_AddServiceNoticeAndDevices";
