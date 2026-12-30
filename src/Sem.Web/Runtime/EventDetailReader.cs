@@ -9,14 +9,17 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 public sealed record PublicDefinition(string Id,string Name,string Category);
-public sealed record PublicSlot(string Id,string SongId,string DefinitionId,string? DisplayName,bool IsOwn,string? UserId);
+/// <summary><c>Locked</c>＝他の人が仮申し込み（5分のロック）で手続き中。自分のロックは含めない（自分の分は <see cref="EntryLockView"/>）。</summary>
+public sealed record PublicSlot(string Id,string SongId,string DefinitionId,string? DisplayName,bool IsOwn,string? UserId,bool Locked=false);
+/// <summary>本人の仮申し込み。<c>ExpiresAt</c> と <c>ServerNow</c> はサーバーの時刻（画面の残り時間は両者の差で計算する）。</summary>
+public sealed record EntryLockView(string[] SlotIds,string ExpiresAt,string ServerNow);
 public sealed record PublicSongEntry(string Title,string[] Parts);
 public sealed record PublicParticipant(string Id,string DisplayName,bool Spectator,PublicSongEntry[] Songs);
 public sealed record PublicComment(string Id,string DisplayName,string Body,string? CreatedAt,bool IsOwn);
 public sealed record EventDetailView(string Id,string SiteName,string Title,string Icon,string Location,string? LocationUrl,string ScheduledDate,string? OpensAt,
  string DescriptionHtml,string AnnouncementMessage,string PhaseKind,string PhaseName,int MaxPicks,bool CanManage,int? Capacity,
  bool RoundStarts,string ClockFormat,string DurationFormat,int DefaultPrepSeconds,string? PlannedEndAt,CalculatedTimetable Timetable,
- PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null,ProxyChange[]? ProxyChanges=null,bool SelfReleaseAllowed=false,WaitlistView? Waitlist=null);
+ PublicDefinition[] Definitions,PublicSlot[] Slots,PublicParticipant[] Participants,PublicComment[] Comments,int OwnPhaseSongs,bool HasHeader,AnswerSummary[] PublicAnswers,bool CanComment,string PhaseId,string SelfState,EntryQuestion[] EntryQuestions,Dictionary<string,string> OwnAnswers,ManagedSpectator[]? ManagedSpectators=null,ProxyChange[]? ProxyChanges=null,bool SelfReleaseAllowed=false,WaitlistView? Waitlist=null,EntryLockView? EntryLock=null);
 /// <summary>観覧のキャンセル待ちの状態。<c>Position</c> は本人の順番（1始まり。並んでいなければ null）。<c>Waiters</c>（待ちの人の表示名と申込み日時、先着順）と <c>Count</c> は管理者だけ。<c>Deadline</c> は実効の期限（UTC）。</summary>
 public sealed record WaitlistView(bool Enabled,bool Open,string? Deadline,bool Custom,int? Position,int? Count,WaitingPerson[]? Waiters);
 public sealed record WaitingPerson(string UserId,string DisplayName,string RegisteredAt);
@@ -85,6 +88,9 @@ public static class EventDetailReader
    var definitions=await db.EventPartDefinitions.AsNoTracking().Where(x=>x.EventId==id&&x.DeletedAt==null).OrderBy(x=>x.SortOrder).ThenBy(x=>x.Id).Select(x=>new PublicDefinition(x.Id,x.Name,x.Category)).ToArrayAsync(ct);
    var definitionIds=definitions.Select(x=>x.Id).ToArray();var songIds=songs.Select(x=>x.Id).ToArray();
    var slots=await db.SongParts.AsNoTracking().Where(x=>x.EventId==id&&songIds.Contains(x.SongId)&&definitionIds.Contains(x.PartDefinitionId)).OrderBy(x=>x.Id).Select(x=>new{x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId,x.PhaseId}).ToArrayAsync(ct);
+   var lockStamp=ProfileQrService.Format(now);
+   var activeLocks=await db.EventSlotLocks.AsNoTracking().Where(x=>x.EventId==id&&x.ExpiresAt.CompareTo(lockStamp)>0).Select(x=>new{x.SlotId,x.UserId,x.ExpiresAt}).ToArrayAsync(ct);
+   var ownLocks=activeLocks.Where(x=>x.UserId==userId).ToArray();
    var spectators=await db.EventSpectators.AsNoTracking().Where(x=>x.EventId==id).Select(x=>x.UserId).ToArrayAsync(ct);
    var comments=await db.EventComments.AsNoTracking().Where(x=>x.EventId==id).Select(x=>new{x.Id,x.UserId,x.Body,x.CreatedAt}).ToArrayAsync(ct);
    var people=slots.Where(x=>x.AssignedUserId!=null).Select(x=>x.AssignedUserId!).Concat(spectators).Distinct().ToArray();
@@ -97,10 +103,10 @@ public static class EventDetailReader
    if(await EventEntryQuestions.ReadAsync(db,id,userId,ct) is not{} entry)return new("invalid");
    var result=new EventDetailView(e.Id,site,e.Title,e.Icon,e.Location,EventLocationLink.IsSafe(e.LocationUrl)?e.LocationUrl:null,Utc(e.ScheduledDate)!,Utc(e.OpensAt),EventDescription.Render(e.Description,e.DescriptionFormat),e.AnnouncementMessage,
     phase.Kind,phase.Kind=="Hidden"?"非公開":phase.Kind=="View"?"閲覧":phase.Name,phase.MaxPicks,manage,e.Capacity,e.RoundStarts,e.ClockFormat,e.DurationFormat,e.DefaultPrepSeconds,Utc(e.PlannedEndAt),timetable,definitions.Where(d=>slots.Any(s=>s.PartDefinitionId==d.Id)).ToArray(),
-    slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId)).ToArray(),roster,
+    slots.Select(x=>new PublicSlot(x.Id,x.SongId,x.PartDefinitionId,x.AssignedUserId is{} person?Name(person):null,x.AssignedUserId==userId,x.AssignedUserId,x.AssignedUserId is null&&activeLocks.Any(l=>l.SlotId==x.Id&&l.UserId!=userId))).ToArray(),roster,
     comments.OrderByDescending(x=>EventListReader.Instant(x.CreatedAt)).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new PublicComment(x.Id,Name(x.UserId),x.Body,Utc(x.CreatedAt),x.UserId==userId)).ToArray(),
     slots.Where(x=>x.AssignedUserId==userId&&x.PhaseId==phase.Id).Select(x=>x.SongId).Distinct().Count(),await db.EventHeaderImages.AsNoTracking().AnyAsync(x=>x.EventId==id,ct),await PublicAnswerProjection.ReadAsync(db,id,ct),CommentOpen(manage,EventListReader.Instant(e.ScheduledDate)!.Value,now),
-    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null,await ProxyChangesAsync(db,id,userId,ct),e.SelfReleaseAllowed,await WaitlistAsync(db,e,userId,manage,now,ct));
+    phase.Id,slots.Any(x=>x.AssignedUserId==userId)?"performer":spectators.Contains(userId)?"spectator":"none",entry.Questions,entry.Own,manage?await ManagedSpectatorsAsync(db,id,ct):null,await ProxyChangesAsync(db,id,userId,ct),e.SelfReleaseAllowed,await WaitlistAsync(db,e,userId,manage,now,ct),ownLocks.Length==0?null:new EntryLockView(ownLocks.Select(x=>x.SlotId).Order(StringComparer.Ordinal).ToArray(),ownLocks.Min(x=>x.ExpiresAt)!,lockStamp));
    await snapshot.CommitAsync(ct);return new("ok",result);
   }finally{await db.Database.CloseConnectionAsync();}
  }

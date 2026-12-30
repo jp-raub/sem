@@ -221,10 +221,11 @@
         "EventSpectator",
         "EventSpectatorWait",
         "RegistrationOperation",
-        "EventParticipantState"
+        "EventParticipantState",
+        "EventSlotLock"
       ],
       "output": "Models/Core/ParticipationModels.cs",
-      "outputSha256": "dbff15ff3fc398e3f3ef6cb506b88d5b5f9b696f0f9a92e04b0de20112588e99"
+      "outputSha256": "f47898858594686f603104770b15abb92df2135310e3fd05fe466a5ffb88642e"
     },
     {
       "source": "Core/ProgressModels.cs",
@@ -360,7 +361,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "f19fd88c7550042dd858e1ce371e3a3fbd7b8a007850ba48cc55ae84fc96b7b6"
+      "sha256": "f38109908a5adb2681035528d4d4b6c697cf2bf2857705c24f94486e93e8dd44"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +866,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "018db995a085e2a355af81cf49e29c4bd0595cf5d1e6c0fdeb1a560784ff5491"
+      "sha256": "261b021d1a28f97c8d68f3942aa58cbaee3e37caad94c7091ae930e271ab7075"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1081,6 +1082,16 @@
       "path": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
       "source": "Data/Migrations/20261229194502_AddServiceNoticeAndDevices.Designer.cs",
       "sha256": "1d8509873d0f59fd4c7fb8d5fb3c6fd3f028995cd5af1f195045ce58777906b0"
+    },
+    {
+      "path": "Data/Migrations/20261230064827_AddEventSlotLocks.Designer.cs",
+      "source": "Data/Migrations/20261230064827_AddEventSlotLocks.Designer.cs",
+      "sha256": "76d5c8a0b5f33e86a6e571415cfdeebefa2ded97f2852b05ec190dc504f99ed1"
+    },
+    {
+      "path": "Data/Migrations/20261230064827_AddEventSlotLocks.cs",
+      "source": "Data/Migrations/20261230064827_AddEventSlotLocks.cs",
+      "sha256": "a160a1732af9a8353cc1a8c37709934ec929ac368af46eafc15b6721efac7582"
     }
   ],
   "migrationIds": [
@@ -1153,7 +1164,8 @@
     "20261229030655_AddCustomCss",
     "20261229150952_AddOperationHistory",
     "20261229151030_AddCheckinItems",
-    "20261229194502_AddServiceNoticeAndDevices"
+    "20261229194502_AddServiceNoticeAndDevices",
+    "20261230064827_AddEventSlotLocks"
   ],
   "postBaselineChanges": [
     {
@@ -1508,6 +1520,18 @@
       "changedModelFiles": [
         "Models/Core/PartStartPreferences.cs",
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230064827_AddEventSlotLocks",
+      "reason": "イベントページの「パート参加を申し込み」で、選んだパートを5分間だけ仮に押さえる（他の人には「他ユーザーが手続き中」と見せる）ため。表の追加だけで、既存の表・列・行・索引・CHECK・FKは変更しない（行は作らない）。期限切れの行は次の操作で消す。",
+      "added": [
+        "表 EventSlotLocks（主キー SlotId＝1枠1行。EventId・UserId・LockedAt・ExpiresAt。索引 EventId+UserId。FK SessionEvents・AspNetUsers へ Restrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ParticipationModels.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

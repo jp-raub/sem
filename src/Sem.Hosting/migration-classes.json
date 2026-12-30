@@ -878,6 +878,18 @@
       "authSafe": true,
       "sha256": "2a6da7dd3a81d2bcd93c917172203112ca06e0d8f6ef7d8b2448e9f17b464cf7",
       "note": "表 UserServiceNoticeOptOuts（本人宛てのサービス通知をオフにした種類。行なし＝オン）と AccountDevices（アクセスした端末の最小の記録。種類・ブラウザー・OSの粗い分類だけ）の追加と、PushDevices への NULL可の列 AccountDeviceId の追加（端末との紐付け）。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+    },
+    {
+      "id": "20261230064827_AddEventSlotLocks",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "a160a1732af9a8353cc1a8c37709934ec929ac368af46eafc15b6721efac7582",
+      "note": "表 EventSlotLocks（パート参加の仮申し込みのロック。1枠1行・5分の期限）の追加だけ。FK SessionEvents・AspNetUsers は Restrict。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }

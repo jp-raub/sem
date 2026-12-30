@@ -21,7 +21,7 @@ public static class AccountErasure
         ("Messages", "UserId"), ("Deliveries", "UserId"), ("EmailTickets", "UserId"), ("InvitationRequests", "UserId"),
         ("BusinessNotifications", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
         ("AdminNotificationDeliveries", "UserId"), ("SelfReleaseRequests", "UserId"), ("AdminNotificationPreferences", "UserId"),
-        ("EventSpectatorWaits", "UserId"), ("EventSpectatorWaits", "RegisteredBy"), ("EventCheckinConfirmations", "UserId"),
+        ("EventSpectatorWaits", "UserId"), ("EventSpectatorWaits", "RegisteredBy"), ("EventCheckinConfirmations", "UserId"), ("EventSlotLocks", "UserId"),
     ];
 
     /// <summary>認証の保存（パスキー・外部ログイン・ロール・クレーム・トークン）。行の削除で本人のログイン手段をすべて失わせる。</summary>

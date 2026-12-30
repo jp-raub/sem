@@ -338,3 +338,13 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 申請者がアカウントを削除したとき、2つの理由だけをNULLにする（`AccountErasure`）。行は残す。
 - migrationのIDは、先にマージされたものより後ろへ付ける。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。**実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。接続の内容は [操作履歴・監査履歴](../ui/HISTORY-CONNECTION.ja.md)。
+
+## パート参加の仮申し込みのロック（migration `AddEventSlotLocks`）
+
+有効migrationは**71件**（直前は `AddServiceNoticeAndDevices`）。**表 `EventSlotLocks` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。1行＝1枠の仮申し込み。主キー `SlotId`、`EventId`・`UserId`・`LockedAt`・`ExpiresAt`（UTCの固定長の文字列。期限＝確保＋5分）。索引 `EventId, UserId`。FK `EventId`→`SessionEvents`・`UserId`→`AspNetUsers`（Restrict）。
+
+- 期限が切れた行は、次のロック操作（取得）で消す。詳細の読取と登録の判定は、期限内の行だけを見る。
+- アカウント削除では本人の行を消す（`AccountErasure`）。イベントのロールバックでは戻さない（一時の行。`EventSnapshotCatalog.Excluded`）。
+- 区分は前例どおり manual（`migration-classes.json`）。
+- 生成：`dotnet ef`（ツール 10.0.16）を、Identity スキーマ Version3 を渡す一時の設計時ファクトリー（リポジトリには入れない）で呼んで生成した。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`、`tests/Sem.EventEntry.Checks`（`LockChecks`）。**実DB・公開版への適用は未実施**（公開版では「マイグレーション適用」の対応が要る）。画面の動線は [イベントページのタブの作り直し](../ui/EVENT-TABS-RESTRUCTURE.ja.md)。

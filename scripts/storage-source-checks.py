@@ -19,16 +19,16 @@ for entry in v['entries']:
     assert hashlib.sha256((storage / path).read_bytes()).hexdigest() == entry['outputSha256'], path
     expected.add(path)
     models += entry['models']
-assert len(models) == len(set(models)) == 106
+assert len(models) == len(set(models)) == 107
 for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v["unchangedFiles"]) == 145
+assert len(v["unchangedFiles"]) == 147
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 70
+assert ids == v['migrationIds'] and len(ids) == 71
 # 並びの位置ではなく名前で引く（複数のPRが同時にmigrationを足しても、検査の添字がずれて衝突しない）。
 def mid(name):
     found = [i for i in ids if i.endswith('_' + name)]
@@ -475,4 +475,14 @@ for needle in ['name: "EventCheckinItems"', 'name: "CheckinItemPresets"', 'name:
 assert up.count('CreateTable') == 3 and 'AddColumn' not in up and 'DropTable' not in up and 'AlterColumn' not in up and 'UpdateData' not in up and 'InsertData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
 _ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddCheckinItems')]
 assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and _ledger_new[0]['rebuildTables'] == [] and _ledger_new[0]['kinds'] == ['create-index', 'create-table']
-print('保存基盤: 106モデル・70有効migration・保存ファイル145件を保持。migration分類台帳70件（既存70件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+# パート参加の仮申し込みのロック：表 EventSlotLocks の追加だけ（既存の表・列・行は変えない）。区分は manual。認証表は変えない。
+change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddEventSlotLocks')]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == mid('AddEventSlotLocks') and change[0]['changedModelFiles'] == ['Models/Core/ParticipationModels.cs', 'Data/ApplicationDbContext.cs']
+mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddEventSlotLocks.cs'))
+up = mig.split('protected override void Down')[0]
+for needle in ['name: "EventSlotLocks"', 'PK_EventSlotLocks', 'ReferentialAction.Restrict', 'IX_EventSlotLocks_EventId_UserId']:
+    assert needle in up, needle
+assert up.count('CreateTable') == 1 and 'AddColumn' not in up and 'DropTable' not in up and 'AlterColumn' not in up and 'UpdateData' not in up and 'InsertData' not in up and 'Sql(' not in up and 'AspNetUserPasskeys' not in mig
+_ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddEventSlotLocks')]
+assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and _ledger_new[0]['rebuildTables'] == [] and _ledger_new[0]['kinds'] == ['create-index', 'create-table']
+print('保存基盤: 107モデル・71有効migration・保存ファイル147件を保持。migration分類台帳71件（既存71件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
