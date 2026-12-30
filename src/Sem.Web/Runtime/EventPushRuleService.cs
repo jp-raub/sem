@@ -64,8 +64,9 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
+    /// <param name="resetLead">true＝何分前を空（サービスの既定）へ戻す（leadMinutes と同時には使わない）。</param>
     /// <param name="leadMinutes">何分前に送るか（1〜1440）。null＝変えない（行を新しく作るときは NULL＝サービスの既定）。OFFのまま行なしの場合は保存しない。</param>
-    public async Task<EventPushRuleResult> SaveAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, CancellationToken ct, int? leadMinutes = null)
+    public async Task<EventPushRuleResult> SaveAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, CancellationToken ct, int? leadMinutes = null, bool resetLead = false)
     {
         await db.Database.OpenConnectionAsync(ct);
         try
@@ -75,7 +76,7 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
             await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
             try
             {
-                var result = await CoreAsync(s, eventId, kind, enabled, expectedVersion, leadMinutes, ct);
+                var result = await CoreAsync(s, eventId, kind, enabled, expectedVersion, leadMinutes, resetLead, ct);
                 await transaction.CommitAsync(ct);
                 return result;
             }
@@ -90,7 +91,7 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
-    async Task<EventPushRuleResult> CoreAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, int? leadMinutes, CancellationToken ct)
+    async Task<EventPushRuleResult> CoreAsync(AccountPasskeySession s, string eventId, string kind, bool enabled, long expectedVersion, int? leadMinutes, bool resetLead, CancellationToken ct)
     {
         var auth = await AuthorizeCoreAsync(s, eventId, ct);
         if (auth != EventPushRuleStatus.Ok) throw new Abort(new(auth));
@@ -113,11 +114,11 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
         {
             // 直前の同一操作の再送だけは成功として返す（二重に更新しない）。それ以外の版の食い違いは競合。
             var key = AuditKey(s.UserId, eventId, kind, row.Version, row.Enabled);
-            if (row.Version == expectedVersion + 1 && row.Enabled == enabled && (leadMinutes is null || leadMinutes == row.LeadMinutes) && await db.Audits.AsNoTracking().AnyAsync(a => a.Id == key, ct))
+            if (row.Version == expectedVersion + 1 && row.Enabled == enabled && (resetLead ? row.LeadMinutes is null : leadMinutes is null || leadMinutes == row.LeadMinutes) && await db.Audits.AsNoTracking().AnyAsync(a => a.Id == key, ct))
                 return new(EventPushRuleStatus.Ok, row.Enabled, row.Version, row.LeadMinutes);
             throw new Abort(new(EventPushRuleStatus.Conflict));
         }
-        var newLead = leadMinutes ?? row.LeadMinutes;
+        var newLead = resetLead ? null : leadMinutes ?? row.LeadMinutes; // resetLead＝何分前を空にして既定（NULL）へ戻す
         var leadChanged = newLead != row.LeadMinutes;
         if (row.Enabled == enabled && !leadChanged) return new(EventPushRuleStatus.Ok, enabled, row.Version, row.LeadMinutes);
         var old = row.Version;

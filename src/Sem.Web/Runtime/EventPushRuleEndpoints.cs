@@ -38,9 +38,9 @@ public static class EventPushRuleEndpoints
     }
 
     // {enabled: bool, expectedVersion: 0以上の整数} と、任意の leadMinutes（1〜1440の整数）だけ。他の項目・重複・型違い（文字列・小数・負数・範囲外）は拒否する。
-    static bool TryParse(JsonElement root, out bool enabled, out long expected, out int? lead)
+    static bool TryParse(JsonElement root, out bool enabled, out long expected, out int? lead, out bool reset)
     {
-        enabled = false; expected = 0; lead = null;
+        enabled = false; expected = 0; lead = null; reset = false;
         if (root.ValueKind != JsonValueKind.Object) return false;
         var properties = root.EnumerateObject().ToArray();
         var hasLead = properties.Count(p => p.Name == "leadMinutes") == 1;
@@ -50,8 +50,12 @@ public static class EventPushRuleEndpoints
         if (hasLead)
         {
             var l = properties.Single(p => p.Name == "leadMinutes").Value;
-            if (l.ValueKind != JsonValueKind.Number || !l.TryGetInt32(out var minutes) || minutes < EventPushRuleService.MinLeadMinutes || minutes > EventPushRuleService.MaxLeadMinutes) return false;
-            lead = minutes;
+            if (l.ValueKind == JsonValueKind.Null) reset = true; // null＝何分前を空（既定）へ戻す
+            else
+            {
+                if (l.ValueKind != JsonValueKind.Number || !l.TryGetInt32(out var minutes) || minutes < EventPushRuleService.MinLeadMinutes || minutes > EventPushRuleService.MaxLeadMinutes) return false;
+                lead = minutes;
+            }
         }
         enabled = e.GetBoolean();
         return true;
@@ -80,11 +84,11 @@ public static class EventPushRuleEndpoints
             // 入力の検査より先に権限と対象を確認する（権限なし・不明は同じ404）。保存では同じトランザクション内で再確認する。
             var auth = await service.AuthorizeAsync(session, id, c.RequestAborted);
             if (await Reject(c, auth)) return;
-            if (!TryParse(document.RootElement, out var enabled, out var expected, out var lead)) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
-            var r = await service.SaveAsync(session, id, kind, enabled, expected, c.RequestAborted, lead);
+            if (!TryParse(document.RootElement, out var enabled, out var expected, out var lead, out var reset)) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
+            var r = await service.SaveAsync(session, id, kind, enabled, expected, c.RequestAborted, lead, reset);
             if (await Reject(c, r.Status)) return;
             // 「何分前」を送ってきたときだけ leadMinutes を返す（従来の {enabled, version} の応答は変えない）。
-            if (lead is null) await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version }, c.RequestAborted);
+            if (lead is null && !reset) await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version }, c.RequestAborted);
             else await c.Response.WriteAsJsonAsync(new { enabled = r.Enabled, version = r.Version, leadMinutes = r.LeadMinutes }, c.RequestAborted);
         }
     }
