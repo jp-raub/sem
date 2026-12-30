@@ -292,6 +292,11 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
 
         var existing = await db.ThemeCatalogEntries.AsNoTracking().Select(t => new { t.Id, t.Name, t.BuiltIn, t.RowVersion }).ToListAsync(ct);
         var byId = existing.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        // 操作履歴の「操作前」用に、更新・削除する行の現在値（名前と色。個人情報・秘密値なし）を控える。
+        var touchedIds = input.Deleted.Select(d => d.Id).Concat(input.Upserts.Where(u => u.Id is not null).Select(u => u.Id!)).ToList();
+        var beforeRows = (await db.ThemeCatalogEntries.AsNoTracking().Where(t => touchedIds.Contains(t.Id)).Select(t => new { t.Id, t.Name, t.Accent, t.Background, t.Surface, t.Text }).ToListAsync(ct))
+            .ToDictionary(t => t.Id, t => AuditState.Build(("名前", t.Name), ("アクセント色", t.Accent), ("背景色", t.Background), ("面の色", t.Surface), ("文字色", t.Text)), StringComparer.Ordinal);
+        var siteBefore = await db.SiteThemePreferences.AsNoTracking().Where(p => p.Id == 1).Select(p => new { p.ThemeId, p.Mode, p.Style }).SingleOrDefaultAsync(ct);
 
         // 削除・更新の対象：存在と版。組み込みの削除は版より先に400。
         foreach (var d in input.Deleted)
@@ -317,7 +322,7 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
         if (input.Site?.ThemeId is { } siteThemeId && (!byId.ContainsKey(siteThemeId) || deletedIds.Contains(siteThemeId))) throw new Abort(new(EventAdminStatus.Invalid, Code: "siteTheme"));
 
         var at = clock.GetUtcNow().ToUnixTimeSeconds();
-        var audits = new List<(string Action, string EntityId)>();
+        var audits = new List<(string Action, string EntityId, string? Before, string? After)>();
 
         // ---- 新規：サーバーがIdを生成（衝突しないことを確認）。サイト既定が参照できるよう先に確定する。
         var created = new List<ThemeCreated>();
@@ -327,7 +332,7 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
             do { id = "c-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)); } while (byId.ContainsKey(id) || created.Any(c => c.Id == id));
             created.Add(new(u.Key!, id));
             db.ThemeCatalogEntries.Add(new ThemeCatalogEntry { Id = id, Name = u.Name, Accent = u.Accent, Background = u.Background, Surface = u.Surface, Text = u.Text, BuiltIn = false, RowVersion = 1 });
-            audits.Add((CreatedAction, id));
+            audits.Add((CreatedAction, id, null, AuditState.Build(("名前", u.Name), ("アクセント色", u.Accent), ("背景色", u.Background), ("面の色", u.Surface), ("文字色", u.Text))));
         }
         if (created.Count > 0 && await db.SaveChangesAsync(ct) != created.Count) throw new Abort(new(EventAdminStatus.Failed));
 
@@ -339,7 +344,7 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
                 .ExecuteUpdateAsync(x => x.SetProperty(t => t.Name, u.Name).SetProperty(t => t.Accent, u.Accent).SetProperty(t => t.Background, u.Background)
                     .SetProperty(t => t.Surface, u.Surface).SetProperty(t => t.Text, u.Text).SetProperty(t => t.RowVersion, next), ct);
             if (changed != 1) throw new Abort(new(EventAdminStatus.Conflict, Code: "themeVersion"));
-            audits.Add((UpdatedAction, id));
+            audits.Add((UpdatedAction, id, beforeRows.GetValueOrDefault(id), AuditState.Build(("名前", u.Name), ("アクセント色", u.Accent), ("背景色", u.Background), ("面の色", u.Surface), ("文字色", u.Text))));
         }
 
         // ---- サイト既定：削除より先に適用する（既定から外して同じ要求で削除できる）。
@@ -359,7 +364,9 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
                     .ExecuteUpdateAsync(x => x.SetProperty(p => p.ThemeId, themeId).SetProperty(p => p.Mode, mode).SetProperty(p => p.Style, site.Style).SetProperty(p => p.RowVersion, next), ct);
                 if (changed != 1) throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: await db.SiteThemePreferences.AsNoTracking().Where(p => p.Id == 1).Select(p => p.RowVersion).SingleOrDefaultAsync(ct)));
             }
-            audits.Add((SiteAction, SiteEntity));
+            audits.Add((SiteAction, SiteEntity,
+                siteBefore is null ? null : AuditState.Build(("既定のテーマ", siteBefore.ThemeId), ("モード", siteBefore.Mode), ("スタイル", siteBefore.Style)),
+                AuditState.Build(("既定のテーマ", themeId), ("モード", mode), ("スタイル", site.Style))));
         }
 
         // ---- 削除：参照が残るテーマは削除しない（409 themeInUse・全体を巻き戻す）。
@@ -371,7 +378,7 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
             try { removed = await db.ThemeCatalogEntries.Where(t => t.Id == d.Id && t.RowVersion == d.ExpectedVersion && !t.BuiltIn).ExecuteDeleteAsync(ct); }
             catch (Exception e) when (IsForeignKey(e)) { throw new Abort(new(EventAdminStatus.Conflict, Code: "themeInUse", ThemeId: d.Id, Layers: await LayersAsync(d.Id, ct))); }
             if (removed != 1) throw new Abort(new(EventAdminStatus.Conflict, Code: "themeVersion"));
-            audits.Add((DeletedAction, d.Id));
+            audits.Add((DeletedAction, d.Id, beforeRows.GetValueOrDefault(d.Id), null));
         }
 
         // ---- 監査：操作の種類とEntityId、先頭の行にだけサーバーが組み立てた件数の要約（Detail。N04）。名前・色・理由は書かない。同じコミット。
@@ -386,7 +393,7 @@ public sealed class ThemeEditService(ApplicationDbContext db, TimeProvider clock
         if (audits.Any(a => a.Action == SiteAction)) summary.Add("サイト既定変更");
         var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
         for (var i = 0; i < audits.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = audits[i].Action, EntityId = audits[i].EntityId, Detail = i == 0 ? detail : null, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = audits[i].Action, EntityId = audits[i].EntityId, Detail = i == 0 ? detail : null, BeforeState = audits[i].Before, AfterState = audits[i].After, At = at });
         if (await db.SaveChangesAsync(ct) != audits.Count) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, await ViewAsync(ct), Created: created.ToArray());

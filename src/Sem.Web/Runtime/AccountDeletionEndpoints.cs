@@ -77,10 +77,10 @@ public static class AccountDeletionEndpoints
             {
                 var auth = await service.AuthorizeAdminAsync(s, c.RequestAborted); // 入力の検査（400）より先に権限（401／403）を確認する
                 if (auth != AccountDeletionStatus.Ok) { await Fail(c, auth); return; }
-                if (!Fields(root, ["decision"], out var f) || f[0] is not ("approve" or "reject") || !Guid.TryParseExact(id, "D", out _)) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "入力を確認してください。"); return; }
-                var r = await service.DecideAsync(s, id, f[0] == "approve", c.RequestAborted);
+                if (!DecisionFields(root, out var decision, out var decisionReason) || decision is not ("approve" or "reject") || !Guid.TryParseExact(id, "D", out _)) { await JsonPostBoundary.WriteError(c, StatusCodes.Status400BadRequest, "入力を確認してください。"); return; }
+                var r = await service.DecideAsync(s, id, decision == "approve", c.RequestAborted, decisionReason);
                 if (r != AccountDeletionStatus.Ok) { await Fail(c, r); return; }
-                await c.Response.WriteAsJsonAsync(new { id, status = f[0] == "approve" ? "Approved" : "Rejected" }, c.RequestAborted);
+                await c.Response.WriteAsJsonAsync(new { id, status = decision == "approve" ? "Approved" : "Rejected" }, c.RequestAborted);
             }, withBody: true, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
@@ -114,6 +114,35 @@ public static class AccountDeletionEndpoints
     }
 
     /// <summary>余分・重複・欠落・型違いの項目を拒否し、文字列の項目だけを取り出す。</summary>
+    /// <summary>判断の本文：<c>{decision}</c> または <c>{decision, reason}</c>。<c>reason</c> は承認・否認の理由（任意。空は null。500字まで・制御／書式文字なし）。監査履歴の詳細へ残す。</summary>
+    internal static bool DecisionFields(JsonElement root, out string decision, out string? reason)
+    {
+        decision = ""; reason = null;
+        if (root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 2)
+        {
+            if (!Fields(root, ["decision", "reason"], out var two) || !ReasonText(two[1], out reason)) return false;
+            decision = two[0];
+            return true;
+        }
+        if (!Fields(root, ["decision"], out var one)) return false;
+        decision = one[0];
+        return true;
+    }
+
+    /// <summary>承認・否認の理由の検査：500字まで。制御文字・書式文字・行／段落区切りを含まない（改行は不可）。空は null。</summary>
+    internal static bool ReasonText(string text, out string? reason)
+    {
+        reason = null;
+        if (text.Length > 500) return false;
+        foreach (var r in text.EnumerateRunes())
+        {
+            var cat = System.Text.Rune.GetUnicodeCategory(r);
+            if (cat is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator) return false;
+        }
+        reason = text.Trim().Length == 0 ? null : text.Trim();
+        return true;
+    }
+
     internal static bool Fields(JsonElement root, string[] names, out string[] values)
     {
         values = [];

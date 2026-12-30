@@ -498,7 +498,7 @@ assert 'esc(r.title)' in tt_ui and 'esc(r.artist)' in tt_ui and 'esc(d.name)' in
 assert 'function timetableCalc(' in tt_ui and "ttShown()" in tt_ui and 'base.timetable' in tt_ui  # JS移植は表示専用。保存済みの状態はサーバー計算済みの行を表示
 assert "['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']" in view and 'ttFirst(d,t)' in view and 'window.confirm(' in view and "'/timetable'" not in view.replace("'timetable',cache","")  # 保存順（例外はタイムテーブルが先）・超過の確認
 assert adapter.count('window.SemEventView.editing()')==2 and 'timetableApply' in adapter and 'closeTimetable' in adapter and "dataset.timetableEditor!=='true'&&dialog.dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 編集中は自動再取得・フォーカス復帰の再取得を止める。モーダルは専用の配線
-assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','datetime-picker.js','event-preset-view.js','event-view.js','first-setup-view.js','invitation-administration-view.js','invitation-view.js','mail-settings-view.js','mail-template-view.js','maintenance-view.js','message-view.js','migration-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る。初回設定Web化 PR⑤の first-setup-view.js は通常ホストでは配らず、初期化待ちホスト（FirstSetupHost）だけが公開OriginのHTTPSに配る。migration自動適用 PR⑤の migration-view.js は通常ホストでは配らず、メンテナンスホストの MaintenanceAdmin が管理者にだけ配る。更新の流れの見直し PR③の maintenance-view.js は通常ホストでは配らず、MaintenanceAdmin がコードの経路のある保留中（と管理者の保留画面）だけ配る
+assert sorted(f.name for f in (web/'ProductUI').glob('*.js'))==['account-view.js','admin-users-view.js','appearance-view.js','authentication.js','checkin-item-view.js','datetime-picker.js','event-preset-view.js','event-view.js','first-setup-view.js','invitation-administration-view.js','invitation-view.js','mail-settings-view.js','mail-template-view.js','maintenance-view.js','message-view.js','migration-view.js','notification-view.js','profile-view.js','push-worker.js','recovery-view.js','registration-view.js','setup-view.js']  # 新しいJSファイルを作らない（配布許可リストの変更が要る）。例外：WP24 PR④の push-worker.js は配布許可リスト（Program.cs）を通さず MapSemPush が /push-worker で配る。初回設定Web化 PR⑤の first-setup-view.js は通常ホストでは配らず、初期化待ちホスト（FirstSetupHost）だけが公開OriginのHTTPSに配る。migration自動適用 PR⑤の migration-view.js は通常ホストでは配らず、メンテナンスホストの MaintenanceAdmin が管理者にだけ配る。更新の流れの見直し PR③の maintenance-view.js は通常ホストでは配らず、MaintenanceAdmin がコードの経路のある保留中（と管理者の保留画面）だけ配る
 assert (root/'scripts/event-timetable-browser.cjs').exists() and "SEM_FOCUSED_EVENT_TIMETABLE" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_TIMETABLE: '1'" in workflow
 # イベント設問の編集UI（WP13 PR②）。製品API（GET/POST .../questions）だけを使い、Web Storage・デモ時計・mockの模擬保存を使わず、質問文はescして表示する。保存順は概要→フェーズ→タイムテーブル→設問（設問は常に最後）・編集中は自動再取得を止める（既存のediting）・回答の値は取得しない。
 qs_ui=''.join(l for l in view.split('イベント設問（WP13 PR②）',1)[1].split(" // ---- イベント設問の回答一覧（管理者のみ）",1)[0].splitlines(True) if not l.strip().startswith('//'))
@@ -1031,6 +1031,9 @@ for source_file in web.rglob('*.cs'):
     if source_file.name=='EventTimetableImportService.cs':  # 取込のプレビュー（WP21 PR①）の資格判定はEventQrReadsの存在を読むだけ
         assert 'db.EventQrReads.AsNoTracking().AnyAsync' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
         continue
+    if source_file.name=='CheckinItemService.cs':  # チェックイン項目の本人の確認（接続書⑪）は、管理者の読取があったかをEventQrReadsの存在だけで読む（書かない）
+        assert 'db.EventQrReads.AsNoTracking().AnyAsync' in source_file.read_text() and source_file.read_text().count('EventQrReads')==1, source_file
+        continue
     if source_file.name=='AccountRecoveryService.cs':  # アカウント復旧は、削除済みの利用者IDを新しいIDへ付け替える生SQLの表名（文字列）としてだけ触れる。型付きの書込み（db.EventQrReads）はしない
         assert 'db.EventQrReads' not in source_file.read_text() and source_file.read_text().count('"EventQrReads"')==2, source_file
         continue
@@ -1120,7 +1123,7 @@ assert "Date.now()-c.at>=5000" in ck_ui and "c.active&&!c.editing&&!c.loading" i
 assert "function ckHold(){" in ck_ui and "return ck.composing||Date.now()-ck.touched<EN_IDLE;" in ck_ui and "editing:()=>overviewScope!==null||enHold()||ckHold()" in view and "'compositionstart','compositionend'" in ck_ui and 'function ckRefocus(' in ck_ui and 'setSelectionRange(snap.s,snap.e,snap.d)' in ck_ui  # 検索欄はWP18と同じ保留条件（30秒・変換中）で、再描画後に文字列・フォーカス・カーソルを戻す
 assert "window.addEventListener('pagehide',()=>ckReset())" in view and 'ckReset();' in view.split(' function commentActor(actor){',1)[1].split('}',1)[0] and 'cks=ckSnap()' in view  # 画面を離れる・利用者が変わる・ログアウトで破棄する
 assert "toLocaleLowerCase('ja')" in ck_ui and ".normalize('NFKC')" in ck_ui and "replace(/\\s/g,'')" in ck_ui and "[ァ-ヶ]" in ck_ui and "timeZone:'Asia/Tokyo'" in ck_ui  # 検索の正規化（NFKC・小文字・空白除去・カタカナ→ひらがな）と日本時間の秒表示
-assert 'checkin' not in program.lower() and 'reception' not in program.lower()  # UIの変更はProgram.csへ触れない
+assert 'checkin' not in program.lower().replace('checkin-item-view.js','') and 'reception' not in program.lower()  # UIの変更はProgram.csへ触れない（チェックイン項目の画面部品の配信だけは例外）
 # WP19 PR⑧：管理者のQR読取り→受付対応の確認→受付完了UI（ProductUI/event-view.js の sc* 部）。UIだけの変更。送信先は読取API（checkin/reads）と受付完了API（receptions。method QR）の2本だけ。
 sc_ui=view.split('// ---- 管理者のQR読取→確認→受付完了（WP19 PR⑧）',1)[1].split('return Object.freeze(',1)[0]
 assert sc_ui.count("'checkin/reads'")==1 and sc_ui.count("'receptions'")==1 and sc_ui.count('overviewSend(')==2 and sc_ui.count('fetch(')==0 and "method:'QR'" in sc_ui and "method:'Manual'" not in sc_ui and '/receptions/cancel' not in sc_ui and "'checkin-qr'" not in sc_ui  # 送信は2か所だけ（QR読取り・QRでの受付完了）。手動受付・取消・発行は呼ばない
@@ -1705,7 +1708,7 @@ for _src,_names in ((iv_code,('NotificationTitle','NotificationBody')),(ii_code,
         assert _m, _n+'：通知の文言は補間なしの固定文言（const）'
 assert '#/invitations' in ii_code and 'ILogger' not in iv_code+ii_code and 'Console.' not in iv_code+ii_code  # 判断通知は #/invitations を案内。ログ・出力なし
 _rq=(root/'tests/Sem.EventAdmin.Checks/InvitationRequestChecks.cs').read_text(); _is=(root/'tests/Sem.EventAdmin.Checks/InvitationIssueChecks.cs').read_text()
-assert 'InvitationRequestService.NotificationBody' in _rq and '"Audits,InvitationRequests,Messages"' in _rq and '"Messages", "i_fail_message"' in _rq and 'InvitationIssueService.RejectedNotificationBody' in _is and '"Audits,InvitationRequests,Invitations,Messages"' in _is and '"Messages", "i_fail_msg"' in _is and '/api/ui/messages/unread' in _rq  # 検査：宛先・不変・巻き戻し・MessageReader
+assert 'InvitationRequestService.NotificationBody' in _rq and '"Audits,InvitationRequests,Messages"' in _rq and '"Messages", "i_fail_message"' in _rq and 'InvitationIssueService.RejectedNotificationBody' in _is and '"ApprovalRecords,Audits,InvitationRequests,Invitations,Messages"' in _is and '"Messages", "i_fail_msg"' in _is and '/api/ui/messages/unread' in _rq  # 検査：宛先・不変・巻き戻し・MessageReader
 assert '## 受信箱通知（WP25 PR①）' in (root/'docs/ui/INVITATION-ADMINISTRATION-CONNECTION.ja.md').read_text()
 # 招待リンクの表示API（WP23 PR④。サーバーのみ・UI未接続）。読取専用：Invitations・Audits等を書かない。権限はDBで毎回確認・有効のときだけ復号・TokenHash一致のときだけ返す・
 # トークンをログ／監査／例外へ出さない・ILogger／Console不使用・TimeProviderのみ・no-store・Program.cs不変（MapSemInvitationWrites経由で登録）。
@@ -2175,7 +2178,7 @@ assert _http.index('policy.AllowsEndpoint(target.Endpoint)')<_http.index('http.S
 assert 'PushDeviceRules.IsAllowedEndpoint(endpoint)' in _http and 'public static bool IsAllowedEndpoint(string text) => Endpoint(text);' in (web/'Runtime/PushDeviceRules.cs').read_text()  # 登録時と同じ許可規則
 assert 'PushContent(redacted)' in _c['IPushSender.cs'] and 'Invalid push content.' in _c['IPushSender.cs']  # 本文・鍵の型も値を出さない
 assert 'PushTarget(redacted)' in _c['IPushSender.cs'] and 'PushVapidSettings(redacted)' in _c['PushVapid.cs'] and 'FixedTimeEquals' in _c['PushVapid.cs'] and 'DSASignatureFormat.IeeeP1363FixedFieldConcatenation' in _c['PushVapid.cs'] and 'ES256' in _c['PushVapid.cs'] and 'JwtLifetimeSeconds = 3600' in _c['PushVapid.cs']  # 値を出さない・ES256・exp≤12時間
-_srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix()]
+_srcs=[p for p in (root/'src').rglob('*.cs') if '/Migrations/' not in p.as_posix() and '/obj/' not in p.as_posix() and '/bin/' not in p.as_posix() and p.name!='OperationHistoryCatalog.cs']  # 操作履歴の表示名の表（Action文字列を引くだけで、監査を書く・読む経路ではない）は、Action文字列の書き手の走査から除く
 _content_users=[p.relative_to(root).as_posix() for p in _srcs if 'new PushContent(' in p.read_text()]
 assert sorted(_content_users)==['src/Sem.Web/Runtime/Delivery/NotificationWorker.Content.cs','src/Sem.Web/Runtime/PushDeviceTestService.cs']  # 本文（PushContent）を作る呼び出し元は端末別テスト送信と、ワーカーの本文の組み立て（T71 PR③b）だけ
 _enc=_strip(_dl/'PushPayloadEncryption.cs')  # T71 PR①：Push本文の暗号化（純粋関数。送信・ログ・時計・設定・保存を持たない）
@@ -2827,11 +2830,16 @@ print('メール文面の編集画面: 編集APIだけを呼ぶ・確認を挟�
 # 全体管理者の全体の監査履歴（T63）：読取専用API・全体管理者だけ・画面は textContent だけで組み立てる。
 _ga = (web/'Runtime/GlobalAuditReader.cs').read_text()
 assert '"/api/ui/admin/audit"' in _ga and 'MapSemGlobalAudit' in (web/'Runtime/EventOverviewReader.cs').read_text()
-assert 'if (!user.IsAdmin) return new(EventAdminAssignStatus.NotFound)' in _ga and 'Max = 200' in _ga and 'MapGet(' in _ga and 'MapPost' not in _ga
+assert 'return user.IsAdmin ? EventAdminAssignStatus.Ok : EventAdminAssignStatus.NotFound' in _ga and 'Max = 200' in _ga and 'MapGet(' in _ga and 'MapPost' not in _ga
 assert 'window.SemGlobalAuditView' in admin_view and "'#/admin/history'" in admin_view and 'innerHTML' not in admin_view.split('window.SemGlobalAuditView')[1]
 _auth_js = (web/'ProductUI/authentication.js').read_text()
 assert "'#/admin/history'" in _auth_js and 'SemGlobalAuditView.render' in _auth_js
-print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。')
+_ah = (web/'Runtime/ApprovalHistoryReader.cs').read_text()
+assert _ah.count('MapGet(') == 2 and 'MapPost' not in _ah and 'AuthorizeAsync' in _ah and 'ApprovalRecords' in _ah and 'Email' not in _ah.replace('メール', '') and 'Detail' not in _ah.split('class ApprovalHistoryEndpoints')[1].split('MapSemApprovalHistory')[0]
+assert "'/api/ui/admin/audit/{id}'".replace("'", '"') in _ga and _ga.count('MapGet(') == 2 and 'AuditState.Parse' in _ga and 'BeforeState' in _ga
+assert 'ApprovalRecordWriter.Add' in (web/'Runtime/AccountDeletionService.cs').read_text() and 'ApprovalRecordWriter.Add' in (web/'Runtime/AccountRecoveryService.cs').read_text() and 'ApprovalRecordWriter.Add' in (web/'Runtime/InvitationIssueService.cs').read_text() and 'ApprovalRecordWriter.Add' in (web/'Runtime/EventEntryService.SelfRelease.cs').read_text()  # 4種の判断が承認履歴を同じコミットで残す
+assert 'ApprovalRecords' in (root/'src/Sem.Hosting/AccountErasure.cs').read_text() and 'Forbidden' in (web/'Runtime/AuditState.cs').read_text()  # 申請者の削除で理由を消す・状態データは秘密の項目名を拒否する
+print('全体の監査履歴: 読取専用API・全体管理者のみ・表示はtextContentだけ。操作履歴の詳細・承認履歴は読取だけ。')
 
 # 対象に束縛するパスキー再認証（T57 PR③a）：Sem.Authentication に閉じ、標準Identityの境界（IPasskeyReauthentication）を使う。保存は EmailTickets（接頭辞 arq:）でmigrationなし。
 _bound = (root/'src/Sem.Authentication/BoundActionReauthentication.cs').read_text()

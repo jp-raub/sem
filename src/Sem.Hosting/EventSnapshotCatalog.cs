@@ -27,6 +27,7 @@ public static class EventSnapshotCatalog
         T("SessionEvents", "\"Id\" = $e"), T("Phases"), T("EventPartDefinitions"), T("Songs"), T("TimeParts"), T("SongParts"),
         T("EventShorteningPolicies"), T("EventQuestions"),
         T("EventQuestionAnswers", "\"QuestionId\" IN (SELECT \"Id\" FROM {s}.\"EventQuestions\" WHERE \"EventId\" = $e)"),
+        T("EventCheckinItems"),
         T("EventSpectators"), T("EventSpectatorWaits"), T("EventParticipantStates"), T("EventComments"), T("EventPushRules"), T("EventHeaderImages"), T("EventThemePreferences"),
     ];
 
@@ -43,15 +44,17 @@ public static class EventSnapshotCatalog
         ["AspNetUsers"] = Auth, ["AspNetRoles"] = Auth, ["AspNetUserRoles"] = Auth, ["AspNetUserClaims"] = Auth, ["AspNetUserLogins"] = Auth,
         ["AspNetUserTokens"] = Auth, ["AspNetRoleClaims"] = Auth, ["AspNetUserPasskeys"] = Auth,
         ["EventAdmins"] = "権限。戻すと解除済みの担当管理者が復活しうる",
-        ["Audits"] = "監査は追記のみ",
+        ["Audits"] = "監査は追記のみ", ["ApprovalRecords"] = "承認・否認の判断の履歴は追記のみ。戻すと判断の事実が消える",
         ["RegistrationOperations"] = Ops, ["CommentOperations"] = Ops, ["ProgressOperations"] = Ops, ["ShorteningOperations"] = Ops,
         ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
         ["SelfReleaseRequests"] = "本人による取り消しの申請の記録。戻すと申請と実際の登録が食い違う", ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
         ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
+        ["EventCheckinConfirmations"] = Reception, ["CheckinItemPresets"] = Site, // 受付時の本人の確認は当日の事実として残す。既定の項目はサービス設定のバックアップ側で戻す
         ["EventProgressStates"] = Reception, ["ProgressMarks"] = Reception, ["ProgressEstimates"] = Reception,
         ["PartStartPreferences"] = "本人の個人設定", ["AdminNotificationPreferences"] = "本人の個人設定", // 管理者向け通知の受け取り方法（管理者本人の設定。PartStartPreferences と同じく戻さない）
         ["AccountDeletionRequests"] = Auth, ["DeletedAccounts"] = Auth, ["AccountRecoveryRequests"] = Auth, // アカウント削除の申請と削除済みの印（復旧キーのハッシュ）。イベントの参加登録ではなく、戻さない
         ["UserLastLogins"] = Auth, // 最終ログイン（認証成功の記録）。イベントの参加登録ではなく、戻さない
+        ["UserServiceNoticeOptOuts"] = "本人の個人設定", ["AccountDevices"] = Auth, // 本人宛てサービス通知のオフ設定・アクセスした端末の最小の記録。イベントの参加登録ではなく、戻さない
         ["UserEventNotificationDefaults"] = "本人の個人設定", ["EventNotificationSettings"] = "本人の個人設定", // 通知の既定・イベントごとの通知設定（T64-1）。戻さない（PartStartPreferences と同じ）
         ["NotificationScheduleStates"] = "周期ごとに現在の登録から再計算される派生状態", ["NotificationReservations"] = "周期ごとに再計算される派生状態",
         ["EventPushDeliveries"] = Sent, ["EventMailDeliveries"] = Sent, ["AdminNotificationDeliveries"] = Sent, ["EventRollbackMails"] = Sent, ["BusinessNotifications"] = Sent, ["Messages"] = Sent, ["Deliveries"] = Sent,

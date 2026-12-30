@@ -212,7 +212,7 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
             throw new Abort(new(EventAdminStatus.Conflict, Code: "operationId"));
         }
 
-        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst }).SingleOrDefaultAsync(ct);
+        var row = await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.RowVersion, x.DeliveryRetentionDays, x.DailyDigestHourJst, x.Name, x.Description }).SingleOrDefaultAsync(ct);
         long? current = row?.RowVersion;
         var currentVersion = current ?? 0;
         var currentDays = row?.DeliveryRetentionDays ?? DefaultRetentionDays;
@@ -239,8 +239,10 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
                 throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.RowVersion).SingleOrDefaultAsync(ct)));
         }
 
-        // ---- 監査：操作の事実だけ（名前・説明・理由は書かない）。同じコミット。
-        db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds() });
+        // ---- 監査：Detail は操作の事実だけ（名前・説明・理由は書かない）。操作前後の状態データ（操作履歴の詳細）には、管理者が設定するサイト名・説明と2つの設定値を書く。同じコミット。
+        var before = row is null ? null : AuditState.Build(("サイト名", row.Name), ("サイトの説明", row.Description), ("配信記録の保持日数", row.DeliveryRetentionDays), ("日次ダイジェストの送信時刻（時）", row.DailyDigestHourJst));
+        var after = AuditState.Build(("サイト名", name), ("サイトの説明", description), ("配信記録の保持日数", days), ("日次ダイジェストの送信時刻（時）", hour));
+        db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds(), BeforeState = before, AfterState = after });
         // 保持日数が変わったときだけ、同じコミットで別の監査を足す（値そのものは書かない）。Idは冪等照合の範囲（sst:）の外。
         if (retentionChanged)
             db.Audits.Add(new Audit { Id = RetentionKeyPrefix + key[KeyPrefix.Length..], ActorId = s.UserId, Action = RetentionAuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds() });

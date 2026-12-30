@@ -600,4 +600,5 @@ node scripts/ui-inventory-browser.cjs
 
 [画面のカスタムCSS](CUSTOM-CSS-CONNECTION.ja.md)。管理者はサイト全体、利用者は自分の画面だけに、生のCSSを上書きできる（表示設定／サイトのテーマ設定から）。サーバーが保存時に危険な記法（`url()`・`@import`・`!important`・エスケープ・実行系など）とサイズ上限を検査し、サイトの変更は監査へ記録。重要な表示は隠せず、隠れたら自動で無効。URLの `?sem-css=off` で無効のまま開ける。固定mockは変更していない。公開版への migration（`AddCustomCss`）の適用は未実施。
 
+[操作履歴・監査履歴](HISTORY-CONNECTION.ja.md)。サービス管理の「履歴」を、操作履歴（5Wの列と操作前後の状態データ）と監査履歴（承認・否認の履歴）に分ける。サーバーと保存（migration `AddOperationHistory`）まで接続済み。画面・ほかの操作への状態データの接続は後続。
 [バックアップ一覧と削除の接続](BACKUP-CATALOG-CONNECTION.ja.md)。バックアップ管理の「バックアップ一覧」用に、全保管（日次の自動・手動・復旧前の退避・migration適用前・設定の自動保管）を1つにまとめた `GET /api/ui/admin/backup-catalog` と、1件を消す `POST …/delete`（確認の語「削除」・予約中と使用中は消さない・監査）を追加（全体管理者のみ）。画面は別PR。migration不要。

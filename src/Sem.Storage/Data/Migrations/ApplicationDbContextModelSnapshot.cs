@@ -166,6 +166,52 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.AccountDevice", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Browser")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeviceClass")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FirstSeenAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastSeenAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Os")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "DeviceClass", "Browser", "Os")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AccountDevices_UserId_Class_Browser_Os");
+
+                    b.ToTable("AccountDevices", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AccountDevice_Class", "\"DeviceClass\" IN ('pc','smartphone','tablet','other')");
+
+                            t.HasCheckConstraint("CK_AccountDevice_Times", "\"FirstSeenAt\">0 AND \"LastSeenAt\">=\"FirstSeenAt\"");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.BackupSchedule", b =>
                 {
                     b.Property<int>("Id")
@@ -266,6 +312,26 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                             t.HasCheckConstraint("CK_BusinessNotifications_Sent", "(\"Status\"='Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\"<>'Sent' AND \"SentAt\" IS NULL)");
 
                             t.HasCheckConstraint("CK_BusinessNotifications_Status", "\"Status\" IN ('Pending','Sending','Sent','Failed','Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.CheckinItemPreset", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CheckinItemPresets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CheckinItemPresets_Text", "length(\"Text\") BETWEEN 1 AND 200");
                         });
                 });
 
@@ -401,6 +467,58 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasIndex("UserId");
 
                     b.ToTable("EventAdmins");
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinConfirmation", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ConfirmedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ItemsHash")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("EventId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("EventCheckinConfirmations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventCheckinConfirmations_Hash", "length(\"ItemsHash\")=64");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinItem", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId", "SortOrder");
+
+                    b.ToTable("EventCheckinItems", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventCheckinItems_Text", "length(\"Text\") BETWEEN 1 AND 200");
+                        });
                 });
 
             modelBuilder.Entity("Sem.Web.Core.EventComment", b =>
@@ -3215,6 +3333,27 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.UserServiceNoticeOptOut", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "Kind");
+
+                    b.ToTable("UserServiceNoticeOptOuts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserServiceNoticeOptOut_ChangedAt", "\"ChangedAt\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Core.UserThemePreference", b =>
                 {
                     b.Property<string>("UserId")
@@ -3549,6 +3688,81 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         });
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.ApprovalRecord", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApplicantId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApplicantReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("DecidedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RequestedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewerId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplicantId");
+
+                    b.HasIndex("DecidedAt");
+
+                    b.HasIndex("Kind", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("ApprovalRecords", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ApprovalRecord_At", "\"RequestedAt\">0 AND \"DecidedAt\">=\"RequestedAt\"");
+
+                            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease')");
+
+                            t.HasCheckConstraint("CK_ApprovalRecord_Result", "\"Result\" IN ('Approved','Rejected')");
+
+                            t.HasCheckConstraint("CK_ApprovalRecord_Text", "length(\"Summary\") BETWEEN 1 AND 200 AND (\"ApplicantReason\" IS NULL OR length(\"ApplicantReason\") BETWEEN 1 AND 500) AND (\"DecisionReason\" IS NULL OR length(\"DecisionReason\") BETWEEN 1 AND 500)");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.Audit", b =>
                 {
                     b.Property<string>("Id")
@@ -3562,8 +3776,16 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AfterState")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("At")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("BeforeState")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Detail")
                         .HasMaxLength(1000)
@@ -3578,6 +3800,8 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("Audits", null, t =>
                         {
                             t.HasCheckConstraint("CK_Audit_Detail", "\"Detail\" IS NULL OR length(\"Detail\") BETWEEN 1 AND 1000");
+
+                            t.HasCheckConstraint("CK_Audit_State", "(\"BeforeState\" IS NULL OR length(\"BeforeState\") BETWEEN 1 AND 4000) AND (\"AfterState\" IS NULL OR length(\"AfterState\") BETWEEN 1 AND 4000)");
                         });
                 });
 
@@ -4436,6 +4660,10 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AccountDeviceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Auth")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -4684,6 +4912,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Sem.Web.Core.AccountDevice", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Sem.Web.Core.BackupSchedule", b =>
                 {
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
@@ -4755,6 +4992,30 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinConfirmation", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.EventCheckinItem", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -5548,6 +5809,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                 });
 
             modelBuilder.Entity("Sem.Web.Core.UserProfile", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.UserServiceNoticeOptOut", b =>
                 {
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()

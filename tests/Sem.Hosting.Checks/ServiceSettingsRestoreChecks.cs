@@ -12,7 +12,7 @@ static partial class BackupRunnerChecks
         "SELECT \"Name\"||\"Description\"||\"DeliveryRetentionDays\"||\"DailyDigestHourJst\" FROM \"ServiceSettings\"", "SELECT group_concat(\"TimeOfDayMinutesJst\") FROM \"BackupSchedules\"",
         "SELECT group_concat(\"KindId\"||ifnull(\"SubjectTemplate\",'-')||ifnull(\"BodyTemplate\",'-')) FROM \"MailTemplates\"", "SELECT group_concat(\"ServiceName\"||\"Signature\") FROM \"MailTemplateSettings\"",
         "SELECT group_concat(\"Id\"||\"Text\"||\"Enabled\"||\"SortOrder\") FROM (SELECT * FROM \"ProfileQuestions\" ORDER BY \"Id\")", "SELECT group_concat(\"Id\"||\"Name\"||ifnull(\"DeletedAt\",'-')) FROM (SELECT * FROM \"PartPresets\" ORDER BY \"Id\")",
-        "SELECT group_concat(\"Section\"||\"Body\") FROM \"EventPresetSections\"", "SELECT group_concat(\"Id\"||\"Name\"||\"Accent\") FROM (SELECT * FROM \"ThemeCatalogEntries\" WHERE \"BuiltIn\"=0 ORDER BY \"Id\")",
+        "SELECT group_concat(\"Id\"||\"Text\"||\"SortOrder\") FROM (SELECT * FROM \"CheckinItemPresets\" ORDER BY \"Id\")", "SELECT group_concat(\"Section\"||\"Body\") FROM \"EventPresetSections\"", "SELECT group_concat(\"Id\"||\"Name\"||\"Accent\") FROM (SELECT * FROM \"ThemeCatalogEntries\" WHERE \"BuiltIn\"=0 ORDER BY \"Id\")",
         "SELECT group_concat(ifnull(\"ThemeId\",'-')||ifnull(\"Mode\",'-')) FROM \"SiteThemePreferences\"" }.Select(s => Q(l, s)));
 
     static async Task ServiceSettingsRestoreAsync()
@@ -28,6 +28,7 @@ static partial class BackupRunnerChecks
         Exec(l.Db, "INSERT INTO \"PartPresets\" (\"Id\",\"Name\",\"NormalizedName\",\"Category\",\"SortOrder\",\"DeletedAt\") VALUES ('p1','ギター','ぎたー','Play',0,NULL),('p2','ベース','べーす','Play',1,NULL)");
         Exec(l.Db, "INSERT OR REPLACE INTO \"PartPresetStates\" (\"Id\",\"RowVersion\") VALUES (1,3)");
         Exec(l.Db, "INSERT INTO \"EventPresetSections\" (\"Section\",\"Body\",\"RowVersion\") VALUES ('Phase','{\"a\":1}',1)");
+        Exec(l.Db, "INSERT INTO \"CheckinItemPresets\" (\"Id\",\"Text\",\"SortOrder\") VALUES ('c1','確認事項A1',0),('c2','確認事項A2',1)");
         Exec(l.Db, "INSERT INTO \"ThemeCatalogEntries\" (\"Id\",\"Name\",\"Accent\",\"Background\",\"Surface\",\"Text\",\"BuiltIn\",\"RowVersion\") VALUES ('forest','森','#112233','#FFFFFF','#EEEEEE','#000000',0,1)");
         Exec(l.Db, "INSERT OR REPLACE INTO \"SiteThemePreferences\" (\"Id\",\"ThemeId\",\"Mode\",\"RowVersion\") VALUES (1,'forest',1,1)");
         Exec(l.Db, "INSERT INTO \"MailSettingsRevisions\" (\"Id\",\"Host\",\"Port\",\"Security\",\"FromAddress\",\"FromDisplayName\",\"CreatedAt\",\"CreatedBy\",\"State\",\"RowVersion\") VALUES ('00000000-0000-0000-0000-000000000009','smtp.example.invalid',587,0,'from@example.invalid','合成',1,'synthetic','Draft',1)");
@@ -48,6 +49,9 @@ static partial class BackupRunnerChecks
         Exec(l.Db, "UPDATE \"PartPresets\" SET \"DeletedAt\"='2026-12-20T00:00:00Z' WHERE \"Id\"='p1'");
         Exec(l.Db, "INSERT INTO \"PartPresets\" (\"Id\",\"Name\",\"NormalizedName\",\"Category\",\"SortOrder\",\"DeletedAt\") VALUES ('p3','ドラム','どらむ','Play',2,NULL)");
         Exec(l.Db, "UPDATE \"EventPresetSections\" SET \"Body\"='{\"a\":2}',\"RowVersion\"=4");
+        Exec(l.Db, "UPDATE \"CheckinItemPresets\" SET \"Text\"='確認事項B1' WHERE \"Id\"='c1'");
+        Exec(l.Db, "DELETE FROM \"CheckinItemPresets\" WHERE \"Id\"='c2'");
+        Exec(l.Db, "INSERT INTO \"CheckinItemPresets\" (\"Id\",\"Text\",\"SortOrder\") VALUES ('c3','確認事項B3',1)");
         Exec(l.Db, "INSERT INTO \"EventPresetSections\" (\"Section\",\"Body\",\"RowVersion\") VALUES ('Question','{}',1)");
         Exec(l.Db, "INSERT INTO \"ThemeCatalogEntries\" (\"Id\",\"Name\",\"Accent\",\"Background\",\"Surface\",\"Text\",\"BuiltIn\",\"RowVersion\") VALUES ('sea','海','#445566','#FFFFFF','#EEEEEE','#000000',0,1)");
         Exec(l.Db, "UPDATE \"ThemeCatalogEntries\" SET \"Name\"='森B' WHERE \"Id\"='forest'");
@@ -80,6 +84,7 @@ static partial class BackupRunnerChecks
             && Scalar(l.Db, "SELECT \"Enabled\" FROM \"ProfileQuestions\" WHERE \"Id\"='" + Q2 + "'") == 0 && Scalar(l.Db, "SELECT count(*) FROM \"ProfileAnswers\"") == 1, "設問が戻り、回答なしは削除・回答ありは「使わない」にして回答は残す");
         Check(Q(l, "SELECT \"DeletedAt\" IS NULL FROM \"PartPresets\" WHERE \"Id\"='p1'") == "1" && Q(l, "SELECT \"DeletedAt\" IS NOT NULL FROM \"PartPresets\" WHERE \"Id\"='p3'") == "1" && Q(l, "SELECT \"DeletedAt\" IS NULL FROM \"PartPresets\" WHERE \"Id\"='p2'") == "1"
             && Scalar(l.Db, "SELECT \"RowVersion\" FROM \"PartPresetStates\"") == 4, "演奏パートが戻り、後から作ったものは削除済みにし、版を上げる");
+        Check(Q(l, "SELECT group_concat(\"Id\"||\"Text\"||\"SortOrder\") FROM (SELECT * FROM \"CheckinItemPresets\" ORDER BY \"Id\")") == "c1確認事項A10,c2確認事項A21", "チェックイン項目の既定値が戻り、後から作った項目は削除される");
         Check(Q(l, "SELECT \"Body\" FROM \"EventPresetSections\" WHERE \"Section\"='Phase'") == "{\"a\":1}" && Scalar(l.Db, "SELECT count(*) FROM \"EventPresetSections\" WHERE \"Section\"='Question'") == 0, "イベントの雛形が戻り、後から作った区画は取り除く");
         Check(Q(l, "SELECT \"Name\" FROM \"ThemeCatalogEntries\" WHERE \"Id\"='forest'") == "森" && Scalar(l.Db, "SELECT count(*) FROM \"ThemeCatalogEntries\" WHERE \"Id\"='sea'") == 0 && Q(l, "SELECT \"ThemeId\" FROM \"SiteThemePreferences\"") == "forest", "追加の配色・サイトの既定が戻り、後から作った配色は取り除く");
         Check(Scalar(l.Db, "SELECT \"RowVersion\" FROM \"ServiceSettings\"") == vBefore + 1 && Scalar(l.Db, "SELECT \"Version\" FROM \"BackupSchedules\"") == 5 && Scalar(l.Db, "SELECT \"RowVersion\" FROM \"ProfileQuestions\" WHERE \"Id\"='" + Q1 + "'") == 8, "版は現在の版+1（開いている編集は競合になる）");
