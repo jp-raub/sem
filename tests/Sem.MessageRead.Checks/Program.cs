@@ -249,7 +249,7 @@ await h.Db(async d =>
     await d.SaveChangesAsync();
 });
 string Mid(string op, string user) => (op + "|" + user).PadRight(64, 'x')[..64];
-async Task<long?> ConfirmedAt(string op, string user) => await h.Db(d => d.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == Mid(op, user)).Select(r => r.ConfirmedAt).SingleAsync());
+async Task<long?> ConfirmedAt(string op, string user) { var rid = Mid(op, user); return await h.Db(d => d.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == rid).Select(r => r.ConfirmedAt).SingleAsync()); }
 var (g, _) = await h.Login(gina); var (hk, _) = await h.Login(hank);
 var bodyView = (await g.Get(List + "/" + Mid("op-view", gina.Id))).Json();
 Check(bodyView.GetProperty("confirm").GetString() == "view" && bodyView.GetProperty("confirmedAt").ValueKind == JsonValueKind.Null, "本文DTO：確認方法viewで未確認（confirmedAt=null）");
@@ -265,10 +265,11 @@ Check((await g.Post(Confirm(Mid("op-view", gina.Id)), new { })).Code == 409, "vi
 Check((await g.Post(Confirm("a1"), new { })).Code == 404, "個別通知でないメッセージは404");
 Check((await g.Post(Confirm(Mid("op-btn", hank.Id)), new { })).Code == 404 && await ConfirmedAt("op-btn", hank.Id) is null, "他人宛の確認ボタンは404で何も書かない");
 Check((await anon.Post(Confirm(Mid("op-btn", gina.Id)), new { })).Code == 401, "未認証の確認ボタンは401");
+var hankBtn = Mid("op-btn", hank.Id);
 var unreadBefore = await UnreadCount(hk);
 var confirmed = await hk.Post(Confirm(Mid("op-btn", hank.Id)), new { });
 Check(confirmed.Code == 200 && confirmed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["read", "unread"]), "確認ボタンは200で{read,unread}だけ返す");
-Check(await ConfirmedAt("op-btn", hank.Id) == t0 && await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == Mid("op-btn", hank.Id)).Select(m => m.ReadAt).SingleAsync()) == t0, "確認ボタンは確認済みと既読を同時に保存する");
+Check(await ConfirmedAt("op-btn", hank.Id) == t0 && await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == hankBtn).Select(m => m.ReadAt).SingleAsync()) == t0, "確認ボタンは確認済みと既読を同時に保存する");
 Check(await UnreadCount(hk) < unreadBefore || unreadBefore == 0, "確認ボタンで未読数が減る（または0のまま）");
 Check((await hk.Post(Confirm(Mid("op-btn", hank.Id)), new { })).Code == 200 && await ConfirmedAt("op-btn", hank.Id) == t0, "確認ボタンの再送は冪等（最初の時刻を保つ）");
 Check((await hk.Get(List + "/" + Mid("op-btn", hank.Id))).Json().GetProperty("confirmedAt").ValueKind == JsonValueKind.String, "確認後の本文DTOはconfirmedAtを返す");
