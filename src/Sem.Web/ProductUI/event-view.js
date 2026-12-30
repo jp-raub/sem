@@ -2371,7 +2371,7 @@ window.SemEventView=(()=>{
   return{title,body,mode,reason:null};}
  function nxHist(b){
   if(!ckKeys(b,'notifications,truncated')||!Array.isArray(b.notifications)||b.notifications.length>50||typeof b.truncated!=='boolean')return null;
-  for(const x of b.notifications)if(!ckKeys(x,'body,confirm,confirmedCount,id,mail,pushAdmitted,pushMode,recipientCount,sentAt,title')||!['none','view','button'].includes(x.confirm)||!Number.isSafeInteger(x.confirmedCount)||x.confirmedCount<0||x.confirmedCount>x.recipientCount||!NX_MODES.includes(x.pushMode)||typeof x.pushAdmitted!=='boolean'||typeof x.mail!=='boolean'||x.pushMode==='off'&&x.pushAdmitted||typeof x.id!=='string'||x.id===''||x.id.length>200||typeof x.title!=='string'||x.title===''||typeof x.body!=='string'||x.body===''||!Number.isSafeInteger(x.recipientCount)||x.recipientCount<1||x.recipientCount>1000||typeof x.sentAt!=='string'||!Number.isFinite(Date.parse(x.sentAt)))return null;
+  for(const x of b.notifications)if(!ckKeys(x,'body,confirm,confirmedCount,id,mail,pushAdmitted,pushMode,recipientCount,sentAt,title')||!['none','view','button','question'].includes(x.confirm)||!Number.isSafeInteger(x.confirmedCount)||x.confirmedCount<0||x.confirmedCount>x.recipientCount||!NX_MODES.includes(x.pushMode)||typeof x.pushAdmitted!=='boolean'||typeof x.mail!=='boolean'||x.pushMode==='off'&&x.pushAdmitted||typeof x.id!=='string'||x.id===''||x.id.length>200||typeof x.title!=='string'||x.title===''||typeof x.body!=='string'||x.body===''||!Number.isSafeInteger(x.recipientCount)||x.recipientCount<1||x.recipientCount>1000||typeof x.sentAt!=='string'||!Number.isFinite(Date.parse(x.sentAt)))return null;
   return b;}
  const nxSentOk=(b,mode,mail)=>ckKeys(b,'id,mail,pushAdmitted,pushMode,recipientCount,sentAt')&&b.pushMode===mode&&b.mail===mail&&typeof b.pushAdmitted==='boolean'&&!(mode==='off'&&b.pushAdmitted)&&typeof b.id==='string'&&b.id!==''&&b.id.length<=200&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=1&&b.recipientCount<=1000&&typeof b.sentAt==='string'&&Number.isFinite(Date.parse(b.sentAt));
  const nxPreviewOk=b=>ckKeys(b,'recipientCount,recipientMax')&&Number.isSafeInteger(b.recipientCount)&&b.recipientCount>=0&&b.recipientCount<=100000&&Number.isSafeInteger(b.recipientMax)&&b.recipientMax>=1&&b.recipientMax<=100000;
@@ -2381,7 +2381,7 @@ window.SemEventView=(()=>{
  function nxMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){nxReset();return;}
-  if(!nx||nx.key!==key){nxReset();nx={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,title:'',body:'',mode:'on',reason:'',mail:true,confirm:'none',switchOn:null,switchTried:false,req:null,items:null,truncated:false,loading:false,error:false,editing:false,touched:0,composing:false,controller:null,note:'',noteKind:''};}
+  if(!nx||nx.key!==key){nxReset();nx={key,eventId:v.id,options,tab:null,pane:null,active:false,hidden:false,title:'',body:'',mode:'on',reason:'',mail:true,confirm:'none',questionSetId:null,nq:{sets:null,loading:false,error:'',edit:null,sheet:null},switchOn:null,switchTried:false,req:null,items:null,truncated:false,loading:false,error:false,editing:false,touched:0,composing:false,controller:null,note:'',noteKind:''};}
   const c=nx;c.options=options;c.editing=!!editing;
   if(c.hidden)return;
   nxBuild(options.app);
@@ -2407,7 +2407,8 @@ window.SemEventView=(()=>{
   reasonWrap.append(reasonLabel,el('p',{class:'notice',id:'manual-notify-force-notice',role:'note'},NX_FORCE_NOTICE),el('p',{class:'tiny muted'},'端末の登録や端末の通知許可がない利用者へは、強制しても送れません。強制送信は24時間に3回までです。'));
   push.append(el('p',{class:'notice',id:'manual-notify-push-switch',role:'status'},'サイト全体のPush配信が無効（送信設定のVAPIDが未設定）のため、Pushは送られません（受信箱へは届きます）。'));
   const confirmBox=el('fieldset',{id:'manual-notify-confirm-group'});confirmBox.append(el('legend',{},'確認を求める（要確認通知）'));
-  for(const [val,text] of [['none','求めない'],['view','受信箱で表示されたら確認済みにする'],['button','受け手が「確認した」ボタンを押したら確認済みにする']]){const l=el('label',{class:'inline'}),r=el('input',{type:'radio',name:'manual-notify-confirm',value:val});r.checked=c.confirm===val;r.addEventListener('change',()=>{if(nx!==c||!r.checked)return;c.confirm=val;if(c.note){c.note='';c.noteKind='';}nxNote();});l.append(r,el('span',{},text));confirmBox.append(l);}
+  for(const [val,text] of [['none','求めない'],['view','受信箱で表示されたら確認済みにする'],['button','受け手が「確認した」ボタンを押したら確認済みにする'],['question','受け手が設問に回答して送信したら確認済みにする']]){const l=el('label',{class:'inline'}),r=el('input',{type:'radio',name:'manual-notify-confirm',value:val});r.checked=c.confirm===val;r.addEventListener('change',()=>{if(nx!==c||!r.checked)return;c.confirm=val;nqRender(c);if(val==='question'&&c.nq.sets===null&&!c.nq.loading)nqLoad(c);if(c.note){c.note='';c.noteKind='';}nxNote();});l.append(r,el('span',{},text));confirmBox.append(l);}
+  confirmBox.append(el('div',{id:'manual-notify-question-box'}));
   confirmBox.append(el('p',{class:'tiny muted'},'確認の状況は、下の送信履歴の「確認」欄に人数で出ます。受信箱への通知は、確認を求める設定にかかわらず同じように届けます。'));
   const mailBox=el('fieldset',{id:'manual-notify-mail-group'});mailBox.append(el('legend',{},'メール'));
   const mailLabel=el('label',{class:'inline'}),mailInput=el('input',{type:'checkbox',id:'manual-notify-mail',name:'manual-notify-mail'});mailInput.checked=c.mail;
@@ -2422,12 +2423,12 @@ window.SemEventView=(()=>{
   reasonWrap.append(forceOpen);forceMenu.append(forceSummary,reasonWrap);
   const form=el('div',{id:'manual-notify-form'}),actions=el('div',{class:'actions'});actions.append(open);
   form.append(field('input',NX_FIELDS[0],'OpsSubject','件名'),field('textarea',NX_FIELDS[1],'OpsBody','本文'),confirmBox,mailBox,push,actions,forceMenu,el('p',{id:'manual-notify-status','aria-live':'polite'}));
-  pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の通知ルール（ON/OFF）は「通知管理」画面で設定します。ルールがONの開催・準備の通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}));
+  pane.append(el('h2',{},'参加者への通知'),el('p',{class:'tiny muted'},NX_INFO),el('p',{class:'tiny muted'},'開催・準備の通知ルール（ON/OFF）は「通知管理」画面で設定します。ルールがONの開催・準備の通知は、予約に基づき、端末の登録とサーバーの送信設定がある場合だけPush通知が送られます（到達は保証されません）。ここでは任意の通知を1件ずつ送ります。'),form,el('h3',{},'送信履歴'),el('div',{id:'manual-notify-history'}),el('div',{id:'manual-notify-answers'}));
   nav.append(tab);(opsLastPane(app)||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(nx===c&&c.active)nxShow(false);});
   opsKeys(app);
   tab.onclick=()=>{nxShow(true);nxPaint();if(!c.loading&&c.items===null)nxLoad();nxSwitch();};
-  nxNote();nxCount();nxPushPaint();nxPaint();if(c.active)nxShow(true);}
+  nxNote();nxCount();nxPushPaint();nxPaint();nqRender(c);if(c.active)nxShow(true);}
  function nxShow(on){
   const c=nx;if(!c||!c.tab)return;
   if(on)opsDeactivate(c.options.app,c.tab);
@@ -2453,7 +2454,7 @@ window.SemEventView=(()=>{
   else if(!c.items.length)nodes.push(el('p',{role:'status'},'送信履歴はまだありません。'));
   else{
    const wrap=el('div',{class:'table-wrap'}),table=el('table',{id:'manual-notify-table'}),head=el('thead'),hr=el('tr');for(const h of ['件名・本文','宛先','確認','Push','メール','送信日時'])hr.append(el('th',{},h));head.append(hr);table.append(head);
-   const body=el('tbody');for(const x of c.items){const tr=el('tr',{'data-manual-notify-row':''}),td=el('td');td.append(el('strong',{},x.title),el('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},x.body));tr.append(td,el('td',{},x.recipientCount+'人'),el('td',{'data-manual-notify-confirm':x.confirm},x.confirm==='none'?'求めない':(x.confirm==='view'?'表示で既読':'ボタン')+'：'+x.confirmedCount+'/'+x.recipientCount+'人'),el('td',{'data-manual-notify-push':x.pushMode},nxPushLabel(x)),el('td',{'data-manual-notify-mail':String(x.mail)},x.mail?'受付済み':'送らない'),el('td',{},ckDate(x.sentAt)));body.append(tr);}
+   const body=el('tbody');for(const x of c.items){const tr=el('tr',{'data-manual-notify-row':''}),td=el('td');td.append(el('strong',{},x.title),el('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},x.body));tr.append(td,el('td',{},x.recipientCount+'人'),el('td',{'data-manual-notify-confirm':x.confirm},...(x.confirm==='none'?['求めない']:[(x.confirm==='view'?'表示で既読':x.confirm==='question'?'設問へ回答':'ボタン')+'：'+x.confirmedCount+'/'+x.recipientCount+'人'].concat(x.confirm==='question'?[(()=>{const b=el('button',{type:'button','data-manual-notify-answers':x.id},'回答を見る');b.onclick=()=>nqSheet(c,x);return b;})()]:[]))),el('td',{'data-manual-notify-push':x.pushMode},nxPushLabel(x)),el('td',{'data-manual-notify-mail':String(x.mail)},x.mail?'受付済み':'送らない'),el('td',{},ckDate(x.sentAt)));body.append(tr);}
    table.append(body);wrap.append(table);nodes.push(wrap);
    if(c.truncated)nodes.push(el('p',{class:'tiny muted'},'新しい順に最大50件を表示しています。'));
    nodes.push(el('p',{class:'tiny muted'},'宛先人数は送信時点の人数です。受信箱へ届けた記録で、既読や到達を示すものではありません。Pushとメールの「受付済み」は、サーバーが配信を受け付けたことだけを示し、端末・受信箱への到達は保証しません。メールは受け取りを有効にしている宛先にだけ送られます。'));}
@@ -2469,10 +2470,11 @@ window.SemEventView=(()=>{
  function nxOpen(forced){
   const c=nx,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!d||d.open||nxm||mnModal||scModal||cnModal||rqModal||peModal||overviewSave.busy)return;
   const v=nxCheck(c.title,c.body,forced===true?'force':c.mode,c.reason);
+  if(!v.error&&c.confirm==='question'&&!c.nq.sets?.some(x=>x.id===c.questionSetId)){c.note='設問セットを選んでください（まだ無いときは「新しいセット」で作ります）。';c.noteKind='error';nxNote();return;}
   if(v.error){c.note=v.error;c.noteKind='error';nxNote();const f=c.pane.querySelector('#'+(v.error.startsWith('件名')?NX_FIELDS[0]:v.error.startsWith('強制')?NX_FIELDS[2]:NX_FIELDS[1]));f?.focus();return;}
   c.note='';c.noteKind='';nxNote();
   c.options.notice('参加者への通知の確認','');
-  const m=nxm={ctx:c,title:v.title,body:v.body,mode:v.mode,mail:c.mail,confirm:c.confirm,reason:v.reason,phase:'preview',count:null,max:null,busy:false,dead:false,unknown:false,error:''};
+  const m=nxm={ctx:c,title:v.title,body:v.body,mode:v.mode,mail:c.mail,confirm:c.confirm,questionSetId:c.questionSetId,reason:v.reason,phase:'preview',count:null,max:null,busy:false,dead:false,unknown:false,error:''};
   d.dataset.manualNotify='confirm';nxFill(m);nxPreview(m);}
  function nxFill(m){
   const d=document.querySelector('#dialog');if(nxm!==m||!d?.open)return;
@@ -2512,16 +2514,63 @@ window.SemEventView=(()=>{
   if(m.dead||m.phase==='blocked'){document.querySelector('#dialog').close();return;}
   if(m.phase==='previewFailed'){nxPreview(m);return;}
   if(m.phase==='ready'){if(m.mode==='force'&&(m.typed||'').trim()!==String(m.count))return;nxSend(m);}}
+ // ---- 要確認通知の設問セット（作成・選択）と回答の一覧。画面の外へは設問・回答の本文を出さない。 ----
+
+ async function nqFetch(path,body){let t;try{const r=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return{status:r.status};t=(await r.json())?.token;}catch{return{status:0};}if(typeof t!=='string')return{status:0};
+  try{const r=await fetch(path,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':t},body:JSON.stringify(body)});let b=null;try{b=await r.json();}catch{}return{status:r.status,body:b};}catch{return{status:0};}}
+ const nqSetOk=x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.shared==='boolean'&&typeof x.mine==='boolean'&&typeof x.canEdit==='boolean'&&Array.isArray(x.questions)&&x.questions.every(q=>q&&typeof q.id==='string'&&typeof q.text==='string'&&['YesNo','Text'].includes(q.type)&&typeof q.required==='boolean');
+ async function nqLoad(c){const q=c.nq;q.loading=true;q.error='';nqRender(c);let r;try{const res=await fetch('/api/ui/notice-question-sets',{cache:'no-store',credentials:'same-origin'});r={status:res.status,body:res.ok?await res.json():null};}catch{r={status:0};}
+  if(nx!==c)return;q.loading=false;if(r.status===200&&Array.isArray(r.body?.sets)&&r.body.sets.every(nqSetOk)){q.sets=r.body.sets;if(!q.sets.some(x=>x.id===c.questionSetId))c.questionSetId=q.sets[0]?.id??null;}else q.error=r.status===403?'設問セットを使えるのは、通知を作れる管理者だけです。':'設問セットを読み込めませんでした。';nqRender(c);}
+ function nqRender(c){const box=c.pane?.querySelector('#manual-notify-question-box');if(!box)return;const el=rqEl,q=c.nq;box.replaceChildren();box.hidden=c.confirm!=='question';if(c.confirm!=='question')return;
+  if(q.loading){box.append(el('p',{role:'status'},'設問セットを読み込んでいます。'));return;}
+  if(q.error){const b=el('button',{type:'button'},'再読み込み');b.onclick=()=>nqLoad(c);box.append(el('p',{role:'alert'},q.error),b);return;}
+  if(q.edit){nqEditor(c,box);return;}
+  const sets=q.sets||[];const sel=el('select',{id:'manual-notify-question-set','aria-label':'設問セット'});
+  if(!sets.length)sel.append(el('option',{value:''},'セットがありません'));
+  for(const x of sets){const o=el('option',{value:x.id},x.name+(x.shared?'（共有）':'（自分だけ）')+(x.mine?'':'　作成：他の管理者'));if(x.id===c.questionSetId)o.selected=true;sel.append(o);}
+  sel.onchange=()=>{c.questionSetId=sel.value||null;nqRender(c);};
+  const add=el('button',{type:'button'},'新しいセット');add.onclick=()=>{q.edit={id:null,name:'',shared:true,questions:[{text:'',type:'YesNo',required:true}],error:'',busy:false};nqRender(c);};
+  box.append(el('p',{class:'tiny'},'受け手に出す設問のセットを選びます。送信した時点の設問が通知に固定され、あとでセットを直しても送信済みの通知は変わりません。'),sel,add);
+  const cur=sets.find(x=>x.id===c.questionSetId);
+  if(cur){const ul=el('ol',{class:'tiny'});for(const x of cur.questions)ul.append(el('li',{},x.text+(x.type==='YesNo'?'（はい／いいえ）':'（自由記述）')+(x.required?'・必須':'')));box.append(ul);
+   if(cur.canEdit){const ed=el('button',{type:'button'},'このセットを編集');ed.onclick=()=>{q.edit={id:cur.id,name:cur.name,shared:cur.shared,questions:cur.questions.map(z=>({text:z.text,type:z.type,required:z.required})),error:'',busy:false};nqRender(c);};
+    const del=el('button',{type:'button'},'このセットを削除');del.onclick=async()=>{del.disabled=true;const r=await nqFetch('/api/ui/notice-question-sets/'+encodeURIComponent(cur.id)+'/delete',{});if(nx!==c)return;if(r.status===200){q.sets=q.sets.filter(z=>z.id!==cur.id);c.questionSetId=q.sets[0]?.id??null;}else q.error='削除できませんでした。';nqRender(c);};box.append(ed,del);}}}
+ function nqEditor(c,box){const el=rqEl,q=c.nq,d=q.edit;
+  const name=el('input',{type:'text',id:'notice-set-name',maxlength:'80','aria-label':'セット名'});name.value=d.name;name.oninput=()=>{d.name=name.value;};
+  const shared=el('input',{type:'checkbox',id:'notice-set-shared'});shared.checked=d.shared;shared.onchange=()=>{d.shared=shared.checked;};
+  const sl=el('label',{class:'inline'});sl.append(shared,el('span',{},'ほかの通知作成者と共有する（共有しないときだけ、チェックを外します）'));
+  const list=el('div',{id:'notice-set-questions'});
+  d.questions.forEach((z,i)=>{const row=el('div',{class:'field'});const t=el('input',{type:'text',maxlength:'200','aria-label':'設問'+(i+1)});t.value=z.text;t.oninput=()=>{z.text=t.value;};
+   const ty=el('select',{'aria-label':'種類'});for(const[v,l]of[['YesNo','はい／いいえ'],['Text','自由記述']]){const o=el('option',{value:v},l);if(z.type===v)o.selected=true;ty.append(o);}ty.onchange=()=>{z.type=ty.value;};
+   const rl=el('label',{class:'inline'}),rq=el('input',{type:'checkbox'});rq.checked=z.required;rq.onchange=()=>{z.required=rq.checked;};rl.append(rq,el('span',{},'必須'));
+   const rm=el('button',{type:'button'},'削除');rm.onclick=()=>{d.questions.splice(i,1);nqRender(c);};row.append(t,ty,rl,rm);list.append(row);});
+  const add=el('button',{type:'button'},'設問を追加');add.onclick=()=>{if(d.questions.length<50){d.questions.push({text:'',type:'YesNo',required:false});nqRender(c);}};
+  const save=el('button',{type:'button',id:'notice-set-save'},'セットを保存'),cancel=el('button',{type:'button'},'キャンセル'),msg=el('p',{role:'alert',class:'tiny'},d.error);
+  cancel.onclick=()=>{q.edit=null;nqRender(c);};
+  save.onclick=async()=>{const nm=d.name.trim();if(!nm||nm.length>80){d.error='セット名は1〜80字で入力してください。';msg.textContent=d.error;return;}if(!d.questions.length||d.questions.some(z=>!z.text.trim()||z.text.trim().length>200)){d.error='設問を1つ以上入れ、どの設問も1〜200字にしてください。';msg.textContent=d.error;return;}
+   save.disabled=true;const r=await nqFetch('/api/ui/notice-question-sets',{id:d.id,name:nm,shared:d.shared,questions:d.questions.map(z=>({text:z.text.trim(),type:z.type,required:z.required}))});if(nx!==c)return;
+   if(r.status===200&&nqSetOk(r.body?.set)){const n=r.body.set;q.sets=[n,...(q.sets||[]).filter(z=>z.id!==n.id)];c.questionSetId=n.id;q.edit=null;}else{d.error=r.status===403?'このセットを編集する権限がありません。':'保存できませんでした。入力を確認してください。';save.disabled=false;msg.textContent=d.error;return;}nqRender(c);};
+  box.append(el('label',{for:'notice-set-name'},'セット名'),name,sl,el('p',{class:'tiny muted'},'種類はイベント設問と同じです（はい／いいえ・自由記述）。必須の設問がすべて埋まったとき、受け手は確認済みになります。'),list,add,save,cancel,msg);}
+ // 設問つき通知の回答の一覧（送信者と全体管理者だけが見られる）。
+ async function nqSheet(c,x){const q=c.nq;q.sheet={id:x.id,title:x.title,loading:true};nqSheetPaint(c);let r;try{const res=await fetch('/api/ui/events/'+encodeURIComponent(c.eventId)+'/notifications/manual/'+encodeURIComponent(x.id)+'/answers',{cache:'no-store',credentials:'same-origin'});r={status:res.status,body:res.ok?await res.json():null};}catch{r={status:0};}
+  if(nx!==c||q.sheet?.id!==x.id)return;q.sheet={id:x.id,title:x.title,loading:false,status:r.status,data:r.status===200&&Array.isArray(r.body?.questions)&&Array.isArray(r.body?.recipients)?r.body:null};nqSheetPaint(c);}
+ function nqSheetPaint(c){const host=c.pane?.querySelector('#manual-notify-answers');if(!host)return;const el=rqEl,sh=c.nq.sheet;host.replaceChildren();if(!sh)return;
+  host.append(el('h3',{},'回答の一覧：'+sh.title));
+  if(sh.loading){host.append(el('p',{role:'status'},'読み込んでいます。'));return;}
+  if(!sh.data){host.append(el('p',{role:'alert'},sh.status===404?'この通知の回答を見られるのは、送信した本人と全体管理者だけです。':'回答を読み込めませんでした。'));return;}
+  const d=sh.data,table=el('table',{id:'manual-notify-answer-table'}),hr=el('tr');for(const h of ['宛先','確認',...d.questions.map(z=>z.text)])hr.append(el('th',{},h));const th=el('thead');th.append(hr);table.append(th);
+  const body=el('tbody');for(const r of d.recipients){const tr=el('tr');tr.append(el('td',{},r.displayName||'（削除済み）'),el('td',{},r.confirmedAt?ckDate(r.confirmedAt):'未回答'));for(const z of d.questions){const v=r.answers?.[z.id];tr.append(el('td',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},v===undefined||v===''?'—':z.type==='YesNo'?(v==='YES'?'はい':'いいえ'):v));}body.append(tr);}
+  table.append(body);host.append(el('p',{class:'tiny'},d.confirmedCount+'/'+d.recipients.length+'人が確認済みです。送信後も受け手は回答を直せます（最後の回答が表示されます）。'),table);}
  // 送信本文。確認方法が none のときは confirm を載せない（従来と同じ形）。
- const nxPayload=(m,id)=>{const b=m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail};if(m.confirm!=='none')b.confirm=m.confirm;return b;};
+ const nxPayload=(m,id)=>{const b=m.mode==='force'?{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail,forceReason:m.reason}:{title:m.title,body:m.body,requestId:id,pushMode:m.mode,mail:m.mail};if(m.confirm!=='none')b.confirm=m.confirm;if(m.confirm==='question')b.questionSetId=m.questionSetId;return b;};
  async function nxSend(m){
   const c=m.ctx;if(nxm!==m||nx!==c||m.busy)return;
-  if(!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.mail!==m.mail||c.req.reason!==m.reason||c.req.confirm!==m.confirm)c.req={id:crypto.randomUUID(),title:m.title,body:m.body,mode:m.mode,mail:m.mail,confirm:m.confirm,reason:m.reason};
+  if(!c.req||c.req.title!==m.title||c.req.body!==m.body||c.req.mode!==m.mode||c.req.mail!==m.mail||c.req.reason!==m.reason||c.req.confirm!==m.confirm||c.req.questionSetId!==m.questionSetId)c.req={id:crypto.randomUUID(),title:m.title,body:m.body,mode:m.mode,mail:m.mail,confirm:m.confirm,questionSetId:m.questionSetId,reason:m.reason};
   const id=c.req.id;m.error='';m.busy=true;nxFill(m);
   let r;try{r=await overviewSend(c.eventId,JSON.stringify(nxPayload(m,id)),'notifications/manual',{});}catch{r={status:0};}
   if(nxm!==m||nx!==c)return;m.busy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
   if(r.status===200&&nxSentOk(b,m.mode,m.mail)){
-   c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.forceMenu=false;c.mail=true;c.confirm='none';c.note='受信箱へ届けました（'+b.recipientCount+'人）。'+(b.pushMode==='off'?'Pushは送りません（オフ）。':b.pushAdmitted?'Pushの配信を受け付けました（端末への到達は保証しません）。':'Pushの配信は受け付けていません（サイト全体のPush配信が停止中などの場合）。')+(b.mail?'メールの配信を受け付けました（受け取りを有効にしている宛先にだけ送られます。到達は保証しません）。':'メールは送りません。');c.noteKind='ok';
+   c.req=null;c.title='';c.body='';c.reason='';c.mode='on';c.forceMenu=false;c.mail=true;c.confirm='none';c.questionSetId=null;c.note='受信箱へ届けました（'+b.recipientCount+'人）。'+(b.pushMode==='off'?'Pushは送りません（オフ）。':b.pushAdmitted?'Pushの配信を受け付けました（端末への到達は保証しません）。':'Pushの配信は受け付けていません（サイト全体のPush配信が停止中などの場合）。')+(b.mail?'メールの配信を受け付けました（受け取りを有効にしている宛先にだけ送られます。到達は保証しません）。':'メールは送りません。');c.noteKind='ok';
    if(c.items!==null){c.items=[{id:b.id,title:m.title,body:m.body,recipientCount:b.recipientCount,sentAt:b.sentAt,pushMode:b.pushMode,pushAdmitted:b.pushAdmitted,mail:b.mail,confirm:m.confirm,confirmedCount:0},...c.items.filter(x=>x.id!==b.id)];if(c.items.length>50){c.items.length=50;c.truncated=true;}}
    nxClose(true);nxSync();toast(b.recipientCount+'人の受信箱へ届けました');if(c.items===null&&!c.loading)nxLoad();return;}
   if(r.status===401){c.options.unauthorized?.();return;}

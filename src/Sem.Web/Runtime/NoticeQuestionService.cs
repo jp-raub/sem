@@ -250,7 +250,7 @@ public sealed class NoticeQuestionService(ApplicationDbContext db, TimeProvider 
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
-    /// <summary>回答の保存（本人宛の Question 通知だけ）。送られた設問の分を上書きし、必須がすべて埋まれば確認済み（最初の時刻を保持）。既読も同時に付ける。</summary>
+    /// <summary>回答の保存（本人宛の Question 通知だけ）。送られた設問の分を上書きし、必須がすべて埋まれば確認済み（最初の時刻を保持）。既読は本文を開いたときの既読保存（MessageReadEditService）が付ける。</summary>
     public Task<NoticeAnswerResult> AnswerAsync(AccountPasskeySession s, string messageId, NoticeAnswerInput[] answers, CancellationToken ct) => InTransactionAsync(true, async () =>
     {
         var user = await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.Enabled && u.EmailConfirmed && u.SecurityStamp == s.Stamp, ct) &&
@@ -275,7 +275,6 @@ public sealed class NoticeQuestionService(ApplicationDbContext db, TimeProvider 
         var filled = existing.Where(x => !string.IsNullOrEmpty(x.Value)).Select(x => x.QuestionId).ToHashSet(StringComparer.Ordinal);
         if (!qs.Where(q => q.Required).All(q => filled.Contains(q.Id))) return new NoticeAnswerResult(NoticeQuestionStatus.Invalid, Code: "required");
         await db.Set<ManualNotificationRecipient>().Where(r => r.Id == messageId && r.UserId == s.UserId && r.ConfirmedAt == null).ExecuteUpdateAsync(u => u.SetProperty(r => r.ConfirmedAt, (long?)now), ct);
-        await db.Messages.Where(m => m.Id == messageId && m.UserId == s.UserId && m.ReadAt == null).ExecuteUpdateAsync(u => u.SetProperty(m => m.ReadAt, (long?)now), ct);
         var confirmedAt = await db.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == messageId).Select(r => r.ConfirmedAt).SingleAsync(ct);
         var unread = await db.Messages.AsNoTracking().CountAsync(m => m.UserId == s.UserId && m.ReadAt == null, ct);
         return new NoticeAnswerResult(NoticeQuestionStatus.Ok, Unread: unread, ConfirmedAt: Iso(confirmedAt!.Value));
