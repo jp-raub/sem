@@ -16,12 +16,12 @@ public static class AccountErasure
         ("PasskeyDeletionProofs", "UserId"), ("PasskeyAdditions", "UserId"), ("RevokedAuthSessions", "UserId"),
         ("UserProfiles", "UserId"), ("ProfileAnswers", "UserId"), ("ProfileQrCredentials", "UserId"), ("ProfileImages", "UserId"),
         ("PushDevices", "UserId"), ("UserNotificationPreferences", "UserId"), ("UserEventNotificationDefaults", "UserId"), ("EventNotificationSettings", "UserId"),
-        ("UserThemePreferences", "UserId"), ("PartStartPreferences", "UserId"), ("UserLastLogins", "UserId"),
+        ("UserThemePreferences", "UserId"), ("PartStartPreferences", "UserId"), ("UserLastLogins", "UserId"), ("UserServiceNoticeOptOuts", "UserId"), ("AccountDevices", "UserId"),
         ("EventQuestionAnswers", "UserId"), ("EventComments", "UserId"), ("EventParticipantQrs", "UserId"), ("EventAdmins", "UserId"),
         ("Messages", "UserId"), ("Deliveries", "UserId"), ("EmailTickets", "UserId"), ("InvitationRequests", "UserId"),
         ("BusinessNotifications", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
         ("AdminNotificationDeliveries", "UserId"), ("SelfReleaseRequests", "UserId"), ("AdminNotificationPreferences", "UserId"),
-        ("EventSpectatorWaits", "UserId"), ("EventSpectatorWaits", "RegisteredBy"),
+        ("EventSpectatorWaits", "UserId"), ("EventSpectatorWaits", "RegisteredBy"), ("EventCheckinConfirmations", "UserId"),
     ];
 
     /// <summary>認証の保存（パスキー・外部ログイン・ロール・クレーム・トークン）。行の削除で本人のログイン手段をすべて失わせる。</summary>
@@ -35,6 +35,8 @@ public static class AccountErasure
     {
         foreach (var (table, column) in Erased)
             yield return new("DELETE FROM \"" + table + "\" WHERE \"" + column + "\" = @id", [("@id", userId)]);
+        // 承認・否認の履歴（ApprovalRecords）は残すが、申請者本人の自由記述（申請理由・判断理由）は消す。
+        yield return new("UPDATE \"ApprovalRecords\" SET \"ApplicantReason\"=NULL,\"DecisionReason\"=NULL WHERE \"ApplicantId\" = @id", [("@id", userId)]);
         foreach (var table in AuthenticationTables)
             yield return new("DELETE FROM \"" + table + "\" WHERE \"UserId\" = @id", [("@id", userId)]);
         var placeholder = "deleted:" + userId;

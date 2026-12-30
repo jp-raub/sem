@@ -1316,50 +1316,138 @@ window.SemAdminUsers=(()=>{
  return Object.freeze({valid,read,readSiteSettings,readPushService,readPresets,readQuestions,mount,mountAccounts,mountDelivery,accountsEditing,submit,closeEditor,reset,discard,editing:()=>siteHeld(),holding:()=>siteHeld()||themeHolding(),active:()=>!!flow});
 })();
 
-// 全体管理者の「全体の監査履歴」（#/admin/audit。T63）。GET /api/ui/admin/audit（読取専用・新しい順に最大200件・イベントをまたぐ）へ接続する。
-// 表示は textContent だけで組み立てる（サーバーが整形した短い文字列のみ）。自動再取得はせず、手動の「最新を取得」だけ。
-window.SemGlobalAuditView=(()=>{
- const ROUTE='#/admin/history',NO_DETAIL='変更内容は記録していません';
- let gen=0,ctl=null;
- const route=hash=>hash===ROUTE;
+// サービス管理の「履歴」：操作履歴（#/admin/history?f=operations）と監査履歴（?f=audit）。どちらも読取専用で、全体管理者だけ。
+// 操作履歴：GET /api/ui/admin/audit（新しい順・1ページ200件・続きは next）。列は 時刻・操作者・操作項目1（システム／イベント）・操作項目2（設定項目／イベント名）・操作内容・詳細ボタン。
+//   詳細：GET /api/ui/admin/audit/{id}（操作前・操作後の状態データ）。状態データが無い行は「記録されていません」と示し、無いものを成功のように見せない。
+// 監査履歴：GET /api/ui/admin/approval-history（承認・否認の判断の新しい順）。列は 時刻・申請者・申請事項・確認者・承認／否認・詳細ボタン。詳細：申請理由・承認／否認の理由。
+// 表示は textContent だけで組み立てる（サーバーが整形した短い文字列のみ）。
+window.SemHistoryUi=(()=>{
  function el(tag,attrs,text){const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{}))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
- function valid(v){return !!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=200&&typeof v.truncated==='boolean'&&v.rows.every(r=>r&&['at','actorDisplayName','eventTitle','entityKind','entityLabel','action'].every(k=>typeof r[k]==='string')&&(r.detail===null||typeof r.detail==='string'));}
- function reset(){gen++;ctl?.abort();ctl=null;}
- function render(app,options){
-  reset();const g=gen,c=ctl=new AbortController();
-  app.replaceChildren();
-  const section=el('section',{class:'panel',id:'global-audit'});
-  app.append(section);
-  if(!options.isAdmin){section.append(el('p',{role:'alert'},'全体管理者の権限が必要です。'),Object.assign(el('a',{href:'#/'},'イベント一覧へ戻る')));return;}
-  const paint=(status,v,error)=>{
-   section.replaceChildren(el('h2',{},'監査履歴'));
-   if(status==='loading'){section.append(el('p',{id:'global-audit-status',class:'tiny muted',role:'status'},'監査履歴を読み込んでいます。'));return;}
-   if(status==='error'){const p=el('p',{id:'global-audit-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:'global-audit-retry',class:'compact'},'再試行');b.onclick=load;p.append(b);section.append(p);return;}
-   const note=el('p',{class:'tiny muted'},'すべてのイベントの操作を新しい順に最大200件表示します。変更内容は一部の操作だけ記録します。 ');
-   const reload=el('button',{type:'button',id:'global-audit-reload',class:'compact'},'最新を取得');reload.onclick=load;note.append(reload);section.append(note);
-   if(v.truncated)section.append(el('p',{id:'global-audit-truncated',class:'tiny muted'},'古い記録は表示していません（最新200件のみ）。'));
-   if(!v.rows.length){section.append(el('p',{id:'global-audit-empty',class:'muted tiny'},'操作記録はまだありません。'));return;}
-   const wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':'全体の監査履歴。枠内でスクロール'}),table=el('table',{class:'audit-table'});
-   const hr=el('tr');for(const h of['時刻','操作者','イベント','対象','操作内容','詳細'])hr.append(el('th',{},h));
-   table.append(el('thead').appendChild(hr).parentNode);
-   const body=el('tbody');
-   for(const r of v.rows){const tr=el('tr');
-    tr.append(el('td',{},options.dateText(r.at)),el('td',{},r.actorDisplayName),el('td',{},r.eventTitle||'—'),el('td',{},r.entityKind+'：'+r.entityLabel),el('td',{},r.action));
-    const d=r.detail===null?NO_DETAIL:r.detail,td=el('td'),box=el('div',{class:'audit-detail',title:d},d);td.append(box);tr.append(td);body.append(tr);}
-   table.append(body);wrap.append(table);section.append(wrap);};
-  async function load(){
-   ctl?.abort();const cc=ctl=new AbortController();paint('loading');
+ const str=v=>typeof v==='string',strOrNull=v=>v===null||typeof v==='string';
+ // 詳細のモーダル。rows は [見出し, 値（文字列）] の組、または {title, pairs} の区画。閉じると元のボタンへ焦点を戻す。
+ function modal(title,sections,opener){
+  const d=el('dialog',{class:'history-dialog','aria-labelledby':'history-dialog-title'});
+  d.style.cssText='max-width:min(40rem,94vw);width:100%;padding:1rem;overflow:auto;max-height:90vh';
+  d.append(el('h2',{id:'history-dialog-title'},title));
+  for(const s of sections){
+   if(s.title)d.append(el('h3',{},s.title));
+   if(s.note){d.append(el('p',{class:'tiny muted'},s.note));}
+   if(s.pairs&&s.pairs.length){const dl=el('dl',{class:'history-pairs'});for(const[k,v]of s.pairs){dl.append(el('dt',{class:'tiny muted'},k),Object.assign(el('dd',{},v),{}));dl.lastChild.style.cssText='margin:0 0 .5rem 0;white-space:pre-wrap;overflow-wrap:anywhere';}d.append(dl);}
+  }
+  const close=el('button',{type:'button',class:'compact'},'閉じる');close.onclick=()=>d.close();
+  const bar=el('p');bar.append(close);d.append(bar);
+  d.addEventListener('close',()=>{d.remove();opener?.focus?.();});
+  document.body.append(d);d.showModal();return d;
+ }
+ // 一覧の表。heads は列見出し、rows は {cells:[文字列], open:()=>void}。最後の列は詳細ボタン。
+ function table(label,heads,rows){
+  const wrap=el('div',{class:'audit-scroll',tabindex:'0','aria-label':label}),t=el('table',{class:'audit-table'});
+  const hr=el('tr');for(const h of heads)hr.append(el('th',{},h));hr.append(el('th',{},'詳細'));
+  t.append(el('thead').appendChild(hr).parentNode);
+  const body=el('tbody');
+  for(const r of rows){const tr=el('tr');for(const c of r.cells)tr.append(el('td',{},c));const td=el('td'),b=el('button',{type:'button',class:'compact','aria-label':'詳細を表示',title:'詳細を表示'},'ⓘ');b.onclick=()=>r.open(b);td.append(b);tr.append(td);body.append(tr);}
+  t.append(body);wrap.append(t);return wrap;
+ }
+ // 共通の一覧部品：取得・続きの読み込み・失敗の再試行。cfg={api,title,note,empty,valid,rowsOf,heads,label}
+ function list(app,options,cfg){
+  let gen=0,ctl=null;const section=el('section',{class:'panel',id:cfg.id});app.replaceChildren(section);
+  let rows=[],next=null,extra={};
+  const paint=(status,error)=>{
+   section.replaceChildren(el('h2',{},cfg.title));
+   const note=el('p',{class:'tiny muted'},cfg.note+' ');const reload=el('button',{type:'button',id:cfg.id+'-reload',class:'compact'},'最新を取得');reload.onclick=()=>load(false);note.append(reload);section.append(note);
+   if(cfg.extraNote?.(extra))section.append(el('p',{id:cfg.id+'-since',class:'tiny muted'},cfg.extraNote(extra)));
+   if(status==='loading'&&!rows.length){section.append(el('p',{id:cfg.id+'-status',class:'tiny muted',role:'status'},'読み込んでいます。'));return;}
+   if(status==='error'){const p=el('p',{id:cfg.id+'-status',class:'tiny muted',role:'alert'},error+' ');const b=el('button',{type:'button',id:cfg.id+'-retry',class:'compact'},'再試行');b.onclick=()=>load(false);p.append(b);section.append(p);if(!rows.length)return;}
+   if(!rows.length){section.append(el('p',{id:cfg.id+'-empty',class:'muted tiny'},cfg.empty));return;}
+   section.append(table(cfg.label,cfg.heads,rows.map(cfg.rowOf)));
+   if(next){const more=el('button',{type:'button',id:cfg.id+'-more',class:'compact'},status==='loading'?'読み込んでいます…':'さらに古い記録を読み込む');more.disabled=status==='loading';more.onclick=()=>load(true);section.append(el('p').appendChild(more).parentNode);}
+   else section.append(el('p',{id:cfg.id+'-end',class:'tiny muted'},'ここまでです。'));
+  };
+  async function load(append){
+   ctl?.abort();const c=ctl=new AbortController(),g=++gen;if(!append){rows=rows;}paint('loading');
    try{
-    const r=await fetch('/api/ui/admin/audit',{cache:'no-store',credentials:'same-origin',signal:cc.signal});if(g!==gen||cc!==ctl)return;
+    const q=append&&next?'?before='+encodeURIComponent(next):'';
+    const r=await fetch(cfg.api+q,{cache:'no-store',credentials:'same-origin',signal:c.signal});if(g!==gen)return;
     if(r.status===401){options.unauthorized?.();return;}
-    if(!r.ok){paint('error',null,r.status===404?'全体の監査履歴を表示できません。全体管理者の権限がなくなった可能性があります。':'監査履歴を読み込めませんでした。');return;}
-    const text=await r.text();if(text.length>1048576)throw Error('audit');const v=JSON.parse(text);if(g!==gen||cc!==ctl)return;
-    if(!valid(v)){paint('error',null,'監査履歴の形式が正しくないため表示できません。再読み込みしてください。');return;}
-    paint('ready',v);
-   }catch{if(g!==gen||cc!==ctl)return;paint('error',null,'監査履歴を読み込めませんでした。');}}
-  void c;load();
+    if(!r.ok){paint('error',r.status===404?cfg.denied:cfg.failed);return;}
+    const text=await r.text();if(text.length>2097152)throw Error('size');const v=JSON.parse(text);if(g!==gen)return;
+    if(!cfg.valid(v)){paint('error','形式が正しくないため表示できません。再読み込みしてください。');return;}
+    rows=append?rows.concat(v.rows):v.rows;next=v.next;extra=v;paint('ready');
+   }catch{if(g===gen)paint('error',cfg.failed);}
+  }
+  load(false);
+  return()=>{gen++;ctl?.abort();};
+ }
+ return Object.freeze({el,str,strOrNull,modal,list});
+})();
+
+window.SemGlobalAuditView=(()=>{
+ const ROUTE='#/admin/history';let stop=null;
+ const {el,str,strOrNull,modal,list}=window.SemHistoryUi;
+ const route=hash=>hash===ROUTE;
+ const RK=['id','at','actorDisplayName','scope','item','action'];
+ function valid(v){return !!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=200&&typeof v.truncated==='boolean'&&strOrNull(v.next)&&v.rows.every(r=>r&&RK.every(k=>str(r[k]))&&strOrNull(r.detail)&&typeof r.stateRecorded==='boolean');}
+ function validDetail(v){const ok=a=>a===null||Array.isArray(a)&&a.length<=100&&a.every(x=>x&&str(x.key)&&str(x.value));return !!v&&typeof v==='object'&&v.row&&RK.every(k=>str(v.row[k]))&&typeof v.stateRecorded==='boolean'&&ok(v.before)&&ok(v.after);}
+ function reset(){stop?.();stop=null;}
+ function render(app,options){
+  reset();app.replaceChildren();
+  if(!options.isAdmin){app.append(el('p',{role:'alert'},'全体管理者の権限が必要です。'));return;}
+  const openDetail=async(r,opener)=>{
+   const m=modal('操作の詳細',[{pairs:[['時刻',options.dateText(r.at)],['操作者',r.actorDisplayName],['操作項目1',r.scope],['操作項目2',r.item],['操作内容',r.action]]},{note:'読み込んでいます。'}],opener);
+   try{
+    const res=await fetch('/api/ui/admin/audit/'+encodeURIComponent(r.id),{cache:'no-store',credentials:'same-origin'});
+    if(res.status===401){m.close();options.unauthorized?.();return;}
+    const v=res.ok?JSON.parse(await res.text()):null;
+    if(!v||!validDetail(v)){m.querySelector('p.tiny').textContent='詳細を読み込めませんでした。';return;}
+    const sections=[{pairs:[['時刻',options.dateText(v.row.at)],['操作者',v.row.actorDisplayName],['操作項目1',v.row.scope],['操作項目2',v.row.item],['操作内容',v.row.action]].concat(v.row.detail?[['概要',v.row.detail]]:[])}];
+    if(!v.stateRecorded)sections.push({title:'状態データ',note:'この操作の前後の状態は記録されていません（記録を始める前の操作、または状態を記録していない種類の操作です）。'});
+    else{
+     sections.push(v.before===null?{title:'操作前の状態',note:'新規作成のため、操作前の状態はありません。'}:{title:'操作前の状態',pairs:v.before.map(x=>[x.key,x.value])});
+     sections.push(v.after===null?{title:'操作後の状態',note:'削除のため、操作後の状態はありません。'}:{title:'操作後の状態',pairs:v.after.map(x=>[x.key,x.value])});
+    }
+    m.remove();modal('操作の詳細',sections,opener);
+   }catch{m.querySelector('p.tiny').textContent='詳細を読み込めませんでした。';}
+  };
+  stop=list(app,options,{id:'global-audit',title:'操作履歴',api:'/api/ui/admin/audit',label:'操作履歴。枠内でスクロール',
+   note:'サービスとイベントで行われた操作を新しい順に表示します。操作前後の状態は、記録を始めた操作の分だけ詳細に出ます。',
+   empty:'操作記録はまだありません。',denied:'操作履歴を表示できません。全体管理者の権限がなくなった可能性があります。',failed:'操作履歴を読み込めませんでした。',
+   valid,heads:['時刻','操作者','操作項目1','操作項目2','操作内容'],
+   rowOf:r=>({cells:[options.dateText(r.at),r.actorDisplayName,r.scope,r.item,r.action],open:b=>openDetail(r,b)})});
  }
  return Object.freeze({route,render,reset});
+})();
+
+// 監査履歴（承認・否認した申請の履歴）。GET /api/ui/admin/approval-history ・ /{id}。
+window.SemApprovalHistoryView=(()=>{
+ let stop=null;const {el,str,strOrNull,modal,list}=window.SemHistoryUi;
+ const RESULT={Approved:'承認',Rejected:'否認'};
+ const RK=['id','at','applicant','summary','reviewer','result'];
+ const valid=v=>!!v&&typeof v==='object'&&Array.isArray(v.rows)&&v.rows.length<=100&&strOrNull(v.next)&&strOrNull(v.recordedSince)&&v.rows.every(r=>r&&RK.every(k=>str(r[k])&&(k!=='result'||r[k] in RESULT)));
+ function validDetail(v){return !!v&&v.row&&RK.every(k=>str(v.row[k]))&&str(v.kind)&&str(v.requestedAt)&&strOrNull(v.eventTitle)&&strOrNull(v.applicantReason)&&typeof v.applicantReasonErased==='boolean'&&strOrNull(v.decisionReason);}
+ function render(app,options){
+  stop?.();app.replaceChildren();
+  const openDetail=async(r,opener)=>{
+   const m=modal('判断の詳細',[{note:'読み込んでいます。'}],opener);
+   try{
+    const res=await fetch('/api/ui/admin/approval-history/'+encodeURIComponent(r.id),{cache:'no-store',credentials:'same-origin'});
+    if(res.status===401){m.close();options.unauthorized?.();return;}
+    const v=res.ok?JSON.parse(await res.text()):null;
+    if(!v||!validDetail(v)){m.querySelector('p.tiny').textContent='詳細を読み込めませんでした。';return;}
+    const base=[['判断の時刻',options.dateText(v.row.at)],['申請日時',options.dateText(v.requestedAt)],['申請者',v.row.applicant],['確認者',v.row.reviewer],['承認／否認',RESULT[v.row.result]||v.row.result],['申請事項',v.row.summary],['申請の種類',v.kind]].concat(v.eventTitle?[['イベント',v.eventTitle]]:[]);
+    const s=[{title:'申請内容',pairs:base}];
+    s.push(v.applicantReasonErased?{title:'申請理由',note:'申請者のアカウントが削除されたため、理由は消去されています。'}:v.applicantReason?{title:'申請理由',pairs:[['',v.applicantReason]]}:{title:'申請理由',note:'申請理由は入力されていません。'});
+    s.push(v.applicantReasonErased?{title:'承認／否認の理由',note:'申請者のアカウントが削除されたため、理由は消去されています。'}:v.decisionReason?{title:'承認／否認の理由',pairs:[['',v.decisionReason]]}:{title:'承認／否認の理由',note:'理由は入力されていません。'});
+    m.remove();modal('判断の詳細',s,opener);
+   }catch{m.querySelector('p.tiny').textContent='詳細を読み込めませんでした。';}
+  };
+  stop=list(app,options,{id:'history-approval-list',title:'監査履歴',api:'/api/ui/admin/approval-history',label:'監査履歴（承認・否認した申請）。枠内でスクロール',
+   note:'全体管理者や担当管理者が承認・否認した申請を、判断の新しい順に表示します。',
+   extraNote:v=>v.recordedSince?'この履歴は '+options.dateText(v.recordedSince)+' 以降の判断から記録しています（それ以前の判断は残っていません）。':'',
+   empty:'承認・否認の記録はまだありません（記録は、この機能を入れたあとの判断から残ります）。',denied:'監査履歴を表示できません。全体管理者の権限がなくなった可能性があります。',failed:'監査履歴を読み込めませんでした。',
+   valid,heads:['時刻','申請者','申請事項','確認者','承認／否認'],
+   rowOf:r=>({cells:[options.dateText(r.at),r.applicant,r.summary,r.reviewer,RESULT[r.result]],open:b=>openDetail(r,b)})});
+ }
+ return Object.freeze({render,reset:()=>{stop?.();stop=null;}});
 })();
 
 // 全体管理者の「バックアップ管理」（#/admin/backups。サービス全体の復旧）。docs/ui/SERVICE-RESTORE-CONNECTION.ja.md・docs/runtime/SERVICE-RESTORE-DESIGN.ja.md。
@@ -1865,6 +1953,9 @@ window.SemApprovalsView=(()=>{
    const reason=el('p',{class:'approval-text',text:q.text});reason.style.whiteSpace='pre-wrap';reason.style.overflowWrap='anywhere';
    const msg=el('p',{role:'alert',class:'approval-message',hidden:''});
    const li=el('div',{class:'approval-detail','data-kind':q.kind,'data-id':q.id});
+   const why=el('textarea',{name:'DecisionReason',maxlength:'500',rows:'2','aria-label':'判断の理由（任意）'});
+   const whyLabel=()=>el('label',{},el('span',{class:'tiny muted',text:'判断の理由（任意・500文字まで。申請者には通知されません）'}),why);
+   const whyValue=()=>{const t=why.value.replace(/\r\n/g,'\n').trim();if(t.length>500||/[\p{Cc}\p{Cf}]/u.test(t.replace(/\n/g,''))){msg.textContent='理由は500文字以内で、改行以外の制御文字は使えません。';msg.hidden=false;why.focus();return false;}return t;};
    const title=el('p',{},el('span',{class:'badge',text:KINDS[q.kind]}),document.createTextNode(' '),el('strong',{text:q.requesterName}),document.createTextNode(' さん　'+elapsed(q.requestedAt)+'（'+dt(q.requestedAt)+'）'));
    li.append(title);
    if(q.kind==='recovery'){
@@ -1878,8 +1969,9 @@ window.SemApprovalsView=(()=>{
     const yes=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して取り消す'});
     const no=el('button',{type:'button','data-decision':'reject',text:'却下する'});
     const act=async approve=>{
+     const r=whyValue();if(r===false)return;
      yes.disabled=true;no.disabled=true;msg.hidden=true;
-     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+'/my-release-requests/'+encodeURIComponent(q.id)+'/decision',{approve},ctl?.signal);
+     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+'/my-release-requests/'+encodeURIComponent(q.id)+'/decision',r?{approve,reason:r}:{approve},ctl?.signal);
      if(g!==gen)return;
      if(c.status===401){options.unauthorized?.();return;}
      if(c.status===200&&c.json&&['Approved','Rejected'].includes(c.json.status)){notice='登録の取り消しの申請を'+(approve?'承認し、登録を取り消しました。':'却下しました。')+'申請者の受信箱へ結果を通知します。';options.changed?.();closeModal();load();return;}
@@ -1887,7 +1979,7 @@ window.SemApprovalsView=(()=>{
      msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;yes.disabled=false;no.disabled=false;
     };
     yes.onclick=()=>act(true);no.onclick=()=>act(false);
-    li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),yes,no,msg);
+    li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),whyLabel(),yes,no,msg);
     return li;
    }
    if(q.kind==='invitation'){
@@ -1921,9 +2013,10 @@ window.SemApprovalsView=(()=>{
    const reject=el('button',{type:'button','data-decision':'reject',text:'却下する'});
    ok.onchange=()=>{approve.disabled=!ok.checked||q.eligible===false;};
    const decide=async decision=>{
+    const r=whyValue();if(r===false)return;
     approve.disabled=true;reject.disabled=true;ok.disabled=true;msg.hidden=true;
     const path=(q.kind==='deletion'?'/api/ui/administration/account-deletions/':'/api/ui/administration/account-recoveries/')+encodeURIComponent(q.id)+'/decision';
-    const c=await post(path,{decision},ctl?.signal);
+    const c=await post(path,r?{decision,reason:r}:{decision},ctl?.signal);
     if(g!==gen)return;
     if(c.status===401){options.unauthorized?.();return;}
     if(c.status===200&&c.json&&c.json.id===q.id&&['Approved','Rejected'].includes(c.json.status)){
@@ -1934,7 +2027,7 @@ window.SemApprovalsView=(()=>{
     if(c.status===404||c.status===409||c.status===0){const b=el('button',{type:'button',class:'compact',text:'最新に更新'});b.onclick=()=>load();msg.after(b);}
    };
    approve.onclick=()=>decide('approve');reject.onclick=()=>decide('reject');
-   li.append(el('label',{class:'inline'},ok,el('span',{text:q.kind==='deletion'?' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません。復旧キーのメールを送れないときは承認できません）':' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),approve,reject,msg);
+   li.append(el('label',{class:'inline'},ok,el('span',{text:q.kind==='deletion'?' 承認すると、本人のメールアドレス・パスキー・プロフィールなどを削除し、復旧キーを本人のメールへ送ります（取り消せません。復旧キーのメールを送れないときは承認できません）':' 承認すると、削除済みアカウントの履歴を、このアカウントへ引き継ぎます（取り消せません。メール・パスキー・プロフィールは戻りません）'})),whyLabel(),approve,reject,msg);
    return li;
   }
   async function load(){

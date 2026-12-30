@@ -32,6 +32,7 @@ static partial class BackupRunnerChecks
             db.Add(new EventQuestion { Id = "qu-" + e, EventId = "ev-" + e, Text = "合成の設問" });
             db.Add(new EventQuestionAnswer { QuestionId = "qu-" + e, UserId = "synthetic", Value = "回答-" + e, UpdatedAt = "2026-12-16T00:00:00Z" });
             db.Add(new EventSpectator { EventId = "ev-" + e, UserId = "synthetic", RegisteredAt = "2026-12-16T00:00:00Z", RegisteredBy = "synthetic" });
+            db.Add(new EventCheckinItem { Id = "ck-" + e, EventId = "ev-" + e, Text = "合成の確認事項", SortOrder = 0 });
             db.Add(new EventSpectatorWait { EventId = "ev-" + e, UserId = "synthetic", Sequence = 1, RegisteredAt = "2026-12-16T00:00:00Z", RegisteredBy = "synthetic" });
             db.Add(new EventParticipantState { EventId = "ev-" + e, UserId = "synthetic", RowVersion = 1 });
             db.Add(new EventComment { Id = "co-" + e, EventId = "ev-" + e, UserId = "synthetic", Body = "合成コメント" + e, CreatedAt = "2026-12-16T00:00:00Z" });

@@ -128,7 +128,8 @@ var kept=new (string Table,string Column)[]
  Check((await svc.RequestAsync(S("other"),"別の理由です",default)).Status==AccountDeletionStatus.Ok,"別の利用者も申請できる");
  var id2=(await svc.ListAsync(S("admin2"),default)).Value![0].Id;
  Check(await svc.DecideAsync(S("other"),id2,false,default)==AccountDeletionStatus.Forbidden,"本人は自分の申請を判断できない（一般利用者）");
- Check(await svc.DecideAsync(S("admin2"),id2,false,default)==AccountDeletionStatus.Ok,"却下できる");
+ Check(await svc.DecideAsync(S("admin2"),id2,false,default,"手続きの確認が取れないため")==AccountDeletionStatus.Ok,"却下できる");
+ Check(await db.ApprovalRecords.AnyAsync(r=>r.RequestId==id2&&r.Result=="Rejected"&&r.DecisionReason=="手続きの確認が取れないため"&&r.ApplicantReason=="別の理由です"),"却下の理由と申請理由を承認履歴へ残す");
  Check(await db.Users.AnyAsync(x=>x.Id=="other"&&x.Enabled&&x.Email!=null)&&!await db.DeletedAccounts.AnyAsync(d=>d.UserId=="other"),"却下ではアカウントを消さない");
  Check(await db.Messages.AnyAsync(m=>m.UserId=="other"&&m.Title.Contains("承認されませんでした")),"却下は本人の受信箱へ通知");
  Check(await db.AccountDeletionRequests.AnyAsync(r=>r.Id==id2&&r.Status=="Rejected"&&r.Reason==""),"却下後は理由を消去");

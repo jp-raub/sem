@@ -185,6 +185,7 @@ static class PhaseChecks
             var audit = await d.Audits.AsNoTracking().SingleAsync(x => x.Action == "PhaseEdited" && x.EntityId == aId);
             Check(audit.ActorId == manager.Id && audit.At == h.Clock.Now.ToUnixTimeSeconds() && audit.Id.StartsWith("evp:") && !string.Join("|", audit.Id, audit.Action, audit.EntityId, audit.ActorId, audit.At).Contains("第1次"), "監査の Id・Action・EntityId・操作者・時刻に名前を書かない");
             Check(audit.Detail == "カスタム追加：第1次募集", "Detail は日本語の要約だけ（日時・上限・IDを含まない）：" + audit.Detail);
+            Check(audit.BeforeState is null && AuditState.Parse(audit.AfterState)?.Any(k => k.Key == "名称" && k.Value == "第1次募集") == true, "フェーズ追加の状態データは操作後だけ（名称を含む）");
             Check((await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)) is { ManualPhaseOverride: false, PhaseKind: "Hidden", HasEverRegistrationPhase: false, RowVersion: 1 }, "自動のまま・非表示・参加登録の履歴なし・RowVersionは1");
         });
         await Invariant(h, E1, "作成後");

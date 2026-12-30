@@ -15,7 +15,7 @@ public class Message { public string Id { get; set; } = Guid.NewGuid().ToString(
 
 public class Delivery { public string Id { get; set; } = Guid.NewGuid().ToString(); public string UserId { get; set; } = ""; public string Kind { get; set; } = "Email"; public string Subject { get; set; } = ""; public string ProtectedBody { get; set; } = ""; public long Due { get; set; } public int Attempts { get; set; } public long? SentAt { get; set; } public string? Error { get; set; } }
 
-public class PushDevice { public string? SecurityStamp {get;set;} public string? SessionHash {get;set;}  public string Id { get; set; } = Guid.NewGuid().ToString(); public string UserId { get; set; } = ""; public string Endpoint { get; set; } = ""; public string P256dh { get; set; } = ""; public string Auth { get; set; } = ""; }
+public class PushDevice { public string? AccountDeviceId {get;set;} /* アクセスのあった端末（AccountDevices.Id）。端末の一覧にプッシュの状況を出すための紐付け。無ければ未紐付け */ public string? SecurityStamp {get;set;} public string? SessionHash {get;set;}  public string Id { get; set; } = Guid.NewGuid().ToString(); public string UserId { get; set; } = ""; public string Endpoint { get; set; } = ""; public string P256dh { get; set; } = ""; public string Auth { get; set; } = ""; }
 
 public class TestEvent { public string Id { get; set; } = Guid.NewGuid().ToString(); public string Title { get; set; } = ""; public string ManagerId { get; set; } = ""; public long Starts { get; set; } public long? Opens { get; set; } public int Capacity { get; set; } = 20; public string Phase { get; set; } = "Hidden"; }
 
@@ -23,7 +23,34 @@ public class Participation { public string Id { get; set; } = Guid.NewGuid().ToS
 
 public class Audit { public string Id { get; set; } = Guid.NewGuid().ToString(); public string ActorId { get; set; } = ""; public string Action { get; set; } = ""; public string EntityId { get; set; } = ""; public long At { get; set; }
     // Short server-built summary only (no secrets, email, private answers or free-comment bodies). Null for existing rows. 1-1000 chars (CHECK). Writers are added service by service later.
-    public string? Detail { get; set; } }
+    public string? Detail { get; set; }
+    // 操作前・操作後の状態データ（サーバーが組み立てた短いJSON。秘密値・メール・私的回答・自由コメント本文を含めない）。BeforeState＝新規作成のときはNULL、AfterState＝削除のときはNULL。
+    // 導入前の行と、まだ接続していない操作の行はどちらもNULL（画面は「記録なし」と示す）。各1〜4000文字（CHECK）。
+    public string? BeforeState { get; set; }
+    public string? AfterState { get; set; } }
+
+/// <summary>
+/// 承認・否認の判断の履歴（サービス管理の「監査履歴」）。判断した時点で、申請の1件につき1行を、判断と同じトランザクションで書く。
+/// <c>Kind</c>：AccountDeletion／AccountRecovery／InvitationRequest／SelfRelease。<c>RequestId</c> は元の申請のId（<c>Kind</c> と合わせて一意）。<c>EventId</c> はイベントに属する申請だけ。
+/// <c>Summary</c> はサーバーが組み立てた申請事項の短い要約（200字まで。個人情報・メールを含めない）。<c>ApplicantReason</c> は申請理由、<c>DecisionReason</c> は承認・否認の理由（各500字まで。無ければNULL）。
+/// 申請者が削除されたときは、理由の2つをNULLへ消去する（<c>AccountErasure</c>）。<c>ApplicantId</c>・<c>ReviewerId</c> は利用者ID（表示名は読取時に現在の値を引く。削除済みは出さない）。
+/// <c>Result</c>：Approved／Rejected。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class ApprovalRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string Kind { get; set; } = "";
+    public string RequestId { get; set; } = "";
+    public string? EventId { get; set; }
+    public string ApplicantId { get; set; } = "";
+    public string ReviewerId { get; set; } = "";
+    public string Result { get; set; } = "";
+    public long RequestedAt { get; set; }
+    public long DecidedAt { get; set; }
+    public string Summary { get; set; } = "";
+    public string? ApplicantReason { get; set; }
+    public string? DecisionReason { get; set; }
+}
 
 public class PasskeyAddition
 {

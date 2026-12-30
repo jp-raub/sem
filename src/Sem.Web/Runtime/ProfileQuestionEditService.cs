@@ -311,8 +311,15 @@ public sealed class ProfileQuestionEditService(ApplicationDbContext db, TimeProv
         summary.AddRange(renames.Select(x => "改名：" + AuditDetailText.Name(x.Old) + " → " + AuditDetailText.Name(x.New)));
         var detail = summary.Count == 0 ? null : AuditDetailText.Summary(summary.ToArray());
         var at = now.ToUnixTimeSeconds();
+        // 操作履歴の状態データ：設問文・種類・使用中（回答は入れない）。追加は操作前なし、削除は操作後なし。
+        static string? QState(string text, string type, bool enabled) => AuditState.Build(("設問文", text), ("種類", type), ("使用", enabled ? "使用中" : "停止中"));
+        var beforeOf = edits.ToDictionary(x => x.Stored.Id, x => QState(x.Stored.Text, x.Stored.Type, x.Stored.Enabled), StringComparer.Ordinal);
+        var afterOf = edits.ToDictionary(x => x.Stored.Id, x => QState(x.Next.Text, x.Next.Type, x.Next.Enabled), StringComparer.Ordinal);
+        foreach (var c in created) afterOf[c.Id] = QState(c.Text, c.Type, c.Enabled);
+        foreach (var d in input.Deleted) beforeOf[d] = QState(live[d].Text, live[d].Type, live[d].Enabled);
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null,
+                BeforeState = beforeOf.GetValueOrDefault(actions[i].EntityId), AfterState = afterOf.GetValueOrDefault(actions[i].EntityId), At = at });
         if (await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(ProfileQuestionStatus.Failed));
         db.ChangeTracker.Clear();
 

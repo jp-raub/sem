@@ -187,11 +187,11 @@ public sealed class AccountRecoveryService(ApplicationDbContext db, TimeProvider
         return new(AccountDeletionStatus.Ok, [.. list]);
     }
 
-    public async Task<AccountDeletionStatus> DecideAsync(AccountPasskeySession s, string requestId, bool approve, CancellationToken ct)
+    public async Task<AccountDeletionStatus> DecideAsync(AccountPasskeySession s, string requestId, bool approve, CancellationToken ct, string? decisionReason = null)
     {
         var auth = await AuthorizeAdminAsync(s, ct);
         if (auth != AccountDeletionStatus.Ok) return auth;
-        var request = await db.AccountRecoveryRequests.AsNoTracking().Where(r => r.Id == requestId && r.Status == "Pending").Select(r => new { r.Id, r.UserId, r.DeletedUserId }).SingleOrDefaultAsync(ct);
+        var request = await db.AccountRecoveryRequests.AsNoTracking().Where(r => r.Id == requestId && r.Status == "Pending").Select(r => new { r.Id, r.UserId, r.DeletedUserId, r.Explanation, r.CreatedAt }).SingleOrDefaultAsync(ct);
         if (request is null) return AccountDeletionStatus.NotFound;
         if (request.UserId == s.UserId) return AccountDeletionStatus.Forbidden;
         try
@@ -214,6 +214,7 @@ public sealed class AccountRecoveryService(ApplicationDbContext db, TimeProvider
                 if (!approve)
                 {
                     db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = RejectedAction, EntityId = request.UserId, At = now, Detail = "アカウント復旧の申請を却下" });
+                    ApprovalRecordWriter.Add(db, ApprovalRecordWriter.AccountRecovery, request.Id, null, request.UserId, admin.Id, false, request.CreatedAt, now, "削除済みアカウントの履歴の引き継ぎ", request.Explanation, decisionReason);
                     await db.SaveChangesAsync(ct);
                     await InboxNotifications.AddAsync(db, "account-recovery-rejected", request.Id, [request.UserId], "アカウント復旧の申請は承認されませんでした",
                         "履歴の引き継ぎは行われていません。詳しい事情は、管理者へお問い合わせください。", now, ct);
@@ -224,6 +225,7 @@ public sealed class AccountRecoveryService(ApplicationDbContext db, TimeProvider
                     .ExecuteUpdateAsync(u => u.SetProperty(d => d.RecoveredAt, now).SetProperty(d => d.RecoveredToUserId, request.UserId), ct);
                 if (marked != 1) return (AccountDeletionStatus.Conflict, false);
                 db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = ApprovedAction, EntityId = request.UserId, At = now, Detail = "アカウント復旧を承認し、削除済みアカウントの履歴を引き継ぎ" });
+                ApprovalRecordWriter.Add(db, ApprovalRecordWriter.AccountRecovery, request.Id, null, request.UserId, admin.Id, true, request.CreatedAt, now, "削除済みアカウントの履歴の引き継ぎ", request.Explanation, decisionReason);
                 await db.SaveChangesAsync(ct);
                 await InboxNotifications.AddAsync(db, "account-recovered", request.Id, [request.UserId], "アカウントの復旧が承認されました",
                     "削除前のアカウントの履歴（参加登録・受付などの記録）を、このアカウントへ引き継ぎました。メールアドレス・パスキー・プロフィール・各種設定は引き継がれません。", now, ct);
