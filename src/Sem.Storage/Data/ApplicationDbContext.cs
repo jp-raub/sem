@@ -266,6 +266,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<ManualNotificationOperation>().Property(x => x.PushMode).HasDefaultValue("On");
         b.Entity<ManualNotificationOperation>().Property(x => x.ForceReason).HasMaxLength(200);
+        b.Entity<ManualNotificationOperation>().Property(x => x.ConfirmMode).HasDefaultValue("None");
         b.Entity<ManualNotificationRecipient>().HasOne<ManualNotificationOperation>().WithMany().HasForeignKey(x => new { x.EventId, x.OperationId }).HasPrincipalKey(x => new { x.EventId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ManualNotificationRecipient>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ManualNotificationRecipient>().HasOne<Message>().WithMany().HasForeignKey(x => x.Id).OnDelete(DeleteBehavior.Restrict);

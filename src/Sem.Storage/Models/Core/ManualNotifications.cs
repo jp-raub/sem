@@ -23,6 +23,8 @@ public sealed class ManualNotificationOperation
     public string PushMode { get; set; } = "On";
     // Required evidence text when PushMode is Forced (1-200 chars after trim); null otherwise. Audits keep kind+id only, so the text lives only here.
     public string? ForceReason { get; set; }
+    // 要確認通知の確認方法：None（なし）／View（受信箱で表示して既読になったとき）／Button（「確認した」ボタン）。送信時に固定する。既存の行は None。
+    public string ConfirmMode { get; set; } = "None";
 }
 
 public sealed class ManualNotificationRecipient
@@ -33,6 +35,8 @@ public sealed class ManualNotificationRecipient
     public string EventId { get; set; } = "";
     public string UserId { get; set; } = "";
     public string PushState { get; set; } = "Pending";
+    // 要確認通知で、受け手の確認が済んだ時刻（Unix秒）。確認方法が None の通知、または未確認の間は null。
+    public long? ConfirmedAt { get; set; }
 }
 
 // 任意通知のメール送付の受付記録（T58 PR-1・docs/runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md 3.1）。操作ごと1行。保持日数では消さない。

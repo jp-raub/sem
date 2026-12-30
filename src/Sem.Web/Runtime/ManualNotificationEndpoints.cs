@@ -132,7 +132,7 @@ public static class ManualNotificationEndpoints
         if (await Reject(c, r)) return;
         await c.Response.WriteAsJsonAsync(new
         {
-            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted, mail = x.Mail }),
+            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted, mail = x.Mail, confirm = x.Confirm, confirmedCount = x.ConfirmedCount }),
             truncated = r.Truncated
         }, c.RequestAborted);
     }

@@ -419,6 +419,29 @@
    say('既読として保存しました。');
   }catch{if(token===generation&&!signal.aborted)say('既読を保存できませんでした。未読のまま残っています。時間をおいて開き直してください。');}
  }
+ // 要確認通知の「確認した」ボタン。確認済みの表示は、サーバーが保存を確認して返したときだけ出す。
+ function bindMessageConfirm(id,token,version){
+  const button=$('#message-confirm');if(!button)return;
+  const live=()=>token===generation&&version===messageGeneration&&dialog.open&&dialog.dataset.messageId===id;
+  const say=t=>{if(live()){const p=$('#message-confirm-status');if(p)p.textContent=t;}};
+  button.onclick=async()=>{
+   button.disabled=true;
+   try{
+    const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});
+    if(c.status===401)return messageExpired();
+    if(!c.ok)throw Error('csrf');
+    const csrf=(await c.json())?.token;if(typeof csrf!=='string')throw Error('csrf');
+    const r=await fetch('/api/ui/messages/'+encodeURIComponent(id)+'/confirm',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:'{}'});
+    if(r.status===401)return messageExpired();
+    if(!r.ok)throw Error('confirm');
+    const v=JSON.parse(await r.text());
+    if(Object.keys(v).sort().join(',')!=='read,unread'||v.read!==true||!Number.isInteger(v.unread)||v.unread<0)throw Error('confirm');
+    if(!live())return;
+    button.hidden=true;say('確認済みとして保存しました。');
+    const badge=$('#unread-count');if(badge){badge.textContent=v.unread;badge.setAttribute('aria-label','未読'+v.unread+'件');}
+   }catch{button.disabled=false;say('確認を保存できませんでした。未確認のままです。時間をおいて、もう一度押してください。');}
+  };
+ }
  // 本人が受信箱の通知を削除する（本人が削除しない限り通知は無期限に残る）。押すと確認に変わり、もう一度押したときだけ削除する。削除後の一覧・未読数は、サーバーが保存を確認して返した値だけで更新する。
  function bindMessageDelete(id,token,version){
   const button=$('#message-delete');if(!button)return;
@@ -448,7 +471,7 @@
   };
  }
  function messageExpired(){cancel();person=null;window.SemAppearanceView.reset();dialog.close();$('#dialog-title').textContent='';$('#dialog-body').replaceChildren();brand();login();}
- async function openMessage(id){if(!person||dialog.open)return;const token=generation,version=++messageGeneration,controller=new AbortController();messageController=controller;notice('メッセージ','読み込んでいます。');dialog.dataset.messageId=id;try{const r=await fetch('/api/ui/messages/'+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin',signal:controller.signal});if(token!==generation||version!==messageGeneration||!dialog.open)return;if(r.status===401){cancel();person=null;window.SemAppearanceView.reset();dialog.close();brand();login();return;}const v=await messageJson(r);if(token!==generation||version!==messageGeneration||!dialog.open||dialog.dataset.messageId!==id)return;if(!window.SemMessageView.validBody(v)||v.actorId!==person.id||v.id!==id)throw Error('message');$('#dialog-body').innerHTML='<h3>'+esc(v.title)+'</h3><p>'+esc(v.body).replace(/\n/g,'<br>')+'</p><p class="tiny muted">過去の記録にない遷移先は推測していません。</p><p class="tiny muted" id="message-read-status" role="status"></p><div class="actions"><button type="button" id="message-delete">この通知を削除</button></div><p class="tiny muted" id="message-delete-status" role="status"></p>';bindMessageDelete(id,token,version);if(!v.isRead)await markMessageRead(id,token,version,controller.signal);}catch{if(token!==generation||version!==messageGeneration||!dialog.open)return;$('#dialog-body').textContent='メッセージを表示できません。対象・閲覧権限・通信状態を確認して開き直してください。';}finally{if(version===messageGeneration)messageController=null;}}
+ async function openMessage(id){if(!person||dialog.open)return;const token=generation,version=++messageGeneration,controller=new AbortController();messageController=controller;notice('メッセージ','読み込んでいます。');dialog.dataset.messageId=id;try{const r=await fetch('/api/ui/messages/'+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin',signal:controller.signal});if(token!==generation||version!==messageGeneration||!dialog.open)return;if(r.status===401){cancel();person=null;window.SemAppearanceView.reset();dialog.close();brand();login();return;}const v=await messageJson(r);if(token!==generation||version!==messageGeneration||!dialog.open||dialog.dataset.messageId!==id)return;if(!window.SemMessageView.validBody(v)||v.actorId!==person.id||v.id!==id)throw Error('message');$('#dialog-body').innerHTML='<h3>'+esc(v.title)+'</h3><p>'+esc(v.body).replace(/\n/g,'<br>')+'</p><p class="tiny muted">過去の記録にない遷移先は推測していません。</p><p class="tiny muted" id="message-read-status" role="status"></p>'+(v.confirm==='button'?(v.confirmedAt?'<p class="tiny" id="message-confirm-done">確認済みです（'+esc(dateText(v.confirmedAt))+'）。</p>':'<p class="tiny">この通知は、内容を確認したことの記録を求めています。</p><div class="actions"><button type="button" id="message-confirm">通知を確認した</button></div><p class="tiny muted" id="message-confirm-status" role="status"></p>'):v.confirm==='view'?'<p class="tiny muted">この通知は、受信箱で表示されたことで確認済みになります。</p>':'')+'<div class="actions"><button type="button" id="message-delete">この通知を削除</button></div><p class="tiny muted" id="message-delete-status" role="status"></p>';bindMessageDelete(id,token,version);bindMessageConfirm(id,token,version);if(!v.isRead)await markMessageRead(id,token,version,controller.signal);}catch{if(token!==generation||version!==messageGeneration||!dialog.open)return;$('#dialog-body').textContent='メッセージを表示できません。対象・閲覧権限・通信状態を確認して開き直してください。';}finally{if(version===messageGeneration)messageController=null;}}
  /* 枠の中へ描いた画面部品の見出し（h1）を、ページの見出しと重ならないよう h2 にする。 */
  function demote(host){if(host===app)return;for(const h of host.querySelectorAll('h1')){const n=document.createElement('h2');for(const a of h.attributes)n.setAttribute(a.name,a.value);n.append(...h.childNodes);h.replaceWith(n);}}
  async function loadNotifications(signal,token,soft,host=app){const focused=soft&&document.activeElement?.id==='notification-event';if(!soft||host.querySelector('.notification-definitions')?.dataset.actor!==person?.id)host.innerHTML='<section class="panel"><h2>通知管理</h2><p role="status">本人の通知設定を読み込んでいます。</p></section>';const selected=notificationEvent;try{const path=selected===null?'/api/ui/notifications':'/api/ui/events/'+encodeURIComponent(selected)+'/notifications';const r=await fetch(path,{cache:'no-store',credentials:'same-origin',signal});if(token!==generation)return;if(r.status===401){const e=Error('unauthorized');e.unauthorized=true;profileFailure(e);return;}if(r.status===404){notificationEvent=null;throw Error('not-found');}if(!r.ok)throw Error('notifications');const text=await r.text();if(text.length>1048576)throw Error('notifications');const v=JSON.parse(text);if(!window.SemNotificationView.valid(v)||v.actorId!==person?.id||(v.selected?.id??null)!==selected)throw Error('notifications');if(token!==generation)return;brand(v.siteName);window.SemNotificationView.render(v,{app:host,frame:host!==app,esc,dateText,select:id=>{notificationEvent=id;refresh(host!==app);},reload:()=>refresh(true),unauthorized:()=>profileFailure({unauthorized:true})});demote(host);if(focused)$('#notification-event').focus();}catch(e){if(token!==generation||profileFailure(e))return;host.innerHTML='<section class="panel"><h2>通知設定を読み込めませんでした</h2><p role="alert">保存済みデータ・閲覧権限・通信状態を確認できません。設定がOFFや0件とは限りません。</p><button id="retry-notifications">再読み込み</button></section>';$('#retry-notifications').onclick=()=>refresh();}}
