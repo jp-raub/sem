@@ -28,6 +28,7 @@ static class NotificationKindChecks
         var g0 = await ca.Get(Route);
         Check(g0.Code == 200 && !g0.Json().GetProperty("pushUsable").GetBoolean() && g0.Json().GetProperty("kinds").GetArrayLength() == NotificationKindRules.All.Count, "行なしは全種類を返し、端末がなければ pushUsable=false");
         Check(Kind(g0, "opening").GetProperty("version").GetInt64() == 0 && !Kind(g0, "opening").GetProperty("push").GetBoolean() && Kind(g0, "opening").GetProperty("notice").GetString() is { Length: > 0 }, "端末がなければプッシュは届かない旨を出す");
+        Check(Kind(g0, "opening").GetProperty("savedPush").GetBoolean() && !Kind(g0, "opening").GetProperty("savedMail").GetBoolean(), "保存した値（savedPush・savedMail）は、プッシュが使えない間も別に返す（設定は保持される）");
         Check(Kind(g0, "opening").GetProperty("leadMinutes").GetInt32() == 120 && Kind(g0, "part-start").GetProperty("leadMinutes").GetInt32() == 5, "何分前の既定");
         Check(await h.Db(d => d.UserNotificationKindSettings.CountAsync()) == 0, "読取は行を作らない");
         Check((await ca.Get(Route + "?x=1")).Code == 400, "クエリ文字列は400");
