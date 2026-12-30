@@ -121,7 +121,7 @@ async function runAndWait(page,label){
   check(!/synthetic failure|Exception/.test(await page.content()),'合成：例外本文を出さない');
   check(await page.evaluate(()=>document.activeElement&&document.activeElement.id==='mg-confirm'),'合成：失敗後は再実行の入力欄へフォーカス');
   check(status(dir).state==='failed'&&status(dir).stage==='verify'&&status(dir).trigger==='web'&&status(dir).attempts===1,'合成：状態ファイル failed verify web attempts=1');
-  check((await page.locator('#mg-facts').innerText()).includes('1回（Webからの再実行は失敗後2回まで）'),'合成：失敗の回数と上限');
+  check((await page.locator('#mg-facts').innerText()).includes('1回（Webからの再実行は失敗後2回まで）'),'合成：試行の回数と上限');
   // 原因を取り除いて再実行→成功→同じプロセスで通常ホストへ。
   fs.rmSync(path.join(dir,'fail-verify'));
   await runAndWait(page,'合成・再実行');
