@@ -14,7 +14,7 @@ const hex = (n, seed) => crypto.createHash('sha256').update(String(seed)).digest
 
 async function body({ page, context, base, check, database, errors }) {
  // イベントページの非表示（修正事項に無い、サービス全体のバックアップの区画）を、この検査では外して、残してあるコードの動作を確かめる。既定で隠れていることは別に確かめる。
- await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.id = 'test-show-unlisted'; st.textContent = 'body #backup-retention, body #backup-auto, body #backup-list, body #backup-manual { display: revert !important; }'; document.head.append(st); }); });
+ await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.id = 'test-show-unlisted'; st.textContent = 'body #backup-manual { display: revert !important; }'; document.head.append(st); }); });
  const startedAt = Date.now(), lap = label => console.log('  （' + label + ' ' + Math.round((Date.now() - startedAt) / 1000) + '秒）');
  console.log('イベントのロールバック画面: 役割別の表示・一覧・手動取得・影響の確認・全員チェック・理由・再認証つき実行・通知状況・無効（404）・各エラー・冪等の再送（実製品ホスト・合成DB・仮想認証器。応答は注入）');
  page.setDefaultTimeout(20000);
@@ -129,7 +129,7 @@ async function body({ page, context, base, check, database, errors }) {
  check(meta.title === 'H3' && meta.items.length === 4 && meta.btn === 3 && meta.items.map(i => i.k).join() === 'auto,manual,prerb,manual', '一覧は4件（自動・手動・直前の退避・戻せない手動）。「影響を確認」は戻せる3件だけ');
  check(/自動/.test(meta.items[0].t) && /手動.*取得者：合成管理者.*理由：合成理由m1/.test(meta.items[1].t) && /直前の退避/.test(meta.items[2].t) && /この版では戻せません/.test(meta.items[3].t) && meta.items[3].r === 'false', '種類・取得日時・取得者・理由を出し、戻せないものは理由つきで「この版では戻せません」と出す');
  check(/受付（チェックイン）の記録が1件でもあると、ロールバックはできません/.test(await text('#snap-reception-note')) && /サーバーの設定で有効になっているときだけ/.test(await text('#snap-enable-note')), '受付の記録があるイベントは戻せないこと・実行が無効のことがあることを一覧の前に明示する');
- check(meta.ops.includes('backup') && (await page.locator('#backup-run').count()) === 1 && (await page.locator('#backup-schedule-form,#backup-list').count()) >= 1, '既存のバックアップ区画（今すぐバックアップ・時刻・保管一覧）は変わらず残る');
+ check(meta.ops.includes('backup') && (await page.locator('#backup-run').count()) === 1 && (await page.locator('#backup-schedule-form,#backup-list,#backup-auto').count()) === 0, '既存のバックアップ区画：今すぐバックアップは残り、時刻・保管一覧・自動バックアップは削除済み');
  check(!/@|localhost|https?:/.test(await secText()), '区画にメール・URL・パスを出さない');
 
  // ---- 4 手動取得（理由つき）----

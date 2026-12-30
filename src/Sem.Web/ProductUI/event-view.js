@@ -30,7 +30,7 @@ window.SemEventView=(()=>{
  // 管理者だけのタブ（参加者への通知・バックアップ・監査）には印を付けて、誰でも使うタブと見分けがつくようにする（T27）。mockのCSSは固定なので、製品側で1回だけ<style>を足す（CSPは style-src 'unsafe-inline' を許可済み）。
  // 修正事項（2026-12-29）のイベントページに書かれていない表示は、いったん非表示にするだけで、コードとデータは残す（りょうすけの確認後に削除）。
  // 戻すときはこの1か所の規則を消す。隠す対象：タイムテーブルの開始・終了・既定準備の要約、丸めの説明、凡例、参加者表の件数・並び順の説明。
- function unlistedStyle(){if(document.getElementById('product-unlisted-style'))return;const st=document.createElement('style');st.id='product-unlisted-style';st.textContent=':root[data-mode=dark] .tabs .active{color:var(--paper)}#backup-list-items{width:100%}#backup-list-items td,#backup-list-items th{white-space:normal;overflow-wrap:anywhere;padding-left:4px;padding-right:4px}[data-ops-pane=backup]>#backup-auto,[data-ops-pane=backup]>#backup-list,[data-ops-pane=backup]>#backup-manual,[data-ops-pane=backup]>#snapshot-section{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:16px;min-width:0}.event-layout:has(.entry-under){grid-template-columns:minmax(0,1fr)}.side.entry-under{position:static}.entry-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.entry-actions button{width:auto}@keyframes entry-toast-out{0%,90%{opacity:1}100%{opacity:0;visibility:hidden}}.cell.locked{display:inline-block;padding:2px 6px;border:1px dashed currentColor;border-radius:6px;font-size:.8em;opacity:.7;white-space:normal}#entry-lock-left{font-variant-numeric:tabular-nums;font-size:1.15em}.entry-toast{animation:entry-toast-out 6s forwards;position:fixed;right:24px;bottom:24px;max-width:420px;background:#183e35;color:#fff;padding:14px 20px;border-radius:10px;box-shadow:0 8px 30px #0002;z-index:60}#entry-dialog #entry-modal-parts{margin:0 0 12px;padding-left:20px}.roster-answers td{background:var(--soft)}.roster-answer-list{margin:6px 0}.roster-answer-list dt{font-weight:600}.roster-answer-list dd{margin:0 0 6px}#backup-retention,#backup-auto,#backup-list,#backup-manual,.timetable-summary,.timetable-note,.event-layout .legend,.roster-sortnote{display:none!important}';document.head.append(st);}
+ function unlistedStyle(){if(document.getElementById('product-unlisted-style'))return;const st=document.createElement('style');st.id='product-unlisted-style';st.textContent=':root[data-mode=dark] .tabs .active{color:var(--paper)}[data-ops-pane=backup]>#backup-manual,[data-ops-pane=backup]>#snapshot-section{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:16px;min-width:0}.event-layout:has(.entry-under){grid-template-columns:minmax(0,1fr)}.side.entry-under{position:static}.entry-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.entry-actions button{width:auto}@keyframes entry-toast-out{0%,90%{opacity:1}100%{opacity:0;visibility:hidden}}.cell.locked{display:inline-block;padding:2px 6px;border:1px dashed currentColor;border-radius:6px;font-size:.8em;opacity:.7;white-space:normal}#entry-lock-left{font-variant-numeric:tabular-nums;font-size:1.15em}.entry-toast{animation:entry-toast-out 6s forwards;position:fixed;right:24px;bottom:24px;max-width:420px;background:#183e35;color:#fff;padding:14px 20px;border-radius:10px;box-shadow:0 8px 30px #0002;z-index:60}#entry-dialog #entry-modal-parts{margin:0 0 12px;padding-left:20px}.roster-answers td{background:var(--soft)}.roster-answer-list{margin:6px 0}.roster-answer-list dt{font-weight:600}.roster-answer-list dd{margin:0 0 6px}#backup-manual,.timetable-summary,.timetable-note,.event-layout .legend,.roster-sortnote{display:none!important}';document.head.append(st);}
  function opsStyle(){unlistedStyle();if(document.getElementById('product-ops-style'))return;const st=document.createElement('style');st.id='product-ops-style';const adm='[data-ops-tab=messages],[data-ops-tab=progress-admin],[data-event-tab=manage],[data-group-tab=other]';st.textContent='.event-tabs[role=tablist]>[role=tab]:is('+adm+'):not([aria-selected=true]){background:var(--soft)}.event-tabs[role=tablist]>[role=tab][data-ops-tab=messages]:after{content:"管理";margin-left:8px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:11px;font-weight:600;color:var(--muted);vertical-align:2px}.roster-layout{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}.group-pane>.subtabs{margin-bottom:12px}';document.head.append(st);}
  function opsTrack(app){
   const ctx=opsCtx;if(!ctx)return;opsStyle();
@@ -2547,9 +2547,7 @@ window.SemEventView=(()=>{
  // nextAuto は全体管理者の応答にだけあり、あれば「次回の自動実行」へ使う（時刻設定の読取とは別に計算しない）。担当管理者の応答にはキーが無く「全体管理者が設定します」のまま。失敗・未構成・形式違いを成功や「なし」に見せない。
  // 秘密値・パス・メール・コピー名はDTOに無く、画面・ログにも出さない。入力は閉じたクロージャのメモリだけに置く。
  const BK_WORDS={ok:'成功',space:'失敗（保存先の空き容量が足りません）',copy:'失敗（コピーを作れませんでした）',verify:'失敗（作成後の検証に通りませんでした）',mark:'失敗（完了の記録を残せませんでした）',cancelled:'中断（アプリの停止などで途中で止まりました）',unavailable:'失敗（バックアップ先に書き込めません）',failed:'失敗'};
- const BK_RETENTION='自動バックアップは直近7回分を保管し、古いものは自動で整理されます。手動バックアップは作成から180日で自動的に期限切れになります。この画面から削除・復元はできません。';
  const BK_THROTTLE='操作が多すぎます。しばらく待ってからもう一度お試しください。',BK_FAIL='通信できませんでした。通信状態を確認して、もう一度お試しください。';
- const BK_CONFLICT='他の管理者が先に変更しました。最新の設定を読み込み直しました。内容を確認して、もう一度保存してください。';
  let bk=null,bkTick=0,bkSess=null;
  // 状態の取得結果（タブの可否・状態・冷却）は、同じ利用者の間はこのページの中（メモリだけ。Web Storage には置かない）で使い回し、イベント詳細を開き直すたびには読まない。
  // 取り直すのは、ページの再読み込み・別の利用者・失効（401）・実行中（running）だったとき・再読み込みボタン・手動実行／状態の再確認のときだけ。権限は実行・時刻APIがその都度サーバーで確認する。
@@ -2559,33 +2557,24 @@ window.SemEventView=(()=>{
  const bkRunsOk=b=>ckKeys(b,'cooldownRemainingSeconds,lastManual,state')&&['disabled','idle','running'].includes(b.state)&&bkInt(b.cooldownRemainingSeconds,0,86400)&&(b.lastManual===null||bkManualOk(b.lastManual));
  const bkDoneOk=b=>ckKeys(b,'at,bytes,name,result,seconds,state')&&b.state==='completed'&&b.result==='ok'&&bkManualOk({at:b.at,bytes:b.bytes,name:b.name,result:b.result,seconds:b.seconds});
  const bkFailedOk=b=>ckKeys(b,'at,code,error,result,state')&&b.state==='failed'&&bkWord(b.result)&&b.result!=='ok'&&bkInt(b.at,0,4102444800);
- const bkSchedOk=b=>ckKeys(b,'defaultTimeOfDayMinutesJst,isDefault,timeOfDayMinutesJst,updatedAt,version')&&bkInt(b.timeOfDayMinutesJst,0,1439)&&bkInt(b.defaultTimeOfDayMinutesJst,0,1439)&&bkInt(b.version,0,Number.MAX_SAFE_INTEGER)&&typeof b.isDefault==='boolean'&&(b.updatedAt===null||bkInt(b.updatedAt,0,4102444800));
- const bkHm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
  // 次回の自動実行（目安）：JSTの設定時刻が今日これから来るなら今日、過ぎていれば明日。当日分が作成済み・起動直後・失敗後の再試行などで実際は前後し得る。
- function bkNext(minutes){const j=new Date(Date.now()+9*3600000),now=j.getUTCHours()*60+j.getUTCMinutes(),d=new Date(Date.UTC(j.getUTCFullYear(),j.getUTCMonth(),j.getUTCDate()+(now<minutes?0:1)));return (d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日 '+bkHm(minutes)+'（JST）';}
  const bkAt=s=>ckDate(new Date(s*1000).toISOString())+'（JST）';
- const bkNextAt=s=>{const j=new Date(s*1000+9*3600000);return (j.getUTCMonth()+1)+'月'+j.getUTCDate()+'日 '+String(j.getUTCHours()).padStart(2,'0')+':'+String(j.getUTCMinutes()).padStart(2,'0')+'（JST）';};
  const bkBytes=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':b===0?'0 B':Math.max(1,Math.round(b/1024))+' KB';
  // 保管一覧（GET /api/ui/admin/backups）。キー・型・範囲を確かめ、外れたら形式違い（失敗）として扱う。nextAuto は全体管理者の応答にだけある。
- const BK_AUTO_WORDS={...BK_WORDS,'failed-attempts-limit':'失敗（再試行の上限に達しました）'};
- const BK_LIST_TTL=60000,BK_LIST_ERR='バックアップの一覧と自動の最終結果を読み込めませんでした。保管がない・実行されていないとは限りません。通信状態を確認して、もう一度お試しください。';
- const bkItemOk=i=>ckKeys(i,'at,bytes,kind,verified')&&(i.kind==='auto'||i.kind==='manual')&&bkInt(i.at,0,4102444800)&&typeof i.verified==='boolean'&&(i.bytes===null||bkInt(i.bytes,0,Number.MAX_SAFE_INTEGER));
- const bkLastAutoOk=a=>a===null||ckKeys(a,'at,bytes,result,seconds')&&typeof a.result==='string'&&Object.hasOwn(BK_AUTO_WORDS,a.result)&&bkInt(a.at,0,4102444800)&&(a.bytes===null||bkInt(a.bytes,0,Number.MAX_SAFE_INTEGER))&&(a.seconds===null||Number.isFinite(a.seconds)&&a.seconds>=0&&a.seconds<=86400);
- const bkNextOk=n=>ckKeys(n,'at,timeOfDayMinutesJst,todayDone')&&bkInt(n.at,0,4102444800)&&bkInt(n.timeOfDayMinutesJst,0,1439)&&typeof n.todayDone==='boolean';
- const bkListOk=b=>!!b&&typeof b==='object'&&!Array.isArray(b)&&(ckKeys(b,'consecutiveFailures,items,lastAuto,state,truncated')||ckKeys(b,'consecutiveFailures,items,lastAuto,nextAuto,state,truncated')&&bkNextOk(b.nextAuto))&&['disabled','unavailable','ready'].includes(b.state)&&Array.isArray(b.items)&&b.items.length<=100&&b.items.every(bkItemOk)&&typeof b.truncated==='boolean'&&bkLastAutoOk(b.lastAuto)&&bkInt(b.consecutiveFailures,0,1000000);
+ const BK_LIST_TTL=60000;
  async function bkFetch(path,body,signal,limit=65536){
   try{
    const init={cache:'no-store',credentials:'same-origin',signal};
    if(body!==undefined){const t=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(t.status===401)return{status:401};if(!t.ok)return{status:0};const j=await t.json();if(typeof j?.token!=='string')return{status:0};init.method='POST';init.headers={'Content-Type':'application/json','X-CSRF-TOKEN':j.token};init.body=JSON.stringify(body);}
    const res=await fetch(path,init);let parsed=null;try{const t=await res.text();parsed=t.length<=limit?JSON.parse(t):null;}catch{parsed=null;}return{status:res.status,body:parsed};
   }catch{return{status:0};}}
- function bkReset(drop){clearInterval(bkTick);bkTick=0;if(bk){bkSess=drop||!(bk.hidden||bk.runs&&bk.runs.state!=='running')?null:{user:bk.user,hidden:bk.hidden,runs:bk.runs,cooldownUntil:bk.cooldownUntil,list:bk.list,listAt:bk.listAt};bk.controller.abort();clearInterval(bk.poll);bk.tab?.remove();bk.pane?.remove();bk=null;}}
- function bkHold(){if(!bk)return false;if(bk.runBusy||bk.schedBusy||bk.sn?.runBusy||bk.sn?.takeBusy)return true;const a=document.activeElement;return !!a&&a.id==='backup-time'&&Date.now()-bk.touched<EN_IDLE;}
- function bkSnap(){const a=document.activeElement;if(!bk||!a||a.id!=='backup-time')return null;return{sel:'#backup-time',bk:true};}
+ function bkReset(drop){clearInterval(bkTick);bkTick=0;if(bk){bkSess=drop||!(bk.hidden||bk.runs&&bk.runs.state!=='running')?null:{user:bk.user,hidden:bk.hidden,runs:bk.runs,cooldownUntil:bk.cooldownUntil};bk.controller.abort();clearInterval(bk.poll);bk.tab?.remove();bk.pane?.remove();bk=null;}}
+ function bkHold(){if(!bk)return false;return !!(bk.runBusy||bk.sn?.runBusy||bk.sn?.takeBusy);}
+ function bkSnap(){return null;}
  function bkMount(v,options,editing,snap){
   const key=options.userId+'|'+v.id;
   if(!v.canManage){bkReset();return;}
-  if(!bk||bk.key!==key){bkReset();const hit=bkSess&&bkSess.user===options.userId?bkSess:null;bk={key,user:options.userId,eventId:v.id,options,tab:null,pane:null,active:false,hidden:hit?hit.hidden:false,runs:hit?hit.runs:null,probing:false,probeError:false,controller:new AbortController(),poll:0,polls:0,stale:false,sched:null,schedState:'idle',timeDraft:null,schedOp:null,schedBusy:false,schedNote:'',schedKind:'',runBusy:false,runOp:null,runNote:'',runKind:'',cooldownUntil:hit?hit.cooldownUntil:0,touched:0,loadedSched:false,list:hit?hit.list:null,listState:hit&&hit.list?'ready':'idle',listAt:hit?hit.listAt:0,listBusy:false};}
+  if(!bk||bk.key!==key){bkReset();const hit=bkSess&&bkSess.user===options.userId?bkSess:null;bk={key,user:options.userId,eventId:v.id,options,tab:null,pane:null,active:false,hidden:hit?hit.hidden:false,runs:hit?hit.runs:null,probing:false,probeError:false,controller:new AbortController(),poll:0,polls:0,stale:false,runBusy:false,runOp:null,runNote:'',runKind:'',cooldownUntil:hit?hit.cooldownUntil:0,touched:0};}
   const c=bk;c.options=options;if(c.hidden)return;
   if(c.runs===null&&!c.probing&&!c.probeError)bkProbe();
   if(c.runs!==null||c.probeError){bkBuild(options.app);if(snap&&snap.bk){const f=options.app.querySelector(snap.sel);if(f){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}}
@@ -2609,7 +2598,7 @@ window.SemEventView=(()=>{
   const r=await bkFetch('/api/ui/admin/backup-runs',undefined,c.controller.signal);if(bk!==c)return;
   if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403||r.status===404){bkGone(c);return;}
-  if(r.status===200&&bkRunsOk(r.body)&&r.body.state!=='disabled'){const was=c.runs?.state;bkApply(c,r.body);c.stale=false;if(was==='running'&&r.body.state==='idle'){const m=r.body.lastManual;c.runNote=m&&m.result==='ok'?'バックアップを作成しました（検証済み）。':'バックアップは完了しましたが、成功を確認できませんでした：'+(m?BK_WORDS[m.result]:'結果の記録がありません')+'。';c.runKind=m&&m.result==='ok'?'ok':'error';bkPaint();bkLoadList();return;}bkPaint();return;}
+  if(r.status===200&&bkRunsOk(r.body)&&r.body.state!=='disabled'){const was=c.runs?.state;bkApply(c,r.body);c.stale=false;if(was==='running'&&r.body.state==='idle'){const m=r.body.lastManual;c.runNote=m&&m.result==='ok'?'バックアップを作成しました（検証済み）。':'バックアップは完了しましたが、成功を確認できませんでした：'+(m?BK_WORDS[m.result]:'結果の記録がありません')+'。';c.runKind=m&&m.result==='ok'?'ok':'error';bkPaint();return;}bkPaint();return;}
   if(!quiet){c.runNote='状態を確認できませんでした。通信状態を確認して、もう一度お試しください。';c.runKind='error';bkPaint();}}
  function bkBuild(app){
   const c=bk,nav=app.querySelector('.event-tabs'),layout=app.querySelector('.event-layout');if(!c||!nav||!layout||c.tab?.isConnected&&c.pane?.isConnected)return;
@@ -2619,53 +2608,12 @@ window.SemEventView=(()=>{
   nav.append(tab);(opsLastPane(app)||layout).after(pane);c.tab=tab;c.pane=pane;
   for(const b of app.querySelectorAll('[data-event-tab]'))b.addEventListener('click',()=>{if(bk===c&&c.active)bkShow(false);});
   opsKeys(app);
-  tab.onclick=()=>{bkShow(true);if(c.options.isAdmin&&!c.loadedSched)bkLoadSchedule();if(!c.listBusy&&(c.listState==='idle'||c.listState==='ready'&&Date.now()-c.listAt>BK_LIST_TTL))bkLoadList();const sc=snBox(c)&&c.sn;if(!sc.listBusy&&!sc.runBusy&&(sc.listState==='idle'||sc.listState==='ready'&&Date.now()-sc.listAt>BK_LIST_TTL))snLoad(c);};
+  tab.onclick=()=>{bkShow(true);const sc=snBox(c)&&c.sn;if(!sc.listBusy&&!sc.runBusy&&(sc.listState==='idle'||sc.listState==='ready'&&Date.now()-sc.listAt>BK_LIST_TTL))snLoad(c);};
   bkPaint();if(c.active)bkShow(true);}
  function bkShow(on){
   const c=bk;if(!c||!c.tab)return;
   if(on)opsDeactivate(c.options.app,c.tab);
   c.active=on;c.tab.classList.toggle('active',on);c.tab.setAttribute('aria-selected',String(on));c.tab.tabIndex=on?0:-1;c.pane.hidden=!on;c.pane.setAttribute('aria-hidden',String(!on));}
- async function bkLoadSchedule(){
-  const c=bk;if(!c||c.schedState==='loading')return;c.loadedSched=true;c.schedState='loading';bkPaint();
-  const r=await bkFetch('/api/ui/admin/backup-schedule',undefined,c.controller.signal);if(bk!==c)return;
-  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
-  if(r.status===403){c.schedState='forbidden';}
-  else if(r.status===200&&bkSchedOk(r.body)){c.sched=r.body;c.schedState='ready';c.timeDraft=null;}
-  else{c.schedState='error';c.loadedSched=false;}
-  bkPaint();}
- async function bkLoadList(){
-  const c=bk;if(!c||c.listBusy)return;c.listBusy=true;c.listState='loading';bkPaint();
-  const r=await bkFetch('/api/ui/admin/backups',undefined,c.controller.signal);if(bk!==c)return;
-  c.listBusy=false;
-  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
-  if(r.status===200&&bkListOk(r.body)){c.list=r.body;c.listState='ready';c.listAt=Date.now();}
-  else{c.list=null;c.listAt=0;c.listState=r.status===403?'forbidden':r.status===429?'throttled':'error';}
-  bkPaint();}
- // 次回の自動実行（目安）。全体管理者の一覧応答の nextAuto が、読んだ時刻設定と同じ時刻のときだけ使う（保存直後・他の管理者の変更で食い違えば、設定から計算した目安へ戻す）。
- function bkNextNodes(c,minutes){
-  const el=rqEl,n=c.options.isAdmin&&c.list&&c.list.state==='ready'?c.list.nextAuto:null,use=n&&(minutes===null||n.timeOfDayMinutesJst===minutes);
-  if(!use&&minutes===null)return [];
-  return [el('p',{id:'backup-next'},'次回の自動実行：'+(use?bkNextAt(n.at)+(n.todayDone?'（当日分は作成済み）':''):bkNext(minutes))),el('p',{class:'tiny muted'},'目安です。起動直後・失敗後の再試行などでは前後することがあります。')];}
- // 自動の最終結果・連続失敗・保管一覧（読取は専用窓。失敗・未構成・形式違いを成功や「なし」に見せない）
- function bkListNodes(c){
-  const el=rqEl,L=c.list,auto=[],box=el('div',{id:'backup-list'});box.append(el('h3',{},'保管中のバックアップ'));
-  const retry=()=>{const b=el('button',{type:'button',id:'retry-backup-list'},'再読み込み');b.onclick=()=>{if(bk===c&&!c.listBusy)bkLoadList();};return b;};
-  if(!L){
-   if(c.listState==='forbidden'){const p=el('p',{role:'alert',id:'backup-list-forbidden'},'一覧を読む権限がありません。');auto.push(el('p',{class:'tiny muted',id:'backup-auto-last'},'自動バックアップの最終結果：確認できません。'));box.append(p);}
-   else if(c.listState==='error'||c.listState==='throttled'){auto.push(el('p',{class:'tiny muted',id:'backup-auto-last'},'自動バックアップの最終結果：確認できません。'));box.append(el('p',{role:'alert',id:'backup-list-error'},c.listState==='throttled'?BK_THROTTLE:BK_LIST_ERR),retry());}
-   else{auto.push(el('p',{class:'tiny muted',id:'backup-auto-last'},'自動バックアップの最終結果：'+(c.listState==='loading'?'読み込んでいます。':'「バックアップ」を開くと読み込みます。')));box.append(el('p',{role:'status',id:'backup-list-loading'},c.listState==='loading'?'一覧を読み込んでいます。':'「バックアップ」を開くと一覧を読み込みます。'));}
-   return {auto,box};}
-  if(L.state!=='ready'){
-   const msg=L.state==='disabled'?'バックアップ先が未構成のため、一覧と自動の最終結果はありません（実施されていない・失敗したことを意味しません）。':'バックアップ先を読めません。一覧と自動の最終結果を確認できません。保存先の状態を確認してください。';
-   auto.push(el('p',{class:'tiny muted',id:'backup-auto-last'},'自動バックアップの最終結果：確認できません。'));box.append(el('p',{role:L.state==='disabled'?'status':'alert',id:'backup-list-'+L.state},msg),retry());return {auto,box};}
-  const a=L.lastAuto,ok=a&&a.result==='ok';
-  auto.push(el('p',{id:'backup-auto-last',class:a&&!ok?'error':''},a?'自動バックアップの最終結果：'+BK_AUTO_WORDS[a.result]+'　'+bkAt(a.at)+(ok&&a.seconds!==null?'　所要 '+Math.round(a.seconds)+'秒':'')+(ok&&a.bytes!==null?'　'+bkBytes(a.bytes):''):'自動バックアップの最終結果：記録はありません（まだ実行されていないか、記録を読めません）。'));
-  if(L.consecutiveFailures>0)auto.push(el('p',{role:'alert',id:'backup-consecutive'},'自動バックアップが '+L.consecutiveFailures+' 回続けて失敗しています。保存先の状態を確認してください。'));
-  if(L.items.length===0)box.append(el('p',{id:'backup-list-empty'},'保管中のバックアップはありません。'));
-  else{const tbl=el('table',{id:'backup-list-items'}),thd=el('thead'),hr=el('tr'),tb=el('tbody');for(const t of ['種類','作成日時','状態','サイズ'])hr.append(el('th',{scope:'col'},t));thd.append(hr);tbl.append(thd,tb);for(const i of L.items){const tr=el('tr',{'data-kind':i.kind,'data-verified':String(i.verified)});/* 行の文字列は、従来の1行の文（全角空白区切り）と同じになるよう、各セルの末尾に区切りを置く */tr.append(el('td',{},(i.kind==='auto'?'自動':'手動')+'　'),el('td',{},bkAt(i.at)+'　'),el('td',{},(i.verified?'検証済み':'未検証（作成途中の残骸）')+'　'),el('td',{},i.bytes!==null?bkBytes(i.bytes):'サイズなし'));tb.append(tr);}const wrap=el('div',{class:'table-wrap'});wrap.append(tbl);box.append(wrap);}
-  if(L.truncated)box.append(el('p',{role:'status',id:'backup-list-truncated',class:'tiny'},'新しい順に上限まで表示しています。これより古いコピーは表示されていません。'));
-  const b=el('button',{type:'button',id:'reload-backup-list'},c.listBusy?'読み込んでいます':'一覧を再読み込み');if(c.listBusy)b.disabled=true;b.onclick=()=>{if(bk===c&&!c.listBusy)bkLoadList();};box.append(b);
-  return {auto,box};}
  // ---- このイベントのスナップショットとロールバック（T57 PR④。docs/runtime/EVENT-BACKUP-ROLLBACK-DESIGN.ja.md 12章・EVENT-ROLLBACK-EXECUTE-DESIGN.ja.md）。 ----
  // 「バックアップ」タブの末尾の区画。API：GET／POST /api/ui/events/{id}/snapshots、POST …/rollback-previews、…/rollback-reauth-options、…/rollbacks。
  // 実行系（再認証のoptionsと実行）は EventRollbackExecuteEnabled（既定 false）の間、サーバーが404を返す。404は「失敗」ではなく「無効（または権限なし）」として表示し、実行済みに見せない。
@@ -2874,39 +2822,22 @@ window.SemEventView=(()=>{
  // 画面（パネルの中身）を状態から描き直す。入力中のフォーカスは描き直しの前後で戻す。
  function bkPaint(){
   const c=bk;if(!c?.pane)return;const el=rqEl,pane=c.pane,a=document.activeElement,keep=a&&pane.contains(a)&&a.id?a.id:null;
-  const nodes=[el('h2',{},'バックアップ'),el('p',{class:'tiny muted',id:'backup-retention'},BK_RETENTION)];
+  const nodes=[el('h2',{},'バックアップ')];
   if(c.runs===null){
    const b=el('button',{type:'button',id:'retry-backup'},'再読み込み');b.onclick=()=>{if(bk!==c||c.probing)return;c.probeError=false;bkPaint();bkProbe();};
    nodes.push(el('p',{role:'alert',id:'backup-error'},'バックアップの状態を読み込めませんでした。未実施とは限りません。通信状態を確認して、もう一度お試しください。'),b);
    pane.replaceChildren(...nodes);return;}
-  const auto=el('div',{id:'backup-auto'}),ln=bkListNodes(c);auto.append(el('h3',{},'自動バックアップ'));
-  if(!c.options.isAdmin)auto.append(el('p',{class:'tiny muted',id:'backup-schedule-admin-only'},'自動実行の時刻は全体管理者が設定します。この画面では確認できません。'));
-  else if(c.schedState==='forbidden')auto.append(el('p',{role:'alert',id:'backup-schedule-forbidden'},'時刻設定を読む権限がありません（全体管理者の権限を確認できませんでした）。'));
-  else if(c.schedState==='error'){const b=el('button',{type:'button',id:'retry-backup-schedule'},'再読み込み');b.onclick=()=>{if(bk===c)bkLoadSchedule();};auto.append(el('p',{role:'alert',id:'backup-schedule-error'},'実行時刻を読み込めませんでした。既定の時刻とは限りません。通信状態を確認して、もう一度お試しください。'),b);}
-  else if(c.sched===null)auto.append(el('p',{role:'status',id:'backup-schedule-loading'},c.schedState==='loading'?'実行時刻を読み込んでいます。':'「バックアップ」を開くと実行時刻を読み込みます。'),...bkNextNodes(c,null));
-  else{
-   const s=c.sched,draft=c.timeDraft===null?bkHm(s.timeOfDayMinutesJst):c.timeDraft;
-   auto.append(...bkNextNodes(c,s.timeOfDayMinutesJst));
-   const form=el('div',{id:'backup-schedule-form',class:'form-grid'}),label=el('label'),cap=el('span',{class:'compact-caption'},'実行時刻（JST）'),input=el('input',{id:'backup-time',name:'BackupTime',type:'time',step:'60','data-sem-picker':'time',required:'required',autocomplete:'off'});input.value=draft;if(c.schedBusy)input.disabled=true;
-   for(const t of ['focus','keydown','input'])input.addEventListener(t,()=>{if(bk===c)c.touched=Date.now();});
-   input.addEventListener('input',()=>{if(bk!==c)return;c.timeDraft=input.value;if(c.schedNote){c.schedNote='';c.schedKind='';bkNote();}});
-   label.append(cap,input);
-   const save=el('button',{type:'button',id:'backup-schedule-save',class:'primary'},c.schedBusy?'保存しています':'時刻を保存');if(c.schedBusy)save.disabled=true;save.onclick=bkSave;
-   const actions=el('div',{class:'actions'});actions.append(save);form.append(label,actions);
-   auto.append(form,el('p',{class:'tiny muted',id:'backup-current'},'現在の設定：'+bkHm(s.timeOfDayMinutesJst)+(s.isDefault?'（初期値。まだ保存されていません）':'（最終更新 '+bkAt(s.updatedAt)+'）')+'。利用の少ない時間帯を選んでください。日次ダイジェスト（08:00 JST）と重ねないことをおすすめします。'),el('p',{id:'backup-schedule-status','aria-live':'polite'}));}
-  auto.append(...ln.auto);
   const man=el('div',{id:'backup-manual'});man.append(el('h3',{},'手動バックアップ'));
   const run=el('button',{type:'button',id:'backup-run'},c.runBusy?'実行しています':'今すぐバックアップを作成');run.onclick=bkRun;
   man.append(run,el('p',{id:'backup-cooldown',role:'status'}),el('p',{id:'backup-run-status','aria-live':'polite'}));
   if(c.runs.state==='running'||c.stale){const re=el('button',{type:'button',id:'refresh-backup'},'状態を再確認');re.onclick=()=>{if(bk!==c)return;c.stale=false;bkRefresh(c,false);if(c.runs?.state==='running')bkWatch(c);};man.append(re);}
   const m=c.runs.lastManual;
   man.append(el('p',{id:'backup-last'},m?'最後の手動バックアップ：'+BK_WORDS[m.result]+'　'+bkAt(m.at)+(m.result==='ok'&&m.seconds!==null?'　所要 '+Math.round(m.seconds)+'秒':'')+(m.result==='ok'&&m.bytes!==null?'　'+(m.bytes/1048576).toFixed(1)+' MB':''):'最後の手動バックアップ：記録はありません。'),el('p',{class:'tiny muted'},'手動バックアップは10分に1回までです（失敗した場合も数えます）。実行中に画面を離れても実行は続き、戻ると結果を確認できます。'));
-  pane.replaceChildren(...nodes,auto,ln.box,man,snBox(c));
+  pane.replaceChildren(...nodes,man,snBox(c));
   bkNote();bkTickSet();
   if(keep){const f=pane.querySelector('#'+keep);if(f&&!f.disabled){const t=c.touched;f.focus({preventScroll:true});c.touched=t;}}}
  function bkNote(){
   const c=bk;if(!c?.pane)return;
-  const s=c.pane.querySelector('#backup-schedule-status');if(s){s.textContent=c.schedNote;s.className=c.schedKind==='error'?'error':'tiny muted';s.setAttribute('role',c.schedKind==='error'?'alert':'status');}
   const r=c.pane.querySelector('#backup-run-status');if(r){r.textContent=c.runNote;r.className=c.runKind==='error'?'error':'tiny muted';r.setAttribute('role',c.runKind==='error'?'alert':'status');}}
  // クールダウンの残りを1秒ごとに表示する（0になれば自動で押せるようにする）。ペインが無くなれば止める。
  function bkTickSet(){
@@ -2915,24 +2846,6 @@ window.SemEventView=(()=>{
   if(t)t.textContent=c.runs?.state==='running'?'バックアップを実行しています。完了すると結果が表示されます。':left>0?'次の手動バックアップまで '+bkLeftText(left)+'（10分に1回までです）。':'';
   if(left>0&&!bkTick)bkTick=setInterval(()=>{if(bk!==c||!c.pane?.isConnected){clearInterval(bkTick);bkTick=0;return;}if(bkCooldownLeft(c)<=0){clearInterval(bkTick);bkTick=0;}bkTickSet();},1000);
   else if(left<=0&&bkTick){clearInterval(bkTick);bkTick=0;}}
- async function bkSave(){
-  const c=bk;if(!c||c.schedBusy||!c.sched)return;
-  const text=c.timeDraft===null?bkHm(c.sched.timeOfDayMinutesJst):c.timeDraft,m=/^([01]\d|2[0-3]):([0-5]\d)$/.exec(text);
-  if(!m){c.schedNote='時刻を「時:分」（00:00〜23:59）で入力してください。';c.schedKind='error';bkNote();c.pane.querySelector('#backup-time')?.focus();return;}
-  const minutes=Number(m[1])*60+Number(m[2]);
-  if(!c.schedOp||c.schedOp.minutes!==minutes||c.schedOp.version!==c.sched.version)c.schedOp={id:crypto.randomUUID(),minutes,version:c.sched.version};
-  const op=c.schedOp;c.schedBusy=true;c.schedNote='';c.schedKind='';bkPaint();
-  const r=await bkFetch('/api/ui/admin/backup-schedule',{operationId:op.id,expectedVersion:op.version,timeOfDayMinutesJst:minutes},c.controller.signal);
-  if(bk!==c)return;c.schedBusy=false;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
-  if(r.status===200&&bkSchedOk(b)&&b.timeOfDayMinutesJst===minutes){c.sched=b;if(c.list){c.list={...c.list};delete c.list.nextAuto;}c.timeDraft=null;c.schedOp=null;c.schedNote='保存しました（'+bkHm(minutes)+' JST）。次回の自動実行から反映されます。';c.schedKind='ok';bkPaint();toast('バックアップの実行時刻を保存しました');return;}
-  if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
-  if(r.status===403){c.schedState='forbidden';c.sched=null;c.schedOp=null;bkPaint();return;}
-  if(r.status===409&&code==='version'){c.schedOp=null;await bkLoadSchedule();if(bk===c){c.schedNote=BK_CONFLICT;c.schedKind='error';c.timeDraft=bkHm(minutes);bkPaint();}return;}
-  if(r.status===409){c.schedOp=null;c.schedNote='操作番号が重複しました。保存していません。もう一度「時刻を保存」を押してください（新しい操作番号を使います）。';c.schedKind='error';bkPaint();return;}
-  if(r.status===400){c.schedOp=null;c.schedNote='入力を受け付けられませんでした。保存していません。時刻を確認してください。';c.schedKind='error';bkPaint();return;}
-  if(r.status===429){c.schedNote=BK_THROTTLE+'保存していません。入力は残してあります。';c.schedKind='error';bkPaint();return;}
-  // 通信失敗・500・形式違いの200：保存されたかどうかを確認できない。同じ内容の再試行は同じ操作番号で再送する（二重には保存されない）。
-  c.schedNote=(r.status===0?BK_FAIL:r.status===500?'サーバーでエラーが発生しました。':'サーバーの応答を確認できませんでした。')+'保存されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には保存されません）。入力は残してあります。';c.schedKind='error';bkPaint();}
  async function bkRun(){
   const c=bk;if(!c||bkRunBlocked(c))return;
   if(!c.runOp)c.runOp=crypto.randomUUID();
@@ -2942,13 +2855,13 @@ window.SemEventView=(()=>{
   const done=(note,kind)=>{c.runOp=null;c.runNote=note;c.runKind=kind;bkPaint();};
   if(r.status===401){const o=c.options;bkReset(true);o.unauthorized?.();return;}
   if(r.status===403||r.status===404){bkGone(c);return;}
-  if(r.status===200&&bkDoneOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:b.bytes,name:b.name,result:b.result,seconds:b.seconds}};c.cooldownUntil=Date.now()+600000;done('バックアップを作成しました（検証済み）。次の手動バックアップは10分後からです。','ok');toast('バックアップを作成しました');bkLoadList();return;}
+  if(r.status===200&&bkDoneOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:b.bytes,name:b.name,result:b.result,seconds:b.seconds}};c.cooldownUntil=Date.now()+600000;done('バックアップを作成しました（検証済み）。次の手動バックアップは10分後からです。','ok');toast('バックアップを作成しました');return;}
   if(r.status===202&&ckKeys(b,'state')&&b.state==='running'){c.runOp=null;c.runs={...c.runs,state:'running'};c.runNote='バックアップを実行しています。完了すると結果が表示されます。画面を離れても実行は続きます。';c.runKind='';bkWatch(c);bkPaint();return;}
   if(r.status===409&&code==='busy'){done('別のバックアップが実行中です。作成していません。しばらくしてから状態を確認してください。','error');bkRefresh(c,true);return;}
   if(r.status===429&&code==='cooldown'&&ckKeys(b,'code,error,retryAfterSeconds')&&bkInt(b.retryAfterSeconds,1,86400)){c.cooldownUntil=Date.now()+b.retryAfterSeconds*1000;done('前回の手動バックアップから10分以内のため、作成していません。','error');return;}
   if(r.status===429){c.runNote=BK_THROTTLE+'作成していません。';c.runKind='error';bkPaint();return;}
   if(r.status===503&&code==='disabled'){c.runOp=null;bkGone(c);return;}
-  if((r.status===500||r.status===503)&&bkFailedOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:null,name:null,result:b.result,seconds:null}};c.cooldownUntil=Date.now()+600000;done('バックアップに失敗しました：'+BK_WORDS[b.result]+'。失敗も10分に1回の数に含まれます。時間をおいて、保存先の状態を確認してからやり直してください。','error');bkLoadList();return;}
+  if((r.status===500||r.status===503)&&bkFailedOk(b)){c.runs={state:'idle',cooldownRemainingSeconds:600,lastManual:{at:b.at,bytes:null,name:null,result:b.result,seconds:null}};c.cooldownUntil=Date.now()+600000;done('バックアップに失敗しました：'+BK_WORDS[b.result]+'。失敗も10分に1回の数に含まれます。時間をおいて、保存先の状態を確認してからやり直してください。','error');return;}
   if(r.status===400){done('操作を受け付けられませんでした。作成していません。画面を再読み込みしてください。','error');return;}
   // 通信失敗・その他の500・形式違いの応答：作成されたかどうかを確認できない。もう一度押すと同じ操作番号で再送する（二重には作られない）。
   c.runNote=(r.status===0?BK_FAIL:r.status===500?'サーバーでエラーが発生しました。':'サーバーの応答を確認できませんでした。')+'バックアップが作成されたかどうかを確認できません。もう一度押すと同じ操作として再送します（二重には作られません）。';c.runKind='error';bkPaint();}
