@@ -359,7 +359,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check((await page.locator('#manual-notify-history').textContent()).includes('空とは限りません') && histories.length === h0 + 1 && await page.locator('#manual-notify-table').count() === 0, '履歴の取得に失敗したら偽の空を出さず再読み込みを出す');
  await page.locator('#retry-manual-notify-history').click(); await page.waitForSelector('#manual-notify-table');
  check(histories.length === h0 + 2 && (await rows()).length >= 2, '再読み込みで履歴が出る（GETは操作ごとに1回）');
- const many = Array.from({ length: 50 }, (_, i) => ({ id: 'h' + i, title: '件名' + i, body: '本文', recipientCount: 2, sentAt: new Date(Date.now() - i * 1000).toISOString(), pushMode: 'on', pushAdmitted: false, mail: false }));
+ const many = Array.from({ length: 50 }, (_, i) => ({ id: 'h' + i, title: '件名' + i, body: '本文', recipientCount: 2, sentAt: new Date(Date.now() - i * 1000).toISOString(), pushMode: 'on', pushAdmitted: false, mail: false, confirm: 'none', confirmedCount: 0 }));
  histPlan.push({ status: 200, body: { notifications: many, truncated: true } });
  await open(E, NAME); await page.locator(TAB).click(); await page.waitForFunction(() => document.querySelectorAll('#manual-notify-table tbody tr').length === 50);
  check((await page.locator('#manual-notify-history').textContent()).includes('最大50件'), '履歴が50件のときは「最大50件」の注記を出す');

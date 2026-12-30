@@ -227,7 +227,7 @@ static class ManualNotificationChecks
         var history = await cm.Get(Url(E1));
         var items = history.Json().GetProperty("notifications");
         Check(history.Code == 200 && history.Headers.Contains("no-store") && history.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["notifications", "truncated"]) && !history.Json().GetProperty("truncated").GetBoolean(), "履歴：200・no-store・notifications／truncated");
-        Check(items.EnumerateArray().All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["body", "id", "mail", "pushAdmitted", "pushMode", "recipientCount", "sentAt", "title"])), "履歴の各行は id／title／body／recipientCount／sentAt／pushMode／pushAdmitted だけ（宛先・メール・操作者は含めない）");
+        Check(items.EnumerateArray().All(i => i.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["body", "confirm", "confirmedCount", "id", "mail", "pushAdmitted", "pushMode", "recipientCount", "sentAt", "title"])), "履歴の各行は id／title／body／recipientCount／sentAt／pushMode／pushAdmitted／mail／confirm／confirmedCount だけ（宛先・メール・操作者は含めない）");
         Check(!history.Body.Contains("@") && !new[] { pa.Id, pb.Id, sc.Id, manager.Id, admin.Id }.Any(history.Body.Contains), "履歴へメール・利用者IDを出さない");
         var opsDb = await h.Db(d => d.Set<ManualNotificationOperation>().AsNoTracking().Where(o => o.EventId == E1).ToListAsync());
         Check(items.GetArrayLength() == opsDb.Count && items[0].GetProperty("title").GetString() != null, "履歴は当該イベントの全送信（上限内）");

@@ -39,16 +39,24 @@ public static class MessageReadEditEndpoints
         return services;
     }
 
-    public static void MapSemMessageReadEdit(this WebApplication app) =>
+    public static void MapSemMessageReadEdit(this WebApplication app)
+    {
         app.MapPost("/api/ui/messages/{id}/read", async (HttpContext c, string id, MessageReadEditService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
         {
-            try { await Save(c, id, service, antiforgery, settings); }
+            try { await Save(c, id, service, antiforgery, settings, confirm: false); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        // 要確認通知の「確認した」ボタン。本文・制限・応答の形は既読保存と同じ（{read:true, unread:n}）。
+        app.MapPost("/api/ui/messages/{id}/confirm", async (HttpContext c, string id, MessageReadEditService service, IAntiforgery antiforgery, AuthenticationSettings settings) =>
+        {
+            try { await Save(c, id, service, antiforgery, settings, confirm: true); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(Policy);
+    }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 
-    static async Task Save(HttpContext c, string id, MessageReadEditService service, IAntiforgery antiforgery, AuthenticationSettings settings)
+    static async Task Save(HttpContext c, string id, MessageReadEditService service, IAntiforgery antiforgery, AuthenticationSettings settings, bool confirm)
     {
         c.Response.Headers.CacheControl = "no-store";
         if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
@@ -73,11 +81,12 @@ public static class MessageReadEditEndpoints
             { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
             // 不正な長さのIDは存在しないIDと同じ404（IDの形式を区別して見せない）。
             if (id.Length is < 1 or > 128) { await Error(c, StatusCodes.Status404NotFound, "メッセージが見つかりません。"); return; }
-            var r = await service.MarkReadAsync(session, id, c.RequestAborted);
+            var r = confirm ? await service.ConfirmAsync(session, id, c.RequestAborted) : await service.MarkReadAsync(session, id, c.RequestAborted);
             switch (r.Status)
             {
                 case MessageReadStatus.Ok: await c.Response.WriteAsJsonAsync(new { read = true, unread = r.Unread }, c.RequestAborted); break;
                 case MessageReadStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, "ログインしてください。"); break;
+                case MessageReadStatus.NotConfirmable: await Error(c, StatusCodes.Status409Conflict, "この通知は確認ボタンの対象ではありません。"); break;
                 case MessageReadStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, "メッセージが見つかりません。"); break;
                 default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
             }
