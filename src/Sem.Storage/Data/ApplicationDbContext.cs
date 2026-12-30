@@ -78,6 +78,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<CheckinItemPreset> CheckinItemPresets => Set<CheckinItemPreset>();
     public DbSet<EventCheckinConfirmation> EventCheckinConfirmations => Set<EventCheckinConfirmation>();
     public DbSet<EventQuestionAnswer> EventQuestionAnswers => Set<EventQuestionAnswer>();
+    public DbSet<NoticeQuestionSet> NoticeQuestionSets => Set<NoticeQuestionSet>();
+    public DbSet<NoticeQuestion> NoticeQuestions => Set<NoticeQuestion>();
+    public DbSet<NoticeOperationQuestion> NoticeOperationQuestions => Set<NoticeOperationQuestion>();
+    public DbSet<NoticeAnswer> NoticeAnswers => Set<NoticeAnswer>();
     public DbSet<EventParticipantState> EventParticipantStates => Set<EventParticipantState>();
     public DbSet<EventSpectator> EventSpectators => Set<EventSpectator>();
     public DbSet<EventSpectatorWait> EventSpectatorWaits => Set<EventSpectatorWait>();
@@ -268,6 +272,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
         b.Entity<ManualNotificationOperation>().Property(x => x.PushMode).HasDefaultValue("On");
         b.Entity<ManualNotificationOperation>().Property(x => x.ForceReason).HasMaxLength(200);
+        b.Entity<ManualNotificationOperation>().Property(x => x.ConfirmMode).HasDefaultValue("None");
         b.Entity<ManualNotificationRecipient>().HasOne<ManualNotificationOperation>().WithMany().HasForeignKey(x => new { x.EventId, x.OperationId }).HasPrincipalKey(x => new { x.EventId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ManualNotificationRecipient>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ManualNotificationRecipient>().HasOne<Message>().WithMany().HasForeignKey(x => x.Id).OnDelete(DeleteBehavior.Restrict);
@@ -276,6 +281,25 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_ManualNotificationRecipient_Id", "length(\"Id\")=64");
             t.HasCheckConstraint("CK_ManualNotificationRecipient_Pending", "\"PushState\"='Pending'");
         });
+        b.Entity<NoticeQuestionSet>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<NoticeQuestionSet>().HasIndex(x => new { x.OwnerId, x.DeletedAt });
+        b.Entity<NoticeQuestionSet>().ToTable("NoticeQuestionSets", t => t.HasCheckConstraint("CK_NoticeQuestionSets_Name", "length(trim(\"Name\")) BETWEEN 1 AND 80"));
+        b.Entity<NoticeQuestion>().HasOne<NoticeQuestionSet>().WithMany().HasForeignKey(x => x.SetId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<NoticeQuestion>().HasIndex(x => new { x.SetId, x.SortOrder });
+        b.Entity<NoticeQuestion>().ToTable("NoticeQuestions", t => {
+            t.HasCheckConstraint("CK_NoticeQuestions_Text", "length(trim(\"Text\")) BETWEEN 1 AND 200");
+            t.HasCheckConstraint("CK_NoticeQuestions_Type", "\"Type\" IN ('YesNo','Text')");
+        });
+        b.Entity<NoticeOperationQuestion>().HasOne<ManualNotificationOperation>().WithMany().HasForeignKey(x => x.OperationId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<NoticeOperationQuestion>().HasIndex(x => new { x.OperationId, x.SortOrder });
+        b.Entity<NoticeOperationQuestion>().ToTable("NoticeOperationQuestions", t => {
+            t.HasCheckConstraint("CK_NoticeOperationQuestions_Text", "length(trim(\"Text\")) BETWEEN 1 AND 200");
+            t.HasCheckConstraint("CK_NoticeOperationQuestions_Type", "\"Type\" IN ('YesNo','Text')");
+        });
+        b.Entity<NoticeAnswer>().HasKey(x => new { x.QuestionId, x.UserId });
+        b.Entity<NoticeAnswer>().HasOne<NoticeOperationQuestion>().WithMany().HasForeignKey(x => x.QuestionId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<NoticeAnswer>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<NoticeAnswer>().ToTable("NoticeAnswers", t => t.HasCheckConstraint("CK_NoticeAnswers_Value", "\"Value\" IS NULL OR length(\"Value\") <= 2000"));
         b.Entity<EventParticipantQr>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventParticipantQr>().Property(x=>x.RowVersion).IsConcurrencyToken();
         b.Entity<EventParticipantQr>().HasIndex(x=>x.TokenHash).IsUnique();

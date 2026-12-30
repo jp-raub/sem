@@ -958,6 +958,30 @@
       "note": "表 EventChangeNotices（日時・会場の変更通知の送信待ち。イベントごとに最大1行）の追加だけ。FK SessionEvents は Restrict。認証表は変えない。区分は前例どおり manual"
     },
     {
+      "id": "20261230151312_AddNotificationConfirmation",
+      "class": "manual",
+      "kinds": [
+        "add-defaulted-column",
+        "add-nullable-column"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "84fb7a748bd97bb527544d8221c7bc284d19f0ae1099038a1d23b60fccfc7e23",
+      "note": "ManualNotificationOperations へ ConfirmMode（既定None）、ManualNotificationRecipients へ NULL可の ConfirmedAt を足すだけ（要確認通知の確認方法と確認時刻）。認証表は変えない。区分は manual（前例どおり）"
+    },
+    {
+      "id": "20261230153210_AddNoticeQuestions",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "e1a6b33d0f44724b821fce88b67e762dbad2d0237a0ab7987aaef136ec8ce824",
+      "note": "表 NoticeQuestionSets・NoticeQuestions・NoticeOperationQuestions・NoticeAnswers（要確認通知の設問セット・設問・送信時に固定した設問・回答）の追加だけ。既存の表・列・行は変えない。認証表は変えない。区分は manual（前例どおり）"
+    },
+    {
       "id": "20261230180916_AddNoticeDeliveries",
       "class": "manual",
       "kinds": [

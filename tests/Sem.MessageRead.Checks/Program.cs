@@ -230,6 +230,130 @@ var logs = string.Join("\n", h.Logs.Lines.Where(l => !l.Contains("CREATE TRIGGER
 Check(!logs.Contains(TitleSentinel) && !logs.Contains(BodySentinel) && !logs.Contains("synthetic-failure"), "ログへ件名・本文・失敗の詳細を出さない");
 Check(await h.Db(d => d.Audits.CountAsync()) == 0, "最後まで監査（Audits）へ書かない");
 
+// ---- 要確認通知：確認方法 View（表示で既読）・Button（確認ボタン）・None -------------------------------------------
+string Confirm(string id) => $"/api/ui/messages/{Uri.EscapeDataString(id)}/confirm";
+var gina = await h.SeedUser("gina"); var hank = await h.SeedUser("hank");
+await h.Db(async d =>
+{
+    d.SessionEvents.Add(new SessionEvent { Id = "ev-confirm", Title = "合成イベント", ScheduledDate = "2026-12-20" });
+    await d.SaveChangesAsync();
+    foreach (var (op, mode) in new[] { ("op-view", "View"), ("op-btn", "Button"), ("op-none", "None") })
+        d.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation { Id = op, EventId = "ev-confirm", ActorId = gina.Id, RequestHash = new string('a', 64), PreviewFingerprint = new string('b', 64), Subject = "件名", Body = "本文", RecipientCount = 2, AcceptedAt = t0, ConfirmMode = mode });
+    await d.SaveChangesAsync();
+    foreach (var (op, user) in new[] { ("op-view", gina.Id), ("op-btn", gina.Id), ("op-none", gina.Id), ("op-btn", hank.Id) })
+    {
+        var id = (op + "|" + user).PadRight(64, 'x')[..64];
+        d.Messages.Add(new Message { Id = id, UserId = user, Title = "要確認" + op, Body = "本文", Created = 1_900_000_000 });
+        d.Set<ManualNotificationRecipient>().Add(new ManualNotificationRecipient { Id = id, OperationId = op, EventId = "ev-confirm", UserId = user });
+    }
+    await d.SaveChangesAsync();
+});
+string Mid(string op, string user) => (op + "|" + user).PadRight(64, 'x')[..64];
+async Task<long?> ConfirmedAt(string op, string user) { var rid = Mid(op, user); return await h.Db(d => d.Set<ManualNotificationRecipient>().AsNoTracking().Where(r => r.Id == rid).Select(r => r.ConfirmedAt).SingleAsync()); }
+var (g, _) = await h.Login(gina); var (hk, _) = await h.Login(hank);
+var bodyView = (await g.Get(List + "/" + Mid("op-view", gina.Id))).Json();
+Check(bodyView.GetProperty("confirm").GetString() == "view" && bodyView.GetProperty("confirmedAt").ValueKind == JsonValueKind.Null, "本文DTO：確認方法viewで未確認（confirmedAt=null）");
+Check((await g.Get(List + "/" + Mid("op-none", gina.Id))).Json().GetProperty("confirm").GetString() == "none", "本文DTO：要確認でない通知はnone");
+Check((await a.Get(List + "/a1")).Json().GetProperty("confirm").GetString() == "none", "本文DTO：個別通知でない通知もnone");
+Check(await ConfirmedAt("op-view", gina.Id) is null, "（前提）本文を読んだだけでは確認済みにならない");
+Check((await g.Post(Read(Mid("op-view", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-view", gina.Id) is not null, "確認方法viewは、既読保存と同時に確認済みになる");
+Check(await ConfirmedAt("op-btn", gina.Id) is null, "viewの既読は他の通知を確認済みにしない");
+Check((await g.Post(Read(Mid("op-btn", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-btn", gina.Id) is null, "確認方法buttonは、既読にしただけでは確認済みにならない");
+Check((await g.Post(Read(Mid("op-none", gina.Id)), new { })).Code == 200 && await ConfirmedAt("op-none", gina.Id) is null, "確認方法noneは確認済みにならない");
+Check((await g.Post(Confirm(Mid("op-none", gina.Id)), new { })).Code == 409 && await ConfirmedAt("op-none", gina.Id) is null, "確認ボタンの対象でない通知は409");
+Check((await g.Post(Confirm(Mid("op-view", gina.Id)), new { })).Code == 409, "viewの通知への確認ボタンは409");
+Check((await g.Post(Confirm("a1"), new { })).Code == 404, "個別通知でないメッセージは404");
+Check((await g.Post(Confirm(Mid("op-btn", hank.Id)), new { })).Code == 404 && await ConfirmedAt("op-btn", hank.Id) is null, "他人宛の確認ボタンは404で何も書かない");
+Check((await anon.Post(Confirm(Mid("op-btn", gina.Id)), new { })).Code == 401, "未認証の確認ボタンは401");
+var hankBtn = Mid("op-btn", hank.Id);
+var unreadBefore = await UnreadCount(hk);
+var confirmed = await hk.Post(Confirm(Mid("op-btn", hank.Id)), new { });
+Check(confirmed.Code == 200 && confirmed.Json().EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["read", "unread"]), "確認ボタンは200で{read,unread}だけ返す");
+Check(await ConfirmedAt("op-btn", hank.Id) is not null && await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == hankBtn).Select(m => m.ReadAt).SingleAsync()) == await ConfirmedAt("op-btn", hank.Id), "確認ボタンは確認済みと既読を同時に保存する（同じ時刻）");
+Check(await UnreadCount(hk) < unreadBefore || unreadBefore == 0, "確認ボタンで未読数が減る（または0のまま）");
+var firstConfirmed = await ConfirmedAt("op-btn", hank.Id);
+Check((await hk.Post(Confirm(Mid("op-btn", hank.Id)), new { })).Code == 200 && await ConfirmedAt("op-btn", hank.Id) == firstConfirmed, "確認ボタンの再送は冪等（最初の時刻を保つ）");
+Check((await hk.Get(List + "/" + Mid("op-btn", hank.Id))).Json().GetProperty("confirmedAt").ValueKind == JsonValueKind.String, "確認後の本文DTOはconfirmedAtを返す");
+Check(await ConfirmedAt("op-btn", gina.Id) is null, "他の宛先の確認状況は変わらない");
+
+// ---- 要確認通知③：設問セット・送信時の設問・回答（最後の回答が有効）・回答一覧 -------------------------------------------
+const string Sets = "/api/ui/notice-question-sets";
+var ivy = await h.SeedUser("ivy"); var jun = await h.SeedUser("jun"); var kim = await h.SeedUser("kim");
+await h.Db(async d =>
+{
+    var gu = await d.Users.SingleAsync(u => u.Id == gina.Id); gu.IsAdmin = true; // 全体管理者
+    d.Set<EventAdmin>().Add(new EventAdmin { EventId = "ev-confirm", UserId = ivy.Id, GrantedAt = "2026-12-20T00:00:00Z" }); // 担当管理者（通知作成者）
+    await d.SaveChangesAsync();
+});
+var (gq, _) = await h.Login(gina); var (iv, _) = await h.Login(ivy); var (jn, _) = await h.Login(jun); var (km, _) = await h.Login(kim);
+object SetBody(string? id, string name, bool shared) => new { id, name, shared, questions = new object[] { new { text = "参加できますか", type = "YesNo", required = true }, new { text = "備考", type = "Text", required = false } } };
+Check((await jn.Post(Sets, SetBody(null, "x", true))).Code == 403 && (await jn.Get(Sets)).Code == 403, "設問セットは通知作成者でないと作成も一覧もできない（403）");
+Check((await anon.Post(Sets, SetBody(null, "x", true))).Code == 401, "未認証の設問セット作成は401");
+var created = await gq.Post(Sets, SetBody(null, "出欠確認", true));
+var setJson = created.Json().GetProperty("set");
+var setId = setJson.GetProperty("id").GetString()!;
+Check(created.Code == 200 && setJson.GetProperty("questions").GetArrayLength() == 2 && setJson.GetProperty("shared").GetBoolean() && setJson.GetProperty("canEdit").GetBoolean(), "全体管理者が共有セットを作成できる（設問2件）");
+var privateSet = (await gq.Post(Sets, SetBody(null, "非共有", false))).Json().GetProperty("set").GetProperty("id").GetString()!;
+var ivyList = (await iv.Get(Sets)).Json().GetProperty("sets").EnumerateArray().ToArray();
+Check(ivyList.Any(x => x.GetProperty("id").GetString() == setId) && ivyList.All(x => x.GetProperty("id").GetString() != privateSet), "他の通知作成者には共有セットだけ見える（非共有は作成者のみ）");
+Check(!ivyList.Single(x => x.GetProperty("id").GetString() == setId).GetProperty("canEdit").GetBoolean(), "共有セットでも担当管理者は編集不可（canEdit=false）");
+Check((await iv.Post(Sets, SetBody(setId, "改ざん", true))).Code == 403, "共有セットの他人による更新は403");
+Check((await iv.Post(Sets + "/" + setId + "/delete", new { })).Code == 403, "共有セットの他人による削除は403");
+Check((await gq.Post(Sets, new { id = setId, name = "出欠確認2", shared = true, questions = new object[] { new { text = "参加できますか", type = "YesNo", required = true } } })).Json().GetProperty("set").GetProperty("questions").GetArrayLength() == 1, "作成者は更新できる（設問を全件置換）");
+Check((await gq.Post(Sets, new { id = (string?)null, name = "", shared = true, questions = Array.Empty<object>() })).Code == 400, "名前が空は400");
+Check((await gq.Post(Sets, new { id = (string?)null, name = "x", shared = true, questions = new object[] { new { text = "t", type = "Choice", required = true } } })).Code == 400, "設問の種類はYesNo・Textだけ（それ以外は400）");
+Check((await gq.Post(Sets, new { id = (string?)null, name = "x", shared = true, questions = Array.Empty<object>(), extra = 1 })).Code == 400, "未知の項目は400");
+
+// 送信時に操作へ固定された設問と、宛先のメッセージ
+await h.Db(async d =>
+{
+    d.Set<ManualNotificationOperation>().Add(new ManualNotificationOperation { Id = "op-q", EventId = "ev-confirm", ActorId = gina.Id, RequestHash = new string('c', 64), PreviewFingerprint = new string('d', 64), Subject = "件名", Body = "本文", RecipientCount = 2, AcceptedAt = t0, ConfirmMode = "Question" });
+    await d.SaveChangesAsync();
+    d.Set<NoticeOperationQuestion>().AddRange(new NoticeOperationQuestion { Id = "noq:1", OperationId = "op-q", Text = "参加できますか", Type = "YesNo", Required = true, SortOrder = 0 }, new NoticeOperationQuestion { Id = "noq:2", OperationId = "op-q", Text = "備考", Type = "Text", Required = false, SortOrder = 1 });
+    foreach (var user in new[] { hank.Id, jun.Id })
+    {
+        var id = Mid("op-q", user);
+        d.Messages.Add(new Message { Id = id, UserId = user, Title = "設問", Body = "本文", Created = 1_900_000_000 });
+        d.Set<ManualNotificationRecipient>().Add(new ManualNotificationRecipient { Id = id, OperationId = "op-q", EventId = "ev-confirm", UserId = user });
+    }
+    await d.SaveChangesAsync();
+});
+string Ans(string op, string user) => $"/api/ui/messages/{Uri.EscapeDataString(Mid(op, user))}/answers";
+var qBody = (await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json();
+Check(qBody.GetProperty("confirm").GetString() == "question" && qBody.GetProperty("questions").GetArrayLength() == 2 && qBody.GetProperty("confirmedAt").ValueKind == JsonValueKind.Null, "本文DTO：設問2件つき・未確認");
+Check((await hk.Post(Read(Mid("op-q", hank.Id)), new { })).Code == 200 && await ConfirmedAt("op-q", hank.Id) is null, "設問の通知は既読にしても確認済みにならない");
+Check((await hk.Post(Confirm(Mid("op-q", hank.Id)), new { })).Code == 409, "設問の通知に確認ボタンは使えない（409）");
+var partial = await hk.Post(Ans("op-q", hank.Id), new { answers = new[] { new { questionId = "noq:2", value = "メモ" } } });
+Check(partial.Code == 400 && partial.Json().GetProperty("code").GetString() == "required" && await ConfirmedAt("op-q", hank.Id) is null, "必須が未回答なら400（required）で確認済みにならない");
+Check((await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json().GetProperty("answers").TryGetProperty("noq:2", out var memo) && memo.GetString() == "メモ", "必須が足りなくても送った分は保存される");
+var full = await hk.Post(Ans("op-q", hank.Id), new { answers = new[] { new { questionId = "noq:1", value = "YES" } } });
+var firstAt = await ConfirmedAt("op-q", hank.Id);
+Check(full.Code == 200 && firstAt is not null && full.Json().GetProperty("confirmedAt").ValueKind == JsonValueKind.String, "必須に回答すると確認済みになる（200）");
+Check((await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json().GetProperty("answers").EnumerateObject().Count() == 2, "既に送った備考と今回のYESが両方残る");
+h.Clock.Advance(TimeSpan.FromMinutes(5));
+var changed = await hk.Post(Ans("op-q", hank.Id), new { answers = new[] { new { questionId = "noq:1", value = "NO" } } });
+Check(changed.Code == 200 && await ConfirmedAt("op-q", hank.Id) == firstAt, "回答を直しても確認済みの時刻は最初のまま");
+var answerRows = (await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json().GetProperty("answers");
+Check(answerRows.GetProperty("noq:1").GetString() == "NO", "最後の回答が有効（YES→NO）");
+Check((await hk.Post(Ans("op-q", hank.Id), new { answers = new[] { new { questionId = "noq:99", value = "x" } } })).Code == 400, "この通知にない設問は400");
+Check((await hk.Post(Ans("op-q", jun.Id), new { answers = Array.Empty<object>() })).Code == 404 && await ConfirmedAt("op-q", jun.Id) is null, "他人宛への回答は404で何も書かない");
+Check((await hk.Post(Ans("op-btn", hank.Id), new { answers = Array.Empty<object>() })).Code == 400 || (await hk.Post(Ans("op-btn", hank.Id), new { answers = Array.Empty<object>() })).Code == 409, "設問でない通知への回答は受け付けない");
+Check((await anon.Post(Ans("op-q", hank.Id), new { answers = Array.Empty<object>() })).Code == 401, "未認証の回答は401");
+Check((await hk.Post(Ans("op-q", hank.Id), new { answers = new[] { new { questionId = "noq:2", value = "x" }, new { questionId = "noq:2", value = "y" } } })).Code == 400, "同じ設問への重複回答は400");
+
+// 回答一覧（送信者と全体管理者だけ）
+const string SheetPath = "/api/ui/events/ev-confirm/notifications/manual/op-q/answers";
+var sheet = await gq.Get(SheetPath);
+var rows = sheet.Json().GetProperty("recipients").EnumerateArray().ToArray();
+Check(sheet.Code == 200 && sheet.Json().GetProperty("confirmedCount").GetInt32() == 1 && rows.Length == 2, "回答一覧：宛先2人、確認済み1人");
+Check(rows.Single(r => r.GetProperty("userId").GetString() == jun.Id).GetProperty("confirmedAt").ValueKind == JsonValueKind.Null, "回答一覧：未回答の宛先も未確認として載る（抽出できる）");
+Check((await iv.Get(SheetPath)).Code == 404, "回答一覧：送信者でも全体管理者でもない作成者は404");
+Check((await jn.Get(SheetPath)).Code == 404 && (await anon.Get(SheetPath)).Code == 401, "回答一覧：受信者は404、未認証は401");
+Check((await gq.Get("/api/ui/events/ev-confirm/notifications/manual/op-btn/answers")).Code == 404, "回答一覧：設問つきでない通知は404");
+// 削除したセットは一覧から消えるが、送信済みの設問は残る
+Check((await gq.Post(Sets + "/" + setId + "/delete", new { })).Code == 200 && (await gq.Get(Sets)).Json().GetProperty("sets").EnumerateArray().All(x => x.GetProperty("id").GetString() != setId), "セットを削除すると一覧から消える");
+Check((await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json().GetProperty("questions").GetArrayLength() == 2, "セットを消しても送信済みの通知の設問は残る");
+
 // ---- 流量制限（ユーザー別・IP別） -----------------------------------------------------------------------
 await using (var limited = await Harness.StartAsync(o => o.UserPermitLimit = 3))
 {

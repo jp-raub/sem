@@ -51,6 +51,7 @@ var kept=new (string Table,string Column)[]
      ("MailTemplates", "UpdatedBy"), ("MailTemplateSettings", "UpdatedBy"),
      ("AccountDeletionRequests", "UserId"), ("AccountDeletionRequests", "DecidedBy"), ("DeletedAccounts", "UserId"), ("DeletedAccounts", "RecoveredToUserId"),
      ("AccountRecoveryRequests", "UserId"), ("AccountRecoveryRequests", "DeletedUserId"), ("AccountRecoveryRequests", "DecidedBy"),
+     ("NoticeQuestionSets", "OwnerId"),
  };
  var classified=AccountDeletionService.Erased.Concat(kept).Select(x=>x.Table+"."+x.Column).ToHashSet();
  var fks=new List<string>();

@@ -17,7 +17,7 @@ public static class AccountErasure
         ("UserProfiles", "UserId"), ("ProfileAnswers", "UserId"), ("ProfileQrCredentials", "UserId"), ("ProfileImages", "UserId"),
         ("PushDevices", "UserId"), ("UserNotificationPreferences", "UserId"), ("UserEventNotificationDefaults", "UserId"), ("EventNotificationSettings", "UserId"),
         ("UserThemePreferences", "UserId"), ("PartStartPreferences", "UserId"), ("UserLastLogins", "UserId"), ("UserServiceNoticeOptOuts", "UserId"), ("UserNotificationKindSettings", "UserId"), ("AccountDevices", "UserId"),
-        ("EventQuestionAnswers", "UserId"), ("EventComments", "UserId"), ("EventParticipantQrs", "UserId"), ("EventAdmins", "UserId"),
+        ("EventQuestionAnswers", "UserId"), ("NoticeAnswers", "UserId"), ("EventComments", "UserId"), ("EventParticipantQrs", "UserId"), ("EventAdmins", "UserId"),
         ("Messages", "UserId"), ("Deliveries", "UserId"), ("EmailTickets", "UserId"), ("InvitationRequests", "UserId"),
         ("BusinessNotifications", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
         ("AdminNotificationDeliveries", "UserId"), ("NoticeDeliveries", "UserId"), ("SelfReleaseRequests", "UserId"), ("AdminNotificationPreferences", "UserId"),

@@ -23,6 +23,8 @@ public sealed class ManualNotificationOperation
     public string PushMode { get; set; } = "On";
     // Required evidence text when PushMode is Forced (1-200 chars after trim); null otherwise. Audits keep kind+id only, so the text lives only here.
     public string? ForceReason { get; set; }
+    // 要確認通知の確認方法：None（なし）／View（受信箱で表示して既読になったとき）／Button（「確認した」ボタン）。送信時に固定する。既存の行は None。
+    public string ConfirmMode { get; set; } = "None";
 }
 
 public sealed class ManualNotificationRecipient
@@ -33,6 +35,8 @@ public sealed class ManualNotificationRecipient
     public string EventId { get; set; } = "";
     public string UserId { get; set; } = "";
     public string PushState { get; set; } = "Pending";
+    // 要確認通知で、受け手の確認が済んだ時刻（Unix秒）。確認方法が None の通知、または未確認の間は null。
+    public long? ConfirmedAt { get; set; }
 }
 
 // 任意通知のメール送付の受付記録（T58 PR-1・docs/runtime/MANUAL-NOTIFICATION-MAIL-DESIGN.ja.md 3.1）。操作ごと1行。保持日数では消さない。
@@ -59,4 +63,49 @@ public sealed class ManualNotificationMailDelivery
     public long? LeaseUntil { get; set; }
     public long? SentAt { get; set; }
     public string? Error { get; set; }
+}
+
+// ---- 要確認通知の設問（確認方法 Question）。設問セットはイベントとは独立に、通知の作成者が作り使い回す。送信時にセットの設問を操作へ写して固定する。 ----
+
+/// <summary>設問セット（名前つきの設問の一覧）。Shared が true のセットは、ほかの通知作成者も見て使える（既定は共有。共有しない場合だけ false を明示する）。削除は DeletedAt（送信済みの通知は影響を受けない）。</summary>
+public sealed class NoticeQuestionSet
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string OwnerId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Shared { get; set; } = true;
+    public long CreatedAt { get; set; }
+    public long UpdatedAt { get; set; }
+    public long? DeletedAt { get; set; }
+}
+
+/// <summary>設問セットの設問1件。保存は全件置換（並び順＝SortOrder）。種類はイベント設問と同じ YesNo／Text。</summary>
+public sealed class NoticeQuestion
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string SetId { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Type { get; set; } = "YesNo";
+    public bool Required { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>送信した通知（操作）に固定された設問。送信時点のセットの内容を写したもので、あとでセットを直しても変わらない。</summary>
+public sealed class NoticeOperationQuestion
+{
+    public string Id { get; set; } = "";
+    public string OperationId { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Type { get; set; } = "YesNo";
+    public bool Required { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>受け手の回答。送信後も直せる（最後の回答が有効）。本人の個人情報として、アカウント消去で消す。</summary>
+public sealed class NoticeAnswer
+{
+    public string QuestionId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string? Value { get; set; }
+    public long UpdatedAt { get; set; }
 }

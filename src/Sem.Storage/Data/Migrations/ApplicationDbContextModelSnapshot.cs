@@ -2034,6 +2034,12 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ConfirmMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("None");
+
                     b.Property<string>("EventId")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -2256,6 +2262,9 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("ConfirmedAt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("EventId")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -2286,6 +2295,135 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                             t.HasCheckConstraint("CK_ManualNotificationRecipient_Id", "length(\"Id\")=64");
 
                             t.HasCheckConstraint("CK_ManualNotificationRecipient_Pending", "\"PushState\"='Pending'");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeAnswer", b =>
+                {
+                    b.Property<string>("QuestionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("QuestionId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("NoticeAnswers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoticeAnswers_Value", "\"Value\" IS NULL OR length(\"Value\") <= 2000");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeOperationQuestion", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OperationId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Required")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId", "SortOrder");
+
+                    b.ToTable("NoticeOperationQuestions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoticeOperationQuestions_Text", "length(trim(\"Text\")) BETWEEN 1 AND 200");
+
+                            t.HasCheckConstraint("CK_NoticeOperationQuestions_Type", "\"Type\" IN ('YesNo','Text')");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeQuestion", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Required")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SetId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SetId", "SortOrder");
+
+                    b.ToTable("NoticeQuestions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoticeQuestions_Text", "length(trim(\"Text\")) BETWEEN 1 AND 200");
+
+                            t.HasCheckConstraint("CK_NoticeQuestions_Type", "\"Type\" IN ('YesNo','Text')");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeQuestionSet", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DeletedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OwnerId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Shared")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "DeletedAt");
+
+                    b.ToTable("NoticeQuestionSets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoticeQuestionSets_Name", "length(trim(\"Name\")) BETWEEN 1 AND 80");
                         });
                 });
 
@@ -5738,6 +5876,48 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .WithMany()
                         .HasForeignKey("EventId", "OperationId")
                         .HasPrincipalKey("EventId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeAnswer", b =>
+                {
+                    b.HasOne("Sem.Web.Core.NoticeOperationQuestion", null)
+                        .WithMany()
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeOperationQuestion", b =>
+                {
+                    b.HasOne("Sem.Web.Core.ManualNotificationOperation", null)
+                        .WithMany()
+                        .HasForeignKey("OperationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeQuestion", b =>
+                {
+                    b.HasOne("Sem.Web.Core.NoticeQuestionSet", null)
+                        .WithMany()
+                        .HasForeignKey("SetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Core.NoticeQuestionSet", b =>
+                {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

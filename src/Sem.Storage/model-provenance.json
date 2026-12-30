@@ -174,7 +174,7 @@
         "ManualNotificationMailDelivery"
       ],
       "output": "Models/Core/ManualNotifications.cs",
-      "outputSha256": "e1d962fcfa09ed4a1c37b3a77725f203bdde33240f2e1869798a3bbbfc252b4c"
+      "outputSha256": "1b4c3030f5672daa1a2f0b3c3212175bad31fe987db464f79ce43810e31825fd"
     },
     {
       "source": "Core/NotificationReservations.cs",
@@ -360,7 +360,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "1f1ff60fc6fdf8738596422c32830a6068e585221efb19919136057b08ca4122"
+      "sha256": "ca66a9e62df3c7bd4016eb38bc1a1953d0515e8748c045ddb39cd2f3de6c8e04"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +865,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "1d6b4b0d2475e67df3d7869a2b538b14c0fbe19d0926dc21b7c326647a5e7fb3"
+      "sha256": "94edbe0b16ebdb3ca10fd994de75e40220959e82cd2ba81595c224665a33c6fa"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1153,6 +1153,26 @@
       "sha256": "76cbf63c3d96a337cb89bbfb9d08c853269a6563e6527c3601d13c455e345811"
     },
     {
+      "path": "Data/Migrations/20261230151312_AddNotificationConfirmation.cs",
+      "source": "Data/Migrations/20261230151312_AddNotificationConfirmation.cs",
+      "sha256": "84fb7a748bd97bb527544d8221c7bc284d19f0ae1099038a1d23b60fccfc7e23"
+    },
+    {
+      "path": "Data/Migrations/20261230151312_AddNotificationConfirmation.Designer.cs",
+      "source": "Data/Migrations/20261230151312_AddNotificationConfirmation.Designer.cs",
+      "sha256": "e1d458bcca727ff1805fb2ea5e651b8a01c359ceed57b7175bd5fc08c97bf148"
+    },
+    {
+      "path": "Data/Migrations/20261230153210_AddNoticeQuestions.cs",
+      "source": "Data/Migrations/20261230153210_AddNoticeQuestions.cs",
+      "sha256": "e1a6b33d0f44724b821fce88b67e762dbad2d0237a0ab7987aaef136ec8ce824"
+    },
+    {
+      "path": "Data/Migrations/20261230153210_AddNoticeQuestions.Designer.cs",
+      "source": "Data/Migrations/20261230153210_AddNoticeQuestions.Designer.cs",
+      "sha256": "f108df723e584daf2d7fbf0c383baa1bef0c029259d01ba035b75a83b59f270c"
+    },
+    {
       "path": "Data/Migrations/20261230180916_AddNoticeDeliveries.cs",
       "source": "Data/Migrations/20261230180916_AddNoticeDeliveries.cs",
       "sha256": "aa634b7e8037b0e29c71c98c78059e611df08eaeaeaad8cab70efb608e76d1d1"
@@ -1241,6 +1261,8 @@
     "20261230064827_AddEventSlotLocks",
     "20261230075000_AddTableDensity",
     "20261230121422_AddEventChangeNotices",
+    "20261230151312_AddNotificationConfirmation",
+    "20261230153210_AddNoticeQuestions",
     "20261230180916_AddNoticeDeliveries"
   ],
   "postBaselineChanges": [
@@ -1676,6 +1698,34 @@
       ],
       "changedModelFiles": [
         "Models/Core/ParticipationModels.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230151312_AddNotificationConfirmation",
+      "reason": "管理者の個別通知に「確認方法」（なし／表示で既読／確認ボタン）を足し、受け手の確認時刻を保存するため。列の追加だけで、既存の表・行・索引・CHECK・FKは変更しない。",
+      "added": [
+        "表 ManualNotificationOperations に列 ConfirmMode（TEXT・NOT NULL・既定 None。既存の行は None）。許可値 None／View／Button はサーバーの入力検査で守る",
+        "表 ManualNotificationRecipients に列 ConfirmedAt（整数・NULL可。Unix秒。既存の行は NULL）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ManualNotifications.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230153210_AddNoticeQuestions",
+      "reason": "要確認通知の確認方法「設問への回答」のため。通知作成者の設問セット・設問、送信時に固定する設問、受け手の回答の4表を追加するだけで、既存の表・列・行・索引・CHECK・FKは変更しない。",
+      "added": [
+        "表 NoticeQuestionSets（セット名1〜80・共有フラグ・作成者・削除印。作成者はAspNetUsersへRestrict）",
+        "表 NoticeQuestions（設問文1〜200・種類 YesNo／Text・必須・並び順。セットへRestrict）",
+        "表 NoticeOperationQuestions（送信した通知に固定した設問。操作 ManualNotificationOperations へRestrict）",
+        "表 NoticeAnswers（主キー 設問ID+利用者ID。回答は2000字まで。設問・AspNetUsersへRestrict）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/ManualNotifications.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

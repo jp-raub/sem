@@ -71,7 +71,7 @@ public static class ManualNotificationEndpoints
                 return true;
             case ManualNotificationStatus.Conflict:
                 c.Response.StatusCode = StatusCodes.Status409Conflict;
-                await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : RequestConflict, code = r.Code }, c.RequestAborted);
+                await c.Response.WriteAsJsonAsync(new { error = r.Code == "recipientLimit" ? RecipientLimit : r.Code == "questionSet" ? "設問セットを使えません（削除された、または設問がありません）。開き直して選び直してください。" : RequestConflict, code = r.Code }, c.RequestAborted);
                 return true;
             case ManualNotificationStatus.ForceLimited:
                 c.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -132,7 +132,7 @@ public static class ManualNotificationEndpoints
         if (await Reject(c, r)) return;
         await c.Response.WriteAsJsonAsync(new
         {
-            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted, mail = x.Mail }),
+            notifications = r.History!.Select(x => new { id = x.Id, title = x.Title, body = x.Body, recipientCount = x.RecipientCount, sentAt = x.SentAt, pushMode = x.PushMode, pushAdmitted = x.PushAdmitted, mail = x.Mail, confirm = x.Confirm, confirmedCount = x.ConfirmedCount }),
             truncated = r.Truncated
         }, c.RequestAborted);
     }
