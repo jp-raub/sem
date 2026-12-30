@@ -50,8 +50,8 @@ public static class EventRollbackPreview
     /// </summary>
     public static RollbackPreviewResult ComputeOn(SqliteConnection c, SqliteTransaction tx, string liveSchema, string snapSchema, string snapshotId, IReadOnlyList<string> migrations, string eventId)
     {
-            var live = Strings(c, tx, $"SELECT \"MigrationId\" FROM {liveSchema}.\"__EFMigrationsHistory\" ORDER BY \"MigrationId\"", eventId, false);
-            if (!live.SequenceEqual(migrations.Order(StringComparer.Ordinal), StringComparer.Ordinal)) return new("incompatible");
+            // 戻せるかは、migrationの一覧ではなく対象の表の形で見る（保管のmigration一覧 migrations は参考値で、判定には使わない）。
+            if (!EventSnapshotCatalog.ShapeCompatible(c, tx, liveSchema, snapSchema)) return new("incompatible");
 
             var stateFingerprint = StateFingerprint(c, tx, liveSchema, eventId);
             var before = Registrations(c, tx, liveSchema, eventId); // 現在
@@ -143,14 +143,6 @@ public static class EventRollbackPreview
         return (r.IsDBNull(0) ? null : r.GetString(0), r.GetInt64(1) != 0 ? "active" : "disabled");
     }
 
-    static string[] Strings(SqliteConnection c, SqliteTransaction tx, string sql, string eventId, bool withEvent)
-    {
-        using var q = c.CreateCommand(); q.Transaction = tx; q.CommandText = sql;
-        if (withEvent) q.Parameters.AddWithValue("$e", eventId);
-        using var r = q.ExecuteReader(); var list = new List<string>(); while (r.Read()) list.Add(r.GetString(0));
-        return list.ToArray();
-    }
-
     /// <summary>指定スキーマ（プレビューでは稼働中DBの <c>src</c>、実行では <c>main</c>／退避の <c>pre</c>）のこのイベントの対象表の行を、表の順・全列の昇順で並べたsha256。型の区別（NULL・整数・実数・文字列・BLOB）を含め、値の長さで区切る。</summary>
     public static string StateFingerprint(SqliteConnection c, SqliteTransaction tx, string schema, string eventId)
     {
@@ -183,5 +175,24 @@ public static class EventRollbackPreview
             }
         }
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    /// <summary>一覧の「戻せる」表示用：保管の表の形が、稼働中のDBと合うか（読み取りだけ。開けなければ false）。</summary>
+    public static bool ShapeMatches(EventSnapshotEntry entry, string liveDb)
+    {
+        try {
+            StorageLease.RejectLinks(liveDb); StorageLease.RejectLinks(entry.FilePath);
+            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = new Uri(entry.FilePath).AbsoluteUri, Mode = SqliteOpenMode.ReadOnly, ForeignKeys = false, DefaultTimeout = 5, Pooling = false }.ToString());
+            c.Open();
+            using (var attach = c.CreateCommand()) {
+                attach.CommandText = "ATTACH DATABASE $uri AS src";
+                attach.Parameters.AddWithValue("$uri", new Uri(liveDb).AbsoluteUri + "?mode=ro");
+                attach.ExecuteNonQuery();
+            }
+            using var tx = c.BeginTransaction();
+            return EventSnapshotCatalog.ShapeCompatible(c, tx, "src", "main");
+        } catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) {
+            return false;
+        }
     }
 }

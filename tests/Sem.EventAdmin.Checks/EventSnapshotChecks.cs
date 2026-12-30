@@ -357,12 +357,15 @@ static class EventSnapshotChecks
             Check(other404.Code == 404 && none404.Code == 404 && other404.Body == none404.Body && other404.Headers == none404.Headers && other404.Body == denied[0].Body && deniedAgain.Body == other404.Body, "別イベントのID・存在しないIDは、権限なしと同じ404（本文・ヘッダー）");
             Check((await Preview(co, E2, snapshotId)).Code == 404, "（確認）E1 のIDを E2 の担当管理者が E2 で使っても404");
 
-            // ---- 版が違えば戻せない：一覧は restorable=false、プレビューは409 incompatible ----------------------------------------------------------
+            // ---- 形が違えば戻せない：一覧は restorable=false、プレビューは409 incompatible。migrationが増えただけなら戻せる ------------------------------------
             await Exec(h, "INSERT INTO \"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") VALUES ('99990101000000_FutureCheck','10.0.0')");
+            Check((await Get(ca, E1)).Json().GetProperty("snapshots").EnumerateArray().All(i => i.GetProperty("restorable").GetBoolean()) && (await Preview(ca, E1, snapshotId)).Code == 200, "migrationが増えただけなら、一覧は restorable=true・プレビューできる");
+            await Exec(h, "DELETE FROM \"__EFMigrationsHistory\" WHERE \"MigrationId\" = '99990101000000_FutureCheck'");
+            await Exec(h, "ALTER TABLE \"EventComments\" RENAME COLUMN \"Body\" TO \"BodyZz\"");
             var incompatibleList = (await Get(ca, E1)).Json().GetProperty("snapshots").EnumerateArray().ToArray();
             var inc = await Preview(ca, E1, snapshotId);
-            Check(incompatibleList.All(i => !i.GetProperty("restorable").GetBoolean()) && inc.Code == 409 && Code(inc) == "incompatible", "migrationが違えば一覧は restorable=false・プレビューは409 incompatible。実際：" + inc.Code);
-            await Exec(h, "DELETE FROM \"__EFMigrationsHistory\" WHERE \"MigrationId\" = '99990101000000_FutureCheck'");
+            Check(incompatibleList.All(i => !i.GetProperty("restorable").GetBoolean()) && inc.Code == 409 && Code(inc) == "incompatible", "保管にある列が無ければ一覧は restorable=false・プレビューは409 incompatible。実際：" + inc.Code);
+            await Exec(h, "ALTER TABLE \"EventComments\" RENAME COLUMN \"BodyZz\" TO \"Body\"");
             Check((await Preview(ca, E1, snapshotId)).Code == 200, "（確認）元に戻せば再びプレビューできる");
 
             // ---- 改ざん・破損：verified.json の sha256 と合わなければ失敗（成功にしない） -------------------------------------------------------------

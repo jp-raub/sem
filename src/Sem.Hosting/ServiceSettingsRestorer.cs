@@ -46,6 +46,13 @@ public static class ServiceSettingsRestorer
     /// <summary>実行の確認として、利用者が入力する語（ボタンの押下だけでは実行しない）。</summary>
     public const string ConfirmWord = "戻す";
 
+    /// <summary>
+    /// 設定の「形の版」。列名が同じまま値の意味が変わるmigration（列の意味の変更・単位の変更・値の集合の変更）を入れるときは、この番号を1つ上げる。
+    /// 上げると、それ以前に取った保管は戻せなくなる（<c>schema</c>）。列の追加・削除は表の形の照合（<see cref="ShapeCompatible"/>）が見るので、上げなくてよい。
+    /// 保管（verified.json の <c>shapeVersion</c>）に記録する。無い古い保管は 1 とみなす。
+    /// </summary>
+    public const int ShapeVersion = 1;
+
     public const string NotRestored = "メール送信設定（SMTP）・組込みのテーマ・イベント・アカウント・回答などは戻しません。";
 
     // 保管は整数も 90.0 のように書くことがある。整数値は long に戻す（実数のまま書くと列がREALになる）。
@@ -75,6 +82,7 @@ public static class ServiceSettingsRestorer
             using var marker = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(entry.Dir, "verified.json")));
             var m = marker.RootElement;
             if (!m.TryGetProperty("kind", out var kind) || kind.GetString() != "service-settings" || !m.TryGetProperty("schema", out var schema) || schema.GetInt32() != ServiceSettingsBackupCatalog.Schema) return (null, null, "schema");
+            if ((m.TryGetProperty("shapeVersion", out var sv) && sv.ValueKind == JsonValueKind.Number ? sv.GetInt32() : 1) != ShapeVersion) return (null, null, "schema");
             var file = Path.Combine(entry.Dir, ServiceSettingsBackupWriter.SettingsFile);
             var info = new FileInfo(file);
             if (!info.Exists || info.LinkTarget is not null || info.Length > 16 * 1024 * 1024) return (null, null, "unverified");
