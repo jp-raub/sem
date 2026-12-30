@@ -1118,7 +1118,7 @@ await Run(async db=>{
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]),"（何分前）既存の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.SequenceEqual(tablesBefore),"（何分前）増える表はない");
+ Check(tablesAfter.Where(t=>t!="UserNotificationKindSettings").SequenceEqual(tablesBefore),"（何分前）増える表はない（以後のmigrationの表を除く）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_table_info('EventPushRules') WHERE name='LeadMinutes' AND \"notnull\"=0 AND type='INTEGER'")==1,"（何分前）EventPushRules に NULL可の整数列 LeadMinutes が増える");
  Check(await Scalar(db,"SELECT COUNT(*) FROM EventPushRules WHERE LeadMinutes IS NOT NULL")==0,"（何分前）既存のルール行は NULL（サービスの既定）のまま");
  Check(await Scalar(db,"SELECT COUNT(*) FROM pragma_foreign_key_check")==0&&await Scalar(db,"SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'")==0,"（何分前）FK・整合性に問題なし");
@@ -1143,7 +1143,7 @@ await Run(async db=>{
  var dataAfter=await TableData(db,tablesBefore);
  Check(tablesBefore.All(t=>dataBefore[t]==dataAfter[t]||t=="AdminNotificationPreferences"),"（承認通知の統合）受け取り方法の表以外の全表（認証表を含む）の行が一致");
  var tablesAfter=(await Rows(db,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsLock','__EFMigrationsHistory') ORDER BY name")).Select(r=>r[0]).ToArray();
- Check(tablesAfter.SequenceEqual(tablesBefore),"（承認通知の統合）表は増えも減りもしない（データだけの変更）");
+ Check(tablesAfter.Where(t=>t!="UserNotificationKindSettings").SequenceEqual(tablesBefore),"（承認通知の統合）表は増えも減りもしない（データだけの変更）");
  Check(await Scalar(db,"SELECT COUNT(*) FROM AdminNotificationPreferences WHERE Kind IN ('InvitationRequested','account-deletion-request','account-recovery-request')")==0,"（承認通知の統合）旧3種類の行は残らない");
  async Task<string> Row(string user)=>string.Join(",",(await Rows(db,"SELECT MailEnabled,PushEnabled,Version,ChangedAt FROM AdminNotificationPreferences WHERE Kind='approval-required' AND UserId='"+user+"'")).Select(r=>string.Join("/",r)));
  Check(await Row("u-one")=="1/1/1/1800000100","（承認通知の統合）1種類だけメールをオンにしていた人：メールもオン。行のない種類は既定（Push）なのでPushもオン");
