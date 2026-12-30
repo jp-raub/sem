@@ -47,7 +47,7 @@ static class BusinessMailChecks
         var opRow = await h.Db(d => d.RegistrationOperations.AsNoTracking().SingleAsync());
         Check(mails.Count == 1 && mails[0].Id == opRow.Id && mails[0].Kind == "Register" && mails[0].UserId == pa.Id && mails[0].EventId == E, "登録は操作記録と同じIdの1通（複数枠でも1通）・本人宛");
         var m0 = mails[0];
-        Check(m0.Status == "Pending" && m0.Attempts == 0 && m0.Claim is null && m0.LeaseUntil is null && m0.SentAt is null && m0.Error is null && m0.Due == h.Clock.Now.ToUnixTimeSeconds() && m0.CreatedAt == opRow.At, "積んだ直後は Pending・試行0・claimなし・期日＝確定時刻");
+        Check(m0.Status == "Pending" && m0.Attempts == 0 && m0.Claim is null && m0.LeaseUntil is null && m0.SentAt is null && m0.Error is null && m0.Due == h.Clock.Now.ToUnixTimeSeconds() + BusinessMailOutbox.AggregateWaitSeconds && m0.CreatedAt == opRow.At, "積んだ直後は Pending・試行0・claimなし・期日＝確定時刻の5分後（集約の待ち。QNT32）");
         var p0 = Open(h, m0);
         Check(p0 is { V: 1 } && p0.To == Email(pa) && p0.Title == "合成の登録 " + Sentinel + "-title" && p0.At == "2026-12-01T10:00:00.000Z" && p0.Reason == "", "payload は復号でき、宛先・イベント名（改行は空白）・開催日時を持つ");
         Check(Lines(p0) == "合成の曲1：ボーカル、ギター / 合成の曲2：ギター" && p0!.More == 0, "登録の payload は曲ごとに1行（パートは要求順でなくタイムテーブルの列順）");
