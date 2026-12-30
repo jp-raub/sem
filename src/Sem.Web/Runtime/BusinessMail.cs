@@ -57,6 +57,9 @@ public static class BusinessMailOutbox
         if (string.IsNullOrWhiteSpace(email) || email.Any(char.IsControl)) return false;
         var op = proxyBy is null ? null : kind == Register ? ProxyRegister : kind == Answers ? ProxyAnswers : null;
         if (kind == Answers && op is null) return false; // 回答更新の通知は代理だけ
+        // 種類ごとの設定（参加の確定・解除。QNT35）でメールがオフの本人には作らない。プッシュが使えない間はメールが必須（実効値）。受信箱とPushは別に受け付ける。
+        // 代理の操作は、本人への通知（本人確認用のQRつき）を必須にしているため設定を見ない。
+        if (proxyBy is null && !(await NoticeDeliveryPlanner.WantedAsync(db, "registration", userId, ct)).Mail) return false;
         var (songs, more) = await SongLinesAsync(db, e.Id, slotIds, ct);
         var payload = new Payload(1, email, Clean(e.Title), e.ScheduledDate, kind == Release || op == ProxyRegister ? reason : "", op is null ? null : AuditDetailText.Name(proxyBy, "管理者"), op, op is null ? null : ProfileQrService.Format(now), songs, more, slotIds is { Count: > 0 } ? slotIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() : null);
         var due = await BusinessMailAggregation.ExtendGroupAsync(db, protector, e.Id, userId, IsProxyGroup(kind, payload), now.ToUnixTimeSeconds(), ct);
