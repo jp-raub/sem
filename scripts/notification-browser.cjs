@@ -167,13 +167,15 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  const wBefore=ruleWrites.length;await leadIn.fill('0');await leadBtn.click();check(ruleWrites.length===wBefore&&(await msg.textContent()).includes('1〜1440'),'範囲外の何分前は送らない');
  await leadIn.fill('30');await leadBtn.click();await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('何分前を保存しました'));
  sv=await serverRule('OpeningReminder');check(ruleWrites.at(-1)==='POST '+RP+'opening {"enabled":true,"expectedVersion":5,"leadMinutes":30}'&&sv.leadMinutes===30&&sv.version===6&&sv.enabled,'何分前の保存は leadMinutes つきで送り、読取に30が現れる');
+ await leadIn.fill('');await leadBtn.click();await page.waitForFunction(()=>document.querySelector('#rule-notification-message')?.textContent.includes('既定（120分前）に戻しました'));
+ sv=await serverRule('OpeningReminder');check(ruleWrites.at(-1)==='POST '+RP+'opening {"enabled":true,"expectedVersion":6,"leadMinutes":null}'&&sv.leadMinutes===null&&sv.version===7&&await leadIn.inputValue()==='','何分前を空にして保存すると、leadMinutes:null を送り、既定（null）へ戻る');
  // 担当外・一般：管理ルールの操作を出さない。
  await page.locator('#notification-event').selectOption('view');await page.waitForFunction(()=>document.querySelector('.notification-event-definition h3')?.textContent==='音楽セッション');
  check(await page.locator('input[data-rule-kind],#rule-notification-message,#rule-notification-note').count()===0,'担当外では管理ルールの操作・文言を出さない');
  await page.locator('#notification-event').selectOption('public');await page.waitForSelector('[data-notification-part]');
  check(await page.locator('input[data-rule-kind]').count()===0,'管理者でないイベントでは管理ルールの操作を出さない');
  // 保存のためのGETを増やさず、非GETはルール保存POSTだけ。
- check(ruleGets.length===0&&ruleWrites.length>0&&ruleWrites.every(w=>/^POST \/api\/ui\/events\/managed\/notifications\/rules\/(opening|preparation) \{"enabled":(true|false),"expectedVersion":\d+(,"leadMinutes":\d+)?\}$/.test(w)),'非GETは管理ルールの保存POSTだけで、ルールのGETは作らない');
+ check(ruleGets.length===0&&ruleWrites.length>0&&ruleWrites.every(w=>/^POST \/api\/ui\/events\/managed\/notifications\/rules\/(opening|preparation) \{"enabled":(true|false),"expectedVersion":\d+(,"leadMinutes":(\d+|null))?\}$/.test(w)),'非GETは管理ルールの保存POSTだけで、ルールのGETは作らない');
  page.off('request',ruleWatch);
  // 認証失効（401）：ログインへ戻り、管理設定を残さない。
  await page.locator('#notification-event').selectOption('managed');await page.waitForSelector('input[data-rule-kind]');

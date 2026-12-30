@@ -401,20 +401,20 @@ window.SemNotificationView=(()=>{
  const leadHtml=(value,r,esc)=>{
   if(!value.canManage)return ` <span class="tiny muted">送る時刻：${leadText(r)}</span>`;
   const sid=esc(value.id),dis=!r.enabled||st.saving.has('rule/'+value.id+'/'+r.kind)?' disabled':'';
-  return ` <label class="inline"><span>何分前に送る</span> <input type="number" min="1" max="1440" step="1" inputmode="numeric" data-rule-lead-event="${sid}" data-rule-lead-kind="${r.kind}" value="${r.leadMinutes===null?'':r.leadMinutes}" placeholder="${LEAD_DEFAULT[r.kind]}"${dis}> 分前</label> <button type="button" data-rule-lead-save="${r.kind}"${dis}>何分前を保存</button><span class="tiny muted"> 空欄の間は既定（${LEAD_DEFAULT[r.kind]}分前）。1〜1440分。通知がONのときだけ変えられます。</span>`;};
+  return ` <label class="inline"><span>何分前に送る</span> <input type="number" min="1" max="1440" step="1" inputmode="numeric" data-rule-lead-event="${sid}" data-rule-lead-kind="${r.kind}" value="${r.leadMinutes===null?'':r.leadMinutes}" placeholder="${LEAD_DEFAULT[r.kind]}"${dis}> 分前</label> <button type="button" data-rule-lead-save="${r.kind}"${dis}>何分前を保存</button><span class="tiny muted"> 空欄で保存すると既定（${LEAD_DEFAULT[r.kind]}分前）に戻ります。1〜1440分。通知がONのときだけ変えられます。</span>`;};
  async function saveLead(btn,rule,ctx){
   const eventId=btn.closest('#notification-selection')?.querySelector('input[data-rule-lead-event]')?.dataset.ruleLeadEvent,kind=rule?.kind,key=eventId+'/'+kind;
   const input=[...document.querySelectorAll('input[data-rule-lead-kind]')].find(i=>i.dataset.ruleLeadKind===kind&&i.dataset.ruleLeadEvent===eventId);
   if(!input||!rule||!RULE_ROUTE[kind]||st.saving.has('rule/'+key)||!rule.enabled)return;
-  const raw=input.value.trim(),n=Number(raw);
-  if(raw===''||!Number.isInteger(n)||n<1||n>1440){setRuleMsg(eventId,'何分前かは、1〜1440の整数で入れてください。');input.focus();return;}
+  const raw=input.value.trim(),n=raw===''?null:Number(raw);
+  if(n!==null&&(!Number.isInteger(n)||n<1||n>1440)){setRuleMsg(eventId,'何分前かは、1〜1440の整数で入れてください。');input.focus();return;}
   const before={enabled:rule.enabled,version:rule.version,configured:rule.configured,leadMinutes:rule.leadMinutes};
   st.saving.add('rule/'+key);input.disabled=true;btn.disabled=true;setRuleMsg(eventId,'');
   const r=await api('/api/ui/events/'+encodeURIComponent(eventId)+'/notifications/rules/'+RULE_ROUTE[kind],{enabled:before.enabled,expectedVersion:before.version,leadMinutes:n});
   st.saving.delete('rule/'+key);input.disabled=false;btn.disabled=false;
   if(r.status===401){ctx.unauthorized();return;}
   const ok=r.status===200&&keys(r.json,'enabled,leadMinutes,version')&&r.json.enabled===before.enabled&&r.json.leadMinutes===n&&Number.isInteger(r.json.version)&&r.json.version>=before.version&&r.json.version<=before.version+1;
-  if(ok){Object.assign(rule,{version:r.json.version,leadMinutes:n,configured:true});st.ruleSaved.set(key,{enabled:rule.enabled,version:rule.version,configured:true,leadMinutes:n});setRuleMsg(eventId,'何分前を保存しました（'+n+'分前）。これから先に予定された通知から反映します。');return;}
+  if(ok){Object.assign(rule,{version:r.json.version,leadMinutes:n,configured:true});st.ruleSaved.set(key,{enabled:rule.enabled,version:rule.version,configured:true,leadMinutes:n});setRuleMsg(eventId,n===null?'何分前を空にして、既定（'+LEAD_DEFAULT[kind]+'分前）に戻しました。':'何分前を保存しました（'+n+'分前）。これから先に予定された通知から反映します。');return;}
   input.value=before.leadMinutes===null?'':String(before.leadMinutes);
   setRuleMsg(eventId,r.status===200?RULE_MSG.shape:r.status===429?RULE_MSG.throttled:r.status===404?RULE_MSG.notFound:r.status===409?RULE_MSG.conflict:r.status===0?RULE_MSG.unknown:RULE_MSG.failed);
   if(r.status===409)st.ctx?.reload?.();
