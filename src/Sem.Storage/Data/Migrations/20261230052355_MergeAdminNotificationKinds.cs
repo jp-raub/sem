@@ -25,7 +25,7 @@ namespace Sem.Storage.Data.Migrations
                 """);
             migrationBuilder.Sql("""
                 DELETE FROM "AdminNotificationPreferences"
-                WHERE "Kind" IN ('InvitationRequested', 'account-deletion-request', 'account-recovery-request')
+                WHERE "Kind" IN ('InvitationRequested', 'account-deletion-request', 'account-recovery-request');
                 """);
         }
 
