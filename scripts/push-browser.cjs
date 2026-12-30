@@ -8,6 +8,7 @@
 // 「別のユーザー」：この環境の仮想認証器の鍵は合成利用者1人分だけなので、別ユーザーのログインそのものは作れない。代わりに合成DB（node:sqlite）で端末行の所有者を別の合成利用者へ付け替え、
 // release が「所有者に関係なく、両鍵を持つ購読だけ」を切り離すこと・endpointだけ一致する別ユーザーの登録が409になることを実サーバーで確認する（サーバー側の網羅は tests/Sem.Push.Checks）。
 // 確認できないこと：実Pushサービスへの購読・通知の到達・実機の許可UI・iOSホーム画面。実のService Workerは登録・有効化・scopeまでをヘッドレスで確認する（通知表示は未確認）。
+const clickLogout = require('./logout-helper.cjs');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const ME = 'synthetic-user';
@@ -118,7 +119,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
  const waitBinding = text => page.waitForFunction(t => document.querySelector('#push-binding')?.textContent === t, text);
  const waitMessage = text => page.waitForFunction(t => (document.querySelector('#push-message')?.textContent || '').includes(t), text);
  const login = async () => { await page.locator('input[name=email]').fill('synthetic@example.invalid'); await page.locator('#login-form button.primary').click(); await page.waitForSelector('#login-form', { state: 'detached' }); await page.goto(base + '/#/'); /* 再ログイン後は開いていた画面へ戻る。この検査は一覧から続ける */ await page.waitForSelector('#signed-in-person'); };
- const logout = async () => { if (!(await page.locator('#logout').isVisible())) await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form'); };
+ const logout = async () => { await clickLogout(page); await page.waitForSelector('#login-form'); };
  const residual = async label => {
   const dump = await page.evaluate(() => document.documentElement.outerHTML + '\n' + location.href + '\n' + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie);
   for (const r of rows()) if (r.SessionHash) seen.add(r.SessionHash);

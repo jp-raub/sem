@@ -5,6 +5,7 @@
 // 画面ごとの検査は SECTIONS へ「セクション関数」として足す（セクションは自分の合成データを用意し、DB・画面を次のセクションへ引き継がない）。
 // 現在のセクション：全体管理者の権限の変更（WP22 PR②。POST /api/ui/admin/users/roles）、サイト設定（WP22 PR④。GET /api/ui/site-settings/editor・POST /api/ui/site-settings・GET /api/ui/site）。テーマのセクションは後続PRで足す。
 // 確認できること／できないことは docs/ui/ADMIN-USERS-CONNECTION.ja.md の「WP22 PR②」「WP22 PR④」に記す。
+const clickLogout = require('./logout-helper.cjs');
 const crypto = require('node:crypto');
 const ME = 'synthetic-user';
 const ROLES = /\/api\/ui\/admin\/users\/roles$/;
@@ -254,7 +255,7 @@ async function siteSection(c) {
  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL), 'pagehideでヘッダーは既定へ戻り、下書きを残さない');
  await readBudget(20); await page.reload(); await page.waitForFunction(READY); await enter(); await nameBox().fill('合成ログアウト前');
- if (!(await page.locator('#logout').isVisible())) await page.locator('#menu').click(); await page.locator('#logout').click(); await page.waitForSelector('#login-form');
+ await clickLogout(page); await page.waitForSelector('#login-form');
  check(await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && posts.length === 0, 'ログアウトでヘッダーは既定へ戻り、下書きは残らない（POST 0）');
  await relogin(); await readBudget(20);
  lap('サイト設定：下書きプレビュー');
