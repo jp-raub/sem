@@ -37,6 +37,8 @@ public static class GlobalAuditReader
     public const int ScanCap = 5000;
     const int ScanBatch = 500;
     public const string DeletedUser = "削除済みユーザー";
+    /// <summary>起動時の自動適用が監査へ書く操作者（Sem.Hosting の自動適用の操作者と同じ値。Web から適用コアを参照しない決まりのため値で持ち、検査で一致を確かめる）。</summary>
+    public const string AutoMigrationActorId = "host-migration";
 
     static string Short(string s) => s.Length <= 40 ? s : s[..40] + "…";
 
@@ -205,7 +207,15 @@ public static class GlobalAuditReader
         var names = (await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct))
             .ToDictionary(u => u.Id, u => u.DisplayName, StringComparer.Ordinal);
         var deleted = (await db.DeletedAccounts.AsNoTracking().Where(d => actorIds.Contains(d.UserId)).Select(d => d.UserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
-        string Person(string id) => deleted.Contains(id) ? DeletedUser : names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? Short(n) : EventAuditReader.UnknownUser;
+        // サーバー側（起動時・保守・運用者）の操作者は利用者ではないため、固定の名前で示す。
+        static string? HostActor(string id) => id switch
+        {
+            AutoMigrationActorId => "サーバー（起動時の自動更新）",
+            Sem.Authentication.HostEmergencyRecovery.ActorId => "運用者（サーバーでの操作）",
+            Sem.Hosting.MigrationWeb.CodeActorId => "保守コードでの操作",
+            _ => null,
+        };
+        string Person(string id) => HostActor(id) is { } host ? host : deleted.Contains(id) ? DeletedUser : names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? Short(n) : EventAuditReader.UnknownUser;
         string Title(string? eventId) => eventId is not null && titles.TryGetValue(eventId, out var t) && !string.IsNullOrWhiteSpace(t) ? Short(t) : "";
 
             (string EventTitle, string Kind, string Label) Entity(string entityId)

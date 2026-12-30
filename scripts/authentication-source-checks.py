@@ -2879,3 +2879,11 @@ assert 'main#app .preview-page.my-account,main#app #mail-settings.preview-page,m
 assert 'max-width:320px' not in (web/'ProductUI/event-view.js').read_text()
 assert 'SEM_FOCUSED_WIDTH' in (root/'scripts/product-authentication-browser.cjs').read_text() and (root/'scripts/width-browser.cjs').exists()
 print('横幅の統一: 枠・入力欄は描画範囲いっぱい・スマホ幅でもサービス管理の項目が見える。')
+
+# 操作履歴の名前付け：Audits へ生SQLで書く行は、操作の名前を文字列リテラルで直書きせず、定数（AuditAction）かパラメーターで渡す。
+# 直書きは、操作履歴の名前の対応表を検査する反射の検査（GlobalAuditChecks）が拾えず、「その他の操作」と表示される原因になった（MigrationApplied・BackupRestored）。
+for _p in (root/'src').rglob('*.cs'):
+    if 'Migrations' in _p.parts: continue
+    for _m in re.finditer(r'INSERT\s+INTO\s+(?:main\.)?"?Audits"?\s*\([^)]*\)\s*VALUES\s*\(([^)]*)\)',_p.read_text(encoding='utf-8')):
+        assert not re.search(r"'[A-Z][A-Za-z]+'",_m.group(1)),(_p.name,'Auditsへ生SQLで書く操作の名前を直書きしない（定数AuditActionをパラメーターで渡す）')
+print('操作履歴の名前付け: Auditsへ生SQLで書く操作の名前は定数で渡し、名前の対応表の検査から漏れない。')

@@ -35,6 +35,9 @@ public static class OperationHistoryCatalog
         ["PushDeviceRemoved"] = ("マイアカウント／通知を受け取る端末", "端末の削除"),
         ["PushDeviceGone"] = ("マイアカウント／通知を受け取る端末", "端末の登録の失効（送信で購読が無効と分かった）"),
         ["PushDeviceTestSent"] = ("マイアカウント／通知を受け取る端末", "テスト通知の送信"),
+        // サーバー側（起動時・保守画面・運用者）が書く操作。操作者は利用者ではなく、固定の名前で示す（GlobalAuditReader）。
+        ["MigrationApplied"] = ("サービスの運用／データベースの更新", "マイグレーションの適用（データベースの更新）"),
+        ["BackupRestored"] = ("バックアップ管理／サービス全体の復旧", "バックアップからのサービス全体の復旧"),
         ["BackupDeleted"] = ("バックアップ管理／バックアップ一覧", "バックアップの削除"),
         ["MailTemplateUpdated"] = ("通知設定／メール文面", "メール文面の変更"),
         ["MailTemplateReset"] = ("通知設定／メール文面", "メール文面を既定に戻す"),
