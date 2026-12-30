@@ -2774,6 +2774,11 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(8);
 
+                    b.Property<int>("DailyDigestMinuteJst")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<int>("DeliveryRetentionDays")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")

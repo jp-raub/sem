@@ -878,6 +878,17 @@
       "authSafe": true,
       "sha256": "2a6da7dd3a81d2bcd93c917172203112ca06e0d8f6ef7d8b2448e9f17b464cf7",
       "note": "表 UserServiceNoticeOptOuts（本人宛てのサービス通知をオフにした種類。行なし＝オン）と AccountDevices（アクセスした端末の最小の記録。種類・ブラウザー・OSの粗い分類だけ）の追加と、PushDevices への NULL可の列 AccountDeviceId の追加（端末との紐付け）。FK AspNetUsers Restrict。認証表（AspNetUsers）は変えない。区分は manual（前例どおり。auto への変更は別承認）"
+    },
+    {
+      "id": "20261230064500_AddDailyDigestMinute",
+      "class": "manual",
+      "kinds": [
+        "add-defaulted-column"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "41d265c05fad3968bc7b4b0c4e0c55d44c87653c53c9410861409ef303d272e8",
+      "note": "ServiceSettings へ日次ダイジェスト送信時刻の「分」の列 DailyDigestMinuteJst（NOT NULL・既定0）を足すだけ。認証表は変えない。区分は manual（前例どおり）"
     }
   ]
 }

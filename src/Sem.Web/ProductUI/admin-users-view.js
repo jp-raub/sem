@@ -351,7 +351,7 @@ window.SemAdminUsers=(()=>{
   // 編集する区画の下書きだけを作る（他の区画は読取のまま）。
   Object.assign(s,{editing:true,draft:null,note:null,unknown:false,conflict:false,pending:null,busy:false});if(!auto){presetNotice='';questionNotice='';siteNotice='';themeNotice='';themeError='';noticeShown='';}
   if(scope==='pr'||scope==='all'&&!s.view)s.draft=toDraft(s.base.presets);
-  if(scope==='ss'||scope==='all')Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays),hour:String(s.ss.base.dailyDigestHourJst)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
+  if(scope==='ss'||scope==='all')Object.assign(s.ss,{draft:{name:s.ss.base.name,description:s.ss.base.description,days:String(s.ss.base.deliveryRetentionDays),hour:String(s.ss.base.dailyDigestHourJst),minute:String(s.ss.base.dailyDigestMinuteJst)},unknown:false,conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   if(scope==='q'||scope==='all')Object.assign(s.q,{draft:toQDraft(s.q.base.questions),deleted:[],unknown:false,conflict:false,pending:null});
   $('#begin-site')?.remove();mountBar();lockOthers();noticeFreeze=!!auto;try{sync(auto?null:{ss:'#site-name',pr:'#add-part-definition',q:'#add-profile-question',all:'#site-name'}[scope]);}finally{noticeFreeze=false;}previewNow();
  }
@@ -556,7 +556,7 @@ window.SemAdminUsers=(()=>{
  const SITE_TOAST='サイト名は必須です（60文字以内）。表示説明は80文字以内です。';
  const SF={
   name:'サイト名は必須です（60文字以内）。使えない文字（制御文字など）は入力できません。',description:'表示説明は80文字以内です。使えない文字（制御文字など）は入力できません。',
-  dailyDigestHourJst:'日次ダイジェストの送信時刻は、0〜23時の整数で選んでください。',
+  dailyDigestHourJst:'日次ダイジェストの送信時刻は、時（0〜23）と分（0〜59）で選んでください。',
   deliveryRetentionDays:'送信記録の保持日数は、-1以上の整数で入力してください（-1＝無制限、0＝残さない）。',
   body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',
   siteVersion:'サイト設定は他の画面・操作で更新されています（自動では上書きしません）。「最新を読み込む」で最新の内容に下書きを重ね、確認してもう一度保存してください。'
@@ -569,8 +569,9 @@ window.SemAdminUsers=(()=>{
  const ssDaysDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&ssDays(t.draft)!==t.base.deliveryRetentionDays;};
  const ssDaysWire=()=>ssDaysDirty()?{deliveryRetentionDays:ssDays(site.ss.draft)}:{};
  const ssHour=d=>{const t=String(d?.hour??'').trim();if(!/^\d{1,2}$/.test(t))return null;const n=Number(t);return n>=0&&n<=23?n:null;};
- const ssHourDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&ssHour(t.draft)!==t.base.dailyDigestHourJst;};
- const ssHourWire=()=>ssHourDirty()?{dailyDigestHourJst:ssHour(site.ss.draft)}:{};
+ const ssMin=d=>{const t=String(d?.minute??'0').trim();if(!/^\d{1,2}$/.test(t))return null;const n=Number(t);return n>=0&&n<=59?n:null;};
+ const ssHourDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(ssHour(t.draft)!==t.base.dailyDigestHourJst||ssMin(t.draft)!==t.base.dailyDigestMinuteJst);};
+ const ssHourWire=()=>ssHourDirty()?{dailyDigestHourJst:ssHour(site.ss.draft),dailyDigestMinuteJst:ssMin(site.ss.draft)}:{};
  const ssRank=n=>n===-1?Infinity:n;
  const ssNeedsConfirm=()=>{const t=site?.ss,n=t?.draft?ssDays(t.draft):null;return n!==null&&!t.pending&&ssRank(n)<ssRank(t.base.deliveryRetentionDays);};
  const ssDirty=()=>{const t=site?.ss;return !!t?.draft&&!!t.base&&(t.draft.name.trim()!==t.base.name||t.draft.description.trim()!==t.base.description||ssDaysDirty()||ssHourDirty());};
@@ -580,7 +581,7 @@ window.SemAdminUsers=(()=>{
   if(n.length===0||points(n)>SITE_NAME_MAX||BADCHAR.test(n)||LONE.test(n))r.name=SF.name;
   if(points(m)>SITE_DESC_MAX||BADCHAR.test(m)||LONE.test(m))r.description=SF.description;
   if(ssDays(d)===null)r.deliveryRetentionDays=SF.deliveryRetentionDays;
-  if(ssHour(d)===null)r.dailyDigestHourJst=SF.dailyDigestHourJst;
+  if(ssHour(d)===null||ssMin(d)===null)r.dailyDigestHourJst=SF.dailyDigestHourJst;
   return r;
  }
  const ssCheck=()=>{const p=ssProblems(site.ss.draft);return p.name?'name':p.description?'description':p.deliveryRetentionDays?'deliveryRetentionDays':p.dailyDigestHourJst?'dailyDigestHourJst':'';};
@@ -591,9 +592,9 @@ window.SemAdminUsers=(()=>{
  function ssApply(r){
   const t=site.ss;let sent;try{sent=JSON.parse(t.pending);}catch{return false;}
   const v=r.json;
-  if(!(r.status===200&&keys(v,'dailyDigestHourJst,deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.dailyDigestHourJst)&&v.dailyDigestHourJst>=0&&v.dailyDigestHourJst<=23&&(sent.dailyDigestHourJst===undefined||v.dailyDigestHourJst===sent.dailyDigestHourJst)&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.deliveryRetentionDays<=DAYS_MAX&&(sent.deliveryRetentionDays===undefined||v.deliveryRetentionDays===sent.deliveryRetentionDays)&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
-  const saved={name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays,dailyDigestHourJst:v.dailyDigestHourJst};
-  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description,days:String(saved.deliveryRetentionDays),hour:String(saved.dailyDigestHourJst)},pending:null,unknown:false,conflict:false,errors:{},confirming:false,confirmed:false});
+  if(!(r.status===200&&keys(v,'dailyDigestHourJst,dailyDigestMinuteJst,deliveryRetentionDays,description,name,version')&&Number.isSafeInteger(v.dailyDigestHourJst)&&v.dailyDigestHourJst>=0&&v.dailyDigestHourJst<=23&&Number.isSafeInteger(v.dailyDigestMinuteJst)&&v.dailyDigestMinuteJst>=0&&v.dailyDigestMinuteJst<=59&&(sent.dailyDigestHourJst===undefined||(v.dailyDigestHourJst===sent.dailyDigestHourJst&&v.dailyDigestMinuteJst===sent.dailyDigestMinuteJst))&&Number.isSafeInteger(v.deliveryRetentionDays)&&v.deliveryRetentionDays>=-1&&v.deliveryRetentionDays<=DAYS_MAX&&(sent.deliveryRetentionDays===undefined||v.deliveryRetentionDays===sent.deliveryRetentionDays)&&v.name===sent.name&&v.description===sent.description&&Number.isSafeInteger(v.version)&&v.version>=sent.expectedVersion+1))return false;
+  const saved={name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays,dailyDigestHourJst:v.dailyDigestHourJst,dailyDigestMinuteJst:v.dailyDigestMinuteJst};
+  Object.assign(t,{base:saved,draft:{name:saved.name,description:saved.description,days:String(saved.deliveryRetentionDays),hour:String(saved.dailyDigestHourJst),minute:String(saved.dailyDigestMinuteJst)},pending:null,unknown:false,conflict:false,errors:{},confirming:false,confirmed:false});
   siteNotice='サイトの基本設定を保存しました。';previewFn?.({name:saved.name||SITE_DEFAULT,description:saved.description},saved);return true;
  }
  async function readSiteSettings(signal){
@@ -602,8 +603,8 @@ window.SemAdminUsers=(()=>{
   if(!r.ok)throw Error('site-settings');
   const t=await r.text();if(t.length>4096)throw Error('site-settings');
   const v=JSON.parse(t);
-  if(!keys(v,'dailyDigestHourJst,deliveryRetentionDays,description,name,version')||!Number.isSafeInteger(v.dailyDigestHourJst)||v.dailyDigestHourJst<0||v.dailyDigestHourJst>23||!Number.isSafeInteger(v.deliveryRetentionDays)||v.deliveryRetentionDays<-1||v.deliveryRetentionDays>DAYS_MAX||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
-  return {name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays,dailyDigestHourJst:v.dailyDigestHourJst};
+  if(!keys(v,'dailyDigestHourJst,dailyDigestMinuteJst,deliveryRetentionDays,description,name,version')||!Number.isSafeInteger(v.dailyDigestHourJst)||v.dailyDigestHourJst<0||v.dailyDigestHourJst>23||!Number.isSafeInteger(v.dailyDigestMinuteJst)||v.dailyDigestMinuteJst<0||v.dailyDigestMinuteJst>59||!Number.isSafeInteger(v.deliveryRetentionDays)||v.deliveryRetentionDays<-1||v.deliveryRetentionDays>DAYS_MAX||!text(v.name,240)||v.name.length<1||!text(v.description,240)||!Number.isSafeInteger(v.version)||v.version<0)throw Error('site-settings');
+  return {name:v.name,description:v.description,version:v.version,deliveryRetentionDays:v.deliveryRetentionDays,dailyDigestHourJst:v.dailyDigestHourJst,dailyDigestMinuteJst:v.dailyDigestMinuteJst};
  }
  // 下書きをヘッダーのブランドへ重ねる（サーバーへは送らない・保存しない）。編集中でなければ何もしない。
  function previewNow(confirmed){
@@ -624,8 +625,10 @@ window.SemAdminUsers=(()=>{
  function digestBlock(t,editing,off,d){
   const {esc}=env,err=editing?t.errors.dailyDigestHourJst:'';
   const val=editing&&d.hour!==undefined?d.hour:String(d.dailyDigestHourJst);
-  const opts=Array.from({length:24},(_,h)=>`<option value="${h}"${String(h)===val?' selected':''}>${h}時</option>`).join('');
-  return `<div id="site-digest"><div class="form-grid"><label><span class="compact-caption">日次ダイジェストの送信時刻（日本時間）</span><select id="site-digest-hour" name="DailyDigestHourJst" aria-describedby="site-digest-help${err?' site-error-dailyDigestHourJst':''}"${err?' aria-invalid="true"':''} ${off?'disabled':''}>${opts}</select>${err?`<span class="error tiny" id="site-error-dailyDigestHourJst" data-site-error="dailyDigestHourJst" role="alert">${esc(err)}</span>`:''}</label></div><p class="tiny muted" id="site-digest-help">管理者向けの日次ダイジェストメールを、前日分の集計としてこの時刻以降に送ります。既定は8時です。</p></div>`;
+  const mval=editing&&d.minute!==undefined?d.minute:String(d.dailyDigestMinuteJst??0);
+  const opts=Array.from({length:24},(_,h)=>`<option value="${h}"${String(h)===val?' selected':''}>${String(h).padStart(2,'0')}</option>`).join('');
+  const mopts=Array.from({length:60},(_,m)=>`<option value="${m}"${String(m)===mval?' selected':''}>${String(m).padStart(2,'0')}</option>`).join('');
+  return `<div id="site-digest"><div class="form-grid"><label><span class="compact-caption">日次ダイジェストの送信時刻（日本時間・HH:mm）</span><span class="inline-time"><select id="site-digest-hour" name="DailyDigestHourJst" aria-label="送信時刻の時" aria-describedby="site-digest-help${err?' site-error-dailyDigestHourJst':''}"${err?' aria-invalid="true"':''} ${off?'disabled':''}>${opts}</select>:<select id="site-digest-minute" name="DailyDigestMinuteJst" aria-label="送信時刻の分" ${err?'aria-invalid="true" ':''}${off?'disabled':''}>${mopts}</select></span>${err?`<span class="error tiny" id="site-error-dailyDigestHourJst" data-site-error="dailyDigestHourJst" role="alert">${esc(err)}</span>`:''}</label></div><p class="tiny muted" id="site-digest-help">管理者向けの日次ダイジェストメールを、前日分の集計としてこの時刻以降に送ります。既定は08:00です。</p></div>`;
  }
  function retentionBlock(t,editing,lock,d,off){
   const {esc}=env,err=editing?t.errors.deliveryRetentionDays:'';
@@ -654,6 +657,11 @@ window.SemAdminUsers=(()=>{
   name.oninput=input('name');desc.oninput=input('description');
   const days=$('#site-retention-days'),ok=$('#site-retention-confirm-ok'),no=$('#site-retention-confirm-cancel');
   const hourSel=$('#site-digest-hour');
+  const minSel=$('#site-digest-minute');
+  if(minSel)minSel.onchange=()=>{
+   const t=site.ss;if(!site.editing||locked()||!t.draft)return;
+   t.draft.minute=minSel.value;paintBar();
+  };
   if(hourSel)hourSel.onchange=()=>{
    const t=site.ss;if(!site.editing||locked()||!t.draft)return;
    t.draft.hour=hourSel.value;
@@ -680,7 +688,7 @@ window.SemAdminUsers=(()=>{
   }
   if(site!==s||!s.editing)return;
   const t=s.ss,b=t.base,d=t.draft;
-  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description,days:d.days===String(b.deliveryRetentionDays)?String(latest.deliveryRetentionDays):d.days,hour:d.hour===String(b.dailyDigestHourJst)?String(latest.dailyDigestHourJst):d.hour},conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
+  Object.assign(t,{base:latest,draft:{name:d.name===b.name?latest.name:d.name,description:d.description===b.description?latest.description:d.description,days:d.days===String(b.deliveryRetentionDays)?String(latest.deliveryRetentionDays):d.days,hour:d.hour===String(b.dailyDigestHourJst)?String(latest.dailyDigestHourJst):d.hour,minute:d.minute===String(b.dailyDigestMinuteJst)?String(latest.dailyDigestMinuteJst):d.minute},conflict:false,pending:null,errors:{},confirming:false,confirmed:false});
   Object.assign(s,{busy:false,note:{text:'最新のサイト設定を読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
   sync('#site-name');previewNow(latest);
  }

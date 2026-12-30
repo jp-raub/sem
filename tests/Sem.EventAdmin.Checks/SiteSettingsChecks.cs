@@ -89,7 +89,7 @@ static class SiteSettingsChecks
         var e0 = (await ca.Get(Editor)); var p0 = await cg.Get(Site);
         Check(e0.Code == 200 && Str(e0.Json(), "name") == "SESSION ROOM" && Str(e0.Json(), "description") == "" && Ver(e0.Json()) == 0, "行なしでSiteStatesもなければ \"SESSION ROOM\"・説明は空・版0");
         Check(p0.Code == 200 && Str(p0.Json(), "name") == "SESSION ROOM" && p0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["description", "name"]), "公開用はname・descriptionだけ（版を返さない）");
-        Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["dailyDigestHourJst", "deliveryRetentionDays", "description", "name", "version"]) && e0.Json().GetProperty("deliveryRetentionDays").GetInt32() == 90 && e0.Json().GetProperty("dailyDigestHourJst").GetInt32() == 8, "編集用のキーはdailyDigestHourJst（既定8）・deliveryRetentionDays（既定90）・name・description・version");
+        Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["dailyDigestHourJst", "dailyDigestMinuteJst", "deliveryRetentionDays", "description", "name", "version"]) && e0.Json().GetProperty("deliveryRetentionDays").GetInt32() == 90 && e0.Json().GetProperty("dailyDigestHourJst").GetInt32() == 8, "編集用のキーはdailyDigestHourJst（既定8）・deliveryRetentionDays（既定90）・name・description・version");
         await h.Db(async d => { d.SiteStates.Add(new SiteState { Id = 1, Name = "合成旧サイト名" }); await d.SaveChangesAsync(); });
         var e1 = await ca.Get(Editor);
         Check(Str(e1.Json(), "name") == "合成旧サイト名" && Ver(e1.Json()) == 0 && Str((await cg.Get(Site)).Json(), "name") == "合成旧サイト名", "行なしならSiteStatesの名前（版0・説明は空）");
@@ -323,6 +323,26 @@ static class SiteSettingsChecks
         }
         Check((await HourAudits()).Count == 4, "値が変わった回数（9,0,23,8）だけ DailyDigestHourChanged");
         var editor = await ca.Get(Editor); var pub = await ca.Get("/api/ui/site");
+
+        // 分（dailyDigestMinuteJst）。時とセットで送る。0〜59、型は整数のみ。分だけ変えても監査が1件。
+        Dictionary<string, object?> RM(long expected, object? hour, object? minute) { var q = R(expected, hour); q["dailyDigestMinuteJst"] = minute; return q; }
+        foreach (var (label, json) in new (string, string)[] { ("-1", "-1"), ("60", "60"), ("小数", "30.5"), ("文字列", "\"30\""), ("null", "null") })
+        {
+            var cur = Ver((await ca.Get(Editor)).Json());
+            var r = await ca.Send(HttpMethod.Post, Save, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":" + cur + ",\"name\":\"送信時刻検査\",\"description\":\"\",\"dailyDigestHourJst\":8,\"dailyDigestMinuteJst\":" + json + "}");
+            Check(r.Code == 400 && Code(r) == "dailyDigestMinuteJst", $"送信の分 {label} は400 dailyDigestMinuteJst。実際：{r.Code}");
+        }
+        var onlyMinute = Req(Ver((await ca.Get(Editor)).Json()), "送信時刻検査", ""); onlyMinute["dailyDigestMinuteJst"] = 15;
+        Check((await ca.Post(Save, onlyMinute)).Code == 400, "分だけの本文（時なし）は400");
+        var hourBefore = (await HourAudits()).Count;
+        var m30 = await ca.Post(Save, RM(Ver((await ca.Get(Editor)).Json()), 8, 30));
+        var minuteStored = await h.Db(d => d.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.DailyDigestMinuteJst).SingleAsync());
+        Check(m30.Code == 200 && m30.Json().GetProperty("dailyDigestMinuteJst").GetInt32() == 30 && minuteStored == 30 && (await HourAudits()).Count == hourBefore + 1, "8:30にすると分も保存され、DailyDigestHourChanged が1件増える");
+        var keepMin = await ca.Post(Save, R(Ver((await ca.Get(Editor)).Json()), 8));
+        Check(keepMin.Code == 200 && keepMin.Json().GetProperty("dailyDigestMinuteJst").GetInt32() == 30, "分のない本文（時だけ）は現在の分（30）を保つ");
+        var back = await ca.Post(Save, RM(Ver((await ca.Get(Editor)).Json()), 8, 0));
+        Check(back.Code == 200 && back.Json().GetProperty("dailyDigestMinuteJst").GetInt32() == 0, "8:00に戻せる");
+        editor = await ca.Get(Editor); pub = await ca.Get("/api/ui/site");
         Check(editor.Code == 200 && Hour(editor) == 8 && !pub.Body.Contains("Digest"), "編集用GETに出て、公開のサイト情報には出ない");
         var audits = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "DailyDigestHourChanged").ToListAsync());
         Check(audits.All(x => x.EntityId == "site" && x.ActorId == admin.Id && x.Id.StartsWith("ssh:") && !x.Id.StartsWith("sst:") && x.Detail is null), "監査は操作の事実だけ（値は書かない）");
