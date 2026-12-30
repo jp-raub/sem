@@ -143,7 +143,7 @@ async function body({ page, context, reference, base, check, database, errors, r
   if (gotParts !== wantText) { const i = [...gotParts].findIndex((c, k) => c !== wantText[k]); console.log('差分 画面=' + gotParts.slice(Math.max(0, i - 120), i + 120) + '\n     期待=' + wantText.slice(Math.max(0, i - 120), i + 120)); }
   check(gotParts === wantText, label + '：比較表（パート・記録点・当初／最新計画・実績・状態）が投影と一致');
   check(s.bar.count === done + ' / ' + pj.rows.length + ' 完了' && s.bar.h2 === (e.act ? e.curRow.title : pj.rows.length ? 'イベント完了' : 'タイムパートなし') && s.bar.next === '次の記録：' + (e.act ? e.act.label : pj.rows.length ? '全パートの終了を記録済み' : '記録するパートがありません'), label + '：N/M完了・現在のパート名・「次の記録：…」が投影（nextAction.label）と一致（' + s.bar.count + ' / ' + s.bar.next + '）');
-  check(s.health.startsWith('schedule-health ' + (pj.health.behind ? 'behind' : 'on-time') + '|'), label + '：健康表示が投影と一致');
+  check(s.health.startsWith('schedule-health ' + (pj.health.deltaMs > 60000 ? 'behind' : 'on-time') + ' '), label + '：健康表示が投影と一致');
   return s;
  };
 

@@ -133,11 +133,11 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  // ---- 1 表示条件：全体管理者または担当管理者だけ。一般・非担当管理者にはタブもAPI呼出しも無い ----
  let g0 = rxGets.length;
  await open(E, NAME); await page.waitForTimeout(700);
- check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 3 && rxGets.length === g0 && rxOther.length === 0, '一般ユーザー（非管理者）：チェックインのタブもパネルも出さず、受付一覧のAPIも呼ばない');
+ check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 2 && rxGets.length === g0 && rxOther.length === 0, '一般ユーザー（非管理者）：チェックインのタブもパネルも出さず、受付一覧のAPIも呼ばない');
  check((await context.request.get(base + '/api/ui/events/' + E + '/receptions')).status() === 404, '一般ユーザーの直接GETは404');
  run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)', E2, ME, '2031-01-01T00:00:00.000Z');
  await reload(NAME); // 非担当（別イベントの担当管理者）
- check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 3 && rxGets.length === g0 && await page.locator('#edit-event').count() === 0, '別イベントの担当管理者（このイベントでは非担当）：タブもパネルも出さずAPIも呼ばない');
+ check(await page.locator(REC).count() === 0 && await page.locator('#roster-content thead th').count() === 2 && rxGets.length === g0 && await page.locator('#edit-event').count() === 0, '別イベントの担当管理者（このイベントでは非担当）：タブもパネルも出さずAPIも呼ばない');
  run('INSERT INTO EventAdmins (EventId, UserId, GrantedAt) VALUES (?,?,?)', E, ME, '2031-01-01T00:00:00.000Z');
  await reload(NAME);
  check(await page.locator('[data-ops-tab="checkin"]').count() === 0 && (await page.locator(TAB).textContent()) === 'チェックイン' && await page.locator(PANE).count() === 1, '担当管理者（全体管理者でない）：「チェックイン」タブは無く、「参加者」タブの名簿へ受付の部分を出す');
