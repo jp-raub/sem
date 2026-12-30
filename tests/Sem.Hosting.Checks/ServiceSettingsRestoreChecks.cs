@@ -67,13 +67,13 @@ static partial class BackupRunnerChecks
         Check(ServiceSettingsRestorer.Load(l.Bk, SsId(unver)).Stage == "unverified", "作成途中の保管は戻せない（unverified）");
 
         // ---- 試算：何も変えない ----
-        var dry = ServiceSettingsRestorer.Apply(l.Db, content!, migrations!, "synthetic", SsNow, dryRun: true);
+        var dry = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true);
         Check(dry.Stage == "ok" && dry.Total > 0 && dry.Tables.All(t => t.Changed > 0), "試算：全項目に変更がある " + string.Join(",", dry.Tables.Select(t => t.Table + "=" + t.Changed)));
         Check(Fixed(l) == stateB, "試算は何も変えない");
 
         // ---- 適用 ----
         var vBefore = Scalar(l.Db, "SELECT \"RowVersion\" FROM \"ServiceSettings\"");
-        var done = ServiceSettingsRestorer.Apply(l.Db, content!, migrations!, "synthetic", SsNow, dryRun: false);
+        var done = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: false);
         Check(done.Stage == "ok" && done.Total == dry.Total, "適用：試算と同じ件数");
         var after = Fixed(l);
         // 回答ありの設問Q2・使われている配色は残る（使わない／別の扱い）ので、Aとの差はそれだけになる。
@@ -91,18 +91,30 @@ static partial class BackupRunnerChecks
         Check(Scalar(l.Db, "SELECT count(*) FROM \"MailSettingsRevisions\"") == 1 && Q(l, "SELECT \"State\" FROM \"MailSettingsRevisions\"") == "Draft", "メール送信設定には触れない");
         Check(Q(l, "SELECT \"UpdatedBy\" FROM \"BackupSchedules\"") == "synthetic" && Scalar(l.Db, "SELECT \"UpdatedAt\" FROM \"BackupSchedules\"") == SsNow.ToUnixTimeSeconds(), "更新者・時刻は戻した操作の値");
         // 2回目は変更なし（同じ内容に触れない・版も上げない）
-        var again = ServiceSettingsRestorer.Apply(l.Db, content!, migrations!, "synthetic", SsNow, dryRun: false);
+        var again = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: false);
         Check(again.Stage == "ok" && again.Total == 0 && Fixed(l) == after && Scalar(l.Db, "SELECT \"RowVersion\" FROM \"ServiceSettings\"") == vBefore + 1, "もう一度戻しても変更なし（版も上げない）");
 
         // ---- 拒否・失敗 ----
-        var stale = ServiceSettingsRestorer.Apply(l.Db, content!, [.. migrations!, "20990101_Future"], "synthetic", SsNow, dryRun: false);
-        Check(stale.Stage == "migrations" && Fixed(l) == after, "migrationが違えば戻さない（migrations）");
+        // 形の判定（migrationの一覧は見ない）：無関係なmigrationが増えても、列が合えば戻せる。
+        Exec(l.Db, "INSERT INTO \"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") VALUES ('29991231000000_Unrelated','10.0.0')");
+        var moreMig = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true);
+        Check(moreMig.Stage == "ok", "保管のあとにmigrationが増えても、設定の表の形が同じなら戻せる");
+        Exec(l.Db, "ALTER TABLE \"ServiceSettings\" ADD COLUMN \"NewNullable\" TEXT NULL");
+        Exec(l.Db, "ALTER TABLE \"ServiceSettings\" ADD COLUMN \"NewWithDefault\" INTEGER NOT NULL DEFAULT 5");
+        Check(ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true).Stage == "ok", "今の表にだけある列が省略できる（NULL可・既定値あり）なら戻せる");
+        string Mutate(Action<System.Text.Json.Nodes.JsonObject> f) { var n = System.Text.Json.Nodes.JsonNode.Parse(content!)!.AsObject(); f(n["tables"]!["ServiceSettings"]![0]!.AsObject()); return n.ToJsonString(); }
+        var extra = System.Text.Encoding.UTF8.GetBytes(Mutate(o => o["GoneColumn"] = 1));
+        var missing = System.Text.Encoding.UTF8.GetBytes(Mutate(o => o.Remove("Name")));
+        Check(ServiceSettingsRestorer.Apply(l.Db, extra, "synthetic", SsNow, dryRun: false).Stage == "schema" && Fixed(l) == after, "保管にあって今の表に無い列（削除・改名）があれば戻さない（schema）");
+        Check(ServiceSettingsRestorer.Apply(l.Db, missing, "synthetic", SsNow, dryRun: false).Stage == "schema" && Fixed(l) == after, "今の表の必須の列が保管に無ければ戻さない（schema）");
+        Exec(l.Db, "CREATE TABLE \"ZzNeedsColumn\" (\"A\" INTEGER)"); // 戻す対象外の表の追加は影響しない
+        Check(ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true).Stage == "ok", "戻す対象でない表の追加は影響しない");
         Exec(l.Db, "UPDATE \"ServiceSettings\" SET \"Name\"='C名'");
         var bad = JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, tables = ServiceSettingsBackupCatalog.Tables.ToDictionary(t => t, t => t switch {
             "ServiceSettings" => (object)new[] { new Dictionary<string, object?> { ["Id"] = 1, ["Name"] = "Z名", ["Description"] = "", ["RowVersion"] = 1, ["DeliveryRetentionDays"] = 90, ["DailyDigestHourJst"] = 8 } },
             "ProfileQuestions" => new[] { new Dictionary<string, object?> { ["Id"] = "x", ["Text"] = "t", ["Type"] = "Bad", ["Enabled"] = 1, ["SortOrder"] = 0, ["RowVersion"] = 1 } },
             _ => Array.Empty<object>() }) });
-        var failed = ServiceSettingsRestorer.Apply(l.Db, bad, migrations!, "synthetic", SsNow, dryRun: false);
+        var failed = ServiceSettingsRestorer.Apply(l.Db, bad, "synthetic", SsNow, dryRun: false);
         Check(failed.Stage == "failed" && Q(l, "SELECT \"Name\" FROM \"ServiceSettings\"") == "C名" && NoLeak(l, failed.Stage), "途中で失敗したら全体を取り消す（先に書いた共通設定も戻らず元のまま）");
         // 改ざん（チェックサム）
         var dir = Path.Combine(l.Bk, snap.Name!); File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"schema\":1,\"tables\":{}}");
