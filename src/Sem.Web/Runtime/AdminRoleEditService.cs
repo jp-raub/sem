@@ -204,7 +204,12 @@ public sealed class AdminRoleEditService(ApplicationDbContext db, TimeProvider c
         // ---- 監査：操作の事実（対象の利用者ID）だけ。名前・メール・理由は書かない。同じコミット。
         var at = clock.GetUtcNow().ToUnixTimeSeconds();
         for (var i = 0; i < input.Changes.Length; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = input.Changes[i].IsAdmin ? GrantedAction : RevokedAction, EntityId = input.Changes[i].UserId, At = at });
+        {
+            // 状態データは権限の有無だけ（名前・メールは入れない。対象は利用者ID）。
+            var was = AuditState.Build(("全体管理者の権限", input.Changes[i].IsAdmin ? "なし" : "あり"));
+            var after = AuditState.Build(("全体管理者の権限", input.Changes[i].IsAdmin ? "あり" : "なし"));
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = input.Changes[i].IsAdmin ? GrantedAction : RevokedAction, EntityId = input.Changes[i].UserId, BeforeState = was, AfterState = after, At = at });
+        }
         if (await db.SaveChangesAsync(ct) != input.Changes.Length) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return await CurrentAsync(input, ct);

@@ -31,6 +31,10 @@ static class GlobalAuditChecks
             // 認証・初期設定の監査（QN04＝A）。サービスの定数と同じ操作名・対象
             d.Audits.Add(new Audit { Id = "ga-a3", ActorId = general.Id, Action = "JoinCompleted", EntityId = "invitation:ga-inv", At = 4_100_000_300, Detail = "招待からの登録を完了（メール確認・パスキー登録・有効化・招待の人数を1人分消費）" });
             d.Audits.Add(new Audit { Id = "ga-a4", ActorId = admin.Id, Action = "PrivilegedSetupCompleted", EntityId = "setup:privileged", At = 4_100_000_400, Detail = "特権アカウントの初期設定を完了（メール確認・最初のパスキー登録・有効化・初期化の完了）" });
+            // 操作履歴の詳細：操作前後の状態データありの行（サイト設定）・新規作成（操作前なし）・状態データなしの行（導入前の行を想定）
+            d.Audits.Add(new Audit { Id = "ga-s1", ActorId = admin.Id, Action = "SiteSettingsUpdated", EntityId = "site", At = 4_100_000_500, BeforeState = AuditState.Build(("サイト名", "旧サイト"), ("保持日数", 90)), AfterState = AuditState.Build(("サイト名", "新サイト\n改行"), ("保持日数", 30)) });
+            d.Audits.Add(new Audit { Id = "ga-s2", ActorId = admin.Id, Action = "SystemThemeCreated", EntityId = "thm:ga", At = 4_100_000_600, AfterState = AuditState.Build(("名前", "新しい配色")) });
+            d.Audits.Add(new Audit { Id = "ga-s3", ActorId = admin.Id, Action = "BackupManualRun", EntityId = "backup", At = 4_100_000_700 });
             await d.SaveChangesAsync();
         });
         var anon = h.NewClient();
@@ -45,7 +49,7 @@ static class GlobalAuditChecks
         Check(ok.Code == 200 && ok.Headers.Contains("no-store"), "全体管理者は200・no-store");
         var root = ok.Json();
         var rows = root.GetProperty("rows").EnumerateArray().ToArray();
-        Check(root.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["rows", "truncated"]), "応答の項目は rows・truncated だけ");
+        Check(root.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["next", "rows", "truncated"]), "応答の項目は next・rows・truncated だけ");
         Check(rows.Length >= 2 && rows.Select(r => r.GetProperty("eventTitle").GetString()).Contains("全体監査の合成イベント1") && rows.Select(r => r.GetProperty("eventTitle").GetString()).Contains("全体監査の合成イベント2"), "イベントをまたいだ記録が、イベント名つきで出る");
         Check(rows.Any(r => r.GetProperty("action").GetString() == "招待からの登録の完了" && r.GetProperty("entityKind").GetString() == "招待" && r.GetProperty("actorDisplayName").GetString() == "全体監査 一般")
               && rows.Any(r => r.GetProperty("action").GetString() == "特権アカウントの初期設定の完了" && r.GetProperty("entityKind").GetString() == "初期設定"), "招待からの登録・特権の初期設定の監査が、操作名つきで全体の監査履歴に出る");
@@ -53,5 +57,33 @@ static class GlobalAuditChecks
         var times = rows.Select(r => r.GetProperty("at").GetString()!).ToArray();
         Check(times.SequenceEqual(times.OrderByDescending(x => x, StringComparer.Ordinal)), "新しい順");
         Check(!ok.Body.Contains(manager.Id) && !ok.Body.Contains(admin.Id), "操作者の内部IDを応答に含めない（表示名だけ）");
+
+        // ---- 5Wの列と詳細（操作前後の状態データ） ----------------------------------------------------------------------------------------
+        var site = rows.Single(r => r.GetProperty("id").GetString() == "ga-s1");
+        Check(site.GetProperty("scope").GetString() == "システム" && site.GetProperty("item").GetString() == "共通設定／サイトの設定" && site.GetProperty("action").GetString() == "サイト名・説明などの変更" && site.GetProperty("stateRecorded").GetBoolean(), "システムの操作は 操作項目1＝システム・操作項目2＝設定項目・操作内容・状態データあり");
+        var ev = rows.First(r => r.GetProperty("id").GetString() == "ga-a1");
+        Check(ev.GetProperty("scope").GetString() == "イベント" && ev.GetProperty("item").GetString() == "全体監査の合成イベント1" && !ev.GetProperty("stateRecorded").GetBoolean(), "イベントの操作は 操作項目1＝イベント・操作項目2＝イベント名・状態データなし");
+        var d1 = await a.Get(Path + "/ga-s1"); var j1 = d1.Json();
+        Check(d1.Code == 200 && j1.GetProperty("stateRecorded").GetBoolean()
+              && j1.GetProperty("before").EnumerateArray().Select(x => x.GetProperty("key").GetString() + "=" + x.GetProperty("value").GetString()).SequenceEqual(["サイト名=旧サイト", "保持日数=90"])
+              && j1.GetProperty("after").EnumerateArray().Select(x => x.GetProperty("key").GetString() + "=" + x.GetProperty("value").GetString()).SequenceEqual(["サイト名=新サイト 改行", "保持日数=30"]), "詳細は操作前・操作後の状態データを項目名と値で返す（改行は空白）。実際：" + d1.Body);
+        var j2 = (await a.Get(Path + "/ga-s2")).Json();
+        Check(j2.GetProperty("stateRecorded").GetBoolean() && j2.GetProperty("before").ValueKind == JsonValueKind.Null && j2.GetProperty("after").GetArrayLength() == 1, "新規作成は操作前なし（null）・操作後あり");
+        var j3 = (await a.Get(Path + "/ga-s3")).Json();
+        Check(!j3.GetProperty("stateRecorded").GetBoolean() && j3.GetProperty("before").ValueKind == JsonValueKind.Null && j3.GetProperty("after").ValueKind == JsonValueKind.Null, "状態データが無い操作（導入前・未接続）は stateRecorded=false で、前後とも null");
+        Check((await anon.Get(Path + "/ga-s1")).Code == 401 && (await m.Get(Path + "/ga-s1")).Code == 404 && (await a.Get(Path + "/no-such-id")).Code == 404 && (await a.Get(Path + "/ga-s1?x=1")).Code == 400, "詳細の権限：未認証401・担当管理者404・存在しないID 404・問合せ400");
+
+        // ---- ページ送り・期間 -----------------------------------------------------------------------------------------------------------------
+        Check((await a.Get(Path + "?before=abc")).Code == 400 && (await a.Get(Path + "?from=2031-02-31")).Code == 400 && (await a.Get(Path + "?x=1")).Code == 400, "ページ送り・期間の形式違いは400");
+        var first = rows[0].GetProperty("at").GetString();
+        var past = await a.Get(Path + "?before=4100000300.999999");
+        Check(past.Code == 200 && past.Json().GetProperty("rows").EnumerateArray().All(r => DateTimeOffset.Parse(r.GetProperty("at").GetString()!).ToUnixTimeSeconds() <= 4_100_000_300), "before より古い行だけを返す");
+
+        // ---- 状態データの安全：秘密に当たる項目名は組み立てられず、長い値・全体は上限に収まる ------------------------------------------------------------
+        var threw = new[] { "password", "SmtpPassword", "apiKey", "Token", "email", "mailAddress", "secret", "passwordHash" }.All(k => { try { AuditState.Build((k, "x")); return false; } catch (ArgumentException) { return true; } });
+        Check(threw, "秘密に当たる項目名（パスワード・トークン・鍵・メール・アドレスなど）は状態データへ入れられない");
+        var big = AuditState.Build(Enumerable.Range(0, 30).Select(i => ("項目" + i, (object?)new string('あ', 400))).ToArray())!;
+        Check(big.Length <= 4000 && AuditState.Parse(big) is { Count: > 0 }, "全体が4000字を超える状態データは値を短くして上限へ収める");
+        Check(AuditState.Parse("[1,2]") is null && AuditState.Parse("{bad") is null && AuditState.Parse(new string('x', 4001)) is null, "壊れた・オブジェクトでない・長すぎる保存値は読まない");
     }
 }

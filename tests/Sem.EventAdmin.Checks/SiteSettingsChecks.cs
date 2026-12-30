@@ -138,6 +138,13 @@ static class SiteSettingsChecks
         var second = await ca.Post(Save, Req(1, emoji60, "")); // 絵文字60文字（UTF-16で120）は可。説明は空も可
         Check(second.Code == 200 && Str(second.Json(), "name") == emoji60 && Str(second.Json(), "description") == "" && Ver(second.Json()) == 2, "更新で版+1（絵文字60字・空の説明）");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,ServiceSettings", "UPDATEで変わる表はServiceSettingsとAuditsだけ。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
+        // 操作履歴の状態データ：最初の保存（INSERT）は操作前なし・操作後あり、次の保存（UPDATE）は操作前に前の値・操作後に新しい値（名前・説明・2つの設定値だけ。メール・秘密は入れない）
+        var stateRows = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("sst:")).OrderBy(x => x.At).ThenBy(x => x.Id).Select(x => new { x.BeforeState, x.AfterState }).ToListAsync());
+        var firstState = stateRows.Single(x => x.BeforeState is null);
+        var secondState = stateRows.Single(x => x.BeforeState is not null);
+        string Field(string? json, string key) => Sem.Web.Runtime.AuditState.Parse(json)?.FirstOrDefault(x => x.Key == key).Value ?? "(なし)";
+        Check(Field(firstState.AfterState, "サイト名") == name60 && Field(secondState.BeforeState, "サイト名") == name60 && Field(secondState.AfterState, "サイト名") == emoji60 && Field(secondState.AfterState, "配信記録の保持日数") == "90" && !secondState.AfterState!.Contains("@"),
+            "サイト設定の状態データ：初回は操作前なし、更新は操作前に前の名前・操作後に新しい名前（絵文字は \\u 表記でも解析で一致）");
         snapshot = await RoleChecks.All(h);
         var stale = await ca.Post(Save, Req(1, "古い版", "古い"));
         Check(stale.Code == 409 && Code(stale) == "siteVersion" && stale.Json().GetProperty("currentVersion").GetInt64() == 2 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "古い版は409 siteVersion（currentVersion 2・何も書かない）");

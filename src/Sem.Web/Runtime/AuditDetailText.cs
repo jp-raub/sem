@@ -16,6 +16,9 @@ internal static class AuditDetailText
     /// <summary>登録解除などの理由：<see cref="Name"/> と同じ整形で最大100字。空は <paramref name="empty"/>。</summary>
     public static string Reason(string? reason, string empty = "（理由なし）") => Clean(reason, ReasonMax, empty);
 
+    /// <summary>状態データ（<c>Audits.BeforeState</c>／<c>AfterState</c>）の文字列値用：<see cref="Name"/> と同じ整形で、改行は空白1つにして最大 <paramref name="max"/> 字。空は空文字。</summary>
+    public static string Text(string? value, int max) => Clean(value?.Replace('\r', ' ').Replace('\n', ' '), max, "");
+
     /// <summary>見えない結合文字（U+034F・異体字選択子 U+FE00〜FE0F／U+E0100〜E01EF・囲み記号 Me）。メール設定の承認の理由（<c>MailSettingsRules.Hidden</c>）と同じ式（静的検査で一致を固定）。</summary>
     internal static bool Hidden(Rune r) =>
         r.Value == 0x34F || r.Value is >= 0xFE00 and <= 0xFE0F || r.Value is >= 0xE0100 and <= 0xE01EF || Rune.GetUnicodeCategory(r) == UnicodeCategory.EnclosingMark;

@@ -158,7 +158,7 @@ static class InvitationIssueChecks
             aj.GetProperty("request").GetProperty("status").GetString() == "Approved" && aj.GetProperty("request").GetProperty("id").GetString() == rid &&
             aj.GetProperty("request").GetProperty("decidedAt").GetString() == h.Clock.Now.ToString("O") && aj.GetProperty("invitation").GetProperty("limit").GetInt32() == 3 &&
             aj.GetProperty("invitation").GetProperty("expiresAt").GetString() == h.Clock.Now.AddSeconds(2 * 86400).ToString("O"), "許可は200 {request:{id,status,decidedAt},invitation:{id,limit,expiresAt}}。実際：" + approve.Body);
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Invitations,Messages", "変わる表は依頼・招待・監査・通知（Messages）だけ（利用者・セッションは不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "ApprovalRecords,Audits,InvitationRequests,Invitations,Messages", "変わる表は依頼・招待・監査・承認履歴・通知（Messages）だけ（利用者・セッションは不変）。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var invId = aj.GetProperty("invitation").GetProperty("id").GetString()!;
         var approvedMessages = await h.Db(d => d.Messages.AsNoTracking().ToListAsync());
         Check(approvedMessages.Count == 1 && approvedMessages[0].UserId == requester.Id && approvedMessages[0].Id == NtfId("InvitationDecided", rid, requester.Id) && approvedMessages[0].Id.Length <= 64 &&
@@ -201,7 +201,7 @@ static class InvitationIssueChecks
         var reject = await ca.Post(Dec(rid3), D("Rejected", "今回は見送り"));
         var rj = reject.Json();
         Check(reject.Code == 200 && rj.GetProperty("invitation").ValueKind == JsonValueKind.Null && rj.GetProperty("request").GetProperty("status").GetString() == "Rejected", "拒否は200で invitation は null");
-        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,InvitationRequests,Messages", "拒否で変わる表は依頼・監査・通知（Messages）だけ（Invitationsは不変）");
+        Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "ApprovalRecords,Audits,InvitationRequests,Messages", "拒否で変わる表は依頼・監査・承認履歴・通知（Messages）だけ（Invitationsは不変）");
         var rejectedMessages = await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Id == NtfId("InvitationDecided", rid3, requester.Id)).ToListAsync());
         Check(rejectedMessages.Count == 1 && rejectedMessages[0].UserId == requester.Id && rejectedMessages[0].Title == InvitationIssueService.RejectedNotificationTitle && rejectedMessages[0].Body == InvitationIssueService.RejectedNotificationBody &&
             rejectedMessages[0].Title != InvitationIssueService.ApprovedNotificationTitle && !rejectedMessages[0].Body.Contains("今回は見送り"), "拒否で依頼者へ受信箱通知が1件（許可と別の件名・コメントを含まない）");

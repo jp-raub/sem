@@ -44,7 +44,7 @@ public static class EventSnapshotCatalog
         ["AspNetUsers"] = Auth, ["AspNetRoles"] = Auth, ["AspNetUserRoles"] = Auth, ["AspNetUserClaims"] = Auth, ["AspNetUserLogins"] = Auth,
         ["AspNetUserTokens"] = Auth, ["AspNetRoleClaims"] = Auth, ["AspNetUserPasskeys"] = Auth,
         ["EventAdmins"] = "権限。戻すと解除済みの担当管理者が復活しうる",
-        ["Audits"] = "監査は追記のみ",
+        ["Audits"] = "監査は追記のみ", ["ApprovalRecords"] = "承認・否認の判断の履歴は追記のみ。戻すと判断の事実が消える",
         ["RegistrationOperations"] = Ops, ["CommentOperations"] = Ops, ["ProgressOperations"] = Ops, ["ShorteningOperations"] = Ops,
         ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
         ["SelfReleaseRequests"] = "本人による取り消しの申請の記録。戻すと申請と実際の登録が食い違う", ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
