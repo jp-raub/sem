@@ -89,7 +89,7 @@ static class GlobalAuditChecks
         {
             var assemblies = new[] { typeof(EventAuditReader).Assembly, typeof(Sem.Authentication.JoinService).Assembly, typeof(Sem.Hosting.AccountErasure).Assembly }.Distinct();
             var actions = assemblies.SelectMany(asm => asm.GetTypes()).SelectMany(t => t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && System.Text.RegularExpressions.Regex.IsMatch(f.Name, "Action$|^Audit[A-Za-z]*$") && f.GetRawConstantValue() is string v && System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Z][A-Za-z]+$"))
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && System.Text.RegularExpressions.Regex.IsMatch(f.Name, "Action$|^Audit[A-Za-z]*$") && f.GetRawConstantValue() is string v && System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Z][A-Za-z]+$|^mail-settings\\.[a-z-]+$"))
                 .Select(f => (Name: f.DeclaringType!.Name + "." + f.Name, Value: (string)f.GetRawConstantValue()!)).DistinctBy(x => x.Value).ToArray();
             var unnamed = actions.Where(x => EventAuditReader.ActionLabel(x.Value) == EventAuditReader.OtherAction && OperationHistoryCatalog.SystemOperation(x.Value) is null).Select(x => x.Value + "（" + x.Name + "）").Order().ToArray();
             Check(unnamed.Length == 0, "Audits へ書く操作の名前は、すべて表示名か設定項目に載っている。載っていない操作：" + string.Join(", ", unnamed));
