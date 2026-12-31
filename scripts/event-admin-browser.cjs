@@ -697,9 +697,12 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await phChecked()).join(',') === '閲覧を有効にする' && await page.locator('#commit-edit').isEnabled(), '固定フェーズ（閲覧）も有効に選べる');
  await page.locator('#commit-edit').click(); await phSaved('閲覧');
  check(phEvt(createdId).ManualPhaseOverride === 1 && phEvt(createdId).PhaseKind === 'View' && phActive(createdId).length === 1 && phActive(createdId)[0].Kind === 'View' && phEvt(createdId).RowVersion === phC0.RowVersion, '固定フェーズを手動で選ぶと手動上書き・有効行は閲覧1つ・概要の版は不変');
- await page.locator('#evaluate-phases').click(); await page.locator('#commit-edit').click(); await phSaved('非公開');
- check(phEvt(createdId).ManualPhaseOverride === 0 && phEvt(createdId).PhaseKind === 'Hidden' && phActive(createdId)[0].Kind === 'Hidden', '開始前は自動判定の結果が非表示');
+ // 公開済み（閲覧）から非表示へ戻す：自動判定へ戻した結果が非表示になる保存はサーバーが断る（QNT40）。全体管理者は「非表示」を選んで保存すると公開を取り消せる（監査に記録）。
+ await page.locator('#evaluate-phases').click(); await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status')?.textContent.includes('非表示に戻せません'));
+ check(phEvt(createdId).ManualPhaseOverride === 1 && phEvt(createdId).PhaseKind === 'View', '公開済みを自動判定へ戻した結果が非表示になる保存は断られ、何も変わらない');
  await phRadio('非表示').click(); await page.locator('#commit-edit').click(); await phSaved('非公開');
+ check(phEvt(createdId).ManualPhaseOverride === 1 && phEvt(createdId).PhaseKind === 'Hidden' && phActive(createdId)[0].Kind === 'Hidden' && get("SELECT COUNT(*) AS c FROM Audits WHERE Action = 'PhaseActivated' AND Detail LIKE '%公開の取り消し%'").c === 1, '全体管理者は「非表示」を選んで公開を取り消せる（手動・非表示・監査に記録）');
  sql.prepare("UPDATE SessionEvents SET ScheduledDate = '2001-01-01T00:00:00.000Z', OpensAt = NULL WHERE Id = ?").run(createdId);
  await phEnter(createdId);
  check(phEvt(createdId).ManualPhaseOverride === 1 && (await phChecked()).join(',') === '非表示を有効にする', '（前提）開始日時を過去にしても手動の選択は変わらない');
@@ -746,7 +749,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/managed/phases/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/phases', { data: {} })).status()), 'demoにフェーズの編集用取得・保存APIは存在しない');
  const phHtml = await page.content();
  const phKeys = ['operationId', 'expectedVersion', 'mode', 'activePhaseId', 'activePhaseKey', 'custom', 'deleted'];
- check(phBodies.length > 0 && phBodies.every(b => JSON.stringify(Object.keys(JSON.parse(b))) === JSON.stringify(phKeys) && UUID.test(JSON.parse(b).operationId)) && !phBodies.some(b => /eventId|userId|actorId/i.test(b)), '送信本文は固定の項目だけ（operationIdはUUID・イベントIDや利用者IDを含まない）');
+ check(phBodies.length > 0 && phBodies.every(b => [JSON.stringify(phKeys), JSON.stringify([...phKeys, 'unpublish'])].includes(JSON.stringify(Object.keys(JSON.parse(b)))) && UUID.test(JSON.parse(b).operationId)) && !phBodies.some(b => /eventId|userId|actorId/i.test(b)), '送信本文は固定の項目だけ（operationIdはUUID・イベントIDや利用者IDを含まない）');
  const phOps = phBodies.map(b => JSON.parse(b).operationId);
  check(!phOps.some(id => phHtml.includes(id) || urls.some(u => u.includes(id))) && !urls.some(u => u.includes(encodeURIComponent(PH)) || u.includes('SENT') || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes('SENT') || l.includes('ローカル') || phOps.some(id => l.includes(id))), 'URL・console・DOMへ入力値・operationIdを出さない');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'フェーズの下書きをWeb Storageへ保存しない');

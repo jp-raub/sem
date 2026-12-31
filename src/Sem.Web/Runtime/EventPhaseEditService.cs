@@ -17,7 +17,7 @@ public sealed record PhaseCustomInput(string? Id, string? Key, string Name, int 
 
 /// <summary>検証済みのフェーズ保存入力。<c>Mode</c> は auto／manual。manual のときだけ <c>ActivePhaseId</c>／<c>ActivePhaseKey</c> のどちらか一方を持つ。</summary>
 public sealed record EventPhaseSaveInput(string OperationId, string ExpectedVersion, string Mode, string? ActivePhaseId, string? ActivePhaseKey,
-    PhaseCustomInput[] Custom, string[] Deleted);
+    PhaseCustomInput[] Custom, string[] Deleted, bool Unpublish = false);
 
 public sealed record PhaseItem(string Id, string Kind, string Name, int MaxPicks, string? ActivateAt, string? DeactivateAt, int SortOrder);
 public sealed record EventPhaseState(PhaseItem[] Phases, string Mode, string? ActiveId, string? EffectiveId, string PhaseVersion);
@@ -74,8 +74,18 @@ public static class EventPhaseEditRules
     {
         if (root.ValueKind != JsonValueKind.Object) throw new EventPhaseInputException("body");
         var properties = root.EnumerateObject().ToArray();
-        if (properties.Length != Fields.Length || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Length ||
+        // 任意の項目 unpublish（公開の取り消し。全体管理者だけが使える）は、あるときだけ真偽値で受ける。
+        var hasUnpublish = properties.Any(p => p.Name == "unpublish");
+        var count = Fields.Length + (hasUnpublish ? 1 : 0);
+        if (properties.Length != count || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != count ||
             !Fields.All(f => properties.Any(p => p.Name == f))) throw new EventPhaseInputException("body");
+        var unpublish = false;
+        if (hasUnpublish)
+        {
+            var u = properties.Single(p => p.Name == "unpublish").Value;
+            if (u.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventPhaseInputException("body");
+            unpublish = u.GetBoolean();
+        }
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
 
         var op = P("operationId");
@@ -135,7 +145,7 @@ public static class EventPhaseEditRules
         var deleted = deletedElement.EnumerateArray().Select(x => Id(x, "deleted")).ToArray();
         if (deleted.Distinct(StringComparer.Ordinal).Count() != deleted.Length) throw new EventPhaseInputException("deleted");
 
-        return new EventPhaseSaveInput(opGuid.ToString("D"), versionText, mode.GetString()!, activeId, activeKey, items.ToArray(), deleted);
+        return new EventPhaseSaveInput(opGuid.ToString("D"), versionText, mode.GetString()!, activeId, activeKey, items.ToArray(), deleted, unpublish);
     }
 }
 
@@ -171,7 +181,7 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         i.ExpectedVersion, i.Mode, i.ActivePhaseId, i.ActivePhaseKey,
         i.Custom.Where(c => c.Id is not null).OrderBy(c => c.Id, StringComparer.Ordinal).Select(c => new object?[] { c.Id, c.Name, c.MaxPicks, c.ActivateAt?.UtcTicks, c.DeactivateAt?.UtcTicks }),
         i.Custom.Where(c => c.Key is not null).Select(c => new object?[] { c.Key, c.Name, c.MaxPicks, c.ActivateAt?.UtcTicks, c.DeactivateAt?.UtcTicks }), // 新規は並びが末尾の順序になる
-        i.Deleted.Order(StringComparer.Ordinal).ToArray()
+        i.Deleted.Order(StringComparer.Ordinal).ToArray(), i.Unpublish
     });
 
     const int DetailNameMax = 40, DetailMax = 1000;
@@ -228,6 +238,9 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
 
     // 保存済みのフェーズ・開始日時が読取側で判定できない状態は、このAPIでは直さない（読取側は422）。
     static bool Consistent(SessionEvent e, DateTimeOffset now) => EventListReader.Effective(e, now) is not null && EventListReader.Instant(e.ScheduledDate) is not null;
+
+    /// <summary>全体管理者か（公開の取り消しの操作を画面に出すかの判定。権限そのものは保存のたびにDBで確認する）。</summary>
+    public async Task<bool> IsGlobalAdminAsync(string userId, CancellationToken ct) => await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.IsAdmin && u.Enabled, ct);
 
     static EventPhaseState State(SessionEvent e, DateTimeOffset now)
     {
@@ -384,6 +397,14 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         // 有効行はちょうど1つ：手動は選んだ行、自動は反映後の判定結果（保存時点のキャッシュ）。
         foreach (var p in remaining) p.IsActive = p.Id == effective.Id;
         var effectiveKind = effective.Kind;
+        // 一度公開（有効なフェーズが非表示以外）したイベントは、非表示へ戻さない（手動で非表示を有効にする・自動判定へ戻した結果が非表示になる、のどちらも断る）。何も書かない。
+        // 取り消せるのは全体管理者が「公開を取り消す」を明示したときだけ（QTT11。担当管理者は不可）。
+        var returnsToHidden = savedEffective.Kind != "Hidden" && effective.Kind == "Hidden";
+        if (returnsToHidden)
+        {
+            var global = input.Unpublish && manual && await db.Users.AsNoTracking().AnyAsync(u => u.Id == s.UserId && u.IsAdmin, ct);
+            if (!global) throw new Abort(new(EventPhaseStatus.Conflict, CurrentVersion: currentVersion, Code: input.Unpublish ? "publishedAdminOnly" : "published"));
+        }
         var hasRegistration = effective.Kind == "Custom" && effective.MaxPicks != 0;
 
         // ---- 反映。IsActive の部分一意索引のため、先に全行の有効を外してから最後に1行だけ立てる。
@@ -430,6 +451,7 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
             var parts = new List<string>();
             if (!e.ManualPhaseOverride) parts.Add("モード：自動判定 → 手動");
             parts.Add("有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(projected.First(p => p.Id == activeId).Name));
+            if (returnsToHidden) parts.Add("公開の取り消し（全体管理者）");
             actions.Add((ActivatedAction, activeId!, Summary(parts.ToArray()),
                 AuditState.Build(("モード", e.ManualPhaseOverride ? "手動" : "自動判定"), ("有効フェーズ", savedEffective.Name)),
                 AuditState.Build(("モード", "手動"), ("有効フェーズ", projected.First(p => p.Id == activeId).Name))));

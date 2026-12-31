@@ -35,7 +35,19 @@ public static class EventListReader
         return phases.Where(p => p.Kind == "Custom" && Instant(p.ActivateAt) is { } at && at <= now &&
                 (p.DeactivateAt is null || Instant(p.DeactivateAt) > now))
             .OrderByDescending(p => Instant(p.ActivateAt)).ThenBy(p => p.SortOrder).ThenBy(p => p.Id, StringComparer.Ordinal).FirstOrDefault()
-            ?? phases.Single(p => p.Kind == (now >= start ? "View" : "Hidden"));
+            ?? Fallback(phases, start.Value, now);
+    }
+    /// <summary>開催日時だけを差し替えた場合の有効フェーズ（保存はしない。開催日の変更が公開済みを非表示へ戻さないかの確認に使う）。</summary>
+    public static EventPhase? EffectiveWithStart(SessionEvent e, string scheduledDate, DateTimeOffset now) =>
+        Effective(new SessionEvent { Id = e.Id, ScheduledDate = scheduledDate, PlannedEndAt = e.PlannedEndAt, ManualPhaseOverride = e.ManualPhaseOverride, Phases = e.Phases.ToList() }, now);
+    // どのカスタムフェーズも有効でないとき。開催日時以後は閲覧。開催日時の前は、募集の期間が終わったあとなら直前（最後に終わった）フェーズを
+    // 開催日時まで延長して維持する（QTT12。一度公開したイベントは、時間の経過だけで非表示へ戻らない）。まだ一度も始まっていなければ非表示。
+    static EventPhase Fallback(EventPhase[] phases, DateTimeOffset start, DateTimeOffset now)
+    {
+        if (now >= start) return phases.Single(p => p.Kind == "View");
+        var last = phases.Where(p => p.Kind == "Custom" && Instant(p.ActivateAt) is { } at && at <= now && Instant(p.DeactivateAt) is { } off && off <= now)
+            .OrderByDescending(p => Instant(p.DeactivateAt)).ThenByDescending(p => Instant(p.ActivateAt)).ThenBy(p => p.SortOrder).ThenBy(p => p.Id, StringComparer.Ordinal).FirstOrDefault();
+        return last ?? phases.Single(p => p.Kind == "Hidden");
     }
     public static async Task<EventListView?> ReadAsync(ApplicationDbContext db, ClaimsPrincipal principal, IdentityOptions identity, DateTimeOffset now, CancellationToken ct = default)
     {

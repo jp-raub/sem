@@ -19,7 +19,7 @@ public static class EventTimetableImportEndpoints
     const string Throttled = "時間をおいてお試しください。";
     const string Failed = "確認できませんでした。時間をおいて再度お試しください。";
     const string ProgressStarted = "当日進行が始まっているため、タイムテーブルは取り込めません。";
-    const string NotAllowedPhase = "取り込めるのは非表示のフェーズのときだけです。フェーズを非表示へ戻してからお試しください。";
+    const string NotAllowedPhase = "このイベントは現在取り込めません。";
     const string NotAllowedHistory = "このイベントは、参加受付や登録などの履歴があるため取り込めません。";
 
     public static void MapSemEventTimetableImport(this WebApplication app)

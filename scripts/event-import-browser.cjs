@@ -148,13 +148,13 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.goto(base + '/#/events/' + E1); await page.reload(); await page.waitForFunction(() => document.querySelector('#edit-event,.hero'));
  check(await page.locator('#import-open').count() === 0, '閲覧modeにはインポートの入口がない');
  await enterImport(E1);
- check((await page.locator('#import-open').textContent()) === '↓ インポート' && (await page.locator('#import-open').getAttribute('title')).includes('取込可') && !(await page.locator('#import-open').getAttribute('title')).includes('未接続'), '編集modeでフェーズが非表示なら「↓ インポート」が有効（未接続とは表示しない）');
+ check((await page.locator('#import-open').textContent()) === '↓ インポート' && (await page.locator('#import-open').getAttribute('title')).includes('取り込めます') && !(await page.locator('#import-open').getAttribute('title')).includes('未接続'), '編集modeでフェーズが非表示なら「↓ インポート」が有効（未接続とは表示しない）');
  check((await page.locator('#timetable-scope').textContent()).includes('公開Spreadsheet URLも同じ入口から取り込めます'), '区画の注記でURL取込は同じ入口（サーバーで有効なときだけ）と案内');
  const viewId = phases(E1).find(p => p.Kind === 'View').Id, hiddenId = phases(E1).find(p => p.Kind === 'Hidden').Id;
  await page.locator('[data-event-tab=manage]').click(); await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click(); await page.locator('[data-event-tab=main]').click();
- check(await page.locator('#import-open').isDisabled() && (await page.locator('#import-open').getAttribute('title')).includes('非表示のときだけ'), 'フェーズの下書きを非表示以外にすると入口は無効（理由を表示）');
+ check(await page.locator('#import-open').isEnabled(), '公開後（フェーズの下書きを閲覧にしても）受付に入る前なら入口は有効（QTT14）');
  await page.locator('[data-event-tab=manage]').click(); await page.locator('input[name=active-phase-radio][value="id:' + hiddenId + '"]').click(); await page.locator('[data-event-tab=main]').click();
- check(await page.locator('#import-open').isEnabled(), 'フェーズの下書きを手動の非表示へすれば入口は有効');
+ check(await page.locator('#import-open').isEnabled(), 'フェーズの下書きを手動の非表示へしても入口は有効');
  await page.locator('#cancel-edit').click();
  await enterImport(E1);
  const baseGuard = guard(E1), P0 = ttPosts(), V0 = pvPosts();
@@ -264,25 +264,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await imported()).length === 0 && guard(E5) === gE5 && (await dirtyText()).includes('変更はありません'), '編集のキャンセルで取込行（と keys）は破棄され、DBは不変');
  await page.locator('#cancel-edit').click();
 
- // ================= 5. 保存前の確認：非表示以外のフェーズ下書きでは送らない =================
- await enterImport(E1); await importOpen(); await preview(csv('Song,IMPフェーズ確認,,3:00,,Vo')); await page.locator('#modal-submit').click(); await closed();
- await page.locator('[data-event-tab=manage]').click(); await page.locator('input[name=active-phase-radio][value="id:' + viewId + '"]').click(); await page.locator('[data-event-tab=main]').click();
- const pB = ttPosts(), phB = phPosts(), gB = guardLoose(E1), wB = writes.length;
- await page.locator('#commit-edit').click(); await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('非表示フェーズで保存してください'));
- check(writes.length === wB && ttPosts() === pB && phPosts() === phB && guardLoose(E1) === gB && await page.locator('#edit-status').getAttribute('role') === 'alert' && (await statusText()).includes('インポートを含む編集は非表示フェーズで保存してください') && (await imported()).includes('IMPフェーズ確認') && await page.locator('#commit-edit').isEnabled(), '取込行を含み、フェーズ下書きが非表示以外なら、何も送らず理由を表示して下書きを保つ');
- await page.locator('#cancel-edit').click();
-
- // ================= 6. 資格の409（実サーバー）：phase／history =================
- const flipPhase = async id => { const ed = await (await context.request.get(base + '/api/ui/events/' + id + '/phases/editor')).json(); const view = ed.phases.find(p => p.kind === 'View'); ipStamps.push(Date.now()); return context.request.post(base + '/api/ui/events/' + id + '/phases', { headers: { Origin: base, 'X-CSRF-TOKEN': await csrf() }, data: { operationId: crypto.randomUUID(), expectedVersion: ed.phaseVersion, mode: 'manual', activePhaseId: view.id, activePhaseKey: null, custom: [], deleted: [] } }); };
- const E2 = await mkEvent(NAME + 'P', '2031-06-03T19:00:00+09:00'); const D2 = await defIds(E2);
- await ttApi(E2, (ed, b) => { b.rows = [tr('E2進行', 60)]; }); asAssigned(E2);
- await enterImport(E2); await importOpen(); await preview(csv('Song,IMP資格,,3:00,,Vo')); await page.locator('#modal-submit').click(); await closed();
- const f2 = await flipPhase(E2); check(f2.status() === 200 && evt(E2).PhaseKind !== undefined, '（前提）別画面でフェーズを非表示以外へ切り替える（製品API）');
- const gP = guardLoose(E2), pP = ttPosts(); await budget(); await page.locator('#commit-edit').click(); await waitStatus('インポート');
- check(ttPosts() === pP + 1 && guardLoose(E2) === gP && (await statusText()).includes('非表示フェーズのときだけ') && (await statusText()).includes('下書きは保持しています') && (await imported()).includes('IMP資格') && await page.locator('#commit-edit').isEnabled(), '保存時のサーバー判定（409 importNotAllowed・phase）を理由つきで表示し、下書きを保つ（DB不変）');
- await importOpen(); await preview(csv('Song,IMP資格2,,3:00,,Vo'));
- check((await modalError()).includes('非表示フェーズのときだけ使えます') && !(await submitOn()) && await page.locator('#import-preview table').count() === 0 && await modalOpen(), 'プレビューでの409 importNotAllowed（phase）は理由を表示し、送信は無効');
- await closeModal(); await page.locator('#cancel-edit').click();
+ // ================= 6. 資格の409（実サーバー）：history（公開後でも履歴がなければ取り込める＝phase の409は無い。QTT14） =================
  const E3 = await mkEvent(NAME + 'H', '2031-06-04T19:00:00+09:00');
  await ttApi(E3, (ed, b) => { b.rows = [tr('E3進行', 60)]; }); asAssigned(E3);
  await enterImport(E3); await importOpen(); await preview(csv('Song,IMP履歴,,3:00,,Vo')); await page.locator('#modal-submit').click(); await closed();
@@ -363,7 +345,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await saveInject(400, { error: 'x', code: 'import' }, 'インポートした行の内容を確認', '保存400（import）は専用の文言で、下書きを保つ');
  await saveInject(400, { error: 'x', code: 'import-duplicate' }, '重複しています', '保存400（import-duplicate）は専用の文言で、下書きを保つ');
  await saveInject(409, { error: 'x', code: 'importNotAllowed', reason: 'history' }, '受付に入った履歴', '保存409（importNotAllowed・history）の理由');
- await saveInject(409, { error: 'x', code: 'importNotAllowed', reason: 'phase' }, '非表示フェーズのときだけ', '保存409（importNotAllowed・phase）の理由');
+ await saveInject(409, { error: 'x', code: 'importNotAllowed', reason: 'phase' }, '現在インポートを含む保存ができません', '保存409（importNotAllowed・phase）の理由');
  await saveInject(409, { error: 'x', code: 'progressStarted' }, '当日進行が始まっている', '保存409（progressStarted）は当日進行開始の案内');
  let aborted = false;
  await page.route('**/api/ui/events/*/timetable', async route => { if (route.request().method() !== 'POST' || aborted) return route.fallback(); aborted = true; await route.fetch(); await route.abort('failed'); });

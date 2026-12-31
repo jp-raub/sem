@@ -402,9 +402,9 @@ static class ImportChecks
         await h.Db(async d => { d.EventSpectators.Add(new EventSpectator { EventId = theirs, UserId = user.Id, RegisteredAt = "2026-01-01T00:00:00.000Z", RegisteredBy = user.Id }); await d.SaveChangesAsync(); });
         await Allowed(mine, "他イベントの観覧者は数えない");
 
-        // フェーズ：有効なフェーズが Hidden 以外なら phase（Hiddenへ戻せば可）
-        await Denied(await Case(e => e.ScheduledDate = "2026-10-25T00:00:00.000Z"), "phase", "開始を過ぎて自動判定が View");
-        await Denied(await Case(e => { e.ManualPhaseOverride = true; e.PhaseKind = "View"; e.Phases.Single(p => p.Kind == "Hidden").IsActive = false; e.Phases.Single(p => p.Kind == "View").IsActive = true; }), "phase", "手動でViewが有効");
+        // フェーズ：公開後（有効なフェーズが Hidden 以外）でも、受付に入る前なら取り込める（QTT14）。判定できない状態だけ phase で断る
+        await Allowed(await Case(e => e.ScheduledDate = "2026-10-25T00:00:00.000Z"), "開始を過ぎて自動判定が View（公開後でも取り込める）");
+        await Allowed(await Case(e => { e.ManualPhaseOverride = true; e.PhaseKind = "View"; e.Phases.Single(p => p.Kind == "Hidden").IsActive = false; e.Phases.Single(p => p.Kind == "View").IsActive = true; }), "手動でViewが有効（公開後でも取り込める）");
         await Allowed(await Case(e => { e.ManualPhaseOverride = true; e.PhaseKind = "Hidden"; }), "手動でHiddenが有効");
         await Denied(await Case(e => { e.ManualPhaseOverride = true; e.Phases.Single(p => p.Kind == "Hidden").IsActive = false; }), "phase", "手動上書きで有効なフェーズが無い（判定不能）");
         await Denied(await Case(e => e.Phases.Remove(e.Phases.Single(p => p.Kind == "View"))), "phase", "有効フェーズを判定できない（Viewなし）");
@@ -490,9 +490,9 @@ static class ImportChecks
 
         // ---- 資格なし：409 importNotAllowed（phase／history）・書込0件 --------------------------------------------------
         var hist = await Ev("hist", e => e.ImportHistoryKnown = false);
-        var phase = await Ev("phase", e => e.ScheduledDate = "2026-10-25T00:00:00.000Z"); // 開始後＝有効フェーズが Hidden でない
+        // 公開後（開始後など）でも受付に入る前なら取り込める（QTT14）ため、phase の拒否はここでは作れない（有効フェーズを判定できない状態は編集用読取が422）。
         var both = await Ev("both", e => { e.ImportHistoryKnown = false; e.ScheduledDate = "2026-10-25T00:00:00.000Z"; });
-        foreach (var (ev, reason) in new[] { (hist, "history"), (phase, "phase"), (both, "history") })
+        foreach (var (ev, reason) in new[] { (hist, "history"), (both, "history") })
         {
             var ed = await Ed(m, ev); var hash = DbHash(h);
             var r = await m.Post(SavePath(ev), SaveBody(ed, Imports(ev), ImportKeys));
@@ -607,7 +607,7 @@ static class ImportChecks
             var d2 = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             await using var tx = await d2.Database.BeginTransactionAsync();
             var ev = await d2.SessionEvents.Include(x => x.Phases).SingleAsync(x => x.Id == ra);
-            ev.ManualPhaseOverride = true; ev.PhaseKind = "View"; ev.Phases.Single(p => p.Kind == "Hidden").IsActive = false; ev.Phases.Single(p => p.Kind == "View").IsActive = true;
+            ev.HasEverRegistrationPhase = true;
             await d2.SaveChangesAsync(); // 書込みロックを保持したまま保存を始める
             racing = m.Post(SavePath(ra), SaveBody(edR, Imports(ra), ImportKeys));
             await Task.Delay(700);
@@ -615,7 +615,7 @@ static class ImportChecks
             await tx.CommitAsync();
         }
         var rr = await racing;
-        Check(rr.Code == 409 && Code(rr) == "importNotAllowed" && Reason(rr) == "phase", "フェーズ変更の後の保存は新しいフェーズで資格を判定する（phase）実際 " + rr.Code + Code(rr));
+        Check(rr.Code == 409 && Code(rr) == "importNotAllowed" && Reason(rr) == "history", "先行する変更（受付に入った履歴）の後の保存は新しい状態で資格を判定する（history）実際 " + rr.Code + Code(rr));
         Check(await h.Db(d => d.TimeParts.CountAsync(x => x.EventId == ra)) == 2, "資格を失った保存は何も書かない");
 
         // ---- 途中失敗は全体ロールバック（トリガー注入） ---------------------------------------------------------------------

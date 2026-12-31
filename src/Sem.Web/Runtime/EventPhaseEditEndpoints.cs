@@ -20,6 +20,7 @@ public static class EventPhaseEditEndpoints
     const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
     const string VersionConflict = "フェーズは他の操作で更新されています。最新の内容を読み込み直して確認してください。";
     const string ActiveConflict = "有効なフェーズは削除できません。先に有効なフェーズを切り替えてください。";
+    const string PublishedConflict = "一度公開したイベントは、非表示に戻せません（取り消せるのは全体管理者だけです）。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。フェーズの内容を確認してから開き直してください。";
 
     public static void MapSemEventPhases(this WebApplication app)
@@ -51,10 +52,10 @@ public static class EventPhaseEditEndpoints
         }
     }
 
-    static object Dto(EventPhaseState s) => new
+    static object Dto(EventPhaseState s, bool canUnpublish) => new
     {
         phases = s.Phases.Select(p => new { id = p.Id, kind = p.Kind, name = p.Name, maxPicks = p.MaxPicks, activateAt = p.ActivateAt, deactivateAt = p.DeactivateAt, sortOrder = p.SortOrder }),
-        mode = s.Mode, activeId = s.ActiveId, effectiveId = s.EffectiveId, phaseVersion = s.PhaseVersion
+        mode = s.Mode, activeId = s.ActiveId, effectiveId = s.EffectiveId, phaseVersion = s.PhaseVersion, canUnpublish
     };
 
     static async Task Editor(HttpContext c, string id, EventPhaseEditService service)
@@ -66,7 +67,7 @@ public static class EventPhaseEditEndpoints
         if (session is null) return;
         var r = await service.ReadAsync(session, id, c.RequestAborted);
         if (await Reject(c, r.Status)) return;
-        await c.Response.WriteAsJsonAsync(Dto(r.State!), c.RequestAborted);
+        await c.Response.WriteAsJsonAsync(Dto(r.State!, await service.IsGlobalAdminAsync(session.UserId, c.RequestAborted)), c.RequestAborted);
     }
 
     static async Task Save(HttpContext c, string id, EventPhaseEditService service, IAntiforgery antiforgery, AuthenticationSettings settings)
@@ -98,13 +99,15 @@ public static class EventPhaseEditEndpoints
             var r = await service.SaveAsync(session, id, input, c.RequestAborted);
             switch (r.Status)
             {
-                case EventPhaseStatus.Ok: await c.Response.WriteAsJsonAsync(Dto(r.State!), c.RequestAborted); break;
+                case EventPhaseStatus.Ok: await c.Response.WriteAsJsonAsync(Dto(r.State!, await service.IsGlobalAdminAsync(session.UserId, c.RequestAborted)), c.RequestAborted); break;
                 case EventPhaseStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;
                     await c.Response.WriteAsJsonAsync(r.Code switch
                     {
                         "operationId" => new { error = OperationConflict, code = (string?)r.Code, currentVersion = (string?)null },
                         "active-phase" => new { error = ActiveConflict, code = (string?)r.Code, currentVersion = (string?)null },
+                        "publishedAdminOnly" => new { error = "公開の取り消しは、全体管理者だけができます。", code = (string?)r.Code, currentVersion = (string?)null },
+                        "published" => new { error = PublishedConflict, code = (string?)r.Code, currentVersion = (string?)null },
                         _ => new { error = VersionConflict, code = (string?)r.Code, currentVersion = r.CurrentVersion }
                     }, c.RequestAborted);
                     break;
