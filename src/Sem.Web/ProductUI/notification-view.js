@@ -285,7 +285,7 @@ window.SemNotificationView=(()=>{
     const ok=btn('解除する','data-push-remove-confirm',off,()=>removeOne(x)),no=btn('やめる','data-push-remove-cancel',false,()=>{d.confirm=null;paintDevices();});
     row.append(ok,no);if(d.focus==='cancel')focus=no;
    }else{
-    {const tb=btn(t.pending?'結果を確認':'テスト通知を送る','data-push-test',!x.active||off||t.busy,()=>runTest(x));tb.setAttribute('data-unlisted','');row.append(tb);}
+    {const tb=btn(t.pending?'結果を確認':'テスト通知を送る','data-push-test',!x.active||off||t.busy,()=>runTest(x));row.append(tb);}
     row.append(btn('解除','data-push-remove',off||t.busy,()=>{d.confirm={kind:'one',id:x.id};d.focus='cancel';paintDevices();}));
    }
    tdOp.append(row);
