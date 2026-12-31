@@ -41,7 +41,7 @@ public static class NoticeDeliveryPlanner
     /// メールを別の経路（業務通知の集約メール。<see cref="BusinessMailOutbox"/>）で送る通知。参加の確定・解除と代理の回答更新だけで、ここでは受信箱とPushだけを受け付け、メールの行は作らない（二重送信を避ける）。
     /// 同じ設定（<c>registration</c>）に載る観覧の確定・取り消し・キャンセル待ち・繰り上げ・参加の取り消し申請の受付は、集約メールの保管（操作記録に結びつく）に載らないので、ここでメールの行を作る（受信箱の本文をそのまま送る）。
     /// </summary>
-    static bool MailBySeparatePath(string kindId, string messageKind) => kindId == "registration" && messageKind is "RegistrationConfirmed" or "RegistrationReleased" or "ProxyAnswers";
+    static bool MailBySeparatePath(string kindId, string messageKind) => kindId == "registration" && messageKind != EventWaitlistService.NoticeKind;
 
     internal static bool UsableAddress(string? email) => !string.IsNullOrWhiteSpace(email) && !email.Any(char.IsControl) && !email.Any(char.IsWhiteSpace);
 

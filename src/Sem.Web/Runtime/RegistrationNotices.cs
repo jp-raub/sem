@@ -14,7 +14,7 @@ public static class RegistrationNotices
 
     /// <summary>
     /// 観覧の確定・キャンセル待ちの受付・観覧の取り消し・参加の取り消し申請の受付（QNT33）：操作ごとに受信箱へ1通と、Push（設定は参加の確定・解除と同じ <see cref="SettingKind"/>）。
-    /// 曲の一覧がないので本文は固定の1行（イベント名つき）。メールは、この種類にはまだ付けていない（別のPRで業務通知の集約メールへ接続する）。
+    /// 曲の一覧がないので本文は固定の1行（イベント名つき）。メールは、この種類にはまだ付けていない（QNT32〜35の集約メールの接続は別のPR。繰り上げだけは集約の対象外で、配信キューから1通ずつ送る）。
     /// </summary>
     public static async Task AddSimpleAsync(ApplicationDbContext db, string kind, string eventTitle, string operationId, string userId, long now, string? excludeSessionHash, CancellationToken ct)
     {
