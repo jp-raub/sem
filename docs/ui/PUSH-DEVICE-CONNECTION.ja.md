@@ -234,7 +234,7 @@ manifest・iOSホーム画面、通知の中身（Pushはpayloadなし）は未�
 |---|---|
 | `GET /api/ui/push/devices` | `{limit, devices:[{id, current, service, registeredAt, active}]}`。本人の行だけ。`no-store`。クエリ・本文は400 |
 | `POST /api/ui/push/devices/remove` | 本文 `{id}`（小文字・ハイフン付きのGuidだけ）。条件は Id と UserId の一致だけ。存在しない・他人・既に消えた Id でも常に同一の `{state:"unbound"}`（冪等） |
-| `POST /api/ui/push/devices/remove-others` | 本文 `{}` だけ。現在のセッション以外の本人の行（SessionHash なしを含む）を1トランザクションで削除し `{removed:件数}`。現在の端末の行は残す（確定回答 Q65＝A。現在の端末を含める選択肢は持たない） |
+| `POST /api/ui/push/devices/remove-others` | 本文 `{}` だけ。現在のセッション以外の本人の行（SessionHash なしを含む）を1トランザクションで削除し `{removed:件数}`。現在の端末の行は残す（確定回答 Q65＝A。現在の端末を含める選択肢は持たない）。**画面からは呼ばない**（2026-12-31 QHD10＝B：「ほかの端末をすべて解除」の画面と検査を削除。APIと保存済みの行は残す） |
 
 - 項目：`current`＝行の SessionHash が現セッションと一致／`service`＝endpoint のホストから `fcm`・`mozilla`・`apple`（それ以外は `unknown`）／`registeredAt`＝本人の監査 `PushDeviceRegistered`・`PushDeviceRebound` の最新の時刻（UTC・秒。無ければ `null`で推測しない）／`active`＝SecurityStamp が現在値と一致しセッションが失効していない（`false` の行には通知が届かない）。並びは current が先頭、次に registeredAt の新しい順（null は最後）、同じなら Id。
 - 出さないもの：endpoint・p256dh・auth・SessionHash・SecurityStamp。応答・監査・ログへも出さない。
@@ -259,7 +259,7 @@ manifest・iOSホーム画面、通知の中身（Pushはpayloadなし）は未�
 - 一覧：`GET /api/ui/push/devices` を、区画を表示したときと、解除・テスト・この端末の有効化／解除の直後だけ読む。7.5秒の自動再取得・Push推奨の案内からは読まない。応答の形は厳密に検査し（項目・端末Idの形・`service` の3値と `unknown`・`registeredAt` は日時または `null`・`current` は最大1件）、合わなければ区画の中だけに固定語を出す（上の「この端末の通知」は壊さない）。401 はログインへ戻る。
 - 表示：「このブラウザー」の印・ブラウザーなどの種類の固定語（Chrome・Edge・Android など／Firefox／Safari／不明）・登録日時（記録が無ければ「不明」）・状態（通知を受け取れる状態／このログインは終了しています）。endpoint・鍵・端末Idは画面・属性・consoleへ出さない（表示は `textContent` だけ。端末Idは関数の変数だけ）。
 - 個別解除：行の「解除」→同じ行の確認（解除する／やめる。`confirm()` は使わない）。このブラウザーの行は既存の「解除」（unregister→unsubscribe）へ渡す。別の端末は `POST /api/ui/push/devices/remove {id}`。通信できなかったときは成功にせず、固定語を出して一覧を読み直す。
-- 他端末の一括解除：「ほかの端末をすべて解除」→件数つきの確認→`POST /api/ui/push/devices/remove-others {}`（このブラウザーは解除しない。確定回答 Q65＝A）。
+- 他端末の一括解除：画面から削除した（2026-12-31 QHD10＝B）。`POST /api/ui/push/devices/remove-others {}`（API）は残し、画面からは呼ばない。端末ごとの「解除」だけを使う。
 - 端末別テスト：有効な端末の行だけ押せる。押すたびに新しい `operationId`（32桁の小文字16進）。通信断・結果不明・`sending` だけ、同じ `operationId` で「結果を確認」できる（自動では送り直さない）。`retry` は送信を試みた結果なので、次に押すと新しい送信になる。`accepted` は到達を保証しない文言（「テスト通知です」または古い版の固定文が出るか確認。出ない場合の案内つき）、`gone` は「登録は無効になったため、一覧から削除しました」（一覧とこのブラウザーの状態表示を読み直す）。409（`device`／`inactive`／`operationId`）・429（`cooldown`／`throttled`）・400 は固定語。
 - Q71＝B：テストを新しく押したときだけ、送信の前に Service Worker の更新確認（`registration.update()`）を1回（scope `/sem-push/` の登録。失敗・3秒で打ち切り・送信は止めない）。「結果を確認」では繰り返さない。案内文（通知が古い表示のとき）を区画に常設した。
 - 検査：静的検査は `scripts/authentication-source-checks.py`。実ブラウザー検査は `scripts/push-browser.cjs` の「13b」（`SEM_FOCUSED_PUSH=1`。実サーバー・合成DBで一覧と解除、テスト送信APIだけ `page.route` の合成応答。ローカルでは未実施・CIで実行）。実機での受信・表示は `verifications` の V12（仮）。
