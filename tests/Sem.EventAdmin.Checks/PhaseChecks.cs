@@ -79,6 +79,14 @@ static class PhaseChecks
         ["custom"] = (custom ?? []).ToArray(), ["deleted"] = (deleted ?? []).ToArray()
     };
 
+    // 一度公開すると保存では非表示へ戻せないため、以降の検査の前提（非表示・自動判定）へ、保存を通さず直接戻す（検査用の合成DBだけ）。
+    static async Task Unpublish(Harness h, string id) => await h.Db(async d =>
+    {
+        await d.SessionEvents.Where(x => x.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.ManualPhaseOverride, false).SetProperty(x => x.PhaseKind, "Hidden"));
+        await d.Phases.Where(x => x.EventId == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, false));
+        await d.Phases.Where(x => x.Id == id + ":hidden").ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, true));
+    });
+
     static async Task<JsonElement> Ed(Client c, string id)
     {
         var r = await c.Get(EditorPath(id));
@@ -162,7 +170,7 @@ static class PhaseChecks
 
         // ---- 編集用読取 ---------------------------------------------------------------------------------
         var ed = await Ed(m, E1);
-        Check(ed.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["activeId", "effectiveId", "mode", "phaseVersion", "phases"]), "編集用読取の項目 " + string.Join(",", ed.EnumerateObject().Select(p => p.Name)));
+        Check(ed.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["activeId", "canUnpublish", "effectiveId", "mode", "phaseVersion", "phases"]), "編集用読取の項目 " + string.Join(",", ed.EnumerateObject().Select(p => p.Name)));
         Check(ed.GetProperty("phases").EnumerateArray().All(p => p.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["activateAt", "deactivateAt", "id", "kind", "maxPicks", "name", "sortOrder"])), "フェーズの項目（IsActive・DeletedAtを出さない）");
         Check(ed.GetProperty("phases").GetArrayLength() == 2 && ed.GetProperty("mode").GetString() == "auto" && ed.GetProperty("activeId").ValueKind == JsonValueKind.Null && Eff(ed) == E1 + ":hidden" &&
               System.Text.RegularExpressions.Regex.IsMatch(Ver(ed), "^[0-9a-f]{64}$"), "初期は固定2件・自動・有効は非表示・版は64桁hex");
@@ -270,6 +278,8 @@ static class PhaseChecks
             await d.SaveChangesAsync();
         });
         c0 = await Counts(h);
+        await Unpublish(h, E1);
+        v = Ver(await Ed(m, E1));
         var del = await m.Post(Path(E1), Req(v, custom: Existing(toAuto.Json()).Where(x => (string)((Dictionary<string, object?>)x)["id"]! != bId), deleted: [bId]));
         Check(del.Code == 200 && del.Json().GetProperty("phases").EnumerateArray().All(p => p.GetProperty("id").GetString() != bId) && Diff(c0, await Counts(h)) == "Audits:+1", "有効でない行は削除できる（行数は減らない）・編集用読取から消える");
         await h.Db(async d =>
@@ -473,7 +483,7 @@ static class PhaseChecks
             Check(Ver(winner.Json()) == Ver(await Ed(m, E1)), "成功応答は保存後の状態");
             // 次のラウンドのため、手動なら自動へ戻す。
             var cur = await Ed(m, E1);
-            if (cur.GetProperty("mode").GetString() == "manual") Check((await m.Post(Path(E1), Req(Ver(cur), custom: Existing(cur)))).Code == 200, "（後始末）自動へ戻す");
+            if (cur.GetProperty("mode").GetString() == "manual") await Unpublish(h, E1); // 公開済みは保存で非表示へ戻せないため、直接戻す
         }
 
         // ---- 途中失敗の巻き戻し（トリガー注入）。先に書いた更新も全体を巻き戻す -----------------------------------------------
@@ -492,8 +502,7 @@ static class PhaseChecks
         var okAfterFail = await m.Post(Path(E1), Req(v, "manual", activeId: aId, custom: ex));
         Check(okAfterFail.Code == 200, "失敗は記録を残さず、同じ版から保存し直せる"); await Invariant(h, E1, "保存し直した後");
         {
-            var cur = await Ed(m, E1);
-            Check((await m.Post(Path(E1), Req(Ver(cur), custom: Existing(cur)))).Code == 200, "（後始末）自動へ戻す");
+            await Unpublish(h, E1); // 公開済みは保存で非表示へ戻せないため、直接戻す
         }
 
         // ---- 境界時刻（要件F04）：開始・有効化・無効化の境界、同時刻、開場は無関係・終了予定後は既定で閲覧 ---------------------------------------
@@ -597,6 +606,26 @@ static class PhaseChecks
         Check(hideReq.Code == 200 && (await g.Get("/api/ui/events")).Json().GetProperty("events").EnumerateArray().Any(x => x.GetProperty("id").GetString() == E2), "手動で閲覧にすると一般利用者の一覧にも出る");
         var hide2 = await a.Post(Path(E2), Req(Ver(hideReq.Json()), "manual", activeId: E2 + ":hidden"));
         Check(hide2.Code == 409 && Code(hide2) == "published" && (await g.Get("/api/ui/events")).Json().GetProperty("events").EnumerateArray().Any(x => x.GetProperty("id").GetString() == E2), "公開中のイベントを手動で非表示へ戻そうとしても409（published）で、一般利用者の一覧に残る");
+        // 公開の取り消し（QTT11）：全体管理者が明示（unpublish）したときだけ非表示へ戻せる。担当管理者は不可。監査に記録する。
+        var edO = await Ed(o, E2); var edA = await Ed(a, E2);
+        Check(!edO.GetProperty("canUnpublish").GetBoolean() && edA.GetProperty("canUnpublish").GetBoolean(), "公開の取り消しの可否を編集用読取に出す（全体管理者だけtrue）");
+        var oBody = Req(Ver(hideReq.Json()), "manual", activeId: E2 + ":hidden"); oBody["unpublish"] = true;
+        var oTry = await o.Post(Path(E2), oBody);
+        Check(oTry.Code == 409 && Code(oTry) == "publishedAdminOnly" && (await Ed(a, E2)).GetProperty("effectiveId").GetString() == E2 + ":view", "担当管理者は unpublish を付けても取り消せない（409 publishedAdminOnly）");
+        var aBody = Req(Ver(hideReq.Json()), "manual", activeId: E2 + ":hidden"); aBody["unpublish"] = true;
+        var aUn = await a.Post(Path(E2), aBody);
+        var unDetail = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "PhaseActivated" && x.EntityId == E2 + ":hidden").Select(x => x.Detail).SingleOrDefaultAsync());
+        Check(aUn.Code == 200 && aUn.Json().GetProperty("effectiveId").GetString() == E2 + ":hidden" && unDetail is not null && unDetail.Contains("公開の取り消し"), "全体管理者は unpublish 付きで非表示へ戻せる（監査に「公開の取り消し」）");
+        Check(!(await g.Get("/api/ui/events")).Json().GetProperty("events").EnumerateArray().Any(x => x.GetProperty("id").GetString() == E2), "取り消すと一般利用者の一覧から消える");
+        // 時間の経過だけでは非表示へ戻らない（QTT12）：募集期間が終わって開催日時の前なら、直前のフェーズを開催日時まで維持する。
+        {
+            var t0 = DateTimeOffset.Parse("2026-11-10T00:00:00Z");
+            SessionEvent Ev(string start) => new() { Id = "q12", ScheduledDate = start, Phases = [new() { Id = "q12:h", EventId = "q12", Kind = "Hidden", Name = "非表示", IsActive = true }, new() { Id = "q12:v", EventId = "q12", Kind = "View", Name = "閲覧" },
+                new() { Id = "q12:c", EventId = "q12", Kind = "Custom", Name = "募集", MaxPicks = 1, ActivateAt = "2026-11-01T00:00:00.000Z", DeactivateAt = "2026-11-05T00:00:00.000Z", SortOrder = 2 }] };
+            Check(Sem.Web.Runtime.EventListReader.Effective(Ev("2026-11-20T00:00:00.000Z"), t0)?.Id == "q12:c", "募集の期間が終わって開催日時の前は、直前のフェーズを維持する");
+            Check(Sem.Web.Runtime.EventListReader.Effective(Ev("2026-11-09T00:00:00.000Z"), t0)?.Id == "q12:v", "開催日時を過ぎたら閲覧");
+            Check(Sem.Web.Runtime.EventListReader.Effective(Ev("2026-11-20T00:00:00.000Z"), DateTimeOffset.Parse("2026-10-20T00:00:00Z"))?.Id == "q12:h", "募集がまだ一度も始まっていなければ非表示");
+        }
 
         // ---- 境界：CSRF・Origin・クエリ・本文上限・Content-Type・method ---------------------------------------
         edNow = await Ed(m, E1); v = Ver(edNow); ex = Existing(edNow);
@@ -631,6 +660,7 @@ static class PhaseChecks
             var back = await m.Post(Path(E1), Req(Ver(e3), "auto", custom: Existing(e3)));
             Check(back.Code == 409 && Code(back) == "published" && (await NewDetails("PhaseAutoEvaluated")).Count == 0, "公開中に自動判定へ戻す結果が非表示なら拒否し、監査も書かない");
             // 長大な名称（100字）は40字＋「…」に切り詰める。名称変更は旧→新。
+            await Unpublish(h, E1);
             var e4 = await Ed(m, E1); var longName = new string('あ', 100);
             knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
             var addLong = await m.Post(Path(E1), Req(Ver(e4), custom: [.. Existing(e4), Cu(null, "lg", longName, 1, null, null)]));

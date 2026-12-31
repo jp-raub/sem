@@ -20,7 +20,7 @@ public sealed record ImportPreview(string TimetableVersion, ImportPreviewRow[] R
 public sealed record EventImportResult(EventImportStatus Status, ImportPreview? Preview = null, string? Code = null, string? Reason = null);
 
 /// <summary>
-/// 取込資格（WP21）。取込は「公開前・操作履歴なし」のイベントだけに許す。PR②（反映）で再利用するため、サービスから切り離した共通の判定にしている。
+/// 取込資格（WP21）。取込は「受付に入る前（操作履歴なし）」のイベントだけに許す。公開後でも可（QTT14）。PR②（反映）で再利用するため、サービスから切り離した共通の判定にしている。
 /// 履歴の判定（<c>history</c>＝永久不可）を先に行い、残りで有効フェーズが Hidden でなければ <c>phase</c>（Hiddenへ戻せば可）。どの条件に当たったかの詳細は返さない。
 /// 呼び出し側は <c>e.Phases</c> に削除済みを含めて読み込むこと（削除済みのカスタムフェーズも履歴として数える）。
 /// </summary>
@@ -55,7 +55,8 @@ public static class EventImportEligibility
             await db.EventReceptions.AsNoTracking().AnyAsync(x => x.EventId == id, ct) ||
             await db.EventReceptionStates.AsNoTracking().AnyAsync(x => x.EventId == id, ct) ||
             await db.ReceptionOperations.AsNoTracking().AnyAsync(x => x.EventId == id, ct)) return History;
-        return EventListReader.Effective(e, now) is { Kind: "Hidden" } ? null : Phase;
+        // 公開後でも、受付に入る前（上の履歴の判定に当たらない）なら取り込める（QTT14）。有効フェーズが非表示かどうかは問わない。
+        return EventListReader.Effective(e, now) is null ? Phase : null; // 判定できない状態（有効フェーズが無い等）は安全側で断る
     }
 }
 

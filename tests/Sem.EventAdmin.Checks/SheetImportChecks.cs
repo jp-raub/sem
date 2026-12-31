@@ -131,7 +131,7 @@ static class SheetImportChecks
         var blocked = new FakeFetcher(() => SheetFetchResult.Ok(Header));
         await using (var h5 = await Harness.StartAsync(o => { o.SheetImportEnabled = true; o.SheetImportUserPermitLimit = 100000; }, services: s => s.AddSingleton<IPublicSheetFetcher>(blocked)))
         {
-            var mgr = await h5.SeedUser("sh5-manager"); await ImportChecks.Seed(h5, "sh-e1", e => { e.PhaseKind = "View"; e.ManualPhaseOverride = true; foreach (var p in e.Phases) p.IsActive = p.Kind == "View"; }, mgr);
+            var mgr = await h5.SeedUser("sh5-manager"); await ImportChecks.Seed(h5, "sh-e1", e => { e.HasEverRegistrationPhase = true; }, mgr); // 受付に入った履歴があれば取り込めない（公開後でも履歴がなければ可）
             var (c, _) = await h5.Login(mgr);
             var x = await c.Post(Path("sh-e1"), new { url });
             Check(x.Code == 409 && Code(x) == "importNotAllowed" && blocked.Calls == 0, "取込資格がなければ取得しない（外向き通信の前に409）");

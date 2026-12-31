@@ -302,6 +302,10 @@ public sealed class EventOverviewEditService(ApplicationDbContext db, TimeProvid
         // 現在の状態に依存する検査（版が一致したときだけ）。
         if (e.PlannedEndAt is not null && EventListReader.Instant(e.PlannedEndAt) is { } plannedEnd && input.ScheduledDate > plannedEnd)
             throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "scheduledDate"));
+        // 一度公開したイベントは、開催日の変更で非表示に戻さない（QNT40）。公開済みで、新しい開催日だと非表示になる変更は断る。
+        if (!SameInstant(e.ScheduledDate, input.ScheduledDate) && EventListReader.Effective(e, clock.GetUtcNow()) is { Kind: not "Hidden" } &&
+            EventListReader.Effective(new SessionEvent { Id = e.Id, ScheduledDate = ProfileQrService.Format(input.ScheduledDate), PlannedEndAt = e.PlannedEndAt, ManualPhaseOverride = e.ManualPhaseOverride, Phases = e.Phases.ToList() }, clock.GetUtcNow()) is { Kind: "Hidden" })
+            throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "scheduledDatePublished"));
         if (input.Capacity is { } capacity && capacity < await ParticipantCountAsync(eventId, ct))
             throw new Abort(new(EventOverviewSaveStatus.Invalid, Code: "capacity"));
         // 上限を減らす（または上限なしから上限を設ける）ときは、キャンセル待ちが残っていれば拒否する（先に繰り上げ・取り下げを済ませる）。

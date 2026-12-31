@@ -467,7 +467,7 @@ window.SemEventView=(()=>{
   description:'概要は10万文字以内で入力してください（改行・タブ以外の制御文字は使えません）。',announcementMessage:'お知らせは2000文字以内で入力してください（改行・タブ以外の制御文字は使えません）。',
   themeId:'配色を選び直してください。',mode:'明るさを選び直してください。',waitlistDeadline:'キャンセル待ちの期限は、存在する日時（yyyy/MM/dd HH:mm・Asia/Tokyo）を入力するか、空欄（開催の7日前の終日まで）にしてください。',waitlistEnabled:'キャンセル待ちの受け入れを選び直してください。',body:'入力内容を確認してください。'};
  const overviewServerFixed={...overviewFixed,scheduledDate:overviewFixed.scheduledDate.replace('を入力してください。','を入力してください（予定終了時刻が設定されている場合は、それより後にはできません）。'),
-  capacity:overviewFixed.capacity,capacityWaitlist:'キャンセル待ちの人がいる間は、参加人数の上限を減らせません。先に参加状況を更新してください。',waitlistExists:'キャンセル待ちの人がいる間は、受け入れを止められません。先に参加状況を更新してください。',themeId:'選択した配色は現在使用できません。「概要を編集」を開き直して選び直してください。',expectedVersion:'入力内容を確認してください。',expectedThemeVersion:'入力内容を確認してください。'};
+  capacity:overviewFixed.capacity,scheduledDatePublished:'一度公開したイベントは、開催日時を変えて非表示に戻すことはできません。',capacityWaitlist:'キャンセル待ちの人がいる間は、参加人数の上限を減らせません。先に参加状況を更新してください。',waitlistExists:'キャンセル待ちの人がいる間は、受け入れを止められません。先に参加状況を更新してください。',themeId:'選択した配色は現在使用できません。「概要を編集」を開き直して選び直してください。',expectedVersion:'入力内容を確認してください。',expectedThemeVersion:'入力内容を確認してください。'};
  // 下書きの内容を重ねた編集用DTO（モーダルの表示用）。版などの保存用の値は常に base（最後に確認した最新）から取る。
  function overviewShown(v){return overviewDraft&&overviewDraft.scope===overviewScope?{...v,...overviewDraft.edits}:v;}
  // 「下書きに反映」：入力を検査して下書き（メモリ）へ。日時・原文は、利用者が触れていない欄は保存済みの値をそのまま送り返す（秒・ミリ秒・CRLFを失わない）。
@@ -573,9 +573,9 @@ window.SemEventView=(()=>{
   deleted:'削除するフェーズを確認してください（固定フェーズ・削除済みのフェーズは削除できません）。',activePhaseId:'有効にするフェーズを選び直してください。',activePhaseKey:'有効にするフェーズを選び直してください。',
   mode:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',body:'入力内容を確認してください。'};
  const phaseRef=c=>c.id?'id:'+c.id:'key:'+c.key;
- const phaseKeys='activeId,effectiveId,mode,phaseVersion,phases',phaseItemKeys='activateAt,deactivateAt,id,kind,maxPicks,name,sortOrder';
+ const phaseKeys='activeId,canUnpublish,effectiveId,mode,phaseVersion,phases',phaseItemKeys='activateAt,deactivateAt,id,kind,maxPicks,name,sortOrder';
  // 編集用取得（GET .../phases/editor）と保存の成功応答は同じ形。余分・不足・型違いは受けない。
- function phaseValid(v){if(!v||typeof v!=='object'||Object.keys(v).sort().join(',')!==phaseKeys||!Array.isArray(v.phases)||v.phases.length>200||!['auto','manual'].includes(v.mode)||typeof v.phaseVersion!=='string'||!/^[0-9a-f]{64}$/.test(v.phaseVersion))return false;
+ function phaseValid(v){if(!v||typeof v!=='object'||Object.keys(v).sort().join(',')!==phaseKeys||typeof v.canUnpublish!=='boolean'||!Array.isArray(v.phases)||v.phases.length>200||!['auto','manual'].includes(v.mode)||typeof v.phaseVersion!=='string'||!/^[0-9a-f]{64}$/.test(v.phaseVersion))return false;
   const ids=new Set();for(const p of v.phases){if(!p||Object.keys(p).sort().join(',')!==phaseItemKeys||typeof p.id!=='string'||!p.id||p.id.length>128||ids.has(p.id)||!['Hidden','View','Custom'].includes(p.kind)||typeof p.name!=='string'||p.name.length>4096||!Number.isSafeInteger(p.maxPicks)||!Number.isSafeInteger(p.sortOrder)||![p.activateAt,p.deactivateAt].every(t=>t===null||typeof t==='string'&&Number.isFinite(Date.parse(t))))return false;ids.add(p.id);}
   return ids.has(v.effectiveId)&&(v.mode==='manual'?ids.has(v.activeId):v.activeId===null)&&v.phases.filter(p=>p.kind==='Hidden').length===1&&v.phases.filter(p=>p.kind==='View').length===1;}
  // 下書き（work）＝削除しない既存カスタム全件＋新規（key）の完全な一覧、削除する既存カスタムのID、手動／自動、手動なら有効にする行（id:既存／key:新規）。
@@ -583,6 +583,8 @@ window.SemEventView=(()=>{
  const phaseNorm=w=>JSON.stringify({m:w.mode,a:w.active?w.active.type+':'+w.active.value:null,c:w.custom.map(c=>[c.id||null,c.key||null,c.name,c.maxPicks,c.activateAt,c.deactivateAt]),d:[...w.deleted].sort()});
  const phaseDirty=()=>!!phase&&phase.status==='ready'&&phaseNorm(phase.work)!==phaseNorm(phaseFromBase(phase.base));
  // 有効（ラジオ）の行。手動なら選んだ行。自動で下書きが無ければ現在の判定結果。自動の下書き中は「保存後にサーバー時刻で判定」でどれも選ばない。
+ // 公開済み（保存済みの有効フェーズが非表示でない）か。公開済みは非表示へ戻せない（戻せるのは全体管理者の「公開を取り消す」だけ）。
+ function phasePublished(s){const e=s.base.phases.find(p=>p.id===s.base.effectiveId);return !!e&&e.kind!=='Hidden';}
  function phaseActive(s){const w=s.work;if(w.mode==='manual'&&w.active)return w.active.type+':'+w.active.value;return w.mode==='auto'&&s.base.mode==='auto'&&phaseNorm(w)===phaseNorm(phaseFromBase(s.base))?'id:'+s.base.effectiveId:null;}
  function phaseReset(){if(phase)phase.controller?.abort();phase=null;phaseModal=null;phaseEpoch++;phaseSave.unknown=false;phaseSave.op=null;phaseSave.sig=null;
   const d=document.querySelector('#dialog');if(d?.open&&d.dataset.phaseEditor==='true')d.close();}
@@ -617,8 +619,8 @@ window.SemEventView=(()=>{
   if(s.status==='error')return `<h2>フェーズ設定</h2><p role="alert">${esc(s.error)}</p><button type="button" id="phase-retry" class="compact">再読み込み</button>`;
   const lock=overviewSave.busy?' disabled':'',active=phaseActive(s),w=s.work,local=overviewLocal,picks=n=>n<0?'無制限':String(n),period=p=>`${esc(local(p.activateAt)||'指定なし')} → ${esc(local(p.deactivateAt)||'指定なし')}`;
   const note=w.mode==='manual'?'手動で有効フェーズを選んでいます。「自動判定に戻す」で、開始日時と有効期間による自動判定へ戻せます。':s.base.mode==='auto'&&active?'自動判定中です（サーバー時刻で、有効期間内のカスタム、なければ開始後は閲覧・開始前は非公開と判定します）。':'保存後にサーバー時刻で判定します。';
-  const rows=[...s.base.phases.filter(p=>p.kind!=='Custom').map(p=>({ref:'id:'+p.id,fixed:true,...p})),...w.custom.map(c=>({ref:phaseRef(c),fixed:false,...c}))].map(p=>`<tr><td><input type="radio" name="active-phase-radio" value="${esc(p.ref)}"${p.ref===active?' checked':''}${lock} aria-label="${esc(p.name)}を有効にする"></td><td>${p.fixed?esc(p.name):`<span class="preset-name-edit" tabindex="0" role="button" data-phase-name="${esc(p.ref)}">${esc(p.name)}</span>`}</td><td>${picks(p.maxPicks)}</td><td class="tiny">${period(p)}</td><td>${p.fixed?'<span class="muted tiny">既定・変更不可</span>':p.ref===active?'有効中':'カスタム'}</td></tr>`).join('');
-  return `<h2>フェーズ設定</h2><div class="toolbar"><button type="button" id="new-phase" class="compact"${lock}>＋ カスタムフェーズ</button></div><p class="tiny muted" id="phase-note">${esc(note)} 変更は最後の保存で確定します。</p><div class="actions"><button type="button" id="evaluate-phases" class="compact"${lock}>自動判定に戻す</button>${s.conflict?`<button type="button" id="phase-reload" class="compact"${lock}>最新のフェーズ設定を取得して下書きを重ねる</button>`:''}</div><div class="table-wrap" style="margin-top:15px"><table><thead><tr><th>有効</th><th>フェーズ</th><th>最大登録数</th><th>有効期間</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;}
+  const rows=[...s.base.phases.filter(p=>p.kind!=='Custom').map(p=>({ref:'id:'+p.id,fixed:true,...p})),...w.custom.map(c=>({ref:phaseRef(c),fixed:false,...c}))].map(p=>`<tr><td><input type="radio" name="active-phase-radio" value="${esc(p.ref)}"${p.ref===active?' checked':''}${lock}${p.kind==='Hidden'&&phasePublished(s)&&!s.base.canUnpublish&&p.ref!==active?' disabled data-published-lock="1"':''} aria-label="${esc(p.name)}を有効にする"></td><td>${p.fixed?esc(p.name):`<span class="preset-name-edit" tabindex="0" role="button" data-phase-name="${esc(p.ref)}">${esc(p.name)}</span>`}</td><td>${picks(p.maxPicks)}</td><td class="tiny">${period(p)}</td><td>${p.fixed?'<span class="muted tiny">既定・変更不可</span>':p.ref===active?'有効中':'カスタム'}</td></tr>`).join('');
+  return `<h2>フェーズ設定</h2><div class="toolbar"><button type="button" id="new-phase" class="compact"${lock}>＋ カスタムフェーズ</button></div><p class="tiny muted" id="phase-note">${esc(note)} 変更は最後の保存で確定します。${phasePublished(s)?(s.base.canUnpublish?' 公開済みのイベントです。「非表示」を選んで保存すると、公開を取り消します（全体管理者だけの操作で、監査に記録します）。':' 公開済みのイベントは、非表示に戻せません。誤って公開した場合は全体管理者に依頼してください。'):''}</p><div class="actions"><button type="button" id="evaluate-phases" class="compact"${lock}>自動判定に戻す</button>${s.conflict?`<button type="button" id="phase-reload" class="compact"${lock}>最新のフェーズ設定を取得して下書きを重ねる</button>`:''}</div><div class="table-wrap" style="margin-top:15px"><table><thead><tr><th>有効</th><th>フェーズ</th><th>最大登録数</th><th>有効期間</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;}
  function phasePaint(focus){const root=document.querySelector('#phase-settings');if(!root||!phase||!phaseOptions)return;root.innerHTML=phaseInner();phaseBind(root);overviewPaint();if(focus)focus(root)?.focus();}
  function phaseTouched(focus){phaseSave.unknown=false;overviewNote=null;phasePaint(focus);}
  function phaseBind(root){const s=phase;if(s.status==='error'){root.querySelector('#phase-retry').onclick=()=>phaseFetch(s);return;}if(s.status!=='ready')return;
@@ -660,7 +662,7 @@ window.SemEventView=(()=>{
  function closePhase(){const m=phaseModal;overviewTip?.remove();overviewTip=null;if(!m)return;phaseModal=null;phaseEpoch++;
   const root=document.querySelector('#phase-settings');if(root&&phase&&phase.status==='ready'){const el=m.ref?[...root.querySelectorAll('[data-phase-name]')].find(x=>x.dataset.phaseName===m.ref):null;(el||root.querySelector('#new-phase'))?.focus();}}
  function phasePayload(s){const w=s.work,a=w.mode==='manual'?w.active:null;return{expectedVersion:s.base.phaseVersion,mode:w.mode,activePhaseId:a&&a.type==='id'?a.value:null,activePhaseKey:a&&a.type==='key'?a.value:null,
-  custom:w.custom.map(c=>({[c.id?'id':'key']:c.id||c.key,name:c.name,maxPicks:c.maxPicks,activateAt:c.activateAt,deactivateAt:c.deactivateAt})),deleted:[...w.deleted]};}
+  custom:w.custom.map(c=>({[c.id?'id':'key']:c.id||c.key,name:c.name,maxPicks:c.maxPicks,activateAt:c.activateAt,deactivateAt:c.deactivateAt})),deleted:[...w.deleted],...(a&&a.type==='id'&&phasePublished(s)&&s.base.phases.some(p=>p.id===a.value&&p.kind==='Hidden')?{unpublish:true}:{})};}
  // フェーズの保存。結果不明のときは同じoperationId・同じ内容（版を含む）で再送する（サーバーは保存済みなら200で現在の状態を返し、二重に保存しない）。内容を変えたら新しいoperationId。
  async function phaseStep(s,cache){const payload=phasePayload(s),sig=JSON.stringify(payload);if(!phaseSave.op||phaseSave.sig!==sig){phaseSave.op=createUuid();phaseSave.sig=sig;}
   let result;try{result=await overviewSend(s.eventId,JSON.stringify({operationId:phaseSave.op,...payload}),'phases',cache);}catch{result={status:0};}
@@ -672,6 +674,7 @@ window.SemEventView=(()=>{
   if(status===403)return{text:'この操作はこのログイン状態では使用できません。下書きは保持しています。'};
   if(status===404)return{text:'イベントがないか、フェーズを編集する権限がなくなりました。下書きは保持しています。イベント一覧で確認してください。'};
   if(status===409&&body?.code==='active-phase')return{text:'有効なフェーズは削除できません。先に別のフェーズを有効にして保存してから、あらためて削除してください。下書きは保持しています。'};
+  if(status===409&&(body?.code==='published'||body?.code==='publishedAdminOnly'))return{text:body.error+' 下書きは保持しています。有効にするフェーズを選び直してから保存してください。'};
   if(status===409&&body?.code==='operationId'){phaseSave.op=null;phaseSave.sig=null;return{text:'保存の要求が競合しました。下書きは保持しています。もう一度保存してください。'};}
   if(status===409&&body&&typeof body.currentVersion==='string'){s.conflict=true;return{text:'フェーズが他の操作で更新されています。下書きは保持しています（自動では上書きしません）。「最新のフェーズ設定を取得して下書きを重ねる」を押すと最新の内容に下書きを重ねて表示するので、確認してもう一度保存してください。'};}
   if(status===422)return{text:'保存済みのイベントを確認できないため保存できません。管理者へ確認してください。下書きは保持しています。'};
@@ -884,14 +887,14 @@ window.SemEventView=(()=>{
   if(status===409&&body?.code==='assignmentChanged'){s.conflict=true;s.work.releases.clear();rlOptions?.overviewSaved?.(); // 登録者が画面と違うため何も削除・解除していない。理由つきの削除の下書きは外し（登録者を確認し直す）、最新の表示を読み込み直す。
    return{text:'登録の状況が画面と変わっていたため、何も削除・解除していません。下書きは保持していますが、登録者を確認し直すため曲の削除の理由は破棄しました。最新の内容を読み込み直しています。「最新のタイムテーブルを取得して下書きを重ねる」で確認し、必要なら理由を付けて削除し直してください。'};}
   if(status===409&&body?.code==='progressStarted')return{text:'当日進行が始まっているため、タイムテーブルは変更できません。下書きは保持していますが、保存はできません。'};
-  if(status===409&&body?.code==='importNotAllowed')return{text:(body.reason==='history'?'このイベントは受付に入った履歴があるため、インポートを含む保存はできません。取り込んだ行を削除（またはキャンセル）してから保存してください。':'インポートを含む保存は、非表示フェーズのときだけできます。フェーズを非表示に戻すか、取り込んだ行を削除してから保存してください。')+' 下書きは保持しています。'};
+  if(status===409&&body?.code==='importNotAllowed')return{text:(body.reason==='history'?'このイベントは受付に入った履歴があるため、インポートを含む保存はできません。取り込んだ行を削除（またはキャンセル）してから保存してください。':'このイベントは現在インポートを含む保存ができません。取り込んだ行を削除してから保存してください。')+' 下書きは保持しています。'};
   if(status===409&&body?.code==='operationId'){ttSave.op=null;ttSave.sig=null;return{text:'保存の要求が競合しました。下書きは保持しています。もう一度保存してください。'};}
   if(status===409&&body&&typeof body.currentVersion==='string'){s.conflict=true;return{text:'タイムテーブルが他の操作で更新されています。下書きは保持しています（自動では上書きしません）。「最新のタイムテーブルを取得して下書きを重ねる」を押すと最新の内容に下書きを重ねて表示するので、確認してもう一度保存してください。'};}
   if(status===422)return{text:'保存済みのタイムテーブルを確認できないため保存できません。管理者へ確認してください。下書きは保持しています。'};
   if(status===429)return{text:'操作が多すぎます。しばらく待ってからもう一度お試しください。下書きは保持しています。'};
   return{unknown:true,text:'タイムテーブルを保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
  // 終了予定が開始日時より前になる組み合わせは保存しない（サーバーの検査：終了予定は保存済みの開始日時以降、概要の開始日時は終了予定以前）。
- function ttPreflight(){if(imKeys(tt.work).length&&!imPhaseOk())return 'インポートを含む編集は非表示フェーズで保存してください。フェーズの下書きを非表示に戻すか、取り込んだ行を削除してください。下書きは保持しています。';const end=tt.work.settings.plannedEndAt;return end!==null&&Date.parse(end)<Date.parse(ttStart().scheduledDate)?'終了予定が開始日時より前になるため保存できません。基本設定の終了予定時刻か概要の開始日時を見直してください。下書きは保持しています。':null;}
+ function ttPreflight(){if(imKeys(tt.work).length&&!imPhaseOk())return 'フェーズ設定の読み込みが終わってから、インポートを含む編集を保存してください。下書きは保持しています。';const end=tt.work.settings.plannedEndAt;return end!==null&&Date.parse(end)<Date.parse(ttStart().scheduledDate)?'終了予定が開始日時より前になるため保存できません。基本設定の終了予定時刻か概要の開始日時を見直してください。下書きは保持しています。':null;}
  // ---- タイムテーブルのインポート（WP21 PR③）。採用mockの「未登録データを追加インポート」（CSVファイル／貼付け→検証・プレビュー→下書きへ追加）の最終DOMだけを使い、
  // 接続先は POST .../timetable/import/preview（プレビュー。サーバーは何も書かない）と、既存の POST .../timetable（保存。省略可能な import.keys を付ける）の2つだけ。
  // 「下書きへ追加」はメモリ上の下書きへ新規行（key 'imp-…'・imp:true）を足すだけで、保存は編集barの「変更を保存」。取込行を下書きから消す（削除・キャンセル）と keys から外れる。
@@ -903,10 +906,10 @@ window.SemEventView=(()=>{
  const imStatus={add:'追加','skip-existing':'スキップ：既存・重複','skip-assignee':'スキップ：担当者情報あり'};
  const imCode={columns:'列数がヘッダーと一致しません',kind:'KindはSong/Transitionです',title:'Titleは1〜200文字で入力してください',artist:'Artistは200文字以内で入力してください',duration:'Durationの形式（m:ss／h:mm:ss、範囲）が正しくありません',prep:'Prepの形式（m:ss／h:mm:ss、範囲）が正しくありません',parts:'Partsがイベントのパート名と一致しません（曲に1つ以上・重複なし・完全一致）'};
  const imBad={csv:'CSVの引用符の形式が正しくありません。',header:'ヘッダー行が正しくありません（必須列 Kind・Title・Duration。列名の重複は不可）。',rows:'データ行がない、または上限（300行・20列・セル1000文字）を超えています。',size:'CSVは1MB以下にしてください。',encoding:'CSVに使えない文字が含まれています。UTF-8形式で保存し直してください。'};
- // 取込できるのは、フェーズの保存済み・下書きがともに非表示のときだけ。自動のまま下書きが変わっているときは、保存後のサーバー判定が分からないため取込・保存とも不可にする。
- function imPhaseOk(){const p=phase;if(!p||p.status!=='ready'||!p.base)return false;const kind=id=>p.base.phases.find(x=>x.id===id)?.kind;if(kind(p.base.effectiveId)!=='Hidden')return false;if(!phaseDirty())return true;const w=p.work;return w.mode==='manual'&&!!w.active&&w.active.type==='id'&&kind(w.active.value)==='Hidden';}
+ // 取込できるのは、受付に入る前（履歴の判定はサーバーとプレビューで行う）のイベント。公開後でも取り込める（QTT14）ので、フェーズの種類は問わず、フェーズ設定の読込みが済んでいるかだけを見る。
+ function imPhaseOk(){const p=phase;return !!p&&p.status==='ready'&&!!p.base;}
  const imOff=()=>!tt||tt.status!=='ready'||overviewSave.busy||!imPhaseOk();
- const imTitle=()=>!imPhaseOk()?'インポートは、フェーズの保存済み・下書きがともに非表示のときだけ使えます':'未公開（非表示）イベントのみ取込可。履歴の条件はプレビューで確認します';
+ const imTitle=()=>!imPhaseOk()?'フェーズ設定の読み込みが終わってから使えます':'受付に入る前のイベントだけ取り込めます（公開後も可）。履歴の条件はプレビューで確認します';
  function imSync(){const b=document.querySelector('#import-open');if(!b||!tt||tt.status!=='ready')return;const off=imOff();b.disabled=off;b.title=imTitle();}
  function imShape(v,defs){
   if(!v||typeof v!=='object'||Object.keys(v).sort().join(',')!=='applicable,rows,summary,timetableVersion'||typeof v.applicable!=='boolean'||typeof v.timetableVersion!=='string'||!Array.isArray(v.rows)||v.rows.length>300)return false;
@@ -961,7 +964,7 @@ window.SemEventView=(()=>{
   if(status===403)return 'この操作はこのログイン状態では使用できません。';
   if(status===404)return 'イベントがないか、タイムテーブルを編集する権限がなくなりました。';
   if(status===409&&body?.code==='progressStarted')return '当日進行が始まっているため、タイムテーブルは変更できません。インポートはできません。';
-  if(status===409&&body?.code==='importNotAllowed')return body.reason==='history'?'受付に入った履歴があるため、このイベントではインポートできません。':'インポートは非表示フェーズのときだけ使えます。フェーズを非表示に戻してから、もう一度お試しください。';
+  if(status===409&&body?.code==='importNotAllowed')return body.reason==='history'?'受付に入った履歴があるため、このイベントではインポートできません。':'このイベントは現在インポートできません。';
   if(status===422)return '保存済みのタイムテーブルを確認できないためインポートできません。管理者へ確認してください。';
   if(status===429)return '操作が多すぎます。しばらく待ってからもう一度お試しください。';
   return '取込の確認ができませんでした（通信できない、またはサーバーの応答が不正です）。もう一度お試しください。';}
