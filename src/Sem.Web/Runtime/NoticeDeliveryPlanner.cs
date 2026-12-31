@@ -37,8 +37,11 @@ public static class NoticeDeliveryPlanner
         }, StringComparer.Ordinal);
     }
 
-    /// <summary>メールを別の経路（業務通知の集約メール。<see cref="BusinessMailOutbox"/>）で送る種類。ここでは受信箱とPushだけを受け付け、メールの行は作らない（二重送信を避ける）。</summary>
-    static bool MailBySeparatePath(string kindId) => kindId == "registration";
+    /// <summary>
+    /// メールを別の経路（業務通知の集約メール。<see cref="BusinessMailOutbox"/>）で送る通知。参加の確定・解除と代理の回答更新だけで、ここでは受信箱とPushだけを受け付け、メールの行は作らない（二重送信を避ける）。
+    /// 同じ設定（<c>registration</c>）に載る観覧の確定・取り消し・キャンセル待ち・繰り上げ・参加の取り消し申請の受付は、集約メールの保管（操作記録に結びつく）に載らないので、ここでメールの行を作る（受信箱の本文をそのまま送る）。
+    /// </summary>
+    static bool MailBySeparatePath(string kindId, string messageKind) => kindId == "registration" && messageKind is "RegistrationConfirmed" or "RegistrationReleased" or "ProxyAnswers";
 
     internal static bool UsableAddress(string? email) => !string.IsNullOrWhiteSpace(email) && !email.Any(char.IsControl) && !email.Any(char.IsWhiteSpace);
 
@@ -62,7 +65,7 @@ public static class NoticeDeliveryPlanner
             var messageId = messageIds[userId]; var want = settings.GetValueOrDefault(userId);
             if ((want?.Push ?? false) && withDevice.Contains(userId) && !existing.Contains(messageId + "|" + Push))
             { db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Push, UserId = userId, Kind = kindId, Due = now, Expires = now + PushWindowSeconds, Status = "Pending", ExcludeSessionHash = excludeSessionHash }); added++; }
-            if (!MailBySeparatePath(kindId) && (want?.Mail ?? false) && mailable.Contains(userId) && !existing.Contains(messageId + "|" + Mail))
+            if (!MailBySeparatePath(kindId, messageKind) && (want?.Mail ?? false) && mailable.Contains(userId) && !existing.Contains(messageId + "|" + Mail))
             { db.NoticeDeliveries.Add(new NoticeDelivery { MessageId = messageId, Channel = Mail, UserId = userId, Kind = kindId, Due = now, Expires = now + MailWindowSeconds, Status = "Pending" }); added++; }
         }
         if (added > 0 && await db.SaveChangesAsync(ct) != added) throw new InvalidOperationException("delivery");
