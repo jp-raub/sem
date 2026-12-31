@@ -89,8 +89,10 @@ public sealed class EventWaitlistSettingService(ApplicationDbContext db, TimePro
         var rows = await db.SessionEvents.Where(x => x.Id == eventId)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.WaitlistEnabled, input.Enabled).SetProperty(x => x.WaitlistDeadline, next), ct);
         if (rows != 1) throw new Abort(new(EventWaitlistSettingStatus.Failed));
+        var stateBefore = AuditState.Build(("観覧のキャンセル待ち", Label(e.WaitlistEnabled, e.WaitlistDeadline)), ("受付の期限", e.WaitlistDeadline));
+        var stateAfter = AuditState.Build(("観覧のキャンセル待ち", Label(input.Enabled, next)), ("受付の期限", next));
         db.Audits.Add(new Audit { ActorId = s.UserId, Action = AuditAction, EntityId = eventId, At = now.ToUnixTimeSeconds(),
-            Detail = "観覧のキャンセル待ち：" + Label(e.WaitlistEnabled, e.WaitlistDeadline) + " → " + Label(input.Enabled, next) });
+            Detail = "観覧のキャンセル待ち：" + Label(e.WaitlistEnabled, e.WaitlistDeadline) + " → " + Label(input.Enabled, next), BeforeState = stateBefore, AfterState = stateAfter });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventWaitlistSettingStatus.Failed));
         db.ChangeTracker.Clear();
         await EventWaitlistService.PromoteAsync(db, eventId, now, ct); // 期限の延長で再び繰り上げられるようになる場合

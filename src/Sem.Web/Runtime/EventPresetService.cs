@@ -276,8 +276,11 @@ public sealed class EventPresetService(ApplicationDbContext db, TimeProvider clo
         }
 
         // 監査：操作の事実（区画）と、サーバーが組み立てた件数だけの要約（名称・設問文は書かない）。IDは冪等キーを兼ねる。同じコミット。
+        var stateBefore = AuditState.Build(("区画", input.Section), ("内容", stored?.Body ?? EventPresetRules.DefaultBody(input.Section)));
+        var stateAfter = AuditState.Build(("区画", input.Section), ("内容", input.Body));
         db.Audits.Add(new Audit
         {
+            BeforeState = stateBefore, AfterState = stateAfter,
             Id = key, ActorId = s.UserId, Action = UpdatedAction, EntityId = "event-preset:" + input.Section.ToLowerInvariant(),
             Detail = AuditDetailText.Summary("イベントプリセット：" + input.Summary), At = clock.GetUtcNow().ToUnixTimeSeconds()
         });
