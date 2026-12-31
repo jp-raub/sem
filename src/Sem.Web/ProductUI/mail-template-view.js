@@ -97,7 +97,7 @@
    text(k.fixedTrailer, 2000) && Array.isArray(k.items) && k.items.length <= 60 && k.items.every(isItem) && keys(k.limits, 'subject,body,placeholders') && uint(k.limits.subject) && uint(k.limits.body) && uint(k.limits.placeholders) &&
    k.limits.subject > 0 && k.limits.body > 0;
  };
- const isList = v => keys(v, 'items,common') && Array.isArray(v.items) && v.items.length > 0 && v.items.length <= 30 && v.items.every(isSummary) && new Set(v.items.map(i => i.kindId)).size === v.items.length && isCommon(v.common, false);
+ const isList = v => keys(v, 'items,common') && Array.isArray(v.items) && v.items.length > 0 && v.items.length <= 60 && v.items.every(isSummary) && new Set(v.items.map(i => i.kindId)).size === v.items.length && isCommon(v.common, false);
 
  // ---- 通信 ----
  async function csrf(signal) {
