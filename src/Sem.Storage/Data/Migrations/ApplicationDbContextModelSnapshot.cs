@@ -840,6 +840,9 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ShortCodeHash")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TokenHash")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -851,9 +854,14 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
                     b.HasIndex("UserId");
 
+                    b.HasIndex("EventId", "ShortCodeHash")
+                        .IsUnique();
+
                     b.ToTable("EventParticipantQrs", null, t =>
                         {
                             t.HasCheckConstraint("CK_ParticipantQr_Hash", "length(\"TokenHash\")=64");
+
+                            t.HasCheckConstraint("CK_ParticipantQr_ShortCode", "\"ShortCodeHash\" IS NULL OR length(\"ShortCodeHash\")=64");
 
                             t.HasCheckConstraint("CK_ParticipantQr_Version", "\"RowVersion\">0");
                         });

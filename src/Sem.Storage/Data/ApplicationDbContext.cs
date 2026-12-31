@@ -306,9 +306,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<EventParticipantQr>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventParticipantQr>().Property(x=>x.RowVersion).IsConcurrencyToken();
         b.Entity<EventParticipantQr>().HasIndex(x=>x.TokenHash).IsUnique();
+        b.Entity<EventParticipantQr>().HasIndex(x=>new{x.EventId,x.ShortCodeHash}).IsUnique();
         b.Entity<EventParticipantQr>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventParticipantQr>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
-        b.Entity<EventParticipantQr>().ToTable("EventParticipantQrs",t=>{t.HasCheckConstraint("CK_ParticipantQr_Hash","length(\"TokenHash\")=64");t.HasCheckConstraint("CK_ParticipantQr_Version","\"RowVersion\">0");});
+        b.Entity<EventParticipantQr>().ToTable("EventParticipantQrs",t=>{t.HasCheckConstraint("CK_ParticipantQr_Hash","length(\"TokenHash\")=64");t.HasCheckConstraint("CK_ParticipantQr_Version","\"RowVersion\">0");t.HasCheckConstraint("CK_ParticipantQr_ShortCode","\"ShortCodeHash\" IS NULL OR length(\"ShortCodeHash\")=64");});
         b.Entity<EventQrRead>().HasAlternateKey(x=>new{x.EventId,x.UserId,x.Id});
         b.Entity<EventQrRead>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventQrRead>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
