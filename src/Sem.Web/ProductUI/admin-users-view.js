@@ -2027,10 +2027,12 @@ window.SemApprovalsView=(()=>{
      if(g!==gen)return;
      if(c.status===401){options.unauthorized?.();return;}
      if(c.status===200&&c.json&&['Approved','Rejected'].includes(c.json.status)){notice='登録の取り消しの申請を'+(approve?'承認し、登録を取り消しました。':'却下しました。')+'申請者の受信箱へ結果を通知します。';options.changed?.();closeModal();load();return;}
+     if(c.status===409&&c.json&&c.json.code==='selfDecision'){notice='自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';closeModal();load();return;}
      if(c.status===404||c.status===409&&c.json&&c.json.code==='notPending'){notice='この申請は、すでに判断または取り下げられたか、見つかりませんでした。最新の状態を表示しています。';closeModal();load();return;}
      msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;yes.disabled=false;no.disabled=false;
     };
     yes.onclick=()=>act(true);no.onclick=()=>act(false);
+    if(q.own===true){li.append(el('p',{class:'tiny muted','data-self-decision':'blocked',text:'自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。'}));return li;}
     li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),whyLabel(),yes,no,msg);
     return li;
    }

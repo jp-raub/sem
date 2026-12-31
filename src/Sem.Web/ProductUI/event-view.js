@@ -433,12 +433,14 @@ window.SemEventView=(()=>{
   for(const x of rows){const tr=document.createElement('tr'),c1=document.createElement('td'),c2=document.createElement('td'),c3=document.createElement('td'),c4=document.createElement('td');
    c1.textContent=(x.displayName||'（名前なし）')+' さん';c2.textContent=(x.target==='spectator'?'観覧のみの申込み':(x.songTitle||'')+' / '+(x.partName||'')+'の登録')+'の取り消しを申請';c3.className='tiny';c3.style.whiteSpace='pre-wrap';c3.textContent='理由：'+x.reason;
    const ok=document.createElement('button'),ng=document.createElement('button');ok.type=ng.type='button';ok.className='compact primary';ng.className='compact';ok.textContent='承認して取り消す';ng.textContent='却下';
-   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
+   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);
+    if(x.mine===true){const n=document.createElement('span');n.className='tiny muted';n.dataset.selfDecision='blocked';n.textContent='自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';c4.append(n);}else c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
   tbl.append(tb);box.append(tbl);}
  async function srAct(options,v,id,kind,approve){if(srState.busy)return;srState.busy=true;
   let r;try{r=await overviewSend(v.id,kind==='cancel'?'{}':JSON.stringify({approve}),'my-release-requests/'+encodeURIComponent(id)+'/'+kind,{});}catch{r={status:0};}
   srState.busy=false;srState.eventId=null;
   if(r.status===200){toast(kind==='cancel'?'取り消しの申請を取り下げました':approve?'承認しました（登録を取り消しました）':'却下しました');options.overviewSaved?.();return;}
+  if(r.status===409&&r.body&&r.body.code==='selfDecision'){toast('自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください');options.overviewSaved?.();return;}
   if(r.status===409){toast('この申請は既に判断または取り下げられています。画面を更新します');options.overviewSaved?.();return;}
   toast(r.status===401?'ログインし直してください':r.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください':'操作できませんでした。時間をおいて再度お試しください');}
 

@@ -207,6 +207,8 @@ public sealed partial class EventEntryService
             if (status != EventEntryStatus.Ok || !manage) throw new Abort(new(status == EventEntryStatus.Ok ? EventEntryStatus.NotFound : status));
             var r = await db.SelfReleaseRequests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == requestId && x.EventId == eventId, ct);
             if (r is null) throw new Abort(new(EventEntryStatus.NotFound));
+            // 管理者は、自分自身の取り消し申請を承認も却下もできない（申請はできる）。全体管理者・担当管理者のどちらにも当てはめ、何も書かない。
+            if (r.UserId == s.UserId) throw new Abort(new(EventEntryStatus.Conflict, Code: "selfDecision"));
             if (r.Status != "Pending") throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
             if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
             EventReleaseItem[]? items = null;
