@@ -78,6 +78,7 @@ public static class OperationHistoryCatalog
         ["AccountRecoveryCancelled"] = ("ユーザー管理／アカウント", "履歴の引き継ぎの申請の取り下げ"),
         ["AccountRecovered"] = ("ユーザー管理／アカウント", "履歴の引き継ぎの承認"),
         ["AccountRecoveryRejected"] = ("ユーザー管理／アカウント", "履歴の引き継ぎの否認"),
+        ["PasskeyRecoveryCancelled"] = ("ユーザー管理／アカウント", "パスキー復旧の取り消し"),
     };
 
     /// <summary>システムの操作なら（設定項目, 操作内容）。イベントの操作・未知の操作は null。</summary>
