@@ -1372,7 +1372,7 @@ window.SemHistoryUi=(()=>{
    const lab=el('label',{class:'tiny muted'});lab.style.cssText='display:flex;flex-direction:column;gap:.15rem';lab.append(document.createTextNode(f.label));
    let c;
    if(f.type==='select'){c=el('select',{name:f.key});c.append(el('option',{value:''},'すべて'));for(const[v,t]of f.options)c.append(el('option',{value:v},t));}
-   else if(f.type==='date'){c=el('input',{type:'date',name:f.key});}
+   else if(f.type==='date'){c=el('input',{type:'date',name:f.key,'data-sem-picker':'date'});}
    else{c=el('input',{type:'text',name:f.key,maxlength:'50',autocomplete:'off',placeholder:'含む語'});}
    fields[f.key]=c;lab.append(c);form.append(lab);
   }
@@ -1650,7 +1650,7 @@ window.SemServiceRestoreView=(()=>{
    if(sch===null){schedBox.append(el('p',{class:'tiny muted',role:'status',id:'sch-loading'},'読み込んでいます。'));return;}
    if(sch==='error'){const p=el('p',{class:'tiny error',role:'alert',id:'sch-error'},'実行時刻を読み込めませんでした。');const b=el('button',{type:'button',id:'sch-retry',class:'compact'},'再読み込み');b.onclick=schLoad;p.append(' ',b);schedBox.append(p);return;}
    const cur=hm(sch.timeOfDayMinutesJst),val=schDraft===null?cur:schDraft;
-   const lab=el('label',{class:'tiny'},'実行時刻（JST）：'),inp=el('input',{type:'time',id:'sch-time',value:val,required:'true','aria-label':'自動バックアップの実行時刻（JST）'});inp.disabled=schBusy;
+   const lab=el('label',{class:'tiny'},'実行時刻（JST）：'),inp=el('input',{type:'time','data-sem-picker':'time',id:'sch-time',value:val,required:'true','aria-label':'自動バックアップの実行時刻（JST）'});inp.disabled=schBusy;
    lab.append(inp);schedBox.append(lab,el('p',{class:'tiny muted',id:'sch-state'},(sch.isDefault?'初期値':'設定済み')+'：'+cur+'（初期値は '+hm(sch.defaultTimeOfDayMinutesJst)+'）'));
    const changed=schDraft!==null&&schDraft!==cur;
    {const b=el('button',{type:'button',id:'sch-save',class:'primary'},schBusy?'保存しています':'保存'),no=el('button',{type:'button',id:'sch-cancel',class:'compact'},'元に戻す');b.disabled=schBusy||!changed;no.disabled=schBusy||!changed;b.onclick=schSave;no.onclick=()=>{schDraft=null;schNote=null;schPaint();};
