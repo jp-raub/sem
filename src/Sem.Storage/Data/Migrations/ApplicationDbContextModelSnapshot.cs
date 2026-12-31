@@ -5124,6 +5124,80 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("PushDevices");
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.RegistrationMailItem", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Claim")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Due")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LeaseUntil")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("OperationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedPayload")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SentAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("Status", "Due");
+
+                    b.HasIndex("EventId", "UserId", "Status");
+
+                    b.ToTable("RegistrationMailItems", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RegistrationMailItems_Attempts", "\"Attempts\" BETWEEN 0 AND 5");
+
+                            t.HasCheckConstraint("CK_RegistrationMailItems_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_RegistrationMailItems_Kind", "\"Kind\" IN ('SpectatorConfirmed','SpectatorWaiting','SpectatorReleased','ReleaseRequested')");
+
+                            t.HasCheckConstraint("CK_RegistrationMailItems_Sent", "(\"Status\"='Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\"<>'Sent' AND \"SentAt\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_RegistrationMailItems_Status", "\"Status\" IN ('Pending','Sending','Sent','Failed','Cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.SelfReleaseRequest", b =>
                 {
                     b.Property<string>("Id")
@@ -6537,6 +6611,26 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
             modelBuilder.Entity("Sem.Web.Runtime.PasskeyRecoveryRateState", b =>
                 {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.RegistrationMailItem", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Sem.Web.Core.RegistrationOperation", null)
+                        .WithMany()
+                        .HasForeignKey("OperationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")

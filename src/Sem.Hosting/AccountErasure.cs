@@ -19,7 +19,7 @@ public static class AccountErasure
         ("UserThemePreferences", "UserId"), ("PartStartPreferences", "UserId"), ("UserLastLogins", "UserId"), ("UserServiceNoticeOptOuts", "UserId"), ("UserNotificationKindSettings", "UserId"), ("AccountDevices", "UserId"),
         ("EventQuestionAnswers", "UserId"), ("NoticeAnswers", "UserId"), ("EventComments", "UserId"), ("EventParticipantQrs", "UserId"), ("EventAdmins", "UserId"),
         ("Messages", "UserId"), ("Deliveries", "UserId"), ("EmailTickets", "UserId"), ("InvitationRequests", "UserId"),
-        ("BusinessNotifications", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
+        ("BusinessNotifications", "UserId"), ("RegistrationMailItems", "UserId"), ("EventPushDeliveries", "UserId"), ("EventMailDeliveries", "UserId"), ("DailyDigestMails", "UserId"),
         ("AdminNotificationDeliveries", "UserId"), ("NoticeDeliveries", "UserId"), ("SelfReleaseRequests", "UserId"), ("AdminNotificationPreferences", "UserId"),
         ("EventSpectatorWaits", "UserId"), ("EventSpectatorWaits", "RegisteredBy"), ("EventCheckinConfirmations", "UserId"), ("EventSlotLocks", "UserId"),
     ];

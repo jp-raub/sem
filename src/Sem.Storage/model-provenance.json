@@ -330,10 +330,11 @@
         "SelfReleaseRequest",
         "ApprovalRecord",
         "AccountDeletionMail",
-        "EventPhaseNotice"
+        "EventPhaseNotice",
+        "RegistrationMailItem"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "b84997c363fd6168d0f0df2bb0bd0f5f28e2aa6221bd3d239534c81d4c7878e7"
+      "outputSha256": "b16f4c57e50a0b911271ca06fac57e520b3461ab07b8ac87aace546441fe5f20"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -362,7 +363,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "07f98b919ac2afa6f1ba48255e452f3c78c5303fd2d7f0f1e5f158886404d1ee"
+      "sha256": "af733736bd9775bf1f657ba5dbe3d4f5afe00588fda34f155de2c849710280a1"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -867,7 +868,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "10d900f46a8aa72b2aaee1511db06fcffa7d4a86c06900092ee21062d332888a"
+      "sha256": "00b8b1666f80eb6da5855c1f1d64573ba6562b5d4c75d18b357e9bdb97a8ffde"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1203,6 +1204,16 @@
       "path": "Data/Migrations/20261231031224_AddEventPhaseNotices.Designer.cs",
       "source": "Data/Migrations/20261231031224_AddEventPhaseNotices.Designer.cs",
       "sha256": "95e56d2237af0fe9c6e596b1b986041ecb66b246ab046b3511e57712648235b0"
+    },
+    {
+      "path": "Data/Migrations/20261231063548_AddRegistrationMailItems.cs",
+      "source": "Data/Migrations/20261231063548_AddRegistrationMailItems.cs",
+      "sha256": "f24445f639b11d662dbb4dfe4a01719f41b63a89ab46ea4de8da34c6141da18b"
+    },
+    {
+      "path": "Data/Migrations/20261231063548_AddRegistrationMailItems.Designer.cs",
+      "source": "Data/Migrations/20261231063548_AddRegistrationMailItems.Designer.cs",
+      "sha256": "9538f9515aa24a399e86c5a66305877f7fd336d4b2f4eff32c28f0950b9567e8"
     }
   ],
   "migrationIds": [
@@ -1287,7 +1298,8 @@
     "20261230153210_AddNoticeQuestions",
     "20261230180916_AddNoticeDeliveries",
     "20261230235318_AddAccountMailSchema",
-    "20261231031224_AddEventPhaseNotices"
+    "20261231031224_AddEventPhaseNotices",
+    "20261231063548_AddRegistrationMailItems"
   ],
   "postBaselineChanges": [
     {
@@ -1787,6 +1799,18 @@
       "reason": "フェーズの変更通知（QNT37・38。公開・募集開始・フェーズ変更・募集終了を全登録ユーザーへ）のため。通知ワーカーが最後に見たフェーズの状態を持つ新しい表 EventPhaseNotices を足す。既存の表・列・行は変えず、既存のイベントへ行も作らない（行は通知ワーカーが初回に「通知済み」として黙って作る）。個人情報・宛先・鍵は持たない。",
       "added": [
         "表 EventPhaseNotices（EventId が主キーかつ SessionEvents へのFK〔Restrict〕、ObservedClass〔CHECK Hidden/Registration/Other〕、ObservedPhaseId〔NULL可〕、Published、PendingBaseClass／PendingBasePhaseId／PendingAt〔NULL可。3つはそろってNULLか、そろって入る〕、UpdatedAt〔CHECK 1以上〕）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261231063548_AddRegistrationMailItems",
+      "reason": "登録・解除メールの集約（QNT32〜35）で、観覧の確定・キャンセル待ち・観覧の取り消し・参加の取り消し申請の受付を1通にまとめるため。BusinessNotifications は主キーが操作記録の1:1で操作記録のない取り消し申請の受付を載せられないので、新しい送信待ちの表 RegistrationMailItems を足す。既存の表・列・行は変えず、動作も変えない（積む・まとめる・送る処理は後続のPR）。",
+      "added": [
+        "表 RegistrationMailItems（Id が主キー、EventId→SessionEvents／UserId→AspNetUsers／OperationId〔NULL可〕→RegistrationOperations はいずれもFK〔Restrict〕、Kind〔CHECK SpectatorConfirmed/SpectatorWaiting/SpectatorReleased/ReleaseRequested〕、CreatedAt、ProtectedPayload、Due、Status〔CHECK〕、Attempts〔CHECK 0〜5〕、Claim／LeaseUntil〔CHECK〕、SentAt〔CHECK〕、Error。索引 (Status,Due)・(EventId,UserId,Status)・OperationId・UserId）"
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",

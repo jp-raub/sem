@@ -214,6 +214,30 @@ public sealed class EventPhaseNotice
 }
 
 /// <summary>
+/// 登録・解除メールの集約（QNT32〜35）に載せる、観覧の確定・キャンセル待ち・観覧の取り消し・参加の取り消し申請の受付の送信待ち。<c>BusinessNotifications</c> は主キーが操作記録の1:1のため、
+/// 操作記録を持たない種類（取り消し申請の受付）は載せられない。そこで同じ流儀（<c>Status</c>／<c>Claim</c>／<c>LeaseUntil</c>／<c>Attempts</c>／<c>Due</c>）の別の表へ積み、
+/// 同じイベント・本人のグループの送信待ちを1通にまとめて送る（<c>BusinessNotifications</c> の行とも1通にする）。<c>OperationId</c> は操作記録がある種類だけ（任意）。
+/// 宛先・イベント名は <c>ProtectedPayload</c>（Data Protection）にだけ置く。<c>Kind</c> は SpectatorConfirmed／SpectatorWaiting／SpectatorReleased／ReleaseRequested。時刻はUTCのUnix秒（<c>CreatedAt</c> は文字列）。
+/// </summary>
+public sealed class RegistrationMailItem
+{
+    public string Id { get; set; } = "";
+    public string EventId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string? OperationId { get; set; }
+    public string CreatedAt { get; set; } = "";
+    public string ProtectedPayload { get; set; } = "";
+    public long Due { get; set; }
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public string? Claim { get; set; }
+    public long? LeaseUntil { get; set; }
+    public long? SentAt { get; set; }
+    public string? Error { get; set; }
+}
+
+/// <summary>
 /// 本人による登録の取り消しの申請（演奏枠1つ、または観覧のみの申込み）。本人が理由を書いて申請し、そのイベントの担当管理者（または全体管理者）が承認したときに初めて取り消される。
 /// <c>Target</c> は枠のId、観覧は <c>spectator</c>（本人×イベント×対象で、確認待ちは1件まで〔部分一意索引〕）。<c>Reason</c> は申請理由（3〜500字）で、判断・取り下げをすると空文字へ消去する。
 /// <c>Status</c>：Pending／Approved／Rejected／Cancelled（本人の取り下げ）。時刻はUTCのUnix秒。

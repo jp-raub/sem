@@ -430,3 +430,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - この変更は表を足すだけで、動作は変えない。既存のイベントの行は、後続のPRの通知ワーカーが初回に「通知済み」として黙って作る（適用の直後に通知は出ない）。
 - イベントのロールバックでは戻さない（派生状態。`EventSnapshotCatalog`）。区分は前例どおり manual。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。
+
+### 登録メール集約の送信待ち（migration `AddRegistrationMailItems`）
+
+有効migrationは**83件**（直前は `AddEventPhaseNotices`）。**表 `RegistrationMailItems` の追加だけ**（既存の表・列・行は変更しない。`BusinessNotifications` も変えない）。決定はQNT32〜35（申込み・解除メールの集約）。
+
+- 観覧の確定・キャンセル待ち・観覧の取り消し・参加の取り消し申請の受付のメールを1通にまとめるための送信待ち。`BusinessNotifications` は主キーが操作記録の1:1で、操作記録のない取り消し申請の受付を載せられないため、同じ流儀（`Status`／`Claim`／`LeaseUntil`／`Attempts`／`Due`）の別の表にする。
+- 主キー `Id`。`EventId`（`SessionEvents`）・`UserId`（`AspNetUsers`）・`OperationId`（NULL可。`RegistrationOperations`）はいずれもFK・Restrict。`Kind` は CHECK（SpectatorConfirmed／SpectatorWaiting／SpectatorReleased／ReleaseRequested）。宛先・イベント名は `ProtectedPayload`（Data Protection）にだけ置く。
+- この変更は表を足すだけで、動作は変えない。積む・まとめる・送る処理は後続のPR（migrationなし）。イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。区分は前例どおり manual。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。
