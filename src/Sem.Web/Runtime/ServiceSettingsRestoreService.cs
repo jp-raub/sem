@@ -26,7 +26,7 @@ public sealed class ServiceSettingsRestoreService(IServiceProvider services, Tim
             var safety = await WriterFor(product, backup).RunAsync(ct);
             if (safety.Stage is not ("ok" or "unchanged")) return new(safety.Stage == "busy" ? "busy" : "backup", []);
         }
-        var result = await Task.Run(() => ServiceSettingsRestorer.Apply(product.Database, content, migrations, session.UserId, now, dryRun), ct);
+        var result = await Task.Run(() => ServiceSettingsRestorer.Apply(product.Database, content, session.UserId, now, dryRun), ct);
         if (dryRun || result.Stage != "ok") return result;
         services.GetService<ServiceSettingsBackupTrigger>()?.Notify(); // 戻した後の状態も保管する（同じ内容なら作られない）
         try

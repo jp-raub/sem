@@ -86,7 +86,7 @@ public sealed partial class EventEntryService
             var req = new SelfReleaseRequest { Id = ids[t], EventId = eventId, UserId = me, Target = t, Reason = input.Reason, Status = "Pending", CreatedAt = at };
             if (t == SelfReleaseTargetSpectator)
             {
-                var applied = await ConfirmSelfReleaseAsync(db, protection, e, phase, req, me, now, ct);
+                var applied = await ConfirmSelfReleaseAsync(db, protection, e, phase, req, me, now, ct, s.SessionHash);
                 if (applied.Status == EventReleaseStatus.Conflict) throw new Abort(new(EventEntryStatus.Conflict, Code: "assignmentChanged", SlotIds: applied.SlotIds));
                 if (applied.Status != EventReleaseStatus.Ok) throw new Abort(new(EventEntryStatus.Failed));
                 req.Status = "Approved"; req.Reason = ""; req.DecidedAt = at; req.DecidedBy = me;
@@ -96,7 +96,11 @@ public sealed partial class EventEntryService
             views.Add(new(ids[t], t, req.Status, at));
         }
         await db.SaveChangesAsync(ct);
-        if (pendingSlots > 0) await NotifyEventAdminsAsync(e, me, pendingSlots, false, now, firstPendingId!, ct);
+        if (pendingSlots > 0)
+        {
+            await NotifyEventAdminsAsync(e, me, pendingSlots, false, now, firstPendingId!, ct);
+            await RegistrationNotices.AddSimpleAsync(db, RegistrationNotices.ReleaseRequestedKind, e.Title, firstPendingId!, me, at, s.SessionHash, ct); // 本人へ申請の受付（受信箱とPush。操作した端末を除く）
+        }
         return new(EventEntryStatus.Ok, SelfRequests: views.ToArray());
     }
 
@@ -117,7 +121,7 @@ public sealed partial class EventEntryService
     /// 取り消しの確定（承認したときの書込み。<b>取り消しが実際に確定する唯一の場所</b>）。申請の対象が今も申請者の登録のときだけ変える（枠が別の人に変わっている・観覧が既に無い場合は変更なし＝<c>already</c>）。
     /// 管理者による解除と同じ <see cref="EventReleaseService.ApplyAsync"/> を通る（操作者＝承認した管理者、対象者＝申請者、理由＝申請の理由。解除メールは申請者へ）。呼び出し側のBEGIN IMMEDIATEのトランザクション内で呼ぶ。
     /// </summary>
-    internal static async Task<EventReleaseResult> ConfirmSelfReleaseAsync(ApplicationDbContext db, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider protection, SessionEvent e, EventPhase phase, SelfReleaseRequest r, string approverId, DateTimeOffset now, CancellationToken ct)
+    internal static async Task<EventReleaseResult> ConfirmSelfReleaseAsync(ApplicationDbContext db, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider protection, SessionEvent e, EventPhase phase, SelfReleaseRequest r, string approverId, DateTimeOffset now, CancellationToken ct, string? actorSessionHash = null)
     {
         var slotOutcome = new Dictionary<string, string>(StringComparer.Ordinal);
         var spectatorOutcome = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -135,7 +139,7 @@ public sealed partial class EventEntryService
         var batch = new ReleaseBatch(r.Reason, slotOutcome.Keys.Select(id => new ReleaseSlot(id, r.UserId)).ToArray(), spectatorOutcome.Keys.ToArray());
         var prefix = SelfReleaseKeyPrefix + H("approve|" + r.Id);
         return await EventReleaseService.ApplyAsync(db, protection, e, phase, approverId, prefix, H("selfReleaseApprove\n" + r.Id), now, new EventReleaseInput(r.Id, [batch]), slotOutcome, spectatorOutcome, songOf,
-            "本人の申請による取り消し（承認）", ct);
+            "本人の申請による取り消し（承認）", ct, actorSessionHash: actorSessionHash);
     }
 
     const string SelfReleaseKeyPrefix = "slf:";

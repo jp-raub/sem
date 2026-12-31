@@ -2706,7 +2706,7 @@ window.SemEventView=(()=>{
  const SN_ERR='スナップショットの一覧を読み込めませんでした。ないとは限りません。通信状態を確認して、もう一度お試しください。';
  const SN_OFF='ロールバックは現在無効です。サーバーの設定で実行が有効になっていないか、このイベントを扱う権限がありません。何も実行していません。';
  const SN_TAKE_CODE={busy:'別のバックアップを実行中です。終わってから、もう一度お試しください。保存していません。',operationId:'この操作番号は別の内容で使用済みです。保存していません。もう一度押すと新しい操作として扱います。',cooldown:'このイベントのスナップショットは1分に1件までです。保存していません。',disabled:'バックアップ先が設定されていません。保存していません。',unavailable:'バックアップ先を使用できません。保存していません。',reason:'理由を確認してください。保存していません。'};
- const SN_RUN_CODE={busy:'別のバックアップまたはロールバックを実行中です。何も実行していません。しばらくしてから、もう一度お試しください。',operationId:'この操作番号は別の内容で使用済みです。何も実行していません。もう一度「影響を確認」から始めてください。',incompatible:'このスナップショットは保存モデルの版が異なるため戻せません。何も実行していません。',conflict:'現在のイベントの内容と衝突するため、戻せませんでした。何も実行していません。',
+ const SN_RUN_CODE={busy:'別のバックアップまたはロールバックを実行中です。何も実行していません。しばらくしてから、もう一度お試しください。',operationId:'この操作番号は別の内容で使用済みです。何も実行していません。もう一度「影響を確認」から始めてください。',incompatible:'このスナップショットは、取ったあとに保存の形が変わったため戻せません。何も実行していません。',conflict:'現在のイベントの内容と衝突するため、戻せませんでした。何も実行していません。',
   'too-many-users':'影響を受ける人が多すぎるため戻せません。何も実行していません。','reception-exists':'このイベントには受付（チェックイン）の記録があるため戻せません。何も実行していません。',disabled:'バックアップ先が設定されていません。何も実行していません。',unavailable:'バックアップ先を使用できません。何も実行していません。',
   'reauth-locked':'本人確認の失敗が続いたため、しばらくロックされています。時間をおいて、もう一度お試しください。何も実行していません。',reauthentication:'パスキーの本人確認を確認できませんでした。何も実行していません。もう一度お試しください。',checks:'確認の内容がプレビューと一致しません。何も実行していません。もう一度「影響を確認」からやり直してください。',
   space:'失敗しました（保存先の空き容量が足りません）。戻していません。',copy:'失敗しました（直前の状態を退避できませんでした）。戻していません。',verify:'失敗しました（退避の検証に通りませんでした）。戻していません。',mark:'失敗しました（完了の記録を残せませんでした）。戻していません。','remnant-limit':'失敗しました（作成途中の退避が残っています）。戻していません。',failed:'ロールバックに失敗しました。戻していません。時間をおいて、もう一度お試しください。'};
@@ -2848,7 +2848,7 @@ window.SemEventView=(()=>{
      const li=h('li',{'data-snapshot-kind':i.kind,'data-restorable':String(i.restorable)});
      li.append(h('span',{},SN_KIND[i.kind]+'　'+bkAt(i.at)+(i.bytes!==null?'　'+bkBytes(i.bytes):'')+(i.takenBy?'　取得者：'+i.takenBy:'')+(i.reason?'　理由：'+i.reason:'')));
      if(i.restorable){const b=h('button',{type:'button','data-snap-preview':i.snapshotId,'aria-label':SN_KIND[i.kind]+' '+bkAt(i.at)+' の影響を確認'},'影響を確認');if(s.runBusy||s.takeBusy||s.pv?.state==='loading')b.disabled=true;b.onclick=()=>snPreview(c,i);li.append(' ',b);}
-     else li.append(h('span',{class:'tiny muted'},'　この版では戻せません（保存モデルの版が異なります）'));
+     else li.append(h('span',{class:'tiny muted'},'　戻せません（取ったあとに保存の形が変わりました）'));
      ul.append(li);}
     n.push(ul);}
    if(L.truncated)n.push(h('p',{role:'status',class:'tiny',id:'snap-truncated'},'新しい順に上限まで表示しています。これより古いものは表示されていません。'));

@@ -480,12 +480,13 @@ static partial class EventRollbackChecks
             Check(otherEventSnap.Code == 404 && otherEventSnap.Body == wrongSnap.Body, "別イベントのsnapshotIdは404（不明と同じ本文）");
             await Unchanged("指紋・チェック・スナップショット");
 
-            // migration不一致（Q27）：稼働中の一覧にだけある migration を足す。スナップショットは戻せない（409）。
-            await Sql(h, "INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('99999999999999_Synthetic', '10.0.0')");
+            // 形の不一致：保管にある列が稼働中に無い（改名・削除）と、戻せない（409 incompatible）。migrationが増えただけなら戻せる（上の成功の前提）。
+            await Sql(h, "ALTER TABLE EventComments RENAME COLUMN Body TO BodyZz");
             var inc = await Rb(x, x.Ca, x.Admin, E1, pv); var incPreview = await PreviewRaw(x, x.Ca, E1, snapA);
-            Check(inc.Code == 409 && Code(inc) == "incompatible" && incPreview.Code == 409 && Code(incPreview) == "incompatible", "migration一覧が違うと409 incompatible（プレビューと実行）。実際：" + inc.Code + " " + inc.Body);
-            await Sql(h, "DELETE FROM __EFMigrationsHistory WHERE MigrationId = '99999999999999_Synthetic'");
-            await Unchanged("migration不一致");
+            Check(inc.Code == 409 && Code(inc) == "incompatible" && incPreview.Code == 409 && Code(incPreview) == "incompatible", "保管にある列が無いと409 incompatible（プレビューと実行）。実際：" + inc.Code + " " + inc.Body);
+            Check(inc.Body.Contains("保存の形が変わった", StringComparison.Ordinal) && !inc.Body.Contains("Body", StringComparison.Ordinal) && !inc.Body.Contains("migration", StringComparison.OrdinalIgnoreCase), "理由は利用者に分かる言葉で出る（表名・列名・migrationを出さない）");
+            await Sql(h, "ALTER TABLE EventComments RENAME COLUMN BodyZz TO Body");
+            await Unchanged("形の不一致");
 
             // 改ざん：verified.json のsha256と合わない（500 verify）。
             var entry = EventSnapshotStore.Find(x.Root, E1, snapA)!;
@@ -587,6 +588,15 @@ static partial class EventRollbackChecks
             Check(await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM PartStartPreferences WHERE EventId = 'no-such-event'").SingleAsync()) == 1, "（前提）範囲外の不整合な行を入れた");
             preBase = Dirs(x.Root, BackupNames.EventPreRollback).Length;
 
+            // ---- 保管のあとで、列・表・migrationが増えた状態（取り消し申請が承認待ちで残る登録）から戻す ----------------------------------------------------
+            await Sql(h, "ALTER TABLE SongParts ADD COLUMN ZzAdded TEXT NULL", "ALTER TABLE Songs ADD COLUMN ZzDefaulted INTEGER NOT NULL DEFAULT 7",
+                "CREATE TABLE ZzNewTable (Id TEXT NOT NULL PRIMARY KEY)", "INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('99999999999999_Synthetic', '10.0.0')",
+                $"INSERT INTO SelfReleaseRequests (Id,EventId,UserId,Target,Reason,Status,CreatedAt) VALUES ('rb-sr1','rb-e1',{Q(x.U[0].Id)},'spectator','検査の理由',  'Pending',1760000000)");
+            var selfReleaseBefore = await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Id || '|' || EventId || '|' || UserId || '|' || Target || '|' || Reason || '|' || Status || '|' || CreatedAt AS Value FROM SelfReleaseRequests ORDER BY Id").ToListAsync());
+            Check(selfReleaseBefore.Count == 1, "（前提）承認待ちの取り消し申請が1件残っている");
+            pv = await Preview(x, E1, snapA); prevState = Load(h.DbPath, E1); e2Before = Canon(Load(h.DbPath, E2));
+            Check(pv.Users.Length > 0, "保管のあとにmigration・列・表が増えても、プレビューできる（一覧の完全一致を見ない）");
+
             // ---- 成功 ------------------------------------------------------------------------------------------------------------------------------
             var tablesBefore = await RoleChecks.All(h);
             var ticketsBefore = await h.Db(d => d.EmailTickets.CountAsync());
@@ -631,6 +641,10 @@ static partial class EventRollbackChecks
             Check(changedTables.All(t => AllowedChanged.Contains(t)) && changedTables.Contains("EventRollbackOperations") && changedTables.Contains("EventRollbackAffectedUsers") && changedTables.Contains("Audits"),
                 "変わる表は対象15表・操作記録・影響ユーザー・Audits・EmailTickets だけ。実際：" + string.Join(",", changedTables));
             Check(Canon(Load(h.DbPath, E2)) == e2Before, "他イベント（E2）は不変");
+            Check((await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Id || '|' || EventId || '|' || UserId || '|' || Target || '|' || Reason || '|' || Status || '|' || CreatedAt AS Value FROM SelfReleaseRequests ORDER BY Id").ToListAsync())).SequenceEqual(selfReleaseBefore),
+                "対象外の表（承認待ちの取り消し申請）は、戻したあとも同じ（食い違いが出ない）");
+            Check(await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM SongParts WHERE ZzAdded IS NOT NULL").SingleAsync()) == 0 && await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM Songs WHERE ZzDefaulted <> 7").SingleAsync()) == 0,
+                "保管のあとで増えた列は、戻したあとも省略値のまま（NULL可の列はNULL、既定値のある列は既定値）");
             Check(await h.Db(d => d.EventProgressStates.AsNoTracking().Select(p => p.RowVersion).SingleAsync()) == progressBefore && await h.Db(d => d.EventAdmins.CountAsync(a => a.EventId == E1)) == 1, "当日進行・権限（EventAdmins）は不変");
             Check(await h.Db(d => d.EmailTickets.CountAsync()) <= ticketsBefore + 1 && await Used(h) > 0, "再認証のticketは使用済みになる");
 
