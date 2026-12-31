@@ -40,6 +40,6 @@ failed=0
 for p in "$@"; do
   rc=$(cat "$out/$p.rc" 2>/dev/null || echo 255); sec=$(cat "$out/$p.sec" 2>/dev/null || echo "?")
   echo "== $p rc=$rc ${sec}秒"
-  if [ "$rc" = 0 ]; then tail -n 3 "$out/$p.log"; else failed=1; tail -n 80 "$out/$p.log"; fi
+  if [ "$rc" = 0 ]; then tail -n 3 "$out/$p.log"; else failed=1; tail -n 80 "$out/$p.log"; why=$(grep -m1 -E "検査失敗|Unhandled exception|ビルド失敗" "$out/$p.log" | cut -c1-240); echo "::error title=${p} が失敗::${why:-（原因の行なし。上の末尾80行を見る）}"; fi # 失敗の原因を注釈にも出す（成否の一覧に「エラー行なし」と出ないように）
 done
 exit $failed

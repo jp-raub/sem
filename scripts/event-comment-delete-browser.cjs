@@ -1,4 +1,5 @@
 'use strict';
+const waitUntil = require('./wait-helper.cjs');
 // 管理者によるコメント削除UI（WP17 PR⑥）の実ブラウザー検査。SEM_FOCUSED_EVENT_COMMENT_DELETE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（POST /api/ui/events/{id}/comment-deletions）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（イベント・曲・フェーズ・コメント・担当管理者の用意）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
@@ -79,7 +80,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const open = async (E, title) => { await page.goto(base + '/#/events/' + E); await page.waitForFunction(t => document.querySelector('.hero h1')?.textContent.includes(t) && document.querySelector('#entry-panel'), title); await page.locator('[data-event-tab="roster"]').click(); await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); // 開いた直後は再描画が続けて走る（hashchangeと認証の再取得）。落ち着いてから操作する（CIで選択直後の再描画に当たり押せなくなる競合を防ぐ）
  };
  const ropen = async (E, title) => { await rbudget(); await open(E, title); };
- const refetched = async n => { while (detailGets <= n) await sleep(20); await sleep(250); };
+ const refetched = async n => { await waitUntil(() => detailGets > n, '詳細の再取得', 20000); await sleep(250); };
  const dlg = page.locator('#dialog'), mSubmit = page.locator('#modal-submit'), mCancel = page.locator('#cancel');
  const mErr = async () => (await page.locator('#modal-error').textContent()).trim();
  const toastText = () => page.evaluate(() => { const t = document.querySelector('#toast'); return t && getComputedStyle(t).display !== 'none' ? t.textContent : ''; });
@@ -168,7 +169,7 @@ async function body({ page, context, reference, base, check, database, errors, r
  const n72 = detailGets;
  await mSubmit.dblclick();
  await page.waitForFunction(() => document.querySelector('#modal-form').getAttribute('aria-busy') === 'true');
- while (dbodies.length < d0 + 1) await sleep(20);
+ await waitUntil(() => dbodies.length >= d0 + 1, '削除の要求', 20000);
  await page.locator('#dialog-close').click({ force: true }); await page.keyboard.press('Escape'); await sleep(250);
  const busyD = { open: await dlg.evaluate(d => d.open), submitDisabled: await mSubmit.isDisabled(), cancelDisabled: await mCancel.isDisabled(), posts: dbodies.length - d0 };
  if (!(busyD.open && busyD.submitDisabled && busyD.cancelDisabled && busyD.posts === 1)) console.log('診断(削除の送信中の状態) ' + JSON.stringify(busyD));

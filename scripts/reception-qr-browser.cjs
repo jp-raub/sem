@@ -1,4 +1,5 @@
 'use strict';
+const waitUntil = require('./wait-helper.cjs');
 const PO=Number(process.env.SEM_BROWSER_PORT_OFFSET||0); // 同じジョブで検査を並列に流すときのport移動量（既定0）
 // 本人の「自分のチェックインQR」UI（WP19 PR⑥）の実ブラウザー検査。SEM_FOCUSED_RECEPTION_QR=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（GET／POST /api/ui/events/{id}/checkin-qr）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機・実カメラは使わない。
@@ -185,7 +186,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(500);
  check(detailGets === d0 && await page.locator('#checkin-link').count() === 1, 'モーダルを開いている間は自動再取得を保留する');
  await closeQr(); g0 = getsNow();
- await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); while (detailGets <= d0) await sleep(20); await sleep(400);
+ await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await waitUntil(() => detailGets > d0, '詳細の再取得（表示の復帰）', 20000); await sleep(400);
  check(detailGets === d0 + 1 && getsNow() === g0 && await page.locator('#my-checkin-qr').count() === 1 && await page.locator('#checkin-link').count() === 0, '閉じた後の再取得は詳細だけ。30秒以内は状態を取り直さず、リンクはDOMに残らない');
 
  // ---- 6 再発行：確認→キャンセルでは送らない→確認で1回だけ（二重クリック）→旧リンク無効 ----
@@ -265,7 +266,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  await unstub(); await closeQr();
  await toConfirm(); await stub('POST', 404, { error: 'x' }); await mSubmit.click(); await waitText('参加者ではなくなったか');
  check((await mErr()).includes('QRは再発行していません') && await page.locator('#reissue-checkin, #checkin-link').count() === 0 && await mSubmit.textContent() === '閉じる', '404：参加者ではなくなったと表示（以後の操作を出さない）');
- d0 = detailGets; await unstub(); await closeQr(); while (detailGets <= d0) await sleep(20); await sleep(300);
+ d0 = detailGets; await unstub(); await closeQr(); await waitUntil(() => detailGets > d0, '詳細の再取得（QRを閉じたあと）', 20000); await sleep(300);
  check(await page.locator('#my-checkin-qr').count() === 1, '404のモーダルを閉じると画面を更新する（本物のAPIは参加者のまま）');
  // 500・通信失敗・形式違い：結果不明。再取得で版を確かめ、更新されていないと分かれば明示する。
  for (const [label, mode, lead] of [['500', () => stub('POST', 500, { error: 'x' }), 'サーバーでエラーが発生しました。'], ['通信失敗', () => page.route(QR, route => route.request().method() === 'POST' ? route.abort('failed') : route.fallback()), '通信できませんでした。'], ['形式違いの200', () => stub('POST', 200, { version: 99 }), 'サーバーの応答を確認できませんでした。']]) {

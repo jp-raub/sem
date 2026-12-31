@@ -101,6 +101,7 @@ static class EventPresetChecks
         Check(audits.Count == auditsBefore + 4 && audits.All(x => x.ActorId == admin.Id && x.EntityId.StartsWith("event-preset:") && x.Id.StartsWith("evp:")), "監査は保存ごとに1行（操作者・区画つき）");
         Check(audits.All(x => x.Detail is not null && !x.Detail.Contains("参加受付") && !x.Detail.Contains("参加しますか") && !x.Detail.Contains("備考")), "監査の要約に名称・設問文を書かない");
         Check((await h.Db(d => d.Audits.AsNoTracking().Where(x => x.EntityId == "event-preset:phase").Select(x => x.Detail).FirstAsync()))!.Contains("フェーズ2件"), "監査の要約は件数");
+        Check(audits.All(x => AuditState.Parse(x.AfterState)?.Any(k => k.Key == "区画") == true && AuditState.Parse(x.BeforeState)?.Any(k => k.Key == "区画") == true), "イベントプリセットの監査に操作前後の状態データが残る");
 
         // ---- 作成済みのイベントは変わらない
         await h.Db(async d =>

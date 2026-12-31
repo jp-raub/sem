@@ -105,7 +105,8 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
             if (!enabled) return new(EventPushRuleStatus.Ok, false, 0); // OFFが既定値。行は作らない。
             var progress = await ProgressVersionAsync(eventId, ct);
             db.Set<EventPushRule>().Add(new EventPushRule { EventId = eventId, Kind = kind, Enabled = true, Version = 1, ChangedAt = unix, ArmedAt = unix, ArmedProgressVersion = progress, LeadMinutes = leadMinutes });
-            db.Audits.Add(new Audit { Id = AuditKey(s.UserId, eventId, kind, 1, true), ActorId = s.UserId, Action = action, EntityId = eventId, At = unix });
+            var firstAfter = AuditState.Build(("種類", kind), ("有効", true), ("何分前", leadMinutes?.ToString() ?? "既定"));
+            db.Audits.Add(new Audit { Id = AuditKey(s.UserId, eventId, kind, 1, true), ActorId = s.UserId, Action = action, EntityId = eventId, At = unix, BeforeState = AuditState.Build(("種類", kind), ("有効", false)), AfterState = firstAfter });
             if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventPushRuleStatus.Failed));
             db.ChangeTracker.Clear();
             return new(EventPushRuleStatus.Ok, true, 1, leadMinutes);
@@ -139,7 +140,9 @@ public sealed class EventPushRuleService(ApplicationDbContext db, TimeProvider c
         }
         if (updated == 0) throw new Abort(new(EventPushRuleStatus.Conflict));
         if (updated != 1) throw new Abort(new(EventPushRuleStatus.Failed));
-        db.Audits.Add(new Audit { Id = AuditKey(s.UserId, eventId, kind, old + 1, enabled), ActorId = s.UserId, Action = action, EntityId = eventId, At = unix });
+        var ruleBefore = AuditState.Build(("種類", kind), ("有効", row.Enabled), ("何分前", row.LeadMinutes?.ToString() ?? "既定"));
+        var ruleAfter = AuditState.Build(("種類", kind), ("有効", enabled), ("何分前", newLead?.ToString() ?? "既定"));
+        db.Audits.Add(new Audit { Id = AuditKey(s.UserId, eventId, kind, old + 1, enabled), ActorId = s.UserId, Action = action, EntityId = eventId, At = unix, BeforeState = ruleBefore, AfterState = ruleAfter });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventPushRuleStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventPushRuleStatus.Ok, enabled, old + 1, newLead);

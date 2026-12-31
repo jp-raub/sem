@@ -59,6 +59,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
   sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
   const editor = await (await context.request.get(base + '/api/ui/event-creation/editor')).json();
   const r = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: date, opensAt: opens, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, { name: 'Gt', category: 'Play' }, { name: 'Ba', category: 'Play' }, { name: 'Dr', category: 'Play' }] });
+  if (r.status() >= 300) throw Error('イベントの作成に失敗 ' + r.status() + ' ' + (await r.text()).slice(0, 200)); // 本文なしの429などを「Unexpected end of JSON input」にしない
   return (await r.json()).id;
  };
  const asAssigned = id => { sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME); if (!get('SELECT 1 AS x FROM EventAdmins WHERE EventId = ? AND UserId = ?', id, ME)) { const template = get('SELECT * FROM EventAdmins LIMIT 1'); const row = { ...template, EventId: id, UserId: ME }; sql.prepare('INSERT INTO EventAdmins (' + Object.keys(row).map(k => '"' + k + '"').join(',') + ') VALUES (' + Object.keys(row).map(() => '?').join(',') + ')').run(...Object.values(row)); } };

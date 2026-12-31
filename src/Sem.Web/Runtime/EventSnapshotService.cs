@@ -206,10 +206,8 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
 
     string LiveDb() => Path.GetFullPath(db.Database.GetDbConnection().DataSource);
 
-    async Task<string[]> CurrentMigrationsAsync(CancellationToken ct) => (await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();
-
-    SnapshotItem ToItem(EventSnapshotEntry e, string[] current, IReadOnlyDictionary<string, string> names) =>
-        new(e.SnapshotId, e.Kind, e.At, e.Migrations.Order(StringComparer.Ordinal).SequenceEqual(current, StringComparer.Ordinal),
+    SnapshotItem ToItem(EventSnapshotEntry e, IReadOnlyDictionary<string, string> names) =>
+        new(e.SnapshotId, e.Kind, e.At, EventRollbackPreview.ShapeMatches(e, LiveDb()),
             e.Kind is "manual" or "prerb" ? SafeReason(e.Reason) : null,
             e.ActorId is not null && names.TryGetValue(e.ActorId, out var n) && n.Length > 0 ? n : null, e.Bytes);
 
@@ -238,10 +236,9 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
         {
             var listed = await Task.Run(() => OperatingSystem.IsLinux() ? EventSnapshotStore.List(settings.Directory, eventId) : null, ct);
             if (listed is not { } l) return new(SnapshotStatus.Ok, new("unavailable", [], false));
-            var current = await CurrentMigrationsAsync(ct);
             var names = await NamesAsync(l.Items.Select(i => i.ActorId), ct);
             var state = await Task.Run(() => OperatingSystem.IsLinux() && EventSnapshotStore.IsBusy(settings.Directory), ct) ? "busy" : "idle";
-            return new(SnapshotStatus.Ok, new(state, l.Items.Select(i => ToItem(i, current, names)).ToArray(), l.Truncated));
+            return new(SnapshotStatus.Ok, new(state, l.Items.Select(i => ToItem(i, names)).ToArray(), l.Truncated));
         }
         catch (Exception e) when (e is SqliteException or InvalidOperationException or IOException) { return new(SnapshotStatus.Failed); }
     }
@@ -375,7 +372,7 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             if (result.Status == "incompatible") return new(SnapshotStatus.Incompatible);
             if (result.Status != "ok") return new(SnapshotStatus.Failed);
             var names = await NamesAsync(new[] { entry.ActorId }, ct);
-            return new(SnapshotStatus.Ok, ToItem(entry, await CurrentMigrationsAsync(ct), names), result);
+            return new(SnapshotStatus.Ok, ToItem(entry, names), result);
         }
         catch (Exception e) when (e is SqliteException or InvalidOperationException or IOException) { return new(SnapshotStatus.Failed); }
     }

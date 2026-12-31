@@ -236,6 +236,23 @@ static partial class EventRollbackChecks
     }
 
     // ---- API ヘルパー -------------------------------------------------------------------------------------------------------------------------------
+
+    // 古い版で取った保管を作る：取得したスナップショットのファイルから表・列を取り除き、verified.json のsha256を合わせる（検証は通る）。
+    static void MakeLegacy(Ctx x, string eventId, string snapshotId, string[] dropTables, params string[] sql)
+    {
+        var entry = EventSnapshotStore.Find(x.Root, eventId, snapshotId)!;
+        var marker = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(entry.FilePath))!, "verified.json");
+        string Sha() => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(entry.FilePath)));
+        var before = Sha();
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + entry.FilePath + ";Pooling=False")) {
+            c.Open();
+            foreach (var t in dropTables) { using var q = c.CreateCommand(); q.CommandText = "DROP TABLE \"" + t + "\""; q.ExecuteNonQuery(); }
+            foreach (var t in sql) { using var q = c.CreateCommand(); q.CommandText = t; q.ExecuteNonQuery(); }
+        }
+        File.WriteAllText(marker, File.ReadAllText(marker).Replace(before, Sha(), StringComparison.OrdinalIgnoreCase));
+        if (!EventSnapshotStore.VerifyFile(EventSnapshotStore.Find(x.Root, eventId, snapshotId)!)) throw new Exception("検査失敗: 古い版の保管を作れなかった");
+    }
+
     static async Task<string> TakeSnapshot(Ctx x, string eventId, string reason = "ロールバック検査の基準点")
     {
         x.H.Clock.Advance(TimeSpan.FromSeconds(61));
@@ -480,12 +497,13 @@ static partial class EventRollbackChecks
             Check(otherEventSnap.Code == 404 && otherEventSnap.Body == wrongSnap.Body, "別イベントのsnapshotIdは404（不明と同じ本文）");
             await Unchanged("指紋・チェック・スナップショット");
 
-            // migration不一致（Q27）：稼働中の一覧にだけある migration を足す。スナップショットは戻せない（409）。
-            await Sql(h, "INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('99999999999999_Synthetic', '10.0.0')");
+            // 形の不一致：保管にある列が稼働中に無い（改名・削除）と、戻せない（409 incompatible）。migrationが増えただけなら戻せる（上の成功の前提）。
+            await Sql(h, "ALTER TABLE EventComments RENAME COLUMN Body TO BodyZz");
             var inc = await Rb(x, x.Ca, x.Admin, E1, pv); var incPreview = await PreviewRaw(x, x.Ca, E1, snapA);
-            Check(inc.Code == 409 && Code(inc) == "incompatible" && incPreview.Code == 409 && Code(incPreview) == "incompatible", "migration一覧が違うと409 incompatible（プレビューと実行）。実際：" + inc.Code + " " + inc.Body);
-            await Sql(h, "DELETE FROM __EFMigrationsHistory WHERE MigrationId = '99999999999999_Synthetic'");
-            await Unchanged("migration不一致");
+            Check(inc.Code == 409 && Code(inc) == "incompatible" && incPreview.Code == 409 && Code(incPreview) == "incompatible", "保管にある列が無いと409 incompatible（プレビューと実行）。実際：" + inc.Code + " " + inc.Body);
+            Check(inc.Body.Contains("保存の形が変わった", StringComparison.Ordinal) && !inc.Body.Contains("Body", StringComparison.Ordinal) && !inc.Body.Contains("migration", StringComparison.OrdinalIgnoreCase), "理由は利用者に分かる言葉で出る（表名・列名・migrationを出さない）");
+            await Sql(h, "ALTER TABLE EventComments RENAME COLUMN BodyZz TO Body");
+            await Unchanged("形の不一致");
 
             // 改ざん：verified.json のsha256と合わない（500 verify）。
             var entry = EventSnapshotStore.Find(x.Root, E1, snapA)!;
@@ -587,6 +605,15 @@ static partial class EventRollbackChecks
             Check(await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM PartStartPreferences WHERE EventId = 'no-such-event'").SingleAsync()) == 1, "（前提）範囲外の不整合な行を入れた");
             preBase = Dirs(x.Root, BackupNames.EventPreRollback).Length;
 
+            // ---- 保管のあとで、列・表・migrationが増えた状態（取り消し申請が承認待ちで残る登録）から戻す ----------------------------------------------------
+            await Sql(h, "ALTER TABLE SongParts ADD COLUMN ZzAdded TEXT NULL", "ALTER TABLE Songs ADD COLUMN ZzDefaulted INTEGER NOT NULL DEFAULT 7",
+                "CREATE TABLE ZzNewTable (Id TEXT NOT NULL PRIMARY KEY)", "INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('99999999999999_Synthetic', '10.0.0')",
+                $"INSERT INTO SelfReleaseRequests (Id,EventId,UserId,Target,Reason,Status,CreatedAt) VALUES ('rb-sr1','rb-e1',{Q(x.U[0].Id)},'spectator','検査の理由',  'Pending',1760000000)");
+            var selfReleaseBefore = await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Id || '|' || EventId || '|' || UserId || '|' || Target || '|' || Reason || '|' || Status || '|' || CreatedAt AS Value FROM SelfReleaseRequests ORDER BY Id").ToListAsync());
+            Check(selfReleaseBefore.Count == 1, "（前提）承認待ちの取り消し申請が1件残っている");
+            pv = await Preview(x, E1, snapA); prevState = Load(h.DbPath, E1); e2Before = Canon(Load(h.DbPath, E2));
+            Check(pv.Users.Length > 0, "保管のあとにmigration・列・表が増えても、プレビューできる（一覧の完全一致を見ない）");
+
             // ---- 成功 ------------------------------------------------------------------------------------------------------------------------------
             var tablesBefore = await RoleChecks.All(h);
             var ticketsBefore = await h.Db(d => d.EmailTickets.CountAsync());
@@ -631,6 +658,10 @@ static partial class EventRollbackChecks
             Check(changedTables.All(t => AllowedChanged.Contains(t)) && changedTables.Contains("EventRollbackOperations") && changedTables.Contains("EventRollbackAffectedUsers") && changedTables.Contains("Audits"),
                 "変わる表は対象15表・操作記録・影響ユーザー・Audits・EmailTickets だけ。実際：" + string.Join(",", changedTables));
             Check(Canon(Load(h.DbPath, E2)) == e2Before, "他イベント（E2）は不変");
+            Check((await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Id || '|' || EventId || '|' || UserId || '|' || Target || '|' || Reason || '|' || Status || '|' || CreatedAt AS Value FROM SelfReleaseRequests ORDER BY Id").ToListAsync())).SequenceEqual(selfReleaseBefore),
+                "対象外の表（承認待ちの取り消し申請）は、戻したあとも同じ（食い違いが出ない）");
+            Check(await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM SongParts WHERE ZzAdded IS NOT NULL").SingleAsync()) == 0 && await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM Songs WHERE ZzDefaulted <> 7").SingleAsync()) == 0,
+                "保管のあとで増えた列は、戻したあとも省略値のまま（NULL可の列はNULL、既定値のある列は既定値）");
             Check(await h.Db(d => d.EventProgressStates.AsNoTracking().Select(p => p.RowVersion).SingleAsync()) == progressBefore && await h.Db(d => d.EventAdmins.CountAsync(a => a.EventId == E1)) == 1, "当日進行・権限（EventAdmins）は不変");
             Check(await h.Db(d => d.EmailTickets.CountAsync()) <= ticketsBefore + 1 && await Used(h) > 0, "再認証のticketは使用済みになる");
 
@@ -769,6 +800,34 @@ static partial class EventRollbackChecks
             Check(conflict.Code == 409 && Code(conflict) == "conflict", "一意索引の衝突は409 conflict。実際：" + conflict.Code + " " + conflict.Body);
             var changedC = RoleChecks.Changed(s1, await RoleChecks.All(h));
             Check(changedC is "" or "EmailTickets" && await h.Db(d => d.EventPartDefinitions.CountAsync(p => p.EventId == E3 && p.NormalizedName == "b" && p.Id == "rb-x1")) == 1, "衝突では全体を巻き戻す（DBは実行前のまま）。実際：" + changedC);
+
+            // E-10：古い版で取ったスナップショット（あとから増えた表・列が無い）を、migrationのあとに戻す。
+            //   取ったあとに増えた設定の表（EventCheckinItems）が無い保管は、その表に触れずに戻せる。増えた列（EventPushRules.LeadMinutes）は省略できる。
+            //   参加登録に関わる表（EventSpectatorWaits）が無い保管は、戻さない（409 incompatible）。
+            const string E4 = "rb-e4";
+            await SeedEvent(h, E4, x.Manager);
+            await Sql(h, "INSERT INTO EventPartDefinitions (Id,EventId,Name,NormalizedName,Category,SortOrder) VALUES ('rb-z1','rb-e4','A','a','Play',1)");
+            var snapOld = await TakeSnapshot(x, E4);
+            var snapNoWaits = await TakeSnapshot(x, E4);
+            MakeLegacy(x, E4, snapOld, ["EventCheckinItems"], "ALTER TABLE EventPushRules DROP COLUMN LeadMinutes");
+            MakeLegacy(x, E4, snapNoWaits, ["EventSpectatorWaits"]);
+            await Sql(h, "UPDATE EventPartDefinitions SET Name='Z', NormalizedName='z' WHERE Id='rb-z1'", "INSERT INTO EventCheckinItems (Id,EventId,Text,SortOrder) VALUES ('rb-ci1','rb-e4','今の確認事項',1)");
+            var noWaits = await PreviewRaw(x, x.Ca, E4, snapNoWaits);
+            Check(noWaits.Code == 409 && Code(noWaits) == "incompatible" && noWaits.Body.Contains("保存の形が変わった", StringComparison.Ordinal) && !noWaits.Body.Contains("EventSpectatorWaits", StringComparison.Ordinal),
+                "E-10：参加登録に関わる表（キャンセル待ち）が無い保管は戻さない（409 incompatible。理由は利用者に分かる言葉で、表名を出さない）。実際：" + noWaits.Code + " " + noWaits.Body);
+            var rawOld = await PreviewRaw(x, x.Ca, E4, snapOld);
+            Check(rawOld.Code == 200 && rawOld.Json().GetProperty("keptTables").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["チェックイン項目"]), "E-10：戻す前のプレビューで、保管に無く今のまま残る項目（チェックイン項目）が分かる。実際：" + rawOld.Body);
+            var pvOld = await Preview(x, E4, snapOld);
+            var sOld = await RoleChecks.All(h);
+            var okOld = await Rb(x, x.Ca, x.Admin, E4, pvOld);
+            Check(okOld.Code == 200 && okOld.Json().GetProperty("state").GetString() == "completed", "E-10：増えた表・列が無い古い保管でも、戻せる。実際：" + okOld.Code + " " + okOld.Body);
+            Check(await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Name AS Value FROM EventPartDefinitions WHERE Id='rb-z1'").SingleAsync()) == "A", "E-10：保管にある表（パート名）は戻る");
+            Check(await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Text AS Value FROM EventCheckinItems WHERE Id='rb-ci1'").SingleAsync()) == "今の確認事項", "E-10：古い保管に無い表（チェックイン項目）は、今のまま残る");
+            var ciRead = await x.Ca.Get($"/api/ui/events/{E4}/checkin-items");
+            Check(ciRead.Code == 200 && ciRead.Body.Contains("今の確認事項", StringComparison.Ordinal) && await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM pragma_foreign_key_check").SingleAsync()) == 0,
+                "E-10：戻したあと、残ったチェックイン項目と戻ったイベントが食い違わない（項目を読める・外部キーの不整合なし）。実際：" + ciRead.Code);
+            Check(RoleChecks.Changed(sOld, await RoleChecks.All(h)).Split(',').All(t => t is "" or "EventPartDefinitions" or "EventRollbackOperations" or "EventRollbackAffectedUsers" or "Audits" or "EmailTickets" or "SessionEvents" or "EventPushRules" or "EventThemePreferences"),
+                "E-10：対象外の表（チェックイン項目・取り消し申請・受付・履歴など）は変わらない");
             } finally { Console.SetError(oldErr); }
         }
         finally { await Stop(x); }

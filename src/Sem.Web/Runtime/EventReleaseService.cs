@@ -272,7 +272,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
     /// 管理者による解除API（<see cref="ReleaseAsync"/>）と、登録者がいる曲の理由付き削除（タイムテーブル保存）が共有する。失敗の結果は呼び出し側が全体を巻き戻す。
     /// <paramref name="prefix"/> は <see cref="Prefix"/> で作る操作記録・監査のキー。<paramref name="slotLabel"/> は監査Detailの先頭（サーバー組立の固定語）。<paramref name="mail"/> が偽なら解除メールを積まない（本人による取り消し：本人の操作なので宛てない）。</summary>
     internal static async Task<EventReleaseResult> ApplyAsync(ApplicationDbContext db, IDataProtectionProvider protection, SessionEvent e, EventPhase phase, string me, string prefix, string hash, DateTimeOffset now,
-        EventReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, Dictionary<string, string> songOf, string slotLabel, CancellationToken ct, bool mail = true)
+        EventReleaseInput input, Dictionary<string, string> slotOutcome, Dictionary<string, string> spectatorOutcome, Dictionary<string, string> songOf, string slotLabel, CancellationToken ct, bool mail = true, string? actorSessionHash = null)
     {
         var eventId = e.Id;
         // 6 枠の条件付き更新（AssignedUserId == 画面の登録者）。行数が1でなければ全体を巻き戻す。
@@ -297,6 +297,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
         var n = 0;
         var changed = new List<string>();
         var mails = new List<(string OperationId, string Subject, string Reason, string[] Slots)>();
+        var spectatorNotices = new List<(string OperationId, string Subject)>();
         void Add(string kind, string subject, string reason, string[]? slots = null)
         {
             db.RegistrationOperations.Add(new RegistrationOperation
@@ -305,6 +306,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
                 RequestHash = hash, ResultJson = n == 0 ? resultJson : "[]"
             });
             if (mail && kind == "Release") mails.Add((prefix + "/" + n, subject, reason, slots ?? []));
+            if (mail && kind == "RemoveSpectator") spectatorNotices.Add((prefix + "/" + n, subject));
             n++;
             changed.Add(subject);
         }
@@ -321,6 +323,10 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
             await BusinessMailOutbox.AddAsync(db, protector, e, BusinessMailOutbox.Release, operationId, subject, reason, now, ct, slotIds: slots);
             await RegistrationNotices.AddAsync(db, eventId, e.Title, true, operationId, subject, slots, now.ToUnixTimeSeconds(), null, ct); // 受信箱とPush（解除は管理者の操作なので端末の除外はなし）
         }
+
+        // 8c 観覧の取り消しの受信箱とPush（本人の操作のときだけ、操作した端末を除く。管理者の操作は本人の全端末へ）
+        foreach (var (operationId, subject) in spectatorNotices)
+            await RegistrationNotices.AddSimpleAsync(db, RegistrationNotices.SpectatorReleasedKind, e.Title, operationId, subject, now.ToUnixTimeSeconds(), subject == me ? actorSessionHash : null, ct);
 
         // 9 参加状態（対象者ごとに行版を進める。無ければ作る）。
         foreach (var userId in changed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))

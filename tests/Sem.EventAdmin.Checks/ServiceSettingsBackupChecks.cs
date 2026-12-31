@@ -203,7 +203,7 @@ static class ServiceSettingsBackupChecks
             Check((await h.NewClient().Get(P)).Code == 401 && (await gc.Get(P)).Code == 403 && (await mc.Get(P)).Code == 403, "試算：未認証401・一般/担当管理者403");
             Check((await ac.Get(Route + "/" + new string('f', 32) + "/preview")).Code == 404 && (await ac.Get(Route + "/not-an-id/preview")).Code is 404 or 400, "試算：無い／不正な識別子は404（400）");
             var pv = await ac.Get(P); var pj = pv.Json();
-            Check(pv.Code == 200 && pj.GetProperty("total").GetInt32() >= 1 && pj.GetProperty("tables").EnumerateArray().Any(t => t.GetProperty("changed").GetInt32() > 0) && pj.GetProperty("notRestored").GetString()!.Contains("SMTP"), "試算：変更件数と戻さないものを返す：" + pv.Body);
+            Check(pv.Code == 200 && pj.GetProperty("total").GetInt32() >= 1 && pj.GetProperty("tables").EnumerateArray().Any(t => t.GetProperty("changed").GetInt32() > 0) && pj.GetProperty("notRestored").GetString()!.Contains("SMTP") && pj.GetProperty("kept").GetArrayLength() == 0, "試算：変更件数と戻さないものを返す：" + pv.Body);
             Check(!pv.Body.Contains("戻り先の名前") && !pv.Body.Contains("あとで変えた名前") && !pv.Body.Contains(root), "試算は値・パスを返さない");
             Check(Scalar(h.DbPath, "SELECT \"Name\" FROM \"ServiceSettings\"") == "あとで変えた名前" && Dirs(root).Length == 1, "試算は何も変えず、保管も増やさない");
 

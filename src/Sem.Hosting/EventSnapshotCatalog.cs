@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using System.Text.RegularExpressions;
 namespace Sem.Hosting;
 
@@ -20,6 +21,57 @@ public sealed record EventSnapshotTable(string Name, string Template)
 public static class EventSnapshotCatalog
 {
     static EventSnapshotTable T(string name, string where = "\"EventId\" = $e") => new(name, where);
+
+    /// <summary>
+    /// 保管（古い版で取ったもの）にこの表が無くても戻せる表。取ったあとに増えた、参加登録に関わらない設定の表だけ。
+    /// 戻すときはこの表に触れず、今の行をそのまま残す（無かった時点の状態へ消すことはしない）。参加登録・取り消し・キャンセル待ちの表が無い保管は戻さない。
+    /// </summary>
+    public static readonly IReadOnlySet<string> MayBeAbsent = new HashSet<string>(StringComparer.Ordinal) { "EventCheckinItems" };
+
+    /// <summary>画面に出す名前（保管に無く、今のまま残る項目の表示用）。</summary>
+    public static readonly IReadOnlyDictionary<string, string> MayBeAbsentLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["EventCheckinItems"] = "チェックイン項目" };
+
+    /// <summary>保管（<paramref name="snapSchema"/>）に無く、戻すときに今のまま残る表の表示名（無ければ空）。</summary>
+    public static string[] KeptTables(SqliteConnection c, SqliteTransaction tx, string snapSchema)
+    {
+        var kept = new List<string>();
+        foreach (var name in MayBeAbsent.Order(StringComparer.Ordinal)) {
+            using var q = c.CreateCommand(); q.Transaction = tx;
+            q.CommandText = "SELECT COUNT(*) FROM pragma_table_info($t, $s)"; q.Parameters.AddWithValue("$t", name); q.Parameters.AddWithValue("$s", snapSchema);
+            if (Convert.ToInt64(q.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0) kept.Add(MayBeAbsentLabels.GetValueOrDefault(name, name));
+        }
+        return [.. kept];
+    }
+
+    /// <summary>
+    /// 戻せるかの判定（migrationの一覧ではなく、対象の表の形）。無関係なmigrationが増えるたびに、すべての保管が戻せなくなるのを避ける。
+    /// 対象の表ごとに、保管（<paramref name="snapSchema"/>）の列がすべて稼働中（<paramref name="liveSchema"/>）にあり、主キーが同じで、
+    /// 稼働中にだけある列は省略できる（NULL可・既定値あり）なら true。同じ列名のまま値の意味が変わる変更は列名では分からない（制約違反なら全体を取り消す）。
+    /// </summary>
+    public static bool ShapeCompatible(SqliteConnection c, SqliteTransaction tx, string liveSchema, string snapSchema)
+    {
+        List<(string Name, bool Optional, int Pk)> Cols(string schema, string table)
+        {
+            var list = new List<(string, bool, int)>();
+            using var q = c.CreateCommand(); q.Transaction = tx;
+            q.CommandText = "SELECT name, \"notnull\", dflt_value, pk FROM pragma_table_info($t, $s) ORDER BY cid";
+            q.Parameters.AddWithValue("$t", table); q.Parameters.AddWithValue("$s", schema);
+            using var r = q.ExecuteReader();
+            while (r.Read()) list.Add((r.GetString(0), r.GetInt64(1) == 0 || !r.IsDBNull(2), (int)r.GetInt64(3)));
+            return list;
+        }
+        foreach (var table in Included) {
+            var live = Cols(liveSchema, table.Name); var snap = Cols(snapSchema, table.Name);
+            if (live.Count == 0) return false;
+            if (snap.Count == 0) { if (MayBeAbsent.Contains(table.Name)) continue; return false; } // 取ったあとに増えた表。参加登録に関わる表が無い保管は戻さない
+            var liveNames = live.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+            var snapNames = snap.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+            if (!snapNames.IsSubsetOf(liveNames)) return false;
+            if (live.Any(x => !snapNames.Contains(x.Name) && !x.Optional)) return false;
+            if (!live.Where(x => x.Pk > 0).OrderBy(x => x.Pk).Select(x => x.Name).SequenceEqual(snap.Where(x => x.Pk > 0).OrderBy(x => x.Pk).Select(x => x.Name), StringComparer.Ordinal)) return false;
+        }
+        return true;
+    }
 
     /// <summary>対象の表（設計3.1）。</summary>
     public static readonly IReadOnlyList<EventSnapshotTable> Included =

@@ -136,7 +136,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  const defs = rows('SELECT Name, Category, SourcePresetId FROM EventPartDefinitions WHERE EventId = ? ORDER BY SortOrder', createdId).map(d => d.Name + ':' + d.Category + ':' + (d.SourcePresetId ?? '-'));
  check(defs.join(',') === 'Vo:Sing:preset-vo,Cho:Sing:preset-cho,Gt:Play:preset-gt,Ba:Play:preset-ba,Key:Play:preset-key,Sax:Play:-', 'OFFのパートは作らず、追加パートを加える');
  const audit = rows('SELECT * FROM Audits WHERE EntityId = ?', createdId);
- check(audit.length === 1 && audit[0].Action === 'EventCreated' && audit[0].ActorId === ME && !JSON.stringify(audit.map(({ Detail, ...r }) => r)).includes(NAME) && audit[0].Detail.startsWith('イベント作成：') && audit[0].Detail.includes(NAME.slice(0, 10)), '監査は作成の事実と、Detail＝「イベント作成：タイトル」だけ（Detail以外の列に題名を書かない）');
+ check(audit.length === 1 && audit[0].Action === 'EventCreated' && audit[0].ActorId === ME && !JSON.stringify(audit.map(({ Detail, BeforeState, AfterState, ...r }) => r)).includes(NAME) && audit[0].Detail.startsWith('イベント作成：') && audit[0].Detail.includes(NAME.slice(0, 10)), '監査は作成の事実と、Detail＝「イベント作成：タイトル」だけ（Detail以外の列に題名を書かない）');
  check(get('SELECT COUNT(*) AS c FROM EventAdmins WHERE EventId = ?', createdId).c === 0 && get('SELECT COUNT(*) AS c FROM EventThemePreferences WHERE EventId = ?', createdId).c === 0 && get('SELECT COUNT(*) AS c FROM EventHeaderImages WHERE EventId = ?', createdId).c === 0, '担当管理者・テーマ・画像は作らない');
  await page.waitForSelector('.hero h1');
  check(await page.locator('.hero h1').textContent().then(t => t.includes(NAME)) && await page.locator('#dialog').evaluate(d => !d.open), '作成したイベントの詳細へ移動しモーダルは閉じている');
