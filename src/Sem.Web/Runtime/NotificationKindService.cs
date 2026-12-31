@@ -42,10 +42,14 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
         var pushUsable = await db.PushDevices.AsNoTracking().AnyAsync(p => p.UserId == userId, ct);
         var rows = await db.UserNotificationKindSettings.AsNoTracking().Where(r => r.UserId == userId).ToDictionaryAsync(r => r.Kind, StringComparer.Ordinal, ct);
         var legacy = await db.Set<UserEventNotificationDefault>().AsNoTracking().SingleOrDefaultAsync(d => d.UserId == userId, ct);
-        var kinds = NotificationKindRules.All.Select(k =>
+        var isAdmin = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.IsAdmin).SingleOrDefaultAsync(ct);
+        var digestEligible = await NotificationPreferenceService.DigestEligibleAsync(db, userId, isAdmin, ct); // 日次ダイジェストは全体管理者・担当管理者だけ
+        var digestOptedOut = await db.Set<UserNotificationPreference>().AsNoTracking().Where(p => p.UserId == userId).Select(p => p.DailyDigestOptedOut).SingleOrDefaultAsync(ct);
+        var kinds = NotificationKindRules.All.Where(k => k.Id != NoticeDeliveryPlanner.DigestKind || digestEligible).Select(k =>
         {
             rows.TryGetValue(k.Id, out var row);
-            var saved = row is null ? Legacy(k.Id, legacy) : new NotificationKindSavedSetting(row.MailEnabled, row.PushEnabled, row.LeadMinutes);
+            var saved = row is not null ? new NotificationKindSavedSetting(row.MailEnabled, row.PushEnabled, row.LeadMinutes)
+                : k.Id == NoticeDeliveryPlanner.DigestKind ? new NotificationKindSavedSetting(!digestOptedOut, false, null) : Legacy(k.Id, legacy);
             return new NotificationKindView(k, NotificationKindRules.Resolve(k, saved, pushUsable), row?.Version ?? 0, saved ?? NotificationKindRules.Default(k, pushUsable));
         }).ToList();
         return new(pushUsable, kinds);
@@ -89,6 +93,11 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
     {
         if (!await AuthorizeAsync(s, ct)) throw new Abort(new(KindSettingStatus.Unauthorized));
         var info = NotificationKindRules.Find(kindId) ?? throw new Abort(new(KindSettingStatus.NotFound));
+        if (kindId == NoticeDeliveryPlanner.DigestKind)
+        {
+            var admin = await db.Users.AsNoTracking().Where(u => u.Id == s.UserId).Select(u => u.IsAdmin).SingleOrDefaultAsync(ct);
+            if (!await NotificationPreferenceService.DigestEligibleAsync(db, s.UserId, admin, ct)) throw new Abort(new(KindSettingStatus.NotFound)); // 日次ダイジェストの対象でない人には存在しない種類
+        }
         var setting = new NotificationKindSavedSetting(mail, push, leadMinutes);
         if (!NotificationKindRules.IsValidToSave(info, setting)) throw new Abort(new(KindSettingStatus.Invalid));
         var userId = s.UserId; var now = clock.GetUtcNow().ToUnixTimeSeconds();
@@ -107,14 +116,21 @@ public sealed class NotificationKindService(ApplicationDbContext db, TimeProvide
                 .ExecuteUpdateAsync(u => u.SetProperty(r => r.MailEnabled, mail).SetProperty(r => r.PushEnabled, push).SetProperty(r => r.LeadMinutes, leadMinutes).SetProperty(r => r.Version, version + 1).SetProperty(r => r.ChangedAt, now), ct);
             if (rows != 1) throw new Abort(new(KindSettingStatus.Conflict));
         }
-        await WriteThroughAsync(userId, kindId, push, now, ct);
+        await WriteThroughAsync(userId, kindId, mail, push, now, ct);
         var list = await LoadAsync(userId, ct);
         return new(KindSettingStatus.Ok, list, list.Kinds.Single(k => k.Info.Id == kindId));
     }
 
-    // 従来の3種類だけ、「通知の既定」の該当列へ書き写す（配信・イベント作成時のコピーが従来の表を見ているため）。メールは廃止（QNT6）のため常にオフ。
-    async Task WriteThroughAsync(string userId, string kindId, bool push, long now, CancellationToken ct)
+    // 日次ダイジェストのメールの可否は、送信側が従来の「受け取らない」を見るため、同じトランザクションで書き写す（書く経路は保存サービスに1つだけ。プッシュは種類ごとの設定の行を見る）。
+    async Task WriteDigestAsync(string userId, bool mail, long now, CancellationToken ct)
     {
+        if (!await NotificationPreferenceService.SetDigestOptOutAsync(db, userId, !mail, now, ct)) throw new Abort(new(KindSettingStatus.Failed));
+    }
+
+    // 従来の3種類だけ、「通知の既定」の該当列へ書き写す（配信・イベント作成時のコピーが従来の表を見ているため）。メールは廃止（QNT6）のため常にオフ。
+    async Task WriteThroughAsync(string userId, string kindId, bool mail, bool push, long now, CancellationToken ct)
+    {
+        if (kindId == NoticeDeliveryPlanner.DigestKind) { await WriteDigestAsync(userId, mail, now, ct); return; }
         if (kindId is not ("opening" or "preparation" or "part-start")) return;
         var current = await db.Set<UserEventNotificationDefault>().AsNoTracking().Where(d => d.UserId == userId).Select(d => new { d.Version }).SingleOrDefaultAsync(ct);
         if (current is null)

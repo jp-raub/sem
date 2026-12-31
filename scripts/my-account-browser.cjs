@@ -25,6 +25,12 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  check((await page.locator('h1').allTextContents()).join('|') === 'マイアカウント', '見出し h1 は「マイアカウント」1つだけ（区画は h2 以下）');
  const frames = await page.locator('.my-account section.panel:not([hidden]) > h2').allTextContents();
  check(frames[0] === 'メールアドレス' && frames[1] === 'パスキー' && frames.includes('あなたへの通知：端末設定') && frames.includes('あなたへの通知：通知する内容') && frames.includes('アカウント削除') && !frames.includes('プロフィール') && await page.locator('#my-profile-slot,#edit-profile,aside.profile-qr').count() === 0, 'マイアカウントの枠：メールアドレス／パスキー／あなたへの通知（端末設定・通知する内容）／（管理者以外は招待）／アカウント削除。プロフィールは別ページ（#/profile）'); 
+ { // QHD5・QHD6：隠していた2枠を表示する。枠の順は 通知 → 他のユーザーへの招待（管理者以外）→ 情報の引き継ぎ（利用できる時だけ）→ アカウント削除
+  const order = await page.locator('.my-account > section.panel').evaluateAll(a => a.map(x => x.id));
+  const iN = order.indexOf('my-content-frame'), iI = order.indexOf('my-invitation-frame'), iH = order.indexOf('my-handover-frame'), iD = order.indexOf('my-deletion-frame');
+  check(iN >= 0 && iH > iN && iD === iH + 1 && (iI < 0 || (iI > iN && iI < iH)), '枠の順：あなたへの通知 → 他のユーザーへの招待 → 削除済みアカウントの情報の引き継ぎ → アカウント削除');
+  check(await page.locator('#my-invitation-frame[data-unlisted],#my-handover-frame[data-unlisted],#my-invitation-frame [data-unlisted],#my-handover-frame [data-unlisted]').count() === 0 && (iI < 0 || (await page.locator('#my-invitation-frame > h2').textContent()) === '他のユーザーへの招待'), '招待・引き継ぎの枠に「隠す印」は無い。招待の見出しは「他のユーザーへの招待」');
+ }
  check(await page.locator('#profile-scope').count() === 0, '統合画面では単独画面の説明文を重ねない');
  check(await page.locator('#account-email').textContent() === mine.email && await page.locator('#manage-email').getAttribute('href') === '#/account/email' && await page.locator('#add-passkey').isVisible(), 'アカウント管理枠：メールアドレス・メール変更の入口・パスキー追加');
  check(await page.locator('#my-account-slot tbody tr').count() === mine.passkeys.length && (await page.locator('.my-account').textContent()).includes('運用者の緊急復旧') === false, 'パスキー表は登録数のとおり。「運用者の緊急復旧」は出さない');

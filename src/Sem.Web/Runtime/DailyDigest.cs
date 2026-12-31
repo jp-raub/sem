@@ -89,14 +89,26 @@ public static class DailyDigestPlanner
         var hour = at?.DailyDigestHourJst ?? SendHourJst; var minute = at?.DailyDigestMinuteJst ?? 0; // 送信予定の時刻（作成時点の設定を Due に固定する）
         db.DailyDigestRuns.Add(new DailyDigestRun { Day = day, CreatedAt = nowAt.ToUnixTimeSeconds() });
         var tally = await TallyAsync(db, day, ct);
+        var recipients = new List<string>();
         if (tally.Count > 0)
         {
             var candidates = await db.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed && u.Email != null && u.Email != "").Select(u => new { u.Id, u.IsAdmin }).ToListAsync(ct);
             foreach (var u in candidates.OrderBy(u => u.Id, StringComparer.Ordinal))
                 if ((await LinesAsync(db, tally, u.Id, u.IsAdmin, ct)).Count > 0)
+                {
                     db.DailyDigestMails.Add(new DailyDigestMail { Id = MailId(day, u.Id), Day = day, UserId = u.Id, Due = DueOf(day, hour, minute), Status = "Pending" });
+                    recipients.Add(u.Id);
+                }
         }
         await db.SaveChangesAsync(ct);
+        // プッシュ（QNT41＝A）：本人が種類ごとの設定でプッシュをオンにした人だけ。受信箱へ固定の知らせを載せ、プッシュを受け付ける（メールは従来の送信行のまま。件数・イベント名はプッシュに載せない）。
+        if (recipients.Count == 0) return;
+        var wanted = new List<string>();
+        foreach (var id in recipients) if (await NoticeDeliveryPlanner.PushWantedAsync(db, NoticeDeliveryPlanner.DigestKind, id, ct)) wanted.Add(id);
+        if (wanted.Count == 0) return;
+        var now = nowAt.ToUnixTimeSeconds();
+        await InboxNotifications.AddAsync(db, NoticeDeliveryPlanner.DigestKind, day, wanted, "日次ダイジェストができました", "前日に確定した演奏登録・解除の件数のまとめができました。件数はイベントページで確認できます。", now, ct);
+        await NoticeDeliveryPlanner.AdmitAsync(db, NoticeDeliveryPlanner.DigestKind, NoticeDeliveryPlanner.DigestKind, day, wanted, now, null, ct);
     }
 }
 

@@ -2228,9 +2228,11 @@ window.SemEventView=(()=>{
  const ckTime=t=>typeof t==='string'&&CK_TIME.test(t)&&Number.isFinite(Date.parse(t));
  const ckStr=t=>typeof t==='string'&&t.length<=200;
  const ckKeys=(o,k)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
+ const ckNext=v=>v===null||typeof v==='string'&&/^[0-9TZ:.\-]{10,40}\|[0-9]{1,18}$/.test(v);
  // 形式違いの200は失敗として扱う（何も成功表示しない）。
  function ckParse(b){
-  if(!ckKeys(b,'history,participants,reads')||!Array.isArray(b.participants)||!Array.isArray(b.reads)||!Array.isArray(b.history)||b.participants.length>5000||b.reads.length>200||b.history.length>200)return null;
+  if(ckKeys(b,'history,participants,reads')){b.readsNext=null;b.historyNext=null;}/* 続きの起点が無い応答（旧形式・続きなし）も受ける */
+  if(!ckKeys(b,'history,historyNext,participants,reads,readsNext')||!ckNext(b.readsNext)||!ckNext(b.historyNext)||!Array.isArray(b.participants)||!Array.isArray(b.reads)||!Array.isArray(b.history)||b.participants.length>5000||b.reads.length>200||b.history.length>200)return null;
   const ids=new Set();
   for(const p of b.participants){
    if(!ckKeys(p,CK_P)||!ckStr(p.userId)||p.userId===''||ids.has(p.userId)||!ckStr(p.displayName)||!ckStr(p.reading)||!['performer','spectator'].includes(p.entry))return null;ids.add(p.userId);
@@ -2292,6 +2294,24 @@ window.SemEventView=(()=>{
  function ckNote(c,kind){
   const el=rqEl,p=el('p',{'data-rx':'',role:kind==='first'?'alert':'status'},kind==='first'?'受付の一覧を読み込めませんでした。空とは限りません。通信状態を確認して、もう一度お試しください。':'最新の状態に更新できませんでした。表示は最後に取得できた内容です。空や未受付とは限りません。'),b=el('button',{type:'button',id:'retry-reception-list','data-rx':''},'再読み込み');b.onclick=()=>{if(ck===c&&!c.loading)ckLoad();};
   return[p,b];}
+ // 履歴の続き。一覧の先頭ページ（最大200件）の続きを、同じ件数ずつ取り寄せる。一覧を取り直して起点が変わったら、取り寄せた分は捨てる。
+ function ckMore(c,d){
+  const m=c.more;
+  if(!m||m.baseR!==d.readsNext||m.baseH!==d.historyNext||m.first!==d.reads[0]?.at+'|'+d.history[0]?.at)c.more={baseR:d.readsNext,baseH:d.historyNext,first:d.reads[0]?.at+'|'+d.history[0]?.at,reads:[],history:[],nextR:d.readsNext,nextH:d.historyNext,busy:'',error:''};
+  return c.more;}
+ async function ckMoreLoad(c,kind){
+  const m=c.more;if(!m||m.busy||ck!==c||c.editing)return;const cursor=kind==='reads'?m.nextR:m.nextH;if(cursor===null)return;
+  m.busy=kind;m.error='';ckPaint();
+  let out=null;
+  try{
+   const r=await fetch('/api/ui/events/'+encodeURIComponent(c.eventId)+'/reception-log?kind='+kind+'&cursor='+encodeURIComponent(cursor),{cache:'no-store',credentials:'same-origin'});
+   if(r.status===401){c.options.unauthorized?.();return;}
+   if(r.status===200){const b=JSON.parse(await r.text());
+    if(ckKeys(b,kind==='reads'?'next,reads':'history,next')&&ckNext(b.next)){const v=ckParse({participants:[],reads:b.reads||[],history:b.history||[],readsNext:null,historyNext:null});if(v)out={rows:kind==='reads'?v.reads:v.history,next:b.next};}}
+  }catch{out=null;}
+  if(c.more!==m||ck!==c)return;
+  m.busy='';if(out){m[kind]=m[kind].concat(out.rows);if(kind==='reads')m.nextR=out.next;else m.nextH=out.next;}else m.error=kind;
+  ckPaint();}
  // 状態の部分だけを描き直す（検索欄は作り直さない＝入力・変換・フォーカスを壊さない）。
  function ckPaint(){
   const c=ck;if(!c||!c.pane||!c.pane.isConnected)return;const el=rqEl,pane=c.pane,d=c.data,content=pane.querySelector('#checkin-content');if(!content)return;
@@ -2299,8 +2319,13 @@ window.SemEventView=(()=>{
   if(!d){if(c.label.parentNode)c.label.remove();content.before(...(c.error?ckNote(c,'first'):[el('p',{'data-rx':'',role:'status'},'受付の状況を読み込んでいます。')]));ckFill();return;}
   if(c.label.parentNode!==pane)c.scan.after(c.label);
   const det=el('div',{class:'reception-history','data-rx':''});
-  const {esc}=c.options,rows=d.reads.map(r=>`<tr><td>${esc(ckDate(r.at))}</td><td>${esc(r.displayName)}</td><td>${esc(r.actorDisplayName)}</td></tr>`).join('')||'<tr><td colspan="3">読取り記録はまだありません</td></tr>';
-  det.innerHTML=`<h3>QR読取り履歴（${d.reads.length}件）</h3><div class="table-wrap"><table><thead><tr><th>読取り時刻</th><th>参加者</th><th>読み取った管理者</th></tr></thead><tbody>${rows}</tbody></table></div><p class="tiny muted">有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。</p>${d.reads.length>=200?'<p class="tiny muted">新しい順に最大200件を表示しています。</p>':''}`;
+  const {esc}=c.options,mr=ckMore(c,d),reads=d.reads.concat(mr.reads),hist=d.history.concat(mr.history),names=new Map(d.participants.map(p=>[p.userId,p.displayName]));
+  const rows=reads.map(r=>`<tr><td>${esc(ckDate(r.at))}</td><td>${esc(r.displayName)}</td><td>${esc(r.actorDisplayName)}</td></tr>`).join('')||'<tr><td colspan="3">読取り記録はまだありません</td></tr>';
+  const hrows=hist.map(h=>`<tr><td>${esc(ckDate(h.at))}</td><td>${esc(names.get(h.userId)||'（参加を解除した人）')}</td><td>${h.method==='QR'?'QR読取り':'手動'}</td><td>${esc(h.actorDisplayName)}</td><td>${h.cancelledAt===null?'—':esc('取消 '+ckDate(h.cancelledAt)+' ／ '+h.cancelledByDisplayName)}</td></tr>`).join('')||'<tr><td colspan="5">受付完了の記録はまだありません</td></tr>';
+  const more=(kind,next)=>next===null?'':`<p><button type="button" data-log-more="${kind}"${mr.busy?' disabled':''}>${mr.busy===kind?'読み込んでいます…':'さらに読み込む'}</button></p>`+(mr.error===kind?'<p class="tiny" role="alert">続きを読み込めませんでした。時間をおいて、もう一度お試しください。</p>':'');
+  det.innerHTML=`<h3>QR読取り履歴（${reads.length}件${mr.nextR===null?'':'まで'}）</h3><div class="table-wrap"><table><thead><tr><th>読取り時刻</th><th>参加者</th><th>読み取った管理者</th></tr></thead><tbody>${rows}</tbody></table></div>${more('reads',mr.nextR)}<p class="tiny muted">有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。</p>`
+   +`<h3>受付完了・取消の履歴（${hist.length}件${mr.nextH===null?'':'まで'}）</h3><div class="table-wrap"><table><thead><tr><th>受付完了</th><th>参加者</th><th>方法</th><th>受付した管理者</th><th>取消</th></tr></thead><tbody>${hrows}</tbody></table></div>${more('history',mr.nextH)}<p class="tiny muted">受付完了と取消の記録（新しい順）。取り消しても記録は残ります。</p>`;
+  det.querySelectorAll('[data-log-more]').forEach(b=>{b.onclick=()=>ckMoreLoad(c,b.dataset.logMore);});
   content.after(det);
   ckFill();
   if(c.error)det.after(...ckNote(c,'stale'));window.SemCheckinItemView?.refreshAdmin();}

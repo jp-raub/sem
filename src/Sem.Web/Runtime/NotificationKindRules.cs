@@ -6,9 +6,9 @@ public enum NotificationCategory { Event, Registration, Account, Admin, Service 
 /// <summary>
 /// 通知の1種類の性質。決定（QNT2・6・11・12・13・15）をコードの1か所にまとめる。
 /// <c>PushOnly</c>＝メールの選択肢がない（開催・曲準備・曲開始・進行開始。QNT6）。<c>MailForced</c>＝メールを外せない（本人確認・安全に関わるもの）。
-/// <c>OwnActionResult</c>＝本人の操作の結果（既定で使える手段をすべてオン。QNT13）。<c>DefaultLeadMinutes</c>＝「何分前」がある種類の既定（なければ null）。
+/// <c>AllowNone</c>＝メール・プッシュを両方オフにできる（日次ダイジェスト。QNT41＝A：いまメールで受け取る人はメールのまま、プッシュは本人がオンにしたときだけ。従来の「受け取らない」を残す）。<c>OwnActionResult</c>＝本人の操作の結果（既定で使える手段をすべてオン。QNT13）。<c>DefaultLeadMinutes</c>＝「何分前」がある種類の既定（なければ null）。
 /// </summary>
-public sealed record NotificationKindInfo(string Id, NotificationCategory Category, string Name, bool PushOnly = false, bool MailForced = false, bool OwnActionResult = false, int? DefaultLeadMinutes = null);
+public sealed record NotificationKindInfo(string Id, NotificationCategory Category, string Name, bool PushOnly = false, bool MailForced = false, bool OwnActionResult = false, int? DefaultLeadMinutes = null, bool AllowNone = false);
 
 /// <summary>本人の保存済みの設定（行なしは null）。</summary>
 public sealed record NotificationKindSavedSetting(bool Mail, bool Push, int? LeadMinutes);
@@ -37,6 +37,7 @@ public static class NotificationKindRules
         new("passkey-added", NotificationCategory.Account, "パスキーの追加の完了", MailForced: true), // アカウント保護：メールは認証サービスが送る（強制）。受信箱・Pushは本人の設定
         new("passkey-deleted", NotificationCategory.Account, "パスキーの削除の完了", MailForced: true),
         new("email-changed", NotificationCategory.Account, "メールアドレスの変更の完了", MailForced: true),
+        new("daily-digest", NotificationCategory.Admin, "日次ダイジェスト（管理者向け）", AllowNone: true), // QNT41＝A。全体管理者・担当管理者だけ。既定はメールだけ（従来の受け取りのまま）
         new("checkin", NotificationCategory.Event, "チェックイン（受付の完了）"), // QNT39：チェックインされた本人へ。プッシュ初期オン・メール初期オフ（強制でない通知の既定）
     ];
 
@@ -48,6 +49,7 @@ public static class NotificationKindRules
     /// </summary>
     public static NotificationKindSavedSetting Default(NotificationKindInfo k, bool pushUsable)
     {
+        if (k.AllowNone) return new(true, false, null);
         if (k.PushOnly) return new(false, true, k.DefaultLeadMinutes);
         if (k.OwnActionResult) return new(true, pushUsable, k.DefaultLeadMinutes);
         return new(!pushUsable, pushUsable, k.DefaultLeadMinutes);
@@ -64,6 +66,7 @@ public static class NotificationKindRules
         var s = saved ?? Default(k, pushUsable);
         var lead = s.LeadMinutes is >= MinLeadMinutes and <= MaxLeadMinutes ? s.LeadMinutes : k.DefaultLeadMinutes;
         if (k.DefaultLeadMinutes is null) lead = null;
+        if (k.AllowNone) return new(k.Id, s.Mail, s.Push && pushUsable, true, pushUsable, null, pushUsable || !s.Push ? null : "プッシュ通知が使えないため、プッシュは届きません。");
         if (k.PushOnly)
             return new(k.Id, false, s.Push && pushUsable, false, true, lead, pushUsable ? null : "プッシュ通知が使えないため、この通知は届きません。");
         if (k.MailForced)
@@ -79,6 +82,7 @@ public static class NotificationKindRules
     public static bool IsValidToSave(NotificationKindInfo k, NotificationKindSavedSetting s)
     {
         if (s.LeadMinutes is { } m && (k.DefaultLeadMinutes is null || m < MinLeadMinutes || m > MaxLeadMinutes)) return false;
+        if (k.AllowNone) return true;
         if (k.PushOnly) return !s.Mail;
         if (k.MailForced) return s.Mail;
         return s.Mail || s.Push;

@@ -155,7 +155,7 @@ check((await page.evaluate(() => { const t = document.querySelector('[data-event
 check(head.h2 === 'チェックイン' && head.scan === 'QRリンクを読み取る' && !head.scanOff && !/模擬|デモ/.test(await paneText()), 'h2「参加者」・#scan-checkin「QRリンクを読み取る」（編集mode外では有効。「模擬」「デモ」を付けない）');
  check(head.label === '参加登録者を検索（表示名・読み）｜任意' && head.ph === '例：表示名／よみ' && head.type === 'search', '検索欄：label.reception-search「参加登録者を検索（表示名・読み）」（mockの最終DOMと同じ「任意」の表示）・placeholder「例：表示名／よみ」');
  check(JSON.stringify(head.th) === JSON.stringify(['表示名 ▲', '参加種類 ↕', '参加する曲と演奏パート', '受付', '直近QR読取り', '受付完了の記録', '操作']), '表の列（7列）：表示名｜参加種類｜参加する曲と演奏パート｜受付｜直近QR読取り｜受付完了の記録｜操作');
- check(head.sum === 'QR読取り履歴（3件）' && head.open && JSON.stringify(head.hth) === JSON.stringify(['読取り時刻', '参加者', '読み取った管理者']) && head.note === '有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。', '読取履歴：初期は開いた状態・見出しに件数・列・注記がmockと同じ');
+ check(head.sum === 'QR読取り履歴（3件）' && head.open && JSON.stringify(head.hth) === JSON.stringify(['読取り時刻', '参加者', '読み取った管理者', '受付完了', '参加者', '方法', '受付した管理者', '取消']) && head.note === '有効な参加者QRの読取りを記録。受付をキャンセルしても読取り履歴は残ります。', '読取履歴：初期は開いた状態・見出しに件数・列（読取り履歴＋受付完了・取消の履歴の2表）・注記');
  check(JSON.stringify(head.kids) === JSON.stringify(['h2', 'p.tiny.muted', 'div', 'button', 'label.reception-search', 'div', 'div.reception-history']), 'パネルの子の並び（h2・読取ボタン・検索・名簿の表・履歴）');
  const rx = await apiGet('/api/ui/events/' + E + '/receptions');
  const order = await names();
@@ -170,7 +170,7 @@ check(head.h2 === 'チェックイン' && head.scan === 'QRリンクを読み取
  check(b[4] === JST('2031-06-01T01:11:00.000Z') + ' 合成参加者 ／ 手動 取消：' + JST(TC) + ' ／ 合成管理者' && !b[4].includes('取消した受付のメモ') && !b[4].includes('メモ'), '取消済みの記録：「取消：時刻 ／ 管理者」を <small> で表示（受付行は残る。取消済みのメモは出さない）');
  check(await page.locator(PANE + ' #checkin-content tbody td:nth-child(6) small').evaluateAll(l => l.length > 0 && l.every(x => x.tagName === 'SMALL')) && await page.locator(PANE + ' #checkin-content [data-scan-user]').count() === 0, '操作欄：模擬読取り（data-scan-user）を出さない');
  check(await page.locator(PANE + ' .reception-actions button').evaluateAll(l => { const m = l.filter(x => x.dataset.manualCheckin), c = l.filter(x => x.dataset.cancelReception); return l.length === 7 && m.length === 5 && m.every(x => x.textContent === '手動受付') && m.filter(x => x.disabled).length === 2 && c.length === 2 && c.every(x => x.textContent === '受付を取消' && !x.disabled); }), '操作欄の手動受付は受付済みの行（2件）だけ無効（PR⑨で接続。有効な行は3件）。「受付を取消」は受付済みの行（2件）だけに有効（PR⑩で接続）');
- const hist = await page.locator(PANE + ' div.reception-history tbody tr').evaluateAll(l => l.map(tr => [...tr.children].map(td => td.textContent)));
+ const hist = await page.locator(PANE + ' div.reception-history > div.table-wrap:first-of-type tbody tr').evaluateAll(l => l.map(tr => [...tr.children].map(td => td.textContent)));
  check(JSON.stringify(hist) === JSON.stringify([[JST(T3), EVIL, '合成管理者'], [JST(T2), '花子', '合成参加者'], [JST(T1), 'ＡＢＣ太郎', '合成管理者']]), '読取履歴：新しい順・読取り時刻（日本時間・秒まで）・参加者・読み取った管理者');
  check(await page.locator(PANE + ' img, ' + PANE + ' b').count() === 0 && (await paneText()).includes('<img src=x') && (await paneText()).includes('<b>太字</b>') && await page.evaluate(() => window.__xss === undefined), '表示名・メモの HTML は文字として表示し、実行しない（要素を作らない）');
  check(!(await paneText()).includes('PROTECTED_TOKEN') && !bodies.some(x => x.includes(HASH) || x.includes(PROTECTED) || /token/i.test(x)), '応答・画面にトークン・ハッシュ・保護済みトークンを出さない');
@@ -189,6 +189,31 @@ check(head.h2 === 'チェックイン' && head.scan === 'QRリンクを読み取
  await search('zzzz'); check((await rowsText()).length === 0 && (await page.locator('#checkin-content [role=status]').textContent()).includes('一致する参加登録者がいません'), '該当なし：「一致する参加登録者がいません」');
  await search(''); check((await names()).length === 5 && rxGets.length === g0, '検索を消すと全員に戻る。検索中に受付一覧のAPIは呼ばない');
  lap('検索');
+
+ // ---- 3b 履歴のページング：先頭200件の続きを「さらに読み込む」で取り寄せる（重複・欠けなし）。検査用の行は最後に消す ----
+ {
+  const cnt = (t) => sql.prepare('SELECT COUNT(*) AS c FROM ' + t + ' WHERE EventId = ?').get(E).c;
+  const r0 = cnt('EventQrReads'), h0 = cnt('EventReceptions');
+  const at = i => new Date(Date.UTC(2031, 4, 30, 0, 0, i)).toISOString();
+  for (let i = 0; i < 230; i++) { readAt('pg-r' + String(i).padStart(3, '0'), E, XA, ME, at(i)); reception('pg-c' + String(i).padStart(3, '0'), E, XA, ME, at(i), 'Manual', '', null, at(i + 1000), ME); }
+  await reloadMain(); await openTab(); await loaded();
+  const sizes = () => page.evaluate(() => { const t = [...document.querySelectorAll('div.reception-history > div.table-wrap tbody')].map(b => b.querySelectorAll('tr').length); return { reads: t[0], hist: t[1], h3: [...document.querySelectorAll('div.reception-history h3')].map(x => x.textContent), more: [...document.querySelectorAll('[data-log-more]')].map(x => x.dataset.logMore) }; });
+  const s1 = await sizes();
+  check(s1.reads === 200 && s1.hist === 200 && s1.more.join() === 'reads,history' && s1.h3[0] === 'QR読取り履歴（200件まで）' && s1.h3[1] === '受付完了・取消の履歴（200件まで）', '200件を超えると先頭200件と「さらに読み込む」を出し、見出しは「200件まで」');
+  const lg0 = []; page.on('request', q => { if (q.url().includes('/reception-log')) lg0.push(q.url()); });
+  await page.locator('[data-log-more="reads"]').click();
+  await page.waitForFunction(n => document.querySelectorAll('div.reception-history > div.table-wrap')[0].querySelectorAll('tbody tr').length === n, r0 + 230);
+  const s2 = await sizes();
+  const texts = await page.locator('div.reception-history > div.table-wrap').first().locator('tbody tr').evaluateAll(l => l.map(tr => tr.textContent));
+  check(s2.reads === r0 + 230 && s2.more.join() === 'history' && s2.h3[0] === 'QR読取り履歴（' + (r0 + 230) + '件）' && new Set(texts).size >= 230 && lg0.length === 1 && /kind=reads&cursor=/.test(lg0[0]), '「さらに読み込む」で続きを足し、全件になるとボタンが消える（読取り。1回の取得）');
+  await page.locator('[data-log-more="history"]').click();
+  await page.waitForFunction(n => document.querySelectorAll('div.reception-history > div.table-wrap')[1].querySelectorAll('tbody tr').length === n, h0 + 230);
+  const s3 = await sizes();
+  check(s3.hist === h0 + 230 && s3.more.length === 0 && s3.h3[1] === '受付完了・取消の履歴（' + (h0 + 230) + '件）' && (await page.locator('div.reception-history > div.table-wrap').nth(1).locator('tbody tr').nth(h0 + 229).textContent()).includes('取消 '), '受付完了・取消の履歴も続きを足せる（取消の時刻・管理者を表示）');
+  sql.prepare("DELETE FROM EventQrReads WHERE Id LIKE 'pg-%'").run(); sql.prepare("DELETE FROM EventReceptions WHERE Id LIKE 'pg-%'").run();
+  await reloadMain(); await openTab(); await loaded();
+  check((await sizes()).more.length === 0, '検査用の履歴を消して取り直すと、続きのボタンは出ない');
+ }
 
  // ---- 4 骨格：mockとの一致（390／1440 × 明暗） ----
  await reference.goto(demoBase + '/#/'); await reference.waitForSelector('[data-demo=u1]'); await reference.evaluate(() => login('u3'));
