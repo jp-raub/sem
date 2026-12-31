@@ -142,7 +142,7 @@ public static class MailTemplateCatalog
 
     /// <summary>認証まわりの通知（リンクなしの本人宛の知らせ）6種。リンクつき4種（join.verify・passkey.add.verify・email.change.verify・recovery.link）は再認証つきの次段で追加する。</summary>
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
-        EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed";
+        EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed", JoinCompleted = "join.completed";
 
     /// <summary>認証まわりのリンクつき4種（T30 ⑤ 段階B）。文面の編集には再認証を要する（Q33=A）。編集には再認証つきの保存（<c>credential</c>）を要し、画面の一覧には <see cref="ListReauthKinds"/> が true になるまで出さない。</summary>
     public const string JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link";
@@ -243,6 +243,10 @@ public static class MailTemplateCatalog
             "{{service_name}} パスキーの復旧が完了しました",
             "{{service_name}} のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n",
             "心当たりがない場合は、すぐに管理者へ連絡してください。\n"),
+        Auth(JoinCompleted, Items(),
+            "{{service_name}} アカウントの登録が完了しました",
+            "{{service_name}} のアカウントの登録が完了しました。以降は、登録したパスキーでログインできます。\n",
+            "心当たりがない場合は、管理者へ連絡してください。\n"),
         // リンクつき4種（T30 ⑤ 段階B）。既定は現行の直書きと同一出力。
         Link(JoinVerify, "{{service_name}} メールアドレスの確認",
             "{{service_name}} への登録を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認とパスキーの登録を進めてください。\n{{link}}\n",

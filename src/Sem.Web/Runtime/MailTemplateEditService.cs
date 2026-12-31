@@ -44,13 +44,14 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.EmailChangeUnavailable] = "変更先に指定されたメールアドレスへは変更できないとき",
         [MailTemplateCatalog.EmailChanged] = "メールアドレスの変更が完了したとき",
         [MailTemplateCatalog.RecoveryCompleted] = "パスキーの復旧が完了したとき",
+        [MailTemplateCatalog.JoinCompleted] = "招待からのアカウントの登録が完了したとき",
         [MailTemplateCatalog.JoinVerify] = "招待リンクから登録を始め、メールアドレスの確認が必要なとき",
         [MailTemplateCatalog.PasskeyAddVerify] = "パスキーの追加で、メールアドレスの確認が必要なとき",
         [MailTemplateCatalog.EmailChangeVerify] = "メールアドレスの変更で、新しいアドレスの確認が必要なとき",
         [MailTemplateCatalog.RecoveryLink] = "パスキーの復旧が始まり、復旧用のリンクを送るとき"
     };
 
-    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted];
+    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted, MailTemplateCatalog.JoinCompleted];
 
     static readonly Dictionary<string, string> Kinds = new(StringComparer.Ordinal)
     {
@@ -59,7 +60,7 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.DigestDaily] = "日次ダイジェスト（イベント管理者向け）", [MailTemplateCatalog.DigestDailyGlobal] = "日次ダイジェスト（全体管理者向け）", [MailTemplateCatalog.EventOpening] = "開催通知",
         [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知", [MailTemplateCatalog.AdminNotice] = "管理者向け通知",
         [MailTemplateCatalog.JoinNotice] = "登録済みアドレスでの登録通知", [MailTemplateCatalog.PasskeyAdded] = "パスキー追加の通知", [MailTemplateCatalog.PasskeyDeleted] = "パスキー削除の通知",
-        [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知",
+        [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知", [MailTemplateCatalog.JoinCompleted] = "登録完了の通知",
         [MailTemplateCatalog.JoinVerify] = "登録のメール確認", [MailTemplateCatalog.PasskeyAddVerify] = "パスキー追加の確認", [MailTemplateCatalog.EmailChangeVerify] = "メール変更の確認", [MailTemplateCatalog.RecoveryLink] = "パスキー復旧の案内"
     };
 
