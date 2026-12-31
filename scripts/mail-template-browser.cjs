@@ -147,9 +147,9 @@ async function body(args) {
  await visit();
  {
   const api = await apiGet(LIST_PATH);
-  check(api.status === 200 && api.json.items.length === 20, '合成DBの一覧APIは20種を返す');
+  check(api.status === 210 && api.json.items.length === 20, '合成DBの一覧APIは21種を返す');
   const rows = await page.locator('.mt-list tbody tr').count();
-  check(rows === 20 && (await page.locator('.mt-list tbody tr').evaluateAll(trs => trs.every(r => r.dataset.customized === 'false'))), '一覧は20種で、未編集の種類はすべて未編集として扱う');
+  check(rows === 21 && (await page.locator('.mt-list tbody tr').evaluateAll(trs => trs.every(r => r.dataset.customized === 'false'))), '一覧は21種で、未編集の種類はすべて未編集として扱う');
   const labels = await page.locator('.mt-list tbody th').allTextContents();
   check(JSON.stringify([...labels].sort()) === JSON.stringify(api.json.items.map(i => i.label).sort()) && labels.includes('開催通知') && labels.includes('演奏登録の受付'), '種類名はAPIの日本語名どおり');
   const heads = await page.locator('.mt-list thead').evaluateAll(hs => hs.map(h => [...h.querySelectorAll('th')].map(t => t.textContent).join('/')));
