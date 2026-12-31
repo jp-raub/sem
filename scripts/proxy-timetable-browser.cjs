@@ -58,13 +58,13 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  await page.route(u => /\/proxy\/subject$/.test(u.pathname), handler(subjectPlan));
 
  // ---- 合成データ ----
- const mkEvent = async (title, songs, withQuestions) => {
+ const mkEvent = async (title, songs, withQuestions, pair = false) => {
   run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
   const editor = await apiGet('/api/ui/event-creation/editor');
-  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
+  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, ...(pair ? [{ name: 'Cho', category: 'Sing' }] : [])] });
   const E = (await created.json()).id;
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
-  const song = (key, t) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo']] });
+  const song = (key, t) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: pair ? [D['Vo'], D['Cho']] : [D['Vo']] });
   const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: Array.from({ length: songs }, (_, i) => song('k' + i, String.fromCharCode(65 + i))), deleted: [] });
   if (t.status() !== 200) throw Error('タイムテーブルの用意に失敗 ' + t.status());
   let Q = {};
@@ -111,6 +111,7 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  // ================= 準備 =================
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.reload(); await page.waitForSelector('#signed-in-person');
  const { E: E2 } = await mkEvent(NAME + '（担当外）', 1, false);
+ const { E: E3 } = await mkEvent(NAME + '（兼務）', 1, false, true); // 同じ曲に声が2枠
  const { E, Q } = await mkEvent(NAME, 4, true);
  addUser('pt-aaaa', '代理テスト山田'); addUser('pt-bbbb', '代理テスト佐藤'); addUser('pt-cccc', '代理テスト<b>鈴木</b><img src=x onerror="window.__pxXss++">');
  const detail = await apiGet('/api/ui/events/' + E);
@@ -205,6 +206,20 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  check(/登録を削除しました/.test(toast5), '解除の成功は応答を確認してから表示する');
  lap('代理解除');
 
+ // ---- 5b 兼務の例外（QRQ19）：サーバーが断ったあとだけチェック欄が出て、チェックして送ると登録できる ----
+ await open(E3); reset(); await enter(); await search('代理テスト'); await page.waitForFunction(() => document.querySelectorAll('#pm-candidates button').length === 3);
+ await selectCand('pt-cccc');
+ const pairSlots = (await apiGet('/api/ui/events/' + E3)).slots.map(s => s.id), ex0 = auditN('SongPartRegisteredByProxy');
+ for (const id of pairSlots) await cell(id).click();
+ await page.locator('#pm-register').click(); await page.waitForSelector('#dialog[open][data-proxy-edit="register"]');
+ check(pairSlots.length === 2 && await page.locator('#proxy-part-exception').count() === 0, '兼務の例外：最初の確認ダイアログにはチェック欄が無い');
+ await sendDialog(REASON); await page.waitForSelector('#proxy-part-exception');
+ check(!('partException' in JSON.parse(rec.reg[0].body)) && /登録は実行していません/.test(await text('#modal-error')) && assignedTo(E3, 'pt-cccc') === 0 && !(await page.locator('#proxy-part-exception').isChecked()) && await page.locator('#proxy-reason').inputValue() === REASON && await page.locator('#proxy-pick-list input:checked').count() === 2, '兼務の例外：同じ曲の声2つは断られ、何も登録しない。チェック欄が出て（初期はオフ）、理由と選択は残る');
+ await page.locator('#proxy-part-exception').check(); await page.locator('#modal-submit').click(); await dialogClosed();
+ const ex1 = JSON.parse(rec.reg[1].body);
+ check(rec.reg.length === 2 && ex1.partException === true && ex1.operationId !== JSON.parse(rec.reg[0].body).operationId && assignedTo(E3, 'pt-cccc') === 2 && auditN('SongPartRegisteredByProxy') === ex0 + 2, '兼務の例外：チェックして送ると、新しい操作番号で2枠とも登録される');
+ lap('兼務の例外');
+
  // ---- 6 対象者の切替・本人の枠・回答の更新 ----
  const rr = await apiPost('/api/ui/events/' + E + '/proxy/registrations', { operationId: crypto.randomUUID(), subjectId: 'pt-bbbb', phaseId: detail.phaseId, reason: '合成の事前登録', slotIds: [sA] });
  if (rr.status() !== 200) throw Error('事前登録に失敗 ' + rr.status());
@@ -273,6 +288,27 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  check(/1枠は他の人に取られたか無くなったため、選択から外しました/.test(await text('#pm-notice')) && /選んだ空き枠：0/.test(await text('#pm-picked')), '自動再取得で枠が他の人に取られていたら、その選択だけを外して知らせる');
  check(await page.locator(MODE).getAttribute('aria-pressed') === 'true' && /代理テスト<b>鈴木<\/b>/.test(await text('#pm-subject-name')) && await page.locator('#pm-query').inputValue() === '代理テスト' && rec.subject.length === subjN2, '自動再取得で描き直しても、モード・対象者・検索語を保ち、対象者の現状は読み直さない');
  lap('自動再取得');
+
+ // ---- 8b 観覧として代理申込み（QNT44=B。参加登録のない対象者・理由必須・本人へ通知） ----
+ const spec0 = { aud: auditN('SpectatorRegisteredByProxy'), n: countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') };
+ check(await page.locator('#pm-spectate').isEnabled(), '参加登録のない対象者には「観覧として代理で申込む」が使える');
+ await page.locator('#pm-spectate').click(); await page.waitForSelector('#dialog[open][data-proxy-edit="spectate"]');
+ check(/観覧として申し込みます/.test(await text('#proxy-notify-note')) && await page.locator('#proxy-pick-list').count() === 0, '観覧の申込みの確認ダイアログ：本人へ通知される旨を示す');
+ await page.locator('#modal-submit').click();
+ check(/理由を入力してください/.test(await text('#modal-error')) && auditN('SpectatorRegisteredByProxy') === spec0.aud, '理由が空なら送らない');
+ await sendDialog(REASON); await dialogClosed(); const toastSp = await toastText();
+ check(/観覧として申し込みました/.test(toastSp), '観覧の申込みの成功は応答を確認してから表示する');
+ check(auditN('SpectatorRegisteredByProxy') === spec0.aud + 1 && countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') === spec0.n + 1, '実サーバーで観覧者が1人増え、監査が1件増える');
+ await page.waitForFunction(() => /観覧のみ/.test(document.querySelector('#pm-subject-name')?.textContent || ''), null, { timeout: 15000 });
+ check(await page.locator('#pm-spectate').count() === 0, '申込み後は対象者の現状が観覧のみに更新され、申込みの操作は出ない');
+ // 解除（既存 /releases の spectators。本人へ解除の通知）
+ const rm0 = { aud: auditN('SpectatorRemoved') };
+ await page.locator('#pm-spectate-release').click(); await page.waitForSelector('#dialog[open][data-proxy-edit="release"]');
+ check(/申込みを解除します。本人へ解除のメールが送られ/.test(await text('#proxy-notify-note')), '観覧の解除の確認ダイアログ：本人へ通知される旨を示す');
+ await sendDialog(REASON); await dialogClosed();
+ check(/観覧の申込みを解除しました/.test(await toastText()) && auditN('SpectatorRemoved') === rm0.aud + 1 && countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') === spec0.n, '実サーバーで観覧者が元に戻り、解除の監査が1件増える');
+ await page.waitForFunction(() => /未参加/.test(document.querySelector('#pm-subject-name')?.textContent || ''), null, { timeout: 15000 });
+ lap('代理の観覧申込み');
 
  // ---- 9 幅・明暗 ----
  for (const w of [390, 1440]) for (const mode of ['light', 'dark']) {

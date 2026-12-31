@@ -52,7 +52,7 @@ window.SemEventView=(()=>{
   const playing=v.participants.filter(p=>!p.spectator).length,watching=v.participants.filter(p=>p.spectator).length;
   const rows=v.timetable.rows.map(row=>`<tr class="${row.kind==='Opening'?'opening-row':''}"><td><strong>${row.kind==='Opening'?'📄 開場・受付開始':`<span class="part-icon" aria-hidden="true">${esc(row.icon)}</span>${esc(row.title)}`}</strong>${row.artist?`<small class="artist-right">${esc(row.artist)}</small>`:''}</td><td class="time" title="${row.prepStart?esc(dateText(row.prepStart)):''}">${row.prepStart?clock(row.prepStart):'—'}</td><td class="time" title="${esc(dateText(row.start))}">${clock(row.start)}</td><td class="duration">${duration(row.lengthSeconds,v.durationFormat)}</td><td class="time" title="${esc(dateText(row.end))}">${clock(row.end)}</td>${v.definitions.map(d=>`<td>${row.kind!=='Song'?'':(()=>{const slots=v.slots.filter(s=>s.songId===row.songId&&s.definitionId===d.id);return slots.length?slots.map(s=>s.displayName===null?(s.locked===true?`<span class="cell locked" aria-label="${esc(row.title+' / '+d.name)}：他ユーザーが手続き中">他ユーザーが手続き中</span>`:enCell(s,row.title+' / '+d.name,esc)):editingOverview&&rl&&typeof s.userId==='string'?rlCell(s,row.title+' / '+d.name,esc):`<span class="assigned-profile"><button type="button" class="cell occupied${s.isOwn?' mine':''}" data-person="${esc(s.userId)}" aria-label="登録者のプロフィールを表示">${esc(s.displayName)}</button></span>`).join(''):'<div class="null-cell" aria-label="該当パートなし"></div>';})()}</td>`).join('')}</tr>`).join('');
   if(paging.id!==v.id){paging.id=v.id;paging.comments=COMMENT_PAGE;paging.ans={q:[],t:ANSWER_ROWS,open:false};}const FOCUSABLE='button,a[href],input,select,textarea,summary,[tabindex]',focusSig=e=>e.tagName+'|'+(e.id||'')+'|'+(e.textContent||'').trim().slice(0,30),focusIdx=[...app.querySelectorAll(FOCUSABLE)].filter(e=>!e.closest('#auto-refresh-bar')).indexOf(document.activeElement),focusWas=focusIdx>=0?focusSig(document.activeElement):''; // 定期の再取得で描画し直しても、キーボードの位置（同じ順番・同じ名前の操作）を保つ
-  const moreKey=document.activeElement?.id==='comments-more'?'#comments-more':document.activeElement?.dataset?.answerMore?'[data-answer-more="'+document.activeElement.dataset.answerMore+'"]':null;const commentHTML=c=>`<article class="comment" tabindex="-1"><div class="meta"><strong>${esc(c.displayName)}</strong><span class="muted">${c.createdAt?dateText(c.createdAt):'日時不明'} ${v.canManage||c.isOwn?`<button type="button" class="danger" data-delete-comment="${esc(c.id)}">削除</button>`:''}</span></div><p>${esc(c.body).replace(/\n/g,'<br>')}</p></article>`;app.innerHTML=`<div class="breadcrumb"><a href="#/">イベント一覧</a> / ${esc(v.title)}</div><section class="hero">${v.hasHeader?`<img class="header-image" src="/api/ui/events/${esc(encode)}/header" alt="イベントヘッダー">`:''}<div class="toolbar"><p class="eyebrow" style="margin:0">SESSION EVENT</p>${badge}</div><h1>${v.icon?esc(v.icon)+' ':''}${esc(v.title)}</h1><p class="subtitle">${dateText(v.scheduledDate)}${v.location?` &nbsp; / &nbsp; ${esc(v.location)}`:''}</p><div class="rich-description"></div>${v.locationUrl?`<p><a class="location-link" href="${esc(v.locationUrl)}" target="_blank" rel="noopener noreferrer">↗ 場所・アクセスを開く</a></p>`:''}<p class="attendance-summary">参加人数 <strong>${v.participants.length} / ${v.capacity===null?'制限なし':v.capacity}</strong> 人 · 演奏参加 ${playing} 人 / 観覧のみ ${watching} 人</p><p class="tiny event-opening-times">${v.opensAt?'開場・受付開始：'+dateText(v.opensAt)+' ／ ':''}開始（先頭パートの準備開始）：${dateText(v.scheduledDate)}</p>${v.canManage?'<button type="button" id="edit-event" class="compact" style="margin-top:12px">✎ 編集モードへ</button>':''}</section>${v.announcementMessage?`<div class="notice">📣 ${esc(v.announcementMessage)}</div>`:''}<div class="tabs event-tabs" role="tablist" aria-label="イベント内のページ"><button type="button" role="tab" data-event-tab="main" id="${esc(prefix)}-main-tab" aria-controls="${esc(prefix)}-main-panel">タイムテーブル</button><button type="button" role="tab" data-event-tab="roster" id="${esc(prefix)}-roster-tab" aria-controls="${esc(prefix)}-roster-panel">参加者情報/コメント</button><button type="button" role="tab" data-event-tab="checkin" id="${esc(prefix)}-checkin-tab" aria-controls="${esc(prefix)}-checkin-panel">チェックイン</button>${v.canManage?`<button type="button" role="tab" data-event-tab="manage" id="${esc(prefix)}-manage-tab" aria-controls="${esc(prefix)}-manage-panel">イベント管理</button>`:''}</div><div class="event-layout" role="tabpanel" id="${esc(prefix)}-main-panel" aria-labelledby="${esc(prefix)}-main-tab"><div><section class="panel"><div class="toolbar"><h2 style="margin:0">タイムテーブル</h2></div>${v.timetable.overrunSeconds>0?`<p class="notice">終了予定を${duration(v.timetable.overrunSeconds,'units')}超えています。</p>`:''}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="board"><thead><tr><th>曲 / アーティスト</th><th>準備開始時刻</th><th>（演奏）開始時刻</th><th>所要時間</th><th>演奏終了時刻</th>${v.definitions.map(d=>`<th>${esc(d.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>${rows?'':'<p role="status">タイムパートはまだありません。</p>'}</section><section class="panel side entry-under"><p class="eyebrow">YOUR ENTRY</p><h2>${v.phaseKind==='Custom'&&v.maxPicks!==0?'参加パートを登録':'参加登録は受付していません'}</h2><p class="muted tiny">${esc(v.phaseName)}での登録数（曲単位）</p><div class="quota"><strong>${v.ownPhaseSongs}<span class="muted" style="font-size:14px"> / ${v.maxPicks===-1?'制限なし':v.maxPicks}</span></strong>${badge}</div><div class="meter"><div style="width:${v.maxPicks>0?Math.min(100,100*v.ownPhaseSongs/v.maxPicks):0}%"></div></div>${v.maxPicks===-1?`<p class="tiny muted">空き枠 / 全枠：${v.slots.filter(s=>s.displayName===null).length} / ${v.slots.length}</p>`:''}${proxyHTML(v.proxyChanges,esc,dateText)}<div id="entry-panel">${enPanel(v,esc)}</div></section></div></div><div class="roster-layout" role="tabpanel" id="${esc(prefix)}-roster-panel" aria-labelledby="${esc(prefix)}-roster-tab"><section class="panel roster-panel"><h2>参加者</h2><div id="roster-content"></div></section>${answersHTML(v.publicAnswers,esc,paging.ans)}<section class="panel" id="event-comments"><div class="toolbar"><h2 style="margin:0">コメント</h2><span class="muted tiny">新しい順</span></div>${v.comments.slice(0,paging.comments).map(commentHTML).join('')||'<p>コメントはまだありません。</p>'}${v.comments.length>paging.comments?`<p class="tiny muted" id="comments-more-note" role="status">新しい${paging.comments}件を表示しています（全${v.comments.length}件）。</p><button type="button" id="comments-more">さらに${COMMENT_PAGE}件を表示</button>`:''}<div class="comment-post-form"><p id="comment-deadline" class="tiny muted" role="status">${!v.canComment?'コメント受付は終了しました（実施日の23:59:59まで・日本時間）。パート申込みの可否は現在のフェーズに従います。':v.canManage?'管理者は実施日の終了後もコメント投稿できます。':'コメント受付はイベント実施日の23:59:59までです（日本時間）。'}</p><button class="primary" id="comment-only" type="button" ${v.canComment?'':'disabled'}>コメントのみ投稿</button></div></section></div><section class="panel checkin-panel" role="tabpanel" id="${esc(prefix)}-checkin-panel" aria-labelledby="${esc(prefix)}-checkin-tab"><h2>チェックイン</h2><p class="tiny muted" id="checkin-idle">参加登録（演奏・観覧）をすると、ここに自分のチェックインQRを表示します。受付担当の管理者には受付の一覧を表示します。</p><div id="checkin-self"></div><div id="checkin-content"></div></section>${v.canManage?`<div class="manage-panel" role="tabpanel" id="${esc(prefix)}-manage-panel" aria-labelledby="${esc(prefix)}-manage-tab"><section class="panel" id="manage-edit-frame" aria-labelledby="manage-edit-title"><h2 id="manage-edit-title">編集モード</h2><p class="tiny muted">イベントの概要・フェーズ・タイムテーブル・設問・担当管理者は「編集モード」で編集し、まとめて保存します。フェーズ・設問・担当管理者はこのタブに、タイムテーブルの編集と演奏枠の解除・観覧の削除はタイムテーブルのタブに表示されます。</p><div class="actions">${editingOverview?'<p class="tiny" id="manage-editing" role="status">編集モード中です。画面上部の「変更を保存」または「キャンセル」で終わらせてください。</p> <button type="button" id="manage-overview" class="compact">概要を編集</button>':'<button type="button" id="manage-edit-event" class="compact">✎ 編集モードへ</button>'}</div></section>${editingOverview?'':'<section class="panel" id="manage-proxy-frame" aria-labelledby="manage-proxy-title"><h2 id="manage-proxy-title">代理で操作</h2><p class="tiny muted">代理で操作すると、タイムテーブルが代理操作モードになります。</p><div class="actions"><button type="button" id="manage-proxy" class="compact">代理で操作（タイムテーブル）</button></div></section>'}</div>`:''}<p class="tiny muted" id="detail-scope" hidden>概要・予定表・公開回答状況・名簿・コメントの参照を接続しています。管理者は概要・配色・フェーズ・タイムテーブル・設問・担当管理者の編集と保存、演奏枠の解除と観覧申込みの削除（理由つき）、登録者がいる曲の理由付き削除、イベント監査ログの閲覧まで接続済みです（設問の回答一覧〔管理者のみ。回答者の表示名と回答を表示し、閲覧を監査ログへ記録〕は接続済み。監査ログの変更内容の記録は一部のみ接続）。演奏登録（空き枠の選択・設問回答・コメントの同時投稿）と観覧のみの申込みは接続済みです。参加者の設問回答だけの更新（公開集計へ即時反映）とコメントのみの投稿も接続済みです。管理者によるコメント削除も接続済みです。本人によるコメントの削除も接続済みです（本人のコメントの編集は未接続）。管理者による代理登録も接続済みです（タイムテーブルの「代理で操作」から行います）。管理者の受付（チェックイン）・参加者への通知・当日進行は、それぞれのタブから接続済みです。本人のコメントの編集は、まだ接続していません。ヘッダー画像は概要の編集画面から設定・削除できます。参加者本人の「自分のチェックインQR」（発行・再表示・再発行と受付状態の表示）は接続済みです。</p><p id="auth-status" class="error" role="alert" hidden></p>`;
+  const moreKey=document.activeElement?.id==='comments-more'?'#comments-more':document.activeElement?.dataset?.answerMore?'[data-answer-more="'+document.activeElement.dataset.answerMore+'"]':null;const commentHTML=c=>`<article class="comment" tabindex="-1"><div class="meta"><strong>${esc(c.displayName)}</strong><span class="muted">${c.createdAt?dateText(c.createdAt):'日時不明'} ${v.canManage||(c.isOwn&&ownCommentDeletable(c.createdAt))?`<button type="button" class="danger" data-delete-comment="${esc(c.id)}">削除</button>`:''}</span></div><p>${esc(c.body).replace(/\n/g,'<br>')}</p></article>`;app.innerHTML=`<div class="breadcrumb"><a href="#/">イベント一覧</a> / ${esc(v.title)}</div><section class="hero">${v.hasHeader?`<img class="header-image" src="/api/ui/events/${esc(encode)}/header" alt="イベントヘッダー">`:''}<div class="toolbar"><p class="eyebrow" style="margin:0">SESSION EVENT</p>${badge}</div><h1>${v.icon?esc(v.icon)+' ':''}${esc(v.title)}</h1><p class="subtitle">${dateText(v.scheduledDate)}${v.location?` &nbsp; / &nbsp; ${esc(v.location)}`:''}</p><div class="rich-description"></div>${v.locationUrl?`<p><a class="location-link" href="${esc(v.locationUrl)}" target="_blank" rel="noopener noreferrer">↗ 場所・アクセスを開く</a></p>`:''}<p class="attendance-summary">参加人数 <strong>${v.participants.length} / ${v.capacity===null?'制限なし':v.capacity}</strong> 人 · 演奏参加 ${playing} 人 / 観覧のみ ${watching} 人</p><p class="tiny event-opening-times">${v.opensAt?'開場・受付開始：'+dateText(v.opensAt)+' ／ ':''}開始（先頭パートの準備開始）：${dateText(v.scheduledDate)}</p>${v.canManage?'<button type="button" id="edit-event" class="compact" style="margin-top:12px">✎ 編集モードへ</button>':''}</section>${v.announcementMessage?`<div class="notice">📣 ${esc(v.announcementMessage)}</div>`:''}<div class="tabs event-tabs" role="tablist" aria-label="イベント内のページ"><button type="button" role="tab" data-event-tab="main" id="${esc(prefix)}-main-tab" aria-controls="${esc(prefix)}-main-panel">タイムテーブル</button><button type="button" role="tab" data-event-tab="roster" id="${esc(prefix)}-roster-tab" aria-controls="${esc(prefix)}-roster-panel">参加者情報/コメント</button><button type="button" role="tab" data-event-tab="checkin" id="${esc(prefix)}-checkin-tab" aria-controls="${esc(prefix)}-checkin-panel">チェックイン</button>${v.canManage?`<button type="button" role="tab" data-event-tab="manage" id="${esc(prefix)}-manage-tab" aria-controls="${esc(prefix)}-manage-panel">イベント管理</button>`:''}</div><div class="event-layout" role="tabpanel" id="${esc(prefix)}-main-panel" aria-labelledby="${esc(prefix)}-main-tab"><div><section class="panel"><div class="toolbar"><h2 style="margin:0">タイムテーブル</h2></div>${v.timetable.overrunSeconds>0?`<p class="notice">終了予定を${duration(v.timetable.overrunSeconds,'units')}超えています。</p>`:''}<p class="mobile-hint">表は左右にスクロールできます →</p><div class="table-wrap"><table class="board"><thead><tr><th>曲 / アーティスト</th><th>準備開始時刻</th><th>（演奏）開始時刻</th><th>所要時間</th><th>演奏終了時刻</th>${v.definitions.map(d=>`<th>${esc(d.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>${rows?'':'<p role="status">タイムパートはまだありません。</p>'}</section><section class="panel side entry-under"><p class="eyebrow">YOUR ENTRY</p><h2>${v.phaseKind==='Custom'&&v.maxPicks!==0?'参加パートを登録':'参加登録は受付していません'}</h2><p class="muted tiny">${esc(v.phaseName)}での登録数（曲単位）</p><div class="quota"><strong>${v.ownPhaseSongs}<span class="muted" style="font-size:14px"> / ${v.maxPicks===-1?'制限なし':v.maxPicks}</span></strong>${badge}</div><div class="meter"><div style="width:${v.maxPicks>0?Math.min(100,100*v.ownPhaseSongs/v.maxPicks):0}%"></div></div>${v.maxPicks===-1?`<p class="tiny muted">空き枠 / 全枠：${v.slots.filter(s=>s.displayName===null).length} / ${v.slots.length}</p>`:''}${proxyHTML(v.proxyChanges,esc,dateText)}<div id="entry-panel">${enPanel(v,esc)}</div></section></div></div><div class="roster-layout" role="tabpanel" id="${esc(prefix)}-roster-panel" aria-labelledby="${esc(prefix)}-roster-tab"><section class="panel roster-panel"><h2>参加者</h2><div id="roster-content"></div></section>${answersHTML(v.publicAnswers,esc,paging.ans)}<section class="panel" id="event-comments"><div class="toolbar"><h2 style="margin:0">コメント</h2><span class="muted tiny">新しい順</span></div>${v.comments.slice(0,paging.comments).map(commentHTML).join('')||'<p>コメントはまだありません。</p>'}${v.comments.length>paging.comments?`<p class="tiny muted" id="comments-more-note" role="status">新しい${paging.comments}件を表示しています（全${v.comments.length}件）。</p><button type="button" id="comments-more">さらに${COMMENT_PAGE}件を表示</button>`:''}<div class="comment-post-form"><p id="comment-deadline" class="tiny muted" role="status">${!v.canComment?'コメント受付は終了しました（実施日の23:59:59まで・日本時間）。パート申込みの可否は現在のフェーズに従います。':v.canManage?'管理者は実施日の終了後もコメント投稿できます。':'コメント受付はイベント実施日の23:59:59までです（日本時間）。'}</p><button class="primary" id="comment-only" type="button" ${v.canComment?'':'disabled'}>コメントのみ投稿</button></div></section></div><section class="panel checkin-panel" role="tabpanel" id="${esc(prefix)}-checkin-panel" aria-labelledby="${esc(prefix)}-checkin-tab"><h2>チェックイン</h2><p class="tiny muted" id="checkin-idle">参加登録（演奏・観覧）をすると、ここに自分のチェックインQRを表示します。受付担当の管理者には受付の一覧を表示します。</p><div id="checkin-self"></div><div id="checkin-content"></div></section>${v.canManage?`<div class="manage-panel" role="tabpanel" id="${esc(prefix)}-manage-panel" aria-labelledby="${esc(prefix)}-manage-tab"><section class="panel" id="manage-edit-frame" aria-labelledby="manage-edit-title"><h2 id="manage-edit-title">編集モード</h2><p class="tiny muted">イベントの概要・フェーズ・タイムテーブル・設問・担当管理者は「編集モード」で編集し、まとめて保存します。フェーズ・設問・担当管理者はこのタブに、タイムテーブルの編集と演奏枠の解除・観覧の削除はタイムテーブルのタブに表示されます。</p><div class="actions">${editingOverview?'<p class="tiny" id="manage-editing" role="status">編集モード中です。画面上部の「変更を保存」または「キャンセル」で終わらせてください。</p> <button type="button" id="manage-overview" class="compact">概要を編集</button>':'<button type="button" id="manage-edit-event" class="compact">✎ 編集モードへ</button>'}</div></section>${editingOverview?'':'<section class="panel" id="manage-proxy-frame" aria-labelledby="manage-proxy-title"><h2 id="manage-proxy-title">代理で操作</h2><p class="tiny muted">代理で操作すると、タイムテーブルが代理操作モードになります。</p><div class="actions"><button type="button" id="manage-proxy" class="compact">代理で操作（タイムテーブル）</button></div></section>'}</div>`:''}<p class="tiny muted" id="detail-scope" hidden>概要・予定表・公開回答状況・名簿・コメントの参照を接続しています。管理者は概要・配色・フェーズ・タイムテーブル・設問・担当管理者の編集と保存、演奏枠の解除と観覧申込みの削除（理由つき）、登録者がいる曲の理由付き削除、イベント監査ログの閲覧まで接続済みです（設問の回答一覧〔管理者のみ。回答者の表示名と回答を表示し、閲覧を監査ログへ記録〕は接続済み。監査ログの変更内容の記録は一部のみ接続）。演奏登録（空き枠の選択・設問回答・コメントの同時投稿）と観覧のみの申込みは接続済みです。参加者の設問回答だけの更新（公開集計へ即時反映）とコメントのみの投稿も接続済みです。管理者によるコメント削除も接続済みです。本人によるコメントの削除も接続済みです（本人のコメントの編集は未接続）。管理者による代理登録も接続済みです（タイムテーブルの「代理で操作」から行います）。管理者の受付（チェックイン）・参加者への通知・当日進行は、それぞれのタブから接続済みです。本人のコメントの編集は、まだ接続していません。ヘッダー画像は概要の編集画面から設定・削除できます。参加者本人の「自分のチェックインQR」（発行・再表示・再発行と受付状態の表示）は接続済みです。</p><p id="auth-status" class="error" role="alert" hidden></p>`;
   // サーバー側の共通無害化境界を通ったHTMLだけを、この一箇所へ挿入する。
   app.querySelector('.rich-description').innerHTML=v.descriptionHtml;
   // 自分を担当管理者から外した保存の直後だけ、閲覧表示の先頭へ理由を示す（ナビゲーションで消える）。
@@ -323,7 +323,11 @@ window.SemEventView=(()=>{
  // ---- 管理者によるコメント削除（WP17 PR⑥）と本人によるコメント削除（PR⑦）。POST /api/ui/events/{id}/comment-deletions（管理者）／my-comment-deletions（本人。canManage でないとき）へ接続する。確認モーダルの「削除する」で即時に1回だけ送る（下書きにしない）。
  // 本文は {operationId, commentId} だけ。結果不明（通信失敗・5xx・形式違いの200）は同じコメント・同じ operationId で再送する（別のコメントは新しい operationId）。メモリだけで、端末ストレージへは保存しない。
  const commentDeleteOps=new Map();let commentDelete=null;
- function cdFail(status){const nothing='何も削除していません。';
+ // 本人のコメント削除は、投稿から10分以内だけ（QRQ14。サーバーが正。ここは押せない行を出さないための目安）。管理者は期限なし。
+ const OWN_COMMENT_DELETE_MS=10*60*1000;
+ function ownCommentDeletable(createdAt){const t=Date.parse(createdAt);return Number.isFinite(t)&&Date.now()-t<=OWN_COMMENT_DELETE_MS;}
+ function cdFail(status,body){const nothing='何も削除していません。';
+  if(status===409&&body&&body.code==='commentDeleteExpired')return '投稿から10分を過ぎたため、ご自身では削除できません。削除が必要な場合は、イベントの管理者へ依頼してください。'+nothing;
   if(status===409)return 'この操作番号は別の内容で記録されています。画面を再読み込みして、もう一度操作してください。'+nothing;
   if(status===400)return '入力内容を受け付けられませんでした。画面を再読み込みして、もう一度操作してください。'+nothing;
   if(status===403)return 'この操作を行う権限がありません。ログインし直してください。'+nothing;
@@ -351,7 +355,7 @@ window.SemEventView=(()=>{
   if(!live)return;
   if(definite&&(r.status===403||r.status===404))m.dead=true;
   cdSetBusy(m,false);
-  if(definite){if(error)error.textContent=cdFail(r.status);return;}
+  if(definite){if(error)error.textContent=cdFail(r.status,r.body);return;}
   if(error)error.textContent=(r.status===0?'通信に失敗しました。':'サーバーの応答を確認できませんでした。')+'コメントが削除されたかどうかを確認できません。もう一度「削除する」を押すと同じ操作として再送し、削除済みか確認します。キャンセルする場合は、先にコメント一覧を確認してください。';}
  function closeCommentDelete(){const m=commentDelete;commentDelete=null;const d=document.querySelector('#dialog');
   if(m&&d?.dataset.commentDelete==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#event-comments [data-delete-comment="'+CSS.escape(m.id)+'"]')?.focus();}}
@@ -433,12 +437,14 @@ window.SemEventView=(()=>{
   for(const x of rows){const tr=document.createElement('tr'),c1=document.createElement('td'),c2=document.createElement('td'),c3=document.createElement('td'),c4=document.createElement('td');
    c1.textContent=(x.displayName||'（名前なし）')+' さん';c2.textContent=(x.target==='spectator'?'観覧のみの申込み':(x.songTitle||'')+' / '+(x.partName||'')+'の登録')+'の取り消しを申請';c3.className='tiny';c3.style.whiteSpace='pre-wrap';c3.textContent='理由：'+x.reason;
    const ok=document.createElement('button'),ng=document.createElement('button');ok.type=ng.type='button';ok.className='compact primary';ng.className='compact';ok.textContent='承認して取り消す';ng.textContent='却下';
-   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
+   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);
+    if(x.mine===true){const n=document.createElement('span');n.className='tiny muted';n.dataset.selfDecision='blocked';n.textContent='自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';c4.append(n);}else c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
   tbl.append(tb);box.append(tbl);}
  async function srAct(options,v,id,kind,approve){if(srState.busy)return;srState.busy=true;
   let r;try{r=await overviewSend(v.id,kind==='cancel'?'{}':JSON.stringify({approve}),'my-release-requests/'+encodeURIComponent(id)+'/'+kind,{});}catch{r={status:0};}
   srState.busy=false;srState.eventId=null;
   if(r.status===200){toast(kind==='cancel'?'取り消しの申請を取り下げました':approve?'承認しました（登録を取り消しました）':'却下しました');options.overviewSaved?.();return;}
+  if(r.status===409&&r.body&&r.body.code==='selfDecision'){toast('自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください');options.overviewSaved?.();return;}
   if(r.status===409){toast('この申請は既に判断または取り下げられています。画面を更新します');options.overviewSaved?.();return;}
   toast(r.status===401?'ログインし直してください':r.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください':'操作できませんでした。時間をおいて再度お試しください');}
 
@@ -892,6 +898,8 @@ window.SemEventView=(()=>{
   return{unknown:true,text:'タイムテーブルを保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
  // 終了予定が開始日時より前になる組み合わせは保存しない（サーバーの検査：終了予定は保存済みの開始日時以降、概要の開始日時は終了予定以前）。
  function ttPreflight(){if(imKeys(tt.work).length&&!imPhaseOk())return 'インポートを含む編集は非表示フェーズで保存してください。フェーズの下書きを非表示に戻すか、取り込んだ行を削除してください。下書きは保持しています。';const end=tt.work.settings.plannedEndAt;return end!==null&&Date.parse(end)<Date.parse(ttStart().scheduledDate)?'終了予定が開始日時より前になるため保存できません。基本設定の終了予定時刻か概要の開始日時を見直してください。下書きは保持しています。':null;}
+ // 公開Spreadsheet URLの欄は、運用者が取込を有効にしていないとき隠す（QRQ17＝A）。確認できないとき（通信失敗・形式違い）は隠さず、送ったときのサーバーの案内に任せる。
+ async function imSheetOption(m){try{const r=await fetch('/api/ui/events/'+encodeURIComponent(m.s.eventId)+'/timetable/import/options',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const b=await r.json();if(im!==m||!b||typeof b!=='object'||Object.keys(b).join(',')!=='sheetImportEnabled'||typeof b.sheetImportEnabled!=='boolean'||b.sheetImportEnabled)return;const box=document.querySelector('#sheet-import');if(box)box.hidden=true;}catch{}}
  // ---- タイムテーブルのインポート（WP21 PR③）。採用mockの「未登録データを追加インポート」（CSVファイル／貼付け→検証・プレビュー→下書きへ追加）の最終DOMだけを使い、
  // 接続先は POST .../timetable/import/preview（プレビュー。サーバーは何も書かない）と、既存の POST .../timetable（保存。省略可能な import.keys を付ける）の2つだけ。
  // 「下書きへ追加」はメモリ上の下書きへ新規行（key 'imp-…'・imp:true）を足すだけで、保存は編集barの「変更を保存」。取込行を下書きから消す（削除・キャンセル）と keys から外れる。
@@ -931,6 +939,7 @@ window.SemEventView=(()=>{
   text.oninput=()=>imInvalidate(m);
   document.querySelector('#sheet-url').oninput=()=>imInvalidate(m);
   document.querySelector('#fetch-sheet').onclick=()=>imPreview(m,'sheet');
+  imSheetOption(m);
   document.querySelector('#import-file').onchange=ev=>imFile(m,ev.target);
   document.querySelector('#parse-import').onclick=()=>imPreview(m);
   text.focus();}
@@ -3073,15 +3082,28 @@ window.SemEventView=(()=>{
  function pxRegOpen(preset){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
   const s=c.subject;c.options.notice('パートを代理登録','');
-  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),exception:false,askException:false,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='register';pxModFill(pxModal);}
+ // 観覧として代理申込み（QNT44=B）。参加登録のない対象者を、理由つきで観覧に申し込む（満員ならキャンセル待ち）。本人へ受付／確定の通知が届く。
+ const pxCanSpectate=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.selfState==='none';
+ function pxSpecOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanSpectate(c))return;
+  const s=c.subject;c.options.notice('観覧として代理申込み','');
+  pxModal={ctx:c,kind:'spectate',verb:'申込み',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='spectate';pxModFill(pxModal);}
+ // 観覧のみの対象者の申込みを、理由つきで解除する（既存 POST /releases の spectators。本人へ解除の通知）。
+ function pxSpecRelOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||c.subject.selfState!=='spectator')return;
+  const s=c.subject;c.options.notice('観覧の申込みを解除','');
+  pxModal={ctx:c,kind:'release',spec:true,verb:'解除',subjectId:s.userId,name:s.displayName,label:'観覧のみの申込み',reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='release';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
   const s=c.subject,x=s.slots.find(y=>y.slotId===slotId);if(!x)return;c.options.notice('登録を削除','');
   pxModal={ctx:c,kind:'release',verb:'削除',subjectId:s.userId,name:s.displayName,slot:x,label:(c.songs.get(x.songId)||'（曲名を確認できません）')+' / '+x.partName,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='release';pxModFill(pxModal);}
  // 再描画の前に入力欄の値をモーダルの状態へ戻す（選択・理由を失わない）。
- function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
+ function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');const x=document.querySelector('#proxy-part-exception');if(x)m.exception=x.checked;if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
  // 今回の選択で増える曲数が残りを超えるときの案内（送信は止めない＝サーバーが最終判断）。
  function pxModLimit(m){const n=document.querySelector('#proxy-reg-limit');if(!n||m.kind!=='register')return;const songs=new Set();for(const x of m.free)if(m.picked.has(x.slotId)&&!m.own.has(x.songId))songs.add(x.songId);
   const left=Math.max(0,m.remaining);n.textContent='このフェーズで選べる曲数は残り'+left+'曲です。'+(songs.size>left?'今回の選択は新しい曲が'+songs.size+'曲あり、上限を超えます（送信すると、超える場合は全件登録されません）。':'');n.className=songs.size>left?'tiny error':'tiny muted';}
@@ -3090,7 +3112,7 @@ window.SemEventView=(()=>{
   const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
   document.querySelector('#modal-error').textContent=m.error;
   cancel.onclick=()=>{if(!m.busy)d.close();};
-  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':m.kind==='answers'?'回答を更新':'登録を削除';
+  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':m.kind==='spectate'?'観覧として代理申込み':m.kind==='answers'?'回答を更新':'登録を削除';
   let focus=null;
   if(m.result){
    nodes.push(el('h3',{id:'proxy-result-title',role:'status'},m.result.title));
@@ -3101,6 +3123,7 @@ window.SemEventView=(()=>{
   else{
    nodes.push(el('h3',{},m.name+' さん'));
    if(m.kind==='answers')nodes.push(...pxAnsConfirmNodes(m));
+   else if(m.kind==='spectate')nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、観覧として申し込みます（満員のときはキャンセル待ちになります）。あなたの名前を添えて、本人へ受付の通知が届きます（省略できません）。入力した理由は監査に記録されます。'));
    else if(m.kind==='register'){
     nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。入力した理由はそのメールに含まれます（監査にも記録されます）。'));
     if(!m.free.length)nodes.push(el('p',{id:'proxy-pick-empty',class:'error'},PX_ERR.none));
@@ -3110,11 +3133,13 @@ window.SemEventView=(()=>{
      for(const g of bySong.values()){const row=el('div',{class:'proxy-pick-song'});row.append(el('strong',{},g.title));
       for(const x of g.parts){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',value:x.slotId,name:'ProxySlot'});cb.checked=m.picked.has(x.slotId);if(m.busy||m.locked)cb.disabled=true;cb.onchange=()=>{if(pxModal!==m)return;pxModKeep(m);pxModLimit(m);};l.append(cb,x.partName);row.append(l);}
       box.append(row);}
-     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));focus=m.unknown?null:'#proxy-pick-list input';}
-   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
+     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));
+     // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
+     if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
+   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
-   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
+   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
   }
   body.replaceChildren(...nodes);pxModLimit(m);
   submit.disabled=m.busy||(m.kind==='register'&&!m.result&&!m.stale&&!m.free.length)||(m.kind==='answers'&&!m.result&&!m.stale&&!pxAnsDiff(m.qs,m.ans.drafts).length);cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));
@@ -3134,21 +3159,26 @@ window.SemEventView=(()=>{
   const want=new Set(slotIds),seen=new Set();let n=0;
   for(const x of b.results){if(!ckKeys(x,'slotId,status')||!want.has(x.slotId)||seen.has(x.slotId)||!Object.hasOwn(PX_RES,x.status))return false;seen.add(x.slotId);if(x.status==='registered')n++;}
   return n===b.registered;}
+ function pxSpecOk(b,op,subjectId){return ckKeys(b,'operationId,subjectId,waitlisted')&&b.operationId===op&&b.subjectId===subjectId&&typeof b.waitlisted==='boolean';}
+ function pxSpecRelOk(b,op,userId){
+  if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.released!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
+  const x=b.results[0];if(!ckKeys(x,'kind,status,userId')||x.kind!=='spectator'||x.userId!==userId||!['removed','already'].includes(x.status))return false;
+  return b.removed===(x.status==='removed'?1:0);}
  function pxRelOk(b,op,slotId){
   if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.removed!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
   const x=b.results[0];if(!ckKeys(x,'kind,slotId,status')||x.kind!=='slot'||x.slotId!==slotId||!['released','already'].includes(x.status))return false;
   return b.released===(x.status==='released'?1:0);}
  async function pxModRun(m,reason){
   const c=m.ctx;if(px!==c||pxModal!==m)return;
-  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
+  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans||m.kind==='spectate'||m.spec?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
   // 内容（対象者・フェーズ・理由・枠／設問ごとの値と expectedAt）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
-  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const spec=m.kind==='spectate',sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,m.spec?'spectator':'',ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds,!!m.exception]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
   const op=m.op,verb=m.verb;m.error='';m.busy=true;m.sentCount=sent.length;pxModFill(m);
-  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
-  const r=await pxPost(c,ans?'/proxy/answers':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
+  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='spectate'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds,...(m.exception?{partException:true}:{})}:{operationId:op,batches:[{reason,slots:m.spec?{}:{[slotIds[0]]:m.subjectId},spectators:m.spec?[m.subjectId]:[]}]};
+  const r=await pxPost(c,ans?'/proxy/answers':m.kind==='spectate'?'/proxy/spectators':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
   if(px!==c||pxModal!==m)return;
   m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
-  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
+  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='spectate'?pxSpecOk(b,op,m.subjectId):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):m.spec?pxSpecRelOk(b,op,m.subjectId):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
   if(st===401){pxUnauth(c);return;}
   const stop=(text,o)=>{m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.error=text+verb+'は実行していません。'+(ans&&o?.refresh?'入力中の回答の下書きは破棄されます。':'');if(o?.stale)m.stale=true;if(o?.refresh)m.refresh=true;if(o?.deselect)m.deselect=true;pxModFill(m);};
   if(st===404){m.dead=true;stop('イベントがないか、代理登録の権限がありません。',{stale:true});return;}
@@ -3161,8 +3191,12 @@ window.SemEventView=(()=>{
   if(st===409&&code==='phaseClosed'){stop('現在は代理登録を受け付けていません。',{stale:true,refresh:true});return;}
   if(st===409&&code==='assignmentChanged'){stop('登録の状況が変わっています。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
   if(st===409&&code==='pickLimit'){const k=['maxPicks','currentSongs','requestedSongs'].every(x=>pxIntOk(b[x]));stop('このフェーズで選べる曲数を超えます。'+(k?'（上限'+b.maxPicks+'曲・登録済み'+b.currentSongs+'曲・今回'+b.requestedSongs+'曲）':''));return;}
-  if(st===409&&code==='compatibility'){stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。');return;}
-  if(st===409&&code==='capacity'){stop('参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&code==='compatibility'){m.askException=true;stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。それでも兼ねる場合は「兼務の例外として登録する」にチェックを入れてください。');return;}
+  if(st===409&&code==='capacity'){stop(spec?'参加人数の上限に達しているため申し込めません。':'参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&spec&&code==='performer'){stop('すでに演奏者として登録されています。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='already'){stop('すでに観覧として申し込まれています。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='waiting'){stop('すでにキャンセル待ちです。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='waitlistClosed'){stop('参加人数の上限に達しており、キャンセル待ちも受け付けていません。');return;}
   if(st===409&&code==='answerChanged'&&ans){pxAnsConflict(m,b);return;}
   if(st===409&&code==='notParticipant'&&ans){stop(PX_ANS.notParticipant,{stale:true,refresh:true});return;}
   if(st===409&&code==='operationId'){stop('この操作番号は別の内容で使用済みです。もう一度お試しください。');return;}
@@ -3172,8 +3206,9 @@ window.SemEventView=(()=>{
   m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.refresh=true;
   if(m.kind==='answers'){pxAnsDone(m,b);return;}
   if(m.kind==='release'){
-   if(b.released===1){toast('登録を削除しました。本人へ通知されます');pxModClose();return;}
+   if(b.released===1||b.removed===1){toast(m.spec?'観覧の申込みを解除しました。本人へ通知されます':'登録を削除しました。本人へ通知されます');pxModClose();return;}
    m.result={title:'すでに解除されています（変更はありません）',rows:[],note:'本人への通知は送られていません。'};pxModFill(m);return;}
+  if(m.kind==='spectate'){toast(b.waitlisted?'キャンセル待ちとして申し込みました。本人へ通知されます':'観覧として申し込みました。本人へ通知されます');pxModClose();return;}
   const label=new Map(m.free.map(x=>[x.slotId,x.title+' / '+x.partName]));
   if(b.registered===slotIds.length){toast('代理で登録しました。本人へ通知されます'+(b.spectatorConverted?'（観覧のみから演奏へ切り替わりました）':''));pxModClose();return;}
   m.result={title:b.registered>0?b.registered+'件を登録しました。一部は登録できませんでした':'登録できませんでした（変更はありません）',rows:b.results.map(x=>({status:x.status,label:label.get(x.slotId)||'（枠）',text:PX_RES[x.status]})),note:(b.registered>0?'登録できた分は本人へ通知されます。':'本人への通知は送られていません。')+(b.spectatorConverted?'観覧のみの申込みは演奏へ切り替わりました。':'')};
@@ -3336,6 +3371,8 @@ window.SemEventView=(()=>{
     sub.append(el('p',{id:'pm-subject-name'},s.displayName+' さん：'+PX_PART[s.selfState]+'・現在のフェーズで登録している曲数 '+s.ownPhaseSongs+'曲（上限 '+s.maxPicks+'曲）'),el('p',{class:'tiny muted',id:'pm-slots'},s.slots.length?'登録中のパート：'+s.slots.length+'件（表の「名前 ✕」を押すと、理由つきで削除します）':'登録しているパートはありません。'));
     const reg=el('button',{type:'button',id:'pm-register',class:'primary'},'選んだ枠を代理で登録');if(!can||n===0)reg.disabled=true;reg.onclick=()=>pxRegOpen([...pm.picked]);
     sub.append(el('p',{id:'pm-picked',role:'status'},'選んだ空き枠：'+n),reg);
+    if(s.selfState==='spectator'){const sr=el('button',{type:'button',id:'pm-spectate-release',class:'danger'},'観覧の申込みを解除');if(c.ans)sr.disabled=true;sr.onclick=()=>pxSpecRelOpen();sub.append(sr);}
+    if(s.selfState==='none'){const sp=el('button',{type:'button',id:'pm-spectate'},'観覧として代理で申込む');if(!pxCanSpectate(c)||c.ans)sp.disabled=true;sp.onclick=()=>pxSpecOpen();sub.append(sp);}
     if(c.ans&&!c.editing)sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'回答の下書き中は、パートの登録・削除はできません。'));
     else if(!pxCanRegister(c))sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'現在は代理登録を受け付けていません（受付中のフェーズではないか、選べる曲数が0です）。登録の削除はできます。'));
     const qs=s.questions;sub.append(el('h4',{id:'pm-answers-title'},'設問への回答（'+qs.length+'）'));
