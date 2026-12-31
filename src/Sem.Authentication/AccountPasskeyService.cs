@@ -16,7 +16,7 @@ namespace Sem.Authentication;
 /// <summary>検証済みの通常セッション（Application）。ユーザー・セッション・SecurityStampへ束縛する。</summary>
 public sealed record AccountPasskeySession(string UserId, string SessionHash, string Stamp);
 
-public enum AccountPasskeyStatus { Ok, Rejected, NotFound, Conflict, Throttled, MailUnavailable }
+public enum AccountPasskeyStatus { Ok, Rejected, NotFound, Conflict, Throttled, MailUnavailable, EmailUnconfirmed }
 
 /// <summary>失敗の理由は区別しない（Rejected）。呼び出し側へ秘密や存在の手がかりを返さない。</summary>
 public sealed record AccountPasskeyOutcome<T>(AccountPasskeyStatus Status, T? Value = default)
@@ -32,7 +32,7 @@ public sealed record AccountPasskeyState(IReadOnlyList<AccountPasskeyKey> Keys, 
 /// <summary>追加の開始（再認証用options）。Optionsは標準Identityが作ったJSONをそのまま渡す。</summary>
 public sealed record AccountPasskeyAdditionStart(string Id, string Options, DateTimeOffset ExpiresAt);
 public sealed record AccountPasskeyReauthenticated(AccountPasskeyAddition Addition, bool MailAccepted);
-public sealed record AccountPasskeyDeletionStart(string ProofId, string Options, DateTimeOffset ExpiresAt);
+public sealed record AccountPasskeyDeletionStart(string ProofId, string Options, DateTimeOffset ExpiresAt, bool MailAccepted);
 
 /// <summary>
 /// アカウントのパスキー追加・削除のドメイン処理。暗号検証は<see cref="IPasskeyEnrollment"/>（作成）と
@@ -56,6 +56,7 @@ public sealed class AccountPasskeyService(
     IAuthMailTemplates? templates = null)
 {
     public const string EmailTokenPurpose = "passkey-add-email:";
+    public const string DeleteEmailTokenPurpose = "passkey-delete-email:";
     const string AddressPurpose = "passkey-add-address:";
     const string RefPurpose = "passkey-ref:";
     const string DeletePurpose = "passkey-delete:";
@@ -394,6 +395,7 @@ public sealed class AccountPasskeyService(
     /// </summary>
     public async Task<AccountPasskeyOutcome<AccountPasskeyDeletionStart>> BeginDeleteAsync(AccountPasskeySession s, string keyRef, CancellationToken ct)
     {
+        if (!MailAvailable) return new(AccountPasskeyStatus.MailUnavailable); // メールで確認できない間は削除を始めさせない（QNT19）
         if (await LoadOwnerAsync(s, ct) is null) return new(AccountPasskeyStatus.Rejected);
         var target = (await KeysAsync(s.UserId, ct)).FirstOrDefault(k => KeyRef(s.UserId, k.CredentialId) == keyRef);
         if (target is null) return new(AccountPasskeyStatus.NotFound);
@@ -401,26 +403,48 @@ public sealed class AccountPasskeyService(
         var optionsJson = await reauthentication.CreateOptionsAsync(user);
         var challengeHash = Hash(DeleteChallengePurpose, ChallengeOf(optionsJson));
         var credentialHash = DeleteHash(s.UserId, target.CredentialId);
+        var token = NewToken(); Owner? owner = null;
 
-        return await WriteAsync<AccountPasskeyOutcome<AccountPasskeyDeletionStart>>(async () =>
+        var started = await WriteAsync<AccountPasskeyOutcome<AccountPasskeyDeletionStart>>(async () =>
         {
             var now = Now;
-            if (await LoadOwnerAsync(s, ct) is null) return (new(AccountPasskeyStatus.Rejected), false);
+            if ((owner = await LoadOwnerAsync(s, ct)) is null) return (new(AccountPasskeyStatus.Rejected), false);
             // 同じ鍵への未消費の証明は取り消す。期限切れの証明は掃除する。別の鍵の証明は残す。
             await db.PasskeyDeletionProofs.Where(p => p.UserId == s.UserId && p.ConsumedAt == null && p.SessionHash == s.SessionHash && p.CredentialHash == credentialHash)
                 .ExecuteUpdateAsync(u => u.SetProperty(p => p.ConsumedAt, (long?)now).SetProperty(p => p.ChallengeHash, (string?)null), ct);
             await db.PasskeyDeletionProofs.Where(p => p.UserId == s.UserId && p.ExpiresAt <= now).ExecuteDeleteAsync(ct);
-            var expires = now + (long)Options.ChallengeLifetime.TotalSeconds;
+            var expires = now + (long)Options.AdditionLifetime.TotalSeconds; // メールの確認を挟むため、追加と同じ15分
             var proof = new PasskeyDeletionProof
             {
                 UserId = s.UserId, CredentialHash = credentialHash, SessionHash = s.SessionHash, SecurityStamp = s.Stamp,
-                ChallengeHash = challengeHash, CreatedAt = now, ExpiresAt = expires
+                ChallengeHash = challengeHash, CreatedAt = now, ExpiresAt = expires,
+                EmailTokenHash = Hash(DeleteEmailTokenPurpose, token), EmailSentAt = now
             };
             db.PasskeyDeletionProofs.Add(proof);
             await db.SaveChangesAsync(ct);
-            return (new(AccountPasskeyStatus.Ok, new AccountPasskeyDeletionStart(proof.Id, optionsJson, At(expires))), true);
+            return (new(AccountPasskeyStatus.Ok, new AccountPasskeyDeletionStart(proof.Id, optionsJson, At(expires), false)), true);
         }, ct);
+        if (started.Status != AccountPasskeyStatus.Ok || owner is null) return started;
+        // 送信はコミット後。失敗しても証明は残る（確認できないので削除は完了しない。もう一度始めると再送される）。
+        var link = settings.PublicOrigin + "/#/account/passkeys?deletion=" + token;
+        var accepted = await SendAsync(owner.Email!, SemMessageId.For("passkey-delete-verify", Hash(DeleteEmailTokenPurpose, token)),
+            "SEM パスキー削除の確認", DeleteVerifyBody(link), ct);
+        return new(AccountPasskeyStatus.Ok, started.Value! with { MailAccepted = accepted });
     }
+
+    // ---- 削除 1b. delete-confirm（メールのリンク） -------------------------------------------
+
+    /// <summary>メールのリンクのトークンで、同じログインセッションの削除の証明を「メール確認済み」にする。トークンは一回限り。</summary>
+    public Task<AccountPasskeyOutcome<bool>> ConfirmDeleteAsync(AccountPasskeySession s, string token, CancellationToken ct) =>
+        WriteAsync<AccountPasskeyOutcome<bool>>(async () =>
+        {
+            var now = Now; var hash = Hash(DeleteEmailTokenPurpose, token);
+            if (await LoadOwnerAsync(s, ct) is null) return (new(AccountPasskeyStatus.Rejected), false);
+            var changed = await db.PasskeyDeletionProofs.Where(p => p.EmailTokenHash == hash && p.UserId == s.UserId && p.SessionHash == s.SessionHash && p.ConsumedAt == null &&
+                    p.EmailConfirmedAt == null && p.ExpiresAt > now && p.SecurityStamp == s.Stamp)
+                .ExecuteUpdateAsync(u => u.SetProperty(p => p.EmailConfirmedAt, (long?)now).SetProperty(p => p.EmailTokenHash, (string?)null), ct);
+            return changed == 1 ? (new(AccountPasskeyStatus.Ok, true), true) : (new(AccountPasskeyStatus.Rejected), false);
+        }, ct);
 
     // ---- 削除 2. delete-complete -----------------------------------------------------------
 
@@ -436,6 +460,7 @@ public sealed class AccountPasskeyService(
         var proof = await db.PasskeyDeletionProofs.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proofId && p.UserId == s.UserId && p.SessionHash == s.SessionHash &&
             p.ConsumedAt == null && p.ExpiresAt > now && p.ChallengeHash == challengeHash && p.SecurityStamp == s.Stamp, ct);
         if (proof is null) return new(AccountPasskeyStatus.Rejected);
+        if (proof.EmailConfirmedAt is null) return new(AccountPasskeyStatus.EmailUnconfirmed); // メールのリンクの確認がまだ。証明は残し、確認後にやり直せる
 
         PasskeyReauthenticationResult verified;
         try { verified = await reauthentication.VerifyAsync(credential); }
@@ -458,7 +483,7 @@ public sealed class AccountPasskeyService(
             if (owner is null) return (AccountPasskeyStatus.Rejected, false);
             // ① 証明の一回限り消費（challengeも同時に消す）
             var consumed = await db.PasskeyDeletionProofs.Where(p => p.Id == proofId && p.UserId == s.UserId && p.SessionHash == s.SessionHash && p.ConsumedAt == null &&
-                    p.ExpiresAt > current && p.ChallengeHash == challengeHash && p.SecurityStamp == s.Stamp)
+                    p.EmailConfirmedAt != null && p.ExpiresAt > current && p.ChallengeHash == challengeHash && p.SecurityStamp == s.Stamp)
                 .ExecuteUpdateAsync(u => u.SetProperty(p => p.ChallengeHash, (string?)null).SetProperty(p => p.VerifiedAt, (long?)current).SetProperty(p => p.ConsumedAt, (long?)current), ct);
             if (consumed != 1) return (AccountPasskeyStatus.Rejected, false);
             // ② 対象の鍵（証明のCredentialHashと一致するもの）。すでに無ければ競合。
@@ -485,6 +510,10 @@ public sealed class AccountPasskeyService(
     string VerifyBody(string link) =>
         "SEM のアカウントへパスキーを追加する操作を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認を完了してください。\n" +
         link + "\n\nこのリンクは追加の操作を始めてから15分以内に限り有効です。心当たりがない場合は、このメールを破棄してください。\n";
+
+    string DeleteVerifyBody(string link) =>
+        "SEM のアカウントからパスキーを削除する操作を受け付けました。\n\n次のリンクを開き、メールアドレスの確認を完了してください。その後、元の画面へ戻ってパスキーでの本人確認に進みます。\n" +
+        link + "\n\nこのリンクは削除の操作を始めてから15分以内に限り有効です。心当たりがない場合は、このメールを破棄してください（パスキーは削除されません）。\n";
 
     string AddedBody() =>
         "SEM のアカウントにパスキーが追加されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n";

@@ -516,11 +516,18 @@ await using (var h = await Harness.StartAsync())
 // 8. 削除：任意の鍵で再認証・他人／存在しないrefは一律404・最後の鍵は409・通知
 // ======================================================================================
 async Task<string[]> Refs(Client c) => (await State(c)).GetProperty("keys").EnumerateArray().Select(k => k.GetProperty("ref").GetString()!).ToArray();
-async Task<(string ProofId, string Options)> BeginDelete(Client c, string keyRef)
+// confirm=true：届いたメールのリンクのトークンで delete-confirm まで済ませる（QNT16・18：メールのリンクでも確認する）。
+async Task<(string ProofId, string Options)> BeginDelete(Harness h, Client c, string keyRef, bool confirm = true)
 {
     var r = await c.Post(Base + "delete-begin", new { @ref = keyRef });
     Check(r.Code == 200, $"delete-begin {r.Code} {r.Body}");
     var j = r.Json();
+    if (confirm)
+    {
+        var token = RecordingMail.DeleteTokenOf(h.Mail.All.Last(m => m.Body.Contains("deletion=")));
+        var cf = await c.Post(Base + "delete-confirm", new { token });
+        Check(cf.Code == 200, $"delete-confirm {cf.Code} {cf.Body}");
+    }
     return (j.GetProperty("proofId").GetString()!, j.GetProperty("options").GetRawText());
 }
 Task<Resp> CompleteDelete(Client c, (string ProofId, string Options) b, string credId) =>
@@ -538,11 +545,23 @@ await using (var h = await Harness.StartAsync())
     Check(r404a.Code == 404 && r404b.Code == 404 && r404c.Code == 404 && r404a.Body == r404b.Body && r404b.Body == r404c.Body, "他人のref・存在しないref・不正なrefは一律404（同一本文）");
     Check(await h.Db(d => d.PasskeyDeletionProofs.CountAsync()) == 0 && await KeyCount(h, u) == 3, "404の要求はDBを変えない");
 
-    var b = await BeginDelete(c, refs[0]);
+    var b = await BeginDelete(h, c, refs[0], confirm: false);
     var proof = await h.Db(d => d.PasskeyDeletionProofs.AsNoTracking().SingleAsync(p => p.Id == b.ProofId));
-    Check(proof.UserId == u.Id && proof.CredentialHash.Length == 64 && proof.CredentialHash != refs[0] && proof.ChallengeHash!.Length == 64 && proof.ExpiresAt - proof.CreatedAt == 300 && proof.ConsumedAt is null && proof.VerifiedAt is null, "証明行: CredentialHash・ChallengeHash・5分");
+    Check(proof.UserId == u.Id && proof.CredentialHash.Length == 64 && proof.CredentialHash != refs[0] && proof.ChallengeHash!.Length == 64 && proof.ExpiresAt - proof.CreatedAt == 900 && proof.ConsumedAt is null && proof.VerifiedAt is null, "証明行: CredentialHash・ChallengeHash・5分");
     var allowed = JsonDocument.Parse(b.Options).RootElement.GetProperty("allowCredentials").EnumerateArray().Select(x => x.GetProperty("id").GetString()).OrderBy(x => x).ToArray();
     Check(allowed.SequenceEqual((await h.KeyCredentialIds(u.Id)).OrderBy(x => x)), "削除用optionsは本人の任意の鍵を許可（削除対象に限らない）");
+    // メールのリンクの確認前は完了できない（412）。証明は消費されず、確認後に完了できる。
+    var delMail = h.Mail.All.Last(m => m.Body.Contains("deletion="));
+    var delToken = RecordingMail.DeleteTokenOf(delMail);
+    Check(delMail.To == u.Email && delMail.Body.Contains($"{h.Origin}/#/account/passkeys?deletion={delToken}") && delMail.MessageId == SemMessageId.For("passkey-delete-verify", Hash("passkey-delete-email:" + delToken)), "削除の確認メールは本人宛・リンクは設定済み公開Origin");
+    Check(proof.EmailTokenHash == Hash("passkey-delete-email:" + delToken) && proof.EmailSentAt == proof.CreatedAt && proof.EmailConfirmedAt is null, "トークンは用途付きSHA-256で保存・未確認");
+    Check((await CompleteDelete(c, b, u.Key(2))).Code == 412 && await KeyCount(h, u) == 3 && (await h.Db(d => d.PasskeyDeletionProofs.AsNoTracking().SingleAsync(p => p.Id == b.ProofId))).ConsumedAt is null, "メール確認前の完了は412で、鍵も証明も変えない");
+    Check((await co.Post(Base + "delete-confirm", new { token = delToken })).Code == 400, "他人はトークンで確認できない");
+    var (csOther, _) = await h.Login(u);
+    Check((await csOther.Post(Base + "delete-confirm", new { token = delToken })).Code == 400, "同じユーザーでも別セッションは確認できない");
+    Check((await c.Post(Base + "delete-confirm", new { token = new string('A', 43) })).Code == 400, "違うトークンは400");
+    Check((await c.Post(Base + "delete-confirm", new { token = delToken })).Code == 200, "本人の同じセッションなら確認できる");
+    Check((await c.Post(Base + "delete-confirm", new { token = delToken })).Code == 400, "トークンは一回限り");
     // 他人・他セッションのproofIdでは完了できない
     Check((await co.Post(Base + "delete-complete", new { proofId = b.ProofId, credential = Cred.Assertion(b.Options, u.Key(2)) })).Code == 400, "他人は他人の証明を完了できない");
     var (cs, _) = await h.Login(u);
@@ -554,12 +573,12 @@ await using (var h = await Harness.StartAsync())
     h.Reauth.WrongUser = false;
     Check((await h.Db(d => d.PasskeyDeletionProofs.AsNoTracking().SingleAsync(p => p.Id == b.ProofId))).ConsumedAt is not null, "失敗した試行の証明は消費される");
     Check((await CompleteDelete(c, b, u.Key(2))).Code == 400, "消費済みの証明は再利用できない");
-    var b2 = await BeginDelete(c, refs[0]);
+    var b2 = await BeginDelete(h, c, refs[0]);
     Check((await h.Db(d => d.PasskeyDeletionProofs.AsNoTracking().SingleAsync(p => p.Id == b.ProofId))).ConsumedAt is not null && b2.ProofId != b.ProofId, "同じ鍵の新しいbeginは前の証明を取り消す");
     h.Reauth.NotUserVerified = true;
     Check((await CompleteDelete(c, b2, u.Key(2))).Code == 400, "UV無しのassertionは拒否");
     h.Reauth.NotUserVerified = false;
-    var b3 = await BeginDelete(c, refs[0]);
+    var b3 = await BeginDelete(h, c, refs[0]);
     var mails = h.Mail.All.Length;
     // 削除する鍵とは別の鍵（key 3）で再認証して key 1 を削除できる（紛失した鍵も消せる）
     var done = await CompleteDelete(c, b3, u.Key(3));
@@ -574,18 +593,18 @@ await using (var h = await Harness.StartAsync())
     Check((await c.Post(Base + "delete-begin", new { @ref = refs[0] })).Code == 404, "削除済みの鍵のrefは404");
     // 期限切れの証明
     var refs2 = await Refs(c);
-    var b4 = await BeginDelete(c, refs2[0]);
-    h.Clock.Advance(TimeSpan.FromSeconds(301));
-    Check((await CompleteDelete(c, b4, u.Key(3))).Code == 400 && await KeyCount(h, u) == 2, "証明は5分で失効");
+    var b4 = await BeginDelete(h, c, refs2[0]);
+    h.Clock.Advance(TimeSpan.FromSeconds(901));
+    Check((await CompleteDelete(c, b4, u.Key(3))).Code == 400 && await KeyCount(h, u) == 2, "証明は15分で失効");
     // 通知メールの送信失敗でも削除は残る
-    var b5 = await BeginDelete(c, refs2[0]);
+    var b5 = await BeginDelete(h, c, refs2[0]);
     h.Mail.Throw = true;
     var failed = await CompleteDelete(c, b5, u.Key(3));
     h.Mail.Throw = false;
     Check(failed.Code == 200 && await KeyCount(h, u) == 1, "通知メールの送信失敗でも削除は残る");
     // 最後の鍵は409
     var last = (await Refs(c))[0];
-    var b6 = await BeginDelete(c, last);
+    var b6 = await BeginDelete(h, c, last);
     var lastRes = await CompleteDelete(c, b6, u.Key(3));
     Check(lastRes.Code == 409 && await KeyCount(h, u) == 1, "最後の鍵は削除できない（409）");
     Check((await h.Db(d => d.PasskeyDeletionProofs.AsNoTracking().SingleAsync(p => p.Id == b6.ProofId))).ConsumedAt is not null, "409でも証明は消費される");
@@ -604,7 +623,7 @@ await using (var h = await Harness.StartAsync())
         // 2本の鍵を同時に削除 → 成功は1件・409が1件・1本残る
         var u = await h.SeedUser($"race2-{round}", 2); var (c, _) = await h.Login(u);
         var refs = await Refs(c); await c.Csrf();
-        var p1 = await BeginDelete(c, refs[0]); var p2 = await BeginDelete(c, refs[1]);
+        var p1 = await BeginDelete(h, c, refs[0]); var p2 = await BeginDelete(h, c, refs[1]);
         var results = await Task.WhenAll(CompleteDelete(c, p1, u.Key(1)), CompleteDelete(c, p2, u.Key(2)));
         var codes = results.Select(r => r.Code).OrderBy(x => x).ToArray();
         Check(codes.SequenceEqual([200, 409]) && await KeyCount(h, u) == 1, $"2本の同時削除: 成功1件・409が1件・1本残る（round {round}: {string.Join(',', codes)}）");
@@ -614,7 +633,7 @@ await using (var h = await Harness.StartAsync())
         // 3本を同時に削除 → 成功2件・409が1件・1本残る
         var u = await h.SeedUser($"race3-{round}", 3); var (c, _) = await h.Login(u);
         var refs = await Refs(c); await c.Csrf();
-        var ps = new List<(string, string)>(); foreach (var r in refs) ps.Add(await BeginDelete(c, r));
+        var ps = new List<(string, string)>(); foreach (var r in refs) ps.Add(await BeginDelete(h, c, r));
         var results = await Task.WhenAll(ps.Select((p, i) => CompleteDelete(c, p, u.Key(i + 1))));
         var codes = results.Select(r => r.Code).OrderBy(x => x).ToArray();
         Check(codes.SequenceEqual([200, 200, 409]) && await KeyCount(h, u) == 1, $"3本の同時削除: 成功2件・409が1件・1本残る（round {round}: {string.Join(',', codes)}）");
@@ -624,7 +643,7 @@ await using (var h = await Harness.StartAsync())
         // 同じ証明の同時再送 → 成功は1件
         var u = await h.SeedUser($"race1-{round}", 2); var (c, _) = await h.Login(u);
         var refs = await Refs(c); await c.Csrf();
-        var p = await BeginDelete(c, refs[0]);
+        var p = await BeginDelete(h, c, refs[0]);
         var cred = Cred.Assertion(p.Options, u.Key(2));
         var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => c.Post(Base + "delete-complete", new { proofId = p.ProofId, credential = cred })));
         Check(results.Count(r => r.Code == 200) == 1 && await KeyCount(h, u) == 1, $"同じ証明の同時再送は成功1件（round {round}）");
@@ -649,9 +668,9 @@ foreach (var mode in new[] { MailMode.Disabled, MailMode.Missing })
     Check(await h.Db(d => d.PasskeyAdditions.CountAsync()) == 0, $"{mode}: DBを変えない");
     Check((await c.Post(Base + "add-reauth", new { id = "x", credential = "{}" })).Code == 503 && (await c.Post(Base + "add-resend", new { id = "x" })).Code == 503, $"{mode}: 再認証・再送も503");
     Check((await c.Get(Base + "state")).Code == 200, $"{mode}: 一覧は使える");
-    // 削除はメール未設定でも使える（通知は送れないだけ）
-    var refs = await Refs(c); var p = await BeginDelete(c, refs[0]);
-    Check((await CompleteDelete(c, p, u.Key(2))).Code == 200 && await KeyCount(h, u) == 1, $"{mode}: 削除はメールが無くても業務として成功する");
+    // 削除もメールのリンクで確認するため、メールが使えない間は始められない（QNT19。メール修正か復旧で対処）
+    var refs = await Refs(c);
+    Check((await c.Post(Base + "delete-begin", new { @ref = refs[0] })).Code == 503 && await h.Db(d => d.PasskeyDeletionProofs.CountAsync()) == 0 && await KeyCount(h, u) == 2, $"{mode}: 削除は始められず503・DBを変えない");
 }
 await using (var h = await Harness.StartAsync())
 {
@@ -685,7 +704,7 @@ await using (var h = await Harness.StartAsync())
     h.Mail.Throw = true; h.Clock.Advance(TimeSpan.FromSeconds(61));
     var resendBody = (await c.Post(Base + "add-resend", new { id = begin.Id })).Body; // 例外本文に宛先・本文を入れた送信失敗
     h.Mail.Throw = false;
-    var refs = await Refs(c); var del = await BeginDelete(c, refs[0]);
+    var refs = await Refs(c); var del = await BeginDelete(h, c, refs[0]);
     h.Mail.Throw = true;
     var delRes = await CompleteDelete(c, del, u.Key(2));
     h.Mail.Throw = false;
