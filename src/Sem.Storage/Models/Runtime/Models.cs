@@ -197,6 +197,23 @@ public sealed class AccountDeletionMail
 }
 
 /// <summary>
+/// フェーズの変更通知（QNT37・38）の基準。イベントごとに最大1行。有効なフェーズは時刻から計算するため切り替えの瞬間が記録されないので、通知ワーカーが最後に見た状態（<c>Observed*</c>）を持ち、
+/// 変わったときだけ全登録ユーザーへ送る。<c>Published</c> は一度でも非表示でなくなったか（「公開」は1イベント1回）。手動の切り替えは最後から10分で1通にまとめるため、待ち始めの状態（<c>PendingBase*</c>）と
+/// 最後に変わった時刻（<c>PendingAt</c>）を持つ（元に戻ったら送らない）。<c>ObservedClass</c>／<c>PendingBaseClass</c> は Hidden／Registration／Other。個人情報・宛先は持たない。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class EventPhaseNotice
+{
+    public string EventId { get; set; } = "";
+    public string ObservedClass { get; set; } = "Hidden";
+    public string? ObservedPhaseId { get; set; }
+    public bool Published { get; set; }
+    public string? PendingBaseClass { get; set; }
+    public string? PendingBasePhaseId { get; set; }
+    public long? PendingAt { get; set; }
+    public long UpdatedAt { get; set; }
+}
+
+/// <summary>
 /// 本人による登録の取り消しの申請（演奏枠1つ、または観覧のみの申込み）。本人が理由を書いて申請し、そのイベントの担当管理者（または全体管理者）が承認したときに初めて取り消される。
 /// <c>Target</c> は枠のId、観覧は <c>spectator</c>（本人×イベント×対象で、確認待ちは1件まで〔部分一意索引〕）。<c>Reason</c> は申請理由（3〜500字）で、判断・取り下げをすると空文字へ消去する。
 /// <c>Status</c>：Pending／Approved／Rejected／Cancelled（本人の取り下げ）。時刻はUTCのUnix秒。

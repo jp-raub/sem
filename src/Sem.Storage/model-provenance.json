@@ -329,10 +329,11 @@
         "AdminNotificationDelivery",
         "SelfReleaseRequest",
         "ApprovalRecord",
-        "AccountDeletionMail"
+        "AccountDeletionMail",
+        "EventPhaseNotice"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "d22c5d73a955c5dcb7cc16cbc5fc3330d974ddfea6bbdb1bf53f631c7d59e4eb"
+      "outputSha256": "b84997c363fd6168d0f0df2bb0bd0f5f28e2aa6221bd3d239534c81d4c7878e7"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -361,7 +362,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "dec1b8a3648f74aba5865ed66aa81c257447a8903dc83587bb1fb9787ab60686"
+      "sha256": "07f98b919ac2afa6f1ba48255e452f3c78c5303fd2d7f0f1e5f158886404d1ee"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -866,7 +867,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "b246f4ba44cce905bf63a6324eb38873d8745978af77b21a2e348271d30b29e9"
+      "sha256": "10d900f46a8aa72b2aaee1511db06fcffa7d4a86c06900092ee21062d332888a"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1192,6 +1193,16 @@
       "path": "Data/Migrations/20261230235318_AddAccountMailSchema.Designer.cs",
       "source": "Data/Migrations/20261230235318_AddAccountMailSchema.Designer.cs",
       "sha256": "1a1d1b4e0d2a41db8169eb30f5721ed8b40bc13fb26131ef486164c652c5cbf3"
+    },
+    {
+      "path": "Data/Migrations/20261231031224_AddEventPhaseNotices.cs",
+      "source": "Data/Migrations/20261231031224_AddEventPhaseNotices.cs",
+      "sha256": "d972c87921a756be517d07157a793573c62ae3d35895956ddb66a12036c5ec4c"
+    },
+    {
+      "path": "Data/Migrations/20261231031224_AddEventPhaseNotices.Designer.cs",
+      "source": "Data/Migrations/20261231031224_AddEventPhaseNotices.Designer.cs",
+      "sha256": "95e56d2237af0fe9c6e596b1b986041ecb66b246ab046b3511e57712648235b0"
     }
   ],
   "migrationIds": [
@@ -1275,7 +1286,8 @@
     "20261230151312_AddNotificationConfirmation",
     "20261230153210_AddNoticeQuestions",
     "20261230180916_AddNoticeDeliveries",
-    "20261230235318_AddAccountMailSchema"
+    "20261230235318_AddAccountMailSchema",
+    "20261231031224_AddEventPhaseNotices"
   ],
   "postBaselineChanges": [
     {
@@ -1766,6 +1778,18 @@
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
         "Models/Runtime/PasskeyDeletionProof.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261231031224_AddEventPhaseNotices",
+      "reason": "フェーズの変更通知（QNT37・38。公開・募集開始・フェーズ変更・募集終了を全登録ユーザーへ）のため。通知ワーカーが最後に見たフェーズの状態を持つ新しい表 EventPhaseNotices を足す。既存の表・列・行は変えず、既存のイベントへ行も作らない（行は通知ワーカーが初回に「通知済み」として黙って作る）。個人情報・宛先・鍵は持たない。",
+      "added": [
+        "表 EventPhaseNotices（EventId が主キーかつ SessionEvents へのFK〔Restrict〕、ObservedClass〔CHECK Hidden/Registration/Other〕、ObservedPhaseId〔NULL可〕、Published、PendingBaseClass／PendingBasePhaseId／PendingAt〔NULL可。3つはそろってNULLか、そろって入る〕、UpdatedAt〔CHECK 1以上〕）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

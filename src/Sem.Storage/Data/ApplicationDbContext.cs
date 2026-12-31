@@ -88,6 +88,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventSpectatorWait> EventSpectatorWaits => Set<EventSpectatorWait>();
     public DbSet<EventSlotLock> EventSlotLocks => Set<EventSlotLock>();
     public DbSet<EventChangeNotice> EventChangeNotices => Set<EventChangeNotice>();
+    public DbSet<EventPhaseNotice> EventPhaseNotices => Set<EventPhaseNotice>();
     public DbSet<RegistrationOperation> RegistrationOperations => Set<RegistrationOperation>();
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
@@ -757,6 +758,18 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<EventChangeNotice>().HasKey(x=>x.EventId);
         b.Entity<EventChangeNotice>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventChangeNotice>().ToTable("EventChangeNotices",t=>t.HasCheckConstraint("CK_EventChangeNotice_At","\"LastChangedAt\">0"));
+        b.Entity<EventPhaseNotice>().HasKey(x=>x.EventId);
+        b.Entity<EventPhaseNotice>().Property(x=>x.ObservedClass).HasMaxLength(16);
+        b.Entity<EventPhaseNotice>().Property(x=>x.ObservedPhaseId).HasMaxLength(128);
+        b.Entity<EventPhaseNotice>().Property(x=>x.PendingBaseClass).HasMaxLength(16);
+        b.Entity<EventPhaseNotice>().Property(x=>x.PendingBasePhaseId).HasMaxLength(128);
+        b.Entity<EventPhaseNotice>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<EventPhaseNotice>().ToTable("EventPhaseNotices",t=>
+        {
+            t.HasCheckConstraint("CK_EventPhaseNotice_Class","\"ObservedClass\" IN ('Hidden','Registration','Other')");
+            t.HasCheckConstraint("CK_EventPhaseNotice_Pending","(\"PendingAt\" IS NULL AND \"PendingBaseClass\" IS NULL AND \"PendingBasePhaseId\" IS NULL) OR (\"PendingAt\">0 AND \"PendingBaseClass\" IN ('Hidden','Registration','Other'))");
+            t.HasCheckConstraint("CK_EventPhaseNotice_At","\"UpdatedAt\">0");
+        });
         b.Entity<EventSpectatorWait>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventSpectatorWait>().HasIndex(x=>new{x.EventId,x.Sequence}).IsUnique();
         b.Entity<EventSpectatorWait>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
