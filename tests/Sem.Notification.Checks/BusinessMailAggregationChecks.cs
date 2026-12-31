@@ -9,7 +9,7 @@ using static Checks;
 
 /// <summary>
 /// 申込み・解除メールの集約（QNT32〜35）の検査：送信予定（最後の操作から5分・最初から10分が上限）、枠ごとの正味（最後の状態だけ。打ち消し合えば送らない）、
-/// グループ（本人／代理）・利用者の分離、回答の更新は最後の1件だけ、登録と解除が両方残れば2通、2回呼んでも結果は同じ。合成データ・偽の送信器だけ。
+/// グループ（本人／代理）・利用者の分離、回答の更新は最後の1件だけ、登録と解除が両方残っても1通（末尾に要点を足す）、2回呼んでも結果は同じ。合成データ・偽の送信器だけ。
 /// </summary>
 static class BusinessMailAggregationChecks
 {
@@ -23,7 +23,7 @@ static class BusinessMailAggregationChecks
 
     static IDataProtector Protector(Env e) => e.Provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
 
-    static async Task<string> Op(Env e, U user, string kind, string[] slots, string? proxyBy = null)
+    internal static async Task<string> Op(Env e, U user, string kind, string[] slots, string? proxyBy = null)
     {
         e.Clock.Advance(TimeSpan.FromMilliseconds(1)); // 同時刻の操作は順序が定まらないので1ミリ秒ずつ進める
         var id = (kind == "Release" ? "rel:" : kind == "Answers" ? "ans:" : "reg:") + Guid.NewGuid().ToString("N");
@@ -91,7 +91,8 @@ static class BusinessMailAggregationChecks
         Check(mail.Calls.Count(c => c.To == To(u1)) == 1 && (await Row(e, r1)).Status == "Sent" && (await Row(e, l1)).Status == "Cancelled", "登録A・B→Aを解除：登録の1通だけ（解除は載せない）");
         Check(BusinessMailOutbox.Open(Protector(e), (await Row(e, r1)).ProtectedPayload) is { SlotIds: ["B"] }, "本文はBだけ");
         Check(mail.Calls.Count(c => c.To == To(u2)) == 0 && (await Row(e, r2)).Status == "Cancelled" && (await Row(e, l2)).Status == "Cancelled", "登録→解除は打ち消し合い、送らない");
-        Check(mail.Calls.Count(c => c.To == To(u3)) == 2 && (await Row(e, l3)).Status == "Sent" && (await Row(e, r3)).Status == "Sent", "解除と登録が両方残れば2通");
+        Check(mail.Calls.Count(c => c.To == To(u3)) == 1 && (await Row(e, r3)).Status == "Sent" && (await Row(e, l3)) is { Status: "Cancelled", Error: "Merged" }, "解除と登録が両方残っても1通（登録の本文の末尾に解除の要点を足し、解除の行はMergedで取り消す。同じグループは1通）");
+        Check(mail.Calls.Single(c => c.To == To(u3)).Body.Contains("演奏登録を解除しました"), "1通の末尾に解除の要点がある");
         Check(mail.Calls.Count(c => c.To == To(u4)) == 0 && (await Row(e, l4)).Status == "Cancelled" && (await Row(e, r4)).Status == "Cancelled", "解除→登録も打ち消し合い、送らない");
     }
 

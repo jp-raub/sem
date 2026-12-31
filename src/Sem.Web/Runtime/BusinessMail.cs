@@ -34,7 +34,8 @@ public static class BusinessMailOutbox
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? On = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Songs = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int More = 0,
-        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? SlotIds = null);
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? SlotIds = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Extra = null);
 
     /// <summary>集約（QNT32〜35）：同じイベント・同じ本人・同じグループ（本人／代理）の操作は、最後の操作から <see cref="AggregateWaitSeconds"/>（5分）たってから、最初の操作から最長 <see cref="AggregateCapSeconds"/>（10分）までに1通へまとめて送る。</summary>
     public const int AggregateWaitSeconds = 300, AggregateCapSeconds = 600;
@@ -106,7 +107,7 @@ public static class BusinessMailOutbox
     }
 
     // 曲の行は1行ずつ（改行・制御文字を持たない）。件数は負でない。
-    static bool SongsValid(Payload p) => p.More >= 0 && (p.SlotIds is null || p.SlotIds.All(x => !string.IsNullOrEmpty(x) && x.Length <= 128)) && (p.Songs is null || p.Songs.All(x => x is not null && !x.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')));
+    static bool SongsValid(Payload p) => (p.Extra is null || p.Extra.Length <= 20 && p.Extra.All(x => x is not null && x.Length <= 300 && !x.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029'))) && p.More >= 0 && (p.SlotIds is null || p.SlotIds.All(x => !string.IsNullOrEmpty(x) && x.Length <= 128)) && (p.Songs is null || p.Songs.All(x => x is not null && !x.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')));
 }
 
 /// <summary>登録・解除メールの文面。固定の日本語文言＋イベント名＋開催日時（日本時間）＋その操作で登録・解除した本人の曲とパート＋（解除は理由）だけ。氏名・他の利用者・URLは含めない。
@@ -121,8 +122,12 @@ public static class BusinessMailComposer
     {
         var (id, values) = MailTemplateValues.ForBusiness(kind, p); // 種別と代理の印の組が合わなければ ArgumentException（現行どおり）
         var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p); return (l.Subject, l.TextBody); }, common);
-        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, AppendExtra(body, p));
     }
+
+    /// <summary>集約で1通にまとめた、ほかの通知の要点（観覧の確定・取り消し・キャンセル待ち・取り消し申請の受付など）を本文の末尾へ足す。</summary>
+    internal static string AppendExtra(string body, BusinessMailOutbox.Payload p) =>
+        p.Extra is not { Length: > 0 } ? body : body.TrimEnd('\n') + "\n\nこのメールには、次の通知もまとめています：\n" + string.Join("\n", p.Extra.Select(x => "・" + x)) + "\n";
 
     /// <summary>現行の直書き文面（レンダラーが使えないときの退避先、および既定文面の同一出力を確かめる検査の基準）。</summary>
     public static OutgoingEmail ComposeLegacy(string notificationId, string kind, BusinessMailOutbox.Payload p)

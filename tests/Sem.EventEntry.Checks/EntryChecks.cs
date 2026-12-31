@@ -67,6 +67,7 @@ static class EntryChecks
     {
         await d.SongParts.Where(x => x.AssignedUserId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, (string?)null).SetProperty(x => x.PhaseId, (string?)null).SetProperty(x => x.RowVersion, 0L));
         await d.BusinessNotifications.ExecuteDeleteAsync();
+        await d.RegistrationMailItems.ExecuteDeleteAsync();
         await d.RegistrationOperations.ExecuteDeleteAsync();
         await d.Audits.ExecuteDeleteAsync();
         await d.EventSpectators.ExecuteDeleteAsync();
