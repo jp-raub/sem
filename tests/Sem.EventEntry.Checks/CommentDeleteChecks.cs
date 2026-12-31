@@ -23,10 +23,10 @@ static class CommentDeleteChecks
 
     static string Keys(Resp r) => string.Join(",", r.Json().EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
 
-    internal static async Task<string> SeedComment(Harness h, string e, Seed user, string body = Note, string? id = null)
+    internal static async Task<string> SeedComment(Harness h, string e, Seed user, string body = Note, string? id = null, string? createdAt = null)
     {
         id ??= Guid.NewGuid().ToString();
-        await h.Db(async d => { d.EventComments.Add(new EventComment { Id = id, EventId = e, UserId = user.Id, Body = body, CreatedAt = "2026-10-25T00:00:00.000Z" }); await d.SaveChangesAsync(); });
+        await h.Db(async d => { d.EventComments.Add(new EventComment { Id = id, EventId = e, UserId = user.Id, Body = body, CreatedAt = createdAt ?? h.Clock.Now.AddMinutes(-1).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'") }); await d.SaveChangesAsync(); });
         return id;
     }
 
