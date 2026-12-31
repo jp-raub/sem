@@ -3070,6 +3070,13 @@ window.SemEventView=(()=>{
   const s=c.subject;c.options.notice('パートを代理登録','');
   pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='register';pxModFill(pxModal);}
+ // 観覧として代理申込み（QNT44=B）。参加登録のない対象者を、理由つきで観覧に申し込む（満員ならキャンセル待ち）。本人へ受付／確定の通知が届く。
+ const pxCanSpectate=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.selfState==='none';
+ function pxSpecOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanSpectate(c))return;
+  const s=c.subject;c.options.notice('観覧として代理申込み','');
+  pxModal={ctx:c,kind:'spectate',verb:'申込み',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='spectate';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
   const s=c.subject,x=s.slots.find(y=>y.slotId===slotId);if(!x)return;c.options.notice('登録を削除','');
@@ -3085,7 +3092,7 @@ window.SemEventView=(()=>{
   const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
   document.querySelector('#modal-error').textContent=m.error;
   cancel.onclick=()=>{if(!m.busy)d.close();};
-  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':m.kind==='answers'?'回答を更新':'登録を削除';
+  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':m.kind==='spectate'?'観覧として代理申込み':m.kind==='answers'?'回答を更新':'登録を削除';
   let focus=null;
   if(m.result){
    nodes.push(el('h3',{id:'proxy-result-title',role:'status'},m.result.title));
@@ -3096,6 +3103,7 @@ window.SemEventView=(()=>{
   else{
    nodes.push(el('h3',{},m.name+' さん'));
    if(m.kind==='answers')nodes.push(...pxAnsConfirmNodes(m));
+   else if(m.kind==='spectate')nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、観覧として申し込みます（満員のときはキャンセル待ちになります）。あなたの名前を添えて、本人へ受付の通知が届きます（省略できません）。入力した理由は監査に記録されます。'));
    else if(m.kind==='register'){
     nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。入力した理由はそのメールに含まれます（監査にも記録されます）。'));
     if(!m.free.length)nodes.push(el('p',{id:'proxy-pick-empty',class:'error'},PX_ERR.none));
@@ -3109,7 +3117,7 @@ window.SemEventView=(()=>{
    }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
-   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
+   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
   }
   body.replaceChildren(...nodes);pxModLimit(m);
   submit.disabled=m.busy||(m.kind==='register'&&!m.result&&!m.stale&&!m.free.length)||(m.kind==='answers'&&!m.result&&!m.stale&&!pxAnsDiff(m.qs,m.ans.drafts).length);cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));
@@ -3129,21 +3137,22 @@ window.SemEventView=(()=>{
   const want=new Set(slotIds),seen=new Set();let n=0;
   for(const x of b.results){if(!ckKeys(x,'slotId,status')||!want.has(x.slotId)||seen.has(x.slotId)||!Object.hasOwn(PX_RES,x.status))return false;seen.add(x.slotId);if(x.status==='registered')n++;}
   return n===b.registered;}
+ function pxSpecOk(b,op,subjectId){return ckKeys(b,'operationId,subjectId,waitlisted')&&b.operationId===op&&b.subjectId===subjectId&&typeof b.waitlisted==='boolean';}
  function pxRelOk(b,op,slotId){
   if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.removed!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
   const x=b.results[0];if(!ckKeys(x,'kind,slotId,status')||x.kind!=='slot'||x.slotId!==slotId||!['released','already'].includes(x.status))return false;
   return b.released===(x.status==='released'?1:0);}
  async function pxModRun(m,reason){
   const c=m.ctx;if(px!==c||pxModal!==m)return;
-  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
+  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans||m.kind==='spectate'?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
   // 内容（対象者・フェーズ・理由・枠／設問ごとの値と expectedAt）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
-  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const spec=m.kind==='spectate',sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
   const op=m.op,verb=m.verb;m.error='';m.busy=true;m.sentCount=sent.length;pxModFill(m);
-  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
-  const r=await pxPost(c,ans?'/proxy/answers':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
+  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='spectate'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
+  const r=await pxPost(c,ans?'/proxy/answers':m.kind==='spectate'?'/proxy/spectators':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
   if(px!==c||pxModal!==m)return;
   m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
-  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
+  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='spectate'?pxSpecOk(b,op,m.subjectId):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
   if(st===401){pxUnauth(c);return;}
   const stop=(text,o)=>{m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.error=text+verb+'は実行していません。'+(ans&&o?.refresh?'入力中の回答の下書きは破棄されます。':'');if(o?.stale)m.stale=true;if(o?.refresh)m.refresh=true;if(o?.deselect)m.deselect=true;pxModFill(m);};
   if(st===404){m.dead=true;stop('イベントがないか、代理登録の権限がありません。',{stale:true});return;}
@@ -3157,7 +3166,11 @@ window.SemEventView=(()=>{
   if(st===409&&code==='assignmentChanged'){stop('登録の状況が変わっています。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
   if(st===409&&code==='pickLimit'){const k=['maxPicks','currentSongs','requestedSongs'].every(x=>pxIntOk(b[x]));stop('このフェーズで選べる曲数を超えます。'+(k?'（上限'+b.maxPicks+'曲・登録済み'+b.currentSongs+'曲・今回'+b.requestedSongs+'曲）':''));return;}
   if(st===409&&code==='compatibility'){stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。');return;}
-  if(st===409&&code==='capacity'){stop('参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&code==='capacity'){stop(spec?'参加人数の上限に達しているため申し込めません。':'参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&spec&&code==='performer'){stop('すでに演奏者として登録されています。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='already'){stop('すでに観覧として申し込まれています。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='waiting'){stop('すでにキャンセル待ちです。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='waitlistClosed'){stop('参加人数の上限に達しており、キャンセル待ちも受け付けていません。');return;}
   if(st===409&&code==='answerChanged'&&ans){pxAnsConflict(m,b);return;}
   if(st===409&&code==='notParticipant'&&ans){stop(PX_ANS.notParticipant,{stale:true,refresh:true});return;}
   if(st===409&&code==='operationId'){stop('この操作番号は別の内容で使用済みです。もう一度お試しください。');return;}
@@ -3169,6 +3182,7 @@ window.SemEventView=(()=>{
   if(m.kind==='release'){
    if(b.released===1){toast('登録を削除しました。本人へ通知されます');pxModClose();return;}
    m.result={title:'すでに解除されています（変更はありません）',rows:[],note:'本人への通知は送られていません。'};pxModFill(m);return;}
+  if(m.kind==='spectate'){toast(b.waitlisted?'キャンセル待ちとして申し込みました。本人へ通知されます':'観覧として申し込みました。本人へ通知されます');pxModClose();return;}
   const label=new Map(m.free.map(x=>[x.slotId,x.title+' / '+x.partName]));
   if(b.registered===slotIds.length){toast('代理で登録しました。本人へ通知されます'+(b.spectatorConverted?'（観覧のみから演奏へ切り替わりました）':''));pxModClose();return;}
   m.result={title:b.registered>0?b.registered+'件を登録しました。一部は登録できませんでした':'登録できませんでした（変更はありません）',rows:b.results.map(x=>({status:x.status,label:label.get(x.slotId)||'（枠）',text:PX_RES[x.status]})),note:(b.registered>0?'登録できた分は本人へ通知されます。':'本人への通知は送られていません。')+(b.spectatorConverted?'観覧のみの申込みは演奏へ切り替わりました。':'')};
@@ -3331,6 +3345,7 @@ window.SemEventView=(()=>{
     sub.append(el('p',{id:'pm-subject-name'},s.displayName+' さん：'+PX_PART[s.selfState]+'・現在のフェーズで登録している曲数 '+s.ownPhaseSongs+'曲（上限 '+s.maxPicks+'曲）'),el('p',{class:'tiny muted',id:'pm-slots'},s.slots.length?'登録中のパート：'+s.slots.length+'件（表の「名前 ✕」を押すと、理由つきで削除します）':'登録しているパートはありません。'));
     const reg=el('button',{type:'button',id:'pm-register',class:'primary'},'選んだ枠を代理で登録');if(!can||n===0)reg.disabled=true;reg.onclick=()=>pxRegOpen([...pm.picked]);
     sub.append(el('p',{id:'pm-picked',role:'status'},'選んだ空き枠：'+n),reg);
+    if(s.selfState==='none'){const sp=el('button',{type:'button',id:'pm-spectate'},'観覧として代理で申込む');if(!pxCanSpectate(c)||c.ans)sp.disabled=true;sp.onclick=()=>pxSpecOpen();sub.append(sp);}
     if(c.ans&&!c.editing)sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'回答の下書き中は、パートの登録・削除はできません。'));
     else if(!pxCanRegister(c))sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'現在は代理登録を受け付けていません（受付中のフェーズではないか、選べる曲数が0です）。登録の削除はできます。'));
     const qs=s.questions;sub.append(el('h4',{id:'pm-answers-title'},'設問への回答（'+qs.length+'）'));

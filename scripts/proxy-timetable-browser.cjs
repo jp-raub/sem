@@ -274,6 +274,20 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  check(await page.locator(MODE).getAttribute('aria-pressed') === 'true' && /代理テスト<b>鈴木<\/b>/.test(await text('#pm-subject-name')) && await page.locator('#pm-query').inputValue() === '代理テスト' && rec.subject.length === subjN2, '自動再取得で描き直しても、モード・対象者・検索語を保ち、対象者の現状は読み直さない');
  lap('自動再取得');
 
+ // ---- 8b 観覧として代理申込み（QNT44=B。参加登録のない対象者・理由必須・本人へ通知） ----
+ const spec0 = { aud: auditN('SpectatorRegisteredByProxy'), n: countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') };
+ check(await page.locator('#pm-spectate').isEnabled(), '参加登録のない対象者には「観覧として代理で申込む」が使える');
+ await page.locator('#pm-spectate').click(); await page.waitForSelector('#dialog[open][data-proxy-edit="spectate"]');
+ check(/観覧として申し込みます/.test(await text('#proxy-notify-note')) && await page.locator('#proxy-pick-list').count() === 0, '観覧の申込みの確認ダイアログ：本人へ通知される旨を示す');
+ await page.locator('#modal-submit').click();
+ check(/理由を入力してください/.test(await text('#modal-error')) && auditN('SpectatorRegisteredByProxy') === spec0.aud, '理由が空なら送らない');
+ await sendDialog(REASON); await dialogClosed(); const toastSp = await toastText();
+ check(/観覧として申し込みました/.test(toastSp), '観覧の申込みの成功は応答を確認してから表示する');
+ check(auditN('SpectatorRegisteredByProxy') === spec0.aud + 1 && countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') === spec0.n + 1, '実サーバーで観覧者が1人増え、監査が1件増える');
+ await page.waitForFunction(() => /観覧のみ/.test(document.querySelector('#pm-subject-name')?.textContent || ''), null, { timeout: 15000 });
+ check(await page.locator('#pm-spectate').count() === 0, '申込み後は対象者の現状が観覧のみに更新され、申込みの操作は出ない');
+ lap('代理の観覧申込み');
+
  // ---- 9 幅・明暗 ----
  for (const w of [390, 1440]) for (const mode of ['light', 'dark']) {
   await page.setViewportSize({ width: w, height: 900 }); await page.emulateMedia({ colorScheme: mode }); await page.waitForTimeout(100);

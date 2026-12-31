@@ -140,3 +140,10 @@ QTT1（期限は5分・モーダルでタイマー）、QTT2（押した時点�
 - サーバー側のAPIと自動バックアップ自体は変えていない（サービス全体のバックアップ設定・復旧は別の画面）。
 - 手動バックアップ（`#backup-manual`）は、12/28の決定「指示があるまで今のまま残す」のため、非表示のまま残した。イベントのスナップショットの一覧とロールバックも残している。
 - 検査：`backup-screen-browser.cjs` から、時刻の保存・保管一覧・自動の最終結果の節（削除した機能の検査）を除き、残る節を「存在しない・読まない」の確認へ直した。`event-rollback-browser.cjs` と `authentication-source-checks.py` も同様に調整した。
+
+## 代理の観覧申込み（QNT44=B）
+
+- API：`POST /api/ui/events/{id}/proxy/spectators`（operationId・subjectId・phaseId・理由1〜500文字）。代理登録と同じ権限・レート制限・監査。満員でキャンセル待ちが有効ならキャンセル待ちに入り、無効なら409 `capacity`／`waitlistClosed`。
+- 本人へ通知（受付＝キャンセル待ち、確定＝観覧確定）を受信箱・Push・メールへ出す。解除は既存の管理者による解除（`/releases`）を使う。
+- 画面：代理で操作のバーで、参加登録のない対象者を選ぶと「観覧として代理で申込む」が出る。理由必須の確認ダイアログから送る。
+- migrationなし（操作の種別は既存の `Spectate` を使う）。検査：`ProxySpectateChecks`、`SEM_FOCUSED_PROXY_TIMETABLE`。
