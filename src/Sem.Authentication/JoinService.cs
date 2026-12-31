@@ -304,7 +304,29 @@ public sealed class JoinService(
     public const string CompletedAction = "JoinCompleted", CompletedEntityPrefix = "invitation:",
         CompletedDetail = "招待からの登録を完了（メール確認・パスキー登録・有効化・招待の人数を1人分消費）";
 
-    public Task<bool> CompleteAsync(JoinEnrollmentClaims c, UserPasskeyInfo passkey, CancellationToken ct) =>
+    public async Task<bool> CompleteAsync(JoinEnrollmentClaims c, UserPasskeyInfo passkey, CancellationToken ct)
+    {
+        if (!await CompleteCoreAsync(c, passkey, ct)) return false;
+        await SendCompletedNoticeAsync(c.UserId, ct); // コミット後。送れなくても完了は取り消さない（アカウント新規登録の完了。メールのみ・強制）
+        return true;
+    }
+
+    /// <summary>登録の完了を本人へ知らせる（リンクなし）。送信の成否は完了に影響させず、宛先・本文は記録しない。</summary>
+    async Task SendCompletedNoticeAsync(string userId, CancellationToken ct)
+    {
+        if (mail is null) return;
+        try
+        {
+            var email = await db.Users.AsNoTracking().Where(u => u.Id == userId && u.Enabled && u.EmailConfirmed).Select(u => u.Email).SingleOrDefaultAsync(ct);
+            if (string.IsNullOrEmpty(email)) return;
+            var (subject, body) = await AuthMailComposer.ComposeAsync(templates, AuthMailKinds.JoinCompleted, AuthMailComposer.NoValues,
+                "SEM アカウントの登録が完了しました", "SEM のアカウントの登録が完了しました。以降は、登録したパスキーでログインできます。\n\n心当たりがない場合は、管理者へ連絡してください。\n", ct);
+            await mail.SendAsync(new OutgoingEmail(SemMessageId.For("join-completed", userId), email, subject, body), ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { /* 完了は確定済み。種別も出さず握りつぶす（宛先・本文を記録しない） */ }
+    }
+
+    Task<bool> CompleteCoreAsync(JoinEnrollmentClaims c, UserPasskeyInfo passkey, CancellationToken ct) =>
         WriteAsync(async () =>
         {
             try

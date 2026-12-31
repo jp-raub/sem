@@ -95,6 +95,8 @@ await using (var h = await Harness.StartAsync())
     Check(o.Code == 200 && c.HasCookie("__Host-SEM-EnrollmentAttempt"), "optionsとchallenge Cookie");
     var done = await c.Post("/api/join/complete", new { credential = cred });
     Check(done.Code == 200, $"complete成功 {done.Code} {done.Body}");
+    var completedMail = h.Mail.All.Skip(sent.Length).ToArray();
+    Check(completedMail.Length == 1 && completedMail[0].To == email && completedMail[0].Subject.Contains("登録が完了") && !completedMail[0].Body.Contains("http"), "完了で本人へ登録完了のメール1通（リンクなし）");
     var activated = await h.Db(d => d.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id));
     Check(activated.Enabled && activated.EmailConfirmed && activated.SecurityStamp != user.SecurityStamp, "有効化・stamp更新");
     Check((await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == inviteId))).Uses == 1, "完了でUses+1");

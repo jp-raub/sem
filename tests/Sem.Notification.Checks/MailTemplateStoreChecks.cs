@@ -261,6 +261,7 @@ static class MailTemplateStoreChecks
         (MailTemplateCatalog.PasskeyDeleted, "SEM パスキーが削除されました", "SEM のアカウントからパスキーが削除されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n", []),
         (MailTemplateCatalog.EmailChangeUnavailable, "SEM メールアドレス変更について", "SEM のアカウントのメールアドレスをこのアドレスへ変更する操作が行われましたが、このアドレスへは変更できません。\n\n心当たりがない場合は、このメールを破棄してください。\n", []),
         (MailTemplateCatalog.EmailChanged, "SEM メールアドレスが変更されました", "SEM のアカウントのメールアドレスが変更されました。以後、ログインには新しいメールアドレスを使用してください。\n\n心当たりがない場合は、管理者へ連絡してください。\n", []),
+        (MailTemplateCatalog.JoinCompleted, "SEM アカウントの登録が完了しました", "SEM のアカウントの登録が完了しました。以降は、登録したパスキーでログインできます。\n\n心当たりがない場合は、管理者へ連絡してください。\n", []),
         (MailTemplateCatalog.RecoveryCompleted, "SEM パスキーの復旧が完了しました", "SEM のアカウントのパスキーの復旧が完了し、新しいパスキーが登録されました。以降は新しいパスキーでログインできます。\n\n心当たりがない場合は、すぐに管理者へ連絡してください。\n", []),
         (MailTemplateCatalog.JoinVerify, "SEM メールアドレスの確認",
             "SEM への登録を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認とパスキーの登録を進めてください。\nhttps://sem.example.invalid/#/account/enrollment?token=abc\n\nこのリンクは発行から1時間で無効になります。心当たりがない場合は、このメールを破棄してください。\n",
