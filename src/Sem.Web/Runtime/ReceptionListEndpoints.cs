@@ -61,6 +61,8 @@ public static class ReceptionListEndpoints
     static async Task Log(HttpContext c, string id)
     {
         c.Response.Headers.CacheControl = "no-store";
+        var session = await ProfileEditEndpoints.Session(c); // 未ログインは、クエリの検査より先に401
+        if (session is null) return;
         var q = c.Request.Query;
         if (q.Keys.Any(k => k is not ("kind" or "cursor")) || q["kind"].Count != 1 || q["cursor"].Count > 1)
         { await Error(c, StatusCodes.Status400BadRequest, "指定できないクエリです。"); return; }
@@ -69,8 +71,6 @@ public static class ReceptionListEndpoints
         if (kind is not (ReceptionListReader.KindReads or ReceptionListReader.KindHistory) || !ReceptionListReader.CursorValid(cursor))
         { await Error(c, StatusCodes.Status400BadRequest, "指定できないクエリです。"); return; }
         if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
-        var session = await ProfileEditEndpoints.Session(c);
-        if (session is null) return;
         var o = c.RequestServices.GetRequiredService<IOptions<ReceptionListOptions>>().Value;
         if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("reception-log:" + session.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.UserPermitLimit, o.Window))
         { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
