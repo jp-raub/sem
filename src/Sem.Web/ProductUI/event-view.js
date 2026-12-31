@@ -2121,7 +2121,7 @@ window.SemEventView=(()=>{
  async function rqLoad(){
   const ctx=rq;if(!ctx||ctx.loading)return;ctx.loading=true;const r=await rqRead(ctx.eventId);if(rq!==ctx)return;ctx.loading=false;ctx.at=Date.now();
   if(r.status===401){const o=ctx.options;rqReset();o.unauthorized?.();return;}
-  if(r.status===200){ctx.state=r.state;ctx.hidden=false;ctx.error=false;}else if(r.status===404){ctx.state=null;ctx.hidden=true;ctx.error=false;}else ctx.error=true;
+  if(r.status===200){ctx.state=r.state;ctx.img=r.secret?rqImage(r.secret.qrSvg):null;ctx.hidden=false;ctx.error=false;}else if(r.status===404){ctx.state=null;ctx.img=null;ctx.hidden=true;ctx.error=false;}else ctx.error=true;
   rqPaint();}
  // mockと同じ <hr><button id="my-checkin-qr"> と受付状態の <p class="tiny"> を .side の末尾へ置く。取得できていない間・404は何も出さず、取得失敗だけは案内を出す（受付済みとも未受付とも言わない）。
  function rqPaint(){
@@ -2129,7 +2129,10 @@ window.SemEventView=(()=>{
   const s=rq.state;if(rq.hidden||!s&&!rq.error){ckIdle();return;}
   const nodes=[];
   if(!s)nodes.push(rqEl('p',{class:'tiny',role:'status','data-checkin-block':''},'受付QRの状態を取得できませんでした。自動で再取得します。'));
-  else{const b=rqEl('button',{id:'my-checkin-qr','data-checkin-block':''},'自分のチェックインQR');if(rq.editing)b.disabled=true;b.onclick=rqOpen;nodes.push(b,rqEl('p',{class:'tiny','data-checkin-block':''},'受付状態：'+(s.reception==='received'?'チェックイン済み':'未受付')));}
+  else{const b=rqEl('button',{id:'my-checkin-qr','data-checkin-block':''},'自分のチェックインQR');if(rq.editing)b.disabled=true;b.onclick=rqOpen;
+   // タブを開くと自分の受付QRが見える（受付で素早く見せるため）。発行前・期限切れ・表示できないときは出さず、ボタンから発行・再発行する。
+   if(rq.img&&s.displayable&&!s.expired){const im=rqEl('img',{'data-checkin-block':'',id:'my-checkin-qr-image',alt:'自分の受付用QR（受付担当者に見せてください）',width:'240',height:'240'});im.setAttribute('style','display:block;width:240px;max-width:100%;height:auto;background:#fff');im.src=rq.img;nodes.push(im,rqEl('p',{class:'tiny','data-checkin-block':''},'受付担当者にこのQRを見せてください。画面を他の人に見せないようにしてください。'));}
+   nodes.push(b,rqEl('p',{class:'tiny','data-checkin-block':''},'受付状態：'+(s.reception==='received'?'チェックイン済み':'未受付')));}
   side.append(...nodes);ckIdle();if(focused)side.querySelector('#my-checkin-qr')?.focus();}
  // 自分のQRも受付の一覧も無いあいだだけ、チェックインのタブに案内を出す。
  function ckIdle(){const a=document.querySelector('#checkin-idle');if(a)a.hidden=!!document.querySelector('#checkin-self [data-checkin-block]')||!!document.querySelector('#checkin-content table, #checkin-content [data-rx]');}
@@ -2142,7 +2145,7 @@ window.SemEventView=(()=>{
   if(r.status===401){m.ctx.options.unauthorized?.();return;}
   if(r.status===200)rqApply(m,r);else if(r.status===404){m.dead=true;m.error='参加者ではなくなったか、イベントを表示できません。閉じると画面を更新します。';}else m.loadError=true;
   rqFill(m);}
- function rqApply(m,r){m.state=r.state;m.expected=r.state.version;m.secret=r.secret?{url:r.secret.url,img:rqImage(r.secret.qrSvg)}:null;m.ctx.state=r.state;m.ctx.at=Date.now();m.ctx.hidden=false;m.ctx.error=false;rqPaint();}
+ function rqApply(m,r){m.state=r.state;m.expected=r.state.version;m.secret=r.secret?{url:r.secret.url,img:rqImage(r.secret.qrSvg)}:null;m.ctx.state=r.state;m.ctx.img=m.secret?.img||null;m.ctx.at=Date.now();m.ctx.hidden=false;m.ctx.error=false;rqPaint();}
  function rqMode(m,mode){m.mode=mode;const d=document.querySelector('#dialog');if(d)d.dataset.checkinQr=mode;}
  function rqFill(m){
   const d=document.querySelector('#dialog');if(rqModal!==m||!d?.open)return;
@@ -2187,7 +2190,7 @@ window.SemEventView=(()=>{
   if(rqModal!==m||rq!==ctx)return;
   const b=r.body;m.busy=false;
   if(r.status===200&&rqPostParse(b,expected)){
-   const img=rqImage(b.qrSvg);m.secret={url:b.url,img};m.state={...m.state,issued:true,version:b.version,expiresAt:b.expiresAt,expired:false,displayable:true};m.expected=b.version;ctx.state=m.state;ctx.at=Date.now();
+   const img=rqImage(b.qrSvg);m.secret={url:b.url,img};m.state={...m.state,issued:true,version:b.version,expiresAt:b.expiresAt,expired:false,displayable:true};m.expected=b.version;ctx.state=m.state;ctx.img=img;ctx.at=Date.now();
    m.note=(first?'QRを発行しました。':'QRを再発行しました。旧QR・旧リンクは使えなくなりました。')+(img?'':'（QR画像を表示できなかったため、受付リンクだけ表示しています。）');rqMode(m,'view');rqPaint();rqFill(m);document.querySelector('#reissue-checkin')?.focus();return;}
   if(r.status===401){ctx.options.unauthorized?.();return;}
   if(r.status===409&&b&&b.code==='expired'){m.state={...m.state,expired:true};ctx.state=m.state;m.error='受付用QRの期限を過ぎているため、再発行していません。';rqMode(m,'view');rqPaint();rqFill(m);return;}
