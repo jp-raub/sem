@@ -68,7 +68,7 @@
 
 取り消しても**失効済みの旧キーは戻らず、アカウントは停止のまま**（`Enabled=0`）。取消は `Cancelled` ＋トークン消去だけで、アカウントを再有効化しない。再有効化は**本人の復旧完了（PR②）だけ**。取消後も管理者は再開始できる。
 
-> 取消の**監査行は書かない**。`PasskeyRecoveryAudits.Action` のCHECKが6種類（`RecoveryStarted`／`RecoveryMailResent`／`RecoveryEmailConfirmed`／`RecoveryCompleted`／`RecoveryHostPrepared`／`RecoveryHostReset`）で取消を含まず、このPRではmigrationを作らないため。取消の事実は復旧行の状態（`Cancelled`・`RowVersion`）が残す。取消の監査が必要なら、後続で新migrationにより `RecoveryCancelled` を足す。
+> 取消は、復旧用の監査表（`PasskeyRecoveryAudits`。`Action` のCHECKに取消が無い）ではなく、**操作の履歴（`Audits`）へ `PasskeyRecoveryCancelled` として1行**、取消の更新と同じトランザクションで書く（2026-12-31 QRQ20＝A。migrationなし）。行には復旧の操作ID（`EntityId=recovery:<操作ID>`）と対象の利用者IDだけを持ち、パスキー・トークン・メール・復旧の理由は入れない。画面（サービス管理の履歴）では「ユーザー管理／アカウント」の「パスキー復旧の取り消し」として出る。取消の事実は復旧行の状態（`Cancelled`・`RowVersion`）も残す。
 
 ## 暫定値（正本で未確定。`PasskeyRecoveryOptions` に集約）
 
@@ -100,7 +100,7 @@
 - **緊急復旧の対象**：特権アカウント（`Bootstrap=1`）と、残り1人の全体管理者。本PRの管理者起点の復旧はこれらを対象外にする。
 - **`#/admin/users`**：閲覧専用の表と復旧モーダルだけ（PR④）。
 - **メール**：直接送信（送信workerなし）。`PasskeyRecoveryMails` は使わない。
-- **取消の監査**：行を書かない（上記）。
+- **取消の監査**：操作の履歴（`Audits`）へ `PasskeyRecoveryCancelled` を1行書く（上記。QRQ20＝A）。
 - **進行中の復旧への開始**：入れ替えず拒否。再開始は取消・期限切れ・無効化後の同じ行だけ。
 
 ---
@@ -286,7 +286,7 @@ Chromiumの仮想認証器（ctap2/internal、UV可）で、標準Identityの実
 
 - **最終ログイン**：認証成功を記録する列がDBに無いため、読み取り投影は常に「不明」（`lastLoginAt=null`）を返す。記録列と記録処理は別途（新しいmigrationが必要）。
 - 一覧の `canRecover` と状態は表示のための写しで、APIの判断を置き換えない。
-- 取消の監査行は書かない仮判断（上記）は変えていない。画面は取消後の状態（`Cancelled`）を一覧と状態表示で示す。
+- 取消の監査は、2026-12-31 に操作の履歴（`Audits`）へ書くよう改めた（上記）。画面は取消後の状態（`Cancelled`）を一覧と状態表示で示す。
 
 ## 検証
 

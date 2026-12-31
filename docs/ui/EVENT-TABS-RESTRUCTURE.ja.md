@@ -146,3 +146,10 @@ QTT1（期限は5分・モーダルでタイマー）、QTT2（押した時点�
 - 登録の取り消しの申請（`SelfReleaseRequests`）は、全体管理者・担当管理者のどちらでも申請できるが、**申請者本人は承認も却下もできない**。サーバー（`DecideSelfReleaseAsync`）は `409 selfDecision` で断り、申請・登録・受信箱は変えない。
 - 画面：承認待ちボックス（`AdminApprovalItem.Own`）とイベントページの「取り消しの申請」欄（`mine`）では、自分の申請に承認・却下のボタンを出さず、ほかの管理者へ依頼するよう案内する。
 - ほかに承認できる管理者がいない場合の扱い（全体管理者が1人だけ、など）は未決定で、質問として確認中。
+
+## 代理の観覧申込み（QNT44=B）
+
+- API：`POST /api/ui/events/{id}/proxy/spectators`（operationId・subjectId・phaseId・理由1〜500文字）。代理登録と同じ権限・レート制限・監査。満員でキャンセル待ちが有効ならキャンセル待ちに入り、無効なら409 `capacity`／`waitlistClosed`。
+- 本人へ通知（受付＝キャンセル待ち、確定＝観覧確定）を受信箱・Push・メールへ出す。解除は既存の管理者による解除（`/releases` の spectators）を使い、画面の「観覧の申込みを解除」から理由つきで送る（本人へ解除の通知）。
+- 画面：代理で操作のバーで、参加登録のない対象者を選ぶと「観覧として代理で申込む」が出る。理由必須の確認ダイアログから送る。
+- migrationなし（操作の種別は既存の `Spectate` を使う）。検査：`ProxySpectateChecks`、`SEM_FOCUSED_PROXY_TIMETABLE`。

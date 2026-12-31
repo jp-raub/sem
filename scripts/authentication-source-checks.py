@@ -142,7 +142,7 @@ assert 'AccountPasskeyEndpoints.SessionAsync' in recovery_endpoints and 'JsonPos
 assert 'Request.Host' not in recovery_service and 'Request.Host' not in recovery_endpoints and 'settings.PublicOrigin' in recovery_service  # リンクは設定済みOriginだけ
 assert 'BeginTransaction(deferred: false)' in recovery_service and 'passkey-recovery-email:' in recovery_service and 'passkey-recovery-original:' in recovery_service  # 開始は1つのIMMEDIATEトランザクション・トークンは用途付きハッシュ
 assert 'u.IsAdmin' in recovery_service and '!u.Bootstrap' in recovery_service and 'x.Bootstrap' in recovery_service and 'targetId == adminId' in recovery_service  # 呼び出し者は全体管理者・対象は特権アカウント（Bootstrap）と自分自身を除く
-assert 'PasskeyRecoveryMails' not in recovery_service and 'db.Audits' not in recovery_service and 'Audits.Add' not in recovery_service.replace('PasskeyRecoveryAudits.Add','')  # 送信workerは使わず直接送信・汎用Auditsには書かない
+assert 'PasskeyRecoveryMails' not in recovery_service and recovery_service.replace('PasskeyRecoveryAudits.Add','').count('Audits.Add')==1 and 'Action = CancelledAuditAction' in recovery_service and 'PasskeyRecoveryCancelled' in recovery_service  # 送信workerは使わず直接送信・汎用Auditsへ書くのは取消の1行だけ（QRQ20。復旧用の監査表のCHECKは変えない）
 assert 'PasskeyRecoveryAudits.Add' in recovery_service and 'RecoveryStarted' in recovery_service and 'RecoveryMailResent' in recovery_service  # 監査は復旧専用テーブルへ同じトランザクションで
 assert 'IPasskeyReauthentication' in recovery_service and 'PasskeySignInAsync' not in recovery_service and 'UserVerified' in recovery_service  # 暗号検証は標準Identityの境界・UV必須
 assert 'UserPasskeys' in recovery_service and 'PasskeyAdditions' in recovery_service and 'PasskeyDeletionProofs' in recovery_service and 'EmailChangeOperations' in recovery_service and 'PushDevices' in recovery_service  # 開始時の失効
@@ -733,7 +733,7 @@ assert not _re3.search(r'\.Email\b|\.UserName\b|\bEmail\s*=|DisplayName', en_cod
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts): continue
     text=source_file.read_text()
-    if source_file.name not in ('EventEntryService.cs','EventReleaseService.cs','EventWaitlistService.cs'):
+    if source_file.name not in ('EventEntryService.cs','EventEntryService.ProxySpectate.cs','EventReleaseService.cs','EventWaitlistService.cs'):
         assert not _re3.search(r'AssignedUserId\s*=(?!=)|SetProperty\([^)]*AssignedUserId',text), source_file  # SongParts.AssignedUserIdを書く経路は演奏登録（EventEntryService）だけ
         assert '"reg:"' not in text and 'RegistrationOperations.Add' not in text and not _re3.search(r'EventSpectators\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file
         assert not _re3.search(r'SongParts\s*\.[^;]*ExecuteUpdate',text), source_file  # 枠の更新は演奏登録だけ

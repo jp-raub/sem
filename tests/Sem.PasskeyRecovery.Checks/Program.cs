@@ -557,7 +557,10 @@ await using (var h = await Harness.StartAsync())
     var u = await User(h, t.Id);
     Check(!u.Enabled && u.EmailConfirmed && u.SecurityStamp == stamp && await KeyCount(h, t.Id) == 0, "取り消してもアカウントは停止のまま・旧キーは戻らない（再有効化しない）");
     Check((await c.Post(Base + "cancel", new { operationId = op.Id })).Code == 404, "再取消は404");
-    Check(await h.Db(d => d.PasskeyRecoveryAudits.CountAsync()) == 1 && await h.Db(d => d.Audits.CountAsync()) == 0, "取消の監査行は書かない（Action CHECKに取消が無くmigrationを作らないため）");
+    Check(await h.Db(d => d.PasskeyRecoveryAudits.CountAsync()) == 1, "復旧用の監査表には取消の行を足さない（Action CHECKは変えない）");
+    var cancelRows = await h.Db(d => d.Audits.Where(a => a.Action == PasskeyRecoveryService.CancelledAuditAction).ToListAsync());
+    Check(cancelRows.Count == 1 && cancelRows[0].ActorId == admin.Id && cancelRows[0].EntityId == "recovery:" + op.Id && cancelRows[0].Detail!.Contains(t.Id)
+          && (t.Email is null || !cancelRows[0].Detail!.Contains(t.Email)) && !cancelRows[0].Detail!.Contains(Reason()), "取消は操作の履歴（Audits）へ1行（操作者・操作ID・対象の利用者ID。メール・理由は入れない）");
 }
 
 // ======================================================================================

@@ -81,6 +81,7 @@ public static class EventAuditReader
         [EventEntryService.CommentDeletedAction] = "コメント削除",
         [EventEntryService.CommentOwnDeletedAction] = "コメント削除（本人）",
         [EventEntryService.SpectatorAction] = "観覧申込み",
+        [EventEntryService.ProxySpectatorAction] = "代理による観覧申込み",
         [EventWaitlistService.WaitRegisteredAction] = "観覧のキャンセル待ち申込み", [EventWaitlistService.WaitCancelledAction] = "観覧のキャンセル待ちの取り下げ", [EventWaitlistService.PromotedAction] = "観覧のキャンセル待ちから繰り上げ", [EventWaitlistSettingService.AuditAction] = "キャンセル待ちの設定変更",
         [EventSnapshotService.TakenAction] = "スナップショットの取得",
         // サイト設定（全体の監査履歴で表示する。サイト設定サービスの定数と同じ文字列。サービスは直接参照しない）
@@ -119,6 +120,7 @@ public static class EventAuditReader
         [EventEntryService.ProxyConvertedAction] = CategoryEntry, [EventEntryService.ProxyAnswersAction] = CategoryEntry, [EventEntryService.AnswersAction] = CategoryEntry,
         [EventEntryService.CommentAction] = CategoryEntry, [EventEntryService.CommentDeletedAction] = CategoryEntry, [EventEntryService.CommentOwnDeletedAction] = CategoryEntry,
         [EventEntryService.SpectatorAction] = CategoryEntry,
+        [EventEntryService.ProxySpectatorAction] = CategoryEntry,
         [EventWaitlistService.WaitRegisteredAction] = CategoryEntry, [EventWaitlistService.WaitCancelledAction] = CategoryEntry, [EventWaitlistService.PromotedAction] = CategoryEntry, [EventWaitlistSettingService.AuditAction] = CategorySettings,
         [CheckinQrService.IssuedAction] = CategoryDay, [CheckinReadService.ReadAction] = CategoryDay, [ReceptionCompleteService.CompletedAction] = CategoryDay, [ReceptionCancelService.CancelledAction] = CategoryDay,
         [ProgressRecordService.RecordedAction] = CategoryDay, [ProgressEstimateService.SavedAction] = CategoryDay, [ProgressShorteningService.ApprovedAction] = CategoryDay,

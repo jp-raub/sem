@@ -3,7 +3,7 @@
 window.SemEventView=(()=>{
  let answerPopup=null,answerAnchor=null,suppressAnswerFocus=false,answerHideTimer=null;
  function clearTransient(){clearTimeout(answerHideTimer);answerHideTimer=null;answerPopup?.remove();answerPopup=null;if(answerAnchor){answerAnchor.setAttribute('aria-expanded','false');answerAnchor.removeAttribute('aria-controls');}answerAnchor=null;}
- function answersValid(qs){return Array.isArray(qs)&&qs.every(q=>q&&['id','text','type'].every(k=>typeof q[k]==='string')&&['YesNo','Text'].includes(q.type)&&typeof q.publicText==='boolean'&&Number.isSafeInteger(q.answeredCount)&&q.answeredCount>=0&&Array.isArray(q.groups)&&q.groups.every(g=>g&&(g.value===null||typeof g.value==='string')&&Number.isSafeInteger(g.count)&&g.count>=0&&Array.isArray(g.respondents)&&(g.respondents.length===0||g.count===g.respondents.length)&&g.respondents.every(p=>p&&typeof p.id==='string'&&typeof p.displayName==='string'))&&q.groups.reduce((n,g)=>n+g.count,0)===q.answeredCount&&(q.type==='YesNo'?q.groups.length===2&&q.groups[0].value==='YES'&&q.groups[1].value==='NO'&&!q.publicText:q.publicText?q.groups.every(g=>g.value!==null):q.groups.length===1&&q.groups[0].value===null));}
+ function answersValid(qs){return Array.isArray(qs)&&qs.every(q=>q&&['id','text','type'].every(k=>typeof q[k]==='string')&&['YesNo','Text'].includes(q.type)&&typeof q.publicText==='boolean'&&Number.isSafeInteger(q.answeredCount)&&q.answeredCount>=0&&Array.isArray(q.groups)&&q.groups.every(g=>g&&(g.value===null||typeof g.value==='string')&&Number.isSafeInteger(g.count)&&g.count>=0&&Array.isArray(g.respondents)&&g.count===g.respondents.length&&g.respondents.every(p=>p&&typeof p.id==='string'&&typeof p.displayName==='string'))&&q.groups.reduce((n,g)=>n+g.count,0)===q.answeredCount&&(q.type==='YesNo'?q.groups.length===2&&q.groups[0].value==='YES'&&q.groups[1].value==='NO'&&!q.publicText:q.publicText?q.groups.every(g=>g.value!==null):q.groups.length===1&&q.groups[0].value===null));}
  // 管理者の代理操作を本人へ示す注意書き（派生表示。本人は消せない・既読管理なし）。理由・回答値は届かない。名前・日時は文字として挿入する。
  function proxyHTML(list,esc,dateText){if(!Array.isArray(list))return '';const label={register:'登録',answers:'設問回答',release:'登録の解除'};const items=list.filter(c=>c&&typeof c.byName==='string'&&label[c.kind]&&typeof c.at==='string'&&Number.isFinite(Date.parse(c.at))).slice(0,3);if(!items.length)return '';return `<div class="notice proxy-changes" id="proxy-changes" role="status">${items.map(c=>`<p class="tiny">管理者（${esc(c.byName)}）があなたの${label[c.kind]}を変更しました（${esc(dateText(c.at))}）</p>`).join('')}</div>`;}
  const ANSWER_PAGE=20,ANSWER_ROWS=50,COMMENT_PAGE=50,paging={id:null,comments:COMMENT_PAGE,ans:{q:[],t:ANSWER_ROWS,open:false}}; // 「さらに表示」の件数は、定期の再取得で描画し直しても保つ（メモリだけ）
@@ -1046,13 +1046,13 @@ window.SemEventView=(()=>{
  // 設問の編集用取得・保存は回答の値・回答者を扱わない。回答一覧（管理者のみ）は別の製品API（GET .../questions/answers）を手動の「最新を取得」だけで呼ぶ（下の ans*）。質問文は常に文字として表示する（HTMLとして実行しない）。端末ストレージは使わない。
  let qs=null,qsOptions=null,qsModal=null,qsEpoch=0;const qsSave={unknown:false,op:null,sig:null};
  const qsFixed={text:'質問文は1〜200文字で入力してください（前後の空白は除き、改行・制御文字は使えません）。',count:'設問は合計50件までです。'};
- const qsServerFixed={text:qsFixed.text,count:qsFixed.count,type:'回答形式を確認してください（作成後に回答形式は変更できません）。',publicText:'本文の公開は、自由記述の設問だけ選べます。',
+ const qsServerFixed={text:qsFixed.text,count:qsFixed.count,type:'回答形式を確認してください（作成後に回答形式は変更できません）。',publicText:'本文の公開は、自由記述で集計を公開する設問だけ選べます。',
   questionId:'設問の指定を確認してください（他の編集で設問が変わった可能性があります）。「最新の設問を取得して下書きを重ねる」で確認できます。',
   questions:'入力内容を確認してください。',deleted:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',body:'入力内容を確認してください。'};
  const qsKeys='questionVersion,questions',qsItemKeys='disabled,hasAnswers,id,public,publicText,required,text,type';
  // 編集用取得（GET .../questions/editor）と保存の成功応答は同じ形。余分・不足・型違いは受けない（回答の値・回答者は含まれない）。
  function qsValid(v){if(!v||typeof v!=='object'||Object.keys(v).sort().join(',')!==qsKeys||typeof v.questionVersion!=='string'||!/^[0-9a-f]{64}$/.test(v.questionVersion)||!Array.isArray(v.questions)||v.questions.length>50)return false;
-  const ids=new Set();return v.questions.every(q=>{if(!q||typeof q!=='object'||Object.keys(q).sort().join(',')!==qsItemKeys||typeof q.id!=='string'||!q.id||q.id.length>128||ids.has(q.id)||typeof q.text!=='string'||!q.text||q.text.length>200||!['YesNo','Text'].includes(q.type)||![q.required,q.disabled,q.public,q.publicText,q.hasAnswers].every(b=>typeof b==='boolean')||q.publicText&&q.type!=='Text')return false;ids.add(q.id);return true;});}
+  const ids=new Set();return v.questions.every(q=>{if(!q||typeof q!=='object'||Object.keys(q).sort().join(',')!==qsItemKeys||typeof q.id!=='string'||!q.id||q.id.length>128||ids.has(q.id)||typeof q.text!=='string'||!q.text||q.text.length>200||!['YesNo','Text'].includes(q.type)||![q.required,q.disabled,q.public,q.publicText,q.hasAnswers].every(b=>typeof b==='boolean')||q.publicText&&(q.type!=='Text'||!q.public))return false;ids.add(q.id);return true;});}
  // 下書き（work）＝削除しない既存設問全件＋新規（key。id は null）の完全な一覧（保存後の並び）と、削除する既存設問のID。hasAnswers＝削除ボタンの事前判定（最終判断はサーバー）。
  const qsRowOf=q=>({id:q.id,text:q.text,type:q.type,required:q.required,disabled:q.disabled,public:q.public,publicText:q.publicText,hasAnswers:q.hasAnswers});
  const qsFromBase=b=>({questions:b.questions.map(qsRowOf),deleted:[]});
@@ -1063,7 +1063,7 @@ window.SemEventView=(()=>{
   const d=document.querySelector('#dialog');if(d?.open&&d.dataset.questionEditor==='true')d.close();}
  // 取得し直した最新（nb）へ、旧下書き（ow。旧base＝ob）の変更だけを重ねる（編集した既存・新規・削除・並び順）。存在しない対象は落とし、回答が付いた設問の削除は取り消す。
  function qsRebase(ob,ow,nb){const w=qsFromBase(nb),o=qsFromBase(ob),sig=q=>JSON.stringify([q.text,q.required,q.disabled,q.public,q.publicText]);
-  for(const q of ow.questions){if(!q.id)continue;const before=o.questions.find(x=>x.id===q.id),target=w.questions.find(x=>x.id===q.id);if(target&&before&&sig(before)!==sig(q))Object.assign(target,{text:q.text,required:q.required,disabled:q.disabled,public:q.public,publicText:target.type==='Text'&&q.publicText});}
+  for(const q of ow.questions){if(!q.id)continue;const before=o.questions.find(x=>x.id===q.id),target=w.questions.find(x=>x.id===q.id);if(target&&before&&sig(before)!==sig(q))Object.assign(target,{text:q.text,required:q.required,disabled:q.disabled,public:q.public,publicText:target.type==='Text'&&q.public&&q.publicText});}
   for(const id of ow.deleted){const i=w.questions.findIndex(x=>x.id===id);if(i>=0&&!w.questions[i].hasAnswers){w.questions.splice(i,1);w.deleted.push(id);}}
   const kept=ow.questions.filter(q=>q.id&&w.questions.some(x=>x.id===q.id)).map(q=>q.id),was=o.questions.filter(q=>kept.includes(q.id)).map(q=>q.id);
   if(JSON.stringify(kept)!==JSON.stringify(was)){const rank=new Map(kept.map((id,i)=>[id,i])),mine=w.questions.filter(q=>rank.has(q.id)).sort((a,b)=>rank.get(a.id)-rank.get(b.id)),others=w.questions.filter(q=>!rank.has(q.id));w.questions=[...mine,...others];}
@@ -1086,7 +1086,7 @@ window.SemEventView=(()=>{
   if(s.status==='loading')return '<h2>イベント設問</h2><p id="question-status" class="tiny muted" role="status">イベント設問の編集内容を読み込んでいます。</p>';
   if(s.status==='error')return `<h2>イベント設問</h2><p id="question-status" class="tiny muted" role="alert">${esc(s.error)} <button type="button" id="question-retry" class="compact">再読み込み</button></p>`;
   const lock=overviewSave.busy?' disabled':'',list=s.work.questions,n=list.length;
-  const items=list.map((q,i)=>{const ref=qsRef(q),info=[q.type==='YesNo'?'YES / NO':'自由記述',q.required?'必須':'任意',q.disabled?'停止中':'使用中',[q.public?'集計を公開':'',q.publicText?'本文を公開':''].filter(Boolean).join('・')||'非公開'];if(q.hasAnswers)info.push('回答あり（削除不可。使用停止を利用）');if(!q.id)info.push('新規（未保存）');
+  const items=list.map((q,i)=>{const ref=qsRef(q),info=[q.type==='YesNo'?'YES / NO':'自由記述',q.required?'必須':'任意',q.disabled?'停止中':'使用中',q.public?(q.publicText?'集計・本文を公開':'集計を公開'):'非公開'];if(q.hasAnswers)info.push('回答あり（削除不可。使用停止を利用）');if(!q.id)info.push('新規（未保存）');
    return `<div class="question-definition" data-question-ref="${esc(ref)}"><strong>${esc(q.text)}</strong><small>${esc(info.join(' · '))}</small><div class="actions"><button type="button" data-question-edit="${esc(ref)}" class="compact"${lock}>編集</button><button type="button" data-question-toggle="${esc(ref)}" class="compact"${lock}>${q.disabled?'再開':'使用停止'}</button><button type="button" data-question-move="${i},-1" class="compact"${i===0||lock?' disabled':''}>↑</button><button type="button" data-question-move="${i},1" class="compact"${i===n-1||lock?' disabled':''}>↓</button><button type="button" data-question-delete="${esc(ref)}" class="compact danger"${q.hasAnswers||lock?' disabled':''}${q.hasAnswers?' title="回答があるため削除できません。使用停止を利用してください。"':''}>削除</button></div></div>`;}).join('');
   return `<h2>イベント設問</h2><button id="add-question" class="compact"${lock}>＋ 設問を追加</button>${s.conflict?`<div class="actions"><button type="button" id="question-reload" class="compact"${lock}>最新の設問を取得して下書きを重ねる</button></div>`:''}${items||'<p class="muted tiny">パート申込み時に回答する設問を追加できます。</p>'}<div class="answer-list-section"><h3>回答一覧（管理者のみ）</h3><div id="question-answer-list">${ansInner(s)}</div></div><p class="tiny muted" id="question-scope">設問 ${n} / 50件。変更は最後の保存で確定します（設問は概要・フェーズ・タイムテーブルの後に別の通信で送ります）。回答形式は作成後に変更できません。回答がある設問は削除できないので、使用停止にして新しい設問を追加してください。使用停止にすると公開の回答状況から隠れ、再開すると戻ります。回答一覧は担当管理者と全体管理者だけが「最新を取得」で表示でき、取得は監査ログに記録されます（保存した設問の回答だけで、下書きの変更は反映しません）。公開集計の即時更新はこの区画では扱いません。</p>`;}
  function qsPaint(focus){const root=document.querySelector('#question-section');if(!root||!qs||!qsOptions)return;root.innerHTML=qsInner();qsBind(root);overviewPaint();if(focus)focus(root)?.focus();}
@@ -1114,7 +1114,7 @@ window.SemEventView=(()=>{
    '<p class="tiny muted">初期値は非公開。自由記述は回答件数と回答者だけを公開し、回答本文は公開しません。</p>'+
    inline('自由記述の回答本文を公開する',false,'question.publicText',`<input name="PublicText" type="checkbox"${q&&q.publicText?' checked':''}>`,true)+
    '<p class="tiny muted">回答本文は、この許可を明示した設問だけ内容別グラフに表示します。既存の公開設問も初期値は本文非公開です。自由記述で、回答数と回答者を公開するときだけ選べます。</p>';
-  const field=name=>body.querySelector('[name="'+name+'"]'),sync=()=>{const type=q?q.type:field('type').value,allowed=type==='Text',pt=field('PublicText');pt.disabled=!allowed;if(!allowed)pt.checked=false;};
+  const field=name=>body.querySelector('[name="'+name+'"]'),sync=()=>{const type=q?q.type:field('type').value,allowed=type==='Text'&&field('Public').checked,pt=field('PublicText');pt.disabled=!allowed;if(!allowed)pt.checked=false;};
   field('type').addEventListener('change',sync);field('Public').addEventListener('change',sync);sync();
   body.addEventListener('input',()=>{const e=document.querySelector('#modal-error');if(e)e.textContent='';});
   fieldHelp(body,()=>qsModal&&qsModal.epoch===epoch);
@@ -1125,7 +1125,7 @@ window.SemEventView=(()=>{
   try{const text=ttText(f('text').value,1);if(text===null)throw Error(qsFixed.text);
    if(!o&&s.work.questions.length>=50)throw Error(qsFixed.count);
    const type=o?o.type:f('type').value;if(!['YesNo','Text'].includes(type))throw Error(qsServerFixed.type);
-   const pub=f('Public').checked;v={text,type,required:f('required').checked,public:pub,publicText:type==='Text'&&f('PublicText').checked};}
+   const pub=f('Public').checked;v={text,type,required:f('required').checked,public:pub,publicText:type==='Text'&&pub&&f('PublicText').checked};}
   catch(e){if(error)error.textContent=e.message;return;}
   let ref;if(o){const target=s.work.questions.find(x=>qsRef(x)===m.ref);if(!target){if(error)error.textContent='この設問は最新の取得で変更されました。閉じて開き直してください。';return;}Object.assign(target,v);ref=qsRef(target);}
   else{const row={key:'k-'+createUuid(),id:null,...v,disabled:false,hasAnswers:false};s.work.questions.push(row);ref=qsRef(row);}
@@ -3134,6 +3134,19 @@ window.SemEventView=(()=>{
   const s=c.subject;c.options.notice('パートを代理登録','');
   pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),exception:false,askException:false,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='register';pxModFill(pxModal);}
+ // 観覧として代理申込み（QNT44=B）。参加登録のない対象者を、理由つきで観覧に申し込む（満員ならキャンセル待ち）。本人へ受付／確定の通知が届く。
+ const pxCanSpectate=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.selfState==='none';
+ function pxSpecOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanSpectate(c))return;
+  const s=c.subject;c.options.notice('観覧として代理申込み','');
+  pxModal={ctx:c,kind:'spectate',verb:'申込み',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='spectate';pxModFill(pxModal);}
+ // 観覧のみの対象者の申込みを、理由つきで解除する（既存 POST /releases の spectators。本人へ解除の通知）。
+ function pxSpecRelOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||c.subject.selfState!=='spectator')return;
+  const s=c.subject;c.options.notice('観覧の申込みを解除','');
+  pxModal={ctx:c,kind:'release',spec:true,verb:'解除',subjectId:s.userId,name:s.displayName,label:'観覧のみの申込み',reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='release';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
   const s=c.subject,x=s.slots.find(y=>y.slotId===slotId);if(!x)return;c.options.notice('登録を削除','');
@@ -3149,7 +3162,7 @@ window.SemEventView=(()=>{
   const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),el=rqEl,nodes=[];
   document.querySelector('#modal-error').textContent=m.error;
   cancel.onclick=()=>{if(!m.busy)d.close();};
-  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':m.kind==='answers'?'回答を更新':'登録を削除';
+  document.querySelector('#dialog-title').textContent=m.kind==='register'?'パートを代理登録':m.kind==='spectate'?'観覧として代理申込み':m.kind==='answers'?'回答を更新':'登録を削除';
   let focus=null;
   if(m.result){
    nodes.push(el('h3',{id:'proxy-result-title',role:'status'},m.result.title));
@@ -3160,6 +3173,7 @@ window.SemEventView=(()=>{
   else{
    nodes.push(el('h3',{},m.name+' さん'));
    if(m.kind==='answers')nodes.push(...pxAnsConfirmNodes(m));
+   else if(m.kind==='spectate')nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、観覧として申し込みます（満員のときはキャンセル待ちになります）。あなたの名前を添えて、本人へ受付の通知が届きます（省略できません）。入力した理由は監査に記録されます。'));
    else if(m.kind==='register'){
     nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。入力した理由はそのメールに含まれます（監査にも記録されます）。'));
     if(!m.free.length)nodes.push(el('p',{id:'proxy-pick-empty',class:'error'},PX_ERR.none));
@@ -3172,10 +3186,10 @@ window.SemEventView=(()=>{
      nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));
      // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
      if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
-   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
+   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
-   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
+   submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
   }
   body.replaceChildren(...nodes);pxModLimit(m);
   submit.disabled=m.busy||(m.kind==='register'&&!m.result&&!m.stale&&!m.free.length)||(m.kind==='answers'&&!m.result&&!m.stale&&!pxAnsDiff(m.qs,m.ans.drafts).length);cancel.disabled=m.busy;document.querySelector('#modal-form')?.setAttribute('aria-busy',String(m.busy));
@@ -3195,21 +3209,26 @@ window.SemEventView=(()=>{
   const want=new Set(slotIds),seen=new Set();let n=0;
   for(const x of b.results){if(!ckKeys(x,'slotId,status')||!want.has(x.slotId)||seen.has(x.slotId)||!Object.hasOwn(PX_RES,x.status))return false;seen.add(x.slotId);if(x.status==='registered')n++;}
   return n===b.registered;}
+ function pxSpecOk(b,op,subjectId){return ckKeys(b,'operationId,subjectId,waitlisted')&&b.operationId===op&&b.subjectId===subjectId&&typeof b.waitlisted==='boolean';}
+ function pxSpecRelOk(b,op,userId){
+  if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.released!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
+  const x=b.results[0];if(!ckKeys(x,'kind,status,userId')||x.kind!=='spectator'||x.userId!==userId||!['removed','already'].includes(x.status))return false;
+  return b.removed===(x.status==='removed'?1:0);}
  function pxRelOk(b,op,slotId){
   if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.removed!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
   const x=b.results[0];if(!ckKeys(x,'kind,slotId,status')||x.kind!=='slot'||x.slotId!==slotId||!['released','already'].includes(x.status))return false;
   return b.released===(x.status==='released'?1:0);}
  async function pxModRun(m,reason){
   const c=m.ctx;if(px!==c||pxModal!==m)return;
-  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
+  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans||m.kind==='spectate'||m.spec?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
   // 内容（対象者・フェーズ・理由・枠／設問ごとの値と expectedAt）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
-  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds,!!m.exception]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const spec=m.kind==='spectate',sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,m.spec?'spectator':'',ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds,!!m.exception]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
   const op=m.op,verb=m.verb;m.error='';m.busy=true;m.sentCount=sent.length;pxModFill(m);
-  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds,...(m.exception?{partException:true}:{})}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
-  const r=await pxPost(c,ans?'/proxy/answers':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
+  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='spectate'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds,...(m.exception?{partException:true}:{})}:{operationId:op,batches:[{reason,slots:m.spec?{}:{[slotIds[0]]:m.subjectId},spectators:m.spec?[m.subjectId]:[]}]};
+  const r=await pxPost(c,ans?'/proxy/answers':m.kind==='spectate'?'/proxy/spectators':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
   if(px!==c||pxModal!==m)return;
   m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
-  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
+  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='spectate'?pxSpecOk(b,op,m.subjectId):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):m.spec?pxSpecRelOk(b,op,m.subjectId):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
   if(st===401){pxUnauth(c);return;}
   const stop=(text,o)=>{m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.error=text+verb+'は実行していません。'+(ans&&o?.refresh?'入力中の回答の下書きは破棄されます。':'');if(o?.stale)m.stale=true;if(o?.refresh)m.refresh=true;if(o?.deselect)m.deselect=true;pxModFill(m);};
   if(st===404){m.dead=true;stop('イベントがないか、代理登録の権限がありません。',{stale:true});return;}
@@ -3223,7 +3242,11 @@ window.SemEventView=(()=>{
   if(st===409&&code==='assignmentChanged'){stop('登録の状況が変わっています。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
   if(st===409&&code==='pickLimit'){const k=['maxPicks','currentSongs','requestedSongs'].every(x=>pxIntOk(b[x]));stop('このフェーズで選べる曲数を超えます。'+(k?'（上限'+b.maxPicks+'曲・登録済み'+b.currentSongs+'曲・今回'+b.requestedSongs+'曲）':''));return;}
   if(st===409&&code==='compatibility'){m.askException=true;stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。それでも兼ねる場合は「兼務の例外として登録する」にチェックを入れてください。');return;}
-  if(st===409&&code==='capacity'){stop('参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&code==='capacity'){stop(spec?'参加人数の上限に達しているため申し込めません。':'参加人数の上限に達しているため登録できません。');return;}
+  if(st===409&&spec&&code==='performer'){stop('すでに演奏者として登録されています。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='already'){stop('すでに観覧として申し込まれています。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='waiting'){stop('すでにキャンセル待ちです。',{stale:true,refresh:true});return;}
+  if(st===409&&spec&&code==='waitlistClosed'){stop('参加人数の上限に達しており、キャンセル待ちも受け付けていません。');return;}
   if(st===409&&code==='answerChanged'&&ans){pxAnsConflict(m,b);return;}
   if(st===409&&code==='notParticipant'&&ans){stop(PX_ANS.notParticipant,{stale:true,refresh:true});return;}
   if(st===409&&code==='operationId'){stop('この操作番号は別の内容で使用済みです。もう一度お試しください。');return;}
@@ -3233,8 +3256,9 @@ window.SemEventView=(()=>{
   m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.refresh=true;
   if(m.kind==='answers'){pxAnsDone(m,b);return;}
   if(m.kind==='release'){
-   if(b.released===1){toast('登録を削除しました。本人へ通知されます');pxModClose();return;}
+   if(b.released===1||b.removed===1){toast(m.spec?'観覧の申込みを解除しました。本人へ通知されます':'登録を削除しました。本人へ通知されます');pxModClose();return;}
    m.result={title:'すでに解除されています（変更はありません）',rows:[],note:'本人への通知は送られていません。'};pxModFill(m);return;}
+  if(m.kind==='spectate'){toast(b.waitlisted?'キャンセル待ちとして申し込みました。本人へ通知されます':'観覧として申し込みました。本人へ通知されます');pxModClose();return;}
   const label=new Map(m.free.map(x=>[x.slotId,x.title+' / '+x.partName]));
   if(b.registered===slotIds.length){toast('代理で登録しました。本人へ通知されます'+(b.spectatorConverted?'（観覧のみから演奏へ切り替わりました）':''));pxModClose();return;}
   m.result={title:b.registered>0?b.registered+'件を登録しました。一部は登録できませんでした':'登録できませんでした（変更はありません）',rows:b.results.map(x=>({status:x.status,label:label.get(x.slotId)||'（枠）',text:PX_RES[x.status]})),note:(b.registered>0?'登録できた分は本人へ通知されます。':'本人への通知は送られていません。')+(b.spectatorConverted?'観覧のみの申込みは演奏へ切り替わりました。':'')};
@@ -3397,6 +3421,8 @@ window.SemEventView=(()=>{
     sub.append(el('p',{id:'pm-subject-name'},s.displayName+' さん：'+PX_PART[s.selfState]+'・現在のフェーズで登録している曲数 '+s.ownPhaseSongs+'曲（上限 '+s.maxPicks+'曲）'),el('p',{class:'tiny muted',id:'pm-slots'},s.slots.length?'登録中のパート：'+s.slots.length+'件（表の「名前 ✕」を押すと、理由つきで削除します）':'登録しているパートはありません。'));
     const reg=el('button',{type:'button',id:'pm-register',class:'primary'},'選んだ枠を代理で登録');if(!can||n===0)reg.disabled=true;reg.onclick=()=>pxRegOpen([...pm.picked]);
     sub.append(el('p',{id:'pm-picked',role:'status'},'選んだ空き枠：'+n),reg);
+    if(s.selfState==='spectator'){const sr=el('button',{type:'button',id:'pm-spectate-release',class:'danger'},'観覧の申込みを解除');if(c.ans)sr.disabled=true;sr.onclick=()=>pxSpecRelOpen();sub.append(sr);}
+    if(s.selfState==='none'){const sp=el('button',{type:'button',id:'pm-spectate'},'観覧として代理で申込む');if(!pxCanSpectate(c)||c.ans)sp.disabled=true;sp.onclick=()=>pxSpecOpen();sub.append(sp);}
     if(c.ans&&!c.editing)sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'回答の下書き中は、パートの登録・削除はできません。'));
     else if(!pxCanRegister(c))sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'現在は代理登録を受け付けていません（受付中のフェーズではないか、選べる曲数が0です）。登録の削除はできます。'));
     const qs=s.questions;sub.append(el('h4',{id:'pm-answers-title'},'設問への回答（'+qs.length+'）'));
