@@ -272,6 +272,18 @@ static class MailTemplateStoreChecks
         (MailTemplateCatalog.EmailChangeVerify, "SEM メールアドレス変更の確認",
             "SEM のアカウントのメールアドレスをこのアドレスへ変更する操作を受け付けました。\n\n次のリンクを開き、画面の案内に従って変更を完了してください。\nhttps://sem.example.invalid/#/account/email?change=abc\n\nこのリンクは確認の操作を始めてから15分以内に限り有効です。心当たりがない場合は、このメールを破棄してください。\n",
             new() { ["link"] = "https://sem.example.invalid/#/account/email?change=abc", ["valid_for"] = "15分" }),
+        (MailTemplateCatalog.PasskeyDeleteVerify, "SEM パスキー削除の確認",
+            "SEM のアカウントからパスキーを削除する操作を受け付けました。\n\n次のリンクを開き、メールアドレスの確認を完了してください。その後、元の画面へ戻ってパスキーでの本人確認に進みます。\nhttps://sem.example.invalid/#/account/passkeys?deletion=abc\n\nこのリンクは削除の操作を始めてから15分以内に限り有効です。心当たりがない場合は、このメールを破棄してください（パスキーは削除されません）。\n",
+            new() { ["link"] = "https://sem.example.invalid/#/account/passkeys?deletion=abc", ["valid_for"] = "15分" }),
+        (MailTemplateCatalog.AccountDeletionRequested, "SEM アカウント削除の申請を受け付けました",
+            "合成 さん\n\nSEM のアカウントの削除の申請を受け付けました。管理者が内容を確認し、承認または却下します。\n\n承認されると、アカウントは削除され、その旨と復旧キーをメールでお知らせします。却下された場合や、取り下げた場合は、アカウントはそのまま使えます。\n\n心当たりがない場合は、すぐにログインして申請を取り下げ、管理者へ連絡してください。\n",
+            new() { ["display_name"] = "合成" }),
+        (MailTemplateCatalog.AccountDeletionApproved, "SEM アカウント削除のお知らせと復旧キー",
+            "合成 さん\n\nSEM のアカウントの削除が承認されました。アカウントのメールアドレス・パスキー・プロフィールなどは削除されます（表示名と、参加登録などの履歴は残ります）。\n\n復旧キー：KEY-SYNTH-0001\n\nこのキーは、削除前のアカウントの履歴を新しいアカウントへ引き継ぐ復旧の申請に使います。キーはこのメールにだけ記載しています。再発行できませんので、大切に保管してください。キーを知る人は誰でも復旧を申請できるため、他の人へ見せないでください。\n復旧を申請できるのは、新しいアカウントの登録から1週間以内で、イベントへの参加登録などをしていない間だけです。\n\n心当たりがない場合は、すぐに管理者へ連絡してください。\n",
+            new() { ["display_name"] = "合成", ["recovery_key"] = "KEY-SYNTH-0001" }),
+        (MailTemplateCatalog.AccountDeletionCompleted, "SEM アカウントの削除が完了しました",
+            "合成 さん\n\nSEM のアカウントの削除が完了しました。メールアドレス・パスキー・プロフィールなどは消去されています。\n\nこのメールに復旧キーは書かれていません（キーは、削除の承認をお知らせしたメールにだけ記載しています）。\n\n心当たりがない場合は、管理者へお問い合わせください。\n",
+            new() { ["display_name"] = "合成" }),
         (MailTemplateCatalog.RecoveryLink, "SEM パスキーの復旧について",
             "SEM のアカウントのパスキーの復旧が開始されました。これまでのパスキーは無効になり、アカウントは一時的に停止されています。\n\n次のリンクを開き、画面の案内に従って新しいパスキーを登録してください。\nhttps://sem.example.invalid/#/account/recovery?token=abc\n\nこのリンクは復旧の開始から60分以内に限り有効です。心当たりがない場合は、リンクを開かずに管理者へ連絡してください。\n",
             new() { ["link"] = "https://sem.example.invalid/#/account/recovery?token=abc", ["valid_for"] = "60分" }),
@@ -307,7 +319,7 @@ static class MailTemplateStoreChecks
         var unknown = await AuthComposeAsync(e, "auth.unknown", [], "L件名", "L本文");
         Check(unknown == ("L件名", "L本文"), "未知の種類は現行の直書きへ");
         // リンクつき4種：再認証つきの保存の対象（一覧にも出る）。保存された行（再認証つきの保存でだけ作られる）は他の種類と同じ経路で使われる。{{link}} は値として入り、有効期間と安全の一文は固定部品
-        foreach (var k in new[] { MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink })
+        foreach (var k in new[] { MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.PasskeyDeleteVerify })
         {
             Check(MailTemplateCatalog.UserEditable(MailTemplateCatalog.Find(k)) && MailTemplateCatalog.Find(k) is { RequiresReauth: true, Editable: true } && MailTemplateCatalog.Editable.Any(d => d.Id == k), "リンクつきは再認証つきの保存の対象で、一覧に出る：" + k);
             var v = AuthLegacy.First(x => x.Kind == k);

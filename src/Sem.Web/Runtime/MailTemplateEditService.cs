@@ -49,10 +49,14 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.JoinVerify] = "招待リンクから登録を始め、メールアドレスの確認が必要なとき",
         [MailTemplateCatalog.PasskeyAddVerify] = "パスキーの追加で、メールアドレスの確認が必要なとき",
         [MailTemplateCatalog.EmailChangeVerify] = "メールアドレスの変更で、新しいアドレスの確認が必要なとき",
-        [MailTemplateCatalog.RecoveryLink] = "パスキーの復旧が始まり、復旧用のリンクを送るとき"
+        [MailTemplateCatalog.RecoveryLink] = "パスキーの復旧が始まり、復旧用のリンクを送るとき",
+        [MailTemplateCatalog.PasskeyDeleteVerify] = "パスキーの削除で、メールアドレスの確認が必要なとき",
+        [MailTemplateCatalog.AccountDeletionRequested] = "アカウントの削除を申請したとき（受付のお知らせ）",
+        [MailTemplateCatalog.AccountDeletionApproved] = "アカウントの削除が承認されたとき（復旧キーつき）",
+        [MailTemplateCatalog.AccountDeletionCompleted] = "アカウントの削除が完了したとき"
     };
 
-    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted, MailTemplateCatalog.JoinCompleted];
+    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted, MailTemplateCatalog.JoinCompleted, MailTemplateCatalog.PasskeyDeleteVerify, MailTemplateCatalog.AccountDeletionRequested, MailTemplateCatalog.AccountDeletionApproved, MailTemplateCatalog.AccountDeletionCompleted];
 
     static readonly Dictionary<string, string> Kinds = new(StringComparer.Ordinal)
     {
@@ -62,7 +66,8 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知", [MailTemplateCatalog.AdminNotice] = "管理者向け通知", [MailTemplateCatalog.UserNotice] = "お知らせメール（受信箱の通知）",
         [MailTemplateCatalog.JoinNotice] = "登録済みアドレスでの登録通知", [MailTemplateCatalog.PasskeyAdded] = "パスキー追加の通知", [MailTemplateCatalog.PasskeyDeleted] = "パスキー削除の通知",
         [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知", [MailTemplateCatalog.JoinCompleted] = "登録完了の通知",
-        [MailTemplateCatalog.JoinVerify] = "登録のメール確認", [MailTemplateCatalog.PasskeyAddVerify] = "パスキー追加の確認", [MailTemplateCatalog.EmailChangeVerify] = "メール変更の確認", [MailTemplateCatalog.RecoveryLink] = "パスキー復旧の案内"
+        [MailTemplateCatalog.JoinVerify] = "登録のメール確認", [MailTemplateCatalog.PasskeyAddVerify] = "パスキー追加の確認", [MailTemplateCatalog.EmailChangeVerify] = "メール変更の確認", [MailTemplateCatalog.RecoveryLink] = "パスキー復旧の案内", [MailTemplateCatalog.PasskeyDeleteVerify] = "パスキー削除の確認",
+        [MailTemplateCatalog.AccountDeletionRequested] = "アカウント削除の受付", [MailTemplateCatalog.AccountDeletionApproved] = "アカウント削除の承認と復旧キー", [MailTemplateCatalog.AccountDeletionCompleted] = "アカウント削除の完了"
     };
 
     static readonly Dictionary<string, string> Items = new(StringComparer.Ordinal)
@@ -70,7 +75,7 @@ public static class MailTemplateLabels
         ["service_name"] = "サービス名", ["event_title"] = "イベント名", ["event_when_line"] = "開催日時の行", ["songs_block"] = "曲とパートの一覧",
         ["reason_block"] = "理由", ["actor_name"] = "操作した管理者の名前", ["kind_label"] = "操作の種類", ["done_line"] = "操作日時の行", ["part_title"] = "曲・パート名",
         ["at_label"] = "日時の見出し", ["at_when"] = "日時", ["digest_date"] = "対象日（年月日・曜日）", ["digest_day"] = "対象日（月日）", ["digest_lines"] = "イベントごとの件数",
-        ["digest_total"] = "合計", ["notice_title"] = "通知の題名", ["notice_body"] = "通知の本文", ["site_url"] = "ログイン画面のアドレス", ["link"] = "確認のリンク", ["valid_for"] = "リンクの有効期間"
+        ["digest_total"] = "合計", ["notice_title"] = "通知の題名", ["notice_body"] = "通知の本文", ["site_url"] = "ログイン画面のアドレス", ["display_name"] = "宛名（表示名）", ["recovery_key"] = "復旧キー", ["link"] = "確認のリンク", ["valid_for"] = "リンクの有効期間"
     };
 
     public static string Kind(string id) => Kinds.GetValueOrDefault(id, "メール文面");

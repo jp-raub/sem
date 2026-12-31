@@ -429,8 +429,8 @@ public sealed class AccountPasskeyService(
         if (started.Status != AccountPasskeyStatus.Ok || owner is null) return started;
         // 送信はコミット後。失敗しても証明は残る（確認できないので削除は完了しない。もう一度始めると再送される）。
         var link = settings.PublicOrigin + "/#/account/passkeys?deletion=" + token;
-        var accepted = await SendAsync(owner.Email!, SemMessageId.For("passkey-delete-verify", Hash(DeleteEmailTokenPurpose, token)),
-            "SEM パスキー削除の確認", DeleteVerifyBody(link), ct);
+        var accepted = await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-delete-verify", Hash(DeleteEmailTokenPurpose, token)), AuthMailKinds.PasskeyDeleteVerify,
+            "SEM パスキー削除の確認", DeleteVerifyBody(link), ct, AuthMailComposer.LinkValues(link, "15分"));
         return new(AccountPasskeyStatus.Ok, started.Value! with { MailAccepted = accepted });
     }
 

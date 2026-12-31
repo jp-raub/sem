@@ -34,5 +34,5 @@ public static class AccountDeletionMailer
 
     public static OutgoingEmail Compose(string requestId, string to, string name) => new(SemMessageId.For("account-deletion-completed", requestId), to, "SEM アカウントの削除が完了しました",
         $"{name} さん\n\nSEM のアカウントの削除が完了しました。メールアドレス・パスキー・プロフィールなどは消去されています。\n\n" +
-        "このメールに復旧キーは書かれていません（キーは、削除の承認をお知らせしたメールにだけ記載しています）。心当たりがない場合は、管理者へお問い合わせください。\n");
+        "このメールに復旧キーは書かれていません（キーは、削除の承認をお知らせしたメールにだけ記載しています）。\n\n心当たりがない場合は、管理者へお問い合わせください。\n");
 }
