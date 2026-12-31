@@ -34,6 +34,9 @@ public static class NotificationKindRules
         new("registration-open", NotificationCategory.Event, "募集の開始"),
         new("phase-change", NotificationCategory.Event, "フェーズの変更"),
         new("registration-closed", NotificationCategory.Event, "募集の終了"),
+        new("passkey-added", NotificationCategory.Account, "パスキーの追加の完了", MailForced: true), // アカウント保護：メールは認証サービスが送る（強制）。受信箱・Pushは本人の設定
+        new("passkey-deleted", NotificationCategory.Account, "パスキーの削除の完了", MailForced: true),
+        new("email-changed", NotificationCategory.Account, "メールアドレスの変更の完了", MailForced: true),
         new("checkin", NotificationCategory.Event, "チェックイン（受付の完了）"), // QNT39：チェックインされた本人へ。プッシュ初期オン・メール初期オフ（強制でない通知の既定）
     ];
 

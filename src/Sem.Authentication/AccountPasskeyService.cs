@@ -53,7 +53,8 @@ public sealed class AccountPasskeyService(
     PasskeyAdditionResendThrottle resendThrottle,
     ILogger<AccountPasskeyService> logger,
     ISemEmailSender? mail = null,
-    IAuthMailTemplates? templates = null)
+    IAuthMailTemplates? templates = null,
+    IAccountSecurityNotifier? securityNotice = null)
 {
     public const string EmailTokenPurpose = "passkey-add-email:";
     public const string DeleteEmailTokenPurpose = "passkey-delete-email:";
@@ -370,6 +371,7 @@ public sealed class AccountPasskeyService(
         if (status != AccountPasskeyStatus.Ok || owner is null) return new(AccountPasskeyStatus.Rejected);
 
         await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-added", row0.Id), AuthMailKinds.PasskeyAdded, "SEM パスキーが追加されました", AddedBody(), ct);
+        await NotifyInboxAsync(owner.Id, AccountSecurityNoticeKinds.PasskeyAdded, row0.Id, ct);
         return new(AccountPasskeyStatus.Ok, true);
     }
 
@@ -498,6 +500,7 @@ public sealed class AccountPasskeyService(
         if (status == AccountPasskeyStatus.Conflict) return new(AccountPasskeyStatus.Conflict);
         if (status != AccountPasskeyStatus.Ok || owner is null) return new(AccountPasskeyStatus.Rejected);
         await SendNoticeAsync(owner.Email!, SemMessageId.For("passkey-deleted", proofId), AuthMailKinds.PasskeyDeleted, "SEM パスキーが削除されました", DeletedBody(), ct);
+        await NotifyInboxAsync(owner.Id, AccountSecurityNoticeKinds.PasskeyDeleted, proofId, ct);
         return new(AccountPasskeyStatus.Ok, true);
     }
 
@@ -520,6 +523,14 @@ public sealed class AccountPasskeyService(
 
     string DeletedBody() =>
         "SEM のアカウントからパスキーが削除されました。\n\n心当たりがない場合は、ログイン後にアカウントのパスキー一覧を確認し、管理者へ連絡してください。\n";
+
+    /// <summary>完了の通知を受信箱・Pushへも出す（コミット後。失敗しても確定は取り消さず、種別だけを記録する）。</summary>
+    async Task NotifyInboxAsync(string userId, string kind, string operationId, CancellationToken ct)
+    {
+        if (securityNotice is null) return;
+        try { await securityNotice.NotifyAsync(userId, kind, operationId, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { logger.LogWarning("SEM_ACCOUNT_NOTICE outcome=Exception type={Type}", e.GetType().Name); }
+    }
 
     /// <summary>本人宛の知らせ（リンクなし）。保存された編集文面があればそれで、無ければ現行の文面で送る。</summary>
     async Task<bool> SendNoticeAsync(string recipient, string messageId, string kindId, string subject, string body, CancellationToken ct, IReadOnlyDictionary<string, string>? values = null)

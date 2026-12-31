@@ -36,7 +36,8 @@ public sealed class EmailChangeService(
     IOptions<EmailChangeOptions> options,
     ILogger<EmailChangeService> logger,
     ISemEmailSender? mail = null,
-    IAuthMailTemplates? templates = null)
+    IAuthMailTemplates? templates = null,
+    IAccountSecurityNotifier? securityNotice = null)
 {
     public const string TokenPurpose = "email-change-token:";
     const string OriginalPurpose = "email-change-original:";
@@ -339,6 +340,11 @@ public sealed class EmailChangeService(
 
         // 旧アドレスへの通知（リンク無し・新アドレスは書かない）。配送失敗でも確定は取り消さない。コミット後の直接送信で、再送の仕組みは無い。
         await SendNoticeAsync(completedOwner.Email, SemMessageId.For("email-change-notice", operationId!), AuthMailKinds.EmailChanged, "SEM メールアドレスが変更されました", ChangedBody(), ct);
+        if (securityNotice is not null)
+        {
+            try { await securityNotice.NotifyAsync(completedOwner.Id, AccountSecurityNoticeKinds.EmailChanged, operationId!, ct); }
+            catch (Exception e) when (e is not OperationCanceledException) { logger.LogWarning("SEM_ACCOUNT_NOTICE outcome=Exception type={Type}", e.GetType().Name); }
+        }
         return new(AccountPasskeyStatus.Ok, true);
     }
 
