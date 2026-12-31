@@ -4,6 +4,8 @@ namespace Sem.Web.Core;
 public sealed class EventParticipantQr {
  public string EventId{get;set;}="";public string UserId{get;set;}="";public long RowVersion{get;set;}
  public string TokenHash{get;set;}="";public string ProtectedToken{get;set;}="";
+ /// <summary>受付コード（8桁の数字）のハッシュ（イベントごとに一意）。コード自体は保存せず、トークンから導く。コードの導入前に発行した行はnull。</summary>
+ public string? ShortCodeHash{get;set;}
 }
 
 public sealed class EventQrRead {

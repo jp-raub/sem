@@ -133,6 +133,7 @@ public static class CheckinQrEndpoints
             var url = UrlOf(c.RequestServices.GetRequiredService<AuthenticationSettings>(), s.Token);
             body["url"] = url;
             body["qrSvg"] = ProfileQrSvg.Create(url, "受付QR");
+            body["code"] = s.Code; // 受付コード（8桁）。導入前に発行したQRは null
         }
         await c.Response.WriteAsJsonAsync(body, c.RequestAborted);
     }
@@ -173,7 +174,7 @@ public static class CheckinQrEndpoints
             {
                 case CheckinQrStatus.Ok:
                     var url = UrlOf(settings, r.Token);
-                    await c.Response.WriteAsJsonAsync(new { version = r.Version, expiresAt = r.ExpiresAt, url, qrSvg = ProfileQrSvg.Create(url, "受付QR") }, c.RequestAborted);
+                    await c.Response.WriteAsJsonAsync(new { version = r.Version, expiresAt = r.ExpiresAt, url, qrSvg = ProfileQrSvg.Create(url, "受付QR"), code = r.ShortCode }, c.RequestAborted);
                     break;
                 case CheckinQrStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;

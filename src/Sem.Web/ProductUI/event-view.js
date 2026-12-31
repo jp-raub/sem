@@ -2095,7 +2095,7 @@ window.SemEventView=(()=>{
  // トークン・URL・QR画像のSVGは、モーダルを開いている間だけこのクロージャのメモリへ置く（DOM属性・URL・console・端末ストレージへ残さない。再表示はモーダルを開くたびのGET）。
  // 状態表示のための背景取得（30秒以上たった再描画のときだけ）は url・qrSvg を捨てる。再発行は旧QR・旧リンクを失効させるので、モーダル内で確認してから POST {expectedVersion} を1回だけ送る（二重送信防止）。
  // 結果不明（通信失敗・500・形式違いの200など）は再取得（GET）で実際の版を確かめてから操作を再開できる。同じ内容の再送は無い（再送で版が進むため）。
- const RQ_URL=/^https?:\/\/[^\s#]+\/#\/checkin\?token=[A-Za-z0-9_-]{43}$/,RQ_BASE='displayable,expired,expiresAt,issued,reception,version',RQ_FULL='displayable,expired,expiresAt,issued,qrSvg,reception,url,version';
+ const RQ_URL=/^https?:\/\/[^\s#]+\/#\/checkin\?token=[A-Za-z0-9_-]{43}$/,RQ_BASE='displayable,expired,expiresAt,issued,reception,version',RQ_FULL='code,displayable,expired,expiresAt,issued,qrSvg,reception,url,version',RQ_CODE=/^[0-9]{8}$/;
  let rq=null,rqModal=null;
  const rqEl=(tag,props,text)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props||{}))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e;};
  // サーバーのSVG（固定構造）を再検査してから data URI にする。異常なら画像を出さない（受付リンクの表示は続ける）。
@@ -2104,9 +2104,9 @@ window.SemEventView=(()=>{
   if(!b||typeof b!=='object'||Array.isArray(b))return null;const keys=Object.keys(b).sort().join(',');if(keys!==RQ_BASE&&keys!==RQ_FULL)return null;
   if(typeof b.issued!=='boolean'||typeof b.expired!=='boolean'||typeof b.displayable!=='boolean'||!Number.isSafeInteger(b.version)||b.version<0||typeof b.expiresAt!=='string'||!Number.isFinite(Date.parse(b.expiresAt))||!['none','received'].includes(b.reception))return null;
   if(b.displayable!==(keys===RQ_FULL)||!b.issued&&b.version!==0||b.issued&&b.version<1)return null;
-  if(b.displayable&&(!b.issued||b.expired||typeof b.url!=='string'||!RQ_URL.test(b.url)||typeof b.qrSvg!=='string'))return null;
-  return{state:{issued:b.issued,version:b.version,expiresAt:b.expiresAt,expired:b.expired,displayable:b.displayable,reception:b.reception},secret:b.displayable?{url:b.url,qrSvg:b.qrSvg}:null};}
- function rqPostParse(b,expected){return !!b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='expiresAt,qrSvg,url,version'&&Number.isSafeInteger(b.version)&&b.version>expected&&typeof b.expiresAt==='string'&&Number.isFinite(Date.parse(b.expiresAt))&&typeof b.url==='string'&&RQ_URL.test(b.url)&&typeof b.qrSvg==='string';}
+  if(b.displayable&&(!b.issued||b.expired||typeof b.url!=='string'||!RQ_URL.test(b.url)||typeof b.qrSvg!=='string'||!(b.code===null||typeof b.code==='string'&&RQ_CODE.test(b.code))))return null;
+  return{state:{issued:b.issued,version:b.version,expiresAt:b.expiresAt,expired:b.expired,displayable:b.displayable,reception:b.reception},secret:b.displayable?{url:b.url,qrSvg:b.qrSvg,code:b.code}:null};}
+ function rqPostParse(b,expected){return !!b&&typeof b==='object'&&Object.keys(b).sort().join(',')==='code,expiresAt,qrSvg,url,version'&&(b.code===null||typeof b.code==='string'&&RQ_CODE.test(b.code))&&Number.isSafeInteger(b.version)&&b.version>expected&&typeof b.expiresAt==='string'&&Number.isFinite(Date.parse(b.expiresAt))&&typeof b.url==='string'&&RQ_URL.test(b.url)&&typeof b.qrSvg==='string';}
  async function rqRead(id){
   try{const r=await fetch('/api/ui/events/'+encodeURIComponent(id)+'/checkin-qr',{cache:'no-store',credentials:'same-origin'});if(r.status!==200)return{status:r.status};
    const text=await r.text();if(text.length>400000)return{status:0};const p=rqParse(JSON.parse(text));return p?{status:200,...p}:{status:0};
@@ -2121,7 +2121,7 @@ window.SemEventView=(()=>{
  async function rqLoad(){
   const ctx=rq;if(!ctx||ctx.loading)return;ctx.loading=true;const r=await rqRead(ctx.eventId);if(rq!==ctx)return;ctx.loading=false;ctx.at=Date.now();
   if(r.status===401){const o=ctx.options;rqReset();o.unauthorized?.();return;}
-  if(r.status===200){ctx.state=r.state;ctx.hidden=false;ctx.error=false;}else if(r.status===404){ctx.state=null;ctx.hidden=true;ctx.error=false;}else ctx.error=true;
+  if(r.status===200){ctx.state=r.state;ctx.img=r.secret?rqImage(r.secret.qrSvg):null;ctx.code=r.secret?.code||null;ctx.hidden=false;ctx.error=false;}else if(r.status===404){ctx.state=null;ctx.img=null;ctx.code=null;ctx.hidden=true;ctx.error=false;}else ctx.error=true;
   rqPaint();}
  // mockと同じ <hr><button id="my-checkin-qr"> と受付状態の <p class="tiny"> を .side の末尾へ置く。取得できていない間・404は何も出さず、取得失敗だけは案内を出す（受付済みとも未受付とも言わない）。
  function rqPaint(){
@@ -2129,10 +2129,14 @@ window.SemEventView=(()=>{
   const s=rq.state;if(rq.hidden||!s&&!rq.error){ckIdle();return;}
   const nodes=[];
   if(!s)nodes.push(rqEl('p',{class:'tiny',role:'status','data-checkin-block':''},'受付QRの状態を取得できませんでした。自動で再取得します。'));
-  else{const b=rqEl('button',{id:'my-checkin-qr','data-checkin-block':''},'自分のチェックインQR');if(rq.editing)b.disabled=true;b.onclick=rqOpen;nodes.push(b,rqEl('p',{class:'tiny','data-checkin-block':''},'受付状態：'+(s.reception==='received'?'チェックイン済み':'未受付')));}
+  else{const b=rqEl('button',{id:'my-checkin-qr','data-checkin-block':''},'自分のチェックインQR');if(rq.editing)b.disabled=true;b.onclick=rqOpen;
+   // タブを開くと自分の受付QRが見える（受付で素早く見せるため）。発行前・期限切れ・表示できないときは出さず、ボタンから発行・再発行する。
+   if(rq.img&&s.displayable&&!s.expired){const im=rqEl('img',{'data-checkin-block':'',id:'my-checkin-qr-image',alt:'自分の受付用QR（受付担当者に見せてください）',width:'240',height:'240'});im.setAttribute('style','display:block;width:240px;max-width:100%;height:auto;background:#fff');im.src=rq.img;nodes.push(im);if(rq.code)nodes.push(rqEl('p',{'data-checkin-block':'',id:'my-checkin-code'},'受付コード：'+rqCodeText(rq.code)),rqEl('p',{class:'tiny','data-checkin-block':''},'QRが読み取れないときは、このコードを受付担当者に伝えてください。'));nodes.push(rqEl('p',{class:'tiny','data-checkin-block':''},'受付担当者にこのQRを見せてください。画面を他の人に見せないようにしてください。'));}
+   nodes.push(b,rqEl('p',{class:'tiny','data-checkin-block':''},'受付状態：'+(s.reception==='received'?'チェックイン済み':'未受付')));}
   side.append(...nodes);ckIdle();if(focused)side.querySelector('#my-checkin-qr')?.focus();}
  // 自分のQRも受付の一覧も無いあいだだけ、チェックインのタブに案内を出す。
  function ckIdle(){const a=document.querySelector('#checkin-idle');if(a)a.hidden=!!document.querySelector('#checkin-self [data-checkin-block]')||!!document.querySelector('#checkin-content table, #checkin-content [data-rx]');}
+ const rqCodeText=c=>c.slice(0,4)+' '+c.slice(4);
  function rqOpen(){
   const ctx=rq,d=document.querySelector('#dialog');if(!ctx||!ctx.state||ctx.editing||!d||d.open||rqModal||overviewSave.busy)return;
   ctx.options.notice('イベント用チェックインQR','');d.dataset.checkinQr='view';
@@ -2142,7 +2146,7 @@ window.SemEventView=(()=>{
   if(r.status===401){m.ctx.options.unauthorized?.();return;}
   if(r.status===200)rqApply(m,r);else if(r.status===404){m.dead=true;m.error='参加者ではなくなったか、イベントを表示できません。閉じると画面を更新します。';}else m.loadError=true;
   rqFill(m);}
- function rqApply(m,r){m.state=r.state;m.expected=r.state.version;m.secret=r.secret?{url:r.secret.url,img:rqImage(r.secret.qrSvg)}:null;m.ctx.state=r.state;m.ctx.at=Date.now();m.ctx.hidden=false;m.ctx.error=false;rqPaint();}
+ function rqApply(m,r){m.state=r.state;m.expected=r.state.version;m.secret=r.secret?{url:r.secret.url,img:rqImage(r.secret.qrSvg),code:r.secret.code||null}:null;m.ctx.state=r.state;m.ctx.img=m.secret?.img||null;m.ctx.code=m.secret?.code||null;m.ctx.at=Date.now();m.ctx.hidden=false;m.ctx.error=false;rqPaint();}
  function rqMode(m,mode){m.mode=mode;const d=document.querySelector('#dialog');if(d)d.dataset.checkinQr=mode;}
  function rqFill(m){
   const d=document.querySelector('#dialog');if(rqModal!==m||!d?.open)return;
@@ -2168,6 +2172,7 @@ window.SemEventView=(()=>{
      if(m.secret.img){const box=rqEl('div',{class:'checkin-dummy'}),img=rqEl('img',{alt:'受付用QR（受付担当者に見せてください）'});img.setAttribute('style','display:block;width:100%;height:100%');img.src=m.secret.img;box.append(img);nodes.push(box);}
      else nodes.push(rqEl('p',{role:'alert'},'QR画像を表示できませんでした。受付リンクを受付担当者へ伝えるか、QRを再発行してください。'));
      const label=rqEl('label'),cap=rqEl('span',{class:'compact-caption'},'受付リンク'),input=rqEl('input',{readonly:'',id:'checkin-link',type:'text',autocomplete:'off',spellcheck:'false'});input.value=m.secret.url;label.append(cap,input);nodes.push(label);
+     nodes.push(m.secret.code?rqEl('p',{id:'checkin-code'},'受付コード：'+rqCodeText(m.secret.code)+'（QRが読み取れないときに受付担当者へ伝える8桁）'):rqEl('p',{class:'tiny muted',id:'checkin-code-missing'},'受付コードは、QRを再発行すると使えます。'));
      nodes.push(rqEl('p',{class:'tiny muted'},'期限：'+fmt(s.expiresAt)+'（イベント開催日の終わりまで）。受付担当者にこのQRを見せてください。再発行すると旧リンクは使えなくなります。'));
     }else nodes.push(rqEl('p',{role:'status'},'受付用QRを表示できません。「QRを再発行」で新しいQRを発行してください（旧リンクは使えなくなります）。'));
     const b=rqEl('button',{type:'button',id:'reissue-checkin'},'QRを再発行（旧リンク無効）');b.onclick=()=>{if(m.busy||m.loading)return;m.error='';m.note='';rqMode(m,'confirm');rqFill(m);};if(m.busy)b.disabled=true;nodes.push(b);
@@ -2187,7 +2192,7 @@ window.SemEventView=(()=>{
   if(rqModal!==m||rq!==ctx)return;
   const b=r.body;m.busy=false;
   if(r.status===200&&rqPostParse(b,expected)){
-   const img=rqImage(b.qrSvg);m.secret={url:b.url,img};m.state={...m.state,issued:true,version:b.version,expiresAt:b.expiresAt,expired:false,displayable:true};m.expected=b.version;ctx.state=m.state;ctx.at=Date.now();
+   const img=rqImage(b.qrSvg);m.secret={url:b.url,img,code:b.code};m.state={...m.state,issued:true,version:b.version,expiresAt:b.expiresAt,expired:false,displayable:true};m.expected=b.version;ctx.state=m.state;ctx.img=img;ctx.code=b.code;ctx.at=Date.now();
    m.note=(first?'QRを発行しました。':'QRを再発行しました。旧QR・旧リンクは使えなくなりました。')+(img?'':'（QR画像を表示できなかったため、受付リンクだけ表示しています。）');rqMode(m,'view');rqPaint();rqFill(m);document.querySelector('#reissue-checkin')?.focus();return;}
   if(r.status===401){ctx.options.unauthorized?.();return;}
   if(r.status===409&&b&&b.code==='expired'){m.state={...m.state,expired:true};ctx.state=m.state;m.error='受付用QRの期限を過ぎているため、再発行していません。';rqMode(m,'view');rqPaint();rqFill(m);return;}
@@ -3470,6 +3475,7 @@ window.SemEventView=(()=>{
  // 手動受付（PR⑨）・受付の取消（PR⑩）は別節。
  const SC_TOKEN=/^[A-Za-z0-9_-]{43}$/,SC_LINK=/[?&#\/](?:token|checkin)=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/,SC_GUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,SC_CTRL=/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/;
  let scModal=null;
+ const scCode=raw=>{const t=String(raw??'').normalize('NFKC').replace(/[\s\-]/g,'');return /^[0-9]{8}$/.test(t)?t:null;};
  const scToken=raw=>{const t=String(raw??'').trim();if(SC_TOKEN.test(t))return t;if(t===''||t.length>1000)return null;const m=SC_LINK.exec(t);return m?m[1]:null;};
  function scReadParse(b,op){
   if(!ckKeys(b,'actorDisplayName,operationId,participant,readAt,readId,reception')||b.operationId!==op||typeof b.readId!=='string'||!SC_GUID.test(b.readId)||!ckTime(b.readAt)||!ckStr(b.actorDisplayName))return null;
@@ -3511,9 +3517,9 @@ window.SemEventView=(()=>{
   let focus=null;
   if(m.phase==='input'){
    title.textContent='受付QRの読取り';
-   nodes.push(el('p',{class:'tiny muted'},'参加者の受付QRのリンク（…/#/checkin?token=…）またはトークン（43文字）を貼り付けてください。読取りだけでは受付完了になりません。'));
+   nodes.push(el('p',{class:'tiny muted'},'参加者の受付QRのリンク（…/#/checkin?token=…）・トークン（43文字）・受付コード（8桁）を入力するか、カメラで読み取ってください。読取りだけでは受付完了になりません。'));
    const label=el('label'),input=el('input',{id:'scan-token',name:'CheckinToken',type:'text',required:'',maxlength:'1000',autocomplete:'off',spellcheck:'false'});input.value=m.token;if(m.busy)input.disabled=true;
-   label.append('QR内のリンク／トークン',input);nodes.push(label);focus='scan-token';
+   label.append('QR内のリンク／トークン／受付コード（8桁）',input);nodes.push(label);focus='scan-token';
    {const on=!!m.cam&&!m.cam.el.hidden,cb=el('button',{type:'button',id:'scan-camera-toggle'},on?'カメラを止める':'カメラで読み取る');if(m.busy)cb.disabled=true;cb.onclick=()=>scCamera(m);nodes.push(cb);if(m.cam)nodes.push(m.cam.el);if(m.info)nodes.push(el('p',{role:'status'},m.info));}
    submit.textContent='読み取って申込状況を表示';cancel.hidden=false;cancel.textContent='キャンセル';
   }else{
@@ -3549,12 +3555,12 @@ window.SemEventView=(()=>{
  const SC_FAIL={400:'入力を受け付けられませんでした。',403:'この操作を行う権限がありません。ログインし直してください。',429:'操作が多すぎます。しばらく待ってからもう一度お試しください。'};
  async function scRead(m){
   if(scModal!==m||ck!==m.ctx)return;
-  const token=scToken(m.token);
-  if(token===null){m.error='受付QRのリンク、または43文字のトークンを入力してください。読取りは記録していません。';scFill(m);return;}
+  const code=scCode(m.token),token=code!==null?code:scToken(m.token);
+  if(token===null){m.error='受付QRのリンク、43文字のトークン、または8桁の受付コードを入力してください。読取りは記録していません。';scFill(m);return;}
   m.cam?.stop();
   if(m.readTokenSent!==token||!m.readOp){m.readOp=crypto.randomUUID();m.readTokenSent=token;}
   const c=m.ctx,op=m.readOp;m.error='';m.busy=true;scFill(m);
-  let r;try{r=await overviewSend(c.eventId,JSON.stringify({operationId:op,token}),'checkin/reads',{});}catch{r={status:0};}
+  let r;try{r=await overviewSend(c.eventId,JSON.stringify(code!==null?{operationId:op,code}:{operationId:op,token}),'checkin/reads',{});}catch{r={status:0};}
   if(scModal!==m||ck!==c)return;
   m.busy=false;const b=r.body;
   if(r.status===200){const ok=scReadParse(b,op);if(ok){m.read=ok;m.phase='confirm';m.token='';m.readTokenSent=null;m.unknown=false;m.stale=false;m.checked=false;m.noteText='';m.doneOp=null;m.doneNote=null;m.info='';scFill(m);ckRefreshSoon(c);return;}}

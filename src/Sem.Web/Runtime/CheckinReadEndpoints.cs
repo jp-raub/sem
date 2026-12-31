@@ -15,7 +15,7 @@ public sealed class CheckinReadGuard
 
 /// <summary>
 /// 管理者によるQR読取の記録API（WP19 PR②）：<c>POST /api/ui/events/{id}/checkin/reads</c>。実認証モード（<c>MapSemCheckinQr</c> 経由）だけに登録され、demoには存在しない。UIは含めない。
-/// 入力は <c>{operationId, token}</c> だけ。判定順は 401／403 → ユーザー別流量（429）→ 権限（非担当・不明は同じ404）→ 形式（400）→ 記録。無効なQRは
+/// 入力は <c>{operationId, token}</c> または <c>{operationId, code}</c>（受付コード8桁）だけ。判定順は 401／403 → ユーザー別流量（429）→ 権限（非担当・不明は同じ404）→ 形式（400）→ 記録。無効なQRは
 /// すべて同じ本文の404（<c>code:"qr"</c>。イベントの404は code なし）で、無効な読取は別枠で数える（超過は429）。
 /// 応答は表示名・読み・曲／パートだけで、メール・トークン・ハッシュは返さない。エラーは固定語のcodeだけで、入力値・例外・SQLはログにも出さない。
 /// </summary>
@@ -91,22 +91,24 @@ public static class CheckinReadEndpoints
             if (authorized == CheckinReadStatus.NotFound) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
             if (authorized != CheckinReadStatus.Ok) { await Error(c, StatusCodes.Status500InternalServerError, Failed); return; }
 
-            // 期待する項目は operationId と token だけ（余分・重複・欠落は拒否）。
+            // 期待する項目は operationId と、token（QR）か code（受付コード8桁）のどちらか1つだけ（余分・重複・欠落は拒否）。
             var root = document.RootElement;
-            JsonElement opElement, tokenElement;
+            JsonElement opElement, credElement;
+            bool isCode;
             try
             {
                 var props = root.ValueKind == JsonValueKind.Object ? root.EnumerateObject().ToArray() : [];
                 var names = props.Select(p => p.Name).ToArray();
-                if (props.Length != 2 || names.Distinct(StringComparer.Ordinal).Count() != 2 || !names.Contains("operationId") || !names.Contains("token")) { await Invalid(c, "body"); return; }
-                opElement = props.Single(p => p.Name == "operationId").Value; tokenElement = props.Single(p => p.Name == "token").Value;
+                if (props.Length != 2 || names.Distinct(StringComparer.Ordinal).Count() != 2 || !names.Contains("operationId") || !(names.Contains("token") ^ names.Contains("code"))) { await Invalid(c, "body"); return; }
+                isCode = names.Contains("code");
+                opElement = props.Single(p => p.Name == "operationId").Value; credElement = props.Single(p => p.Name == (isCode ? "code" : "token")).Value;
             }
             catch (InvalidOperationException) { await Invalid(c, "body"); return; } // 孤立サロゲートの項目名
             if (Text(opElement) is not { Length: 36 } opText || !Guid.TryParseExact(opText, "D", out var opGuid) || opGuid == Guid.Empty) { await Invalid(c, "operationId"); return; }
-            if (Text(tokenElement) is not { } token || !CheckinQrService.WellFormed(token)) { await Invalid(c, "token"); return; }
+            if (Text(credElement) is not { } credential || !(isCode ? CheckinQrService.WellFormedCode(credential) : CheckinQrService.WellFormed(credential))) { await Invalid(c, isCode ? "code" : "token"); return; }
             var operationId = opGuid.ToString("D");
 
-            var r = await service.RecordAsync(session, id, operationId, token, c.RequestAborted);
+            var r = await service.RecordAsync(session, id, operationId, credential, isCode, c.RequestAborted);
             switch (r.Status)
             {
                 case CheckinReadStatus.Ok:
@@ -121,6 +123,8 @@ public static class CheckinReadEndpoints
                 case CheckinReadStatus.InvalidQr:
                     // 無効な読取は記録せず別枠で数える。超過したら429（20回/10分）。
                     if (!guard.Invalid.TryEnter("checkin-read-invalid:" + session.UserId, clock.GetUtcNow(), o.InvalidReadPermitLimit, o.InvalidReadWindow)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); break; }
+                    // 受付コード（8桁）の当てずっぽう対策：管理者が複数いても、イベント全体で無効なコードの試行を数える（管理者別の3倍まで。超過は429）。
+                    if (isCode && !guard.Invalid.TryEnter("checkin-code-invalid-event:" + id, clock.GetUtcNow(), o.InvalidReadPermitLimit * 3, o.InvalidReadWindow)) { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); break; }
                     c.Response.StatusCode = StatusCodes.Status404NotFound;
                     await c.Response.WriteAsJsonAsync(new { error = InvalidQr, code = "qr" }, c.RequestAborted);
                     break;

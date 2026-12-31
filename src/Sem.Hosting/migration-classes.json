@@ -1028,6 +1028,21 @@
       "authSafe": true,
       "sha256": "f24445f639b11d662dbb4dfe4a01719f41b63a89ab46ea4de8da34c6141da18b",
       "note": "表 RegistrationMailItems（登録・解除メールの集約に載せる観覧・取り消し申請の受付の送信待ち）の追加だけ。FK は SessionEvents・AspNetUsers・RegistrationOperations（NULL可）で Restrict。BusinessNotifications は変えない。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261231192201_AddCheckinShortCode",
+      "class": "manual",
+      "kinds": [
+        "add-check",
+        "add-nullable-column",
+        "create-index"
+      ],
+      "rebuildTables": [
+        "EventParticipantQrs"
+      ],
+      "authSafe": true,
+      "sha256": "f3fd190ab4209aefcfe8d7d03cc6478aaf6aad39c6226531227c21108d8993de",
+      "note": "受付QRの表 EventParticipantQrs へ、受付コード（8桁）のハッシュ列 ShortCodeHash（NULL可）と CHECK・一意索引 (EventId, ShortCodeHash) を追加。SQLiteでは CHECK の追加で EventParticipantQrs が作り直される（既存の列・行・索引は保つ）。認証表は変えない。一意索引の追加が既存表への追加なので、区分は manual（auto にはできない）"
     }
   ]
 }
