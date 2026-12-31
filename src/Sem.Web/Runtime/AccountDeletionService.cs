@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -24,7 +25,7 @@ public sealed record AccountDeletionResult<T>(AccountDeletionStatus Status, T? V
 /// <item>全FK列（<c>AspNetUsers</c> を参照する列）は <see cref="Erased"/> か、残す列（検査側の一覧）のどちらかに分類する。分類漏れは検査（<c>Sem.AccountDeletion.Checks</c>）が落とす。</item>
 /// </list>
 /// </summary>
-public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider clock, ISemEmailSender? mail = null)
+public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider clock, ISemEmailSender? mail = null, IDataProtectionProvider? protection = null)
 {
     public const string RequestedAction = "AccountDeletionRequested", ApprovedAction = "AccountDeleted", RejectedAction = "AccountDeletionRejected", CancelledAction = "AccountDeletionCancelled";
     public const int ReasonMin = 3, ReasonMax = 500, ListMax = 100;
@@ -134,9 +135,11 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
     {
         reason = reason.Trim();
         if (reason.Length is < ReasonMin or > ReasonMax || reason.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t'))) return new(AccountDeletionStatus.Invalid);
+        Actor? requester = null;
+        AccountDeletionResult<AccountDeletionState> outcome;
         try
         {
-            return await WriteAsync(async () =>
+            outcome = await WriteAsync(async () =>
             {
                 var a = await ActorAsync(s, ct);
                 if (a is null) return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Unauthorized), false);
@@ -152,10 +155,23 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 await InboxNotifications.AddAsync(db, "account-deletion-request", request.Id, admins, "アカウント削除の申請があります",
                     $"{a.DisplayName} さんがアカウントの削除を申請しました。メニューの「承認待ちボックス」で、理由を確認して承認または却下してください。", now, ct);
                 await AdminNotificationPlanner.AdmitAsync(db, AdminNotificationKinds.AccountDeletionRequest, request.Id, admins, now, ct); // 管理者が選んだ受け取り方法（メール・Push）
+                requester = a;
                 return (new AccountDeletionResult<AccountDeletionState>(AccountDeletionStatus.Ok, new AccountDeletionState("pending", request.Id, Iso(now), false, null)), true);
             }, ct);
         }
         catch (DbUpdateException) { return new(AccountDeletionStatus.Conflict); }
+        // QNT22：申請の受付を本人へメールで知らせる。送信はコミット後で、失敗しても申請は取り消さない（理由は載せない）。
+        if (outcome.Status == AccountDeletionStatus.Ok && requester is { Email: { Length: > 0 } to } && SemMail.IsAvailable(mail))
+            await SendReceiptAsync(to, outcome.Value!.RequestId!, requester.DisplayName, ct);
+        return outcome;
+    }
+
+    async Task SendReceiptAsync(string recipient, string requestId, string displayName, CancellationToken ct)
+    {
+        var body = $"{displayName} さん\n\nSEM のアカウントの削除の申請を受け付けました。管理者が内容を確認し、承認または却下します。\n\n" +
+                   "承認されると、アカウントは削除され、その旨と復旧キーをメールでお知らせします。却下された場合や、取り下げた場合は、アカウントはそのまま使えます。心当たりがない場合は、すぐにログインして申請を取り下げ、管理者へ連絡してください。\n";
+        try { await mail!.SendAsync(new OutgoingEmail(SemMessageId.For("account-deletion-requested", requestId), recipient, "SEM アカウント削除の申請を受け付けました", body), ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { /* 受付の知らせが送れなくても申請は残す */ }
     }
 
     public async Task<AccountDeletionStatus> CancelAsync(AccountPasskeySession s, CancellationToken ct) =>
@@ -201,7 +217,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
         if (request is null) return AccountDeletionStatus.NotFound;
         if (request.UserId == s.UserId) return AccountDeletionStatus.Forbidden;
 
-        string? key = null;
+        string? key = null, toEmail = null, toName = null;
         if (approve)
         {
             var target = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId).Select(u => new { u.Email, u.IsAdmin, u.Bootstrap, u.DisplayName }).SingleOrDefaultAsync(ct);
@@ -209,7 +225,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
             if (target.IsAdmin || target.Bootstrap) return AccountDeletionStatus.Conflict;
             if (await UpcomingBlockAsync(request.UserId, ct) is not null) return AccountDeletionStatus.HasUpcoming; // 申請後に参加登録が増えた場合（キーのメールを送る前に止める）
             if (!SemMail.IsAvailable(mail) || string.IsNullOrEmpty(target.Email)) return AccountDeletionStatus.MailUnavailable;
-            key = NewKey();
+            key = NewKey(); toEmail = target.Email; toName = target.DisplayName;
             if (!await SendKeyAsync(target.Email, request.Id, key, target.DisplayName, ct)) return AccountDeletionStatus.MailUnavailable;
         }
 
@@ -243,6 +259,9 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 foreach (var eventId in upcomingSpectators)
                     await EventWaitlistService.PromoteAsync(db, eventId, clock.GetUtcNow(), ct);
                 db.ChangeTracker.Clear();
+                // QNT21：消去でメールアドレスが無くなるため、完了メールの宛先と表示名を暗号化して一時保存する（送信または7日で消す）。
+                if (protection is not null && toEmail is not null)
+                    db.AccountDeletionMails.Add(AccountDeletionMailer.Stash(protection, request.Id, toEmail, toName ?? "", now));
                 db.DeletedAccounts.Add(new DeletedAccount { UserId = request.UserId, DeletedAt = now, RecoveryKeyHash = KeyHash(NormalizeKey(key)!), RequestId = request.Id });
                 db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = ApprovedAction, EntityId = request.UserId, At = now, Detail = "アカウント削除を承認し、個人情報を消去" });
                 ApprovalRecordWriter.Add(db, ApprovalRecordWriter.AccountDeletion, request.Id, null, request.UserId, admin.Id, true, request.CreatedAt, now, "アカウントの削除", request.Reason, decisionReason); // 申請者の理由は、直後の消去（EraseAsync）で消える

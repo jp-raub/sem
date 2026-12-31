@@ -15,7 +15,8 @@ try{
  await using var provider=services.BuildServiceProvider();await using var scope=provider.CreateAsyncScope();var db=scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();var users=scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();await SqliteStorageInitializer.InitializeAsync(db);
  var clock=new FixedClock(DateTimeOffset.Parse("2030-01-01T00:00:00Z"));
  var sender=new FakeMail();
- AccountDeletionService Service(ISemEmailSender? m)=>new(db,clock,m);
+ var protection=Microsoft.AspNetCore.DataProtection.DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(Path.GetTempPath(),"sem-account-deletion-keys-"+Guid.NewGuid().ToString("N"))));
+ AccountDeletionService Service(ISemEmailSender? m)=>new(db,clock,m,protection);
  ApplicationUser Make(string id,string name,bool admin=false,bool bootstrap=false,bool enabled=true){var u=new ApplicationUser{Id=id,UserName=id+"@example.invalid",NormalizedUserName=(id+"@example.invalid").ToUpperInvariant(),Email=id+"@example.invalid",NormalizedEmail=(id+"@example.invalid").ToUpperInvariant(),EmailConfirmed=true,Enabled=enabled,IsAdmin=admin,Bootstrap=bootstrap,DisplayName=name,SecurityStamp="stamp-"+id,PasswordHash="PRIVATE_HASH",ConcurrencyStamp="c"};db.Users.Add(u);return u;}
  var admin=Make("admin","管理者",admin:true);Make("admin2","管理者2",admin:true);Make("priv","特権",admin:true,bootstrap:true);var target=Make("target","削除する人");Make("other","別の人");Make("third","三人目");
  db.SessionEvents.Add(new SessionEvent{Id="e1",Title="合成イベント",Location="合成",ScheduledDate="2030-01-01T13:00:00+09:00",Description="x",AnnouncementMessage="x",ManualPhaseOverride=true,PhaseKind="Hidden",Phases=[],Admins=[new(){EventId="e1",UserId="target"}]});
@@ -79,6 +80,7 @@ var kept=new (string Table,string Column)[]
  Check((await svc.RequestAsync(S("target"),new string('あ',501),default)).Status==AccountDeletionStatus.Invalid,"理由が長いと拒否");
  var req=await svc.RequestAsync(S("target"),"使わなくなったため",default);
  Check(req.Status==AccountDeletionStatus.Ok&&req.Value!.State=="pending","申請できる");
+ Check(sender.Sent.Count==1&&sender.Sent[0].Recipient=="target@example.invalid"&&sender.Sent[0].Subject=="SEM アカウント削除の申請を受け付けました"&&!sender.Sent[0].TextBody.Contains("使わなくなった")&&!sender.Sent[0].TextBody.Contains("SEM-")&&!sender.Sent[0].TextBody.Contains("http"),"申請の受付を本人へメールで知らせる（理由・キー・URLは載せない。QNT22）");
  Check((await svc.RequestAsync(S("target"),"もう一度",default)).Status==AccountDeletionStatus.Conflict,"確認待ちは1件まで");
  Check(await db.Audits.AnyAsync(a=>a.Action==AccountDeletionService.RequestedAction&&a.ActorId=="target"),"申請は監査に残る");
  Check(await db.Messages.CountAsync(m=>m.Title.Contains("アカウント削除の申請"))==3,"全体管理者3人（特権を含む）の受信箱へ通知");
@@ -110,6 +112,9 @@ var kept=new (string Table,string Column)[]
  Check(sender.Sent.Count==1&&sender.Sent[0].Recipient=="target@example.invalid","復旧キーを本人の登録メールへ1通送る");
  var body=sender.Sent[0].TextBody;var keyText=System.Text.RegularExpressions.Regex.Match(body,@"SEM-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}").Value;
  Check(keyText.Length==27,"メール本文に復旧キー（SEM-5字×4）");
+ var stash=await db.AccountDeletionMails.AsNoTracking().SingleAsync();
+ Check(stash.RequestId==id&&stash.Status=="Pending"&&stash.Expires-stash.Due==7*24*3600&&!stash.ProtectedPayload.Contains("target@example.invalid")&&!stash.ProtectedPayload.Contains("削除する人")&&!stash.ProtectedPayload.Contains(keyText),"承認で完了メールの宛先・表示名を暗号化して一時保存する（平文・キーを含まない）");
+ Check(AccountDeletionMailer.Open(protection,stash.ProtectedPayload) is {To:"target@example.invalid",Name:"削除する人"},"保存した宛先は復号できる");
  var stored=await db.DeletedAccounts.SingleAsync();
  Check(stored.UserId=="target"&&stored.RecoveryKeyHash==AccountDeletionService.KeyHash(AccountDeletionService.NormalizeKey(keyText)!)&&!stored.RecoveryKeyHash.Contains(keyText),"キー本体は保存せずハッシュだけ");
  Check(AccountDeletionService.NormalizeKey(keyText.ToLowerInvariant().Replace("-"," "))==AccountDeletionService.NormalizeKey(keyText)&&AccountDeletionService.NormalizeKey("SEM-xx")==null,"キーは大文字小文字・区切りを問わず照合でき、形式違いは拒否");
@@ -134,7 +139,7 @@ var kept=new (string Table,string Column)[]
  Check(await db.Users.AnyAsync(x=>x.Id=="other"&&x.Enabled&&x.Email!=null)&&!await db.DeletedAccounts.AnyAsync(d=>d.UserId=="other"),"却下ではアカウントを消さない");
  Check(await db.Messages.AnyAsync(m=>m.UserId=="other"&&m.Title.Contains("承認されませんでした")),"却下は本人の受信箱へ通知");
  Check(await db.AccountDeletionRequests.AnyAsync(r=>r.Id==id2&&r.Status=="Rejected"&&r.Reason==""),"却下後は理由を消去");
- Check(sender.Sent.Count==1,"却下ではメールを送らない");
+ Check(sender.Sent.Count==2&&sender.Sent.Count(m=>m.Subject.Contains("復旧キー"))==1&&sender.Sent.Count(m=>m.Subject.Contains("申請を受け付けました"))==1,"却下では結果のメールを送らない（承認の復旧キーと、申請の受付だけ）");
  // ======== アカウント復旧（履歴の引き継ぎ） ========
  var rec=new AccountRecoveryService(db,clock);
  var staysKept=new[]{"PasskeyRecoveryOperations.UserId","PasskeyRecoveryOperations.AdminId","PasskeyRecoveryAdminChallenges.AdminId","PasskeyRecoveryAudits.AdminId","PasskeyRecoveryAudits.TargetUserId",
