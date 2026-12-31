@@ -70,7 +70,7 @@ async function body(args) {
 
  // ---- 補助 ----
  // 背景のワーカーが画面の操作と無関係に書く表（日次ダイジェストは日本時間の送信時刻を過ぎた最初の周期で1行足す）は、操作の前後の比較から外す。時刻によって失敗する原因だった。
- const WORKER_OWNED = ['DailyDigestRuns', 'NotificationReservations', 'NotificationScheduleStates'];
+ const WORKER_OWNED = ['DailyDigestRuns', 'DailyDigestMails', 'NotificationReservations', 'NotificationScheduleStates', 'EventPhaseNotices']; // 通知ワーカーが自分の周期で書く表（EventPhaseNotices＝フェーズ変更の通知の基準。作成サービスを通さず入れたイベントには、ワーカーが初回に行を足す）
  const tables = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(r => r.name).filter(n => !WORKER_OWNED.includes(n));
  const fp = () => Object.fromEntries(tables.map(t => { let rows; try { rows = all('SELECT * FROM "' + t + '" ORDER BY rowid'); } catch { rows = all('SELECT * FROM "' + t + '"'); } return [t, JSON.stringify(rows)]; }));
  const changedTables = (a, b) => tables.filter(t => a[t] !== b[t]).join(',');
@@ -203,7 +203,13 @@ async function drafts(c) {
  await themeModal('合成既存甲', {}); await page.locator('#modal-submit').click();
  check((await modalError()).includes('重複'), 'カスタムの名前と同じ：止める');
  await themeModal(secret + '一', { Accent: '#aa3366', Background: '#fbf3f6', Surface: '#fffafb', Text: '#36212a' }); await applyModal();
- check((await names()).includes(secret + '一') && (await dirty()).includes('テーマ設定に未保存の変更があります') && await commitBtn().isEnabled() && await page.locator('[data-theme-delete]').count() === 4 && (await optionText('#site-theme-color')).includes(secret + '一') && posts.length === n0 && changedTables(fp0, fp()) === '', '追加：下書きに現れ、サイト既定の選択肢にも出る。保存可。POST 0・DB不変');
+ { // 条件を分けて数え、落ちたときにどの条件か（変わった表を含む）が残るようにする
+  const parts = { 名前が下書きに出る: (await names()).includes(secret + '一'), 未保存の表示: (await dirty()).includes('テーマ設定に未保存の変更があります'), 保存可: await commitBtn().isEnabled(), 削除ボタン4: await page.locator('[data-theme-delete]').count() === 4, 既定の選択肢に出る: (await optionText('#site-theme-color')).includes(secret + '一'), POST0: posts.length === n0 };
+  const changed = changedTables(fp0, fp()); parts['DB不変（' + changed + '）'] = changed === '';
+  const bad = Object.entries(parts).filter(([, v]) => !v).map(([k]) => k);
+  if (bad.length) console.log('  [診断] 落ちた条件: ' + bad.join(' / '));
+  check(bad.length === 0, '追加：下書きに現れ、サイト既定の選択肢にも出る。保存可。POST 0・DB不変');
+ }
  await editDraft('合成既存甲', '合成改名甲', {}); check((await names()).includes('合成改名甲') && !(await names()).includes('合成既存甲'), 'カスタムの改名：下書きに反映');
  // プレビュー：サイト既定に下書きの新規テーマを選ぶ→CSS変数・明るさが変わる（個人設定なし）
  await siteColor().selectOption({ label: secret + '一' });
