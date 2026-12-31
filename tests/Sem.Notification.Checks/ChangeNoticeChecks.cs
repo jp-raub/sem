@@ -194,6 +194,20 @@ static class ChangeNoticeChecks
         var spMsgs = await e.Db(d => d.Messages.AsNoTracking().Where(m => m.UserId == sp.Id).Select(m => m.Title).ToListAsync());
         Check(spMsgs.Count == 4 && spMsgs.Any(t => t.Contains("観覧が確定")) && spMsgs.Any(t => t.Contains("キャンセル待ちを受け付け")) && spMsgs.Any(t => t.Contains("観覧を取り消し")) && spMsgs.Any(t => t.Contains("取り消しを申請")), "観覧・キャンセル待ち・取り消しの申請の受付は、操作ごとに受信箱へ1通");
         var spRows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().Where(x => x.UserId == sp.Id).ToListAsync());
-        Check(spRows.Count == 4 && spRows.All(r => r.Channel == "Push" && r.Kind == "registration") && spRows.Count(r => r.ExcludeSessionHash == "s-sp-a") == 1, "Pushの配信行は4件。本人の操作の1件だけ操作した端末を除く");
+        var spPush = spRows.Where(r => r.Channel == "Push").ToList(); var spMail = spRows.Where(r => r.Channel == "Mail").ToList();
+        Check(spPush.Count == 4 && spPush.All(r => r.Kind == "registration") && spPush.Count(r => r.ExcludeSessionHash == "s-sp-a") == 1, "Pushの配信行は4件。本人の操作の1件だけ操作した端末を除く");
+        // 観覧・キャンセル待ち・取り消し・解除申請の受付は、集約メール（QNT32〜35）の接続まで、メールを送らない。
+        Check(spMail.Count == 0, "観覧・解除申請の受付は、決定どおり集約メールへ接続するまで配信キューにメールの行を作らない（受信箱とPushのみ）");
+        var mailer = new FakeMailSender();
+        await e.NewWorker(mail: mailer).RunOnceAsync(CancellationToken.None);
+        Check(mailer.Count == 0, "観覧・解除申請の受付のメールは送られない（二重送信なし）");
+        Check(await e.Db(d => d.BusinessNotifications.CountAsync(x => x.UserId == sp.Id)) == 0, "二重送信なし：これらの通知は集約メールの保管（BusinessNotifications）には積まない（メールは配信キューの1通だけ）");
+        // 繰り上げ（集約の対象外）は、同じ設定で配信キューから1通ずつ送る。メールをオフにした人には作らない。
+        var pr = await e.SeedUser("rg4"); var prOff = await e.SeedUser("rg5");
+        await e.Db(async d => { d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = prOff.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
+        await e.AddDevice(prOff, "pr-off");
+        await e.Db(async d => { foreach (var u in new[] { pr, prOff }) { await NoticeDeliveryPlanner.AdmitAsync(d, RegistrationNotices.SettingKind, EventWaitlistService.NoticeKind, "ev|1|" + u.Id, [u.Id], e.Clock.Unix, null, CancellationToken.None); } });
+        var prRows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().Where(x => x.UserId == pr.Id || x.UserId == prOff.Id).ToListAsync());
+        Check(prRows.Count(r => r.UserId == pr.Id && r.Channel == "Mail") == 1 && !prRows.Any(r => r.UserId == prOff.Id && r.Channel == "Mail") && prRows.Any(r => r.UserId == prOff.Id && r.Channel == "Push"), "繰り上げ：メールの行は設定がオンの人だけ（オフの人はPushだけ）");
     }
 }
