@@ -217,6 +217,18 @@ static class OverviewChecks
             Check(n1.BaseLocation == "合成会場" && n1.BaseScheduledDate == StoredStart, "日時・会場が変わらない保存では、送信待ちの変更前の値も行数も変えない");
         });
 
+        // 公開済み（開催日時を過ぎて閲覧になっている）イベントは、開催日時を未来へ変えて非表示へ戻せない（QNT40補足・QTT11〜13）。
+        await SeedEvent(h, "ov-e4", manager);
+        var toPast = await m.Post(Path("ov-e4"), Body(1, 0, b => { b["scheduledDate"] = "2020-01-01T00:00:00+09:00"; b["opensAt"] = null; }));
+        Check(toPast.Code == 200, "（前提）開催日時を過去へ変える保存は通り、イベントは閲覧（公開）になる");
+        var backToFuture = await m.Post(Path("ov-e4"), Body(2, 0, b => { b["scheduledDate"] = "2032-03-04T19:00:00+09:00"; b["opensAt"] = null; }));
+        Check(backToFuture.Code == 400 && Code(backToFuture) == "scheduledDatePublished" && !backToFuture.Body.Contains(Sentinel), "公開済みで、開催日時を未来へ変えると非表示に戻るため400 scheduledDatePublished");
+        await h.Db(async d => Check((await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == "ov-e4")).ScheduledDate == "2019-12-31T15:00:00.000Z" && (await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == "ov-e4")).RowVersion == 2, "拒否した保存は何も書かない（開催日時・版が変わらない）"));
+        var titleOnly = await m.Post(Path("ov-e4"), Body(2, 0, b => { b["title"] = "題名だけの変更"; b["scheduledDate"] = "2020-01-01T00:00:00+09:00"; b["opensAt"] = null; }));
+        Check(titleOnly.Code == 200, "開催日時を変えない保存（題名だけ）は公開済みでも通る");
+        var laterPast = await m.Post(Path("ov-e4"), Body(3, 0, b => { b["scheduledDate"] = "2021-05-05T10:00:00+09:00"; b["opensAt"] = null; }));
+        Check(laterPast.Code == 200, "開催日時を別の過去の日へ変える保存は（閲覧のままなので）通る");
+
         // ---- 配色：行の作成・変更・据え置き -------------------------------------------------------------------
         var (v, tv) = await Ver(m, E1);
         var withTheme = await m.Post(Path(E1), Body(v, tv, b => { b["themeId"] = "rose"; b["mode"] = "dark"; }));

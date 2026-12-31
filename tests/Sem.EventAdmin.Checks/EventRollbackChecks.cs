@@ -309,6 +309,7 @@ static partial class EventRollbackChecks
         Check(EventRollbackRunner.SpecsMatchCatalog(), "（前提）置き換えの仕様の表の順がカタログと同じ");
         await RunDisabledAsync();
         await RunMainAsync();
+        await RunPublishedHiddenAsync();
         await RunFaultsAsync();
         await RunLimitsAsync();
         await RunNoticeAsync(); // 知らせ（T57 PR⑤）：EventRollbackNoticeChecks.cs
@@ -743,6 +744,32 @@ static partial class EventRollbackChecks
             Check(await OpCount(h) == opsD + 1 && same.Count(r => r.Code == 200 && !r.Json().GetProperty("replayed").GetBoolean()) == 1,
                 "同じ operationId の同時送信は1回分だけ実行される。実際：" + string.Join(",", same.Select(r => r.Code + Code(r))));
             Check(Canon(Load(h.DbPath, E2)) == e2Before, "（最後）E2 の対象15表すべてが、全てのロールバックの後も不変（T1）");
+        }
+        finally { await Stop(x); }
+    }
+
+    // 公開済みのイベントは、ロールバックで非表示へ戻さない（QNT40補足）。取得時は非表示、いまは公開（手動で閲覧）→ 実行・プレビューとも409 published-hidden。
+    // 再認証は消費せず、操作の記録・DBは変わらない。
+    static async Task RunPublishedHiddenAsync()
+    {
+        var x = await Start(o => o.EventRollbackReauthFailureLimit = 100000);
+        try
+        {
+            var h = x.H;
+            await Apply(x, false);
+            await Sql(h, "INSERT INTO Phases (Id,EventId,Kind,Name,MaxPicks,IsActive,SortOrder) VALUES ('rb-e1:view','rb-e1','View','閲覧',0,0,9)");
+            var snap = await TakeSnapshot(x, E1);
+            var pv = await Preview(x, E1, snap);
+            Check(true, "（前提）非表示の状態のスナップショットを取得し、非表示のうちはプレビューできる");
+            await Sql(h, "UPDATE Phases SET IsActive=0 WHERE Id='rb-e1:hidden'", "UPDATE Phases SET IsActive=1 WHERE Id='rb-e1:view'", "UPDATE SessionEvents SET ManualPhaseOverride=1 WHERE Id='rb-e1'");
+            var before = Canon(Load(h.DbPath, E1)); var ops = await OpCount(h);
+            var run = await Rb(x, x.Ca, x.Admin, E1, pv); var prev = await PreviewRaw(x, x.Ca, E1, snap);
+            Check(run.Code == 409 && Code(run) == "published-hidden" && prev.Code == 409 && Code(prev) == "published-hidden", "公開済みを非表示へ戻すロールバックは409 published-hidden（実行・プレビュー）。実際：" + run.Code + " " + run.Body);
+            Check(run.Body.Contains("一度公開したイベントは非表示へ戻せない", StringComparison.Ordinal), "理由は利用者に分かる言葉で出る");
+            Check(await Used(h) == 0 && await OpCount(h) == ops && Canon(Load(h.DbPath, E1)) == before, "拒否では再認証を消費せず、操作の記録もイベントの状態も変わらない");
+            await Sql(h, "UPDATE SessionEvents SET ManualPhaseOverride=0 WHERE Id='rb-e1'", "UPDATE Phases SET IsActive=0 WHERE Id='rb-e1:view'", "UPDATE Phases SET IsActive=1 WHERE Id='rb-e1:hidden'");
+            var ok = await PreviewRaw(x, x.Ca, E1, snap);
+            Check(ok.Code == 200, "いまも非表示なら（公開していないので）プレビューは通る。実際：" + ok.Code);
         }
         finally { await Stop(x); }
     }
