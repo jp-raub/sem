@@ -419,3 +419,13 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - アカウント削除に本人の列はない（受信箱の通知が本人の行）。イベントのロールバックでは戻さない（時刻を基準にする派生状態。`EventSnapshotCatalog.Excluded`）。
 - 区分は前例どおり manual（`migration-classes.json`）。生成は前例と同じ設計時ファクトリー。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`tests/Sem.Notification.Checks`（`ChangeNoticeChecks`）、`scripts/storage-source-checks.py`。**実DB・公開版への適用は未実施**。
+
+### フェーズの変更通知の基準（migration `AddEventPhaseNotices`）
+
+有効migrationは**82件**（直前は `AddAccountMailSchema`）。**表 `EventPhaseNotices` の追加だけ**（既存の表・列・行は変更しない。既存DBへ行も作らない）。決定はQNT37・38。
+
+- 1行＝1イベント。主キー `EventId`（`SessionEvents` へのFK・Restrict）、`ObservedClass`（Hidden／Registration／Other。CHECK）、`ObservedPhaseId`（NULL可）、`Published`（一度でも非表示でなくなったか。「公開」を1イベント1回にするため）、`PendingBaseClass`／`PendingBasePhaseId`／`PendingAt`（手動の切り替えを最後から10分で1通にまとめる待ち。3つはそろってNULLか、そろって入る。CHECK）、`UpdatedAt`（CHECK 1以上）。
+- 有効なフェーズは時刻から計算するため切り替えの瞬間が記録されない。通知ワーカーが最後に見た状態を持ち、変わったときだけ送る（後続のPR）。個人情報・宛先・鍵は持たない。
+- この変更は表を足すだけで、動作は変えない。既存のイベントの行は、後続のPRの通知ワーカーが初回に「通知済み」として黙って作る（適用の直後に通知は出ない）。
+- イベントのロールバックでは戻さない（派生状態。`EventSnapshotCatalog`）。区分は前例どおり manual。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。

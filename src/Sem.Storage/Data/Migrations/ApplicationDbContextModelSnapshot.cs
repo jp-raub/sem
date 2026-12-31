@@ -4381,6 +4381,49 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("EmailTickets");
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.EventPhaseNotice", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ObservedClass")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ObservedPhaseId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PendingAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PendingBaseClass")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PendingBasePhaseId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Published")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("EventId");
+
+                    b.ToTable("EventPhaseNotices", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EventPhaseNotice_At", "\"UpdatedAt\">0");
+
+                            t.HasCheckConstraint("CK_EventPhaseNotice_Class", "\"ObservedClass\" IN ('Hidden','Registration','Other')");
+
+                            t.HasCheckConstraint("CK_EventPhaseNotice_Pending", "(\"PendingAt\" IS NULL AND \"PendingBaseClass\" IS NULL AND \"PendingBasePhaseId\" IS NULL) OR (\"PendingAt\">0 AND \"PendingBaseClass\" IN ('Hidden','Registration','Other'))");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.Invitation", b =>
                 {
                     b.Property<string>("Id")
@@ -6397,6 +6440,15 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithOne()
                         .HasForeignKey("Sem.Web.Runtime.EmailChangeRateState", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.EventPhaseNotice", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
