@@ -153,6 +153,20 @@ static class ListChecks
         var bigReads = bj.GetProperty("reads").EnumerateArray().Select(x => x.GetProperty("at").GetString()!).ToArray(); var bigHist = bj.GetProperty("history").EnumerateArray().Select(x => x.GetProperty("at").GetString()!).ToArray();
         Check(big.Code == 200 && bigReads.Length == 200 && bigHist.Length == 200, "reads・historyは最大200件");
         Check(bigReads[0] == T(1249) && bigReads[199] == T(1050) && bigReads.SequenceEqual(bigReads.OrderByDescending(x => x, StringComparer.Ordinal)) && bigHist[0] == T(1249) && bigHist[199] == T(1050) && bigHist.SequenceEqual(bigHist.OrderByDescending(x => x, StringComparer.Ordinal)), "上限は最も新しい200件（古い50件を切り捨て）で新しい順");
+        // ---- 履歴の続き（GET …/reception-log）：先頭200件の続きを、起点（readsNext／historyNext）から同じ件数ずつ ----
+        string LogPath(string e, string kind, string? cursor = null) => $"/api/ui/events/{e}/reception-log?kind={kind}" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
+        var readsNext = bj.GetProperty("readsNext").GetString(); var historyNext = bj.GetProperty("historyNext").GetString();
+        Check(readsNext is not null && historyNext is not null && (await cmgr.Get(ListPath(EX))).Body.Contains("\"readsNext\""), "250件あると、一覧が続きの起点（readsNext・historyNext）を返す");
+        var pr = await cmgr.Get(LogPath(EX, "reads", readsNext)); var ph = await cmgr.Get(LogPath(EX, "history", historyNext));
+        var pra = pr.Json().GetProperty("reads").EnumerateArray().Select(x => x.GetProperty("at").GetString()!).ToArray(); var pha = ph.Json().GetProperty("history").EnumerateArray().Select(x => x.GetProperty("at").GetString()!).ToArray();
+        Check(pr.Code == 200 && ph.Code == 200 && NoStore(pr) && NoStore(ph) && pra.Length == 50 && pha.Length == 50 && pra[0] == T(1049) && pra[49] == T(1000) && pha[0] == T(1049) && pha[49] == T(1000), "続きは先頭の次から50件で、重複も欠けもない（古い順の末尾まで）");
+        Check(pr.Json().GetProperty("next").ValueKind == JsonValueKind.Null && ph.Json().GetProperty("next").ValueKind == JsonValueKind.Null && !pr.Body.Contains("合成@") && !ph.Body.Contains("note"), "末尾の次は null。メールや受付メモは出ない");
+        Check((await cmgr.Get(LogPath(EX, "reads"))).Json().GetProperty("reads").GetArrayLength() == 200 && (await cmgr.Get(LogPath(EX, "reads"))).Json().GetProperty("next").GetString() == readsNext, "起点なしは先頭ページで、一覧の先頭と同じ起点を返す");
+        foreach (var bad in new[] { $"/api/ui/events/{EX}/reception-log", LogPath(EX, "nope"), LogPath(EX, "reads", "x"), LogPath(EX, "reads", "2026-12-01T01:00:00.000Z|1;DROP"), LogPath(EX, "reads") + "&x=1", LogPath(EX, "reads") + "&kind=history", LogPath(EX, "reads", T(10) + "|99999999999999999999") })
+        { var rb = await cmgr.Get(bad); Check(rb.Code == 400 || rb.Code == 500, "不正なクエリは400（または固定語の500）で、成功にしない: " + bad); }
+        Check((await anon.Get(LogPath(EX, "reads"))).Code == 401, "ログインしていなければ401");
+        var nf1 = await cp1.Get(LogPath(EX, "reads")); var nf2 = await cmgr.Get(LogPath("no-such-event", "reads"));
+        Check(nf1.Code == 404 && nf2.Code == 404 && nf1.Body == nf2.Body, "管理者でない人も、存在しないイベントも、同じ本文の404");
         Check(bj.GetProperty("participants")[0].GetProperty("lastRead").GetProperty("at").GetString() == T(1249), "最終読取は上限の影響を受けない最新");
 
         // ---- 同一時刻の並び（At 降順→rowid 降順＝後に書いた行が先）と上限200の境界 --------------------------------------------

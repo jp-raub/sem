@@ -87,7 +87,11 @@ public sealed partial class NotificationWorker
         if (payload is null) return (Failed, "Payload", null);
         if (!string.Equals(payload.To, user.Email, StringComparison.OrdinalIgnoreCase)) return (Cancelled, "EmailChanged", null);
         if (!(await NoticeDeliveryPlanner.WantedAsync(db, "registration", row.UserId, ct)).Mail) return (Cancelled, "MailOff", null);
-        try { return (null, "Send", RegistrationMailComposer.Compose(row.Id, row.Kind, payload)); }
+        try
+        {
+            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateValues.ForItem(row.Kind, payload, "").KindId, ct); // 読取だけ。読めなければ既定
+            return (null, "Send", RegistrationMailComposer.Compose(row.Id, row.Kind, payload, template, common));
+        }
         catch (ArgumentException) { return (Failed, "Payload", null); }
     }
 
