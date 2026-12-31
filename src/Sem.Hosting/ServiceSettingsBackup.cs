@@ -109,7 +109,7 @@ public sealed class ServiceSettingsBackupWriter(ProductSettings product, BackupS
                     schema = ServiceSettingsBackupCatalog.Schema, kind = "service-settings",
                     createdAt = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                     files = new[] { new { file = SettingsFile, sha256 = SnapshotParts.HashFile(file) } },
-                    contentSha256 = contentSha, migrations, bytes
+                    contentSha256 = contentSha, migrations, shapeVersion = ServiceSettingsRestorer.ShapeVersion, bytes
                 });
                 marker.Flush(true);
             }

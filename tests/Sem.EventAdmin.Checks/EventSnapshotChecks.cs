@@ -320,7 +320,7 @@ static class EventSnapshotChecks
             await Exec(h, "INSERT INTO \"Songs\" (\"Id\",\"EventId\",\"Title\",\"Artist\",\"PerformanceSeconds\",\"SortOrder\") VALUES ('es-s3',$e,'後から足した曲','合成',270,3)", ("$e", E1));
             var s3 = await RoleChecks.All(h); var treeBefore = Tree(root);
             var pv = await Preview(cm, E1, snapshotId); var pj = pv.Json();
-            Check(pv.Code == 200 && Keys(pj).SequenceEqual(["counts", "previewFingerprint", "snapshot", "users"]) && pj.GetProperty("previewFingerprint").GetString()!.Length == 64 && pj.GetProperty("snapshot").GetProperty("snapshotId").GetString() == snapshotId, "担当管理者のプレビューは200・キー固定・指紋は64桁。実際：" + pv.Body[..Math.Min(400, pv.Body.Length)]);
+            Check(pv.Code == 200 && Keys(pj).SequenceEqual(["counts", "keptTables", "previewFingerprint", "snapshot", "users"]) && pj.GetProperty("previewFingerprint").GetString()!.Length == 64 && pj.GetProperty("snapshot").GetProperty("snapshotId").GetString() == snapshotId, "担当管理者のプレビューは200・キー固定・指紋は64桁。実際：" + pv.Body[..Math.Min(400, pv.Body.Length)]);
             var users = pj.GetProperty("users").EnumerateArray().ToDictionary(u => u.GetProperty("profileId").GetString()!, u => u);
             Check(users.Count == 4 && users.ContainsKey(u1.Id) && users.ContainsKey(u2.Id) && users.ContainsKey(u4.Id) && users.ContainsKey(u6.Id), "影響を受けるのは u1・u2・u4・u6 の4人だけ（変わらない人・回答だけ変わった人・他イベントの枠は出ない）。実際：" + users.Count);
             Check(users[u1.Id].GetProperty("change").GetString() == "added" && users[u1.Id].GetProperty("before").GetArrayLength() == 0 && users[u1.Id].GetProperty("after").GetArrayLength() == 1 &&
@@ -357,12 +357,15 @@ static class EventSnapshotChecks
             Check(other404.Code == 404 && none404.Code == 404 && other404.Body == none404.Body && other404.Headers == none404.Headers && other404.Body == denied[0].Body && deniedAgain.Body == other404.Body, "別イベントのID・存在しないIDは、権限なしと同じ404（本文・ヘッダー）");
             Check((await Preview(co, E2, snapshotId)).Code == 404, "（確認）E1 のIDを E2 の担当管理者が E2 で使っても404");
 
-            // ---- 版が違えば戻せない：一覧は restorable=false、プレビューは409 incompatible ----------------------------------------------------------
+            // ---- 形が違えば戻せない：一覧は restorable=false、プレビューは409 incompatible。migrationが増えただけなら戻せる ------------------------------------
             await Exec(h, "INSERT INTO \"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") VALUES ('99990101000000_FutureCheck','10.0.0')");
+            Check((await Get(ca, E1)).Json().GetProperty("snapshots").EnumerateArray().All(i => i.GetProperty("restorable").GetBoolean()) && (await Preview(ca, E1, snapshotId)).Code == 200, "migrationが増えただけなら、一覧は restorable=true・プレビューできる");
+            await Exec(h, "DELETE FROM \"__EFMigrationsHistory\" WHERE \"MigrationId\" = '99990101000000_FutureCheck'");
+            await Exec(h, "ALTER TABLE \"EventComments\" RENAME COLUMN \"Body\" TO \"BodyZz\"");
             var incompatibleList = (await Get(ca, E1)).Json().GetProperty("snapshots").EnumerateArray().ToArray();
             var inc = await Preview(ca, E1, snapshotId);
-            Check(incompatibleList.All(i => !i.GetProperty("restorable").GetBoolean()) && inc.Code == 409 && Code(inc) == "incompatible", "migrationが違えば一覧は restorable=false・プレビューは409 incompatible。実際：" + inc.Code);
-            await Exec(h, "DELETE FROM \"__EFMigrationsHistory\" WHERE \"MigrationId\" = '99990101000000_FutureCheck'");
+            Check(incompatibleList.All(i => !i.GetProperty("restorable").GetBoolean()) && inc.Code == 409 && Code(inc) == "incompatible", "保管にある列が無ければ一覧は restorable=false・プレビューは409 incompatible。実際：" + inc.Code);
+            await Exec(h, "ALTER TABLE \"EventComments\" RENAME COLUMN \"BodyZz\" TO \"Body\"");
             Check((await Preview(ca, E1, snapshotId)).Code == 200, "（確認）元に戻せば再びプレビューできる");
 
             // ---- 改ざん・破損：verified.json の sha256 と合わなければ失敗（成功にしない） -------------------------------------------------------------

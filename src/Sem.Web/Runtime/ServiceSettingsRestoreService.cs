@@ -26,12 +26,13 @@ public sealed class ServiceSettingsRestoreService(IServiceProvider services, Tim
             var safety = await WriterFor(product, backup).RunAsync(ct);
             if (safety.Stage is not ("ok" or "unchanged")) return new(safety.Stage == "busy" ? "busy" : "backup", []);
         }
-        var result = await Task.Run(() => ServiceSettingsRestorer.Apply(product.Database, content, migrations, session.UserId, now, dryRun), ct);
+        var result = await Task.Run(() => ServiceSettingsRestorer.Apply(product.Database, content, session.UserId, now, dryRun), ct);
         if (dryRun || result.Stage != "ok") return result;
         services.GetService<ServiceSettingsBackupTrigger>()?.Notify(); // 戻した後の状態も保管する（同じ内容なら作られない）
         try
         {
-            db.Audits.Add(new Audit { Id = "ssr:" + Guid.NewGuid().ToString("N"), ActorId = session.UserId, Action = AuditAction, EntityId = AuditEntity, At = now.ToUnixTimeSeconds(), Detail = result.Total + "件" });
+            var restoredState = AuditState.Build(("戻した時点のバックアップ", id), ("戻した項目数", result.Total));
+            db.Audits.Add(new Audit { Id = "ssr:" + Guid.NewGuid().ToString("N"), ActorId = session.UserId, Action = AuditAction, EntityId = AuditEntity, At = now.ToUnixTimeSeconds(), Detail = result.Total + "件", AfterState = restoredState });
             await db.SaveChangesAsync(CancellationToken.None);
         }
         catch (Exception e) when (e is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException) { } // 戻した結果は変えない（記録の失敗の詳細は出さない）

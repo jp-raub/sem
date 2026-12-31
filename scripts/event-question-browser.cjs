@@ -59,10 +59,15 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  const nq = (text, type = 'YesNo', extra = {}) => ({ id: null, text, type, required: false, disabled: false, public: false, publicText: false, ...extra });
  // 別画面・別の管理者の保存の代わり（製品の公開APIだけを使う）。edit(ed, body) で本文を書き換える。
  const qApi = async (id, edit) => { await budget(); const ed = await qGet(id), body = { operationId: crypto.randomUUID(), expectedVersion: ed.questionVersion, questions: ed.questions.map(qIn), deleted: [] }; edit?.(ed, body); const r = await apiPost('/api/ui/events/' + id + '/questions', body); return { status: r.status(), body: await r.json().catch(() => null), sent: body }; };
+ const createStamps = [];
  const mkEvent = async (title, date = '2031-06-01T19:00:00+09:00') => {
+  // イベントの作成は書込みと同じIP別60/分に加えて作成10/分の流量がある。budget()を通さず作ると429（本文なし）になり、下の r.json() が「Unexpected end of JSON input」で落ちた。
+  for (;;) { const now = Date.now(); if (createStamps.filter(t => now - t < 61000).length < 9) break; await sleep(1500); }
+  await budget(); createStamps.push(Date.now());
   sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
   const editor = await (await context.request.get(base + '/api/ui/event-creation/editor')).json();
   const r = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: date, opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, { name: 'Gt', category: 'Play' }] });
+  if (r.status() !== 200 && r.status() !== 201) throw Error('イベントの作成に失敗 ' + r.status() + ' ' + (await r.text()).slice(0, 200));
   return (await r.json()).id;
  };
  const asAssigned = id => { sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME); if (!get('SELECT 1 AS x FROM EventAdmins WHERE EventId = ? AND UserId = ?', id, ME)) { const template = get('SELECT * FROM EventAdmins LIMIT 1'); const row = { ...template, EventId: id, UserId: ME }; sql.prepare('INSERT INTO EventAdmins (' + Object.keys(row).map(k => '"' + k + '"').join(',') + ') VALUES (' + Object.keys(row).map(() => '?').join(',') + ')').run(...Object.values(row)); } };

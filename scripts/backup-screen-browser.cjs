@@ -344,13 +344,14 @@ async function body({ page, context, reference, base, check, database, errors, r
    // 設定のロールバック
    const PV = /\/api\/ui\/admin\/service-settings-backups\/.+/; const rs = { restores: [], previewPlan: null, restorePlan: { body: null } };
    const NOT = 'メール送信設定（SMTP）・組込みのテーマ・イベント・アカウント・回答などは戻しません。';
-   const pv = o => ({ tables: [{ table: '共通設定', changed: 1 }, { table: 'メール文面', changed: 0 }], total: 1, notRestored: NOT, ...o });
+   const pv = o => ({ tables: [{ table: '共通設定', changed: 1 }, { table: 'メール文面', changed: 0 }], total: 1, kept: [], notRestored: NOT, ...o });
    rs.previewPlan = { body: pv() }; rs.restorePlan = { body: { restored: true, ...pv() } };
    const rsHandler = r => { if (r.request().method() === 'GET') return r.fulfill({ status: rs.previewPlan.status ?? 200, contentType: 'application/json', body: JSON.stringify(rs.previewPlan.body ?? {}) }); rs.restores.push(r.request().postData()); return r.fulfill({ status: rs.restorePlan.status ?? 200, contentType: 'application/json', body: JSON.stringify(rs.restorePlan.body ?? {}) }); };
    await page.route(PV, rsHandler);
    await page.locator('[data-rollback="' + IDS + '"]').click(); await page.waitForSelector('#ssr-run');
    const pt = await page.locator('#ssb-restore').innerText();
    check(rs.restores.length === 0 && /共通設定：1件/.test(pt) && !/メール文面：/.test(pt) && /SMTP/.test(pt) && /戻す前の状態も自動で保管/.test(pt) && await page.locator('#ssr-run').isDisabled(), 'ロールバック（設定）：まず試算（変更のある項目・戻さないもの）。入力するまで実行できない');
+   check(await page.locator('#ssr-kept').count() === 0, '保管に全部ある場合は「今のまま残る項目」を出さない');
    await page.locator('#ssr-word').fill('もどす'); check(await page.locator('#ssr-run').isDisabled(), '違う語では実行できない');
    await page.locator('#ssr-word').fill('戻す'); await page.locator('#ssr-run').click(); await page.waitForSelector('#ssr-done');
    check(rs.restores.length === 1 && JSON.stringify(JSON.parse(rs.restores[0])) === JSON.stringify({ id: IDS, confirm: '戻す' }) && /戻しました（1件）/.test(await page.locator('#ssr-done').textContent()) && ct.gets >= 2, '実行：id と確認語だけを1回送る。終わったら一覧を読み直す');

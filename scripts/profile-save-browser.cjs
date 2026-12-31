@@ -172,7 +172,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   // 未ログインの別context（Cookieなし）。外部通信は遮断し、要求URL・console・保存領域を記録する。
   const guestCtx = await context.browser().newContext({ ignoreHTTPSErrors: true });
   const g = { urls: [], logs: [], resolves: [], external: [] };
-  await guestCtx.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { g.external.push(u.hostname); return route.abort(); } return route.continue(); });
+  await guestCtx.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { g.external.push(u.hostname); return route.abort(); } return route.continue().catch(e => { if (!/already handled/.test(String(e))) throw e; }); });
   guestCtx.on('request', r => { g.urls.push(r.url()); if (new URL(r.url()).pathname === '/api/ui/profile-qr/resolve') g.resolves.push(r.method() + ' ' + r.url()); });
   const settled = '.guest-profile .profile-card, .guest-profile .qr-denied';
   const openGuest = async hash => {
@@ -601,7 +601,8 @@ module.exports = async function ({ page, context, reference, base, check, appear
  // ---- 二重送信防止・保存中の定期読取／フォーカス・閉じても中断しない ----
  await open();
  await page.locator('[name=display]').fill('二重送信の検査');
- let held = null; const heldReady = new Promise(resolve => { page.route('**/api/ui/profile/text', route => { held = route; resolve(); }); });
+ // 保留するのは送信（POST）だけ。画像の表示や定期の読取（GET）まで保留すると、保留の変数が後の要求で上書きされ、先の要求が処理されないまま残る。
+ let held = null; const heldReady = new Promise(resolve => { page.route('**/api/ui/profile/text', route => { if (route.request().method() !== 'POST') return route.fallback(); held = route; resolve(); }); });
  const posts = count('POST', '/api/ui/profile/text');
  await paceEdit(1); await saveClick(); await heldReady;
  check(await page.locator('#modal-submit').isDisabled(), '送信中は保存ボタンを無効化');
@@ -766,7 +767,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(afterLost.imageVersion === lastVersion + 1, '画像の応答喪失：保存された可能性として再取得し、成功と断定しない');
  lastVersion = afterLost.imageVersion;
  // 送信中は選択・削除を無効化
- let heldImage = null; const heldImageReady = new Promise(resolve => { page.route('**/api/ui/profile/image', route => { heldImage = route; resolve(); }); });
+ let heldImage = null; const heldImageReady = new Promise(resolve => { page.route('**/api/ui/profile/image', route => { if (route.request().method() !== 'POST') return route.fallback(); heldImage = route; resolve(); }); });
  await setFile('s.png', 'image/png', smallPng);
  await heldImageReady;
  check(await page.locator('#profile-icon-file').isDisabled() && await page.locator('#reset-profile-icon').isDisabled(), '画像の送信中は選択・削除を無効化');

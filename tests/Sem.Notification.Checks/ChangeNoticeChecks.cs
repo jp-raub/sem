@@ -187,5 +187,13 @@ static class ChangeNoticeChecks
         var nodev = await e.SeedUser("rg2");
         await e.Db(async d => { d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = nodev.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
         Check((await e.Db(d => NoticeDeliveryPlanner.WantedAsync(d, "registration", nodev.Id, CancellationToken.None))).Mail, "端末がない間はオフにしていてもメールが必須（実効値）");
+        // 観覧の確定・キャンセル待ち・観覧の取り消し・参加の取り消し申請の受付：操作ごとに受信箱へ1通とPush（本人の操作は操作した端末を除く）
+        var sp = await e.SeedUser("rg3"); await e.AddDevice(sp, "sp-a"); await e.AddDevice(sp, "sp-b");
+        var kinds = new[] { RegistrationNotices.SpectatorConfirmedKind, RegistrationNotices.SpectatorWaitingKind, RegistrationNotices.SpectatorReleasedKind, RegistrationNotices.ReleaseRequestedKind };
+        await e.Db(async d => { var n = 0; foreach (var k in kinds) await RegistrationNotices.AddSimpleAsync(d, k, "合成イベント", "op-sp-" + n++, sp.Id, e.Clock.Unix, n == 1 ? "s-sp-a" : null, CancellationToken.None); });
+        var spMsgs = await e.Db(d => d.Messages.AsNoTracking().Where(m => m.UserId == sp.Id).Select(m => m.Title).ToListAsync());
+        Check(spMsgs.Count == 4 && spMsgs.Any(t => t.Contains("観覧が確定")) && spMsgs.Any(t => t.Contains("キャンセル待ちを受け付け")) && spMsgs.Any(t => t.Contains("観覧を取り消し")) && spMsgs.Any(t => t.Contains("取り消しを申請")), "観覧・キャンセル待ち・取り消しの申請の受付は、操作ごとに受信箱へ1通");
+        var spRows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().Where(x => x.UserId == sp.Id).ToListAsync());
+        Check(spRows.Count == 4 && spRows.All(r => r.Channel == "Push" && r.Kind == "registration") && spRows.Count(r => r.ExcludeSessionHash == "s-sp-a") == 1, "Pushの配信行は4件。本人の操作の1件だけ操作した端末を除く");
     }
 }

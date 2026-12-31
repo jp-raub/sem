@@ -10,7 +10,7 @@ public sealed record ServiceSettingsRestoreTable(string Table, int Changed);
 /// 戻す（または試す）結果。<see cref="Stage"/> は固定語：ok／not-found／unverified／checksum／schema／migrations／busy／backup／failed。
 /// 失敗のときは何も書き換えていない（1つのトランザクション）。<see cref="Tables"/> は ok のときだけ。
 /// </summary>
-public sealed record ServiceSettingsRestoreResult(string Stage, IReadOnlyList<ServiceSettingsRestoreTable> Tables)
+public sealed record ServiceSettingsRestoreResult(string Stage, IReadOnlyList<ServiceSettingsRestoreTable> Tables, IReadOnlyList<string>? Kept = null)
 {
     public int Total => Tables.Sum(t => t.Changed);
 }
@@ -46,6 +46,13 @@ public static class ServiceSettingsRestorer
     /// <summary>実行の確認として、利用者が入力する語（ボタンの押下だけでは実行しない）。</summary>
     public const string ConfirmWord = "戻す";
 
+    /// <summary>
+    /// 設定の「形の版」。列名が同じまま値の意味が変わるmigration（列の意味の変更・単位の変更・値の集合の変更）を入れるときは、この番号を1つ上げる。
+    /// 上げると、それ以前に取った保管は戻せなくなる（<c>schema</c>）。列の追加・削除は表の形の照合（<see cref="ShapeCompatible"/>）が見るので、上げなくてよい。
+    /// 保管（verified.json の <c>shapeVersion</c>）に記録する。無い古い保管は 1 とみなす。
+    /// </summary>
+    public const int ShapeVersion = 1;
+
     public const string NotRestored = "メール送信設定（SMTP）・組込みのテーマ・イベント・アカウント・回答などは戻しません。";
 
     // 保管は整数も 90.0 のように書くことがある。整数値は long に戻す（実数のまま書くと列がREALになる）。
@@ -75,6 +82,7 @@ public static class ServiceSettingsRestorer
             using var marker = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(entry.Dir, "verified.json")));
             var m = marker.RootElement;
             if (!m.TryGetProperty("kind", out var kind) || kind.GetString() != "service-settings" || !m.TryGetProperty("schema", out var schema) || schema.GetInt32() != ServiceSettingsBackupCatalog.Schema) return (null, null, "schema");
+            if ((m.TryGetProperty("shapeVersion", out var sv) && sv.ValueKind == JsonValueKind.Number ? sv.GetInt32() : 1) != ShapeVersion) return (null, null, "schema");
             var file = Path.Combine(entry.Dir, ServiceSettingsBackupWriter.SettingsFile);
             var info = new FileInfo(file);
             if (!info.Exists || info.LinkTarget is not null || info.Length > 16 * 1024 * 1024) return (null, null, "unverified");
@@ -88,7 +96,7 @@ public static class ServiceSettingsRestorer
     /// 保管の内容を、DB <paramref name="database"/> へ適用する（<paramref name="dryRun"/> なら適用せず件数だけ）。<paramref name="actor"/> は更新者として書く利用者ID（存在する利用者）。
     /// 呼び出し側が、直前の状態の保管を取り、保管の整合（<see cref="Load"/>）を確認してから呼ぶ。
     /// </summary>
-    public static ServiceSettingsRestoreResult Apply(string database, byte[] content, string[] snapshotMigrations, string actor, DateTimeOffset now, bool dryRun)
+    public static ServiceSettingsRestoreResult Apply(string database, byte[] content, string actor, DateTimeOffset now, bool dryRun)
     {
         try {
             using var doc = JsonDocument.Parse(content);
@@ -97,24 +105,62 @@ public static class ServiceSettingsRestorer
             using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, DefaultTimeout = 10, Pooling = false }.ToString());
             c.Open();
             using var tx = c.BeginTransaction(deferred: false); // BEGIN IMMEDIATE
-            var current = new List<string>();
-            using (var q = c.CreateCommand()) { q.Transaction = tx; q.CommandText = "SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\""; using var r = q.ExecuteReader(); while (r.Read()) current.Add(r.GetString(0)); }
-            if (!current.SequenceEqual(snapshotMigrations, StringComparer.Ordinal)) return new("migrations", []);
+            if (!ShapeCompatible(c, tx, tables)) return new("schema", []);
             var counts = new Dictionary<string, int>();
             var run = new Run(c, tx, actor, now.ToUnixTimeSeconds(), counts);
+            // 保管に無い表（取ったあとに増えた表）は、触れずに今のまま残す。
+            bool Has(string t) => tables.TryGetProperty(t, out var v) && v.ValueKind == JsonValueKind.Array;
             // 配色（追加分）→ サイトの既定 → 追加の配色の取り除き（使われていないものだけ）
-            run.Themes(Rows(tables, "ThemeCatalogEntries"));
-            run.Site(Rows(tables, "SiteThemePreferences"));
-            run.RemoveExtraThemes(Rows(tables, "ThemeCatalogEntries"));
-            foreach (var s in Singles) run.Keyed(s, Rows(tables, s.Table));
-            run.Questions(Rows(tables, "ProfileQuestions"));
-            run.Presets(Rows(tables, "PartPresets"));
-            run.Sections(Rows(tables, "EventPresetSections"));
-            if (tables.TryGetProperty("CheckinItemPresets", out _)) run.CheckinPresets(Rows(tables, "CheckinItemPresets")); // この表が無い古い保管は、今の項目を変えない
+            if (Has("ThemeCatalogEntries")) run.Themes(Rows(tables, "ThemeCatalogEntries"));
+            if (Has("SiteThemePreferences")) run.Site(Rows(tables, "SiteThemePreferences"));
+            if (Has("ThemeCatalogEntries")) run.RemoveExtraThemes(Rows(tables, "ThemeCatalogEntries"));
+            foreach (var s in Singles) if (Has(s.Table)) run.Keyed(s, Rows(tables, s.Table));
+            if (Has("ProfileQuestions")) run.Questions(Rows(tables, "ProfileQuestions"));
+            if (Has("PartPresets")) run.Presets(Rows(tables, "PartPresets"));
+            if (Has("EventPresetSections")) run.Sections(Rows(tables, "EventPresetSections"));
+            if (Has("CheckinItemPresets")) run.CheckinPresets(Rows(tables, "CheckinItemPresets"));
             if (dryRun) tx.Rollback(); else tx.Commit();
-            return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray());
+            return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray(), Labels.Where(l => !Has(l.Table)).Select(l => l.Label).ToArray()); // 保管に無く、今のまま残る項目
         } catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy", []); }
         catch (Exception e) when (e is SqliteException or JsonException or KeyNotFoundException or InvalidOperationException or InvalidCastException or FormatException or IOException) { return new("failed", []); }
+    }
+
+
+    /// <summary>
+    /// 保管の表の形が、いまのDBの形に合うか。migrationの一覧は見ない（無関係な表の追加のたびに、すべての保管が戻せなくなるため）。
+    /// 戻す対象の表ごとに、保管の行の列がすべて今の表にあり、今の表にだけある列は省略できる（NULL可・既定値あり）なら合う。
+    /// 列の削除・改名・必須列の追加など、形が合わない保管は戻さない（<c>schema</c>）。列の意味が変わる変更（同じ列名で値の意味が変わる等）は、列名では分からないので、
+    /// 制約（CHECK・外部キー・NOT NULL）に反すれば適用の途中で失敗して全体を取り消す。
+    /// </summary>
+    static bool ShapeCompatible(SqliteConnection c, SqliteTransaction tx, JsonElement tables)
+    {
+        foreach (var (table, _) in Labels)
+        {
+            if (!tables.TryGetProperty(table, out var rows) || rows.ValueKind != JsonValueKind.Array)
+            {
+                if (table == "ServiceSettings") return false; // 共通設定が無い保管は、古い版でも別物でもなく、壊れている
+                continue; // 取ったあとに増えた表は、今のまま残す
+            }
+            var columns = new Dictionary<string, bool>(StringComparer.Ordinal); // 列名 → 省略できるか
+            using (var q = c.CreateCommand())
+            {
+                q.Transaction = tx; q.CommandText = "SELECT name, \"notnull\", dflt_value, pk FROM pragma_table_info($t)"; q.Parameters.AddWithValue("$t", table);
+                using var r = q.ExecuteReader();
+                while (r.Read()) columns[r.GetString(0)] = r.GetInt64(1) == 0 || !r.IsDBNull(2);
+            }
+            if (columns.Count == 0) return false;
+            HashSet<string>? first = null;
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object) return false;
+                var names = row.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+                if (first is null) first = names; else if (!first.SetEquals(names)) return false;
+            }
+            if (first is null) continue; // 空の表：書き込む列は今のコードが決める
+            if (first.Any(n => !columns.ContainsKey(n))) return false;
+            if (columns.Any(kv => !first.Contains(kv.Key) && !kv.Value)) return false;
+        }
+        return true;
     }
 
     static List<Dictionary<string, object?>> Rows(JsonElement tables, string table) =>
@@ -179,7 +225,7 @@ public static class ServiceSettingsRestorer
             foreach (var r in rows)
             {
                 var key = s.Key.ToDictionary(k => k, k => r[k]); seen.Add(KeyText(key));
-                var data = s.Data.ToDictionary(d => d, d => r[d]);
+                var data = s.Data.ToDictionary(d => d, d => r.TryGetValue(d, out var v) ? v : s.Defaults![d]); // この列が無い古い保管は、その時点では既定
                 if (Write(s.Table, s.Key, key, data, s.Version, s.UpdatedBy, s.Version is null ? null : Convert.ToInt64(r[s.Version], CultureInfo.InvariantCulture))) Count(s.Table);
             }
             // 保管に無い行＝その時点では既定。今ある行を既定へ戻す（行は消さない）。

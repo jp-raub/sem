@@ -283,7 +283,8 @@ public sealed class InvitationIssueService(ApplicationDbContext db, TimeProvider
             Limit = input.Count, Uses = 0, Expires = expires, Created = now, Purpose = input.Purpose, IssuanceSource = SourceDirect
         };
         db.Invitations.Add(invitation);
-        db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = DirectAction, EntityId = invitation.Id, At = now });
+        var directAfter = AuditState.Build(("状態", "有効"), ("使える回数", input.Count), ("有効日数", input.Days));
+        db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = DirectAction, EntityId = invitation.Id, At = now, AfterState = directAfter });
         if (await db.SaveChangesAsync(ct) != 2) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, Invitation: ViewOf(invitation.Id, input.Count, 0, now, expires));

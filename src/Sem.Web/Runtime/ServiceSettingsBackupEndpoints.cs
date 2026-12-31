@@ -74,7 +74,7 @@ public static class ServiceSettingsBackupEndpoints
         ["not-found"] = (404, "この保管は見つかりません。一覧を読み込み直してください。"),
         ["unverified"] = (409, "この保管は作成途中のため、戻せません。"),
         ["checksum"] = (409, "この保管は内容を確認できないため、戻せません。"),
-        ["schema"] = (409, "この保管は今の版では戻せません。"),
+        ["schema"] = (409, "この保管は、いまの設定の形と合わないため戻せません（設定の項目が追加・削除・変更された可能性があります）。"),
         ["migrations"] = (409, "この保管のあとにサービスの版が変わったため、戻せません（設定の形が異なる可能性があります）。"),
         ["busy"] = (409, "ほかのバックアップまたは保存が進んでいます。少し待ってやり直してください。"),
         ["backup"] = (409, "戻す前の状態を保管できなかったため、戻しませんでした。何も変更していません。"),
@@ -112,7 +112,7 @@ public static class ServiceSettingsBackupEndpoints
         if (done) return;
         var r = await service.RunAsync(session!, id, dryRun: true, c.RequestAborted);
         if (r.Stage != "ok") { var (status, message) = RestoreErrors.GetValueOrDefault(r.Stage, (500, RestoreFailed)); await Error(c, status, message); return; }
-        await c.Response.WriteAsJsonAsync(new { tables = Tables(r), total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
+        await c.Response.WriteAsJsonAsync(new { tables = Tables(r), kept = r.Kept ?? [], total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
     }
 
     static async Task Restore(HttpContext c, ServiceSettingsRestoreService service, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery, AuthenticationSettings settings)
@@ -134,7 +134,7 @@ public static class ServiceSettingsBackupEndpoints
             if (!ok) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
             var r = await service.RunAsync(session!, id!, dryRun: false, c.RequestAborted);
             if (r.Stage != "ok") { var (status, message) = RestoreErrors.GetValueOrDefault(r.Stage, (500, RestoreFailed)); await Error(c, status, message); return; }
-            await c.Response.WriteAsJsonAsync(new { restored = true, tables = Tables(r), total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
+            await c.Response.WriteAsJsonAsync(new { restored = true, tables = Tables(r), kept = r.Kept ?? [], total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
         }
     }
 }
