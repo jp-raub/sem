@@ -686,7 +686,7 @@
    ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / 通知内容の設定'),
    el('section', { class: 'panel', id: 'mt-heading-panel' },
     ctxRef.frame ? null : el('h1', { id: 'mt-heading', text: '通知内容の設定' }),
-    el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者・管理者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。ログイン・認証のメールはここでは変えられません。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
+    el('div', { class: 'notice preview-notice' }, el('p', { text: '参加者・管理者へ送る業務通知メール（演奏登録・解除、代理操作、日次ダイジェスト、開催・準備・開始の通知）の件名と本文を編集できます。登録・パスキー・メールアドレスの変更・アカウント削除などの本人宛のメールも編集できます（リンクつきのメールの保存には、本人確認のやり直しが要ります。復旧用の緊急メールと、メール送信の設定に使うメールは編集できません）。保存や既定へ戻す操作は、確認のあとに反映され、全体の監査履歴に記録されます（文面の内容は記録しません）。プレビューは未対応です。' })),
     el('div', { id: 'mt-status-home' }, el('div', { id: 'mt-status-wrap' }, el('p', { id: 'mt-status', class: 'tiny muted', role: 'status', 'aria-live': 'polite', hidden: true }), el('div', { id: 'mt-retry-area' }))),
     el('p', {}, el('button', { id: 'mt-reload', type: 'button', class: 'compact', text: '最新の一覧に更新', onclick: () => { if (!busy && !askState) loadList(true, false); } })),
     el('dialog', { id: 'mt-confirm', class: 'mt-confirm-dialog', hidden: true, style: 'background:var(--paper)', oncancel: e => { e.preventDefault(); closeAsk(true); } })),

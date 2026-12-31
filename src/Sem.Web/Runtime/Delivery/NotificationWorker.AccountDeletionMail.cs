@@ -50,7 +50,23 @@ public sealed partial class NotificationWorker
         if (row is null) return; // lease切れで他へ移った
         var opened = protection is null ? null : AccountDeletionMailer.Open(protection, row.ProtectedPayload);
         OutgoingEmail? email = null;
-        try { if (opened is { } o) email = AccountDeletionMailer.Compose(row.RequestId, o.To, o.Name); } catch (ArgumentException) { /* 宛先・件名に使えない値は送れない */ }
+        try
+        {
+            if (opened is { } o)
+            {
+                var legacy = AccountDeletionMailer.Compose(row.RequestId, o.To, o.Name);
+                email = legacy;
+                try // 編集された文面があればそれで。読めない・組めないときは現行の文面のまま（送信は止めない）
+                {
+                    var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateCatalog.AccountDeletionCompleted, ct);
+                    var values = new Dictionary<string, string>(StringComparer.Ordinal) { ["display_name"] = o.Name };
+                    var (subject, text) = MailTemplateComposition.Build(MailTemplateCatalog.AccountDeletionCompleted, values, template, () => (legacy.Subject, legacy.TextBody), common);
+                    email = new OutgoingEmail(legacy.MessageId, o.To, subject, text);
+                }
+                catch (Exception e) when (e is not OperationCanceledException) { email = legacy; }
+            }
+        }
+        catch (ArgumentException) { email = null; /* 宛先・件名に使えない値は送れない */ }
         if (email is null) { await DeleteDeletionMailAsync(db, id, claim, ct); return; }
 
         EmailSendOutcome outcome;

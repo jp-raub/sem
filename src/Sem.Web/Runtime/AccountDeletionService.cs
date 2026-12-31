@@ -1,3 +1,4 @@
+using Sem.Web.Runtime.PushDelivery;
 using Microsoft.AspNetCore.DataProtection;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,7 +26,7 @@ public sealed record AccountDeletionResult<T>(AccountDeletionStatus Status, T? V
 /// <item>全FK列（<c>AspNetUsers</c> を参照する列）は <see cref="Erased"/> か、残す列（検査側の一覧）のどちらかに分類する。分類漏れは検査（<c>Sem.AccountDeletion.Checks</c>）が落とす。</item>
 /// </list>
 /// </summary>
-public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider clock, ISemEmailSender? mail = null, IDataProtectionProvider? protection = null)
+public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider clock, ISemEmailSender? mail = null, IDataProtectionProvider? protection = null, Sem.Authentication.Mail.IAuthMailTemplates? templates = null)
 {
     public const string RequestedAction = "AccountDeletionRequested", ApprovedAction = "AccountDeleted", RejectedAction = "AccountDeletionRejected", CancelledAction = "AccountDeletionCancelled";
     public const int ReasonMin = 3, ReasonMax = 500, ListMax = 100;
@@ -169,8 +170,12 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
     async Task SendReceiptAsync(string recipient, string requestId, string displayName, CancellationToken ct)
     {
         var body = $"{displayName} さん\n\nSEM のアカウントの削除の申請を受け付けました。管理者が内容を確認し、承認または却下します。\n\n" +
-                   "承認されると、アカウントは削除され、その旨と復旧キーをメールでお知らせします。却下された場合や、取り下げた場合は、アカウントはそのまま使えます。心当たりがない場合は、すぐにログインして申請を取り下げ、管理者へ連絡してください。\n";
-        try { await mail!.SendAsync(new OutgoingEmail(SemMessageId.For("account-deletion-requested", requestId), recipient, "SEM アカウント削除の申請を受け付けました", body), ct); }
+                   "承認されると、アカウントは削除され、その旨と復旧キーをメールでお知らせします。却下された場合や、取り下げた場合は、アカウントはそのまま使えます。\n\n心当たりがない場合は、すぐにログインして申請を取り下げ、管理者へ連絡してください。\n";
+        try
+        {
+            var (subject, text) = await Sem.Authentication.Mail.AuthMailComposer.ComposeAsync(templates, MailTemplateCatalog.AccountDeletionRequested, Name(displayName), "SEM アカウント削除の申請を受け付けました", body, ct);
+            await mail!.SendAsync(new OutgoingEmail(SemMessageId.For("account-deletion-requested", requestId), recipient, subject, text), ct);
+        }
         catch (Exception e) when (e is not OperationCanceledException) { /* 受付の知らせが送れなくても申請は残す */ }
     }
 
@@ -282,14 +287,18 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
     }
 #pragma warning restore EF1002, EF1003
 
+    static Dictionary<string, string> Name(string displayName) => new(StringComparer.Ordinal) { ["display_name"] = displayName };
+
     async Task<bool> SendKeyAsync(string recipient, string requestId, string key, string displayName, CancellationToken ct)
     {
         var body = $"{displayName} さん\n\nSEM のアカウントの削除が承認されました。アカウントのメールアドレス・パスキー・プロフィールなどは削除されます（表示名と、参加登録などの履歴は残ります）。\n\n" +
                    $"復旧キー：{key}\n\nこのキーは、削除前のアカウントの履歴を新しいアカウントへ引き継ぐ復旧の申請に使います。キーはこのメールにだけ記載しています。再発行できませんので、大切に保管してください。キーを知る人は誰でも復旧を申請できるため、他の人へ見せないでください。\n" +
-                   "復旧を申請できるのは、新しいアカウントの登録から1週間以内で、イベントへの参加登録などをしていない間だけです。\n";
+                   "復旧を申請できるのは、新しいアカウントの登録から1週間以内で、イベントへの参加登録などをしていない間だけです。\n\n心当たりがない場合は、すぐに管理者へ連絡してください。\n";
         try
         {
-            var outcome = await mail!.SendAsync(new OutgoingEmail(SemMessageId.For("account-deleted", requestId), recipient, "SEM アカウント削除のお知らせと復旧キー", body), ct);
+            var values = new Dictionary<string, string>(Name(displayName), StringComparer.Ordinal) { ["recovery_key"] = key };
+            var (subject, text) = await Sem.Authentication.Mail.AuthMailComposer.ComposeAsync(templates, MailTemplateCatalog.AccountDeletionApproved, values, "SEM アカウント削除のお知らせと復旧キー", body, ct);
+            var outcome = await mail!.SendAsync(new OutgoingEmail(SemMessageId.For("account-deleted", requestId), recipient, subject, text), ct);
             return outcome == EmailSendOutcome.Accepted;
         }
         catch (Exception e) when (e is not OperationCanceledException) { return false; }

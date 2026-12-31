@@ -15,7 +15,7 @@ public static class AuthMailKinds
 {
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
         EmailChangeUnavailable = "email.change.unavailable", EmailChanged = "email.changed", RecoveryCompleted = "recovery.completed", JoinCompleted = "join.completed",
-        JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link";
+        JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link", PasskeyDeleteVerify = "passkey.delete.verify";
 }
 
 public static class AuthMailComposer
