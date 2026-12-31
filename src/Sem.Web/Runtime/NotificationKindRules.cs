@@ -34,6 +34,7 @@ public static class NotificationKindRules
         new("registration-open", NotificationCategory.Event, "募集の開始"),
         new("phase-change", NotificationCategory.Event, "フェーズの変更"),
         new("registration-closed", NotificationCategory.Event, "募集の終了"),
+        new("checkin", NotificationCategory.Event, "チェックイン（受付の完了）"), // QNT39：チェックインされた本人へ。プッシュ初期オン・メール初期オフ（強制でない通知の既定）
     ];
 
     public static NotificationKindInfo? Find(string id) => All.FirstOrDefault(k => string.Equals(k.Id, id, StringComparison.Ordinal));
