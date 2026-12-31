@@ -30,6 +30,7 @@ public static class NotificationKindRules
         new("progress-start", NotificationCategory.Event, "進行の開始", PushOnly: true, DefaultLeadMinutes: 5),
         new("registration", NotificationCategory.Registration, "参加の確定・解除", OwnActionResult: true),
         new("event-change", NotificationCategory.Event, "日時・会場の変更"),
+        new("checkin", NotificationCategory.Event, "チェックイン（受付の完了）"), // QNT39：チェックインされた本人へ。プッシュ初期オン・メール初期オフ（強制でない通知の既定）
     ];
 
     public static NotificationKindInfo? Find(string id) => All.FirstOrDefault(k => string.Equals(k.Id, id, StringComparison.Ordinal));
