@@ -178,6 +178,25 @@ public sealed class NoticeDelivery
 }
 
 /// <summary>
+/// アカウント削除の完了メール（QNT21）の一時保存。アカウントの削除でメールアドレスが消えるため、承認の時点で宛先と表示名を暗号化（データ保護。用途は固定）して持ち、
+/// 削除後に送る。<b>送信に成功したら、または <c>Expires</c>（作成から7日）を過ぎたら、行ごと消す</b>（宛先を長く持たない）。ユーザーへのFKは持たない（削除済みの利用者を指すため）。
+/// <c>Status</c>：Pending／Sending／Sent／Cancelled／Failed。<c>Error</c> は固定語だけ。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class AccountDeletionMail
+{
+    public string RequestId { get; set; } = "";
+    public string ProtectedPayload { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public long Due { get; set; }
+    public long Expires { get; set; }
+    public string? Claim { get; set; }
+    public long? LeaseUntil { get; set; }
+    public long? SentAt { get; set; }
+    public string? Error { get; set; }
+}
+
+/// <summary>
 /// 本人による登録の取り消しの申請（演奏枠1つ、または観覧のみの申込み）。本人が理由を書いて申請し、そのイベントの担当管理者（または全体管理者）が承認したときに初めて取り消される。
 /// <c>Target</c> は枠のId、観覧は <c>spectator</c>（本人×イベント×対象で、確認待ちは1件まで〔部分一意索引〕）。<c>Reason</c> は申請理由（3〜500字）で、判断・取り下げをすると空文字へ消去する。
 /// <c>Status</c>：Pending／Approved／Rejected／Cancelled（本人の取り下げ）。時刻はUTCのUnix秒。

@@ -328,10 +328,11 @@
         "AdminNotificationPreference",
         "AdminNotificationDelivery",
         "SelfReleaseRequest",
-        "ApprovalRecord"
+        "ApprovalRecord",
+        "AccountDeletionMail"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "a8fbf1888bd7cfd6c9f016033bad48979a75f07a9405ae7e1338c8258dca0068"
+      "outputSha256": "d22c5d73a955c5dcb7cc16cbc5fc3330d974ddfea6bbdb1bf53f631c7d59e4eb"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -340,7 +341,7 @@
         "PasskeyDeletionProof"
       ],
       "output": "Models/Runtime/PasskeyDeletionProof.cs",
-      "outputSha256": "1ad527ce2e2a6f7d30867ee36fd32dd1461df6c42946203941d75a32bce1cdf4"
+      "outputSha256": "0f7e1957ebc18995c2663e61359f2cd62e4ae9607d0d549121b0ff5e5d7b9e02"
     },
     {
       "source": "Runtime/PasskeyRecoveryModels.cs",
@@ -360,7 +361,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "ca66a9e62df3c7bd4016eb38bc1a1953d0515e8748c045ddb39cd2f3de6c8e04"
+      "sha256": "dec1b8a3648f74aba5865ed66aa81c257447a8903dc83587bb1fb9787ab60686"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -865,7 +866,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "94edbe0b16ebdb3ca10fd994de75e40220959e82cd2ba81595c224665a33c6fa"
+      "sha256": "b246f4ba44cce905bf63a6324eb38873d8745978af77b21a2e348271d30b29e9"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1181,6 +1182,16 @@
       "path": "Data/Migrations/20261230180916_AddNoticeDeliveries.Designer.cs",
       "source": "Data/Migrations/20261230180916_AddNoticeDeliveries.Designer.cs",
       "sha256": "2c5c1dd1f0d6843f1797af12c2b06be51415de6b00273c1b71cc54cfe65dcbc8"
+    },
+    {
+      "path": "Data/Migrations/20261230235318_AddAccountMailSchema.cs",
+      "source": "Data/Migrations/20261230235318_AddAccountMailSchema.cs",
+      "sha256": "31831e31d0f562e4b9902d3c877251657e981e09b8cbc7a91634793ac1eca5b4"
+    },
+    {
+      "path": "Data/Migrations/20261230235318_AddAccountMailSchema.Designer.cs",
+      "source": "Data/Migrations/20261230235318_AddAccountMailSchema.Designer.cs",
+      "sha256": "1a1d1b4e0d2a41db8169eb30f5721ed8b40bc13fb26131ef486164c652c5cbf3"
     }
   ],
   "migrationIds": [
@@ -1263,7 +1274,8 @@
     "20261230121422_AddEventChangeNotices",
     "20261230151312_AddNotificationConfirmation",
     "20261230153210_AddNoticeQuestions",
-    "20261230180916_AddNoticeDeliveries"
+    "20261230180916_AddNoticeDeliveries",
+    "20261230235318_AddAccountMailSchema"
   ],
   "postBaselineChanges": [
     {
@@ -1738,6 +1750,22 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261230235318_AddAccountMailSchema",
+      "reason": "パスキー削除のメールのリンクでの確認（QNT16・18）と、アカウント削除の完了メール（QNT21）のため。PasskeyDeletionProofs へNULL可の列3つを足し、新しい表 AccountDeletionMails を足す。既存の行・列・データは変えない（新しい列は既存の行ではNULL＝未確認で、期限が切れれば消える）。",
+      "added": [
+        "PasskeyDeletionProofs.EmailTokenHash（NULL可・最大64字。確認リンクのトークンのハッシュ）",
+        "PasskeyDeletionProofs.EmailSentAt（NULL可）",
+        "PasskeyDeletionProofs.EmailConfirmedAt（NULL可）",
+        "表 AccountDeletionMails（RequestId主キー。ProtectedPayload＝暗号化した宛先・表示名、Status〔CHECK〕、Attempts、Due、Expires、Claim、LeaseUntil、SentAt、Error。索引 Status+Due。ユーザーへのFKなし）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Models/Runtime/PasskeyDeletionProof.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

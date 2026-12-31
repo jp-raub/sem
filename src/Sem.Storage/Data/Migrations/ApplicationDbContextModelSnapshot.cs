@@ -3723,6 +3723,63 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("Sem.Web.Runtime.AccountDeletionMail", b =>
+                {
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Claim")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Due")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Expires")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LeaseUntil")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProtectedPayload")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SentAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RequestId");
+
+                    b.HasIndex("Status", "Due");
+
+                    b.ToTable("AccountDeletionMails", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AccountDeletionMail_Attempts", "\"Attempts\">=0");
+
+                            t.HasCheckConstraint("CK_AccountDeletionMail_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_AccountDeletionMail_Payload", "length(\"ProtectedPayload\") BETWEEN 1 AND 2048");
+
+                            t.HasCheckConstraint("CK_AccountDeletionMail_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+
+                            t.HasCheckConstraint("CK_AccountDeletionMail_Times", "\"Due\">=0 AND \"Expires\">0");
+                        });
+                });
+
             modelBuilder.Entity("Sem.Web.Runtime.AccountDeletionRequest", b =>
                 {
                     b.Property<string>("Id")
@@ -4639,6 +4696,16 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
                     b.Property<string>("CredentialHash")
                         .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("EmailConfirmedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("EmailSentAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EmailTokenHash")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
