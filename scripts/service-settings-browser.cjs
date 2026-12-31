@@ -761,14 +761,14 @@ async function eventPresetSection(c) {
  await page.locator(panel('timetable') + ' [data-f="roundStarts"]').selectOption('false');
  await page.locator(panel('timetable') + ' [data-f="clockFormat"]').selectOption('minutes');
  await page.locator(panel('timetable') + ' [data-f="durationFormat"]').selectOption('colon');
- await page.locator(panel('timetable') + ' [data-f="songIcon"]').selectOption('🎤');
+ check(await page.locator(panel('timetable') + ' [data-f="songIcon"]').count() === 0 && !(await page.locator(panel('timetable')).textContent()).includes('曲のアイコン'), '曲のアイコンは画面に出さない（保存済みの値は変えずに送る）');
  await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').fill('-5');
  await page.locator(panel('timetable') + ' [data-act="save"]').click();
  check((await page.locator(panel('timetable') + ' [data-notice]').textContent()).includes('準備時間') && rows().every(r => r.Section !== 'Timetable'), '範囲外の準備時間は送らずに知らせる');
  await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').fill('300');
  await page.locator(panel('timetable') + ' [data-act="save"]').click();
  await page.waitForFunction(() => document.querySelector('#admin-event-timetable-presets [data-notice]')?.textContent.includes('保存しました'));
- check(JSON.parse(rows().find(r => r.Section === 'Timetable').Body).songIcon === '🎤' && (await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').inputValue()) === '300', 'タイムテーブルの保存と表示');
+ check(JSON.parse(rows().find(r => r.Section === 'Timetable').Body).songIcon === '🎵' && (await page.locator(panel('timetable') + ' [data-f="defaultPrepSeconds"]').inputValue()) === '300', 'タイムテーブルの保存と表示');
 
  // ---- キャンセルは破棄、競合は最新を読み込む ----
  await begin('phase');

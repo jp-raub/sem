@@ -158,7 +158,7 @@ window.SemNotificationView=(()=>{
   if(e!==st.epoch)return;
   st.msg=msg;paint();await readState(true);await loadDevices();
  }
- // ---- 通知を受け取る端末（T40 PR-4）。一覧 GET /api/ui/push/devices・個別解除 POST …/devices/remove・他端末の一括解除 POST …/devices/remove-others・端末別テスト送信 POST …/devices/test。
+ // ---- 通知を受け取る端末（T40 PR-4）。一覧 GET /api/ui/push/devices・個別解除 POST …/devices/remove・端末別テスト送信 POST …/devices/test。
  // 一覧の読取は区画を表示したときと、解除・テストの直後だけ（7.5秒の自動再取得・Push推奨の案内からは呼ばない）。応答に endpoint・鍵・SessionHash は無い。表示は textContent だけで、端末Idは関数の変数だけに持ちDOM属性へ出さない。
  // 解除・テストの結果は固定語で出し、成功と確認できないもの（通信断・結果不明）を成功にしない。テスト送信はサーバーが固定のテスト文をこの端末へ1回送るだけで、ローカルで通知は作らない。到達・表示は保証しない。
  const DEV_SERVICE={fcm:'Chrome・Edge・Android など',mozilla:'Firefox',apple:'Safari（iPhone・iPad・Mac）',unknown:'不明'};
@@ -242,17 +242,6 @@ window.SemNotificationView=(()=>{
   }
   d.busy=false;setDevMsg(msg);await loadDevices();
  }
- async function removeOthers(){
-  const d=st.dev;if(d.busy||st.busy)return;
-  const e=st.epoch;d.busy=true;d.confirm=null;setDevMsg('');paintDevices();
-  const r=await api('/api/ui/push/devices/remove-others',{});
-  if(e!==st.epoch)return;
-  if(r.status===401){st.ctx?.unauthorized();return;}
-  const ok=r.status===200&&keys(r.json,'removed')&&Number.isInteger(r.json.removed)&&r.json.removed>=0&&r.json.removed<=100;
-  d.busy=false;
-  setDevMsg(ok?(r.json.removed===0?DEV_MSG.none:r.json.removed+'件の端末の通知を解除しました。'):r.status===429?DEV_MSG.throttled:r.status===400?DEV_MSG.removeFailed:DEV_MSG.removeUnknown);
-  await loadDevices();
- }
  // テスト送信：押すたびに新しい operationId。通信断・結果不明（sending）だけ同じ operationId で「結果を確認」できる。retry は送信を試みた結果なので、次に押すと新しい送信になる。
  async function runTest(x){
   const d=st.dev,prev=d.tests.get(x.id)||{};
@@ -303,14 +292,6 @@ window.SemNotificationView=(()=>{
    if(t.busy)tdOp.append(mk('p',t.pending?'同じ送信の結果を確認しています。':'送信しています。','tiny muted'));
    else if(t.msg){const p=mk('p',t.msg,'tiny muted');p.setAttribute('role','status');p.setAttribute('data-push-test-message','');tdOp.append(p);}
    ul.append(li);
-  }
-  const others=d.list.filter(x=>!x.current).length,box=root.querySelector('#push-others-confirm'),ob=root.querySelector('#push-remove-others');
-  ob.disabled=d.busy||st.busy||d.state!=='ok'||!others;ob.onclick=()=>{d.confirm={kind:'others'};d.focus='cancel';paintDevices();};
-  box.replaceChildren();box.hidden=!(d.confirm?.kind==='others'&&others);
-  if(!box.hidden){
-   box.append(mk('span',others+'件の端末の通知を解除します。このブラウザーは解除しません。よろしいですか。','tiny muted'));
-   const ok=btn('解除する','data-push-remove-others-confirm',d.busy||st.busy,removeOthers),no=btn('やめる','data-push-remove-others-cancel',false,()=>{d.confirm=null;paintDevices();});
-   box.append(ok,no);if(d.focus==='cancel')focus=no;
   }
   const m=root.querySelector('#push-devices-message');m.textContent=d.msg;m.hidden=!d.msg;
   if(focus){d.focus=null;focus.focus();}
@@ -498,7 +479,7 @@ window.SemNotificationView=(()=>{
  function sessionLost(){if(!st.holds)return;st.holds=false;leave();cleanup=drop().catch(()=>{});}
  function permission(){try{const supported=isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&typeof Notification!=='undefined';const p=typeof Notification==='undefined'?'unsupported':Notification.permission;return{supported,state:['granted','denied','default'].includes(p)?p:'unsupported'};}catch{return{supported:false,state:'unsupported'};}}
  // 端末のPush許可の区画のHTML（マイアカウントの「この端末の通知」。T62 PR-3で通知管理から移した。id・文言は移す前と同じ）。
- function deviceHtml(device){const sub='h4';return `<section class="notification-device" id="push-device"><h4>通知許可設定</h4><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details class="plain-section" id="push-enable-steps"><summary>通知を有効にするための手順</summary><ol><li>「このブラウザーの通知を有効にする」を押します。</li><li>ブラウザーの許可確認が出たら、許可します。</li></ol><div data-unlisted><h4>スマートフォンでの利用</h4><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></div></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p><section id="push-devices"><h5>通知を受け取る端末</h5><p class="tiny muted">このアカウントで通知を有効にした端末です（最大20件）。端末の名前は表示できません。表示できるのは、登録した時刻・ブラウザーなどの種類・通知を受け取れる状態だけです。</p><p id="push-devices-status" class="tiny muted" role="status" aria-live="polite" hidden></p><div class="table-wrap"><table id="push-device-list"><thead><tr><th scope="col">端末</th><th scope="col">登録日時</th><th scope="col">状態</th><th scope="col">操作</th></tr></thead><tbody id="push-device-body"></tbody></table></div><div class="actions"><button id="push-remove-others" type="button" data-unlisted disabled>ほかの端末をすべて解除</button></div><div id="push-others-confirm" data-unlisted class="actions" role="group" aria-label="ほかの端末の解除の確認" hidden></div><p id="push-devices-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「テスト通知を送る」は、選んだ端末へ固定のテスト通知を1回だけ送ります。この端末に「テスト通知です」と表示されれば成功です。「SEMからの通知があります」と表示された場合も受信できています（その端末の通知の仕組みが古い版のためで、SEMを開き直すと新しくなります）。表示・到達は保証されません。ログアウトせずに使わなくなった端末も表示されることがあります。</p></section></section>`;}
+ function deviceHtml(device){const sub='h4';return `<section class="notification-device" id="push-device"><h4>通知許可設定</h4><p>ブラウザーAPI：${device.supported?'対応':'非対応'} / 実際の通知許可：<strong id="browser-notification-permission">${({granted:'許可済み',denied:'拒否',default:'未確認（未選択）',unsupported:'非対応'})[device.state]}</strong></p><p>このブラウザーの購読・本人への紐付け：<strong id="push-binding">確認しています</strong></p><div class="actions"><button id="enable-push" class="primary" disabled>このブラウザーの通知を有効にする</button><button id="disable-push" disabled>このブラウザーの通知を解除</button></div><p id="push-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「有効にする」を押したときだけ、ブラウザーの許可確認と登録を行います。ページを開くだけでは許可を要求しません。登録済みでも配信可能とは限りません。</p><p id="push-denied" class="notice" hidden>通知が拒否されています。必要な場合はブラウザー／OSの設定（サイトの通知を許可に戻す）を確認してください。通知なしでも通常利用できます。</p><details class="plain-section" id="push-enable-steps"><summary>通知を有効にするための手順</summary><ol><li>「このブラウザーの通知を有効にする」を押します。</li><li>ブラウザーの許可確認が出たら、許可します。</li></ol><div data-unlisted><h4>スマートフォンでの利用</h4><p>iPhone/iPadは対応OSでホーム画面に追加し、追加したWebアプリを起動してから通知を有効にします。Androidは対応ブラウザーを使用します。</p><p>通知は端末・ブラウザー別です。管理者の設定では端末の許可を強制できません。拒否・非対応でも通常利用できます。</p></div></details><p class="tiny muted">配信遅延・未達があり、端末到達時刻は保証されません。</p><section id="push-devices"><h5>通知を受け取る端末</h5><p class="tiny muted">このアカウントで通知を有効にした端末です（最大20件）。端末の名前は表示できません。表示できるのは、登録した時刻・ブラウザーなどの種類・通知を受け取れる状態だけです。</p><p id="push-devices-status" class="tiny muted" role="status" aria-live="polite" hidden></p><div class="table-wrap"><table id="push-device-list"><thead><tr><th scope="col">端末</th><th scope="col">登録日時</th><th scope="col">状態</th><th scope="col">操作</th></tr></thead><tbody id="push-device-body"></tbody></table></div><p id="push-devices-message" class="tiny muted" role="status" aria-live="polite" hidden></p><p class="tiny muted">「テスト通知を送る」は、選んだ端末へ固定のテスト通知を1回だけ送ります。この端末に「テスト通知です」と表示されれば成功です。「SEMからの通知があります」と表示された場合も受信できています（その端末の通知の仕組みが古い版のためで、SEMを開き直すと新しくなります）。表示・到達は保証されません。ログアウトせずに使わなくなった端末も表示されることがあります。</p></section></section>`;}
  // ---- イベント管理タブの「通知のルール」の枠（独立した section.panel）。通知の読取（GET …/notifications）と、同じ保存（saveRule・saveLead）を使う。保存は枠の中のチェックと「何分前を保存」で独立している。 ----
  let evr=null;
  // 読取は共通の読取枠を使うので、同じイベントの30秒以内の再描画は取得済みの値で描く（保存すると同じ値のオブジェクトが更新される）。
