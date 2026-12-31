@@ -69,7 +69,7 @@ static class EventPresetChecks
         Check(Bad("phases", "items", Enumerable.Range(0, 51).Select(i => (object)Phase("P" + i, 1)).ToArray()) == "count", "フェーズは50件まで");
         Check(Bad("questions", "items", new object[] { Question("") }) == "text" && Bad("questions", "items", new object[] { Question(new string('あ', 201)) }) == "text", "設問文は1〜200字");
         Check(Bad("questions", "items", new object[] { Question("参加しますか", "Choice") }) == "type", "設問の種類はYesNo・Text");
-        Check(Bad("questions", "items", new object[] { Question("備考", "Text", pub: false, publicText: true) }) == "publicText" && Bad("questions", "items", new object[] { Question("参加", "YesNo", pub: true, publicText: true) }) == "publicText", "本文公開は種類Textかつ公開のときだけ");
+        Check(Bad("questions", "items", new object[] { Question("参加", "YesNo", pub: true, publicText: true) }) == "publicText" && Bad("questions", "items", new object[] { Question("参加", "YesNo", pub: false, publicText: true) }) == "publicText", "本文公開は種類Textのときだけ（集計の公開とは別。QRQ15）");
         Check(Bad("timetable", "settings", Timetable(prep: -1)) == "defaultPrepSeconds" && Bad("timetable", "settings", Timetable(prep: 86401)) == "defaultPrepSeconds", "準備秒は0〜86400");
         Check(Bad("timetable", "settings", Timetable(clock: "hours")) == "clockFormat" && Bad("timetable", "settings", Timetable(duration: "x")) == "durationFormat" && Bad("timetable", "settings", Timetable(icon: "🔥")) == "songIcon", "時計・所要時間の形式・アイコンは許可された値だけ");
         Check(Code(await a.Post(Base + "/phases", new Dictionary<string, object?> { ["operationId"] = Guid.NewGuid().ToString(), ["version"] = 0, ["items"] = new object[0], ["extra"] = 1 })) == "body", "余分な項目は拒否");

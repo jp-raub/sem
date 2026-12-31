@@ -439,3 +439,31 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 主キー `Id`。`EventId`（`SessionEvents`）・`UserId`（`AspNetUsers`）・`OperationId`（NULL可。`RegistrationOperations`）はいずれもFK・Restrict。`Kind` は CHECK（SpectatorConfirmed／SpectatorWaiting／SpectatorReleased／ReleaseRequested）。宛先・イベント名は `ProtectedPayload`（Data Protection）にだけ置く。
 - この変更は表を足すだけで、動作は変えない。積む・まとめる・送る処理は後続のPR（migrationなし）。イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。区分は前例どおり manual。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。
+
+### 受付コード（migration `AddCheckinShortCode`）
+
+有効migrationは**84件**（直前は `AddRegistrationMailItems`）。**表 `EventParticipantQrs` へ、NULL可の列 `ShortCodeHash` を足すだけ**（既存の列・行は変更しない）。決定はQRQ23（短い受付コードを足す）。
+
+- QRが読み取れないとき、管理者が8桁の数字で受付できるようにするためのコード。コードは受付QRのトークンから導き（HMAC-SHA256）、保存は `ShortCodeHash`（SHA-256のハッシュ。CHECK：NULLまたは64桁）だけ。平文は保存しない。
+- 一意索引 `(EventId, ShortCodeHash)`。コードはイベントごとに引き、同じイベントで同じコードが2行に付かない（SQLiteはNULLを重複扱いしないので、コードのない行は複数あってよい）。
+- 適用前に発行したQRはコードなし（NULL）のまま。本人がQRを再発行するとコードが付く。再発行で旧コードは使えなくなる。
+- CHECKの追加で SQLite は `EventParticipantQrs` を作り直す（既存の列・行・索引は保つ）。認証表は変えない。区分は manual。イベントのロールバックでは、受付QRの扱いは従来どおり。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`tests/Sem.Reception.Checks`（`CheckinCodeChecks`）、`scripts/storage-source-checks.py`。
+
+### 設問の本文の公開を集計の公開と別にする（migration `RelaxEventQuestionPublicText`）
+
+有効migrationは**85件**（直前は `AddCheckinShortCode`）。**表 `EventQuestions` のCHECK `CK_EventQuestions_PublicText` を緩めるだけ**（`PublicText=0 OR (Type='Text' AND Public=1)` → `PublicText=0 OR Type='Text'`。列・行・FKは変えない）。決定はQRQ15（12/31 りょうすけ：集計の公開と自由記述の本文の公開を別々に切り替えられるようにする）。
+
+- 緩めるだけなので、既存の行はすべて新しい条件を満たす。表は再作成（SQLiteのCHECK変更）だが、行はそのまま移す。`EventQuestionAnswers` のFKは変えない。
+- 公開の見え方：集計の公開（`Public`）＝回答数と回答者の公開。本文の公開（`PublicText`）＝自由記述の回答本文の公開（自由記述の設問だけ）。本文だけ公開のときは、回答者の名前も本文ごとの件数も出さず、本文を1件ずつ出す。
+- 区分は前例どおり manual（CHECKの変更を含むため）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`、`tests/Sem.EventAdmin.Checks`（設問の保存・プリセット）、`tests/Sem.PublicAnswer.Checks`（公開の回答の投影）。
+
+### 兼務の例外の申請（migration `AddCombinedPartRequests`）
+
+有効migrationは**86件**（直前は `RelaxEventQuestionPublicText`）。**表 `PartExceptionRequests` の追加**と、判断の記録 `ApprovalRecords` の `Kind` のCHECKへ `PartException` を足すことだけ（列・行・索引は変えない。SQLiteのため `ApprovalRecords` は作り直しになる）。決定はQRQ19＝B（要件F06）。
+
+- 同じ曲で通常の組み合わせを超えるパート1つを、本人が理由を書いて申請し、管理者が承認したときに登録する。形は `SelfReleaseRequests` と同じ（確認待ちは本人×イベント×枠で1件まで、理由は判断・取り下げで消去）。
+- 主キー `Id`（`per-`＋32桁）。`EventId`・`UserId` はFK・Restrict。`SlotId` はFKなし（曲・枠が後で消えても申請の記録は残す）。
+- イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。アカウント削除では本人の行を消す（`AccountErasure`）。認証表は変えない。区分は前例どおり manual。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。`ApprovalRecords` の行の保持を含む）、`scripts/storage-source-checks.py`。

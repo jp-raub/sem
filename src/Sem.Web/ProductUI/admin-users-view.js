@@ -1918,16 +1918,17 @@ window.SemAdminNotificationView=(()=>{
 window.SemApprovalsView=(()=>{
  const BASE='#/admin/approvals';
  const DAY=86400000;
- const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼',selfRelease:'登録の取り消しの申請'};
+ const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼',selfRelease:'登録の取り消しの申請',partException:'兼務の例外の申請'};
+ const byEvent=kind=>kind==='selfRelease'||kind==='partException'; // イベントの登録に関する申請（判断はイベント側のAPI。担当管理者も判断できる）
  let gen=0,ctl=null,countCtl=null;
- const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/[A-Za-z0-9:-]{1,128}$/.test(hash);
- const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/([A-Za-z0-9:-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
+ const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease|partException)\/[A-Za-z0-9:-]{1,128}$/.test(hash);
+ const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease|partException)\/([A-Za-z0-9:-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
  const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
  const str=(v,n)=>typeof v==='string'&&v.length<=n;
  const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
  function valid(v){
   return !!v&&typeof v==='object'&&Array.isArray(v.items)&&v.items.length<=300&&v.items.every(i=>i&&typeof i==='object'&&KINDS[i.kind]&&str(i.id,128)&&i.id.length>0&&str(i.requesterName,2000)&&str(i.text,2000)&&date(i.requestedAt)
-   &&(i.kind!=='recovery'||str(i.deletedDisplayName,2000)&&date(i.deletedAt)&&typeof i.eligible==='boolean')&&(i.kind!=='invitation'||Number.isInteger(i.count)&&Number.isInteger(i.days))&&(i.kind!=='selfRelease'||str(i.eventId,128)&&i.eventId.length>0&&str(i.eventTitle,2000)&&str(i.what,2000)));
+   &&(i.kind!=='recovery'||str(i.deletedDisplayName,2000)&&date(i.deletedAt)&&typeof i.eligible==='boolean')&&(i.kind!=='invitation'||Number.isInteger(i.count)&&Number.isInteger(i.days))&&(!byEvent(i.kind)||str(i.eventId,128)&&i.eventId.length>0&&str(i.eventTitle,2000)&&str(i.what,2000)));
  }
  async function csrf(signal){const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal});if(!c.ok)return null;const t=(await c.json()).token;return typeof t==='string'?t:null;}
  async function post(path,body,signal){
@@ -1965,7 +1966,7 @@ window.SemApprovalsView=(()=>{
   let notice=null;
   const dt=at=>options.dateText?options.dateText(at):at;
   function paint(items){
-   section.replaceChildren(el('p',{class:'tiny muted',text:'アカウントの削除・履歴の引き継ぎ（復旧）・招待リンクの依頼・登録の取り消しの申請のうち、判断を待っているものを（担当管理者には、自分が担当するイベントの取り消しの申請だけが出ます）、申請の古い順に表示します。判断すると一覧から消え、記録は「履歴」の監査履歴に残ります。'}));
+   section.replaceChildren(el('p',{class:'tiny muted',text:'アカウントの削除・履歴の引き継ぎ（復旧）・招待リンクの依頼・登録の取り消しの申請・兼務の例外の申請のうち、判断を待っているものを（担当管理者には、自分が担当するイベントの取り消しと兼務の申請だけが出ます）、申請の古い順に表示します。判断すると一覧から消え、記録は「履歴」の監査履歴に残ります。'}));
    const bar=el('p',{},el('strong',{id:'approval-total',text:items.length+'件'}),document.createTextNode('　'));
    const refresh=el('button',{type:'button',id:'approval-refresh',class:'compact',text:'最新に更新'});refresh.onclick=()=>load();bar.append(refresh);
    section.append(bar);
@@ -2016,24 +2017,26 @@ window.SemApprovalsView=(()=>{
    }
    if(q.kind==='invitation')li.append(el('p',{class:'tiny muted',text:'招待人数 '+q.count+'人・有効期間 '+q.days+'日の依頼です。'}));
    if(q.kind==='selfRelease')li.append(el('p',{text:'イベント「'+q.eventTitle+'」の「'+q.what+'」の取り消しを申請しています。'}));
-   li.append(el('p',{class:'tiny muted',text:q.kind==='deletion'?'削除したい理由':q.kind==='recovery'?'説明':q.kind==='selfRelease'?'取り消したい理由':'依頼の目的'}),reason);
-   if(q.kind==='selfRelease'){
-    const yes=el('button',{type:'button',class:'primary','data-decision':'approve',text:'承認して取り消す'});
+   if(q.kind==='partException')li.append(el('p',{text:'イベント「'+q.eventTitle+'」の「'+q.what+'」を、同じ曲の別のパートに追加して兼ねる申請です。'}));
+   li.append(el('p',{class:'tiny muted',text:q.kind==='deletion'?'削除したい理由':q.kind==='recovery'?'説明':q.kind==='selfRelease'?'取り消したい理由':q.kind==='partException'?'兼ねたい理由':'依頼の目的'}),reason);
+   if(byEvent(q.kind)){
+    const pe=q.kind==='partException',name=pe?'兼務の例外の申請':'登録の取り消しの申請';
+    const yes=el('button',{type:'button',class:'primary','data-decision':'approve',text:pe?'承認して登録する':'承認して取り消す'});
     const no=el('button',{type:'button','data-decision':'reject',text:'却下する'});
     const act=async approve=>{
      const r=whyValue();if(r===false)return;
      yes.disabled=true;no.disabled=true;msg.hidden=true;
-     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+'/my-release-requests/'+encodeURIComponent(q.id)+'/decision',r?{approve,reason:r}:{approve},ctl?.signal);
+     const c=await post('/api/ui/events/'+encodeURIComponent(q.eventId)+(pe?'/part-exception-requests/':'/my-release-requests/')+encodeURIComponent(q.id)+'/decision',r?{approve,reason:r}:{approve},ctl?.signal);
      if(g!==gen)return;
      if(c.status===401){options.unauthorized?.();return;}
-     if(c.status===200&&c.json&&['Approved','Rejected'].includes(c.json.status)){notice='登録の取り消しの申請を'+(approve?'承認し、登録を取り消しました。':'却下しました。')+'申請者の受信箱へ結果を通知します。';options.changed?.();closeModal();load();return;}
+     if(c.status===200&&c.json&&['Approved','Rejected'].includes(c.json.status)){notice=name+'を'+(approve?pe?'承認し、パートを登録しました。':'承認し、登録を取り消しました。':'却下しました。')+'申請者の受信箱へ結果を通知します。';options.changed?.();closeModal();load();return;}
      if(c.status===409&&c.json&&c.json.code==='selfDecision'){notice='自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';closeModal();load();return;}
      if(c.status===404||c.status===409&&c.json&&c.json.code==='notPending'){notice='この申請は、すでに判断または取り下げられたか、見つかりませんでした。最新の状態を表示しています。';closeModal();load();return;}
      msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;yes.disabled=false;no.disabled=false;
     };
     yes.onclick=()=>act(true);no.onclick=()=>act(false);
     if(q.own===true){li.append(el('p',{class:'tiny muted','data-self-decision':'blocked',text:'自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。'}));return li;}
-    li.append(el('p',{class:'tiny muted',text:'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),whyLabel(),yes,no,msg);
+    li.append(el('p',{class:'tiny muted',text:pe?'承認すると、このパートを申請者で登録します（曲数の上限などのほかの条件は通常どおりです。ほかの人が先に登録していると承認できません）。申請者へ結果を通知します。':'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),whyLabel(),yes,no,msg);
     return li;
    }
    if(q.kind==='invitation'){

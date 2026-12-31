@@ -46,13 +46,13 @@ async function body({ page, context, base, check, database }) {
  // ---- 合成データの用意 ----
  const asAdmin = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
  const asNormal = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
- const mkEvent = async title => {
+ const mkEvent = async (title, cho = false) => {
   asAdmin();
   const editor = await apiGet('/api/ui/event-creation/editor');
-  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, { name: 'Gt', category: 'Play' }] });
+  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, { name: 'Gt', category: 'Play' }, ...(cho ? [{ name: 'Cho', category: 'Sing' }] : [])] });
   const E = (await created.json()).id;
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
-  const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: ['A', 'B', 'C'].map((s, i) => ({ key: 'k' + i, kind: 'Song', title: s, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo'], D['Gt']] })), deleted: [] });
+  const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: ['A', 'B', 'C'].map((s, i) => ({ key: 'k' + i, kind: 'Song', title: s, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo'], D['Gt'], ...(cho ? [D['Cho']] : [])] })), deleted: [] });
   if (t.status() !== 200) throw Error('タイムテーブルの用意に失敗 ' + t.status());
   const ed = await apiGet('/api/ui/events/' + E + '/phases/editor');
   const r = await apiPost('/api/ui/events/' + E + '/phases', { operationId: crypto.randomUUID(), expectedVersion: ed.phaseVersion, mode: 'manual', activePhaseId: null, activePhaseKey: 'p0', custom: [{ key: 'p0', name: '受付', maxPicks: 3, activateAt: null, deactivateAt: null }], deleted: [] });
@@ -330,6 +330,57 @@ async function body({ page, context, base, check, database }) {
   sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Id = ?").run(ID2);
   sql.prepare("DELETE FROM AccountDeletionRequests WHERE Id = 'sr-box-del'").run();
   asNormal();
+ }
+
+ // ================= 3y. 兼務の例外の申請（QRQ19）：本人が理由を書いて申請し、管理者が承認する =================
+ {
+  asNormal();
+  // 承認待ちボックスの読取は1分20回まで。件数は 3z で実サーバーの値を確かめ済みなので、ここではメニューの件数の読取だけ固定の応答にして回数を使わない。
+  const COUNT = '**/api/ui/administration/approvals/count';
+  await page.route(COUNT, route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"count":0}' }));
+  const T = NAME + '兼務', X = await mkEvent(T, true), pe = id => get('SELECT * FROM PartExceptionRequests WHERE Id = ?', id), all = () => rows('SELECT * FROM PartExceptionRequests WHERE EventId = ? ORDER BY CreatedAt, rowid', X.E);
+  assign(X, X.m['A/Vo'], ME); assign(X, X.m['B/Vo'], OTHER);
+  const REASON = '合成の兼務理由<b>です</b>';
+  const askFor = async slot => { await page.locator('.cell.empty[data-slot="' + slot + '"]').click(); await page.locator('#apply-parts').click(); await page.locator('#part-exception-open').waitFor(); };
+  await open(X.E, T);
+  check(await page.locator('#part-exception-open').count() === 0 && await page.locator('#part-exception-requests h4').count() === 0, '兼務の例外：断られる前は申請のボタンを出さず、申請が無ければ参加者に欄を出さない');
+  await askFor(X.m['A/Cho']);
+  check((await page.locator('#entry-error').textContent()).includes('楽器1つ＋VoまたはCho') && owner(X.m['A/Cho']) === null, '兼務の制限で断られたあとに「理由を書いて兼務を申請」が出る（登録はされていない）');
+  await page.locator('#part-exception-open').click(); await page.locator('#part-exception-dialog[open]').waitFor();
+  await page.locator('#part-exception-reason').fill('短い'); await page.locator('#part-exception-submit').click();
+  check((await page.locator('#part-exception-error').textContent()).includes('3〜500字') && all().length === 0, '理由が短いと送らない');
+  await page.locator('#part-exception-reason').fill(REASON);
+  // 結果不明（応答だけ失われる）→同じ操作として再送し、二重に申請しない
+  await page.route('**/part-exception-requests', async route => { if (route.request().method() !== 'POST') return route.continue(); await route.fetch(); await route.abort(); }, { times: 1 });
+  await page.locator('#part-exception-submit').click(); await page.waitForFunction(() => document.querySelector('#part-exception-error').textContent.includes('確認できません'));
+  const g1 = guard(X.E);
+  await page.locator('#part-exception-submit').click(); await page.locator('#part-exception-dialog').waitFor({ state: 'detached' });
+  await page.locator('#part-exception-requests tbody tr').waitFor();
+  const own = page.locator('#part-exception-requests tbody tr');
+  check(all().length === 1 && all()[0].Status === 'Pending' && all()[0].Reason === REASON && guard(X.E) === g1 && (await own.textContent()).includes('A / Cho') && (await own.textContent()).includes('申請中（承認待ち）'), '結果不明の再送でも申請は1件。登録・枠・操作記録は変わらず、自分の申請として表示する');
+  await own.getByRole('button', { name: /申請を取り下げ/ }).click(); await waitUntil(() => all()[0].Status === 'Cancelled', '取り下げ', 20000);
+  await page.waitForFunction(() => !document.querySelector('#part-exception-requests tbody tr'));
+  check(all()[0].Reason === '' && owner(X.m['A/Cho']) === null, '取り下げると一覧から消え、理由も消える');
+
+  // 管理者：イベントの画面（ほかの人の申請を却下・自分の申請は判断できない）と、承認待ちボックス（承認）
+  const now = Math.floor(Date.now() / 1000), put = (id, user, slot, at) => sql.prepare('INSERT INTO PartExceptionRequests (Id, EventId, UserId, SlotId, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)').run(id, X.E, user, slot, REASON, 'Pending', now - at);
+  put('per-ui-1', OTHER, X.m['B/Cho'], 30); put('per-ui-own', ME, X.m['A/Cho'], 20);
+  asAdmin(); await open(X.E, T); await page.locator('#part-exception-requests tbody tr').first().waitFor();
+  const tr1 = page.locator('[data-part-exception="per-ui-1"]'), trOwn = page.locator('[data-part-exception="per-ui-own"]');
+  check((await tr1.textContent()).includes(REASON) && await page.locator('#part-exception-requests b').count() === 0 && await tr1.getByRole('button').count() === 2 && (await trOwn.textContent()).includes('承認も却下もできません') && await trOwn.getByRole('button').count() === 1, '管理者の一覧：理由は文字のまま表示し、自分の申請には承認・却下を出さない（取り下げだけ）');
+  await tr1.getByRole('button', { name: /却下/ }).click(); await waitUntil(() => pe('per-ui-1').Status === 'Rejected', '却下', 20000);
+  check(owner(X.m['B/Cho']) === null && pe('per-ui-1').Reason === '', '却下すると登録は変わらず、理由は消える');
+  put('per-ui-2', OTHER, X.m['B/Cho'], 10);
+  await page.goto(base + '/#/admin/approvals/partException/per-ui-2'); await page.locator('#approval-dialog').waitFor();
+  const boxText = await page.locator('#approval-dialog').innerText();
+  check(boxText.includes('兼務の例外の申請') && boxText.includes('B：Cho') && boxText.includes(REASON) && await page.locator('#approval-list .approval-open[data-kind="partException"]').count() === 2, '通知のリンクから承認待ちボックスの該当の申請が直接開き、曲・パート・理由が出る');
+  await page.locator('#approval-dialog [data-decision="approve"]').click(); await page.waitForSelector('#approval-notice');
+  check((await page.locator('#approval-notice').textContent()).includes('パートを登録しました') && owner(X.m['B/Cho']) === OTHER && owner(X.m['B/Vo']) === OTHER && pe('per-ui-2').Status === 'Approved' && pe('per-ui-2').DecidedBy === ME, 'ボックスから承認すると、申請した人に登録される');
+  await page.locator('#approval-list .approval-open[data-id="per-ui-own"]').click(); await page.locator('#approval-dialog').waitFor();
+  check(await page.locator('#approval-dialog [data-decision]').count() === 0 && await page.locator('#approval-dialog [data-self-decision="blocked"]').count() === 1, 'ボックスでも自分の申請は承認・却下できない');
+  await page.keyboard.press('Escape');
+  sql.prepare("UPDATE PartExceptionRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Id = 'per-ui-own'").run();
+  await page.unroute(COUNT); asNormal(); await open(E, T1);
  }
 
  // ================= 4. 保存・表示の安全 =================

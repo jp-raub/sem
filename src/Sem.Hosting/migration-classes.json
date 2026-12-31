@@ -1028,6 +1028,49 @@
       "authSafe": true,
       "sha256": "f24445f639b11d662dbb4dfe4a01719f41b63a89ab46ea4de8da34c6141da18b",
       "note": "表 RegistrationMailItems（登録・解除メールの集約に載せる観覧・取り消し申請の受付の送信待ち）の追加だけ。FK は SessionEvents・AspNetUsers・RegistrationOperations（NULL可）で Restrict。BusinessNotifications は変えない。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261231192201_AddCheckinShortCode",
+      "class": "manual",
+      "kinds": [
+        "add-check",
+        "add-nullable-column",
+        "create-index"
+      ],
+      "rebuildTables": [
+        "EventParticipantQrs"
+      ],
+      "authSafe": true,
+      "sha256": "f3fd190ab4209aefcfe8d7d03cc6478aaf6aad39c6226531227c21108d8993de",
+      "note": "受付QRの表 EventParticipantQrs へ、受付コード（8桁）のハッシュ列 ShortCodeHash（NULL可）と CHECK・一意索引 (EventId, ShortCodeHash) を追加。SQLiteでは CHECK の追加で EventParticipantQrs が作り直される（既存の列・行・索引は保つ）。認証表は変えない。一意索引の追加が既存表への追加なので、区分は manual（auto にはできない）"
+    },
+    {
+      "id": "20261231192407_RelaxEventQuestionPublicText",
+      "class": "manual",
+      "kinds": [
+        "check-change"
+      ],
+      "rebuildTables": [
+        "EventQuestions"
+      ],
+      "authSafe": true,
+      "sha256": "3b5951b23561ba66e3f94ca6687f5448d1adeaa18c75b796b6a7d702d8ccdfd1",
+      "note": "表 EventQuestions のCHECK CK_EventQuestions_PublicText を「PublicText=0 OR (Type='Text' AND Public=1)」から「PublicText=0 OR Type='Text'」へ緩める（設問の本文の公開を、集計の公開と別に選べるようにする。QRQ15）。緩めるだけで既存の行はすべて新しい条件を満たす。表の再作成（行はそのまま移す）。FK EventQuestionAnswers は変えない。認証表は変えない。区分は manual（CHECKの変更を含むため）。"
+    },
+    {
+      "id": "20261231193406_AddCombinedPartRequests",
+      "class": "manual",
+      "kinds": [
+        "check-widen-rebuild",
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [
+        "ApprovalRecords"
+      ],
+      "authSafe": true,
+      "sha256": "84e03a09b8e49fd25f06d2c4cfa85beea5e075261efa62b95d879b349535162b",
+      "note": "表 PartExceptionRequests（兼務の例外の申請）の追加と、ApprovalRecords の Kind のCHECKへ PartException を足す（SQLiteのため表の作り直し。列・行・索引は変えない）。FK は SessionEvents・AspNetUsers で Restrict。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }

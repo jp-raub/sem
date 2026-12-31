@@ -29,7 +29,7 @@ static partial class PushChecks
         var code = System.Text.RegularExpressions.Regex.Replace(expected, "//.*", "");
         Check(System.Text.RegularExpressions.Regex.Matches(code, "event\\.data").Count == 1 && code.Contains("event.data.json()") && !code.Contains("payload"), "本文の読み取りは event.data.json() の1か所だけ");
         Check(code.IndexOf("try {", StringComparison.Ordinal) is var t and >= 0 && t < code.IndexOf("event.data.json()", StringComparison.Ordinal) && code.IndexOf("event.data.json()", StringComparison.Ordinal) < code.IndexOf("catch", StringComparison.Ordinal), "event.data.json() は try の中（失敗は固定文へ戻る）");
-        Check(code.Contains("'sem-push'") && code.Contains("'sem-push-test'") && code.Contains("MAX_TITLE = 40") && code.Contains("MAX_BODY = 120") && code.Contains("message.v !== 1") && code.Contains("openWindow(dest)") && code.Contains("ADMIN_TAG = 'sem-push-admin'") && code.Contains("ADMIN_REF = /^(deletion|recovery|invitation|selfRelease)"), "既定の固定文・テスト用の別tag・件名40／本文120文字・v＝1・クリックは常に / ");
+        Check(code.Contains("'sem-push'") && code.Contains("'sem-push-test'") && code.Contains("MAX_TITLE = 40") && code.Contains("MAX_BODY = 120") && code.Contains("message.v !== 1") && code.Contains("openWindow(dest)") && code.Contains("ADMIN_TAG = 'sem-push-admin'") && code.Contains("ADMIN_REF = /^(deletion|recovery|invitation|selfRelease|partException)"), "既定の固定文・テスト用の別tag・件名40／本文120文字・v＝1・クリックは常に / ");
 
         // ---- 他の経路：GET以外・.js拡張子つきは配らない ----
         var post = await h.NewClient().Send(HttpMethod.Post, "/push-worker", "{}");
