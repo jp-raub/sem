@@ -1692,7 +1692,7 @@ window.SemServiceRestoreView=(()=>{
   const SS_WORD='戻す';let ssr=null;
   const SSR_ERR={404:'この保管は見つかりません（作成から7日を過ぎて消えた可能性があります）。一覧を再読み込みしてください。',409:'今は戻せません。保管の確認が取れない・設定の版が合わない・ほかのバックアップが使用中のいずれかです。しばらくしてからやり直してください。',403:'この操作は全体管理者だけです。',429:'操作が続いたため、少し待ってからやり直してください。'};
   const ssrErr=r=>r.status===401?null:SSR_ERR[r.status]||'戻せませんでした。何も変更していない可能性が高いですが、一覧と設定を確認してください。';
-  const ssrDataOk=v=>keys(v,'notRestored,tables,total')&&typeof v.notRestored==='string'&&v.notRestored.length<=300&&int(v.total,0,100000)&&Array.isArray(v.tables)&&v.tables.length<=20&&v.tables.every(t=>keys(t,'changed,table')&&typeof t.table==='string'&&t.table.length<=80&&int(t.changed,0,100000));
+  const ssrDataOk=v=>keys(v,'kept,notRestored,tables,total')&&Array.isArray(v.kept)&&v.kept.length<=20&&v.kept.every(x=>typeof x==='string'&&x.length<=80)&&typeof v.notRestored==='string'&&v.notRestored.length<=300&&int(v.total,0,100000)&&Array.isArray(v.tables)&&v.tables.length<=20&&v.tables.every(t=>keys(t,'changed,table')&&typeof t.table==='string'&&t.table.length<=80&&int(t.changed,0,100000));
   const ssrDone=()=>{ssr=null;paint();};
   function ssrPanel(){
    const box=el('div',{id:'ssb-restore',role:'region','aria-label':'設定を戻す'});
@@ -1711,6 +1711,7 @@ window.SemServiceRestoreView=(()=>{
     box.append(el('p',{class:'tiny',id:'ssr-sum'},'戻すと、次の項目が変わります（合計'+d.total+'件）。'));
     const ul=el('ul',{id:'ssr-tables'});for(const t of changed)ul.append(el('li',{},t.table+'：'+t.changed+'件'));box.append(ul);
    }
+   if(d.kept.length>0)box.append(el('p',{class:'tiny',id:'ssr-kept'},'この項目は保管に無いため、今のまま残ります：'+d.kept.join('、')));
    box.append(el('p',{class:'tiny muted',id:'ssr-not'},d.notRestored),el('p',{class:'tiny muted'},'戻す前の状態も自動で保管します。戻したあとの保存は、開いている編集画面では「ほかの操作で変更」の案内になることがあります。'));
    const inp=el('input',{type:'text',id:'ssr-word',autocomplete:'off',spellcheck:'false',maxlength:'10','aria-label':'確認のための入力'});inp.value=ssr.typed||'';inp.disabled=ssr.phase==='running'||d.total===0;
    const lab=el('label',{class:'tiny'},'確認のため、「'+SS_WORD+'」と入力してください：');if(d.total>0)box.append(lab,el('br'),inp,el('br'));
@@ -1735,7 +1736,7 @@ window.SemServiceRestoreView=(()=>{
    try{
     const r=await call(SS_API+'/restore',{id:cur.id,confirm:SS_WORD},sc.signal);if(g0!==gen||sc!==rctl)return;
     if(r.status===401){options.unauthorized?.();return;}
-    if(r.status===200&&r.json&&r.json.restored===true&&ssrDataOk({notRestored:r.json.notRestored,tables:r.json.tables,total:r.json.total}))ssr={...cur,phase:'done',data:r.json};
+    if(r.status===200&&r.json&&r.json.restored===true&&ssrDataOk({kept:r.json.kept,notRestored:r.json.notRestored,tables:r.json.tables,total:r.json.total}))ssr={...cur,phase:'done',data:r.json};
     else ssr={...cur,phase:'failed',msg:r.status===200?'結果を確認できませんでした。設定を確認してください。':ssrErr(r)};
    }catch(e){if(g0!==gen||sc!==rctl||e.name==='AbortError')return;ssr={...cur,phase:'failed',msg:'通信が途中で切れました。戻せたかどうかが分かりません。設定の画面で内容を確認してください。'};}
    paint();loadCat();

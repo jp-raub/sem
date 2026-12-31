@@ -10,7 +10,7 @@ public sealed record ServiceSettingsRestoreTable(string Table, int Changed);
 /// 戻す（または試す）結果。<see cref="Stage"/> は固定語：ok／not-found／unverified／checksum／schema／migrations／busy／backup／failed。
 /// 失敗のときは何も書き換えていない（1つのトランザクション）。<see cref="Tables"/> は ok のときだけ。
 /// </summary>
-public sealed record ServiceSettingsRestoreResult(string Stage, IReadOnlyList<ServiceSettingsRestoreTable> Tables)
+public sealed record ServiceSettingsRestoreResult(string Stage, IReadOnlyList<ServiceSettingsRestoreTable> Tables, IReadOnlyList<string>? Kept = null)
 {
     public int Total => Tables.Sum(t => t.Changed);
 }
@@ -108,17 +108,19 @@ public static class ServiceSettingsRestorer
             if (!ShapeCompatible(c, tx, tables)) return new("schema", []);
             var counts = new Dictionary<string, int>();
             var run = new Run(c, tx, actor, now.ToUnixTimeSeconds(), counts);
+            // 保管に無い表（取ったあとに増えた表）は、触れずに今のまま残す。
+            bool Has(string t) => tables.TryGetProperty(t, out var v) && v.ValueKind == JsonValueKind.Array;
             // 配色（追加分）→ サイトの既定 → 追加の配色の取り除き（使われていないものだけ）
-            run.Themes(Rows(tables, "ThemeCatalogEntries"));
-            run.Site(Rows(tables, "SiteThemePreferences"));
-            run.RemoveExtraThemes(Rows(tables, "ThemeCatalogEntries"));
-            foreach (var s in Singles) run.Keyed(s, Rows(tables, s.Table));
-            run.Questions(Rows(tables, "ProfileQuestions"));
-            run.Presets(Rows(tables, "PartPresets"));
-            run.Sections(Rows(tables, "EventPresetSections"));
-            if (tables.TryGetProperty("CheckinItemPresets", out _)) run.CheckinPresets(Rows(tables, "CheckinItemPresets")); // この表が無い古い保管は、今の項目を変えない
+            if (Has("ThemeCatalogEntries")) run.Themes(Rows(tables, "ThemeCatalogEntries"));
+            if (Has("SiteThemePreferences")) run.Site(Rows(tables, "SiteThemePreferences"));
+            if (Has("ThemeCatalogEntries")) run.RemoveExtraThemes(Rows(tables, "ThemeCatalogEntries"));
+            foreach (var s in Singles) if (Has(s.Table)) run.Keyed(s, Rows(tables, s.Table));
+            if (Has("ProfileQuestions")) run.Questions(Rows(tables, "ProfileQuestions"));
+            if (Has("PartPresets")) run.Presets(Rows(tables, "PartPresets"));
+            if (Has("EventPresetSections")) run.Sections(Rows(tables, "EventPresetSections"));
+            if (Has("CheckinItemPresets")) run.CheckinPresets(Rows(tables, "CheckinItemPresets"));
             if (dryRun) tx.Rollback(); else tx.Commit();
-            return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray());
+            return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray(), Labels.Where(l => !Has(l.Table)).Select(l => l.Label).ToArray()); // 保管に無く、今のまま残る項目
         } catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy", []); }
         catch (Exception e) when (e is SqliteException or JsonException or KeyNotFoundException or InvalidOperationException or InvalidCastException or FormatException or IOException) { return new("failed", []); }
     }
@@ -134,7 +136,11 @@ public static class ServiceSettingsRestorer
     {
         foreach (var (table, _) in Labels)
         {
-            if (!tables.TryGetProperty(table, out var rows) || rows.ValueKind != JsonValueKind.Array) return false;
+            if (!tables.TryGetProperty(table, out var rows) || rows.ValueKind != JsonValueKind.Array)
+            {
+                if (table == "ServiceSettings") return false; // 共通設定が無い保管は、古い版でも別物でもなく、壊れている
+                continue; // 取ったあとに増えた表は、今のまま残す
+            }
             var columns = new Dictionary<string, bool>(StringComparer.Ordinal); // 列名 → 省略できるか
             using (var q = c.CreateCommand())
             {
@@ -219,7 +225,7 @@ public static class ServiceSettingsRestorer
             foreach (var r in rows)
             {
                 var key = s.Key.ToDictionary(k => k, k => r[k]); seen.Add(KeyText(key));
-                var data = s.Data.ToDictionary(d => d, d => r[d]);
+                var data = s.Data.ToDictionary(d => d, d => r.TryGetValue(d, out var v) ? v : s.Defaults![d]); // この列が無い古い保管は、その時点では既定
                 if (Write(s.Table, s.Key, key, data, s.Version, s.UpdatedBy, s.Version is null ? null : Convert.ToInt64(r[s.Version], CultureInfo.InvariantCulture))) Count(s.Table);
             }
             // 保管に無い行＝その時点では既定。今ある行を既定へ戻す（行は消さない）。

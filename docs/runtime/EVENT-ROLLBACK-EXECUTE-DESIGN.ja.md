@@ -202,6 +202,7 @@ binding = sha256hex( JSON配列["event-rollback/v1", eventId, snapshotId, previe
 | 11 | `backup.lock` を取る（終わりまで保持。保持が元のファイルを消せず、他のロールバック・手動取得・日次と直列になる） | 409 `busy` |
 | 12 | `verified.json` の sha256 照合（`VerifyFile`） | 500 `verify` |
 | 13 | 対象の表の形の一致（Q27を改訂。migration一覧の完全一致は見ない。保管の列がすべて稼働中にあり、主キーが同じで、稼働中にだけある列は省略できる〔NULL可・既定値あり〕こと。戻すときは共通の列だけを書き、増えた列は現在の値・既定値のままにする） | 409 `incompatible`（「取ったあとに保存の形が変わったため戻せません」） |
+| 13a | 古い版で取った保管：取ったあとに増えた設定の表（`EventSnapshotCatalog.MayBeAbsent`＝今は `EventCheckinItems`）が保管に無ければ、その表に触れず今のまま残して戻せる。参加登録・キャンセル待ちなどの表が無い保管は戻さない | 409 `incompatible` |
 | 14 | **読み取りだけの事前照合**：既存の `EventRollbackPreview.Compute` で指紋を作り直し、本文の `previewFingerprint` と比べる【私の判断。正本6.1に追加】。不一致なら退避ファイルを作らずに返す（無駄な prerb を減らす） | 409 `changed` |
 | 15 | **直前の退避**（4.3）を作り検証する | 500＋段階の固定語（`space`／`copy`／`verify`／`mark`／`remnant-limit`） |
 | 16 | 専用接続を開き、対象スナップショットを `snap`、退避を `pre` として**読み取り専用でATTACH**（トランザクションの外。SQLiteはトランザクション中のATTACHを拒む） | 500 `failed` |

@@ -69,7 +69,7 @@ async function body({ page, context, base, check, database, errors }) {
   { key: hex(32, 'u2'), profileId: 'p-u2', displayName: EVIL, status: 'disabled', change: 'added', before: [], after: [slot('曲A', 'Vo'), { kind: 'spectator', song: null, part: null, phase: '本番' }], changeHash: hex(64, 'c2') },
   { key: hex(32, 'u3'), profileId: 'p-u3', displayName: null, status: 'active', change: 'changed', before: [slot('曲B', 'Gt')], after: [slot('曲B', 'Ba')], changeHash: hex(64, 'c3') }];
  const FP = hex(64, 'fp');
- const previewOk = (snap, users = USERS, fp = FP) => ({ status: 200, body: { snapshot: snap, previewFingerprint: fp, users, counts: { users: users.length, answersChangedUsers: 1, commentsAdded: 0, commentsRemoved: 2, commentsChanged: 0, songsAdded: 0, songsRemoved: 1 } } });
+ const previewOk = (snap, users = USERS, fp = FP) => ({ status: 200, body: { snapshot: snap, previewFingerprint: fp, keptTables: [], users, counts: { users: users.length, answersChangedUsers: 1, commentsAdded: 0, commentsRemoved: 2, commentsChanged: 0, songsAdded: 0, songsRemoved: 1 } } });
  const reauthOk = req => ({ status: 200, body: { options: { challenge: crypto.randomBytes(32).toString('base64url'), rpId: new URL(base).hostname, allowCredentials: [], userVerification: 'required', timeout: 60000 }, expiresAt: now() + 300 } });
  const doneOk = (notify, over = {}) => req => { const b = JSON.parse(req.postData()); return { status: 200, body: { state: 'completed', replayed: false, rollback: { operationId: b.operationId, at: now(), snapshot: { snapshotId: b.snapshotId, kind: 'auto', at: now() - 3600 }, preRollback: { snapshotId: hex(32, 'pre'), at: now() }, affectedUsers: 3, counts: { users: 3, answersChangedUsers: 1, commentsAdded: 0, commentsRemoved: 2, commentsChanged: 0, songsAdded: 0, songsRemoved: 1 }, notification: { state: notify } }, ...over } }; };
  const err = (status, code) => ({ status, body: { error: 'x', code } });
@@ -249,6 +249,9 @@ async function body({ page, context, base, check, database, errors }) {
  check(/受付（チェックイン）の記録があるため戻せません/.test(await text('#snap-preview-blocked')) && await page.locator('#snap-rb-run,#snap-users,#snap-rb-reason').count() === 0 && await page.locator('#snap-preview-blocked[role=alert]').count() === 1, '受付の記録があるイベントは 409 reception-exists を明示し、影響一覧も実行ボタンも出さない');
  plans.preview.push(err(409, 'incompatible')); await page.locator('#snap-preview-close').click(); await preview(0);
  check(/保存の形が変わった/.test(await text('#snap-preview-blocked')) && await page.locator('#snap-rb-run').count() === 0, '版が違う（incompatible）なら実行を出さない');
+ { const ok = previewOk(ITEMS[0]); ok.body.keptTables = ['チェックイン項目'];
+   plans.preview.push(ok); await page.locator('#snap-preview-close').click(); await preview(0);
+   check(/この項目は保管に無いため、今のまま残ります：チェックイン項目/.test(await text('#snap-kept')), '保管に無く今のまま残る項目を、戻す前の画面に出す'); }
  plans.preview.push('abort'); await page.locator('#snap-preview-close').click(); await preview(0);
  check(/通信できませんでした/.test(await text('#snap-preview-blocked')) && await page.locator('#snap-users,#snap-no-users').count() === 0, 'プレビューの通信失敗を「影響なし」に見せない');
  lap('エラー');

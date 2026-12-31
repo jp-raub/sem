@@ -15,7 +15,7 @@ public sealed record RollbackUserChange(string UserId, string Key, string? Displ
 public sealed record RollbackCounts(int Users, int AnswersChangedUsers, int CommentsAdded, int CommentsRemoved, int CommentsChanged, int SongsAdded, int SongsRemoved);
 
 /// <summary><see cref="Status"/> は <c>ok</c>／<c>incompatible</c>（保存モデルの版が違う）／<c>failed</c>。</summary>
-public sealed record RollbackPreviewResult(string Status, string? PreviewFingerprint = null, IReadOnlyList<RollbackUserChange>? Users = null, RollbackCounts? Counts = null);
+public sealed record RollbackPreviewResult(string Status, string? PreviewFingerprint = null, IReadOnlyList<RollbackUserChange>? Users = null, RollbackCounts? Counts = null, IReadOnlyList<string>? KeptTables = null);
 
 /// <summary>
 /// ロールバックの影響プレビュー（設計 EVENT-BACKUP-ROLLBACK-DESIGN 7章・T57 PR②）。スナップショット（読み取り専用）と稼働中DB（読み取り専用の <c>ATTACH</c>）を
@@ -78,7 +78,7 @@ public static class EventRollbackPreview
                 var (name, status) = User(c, tx, liveSchema, x.UserId);
                 users.Add(new(x.UserId, Hex(fingerprint + "|" + x.UserId)[..32], name, status, x.Change, x.Before, x.After, x.Hash));
             }
-            return new("ok", fingerprint, users, counts);
+            return new("ok", fingerprint, users, counts, EventSnapshotCatalog.KeptTables(c, tx, snapSchema));
     }
 
     static string Hex(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
