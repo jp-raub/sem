@@ -221,6 +221,7 @@ static class ServiceSettingsBackupChecks
             var audit = Scalar(h.DbPath, "SELECT \"Action\"||'|'||\"EntityId\"||'|'||\"Detail\" FROM \"Audits\" WHERE \"Action\" = 'ServiceSettingsRestored'");
             Check(audit.StartsWith("ServiceSettingsRestored|service-settings|") && !audit.Contains("戻り先の名前") && !audit.Contains("あとで変えた名前"), "実行：監査に結果の件数だけを残す（値・名前は書かない）");
             Check(Scalar(h.DbPath, "SELECT \"ActorId\" FROM \"Audits\" WHERE \"Action\" = 'ServiceSettingsRestored'") == admin.Id, "実行：監査に実行者（全体管理者）を残す");
+            Check(Scalar(h.DbPath, "SELECT \"AfterState\" FROM \"Audits\" WHERE \"Action\" = 'ServiceSettingsRestored'").Contains("戻した時点のバックアップ"), "サービス設定の復元の監査に操作後の状態データが残る");
             var again = await ac.Post(R, ok);
             Check(again.Code == 200 && again.Json().GetProperty("total").GetInt32() == 0, "もう一度戻しても変更なし");
         }

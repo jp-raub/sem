@@ -22,10 +22,11 @@ public static class AccountPasskeyEndpoints
     const string NotFound = "対象が見つかりません。";
     const string Conflict = "最後のパスキーは削除できません。または、対象はすでに変更されています。最新の状態を確認してください。";
     const string Throttled = "時間をおいてお試しください。";
-    const string MailUnavailable = "現在メールを送信できないため、パスキーを追加できません。";
+    const string MailUnavailable = "現在メールを送信できないため、パスキーの追加・削除はできません。";
+    const string EmailUnconfirmed = "メールのリンクでの確認がまだ完了していません。届いたメールのリンクを開いてから、もう一度お試しください。";
 
     static readonly string[] Actions =
-        ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-complete"];
+        ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-confirm", "delete-complete"];
 
     public static async Task Handle(HttpContext context, AuthenticationSettings settings, IAntiforgery antiforgery)
     {
@@ -146,7 +147,15 @@ public static class AccountPasskeyEndpoints
                 var f = JsonPostBoundary.ReadStrings(root, ["ref"], [64]);
                 var r = await service.BeginDeleteAsync(session, f[0], ct);
                 if (!await Fail(context, r.Status, Diagnose)) return;
-                await context.Response.WriteAsJsonAsync(new { proofId = r.Value!.ProofId, options = ParseOptions(r.Value.Options), expiresAt = r.Value.ExpiresAt }, ct);
+                await context.Response.WriteAsJsonAsync(new { proofId = r.Value!.ProofId, options = ParseOptions(r.Value.Options), expiresAt = r.Value.ExpiresAt, mailAccepted = r.Value.MailAccepted }, ct);
+                break;
+            }
+            case "delete-confirm":
+            {
+                var f = JsonPostBoundary.ReadStrings(root, ["token"], [128]);
+                var r = await service.ConfirmDeleteAsync(session, f[0], ct);
+                if (!await Fail(context, r.Status, Diagnose)) return;
+                await context.Response.WriteAsJsonAsync(new { message = "メールアドレスを確認しました。元の画面へ戻って、削除を続けてください。" }, ct);
                 break;
             }
             default: // delete-complete
@@ -181,6 +190,7 @@ public static class AccountPasskeyEndpoints
             AccountPasskeyStatus.Conflict => (StatusCodes.Status409Conflict, Conflict),
             AccountPasskeyStatus.Throttled => (StatusCodes.Status429TooManyRequests, Throttled),
             AccountPasskeyStatus.MailUnavailable => (StatusCodes.Status503ServiceUnavailable, MailUnavailable),
+            AccountPasskeyStatus.EmailUnconfirmed => (StatusCodes.Status412PreconditionFailed, EmailUnconfirmed),
             _ => (StatusCodes.Status400BadRequest, Rejected)
         };
         await JsonPostBoundary.WriteError(context, code, message);

@@ -37,6 +37,7 @@ sealed class RecordingMail : ISemEmailSender
     }
     public (string To, string Subject, string Body, string MessageId)[] All => Sent.ToArray();
     public static string TokenOf((string To, string Subject, string Body, string MessageId) m) => Regex.Match(m.Body, @"addition=([A-Za-z0-9_\-]+)").Groups[1].Value;
+    public static string DeleteTokenOf((string To, string Subject, string Body, string MessageId) m) => Regex.Match(m.Body, @"deletion=([A-Za-z0-9_\-]+)").Groups[1].Value;
 }
 
 // 検査用の固定結果（作成）。実暗号検証は行わない。製品の既定は標準Identityを呼ぶ実装。実暗号検証はPR②の仮想認証器で確認する。

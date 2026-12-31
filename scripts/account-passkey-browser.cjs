@@ -328,6 +328,25 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await a.page.click('#account-delete-1');
    await a.page.waitForFunction(() => document.querySelector('#dialog-title')?.textContent === 'パスキーを削除');
    await a.page.click('#modal-submit');
+   // 1段目：確認メールが送られ、メールのリンクでの確認が済むまで削除は完了しない
+   await a.page.waitForFunction(() => document.querySelector('#modal-submit')?.textContent === '確認した、続けて本人確認');
+   const delMail = await mailOf('main');
+   check(!!delMail.deletionLink && delMail.subjects.includes('SEM パスキー削除の確認') && new URL(delMail.deletionLink).hash.startsWith('#/account/passkeys?deletion='), '削除を始めると確認メールが記録される（リンクは削除用）');
+   check((await dbState('main')).passkeys === 2 && (await a.page.locator('#account-dialog-status').textContent()).includes('到達はこの画面では確認できません'), '確認前は鍵を消さず、到達を断定しない');
+   await a.page.click('#modal-submit');
+   await a.page.waitForFunction(() => (document.querySelector('#account-dialog-status')?.textContent || '').includes('まだ完了していません'));
+   check((await dbState('main')).passkeys === 2 && await a.page.locator('#modal-submit').isEnabled(), 'メールのリンクを確認する前に続けると、まだ完了していないと表示して削除しない（412）');
+   // メールのリンクは同じログインの別タブで開き、ボタンを押すまで確認しない
+   const linkPage = await a.page.context().newPage();
+   await linkPage.goto(delMail.deletionLink);
+   await linkPage.waitForSelector('#flow-dconfirm');
+   check(!(linkPage.url().includes('deletion=')) && (await linkPage.locator('#flow-text').textContent()).includes('ボタンを押すまで確認は行いません'), 'リンクを開いただけでは確認せず、トークンをURLから消す');
+   check((await dbState('main')).passkeys === 2, 'リンクを開いただけでは削除されない');
+   await linkPage.click('#flow-dconfirm');
+   await linkPage.waitForSelector('#flow-dback');
+   check((await linkPage.locator('#flow-text').textContent()).includes('まだ削除されていません'), '確認後は元の画面へ戻るよう案内し、ここでは削除しない');
+   await linkPage.close();
+   await a.page.click('#modal-submit');
    await a.page.waitForFunction(() => !document.querySelector('#dialog').open);
    await a.page.waitForFunction(() => document.querySelectorAll('#app tbody tr').length === 1);
    check((await dbState('main')).passkeys === 1 && await a.page.locator('#app tbody tr td:first-child').textContent() === '最初の鍵', '削除後に一覧が1本（鍵1）になり、保存も1本');
@@ -337,6 +356,9 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    check(await a.page.locator('#account-delete-0').isDisabled(), '最後の1本は削除ボタンが無効');
    const last = (await stateApi(a.page)).json.keys[0];
    const begun = await api(a.page, 'delete-begin', { ref: last.ref });
+   const lastMail = await mailOf('main');
+   const confirmed = await api(a.page, 'delete-confirm', { token: new URL(lastMail.deletionLink).hash.split('deletion=')[1] });
+   check(confirmed.status === 200, '最後の1本でも、メールのリンクの確認までは進められる');
    const proof = await assertionFor(a.page, begun.json.options);
    const refused = await api(a.page, 'delete-complete', { proofId: begun.json.proofId, credential: proof });
    check(begun.status === 200 && refused.status === 409 && (await dbState('main')).passkeys === 1, '最後の1本はサーバーも削除を拒否する（409。本人確認の後でも）');
@@ -552,6 +574,10 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await a.page.waitForTimeout(300);
    await a.page.click('#account-delete-0');
    await a.page.waitForFunction(() => document.querySelector('#dialog-title')?.textContent === 'パスキーを削除');
+   await a.page.click('#modal-submit');
+   await a.page.waitForFunction(() => document.querySelector('#modal-submit')?.textContent === '確認した、続けて本人確認');
+   const staleMail = await mailOf('stale');
+   check((await api(a.page, 'delete-confirm', { token: new URL(staleMail.deletionLink).hash.split('deletion=')[1] })).status === 200, '合成：メールのリンクの確認まで進める');
    await a.page.click('#modal-submit');
    await waitDialog(a.page, '最後のパスキーは削除できません');
    check((await dbState('stale')).passkeys === 1 && await a.page.locator('#modal-submit').isDisabled(), '古い一覧から最後の1本を削除しようとしても、サーバーの409を区別して表示し削除しない');

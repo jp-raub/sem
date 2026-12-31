@@ -250,6 +250,8 @@ static class InvitationIssueChecks
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,Invitations", "直接発行で変わる表は招待と監査だけ。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var directId = di.GetProperty("id").GetString()!;
         var directRow = await h.Db(d => d.Invitations.AsNoTracking().SingleAsync(i => i.Id == directId));
+        var directStateRow = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == directId).Select(a => new { a.BeforeState, a.AfterState }).SingleAsync());
+        Check(directStateRow.BeforeState is null && directStateRow.AfterState is not null && !directStateRow.AfterState.Contains("懇親会"), "招待の直接発行の監査に操作後の状態データが残る（用途・リンクは入れない）");
         Check(directRow.OwnerId == admin.Id && directRow.IssuerId == admin.Id && directRow.RequestId is null && directRow.IssuanceSource == "Direct" && directRow.Purpose == "懇親会の招待\n二行目" && directRow.Limit == 5 &&
             directRow.Expires == now + 7 * 86400 && directRow.Uses == 0 && directRow.Created == now && !directRow.Disabled && directRow.RevokedAt is null, "直接発行の行（所有者＝発行者＝操作者・RequestIdなし・Direct・目的は正規化・期限）");
         var directAudit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == directId).Select(a => new { a.Action, a.ActorId, a.Id }).SingleAsync());

@@ -171,6 +171,7 @@ static class QuestionChecks
                   audits.Count(x => x.Action == "EventQuestionUpdated") == 3 && audits.Count(x => x.Action == "EventQuestionVisibilityChanged" && x.EntityId == tId) == 1 && audits.Count(x => x.Action == "EventQuestionBodyVisibilityChanged" && x.EntityId == tId) == 1, "監査は操作者・事実・設問ID・時刻だけ（追加3＋公開2）");
             Check(audits.All(x => !JsonSerializer.Serialize(x).Contains("出席") && !JsonSerializer.Serialize(x).Contains("ひとこと")) && audits.Max(x => x.Id.Length) <= 80, "監査へ質問文を書かない・Audit.Idは80字以内");
             Check(audits.Count(x => x.Detail is not null) == 1 && audits.Single(x => x.Detail is not null).Detail == "設問 追加3", "Detail（N04）は先頭の1行だけで、件数と種別のみ（設問 追加3）：" + string.Join("|", audits.Select(x => x.Detail)));
+            Check(audits.Where(x => x.Action == "EventQuestionUpdated").All(x => AuditState.Parse(x.AfterState) is { Count: > 0 }), "イベント設問の保存の監査に操作後の状態データが残る");
         });
         Check(Ver(cj) != v0 && Ver(await Ed(m, E1)) == Ver(cj) && (await h.Db(d => d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1))).RowVersion == 1, "版が変わり、成功応答は編集用読取と同じ。SessionEvent.RowVersionは動かない");
 

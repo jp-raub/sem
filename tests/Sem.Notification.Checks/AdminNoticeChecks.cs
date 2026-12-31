@@ -255,6 +255,7 @@ static class AdminNoticeChecks
         var audits = await e.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == AdminNotificationService.ChangedAction).ToListAsync());
         Check(audits.Count == 1 && audits[0].EntityId == "self" && audits[0].ActorId == e.Admin.Id, "変更の監査は1件（同じ値・失敗は残さない）");
         Check(!audits.Any(a => (a.Detail ?? "").Contains(kind) || (a.Detail ?? "").Contains("true")), "監査に選択内容を書かない");
+        Check(AuditState.Parse(audits[0].BeforeState) is { Count: > 0 } && AuditState.Parse(audits[0].AfterState) is { Count: > 0 }, "管理者向け通知の監査に操作前後の状態データが残る");
     }
 
     // ---- 文面の編集（admin.notice）----
