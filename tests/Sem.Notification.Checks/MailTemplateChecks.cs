@@ -56,7 +56,14 @@ static class MailTemplateChecks
         var lines = new List<DailyDigestPlanner.Line> { new("e1", "合成イベント", 2, 1), new("e2", "別の合成イベント", 0, 3) };
         Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-25:u", "2026-10-25", "to@example.invalid", lines), MailTemplateValues.ForDigest("2026-10-25", lines.Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト");
         Same(MailTemplateCatalog.DigestDaily, DailyDigestComposer.ComposeLegacy("dd:2026-10-05:u", "2026-10-05", "to@example.invalid", lines.Take(1).ToList()), MailTemplateValues.ForDigest("2026-10-05", lines.Take(1).Select(l => (l.Title, l.Registered, l.Released)).ToList()), "日次ダイジェスト・1件");
-        Check(MailTemplateCatalog.Editable.Count == 21, "定義表は業務通知9種（日次ダイジェストは全体管理者向けとイベント管理者向けの2種）＋認証まわり11種＋管理者向け通知1種");
+        {
+            var legacy = NoticeMailComposer.ComposeLegacy("ntf:x", "to@example.invalid", "合成タイトル", "合成本文");
+            var def = NoticeMailComposer.Compose("ntf:x", "to@example.invalid", "合成タイトル", "合成本文");
+            Check(def.Subject == legacy.Subject && def.TextBody == legacy.TextBody && def.MessageId == legacy.MessageId, "お知らせメール：既定の文面は直書きの文面と一致する");
+            var edited = NoticeMailComposer.Compose("ntf:x", "to@example.invalid", "合成タイトル", "合成本文", new MailTemplateOverride("【{{service_name}}】編集後：{{notice_title}}", "{{notice_title}}\n{{notice_body}}\n"));
+            Check(edited.Subject == "【SEM】編集後：合成タイトル" && edited.TextBody.Contains("合成本文") && edited.MessageId == legacy.MessageId, "お知らせメール：編集した文面で件名・本文が展開され、Message-IDは変わらない");
+        }
+        Check(MailTemplateCatalog.Editable.Count == 22, "定義表は業務通知9種（日次ダイジェストは全体管理者向けとイベント管理者向けの2種）＋認証まわり11種＋管理者向け通知1種＋お知らせメール1種");
         Check(MailTemplateCatalog.Find(MailTemplateCatalog.DigestDaily)!.DefaultBody != MailTemplateCatalog.Find(MailTemplateCatalog.DigestDailyGlobal)!.DefaultBody && MailTemplateValues.ForDigest("2026-10-25", [("A", 1, 0)], true).KindId == MailTemplateCatalog.DigestDailyGlobal && MailTemplateValues.ForDigest("2026-10-25", [("A", 1, 0)]).KindId == MailTemplateCatalog.DigestDaily, "日次ダイジェストは全体管理者向けとイベント管理者向けで別の種類・別の既定文面");
         Check(MailTemplateCatalog.Editable.All(d => !d.Items.ContainsKey("signature") && !d.DefaultBody.Contains("{{signature}}")), "署名は差し込み項目ではない（編集できる文面に含まれない）");
         var sigValues = new Dictionary<string, string>(MailTemplateSamples.For(MailTemplateCatalog.PasskeyAdded)) { ["signature"] = "\n署名一行\n" };
@@ -201,7 +208,7 @@ static class MailTemplateChecks
             Check(MailTemplateCatalog.Find(id) is { Editable: false, Items.Count: 0 }, "編集不可として明示：" + id);
             Check(!MailTemplateRenderer.RenderDefault(id, V()).Ok, "編集不可は既定展開もしない：" + id);
         }
-        Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 21 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
+        Check(MailTemplateCatalog.Editable.Select(d => d.Id).Distinct().Count() == 22 && MailTemplateCatalog.Editable.All(d => d.Editable), "種類IDは重複せず、載っているのは編集可能だけ");
         foreach (var d in MailTemplateCatalog.Editable)
             Check(MailTemplateRenderer.Validate(d.Id, d.DefaultSubject, d.DefaultBody).Count == 0, "既定の件名・本文は自身の検証を通る：" + d.Id);
         // リンクつき4種（再認証つき編集の前段）：リンクは本文に1〜2回必須・件名不可。有効期間の文は固定部品へシステムが入れる値

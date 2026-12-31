@@ -138,7 +138,7 @@ public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html,
 public static class MailTemplateCatalog
 {
     public const string RegistrationAccepted = "registration.accepted", RegistrationReleased = "registration.released", ProxyRegister = "proxy.register", ProxyAnswers = "proxy.answers",
-        DigestDaily = "digest.daily", DigestDailyGlobal = "digest.daily.global", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start", AdminNotice = "admin.notice";
+        DigestDaily = "digest.daily", DigestDailyGlobal = "digest.daily.global", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start", AdminNotice = "admin.notice", UserNotice = "notice.user";
 
     /// <summary>認証まわりの通知（リンクなしの本人宛の知らせ）6種。リンクつき4種（join.verify・passkey.add.verify・email.change.verify・recovery.link）は再認証つきの次段で追加する。</summary>
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
@@ -218,6 +218,10 @@ public static class MailTemplateCatalog
         Def(AdminNotice, Items(("notice_title", Line(subjectOk: true, required: true)), ("notice_body", new MailTemplateItem(false, true, true))),
             "【{{service_name}}】{{notice_title}}",
             Intro + "管理者向けのお知らせです。\n\n{{notice_title}}\n{{notice_body}}\n\n詳しくは {{service_name}} のメッセージ（受信箱）で確認できます。\nこの通知のメールは、サービス管理の「管理者向け通知の設定」でいつでもオフにできます。\n", Safety),
+        // 受信箱の通知のメール（日時・会場の変更、繰り上げ、公開・フェーズの変更、チェックインなど）。件名・本文の中身（notice_title・notice_body）はサーバーの固定文。
+        Def(UserNotice, Items(("notice_title", Line(subjectOk: true, required: true)), ("notice_body", new MailTemplateItem(false, true, true))),
+            "【{{service_name}}】{{notice_title}}",
+            Intro + "{{notice_title}}\n\n{{notice_body}}\n\n詳しくは {{service_name}} のメッセージ（受信箱）で確認できます。\nこの通知のメールは、マイアカウントの通知設定でいつでもオフにできます。\n", Safety),
         // 認証まわりの通知（T30 ⑤・リンクなし6種）。既定の件名・本文は現行の直書きと同一出力（サービス名が既定の「SEM」のとき）。
         Auth(JoinNotice, Items(("site_url", Line())),
             "{{service_name}} 登録済みのメールアドレスで登録が試みられました",
@@ -314,6 +318,10 @@ public static class MailTemplateValues
     }
 
     /// <summary>管理者向け通知のメール。件名・本文は受信箱の通知（固定文）をそのまま差し込む。</summary>
+    /// <summary>受信箱の通知のメール。件名・本文は受信箱の通知（サーバーの固定文）をそのまま差し込む。</summary>
+    public static (string KindId, Dictionary<string, string> Values) ForNotice(string title, string body) =>
+        (MailTemplateCatalog.UserNotice, new(StringComparer.Ordinal) { ["service_name"] = Default, ["notice_title"] = title, ["notice_body"] = body });
+
     public static (string KindId, Dictionary<string, string> Values) ForAdminNotice(string title, string body) =>
         (MailTemplateCatalog.AdminNotice, new(StringComparer.Ordinal) { ["service_name"] = Default, ["notice_title"] = title, ["notice_body"] = body });
 

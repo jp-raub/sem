@@ -73,7 +73,7 @@ public sealed partial class NotificationWorker
         var verdict = await VerifyNoticeAsync(db, row, clock.GetUtcNow(), ct);
         if (verdict.State is not null) { await FinishNoticeAsync(db, row, claim, verdict.State, verdict.Reason, row.Due, null, 0, ct); return; }
 
-        var outcome = row.Channel == NoticeDeliveryPlanner.Mail ? await SendNoticeMailAsync(row, verdict, ct) : await SendNoticePushAsync(db, protection, row, verdict.Devices!, ct);
+        var outcome = row.Channel == NoticeDeliveryPlanner.Mail ? await SendNoticeMailAsync(db, row, verdict, ct) : await SendNoticePushAsync(db, protection, row, verdict.Devices!, ct);
         var after = clock.GetUtcNow().ToUnixTimeSeconds();
         switch (outcome)
         {
@@ -93,10 +93,10 @@ public sealed partial class NotificationWorker
         }
     }
 
-    async Task<string> SendNoticeMailAsync(NoticeDelivery row, NoticeVerdict v, CancellationToken ct)
+    async Task<string> SendNoticeMailAsync(ApplicationDbContext db, NoticeDelivery row, NoticeVerdict v, CancellationToken ct)
     {
         OutgoingEmail email;
-        try { email = NoticeMailComposer.Compose(row.MessageId, v.Email!, v.Title, v.Body); }
+        try { var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateCatalog.UserNotice, ct); email = NoticeMailComposer.Compose(row.MessageId, v.Email!, v.Title, v.Body, template, common); } // 読取だけ。読めなければ既定
         catch (ArgumentException) { return "Permanent"; } // 件名・宛先に使えない値
         EmailSendOutcome outcome;
         try { outcome = await (mail ?? new DisabledEmailSender()).SendAsync(email, ct); }

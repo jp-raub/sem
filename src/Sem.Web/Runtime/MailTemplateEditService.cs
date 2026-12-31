@@ -37,6 +37,7 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.EventOpening] = "イベントの開催が近づいたとき",
         [MailTemplateCatalog.EventPreparation] = "演奏する曲の準備の時間が近づいたとき",
         [MailTemplateCatalog.EventStart] = "通知を希望した曲・パートが始まったとき",
+        [MailTemplateCatalog.UserNotice] = "日時・会場の変更、繰り上げ、公開・フェーズの変更、チェックインなど、受信箱に届く通知がメールでも届くとき",
         [MailTemplateCatalog.AdminNotice] = "承認の依頼など、管理者に確認を求める通知が発生したとき",
         [MailTemplateCatalog.JoinNotice] = "登録済みのメールアドレスで、新しい登録が試みられたとき",
         [MailTemplateCatalog.PasskeyAdded] = "アカウントにパスキーが追加されたとき",
@@ -58,7 +59,7 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.RegistrationAccepted] = "演奏登録の受付", [MailTemplateCatalog.RegistrationReleased] = "演奏登録の解除",
         [MailTemplateCatalog.ProxyRegister] = "代理による演奏登録", [MailTemplateCatalog.ProxyAnswers] = "代理による回答の更新",
         [MailTemplateCatalog.DigestDaily] = "日次ダイジェスト（イベント管理者向け）", [MailTemplateCatalog.DigestDailyGlobal] = "日次ダイジェスト（全体管理者向け）", [MailTemplateCatalog.EventOpening] = "開催通知",
-        [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知", [MailTemplateCatalog.AdminNotice] = "管理者向け通知",
+        [MailTemplateCatalog.EventPreparation] = "準備通知", [MailTemplateCatalog.EventStart] = "開始通知", [MailTemplateCatalog.AdminNotice] = "管理者向け通知", [MailTemplateCatalog.UserNotice] = "お知らせメール（受信箱の通知）",
         [MailTemplateCatalog.JoinNotice] = "登録済みアドレスでの登録通知", [MailTemplateCatalog.PasskeyAdded] = "パスキー追加の通知", [MailTemplateCatalog.PasskeyDeleted] = "パスキー削除の通知",
         [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知", [MailTemplateCatalog.JoinCompleted] = "登録完了の通知",
         [MailTemplateCatalog.JoinVerify] = "登録のメール確認", [MailTemplateCatalog.PasskeyAddVerify] = "パスキー追加の確認", [MailTemplateCatalog.EmailChangeVerify] = "メール変更の確認", [MailTemplateCatalog.RecoveryLink] = "パスキー復旧の案内"
