@@ -11,7 +11,7 @@ namespace Sem.Web.Runtime;
 public static class NoticeDeliveryPlanner
 {
     public const long PushWindowSeconds = 600, MailWindowSeconds = 24 * 3600;
-    public const string Mail = "Mail", Push = "Push";
+    public const string Mail = "Mail", Push = "Push", DigestKind = "daily-digest";
 
     /// <summary>本人の設定で、その種類のPushを送ってよいか（行がなければ従来の既定→コードの既定。端末がなければ届かない）。</summary>
     public static async Task<bool> PushWantedAsync(ApplicationDbContext db, string kindId, string userId, CancellationToken ct) => (await WantedAsync(db, kindId, userId, ct)).Push;
@@ -30,9 +30,12 @@ public static class NoticeDeliveryPlanner
         var rows = await db.UserNotificationKindSettings.AsNoTracking().Where(r => r.Kind == info.Id && ids.Contains(r.UserId)).ToDictionaryAsync(r => r.UserId, StringComparer.Ordinal, ct);
         var legacy = await db.Set<UserEventNotificationDefault>().AsNoTracking().Where(d => ids.Contains(d.UserId)).ToDictionaryAsync(d => d.UserId, StringComparer.Ordinal, ct);
         var withDevice = (await db.PushDevices.AsNoTracking().Where(d => ids.Contains(d.UserId)).Select(d => d.UserId).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var optedOut = info.Id == DigestKind ? (await db.Set<UserNotificationPreference>().AsNoTracking().Where(p => ids.Contains(p.UserId) && p.DailyDigestOptedOut).Select(p => p.UserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal) : [];
         return ids.ToDictionary(u => u, u =>
         {
-            var saved = rows.TryGetValue(u, out var r) ? new NotificationKindSavedSetting(r.MailEnabled, r.PushEnabled, r.LeadMinutes) : NotificationKindService.Legacy(info.Id, legacy.GetValueOrDefault(u));
+            var saved = rows.TryGetValue(u, out var r) ? new NotificationKindSavedSetting(r.MailEnabled, r.PushEnabled, r.LeadMinutes)
+                : info.Id == DigestKind ? new NotificationKindSavedSetting(!optedOut.Contains(u), false, null) // 従来の「受け取らない」を引き継ぐ。プッシュは本人がオンにしたときだけ
+                : NotificationKindService.Legacy(info.Id, legacy.GetValueOrDefault(u));
             return NotificationKindRules.Resolve(info, saved, withDevice.Contains(u));
         }, StringComparer.Ordinal);
     }
@@ -41,7 +44,7 @@ public static class NoticeDeliveryPlanner
     /// メールを別の経路（業務通知の集約メール。<see cref="BusinessMailOutbox"/>）で送る通知。参加の確定・解除と代理の回答更新だけで、ここでは受信箱とPushだけを受け付け、メールの行は作らない（二重送信を避ける）。
     /// 同じ設定（<c>registration</c>）に載る観覧の確定・取り消し・キャンセル待ち・繰り上げ・参加の取り消し申請の受付は、集約メールの保管（操作記録に結びつく）に載らないので、ここでメールの行を作る（受信箱の本文をそのまま送る）。
     /// </summary>
-    static bool MailBySeparatePath(string kindId, string messageKind) => (kindId == "registration" && messageKind != EventWaitlistService.NoticeKind) || Sem.Authentication.AccountSecurityNoticeKinds.All.Contains(kindId); // アカウント保護のメールは認証サービスが直接送る
+    static bool MailBySeparatePath(string kindId, string messageKind) => (kindId == "registration" && messageKind != EventWaitlistService.NoticeKind) || kindId == DigestKind || Sem.Authentication.AccountSecurityNoticeKinds.All.Contains(kindId); // アカウント保護のメールは認証サービスが直接送る
 
     internal static bool UsableAddress(string? email) => !string.IsNullOrWhiteSpace(email) && !email.Any(char.IsControl) && !email.Any(char.IsWhiteSpace);
 

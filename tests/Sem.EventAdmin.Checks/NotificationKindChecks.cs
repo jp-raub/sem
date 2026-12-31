@@ -26,12 +26,26 @@ static class NotificationKindChecks
 
         // 行なし・端末なし：4種類。プッシュが使えないので届かない旨（notice）。版0。行は作らない。
         var g0 = await ca.Get(Route);
-        Check(g0.Code == 200 && !g0.Json().GetProperty("pushUsable").GetBoolean() && g0.Json().GetProperty("kinds").GetArrayLength() == NotificationKindRules.All.Count, "行なしは全種類を返し、端末がなければ pushUsable=false");
+        Check(g0.Code == 200 && !g0.Json().GetProperty("pushUsable").GetBoolean() && g0.Json().GetProperty("kinds").GetArrayLength() == NotificationKindRules.All.Count - 1, "行なしは全種類（日次ダイジェストは管理者向けなので除く）を返し、端末がなければ pushUsable=false");
         Check(Kind(g0, "opening").GetProperty("version").GetInt64() == 0 && !Kind(g0, "opening").GetProperty("push").GetBoolean() && Kind(g0, "opening").GetProperty("notice").GetString() is { Length: > 0 }, "端末がなければプッシュは届かない旨を出す");
         Check(Kind(g0, "opening").GetProperty("savedPush").GetBoolean() && !Kind(g0, "opening").GetProperty("savedMail").GetBoolean(), "保存した値（savedPush・savedMail）は、プッシュが使えない間も別に返す（設定は保持される）");
         Check(Kind(g0, "opening").GetProperty("leadMinutes").GetInt32() == 120 && Kind(g0, "part-start").GetProperty("leadMinutes").GetInt32() == 5, "何分前の既定");
         Check(await h.Db(d => d.UserNotificationKindSettings.CountAsync()) == 0, "読取は行を作らない");
         Check((await ca.Get(Route + "?x=1")).Code == 400, "クエリ文字列は400");
+
+        // 日次ダイジェスト（QNT41＝A）：管理者だけ。従来の「受け取らない」を引き継ぎ、メールのまま、プッシュは本人がオンにしたときだけ。
+        Check(g0.Json().GetProperty("kinds").EnumerateArray().All(k => k.GetProperty("id").GetString() != "daily-digest") && (await ca.Send(HttpMethod.Post, Route + "/daily-digest", Body("0", mail: "true", push: "false"))).Code == 404, "管理者でない人には日次ダイジェストの設定がなく、保存もできない");
+        var adm = await h.SeedUser("nk-adm", admin: true); var (cadm, _) = await h.Login(adm);
+        var gd = await cadm.Get(Route);
+        Check(gd.Json().GetProperty("kinds").GetArrayLength() == NotificationKindRules.All.Count && Kind(gd, "daily-digest").GetProperty("savedMail").GetBoolean() && !Kind(gd, "daily-digest").GetProperty("savedPush").GetBoolean() && Kind(gd, "daily-digest").GetProperty("mail").GetBoolean() && !Kind(gd, "daily-digest").GetProperty("push").GetBoolean(), "管理者の日次ダイジェストは、既定でメールだけ（プッシュは本人がオンにしたときだけ）");
+        await h.Db(async d => { d.Set<UserNotificationPreference>().Add(new UserNotificationPreference { UserId = adm.Id, ManualPushOptedOut = false, DailyDigestOptedOut = true, ManualMailOptedIn = false, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
+        var go = await cadm.Get(Route);
+        Check(!Kind(go, "daily-digest").GetProperty("mail").GetBoolean() && !Kind(go, "daily-digest").GetProperty("push").GetBoolean() && Kind(go, "daily-digest").GetProperty("notice").ValueKind == JsonValueKind.Null, "従来の「受け取らない」は引き継ぐ（メールを強制しない）");
+        var sd = await cadm.Send(HttpMethod.Post, Route + "/daily-digest", Body("0", mail: "true", push: "false"));
+        Check(sd.Code == 200 && !await h.Db(d => d.Set<UserNotificationPreference>().Where(p => p.UserId == adm.Id).Select(p => p.DailyDigestOptedOut).SingleAsync()), "メールをオンにすると、従来の「受け取らない」も外れる（送信側と1つの値）");
+        var sn = await cadm.Send(HttpMethod.Post, Route + "/daily-digest", Body("1", mail: "false", push: "false"));
+        Check(sn.Code == 200 && await h.Db(d => d.Set<UserNotificationPreference>().Where(p => p.UserId == adm.Id).Select(p => p.DailyDigestOptedOut).SingleAsync()), "両方オフ（受け取らない）も保存できる");
+        await h.Db(async d => { await d.UserNotificationKindSettings.Where(r => r.UserId == adm.Id).ExecuteDeleteAsync(); await d.Set<UserNotificationPreference>().Where(p => p.UserId == adm.Id).ExecuteDeleteAsync(); });
 
         // 端末あり：プッシュが使える。従来の「通知の既定」（曲準備をオフにしていた）を引き継ぐ。
         await h.Db(async d =>
